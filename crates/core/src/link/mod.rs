@@ -117,6 +117,18 @@ fn poll(
     let mut got: Vec<_> = here.into_iter().map(one).collect();
     got.extend(crate::hosts::each(there, one));
     for (name, m, f) in got {
+        if let Ok(Frame {
+            body: frame::Body::Report(rep),
+            ..
+        }) = &f
+        {
+            let on = crate::hosts::On::new(r, m.as_deref());
+            if let Some(b) = crate::runner::Runner::shed(&on) {
+                let terms = rep.lanes.iter().filter_map(|s| s.session.clone()).collect();
+                let words = rep.words.clone();
+                crate::session::look::seed(&on, &b.wire, crate::session::look::Look { terms, words });
+            }
+        }
         intake::apply(ctx, cfg, r, out, (&name, m.as_deref()), (f, false))?;
     }
     let v = view::View::load(ctx, cfg)?;

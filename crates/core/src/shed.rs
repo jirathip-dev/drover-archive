@@ -93,20 +93,38 @@ fn one(text: &str) -> Result<(Hello, Value)> {
 
 /// Doctor's `shed` line for the server on `w`: its version and protocol against drover's minimum, `✗` under it, `!` when it does not answer.
 pub fn line(r: &dyn Runner, w: &Wire) -> String {
-    let theirs = exchange(r, w, &[(Method::Ls, json!(proto::LsParams::default()))]).and_then(|t| one(&t));
+    let check = proto::ScriptParams {
+        check: true,
+        ..proto::ScriptParams::default()
+    };
+    let qs = [
+        (Method::Ls, json!(proto::LsParams::default())),
+        (Method::Script, json!(check)),
+    ];
+    let theirs = exchange(r, w, &qs).and_then(|t| answer(&t, 2));
+    let theirs = theirs.and_then(|(h, mut got)| {
+        let old = got.pop().is_none_or(|s| s.is_err());
+        got.pop().context("shed: connection closed")??;
+        Ok((h, old))
+    });
     match theirs {
         Ok(_) if unit(r).is_some_and(|a| a != "active") => {
             "✗ shed — server outside its service (shed.service not active) \
 → stop that shed serve, then systemctl --user reset-failed shed.service && systemctl --user start shed.service"
                 .into()
         }
-        Ok((h, _)) => {
+        Ok((h, old)) => {
             let other = on_path(r).filter(|b| b.build != h.build);
             let path = other.map_or(String::new(), |b| {
                 format!("; shed on PATH {} (serve hands over itself)", short(&b))
             });
+            let old = if old {
+                "; no `script` (an old build): each pass reads it with separate calls"
+            } else {
+                ""
+            };
             format!(
-                "✓ shed — server {}, drover needs protocol {MIN_PROTOCOL} or newer{path}",
+                "✓ shed — server {}, drover needs protocol {MIN_PROTOCOL} or newer{path}{old}",
                 side(&h)
             )
         }
@@ -213,12 +231,31 @@ pub fn version_alert<T>(ctx: &Ctx, cfg: &Config, res: &Result<T>) -> Result<bool
 
 /// One call on a fresh connection (`hello`, then `m`): its result.
 pub fn call(r: &dyn Runner, w: &Wire, m: Method, params: Value) -> Result<Value> {
+    acted(&[(m, Value::Null)]);
     one(&exchange(r, w, &[(m, params)])?).map(|x| x.1)
 }
 
 /// Independent calls on one connection (`hello`, then each of `qs` in order): each one's result; a lost link or a refused `hello` fails them all.
 pub fn calls(r: &dyn Runner, w: &Wire, qs: &[(Method, Value)]) -> Result<Vec<Result<Value>>> {
+    acted(qs);
     answer(&exchange(r, w, qs)?, qs.len()).map(|x| x.1)
+}
+
+fn acted(qs: &[(Method, Value)]) {
+    let reads = |m: Method| matches!(m, Method::Script | Method::Hello) || m.in_script() == proto::Access::Read;
+    if !qs.iter().all(|q| reads(q.0)) {
+        crate::session::look::forget();
+    }
+}
+
+/// `program` run beside the terminals on `w` (`script`) within `timeout`: shed's reply; the only place drover sends `script`.
+pub fn script(r: &dyn Runner, w: &Wire, program: &str, timeout: Duration) -> Result<proto::ScriptResult> {
+    let p = proto::ScriptParams {
+        code: program.into(),
+        timeout: Some(timeout.as_secs_f64()),
+        ..proto::ScriptParams::default()
+    };
+    Ok(serde_json::from_value(call(r, w, Method::Script, json!(p))?)?)
 }
 
 fn exchange(r: &dyn Runner, w: &Wire, qs: &[(Method, Value)]) -> Result<String> {
@@ -321,6 +358,7 @@ launchctl kickstart \"gui/$(id -u)/dev.shed.serve\"";
 
 /// The `shed` CLI (ACP mode only: its bridge and prompt framing are shed's own); fails on a non-zero exit.
 pub fn cli(r: &dyn Runner, a: &[&str]) -> Result<Out> {
+    crate::session::look::forget();
     let o = r.run("shed", &argv(a))?;
     ensure!(
         o.code == 0,
@@ -402,5 +440,8 @@ impl Runner for With<'_> {
     }
     fn shed(&self) -> Option<Shed> {
         Some(self.1.clone())
+    }
+    fn machine(&self) -> Option<&str> {
+        self.0.machine()
     }
 }

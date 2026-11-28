@@ -1707,13 +1707,13 @@ fn recorded(b: &FakeShed, agent: &str) -> Value {
 }
 
 fn shape(b: &Value) -> String {
-    let keys: Vec<&str> = b.as_object().unwrap().keys().map(String::as_str).collect();
+    let keys: std::collections::BTreeSet<&str> = b.as_object().unwrap().keys().map(String::as_str).collect();
     let tool = if b["k"] == "tool" {
         format!(" {} {}", b["status"], b["kind"])
     } else {
         String::new()
     };
-    format!("{} {keys:?}{tool}", b["k"])
+    format!("{} {:?}{tool}", b["k"], keys.iter().collect::<Vec<_>>())
 }
 
 #[test]

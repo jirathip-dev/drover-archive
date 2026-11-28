@@ -30,6 +30,7 @@ pub struct Report {
     pub shed: Option<String>,
     pub lanes: Vec<Seen>,
     pub sample: Option<Sample>,
+    pub words: Option<std::collections::BTreeMap<String, crate::session::look::Said>>,
 }
 
 /// The reporting host's own load as it built the frame: percent of its CPUs idle, memory pressure and when.

@@ -1,6 +1,6 @@
 use super::{Fake, Shared};
 use drover::runner::{Out, Runner};
-use drover::shed::proto::{ErrorCode, Hello, Request, Response, RpcError, VERSION};
+use drover::shed::proto::{Access, ErrorCode, Hello, Method, Request, Response, RpcError, VERSION};
 use drover::shed::{Shed, Wire};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -29,6 +29,10 @@ pub struct State {
     pub fault: Fault,
     /// The accounts `account.ls` answers with.
     pub accounts: Vec<Value>,
+    /// An old build: `script` is an unknown method.
+    pub no_script: bool,
+    /// Bytes of every answer it wrote, `hello` included.
+    pub sent: usize,
 }
 
 /// A fault the fake link injects into each connection: `Hang` reads and never answers, `Latency` answers late, `Loss(n)` closes the next n unanswered, `Gone` takes the socket away.
@@ -245,7 +249,59 @@ fn answer(st: &Mutex<State>, q: &Request) -> String {
     };
     let id = q.id.clone().unwrap();
     let resp = res.map_or_else(|e| Response::err(id.clone(), e), |v| Response::ok(id.clone(), v));
-    serde_json::to_string(&resp).unwrap()
+    let line = serde_json::to_string(&resp).unwrap();
+    st.sent += line.len() + 1;
+    line
+}
+
+struct Scripted<'a>(Mutex<&'a mut State>);
+
+impl shed_script::Host for Scripted<'_> {
+    fn call(&self, method: &str, params: Value) -> shed_script::Call<'_> {
+        let read = Method::parse(method).is_some_and(|m| m.in_script() == Access::Read);
+        let got = if read {
+            handle(method, &params, &mut self.0.lock().unwrap())
+        } else {
+            Err(RpcError::new(ErrorCode::MethodNotFound, method))
+        };
+        Box::pin(std::future::ready(got.map_err(|e| shed_script::HostError {
+            name: "ShedError".into(),
+            code: format!("{:?}", e.code),
+            message: e.message,
+        })))
+    }
+}
+
+fn settled<F: std::future::Future>(f: F) -> F::Output {
+    let mut f = std::pin::pin!(f);
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    loop {
+        if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+            return v;
+        }
+    }
+}
+
+fn script(p: &Value, st: &mut State) -> Result<Value, RpcError> {
+    if st.no_script {
+        return Err(RpcError::new(ErrorCode::MethodNotFound, "script"));
+    }
+    let program = shed_script::Program::parse(p["code"].as_str().unwrap_or_default()).unwrap();
+    let host = Scripted(Mutex::new(st));
+    let mut run = shed_script::vm::Run::new(&program, shed_script::vm::Limits::default(), &host);
+    let outcome = loop {
+        match run.step() {
+            shed_script::vm::Step::Done(o) => break o,
+            _ => settled(run.settle()),
+        }
+    };
+    let (logs, calls) = (run.logs().to_vec(), run.counts().calls);
+    let mut reply = json!({"logs": logs, "calls": calls, "acting": [], "ms": 0});
+    match outcome {
+        Ok(v) => reply["result"] = v,
+        Err(e) => reply["error"] = json!({"name": e.name, "message": e.message, "line": e.line, "column": e.column}),
+    }
+    Ok(reply)
 }
 
 fn conn(c: UnixStream, st: &Mutex<State>, moved: &Condvar) {
@@ -295,6 +351,7 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
             terms.insert(name, t.clone());
             Ok(t)
         }
+        "script" => script(p, st),
         "ls" => Ok(json!(terms.values().collect::<Vec<_>>())),
         "events" => Ok(json!({})),
         "account.ls" => Ok(json!(st.accounts)),
