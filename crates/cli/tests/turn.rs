@@ -333,7 +333,10 @@ fn need_input_without_an_ask_says_so() {
     let (code, out) = run(&c, &r, &["ask", "sendmeter", "12", "which port for prod?"]);
     assert_eq!(code, 0, "{out}");
     let (w, _) = texts(&c, &r);
-    assert!(w.contains("waiting on your answer"), "{w}");
+    assert!(
+        w.contains("owner: need-input · waiting on which port for prod? (q1)"),
+        "{w}"
+    );
 }
 
 const ASK: &str = "drover: you reported `need-input`, but filed no `drover ask`";
@@ -674,5 +677,10 @@ fn need_input_with_an_ask_from_an_earlier_round_waits_on_it_and_gets_the_decisio
     let id = kinds(&c, "needs-decision")[0].str("id").unwrap().to_string();
     let (code, out) = run(&at(&c, 7300), &r, &["answer", "sendmeter", &id, "yes"]);
     assert_eq!(code, 0, "{out}");
-    assert_eq!(typed(&sh, &format!("DECISION {id}: yes")), 1, "{out} {:?}", sh.methods());
+    assert_eq!(
+        typed(&sh, &format!("DECISION {id}: yes")),
+        1,
+        "{out} {:?}",
+        sh.methods()
+    );
 }
