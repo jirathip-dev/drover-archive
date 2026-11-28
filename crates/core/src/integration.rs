@@ -13,6 +13,35 @@ fn checks<'a>(events: &'a [Event], fleet: &'a str) -> impl DoubleEndedIterator<I
     events.iter().filter(move |e| e.kind == KIND && e.fleet == fleet)
 }
 
+/// What `drover integration` checks.
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum Of {
+    Gate,
+    Flaky,
+    Nightly,
+}
+
+/// `drover integration <fleet> [gate|flaky|nightly]`.
+#[derive(clap::Args)]
+pub struct Args {
+    pub fleet: String,
+    #[arg(
+        value_enum,
+        default_value = "gate",
+        help = "gate: the premerge gate; flaky: gatekeeper's flaky list; nightly: its red nightly gates"
+    )]
+    pub of: Of,
+}
+
+/// Run `drover integration`.
+pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: &Args) -> Result<i32> {
+    match a.of {
+        Of::Gate => check(ctx, cfg, r, out, &a.fleet),
+        Of::Flaky => crate::health::flaky(ctx, cfg, r, out, &a.fleet),
+        Of::Nightly => crate::health::nightly(cfg, r, out, &a.fleet),
+    }
+}
+
 /// Fleet `fleet`'s integration head at its last check: `<sha> green|red <age> ago`.
 pub fn line(now: u64, events: &[Event], fleet: &str) -> Option<String> {
     let e = checks(events, fleet).next_back()?;
@@ -43,7 +72,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     let d = json!({"sha": head, "green": fail.is_none()});
     append(&ctx.state, &Event::new(ctx.now, fleet, None, KIND, d))?;
     let Some((c, o)) = fail else {
-        if let Some(n) = crate::jobs::open(&events, fleet, JOB) {
+        if let Some(n) = crate::jobs::open(&events, fleet, JOB, None) {
             crate::jobs::close(ctx, cfg, r, out, (fleet, n), &format!("{head:.7} is green"))?;
         }
         writeln!(out, "{head:.7} is green")?;

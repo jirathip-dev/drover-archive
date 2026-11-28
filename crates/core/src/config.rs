@@ -30,7 +30,7 @@ pub struct Config {
     /// The retired account keys still set (`Config::warnings`).
     #[serde(skip)]
     pub retired: Vec<String>,
-    /// Fleet.toml still names `[conductor]` or a `role.conductor` (doctor's deprecation line).
+    /// Fleet.toml still names `[conductor]` or a `role.conductor` (doctor's deprecation line); #1560, remove-by: 2026-12-15.
     #[serde(skip)]
     pub old_names: bool,
     /// The Telegram bridge is removed; a leftover `[telegram]` is a warning (`Config::warnings`).
@@ -352,7 +352,7 @@ pub struct Fleet {
     /// Build caches shared by the fleet's lanes, exported like `env`; opt-in.
     #[serde(default)]
     pub shared_cache: BTreeMap<String, String>,
-    /// Build folders a new lane APFS-clones from `local` on a lockfile match; `clone_node_modules` is its alias for one release.
+    /// Build folders a new lane APFS-clones from `local` on a lockfile match; `clone_node_modules` is its alias for one release; remove-by: 2026-12-15.
     #[serde(default)]
     pub clone_build: Vec<String>,
     #[serde(default)]
@@ -394,6 +394,8 @@ pub struct Fleet {
     pub done_checks: Option<Vec<String>>,
     /// `[fleet.<n>.land]`: how a passed PR lands; unset = full-first (today's rule).
     pub land: Option<Land>,
+    /// The most PRs one merge stacks and gates together (`docs/config/batch.md`); unset or 1 = one at a time.
+    pub batch_max: Option<usize>,
     /// How `merge` lands a PR: `squash` (default) or `merge`.
     #[serde(default)]
     pub merge: MergeMode,
@@ -705,6 +707,7 @@ pub struct Limits {
     pub min_free_mem_gb: f64,
     pub effort: Option<String>,
     pub ask_default_minutes: u64,
+    pub promote_after_merges: u64,
     pub ask_expire_hours: u64,
     pub thread_resend_minutes: u64,
     pub idle_reap_minutes: u64,
@@ -752,6 +755,7 @@ pub struct Limits {
     pub db_retry_millis: u64,
     pub notify_secs: u64,
     pub gate_check_minutes: u64,
+    pub batch_settle_secs: u64,
     pub shed_read_millis: u64,
     pub acp_judge_secs: u64,
     pub acp_probe_seconds: u64,
@@ -845,6 +849,7 @@ impl Default for Limits {
             min_free_mem_gb: 2.0,
             effort: None,
             ask_default_minutes: 30,
+            promote_after_merges: 10,
             ask_expire_hours: 24,
             thread_resend_minutes: 5,
             idle_reap_minutes: 10,
@@ -897,6 +902,7 @@ impl Default for Limits {
             db_retry_millis: 10,
             notify_secs: 15,
             gate_check_minutes: 30,
+            batch_settle_secs: 30,
             shed_read_millis: 300,
             acp_judge_secs: 30,
             acp_probe_seconds: 120,
@@ -1040,7 +1046,7 @@ impl Config {
         own.or(&self.hygiene).or(&hygiene_default())
     }
 
-    /// Each retired key still set, as `(key, what to do)`: doctor's `!` rows, the board's line, `check`'s `config-warning`; never a load error.
+    /// Each retired key still set, as `(key, what to do)`: doctor's `!` rows, the board's line, `check`'s `config-warning`; never a load error; #1560, remove-by: 2026-12-15.
     pub fn warnings(&self) -> Vec<(&'static str, String)> {
         let gone = "removed (#1576): accounts are shed's, a role or fleet names one with `account`; delete";
         let acct = (!self.retired.is_empty()).then(|| ("[accounts]", format!("{gone} {}", self.retired.join(", "))));
@@ -1340,6 +1346,12 @@ impl Config {
     fn routes_ok(&self) -> Result<()> {
         for (name, f) in &self.fleet {
             let (never, hits) = (f.never_routed(), crate::heavy::hits);
+            if f.batch_max == Some(0) {
+                bail!("fleet.{name}: batch_max is at least 1");
+            }
+            if f.riders() > 0 && f.fast_first().is_some() {
+                bail!("fleet.{name}: batch_max and fast-first landing together; keep one");
+            }
             for kind in f.remote.keys() {
                 let Some(ps) = f.heavy_kinds().remove(kind) else {
                     bail!("fleet.{name}.remote.{kind}: no [fleet.{name}.heavy] kind \"{kind}\" to route");
@@ -1481,6 +1493,9 @@ impl Fleet {
         n.extend(self.remote_deny.iter().cloned());
         n
     }
+    pub(crate) fn riders(&self) -> usize {
+        self.batch_max.unwrap_or(1).saturating_sub(1)
+    }
     /// The `[land]` table when this fleet lands fast-first.
     pub fn fast_first(&self) -> Option<&Land> {
         self.land.as_ref().filter(|l| l.mode == "fast-first")
@@ -1502,7 +1517,7 @@ impl Fleet {
     }
     /// The configured role a lane runs as: a role only a job names is impl's unless its own role is set.
     pub fn role_key<'a>(&self, role: &'a str) -> &'a str {
-        if !self.role.contains_key(role) && self.jobs.values().any(|j| j.role == role) {
+        if !self.role.contains_key(role) && (role == "scope" || self.jobs.values().any(|j| j.role == role)) {
             "impl"
         } else {
             role

@@ -713,7 +713,7 @@ pub fn skipped(
         _ => why.to_string(),
     };
     let ago = age(now.saturating_sub(e.ts));
-    if let Some((k, at)) = cfg.and_then(|c| crate::starts::place(c, events, now, (fleet, n))) {
+    if let Some((k, at)) = cfg.and_then(|c| crate::starts::place(&crate::starts::line(c, events, now), (fleet, n))) {
         return Some((format!("line {k} {code}"), format!("{code} ({why}) · {ago} ago · {at}")));
     }
     Some((format!("skip {code}"), format!("{code} ({why}) · {ago} ago")))
@@ -761,6 +761,11 @@ pub fn board(
     let serial = fleet_use(ctx, events, &st, fleet, cfg).map_or(String::new(), |s| format!(", {s}"));
     let mut lines = vec![format!("{fleet}: {} queued, {active} active{serial}", q.len())];
     lines.extend(crate::integration::line(now, events, fleet));
+    lines.extend(
+        crate::epic::open(ctx, events, &st, fleet)
+            .iter()
+            .map(crate::epic::Epic::line),
+    );
     lines.push(head);
     let row = |pos: String, n: u64, last: Option<String>| {
         let s = st.get(&(fleet.to_string(), n));
