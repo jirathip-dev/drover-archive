@@ -1889,8 +1889,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     rows.retain(|w| fleet.as_ref().is_none_or(|f| *f == w.fleet));
                     for w in &mut rows {
                         let paused = cfg.fleet.get(&w.fleet).is_some_and(|f| f.paused);
-                        let line = crate::pending::of(&events, &w.fleet, w.issue).and_then(|p| p.line(ctx.now));
-                        if let Some(l) = line.or_else(|| crate::pending::waits(&events, &w.fleet, w.issue, paused)) {
+                        if let Some(l) = crate::drive::extend_line(ctx, &events, (&w.fleet, w.issue), paused) {
                             (w.who, w.what) = ("drive", l);
                         }
                     }
