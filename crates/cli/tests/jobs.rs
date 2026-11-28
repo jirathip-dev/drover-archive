@@ -22,6 +22,10 @@ every = 0
 every = "off"
 [job.advisory]
 every = "off"
+[job.flaky]
+every = "off"
+[job.nightly]
+every = "off"
 "#;
 const CHECK: &str = "sh -c cd \"$0\" && audit-check sendmeter";
 const CREATED: &str = "https://github.com/jirathip-dev/sendmeter/issues/";
@@ -440,4 +444,185 @@ fn the_same_integration_head_is_never_checked_twice_and_the_board_shows_its_last
     assert!(board.contains("integration eeeeeee red 0s ago"), "{board}");
     let (_, waiting) = run(&c, &r, &["waiting", "sendmeter"]);
     assert!(waiting.contains("sendmeter: integration eeeeeee red"), "{waiting}");
+}
+
+const FLAKY: &str = "sh -c cd \"$0\" && /opt/drover/bin/drover integration sendmeter flaky";
+const NIGHTLY: &str = "sh -c cd \"$0\" && /opt/drover/bin/drover integration sendmeter nightly";
+const TEST: &str = "drover::link reconnects_once";
+const ENTRY: &str = "test = \"drover::link reconnects_once\"\nsince = \"2026-11-25\"\nsha = \"4cf52e4\"\n";
+
+fn health(name: &str, job: &str) -> drover::Ctx {
+    let on = format!("\n[fleet.sendmeter.job.{job}]\nevery = \"1h\"\n[fleet.sendmeter.job.audit]\nevery = \"off\"\n");
+    ctx(&tmpdir(name), &config(&on))
+}
+
+fn gates(r: Fake, event: &str, run: &str) -> Fake {
+    r.reply(
+        "git grep -l gatekeeper/.github/workflows/gates.yml",
+        ".github/workflows/ci.yml\n",
+    )
+    .reply(
+        &format!("gh run list -R jirathip-dev/sendmeter -w ci.yml -b staging -e {event} -s completed -L 1"),
+        run,
+    )
+}
+
+fn filed(r: &Fake) -> Vec<String> {
+    let calls = r.calls.borrow();
+    calls
+        .iter()
+        .filter(|l| l.starts_with("gh issue create"))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn a_new_flaky_test_files_one_issue_on_top_with_its_entry_file_and_never_a_second_while_open() {
+    let c = health("jobs-flaky", "flaky");
+    let _sh = FakeShed::attached(&c);
+    let dir = c.state.with_file_name("gates-done-sendmeter-7");
+    std::fs::create_dir_all(dir.join("flaky")).unwrap();
+    std::fs::write(
+        dir.join("flaky.json"),
+        format!(r#"[{{"test":"{TEST}","sha":"4cf52e4","on":"2026-11-25","gate":"local/test","passed_on_rerun":1}}]"#),
+    )
+    .unwrap();
+    std::fs::write(dir.join("flaky/drover-link-reconnects-once.toml"), ENTRY).unwrap();
+    let run7 =
+        r#"[{"databaseId":7,"conclusion":"success","url":"https://github.com/jirathip-dev/sendmeter/actions/runs/7"}]"#;
+    let r = gates(fake(), "push", run7).reply(
+        "gh api repos/jirathip-dev/sendmeter/actions/runs/7/artifacts",
+        "gates-done\n",
+    );
+    let (code, listed) = run(&c, &r, &["integration", "sendmeter", "flaky"]);
+    assert_eq!(code, 1, "{listed}");
+    assert!(!r.called("gh run download"), "the run's artifact is here already");
+
+    let r = fake()
+        .once(FLAKY, 1, &listed)
+        .reply("gh issue create", &format!("{CREATED}120\n"));
+    tick(&c, NOW, &r);
+    let created = filed(&r);
+    assert_eq!(created.len(), 1, "{created:?}");
+    assert!(
+        created[0].contains(&format!("--title flaky: {TEST} --body")),
+        "{}",
+        created[0]
+    );
+    assert!(
+        created[0].contains("`ci/tests/flaky.d/drover-link-reconnects-once.toml`"),
+        "{}",
+        created[0]
+    );
+    assert!(created[0].contains(ENTRY.trim_end()), "{}", created[0]);
+    assert!(
+        created[0].contains(
+            "Your first commit is that entry file alone, at that path, with `issue = <this issue's number>` added"
+        ),
+        "{}",
+        created[0]
+    );
+    let events = read(&c.state).unwrap();
+    assert_eq!(
+        drover::queue::replay(&events, "sendmeter").first().map(|i| i.issue),
+        Some(120)
+    );
+    let spawn = events
+        .iter()
+        .find(|e| e.is("spawn", "sendmeter", 120))
+        .expect("its lane");
+    assert_eq!(spawn.str("role"), Some("impl"));
+
+    let other = r#"{"item":"drover::board renders","report":"another entry"}"#;
+    let r = fake()
+        .once(FLAKY, 1, &format!("{listed}{other}\n"))
+        .reply("gh issue create", &format!("{CREATED}121\n"));
+    tick(&c, NOW + HOUR, &r);
+    let created = filed(&r);
+    assert_eq!(created.len(), 1, "only the new test: {created:?}");
+    assert!(
+        created[0].contains("--title flaky: drover::board renders --body"),
+        "{}",
+        created[0]
+    );
+
+    let r = fake()
+        .once(FLAKY, 1, &listed)
+        .reply("gh issue create", &format!("{CREATED}122\n"));
+    let (code, out) = run(&c, &r, &["job", "sendmeter", "flaky"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("each item's issue is open") && !r.called("gh issue create"),
+        "{out}"
+    );
+}
+
+#[test]
+fn the_flaky_check_downloads_a_new_runs_list_and_passes_on_a_run_without_one() {
+    let c = health("jobs-flaky-check", "flaky");
+    let run8 = r#"[{"databaseId":8,"conclusion":"success","url":"u8"}]"#;
+    let r = gates(fake(), "push", run8).reply(
+        "gh api repos/jirathip-dev/sendmeter/actions/runs/8/artifacts",
+        "gates-ui\n",
+    );
+    assert_eq!(
+        run(&c, &r, &["integration", "sendmeter", "flaky"]),
+        (0, "no flaky test in u8\n".into())
+    );
+    assert!(!r.called("gh run download"));
+
+    let r = gates(fake(), "push", run8).reply(
+        "gh api repos/jirathip-dev/sendmeter/actions/runs/8/artifacts",
+        "gates-done\n",
+    );
+    let (code, _) = run(&c, &r, &["integration", "sendmeter", "flaky"]);
+    assert_ne!(code, 0);
+    let dir = c.state.with_file_name("gates-done-sendmeter-8");
+    assert!(
+        r.called(&format!(
+            "gh run download 8 -R jirathip-dev/sendmeter -n gates-done -D {}",
+            dir.display()
+        )),
+        "{:?}",
+        r.calls.borrow()
+    );
+}
+
+#[test]
+fn a_red_nightly_gate_files_one_soak_issue_and_never_a_second_while_open() {
+    let c = health("jobs-nightly", "nightly");
+    let _sh = FakeShed::attached(&c);
+    let green = r#"[{"databaseId":9,"conclusion":"success","url":"u9"}]"#;
+    let r = gates(fake(), "schedule", green);
+    assert_eq!(run(&c, &r, &["integration", "sendmeter", "nightly"]).0, 0);
+    assert!(!r.called("gh run view"));
+
+    let red = r#"[{"databaseId":10,"conclusion":"failure","url":"u10"}]"#;
+    let log = "soak 1\tgates\t2026-11-27T18:01:00Z FAIL  local/soak   1m02s\nsoak 1\tgates\t2026-11-27T18:01:00Z ok    core/arch\n";
+    let r = gates(fake(), "schedule", red).reply("gh run view 10 -R jirathip-dev/sendmeter --log-failed", log);
+    let (code, listed) = run(&c, &r, &["integration", "sendmeter", "nightly"]);
+    assert_eq!(code, 1, "{listed}");
+
+    let r = fake()
+        .once(NIGHTLY, 1, &listed)
+        .reply("gh issue create", &format!("{CREATED}130\n"));
+    tick(&c, NOW, &r);
+    let created = filed(&r);
+    assert_eq!(created.len(), 1, "{created:?}");
+    assert!(created[0].contains("--title soak: local/soak --body"), "{}", created[0]);
+    assert!(
+        created[0].contains("FAIL  local/soak") && created[0].contains("u10"),
+        "{}",
+        created[0]
+    );
+
+    let r = fake()
+        .once(NIGHTLY, 1, &listed)
+        .reply("gh issue create", &format!("{CREATED}131\n"));
+    tick(&c, NOW + HOUR, &r);
+    assert!(
+        r.called(NIGHTLY) && !r.called("gh issue create"),
+        "{:?}",
+        r.calls.borrow()
+    );
 }
