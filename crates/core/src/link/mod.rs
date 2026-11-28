@@ -118,7 +118,7 @@ fn poll(
     got.extend(crate::hosts::each(there, one));
     for (name, m, f) in got {
         if let Ok(Frame {
-            body: frame::Body::Report(rep),
+            body: frame::Body::Report(rep @ frame::Report { shed: None, .. }),
             ..
         }) = &f
         {

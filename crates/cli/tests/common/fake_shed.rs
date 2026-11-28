@@ -1,6 +1,6 @@
 use super::{Fake, Shared};
 use drover::runner::{Out, Runner};
-use drover::shed::proto::{Access, ErrorCode, Hello, Method, Request, Response, RpcError, VERSION};
+use drover::shed::proto::{ErrorCode, Hello, Request, Response, RpcError, VERSION};
 use drover::shed::{Shed, Wire};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -254,54 +254,73 @@ fn answer(st: &Mutex<State>, q: &Request) -> String {
     line
 }
 
-struct Scripted<'a>(Mutex<&'a mut State>);
-
-impl shed_script::Host for Scripted<'_> {
-    fn call(&self, method: &str, params: Value) -> shed_script::Call<'_> {
-        let read = Method::parse(method).is_some_and(|m| m.in_script() == Access::Read);
-        let got = if read {
-            handle(method, &params, &mut self.0.lock().unwrap())
-        } else {
-            Err(RpcError::new(ErrorCode::MethodNotFound, method))
-        };
-        Box::pin(std::future::ready(got.map_err(|e| shed_script::HostError {
-            name: "ShedError".into(),
-            code: format!("{:?}", e.code),
-            message: e.message,
-        })))
-    }
-}
-
-fn settled<F: std::future::Future>(f: F) -> F::Output {
-    let mut f = std::pin::pin!(f);
-    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-    loop {
-        if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
-            return v;
-        }
-    }
-}
-
 fn script(p: &Value, st: &mut State) -> Result<Value, RpcError> {
     if st.no_script {
         return Err(RpcError::new(ErrorCode::MethodNotFound, "script"));
     }
-    let program = shed_script::Program::parse(p["code"].as_str().unwrap_or_default()).unwrap();
-    let host = Scripted(Mutex::new(st));
-    let mut run = shed_script::vm::Run::new(&program, shed_script::vm::Limits::default(), &host);
-    let outcome = loop {
-        match run.step() {
-            shed_script::vm::Step::Done(o) => break o,
-            _ => settled(run.settle()),
-        }
-    };
-    let (logs, calls) = (run.logs().to_vec(), run.counts().calls);
-    let mut reply = json!({"logs": logs, "calls": calls, "acting": [], "ms": 0});
-    match outcome {
-        Ok(v) => reply["result"] = v,
-        Err(e) => reply["error"] = json!({"name": e.name, "message": e.message, "line": e.line, "column": e.column}),
+    if p["check"] == true {
+        return Ok(json!({"result": null, "logs": [], "calls": 0, "acting": [], "ms": 0}));
     }
-    Ok(reply)
+    assert_eq!(
+        p["code"],
+        drover::session::look::PROGRAM,
+        "the fake runs drover's one program"
+    );
+    let terms: Vec<Value> = st.terms.values().cloned().collect();
+    let mut calls = 1;
+    let mut words = serde_json::Map::new();
+    for t in terms
+        .iter()
+        .filter(|t| t["state"] == "exited" && !t["labels"]["fleet"].is_null())
+    {
+        let name = &t["name"];
+        calls += 1;
+        let screen = handle("read", &json!({"name": name, "lines": 5000}), st).ok();
+        let acp = (!t["acp"].is_null()).then(|| {
+            calls += 1;
+            handle("read", &json!({"name": name, "events": true, "n": 20}), st).ok()
+        });
+        let text = screen.map(|s| {
+            let lines: Vec<&str> = s["text"]
+                .as_str()
+                .unwrap()
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .collect();
+            lines[lines.len().saturating_sub(3)..].join("\n")
+        });
+        let quiet = ["usage", "session", "resources"];
+        let event = acp.flatten().and_then(|a| {
+            let mut said = a["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| !quiet.contains(&e["event"].as_str().unwrap_or_default()));
+            said.next_back().cloned()
+        });
+        words.insert(name.as_str().unwrap().into(), json!({"text": text, "event": event}));
+    }
+    let keys = [
+        "name",
+        "labels",
+        "cwd",
+        "keep",
+        "state",
+        "exit",
+        "pid",
+        "reported",
+        "resources",
+        "acp",
+    ];
+    let kept: Vec<Value> = (terms.iter())
+        .map(|t| {
+            let mut k: serde_json::Map<String, Value> = keys.iter().map(|&f| (f.into(), t[f].clone())).collect();
+            k.insert("cmd".into(), json!([]));
+            Value::Object(k)
+        })
+        .collect();
+    Ok(json!({"result": {"terms": kept, "words": words}, "logs": [], "calls": calls, "acting": [], "ms": 0}))
 }
 
 fn conn(c: UnixStream, st: &Mutex<State>, moved: &Condvar) {

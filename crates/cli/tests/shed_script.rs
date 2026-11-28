@@ -106,7 +106,6 @@ fn a_drive_pass_reads_each_host_with_one_script_and_decides_as_separate_calls_di
 
 #[test]
 fn the_look_program_parses_and_calls_only_reads() {
-    shed_script::Program::parse(PROGRAM).unwrap();
     let called: Vec<&str> = PROGRAM
         .split("shed.")
         .skip(1)

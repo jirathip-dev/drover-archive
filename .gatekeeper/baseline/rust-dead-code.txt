@@ -158,7 +158,6 @@ crates/core/src/limit.rs: pub const CONTINUE: no other crate names it
 crates/core/src/link/view.rs: pub fn last_word: no other crate names it
 crates/core/src/orchestrator.rs: pub const DEFAULT: no other crate names it
 crates/core/src/orchestrator.rs: pub fn account_moved: no other crate names it
-crates/core/src/orchestrator.rs: pub fn acting: no other crate names it
 crates/core/src/orchestrator.rs: pub fn actor: no other crate names it
 crates/core/src/orchestrator.rs: pub fn fleet_of: no other crate names it
 crates/core/src/orchestrator.rs: pub fn id_of: no other crate names it
