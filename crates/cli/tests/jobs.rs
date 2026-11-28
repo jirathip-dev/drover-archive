@@ -491,7 +491,7 @@ fn listed_flaky(c: &drover::Ctx) -> String {
         "gh api repos/jirathip-dev/sendmeter/actions/runs/7/artifacts",
         "gates-done\n",
     );
-    let (code, listed) = run(&c, &r, &["integration", "sendmeter", "flaky"]);
+    let (code, listed) = run(c, &r, &["integration", "sendmeter", "flaky"]);
     assert_eq!(code, 1, "{listed}");
     assert!(!r.called("gh run download"), "the run's artifact is here already");
     listed
