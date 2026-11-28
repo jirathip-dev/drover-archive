@@ -15,6 +15,7 @@ mod pass;
 pub use pass::Pass;
 mod pickup;
 mod remote;
+mod stalled;
 mod undriven;
 
 /// A fleet pass's steps in order (`drive-<fleet>.lock.step` names the running one, `pass-slow` the one its deadline hit) and the `[limits]` keys that time them.
@@ -1333,9 +1334,7 @@ fn pass(
             .filter(|_| w.who == "drive" && w.what == waiting::LESSON_CLOSE)
         {
             crate::jobs::close(ctx, cfg, r, out, (fleet, s.issue), line)?;
-        } else if pickup::asleep(ctx, cfg, r, out, f, (&events, &agents), (s, w))?
-            || pickup::stuck(ctx, cfg, out, f, (&events, &agents), (s, w))?
-        {
+        } else if pickup::stuck(ctx, cfg, out, f, (&events, &agents), (s, w))? {
         } else if w.who == "drive" {
             let gone = w.what.split_once(waiting::NO_PUSH);
             let ends =
@@ -1480,31 +1479,7 @@ fn pass(
                 catch_up(ctx, cfg, r, out, fleet)?;
             }
         } else if let Some(a) = stall::stalled(ctx, cfg, &events, sessions, w) {
-            let start = matches!(
-                &a,
-                stall::Act::Respawn(_, "failed start") | stall::Act::Escalate("START_FAILED", _)
-            );
-            if start
-                && (crate::breaker::unlanded(ctx, cfg, r, out, fleet)?
-                    || crate::breaker::failed(ctx, cfg, out, fleet, &w.lane, "no output after its spawn")?)
-            {
-                continue;
-            }
-            match a {
-                stall::Act::Respawn(role, why) => {
-                    let args = ["spawn", fleet, &n, &role, "--supersede"];
-                    let code = act(ctx, cfg, r, out, &events, (fleet, Some(s.issue), "respawn"), &args)?;
-                    if code.is_none() {
-                        let on = crate::breaker::blame(&events, &w.lane);
-                        let d = json!({"role": role, "agent": w.lane, "why": why, "failed_on": on});
-                        append(&ctx.state, &Event::new(ctx.now, fleet, Some(s.issue), "respawn", d))?;
-                    }
-                }
-                stall::Act::Escalate(code, why) => {
-                    let on = crate::breaker::blame(&events, &w.lane);
-                    escalate(ctx, cfg, out, (fleet, s.issue), (&w.lane, on), code, &why)?;
-                }
-            }
+            stalled::act(ctx, cfg, r, out, &events, w, a)?;
         } else if s.state == "blocked" && s.last_event != "no-action" {
             writeln!(out, "{fleet} #{n} no-action: {}", w.what)?;
             let d = json!({"why": w.what});
