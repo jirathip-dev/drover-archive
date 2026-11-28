@@ -476,10 +476,7 @@ fn filed(r: &Fake) -> Vec<String> {
         .collect()
 }
 
-#[test]
-fn a_new_flaky_test_files_one_issue_on_top_with_its_entry_file_and_never_a_second_while_open() {
-    let c = health("jobs-flaky", "flaky");
-    let _sh = FakeShed::attached(&c);
+fn listed_flaky(c: &drover::Ctx) -> String {
     let dir = c.state.with_file_name("gates-done-sendmeter-7");
     std::fs::create_dir_all(dir.join("flaky")).unwrap();
     std::fs::write(
@@ -497,31 +494,37 @@ fn a_new_flaky_test_files_one_issue_on_top_with_its_entry_file_and_never_a_secon
     let (code, listed) = run(&c, &r, &["integration", "sendmeter", "flaky"]);
     assert_eq!(code, 1, "{listed}");
     assert!(!r.called("gh run download"), "the run's artifact is here already");
+    listed
+}
+
+fn assert_flaky_issue(created: &[String]) {
+    assert_eq!(created.len(), 1, "{created:?}");
+    let issue = &created[0];
+    assert!(issue.contains(&format!("--title flaky: {TEST} --body")), "{issue}");
+    assert!(
+        issue.contains("`ci/tests/flaky.d/drover-link-reconnects-once.toml`"),
+        "{issue}"
+    );
+    assert!(issue.contains(ENTRY.trim_end()), "{issue}");
+    assert!(
+        issue.contains(
+            "Your first commit is that entry file alone, at that path, with `issue = <this issue's number>` added"
+        ),
+        "{issue}"
+    );
+}
+
+#[test]
+fn a_new_flaky_test_files_one_issue_on_top_with_its_entry_file_and_never_a_second_while_open() {
+    let c = health("jobs-flaky", "flaky");
+    let _sh = FakeShed::attached(&c);
+    let listed = listed_flaky(&c);
 
     let r = fake()
         .once(FLAKY, 1, &listed)
         .reply("gh issue create", &format!("{CREATED}120\n"));
     tick(&c, NOW, &r);
-    let created = filed(&r);
-    assert_eq!(created.len(), 1, "{created:?}");
-    assert!(
-        created[0].contains(&format!("--title flaky: {TEST} --body")),
-        "{}",
-        created[0]
-    );
-    assert!(
-        created[0].contains("`ci/tests/flaky.d/drover-link-reconnects-once.toml`"),
-        "{}",
-        created[0]
-    );
-    assert!(created[0].contains(ENTRY.trim_end()), "{}", created[0]);
-    assert!(
-        created[0].contains(
-            "Your first commit is that entry file alone, at that path, with `issue = <this issue's number>` added"
-        ),
-        "{}",
-        created[0]
-    );
+    assert_flaky_issue(&filed(&r));
     let events = read(&c.state).unwrap();
     assert_eq!(
         drover::queue::replay(&events, "sendmeter").first().map(|i| i.issue),
