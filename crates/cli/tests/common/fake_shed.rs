@@ -273,34 +273,45 @@ fn script(p: &Value, st: &mut State) -> Result<Value, RpcError> {
         .iter()
         .filter(|t| t["state"] == "exited" && !t["labels"]["fleet"].is_null())
     {
-        let name = &t["name"];
-        calls += 1;
-        let screen = handle("read", &json!({"name": name, "lines": 5000}), st).ok();
-        let acp = (!t["acp"].is_null()).then(|| {
-            calls += 1;
-            handle("read", &json!({"name": name, "events": true, "n": 20}), st).ok()
-        });
-        let text = screen.map(|s| {
-            let lines: Vec<&str> = s["text"]
-                .as_str()
-                .unwrap()
-                .lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty())
-                .collect();
-            lines[lines.len().saturating_sub(3)..].join("\n")
-        });
-        let quiet = ["usage", "session", "resources"];
-        let event = acp.flatten().and_then(|a| {
-            let mut said = a["events"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|e| !quiet.contains(&e["event"].as_str().unwrap_or_default()));
-            said.next_back().cloned()
-        });
-        words.insert(name.as_str().unwrap().into(), json!({"text": text, "event": event}));
+        let (n, said) = last_words(t, st);
+        calls += n;
+        words.insert(t["name"].as_str().unwrap().into(), said);
     }
+    let kept: Vec<Value> = terms.iter().map(kept_fields).collect();
+    Ok(json!({"result": {"terms": kept, "words": words}, "logs": [], "calls": calls, "acting": [], "ms": 0}))
+}
+
+fn last_words(t: &Value, st: &mut State) -> (u64, Value) {
+    let name = &t["name"];
+    let mut calls = 1;
+    let screen = handle("read", &json!({"name": name, "lines": 5000}), st).ok();
+    let acp = (!t["acp"].is_null()).then(|| {
+        calls += 1;
+        handle("read", &json!({"name": name, "events": true, "n": 20}), st).ok()
+    });
+    let text = screen.map(|s| {
+        let lines: Vec<&str> = s["text"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        lines[lines.len().saturating_sub(3)..].join("\n")
+    });
+    let quiet = ["usage", "session", "resources"];
+    let event = acp.flatten().and_then(|a| {
+        let mut said = a["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| !quiet.contains(&e["event"].as_str().unwrap_or_default()));
+        said.next_back().cloned()
+    });
+    (calls, json!({"text": text, "event": event}))
+}
+
+fn kept_fields(t: &Value) -> Value {
     let keys = [
         "name",
         "labels",
@@ -313,14 +324,9 @@ fn script(p: &Value, st: &mut State) -> Result<Value, RpcError> {
         "resources",
         "acp",
     ];
-    let kept: Vec<Value> = (terms.iter())
-        .map(|t| {
-            let mut k: serde_json::Map<String, Value> = keys.iter().map(|&f| (f.into(), t[f].clone())).collect();
-            k.insert("cmd".into(), json!([]));
-            Value::Object(k)
-        })
-        .collect();
-    Ok(json!({"result": {"terms": kept, "words": words}, "logs": [], "calls": calls, "acting": [], "ms": 0}))
+    let mut k: serde_json::Map<String, Value> = keys.iter().map(|&f| (f.into(), t[f].clone())).collect();
+    k.insert("cmd".into(), json!([]));
+    Value::Object(k)
 }
 
 fn conn(c: UnixStream, st: &Mutex<State>, moved: &Condvar) {
