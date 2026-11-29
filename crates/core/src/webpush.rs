@@ -189,6 +189,7 @@ fn post(s: &Sub, k: &SecretKey, sub: &str, body: &[u8]) -> Result<u16> {
         &args,
         body,
         std::time::Duration::from_secs(crate::config::limits().notify_secs),
+        &crate::runner::Until::NEVER,
     )?;
     Ok(o.stdout.trim().parse().unwrap_or(0))
 }
