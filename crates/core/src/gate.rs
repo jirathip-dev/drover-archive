@@ -359,7 +359,7 @@ fn verdict(
         Some(why) => Err(anyhow::anyhow!(why)),
         None => check::reap(ctx, cfg, r, Some(e), (fleet, Some(issue)), wt)
             .and_then(|_| check::remove(r, cfg, fleet, wt))
-            .and_then(|()| term::close(ctx, r, pane).map(drop)),
+            .and_then(|_| term::close(ctx, r, pane).map(drop)),
     };
     let kind = if gone.is_ok() { "lane-closed" } else { "lane-kept" };
     let reason = gone.map_or_else(|why| format!("{wt}: {why:#}"), |()| "verdict recorded".into());
@@ -824,8 +824,9 @@ pub(crate) fn run_checks<'a>(
     let hit = |c: &&Check| c.when.is_empty() || c.when.iter().any(&glob);
     cs.iter().filter(hit).find_map(|c| {
         let sh = heavy.check(exe, &c.run, &wt.to_string_lossy());
-        let limit = std::time::Duration::from_secs(crate::config::limits().gate_check_minutes * 60);
-        let o = r.run_for("sh", &sh, "", limit).unwrap_or_default();
+        let limit = crate::gate_clock::backstop(&crate::config::limits(), heavy.wait_minutes);
+        let o = crate::gate_clock::Clocked::new(r, heavy.wait_minutes).run_for("sh", &sh, "", limit);
+        let o = o.unwrap_or_default();
         (o.code != 0).then(|| (c, format!("{}{}", o.stdout, o.stderr)))
     })
 }

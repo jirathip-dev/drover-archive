@@ -55,17 +55,36 @@ fn take_over(r: &dyn Runner, addr: &str, secs: u64) -> Result<TcpListener> {
     }
 }
 
-/// `serve`; `handover`: take over a predecessor's listeners and hand them to a successor (`crate::handover`).
-pub fn board(ctx: &Ctx, r: &dyn Runner, addr: &str, read_only: bool, handover: bool) -> Result<()> {
-    let mut got = if handover { crate::runner::inherited() } else { vec![] }.into_iter();
-    let inherited = got.len() > 0;
+fn first_listener(
+    ctx: &Ctx,
+    r: &dyn Runner,
+    addr: &str,
+    handover: bool,
+    got: &mut impl Iterator<Item = TcpListener>,
+) -> Result<Option<TcpListener>> {
     let l = match got.next().map_or_else(|| TcpListener::bind(addr), Ok) {
         Ok(l) => l,
         Err(e) if handover && e.kind() == std::io::ErrorKind::AddrInUse => match held(ctx, r, addr, e)? {
             Some(l) => l,
-            None => return Ok(()),
+            None => return Ok(None),
         },
         Err(e) => return Err(e.into()),
+    };
+    let secs = Config::kept(ctx).unwrap_or_default().limits.serve_handover_secs;
+    let sock = crate::update::serve_sock(ctx, l.local_addr()?.port());
+    if let Some(pid) = handover.then(|| crate::update::sock_owner(&sock, secs)).flatten() {
+        drover_core::stderr!("drover serve: pid {pid} serves {addr} with no handover under way; exiting");
+        return Ok(None);
+    }
+    Ok(Some(l))
+}
+
+/// `serve`; `handover`: take over a predecessor's listeners and hand them to a successor (`crate::handover`).
+pub fn board(ctx: &Ctx, r: &dyn Runner, addr: &str, read_only: bool, handover: bool) -> Result<()> {
+    let mut got = if handover { crate::runner::inherited() } else { vec![] }.into_iter();
+    let inherited = got.len() > 0;
+    let Some(l) = first_listener(ctx, r, addr, handover, &mut got)? else {
+        return Ok(());
     };
     let mode = if read_only { "read-only view" } else { "phone page" };
     drover_core::stderr!("drover serve: {mode} on http://{}/", l.local_addr()?);

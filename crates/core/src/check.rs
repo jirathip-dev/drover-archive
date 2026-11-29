@@ -22,12 +22,14 @@ use std::sync::Arc;
 
 mod fire;
 mod idle;
+mod remove;
 mod settle;
 mod stranded;
 mod sweep;
 mod unset;
 
 use idle::{busy, idle, Idle};
+pub use remove::remove;
 use sweep::{disabled, sweep_off};
 pub use sweep::{drop_scratch, sweep, Sweep};
 
@@ -553,7 +555,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
             emit(&ctx.state, cfg, ev)?;
         }
     }
-    health(ctx, cfg, out, &events)?;
+    health(ctx, cfg, out, &events).and_then(|()| crate::update::stop_extra_serves(ctx, cfg, r))?;
     if let Some(a) = &agents {
         leftovers(ctx, cfg, r, a, true)?;
     }
@@ -998,14 +1000,13 @@ pub fn clean_all(
             writeln!(out, "would remove {shown} (pane {pane}, {}#{n} {why})", e.fleet)?;
             continue;
         }
-        if let Err(err) = remove(&on, cfg, &e.fleet, wt) {
-            tally(out, &shown, e, &err, &mut tallies)?;
+        let Some(unstuck) = remove::tallied((ctx, cfg, out), &on, e, (wt, &shown), &mut tallies)? else {
             continue;
-        }
+        };
         if !pane.is_empty() {
             term::close(ctx, &on, pane).ok();
         }
-        let mut d = json!({"worktree": wt, "pane": pane, "why": why});
+        let mut d = json!({"worktree": wt, "pane": pane, "why": why, "unstuck": unstuck});
         if on.machine.is_none() {
             crate::providers::remove_tmp(&stray_roots(cfg), wt);
             if let Some(f) = crate::heavy::forget(r, wt) {
@@ -1076,14 +1077,6 @@ pub fn clean_all(
 fn pr_head<'a>(events: &'a [Event], fleet: &str, n: u64) -> Option<&'a str> {
     let m = events.iter().rfind(|m| m.is("merged", fleet, n))?;
     m.str("verdict_sha").filter(|s| !s.is_empty())
-}
-
-fn tally(out: &mut dyn Write, shown: &str, e: &Event, err: &anyhow::Error, tallies: &mut (usize, usize)) -> Result<()> {
-    let dirty = format!("{err:#}").contains("contains modified or untracked files");
-    *if dirty { &mut tallies.0 } else { &mut tallies.1 } += 1;
-    let what = if dirty { "keep" } else { "failed" };
-    let agent = e.str("agent").unwrap_or_default();
-    Ok(writeln!(out, "{what} {shown}: {err:#} → drover clean --lane {agent}")?)
 }
 
 const IDLE: &str = "idle-merged";
@@ -1524,7 +1517,7 @@ pub fn strays(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, yes: bool) -> Result
             }
         }
     }
-    Ok(())
+    Ok(write!(out, "{}", crate::roots::caches(ctx, cfg))?)
 }
 
 const TRIM: &str = r#"o=$1 b=$2; shift 2; r=$o; case $r in "~/"*) r=$HOME/${r#"~/"};; esac
@@ -1616,7 +1609,7 @@ pub fn reclaim(ctx: &Ctx, cfg: &Config, r: &dyn Runner, o: &mut dyn Write, i: &m
     total += sweep_off(ctx, cfg, r, o, &disabled(ctx, cfg, r), !yes)?;
     total += sweep::hosts(ctx, cfg, r, o, if yes { Sweep::Apply } else { Sweep::Preview })?;
     let done = if yes { "freed" } else { "reclaimable" };
-    writeln!(o, "{:.2} GB {done} {NOTE}", gb(total))?;
+    writeln!(o, "{}{:.2} GB {done} {NOTE}", crate::roots::caches(ctx, cfg), gb(total))?;
     if yes {
         return Ok(());
     }
@@ -1640,7 +1633,7 @@ fn touched(r: &dyn Runner, wt: &Path) -> Option<u64> {
 }
 
 #[expect(clippy::as_conversions, reason = "u64 to f64 has no std From; display only")]
-fn gb(bytes: u64) -> f64 {
+pub fn gb(bytes: u64) -> f64 {
     bytes as f64 / 1_073_741_824.0
 }
 
@@ -1826,26 +1819,6 @@ fn closed_in<'a>(
             |c| c.into_iter().map(|c| c.0).collect(),
         )
     })
-}
-
-/// Remove worktree `wt`, forced: its caller found nothing unsaved there, or saved it to `wip/`; what is left is lane scratch.
-pub fn remove(r: &On, cfg: &Config, fleet: &str, wt: &str) -> Result<()> {
-    for f in own_files() {
-        r.remove(&Path::new(wt).join(f)).context(format!("removing {f}"))?;
-    }
-    for d in SHOT_DIRS.iter().map(|d| Path::new(wt).join(d)) {
-        match r.machine {
-            None if d.is_dir() => std::fs::remove_dir_all(&d).context(format!("removing {}", d.display()))?,
-            None => {}
-            Some(_) => drop(ok(r, "rm", &["-rf", &d.to_string_lossy()])?),
-        }
-    }
-    let local = match r.machine {
-        None => cfg.fleet(fleet)?.local_path().to_string_lossy().into_owned(),
-        Some(_) => wt.into(),
-    };
-    ok(r, "git", &["-C", &local, "worktree", "remove", "--force", wt])?;
-    Ok(())
 }
 
 fn spawned<'a>(events: &'a [Event], agent: &str, host: Option<&str>) -> Result<&'a Event> {

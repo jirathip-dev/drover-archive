@@ -44,6 +44,7 @@ pub const STEPS: [(&str, &[&str]); 4] = [
             "ci_stuck_minutes",
             "ci_flaky_retries",
             "gate_check_minutes",
+            "gate_check_max_minutes",
             "job_max",
         ],
     ),

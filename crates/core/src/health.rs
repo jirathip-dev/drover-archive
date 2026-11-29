@@ -23,36 +23,41 @@ struct Sighting {
     test: String,
 }
 
-fn workflow(r: &dyn Runner) -> Option<String> {
+fn workflows(r: &dyn Runner) -> Vec<String> {
     let hits = ok(r, "git", &["grep", "-l", GATES, "--", ".github/workflows"]).unwrap_or_default();
-    hits.lines().next().and_then(|p| p.rsplit('/').next()).map(String::from)
+    hits.lines()
+        .filter_map(|p| p.rsplit('/').next())
+        .map(String::from)
+        .collect()
 }
 
 fn last_run(cfg: &Config, r: &dyn Runner, fleet: &str, event: &str) -> Result<Option<Run>> {
     let f = cfg.fleet(fleet)?;
-    let Some(wf) = workflow(r) else {
-        return Ok(None);
-    };
-    let a = [
-        "run",
-        "list",
-        "-R",
-        &f.repo,
-        "-w",
-        &wf,
-        "-b",
-        &f.integration,
-        "-e",
-        event,
-        "-s",
-        "completed",
-        "-L",
-        "1",
-        "--json",
-        "databaseId,conclusion,url",
-    ];
-    let runs: Vec<Run> = serde_json::from_value(json(r, "gh", &a)?)?;
-    Ok(runs.into_iter().next())
+    for wf in workflows(r) {
+        let a = [
+            "run",
+            "list",
+            "-R",
+            &f.repo,
+            "-w",
+            &wf,
+            "-b",
+            &f.integration,
+            "-e",
+            event,
+            "-s",
+            "completed",
+            "-L",
+            "1",
+            "--json",
+            "databaseId,conclusion,url",
+        ];
+        let runs: Vec<Run> = serde_json::from_value(json(r, "gh", &a)?)?;
+        if let Some(run) = runs.into_iter().next() {
+            return Ok(Some(run));
+        }
+    }
+    Ok(None)
 }
 
 fn item(out: &mut dyn Write, item: &str, report: &str) -> Result<()> {
