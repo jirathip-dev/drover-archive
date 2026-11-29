@@ -128,7 +128,7 @@ fn drive_retries_an_undelivered_answer_until_it_lands_or_the_lane_is_gone() {
     };
     assert!(page(&Fake::default()).contains("answer q1 not delivered: "));
 
-    let asked = || sh.all("get").iter().filter(|p| p["name"] == LANE).count();
+    let asked = || sh.all("get").iter().filter(|p| p["name"] == LANE).count() + sh.all("script").len();
     let before = asked();
     run(&c, &Fake::default(), &["drive"]);
     assert!(asked() > before, "{:?}", sh.methods());

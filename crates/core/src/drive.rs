@@ -15,6 +15,11 @@ mod pass;
 pub use pass::Pass;
 mod pickup;
 mod remote;
+pub(crate) mod retry;
+pub use retry::{backoff, retrying};
+pub(crate) use retry::{failed_start, failures, same_run};
+use retry::{failed_to_start, stuck_start};
+mod stalled;
 mod undriven;
 
 /// A fleet pass's steps in order (`drive-<fleet>.lock.step` names the running one, `pass-slow` the one its deadline hit) and the `[limits]` keys that time them.
@@ -122,6 +127,9 @@ pub fn markers(ctx: &Ctx, cfg: &Config, r: &dyn Runner, remove: bool) -> (Vec<St
         );
         if remove && crate::db::release(&ctx.state, &l.key, Some(&l)) {
             append(&ctx.state, &e).ok();
+            if let Some(n) = n.filter(|_| spawn.is_some() && !crate::starts::ended(&ev, &l)) {
+                stuck_start(ctx, cfg, &ev, (fleet, n), &l).ok();
+            }
         }
         stale.push(e);
     }
@@ -418,39 +426,6 @@ fn admit(ctx: &Ctx, r: &dyn Runner, host: &str) -> Result<Lock> {
     Ok(Lock(ctx.state.clone(), l))
 }
 
-pub(crate) fn failures<'a>(ev: &'a [Event], fleet: &str, n: u64) -> Vec<&'a Event> {
-    let mine = ev.iter().rev().filter(|e| e.fleet == fleet && e.issue == Some(n));
-    let mut v: Vec<&Event> = mine
-        .take_while(|e| e.kind != "spawn")
-        .filter(|e| e.kind == "spawn-error" && !crate::slo::cwd_gone(e.str("error")))
-        .filter(|e| !e.str("error").is_some_and(|x| x.contains(crate::hosts::OFFLINE)))
-        .collect();
-    v.reverse();
-    v
-}
-
-pub(crate) fn same_run<'a>(f: &[&'a Event]) -> Option<(usize, &'a str)> {
-    let last = f.last()?;
-    let same = |e: &&&Event| e.str("error") == last.str("error") && e.str("head") == last.str("head");
-    Some((f.iter().rev().take_while(same).count(), last.str("error")?))
-}
-
-/// A spawn whose last attempt failed with the same error as the one before waits before its next try: 5 min, doubling to 1 h. A first or changed error, or a new push, retries at once (a kick never waits). (secs left, error).
-pub fn backoff(ctx: &Ctx, ev: &[Event], fleet: &str, n: u64) -> Option<(u64, String)> {
-    let f = failures(ev, fleet, n);
-    let (k, error) = same_run(&f)?;
-    let last = f.last()?;
-    let pushed = gh::cached_pr(ctx, fleet, n).at("headRefOid").as_str() != last.str("head");
-    let wait = (300u64 << k.checked_sub(2)?.min(4)).min(3600);
-    let left = (last.ts + wait).saturating_sub(ctx.now);
-    (!pushed && left > 0).then(|| (left, error.to_string()))
-}
-
-/// `retrying in Nm: <error>` while `fleet` #`n` backs off.
-pub fn retrying(ctx: &Ctx, ev: &[Event], fleet: &str, n: u64) -> Option<String> {
-    backoff(ctx, ev, fleet, n).map(|(left, e)| format!("retrying in {}m: {e}", left.div_ceil(60)))
-}
-
 /// Passes run (the fast job started one within 10 min) and `fleet` #`n`'s last try waited only for a spawn slot: the line naming how many failing retries hold them.
 pub fn slot_wait(ctx: &Ctx, ev: &[Event], fleet: &str, n: u64) -> Option<String> {
     (ctx.now < fast_step(ctx)?.0 + 600).then_some(())?;
@@ -601,7 +576,7 @@ fn wait(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, lock: &str, fleet: &str)
 
 /// `drover drive`, the fast job and the tick's: each `[hosts]` machine added to shed, roots, offline hosts, every host with no fresh word polled at once, the runtime canary, stale panes, duplicates and the SLOs, then each fleet's pass started as its own process; it waits for none.
 pub fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<()> {
-    let t0 = crate::clock::instant();
+    let (t0, _pass) = (crate::clock::instant(), crate::session::look::open());
     std::fs::create_dir_all(state_dir(ctx))?;
     let stamp = ctx.state.with_file_name("drive-fast.at");
     std::fs::write(&stamp, ctx.now.to_string()).ok();
@@ -726,7 +701,7 @@ fn deadline(ctx: &Ctx, cfg: &Config, fleet: &str, kick: Option<u64>) -> std::syn
 
 /// Fleet `fleet`'s pass under `drive-<fleet>.lock` (a kick's: its issue alone, under the kick's lock); `manual`: a press, which waits out a pass that holds it.
 pub fn drive(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str, manual: bool) -> Result<()> {
-    cfg.fleet(fleet)?;
+    let _pass = cfg.fleet(fleet).map(|_| crate::session::look::open())?;
     std::fs::create_dir_all(state_dir(ctx))?;
     let lock = format!("drive-{fleet}.lock");
     let _held = match KICK.get() {
@@ -1333,9 +1308,7 @@ fn pass(
             .filter(|_| w.who == "drive" && w.what == waiting::LESSON_CLOSE)
         {
             crate::jobs::close(ctx, cfg, r, out, (fleet, s.issue), line)?;
-        } else if pickup::asleep(ctx, cfg, r, out, f, (&events, &agents), (s, w))?
-            || pickup::stuck(ctx, cfg, out, f, (&events, &agents), (s, w))?
-        {
+        } else if pickup::stuck(ctx, cfg, out, f, (&events, &agents), (s, w))? {
         } else if w.who == "drive" {
             let gone = w.what.split_once(waiting::NO_PUSH);
             let ends =
@@ -1480,31 +1453,7 @@ fn pass(
                 catch_up(ctx, cfg, r, out, fleet)?;
             }
         } else if let Some(a) = stall::stalled(ctx, cfg, &events, sessions, w) {
-            let start = matches!(
-                &a,
-                stall::Act::Respawn(_, "failed start") | stall::Act::Escalate("START_FAILED", _)
-            );
-            if start
-                && (crate::breaker::unlanded(ctx, cfg, r, out, fleet)?
-                    || crate::breaker::failed(ctx, cfg, out, fleet, &w.lane, "no output after its spawn")?)
-            {
-                continue;
-            }
-            match a {
-                stall::Act::Respawn(role, why) => {
-                    let args = ["spawn", fleet, &n, &role, "--supersede"];
-                    let code = act(ctx, cfg, r, out, &events, (fleet, Some(s.issue), "respawn"), &args)?;
-                    if code.is_none() {
-                        let on = crate::breaker::blame(&events, &w.lane);
-                        let d = json!({"role": role, "agent": w.lane, "why": why, "failed_on": on});
-                        append(&ctx.state, &Event::new(ctx.now, fleet, Some(s.issue), "respawn", d))?;
-                    }
-                }
-                stall::Act::Escalate(code, why) => {
-                    let on = crate::breaker::blame(&events, &w.lane);
-                    escalate(ctx, cfg, out, (fleet, s.issue), (&w.lane, on), code, &why)?;
-                }
-            }
+            stalled::act(ctx, cfg, r, out, &events, w, a)?;
         } else if s.state == "blocked" && s.last_event != "no-action" {
             writeln!(out, "{fleet} #{n} no-action: {}", w.what)?;
             let d = json!({"why": w.what});
@@ -2116,9 +2065,7 @@ fn act(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev: &[Event
             .next()
             .unwrap_or_default();
         let error = why.split("; closed ").next().unwrap_or(why);
-        let head = gh::cached_pr(ctx, fleet, n).at("headRefOid").clone();
-        let d = json!({"step": step, "error": error, "head": head});
-        append(&ctx.state, &Event::new(ctx.now, fleet, Some(n), "spawn-error", d))?;
+        failed_to_start(ctx, cfg, (fleet, n, c.get(3).copied().unwrap_or_default()), step, error)?;
     }
     let outcome = match code {
         None if kicks && issue.is_some() => "pending",
