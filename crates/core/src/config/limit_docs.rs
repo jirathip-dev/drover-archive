@@ -320,7 +320,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "serve_handover_secs",
-        "how long serve waits for a held port's serve to answer, hand over, or let go of the port (#1244)",
+        "how long serve waits for a held port's serve to answer, hand over, or let go of the port (#1244), and a handover's successor to take over before it exits (#1930)",
     ),
     (
         "serve_mem_mb",

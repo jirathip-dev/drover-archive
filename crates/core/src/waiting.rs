@@ -18,6 +18,8 @@ pub struct Args {
     #[arg(help = "Each issue's flow state, condition and table row under its line")]
     #[arg(long)]
     pub flow: bool,
+    #[arg(long, hide = true)]
+    pub compare: bool,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields = nullable))]

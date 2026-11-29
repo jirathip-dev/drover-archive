@@ -15,12 +15,13 @@ import or a device change is all or nothing) and **leases** (a lock can no longe
 
 | Table | What |
 |---|---|
-| `events` | the log: `seq`, `ts`, `fleet`, `issue`, `type`, the event's JSON, `archived`; indexed by (fleet, issue) and type |
+| `events` | the log: `seq`, `ts`, `fleet`, `issue`, `type`, the event's JSON, `archived`; indexed by (fleet, issue, type), type, a fleet-level row's (type, fleet, seq) and a chat message's thread |
 | `leases` | every lock and marker: `drive-<fleet>.lock`, `admit-<host>.lock`, `drive-<fleet>-<n>.lock`, `kick-<fleet>-<n>.lock` and `.queued` (a kick waiting for its fleet's runner), `kicks-<fleet>.lock` (#1749: the fleet's one kick runner), `spawn-<fleet>-<n>.pending`, `job-<fleet>-<i>.lock` (a job slot), `merge-<fleet>.lock` |
 | `devices`, `push` | paired phones and web push subscriptions (were `serve/devices.json`, `webpush/subs.json`) |
 | `snapshot` | `board`: #337's reads; `archived`: the last compaction's stamp |
 | `processed` | #509: the trigger ids (`kick --id`: a verdict's sha, a decision) already driven, each driven once |
-| `issues`, `lanes`, `asks` | #978: the current state, one row per issue, lane (its latest `spawn`) and ask (with its ending), updated in the transaction that appends each event; `drover archive-events --rebuild` makes them again from every event |
+| `issues`, `lanes`, `asks` | #978: the current state, one row per issue, lane (its latest `spawn`, keyed by fleet, issue and agent) and ask (with its ending), updated in the transaction that appends each event; `drover archive-events --rebuild` makes them again from every event |
+| `pulses` | #1940: the newest event of each heartbeat key (kind, fleet, issue, agent, step), of each thread's messages and reads, and every `gone` stamp, by `seq`; written in the same transaction; `archive-events` drops a row whose event it moved |
 
 **Hot database and archive (#978):** `tick` runs `drover archive-events` once a day, after drive: `drive-pass`, `driven`
 and `kick` rows over 48 h are deleted; a merged or closed issue's events over 14 days old are appended to
@@ -28,6 +29,19 @@ and `kick` rows over 48 h are deleted; a merged or closed issue's events over 14
 issue's events and the last 14 days stay. `history` (`drover why`, `drover lesson digest`) reads the archive and
 the database together. A `build-cloned` event keeps its `cp` errors in `cache/build-cloned/<sha256>.txt` and names
 that file in `errors_ref`.
+
+**Two views of the log (#1940, `crates/core/src/view.rs`):** no read walks `events`. `events::working` fills its log
+from the tables first, then takes events only by `seq`, by issue or by kind (`db::view_sql`, `db::lanes_sql`; a test
+reads each statement's plan). The **working set**, the default on every thread, is the tail (the last 10,000 events),
+every event of an issue not done, the non-heartbeat events of an issue in the tail, the `pulses` rows, the kept kinds
+(`view::KEPT`, `ask-*`) of a done issue that is not settled, and every fleet-level event but heartbeats and the old
+messages of archived threads. The **live view** is the working set less two things: of the fleet-level history only
+the fact kinds (`view/facts.rs`: the queue, pauses, epics, roots, threads…), and of the done issues only those the
+caller shows; it adds the open asks. `status`, `waiting`, `board`, `next` and `queue ls` enter it with a guard at
+their top (`view::showing`, `view::live`); `view::whole()` keeps a thread on the working set. Drive's scan runs on
+both until its cut-over, acting on the working set's rows and logging one `view-disagree` per issue and pair of lines
+that differ (a log of at most 10,000 events skips it: both views hold every event there); `drover waiting
+--compare` prints the same difference.
 
 **Retry-safe side effects (#509, `crates/core/src/action.rs`):** spawn, supersede and merge log an `intent` with a
 stable `action_id` (`<fleet>#<issue>:<step>@<key>`; key: the head sha for a merge, the role and the issue's last

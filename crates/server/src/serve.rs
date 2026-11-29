@@ -1203,7 +1203,7 @@ impl<'a> Server<'a> {
                 let f = form(&format!("f={f}")).remove("f").unwrap_or_default();
                 let n = n.parse().unwrap_or(0);
                 let ask = |e: &Event| crate::design::is_ask(e) && e.fleet == f && e.issue == Some(n) && q.is_none_or(|q| e.str("id") == Some(q));
-                let ev = crate::events::since(&ctx.state, &["needs-decision", "design-review"], 0).unwrap_or_default();
+                let ev = crate::events::issue(&ctx.state, (&f, n), &["needs-decision", "design-review"]).unwrap_or_default();
                 let k = ev.iter().rposition(ask);
                 let at = k.and_then(|k| chat::files_of(ev.get(k)?).nth(i.parse().ok()?)?.at("path").as_str().map(String::from));
                 let sha = k.filter(|_| q.is_some()).and_then(|k| ev.get(..k)?.iter().rfind(|e| e.is("design-review", &f, n))?.str("sha"));
@@ -1213,8 +1213,8 @@ impl<'a> Server<'a> {
                 let mut it = p[6..].splitn(4, '/');
                 let (f, n, i, sha) = (it.next().unwrap_or_default(), it.next().unwrap_or_default(), it.next().unwrap_or_default(), it.next().filter(|s| !s.is_empty()));
                 let f = form(&format!("f={f}")).remove("f").unwrap_or_default();
-                let ev = crate::events::since(&ctx.state, &["spawn", "verdict"], 0).unwrap_or_default();
-                let shots = n.parse().map(|n| crate::verify::served(&ev, (f.as_str(), n), sha)).unwrap_or_default();
+                let ev = |n| crate::events::issue(&ctx.state, (&f, n), &["spawn", "verdict"]).unwrap_or_default();
+                let shots = n.parse().map(|n| crate::verify::served(&ev(n), (f.as_str(), n), sha)).unwrap_or_default();
                 let at = i.parse().ok().and_then(|i: usize| shots.into_iter().nth(i));
                 self.round_file(sha, at.map(|(_, p)| p.display().to_string()), "no such screenshot\n")
             }

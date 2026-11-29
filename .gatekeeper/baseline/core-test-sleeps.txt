@@ -152,8 +152,6 @@ crates/cli/tests/overloaded.rs: thread::sleep( #1
 crates/cli/tests/page_drafts.rs: thread::sleep( #1
 crates/cli/tests/parity_webkit.rs: SystemTime::now( #1
 crates/cli/tests/parity_webkit.rs: thread::sleep( #1
-crates/cli/tests/pass_budget.rs: Instant::now( #1
-crates/cli/tests/pass_budget.rs: Instant::now( #2
 crates/cli/tests/pass_profile.rs: Instant::now( #1
 crates/cli/tests/readme.rs: Instant::now( #1
 crates/cli/tests/readme.rs: Instant::now( #2
