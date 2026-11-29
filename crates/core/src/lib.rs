@@ -32,6 +32,7 @@ pub mod epic;
 pub mod events;
 pub mod flow;
 pub mod gate;
+pub mod gate_clock;
 pub mod gatekeeper;
 pub mod gh;
 pub mod guard;

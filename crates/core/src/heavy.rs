@@ -342,6 +342,8 @@ fn matches(ps: &[String], p: &Part) -> bool {
     p.flat().iter().any(|p| ps.iter().any(|q| hits(q, &p.plain())))
 }
 
+pub(crate) const WAIT_MINUTES: u64 = 30;
+
 /// The kind whose `[remote.<kind>]` route a fleet's gate checks, done checks and `drover hold` take.
 pub const GATE_KIND: &str = "cargo";
 
@@ -352,7 +354,7 @@ impl Heavy {
             kinds: f.heavy_kinds(),
             max: h.and_then(|h| h.heavy_max).unwrap_or(3),
             kind_max: h.map(|h| h.heavy_kind_max.clone()).unwrap_or_default(),
-            wait_minutes: h.and_then(|h| h.heavy_wait_minutes).unwrap_or(30),
+            wait_minutes: h.and_then(|h| h.heavy_wait_minutes).unwrap_or(WAIT_MINUTES),
             routes: f.remote.clone(),
             never: f.never_routed(),
         }
@@ -630,12 +632,33 @@ fn admitted(dir: &Path, me: &str, max: usize) -> bool {
 pub fn run(
     r: &dyn crate::runner::Runner,
     dir: &Path,
-    mut me: Ticket,
+    me: Ticket,
     max: usize,
     wait_minutes: u64,
     busy: &dyn Fn() -> Option<String>,
     late: impl FnOnce(&Ticket, &str) -> Option<i32>,
 ) -> Result<i32> {
+    let exec = |me: &Ticket| r.attached("bash", &["-c".into(), me.cmd.clone()]);
+    run_with(dir, me, (max, wait_minutes), busy, late, exec)
+}
+
+fn waited(mark: char) {
+    if let Some(f) = crate::config::env(crate::gate_clock::WAITS) {
+        let line = format!("{mark} {}\n", crate::now());
+        let file = std::fs::OpenOptions::new().create(true).append(true).open(f);
+        file.and_then(|mut f| f.write_all(line.as_bytes())).ok();
+    }
+}
+
+fn run_with(
+    dir: &Path,
+    mut me: Ticket,
+    (max, wait_minutes): (usize, u64),
+    busy: &dyn Fn() -> Option<String>,
+    late: impl FnOnce(&Ticket, &str) -> Option<i32>,
+    exec: impl FnOnce(&Ticket) -> Result<i32>,
+) -> Result<i32> {
+    waited('w');
     std::fs::create_dir_all(dir)?;
     let guard = File::create(dir.join(".lock"))?;
     guard.lock()?;
@@ -669,6 +692,7 @@ pub fn run(
             if let Some(code) = late.take().and_then(|f| f(&me, why.as_deref().unwrap_or_default())) {
                 guard.unlock()?;
                 std::fs::remove_file(&path).ok();
+                waited('r');
                 return Ok(code);
             }
         }
@@ -676,6 +700,7 @@ pub fn run(
             me.running = true;
             save(&mut mine, &me)?;
             guard.unlock()?;
+            waited('r');
             break;
         }
         guard.unlock()?;
@@ -686,7 +711,7 @@ pub fn run(
         };
         crate::clock::sleep(pause);
     }
-    let code = r.attached("bash", &["-c".into(), me.cmd.clone()]);
+    let code = exec(&me);
     std::fs::remove_file(&path).ok();
     code
 }
@@ -728,8 +753,19 @@ pub fn hold(ctx: &crate::Ctx, r: &dyn crate::runner::Runner, wait: u64, cmd: &[S
             .map(|(code, why)| format!("{code}: {why}"))
     };
     let dir = ctx.state.with_file_name("heavy");
-    run(r, &dir, me, max, wait, &busy, |_, why| {
+    let late = |_: &Ticket, why: &str| {
         crate::stderr!("drover hold: waited {wait} min, not run: {why}");
         Some(75)
-    })
+    };
+    let exec = |me: &Ticket| {
+        let limits = crate::config::limits();
+        let w = crate::gate_clock::Watch::new(&limits, &crate::gate_clock::local_load, None);
+        let args = ["-c".into(), me.cmd.clone()];
+        let code = r.attached_until("bash", &args, crate::gate_clock::backstop(&limits, 0), &|| w.stop())?;
+        if code == 124 && w.stopped() {
+            crate::stderr!("drover hold: {}", w.why());
+        }
+        Ok(code)
+    };
+    run_with(&dir, me, (max, wait), &busy, late, exec)
 }
