@@ -127,20 +127,6 @@ pub(crate) fn cache_env(cfg: &Config, root: &Path) -> Vec<(String, String)> {
     vars.into_iter().flatten().map(|(k, v)| (k.into(), v)).collect()
 }
 
-pub(crate) fn lane_caches(
-    ctx: &Ctx,
-    cfg: &Config,
-    f: &crate::config::Fleet,
-    placed: Option<&crate::hosts::Placed>,
-) -> Vec<(String, String)> {
-    let root = placed.map_or(ctx.worktrees.as_path(), |pl| pl.root.as_path());
-    let own = |k: &String| f.env.contains_key(k) || f.shared_cache.contains_key(k);
-    let here = placed.is_none_or(|pl| pl.machine.is_none());
-    (cache_env(cfg, root).into_iter())
-        .filter(|v| here && !own(&v.0))
-        .collect()
-}
-
 /// #1641: a `shared cache <dir>: <GB> (kept)` line for each shared cache folder on this host's roots.
 pub fn caches(ctx: &Ctx, cfg: &Config) -> String {
     let dirs = local(ctx, cfg)
