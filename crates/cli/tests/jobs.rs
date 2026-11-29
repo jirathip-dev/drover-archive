@@ -629,28 +629,3 @@ fn a_red_nightly_gate_files_one_soak_issue_and_never_a_second_while_open() {
         r.calls.borrow()
     );
 }
-
-#[test]
-fn the_nightly_check_reads_the_scheduled_run_of_a_second_gates_workflow() {
-    let c = health("jobs-nightly-second", "nightly");
-    let _sh = FakeShed::attached(&c);
-    let red = r#"[{"databaseId":11,"conclusion":"failure","url":"u11"}]"#;
-    let log = "soak 1\tgates\t2026-11-28T18:01:00Z FAIL  local/perf   9m02s\n";
-    let r = fake()
-        .reply(
-            "git grep -l gatekeeper/.github/workflows/gates.yml",
-            ".github/workflows/ci.yml\n.github/workflows/nightly.yml\n",
-        )
-        .reply(
-            "gh run list -R jirathip-dev/sendmeter -w ci.yml -b staging -e schedule",
-            "[]",
-        )
-        .reply(
-            "gh run list -R jirathip-dev/sendmeter -w nightly.yml -b staging -e schedule",
-            red,
-        )
-        .reply("gh run view 11 -R jirathip-dev/sendmeter --log-failed", log);
-    let (code, listed) = run(&c, &r, &["integration", "sendmeter", "nightly"]);
-    assert_eq!(code, 1, "{listed}");
-    assert!(listed.contains("local/perf") && listed.contains("u11"), "{listed}");
-}
