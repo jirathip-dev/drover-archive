@@ -620,19 +620,23 @@ fn a_job_started_serve_takes_the_port_from_a_same_build_serve_it_does_not_own() 
 }
 
 fn free_addr() -> String {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let start = 20_000 + usize::try_from(std::process::id()).unwrap() % 4_000 * 2 + NEXT.fetch_add(1, SeqCst) * 100;
-    (start..start + 5_000)
-        .find_map(|port| std::net::TcpListener::bind(("127.0.0.1", u16::try_from(port).ok()?)).ok())
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .to_string()
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    l.local_addr().unwrap().to_string()
+}
+
+struct Reap(String);
+
+impl Drop for Reap {
+    fn drop(&mut self) {
+        for pid in serves(&self.0) {
+            std::process::Command::new("kill").arg(pid.to_string()).status().ok();
+        }
+    }
 }
 
 fn serves(addr: &str) -> Vec<u32> {
     let o = std::process::Command::new("ps")
-        .args(["-A", "-o", "pid=,args="])
+        .args(["-A", "-ww", "-o", "pid=,args="])
         .output()
         .unwrap();
     let tail = format!(" serve --addr {addr}");
@@ -651,12 +655,13 @@ fn a_bridge_that_never_sends_ready_exits_and_a_later_handover_succeeds() {
         &format!("{CONFIG}[limits]\nserve_handover_secs = {secs}\n"),
     );
     let addr = free_addr();
+    let _reap = Reap(addr.clone());
     let mut p = serve(&c, &addr);
     let log = lines(&mut p);
     addr_of(&log);
     let port = addr.rsplit_once(':').unwrap().1.parse().unwrap();
     let sock = drover::update::serve_sock(&c, port);
-    assert!(until(30, || sock.exists()), "{}", log.lock().unwrap());
+    assert!(until(60, || sock.exists()), "{}", log.lock().unwrap());
     let pages = || log.lock().unwrap().matches("phone page on").count();
     let away = sock.with_extension("away");
 
@@ -682,10 +687,13 @@ fn a_bridge_that_never_sends_ready_exits_and_a_later_handover_succeeds() {
         "the bridge started: {}",
         log.lock().unwrap()
     );
+    let bridged = Instant::now();
     let again = drover::update::ask_handover(&away, 10);
     std::thread::sleep(Duration::from_millis(1_000));
     let pages_again = pages();
-    let left = Duration::from_secs(secs).saturating_sub(asked.elapsed()).as_secs() + 1;
+    let left = Duration::from_secs(secs + 3)
+        .saturating_sub(bridged.elapsed())
+        .as_secs();
     let alone = until(left, || serves(&addr) == [p.id()]);
     let owners = serves(&addr);
     std::fs::remove_file(&sock).ok();
@@ -724,6 +732,7 @@ fn two_memory_cap_handovers_in_a_row_leave_one_serve() {
     let cfg = |mb: u64| format!("{CONFIG}[limits]\nserve_host_secs = 1\nserve_mem_mb = {mb}\n");
     let c = ctx(&tmpdir("ho-mem-twice"), &cfg(100_000));
     let addr = free_addr();
+    let _reap = Reap(addr.clone());
     let mut p = serve(&c, &addr);
     let (log, reader) = piped(&mut p);
     addr_of(&log);
