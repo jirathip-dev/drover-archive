@@ -45,7 +45,8 @@ Read-only: no edits, no commits, no pushes, no GitHub comments or reviews. Never
   `[trailer]` (or a form category the brief lists); `drover verdict` refuses any other blocker (`OUT_OF_SCOPE`).
 - Every other finding (bugs outside the AC, cleanups, bloat, test gaps the AC does not ask for) is a
   `- follow-up [<category>] file:line: what` line: never blocking. A PASS lands the PR with its follow-ups
-  open; drover files each one as its own queued issue on the merge.
+  open; on the merge drover appends each one to the fleet's `follow-ups: <fleet>` digest issue, not the queue
+  (#1992). Tag a bug a user could hit `[safety]`, `[robustness]` or `[correctness]`: only those get promoted.
 - Label every finding `blocking`, `non-blocking` or `follow-up` with `file:line`.
 - A finding blocks only with proof; anything else is a `non-blocking` note. Right under each
   `- blocking [<category>] file:line: what` line goes a `Proof:` block, one of:
