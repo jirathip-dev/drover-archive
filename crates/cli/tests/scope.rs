@@ -152,6 +152,40 @@ fn new_issue_spawns_one_scope_lane_with_the_line_and_screenshot_in_its_brief_and
     );
 }
 
+#[test]
+fn new_issue_sent_with_the_chip_left_at_its_shown_repo_files_under_that_repo() {
+    let c = ctx(&tmpdir("scope-chip"), CONFIG);
+    let _sh = FakeShed::attached(&c);
+    let r = Fake::default()
+        .reply("git -C", "")
+        .reply("which shed", "/opt/shed/bin/shed\n");
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    let composer = card(&req(&s, "GET", "/screens/cards", "", &ck).1)["blocks"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(composer["chips"][0]["cur"], "sendmeter", "{composer}");
+    let post = |values: Value| {
+        let a = json!({"screen": "cards", "block": "new-issue", "action": "new-issue", "values": values});
+        req(&s, "POST", "/action", &a.to_string(), &ck)
+    };
+
+    let (code, v) = post(json!({"text": LINE, "req": "new-1"}));
+    assert_eq!((code, &v["toast"]), (200, &json!("sendmeter: scoping")), "{v}");
+    let (code, v) = post(json!({"text": "a second line", "repo": "", "req": "new-2"}));
+    assert_eq!((code, &v["toast"]), (200, &json!("sendmeter: waits behind 1")), "{v}");
+    let fleets: Vec<_> = kinds(&c, "scope-request").into_iter().map(|e| e.fleet).collect();
+    assert_eq!(fleets, ["sendmeter", "sendmeter"]);
+
+    let (_, v) = post(json!({"text": LINE, "repo": "nosuch", "req": "new-3"}));
+    let said = v.to_string();
+    assert!(said.contains("pick a repo") && !said.contains("unknown fleet"), "{v}");
+    assert_eq!(kinds(&c, "scope-request").len(), 2, "an unknown repo files nothing");
+}
+
 fn running(c: &drover::Ctx, req: &str) {
     for (kind, d) in [
         ("scope-request", json!({"req": req, "text": LINE, "files": []})),
