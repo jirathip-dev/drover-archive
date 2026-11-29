@@ -18,6 +18,17 @@ pub trait Runner: Sync {
     fn run_for(&self, prog: &str, args: &[String], input: &str, _limit: Duration) -> Result<Out> {
         self.run_in(prog, args, input)
     }
+    /// `run_for` that also ends (exit 124) once `stop` answers true; it is asked every poll.
+    fn run_until(
+        &self,
+        prog: &str,
+        args: &[String],
+        input: &str,
+        limit: Duration,
+        _stop: &dyn Fn() -> bool,
+    ) -> Result<Out> {
+        self.run_for(prog, args, input, limit)
+    }
     fn sleep(&self, secs: u64) {
         crate::clock::sleep(std::time::Duration::from_secs(secs));
     }
@@ -30,6 +41,15 @@ pub trait Runner: Sync {
         use std::os::unix::process::ExitStatusExt;
         let st = here(&mut Command::new(prog)).args(args).status()?;
         Ok(st.code().or(st.signal().map(|s| 128 + s)).unwrap_or(1))
+    }
+    /// `attached` in its own process group, killed (exit 124) at `limit` or once `stop` answers true; it is asked every poll.
+    fn attached_until(&self, prog: &str, args: &[String], limit: Duration, stop: &dyn Fn() -> bool) -> Result<i32> {
+        use std::os::unix::process::{CommandExt, ExitStatusExt};
+        let start = || Ok(here(&mut Command::new(prog)).args(args).process_group(0).spawn()?);
+        match settle_until(None, limit, stop, start)? {
+            Ended::Exited(st) => Ok(st.code().or(st.signal().map(|s| 128 + s)).unwrap_or(1)),
+            Ended::TimedOut | Ended::Busy => Ok(124),
+        }
     }
     fn shed(&self) -> Option<crate::shed::Shed> {
         None
@@ -152,6 +172,16 @@ impl Runner for Real {
     fn run_for(&self, prog: &str, args: &[String], input: &str, limit: Duration) -> Result<Out> {
         self.within(prog, args, input.as_bytes(), limit)
     }
+    fn run_until(
+        &self,
+        prog: &str,
+        args: &[String],
+        input: &str,
+        limit: Duration,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Out> {
+        Self::within_until(prog, args, input.as_bytes(), limit, stop)
+    }
     fn detach(&self, exe: &str, args: &[String], log: &std::path::Path) -> Result<u32> {
         let log = std::fs::File::options().create(true).append(true).open(log)?;
         let mut c = Command::new(exe);
@@ -230,6 +260,15 @@ impl Real {
     }
     /// `run_in` with bytes on stdin, killed (exit 124) once `limit` has passed.
     pub fn within(&self, prog: &str, args: &[String], input: &[u8], limit: Duration) -> Result<Out> {
+        Self::within_until(prog, args, input, limit, &|| false)
+    }
+    fn within_until(
+        prog: &str,
+        args: &[String],
+        input: &[u8],
+        limit: Duration,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Out> {
         use std::io::Write;
         use std::process::Stdio;
         debug_assert!(!in_request(), "#859: `{prog}` started on a board request");
@@ -268,7 +307,7 @@ impl Real {
             pipes = Some((drain(c.stdout.take()), drain(c.stderr.take())));
             Ok(c)
         };
-        let ended = settle(dir.map(String::as_str), limit, start);
+        let ended = settle_until(dir.map(String::as_str), limit, stop, start);
         if let Some(p) = pid {
             running().remove(&p);
         }
@@ -605,6 +644,15 @@ impl Drop for Claim {
 
 /// `start` a call on `key` (None: no path) and watch it up to `limit`. At the limit its child is killed and abandoned, never waited on, and the caller gets `TimedOut` even when the child cannot die. No second call on `key` starts while one is in flight: it waits for it (within its own limit), or is `Busy` at once while an abandoned one lives.
 pub fn settle<P: Proc>(key: Option<&str>, limit: Duration, start: impl FnOnce() -> Result<P>) -> Result<Ended> {
+    settle_until(key, limit, &|| false, start)
+}
+
+fn settle_until<P: Proc>(
+    key: Option<&str>,
+    limit: Duration,
+    quit: &dyn Fn() -> bool,
+    start: impl FnOnce() -> Result<P>,
+) -> Result<Ended> {
     let end = crate::clock::instant() + limit;
     gone().retain_mut(|(c, _)| matches!(c.try_wait(), Ok(None)));
     let claim = match key.map(|k| Claim::take(k, end)) {
@@ -619,6 +667,9 @@ pub fn settle<P: Proc>(key: Option<&str>, limit: Duration, start: impl FnOnce() 
     {
         if let Some(st) = c.try_wait()? {
             return Ok(Ended::Exited(st));
+        }
+        if quit() {
+            break;
         }
         crate::clock::sleep(step.min(left));
         step = (step * 2).min(poll());

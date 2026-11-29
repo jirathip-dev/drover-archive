@@ -388,7 +388,7 @@ fn a_clean_done_runs_both_checks_in_the_worktree_and_logs_its_head() {
             wt.display()
         )
     );
-    assert_eq!(*r.limits.lock().unwrap(), [std::time::Duration::from_mins(30); 2]);
+    assert_eq!(*r.limits.lock().unwrap(), [std::time::Duration::from_mins(90 + 30); 2]);
     let t = kinds(&c, "turn-end").pop().unwrap();
     assert_eq!((t.str("state"), t.str("sha")), (Some("done"), Some(repo.head.as_str())));
     assert!(kinds(&c, "done-refused").is_empty());
@@ -409,7 +409,7 @@ fn a_check_that_cannot_start_or_times_out_refuses_the_done() {
     assert!(!bin.join("ran.log").exists(), "the set list replaces the defaults");
     let (out, _) = refused(&c, &ui(Git::new(&f), &bin, true), "DONE_CHECK");
     assert!(
-        out.contains("`no-such-tool-1362 --check` timed out after 30 min"),
+        out.contains("`no-such-tool-1362 --check` timed out after 0 min running (limit 30 min at load unknown; 0 min waiting for a slot not counted)"),
         "{out}"
     );
     assert_eq!(kinds(&c, "done-refused").len(), 2);
