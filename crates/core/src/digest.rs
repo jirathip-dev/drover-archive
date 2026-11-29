@@ -368,13 +368,26 @@ pub(crate) fn gather(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Writ
         }
     }
     save(ctx, cfg, r, fleet, &d)?;
-    let url = format!("https://github.com/{}/issues/{}", f.repo, d.n);
+    close_folded(ctx, cfg, r, out, fleet, d.n, &fold)
+}
+
+fn close_folded(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    fleet: &str,
+    digest: u64,
+    fold: &[(u64, String)],
+) -> Result<()> {
+    let f = cfg.fleet(fleet)?;
+    let url = format!("https://github.com/{}/issues/{}", f.repo, digest);
     let events = working(&ctx.state)?;
     let queued: Vec<u64> = crate::queue::view(&events, &crate::events::fold(&events), fleet)
         .iter()
         .map(|i| i.issue)
         .collect();
-    for (n, _) in &fold {
+    for (n, _) in fold {
         let text = format!("Folded into the follow-up digest: {url} (#1992)");
         let s = n.to_string();
         let a = [
@@ -393,9 +406,9 @@ pub(crate) fn gather(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Writ
             let rm = crate::queue::op("rm", &[*n], false, None, None, None);
             writeln!(out, "{}", crate::queue_change(ctx, cfg, fleet, rm, Some("triage"))?)?;
         }
-        let e = json!({"digest": d.n, "target": n, "undo": format!("gh issue reopen {n} -R {}", f.repo)});
+        let e = json!({"digest": digest, "target": n, "undo": format!("gh issue reopen {n} -R {}", f.repo)});
         crate::events::append(&ctx.state, &Event::new(ctx.now, fleet, None, "follow-up-folded", e))?;
-        writeln!(out, "folded {fleet}#{n} into #{}", d.n)?;
+        writeln!(out, "folded {fleet}#{n} into #{digest}")?;
     }
     Ok(())
 }

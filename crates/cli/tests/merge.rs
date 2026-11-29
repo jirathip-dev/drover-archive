@@ -848,33 +848,7 @@ fn a_merge_closes_each_issue_its_pr_body_names_and_skips_one_with_its_own_open_p
 #[test]
 fn a_merge_appends_each_follow_up_once_to_the_fleet_digest_and_queues_nothing() {
     let (d, c) = setup("follow-ups", CONFIG, &[]);
-    let rev = json!({"role": "rev", "agent": "sendmeter-rev-12", "branch": "issue-12"});
-    append(&c.state, &Event::new(15, "sendmeter", Some(12), "spawn", rev)).unwrap();
-    let file = d.join("verdict.md");
-    let body = "PASS\n\n- follow-up [tests] src/a.rs:3: no edge case\n- follow-up [style] src/b.rs:9: long fn\n\
-- follow-up [docs] README.md:1: stale line\n";
-    std::fs::write(&file, body).unwrap();
-    let args = [
-        "verdict",
-        "sendmeter",
-        "12",
-        "PASS",
-        "--sha",
-        HEAD,
-        "--file",
-        &file.to_string_lossy(),
-    ];
-    let (code, out) = run(&c, &Fake::default().reply("gh api", HEAD), &args);
-    assert_eq!(code, 0, "{out}");
-    let again =
-        json!({"verdict": "PASS", "sha": HEAD, "stage": "rev", "follow_ups": ["[tests] src/a.rs:3: no edge case"]});
-    append(&c.state, &Event::new(40, "sendmeter", Some(12), "verdict", again)).unwrap();
-    let filed = json!({"sha": HEAD, "finding": "[docs] README.md:1: stale line", "filed": 40});
-    append(
-        &c.state,
-        &Event::new(41, "sendmeter", Some(12), "follow-up-filed", filed),
-    )
-    .unwrap();
+    pass_with_follow_ups(&d, &c);
     let old = "- [ ] [bug] src/z.rs:1: older (from #3 PR #4 at abcdef0, 1970-01-02)";
     let digest = json!([{"number": 77, "title": "follow-ups: sendmeter", "body": format!("Dropped: 2\n\n{old}\n")},
                         {"number": 78, "title": "follow-ups: sendmeter-2", "body": ""}]);
@@ -900,7 +874,7 @@ fn a_merge_appends_each_follow_up_once_to_the_fleet_digest_and_queues_nothing() 
     assert!(e.contains(&format!("Dropped: 2\n\n{old}\n{new}")), "{e}");
     assert!(!e.contains("README.md"), "filed once at this head already: {e}");
     let all = read(&c.state).unwrap();
-    assert!(drover::queue::replay(&all, "sendmeter").is_empty());
+    assert_eq!(drover::queue::replay(&all, "sendmeter").len(), 0);
     let logged: Vec<_> = all
         .iter()
         .filter(|e| e.kind == "follow-up-filed" && e.str("pr") == Some("34"))
@@ -908,4 +882,34 @@ fn a_merge_appends_each_follow_up_once_to_the_fleet_digest_and_queues_nothing() 
     assert_eq!(logged.len(), 2);
     assert!(logged.iter().all(|e| e.data["digest"] == 77), "{logged:?}");
     assert_eq!(fold(&all)[&("sendmeter".to_string(), 12)].state, "merged");
+}
+
+fn pass_with_follow_ups(d: &std::path::Path, c: &drover::Ctx) {
+    let rev = json!({"role": "rev", "agent": "sendmeter-rev-12", "branch": "issue-12"});
+    append(&c.state, &Event::new(15, "sendmeter", Some(12), "spawn", rev)).unwrap();
+    let file = d.join("verdict.md");
+    let body = "PASS\n\n- follow-up [tests] src/a.rs:3: no edge case\n- follow-up [style] src/b.rs:9: long fn\n\
+- follow-up [docs] README.md:1: stale line\n";
+    std::fs::write(&file, body).unwrap();
+    let args = [
+        "verdict",
+        "sendmeter",
+        "12",
+        "PASS",
+        "--sha",
+        HEAD,
+        "--file",
+        &file.to_string_lossy(),
+    ];
+    let (code, out) = run(c, &Fake::default().reply("gh api", HEAD), &args);
+    assert_eq!(code, 0, "{out}");
+    let again =
+        json!({"verdict": "PASS", "sha": HEAD, "stage": "rev", "follow_ups": ["[tests] src/a.rs:3: no edge case"]});
+    append(&c.state, &Event::new(40, "sendmeter", Some(12), "verdict", again)).unwrap();
+    let filed = json!({"sha": HEAD, "finding": "[docs] README.md:1: stale line", "filed": 40});
+    append(
+        &c.state,
+        &Event::new(41, "sendmeter", Some(12), "follow-up-filed", filed),
+    )
+    .unwrap();
 }
