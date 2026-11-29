@@ -457,7 +457,7 @@ pub fn sock_owner(sock: &Path, secs: u64) -> Option<u32> {
 }
 
 /// `drover check`: more than one serve on a port stops all but the control socket's owner (`serve-extra-stopped`).
-pub fn stop_extra_serves(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<()> {
+pub(crate) fn stop_extra_serves(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<()> {
     let mut ports = std::collections::BTreeMap::<u16, Vec<u32>>::new();
     for l in ok(r, "ps", &["-Ao", "pid=,args="]).unwrap_or_default().lines() {
         let mut w = l.split_whitespace();

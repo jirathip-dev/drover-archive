@@ -380,13 +380,24 @@ fn piped(p: &mut std::process::Child) -> (Arc<Mutex<String>>, std::thread::JoinH
     (log, reader)
 }
 
-fn exited(p: &mut std::process::Child, secs: u64) -> Option<std::process::ExitStatus> {
+fn until(secs: u64, mut done: impl FnMut() -> bool) -> bool {
     let t = Instant::now();
     while t.elapsed() < Duration::from_secs(secs) {
-        if let Some(s) = p.try_wait().unwrap() {
-            return Some(s);
+        if done() {
+            return true;
         }
         std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+fn exited(p: &mut std::process::Child, secs: u64) -> Option<std::process::ExitStatus> {
+    let mut end = None;
+    if until(secs, || {
+        end = p.try_wait().unwrap();
+        end.is_some()
+    }) {
+        return end;
     }
     p.kill().ok();
     None
@@ -652,11 +663,8 @@ fn inherit(c: &drover::Ctx, l: &std::net::TcpListener) -> std::process::Child {
 fn owns_sock(c: &drover::Ctx, addr: &str, log: &Mutex<String>) {
     let port = addr.rsplit_once(':').unwrap().1.parse().unwrap();
     let sock = drover::update::serve_sock(c, port);
-    let t = Instant::now();
-    while !(sock.exists() && std::os::unix::net::UnixStream::connect(&sock).is_ok()) {
-        assert!(t.elapsed() < Duration::from_secs(30), "{}", log.lock().unwrap());
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    let up = || sock.exists() && std::os::unix::net::UnixStream::connect(&sock).is_ok();
+    assert!(until(30, up), "{}", log.lock().unwrap());
     get(addr).unwrap();
 }
 
