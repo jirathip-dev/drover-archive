@@ -11,8 +11,7 @@ use std::path::{Path, PathBuf};
 pub const DEFAULT: &str = "~/.local/share/drover/work";
 /// The folder under a root holding its lanes' build caches.
 pub const BUILD: &str = ".build";
-/// #1641: the folder under a root holding this host's shared build caches; drover never deletes it.
-pub const CACHE: &str = ".cache";
+pub(crate) const CACHE: &str = ".cache";
 const KINDS: [&str; 3] = ["root-eject", "root-gone", "root-back"];
 
 /// Host `name`'s roots in order, expanded under its `home`; none set: `def`.
@@ -96,8 +95,7 @@ pub fn local(ctx: &Ctx, cfg: &Config) -> Vec<PathBuf> {
     listed(cfg, name, None, &ctx.worktrees)
 }
 
-/// #1641: the cache variables of a lane starting on this host under `root`, when its `[hosts]` entry sets `cache_size`.
-pub fn cache_env(cfg: &Config, root: &Path) -> Vec<(String, String)> {
+pub(crate) fn cache_env(cfg: &Config, root: &Path) -> Vec<(String, String)> {
     let at = |n: &str| root.join(CACHE).join(n).display().to_string();
     let size = cfg
         .hosts

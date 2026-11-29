@@ -908,5 +908,5 @@ fn a_host_with_cache_size_gives_its_lanes_sccache_and_pnpms_store_under_its_root
             "npm_config_store_dir='/c/.cache/pnpm'"
         ]
     );
-    assert!(caches("\n[hosts.mini]\nroot = \"/c\"\n").is_empty());
+    assert_eq!(caches("\n[hosts.mini]\nroot = \"/c\"\n"), Vec::<String>::new());
 }

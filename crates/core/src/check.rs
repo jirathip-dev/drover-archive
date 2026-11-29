@@ -1524,7 +1524,7 @@ pub fn strays(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, yes: bool) -> Result
             }
         }
     }
-    Ok(())
+    Ok(write!(out, "{}", crate::roots::caches(ctx, cfg))?)
 }
 
 const TRIM: &str = r#"o=$1 b=$2; shift 2; r=$o; case $r in "~/"*) r=$HOME/${r#"~/"};; esac
@@ -1616,8 +1616,7 @@ pub fn reclaim(ctx: &Ctx, cfg: &Config, r: &dyn Runner, o: &mut dyn Write, i: &m
     total += sweep_off(ctx, cfg, r, o, &disabled(ctx, cfg, r), !yes)?;
     total += sweep::hosts(ctx, cfg, r, o, if yes { Sweep::Apply } else { Sweep::Preview })?;
     let done = if yes { "freed" } else { "reclaimable" };
-    write!(o, "{}", crate::roots::caches(ctx, cfg))?;
-    writeln!(o, "{:.2} GB {done} {NOTE}", gb(total))?;
+    writeln!(o, "{}{:.2} GB {done} {NOTE}", crate::roots::caches(ctx, cfg), gb(total))?;
     if yes {
         return Ok(());
     }
