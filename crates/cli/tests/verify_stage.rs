@@ -765,6 +765,89 @@ fn a_same_name_verify_lane_without_a_verdict_is_still_lane_live() {
     assert!(kinds(&c, "supersede").is_empty() && !started(&sh, "sendmeter-verify-12-r1"));
 }
 
+fn verify_behind(name: &str, pin: &str) -> (drover::Ctx, Fake, FakeShed, String) {
+    let (c, sh) = sctx(name, &config());
+    let (a, b) = (sha("a"), sha("b"));
+    let wt = |n: &str| c.worktrees.join("sendmeter").join(n).to_string_lossy().into_owned();
+    let spawn = |ts, role: &str, agent: &str, dir: &str, at: &str| {
+        let d = json!({"role": role, "stage": role, "check": role != "impl", "agent": agent, "pane": agent,
+            "worktree": wt(dir), "branch": "issue-12", "sha": at});
+        ev(&c, ts, "spawn", d);
+    };
+    let verdict = |ts, at: &str| {
+        let d = json!({"verdict": "PASS", "sha": at, "stage": "rev", "loop": "rev", "round": 1, "body": "PASS"});
+        ev(&c, ts, "verdict", d);
+    };
+    spawn(10, "impl", "sendmeter-impl-12", "issue-12", "");
+    spawn(20, "rev", "sendmeter-rev-12-r1", "rev-12-r1", &a);
+    verdict(30, &a);
+    spawn(40, "verify", "sendmeter-verify-12-r1", "verify-12-r1", pin);
+    spawn(50, "impl", "sendmeter-impl-12", "issue-12", "");
+    spawn(60, "rev", "sendmeter-rev-12-r2", "rev-12-r2", &b);
+    verdict(70, &b);
+    std::fs::create_dir_all(wt("verify-12-r1")).unwrap();
+    sh.lane("sendmeter-verify-12-r1", "working", &wt("verify-12-r1"));
+    let mut r = Fake::default().reply(&format!("git -C {} rev-parse HEAD", wt("verify-12-r1")), &b);
+    r.replies
+        .extend(fake(&b, "web/src/queue.ts\n").reply(RECIPE, "").replies);
+    (c, r, sh, b)
+}
+
+fn at(c: &drover::Ctx, now: u64) -> drover::Ctx {
+    drover::Ctx { now, ..c.clone() }
+}
+
+fn replaced(c: &drover::Ctx) -> Vec<Event> {
+    kinds(c, "rev-stale-replaced")
+}
+
+#[test]
+fn a_verify_lane_pinned_to_a_head_the_pr_moved_past_is_superseded_at_the_current_head() {
+    let (c, r, sh, b) = verify_behind("verify-1998-moved", &sha("a"));
+    let out = drive(&c, &r);
+    let sup = kinds(&c, "supersede");
+    assert_eq!(sup.len(), 1, "{out}");
+    assert_eq!(sup[0].str("agent"), Some("sendmeter-verify-12-r1"));
+    assert_eq!(replaced(&c).len(), 1, "{out}");
+    let sp = kinds(&c, "spawn").pop().unwrap();
+    assert_eq!(
+        (sp.str("role"), sp.str("sha")),
+        (Some("verify"), Some(b.as_str())),
+        "{out}"
+    );
+    assert!(started(&sh, "sendmeter-verify-12-r1"), "{:?}", sh.methods());
+}
+
+#[test]
+fn a_quiet_verify_lane_in_the_way_of_a_spawn_past_stall_minutes_is_respawned() {
+    let (c, r, sh, b) = verify_behind("verify-1998-quiet", "");
+    let t0 = 1_000_000;
+    ev(
+        &c,
+        t0,
+        "lane-state",
+        json!({"agent": "sendmeter-verify-12-r1", "state": "working", "since": t0}),
+    );
+    let out = drive(&at(&c, t0 + 29 * 60), &r);
+    assert!(out.contains("LANE_LIVE"), "{out}");
+    assert!(
+        kinds(&c, "supersede").is_empty(),
+        "progressed inside stall_minutes: {out}"
+    );
+    let out = drive(&at(&c, t0 + 31 * 60), &r);
+    let st = replaced(&c);
+    assert_eq!(st.len(), 1, "{out}");
+    assert_eq!(st[0].str("agent"), Some("sendmeter-verify-12-r1"));
+    assert_eq!(st[0].val("idle_minutes").as_u64(), Some(31));
+    let sp = kinds(&c, "spawn").pop().unwrap();
+    assert_eq!(
+        (sp.str("role"), sp.str("sha")),
+        (Some("verify"), Some(b.as_str())),
+        "{out}"
+    );
+    assert!(started(&sh, "sendmeter-verify-12-r1"), "{:?}", sh.methods());
+}
+
 fn extend_ask(c: &drover::Ctx, ts: u64) {
     let q = json!({"id": "q5", "question": "One more round for #12? (lane blocked)",
         "options": ["one more round", "park"], "recommend": 1, "kind": "owner", "extend": true, "spawn": true});
