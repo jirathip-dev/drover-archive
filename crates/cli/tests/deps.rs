@@ -124,3 +124,41 @@ fn housekeeping_files_one_advisory_issue_with_the_tools_output_and_deps_monthly_
     assert!(tick(NOW + 86_400, &r).is_empty(), "a passing check files nothing");
     assert!(r.called(AUDIT), "{:?}", r.calls.borrow());
 }
+
+#[test]
+fn prune_is_off_until_a_fleet_sets_every_then_files_spawns_a_prune_lane_and_never_a_second() {
+    let off = drover::config::Config::parse(CONFIG).unwrap();
+    assert_eq!(off.fleet["sendmeter"].jobs["prune"].every, 0, "off by default");
+    let on = CONFIG.to_string() + "\n[fleet.sendmeter.job.prune]\nevery = \"30d\"\n";
+    let cfg = drover::config::Config::parse(&on).unwrap();
+    assert_eq!(cfg.fleet["sendmeter"].jobs["prune"].every, 30 * 86_400);
+
+    let c = ctx(&tmpdir("prune-run"), CONFIG);
+    let sh = FakeShed::attached(&c);
+    let r = spawner(70);
+    let (code, out) = run(&c, &r, &["job", "sendmeter", "prune"]);
+    assert!(code == 0 || code == 4, "{code} {out}");
+    assert!(out.contains("filed sendmeter#70: prune: sendmeter 1970-01"), "{out}");
+    let events = read(&c.state).unwrap();
+    assert_eq!(
+        drover::queue::replay(&events, "sendmeter").first().map(|i| i.issue),
+        Some(70)
+    );
+    assert_eq!(sh.last("send")["name"], "sendmeter-prune-70", "{:?}", sh.methods());
+    let spawn = events.iter().find(|e| e.is("spawn", "sendmeter", 70)).expect("a lane");
+    assert_eq!(
+        (spawn.str("role"), spawn.str("profile"), spawn.str("stage")),
+        (Some("prune"), Some("fleet-impl"), Some("impl"))
+    );
+    let brief = std::fs::read_to_string(c.worktrees.join("sendmeter/issue-70/.brief.md")).unwrap();
+    assert!(
+        brief.contains("# ROLE: IMPLEMENTER") && brief.contains("# ROLE: PRUNE") && brief.contains("prune: move to"),
+        "{brief}"
+    );
+
+    let r = spawner(71);
+    let (code, out) = run(&c, &r, &["job", "sendmeter", "prune"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("its issue #70 is open"), "{out}");
+    assert!(!r.called("gh issue create"), "{:?}", r.calls.borrow());
+}
