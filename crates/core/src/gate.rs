@@ -60,8 +60,17 @@ pub fn unfit(body: &str, form: &[String]) -> Option<(&'static str, String)> {
         .or_else(|| Some(("NO_PROOF", no_proof(body)?)))
 }
 
-/// The kinds a finding may block on (#1809): an AC or Amendments miss, a hard rule, red CI; any other finding is a `follow-up`.
-pub const BLOCKING: [&str; 7] = ["ac", "amendment", "rules", "parity", "for-humans", "trailer", "ci"];
+/// The kinds a finding may block on (#1809): an AC or Amendments miss, a hard rule, red CI, a dead control (#1849); any other finding is a `follow-up`.
+pub const BLOCKING: [&str; 8] = [
+    "ac",
+    "amendment",
+    "rules",
+    "parity",
+    "for-humans",
+    "trailer",
+    "ci",
+    "dead-control",
+];
 
 fn out_of_scope(body: &str, form: &[String]) -> Option<String> {
     let kind = |l: &str| tag(&l.to_lowercase()).filter(|t| BLOCKING.contains(&t.as_str()) || form.contains(t));
