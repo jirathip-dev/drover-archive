@@ -124,6 +124,8 @@ macro_rules! each {
             Manifest,
             Place,
             Threads,
+            HookRules,
+            HookRule,
             propose::ConfigView,
             propose::ConfigField,
             propose::ConfigChange,
