@@ -97,7 +97,6 @@ crates/core/src/gh.rs: pub fn label_fix: no other crate names it
 crates/core/src/gh.rs: pub fn not_green: no other crate names it
 crates/core/src/gh.rs: pub fn reds: no other crate names it
 crates/core/src/gh.rs: pub fn update_ready: no other crate names it
-crates/core/src/heavy.rs: pub const CARGO: no other crate names it
 crates/core/src/heavy.rs: pub const GATE_KIND: no other crate names it
 crates/core/src/heavy.rs: pub const NEVER_ROUTED: no other crate names it
 crates/core/src/hook.rs: pub fn broad_kill: no other crate names it

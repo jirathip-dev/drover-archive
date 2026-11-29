@@ -79,6 +79,7 @@ pub mod slo;
 pub mod snapshot;
 pub mod soak;
 pub mod spawn;
+pub mod stale_lock;
 pub mod stall;
 pub mod starts;
 pub mod status;

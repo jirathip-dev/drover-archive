@@ -23,6 +23,14 @@ Built in, all on: `lesson` every 7d (files when `drover lesson digest <fleet> --
 every = "off"
 ```
 
+`prune` (#1566), off by default: a `prune` lane's one PR that removes compat code past its window, what a closed
+issue removed, retired keys' branches and items with no caller (`roles/prune.md`). Monthly:
+
+```toml
+[fleet.web.job.prune]
+every = "30d"
+```
+
 `integration` (#1785), off by default: `drover integration <fleet>` runs the fleet's `premerge` gate on the
 integration head (on runners when the fleet routes its heavy kinds there), once per head. A red head files
 `integration: <fleet> red at <sha>` with the failing tail and the PRs merged since the last green head; the next green
