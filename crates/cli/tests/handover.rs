@@ -627,3 +627,138 @@ fn a_job_started_serve_takes_the_port_from_a_same_build_serve_it_does_not_own() 
     assert!(stray_gone.is_some(), "the serve the job does not own is gone\n{log}");
     assert!(!log.contains("already serves"), "{log}");
 }
+
+fn free_addr() -> String {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    l.local_addr().unwrap().to_string()
+}
+
+fn serves(addr: &str) -> Vec<u32> {
+    let o = std::process::Command::new("ps")
+        .args(["-A", "-o", "pid=,args="])
+        .output()
+        .unwrap();
+    let tail = format!(" serve --addr {addr}");
+    String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .filter(|l| l.trim_end().ends_with(&tail) && !l.contains(" sh -c "))
+        .filter_map(|l| l.split_whitespace().next()?.parse().ok())
+        .collect()
+}
+
+fn wait_for(secs: u64, done: impl Fn() -> bool) -> bool {
+    let t = Instant::now();
+    while !done() && t.elapsed() < Duration::from_secs(secs) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    done()
+}
+
+#[test]
+fn a_bridge_that_never_sends_ready_exits_and_a_later_handover_succeeds() {
+    let secs = 5;
+    let c = ctx(
+        &tmpdir("ho-no-ready"),
+        &format!("{CONFIG}[limits]\nserve_handover_secs = {secs}\n"),
+    );
+    let addr = free_addr();
+    let mut p = serve(&c, &addr);
+    let log = lines(&mut p);
+    addr_of(&log);
+    let port = addr.rsplit_once(':').unwrap().1.parse().unwrap();
+    let sock = drover::update::serve_sock(&c, port);
+    assert!(wait_for(30, || sock.exists()), "{}", log.lock().unwrap());
+    let pages = || log.lock().unwrap().matches("phone page on").count();
+    let away = sock.with_extension("away");
+
+    let mut first = UnixStream::connect(&sock).unwrap();
+    std::fs::rename(&sock, &away).unwrap();
+    let asked = Instant::now();
+    first.write_all(b"handover\n").unwrap();
+    assert!(
+        wait_for(30, || pages() == 2),
+        "the bridge started: {}",
+        log.lock().unwrap()
+    );
+    let left = Duration::from_secs(secs).saturating_sub(asked.elapsed()).as_secs() + 1;
+    let alone = wait_for(left, || serves(&addr) == [p.id()]);
+    let owners = serves(&addr);
+    std::fs::rename(&away, &sock).ok();
+
+    let again = drover::update::ask_handover(&sock, 2);
+    std::thread::sleep(Duration::from_millis(1_000));
+    let (owners_again, pages_again) = (serves(&addr), pages());
+
+    std::thread::sleep(Duration::from_secs(secs + 1).saturating_sub(asked.elapsed()));
+    let later = drover::update::ask_handover(&sock, 60);
+    let bridge = later.as_ref().map(String::clone).unwrap_or_default();
+    let settled = later.is_ok() && wait_for(60, || !alive(&bridge) && pages() == 4);
+    let owners_after = serves(&addr);
+    let still = p.try_wait().unwrap();
+    p.kill().ok();
+    p.wait().ok();
+    for pid in owners.iter().chain(&owners_again).chain(&owners_after) {
+        if *pid != p.id() {
+            std::process::Command::new("kill").arg(pid.to_string()).status().ok();
+        }
+    }
+    let log = log.lock().unwrap().clone();
+
+    assert!(
+        alone,
+        "a bridge that cannot reach its predecessor exits: {owners:?}\n{log}"
+    );
+    let err = format!("{:#}", again.unwrap_err());
+    assert!(err.contains("a handover is under way"), "{err}\n{log}");
+    assert_eq!(owners_again, [p.id()], "a second ask spawned no process\n{log}");
+    assert_eq!(pages_again, 2, "no new serve started: {log}");
+    assert!(later.is_ok(), "the under-way state cleared: {later:?}\n{log}");
+    assert!(settled, "the later handover settled: {log}");
+    assert_eq!(owners_after, [p.id()], "one serve afterwards\n{log}");
+    assert!(still.is_none(), "the supervised pid serves on\n{log}");
+}
+
+#[test]
+fn two_memory_cap_handovers_in_a_row_leave_one_serve() {
+    let cfg = |mb: u64| format!("{CONFIG}[limits]\nserve_host_secs = 1\nserve_mem_mb = {mb}\n");
+    let c = ctx(&tmpdir("ho-mem-twice"), &cfg(100_000));
+    let addr = free_addr();
+    let mut p = serve(&c, &addr);
+    let (log, reader) = piped(&mut p);
+    addr_of(&log);
+    let pages = || log.lock().unwrap().matches("phone page on").count();
+    let handed = || {
+        read(&c.state)
+            .unwrap()
+            .iter()
+            .filter(|e| e.kind == "serve-mem-high" && e.data["handover"] == true)
+            .count()
+    };
+    for n in 1..=2 {
+        std::thread::sleep(Duration::from_millis(3_000));
+        std::fs::write(&c.config, cfg(1)).unwrap();
+        let over = wait_for(30, || handed() >= n);
+        std::fs::write(&c.config, cfg(100_000)).unwrap();
+        assert!(over, "handover {n} asked: {}", log.lock().unwrap());
+        assert!(
+            wait_for(60, || pages() >= 1 + 2 * n),
+            "handover {n} settled: {}",
+            log.lock().unwrap()
+        );
+    }
+    std::thread::sleep(Duration::from_millis(3_000));
+    let owners = serves(&addr);
+    let still = p.try_wait().unwrap();
+    p.kill().ok();
+    p.wait().ok();
+    let ended = wait_for(30, || reader.is_finished());
+    for pid in owners.iter().filter(|&&o| o != p.id()) {
+        std::process::Command::new("kill").arg(pid.to_string()).status().ok();
+    }
+    let log = log.lock().unwrap().clone();
+    assert_eq!(owners, [p.id()], "exactly one serve listens\n{log}");
+    assert!(still.is_none(), "the supervised pid serves on\n{log}");
+    assert!(ended, "no other serve process outlived it: {log}");
+    assert_eq!(handed(), 2, "{log}");
+    assert_eq!(pages(), 5, "a bridge and an exec'd copy per handover: {log}");
+}
