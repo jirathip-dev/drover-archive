@@ -165,7 +165,7 @@ fn a_supersede_that_errors_logs_why_and_three_alike_raise_one_owner_ask() {
     assert_eq!(a[0].str("kind"), Some("owner"));
 }
 
-fn extended(name: &str, timeouts: u32) -> (drover::Ctx, FakeShed, Fake) {
+fn extended(name: &str, fails: u32) -> (drover::Ctx, FakeShed, Fake) {
     let c = ctx(&tmpdir(name), CONFIG);
     let sh = FakeShed::attached(&c);
     let wt = c.worktrees.join("sendmeter/issue-12");
@@ -190,7 +190,7 @@ fn extended(name: &str, timeouts: u32) -> (drover::Ctx, FakeShed, Fake) {
         &Event::new(c.now + 60, "sendmeter", Some(12), "round-extended", d),
     )
     .unwrap();
-    sh.lock().kill_timeouts = timeouts;
+    sh.lock().kill_fails = fails;
     (c, sh, r)
 }
 
@@ -214,12 +214,12 @@ fn spawns(c: &drover::Ctx) -> usize {
 }
 
 #[test]
-fn a_pane_close_that_times_out_twice_is_retried_with_backoff_and_the_third_try_starts_with_no_card() {
+fn a_pane_close_that_fails_twice_is_retried_with_backoff_and_the_third_try_starts_with_no_card() {
     let (c, _sh, r) = extended("respawn-backoff-ok", 2);
     let out = drive(&c, &r, 0);
     assert_eq!(errors(&c).len(), 1, "{out}");
     assert!(
-        errors(&c)[0].str("error").unwrap().contains("timed out"),
+        errors(&c)[0].str("error").unwrap().contains("permission denied"),
         "{:?}",
         errors(&c)
     );
@@ -235,7 +235,7 @@ fn a_pane_close_that_times_out_twice_is_retried_with_backoff_and_the_third_try_s
     );
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("starting · retry 1/3 in 30s: "), "{out}");
-    assert!(out.contains("timed out"), "{out}");
+    assert!(out.contains("permission denied"), "{out}");
     drive(&c, &r, 60);
     assert_eq!(errors(&c).len(), 2);
     drive(&c, &r, 179);
@@ -250,7 +250,7 @@ fn a_pane_close_that_times_out_twice_is_retried_with_backoff_and_the_third_try_s
 }
 
 #[test]
-fn three_pane_close_timeouts_raise_one_owner_card_with_the_shed_error() {
+fn three_pane_close_failures_raise_one_owner_card_with_the_shed_error() {
     let (c, _sh, r) = extended("respawn-backoff-card", 3);
     for s in [0, 60, 180] {
         drive(&c, &r, s);
@@ -260,7 +260,7 @@ fn three_pane_close_timeouts_raise_one_owner_card_with_the_shed_error() {
     assert_eq!(a.len(), 1, "{a:?}");
     assert_eq!(*a[0].val("options"), json!(["try again", "park"]));
     let q = a[0].str("question").unwrap();
-    assert!(q.contains("timed out after 10s"), "{q}");
+    assert!(q.contains("permission denied"), "{q}");
     let out = drive(&c, &r, 900);
     assert!(out.contains("RESPAWN_LOOP"), "{out}");
     assert_eq!((asks(&c).len(), spawns(&c)), (1, 1));
