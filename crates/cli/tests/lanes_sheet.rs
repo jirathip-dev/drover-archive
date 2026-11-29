@@ -744,7 +744,7 @@ fn a_lane_prompt_replies_before_shed_takes_it_and_a_failed_delivery_reaches_the_
         res.starts_with("HTTP/1.1 200 ") && res.contains("sent to sendmeter-impl-12"),
         "{res}"
     );
-    assert!(
+    assert_time!(
         took < std::time::Duration::from_millis(50),
         "replied in {took:?} while shed held the prompt"
     );

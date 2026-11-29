@@ -76,7 +76,7 @@ fn a_root_whose_listing_never_returns_costs_one_probe_and_the_pass_goes_on() {
     let (code, out) = run(&r.c, &f, &["tick"]);
     let took = t.elapsed();
     assert_eq!(code, 0, "{out}");
-    assert!(
+    assert_time!(
         took < drover::runner::probe_wait() + Duration::from_secs(20),
         "{took:?}"
     );
