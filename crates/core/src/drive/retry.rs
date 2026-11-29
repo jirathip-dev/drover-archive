@@ -83,7 +83,13 @@ pub fn retrying(ctx: &Ctx, ev: &[Event], fleet: &str, n: u64) -> Option<String> 
         .map(|(k, left, e)| format!("starting · retry {k}/{max} in {}: {e}", crate::events::age(left)))
 }
 
-pub(crate) fn extend_line(ctx: &Ctx, ev: &[Event], (fleet, n): (&str, u64), paused: bool) -> Option<String> {
+pub(crate) fn extend_row(ctx: &Ctx, ev: &[Event], w: &mut crate::waiting::Waiting, paused: bool) {
+    let (fleet, n) = (w.fleet.as_str(), w.issue);
     let line = crate::pending::of(ev, fleet, n).and_then(|p| p.line(ctx.now));
-    line.or_else(|| crate::pending::waits(ev, fleet, n, paused).map(|l| retrying(ctx, ev, fleet, n).unwrap_or(l)))
+    let line =
+        line.or_else(|| crate::pending::waits(ev, fleet, n, paused).map(|l| retrying(ctx, ev, fleet, n).unwrap_or(l)));
+    if let Some(l) = line {
+        (w.who, w.what) = ("drive", l);
+        (w.next_cmd).get_or_insert_with(|| crate::promise::Say::Pass(": retries the start".into()).line());
+    }
 }

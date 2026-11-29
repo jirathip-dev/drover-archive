@@ -231,3 +231,40 @@ fn queue_n_follows_tick_order_and_marks_needs_check() {
         (json!(true), json!("web"))
     );
 }
+
+#[test]
+fn a_dequeued_issue_that_once_had_a_lane_is_back_in_the_backlog() {
+    let c = ctx(&tmpdir("backlog-dequeued"), CONFIG);
+    let sh = FakeShed::new();
+    sh.attach(&c);
+    let r = Fake::default();
+    assert_eq!(run(&c, &r, &["queue", "sendmeter", "add", "12", "15", "17", "20"]).0, 0);
+    let log = |n: u64, kind: &str, data: Value| {
+        let ev = drover::events::Event::new(1, "sendmeter", Some(n), kind, data);
+        drover::events::append(&c.state, &ev).unwrap();
+    };
+    for n in [12, 15, 17] {
+        log(
+            n,
+            "spawn",
+            json!({"agent": format!("sendmeter-impl-{n}"), "role": "impl"}),
+        );
+    }
+    log(12, "repaired", json!({"state": "queued"}));
+    log(17, "parked", json!({"why": "later"}));
+    for n in [12, 15, 17] {
+        assert_eq!(run(&c, &r, &["queue", "sendmeter", "rm", &n.to_string()]).0, 0);
+    }
+    assert_eq!(
+        run(&c, &Fake::default().once(READ, 0, &first_read()), &["housekeep"]).0,
+        0
+    );
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let cookie = pair(&s, &c, "", NOW);
+    let q = queue(&s, &cookie);
+    assert_eq!(
+        keys(&q["fleets"][0]["backlog"]["issues"]),
+        ["12", "21"],
+        "#12 dequeued after its lane is back; #15 with a lane, #17 parked and #20 queued stay out"
+    );
+}

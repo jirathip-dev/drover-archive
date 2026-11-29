@@ -17,6 +17,10 @@ fn ev(c: &drover::Ctx, ts: u64, kind: &str, d: Value) {
 }
 
 fn setup(name: &str) -> (drover::Ctx, FakeShed) {
+    setup_with(name, None)
+}
+
+fn setup_with(name: &str, rev: Option<&str>) -> (drover::Ctx, FakeShed) {
     let c = ctx(&tmpdir(name), CONFIG);
     let sh = FakeShed::attached(&c);
     for args in [
@@ -36,6 +40,13 @@ fn setup(name: &str) -> (drover::Ctx, FakeShed) {
             "verdict",
             json!({"verdict": "FAIL", "sha": sha(p), "body": "FAIL"}),
         );
+    }
+    if let Some(rev) = rev {
+        let wt = c.worktrees.join("sendmeter").join(rev.trim_start_matches("sendmeter-"));
+        std::fs::create_dir_all(&wt).unwrap();
+        let d = json!({"role": "rev", "agent": rev, "pane": rev, "worktree": wt, "branch": "rev", "check": true});
+        ev(&c, 13, "spawn", d);
+        sh.lane(rev, "done", &wt.display().to_string());
     }
     let nh = json!({"code": "STUCK", "reason": "out of rounds"});
     ev(&c, 14, "needs-human", nh);
@@ -387,4 +398,73 @@ fn an_extend_never_tried_for_the_stall_threshold_raises_one_card() {
     assert_eq!(run(&c, &calm, &["drive"]).0, 0);
     assert_eq!(kinds(&c, "needs-human"), 2, "one card per extension");
     assert_eq!(started(&sh), 0);
+}
+
+fn capped(name: &str, rev: Option<&str>) -> (drover::Ctx, FakeShed) {
+    let (c, sh) = setup_with(name, rev);
+    let t = std::fs::read_to_string(&c.config).unwrap();
+    let t = t.replace(
+        "integration = \"staging\"",
+        "integration = \"staging\"\nmax_in_flight = 1",
+    );
+    std::fs::write(&c.config, t).unwrap();
+    assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "unblock", "11"]).0, 0);
+    assert_eq!(run(&c, &fake("1"), &["extend", "sendmeter", "12"]).0, 0);
+    let d = json!({"step": "start", "cmd": "drover spawn sendmeter 12 impl --supersede",
+        "result": "REFUSED SPAWN_PENDING: local 6/6 starting", "code": "SPAWN_PENDING"});
+    ev(&c, c.now, "driven", d);
+    (c, sh)
+}
+
+fn waiting_row(c: &drover::Ctx, r: &Fake) -> String {
+    let (code, out) = run(c, r, &["waiting", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    out.lines()
+        .find(|l| l.starts_with("sendmeter #12 "))
+        .unwrap_or_default()
+        .to_string()
+}
+
+#[test]
+fn an_extend_refused_spawn_pending_starts_on_a_later_pass_past_a_capped_first_start() {
+    let (mut c, sh) = capped("extend-slot-retry", None);
+    let calm = fake("1");
+    let row = waiting_row(&c, &calm);
+    assert!(row.contains("extended · waiting: SPAWN_PENDING"), "{row}");
+    assert!(!row.ends_with("→ ?") && row.contains(" → "), "names the retry: {row}");
+    c.now += 300;
+    let (code, out) = run(&c, &calm, &["drive"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("sendmeter #11 start: REFUSED IN_FLIGHT_CAP"), "{out}");
+    assert_eq!(started(&sh), 1, "the extended round starts: {out}");
+    assert_eq!(state(&c), "fix(3)", "{out}");
+}
+
+#[test]
+fn an_extend_with_a_stale_finished_rev_lane_supersedes_it_and_starts_the_round() {
+    let (mut c, sh) = capped("extend-slot-stale-rev", Some("sendmeter-rev-12-r3"));
+    let calm = fake("1");
+    c.now += 300;
+    let (code, out) = run(&c, &calm, &["drive"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("LANE_LIVE"), "{out}");
+    assert_eq!(started(&sh), 1, "{out}");
+    assert_eq!(state(&c), "fix(3)", "{out}");
+}
+
+#[test]
+fn an_extend_waiting_on_admission_past_the_stall_threshold_raises_one_stall() {
+    let (mut c, _sh) = capped("extend-slot-stall", None);
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    drover::pending::stalled(&c, &cfg, "sendmeter").unwrap();
+    assert_eq!(kinds(&c, "stall"), 0, "not before the stall threshold");
+    for _ in 0..2 {
+        c.now += 31 * 60;
+        drover::pending::stalled(&c, &cfg, "sendmeter").unwrap();
+    }
+    assert_eq!(
+        (kinds(&c, "stall"), kinds(&c, "needs-human")),
+        (1, 1),
+        "one stall, no card"
+    );
 }
