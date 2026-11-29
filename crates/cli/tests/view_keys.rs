@@ -56,7 +56,7 @@ fn issue(fleet: &str, n: u64, done: &str, cleaned: bool) -> Vec<Event> {
         ev(fleet, Some(n), "ask-withdrawn", json!({"id": format!("q{n}")})),
         ev(fleet, Some(n), "build-cloned", json!({})),
     ];
-    if n % 3 == 0 {
+    if n.is_multiple_of(3) {
         v.push(ev(
             fleet,
             Some(n),
@@ -108,7 +108,7 @@ fn seeded(name: &str, seed: u64) -> std::path::PathBuf {
             log.extend(issue(fleet, n, done, cleaned));
         }
         for t in 1..=6 {
-            log.extend(chat(fleet, t, t % 2 == 0, t == 4));
+            log.extend(chat(fleet, t, t.is_multiple_of(2), t == 4));
         }
         log.push(ev(fleet, None, "thread-msg", json!({"text": "no thread"})));
         log.push(ev(
@@ -171,7 +171,10 @@ fn the_keyed_working_set_is_the_old_filters_set_on_three_seeded_logs() {
         let want = old(&p);
         let got: Vec<u64> = working(&p).unwrap().iter().map(|e| e.seq).collect();
         assert!(want.len() > 1_000, "seed {seed}: the fixture holds a working set");
-        let only = |a: &[u64], b: &[u64]| a.iter().filter(|s| !b.contains(s)).copied().collect::<Vec<_>>();
+        let only = |a: &[u64], b: &[u64]| {
+            let b: std::collections::BTreeSet<_> = b.iter().collect();
+            a.iter().filter(|s| !b.contains(s)).copied().collect::<Vec<_>>()
+        };
         let c = rusqlite::Connection::open(p.with_file_name("state.db")).unwrap();
         for s in only(&got, &want).iter().chain(&only(&want, &got)) {
             let j: String = c

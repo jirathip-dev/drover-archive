@@ -1,17 +1,82 @@
 use crate::config::Config;
 use crate::events::{Event, IssueState};
-use crate::runner::Runner;
+use crate::runner::{Out, Runner};
 use crate::waiting::Waiting;
 use crate::Ctx;
 use anyhow::Result;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::io::Write;
+use std::sync::{Mutex, PoisonError};
 
 /// A scan's rows: each issue's state and one lane's line.
 pub type Rows = Vec<(IssueState, Waiting)>;
 
 type Lines = BTreeMap<(String, u64, String), String>;
+
+type Calls = BTreeMap<(String, Vec<String>, String), Out>;
+
+pub(crate) struct Tape<'a> {
+    r: Option<&'a dyn Runner>,
+    calls: Mutex<Calls>,
+}
+
+impl<'a> Tape<'a> {
+    pub(crate) fn record(r: &'a dyn Runner) -> Self {
+        Tape {
+            r: Some(r),
+            calls: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn replay(self) -> Tape<'static> {
+        Tape {
+            r: None,
+            calls: Mutex::new(self.calls.into_inner().unwrap_or_else(PoisonError::into_inner)),
+        }
+    }
+
+    fn play(
+        &self,
+        (prog, args, input): (&str, &[String], &str),
+        call: impl FnOnce(&dyn Runner) -> Result<Out>,
+    ) -> Result<Out> {
+        let key = (prog.to_string(), args.to_vec(), input.to_string());
+        let calls = || self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(r) = self.r else {
+            return Ok(calls().get(&key).cloned().unwrap_or(Out {
+                code: 1,
+                ..Out::default()
+            }));
+        };
+        let o = call(r)?;
+        calls().insert(key, o.clone());
+        Ok(o)
+    }
+}
+
+impl Runner for Tape<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> Result<Out> {
+        self.play((prog, args, ""), |r| r.run(prog, args))
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> Result<Out> {
+        self.play((prog, args, input), |r| r.run_in(prog, args, input))
+    }
+    fn run_for(&self, prog: &str, args: &[String], input: &str, limit: std::time::Duration) -> Result<Out> {
+        self.play((prog, args, input), |r| r.run_for(prog, args, input, limit))
+    }
+    fn sleep(&self, secs: u64) {
+        if let Some(r) = self.r {
+            r.sleep(secs);
+        }
+    }
+    fn shed(&self) -> Option<crate::shed::Shed> {
+        self.r.and_then(Runner::shed)
+    }
+    fn machine(&self) -> Option<&str> {
+        self.r.and_then(Runner::machine)
+    }
+}
 
 fn lines(rows: &Rows) -> Lines {
     let line = |w: &Waiting| format!("{} · {} · {}", w.who, w.what, w.next_cmd.as_deref().unwrap_or("-"));

@@ -8,6 +8,7 @@ use std::sync::Arc;
 mod compare;
 mod facts;
 
+pub(crate) use compare::Tape;
 pub use compare::{compare, waiting, Rows};
 
 /// Issues, by (fleet, issue).
@@ -47,8 +48,7 @@ pub fn live() -> Entered {
     showing(Keys::new())
 }
 
-/// The live view with the done issues `shown` (`status`, `board`); inside `whole` the working set stays.
-pub fn showing(shown: Keys) -> Entered {
+pub(crate) fn showing(shown: Keys) -> Entered {
     let whole = SCOPE.with_borrow(|s| s.1);
     let next = if whole {
         (Scope::Working, true)
@@ -71,8 +71,7 @@ pub fn read(state: &Path, shown: Keys) -> Result<(Entered, Arc<Log>)> {
     Ok((entered, crate::events::working(state)?))
 }
 
-/// `read`, showing the done issues of the rows a command prints (`status`).
-pub fn read_rows(state: &Path, rows: &[&crate::events::IssueState]) -> Result<(Entered, Arc<Log>)> {
+pub(crate) fn read_rows(state: &Path, rows: &[&crate::events::IssueState]) -> Result<(Entered, Arc<Log>)> {
     read(state, done(rows.iter().copied()))
 }
 
@@ -98,8 +97,7 @@ pub fn whole() -> Entered {
 /// The last events every view holds whatever their kind.
 pub const TAIL: u64 = 10_000;
 
-/// The heartbeat kinds: once an issue is done only the newest of each key is read.
-pub const PULSES: [&str; 8] = [
+pub(crate) const PULSES: [&str; 8] = [
     "driven",
     "kick",
     "drive-pass",
@@ -131,13 +129,11 @@ pub const KEPT: [&str; 17] = [
     "compact-undone",
 ];
 
-pub use facts::FACTS;
+pub(crate) use facts::FACTS;
 
-/// The chat kinds: a message of an archived thread is read only while it is its thread's newest.
-pub const CHAT: [&str; 2] = ["thread-msg", "thread-read"];
+pub(crate) const CHAT: [&str; 2] = ["thread-msg", "thread-read"];
 
-/// A heartbeat's or a thread's keys in `pulses`: the newest event of a key replaces the one before; a `gone` stamp also keeps its own.
-pub fn pulse_keys(e: &Event) -> Vec<String> {
+pub(crate) fn pulse_keys(e: &Event) -> Vec<String> {
     let at = |k: &str| e.data.get(k).filter(|v| !v.is_null()).map(ToString::to_string);
     let gone = (e.kind == "lane-state" && e.str("state") == Some("gone")).then(|| format!("gone {}", e.seq));
     let key = if CHAT.contains(&e.kind.as_str()) {
@@ -157,8 +153,7 @@ pub fn pulse_keys(e: &Event) -> Vec<String> {
     key.into_iter().chain(gone).collect()
 }
 
-/// `kinds` as an SQL list, each kind also under its older `conductor-` name.
-pub fn sql_list(kinds: &[&str]) -> String {
+pub(crate) fn sql_list(kinds: &[&str]) -> String {
     let old = kinds.iter().filter_map(|k| k.strip_prefix("orchestrator-"));
     let all: Vec<String> = kinds
         .iter()

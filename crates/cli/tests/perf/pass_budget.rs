@@ -1,5 +1,4 @@
-mod common;
-use common::*;
+use crate::common::*;
 use drover::events::{append, Event};
 use serde_json::json;
 use std::sync::atomic::Ordering::Relaxed;

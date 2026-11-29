@@ -1,5 +1,4 @@
-mod common;
-use common::*;
+use crate::common::*;
 use drover::db::ROWS;
 use drover::events::Event;
 use serde_json::{json, Value};

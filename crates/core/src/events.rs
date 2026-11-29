@@ -914,8 +914,7 @@ pub(crate) fn issue_events<'a>(events: &'a [Event], fleet: &str, n: u64) -> Vec<
     }
 }
 
-/// `fleet` #`n`'s last event of `kind`, by the issue's index.
-pub fn last_of<'a>(events: &'a [Event], kind: &str, (fleet, n): (&str, u64)) -> Option<&'a Event> {
+pub(crate) fn last_of<'a>(events: &'a [Event], kind: &str, (fleet, n): (&str, u64)) -> Option<&'a Event> {
     issue_events(events, fleet, n).into_iter().rfind(|e| e.kind == kind)
 }
 

@@ -1,5 +1,4 @@
-/// The fleet-level kinds the live view reads whatever their age: each stays true until another event changes it.
-pub const FACTS: &[&str] = &[
+pub(crate) const FACTS: &[&str] = &[
     "queue",
     "blocker-closed",
     "epic",

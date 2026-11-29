@@ -1145,17 +1145,12 @@ fn scan(
     (ev, agents): (&[Event], &[Session]),
     fleet: &str,
 ) -> crate::view::Rows {
-    let ours = waiting::scan(ctx, cfg, seen, ev, agents, true, Some(fleet));
+    let tape = crate::view::Tape::record(seen);
+    let ours = waiting::scan(ctx, cfg, &tape, ev, agents, true, Some(fleet));
+    let (replay, upto) = (tape.replay(), ev.iter().map(|e| e.seq).max().unwrap_or_default());
     crate::view::compare(ctx, cfg, ours, || {
-        Ok(waiting::scan(
-            ctx,
-            cfg,
-            seen,
-            &working(&ctx.state)?,
-            agents,
-            false,
-            Some(fleet),
-        ))
+        let seen: Vec<Event> = working(&ctx.state)?.iter().filter(|e| e.seq <= upto).cloned().collect();
+        Ok(waiting::scan(ctx, cfg, &replay, &seen, agents, true, Some(fleet)))
     })
 }
 
