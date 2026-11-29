@@ -40,7 +40,8 @@ the fact kinds (`view/facts.rs`: the queue, pauses, epics, roots, threads…), a
 caller shows; it adds the open asks. `status`, `waiting`, `board`, `next` and `queue ls` enter it with a guard at
 their top (`view::showing`, `view::live`); `view::whole()` keeps a thread on the working set. Drive's scan runs on
 both until its cut-over, acting on the working set's rows and logging one `view-disagree` per issue and pair of lines
-that differ; `drover waiting --compare` prints the same difference.
+that differ (a log of at most 10,000 events skips it: both views hold every event there); `drover waiting
+--compare` prints the same difference.
 
 **Retry-safe side effects (#509, `crates/core/src/action.rs`):** spawn, supersede and merge log an `intent` with a
 stable `action_id` (`<fleet>#<issue>:<step>@<key>`; key: the head sha for a merge, the role and the issue's last
