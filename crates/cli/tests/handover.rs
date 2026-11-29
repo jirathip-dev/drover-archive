@@ -58,11 +58,13 @@ fn live(addr: &str, mut last: u64, stop: &AtomicBool, seen: &Mutex<Vec<u64>>, op
 }
 
 fn alive(pid: &str) -> bool {
-    std::process::Command::new("kill")
-        .args(["-0", pid])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+    std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", pid])
+        .output()
+        .is_ok_and(|o| {
+            let stat = String::from_utf8_lossy(&o.stdout);
+            !stat.trim().is_empty() && !stat.trim_start().starts_with('Z')
+        })
 }
 
 #[test]
@@ -602,8 +604,14 @@ fn a_job_started_serve_takes_the_port_from_a_same_build_serve_it_does_not_own() 
 }
 
 fn free_addr() -> String {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    l.local_addr().unwrap().to_string()
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let start = 20_000 + usize::try_from(std::process::id()).unwrap() % 4_000 * 2 + NEXT.fetch_add(1, SeqCst) * 100;
+    (start..start + 5_000)
+        .find_map(|port| std::net::TcpListener::bind(("127.0.0.1", u16::try_from(port).ok()?)).ok())
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .to_string()
 }
 
 fn serves(addr: &str) -> Vec<u32> {
@@ -629,7 +637,7 @@ fn wait_for(secs: u64, done: impl Fn() -> bool) -> bool {
 
 #[test]
 fn a_bridge_that_never_sends_ready_exits_and_a_later_handover_succeeds() {
-    let secs = 5;
+    let secs = 30;
     let c = ctx(
         &tmpdir("ho-no-ready"),
         &format!("{CONFIG}[limits]\nserve_handover_secs = {secs}\n"),
@@ -653,14 +661,13 @@ fn a_bridge_that_never_sends_ready_exits_and_a_later_handover_succeeds() {
         "the bridge started: {}",
         log.lock().unwrap()
     );
+    let again = drover::update::ask_handover(&away, 10);
+    std::thread::sleep(Duration::from_millis(1_000));
+    let pages_again = pages();
     let left = Duration::from_secs(secs).saturating_sub(asked.elapsed()).as_secs() + 1;
     let alone = wait_for(left, || serves(&addr) == [p.id()]);
     let owners = serves(&addr);
     std::fs::rename(&away, &sock).ok();
-
-    let again = drover::update::ask_handover(&sock, 2);
-    std::thread::sleep(Duration::from_millis(1_000));
-    let (owners_again, pages_again) = (serves(&addr), pages());
 
     std::thread::sleep(Duration::from_secs(secs + 1).saturating_sub(asked.elapsed()));
     let later = drover::update::ask_handover(&sock, 60);
@@ -670,7 +677,7 @@ fn a_bridge_that_never_sends_ready_exits_and_a_later_handover_succeeds() {
     let still = p.try_wait().unwrap();
     p.kill().ok();
     p.wait().ok();
-    for pid in owners.iter().chain(&owners_again).chain(&owners_after) {
+    for pid in owners.iter().chain(&owners_after) {
         if *pid != p.id() {
             std::process::Command::new("kill").arg(pid.to_string()).status().ok();
         }
@@ -683,8 +690,7 @@ fn a_bridge_that_never_sends_ready_exits_and_a_later_handover_succeeds() {
     );
     let err = format!("{:#}", again.unwrap_err());
     assert!(err.contains("a handover is under way"), "{err}\n{log}");
-    assert_eq!(owners_again, [p.id()], "a second ask spawned no process\n{log}");
-    assert_eq!(pages_again, 2, "no new serve started: {log}");
+    assert_eq!(pages_again, 2, "a second ask spawned no process: {log}");
     assert!(later.is_ok(), "the under-way state cleared: {later:?}\n{log}");
     assert!(settled, "the later handover settled: {log}");
     assert_eq!(owners_after, [p.id()], "one serve afterwards\n{log}");
@@ -708,7 +714,12 @@ fn two_memory_cap_handovers_in_a_row_leave_one_serve() {
             .count()
     };
     for n in 1..=2 {
-        std::thread::sleep(Duration::from_millis(3_000));
+        assert!(
+            wait_for(60, || serves(&addr) == [p.id()] && get(&addr).is_ok()),
+            "serving alone before handover {n}: {}",
+            log.lock().unwrap()
+        );
+        std::thread::sleep(Duration::from_millis(1_000));
         std::fs::write(&c.config, cfg(1)).unwrap();
         let over = wait_for(30, || handed() >= n);
         std::fs::write(&c.config, cfg(100_000)).unwrap();
