@@ -341,11 +341,15 @@ fn wrapped(d: &Path, cmd: &str) -> String {
 }
 
 fn fake_runners(d: &Path, code: Option<i32>) -> String {
+    fake_runners_saying(d, code, "")
+}
+
+fn fake_runners_saying(d: &Path, code: Option<i32>, say: &str) -> String {
     let bin = d.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     if let Some(c) = code {
         let f = bin.join("runners");
-        std::fs::write(&f, format!("#!/bin/sh\necho \"$@\" >> runners.log\nexit {c}\n")).unwrap();
+        std::fs::write(&f, format!("#!/bin/sh\necho \"$@\" >> runners.log\n{say}exit {c}\n")).unwrap();
         Command::new("chmod").args(["755"]).arg(&f).status().unwrap();
     }
     format!("{}:/usr/bin:/bin", bin.display())
@@ -829,4 +833,58 @@ fn a_build_in_a_cd_group_runs_remote_and_the_line_keeps_its_code() {
     assert_eq!(code, Some(3), "the failed remote build's code under pipefail: {err}");
     let (code, _, err) = run_line(&d, &path, "(cd crates/core && cargo test -p drover-core)");
     assert_eq!(code, Some(3), "the failed remote build's code: {err}");
+}
+
+#[test]
+fn a_refusal_streams_live_and_its_reason_becomes_the_why() {
+    let (d, _) = routed();
+    assert!(Command::new("mkfifo").arg(d.join("gate")).status().unwrap().success());
+    let say = "echo 'not run: lane-1 has 7 GB free, under min_free_gb 20' >&2\nread _ < gate\n";
+    let path = fake_runners_saying(&d, Some(75), say);
+    let mut child = in_lane("bash", &d)
+        .env("PATH", path)
+        .args(["-c", &wrapped(&d, "sh test.sh a")])
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let mut err = std::io::BufReader::new(child.stderr.take().unwrap());
+    let job = Job(Some(child));
+    let mut first = String::new();
+    std::io::BufRead::read_line(&mut err, &mut first).unwrap();
+    assert_eq!(
+        first, "not run: lane-1 has 7 GB free, under min_free_gb 20\n",
+        "live, before runners exits"
+    );
+    std::fs::write(d.join("gate"), "\n").unwrap();
+    until("its slot ticket", || !tickets(&d).is_empty());
+    let why = "exit 75: lane-1 has 7 GB free, under min_free_gb 20";
+    assert_eq!(tickets(&d)[0].here.as_deref(), Some(why), "drover top's row");
+    go(&d, "a");
+    finish(vec![job]);
+    let mut said = String::new();
+    std::io::Read::read_to_string(&mut err, &mut said).unwrap();
+    assert_eq!(said.trim(), format!("runners: {why}, running here"));
+    let ev = drover::events::read(&d.join("state/events.jsonl")).unwrap();
+    let here: Vec<_> = ev.iter().filter(|e| e.kind == "heavy-here").collect();
+    assert_eq!(here.len(), 1, "{here:?}");
+    assert_eq!(here[0].str("why"), Some(why));
+}
+
+#[test]
+fn a_long_refusal_is_capped_to_its_last_line_at_200_chars() {
+    let (d, _, _) = cargo_routed();
+    let long = "x".repeat(300);
+    let say = format!("echo 'lost: first' >&2\necho 'not run: {long}' >&2\necho 'other noise' >&2\n");
+    let path = fake_runners_saying(&d, Some(75), &say);
+    let (code, _, err) = run_line(&d, &path, "cargo test -p x");
+    assert_eq!(code, Some(0), "{err}");
+    let ev = drover::events::read(&d.join("state/events.jsonl")).unwrap();
+    let why = ev
+        .iter()
+        .find(|e| e.kind == "heavy-here")
+        .and_then(|e| e.str("why"))
+        .unwrap();
+    assert_eq!(why, format!("exit 75: {}", &long[..191]));
+    assert_eq!(why.chars().count(), 200);
 }

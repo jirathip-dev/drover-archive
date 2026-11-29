@@ -31,6 +31,29 @@ pub trait Runner: Sync {
         let st = here(&mut Command::new(prog)).args(args).status()?;
         Ok(st.code().or(st.signal().map(|s| 128 + s)).unwrap_or(1))
     }
+    fn attached_picking(
+        &self,
+        prog: &str,
+        args: &[String],
+        pick: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<(i32, Option<String>)> {
+        use std::io::BufRead;
+        use std::os::unix::process::ExitStatusExt;
+        let mut c = here(&mut Command::new(prog))
+            .args(args)
+            .stderr(std::process::Stdio::piped())
+            .spawn()?;
+        let mut picked = None;
+        if let Some(err) = c.stderr.take() {
+            for line in std::io::BufReader::new(err).split(b'\n') {
+                let line = String::from_utf8_lossy(&line?).into_owned();
+                crate::stderr!("{line}");
+                picked = pick(&line).or(picked);
+            }
+        }
+        let st = c.wait()?;
+        Ok((st.code().or(st.signal().map(|s| 128 + s)).unwrap_or(1), picked))
+    }
     fn shed(&self) -> Option<crate::shed::Shed> {
         None
     }

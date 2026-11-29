@@ -494,9 +494,16 @@ pub fn remote(run: &dyn Runner, r: &Route, dir: &str, cmd: &str) -> Result<i32, 
     let mut a: Vec<String> = ["run", "--tag", &r.tag, "--dir", dir].map(String::from).to_vec();
     a.extend(r.flags("--wait"));
     a.extend(["--", "bash", "-c", cmd].map(String::from));
-    let why = match run.attached("runners", &a) {
-        Ok(c @ (75 | 76 | 64 | 78)) => format!("exit {c}"),
-        Ok(c) => return Ok(c),
+    let reason = |l: &str| {
+        let l = l.trim_end();
+        l.strip_prefix("not run: ")
+            .or(l.strip_prefix("lost: "))
+            .map(String::from)
+    };
+    let why = match run.attached_picking("runners", &a, &reason) {
+        Ok((c @ (75 | 76 | 64 | 78), None)) => format!("exit {c}"),
+        Ok((c @ (75 | 76 | 64 | 78), Some(r))) => format!("exit {c}: {r}").chars().take(200).collect(),
+        Ok((c, _)) => return Ok(c),
         Err(e) => match e.downcast_ref::<std::io::Error>().map(std::io::Error::kind) {
             Some(std::io::ErrorKind::NotFound) => "not found".into(),
             _ => format!("{e:#}"),
