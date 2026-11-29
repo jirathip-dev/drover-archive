@@ -828,6 +828,8 @@ fn a_quiet_verify_lane_in_the_way_of_a_spawn_past_stall_minutes_is_respawned() {
         "lane-state",
         json!({"agent": "sendmeter-verify-12-r1", "state": "working", "since": t0}),
     );
+    let no_turn = json!({"sendmeter-verify-12-r1": {"turn": false, "at": t0}});
+    std::fs::write(c.state.with_file_name("shed-out.json"), no_turn.to_string()).unwrap();
     let out = drive(&at(&c, t0 + 29 * 60), &r);
     assert!(out.contains("LANE_LIVE"), "{out}");
     assert!(

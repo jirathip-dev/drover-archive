@@ -1033,12 +1033,16 @@ fn silent(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, agents: 
         if !agents.iter().any(|a| a.name == old && a.busy()) {
             continue;
         }
-        let Some(mins) = stall::stale_check(ctx, &ev, agents, (fleet, s.issue), old) else {
+        let branch = crate::gate::branch_of(Some(&s), s.issue);
+        let pr = gh::pr(ctx, r, cfg.fleet(fleet)?, (fleet, s.issue), &branch, ctx.now)
+            .unwrap_or_else(|_| gh::cached_pr(ctx, fleet, s.issue));
+        let at = (pr.at("headRefOid").as_str(), cfg.limits.stall_minutes * 60);
+        let Some(stale) = stall::stale_check(ctx, &ev, agents, (fleet, s.issue), old, at) else {
             continue;
         };
         let (n, step) = (s.issue.to_string(), (fleet, Some(s.issue), "review"));
         if act(ctx, cfg, r, out, &ev, step, &["spawn", fleet, &n, role, "--supersede"])?.is_none() {
-            stale_replaced(ctx, cfg, out, (fleet, s.issue), role, old, mins)?;
+            stale_replaced(ctx, cfg, out, (fleet, s.issue), role, old, stale)?;
         }
     }
     Ok(())
@@ -1051,7 +1055,7 @@ fn stale_replaced(
     (fleet, n): (&str, u64),
     role: &str,
     old: &str,
-    mins: u64,
+    (mins, pin): (u64, Option<&str>),
 ) -> Result<()> {
     let ev = working(&ctx.state)?;
     let new = |e: &&Event| e.is("spawn", fleet, n) && e.str("role") == Some(role) && e.ts >= ctx.now;
@@ -1060,9 +1064,12 @@ fn stale_replaced(
         .rfind(new)
         .and_then(|e| e.str("agent"))
         .unwrap_or("a lane still starting");
-    let why = format!("{old} quiet {mins}m with no verdict: replaced by {new}");
+    let why = match pin {
+        Some(p) => format!("{old} pinned to {p:.7}, a head the PR moved past: replaced by {new}"),
+        None => format!("{old} quiet {mins}m with no verdict: replaced by {new}"),
+    };
     writeln!(out, "{fleet} #{n} {why}")?;
-    let d = json!({"agent": old, "role": role, "idle_minutes": mins, "new": new, "reason": why});
+    let d = json!({"agent": old, "role": role, "idle_minutes": mins, "pinned": pin, "new": new, "reason": why});
     emit(
         &ctx.state,
         cfg,
@@ -1383,13 +1390,16 @@ fn pass(
             let stale = (code == Some("LANE_LIVE") && step == "review")
                 .then(|| s.lanes.get(arg(3)))
                 .flatten()
-                .and_then(|l| Some((l, stall::stale_check(ctx, &events, &agents, (fleet, s.issue), l)?)));
+                .and_then(|l| {
+                    let at = (pr.at("headRefOid").as_str(), cfg.limits.stall_minutes * 60);
+                    Some((l, stall::stale_check(ctx, &events, &agents, (fleet, s.issue), l, at)?))
+                });
             if code == Some("LANE_LIVE") && arg(0) == "spawn" && (last_words(fleet).contains(OLD) || stale.is_some()) {
                 let a = [&args[..], &["--supersede"]].concat();
                 code = act(ctx, cfg, r, out, &events, (fleet, Some(s.issue), step), &a)?;
             }
-            if let Some((old, mins)) = stale.filter(|_| code.is_none()) {
-                stale_replaced(ctx, cfg, out, (fleet, s.issue), arg(3), old, mins)?;
+            if let Some((old, st)) = stale.filter(|_| code.is_none()) {
+                stale_replaced(ctx, cfg, out, (fleet, s.issue), arg(3), old, st)?;
             }
             if let Some(((hash, _), c)) = repro.zip(code.filter(|c| REV_FIXES.contains(c))) {
                 repro_refused(

@@ -199,26 +199,43 @@ pub fn step(stall: u64, ev: &[Event], s: &IssueState, lane: &str, now: u64) -> S
 /// A check lane with no verdict since its spawn and nothing new from shed this long is replaced.
 pub const STALE_CHECK_SECS: u64 = 2 * 3600;
 
-/// The minutes check lane `lane` of `fleet` #`n` has been quiet (no shed event, no status change), once that is [`STALE_CHECK_SECS`].
-pub fn stale_check(ctx: &Ctx, ev: &[Event], agents: &[Session], (fleet, n): (&str, u64), lane: &str) -> Option<u64> {
+/// The minutes check lane `lane` of `fleet` #`n` has been quiet once that is [`STALE_CHECK_SECS`] (`stall` seconds with no turn open), and the old head it is pinned to once the PR's `pr_head` moved past it.
+pub fn stale_check<'a>(
+    ctx: &Ctx,
+    ev: &'a [Event],
+    agents: &[Session],
+    (fleet, n): (&str, u64),
+    lane: &str,
+    (pr_head, stall): (Option<&str>, u64),
+) -> Option<(u64, Option<&'a str>)> {
     let i = ev
         .iter()
         .rposition(|e| e.kind == "spawn" && e.str("agent") == Some(lane))?;
     let sp = ev.get(i)?;
-    if !agents.iter().any(|a| a.name == lane) || ev.iter().skip(i + 1).any(|e| e.is("verdict", fleet, n)) {
+    let stage = sp.str("stage");
+    let judged = |e: &Event| e.is("verdict", fleet, n) && (stage.is_none() || e.str("stage") == stage);
+    if !agents.iter().any(|a| a.name == lane) || ev.iter().skip(i + 1).any(judged) {
         return None;
     }
     let p = crate::session::pulse::of(ctx, lane);
-    if p.as_ref().is_some_and(|p| !p.open_tools.is_empty()) {
-        return None;
-    }
     let heard = [
-        p.map_or(0, |p| p.heard),
+        p.as_ref().map_or(0, |p| p.heard),
         crate::session::stamp::since(ev, lane).unwrap_or(0),
         sp.ts,
     ];
     let quiet = ctx.now.saturating_sub(heard.into_iter().max().unwrap_or_default());
-    (quiet >= STALE_CHECK_SECS).then_some(quiet / 60)
+    let moved = sp
+        .str("sha")
+        .filter(|pin| !pin.is_empty() && pr_head.is_some_and(|h| !h.is_empty() && h != *pin));
+    if moved.is_some() {
+        return Some((quiet / 60, moved));
+    }
+    let after = match p {
+        Some(p) if !p.open_tools.is_empty() => return None,
+        Some(p) if !p.turn_open => stall,
+        _ => STALE_CHECK_SECS,
+    };
+    (quiet >= after).then_some((quiet / 60, None))
 }
 
 /// The prompt a silent ACP lane gets once its turn is cancelled.
