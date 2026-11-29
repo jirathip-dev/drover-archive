@@ -8,7 +8,7 @@ use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// One serve's side of the socket handover (docs/setup.md): its listeners, control socket and drain state.
 pub struct Handover {
@@ -18,6 +18,10 @@ pub struct Handover {
     stop: AtomicBool,
     left: AtomicUsize,
     exec: AtomicBool,
+    secs: u64,
+    born: Instant,
+    owns: AtomicBool,
+    bridge: AtomicBool,
 }
 
 impl Handover {
@@ -34,6 +38,14 @@ impl Handover {
             stop: AtomicBool::new(false),
             left: AtomicUsize::new(0),
             exec: AtomicBool::new(false),
+            secs: Config::kept(ctx)
+                .map(|c| c.limits)
+                .unwrap_or_default()
+                .serve_handover_secs
+                .max(1),
+            born: drover_core::clock::instant(),
+            owns: AtomicBool::new(false),
+            bridge: AtomicBool::new(false),
         })
     }
 
@@ -52,39 +64,68 @@ impl Handover {
         self.left.fetch_add(1, SeqCst);
     }
 
-    /// Warm and about to accept: tell the predecessor (it drains), then own the control socket.
+    /// Warm and about to accept: tell the predecessor (it drains), then own the control socket; a successor it refuses exits.
     pub fn ready(&self) -> Option<UnixListener> {
-        if let Some(mut c) = self.inherited.then(|| UnixStream::connect(&self.sock).ok()).flatten() {
-            c.set_read_timeout(Some(Duration::from_secs(10))).ok();
-            writeln!(c, "ready {}", drover_core::runner::pid()).ok();
-            BufReader::new(c).read_line(&mut String::new()).ok();
+        if self.inherited {
+            match self.take_over() {
+                Ok(reply) => self.bridge.store(reply == "ok bridge", SeqCst),
+                Err(e) => {
+                    drover_core::stderr!("drover serve: the handover failed: {e}; this successor exits");
+                    drover_core::runner::exit(1)
+                }
+            }
         }
         std::fs::remove_file(&self.sock).ok();
         let bound = UnixListener::bind(&self.sock).and_then(|l| {
             std::fs::set_permissions(&self.sock, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
             Ok(l)
         });
-        bound
+        let l = bound
             .map_err(|e| drover_core::stderr!("drover serve: no handover: {}: {e}", self.sock.display()))
-            .ok()
+            .ok();
+        self.owns.store(l.is_some(), SeqCst);
+        l
     }
 
-    /// `handover` starts a bridge on the listeners; its `ready <pid>` answers the asker `ok <pid>` and this one drains.
+    fn take_over(&self) -> std::io::Result<String> {
+        let mut c = UnixStream::connect(&self.sock)?;
+        c.set_read_timeout(Some(Duration::from_secs(self.secs)))?;
+        writeln!(c, "ready {}", drover_core::runner::pid())?;
+        let mut reply = String::new();
+        BufReader::new(c).read_line(&mut reply)?;
+        let reply = reply.trim().to_string();
+        match reply.as_str() {
+            "ok" | "ok bridge" => Ok(reply),
+            _ => Err(std::io::Error::other(format!("the predecessor said {reply:?}"))),
+        }
+    }
+
+    /// `handover` starts one bridge on the listeners; its `ready <pid>` within `serve_handover_secs` answers the asker `ok <pid>` and this one drains.
     pub fn control(&self, sock: &UnixListener) {
-        let mut asked: Option<UnixStream> = None;
+        let secs = Duration::from_secs(self.secs);
+        let mut asked: Option<(UnixStream, Instant)> = None;
         for mut c in sock.incoming().flatten() {
             let mut line = String::new();
             c.set_read_timeout(Some(Duration::from_secs(5))).ok();
             BufReader::new(&c).read_line(&mut line).ok();
             let (verb, pid) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
+            if asked.as_ref().is_some_and(|a| a.1.elapsed() >= secs) {
+                asked = None;
+                if verb == "ready" {
+                    drop(writeln!(c, "error: the handover timed out"));
+                    continue;
+                }
+            }
             match verb {
-                "handover" if asked.is_none() => match crate::runner::hand_fds(&argv(), &self.fds(), true) {
-                    Ok(()) => asked = Some(c),
-                    Err(e) => drop(writeln!(c, "error: the bridge: {e:#}")),
-                },
+                "handover" if asked.is_none() && !self.bridge.load(SeqCst) => {
+                    match crate::runner::hand_fds(&argv(), &self.fds(), true) {
+                        Ok(()) => asked = Some((c, drover_core::clock::instant())),
+                        Err(e) => drop(writeln!(c, "error: the bridge: {e:#}")),
+                    }
+                }
                 "ready" => {
-                    writeln!(c, "ok").ok();
-                    if let Some(mut a) = asked.take() {
+                    writeln!(c, "{}", if asked.is_some() { "ok bridge" } else { "ok" }).ok();
+                    if let Some((mut a, _)) = asked.take() {
                         writeln!(a, "ok {pid}").ok();
                         self.exec.store(true, SeqCst);
                     }
@@ -98,6 +139,13 @@ impl Handover {
 
     /// Frees heap to the OS; past `serve_mem_mb` of RSS logs `serve-mem-high` once and hands over (docs/serve.md).
     pub fn watch_mem(&self, ctx: &Ctx, r: &dyn Runner) {
+        while !self.owns.load(SeqCst) && !self.stopping() {
+            if self.inherited && self.born.elapsed() >= Duration::from_secs(self.secs) {
+                drover_core::stderr!("drover serve: not taken over in {}s; this successor exits", self.secs);
+                drover_core::runner::exit(1)
+            }
+            drover_core::clock::sleep(Duration::from_millis(100));
+        }
         let (pid, mut first, mut logged) = (drover_core::runner::pid().to_string(), None, false);
         while !self.stopping() {
             let limits = Config::kept(ctx).map(|c| c.limits).unwrap_or_default();
