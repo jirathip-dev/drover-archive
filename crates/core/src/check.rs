@@ -2064,8 +2064,8 @@ pub fn stop_rounds(
             .or_insert_with(|| crate::session::live_on(&on).unwrap_or_default());
         if live.iter().any(|a| a.name == agent) {
             let lane = (agent, sp.str("host"));
-            kill_as(ctx, cfg, r, &mut std::io::sink(), lane, true, Some("lane-dup"))?;
-            stopped.push(agent.to_string());
+            let gone = kill_as(ctx, cfg, r, &mut std::io::sink(), lane, true, Some("lane-dup"));
+            stopped.extend(term::let_go(gone, &|_, _| Ok(()))?.map(|()| agent.to_string()));
         }
     }
     Ok(stopped)

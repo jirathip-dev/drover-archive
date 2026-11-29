@@ -1,0 +1,17 @@
+every = "off"
+title = "prune: {fleet} {month}"
+body = """
+This month's prune for `{fleet}`, worked by a `prune` lane (#1566). One PR that only deletes code.
+
+1. Remove compat code past its stated window ("one more release", "read for one release", aliases of renamed things).
+2. Remove what an issue closed as removed still has: routes, keys, files, endpoints.
+3. Remove the branches for retired config keys, keeping one generic "retired key" error.
+4. Remove pub items, routes and endpoints with no caller.
+5. Delete the tests of only the removed code, and no other test.
+6. Never remove anything a current fleet.toml or a live route still uses; add no dependency.
+7. The PR body lists each removal with its evidence (the closed issue, or the grep showing no callers), and under
+   `## Findings` one `prune: move to <repo>` line for each duplicate of a lower layer (shed, cooee): listed, not removed.
+
+Nothing to remove: `drover done --no-change "nothing to prune" {fleet} <this issue>`."""
+role = "prune"
+empty = "nothing to prune"

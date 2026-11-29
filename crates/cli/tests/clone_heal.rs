@@ -267,6 +267,50 @@ fn doctor_names_the_missing_object_and_the_heal_command() {
         "{line}"
     );
     assert!(line.contains(&format!("git -C {dir} fetch --refetch origin")), "{line}");
+    assert!(!line.contains("commit-graph"), "{line}");
+}
+
+fn clone_row(r: &Repos) -> String {
+    let m = Mixed(Fake::default(), r.local.clone(), Shared::default(), false);
+    let out = run(&r.c, &m, &["doctor"]).1;
+    out.lines()
+        .find(|l| l.contains("clone sendmeter"))
+        .unwrap_or_default()
+        .to_string()
+}
+
+#[test]
+fn doctor_names_a_stale_commit_graph_and_its_fix_turns_the_row_green() {
+    let r = repos("heal-graph");
+    let _sh = FakeShed::attached(&r.c);
+    let tree = git(&r.local, &["rev-parse", "HEAD^{tree}"]);
+    let gone = git(&r.local, &["commit-tree", &tree, "-p", "HEAD", "-m", "gone"]);
+    git(&r.local, &["update-ref", "refs/heads/gone", &gone]);
+    git(&r.local, &["commit-graph", "write", "--reachable"]);
+    git(&r.local, &["update-ref", "-d", "refs/heads/gone"]);
+    std::fs::write(r.local.join("loose.txt"), "dangling").unwrap();
+    git(&r.local, &["hash-object", "-w", "loose.txt"]);
+    loose(&r.local, &gone);
+    let line = clone_row(&r);
+    assert!(line.starts_with('✗'), "{line}");
+    assert!(line.contains("commit-graph"), "{line}");
+    assert!(!line.contains("dangling"), "{line}");
+    let dir = r.local.display();
+    let fix = format!("git -C {dir} commit-graph write --reachable");
+    assert!(line.ends_with(&fix), "{line}");
+    assert!(!line.contains("--refetch"), "{line}");
+    git(&r.local, &["commit-graph", "write", "--reachable"]);
+    assert!(clone_row(&r).starts_with('✓'), "{}", clone_row(&r));
+}
+
+#[test]
+fn doctor_passes_a_clone_with_only_dangling_objects() {
+    let r = repos("heal-dangling");
+    let _sh = FakeShed::attached(&r.c);
+    std::fs::write(r.local.join("loose.txt"), "dangling").unwrap();
+    git(&r.local, &["hash-object", "-w", "loose.txt"]);
+    let line = clone_row(&r);
+    assert!(line.starts_with('✓'), "{line}");
 }
 
 #[test]
@@ -365,6 +409,7 @@ fn a_remote_hosts_clone_gets_the_same_heal() {
     assert_eq!(code, 0, "{out} {:#?}", r.calls.borrow());
     let heal = [
         "'update-ref' '-d' 'refs/remotes/origin/issue-9'",
+        "'commit-graph' 'write' '--reachable'",
         "'fetch' '--refetch' '-q' 'origin'",
         "'fsck' '--connectivity-only'",
     ];

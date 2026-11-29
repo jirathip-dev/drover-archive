@@ -1,0 +1,4 @@
+## Prune
+
+#1566: the `prune` job (off by default; `[fleet.<n>.job.prune] every = "30d"` turns it on, `drover job <fleet> prune` runs it now) files `prune: <fleet> <year>-<month>` on top of the queue and spawns a `prune` lane (impl's harness unless `[fleet.<n>.role.prune]` sets one). The lane makes one PR that removes compat code past its stated window, what a closed issue removed but the code still has, branches of retired config keys (one generic "retired key" error stays), and pub items, routes and endpoints with no caller, with the tests of only that code. Its PR body lists each removal with its evidence (the closed issue or the no-caller grep) and a `prune: move to <repo>` finding for each duplicate of shed or cooee, which it never removes. It never removes what a current fleet.toml or a live route uses, adds no dependency, and goes through normal review (not the refactor playbook). Nothing to remove: `drover done --no-change "nothing to prune"`.
+

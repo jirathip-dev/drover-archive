@@ -170,6 +170,7 @@ fn heal(r: &dyn Runner, dir: &Path) -> Result<Vec<String>> {
     for b in &dropped {
         git(r, dir, &["update-ref", "-d", b])?;
     }
+    git(r, dir, &["commit-graph", "write", "--reachable"]).ok();
     git(r, dir, &["fetch", "--refetch", "-q", "origin"])?;
     git(r, dir, &["fsck", "--connectivity-only"])?;
     Ok(dropped)
@@ -200,7 +201,7 @@ fn log(ctx: &Ctx, dir: &Path, kind: &str, mut d: Value) {
     emit(&ctx.state, &cfg, if kind == "clone-broken" { e.push() } else { e }).ok();
 }
 
-/// `doctor`'s row for `name`'s clone: connectivity ok, or the first missing object and the commands that heal it.
+/// `doctor`'s row for `name`'s clone: connectivity ok, or the first real fsck error (never a dangling line) and the commands that heal it.
 pub fn doctor(r: &dyn Runner, name: &str, dir: &Path) -> String {
     let o = r.run(
         "git",
@@ -212,13 +213,18 @@ pub fn doctor(r: &dyn Runner, name: &str, dir: &Path) -> String {
         return format!("✓ clone {name} — {shown} connectivity ok");
     }
     let text = format!("{}{}", o.stdout, o.stderr);
-    let what = text
-        .lines()
-        .find(|l| l.starts_with("missing "))
-        .or_else(|| text.lines().next());
-    let drops = broken_refs(r, dir).unwrap_or_default();
-    let drops = drops.iter().map(|b| format!("git -C {shown} update-ref -d {b} && "));
-    let fix = format!("{}git -C {shown} fetch --refetch origin", drops.collect::<String>());
+    let real = || text.lines().filter(|l| !l.starts_with("dangling "));
+    let what = real()
+        .find(|l| l.starts_with("missing ") || l.contains("commit-graph"))
+        .or_else(|| real().next());
+    let graph_only = git(r, dir, &["-c", "core.commitGraph=false", "fsck", "--connectivity-only"]).is_ok();
+    let fix = if graph_only {
+        format!("git -C {shown} commit-graph write --reachable")
+    } else {
+        let drops = broken_refs(r, dir).unwrap_or_default();
+        let drops = drops.iter().map(|b| format!("git -C {shown} update-ref -d {b} && "));
+        format!("{}git -C {shown} fetch --refetch origin", drops.collect::<String>())
+    };
     format!(
         "✗ clone {name} — {shown}: {} → {fix}",
         what.unwrap_or("fsck failed").trim()

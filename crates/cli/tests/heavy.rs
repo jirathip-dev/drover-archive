@@ -776,3 +776,57 @@ fn a_routed_kind_in_another_checkout_builds_that_checkout_here() {
         assert!(w.contains("'--remote' 'linux'"), "{inside}: {w}");
     }
 }
+
+#[test]
+fn a_cd_group_heading_a_pipe_plans_its_build_remote_and_the_pipe_here() {
+    let cargo = drover::heavy::CARGO.split(',').map(String::from).collect();
+    let h = drover::heavy::Heavy {
+        kinds: [("cargo".to_string(), cargo)].into(),
+        routes: [(
+            "cargo".to_string(),
+            drover::heavy::Route {
+                tag: "linux".into(),
+                ..Default::default()
+            },
+        )]
+        .into(),
+        ..Default::default()
+    };
+    let slot = "'drover' 'heavy' 'cargo' '--max' '0' '--wait' '0' '--remote' 'linux' '--dir' '/wt' '--'";
+    for (cmd, want) in [
+        (
+            "(cd crates/core && cargo test -p drover-core) | tee out.txt",
+            format!("{slot} 'cd crates/core && cargo test -p drover-core' | tee out.txt"),
+        ),
+        (
+            "cargo test 2>&1 | tail -n 20",
+            format!("{slot} 'cargo test' 2>&1 | tail -n 20"),
+        ),
+    ] {
+        assert_eq!(h.wrap("drover", "cargo", cmd, Some("/wt")), want, "{cmd}");
+    }
+    let w = h.wrap("drover", "cargo", "cargo test $(cat args)", Some("/wt"));
+    assert!(
+        w.starts_with("echo 'heavy: a subshell in the line, running here' >&2; ") && !w.contains("--remote"),
+        "{w}"
+    );
+}
+
+#[test]
+fn a_build_in_a_cd_group_runs_remote_and_the_line_keeps_its_code() {
+    let (d, top, path) = cargo_routed();
+    let cmd = "(cd crates/core && cargo test -p drover-core) | tail -n 20";
+    let (code, out, err) = run_line(&d, &path, cmd);
+    assert_eq!(code, Some(0), "tail's code, as bash gives the line: {err}");
+    assert!(
+        !out.contains("cargo-here") && !err.contains("running here"),
+        "{out}{err}"
+    );
+    let runners = std::fs::read_to_string(d.join("runners.log")).unwrap();
+    let sent = "cd crates/core && cargo test -p drover-core";
+    assert_eq!(runners, format!("run --tag linux --dir {top} -- bash -c {sent}\n"));
+    let (code, _, err) = run_line(&d, &path, &format!("set -o pipefail; {cmd}"));
+    assert_eq!(code, Some(3), "the failed remote build's code under pipefail: {err}");
+    let (code, _, err) = run_line(&d, &path, "(cd crates/core && cargo test -p drover-core)");
+    assert_eq!(code, Some(3), "the failed remote build's code: {err}");
+}
