@@ -20,8 +20,7 @@ const HOST_WIDE: [&str; 10] = [
     "No space left on device",
 ];
 
-/// A failed start's error names its host (offline, signed out, disk or memory low, shed missing), not the issue.
-pub fn host_wide(error: &str) -> bool {
+pub(crate) fn host_wide(error: &str) -> bool {
     HOST_WIDE.iter().any(|w| error.contains(w)) || error.contains(crate::hosts::OFFLINE)
 }
 

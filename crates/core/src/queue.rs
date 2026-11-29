@@ -731,8 +731,7 @@ pub fn unheld(q: &[Item], st: &States, fleet: &str, n: u64) -> bool {
     !q.iter().any(|i| i.issue == n) && !st.get(&(fleet.to_string(), n)).is_some_and(held)
 }
 
-/// A parked issue's `park --why`.
-pub fn park_why<'a>(events: &'a [Event], st: &States, fleet: &str, n: u64) -> Option<&'a str> {
+pub(crate) fn park_why<'a>(events: &'a [Event], st: &States, fleet: &str, n: u64) -> Option<&'a str> {
     let parked = |e: &&Event| e.kind == "parked";
     (state(st, fleet, n) == "parked").then(|| {
         crate::events::of_issue(events, fleet, n)

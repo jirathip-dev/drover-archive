@@ -65,7 +65,7 @@ fn three_failed_starts_repair_the_lane_then_a_failed_try_is_a_quiet_hold() {
         assert_eq!(respawn(&c, &r, m).0, 4, "{:?}", r.calls.borrow());
     }
     assert_eq!(wips(&r), 2, "each supersede saved the lane before it");
-    assert!(steps(&c).is_empty());
+    assert_eq!(steps(&c), Vec::<String>::new());
     let (code, out) = respawn(&c, &r, 15);
     assert_eq!(code, 4, "repaired, then tried once more: {out}");
     assert_eq!(steps(&c), ["wip", "worktree", "brief"]);
@@ -143,7 +143,7 @@ fn a_repair_whose_wip_snapshot_fails_rebuilds_nothing_and_holds() {
         "{:?}",
         r.calls.borrow()
     );
-    assert!(steps(&c).is_empty());
+    assert_eq!(steps(&c), Vec::<String>::new());
     let held = kinds(&c, "start-held");
     assert!(
         held.len() == 1 && held[0].str("error").unwrap().contains("wip snapshot failed"),
