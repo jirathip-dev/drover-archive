@@ -292,7 +292,7 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
         st.kill_timeouts -= 1;
         return Err(RpcError::new(
             ErrorCode::Io,
-            &format!("kill {name}: timed out after 10s"),
+            format!("kill {name}: timed out after 10s"),
         ));
     }
     let gone = || RpcError::new(ErrorCode::NoSuchTerminal, &name);

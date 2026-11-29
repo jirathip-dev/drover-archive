@@ -84,7 +84,7 @@ pub fn retrying(ctx: &Ctx, ev: &[Event], fleet: &str, n: u64) -> Option<String> 
 }
 
 /// `waiting`'s line for a pending start or a requeued extend, its retry line while it backs off.
-pub fn extend_line(ctx: &Ctx, ev: &[Event], (fleet, n): (&str, u64), paused: bool) -> Option<String> {
+pub(crate) fn extend_line(ctx: &Ctx, ev: &[Event], (fleet, n): (&str, u64), paused: bool) -> Option<String> {
     let line = crate::pending::of(ev, fleet, n).and_then(|p| p.line(ctx.now));
     line.or_else(|| crate::pending::waits(ev, fleet, n, paused).map(|l| retrying(ctx, ev, fleet, n).unwrap_or(l)))
 }
