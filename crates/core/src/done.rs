@@ -7,7 +7,6 @@ use anyhow::{Context, Result};
 use serde_json::json;
 use std::io::Write;
 use std::path::Path;
-use std::time::Duration;
 
 /// The refusal code of a `turn done` whose head is unpushed or fails a done check.
 pub const CODE: &str = "DONE_CHECK";
@@ -97,7 +96,6 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
     let k = (fleet, Some(n));
     let max = f.ci_flaky_retries.unwrap_or(cfg.limits.ci_flaky_retries);
     crate::gh::retry(ctx, r, &mut std::io::sink(), k, &events, (&f.repo, &head, max), &legs).ok();
-    let limit = Duration::from_secs(cfg.limits.gate_check_minutes * 60);
     let pr = crate::gatekeeper::Pr {
         head: &head,
         body: text,
@@ -106,11 +104,13 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
         None => crate::heavy::Heavy::at(cfg, f, sp.str("host")),
         Some(_) => crate::heavy::Heavy::default(),
     };
+    let timed = crate::gate_clock::Clocked::new(&on, heavy.wait_minutes);
+    let limit = crate::gate_clock::backstop(&cfg.limits, heavy.wait_minutes);
     for c in checks(f, &on, Path::new(wt)) {
         let o = if c == crate::gatekeeper::CHECK {
-            crate::gatekeeper::check(&on, Path::new(wt), &pr, &f.private_names, limit)
+            crate::gatekeeper::check(&on, &timed, Path::new(wt), &pr, &f.private_names)
         } else {
-            on.run_for("sh", &heavy.check(&ctx.exe, &c, wt), "", limit)
+            timed.run_for("sh", &heavy.check(&ctx.exe, &c, wt), "", limit)
         };
         let o = match o {
             Ok(o) if o.code == 0 => continue,
@@ -118,7 +118,7 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
             Err(e) => return refuse(CODE, format!("`{c}` cannot start: {e:#}")),
         };
         let what = match o.code {
-            124 => format!("timed out after {} min", cfg.limits.gate_check_minutes),
+            124 => return refuse(CODE, format!("`{c}` {}", o.stderr.trim())),
             126 | 127 => "cannot start".into(),
             x => format!("failed (exit {x})"),
         };

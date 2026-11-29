@@ -114,7 +114,7 @@ pub(super) fn drain(
         let mut busy = false;
         for (n, why, id) in due {
             if let Some(Lock(_, l)) = run.as_mut() {
-                let secs = cfg.limits.kick_max_secs + cfg.limits.gate_check_minutes * 60;
+                let secs = cfg.limits.kick_max_secs + crate::gate_clock::lease_secs(cfg);
                 let renewed = crate::db::Lease {
                     expires_at: ctx.now + crate::now().saturating_sub(round) + secs,
                     ..l.clone()

@@ -216,6 +216,8 @@ pub struct HostCfg {
     pub min_cpu_idle: Option<f64>,
     pub min_free_mem_gb: Option<f64>,
     pub swapout_rate: Option<f64>,
+    /// #1641: set on this host's entry, its lanes share sccache and pnpm's store in `<root>/.cache`, sccache capped at this size (`"50G"`).
+    pub cache_size: Option<String>,
 }
 
 /// The point a starting lane frees its start slot.
@@ -755,6 +757,7 @@ pub struct Limits {
     pub db_retry_millis: u64,
     pub notify_secs: u64,
     pub gate_check_minutes: u64,
+    pub gate_check_max_minutes: u64,
     pub batch_settle_secs: u64,
     pub shed_read_millis: u64,
     pub acp_judge_secs: u64,
@@ -903,6 +906,7 @@ impl Default for Limits {
             db_retry_millis: 10,
             notify_secs: 15,
             gate_check_minutes: 30,
+            gate_check_max_minutes: 0,
             batch_settle_secs: 30,
             shed_read_millis: 300,
             acp_judge_secs: 30,

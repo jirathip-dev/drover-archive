@@ -857,9 +857,9 @@ fn a_refusal_streams_live_and_its_reason_becomes_the_why() {
         "live, before runners exits"
     );
     std::fs::write(d.join("gate"), "\n").unwrap();
-    until("its slot ticket", || !tickets(&d).is_empty());
     let why = "exit 75: lane-1 has 7 GB free, under min_free_gb 20";
-    assert_eq!(tickets(&d)[0].here.as_deref(), Some(why), "drover top's row");
+    let row = |t: &drover::heavy::Ticket| t.here.as_deref() == Some(why);
+    until("drover top's row with the reason", || tickets(&d).iter().any(row));
     go(&d, "a");
     finish(vec![job]);
     let mut said = String::new();
