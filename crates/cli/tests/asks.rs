@@ -294,7 +294,7 @@ fn closed_by(then: &Event) -> (usize, String) {
 }
 
 #[test]
-fn an_ask_closes_when_its_issue_merges_or_its_lane_goes() {
+fn an_ask_closes_when_its_issue_merges_or_is_cleaned_never_when_its_lane_goes() {
     let ev = |kind: &str, issue: u64, d| Event::new(NOW, "sendmeter", Some(issue), kind, d);
     let respawn = json!({"role": "impl", "agent": "sendmeter-impl-36", "pane": "w1:p3"});
     let killed = json!({"role": "impl", "agent": "sendmeter-impl-36"});
@@ -304,8 +304,6 @@ fn an_ask_closes_when_its_issue_merges_or_its_lane_goes() {
             ev("clean", 36, json!({"worktree": "/wt/36", "pane": "w1:p2"})),
             "[closed: lane gone]",
         ),
-        (ev("lane-killed", 36, killed), "[closed: lane gone]"),
-        (ev("spawn", 36, respawn), "[closed: lane gone]"),
     ] {
         let kind = then.kind.clone();
         let (open, all) = closed_by(&then);
@@ -314,6 +312,12 @@ fn an_ask_closes_when_its_issue_merges_or_its_lane_goes() {
     }
     assert_eq!(closed_by(&ev("merged", 37, json!({}))).0, 1);
     assert_eq!(closed_by(&ev("clean", 37, json!({}))).0, 1);
+    assert_eq!(
+        closed_by(&ev("lane-killed", 36, killed)).0,
+        1,
+        "an issue's ask outlives its lane"
+    );
+    assert_eq!(closed_by(&ev("spawn", 36, respawn)).0, 1, "and the lane's next round");
 }
 
 fn post(s: &Server, body: &str, extra: &str) -> String {
@@ -598,7 +602,7 @@ fn an_ask_made_during_its_lanes_startup_stays_open_answerable_and_alerts_once() 
 
 #[test]
 fn asks_json_says_why_an_ask_closed() {
-    let killed = Event::new(NOW, "sendmeter", Some(36), "lane-killed", json!({"agent": LANE}));
+    let merged = Event::new(NOW, "sendmeter", Some(36), "merged", json!({"pr": "52"}));
     let d = tmpdir("ask-closed-json");
     let c = ctx(&d, CONFIG);
     lane_spawn(&c, NOW - 90);
@@ -606,8 +610,8 @@ fn asks_json_says_why_an_ask_closed() {
     let (_, open) = run(&c, &Fake::default(), &["asks", "--json"]);
     let open: serde_json::Value = serde_json::from_str(&open).unwrap();
     assert_eq!((&open[0]["id"], &open[0]["closed"]), (&json!("q1"), &json!(null)));
-    append(&c.state, &killed).unwrap();
+    append(&c.state, &merged).unwrap();
     let (_, all) = run(&c, &Fake::default(), &["asks", "--all", "--json"]);
     let all: serde_json::Value = serde_json::from_str(&all).unwrap();
-    assert_eq!(all[0]["closed"], "closed: lane gone", "{all}");
+    assert_eq!(all[0]["closed"], "closed: merged", "{all}");
 }

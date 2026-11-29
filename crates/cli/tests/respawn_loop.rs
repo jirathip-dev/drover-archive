@@ -164,3 +164,104 @@ fn a_supersede_that_errors_logs_why_and_three_alike_raise_one_owner_ask() {
     assert_eq!(a.len(), 1, "{a:?}");
     assert_eq!(a[0].str("kind"), Some("owner"));
 }
+
+fn extended(name: &str, timeouts: u32) -> (drover::Ctx, FakeShed, Fake) {
+    let c = ctx(&tmpdir(name), CONFIG);
+    let sh = FakeShed::attached(&c);
+    let wt = c.worktrees.join("sendmeter/issue-12");
+    std::fs::create_dir_all(&wt).unwrap();
+    let r = Fake::default()
+        .reply("which shed", "/opt/shed/bin/shed\n")
+        .reply(&format!("git -C {} rev-list", wt.display()), "0\n")
+        .reply("gh issue view 12", r#"{"title":"t","body":"b"}"#)
+        .reply("git -C", "");
+    assert_eq!(run(&c, &r, &["queue", "sendmeter", "add", "12"]).0, 0);
+    let (code, out) = run(&c, &r, &["spawn", "sendmeter", "12", "impl"]);
+    assert_eq!(code, 0, "{out}");
+    let d = json!({"code": "STUCK", "reason": "stuck"});
+    append(
+        &c.state,
+        &Event::new(c.now + 30, "sendmeter", Some(12), "needs-human", d),
+    )
+    .unwrap();
+    let d = json!({"by": "owner", "queued": true});
+    append(
+        &c.state,
+        &Event::new(c.now + 60, "sendmeter", Some(12), "round-extended", d),
+    )
+    .unwrap();
+    sh.lock().kill_timeouts = timeouts;
+    (c, sh, r)
+}
+
+fn drive(c: &drover::Ctx, r: &Fake, secs: u64) -> String {
+    let at = drover::Ctx {
+        now: c.now + 120 + secs,
+        ..c.clone()
+    };
+    let (code, out) = run(&at, r, &["drive"]);
+    assert_eq!(code, 0, "{out}");
+    out
+}
+
+fn errors(c: &drover::Ctx) -> Vec<Event> {
+    let ev = read(&c.state).unwrap().to_vec();
+    ev.into_iter().filter(|e| e.kind == "spawn-error").collect()
+}
+
+fn spawns(c: &drover::Ctx) -> usize {
+    read(&c.state).unwrap().iter().filter(|e| e.kind == "spawn").count()
+}
+
+#[test]
+fn a_pane_close_that_times_out_twice_is_retried_with_backoff_and_the_third_try_starts_with_no_card() {
+    let (c, _sh, r) = extended("respawn-backoff-ok", 2);
+    let out = drive(&c, &r, 0);
+    assert_eq!(errors(&c).len(), 1, "{out}");
+    assert!(
+        errors(&c)[0].str("error").unwrap().contains("timed out"),
+        "{:?}",
+        errors(&c)
+    );
+    drive(&c, &r, 30);
+    assert_eq!(errors(&c).len(), 1, "inside the one-tick wait");
+    let (code, out) = run(
+        &drover::Ctx {
+            now: c.now + 150,
+            ..c.clone()
+        },
+        &r,
+        &["waiting", "sendmeter"],
+    );
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("starting · retry 1/3 in 30s: "), "{out}");
+    assert!(out.contains("timed out"), "{out}");
+    drive(&c, &r, 60);
+    assert_eq!(errors(&c).len(), 2);
+    drive(&c, &r, 179);
+    assert_eq!(
+        (errors(&c).len(), spawns(&c)),
+        (2, 1),
+        "two ticks after the second failure"
+    );
+    drive(&c, &r, 180);
+    assert_eq!(spawns(&c), 2, "the third try starts the lane");
+    assert!(asks(&c).is_empty(), "{:?}", asks(&c));
+}
+
+#[test]
+fn three_pane_close_timeouts_raise_one_owner_card_with_the_shed_error() {
+    let (c, _sh, r) = extended("respawn-backoff-card", 3);
+    for s in [0, 60, 180] {
+        drive(&c, &r, s);
+    }
+    assert_eq!((errors(&c).len(), spawns(&c)), (3, 1));
+    let a = asks(&c);
+    assert_eq!(a.len(), 1, "{a:?}");
+    assert_eq!(*a[0].val("options"), json!(["try again", "park"]));
+    let q = a[0].str("question").unwrap();
+    assert!(q.contains("timed out after 10s"), "{q}");
+    let out = drive(&c, &r, 900);
+    assert!(out.contains("RESPAWN_LOOP"), "{out}");
+    assert_eq!((asks(&c).len(), spawns(&c)), (1, 1));
+}

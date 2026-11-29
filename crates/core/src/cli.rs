@@ -380,9 +380,9 @@ enum Cmd {
     )]
     Job(crate::jobs::Args),
     #[command(
-        about = "#1785: the `integration` job's check, in a checkout of the integration head: the premerge gate once per head; green closes the job's open issue, red exits 1"
+        about = "#1785: the `integration` job's check, in a checkout of the integration head: the premerge gate once per head; green closes the job's open issue, red exits 1; #1762: `flaky`/`nightly`, gatekeeper's flaky list and red nightly gates as JSON lines"
     )]
-    Integration { fleet: String },
+    Integration(crate::integration::Args),
     #[command(about = "#1648: the nightly soak on `[fleet.<n>.soak]` hosts; an issue per missed target")]
     Soak(crate::soak::Args),
     #[command(about = "Each `[hosts]` host: on/off, reachable, tags, load, memory, disk and lanes (docs/hosts.md)")]
@@ -1889,8 +1889,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     rows.retain(|w| fleet.as_ref().is_none_or(|f| *f == w.fleet));
                     for w in &mut rows {
                         let paused = cfg.fleet.get(&w.fleet).is_some_and(|f| f.paused);
-                        let line = crate::pending::of(&events, &w.fleet, w.issue).and_then(|p| p.line(ctx.now));
-                        if let Some(l) = line.or_else(|| crate::pending::waits(&events, &w.fleet, w.issue, paused)) {
+                        if let Some(l) = crate::drive::retry::extend_line(ctx, &events, (&w.fleet, w.issue), paused) {
                             (w.who, w.what) = ("drive", l);
                         }
                     }
@@ -2040,7 +2039,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 Cmd::Triage(a) => return crate::triage::cli(ctx, &cfg, r, out, a),
                 Cmd::Epic(a) => writeln!(out, "{}", crate::epic::cli(ctx, &cfg, r, a)?)?,
                 Cmd::Job(a) => return crate::jobs::cli(ctx, &cfg, r, out, &a),
-                Cmd::Integration { fleet } => return crate::integration::check(ctx, &cfg, r, out, &fleet),
+                Cmd::Integration(a) => return crate::integration::cli(ctx, &cfg, r, out, &a),
                 Cmd::Soak(a) => return crate::soak::run(ctx, &cfg, r, out, &a.fleet),
                 Cmd::Park { fleet, issue, why, by } => {
                     gate::needs_human(ctx, &cfg, r, out, (&fleet, issue), "park", (false, &by, why.as_deref()))?;

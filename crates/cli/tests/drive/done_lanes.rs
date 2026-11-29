@@ -38,11 +38,6 @@ fn ends_once(name: &str, turn: Option<&str>) {
 }
 
 #[test]
-fn a_done_lane_with_no_turn_end_past_the_stall_is_respawned_once() {
-    ends_once("done-lane-no-turn", None);
-}
-
-#[test]
 fn a_done_lane_that_reported_working_past_the_stall_is_respawned_once_not_prompted() {
     ends_once("done-lane-working", Some("working"));
 }
@@ -95,19 +90,137 @@ fn a_hibernated_local_reviewers_verdict_at_the_head_is_recorded_in_one_pass() {
     assert_eq!((v.str("verdict"), v.str("sha")), (Some("PASS"), Some(head.as_str())));
 }
 
+fn waiting(c: &drover::Ctx, r: &Fake) -> String {
+    run(c, r, &["waiting", "sendmeter"]).1
+}
+
+fn ladder_card(c: &drover::Ctx) -> String {
+    let nh = kinds(c, "needs-human");
+    assert_eq!(nh.len(), 1, "{nh:?}");
+    assert_eq!(nh[0].str("code"), Some("LANE_STALLED"));
+    nh[0].str("reason").unwrap().to_string()
+}
+
+fn build_ladder(name: &str, fix: bool) {
+    let (c, wt) = done_impl(name, None);
+    let head = sha("abc");
+    if fix {
+        ev(&c, c.now - STALL - 590, "pushed", json!({"sha": head}));
+        let d = json!({"verdict": "FAIL", "sha": head, "stage": "rev", "body": "FAIL\n1. blocking: x"});
+        ev(&c, c.now - STALL - 580, "verdict", d);
+        lane(&c, c.now - STALL - 500, "impl", "sendmeter-impl-12", "issue-12");
+        assert_eq!(state(&c), "fix(1)");
+    }
+    let at_ = wt.display().to_string();
+    let live = [("sendmeter-impl-12", "done", at_.as_str())];
+    let r = || {
+        let r = fake(&live).reply("git -C", "");
+        if fix {
+            r.reply("gh pr view issue-12", &pr(&head, "green"))
+        } else {
+            r
+        }
+    };
+    let (out, _) = drive(&c, &r());
+    let nudged = kinds(&c, "stall-nudged");
+    assert_eq!(nudged.len(), 1, "{out}");
+    assert!(
+        nudged[0].str("text").unwrap().contains("push and `drover turn done`"),
+        "{nudged:?}"
+    );
+    assert_eq!(typed("sendmeter-impl-12", "drover: you are quiet"), 1, "{out}");
+    assert!(kinds(&c, "respawn").is_empty(), "{out}");
+    let w = waiting(&at(&c, 60), &r());
+    assert!(
+        w.contains("idle without pushing (check the pane) · nudged 2/2 · respawn next 29m"),
+        "{w}"
+    );
+    assert!(!w.contains("nothing drives this"), "{w}");
+    drive(&at(&c, 60), &r());
+    assert_eq!(kinds(&c, "stall-nudged").len(), 1, "one nudge a lane");
+    assert!(kinds(&c, "respawn").is_empty());
+    let (out, _) = drive(&at(&c, STALL + 60), &r());
+    let rs = kinds(&c, "respawn");
+    assert_eq!(rs.len(), 1, "{out}");
+    assert_eq!(
+        (rs[0].str("role"), rs[0].str("why")),
+        (Some("impl"), Some("stalled after its nudge"))
+    );
+    let sp = kinds(&c, "spawn");
+    assert_eq!(sp.last().unwrap().str("worktree"), Some(at_.as_str()), "same worktree");
+    assert!(kinds(&c, "needs-human").is_empty(), "no card on the first respawn");
+    let w = waiting(&at(&c, STALL + 120), &r());
+    assert!(w.contains("respawned 60s ago after its nudge"), "{w}");
+    drive(&at(&c, STALL + 120), &r());
+    assert!(
+        kinds(&c, "needs-human").is_empty(),
+        "the respawned lane is not quiet yet"
+    );
+    let (out, _) = drive(&at(&c, 2 * STALL + 180), &r());
+    assert_eq!(state(&c), "needs-human", "{out}");
+    let why = ladder_card(&c);
+    assert!(why.contains("ladder (nudged 63m ago, respawned 32m ago)"), "{why}");
+    assert_eq!(kinds(&c, "respawn").len(), 1, "never a second respawn");
+}
+
 #[test]
-fn a_hibernated_reviewer_with_no_verdict_past_the_stall_is_prompted_once_then_respawned() {
-    let (c, rev, head) = asleep_rev("drive-asleep-rev-none", STALL + 600);
-    let r = asleep_fake(&rev, &head);
+fn a_quiet_impl_lane_is_nudged_then_respawned_then_carded() {
+    build_ladder("ladder-impl", false);
+}
+
+#[test]
+fn a_quiet_fix_lane_is_nudged_then_respawned_then_carded() {
+    build_ladder("ladder-fix", true);
+}
+
+#[test]
+fn a_quiet_reviewer_with_no_verdict_is_nudged_then_respawned_at_the_head_then_carded() {
+    let (c, rev, head) = asleep_rev("ladder-rev", STALL + 600);
+    let d = json!({"agent": "sendmeter-rev-12-r1", "state": "hibernated", "since": c.now - STALL - 500});
+    ev(&c, c.now - STALL - 500, "lane-state", d);
+    let at_ = rev.display().to_string();
+    let r = fake(&[("sendmeter-rev-12-r1", "hibernated", at_.as_str())])
+        .reply("gh pr view issue-12", &pr(&head, "pending"))
+        .reply(
+            "gh api repos/jirathip-dev/sendmeter/branches/issue-12",
+            &format!("{head}\n"),
+        )
+        .reply(&format!("git -C {at_} rev-parse HEAD"), &format!("{head}\n"))
+        .reply("git -C", "");
     let (out, _) = drive(&c, &r);
-    assert_eq!(kinds(&c, "verdict-prompted").len(), 1, "{out}");
+    let nudged = kinds(&c, "stall-nudged");
+    assert_eq!(nudged.len(), 1, "{out}");
+    let text = nudged[0].str("text").unwrap();
+    assert!(
+        text.contains("write verdict.md") && text.contains("run `drover verdict`"),
+        "{text}"
+    );
     assert_eq!(sh().sent("sendmeter-rev-12-r1").len(), 1, "{out}");
     assert_eq!(respawns(&c), 0, "{out}");
+    let w = waiting(&at(&c, 60), &r);
+    assert!(
+        w.contains("rev idle without a verdict (check the pane) · nudged 1/1 · respawn next 29m"),
+        "{w}"
+    );
     let (again, _) = drive(&at(&c, 60), &r);
-    assert_eq!(kinds(&c, "verdict-prompted").len(), 1, "{again}");
-    assert_eq!(sh().sent("sendmeter-rev-12-r1").len(), 1, "{again}");
+    assert_eq!(kinds(&c, "stall-nudged").len(), 1, "{again}");
     assert_eq!(respawns(&c), 0, "{again}");
     let (last, _) = drive(&at(&c, STALL + 60), &r);
     assert_eq!(respawns(&c), 1, "{last}");
-    assert_eq!(kinds(&c, "verdict-prompted").len(), 1, "{last}");
+    let sp = kinds(&c, "spawn");
+    assert_eq!(sp.last().unwrap().str("sha"), Some(head.as_str()), "same head");
+    assert!(kinds(&c, "needs-human").is_empty());
+    sh().lane("sendmeter-rev-12-r1", "hibernated", &rev.display().to_string());
+    drive(&at(&c, STALL + 120), &r);
+    assert!(
+        kinds(&c, "needs-human").is_empty(),
+        "the respawned lane is not quiet yet"
+    );
+    let (out, _) = drive(&at(&c, 2 * STALL + 180), &r);
+    let why = ladder_card(&c);
+    assert!(
+        why.contains("ladder (nudged") && why.contains("respawned"),
+        "{why} {out}"
+    );
+    assert_eq!(respawns(&c), 1);
 }

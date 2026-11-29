@@ -158,7 +158,6 @@ crates/core/src/limit.rs: pub const CONTINUE: no other crate names it
 crates/core/src/link/view.rs: pub fn last_word: no other crate names it
 crates/core/src/orchestrator.rs: pub const DEFAULT: no other crate names it
 crates/core/src/orchestrator.rs: pub fn account_moved: no other crate names it
-crates/core/src/orchestrator.rs: pub fn acting: no other crate names it
 crates/core/src/orchestrator.rs: pub fn actor: no other crate names it
 crates/core/src/orchestrator.rs: pub fn fleet_of: no other crate names it
 crates/core/src/orchestrator.rs: pub fn id_of: no other crate names it
@@ -228,7 +227,6 @@ crates/core/src/session/mod.rs: pub fn signed_out: no other crate names it
 crates/core/src/session/mod.rs: pub fn word_of: no other crate names it
 crates/core/src/session/pulse.rs: pub fn hear: no other crate names it
 crates/core/src/session/transcript.rs: pub fn last_line: no other crate names it
-crates/core/src/session/transcript.rs: pub fn last_words: no other crate names it
 crates/core/src/shed.rs: pub fn account_rows: no other crate names it
 crates/core/src/shed.rs: pub fn default_socket: no other crate names it
 crates/core/src/shed.rs: pub fn version_alert: no other crate names it

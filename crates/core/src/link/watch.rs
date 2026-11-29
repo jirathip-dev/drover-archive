@@ -59,9 +59,10 @@ fn lines(wt: &str) -> Vec<Line> {
 
 /// This host's whole truth for `watch`: its shed's sessions, each named worktree's facts and outbox lines.
 pub fn report(r: &dyn Runner, watch: &Watch) -> Report {
-    let (mut sessions, shed) = match crate::session::list::raw(r) {
-        Ok(all) => (all, None),
-        Err(e) => (vec![], Some(format!("{e:#}"))),
+    let looked = crate::session::list::wire(r).and_then(|w| crate::session::look::now(r, &w));
+    let (mut sessions, words, shed) = match looked {
+        Ok(l) => (l.terms.clone(), l.words.clone(), None),
+        Err(e) => (vec![], None, Some(format!("{e:#}"))),
     };
     let mut lanes = vec![];
     let dead: Vec<&String> = (watch.roots.iter())
@@ -98,6 +99,7 @@ pub fn report(r: &dyn Runner, watch: &Watch) -> Report {
         shed,
         lanes,
         sample: crate::host::own(),
+        words,
     }
 }
 

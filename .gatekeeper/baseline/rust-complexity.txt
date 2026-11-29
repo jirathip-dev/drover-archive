@@ -5,7 +5,6 @@ crates/chat/src/threads/view.rs: fn top: over 60 lines
 crates/cli/tests/api_v1.rs: fn an_issues_verdicts_come_newest_first_with_repro_and_shots: over 60 lines
 crates/cli/tests/api_v1_contract.rs: fn every_route_keeps_its_fixtures_shape: over 60 lines
 crates/cli/tests/arch_check.rs: fn only_an_added_comment_fails_but_safety_over_unsafe_and_one_doc_line_on_a_pub_item: over 60 lines
-crates/cli/tests/ask_scale.rs: fn the_needs_and_chat_views_are_linear_in_the_log_and_one_event_updates_the_index: over 60 lines
 crates/cli/tests/baseline.rs: fn lanes_see_history_since_the_baseline_and_drover_and_older_branches_see_all_of_it: over 60 lines
 crates/cli/tests/board_fresh.rs: fn a_slow_api_for_10_minutes_alerts_once_and_never_after_it_recovers: over 60 lines
 crates/cli/tests/board_style.rs: fn parity_60_every_row_figure_carries_the_fields_its_art_needs_and_the_board_reads_no_old_route: over 60 lines
@@ -206,7 +205,6 @@ crates/core/src/drive.rs: fn start: over 60 lines
 crates/core/src/events.rs: fn fold_into: cognitive complexity over 25
 crates/core/src/events.rs: fn fold_into: over 60 lines
 crates/core/src/flow/chart.rs: fn markdown: over 60 lines
-crates/core/src/gate.rs: fn merge: over 60 lines
 crates/core/src/gate.rs: fn merged: over 60 lines
 crates/core/src/gate.rs: fn verdict: over 60 lines
 crates/core/src/guard.rs: fn turn: over 60 lines
