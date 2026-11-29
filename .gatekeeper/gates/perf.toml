@@ -1,0 +1,11 @@
+about = "perf in release, nightly (#1763): every test of the perf binary, among them the drive pass over 30,000 events (#954), the board's CPU (#560), every route (#1622), the Lanes tab (#447), the screens (#1313), the state read (#859) and stats autonomy (#962); the numbers go to the job summary"
+fix = "make the case fit its budget; a budget is raised only in its own issue"
+budget_secs = 1800
+leg = "release"
+when = "nightly"
+setup = ["rust", "node"]
+needs = ["quiet-host"]
+paths = ["crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "assets/**", "demo/**", "web/dist/**"]
+run = '''
+cargo test --release --locked --test perf -- --nocapture --test-threads=1
+'''

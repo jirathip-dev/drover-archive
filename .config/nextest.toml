@@ -6,3 +6,10 @@ slow-timeout = { period = "60s", terminate-after = 5 }
 [[profile.default.overrides]]
 filter = 'binary(sim) & test(the_hunt_finds)'
 priority = 100
+
+# #1763: CI's timed gates. gatekeeper reads each test's time from the JUnit file; the soak files run in the nightly gates only.
+[profile.ci]
+default-filter = 'not (binary(perf) | binary(soak) | binary(screen_hub) | binary(phone_timings))'
+
+[profile.ci.junit]
+path = "junit.xml"

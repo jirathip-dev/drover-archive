@@ -445,6 +445,56 @@ pub fn ask_handover(sock: &Path, secs: u64) -> Result<String> {
     Ok(pid.with_context(|| format!("serve: {}", line.trim()))?.to_string())
 }
 
+/// The pid of the serve owning control socket `sock`; `None` if none answers or a handover is under way.
+pub fn sock_owner(sock: &Path, secs: u64) -> Option<u32> {
+    let mut c = std::os::unix::net::UnixStream::connect(sock).ok()?;
+    c.set_read_timeout(Some(std::time::Duration::from_secs(secs.max(1))))
+        .ok()?;
+    writeln!(c, "pid").ok()?;
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(c), &mut line).ok()?;
+    line.trim().strip_prefix("pid ")?.parse().ok()
+}
+
+pub(crate) fn stop_extra_serves(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<()> {
+    let mut ports = std::collections::BTreeMap::<u16, Vec<u32>>::new();
+    for l in ok(r, "ps", &["-Ao", "pid=,args="]).unwrap_or_default().lines() {
+        let mut w = l.split_whitespace();
+        let Some(pid) = w.next().and_then(|p| p.parse().ok()) else {
+            continue;
+        };
+        let w: Vec<&str> = w.collect();
+        let serve = w.windows(2).any(|p| matches!(p, [d, "serve"] if d.ends_with("drover")));
+        let port = w.windows(2).find_map(|p| match p {
+            ["--addr", a] => a.rsplit_once(':')?.1.parse().ok(),
+            _ => None,
+        });
+        if let Some(port) = port.filter(|_| serve) {
+            ports.entry(port).or_default().push(pid);
+        }
+    }
+    for (port, pids) in ports.into_iter().filter(|p| p.1.len() > 1) {
+        let sock = serve_sock(ctx, port);
+        let Some(kept) = sock_owner(&sock, cfg.limits.serve_handover_secs) else {
+            continue;
+        };
+        if !pids.contains(&kept) {
+            continue;
+        }
+        let extra: Vec<u32> = pids.into_iter().filter(|p| *p != kept).collect();
+        for p in &extra {
+            ok(r, "kill", &[&p.to_string()]).ok();
+        }
+        let d = json!({"port": port, "kept": kept, "pids": extra});
+        emit(
+            &ctx.state,
+            cfg,
+            Event::new(ctx.now, "drover", None, "serve-extra-stopped", d),
+        )?;
+    }
+    Ok(())
+}
+
 /// The build sha `/api/v1/health` on `addr` reports (`?` from a build before it did); `None` if nothing answers.
 pub fn serving(addr: &str, secs: u64) -> Option<String> {
     use std::io::Read;

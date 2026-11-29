@@ -8,6 +8,7 @@ use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 /// One serve's side of the socket handover (docs/setup.md): its listeners, control socket and drain state.
@@ -18,6 +19,7 @@ pub struct Handover {
     stop: AtomicBool,
     left: AtomicUsize,
     exec: AtomicBool,
+    heir: OnceLock<String>,
 }
 
 impl Handover {
@@ -34,6 +36,7 @@ impl Handover {
             stop: AtomicBool::new(false),
             left: AtomicUsize::new(0),
             exec: AtomicBool::new(false),
+            heir: OnceLock::new(),
         })
     }
 
@@ -52,12 +55,19 @@ impl Handover {
         self.left.fetch_add(1, SeqCst);
     }
 
-    /// Warm and about to accept: tell the predecessor (it drains), then own the control socket.
+    /// Warm and about to accept: tell the serve owning the control socket (it drains), then own it; a serve that refuses this one as no successor of its handover leaves it serving and this one exits 0.
     pub fn ready(&self) -> Option<UnixListener> {
-        if let Some(mut c) = self.inherited.then(|| UnixStream::connect(&self.sock).ok()).flatten() {
+        if let Ok(mut c) = UnixStream::connect(&self.sock) {
             c.set_read_timeout(Some(Duration::from_secs(10))).ok();
             writeln!(c, "ready {}", drover_core::runner::pid()).ok();
-            BufReader::new(c).read_line(&mut String::new()).ok();
+            let mut line = String::new();
+            BufReader::new(c).read_line(&mut line).ok();
+            if let Some(heir) = line.trim().strip_prefix("ok ") {
+                self.heir.set(heir.to_string()).ok();
+            } else if line.starts_with("error") {
+                drover_core::stderr!("drover serve: {}: {}; exiting", self.sock.display(), line.trim());
+                drover_core::runner::exit(0);
+            }
         }
         std::fs::remove_file(&self.sock).ok();
         let bound = UnixListener::bind(&self.sock).and_then(|l| {
@@ -82,14 +92,26 @@ impl Handover {
                     Ok(()) => asked = Some(c),
                     Err(e) => drop(writeln!(c, "error: the bridge: {e:#}")),
                 },
-                "ready" => {
-                    writeln!(c, "ok").ok();
+                "ready" if asked.is_some() || self.heir.get().is_some_and(|h| h == pid) => {
+                    let me = drover_core::runner::pid();
+                    drop(if asked.is_some() {
+                        writeln!(c, "ok {me}")
+                    } else {
+                        writeln!(c, "ok")
+                    });
                     if let Some(mut a) = asked.take() {
                         writeln!(a, "ok {pid}").ok();
                         self.exec.store(true, SeqCst);
                     }
                     return self.halt();
                 }
+                "ready" => drop(writeln!(
+                    c,
+                    "error: pid {} serves here, with no handover to pid {pid}",
+                    drover_core::runner::pid()
+                )),
+                "pid" if asked.is_some() || self.heir.get().is_some() => drop(writeln!(c, "busy")),
+                "pid" => drop(writeln!(c, "pid {}", drover_core::runner::pid())),
                 "handover" => drop(writeln!(c, "error: a handover is under way")),
                 _ => drop(writeln!(c, "error: unknown request {verb:?}")),
             }
