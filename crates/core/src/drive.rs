@@ -576,7 +576,7 @@ fn wait(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, lock: &str, fleet: &str)
 
 /// `drover drive`, the fast job and the tick's: each `[hosts]` machine added to shed, roots, offline hosts, every host with no fresh word polled at once, the runtime canary, stale panes, duplicates and the SLOs, then each fleet's pass started as its own process; it waits for none.
 pub fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<()> {
-    let t0 = crate::clock::instant();
+    let (t0, _pass) = (crate::clock::instant(), crate::session::look::open());
     std::fs::create_dir_all(state_dir(ctx))?;
     let stamp = ctx.state.with_file_name("drive-fast.at");
     std::fs::write(&stamp, ctx.now.to_string()).ok();
@@ -701,7 +701,7 @@ fn deadline(ctx: &Ctx, cfg: &Config, fleet: &str, kick: Option<u64>) -> std::syn
 
 /// Fleet `fleet`'s pass under `drive-<fleet>.lock` (a kick's: its issue alone, under the kick's lock); `manual`: a press, which waits out a pass that holds it.
 pub fn drive(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str, manual: bool) -> Result<()> {
-    cfg.fleet(fleet)?;
+    let _pass = cfg.fleet(fleet).map(|_| crate::session::look::open())?;
     std::fs::create_dir_all(state_dir(ctx))?;
     let lock = format!("drive-{fleet}.lock");
     let _held = match KICK.get() {
