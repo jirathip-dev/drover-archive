@@ -378,6 +378,14 @@ pub fn waiting_on(
     w
 }
 
+fn on_ask(events: &[Event], s: &IssueState, a: &Event, id: &str) -> String {
+    if turn(events, s).is_some_and(|t| t.str("state") == Some("need-input")) {
+        let q: String = a.str("question").unwrap_or(id).chars().take(60).collect();
+        return format!("need-input · waiting on {q} ({id})");
+    }
+    format!("waiting on your answer ({id})")
+}
+
 fn holds(ask: &Event, s: &IssueState) -> bool {
     ask.data.get("extend").is_none() || s.state == "needs-human"
 }
@@ -431,7 +439,7 @@ fn waits(
     if let Some(a) = log.asks.iter().copied().find(|a| mine(a) && holds(a, s)) {
         let id = a.str("id").unwrap_or("?");
         let next = crate::design::is_ask(a).then(|| format!("drover answer {f} {id} approve|revise|reject"));
-        return w("owner", &format!("waiting on your answer ({id})"), a.ts, next);
+        return w("owner", &on_ask(events, s, a, id), a.ts, next);
     }
     if s.state == "merged" || pr["state"] == "MERGED" && !s.state.starts_with("fix") {
         return w("none", "nothing to do (merged): clean me", s.last_ts, None);

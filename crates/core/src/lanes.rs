@@ -255,7 +255,8 @@ pub fn held(events: &[Event], a: &Session) -> bool {
 
 fn owner(events: &[Event], sp: &Event) -> bool {
     let mine = |e: &&Event| e.seq > sp.seq && e.fleet == sp.fleet && e.issue == sp.issue;
-    let asked = crate::events::open_asks(events).iter().any(mine);
+    let asked = (crate::events::open_asks(events).iter())
+        .any(|e| e.fleet == sp.fleet && sp.issue.is_some() && e.issue == sp.issue);
     let ended = events.iter().filter(mine).rfind(|e| e.kind == "turn-end");
     let ended = ended.filter(|t| matches!(t.str("state"), Some("blocked" | "need-input")));
     let answered = |t: &Event| {
