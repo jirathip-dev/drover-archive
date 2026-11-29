@@ -20,7 +20,6 @@ fn lines(rows: &Rows) -> Lines {
         .collect()
 }
 
-/// Each lane row the two scans disagree on: (fleet, issue, the live view's line, the working set's).
 fn differ(working: &Rows, live: &Rows) -> Vec<(String, u64, String, String)> {
     let (w, l) = (lines(working), lines(live));
     let keys: std::collections::BTreeSet<_> = w.keys().chain(l.keys()).collect();
