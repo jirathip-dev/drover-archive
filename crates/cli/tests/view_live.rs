@@ -228,14 +228,14 @@ fn copy(c: &drover::Ctx, name: &str, config: &str) -> drover::Ctx {
     to
 }
 
-fn out(c: &drover::Ctx, args: &[&str]) -> (usize, f64, String) {
+fn out(c: &drover::Ctx, args: &[&str]) -> (usize, String) {
     let sh = FakeShed::new();
     sh.attach(c);
-    let (r0, t0) = (ROWS.load(Relaxed), std::time::Instant::now());
+    let r0 = ROWS.load(Relaxed);
     let (code, o) = run(c, &Fake::default().reply("git", ""), args);
-    let (rows, secs) = (ROWS.load(Relaxed) - r0, t0.elapsed().as_secs_f64());
+    let rows = ROWS.load(Relaxed) - r0;
     assert!(code == 0 || args[0] == "next", "{args:?}: exit {code}\n{o}");
-    (rows, secs, o)
+    (rows, o)
 }
 
 const COMMANDS: [&[&str]; 7] = [
@@ -257,11 +257,11 @@ fn read_only_commands_print_the_same_from_the_live_view_and_read_a_bounded_part_
         let config = CONFIG.replace("max_in_flight_total = 0", &format!("max_in_flight_total = {on}"));
         for (i, args) in COMMANDS.iter().enumerate() {
             let c = copy(&base, &format!("view-live-{k}-{i}"), &config);
-            let (rows, secs, live) = out(&c, args);
-            eprintln!("{args:?} max_in_flight_total {on}: {rows} rows, {secs:.2}s");
+            let (rows, live) = out(&c, args);
+            eprintln!("{args:?} max_in_flight_total {on}: {rows} rows");
             let whole = {
                 let _all = drover::view::whole();
-                out(&c, args).2
+                out(&c, args).1
             };
             assert_eq!(
                 live, whole,
