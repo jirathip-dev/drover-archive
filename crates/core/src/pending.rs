@@ -4,7 +4,8 @@ use anyhow::Result;
 use serde_json::json;
 
 /// Refusals that only mean "not yet": the action stays pending.
-pub const SOFT: [&str; 11] = [
+pub const SOFT: [&str; 12] = [
+    "RESPAWN_LOOP",
     "HOST_BUSY",
     "HOST_FULL",
     "MEM_LOW",
@@ -143,7 +144,7 @@ pub fn stalled(ctx: &Ctx, cfg: &crate::config::Config, fleet: &str) -> Result<()
         let tried = (from.1.iter()).rfind(|e| e.kind == "driven" && e.str("step") == Some("start"));
         let code = tried.and_then(|e| e.str("code"));
         let wait = code.is_some_and(|c| SOFT.contains(&c) || SKIP.contains(&c) || DISK.contains(&c));
-        if wait || ctx.now < from.0 + cfg.limits.stall_minutes * 60 {
+        if ctx.now < from.0 + cfg.limits.stall_minutes * 60 {
             continue;
         }
         let result = tried.and_then(|e| e.str("result")).unwrap_or_default();
@@ -151,6 +152,14 @@ pub fn stalled(ctx: &Ctx, cfg: &crate::config::Config, fleet: &str) -> Result<()
             format!("{c}: {}", result.split_once(": ").map_or(result, |p| p.1))
         });
         let held = age(ctx.now.saturating_sub(from.0));
+        if wait {
+            let key = format!("extend:{}", from.0);
+            if !ev.iter().any(|e| e.is("stall", fleet, n) && e.str("key") == Some(&key)) {
+                let d = json!({"key": key, "reason": format!("one more round still waiting after {held}: {why}")});
+                crate::events::emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "stall", d))?;
+            }
+            continue;
+        }
         let d = json!({"code": code.unwrap_or("NOT_STARTED"), "reason": format!("one more round did not start in {held}: {why}"), "start": true});
         crate::events::emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "needs-human", d))?;
     }

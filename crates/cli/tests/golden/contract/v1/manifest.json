@@ -43,6 +43,7 @@
     "reap",
     "orphans"
   ],
+  "hook_rules": "/api/v1/hook-rules",
   "name": "drover",
   "screens": [
     {

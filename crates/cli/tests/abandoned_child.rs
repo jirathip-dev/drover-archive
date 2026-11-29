@@ -1,3 +1,5 @@
+mod common;
+
 use drover::runner::{settle, Ended, Proc};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::Arc;
@@ -24,10 +26,8 @@ fn a_child_that_ignores_sigkill_times_out_at_the_limit_and_is_left_alone() {
     let e = settle(None, Duration::from_millis(300), || Ok(c)).unwrap();
     let took = t.elapsed();
     assert_eq!(e, Ended::TimedOut);
-    assert!(
-        took >= Duration::from_millis(300) && took < Duration::from_millis(1300),
-        "{took:?}"
-    );
+    assert!(took >= Duration::from_millis(300), "{took:?}");
+    assert_time!(took < Duration::from_millis(1300), "{took:?}");
     assert_eq!(kills.load(Relaxed), 1, "killed once");
     let after = polls.load(Relaxed);
     std::thread::sleep(Duration::from_millis(300));

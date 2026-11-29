@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use crate::db::Endings;
+use crate::view::Scope;
 
 mod passive;
 mod push;
@@ -702,43 +703,22 @@ pub(crate) fn queues(events: &[Event]) -> Option<Queues> {
     cached(events).map(|l| l.queues.clone())
 }
 
-static LOGS: Mutex<BTreeMap<(PathBuf, bool), Gated>> = Mutex::new(BTreeMap::new());
+static LOGS: Mutex<BTreeMap<(PathBuf, Option<Scope>), Gated>> = Mutex::new(BTreeMap::new());
 
 static LIVE: Mutex<Vec<Weak<Log>>> = Mutex::new(Vec::new());
 
 /// The cached `Log` of `path` (by its database: a demo's scratch one apart), brought up to its last seq: each call reads only the events appended since (serve's requests and watcher).
 pub fn shared(path: &Path) -> Result<Arc<Log>> {
-    log(path, false)
+    log(path, None)
 }
 
-/// The `WORKING` events and the saved fold, cached like `shared` (whose log a process holding it reads instead).
+/// The events of this thread's `view::scope` and the saved fold, cached like `shared` (whose log a process holding it reads instead).
 pub fn working(path: &Path) -> Result<Arc<Log>> {
     let full = (LOGS.lock().unwrap_or_else(PoisonError::into_inner))
-        .get(&(crate::db::file(path), false))
+        .get(&(crate::db::file(path), None))
         .is_some_and(|l| l.1.seq > 0);
-    log(path, !full)
+    log(path, (!full).then(crate::view::scope).as_ref())
 }
-
-const WORKING: &str = concat!(
-    "archived = 0 AND seq <= ?1 AND type NOT IN ('build-cloned', 'build-reused')",
-    " AND (issue IS NULL OR (fleet, issue) NOT IN (SELECT fleet, issue FROM states WHERE done = 2",
-    " EXCEPT SELECT fleet, issue FROM events WHERE seq > ?1 - 10000))",
-    " AND (type NOT IN ('thread-msg', 'thread-read') OR seq IN (SELECT MAX(seq) FROM events WHERE type IN",
-    " ('thread-msg', 'thread-read') GROUP BY type, json_extract(json, '$.thread')) OR json_extract(json, '$.thread') NOT IN",
-    " (SELECT t FROM (SELECT json_extract(json, '$.thread') AS t, type, MAX(seq) FROM events",
-    " WHERE type IN ('thread-archive', 'thread-restore') GROUP BY t) WHERE type = 'thread-archive'))",
-    " AND (seq > ?1 - 10000",
-    " OR (fleet, issue) IN (SELECT fleet, issue FROM states WHERE done = 0)",
-    " OR seq IN (SELECT MAX(seq) FROM events WHERE seq <= ?1 AND type IN ('driven', 'kick', 'drive-pass', 'lane-state', 'conflict-predicted', 'intent', 'push-sent', 'pass-slow')",
-    " GROUP BY type, fleet, issue, json_extract(json, '$.agent'), json_extract(json, '$.step'))",
-    " OR type = 'lane-state' AND json_extract(json, '$.state') = 'gone'",
-    " OR type NOT IN ('driven', 'kick', 'drive-pass', 'lane-state', 'conflict-predicted', 'intent', 'push-sent', 'pass-slow') AND (issue IS NULL",
-    " OR (fleet, issue) IN (SELECT fleet, issue FROM events WHERE seq > ?1 - 10000) OR type GLOB 'ask-*' OR type IN (",
-    "'needs-decision', 'decision', 'queue', 'merged', 'closed', 'closed-other', 'why', ",
-    "'premerge-failed', 'landed', 'revert-opened', ",
-    "'revert-failed', 'reverted', 'land-fix', 'land-bisect', 'job-filed', 'compacted', 'compact-undone'",
-    ")))"
-);
 
 /// The live events of `kinds` logged at `ts` or later, by seq: a reader over more history than `working` holds.
 pub fn since(path: &Path, kinds: &[&str], ts: u64) -> Result<Vec<Event>> {
@@ -748,6 +728,11 @@ pub fn since(path: &Path, kinds: &[&str], ts: u64) -> Result<Vec<Event>> {
         &format!("archived = 0 AND ts >= ?1 AND type IN ({})", kinds.join(", ")),
         ts,
     )
+}
+
+/// `fleet` #`n`'s live events of `kinds`, by seq: read by the issue's index, never a walk of the log.
+pub fn issue(path: &Path, (fleet, n): (&str, u64), kinds: &[&str]) -> Result<Vec<Event>> {
+    crate::db::issue(path, (fleet, n), &crate::view::sql_list(kinds))
 }
 
 /// At most `limit` live events numbered after `since`, up to `until`, by seq: the board's event feed.
@@ -765,8 +750,8 @@ pub fn between(path: &Path, (since, until): (u64, u64), limit: usize) -> Result<
     )
 }
 
-fn log(path: &Path, live: bool) -> Result<Arc<Log>> {
-    let (file, logs) = ((crate::db::file(path), live), || {
+fn log(path: &Path, scope: Option<&Scope>) -> Result<Arc<Log>> {
+    let (file, logs) = ((crate::db::file(path), scope.cloned()), || {
         LOGS.lock().unwrap_or_else(PoisonError::into_inner)
     });
     let gate = logs().entry(file.clone()).or_default().0.clone();
@@ -780,7 +765,7 @@ fn log(path: &Path, live: bool) -> Result<Arc<Log>> {
         }
         std::mem::take(l)
     };
-    let got = catch_up(path, &mut l, last, key, live);
+    let got = catch_up(path, &mut l, last, key, scope);
     logs().entry(file).or_default().1 = l.clone();
     let mut live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
     live.retain(|w| w.strong_count() > 0 && !std::ptr::eq(w.as_ptr(), Arc::as_ptr(&l)));
@@ -788,14 +773,20 @@ fn log(path: &Path, live: bool) -> Result<Arc<Log>> {
     got.map(|()| l)
 }
 
-fn catch_up(path: &Path, l: &mut Arc<Log>, last: u64, key: (Option<u64>, Option<u64>), live: bool) -> Result<()> {
+fn catch_up(
+    path: &Path,
+    l: &mut Arc<Log>,
+    last: u64,
+    key: (Option<u64>, Option<u64>),
+    scope: Option<&Scope>,
+) -> Result<()> {
     if key != l.key {
         *l = Arc::new(Log { key, ..Log::default() });
     }
     let fresh = l.seq == 0 && l.events.is_empty();
-    let (mut new, states, asks) = crate::db::since(path, l.seq, fresh, (live && fresh).then_some(WORKING))?;
+    let (mut new, states, asks) = crate::db::since(path, l.seq, fresh, scope.filter(|_| fresh))?;
     if fresh {
-        new.extend(crate::db::lanes(path, live)?);
+        new.extend(crate::db::lanes(path, scope)?);
         new.sort_by_key(|e| e.seq);
         new.dedup_by_key(|e| e.seq);
     }
@@ -921,6 +912,10 @@ pub(crate) fn issue_events<'a>(events: &'a [Event], fleet: &str, n: u64) -> Vec<
             .filter(|e| e.fleet == fleet && e.issue == Some(n))
             .collect(),
     }
+}
+
+pub(crate) fn last_of<'a>(events: &'a [Event], kind: &str, (fleet, n): (&str, u64)) -> Option<&'a Event> {
+    issue_events(events, fleet, n).into_iter().rfind(|e| e.kind == kind)
 }
 
 pub(crate) fn last_at<'a>(events: &'a [Event], kind: &str, (fleet, n): (&str, u64), ts: u64) -> Option<&'a Event> {

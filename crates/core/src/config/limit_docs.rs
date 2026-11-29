@@ -138,11 +138,15 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ("reap_keychain_readers", "kill those stuck Keychain readers too"),
     (
         "respawn_max",
-        "failed starts of an issue's role in the window before spawn refuses RESPAWN_LOOP",
+        "failed starts of an issue's role in the window before drive repairs its worktree and brief (RESPAWN_LOOP)",
     ),
     (
         "respawn_window_minutes",
         "the window `respawn_max` counts failed starts in",
+    ),
+    (
+        "start_hold_hours",
+        "a quiet hold after a failed repaired start is retried this often, else on an issue edit, a new build or the host back",
     ),
     (
         "respawn_per_pass",
@@ -206,7 +210,11 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "gate_check_minutes",
-        "a premerge or gate check (a build or test run) is killed after this long",
+        "a done, premerge or gate check (a build or test run) or a `drover hold` command running this long at load per core 1 or under is killed; time waiting for a heavy slot is not counted, and the limit grows with the load per core it runs at",
+    ),
+    (
+        "gate_check_max_minutes",
+        "the hard cap on that limit, however high the load (0 = 3 × `gate_check_minutes`)",
     ),
     (
         "batch_settle_secs",
@@ -258,7 +266,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "hold_sample_secs",
-        "`drover hold` at the front of the heavy line samples the host's admission this often",
+        "`drover hold` at the front of the heavy line samples the host's admission this often, and a running gate check its host's load",
     ),
     ("tick_beat_secs", "a running tick writes `tick.beat` this often"),
     (
@@ -316,7 +324,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "serve_handover_secs",
-        "how long serve waits for a held port's serve to answer, hand over, or let go of the port (#1244)",
+        "how long serve waits for a held port's serve to answer, hand over, or let go of the port (#1244), and a handover's successor to take over before it exits (#1930)",
     ),
     (
         "serve_mem_mb",

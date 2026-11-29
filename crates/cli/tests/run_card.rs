@@ -454,7 +454,8 @@ fn a_card_tapped_twice_on_the_board_is_one_job_and_runs_once() {
     let b = Board::start(&c, r);
     let tap = format!("id=r1&act=approve&sha={}", &sha[..12]);
     let (ms, first) = b.post("card", &tap);
-    assert!(first["code"] == "ACCEPTED" && ms < 200, "{ms} ms: {first}");
+    assert_eq!(first["code"], "ACCEPTED", "{first}");
+    assert_time!(ms < 200, "{ms} ms: {first}");
     let (_, second) = b.post("card", &tap);
     assert_eq!(
         second["job"], first["job"],

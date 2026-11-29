@@ -236,9 +236,10 @@ impl Plan {
         PathBuf::from(format!("{}.rules.json", self.worktree.display()))
     }
 
-    fn at(&mut self, root: &Path, f: &Fleet) {
-        self.env.extend(shared_target(root, f, &self.agent));
-        self.worktree = root.join(f.repo_name()).join(&self.branch);
+    fn at(&mut self, pl: &crate::hosts::Placed, f: &Fleet) {
+        self.env.extend(shared_target(&pl.root, f, &self.agent));
+        self.env.insert("DROVER_HOST".into(), pl.name.clone());
+        self.worktree = pl.root.join(f.repo_name()).join(&self.branch);
         self.brief = self.worktree.join(".brief.md");
         self.mcp_file = self.worktree.join(".mcp.lane.json");
         self.kick = format!("Read {} and execute it fully.", self.brief.display());
@@ -1144,14 +1145,14 @@ fn start(
     let on = crate::hosts::On::new(r, placed.as_ref().and_then(|pl| pl.machine.as_deref()));
     let (base, r): (&dyn Runner, &dyn Runner) = (r, &on);
     if let Some(pl) = &placed {
-        p.at(&pl.root, f);
-        p.env.insert("DROVER_HOST".into(), pl.name.clone());
+        p.at(pl, f);
         if pl.machine.is_some() {
             p.env.insert("DROVER_OUTBOX".into(), "1".into());
             p.env
                 .insert("DROVER_RULES".into(), p.rules_file().display().to_string());
         }
     }
+    p.env.extend(crate::roots::lane_caches(ctx, cfg, f, placed.as_ref()));
     let hm = placed.as_ref().and_then(|pl| pl.home.as_deref());
     let home = |a: Vec<String>| crate::hosts::rehome(a, hm);
     let wt = p.worktree.to_string_lossy().into_owned();
@@ -1299,7 +1300,7 @@ fn start(
     }
 
     lane_admit(ctx, (cfg, r), &events, (fleet, issue, role), o.force)?;
-    crate::respawn::guard(ctx, cfg, &events, (fleet, issue, role))?;
+    let reopen = !crate::respawn::guard(ctx, cfg, &on, (&events, &local, &p), (fleet, issue, role))? && reopen;
     if o.update {
         update_guard(ctx, cfg, &events, (fleet, issue))?;
     }

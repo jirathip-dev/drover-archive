@@ -1,6 +1,7 @@
 actions[]: string
 api: string
 destructive[]: string
+hook_rules: string
 name: string
 screens[].id: string
 screens[].label: string

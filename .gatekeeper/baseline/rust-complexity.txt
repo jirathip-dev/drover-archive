@@ -91,7 +91,6 @@ crates/cli/tests/live.rs: fn live_messages_carry_the_seq_and_a_reconnect_replays
 crates/cli/tests/live.rs: fn live_pushes_one_frag_per_changed_section: over 60 lines
 crates/cli/tests/m3.rs: fn wait_exit_codes: over 60 lines
 crates/cli/tests/m3_fixes.rs: fn clean_reaches_adopted_lanes_of_merged_issues: over 60 lines
-crates/cli/tests/merge.rs: fn a_merge_files_each_follow_up_once_as_a_queued_issue_linking_the_pr: over 60 lines
 crates/cli/tests/orchestrator.rs: fn a_thread_starts_sleeps_when_idle_and_restarts_with_its_history: cognitive complexity over 25
 crates/cli/tests/orchestrator.rs: fn a_thread_starts_sleeps_when_idle_and_restarts_with_its_history: over 60 lines
 crates/cli/tests/orchestrator_attach.rs: fn an_attached_cooee_thread_is_the_repos_orchestrator_until_detached: cognitive complexity over 25

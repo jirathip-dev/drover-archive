@@ -216,6 +216,8 @@ pub struct HostCfg {
     pub min_cpu_idle: Option<f64>,
     pub min_free_mem_gb: Option<f64>,
     pub swapout_rate: Option<f64>,
+    /// #1641: set on this host's entry, its lanes share sccache and pnpm's store in `<root>/.cache`, sccache capped at this size (`"50G"`).
+    pub cache_size: Option<String>,
 }
 
 /// The point a starting lane frees its start slot.
@@ -733,6 +735,7 @@ pub struct Limits {
     pub reap_keychain_readers: bool,
     pub respawn_max: u32,
     pub respawn_window_minutes: u64,
+    pub start_hold_hours: u64,
     pub respawn_per_pass: usize,
     pub crash_wave_minutes: u64,
     pub runtime_down_failures: u64,
@@ -755,6 +758,7 @@ pub struct Limits {
     pub db_retry_millis: u64,
     pub notify_secs: u64,
     pub gate_check_minutes: u64,
+    pub gate_check_max_minutes: u64,
     pub batch_settle_secs: u64,
     pub shed_read_millis: u64,
     pub acp_judge_secs: u64,
@@ -881,6 +885,7 @@ impl Default for Limits {
             reap_keychain_readers: false,
             respawn_max: 3,
             respawn_window_minutes: 60,
+            start_hold_hours: 24,
             respawn_per_pass: 2,
             crash_wave_minutes: 5,
             runtime_down_failures: 5,
@@ -903,6 +908,7 @@ impl Default for Limits {
             db_retry_millis: 10,
             notify_secs: 15,
             gate_check_minutes: 30,
+            gate_check_max_minutes: 0,
             batch_settle_secs: 30,
             shed_read_millis: 300,
             acp_judge_secs: 30,

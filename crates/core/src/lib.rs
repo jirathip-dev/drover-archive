@@ -25,6 +25,7 @@ pub mod db;
 pub mod design;
 pub mod devices;
 pub mod diagram;
+mod digest;
 pub mod doctor;
 pub mod done;
 pub mod drive;
@@ -32,6 +33,7 @@ pub mod epic;
 pub mod events;
 pub mod flow;
 pub mod gate;
+pub mod gate_clock;
 pub mod gatekeeper;
 pub mod gh;
 pub mod guard;
@@ -91,6 +93,7 @@ pub mod triage;
 pub mod update;
 pub mod usage;
 pub mod verify;
+pub mod view;
 pub mod waiting;
 pub mod webhook;
 pub mod webpush;
@@ -767,13 +770,6 @@ pub(crate) fn answer_with(
         json!({"id": id, "ask_seq": ask.seq, "choice": text, "by": by, "basis": basis, "note": note, "via": via});
     d.as_object_mut().iter_mut().for_each(|m| m.retain(|_, v| !v.is_null()));
     emit(&ctx.state, cfg, Event::new(ctx.now, fleet, ask.issue, "decision", d))?;
-    if ask.data.get("respawn_loop").is_some() && text == "park" {
-        emit(
-            &ctx.state,
-            cfg,
-            Event::new(ctx.now, fleet, ask.issue, "parked", json!({"by": by})),
-        )?;
-    }
     if let Some(a) = ask.str("lane_hog").filter(|_| text == "kill its processes") {
         crate::check::unhog(ctx, r, out, a)?;
     }

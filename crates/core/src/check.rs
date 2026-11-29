@@ -1517,7 +1517,7 @@ pub fn strays(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, yes: bool) -> Result
             }
         }
     }
-    Ok(())
+    Ok(write!(out, "{}", crate::roots::caches(ctx, cfg))?)
 }
 
 const TRIM: &str = r#"o=$1 b=$2; shift 2; r=$o; case $r in "~/"*) r=$HOME/${r#"~/"};; esac
@@ -1609,7 +1609,7 @@ pub fn reclaim(ctx: &Ctx, cfg: &Config, r: &dyn Runner, o: &mut dyn Write, i: &m
     total += sweep_off(ctx, cfg, r, o, &disabled(ctx, cfg, r), !yes)?;
     total += sweep::hosts(ctx, cfg, r, o, if yes { Sweep::Apply } else { Sweep::Preview })?;
     let done = if yes { "freed" } else { "reclaimable" };
-    writeln!(o, "{:.2} GB {done} {NOTE}", gb(total))?;
+    writeln!(o, "{}{:.2} GB {done} {NOTE}", crate::roots::caches(ctx, cfg), gb(total))?;
     if yes {
         return Ok(());
     }
@@ -1633,7 +1633,7 @@ fn touched(r: &dyn Runner, wt: &Path) -> Option<u64> {
 }
 
 #[expect(clippy::as_conversions, reason = "u64 to f64 has no std From; display only")]
-fn gb(bytes: u64) -> f64 {
+pub fn gb(bytes: u64) -> f64 {
     bytes as f64 / 1_073_741_824.0
 }
 
@@ -2066,7 +2066,7 @@ pub fn dedup(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
 
 /// On a host over its load limit, a lane over half its CPUs 3 passes running: one `lane-hog`, paused, an ask.
 pub fn hogs(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<()> {
-    let (events, file) = (crate::events::read(&ctx.state)?, ctx.state.with_file_name("lane-hogs"));
+    let (events, file) = (working(&ctx.state)?, ctx.state.with_file_name("lane-hogs"));
     let old = std::fs::read_to_string(&file).unwrap_or_default();
     let runs = |a: &str| {
         old.lines()
@@ -2124,7 +2124,7 @@ pub fn hogs(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Res
 
 /// A `lane-hog` ask's [kill its processes]: those in the lane's folders, but its worktree's shell and agent.
 pub fn unhog(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, agent: &str) -> Result<()> {
-    let events = crate::events::read(&ctx.state)?;
+    let events = working(&ctx.state)?;
     let sp = spawned(&events, agent, None)?;
     let (on, wt) = (On::of(r, Some(sp)), sp.str("worktree").map(Path::new));
     let mut gone = vec![];

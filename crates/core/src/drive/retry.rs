@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::events::{append, working, Event, Json};
+use crate::events::{append, Event, Json};
 use crate::{gh, Ctx};
 use anyhow::Result;
 use serde_json::json;
@@ -32,20 +32,13 @@ pub(super) fn stuck_start(
         "stuck starting for {}: no spawn or error logged",
         crate::events::age(held)
     );
-    failed_to_start(ctx, cfg, (fleet, n, &role), "spawn", &why)
+    failed_to_start(ctx, (fleet, n, &role), "spawn", &why)
 }
 
-pub(super) fn failed_to_start(
-    ctx: &Ctx,
-    cfg: &Config,
-    (fleet, n, role): (&str, u64, &str),
-    step: &str,
-    error: &str,
-) -> Result<()> {
+pub(super) fn failed_to_start(ctx: &Ctx, (fleet, n, role): (&str, u64, &str), step: &str, error: &str) -> Result<()> {
     let head = gh::cached_pr(ctx, fleet, n).at("headRefOid").clone();
     let d = json!({"step": step, "role": role, "error": error, "head": head});
-    append(&ctx.state, &Event::new(ctx.now, fleet, Some(n), "spawn-error", d))?;
-    crate::respawn::trip(ctx, cfg, &working(&ctx.state)?, (fleet, n, role)).map(drop)
+    append(&ctx.state, &Event::new(ctx.now, fleet, Some(n), "spawn-error", d))
 }
 
 pub(crate) fn failures<'a>(ev: &'a [Event], fleet: &str, n: u64) -> Vec<&'a Event> {
@@ -76,14 +69,23 @@ pub fn backoff(ctx: &Ctx, ev: &[Event], fleet: &str, n: u64) -> Option<(usize, u
     (!pushed && left > 0).then(|| (f.len(), left, last.str("error").unwrap_or_default().to_string()))
 }
 
-/// `starting · retry k/<respawn_max> in <age>: <error>` while `fleet` #`n` backs off.
+/// `starting · retry k/<respawn_max> in <age>: <error>` while `fleet` #`n` backs off; its quiet hold's line while held.
 pub fn retrying(ctx: &Ctx, ev: &[Event], fleet: &str, n: u64) -> Option<String> {
+    if let Some(h) = crate::respawn::held(ev, fleet, n) {
+        return Some(crate::respawn::line(ctx.now, h));
+    }
     let max = crate::config::limits().respawn_max;
     backoff(ctx, ev, fleet, n)
         .map(|(k, left, e)| format!("starting · retry {k}/{max} in {}: {e}", crate::events::age(left)))
 }
 
-pub(crate) fn extend_line(ctx: &Ctx, ev: &[Event], (fleet, n): (&str, u64), paused: bool) -> Option<String> {
+pub(crate) fn extend_row(ctx: &Ctx, ev: &[Event], w: &mut crate::waiting::Waiting, paused: bool) {
+    let (fleet, n) = (w.fleet.as_str(), w.issue);
     let line = crate::pending::of(ev, fleet, n).and_then(|p| p.line(ctx.now));
-    line.or_else(|| crate::pending::waits(ev, fleet, n, paused).map(|l| retrying(ctx, ev, fleet, n).unwrap_or(l)))
+    let line =
+        line.or_else(|| crate::pending::waits(ev, fleet, n, paused).map(|l| retrying(ctx, ev, fleet, n).unwrap_or(l)));
+    if let Some(l) = line {
+        (w.who, w.what) = ("drive", l);
+        (w.next_cmd).get_or_insert_with(|| crate::promise::Say::Pass(": retries the start".into()).line());
+    }
 }
