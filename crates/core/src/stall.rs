@@ -80,16 +80,18 @@ pub fn stalled(ctx: &Ctx, cfg: &Config, ev: &[Event], sessions: &Sessions, w: &W
                 ),
             )
         }),
-        Health::Stalled { since } if ladders(&s, role) && !errored(sessions, lane) => rung(ctx.now, cfg.limits.stall_minutes * 60, ev, &s, sp)
-            .unwrap_or_else(|| {
-                let why = format!(
-                    "lane {lane} stalled again after its {}: shed quiet for {}, no push, turn-end or verdict; shed says: {}",
-                    history(ctx.now, ev, &s),
-                    ago(since),
-                    said(ev, sessions, sp, role)
-                );
-                Some(Act::Escalate("LANE_STALLED", why))
-            }),
+        Health::Stalled { since } if ladders(&s, role) && !errored(sessions, lane) => {
+            if !round(ev, &s).iter().any(|e| e.kind == "respawn") {
+                return rung(ctx.now, cfg.limits.stall_minutes * 60, ev, &s, sp);
+            }
+            let why = format!(
+                "lane {lane} stalled again after its {}: shed quiet for {}, no push, turn-end or verdict; shed says: {}",
+                history(ctx.now, ev, &s),
+                ago(since),
+                said(ev, sessions, sp, role)
+            );
+            Some(Act::Escalate("LANE_STALLED", why))
+        }
         Health::Stalled { .. } if n == 0 => Some(Act::Respawn(role.into(), "lane stalled")),
         Health::Stalled { since } => {
             let why = format!(
@@ -119,16 +121,16 @@ fn said(ev: &[Event], sessions: &Sessions, sp: &Event, role: &str) -> String {
 }
 
 /// The ladder's prompt to a quiet build lane, after the stop hook's own.
-pub const PUSH_NUDGE: &str =
+pub(crate) const PUSH_NUDGE: &str =
     "drover: you are quiet with nothing new pushed: push and `drover turn done`; or `drover turn blocked --why <reason>`.";
 /// The ladder's prompt to a quiet reviewer.
-pub const VERDICT_NUDGE: &str =
+pub(crate) const VERDICT_NUDGE: &str =
     "drover: your review has no verdict yet: write verdict.md for the PR head and run `drover verdict`.";
 /// The `respawn` why of a lane still quiet `stall_minutes` after its ladder nudge.
-pub const LADDER_RESPAWN: &str = "stalled after its nudge";
+pub(crate) const LADDER_RESPAWN: &str = "stalled after its nudge";
 
 /// Role `role`'s quiet lane climbs the ladder (nudge, respawn, card): the build lane or a reviewer, not verify.
-pub fn ladders(s: &IssueState, role: &str) -> bool {
+pub(crate) fn ladders(s: &IssueState, role: &str) -> bool {
     s.build.as_deref() == Some(role) || s.check.as_deref() == Some(role) && role != "verify"
 }
 
@@ -151,21 +153,18 @@ fn round<'a>(ev: &'a [Event], s: &IssueState) -> Vec<&'a Event> {
     v
 }
 
-fn rung(now: u64, stall: u64, ev: &[Event], s: &IssueState, sp: &Event) -> Option<Option<Act>> {
+fn rung(now: u64, stall: u64, ev: &[Event], s: &IssueState, sp: &Event) -> Option<Act> {
     let steps = round(ev, s);
-    if steps.iter().any(|e| e.kind == "respawn") {
-        return None;
-    }
     let role = sp.str("role").unwrap_or_default();
     let nudged = steps
         .iter()
         .rfind(|e| e.str("agent") == sp.str("agent") && e.ts >= sp.ts);
-    Some(match nudged {
+    match nudged {
         None if s.build.as_deref() == Some(role) => Some(Act::Nudge(PUSH_NUDGE)),
         None => Some(Act::Nudge(VERDICT_NUDGE)),
         Some(e) if now >= e.ts + stall => Some(Act::Respawn(role.into(), LADDER_RESPAWN)),
         Some(_) => None,
-    })
+    }
 }
 
 fn history(now: u64, ev: &[Event], s: &IssueState) -> String {
