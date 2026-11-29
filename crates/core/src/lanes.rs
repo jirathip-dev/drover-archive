@@ -207,7 +207,7 @@ pub fn closed(events: &[Event], sp: &Event) -> bool {
 
 /// The issue's active lane's health: one rule set for stall, never-started, dead and closed.
 pub fn health(ctx: &Ctx, cfg: &Config, events: &[Event], sessions: &Sessions, s: &IssueState) -> Health {
-    let Some((_, lane)) = s.active_lane() else {
+    let Some((role, lane)) = s.active_lane() else {
         return Health::Unknown;
     };
     let Some(sp) = last_spawn(events, lane) else {
@@ -236,7 +236,7 @@ pub fn health(ctx: &Ctx, cfg: &Config, events: &[Event], sessions: &Sessions, s:
         };
     }
     let since = stamp::since(events, lane).unwrap_or(sp.ts).max(sp.ts);
-    let turned = crate::waiting::turn(events, s).is_some();
+    let turned = s.build.as_deref() == Some(role) && crate::waiting::turn(events, s).is_some();
     let due = live == Status::Failed || ctx.now >= since + cfg.limits.stall_minutes * 60;
     if live.quiet() && !turned && due {
         return Health::Stalled { since };
