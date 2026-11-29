@@ -121,3 +121,82 @@ fn the_look_program_parses_and_calls_only_reads() {
         assert_eq!(access, Some(Access::Read), "shed.{m} is no read");
     }
 }
+
+struct Serve(std::process::Child);
+
+impl Drop for Serve {
+    fn drop(&mut self) {
+        self.0.kill().ok();
+        self.0.wait().ok();
+    }
+}
+
+fn shed_at(dir: &std::path::Path, args: &[&str], program: &str) -> std::process::Output {
+    use std::io::Write;
+    let mut c = std::process::Command::new("shed")
+        .arg("--dir")
+        .arg(dir)
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    c.stdin.take().unwrap().write_all(program.as_bytes()).unwrap();
+    c.wait_with_output().unwrap()
+}
+
+#[test]
+fn the_usage_docs_script_example_returns_the_blocked_lanes_last_lines_on_a_real_shed() {
+    let c = ctx(&tmpdir("usage-script"), CONFIG);
+    let (code, help) = run(&c, &Fake::default(), &["help", "--agent"]);
+    assert_eq!(code, 0, "{help}");
+    let section = help
+        .split("\n## shed script\n")
+        .nth(1)
+        .expect("the usage doc has a shed script section");
+    let program = section.split("```js\n").nth(1).unwrap().split("```").next().unwrap();
+    if std::process::Command::new("shed").arg("--version").output().is_err() {
+        eprintln!("skipping: no shed on PATH to run the usage doc's example on");
+        return;
+    }
+    let d = tmpdir("shed-serve");
+    let _serve = Serve(
+        std::process::Command::new("shed")
+            .arg("serve")
+            .arg("--dir")
+            .arg(&d)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !shed_at(&d, &["ls"], "").status.success() {
+        assert!(std::time::Instant::now() < deadline, "shed serve never answered");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    for (name, cmd) in [("f-impl-1", "seq 1 20; sleep 60"), ("f-impl-2", "seq 1 20; sleep 60")] {
+        let o = shed_at(
+            &d,
+            &["run", "--name", name, "--label", "fleet=f", "--", "sh", "-c", cmd],
+            "",
+        );
+        assert!(o.status.success(), "{o:?}");
+        let o = shed_at(&d, &["wait", name, "--output", "^20$", "--timeout", "10"], "");
+        assert!(o.status.success(), "{o:?}");
+    }
+    let o = shed_at(&d, &["state", "f-impl-1", "blocked"], "");
+    assert!(o.status.success(), "{o:?}");
+    let o = shed_at(&d, &["script", "--check", "-"], program);
+    assert!(o.status.success(), "{o:?}");
+    let o = shed_at(&d, &["script", "--json", "-"], program);
+    assert!(o.status.success(), "{o:?}");
+    let reply: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(
+        reply["result"],
+        json!([{"name": "f-impl-1", "last": ["16", "17", "18", "19", "20"]}]),
+        "{reply}"
+    );
+    assert_eq!(reply["acting"], json!([]), "the example only reads");
+}
