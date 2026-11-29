@@ -1358,7 +1358,7 @@ fn start(
             .iter()
             .filter(|a| a.in_dir(&p.agent, Path::new(owt)))
         {
-            term::close(ctx, &old, &a.name)?;
+            term::let_go(term::close(ctx, &old, &a.name), &event)?;
             if !killed.contains(&a.name.as_str()) {
                 killed.push(&a.name);
             }

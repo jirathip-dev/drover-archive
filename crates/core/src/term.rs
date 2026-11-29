@@ -275,6 +275,7 @@ impl Shed {
             Err(e) if format!("{e:#}").starts_with("NO_SUCH_TERMINAL") => {
                 return Ok(failed("pane_not_found", &format!("{e:#}")))
             }
+            Err(e) if timed_out(&e) => return Ok(failed("timeout", &format!("{e:#}"))),
             Err(e) => return Ok(failed("shed", &format!("{e:#}"))),
         };
         let stdout = match m {
@@ -383,11 +384,53 @@ pub fn landed(r: &dyn Runner, agent: &str, pane: &str, text: &str) -> bool {
 /// Close the session, its log archived first (`session::transcript::archive`); one already gone is closed.
 pub fn close(ctx: &crate::Ctx, r: &dyn Runner, pane: &str) -> Result<String> {
     crate::session::transcript::archive(r, ctx, pane).ok();
-    let o = exec(r, &argv(&["pane", "close", pane]))?;
+    let shut = || exec(r, &argv(&["pane", "close", pane]));
+    let mut o = shut()?;
+    if failed_with(&o, "timeout") {
+        o = shut()?;
+    }
+    if failed_with(&o, "timeout") {
+        return Err(CloseTimedOut {
+            pane: pane.into(),
+            error: message(&o),
+        }
+        .into());
+    }
     if o.code != 0 && ![&o.stderr, &o.stdout].iter().any(|s| s.contains("pane_not_found")) {
         bail!("pane close {pane} failed ({}): {}", o.code, o.stderr.trim());
     }
     Ok(o.stdout)
+}
+
+/// A `pane close` that timed out twice: the pane may still be open.
+#[derive(Debug)]
+pub struct CloseTimedOut {
+    pub pane: String,
+    pub error: String,
+}
+
+impl std::fmt::Display for CloseTimedOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "pane close {} timed out twice: {}", self.pane, self.error)
+    }
+}
+
+impl std::error::Error for CloseTimedOut {}
+
+pub(crate) fn let_go<T>(closed: Result<T>, log: &dyn Fn(&str, Value) -> Result<()>) -> Result<Option<T>> {
+    match closed.map_err(anyhow::Error::downcast::<CloseTimedOut>) {
+        Ok(v) => Ok(Some(v)),
+        Err(Ok(t)) => log("pane-close-failed", json!({"pane": t.pane, "error": t.to_string()})).map(|()| None),
+        Err(Err(e)) => Err(e),
+    }
+}
+
+fn timed_out(e: &anyhow::Error) -> bool {
+    let io = |c: &(dyn std::error::Error + 'static)| {
+        c.downcast_ref::<std::io::Error>()
+            .is_some_and(|i| matches!(i.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut))
+    };
+    e.chain().any(io) || format!("{e:#}").contains("timed out")
 }
 
 /// A `{"error": {"code": <code>}}` answer (on stderr or stdout), e.g. `timeout`.
