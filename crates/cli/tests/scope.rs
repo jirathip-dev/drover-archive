@@ -233,6 +233,48 @@ fn drops_file_nothing(c: &drover::Ctx, r: &Fake) {
     assert_eq!(kinds(c, "scope-done").pop().unwrap().str("outcome"), Some("dropped"));
 }
 
+fn refused_until_answered(c: &drover::Ctx, r: &Fake) {
+    let asks = kinds(c, "needs-decision").len();
+    let (code, out) = run(c, r, &["draft", "sendmeter", "--title", "t", "--body", "b"]);
+    assert!(
+        code == 3 && out.contains("ASK_FIRST") && out.contains("ask"),
+        "{code} {out}"
+    );
+    let id = lane_asks(c);
+    let (code, out) = run(c, r, &["draft", "sendmeter", "--title", "t", "--body", "b"]);
+    assert!(
+        code == 3 && out.contains("ASK_FIRST"),
+        "an unanswered ask is no round: {code} {out}"
+    );
+    assert_eq!(
+        kinds(c, "needs-decision").len(),
+        asks + 1,
+        "a refused draft posts no ask"
+    );
+    let (code, out) = run(c, r, &["answer", "sendmeter", &id, "1"]);
+    assert_eq!(code, 0, "{out}");
+}
+
+fn approves_and_files(c: &drover::Ctx, r: &Fake) {
+    let id = draft(c, r, &["repro"]);
+    let (code, out) = run(c, r, &["answer", "sendmeter", &id, "approve"]);
+    assert_eq!(code, 0, "{out}");
+    let want =
+        format!("gh issue create -R jirathip-dev/sendmeter --title fix: keep the row title at 390 px --body {BODY}");
+    assert!(r.called(&want), "{:?}", r.calls.borrow());
+    let q = kinds(c, "queue").pop().expect("queued");
+    assert_eq!(
+        (q.val("op"), q.val("issues"), q.val("repro")),
+        (&json!("add"), &json!([77]), &json!(true))
+    );
+    let done = kinds(c, "scope-done");
+    assert_eq!(
+        (done.len(), done[0].str("outcome"), done[0].val("filed")),
+        (1, Some("filed"), &json!(77))
+    );
+    assert_eq!(kinds(c, "lane-killed").len(), 1, "the scope lane closes");
+}
+
 #[test]
 fn approving_the_draft_files_exactly_its_body_and_queues_it_and_dropping_files_nothing() {
     let c = ctx(&tmpdir("scope-draft"), CONFIG);
@@ -248,26 +290,7 @@ fn approving_the_draft_files_exactly_its_body_and_queues_it_and_dropping_files_n
     let (code, out) = run(&c, &r, &["draft", "sendmeter", "--title", "t", "--body", "b"]);
     assert!(code == 3 && out.contains("NO_SCOPE"), "{code} {out}");
     running(&c, "new-1");
-    let asks = kinds(&c, "needs-decision").len();
-    let (code, out) = run(&c, &r, &["draft", "sendmeter", "--title", "t", "--body", "b"]);
-    assert!(
-        code == 3 && out.contains("ASK_FIRST") && out.contains("ask"),
-        "{code} {out}"
-    );
-    lane_asks(&c);
-    let (code, out) = run(&c, &r, &["draft", "sendmeter", "--title", "t", "--body", "b"]);
-    assert!(
-        code == 3 && out.contains("ASK_FIRST"),
-        "an unanswered ask is no round: {code} {out}"
-    );
-    assert_eq!(
-        kinds(&c, "needs-decision").len(),
-        asks + 1,
-        "a refused draft posts no ask"
-    );
-    let id = kinds(&c, "needs-decision").pop().unwrap();
-    let (code, out) = run(&c, &r, &["answer", "sendmeter", id.str("id").unwrap(), "1"]);
-    assert_eq!(code, 0, "{out}");
+    refused_until_answered(&c, &r);
     let id = draft(&c, &r, &["repro"]);
     let ask = kinds(&c, "needs-decision").pop().unwrap();
     assert_eq!(
@@ -283,24 +306,7 @@ fn approving_the_draft_files_exactly_its_body_and_queues_it_and_dropping_files_n
         "a revise note files nothing"
     );
 
-    let id = draft(&c, &r, &["repro"]);
-    let (code, out) = run(&c, &r, &["answer", "sendmeter", &id, "approve"]);
-    assert_eq!(code, 0, "{out}");
-    let want =
-        format!("gh issue create -R jirathip-dev/sendmeter --title fix: keep the row title at 390 px --body {BODY}");
-    assert!(r.called(&want), "{:?}", r.calls.borrow());
-    let q = kinds(&c, "queue").pop().expect("queued");
-    assert_eq!(
-        (q.val("op"), q.val("issues"), q.val("repro")),
-        (&json!("add"), &json!([77]), &json!(true))
-    );
-    let done = kinds(&c, "scope-done");
-    assert_eq!(
-        (done.len(), done[0].str("outcome"), done[0].val("filed")),
-        (1, Some("filed"), &json!(77))
-    );
-    assert_eq!(kinds(&c, "lane-killed").len(), 1, "the scope lane closes");
-
+    approves_and_files(&c, &r);
     drops_file_nothing(&c, &r);
 }
 
@@ -348,6 +354,34 @@ fn settle(c: &drover::Ctx, r: &Fake) -> (i32, String) {
     run(c, r, &a)
 }
 
+fn file_anyway_restarts(c: &drover::Ctx, s: &Server, ck: &str) {
+    let shown = card(&req(s, "GET", "/screens/cards", "", ck).1);
+    let drawn = drover_chat::text(&shown, 120, T).join("\n");
+    for want in [
+        "nothing filed",
+        "Already fixed: the row keeps its title since #70.",
+        "#70",
+        "File anyway",
+    ] {
+        assert!(drawn.contains(want), "the card draws {want:?}:\n{drawn}");
+    }
+    let anyway = json!({"screen": "cards", "block": "new-issue", "action": "scope-anyway",
+        "values": {"fleet": "sendmeter", "req": "new-1"}});
+    let (code, v) = req(s, "POST", "/action", &anyway.to_string(), ck);
+    assert_eq!((code, &v["toast"]), (200, &json!("sendmeter: scoping")), "{v}");
+    let shown = card(&req(s, "GET", "/screens/cards", "", ck).1);
+    assert!(!shown.to_string().contains("File anyway"), "{shown}");
+    let starts = kinds(c, "scope-started");
+    assert_eq!(starts.len(), 2, "the lane restarts");
+    let again = kinds(c, "scope-request").pop().unwrap();
+    assert_eq!((again.str("text"), again.str("anyway")), (Some(LINE), Some("new-1")));
+    let brief = std::fs::read_to_string(c.worktrees.join("sendmeter/issue-0/.brief.md")).unwrap();
+    assert!(
+        brief.contains(&format!("> {LINE}")) && brief.contains("[file anyway]"),
+        "{brief}"
+    );
+}
+
 #[test]
 fn a_line_that_is_no_issue_is_answered_with_nothing_filed_and_file_anyway_restarts_it_toward_a_draft() {
     let c = ctx(&tmpdir("scope-settle"), CONFIG);
@@ -379,31 +413,7 @@ fn a_line_that_is_no_issue_is_answered_with_nothing_filed_and_file_anyway_restar
     );
     assert_eq!(kinds(&c, "lane-killed").len(), 1, "the scope lane closes");
 
-    let shown = card(&req(&s, "GET", "/screens/cards", "", &ck).1);
-    let drawn = drover_chat::text(&shown, 120, T).join("\n");
-    for want in [
-        "nothing filed",
-        "Already fixed: the row keeps its title since #70.",
-        "#70",
-        "File anyway",
-    ] {
-        assert!(drawn.contains(want), "the card draws {want:?}:\n{drawn}");
-    }
-    let anyway = json!({"screen": "cards", "block": "new-issue", "action": "scope-anyway",
-        "values": {"fleet": "sendmeter", "req": "new-1"}});
-    let (code, v) = req(&s, "POST", "/action", &anyway.to_string(), &ck);
-    assert_eq!((code, &v["toast"]), (200, &json!("sendmeter: scoping")), "{v}");
-    let shown = card(&req(&s, "GET", "/screens/cards", "", &ck).1);
-    assert!(!shown.to_string().contains("File anyway"), "{shown}");
-    let starts = kinds(&c, "scope-started");
-    assert_eq!(starts.len(), 2, "the lane restarts");
-    let again = kinds(&c, "scope-request").pop().unwrap();
-    assert_eq!((again.str("text"), again.str("anyway")), (Some(LINE), Some("new-1")));
-    let brief = std::fs::read_to_string(c.worktrees.join("sendmeter/issue-0/.brief.md")).unwrap();
-    assert!(
-        brief.contains(&format!("> {LINE}")) && brief.contains("[file anyway]"),
-        "{brief}"
-    );
+    file_anyway_restarts(&c, &s, &ck);
 
     let (code, out) = settle(&c, &r);
     assert!(
