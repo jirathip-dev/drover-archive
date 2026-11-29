@@ -3,7 +3,6 @@ use crate::hygiene::NAMES_ENV;
 use crate::runner::{argv, Out, Runner};
 use anyhow::Result;
 use std::path::Path;
-use std::time::Duration;
 
 /// The wrapper's check as a lane runs it, and the done check's name.
 pub const CHECK: &str = "./.gatekeeper/run check";
@@ -16,9 +15,10 @@ pub struct Pr<'a> {
 }
 
 /// Write `pr`'s body into `wt` on `on`'s host and run the wrapper once there, `names` on stdin as `DROVER_PRIVATE_NAMES`.
-pub fn check(on: &On, wt: &Path, pr: &Pr, names: &[String], limit: Duration) -> Result<Out> {
+pub fn check(on: &On, timed: &dyn Runner, wt: &Path, pr: &Pr, names: &[String]) -> Result<Out> {
     on.write(&wt.join(BODY), pr.body)?;
     let line = format!("cd \"$0\" && {NAMES_ENV}=\"$(cat)\" GATEKEEPER_HEAD=\"$1\" {CHECK} --pr-body {BODY}");
     let sh = argv(&["-c", &line, &wt.to_string_lossy(), pr.head]);
-    on.run_for("sh", &sh, &names.join("\n"), limit)
+    let limit = crate::gate_clock::backstop(&crate::config::limits(), 0);
+    timed.run_for("sh", &sh, &names.join("\n"), limit)
 }
