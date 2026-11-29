@@ -1956,7 +1956,7 @@ impl<'a> Server<'a> {
                     })
                     .collect();
                 let mut notes: Vec<String> = crate::land::note(events, f, n).into_iter().collect();
-                notes.extend(queue::park_why(events, st, f, n).map(|w| format!("parked: {w}")));
+                notes.extend(queue::notes(events, st, (f, n), now));
                 let bare = |e: &&&Event| e.kind == "verify-no-recipe" && e.str("sha") == Some(head);
                 notes.extend(
                     of.iter()
