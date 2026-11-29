@@ -29,6 +29,8 @@ pub struct State {
     pub fault: Fault,
     /// The accounts `account.ls` answers with.
     pub accounts: Vec<Value>,
+    /// The next this many `kill`s (pane close) answer an `IO` timeout and close nothing.
+    pub kill_timeouts: u32,
     /// An old build: `script` is an unknown method.
     pub no_script: bool,
     /// Bytes of every answer it wrote, `hello` included.
@@ -367,6 +369,13 @@ fn conn(c: UnixStream, st: &Mutex<State>, moved: &Condvar) {
 
 fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
     let name = p["name"].as_str().unwrap_or_default().to_string();
+    if m == "kill" && st.kill_timeouts > 0 {
+        st.kill_timeouts -= 1;
+        return Err(RpcError::new(
+            ErrorCode::Io,
+            format!("kill {name}: timed out after 10s"),
+        ));
+    }
     let gone = || RpcError::new(ErrorCode::NoSuchTerminal, &name);
     let terms = &mut st.terms;
     match m {

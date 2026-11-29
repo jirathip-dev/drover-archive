@@ -15,6 +15,10 @@ mod pass;
 pub use pass::Pass;
 mod pickup;
 mod remote;
+pub(crate) mod retry;
+pub use retry::{backoff, retrying};
+pub(crate) use retry::{failed_start, failures, same_run};
+use retry::{failed_to_start, stuck_start};
 mod stalled;
 mod undriven;
 
@@ -123,6 +127,9 @@ pub fn markers(ctx: &Ctx, cfg: &Config, r: &dyn Runner, remove: bool) -> (Vec<St
         );
         if remove && crate::db::release(&ctx.state, &l.key, Some(&l)) {
             append(&ctx.state, &e).ok();
+            if let Some(n) = n.filter(|_| spawn.is_some() && !crate::starts::ended(&ev, &l)) {
+                stuck_start(ctx, cfg, &ev, (fleet, n), &l).ok();
+            }
         }
         stale.push(e);
     }
@@ -417,39 +424,6 @@ fn admit(ctx: &Ctx, r: &dyn Runner, host: &str) -> Result<Lock> {
         append(&ctx.state, &Event::new(now, "drover", None, "admission-dropped", d))?;
     }
     Ok(Lock(ctx.state.clone(), l))
-}
-
-pub(crate) fn failures<'a>(ev: &'a [Event], fleet: &str, n: u64) -> Vec<&'a Event> {
-    let mine = ev.iter().rev().filter(|e| e.fleet == fleet && e.issue == Some(n));
-    let mut v: Vec<&Event> = mine
-        .take_while(|e| e.kind != "spawn")
-        .filter(|e| e.kind == "spawn-error" && !crate::slo::cwd_gone(e.str("error")))
-        .filter(|e| !e.str("error").is_some_and(|x| x.contains(crate::hosts::OFFLINE)))
-        .collect();
-    v.reverse();
-    v
-}
-
-pub(crate) fn same_run<'a>(f: &[&'a Event]) -> Option<(usize, &'a str)> {
-    let last = f.last()?;
-    let same = |e: &&&Event| e.str("error") == last.str("error") && e.str("head") == last.str("head");
-    Some((f.iter().rev().take_while(same).count(), last.str("error")?))
-}
-
-/// A spawn whose last attempt failed with the same error as the one before waits before its next try: 5 min, doubling to 1 h. A first or changed error, or a new push, retries at once (a kick never waits). (secs left, error).
-pub fn backoff(ctx: &Ctx, ev: &[Event], fleet: &str, n: u64) -> Option<(u64, String)> {
-    let f = failures(ev, fleet, n);
-    let (k, error) = same_run(&f)?;
-    let last = f.last()?;
-    let pushed = gh::cached_pr(ctx, fleet, n).at("headRefOid").as_str() != last.str("head");
-    let wait = (300u64 << k.checked_sub(2)?.min(4)).min(3600);
-    let left = (last.ts + wait).saturating_sub(ctx.now);
-    (!pushed && left > 0).then(|| (left, error.to_string()))
-}
-
-/// `retrying in Nm: <error>` while `fleet` #`n` backs off.
-pub fn retrying(ctx: &Ctx, ev: &[Event], fleet: &str, n: u64) -> Option<String> {
-    backoff(ctx, ev, fleet, n).map(|(left, e)| format!("retrying in {}m: {e}", left.div_ceil(60)))
 }
 
 /// Passes run (the fast job started one within 10 min) and `fleet` #`n`'s last try waited only for a spawn slot: the line naming how many failing retries hold them.
@@ -2091,9 +2065,7 @@ fn act(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev: &[Event
             .next()
             .unwrap_or_default();
         let error = why.split("; closed ").next().unwrap_or(why);
-        let head = gh::cached_pr(ctx, fleet, n).at("headRefOid").clone();
-        let d = json!({"step": step, "error": error, "head": head});
-        append(&ctx.state, &Event::new(ctx.now, fleet, Some(n), "spawn-error", d))?;
+        failed_to_start(ctx, cfg, (fleet, n, c.get(3).copied().unwrap_or_default()), step, error)?;
     }
     let outcome = match code {
         None if kicks && issue.is_some() => "pending",

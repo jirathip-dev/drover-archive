@@ -135,8 +135,12 @@ fn a_failed_kick_clears_its_marker_and_the_next_pass_retries() {
         .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n");
     let _ = run(&c, &broken, &["kick", "sendmeter", "1", "--why", "drive", "--now"]);
     assert!(!started(&sh) && marker(&c, 1).is_none());
+    let next = drover::Ctx {
+        now: c.now + 60,
+        ..c.clone()
+    };
     let r = fake(80);
-    pass(&c, &r);
+    pass(&next, &r);
     assert_eq!(launched(&r, 1), 1);
 }
 
@@ -691,31 +695,27 @@ fn a_failing_spawn_backs_off_and_a_kick_retries_it_at_once() {
     pass(&c, &fake(80));
     let bad = broken(Fake::default());
     fail_kick(&c, &bad, "sendmeter", 1);
-    let r = fake(80);
-    pass(&c, &r);
-    assert_eq!(launched(&r, 1), 1, "a first failure retries at once");
-    fail_kick(&c, &bad, "sendmeter", 1);
     let at = |s: u64| drover::Ctx {
         now: c.now + s,
         ..c.clone()
     };
-    for s in [0, 60, 299] {
+    let r = fake(80);
+    pass(&at(59), &r);
+    assert_eq!(launched(&r, 1), 0, "a first failure waits one tick");
+    let r = fake(80);
+    pass(&at(60), &r);
+    assert_eq!(launched(&r, 1), 1, "the next tick retries it");
+    fail_kick(&at(60), &bad, "sendmeter", 1);
+    for s in [60, 120, 179] {
         let r = fake(80);
         pass(&at(s), &r);
-        assert_eq!(launched(&r, 1), 0, "an attempt {s}s after the failure");
+        assert_eq!(launched(&r, 1), 0, "an attempt {s}s after the start");
     }
     let (code, out) = run(&at(120), &fake(80), &["waiting", "sendmeter"]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("retrying in 3m: "), "{out}");
+    assert!(out.contains("starting · retry 2/3 in 60s: "), "{out}");
     let r = fake(80);
-    pass(&at(301), &r);
-    assert_eq!(launched(&r, 1), 1, "retried past the wait");
-    fail_kick(&at(302), &bad, "sendmeter", 1);
-    let r = fake(80);
-    pass(&at(310), &r);
-    assert_eq!(launched(&r, 1), 0);
-    let r = fake(80);
-    let (code, out) = run(&at(311), &r, &["kick", "sendmeter", "1", "--why", "owner", "--now"]);
+    let (code, out) = run(&at(150), &r, &["kick", "sendmeter", "1", "--why", "owner", "--now"]);
     assert_eq!(code, 0, "{out}");
     assert!(started(&sh), "{out}");
 }
