@@ -1033,9 +1033,7 @@ fn silent(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, agents: 
         if !agents.iter().any(|a| a.name == old && a.busy()) {
             continue;
         }
-        let branch = crate::gate::branch_of(Some(&s), s.issue);
-        let pr = gh::pr(ctx, r, cfg.fleet(fleet)?, (fleet, s.issue), &branch, ctx.now)
-            .unwrap_or_else(|_| gh::cached_pr(ctx, fleet, s.issue));
+        let pr = gh::cached_pr(ctx, fleet, s.issue);
         let at = (pr.at("headRefOid").as_str(), cfg.limits.stall_minutes * 60);
         let Some(stale) = stall::stale_check(ctx, &ev, agents, (fleet, s.issue), old, at) else {
             continue;
