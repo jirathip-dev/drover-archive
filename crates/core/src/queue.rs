@@ -719,6 +719,12 @@ pub fn skipped(
     Some((format!("skip {code}"), format!("{code} ({why}) · {ago} ago")))
 }
 
+/// A Backlog candidate: issue `n` has no slot in queue `q`, no open lane and is not parked.
+pub fn unheld(q: &[Item], st: &States, fleet: &str, n: u64) -> bool {
+    let held = |s: &IssueState| s.active_lane().is_some() || s.state == "parked";
+    !q.iter().any(|i| i.issue == n) && !st.get(&(fleet.to_string(), n)).is_some_and(held)
+}
+
 /// A parked issue's `park --why`.
 pub fn park_why<'a>(events: &'a [Event], st: &States, fleet: &str, n: u64) -> Option<&'a str> {
     let parked = |e: &&Event| e.kind == "parked";
