@@ -179,6 +179,17 @@ impl<'a> On<'a> {
         ensure!(o.code == 0, "writing {}: {}", p.display(), o.stderr.trim());
         Ok(())
     }
+    /// `p`'s modification time in Unix seconds; None when it is missing or unreadable.
+    pub fn mtime(&self, p: &Path) -> Option<u64> {
+        if self.machine.is_none() {
+            let at = std::fs::metadata(p).ok()?.modified().ok()?;
+            return Some(at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs());
+        }
+        let o = self
+            .sh("stat -c %Y \"$1\" 2>/dev/null || stat -f %m \"$1\"", p, "")
+            .ok()?;
+        o.stdout.trim().parse().ok().filter(|_| o.code == 0)
+    }
     /// Remove the file `p`; a missing one is fine.
     pub fn remove(&self, p: &Path) -> Result<()> {
         match self.machine {
