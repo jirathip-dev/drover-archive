@@ -162,6 +162,36 @@ impl Line {
         }
     }
 
+    fn can_open(&self) -> bool {
+        !self.word && self.open.is_none() && self.part.words.is_empty() && self.part.group.is_empty()
+    }
+
+    fn close_group(&mut self) {
+        self.end_part(")");
+        let group = self.parts.split_off(self.open.take().unwrap_or_default());
+        let ops = group.iter().rev().skip(1).all(|p| matches!(p.op.as_str(), "&&" | ";"));
+        if !ops || group.iter().any(|p| !p.redirs.is_empty()) {
+            self.why("a subshell");
+        }
+        self.part.group = group;
+    }
+
+    fn redirect(&mut self, n: Option<char>) -> usize {
+        let fd = if self.word && self.to.is_none() && self.w.chars().all(|c| c.is_ascii_digit()) {
+            self.word = false;
+            self.m.clear();
+            std::mem::take(&mut self.w)
+        } else {
+            self.end_word();
+            String::new()
+        };
+        let mut op = fd + ">";
+        let e = n.filter(|e| matches!(e, '>' | '&' | '|'));
+        op.extend(e);
+        self.to = Some(op);
+        usize::from(e.is_some())
+    }
+
     fn parse(cmd: &str) -> Line {
         let c: Vec<char> = cmd.chars().collect();
         let at = |i: usize| c.get(i).copied();
@@ -211,18 +241,8 @@ impl Line {
                         i += 1;
                     }
                 }
-                '(' if !l.word && l.open.is_none() && l.part.words.is_empty() && l.part.group.is_empty() => {
-                    l.open = Some(l.parts.len());
-                }
-                ')' if l.open.is_some() => {
-                    l.end_part(")");
-                    let group = l.parts.split_off(l.open.take().unwrap_or_default());
-                    let ops = group.iter().rev().skip(1).all(|p| matches!(p.op.as_str(), "&&" | ";"));
-                    if !ops || group.iter().any(|p| !p.redirs.is_empty()) {
-                        l.why("a subshell");
-                    }
-                    l.part.group = group;
-                }
+                '(' if l.can_open() => l.open = Some(l.parts.len()),
+                ')' if l.open.is_some() => l.close_group(),
                 '(' | ')' => {
                     l.why("a subshell");
                     l.end_part(";");
@@ -244,22 +264,7 @@ impl Line {
                     docs.push(d);
                 }
                 '<' => l.why("stdin (<)"),
-                '>' => {
-                    let fd = if l.word && l.to.is_none() && l.w.chars().all(|c| c.is_ascii_digit()) {
-                        l.word = false;
-                        l.m.clear();
-                        std::mem::take(&mut l.w)
-                    } else {
-                        l.end_word();
-                        String::new()
-                    };
-                    let mut op = fd + ">";
-                    if let Some(e) = n.filter(|e| matches!(e, '>' | '&' | '|')) {
-                        op.push(e);
-                        i += 1;
-                    }
-                    l.to = Some(op);
-                }
+                '>' => i += l.redirect(n),
                 '&' if n == Some('>') => {
                     l.end_word();
                     i += 1;
@@ -286,13 +291,7 @@ impl Line {
                 '\n' => {
                     l.end_part("\n");
                     for d in docs.drain(..) {
-                        while i < c.len() {
-                            let row: String = c.iter().skip(i).take_while(|&&c| c != '\n').collect();
-                            i += row.chars().count() + 1;
-                            if row.trim() == d {
-                                break;
-                            }
-                        }
+                        i = skip_doc(&c, i, &d);
                     }
                 }
                 c if c.is_whitespace() => l.end_word(),
@@ -305,6 +304,17 @@ impl Line {
         l.end_part("");
         l
     }
+}
+
+fn skip_doc(c: &[char], mut i: usize, d: &str) -> usize {
+    while i < c.len() {
+        let row: String = c.iter().skip(i).take_while(|&&c| c != '\n').collect();
+        i += row.chars().count() + 1;
+        if row.trim() == d {
+            break;
+        }
+    }
+    i
 }
 
 fn inside(dir: &str, to: &str) -> bool {
