@@ -380,7 +380,7 @@ fn a_queue_change_made_elsewhere_shows_within_two_seconds_with_no_key_press() {
         let t0 = std::time::Instant::now();
         assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "33"]).0, 0);
         until(&mut t, app, |s| s.contains("#33"));
-        assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
+        assert_time!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
     });
 }
 

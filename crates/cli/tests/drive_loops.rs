@@ -171,7 +171,7 @@ fn a_hung_pass_ends_itself_at_pass_max_secs_and_names_its_step() {
         Some(124),
         "ended by its deadline after {secs:.1} s: {said}"
     );
-    assert!(secs < 4.0, "the pass ran {secs:.1} s past a 1 s limit");
+    assert_time!(secs < 4.0, "the pass ran {secs:.1} s past a 1 s limit");
     let ev = read(&c.state).unwrap();
     let slow = ev.iter().find(|e| e.kind == "pass-slow").expect("pass-slow logged");
     assert_eq!(slow.fleet, "sendmeter");
@@ -211,7 +211,7 @@ fn a_hung_kick_ends_itself_at_pass_max_secs_and_logs_pass_slow() {
         Some(124),
         "ended by its deadline after {secs:.1} s: {said}"
     );
-    assert!(secs < 4.0, "the kick ran {secs:.1} s past a 1 s limit");
+    assert_time!(secs < 4.0, "the kick ran {secs:.1} s past a 1 s limit");
     let ev = read(&c.state).unwrap();
     let slow = ev.iter().find(|e| e.kind == "pass-slow").expect("pass-slow logged");
     assert_eq!((slow.fleet.as_str(), slow.issue), ("sendmeter", Some(12)));
@@ -245,7 +245,7 @@ fn a_wake_starts_its_fleets_pass_within_a_second() {
     }
     let ms = t.elapsed().as_millis();
     assert_eq!(pass("sendmeter"), before.0 + 1, "the wake started sendmeter's pass");
-    assert!(ms < 1000, "sendmeter's pass started {ms} ms after its wake");
+    assert_time!(ms < 1000, "sendmeter's pass started {ms} ms after its wake");
     assert_eq!(pass("slowfleet"), before.1, "a wake starts its own fleet's pass only");
 }
 

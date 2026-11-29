@@ -445,7 +445,7 @@ fn housekeepings_clean_never_probes_worktrees_on_a_host_gone_from_hosts_and_sums
     let start = std::time::Instant::now();
     let (code, out) = run(&c, &on, &["housekeep", "--only", "clean"]);
     assert_eq!(code, 0, "{out}");
-    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+    assert_time!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
     let calls = r.calls.borrow();
     let to_vm1: Vec<_> = calls.iter().filter(|l| l.contains("vm1")).collect();
     assert!(to_vm1.is_empty(), "{to_vm1:?}");

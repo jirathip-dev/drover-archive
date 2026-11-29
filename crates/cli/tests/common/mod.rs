@@ -5,6 +5,21 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
+#[macro_export]
+macro_rules! assert_time {
+    ($within:expr $(,)?) => {
+        $crate::assert_time!($within, "{}", stringify!($within))
+    };
+    ($within:expr, $($msg:tt)+) => {
+        if std::env::var_os("GATEKEEPER_HOST").is_some_and(|h| h == "ci") {
+            assert!($within, $($msg)+);
+        } else {
+            let within: bool = $within;
+            eprintln!("time ({}, asserted in CI only): {}", if within { "within" } else { "over" }, format!($($msg)+));
+        }
+    };
+}
+
 /// The shared fake shed server lane tests run on.
 pub mod fake_shed;
 #[allow(unused_imports, reason = "not every test crate drives the fake shed")]
