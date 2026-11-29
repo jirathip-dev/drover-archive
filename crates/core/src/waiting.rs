@@ -1071,7 +1071,12 @@ fn notes(now: u64, cfg: &Config, ev: &[Event], (s, sp): (&IssueState, Option<&Ev
 pub fn guarded(events: &[Event], cfg: &Config) -> Vec<IssueState> {
     let st = fold(events);
     let busy = |s: &&IssueState| cfg.fleet.contains_key(&s.fleet) && crate::queue::in_flight(&s.state);
-    let mut out: Vec<IssueState> = st.values().filter(busy).cloned().collect();
+    let held = |s: &&IssueState| crate::respawn::held(events, &s.fleet, s.issue).is_some() && !busy(s);
+    let held = st
+        .values()
+        .filter(|s| s.state == "queued" && cfg.fleet.contains_key(&s.fleet))
+        .filter(held);
+    let mut out: Vec<IssueState> = st.values().filter(busy).chain(held).cloned().collect();
     for f in cfg.fleet.keys() {
         let Some(n) = crate::queue::startable(events, f).first().and_then(|n| n.parse().ok()) else {
             continue;

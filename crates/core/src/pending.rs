@@ -4,7 +4,8 @@ use anyhow::Result;
 use serde_json::json;
 
 /// Refusals that only mean "not yet": the action stays pending.
-pub const SOFT: [&str; 11] = [
+pub const SOFT: [&str; 12] = [
+    "RESPAWN_LOOP",
     "HOST_BUSY",
     "HOST_FULL",
     "MEM_LOW",

@@ -1,98 +1,301 @@
 use crate::config::Config;
-use crate::events::Event;
+use crate::events::{age, append, emit, working, Event, Json};
 use crate::gate::refused;
+use crate::hosts::On;
+use crate::runner::ok;
 use crate::Ctx;
 use anyhow::Result;
 use serde_json::json;
 
-/// `RESPAWN_LOOP`: `respawn_max` failed starts of `role` (a lane dead or killed at start, a prompt never landed, a start that errored or stuck starting, once a pass) within the window refuse the next, behind one owner ask.
-pub fn guard(ctx: &Ctx, cfg: &Config, events: &[Event], key: (&str, u64, &str)) -> Result<()> {
-    match trip(ctx, cfg, events, key)? {
-        Some(why) => refused("RESPAWN_LOOP", why),
-        None => Ok(()),
-    }
+const HOST_WIDE: [&str; 10] = [
+    "HOST_OFFLINE",
+    "LOGIN_NEEDED",
+    "DISK_LOW",
+    "DISK_BUDGET",
+    "MEM_LOW",
+    "HOST_BUSY",
+    "SHED_MISSING",
+    "SHED_VERSION",
+    "RUNTIME_DOWN",
+    "No space left on device",
+];
+
+/// A failed start's error names its host (offline, signed out, disk or memory low, shed missing), not the issue.
+pub fn host_wide(error: &str) -> bool {
+    HOST_WIDE.iter().any(|w| error.contains(w)) || error.contains(crate::hosts::OFFLINE)
 }
 
-/// `guard`'s check alone: the window holds `respawn_max` failed starts, its owner ask raised once; why, if it does.
-pub fn trip(
-    ctx: &Ctx,
-    cfg: &Config,
-    events: &[Event],
-    (fleet, issue, role): (&str, u64, &str),
-) -> Result<Option<String>> {
-    let l = &cfg.limits;
-    let (v, asked) = starts(events, fleet, issue, role);
-    let since = ctx.now.saturating_sub(l.respawn_window_minutes * 60);
-    let failed: Vec<String> = (v.iter())
-        .filter(|s| s.0 >= since)
-        .filter_map(|s| Some(format!("{} ago: {}", crate::events::age(ctx.now - s.0), s.1?)))
-        .collect();
-    if failed.len() < usize::try_from(l.respawn_max).unwrap_or(usize::MAX) {
-        return Ok(None);
-    }
-    let why = format!(
-        "{} failed {role} starts within {} min ({}); answer the owner ask to try again or park",
-        failed.len(),
-        l.respawn_window_minutes,
-        failed.join("; ")
-    );
-    if asked.is_none() {
-        let q = format!("#{issue}'s {role} lane keeps failing at start: {}", failed.join("; "));
-        let d = json!({"question": q, "options": ["try again", "park"], "recommend": null, "agent": null,
-            "kind": "owner", "respawn_loop": role});
-        let ev = Event::new(ctx.now, fleet, Some(issue), "needs-decision", d);
-        crate::events::ask(&ctx.state, cfg, vec![ev], None)?;
-    }
-    Ok(Some(why))
+enum Loop<'a> {
+    Clear,
+    Repair(String),
+    Hold(&'a str),
+    Held(&'a Event),
 }
 
-fn starts<'a>(
-    events: &'a [Event],
-    fleet: &str,
-    issue: u64,
-    role: &str,
-) -> (Vec<(u64, Option<&'a str>)>, Option<&'a str>) {
-    let (mut v, mut asked, mut agent) = (vec![], None, None);
-    let mut asks = vec![];
-    let fail = |v: &mut Vec<(u64, Option<&str>)>, why| {
+struct Walk<'a> {
+    starts: Vec<(u64, Option<&'a str>)>,
+    mark: Option<(&'a Event, usize)>,
+    host: &'a str,
+}
+
+fn walk<'a>(events: &'a [Event], (fleet, issue, role): (&str, u64, &str)) -> Walk<'a> {
+    let (mut v, mut agent, mut host, mut logged) = (vec![], None, "local", false);
+    let mut mark: Option<(&Event, usize)> = None;
+    let mut down: Vec<&str> = vec![];
+    let fail = |v: &mut Vec<(u64, Option<&'a str>)>, why| {
         if let Some(s) = v.last_mut().filter(|s| s.1.is_none()) {
             s.1 = Some(why);
         }
     };
-    for e in events.iter().filter(|e| e.fleet == fleet && e.issue == Some(issue)) {
-        let mine = e.str("role") == Some(role);
+    for e in events {
+        match e.kind.as_str() {
+            "runtime-down" => down.extend(e.str("host")),
+            "runtime-up" => down.retain(|h| e.str("host") != Some(h)),
+            _ => {}
+        }
+        if e.fleet != fleet || e.issue != Some(issue) {
+            continue;
+        }
+        let act = e.str("action_id").is_some_and(|a| a.contains(&format!("@{role}@")));
+        let mine = e.str("role") == Some(role) || e.str("role").is_none() && act;
+        let quiet = down.contains(&host);
         match e.kind.as_str() {
             "spawn" if mine => {
-                agent = e.str("agent");
-                v.push((
-                    e.ts,
-                    (e.data.get("confirmed") == Some(&json!(false))).then_some("prompt never landed"),
-                ));
+                (agent, host, logged) = (e.str("agent"), crate::breaker::host(e), false);
+                let unlanded = e.data.get("confirmed") == Some(&json!(false)) && !down.contains(&host);
+                v.push((e.ts, unlanded.then_some("prompt never landed")));
             }
-            "pushed" => (v, asked) = (vec![], None),
-            "runtime-cleared" => v.clear(),
-            "turn-end" if mine => (v, asked) = (vec![], None),
-            "lane-dead" if agent.is_some_and(|a| e.str("key").is_some_and(|k| k.ends_with(&format!(":{a}")))) => {
+            "pushed" => (v, mark) = (vec![], None),
+            "turn-end" if mine => (v, mark) = (vec![], None),
+            "runtime-cleared" => (v, mark) = (vec![], mark.map(|m| (m.0, 0))),
+            "lane-dead"
+                if !quiet
+                    && e.val("wave").is_null()
+                    && agent.is_some_and(|a| e.str("key").is_some_and(|k| k.ends_with(&format!(":{a}")))) =>
+            {
                 fail(&mut v, "lane died");
             }
             "supersede"
                 if mine && agent.is_some_and(|a| e.val("killed").as_array().is_some_and(|k| k.contains(&json!(a)))) => {
             }
             "supersede" | "lane-killed" if mine => fail(&mut v, "killed"),
-            "failed" | "spawn-error"
-                if mine && crate::drive::failed_start(e) && v.last().map(|s| s.0) != Some(e.ts) =>
-            {
-                v.push((e.ts, e.str("error")));
+            "repaired" if mine && e.val("failed_start") == &json!(true) => fail(&mut v, "never started"),
+            "spawn-error" if std::mem::take(&mut logged) => {}
+            "failed" | "spawn-error" if mine && crate::drive::failed_start(e) => {
+                logged = e.kind == "failed";
+                if !quiet && !e.str("error").is_some_and(host_wide) {
+                    v.push((e.ts, e.str("error")));
+                }
             }
-            "needs-decision" if e.str("respawn_loop") == Some(role) => {
-                asks.extend(e.str("id"));
-                asked = e.str("id");
-            }
-            "decision" if e.str("choice") == Some("try again") && asks.contains(&e.str("id").unwrap_or_default()) => {
-                (v, asked) = (vec![], None);
+            "start-repaired" | "start-held" | "start-released" if mine => mark = Some((e, v.len())),
+            _ => {}
+        }
+    }
+    Walk { starts: v, mark, host }
+}
+
+fn verdict<'a>(ctx: &Ctx, cfg: &Config, w: &Walk<'a>, role: &str) -> Loop<'a> {
+    let failed = |from: usize| (w.starts.get(from..).unwrap_or_default().iter()).filter_map(|s| s.1);
+    match w.mark {
+        Some((e, _)) if e.kind == "start-held" => return Loop::Held(e),
+        Some((_, i)) => return failed(i).next_back().map_or(Loop::Clear, Loop::Hold),
+        None => {}
+    }
+    let l = &cfg.limits;
+    let since = ctx.now.saturating_sub(l.respawn_window_minutes * 60);
+    let recent: Vec<String> = (w.starts.iter())
+        .filter(|s| s.0 >= since)
+        .filter_map(|s| Some(format!("{} ago: {}", age(ctx.now - s.0), s.1?)))
+        .collect();
+    if recent.len() < usize::try_from(l.respawn_max).unwrap_or(usize::MAX) {
+        return Loop::Clear;
+    }
+    Loop::Repair(format!(
+        "{} failed {role} starts within {} min ({})",
+        recent.len(),
+        l.respawn_window_minutes,
+        recent.join("; ")
+    ))
+}
+
+/// `RESPAWN_LOOP`: `respawn_max` failed starts of `role` in the window (host-wide ones not counted) repair the lane first: a `wip/` snapshot, its worktree removed for a fresh one, the cached issue dropped so the brief is rendered again; a start that fails after it holds the issue quietly. True if it repaired.
+pub fn guard(
+    ctx: &Ctx,
+    cfg: &Config,
+    on: &On,
+    (events, local, p): (&[Event], &str, &crate::spawn::Plan),
+    key: (&str, u64, &str),
+) -> Result<bool> {
+    let w = walk(events, key);
+    let n = w.starts.iter().filter(|s| s.1.is_some()).count();
+    match verdict(ctx, cfg, &w, key.2) {
+        Loop::Clear => Ok(false),
+        Loop::Held(e) => refused("RESPAWN_LOOP", line(ctx.now, e)),
+        Loop::Hold(why) => hold(ctx, key, (n, why), w.host),
+        Loop::Repair(why) => repair(ctx, cfg, on, (local, p), key, (n, &why), w.host),
+    }
+}
+
+fn repair(
+    ctx: &Ctx,
+    cfg: &Config,
+    on: &On,
+    (local, p): (&str, &crate::spawn::Plan),
+    key: (&str, u64, &str),
+    (n, why): (usize, &str),
+    host: &str,
+) -> Result<bool> {
+    let (fleet, issue, role) = key;
+    let wt = p.worktree.to_string_lossy();
+    let step = |s: &str, mut d: serde_json::Value| {
+        d.put("step", json!(s)).put("role", json!(role));
+        append(
+            &ctx.state,
+            &Event::new(ctx.now, fleet, Some(issue), "start-repaired", d),
+        )
+    };
+    let wip = match crate::check::save_lane(ctx, (cfg, fleet), on, &p.agent, &wt) {
+        Ok(w) => w,
+        Err(e) => return hold(ctx, key, (n, &format!("repair's wip snapshot failed: {e:#}")), host),
+    };
+    step("wip", json!({"wip": wip, "why": why}))?;
+    if on.exists(&p.worktree) {
+        if let Err(e) = ok(on, "git", &["-C", local, "worktree", "remove", "--force", &wt]) {
+            return hold(ctx, key, (n, &format!("repair's worktree rebuild failed: {e:#}")), host);
+        }
+    }
+    step("worktree", json!({"worktree": wt}))?;
+    let spec = crate::gh::cache_path(ctx, "issue", fleet, issue);
+    if spec.exists() {
+        std::fs::remove_file(&spec)?;
+    }
+    step("brief", json!({}))?;
+    Ok(true)
+}
+
+fn hold(ctx: &Ctx, (fleet, issue, role): (&str, u64, &str), (n, why): (usize, &str), host: &str) -> Result<bool> {
+    let d = json!({"role": role, "count": n.max(1), "error": why, "host": host, "build": crate::SHA,
+        "updated": updated(ctx, fleet, issue)});
+    let e = Event::new(ctx.now, fleet, Some(issue), "start-held", d);
+    append(&ctx.state, &e)?;
+    refused("RESPAWN_LOOP", line(ctx.now, &e))
+}
+
+fn updated(ctx: &Ctx, fleet: &str, n: u64) -> Option<String> {
+    let b = crate::gh::cached(ctx, "backlog", fleet, 0);
+    let b = b.and_then(|b| {
+        b.at("issues")
+            .at(n.to_string())
+            .at("updated")
+            .as_str()
+            .map(String::from)
+    });
+    b.or_else(|| {
+        crate::gh::cached_spec(ctx, fleet, n)?
+            .at("updatedAt")
+            .as_str()
+            .map(String::from)
+    })
+}
+
+/// `fleet` #`n`'s standing quiet hold: its last `start-held` with no release, push or turn end after it.
+pub fn held<'a>(ev: &'a [Event], fleet: &str, n: u64) -> Option<&'a Event> {
+    let ends = ["start-held", "start-released", "pushed", "turn-end"];
+    (crate::events::of_issue(ev, fleet, n).into_iter())
+        .rfind(|e| ends.contains(&e.kind.as_str()))
+        .filter(|e| e.kind == "start-held")
+}
+
+/// A held issue's row: `failed start ×N: <error> · held, retried on an issue edit, a new build, the host back or in <age>`.
+pub fn line(now: u64, h: &Event) -> String {
+    let left = (h.ts + crate::config::limits().start_hold_hours * 3600).saturating_sub(now);
+    format!(
+        "failed start ×{}: {} · held, retried on an issue edit, a new build, the host back or in {}",
+        h.val("count").as_u64().unwrap_or(1),
+        h.str("error").unwrap_or("?"),
+        age(left)
+    )
+}
+
+/// Each held issue of `fleet` is let go (`start-released`) once its issue changed, the drover build changed, its host came back or `start_hold_hours` passed; then the host alert.
+pub fn pass(ctx: &Ctx, cfg: &Config, fleet: &str) -> Result<()> {
+    let ev = working(&ctx.state)?;
+    for s in ev.states.values().filter(|s| s.fleet == fleet && !s.done()) {
+        let Some(h) = held(&ev, fleet, s.issue) else {
+            continue;
+        };
+        let host = h.str("host").unwrap_or("local");
+        let up = |e: &&Event| e.seq > h.seq && matches!(e.kind.as_str(), "runtime-up" | "host-on");
+        let why = [
+            (updated(ctx, fleet, s.issue).as_deref() != h.str("updated")).then_some("the issue changed"),
+            (h.str("build") != Some(crate::SHA)).then_some("a new drover build"),
+            ev.iter()
+                .filter(up)
+                .any(|e| e.str("host") == Some(host))
+                .then_some("its host is back"),
+            (ctx.now >= h.ts + cfg.limits.start_hold_hours * 3600).then_some("the hold is a day old"),
+        ];
+        if let Some(why) = why.into_iter().flatten().next() {
+            let d = json!({"role": h.str("role"), "why": why});
+            append(
+                &ctx.state,
+                &Event::new(ctx.now, fleet, Some(s.issue), "start-released", d),
+            )?;
+        }
+    }
+    host_alert(ctx, cfg, &ev)
+}
+
+const HOST_LANES: usize = 3;
+
+type Episode<'a> = (&'a str, u64, Vec<(u64, u64)>);
+
+fn host_alert(ctx: &Ctx, cfg: &Config, ev: &[Event]) -> Result<()> {
+    let mut on: std::collections::HashMap<(&str, u64), &str> = std::collections::HashMap::new();
+    let mut hits: Vec<(&str, u64, u64)> = vec![];
+    for e in ev {
+        let Some(n) = e.issue else { continue };
+        match e.kind.as_str() {
+            "spawn" => drop(on.insert((&e.fleet, n), crate::breaker::host(e))),
+            "failed" | "spawn-error" if crate::drive::failed_start(e) && e.str("error").is_some_and(host_wide) => {
+                hits.push((on.get(&(e.fleet.as_str(), n)).copied().unwrap_or("local"), e.ts, n));
             }
             _ => {}
         }
     }
-    (v, asked)
+    hits.sort_unstable();
+    let window = cfg.limits.runtime_down_minutes * 60;
+    let mut episodes: Vec<Episode> = vec![];
+    for (h, ts, n) in hits {
+        match episodes
+            .last_mut()
+            .filter(|x| x.0 == h && x.2.last().is_some_and(|l| ts <= l.0 + window))
+        {
+            Some(x) => x.2.push((ts, n)),
+            None => episodes.push((h, ts, vec![(ts, n)])),
+        }
+    }
+    for (h, at, starts) in episodes {
+        let three = starts
+            .windows(HOST_LANES)
+            .any(|w| matches!(w, [a, .., b] if b.0 <= a.0 + window));
+        let key = format!("{h}:{at}");
+        if !three || ev.iter().any(|e| e.kind == "starts-down" && e.str("key") == Some(&key)) {
+            continue;
+        }
+        let issues: Vec<u64> = starts.iter().map(|s| s.1).collect();
+        let reason = format!(
+            "{} lane starts failed on {h} within {} min ({}): host-wide, their issues wait for the host",
+            starts.len(),
+            cfg.limits.runtime_down_minutes,
+            crate::queue::hashes(&issues)
+        );
+        let d = json!({"key": key, "host": h, "issues": issues, "reason": reason});
+        emit(
+            &ctx.state,
+            cfg,
+            Event::new(ctx.now, "drover", None, "starts-down", d).push(),
+        )?;
+    }
+    Ok(())
 }

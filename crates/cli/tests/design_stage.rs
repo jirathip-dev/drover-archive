@@ -1099,7 +1099,7 @@ fn a_design_stage_lane_that_errors_then_hibernates_without_a_push_is_respawned_b
 }
 
 #[test]
-fn a_refused_design_stage_respawn_is_one_owner_ask_and_one_check_alert() {
+fn a_design_stage_lane_past_respawn_max_is_repaired_and_started_with_no_ask_or_alert() {
     let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (mut c, _w, r, sh) = staged("architect-loop", "--architect");
     let toml = std::fs::read_to_string(&c.config).unwrap();
@@ -1108,23 +1108,19 @@ fn a_refused_design_stage_respawn_is_one_owner_ask_and_one_check_alert() {
     let d = serde_json::json!({"key": format!("sendmeter:12:{agent}"), "reason": "gone"});
     drover::events::append(&c.state, &Event::new(c.now, "sendmeter", Some(12), "lane-dead", d)).unwrap();
     c.now += 300;
-    let loops = |c: &drover::Ctx| {
-        let asks = kinds(c, "needs-decision");
-        asks.iter()
-            .filter(|e| e.str("respawn_loop") == Some("architect"))
-            .count()
-    };
-    let alerts = |c: &drover::Ctx| kinds(c, "respawn-refused").len();
     drive(&c, &r);
-    assert_eq!(spawned(&c, "architect"), 1, "RESPAWN_LOOP refused it");
+    let steps: Vec<String> = (kinds(&c, "start-repaired").iter())
+        .map(|e| e.str("step").unwrap().to_string())
+        .collect();
+    assert_eq!(steps, ["wip", "worktree", "brief"]);
+    assert_eq!(spawned(&c, "architect"), 2, "the try after the repair");
     let (code, out) = run(&c, &r, &["check"]);
     assert_eq!(code, 0, "{out}");
-    assert_eq!((loops(&c), alerts(&c)), (1, 1), "{out}");
-    assert!(alerts(&c) == 1 && out.contains("RESPAWN_LOOP"), "{out}");
-    c.now += 300;
-    drive(&c, &r);
-    assert_eq!(run(&c, &r, &["check"]).0, 0);
-    assert_eq!((loops(&c), alerts(&c), spawned(&c, "architect")), (1, 1, 1));
+    assert!(
+        kinds(&c, "respawn-refused").is_empty() && !out.contains("RESPAWN_LOOP"),
+        "{out}"
+    );
+    assert!(kinds(&c, "needs-decision").is_empty() && kinds(&c, "start-held").is_empty());
 }
 
 #[test]

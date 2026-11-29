@@ -1202,6 +1202,7 @@ fn pass(
     }
     let unread = design_handoffs(ctx, cfg, r, out, &agents, st.values().filter(|s| s.fleet == fleet))?;
     crate::stall::refused(ctx, cfg, r, out, &working(&ctx.state)?, fleet)?;
+    crate::respawn::pass(ctx, cfg, fleet)?;
     silent(ctx, cfg, r, out, &agents, fleet)?;
     if let Err(e) = crate::hotspots::sync(ctx, cfg, r, fleet) {
         writeln!(out, "{fleet} hotspots: {e:#}")?;
@@ -1406,7 +1407,7 @@ fn pass(
                 let d = json!({"role": args.get(3), "agent": w.lane, "why": why, "failed_on": on});
                 append(&ctx.state, &Event::new(ctx.now, fleet, Some(s.issue), "respawn", d))?;
             }
-            if let Some(c) = code.filter(|c| gone.is_some() && *c != "RESPAWN_LOOP" && owner_refusal(c)) {
+            if let Some(c) = code.filter(|c| gone.is_some() && owner_refusal(c)) {
                 let why = ACTS.with_borrow(|m| m.get(fleet).and_then(|a| a.last()).map(|a| a["why"].clone()));
                 let reason = format!(
                     "{} respawn refused {c}: {}",
@@ -1661,7 +1662,6 @@ pub(crate) const OLD: &str = "is in the way: replacing it";
 
 pub(crate) fn owner_refusal(code: &str) -> bool {
     let owner = [
-        "RESPAWN_LOOP",
         "DESIGN_MAIN_ONLY",
         "MCP_FORBIDDEN",
         "ACP_UNGUARDED",
@@ -2071,7 +2071,7 @@ fn act(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev: &[Event
             .next()
             .unwrap_or_default();
         let error = why.split("; closed ").next().unwrap_or(why);
-        failed_to_start(ctx, cfg, (fleet, n, c.get(3).copied().unwrap_or_default()), step, error)?;
+        failed_to_start(ctx, (fleet, n, c.get(3).copied().unwrap_or_default()), step, error)?;
     }
     let outcome = match code {
         None if kicks && issue.is_some() => "pending",

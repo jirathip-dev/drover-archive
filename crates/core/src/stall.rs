@@ -13,10 +13,11 @@ use std::io::Write;
 /// A lane that shows no output this long after its spawn (or its first prompt sent again) never started.
 pub const START_SECS: u64 = 600;
 
-/// What drive does about a stalled lane: prompt it, respawn it (`why`), or a needs-human card (code, reason).
+/// What drive does about a stalled lane: prompt it, respawn it (`why`), put a lane that never started back in the queue quietly (why), or a needs-human card (code, reason).
 pub enum Act {
     Nudge(&'static str),
     Respawn(String, &'static str),
+    Requeue(String),
     Escalate(&'static str, String),
 }
 
@@ -72,13 +73,10 @@ pub fn stalled(ctx: &Ctx, cfg: &Config, ev: &[Event], sessions: &Sessions, w: &W
         Health::NeverStarted { since } => Some(if n == 0 {
             Act::Respawn(role.into(), "failed start")
         } else {
-            Act::Escalate(
-                "START_FAILED",
-                format!(
-                    "lane {lane} never started: no report {} after its spawn, retried once",
-                    ago(since)
-                ),
-            )
+            Act::Requeue(format!(
+                "lane {lane} never started: no report {} after its spawn, retried once",
+                ago(since)
+            ))
         }),
         Health::Stalled { since } if ladders(&s, role) && !errored(sessions, lane) => {
             if !round(ev, &s).iter().any(|e| e.kind == "respawn") {
