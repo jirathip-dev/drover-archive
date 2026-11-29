@@ -13,6 +13,7 @@ extern "C" {
     fn setsid() -> i32;
     fn kill(pid: i32, sig: i32) -> i32;
     fn getrusage(who: i32, usage: *mut [i64; 18]) -> i32;
+    fn getloadavg(loadavg: *mut f64, nelem: i32) -> i32;
 }
 
 /// macOS's memory pressure level (`kern.memorystatus_vm_pressure_level`: 1 normal, 2 warn, 4 critical), read with no process.
@@ -113,6 +114,14 @@ pub fn kill_group(pid: u32) {
     let group = i32::try_from(pid).map_or(0, |p| -p);
     // SAFETY: kill(2) only sends SIGKILL to the child's own process group, which the runner made for it alone.
     unsafe { kill(group, 9) };
+}
+
+/// The host's 1-minute load average, from `getloadavg(3)`: no process is started.
+pub fn load_avg() -> Option<f64> {
+    let mut l = 0f64;
+    // SAFETY: getloadavg writes at most `nelem` (1) doubles into the one it is given.
+    let n = unsafe { getloadavg(&raw mut l, 1) };
+    (n == 1).then_some(l)
 }
 
 /// This process's `getrusage(2)` record (`RUSAGE_SELF`), as its 18 machine words.

@@ -56,18 +56,18 @@ fn every_ssh_drover_starts_is_bounded_by_a_deadline() {
     let remote = hosts.split("    fn remote(").nth(1).unwrap();
     let remote = &remote[..remote.find("\n    }\n").unwrap()];
     assert!(
-        remote.contains("Some(l) => self.r.run_for(&p, &a, input, l)")
+        remote.contains("Some((l, until)) => self.r.run_until(&p, &a, input, l, until)")
             && remote.contains("None => self.r.run_in(&p, &a, input)")
             && !remote.contains("self.r.run("),
-        "On::remote runs a wrapped ssh by run_for with the limit its caller named, else by run_in with the runner's own"
+        "On::remote runs a wrapped ssh by run_until with the limit its caller named, else by run_in with the runner's own"
     );
     let pass = hosts.split("impl Runner for Pass<'_> {").nth(1).unwrap();
     let pass = &pass[..pass.find("\n}\n").unwrap()];
     assert!(
         pass.contains("self.call(prog, args, None, None)")
             && pass.contains("self.call(prog, args, Some(input), None)")
-            && pass.contains("self.call(prog, args, Some(input), Some(limit))"),
-        "a pass's run, run_in and run_for go through Pass::call"
+            && pass.contains("self.call(prog, args, Some(input), Some((limit, until)))"),
+        "a pass's run, run_in and run_until go through Pass::call"
     );
     let call = hosts.split("    fn call(").nth(1).unwrap();
     let call = &call[..call.find("\n    fn ").unwrap()];

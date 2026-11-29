@@ -258,7 +258,7 @@ fn check(
         if n > 1 {
             git(r, &s.wt, &["reset", "-q", "--hard", &l.commit])?;
         }
-        lock.renew(ctx, cfg.limits.gate_check_minutes * 60);
+        lock.renew(ctx, crate::gate_clock::lease_secs(cfg));
         let t = crate::clock::instant();
         let fail = crate::gate::run_checks(r, (&heavy, &ctx.exe), &s.wt, &s.base, checks).map(|(c, o)| (c.clone(), o));
         let name = fail.as_ref().map(|f| f.0.name.clone());
