@@ -180,7 +180,7 @@ fn draft(c: &drover::Ctx, r: &Fake, marks: &[&str]) -> String {
     out.trim().to_string()
 }
 
-fn lane_asks(c: &drover::Ctx) {
+fn lane_asks(c: &drover::Ctx) -> String {
     let asked = std::process::Command::new(env!("CARGO_BIN_EXE_drover"))
         .args([
             "ask",
@@ -207,10 +207,18 @@ fn lane_asks(c: &drover::Ctx) {
     );
     let q = kinds(c, "needs-decision").pop().unwrap();
     assert_eq!((q.str("agent"), q.issue), (Some("sendmeter-scope-0"), None), "{q:?}");
+    q.str("id").unwrap().to_string()
+}
+
+fn asked_and_answered(c: &drover::Ctx, r: &Fake) {
+    let id = lane_asks(c);
+    let (code, out) = run(c, r, &["answer", "sendmeter", &id, "1"]);
+    assert_eq!(code, 0, "{out}");
 }
 
 fn drops_file_nothing(c: &drover::Ctx, r: &Fake) {
     running(c, "new-2");
+    asked_and_answered(c, r);
     let id = draft(c, r, &[]);
     let (code, out) = run(c, r, &["answer", "sendmeter", &id, "2"]);
     assert_eq!(code, 0, "{out}");
@@ -240,7 +248,26 @@ fn approving_the_draft_files_exactly_its_body_and_queues_it_and_dropping_files_n
     let (code, out) = run(&c, &r, &["draft", "sendmeter", "--title", "t", "--body", "b"]);
     assert!(code == 3 && out.contains("NO_SCOPE"), "{code} {out}");
     running(&c, "new-1");
+    let asks = kinds(&c, "needs-decision").len();
+    let (code, out) = run(&c, &r, &["draft", "sendmeter", "--title", "t", "--body", "b"]);
+    assert!(
+        code == 3 && out.contains("ASK_FIRST") && out.contains("ask"),
+        "{code} {out}"
+    );
     lane_asks(&c);
+    let (code, out) = run(&c, &r, &["draft", "sendmeter", "--title", "t", "--body", "b"]);
+    assert!(
+        code == 3 && out.contains("ASK_FIRST"),
+        "an unanswered ask is no round: {code} {out}"
+    );
+    assert_eq!(
+        kinds(&c, "needs-decision").len(),
+        asks + 1,
+        "a refused draft posts no ask"
+    );
+    let id = kinds(&c, "needs-decision").pop().unwrap();
+    let (code, out) = run(&c, &r, &["answer", "sendmeter", id.str("id").unwrap(), "1"]);
+    assert_eq!(code, 0, "{out}");
     let id = draft(&c, &r, &["repro"]);
     let ask = kinds(&c, "needs-decision").pop().unwrap();
     assert_eq!(
@@ -303,7 +330,91 @@ fn a_scope_lanes_hook_refuses_file_edits_spawn_and_merge_and_lets_it_ask_and_dra
     for cmd in [
         "drover ask sendmeter - \"per key or per IP?\" --option key --option ip --recommend 1",
         "drover draft sendmeter --title t --body b --mark repro",
+        "drover settle sendmeter --answer \"fixed in #70\" --evidence \"#70\"",
     ] {
         assert_eq!(bash(cmd), "", "{cmd}");
     }
+}
+
+fn settle(c: &drover::Ctx, r: &Fake) -> (i32, String) {
+    let a = [
+        "settle",
+        "sendmeter",
+        "--answer",
+        "Already fixed: the row keeps its title since #70.",
+        "--evidence",
+        "#70",
+    ];
+    run(c, r, &a)
+}
+
+#[test]
+fn a_line_that_is_no_issue_is_answered_with_nothing_filed_and_file_anyway_restarts_it_toward_a_draft() {
+    let c = ctx(&tmpdir("scope-settle"), CONFIG);
+    let _sh = FakeShed::attached(&c);
+    let r = Fake::default()
+        .reply("git -C", "")
+        .reply("which shed", "/opt/shed/bin/shed\n");
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    let (code, v) = send(&s, &ck, "new-1", LINE, None);
+    assert_eq!(code, 200, "{v}");
+    req(&s, "GET", "/screens/cards", "", &ck);
+    assert_eq!(kinds(&c, "scope-started").len(), 1);
+
+    let (code, out) = settle(&c, &r);
+    assert_eq!(code, 0, "no answered ask needed: {out}");
+    let done = kinds(&c, "scope-done").pop().unwrap();
+    assert_eq!(
+        (done.str("req"), done.str("outcome"), done.val("evidence")),
+        (Some("new-1"), Some("answered"), &json!(["#70"]))
+    );
+    assert_eq!(
+        done.str("answer"),
+        Some("Already fixed: the row keeps its title since #70.")
+    );
+    assert!(
+        kinds(&c, "queue").is_empty() && !r.called("gh issue create"),
+        "nothing filed or queued"
+    );
+    assert_eq!(kinds(&c, "lane-killed").len(), 1, "the scope lane closes");
+
+    let shown = card(&req(&s, "GET", "/screens/cards", "", &ck).1);
+    let drawn = drover_chat::text(&shown, 120, T).join("\n");
+    for want in [
+        "nothing filed",
+        "Already fixed: the row keeps its title since #70.",
+        "#70",
+        "File anyway",
+    ] {
+        assert!(drawn.contains(want), "the card draws {want:?}:\n{drawn}");
+    }
+    let anyway = json!({"screen": "cards", "block": "new-issue", "action": "scope-anyway",
+        "values": {"fleet": "sendmeter", "req": "new-1"}});
+    let (code, v) = req(&s, "POST", "/action", &anyway.to_string(), &ck);
+    assert_eq!((code, &v["toast"]), (200, &json!("sendmeter: scoping")), "{v}");
+    let shown = card(&req(&s, "GET", "/screens/cards", "", &ck).1);
+    assert!(!shown.to_string().contains("File anyway"), "{shown}");
+    let starts = kinds(&c, "scope-started");
+    assert_eq!(starts.len(), 2, "the lane restarts");
+    let again = kinds(&c, "scope-request").pop().unwrap();
+    assert_eq!((again.str("text"), again.str("anyway")), (Some(LINE), Some("new-1")));
+    let brief = std::fs::read_to_string(c.worktrees.join("sendmeter/issue-0/.brief.md")).unwrap();
+    assert!(
+        brief.contains(&format!("> {LINE}")) && brief.contains("[file anyway]"),
+        "{brief}"
+    );
+
+    let (code, out) = settle(&c, &r);
+    assert!(
+        code == 3 && out.contains("FILE_ANYWAY"),
+        "the next end is a draft: {code} {out}"
+    );
+    let (code, out) = run(&c, &r, &["draft", "sendmeter", "--title", "t", "--body", "b"]);
+    assert!(
+        code == 3 && out.contains("ASK_FIRST"),
+        "a restart asks again: {code} {out}"
+    );
+    asked_and_answered(&c, &r);
+    draft(&c, &r, &[]);
 }

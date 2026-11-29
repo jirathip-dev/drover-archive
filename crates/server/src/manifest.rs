@@ -1,7 +1,7 @@
 use crate::api::{Manifest, Place, Threads};
 use serde::Serialize;
 
-const ACTIONS: [&str; 29] = [
+const ACTIONS: [&str; 30] = [
     "filter",
     "drive",
     "pause",
@@ -31,6 +31,7 @@ const ACTIONS: [&str; 29] = [
     "orphans",
     "new-issue",
     "scope-drop",
+    "scope-anyway",
 ];
 
 const DESTRUCTIVE: [&str; 13] = [
