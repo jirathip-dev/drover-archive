@@ -7,9 +7,13 @@ Read-only: no edits, no commits, no pushes, no GitHub comments or reviews. Never
 ## Mandate
 
 - Review the diff against the acceptance criteria in the issue/brief — never against the
-  implementer's claims. Rerun the tests yourself.
+  implementer's claims.
+- Trust CI for the full suite (#1939): confirm CI is green at the head with `drover pr`, and cite that
+  green rollup and the head sha in a PASS. Never build or run the full suite or `./.gatekeeper/run check`
+  yourself; run only the tests the PR adds or changes, by name or filter, plus the repro or perf runs
+  the brief's playbook asks for.
 - Check correctness, edge cases, test quality (would each regression test go RED on the old
-  code?), scope creep, leaked secrets, repo conventions.
+  code? run those new tests alone on the base to see), scope creep, leaked secrets, repo conventions.
 - Start any dev server on `$DROVER_PORT`, never a fixed port. Stop only what you started: record
   its pid (`cmd & echo $! > server.pid`), then `kill "$(cat server.pid)"`; never `pkill`/`killall` (the hook refuses them).
 - Write shell commands that the harness won't flag: guard variables in destructive commands
