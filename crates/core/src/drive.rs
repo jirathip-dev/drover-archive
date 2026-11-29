@@ -1918,13 +1918,17 @@ fn starts(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &
     let stop = crate::starts::stops;
     let (mut res, mut go) = (Ok(()), !acts(&|a| a["step"] == "start" && stop(a["code"].as_str())));
     let queued = (queue::startable(&events, fleet).into_iter()).filter(|n| one(n) && !tried(n));
+    let mut firsts = true;
     for n in queued {
+        let again = n.parse().is_ok_and(|n| crate::pending::requeued(&events, fleet, n));
         if !go {
             break;
         }
+        if !firsts && !again {
+            continue;
+        }
         let at = (fleet, n.parse().ok(), "start");
         let design = n.parse().ok().and_then(|n| queue::wants_design(&events, fleet, n));
-        let again = n.parse().is_ok_and(|n| crate::pending::requeued(&events, fleet, n));
         let f = cfg.fleet(fleet)?;
         let own = n.parse().ok().and_then(|n| crate::jobs::role(&events, fleet, n));
         let c = [
@@ -1949,7 +1953,8 @@ fn starts(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &
                 break;
             }
         };
-        go &= !stop(code);
+        firsts &= code != Some("IN_FLIGHT_CAP");
+        go &= code == Some("IN_FLIGHT_CAP") || !stop(code);
     }
     res.and(crate::pending::stalled(ctx, cfg, fleet))
 }
