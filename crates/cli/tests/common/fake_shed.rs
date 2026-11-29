@@ -31,6 +31,8 @@ pub struct State {
     pub accounts: Vec<Value>,
     /// The next this many `kill`s (pane close) answer an `IO` timeout and close nothing.
     pub kill_timeouts: u32,
+    /// The next this many `kill`s answer an `IO` permission error and close nothing.
+    pub kill_fails: u32,
     /// An old build: `script` is an unknown method.
     pub no_script: bool,
     /// Bytes of every answer it wrote, `hello` included.
@@ -375,6 +377,10 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
             ErrorCode::Io,
             format!("kill {name}: timed out after 10s"),
         ));
+    }
+    if m == "kill" && st.kill_fails > 0 {
+        st.kill_fails -= 1;
+        return Err(RpcError::new(ErrorCode::Io, format!("kill {name}: permission denied")));
     }
     let gone = || RpcError::new(ErrorCode::NoSuchTerminal, &name);
     let terms = &mut st.terms;
