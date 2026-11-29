@@ -874,7 +874,7 @@ fn drive_now_runs_in_the_background_and_the_board_keeps_answering() {
         .unwrap();
     let (res, took) = post();
     assert!(res.contains("drive%20accepted%20%C2%B7%20job%20"), "{res}");
-    assert!(took < Duration::from_millis(200), "the POST took {took:?}");
+    assert_time!(took < Duration::from_millis(200), "the POST took {took:?}");
     let job = |res: &str| {
         res.split("job%20")
             .nth(1)
@@ -884,7 +884,7 @@ fn drive_now_runs_in_the_background_and_the_board_keeps_answering() {
     assert_eq!(job(&again), job(&res), "a second tap is the first's job: {again}");
     let t = Instant::now();
     assert!(get("/", "").starts_with("HTTP/1.1 200"));
-    assert!(t.elapsed() < Duration::from_secs(1), "GET / waited {:?}", t.elapsed());
+    assert_time!(t.elapsed() < Duration::from_secs(1), "GET / waited {:?}", t.elapsed());
     live.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     let mut toast = || {
         let (mut seen, mut b) = (String::new(), vec![0u8; 65_536]);

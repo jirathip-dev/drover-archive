@@ -133,11 +133,11 @@ fn each_route_groups_p95_stays_within_50ms_on_the_fixture_state() {
         .unwrap_or_else(|| panic!("{h}"));
     eprintln!("/api/v1 reads: {api}");
     assert!(api["count"].as_u64().unwrap() >= 150, "{api}");
-    assert!(api["p95"].as_u64().unwrap() <= 50, "/api/v1 reads over budget: {api}");
+    assert_time!(api["p95"].as_u64().unwrap() <= 50, "/api/v1 reads over budget: {api}");
     screens.sort();
     let p95 = screens[(screens.len() * 95).div_ceil(100) - 1];
     eprintln!("/screens p95 {p95:?}");
-    assert!(p95 <= Duration::from_millis(50), "/screens over budget: {p95:?}");
+    assert_time!(p95 <= Duration::from_millis(50), "/screens over budget: {p95:?}");
 }
 
 struct Slow(Fake);

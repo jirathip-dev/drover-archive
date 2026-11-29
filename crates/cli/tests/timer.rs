@@ -496,7 +496,7 @@ fn slow_du_never_blocks_the_board() {
     for path in ["/?all=1", "/api/v1/host", "/api/v1/queue"] {
         let t = std::time::Instant::now();
         let res = s.respond(&format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n\r\n"), c.now);
-        assert!(t.elapsed().as_millis() < 500, "{path} took {:?}", t.elapsed());
+        assert_time!(t.elapsed().as_millis() < 500, "{path} took {:?}", t.elapsed());
         assert!(String::from_utf8_lossy(&res).starts_with("HTTP/1.1 200"), "{path}");
     }
     assert_eq!(run(&c, &r, &["check"]).0, 0);

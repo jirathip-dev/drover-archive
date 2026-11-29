@@ -119,13 +119,13 @@ fn a_blocked_orchestrator_start_holds_no_request() {
 
     let (ms, res) = call(addr, "GET", "/", "", "");
     assert!(res.starts_with("HTTP/1.1 200"), "GET / during the start: {res:.300}");
-    assert!(ms < 1000, "GET / took {ms} ms during the start");
+    assert_time!(ms < 1000, "GET / took {ms} ms during the start");
     let (ms, res) = call(addr, "POST", "/thread", &b, "op=say&t=t1&text=hi");
     assert!(
         res.starts_with("HTTP/1.1 200"),
         "device B's send during the start: {res:.300}"
     );
-    assert!(ms < 1000, "device B's send took {ms} ms during the start");
+    assert_time!(ms < 1000, "device B's send took {ms} ms during the start");
     let (ms, res) = rx
         .recv_timeout(Duration::from_secs(1))
         .expect("the answer's reply waits on the start");
@@ -133,7 +133,7 @@ fn a_blocked_orchestrator_start_holds_no_request() {
         res.starts_with("HTTP/1.1 200") && res.contains("answer accepted · job "),
         "{res:.300}"
     );
-    assert!(ms < 1000, "the answer took {ms} ms");
+    assert_time!(ms < 1000, "the answer took {ms} ms");
     r.2.store(true, SeqCst);
     let (t, mut last) = (Instant::now(), String::new());
     while t.elapsed() < Duration::from_secs(10) {

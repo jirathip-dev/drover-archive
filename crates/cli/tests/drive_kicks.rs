@@ -75,7 +75,7 @@ fn a_pass_with_ten_due_spawns_launches_ten_kicks_and_starts_no_harness() {
     let r = fake(80);
     let t0 = std::time::Instant::now();
     let d = pass(&c, &r);
-    assert!(t0.elapsed().as_secs() < 5);
+    assert_time!(t0.elapsed().as_secs() < 5);
     let m = sh.methods();
     assert!(
         !started(&sh) && !m.iter().any(|m| m == "wait" || m == "send"),

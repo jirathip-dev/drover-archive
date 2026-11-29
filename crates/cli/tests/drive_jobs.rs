@@ -292,12 +292,12 @@ fn with_a_long_premerge_and_spawn_in_flight_every_pass_ends_under_5s_and_a_verdi
         );
         assert_eq!(in_flight, (1, 1), "a merge and a start in flight");
         assert_eq!(still, (1, 1, false), "both still in flight when the verdict landed");
-        assert!(max < 5_000, "the longest pass took {max} ms (target < 5 s)");
-        assert!(
+        assert_time!(max < 5_000, "the longest pass took {max} ms (target < 5 s)");
+        assert_time!(
             waited.is_some_and(|w| w < 5_000),
             "the verdict took {waited:?} ms (target < 5 s)"
         );
-        assert!(start < 1_000, "a start held the plan {start} ms (target < 1 s)");
+        assert_time!(start < 1_000, "a start held the plan {start} ms (target < 1 s)");
     });
     let ev = read(&c.state).unwrap();
     let refused =
@@ -388,7 +388,7 @@ fn a_finished_review_is_recorded_at_once_while_a_spawn_holds_its_start_and_the_f
         r.release();
         assert_eq!(still, (1, false), "the start was still in flight");
         let waited = AT.lock().unwrap().map(|v| v.saturating_sub(t));
-        assert!(
+        assert_time!(
             waited.is_some_and(|w| w < 5_000),
             "the verdict of #3 took {waited:?} ms behind the start of #2 (target < 5 s)"
         );

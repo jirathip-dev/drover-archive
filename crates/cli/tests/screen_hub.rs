@@ -225,7 +225,7 @@ fn fresh_data_is_under_150ms_p95_on_every_screen_and_sheet() {
     if cfg!(debug_assertions) {
         return eprintln!("debug build: the 150 ms budget applies in release");
     }
-    assert!(p95.0 < 150, "p95 {} ms on {}", p95.0, p95.1);
+    assert_time!(p95.0 < 150, "p95 {} ms on {}", p95.0, p95.1);
 }
 
 fn sheets(v: &Value, out: &mut Vec<String>) {

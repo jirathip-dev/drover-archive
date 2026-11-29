@@ -285,7 +285,7 @@ fn pickup_through(fault: Ssh) {
     let pass = |c: &drover::Ctx| {
         let t = std::time::Instant::now();
         let (code, out) = run(c, &link, &["drive"]);
-        assert!(
+        assert_time!(
             t.elapsed() < BOUND,
             "a pass over a {fault:?} link took {:?}",
             t.elapsed()
@@ -393,7 +393,7 @@ fn drain_through(fault: Ssh) {
     };
     let t = std::time::Instant::now();
     run(&c, &link, &["drive"]);
-    assert!(
+    assert_time!(
         t.elapsed() < BOUND,
         "a pass over a {fault:?} link took {:?}",
         t.elapsed()
@@ -475,7 +475,7 @@ fn the_nightly_soak_logs_each_hosts_numbers_and_files_one_issue_per_missed_targe
     };
     let t = std::time::Instant::now();
     let (code, out) = run(&c, &over, &["soak", "sendmeter"]);
-    assert!(t.elapsed() < BOUND, "{:?}", t.elapsed());
+    assert_time!(t.elapsed() < BOUND, "{:?}", t.elapsed());
     assert_eq!(code, 1, "{out}");
     assert!(
         air.called("run", "sendmeter-soak-air") && air.called("rm", "sendmeter-soak-air"),

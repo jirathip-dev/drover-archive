@@ -109,7 +109,7 @@ fn an_ssh_that_never_returns_costs_one_retried_deadline_and_drive_still_starts()
         let (code, out) = run(&c, &r, &["tick"]);
         let took = t.elapsed();
         assert_eq!(code, 0, "{name}: {out}");
-        assert!(took < Duration::from_secs(2 * 2 + 6), "{name}: {took:?}\n{out}");
+        assert_time!(took < Duration::from_secs(2 * 2 + 6), "{name}: {took:?}\n{out}");
         assert!(
             sh.has("sendmeter-impl-12"),
             "{name}: drive still starts the main host's work: {out}"
@@ -296,11 +296,11 @@ fn a_hung_shed_connect_on_one_remote_host_costs_one_deadline_and_another_remote_
             std::process::Command::new("kill").arg(pid).status().ok();
         }
         assert_eq!(code, 0, "{name}: {out}");
-        assert!(
+        assert_time!(
             took < Duration::from_secs(2 + 8),
             "{name}: the pass took {took:?}\n{out}"
         );
-        assert!(
+        assert_time!(
             worst < Duration::from_secs(2 + 2),
             "{name}: tick.step held one child {worst:?}"
         );

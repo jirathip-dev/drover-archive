@@ -303,7 +303,7 @@ fn a_turn_on_a_boat_starts_its_job_within_5s_p95_over_100() {
         "#1319: turn on a boat to its kick over a live link, 100 lines: p50 {p50} ms, p95 {p95} ms, max {} ms",
         lags[99]
     );
-    assert!(p95 <= 5_000, "p95 {p95} ms (target 5 s)");
+    assert_time!(p95 <= 5_000, "p95 {p95} ms (target 5 s)");
     once_each(&f, 100);
 }
 
@@ -473,7 +473,7 @@ fn an_hour_of_4_boats_and_40_lanes_at_700ms_a_call_acts_within_5s_p95_and_no_pas
         lags[lags.len() / 2],
         passes.len()
     );
-    assert!(p95 <= 5_000, "event-to-action p95 {p95} ms (target 5 s)");
+    assert_time!(p95 <= 5_000, "event-to-action p95 {p95} ms (target 5 s)");
     assert!(longest <= 60_000, "longest pass {longest} ms (target 60 s)");
     assert_eq!(reads, 0, "a pass reads no boat");
     once_each(&f, 180);
