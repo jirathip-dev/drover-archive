@@ -294,44 +294,14 @@ fn amend_text_naming_a_private_name_is_refused_before_the_edit() {
     let r = Fake::default()
         .reply("gh issue view 60", &json!({"body": "Tidy the tab.\n"}).to_string())
         .reply("gh issue edit 60", "");
-    let spec = c.worktrees.join("spec.md");
-    std::fs::create_dir_all(&c.worktrees).unwrap();
-    std::fs::write(&spec, "Tidy the tab only.\n").unwrap();
-    let s = spec.to_str().unwrap();
-    let (code, out) = run(
-        &c,
-        &r,
-        &[
-            "amend",
-            "sendmeter",
-            "60",
-            "--basis",
-            "q1",
-            "--spec",
-            s,
-            "match initech's tab",
-        ],
-    );
+    let (code, out) = amend_60(&c, &r, "Tidy the tab only.\n", "match initech's tab");
     assert_eq!(code, 3, "{out}");
     assert!(
         out.contains("REFUSED PUBLIC_LEAK: the amendment has a private-name #1"),
         "{out}"
     );
     assert!(!r.called("gh issue edit"), "{:?}", r.calls.borrow());
-    let (code, out) = run(
-        &c,
-        &r,
-        &[
-            "amend",
-            "sendmeter",
-            "60",
-            "--basis",
-            "q1",
-            "--spec",
-            s,
-            "scope: tab only",
-        ],
-    );
+    let (code, out) = amend_60(&c, &r, "Tidy the tab only.\n", "scope: tab only");
     assert_eq!(code, 0, "{out}");
     assert!(r.called("gh issue edit 60"));
 }

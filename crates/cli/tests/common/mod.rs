@@ -434,6 +434,15 @@ pub fn synced(c: &Ctx) {
     }
 }
 
+/// `amend sendmeter 60 --basis q1 --spec <file> <text>`, the spec file written with `spec` under the worktrees folder.
+pub fn amend_60(c: &Ctx, r: &dyn Runner, spec: &str, text: &str) -> (i32, String) {
+    let path = c.worktrees.join("spec.md");
+    std::fs::create_dir_all(&c.worktrees).unwrap();
+    std::fs::write(&path, spec).unwrap();
+    let s = path.to_str().unwrap();
+    run(c, r, &["amend", "sendmeter", "60", "--basis", "q1", "--spec", s, text])
+}
+
 /// `args` run in this process. `drive` (the fast job) and `tick` start each fleet's pass as its own process; here a fleet whose pass logged nothing during them runs after them, in its stead.
 pub fn run(ctx: &Ctx, r: &dyn Runner, args: &[&str]) -> (i32, String) {
     let passes = |f: &str| {

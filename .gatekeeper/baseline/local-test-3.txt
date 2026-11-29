@@ -1,4 +1,3 @@
-over budget: drover::amendments new_amendment_prompts_the_open_lane_exactly_once
 over budget: drover::answer_delivery a_closed_lane_whose_agent_still_runs_in_its_worktree_gets_the_answer
 over budget: drover::answer_delivery a_lane_ask_stores_its_agent_and_the_answer_is_typed_into_its_pane
 over budget: drover::answer_delivery a_remote_lane_is_answered_on_its_machines_shed
