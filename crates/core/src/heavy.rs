@@ -342,8 +342,7 @@ fn matches(ps: &[String], p: &Part) -> bool {
     p.flat().iter().any(|p| ps.iter().any(|q| hits(q, &p.plain())))
 }
 
-/// `heavy_wait_minutes`' default.
-pub const WAIT_MINUTES: u64 = 30;
+pub(crate) const WAIT_MINUTES: u64 = 30;
 
 /// The kind whose `[remote.<kind>]` route a fleet's gate checks, done checks and `drover hold` take.
 pub const GATE_KIND: &str = "cargo";

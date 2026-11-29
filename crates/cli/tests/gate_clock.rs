@@ -2,7 +2,7 @@ mod common;
 use common::tmpdir;
 use drover::config::Limits;
 use drover::gate_clock::{Clock, Watch, WAITS};
-use drover::runner::{argv, Real, Runner};
+use drover::runner::{argv, Real, Runner, Until};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -93,7 +93,18 @@ fn a_hanging_check_at_high_load_is_killed_at_the_cap() {
     let w = Watch::new(&l, &load, None);
     let hang = argv(&["-c", "sleep 30"]);
     let limit = std::time::Duration::from_secs(20);
-    let o = Real.run_until("sh", &hang, "", limit, &|| w.stop()).unwrap();
+    let o = Real
+        .run_until(
+            "sh",
+            &hang,
+            "",
+            limit,
+            &Until {
+                stop: &|| w.stop(),
+                env: None,
+            },
+        )
+        .unwrap();
     let why = w.why();
     drover::sim::set(None);
     assert_eq!(o.code, 124, "{}", o.stderr);

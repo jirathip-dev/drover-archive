@@ -10,6 +10,27 @@ pub struct Out {
     pub stderr: String,
 }
 
+/// How a watched call may end before its limit, and the one variable it adds to the child's environment.
+#[derive(Clone, Copy)]
+pub struct Until<'a> {
+    /// Asked between polls: true ends the call as timed out.
+    pub stop: &'a dyn Fn() -> bool,
+    /// A variable set in the child's environment.
+    pub env: Option<(&'a str, &'a std::path::Path)>,
+}
+
+fn never() -> bool {
+    false
+}
+
+impl Until<'_> {
+    /// A call that runs to its limit with nothing added.
+    pub const NEVER: Until<'static> = Until {
+        stop: &never,
+        env: None,
+    };
+}
+
 pub trait Runner: Sync {
     fn run(&self, prog: &str, args: &[String]) -> Result<Out>;
     fn run_in(&self, prog: &str, args: &[String], _input: &str) -> Result<Out> {
@@ -18,14 +39,7 @@ pub trait Runner: Sync {
     fn run_for(&self, prog: &str, args: &[String], input: &str, _limit: Duration) -> Result<Out> {
         self.run_in(prog, args, input)
     }
-    fn run_until(
-        &self,
-        prog: &str,
-        args: &[String],
-        input: &str,
-        limit: Duration,
-        _stop: &dyn Fn() -> bool,
-    ) -> Result<Out> {
+    fn run_until(&self, prog: &str, args: &[String], input: &str, limit: Duration, _until: &Until) -> Result<Out> {
         self.run_for(prog, args, input, limit)
     }
     fn sleep(&self, secs: u64) {
@@ -165,20 +179,13 @@ impl Runner for Real {
         self.run_in(prog, args, "")
     }
     fn run_in(&self, prog: &str, args: &[String], input: &str) -> Result<Out> {
-        self.within(prog, args, input.as_bytes(), limit(prog, args))
+        self.within(prog, args, input.as_bytes(), limit(prog, args), &Until::NEVER)
     }
     fn run_for(&self, prog: &str, args: &[String], input: &str, limit: Duration) -> Result<Out> {
-        self.within(prog, args, input.as_bytes(), limit)
+        self.within(prog, args, input.as_bytes(), limit, &Until::NEVER)
     }
-    fn run_until(
-        &self,
-        prog: &str,
-        args: &[String],
-        input: &str,
-        limit: Duration,
-        stop: &dyn Fn() -> bool,
-    ) -> Result<Out> {
-        Self::within_until(prog, args, input.as_bytes(), limit, stop)
+    fn run_until(&self, prog: &str, args: &[String], input: &str, limit: Duration, until: &Until) -> Result<Out> {
+        self.within(prog, args, input.as_bytes(), limit, until)
     }
     fn detach(&self, exe: &str, args: &[String], log: &std::path::Path) -> Result<u32> {
         let log = std::fs::File::options().create(true).append(true).open(log)?;
@@ -256,17 +263,8 @@ impl Real {
         let out = c.stdout.take().context("stdout")?;
         Ok(Box::new(Streamed(c, out)))
     }
-    /// `run_in` with bytes on stdin, killed (exit 124) once `limit` has passed.
-    pub fn within(&self, prog: &str, args: &[String], input: &[u8], limit: Duration) -> Result<Out> {
-        Self::within_until(prog, args, input, limit, &|| false)
-    }
-    fn within_until(
-        prog: &str,
-        args: &[String],
-        input: &[u8],
-        limit: Duration,
-        stop: &dyn Fn() -> bool,
-    ) -> Result<Out> {
+    /// `run_in` with bytes on stdin, killed (exit 124) once `limit` has passed or `until` stops it.
+    pub fn within(&self, prog: &str, args: &[String], input: &[u8], limit: Duration, until: &Until) -> Result<Out> {
         use std::io::Write;
         use std::process::Stdio;
         debug_assert!(!in_request(), "#859: `{prog}` started on a board request");
@@ -293,6 +291,7 @@ impl Real {
             use std::os::unix::process::CommandExt;
             let mut c = here(&mut Command::new(prog))
                 .args(args)
+                .envs(until.env)
                 .process_group(0)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -305,7 +304,7 @@ impl Real {
             pipes = Some((drain(c.stdout.take()), drain(c.stderr.take())));
             Ok(c)
         };
-        let ended = settle_until(dir.map(String::as_str), limit, stop, start);
+        let ended = settle_until(dir.map(String::as_str), limit, until.stop, start);
         if let Some(p) = pid {
             running().remove(&p);
         }

@@ -4,7 +4,7 @@ use crate::flow::facts;
 use crate::gate::refused;
 use crate::host::{self, Host};
 use crate::providers;
-use crate::runner::{argv, ok, Out, Runner};
+use crate::runner::{argv, ok, Out, Runner, Until};
 use crate::session::{Session, Status};
 use crate::Ctx;
 use anyhow::{bail, ensure, Result};
@@ -236,11 +236,11 @@ impl On<'_> {
         m: &str,
         (p, a): (String, Vec<String>),
         input: &str,
-        limit: Option<(Duration, &dyn Fn() -> bool)>,
+        limit: Option<(Duration, &Until)>,
     ) -> Result<Out> {
         let _slot = Slot::take(m);
         let send = || match limit {
-            Some((l, stop)) => self.r.run_until(&p, &a, input, l, stop),
+            Some((l, until)) => self.r.run_until(&p, &a, input, l, until),
             None => self.r.run_in(&p, &a, input),
         };
         let mut o = send()?;
@@ -271,21 +271,14 @@ impl Runner for On<'_> {
         self.r.run_in(&p, &a, input)
     }
     fn run_for(&self, prog: &str, args: &[String], input: &str, limit: std::time::Duration) -> Result<Out> {
-        self.run_until(prog, args, input, limit, &|| false)
+        self.run_until(prog, args, input, limit, &Until::NEVER)
     }
-    fn run_until(
-        &self,
-        prog: &str,
-        args: &[String],
-        input: &str,
-        limit: Duration,
-        stop: &dyn Fn() -> bool,
-    ) -> Result<Out> {
+    fn run_until(&self, prog: &str, args: &[String], input: &str, limit: Duration, until: &Until) -> Result<Out> {
         let (p, a) = self.wrap(prog, args);
         if let Some(m) = self.machine {
-            return self.remote(m, (p, a), input, Some((limit, stop)));
+            return self.remote(m, (p, a), input, Some((limit, until)));
         }
-        self.r.run_until(&p, &a, input, limit, stop)
+        self.r.run_until(&p, &a, input, limit, until)
     }
     fn sleep(&self, secs: u64) {
         self.r.sleep(secs);
@@ -418,17 +411,11 @@ impl<'a> Pass<'a> {
         let last = args.get(end.checked_sub(1)?)?;
         Some(last.as_str()).filter(|m| !m.starts_with('-'))
     }
-    fn call(
-        &self,
-        prog: &str,
-        args: &[String],
-        input: Option<&str>,
-        limit: Option<(Duration, &dyn Fn() -> bool)>,
-    ) -> Result<Out> {
+    fn call(&self, prog: &str, args: &[String], input: Option<&str>, limit: Option<(Duration, &Until)>) -> Result<Out> {
         self.note(&quote(prog, args));
         let Some(m) = Self::host(prog, args) else {
             return match limit {
-                Some((l, stop)) => self.r.run_until(prog, args, input.unwrap_or_default(), l, stop),
+                Some((l, until)) => self.r.run_until(prog, args, input.unwrap_or_default(), l, until),
                 None => input.map_or_else(|| self.r.run(prog, args), |i| self.r.run_in(prog, args, i)),
             };
         };
@@ -458,11 +445,14 @@ impl<'a> Pass<'a> {
                 ..Out::default()
             });
         }
-        let (limit, stop) = limit.unwrap_or((Duration::from_secs(crate::config::limits().ssh_call_secs), &|| false));
+        let (limit, until) = limit.unwrap_or((
+            Duration::from_secs(crate::config::limits().ssh_call_secs),
+            &Until::NEVER,
+        ));
         let input = input.unwrap_or_default();
         let refused =
             |o: &Out| o.code == 255 && (o.stderr.contains("connect to host") || o.stderr.contains(KEY_CHANGED));
-        let mut o = self.r.run_until(prog, args, input, limit, stop)?;
+        let mut o = self.r.run_until(prog, args, input, limit, until)?;
         if o.code == 255 && o.stderr.contains(MUX_REFUSED) {
             self.note("");
             return Ok(o);
@@ -476,7 +466,7 @@ impl<'a> Pass<'a> {
         if o.code == 255 && !refused(&o) && args.iter().any(|a| a == CM[1]) {
             let bare = args.iter().filter(|a| !CM.contains(&a.as_str())).cloned();
             let bare: Vec<String> = std::iter::once("-oControlPath=none".into()).chain(bare).collect();
-            o = self.r.run_until(prog, &bare, input, limit, stop)?;
+            o = self.r.run_until(prog, &bare, input, limit, until)?;
         }
         self.key_changed(m, &o);
         let first_slow = o.code == 124 && lock(&self.slow).insert(m.into());
@@ -551,17 +541,10 @@ impl Runner for Pass<'_> {
         self.call(prog, args, Some(input), None)
     }
     fn run_for(&self, prog: &str, args: &[String], input: &str, limit: Duration) -> Result<Out> {
-        self.call(prog, args, Some(input), Some((limit, &|| false)))
+        self.run_until(prog, args, input, limit, &Until::NEVER)
     }
-    fn run_until(
-        &self,
-        prog: &str,
-        args: &[String],
-        input: &str,
-        limit: Duration,
-        stop: &dyn Fn() -> bool,
-    ) -> Result<Out> {
-        self.call(prog, args, Some(input), Some((limit, stop)))
+    fn run_until(&self, prog: &str, args: &[String], input: &str, limit: Duration, until: &Until) -> Result<Out> {
+        self.call(prog, args, Some(input), Some((limit, until)))
     }
     fn sleep(&self, secs: u64) {
         self.r.sleep(secs);

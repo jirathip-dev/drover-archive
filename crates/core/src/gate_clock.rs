@@ -1,5 +1,5 @@
 use crate::config::Limits;
-use crate::runner::{argv, Out, Runner};
+use crate::runner::{argv, Out, Runner, Until};
 use anyhow::Result;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -24,8 +24,7 @@ pub fn backstop(l: &Limits, wait_minutes: u64) -> Duration {
     Duration::from_secs(cap_minutes(l).saturating_add(wait_minutes).saturating_mul(60))
 }
 
-/// A merge's lease in seconds: one gate check's `backstop` on the main host.
-pub fn lease_secs(cfg: &crate::config::Config) -> u64 {
+pub(crate) fn lease_secs(cfg: &crate::config::Config) -> u64 {
     let main = cfg.hosts.values().find(|h| h.machine.is_none());
     let wait = main.and_then(|h| h.heavy_wait_minutes);
     backstop(&cfg.limits, wait.unwrap_or(crate::heavy::WAIT_MINUTES)).as_secs()
@@ -116,8 +115,7 @@ impl Clock {
     }
 }
 
-/// This host's load average and CPU count, read with no process.
-pub fn local_load() -> Option<(f64, f64)> {
+pub(crate) fn local_load() -> Option<(f64, f64)> {
     let cores = std::thread::available_parallelism().ok()?.get();
     Some((drover_sys::load_avg()?, f64::from(u32::try_from(cores).ok()?)))
 }
@@ -212,18 +210,16 @@ impl Runner for Clocked<'_> {
             crate::runner::pid(),
             crate::clock::nanos()
         ));
-        let mut args = args.to_vec();
-        if let (Some("-c"), Some(sh)) = (args.first().map(String::as_str), args.get(1)) {
-            let path = file.to_string_lossy().replace('\'', r"'\''");
-            let sh = format!("export {WAITS}='{path}'; {sh}");
-            args.splice(1..2, [sh]);
-        }
         let load = || match self.r.machine() {
             None => local_load(),
             Some(_) => load_on(self.r),
         };
         let w = Watch::new(&crate::config::limits(), &load, Some(file.clone()));
-        let o = self.r.run_until(prog, &args, input, self.backstop, &|| w.stop());
+        let until = Until {
+            stop: &|| w.stop(),
+            env: Some((WAITS, &file)),
+        };
+        let o = self.r.run_until(prog, args, input, self.backstop, &until);
         let why = w.why();
         std::fs::remove_file(&file).ok();
         let mut o = o?;
