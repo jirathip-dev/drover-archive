@@ -186,7 +186,9 @@ fn ended(events: &[Event], sessions: &Sessions, sp: &Event) -> Option<Exit> {
         Seen::Here(s) => match s.life {
             Life::Exited { code, last } => Some(Exit {
                 code,
-                cause: logged.as_ref().map_or(Cause::of(code, last), |x| x.cause),
+                cause: logged
+                    .as_ref()
+                    .map_or(Cause::of(code, last, s.note.as_deref()), |x| x.cause),
                 note: s.note.clone(),
                 said: logged.and_then(|x| x.said),
             }),
@@ -205,7 +207,7 @@ pub fn closed(events: &[Event], sp: &Event) -> bool {
 
 /// The issue's active lane's health: one rule set for stall, never-started, dead and closed.
 pub fn health(ctx: &Ctx, cfg: &Config, events: &[Event], sessions: &Sessions, s: &IssueState) -> Health {
-    let Some((_, lane)) = s.active_lane() else {
+    let Some((role, lane)) = s.active_lane() else {
         return Health::Unknown;
     };
     let Some(sp) = last_spawn(events, lane) else {
@@ -234,8 +236,9 @@ pub fn health(ctx: &Ctx, cfg: &Config, events: &[Event], sessions: &Sessions, s:
         };
     }
     let since = stamp::since(events, lane).unwrap_or(sp.ts).max(sp.ts);
-    let turned = crate::waiting::turn(events, s).is_some();
-    if live.quiet() && !turned && ctx.now >= since + cfg.limits.stall_minutes * 60 {
+    let turned = s.build.as_deref() == Some(role) && crate::waiting::turn(events, s).is_some();
+    let due = live == Status::Failed || ctx.now >= since + cfg.limits.stall_minutes * 60;
+    if live.quiet() && !turned && due {
         return Health::Stalled { since };
     }
     Health::Fine
@@ -252,7 +255,8 @@ pub fn held(events: &[Event], a: &Session) -> bool {
 
 fn owner(events: &[Event], sp: &Event) -> bool {
     let mine = |e: &&Event| e.seq > sp.seq && e.fleet == sp.fleet && e.issue == sp.issue;
-    let asked = crate::events::open_asks(events).iter().any(mine);
+    let asked = (crate::events::open_asks(events).iter())
+        .any(|e| e.fleet == sp.fleet && sp.issue.is_some() && e.issue == sp.issue);
     let ended = events.iter().filter(mine).rfind(|e| e.kind == "turn-end");
     let ended = ended.filter(|t| matches!(t.str("state"), Some("blocked" | "need-input")));
     let answered = |t: &Event| {

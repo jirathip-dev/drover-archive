@@ -5,8 +5,21 @@ use crate::Ctx;
 use anyhow::Result;
 use serde_json::json;
 
-/// `RESPAWN_LOOP`: `respawn_max` failed starts of `role` (a lane dead or killed at start, a prompt never landed, a start that errored, once a pass) within the window refuse the next, behind one owner ask.
-pub fn guard(ctx: &Ctx, cfg: &Config, events: &[Event], (fleet, issue, role): (&str, u64, &str)) -> Result<()> {
+/// `RESPAWN_LOOP`: `respawn_max` failed starts of `role` (a lane dead or killed at start, a prompt never landed, a start that errored or stuck starting, once a pass) within the window refuse the next, behind one owner ask.
+pub fn guard(ctx: &Ctx, cfg: &Config, events: &[Event], key: (&str, u64, &str)) -> Result<()> {
+    match trip(ctx, cfg, events, key)? {
+        Some(why) => refused("RESPAWN_LOOP", why),
+        None => Ok(()),
+    }
+}
+
+/// `guard`'s check alone: the window holds `respawn_max` failed starts, its owner ask raised once; why, if it does.
+pub fn trip(
+    ctx: &Ctx,
+    cfg: &Config,
+    events: &[Event],
+    (fleet, issue, role): (&str, u64, &str),
+) -> Result<Option<String>> {
     let l = &cfg.limits;
     let (v, asked) = starts(events, fleet, issue, role);
     let since = ctx.now.saturating_sub(l.respawn_window_minutes * 60);
@@ -15,7 +28,7 @@ pub fn guard(ctx: &Ctx, cfg: &Config, events: &[Event], (fleet, issue, role): (&
         .filter_map(|s| Some(format!("{} ago: {}", crate::events::age(ctx.now - s.0), s.1?)))
         .collect();
     if failed.len() < usize::try_from(l.respawn_max).unwrap_or(usize::MAX) {
-        return Ok(());
+        return Ok(None);
     }
     let why = format!(
         "{} failed {role} starts within {} min ({}); answer the owner ask to try again or park",
@@ -30,7 +43,7 @@ pub fn guard(ctx: &Ctx, cfg: &Config, events: &[Event], (fleet, issue, role): (&
         let ev = Event::new(ctx.now, fleet, Some(issue), "needs-decision", d);
         crate::events::ask(&ctx.state, cfg, vec![ev], None)?;
     }
-    refused("RESPAWN_LOOP", why)
+    Ok(Some(why))
 }
 
 fn starts<'a>(
@@ -66,7 +79,9 @@ fn starts<'a>(
                 if mine && agent.is_some_and(|a| e.val("killed").as_array().is_some_and(|k| k.contains(&json!(a)))) => {
             }
             "supersede" | "lane-killed" if mine => fail(&mut v, "killed"),
-            "failed" if mine && e.str("error").is_some() && v.last().map(|s| s.0) != Some(e.ts) => {
+            "failed" | "spawn-error"
+                if mine && crate::drive::failed_start(e) && v.last().map(|s| s.0) != Some(e.ts) =>
+            {
                 v.push((e.ts, e.str("error")));
             }
             "needs-decision" if e.str("respawn_loop") == Some(role) => {

@@ -167,6 +167,26 @@ fn no_verdict(events: &[Event], s: &IssueState, path: &str, gone: bool, w: &mut 
     w.next_cmd = Some(format!("drover spawn {f} {n} {c} --supersede"));
 }
 
+type Seen = std::cell::OnceCell<std::collections::BTreeMap<String, crate::hosts::Seen>>;
+
+fn away((ctx, seen): (&Ctx, &Seen), cfg: &Config, sp: Option<&Event>) -> Option<(&'static str, String)> {
+    let down = |h: &str| {
+        seen.get_or_init(|| crate::hosts::cached(ctx))
+            .get(h)
+            .is_some_and(|s| !s.up)
+    };
+    let sp = sp?;
+    let h = crate::hosts::offline_by(down, Some(cfg), Some(sp))?;
+    let removed = sp.str("machine").is_some_and(|m| !crate::hosts::configured(cfg, m));
+    Some(match sp.str("agent").filter(|_| removed) {
+        Some(a) => (
+            "owner",
+            format!("{h}: lane {a} is on a host no longer in [hosts]; needs you"),
+        ),
+        None => ("none", h),
+    })
+}
+
 fn rev_exited(ctx: &Ctx, cfg: &Config, events: &[Event], lane: &str, agents: &[Session]) -> bool {
     let sp = last_spawn(events, lane);
     !agents.iter().any(|a| a.name == lane)
@@ -358,6 +378,14 @@ pub fn waiting_on(
     w
 }
 
+fn on_ask(events: &[Event], s: &IssueState, a: &Event, id: &str) -> String {
+    if turn(events, s).is_some_and(|t| t.str("state") == Some("need-input")) {
+        let q: String = a.str("question").unwrap_or(id).chars().take(60).collect();
+        return format!("need-input · waiting on {q} ({id})");
+    }
+    format!("waiting on your answer ({id})")
+}
+
 fn holds(ask: &Event, s: &IssueState) -> bool {
     ask.data.get("extend").is_none() || s.state == "needs-human"
 }
@@ -411,7 +439,7 @@ fn waits(
     if let Some(a) = log.asks.iter().copied().find(|a| mine(a) && holds(a, s)) {
         let id = a.str("id").unwrap_or("?");
         let next = crate::design::is_ask(a).then(|| format!("drover answer {f} {id} approve|revise|reject"));
-        return w("owner", &format!("waiting on your answer ({id})"), a.ts, next);
+        return w("owner", &on_ask(events, s, a, id), a.ts, next);
     }
     if s.state == "merged" || pr["state"] == "MERGED" && !s.state.starts_with("fix") {
         return w("none", "nothing to do (merged): clean me", s.last_ts, None);
@@ -701,7 +729,7 @@ pub fn scan_where(
     let listed = view.as_ref().map(crate::link::view::View::sessions).unwrap_or_default();
     let busy = |l: &str| agents.iter().any(|a| a.name == l && a.busy());
     let hung = crate::roots::hung_now(events);
-    let starts = crate::starts::line(cfg, events, ctx.now);
+    let (probed, starts) = (std::cell::OnceCell::new(), crate::starts::line(cfg, events, ctx.now));
     let mine = |st: &crate::events::States| {
         st.values()
             .filter(|s| cfg.fleet.contains_key(&s.fleet) && !s.settled() && keep(s))
@@ -917,8 +945,9 @@ pub fn scan_where(
             (w.who, w.next_cmd, w.promise) = ("none", None, None);
             w.what = format!("lane unknown: {m}'s shed listing unreadable");
         }
-        if let Some(h) = crate::hosts::offline(ctx, Some(cfg), sp).filter(|_| s.active_lane().is_some()) {
-            (w.who, w.what, w.next_cmd, w.promise) = ("none", h, None, None);
+        let lane_sp = s.active_lane().and_then(|(_, a)| last_spawn(mine, a));
+        if let Some((who, what)) = away((ctx, &probed), cfg, lane_sp) {
+            (w.who, w.what, w.next_cmd, w.promise) = (who, what, None, None);
         }
         let stuck = ["idle without pushing", "rev idle without", "reviewer exited"]
             .iter()
@@ -931,10 +960,7 @@ pub fn scan_where(
         {
             (w.who, w.what, w.next_cmd, w.promise) = ("none", t, None, None);
         }
-        let sp = s.active_lane().and_then(|(_, a)| last_spawn(mine, a));
-        if sp.is_some_and(|e| crate::hook::rules_stale(cfg, &s.fleet, e)) {
-            w.what += " · rules stale";
-        }
+        w.what += &notes(ctx.now, cfg, mine, (&s, lane_sp), &w);
         let gone = || gh::missing(ctx, live.then_some(r), cfg, (&s.fleet, s.issue), mine, &pr);
         let m = w.what.starts_with("PASS · CI running").then(gone).flatten();
         w.what = m.map_or(w.what, |m| format!("PASS · {m}"));
@@ -1025,6 +1051,18 @@ pub fn scan_where(
         w.say(&Say::ReviewsAhead(ahead));
     }
     out
+}
+
+fn notes(now: u64, cfg: &Config, ev: &[Event], (s, sp): (&IssueState, Option<&Event>), w: &Waiting) -> String {
+    let quiet = w.who == "none" && w.next_cmd.is_none();
+    let quiet = quiet && (w.what.starts_with("idle without pushing") || w.what.starts_with(IDLE));
+    let ladder = if quiet {
+        crate::stall::step(cfg.limits.stall_minutes * 60, ev, s, &w.lane, now)
+    } else {
+        String::new()
+    };
+    let stale = sp.is_some_and(|e| crate::hook::rules_stale(cfg, &s.fleet, e));
+    format!("{ladder}{}", if stale { " · rules stale" } else { "" })
 }
 
 /// The issues `check` guards: impl, fix, review or ready, and each fleet's next startable queued one.

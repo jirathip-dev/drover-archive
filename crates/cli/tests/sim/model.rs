@@ -311,6 +311,7 @@ fn shed(w: &mut World, a: &[&str]) -> Out {
     let gone = || err(1, "NO_SUCH_TERMINAL");
     match *m {
         "account.ls" => ok(json!([{"provider": "claude", "name": "work", "state": "ready"}]).to_string()),
+        "script" => err(1, "METHOD_NOT_FOUND"),
         "ls" => ok(Value::from(
             w.model
                 .panes

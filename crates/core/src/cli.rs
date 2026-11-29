@@ -209,6 +209,19 @@ enum Cmd {
         note: Option<String>,
     },
     #[command(
+        about = "A scope lane's issue draft as the owner's ask: approve files it and queues it with its marks, drop files nothing, a typed note revises it"
+    )]
+    Draft {
+        fleet: String,
+        #[arg(long, help = "The issue's one-line title")]
+        title: String,
+        #[arg(long, help = "The issue body: Problem, Wanted, AC, Notes")]
+        body: String,
+        #[arg(long, value_name = "MARK", value_parser = crate::scope::MARKS)]
+        #[arg(help = "Queue it --repro (a bug), --design or --architect")]
+        mark: Vec<String>,
+    },
+    #[command(
         about = "Orchestrators and the owner: write an owner-decided amendment into the issue body's `## Amendments`; re-runs the PR's failed spec checks"
     )]
     Amend {
@@ -360,14 +373,16 @@ enum Cmd {
     Lesson(LessonCmd),
     #[command(about = "#1100: a triage lane's verbs")]
     Triage(crate::triage::Args),
+    #[command(about = "#1786: an epic: a parent issue's children, shown `k/n merged`; closed when the last lands")]
+    Epic(crate::epic::Args),
     #[command(
         about = "#1756: the fleet's scheduled jobs (every, last, next, open issue); with a name, run it now (orchestrators and the owner)"
     )]
     Job(crate::jobs::Args),
     #[command(
-        about = "#1785: the `integration` job's check, in a checkout of the integration head: the premerge gate once per head; green closes the job's open issue, red exits 1"
+        about = "#1785: the `integration` job's check, in a checkout of the integration head: the premerge gate once per head; green closes the job's open issue, red exits 1; #1762: `flaky`/`nightly`, gatekeeper's flaky list and red nightly gates as JSON lines"
     )]
-    Integration { fleet: String },
+    Integration(crate::integration::Args),
     #[command(about = "#1648: the nightly soak on `[fleet.<n>.soak]` hosts; an issue per missed target")]
     Soak(crate::soak::Args),
     #[command(about = "Each `[hosts]` host: on/off, reachable, tags, load, memory, disk and lanes (docs/hosts.md)")]
@@ -874,6 +889,9 @@ enum QueueCmd {
         #[arg(help = "Behaviour unchanged: tests only moved or renamed, checked on rev's PASS (`TESTS_CHANGED`)")]
         #[arg(long)]
         refactor: bool,
+        #[arg(help = "Add them to the epic under this parent issue too (`drover epic … add`)")]
+        #[arg(long, value_name = "PARENT")]
+        epic: Option<u64>,
     },
     #[command(about = "Move a queued issue")]
     #[command(group(clap::ArgGroup::new("to").required(true).args(["top", "before", "after"])))]
@@ -1653,6 +1671,12 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                         (&crate::orchestrator::by(&by), None),
                     )?,
                 },
+                Cmd::Draft {
+                    fleet,
+                    title,
+                    body,
+                    mark,
+                } => crate::scope::draft(ctx, &cfg, out, &fleet, (&title, &body), &mark)?,
                 Cmd::Amend {
                     fleet,
                     issue,
@@ -1865,8 +1889,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     rows.retain(|w| fleet.as_ref().is_none_or(|f| *f == w.fleet));
                     for w in &mut rows {
                         let paused = cfg.fleet.get(&w.fleet).is_some_and(|f| f.paused);
-                        let line = crate::pending::of(&events, &w.fleet, w.issue).and_then(|p| p.line(ctx.now));
-                        if let Some(l) = line.or_else(|| crate::pending::waits(&events, &w.fleet, w.issue, paused)) {
+                        if let Some(l) = crate::drive::retry::extend_line(ctx, &events, (&w.fleet, w.issue), paused) {
                             (w.who, w.what) = ("drive", l);
                         }
                     }
@@ -1879,6 +1902,10 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                         writeln!(out, "{}", serde_json::to_string_pretty(&rows)?)?;
                     } else {
                         write!(out, "{}", queue::fleets_use(ctx, &events, Some(&cfg), fleet.as_deref()))?;
+                        for f in cfg.fleet.keys().filter(|f| fleet.as_ref().is_none_or(|x| x == *f)) {
+                            let epics = crate::epic::open(ctx, &events, &st, f);
+                            epics.iter().try_for_each(|e| writeln!(out, "{}", e.line()))?;
+                        }
                     }
                     let seen = flow.then(|| crate::flow::facts::Seen::load(ctx, &cfg)).transpose()?;
                     for w in rows.iter().filter(|_| !json) {
@@ -2009,8 +2036,9 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     crate::lesson::apply(ctx, &cfg, r, out, &fleet, &crate::repo_path(&rules))?;
                 }
                 Cmd::Triage(a) => return crate::triage::cli(ctx, &cfg, r, out, a),
+                Cmd::Epic(a) => writeln!(out, "{}", crate::epic::cli(ctx, &cfg, r, a)?)?,
                 Cmd::Job(a) => return crate::jobs::cli(ctx, &cfg, r, out, &a),
-                Cmd::Integration { fleet } => return crate::integration::check(ctx, &cfg, r, out, &fleet),
+                Cmd::Integration(a) => return crate::integration::cli(ctx, &cfg, r, out, &a),
                 Cmd::Soak(a) => return crate::soak::run(ctx, &cfg, r, out, &a.fleet),
                 Cmd::Park { fleet, issue, why, by } => {
                     gate::needs_human(ctx, &cfg, r, out, (&fleet, issue), "park", (false, &by, why.as_deref()))?;
@@ -2067,6 +2095,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     };
                     let groups = &cfg.fleet(&fleet)?.serial;
                     let known = |g: &String| g.is_empty() || groups.iter().any(|x| x.name == *g);
+                    let mut link = None;
                     let mut d = match cmd {
                         QueueCmd::Add {
                             mut issues,
@@ -2080,7 +2109,10 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                             repro,
                             perf,
                             refactor,
+                            epic,
                         } => {
+                            crate::epic::queueable(ctx, &fleet, &issues, epic)?;
+                            link = epic.map(|p| (p, issues.clone()));
                             let g =
                                 serial.map(|g| g.parse().map(|n| issues.insert(0, n)).map_or(g, |()| String::new()));
                             anyhow::ensure!(
@@ -2154,6 +2186,10 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                         d.put("design_thread", json!(t));
                     }
                     writeln!(out, "{}", queue_change(ctx, &cfg, &fleet, d, None)?)?;
+                    if let Some((p, issues)) = link {
+                        let said = crate::epic::change(ctx, &cfg, r, &fleet, p, crate::epic::Op::Add { issues })?;
+                        writeln!(out, "{said}")?;
+                    }
                 }
                 _ => unreachable!(),
             }

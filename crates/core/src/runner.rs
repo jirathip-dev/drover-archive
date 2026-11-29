@@ -34,6 +34,9 @@ pub trait Runner: Sync {
     fn shed(&self) -> Option<crate::shed::Shed> {
         None
     }
+    fn machine(&self) -> Option<&str> {
+        None
+    }
     fn recheck(&self) -> bool {
         false
     }

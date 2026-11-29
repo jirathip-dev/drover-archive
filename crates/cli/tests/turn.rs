@@ -333,7 +333,10 @@ fn need_input_without_an_ask_says_so() {
     let (code, out) = run(&c, &r, &["ask", "sendmeter", "12", "which port for prod?"]);
     assert_eq!(code, 0, "{out}");
     let (w, _) = texts(&c, &r);
-    assert!(w.contains("waiting on your answer"), "{w}");
+    assert!(
+        w.contains("owner: need-input · waiting on which port for prod? (q1)"),
+        "{w}"
+    );
 }
 
 const ASK: &str = "drover: you reported `need-input`, but filed no `drover ask`";
@@ -651,4 +654,33 @@ fn ci_flaky_retries_0_never_reruns_a_red_pr_body_leg() {
     turn(&at(&c, 10), &r, &["done"]);
     assert!(!r.called("gh run rerun"), "ci_flaky_retries = 0 never re-runs");
     assert!(kinds(&c, "ci-rerun").is_empty());
+}
+
+#[test]
+fn need_input_with_an_ask_from_an_earlier_round_waits_on_it_and_gets_the_decision() {
+    let (c, r, sh) = lane("turn-input-earlier", true, None);
+    let q = "migrate the 14 gate files for gatekeeper 1.7.0 on main?";
+    let (code, out) = run(&c, &r, &["ask", "sendmeter", "12", q]);
+    assert_eq!(code, 0, "{out}");
+    let wt = c.worktrees.join("sendmeter/issue-12");
+    let d = json!({"role": "impl", "agent": LANE, "pane": "w2:p1", "worktree": wt, "branch": "issue-12",
+        "runtime": "shed"});
+    ev(&c, 20, "spawn", d);
+    turn(&c, &r, &["need-input", "--why", "the gate files ask"]);
+    let (w, _) = texts(&c, &r);
+    assert!(w.contains("need-input · waiting on migrate the 14 gate files"), "{w}");
+    drive(&c, &r);
+    drive(&at(&c, 601), &r);
+    drive(&at(&c, 7200), &r);
+    assert_eq!((typed(&sh, ASK), state(&c)), (0, "impl".into()));
+    assert!(kinds(&c, "needs-human").is_empty());
+    let id = kinds(&c, "needs-decision")[0].str("id").unwrap().to_string();
+    let (code, out) = run(&at(&c, 7300), &r, &["answer", "sendmeter", &id, "yes"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        typed(&sh, &format!("DECISION {id}: yes")),
+        1,
+        "{out} {:?}",
+        sh.methods()
+    );
 }
