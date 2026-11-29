@@ -413,7 +413,7 @@ fn addr_of(log: &Mutex<String>) -> String {
         {
             return a.trim_end_matches('/').to_string();
         }
-        assert_time!(t.elapsed() < Duration::from_secs(30), "{l}");
+        assert!(t.elapsed() < Duration::from_secs(30), "{l}");
         std::thread::sleep(Duration::from_millis(20));
     }
 }

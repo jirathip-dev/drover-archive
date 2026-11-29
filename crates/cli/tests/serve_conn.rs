@@ -49,7 +49,7 @@ fn a_slow_request_does_not_hold_up_a_fast_one() {
     let t = Instant::now();
     let res = get(addr, "/screens/lanes");
     assert!(res.starts_with("HTTP/1.1 200"), "{res}");
-    assert_time!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
 }
 
 #[derive(Default)]
@@ -143,7 +143,7 @@ fn a_client_that_sends_half_a_request_is_dropped_after_5s() {
             Ok(0) => break t.elapsed(),
             Err(e) if e.kind() == ErrorKind::ConnectionReset => break t.elapsed(),
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-                assert_time!(t.elapsed() < Duration::from_secs(9), "still open after 9 s");
+                assert!(t.elapsed() < Duration::from_secs(9), "still open after 9 s");
                 if s.write_all(b"X-Slow: 1\r\n").is_err() {
                     break t.elapsed();
                 }

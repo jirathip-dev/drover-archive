@@ -15,11 +15,10 @@ fn a_read_that_blocks_times_out_within_the_limit() {
     let took = t.elapsed();
     assert_eq!(e.kind(), std::io::ErrorKind::TimedOut, "{e}");
     let limit = drover::runner::probe_wait();
-    assert!(took >= limit, "{took:?}");
-    assert_time!(took < limit + Duration::from_secs(1), "{took:?}");
+    assert!(took >= limit && took < limit + Duration::from_secs(1), "{took:?}");
     let t = Instant::now();
     let again = drover::runner::read_file(&fifo).unwrap_err();
     assert_eq!(again.kind(), std::io::ErrorKind::TimedOut);
-    assert_time!(t.elapsed() < Duration::from_millis(200), "{:?}", t.elapsed());
+    assert!(t.elapsed() < Duration::from_millis(200), "{:?}", t.elapsed());
     std::fs::OpenOptions::new().write(true).open(&fifo).ok();
 }

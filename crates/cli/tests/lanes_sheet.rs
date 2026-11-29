@@ -851,7 +851,7 @@ fn a_stream_the_client_left_frees_its_slot_within_two_seconds() {
     drop(left);
     let t0 = std::time::Instant::now();
     while !open().0.starts_with("HTTP/1.1 200 ") {
-        assert_time!(
+        assert!(
             t0.elapsed() < std::time::Duration::from_secs(2),
             "the left streams still hold their slots"
         );

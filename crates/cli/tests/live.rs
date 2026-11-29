@@ -103,7 +103,7 @@ fn live_pushes_one_frag_per_changed_section() {
     while !got.contains("\n\n") && t0.elapsed() < Duration::from_millis(1_500) {
         got += &drain(&mut s, 50);
     }
-    assert_time!(
+    assert!(
         t0.elapsed() < Duration::from_millis(1_500),
         "the queue data within 1.5 s: {got}"
     );

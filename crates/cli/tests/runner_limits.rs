@@ -41,8 +41,10 @@ fn a_call_past_its_limit_is_cut_at_the_limit_with_124() {
     let took = t.elapsed();
     assert_eq!(o.code, 124, "{o:?}");
     assert!(o.stderr.contains("no answer in 1s"), "{}", o.stderr);
-    assert!(took >= Duration::from_secs(1), "{took:?}");
-    assert_time!(took < Duration::from_secs(3), "{took:?}");
+    assert!(
+        took >= Duration::from_secs(1) && took < Duration::from_secs(3),
+        "{took:?}"
+    );
 }
 
 #[test]
@@ -52,8 +54,10 @@ fn a_call_with_no_explicit_limit_is_bounded_by_the_table() {
     let o = exec_fresh(|| Real.run(&prog, &argv(&["-v", "x"])));
     let took = t.elapsed();
     assert_eq!(o.code, 124, "{o:?}");
-    assert!(took >= Duration::from_secs(10), "{took:?}");
-    assert_time!(took < Duration::from_secs(13), "{took:?}");
+    assert!(
+        took >= Duration::from_secs(10) && took < Duration::from_secs(13),
+        "{took:?}"
+    );
 }
 
 #[test]
@@ -183,10 +187,10 @@ fn a_folder_whose_listing_hangs_is_hung_and_probed_once() {
     };
     let t = Instant::now();
     assert!(hung(&dir, Duration::from_millis(300), slow(probes.clone())));
-    assert_time!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
     let t = Instant::now();
     assert!(hung(&dir, Duration::from_millis(300), slow(probes.clone())));
-    assert_time!(
+    assert!(
         t.elapsed() < Duration::from_millis(100),
         "the second call waits on nothing: {:?}",
         t.elapsed()
@@ -215,7 +219,7 @@ fn a_git_call_on_a_hung_folder_fails_at_once() {
     let o = Real.run("git", &argv(&["-C", &dir, "status", "--porcelain"])).unwrap();
     assert_eq!(o.code, 124, "{o:?}");
     assert!(o.stderr.contains("not answering"), "{}", o.stderr);
-    assert_time!(t.elapsed() < Duration::from_millis(200), "{:?}", t.elapsed());
+    assert!(t.elapsed() < Duration::from_millis(200), "{:?}", t.elapsed());
 }
 
 #[test]
@@ -243,7 +247,7 @@ fn a_disk_marked_hung_fails_every_folder_on_it() {
         hung(&b, Duration::from_secs(2), move |_| Some(dev)),
         "the other folder on the same disk"
     );
-    assert_time!(t.elapsed() < Duration::from_millis(100), "{:?}", t.elapsed());
+    assert!(t.elapsed() < Duration::from_millis(100), "{:?}", t.elapsed());
 }
 
 #[test]
@@ -261,7 +265,7 @@ fn read_file_returns_bytes_and_gives_up_on_a_hung_folder() {
     let t = Instant::now();
     let e = drover::runner::read_file(bad.join("shot.png")).unwrap_err();
     assert_eq!(e.kind(), std::io::ErrorKind::TimedOut, "{e}");
-    assert_time!(t.elapsed() < Duration::from_millis(200), "{:?}", t.elapsed());
+    assert!(t.elapsed() < Duration::from_millis(200), "{:?}", t.elapsed());
 }
 
 #[test]
@@ -305,7 +309,7 @@ fn a_hung_lane_call_is_never_started_again_while_it_lives() {
         })
         .unwrap();
         assert_eq!(e, if tick == 0 { Ended::TimedOut } else { Ended::Busy }, "tick {tick}");
-        assert_time!(
+        assert!(
             tick == 0 || t.elapsed() < Duration::from_millis(100),
             "tick {tick}: {:?}",
             t.elapsed()
@@ -357,7 +361,7 @@ fn a_hundred_quick_calls_wait_on_no_polling_floor() {
     }
     let took = t.elapsed();
     eprintln!("100 runs of true: {took:?}");
-    assert_time!(took < Duration::from_millis(500), "{took:?}");
+    assert!(took < Duration::from_millis(500), "{took:?}");
 }
 
 #[test]
@@ -367,6 +371,8 @@ fn a_call_over_its_limit_is_killed_within_50_ms_of_it() {
     let o = exec_fresh(|| Real.run_for(&prog, &[], "", Duration::from_millis(300)));
     let took = t.elapsed();
     assert_eq!(o.code, 124, "{o:?}");
-    assert!(took >= Duration::from_millis(300), "{took:?}");
-    assert_time!(took < Duration::from_millis(350), "{took:?}");
+    assert!(
+        took >= Duration::from_millis(300) && took < Duration::from_millis(350),
+        "{took:?}"
+    );
 }
