@@ -110,7 +110,13 @@ pub fn admit(cfg: &Config, r: &dyn Runner, agent: &str, a: &Account) -> Result<(
         Some(h) if matches!(h.why, Why::Setup(_)) => {
             refused("ACP_UNGUARDED", format!("{}; the lane does not start", h.line(r)))
         }
-        Some(h) => refused("LOGIN_NEEDED", format!("{}; new lanes on it wait", h.line(r))),
+        Some(h) => refused(
+            "LOGIN_NEEDED",
+            format!(
+                "{}; new lanes on it wait (`shed account ls` lists the accounts)",
+                h.line(r)
+            ),
+        ),
     }
 }
 

@@ -103,8 +103,8 @@ fn chat_call(c: &drover::Ctx, p: &Value, thread: &str, armed: bool, cmd: &str) -
 }
 
 #[test]
-fn each_orchestrator_is_served_with_the_owners_instructions_and_drovers_hook() {
-    let (c, own) = setup("cooee-profiles");
+fn each_orchestrator_is_served_one_line_and_drovers_hook() {
+    let (c, _) = setup("cooee-profiles");
     let r = Fake::default();
     let s = Server::new(&c, &r, Some("127.0.0.1:7777".into()));
 
@@ -135,19 +135,24 @@ fn each_orchestrator_is_served_with_the_owners_instructions_and_drovers_hook() {
     );
     assert_eq!(ops["env"]["DROVER_ORCHESTRATOR"], "ops");
     let brief = text(p);
-    assert!(brief.contains(OWN) && brief.contains("# ROLE: ORCHESTRATOR"), "{brief}");
-    assert!(brief.contains("Fleet for asks: sendmeter"), "{brief}");
-    let own_part = brief.split("# drover — usage for agents").next().unwrap();
-    for verb in ["thread reply", "thread handoff", "--typed"] {
-        assert!(!own_part.contains(verb), "{verb}: {own_part}");
+    assert_eq!(brief.lines().count(), 1, "{brief}");
+    for want in [
+        "Conductor (default), a cooee chat (thread `$DROVER_THREAD`) on fleets sendmeter",
+        "fleet for asks: sendmeter",
+        "merge overrides, park, spend, secrets, main and production stay the owner's",
+        "never print or send a secret",
+        "Read the drover skill (`drover help --skill`) before any drover verb.",
+    ] {
+        assert!(brief.contains(want), "{want}: {brief}");
     }
-
-    std::fs::write(&own, "Changed: ship small.").unwrap();
-    let brief = text(&profiles(&s)[0]);
-    assert!(
-        brief.contains("Changed: ship small.") && !brief.contains(OWN),
-        "{brief}"
-    );
+    for gone in [
+        OWN,
+        "# ROLE: ORCHESTRATOR",
+        "## The cooee chat",
+        "# drover — usage for agents",
+    ] {
+        assert!(!brief.contains(gone), "{gone}: {brief}");
+    }
 
     assert!(hook_of(p).ends_with("hook --role orchestrator"), "{}", hook_of(p));
     let merge = ["gh", "pr", "merge", "5"].join(" ");

@@ -1,14 +1,15 @@
 # Orchestrators as cooee chat profiles (#1057)
 
-Drover serves each orchestrator to cooee as a chat profile, so the owner's `[orchestrator] instructions` file is the
-one source of the orchestrator's text for both a drover thread and a cooee chat
-(design: [architecture/orchestrator-chat-profile](architecture/orchestrator-chat-profile/README.md)).
+Drover serves each orchestrator to cooee as a chat profile
+(design: [architecture/orchestrator-chat-profile](architecture/orchestrator-chat-profile/README.md)). #1858: its
+always-on text is one line; the rest is the drover skill, `drover help --skill`, read before any drover verb. The
+owner's Orchestrator file (`[orchestrator] instructions`) is the cooee persona's own Instructions, edited in cooee;
+drover no longer inlines it.
 
 ## Routes (plugin token only: `Authorization: Bearer <cooee-token>`, else 401)
 
 - `GET /cooee/profiles`: `{"profiles": [...]}`, one per orchestrator: `default` (`[orchestrator]`), then each
-  `[orchestrator.<id>]`. Each request rewrites `<state dir>/chat/<id>.md` when its text changed, so an edit to the
-  instructions file reaches the next chat with no restart.
+  `[orchestrator.<id>]`. Each request rewrites `<state dir>/chat/<id>.md` when its text changed.
 - `POST /cooee/thread-started` `{"thread", "profile"}`: links the cooee thread to the orchestrator's fleet for asks
   (`orchestrator-attached`, `via: profile`), once per thread. `drover ask --thread <it>` then works; lane asks are
   never routed to it. A read-only `serve` answers 405.
@@ -30,7 +31,7 @@ read as a `note` in `GET /api/v1/thread/<chat>`: the exit code and output tail, 
 | `name` | the orchestrator id (cooee shows `drover/<id>`) |
 | `label` | its `name` |
 | `agent` | the orchestrator role's ACP agent |
-| `instructions` | `<state dir>/chat/<id>.md`: the role part, `roles/orchestrator/chat.md`, the usage doc, where it sits, then the instructions, memory, capability groups and skills |
+| `instructions` | `<state dir>/chat/<id>.md`: one line: the orchestrator, its fleets and fleet for asks, the hard nos (owner gates, never print a secret) and "read the drover skill (`drover help --skill`) before any drover verb" |
 | `settings` | the role's lane profile, as the provider's settings variable takes it |
 | `env` | `DROVER_LANE=<fleet>:-:orchestrator`, `DROVER_ORCHESTRATOR=<id>`, `DROVER_THREAD={thread}` |
 | `policy` | the fleet's `[runtime] acp_policy`, if set |
@@ -51,5 +52,11 @@ profile = "drover/default"
 
 ## Live check
 
-`drover profiles sync`, then start a cooee chat on that persona: its first message carries the conductor
-instructions, and a `gh pr merge` in it is refused by drover's hook.
+`drover profiles sync`, then start a cooee chat on that persona: its first message carries the one line, and a `gh pr merge` in it is refused by drover's hook.
+
+## The drover skill (#1858)
+
+`drover help --skill` prints `roles/orchestrator/role.md`, `thread.md`, `chat.md` and the usage doc as compiled into
+the installed binary (its version and a link to its source in its first line), then the owner's setup from
+fleet.toml: the Orchestrator file's path, memory notes, capability groups and skills. It updates with drover. cooee's
+profile has no key for a plugin-installed read-only skill yet, so the persona reads it through that command.
