@@ -43,8 +43,10 @@ next = { ok = "merge", ci_red = "impl", conflict = "impl:update" }
 - **Rev blocks only on the AC:** a blocker is an AC or `## Amendments` miss or a hard rule (`[ac]`, `[amendment]`,
   `[rules]`, `[parity]`, `[for-humans]`, `[trailer]`, a form category); `drover verdict` refuses any other
   (`OUT_OF_SCOPE`). Every other finding is a `- follow-up [<category>] file:line: what` line. A PASS lands the PR
-  with its follow-ups open: `drover merge` files each as its own issue (title, file:line, the PR and head), queued
-  last, logging `follow-up-filed`, never twice for one finding at one head.
+  with its follow-ups open: `drover merge` appends each as a `- [ ]` line (finding, issue, PR, short head, date) to
+  the fleet's one `follow-ups: <fleet>` digest issue, made on first use and never queued, logging `follow-up-filed`
+  with the digest's number, never twice for one finding at one head (#1992). The daily triage ticks, dedupes and
+  ages its lines out and promotes at most 2 bug lines a day to queued issues.
 - **Stuck is the only stop**, always to `park` (needs-human, one card with code `STUCK` naming it): the same blocking
   finding (category and file) in a check's last 3 FAILs at 3 heads (2 fix rounds); red CI at the same check for 2 fix
   rounds; or an update round due while the PR still conflicts after 2 update rounds in a row. Findings that change

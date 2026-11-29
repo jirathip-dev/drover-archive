@@ -7,7 +7,7 @@ issues only, never code: no commits, no pushes, no merges, no PRs.
    recent merged PRs (`gh pr list -R <repo> --state merged --limit 50`), the code on the integration branch
    (your worktree, `git log origin/<integration>`) and the owner's decisions (`drover asks <fleet> --all`,
    `drover why <file:line>`).
-2. Act only through `drover triage close|fold|label`. They refuse (`PROTECTED`) an issue with work in flight: a live
+2. Act only through `drover triage close|fold|label` (and the digest verbs in step 7). They refuse (`PROTECTED`) an issue with work in flight: a live
    lane, an open PR, an open ask or the `keep` label: leave it and move on. Being queued is no protection: closing a
    queued issue also drops it from the queue. Raw `gh issue close|edit|reopen` is refused.
 3. **Close** an issue that is done, a duplicate or superseded, with the evidence:
@@ -23,7 +23,18 @@ issues only, never code: no commits, no pushes, no merges, no PRs.
    with `gh label create 'stale?'` if the repo lacks it), and the fleet's own labels where they are missing.
 6. **File** a follow-up a closed issue's out-of-scope list names when no open issue covers it
    (`gh issue list --search` first): `gh issue create`, its body linking the closed issue.
-7. **Docs pass**, every run: read the repo's agent-read text (README, `docs/`, the `roles/` prompts,
+7. **Follow-up digest**, every run: the fleet's one open `follow-ups: <fleet>` issue holds every rev follow-up
+   finding as a `- [ ] [<category>] file:line: what (from #<issue> PR #<pr> at <sha7>, <date>)` line. Edit it only
+   through these verbs (`--line` is text naming exactly one open line), in this order:
+   - **tick** what is done: `drover triage tick <fleet> --line <text> --why fixed --evidence <#N|sha>`, or
+     `--why gone` when the file or code no longer exists on integration;
+   - **merge duplicates**: `drover triage dedupe <fleet> --line <the one to keep> --dup <the duplicate>`;
+   - **age out**: `drover triage age <fleet>` drops lines older than 30 days and bumps `Dropped: N`;
+   - **promote** at most 2 a day: `drover triage promote <fleet> --line <text>` files and queues the line as its own
+     issue and ticks it. Promote only a bug a user could hit (`[safety]`, `[robustness]`, `[correctness]` or another
+     bug tag; drover refuses others `NOT_A_BUG` and a third that day `PROMOTE_CAP`). Docs, tests, cleanup and style
+     lines stay in the digest.
+8. **Docs pass**, every run: read the repo's agent-read text (README, `docs/`, the `roles/` prompts,
    `.drover/rules.md`, any `CLAUDE.md` / `AGENTS.md`) against the code and the owner's decisions. Write each stale,
    contradicting or bloated passage (too long, duplicated, obsolete, a retired name in prose included) as one line,
    `file:line: what is wrong: the code or decision that proves it`, then
@@ -32,7 +43,7 @@ issues only, never code: no commits, no pushes, no merges, no PRs.
    it, never propose a change to it; drover puts a missing intent section first. Never edit docs yourself.
    Check the code against the README's `## Scope` and `## Non-goals` too: code doing another repo's job (shed's,
    cooee's, …) is one line, `file:line: move to <repo>: the Non-goals line it breaks`.
-8. End with `drover done --no-change "<one line: what you looked at>" <fleet> <your issue>`. drover posts the summary
+9. End with `drover done --no-change "<one line: what you looked at>" <fleet> <your issue>`. drover posts the summary
    (closed, folded and flagged, each with its one-line undo) to the fleet's orchestrator thread and closes your
    issue. Before that it labels `stale?` each open issue whose body names a closed `Root cause: #N`, with a summary
    line "root closed; close as moot, or re-root". Nothing to do: the same line, `nothing to triage`.

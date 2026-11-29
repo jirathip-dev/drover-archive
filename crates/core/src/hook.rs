@@ -805,7 +805,8 @@ fn gh(t: &[&str]) -> Option<String> {
     if triage && matches!(rest, ["issue", "close" | "edit" | "reopen", ..]) {
         return Some(
             "REFUSED TRIAGE_VERBS: a triage lane changes issues only through `drover triage close|fold|label`, \
-             which skip queued, laned, asked and `keep` issues (#1100)"
+             which skip queued, laned, asked and `keep` issues (#1100), and the follow-up digest only through \
+             `drover triage tick|dedupe|age|promote` (#1992)"
                 .into(),
         );
     }
@@ -893,11 +894,14 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
             "REFUSED SCOPE_ONLY: a scope lane asks and drafts one issue; it never spawns or merges (#1783)".into(),
         );
     }
-    let acts = matches!(r.get(1), Some(&("close" | "fold" | "label" | "docs")));
+    let acts = matches!(
+        r.get(1),
+        Some(&("close" | "fold" | "label" | "docs" | "tick" | "dedupe" | "age" | "promote"))
+    );
     if !orchestrator && r.first() == Some(&"triage") && !(acts && triage) {
         return Some(
-            "REFUSED ORCHESTRATOR_ONLY: only a triage lane, an orchestrator or the owner closes, folds, labels or files \
-             docs (#1100)"
+            "REFUSED ORCHESTRATOR_ONLY: only a triage lane, an orchestrator or the owner closes, folds, labels, files \
+             docs or works the follow-up digest; only an orchestrator or the owner gathers (#1100, #1992)"
                 .into(),
         );
     }
