@@ -1,6 +1,6 @@
-use crate::config::{Config, HostCfg};
+use crate::config::{Config, Fleet, HostCfg};
 use crate::events::{emit, fold, working, Event};
-use crate::hosts::{under, On};
+use crate::hosts::{under, On, Placed};
 use crate::runner::{ok, Runner};
 use crate::Ctx;
 use anyhow::Result;
@@ -427,4 +427,13 @@ pub fn clone_warm_on(on: &On, fleet: &str, t: &str) -> Option<serde_json::Value>
         .collect();
     let dirs: Vec<&str> = errs.is_empty().then_some(d).into_iter().collect();
     Some(json!({"dirs": dirs, "from": from, "secs": at.elapsed().as_secs(), "errors": errs}))
+}
+
+pub(crate) fn lane_caches(ctx: &Ctx, cfg: &Config, f: &Fleet, placed: Option<&Placed>) -> Vec<(String, String)> {
+    let root = placed.map_or(ctx.worktrees.as_path(), |pl| pl.root.as_path());
+    let own = |k: &String| f.env.contains_key(k) || f.shared_cache.contains_key(k);
+    let here = placed.is_none_or(|pl| pl.machine.is_none());
+    (cache_env(cfg, root).into_iter())
+        .filter(|v| here && !own(&v.0))
+        .collect()
 }
