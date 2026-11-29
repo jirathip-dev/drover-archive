@@ -620,8 +620,14 @@ fn a_job_started_serve_takes_the_port_from_a_same_build_serve_it_does_not_own() 
 }
 
 fn free_addr() -> String {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    l.local_addr().unwrap().to_string()
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let start = 20_000 + usize::try_from(std::process::id()).unwrap() % 4_000 * 2 + NEXT.fetch_add(1, SeqCst) * 100;
+    (start..start + 5_000)
+        .find_map(|port| std::net::TcpListener::bind(("127.0.0.1", u16::try_from(port).ok()?)).ok())
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .to_string()
 }
 
 struct Reap(String);
