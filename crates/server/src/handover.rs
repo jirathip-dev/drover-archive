@@ -2,12 +2,13 @@ use crate::config::Config;
 use crate::events::{append, Event};
 use crate::runner::Runner;
 use crate::Ctx;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 /// One serve's side of the socket handover (docs/setup.md): its listeners, control socket and drain state.
@@ -18,10 +19,10 @@ pub struct Handover {
     stop: AtomicBool,
     left: AtomicUsize,
     exec: AtomicBool,
+    heir: OnceLock<String>,
     secs: u64,
     born: Instant,
     owns: AtomicBool,
-    bridge: AtomicBool,
 }
 
 impl Handover {
@@ -38,6 +39,7 @@ impl Handover {
             stop: AtomicBool::new(false),
             left: AtomicUsize::new(0),
             exec: AtomicBool::new(false),
+            heir: OnceLock::new(),
             secs: Config::kept(ctx)
                 .map(|c| c.limits)
                 .unwrap_or_default()
@@ -45,7 +47,6 @@ impl Handover {
                 .max(1),
             born: drover_core::clock::instant(),
             owns: AtomicBool::new(false),
-            bridge: AtomicBool::new(false),
         })
     }
 
@@ -64,16 +65,30 @@ impl Handover {
         self.left.fetch_add(1, SeqCst);
     }
 
-    /// Warm and about to accept: tell the predecessor (it drains), then own the control socket; a successor it refuses exits.
+    /// Warm and about to accept: tell the serve owning the control socket (it drains), then own it; a serve that refuses this one as no successor of its handover leaves it serving and this one exits 0, a successor whose predecessor never answers exits 1.
     pub fn ready(&self) -> Option<UnixListener> {
-        if self.inherited {
-            match self.take_over() {
-                Ok(reply) => self.bridge.store(reply == "ok bridge", SeqCst),
-                Err(e) => {
-                    drover_core::stderr!("drover serve: the handover failed: {e}; this successor exits");
-                    drover_core::runner::exit(1)
-                }
+        let reply = self.check_in();
+        let heir = reply
+            .as_ref()
+            .ok()
+            .and_then(|r| r.strip_prefix("ok "))
+            .map(str::to_string);
+        match reply {
+            Ok(r) if r == "ok" || heir.is_some() => {}
+            Ok(r) if r.starts_with("error") => {
+                drover_core::stderr!("drover serve: {}: {r}; exiting", self.sock.display());
+                drover_core::runner::exit(0)
             }
+            Err(e) if !self.inherited || matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {}
+            Ok(_) if !self.inherited => {}
+            r => {
+                let why = r.map_or_else(|e| e.to_string(), |r| format!("the predecessor said {r:?}"));
+                drover_core::stderr!("drover serve: the handover failed: {why}; this successor exits");
+                drover_core::runner::exit(1)
+            }
+        }
+        if let Some(h) = heir {
+            self.heir.set(h).ok();
         }
         std::fs::remove_file(&self.sock).ok();
         let bound = UnixListener::bind(&self.sock).and_then(|l| {
@@ -87,17 +102,13 @@ impl Handover {
         l
     }
 
-    fn take_over(&self) -> std::io::Result<String> {
+    fn check_in(&self) -> std::io::Result<String> {
         let mut c = UnixStream::connect(&self.sock)?;
         c.set_read_timeout(Some(Duration::from_secs(self.secs)))?;
         writeln!(c, "ready {}", drover_core::runner::pid())?;
         let mut reply = String::new();
         BufReader::new(c).read_line(&mut reply)?;
-        let reply = reply.trim().to_string();
-        match reply.as_str() {
-            "ok" | "ok bridge" => Ok(reply),
-            _ => Err(std::io::Error::other(format!("the predecessor said {reply:?}"))),
-        }
+        Ok(reply.trim().to_string())
     }
 
     /// `handover` starts one bridge on the listeners; its `ready <pid>` within `serve_handover_secs` answers the asker `ok <pid>` and this one drains.
@@ -117,20 +128,32 @@ impl Handover {
                 }
             }
             match verb {
-                "handover" if asked.is_none() && !self.bridge.load(SeqCst) => {
+                "handover" if asked.is_none() && self.heir.get().is_none() => {
                     match crate::runner::hand_fds(&argv(), &self.fds(), true) {
                         Ok(()) => asked = Some((c, drover_core::clock::instant())),
                         Err(e) => drop(writeln!(c, "error: the bridge: {e:#}")),
                     }
                 }
-                "ready" => {
-                    writeln!(c, "{}", if asked.is_some() { "ok bridge" } else { "ok" }).ok();
+                "ready" if asked.is_some() || self.heir.get().is_some_and(|h| h == pid) => {
+                    let me = drover_core::runner::pid();
+                    drop(if asked.is_some() {
+                        writeln!(c, "ok {me}")
+                    } else {
+                        writeln!(c, "ok")
+                    });
                     if let Some((mut a, _)) = asked.take() {
                         writeln!(a, "ok {pid}").ok();
                         self.exec.store(true, SeqCst);
                     }
                     return self.halt();
                 }
+                "ready" => drop(writeln!(
+                    c,
+                    "error: pid {} serves here, with no handover to pid {pid}",
+                    drover_core::runner::pid()
+                )),
+                "pid" if asked.is_some() || self.heir.get().is_some() => drop(writeln!(c, "busy")),
+                "pid" => drop(writeln!(c, "pid {}", drover_core::runner::pid())),
                 "handover" => drop(writeln!(c, "error: a handover is under way")),
                 _ => drop(writeln!(c, "error: unknown request {verb:?}")),
             }

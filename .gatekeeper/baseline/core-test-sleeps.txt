@@ -60,7 +60,6 @@ crates/cli/tests/handover.rs: Instant::now( #3
 crates/cli/tests/handover.rs: Instant::now( #4
 crates/cli/tests/handover.rs: Instant::now( #5
 crates/cli/tests/handover.rs: Instant::now( #6
-crates/cli/tests/handover.rs: Instant::now( #7
 crates/cli/tests/handover.rs: thread::sleep( #1
 crates/cli/tests/handover.rs: thread::sleep( #10
 crates/cli/tests/handover.rs: thread::sleep( #11
@@ -73,8 +72,6 @@ crates/cli/tests/handover.rs: thread::sleep( #17
 crates/cli/tests/handover.rs: thread::sleep( #18
 crates/cli/tests/handover.rs: thread::sleep( #19
 crates/cli/tests/handover.rs: thread::sleep( #2
-crates/cli/tests/handover.rs: thread::sleep( #20
-crates/cli/tests/handover.rs: thread::sleep( #21
 crates/cli/tests/handover.rs: thread::sleep( #3
 crates/cli/tests/handover.rs: thread::sleep( #4
 crates/cli/tests/handover.rs: thread::sleep( #5

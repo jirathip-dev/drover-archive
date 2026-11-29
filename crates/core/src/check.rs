@@ -553,7 +553,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
             emit(&ctx.state, cfg, ev)?;
         }
     }
-    health(ctx, cfg, out, &events)?;
+    health(ctx, cfg, out, &events).and_then(|()| crate::update::stop_extra_serves(ctx, cfg, r))?;
     if let Some(a) = &agents {
         leftovers(ctx, cfg, r, a, true)?;
     }

@@ -26,8 +26,9 @@ listener is not the job's pid.
 #1930: one serve at a time. A handover starts one bridge on the listeners; while it is under way, every other
 `handover` ask is answered `a handover is under way` and starts nothing (a bridge itself refuses them until its
 successor arrives). The bridge's `ready` makes the old serve drain and exec in place; that copy's `ready` makes the
-bridge exit. A successor that cannot reach its predecessor, is refused, or is not taken over within
-`[limits] serve_handover_secs` exits instead of serving; the old serve keeps serving, drops the handover after the same
+bridge exit. A successor its predecessor refuses or never answers, or one not taken over within
+`[limits] serve_handover_secs`, exits instead of serving (one whose predecessor is gone, no control socket, takes its
+place); the old serve keeps serving, drops the handover after the same
 `serve_handover_secs` (a later `ready` is answered `the handover timed out`), and a later ask starts a fresh bridge.
 A serve asks for its own memory-cap handover only once it owns the control socket.
 
