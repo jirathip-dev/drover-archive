@@ -8,7 +8,7 @@ use std::sync::Arc;
 mod compare;
 mod facts;
 
-pub(crate) use compare::Tape;
+pub(crate) use compare::drive;
 pub use compare::{compare, waiting, Rows};
 
 /// Issues, by (fleet, issue).

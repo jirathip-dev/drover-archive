@@ -1139,30 +1139,6 @@ fn hold_unread(waits: &mut [(IssueState, Waiting)], unread: &BTreeMap<u64, Strin
     }
 }
 
-fn scan(
-    ctx: &Ctx,
-    cfg: &Config,
-    seen: &dyn Runner,
-    (ev, agents): (&[Event], &[Session]),
-    fleet: &str,
-) -> crate::view::Rows {
-    let upto = ev.iter().map(|e| e.seq).max().unwrap_or_default();
-    if upto <= crate::view::TAIL {
-        return waiting::scan(ctx, cfg, seen, ev, agents, true, Some(fleet));
-    }
-    let tape = crate::view::Tape::record(seen);
-    let ours = waiting::scan(ctx, cfg, &tape, ev, agents, true, Some(fleet));
-    let replay = tape.replay();
-    let same = ours.clone();
-    crate::view::compare(ctx, cfg, ours, || {
-        let seen: Vec<Event> = working(&ctx.state)?.iter().filter(|e| e.seq <= upto).cloned().collect();
-        if seen.iter().map(|e| e.seq).eq(ev.iter().map(|e| e.seq)) {
-            return Ok(same);
-        }
-        Ok(waiting::scan(ctx, cfg, &replay, &seen, agents, true, Some(fleet)))
-    })
-}
-
 fn pass(
     ctx: &Ctx,
     cfg: &Config,
@@ -1231,7 +1207,7 @@ fn pass(
         writeln!(out, "{fleet} hotspots: {e:#}")?;
     }
     let events = working(&ctx.state)?;
-    let mut waits = scan(ctx, cfg, seen, (&events, &agents), fleet);
+    let mut waits = crate::view::drive(ctx, cfg, seen, (&events, &agents), fleet);
     pass::stash(ctx, cfg, fleet, &mut waits);
     let promised = crate::promise::pass(ctx, cfg, fleet, &events, &waits);
     failed(promised, out, fleet, "promises");

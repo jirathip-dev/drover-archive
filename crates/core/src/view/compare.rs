@@ -117,6 +117,42 @@ pub fn compare(ctx: &Ctx, cfg: &Config, ours: Rows, live: impl FnOnce() -> Resul
     ours
 }
 
+pub(crate) fn drive(
+    ctx: &Ctx,
+    cfg: &Config,
+    seen: &dyn Runner,
+    (ev, agents): (&[Event], &[crate::session::Session]),
+    fleet: &str,
+) -> Rows {
+    let upto = ev.iter().map(|e| e.seq).max().unwrap_or_default();
+    if upto <= super::TAIL {
+        return crate::waiting::scan(ctx, cfg, seen, ev, agents, true, Some(fleet));
+    }
+    let tape = Tape::record(seen);
+    let ours = crate::waiting::scan(ctx, cfg, &tape, ev, agents, true, Some(fleet));
+    let replay = tape.replay();
+    let same = ours.clone();
+    compare(ctx, cfg, ours, || {
+        let seen: Vec<Event> = crate::events::working(&ctx.state)?
+            .iter()
+            .filter(|e| e.seq <= upto)
+            .cloned()
+            .collect();
+        if seen.iter().map(|e| e.seq).eq(ev.iter().map(|e| e.seq)) {
+            return Ok(same);
+        }
+        Ok(crate::waiting::scan(
+            ctx,
+            cfg,
+            &replay,
+            &seen,
+            agents,
+            true,
+            Some(fleet),
+        ))
+    })
+}
+
 /// `drover waiting --compare`: each lane row whose line differs between the two views, with both lines; 1 if any. Writes nothing; remove-by: 2026-12-13.
 pub fn waiting(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: Option<&str>) -> Result<i32> {
     let agents = crate::link::sessions(ctx, cfg, r).running();
