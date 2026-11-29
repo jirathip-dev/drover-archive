@@ -95,7 +95,21 @@ pub fn local(ctx: &Ctx, cfg: &Config) -> Vec<PathBuf> {
     listed(cfg, name, None, &ctx.worktrees)
 }
 
-pub(crate) fn cache_env(cfg: &Config, root: &Path) -> Vec<(String, String)> {
+pub(crate) fn lane_caches(
+    ctx: &Ctx,
+    cfg: &Config,
+    f: &crate::config::Fleet,
+    placed: Option<&crate::hosts::Placed>,
+) -> Vec<(String, String)> {
+    let root = placed.map_or(ctx.worktrees.as_path(), |pl| pl.root.as_path());
+    let own = |k: &String| f.env.contains_key(k) || f.shared_cache.contains_key(k);
+    let here = placed.is_none_or(|pl| pl.machine.is_none());
+    (cache_env(cfg, root).into_iter())
+        .filter(|v| here && !own(&v.0))
+        .collect()
+}
+
+fn cache_env(cfg: &Config, root: &Path) -> Vec<(String, String)> {
     let at = |n: &str| root.join(CACHE).join(n).display().to_string();
     let size = cfg
         .hosts
