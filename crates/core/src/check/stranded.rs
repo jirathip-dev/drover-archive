@@ -79,12 +79,20 @@ fn running(ctx: &Ctx, lock: &str) -> String {
     if crate::drive::held(ctx, lock).is_none() {
         return "no pass running".into();
     }
-    let file = ctx.state.with_file_name(format!("{lock}.step"));
-    let at = |m: std::fs::Metadata| m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok();
-    let step = std::fs::read_to_string(&file)
-        .ok()
-        .zip(std::fs::metadata(&file).ok().and_then(at));
-    step.map_or_else(
+    let step = || {
+        let mut f = std::fs::File::open(ctx.state.with_file_name(format!("{lock}.step"))).ok()?;
+        let at = f
+            .metadata()
+            .ok()?
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut f, &mut s).ok()?;
+        Some((s, at))
+    };
+    step().map_or_else(
         || "no error logged: see drive.log".into(),
         |(s, at)| format!("in step {} for {}", s.trim(), age(ctx.now.saturating_sub(at.as_secs()))),
     )

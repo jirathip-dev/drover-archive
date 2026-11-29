@@ -497,3 +497,17 @@ fn drive_stalled_with_no_lock_says_no_pass_is_running() {
         "sendmeter: no drive pass finished for 34m with work due; no pass running"
     );
 }
+
+#[test]
+fn drive_stalled_under_a_held_lock_with_no_step_file_says_no_error_logged() {
+    let why = stalled_reason("drive-stalled-nostep", &|c| {
+        drover::db::take(&c.state, "drive-sendmeter.lock", NOW - 2000, 3600, "sendmeter", &|_| {
+            false
+        })
+        .unwrap();
+    });
+    assert_eq!(
+        why,
+        "sendmeter: no drive pass finished for 34m with work due; no error logged: see drive.log"
+    );
+}
