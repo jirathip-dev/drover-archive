@@ -2040,7 +2040,7 @@ impl<'a> Server<'a> {
             let bl = gh::cached(ctx, "backlog", f, 0).unwrap_or_default();
             let mut open: BTreeMap<String, BacklogIssue> =
                 serde_json::from_value(bl.at("issues").clone()).unwrap_or_default();
-            open.retain(|n, _| n.parse().is_ok_and(|n| !queued(n) && !st.contains_key(&(f.clone(), n))));
+            open.retain(|n, _| n.parse().is_ok_and(|n| queue::unheld(&q, st, f, n)));
             let backlog = bl.at("issues").is_object().then(|| Backlog {
                 issues: open,
                 ago: age(now.saturating_sub(bl.at("ts").as_u64().unwrap_or(now))),

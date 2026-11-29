@@ -1,5 +1,4 @@
 over budget: drover-server serve::tails::tests::the_tails_stay_under_their_bound
-over budget: drover::backlog housekeeping_reads_all_open_issues_then_only_those_updated_since
 over budget: drover::overloaded on_an_overloaded_host_a_listing_that_never_returns_still_marks_the_disk_not_answering
 over budget: drover::overloaded on_an_overloaded_host_a_slow_listing_waits_and_the_git_call_runs
 over budget: drover::overloaded the_refusal_names_the_listings_time_and_the_cpu_idle_and_no_command
