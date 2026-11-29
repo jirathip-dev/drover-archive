@@ -369,18 +369,25 @@ fn conn(c: UnixStream, st: &Mutex<State>, moved: &Condvar) {
     }
 }
 
-fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
-    let name = p["name"].as_str().unwrap_or_default().to_string();
-    if m == "kill" && st.kill_timeouts > 0 {
+fn kill_fault(name: &str, st: &mut State) -> Result<(), RpcError> {
+    if st.kill_timeouts > 0 {
         st.kill_timeouts -= 1;
         return Err(RpcError::new(
             ErrorCode::Io,
             format!("kill {name}: timed out after 10s"),
         ));
     }
-    if m == "kill" && st.kill_fails > 0 {
+    if st.kill_fails > 0 {
         st.kill_fails -= 1;
         return Err(RpcError::new(ErrorCode::Io, format!("kill {name}: permission denied")));
+    }
+    Ok(())
+}
+
+fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
+    let name = p["name"].as_str().unwrap_or_default().to_string();
+    if m == "kill" {
+        kill_fault(&name, st)?;
     }
     let gone = || RpcError::new(ErrorCode::NoSuchTerminal, &name);
     let terms = &mut st.terms;
