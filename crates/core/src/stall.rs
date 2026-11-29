@@ -120,16 +120,12 @@ fn said(ev: &[Event], sessions: &Sessions, sp: &Event, role: &str) -> String {
     format!("{}{hook}", note.unwrap_or_else(|| "nothing".into()))
 }
 
-/// The ladder's prompt to a quiet build lane, after the stop hook's own.
 pub(crate) const PUSH_NUDGE: &str =
     "drover: you are quiet with nothing new pushed: push and `drover turn done`; or `drover turn blocked --why <reason>`.";
-/// The ladder's prompt to a quiet reviewer.
 pub(crate) const VERDICT_NUDGE: &str =
     "drover: your review has no verdict yet: write verdict.md for the PR head and run `drover verdict`.";
-/// The `respawn` why of a lane still quiet `stall_minutes` after its ladder nudge.
 pub(crate) const LADDER_RESPAWN: &str = "stalled after its nudge";
 
-/// Role `role`'s quiet lane climbs the ladder (nudge, respawn, card): the build lane or a reviewer, not verify.
 pub(crate) fn ladders(s: &IssueState, role: &str) -> bool {
     s.build.as_deref() == Some(role) || s.check.as_deref() == Some(role) && role != "verify"
 }
