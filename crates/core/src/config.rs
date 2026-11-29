@@ -801,6 +801,7 @@ pub struct Limits {
     pub check_quiet_minutes: u64,
     pub host_wait_minutes: u64,
     pub card_ttl_minutes: u64,
+    pub stale_lock_minutes: u64,
 }
 
 /// A `deny_commands` entry: a command word or command + subcommand prefix, bare or `{ cmd, why }`.
@@ -948,6 +949,7 @@ impl Default for Limits {
             check_quiet_minutes: 120,
             host_wait_minutes: 30,
             card_ttl_minutes: 15,
+            stale_lock_minutes: 10,
         }
     }
 }
