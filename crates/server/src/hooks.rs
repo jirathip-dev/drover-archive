@@ -67,6 +67,12 @@ pub fn board(ctx: &Ctx, r: &dyn Runner, addr: &str, read_only: bool, handover: b
         },
         Err(e) => return Err(e.into()),
     };
+    let secs = Config::kept(ctx).unwrap_or_default().limits.serve_handover_secs;
+    let sock = crate::update::serve_sock(ctx, l.local_addr()?.port());
+    if let Some(pid) = handover.then(|| crate::update::sock_owner(&sock, secs)).flatten() {
+        drover_core::stderr!("drover serve: pid {pid} serves {addr} with no handover under way; exiting");
+        return Ok(());
+    }
     let mode = if read_only { "read-only view" } else { "phone page" };
     drover_core::stderr!("drover serve: {mode} on http://{}/", l.local_addr()?);
     let hooks = Config::kept(ctx).map(|c| c.serve.hooks_addr()).unwrap_or_default();

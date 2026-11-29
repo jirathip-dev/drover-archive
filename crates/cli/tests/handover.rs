@@ -468,10 +468,15 @@ fn a_serve_on_a_port_an_older_build_holds_has_it_hand_over_to_this_binary() {
         BufReader::new(&asker).read_line(&mut line).unwrap();
         assert_eq!(line, "handover\n");
         drover::runner::hand_fds(&argv, &[std::os::fd::AsRawFd::as_raw_fd(&l)], true).unwrap();
-        let (mut bridge, _) = ctl.accept().unwrap();
-        let mut ready = String::new();
-        BufReader::new(&bridge).read_line(&mut ready).unwrap();
-        let pid = ready.trim().strip_prefix("ready ").unwrap().to_string();
+        let (mut bridge, pid) = loop {
+            let (mut c, _) = ctl.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&c).read_line(&mut line).unwrap();
+            match line.trim().strip_prefix("ready ") {
+                Some(pid) => break (c, pid.to_string()),
+                None => writeln!(c, "error: unknown request {:?}", line.trim()).unwrap(),
+            }
+        };
         writeln!(bridge, "ok").unwrap();
         writeln!(asker, "ok {pid}").unwrap();
         pid
