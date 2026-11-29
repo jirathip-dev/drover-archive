@@ -363,4 +363,8 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "a flow row's loaded host, or one refusing every start, gets this long (#1649)",
     ),
     ("card_ttl_minutes", "a flow row's run card waits this long for approval (#1649)"),
+    (
+        "stale_lock_minutes",
+        "a git lock in a lane's worktree older than this, with no live git there, is removed before spawn (#1932)",
+    ),
 ];
