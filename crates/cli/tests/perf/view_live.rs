@@ -30,7 +30,11 @@ fn spawn(ts: u64, n: u64, role: &str, wt: &str) -> Event {
 }
 
 fn merged(tx: &rusqlite::Transaction, c: &drover::Ctx, n: u64) {
-    let ts = if n % 50 == 0 { NOW - 3_600 } else { NOW - 5 * 86_400 };
+    let ts = if n.is_multiple_of(50) {
+        NOW - 3_600
+    } else {
+        NOW - 5 * 86_400
+    };
     let wt = c
         .worktrees
         .join(format!("sendmeter/issue-{n}"))
@@ -72,7 +76,7 @@ fn merged(tx: &rusqlite::Transaction, c: &drover::Ctx, n: u64) {
             json!({"pr": "1", "merge_sha": "m", "into": "staging"}),
         ),
     );
-    if n % 2 == 0 {
+    if n.is_multiple_of(2) {
         add(
             tx,
             &ev(
@@ -119,7 +123,9 @@ fn live(tx: &rusqlite::Transaction, c: &drover::Ctx, n: u64) {
             ev(ts, Some(n), "parked", json!({"why": "later", "by": "owner"})),
         ],
     };
-    steps.iter().for_each(|e| add(tx, e));
+    for e in &steps {
+        add(tx, e);
+    }
     for k in 0..40 {
         add(
             tx,
@@ -192,11 +198,15 @@ fn fixture(name: &str) -> drover::Ctx {
     drover::events::append(&c.state, &ev(1, None, "note", json!({}))).unwrap();
     let mut db = rusqlite::Connection::open(c.state.with_file_name("state.db")).unwrap();
     let tx = db.transaction().unwrap();
-    (1..=MERGED).for_each(|n| merged(&tx, &c, n));
+    for n in 1..=MERGED {
+        merged(&tx, &c, n);
+    }
     reports(&tx);
     let open: Vec<u64> = (MERGED + 1..=MERGED + LIVE).collect();
     facts(&tx, &open);
-    open.iter().for_each(|n| live(&tx, &c, *n));
+    for n in &open {
+        live(&tx, &c, *n);
+    }
     for i in 0..NOISE {
         add(
             &tx,

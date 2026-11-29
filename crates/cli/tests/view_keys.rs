@@ -164,30 +164,42 @@ fn old(p: &Path) -> Vec<u64> {
     seqs
 }
 
-#[test]
-fn the_keyed_working_set_is_the_old_filters_set_on_three_seeded_logs() {
-    for seed in 0..3 {
-        let p = seeded(&format!("view-keys-{seed}"), seed);
-        let want = old(&p);
-        let got: Vec<u64> = working(&p).unwrap().iter().map(|e| e.seq).collect();
-        assert!(want.len() > 1_000, "seed {seed}: the fixture holds a working set");
-        let only = |a: &[u64], b: &[u64]| {
-            let b: std::collections::BTreeSet<_> = b.iter().collect();
-            a.iter().filter(|s| !b.contains(s)).copied().collect::<Vec<_>>()
-        };
-        let c = rusqlite::Connection::open(p.with_file_name("state.db")).unwrap();
-        for s in only(&got, &want).iter().chain(&only(&want, &got)) {
-            let j: String = c
-                .query_row("SELECT json FROM events WHERE seq = ?1", [s], |r| r.get(0))
-                .unwrap_or_default();
-            eprintln!("DIFF {s} {j}");
-        }
-        assert_eq!(
-            (only(&got, &want), only(&want, &got)),
-            (vec![], vec![]),
-            "seed {seed}: (only keyed, only old)"
-        );
+fn keyed_is_old(seed: u64) {
+    let p = seeded(&format!("view-keys-{seed}"), seed);
+    let want = old(&p);
+    let got: Vec<u64> = working(&p).unwrap().iter().map(|e| e.seq).collect();
+    assert!(want.len() > 1_000, "seed {seed}: the fixture holds a working set");
+    let only = |a: &[u64], b: &[u64]| {
+        let b: std::collections::BTreeSet<_> = b.iter().collect();
+        a.iter().filter(|s| !b.contains(s)).copied().collect::<Vec<_>>()
+    };
+    let c = rusqlite::Connection::open(p.with_file_name("state.db")).unwrap();
+    for s in only(&got, &want).iter().chain(&only(&want, &got)) {
+        let j: String = c
+            .query_row("SELECT json FROM events WHERE seq = ?1", [s], |r| r.get(0))
+            .unwrap_or_default();
+        eprintln!("DIFF {s} {j}");
     }
+    assert_eq!(
+        (only(&got, &want), only(&want, &got)),
+        (vec![], vec![]),
+        "seed {seed}: (only keyed, only old)"
+    );
+}
+
+#[test]
+fn the_keyed_working_set_is_the_old_filters_set_on_seeded_log_0() {
+    keyed_is_old(0);
+}
+
+#[test]
+fn the_keyed_working_set_is_the_old_filters_set_on_seeded_log_1() {
+    keyed_is_old(1);
+}
+
+#[test]
+fn the_keyed_working_set_is_the_old_filters_set_on_seeded_log_2() {
+    keyed_is_old(2);
 }
 
 #[test]
