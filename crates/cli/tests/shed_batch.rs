@@ -202,5 +202,6 @@ fn a_drive_pass_reads_every_crashed_lanes_last_words_on_a_host_over_one_shed_con
             "{a}"
         );
     }
-    assert_eq!(reads, 1, "one shed connect reads every crashed lane's last words");
+    assert_eq!(reads, 0, "the host's script carried every crashed lane's last words");
+    assert!(connects(&f, "script") > 0, "a script read the host");
 }

@@ -29,6 +29,10 @@ pub struct State {
     pub fault: Fault,
     /// The accounts `account.ls` answers with.
     pub accounts: Vec<Value>,
+    /// An old build: `script` is an unknown method.
+    pub no_script: bool,
+    /// Bytes of every answer it wrote, `hello` included.
+    pub sent: usize,
 }
 
 /// A fault the fake link injects into each connection: `Hang` reads and never answers, `Latency` answers late, `Loss(n)` closes the next n unanswered, `Gone` takes the socket away.
@@ -245,7 +249,84 @@ fn answer(st: &Mutex<State>, q: &Request) -> String {
     };
     let id = q.id.clone().unwrap();
     let resp = res.map_or_else(|e| Response::err(id.clone(), e), |v| Response::ok(id.clone(), v));
-    serde_json::to_string(&resp).unwrap()
+    let line = serde_json::to_string(&resp).unwrap();
+    st.sent += line.len() + 1;
+    line
+}
+
+fn script(p: &Value, st: &mut State) -> Result<Value, RpcError> {
+    if st.no_script {
+        return Err(RpcError::new(ErrorCode::MethodNotFound, "script"));
+    }
+    if p["check"] == true {
+        return Ok(json!({"result": null, "logs": [], "calls": 0, "acting": [], "ms": 0}));
+    }
+    assert_eq!(
+        p["code"],
+        drover::session::look::PROGRAM,
+        "the fake runs drover's one program"
+    );
+    let terms: Vec<Value> = st.terms.values().cloned().collect();
+    let mut calls = 1;
+    let mut words = serde_json::Map::new();
+    for t in terms
+        .iter()
+        .filter(|t| t["state"] == "exited" && !t["labels"]["fleet"].is_null())
+    {
+        let (n, said) = last_words(t, st);
+        calls += n;
+        words.insert(t["name"].as_str().unwrap().into(), said);
+    }
+    let kept: Vec<Value> = terms.iter().map(kept_fields).collect();
+    Ok(json!({"result": {"terms": kept, "words": words}, "logs": [], "calls": calls, "acting": [], "ms": 0}))
+}
+
+fn last_words(t: &Value, st: &mut State) -> (u64, Value) {
+    let name = &t["name"];
+    let mut calls = 1;
+    let screen = handle("read", &json!({"name": name, "lines": 5000}), st).ok();
+    let acp = (!t["acp"].is_null()).then(|| {
+        calls += 1;
+        handle("read", &json!({"name": name, "events": true, "n": 20}), st).ok()
+    });
+    let text = screen.map(|s| {
+        let lines: Vec<&str> = s["text"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        lines[lines.len().saturating_sub(3)..].join("\n")
+    });
+    let quiet = ["usage", "session", "resources"];
+    let event = acp.flatten().and_then(|a| {
+        let mut said = a["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| !quiet.contains(&e["event"].as_str().unwrap_or_default()));
+        said.next_back().cloned()
+    });
+    (calls, json!({"text": text, "event": event}))
+}
+
+fn kept_fields(t: &Value) -> Value {
+    let keys = [
+        "name",
+        "labels",
+        "cwd",
+        "keep",
+        "state",
+        "exit",
+        "pid",
+        "reported",
+        "resources",
+        "acp",
+    ];
+    let mut k: serde_json::Map<String, Value> = keys.iter().map(|&f| (f.into(), t[f].clone())).collect();
+    k.insert("cmd".into(), json!([]));
+    Value::Object(k)
 }
 
 fn conn(c: UnixStream, st: &Mutex<State>, moved: &Condvar) {
@@ -295,6 +376,7 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
             terms.insert(name, t.clone());
             Ok(t)
         }
+        "script" => script(p, st),
         "ls" => Ok(json!(terms.values().collect::<Vec<_>>())),
         "events" => Ok(json!({})),
         "account.ls" => Ok(json!(st.accounts)),

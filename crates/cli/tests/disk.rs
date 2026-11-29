@@ -556,7 +556,7 @@ fn two_hosts_saving_one_lane_in_the_same_second_get_two_branches() {
     }
     assert!(!mini.exists() && !air.exists(), "both removed on this tick: {out}");
     assert!(
-        air_shed.methods().contains(&"ls".to_string()),
+        air_shed.methods().iter().any(|m| m == "ls" || m == "script"),
         "the Air's lanes were looked at"
     );
     let (code, again) = run(&c, &r(), &["clean", "--yes"]);

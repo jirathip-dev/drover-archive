@@ -134,7 +134,7 @@ fn clean_auto_update_keeps_the_pass_and_spawns_no_lane() {
         r.0.calls.borrow()
     );
     assert!(
-        sh.methods().iter().all(|m| m == "ls"),
+        sh.methods().iter().all(|m| m == "ls" || m == "script"),
         "no lane touched: {:?}",
         sh.methods()
     );
