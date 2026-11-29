@@ -161,21 +161,20 @@ fn the_usage_docs_script_example_returns_the_blocked_lanes_last_lines_on_a_real_
         return;
     }
     let d = tmpdir("shed-serve");
-    let _serve = Serve(
+    let mut serve = Serve(
         std::process::Command::new("shed")
             .arg("serve")
             .arg("--dir")
             .arg(&d)
-            .stdout(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap(),
     );
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while !shed_at(&d, &["ls"], "").status.success() {
-        assert!(std::time::Instant::now() < deadline, "shed serve never answered");
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
+    let mut ready = String::new();
+    let mut out = std::io::BufReader::new(serve.0.stdout.take().unwrap());
+    std::io::BufRead::read_line(&mut out, &mut ready).unwrap();
+    assert!(ready.starts_with("shed ready "), "{ready:?}");
     for (name, cmd) in [("f-impl-1", "seq 1 20; sleep 60"), ("f-impl-2", "seq 1 20; sleep 60")] {
         let o = shed_at(
             &d,
