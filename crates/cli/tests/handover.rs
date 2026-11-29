@@ -714,7 +714,7 @@ fn two_memory_cap_handovers_in_a_row_leave_one_serve() {
         std::fs::write(&c.config, cfg(100_000)).unwrap();
         assert!(over, "handover {n} asked: {}", log.lock().unwrap());
         assert!(
-            wait_for(60, || pages() >= 1 + 2 * n),
+            wait_for(60, || pages() > 2 * n),
             "handover {n} settled: {}",
             log.lock().unwrap()
         );
