@@ -144,10 +144,7 @@ fn a_handover_fails_no_request_and_loses_no_live_event() {
         .strip_prefix("ok ")
         .unwrap_or_else(|| panic!("{reply}"))
         .to_string();
-    let t = Instant::now();
-    while alive(&bridge) && t.elapsed() < Duration::from_secs(60) {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    wait_for(60, || !alive(&bridge));
     let gone = !alive(&bridge);
     if !gone {
         std::process::Command::new("kill").arg(&bridge).status().unwrap();
@@ -256,17 +253,11 @@ fn a_serve_over_its_memory_limit_hands_over_with_no_failed_request() {
             .cloned()
             .collect::<Vec<_>>()
     };
-    let t = Instant::now();
-    while high().is_empty() && t.elapsed() < Duration::from_secs(30) {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    wait_for(30, || !high().is_empty());
     limit(100_000);
-    let t = Instant::now();
-    while log.lock().unwrap().matches("drover serve: phone page on").count() < 2
-        && t.elapsed() < Duration::from_secs(60)
-    {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    wait_for(60, || {
+        log.lock().unwrap().matches("drover serve: phone page on").count() >= 2
+    });
     std::thread::sleep(Duration::from_millis(2_000));
     stop.store(true, SeqCst);
     poller.join().unwrap();
@@ -511,24 +502,15 @@ fn a_serve_started_by_a_handover_hands_over_again_past_its_memory_limit() {
     let addr = addr_of(&log);
     let port = addr.rsplit_once(':').unwrap().1.parse().unwrap();
     let sock = drover::update::serve_sock(&c, port);
-    let t = Instant::now();
-    while !sock.exists() && t.elapsed() < Duration::from_secs(30) {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    wait_for(30, || sock.exists());
     let Ok(pid) = drover::update::ask_handover(&sock, 60) else {
         p.kill().ok();
         p.wait().ok();
         panic!("no handover: {}", log.lock().unwrap());
     };
-    let t = Instant::now();
-    while alive(&pid) && t.elapsed() < Duration::from_secs(60) {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    wait_for(60, || !alive(&pid));
     let starts = || std::fs::read_to_string(c.state.with_file_name("serve-starts")).unwrap_or_default();
-    let t = Instant::now();
-    while starts().lines().count() < 3 && t.elapsed() < Duration::from_secs(60) {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    wait_for(60, || starts().lines().count() >= 3);
     std::thread::sleep(Duration::from_millis(3_000));
     std::fs::write(&c.config, cfg(1)).unwrap();
     let high = || {
@@ -539,23 +521,14 @@ fn a_serve_started_by_a_handover_hands_over_again_past_its_memory_limit() {
             .cloned()
             .collect::<Vec<_>>()
     };
-    let t = Instant::now();
-    while high().is_empty() && t.elapsed() < Duration::from_secs(30) {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    wait_for(30, || !high().is_empty());
     std::fs::write(&c.config, cfg(100_000)).unwrap();
-    let t = Instant::now();
-    while log.lock().unwrap().matches("phone page on").count() < 5 && t.elapsed() < Duration::from_secs(60) {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    wait_for(60, || log.lock().unwrap().matches("phone page on").count() >= 5);
     std::thread::sleep(Duration::from_millis(1_000));
     let still = p.try_wait().unwrap();
     p.kill().ok();
     p.wait().ok();
-    let t = Instant::now();
-    while !reader.is_finished() && t.elapsed() < Duration::from_secs(60) {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    wait_for(60, || reader.is_finished());
     assert!(
         reader.is_finished(),
         "every bridge exited with the test: {}",
