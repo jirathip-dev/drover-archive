@@ -18,7 +18,6 @@ pub trait Runner: Sync {
     fn run_for(&self, prog: &str, args: &[String], input: &str, _limit: Duration) -> Result<Out> {
         self.run_in(prog, args, input)
     }
-    /// `run_for` that also ends (exit 124) once `stop` answers true; it is asked every poll.
     fn run_until(
         &self,
         prog: &str,
@@ -42,7 +41,6 @@ pub trait Runner: Sync {
         let st = here(&mut Command::new(prog)).args(args).status()?;
         Ok(st.code().or(st.signal().map(|s| 128 + s)).unwrap_or(1))
     }
-    /// `attached` in its own process group, killed (exit 124) at `limit` or once `stop` answers true; it is asked every poll.
     fn attached_until(&self, prog: &str, args: &[String], limit: Duration, stop: &dyn Fn() -> bool) -> Result<i32> {
         use std::os::unix::process::{CommandExt, ExitStatusExt};
         let start = || Ok(here(&mut Command::new(prog)).args(args).process_group(0).spawn()?);
