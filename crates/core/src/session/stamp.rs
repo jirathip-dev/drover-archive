@@ -53,7 +53,10 @@ fn whose(cfg: &Config, labels: &std::collections::BTreeMap<String, String>) -> O
 fn stamp(ctx: &Ctx, events: &[Event], (fleet, issue): (&str, u64), agent: &str, mut d: Value) -> Result<bool> {
     let was = latest(events, agent);
     let same = |k: &str| was.is_some_and(|e| e.val(k) == d.at(k));
-    if same("state") && same("note") && same("cause") {
+    let busy = |v: &Value| v.as_str().is_some_and(|s| Status::word_of(s).busy());
+    if same("state") && same("note") && same("cause")
+        || was.is_some_and(|e| busy(e.val("state"))) && busy(d.at("state"))
+    {
         return Ok(false);
     }
     let word = |v: &Value| v.as_str().filter(|s| *s != "gone").map(Status::word_of);

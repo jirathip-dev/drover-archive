@@ -577,7 +577,7 @@ pub fn asks(state: &Path, fleet: Option<&str>, all: bool) -> Result<Vec<(Event, 
 }
 
 const HEARTBEAT_SECS: u64 = 2 * 86_400;
-const HOT_SECS: u64 = 14 * 86_400;
+const HOT_SECS: u64 = 86_400;
 
 pub fn compact(state: &Path, now: u64) -> Result<(usize, usize)> {
     let dir = state.with_file_name("archive");
@@ -585,7 +585,7 @@ pub fn compact(state: &Path, now: u64) -> Result<(usize, usize)> {
     let done = "ts < ?1 AND (fleet, issue) IN (SELECT fleet, issue FROM states WHERE done > 0)";
     let n = with(state, true, (0, 0), |c| {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let q = "DELETE FROM events WHERE type IN ('drive-pass', 'driven', 'kick') AND ts < ?1";
+        let q = "DELETE FROM events WHERE type IN ('drive-pass', 'driven', 'kick', 'kick-in-flight', 'conflict-predicted', 'pass-slow') AND ts < ?1";
         let gone = tx.execute(q, [now.saturating_sub(HEARTBEAT_SECS)])?;
         let cut = now.saturating_sub(HOT_SECS);
         let old = rows(&tx, done, cut)?;

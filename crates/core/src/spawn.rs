@@ -29,6 +29,11 @@ pub fn role_prompt(role: &str) -> &'static str {
         "triage" => include_str!("../roles/triage.md"),
         "scope" => include_str!("../roles/scope.md"),
         "deps" => concat!(include_str!("../roles/impl.md"), "\n", include_str!("../roles/deps.md")),
+        "prune" => concat!(
+            include_str!("../roles/impl.md"),
+            "\n",
+            include_str!("../roles/prune.md")
+        ),
         "verify" => include_str!("../roles/verify.md"),
         _ => include_str!("../roles/rev.md"),
     }
@@ -44,7 +49,8 @@ fn lane_prompt(f: &Fleet, role: &str) -> String {
 }
 
 fn prompt_kind<'a>(f: &'a Fleet, role: &'a str) -> &'a str {
-    let own = matches!(role, "lesson" | "triage" | "deps" | "scope") || role == "verify" && f.family(role) == "rev";
+    let own =
+        matches!(role, "lesson" | "triage" | "deps" | "prune" | "scope") || role == "verify" && f.family(role) == "rev";
     if own {
         role
     } else {
@@ -230,9 +236,10 @@ impl Plan {
         PathBuf::from(format!("{}.rules.json", self.worktree.display()))
     }
 
-    fn at(&mut self, root: &Path, f: &Fleet) {
-        self.env.extend(shared_target(root, f, &self.agent));
-        self.worktree = root.join(f.repo_name()).join(&self.branch);
+    fn at(&mut self, pl: &crate::hosts::Placed, f: &Fleet) {
+        self.env.extend(shared_target(&pl.root, f, &self.agent));
+        self.env.insert("DROVER_HOST".into(), pl.name.clone());
+        self.worktree = pl.root.join(f.repo_name()).join(&self.branch);
         self.brief = self.worktree.join(".brief.md");
         self.mcp_file = self.worktree.join(".mcp.lane.json");
         self.kick = format!("Read {} and execute it fully.", self.brief.display());
@@ -420,6 +427,15 @@ fn shared_target<'a>(root: &Path, f: &'a Fleet, agent: &str) -> impl Iterator<It
     vars.extend(swift.map(|(k, n)| ((*k).into(), d.join(n).display().to_string())));
     vars.into_iter()
         .filter(|v| !f.env.contains_key(&v.0) && !f.shared_cache.contains_key(&v.0))
+}
+
+fn caches(ctx: &Ctx, cfg: &Config, f: &Fleet, placed: Option<&crate::hosts::Placed>) -> Vec<(String, String)> {
+    let root = placed.map_or(ctx.worktrees.as_path(), |pl| pl.root.as_path());
+    let own = |k: &String| f.env.contains_key(k) || f.shared_cache.contains_key(k);
+    let here = placed.is_none_or(|pl| pl.machine.is_none());
+    (crate::roots::cache_env(cfg, root).into_iter())
+        .filter(|v| here && !own(&v.0))
+        .collect()
 }
 
 /// #1478: a `swift_build` fleet's Swift build folders, each an env var naming a folder in the lane's `.build/<agent>`.
@@ -1068,6 +1084,33 @@ fn add_worktree(r: &dyn Runner, local: &str, p: &Plan, h: &crate::config::Hygien
     Ok(())
 }
 
+fn reopened(
+    ctx: &Ctx,
+    cfg: &Config,
+    on: &crate::hosts::On,
+    (fleet, issue, role): (&str, u64, &str),
+    p: &Plan,
+    local: &str,
+) -> Result<()> {
+    for (path, age) in crate::stale_lock::clear(on, ctx.now, &p.worktree, Path::new(local))? {
+        let d = json!({"role": role, "agent": p.agent, "path": path, "age_secs": age});
+        emit(
+            &ctx.state,
+            cfg,
+            Event::new(ctx.now, fleet, Some(issue), "stale-lock-cleared", d),
+        )?;
+    }
+    if p.family == "rev" {
+        ok(
+            on,
+            "git",
+            &["-C", &p.worktree.to_string_lossy(), "reset", "--hard", &p.base],
+        )?;
+        on.remove(&p.worktree.join("verdict.md")).ok();
+    }
+    Ok(())
+}
+
 pub fn spawn(
     ctx: &Ctx,
     cfg: &Config,
@@ -1111,14 +1154,14 @@ fn start(
     let on = crate::hosts::On::new(r, placed.as_ref().and_then(|pl| pl.machine.as_deref()));
     let (base, r): (&dyn Runner, &dyn Runner) = (r, &on);
     if let Some(pl) = &placed {
-        p.at(&pl.root, f);
-        p.env.insert("DROVER_HOST".into(), pl.name.clone());
+        p.at(pl, f);
         if pl.machine.is_some() {
             p.env.insert("DROVER_OUTBOX".into(), "1".into());
             p.env
                 .insert("DROVER_RULES".into(), p.rules_file().display().to_string());
         }
     }
+    p.env.extend(caches(ctx, cfg, f, placed.as_ref()));
     let hm = placed.as_ref().and_then(|pl| pl.home.as_deref());
     let home = |a: Vec<String>| crate::hosts::rehome(a, hm);
     let wt = p.worktree.to_string_lossy().into_owned();
@@ -1331,7 +1374,7 @@ fn start(
             .iter()
             .filter(|a| a.in_dir(&p.agent, Path::new(owt)))
         {
-            term::close(ctx, &old, &a.name)?;
+            term::let_go(term::close(ctx, &old, &a.name), &event)?;
             if !killed.contains(&a.name.as_str()) {
                 killed.push(&a.name);
             }
@@ -1411,9 +1454,8 @@ fn start(
             }
             c => c?,
         }
-        if p.family == "rev" && reopen {
-            ok(r, "git", &["-C", &wt, "reset", "--hard", &p.base])?;
-            on.remove(&p.worktree.join("verdict.md")).ok();
+        if reopen {
+            reopened(ctx, cfg, &on, (fleet, issue, role), &p, &local)?;
         }
         history = crate::baseline::lane(ctx, cfg, r, (fleet, issue, f), (&p.agent, &p.worktree), wip.as_deref())?;
         if p.family == "rev" || crate::events::STAGES.contains(&p.family) {

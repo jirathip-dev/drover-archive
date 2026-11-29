@@ -164,6 +164,7 @@ flowchart TD
     other -.- k_check_quiet_minutes(["check_quiet_minutes = 120"])
     other -.- k_host_wait_minutes(["host_wait_minutes = 30"])
     other -.- k_card_ttl_minutes(["card_ttl_minutes = 15"])
+    other -.- k_stale_lock_minutes(["stale_lock_minutes = 10"])
 ```
 
 ## History baseline

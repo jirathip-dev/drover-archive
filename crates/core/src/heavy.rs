@@ -57,6 +57,7 @@ struct Part {
     plain: Vec<String>,
     redirs: Vec<String>,
     op: String,
+    group: Vec<Part>,
 }
 
 impl Part {
@@ -84,11 +85,28 @@ impl Part {
         cd.into_iter().chain(flags).chain(joined).collect()
     }
 
+    fn flat(&self) -> Vec<&Part> {
+        match self.group.as_slice() {
+            [] => vec![self],
+            g => g.iter().collect(),
+        }
+    }
+
+    fn cmd(&self) -> String {
+        let inner = |p: &Part| match p.op.as_str() {
+            ")" => p.text(),
+            op => format!("{} {op} ", p.text()),
+        };
+        match self.group.as_slice() {
+            [] => self.words.join(" "),
+            g => g.iter().map(inner).collect(),
+        }
+    }
+
     fn text(&self) -> String {
-        self.words
-            .iter()
-            .chain(&self.redirs)
-            .cloned()
+        let group = (!self.group.is_empty()).then(|| format!("({})", self.cmd()));
+        (group.into_iter())
+            .chain(self.words.iter().chain(&self.redirs).cloned())
             .collect::<Vec<_>>()
             .join(" ")
     }
@@ -103,6 +121,7 @@ struct Line {
     m: String,
     word: bool,
     to: Option<String>,
+    open: Option<usize>,
 }
 
 impl Line {
@@ -115,6 +134,9 @@ impl Line {
         if let Some(op) = self.to.take() {
             self.part.redirs.push(op + &w);
         } else {
+            if !self.part.group.is_empty() {
+                self.why("a subshell");
+            }
             self.part.words.push(w);
             self.part.plain.push(m);
         }
@@ -138,6 +160,36 @@ impl Line {
         if plain {
             self.m.push(c);
         }
+    }
+
+    fn can_open(&self) -> bool {
+        !self.word && self.open.is_none() && self.part.words.is_empty() && self.part.group.is_empty()
+    }
+
+    fn close_group(&mut self) {
+        self.end_part(")");
+        let group = self.parts.split_off(self.open.take().unwrap_or_default());
+        let ops = group.iter().rev().skip(1).all(|p| matches!(p.op.as_str(), "&&" | ";"));
+        if !ops || group.iter().any(|p| !p.redirs.is_empty()) {
+            self.why("a subshell");
+        }
+        self.part.group = group;
+    }
+
+    fn redirect(&mut self, n: Option<char>) -> usize {
+        let fd = if self.word && self.to.is_none() && self.w.chars().all(|c| c.is_ascii_digit()) {
+            self.word = false;
+            self.m.clear();
+            std::mem::take(&mut self.w)
+        } else {
+            self.end_word();
+            String::new()
+        };
+        let mut op = fd + ">";
+        let e = n.filter(|e| matches!(e, '>' | '&' | '|'));
+        op.extend(e);
+        self.to = Some(op);
+        usize::from(e.is_some())
     }
 
     fn parse(cmd: &str) -> Line {
@@ -189,6 +241,8 @@ impl Line {
                         i += 1;
                     }
                 }
+                '(' if l.can_open() => l.open = Some(l.parts.len()),
+                ')' if l.open.is_some() => l.close_group(),
                 '(' | ')' => {
                     l.why("a subshell");
                     l.end_part(";");
@@ -210,22 +264,7 @@ impl Line {
                     docs.push(d);
                 }
                 '<' => l.why("stdin (<)"),
-                '>' => {
-                    let fd = if l.word && l.to.is_none() && l.w.chars().all(|c| c.is_ascii_digit()) {
-                        l.word = false;
-                        l.m.clear();
-                        std::mem::take(&mut l.w)
-                    } else {
-                        l.end_word();
-                        String::new()
-                    };
-                    let mut op = fd + ">";
-                    if let Some(e) = n.filter(|e| matches!(e, '>' | '&' | '|')) {
-                        op.push(e);
-                        i += 1;
-                    }
-                    l.to = Some(op);
-                }
+                '>' => i += l.redirect(n),
                 '&' if n == Some('>') => {
                     l.end_word();
                     i += 1;
@@ -252,22 +291,30 @@ impl Line {
                 '\n' => {
                     l.end_part("\n");
                     for d in docs.drain(..) {
-                        while i < c.len() {
-                            let row: String = c.iter().skip(i).take_while(|&&c| c != '\n').collect();
-                            i += row.chars().count() + 1;
-                            if row.trim() == d {
-                                break;
-                            }
-                        }
+                        i = skip_doc(&c, i, &d);
                     }
                 }
                 c if c.is_whitespace() => l.end_word(),
                 c => l.push(c, true),
             }
         }
+        if l.open.is_some() {
+            l.why("a subshell");
+        }
         l.end_part("");
         l
     }
+}
+
+fn skip_doc(c: &[char], mut i: usize, d: &str) -> usize {
+    while i < c.len() {
+        let row: String = c.iter().skip(i).take_while(|&&c| c != '\n').collect();
+        i += row.chars().count() + 1;
+        if row.trim() == d {
+            break;
+        }
+    }
+    i
 }
 
 fn inside(dir: &str, to: &str) -> bool {
@@ -292,8 +339,7 @@ pub fn hits(p: &str, s: &str) -> bool {
 }
 
 fn matches(ps: &[String], p: &Part) -> bool {
-    let s = p.plain();
-    ps.iter().any(|q| hits(q, &s))
+    p.flat().iter().any(|p| ps.iter().any(|q| hits(q, &p.plain())))
 }
 
 /// The kind whose `[remote.<kind>]` route a fleet's gate checks, done checks and `drover hold` take.
@@ -316,11 +362,16 @@ impl Heavy {
     pub fn gated(&self, cmd: &str) -> bool {
         let line = Line::parse(cmd);
         let ps = self.kinds.get(GATE_KIND).map_or(&[][..], Vec::as_slice);
-        let never = |p: &Part| (self.never.iter()).any(|n| hits(n, &p.plain()) || hits(n, &p.text()));
+        let never = |p: &Part| self.never(p);
         self.routes.contains_key(GATE_KIND)
             && line.unsplit.is_none()
             && line.parts.iter().any(|p| matches(ps, p))
             && !line.parts.iter().any(never)
+    }
+
+    fn never(&self, p: &Part) -> bool {
+        let one = |p: &&Part| (self.never.iter()).any(|n| hits(n, &p.plain()) || hits(n, &p.text()));
+        p.flat().iter().any(one)
     }
 
     /// Gate check `cmd` as a shell line: under `exe heavy` on the `cargo` route's build machines from worktree `dir` when `gated`, else unchanged.
@@ -390,7 +441,7 @@ impl Heavy {
         };
         let line = Line::parse(cmd);
         let ps = self.kinds.get(kind).map_or(&[][..], Vec::as_slice);
-        let never = |p: &Part| (self.never.iter()).any(|n| hits(n, &p.plain()) || hits(n, &p.text()));
+        let never = |p: &Part| self.never(p);
         let routed: Vec<bool> = line.parts.iter().map(|p| matches(ps, p) && !never(p)).collect();
         let (mut prev, mut piped, mut split) = ("", false, false);
         for (p, r) in line.parts.iter().zip(&routed) {
@@ -401,7 +452,12 @@ impl Heavy {
         if !routed.contains(&true) {
             return here;
         }
-        let away = line.parts.iter().flat_map(Part::dirs).any(|to| !inside(dir, to));
+        let away = line
+            .parts
+            .iter()
+            .flat_map(Part::flat)
+            .flat_map(Part::dirs)
+            .any(|to| !inside(dir, to));
         let why = line.unsplit.or(piped.then_some("a pipe"));
         if let Some(why) = why.or(away.then_some("another checkout")) {
             return format!("echo 'heavy: {why} in the line, running here' >&2; {here}");
@@ -411,7 +467,7 @@ impl Heavy {
         }
         let part = |(p, on): (&Part, &bool)| {
             let t = match on {
-                true => [self.slot(exe, kind, Some((r, dir)), &p.words.join(" "))]
+                true => [self.slot(exe, kind, Some((r, dir)), &p.cmd())]
                     .into_iter()
                     .chain(p.redirs.iter().cloned())
                     .collect::<Vec<_>>()

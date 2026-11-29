@@ -1,0 +1,20 @@
+about = "the debug suite's shard 1 of 4 by scripts/test-shards.sh (#1162, #1548), each test within the [tests] budget with its own slow list (#1763), and no fleet-test-* temp dir left behind, pass or fail (#535); a quiet host's: CI runs it"
+fix = "fix the failing or slow test the log names; a test left over budget is a [tests] soak file's or made faster"
+budget_secs = 900
+leg = "test-1"
+setup = ["rust", "node"]
+needs = ["quiet-host"]
+run = '''
+set -u
+export CARGO_PROFILE_DEV_DEBUG=line-tables-only
+targets=$(scripts/test-shards.sh 1) || exit 2
+status=0
+{tool:cargo-nextest} nextest run --locked --no-fail-fast --profile ci --workspace $targets {only} || status=$?
+left=$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'fleet-test-*')
+if [ -n "$left" ]; then echo "test temp dirs left behind:"; echo "$left"; exit 1; fi
+exit "$status"
+'''
+
+[timed]
+runner = "nextest"
+junit = "target/nextest/ci/junit.xml"

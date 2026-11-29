@@ -882,3 +882,115 @@ fn a_new_lane_worktree_leaves_out_docs_archive_unless_opted_out() {
     let off = "[fleet.sendmeter.hygiene]\ndocs_trust = []\n\n[limits]";
     assert_eq!(sparse(off, "sparse-off"), None);
 }
+
+#[test]
+fn a_host_with_cache_size_gives_its_lanes_sccache_and_pnpms_store_under_its_root() {
+    let caches = |hosts: &str| {
+        let c = ctx(&tmpdir("spawn-caches"), &(CONFIG.to_string() + hosts));
+        let _sh = on_shed(&c);
+        let keys = [
+            "RUSTC_WRAPPER=",
+            "SCCACHE_DIR=",
+            "SCCACHE_CACHE_SIZE=",
+            "npm_config_store_dir=",
+        ];
+        let w = raw_export(&plan(&c, &shed_fake(), "impl"));
+        w.into_iter()
+            .filter(|w| keys.iter().any(|k| w.starts_with(k)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        caches("\n[hosts.mini]\nroot = \"/c\"\ncache_size = \"40G\"\n"),
+        [
+            "RUSTC_WRAPPER='sccache'",
+            "SCCACHE_CACHE_SIZE='40G'",
+            "SCCACHE_DIR='/c/.cache/sccache'",
+            "npm_config_store_dir='/c/.cache/pnpm'"
+        ]
+    );
+    assert_eq!(caches("\n[hosts.mini]\nroot = \"/c\"\n"), Vec::<String>::new());
+}
+
+struct Locked<'a>(&'a Fake, std::path::PathBuf);
+
+impl Locked<'_> {
+    fn git(&self, prog: &str, args: &[String]) -> Option<drover::runner::Out> {
+        let reset = prog == "git" && args.iter().any(|a| a == "reset");
+        (reset && self.1.exists()).then(|| drover::runner::Out {
+            code: 128,
+            stdout: String::new(),
+            stderr: format!("fatal: Unable to create '{}': File exists.\n", self.1.display()),
+        })
+    }
+}
+
+impl drover::runner::Runner for Locked<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
+        self.git(prog, args).map_or_else(|| self.0.run(prog, args), Ok)
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<drover::runner::Out> {
+        self.git(prog, args)
+            .map_or_else(|| self.0.run_in(prog, args, input), Ok)
+    }
+    fn sleep(&self, secs: u64) {
+        self.0.sleep(secs);
+    }
+}
+
+fn rev_with_lock(name: &str, age: u64) -> (drover::Ctx, Fake, std::path::PathBuf, Result<String, String>) {
+    let d = tmpdir(name);
+    let local = d.join("local");
+    let c = ctx(
+        &d,
+        &CONFIG.replace("/tmp/does-not-matter/sendmeter", &local.to_string_lossy()),
+    );
+    let wt = c.worktrees.join("sendmeter/rev-12-r1");
+    let gitdir = local.join(".git/worktrees/rev-12-r1");
+    std::fs::create_dir_all(&wt).unwrap();
+    std::fs::create_dir_all(&gitdir).unwrap();
+    std::fs::write(wt.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
+    let lock = gitdir.join("index.lock");
+    let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(c.now - age);
+    std::fs::File::create(&lock).unwrap().set_modified(at).unwrap();
+    let _sh = on_shed(&c);
+    let r = shed_fake()
+        .reply("gh issue view 12", r#"{"title":"t","body":"b"}"#)
+        .reply("lsof ", "")
+        .reply("ps ", "")
+        .reply(&format!("git -C {} rev-list", wt.display()), "0\n")
+        .reply("git -C", "");
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    let locked = Locked(&r, lock.clone());
+    let with = drover::shed::With(&locked, cfg.shed().unwrap());
+    let mut out = Vec::new();
+    let o = drover::spawn::Opts::default();
+    let res = drover::spawn::spawn(&c, &cfg, &with, &mut out, ("sendmeter", 12, "rev"), &o);
+    let out = String::from_utf8_lossy(&out).into_owned();
+    let res = res.map(|_| out).map_err(|e| format!("{e:#}"));
+    (c, r, lock, res)
+}
+
+#[test]
+fn a_rev_reopen_clears_a_stale_index_lock_and_starts() {
+    let (c, r, lock, res) = rev_with_lock("stale-lock", 3600);
+    assert!(res.is_ok(), "{res:?} {:?}", r.calls.borrow());
+    assert!(!lock.exists(), "the stale lock is gone");
+    let ev = read(&c.state).unwrap();
+    let cleared = ev
+        .iter()
+        .find(|e| e.kind == "stale-lock-cleared")
+        .expect("stale-lock-cleared logged");
+    assert_eq!(cleared.str("path"), Some(lock.to_string_lossy().as_ref()));
+    assert_eq!(cleared.data["age_secs"], json!(3600));
+    assert!(ev.iter().any(|e| e.kind == "spawn" && e.str("role") == Some("rev")));
+}
+
+#[test]
+fn a_fresh_index_lock_is_left_and_the_rev_spawn_names_it() {
+    let (c, _r, lock, res) = rev_with_lock("fresh-lock", 60);
+    let err = res.expect_err("a fresh lock fails the spawn");
+    assert!(err.contains(&format!("{}': File exists", lock.display())), "{err}");
+    assert!(lock.exists(), "a fresh lock stays");
+    let ev = read(&c.state).unwrap();
+    assert!(!ev.iter().any(|e| e.kind == "stale-lock-cleared" || e.kind == "spawn"));
+}
