@@ -172,6 +172,18 @@ fn a_blocker_outside_the_ac_is_refused_and_follow_ups_are_recorded() {
     );
 }
 
+#[test]
+fn a_dead_control_blocks_with_its_rev_rule_as_proof() {
+    let rule = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../roles/rev.md")).unwrap();
+    let line = rule.lines().find(|l| l.contains("blocking [dead-control]")).unwrap();
+    let body = format!(
+        "FAIL\n- blocking [dead-control] web/src/row.ts:12: the chevron row opens nothing\n  Proof: spec\n  > {}\n  web/src/row.ts:12\n",
+        line.trim_start_matches("- ")
+    );
+    let (code, out, c) = verdict("FAIL", &body);
+    assert_eq!((code, verdicts(&c)), (0, 1), "{out}");
+}
+
 fn round(c: &drover::Ctx, d: &std::path::Path, k: u64, body: &str) -> String {
     let sha = format!("{k}").repeat(40);
     for (ts, role) in [(k * 10 + 1, "impl"), (k * 10 + 2, "rev")] {

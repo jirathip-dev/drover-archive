@@ -27,7 +27,10 @@ podman, `supabase start`, …); the lane hook refuses them, and so must the reci
      and, per approved PNG, `-<w>-diff.png` with its percentage. Each blocking line is `FAIL …`.
    - **iOS:** `sim-task` boots, drives and screenshots the simulator; diff each shot against its
      approved PNG with `node .verify-browser.mjs diff <shot> <approved> [threshold %]`.
-5. Tear the app down as Launch says.
+5. Dead controls (#1849): on the 1440 and 390 runs, tap every control on the screens the PR touches (no
+   others), found as the recipe's Drive / Feature map says, and screenshot before and after each tap. Skip
+   the controls the recipe lists as meant to be inert.
+6. Tear the app down as Launch says.
 
 ## Verdict
 
@@ -37,6 +40,9 @@ podman, `supabase start`, …); the lane hook refuses them, and so must the reci
 - Any console error or failed request (a network failure, a 4xx or 5xx) during the run is a
   blocking finding, `Proof: run` with the captured line, unless the recipe's `Known noise` list
   names it. Warnings and a11y issues are notes.
+- A tapped control with no visible effect (no navigation, no state change, no sheet or menu, no request)
+  is a blocking `[dead-control]` finding, `Proof: run` listing each dead control by its selector or label
+  with its before and after screenshot paths.
 - A finding counts only if your run shows it: each blocking finding's proof is `Proof: run` with
   the command and its output, or the screenshot path beside the design PNG it differs from.
 - List every screenshot by its path relative to your worktree (`shots/home-1440.png`), one per
