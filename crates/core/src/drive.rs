@@ -75,7 +75,7 @@ fn take(ctx: &Ctx, r: &dyn Runner, key: &str, secs: u64, data: &str) -> Option<L
     crate::db::take(&ctx.state, key, now, secs, data, &dead).map(|l| Lock(ctx.state.clone(), l))
 }
 
-fn held(ctx: &Ctx, key: &str) -> Option<crate::db::Lease> {
+pub(crate) fn held(ctx: &Ctx, key: &str) -> Option<crate::db::Lease> {
     let mut all = crate::db::leases(&ctx.state, key).into_iter();
     all.find(|l| l.key == key && l.expires_at > ctx.now)
 }
