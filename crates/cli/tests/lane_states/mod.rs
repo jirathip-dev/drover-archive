@@ -232,3 +232,61 @@ fn a_drive_pass_over_a_busy_lane_now_running_appends_no_lane_state() {
         .collect();
     assert_eq!(states, ["working", "done"]);
 }
+
+struct Saves<'a>(Push<'a>, &'a FakeShed);
+
+impl Runner for Saves<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
+        if prog == "git" && args.iter().any(|a| a == "push") && args.iter().any(|a| a.contains("wip/")) {
+            self.1.lock().seen.push(("wip-push".into(), json!({})));
+        }
+        self.0.run(prog, args)
+    }
+    fn sleep(&self, _: u64) {}
+}
+
+#[test]
+fn a_supersede_whose_pane_close_times_out_starts_the_new_lane_and_drive_stops_the_old_pane() {
+    let (c, b, f, wt, _) = acp_lane("close-timeout");
+    let r1 = "sendmeter-impl-12-r1";
+    let sp = json!({"role": "impl", "agent": r1, "harness": "claude", "pane": r1, "runtime": "shed-acp",
+        "worktree": wt, "branch": "issue-12"});
+    drover::events::append(&c.state, &Event::new(c.now + 10, "sendmeter", Some(12), "spawn", sp)).unwrap();
+    b.exit("sendmeter-impl-12");
+    git(&wt, &["commit", "-q", "--allow-empty", "-m", "unpushed"]);
+    b.lane(r1, "idle", wt.to_str().unwrap());
+    b.lock().kill_timeouts = 4;
+    let cli = Saves(Push(b.cli(&f), wt.clone()), &b);
+    let (code, out) = run(
+        &later(&c, 20),
+        &cli,
+        &["spawn", "sendmeter", "12", "impl", "--supersede"],
+    );
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        b.has("sendmeter-impl-12") && b.has(r1),
+        "the new lane runs beside the old pane"
+    );
+    let failed = logged(&c, "pane-close-failed");
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(failed[0].str("pane"), Some(r1));
+    assert!(failed[0].str("error").unwrap().contains("timed out"), "{failed:?}");
+    let m = b.methods();
+    let at = |name: &str| m.iter().position(|x| x == name).unwrap();
+    assert!(at("wip-push") < at("kill"), "work saved before the close: {m:?}");
+    assert_eq!(
+        m.iter().filter(|x| *x == "kill").count(),
+        4,
+        "each close retried once: {m:?}"
+    );
+    drive_at(&c, &cli, 60);
+    assert!(!b.has(r1), "the next drive pass stops the old pane");
+    assert!(b.has("sendmeter-impl-12"));
+    let closed = logged(&c, "lane-closed");
+    assert!(
+        closed
+            .iter()
+            .any(|e| e.str("agent") == Some(r1) && e.str("why") == Some("lane-dup")),
+        "{closed:?}"
+    );
+}
