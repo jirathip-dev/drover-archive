@@ -846,7 +846,7 @@ fn a_merge_closes_each_issue_its_pr_body_names_and_skips_one_with_its_own_open_p
 }
 
 #[test]
-fn a_merge_files_each_follow_up_once_as_a_queued_issue_linking_the_pr() {
+fn a_merge_appends_each_follow_up_once_to_the_fleet_digest_and_queues_nothing() {
     let (d, c) = setup("follow-ups", CONFIG, &[]);
     let rev = json!({"role": "rev", "agent": "sendmeter-rev-12", "branch": "issue-12"});
     append(&c.state, &Event::new(15, "sendmeter", Some(12), "spawn", rev)).unwrap();
@@ -875,44 +875,37 @@ fn a_merge_files_each_follow_up_once_as_a_queued_issue_linking_the_pr() {
         &Event::new(41, "sendmeter", Some(12), "follow-up-filed", filed),
     )
     .unwrap();
-    let r = pr("staging", &green())
-        .once(
-            "gh issue create",
-            0,
-            "https://github.com/jirathip-dev/sendmeter/issues/41\n",
-        )
-        .once(
-            "gh issue create",
-            0,
-            "https://github.com/jirathip-dev/sendmeter/issues/42\n",
-        );
+    let old = "- [ ] [bug] src/z.rs:1: older (from #3 PR #4 at abcdef0, 1970-01-02)";
+    let digest = json!([{"number": 77, "title": "follow-ups: sendmeter", "body": format!("Dropped: 2\n\n{old}\n")},
+                        {"number": 78, "title": "follow-ups: sendmeter-2", "body": ""}]);
+    let r = pr("staging", &green()).once(
+        "gh issue list -R jirathip-dev/sendmeter --state open --search \"follow-ups: sendmeter\" in:title",
+        0,
+        &digest.to_string(),
+    );
     let (exit, out) = run(&c, &r, &["merge", "sendmeter", "12"]);
     assert_eq!(exit, 0, "{out}");
+    assert!(out.contains("follow-ups: 2 lines to sendmeter#77"), "{out}");
     let calls = r.calls.borrow();
-    let creates: Vec<&String> = calls.iter().filter(|c| c.starts_with("gh issue create")).collect();
-    assert_eq!(creates.len(), 2, "one per finding, none twice at one head: {creates:?}");
-    assert_eq!(
-        creates[0].as_str(),
-        format!(
-            "gh issue create -R jirathip-dev/sendmeter --title follow-up #12: [tests] src/a.rs:3: no edge case \
---body Follow-up from PR #34 (#12) at `{HEAD}`, filed by `drover merge`:\n\n- [tests] src/a.rs:3: no edge case\n"
-        )
-    );
+    assert!(!calls.iter().any(|c| c.starts_with("gh issue create")), "{calls:?}");
+    let edits: Vec<&String> = calls.iter().filter(|c| c.starts_with("gh issue edit")).collect();
+    assert_eq!(edits.len(), 1, "{edits:?}");
+    let e = edits[0].as_str();
     assert!(
-        creates[1].contains("--title follow-up #12: [style] src/b.rs:9: long fn"),
-        "{}",
-        creates[1]
+        e.starts_with("gh issue edit 77 -R jirathip-dev/sendmeter --body "),
+        "{e}"
     );
+    let new = "- [ ] [tests] src/a.rs:3: no edge case (from #12 PR #34 at 1111111, 1970-01-12)\n\
+- [ ] [style] src/b.rs:9: long fn (from #12 PR #34 at 1111111, 1970-01-12)\n";
+    assert!(e.contains(&format!("Dropped: 2\n\n{old}\n{new}")), "{e}");
+    assert!(!e.contains("README.md"), "filed once at this head already: {e}");
     let all = read(&c.state).unwrap();
-    let queued: Vec<u64> = drover::queue::replay(&all, "sendmeter")
-        .iter()
-        .map(|i| i.issue)
-        .collect();
-    assert_eq!(queued, vec![41, 42]);
-    let logged = all
+    assert!(drover::queue::replay(&all, "sendmeter").is_empty());
+    let logged: Vec<_> = all
         .iter()
         .filter(|e| e.kind == "follow-up-filed" && e.str("pr") == Some("34"))
-        .count();
-    assert_eq!(logged, 2);
+        .collect();
+    assert_eq!(logged.len(), 2);
+    assert!(logged.iter().all(|e| e.data["digest"] == 77), "{logged:?}");
     assert_eq!(fold(&all)[&("sendmeter".to_string(), 12)].state, "merged");
 }
