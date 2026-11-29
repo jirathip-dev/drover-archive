@@ -1138,6 +1138,27 @@ fn hold_unread(waits: &mut [(IssueState, Waiting)], unread: &BTreeMap<u64, Strin
     }
 }
 
+fn scan(
+    ctx: &Ctx,
+    cfg: &Config,
+    seen: &dyn Runner,
+    (ev, agents): (&[Event], &[Session]),
+    fleet: &str,
+) -> crate::view::Rows {
+    let ours = waiting::scan(ctx, cfg, seen, ev, agents, true, Some(fleet));
+    crate::view::compare(ctx, cfg, ours, || {
+        Ok(waiting::scan(
+            ctx,
+            cfg,
+            seen,
+            &working(&ctx.state)?,
+            agents,
+            false,
+            Some(fleet),
+        ))
+    })
+}
+
 fn pass(
     ctx: &Ctx,
     cfg: &Config,
@@ -1206,7 +1227,7 @@ fn pass(
         writeln!(out, "{fleet} hotspots: {e:#}")?;
     }
     let events = working(&ctx.state)?;
-    let mut waits = waiting::scan(ctx, cfg, seen, &events, &agents, true, Some(fleet));
+    let mut waits = scan(ctx, cfg, seen, (&events, &agents), fleet);
     pass::stash(ctx, cfg, fleet, &mut waits);
     let promised = crate::promise::pass(ctx, cfg, fleet, &events, &waits);
     failed(promised, out, fleet, "promises");

@@ -981,7 +981,7 @@ pub fn gate(ctx: &Ctx, cfg: &Config, on: &On) -> (Host, Option<(&'static str, St
     }
     let load = hs.cpu_idle.is_some_and(|x| x < lim.min_cpu_idle);
     let hog = || {
-        let dirs = lane_dirs(&crate::events::read(&ctx.state).unwrap_or_default(), on.machine);
+        let dirs = lane_dirs(&working(&ctx.state).unwrap_or_default(), on.machine);
         let (lane, share, top) = host::lane_cpu(on, &dirs).into_iter().next()?;
         Some(format!("; {lane} holds {share:.0}% ({top})"))
     };

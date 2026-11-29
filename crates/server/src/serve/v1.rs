@@ -711,7 +711,8 @@ fn qset(ctx: &Ctx, f: &BTreeMap<String, String>) -> Result<String> {
 }
 
 fn issue(ctx: &Ctx, fleet: &str, n: u64) -> IssueView {
-    let ev = crate::events::since(&ctx.state, &["spawn", "verdict", "why", "pending-action"], 0).unwrap_or_default();
+    let ev = crate::events::issue(&ctx.state, (fleet, n), &["spawn", "verdict", "why", "pending-action"])
+        .unwrap_or_default();
     let mut shots: Vec<String> = crate::verify::served(&ev, (fleet, n), None)
         .into_iter()
         .map(|x| x.0)
