@@ -359,7 +359,7 @@ fn verdict(
         Some(why) => Err(anyhow::anyhow!(why)),
         None => check::reap(ctx, cfg, r, Some(e), (fleet, Some(issue)), wt)
             .and_then(|_| check::remove(r, cfg, fleet, wt))
-            .and_then(|()| term::close(ctx, r, pane).map(drop)),
+            .and_then(|_| term::close(ctx, r, pane).map(drop)),
     };
     let kind = if gone.is_ok() { "lane-closed" } else { "lane-kept" };
     let reason = gone.map_or_else(|why| format!("{wt}: {why:#}"), |()| "verdict recorded".into());
