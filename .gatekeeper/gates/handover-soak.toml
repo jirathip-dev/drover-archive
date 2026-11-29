@@ -1,0 +1,11 @@
+about = "serve's memory-cap handover end to end, nightly (#1930): two handovers in a row leave one serve, a bridge that never sends ready exits within serve_handover_secs and a later handover succeeds"
+fix = "keep one serve per port: a handover under way waits, a failed bridge exits, the old serve clears its under-way state"
+budget_secs = 600
+leg = "release"
+when = "nightly"
+setup = ["rust", "node"]
+needs = ["quiet-host"]
+paths = ["crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "assets/**", "demo/**", "web/dist/**"]
+run = '''
+cargo test --release --locked --test handover_soak -- --nocapture --test-threads=1
+'''
