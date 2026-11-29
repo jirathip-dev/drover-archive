@@ -22,12 +22,14 @@ use std::sync::Arc;
 
 mod fire;
 mod idle;
+mod remove;
 mod settle;
 mod stranded;
 mod sweep;
 mod unset;
 
 use idle::{busy, idle, Idle};
+pub use remove::remove;
 use sweep::{disabled, sweep_off};
 pub use sweep::{drop_scratch, sweep, Sweep};
 
@@ -998,21 +1000,13 @@ pub fn clean_all(
             writeln!(out, "would remove {shown} (pane {pane}, {}#{n} {why})", e.fleet)?;
             continue;
         }
-        let unstuck = match remove(&on, cfg, &e.fleet, wt) {
-            Ok(u) => u,
-            Err(err) => {
-                let orphan = crate::roots::skip(ctx, cfg, e) == Some("off-root");
-                tally(out, (&shown, orphan), e, &err, &mut tallies)?;
-                continue;
-            }
+        let Some(unstuck) = remove::tallied((ctx, cfg, out), &on, e, (wt, &shown), &mut tallies)? else {
+            continue;
         };
         if !pane.is_empty() {
             term::close(ctx, &on, pane).ok();
         }
-        let mut d = json!({"worktree": wt, "pane": pane, "why": why});
-        if let Some(u) = unstuck {
-            d.put("unstuck", u.into());
-        }
+        let mut d = json!({"worktree": wt, "pane": pane, "why": why, "unstuck": unstuck});
         if on.machine.is_none() {
             crate::providers::remove_tmp(&stray_roots(cfg), wt);
             if let Some(f) = crate::heavy::forget(r, wt) {
@@ -1083,24 +1077,6 @@ pub fn clean_all(
 fn pr_head<'a>(events: &'a [Event], fleet: &str, n: u64) -> Option<&'a str> {
     let m = events.iter().rfind(|m| m.is("merged", fleet, n))?;
     m.str("verdict_sha").filter(|s| !s.is_empty())
-}
-
-fn tally(
-    out: &mut dyn Write,
-    (shown, orphan): (&str, bool),
-    e: &Event,
-    err: &anyhow::Error,
-    tallies: &mut (usize, usize),
-) -> Result<()> {
-    let dirty = format!("{err:#}").contains("contains modified or untracked files");
-    *if dirty { &mut tallies.0 } else { &mut tallies.1 } += 1;
-    let what = if dirty { "keep" } else { "failed" };
-    let agent = e.str("agent").unwrap_or_default();
-    Ok(writeln!(
-        out,
-        "{what} {shown}: {err:#} → drover clean --lane {agent}{}",
-        if orphan { " --orphans" } else { "" }
-    )?)
 }
 
 const IDLE: &str = "idle-merged";
@@ -1843,46 +1819,6 @@ fn closed_in<'a>(
             |c| c.into_iter().map(|c| c.0).collect(),
         )
     })
-}
-
-/// Remove worktree `wt`, forced: its caller found nothing unsaved there, or saved it to `wip/`; what is left is lane scratch; a folder git no longer lists goes as a folder (`unlisted`), one left locked `initializing` is unlocked first (`unlocked`).
-pub fn remove(r: &On, cfg: &Config, fleet: &str, wt: &str) -> Result<Option<&'static str>> {
-    for f in own_files() {
-        r.remove(&Path::new(wt).join(f)).context(format!("removing {f}"))?;
-    }
-    for d in SHOT_DIRS.iter().map(|d| Path::new(wt).join(d)) {
-        match r.machine {
-            None if d.is_dir() => std::fs::remove_dir_all(&d).context(format!("removing {}", d.display()))?,
-            None => {}
-            Some(_) => drop(ok(r, "rm", &["-rf", &d.to_string_lossy()])?),
-        }
-    }
-    let local = match r.machine {
-        None => cfg.fleet(fleet)?.local_path().to_string_lossy().into_owned(),
-        Some(_) => wt.into(),
-    };
-    let rm = ["-C", &local, "worktree", "remove", "--force", wt];
-    let Err(err) = ok(r, "git", &rm) else {
-        return Ok(None);
-    };
-    let why = format!("{err:#}");
-    let prune = ["-C", &local, "worktree", "prune"];
-    if why.contains("is not a working tree") {
-        if r.machine.is_none() {
-            std::fs::remove_dir_all(wt).context(format!("removing {wt}"))?;
-            ok(r, "git", &prune)?;
-        } else {
-            ok(r, "git", &prune).ok();
-            ok(r, "rm", &["-rf", wt])?;
-        }
-        return Ok(Some("unlisted"));
-    }
-    if why.contains("lock reason: initializing") {
-        ok(r, "git", &["-C", &local, "worktree", "unlock", wt])?;
-        ok(r, "git", &rm)?;
-        return Ok(Some("unlocked"));
-    }
-    Err(err)
 }
 
 fn spawned<'a>(events: &'a [Event], agent: &str, host: Option<&str>) -> Result<&'a Event> {
