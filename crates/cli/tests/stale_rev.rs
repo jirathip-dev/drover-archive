@@ -23,7 +23,7 @@ fn at(c: &drover::Ctx, now: u64) -> drover::Ctx {
     drover::Ctx { now, ..c.clone() }
 }
 
-fn stuck(name: &str) -> (drover::Ctx, FakeShed) {
+fn stuck(name: &str, pin: Option<&str>) -> (drover::Ctx, FakeShed) {
     let c = ctx(&tmpdir(name), CONFIG);
     let sh = FakeShed::attached(&c);
     let impl_ = json!({"role": "impl", "agent": "sendmeter-impl-12", "branch": "issue-12"});
@@ -42,6 +42,9 @@ fn stuck(name: &str) -> (drover::Ctx, FakeShed) {
     d["workspace"] = json!("");
     d["worktree"] = json!(wt);
     d["branch"] = json!("rev-12-r2");
+    if let Some(pin) = pin {
+        d["sha"] = json!(pin);
+    }
     ev(&c, 60, "spawn", d);
     ev(&c, 70, "spawn", impl_);
     ev(&c, 80, "pushed", json!({"sha": HEAD}));
@@ -78,7 +81,7 @@ const QUIET: &str = "Reading crates/core/src/drive.rs\n> ";
 
 #[test]
 fn a_live_reviewer_quiet_two_hours_without_a_verdict_is_replaced_in_the_same_round() {
-    let (c, sh) = stuck("stale-rev");
+    let (c, sh) = stuck("stale-rev", None);
     let t0 = 1_000_000;
     let r = fake(&sh, QUIET);
     let out = drive(&at(&c, t0), &r);
@@ -102,7 +105,7 @@ fn a_live_reviewer_quiet_two_hours_without_a_verdict_is_replaced_in_the_same_rou
 
 #[test]
 fn a_reviewer_whose_shed_status_changed_is_not_replaced() {
-    let (c, sh) = stuck("stale-rev-busy");
+    let (c, sh) = stuck("stale-rev-busy", None);
     let t0 = 1_000_000;
     drive(&at(&c, t0), &fake(&sh, QUIET));
     let r = fake(&sh, QUIET);
@@ -118,7 +121,7 @@ fn a_reviewer_whose_shed_status_changed_is_not_replaced() {
 
 #[test]
 fn a_reviewer_mid_tool_call_is_not_replaced() {
-    let (c, sh) = stuck("stale-rev-tool");
+    let (c, sh) = stuck("stale-rev-tool", None);
     let t0 = 1_000_000;
     drive(&at(&c, t0), &fake(&sh, QUIET));
     let open = json!({"sendmeter-rev-12-r2": {"turn": true, "tools": {"t7": "cargo test"}}});
@@ -127,30 +130,6 @@ fn a_reviewer_mid_tool_call_is_not_replaced() {
     let out = drive(&at(&c, t0 + 121 * 60), &r);
     assert!(kinds(&c, "rev-stale-replaced").is_empty(), "{out}");
     assert_eq!(starts(&sh), 0, "{out}");
-}
-
-fn pinned(name: &str, sha: &str) -> (drover::Ctx, FakeShed) {
-    let c = ctx(&tmpdir(name), CONFIG);
-    let sh = FakeShed::attached(&c);
-    let impl_ = json!({"role": "impl", "agent": "sendmeter-impl-12", "branch": "issue-12"});
-    ev(&c, 10, "spawn", impl_.clone());
-    ev(&c, 20, "pushed", json!({"sha": "a".repeat(40)}));
-    let rev = |r: u32| json!({"role": "rev", "stage": "rev", "check": true, "agent": format!("sendmeter-rev-12-r{r}")});
-    ev(&c, 21, "spawn", rev(1));
-    let d = json!({"verdict": "FAIL", "sha": "a".repeat(40), "stage": "rev", "loop": "rev", "body": "FAIL"});
-    ev(&c, 30, "verdict", d);
-    ev(&c, 40, "spawn", impl_);
-    ev(&c, 50, "pushed", json!({"sha": HEAD}));
-    let wt = c.worktrees.join("sendmeter/rev-12-r2");
-    std::fs::create_dir_all(&wt).unwrap();
-    let mut d = rev(2);
-    d["pane"] = json!(REV);
-    d["workspace"] = json!("");
-    d["worktree"] = json!(wt);
-    d["branch"] = json!("rev-12-r2");
-    d["sha"] = json!(sha);
-    ev(&c, 60, "spawn", d);
-    (c, sh)
 }
 
 fn spawns(c: &drover::Ctx) -> Vec<Event> {
@@ -163,7 +142,7 @@ fn spawns(c: &drover::Ctx) -> Vec<Event> {
 #[test]
 fn a_reviewer_pinned_to_a_head_the_pr_moved_past_is_superseded_at_the_current_head() {
     let old = "b".repeat(40);
-    let (c, sh) = pinned("stale-rev-moved", &old);
+    let (c, sh) = stuck("stale-rev-moved", Some(&old));
     let wt = c.worktrees.join("sendmeter/rev-12-r2");
     let mut r = Fake::default().reply(&format!("git -C {} rev-parse HEAD", wt.display()), HEAD);
     r.replies.extend(fake(&sh, QUIET).replies);
