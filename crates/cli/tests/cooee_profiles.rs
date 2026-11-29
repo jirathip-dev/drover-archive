@@ -134,7 +134,11 @@ fn each_orchestrator_is_served_one_line_and_drovers_hook() {
         json!({"DROVER_LANE": "sendmeter:-:orchestrator", "DROVER_ORCHESTRATOR": "default", "DROVER_THREAD": "{thread}"})
     );
     assert_eq!(ops["env"]["DROVER_ORCHESTRATOR"], "ops");
-    let brief = text(p);
+    assert_one_line(&text(p));
+    assert_hook_guards(&c, p);
+}
+
+fn assert_one_line(brief: &str) {
     assert_eq!(brief.lines().count(), 1, "{brief}");
     for want in [
         "Conductor (default), a cooee chat (thread `$DROVER_THREAD`) on fleets sendmeter",
@@ -153,10 +157,12 @@ fn each_orchestrator_is_served_one_line_and_drovers_hook() {
     ] {
         assert!(!brief.contains(gone), "{gone}: {brief}");
     }
+}
 
+fn assert_hook_guards(c: &drover::Ctx, p: &Value) {
     assert!(hook_of(p).ends_with("hook --role orchestrator"), "{}", hook_of(p));
     let merge = ["gh", "pr", "merge", "5"].join(" ");
-    let out: Value = serde_json::from_str(&chat_call(&c, p, "th1", true, &merge)).unwrap();
+    let out: Value = serde_json::from_str(&chat_call(c, p, "th1", true, &merge)).unwrap();
     let d = &out["hookSpecificOutput"];
     assert_eq!(d["permissionDecision"], "deny", "{out}");
     assert!(
@@ -164,11 +170,11 @@ fn each_orchestrator_is_served_one_line_and_drovers_hook() {
         "{out}"
     );
     assert_eq!(
-        chat_call(&c, p, "th1", false, &merge),
+        chat_call(c, p, "th1", false, &merge),
         "",
         "the profile's env arms the hook"
     );
-    assert_eq!(chat_call(&c, p, "th1", true, "ls"), "");
+    assert_eq!(chat_call(c, p, "th1", true, "ls"), "");
 }
 
 #[test]
