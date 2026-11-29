@@ -417,7 +417,6 @@ impl std::fmt::Display for CloseTimedOut {
 
 impl std::error::Error for CloseTimedOut {}
 
-/// `closed`'s value, or `None` for a `CloseTimedOut`, which `log` gets as `pane-close-failed`.
 pub(crate) fn let_go<T>(closed: Result<T>, log: &dyn Fn(&str, Value) -> Result<()>) -> Result<Option<T>> {
     match closed.map_err(anyhow::Error::downcast::<CloseTimedOut>) {
         Ok(v) => Ok(Some(v)),
