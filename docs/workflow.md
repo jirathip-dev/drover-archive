@@ -103,6 +103,7 @@ flowchart TD
     d2 -.- k_ci_stuck_minutes(["ci_stuck_minutes = 30"])
     d2 -.- k_ci_flaky_retries(["ci_flaky_retries = 1"])
     d2 -.- k_gate_check_minutes(["gate_check_minutes = 30"])
+    d2 -.- k_gate_check_max_minutes(["gate_check_max_minutes = 0"])
     d2 -.- k_job_max(["job_max = 4"])
     d3 -.- k_max_parallel_spawns(["max_parallel_spawns = 6"])
     d3 -.- k_start_max(["start_max = 2"])

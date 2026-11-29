@@ -51,7 +51,7 @@ fn idle(ctx: &Ctx, cfg: &Config, events: &[Event], (fleet, n): (&str, u64)) -> b
 pub(super) fn slot(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Option<Lock> {
     let (t0, secs) = (
         crate::now(),
-        cfg.limits.kick_max_secs + cfg.limits.gate_check_minutes * 60,
+        cfg.limits.kick_max_secs + crate::gate_clock::lease_secs(cfg),
     );
     for _ in 0..=cfg.limits.kick_max_secs {
         let ctx = &Ctx {
@@ -69,7 +69,7 @@ pub(super) fn slot(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Opti
 
 pub(crate) fn merging(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, n: u64) -> Result<Lock> {
     let key = format!("merge-{fleet}.lock");
-    if let Some(l) = take(ctx, r, &key, cfg.limits.gate_check_minutes * 60, &n.to_string()) {
+    if let Some(l) = take(ctx, r, &key, crate::gate_clock::lease_secs(cfg), &n.to_string()) {
         return Ok(l);
     }
     let by = super::held(ctx, &key).map_or("another issue".into(), |l| format!("#{}", l.data));
@@ -96,7 +96,7 @@ pub(crate) fn merge_held(ctx: &Ctx, fleet: &str) -> bool {
 pub(super) fn limit(ctx: &Ctx, cfg: &Config, l: &crate::db::Lease) -> u64 {
     let merge = crate::db::leases(&ctx.state, "merge-");
     if let Some(m) = merge.iter().find(|m| m.pid == l.pid && m.host == l.host) {
-        return (cfg.limits.gate_check_minutes * 60).max(m.expires_at.saturating_sub(l.at));
+        return crate::gate_clock::lease_secs(cfg).max(m.expires_at.saturating_sub(l.at));
     }
     cfg.limits.kick_max_secs
 }

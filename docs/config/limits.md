@@ -70,7 +70,8 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `db_busy_secs` | `60` | the SQLite busy timeout |
 | `db_retry_millis` | `10` | the pause between a new database's WAL switch retries |
 | `notify_secs` | `15` | a notifier command or web push send is killed after this long |
-| `gate_check_minutes` | `30` | a premerge or gate check (a build or test run) is killed after this long |
+| `gate_check_minutes` | `30` | a done, premerge or gate check (a build or test run) or a `drover hold` command running this long at load per core 1 or under is killed; time waiting for a heavy slot is not counted, and the limit grows with the load per core it runs at |
+| `gate_check_max_minutes` | `0` | the hard cap on that limit, however high the load (0 = 3 × `gate_check_minutes`) |
 | `batch_settle_secs` | `30` | how long a batch merge waits for GitHub to call the next PR mergeable after the one before it landed |
 | `shed_read_millis` | `300` | how long drive's intake waits for shed's state changes |
 | `acp_judge_secs` | `30` | shed's judge denies a judged lane's tool call when `drover hook --acp` takes longer |
@@ -83,7 +84,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `lane_read_secs` | `5` | a lane worktree read slower than this skips the lane for the pass (`root-hung`) |
 | `guard_secs` | `180` | `turn done`'s UI check (`just guard`) runs this long at most; past it the turn ends and `ui-check` logs a timeout |
 | `poll_millis` | `20` | the pause between polls of a child process or disk probe |
-| `hold_sample_secs` | `10` | `drover hold` at the front of the heavy line samples the host's admission this often |
+| `hold_sample_secs` | `10` | `drover hold` at the front of the heavy line samples the host's admission this often, and a running gate check its host's load |
 | `tick_beat_secs` | `60` | a running tick writes `tick.beat` this often |
 | `orchestrator_idle_minutes` | `30` | an orchestrator whose thread is quiet this long closes on the next `check` |
 | `orchestrator_reply_minutes` | `10` | an owner message with no orchestrator reply this long gets a `no reply yet` row |
