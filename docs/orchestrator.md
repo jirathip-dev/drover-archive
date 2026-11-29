@@ -103,9 +103,12 @@ and restores the terminal. The lane hook refuses it (`OWNER_ONLY`).
   topic (the owner words of `IN_SCOPE`) is `REFUSED IN_SCOPE`, nothing logged: the lane decides it and notes the choice
   in its PR body under `## Decisions`. An orchestrator's `drover answer … --basis` on a lane ask is
   `REFUSED OWNER_ASK: <id> was routed to no thread`; asks routed before #1813 still answer as they did.
-- **Amendments (#574):** `drover amend <fleet> <issue> --basis q<id> "<text>"` (orchestrators and the owner; the lane
-  hook refuses it for impl, rev and design lanes) writes an owner's decision into the spec: it appends
-  `- **Amendment (<YYYY-MM-DD>)**: <text>` to the issue body's `## Amendments` section (made once, at the end), logs `amend`
+- **Amendments (#574, #1815):** `drover amend <fleet> <issue> --basis q<id> --spec <file> "<text>"` (orchestrators and
+  the owner; the lane hook refuses it for impl, rev and design lanes) writes an owner's decision into the spec: the body
+  becomes `## Spec (current)` (the file: every amendment applied, the latest winning, AC kept) with
+  `- **Amendment (<YYYY-MM-DD>)**: <text>` under its `## Amendments`, over the old text in the `<details>` block
+  `triage fold` writes (a later amend folds again, so every earlier version stays; an empty file is `BAD_VALUE`;
+  queued and laned issues too), logs `amend`
   `{id, text}` and re-runs the open PR's failed spec-reading checks (board-freeze). `q<id>` must be an ask on that
   issue answered `by: owner` (or a routine ask's `by: default`), else `REFUSED NO_DECISION` before any GitHub call.
   An orchestrator runs it as soon as an owner decision names an amendment; the thread shows it as a tool row.

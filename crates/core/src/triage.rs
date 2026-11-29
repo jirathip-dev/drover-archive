@@ -88,6 +88,12 @@ pub fn live(body: &str) -> String {
     }
 }
 
+/// The body `## Spec (current)` (`spec`) over `old` in a `<details>` block, folded by `who` today.
+pub fn folded(spec: &str, old: &str, who: &str, now: u64) -> String {
+    let day = crate::lesson::ymd(now / 86400);
+    format!("## Spec (current)\n\n{spec}\n\n{FOLDED}, folded by {who} {day}</summary>\n\n{old}\n\n</details>\n")
+}
+
 /// Why `fleet`#`n` has work in flight of its own (a live lane, an open PR), if it has.
 pub fn busy(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64)) -> Result<Option<&'static str>> {
     let st = fold(&working(&ctx.state)?).remove(&(fleet.to_string(), n));
@@ -218,11 +224,7 @@ pub fn fold_spec(
     if !cur.lines().any(|l| l.trim() == "## Amendments") {
         return refused("NOTHING_TO_FOLD", format!("{fleet}#{n} has no `## Amendments` to fold"));
     }
-    let day = crate::lesson::ymd(ctx.now / 86400);
-    let body = format!(
-        "## Spec (current)\n\n{}\n\n{FOLDED}, folded by triage {day}</summary>\n\n{old}\n\n</details>\n",
-        spec.trim()
-    );
+    let body = folded(spec.trim(), old, "triage", ctx.now);
     let repo = &cfg.fleet(fleet)?.repo;
     crate::hygiene::gh(
         ctx,

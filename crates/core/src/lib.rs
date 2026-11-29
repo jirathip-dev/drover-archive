@@ -636,8 +636,9 @@ pub fn answer_typed(
     let said = revise.as_deref().unwrap_or(choice);
     answer_with(ctx, cfg, r, out, ask, said, (TYPED, None), (None, note))?;
     let n = ask.issue.filter(|_| text == "approve");
-    n.zip(note)
-        .map_or(Ok(()), |(n, note)| amend::amend(ctx, cfg, r, out, (fleet, n), id, note))
+    n.zip(note).map_or(Ok(()), |(n, note)| {
+        amend::amend(ctx, cfg, r, out, (fleet, n), id, (note, None))
+    })
 }
 
 /// `drover ask withdraw`: the ask's own thread's orchestrator (`by`) closes an ask it replaced (`for`).

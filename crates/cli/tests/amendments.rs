@@ -97,3 +97,118 @@ fn new_amendment_prompts_the_open_lane_exactly_once() {
     assert_eq!(run(&c2, &r, &["check"]), (0, String::new()));
     assert_eq!(sh.sent(LANE).len(), 1);
 }
+
+const OLD: &str = "Do X.\n\n## Amendments\n- **Amendment (1970-01-01)**: a\n";
+
+fn decided(name: &str) -> (std::path::PathBuf, drover::Ctx) {
+    let d = tmpdir(name);
+    let c = ctx(&d, CONFIG);
+    let ask = json!({"id": "q1", "question": "?"});
+    append(&c.state, &Event::new(1, "sendmeter", Some(12), "needs-decision", ask)).unwrap();
+    let by = json!({"id": "q1", "choice": "yes", "by": "owner"});
+    append(&c.state, &Event::new(2, "sendmeter", Some(12), "decision", by)).unwrap();
+    (d, c)
+}
+
+fn view(body: &str) -> Fake {
+    Fake::default()
+        .reply(
+            "gh issue view 12",
+            &json!({"title": "Fix", "body": body, "labels": []}).to_string(),
+        )
+        .reply("gh issue edit 12", "")
+}
+
+fn edited(r: &Fake) -> String {
+    let calls = r.calls.borrow();
+    let edit = calls.iter().rfind(|c| c.starts_with("gh issue edit 12 ")).unwrap();
+    edit.split_once(" --body ").unwrap().1.to_string()
+}
+
+fn amend(c: &drover::Ctx, r: &Fake, spec: &std::path::Path, text: &str) -> (i32, String) {
+    let s = spec.to_str().unwrap();
+    run(c, r, &["amend", "sendmeter", "12", "--basis", "q1", "--spec", s, text])
+}
+
+#[test]
+fn amend_folds_a_queued_laned_issue_as_triage_fold_does() {
+    let (d, c) = decided("amend-fold");
+    run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12"]);
+    let spawn = json!({"role": "impl", "agent": LANE, "branch": "issue-12", "pane": LANE});
+    append(&c.state, &Event::new(NOW - 60, "sendmeter", Some(12), "spawn", spawn)).unwrap();
+    let sh = FakeShed::new();
+    sh.attach(&c);
+    sh.lane(LANE, "working", "/w/issue-12");
+    let spec = d.join("spec.md");
+    std::fs::write(
+        &spec,
+        "Do X with b.\n\n## Amendments\n- **Amendment (1970-01-01)**: a\n",
+    )
+    .unwrap();
+    let r = view(OLD);
+    let (code, out) = amend(&c, &r, &spec, "b, not a");
+    assert_eq!(code, 0, "{out}");
+    let body = edited(&r);
+
+    let t = ctx(&tmpdir("amend-fold-triage"), CONFIG);
+    let tsh = FakeShed::new();
+    tsh.attach(&t);
+    let applied = d.join("applied.md");
+    let line = "- **Amendment (1970-01-12)**: b, not a";
+    let cur = std::fs::read_to_string(&spec).unwrap();
+    std::fs::write(&applied, format!("{}\n{line}\n", cur.trim_end())).unwrap();
+    let tr = view(OLD);
+    let a = applied.to_str().unwrap();
+    let (code, out) = run(&t, &tr, &["triage", "fold", "sendmeter", "12", "--spec", a]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(body, edited(&tr).replace("folded by triage", "folded by amend"));
+    assert!(
+        body.starts_with(&format!(
+            "## Spec (current)\n\nDo X with b.\n\n## Amendments\n- **Amendment (1970-01-01)**: a\n{line}\n\n<details>"
+        )),
+        "{body}"
+    );
+    assert_eq!(read(&c.state).unwrap().iter().filter(|e| e.kind == "amend").count(), 1);
+}
+
+#[test]
+fn two_amends_keep_both_earlier_bodies_in_the_fold() {
+    let (d, c) = decided("amend-twice");
+    let spec = d.join("spec.md");
+    std::fs::write(&spec, "Do X with b.\n").unwrap();
+    let r = view(OLD);
+    assert_eq!(amend(&c, &r, &spec, "b").0, 0);
+    let first = edited(&r);
+    std::fs::write(&spec, "Do X with c.\n").unwrap();
+    let r = view(&first);
+    assert_eq!(amend(&c, &r, &spec, "c").0, 0);
+    let second = edited(&r);
+    assert!(second.starts_with("## Spec (current)\n\nDo X with c.\n"), "{second}");
+    assert!(second.contains(OLD.trim_end()), "{second}");
+    assert!(second.contains(first.trim_end()), "{second}");
+    assert_eq!(
+        drover::triage::live(&second).matches("## Amendments").count(),
+        1,
+        "{second}"
+    );
+}
+
+#[test]
+fn amend_refuses_an_unanswered_basis_and_an_empty_spec_before_any_edit() {
+    let (d, c) = decided("amend-refuse");
+    let spec = d.join("spec.md");
+    std::fs::write(&spec, "Do X.\n").unwrap();
+    let r = view(OLD);
+    let s = spec.to_str().unwrap();
+    let (code, out) = run(&c, &r, &["amend", "sendmeter", "12", "--basis", "q9", "--spec", s, "b"]);
+    assert!(code == 3 && out.contains("REFUSED NO_DECISION"), "{code} {out}");
+    assert!(
+        r.calls.borrow().iter().all(|c| !c.starts_with("gh")),
+        "{:?}",
+        r.calls.borrow()
+    );
+    std::fs::write(&spec, " \n\n").unwrap();
+    let (code, out) = amend(&c, &r, &spec, "b");
+    assert!(code == 3 && out.contains("REFUSED BAD_VALUE"), "{code} {out}");
+    assert!(!r.called("gh issue"), "{:?}", r.calls.borrow());
+}
