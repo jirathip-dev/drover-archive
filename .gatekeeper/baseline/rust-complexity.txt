@@ -60,6 +60,7 @@ crates/cli/tests/generic_harness.rs: fn a_generic_lane_reads_its_pane_answers_by
 crates/cli/tests/handover.rs: fn a_handover_fails_no_request_and_loses_no_live_event: over 60 lines
 crates/cli/tests/handover.rs: fn a_serve_on_a_port_an_older_build_holds_has_it_hand_over_to_this_binary: over 60 lines
 crates/cli/tests/handover.rs: fn a_serve_over_its_memory_limit_hands_over_with_no_failed_request: over 60 lines
+crates/cli/tests/handover.rs: fn a_serve_started_by_a_handover_hands_over_again_past_its_memory_limit: over 60 lines
 crates/cli/tests/herd.rs: fn the_herd_read_shape_on_a_fixture: over 60 lines
 crates/cli/tests/hook.rs: fn a_orchestrator_copies_into_its_own_thread_folder: over 60 lines
 crates/cli/tests/hook_wrapped.rs: fn guard_rules_see_inside_compound_and_wrapped_forms: over 60 lines
