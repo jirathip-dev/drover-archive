@@ -58,6 +58,10 @@ fn merged(tx: &rusqlite::Transaction, c: &drover::Ctx, n: u64) {
             },
         );
     }
+    merged_tail(tx, n, ts, &wt, &agent);
+}
+
+fn merged_tail(tx: &rusqlite::Transaction, n: u64, ts: u64, wt: &str, agent: &str) {
     add(
         tx,
         &ev(
