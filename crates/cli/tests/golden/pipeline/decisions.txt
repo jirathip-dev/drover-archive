@@ -510,7 +510,7 @@
 509 atlas #2851 ready r1 u0 | drive Some("drover merge atlas 2851") | drive Some("drover merge atlas 2851") | ok
 510 atlas #2881 review(2) r1 u0 | drive Some("drover verdict atlas 2881 PASS --sha 7816332a98d49a22b2cc333da69c9e61e22bd3a6 --file /v.md") | none None | VERDICT_FAIL
 511 atlas #2726 fix(1) r1 u0 | owner None | owner None | VERDICT_FAIL
-512 atlas #2726 fix(1) r1 u0 | none None | none None | VERDICT_FAIL
+512 atlas #2726 fix(1) r1 u0 | owner None | owner None | VERDICT_FAIL
 513 atlas #2844 needs-human r4 u0 | owner Some("drover extend atlas 2844") | owner Some("drover extend atlas 2844") | ok
 514 drover #68 fix(1) r1 u0 | drive Some("drover spawn drover 68 impl --supersede") | drive Some("drover spawn drover 68 impl --supersede") | VERDICT_FAIL
 515 drover #68 fix(1) r1 u0 | none None | none None | VERDICT_FAIL
@@ -567,7 +567,7 @@
 566 atlas #2683 ready r2 u0 | drive Some("drover merge atlas 2683") | drive Some("drover merge atlas 2683") | ok
 567 drover #60 review(1) r0 u0 | owner None | owner None | NO_VERDICT
 568 drover #60 fix(1) r1 u0 | owner None | owner None | VERDICT_FAIL
-569 drover #60 fix(1) r1 u0 | none None | none None | VERDICT_FAIL
+569 drover #60 fix(1) r1 u0 | owner None | owner None | VERDICT_FAIL
 570 drover #60 fix(1) r1 u0 | owner None | owner None | VERDICT_FAIL
 571 drover #60 review(2) r1 u0 | owner None | owner None | VERDICT_FAIL
 572 drover #60 ready r2 u0 | owner None | owner None | ok
@@ -584,9 +584,9 @@
 583 drover #60 merged r2 u0 | none None | none None | ok
 584 drover #60 merged r2 u0 | none None | none None | ok
 585 atlas #2881 ready r2 u0 | owner None | owner None | ok
-586 atlas #2881 fix(2) r2 u0 | none None | none None | ok
+586 atlas #2881 fix(2) r2 u0 | owner None | owner None | ok
 587 drover #81 impl r0 u0 | none None | none None | NO_VERDICT
-588 atlas #2726 fix(1) r1 u0 | none None | none None | VERDICT_FAIL
+588 atlas #2726 fix(1) r1 u0 | owner None | owner None | VERDICT_FAIL
 589 atlas #2726 fix(1) r1 u0 | none None | none None | VERDICT_FAIL
 590 atlas #2881 fix(2) r2 u0 | none None | none None | ok
 591 atlas #2881 review(3) r2 u0 | drive Some("drover verdict atlas 2881 PASS --sha 7efcb667495b71b43a6be0c5207885bf88ab48c4 --file /v.md") | none None | ok
@@ -627,17 +627,17 @@
 626 drover #87 review(1) r0 u0 | drive Some("drover verdict drover 87 PASS --sha ffffffffffffffffffffffffffffffffffffffff --file /v.md") | none None | NO_VERDICT
 627 drover #87 fix(1) r1 u0 | drive Some("drover spawn drover 87 impl --supersede") | drive Some("drover spawn drover 87 impl --supersede") | VERDICT_FAIL
 628 drover #87 fix(1) r1 u0 | owner None | owner None | VERDICT_FAIL
-629 drover #87 fix(1) r1 u0 | none None | none None | VERDICT_FAIL
+629 drover #87 fix(1) r1 u0 | owner None | owner None | VERDICT_FAIL
 630 drover #89 impl r0 u0 | owner None | owner None | NO_VERDICT
 631 drover #87 fix(1) r1 u0 | owner None | owner None | VERDICT_FAIL
 632 atlas #2881 ready r3 u0 | owner None | owner None | ok
 633 drover #89 impl r0 u0 | none None | none None | NO_VERDICT
 634 drover #92 impl r0 u0 | none None | none None | NO_VERDICT
-635 drover #87 fix(1) r1 u0 | none None | none None | VERDICT_FAIL
+635 drover #87 fix(1) r1 u0 | owner None | owner None | VERDICT_FAIL
 636 atlas #2881 ready r3 u0 | drive Some("drover merge atlas 2881") | drive Some("drover merge atlas 2881") | ok
 637 atlas #2888 impl r0 u0 | none None | none None | NO_VERDICT
-638 drover #87 review(2) r1 u0 | drive Some("drover verdict drover 87 PASS --sha b4614a43f76d2aeaae8ebce432ae868011c5e548 --file /v.md") | none None | VERDICT_FAIL
-639 drover #87 ready r2 u0 | drive Some("drover merge drover 87") | drive Some("drover merge drover 87") | ok
+638 drover #87 review(2) r1 u0 | owner None | owner None | VERDICT_FAIL
+639 drover #87 ready r2 u0 | owner None | owner None | ok
 640 drover #87 merged r2 u0 | none None | none None | ok
 641 drover #87 merged r2 u0 | none None | none None | ok
 642 drover #87 merged r2 u0 | none None | none None | ok

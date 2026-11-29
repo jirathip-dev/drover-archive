@@ -64,10 +64,7 @@ fn the_needs_and_chat_views_are_linear_in_the_log_and_one_event_updates_the_inde
     let open = needs(&s);
     let chat: Value = chat_all(&s, ADDR, "", NOW + 500);
     let visits = VISITS.load(Relaxed) - before;
-    let want: Vec<String> = (ASKS - AGENTS..ASKS)
-        .filter(|j| j % 2 == 1)
-        .map(|j| format!("q{j}"))
-        .collect();
+    let want: Vec<String> = (0..ASKS).filter(|j| j % 2 == 1).map(|j| format!("q{j}")).collect();
     assert_eq!(open, want);
     assert!(
         chat.to_string().contains("\"open\":false"),

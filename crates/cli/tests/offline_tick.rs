@@ -183,6 +183,6 @@ fn waiting_after_a_tick_past_its_budget_shows_the_remote_lanes_next_step_not_hos
     let (code, w) = run(&c, &r, &["waiting", "sendmeter"]);
     assert_eq!(code, 0, "{w}");
     let row = w.lines().find(|l| l.starts_with("sendmeter #20 ")).unwrap_or_default();
-    assert!(row.contains("respawning impl"), "{w}");
+    assert!(row.contains("drover spawn sendmeter 20 impl"), "{w}");
     assert!(!row.contains("host offline") && !row.contains("SPAWN_PENDING"), "{w}");
 }

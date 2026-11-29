@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::events::{append, emit, fold, last_spawn, Event};
+use crate::events::{append, emit, fold, last_spawn, Event, IssueState};
 use crate::hosts::On;
 use crate::lanes::Health;
 use crate::runner::Runner;
@@ -13,8 +13,9 @@ use std::io::Write;
 /// A lane that shows no output this long after its spawn (or its first prompt sent again) never started.
 pub const START_SECS: u64 = 600;
 
-/// What drive does about a stalled lane: respawn it (`why`), or a needs-human card (code, reason).
+/// What drive does about a stalled lane: prompt it, respawn it (`why`), or a needs-human card (code, reason).
 pub enum Act {
+    Nudge(&'static str),
     Respawn(String, &'static str),
     Escalate(&'static str, String),
 }
@@ -79,25 +80,119 @@ pub fn stalled(ctx: &Ctx, cfg: &Config, ev: &[Event], sessions: &Sessions, w: &W
                 ),
             )
         }),
+        Health::Stalled { since } if ladders(&s, role) && !errored(sessions, lane) => {
+            if !round(ev, &s).iter().any(|e| e.kind == "respawn") {
+                return rung(ctx.now, cfg.limits.stall_minutes * 60, ev, &s, sp);
+            }
+            let why = format!(
+                "lane {lane} stalled again after its {}: shed quiet for {}, no push, turn-end or verdict; shed says: {}",
+                history(ctx.now, ev, &s),
+                ago(since),
+                said(ev, sessions, sp, role)
+            );
+            Some(Act::Escalate("LANE_STALLED", why))
+        }
         Health::Stalled { .. } if n == 0 => Some(Act::Respawn(role.into(), "lane stalled")),
         Health::Stalled { since } => {
-            let note = sessions
-                .get(lane)
-                .and_then(|x| x.note.as_deref())
-                .map(crate::lanes::mask);
-            let hook = refusals(ev, sp, role)
-                .last()
-                .and_then(|e| e.str("cause"))
-                .map(|c| format!("; hook: {c}"));
             let why = format!(
-                "lane {lane} stalled again after its respawn: shed quiet for {}, no turn-end; shed says: {}{}",
+                "lane {lane} stalled again after its respawn: shed quiet for {}, no turn-end; shed says: {}",
                 ago(since),
-                note.unwrap_or_else(|| "nothing".into()),
-                hook.unwrap_or_default()
+                said(ev, sessions, sp, role)
             );
             Some(Act::Escalate("LANE_STALLED", why))
         }
         _ => None,
+    }
+}
+
+fn errored(sessions: &Sessions, lane: &str) -> bool {
+    sessions.get(lane).and_then(Session::status) == Some(crate::session::Status::Failed)
+}
+
+fn said(ev: &[Event], sessions: &Sessions, sp: &Event, role: &str) -> String {
+    let lane = sp.str("agent").unwrap_or_default();
+    let note = sessions
+        .get(lane)
+        .and_then(|x| x.note.as_deref())
+        .map(crate::lanes::mask);
+    let hook = refusals(ev, sp, role).last().and_then(|e| e.str("cause"));
+    let hook = hook.map(|c| format!("; hook: {c}")).unwrap_or_default();
+    format!("{}{hook}", note.unwrap_or_else(|| "nothing".into()))
+}
+
+pub(crate) const PUSH_NUDGE: &str =
+    "drover: you are quiet with nothing new pushed: push and `drover turn done`; or `drover turn blocked --why <reason>`.";
+pub(crate) const VERDICT_NUDGE: &str =
+    "drover: your review has no verdict yet: write verdict.md for the PR head and run `drover verdict`.";
+pub(crate) const LADDER_RESPAWN: &str = "stalled after its nudge";
+
+pub(crate) fn ladders(s: &IssueState, role: &str) -> bool {
+    s.build.as_deref() == Some(role) || s.check.as_deref() == Some(role) && role != "verify"
+}
+
+fn round<'a>(ev: &'a [Event], s: &IssueState) -> Vec<&'a Event> {
+    let reset = [
+        "pushed",
+        "verdict",
+        "needs-human",
+        "round-extended",
+        "repaired",
+        "runtime-cleared",
+    ];
+    let rung = |e: &&Event| e.kind == "stall-nudged" || e.kind == "respawn" && e.str("why") == Some(LADDER_RESPAWN);
+    let mut v: Vec<&Event> = (ev.iter().rev())
+        .filter(|e| e.fleet == s.fleet && e.issue == Some(s.issue))
+        .take_while(|e| !reset.contains(&e.kind.as_str()))
+        .filter(rung)
+        .collect();
+    v.reverse();
+    v
+}
+
+fn rung(now: u64, stall: u64, ev: &[Event], s: &IssueState, sp: &Event) -> Option<Act> {
+    let steps = round(ev, s);
+    let role = sp.str("role").unwrap_or_default();
+    let nudged = steps
+        .iter()
+        .rfind(|e| e.str("agent") == sp.str("agent") && e.ts >= sp.ts);
+    match nudged {
+        None if s.build.as_deref() == Some(role) => Some(Act::Nudge(PUSH_NUDGE)),
+        None => Some(Act::Nudge(VERDICT_NUDGE)),
+        Some(e) if now >= e.ts + stall => Some(Act::Respawn(role.into(), LADDER_RESPAWN)),
+        Some(_) => None,
+    }
+}
+
+fn history(now: u64, ev: &[Event], s: &IssueState) -> String {
+    let ago = |e: &&Event| crate::events::age(now.saturating_sub(e.ts));
+    let steps: Vec<String> = (round(ev, s).iter())
+        .map(|e| match e.kind.as_str() {
+            "respawn" => format!("respawned {} ago", ago(e)),
+            _ => format!("nudged {} ago", ago(e)),
+        })
+        .collect();
+    format!("ladder ({})", steps.join(", "))
+}
+
+/// Quiet ladder lane `lane`'s step on its row: ` · nudged 2/2 · respawn next 12m` (the stop hook's prompt is a build lane's first).
+pub fn step(stall: u64, ev: &[Event], s: &IssueState, lane: &str, now: u64) -> String {
+    let role = s.lanes.iter().find(|x| x.1 == lane).map(|x| x.0.as_str());
+    let (Some(role), Some(sp)) = (role.filter(|r| ladders(s, r)), last_spawn(ev, lane)) else {
+        return String::new();
+    };
+    let k = if s.build.as_deref() == Some(role) { 2 } else { 1 };
+    let steps = round(ev, s);
+    let age = crate::events::age;
+    if let Some(r) = steps.iter().rfind(|e| e.kind == "respawn") {
+        return format!(
+            " · respawned {} ago after its nudge · a card if it stalls again",
+            age(now.saturating_sub(r.ts))
+        );
+    }
+    match steps.iter().rfind(|e| e.str("agent") == Some(lane) && e.ts >= sp.ts) {
+        None => String::new(),
+        Some(e) if now >= e.ts + stall => format!(" · nudged {k}/{k} · respawn due"),
+        Some(e) => format!(" · nudged {k}/{k} · respawn next {}", age(e.ts + stall - now)),
     }
 }
 

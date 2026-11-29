@@ -441,7 +441,7 @@ fn a_start_on_a_host_offline_this_pass_waits_for_it_with_no_card_or_backoff() {
     assert!(errs[0].str("error").unwrap().contains("Permission denied"), "{errs:?}");
 
     let (f, bazzite) = (remote(mini_only()), FakeShed::new());
-    let (code, out) = run(&at(500), &with_bazzite(&f, &bazzite), &["drive"]);
+    let (code, out) = run(&at(510), &with_bazzite(&f, &bazzite), &["drive"]);
     assert_eq!(code, 0, "{out}");
     assert!(bazzite.has("sendmeter-impl-13"), "{out} {:?}", bazzite.methods());
 }

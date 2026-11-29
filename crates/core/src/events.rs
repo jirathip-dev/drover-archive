@@ -857,7 +857,8 @@ pub fn names(e: &Event, a: &Event) -> bool {
 pub(crate) fn closes(a: &Event, e: &Event, own: impl FnOnce() -> bool) -> Option<&'static str> {
     VISITS.fetch_add(1, Relaxed);
     let on = |k: &str| e.kind == k && a.issue.is_some() && e.issue == a.issue;
-    let mine = matches!(e.kind.as_str(), "spawn" | "lane-killed") && e.str("agent") == a.str("agent");
+    let mine =
+        a.issue.is_none() && matches!(e.kind.as_str(), "spawn" | "lane-killed") && e.str("agent") == a.str("agent");
     let superseded = a.issue.is_some() && e.issue == a.issue && went_on(&e.kind) && a.data.get("extend").is_some();
     let id = names(e, a);
     if e.fleet != a.fleet {
