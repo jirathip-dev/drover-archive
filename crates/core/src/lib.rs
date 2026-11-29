@@ -25,6 +25,7 @@ pub mod db;
 pub mod design;
 pub mod devices;
 pub mod diagram;
+mod digest;
 pub mod doctor;
 pub mod done;
 pub mod drive;

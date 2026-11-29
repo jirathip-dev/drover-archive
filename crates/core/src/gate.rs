@@ -1207,7 +1207,6 @@ fn follow_up(
     (fleet, issue): (&str, u64),
     (num, head): (&str, &str),
 ) -> Result<()> {
-    let f = cfg.fleet(fleet)?;
     let events = working(&ctx.state)?;
     let at = |e: &&Event| e.str("sha").is_some_and(|s| s.eq_ignore_ascii_case(head));
     let pass = |e: &&Event| e.is("verdict", fleet, issue) && e.str("verdict") == Some("PASS") && at(e);
@@ -1224,24 +1223,25 @@ fn follow_up(
         let mine = |e: &Event| e.is("follow-up-filed", fleet, issue) && e.str("finding") == Some(x);
         events.iter().any(|e| mine(e) && at(&e))
     };
-    for x in all.into_iter().filter(|x| !filed(x)) {
-        let title: String = format!("follow-up #{issue}: {x}").chars().take(120).collect();
-        let body = format!("Follow-up from PR #{num} (#{issue}) at `{head}`, filed by `drover merge`:\n\n- {x}\n");
-        let a = ["issue", "create", "-R", &f.repo, "--title", &title, "--body", &body];
-        let url = crate::hygiene::gh(ctx, r, cfg, fleet, &a)?;
-        let n: u64 =
-            (url.trim().rsplit('/').next().and_then(|n| n.parse().ok())).context("gh issue create: no number")?;
-        let d = json!({"sha": head, "finding": x, "filed": n, "pr": num});
+    let new: Vec<&str> = all.into_iter().filter(|x| !filed(x)).collect();
+    if new.is_empty() {
+        return Ok(());
+    }
+    let sha7: String = head.chars().take(7).collect();
+    let date = crate::lesson::ymd(ctx.now / 86400);
+    let lines: Vec<String> = (new.iter())
+        .map(|x| format!("{x} (from #{issue} PR #{num} at {sha7}, {date})"))
+        .collect();
+    let n = crate::digest::append(ctx, cfg, r, fleet, &lines)?;
+    for x in &new {
+        let d = json!({"sha": head, "finding": x, "digest": n, "pr": num});
         emit(
             &ctx.state,
             cfg,
             Event::new(ctx.now, fleet, Some(issue), "follow-up-filed", d),
         )?;
-        writeln!(out, "filed {fleet}#{n}: {title}")?;
-        let op = crate::queue::op("add", &[n], false, None, None, None);
-        writeln!(out, "{}", crate::queue_change(ctx, cfg, fleet, op, None)?)?;
     }
-    Ok(())
+    Ok(writeln!(out, "follow-ups: {} lines to {fleet}#{n}", new.len())?)
 }
 
 fn named(body: &str) -> Vec<(u64, bool)> {

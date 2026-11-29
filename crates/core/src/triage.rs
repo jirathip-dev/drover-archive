@@ -10,7 +10,7 @@ use std::io::Write;
 /// The head of a folded issue's `<details>` block, which holds its text before the fold.
 pub const FOLDED: &str = "<details><summary>Earlier text";
 
-/// `drover triage close|fold|label|docs …`, a triage lane's verbs.
+/// `drover triage close|fold|label|docs|tick|dedupe|age|promote|gather …`, a triage lane's verbs.
 #[derive(clap::Args)]
 pub struct Args {
     #[command(subcommand)]
@@ -62,6 +62,43 @@ enum Verb {
         #[arg(long, default_value = ".")]
         root: std::path::PathBuf,
     },
+    #[command(about = "Tick a follow-up digest line off: fixed (with `#N` or a sha on integration) or gone")]
+    Tick {
+        fleet: String,
+        #[arg(help = "Text naming exactly one open line of the fleet's `follow-ups: <fleet>` issue")]
+        #[arg(long)]
+        line: String,
+        #[arg(long, value_parser = ["fixed", "gone"])]
+        why: String,
+        #[arg(help = "`#N` or a commit sha on the integration branch (`fixed` needs it)")]
+        #[arg(long)]
+        evidence: Option<String>,
+    },
+    #[command(about = "Merge a duplicate follow-up digest line into another")]
+    Dedupe {
+        fleet: String,
+        #[arg(help = "Text naming the open line that stays")]
+        #[arg(long)]
+        line: String,
+        #[arg(help = "Text naming the open line that goes")]
+        #[arg(long)]
+        dup: String,
+    },
+    #[command(about = "Drop follow-up digest lines older than 30 days, bumping its `Dropped: N` count")]
+    Age { fleet: String },
+    #[command(
+        about = "File and queue one follow-up digest line as its own issue: only a safety, robustness or correctness bug, at most 2 a fleet a day"
+    )]
+    Promote {
+        fleet: String,
+        #[arg(help = "Text naming exactly one open line of the digest")]
+        #[arg(long)]
+        line: String,
+    },
+    #[command(
+        about = "Fold every open `follow-up #N:` issue into the follow-up digest (an orchestrator or the owner, once; protected ones are listed and left)"
+    )]
+    Gather { fleet: String },
 }
 
 /// Run a triage lane's verb.
@@ -76,6 +113,16 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
         Verb::Fold { fleet, issue, spec } => fold_spec(ctx, cfg, r, out, (&fleet, issue), &spec)?,
         Verb::Label { fleet, issue, labels } => label(ctx, cfg, r, out, (&fleet, issue), &labels)?,
         Verb::Docs { fleet, findings, root } => docs(ctx, cfg, r, out, &fleet, (&findings, &root))?,
+        Verb::Tick {
+            fleet,
+            line,
+            why,
+            evidence,
+        } => crate::digest::tick(ctx, cfg, r, out, &fleet, (&line, &why, evidence.as_deref()))?,
+        Verb::Dedupe { fleet, line, dup } => crate::digest::dedupe(ctx, cfg, r, out, &fleet, (&line, &dup))?,
+        Verb::Age { fleet } => crate::digest::age(ctx, cfg, r, out, &fleet)?,
+        Verb::Promote { fleet, line } => crate::digest::promote(ctx, cfg, r, out, &fleet, &line)?,
+        Verb::Gather { fleet } => crate::digest::gather(ctx, cfg, r, out, &fleet)?,
     }
     Ok(0)
 }
@@ -103,26 +150,36 @@ pub fn busy(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64)) ->
     Ok((pr.at("state") == "OPEN").then_some("has an open PR"))
 }
 
-fn unprotected(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64)) -> Result<Value> {
+pub(crate) fn protected(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    (fleet, n): (&str, u64),
+    issue: &Value,
+) -> Result<Option<&'static str>> {
     let busy = busy(ctx, cfg, r, (fleet, n))?;
     let asked = open_asks(&working(&ctx.state)?)
         .iter()
         .any(|a| a.fleet == fleet && a.issue == Some(n));
+    let keep = (issue.at("labels").as_array().into_iter().flatten()).any(|l| l.at("name") == "keep");
+    let asked = asked.then_some("waits on an open ask");
+    Ok(busy.or(asked).or(keep.then_some("is labeled keep")))
+}
+
+fn unprotected(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64)) -> Result<Value> {
     let repo = &cfg.fleet(fleet)?.repo;
     let issue = json(
         r,
         "gh",
         &["issue", "view", &n.to_string(), "-R", repo, "--json", "body,labels"],
     )?;
-    let keep = (issue.at("labels").as_array().into_iter().flatten()).any(|l| l.at("name") == "keep");
-    let asked = asked.then_some("waits on an open ask");
-    match busy.or(asked).or(keep.then_some("is labeled keep")) {
+    match protected(ctx, cfg, r, (fleet, n), &issue)? {
         Some(w) => refused("PROTECTED", format!("{fleet}#{n} {w}: triage never touches it")),
         None => Ok(issue),
     }
 }
 
-fn log(ctx: &Ctx, fleet: &str, kind: &str, mut d: Value) -> Result<()> {
+pub(crate) fn log(ctx: &Ctx, fleet: &str, kind: &str, mut d: Value) -> Result<()> {
     let lane = crate::config::env("DROVER_LANE").unwrap_or_default();
     let mut it = lane.split(':');
     let own = (it.next() == Some(fleet)).then(|| it.next()?.parse().ok()).flatten();
@@ -130,7 +187,7 @@ fn log(ctx: &Ctx, fleet: &str, kind: &str, mut d: Value) -> Result<()> {
     append(&ctx.state, &Event::new(ctx.now, fleet, own, kind, d))
 }
 
-fn link(r: &dyn Runner, f: &crate::config::Fleet, why: &str, evidence: &str) -> Result<String> {
+pub(crate) fn link(r: &dyn Runner, f: &crate::config::Fleet, why: &str, evidence: &str) -> Result<String> {
     let e = evidence.trim();
     let base = format!("https://github.com/{}", f.repo);
     if let Some(n) = e.strip_prefix('#').filter(|n| n.parse::<u64>().is_ok()) {
