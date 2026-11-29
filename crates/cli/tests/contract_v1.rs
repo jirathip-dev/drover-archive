@@ -316,3 +316,50 @@ fn the_new_issue_card_keeps_contract_v1_and_its_actions_are_in_the_manifest() {
     check("cards-new-issue", card, &mut fails);
     assert!(fails.is_empty(), "{}", fails.join("\n"));
 }
+
+#[test]
+fn hook_rules_list_the_orchestrators_rules_with_the_fleets_deny_commands_read_only() {
+    let c = board("contract-hook-rules");
+    let r = Fake::default();
+    let s = Server::new(&c, &r, Some("127.0.0.1:7777".into()));
+    let (_, m) = get(&s, "/api/v1/manifest", &bearer());
+    let path = m["hook_rules"].as_str().unwrap().to_string();
+    assert_eq!(path, "/api/v1/hook-rules");
+    let q = format!("{path}?profile=orchestrator&fleet=sendmeter");
+    assert_eq!(get(&s, &q, "").0, "401");
+    let (code, v) = get(&s, &q, &bearer());
+    assert_eq!(code, "200", "{v}");
+    assert_eq!(
+        (v["profile"].clone(), v["fleet"].clone()),
+        (json!("orchestrator"), json!("sendmeter"))
+    );
+    let rules = v["rules"].as_array().unwrap();
+    let by = |id: &str| rules.iter().find(|r| r["id"] == id).cloned();
+    let kill = by("NO_BROAD_KILL").unwrap();
+    assert!(kill["blocks"].as_str().unwrap().contains("`pkill`"), "{kill}");
+    assert!(!kill["reason"].as_str().unwrap().is_empty(), "{kill}");
+    assert!(
+        by("CARD_FORBIDDEN").is_some() && by("ORCHESTRATOR_ONLY").is_none(),
+        "{v}"
+    );
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    let deny = cfg.fleet["sendmeter"].deny(&cfg.limits);
+    let first = deny.first().unwrap().cmd().to_string();
+    assert!(
+        rules
+            .iter()
+            .any(|r| r["blocks"].as_str().unwrap().contains(&format!("`{first}`"))),
+        "{first}: {v}"
+    );
+    let mcp = by("MCP_FORBIDDEN").unwrap();
+    assert!(mcp["blocks"].as_str().unwrap().contains("`*prod*`"), "{mcp}");
+    let post = format!(
+        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n{}Content-Length: 0\r\n\r\n",
+        bearer()
+    );
+    let res = String::from_utf8_lossy(&s.respond(&post, T)).into_owned();
+    assert!(!res.starts_with("HTTP/1.1 200"), "{res}");
+    let mut fails = vec![];
+    check("hook-rules", &v, &mut fails);
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
+}
