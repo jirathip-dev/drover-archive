@@ -227,7 +227,6 @@ crates/core/src/session/mod.rs: pub fn signed_out: no other crate names it
 crates/core/src/session/mod.rs: pub fn word_of: no other crate names it
 crates/core/src/session/pulse.rs: pub fn hear: no other crate names it
 crates/core/src/session/transcript.rs: pub fn last_line: no other crate names it
-crates/core/src/session/transcript.rs: pub fn last_words: no other crate names it
 crates/core/src/shed.rs: pub fn account_rows: no other crate names it
 crates/core/src/shed.rs: pub fn default_socket: no other crate names it
 crates/core/src/shed.rs: pub fn version_alert: no other crate names it
