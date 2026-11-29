@@ -431,3 +431,23 @@ reason = "#1787: gate::merge is the one door to a merge; a stack is built, check
 pattern = "\"push\""
 paths = ["crates/core/src/batch.rs"]
 reason = "#1787: a stack is never pushed; each PR lands by its own merge pinned to its reviewed head"
+
+[[ban]]
+pattern = "json_extract"
+paths = ["crates/core/src/view.rs", "crates/core/src/view/**", "crates/core/src/events.rs"]
+reason = "#1940: a read finds its rows by a key or an index; the view never parses JSON in SQL to pick them"
+
+[[ban]]
+pattern = "events::read("
+paths = [
+    "crates/core/src/check.rs",
+    "crates/core/src/check/**",
+    "crates/core/src/hosts.rs",
+    "crates/core/src/drive.rs",
+    "crates/core/src/drive/**",
+    "crates/core/src/waiting.rs",
+    "crates/core/src/queue.rs",
+    "crates/core/src/snapshot.rs",
+    "crates/server/src/**",
+]
+reason = "#1940: a pass, a check and the server read the working set or the live view, never the whole live log"

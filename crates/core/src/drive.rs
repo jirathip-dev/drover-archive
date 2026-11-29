@@ -1207,7 +1207,7 @@ fn pass(
         writeln!(out, "{fleet} hotspots: {e:#}")?;
     }
     let events = working(&ctx.state)?;
-    let mut waits = waiting::scan(ctx, cfg, seen, &events, &agents, true, Some(fleet));
+    let mut waits = crate::view::drive(ctx, cfg, seen, (&events, &agents), fleet);
     pass::stash(ctx, cfg, fleet, &mut waits);
     let promised = crate::promise::pass(ctx, cfg, fleet, &events, &waits);
     failed(promised, out, fleet, "promises");

@@ -1,4 +1,8 @@
 use super::*;
+#[path = "pass_budget.rs"]
+mod pass_budget;
+#[path = "view_live.rs"]
+mod view_live;
 
 const FLEET13: usize = 13;
 const ISSUES: u64 = 308;

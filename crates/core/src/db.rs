@@ -1,7 +1,9 @@
 use crate::events::{self, Event};
+use crate::view::{self, Scope};
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{de::DeserializeOwned, Serialize};
+use serde_json::json;
 use std::cell::RefCell;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -9,7 +11,8 @@ use std::path::{Path, PathBuf};
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, ts INTEGER NOT NULL, fleet TEXT NOT NULL, issue INTEGER,
     type TEXT NOT NULL, json TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
-CREATE INDEX IF NOT EXISTS events_issue ON events (fleet, issue);
+CREATE INDEX IF NOT EXISTS events_issue ON events (fleet, issue, type);
+CREATE INDEX IF NOT EXISTS events_fleetwide ON events (type, fleet, seq) WHERE issue IS NULL;
 CREATE INDEX IF NOT EXISTS events_type ON events (type);
 CREATE TABLE IF NOT EXISTS leases (key TEXT PRIMARY KEY, pid INTEGER NOT NULL, host TEXT NOT NULL, at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL, data TEXT NOT NULL);
@@ -25,13 +28,23 @@ CREATE TABLE IF NOT EXISTS lane_view (host TEXT NOT NULL, key TEXT NOT NULL, hea
 CREATE TABLE IF NOT EXISTS states (fleet TEXT NOT NULL, issue INTEGER NOT NULL, done INTEGER NOT NULL, json TEXT NOT NULL,
     PRIMARY KEY (fleet, issue));
 CREATE TABLE IF NOT EXISTS lanes (lane TEXT PRIMARY KEY, seq INTEGER NOT NULL, json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS pulses (key TEXT PRIMARY KEY, seq INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS asks (seq INTEGER PRIMARY KEY, fleet TEXT NOT NULL, id TEXT, issue INTEGER, agent TEXT,
     twin TEXT, json TEXT NOT NULL, rank INTEGER, closed TEXT, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS asks_twin ON asks (twin);
 CREATE INDEX IF NOT EXISTS events_started ON events (json_extract(json, '$.agent'), json_extract(json, '$.pane'))
     WHERE type = 'spawn-started';
 CREATE INDEX IF NOT EXISTS events_action ON events (json_extract(json, '$.action_id'))
-    WHERE type IN ('intent', 'done', 'failed');";
+    WHERE type IN ('intent', 'done', 'failed');
+CREATE INDEX IF NOT EXISTS events_thread ON events (json_extract(json, '$.thread'))
+    WHERE type IN ('thread-msg', 'thread-read');";
+
+const LANE_COLUMNS: &str = "ALTER TABLE lanes ADD COLUMN fleet TEXT; ALTER TABLE lanes ADD COLUMN issue INTEGER;
+ALTER TABLE lanes ADD COLUMN agent TEXT;";
+
+const LANE_KEYS: &str = "CREATE INDEX IF NOT EXISTS lanes_issue ON lanes (issue, fleet);
+CREATE INDEX IF NOT EXISTS lanes_agent ON lanes (agent);
+DROP INDEX events_issue; CREATE INDEX events_issue ON events (fleet, issue, type);";
 
 pub fn file(state: &Path) -> PathBuf {
     SCRATCH
@@ -132,7 +145,7 @@ fn open(state: &Path) -> Result<Connection> {
 
 fn upgrade(c: &mut Connection, state: &Path) -> Result<()> {
     let version = |c: &Connection| c.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0));
-    if version(c)? < 4 {
+    if version(c)? < 5 {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if version(&tx)? < 1 {
             offload_all(&tx, state)?;
@@ -140,10 +153,23 @@ fn upgrade(c: &mut Connection, state: &Path) -> Result<()> {
         if version(&tx)? < 2 {
             tx.execute_batch(&format!("DROP TABLE lanes; {SCHEMA}"))?;
         }
-        if version(&tx)? < 4 {
-            rebuild_in(&tx, state)?;
-            tx.pragma_update(None, "user_version", 4)?;
+        let v = version(&tx)?;
+        let q = "SELECT COUNT(*) FROM pragma_table_info('lanes') WHERE name = 'fleet'";
+        if tx.query_row(q, [], |r| r.get::<_, u64>(0))? == 0 {
+            tx.execute_batch(LANE_COLUMNS)?;
         }
+        if v < 5 {
+            tx.execute_batch(LANE_KEYS)?;
+        }
+        if v < 4 {
+            rebuild_in(&tx, state)?;
+        } else if v < 5 {
+            let q = "UPDATE lanes SET fleet = json_extract(json, '$.fleet'), issue = json_extract(json, '$.issue'), \
+                agent = json_extract(json, '$.agent')";
+            tx.execute_batch(q)?;
+            pulses_in(&tx)?;
+        }
+        tx.pragma_update(None, "user_version", 5)?;
         tx.commit()?;
     }
     Ok(())
@@ -211,16 +237,35 @@ fn project(c: &Connection, ev: &Event) -> Result<()> {
         }
     }
     lane(c, ev)?;
+    pulse(c, ev)?;
     project_ask(c, ev)
 }
 
 fn lane(c: &Connection, e: &Event) -> Result<()> {
     if let Some(k) = events::lane_id(e) {
-        let q = "INSERT OR REPLACE INTO lanes (lane, seq, json) VALUES (?1, ?2, ?3)";
-        c.prepare_cached(q)?
-            .execute(params![k, e.seq, serde_json::to_string(e)?])?;
+        let q = "INSERT OR REPLACE INTO lanes (lane, seq, fleet, issue, agent, json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+        let row = params![k, e.seq, e.fleet, e.issue, e.str("agent"), serde_json::to_string(e)?];
+        c.prepare_cached(q)?.execute(row)?;
     }
     Ok(())
+}
+
+fn pulse(c: &Connection, e: &Event) -> Result<()> {
+    for k in view::pulse_keys(e) {
+        let q = "INSERT OR REPLACE INTO pulses (key, seq) VALUES (?1, ?2)";
+        c.prepare_cached(q)?.execute(params![k, e.seq])?;
+    }
+    Ok(())
+}
+
+fn pulses_in(c: &Connection) -> Result<()> {
+    c.execute_batch("DELETE FROM pulses")?;
+    let beats = format!(
+        "type IN ({}, {}) AND seq > ?1",
+        view::sql_list(&view::PULSES),
+        view::sql_list(&view::CHAT)
+    );
+    rows(c, &beats, 0)?.iter().try_for_each(|e| pulse(c, e))
 }
 
 fn project_ask(c: &Connection, e: &Event) -> Result<()> {
@@ -327,6 +372,7 @@ fn rebuild_in(c: &Connection, state: &Path) -> Result<()> {
     for e in &all {
         lane(c, e)?;
     }
+    pulses_in(c)?;
     let m = projected(&all)?;
     let mut q = m.prepare("SELECT * FROM asks")?;
     let mut ins = c.prepare("INSERT INTO asks VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)")?;
@@ -347,18 +393,121 @@ pub fn rebuild(state: &Path) -> Result<()> {
     })
 }
 
-/// The saved lane fold's events (each lane's newest lane event), kept after `compact` archives its issue; `live`: a settled issue's left out.
-pub fn lanes(state: &Path, live: bool) -> Result<Vec<Event>> {
+/// The saved lane fold's events (each lane's newest lane event), kept after `compact` archives its issue: all of them, else the rows `scope` holds.
+pub fn lanes(state: &Path, scope: Option<&Scope>) -> Result<Vec<Event>> {
     with(state, false, vec![], |c| {
-        let q = "SELECT seq, json FROM lanes WHERE NOT ?1 OR json_extract(json, '$.issue') IS NULL OR (json_extract(json, '$.fleet'), json_extract(json, '$.issue')) NOT IN (SELECT fleet, issue FROM states WHERE done = 2 EXCEPT SELECT fleet, issue FROM events WHERE seq > (SELECT MAX(seq) FROM events) - 10000)";
-        let mut q = c.prepare(q)?;
-        let rows = q.query_map([live], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?)))?;
+        let q = scope.map_or_else(|| "SELECT seq, json FROM lanes".into(), lanes_sql);
+        let mut q = c.prepare_cached(&q)?;
+        let (floor, shown) = (floor(c)?, shown(scope));
+        let map = |r: &rusqlite::Row| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?));
+        let rows = match scope {
+            None => q.query_map([], map)?,
+            Some(Scope::Working) => q.query_map([floor], map)?,
+            Some(Scope::Live { .. }) => q.query_map(params![floor, shown], map)?,
+        };
         rows.map(|r| {
             let (seq, json) = r?;
             Ok(events::aliased(numbered(seq, &json)?))
         })
         .collect()
     })
+}
+
+const RECENT: &str =
+    "WITH recent AS (SELECT DISTINCT fleet, issue FROM events NOT INDEXED WHERE seq > ?1 AND issue IS NOT NULL)";
+
+const SHOWN: &str = ", shown (fleet, issue) AS (SELECT value ->> 0, value ->> 1 FROM json_each(?2))";
+
+/// The lane read of `scope`: rows by issue, by agent and the rows of no issue, each by an index (`?1` the tail's floor, `?2` the shown issues).
+pub fn lanes_sql(scope: &Scope) -> String {
+    let by = |from: &str| {
+        format!(" UNION SELECT l.lane FROM {from} CROSS JOIN lanes l ON l.issue = k.issue AND l.fleet = k.fleet")
+    };
+    let (done, more) = match scope {
+        Scope::Working => ("done < 2", String::new()),
+        Scope::Live { .. } => (
+            "done = 0",
+            by("shown k") + " UNION SELECT lane FROM lanes WHERE agent IN (SELECT key FROM lane_view)",
+        ),
+    };
+    let shown = if matches!(scope, Scope::Live { .. }) { SHOWN } else { "" };
+    format!(
+        "{RECENT}{shown} SELECT seq, json FROM lanes WHERE lane IN (SELECT lane FROM lanes WHERE issue IS NULL \
+        UNION SELECT lane FROM lanes WHERE issue = {lane}{} UNION SELECT l.lane FROM states k CROSS JOIN lanes l \
+        ON l.issue = k.issue AND l.fleet = k.fleet WHERE k.{}{more}) ORDER BY seq",
+        by("recent k"),
+        done,
+        lane = crate::scope::LANE,
+    )
+}
+
+/// The event read of `scope`: a union of keyed reads of `seq` (`?1` the tail's floor, `?2` the shown issues); no arm walks `events`.
+pub fn view_sql(scope: &Scope) -> String {
+    let (pulses, kept) = (view::sql_list(&view::PULSES), view::sql_list(&view::KEPT));
+    let kept = format!("(e.type IN ({kept}) OR e.type GLOB 'ask-*')");
+    let (fleetwide, done, more, shown) = match scope {
+        Scope::Working => (
+            format!("type NOT IN ({pulses})"),
+            "states k CROSS JOIN events e ON e.fleet = k.fleet AND e.issue = k.issue AND k.done = 1",
+            "",
+            "",
+        ),
+        Scope::Live { .. } => (
+            format!("type IN ({})", view::sql_list(view::FACTS)),
+            "shown k CROSS JOIN events e ON e.fleet = k.fleet AND e.issue = k.issue",
+            " UNION SELECT seq FROM asks WHERE rank IS NULL",
+            SHOWN,
+        ),
+    };
+    format!(
+        "{RECENT}{shown}, fleets AS (SELECT fleet FROM states UNION SELECT fleet FROM lanes WHERE issue = {lane}) \
+        SELECT seq, json FROM events WHERE archived = 0 AND type NOT IN ('build-cloned', 'build-reused') \
+        AND seq NOT IN ({SHUT}) AND seq IN ( \
+        SELECT seq FROM events WHERE seq > ?1 \
+        UNION SELECT e.seq FROM states k CROSS JOIN events e ON e.fleet = k.fleet AND e.issue = k.issue WHERE k.done = 0 \
+        UNION SELECT e.seq FROM recent k CROSS JOIN events e ON e.fleet = k.fleet AND e.issue = k.issue \
+            WHERE e.type NOT IN ({pulses}) \
+        UNION SELECT p.seq FROM pulses p JOIN events e ON e.seq = p.seq WHERE e.issue IS NULL \
+            OR NOT EXISTS (SELECT 1 FROM states k WHERE k.fleet = e.fleet AND k.issue = e.issue AND k.done = 2) \
+            OR EXISTS (SELECT 1 FROM recent k WHERE k.fleet = e.fleet AND k.issue = e.issue) \
+        UNION SELECT e.seq FROM fleets f CROSS JOIN events e ON e.fleet = f.fleet AND e.issue = {lane} AND {kept} \
+        UNION SELECT seq FROM events INDEXED BY events_fleetwide WHERE issue IS NULL AND {fleetwide} \
+        UNION SELECT e.seq FROM {done} AND {kept}{more}) ORDER BY seq",
+        lane = crate::scope::LANE,
+    )
+}
+
+const SHUT: &str = "WITH acts AS (SELECT json_extract(json, '$.thread') AS t, type, MAX(seq) FROM events \
+    WHERE type IN ('thread-archive', 'thread-restore') GROUP BY t), shut AS (SELECT t FROM acts \
+    WHERE type = 'thread-archive' UNION SELECT NULL WHERE EXISTS (SELECT 1 FROM acts WHERE type = 'thread-archive')) \
+    SELECT e.seq FROM shut a CROSS JOIN events e ON json_extract(e.json, '$.thread') IS a.t \
+    AND e.type IN ('thread-msg', 'thread-read') WHERE e.seq NOT IN (SELECT seq FROM pulses)";
+
+fn floor(c: &Connection) -> Result<i64> {
+    Ok(i64::try_from(last(c)?)?.saturating_sub(i64::try_from(view::TAIL)?))
+}
+
+fn shown(scope: Option<&Scope>) -> String {
+    let keys = match scope {
+        Some(Scope::Live { shown }) => shown.iter().map(|(f, n)| json!([f, n])).collect(),
+        _ => vec![],
+    };
+    serde_json::Value::Array(keys).to_string()
+}
+
+fn scoped(c: &Connection, scope: &Scope) -> Result<Vec<Event>> {
+    let mut q = c.prepare_cached(&view_sql(scope))?;
+    let map = |r: &rusqlite::Row| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?));
+    let rows = match scope {
+        Scope::Working => q.query_map([floor(c)?], map)?,
+        Scope::Live { .. } => q.query_map(params![floor(c)?, shown(Some(scope))], map)?,
+    };
+    let evs = rows.map(|r| {
+        let (seq, json) = r?;
+        ROWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(crate::events::aliased(numbered(seq, &json)?))
+    });
+    evs.collect()
 }
 
 /// The current per-issue state, the `states` rows.
@@ -388,12 +537,12 @@ pub(crate) fn since(
     state: &Path,
     seq: u64,
     fresh: bool,
-    working: Option<&str>,
+    scope: Option<&Scope>,
 ) -> Result<(Vec<Event>, events::States, Endings)> {
     with(state, false, Default::default(), |c| {
         let tx = c.transaction()?;
-        let evs = match working {
-            Some(w) => rows(&tx, w, last(&tx)?)?,
+        let evs = match scope {
+            Some(s) => scoped(&tx, s)?,
             None => rows(&tx, "archived = 0 AND seq > ?1", seq)?,
         };
         let q =
@@ -449,6 +598,7 @@ pub fn compact(state: &Path, now: u64) -> Result<(usize, usize)> {
             zstd_append(&dir.join(format!("events-{m}.jsonl.zst")), &text)?;
         }
         tx.execute(&format!("DELETE FROM events WHERE {done}"), [cut])?;
+        tx.execute("DELETE FROM pulses WHERE seq NOT IN (SELECT seq FROM events)", [])?;
         let moved = gone + old.len() > 0;
         if moved {
             let q = "INSERT OR REPLACE INTO snapshot (key, ts, json) VALUES ('archived', ?1, '{}')";
@@ -575,8 +725,9 @@ pub fn rename_fleet(
             let q = format!("UPDATE {t} SET fleet = ?2, json = json_set(json, '$.fleet', ?2) WHERE fleet = ?1");
             tx.execute(&q, params![old, new])?;
         }
-        let q = "UPDATE lanes SET json = json_set(json, '$.fleet', ?2) WHERE json_extract(json, '$.fleet') = ?1";
+        let q = "UPDATE lanes SET fleet = ?2, json = json_set(json, '$.fleet', ?2) WHERE fleet = ?1";
         tx.execute(q, params![old, new])?;
+        pulses_in(&tx)?;
         tx.execute("DELETE FROM snapshot WHERE key IN ('states', 'board', 'fold')", [])?;
         tx.execute(
             "INSERT OR REPLACE INTO snapshot (key, ts, json) VALUES ('archived', 0, '{}')",
@@ -591,6 +742,20 @@ pub fn rename_fleet(
 
 pub(crate) fn events(state: &Path, filter: &str, arg: impl rusqlite::ToSql) -> Result<Vec<Event>> {
     with(state, false, vec![], |c| rows(c, filter, arg))
+}
+
+pub(crate) fn issue(state: &Path, (fleet, n): (&str, u64), kinds: &str) -> Result<Vec<Event>> {
+    with(state, false, vec![], |c| {
+        let q = format!("SELECT seq, json FROM events WHERE fleet = ?1 AND issue = ?2 AND type IN ({kinds}) AND archived = 0 ORDER BY seq");
+        let mut q = c.prepare_cached(&q)?;
+        let rows = q.query_map(params![fleet, n], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?)))?;
+        rows.map(|r| {
+            let (seq, json) = r?;
+            ROWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(events::aliased(numbered(seq, &json)?))
+        })
+        .collect()
+    })
 }
 
 /// `fleet`'s issues when it is quiet: a pass logged, no event of it since, every issue settled and no ask open; `None` otherwise.

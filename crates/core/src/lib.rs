@@ -92,6 +92,7 @@ pub mod triage;
 pub mod update;
 pub mod usage;
 pub mod verify;
+pub mod view;
 pub mod waiting;
 pub mod webhook;
 pub mod webpush;

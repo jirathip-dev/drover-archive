@@ -1273,35 +1273,33 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
             } else if rows.is_empty() {
                 writeln!(out, "no tracked issues")?;
             } else {
-                let (events, cfg) = (working(&ctx.state)?, Config::load(&ctx.config).ok());
+                let (_live, events) = crate::view::read_rows(&ctx.state, &rows)?;
+                let cfg = Config::load(&ctx.config).ok();
                 let serial = queue::fleets_use(ctx, &events, cfg.as_ref(), fleet.as_deref());
-                let (off, spare) = (cfg.as_ref().map(crate::hosts::disabled), Config::load(&ctx.config).ok());
-                let spared =
-                    crate::hosts::Pass::fast(r).sparing(off.unwrap_or_default(), spare.as_ref().map(|c| (ctx, c)));
+                let off = cfg.as_ref().map(crate::hosts::disabled).unwrap_or_default();
+                let spared = crate::hosts::Pass::fast(r).sparing(off, cfg.as_ref().map(|c| (ctx, c)));
                 let look = crate::snapshot::Snap::read(ctx, &spared);
                 let (at, slots) = cfg.as_ref().map(|c| places(ctx, c, &look, &events)).unwrap_or_default();
                 let skip = |s: &crate::events::IssueState| {
                     let skip = queue::skipped(&events, &all, cfg.as_ref(), &s.fleet, (s.issue, ctx), &slots);
                     skip.map(|s| format!("skipped this pass: {}", s.1))
                 };
-                let skips: Vec<_> = rows.iter().map(|s| skip(s)).collect();
-                let waits = cfg.map(|mut c| {
+                let waits = cfg.clone().map(|mut c| {
                     c.fleet.retain(|k, _| fleet.as_ref().is_none_or(|f| f == k));
                     let agents = crate::link::sessions(ctx, &c, &look).running();
                     crate::waiting::scan(ctx, &c, &look, &events, &agents, false, None)
                 });
-                let cfg = Config::load(&ctx.config).ok();
                 let hosts = cfg.as_ref().is_some_and(|c| !c.hosts.is_empty()) || at.values().any(|p| !p.is_empty());
                 let pad = if hosts { 63 } else { 5 };
                 let c = |h: &str| format!(" {h:<14}").repeat(usize::from(hosts));
                 let head = c("HOST");
                 let host = |s: &crate::events::IssueState| {
-                    let e = events.iter().rev().find(|e| e.is("spawn", &s.fleet, s.issue));
+                    let e = crate::events::last_of(&events, "spawn", (&s.fleet, s.issue));
                     let place = s.active_lane().and_then(|l| at.get(l.1)).filter(|p| !p.is_empty());
                     c(place.map_or_else(|| e.map_or("-", |e| e.str("host").unwrap_or("local")), |p| p))
                 };
                 let root = |s: &crate::events::IssueState| {
-                    let e = events.iter().rev().find(|e| e.is("spawn", &s.fleet, s.issue));
+                    let e = crate::events::last_of(&events, "spawn", (&s.fleet, s.issue));
                     let root = e.and_then(|e| e.str("root")).map(|r| format!(" · root {r}"));
                     let wt = e
                         .filter(|e| !s.done() && e.str("machine").is_none())
@@ -1317,7 +1315,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     "{:<12} {:<6} {:<12} {:<24} {:<5}{} WAITING",
                     "FLEET", "ISSUE", "STATE", "LANE", "AGE", head
                 )?;
-                for (s, skip) in rows.into_iter().zip(skips) {
+                for s in rows {
                     let paused = cfg
                         .as_ref()
                         .is_some_and(|c| c.fleet.get(&s.fleet).is_some_and(|f| f.paused));
@@ -1329,9 +1327,9 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                         .find(|(x, _)| x.fleet == s.fleet && x.issue == s.issue);
                     let w = pending
                         .or_else(|| wait.map(|w| w.1.what.clone()))
-                        .or(skip)
+                        .or_else(|| skip(s))
                         .or_else(|| {
-                            let e = events.iter().rev().find(|e| e.is("spawn", &s.fleet, s.issue))?;
+                            let e = crate::events::last_of(&events, "spawn", (&s.fleet, s.issue))?;
                             Some(format!("on {}: {}", e.str("host")?, e.str("why")?))
                         })
                         .unwrap_or_else(|| "-".into());
@@ -1384,7 +1382,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 writeln!(out, "{fleet}: paused")?;
                 return Ok(1);
             }
-            let (code, line) = queue::next(&working(&ctx.state)?, &fleet);
+            let (code, line) = queue::next(&crate::view::open(&ctx.state)?.1, &fleet);
             writeln!(out, "{line}")?;
             return Ok(code);
         }
@@ -1398,7 +1396,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
         }
         Cmd::Board { fleet } if crate::app(ctx, r, &crate::Open::Board(fleet.clone()))? => {}
         Cmd::Board { fleet } => {
-            let events = working(&ctx.state)?;
+            let (_live, events) = crate::view::within(&ctx.state, ctx.now, 86_400)?;
             let all = fleet.map_or_else(
                 || queue::fleets(&events),
                 |f| vec![crate::rename::current(&ctx.state, &f)],
@@ -1476,7 +1474,8 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
             cmd: QueueCmd::Ls { json },
         } => {
             let fleet = crate::rename::current(&ctx.state, &fleet);
-            let rows = queue::ls_json(&working(&ctx.state)?, &crate::events::states(&ctx.state)?, &fleet);
+            let (_live, events) = crate::view::open(&ctx.state)?;
+            let rows = queue::ls_json(&events, &events.states, &fleet);
             if json {
                 writeln!(out, "{}", serde_json::to_string_pretty(&rows)?)?;
             }
@@ -1818,11 +1817,12 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 } => {
                     crate::drive::kicked(ctx, &cfg, r, out, (&fleet, issue, &why, now, id.as_deref()))?;
                 }
-                Cmd::Waiting(crate::waiting::Args { fleet, json, flow }) => {
+                Cmd::Waiting(a) if a.compare => return crate::view::waiting(ctx, &cfg, r, out, a.fleet.as_deref()),
+                Cmd::Waiting(crate::waiting::Args { fleet, json, flow, .. }) => {
+                    let _live = crate::view::live();
                     let (events, agents) = (working(&ctx.state)?, crate::link::sessions(ctx, &cfg, r).running());
                     let (at, slots) = places(ctx, &cfg, r, &events);
-                    let all = crate::waiting::scan(ctx, &cfg, r, &events, &agents, true, None);
-                    let mut rows: Vec<_> = all
+                    let mut rows: Vec<_> = crate::waiting::scan(ctx, &cfg, r, &events, &agents, true, None)
                         .into_iter()
                         .filter(|(s, w)| s.lane.as_ref() == Some(&w.lane) && !s.done() && s.state != "parked")
                         .map(|x| x.1)

@@ -2066,7 +2066,7 @@ pub fn dedup(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
 
 /// On a host over its load limit, a lane over half its CPUs 3 passes running: one `lane-hog`, paused, an ask.
 pub fn hogs(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<()> {
-    let (events, file) = (crate::events::read(&ctx.state)?, ctx.state.with_file_name("lane-hogs"));
+    let (events, file) = (working(&ctx.state)?, ctx.state.with_file_name("lane-hogs"));
     let old = std::fs::read_to_string(&file).unwrap_or_default();
     let runs = |a: &str| {
         old.lines()
@@ -2124,7 +2124,7 @@ pub fn hogs(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Res
 
 /// A `lane-hog` ask's [kill its processes]: those in the lane's folders, but its worktree's shell and agent.
 pub fn unhog(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, agent: &str) -> Result<()> {
-    let events = crate::events::read(&ctx.state)?;
+    let events = working(&ctx.state)?;
     let sp = spawned(&events, agent, None)?;
     let (on, wt) = (On::of(r, Some(sp)), sp.str("worktree").map(Path::new));
     let mut gone = vec![];
