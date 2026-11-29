@@ -77,12 +77,23 @@ pub fn entries(fleet: &str, layers: &[&BTreeMap<String, toml::Table>]) -> Result
         }
         if fill(
             &job.title,
-            &[("{fleet}", fleet), ("{integration}", "x"), ("{head}", "x")],
+            &[
+                ("{fleet}", fleet),
+                ("{integration}", "x"),
+                ("{head}", "x"),
+                ("{item}", "x"),
+            ],
             0,
         )
         .contains('{')
         {
-            bail!("{at}: title \"{}\" has a placeholder other than {{fleet}} {{integration}} {{head}} {{date}} {{monday}} {{month}}", job.title);
+            bail!("{at}: title \"{}\" has a placeholder other than {{fleet}} {{integration}} {{head}} {{item}} {{date}} {{monday}} {{month}}", job.title);
+        }
+        if job.title.contains("{item}") && job.check.is_none() {
+            bail!(
+                "{at}: title \"{}\" names {{item}}: its items are its check's JSON lines, and it has no check",
+                job.title
+            );
         }
         Ok((name, job))
     };
@@ -180,8 +191,18 @@ pub fn done(
     close(ctx, cfg, r, out, (fleet, n), line)
 }
 
-pub(crate) fn open(events: &std::sync::Arc<crate::events::Log>, fleet: &str, name: &str) -> Option<u64> {
-    let mine = |e: &&Event| e.kind == "job-filed" && e.fleet == fleet && e.str("job") == Some(name);
+pub(crate) fn open(
+    events: &std::sync::Arc<crate::events::Log>,
+    fleet: &str,
+    name: &str,
+    title: Option<&str>,
+) -> Option<u64> {
+    let mine = |e: &&Event| {
+        e.kind == "job-filed"
+            && e.fleet == fleet
+            && e.str("job") == Some(name)
+            && title.is_none_or(|t| e.str("title") == Some(t))
+    };
     (events.iter().filter(mine).filter_map(|e| e.issue))
         .rfind(|n| events.states.get(&(fleet.to_string(), *n)).is_none_or(|s| !s.done()))
 }
@@ -220,7 +241,13 @@ fn checkout(ctx: &Ctx, r: &dyn Runner, f: &Fleet, fleet: &str) -> Result<String>
     Ok(d)
 }
 
-/// Run fleet `fleet`'s job `name`: its check (a pass by `tick` is nothing to do), at most one open issue and never a title that exists, then file, queue and start it.
+#[derive(Deserialize)]
+struct Item {
+    item: String,
+    report: String,
+}
+
+/// Run fleet `fleet`'s job `name`: its check (a pass by `tick` is nothing to do), at most one open issue and never a title that exists, then file, queue and start it; a title with `{item}` files one issue per item its check prints, never while that title's issue is open.
 pub fn run(
     ctx: &Ctx,
     cfg: &Config,
@@ -237,7 +264,7 @@ pub fn run(
         ("{integration}", f.integration.as_str()),
         ("{drover}", ctx.exe.as_str()),
     ];
-    let (mut report, mut head) = (String::new(), String::new());
+    let (mut report, mut head, mut items) = (String::new(), String::new(), Vec::new());
     if let Some(cmd) = &job.check {
         let d = checkout(ctx, r, f, fleet)?;
         if job.title.contains("{head}") {
@@ -250,21 +277,64 @@ pub fn run(
         let text = format!("{}{}", o.stdout, o.stderr).replace(&d, ".");
         let skip = text.lines().count().saturating_sub(200);
         report = text.lines().skip(skip).collect::<Vec<_>>().join("\n");
+        items = (o.stdout.lines())
+            .filter_map(|l| serde_json::from_str::<Item>(l).ok())
+            .collect();
         if o.code == 0 && matches!(how, Trigger::Tick) {
             return Ok(Ran::Nothing("its check passed".into()));
         }
     }
     vars.push(("{head}", &head));
-    if let Some(n) = open(&working(&ctx.state)?, fleet, name) {
-        return Ok(Ran::Nothing(format!("its issue #{n} is open")));
+    let events = working(&ctx.state)?;
+    if !job.title.contains("{item}") {
+        if let Some(n) = open(&events, fleet, name, None) {
+            return Ok(Ran::Nothing(format!("its issue #{n} is open")));
+        }
+        let title = fill(&job.title, &vars, ctx.now);
+        if let Some(n) = crate::gh::titled(cfg, r, fleet, &title)? {
+            return Ok(Ran::Nothing(format!("#{n} has the title {title:?}")));
+        }
+        vars.push(("{report}", &report));
+        let body = fill(&job.body, &vars, ctx.now);
+        return file(ctx, cfg, r, out, (fleet, name, job), how, (&title, &body));
     }
-    let title = fill(&job.title, &vars, ctx.now);
-    if let Some(n) = crate::gh::titled(cfg, r, fleet, &title)? {
-        return Ok(Ran::Nothing(format!("#{n} has the title {title:?}")));
+    let why = if items.is_empty() {
+        "its check listed no item"
+    } else {
+        "each item's issue is open"
+    };
+    let mut ran = Ran::Nothing(why.into());
+    for it in &items {
+        let mut v = vars.clone();
+        v.push(("{item}", &it.item));
+        let title = fill(&job.title, &v, ctx.now);
+        if open(&events, fleet, name, Some(&title)).is_some() {
+            continue;
+        }
+        v.push(("{report}", &it.report));
+        let body = fill(&job.body, &v, ctx.now);
+        ran = match (ran, file(ctx, cfg, r, out, (fleet, name, job), how, (&title, &body))?) {
+            (Ran::Filed { confirmed: a, .. }, Ran::Filed { issue, confirmed }) => Ran::Filed {
+                issue,
+                confirmed: a && confirmed,
+            },
+            (_, now) => now,
+        };
     }
-    vars.push(("{report}", &report));
-    let body = fill(&job.body, &vars, ctx.now);
-    let a = ["issue", "create", "-R", &f.repo, "--title", &title, "--body", &body];
+    Ok(ran)
+}
+
+fn file(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (fleet, name, job): (&str, &str, &Job),
+    how: Trigger,
+    (title, body): (&str, &str),
+) -> Result<Ran> {
+    let f = cfg.fleet(fleet)?;
+    let a = ["issue", "create", "-R", &f.repo, "--title", title, "--body", body];
     let url = crate::hygiene::gh(ctx, r, cfg, fleet, &a)?;
     let n: u64 = (url.trim().rsplit('/').next().and_then(|n| n.parse().ok())).context("gh issue create: no number")?;
     writeln!(out, "filed {fleet}#{n}: {title}")?;
@@ -343,7 +413,7 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: &Arg
                 0 => "off".into(),
                 e => format!("every {}   last {}   next {next}", span(e), at(last)),
             };
-            if let Some(n) = open(&events, fleet, name) {
+            if let Some(n) = open(&events, fleet, name, None) {
                 s += &format!("   open #{n}");
             }
             writeln!(out, "{name:<10} {s}")?;
