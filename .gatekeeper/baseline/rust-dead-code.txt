@@ -49,7 +49,6 @@ crates/core/src/config.rs: pub fn show_md: no other crate names it
 crates/core/src/config.rs: pub fn start_max: no other crate names it
 crates/core/src/config.rs: pub fn start_release: no other crate names it
 crates/core/src/config.rs: pub fn write_atomic: no other crate names it
-crates/core/src/db.rs: pub fn append_all: no other crate names it
 crates/core/src/db.rs: pub fn archive_events: no other crate names it
 crates/core/src/db.rs: pub fn rename_fleet: no other crate names it
 crates/core/src/db.rs: pub fn store_now: no other crate names it

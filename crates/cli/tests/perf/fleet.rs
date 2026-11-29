@@ -1,4 +1,8 @@
 use super::*;
+#[path = "pass_budget.rs"]
+mod pass_budget;
+#[path = "view_live.rs"]
+mod view_live;
 
 const FLEET13: usize = 13;
 const ISSUES: u64 = 308;
@@ -237,5 +241,5 @@ fn every_route_on_the_live_fleets_size_with_a_remote_host_offline() {
     }
     assert_eq!(ssh() - before, 0, "a request called ssh to the offline host");
     let slow: Vec<_> = worst.iter().filter(|w| w.1 >= 300).collect();
-    assert!(slow.is_empty(), "routes at or over 300 ms: {slow:?}");
+    assert_time!(slow.is_empty(), "routes at or over 300 ms: {slow:?}");
 }

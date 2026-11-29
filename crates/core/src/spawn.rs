@@ -1300,7 +1300,7 @@ fn start(
     }
 
     lane_admit(ctx, (cfg, r), &events, (fleet, issue, role), o.force)?;
-    crate::respawn::guard(ctx, cfg, &events, (fleet, issue, role))?;
+    let reopen = !crate::respawn::guard(ctx, cfg, &on, (&events, &local, &p), (fleet, issue, role))? && reopen;
     if o.update {
         update_guard(ctx, cfg, &events, (fleet, issue))?;
     }

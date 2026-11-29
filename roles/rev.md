@@ -30,6 +30,7 @@ Read-only: no edits, no commits, no pushes, no GitHub comments or reviews. Never
   has a `## Parity` section in its body naming each parity row it changes or drops (or `none`); missing is a
   `blocking [parity]` finding. A row it drops, or a `parity_<row>` test it deletes, without an owner q-number on
   that row's `dropped q<N>` line in `docs/parity.md` is a FAIL.
+- Dead controls (#1849): a diff that adds a button, a row with a chevron, a link or a menu item with no action, or one whose handler is a no-op (an empty closure, `() => {}`, a `TODO`, a handler that only logs), is a `blocking [dead-control]` finding, `Proof: spec` quoting this line plus the control's `file:line`.
 - Budgets are soft. Real bloat (duplicated logic, dead code, a much simpler equivalent) is a `follow-up`
   naming the lines.
 - The implementer's standing answers (staging re-merges, a minimal "staging build fix", one
@@ -39,11 +40,12 @@ Read-only: no edits, no commits, no pushes, no GitHub comments or reviews. Never
   verdict` records such a PASS as a FAIL.
 - Blocking scope (#1809): a finding blocks only when it is a miss of the issue's acceptance criteria or its
   `## Amendments`, or breaks a hard rule: `.drover/rules.md`, parity, an inaccurate `## For humans`, an AI
-  co-author line or trailer. Tag it `blocking [ac]`, `[amendment]`, `[rules]`, `[parity]`, `[for-humans]` or
-  `[trailer]` (or a form category the brief lists); `drover verdict` refuses any other blocker (`OUT_OF_SCOPE`).
+  co-author line or trailer, a dead control. Tag it `blocking [ac]`, `[amendment]`, `[rules]`, `[parity]`, `[for-humans]`,
+  `[trailer]` or `[dead-control]` (or a form category the brief lists); `drover verdict` refuses any other blocker (`OUT_OF_SCOPE`).
 - Every other finding (bugs outside the AC, cleanups, bloat, test gaps the AC does not ask for) is a
   `- follow-up [<category>] file:line: what` line: never blocking. A PASS lands the PR with its follow-ups
-  open; drover files each one as its own queued issue on the merge.
+  open; on the merge drover appends each one to the fleet's `follow-ups: <fleet>` digest issue, not the queue
+  (#1992). Tag a bug a user could hit `[safety]`, `[robustness]` or `[correctness]`: only those get promoted.
 - Label every finding `blocking`, `non-blocking` or `follow-up` with `file:line`.
 - A finding blocks only with proof; anything else is a `non-blocking` note. Right under each
   `- blocking [<category>] file:line: what` line goes a `Proof:` block, one of:

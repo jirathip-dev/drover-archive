@@ -47,8 +47,9 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `webhook_poll_minutes` | `10` | with GitHub webhooks on, the fast step re-reads PRs only this often |
 | `keychain_readers` | `3` | more Keychain readers up over 60 s alert `keychain-jammed` |
 | `reap_keychain_readers` | `false` | kill those stuck Keychain readers too |
-| `respawn_max` | `3` | failed starts of an issue's role in the window before spawn refuses RESPAWN_LOOP |
+| `respawn_max` | `3` | failed starts of an issue's role in the window before drive repairs its worktree and brief (RESPAWN_LOOP) |
 | `respawn_window_minutes` | `60` | the window `respawn_max` counts failed starts in |
+| `start_hold_hours` | `24` | a quiet hold after a failed repaired start is retried this often, else on an issue edit, a new build or the host back |
 | `respawn_per_pass` | `2` | respawns a drive pass starts, each through admission (a fleet may set its own) |
 | `crash_wave_minutes` | `5` | 3+ lanes of one host dying by an adapter crash within it are one `lane-wave`: respawned together, one alert |
 | `runtime_down_failures` | `5` | lanes on one host failing to start or ending without a push in the window before drive trips `runtime-down` there |
@@ -100,7 +101,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `serve_remote_secs` | `10` | serve re-reads the remote hosts (ssh) in the background this often |
 | `serve_host_secs` | `10` | serve re-samples this host's load in the background this often |
 | `serve_heartbeat_secs` | `15` | `/live` pings this often; a stream whose last 2 pings are still unsent is dropped |
-| `serve_handover_secs` | `300` | how long serve waits for a held port's serve to answer, hand over, or let go of the port (#1244) |
+| `serve_handover_secs` | `300` | how long serve waits for a held port's serve to answer, hand over, or let go of the port (#1244), and a handover's successor to take over before it exits (#1930) |
 | `serve_mem_mb` | `300` | serve over this much RSS logs `serve-mem-high` once and hands over to a fresh copy of itself |
 | `slo_api_p95_ms` | `1000` | `/api/v1` p95 over this many ms for `slo_api_minutes` alerts `slo-api` once |
 | `slo_api_minutes` | `10` | how long `/api/v1` p95 must stay over `slo_api_p95_ms` before `slo-api` |

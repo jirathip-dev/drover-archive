@@ -16,7 +16,9 @@ owner only for what no file and no run can tell you (a test login, say), with `d
   iOS through `sim-task`. No containers:
   `deny_commands` refuses them.
 - **Doctor:** one read-only check that this instance is worth driving (it serves, it has data).
-- **Drive:** the real selectors, URLs and commands this repo's UI answers to.
+- **Drive:** the real selectors, URLs and commands this repo's UI answers to, and how to find and tap
+  every control on a screen (its selectors, or the a11y control list) for verify's dead-control sweep
+  (#1849).
 - **Evidence:** how to take screenshots at 1440 and 390 px wide, where the transcript goes, which
   exit codes to record. Files go in the lane's own folder. A web UI: each screen's
   `node .verify-browser.mjs <url> shots --name <screen> --recipe .drover/verify.md`
@@ -25,7 +27,8 @@ owner only for what no file and no run can tell you (a test login, say), with `d
   `--threshold <%>` for the design diff. iOS: `sim-task` screenshots, diffed with its `diff` mode.
 - **Known noise:** one bullet per console or network line that is no bug (a substring of it, say
   a third-party warning); any other console error or failed request fails verify.
-- **Feature map:** each screen or feature → how to reach it.
+- **Feature map:** each screen or feature → how to reach it, its controls, and the controls meant to
+  be inert (a disabled state, a decorative row): those are never a dead-control finding.
 
 ## Prove each step
 

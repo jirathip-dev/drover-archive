@@ -265,6 +265,10 @@ fn a_triage_lane_changes_issues_only_through_its_verbs_and_never_code() {
         "drover triage fold tangelo 7 --spec spec.md",
         "drover triage label tangelo 9 stale?",
         "drover triage docs tangelo --findings f.md",
+        "drover triage tick tangelo --line src/a.rs:3 --why gone",
+        "drover triage dedupe tangelo --line src/a.rs:3 --dup src/a.rs:4",
+        "drover triage age tangelo",
+        "drover triage promote tangelo --line src/a.rs:3",
     ];
     for cmd in acts {
         assert_eq!(hook("tangelo:90:triage", cmd), "", "{cmd}");
@@ -272,6 +276,8 @@ fn a_triage_lane_changes_issues_only_through_its_verbs_and_never_code() {
             assert!(hook(lane, cmd).contains("REFUSED ORCHESTRATOR_ONLY"), "{lane}: {cmd}");
         }
     }
+    let gather = hook("tangelo:90:triage", "drover triage gather tangelo");
+    assert!(gather.contains("REFUSED ORCHESTRATOR_ONLY"), "{gather}");
     for (cmd, why) in [
         ("gh issue close 5 -R o/tangelo", "REFUSED TRIAGE_VERBS"),
         ("gh issue edit 7 -R o/tangelo --body x", "REFUSED TRIAGE_VERBS"),

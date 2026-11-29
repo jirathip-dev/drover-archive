@@ -192,9 +192,9 @@ fn a_step_makes_one_remote_call_per_host_and_requests_make_none() {
          GET / {page} ms ({} KB) · /screens/lanes {herd} ms · /api/v1/lanes {lanes} ms · status {status} ms (the CLI)",
         size / 1024
     ));
-    assert!(page < 150, "GET / took {page} ms (target < 150)");
-    assert!(herd < 100, "/screens/lanes took {herd} ms (target < 100)");
-    assert!(status < 300, "status took {status} ms (target < 300)");
+    assert_time!(page < 150, "GET / took {page} ms (target < 150)");
+    assert_time!(herd < 100, "/screens/lanes took {herd} ms (target < 100)");
+    assert_time!(status < 300, "status took {status} ms (target < 300)");
     assert!(size < 40 * 1024, "GET / is {size} bytes (target < 40 KB)");
 }
 
@@ -316,7 +316,7 @@ fn the_first_paint_in_webkit_is_under_300ms() {
     report(&format!(
         "#337 perf: first contentful paint in WebKit {warm:.0} ms warm ({cold:.0} ms cold)"
     ));
-    assert!(warm < 300.0, "first contentful paint {warm:.0} ms (target < 300)");
+    assert_time!(warm < 300.0, "first contentful paint {warm:.0} ms (target < 300)");
 }
 
 #[test]
@@ -458,8 +458,8 @@ fn parity_r6_waits_and_the_lanes_tab_stay_fast_on_a_30k_event_log() {
     if cfg!(debug_assertions) {
         return eprintln!("debug build: budgets apply in release (cargo test --release --test perf)");
     }
-    assert!(waits < 200, "snapshot::waits took {waits} ms (target < 200)");
-    assert!(lanes < 300, "the lanes reads took {lanes} ms (target < 300)");
+    assert_time!(waits < 200, "snapshot::waits took {waits} ms (target < 200)");
+    assert_time!(lanes < 300, "the lanes reads took {lanes} ms (target < 300)");
 }
 
 #[test]
@@ -507,7 +507,7 @@ fn a_hundred_board_requests_on_a_30k_event_store_stay_under_the_cpu_budget() {
     if cfg!(debug_assertions) {
         return eprintln!("debug build: budgets apply in release (cargo test --release --test perf)");
     }
-    assert!(cpu < 2000.0, "100 requests took {cpu:.0} ms of CPU (budget 2000)");
+    assert_time!(cpu < 2000.0, "100 requests took {cpu:.0} ms of CPU (budget 2000)");
 }
 
 const FLEETS: [&str; 5] = ["sendmeter", "alpha", "bravo", "charlie", "delta"];
@@ -748,7 +748,7 @@ fn the_state_read_stays_under_300ms_on_a_150k_event_log() {
     if cfg!(debug_assertions) {
         return eprintln!("debug build: budgets apply in release (cargo test --release --test perf)");
     }
-    assert!(t[2] < 300, "/api/v1/state took {} ms (median of 5; target < 300)", t[2]);
+    assert_time!(t[2] < 300, "/api/v1/state took {} ms (median of 5; target < 300)", t[2]);
 }
 
 struct NoSpawn(Slow, Mutex<Vec<String>>);
@@ -796,7 +796,7 @@ fn stats_autonomy_on_a_150k_event_log_stays_under_its_budget() {
     if cfg!(debug_assertions) {
         return eprintln!("debug build: budgets apply in release (cargo test --release --test perf)");
     }
-    assert!(t < 1000, "stats autonomy took {t} ms (budget 1000)");
+    assert_time!(t < 1000, "stats autonomy took {t} ms (budget 1000)");
 }
 
 #[test]
@@ -865,7 +865,7 @@ fn a_big_fold_holds_up_no_other_logs_read() {
         folding,
         "the big fold ended before the small read began: nothing measured"
     );
-    assert!(
+    assert_time!(
         waited < 500,
         "a small log's read waited {waited} ms on another log's fold"
     );
@@ -950,11 +950,11 @@ fn a_new_event_costs_the_same_on_a_log_twice_as_long() {
         "#971 perf: 10 s idle {idle:.0} ms CPU; 10 events at 150k {:.0} ms, at 300k {:.0} ms (best of 3, own process each)",
         cpu[0], cpu[1]
     ));
-    assert!(
+    assert_time!(
         idle < 200.0,
         "an idle serve spent {idle:.0} ms of CPU in 10 s (target < 2%)"
     );
-    assert!(
+    assert_time!(
         cpu[1] < cpu[0] * 1.5,
         "per-event work grew with the log: {:.0} ms at 150k, {:.0} ms at 300k",
         cpu[0],
@@ -1143,7 +1143,7 @@ fn a_pass_over_30k_events_and_150_done_issues_stays_fast() {
     if cfg!(debug_assertions) {
         return eprintln!("debug build: budgets apply in release (cargo test --release --test perf)");
     }
-    assert!(
+    assert_time!(
         pass < budget,
         "a drive --fast pass took {pass:.0} ms of CPU (budget {budget:.0}): {t:?}"
     );
@@ -1331,7 +1331,7 @@ fn a_pass_over_30_lanes_on_4_boats_at_700ms_a_call_is_under_20s_and_drive_slow_n
         assert!(p.val("remote")[b]["calls"].as_u64() > Some(0), "{:?}", p.data);
     }
     assert!(p.val("steps")["spawns"].as_f64().is_some(), "{:?}", p.data);
-    assert!(secs < 20.0, "a drive pass took {secs:.1} s (target < 20)");
+    assert_time!(secs < 20.0, "a drive pass took {secs:.1} s (target < 20)");
     r.slow.store(false, Relaxed);
     let toml = std::fs::read_to_string(&c.config).unwrap();
     std::fs::write(&c.config, toml.replace("[limits]\n", "[limits]\npass_max_secs = 1\n")).unwrap();
@@ -1376,7 +1376,7 @@ fn a_step_over_30_lanes_on_4_boats_makes_one_report_call_per_host_and_reads_none
     assert_eq!(code, 0, "{out}");
     let by = r.per_host();
     assert_eq!(by, one, "the next step: one report a host, no probe: {by:?}");
-    assert!(secs < 5.0, "drive took {secs:.1} s (target < 5)");
+    assert_time!(secs < 5.0, "drive took {secs:.1} s (target < 5)");
 }
 
 #[test]
@@ -1406,7 +1406,7 @@ fn a_boat_lanes_turn_end_is_acted_on_in_the_next_step_inside_5s() {
     report(&format!(
         "#1309 event-to-action: a boat lane's turn end is applied by the next step, which took {secs:.1} s (target < 5)"
     ));
-    assert!(secs < 5.0, "the step took {secs:.1} s (target < 5)");
+    assert_time!(secs < 5.0, "the step took {secs:.1} s (target < 5)");
     assert_eq!(run(&c, &r, &["drive"]).0, 0);
     let again = drover::events::read(&c.state).unwrap();
     assert_eq!(
@@ -1447,7 +1447,7 @@ fn five_fleets_with_40_lanes_on_4_boats_at_700ms_a_call_end_every_pass_within_10
     let mut one: Vec<Vec<String>> = FLEETS.iter().map(|f| vec!["drive".into(), (*f).into()]).collect();
     one.sort();
     assert_eq!(passes, one, "the fast job starts each fleet's pass as its own process");
-    assert!(secs < 10.0, "every pass done in {secs:.1} s (target < 10)");
+    assert_time!(secs < 10.0, "every pass done in {secs:.1} s (target < 10)");
 }
 
 #[test]
@@ -1494,6 +1494,6 @@ fn serve_stays_light_idle_and_with_the_board_open_through_a_passs_event_burst() 
     report(&format!(
         "#1588 perf (5 fleets, 200 working lanes, 150,000 events, 60 s): no requests {idle:.2}% CPU; the board open through 20 events/s {board:.2}% CPU"
     ));
-    assert!(idle < 3.0, "an idle serve used {idle:.2}% CPU (budget 3%)");
-    assert!(board < 15.0, "the board open: {board:.2}% CPU (budget 15%)");
+    assert_time!(idle < 3.0, "an idle serve used {idle:.2}% CPU (budget 3%)");
+    assert_time!(board < 15.0, "the board open: {board:.2}% CPU (budget 15%)");
 }

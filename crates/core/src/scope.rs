@@ -8,6 +8,33 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::io::Write;
 
+/// `drover draft`'s arguments.
+#[derive(clap::Args)]
+pub struct Draft {
+    pub fleet: String,
+    #[arg(long, help = "The issue's one-line title")]
+    pub title: String,
+    #[arg(long, help = "The issue body: Problem, Wanted, AC, Notes")]
+    pub body: String,
+    #[arg(long, value_name = "MARK", value_parser = MARKS)]
+    #[arg(help = "Queue it --repro (a bug), --design or --architect")]
+    pub mark: Vec<String>,
+}
+
+/// `drover settle`'s arguments.
+#[derive(clap::Args)]
+pub struct Settle {
+    pub fleet: String,
+    #[arg(long, help = "The plain answer the owner reads")]
+    pub answer: String,
+    #[arg(
+        long,
+        required = true,
+        help = "The issue, PR, sha, file:line or `drover status` row that shows it"
+    )]
+    pub evidence: Vec<String>,
+}
+
 /// The issue number a scope lane runs under: the issue it scopes is not filed yet, and a fleet runs one scope at a time.
 pub const LANE: u64 = 0;
 
@@ -99,8 +126,13 @@ pub fn spec(ctx: &Ctx, r: &dyn Runner, (f, fleet, issue): (&Fleet, &str, u64), r
     } else {
         format!("\n\nAttached (read each file):\n\n{}", files.join("\n"))
     };
+    let anyway = if q.data.get("anyway").is_some() {
+        "\n\nThe owner chose [file anyway] on your earlier answer: ask one round, then draft it."
+    } else {
+        ""
+    };
     let body = format!(
-        "The owner's new issue, sent from [New issue]:\n\n{}{files}",
+        "The owner's new issue, sent from [New issue]:\n\n{}{files}{anyway}",
         quote.join("\n")
     );
     Ok(json!({"title": "new issue to scope", "body": body}))
@@ -133,19 +165,16 @@ pub fn next(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet:
 }
 
 /// `drover draft`: the running scope's issue draft as the owner's ask: approve files and queues it, drop files nothing, any other answer is a revise note for the lane.
-pub fn draft(
-    ctx: &Ctx,
-    cfg: &Config,
-    out: &mut dyn Write,
-    fleet: &str,
-    (title, body): (&str, &str),
-    marks: &[String],
-) -> Result<()> {
-    cfg.fleet(fleet)?;
+pub fn draft(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, a: &Draft) -> Result<()> {
+    let (fleet, title, body, marks) = (a.fleet.as_str(), a.title.as_str(), a.body.as_str(), &a.mark);
     let ev = working(&ctx.state)?;
-    let Some(q) = open(&ev, fleet).into_iter().find(|q| started(&ev, q)) else {
-        return refused("NO_SCOPE", format!("no scope lane runs on {fleet}"));
-    };
+    let q = running(cfg, &ev, fleet)?;
+    if !asked(&ev, q) {
+        let why = format!(
+            "ask the owner one round first (scope, edge cases, how to test) with `drover ask {fleet} -`, then draft"
+        );
+        return refused("ASK_FIRST", why);
+    }
     let (title, body) = (title.trim(), body.trim());
     if title.is_empty() || title.contains('\n') || body.is_empty() {
         return refused("BAD_VALUE", "a draft is a one-line --title and a --body");
@@ -163,6 +192,87 @@ pub fn draft(
         .pop()
         .context("ask not logged")?;
     Ok(writeln!(out, "{}", ask.str("id").unwrap_or_default())?)
+}
+
+fn running<'a>(cfg: &Config, ev: &'a [Event], fleet: &str) -> Result<&'a Event> {
+    cfg.fleet(fleet)?;
+    match open(ev, fleet).into_iter().find(|q| started(ev, q)) {
+        Some(q) => Ok(q),
+        None => refused("NO_SCOPE", format!("no scope lane runs on {fleet}")),
+    }
+}
+
+fn asked(ev: &[Event], q: &Event) -> bool {
+    let fleet = q.fleet.as_str();
+    let from = (ev.iter()).rposition(|e| e.kind == "scope-started" && e.fleet == fleet && e.str("req") == q.str("req"));
+    let since = || ev.iter().skip(from.unwrap_or_default());
+    let agent = ev
+        .iter()
+        .rfind(|e| e.is("spawn", fleet, LANE))
+        .and_then(|e| e.str("agent"));
+    let owner = |d: &Event| {
+        d.str("by")
+            .is_some_and(|b| b != "default" && !b.starts_with("orchestrator-"))
+    };
+    let ask = |a: &&Event| a.kind == "needs-decision" && a.fleet == fleet && agent.is_some() && a.str("agent") == agent;
+    from.is_some()
+        && since().filter(ask).filter(|a| !is_draft(a)).any(|a| {
+            since().any(|d| d.kind == "decision" && d.fleet == fleet && crate::events::names(d, a) && owner(d))
+        })
+}
+
+/// `drover settle`: the running scope's line is no issue (a question, not a bug, a duplicate, already fixed, a stuck fleet); its plain answer and evidence end the request with nothing filed.
+pub fn settle(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: &Settle) -> Result<()> {
+    let fleet = a.fleet.as_str();
+    let ev = working(&ctx.state)?;
+    let q = running(cfg, &ev, fleet)?;
+    if q.data.get("anyway").is_some() {
+        return refused(
+            "FILE_ANYWAY",
+            "the owner chose [file anyway]: ask one round, then `drover draft`",
+        );
+    }
+    let answer = a.answer.trim();
+    let evidence: Vec<&str> = a.evidence.iter().map(|e| e.trim()).filter(|e| !e.is_empty()).collect();
+    if answer.is_empty() || evidence.is_empty() {
+        return refused("BAD_VALUE", "an answer is a plain --answer and at least one --evidence");
+    }
+    let req = q.str("req").unwrap_or_default();
+    let d = json!({"req": req, "outcome": "answered", "answer": answer, "evidence": evidence});
+    end(ctx, cfg, r, (fleet, req), d)?;
+    Ok(writeln!(out, "{fleet}: answered, nothing filed")?)
+}
+
+/// Fleet `fleet`'s answered request the card shows: the last one, until a later request.
+pub fn answered<'a>(ev: &'a [Event], fleet: &str) -> Option<&'a Event> {
+    let last =
+        (ev.iter()).rposition(|e| e.fleet == fleet && matches!(e.kind.as_str(), "scope-request" | "scope-done"))?;
+    ev.get(last)
+        .filter(|e| e.kind == "scope-done" && e.str("outcome") == Some("answered"))
+}
+
+/// The card's [file anyway]: answered request `req` again as a new request on the same line and files, one that ends in a draft.
+pub fn file_anyway(ctx: &Ctx, cfg: &Config, fleet: &str, (req, by): (&str, &str)) -> Result<String> {
+    cfg.fleet(fleet)?;
+    let ev = working(&ctx.state)?;
+    let again = format!("{req}-anyway");
+    let ask = |e: &&Event| e.kind == "scope-request" && e.fleet == fleet;
+    if ev.iter().filter(ask).any(|e| e.str("req") == Some(again.as_str())) {
+        return Ok(format!("{fleet}: already sent"));
+    }
+    let Some(q) = answered(&ev, fleet)
+        .filter(|d| d.str("req") == Some(req))
+        .and_then(|_| ev.iter().filter(ask).find(|e| e.str("req") == Some(req)))
+    else {
+        return refused("NO_SUCH_REQUEST", format!("{fleet} has no answered new issue {req}"));
+    };
+    let ahead = open(&ev, fleet).len();
+    let d = json!({"req": again, "text": q.val("text"), "files": q.val("files"), "by": by, "anyway": req});
+    emit(&ctx.state, cfg, Event::new(ctx.now, fleet, None, "scope-request", d))?;
+    Ok(match ahead {
+        0 => format!("{fleet}: scoping"),
+        n => format!("{fleet}: waits behind {n}"),
+    })
 }
 
 pub(crate) fn is_draft(ask: &Event) -> bool {
@@ -200,7 +310,15 @@ pub fn decide(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ask:
         "drop" => None,
         _ => return Ok(false),
     };
-    end(ctx, cfg, r, (fleet, s.at("req").as_str().unwrap_or_default()), filed)?;
+    let req = s.at("req").as_str().unwrap_or_default();
+    let outcome = if filed.is_some() { "filed" } else { "dropped" };
+    end(
+        ctx,
+        cfg,
+        r,
+        (fleet, req),
+        json!({"req": req, "outcome": outcome, "filed": filed}),
+    )?;
     Ok(true)
 }
 
@@ -210,17 +328,17 @@ pub fn drop_request(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, req: &
     if !open(&ev, fleet).iter().any(|q| q.str("req") == Some(req)) {
         return refused("NO_SUCH_REQUEST", format!("{fleet} has no open new issue {req}"));
     }
-    end(ctx, cfg, r, (fleet, req), None)?;
+    let d = json!({"req": req, "outcome": "dropped", "filed": null});
+    end(ctx, cfg, r, (fleet, req), d)?;
     Ok(format!("{fleet}: dropped, nothing filed"))
 }
 
-fn end(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, req): (&str, &str), filed: Option<u64>) -> Result<()> {
+fn end(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, req): (&str, &str), d: Value) -> Result<()> {
     let ev = working(&ctx.state)?;
     let running = open(&ev, fleet)
         .into_iter()
         .any(|q| q.str("req") == Some(req) && started(&ev, q));
-    let outcome = if filed.is_some() { "filed" } else { "dropped" };
-    let d = json!({"req": req, "outcome": outcome, "filed": filed});
+    let outcome = d.at("outcome").as_str().unwrap_or_default().to_string();
     emit(&ctx.state, cfg, Event::new(ctx.now, fleet, None, "scope-done", d))?;
     let Some(sp) = ev.iter().rfind(|e| e.is("spawn", fleet, LANE)).filter(|_| running) else {
         return Ok(());
