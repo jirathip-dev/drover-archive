@@ -182,6 +182,7 @@ impl<'a> Local<'a> {
         };
         if due {
             *lock(&self.0.host) = crate::host::sample(self.0.r.r);
+            self.0.read_hosts(now);
             self.0.r.sampled(now);
         }
         self.0.refresh(now);

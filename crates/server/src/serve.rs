@@ -194,6 +194,7 @@ pub fn serve_with(
     );
     for _ in 0..2 {
         s.warm();
+        s.read_hosts(crate::now());
         s.refresh(crate::now());
     }
     let (h, w) = (
@@ -818,7 +819,6 @@ impl<'a> Server<'a> {
         for src in fresh::Source::ALL {
             self.r.refresh(src, src.every(&l), now);
         }
-        self.read_hosts(now);
         self.feed(now);
     }
 
