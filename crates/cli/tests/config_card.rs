@@ -150,15 +150,19 @@ fn a_proposal_reaches_a_thread_open_on_the_phone_live() {
     s.write_all(format!("GET /live?tab=chat&thread=t1 HTTP/1.1\r\nHost: {addr}\r\n\r\n").as_bytes())
         .unwrap();
     s.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
-    assert!(drain(&mut s, 1_500).starts_with("HTTP/1.1 200 OK"));
-    propose(&c);
-    msgs(&c, T + 100, 0..40);
     let chat = |got: &str| {
         let parts = got.split("event: chat\ndata: ").skip(1);
         parts
             .filter_map(|l| serde_json::from_str::<Value>(l.lines().next()?).ok())
             .last()
     };
+    let (t0, mut head) = (Instant::now(), String::new());
+    while chat(&head).is_none() && t0.elapsed() < Duration::from_millis(1_500) {
+        head += &drain(&mut s, 100);
+    }
+    assert!(head.starts_with("HTTP/1.1 200 OK"));
+    propose(&c);
+    msgs(&c, T + 100, 0..40);
     let (t0, mut got) = (Instant::now(), String::new());
     while !chat(&got).is_some_and(|j| j.to_string().contains("\"line\":\"conductor: m39\""))
         && t0.elapsed() < Duration::from_secs(5)
