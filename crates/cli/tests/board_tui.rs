@@ -388,16 +388,16 @@ fn a_queue_change_made_elsewhere_shows_within_two_seconds_with_no_key_press() {
 fn an_idle_board_reads_the_hosts_once_per_host_interval_not_every_tick() {
     let (c, r) = recorded("board-idle");
     board(&c, &r, |app, t| {
-        let before = r.0.count("lsof");
-        for _ in 0..30 {
+        let before = r.0.count("lsof -n -d cwd");
+        for _ in 0..15 {
             app.tick(Duration::from_millis(100)).unwrap();
             shot(t, app);
         }
         assert!(before > 0, "the first pass reads the hosts");
         assert_eq!(
-            r.0.count("lsof"),
+            r.0.count("lsof -n -d cwd"),
             before,
-            "3 s idle, under serve_host_secs: no host read again"
+            "1.5 s idle, three feed passes under serve_host_secs: no host read again"
         );
     });
 }

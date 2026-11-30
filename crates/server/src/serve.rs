@@ -194,7 +194,6 @@ pub fn serve_with(
     );
     for _ in 0..2 {
         s.warm();
-        s.read_hosts(crate::now());
         s.refresh(crate::now());
     }
     let (h, w) = (
@@ -815,9 +814,16 @@ impl<'a> Server<'a> {
 
     /// Read again, at `now`, each source's reads due by its `[limits] serve_<source>_secs` (a new one at once).
     pub fn refresh(&self, now: u64) {
+        self.reread(now, true);
+    }
+
+    pub(crate) fn reread(&self, now: u64, hosts: bool) {
         let l = Config::kept(self.ctx).map(|c| c.limits).unwrap_or_default();
         for src in fresh::Source::ALL {
             self.r.refresh(src, src.every(&l), now);
+        }
+        if hosts {
+            self.read_hosts(now);
         }
         self.feed(now);
     }
