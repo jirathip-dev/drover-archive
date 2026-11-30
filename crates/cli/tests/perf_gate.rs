@@ -276,11 +276,11 @@ fn a_head_worse_than_the_base_beyond_noise_fails_and_noise_alone_passes() {
         runs.insert((case, "base"), (base.to_vec(), vec![331.0; 5]));
         runs.insert((case, "head"), (same.to_vec(), vec![331.0; 5]));
     }
-    assert!(over(&runs, 10.0).is_empty());
+    assert_eq!(over(&runs, 10.0), Vec::<String>::new());
     runs.insert(("busy pass", "head"), (slower, vec![400.0; 5]));
     assert_eq!(
         over(&runs, 10.0),
         ["busy pass CPU 1191 > 873 ms", "busy pass peak RSS 400 > 364 MB"]
     );
-    assert!(over(&runs, 60.0).is_empty());
+    assert_eq!(over(&runs, 60.0), Vec::<String>::new());
 }

@@ -41,7 +41,7 @@ run = '''
 set -eu
 set -- {--base}
 base=${2:-HEAD^1}
-export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_STRIP=false
+export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_STRIP=false CARGO_PROFILE_RELEASE_INCREMENTAL=true
 export DROVER_PERF_GATE_REPEATS=5 DROVER_PERF_GATE_NOISE_PCT=10
 target=${CARGO_TARGET_DIR:-$PWD/target}
 out=$target/perf-gate
@@ -56,5 +56,6 @@ if [ -n "$exe" ]; then
 else
     echo "perf gate: the base $base does not build this bench; head's numbers only" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 fi
+find crates -type f -exec touch {} +
 cargo test --release --locked -p drover --test perf_gate -- pr_gate --exact --ignored --nocapture --test-threads=1
 '''
