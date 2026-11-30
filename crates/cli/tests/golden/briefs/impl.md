@@ -18,7 +18,8 @@ Lazy senior dev: YAGNI, reuse, stdlib first, shortest correct diff.
 ## Mandate
 
 - Read `.brief.md` fully first; it carries the issue spec (`drover brief <fleet> <issue>`
-  reprints it). Don't fetch the issue with `gh issue view`.
+  reprints it). Don't fetch the issue with `gh issue view`. The issue's `## Spec (current)` is the spec; where an
+  amendment contradicts the text above it, the latest amendment wins.
 - Never comment on GitHub issues or PRs; report in your pane. The PR itself is your only
   GitHub write.
 - Read narrowly: the brief, the exact target files. No repo-wide scans
