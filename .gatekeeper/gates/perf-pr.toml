@@ -1,0 +1,60 @@
+about = "perf ratchet on PRs touching drive or state code (#2059): an idle drive pass, a busy one and the state read on a 300,000-event log, each in its own process, CPU ms and peak RSS against the base built on the same runner and run interleaved with it; the numbers go to the job summary"
+fix = "make the case no slower or bigger than the base; a case over the limit names its runs in the log"
+budget_secs = 240
+leg = "perf-pr"
+setup = ["rust"]
+needs = ["quiet-host"]
+paths = [
+    "crates/core/src/drive.rs",
+    "crates/core/src/drive/**",
+    "crates/core/src/db.rs",
+    "crates/core/src/events.rs",
+    "crates/core/src/events/**",
+    "crates/core/src/view*",
+    "crates/core/src/waiting.rs",
+    "crates/core/src/gate.rs",
+    "crates/core/src/breaker.rs",
+    "crates/core/src/starts.rs",
+    "crates/core/src/pending.rs",
+    "crates/core/src/stall.rs",
+    "crates/core/src/respawn.rs",
+    "crates/core/src/snapshot.rs",
+    "crates/core/src/session/**",
+    "crates/core/src/flow.rs",
+    "crates/core/src/flow/**",
+    "crates/core/src/pipeline.rs",
+    "crates/core/src/queue.rs",
+    "crates/core/src/status.rs",
+    "crates/core/src/lanes.rs",
+    "crates/core/src/hosts.rs",
+    "crates/core/src/hosts/**",
+    "crates/core/src/shed.rs",
+    "crates/core/src/gh.rs",
+    "crates/core/src/config.rs",
+    "crates/core/src/config/**",
+    "crates/sys/src/**",
+    "Cargo.lock",
+    "crates/cli/tests/perf_gate.rs",
+    ".gatekeeper/gates/perf-pr.toml",
+]
+run = '''
+set -eu
+set -- {--base}
+base=${2:-HEAD^1}
+export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_STRIP=false
+export DROVER_PERF_GATE_REPEATS=5 DROVER_PERF_GATE_NOISE_PCT=10
+target=${CARGO_TARGET_DIR:-$PWD/target}
+out=$target/perf-gate
+git worktree remove --force "$out/base" 2>/dev/null || true
+git worktree add --detach "$out/base" "$base"
+trap 'git worktree remove --force "$out/base"' EXIT
+cp crates/cli/tests/perf_gate.rs "$out/base/crates/cli/tests/perf_gate.rs"
+exe=$(cd "$out/base" && CARGO_TARGET_DIR=$target cargo test --release --locked -p drover --test perf_gate --no-run --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -n 1) || exe=
+if [ -n "$exe" ]; then
+    cp "$exe" "$out/base-bench"
+    export DROVER_PERF_GATE_BASE="$out/base-bench"
+else
+    echo "perf gate: the base $base does not build this bench; head's numbers only" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+fi
+cargo test --release --locked -p drover --test perf_gate -- pr_gate --exact --ignored --nocapture --test-threads=1
+'''
