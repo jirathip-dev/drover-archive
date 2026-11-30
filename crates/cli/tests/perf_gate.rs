@@ -9,11 +9,27 @@ const NOW: u64 = 1_000_000;
 const EVENTS: u64 = 300_000;
 const LANES: u64 = 40;
 const MERGED: u64 = 200;
-const CASES: [(&str, &[&str]); 3] = [
-    ("idle pass", &["drive", "idle"]),
-    ("busy pass", &["drive", "sendmeter"]),
-    ("state read", &["status"]),
+struct Case {
+    name: &'static str,
+    args: &'static [&'static str],
+}
+
+const CASES: [Case; 3] = [
+    Case {
+        name: "idle pass",
+        args: &["drive", "idle"],
+    },
+    Case {
+        name: "busy pass",
+        args: &["drive", "sendmeter"],
+    },
+    Case {
+        name: "state read",
+        args: &["status"],
+    },
 ];
+
+type Runs<'a> = BTreeMap<(&'a str, &'a str), (Vec<f64>, Vec<f64>)>;
 
 fn config() -> String {
     format!(
@@ -22,17 +38,19 @@ fn config() -> String {
     )
 }
 
-fn seed(dir: &Path) {
-    let c = ctx(dir, &config());
-    let ev = |ts, f: &str, n: Option<u64>, kind, d| serde_json::to_string(&Event::new(ts, f, n, kind, d)).unwrap();
+fn ev(ts: u64, f: &str, n: Option<u64>, kind: &str, d: serde_json::Value) -> String {
+    serde_json::to_string(&Event::new(ts, f, n, kind, d)).unwrap()
+}
+
+fn seed_lanes(log: &mut Vec<String>) {
     let queued: Vec<u64> = (LANES + 1..=LANES + 150).collect();
-    let mut log = vec![ev(
+    log.push(ev(
         NOW - 9_900,
         "sendmeter",
         None,
         "queue",
         json!({"op": "add", "issues": queued}),
-    )];
+    ));
     for n in 1..=LANES {
         let (agent, t) = (format!("sendmeter-impl-{n}"), NOW - 9_000 + n);
         let d = json!({"role": "impl", "agent": agent, "pane": agent, "runtime": "shed", "worktree": format!("/wt/{agent}"), "branch": format!("issue-{n}")});
@@ -48,6 +66,9 @@ fn seed(dir: &Path) {
             json!({"id": format!("q{n}"), "agent": agent, "question": "?", "options": ["yes", "no"], "recommend": 1});
         log.push(ev(t + 2, "sendmeter", Some(n), "needs-decision", ask));
     }
+}
+
+fn seed_merged(log: &mut Vec<String>) {
     for n in 1..=MERGED {
         let (agent, t) = (format!("idle-impl-{n}"), NOW - 400_000 + n * 100);
         let d = json!({"role": "impl", "agent": agent, "pane": agent, "runtime": "shed", "worktree": format!("/wt/{agent}"), "branch": format!("issue-{n}")});
@@ -62,6 +83,9 @@ fn seed(dir: &Path) {
             json!({"worktree": format!("/wt/{agent}")}),
         ));
     }
+}
+
+fn seed_passes(log: &mut Vec<String>) {
     for i in 0..EVENTS - u64::try_from(log.len()).unwrap() {
         let (ts, k) = (NOW - 300_000 + i, i % 4);
         let f = if k < 2 { "sendmeter" } else { "idle" };
@@ -76,6 +100,14 @@ fn seed(dir: &Path) {
             ),
         });
     }
+}
+
+fn seed(dir: &Path) {
+    let c = ctx(dir, &config());
+    let mut log = vec![];
+    seed_lanes(&mut log);
+    seed_merged(&mut log);
+    seed_passes(&mut log);
     std::fs::create_dir_all(c.state.with_file_name("cache")).unwrap();
     std::fs::write(&c.state, log.join("\n") + "\n").unwrap();
     let prs: serde_json::Map<_, _> = (1..=20u64)
@@ -98,13 +130,10 @@ fn child(case: &str, dir: &Path) {
         r.1.lane(&agent, "idle", &format!("/wt/{agent}"));
         r.1.screen(&agent, "⏺ Working on it\n\n❯ \n");
     }
-    let cases: Vec<_> = CASES
-        .iter()
-        .filter(|(name, _)| case == "prep" || *name == case)
-        .collect();
+    let cases: Vec<_> = CASES.iter().filter(|k| case == "prep" || k.name == case).collect();
     let t0 = cpu_ms();
-    for (_, args) in &cases {
-        let (code, out) = run_only(&c, &r, args);
+    for k in &cases {
+        let (code, out) = run_only(&c, &r, k.args);
         assert_eq!(code, 0, "{out}");
     }
     let cpu = cpu_ms() - t0;
@@ -151,6 +180,65 @@ fn spread(v: &[f64]) -> f64 {
     (v.iter().copied().fold(0.0, f64::max) - lo) / lo * 100.0
 }
 
+fn limit(base: &[f64], noise: f64) -> f64 {
+    min(base) * (1.0 + noise.max(spread(base)) / 100.0)
+}
+
+fn measure<'a>(root: &Path, exes: &'a [(&'a str, PathBuf)], repeats: usize) -> Runs<'a> {
+    for (name, exe) in exes {
+        let prep = root.join(format!("prep-{name}"));
+        copy(&root.join("seed"), &prep);
+        spawn(exe, "prep", &prep);
+    }
+    let mut runs = Runs::new();
+    for k in 0..repeats {
+        for case in &CASES {
+            let mut order: Vec<_> = exes.iter().collect();
+            if k % 2 == 1 {
+                order.reverse();
+            }
+            for (name, exe) in order {
+                let at = root.join("run");
+                copy(&root.join(format!("prep-{name}")), &at);
+                let (cpu, mb) = spawn(exe, case.name, &at);
+                std::fs::remove_dir_all(&at).unwrap();
+                let e = runs.entry((case.name, *name)).or_default();
+                e.0.push(cpu.round());
+                e.1.push(mb.round());
+            }
+        }
+    }
+    runs
+}
+
+fn over(runs: &Runs, noise: f64) -> Vec<String> {
+    let mut over = vec![];
+    for case in CASES.map(|k| k.name) {
+        let (hc, hm) = &runs[&(case, "head")];
+        let Some((bc, bm)) = runs.get(&(case, "base")) else {
+            report(&format!(
+                "- {case}: head {:.0} ms {hc:?}, {:.0} MB {hm:?} (no base)",
+                min(hc),
+                min(hm)
+            ));
+            continue;
+        };
+        for (what, unit, b, h) in [("CPU", "ms", bc, hc), ("peak RSS", "MB", bm, hm)] {
+            let limit = limit(b, noise);
+            let verdict = if min(h) > limit { "WORSE" } else { "ok" };
+            report(&format!(
+                "- {case} {what}: base {:.0} {unit} {b:?}, head {:.0} {unit} {h:?}, limit {limit:.0} {unit}: {verdict}",
+                min(b),
+                min(h)
+            ));
+            if min(h) > limit {
+                over.push(format!("{case} {what} {:.0} > {limit:.0} {unit}", min(h)));
+            }
+        }
+    }
+    over
+}
+
 #[test]
 #[ignore = "the PR perf gate's bench: .gatekeeper/gates/perf-pr.toml runs it in release"]
 fn pr_gate() {
@@ -170,55 +258,29 @@ fn pr_gate() {
         .into_iter()
         .chain([("head", std::env::current_exe().unwrap())])
         .collect();
-    for (name, exe) in &exes {
-        let prep = root.join(format!("prep-{name}"));
-        copy(&root.join("seed"), &prep);
-        spawn(exe, "prep", &prep);
-    }
-    let mut runs: BTreeMap<(&str, &str), (Vec<f64>, Vec<f64>)> = BTreeMap::new();
-    for k in 0..repeats {
-        for (case, _) in CASES {
-            let mut order: Vec<_> = exes.iter().collect();
-            if k % 2 == 1 {
-                order.reverse();
-            }
-            for (name, exe) in order {
-                let at = root.join("run");
-                copy(&root.join(format!("prep-{name}")), &at);
-                let (cpu, mb) = spawn(exe, case, &at);
-                std::fs::remove_dir_all(&at).unwrap();
-                let e = runs.entry((case, name)).or_default();
-                e.0.push(cpu.round());
-                e.1.push(mb.round());
-            }
-        }
-    }
+    let runs = measure(&root, &exes, repeats);
     report(&format!(
         "#2059 perf gate ({EVENTS} events, {repeats} runs each, noise floor {noise}%): best CPU ms and peak RSS MB"
     ));
-    let mut over = vec![];
-    for (case, _) in CASES {
-        let (hc, hm) = &runs[&(case, "head")];
-        let Some((bc, bm)) = runs.get(&(case, "base")) else {
-            report(&format!(
-                "- {case}: head {:.0} ms {hc:?}, {:.0} MB {hm:?} (no base)",
-                min(hc),
-                min(hm)
-            ));
-            continue;
-        };
-        for (what, unit, b, h) in [("CPU", "ms", bc, hc), ("peak RSS", "MB", bm, hm)] {
-            let limit = min(b) * (1.0 + noise.max(spread(b)) / 100.0);
-            let verdict = if min(h) > limit { "WORSE" } else { "ok" };
-            report(&format!(
-                "- {case} {what}: base {:.0} {unit} {b:?}, head {:.0} {unit} {h:?}, limit {limit:.0} {unit}: {verdict}",
-                min(b),
-                min(h)
-            ));
-            if min(h) > limit {
-                over.push(format!("{case} {what} {:.0} > {limit:.0} {unit}", min(h)));
-            }
-        }
-    }
+    let over = over(&runs, noise);
     assert!(over.is_empty(), "worse than the base beyond noise: {over:?}");
+}
+
+#[test]
+fn a_head_worse_than_the_base_beyond_noise_fails_and_noise_alone_passes() {
+    let base = [803.0, 802.0, 825.0, 794.0, 813.0];
+    let same = [791.0, 800.0, 785.0, 790.0, 790.0];
+    let slower: Vec<f64> = base.iter().map(|x| x * 1.5).collect();
+    let mut runs = Runs::new();
+    for case in CASES.map(|k| k.name) {
+        runs.insert((case, "base"), (base.to_vec(), vec![331.0; 5]));
+        runs.insert((case, "head"), (same.to_vec(), vec![331.0; 5]));
+    }
+    assert!(over(&runs, 10.0).is_empty());
+    runs.insert(("busy pass", "head"), (slower, vec![400.0; 5]));
+    assert_eq!(
+        over(&runs, 10.0),
+        ["busy pass CPU 1191 > 873 ms", "busy pass peak RSS 400 > 364 MB"]
+    );
+    assert!(over(&runs, 60.0).is_empty());
 }
