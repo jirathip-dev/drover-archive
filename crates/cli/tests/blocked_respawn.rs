@@ -500,3 +500,56 @@ fn an_issue_whose_kick_found_nothing_due_is_not_kicked_again_until_a_new_event()
     passes(&at(&c, 360), &r);
     assert_eq!(plan_kicks(&r, 15), 1, "a new event: kicked once");
 }
+
+const SOAK_TICKS: u64 = 10;
+const TICK_SECS: u64 = 30;
+
+#[test]
+fn an_idle_fleet_soaks_its_ticks_with_no_kick_and_no_pass_over_one_a_tick() {
+    let (c, r, sh) = plan_setup("idle-soak");
+    let pid = std::process::id();
+    let r = (r.reply(&format!("kill -0 {pid}"), "")).reply(&format!("ps -o etime= -p {pid}"), "10:00\n");
+    let cfg = std::fs::read_to_string(&c.config).unwrap();
+    let capped = cfg.replace(
+        "integration = \"staging\"",
+        "integration = \"staging\"\nmax_in_flight = 1",
+    );
+    std::fs::write(&c.config, capped).unwrap();
+    let job = json!({"job": "lesson", "role": "lesson", "title": "lessons: sendmeter week of 2026-11-26"});
+    ev(&c, c.now, 17, "job-filed", job);
+    let wt = c.worktrees.join("sendmeter/issue-17");
+    std::fs::create_dir_all(&wt).unwrap();
+    let agent = "sendmeter-lesson-17";
+    let d = json!({"role": "lesson", "agent": agent, "pane": agent, "worktree": wt, "branch": "issue-17"});
+    ev(&c, c.now, 17, "spawn", d);
+    sh.lane(agent, "working", wt.to_str().unwrap());
+    ok(&c, &r, &["queue", "sendmeter", "add", "16"]);
+    let d = json!({"why": "plan", "result": "sendmeter: nothing due"});
+    ev(&c, c.now, 15, "kick", d);
+    let w = ok(&c, &r, &["waiting", "sendmeter"]);
+    assert!(
+        w.contains("blocked by cooee#87") && w.contains("held until #11 merges"),
+        "{w}"
+    );
+    assert!(w.contains("#17 none: waiting on sendmeter-lesson-17 (working)"), "{w}");
+    let before = kinds(&c, "drive-pass").len();
+    for i in 0..SOAK_TICKS {
+        let (code, out) = passes(&at(&c, i * TICK_SECS), &r);
+        assert_eq!(code, 0, "{out}");
+    }
+    let kicks: Vec<String> = (r.calls.borrow().iter())
+        .filter(|c| c.contains("kick sendmeter "))
+        .cloned()
+        .collect();
+    assert_eq!(kicks, Vec::<String>::new(), "a pass kicked another with nothing due");
+    let n = kinds(&c, "drive-pass").len() - before;
+    assert!(
+        n <= usize::try_from(SOAK_TICKS).unwrap(),
+        "{n} drive passes in {SOAK_TICKS} ticks"
+    );
+    let capped = kinds(&c, "drive-pass").into_iter().any(|e| {
+        let acts = e.data["actions"].as_array().cloned().unwrap_or_default();
+        acts.iter().any(|a| a["issue"] == 16 && a["code"] == "IN_FLIGHT_CAP")
+    });
+    assert!(capped, "#16 waits at the in-flight cap");
+}
