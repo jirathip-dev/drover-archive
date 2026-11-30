@@ -418,7 +418,7 @@ fn drovers_own_cpu_share_over_self_cpu_pct_on_average_alerts_self_cost_and_clear
     rows(&[(t - 300, 10.0), (t - 60, 30.0), (t + 60, 80.0)]);
     let (code, out) = run(&at(&c, t + 60), &f, &["check"]);
     assert_eq!(code, 0, "{out}");
-    let want = "drover's own processes averaged 40% of the host's CPU over 10 min (limit 25%); busiest sendmeter: 3 drive passes, 1 kicks in 10 min; top kicked: #15 ×1 (plan)";
+    let want = "drover's own processes averaged 40% of the host's CPU over 10 min (limit 25%); most active sendmeter: 3 drive passes, 1 kicks in 10 min; top kicked: #15 ×1 (plan)";
     assert_eq!(
         self_cost(&c),
         [("self-cost".into(), "drover".into(), want.into())],

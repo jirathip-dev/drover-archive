@@ -76,9 +76,9 @@ pub(super) fn over<'a>(ctx: &Ctx, cfg: &'a Config) -> Result<Vec<(&'a str, Optio
     let avg = (n > 0.0).then(|| cpu.iter().sum::<f64>() / n);
     let limit = cfg.limits.self_cpu_pct;
     let why = avg.filter(|a| *a > limit).map(|a| {
-        let busiest = (all.iter().filter(|c| c.passes + c.kicks > 0)).max_by_key(|c| c.passes + c.kicks);
-        let busiest = busiest.map_or(String::new(), |c| format!("; busiest {}", c.line()));
-        format!("drover's own processes averaged {a:.0}% of the host's CPU over 10 min (limit {limit}%){busiest}")
+        let active = (all.iter().filter(|c| c.passes + c.kicks > 0)).max_by_key(|c| c.passes + c.kicks);
+        let active = active.map_or(String::new(), |c| format!("; most active {}", c.line()));
+        format!("drover's own processes averaged {a:.0}% of the host's CPU over 10 min (limit {limit}%){active}")
     });
     out.push(("drover", why));
     Ok(out)
