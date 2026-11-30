@@ -1,10 +1,7 @@
 mod common;
 use common::*;
 use drover::events::{append, read, Event};
-use drover::serve::Server;
 use serde_json::{json, Value};
-
-const T: u64 = 1_000_000;
 
 fn setup(name: &str) -> (drover::Ctx, FakeShed) {
     let cfg =
@@ -13,8 +10,11 @@ fn setup(name: &str) -> (drover::Ctx, FakeShed) {
     let ev = |ts: u64, fleet: &str, issue: Option<u64>, kind: &str, d: Value| {
         append(&c.state, &Event::new(ts, fleet, issue, kind, d)).unwrap();
     };
-    let spawn = json!({"role": "impl", "agent": "drover-impl-5", "harness": "claude", "model": "sonnet"});
-    ev(900_500, "drover", Some(5), "spawn", spawn);
+    for (role, n) in [("impl", 5), ("rev", 6), ("design", 7)] {
+        let agent = format!("drover-{role}-{n}");
+        let d = json!({"role": role, "agent": agent, "harness": "claude", "model": "sonnet"});
+        ev(900_500, "drover", Some(n), "spawn", d);
+    }
     for (id, fleet, title, ts) in [
         ("t6", "drover", "Orchestrator-run design lanes", 900_200),
         ("t7", "all", "Every repo", 900_100),
@@ -25,149 +25,57 @@ fn setup(name: &str) -> (drover::Ctx, FakeShed) {
         let d = json!({"thread": id, "agent": agent, "pane": agent, "harness": "claude", "model": "opus"});
         ev(ts, fleet, None, "orchestrator-start", d);
     }
-    ev(
-        900_300,
-        "drover",
-        None,
-        "orchestrator-sleep",
-        json!({"thread": "t8", "agent": "orchestrator-t8", "why": "idle"}),
-    );
-    ev(
-        900_300,
-        "drover",
-        None,
-        "thread-new",
-        json!({"thread": "t9", "title": "Never started"}),
-    );
+    ev(900_300, "drover", None, "thread-archive", json!({"thread": "t8"}));
+    let sleep = json!({"thread": "t7", "agent": "orchestrator-t7", "why": "idle"});
+    ev(900_300, "all", None, "orchestrator-sleep", sleep);
     let b = FakeShed::new();
     b.attach(&c);
     for (name, status) in [
         ("drover-impl-5", "idle"),
+        ("drover-rev-6", "working"),
+        ("drover-design-7", "idle"),
         ("orchestrator-t6", "idle"),
-        ("orchestrator-t7", "working"),
-        ("orchestrator-t99", "idle"),
+        ("orchestrator-t8", "idle"),
     ] {
         b.lane(name, status, "/x");
     }
-    b.add("side", json!({"fleet": "side-project", "harness": "codex"}));
-    b.set("side", |t| {
-        t["cwd"] = json!("/Users/me/side");
-        t["reported"] = json!({"state": "idle"});
-    });
     (c, b)
 }
 
 #[test]
-fn orchestrators_are_lanes_of_their_repo_first_in_its_group_and_asleep_once_closed() {
+fn orchestrators_are_no_lanes_awake_asleep_or_archived() {
     let (c, b) = setup("orchestrator-lanes");
-    let cfg0 = drover::config::Config::load(&c.config).unwrap();
-    let agents = drover::link::fresh(&c, &cfg0, &b.on(&Fake::default()))
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    let agents = drover::link::fresh(&c, &cfg, &b.on(&Fake::default()))
         .unwrap()
         .sessions();
-    let cfg = drover::config::Config::load(&c.config).unwrap();
     let events = read(&c.state).unwrap();
     let st = drover::events::fold(&events);
     let lanes = drover::lanes::join(&cfg, None, &events, &st, &agents);
-    let row = |l: &drover::lanes::Lane| {
-        let s = |v: &Option<String>| v.clone().unwrap_or_default();
-        (
-            s(&l.fleet),
-            l.name.clone(),
-            l.role.clone(),
-            l.state.word(),
-            s(&l.model),
-            s(&l.thread),
-            l.issue,
-        )
-    };
-    let got: Vec<_> = lanes.iter().map(row).collect();
-    let r = |f: &str, n: &str, role: &str, st: &str, m: &str, t: &str, i| {
-        (f.into(), n.into(), role.into(), st.into(), m.into(), t.into(), i)
-    };
+    let mut got: Vec<_> = lanes
+        .iter()
+        .map(|l| (l.name.clone(), l.role.clone(), l.state.word(), l.issue))
+        .collect();
+    got.sort();
+    let r = |n: &str, role: &str, st: &str, i| (n.to_string(), role.to_string(), st.to_string(), Some(i));
     assert_eq!(
         got,
         [
-            r("drover", "drover-impl-5", "impl", "idle", "sonnet", "", Some(5)),
-            r(
-                "drover",
-                "Orchestrator-run design lanes · t6",
-                "orchestrator",
-                "idle",
-                "opus",
-                "t6",
-                None
-            ),
-            r("all", "Every repo · t7", "orchestrator", "working", "opus", "t7", None),
-            r("", "orchestrator-t99", "other", "idle", "", "", None),
-            r("", "side", "other", "idle", "", "", None),
-            r("drover", "Old chat · t8", "orchestrator", "asleep", "opus", "t8", None),
+            r("drover-design-7", "design", "idle", 7),
+            r("drover-impl-5", "impl", "idle", 5),
+            r("drover-rev-6", "rev", "working", 6),
         ]
     );
-    let groups = drover::lanes::group(&lanes, |l| l.since);
-    let names = |sec: &str, f: &str| -> Vec<String> {
-        let subs = &groups.iter().find(|g| g.0 == sec).unwrap().1;
-        subs.iter()
-            .find(|s| s.0 == f)
-            .unwrap()
-            .1
-            .iter()
-            .map(|l| l.name.clone())
-            .collect()
-    };
-    let idle: Vec<&str> = groups
-        .iter()
-        .find(|g| g.0 == "idle")
-        .unwrap()
-        .1
-        .iter()
-        .map(|s| s.0.as_str())
-        .collect();
-    assert_eq!(idle, ["drover", "Others"]);
-    assert_eq!(
-        names("idle", "drover"),
-        ["Orchestrator-run design lanes · t6", "Old chat · t8", "drover-impl-5"]
-    );
-    assert_eq!(names("working", "all repos"), ["Every repo · t7"]);
-    assert_eq!(names("idle", "Others"), ["orchestrator-t99", "side"]);
 }
 
 #[test]
-fn the_lanes_api_carries_orchestrator_rows_with_their_thread() {
-    let (c, b) = setup("orchestrator-lanes-page");
-    let f = Fake::default();
-    let r = b.on(&f);
-    let s = Server::new(&c, &r, None);
-    let v: serde_json::Value = serde_json::from_str(&api(&s, "", "", T, "lanes")).unwrap();
-    let repo = |sec: &str, f: &str| {
-        let secs = v["sections"].as_array().unwrap();
-        let sec = secs.iter().find(|x| x["name"] == sec).unwrap_or_else(|| panic!("{v}"));
-        let repos = sec["repos"].as_array().unwrap();
-        repos.iter().find(|r| r["name"] == f).unwrap_or_else(|| panic!("{sec}"))["lanes"].clone()
-    };
-    let drover = repo("idle", "drover");
-    let row = |name: &str| {
-        let all = drover.as_array().unwrap();
-        all.iter()
-            .find(|l| l["name"] == name)
-            .unwrap_or_else(|| panic!("{drover}"))
-            .clone()
-    };
-    assert_eq!(drover[0]["name"], "Orchestrator-run design lanes · t6");
+fn thread_ls_still_shows_each_thread_awake_or_asleep() {
+    let (c, _b) = setup("orchestrator-lanes-threads");
+    let (code, ls) = run(&c, &Fake::default(), &["thread", "ls", "--json"]);
+    let ls: Vec<Value> = serde_json::from_str(&ls).unwrap();
+    let got: Vec<_> = ls.iter().map(|t| (t["thread"].clone(), t["state"].clone())).collect();
     assert_eq!(
-        (&drover[0]["role"], &drover[0]["thread"]),
-        (&json!("orchestrator"), &json!("t6"))
-    );
-    let old = row("Old chat · t8");
-    assert_eq!(
-        (&old["gone"], &old["thread"], &old["state"], &old["tone"]),
-        (&json!(true), &json!("t8"), &json!("asleep"), &json!("m")),
-        "asleep reads muted: {old}"
-    );
-    assert_eq!(repo("working", "all repos")[0]["thread"], "t7");
-    let others = repo("idle", "Others");
-    assert!(
-        others.as_array().unwrap().iter().all(|l| l["thread"].is_null())
-            && others.to_string().contains("orchestrator-t99"),
-        "{others}"
+        (code, got),
+        (0, vec![(json!("t7"), json!("asleep")), (json!("t6"), json!("awake"))])
     );
 }

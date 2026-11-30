@@ -75,7 +75,7 @@ fn take(ctx: &Ctx, r: &dyn Runner, key: &str, secs: u64, data: &str) -> Option<L
     crate::db::take(&ctx.state, key, now, secs, data, &dead).map(|l| Lock(ctx.state.clone(), l))
 }
 
-fn held(ctx: &Ctx, key: &str) -> Option<crate::db::Lease> {
+pub(crate) fn held(ctx: &Ctx, key: &str) -> Option<crate::db::Lease> {
     let mut all = crate::db::leases(&ctx.state, key).into_iter();
     all.find(|l| l.key == key && l.expires_at > ctx.now)
 }
@@ -1272,7 +1272,7 @@ fn pass(
         if let Some(e) = crate::events::last_at(&working(&ctx.state)?, "auto-updated", (fleet, s.issue), ctx.now) {
             let to = e.str("to").unwrap_or_default();
             writeln!(out, "{fleet} #{n} ready (CI pending at {to:.7})")?;
-        } else if job::planned(ctx, cfg, r, out, (s, w))? {
+        } else if job::planned(ctx, cfg, r, out, (s, w), &events)? {
         } else if w.who == "drive" && w.what == waiting::LESSON_PROMPT {
             let p = crate::jobs::prompt(cfg, &events, (fleet, s.issue));
             let Some(sent) = tell(r, &events, &w.lane, &p) else {

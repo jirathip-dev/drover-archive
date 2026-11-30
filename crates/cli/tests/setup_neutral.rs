@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 const WORDS: [&str; 4] = ["jirathip", "sendmeter", "claude-accounts", "tail8c3301"];
 
-const EXCEPTIONS: [(&str, &str, &str); 14] = [
+const EXCEPTIONS: [(&str, &str, &str); 15] = [
     (
         "assets/swag/farm/sprites.svg",
         "(c) 2026 jirathip-dev, MIT",
@@ -72,6 +72,11 @@ const EXCEPTIONS: [(&str, &str, &str); 14] = [
         "crates/core/src/design.rs",
         "jirathip-dev/swag",
         "#1628: the pinned swag pack a Blocks design brief names",
+    ),
+    (
+        "crates/core/src/orchestrator/brief.rs",
+        "https://github.com/jirathip-dev/drover/tree/staging/roles/orchestrator",
+        "#1858: the drover skill's read-only source link",
     ),
 ];
 

@@ -58,7 +58,7 @@ fn drive_stalled(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, events: &[Event])
                 "pass-stuck" if e.str("lock") == Some(&lock) => Some(format!("lock taken over {}", step(e))),
                 _ => None,
             });
-        let error = error.unwrap_or_else(|| "no error logged: see drive.log".into());
+        let error = error.unwrap_or_else(|| running(ctx, &lock));
         let why = format!(
             "{name}: no drive pass finished for {} with work due; {error}",
             age(late)
@@ -73,6 +73,29 @@ fn drive_stalled(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, events: &[Event])
         )?;
     }
     Ok(())
+}
+
+fn running(ctx: &Ctx, lock: &str) -> String {
+    if crate::drive::held(ctx, lock).is_none() {
+        return "no pass running".into();
+    }
+    let step = || {
+        let mut f = std::fs::File::open(ctx.state.with_file_name(format!("{lock}.step"))).ok()?;
+        let at = f
+            .metadata()
+            .ok()?
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut f, &mut s).ok()?;
+        Some((s, at))
+    };
+    step().map_or_else(
+        || "no error logged: see drive.log".into(),
+        |(s, at)| format!("in step {} for {}", s.trim(), age(ctx.now.saturating_sub(at.as_secs()))),
+    )
 }
 
 fn step(e: &Event) -> &str {
