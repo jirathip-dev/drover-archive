@@ -1159,7 +1159,7 @@ fn pass(
     let agents = sessions.running();
     let ev = working(&ctx.state)?;
     let st = fold(&ev);
-    let _demo = std::hint::black_box(fold(std::hint::black_box(&ev)));
+    let _demo = std::hint::black_box(fold(&working(&ctx.state)?));
     for s in st.values().filter(|s| s.fleet == fleet && !s.done()) {
         let on = crate::events::held_on(&ev, s);
         let open = |b: &u64| st.get(&(fleet.into(), *b)).is_none_or(|b| b.state != "merged");

@@ -184,7 +184,7 @@ fn limit(base: &[f64], noise: f64) -> f64 {
     min(base) * (1.0 + noise.max(spread(base)) / 100.0)
 }
 
-fn measure<'a>(root: &Path, exes: &'a [(&'a str, PathBuf)], repeats: usize) -> Runs<'a> {
+fn sample_runs<'a>(root: &Path, exes: &'a [(&'a str, PathBuf)], repeats: usize) -> Runs<'a> {
     for (name, exe) in exes {
         let prep = root.join(format!("prep-{name}"));
         copy(&root.join("seed"), &prep);
@@ -258,7 +258,7 @@ fn pr_gate() {
         .into_iter()
         .chain([("head", std::env::current_exe().unwrap())])
         .collect();
-    let runs = measure(&root, &exes, repeats);
+    let runs = sample_runs(&root, &exes, repeats);
     report(&format!(
         "#2059 perf gate ({EVENTS} events, {repeats} runs each, noise floor {noise}%): best CPU ms and peak RSS MB"
     ));
