@@ -5,29 +5,10 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 fn bash(cmd: &str) -> Option<String> {
-    let d = tmpdir("hook-wrapped");
-    std::fs::write(d.join("fleet.toml"), CONFIG).unwrap();
     let input = json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": std::env::temp_dir(),
         "tool_input": {"command": cmd}});
-    let mut child = Command::new(env!("CARGO_BIN_EXE_drover"))
-        .args(["hook", "--role", "impl"])
-        .env_remove("DROVER_SCRATCH_TARGET")
-        .env("DROVER_LANE", "sendmeter:24:impl")
-        .env("FLEET_CONFIG", d.join("fleet.toml"))
-        .env("FLEET_STATE", d.join("state/events.jsonl"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.to_string().as_bytes())
-        .unwrap();
-    let out = child.wait_with_output().unwrap();
-    assert!(out.status.success());
-    let v: Value = serde_json::from_slice(&out.stdout).ok()?;
+    let (out, _) = hook(CONFIG, &[("DROVER_LANE", Some("sendmeter:24:impl"))], &input);
+    let v: Value = serde_json::from_str(&out).ok()?;
     let h = &v["hookSpecificOutput"];
     assert_eq!(h["permissionDecision"], "deny", "{v}");
     h["permissionDecisionReason"].as_str().map(String::from)

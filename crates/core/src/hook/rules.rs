@@ -189,14 +189,13 @@ pub fn of(cfg: &Config, fleet: &str, profile: &str) -> Vec<Shown> {
     let rules = Rules::resolve(cfg, fleet, profile, "");
     let orchestrator = crate::orchestrator::is_role(profile);
     let binds = |w: Who| match w {
-        Who::All => true,
+        Who::All | Who::Deny => true,
         Who::Orchestrator => orchestrator,
         Who::Lanes => !orchestrator,
         Who::Reviewer => rules.reviewer,
         Who::Design => profile == "design",
         Who::Triage => profile == "triage",
         Who::Scope => profile == "scope",
-        Who::Deny => true,
     };
     let mut out: Vec<Shown> = vec![];
     let mut add =
