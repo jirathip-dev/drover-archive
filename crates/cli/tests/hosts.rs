@@ -1316,7 +1316,7 @@ fn the_tick_drives_and_leaves_trimming_remote_hosts_to_housekeeping() {
     let (code, out) = run_only(&c, &two(&r, &bazzite), &["tick"]);
     assert_eq!(code, 0, "{out}");
     let trimmed = |r: &Fake| r.calls.borrow().iter().any(|l| l.starts_with(QUICK));
-    let driven = r.calls.borrow().iter().any(|l| l.contains(" drive sendmeter >>"));
+    let driven = r.calls.borrow().iter().any(|l| l.contains(" drive sendmeter --due >>"));
     assert!(driven && !trimmed(&r), "{out} {:?}", r.calls.borrow());
     let (code, out) = run_only(&c, &two(&r, &bazzite), &["housekeep", "--only", "trim"]);
     assert_eq!(code, 0, "{out}");

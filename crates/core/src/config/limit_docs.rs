@@ -169,6 +169,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "a fleet's pass ends itself here, `pass-slow` naming its step; a lock held past 2 × it logs `pass-stuck` and is taken over",
     ),
     (
+        "pass_idle_secs",
+        "a fleet with no new event, no PR or CI change and nothing due still gets a full pass after 75% to 100% of this, fixed by its name; `0`: every tick passes; at most `slow_secs` is used",
+    ),
+    (
         "drive_passes_per_10m",
         "a fleet with more drive passes or kicks than this in 10 min alerts `self-cost`, naming its most kicked issues",
     ),

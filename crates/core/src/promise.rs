@@ -187,7 +187,10 @@ pub fn pass(
             continue;
         }
         let Some((p, missed)) = was else { continue };
-        if ctx.now < p.deadline || p.moved(s, &head) || matches!(s.state.as_str(), "merged" | "closed") {
+        if p.moved(s, &head)
+            || matches!(s.state.as_str(), "merged" | "closed")
+            || !crate::clock::reached(ctx.now, p.deadline, "promise")
+        {
             continue;
         }
         if w.promise.is_none() {

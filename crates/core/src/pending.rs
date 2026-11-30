@@ -144,7 +144,7 @@ pub fn stalled(ctx: &Ctx, cfg: &crate::config::Config, fleet: &str) -> Result<()
         let tried = (from.1.iter()).rfind(|e| e.kind == "driven" && e.str("step") == Some("start"));
         let code = tried.and_then(|e| e.str("code"));
         let wait = code.is_some_and(|c| SOFT.contains(&c) || SKIP.contains(&c) || DISK.contains(&c));
-        if ctx.now < from.0 + cfg.limits.stall_minutes * 60 {
+        if !crate::clock::reached(ctx.now, from.0 + cfg.limits.stall_minutes * 60, "requeue") {
             continue;
         }
         let result = tried.and_then(|e| e.str("result")).unwrap_or_default();
@@ -222,7 +222,7 @@ pub(crate) fn stuck(
     let same = |e: &&&Event| e.kind == "driven" && e.str("step") == Some(step) && e.str("code") == Some(code);
     let Some(first) = (mine.get(from..).unwrap_or_default().iter())
         .find(same)
-        .filter(|e| ctx.now >= e.ts + cfg.limits.stall_minutes * 60)
+        .filter(|e| crate::clock::reached(ctx.now, e.ts + cfg.limits.stall_minutes * 60, "repeated refusal"))
     else {
         return Ok(());
     };

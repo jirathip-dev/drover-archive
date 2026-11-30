@@ -44,6 +44,8 @@ jobs:
           name: sim-metrics
           path: sim-metrics/metrics.json
           if-no-files-found: warn
+      - name: "the known fleet's exact metrics"
+        run: cargo test --release --locked -p drover --test sim the_known_fleet_gives_exact_metrics -- --ignored --exact
       - name: "2000 random seeds (each failure prints its seed, trace and replay line)"
         run: just sim 2000
       # #688: the coverage-guided hunt, after the batch whatever its result; each failure minimised to a seeds.rs line.

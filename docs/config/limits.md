@@ -55,6 +55,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `runtime_down_failures` | `5` | lanes on one host failing to start or ending without a push in the window before drive trips `runtime-down` there |
 | `runtime_down_minutes` | `30` | the window `runtime_down_failures` counts in |
 | `pass_max_secs` | `60` | a fleet's pass ends itself here, `pass-slow` naming its step; a lock held past 2 × it logs `pass-stuck` and is taken over |
+| `pass_idle_secs` | `300` | a fleet with no new event, no PR or CI change and nothing due still gets a full pass after 75% to 100% of this, fixed by its name; `0`: every tick passes; at most `slow_secs` is used |
 | `drive_passes_per_10m` | `120` | a fleet with more drive passes or kicks than this in 10 min alerts `self-cost`, naming its most kicked issues |
 | `self_cpu_pct` | `25.0` | drover's own processes over this percent of the host's CPU on average over 10 min alert `self-cost` |
 | `fetch_fresh_secs` | `30` | a fleet clone's fetch of refspecs fetched this recently, their refs there, is skipped; a fetch waiting on the clone's lock gets the one before it |
