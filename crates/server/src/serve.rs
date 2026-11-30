@@ -210,7 +210,7 @@ pub fn serve_with(
     );
     let s = &s;
     std::thread::scope(|sc| {
-        let limits = || Config::kept(ctx).map(|c| c.limits).unwrap_or_default();
+        let limits = crate::config::limits;
         sc.spawn(move || loop {
             let mut hs = host::sample(r);
             host::pace(&ctx.state, None, &mut hs, crate::now());
