@@ -200,7 +200,7 @@ fn away((ctx, seen): (&Ctx, &Seen), cfg: &Config, sp: Option<&Event>) -> Option<
 fn rev_exited(ctx: &Ctx, cfg: &Config, events: &[Event], lane: &str, agents: &[Session]) -> bool {
     let sp = last_spawn(events, lane);
     !agents.iter().any(|a| a.name == lane)
-        && sp.is_none_or(|e| ctx.now >= e.ts + cfg.limits.stall_minutes * 60)
+        && sp.is_none_or(|e| crate::clock::reached(ctx.now, e.ts + cfg.limits.stall_minutes * 60, "rev exited"))
         && crate::hosts::offline(ctx, Some(cfg), sp).is_none()
 }
 
@@ -237,7 +237,7 @@ fn done_working(ctx: &Ctx, cfg: &Config, events: &[Event], session: Option<&Sess
         return false;
     };
     let since = crate::session::stamp::since(events, &a.name).unwrap_or(t.ts).max(t.ts);
-    t.str("state") == Some("working") && ctx.now >= since + cfg.limits.stall_minutes * 60
+    t.str("state") == Some("working") && crate::clock::reached(ctx.now, since + cfg.limits.stall_minutes * 60, "turn")
 }
 
 fn turned(events: &[Event], t: &Event, lane: &str, now: u64, stall: u64) -> (Who, String) {
@@ -249,7 +249,7 @@ fn turned(events: &[Event], t: &Event, lane: &str, now: u64, stall: u64) -> (Who
     match state {
         "done" => match events.iter().rfind(since(sp)) {
             None => ("drive", TURN_NUDGE.into()),
-            Some(p) if t.ts > p.ts || now >= p.ts + NUDGE_SECS => {
+            Some(p) if t.ts > p.ts || crate::clock::reached(now, p.ts + NUDGE_SECS, "turn nudge") => {
                 ("drive", format!("{TURN_BLOCKED}done again with nothing pushed"))
             }
             Some(p) => (
@@ -263,7 +263,7 @@ fn turned(events: &[Event], t: &Event, lane: &str, now: u64, stall: u64) -> (Who
         ),
         "need-input" => match events.iter().rfind(since(sp)) {
             None => ("drive", format!("reported need-input{why} {TURN_ASK}")),
-            Some(p) if t.ts > p.ts || now >= p.ts + NUDGE_SECS => (
+            Some(p) if t.ts > p.ts || crate::clock::reached(now, p.ts + NUDGE_SECS, "turn nudge") => (
                 "drive",
                 format!(
                     "{TURN_BLOCKED}need-input with no ask: {}",
@@ -283,7 +283,7 @@ fn turned(events: &[Event], t: &Event, lane: &str, now: u64, stall: u64) -> (Who
                 "none",
                 format!("reported working{why}: prompted to continue {} ago", age(now - p.ts)),
             ),
-            None if now >= t.ts + stall => ("drive", TURN_GO_ON.into()),
+            None if crate::clock::reached(now, t.ts + stall, "turn") => ("drive", TURN_GO_ON.into()),
             None => (
                 "none",
                 format!("reported working{why}: a continue prompt after {}", age(stall)),
@@ -886,7 +886,7 @@ pub fn scan_where(
         let unknown = sp.and_then(|e| e.str("machine")).filter(unread);
         let gone = !agents.iter().any(|a| a.name == built) && unknown.is_none();
         let settled = || {
-            sp.is_some_and(|e| ctx.now >= e.ts + 120)
+            sp.is_some_and(|e| crate::clock::reached(ctx.now, e.ts + 120, "ended lane"))
                 && !crate::drive::pending(ctx, cfg, r)
                     .iter()
                     .any(|p| p.fleet == s.fleet && p.issue == Some(s.issue))
@@ -913,7 +913,7 @@ pub fn scan_where(
             (w.who, w.lane, w.next_cmd) = ("drive", built, None);
             w.what = match asked {
                 None if !gone && !unconfirmed => LESSON_PROMPT.into(),
-                Some(e) if !gone && ctx.now < e.ts + RESPAWN_SECS => {
+                Some(e) if !gone && !crate::clock::reached(ctx.now, e.ts + RESPAWN_SECS, "job lane") => {
                     format!("job lane prompted {} ago, closing it after 30 min", age(ctx.now - e.ts))
                 }
                 _ => LESSON_CLOSE.into(),
@@ -942,7 +942,7 @@ pub fn scan_where(
             w.what = if n >= 2 && !resume {
                 w.next_cmd = None;
                 format!("lane keeps ending{NO_PUSH}needs you")
-            } else if last > 0 && ctx.now < last + RESPAWN_SECS {
+            } else if last > 0 && !crate::clock::reached(ctx.now, last + RESPAWN_SECS, "respawn") {
                 format!(
                     "{why}{NO_PUSH}respawned {} ago, again after 30 min",
                     age(ctx.now.saturating_sub(last))
@@ -1173,5 +1173,5 @@ pub fn undriven(log: &Log, s: &IssueState, f: &Fleet, pr: &Value, agents: &[Sess
             }
         }
     }
-    (seen && now >= since + ORPHAN_SECS).then_some(since)
+    (seen && crate::clock::reached(now, since + ORPHAN_SECS, "undriven")).then_some(since)
 }

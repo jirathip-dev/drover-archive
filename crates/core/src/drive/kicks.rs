@@ -201,7 +201,7 @@ pub(super) fn one(
     let mut buf = vec![];
     super::KICK.set(Some(n));
     super::SLOT.set(pending.is_some());
-    let res = super::drive(ctx, cfg, r, &mut buf, fleet, false);
+    let res = super::drive(ctx, cfg, r, &mut buf, fleet, super::due::Run::Now);
     super::KICK.set(None);
     super::SLOT.set(false);
     drop(pending);

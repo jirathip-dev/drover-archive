@@ -404,9 +404,13 @@ enum Cmd {
         cmd: PushCmd,
     },
     #[command(
-        about = "A fleet's pass: every step that's due, ended at pass_max_secs; with no fleet, each unpaused fleet's pass started as its own process; safe from cron"
+        about = "A fleet's pass: every step that's due, ended at pass_max_secs; with no fleet, each unpaused fleet's pass started as its own process; `--due`: only if something changed or is due; safe from cron"
     )]
-    Drive { fleet: Option<String> },
+    Drive {
+        fleet: Option<String>,
+        #[arg(long, requires = "fleet")]
+        due: bool,
+    },
     #[command(
         about = "Drive one issue's due steps now, detached (lane hooks and board taps run it); the timers stay the safety net"
     )]
@@ -1558,7 +1562,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
             let spare = matches!(cmd, Cmd::Check | Cmd::Drive { .. } | Cmd::Kick { .. } | Cmd::Waiting(_));
             let off = crate::hosts::disabled(&cfg).into_iter().filter(|_| spare).collect();
             let pass = pass.sparing(off, Some((ctx, &cfg)));
-            let pass = if matches!(cmd, Cmd::Drive { fleet: None }) {
+            let pass = if matches!(cmd, Cmd::Drive { fleet: None, .. }) {
                 pass.own()
             } else {
                 pass
@@ -1793,7 +1797,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 Cmd::Timer { action, label, no_load } => {
                     return crate::timer::timer(ctx, &cfg, r, out, (&action, &label, !no_load));
                 }
-                Cmd::Drive { fleet } => crate::drive::job(ctx, &cfg, r, out, fleet.as_deref())?,
+                Cmd::Drive { fleet, due } => crate::drive::job(ctx, &cfg, r, out, fleet.as_deref(), due)?,
                 Cmd::Kick {
                     fleet,
                     issue,
