@@ -158,7 +158,7 @@ pub fn approve(ctx: &Ctx, code: &str) -> Result<String> {
     Ok(label)
 }
 
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
 

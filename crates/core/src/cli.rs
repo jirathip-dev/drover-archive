@@ -1,4 +1,5 @@
 use crate::config::{home, Config};
+use crate::callers;
 use crate::events::{emit, status_line, working, Event, Json};
 use crate::runner::{self, Runner};
 use crate::{
@@ -949,6 +950,24 @@ enum ServeCmd {
     Pending,
     #[command(about = "The paired devices and the days until each expires (a year after its last use)")]
     Devices,
+    #[command(about = "#1657: outside agents' keys (name, scope, made, last used, state); only their hash is kept")]
+    Keys {
+        #[command(subcommand)]
+        cmd: Option<AgentKeysCmd>,
+    },
+}
+
+#[derive(Subcommand)]
+enum AgentKeysCmd {
+    #[command(about = "A new key for agent <name> (read only unless --act); its secret is printed once")]
+    Add {
+        name: String,
+        #[arg(help = "It may act: answer routine asks, ask to queue, file issues, reply in threads")]
+        #[arg(long)]
+        act: bool,
+    },
+    #[command(about = "Stop the key at once; its name is never given again")]
+    Revoke { name: String },
 }
 
 #[derive(Subcommand)]
@@ -1501,6 +1520,30 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 }
             }
         }
+        Cmd::Serve {
+            cmd: Some(ServeCmd::Keys { cmd }),
+            ..
+        } => match cmd {
+            Some(AgentKeysCmd::Add { name, act }) => {
+                let scope = if act { callers::Scope::Act } else { callers::Scope::Read };
+                let secret = callers::add(ctx, &name, scope)?;
+                let s = if act { "act" } else { "read" };
+                writeln!(out, "{name} ({s}): {secret}\nshown once: only its hash is kept")?;
+            }
+            Some(AgentKeysCmd::Revoke { name }) => {
+                callers::revoke(ctx, &name)?;
+                writeln!(out, "{name} revoked: its next call is refused")?;
+            }
+            None => {
+                writeln!(out, "{:<24}  SCOPE  MADE        LAST USED   STATE", "NAME")?;
+                for k in callers::list(ctx) {
+                    let used = if k.used == 0 { "never".into() } else { crate::lesson::ymd(k.used / 86_400) };
+                    let scope = if k.scope == callers::Scope::Act { "act" } else { "read" };
+                    let made = crate::lesson::ymd(k.created / 86_400);
+                    writeln!(out, "{:<24}  {scope:<5}  {made}  {used:<10}  {}", k.name, k.state(ctx.now))?;
+                }
+            }
+        },
         Cmd::Serve {
             cmd: Some(ServeCmd::Pending),
             ..
@@ -2235,6 +2278,10 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     {
                         d.put("design_thread", json!(t));
                     }
+                    let thread = crate::config::env("DROVER_THREAD").filter(|_| d.at("op") == "add");
+                    if let Some(a) = thread.and_then(|t| Some(callers::asked(&working(&ctx.state).ok()?, &t)?.to_string())) {
+                        d.put("by", json!(a));
+                    }
                     writeln!(out, "{}", queue_change(ctx, &cfg, &fleet, d, None)?)?;
                 }
                 _ => unreachable!(),
@@ -2348,6 +2395,10 @@ fn run_hook(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mut dyn Read
         cap,
         design: (lane.split(':').nth(2) == Some("design")).then(|| crate::design::scope(ctx, r, &input, fleet, n)),
         hygiene: rules.hygiene,
+        held: (orchestrator && !thread.is_empty() && hook::names_drover(&input))
+            .then(|| working(&ctx.state).ok())
+            .flatten()
+            .and_then(|ev| crate::callers::asked(&ev, &thread).map(String::from)),
     };
     let git = |d: &str, a: &[&str]| {
         runner::ok(r, "git", &[&["-C", d][..], a].concat())
