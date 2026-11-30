@@ -230,7 +230,7 @@ fn a_config_proposal_is_applied_only_by_the_owners_tap_with_a_backup_and_a_docto
         "c2\n"
     );
     std::fs::write(&c.config, new.clone() + "\n# hand edit\n").unwrap();
-    assert!(body(&req(&s, "/thread", "op=config&id=c2&act=apply", &cookie, T + 40)).contains("STALE"));
+    assert!(body(&req(&s, "/thread", "op=config&id=c2&act=apply", &cookie, T + 40)).contains("CONFIG_MOVED"));
     assert_eq!(
         body(&req(&s, "/thread", "op=config&id=c2&act=discard", &cookie, T + 50)),
         "config c2 discarded by owner\n"
