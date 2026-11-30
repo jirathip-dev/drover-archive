@@ -79,6 +79,7 @@ pub(crate) struct Threads<'s, 'e> {
     serve: Vec<String>,
     shed: Shed,
     sheet: Option<usize>,
+    loaded: Option<(u64, Option<String>, usize)>,
 }
 
 fn s<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -112,6 +113,7 @@ impl<'s, 'e> Threads<'s, 'e> {
             serve: vec![],
             shed: Shed::Up,
             sheet: None,
+            loaded: None,
         }
     }
 
@@ -133,7 +135,12 @@ impl<'s, 'e> Threads<'s, 'e> {
         for n in notes {
             self.apply(n);
         }
-        self.load(&self.now())
+        let at = (drover_core::db::last_seq(&ctx.state), self.open.clone(), self.sel);
+        if self.loaded.as_ref() != Some(&at) {
+            self.load(&self.now())?;
+            self.loaded = Some((at.0, self.open.clone(), self.sel));
+        }
+        Ok(())
     }
 
     fn load(&mut self, ctx: &Ctx) -> Result<()> {
