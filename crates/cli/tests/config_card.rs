@@ -36,7 +36,7 @@ fn propose(c: &drover::Ctx) {
             "t1",
             file.to_str().unwrap(),
             "--base",
-            &config_sha(&c),
+            &config_sha(c),
         ],
     );
     assert_eq!((code, out.as_str()), (0, "c1\n"));
