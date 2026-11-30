@@ -2,10 +2,10 @@
 
 `drover spawn` refuses before creating anything:
 
-- `HOST_BUSY`: memory pressure warn or worse, CPU idle over a 1 s sample under `min_cpu_idle` (#1780: macOS's
-  load average counts waiting threads, so it is no gate), or a sustained
-  swap-out rate (the median of the last 5 samples) over `[limits]` while pressure is warn or worse;
-  one spike admits. `--force` overrides and logs an `override` event with `by` (`owner` or `orchestrator-<id>`);
+- `HOST_BUSY`: memory pressure critical, CPU idle over a 1 s sample under `min_cpu_idle` (#1780: macOS's
+  load average counts waiting threads, so it is no gate), or pressure warn with a sustained
+  swap-out rate (the median of the last 5 samples) over `swapout_rate` (#2072: warn alone admits);
+  one spike admits. The reason names the limit that refused. `--force` overrides and logs an `override` event with `by` (`owner` or `orchestrator-<id>`);
   only the owner and orchestrators pass it, the lane hook refuses it in any other lane (#908).
   A `[hosts.<n>]` may set its own `min_cpu_idle`, `min_free_mem_gb` and `swapout_rate` over `[limits]`; `drover doctor`
   shows a `limits <name>` row per host with its last values against its limits.
