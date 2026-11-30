@@ -35,7 +35,7 @@ fn writer_outliving_its_test_child() {
 fn a_dir_a_background_thread_still_writes_after_its_test_is_gone_once_the_process_ends() {
     for _ in 0..20 {
         let o = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "writer_outliving_its_test_child", "--nocapture"])
+            .args(["--exact", "tmpdir::writer_outliving_its_test_child", "--nocapture"])
             .env("FLEET_TMPDIR_WRITER", "1")
             .output()
             .unwrap();
