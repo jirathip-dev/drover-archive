@@ -4,7 +4,7 @@ use crate::runner::Runner;
 use crate::session::{stamp, Cause, Exit, Life, Seen, Session, Sessions, Status};
 use crate::Ctx;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 #[derive(Debug, Default, Clone)]
@@ -14,7 +14,7 @@ pub struct Lane {
     /// Agent name: the shed session's name.
     pub name: String,
     pub issue: Option<u64>,
-    /// impl | rev | design | orchestrator, or `other` when drover did not spawn it.
+    /// impl | rev | design, or `other` when drover did not spawn it.
     pub role: String,
     pub harness: String,
     pub model: Option<String>,
@@ -37,8 +37,6 @@ pub struct Lane {
     pub worktree: Option<String>,
     /// Its workspace root, from the spawn.
     pub root: Option<String>,
-    /// An orchestrator's chat thread (`t6`); with no session it is `asleep`.
-    pub thread: Option<String>,
     /// The runtime it was spawned in (`shed` | `shed-acp`), from its spawn: never the config's now.
     pub runtime: String,
     /// Where it runs, as every surface shows it: its host while 2+ hosts are enabled (`air`, or empty).
@@ -52,7 +50,6 @@ pub enum LaneState {
     Dead(Option<Cause>),
     Parked,
     Held(Vec<u64>),
-    Asleep,
     Owner,
 }
 
@@ -63,14 +60,13 @@ impl Default for LaneState {
 }
 
 impl LaneState {
-    /// The word shown: working | blocked | idle | done | unknown | dead | parked | held by #N | asleep.
+    /// The word shown: working | blocked | idle | done | unknown | dead | parked | held by #N.
     pub fn word(&self) -> String {
         match self {
             LaneState::Live(s) => s.word().into(),
             LaneState::Dead(_) => "dead".into(),
             LaneState::Parked => "parked".into(),
             LaneState::Held(on) => format!("held by {}", crate::queue::hashes(on)),
-            LaneState::Asleep => "asleep".into(),
             LaneState::Owner => "waiting-owner".into(),
         }
     }
@@ -110,8 +106,8 @@ pub fn join(
     let by_name = |n: &str| crate::events::last_spawn(events, n);
     let (mut out, mut seen) = (vec![], BTreeSet::new());
     let starts = crate::events::of_kind(events, &["orchestrator-start"]).into_iter();
-    let mut cs: BTreeMap<&str, &Event> = starts.filter_map(|e| Some((e.str("agent")?, e))).collect();
-    for a in sessions.live() {
+    let orchestrators: BTreeSet<&str> = starts.filter_map(|e| e.str("agent")).collect();
+    for a in sessions.live().filter(|a| !orchestrators.contains(a.name.as_str())) {
         let mut l = Lane {
             name: a.name.clone(),
             state: LaneState::Live(a.status().unwrap_or(Status::Unreported)),
@@ -135,8 +131,6 @@ pub fn join(
                 }
                 continue;
             }
-        } else if let Some(e) = cs.remove(a.name.as_str()) {
-            l = orchestrator(events, e, l);
         } else {
             l.fleet = a.labels.get("fleet").filter(|f| cfg.fleet.contains_key(*f)).cloned();
             l.role = "other".into();
@@ -168,7 +162,6 @@ pub fn join(
             ));
         }
     }
-    out.extend(cs.into_values().map(|e| orchestrator(events, e, Lane::default())));
     for l in &mut out {
         let mark = |e: &&Event| matches!(e.kind.as_str(), "spawn" | "lane-closed" | "lane-kept-dirty");
         let last = crate::events::of_agent(events, &l.name).into_iter().rfind(mark);
@@ -306,7 +299,7 @@ impl Lane {
     }
     /// Its worktree's uncommitted files and unpushed commits, read on `r` when shown (never in a drive pass).
     pub fn unsaved(&self, r: &dyn Runner) -> Option<(u64, u64)> {
-        let wt = self.worktree.as_deref().filter(|_| self.thread.is_none())?;
+        let wt = self.worktree.as_deref()?;
         crate::spawn::unsaved(&self.on(r), Path::new(wt))
     }
     /// `r` on the lane's host.
@@ -344,19 +337,6 @@ fn from_spawn(e: &Event, l: Lane) -> Lane {
     }
 }
 
-fn orchestrator(events: &[Event], e: &Event, l: Lane) -> Lane {
-    let (id, mut l) = (e.str("thread").unwrap_or_default(), from_spawn(e, l));
-    let t = crate::events::of_kind(events, &["thread-new"])
-        .into_iter()
-        .find(|t| t.str("thread") == Some(id));
-    l.name = format!("{} · {id}", t.and_then(|t| t.str("title")).unwrap_or_default());
-    (l.role, l.thread) = ("orchestrator".into(), Some(id.into()));
-    if l.session.is_none() {
-        l.state = LaneState::Asleep;
-    }
-    l
-}
-
 /// Section order on the page; any other state (unknown) counts as idle.
 pub const SECTIONS: &[&str] = &[
     "blocked",
@@ -386,7 +366,6 @@ pub fn group(all: &[Lane], changed: impl Fn(&Lane) -> u64) -> Groups<'_> {
             section(l),
             l.fleet.is_none(),
             l.fleet.clone(),
-            l.role != "orchestrator",
             std::cmp::Reverse(changed(l)),
         )
     });

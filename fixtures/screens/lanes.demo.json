@@ -141,81 +141,6 @@
             {
               "figure": {
                 "act": "idle",
-                "coat": "gry",
-                "state": "idle"
-              },
-              "id": "l-Rate limits for /v1/search · t4",
-              "subtitle": "orchestrator · local",
-              "tap": {
-                "sheet": "/screens/lanes/Rate limits for /v1/search · t4"
-              },
-              "title": "Rate limits for /v1/search · t4",
-              "type": "row",
-              "value": "40m"
-            },
-            {
-              "figure": {
-                "act": "idle",
-                "coat": "gry",
-                "state": "idle"
-              },
-              "id": "l-OpenAPI spec at /v1/openapi.json, versioned per release and served from the edge cache · t2",
-              "subtitle": "orchestrator · local",
-              "tap": {
-                "sheet": "/screens/lanes/OpenAPI spec at /v1/openapi.json, versioned per release and served from the edge cache · t2"
-              },
-              "title": "OpenAPI spec at /v1/openapi.json, versioned per release and served from the edge cache · t2",
-              "type": "row",
-              "value": "13h"
-            },
-            {
-              "figure": {
-                "act": "idle",
-                "coat": "ch",
-                "state": "idle"
-              },
-              "id": "l-Settings page follow-ups · t5",
-              "subtitle": "orchestrator · local",
-              "tap": {
-                "sheet": "/screens/lanes/Settings page follow-ups · t5"
-              },
-              "title": "Settings page follow-ups · t5",
-              "type": "row",
-              "value": "2h"
-            },
-            {
-              "figure": {
-                "act": "idle",
-                "coat": "blk",
-                "state": "idle"
-              },
-              "id": "l-Pipeline: land mode and premerge checks · t3",
-              "subtitle": "orchestrator · local",
-              "tap": {
-                "sheet": "/screens/lanes/Pipeline: land mode and premerge checks · t3"
-              },
-              "title": "Pipeline: land mode and premerge checks · t3",
-              "type": "row",
-              "value": "5h"
-            },
-            {
-              "figure": {
-                "act": "idle",
-                "coat": "ch",
-                "state": "idle"
-              },
-              "id": "l-Weekly ship notes · t1",
-              "subtitle": "orchestrator · local",
-              "tap": {
-                "sheet": "/screens/lanes/Weekly ship notes · t1"
-              },
-              "title": "Weekly ship notes · t1",
-              "type": "row",
-              "value": "35h"
-            },
-            {
-              "figure": {
-                "act": "idle",
                 "coat": "wht",
                 "grow": "impl",
                 "issue": 8,
@@ -249,7 +174,7 @@
           "type": "list"
         }
       ],
-      "header": "asleep (7)",
+      "header": "asleep (2)",
       "id": "lanes-idle",
       "type": "section"
     },

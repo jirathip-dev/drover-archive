@@ -1,6 +1,6 @@
 use super::{take, Lock, ACTS, KICK};
 use crate::config::Config;
-use crate::events::IssueState;
+use crate::events::{Event, IssueState};
 use crate::runner::Runner;
 use crate::waiting::Waiting;
 use crate::Ctx;
@@ -14,11 +14,16 @@ pub(super) fn planned(
     r: &dyn Runner,
     out: &mut dyn Write,
     (s, w): (&IssueState, &Waiting),
+    events: &[Event],
 ) -> Result<bool> {
     let (fleet, n) = (s.fleet.as_str(), s.issue);
     let spawn = w.next_cmd.as_deref().is_some_and(|c| c.starts_with("drover spawn "));
     if KICK.get().is_some() || cfg.limits.max_parallel_spawns == 0 || w.who != "drive" || spawn {
         return Ok(false);
+    }
+    let pending = super::held(ctx, &format!("kick-{fleet}-{n}.lock")).is_some();
+    if pending || crate::waiting::outside(w) || idle(ctx, cfg, events, (fleet, n)) {
+        return Ok(true);
     }
     let pid = super::kick(ctx, r, fleet, n, "plan");
     writeln!(
@@ -29,6 +34,18 @@ pub(super) fn planned(
     let a = json!({"issue": n, "step": "job", "outcome": "pending", "words": "pending", "kick": true});
     ACTS.with_borrow_mut(|m| m.entry(fleet.into()).or_default().push(a));
     Ok(true)
+}
+
+fn idle(ctx: &Ctx, cfg: &Config, events: &[Event], (fleet, n): (&str, u64)) -> bool {
+    let own = |k: &str| ["kick-", "row-", "flow-"].iter().any(|p| k.starts_with(p));
+    let last = events
+        .iter()
+        .rfind(|e| e.fleet == fleet && e.issue == Some(n) && !own(&e.kind));
+    last.is_some_and(|e| {
+        e.kind == "kick"
+            && e.str("result") == Some(&format!("{fleet}: nothing due"))
+            && ctx.now < e.ts + cfg.limits.stall_minutes * 60
+    })
 }
 
 pub(super) fn slot(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Option<Lock> {
