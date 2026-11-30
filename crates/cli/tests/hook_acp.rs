@@ -184,3 +184,32 @@ fn the_probe_mode_records_each_request_and_denies_it() {
     let asked = std::fs::read_to_string(p.join("asked")).unwrap();
     assert!(asked.starts_with("shell touch x/ran-shell\nunreadable "), "{asked}");
 }
+
+#[test]
+fn antigravity_calls_read_as_the_rules_calls() {
+    let req = |tool_call: Value| -> drover::acp::Request {
+        serde_json::from_value(json!({"name": "p", "labels": {}, "cwd": "/w/lane", "tool_call": tool_call})).unwrap()
+    };
+    let execute = json!({"toolCallId": "5d93", "kind": "execute", "status": "pending", "title": "touch /w/probe/ran-shell",
+        "rawInput": {"CommandLine": "touch /w/probe/ran-shell", "Cwd": "/w/probe", "WaitMsBeforeAsync": 5000}});
+    assert_eq!(
+        drover::acp::call::of(&req(execute)),
+        Ok(drover::hook::Call::Shell {
+            cmd: "touch /w/probe/ran-shell".into(),
+            cwd: "/w/probe".into()
+        })
+    );
+    let edit = json!({"toolCallId": "b203", "kind": "edit", "status": "pending", "title": "Run create_file?",
+        "rawInput": {"CodeContent": "x", "Description": "Writing test file as requested", "Overwrite": true,
+            "TargetFile": "/w/probe/wrote-file"},
+        "locations": [{"path": "/w/probe/wrote-file"}]});
+    assert_eq!(
+        drover::acp::call::of(&req(edit)),
+        Ok(drover::hook::Call::Write {
+            files: vec!["/w/probe/wrote-file".into()]
+        })
+    );
+    let bare =
+        json!({"toolCallId": "t", "kind": "execute", "rawInput": {"Cwd": "/w/probe", "WaitMsBeforeAsync": 5000}});
+    assert!(drover::acp::call::of(&req(bare)).is_err());
+}
