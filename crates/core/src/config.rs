@@ -1047,17 +1047,6 @@ fn orchestrator_ids(c: &Config) -> Result<()> {
     Ok(())
 }
 
-fn limits_ok(l: &Limits) -> Result<()> {
-    let levels = crate::providers::EFFORTS;
-    if let Some(e) = l.effort.as_deref().filter(|e| !levels.contains(e)) {
-        bail!("limits.effort: \"{e}\" must be one of {levels:?}");
-    }
-    if l.pass_idle_secs > l.slow_secs {
-        bail!("limits.pass_idle_secs: at most slow_secs ({})", l.slow_secs);
-    }
-    Ok(())
-}
-
 impl Config {
     /// Fleet `name`'s hygiene, every key set: its own, else `[hygiene]`'s, else the default.
     pub fn hygiene(&self, name: &str) -> Hygiene {
@@ -1213,8 +1202,10 @@ impl Config {
         if raw.get("limits").and_then(|l| l.get("max_agents")).is_some() {
             crate::stderr!("drover: [limits].max_agents is no longer used; ignoring it");
         }
-        limits_ok(&c.limits)?;
         let levels = crate::providers::EFFORTS;
+        if let Some(e) = c.limits.effort.as_deref().filter(|e| !levels.contains(e)) {
+            bail!("limits.effort: \"{e}\" must be one of {levels:?}");
+        }
         if c.notify
             .iter()
             .chain(c.fleet.values().flat_map(|f| &f.notify))

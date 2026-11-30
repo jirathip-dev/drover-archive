@@ -418,7 +418,7 @@ enum Cmd {
         #[arg(
             long,
             requires = "fleet",
-            help = "Pass only if something changed or is due since the fleet's last pass"
+            help = "Pass only if something changed or is due since its last pass"
         )]
         due: bool,
     },

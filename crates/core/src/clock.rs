@@ -41,20 +41,22 @@ pub fn left() -> Option<Duration> {
     DEADLINE.get().map(|t| t.saturating_duration_since(Instant::now()))
 }
 
-thread_local!(static WAITS: std::cell::RefCell<Option<Option<(u64, String)>>> = const { std::cell::RefCell::new(None) });
+type Collected = (bool, Option<(u64, String)>);
+
+thread_local!(static WAITS: std::cell::RefCell<Collected> = const { std::cell::RefCell::new((false, None)) });
 
 /// While alive, this thread's time checks record when its pass is due again.
-pub struct Waits(Option<Option<(u64, String)>>);
+pub struct Waits(Collected);
 
 impl Drop for Waits {
     fn drop(&mut self) {
-        WAITS.set(self.0.take());
+        WAITS.set(std::mem::take(&mut self.0));
     }
 }
 
 /// Until dropped, this thread collects. A kick, a read-only command and the board's snapshot never open one.
 pub fn waits() -> Waits {
-    Waits(WAITS.replace(Some(None)))
+    Waits(WAITS.replace((true, None)))
 }
 
 /// `now >= at`. While a pass collects on this thread, a false answer records `at`: the pass is due again then.
@@ -69,13 +71,13 @@ pub fn reached(now: u64, at: u64, why: &str) -> bool {
 /// The collecting pass is due again at `at` whatever its inputs; `now`: at the next tick.
 pub fn due(at: u64, why: &str) {
     WAITS.with_borrow_mut(|w| {
-        if let Some(h) = w.as_mut().filter(|h| h.as_ref().is_none_or(|(t, _)| at < *t)) {
-            *h = Some((at, why.to_string()));
+        if w.0 && w.1.as_ref().is_none_or(|(t, _)| at < *t) {
+            w.1 = Some((at, why.to_string()));
         }
     });
 }
 
 /// The earliest time collected and its name.
 pub fn horizon() -> Option<(u64, String)> {
-    WAITS.with_borrow(|w| w.clone().flatten())
+    WAITS.with_borrow(|w| w.1.clone())
 }

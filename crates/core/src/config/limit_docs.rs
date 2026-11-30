@@ -166,7 +166,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "pass_idle_secs",
-        "a fleet with no new event, no PR or CI change and nothing due still gets a full pass after 75% to 100% of this, fixed by its name; `0`: every tick passes; above `slow_secs`: refused",
+        "a fleet with no new event, no PR or CI change and nothing due still gets a full pass after 75% to 100% of this, fixed by its name; `0`: every tick passes; at most `slow_secs` is used",
     ),
     (
         "fetch_fresh_secs",

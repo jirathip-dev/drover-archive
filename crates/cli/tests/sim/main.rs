@@ -411,14 +411,14 @@ fn the_known_fleet_gives_exact_metrics() {
     let o = run_world(seeds::KNOWN, seeds::known(), STEPS + 1000, None);
     assert!(o.failure.is_none(), "{}", o.report());
     let want = metrics::Metrics {
-        to_merge: vec![962, 1252],
+        to_merge: vec![967, 1258],
         spawns: 5,
         wasted: 1,
         supersedes: 1,
         lanes: 4,
-        idle: 269,
+        idle: 239,
         ci_wait: 600,
-        lock_wait: 0,
+        lock_wait: 1,
         serial: 0,
         host_busy: 0,
         caps: 0,

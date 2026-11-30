@@ -121,7 +121,7 @@ fn prs(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Prs {
 
 /// The gate: `Later` when nothing the pass reads moved since its record and its `due` has not come.
 pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, asked: Run) -> Due {
-    let now = inputs(ctx, cfg, Some(r).filter(|_| asked == Run::IfDue), fleet);
+    let now = inputs(ctx, cfg, (asked == Run::IfDue).then_some(r), fleet);
     let rec = crate::db::get::<Record>(&ctx.state, &key(fleet)).map(|(_, rec)| rec);
     let idle = rec.as_ref().map(|rec| ctx.now.saturating_sub(rec.started));
     let why = match rec {
@@ -182,10 +182,9 @@ pub fn save(
     crate::db::put(&ctx.state, &key(fleet), ctx.now, &rec)
 }
 
-/// 75% to 100% of `pass_idle_secs`, fixed by the fleet's name.
-pub fn idle_secs(cfg: &Config, fleet: &str) -> u64 {
+fn idle_secs(cfg: &Config, fleet: &str) -> u64 {
     let n: u64 = fleet.bytes().map(u64::from).sum();
-    cfg.limits.pass_idle_secs * (75 + n % 26) / 100
+    cfg.limits.pass_idle_secs.min(cfg.limits.slow_secs) * (75 + n % 26) / 100
 }
 
 /// A finished pass that is no kick: its `skip-missed` events when it ran only for its idle time and still ran a step, then its record.

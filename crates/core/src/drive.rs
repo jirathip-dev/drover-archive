@@ -1606,8 +1606,8 @@ fn repro_stuck(
     let sp = ev.iter().rfind(|e| e.is("spawn", fleet, n) && crate::events::checks(e));
     let refused = |e: &&Event| e.is("repro-refused", fleet, n) && sp.is_some_and(|p| e.ts >= p.ts);
     let mins = cfg.limits.stall_minutes;
-    let late = |e: &&Event| crate::clock::reached(ctx.now, e.ts + mins * 60, "repro refused");
-    let Some(e) = ev.iter().rfind(refused).filter(late) else {
+    let overdue = |e: &&Event| crate::clock::reached(ctx.now, e.ts + mins * 60, "repro refused");
+    let Some(e) = ev.iter().rfind(refused).filter(overdue) else {
         return Ok(());
     };
     let (code, why) = (e.str("code").unwrap_or("NO_REPRO"), e.str("why").unwrap_or_default());
