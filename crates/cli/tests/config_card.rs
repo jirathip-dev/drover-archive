@@ -345,3 +345,42 @@ fn a_proposal_whose_fleet_toml_changed_another_way_shows_stale_with_discard() {
     );
     assert_eq!(labels(&cards[0]), ["discard", "later"]);
 }
+
+#[test]
+fn a_proposal_applied_after_a_resume_is_refused_with_what_changed_and_the_file_kept() {
+    let c = setup("cfg-moved-apply");
+    let r = Fake::default();
+    assert_eq!(run(&c, &r, &["pause", "sendmeter"]).0, 0);
+    propose(&c);
+    assert_eq!(run(&c, &r, &["resume", "sendmeter"]).0, 0);
+    let live = std::fs::read_to_string(&c.config).unwrap();
+    let (code, out) = run(&c, &r, &["config", "apply", "c1"]);
+    assert!(code == 3 && out.contains("REFUSED CONFIG_MOVED"), "{code} {out}");
+    assert!(
+        out.contains("- paused = true") && out.contains("+ paused = false") && out.contains("propose"),
+        "{out}"
+    );
+    assert_eq!(std::fs::read_to_string(&c.config).unwrap(), live);
+}
+
+#[test]
+fn a_proposal_made_from_a_copy_taken_before_a_resume_is_refused() {
+    let c = setup("cfg-moved-propose");
+    let r = Fake::default();
+    assert_eq!(run(&c, &r, &["pause", "sendmeter"]).0, 0);
+    let copy = std::fs::read_to_string(&c.config).unwrap();
+    let base = drover::devices::sha256(copy.as_bytes());
+    let file = c.config.with_file_name("proposed.toml");
+    std::fs::write(&file, copy.replacen("model = \"opus\"", "model = \"sonnet\"", 1)).unwrap();
+    assert_eq!(run(&c, &r, &["resume", "sendmeter"]).0, 0);
+    let live = std::fs::read_to_string(&c.config).unwrap();
+    let (code, out) = run(
+        &c,
+        &r,
+        &["config", "propose", "t1", file.to_str().unwrap(), "--base", &base],
+    );
+    assert!(code == 3 && out.contains("REFUSED CONFIG_MOVED"), "{code} {out}");
+    let (code, out) = run(&c, &r, &["config", "apply", "c1"]);
+    assert!(code == 3 && out.contains("NO_SUCH_PROPOSAL"), "{code} {out}");
+    assert_eq!(std::fs::read_to_string(&c.config).unwrap(), live);
+}
