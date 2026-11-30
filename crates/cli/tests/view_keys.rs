@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 use common::tmpdir;
 use drover::db::append_all;
 use drover::events::{working, Event};

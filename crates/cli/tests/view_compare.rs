@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 use common::*;
 use drover::events::{working, Event, IssueState};
 use drover::waiting::Waiting;

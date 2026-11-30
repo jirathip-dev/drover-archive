@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 use common::*;
 use drover::host;
 use drover::hosts::On;

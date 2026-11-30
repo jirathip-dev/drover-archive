@@ -7,6 +7,7 @@ license.workspace = true
 publish.workspace = true
 # The tests compare against the sha core embeds (`DROVER_SHA`); the same script sets it here.
 build = "../core/build.rs"
+autotests = false
 
 [dependencies]
 drover-core.workspace = true
@@ -32,3 +33,31 @@ toml.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "main"
+path = "tests/main.rs"
+
+[[test]]
+name = "empty_env"
+path = "tests/empty_env.rs"
+
+[[test]]
+name = "sbin_path"
+path = "tests/sbin_path.rs"
+
+[[test]]
+name = "cooee_profiles"
+path = "tests/cooee_profiles.rs"
+
+[[test]]
+name = "slo"
+path = "tests/slo.rs"
+
+[[test]]
+name = "spawn_force"
+path = "tests/spawn_force.rs"
+
+[[test]]
+name = "sim"
+path = "tests/sim/main.rs"

@@ -7,5 +7,5 @@ setup = ["rust", "node"]
 needs = ["quiet-host"]
 paths = ["crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "assets/**", "demo/**", "web/dist/**"]
 run = '''
-cargo test --release --locked --test screen_hub -- --nocapture --test-threads=1
+cargo test --release --locked --test main screen_hub:: -- --nocapture --test-threads=1
 '''

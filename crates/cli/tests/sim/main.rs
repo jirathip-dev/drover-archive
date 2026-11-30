@@ -9,7 +9,7 @@ mod sched;
 mod seeds;
 mod whatif;
 
-#[path = "../common/mod.rs"]
+#[path = "../support/mod.rs"]
 #[allow(unused_imports, reason = "the sim uses part of the shared helpers")]
 mod common;
 

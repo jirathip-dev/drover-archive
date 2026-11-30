@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 use common::*;
 use drover::runner::{argv, limit, settle, Ended, Proc, Real, Runner};
 use std::path::Path;

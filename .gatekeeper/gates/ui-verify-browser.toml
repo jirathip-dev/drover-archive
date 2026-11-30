@@ -3,4 +3,4 @@ fix = "fix the evidence step the test names"
 budget_secs = 600
 leg = "ui"
 setup = ["rust", "node"]
-run = "scripts/chrome.sh cargo test --locked --test verify_browser"
+run = "scripts/chrome.sh cargo test --locked --test main verify_browser::"

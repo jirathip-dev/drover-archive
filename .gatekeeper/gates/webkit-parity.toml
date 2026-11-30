@@ -4,4 +4,4 @@ budget_secs = 600
 leg = "ui-webkit"
 setup = ["rust", "node"]
 paths = ["web/**", "assets/**", "crates/server/**", "crates/cli/tests/support/webview.mjs", "scripts/webkit.sh", "crates/cli/tests/parity_webkit.rs"]
-run = "scripts/webkit.sh cargo test --locked --test parity_webkit -- --nocapture"
+run = "scripts/webkit.sh cargo test --locked --test main parity_webkit:: -- --nocapture"

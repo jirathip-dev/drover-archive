@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 use common::*;
 use drover::events::{append, working, Event, VISITS};
 use drover::serve::Server;

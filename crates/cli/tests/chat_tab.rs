@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use common::*;
 use drover::serve::Server;

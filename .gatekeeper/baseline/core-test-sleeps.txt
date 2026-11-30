@@ -14,13 +14,6 @@ crates/cli/tests/chat_tab.rs: thread::sleep( #3
 crates/cli/tests/chat_tab.rs: thread::sleep( #4
 crates/cli/tests/clean_settled.rs: Instant::now( #1
 crates/cli/tests/clone_heal.rs: SystemTime::now( #1
-crates/cli/tests/common/fake_shed.rs: thread::sleep( #1
-crates/cli/tests/common/fake_shed.rs: thread::sleep( #2
-crates/cli/tests/common/mod.rs: Instant::now( #1
-crates/cli/tests/common/mod.rs: Instant::now( #2
-crates/cli/tests/common/mod.rs: SystemTime::now( #1
-crates/cli/tests/common/mod.rs: thread::sleep( #1
-crates/cli/tests/common/mod.rs: thread::sleep( #2
 crates/cli/tests/config_card.rs: Instant::now( #1
 crates/cli/tests/config_card.rs: Instant::now( #2
 crates/cli/tests/config_card.rs: Instant::now( #3
@@ -216,6 +209,13 @@ crates/cli/tests/state_db.rs: Instant::now( #2
 crates/cli/tests/stream_quiet.rs: Instant::now( #1
 crates/cli/tests/stream_quiet.rs: Instant::now( #2
 crates/cli/tests/stream_quiet.rs: thread::sleep( #1
+crates/cli/tests/support/fake_shed.rs: thread::sleep( #1
+crates/cli/tests/support/fake_shed.rs: thread::sleep( #2
+crates/cli/tests/support/mod.rs: Instant::now( #1
+crates/cli/tests/support/mod.rs: Instant::now( #2
+crates/cli/tests/support/mod.rs: SystemTime::now( #1
+crates/cli/tests/support/mod.rs: thread::sleep( #1
+crates/cli/tests/support/mod.rs: thread::sleep( #2
 crates/cli/tests/tick_stuck.rs: Instant::now( #1
 crates/cli/tests/timer.rs: Instant::now( #1
 crates/cli/tests/timer.rs: thread::sleep( #1

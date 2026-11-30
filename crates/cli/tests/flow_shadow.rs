@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 use common::*;
 use drover::config::Limits;
 use drover::events::{append, read, Event, IssueState};

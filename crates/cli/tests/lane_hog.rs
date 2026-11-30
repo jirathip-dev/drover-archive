@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 use common::fake_shed::FakeShed;
 use common::*;
 use drover::events::{append, read, Event};

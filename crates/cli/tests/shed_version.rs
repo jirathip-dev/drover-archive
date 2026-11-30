@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 use common::*;
 use drover::events::{read, Event};
 use drover::shed::proto::{Response, BUILD, PROTOCOL, VERSION};

@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 use common::*;
 use drover::runner::{argv, hung, Real, Runner};
 use std::time::Duration;

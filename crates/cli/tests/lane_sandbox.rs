@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 use common::*;
 use serde_json::Value;
 use std::path::PathBuf;

@@ -27,8 +27,6 @@ crates/cli/tests/check_clean.rs: fn clean_removes_merged_worktrees_holding_only_
 crates/cli/tests/check_clean.rs: fn clean_removes_only_merged_clean_idle_lanes: over 60 lines
 crates/cli/tests/check_clean.rs: fn verdict_closes_the_reviewer_lane_unless_dirty_or_working: over 60 lines
 crates/cli/tests/clone_heal.rs: fn a_remote_hosts_clone_gets_the_same_heal: over 60 lines
-crates/cli/tests/common/large.rs: fn large: over 60 lines
-crates/cli/tests/common/mod.rs: fn answer: over 60 lines
 crates/cli/tests/compact.rs: fn drover_compact_runs_the_compact_binary_for_the_fleet_and_logs_its_records_once: over 60 lines
 crates/cli/tests/compaction.rs: fn compaction_archives_old_done_issues_and_deletes_old_heartbeats: over 60 lines
 crates/cli/tests/cooee_profiles.rs: fn a_cooee_chat_posts_each_owner_card_and_reads_how_it_settled: cognitive complexity over 25
@@ -72,7 +70,6 @@ crates/cli/tests/hosts.rs: fn a_remote_lane_runs_every_command_on_its_host: over
 crates/cli/tests/hosts/wip.rs: fn on_integration: over 60 lines
 crates/cli/tests/hotspots.rs: fn fixture: over 60 lines
 crates/cli/tests/jobs.rs: fn a_red_integration_head_files_one_issue_naming_the_prs_since_green_and_a_green_head_closes_it: over 60 lines
-crates/cli/tests/judged/mod.rs: fn the_follower_tells_a_judged_lane_its_refusals_once_and_stops_one_that_acts_unasked: over 60 lines
 crates/cli/tests/keyboard_webkit.rs: fn the_focused_composer_stays_the_same_node_with_its_focus_text_and_caret_while_the_stream_changes_it: over 60 lines
 crates/cli/tests/land.rs: fn a_single_culprit_is_reverted_and_its_issue_reopened_with_the_log: over 60 lines
 crates/cli/tests/lane_actions.rs: fn parity_59_the_lanes_sheets_stop_and_kill_run_the_verbs_and_log_via_the_screen: over 60 lines
@@ -135,10 +132,11 @@ crates/cli/tests/shed.rs: fn a_shed_acp_fleet_starts_its_lane_as_an_acp_session_
 crates/cli/tests/shed.rs: fn a_shed_acp_fleets_thread_runs_its_orchestrator_as_an_acp_session_that_sleeps_and_restarts: over 60 lines
 crates/cli/tests/shed.rs: fn drive_logs_sheds_state_changes_since_its_last_pass: over 60 lines
 crates/cli/tests/shed.rs: fn every_lane_says_where_it_runs: over 60 lines
+crates/cli/tests/shed/judged/mod.rs: fn the_follower_tells_a_judged_lane_its_refusals_once_and_stops_one_that_acts_unasked: over 60 lines
 crates/cli/tests/shed_batch.rs: fn a_drive_pass_reads_every_crashed_lanes_last_words_on_a_host_over_one_shed_connect: over 60 lines
 crates/cli/tests/shed_native.rs: fn a_shed_session_goes_running_idle_exited_on_every_surface: over 60 lines
-crates/cli/tests/sim/../common/large.rs: fn large: over 60 lines
-crates/cli/tests/sim/../common/mod.rs: fn answer: over 60 lines
+crates/cli/tests/sim/../support/large.rs: fn large: over 60 lines
+crates/cli/tests/sim/../support/mod.rs: fn answer: over 60 lines
 crates/cli/tests/sim/hunt.rs: fn parse: over 60 lines
 crates/cli/tests/sim/invariants.rs: fn after_step: over 60 lines
 crates/cli/tests/sim/invariants.rs: fn on_append: over 60 lines
@@ -151,6 +149,8 @@ crates/cli/tests/sim/replay.rs: fn build: over 60 lines
 crates/cli/tests/sim/scenario.rs: fn lane: over 60 lines
 crates/cli/tests/soak.rs: fn soak: over 60 lines
 crates/cli/tests/ssh_deadline.rs: fn every_ssh_drover_starts_is_bounded_by_a_deadline: over 60 lines
+crates/cli/tests/support/large.rs: fn large: over 60 lines
+crates/cli/tests/support/mod.rs: fn answer: over 60 lines
 crates/cli/tests/themes.rs: fn bush_draws_every_role_its_sign_and_farms_ascii_widths: over 60 lines
 crates/cli/tests/themes.rs: fn schema_validation_names_the_problem: over 60 lines
 crates/cli/tests/thread_handoff.rs: fn a_move_redelivers_a_desk_handoff_marks_the_first_copy_forwarded_and_flows_back_to_the_sender: over 60 lines

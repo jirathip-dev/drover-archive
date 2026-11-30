@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 use common::*;
 use drover::events::{append, read, Event};
 use drover::runner::{in_request, Out, Runner};

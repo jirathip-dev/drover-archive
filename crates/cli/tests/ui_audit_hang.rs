@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 use common::*;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;

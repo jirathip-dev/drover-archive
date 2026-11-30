@@ -30,6 +30,7 @@ pub mod large;
 pub mod recorded;
 /// A remote host that passes a remote ACP lane's guard.
 pub mod remote;
+mod turns;
 #[allow(unused_imports, reason = "not every test crate reads the recorded fleet")]
 pub use recorded::recorded;
 
@@ -377,11 +378,13 @@ const LANE_ENV: [&str; 9] = [
 pub fn without_lane_env() {
     static CLEARED: std::sync::Once = std::sync::Once::new();
     CLEARED.call_once(|| LANE_ENV.iter().for_each(|k| std::env::remove_var(k)));
+    turns::take();
 }
 
 /// A test's own lane env, set only after the inherited one is cleared.
 pub fn set_env(k: &str, v: &str) {
     without_lane_env();
+    turns::remember(k);
     std::env::set_var(k, v);
 }
 

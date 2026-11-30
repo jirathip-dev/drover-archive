@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 #[path = "hosts/doctor.rs"]
 mod doctor;
 #[path = "hosts/report.rs"]

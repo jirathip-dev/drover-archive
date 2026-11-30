@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 use base64::Engine;
 use common::*;
 use drover::events::{append, read, Event};

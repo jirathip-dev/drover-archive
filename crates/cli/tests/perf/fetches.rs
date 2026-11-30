@@ -1,4 +1,4 @@
-use crate::*;
+use crate::perf::*;
 use drover::runner::Real;
 use std::path::Path;
 

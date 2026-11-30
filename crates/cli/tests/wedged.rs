@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 use common::*;
 use drover::runner::{Out, Runner};
 use serde_json::json;

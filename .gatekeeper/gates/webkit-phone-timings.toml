@@ -5,5 +5,5 @@ leg = "ui-webkit"
 when = "nightly"
 setup = ["rust", "node"]
 needs = ["quiet-host"]
-paths = ["web/**", "assets/**", "crates/server/**", "crates/cli/tests/support/webview.mjs", "scripts/webkit.sh", "crates/cli/tests/phone_timings.rs", "crates/cli/tests/ui/timings.mjs", "crates/cli/tests/common/large.rs"]
-run = "scripts/webkit.sh cargo test --locked --test phone_timings -- --nocapture"
+paths = ["web/**", "assets/**", "crates/server/**", "crates/cli/tests/support/webview.mjs", "scripts/webkit.sh", "crates/cli/tests/phone_timings.rs", "crates/cli/tests/ui/timings.mjs", "crates/cli/tests/support/large.rs"]
+run = "scripts/webkit.sh cargo test --locked --test main phone_timings:: -- --nocapture"

@@ -1,6 +1,6 @@
 #[path = "drive/ci_flaky.rs"]
 mod ci_flaky;
-mod common;
+use crate::support as common;
 #[path = "drive/done_lanes.rs"]
 mod done_lanes;
 #[path = "drive/lane_live.rs"]

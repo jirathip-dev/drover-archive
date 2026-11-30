@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 use common::*;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;

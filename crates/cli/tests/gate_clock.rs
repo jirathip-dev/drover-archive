@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 use common::tmpdir;
 use drover::config::Limits;
 use drover::gate_clock::{Clock, Watch, WAITS};

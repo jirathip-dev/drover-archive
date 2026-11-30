@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 use common::*;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering::Relaxed;

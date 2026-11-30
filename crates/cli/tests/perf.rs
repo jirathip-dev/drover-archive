@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 #[path = "perf/fleet.rs"]
 mod fleet;
 #[path = "perf/idle.rs"]

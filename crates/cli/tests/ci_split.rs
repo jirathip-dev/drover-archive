@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 use common::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;

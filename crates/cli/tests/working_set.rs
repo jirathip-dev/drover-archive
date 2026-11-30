@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 use common::tmpdir;
 use drover::events::{append, fold, read, states, working, Event};
 use serde_json::json;
