@@ -817,17 +817,6 @@ impl<'a> Server<'a> {
         self.reread(now, true);
     }
 
-    pub(crate) fn reread(&self, now: u64, hosts: bool) {
-        let l = Config::kept(self.ctx).map(|c| c.limits).unwrap_or_default();
-        for src in fresh::Source::ALL {
-            self.r.refresh(src, src.every(&l), now);
-        }
-        if hosts {
-            self.read_hosts(now);
-        }
-        self.feed(now);
-    }
-
     fn one(&self, s: &mut TcpStream, buf: &[u8], over: bool) -> std::io::Result<bool> {
         if over {
             return s.write_all(TOO_LARGE).map(|()| false);
