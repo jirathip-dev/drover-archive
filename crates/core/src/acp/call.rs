@@ -3,7 +3,7 @@ use crate::hook::Call;
 use serde_json::Value;
 use std::path::Path;
 
-const COMMANDS: [&str; 3] = ["command", "cmd", "script"];
+const COMMANDS: [&str; 4] = ["command", "cmd", "script", "CommandLine"];
 const PATHS: [&str; 6] = [
     "file_path",
     "path",
@@ -43,7 +43,7 @@ fn shell(raw: &Value, cwd: &str) -> Option<Call> {
         }
         _ => return None,
     };
-    let own = ["cwd", "workdir"].iter().find_map(|k| raw.get(k)?.as_str());
+    let own = ["cwd", "workdir", "Cwd"].iter().find_map(|k| raw.get(k)?.as_str());
     let cwd = own.filter(|d| Path::new(d).is_absolute()).unwrap_or(cwd);
     (!cmd.trim().is_empty()).then(|| Call::Shell { cmd, cwd: cwd.into() })
 }
