@@ -411,15 +411,11 @@ enum Cmd {
         cmd: PushCmd,
     },
     #[command(
-        about = "A fleet's pass: every step that's due, ended at pass_max_secs; with no fleet, each unpaused fleet's pass started as its own process; safe from cron"
+        about = "A fleet's pass: every step that's due, ended at pass_max_secs; with no fleet, each unpaused fleet's pass started as its own process; `--due`: only if something changed or is due; safe from cron"
     )]
     Drive {
         fleet: Option<String>,
-        #[arg(
-            long,
-            requires = "fleet",
-            help = "Pass only if something changed or is due since its last pass"
-        )]
+        #[arg(long, requires = "fleet")]
         due: bool,
     },
     #[command(
