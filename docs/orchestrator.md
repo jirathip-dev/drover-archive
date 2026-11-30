@@ -160,12 +160,15 @@ Events: `thread-new`, `thread-msg` (`files`; #413 `via`: a flow-back line), `thr
 
 ## Config changes (#387)
 
-`drover config propose <thread> <file>`: `<file>` is the whole new fleet.toml (the orchestrator edits a copy). It is
+`drover config propose <thread> <file> --base <sha256>`: `<file>` is the whole new fleet.toml (the orchestrator edits a
+copy) and `--base` the sha256 of the fleet.toml it copied; #2070: once the live file differs from it (a resume, a `set`,
+any other writer since the copy) propose refuses `CONFIG_MOVED` and the copy is made again. It is
 validated like fleet.toml itself, and its diff shows in the thread as a card with **[apply] [discard]**. Only the
 owner applies it: a tap on a paired device, or `drover config apply|discard <id>` outside a lane (the lane hook
 refuses both inside one, `OWNER_ONLY`). Applying keeps the old file as `fleet.toml.bak-<time>`, writes the
 new one and runs `doctor`. A failing `doctor` does not roll back: the line says `doctor ✗` and the backup is there
-to restore. If fleet.toml changed since the proposal, it refuses `STALE`, and the card shows `stale: fleet.toml
+to restore. If fleet.toml changed since the proposal (any writer: pause, resume, `set`, an edit), it refuses `CONFIG_MOVED`
+with the diff since (the base is kept as `proposals/<id>.base.toml`) and the proposal must be redone; the card shows `stale: fleet.toml
 changed since` instead of its buttons (#460). #1028: the proposed file is kept whole beside the event log
 (`proposals/<id>.toml`, its sha256 in the event); a proposal not stored whole refuses `PROPOSAL_TRUNCATED`: propose it again. Settled, the card folds to the thread's system line, e.g. `config c1
 applied by owner, backup kept, doctor ✓` (the orchestrator gets it too). #460: while a card waits, the thread's bar and
@@ -181,7 +184,7 @@ thread that filed the issue (the lane hook logs `issue-filed` on its `gh issue c
 else the repo's owner cards: the fenced lines set into the live fleet.toml, its diff exactly those lines. When they do
 not apply cleanly (a key already set to another value, a fleet fleet.toml has not, an array of tables, a line that
 leaves fleet.toml invalid), the card names the reason and has no diff and no [apply]. A hand-made card may still name
-the rollout: `drover config propose <thread> <file> --rollout <n>` (refused `NO_SUCH_ROLLOUT` unless #n's rollout is
+the rollout: `drover config propose <thread> <file> --base <sha256> --rollout <n>` (refused `NO_SUCH_ROLLOUT` unless #n's rollout is
 open). The apply logs `rollout-done` for #n and its line ends `, rollout #<n> done`. The owner may instead run
 `drover rollout dismiss <fleet> <n> [--by <who>]` (owner only; the lane hook refuses it, `OWNER_ONLY`), logged
 `rollout-dismissed` with `by`. Until either, `drover waiting` (and `--json`) lists it as the owner's:

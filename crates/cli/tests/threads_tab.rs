@@ -730,7 +730,18 @@ fn cards(name: &str) -> drover::Ctx {
     let old = std::fs::read_to_string(&c.config).unwrap();
     std::fs::write(&file, old.replacen("model = \"opus\"", "model = \"sonnet\"", 1)).unwrap();
     assert_eq!(
-        run(&c, &f, &["config", "propose", "t4", file.to_str().unwrap()]),
+        run(
+            &c,
+            &f,
+            &[
+                "config",
+                "propose",
+                "t4",
+                file.to_str().unwrap(),
+                "--base",
+                &config_sha(&c)
+            ]
+        ),
         (0, "c1\n".into())
     );
     let secret = ["secret", "request", "t4", "API_KEY", "--why", "the search API"];

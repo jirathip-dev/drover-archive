@@ -112,7 +112,14 @@ fn a_config_proposal_is_applied_only_by_the_owners_tap_with_a_backup_and_a_docto
         run(
             &c,
             &Fake::default(),
-            &["config", "propose", "t1", bad.to_str().unwrap()]
+            &[
+                "config",
+                "propose",
+                "t1",
+                bad.to_str().unwrap(),
+                "--base",
+                &config_sha(&c)
+            ]
         )
         .0,
         0,
@@ -121,7 +128,14 @@ fn a_config_proposal_is_applied_only_by_the_owners_tap_with_a_backup_and_a_docto
     let (code, out) = run(
         &c,
         &Fake::default(),
-        &["config", "propose", "t1", file.to_str().unwrap()],
+        &[
+            "config",
+            "propose",
+            "t1",
+            file.to_str().unwrap(),
+            "--base",
+            &config_sha(&c),
+        ],
     );
     assert_eq!((code, out.as_str()), (0, "c1\n"));
     assert_eq!(
@@ -203,7 +217,14 @@ fn a_config_proposal_is_applied_only_by_the_owners_tap_with_a_backup_and_a_docto
         run(
             &c,
             &Fake::default(),
-            &["config", "propose", "t1", file.to_str().unwrap()]
+            &[
+                "config",
+                "propose",
+                "t1",
+                file.to_str().unwrap(),
+                "--base",
+                &config_sha(&c)
+            ]
         )
         .1,
         "c2\n"

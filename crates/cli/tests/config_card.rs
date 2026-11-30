@@ -30,7 +30,14 @@ fn propose(c: &drover::Ctx) {
     let (code, out) = run(
         c,
         &Fake::default(),
-        &["config", "propose", "t1", file.to_str().unwrap()],
+        &[
+            "config",
+            "propose",
+            "t1",
+            file.to_str().unwrap(),
+            "--base",
+            &config_sha(&c),
+        ],
     );
     assert_eq!((code, out.as_str()), (0, "c1\n"));
 }
@@ -109,7 +116,7 @@ fn a_waiting_card_stays_on_the_first_page_and_a_stale_one_cannot_apply() {
         "stale: {older}"
     );
     let (code, out) = run(&c, &Fake::default(), &["config", "apply", "c1"]);
-    assert!(code == 3 && out.contains("REFUSED STALE"), "{code} {out}");
+    assert!(code == 3 && out.contains("REFUSED CONFIG_MOVED"), "{code} {out}");
     assert!(std::fs::read_to_string(&c.config).unwrap().ends_with("# hand edit\n"));
 }
 
@@ -194,7 +201,19 @@ fn applying_a_new_fleet_kicks_its_first_queued_issue() {
     std::fs::write(&file, format!("{old}\n{added}")).unwrap();
     let r = Fake::default();
     assert_eq!(
-        run(&c, &r, &["config", "propose", "t1", file.to_str().unwrap()]).1,
+        run(
+            &c,
+            &r,
+            &[
+                "config",
+                "propose",
+                "t1",
+                file.to_str().unwrap(),
+                "--base",
+                &config_sha(&c)
+            ]
+        )
+        .1,
         "c1\n"
     );
     for (f, n) in [("drover", 5), ("drover", 6), ("sendmeter", 9)] {
@@ -222,7 +241,19 @@ fn applying_a_new_role_syncs_its_profile() {
     std::fs::write(&file, format!("{old}{role}")).unwrap();
     let r = Fake::default();
     assert_eq!(
-        run(&c, &r, &["config", "propose", "t1", file.to_str().unwrap()]).1,
+        run(
+            &c,
+            &r,
+            &[
+                "config",
+                "propose",
+                "t1",
+                file.to_str().unwrap(),
+                "--base",
+                &config_sha(&c)
+            ]
+        )
+        .1,
         "c1\n"
     );
     let (code, out) = run(&c, &r, &["config", "apply", "c1"]);
@@ -243,7 +274,18 @@ fn a_proposal_over_16_kb_applies_byte_for_byte() {
     let file = c.config.with_file_name("proposed.toml");
     std::fs::write(&file, &new).unwrap();
     let r = Fake::default();
-    let (code, out) = run(&c, &r, &["config", "propose", "t1", file.to_str().unwrap()]);
+    let (code, out) = run(
+        &c,
+        &r,
+        &[
+            "config",
+            "propose",
+            "t1",
+            file.to_str().unwrap(),
+            "--base",
+            &config_sha(&c),
+        ],
+    );
     assert_eq!((code, out.as_str()), (0, "c1\n"));
     let (code, out) = run(&c, &r, &["config", "apply", "c1"]);
     assert_eq!(code, 0, "{out}");
