@@ -271,3 +271,25 @@ fn a_pending_start_counts_in_status_and_refusal_alike_until_it_is_older_than_its
     assert!(!out.contains("IN_FLIGHT_CAP"), "{out}");
     assert_eq!(state_of(&c, 2), "impl", "{out}");
 }
+
+#[test]
+fn a_restart_of_an_issue_holding_no_slot_is_refused_at_a_full_cap_and_force_logs_the_override() {
+    let c = setup("inflight-restart", "max_in_flight = 1", &["1", "2"]);
+    building(&c, 1..=2);
+    ev(&c, 2, "needs-human", json!({"code": "STUCK"}));
+    assert!(status(&c).contains("sendmeter: in flight 1/1"));
+    let (code, out) = run(&c, &fake(NONE), &["spawn", "sendmeter", "2", "impl", "--supersede"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.contains("REFUSED IN_FLIGHT_CAP: 1/1 PRs in flight in sendmeter (#1)"),
+        "{out}"
+    );
+    assert_eq!(state_of(&c, 2), "needs-human");
+    assert!(logged(&c, "override").is_empty());
+    let force = ["spawn", "sendmeter", "2", "impl", "--supersede", "--force"];
+    let (_, out) = run(&c, &fake(NONE), &force);
+    assert_eq!(state_of(&c, 2), "impl", "{out}");
+    let o = logged(&c, "override");
+    assert_eq!(o.len(), 1, "{out}");
+    assert_eq!(o[0].str("code"), Some("IN_FLIGHT_CAP"));
+}

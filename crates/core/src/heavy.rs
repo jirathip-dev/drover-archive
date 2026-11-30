@@ -6,6 +6,9 @@ use std::fs::File;
 use std::io::{Seek, Write};
 use std::path::Path;
 
+/// Clamps the running shell and all it starts to macOS background `QoS` (efficiency cores, throttled I/O), else `nice 10` and idle I/O.
+pub const BACKGROUND: &str = "if [ -x /usr/sbin/taskpolicy ]; then /usr/sbin/taskpolicy -b -p $$; else renice -n 10 -p $$ >/dev/null; ionice -c3 -p $$ 2>/dev/null; true; fi";
+
 /// A lane's heavy kinds (`[fleet.<n>.heavy]`: kind → command patterns) under its host's slot limits.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Heavy {
@@ -701,6 +704,9 @@ fn run_with(
             save(&mut mine, &me)?;
             guard.unlock()?;
             waited('r');
+            if !go {
+                me.cmd = format!("{BACKGROUND}; {}", me.cmd);
+            }
             break;
         }
         guard.unlock()?;

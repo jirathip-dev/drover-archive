@@ -230,7 +230,6 @@ crates/core/src/shed.rs: pub fn default_socket: no other crate names it
 crates/core/src/shed.rs: pub fn version_alert: no other crate names it
 crates/core/src/slo.rs: pub fn cwd_gone: no other crate names it
 crates/core/src/slo.rs: pub fn start_healed: no other crate names it
-crates/core/src/spawn.rs: pub const BACKGROUND_EXEC: no other crate names it
 crates/core/src/spawn.rs: pub const OWN_FILES: no other crate names it
 crates/core/src/spawn.rs: pub const SCRATCH: no other crate names it
 crates/core/src/spawn.rs: pub const SHOT_DIRS: no other crate names it
