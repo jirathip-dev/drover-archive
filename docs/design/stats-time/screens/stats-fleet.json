@@ -1,0 +1,436 @@
+{
+  "type": "sheet",
+  "id": "stats-fleet",
+  "title": "Stats · time · acme-web",
+  "cancel": "Close",
+  "blocks": [
+    {
+      "type": "chips",
+      "id": "fleet",
+      "name": "fleet",
+      "action": "filter",
+      "options": [
+        {
+          "label": "all",
+          "value": "all"
+        },
+        {
+          "label": "acme-api",
+          "value": "acme-api"
+        },
+        {
+          "label": "acme-web",
+          "value": "acme-web"
+        },
+        {
+          "label": "acme-ios",
+          "value": "acme-ios"
+        },
+        {
+          "label": "docs",
+          "value": "docs"
+        }
+      ],
+      "selected": [
+        "acme-web"
+      ]
+    },
+    {
+      "type": "chips",
+      "id": "window",
+      "name": "days",
+      "action": "filter",
+      "options": [
+        {
+          "label": "7 days",
+          "value": "7"
+        },
+        {
+          "label": "14 days",
+          "value": "14"
+        },
+        {
+          "label": "30 days",
+          "value": "30"
+        }
+      ],
+      "selected": [
+        "7"
+      ]
+    },
+    {
+      "type": "stat",
+      "id": "headline",
+      "items": [
+        {
+          "label": "generating · yesterday",
+          "value": "14.7",
+          "unit": "h",
+          "spark": [
+            12.0,
+            12.9,
+            13.4,
+            11.6,
+            14.0,
+            14.7
+          ]
+        },
+        {
+          "label": "today so far",
+          "value": "6.5",
+          "unit": "h"
+        },
+        {
+          "label": "avg · 7 days",
+          "value": "13.1",
+          "unit": "h/day"
+        },
+        {
+          "label": "waiting · yesterday",
+          "value": "12.3",
+          "unit": "h",
+          "tone": "warn",
+          "spark": [
+            20.4,
+            20.5,
+            19.1,
+            18.1,
+            12.9,
+            12.3
+          ]
+        }
+      ]
+    },
+    {
+      "type": "chart",
+      "id": "trend",
+      "title": "Agent-hours generating per day",
+      "chart": "combo",
+      "x": [
+        "Nov 25",
+        "Nov 26",
+        "Nov 27",
+        "Nov 28",
+        "Nov 29",
+        "Nov 30",
+        "Dec 1"
+      ],
+      "series": [
+        {
+          "name": "generating",
+          "values": [
+            12.0,
+            12.9,
+            13.4,
+            11.6,
+            14.0,
+            14.7,
+            6.5
+          ],
+          "as": "bar",
+          "tone": "ok",
+          "step": 0.1
+        },
+        {
+          "name": "7-day average",
+          "values": [
+            12.0,
+            12.4,
+            12.8,
+            12.5,
+            12.8,
+            13.1,
+            12.2
+          ],
+          "as": "line",
+          "dash": true,
+          "tone": "mute",
+          "step": 0.1
+        }
+      ],
+      "selected": "Nov 29"
+    },
+    {
+      "type": "chart",
+      "id": "waits-start",
+      "title": "Waits before a lane starts, hours per day",
+      "chart": "stacked",
+      "x": [
+        "Nov 25",
+        "Nov 26",
+        "Nov 27",
+        "Nov 28",
+        "Nov 29",
+        "Nov 30",
+        "Dec 1"
+      ],
+      "series": [
+        {
+          "name": "host busy",
+          "values": [
+            11.0,
+            10.4,
+            9.9,
+            9.4,
+            3.7,
+            3.1,
+            1.5
+          ],
+          "tone": "bad",
+          "step": 0.1
+        },
+        {
+          "name": "in-flight cap",
+          "values": [
+            2.4,
+            2.7,
+            2.6,
+            2.3,
+            2.8,
+            2.6,
+            1.1
+          ],
+          "tone": "warn",
+          "step": 0.1
+        },
+        {
+          "name": "serial",
+          "values": [
+            0.7,
+            0.9,
+            0.6,
+            0.8,
+            0.6,
+            0.7,
+            0.2
+          ],
+          "tone": "info",
+          "step": 0.1
+        },
+        {
+          "name": "unattributed",
+          "values": [
+            0.7,
+            0.8,
+            0.6,
+            0.7,
+            0.5,
+            0.5,
+            0.2
+          ],
+          "tone": "mute",
+          "step": 0.1
+        }
+      ],
+      "selected": "Nov 29"
+    },
+    {
+      "type": "chart",
+      "id": "waits-push",
+      "title": "Waits after a push, hours per day",
+      "chart": "stacked",
+      "x": [
+        "Nov 25",
+        "Nov 26",
+        "Nov 27",
+        "Nov 28",
+        "Nov 29",
+        "Nov 30",
+        "Dec 1"
+      ],
+      "series": [
+        {
+          "name": "push → review start",
+          "values": [
+            1.5,
+            1.4,
+            1.6,
+            1.3,
+            1.2,
+            1.1,
+            0.5
+          ],
+          "tone": "accent",
+          "step": 0.1
+        },
+        {
+          "name": "waiting on CI",
+          "values": [
+            4.1,
+            4.3,
+            3.8,
+            3.6,
+            4.1,
+            4.3,
+            1.8
+          ],
+          "tone": "idle",
+          "step": 0.1
+        }
+      ],
+      "selected": "Nov 29"
+    },
+    {
+      "type": "section",
+      "id": "roles-sec",
+      "header": "by role",
+      "footer": "Heavy-slot wait is logged from Dec 1 (#2071). Before that day, that time counts as shell.",
+      "blocks": [
+        {
+          "type": "chart",
+          "id": "roles",
+          "title": "Lane time by role, hours · 7 days",
+          "chart": "stacked",
+          "x": [
+            "impl",
+            "fix",
+            "rev",
+            "verify",
+            "design"
+          ],
+          "series": [
+            {
+              "name": "generating",
+              "values": [
+                80.6,
+                23.2,
+                44.8,
+                5.3,
+                2.3
+              ],
+              "tone": "ok",
+              "step": 0.1
+            },
+            {
+              "name": "shell",
+              "values": [
+                18.2,
+                6.5,
+                2.7,
+                3.4,
+                0.4
+              ],
+              "tone": "info",
+              "step": 0.1
+            },
+            {
+              "name": "heavy-slot wait",
+              "values": [
+                1.2,
+                0.5,
+                0.1,
+                0.2,
+                0
+              ],
+              "tone": "warn",
+              "step": 0.1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "id": "issue-sec",
+      "header": "issue waits · 7 days",
+      "footer": "Each wait counts from logged events only. A gap the log cannot explain is unattributed.",
+      "blocks": [
+        {
+          "type": "list",
+          "id": "issue-waits",
+          "rows": [
+            {
+              "type": "row",
+              "id": "w-start",
+              "title": "queued → first lane start",
+              "value": "74.0 h",
+              "subtitle": {
+                "text": "median 1.4 h · 24 starts"
+              }
+            },
+            {
+              "type": "row",
+              "id": "w-host",
+              "title": "host busy",
+              "value": "49.0 h",
+              "subtitle": {
+                "text": "HOST_BUSY refused the start"
+              },
+              "indent": 1
+            },
+            {
+              "type": "row",
+              "id": "w-cap",
+              "title": "in-flight cap",
+              "value": "16.5 h",
+              "subtitle": {
+                "text": "IN_FLIGHT_CAP refused the start"
+              },
+              "indent": 1
+            },
+            {
+              "type": "row",
+              "id": "w-serial",
+              "title": "serial",
+              "value": "4.5 h",
+              "subtitle": {
+                "text": "SERIAL_BUSY refused the start"
+              },
+              "indent": 1
+            },
+            {
+              "type": "row",
+              "id": "w-unat",
+              "title": "unattributed",
+              "value": "4.0 h",
+              "subtitle": {
+                "text": "no refusal logged for the gap"
+              },
+              "indent": 1
+            },
+            {
+              "type": "row",
+              "id": "w-review",
+              "title": "push → review start",
+              "value": "8.6 h",
+              "subtitle": {
+                "text": "median 0.2 h · 33 reviews"
+              }
+            },
+            {
+              "type": "row",
+              "id": "w-ci",
+              "title": "waiting on CI",
+              "value": "26.0 h",
+              "subtitle": {
+                "text": "median 0.6 h · 35 heads"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "id": "idle-sec",
+      "header": "apart from agent time",
+      "blocks": [
+        {
+          "type": "list",
+          "id": "idle-list",
+          "rows": [
+            {
+              "type": "row",
+              "id": "idle",
+              "title": "left open after done",
+              "value": "28.1 h",
+              "subtitle": {
+                "text": "not counted as agent time"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
