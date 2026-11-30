@@ -267,6 +267,34 @@ pub fn snapshot(ctx: &Ctx, r: &dyn Runner, f: &Fleet, fleet: &str, now: u64) -> 
     Ok(prs)
 }
 
+/// One hash over a `snapshot`'s open PRs: what a pass can act on, nothing that moves by itself.
+pub fn fingerprint(prs: &Value) -> String {
+    let mut all: Vec<(&String, &Value)> = prs.as_object().into_iter().flatten().collect();
+    all.sort_by_key(|p| p.0);
+    let of = |pr: &Value| {
+        let mut labels: Vec<&str> = (pr["labels"].as_array().into_iter().flatten())
+            .filter_map(|l| l["name"].as_str())
+            .collect();
+        labels.sort_unstable();
+        let mut checks: Vec<Value> = (pr["statusCheckRollup"].as_array().into_iter().flatten())
+            .map(|c| json!([check_name(c), c["databaseId"], check_state(c)]))
+            .collect();
+        checks.sort_by_key(ToString::to_string);
+        json!([
+            pr["number"],
+            pr["headRefOid"],
+            pr["baseRefName"],
+            pr["isDraft"],
+            pr["mergeable"],
+            pr["mergeStateStatus"],
+            labels,
+            checks
+        ])
+    };
+    let v: Vec<Value> = all.into_iter().map(|(b, pr)| json!([b, of(pr)])).collect();
+    crate::devices::sha256(Value::from(v).to_string().as_bytes())
+}
+
 const ISSUES_QUERY: &str = "query($owner:String!,$name:String!,$since:DateTime,$endCursor:String){repository(owner:$owner,\
 name:$name){issues(states:STATES,filterBy:{since:$since},first:100,after:$endCursor){pageInfo{hasNextPage endCursor}nodes{\
 number title state body createdAt updatedAt labels(first:20){nodes{name}} timelineItems(itemTypes:[CROSS_REFERENCED_EVENT],\
@@ -635,10 +663,10 @@ pub fn missing(x: &Ctx, r: Option<&dyn Runner>, c: &Config, k: (&str, u64), e: &
         .min()?;
     let labelled = f.merge_label.as_deref().is_none_or(|l| has_label(pr, l));
     (labelled
-        && x.now >= since + g
         && required(&pr["statusCheckRollup"], &[])
             .as_array()
-            .is_none_or(Vec::is_empty))
+            .is_none_or(Vec::is_empty)
+        && crate::clock::reached(x.now, since + g, "ci start"))
     .then_some(())?;
     let p = cache_path(x, "runs", fleet, issue);
     let api = format!("repos/{}/actions/runs", f.repo);
@@ -671,7 +699,10 @@ pub fn unstick(
 ) -> Result<()> {
     let ((fleet, n), lim, f) = (k, c.limits.ci_stuck_minutes * 60, c.fleet(k.0)?);
     let head = pr["headRefOid"].as_str().unwrap_or_default();
-    let old = |t: Option<&str>| t.and_then(crate::usage::epoch).is_some_and(|t| x.now >= t + lim);
+    let old = |t: Option<&str>| {
+        t.and_then(crate::usage::epoch)
+            .is_some_and(|t| crate::clock::reached(x.now, t + lim, "ci stuck"))
+    };
     let checks = required(&pr["statusCheckRollup"], f.checks(pr));
     for ch in (checks.as_array().into_iter().flatten())
         .filter(|c| check_state(c) == "pending" && old(c["startedAt"].as_str()))

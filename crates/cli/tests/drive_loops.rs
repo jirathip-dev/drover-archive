@@ -79,7 +79,7 @@ fn with_one_fleets_pass_hung_the_others_last_pass_advances_each_fast_step() {
         r.until_held();
         let step = std::fs::read_to_string(c.state.with_file_name("drive-slowfleet.lock.step")).unwrap();
         let started = |f: &str| {
-            let a = format!("'/opt/drover/bin/drover' drive {f} >>");
+            let a = format!("'/opt/drover/bin/drover' drive {f} --due >>");
             r.f.calls
                 .borrow()
                 .iter()
@@ -90,14 +90,7 @@ fn with_one_fleets_pass_hung_the_others_last_pass_advances_each_fast_step() {
             let now = at(&c, c.now + k * 30);
             let (code, out) = run_only(&now, &r, &["drive"]);
             assert_eq!(code, 0, "{out}");
-            assert_eq!((started("sendmeter"), started("slowfleet")), (1, 0), "{out}");
-            if i > 0 {
-                assert_eq!(
-                    drover::drive::last_pass(&now, "sendmeter"),
-                    Some(now.now),
-                    "quiet: no process, its last pass now"
-                );
-            }
+            assert_eq!((started("sendmeter"), started("slowfleet")), (i + 1, 0), "{out}");
             let (code, out) = run_only(&now, &r, &["drive", "sendmeter"]);
             assert_eq!(code, 0, "{out}");
             assert_eq!(drover::drive::last_pass(&now, "sendmeter"), Some(now.now), "{out}");

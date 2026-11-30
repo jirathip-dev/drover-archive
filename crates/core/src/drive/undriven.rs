@@ -41,11 +41,14 @@ pub(super) fn cards(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write
             .iter()
             .filter(|e| e.kind == "drive-pass" && e.fleet == fleet && e.ts >= marked);
         let key = format!("undriven:{since}");
-        if passes.count() < 2
-            || ev
-                .iter()
-                .any(|e| e.is("stall", fleet, s.issue) && e.str("key") == Some(&key))
+        if ev
+            .iter()
+            .any(|e| e.is("stall", fleet, s.issue) && e.str("key") == Some(&key))
         {
+            continue;
+        }
+        if passes.count() < 2 {
+            crate::clock::due(ctx.now, "undriven");
             continue;
         }
         let step = SKIPS.with_borrow(|m| m.get(&s.issue).cloned());

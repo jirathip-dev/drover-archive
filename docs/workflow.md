@@ -93,6 +93,7 @@ flowchart TD
     h0 -.- k_done_close_minutes(["done_close_minutes = 5"])
     h0 -.- k_idle_merged_minutes(["idle_merged_minutes = 15"])
     d0 -.- k_pass_max_secs(["pass_max_secs = 60"])
+    d0 -.- k_pass_idle_secs(["pass_idle_secs = 300"])
     d0 -.- k_ssh_quick_secs(["ssh_quick_secs = 5"])
     d0 -.- k_ssh_call_secs(["ssh_call_secs = 20"])
     d0 -.- k_shed_call_secs(["shed_call_secs = 30"])

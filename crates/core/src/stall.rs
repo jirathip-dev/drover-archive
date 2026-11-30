@@ -158,7 +158,7 @@ fn rung(now: u64, stall: u64, ev: &[Event], s: &IssueState, sp: &Event) -> Optio
     match nudged {
         None if s.build.as_deref() == Some(role) => Some(Act::Nudge(PUSH_NUDGE)),
         None => Some(Act::Nudge(VERDICT_NUDGE)),
-        Some(e) if now >= e.ts + stall => Some(Act::Respawn(role.into(), LADDER_RESPAWN)),
+        Some(e) if crate::clock::reached(now, e.ts + stall, "stall") => Some(Act::Respawn(role.into(), LADDER_RESPAWN)),
         Some(_) => None,
     }
 }
@@ -258,10 +258,10 @@ pub fn silent(ctx: &Ctx, cfg: &Config, ev: &[Event], agents: &[Session], fleet: 
         let nudged = ev.iter().rfind(mine("nudged")).filter(|e| e.ts >= sp.ts);
         let since = [o.heard, sp.ts, nudged.map_or(0, |e| e.ts)];
         let since = since.into_iter().max().unwrap_or_default();
-        if ctx.now < since + cfg.limits.silent_minutes * 60 {
+        if !crate::clock::reached(ctx.now, since + cfg.limits.silent_minutes * 60, "silent") {
             continue;
         }
-        let hour = |e: &&Event| ctx.now < e.ts + 3600;
+        let hour = |e: &&Event| !crate::clock::reached(ctx.now, e.ts + 3600, "silent window");
         let respawned = ev.iter().rfind(mine("respawned-silent")).filter(hour);
         let recent = respawned.or(ev.iter().rfind(mine("nudged")).filter(hour));
         let quiet = crate::events::age(ctx.now - since);

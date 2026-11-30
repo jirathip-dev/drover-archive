@@ -18,6 +18,7 @@ mod undriven;
 #[path = "drive/update_limit.rs"]
 mod update_limit;
 use common::*;
+use drover::drive::due::Run::Press;
 use drover::events::{append, fold, read, Event};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -1449,10 +1450,9 @@ fn every_pass_manual_or_automatic_writes_a_drive_pass_with_each_action_a_silent_
         .once("sysctl -n kern.memorystatus_vm_pressure_level", 0, "4\n")
     };
     drive(&c, &busy());
-    let mut out = vec![];
-    let cfg = drover::config::Config::load(&c.config).unwrap();
+    let (cfg, mut out) = (drover::config::Config::load(&c.config).unwrap(), vec![]);
     let (f, shed) = (busy(), sh());
-    drover::drive::drive(&c, &cfg, &shed.on(&f), &mut out, "sendmeter", true).unwrap();
+    drover::drive::drive(&c, &cfg, &shed.on(&f), &mut out, "sendmeter", Press).unwrap();
     let p = passes(&c);
     assert_eq!(p.len(), 2, "{p:?}");
     assert_eq!((p[0].str("by"), p[1].str("by")), (Some("auto"), Some("manual")));
@@ -1509,7 +1509,7 @@ fn a_manual_press_that_finds_a_pass_running_waits_for_it_and_shows_its_actions()
     assert!(drover::drive::running(&c, "sendmeter"));
     let (f, mut out) = (fake(NONE).reply("git -C", "").reply("kill -0 4242", ""), vec![]);
     let (r, shed) = (Other(&f, &c, 0.into()), sh());
-    drover::drive::drive(&c, &cfg, &shed.on(&r), &mut out, "sendmeter", true).unwrap();
+    drover::drive::drive(&c, &cfg, &shed.on(&r), &mut out, "sendmeter", Press).unwrap();
     let out = String::from_utf8(out).unwrap();
     assert_eq!(
         out,
@@ -1525,7 +1525,7 @@ fn a_manual_press_that_finds_a_pass_running_waits_for_it_and_shows_its_actions()
 
     lease_as(&c, "drive-sendmeter.lock", 4242, c.now, 3600);
     let mut out = vec![];
-    drover::drive::drive(&c, &cfg, &shed.on(&f), &mut out, "sendmeter", true).unwrap();
+    drover::drive::drive(&c, &cfg, &shed.on(&f), &mut out, "sendmeter", Press).unwrap();
     assert_eq!(
         String::from_utf8(out).unwrap(),
         "drive: still driving · result will appear here\n"

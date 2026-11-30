@@ -165,6 +165,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "a fleet's pass ends itself here, `pass-slow` naming its step; a lock held past 2 × it logs `pass-stuck` and is taken over",
     ),
     (
+        "pass_idle_secs",
+        "a fleet with no new event, no PR or CI change and nothing due still gets a full pass after 75% to 100% of this, fixed by its name; `0`: every tick passes; above `slow_secs`: refused",
+    ),
+    (
         "fetch_fresh_secs",
         "a fleet clone's fetch of refspecs fetched this recently, their refs there, is skipped; a fetch waiting on the clone's lock gets the one before it",
     ),

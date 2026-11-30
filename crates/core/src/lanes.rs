@@ -218,7 +218,9 @@ pub fn health(ctx: &Ctx, cfg: &Config, events: &[Event], sessions: &Sessions, s:
     }
     let live = match sessions.seen(lane, sp.str("machine")) {
         Seen::Unreachable => return Health::Unknown,
-        Seen::Absent if ctx.now < sp.ts + crate::stall::START_SECS => return Health::Unknown,
+        Seen::Absent if !crate::clock::reached(ctx.now, sp.ts + crate::stall::START_SECS, "start") => {
+            return Health::Unknown
+        }
         Seen::Absent => return Health::Dead(stamp::exit(events, lane)),
         Seen::Here(x) if held(events, x) => return Health::Fine,
         Seen::Here(x) => match x.status() {
@@ -228,7 +230,7 @@ pub fn health(ctx: &Ctx, cfg: &Config, events: &[Event], sessions: &Sessions, s:
     };
     let start = sp.ts;
     if live == Status::Unreported {
-        let due = ctx.now >= start + crate::stall::START_SECS;
+        let due = crate::clock::reached(ctx.now, start + crate::stall::START_SECS, "start");
         return if due {
             Health::NeverStarted { since: start }
         } else {
@@ -237,8 +239,9 @@ pub fn health(ctx: &Ctx, cfg: &Config, events: &[Event], sessions: &Sessions, s:
     }
     let since = stamp::since(events, lane).unwrap_or(sp.ts).max(sp.ts);
     let turned = s.build.as_deref() == Some(role) && crate::waiting::turn(events, s).is_some();
-    let due = live == Status::Failed || ctx.now >= since + cfg.limits.stall_minutes * 60;
-    if live.quiet() && !turned && due {
+    let due =
+        || live == Status::Failed || crate::clock::reached(ctx.now, since + cfg.limits.stall_minutes * 60, "stall");
+    if live.quiet() && !turned && due() {
         return Health::Stalled { since };
     }
     Health::Fine

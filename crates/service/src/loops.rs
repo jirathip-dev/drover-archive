@@ -26,7 +26,7 @@ impl Service {
             timeout(Duration::from_secs(limits().fast_secs), woke.notified())
                 .await
                 .ok();
-            let (r, exe, a) = (self.r, self.ctx.exe.clone(), argv(&["drive", &name]));
+            let (r, exe, a) = (self.r, self.ctx.exe.clone(), argv(&["drive", &name, "--due"]));
             let most = Duration::from_secs(2 * limits().pass_max_secs);
             tokio::task::spawn_blocking(move || r.run_for(&exe, &a, "", most))
                 .await

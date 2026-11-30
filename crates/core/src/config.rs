@@ -740,6 +740,7 @@ pub struct Limits {
     pub runtime_down_failures: u64,
     pub runtime_down_minutes: u64,
     pub pass_max_secs: u64,
+    pub pass_idle_secs: u64,
     pub fetch_fresh_secs: u64,
     pub ssh_connect_secs: u64,
     pub ssh_quick_secs: u64,
@@ -889,6 +890,7 @@ impl Default for Limits {
             runtime_down_failures: 5,
             runtime_down_minutes: 30,
             pass_max_secs: 60,
+            pass_idle_secs: 300,
             fetch_fresh_secs: 30,
             ssh_connect_secs: 10,
             ssh_quick_secs: 5,
@@ -1041,6 +1043,17 @@ fn orchestrator_ids(c: &Config) -> Result<()> {
     };
     if let Some(id) = c.orchestrator.more.keys().find(|id| !named(id)) {
         bail!("orchestrator.{id}: an id is lowercase letters, digits and `-`, and not `default`");
+    }
+    Ok(())
+}
+
+fn limits_ok(l: &Limits) -> Result<()> {
+    let levels = crate::providers::EFFORTS;
+    if let Some(e) = l.effort.as_deref().filter(|e| !levels.contains(e)) {
+        bail!("limits.effort: \"{e}\" must be one of {levels:?}");
+    }
+    if l.pass_idle_secs > l.slow_secs {
+        bail!("limits.pass_idle_secs: at most slow_secs ({})", l.slow_secs);
     }
     Ok(())
 }
@@ -1200,10 +1213,8 @@ impl Config {
         if raw.get("limits").and_then(|l| l.get("max_agents")).is_some() {
             crate::stderr!("drover: [limits].max_agents is no longer used; ignoring it");
         }
+        limits_ok(&c.limits)?;
         let levels = crate::providers::EFFORTS;
-        if let Some(e) = c.limits.effort.as_deref().filter(|e| !levels.contains(e)) {
-            bail!("limits.effort: \"{e}\" must be one of {levels:?}");
-        }
         if c.notify
             .iter()
             .chain(c.fleet.values().flat_map(|f| &f.notify))
