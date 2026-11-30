@@ -1,6 +1,7 @@
 # drover — usage for agents
 
-Act only through `drover`. It owns state (event log) and refuses anything that
-breaks a rule. A refusal is final: report it, never work around it.
+Change state only through `drover`: it owns state (event log) and refuses anything that
+breaks a rule. A refusal is final: report it, never work around it. Read-only commands are
+fine: `shed account ls`, git and gh reads, `ls`/`cat`.
 
 ## Commands

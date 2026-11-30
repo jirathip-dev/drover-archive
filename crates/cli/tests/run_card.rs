@@ -113,7 +113,7 @@ fn the_orchestrator_brief_lists_the_fleets_groups() {
         f.calls.borrow()
     );
     assert!(sh.has("orchestrator-t1"), "{:?}", sh.methods());
-    let brief = std::fs::read_to_string(c.state.with_file_name("orchestrator").join("t1/.brief.md")).unwrap();
+    let (_, brief) = run(&c, &Fake::default(), &["help", "--skill"]);
     for want in [
         "## Capability groups ([orchestrator] allow)",
         "- `clean` (on): `clean --yes`, `--orphans`, `--lane`",

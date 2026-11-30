@@ -623,11 +623,14 @@ enum Cmd {
         #[command(subcommand)]
         cmd: crate::autonomy::Stats,
     },
-    #[command(about = "Help; --agent prints the usage doc agents get")]
+    #[command(about = "Help; --agent prints the usage doc agents get, --skill the orchestrator's drover skill")]
     Help {
         #[arg(help = "Print the agent usage doc")]
         #[arg(long)]
         agent: bool,
+        #[arg(help = "#1858: print the drover skill: the orchestrator's role, the usage doc and the owner's setup")]
+        #[arg(long, conflicts_with = "agent")]
+        skill: bool,
     },
     #[command(hide = true, about = "A provider's pre-tool-call hook (reads hook JSON on stdin)")]
     Hook {
@@ -1238,8 +1241,12 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
         Cmd::LessonCheck { rules } => return crate::lesson::ci(r, &crate::repo_path(&rules), out),
         Cmd::Hygiene { cmd } => return crate::hygiene::run(ctx, r, out, cmd),
         Cmd::PrBody { file, head, base } => return crate::done::pr_body(r, &file, &head, &base, out),
-        Cmd::Help { agent: true } => write!(out, "{}", usage_doc())?,
-        Cmd::Help { agent: false } => write!(out, "{}", Cli::command().render_long_help())?,
+        Cmd::Help { skill: true, .. } => {
+            let cfg = crate::config::Config::load(&ctx.config).ok();
+            write!(out, "{}", crate::orchestrator::skill(cfg.as_ref()))?;
+        }
+        Cmd::Help { agent: true, .. } => write!(out, "{}", usage_doc())?,
+        Cmd::Help { .. } => write!(out, "{}", Cli::command().render_long_help())?,
         Cmd::Hosts {
             cmd: Some(c @ (HostsCmd::Report | HostsCmd::Watch)),
         } => crate::link::watch::answer(r, matches!(c, HostsCmd::Watch), stdin, out)?,
