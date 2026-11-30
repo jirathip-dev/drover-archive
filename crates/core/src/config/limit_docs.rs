@@ -169,6 +169,14 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "a fleet's pass ends itself here, `pass-slow` naming its step; a lock held past 2 × it logs `pass-stuck` and is taken over",
     ),
     (
+        "drive_passes_per_10m",
+        "a fleet with more drive passes or kicks than this in 10 min alerts `self-cost`, naming its most kicked issues",
+    ),
+    (
+        "self_cpu_pct",
+        "drover's own processes over this percent of the host's CPU on average over 10 min alert `self-cost`",
+    ),
+    (
         "fetch_fresh_secs",
         "a fleet clone's fetch of refspecs fetched this recently, their refs there, is skipped; a fetch waiting on the clone's lock gets the one before it",
     ),
