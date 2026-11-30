@@ -27,7 +27,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "swapout_rate",
-        "pages swapped out per 2 s sample that count as swapping; `[hosts.<n>]` may set its own",
+        "pages swapped out per 2 s sample that count as swapping: spawn refuses HOST_BUSY at memory pressure warn only over it (critical always); `[hosts.<n>]` may set its own",
     ),
     ("min_free_gb", "spawn refuses DISK_LOW under this many GB free on `/`"),
     (
