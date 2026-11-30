@@ -3,7 +3,7 @@ use crate::config::Config;
 use crate::gate::refused;
 use crate::providers;
 use crate::runner::{argv, Runner};
-use crate::spawn::{shed_meta, unguarded, Plan, BACKGROUND_EXEC, SHED_OLD};
+use crate::spawn::{shed_meta, unguarded, Plan, SHED_OLD, UTILITY_EXEC};
 use crate::term;
 use crate::Ctx;
 use anyhow::Result;
@@ -77,7 +77,7 @@ pub fn acp_cmd(
     let (set, role) = (dir.join("settings.json"), dir.join("role.md"));
     let (set, role) = (q(&set.to_string_lossy()), q(&role.to_string_lossy()));
     let profile = providers::get(&p.harness).acp_profile(&set, &role);
-    let run = p.qos().map_or("exec \"$@\"", |_| BACKGROUND_EXEC);
+    let run = p.qos().map_or("exec \"$@\"", |_| UTILITY_EXEC);
     let line = words.join(" ") + &profile + " && unset SHED BERTH && " + run;
     let meta = providers::get(&p.harness).acp_meta();
     let meta = meta.map(|m| serde_json::from_str(&home(vec![m.to_string()]).remove(0)).unwrap_or(m));

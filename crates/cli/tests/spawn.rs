@@ -44,7 +44,7 @@ fn export(p: &Value) -> Vec<String> {
 }
 
 fn low() -> Vec<String> {
-    drover::spawn::BACKGROUND.split_whitespace().map(String::from).collect()
+    drover::spawn::UTILITY.split_whitespace().map(String::from).collect()
 }
 
 fn claude(model: &[&str]) -> Vec<String> {
@@ -819,31 +819,32 @@ fn lane_title_strips_prefixes_and_cuts_at_words() {
 }
 
 #[test]
-fn a_spawned_lanes_build_command_runs_in_the_background_but_a_design_lanes_does_not() {
+fn impl_and_rev_lanes_run_at_utility_qos_but_design_architect_and_orchestrator_lanes_are_unclamped() {
     let stages = "\n[fleet.sendmeter.role.design]\nharness = \"claude\"\n\n[fleet.sendmeter.role.architect]\nharness = \"claude\"\n";
     let c = ctx(&tmpdir("spawn-nice"), &format!("{CONFIG}{stages}"));
     let _sh = on_shed(&c);
-    let line = exports(&plan(&c, &shed_fake(), "impl"));
-    let build = "sh -c 'ps -o pri= -o nice= -p $$'";
-    let out = std::process::Command::new("sh")
-        .args(["-c", &format!("{line} && {build}")])
-        .output()
-        .unwrap();
-    let got: Vec<i32> = String::from_utf8_lossy(&out.stdout)
-        .split_whitespace()
-        .map(|w| w.parse().unwrap())
-        .collect();
-    let background = if cfg!(target_os = "macos") {
-        got[0] <= 4
-    } else {
-        got[1] >= 10
-    };
-    assert!(background, "the build's pri, nice: {got:?}");
-    for role in ["design", "architect"] {
-        let line = exports(&plan(&c, &shed_fake(), role));
+    for role in ["impl", "rev"] {
+        let p = plan(&c, &shed_fake(), role);
+        let full = line(&p);
         assert!(
-            !line.contains("taskpolicy") && !line.contains("renice"),
-            "{role}: {line}"
+            full.ends_with("exec /usr/sbin/taskpolicy -c utility \"$@\"; else exec \"$@\"; fi"),
+            "{role}: {full}"
+        );
+        assert!(!full.contains("taskpolicy -b"), "{role}: {full}");
+        let build = "sh -c 'ps -o nice= -p $$'";
+        let out = std::process::Command::new("sh")
+            .args(["-c", &format!("{} && {build}", exports(&p))])
+            .output()
+            .unwrap();
+        let nice: i32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+        let want = if cfg!(target_os = "macos") { 0 } else { 10 };
+        assert_eq!(nice, want, "{role}: only off macOS is the shell reniced");
+    }
+    for role in ["design", "architect"] {
+        let full = line(&plan(&c, &shed_fake(), role));
+        assert!(
+            !full.contains("taskpolicy") && !full.contains("renice"),
+            "{role}: {full}"
         );
     }
 }
@@ -993,4 +994,30 @@ fn a_fresh_index_lock_is_left_and_the_rev_spawn_names_it() {
     assert!(lock.exists(), "a fresh lock stays");
     let ev = read(&c.state).unwrap();
     assert!(!ev.iter().any(|e| e.kind == "stale-lock-cleared" || e.kind == "spawn"));
+}
+
+#[test]
+fn a_heavy_command_over_the_slot_count_runs_in_the_background_and_one_in_a_slot_does_not() {
+    let d = tmpdir("heavy-qos");
+    let ran = |name: &str, max: usize, wait: u64| {
+        let out = d.join(name);
+        let cmd = format!("ps -ww -o command= -p $$ > '{}'", out.display());
+        let me = drover::heavy::Ticket::new("lane".into(), "test".into(), cmd, None);
+        let code = drover::heavy::run(
+            &drover::runner::Real,
+            &d.join("slots"),
+            me,
+            max,
+            wait,
+            &|| None,
+            |_, _| None,
+        );
+        assert_eq!(code.unwrap(), 0);
+        std::fs::read_to_string(out).unwrap()
+    };
+    let over = ran("over", 0, 0);
+    assert!(over.contains(drover::heavy::BACKGROUND), "{over}");
+    let slot = ran("slot", 1, 30);
+    assert!(!slot.contains("taskpolicy") && !slot.contains("renice"), "{slot}");
+    std::fs::remove_dir_all(&d).ok();
 }
