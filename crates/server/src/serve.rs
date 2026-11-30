@@ -1563,7 +1563,7 @@ impl<'a> Server<'a> {
             }
             "drive" => {
                 let cfg = Config::kept(ctx)?;
-                crate::drive::drive(ctx, &cfg, &self.r, &mut out, fleet, true)?;
+                crate::drive::drive(ctx, &cfg, &self.r, &mut out, fleet, crate::drive::due::Run::Press)?;
                 crate::drive::summary(fleet, &String::from_utf8_lossy(&out))
             }
             op @ ("override" | "extend" | "park") => {

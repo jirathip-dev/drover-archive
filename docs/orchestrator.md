@@ -56,13 +56,15 @@ and restores the terminal. The lane hook refuses it (`OWNER_ONLY`).
 - **No worktree:** it runs in `<state dir>/orchestrator/<thread>/` (or `<[orchestrator] dir>/<thread>/`) in its own shed terminal (an ACP session on a `shed-acp` fleet), as agent
   `orchestrator-<thread>`, with `DROVER_LANE=<fleet>:-:orchestrator` (so the lane hook guards it) and
   `DROVER_THREAD=<thread>`.
-- **Its brief** (`.brief.md` there, rewritten at each start) is `roles/orchestrator/role.md` and `thread.md`, the thread and repo, then the
+- **Its brief** (`.brief.md` there, rewritten at each start) is one line (#1858): the thread, repo and fleet for
+  asks, the hard nos and "read the drover skill (`drover help --skill`) before any drover verb". The skill is
+  `roles/orchestrator/role.md`, `thread.md`, `chat.md` and the usage doc of the installed binary, then the
   `[orchestrator]` profile:
 
   ```toml
   [orchestrator]
   dir = "~/orchestrator"                            # optional: the threads' folders' root (default <state dir>/orchestrator)
-  instructions = "~/notes/orchestrator/AGENTS.md"   # inlined
+  instructions = "~/notes/orchestrator/AGENTS.md"   # the Orchestrator file: named, read by path
   memory = "~/notes/orchestrator/memory"            # each *.md inlined
   skills = "~/notes/orchestrator/skills"            # listed, read on demand
   allow = ["design", "clean", "hosts"]           # #538: capability groups (default: all but pause and set)
@@ -103,9 +105,12 @@ and restores the terminal. The lane hook refuses it (`OWNER_ONLY`).
   topic (the owner words of `IN_SCOPE`) is `REFUSED IN_SCOPE`, nothing logged: the lane decides it and notes the choice
   in its PR body under `## Decisions`. An orchestrator's `drover answer … --basis` on a lane ask is
   `REFUSED OWNER_ASK: <id> was routed to no thread`; asks routed before #1813 still answer as they did.
-- **Amendments (#574):** `drover amend <fleet> <issue> --basis q<id> "<text>"` (orchestrators and the owner; the lane
-  hook refuses it for impl, rev and design lanes) writes an owner's decision into the spec: it appends
-  `- **Amendment (<YYYY-MM-DD>)**: <text>` to the issue body's `## Amendments` section (made once, at the end), logs `amend`
+- **Amendments (#574, #1815):** `drover amend <fleet> <issue> --basis q<id> --spec <file> "<text>"` (orchestrators and
+  the owner; the lane hook refuses it for impl, rev and design lanes) writes an owner's decision into the spec: the body
+  becomes `## Spec (current)` (the file: every amendment applied, the latest winning, AC kept) with
+  `- **Amendment (<YYYY-MM-DD>)**: <text>` under its `## Amendments`, over the old text in the `<details>` block
+  `triage fold` writes (a later amend folds again, so every earlier version stays; an empty file is `BAD_VALUE`;
+  queued and laned issues too), logs `amend`
   `{id, text}` and re-runs the open PR's failed spec-reading checks (board-freeze). `q<id>` must be an ask on that
   issue answered `by: owner` (or a routine ask's `by: default`), else `REFUSED NO_DECISION` before any GitHub call.
   An orchestrator runs it as soon as an owner decision names an amendment; the thread shows it as a tool row.

@@ -27,7 +27,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "swapout_rate",
-        "pages swapped out per 2 s sample that count as swapping; `[hosts.<n>]` may set its own",
+        "pages swapped out per 2 s sample that count as swapping: spawn refuses HOST_BUSY at memory pressure warn only over it (critical always); `[hosts.<n>]` may set its own",
     ),
     ("min_free_gb", "spawn refuses DISK_LOW under this many GB free on `/`"),
     (
@@ -167,6 +167,18 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     (
         "pass_max_secs",
         "a fleet's pass ends itself here, `pass-slow` naming its step; a lock held past 2 × it logs `pass-stuck` and is taken over",
+    ),
+    (
+        "pass_idle_secs",
+        "a fleet with no new event, no PR or CI change and nothing due still gets a full pass after 75% to 100% of this, fixed by its name; `0`: every tick passes; at most `slow_secs` is used",
+    ),
+    (
+        "drive_passes_per_10m",
+        "a fleet with more drive passes or kicks than this in 10 min alerts `self-cost`, naming its most kicked issues",
+    ),
+    (
+        "self_cpu_pct",
+        "drover's own processes over this percent of the host's CPU on average over 10 min alert `self-cost`",
     ),
     (
         "fetch_fresh_secs",

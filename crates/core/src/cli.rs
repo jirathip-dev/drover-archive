@@ -217,16 +217,9 @@ enum Cmd {
     )]
     Settle(crate::scope::Settle),
     #[command(
-        about = "Orchestrators and the owner: write an owner-decided amendment into the issue body's `## Amendments`; re-runs the PR's failed spec checks"
+        about = "Orchestrators and the owner: rewrite the issue body as the current spec with the owner-decided amendment, the old text folded; re-runs the PR's failed spec checks"
     )]
-    Amend {
-        fleet: String,
-        issue: u64,
-        text: String,
-        #[arg(help = "The ask the owner answered (or an old routine ask's default) on this issue that decided it")]
-        #[arg(long, value_name = "ID")]
-        basis: String,
-    },
+    Amend(crate::amend::Args),
     #[command(about = "The board's bug reports (#363), newest first: id, note, bundle path; with an id, that bundle")]
     Report { id: Option<String> },
     #[command(about = "Owner only: the orchestrator threads full screen in a terminal; needs no serve")]
@@ -411,9 +404,13 @@ enum Cmd {
         cmd: PushCmd,
     },
     #[command(
-        about = "A fleet's pass: every step that's due, ended at pass_max_secs; with no fleet, each unpaused fleet's pass started as its own process; safe from cron"
+        about = "A fleet's pass: every step that's due, ended at pass_max_secs; with no fleet, each unpaused fleet's pass started as its own process; `--due`: only if something changed or is due; safe from cron"
     )]
-    Drive { fleet: Option<String> },
+    Drive {
+        fleet: Option<String>,
+        #[arg(long, requires = "fleet")]
+        due: bool,
+    },
     #[command(
         about = "Drive one issue's due steps now, detached (lane hooks and board taps run it); the timers stay the safety net"
     )]
@@ -623,11 +620,14 @@ enum Cmd {
         #[command(subcommand)]
         cmd: crate::autonomy::Stats,
     },
-    #[command(about = "Help; --agent prints the usage doc agents get")]
+    #[command(about = "Help; --agent prints the usage doc agents get, --skill the orchestrator's drover skill")]
     Help {
         #[arg(help = "Print the agent usage doc")]
         #[arg(long)]
         agent: bool,
+        #[arg(help = "#1858: print the drover skill: the orchestrator's role, the usage doc and the owner's setup")]
+        #[arg(long, conflicts_with = "agent")]
+        skill: bool,
     },
     #[command(hide = true, about = "A provider's pre-tool-call hook (reads hook JSON on stdin)")]
     Hook {
@@ -1238,8 +1238,12 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
         Cmd::LessonCheck { rules } => return crate::lesson::ci(r, &crate::repo_path(&rules), out),
         Cmd::Hygiene { cmd } => return crate::hygiene::run(ctx, r, out, cmd),
         Cmd::PrBody { file, head, base } => return crate::done::pr_body(r, &file, &head, &base, out),
-        Cmd::Help { agent: true } => write!(out, "{}", usage_doc())?,
-        Cmd::Help { agent: false } => write!(out, "{}", Cli::command().render_long_help())?,
+        Cmd::Help { skill: true, .. } => {
+            let cfg = crate::config::Config::load(&ctx.config).ok();
+            write!(out, "{}", crate::orchestrator::skill(cfg.as_ref()))?;
+        }
+        Cmd::Help { agent: true, .. } => write!(out, "{}", usage_doc())?,
+        Cmd::Help { .. } => write!(out, "{}", Cli::command().render_long_help())?,
         Cmd::Hosts {
             cmd: Some(c @ (HostsCmd::Report | HostsCmd::Watch)),
         } => crate::link::watch::answer(r, matches!(c, HostsCmd::Watch), stdin, out)?,
@@ -1558,7 +1562,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
             let spare = matches!(cmd, Cmd::Check | Cmd::Drive { .. } | Cmd::Kick { .. } | Cmd::Waiting(_));
             let off = crate::hosts::disabled(&cfg).into_iter().filter(|_| spare).collect();
             let pass = pass.sparing(off, Some((ctx, &cfg)));
-            let pass = if matches!(cmd, Cmd::Drive { fleet: None }) {
+            let pass = if matches!(cmd, Cmd::Drive { fleet: None, .. }) {
                 pass.own()
             } else {
                 pass
@@ -1667,12 +1671,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 },
                 Cmd::Draft(d) => crate::scope::draft(ctx, &cfg, out, &d)?,
                 Cmd::Settle(a) => crate::scope::settle(ctx, &cfg, r, out, &a)?,
-                Cmd::Amend {
-                    fleet,
-                    issue,
-                    text,
-                    basis,
-                } => crate::amend::amend(ctx, &cfg, r, out, (&fleet, issue), &basis, &text)?,
+                Cmd::Amend(a) => crate::amend::cli(ctx, &cfg, r, out, &a)?,
                 Cmd::Check => check::check(ctx, &cfg, r, out)?,
                 Cmd::Attach { repo, thread } => {
                     let id = thread.unwrap_or_else(|| format!("term-{}", ctx.now));
@@ -1798,7 +1797,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 Cmd::Timer { action, label, no_load } => {
                     return crate::timer::timer(ctx, &cfg, r, out, (&action, &label, !no_load));
                 }
-                Cmd::Drive { fleet } => crate::drive::job(ctx, &cfg, r, out, fleet.as_deref())?,
+                Cmd::Drive { fleet, due } => crate::drive::job(ctx, &cfg, r, out, fleet.as_deref(), due)?,
                 Cmd::Kick {
                     fleet,
                     issue,

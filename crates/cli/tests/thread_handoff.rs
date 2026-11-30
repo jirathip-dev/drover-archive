@@ -342,8 +342,8 @@ fn a_orchestrators_thread_new_is_refused_naming_handoff_and_the_owners_still_wor
         usage.contains("`drover thread handoff <FROM> <TO> <TITLE> <TEXT>`"),
         "{usage}"
     );
-    let brief = std::fs::read_to_string(c.state.with_file_name("orchestrator").join("t3/.brief.md")).unwrap();
-    assert!(brief.contains("drover thread handoff <thread> <repo|t<n>>"), "{brief}");
+    let skill = run(&c, &Fake::default(), &["help", "--skill"]).1;
+    assert!(skill.contains("drover thread handoff <thread> <repo|t<n>>"), "{skill}");
 }
 
 fn linked(name: &str, b: &FakeShed) -> drover::Ctx {

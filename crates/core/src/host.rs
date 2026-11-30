@@ -191,6 +191,8 @@ pub struct Host {
     pub free_mem_gb: Option<f64>,
     /// The memory size in GB.
     pub mem_total_gb: Option<f64>,
+    /// Percent of the CPUs drover's own processes use.
+    pub own_cpu: Option<f64>,
     /// The 3 busiest processes drover did not start, `name cpu%`.
     pub top: Vec<String>,
     /// The probe tools the shell could not find.
@@ -355,8 +357,8 @@ pub fn sample(r: &dyn Runner) -> Host {
         .and_then(|s| s.trim().parse::<f64>().ok())
         .or_else(|| word(&nproc, 0));
     let (own, top) = own_cpus(&ps.unwrap_or_default());
-    let own = ncpu.filter(|n| *n > 0.0).map_or(0.0, |n| own * 100.0 / n);
-    let cpu_idle = idle.map(|i| (i + own).min(100.0));
+    let own_cpu = ncpu.filter(|n| *n > 0.0).map(|n| own * 100.0 / n);
+    let cpu_idle = idle.map(|i| (i + own_cpu.unwrap_or(0.0)).min(100.0));
     let size = size
         .and_then(|s| s.trim().parse::<f64>().ok())
         .map(|b| b / 1_073_741_824.0);
@@ -367,6 +369,7 @@ pub fn sample(r: &dyn Runner) -> Host {
         cpu_idle,
         free_mem_gb: mem_gb(&vm).or_else(|| Some(word(&avail, 1)? / 1_048_576.0)),
         mem_total_gb: size,
+        own_cpu,
         top,
         missing,
         ..Host::default()
@@ -448,16 +451,14 @@ pub fn df(r: &dyn Runner) -> Option<(f64, f64)> {
 /// Err(reason) when any signal is over its limit.
 pub fn admit(h: &Host, l: &Limits) -> Result<(), String> {
     let mut why = vec![];
-    let pressed = h.pressure.as_deref().filter(|p| *p != "normal");
-    if let Some(p) = pressed {
-        why.push(format!("memory pressure {p}"));
-    }
-    let median = h
-        .swap_median
-        .or(h.swapout)
-        .filter(|s| *s > l.swapout_rate && pressed.is_some());
-    if let Some(s) = median {
-        why.push(format!("swap-out median {s} pages/2s > {}", l.swapout_rate));
+    let median = h.swap_median.or(h.swapout).filter(|s| *s > l.swapout_rate);
+    match (h.pressure.as_deref(), median) {
+        (Some("critical"), _) => why.push("memory pressure critical".to_string()),
+        (Some(p), Some(s)) if p != "normal" => why.push(format!(
+            "memory pressure {p}; swap-out median {s} pages/2s > {}",
+            l.swapout_rate
+        )),
+        _ => {}
     }
     if let Some(x) = h.cpu_idle.filter(|x| *x < l.min_cpu_idle) {
         let top = (!h.top.is_empty()).then(|| format!(" (top: {})", h.top.join(", ")));

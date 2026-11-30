@@ -511,17 +511,15 @@ pub struct TotalFull {
     pub cap: usize,
 }
 
-/// A first start of queued `n` in `fleet` against `max_in_flight_total`: every fleet's PRs in flight, the `pending` starts and the startable issues `fleet_priority` (then the oldest queue entry) puts ahead of it fill the free slots.
+/// A start of `n` in `fleet` that holds no slot yet, against `max_in_flight_total`: every fleet's PRs in flight, the `pending` starts and the startable issues `fleet_priority` (then the oldest queue entry) puts ahead of it fill the free slots.
 pub fn total_full(
     ctx: &crate::Ctx,
     (events, st): (&[Event], &States),
     cfg: &crate::config::Config,
     (fleet, n, pending): (&str, u64, &[Event]),
 ) -> Option<TotalFull> {
-    let fresh = state(st, fleet, n) == "queued" && crate::gh::cached_pr(ctx, fleet, n).at("state") != "OPEN";
-    let (v, cap) = total(ctx, events, st, cfg).filter(|_| fresh)?;
     let me = (fleet.to_string(), n);
-    let v: Vec<_> = v.into_iter().filter(|k| *k != me).collect();
+    let (v, cap) = total(ctx, events, st, cfg).filter(|(v, _)| !v.contains(&me))?;
     let starts = pending.iter().filter_map(|p| Some((p.fleet.clone(), p.issue?)));
     let starts: BTreeSet<_> = starts.filter(|k| *k != me && !v.contains(k)).collect();
     let used = v.len() + starts.len();
@@ -594,7 +592,7 @@ pub fn flight(
     Some((v, starts, cap))
 }
 
-/// Why a first start of queued issue `n` waits: the fleet's other in-flight slots fill its cap: (PRs, starts, cap).
+/// Why a start of issue `n`, which holds no slot yet, waits: the fleet's other in-flight slots fill its cap: (PRs, starts, cap).
 pub fn flight_full(
     ctx: &crate::Ctx,
     events: &[Event],
@@ -602,9 +600,7 @@ pub fn flight_full(
     f: &Fleet,
     (fleet, n): (&str, u64),
 ) -> Option<(Vec<u64>, usize, usize)> {
-    let fresh = state(st, fleet, n) == "queued" && crate::gh::cached_pr(ctx, fleet, n).at("state") != "OPEN";
-    let (v, starts, cap) = flight(ctx, events, st, f, fleet).filter(|_| fresh)?;
-    let v: Vec<u64> = v.into_iter().filter(|&m| m != n).collect();
+    let (v, starts, cap) = flight(ctx, events, st, f, fleet).filter(|(v, ..)| !v.contains(&n))?;
     let starts = starts.into_iter().filter(|&m| m != n).count();
     (v.len() + starts >= cap).then_some((v, starts, cap))
 }

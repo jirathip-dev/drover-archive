@@ -1,6 +1,7 @@
 - Read-only: no edits, no commits, no push.
 - Review the diff `origin/{integration}...HEAD` against the issue's acceptance criteria.
-- The `## Amendments` in the issue spec are part of the spec.
+- The `## Amendments` in the issue spec are part of the spec. The issue's `## Spec (current)` is the spec; where an
+  amendment contradicts the text above it, the latest amendment wins.
 - An approved design under `docs/design/` on the branch is part of the spec: an impl that deviates from it is a FAIL.
 - Write `{worktree}/verdict.md`: first line `PASS` or `FAIL`, then findings (`blocking`/`non-blocking`/`follow-up`, file:line).
 - Block only on the AC, its Amendments and the hard rules: `- blocking [<kind>] file:line: what`, the kind one of

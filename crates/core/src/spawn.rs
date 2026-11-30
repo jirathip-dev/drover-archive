@@ -152,17 +152,16 @@ pub struct Plan {
     pub account: Option<crate::config::Account>,
 }
 
-/// A build or check lane's shell and all it starts under macOS background `QoS`, else `nice 10` and idle I/O.
-pub const BACKGROUND: &str = "&& if [ -x /usr/sbin/taskpolicy ]; then /usr/sbin/taskpolicy -b -p $$; else renice -n 10 -p $$ >/dev/null; ionice -c3 -p $$ 2>/dev/null; true; fi";
+/// Off macOS, a build or check lane's shell and all it starts at `nice 10` and idle I/O; on macOS `UTILITY_EXEC` sets its `QoS`.
+pub const UTILITY: &str = "&& if [ -x /usr/sbin/taskpolicy ]; then true; else renice -n 10 -p $$ >/dev/null; ionice -c3 -p $$ 2>/dev/null; true; fi";
 
-/// Execs the lane's adapter under background `QoS` from launch, which a program's own process title cannot clear.
-pub const BACKGROUND_EXEC: &str =
-    "if [ -x /usr/sbin/taskpolicy ]; then exec /usr/sbin/taskpolicy -b \"$@\"; else exec \"$@\"; fi";
+pub(crate) const UTILITY_EXEC: &str =
+    "if [ -x /usr/sbin/taskpolicy ]; then exec /usr/sbin/taskpolicy -c utility \"$@\"; else exec \"$@\"; fi";
 
 impl Plan {
-    /// Build and check lanes run in the background; design, architect and orchestrator lanes do not.
+    /// Build and check lanes run at utility `QoS`; design, architect and orchestrator lanes have no clamp.
     pub fn qos(&self) -> Option<&'static str> {
-        matches!(self.family, "impl" | "rev").then_some("background")
+        matches!(self.family, "impl" | "rev").then_some("utility")
     }
 
     /// Exports `DROVER_LANE`, `DROVER_PORT` and the fleet's `env`; sources the secrets `deliver` wrote.
@@ -189,7 +188,7 @@ impl Plan {
             let f = self.secrets_file().display().to_string().replace('\'', r"'\''");
             c.push(format!("&& . '{f}' && rm -f '{f}'"));
         }
-        c.extend(self.qos().map(|_| BACKGROUND.to_string()));
+        c.extend(self.qos().map(|_| UTILITY.to_string()));
         c
     }
 

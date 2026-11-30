@@ -19,6 +19,7 @@ pub(crate) mod retry;
 pub use retry::{backoff, retrying};
 pub(crate) use retry::{failed_start, failures, same_run};
 use retry::{failed_to_start, stuck_start};
+pub mod due;
 mod stalled;
 mod undriven;
 
@@ -28,6 +29,7 @@ pub const STEPS: [(&str, &[&str]); 4] = [
         "look, repair",
         &[
             "pass_max_secs",
+            "pass_idle_secs",
             "ssh_quick_secs",
             "ssh_call_secs",
             "shed_call_secs",
@@ -75,7 +77,7 @@ fn take(ctx: &Ctx, r: &dyn Runner, key: &str, secs: u64, data: &str) -> Option<L
     crate::db::take(&ctx.state, key, now, secs, data, &dead).map(|l| Lock(ctx.state.clone(), l))
 }
 
-fn held(ctx: &Ctx, key: &str) -> Option<crate::db::Lease> {
+pub(crate) fn held(ctx: &Ctx, key: &str) -> Option<crate::db::Lease> {
     let mut all = crate::db::leases(&ctx.state, key).into_iter();
     all.find(|l| l.key == key && l.expires_at > ctx.now)
 }
@@ -647,32 +649,18 @@ fn start_pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, flee
     if held(ctx, &format!("drive-{fleet}.lock")).is_some() || crate::service::wake(ctx, fleet) && fresh {
         return Ok(());
     }
-    if quiet(ctx, fleet) {
-        std::fs::write(state_dir(ctx).join(format!("drive-{fleet}.last")), ctx.now.to_string()).ok();
-        return Ok(());
-    }
-    let args = crate::runner::argv(&["drive", fleet]);
+    let args = crate::runner::argv(&["drive", fleet, "--due"]);
     if let Err(e) = r.detach(&ctx.exe, &args, &state_dir(ctx).join("drive.log")) {
         writeln!(out, "{fleet}: pass not started: {e:#}")?;
     }
     Ok(())
 }
 
-fn quiet(ctx: &Ctx, fleet: &str) -> bool {
-    let Some(issues) = crate::db::quiet(&ctx.state, fleet) else {
-        return false;
-    };
-    let Ok(queued) = crate::db::events(&ctx.state, "type = 'queue' AND fleet = ?1", fleet) else {
-        return false;
-    };
-    queue::replay(&queued, fleet).iter().all(|i| issues.contains(&i.issue))
-}
-
-/// `drover drive`: with a fleet, its pass under its own `pass_max_secs` deadline; without, every fleet's pass started.
-pub fn job(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: Option<&str>) -> Result<()> {
+/// `drover drive`: with a fleet, its pass under its own `pass_max_secs` deadline (`--due`: only if something changed or is due); without, every fleet's pass started.
+pub fn job(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: Option<&str>, due: bool) -> Result<()> {
     let Some(f) = fleet else { return start(ctx, cfg, r, out) };
     let _end = deadline(ctx, cfg, f, None);
-    drive(ctx, cfg, r, out, f, false)
+    drive(ctx, cfg, r, out, f, if due { due::Run::IfDue } else { due::Run::Now })
 }
 
 fn deadline(ctx: &Ctx, cfg: &Config, fleet: &str, kick: Option<u64>) -> std::sync::mpsc::Sender<()> {
@@ -700,10 +688,19 @@ fn deadline(ctx: &Ctx, cfg: &Config, fleet: &str, kick: Option<u64>) -> std::syn
     end
 }
 
-/// Fleet `fleet`'s pass under `drive-<fleet>.lock` (a kick's: its issue alone, under the kick's lock); `manual`: a press, which waits out a pass that holds it.
-pub fn drive(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str, manual: bool) -> Result<()> {
+/// Fleet `fleet`'s pass under `drive-<fleet>.lock` (a kick's: its issue alone, under the kick's lock); `Press` waits out a pass that holds it, `IfDue` skips a fleet with nothing changed or due.
+pub fn drive(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str, asked: due::Run) -> Result<()> {
     let _pass = cfg.fleet(fleet).map(|_| crate::session::look::open())?;
     std::fs::create_dir_all(state_dir(ctx))?;
+    let run = match KICK
+        .get()
+        .map_or_else(|| Some(due::check(ctx, cfg, r, fleet, asked)), |_| None)
+    {
+        Some(due::Due::Later(rec)) => return due::skip(ctx, r, out, fleet, &rec),
+        Some(due::Due::Now(run)) => Some(run),
+        None => None,
+    };
+    let manual = asked == due::Run::Press;
     let lock = format!("drive-{fleet}.lock");
     let _held = match KICK.get() {
         Some(_) => None,
@@ -741,7 +738,9 @@ pub fn drive(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     }
     let seen = crate::snapshot::take(ctx, cfg, r);
     let grew = crate::db::last_seq(&ctx.state);
-    let res = one(ctx, cfg, (r, &seen), out, (fleet, manual), &mark);
+    let waits = crate::clock::waits();
+    let res = one(ctx, cfg, (r, &seen), out, (fleet, manual, run.as_ref()), &mark);
+    drop(waits);
     if crate::db::last_seq(&ctx.state) != grew {
         crate::snapshot::take(ctx, cfg, r);
     }
@@ -775,7 +774,7 @@ fn one(
     cfg: &Config,
     (r, seen): (&dyn Runner, &dyn Runner),
     out: &mut dyn Write,
-    (name, manual): (&str, bool),
+    (name, manual, run): (&str, bool, Option<&due::Running>),
     mark: &dyn Fn(&str),
 ) -> Result<()> {
     let mut laps = remote::Laps::new();
@@ -817,9 +816,11 @@ fn one(
             if manual { "manual" } else { "auto" },
             crate::usage::date(r, end, "+%H:%M"),
         );
-        let d = json!({"by": by, "started": ctx.now, "ended": end, "at": at, "actions": acts, "kick": KICK.get(), "remote": tally.json()});
+        let (ran, idle) = run.map_or((None, None), |x| (Some(x.why.word()), x.idle));
+        let d = json!({"by": by, "started": ctx.now, "ended": end, "at": at, "actions": acts, "kick": KICK.get(), "remote": tally.json(), "ran": ran, "idle": idle});
         append(&ctx.state, &Event::new(ctx.now, name, None, "drive-pass", laps.with(d))).ok();
     }
+    due::finish(ctx, cfg, r, (name, run), &acts)?;
     res.map_or(Ok(()), Err)
 }
 
@@ -842,6 +843,7 @@ fn lanes(
         Err(e) => e,
     };
     UNHEARD.set(true);
+    crate::clock::due(0, "no word");
     writeln!(
         out,
         "{fleet}: the main host gave no word ({why:#}): its lane checks skipped this pass"
@@ -851,6 +853,7 @@ fn lanes(
 
 fn failed(res: Result<()>, out: &mut dyn Write, fleet: &str, step: &str) -> Option<anyhow::Error> {
     let e = res.err()?;
+    crate::clock::due(0, "error");
     writeln!(out, "{fleet} {step}: {e:#}").ok();
     let a = json!({"step": "pass", "outcome": "error", "code": "ERROR", "words": format!("failed in {step}: {e:#}")});
     ACTS.with_borrow_mut(|m| m.entry(fleet.into()).or_default().push(a));
@@ -1612,7 +1615,8 @@ fn repro_stuck(
     let sp = ev.iter().rfind(|e| e.is("spawn", fleet, n) && crate::events::checks(e));
     let refused = |e: &&Event| e.is("repro-refused", fleet, n) && sp.is_some_and(|p| e.ts >= p.ts);
     let mins = cfg.limits.stall_minutes;
-    let Some(e) = ev.iter().rfind(refused).filter(|e| e.ts + mins * 60 <= ctx.now) else {
+    let overdue = |e: &&Event| crate::clock::reached(ctx.now, e.ts + mins * 60, "repro refused");
+    let Some(e) = ev.iter().rfind(refused).filter(overdue) else {
         return Ok(());
     };
     let (code, why) = (e.str("code").unwrap_or("NO_REPRO"), e.str("why").unwrap_or_default());
@@ -1779,7 +1783,7 @@ fn handoff(
             || turn.is_some_and(|t| t.str("state") == Some("done"));
         let unlabelled = f.merge_label.as_deref().is_some_and(|l| !gh::has_label(&pr, l));
         let quiet = w.who == "none" || w.what.contains(waiting::NO_PUSH) || turn.is_some();
-        let idle = done || quiet && ctx.now >= w.since + 120;
+        let idle = done || quiet && crate::clock::reached(ctx.now, w.since + 120, "handoff");
         if s.reviewed(head) {
             if idle && (done || unlabelled || ci != "pending") {
                 any |= no_change(ctx, cfg, out, (fleet, s.issue), ev, head, ci)?;
@@ -1888,7 +1892,7 @@ fn ext_closed(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, flee
         };
         let p = gh::cache_path(ctx, "blocker", &b.replace(['/', '#'], "-"), 0);
         let ts = crate::usage::load::<Value>(&p).and_then(|c| c.at("ts").as_u64());
-        if ts.is_some_and(|t| ctx.now < t + 300) {
+        if ts.is_some_and(|t| !crate::clock::reached(ctx.now, t + 300, "blocker")) {
             continue;
         }
         let v = crate::runner::json(r, "gh", &["issue", "view", n, "-R", repo, "--json", "state"]);
@@ -2101,6 +2105,10 @@ fn act(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev: &[Event
     }
     if let Some((n, k)) = spawn.zip(code) {
         crate::pending::stuck(ctx, cfg, out, ev, (fleet, n, step), (k, why.unwrap_or_default()))?;
+    }
+    let polled = |k: &&str| crate::flow::table::outcomes().map_or(true, |o| matches!(o.class(k), "held" | "failed"));
+    if let Some(k) = code.filter(polled) {
+        crate::clock::due(ctx.now, k);
     }
     ACTS.with_borrow_mut(|a| {
         a.entry(fleet.into()).or_default().push(

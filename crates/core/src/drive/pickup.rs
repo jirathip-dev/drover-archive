@@ -73,8 +73,8 @@ fn unread(ctx: &Ctx, f: &Fleet, ev: &[Event], agents: &[Session], (s, w): (&Issu
         let rev = sp
             .and_then(|e| e.str("role"))
             .is_some_and(|r| r != "verify" && f.family(r) == "rev");
-        let old = sp.is_some_and(|e| ctx.now >= e.ts + crate::stall::START_SECS);
-        rev && old && matches!(st, Some(Status::Idle | Status::Done))
+        let old = |e: &Event| crate::clock::reached(ctx.now, e.ts + crate::stall::START_SECS, "start");
+        rev && matches!(st, Some(Status::Idle | Status::Done)) && sp.is_some_and(old)
     };
     w.next_cmd.is_none()
         && s.check_lane() == Some(&w.lane)

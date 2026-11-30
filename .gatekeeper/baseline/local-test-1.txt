@@ -15,5 +15,4 @@ over budget: drover::sim gate_scenarios_hold_always_and_reach_every_sometimes
 over budget: drover::sim raising_a_serial_max_cuts_waits_without_a_new_invariant_failure
 over budget: drover::sim the_hunt_finds_a_planted_bug_sooner_than_random_seeds_and_minimises_it
 over budget: drover::sim the_incident_seed_records_the_verdict_with_one_supersede
-over budget: drover::sim the_known_fleet_gives_exact_metrics
 over budget: drover::working_set working_set_drops_quiet_history_and_the_fold_is_saved_on_append

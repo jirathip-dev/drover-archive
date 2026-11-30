@@ -72,7 +72,7 @@ pub struct Chat {
     pub effort: Option<String>,
 }
 
-/// The conductor's instructions file, skills folder and memory notes folder (`~/` expands); `dir`, the root of the per-thread working folders (default `<state dir>/conductor`); `allow`, its capability groups.
+/// The owner's Orchestrator file (`instructions`), skills folder and memory notes folder (`~/` expands); `dir`, the root of the per-thread working folders (default `<state dir>/conductor`); `allow`, its capability groups.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct OrchestratorCfg {
     pub dir: Option<String>,
@@ -741,6 +741,9 @@ pub struct Limits {
     pub runtime_down_failures: u64,
     pub runtime_down_minutes: u64,
     pub pass_max_secs: u64,
+    pub pass_idle_secs: u64,
+    pub drive_passes_per_10m: u64,
+    pub self_cpu_pct: f64,
     pub fetch_fresh_secs: u64,
     pub ssh_connect_secs: u64,
     pub ssh_quick_secs: u64,
@@ -891,6 +894,9 @@ impl Default for Limits {
             runtime_down_failures: 5,
             runtime_down_minutes: 30,
             pass_max_secs: 60,
+            pass_idle_secs: 300,
+            drive_passes_per_10m: 120,
+            self_cpu_pct: 25.0,
             fetch_fresh_secs: 30,
             ssh_connect_secs: 10,
             ssh_quick_secs: 5,

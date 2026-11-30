@@ -89,6 +89,30 @@ policy = "strict"
 except = ["assets/types/**", "web/dist/**"]
 
 [[ban]]
+pattern = "ctx.now >="
+paths = [
+    "crates/core/src/lanes.rs",
+    "crates/core/src/stall.rs",
+    "crates/core/src/limit.rs",
+    "crates/core/src/pending.rs",
+    "crates/core/src/promise.rs",
+    "crates/core/src/drive/pickup.rs",
+]
+reason = "#1942: a time check that decides a pass's step is clock::reached, which records when the pass is due again"
+
+[[ban]]
+pattern = "ctx.now <"
+paths = [
+    "crates/core/src/lanes.rs",
+    "crates/core/src/stall.rs",
+    "crates/core/src/limit.rs",
+    "crates/core/src/pending.rs",
+    "crates/core/src/promise.rs",
+    "crates/core/src/drive/pickup.rs",
+]
+reason = "#1942: a time check that decides a pass's step is clock::reached, which records when the pass is due again"
+
+[[ban]]
 pattern = "claude"
 paths = ["crates/*/src/**", "web/src/**"]
 except = ["crates/core/src/providers/**"]
