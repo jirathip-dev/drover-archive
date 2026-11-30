@@ -56,13 +56,15 @@ and restores the terminal. The lane hook refuses it (`OWNER_ONLY`).
 - **No worktree:** it runs in `<state dir>/orchestrator/<thread>/` (or `<[orchestrator] dir>/<thread>/`) in its own shed terminal (an ACP session on a `shed-acp` fleet), as agent
   `orchestrator-<thread>`, with `DROVER_LANE=<fleet>:-:orchestrator` (so the lane hook guards it) and
   `DROVER_THREAD=<thread>`.
-- **Its brief** (`.brief.md` there, rewritten at each start) is `roles/orchestrator/role.md` and `thread.md`, the thread and repo, then the
+- **Its brief** (`.brief.md` there, rewritten at each start) is one line (#1858): the thread, repo and fleet for
+  asks, the hard nos and "read the drover skill (`drover help --skill`) before any drover verb". The skill is
+  `roles/orchestrator/role.md`, `thread.md`, `chat.md` and the usage doc of the installed binary, then the
   `[orchestrator]` profile:
 
   ```toml
   [orchestrator]
   dir = "~/orchestrator"                            # optional: the threads' folders' root (default <state dir>/orchestrator)
-  instructions = "~/notes/orchestrator/AGENTS.md"   # inlined
+  instructions = "~/notes/orchestrator/AGENTS.md"   # the Orchestrator file: named, read by path
   memory = "~/notes/orchestrator/memory"            # each *.md inlined
   skills = "~/notes/orchestrator/skills"            # listed, read on demand
   allow = ["design", "clean", "hosts"]           # #538: capability groups (default: all but pause and set)

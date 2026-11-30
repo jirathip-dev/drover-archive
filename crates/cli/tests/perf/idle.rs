@@ -157,7 +157,7 @@ fn budget(what: &str, cpu: f64, t: &[f64], cal: f64, times: f64) {
     if cfg!(debug_assertions) {
         return eprintln!("debug build: budgets apply in release (cargo test --release --test perf)");
     }
-    assert!(
+    assert_time!(
         cpu < budget,
         "{what} took {cpu:.0} ms of CPU (budget {budget:.0}): {t:?}"
     );

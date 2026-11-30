@@ -219,7 +219,7 @@ fn a_call_is_killed_at_its_limit() {
         .unwrap();
     assert_eq!(o.code, 124, "{o:?}");
     assert!(o.stderr.contains("no answer"), "{}", o.stderr);
-    assert!(
+    assert_time!(
         t.elapsed() < Duration::from_secs(5),
         "killed at its limit, not after the sleep"
     );

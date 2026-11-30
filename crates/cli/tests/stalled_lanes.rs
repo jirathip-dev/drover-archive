@@ -159,8 +159,11 @@ fn a_verify_lane_that_ends_without_a_verdict_is_respawned_once_then_needs_a_huma
 }
 
 #[test]
-fn parity_r15_a_lane_shed_never_heard_from_after_the_start_window_is_retried_once_then_escalated() {
+fn parity_r15_a_lane_shed_never_heard_from_after_the_start_window_is_retried_once_then_requeued_quietly() {
     let c = ctx(&tmpdir("stall-blank"), CONFIG);
+    for n in ["11", "12", "13"] {
+        assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", n]).0, 0);
+    }
     let t0 = 1_000_000 - 60;
     let wt = c.worktrees.join("sendmeter/issue-12");
     std::fs::create_dir_all(&wt).unwrap();
@@ -186,17 +189,30 @@ fn parity_r15_a_lane_shed_never_heard_from_after_the_start_window_is_retried_onc
     sh.lane("sendmeter-impl-12", "idle", &wt.to_string_lossy());
     sh.set("sendmeter-impl-12", |t| t["reported"] = serde_json::Value::Null);
     let out = drive(&at(&c, t0 + 2 * start + 2), &r);
-    assert_eq!(state(&c), "needs-human", "{out}");
-    let nh = kinds(&c, "needs-human");
-    assert_eq!(nh.len(), 1);
-    assert_eq!(nh[0].str("code"), Some("START_FAILED"));
-    assert!(nh[0].str("reason").unwrap().contains("sendmeter-impl-12"), "{nh:?}");
+    let rq = kinds(&c, "repaired");
+    assert_eq!(rq.len(), 1, "{out}");
+    assert_eq!(
+        (rq[0].str("state"), rq[0].val("failed_start")),
+        (Some("queued"), &json!(true))
+    );
+    assert!(rq[0].str("reason").unwrap().contains("sendmeter-impl-12"), "{rq:?}");
+    assert!(
+        kinds(&c, "needs-human").is_empty() && kinds(&c, "needs-decision").is_empty(),
+        "{out}"
+    );
+    let (code, q) = run(
+        &at(&c, t0 + 2 * start + 3),
+        &Fake::default(),
+        &["queue", "sendmeter", "ls", "--json"],
+    );
+    assert_eq!(code, 0, "{q}");
+    let q: serde_json::Value = serde_json::from_str(&q).unwrap();
+    let at12 = q.as_array().unwrap().iter().find(|i| i["issue"] == 12).unwrap();
+    assert_eq!(at12["pos"], json!(2), "its old place: {q}");
     assert!(
         kinds(&c, "runtime-down").is_empty(),
         "one lane failing trips no breaker"
     );
-    drive(&at(&c, t0 + 4 * start), &r);
-    assert_eq!((kinds(&c, "needs-human").len(), kinds(&c, "respawn").len()), (1, 1));
 }
 
 #[test]

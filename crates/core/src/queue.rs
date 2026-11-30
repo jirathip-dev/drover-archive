@@ -381,7 +381,7 @@ pub fn stuck(events: &[Event], st: &States, s: &IssueState) -> bool {
     let open = view(events, st, &s.fleet)
         .iter()
         .any(|i| i.issue == s.issue && !labels(i).is_empty());
-    open || !crate::events::held_on(events, s).is_empty()
+    open || !crate::events::held_on(events, s).is_empty() || crate::respawn::held(events, &s.fleet, s.issue).is_some()
 }
 
 /// `s` holds a cap's slot: in flight and not stuck; the serial and in-flight caps both count by it.
@@ -628,7 +628,7 @@ pub fn next(events: &[Event], fleet: &str) -> (i32, String) {
     let st = fold(events);
     let free: Vec<Item> = view(events, &st, fleet)
         .into_iter()
-        .filter(|i| state(&st, fleet, i.issue) == "queued")
+        .filter(|i| state(&st, fleet, i.issue) == "queued" && crate::respawn::held(events, fleet, i.issue).is_none())
         .collect();
     if let Some(n) = startable(events, fleet).into_iter().next() {
         return (0, n);
@@ -644,10 +644,13 @@ pub fn hashes(ns: &[u64]) -> String {
     ns.iter().map(|n| format!("#{n}")).collect::<Vec<_>>().join(", ")
 }
 
-/// Every unblocked queued issue with no lane, in queue order: drive tries each, `next` is the first.
+/// Every unblocked queued issue with no lane and no quiet hold, in queue order: drive tries each, `next` is the first.
 pub fn startable(events: &[Event], fleet: &str) -> Vec<String> {
     let st = fold(events);
-    let free = |i: &Item| state(&st, fleet, i.issue) == "queued" && i.blockers.is_empty() && i.ext.is_empty();
+    let held = |n: u64| crate::respawn::held(events, fleet, n).is_some();
+    let free = |i: &Item| {
+        state(&st, fleet, i.issue) == "queued" && i.blockers.is_empty() && i.ext.is_empty() && !held(i.issue)
+    };
     let q = view(events, &st, fleet);
     q.into_iter().filter(free).map(|i| i.issue.to_string()).collect()
 }
@@ -664,6 +667,9 @@ pub fn skipped(
     let f = cfg.and_then(|c| c.fleet.get(fleet));
     let s = |e: &&Event| e.kind == "driven" && e.fleet == fleet && e.issue == Some(n) && e.str("step") == Some("start");
     let is = st.get(&(fleet.to_string(), n)).filter(|s| s.state == "queued")?;
+    if let Some(h) = crate::respawn::held(events, fleet, n) {
+        return Some(("failed start".into(), crate::respawn::line(ctx.now, h)));
+    }
     let free = view(events, st, fleet)
         .iter()
         .any(|i| i.issue == n && labels(i).is_empty());
@@ -719,8 +725,13 @@ pub fn skipped(
     Some((format!("skip {code}"), format!("{code} ({why}) · {ago} ago")))
 }
 
-/// A parked issue's `park --why`.
-pub fn park_why<'a>(events: &'a [Event], st: &States, fleet: &str, n: u64) -> Option<&'a str> {
+/// A Backlog candidate: issue `n` has no slot in queue `q`, no open lane and is not parked.
+pub fn unheld(q: &[Item], st: &States, fleet: &str, n: u64) -> bool {
+    let held = |s: &IssueState| s.active_lane().is_some() || s.state == "parked";
+    !q.iter().any(|i| i.issue == n) && !st.get(&(fleet.to_string(), n)).is_some_and(held)
+}
+
+pub(crate) fn park_why<'a>(events: &'a [Event], st: &States, fleet: &str, n: u64) -> Option<&'a str> {
     let parked = |e: &&Event| e.kind == "parked";
     (state(st, fleet, n) == "parked").then(|| {
         crate::events::of_issue(events, fleet, n)
@@ -728,6 +739,13 @@ pub fn park_why<'a>(events: &'a [Event], st: &States, fleet: &str, n: u64) -> Op
             .rfind(parked)?
             .str("why")
     })?
+}
+
+/// A Queue row's park and quiet-hold notes: `parked: <why>`, `failed start ×N: <error> · held…`.
+pub fn notes(events: &[Event], st: &States, (fleet, n): (&str, u64), now: u64) -> Vec<String> {
+    let parked = park_why(events, st, fleet, n).map(|w| format!("parked: {w}"));
+    let held = crate::respawn::held(events, fleet, n).map(|h| crate::respawn::line(now, h));
+    parked.into_iter().chain(held).collect()
 }
 
 pub fn ls_json(events: &[Event], st: &States, fleet: &str) -> Value {

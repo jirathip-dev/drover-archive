@@ -72,7 +72,7 @@ pub struct Chat {
     pub effort: Option<String>,
 }
 
-/// The conductor's instructions file, skills folder and memory notes folder (`~/` expands); `dir`, the root of the per-thread working folders (default `<state dir>/conductor`); `allow`, its capability groups.
+/// The owner's Orchestrator file (`instructions`), skills folder and memory notes folder (`~/` expands); `dir`, the root of the per-thread working folders (default `<state dir>/conductor`); `allow`, its capability groups.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct OrchestratorCfg {
     pub dir: Option<String>,
@@ -735,6 +735,7 @@ pub struct Limits {
     pub reap_keychain_readers: bool,
     pub respawn_max: u32,
     pub respawn_window_minutes: u64,
+    pub start_hold_hours: u64,
     pub respawn_per_pass: usize,
     pub crash_wave_minutes: u64,
     pub runtime_down_failures: u64,
@@ -884,6 +885,7 @@ impl Default for Limits {
             reap_keychain_readers: false,
             respawn_max: 3,
             respawn_window_minutes: 60,
+            start_hold_hours: 24,
             respawn_per_pass: 2,
             crash_wave_minutes: 5,
             runtime_down_failures: 5,

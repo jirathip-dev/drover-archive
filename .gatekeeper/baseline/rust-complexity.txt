@@ -91,14 +91,12 @@ crates/cli/tests/live.rs: fn live_messages_carry_the_seq_and_a_reconnect_replays
 crates/cli/tests/live.rs: fn live_pushes_one_frag_per_changed_section: over 60 lines
 crates/cli/tests/m3.rs: fn wait_exit_codes: over 60 lines
 crates/cli/tests/m3_fixes.rs: fn clean_reaches_adopted_lanes_of_merged_issues: over 60 lines
-crates/cli/tests/merge.rs: fn a_merge_files_each_follow_up_once_as_a_queued_issue_linking_the_pr: over 60 lines
 crates/cli/tests/orchestrator.rs: fn a_thread_starts_sleeps_when_idle_and_restarts_with_its_history: cognitive complexity over 25
 crates/cli/tests/orchestrator.rs: fn a_thread_starts_sleeps_when_idle_and_restarts_with_its_history: over 60 lines
 crates/cli/tests/orchestrator_attach.rs: fn an_attached_cooee_thread_is_the_repos_orchestrator_until_detached: cognitive complexity over 25
 crates/cli/tests/orchestrator_attach.rs: fn an_attached_cooee_thread_is_the_repos_orchestrator_until_detached: over 60 lines
 crates/cli/tests/orchestrator_cards.rs: fn a_config_proposal_is_applied_only_by_the_owners_tap_with_a_backup_and_a_doctor_check: over 60 lines
 crates/cli/tests/orchestrator_cards.rs: fn a_run_card_shows_as_its_own_row_with_approve_and_deny_and_then_its_outcome: over 60 lines
-crates/cli/tests/orchestrator_lanes.rs: fn orchestrators_are_lanes_of_their_repo_first_in_its_group_and_asleep_once_closed: over 60 lines
 crates/cli/tests/orchestrator_names.rs: fn the_old_names_load_and_act_the_same_with_one_doctor_line: over 60 lines
 crates/cli/tests/outbox.rs: fn a_remote_lane_only_queues_and_drive_drains_it_once: over 60 lines
 crates/cli/tests/page.rs: fn parity_1_a_paired_phone_answers_settles_cards_pauses_stops_and_saves_fleets_through_the_page_and_paints_offline: over 60 lines

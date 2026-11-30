@@ -119,14 +119,15 @@ pub fn says(ev: &[Event], h: &str) -> Option<String> {
     ))
 }
 
-/// The host lane `lane`'s last spawn in `ev` ran on, stamped `failed_on` on the `respawn` or `needs-human` it ends in.
+/// The host lane `lane`'s last spawn in `ev` ran on, stamped `failed_on` on the `respawn`, `repaired` or `needs-human` it ends in.
 pub fn blame<'a>(ev: &'a [Event], lane: &str) -> Option<&'a str> {
     last_spawn(ev, lane).map(host)
 }
 
 fn failure_on(e: &Event, h: &str) -> bool {
-    let ends =
-        e.kind == "respawn" || e.kind == "needs-human" && matches!(e.str("code"), Some("LANE_ENDS" | "START_FAILED"));
+    let ends = e.kind == "respawn"
+        || e.kind == "repaired" && e.val("failed_start") == &json!(true)
+        || e.kind == "needs-human" && e.str("code") == Some("LANE_ENDS");
     ends && e.str("failed_on") == Some(h)
 }
 

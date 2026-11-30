@@ -138,11 +138,15 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ("reap_keychain_readers", "kill those stuck Keychain readers too"),
     (
         "respawn_max",
-        "failed starts of an issue's role in the window before spawn refuses RESPAWN_LOOP",
+        "failed starts of an issue's role in the window before drive repairs its worktree and brief (RESPAWN_LOOP)",
     ),
     (
         "respawn_window_minutes",
         "the window `respawn_max` counts failed starts in",
+    ),
+    (
+        "start_hold_hours",
+        "a quiet hold after a failed repaired start is retried this often, else on an issue edit, a new build or the host back",
     ),
     (
         "respawn_per_pass",
@@ -320,7 +324,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "serve_handover_secs",
-        "how long serve waits for a held port's serve to answer, hand over, or let go of the port (#1244)",
+        "how long serve waits for a held port's serve to answer, hand over, or let go of the port (#1244), and a handover's successor to take over before it exits (#1930)",
     ),
     (
         "serve_mem_mb",

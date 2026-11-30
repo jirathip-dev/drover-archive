@@ -61,7 +61,10 @@ device work too (the phone page draws the same screens, #927). Beside `/api/v1` 
   its confirm) files nothing and closes a running lane. The lane is read-only (no edit, commit, spawn or merge); it asks
   through `drover ask <fleet> -` (never `IN_SCOPE`: scoping is the owner's call) and posts its draft with `drover draft`, an ask whose `approve` makes drover file
   exactly that title and body and queue it with the draft's `--mark`s, `drop` files nothing, and a typed note goes to
-  the lane as a revise; approve and drop close the lane and the next waiting request starts;
+  the lane as a revise; approve and drop close the lane and the next waiting request starts. #1996: `drover draft`
+  refuses `ASK_FIRST` until the owner answered one of the lane's asks on that request; a line that is no issue ends
+  with `drover settle` (answer and evidence, nothing filed), shown on the card with [File anyway] (`scope-anyway`),
+  which sends the same line again as a request that must end in a draft;
 - `GET /screens/<x>` answers from the hub (#1372, `serve/hub.rs`): each screen is built once per change for every
   reader, and only when a signal it depends on moved (the log, the snapshot, a background read, the config, the gh
   cache folder, a 30 s clock); a read of a stale screen nobody is building builds it, others wait for that build. It

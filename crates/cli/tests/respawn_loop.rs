@@ -45,8 +45,18 @@ fn asks(c: &drover::Ctx) -> Vec<Event> {
     ev.into_iter().filter(|e| e.kind == "needs-decision").collect()
 }
 
+fn kinds(c: &drover::Ctx, kind: &str) -> Vec<Event> {
+    let ev = read(&c.state).unwrap().to_vec();
+    ev.into_iter().filter(|e| e.kind == kind).collect()
+}
+
+fn steps(c: &drover::Ctx) -> Vec<String> {
+    let r = kinds(c, "start-repaired");
+    r.iter().map(|e| e.str("step").unwrap().to_string()).collect()
+}
+
 #[test]
-fn fourth_start_after_three_failed_is_refused_with_one_owner_ask() {
+fn three_failed_starts_repair_the_lane_then_a_failed_try_is_a_quiet_hold() {
     let c = ctx(&tmpdir("respawn-loop"), CONFIG);
     let (_sh, r) = dying(&c);
     let (code, out) = run(&c, &r, &["spawn", "sendmeter", "12", "impl"]);
@@ -55,29 +65,249 @@ fn fourth_start_after_three_failed_is_refused_with_one_owner_ask() {
         assert_eq!(respawn(&c, &r, m).0, 4, "{:?}", r.calls.borrow());
     }
     assert_eq!(wips(&r), 2, "each supersede saved the lane before it");
+    assert_eq!(steps(&c), Vec::<String>::new());
+    let (code, out) = respawn(&c, &r, 15);
+    assert_eq!(code, 4, "repaired, then tried once more: {out}");
+    assert_eq!(steps(&c), ["wip", "worktree", "brief"]);
+    let rep = kinds(&c, "start-repaired");
+    assert!(rep[0].str("wip").is_some_and(|w| w.starts_with("wip/")), "{rep:?}");
+    assert!(rep[0].str("why").unwrap().contains("3 failed impl starts"), "{rep:?}");
+    let wt = c.worktrees.join("sendmeter/issue-12");
+    let remove = format!("worktree remove --force {}", wt.display());
+    let calls = r.calls.borrow().clone();
+    let at = |p: &str| calls.iter().position(|x| x.contains(p)).unwrap_or(usize::MAX);
+    assert!(
+        at(" push origin HEAD:refs/heads/wip/") < at(&remove),
+        "snapshot first: {calls:?}"
+    );
+    assert!(
+        at(&remove) < at("worktree add"),
+        "a fresh worktree after the removal: {calls:?}"
+    );
+    let spawns = || kinds(&c, "spawn").len();
+    assert_eq!(spawns(), 4, "the try after the repair");
+    assert!(kinds(&c, "start-held").is_empty());
+    let (code, out) = respawn(&c, &r, 20);
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.contains("REFUSED RESPAWN_LOOP: failed start ×4: prompt never landed"),
+        "{out}"
+    );
+    let held = kinds(&c, "start-held");
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!((held[0].str("role"), held[0].val("count")), (Some("impl"), &json!(4)));
+    assert_eq!(respawn(&c, &r, 25).0, 3);
+    assert_eq!((kinds(&c, "start-held").len(), steps(&c).len(), spawns()), (1, 3, 4));
+    assert!(asks(&c).is_empty(), "never an ask: {:?}", asks(&c));
+    assert!(kinds(&c, "needs-human").is_empty());
+}
+
+#[test]
+fn a_repair_that_fixes_the_start_holds_nothing() {
+    let c = ctx(&tmpdir("respawn-fixed"), CONFIG);
+    let (sh, r) = dying(&c);
+    assert_eq!(run(&c, &r, &["spawn", "sendmeter", "12", "impl"]).0, 4);
+    respawn(&c, &r, 5);
+    respawn(&c, &r, 10);
+    sh.lock().waits.remove("sendmeter-impl-12");
+    let (code, out) = respawn(&c, &r, 15);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(steps(&c), ["wip", "worktree", "brief"]);
+    let last = kinds(&c, "spawn").pop().unwrap();
+    assert_eq!(last.val("confirmed"), &json!(true));
+    assert!(kinds(&c, "start-held").is_empty() && asks(&c).is_empty());
+}
+
+#[test]
+fn a_repair_whose_wip_snapshot_fails_rebuilds_nothing_and_holds() {
+    let c = ctx(&tmpdir("respawn-nosnap"), CONFIG);
+    let (_sh, r) = dying(&c);
+    assert_eq!(run(&c, &r, &["spawn", "sendmeter", "12", "impl"]).0, 4);
+    respawn(&c, &r, 5);
+    respawn(&c, &r, 10);
+    let wt = c.worktrees.join("sendmeter/issue-12");
+    let r = Fake::default()
+        .reply("which shed", "/opt/shed/bin/shed\n")
+        .reply(&format!("git -C {} rev-list", wt.display()), "1\n")
+        .once_err(&format!("git -C {} push", wt.display()), 1, "remote rejected")
+        .reply("gh issue view 12", r#"{"title":"t","body":"b"}"#)
+        .reply("git -C", "");
     let (code, out) = respawn(&c, &r, 15);
     assert_eq!(code, 3, "{out}");
-    assert!(out.contains("REFUSED RESPAWN_LOOP"), "{out}");
-    assert_eq!(
-        out.matches("prompt never landed").count(),
-        3,
-        "the 3 starts and why: {out}"
+    assert!(
+        out.contains("REFUSED RESPAWN_LOOP") && out.contains("wip snapshot failed"),
+        "{out}"
     );
-    assert_eq!(wips(&r), 2, "no wip snapshot while refused");
-    let a = asks(&c);
-    assert_eq!(a.len(), 1, "{a:?}");
-    assert_eq!(*a[0].val("options"), json!(["try again", "park"]));
-    assert_eq!(a[0].str("kind"), Some("owner"));
-    assert_eq!(a[0].issue, Some(12));
-    assert_eq!(respawn(&c, &r, 20).0, 3);
-    assert_eq!((asks(&c).len(), wips(&r)), (1, 2));
-    let spawns = read(&c.state).unwrap().iter().filter(|e| e.kind == "spawn").count();
-    assert_eq!(spawns, 3);
+    assert!(
+        !r.calls.borrow().iter().any(|x| x.contains("worktree remove")),
+        "{:?}",
+        r.calls.borrow()
+    );
+    assert_eq!(steps(&c), Vec::<String>::new());
+    let held = kinds(&c, "start-held");
+    assert!(
+        held.len() == 1 && held[0].str("error").unwrap().contains("wip snapshot failed"),
+        "{held:?}"
+    );
+    assert_eq!(kinds(&c, "spawn").len(), 3);
+}
+
+const ADD: &str = "git -C /tmp/does-not-matter/sendmeter worktree add";
+
+fn broken_worktree() -> Fake {
+    let mut f = Fake::default().reply("which shed", "/opt/shed/bin/shed\n");
+    for _ in 0..8 {
+        f = f.once_err(ADD, 128, "fatal: a broken worktree");
+    }
+    f.reply("gh issue view", r#"{"title":"t","body":"b"}"#)
+        .reply("git -C", "")
+}
+
+fn held_worktree(name: &str) -> (drover::Ctx, FakeShed, Fake) {
+    let c = ctx(&tmpdir(name), CONFIG);
+    let sh = FakeShed::attached(&c);
+    let r = broken_worktree();
+    assert_eq!(run(&c, &r, &["queue", "sendmeter", "add", "12", "13"]).0, 0);
+    for m in [0, 5, 10] {
+        assert_eq!(run(&at(&c, m), &r, &["spawn", "sendmeter", "12", "impl"]).0, 1);
+    }
+    assert_eq!(run(&at(&c, 15), &r, &["spawn", "sendmeter", "12", "impl"]).0, 1);
+    assert_eq!(steps(&c), ["wip", "worktree", "brief"]);
+    let (code, out) = run(&at(&c, 20), &r, &["spawn", "sendmeter", "12", "impl"]);
+    assert!(
+        code == 3 && out.contains("REFUSED RESPAWN_LOOP: failed start ×4"),
+        "{out}"
+    );
+    (c, sh, r)
+}
+
+fn released(c: &drover::Ctx) -> Vec<Event> {
+    kinds(c, "start-released")
+}
+
+fn edit(c: &drover::Ctx, updated: &str) {
+    let dir = c.state.parent().unwrap().join("cache");
+    std::fs::create_dir_all(&dir).unwrap();
+    let b = json!({"issues": {"12": {"number": 12, "title": "t", "updated": updated}}});
+    std::fs::write(dir.join("backlog-sendmeter-0.json"), b.to_string()).unwrap();
+}
+
+#[test]
+fn a_held_issue_shows_its_failed_starts_skips_the_queue_and_is_let_go_on_an_edit() {
+    let (c, _sh, r) = held_worktree("respawn-held-edit");
+    let c20 = at(&c, 21);
+    let (code, out) = run(&c20, &r, &["next", "sendmeter"]);
+    assert_eq!((code, out.trim()), (0, "13"), "the held #12 holds no top");
+    for cmd in ["status", "waiting"] {
+        let (code, out) = run(&c20, &r, &[cmd, "sendmeter"]);
+        assert_eq!(code, 0, "{out}");
+        let line = out.lines().find(|l| l.contains("12")).unwrap_or_default();
+        assert!(
+            line.contains("failed start ×4: ") && line.contains("broken worktree"),
+            "{cmd}: {out}"
+        );
+    }
+    let s = drover::serve::Server::new(&c20, &r, Some("127.0.0.1:7777".into()));
+    let page: serde_json::Value = serde_json::from_str(&api(&s, "127.0.0.1:7777", "", c20.now, "queue")).unwrap();
+    let rows = page["fleets"][0]["rows"].as_array().unwrap();
+    let row = rows.iter().find(|x| x["issue"] == 12).unwrap();
+    let note = row["notes"][0].as_str().unwrap_or_default();
+    assert!(
+        note.starts_with("failed start ×4: ") && note.contains("broken worktree"),
+        "{row}"
+    );
+    let (code, out) = run(&at(&c, 22), &r, &["drive"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(released(&c).is_empty(), "nothing changed: {out}");
+    assert!(kinds(&c, "needs-human").is_empty() && asks(&c).is_empty());
+    edit(&c, "2026-11-30T10:00:00Z");
+    run(&at(&c, 23), &r, &["drive"]);
+    let rel = released(&c);
+    assert_eq!(rel.len(), 1, "{rel:?}");
+    assert_eq!(rel[0].str("why"), Some("the issue changed"));
+    let (code, out) = run(&at(&c, 24), &r, &["next", "sendmeter"]);
+    assert_eq!((code, out.trim()), (0, "12"), "let go: drive starts it again");
+}
+
+#[test]
+fn a_held_issue_is_let_go_after_a_day_and_held_again_if_it_still_fails() {
+    let (c, _sh, r) = held_worktree("respawn-held-day");
+    edit(&c, "2026-11-30T09:00:00Z");
+    run(&at(&c, 21), &r, &["drive"]);
+    assert_eq!(released(&c).len(), 1, "the first backlog read is a change");
+    let (code, out) = run(&at(&c, 26), &r, &["spawn", "sendmeter", "12", "impl"]);
+    assert!(
+        code == 3 && out.contains("failed start ×5"),
+        "retried by drive, held again: {out}"
+    );
+    assert_eq!(kinds(&c, "start-held").len(), 2);
+    assert_eq!(steps(&c).len(), 3, "never repaired twice");
+    run(&at(&c, 26 + 23 * 60), &r, &["drive"]);
+    assert_eq!(released(&c).len(), 1, "23 h on: still held");
+    run(&at(&c, 26 + 24 * 60), &r, &["drive"]);
+    let rel = released(&c);
+    assert_eq!(rel.len(), 2, "{rel:?}");
+    assert_eq!(rel[1].str("why"), Some("the hold is a day old"));
+}
+
+#[test]
+fn host_wide_failed_starts_count_for_no_issue_and_three_on_a_host_are_one_alert() {
+    let c = ctx(&tmpdir("respawn-host"), CONFIG);
+    let _sh = FakeShed::attached(&c);
+    let full = |n: u64| {
+        let mut f = Fake::default().reply("which shed", "/opt/shed/bin/shed\n");
+        for _ in 0..6 {
+            f = f.once_err(&format!("gh issue view {n}"), 1, "write cache: No space left on device");
+        }
+        f.reply("git -C", "")
+    };
+    let r = full(12);
+    for m in [0, 5, 10, 15, 20] {
+        let (code, out) = run(&at(&c, m), &r, &["spawn", "sendmeter", "12", "impl"]);
+        assert_eq!(code, 1, "{out}");
+    }
+    assert!(
+        steps(&c).is_empty() && kinds(&c, "start-held").is_empty(),
+        "host-wide: no count"
+    );
+    let alerts = || kinds(&c, "starts-down");
+    run(&at(&c, 21), &r, &["drive"]);
+    let a = alerts();
+    assert_eq!(a.len(), 1, "5 on one host within 30 min: {a:?}");
+    assert_eq!(a[0].str("host"), Some("local"));
+    for (n, m) in [(13, 22), (14, 23)] {
+        run(&at(&c, m), &full(n), &["spawn", "sendmeter", &n.to_string(), "impl"]);
+    }
+    run(&at(&c, 24), &r, &["drive"]);
+    assert_eq!(alerts().len(), 1, "one alert per episode");
+    assert!(kinds(&c, "needs-human").is_empty() && asks(&c).is_empty());
+}
+
+#[test]
+fn two_host_wide_failed_starts_are_under_the_alert_threshold() {
+    let c = ctx(&tmpdir("respawn-host-two"), CONFIG);
+    let _sh = FakeShed::attached(&c);
+    let r = Fake::default()
+        .reply("which shed", "/opt/shed/bin/shed\n")
+        .once_err("gh issue view 12", 1, "REFUSED LOGIN_NEEDED: signed out")
+        .once_err("gh issue view 13", 1, "REFUSED LOGIN_NEEDED: signed out")
+        .reply("git -C", "");
+    run(&c, &r, &["spawn", "sendmeter", "12", "impl"]);
+    run(&at(&c, 1), &r, &["spawn", "sendmeter", "13", "impl"]);
+    run(&at(&c, 2), &r, &["drive"]);
+    assert!(kinds(&c, "starts-down").is_empty());
+    let r = r.once_err("gh issue view 12", 1, "REFUSED LOGIN_NEEDED: signed out");
+    run(&at(&c, 40), &r, &["spawn", "sendmeter", "12", "impl"]);
+    run(&at(&c, 41), &r, &["drive"]);
+    assert!(
+        kinds(&c, "starts-down").is_empty(),
+        "the third is 40 min after the first"
+    );
 }
 
 #[test]
 fn a_supersede_that_killed_the_live_lane_it_replaced_is_no_failed_start() {
-    for (live, refused) in [(true, false), (false, true)] {
+    for (live, repaired) in [(true, false), (false, true)] {
         let c = ctx(&tmpdir("respawn-live"), CONFIG);
         let (_sh, r) = dying(&c);
         let agent = "sendmeter-impl-12";
@@ -90,23 +320,12 @@ fn a_supersede_that_killed_the_live_lane_it_replaced_is_no_failed_start() {
             append(&c.state, &Event::new(t + 60, "sendmeter", Some(12), "supersede", d)).unwrap();
         }
         let (_, out) = respawn(&c, &r, 15);
-        assert_eq!(out.contains("REFUSED RESPAWN_LOOP"), refused, "live {live}: {out}");
+        assert_eq!(!steps(&c).is_empty(), repaired, "live {live}: {out}");
     }
 }
 
 #[test]
-fn try_again_lets_a_start_through_and_a_push_resets_the_count() {
-    let c = ctx(&tmpdir("respawn-again"), CONFIG);
-    let (_sh, r) = dying(&c);
-    assert_eq!(run(&c, &r, &["spawn", "sendmeter", "12", "impl"]).0, 4);
-    respawn(&c, &r, 5);
-    respawn(&c, &r, 10);
-    assert_eq!(respawn(&c, &r, 15).0, 3);
-    let id = asks(&c)[0].str("id").unwrap().to_string();
-    let (code, out) = run(&at(&c, 16), &r, &["answer", "sendmeter", &id, "1"]);
-    assert_eq!(code, 0, "{out}");
-    assert_eq!(respawn(&c, &r, 17).0, 4, "try again: one more start");
-
+fn a_push_resets_the_failed_start_count() {
     let c = ctx(&tmpdir("respawn-reset"), CONFIG);
     let (_sh, r) = dying(&c);
     assert_eq!(run(&c, &r, &["spawn", "sendmeter", "12", "impl"]).0, 4);
@@ -118,11 +337,13 @@ fn try_again_lets_a_start_through_and_a_push_resets_the_count() {
     respawn(&c, &r, 20);
     let (code, out) = respawn(&c, &r, 25);
     assert_eq!(code, 4, "2 failed starts since the push: {out}");
-    assert_eq!(respawn(&c, &r, 30).0, 3, "the third since the push trips it");
+    assert!(steps(&c).is_empty(), "{out}");
+    respawn(&c, &r, 30);
+    assert_eq!(steps(&c).len(), 3, "the third since the push trips the repair");
 }
 
 #[test]
-fn a_supersede_that_errors_logs_why_and_three_alike_raise_one_owner_ask() {
+fn a_supersede_that_errors_logs_why_and_three_alike_repair_then_hold() {
     let c = ctx(&tmpdir("respawn-supersede-error"), CONFIG);
     let _sh = FakeShed::attached(&c);
     let wt = c.worktrees.join("sendmeter/issue-12");
@@ -156,13 +377,13 @@ fn a_supersede_that_errors_logs_why_and_three_alike_raise_one_owner_ask() {
         assert!(f.str("error").is_some_and(|e| e.contains("gh issue view")), "{f:?}");
     }
     let (code, out) = respawn(&c, &r, 20);
+    assert_eq!(code, 1, "repaired, the try still fails: {out}");
+    assert_eq!(steps(&c), ["wip", "worktree", "brief"]);
+    let (code, out) = respawn(&c, &r, 25);
     assert_eq!(code, 3, "{out}");
-    assert!(out.contains("REFUSED RESPAWN_LOOP"), "{out}");
-    assert!(out.contains("gh issue view"), "the card names the error: {out}");
-    assert_eq!(respawn(&c, &r, 25).0, 3);
-    let a = asks(&c);
-    assert_eq!(a.len(), 1, "{a:?}");
-    assert_eq!(a[0].str("kind"), Some("owner"));
+    assert!(out.contains("REFUSED RESPAWN_LOOP: failed start ×4: "), "{out}");
+    assert!(out.contains("gh issue view"), "the hold names the error: {out}");
+    assert!(asks(&c).is_empty(), "{:?}", asks(&c));
 }
 
 fn extended(name: &str, fails: u32) -> (drover::Ctx, FakeShed, Fake) {
@@ -250,18 +471,19 @@ fn a_pane_close_that_fails_twice_is_retried_with_backoff_and_the_third_try_start
 }
 
 #[test]
-fn three_pane_close_failures_raise_one_owner_card_with_the_shed_error() {
+fn three_pane_close_failures_repair_the_lane_and_start_it_with_no_card() {
     let (c, _sh, r) = extended("respawn-backoff-card", 3);
     for s in [0, 60, 180] {
         drive(&c, &r, s);
     }
     assert_eq!((errors(&c).len(), spawns(&c)), (3, 1));
-    let a = asks(&c);
-    assert_eq!(a.len(), 1, "{a:?}");
-    assert_eq!(*a[0].val("options"), json!(["try again", "park"]));
-    let q = a[0].str("question").unwrap();
-    assert!(q.contains("permission denied"), "{q}");
+    assert!(asks(&c).is_empty() && steps(&c).is_empty(), "{:?}", asks(&c));
     let out = drive(&c, &r, 900);
-    assert!(out.contains("RESPAWN_LOOP"), "{out}");
-    assert_eq!((asks(&c).len(), spawns(&c)), (1, 1));
+    assert_eq!(steps(&c), ["wip", "worktree", "brief"], "{out}");
+    assert_eq!(spawns(&c), 2, "the try after the repair: {out}");
+    assert_eq!(
+        (asks(&c).len(), kinds(&c, "needs-human").len()),
+        (0, 1),
+        "only the fixture's STUCK card"
+    );
 }

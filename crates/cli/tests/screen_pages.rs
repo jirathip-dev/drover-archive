@@ -331,8 +331,6 @@ fn scrolling_the_events_tab_to_its_end_appends_the_next_page_in_place_and_it_pai
         "#1316 events first paint: median {median} ms over {} ({ms:?})",
         ms.len()
     );
-    assert!(
-        ms.len() >= PAINTS && median <= 150,
-        "events first paint median {median} ms: {ms:?}"
-    );
+    assert!(ms.len() >= PAINTS, "{ms:?}");
+    assert_time!(median <= 150, "events first paint median {median} ms: {ms:?}");
 }

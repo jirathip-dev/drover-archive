@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use std::io::Write;
 
 mod brief;
+pub use brief::skill;
 pub mod chat;
 
 /// How many times `of` ran (`WALKS`, the events it looked at).

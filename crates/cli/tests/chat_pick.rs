@@ -167,7 +167,7 @@ fn thread_new_harness_is_recorded_and_its_conductor_starts_on_it() {
 }
 
 #[test]
-fn the_conductors_instructions_reach_the_thread_brief() {
+fn the_thread_brief_is_one_line_and_the_skill_names_the_orchestrator_file() {
     let notes = tmpdir("pick-notes").join("AGENTS.md");
     std::fs::write(&notes, "Always grill scope first.\n").unwrap();
     let extra = format!("[conductor]\ninstructions = \"{}\"\n", notes.display());
@@ -180,11 +180,18 @@ fn the_conductors_instructions_reach_the_thread_brief() {
     let dir = drover::orchestrator::dir(&c, &Config::load(&c.config).unwrap(), "t1");
     let brief = std::fs::read_to_string(dir.join(".brief.md")).unwrap();
     assert!(
-        brief.contains("# Orchestrator brief: thread") && brief.contains("Always grill scope first."),
+        brief.starts_with("You are the drover orchestrator of drover thread t1 (Grill)")
+            && brief.lines().count() == 1
+            && !brief.contains("Always grill scope first."),
         "{brief}"
     );
+    let (_, skill) = run(&c, &Fake::default(), &["help", "--skill"]);
     assert!(
-        f.called("shed send orchestrator-t1 # Orchestrator brief: thread"),
+        skill.contains(&notes.display().to_string()) && !skill.contains("Always grill scope first."),
+        "{skill}"
+    );
+    assert!(
+        f.called("shed send orchestrator-t1 You are the drover orchestrator"),
         "{:?}",
         f.calls.borrow()
     );
