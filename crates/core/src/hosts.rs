@@ -1647,6 +1647,9 @@ pub struct Row {
     pub mem_free_gb: Option<f64>,
     pub disk_free_gb: Option<f64>,
     pub lanes: usize,
+    /// Percent of the CPUs drover's own processes used, on the main host only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub own_cpu: Option<f64>,
     /// MB per `host::groups` group, only while `/live?tab=host` was seen in the last 2 min (else no `ps` walk).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub procs: Option<[u64; 5]>,
@@ -1719,6 +1722,7 @@ fn row(ts: u64, host: &str, s: &Seen, (lanes, procs): (usize, Option<[u64; 5]>))
         mem_free_gb: q(s.mem, 10.0),
         disk_free_gb: q(s.disk, 10.0),
         lanes,
+        own_cpu: None,
         procs,
     }
 }
@@ -1740,7 +1744,10 @@ pub fn sample(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event]) -> Resu
     let watch = std::fs::read_to_string(ctx.state.with_file_name("host-watch.at")).unwrap_or_default();
     let procs = (watch.trim().parse::<u64>().is_ok_and(|t| t + 120 >= ctx.now)).then(|| host::groups(r));
     let rows: Vec<Row> = main
-        .map(|(n, _)| row(ctx.now, n, &s, (lanes_on(cfg, events, n).len(), procs)))
+        .map(|(n, _)| Row {
+            own_cpu: hs.own_cpu.map(f64::round),
+            ..row(ctx.now, n, &s, (lanes_on(cfg, events, n).len(), procs))
+        })
         .into_iter()
         .collect();
     record(ctx, &rows, cards.len())

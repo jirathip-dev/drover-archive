@@ -13,13 +13,14 @@ use crate::spawn::{changes, dirty, dirty_past, own_files, SHOT_DIRS};
 use crate::Ctx;
 use crate::{gh, term};
 use anyhow::{Context, Result};
-use fire::{fire, PUSHES};
+use fire::{fire, fire_event, PUSHES};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 
+mod cost;
 mod fire;
 mod idle;
 mod remove;
@@ -640,6 +641,7 @@ fn health(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, events: &[Event]) -> Res
                 .then_some(why),
         ));
     }
+    now.extend(cost::over(ctx, cfg)?.into_iter().map(|(f, why)| (f, cost::KIND, why)));
     for (fleet, kind, why) in now {
         let ok = format!("{kind}-ok");
         let last = (events.iter().rev())
@@ -647,15 +649,9 @@ fn health(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, events: &[Event]) -> Res
         if why.is_some() != last.is_some_and(|e| e.kind == kind) {
             let reason = why.as_deref().map_or_else(|| format!("{kind} cleared"), String::from);
             let d = json!({"key": last.map_or(0, |e| e.ts), "reason": reason});
-            fire(
-                ctx,
-                cfg,
-                out,
-                events,
-                (fleet, None),
-                if why.is_some() { kind } else { &ok },
-                d,
-            )?;
+            let ev = Event::new(ctx.now, fleet, None, if why.is_some() { kind } else { &ok }, d);
+            let push = why.is_some() && kind == cost::KIND;
+            fire_event(ctx, cfg, out, events, if push { ev.push() } else { ev })?;
         }
     }
     Ok(())
