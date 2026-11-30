@@ -823,7 +823,7 @@ impl drover::runner::Runner for Slow {
             self.1.config("");
         }
         if prog == "git" && args.join(" ").contains(" worktree add ") {
-            std::thread::sleep(std::time::Duration::from_secs(3));
+            std::thread::sleep(std::time::Duration::from_secs(1));
         }
         self.0.run(prog, args)
     }

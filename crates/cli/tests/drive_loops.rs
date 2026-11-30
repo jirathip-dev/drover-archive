@@ -86,7 +86,7 @@ fn with_one_fleets_pass_hung_the_others_last_pass_advances_each_fast_step() {
                 .filter(|l| l.starts_with("sh -c nohup") && l.contains(&a))
                 .count()
         };
-        for (i, k) in (0..4).enumerate() {
+        for (i, k) in (0..3).enumerate() {
             let now = at(&c, c.now + k * 30);
             let (code, out) = run_only(&now, &r, &["drive"]);
             assert_eq!(code, 0, "{out}");

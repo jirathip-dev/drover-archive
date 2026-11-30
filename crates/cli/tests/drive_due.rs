@@ -47,8 +47,9 @@ struct Tick<'a> {
 
 impl Tick<'_> {
     fn passes(&self, fleet: &str) -> usize {
-        let pass =
-            |e: &&Event| e.kind == "drive-pass" && e.fleet == fleet && e.data.get("kick").is_none_or(|k| k.is_null());
+        let pass = |e: &&Event| {
+            e.kind == "drive-pass" && e.fleet == fleet && e.data.get("kick").is_none_or(serde_json::Value::is_null)
+        };
         read(&self.c.state).unwrap().iter().filter(pass).count()
     }
     fn due(&mut self, secs: u64, fleet: &str) -> (bool, String) {
@@ -153,12 +154,12 @@ fn a_fleet_with_nothing_new_gets_no_pass_and_each_change_or_due_time_gets_one() 
 
 #[test]
 fn a_time_check_that_says_not_yet_makes_the_pass_due_then() {
-    let _w = drover::clock::waits();
+    let waits = drover::clock::waits();
     assert!(!drover::clock::reached(100, 400, "stall"));
     assert!(!drover::clock::reached(100, 250, "limit reset"));
     assert!(drover::clock::reached(100, 50, "promise"));
     assert_eq!(drover::clock::horizon(), Some((250, "limit reset".to_string())));
-    drop(_w);
+    drop(waits);
     assert!(!drover::clock::reached(100, 200, "stall"));
     assert_eq!(drover::clock::horizon(), None, "no pass collecting: nothing recorded");
 }
