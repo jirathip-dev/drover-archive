@@ -54,10 +54,30 @@ fn reply(status: &'static str, code: &str, message: impl Into<String>) -> Res {
 }
 
 fn client(x: &str) -> bool {
-    x == "manifest" || super::rows::is(x)
+    x == "manifest" || x == "hook-rules" || super::rows::is(x)
+}
+
+fn hook_rules(ctx: &Ctx, f: &BTreeMap<String, String>) -> Res {
+    let pick = |k: &str, or: &str| f.get(k).map_or(or, String::as_str).to_string();
+    let (profile, fleet) = (pick("profile", "orchestrator"), pick("fleet", ""));
+    let Ok(cfg) = Config::kept(ctx) else {
+        return reply("500 Internal Server Error", "ERROR", "fleet.toml failed to load");
+    };
+    let rules = crate::hook::rules::of(&cfg, &fleet, &profile);
+    let rules = (rules.into_iter())
+        .map(|r| crate::api::HookRule {
+            id: r.id,
+            reason: r.reason,
+            blocks: r.blocks,
+        })
+        .collect();
+    out("200 OK", &crate::api::HookRules { profile, fleet, rules })
 }
 
 fn client_read(ctx: &Ctx, head: &str, x: &str, f: &BTreeMap<String, String>) -> Res {
+    if x == "hook-rules" {
+        return hook_rules(ctx, f);
+    }
     if x != "manifest" {
         return out("200 OK", &super::rows::get(ctx, x, f));
     }

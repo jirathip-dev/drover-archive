@@ -69,7 +69,7 @@ fn an_attached_cooee_thread_is_the_repos_orchestrator_until_detached() {
     assert!(a["env"]["DROVER_PORT"].as_str().unwrap().parse::<u16>().is_ok(), "{a}");
     let brief = a["brief"].as_str().unwrap();
     assert!(
-        brief.contains("# ROLE: ORCHESTRATOR") && brief.contains("Fleet for asks: sendmeter"),
+        brief.contains("fleet for asks: sendmeter") && brief.contains("drover help --skill"),
         "{brief}"
     );
     assert_eq!(run(&c, &r, &["profiles", "sync"]).0, 0);
@@ -268,7 +268,7 @@ fn the_cli_attach_logs_the_attach_and_prints_the_brief_the_settings_and_the_env(
     };
     let brief = std::fs::read_to_string(line("brief: ")).unwrap();
     assert!(
-        brief.contains("# ROLE: ORCHESTRATOR") && brief.contains("Thread: term-1"),
+        brief.contains("drover thread term-1") && !brief.contains("# ROLE: ORCHESTRATOR"),
         "{brief}"
     );
     assert!(line("settings: ").ends_with("lane-orchestrator/settings.json"), "{out}");

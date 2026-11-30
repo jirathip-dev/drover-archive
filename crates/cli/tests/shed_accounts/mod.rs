@@ -55,6 +55,10 @@ fn a_signed_out_account_holds_its_starts_with_one_alert_whose_sign_in_is_account
         out.contains("REFUSED LOGIN_NEEDED: claude account work is signed out"),
         "{out}"
     );
+    assert!(
+        out.contains("new lanes on it wait (`shed account ls` lists the accounts)"),
+        "{out}"
+    );
     assert!(shed_run(&f).is_none(), "{:?}", f.calls.borrow());
     for _ in 0..2 {
         assert_eq!(run(&c, &b.cli(&Fake::default()), &["check"]).0, 0);

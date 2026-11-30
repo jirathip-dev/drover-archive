@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+pub mod rules;
+
 pub struct Policy {
     pub branches: Vec<String>,
     /// Absolute path prefixes that agents may not modify.
@@ -296,14 +298,14 @@ pub fn decide(call: &Call, p: &Policy, git: &dyn Fn(&str, &[&str]) -> Option<Str
 fn write(file: &str, p: &Policy) -> Option<String> {
     if let Some(pp) = protected_path(file, p).filter(|_| !own_file(file, p)) {
         return Some(format!(
-            "{file} is protected ({pp}); change it only through `drover` (e.g. `drover set`)"
+            "REFUSED PROTECTED_PATH: {file} is protected ({pp}); change it only through `drover` (e.g. `drover set`)"
         ));
     }
     if let Some(r) = design_write(file, p) {
         return Some(r);
     }
     (p.reviewer && !file.ends_with("/verdict.md") && file != "verdict.md")
-        .then(|| format!("reviewers are read-only: only verdict.md may be written, not {file}"))
+        .then(|| format!("REFUSED READ_ONLY: reviewers are read-only: only verdict.md may be written, not {file}"))
 }
 
 fn design_write(file: &str, p: &Policy) -> Option<String> {
@@ -483,7 +485,7 @@ fn bash(cmd: &str, cwd: &str, p: &Policy, cur_branch: &dyn Fn(&str) -> Option<St
         if let Some(pp) = hit.or(seg_hit) {
             if writer || !targets.is_empty() {
                 return Some(format!(
-                    "writing under {pp} is blocked; use `drover set` / `drover profiles sync`"
+                    "REFUSED PROTECTED_PATH: writing under {pp} is blocked; use `drover set` / `drover profiles sync`"
                 ));
             }
         }
@@ -799,7 +801,7 @@ fn gh(t: &[&str]) -> Option<String> {
     let merge = rest.windows(2).any(|w| w == ["pr", "merge"])
         || (rest.first() == Some(&"api") && rest.iter().any(|w| w.contains("/merge")));
     if merge {
-        return Some("merging is gated: run `drover merge <fleet> <issue>` (needs exact-head PASS + green CI)".into());
+        return Some("REFUSED MERGE_GATED: merging is gated: run `drover merge <fleet> <issue>` (needs exact-head PASS + green CI)".into());
     }
     let triage = crate::config::env("DROVER_LANE").is_some_and(|l| l.split(':').nth(2) == Some("triage"));
     if triage && matches!(rest, ["issue", "close" | "edit" | "reopen", ..]) {
@@ -814,7 +816,7 @@ fn gh(t: &[&str]) -> Option<String> {
     let status = |w: &&str| w.contains("/statuses/") || w.ends_with("/statuses") && api_writes(rest);
     if api && rest.iter().any(status) {
         return Some(
-            "only drover posts commit statuses (drover/review, drover/verify, drover/override), from the main host"
+            "REFUSED STATUS_DROVER_ONLY: only drover posts commit statuses (drover/review, drover/verify, drover/override), from the main host"
                 .into(),
         );
     }
@@ -823,7 +825,7 @@ fn gh(t: &[&str]) -> Option<String> {
         .any(|w| w == ["issue", "comment"] || w == ["pr", "comment"] || w == ["pr", "review"])
         || (api && rest.iter().any(|w| w.contains("/comments") || w.contains("addComment")) && api_writes(rest));
     comment.then(|| {
-        "lanes never comment on GitHub: report in your pane; fleet logs routing, verdicts and the merge".into()
+        "REFUSED NO_COMMENT: lanes never comment on GitHub: report in your pane; fleet logs routing, verdicts and the merge".into()
     })
 }
 
@@ -947,7 +949,7 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
     let g = group(r)?;
     if g == "design" && !orchestrator {
         return Some(
-            "design lanes are owner-only: the owner or an orchestrator thread runs `drover spawn … design`, never a lane"
+            "REFUSED OWNER_ONLY: design lanes are owner-only: the owner or an orchestrator thread runs `drover spawn … design`, never a lane"
                 .into(),
         );
     }
@@ -1002,9 +1004,9 @@ fn git_sub(t: &[&str], cwd: &str) -> Option<(usize, String)> {
 fn reviewer_git(t: &[&str], p: &Policy) -> Option<String> {
     let (i, _) = git_sub(t, ".").filter(|_| p.reviewer)?;
     let w = t.get(i)?;
-    GIT_WRITES
-        .contains(w)
-        .then(|| format!("reviewers are read-only: no `git {w}`; write verdict.md and report in your pane"))
+    GIT_WRITES.contains(w).then(|| {
+        format!("REFUSED READ_ONLY: reviewers are read-only: no `git {w}`; write verdict.md and report in your pane")
+    })
 }
 
 fn git_push(t: &[&str], cwd: &str, p: &Policy, cur_branch: &dyn Fn(&str) -> Option<String>) -> Option<String> {
@@ -1014,7 +1016,7 @@ fn git_push(t: &[&str], cwd: &str, p: &Policy, cur_branch: &dyn Fn(&str) -> Opti
     }
     let deny = |b: &str| {
         Some(format!(
-            "pushing to `{b}` is blocked; integration branches change only via `drover merge`"
+            "REFUSED PUSH_GATED: pushing to `{b}` is blocked; integration branches change only via `drover merge`"
         ))
     };
     let mut pos = vec![];

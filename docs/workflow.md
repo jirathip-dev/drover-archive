@@ -115,6 +115,7 @@ flowchart TD
     other -.- k_overload_minutes(["overload_minutes = 10"])
     other -.- k_thread_resend_minutes(["thread_resend_minutes = 5"])
     other -.- k_transcript_days(["transcript_days = 30"])
+    other -.- k_start_hold_hours(["start_hold_hours = 24"])
     other -.- k_crash_wave_minutes(["crash_wave_minutes = 5"])
     other -.- k_runtime_down_minutes(["runtime_down_minutes = 30"])
     other -.- k_fetch_fresh_secs(["fetch_fresh_secs = 30"])

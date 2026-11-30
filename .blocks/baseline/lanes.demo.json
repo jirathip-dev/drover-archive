@@ -4,10 +4,6 @@
     {
       "rule": "lint/fault",
       "at": ""
-    },
-    {
-      "rule": "lint/title-long",
-      "at": "screen#lanes/section#lanes-idle/list#lanes-list-idle/row#l-OpenAPI spec at /v1/openapi.json, versioned per release and served from the edge cache · t2"
     }
   ]
 }

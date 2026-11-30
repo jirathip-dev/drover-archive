@@ -580,7 +580,11 @@ actions: Array<string>, destructive: Array<string>,
 /**
  * Where a client reads profiles, and attaches, follows and writes a chat.
  */
-threads: Threads, };
+threads: Threads, 
+/**
+ * `GET` it with `?profile=<role>` (and `&fleet=<name>`): the hook's rules for that profile (`HookRules`).
+ */
+hook_rules: string, };
 
 /**
  * One place a client draws: `type` header-strip, chat-cards or menu-row.
@@ -591,6 +595,16 @@ export type Place = { type: string, id?: string | null, persona?: string | null,
  * The manifest's chat paths; `<id>` stands for a thread id.
  */
 export type Threads = { profiles: string, started: string, attach: string, detach: string, rows: string, stream: string, thread: string, said: string, };
+
+/**
+ * `GET /api/v1/hook-rules?profile=<role>&fleet=<name>`: the rules drover's hook enforces on that profile, read-only.
+ */
+export type HookRules = { profile: string, fleet: string, rules: Array<HookRule>, };
+
+/**
+ * One hook rule: its refusal code, the plain reason and what it blocks, in words.
+ */
+export type HookRule = { id: string, reason: string, blocks: string, };
 
 /**
  * `GET /api/v1/config`: fleet.toml as cooee's config screens read it.

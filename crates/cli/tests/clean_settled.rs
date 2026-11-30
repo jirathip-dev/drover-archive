@@ -59,7 +59,7 @@ fn a_dry_run_over_2000_merged_lanes_works_only_the_100_not_settled_and_status_dr
     let start = Instant::now();
     let (code, out) = run(&c, &r, &["clean", "sendmeter"]);
     assert_eq!(code, 0, "{out}");
-    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+    assert_time!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
     assert_eq!(out.matches("would remove ").count(), 100, "{out}");
     assert!(out.contains("this host: 100 lanes checked, 100 would remove"), "{out}");
     let root = old.parent().unwrap().display().to_string();

@@ -100,6 +100,14 @@ pub fn fix_done<'a>(events: &'a [Event], f: &str, n: u64) -> Option<&'a Event> {
 
 /// A gone impl/fix lane's wait (`lane gone, no push: respawning impl`); drive respawns no more often than this.
 pub const NO_PUSH: &str = ", no push: ";
+const HELD_UNTIL: &str = "held until ";
+const BLOCKED_BY: &str = "blocked by ";
+
+/// A row that waits on a blocker or a hold outside drive's pass: no kick can move it.
+pub fn outside(w: &Waiting) -> bool {
+    [HELD_UNTIL, BLOCKED_BY].iter().any(|p| w.what.starts_with(p))
+}
+
 /// A lesson lane ended without a push or `done`: drive prompts it once, then closes the issue.
 pub const LESSON_PROMPT: &str = "job lane ended without a push: prompting it once";
 pub const LESSON_CLOSE: &str = "job lane ended without a push: closing its issue";
@@ -468,7 +476,7 @@ fn waits(
         return w(
             "drive",
             &format!(
-                "held until {} merge{}",
+                "{HELD_UNTIL}{} merge{}",
                 crate::queue::hashes(&on),
                 if on.len() > 1 { "" } else { "s" }
             ),
@@ -479,7 +487,7 @@ fn waits(
     let on = log.blockers(f, n);
     if !on.is_empty() {
         let (who, next) = log.unblock(f, n);
-        return w(who, &format!("blocked by {on}"), s.last_ts, next);
+        return w(who, &format!("{BLOCKED_BY}{on}"), s.last_ts, next);
     }
     let pushed = pr["headRefOid"].as_str().unwrap_or_default();
     let mut base = pushed;
@@ -1071,7 +1079,12 @@ fn notes(now: u64, cfg: &Config, ev: &[Event], (s, sp): (&IssueState, Option<&Ev
 pub fn guarded(events: &[Event], cfg: &Config) -> Vec<IssueState> {
     let st = fold(events);
     let busy = |s: &&IssueState| cfg.fleet.contains_key(&s.fleet) && crate::queue::in_flight(&s.state);
-    let mut out: Vec<IssueState> = st.values().filter(busy).cloned().collect();
+    let held = |s: &&IssueState| crate::respawn::held(events, &s.fleet, s.issue).is_some() && !busy(s);
+    let held = st
+        .values()
+        .filter(|s| s.state == "queued" && cfg.fleet.contains_key(&s.fleet))
+        .filter(held);
+    let mut out: Vec<IssueState> = st.values().filter(busy).chain(held).cloned().collect();
     for f in cfg.fleet.keys() {
         let Some(n) = crate::queue::startable(events, f).first().and_then(|n| n.parse().ok()) else {
             continue;

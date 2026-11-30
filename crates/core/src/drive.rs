@@ -77,7 +77,7 @@ fn take(ctx: &Ctx, r: &dyn Runner, key: &str, secs: u64, data: &str) -> Option<L
     crate::db::take(&ctx.state, key, now, secs, data, &dead).map(|l| Lock(ctx.state.clone(), l))
 }
 
-fn held(ctx: &Ctx, key: &str) -> Option<crate::db::Lease> {
+pub(crate) fn held(ctx: &Ctx, key: &str) -> Option<crate::db::Lease> {
     let mut all = crate::db::leases(&ctx.state, key).into_iter();
     all.find(|l| l.key == key && l.expires_at > ctx.now)
 }
@@ -1036,12 +1036,14 @@ fn silent(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, agents: 
         if !agents.iter().any(|a| a.name == old && a.busy()) {
             continue;
         }
-        let Some(mins) = stall::stale_check(ctx, &ev, agents, (fleet, s.issue), old) else {
+        let pr = gh::cached_pr(ctx, fleet, s.issue);
+        let at = (pr.at("headRefOid").as_str(), cfg.limits.stall_minutes * 60);
+        let Some(stale) = stall::stale_check(ctx, &ev, agents, (fleet, s.issue), old, at) else {
             continue;
         };
         let (n, step) = (s.issue.to_string(), (fleet, Some(s.issue), "review"));
         if act(ctx, cfg, r, out, &ev, step, &["spawn", fleet, &n, role, "--supersede"])?.is_none() {
-            stale_replaced(ctx, cfg, out, (fleet, s.issue), role, old, mins)?;
+            stale_replaced(ctx, cfg, out, (fleet, s.issue), role, old, stale)?;
         }
     }
     Ok(())
@@ -1054,7 +1056,7 @@ fn stale_replaced(
     (fleet, n): (&str, u64),
     role: &str,
     old: &str,
-    mins: u64,
+    (mins, pin): (u64, Option<&str>),
 ) -> Result<()> {
     let ev = working(&ctx.state)?;
     let new = |e: &&Event| e.is("spawn", fleet, n) && e.str("role") == Some(role) && e.ts >= ctx.now;
@@ -1063,9 +1065,12 @@ fn stale_replaced(
         .rfind(new)
         .and_then(|e| e.str("agent"))
         .unwrap_or("a lane still starting");
-    let why = format!("{old} quiet {mins}m with no verdict: replaced by {new}");
+    let why = match pin {
+        Some(p) => format!("{old} pinned to {p:.7}, a head the PR moved past: replaced by {new}"),
+        None => format!("{old} quiet {mins}m with no verdict: replaced by {new}"),
+    };
     writeln!(out, "{fleet} #{n} {why}")?;
-    let d = json!({"agent": old, "role": role, "idle_minutes": mins, "new": new, "reason": why});
+    let d = json!({"agent": old, "role": role, "idle_minutes": mins, "pinned": pin, "new": new, "reason": why});
     emit(
         &ctx.state,
         cfg,
@@ -1205,6 +1210,7 @@ fn pass(
     }
     let unread = design_handoffs(ctx, cfg, r, out, &agents, st.values().filter(|s| s.fleet == fleet))?;
     crate::stall::refused(ctx, cfg, r, out, &working(&ctx.state)?, fleet)?;
+    crate::respawn::pass(ctx, cfg, fleet)?;
     silent(ctx, cfg, r, out, &agents, fleet)?;
     if let Err(e) = crate::hotspots::sync(ctx, cfg, r, fleet) {
         writeln!(out, "{fleet} hotspots: {e:#}")?;
@@ -1269,7 +1275,7 @@ fn pass(
         if let Some(e) = crate::events::last_at(&working(&ctx.state)?, "auto-updated", (fleet, s.issue), ctx.now) {
             let to = e.str("to").unwrap_or_default();
             writeln!(out, "{fleet} #{n} ready (CI pending at {to:.7})")?;
-        } else if job::planned(ctx, cfg, r, out, (s, w))? {
+        } else if job::planned(ctx, cfg, r, out, (s, w), &events)? {
         } else if w.who == "drive" && w.what == waiting::LESSON_PROMPT {
             let p = crate::jobs::prompt(cfg, &events, (fleet, s.issue));
             let Some(sent) = tell(r, &events, &w.lane, &p) else {
@@ -1386,13 +1392,16 @@ fn pass(
             let stale = (code == Some("LANE_LIVE") && step == "review")
                 .then(|| s.lanes.get(arg(3)))
                 .flatten()
-                .and_then(|l| Some((l, stall::stale_check(ctx, &events, &agents, (fleet, s.issue), l)?)));
+                .and_then(|l| {
+                    let at = (pr.at("headRefOid").as_str(), cfg.limits.stall_minutes * 60);
+                    Some((l, stall::stale_check(ctx, &events, &agents, (fleet, s.issue), l, at)?))
+                });
             if code == Some("LANE_LIVE") && arg(0) == "spawn" && (last_words(fleet).contains(OLD) || stale.is_some()) {
                 let a = [&args[..], &["--supersede"]].concat();
                 code = act(ctx, cfg, r, out, &events, (fleet, Some(s.issue), step), &a)?;
             }
-            if let Some((old, mins)) = stale.filter(|_| code.is_none()) {
-                stale_replaced(ctx, cfg, out, (fleet, s.issue), arg(3), old, mins)?;
+            if let Some((old, st)) = stale.filter(|_| code.is_none()) {
+                stale_replaced(ctx, cfg, out, (fleet, s.issue), arg(3), old, st)?;
             }
             if let Some(((hash, _), c)) = repro.zip(code.filter(|c| REV_FIXES.contains(c))) {
                 repro_refused(
@@ -1409,7 +1418,7 @@ fn pass(
                 let d = json!({"role": args.get(3), "agent": w.lane, "why": why, "failed_on": on});
                 append(&ctx.state, &Event::new(ctx.now, fleet, Some(s.issue), "respawn", d))?;
             }
-            if let Some(c) = code.filter(|c| gone.is_some() && *c != "RESPAWN_LOOP" && owner_refusal(c)) {
+            if let Some(c) = code.filter(|c| gone.is_some() && owner_refusal(c)) {
                 let why = ACTS.with_borrow(|m| m.get(fleet).and_then(|a| a.last()).map(|a| a["why"].clone()));
                 let reason = format!(
                     "{} respawn refused {c}: {}",
@@ -1665,7 +1674,6 @@ pub(crate) const OLD: &str = "is in the way: replacing it";
 
 pub(crate) fn owner_refusal(code: &str) -> bool {
     let owner = [
-        "RESPAWN_LOOP",
         "DESIGN_MAIN_ONLY",
         "MCP_FORBIDDEN",
         "ACP_UNGUARDED",
@@ -2075,7 +2083,7 @@ fn act(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev: &[Event
             .next()
             .unwrap_or_default();
         let error = why.split("; closed ").next().unwrap_or(why);
-        failed_to_start(ctx, cfg, (fleet, n, c.get(3).copied().unwrap_or_default()), step, error)?;
+        failed_to_start(ctx, (fleet, n, c.get(3).copied().unwrap_or_default()), step, error)?;
     }
     let outcome = match code {
         None if kicks && issue.is_some() => "pending",

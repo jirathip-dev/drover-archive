@@ -770,13 +770,6 @@ pub(crate) fn answer_with(
         json!({"id": id, "ask_seq": ask.seq, "choice": text, "by": by, "basis": basis, "note": note, "via": via});
     d.as_object_mut().iter_mut().for_each(|m| m.retain(|_, v| !v.is_null()));
     emit(&ctx.state, cfg, Event::new(ctx.now, fleet, ask.issue, "decision", d))?;
-    if ask.data.get("respawn_loop").is_some() && text == "park" {
-        emit(
-            &ctx.state,
-            cfg,
-            Event::new(ctx.now, fleet, ask.issue, "parked", json!({"by": by})),
-        )?;
-    }
     if let Some(a) = ask.str("lane_hog").filter(|_| text == "kill its processes") {
         crate::check::unhog(ctx, r, out, a)?;
     }

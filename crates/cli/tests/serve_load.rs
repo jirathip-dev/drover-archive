@@ -90,8 +90,8 @@ fn api_v1_reads_and_live_answer_within_200ms_with_the_db_write_locked_and_gh_slo
         p95(live.clone())
     );
     assert!(status.iter().all(|s| s == "HTTP/1.1 200 OK"), "{status:?}");
-    assert!(p95(api) < Duration::from_millis(200));
-    assert!(p95(live) < Duration::from_millis(200));
+    assert_time!(p95(api) < Duration::from_millis(200));
+    assert_time!(p95(live) < Duration::from_millis(200));
     assert_eq!(gh.load(Ordering::SeqCst), 0, "no read waited on gh");
 }
 

@@ -2779,7 +2779,7 @@ fn a_hold_outliving_a_pass_past_its_blockers_merge_is_logged_hold_stale_once() {
 fn an_unparked_issue_goes_back_to_its_state_and_the_next_pass_starts_it() {
     let c = setup("drive-unpark");
     assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12"]).0, 0);
-    ev(&c, 10, "needs-human", json!({"code": "START_FAILED"}));
+    ev(&c, 10, "needs-human", json!({"code": "LANE_STALLED"}));
     let (code, out) = run(&c, &Fake::default(), &["unpark", "sendmeter", "12"]);
     assert!(
         code == 3 && out.contains("REFUSED NOT_PARKED: #12 is needs-human, not parked"),

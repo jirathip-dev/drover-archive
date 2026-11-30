@@ -1956,7 +1956,7 @@ impl<'a> Server<'a> {
                     })
                     .collect();
                 let mut notes: Vec<String> = crate::land::note(events, f, n).into_iter().collect();
-                notes.extend(queue::park_why(events, st, f, n).map(|w| format!("parked: {w}")));
+                notes.extend(queue::notes(events, st, (f, n), now));
                 let bare = |e: &&&Event| e.kind == "verify-no-recipe" && e.str("sha") == Some(head);
                 notes.extend(
                     of.iter()
@@ -2137,7 +2137,7 @@ impl<'a> Server<'a> {
         let waits = self.waits(ctx, &cfg, &events, &all);
         let lanes = |f: Option<&String>| -> Vec<_> {
             all.iter()
-                .filter(|l| l.fleet.as_ref() == f && l.state.word() != "asleep")
+                .filter(|l| l.fleet.as_ref() == f)
                 .map(|l| {
                     let (title, tone, shown, a) = view(ctx, l, &waits);
                     let is = l.issue.and_then(|i| st.get(&(f?.clone(), i)));
@@ -2331,7 +2331,7 @@ impl<'a> Server<'a> {
             },
             now: busy,
             gone: l.session.is_none(),
-            thread: l.thread.clone(),
+            thread: None,
             head: format!("{issue} {}", o(&title)).trim().into(),
             shown,
             facts: join(&facts.iter().map(String::as_str).collect::<Vec<_>>()),

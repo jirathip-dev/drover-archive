@@ -1146,6 +1146,8 @@ pub struct Manifest {
     pub destructive: Vec<String>,
     /// Where a client reads profiles, and attaches, follows and writes a chat.
     pub threads: Threads,
+    /// `GET` it with `?profile=<role>` (and `&fleet=<name>`): the hook's rules for that profile (`HookRules`).
+    pub hook_rules: String,
 }
 
 /// One place a client draws: `type` header-strip, chat-cards or menu-row.
@@ -1174,6 +1176,20 @@ pub struct Threads {
     pub stream: String,
     pub thread: String,
     pub said: String,
+}
+
+/// `GET /api/v1/hook-rules?profile=<role>&fleet=<name>`: the rules drover's hook enforces on that profile, read-only.
+pub struct HookRules {
+    pub profile: String,
+    pub fleet: String,
+    pub rules: Vec<HookRule>,
+}
+
+/// One hook rule: its refusal code, the plain reason and what it blocks, in words.
+pub struct HookRule {
+    pub id: String,
+    pub reason: String,
+    pub blocks: String,
 }
 
 }

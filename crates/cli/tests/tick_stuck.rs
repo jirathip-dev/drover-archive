@@ -445,10 +445,69 @@ fn housekeepings_clean_never_probes_worktrees_on_a_host_gone_from_hosts_and_sums
     let start = std::time::Instant::now();
     let (code, out) = run(&c, &on, &["housekeep", "--only", "clean"]);
     assert_eq!(code, 0, "{out}");
-    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+    assert_time!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
     let calls = r.calls.borrow();
     let to_vm1: Vec<_> = calls.iter().filter(|l| l.contains("vm1")).collect();
     assert!(to_vm1.is_empty(), "{to_vm1:?}");
     assert_eq!(out.matches("vm1").count(), 1, "{out}");
     assert!(out.contains("vm1: 50 worktrees, host not configured"), "{out}");
+}
+
+fn stalled_reason(name: &str, prep: &dyn Fn(&drover::Ctx)) -> String {
+    let (c, _sh) = setup(name, "");
+    assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12"]).0, 0);
+    std::fs::write(c.state.with_file_name("drive-sendmeter.last"), (NOW - 2040).to_string()).unwrap();
+    prep(&c);
+    let (code, out) = run(&c, &local(), &["check"]);
+    assert_eq!(code, 0, "{out}");
+    let all = read(&c.state).unwrap().to_vec();
+    let e: Vec<Event> = all.into_iter().filter(|e| e.kind == "drive-stalled").collect();
+    assert_eq!(e.len(), 1, "{e:?}");
+    e[0].str("reason").unwrap().to_string()
+}
+
+#[test]
+fn drive_stalled_under_a_held_lock_names_the_running_step_and_its_age() {
+    let why = stalled_reason("drive-stalled-step", &|c| {
+        drover::db::take(&c.state, "drive-sendmeter.lock", NOW - 2000, 3600, "sendmeter", &|_| {
+            false
+        })
+        .unwrap();
+        let step = c.state.with_file_name("drive-sendmeter.lock.step");
+        std::fs::write(&step, "spawns").unwrap();
+        let at = std::time::UNIX_EPOCH + Duration::from_secs(NOW - 720);
+        std::fs::File::options()
+            .write(true)
+            .open(&step)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+    });
+    assert_eq!(
+        why,
+        "sendmeter: no drive pass finished for 34m with work due; in step spawns for 12m"
+    );
+}
+
+#[test]
+fn drive_stalled_with_no_lock_says_no_pass_is_running() {
+    let why = stalled_reason("drive-stalled-free", &|_| {});
+    assert_eq!(
+        why,
+        "sendmeter: no drive pass finished for 34m with work due; no pass running"
+    );
+}
+
+#[test]
+fn drive_stalled_under_a_held_lock_with_no_step_file_says_no_error_logged() {
+    let why = stalled_reason("drive-stalled-nostep", &|c| {
+        drover::db::take(&c.state, "drive-sendmeter.lock", NOW - 2000, 3600, "sendmeter", &|_| {
+            false
+        })
+        .unwrap();
+    });
+    assert_eq!(
+        why,
+        "sendmeter: no drive pass finished for 34m with work due; no error logged: see drive.log"
+    );
 }
