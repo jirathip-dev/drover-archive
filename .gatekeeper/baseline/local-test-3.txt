@@ -6,7 +6,6 @@ over budget: drover::drive_sim a_silent_reviewer_is_superseded_and_the_review_co
 over budget: drover::drive_sim a_tick_hung_on_ssh_is_stopped_within_the_slo_and_the_next_tick_runs
 over budget: drover::drive_sim an_offline_hosts_lanes_restart_on_the_main_host_after_15_minutes
 over budget: drover::drive_sim worktrees_sharing_files_count_once_and_hold_no_spawn
-over budget: drover::events_log kill9_mid_append_never_corrupts
 over budget: drover::flow_shadow a_deadline_passed_spends_a_shadow_try_and_three_reach_the_orchestrator
 over budget: drover::heavy a_hold_never_routes_a_never_routed_command_or_an_unrouted_fleets
 over budget: drover::heavy hold_runs_its_command_and_returns_its_exit_code
