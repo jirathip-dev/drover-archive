@@ -506,7 +506,7 @@ const TICK_SECS: u64 = 30;
 
 #[test]
 fn an_idle_fleet_soaks_its_ticks_with_no_kick_and_no_pass_over_one_a_tick() {
-    let (c, r, _sh) = plan_setup("idle-soak");
+    let (c, r, sh) = plan_setup("idle-soak");
     let pid = std::process::id();
     let r = (r.reply(&format!("kill -0 {pid}"), "")).reply(&format!("ps -o etime= -p {pid}"), "10:00\n");
     let cfg = std::fs::read_to_string(&c.config).unwrap();
@@ -515,6 +515,14 @@ fn an_idle_fleet_soaks_its_ticks_with_no_kick_and_no_pass_over_one_a_tick() {
         "integration = \"staging\"\nmax_in_flight = 1",
     );
     std::fs::write(&c.config, capped).unwrap();
+    let job = json!({"job": "lesson", "role": "lesson", "title": "lessons: sendmeter week of 2026-11-26"});
+    ev(&c, c.now, 17, "job-filed", job);
+    let wt = c.worktrees.join("sendmeter/issue-17");
+    std::fs::create_dir_all(&wt).unwrap();
+    let agent = "sendmeter-lesson-17";
+    let d = json!({"role": "lesson", "agent": agent, "pane": agent, "worktree": wt, "branch": "issue-17"});
+    ev(&c, c.now, 17, "spawn", d);
+    sh.lane(agent, "working", wt.to_str().unwrap());
     ok(&c, &r, &["queue", "sendmeter", "add", "16"]);
     let d = json!({"why": "plan", "result": "sendmeter: nothing due"});
     ev(&c, c.now, 15, "kick", d);
@@ -523,6 +531,7 @@ fn an_idle_fleet_soaks_its_ticks_with_no_kick_and_no_pass_over_one_a_tick() {
         w.contains("blocked by cooee#87") && w.contains("held until #11 merges"),
         "{w}"
     );
+    assert!(w.contains("#17 none: waiting on sendmeter-lesson-17 (working)"), "{w}");
     let before = kinds(&c, "drive-pass").len();
     for i in 0..SOAK_TICKS {
         let (code, out) = passes(&at(&c, i * TICK_SECS), &r);
