@@ -113,15 +113,36 @@ fn a_thread_starts_sleeps_when_idle_and_restarts_with_its_history() {
         std::fs::read_to_string(&thread).unwrap(),
         "owner: what should #12 cover?\n"
     );
+    assert_eq!(brief.lines().count(), 1, "{brief}");
     for want in [
-        "# ROLE: ORCHESTRATOR",
-        "Thread: t1, Grill #12",
-        "Grill before filing.",
-        "The owner reads on a phone.",
-        "in a ``` fenced block, one block per command group",
+        "drover thread t1 (Grill #12) on jirathip-dev/sendmeter",
+        "fleet for asks: sendmeter",
+        "never print or send a secret",
+        "Read the drover skill (`drover help --skill`) before any drover verb.",
     ] {
         assert!(brief.contains(want), "{want}: {brief}");
     }
+    let (_, skill) = run(&c, &Fake::default(), &["help", "--skill"]);
+    let usage = run(&c, &Fake::default(), &["help", "--agent"]).1;
+    for gone in [
+        "# ROLE: ORCHESTRATOR",
+        "Grill before filing.",
+        "The owner reads on a phone.",
+        "fenced block",
+    ] {
+        assert!(!brief.contains(gone), "{gone}: {brief}");
+    }
+    assert!(!brief.contains(usage.lines().nth(2).unwrap()), "{brief}");
+    for want in [
+        "# ROLE: ORCHESTRATOR",
+        "in a ``` fenced block, one block per command group",
+        "The owner reads on a phone.",
+        "orchestrator.md`: the owner's own instructions.",
+        usage.trim_end(),
+    ] {
+        assert!(skill.contains(want), "{want}: {skill}");
+    }
+    assert!(!skill.contains("Grill before filing."), "{skill}");
     let env = cli.out.borrow().concat();
     assert!(
         env.lines().any(|l| l == "DROVER_LANE=sendmeter:-:orchestrator"),
@@ -390,4 +411,34 @@ fn an_exited_same_name_session_is_replaced_and_the_replacement_is_logged() {
     assert!(calls[0].starts_with("shed run --acp claude-acp"), "{calls:?}");
     let starts = kinds(&c, "orchestrator-start");
     assert_eq!(starts[1].str("replaced"), Some("exited"));
+}
+
+#[test]
+fn the_skill_is_this_builds_role_prompt_chat_part_and_usage_doc() {
+    let c = setup("orchestrator-skill");
+    let (code, skill) = run(&c, &Fake::default(), &["help", "--skill"]);
+    assert_eq!(code, 0, "{skill}");
+    let roles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../roles");
+    for part in [
+        "orchestrator/role.md",
+        "orchestrator/thread.md",
+        "orchestrator/chat.md",
+        "usage-head.md",
+    ] {
+        let text = std::fs::read_to_string(roles.join(part)).unwrap();
+        assert!(skill.contains(text.trim_end()), "{part}: {skill}");
+    }
+    let head = skill.lines().next().unwrap();
+    assert!(head.contains(drover::VERSION) && head.contains("read-only"), "{head}");
+    assert!(
+        head.contains("https://github.com/jirathip-dev/drover/tree/staging/roles/orchestrator"),
+        "{head}"
+    );
+    for want in [
+        "Read-only commands are",
+        "`shed account ls`, git and gh reads, `ls`/`cat`",
+        "A refusal is final",
+    ] {
+        assert!(skill.replace('\n', " ").contains(want), "{want}");
+    }
 }

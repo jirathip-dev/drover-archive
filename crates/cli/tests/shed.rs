@@ -1175,7 +1175,7 @@ fn a_shed_acp_fleets_thread_runs_its_orchestrator_as_an_acp_session_that_sleeps_
     );
     let sends: Vec<_> = calls.iter().filter(|c| c.starts_with("shed send")).collect();
     assert_eq!(sends, [&first]);
-    assert!(brief.contains("Thread: t1, Grill #12"));
+    assert!(brief.contains("drover thread t1 (Grill #12)"), "{brief}");
     let st = &thread_events(&c, "orchestrator-start")[0];
     assert_eq!(
         (st.str("runtime"), st.str("pane"), st.str("account")),
