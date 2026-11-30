@@ -155,8 +155,7 @@ pub struct Plan {
 /// Off macOS, a build or check lane's shell and all it starts at `nice 10` and idle I/O; on macOS `UTILITY_EXEC` sets its `QoS`.
 pub const UTILITY: &str = "&& if [ -x /usr/sbin/taskpolicy ]; then true; else renice -n 10 -p $$ >/dev/null; ionice -c3 -p $$ 2>/dev/null; true; fi";
 
-/// Execs the lane's adapter under utility `QoS` from launch (every core, below drover), which a program's own process title cannot clear.
-pub const UTILITY_EXEC: &str =
+pub(crate) const UTILITY_EXEC: &str =
     "if [ -x /usr/sbin/taskpolicy ]; then exec /usr/sbin/taskpolicy -c utility \"$@\"; else exec \"$@\"; fi";
 
 impl Plan {

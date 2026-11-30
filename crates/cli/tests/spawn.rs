@@ -995,3 +995,29 @@ fn a_fresh_index_lock_is_left_and_the_rev_spawn_names_it() {
     let ev = read(&c.state).unwrap();
     assert!(!ev.iter().any(|e| e.kind == "stale-lock-cleared" || e.kind == "spawn"));
 }
+
+#[test]
+fn a_heavy_command_over_the_slot_count_runs_in_the_background_and_one_in_a_slot_does_not() {
+    let d = tmpdir("heavy-qos");
+    let ran = |name: &str, max: usize, wait: u64| {
+        let out = d.join(name);
+        let cmd = format!("ps -ww -o command= -p $$ > '{}'", out.display());
+        let me = drover::heavy::Ticket::new("lane".into(), "test".into(), cmd, None);
+        let code = drover::heavy::run(
+            &drover::runner::Real,
+            &d.join("slots"),
+            me,
+            max,
+            wait,
+            &|| None,
+            |_, _| None,
+        );
+        assert_eq!(code.unwrap(), 0);
+        std::fs::read_to_string(out).unwrap()
+    };
+    let over = ran("over", 0, 0);
+    assert!(over.contains(drover::heavy::BACKGROUND), "{over}");
+    let slot = ran("slot", 1, 30);
+    assert!(!slot.contains("taskpolicy") && !slot.contains("renice"), "{slot}");
+    std::fs::remove_dir_all(&d).ok();
+}
