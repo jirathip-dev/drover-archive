@@ -51,7 +51,7 @@ x86_64-unknown-linux-gnu = "508ab5f1d83933d9956d81e1902fc7b1a51fb8fde2c32b264f8e
 
 [tests]
 budget_secs = 2
-soak = ["crates/cli/tests/perf.rs", "crates/cli/tests/perf/**", "crates/cli/tests/soak.rs", "crates/cli/tests/screen_hub.rs", "crates/cli/tests/phone_timings.rs", "crates/cli/tests/handover_soak.rs", "crates/cli/tests/sim/known.rs"]
+soak = ["crates/cli/tests/perf.rs", "crates/cli/tests/perf/**", "crates/cli/tests/soak.rs", "crates/cli/tests/screen_hub.rs", "crates/cli/tests/phone_timings.rs", "crates/cli/tests/handover_soak.rs"]
 
 [rust]
 unsafe_crates = ["drover-sys"]
