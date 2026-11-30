@@ -1,6 +1,0 @@
-{ "out": "shots/below", "runs": [
-  { "name": "390/stats-all", "screen": "screens/stats-all.json", "size": "390x844", "css": [], "scripts": [], "kinds": [], "probes": false,
-    "steps": [ { "scroll": { "id": "roles-sec" } }, { "shot": { "name": "stats-all-mid" } }, { "scroll": { "id": "idle-sec" } }, { "shot": { "name": "stats-all-below" } } ] },
-  { "name": "1440/stats-all", "screen": "screens/stats-all.json", "size": "1440x900", "css": [], "scripts": [], "kinds": [], "probes": false,
-    "steps": [ { "scroll": { "id": "idle-sec" } }, { "shot": { "name": "stats-all-below" } } ] }
-] }
