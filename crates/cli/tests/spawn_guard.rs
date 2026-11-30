@@ -50,44 +50,77 @@ fn assert_refused(c: &drover::Ctx, sh: &FakeShed, r: &Fake, extra: &[&str], code
     out
 }
 
+fn vm(pages: u64, swapouts: u64) -> String {
+    format!("Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: {pages}.\nPages inactive: {pages}.\nSwapouts: {swapouts}.\n")
+}
+
+fn pressed(config: &str, level: &str, prev: &str, swapouts: u64, pages: u64) -> (drover::Ctx, FakeShed, Fake) {
+    let c = ctx(&tmpdir("host-pressure"), config);
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    std::fs::write(c.state.with_file_name("swapouts"), prev).unwrap();
+    std::fs::write(c.state.with_file_name("swapcount"), "999998 100").unwrap();
+    let (sh, r) = shed_happy(&c);
+    let r = r
+        .once("sysctl -n kern.memorystatus_vm_pressure_level", 0, level)
+        .once("vm_stat", 0, &vm(pages, swapouts))
+        .once("vm_stat", 0, &vm(pages, swapouts));
+    (c, sh, r)
+}
+
 #[test]
-fn host_busy_on_memory_pressure() {
-    for level in ["2", "4"] {
-        let d = tmpdir("host-pressure");
-        let c = ctx(&d, CONFIG);
-        let (sh, r) = shed_happy(&c);
-        let r = r.once("sysctl -n kern.memorystatus_vm_pressure_level", 0, level);
-        let out = assert_refused(&c, &sh, &r, &[], "HOST_BUSY");
-        assert!(out.contains("memory pressure"), "{out}");
-    }
+fn warn_pressure_alone_admits() {
+    let (c, sh, r) = pressed(CONFIG, "2", "0 0 0 0", 100, 98304);
+    let (exit, out) = spawn(&c, &r, &[]);
+    assert_eq!(exit, 0, "warn with no swap-out, 3 GB free and idle CPU admits: {out}");
+    assert!(sh.has("sendmeter-impl-12"), "the lane started");
+}
+
+#[test]
+fn critical_pressure_refuses_whatever_the_other_signals() {
+    let (c, sh, r) = pressed(CONFIG, "4", "0 0 0 0", 100, 98304);
+    let out = assert_refused(&c, &sh, &r, &[], "HOST_BUSY");
+    assert!(out.contains("memory pressure critical"), "{out}");
+    assert!(!out.contains("swap-out"), "{out}");
 }
 
 #[test]
 fn swap_refuses_on_sustained_median_with_pressure_not_one_spike() {
-    let swap = |prev: &str, level: &str| {
-        let d = tmpdir("host-swap");
-        let c = ctx(&d, CONFIG);
-        std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
-        std::fs::write(c.state.with_file_name("swapouts"), prev).unwrap();
-        std::fs::write(c.state.with_file_name("swapcount"), "999998 100").unwrap();
-        let (sh, r) = shed_happy(&c);
-        let r =
-            r.once("sysctl -n kern.memorystatus_vm_pressure_level", 0, level)
-                .once("vm_stat", 0, "Swapouts: 5100.\n");
-        (c, sh, r)
-    };
-    let (c, sh, r) = swap("0 0 0 0", "1");
+    let (c, sh, r) = pressed(CONFIG, "1", "0 0 0 0", 5100, 98304);
     assert_eq!(spawn(&c, &r, &[]).0, 0, "a spike with normal pressure admits");
     assert!(!r.called("sleep"), "the rate is from the count kept 2 s before");
     assert!(sh.has("sendmeter-impl-12"), "the lane started");
-    let (c, sh, r) = swap("0 0 0 0", "2");
+    let (c, sh, r) = pressed(CONFIG, "2", "0 0 0 0", 5100, 98304);
+    assert_eq!(spawn(&c, &r, &[]).0, 0, "a spike's median is low: warn admits");
+    assert!(sh.has("sendmeter-impl-12"), "the lane started");
+    let (c, sh, r) = pressed(CONFIG, "1", "4000 5000 6000 3000", 5100, 98304);
+    assert_eq!(spawn(&c, &r, &[]).0, 0, "sustained swap-out at normal pressure admits");
+    assert!(sh.has("sendmeter-impl-12"), "the lane started");
+    let (c, sh, r) = pressed(CONFIG, "2", "4000 5000 6000 3000", 5100, 98304);
     let out = assert_refused(&c, &sh, &r, &[], "HOST_BUSY");
-    assert!(!out.contains("swap-out"), "a spike's median is low: {out}");
-    let (c, sh, r) = swap("4000 5000 6000 3000", "2");
-    let out = assert_refused(&c, &sh, &r, &[], "HOST_BUSY");
-    assert!(out.contains("swap-out median 5000 pages/2s > 2000"), "{out}");
+    assert!(
+        out.contains("memory pressure warn; swap-out median 5000 pages/2s > 2000"),
+        "{out}"
+    );
     let w = std::fs::read_to_string(c.state.with_file_name("swapouts")).unwrap();
     assert_eq!(w, "4000 5000 6000 3000 5000", "the window keeps the last 5");
+}
+
+#[test]
+fn a_hosts_own_swapout_rate_wins_over_limits() {
+    let own = format!("{CONFIG}\n[hosts.mini]\ntags = []\nswapout_rate = 6000.0\n");
+    let (c, sh, r) = pressed(&own, "2", "4000 5000 6000 3000", 5100, 98304);
+    let (exit, out) = spawn(&c, &r, &[]);
+    assert_eq!(exit, 0, "a median of 5000 is under the host's own 6000: {out}");
+    assert!(sh.has("sendmeter-impl-12"), "the lane started");
+}
+
+#[test]
+fn mem_low_refuses_at_normal_and_warn_pressure() {
+    for level in ["1", "2"] {
+        let (c, sh, r) = pressed(CONFIG, level, "0 0 0 0", 100, 32768);
+        let out = assert_refused(&c, &sh, &r, &[], "MEM_LOW");
+        assert!(out.contains("only 1.0 GB of memory free (floor 2 GB)"), "{out}");
+    }
 }
 
 #[test]
