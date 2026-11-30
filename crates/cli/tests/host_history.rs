@@ -44,6 +44,7 @@ fn row(ts: u64, host: &str, idle: f64) -> Row {
         mem_free_gb: Some(9.4),
         disk_free_gb: Some(123.4),
         lanes: 3,
+        own_cpu: None,
         procs: None,
     }
 }

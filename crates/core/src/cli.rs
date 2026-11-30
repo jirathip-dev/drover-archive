@@ -217,16 +217,9 @@ enum Cmd {
     )]
     Settle(crate::scope::Settle),
     #[command(
-        about = "Orchestrators and the owner: write an owner-decided amendment into the issue body's `## Amendments`; re-runs the PR's failed spec checks"
+        about = "Orchestrators and the owner: rewrite the issue body as the current spec with the owner-decided amendment, the old text folded; re-runs the PR's failed spec checks"
     )]
-    Amend {
-        fleet: String,
-        issue: u64,
-        text: String,
-        #[arg(help = "The ask the owner answered (or an old routine ask's default) on this issue that decided it")]
-        #[arg(long, value_name = "ID")]
-        basis: String,
-    },
+    Amend(crate::amend::Args),
     #[command(about = "The board's bug reports (#363), newest first: id, note, bundle path; with an id, that bundle")]
     Report { id: Option<String> },
     #[command(about = "Owner only: the orchestrator threads full screen in a terminal; needs no serve")]
@@ -1674,12 +1667,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 },
                 Cmd::Draft(d) => crate::scope::draft(ctx, &cfg, out, &d)?,
                 Cmd::Settle(a) => crate::scope::settle(ctx, &cfg, r, out, &a)?,
-                Cmd::Amend {
-                    fleet,
-                    issue,
-                    text,
-                    basis,
-                } => crate::amend::amend(ctx, &cfg, r, out, (&fleet, issue), &basis, &text)?,
+                Cmd::Amend(a) => crate::amend::cli(ctx, &cfg, r, out, &a)?,
                 Cmd::Check => check::check(ctx, &cfg, r, out)?,
                 Cmd::Attach { repo, thread } => {
                     let id = thread.unwrap_or_else(|| format!("term-{}", ctx.now));

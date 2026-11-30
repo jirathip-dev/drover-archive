@@ -340,3 +340,92 @@ fn a_pass_ended_by_its_deadline_leaves_no_process_it_started_alive() {
     }
     assert!(!alive(), "pid {} outlived its pass", child.trim());
 }
+
+fn self_cost(c: &drover::Ctx) -> Vec<(String, String, String)> {
+    let ev = read(&c.state).unwrap().to_vec().into_iter();
+    ev.filter(|e| e.kind.starts_with("self-cost"))
+        .map(|e| (e.kind.clone(), e.fleet.clone(), e.str("reason").unwrap().to_string()))
+        .collect()
+}
+
+fn log(c: &drover::Ctx, ts: u64, n: Option<u64>, kind: &str, why: &str) {
+    let d = serde_json::json!({"why": why, "result": "sendmeter: nothing due"});
+    drover::events::append(&c.state, &Event::new(ts, "sendmeter", n, kind, d)).unwrap();
+}
+
+#[test]
+fn kicks_over_the_10_minute_limit_alert_self_cost_once_naming_the_top_kicked_issues_then_clear() {
+    let t = 1_000_000;
+    let c = ctx(
+        &tmpdir("self-cost-kicks"),
+        &CONFIG.replace("[limits]\n", "[limits]\ndrive_passes_per_10m = 6\n"),
+    );
+    let f = Fake::default();
+    for i in 0..3 {
+        log(&c, t + i, None, "drive-pass", "");
+        log(&c, t + i, Some(14), "kick", "drive");
+    }
+    assert_eq!(run(&at(&c, t + 10), &f, &["check"]).0, 0);
+    assert_eq!(self_cost(&c), [], "3 passes and 3 kicks: under");
+    for (n, why, k) in [(15, "plan", 5), (16, "verdict", 1), (12, "answer", 1)] {
+        for i in 0..k {
+            log(&c, t + 20 + i, Some(n), "kick", why);
+        }
+    }
+    log(&c, t + 30, Some(15), "kick", "drive");
+    let (code, out) = run(&at(&c, t + 60), &f, &["check"]);
+    assert_eq!(code, 0, "{out}");
+    let want = "sendmeter: 3 drive passes, 11 kicks in 10 min; top kicked: #15 ×6 (plan), #14 ×3 (drive), #12 ×1 (answer) (limit 6)";
+    assert_eq!(
+        self_cost(&c),
+        [("self-cost".into(), "sendmeter".into(), want.into())],
+        "{out}"
+    );
+    let e = read(&c.state)
+        .unwrap()
+        .to_vec()
+        .into_iter()
+        .find(|e| e.kind == "self-cost")
+        .unwrap();
+    assert!(e.is_push(), "it reaches the phone");
+    assert_eq!(run(&at(&c, t + 300), &f, &["check"]).0, 0);
+    assert_eq!(self_cost(&c).len(), 1, "the same state: no second alert");
+    assert_eq!(run(&at(&c, t + 640), &f, &["check"]).0, 0);
+    let kinds: Vec<String> = self_cost(&c).into_iter().map(|x| x.0).collect();
+    assert_eq!(kinds, ["self-cost", "self-cost-ok"], "the window fell back under");
+}
+
+#[test]
+fn drovers_own_cpu_share_over_self_cpu_pct_on_average_alerts_self_cost_and_clears() {
+    let t = 1_000_000;
+    let c = ctx(&tmpdir("self-cost-cpu"), CONFIG);
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let hist = c.state.with_file_name("host-history.jsonl");
+    let rows = |rows: &[(u64, f64)]| {
+        let text: String = (rows.iter())
+            .map(|(ts, own)| format!("{{\"ts\":{ts},\"host\":\"mini\",\"lanes\":0,\"own_cpu\":{own}}}\n"))
+            .collect();
+        std::fs::write(&hist, text).unwrap();
+    };
+    let f = Fake::default();
+    rows(&[(t - 300, 10.0), (t - 60, 30.0)]);
+    assert_eq!(run(&at(&c, t), &f, &["check"]).0, 0);
+    assert_eq!(self_cost(&c), [], "an average of 20% is under 25%");
+    for i in 0..3 {
+        log(&c, t + i, None, "drive-pass", "");
+    }
+    log(&c, t + 5, Some(15), "kick", "plan");
+    rows(&[(t - 300, 10.0), (t - 60, 30.0), (t + 60, 80.0)]);
+    let (code, out) = run(&at(&c, t + 60), &f, &["check"]);
+    assert_eq!(code, 0, "{out}");
+    let want = "drover's own processes averaged 40% of the host's CPU over 10 min (limit 25%); most active sendmeter: 3 drive passes, 1 kicks in 10 min; top kicked: #15 ×1 (plan)";
+    assert_eq!(
+        self_cost(&c),
+        [("self-cost".into(), "drover".into(), want.into())],
+        "{out}"
+    );
+    rows(&[(t + 60, 80.0), (t + 700, 5.0)]);
+    assert_eq!(run(&at(&c, t + 700), &f, &["check"]).0, 0);
+    let kinds: Vec<String> = self_cost(&c).into_iter().map(|x| x.0).collect();
+    assert_eq!(kinds, ["self-cost", "self-cost-ok"], "the old sample left the window");
+}
