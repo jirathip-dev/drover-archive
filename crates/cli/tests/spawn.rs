@@ -44,7 +44,7 @@ fn export(p: &Value) -> Vec<String> {
 }
 
 fn low() -> Vec<String> {
-    drover::spawn::BACKGROUND.split_whitespace().map(String::from).collect()
+    drover::spawn::UTILITY.split_whitespace().map(String::from).collect()
 }
 
 fn claude(model: &[&str]) -> Vec<String> {
@@ -819,31 +819,32 @@ fn lane_title_strips_prefixes_and_cuts_at_words() {
 }
 
 #[test]
-fn a_spawned_lanes_build_command_runs_in_the_background_but_a_design_lanes_does_not() {
+fn impl_and_rev_lanes_run_at_utility_qos_but_design_architect_and_orchestrator_lanes_are_unclamped() {
     let stages = "\n[fleet.sendmeter.role.design]\nharness = \"claude\"\n\n[fleet.sendmeter.role.architect]\nharness = \"claude\"\n";
     let c = ctx(&tmpdir("spawn-nice"), &format!("{CONFIG}{stages}"));
     let _sh = on_shed(&c);
-    let line = exports(&plan(&c, &shed_fake(), "impl"));
-    let build = "sh -c 'ps -o pri= -o nice= -p $$'";
-    let out = std::process::Command::new("sh")
-        .args(["-c", &format!("{line} && {build}")])
-        .output()
-        .unwrap();
-    let got: Vec<i32> = String::from_utf8_lossy(&out.stdout)
-        .split_whitespace()
-        .map(|w| w.parse().unwrap())
-        .collect();
-    let background = if cfg!(target_os = "macos") {
-        got[0] <= 4
-    } else {
-        got[1] >= 10
-    };
-    assert!(background, "the build's pri, nice: {got:?}");
-    for role in ["design", "architect"] {
-        let line = exports(&plan(&c, &shed_fake(), role));
+    for role in ["impl", "rev"] {
+        let p = plan(&c, &shed_fake(), role);
+        let full = line(&p);
         assert!(
-            !line.contains("taskpolicy") && !line.contains("renice"),
-            "{role}: {line}"
+            full.ends_with("exec /usr/sbin/taskpolicy -c utility \"$@\"; else exec \"$@\"; fi"),
+            "{role}: {full}"
+        );
+        assert!(!full.contains("taskpolicy -b"), "{role}: {full}");
+        let build = "sh -c 'ps -o nice= -p $$'";
+        let out = std::process::Command::new("sh")
+            .args(["-c", &format!("{} && {build}", exports(&p))])
+            .output()
+            .unwrap();
+        let nice: i32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+        let want = if cfg!(target_os = "macos") { 0 } else { 10 };
+        assert_eq!(nice, want, "{role}: only off macOS is the shell reniced");
+    }
+    for role in ["design", "architect"] {
+        let full = line(&plan(&c, &shed_fake(), role));
+        assert!(
+            !full.contains("taskpolicy") && !full.contains("renice"),
+            "{role}: {full}"
         );
     }
 }

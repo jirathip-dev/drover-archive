@@ -240,9 +240,9 @@ fn a_lane_spawns_on_shed() {
     assert!(std::fs::read_to_string(wt.join(".brief.md"))
         .unwrap()
         .contains("AC: it works"));
-    assert_eq!(ev.str("qos"), Some("background"));
+    assert_eq!(ev.str("qos"), Some("utility"));
     let (_, st) = run(&c, &spawn_fake(), &["status", "sendmeter"]);
-    assert!(st.contains(" · qos background"), "{st}");
+    assert!(st.contains(" · qos utility"), "{st}");
 
     let (code, out) = run(&c, &spawn_fake(), &["spawn", "sendmeter", "12", "impl"]);
     assert_eq!(code, 3, "{out}");
@@ -517,7 +517,7 @@ fn a_guarded_command_is_refused_inside_an_acp_lane() {
 }
 
 #[test]
-fn an_acp_lanes_adapter_and_its_grandchild_run_in_the_background_even_after_it_sets_its_title() {
+fn an_acp_lanes_adapter_and_its_grandchild_run_below_normal_even_after_it_sets_its_title() {
     let b = FakeShed::new();
     let c = acp_ctx("acp-qos", &acp_config(&b.sock, "claude"));
     let probe = "process.title = 'claude-agent-acp'; process.stdout.write(require('child_process')\
