@@ -404,3 +404,21 @@ fn a_call_over_its_limit_is_killed_within_50_ms_of_it() {
         "{took:?}"
     );
 }
+
+#[test]
+fn a_stale_disk_mark_never_fails_a_call_on_a_folder_that_lists_at_once() {
+    use drover::runner::{hung, sicken};
+    let l = drover::config::Limits::fallback().clone();
+    let dev = 0xDEAD_2136_0000_0000 | u64::from(std::process::id());
+    let dir = tmpdir("sick-stale").to_string_lossy().into_owned();
+    assert!(!hung(&l, &dir, Duration::from_secs(2), move |_| Some(dev)));
+    sicken(&dir);
+    let o = Bounded(l)
+        .run("git", &argv(&["-C", &dir, "rev-parse", "--is-inside-work-tree"]))
+        .unwrap();
+    let mark = Path::new(&std::env::var("HOME").unwrap())
+        .join(".cache/drover/sick-disks")
+        .join(dev.to_string());
+    std::fs::remove_file(&mark).ok();
+    assert_ne!(o.code, 124, "a fresh listing answered: {o:?}");
+}
