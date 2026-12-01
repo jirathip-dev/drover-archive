@@ -19,8 +19,8 @@ no server. "A client" is any program attached through the manifest: cooee, or a 
 | `POST /action` | a client, drover's page | `{screen, block, action, values, by}` with an `Action`'s values | today, plus #1610 |
 | `GET /cooee/profiles` | a client | one `ChatProfile` per orchestrator seat (#1057, unchanged) | today |
 
-D4 removes `GET /api/v1/chat`, `POST /api/v1/chat` and the `chat-about` op: they serve drover's thread tab and the
-thread a lane card opened, and no `.keys` file names them. The plugin token or a paired device reads; only the plugin
+`GET /api/v1/chat`, `POST /api/v1/chat` and the `chat-about` op stay: they serve drover's thread tab and the thread a
+lane card opened, and no `.keys` file names them. The plugin token or a paired device reads; only the plugin
 token may attach or post `said`. Every refusal is the existing `Reply` (`ok`, `code`, `message`).
 
 ## The manifest (D5)
@@ -94,7 +94,7 @@ pub struct Row {
 pub enum Target {
     /// A chat by id: the one that filed or queued the issue, or the one the row is about.
     Thread { id: String },
-    /// The repo's owner cards: drawn on drover's board, TUI and page and in a client's cards place. From D4 no thread.
+    /// The repo's owner cards: drawn on drover's board, TUI and page and in a client's cards place.
     Desk { repo: String },
     /// No repo: a host alert, a notification only.
     Owner,
@@ -133,15 +133,14 @@ surface does with it.
 | `decision` | `decision` (the ask's row again, settled; a judge's keeps [change]) | the ask's | `DECISION <id>: <text>` to the asking chat | none; a `by: default` one pushes |
 | `handoff` | `thread-handoff` | the target chat, or `desk` (#1610) | the handoff text | none |
 | `run-card`, `config-card`, `secret-card` | `run-card`, `config-propose`, `secret-request` and their settle events | the posting chat | the settle line | set while open |
-| `system` | a `thread-msg` from `system` (a flow-back line, a refusal note, a judge's note, D3's closing row) | its chat | the line, when the agent must act on it | none |
+| `system` | a `thread-msg` from `system` (a flow-back line, a refusal note, a judge's note) | its chat | the line, when the agent must act on it | none |
 | `merged`, `rollout` | `merged`, an open rollout | the issue's home | none | `merged` as today |
 | `digest` | the daily list of judge decisions (#1609) | `desk` | none | set |
 | `alert` | an event with `is_push()` and no chat (`blocked`, `stall`, `lane-dead`, `needs-human`, `host-busy`, …) | the issue's home, else `owner` | none | set |
 | `said` | an owner line copied from a chat (D2) | its chat | none | none |
 
 The issue's home is `thread::route::home` (D1): the attached chat that filed or queued the issue, unless its repo is
-`none`; else `desk` of the fleet. "Attached" is `orchestrator-attached` not followed by `orchestrator-detached`; from
-D4 a `thread-new` counts only as history. `to` is fixed by the log up to the row's seq, so a replay gives the same
+`none`; else `desk` of the fleet. "Attached" is `orchestrator-attached` not followed by `orchestrator-detached`. `to` is fixed by the log up to the row's seq, so a replay gives the same
 target. Delivery is at least once: a client keeps the last seq it applied, redraws by `key`, and skips `prompt` and
 `push` at or under its cursor.
 
@@ -214,7 +213,6 @@ No new store: a row is a pure function of the event log.
 | `orchestrator-attached`, `orchestrator-detached` | a client's attach and detach | today; D2 adds `all`, `none`; D3 adopts an archived thread id |
 | `thread-msg` with `item` and `via: "client"` | `POST …/said` | D2 |
 | `thread-handoff` with `moved` | the `handoff-move` action | #1610 |
-| `thread-msg` from `system` with `closing: true`, then `thread-archive` with `by: migration` | D3's closing row, D4's stop | D3, D4 |
 
 Every event an orchestrator's command logs carries `thread` (from `DROVER_THREAD`, D1); `home` reads it. An issue
 filed before D1, or by a thread nobody adopted, goes to `desk`.

@@ -7,6 +7,7 @@ pub mod access;
 pub mod accounts;
 pub mod acp;
 pub mod action;
+pub mod agent_time;
 pub mod agents;
 pub mod amend;
 pub mod arch;
@@ -14,6 +15,7 @@ pub mod autonomy;
 pub mod baseline;
 pub mod batch;
 pub mod breaker;
+pub mod callers;
 pub mod card;
 pub mod check;
 pub mod chore;
@@ -271,6 +273,13 @@ pub fn queue_change(ctx: &Ctx, cfg: &Config, fleet: &str, d: Value, via: Option<
     cfg.fleet(fleet)?;
     let events = working(&ctx.state)?;
     let mut q = queue::replay(&events, fleet);
+    if let Some(agent) = d
+        .at("by")
+        .as_str()
+        .filter(|b| d.at("op") == "add" && callers::is_agent(b))
+    {
+        return ask_to_queue(ctx, cfg, (fleet, &events, &q), &d, agent);
+    }
     queue::apply(&mut q, &d)?;
     for b in queue::refs(d.at("on"))
         .iter()
@@ -297,6 +306,46 @@ pub fn queue_change(ctx: &Ctx, cfg: &Config, fleet: &str, d: Value, via: Option<
         order.join(" ")
     };
     Ok(format!("{fleet} queue: {order}"))
+}
+
+fn ask_to_queue(
+    ctx: &Ctx,
+    cfg: &Config,
+    (fleet, events, q): (&str, &[Event], &[queue::Item]),
+    d: &Value,
+    agent: &str,
+) -> Result<String> {
+    let all = d
+        .at("issues")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64);
+    let issues: Vec<u64> = all.filter(|n| !q.iter().any(|i| i.issue == *n)).collect();
+    let Some(&n) = issues.first() else {
+        let order: Vec<String> = q.iter().map(|i| format!("#{}", i.issue)).collect();
+        return Ok(format!("{fleet} queue: {}", order.join(" ")));
+    };
+    let open = |e: &&Event| e.is("needs-decision", fleet, n) && e.data.get("queue").is_some();
+    let asked = |a: &Event| format!("asked the owner to queue #{n} ({})", a.str("id").unwrap_or_default());
+    if let Some(a) = events
+        .iter()
+        .rfind(open)
+        .filter(|a| events::closed(events, a).is_none())
+    {
+        return Ok(asked(a));
+    }
+    let title = gh::cached_title(ctx, fleet, n).map_or(String::new(), |t| format!(": {t}"));
+    let mut op = d.clone();
+    op.as_object_mut().map(|m| m.remove("by"));
+    op.put("issues", json!(issues)).put("check", json!(true));
+    let d = json!({"kind": "owner", "question": format!("{agent} asks to queue #{n}{title}"),
+        "options": ["queue", "no"], "queue": op, "asked": agent});
+    let ev = Event::new(ctx.now, fleet, Some(n), "needs-decision", d);
+    let ev = events::ask(&ctx.state, cfg, vec![ev], None)?
+        .pop()
+        .context("ask not logged")?;
+    Ok(asked(&ev))
 }
 
 /// `drover set` (and the page's model/effort dropdowns, with `via`): `wanted` is (key, new value).
@@ -499,7 +548,10 @@ pub fn orchestrator_answer(
         let v = gh::spec(ctx, r, cfg.fleet(fleet)?, fleet, n, false)?;
         Ok(flat(v.at("body").as_str().unwrap_or_default()).contains(&quote))
     };
-    let why = if owner_topic(&format!("{} {text}", ask.str("question").unwrap_or_default())) {
+    let held = callers::asked(&events, t).map(|a| format!("{a} wrote last in {t}"));
+    let why = if let Some(h) = &held {
+        h
+    } else if owner_topic(&format!("{} {text}", ask.str("question").unwrap_or_default())) {
         "it names an owner topic"
     } else if ask.data.get("extend").is_some() && text == "park" {
         "parking is the owner's"
@@ -729,6 +781,10 @@ pub(crate) fn answer_with(
 ) -> Result<()> {
     let events = working(&ctx.state)?;
     let (fleet, id) = (ask.fleet.as_str(), ask.str("id").unwrap_or_default());
+    if callers::is_agent(by) && ask.str("kind") != Some("routine") {
+        let why = format!("{id} waits for the owner: an outside agent answers routine asks only");
+        return gate::refused("OWNER_ASK", why);
+    }
     let last = (events.iter().rev()).find(|e| e.kind == "decision" && events::names(e, ask));
     let orchestrator = |b: &str| b.starts_with("orchestrator-");
     let change = |d: &&Event| {
@@ -767,6 +823,12 @@ pub(crate) fn answer_with(
         let spawn = *ask.val("spawn") != json!(false);
         gate::extend_ask(ctx, cfg, r, out, (fleet, n), (spawn, by))?;
     }
+    let queue = ask.data.get("queue").filter(|_| last.is_none());
+    if let Some(op) = queue.filter(|_| text == "queue") {
+        let mut op = op.clone();
+        op.put("by", json!(by)).put("asked", json!(ask.str("asked")));
+        queue_change(ctx, cfg, fleet, op, via)?;
+    }
     let mut d =
         json!({"id": id, "ask_seq": ask.seq, "choice": text, "by": by, "basis": basis, "note": note, "via": via});
     d.as_object_mut().iter_mut().for_each(|m| m.retain(|_, v| !v.is_null()));
@@ -780,7 +842,7 @@ pub(crate) fn answer_with(
         let d = json!({"thread": t, "from": "system", "text": text, "change": id});
         emit(&ctx.state, cfg, Event::new(ctx.now, fleet, None, "thread-msg", d))?;
     }
-    if extend.is_some() {
+    if extend.is_some() || queue.is_some() {
         return Ok(writeln!(out, "{fleet} {id}: {text}")?);
     }
     let why = via.map_or("answer", |_| "board");

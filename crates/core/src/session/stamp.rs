@@ -52,6 +52,9 @@ fn whose(cfg: &Config, labels: &std::collections::BTreeMap<String, String>) -> O
 
 fn stamp(ctx: &Ctx, events: &[Event], (fleet, issue): (&str, u64), agent: &str, mut d: Value) -> Result<bool> {
     let was = latest(events, agent);
+    if let Some(s) = pulse::shell(ctx, agent, d.at("state").as_str().unwrap_or_default())? {
+        d.put("shell", json!(s));
+    }
     let same = |k: &str| was.is_some_and(|e| e.val(k) == d.at(k));
     let busy = |v: &Value| v.as_str().is_some_and(|s| Status::word_of(s).busy());
     if same("state") && same("note") && same("cause")
@@ -154,7 +157,7 @@ pub fn on_event(ctx: &Ctx, cfg: &Config, r: &dyn Runner, w: &crate::shed::Wire, 
             stamp(ctx, &crate::events::working(&ctx.state)?, at, &e.name, d)
         }
         EventKind::Exited { code } => {
-            let open = pulse::update(ctx, &e.name, |p| *p = None)?.is_some_and(|p| p.turn_open);
+            let open = pulse::of(ctx, &e.name).is_some_and(|p| p.turn_open);
             let events = crate::events::working(&ctx.state)?;
             let last = status(&events, &e.name).unwrap_or(Status::Unreported);
             let note = latest(&events, &e.name).and_then(|e| e.str("note"));
@@ -175,7 +178,7 @@ pub fn on_event(ctx: &Ctx, cfg: &Config, r: &dyn Runner, w: &crate::shed::Wire, 
                     .pop()
                     .flatten()
             };
-            gone(
+            let stamped = gone(
                 ctx,
                 cfg,
                 at,
@@ -183,17 +186,18 @@ pub fn on_event(ctx: &Ctx, cfg: &Config, r: &dyn Runner, w: &crate::shed::Wire, 
                 &exit,
                 said,
                 json!({"why": "exited", "shed_seq": e.seq}),
-            )
+            );
+            pulse::update(ctx, &e.name, |p| *p = None)?;
+            stamped
         }
         EventKind::Killed => {
-            pulse::update(ctx, &e.name, |p| *p = None)?;
             let exit = Exit {
                 code: None,
                 cause: Cause::Killed,
                 note: None,
                 said: None,
             };
-            gone(
+            let stamped = gone(
                 ctx,
                 cfg,
                 at,
@@ -201,7 +205,9 @@ pub fn on_event(ctx: &Ctx, cfg: &Config, r: &dyn Runner, w: &crate::shed::Wire, 
                 &exit,
                 || None,
                 json!({"why": "killed", "shed_seq": e.seq}),
-            )
+            );
+            pulse::update(ctx, &e.name, |p| *p = None)?;
+            stamped
         }
         _ => Ok(false),
     }

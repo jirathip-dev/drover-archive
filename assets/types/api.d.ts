@@ -730,9 +730,13 @@ export type HostRoot = { path: string, state: string, free_gb?: number | null, }
  */
 export type HostRow = { ts: number, host: string, cpu_idle?: number | null, pressure?: number | null, swap_out?: number | null, mem_free_gb?: number | null, disk_free_gb?: number | null, lanes: number, 
 /**
- * Percent of the CPUs drover's own processes used, on the main host only.
+ * Percent of one core drover's own processes used, on the main host only.
  */
 own_cpu?: number | null, 
+/**
+ * `own_cpu` by subcommand (`drive`, `serve`, …), each in percent of one core.
+ */
+own_procs: { [key in string]: number }, 
 /**
  * MB per `host::groups` group, only while `/live?tab=host` was seen in the last 2 min (else no `ps` walk).
  */

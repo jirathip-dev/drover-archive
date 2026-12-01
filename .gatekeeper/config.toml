@@ -12,7 +12,8 @@ projects = ["web"]
 install = "npm --prefix web ci --no-audit --no-fund"
 
 [off]
-"core/cap" = "#1812: drover has no line cap; size is watched by arch.toml size rules and hotspots"
+"rust/test" = "#2093: local/test-1..4 run the whole suite on nextest in four shards with their own slow lists; one 300 s run would only repeat them"
+"rust/doctest" = "#2093: no doc comment in crates/ holds a code block (one /// line per item, .drover/rules.md); the run would build the workspace to test nothing"
 
 [budgets]
 "core/arch" = 600
@@ -47,14 +48,14 @@ platform = "linux"
 [legs.ui-webkit]
 platform = "linux"
 
-[pin]
-version = "1.6.0"
-aarch64-apple-darwin = "99d6195d6e933d5c15f9bd7953cb9dbc1a6e0127e7d679e59d8a099906bd43df"
-x86_64-unknown-linux-gnu = "508ab5f1d83933d9956d81e1902fc7b1a51fb8fde2c32b264f8e5b861c77ba0e"
-
 [tests]
 budget_secs = 2
 soak = ["crates/cli/tests/perf.rs", "crates/cli/tests/perf/**", "crates/cli/tests/soak.rs", "crates/cli/tests/screen_hub.rs", "crates/cli/tests/phone_timings.rs", "crates/cli/tests/handover_soak.rs"]
 
 [rust]
 unsafe_crates = ["drover-sys"]
+
+[pin]
+version = "1.9.0"
+aarch64-apple-darwin = "2024729f9b0127cb89a52c096088011bf12bac3de3c5539a2850e3359eb9be4a"
+x86_64-unknown-linux-gnu = "e37b8f5259e4be82295bc3142be308b05a3e53f72fca342968509d48fd922cb7"
