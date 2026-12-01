@@ -27,7 +27,6 @@ pub fn role_prompt(role: &str) -> &'static str {
         ),
         "lesson" => include_str!("../roles/lesson.md"),
         "triage" => include_str!("../roles/triage.md"),
-        "scope" => include_str!("../roles/scope.md"),
         "deps" => concat!(include_str!("../roles/impl.md"), "\n", include_str!("../roles/deps.md")),
         "prune" => concat!(
             include_str!("../roles/impl.md"),
@@ -49,8 +48,7 @@ fn lane_prompt(f: &Fleet, role: &str) -> String {
 }
 
 fn prompt_kind<'a>(f: &'a Fleet, role: &'a str) -> &'a str {
-    let own =
-        matches!(role, "lesson" | "triage" | "deps" | "prune" | "scope") || role == "verify" && f.family(role) == "rev";
+    let own = matches!(role, "lesson" | "triage" | "deps" | "prune") || role == "verify" && f.family(role) == "rev";
     if own {
         role
     } else {
@@ -497,11 +495,6 @@ fn brief(
                     ""
                 }
         }
-        _ if p.role == "scope" => format!(
-            include_str!("../roles/brief-scope.md"),
-            fleet = p.lane.split(':').next().unwrap_or_default(),
-            integration = integration
-        ),
         _ if p.role == "triage" => format!(
             include_str!("../roles/brief-triage.md"),
             fleet = p.lane.split(':').next().unwrap_or_default(),
@@ -956,7 +949,7 @@ pub fn dirty_past(r: &dyn Runner, wt: &Path, kept: Option<&str>) -> Option<Strin
     }
 }
 
-fn progressed(
+pub(crate) fn progressed(
     now: u64,
     stall: u64,
     events: &[Event],
@@ -1171,8 +1164,7 @@ fn start(
         crate::shed::ready(&on, &bt.0.wire, o.dry_run)?;
     }
     let acp_id = bt.0.acp.clone().context(crate::config::NO_RUNTIME)?;
-    let n = round(&working(&ctx.state)?, fleet, issue, &p);
-    let labels = labels(&p, f, n);
+    let labels = labels(&p, f, round(&working(&ctx.state)?, fleet, issue, &p));
     let offline = placed
         .as_ref()
         .and_then(|pl| pl.refusal.clone())
@@ -1393,7 +1385,7 @@ fn start(
     let mut sha = None;
     let (note, history);
     let brief_text = {
-        let iss = crate::scope::spec(ctx, base, (f, fleet, issue), role)?;
+        let iss = crate::gh::spec(ctx, base, f, fleet, issue, true)?;
         if on.machine.is_some() && !on.exists(&Path::new(&local).join(".git")) {
             ok(r, "sh", &["-c", &clone_sh(&f.repo, &f.integration, &local)])?;
         }
@@ -1567,7 +1559,8 @@ fn start(
             d.put("runtime", json!("shed-acp"))
                 .put("acp", json!(agent.id))
                 .put("guard", json!(guard.word()))
-                .put("version", json!(agent.installed.as_ref().map(|i| &i.version)));
+                .put("version", json!(agent.installed.as_ref().map(|i| &i.version)))
+                .put("keys", json!(agent.keys));
             let confirmed = kicked.as_ref().is_ok_and(|c| *c);
             d.put("confirmed", json!(confirmed))
                 .put("error", json!(kicked.as_ref().err().map(|e| format!("{e:#}"))))

@@ -42,10 +42,14 @@ pub struct Event {
 
 impl Event {
     pub fn new(ts: u64, fleet: &str, issue: Option<u64>, kind: &str, data: Value) -> Event {
-        let data = match data {
+        let mut data = match data {
             Value::Object(m) => m,
             _ => Map::new(),
         };
+        let issue = issue.or_else(|| data.get("issue").and_then(Value::as_u64));
+        for own in ["seq", "ts", "fleet", "issue", "type"] {
+            data.remove(own);
+        }
         Event {
             seq: 0,
             ts,
@@ -466,11 +470,13 @@ pub struct IssueState {
 /// Per-issue state, keyed by (fleet, issue).
 pub type States = BTreeMap<(String, u64), IssueState>;
 
-/// The newest `spawn` of `agent` (the lane fold's, for a cached log).
+/// The newest `spawn` of `agent` (by the agent index, for a cached log).
 pub fn last_spawn<'a>(events: &'a [Event], agent: &str) -> Option<&'a Event> {
     let spawn = |e: &&Event| e.kind == "spawn" && e.str("agent") == Some(agent);
     match cached(events) {
-        Some(l) => l.lane_at.iter().rev().filter_map(|i| events.get(*i)).find(spawn),
+        Some(l) => (l.agents.get(agent).into_iter().flatten().rev())
+            .filter_map(|i| events.get(*i))
+            .find(spawn),
         None => events.iter().rfind(spawn),
     }
 }
@@ -983,9 +989,7 @@ pub fn with_states<T>(events: &[Event], f: impl FnOnce(&States) -> T) -> T {
 
 pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
     for e in events {
-        let Some(n) = e.issue.filter(|n| *n != crate::scope::LANE) else {
-            continue;
-        };
+        let Some(n) = e.issue else { continue };
         let new = || IssueState {
             fleet: e.fleet.clone(),
             issue: n,

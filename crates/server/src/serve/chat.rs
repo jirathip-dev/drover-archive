@@ -489,17 +489,6 @@ pub fn file(ctx: &Ctx, events: &[Event], id: &str, name: &str, demo: bool) -> Op
     conductor::inside(ctx, &Config::kept(ctx).ok()?, id, p)
 }
 
-pub(super) fn attachments(name: &str, data: &str) -> Result<Vec<(String, Vec<u8>)>> {
-    let mut names = name.split('/').map(|n| n.replace(char::is_control, ""));
-    let decode = |d| {
-        Ok((
-            names.next().unwrap_or_default(),
-            B64.decode(d).context("a file is not base64")?,
-        ))
-    };
-    data.split(',').filter(|d| !d.is_empty()).map(decode).collect()
-}
-
 pub fn post(
     ctx: &Ctx,
     r: &dyn Runner,
@@ -512,7 +501,15 @@ pub fn post(
     let id = g("t");
     match g("op") {
         "new" | "say" | "queue" | "steer" => {
-            let files = attachments(g("name"), g("data"))?;
+            let mut names = g("name").split('/').map(|n| n.replace(char::is_control, ""));
+            let data = g("data").split(',').filter(|d| !d.is_empty());
+            let decode = |d| {
+                Ok((
+                    names.next().unwrap_or_default(),
+                    B64.decode(d).context("a file is not base64")?,
+                ))
+            };
+            let files = data.map(decode).collect::<Result<Vec<_>>>()?;
             let all: Vec<&str> = files.iter().map(|f| f.0.as_str()).collect();
             let all = all.join(", ");
             let text = or(g("text").trim().is_empty(), &all, g("text"));
@@ -891,9 +888,12 @@ pub(super) fn drawn(ctx: &Ctx, events: &[Event], e: &Event, row: &crate::thread:
     wire(&msg_body(ctx.now, id, &m, true, None).block())
 }
 
-pub(super) fn owner_cards(ctx: &Ctx, events: &[Event], paired: bool) -> Vec<Value> {
+pub(super) fn owner_cards(ctx: &Ctx, events: &[Event], paired: bool, flying: impl Fn(&str) -> bool) -> Vec<Value> {
     let all = crate::events::of_kind(events, &["config-propose", "secret-request"]);
     let card = |e: &Event| {
+        if e.kind == "config-propose" && flying(e.str("id").unwrap_or_default()) {
+            return None;
+        }
         let m = owner_card(ctx, events, e).filter(|m| m.answer.is_none())?;
         Some(wire(
             &msg_body(ctx.now, e.str("thread").unwrap_or_default(), &m, paired, None).block(),

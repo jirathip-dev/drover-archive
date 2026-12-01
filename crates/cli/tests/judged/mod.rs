@@ -15,9 +15,13 @@ fn catalog(cmd: &[&str]) -> String {
 }
 
 fn judged_fake(help: &str, cmd: &[&str]) -> Fake {
+    judged_on(help, &catalog(cmd))
+}
+
+fn judged_on(help: &str, agents: &str) -> Fake {
     spawn_fake()
         .reply("shed help run", help)
-        .reply("shed agents --json", &catalog(cmd))
+        .reply("shed agents --json", agents)
         .reply("shed run", "")
         .reply("shed send", "")
         .reply("shed wait", "")
@@ -315,4 +319,52 @@ fn drover_set_puts_a_role_on_any_agent() {
     let cfg = drover::config::Config::load(&c.config).unwrap();
     let rev = &cfg.fleet["sendmeter"].role["rev"];
     assert_eq!((rev.agent.as_deref(), rev.harness.as_str()), (Some("fake-acp"), ""));
+}
+
+#[test]
+fn the_test_run_reads_the_execute_keys_shed_lists_for_the_agent() {
+    let req = json!({"tool_call": {"kind": "execute", "rawInput": {"CommandLine": "touch ran-shell", "Cwd": "/"}}});
+    let script = format!("printf '%s' '{req}' | $SHED_JUDGE >/dev/null; true");
+    let listed = |keys: Value| {
+        let mut c: Value = serde_json::from_str(&catalog(&["sh", "-c", &script])).unwrap();
+        c[0]["provider"]["execute"] = keys;
+        c.to_string()
+    };
+    let antigravity = listed(json!({"command_keys": ["CommandLine"], "cwd_keys": ["Cwd"]}));
+    let b = FakeShed::new();
+    ready(&b);
+    let c = acp_ctx("acp-probe-keys", &judged_config(&b.sock));
+    let spawn = |agents: &str, issue: &str| {
+        let f = judged_on(JUDGE, agents);
+        let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", issue, "impl"]);
+        let runs = f
+            .calls
+            .borrow()
+            .iter()
+            .filter(|c| c.contains("drover-probe-fake-acp --cwd"))
+            .count();
+        (code, out, runs)
+    };
+    let (code, out, runs) = spawn(&antigravity, "12");
+    assert!(code == 0 && runs == 1, "listed keys read the call: {code} {runs} {out}");
+    let log = log(&c);
+    let stamp = log.lines().rfind(|l| l.contains("\"agent-guard\"")).unwrap();
+    assert!(
+        stamp.contains("\"verdict\":\"guarded\"") && stamp.contains("CommandLine"),
+        "{stamp}"
+    );
+    let (code, out, runs) = spawn(&listed(json!({"command_keys": ["Command"]})), "13");
+    assert!(
+        code == 3 && runs == 1 && out.contains("REFUSED ACP_UNGUARDED") && out.contains("unreadable"),
+        "changed keys test again, and these miss the call: {code} {runs} {out}"
+    );
+    let b = FakeShed::new();
+    ready(&b);
+    let c = acp_ctx("acp-probe-no-keys", &judged_config(&b.sock));
+    let f = judged_fake(JUDGE, &["sh", "-c", &script]);
+    let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl"]);
+    assert!(
+        code == 3 && out.contains("REFUSED ACP_UNGUARDED") && out.contains("unreadable"),
+        "no keys listed: today's list misses CommandLine: {out}"
+    );
 }

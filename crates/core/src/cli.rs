@@ -209,14 +209,6 @@ enum Cmd {
         note: Option<String>,
     },
     #[command(
-        about = "A scope lane's issue draft as the owner's ask: approve files it and queues it with its marks, drop files nothing, a typed note revises it"
-    )]
-    Draft(crate::scope::Draft),
-    #[command(
-        about = "A scope lane's line that is no issue (a question, not a bug, a duplicate, already fixed, a stuck fleet): its answer ends the request, nothing filed"
-    )]
-    Settle(crate::scope::Settle),
-    #[command(
         about = "Orchestrators and the owner: rewrite the issue body as the current spec with the owner-decided amendment, the old text folded; re-runs the PR's failed spec checks"
     )]
     Amend(crate::amend::Args),
@@ -637,9 +629,8 @@ enum Cmd {
         #[arg(help = "#1694: judge one shed permission request (shed's `judge` policy) on stdin")]
         #[arg(long)]
         acp: bool,
-        #[arg(help = "An agent's test run: record each request in this folder and deny it")]
-        #[arg(long, requires = "acp")]
-        probe: Option<PathBuf>,
+        #[command(flatten)]
+        judge: crate::acp::Judge,
     },
     #[command(hide = true, about = "A provider's status line: the lane's fleet and issue")]
     Statusline,
@@ -955,6 +946,11 @@ enum ServeCmd {
     Pending,
     #[command(about = "The paired devices and the days until each expires (a year after its last use)")]
     Devices,
+    #[command(about = "#1657: outside agents' keys (name, scope, made, last used, state); only their hash is kept")]
+    Keys {
+        #[command(subcommand)]
+        cmd: Option<crate::callers::KeysCmd>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1252,7 +1248,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
         Cmd::Hosts {
             cmd: Some(c @ (HostsCmd::Report | HostsCmd::Watch)),
         } => crate::link::watch::answer(r, matches!(c, HostsCmd::Watch), stdin, out)?,
-        Cmd::Hook { acp: true, probe, .. } => run_acp(ctx, r, out, stdin, probe.as_deref())?,
+        Cmd::Hook { acp: true, judge, .. } => run_acp(ctx, r, out, stdin, &judge)?,
         Cmd::Hook { role, .. } => run_hook(ctx, r, out, stdin, role.as_deref() == Some("rev"))?,
         Cmd::Statusline => crate::usage::statusline(&crate::config::env("DROVER_LANE").unwrap_or_default(), out),
         Cmd::LaneEvent { kind, data } => lane_event(ctx, &kind, serde_json::from_str(&data)?),
@@ -1439,26 +1435,15 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
         Cmd::Serve {
             cmd: Some(ServeCmd::Devices),
             ..
-        } => {
-            for d in devices::load(ctx).into_iter().filter(|d| d.code.is_none()) {
-                let left = (d.used + devices::YEAR).saturating_sub(ctx.now);
-                if left > 0 {
-                    writeln!(out, "{} expires in {}d", d.label, left / 86_400)?;
-                }
-            }
-        }
+        } => devices::show(ctx, out)?,
+        Cmd::Serve {
+            cmd: Some(ServeCmd::Keys { cmd }),
+            ..
+        } => crate::callers::cli(ctx, out, cmd)?,
         Cmd::Serve {
             cmd: Some(ServeCmd::Pending),
             ..
-        } => devices::pending(ctx).iter().try_for_each(|d| {
-            writeln!(
-                out,
-                "{} {} {}m left",
-                d.code.as_deref().unwrap_or_default(),
-                d.label,
-                (d.created + 600 - ctx.now).div_ceil(60)
-            )
-        })?,
+        } => devices::show_pending(ctx, out)?,
         Cmd::Serve {
             export: Some(dir),
             demo,
@@ -1674,8 +1659,6 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                         (&crate::orchestrator::by(&by), None),
                     )?,
                 },
-                Cmd::Draft(d) => crate::scope::draft(ctx, &cfg, out, &d)?,
-                Cmd::Settle(a) => crate::scope::settle(ctx, &cfg, r, out, &a)?,
                 Cmd::Amend(a) => crate::amend::cli(ctx, &cfg, r, out, &a)?,
                 Cmd::Check => check::check(ctx, &cfg, r, out)?,
                 Cmd::Attach { repo, thread } => {
@@ -2180,6 +2163,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     {
                         d.put("design_thread", json!(t));
                     }
+                    crate::callers::stamp(ctx, &mut d);
                     writeln!(out, "{}", queue_change(ctx, &cfg, &fleet, d, None)?)?;
                     if let Some((p, issues)) = link {
                         let said = crate::epic::change(ctx, &cfg, r, &fleet, p, crate::epic::Op::Add { issues })?;
@@ -2260,10 +2244,11 @@ fn run_hook(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mut dyn Read
         }
         return Ok(());
     }
-    let (policy, heavy) = match hook::policy(ctx, r, &lane, reviewer, input.at("cwd").as_str()) {
+    let (mut policy, heavy) = match hook::policy(ctx, r, &lane, reviewer, input.at("cwd").as_str()) {
         Ok(p) => p,
         Err(cause) => return fail_closed(ctx, out, &input, &cause),
     };
+    policy.held = crate::callers::held(ctx, (policy.orchestrator, &thread), &input);
     let git = |d: &str, a: &[&str]| {
         runner::ok(r, "git", &[&["-C", d][..], a].concat())
             .ok()
@@ -2301,20 +2286,20 @@ fn run_acp(
     r: &dyn Runner,
     out: &mut dyn Write,
     stdin: &mut dyn Read,
-    probe: Option<&std::path::Path>,
+    judge: &crate::acp::Judge,
 ) -> Result<()> {
     let mut buf = String::new();
     let got = stdin
         .read_to_string(&mut buf)
         .map_err(|e| format!("its input is unreadable ({e})"));
-    let reason = match got.and_then(|_| crate::acp::answer(ctx, r, &buf, probe)) {
+    let reason = match got.and_then(|_| crate::acp::answer(ctx, r, &buf, judge)) {
         Ok(reason) => reason,
         Err(cause) => {
             lane_event(ctx, "hook-failed-closed", json!({"cause": cause}));
             Some(format!("REFUSED HOOK_FAILED_CLOSED: {cause}; fix it, or ask the owner"))
         }
     };
-    if let Some(why) = reason.as_ref().filter(|_| probe.is_none()) {
+    if let Some(why) = reason.as_ref().filter(|_| judge.probe.is_none()) {
         lane_event(ctx, "hook-denied", json!({"rule": why, "acp": true}));
     }
     writeln!(out, "{}", json!(crate::acp::Verdict::of(reason)))?;

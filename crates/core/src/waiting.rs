@@ -222,14 +222,11 @@ fn failed_start(events: &[Event], s: &IssueState) -> bool {
 /// The build lane's latest `drover turn` since its spawn and any extra round the owner gave.
 pub fn turn<'a>(events: &'a [Event], s: &IssueState) -> Option<&'a Event> {
     let sp = last_spawn(events, s.build.as_ref().and_then(|b| s.lanes.get(b))?)?;
-    let extended = events.iter().rfind(|e| e.is("round-extended", &s.fleet, s.issue));
+    let mine = crate::events::issue_events(events, &s.fleet, s.issue);
+    let extended = mine.iter().rfind(|e| e.kind == "round-extended");
     let at = extended.map_or(sp.ts, |e| e.ts.max(sp.ts));
-    let role = |e: &&Event| e.str("role") == s.build.as_deref() && e.ts >= at;
-    events
-        .iter()
-        .rev()
-        .filter(|e| e.is("turn-end", &s.fleet, s.issue))
-        .find(role)
+    let role = |e: &&Event| e.kind == "turn-end" && e.str("role") == s.build.as_deref() && e.ts >= at;
+    mine.into_iter().rev().find(role)
 }
 
 fn done_working(ctx: &Ctx, cfg: &Config, events: &[Event], session: Option<&Session>, t: &Event) -> bool {
@@ -1162,7 +1159,7 @@ pub fn undriven(log: &Log, s: &IssueState, f: &Fleet, pr: &Value, agents: &[Sess
         return None;
     }
     let (mut since, mut seen) = (s.last_ts, false);
-    for e in log.all.iter().filter(|e| e.kind == "drive-pass") {
+    for e in crate::events::of_kind(log.all, &["drive-pass"]) {
         seen |= e.fleet == s.fleet;
         for a in e.data.get("actions").and_then(Value::as_array).into_iter().flatten() {
             let code = a["code"].as_str().unwrap_or_default();
