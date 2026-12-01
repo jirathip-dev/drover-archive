@@ -10,7 +10,7 @@ Status: proposed 2026-12-01 (architect lane). Read on staging `2df5bde8`. Read `
 
 ## Question
 
-The report names one file, `crates/server/src/screens.rs`, and not for the first time. Its conversion is designed
+The report names one file, crates/server/src/screens.rs, and not for the first time. Its conversion is designed
 (`hotspots-2026-11-21/screens.md`, approved under #1548), filed (#1556) and ordered: on 2026-11-24 you put it
 behind the serve split's S1 (#1659), with the new API crate as its target. Nothing in that chain has started. Does
 the design still fit the file, and what takes the file off the list: the wait, or this issue's PR?
@@ -77,7 +77,7 @@ the design still fit the file, and what takes the file off the list: the wait, o
 
 ## Consequences
 
-- `crates/server/src/screens.rs` no longer exists, so it leaves the list at the next daily store after the merge.
+- crates/server/src/screens.rs no longer exists, so it leaves the list at the next daily store after the merge.
 - A new screen or action edits one area's file. A new helper file edits its area's file. A new area, which is
   rare, adds two lines to the router: its `mod` line and its entry in `AREAS`.
 - A new action a client may post still adds its name to the list in `manifest.rs` (five PRs since that file was

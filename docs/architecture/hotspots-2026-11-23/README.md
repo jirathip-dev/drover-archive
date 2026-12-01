@@ -19,7 +19,7 @@ This folder replaces `docs/architecture/hotspots-2026-11-21/screens.md`. Where t
 
 | file | merged PRs | conflict-predicted | update rounds | class | answer |
 |---|---|---|---|---|---|
-| `crates/server/src/screens.rs` | 49 | 447 | 15 | central list (two of them: the route of each screen, the handler of each action) | a folder, one file per area, behind a router that names no route and no action |
+| crates/server/src/screens.rs | 49 | 447 | 15 | central list (two of them: the route of each screen, the handler of each action) | a folder, one file per area, behind a router that names no route and no action |
 
 ## What the numbers say (staging 2df5bde8)
 
