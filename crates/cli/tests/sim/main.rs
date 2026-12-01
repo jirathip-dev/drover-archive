@@ -449,8 +449,13 @@ fn the_known_fleet_gives_exact_metrics() {
 
 #[test]
 fn a_metric_over_20_percent_worse_is_a_warning() {
-    let o = run_world(seeds::KNOWN, seeds::known(), STEPS + 1000, None);
-    let s = metrics::summary(&[o.metrics]);
+    let m = metrics::Metrics {
+        ci_wait: 600,
+        wasted: 1,
+        lanes: 1,
+        ..Default::default()
+    };
+    let s = metrics::summary(&[m]);
     let base = serde_json::json!({"seeds": 1, "metrics": {"ci_wait_min": 8.0, "supersedes_per_lane": 0.24,
         "wasted_spawns": 0.0, "idle_lane_min": 200.0}});
     let t = metrics::table(1, &s, Some(&base));
@@ -458,13 +463,13 @@ fn a_metric_over_20_percent_worse_is_a_warning() {
     assert_eq!(
         warns,
         [
-            "WARNING ci_wait_min: 8 -> 15 (+88%) against the last staging baseline",
+            "WARNING ci_wait_min: 8 -> 10 (+25%) against the last staging baseline",
             "WARNING wasted_spawns: 0 -> 1 (from 0) against the last staging baseline",
         ],
         "{t}"
     );
     assert!(
-        t.contains("| ci_wait_min | 15 | 8 |\n") && t.contains("| caps | 0 | - |\n"),
+        t.contains("| ci_wait_min | 10 | 8 |\n") && t.contains("| caps | 0 | - |\n"),
         "{t}"
     );
     let back: serde_json::Value = serde_json::from_str(&metrics::to_json(1, &s).to_string()).unwrap();
