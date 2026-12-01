@@ -74,14 +74,14 @@ fn a_spawn_behind_a_hung_shed_link_fails_within_its_bound_instead_of_waiting_for
 fn a_prompt_to_a_lane_behind_a_hung_shed_link_fails_within_its_bound() {
     let sh = FakeShed::new();
     sh.add(IMPL, json!({"fleet": "sendmeter", "issue": "12", "role": "impl"}));
-    let d = tmpdir("fault-prompt");
-    ctx(&d, &config(&sh));
-    drover::config::Config::load(&d.join("config/fleet.toml")).unwrap();
+    let c = ctx(&tmpdir("fault-prompt"), &config(&sh));
+    let cfg = drover::config::Config::load(&c.config).unwrap();
     sh.fault(Fault::Hang);
     let b = sh.shed();
     let err = within("prompt", move || {
         let f = Fake::default();
-        let r = drover::shed::With(&f, b);
+        let with = drover::shed::With(&f, b);
+        let r = drover::runner::Configured::of(&c, &with, &cfg);
         drover::term::reply(&r, IMPL, IMPL, "go on").map_err(|e| format!("{e:#}"))
     });
     assert!(err.unwrap_err().contains("no answer"));

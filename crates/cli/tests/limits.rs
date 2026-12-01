@@ -8,7 +8,30 @@ fn root() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
 }
 
+struct Meddle<'a>(&'a dyn drover::runner::Runner, std::path::PathBuf);
+
+impl drover::runner::Runner for Meddle<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
+        drover::config::Config::load(&self.1).unwrap();
+        self.0.run(prog, args)
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<drover::runner::Out> {
+        drover::config::Config::load(&self.1).unwrap();
+        self.0.run_in(prog, args, input)
+    }
+    fn sleep(&self, secs: u64) {
+        self.0.sleep(secs);
+    }
+    fn shed(&self) -> Option<drover::shed::Shed> {
+        self.0.shed()
+    }
+}
+
 fn remote_plan(name: &str, limits: &str) -> String {
+    remote_plan_beside(name, limits, None)
+}
+
+fn remote_plan_beside(name: &str, limits: &str, other: Option<&Path>) -> String {
     let conf = CONFIG.replace("[limits]\n", &format!("[limits]\n{limits}"));
     let c = ctx(
         &tmpdir(name),
@@ -29,7 +52,9 @@ fn remote_plan(name: &str, limits: &str) -> String {
         hosts: vec![("bazzite", &bazzite)],
     });
     let args = ["spawn", "sendmeter", "12", "impl", "--host", "bazzite", "--dry-run"];
-    let (code, out) = run(&c, &r, &args);
+    let meddled = other.map(|o| Meddle(&r, o.to_path_buf()));
+    let r: &dyn drover::runner::Runner = meddled.as_ref().map_or(&r, |m| m);
+    let (code, out) = run(&c, r, &args);
     assert_eq!(code, 0, "{out}");
     out
 }
@@ -41,6 +66,17 @@ fn ssh_connect_secs_sets_the_connect_timeout_a_spawn_plan_prints() {
     let set = remote_plan("limits-set", "ssh_connect_secs = 42\n");
     assert!(set.contains("ssh -oBatchMode=yes -oConnectTimeout=42 "), "{set}");
     assert!(!set.contains("-oConnectTimeout=10"), "{set}");
+}
+
+#[test]
+fn a_command_keeps_its_own_limits_while_another_config_loads_in_the_process() {
+    let other = ctx(
+        &tmpdir("limits-other"),
+        &CONFIG.replace("[limits]\n", "[limits]\nssh_connect_secs = 77\n"),
+    );
+    let plan = remote_plan_beside("limits-own", "ssh_connect_secs = 42\n", Some(&other.config));
+    assert!(plan.contains("ssh -oBatchMode=yes -oConnectTimeout=42 "), "{plan}");
+    assert!(!plan.contains("-oConnectTimeout=77"), "{plan}");
 }
 
 #[test]

@@ -45,7 +45,7 @@ pub struct Look {
 
 /// Host `r`'s look over wire `w`: `PROGRAM` as one `script`, else (a shed with no `script`, or the program failed) `ls` alone.
 pub fn fetch(r: &dyn Runner, w: &Wire) -> Result<Look> {
-    let limit = std::time::Duration::from_secs(crate::config::limits().shed_call_secs);
+    let limit = std::time::Duration::from_secs(r.limits().shed_call_secs);
     let scripted = crate::shed::script(r, w, PROGRAM, limit).ok().and_then(|s| s.result);
     if let Some(look) = scripted.and_then(|v| serde_json::from_value::<Look>(v).ok()) {
         return Ok(look);

@@ -659,10 +659,15 @@ fn a_shot_on_a_hung_disk_answers_504_and_the_board_stays_up() {
     };
     assert!(get("/").starts_with("HTTP/1.1 200"));
     let dir = shots.canonicalize().unwrap().to_string_lossy().into_owned();
-    assert!(drover::runner::hung(&dir, std::time::Duration::ZERO, |_| {
-        std::thread::sleep(std::time::Duration::from_secs(30));
-        None
-    }));
+    assert!(drover::runner::hung(
+        drover::config::Limits::fallback(),
+        &dir,
+        std::time::Duration::ZERO,
+        |_| {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            None
+        }
+    ));
     std::thread::scope(|sc| {
         let shot = sc.spawn(|| {
             let t = std::time::Instant::now();
@@ -674,7 +679,7 @@ fn a_shot_on_a_hung_disk_answers_504_and_the_board_stays_up() {
         let (png, took) = shot.join().unwrap();
         assert!(png.starts_with("HTTP/1.1 504"), "{png}");
         assert_time!(
-            took < drover::runner::probe_wait() + std::time::Duration::from_secs(1),
+            took < drover::runner::probe_wait(drover::config::Limits::fallback()) + std::time::Duration::from_secs(1),
             "{took:?}"
         );
     });

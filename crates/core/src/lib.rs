@@ -126,6 +126,11 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    /// This context's `[limits]`: its own fleet.toml's, else the defaults.
+    pub fn limits(&self) -> std::sync::Arc<config::Limits> {
+        config::Limits::of(&self.config)
+    }
+
     pub fn from_env() -> Ctx {
         let env = |k: &str, d: PathBuf| var(k).map_or(d, PathBuf::from);
         let root = var("DROVER_HOME").map_or_else(home, PathBuf::from);

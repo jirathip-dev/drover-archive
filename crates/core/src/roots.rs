@@ -29,7 +29,7 @@ pub fn state(events: &[Event], on: &On, name: &str, root: &Path) -> &'static str
     let mark =
         |e: &&Event| KINDS.contains(&e.kind.as_str()) && e.str("host") == Some(name) && e.str("root") == Some(&r);
     let mounted = match on.machine {
-        None if !crate::runner::answers(root) => return "unreachable",
+        None if !crate::runner::answers(on.r.limits(), root) => return "unreachable",
         None => root.is_dir() && std::fs::metadata(root).is_ok_and(|m| !m.permissions().readonly()),
         Some(_) => on
             .sh("test -d \"$1\" && test -w \"$1\"", root, "")
@@ -146,7 +146,7 @@ pub fn caches(ctx: &Ctx, cfg: &Config) -> String {
 pub fn answering(ctx: &Ctx, cfg: &Config) -> Vec<PathBuf> {
     local(ctx, cfg)
         .into_iter()
-        .filter(|r| crate::runner::answers(r))
+        .filter(|r| crate::runner::answers(&cfg.limits, r))
         .collect()
 }
 
@@ -158,11 +158,11 @@ pub fn skip(ctx: &Ctx, cfg: &Config, sp: &Event) -> Option<&'static str> {
     if root.is_none() && set.is_some_and(|h| !h.roots().is_empty()) {
         return Some("off-root");
     }
-    if root.is_some_and(|r| !crate::runner::answers(r)) {
+    if root.is_some_and(|r| !crate::runner::answers(&cfg.limits, r)) {
         return Some("root unreachable");
     }
     let wait = std::time::Duration::from_secs(cfg.limits.lane_read_secs);
-    let hung = crate::runner::hung(wt, wait, |d| {
+    let hung = crate::runner::hung(&cfg.limits, wt, wait, |d| {
         use std::os::unix::fs::MetadataExt;
         let dev = std::fs::metadata(d).ok()?.dev();
         drop(std::fs::read(Path::new(d).join(".git")));
@@ -334,7 +334,7 @@ fn restart(
             .map(|h| h.home)
             .filter(|_| on.machine.is_some());
         let local = under(&f.local, home.as_deref()).display().to_string();
-        let hung = on.machine.is_none() && !crate::runner::answers(root);
+        let hung = on.machine.is_none() && !crate::runner::answers(r.limits(), root);
         let mut lost = vec![];
         for e in &mine {
             let (wt, agent) = (
