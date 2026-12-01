@@ -6,6 +6,8 @@ const LIVE: u64 = 3;
 const QUEUED: u64 = 60;
 const BLOCKED: usize = 20;
 const HISTORY: u64 = 50_000;
+const IDLE_PASS: f64 = 2.5;
+const BUSY_PASS: f64 = 6.0;
 const OTHERS: [&str; 11] = [
     "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet", "kilo",
 ];
@@ -136,14 +138,12 @@ fn pass_cpu(busy: bool, runs: u64) -> (f64, Vec<f64>, f64) {
 
 #[test]
 fn a_drive_pass_on_an_idle_and_a_busy_fleet_reports_its_cpu() {
-    for (busy, what) in [
-        (false, "idle fleet (20 merged issues, 50,000 events on them; 11 more fleets configured, empty)"),
-        (true, "busy fleet (60 queued, 20 of them blocked, 5 open PRs on idle lanes; 11 more fleets queued alike with 3 live lanes each; 50,000 events on open issues)"),
+    for (busy, what, times) in [
+        (false, "idle fleet (20 merged issues, 50,000 events on them; 11 more fleets configured, empty)", IDLE_PASS),
+        (true, "busy fleet (60 queued, 20 of them blocked, 5 open PRs on idle lanes; 11 more fleets queued alike with 3 live lanes each; 50,000 events on open issues)", BUSY_PASS),
     ] {
         let (cpu, t, cal) = pass_cpu(busy, 5);
-        report(&format!(
-            "#2058 perf: one drive pass, {what}: {cpu:.0} ms of CPU (median of {t:?}); this runner's 3 parses of the log: {cal:.0} ms"
-        ));
+        budget(&format!("#2058 one drive pass, {what}"), cpu, &t, cal, times);
     }
 }
 
