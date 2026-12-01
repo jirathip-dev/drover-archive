@@ -272,7 +272,11 @@ pub fn queue_change(ctx: &Ctx, cfg: &Config, fleet: &str, d: Value, via: Option<
     cfg.fleet(fleet)?;
     let events = working(&ctx.state)?;
     let mut q = queue::replay(&events, fleet);
-    if let Some(agent) = d.at("by").as_str().filter(|b| d.at("op") == "add" && callers::is_agent(b)) {
+    if let Some(agent) = d
+        .at("by")
+        .as_str()
+        .filter(|b| d.at("op") == "add" && callers::is_agent(b))
+    {
         return ask_to_queue(ctx, cfg, (fleet, &events, &q), &d, agent);
     }
     queue::apply(&mut q, &d)?;
@@ -310,7 +314,12 @@ fn ask_to_queue(
     d: &Value,
     agent: &str,
 ) -> Result<String> {
-    let all = d.at("issues").as_array().into_iter().flatten().filter_map(Value::as_u64);
+    let all = d
+        .at("issues")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64);
     let issues: Vec<u64> = all.filter(|n| !q.iter().any(|i| i.issue == *n)).collect();
     let Some(&n) = issues.first() else {
         let order: Vec<String> = q.iter().map(|i| format!("#{}", i.issue)).collect();
@@ -318,7 +327,11 @@ fn ask_to_queue(
     };
     let open = |e: &&Event| e.is("needs-decision", fleet, n) && e.data.get("queue").is_some();
     let asked = |a: &Event| format!("asked the owner to queue #{n} ({})", a.str("id").unwrap_or_default());
-    if let Some(a) = events.iter().rfind(open).filter(|a| events::closed(events, a).is_none()) {
+    if let Some(a) = events
+        .iter()
+        .rfind(open)
+        .filter(|a| events::closed(events, a).is_none())
+    {
         return Ok(asked(a));
     }
     let title = gh::cached_title(ctx, fleet, n).map_or(String::new(), |t| format!(": {t}"));
@@ -328,7 +341,9 @@ fn ask_to_queue(
     let d = json!({"kind": "owner", "question": format!("{agent} asks to queue #{n}{title}"),
         "options": ["queue", "no"], "queue": op, "asked": agent});
     let ev = Event::new(ctx.now, fleet, Some(n), "needs-decision", d);
-    let ev = events::ask(&ctx.state, cfg, vec![ev], None)?.pop().context("ask not logged")?;
+    let ev = events::ask(&ctx.state, cfg, vec![ev], None)?
+        .pop()
+        .context("ask not logged")?;
     Ok(asked(&ev))
 }
 

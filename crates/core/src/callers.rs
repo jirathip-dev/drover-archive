@@ -42,18 +42,31 @@ impl Key {
 pub fn add(ctx: &Ctx, name: &str, scope: Scope) -> Result<String> {
     let ok = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
     if name.len() > 24 || !name.starts_with(ok) || !name.chars().all(|c| ok(c) || c == '-') {
-        return refused("BAD_VALUE", format!("key name {name:?}: a-z, 0-9 and `-`, at most 24, not starting with `-`"));
+        return refused(
+            "BAD_VALUE",
+            format!("key name {name:?}: a-z, 0-9 and `-`, at most 24, not starting with `-`"),
+        );
     }
     let _g = crate::devices::lock();
     let mut all = crate::db::try_list::<Key>(&ctx.state, "callers")?;
     if all.iter().any(|k| k.name == name) {
-        return refused("KEY_EXISTS", format!("a key named {name} was made before: a name is used once"));
+        return refused(
+            "KEY_EXISTS",
+            format!("a key named {name} was made before: a name is used once"),
+        );
     }
     let secret: String = random(32)?.iter().map(|b| format!("{b:02x}")).collect();
     let secret = format!("dmcp_{secret}");
     let hash = sha256(secret.as_bytes());
     let (name, now) = (name.to_string(), ctx.now);
-    all.push(Key { name: name.clone(), hash, scope, created: now, used: 0, revoked: None });
+    all.push(Key {
+        name: name.clone(),
+        hash,
+        scope,
+        created: now,
+        used: 0,
+        revoked: None,
+    });
     crate::db::store(&ctx.state, "callers", &all)?;
     let d = json!({"name": name, "scope": scope, "by": "owner"});
     append(&ctx.state, &Event::new(now, "drover", None, "mcp-key-added", d))?;
@@ -65,7 +78,10 @@ pub fn revoke(ctx: &Ctx, name: &str) -> Result<()> {
     let _g = crate::devices::lock();
     let mut all = crate::db::try_list::<Key>(&ctx.state, "callers")?;
     let Some(k) = all.iter_mut().find(|k| k.name == name) else {
-        return refused("NO_SUCH_KEY", format!("no key named {name}: `drover serve keys` lists them"));
+        return refused(
+            "NO_SUCH_KEY",
+            format!("no key named {name}: `drover serve keys` lists them"),
+        );
     };
     if k.revoked.is_some() {
         return Ok(());

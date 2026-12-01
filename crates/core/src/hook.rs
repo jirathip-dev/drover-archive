@@ -873,7 +873,9 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
         return Some("REFUSED OWNER_ONLY: only the owner pairs or unpairs devices, never a lane (#288)".into());
     }
     if r.first() == Some(&"serve") && r.get(1) == Some(&"keys") {
-        return Some("REFUSED OWNER_ONLY: only the owner makes, lists or revokes an agent's key, never a lane (#1657)".into());
+        return Some(
+            "REFUSED OWNER_ONLY: only the owner makes, lists or revokes an agent's key, never a lane (#1657)".into(),
+        );
     }
     if matches!(
         (r.first(), r.get(1)),
@@ -958,7 +960,11 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
     if !orchestrator && r.first() == Some(&"card") {
         return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator posts run cards (#538)".into());
     }
-    if let Some(a) = p.held.as_deref().filter(|_| r.first() == Some(&"spawn") || group(r).is_some()) {
+    if let Some(a) = p
+        .held
+        .as_deref()
+        .filter(|_| r.first() == Some(&"spawn") || group(r).is_some())
+    {
         return Some(format!(
             "REFUSED OWNER_ONLY: {a} wrote last in this thread: `drover {}` waits for the owner's line there, or post \
              a run card (#1657)",

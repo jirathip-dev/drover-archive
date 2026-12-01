@@ -1478,10 +1478,19 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
             None => {
                 writeln!(out, "{:<24}  SCOPE  MADE        LAST USED   STATE", "NAME")?;
                 for k in callers::list(ctx) {
-                    let used = if k.used == 0 { "never".into() } else { crate::lesson::ymd(k.used / 86_400) };
+                    let used = if k.used == 0 {
+                        "never".into()
+                    } else {
+                        crate::lesson::ymd(k.used / 86_400)
+                    };
                     let scope = if k.scope == callers::Scope::Act { "act" } else { "read" };
                     let made = crate::lesson::ymd(k.created / 86_400);
-                    writeln!(out, "{:<24}  {scope:<5}  {made}  {used:<10}  {}", k.name, k.state(ctx.now))?;
+                    writeln!(
+                        out,
+                        "{:<24}  {scope:<5}  {made}  {used:<10}  {}",
+                        k.name,
+                        k.state(ctx.now)
+                    )?;
                 }
             }
         },
@@ -2217,7 +2226,9 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                         d.put("design_thread", json!(t));
                     }
                     let thread = crate::config::env("DROVER_THREAD").filter(|_| d.at("op") == "add");
-                    if let Some(a) = thread.and_then(|t| Some(callers::asked(&working(&ctx.state).ok()?, &t)?.to_string())) {
+                    if let Some(a) =
+                        thread.and_then(|t| Some(callers::asked(&working(&ctx.state).ok()?, &t)?.to_string()))
+                    {
                         d.put("by", json!(a));
                     }
                     writeln!(out, "{}", queue_change(ctx, &cfg, &fleet, d, None)?)?;
@@ -2305,7 +2316,9 @@ fn run_hook(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mut dyn Read
         Err(cause) => return fail_closed(ctx, out, &input, &cause),
     };
     if policy.orchestrator && !thread.is_empty() && hook::names_drover(&input) {
-        policy.held = working(&ctx.state).ok().and_then(|ev| callers::asked(&ev, &thread).map(String::from));
+        policy.held = working(&ctx.state)
+            .ok()
+            .and_then(|ev| callers::asked(&ev, &thread).map(String::from));
     }
     let git = |d: &str, a: &[&str]| {
         runner::ok(r, "git", &[&["-C", d][..], a].concat())
