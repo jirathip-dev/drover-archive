@@ -1403,7 +1403,7 @@ dependencies = [
 [[package]]
 name = "shed-proto"
 version = "0.0.0"
-source = "git+https://github.com/jirathip-dev/shed?tag=client-v6.0#a38e1612bafd00df760de3afc87bf3a94f6469bf"
+source = "git+https://github.com/jirathip-dev/shed?rev=20ec5257174b98571e282e2d7892186cc832d13a#20ec5257174b98571e282e2d7892186cc832d13a"
 dependencies = [
  "serde",
  "serde_json",

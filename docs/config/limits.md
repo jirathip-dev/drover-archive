@@ -21,6 +21,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `sweep_remote` | `true` | the scratch sweep runs on every enabled remote host too |
 | `stray_roots` | `["/tmp", "$TMPDIR"]` | where `drover clean` looks for stray build folders and temp dirs |
 | `min_free_mem_gb` | `2.0` | spawn refuses MEM_LOW under this many GB of free + inactive memory; `[hosts.<n>]` may set its own |
+| `usage_reserve_pct` | `90` | drive starts no new lane on a login once a usage window shed reports is this percent used, nor while it draws paid extra usage unless the owner allowed it (LOGIN_NEEDED) |
 | `effort` | `unset` | default reasoning effort for roles that set none |
 | `ask_default_minutes` | `30` | a routine ask filed before #1813 unanswered this long takes its recommended option |
 | `promote_after_merges` | `10` | after this many merges into a fleet's integration branch since the last nudge, drover nudges a promotion to main (0 = off) |
