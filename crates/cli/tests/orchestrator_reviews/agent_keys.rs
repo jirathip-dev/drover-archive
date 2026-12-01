@@ -216,8 +216,8 @@ fn a_held_thread_sends_its_orchestrators_answer_to_the_owner_and_refuses_group_v
         (code, out.as_str()),
         (3, "REFUSED OWNER_ASK: mcp-grok wrote last in t1; ask the owner\n")
     );
-    let to_owner = kinds(&c, "ask-owner");
-    assert_eq!((to_owner.len(), to_owner[0].str("id")), (1, Some("q1")));
+    let routed = kinds(&c, "ask-owner");
+    assert_eq!((routed.len(), routed[0].str("id")), (1, Some("q1")));
     assert!(kinds(&c, "decision").is_empty());
     for cmd in [
         "drover hosts off build-2",
