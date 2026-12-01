@@ -203,6 +203,27 @@ fn done_today_and_the_backlog_come_in_pages_of_100_with_their_filters() {
         .all(|p| p.rsplit('.').next().unwrap().parse::<u64>().unwrap().is_multiple_of(2)));
 }
 
+#[test]
+fn an_event_logged_in_the_same_second_shows_live_and_stays_off_an_earlier_page() {
+    let c = ctx(&tmpdir("pages-same-second"), CONFIG);
+    let mut log = verdicts(NOW, 3);
+    log.push(Event::new(
+        NOW,
+        "sendmeter",
+        Some(7),
+        "verdict",
+        json!({"verdict": "PASS", "round": 2}),
+    ));
+    write_log(&c, &log);
+    let f = Fake::default();
+    let s = Server::new(&c, &f, Some("127.0.0.1:7777".into()));
+    let live = get(&s, "/screens/events");
+    assert!(find(&live, "e-4").is_some(), "{live}");
+    let older = get(&s, &format!("/screens/events?before={NOW}"));
+    assert!(find(&older, "e-4").is_none(), "{older}");
+    assert!(find(&older, "e-3").is_some(), "{older}");
+}
+
 fn next(r: &mut BufReader<std::net::TcpStream>) -> Vec<Value> {
     let mut line = String::new();
     loop {
