@@ -4,7 +4,7 @@ use crate::runner::Runner;
 use crate::session::{stamp, Cause, Exit, Life, Seen, Session, Sessions, Status};
 use crate::Ctx;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 #[derive(Debug, Default, Clone)]
@@ -14,7 +14,7 @@ pub struct Lane {
     /// Agent name: the shed session's name.
     pub name: String,
     pub issue: Option<u64>,
-    /// impl | rev | design | orchestrator, or `other` when drover did not spawn it.
+    /// impl | rev | design, or `other` when drover did not spawn it.
     pub role: String,
     pub harness: String,
     pub model: Option<String>,
@@ -37,8 +37,6 @@ pub struct Lane {
     pub worktree: Option<String>,
     /// Its workspace root, from the spawn.
     pub root: Option<String>,
-    /// An orchestrator's chat thread (`t6`); with no session it is `asleep`.
-    pub thread: Option<String>,
     /// The runtime it was spawned in (`shed` | `shed-acp`), from its spawn: never the config's now.
     pub runtime: String,
     /// Where it runs, as every surface shows it: its host while 2+ hosts are enabled (`air`, or empty).
@@ -52,7 +50,6 @@ pub enum LaneState {
     Dead(Option<Cause>),
     Parked,
     Held(Vec<u64>),
-    Asleep,
     Owner,
 }
 
@@ -63,14 +60,13 @@ impl Default for LaneState {
 }
 
 impl LaneState {
-    /// The word shown: working | blocked | idle | done | unknown | dead | parked | held by #N | asleep.
+    /// The word shown: working | blocked | idle | done | unknown | dead | parked | held by #N.
     pub fn word(&self) -> String {
         match self {
             LaneState::Live(s) => s.word().into(),
             LaneState::Dead(_) => "dead".into(),
             LaneState::Parked => "parked".into(),
             LaneState::Held(on) => format!("held by {}", crate::queue::hashes(on)),
-            LaneState::Asleep => "asleep".into(),
             LaneState::Owner => "waiting-owner".into(),
         }
     }
@@ -110,8 +106,8 @@ pub fn join(
     let by_name = |n: &str| crate::events::last_spawn(events, n);
     let (mut out, mut seen) = (vec![], BTreeSet::new());
     let starts = crate::events::of_kind(events, &["orchestrator-start"]).into_iter();
-    let mut cs: BTreeMap<&str, &Event> = starts.filter_map(|e| Some((e.str("agent")?, e))).collect();
-    for a in sessions.live() {
+    let orchestrators: BTreeSet<&str> = starts.filter_map(|e| e.str("agent")).collect();
+    for a in sessions.live().filter(|a| !orchestrators.contains(a.name.as_str())) {
         let mut l = Lane {
             name: a.name.clone(),
             state: LaneState::Live(a.status().unwrap_or(Status::Unreported)),
@@ -135,8 +131,6 @@ pub fn join(
                 }
                 continue;
             }
-        } else if let Some(e) = cs.remove(a.name.as_str()) {
-            l = orchestrator(events, e, l);
         } else {
             l.fleet = a.labels.get("fleet").filter(|f| cfg.fleet.contains_key(*f)).cloned();
             l.role = "other".into();
@@ -168,7 +162,6 @@ pub fn join(
             ));
         }
     }
-    out.extend(cs.into_values().map(|e| orchestrator(events, e, Lane::default())));
     for l in &mut out {
         let mark = |e: &&Event| matches!(e.kind.as_str(), "spawn" | "lane-closed" | "lane-kept-dirty");
         let last = crate::events::of_agent(events, &l.name).into_iter().rfind(mark);
@@ -186,7 +179,9 @@ fn ended(events: &[Event], sessions: &Sessions, sp: &Event) -> Option<Exit> {
         Seen::Here(s) => match s.life {
             Life::Exited { code, last } => Some(Exit {
                 code,
-                cause: logged.as_ref().map_or(Cause::of(code, last), |x| x.cause),
+                cause: logged
+                    .as_ref()
+                    .map_or(Cause::of(code, last, s.note.as_deref()), |x| x.cause),
                 note: s.note.clone(),
                 said: logged.and_then(|x| x.said),
             }),
@@ -205,7 +200,7 @@ pub fn closed(events: &[Event], sp: &Event) -> bool {
 
 /// The issue's active lane's health: one rule set for stall, never-started, dead and closed.
 pub fn health(ctx: &Ctx, cfg: &Config, events: &[Event], sessions: &Sessions, s: &IssueState) -> Health {
-    let Some((_, lane)) = s.active_lane() else {
+    let Some((role, lane)) = s.active_lane() else {
         return Health::Unknown;
     };
     let Some(sp) = last_spawn(events, lane) else {
@@ -216,13 +211,10 @@ pub fn health(ctx: &Ctx, cfg: &Config, events: &[Event], sessions: &Sessions, s:
     }
     let live = match sessions.seen(lane, sp.str("machine")) {
         Seen::Unreachable => return Health::Unknown,
-        Seen::Absent if ctx.now < sp.ts + crate::stall::START_SECS => return Health::Unknown,
-        Seen::Absent => return Health::Dead(stamp::exit(events, lane)),
-        Seen::Here(x) if x.key_refused() => {
-            return Health::Stalled {
-                since: stamp::since(events, lane).unwrap_or(sp.ts).max(sp.ts),
-            }
+        Seen::Absent if !crate::clock::reached(ctx.now, sp.ts + crate::stall::START_SECS, "start") => {
+            return Health::Unknown
         }
+        Seen::Absent => return Health::Dead(stamp::exit(events, lane)),
         Seen::Here(x) if held(events, x) => return Health::Fine,
         Seen::Here(x) => match x.status() {
             Some(st) => st,
@@ -231,7 +223,7 @@ pub fn health(ctx: &Ctx, cfg: &Config, events: &[Event], sessions: &Sessions, s:
     };
     let start = sp.ts;
     if live == Status::Unreported {
-        let due = ctx.now >= start + crate::stall::START_SECS;
+        let due = crate::clock::reached(ctx.now, start + crate::stall::START_SECS, "start");
         return if due {
             Health::NeverStarted { since: start }
         } else {
@@ -239,8 +231,10 @@ pub fn health(ctx: &Ctx, cfg: &Config, events: &[Event], sessions: &Sessions, s:
         };
     }
     let since = stamp::since(events, lane).unwrap_or(sp.ts).max(sp.ts);
-    let turned = crate::waiting::turn(events, s).is_some();
-    if live.quiet() && !turned && ctx.now >= since + cfg.limits.stall_minutes * 60 {
+    let turned = s.build.as_deref() == Some(role) && crate::waiting::turn(events, s).is_some();
+    let due =
+        || live == Status::Failed || crate::clock::reached(ctx.now, since + cfg.limits.stall_minutes * 60, "stall");
+    if live.quiet() && !turned && due() {
         return Health::Stalled { since };
     }
     Health::Fine
@@ -257,7 +251,8 @@ pub fn held(events: &[Event], a: &Session) -> bool {
 
 fn owner(events: &[Event], sp: &Event) -> bool {
     let mine = |e: &&Event| e.seq > sp.seq && e.fleet == sp.fleet && e.issue == sp.issue;
-    let asked = crate::events::open_asks(events).iter().any(mine);
+    let asked = (crate::events::open_asks(events).iter())
+        .any(|e| e.fleet == sp.fleet && sp.issue.is_some() && e.issue == sp.issue);
     let ended = events.iter().filter(mine).rfind(|e| e.kind == "turn-end");
     let ended = ended.filter(|t| matches!(t.str("state"), Some("blocked" | "need-input")));
     let answered = |t: &Event| {
@@ -307,7 +302,7 @@ impl Lane {
     }
     /// Its worktree's uncommitted files and unpushed commits, read on `r` when shown (never in a drive pass).
     pub fn unsaved(&self, r: &dyn Runner) -> Option<(u64, u64)> {
-        let wt = self.worktree.as_deref().filter(|_| self.thread.is_none())?;
+        let wt = self.worktree.as_deref()?;
         crate::spawn::unsaved(&self.on(r), Path::new(wt))
     }
     /// `r` on the lane's host.
@@ -345,19 +340,6 @@ fn from_spawn(e: &Event, l: Lane) -> Lane {
     }
 }
 
-fn orchestrator(events: &[Event], e: &Event, l: Lane) -> Lane {
-    let (id, mut l) = (e.str("thread").unwrap_or_default(), from_spawn(e, l));
-    let t = crate::events::of_kind(events, &["thread-new"])
-        .into_iter()
-        .find(|t| t.str("thread") == Some(id));
-    l.name = format!("{} · {id}", t.and_then(|t| t.str("title")).unwrap_or_default());
-    (l.role, l.thread) = ("orchestrator".into(), Some(id.into()));
-    if l.session.is_none() {
-        l.state = LaneState::Asleep;
-    }
-    l
-}
-
 /// Section order on the page; any other state (unknown) counts as idle.
 pub const SECTIONS: &[&str] = &[
     "blocked",
@@ -387,7 +369,6 @@ pub fn group(all: &[Lane], changed: impl Fn(&Lane) -> u64) -> Groups<'_> {
             section(l),
             l.fleet.is_none(),
             l.fleet.clone(),
-            l.role != "orchestrator",
             std::cmp::Reverse(changed(l)),
         )
     });
@@ -452,7 +433,12 @@ pub fn secret(l: &str) -> Option<&str> {
             let f = |x: usize| f64::from(u32::try_from(x).unwrap_or(u32::MAX));
             let n = f(v.chars().count());
             let bits: f64 = v.chars().map(|c| -(f(v.matches(c).count()) / n).log2() / n).sum();
-            let word = !has(v, u8::is_ascii_digit) || v.contains('_') && v == v.to_ascii_lowercase();
+            let id = v.contains(['-', '_'])
+                && v.split(['-', '_']).all(|w| {
+                    !w.is_empty()
+                        && (w.bytes().all(|b| b.is_ascii_lowercase()) || w.bytes().all(|b| b.is_ascii_digit()))
+                });
+            let word = id || !has(v, u8::is_ascii_digit) || v.contains('_') && v == v.to_ascii_lowercase();
             let code = v.contains(['(', '{', ' ']) || v.contains("::") || v.starts_with(['/', '~', '.', '$']);
             ((named(&l[..i]) || named(first) || bearer) && n >= 20.0 && bits >= 3.5 && !word && !code).then_some(v)
         })

@@ -97,7 +97,7 @@ fn the_tables_match_the_events_and_a_rebuild_gives_identical_rows() {
         let p = c.state.clone();
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         let ev = log(seed, 300, 1_000);
-        let cut = (seed * 13 % 300) as usize;
+        let cut = usize::try_from(seed * 13 % 300).unwrap();
         write(&p, &ev[..cut]);
         ev[cut..].iter().for_each(|e| append(&p, e).unwrap());
         same(&states(&p).unwrap(), &fold(&history(&p).unwrap()));
@@ -163,7 +163,7 @@ fn compaction_archives_old_done_issues_and_deletes_old_heartbeats() {
     }
     let (before, st) = (history(&p).unwrap(), states(&p).unwrap());
     let (code, out) = run(&c, &Fake::default(), &["archive-events"]);
-    assert_eq!((code, out.trim()), (0, "2 heartbeats deleted, 5 events archived"));
+    assert_eq!((code, out.trim()), (0, "2 heartbeats deleted, 6 events archived"));
     let kinds = |v: &[Event]| v.iter().map(|e| format!("{}{:?}", e.kind, e.issue)).collect::<Vec<_>>();
     let hot = kinds(&read(&p).unwrap());
     assert_eq!(
@@ -173,7 +173,6 @@ fn compaction_archives_old_done_issues_and_deletes_old_heartbeats() {
             "spawnSome(3)",
             "spawnSome(1)",
             "spawnSome(2)",
-            "mergedSome(2)",
             "drivenSome(3)"
         ],
         "the hot events and the archived lanes' newest events (the lane fold)"
@@ -203,6 +202,61 @@ fn compaction_archives_old_done_issues_and_deletes_old_heartbeats() {
     let (_, out) = run(&c, &Fake::default(), &["archive-events"]);
     assert_eq!(out.trim(), "0 heartbeats deleted, 0 events archived");
     assert_eq!(rows(&history(&p).unwrap()), rows(&kept));
+}
+
+#[test]
+fn a_merged_issue_is_archived_a_day_on_and_the_new_heartbeats_go_after_two() {
+    let d = tmpdir("compact-day");
+    let mut c = ctx(&d, "");
+    c.now = 100 * DAY;
+    let p = c.state.clone();
+    let spawn = |n: u64| json!({"role": "impl", "agent": format!("a-impl-{n}"), "branch": format!("issue-{n}")});
+    let at = |tenths: u64| tenths * DAY / 10;
+    let ev = [
+        Event::new(at(900), "a", Some(3), "spawn", spawn(3)),
+        Event::new(at(970), "a", Some(1), "spawn", spawn(1)),
+        Event::new(at(985), "a", Some(1), "merged", json!({})),
+        Event::new(at(992), "a", Some(2), "spawn", spawn(2)),
+        Event::new(at(995), "a", Some(2), "merged", json!({})),
+        Event::new(at(970), "a", Some(3), "kick-in-flight", json!({"why": "drive"})),
+        Event::new(at(970), "a", Some(3), "conflict-predicted", json!({"other": 0})),
+        Event::new(at(970), "a", None, "pass-slow", json!({"secs": 900})),
+        Event::new(at(990), "a", Some(3), "kick-in-flight", json!({"why": "drive"})),
+        Event::new(at(990), "a", Some(3), "conflict-predicted", json!({"other": 0})),
+        Event::new(at(990), "a", None, "pass-slow", json!({"secs": 900})),
+    ];
+    for e in &ev {
+        append(&p, e).unwrap();
+    }
+    let (code, out) = run(&c, &Fake::default(), &["archive-events"]);
+    assert_eq!((code, out.trim()), (0, "3 heartbeats deleted, 2 events archived"));
+    let kinds = |v: &[Event]| {
+        v.iter()
+            .map(|e| format!("{}{:?}@{}", e.kind, e.issue, e.ts))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        kinds(&drover::db::archived(&p).unwrap()),
+        [
+            format!("spawnSome(1)@{}", at(970)),
+            format!("mergedSome(1)@{}", at(985))
+        ],
+        "the issue merged 1.5 days ago is archived"
+    );
+    assert_eq!(
+        kinds(&history(&p).unwrap()),
+        [
+            format!("spawnSome(3)@{}", at(900)),
+            format!("spawnSome(1)@{}", at(970)),
+            format!("mergedSome(1)@{}", at(985)),
+            format!("spawnSome(2)@{}", at(992)),
+            format!("mergedSome(2)@{}", at(995)),
+            format!("kick-in-flightSome(3)@{}", at(990)),
+            format!("conflict-predictedSome(3)@{}", at(990)),
+            format!("pass-slowNone@{}", at(990)),
+        ],
+        "the heartbeats under 2 days old and the issue merged half a day ago stay"
+    );
 }
 
 #[test]

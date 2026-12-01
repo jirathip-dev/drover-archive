@@ -15,12 +15,13 @@ import or a device change is all or nothing) and **leases** (a lock can no longe
 
 | Table | What |
 |---|---|
-| `events` | the log: `seq`, `ts`, `fleet`, `issue`, `type`, the event's JSON, `archived`; indexed by (fleet, issue) and type |
-| `leases` | every lock and marker: `drive-<fleet>.lock`, `admit-<host>.lock`, `drive-<fleet>-<n>.lock`, `kick-<fleet>-<n>.lock` and `.again`, `spawn-<fleet>-<n>.pending`, `job-<fleet>-<i>.lock` (a job slot), `merge-<fleet>.lock` |
+| `events` | the log: `seq`, `ts`, `fleet`, `issue`, `type`, the event's JSON, `archived`; indexed by (fleet, issue, type), type, a fleet-level row's (type, fleet, seq) and a chat message's thread |
+| `leases` | every lock and marker: `drive-<fleet>.lock`, `admit-<host>.lock`, `drive-<fleet>-<n>.lock`, `kick-<fleet>-<n>.lock` and `.queued` (a kick waiting for its fleet's runner), `kicks-<fleet>.lock` (#1749: the fleet's one kick runner), `spawn-<fleet>-<n>.pending`, `job-<fleet>-<i>.lock` (a job slot), `merge-<fleet>.lock` |
 | `devices`, `push` | paired phones and web push subscriptions (were `serve/devices.json`, `webpush/subs.json`) |
 | `snapshot` | `board`: #337's reads; `archived`: the last compaction's stamp |
 | `processed` | #509: the trigger ids (`kick --id`: a verdict's sha, a decision) already driven, each driven once |
-| `issues`, `lanes`, `asks` | #978: the current state, one row per issue, lane (its latest `spawn`) and ask (with its ending), updated in the transaction that appends each event; `drover archive-events --rebuild` makes them again from every event |
+| `issues`, `lanes`, `asks` | #978: the current state, one row per issue, lane (its latest `spawn`, keyed by fleet, issue and agent) and ask (with its ending), updated in the transaction that appends each event; `drover archive-events --rebuild` makes them again from every event |
+| `pulses` | #1940: the newest event of each heartbeat key (kind, fleet, issue, agent, step), of each thread's messages and reads, and every `gone` stamp, by `seq`; written in the same transaction; `archive-events` drops a row whose event it moved |
 
 **Hot database and archive (#978):** `tick` runs `drover archive-events` once a day, after drive: `drive-pass`, `driven`
 and `kick` rows over 48 h are deleted; a merged or closed issue's events over 14 days old are appended to
@@ -28,6 +29,19 @@ and `kick` rows over 48 h are deleted; a merged or closed issue's events over 14
 issue's events and the last 14 days stay. `history` (`drover why`, `drover lesson digest`) reads the archive and
 the database together. A `build-cloned` event keeps its `cp` errors in `cache/build-cloned/<sha256>.txt` and names
 that file in `errors_ref`.
+
+**Two views of the log (#1940, `crates/core/src/view.rs`):** no read walks `events`. `events::working` fills its log
+from the tables first, then takes events only by `seq`, by issue or by kind (`db::view_sql`, `db::lanes_sql`; a test
+reads each statement's plan). The **working set**, the default on every thread, is the tail (the last 10,000 events),
+every event of an issue not done, the non-heartbeat events of an issue in the tail, the `pulses` rows, the kept kinds
+(`view::KEPT`, `ask-*`) of a done issue that is not settled, and every fleet-level event but heartbeats and the old
+messages of archived threads. The **live view** is the working set less two things: of the fleet-level history only
+the fact kinds (`view/facts.rs`: the queue, pauses, epics, roots, threads…), and of the done issues only those the
+caller shows; it adds the open asks. `status`, `waiting`, `board`, `next` and `queue ls` enter it with a guard at
+their top (`view::showing`, `view::live`); `view::whole()` keeps a thread on the working set. Drive's scan runs on
+both until its cut-over, acting on the working set's rows and logging one `view-disagree` per issue and pair of lines
+that differ (a log of at most 10,000 events skips it: both views hold every event there); `drover waiting
+--compare` prints the same difference.
 
 **Retry-safe side effects (#509, `crates/core/src/action.rs`):** spawn, supersede and merge log an `intent` with a
 stable `action_id` (`<fleet>#<issue>:<step>@<key>`; key: the head sha for a merge, the role and the issue's last
@@ -129,7 +143,7 @@ lane terminal call, on shed) and `gh` (cached GitHub reads).
 | `host`, `hosts` | host-load admission and live agents; multi-host placement ([hosts.md](hosts.md)) |
 | `access`, `usage` | a lane's MCP servers; the DeepSeek balance and the lanes' status line |
 | `hook` | the lanes' pre-tool hook |
-| `overlap` | conflict preview between open branches, `cap-check` |
+| `overlap` | conflict preview between open branches |
 | `serve`, `lanes`, `devices`, `webpush` | the phone page, its Lanes tab, paired devices, web push |
 | `doctor`, `protection` | read-only host and branch-protection checks |
 | `status` | the commit statuses drover posts on PR heads: `drover/review`, `drover/verify`, `drover/override` |
@@ -144,7 +158,7 @@ board shows (`Event` for events and asks, `IssueState`, `Waiting`, `HostSeen`, `
 `just types` writes it (`cargo test -p drover-server --features ts export_bindings`). The types follow serde's JSON:
 u64 is `number`, `Option<T>` is `field?: T | null`, `rename` and `flatten` as serde does them. CI regenerates the file
 and fails on any diff, then `serde_json_fits_the_types` type-checks the demo export's real payloads and each type's
-default with `tsc --noEmit --strict`, and `just types-lint` fails a hand-written copy of a generated type in the board's
+default with `tsc --noEmit --strict`, and local/ts-types (`.gatekeeper/gates/ts-types.toml`) fails a hand-written copy of a generated type in the board's
 TS: it imports them from `assets/types/api.d.ts`.
 
 ## Code rules
@@ -169,17 +183,14 @@ TS: it imports them from `assets/types/api.d.ts`.
   `#[must_use]` value and an `#[allow]` without a `reason`; `unsafe_code` is forbidden in every crate but
   `crates/sys` (`drover-sys`), which holds each OS call std has no safe form for, and the event log's shared
   append buffer, behind safe fns (`// SAFETY:` on each block, `unsafe_op_in_unsafe_fn` denied). Tests may unwrap, index and
-  print (`clippy.toml`; CI's second clippy pass allows them in test targets). `.drover/arch.toml` keeps processes in
-  `runner.rs`, the environment in `config.rs` and the clock and sleeps in `clock.rs`. Each ban has a fixture CI must
-  see fail: `scripts/lint-fixtures.sh rust|ts` (`ci/lint-fixtures/rust/`, `web/lint-fixtures/`).
-- **Size cap:** at most `line_cap` (in `ci/cap.toml`) formatted lines of non-test Rust under `src/` and `crates/*/src/` (tests
-  live in `crates/cli/tests/`), counted after `cargo fmt`. CI runs `drover cap-check --config ci/cap.toml`; a fleet can set its own
-  `line_cap` under `[fleet.<name>]`. Raising the cap needs the owner's OK in the cap issue (its q-number). The
-  commit that edits `ci/cap.toml` (or adds a `ci/cap.d/*.toml` raise; the highest `line_cap` wins) carries
-  `Cap: <old> → <new> (#issue, q<N>)`; on a PR, `cap-check --base` refuses a cap commit without it. `drover cap log`
-  prints the history from git.
+  print (gatekeeper's rust/clippy, with its pack's `clippy.toml`, allows them in test targets). `.drover/arch.toml` keeps
+  processes in `runner.rs`, the environment in `config.rs` and the clock and sleeps in `clock.rs`. gatekeeper's rust/bans
+  and ts/oxlint hold each ban's fixture (#1587).
+- **Size (#1812):** no repo-wide line cap: `.drover/arch.toml`'s per-file `[[size]]` rules and the weekly hotspots
+  issue watch size; each PR body states its `src/ net`. An old `cap_script`, `line_cap` or cap-script `premerge`
+  entry still loads, and drover never reads it.
 - **Rules file and PR body (#1484):** `drover lesson-check` fails a `.drover/rules.md` line that names no enforcer
-  and a file over 30 lines (`cap-check` no longer takes `rules`). `drover pr-body --file <body> --head <sha> [--base staging]`
+  and a file over 30 lines. `drover pr-body --file <body> --head <sha> [--base staging]`
   applies `turn done`'s `PR_BODY` rule to a file and exits 1 with the reason; neither needs a fleet config.
 - **Drive over time (#856):** a fix for a bug that shows only as drive runs pass after pass (a stuck tick, a lane
   never replaced, a hold that never lifts) adds its scenario to `crates/cli/tests/drive_sim.rs`: a fake clock,

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 pub const DEFAULT: &str = "~/.local/share/drover/work";
 /// The folder under a root holding its lanes' build caches.
 pub const BUILD: &str = ".build";
+pub(crate) const CACHE: &str = ".cache";
 const KINDS: [&str; 3] = ["root-eject", "root-gone", "root-back"];
 
 /// Host `name`'s roots in order, expanded under its `home`; none set: `def`.
@@ -92,6 +93,53 @@ pub fn local(ctx: &Ctx, cfg: &Config) -> Vec<PathBuf> {
         .find(|h| h.1.machine.is_none())
         .map_or("", |h| h.0.as_str());
     listed(cfg, name, None, &ctx.worktrees)
+}
+
+pub(crate) fn lane_caches(
+    ctx: &Ctx,
+    cfg: &Config,
+    f: &crate::config::Fleet,
+    placed: Option<&crate::hosts::Placed>,
+) -> Vec<(String, String)> {
+    let root = placed.map_or(ctx.worktrees.as_path(), |pl| pl.root.as_path());
+    let own = |k: &String| f.env.contains_key(k) || f.shared_cache.contains_key(k);
+    let here = placed.is_none_or(|pl| pl.machine.is_none());
+    (cache_env(cfg, root).into_iter())
+        .filter(|v| here && !own(&v.0))
+        .collect()
+}
+
+pub(crate) fn cache_env(cfg: &Config, root: &Path) -> Vec<(String, String)> {
+    let at = |n: &str| root.join(CACHE).join(n).display().to_string();
+    let size = cfg
+        .hosts
+        .values()
+        .find(|h| h.machine.is_none())
+        .and_then(|h| h.cache_size.clone());
+    let vars = size.map(|s| {
+        [
+            ("RUSTC_WRAPPER", "sccache".into()),
+            ("SCCACHE_DIR", at("sccache")),
+            ("SCCACHE_CACHE_SIZE", s),
+            ("npm_config_store_dir", at("pnpm")),
+        ]
+    });
+    vars.into_iter().flatten().map(|(k, v)| (k.into(), v)).collect()
+}
+
+/// #1641: a `shared cache <dir>: <GB> (kept)` line for each shared cache folder on this host's roots.
+pub fn caches(ctx: &Ctx, cfg: &Config) -> String {
+    let dirs = local(ctx, cfg)
+        .into_iter()
+        .flat_map(|r| ["sccache", "pnpm"].map(|n| r.join(CACHE).join(n)));
+    let line = |d: PathBuf| {
+        format!(
+            "shared cache {}: {:.2} GB (kept)\n",
+            d.display(),
+            crate::check::gb(crate::check::du(&d))
+        )
+    };
+    dirs.filter(|d| d.is_dir()).map(line).collect()
 }
 
 /// This host's roots whose listing answered this pass.

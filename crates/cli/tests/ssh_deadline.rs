@@ -41,12 +41,10 @@ fn every_ssh_drover_starts_is_bounded_by_a_deadline() {
     }
     let probe = "core/src/hosts/probe.rs: r.run_for(\"ssh\", &argv(a), \"\", Duration::from_secs(secs))";
     let config = "core/src/hosts.rs: let g = ok(self.r, \"ssh\", &[\"-G\", CM[1], m]).unwrap_or_default();";
-    let tunnel =
-        "core/src/proxy.rs: let n = r.detach(\"ssh\", &a, &ctx.state.with_file_name(format!(\"tunnel-{name}.log\")))?;";
     assert_eq!(
         seen,
-        [probe, config, tunnel],
-        "an ssh is started only by the host probe (its deadline), `ssh -G` (no connection) and the detached proxy tunnel; every other one goes through hosts::On::wrap, whose ssh runs by run_for"
+        [probe, config],
+        "an ssh is started only by the host probe (its deadline) and `ssh -G` (no connection); every other one goes through hosts::On::wrap, whose ssh runs by run_for"
     );
     let hosts = std::fs::read_to_string(root.join("core/src/hosts.rs")).unwrap();
     let routed = "        if let Some(m) = self.machine {\n            return self.remote(m, (p, a), ";
@@ -58,18 +56,18 @@ fn every_ssh_drover_starts_is_bounded_by_a_deadline() {
     let remote = hosts.split("    fn remote(").nth(1).unwrap();
     let remote = &remote[..remote.find("\n    }\n").unwrap()];
     assert!(
-        remote.contains("Some(l) => self.r.run_for(&p, &a, input, l)")
+        remote.contains("Some((l, until)) => self.r.run_until(&p, &a, input, l, until)")
             && remote.contains("None => self.r.run_in(&p, &a, input)")
             && !remote.contains("self.r.run("),
-        "On::remote runs a wrapped ssh by run_for with the limit its caller named, else by run_in with the runner's own"
+        "On::remote runs a wrapped ssh by run_until with the limit its caller named, else by run_in with the runner's own"
     );
     let pass = hosts.split("impl Runner for Pass<'_> {").nth(1).unwrap();
     let pass = &pass[..pass.find("\n}\n").unwrap()];
     assert!(
         pass.contains("self.call(prog, args, None, None)")
             && pass.contains("self.call(prog, args, Some(input), None)")
-            && pass.contains("self.call(prog, args, Some(input), Some(limit))"),
-        "a pass's run, run_in and run_for go through Pass::call"
+            && pass.contains("self.call(prog, args, Some(input), Some((limit, until)))"),
+        "a pass's run, run_in and run_until go through Pass::call"
     );
     let call = hosts.split("    fn call(").nth(1).unwrap();
     let call = &call[..call.find("\n    fn ").unwrap()];

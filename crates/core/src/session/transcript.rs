@@ -38,6 +38,7 @@ pub fn of(r: &dyn Runner, s: &super::Session, before: Option<u64>, n: Option<usi
         events: s.acp,
         before: before.filter(|_| s.acp),
         n: n.filter(|_| s.acp),
+        since: None,
     };
     let got: ReadResult = serde_json::from_value(crate::shed::call(r, &w, Method::Read, json!(p))?)?;
     Ok(if s.acp {
@@ -114,7 +115,7 @@ fn last_event(e: &EventKind) -> String {
     };
     match e {
         EventKind::ToolCall { title, status, .. } => format!("tool call {} ({status})", one(title)),
-        EventKind::Turn { prompt } => format!("turn {}", one(prompt)),
+        EventKind::Turn { prompt, .. } => format!("turn {}", one(prompt)),
         EventKind::Text { text } => format!("text {}", one(text)),
         EventKind::Reply { stop_reason, .. } => format!("reply ({stop_reason})"),
         k => serde_json::to_value(k)
@@ -124,8 +125,14 @@ fn last_event(e: &EventKind) -> String {
     }
 }
 
-/// Sessions `names`' last words on wire `w` over one connection, masked: each one's screen's last lines (where the bridge echoes the adapter's stderr) and its last ACP event.
+/// Sessions `names`' last words on wire `w`, masked: each one's screen's last lines (where the bridge echoes the adapter's stderr) and its last ACP event; the pass's look has them, else one connection reads them.
 pub fn last_words(r: &dyn Runner, w: &crate::shed::Wire, names: &[&str]) -> Vec<Option<String>> {
+    let look = super::look::cached(r, w).and_then(Result::ok);
+    let kept = look.as_ref().and_then(|l| l.words.as_ref());
+    if let Some(kept) = kept.filter(|k| names.iter().all(|n| k.contains_key(*n))) {
+        let one = |n: &&str| kept.get(*n).and_then(|s| words(s.text.as_deref(), s.event.as_ref()));
+        return names.iter().map(one).collect();
+    }
     let reads = |name: &&str| {
         let p = ReadParams {
             name: (*name).into(),
@@ -134,6 +141,7 @@ pub fn last_words(r: &dyn Runner, w: &crate::shed::Wire, names: &[&str]) -> Vec<
             events: false,
             before: None,
             n: None,
+            since: None,
         };
         let acp = ReadParams {
             lines: None,
@@ -146,16 +154,25 @@ pub fn last_words(r: &dyn Runner, w: &crate::shed::Wire, names: &[&str]) -> Vec<
     let qs: Vec<_> = names.iter().flat_map(reads).collect();
     let got = crate::shed::calls(r, w, &qs).unwrap_or_default().into_iter();
     let mut got = got.map(|g| serde_json::from_value::<ReadResult>(g.ok()?).ok());
+    let said = |e: &&Logged| {
+        !matches!(
+            e.kind,
+            EventKind::Usage(_) | EventKind::Session(_) | EventKind::Resources(_)
+        )
+    };
     names
         .iter()
-        .map(|_| words(got.next().flatten(), got.next().flatten()))
+        .map(|_| {
+            let (screen, acp) = (got.next().flatten(), got.next().flatten());
+            let last = acp.as_ref().and_then(|g| g.events.iter().rfind(said));
+            words(screen.as_ref().map(|g| g.text.as_str()), last)
+        })
         .collect()
 }
 
-fn words(screen: Option<ReadResult>, acp: Option<ReadResult>) -> Option<String> {
-    let screen = screen.map(|g| {
-        let mut lines: Vec<&str> = g
-            .text
+fn words(screen: Option<&str>, last: Option<&Logged>) -> Option<String> {
+    let screen = screen.map(|text| {
+        let mut lines: Vec<&str> = text
             .lines()
             .rev()
             .map(str::trim)
@@ -165,13 +182,7 @@ fn words(screen: Option<ReadResult>, acp: Option<ReadResult>) -> Option<String> 
         lines.reverse();
         lines.join(" | ")
     });
-    let said = |e: &&Logged| {
-        !matches!(
-            e.kind,
-            EventKind::Usage(_) | EventKind::Session(_) | EventKind::Resources(_)
-        )
-    };
-    let last = acp.and_then(|g| g.events.iter().rfind(said).map(|e| last_event(&e.kind)));
+    let last = last.map(|e| last_event(&e.kind));
     let parts: Vec<String> = [
         screen.filter(|s| !s.is_empty()).map(|s| format!("last output: {s}")),
         last.filter(|s| !s.is_empty()).map(|s| format!("last ACP: {s}")),
@@ -210,7 +221,7 @@ pub fn said(t: &Transcript) -> [Vec<String>; 3] {
     let mut ids = std::collections::BTreeSet::new();
     for e in ev {
         match &e.kind {
-            EventKind::Turn { prompt } => out[0].push(one(prompt)),
+            EventKind::Turn { prompt, .. } => out[0].push(one(prompt)),
             EventKind::Reply { text, .. } if !text.trim().is_empty() => out[1].push(one(text)),
             EventKind::ToolCall { id, title, kind, .. } if kind.as_deref() == Some("execute") && ids.insert(id) => {
                 out[2].push(one(title));

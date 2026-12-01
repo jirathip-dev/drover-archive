@@ -690,7 +690,7 @@ fn verdict_closes_the_reviewer_lane_unless_dirty_or_working() {
         let rev = json!({"role": "rev", "agent": REV, "worktree": w, "pane": REV, "runtime": "shed"});
         ev(&c, 20, 12, "spawn", rev);
         let f = d.join("verdict.md");
-        std::fs::write(&f, "FAIL\n1. blocking a.rs:1\nProof: spec\n> AC 1\n").unwrap();
+        std::fs::write(&f, "FAIL\n1. blocking [ac] a.rs:1\nProof: spec\n> AC 1\n").unwrap();
         let r = Fake::default()
             .reply("gh api repos/jirathip-dev/sendmeter/branches/issue-12", HEAD)
             .reply("gh api -X POST repos/jirathip-dev/sendmeter/statuses/", "{}")
@@ -965,4 +965,104 @@ fn clean_forgets_each_removed_worktree_on_the_build_machines_and_a_failed_forget
     assert_eq!(cleaned.len(), 2, "the failed forget does not stop the clean");
     let logged = cleaned.iter().find(|e| e.str("worktree") == Some(a.as_str())).unwrap();
     assert_eq!(logged.str("forget"), Some("exit 3: "));
+}
+
+fn merged_lane(c: &drover::Ctx, issue: u64, wt: &std::path::Path) -> String {
+    std::fs::create_dir_all(wt).unwrap();
+    let w = wt.to_string_lossy().into_owned();
+    let agent = format!("sendmeter-impl-{issue}");
+    let d = json!({"role": "impl", "agent": agent, "worktree": w, "pane": agent, "runtime": "shed"});
+    ev(c, 10, issue, "spawn", d);
+    ev(
+        c,
+        50,
+        issue,
+        "merged",
+        json!({"pr": "1", "merge_sha": "m", "into": "staging"}),
+    );
+    w
+}
+
+const LOCAL: &str = "git -C /tmp/does-not-matter/sendmeter";
+
+#[test]
+fn a_lane_folder_git_no_longer_lists_is_removed_and_pruned() {
+    let d = tmpdir("clean-unlisted");
+    let c = ctx(&d, CONFIG);
+    let _sh = shed(&c, &[]);
+    let wt = merged_lane(&c, 16, &c.worktrees.join("sendmeter/rev-16-r1"));
+    let r = Fake::default()
+        .once_err(
+            &format!("{LOCAL} worktree remove --force {wt}"),
+            128,
+            &format!("fatal: '{wt}' is not a working tree"),
+        )
+        .reply(&format!("git -C {wt} rev-list"), "0\n")
+        .reply("git -C", "");
+    let (code, out) = run(&c, &r, &["clean", "--yes"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains(&format!("removed {wt}")), "{out}");
+    assert!(!std::path::Path::new(&wt).exists(), "the folder is gone: {out}");
+    assert!(r.called(&format!("{LOCAL} worktree prune")), "{:?}", r.calls.borrow());
+    assert_eq!(kinds(&c, "clean"), 1);
+}
+
+#[test]
+fn a_lane_worktree_locked_initializing_with_no_live_agent_is_unlocked_and_removed() {
+    let d = tmpdir("clean-locked");
+    let c = ctx(&d, CONFIG);
+    let _sh = shed(&c, &[]);
+    let wt = merged_lane(&c, 17, &c.worktrees.join("sendmeter/issue-17"));
+    let r = Fake::default()
+        .once_err(
+            &format!("{LOCAL} worktree remove --force {wt}"),
+            128,
+            "fatal: cannot remove a locked working tree, lock reason: initializing\nuse 'remove -f -f' to override or unlock first",
+        )
+        .reply(&format!("git -C {wt} rev-list"), "0\n")
+        .reply("git -C", "");
+    let (code, out) = run(&c, &r, &["clean", "--yes"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains(&format!("removed {wt}")), "{out}");
+    assert!(
+        r.called(&format!("{LOCAL} worktree unlock {wt}")),
+        "{:?}",
+        r.calls.borrow()
+    );
+    assert_eq!(r.count(&format!("{LOCAL} worktree remove --force {wt}")), 2);
+    let all = read(&c.state).unwrap();
+    let logged = all.iter().find(|e| e.kind == "clean").unwrap();
+    assert_eq!(logged.str("unstuck"), Some("unlocked"), "{logged:?}");
+}
+
+#[test]
+fn a_failed_removal_never_suggests_a_clean_lane_that_refuses_the_lane() {
+    let d = tmpdir("clean-hint");
+    let root = d.join("internal");
+    std::fs::create_dir_all(root.join("sendmeter")).unwrap();
+    let c = ctx(
+        &d,
+        &format!("{CONFIG}\n[hosts.mini]\nroots = [\"{}\"]\n", root.display()),
+    );
+    let _sh = shed(&c, &[]);
+    let wt = merged_lane(&c, 18, &d.join("old/sendmeter/issue-18"));
+    let r = Fake::default()
+        .once_err(
+            &format!("{LOCAL} worktree remove --force {wt}"),
+            1,
+            "fatal: unable to remove: Permission denied",
+        )
+        .reply(&format!("git -C {wt} rev-list"), "0\n")
+        .reply("git -C", "");
+    let (_, out) = run(&c, &r, &["clean", "--orphans", "--yes"]);
+    let line = out
+        .lines()
+        .find(|l| l.starts_with(&format!("failed {wt}")))
+        .unwrap_or_else(|| panic!("{out}"));
+    let hint = line.split("→ drover ").nth(1).unwrap_or_else(|| panic!("{line}"));
+    let args: Vec<&str> = hint.split_whitespace().collect();
+    assert!(args.contains(&"--lane"), "{line}");
+    let (code, again) = run(&c, &r, &args);
+    assert!(!again.contains("UNSAFE_CLEAN"), "`{hint}` refuses the lane: {again}");
+    assert_eq!(code, 0, "{again}");
 }

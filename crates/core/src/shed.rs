@@ -16,7 +16,7 @@ pub fn git() -> String {
 }
 
 /// The oldest shed protocol drover accepts: any shed at or above it passes, whatever its build.
-pub const MIN_PROTOCOL: u32 = 1;
+pub const MIN_PROTOCOL: u32 = 5;
 
 /// The fix a `SHED_VERSION` refusal names: drover never installs shed.
 pub const UPDATE: &str = "update shed (it updates itself from its own releases and hands serve over)";
@@ -93,20 +93,38 @@ fn one(text: &str) -> Result<(Hello, Value)> {
 
 /// Doctor's `shed` line for the server on `w`: its version and protocol against drover's minimum, `✗` under it, `!` when it does not answer.
 pub fn line(r: &dyn Runner, w: &Wire) -> String {
-    let theirs = exchange(r, w, &[(Method::Ls, json!(proto::LsParams::default()))]).and_then(|t| one(&t));
+    let check = proto::ScriptParams {
+        check: true,
+        ..proto::ScriptParams::default()
+    };
+    let qs = [
+        (Method::Ls, json!(proto::LsParams::default())),
+        (Method::Script, json!(check)),
+    ];
+    let theirs = exchange(r, w, &qs).and_then(|t| answer(&t, 2));
+    let theirs = theirs.and_then(|(h, mut got)| {
+        let old = got.pop().is_none_or(|s| s.is_err());
+        got.pop().context("shed: connection closed")??;
+        Ok((h, old))
+    });
     match theirs {
         Ok(_) if unit(r).is_some_and(|a| a != "active") => {
             "✗ shed — server outside its service (shed.service not active) \
 → stop that shed serve, then systemctl --user reset-failed shed.service && systemctl --user start shed.service"
                 .into()
         }
-        Ok((h, _)) => {
+        Ok((h, old)) => {
             let other = on_path(r).filter(|b| b.build != h.build);
             let path = other.map_or(String::new(), |b| {
                 format!("; shed on PATH {} (serve hands over itself)", short(&b))
             });
+            let old = if old {
+                "; no `script` (an old build): each pass reads it with separate calls"
+            } else {
+                ""
+            };
             format!(
-                "✓ shed — server {}, drover needs protocol {MIN_PROTOCOL} or newer{path}",
+                "✓ shed — server {}, drover needs protocol {MIN_PROTOCOL} or newer{path}{old}",
                 side(&h)
             )
         }
@@ -119,6 +137,37 @@ pub fn line(r: &dyn Runner, w: &Wire) -> String {
         }
         Err(e) => format!("! shed: {e:#}"),
     }
+}
+
+/// The accounts shed keeps on `w` (`account.ls`).
+pub fn accounts(r: &dyn Runner, w: &Wire) -> Result<Vec<proto::Account>> {
+    let ls = json!(proto::AccountsParams::default());
+    Ok(serde_json::from_value(call(r, w, Method::AccountLs, ls)?)?)
+}
+
+/// Doctor's account rows from `account.ls` on `w`: per agent, its signed-in named accounts or `✗` with the `shed account add` line.
+pub fn account_rows(r: &dyn Runner, w: &Wire, agents: &std::collections::BTreeSet<String>) -> Vec<String> {
+    let all = match accounts(r, w) {
+        Ok(all) => all,
+        Err(e) if format!("{e:#}").starts_with("SHED_VERSION") => return vec![format!("✗ account — {e:#}")],
+        Err(e) => return vec![format!("! account — account.ls: {e:#}")],
+    };
+    let signed = |a: &&proto::Account| {
+        a.name != "default" && matches!(a.state, proto::AccountState::Ready | proto::AccountState::Limited)
+    };
+    agents
+        .iter()
+        .map(|id| {
+            let names: Vec<&str> = (all.iter().filter(|a| a.provider == *id).filter(signed))
+                .map(|a| a.name.as_str())
+                .collect();
+            if names.is_empty() {
+                format!("✗ account {id}: no signed-in named account → shed account add {id} <name>")
+            } else {
+                format!("✓ account {id}: {}", names.join(", "))
+            }
+        })
+        .collect()
 }
 
 fn on_path(r: &dyn Runner) -> Option<Hello> {
@@ -182,12 +231,31 @@ pub fn version_alert<T>(ctx: &Ctx, cfg: &Config, res: &Result<T>) -> Result<bool
 
 /// One call on a fresh connection (`hello`, then `m`): its result.
 pub fn call(r: &dyn Runner, w: &Wire, m: Method, params: Value) -> Result<Value> {
+    acted(&[(m, Value::Null)]);
     one(&exchange(r, w, &[(m, params)])?).map(|x| x.1)
 }
 
 /// Independent calls on one connection (`hello`, then each of `qs` in order): each one's result; a lost link or a refused `hello` fails them all.
 pub fn calls(r: &dyn Runner, w: &Wire, qs: &[(Method, Value)]) -> Result<Vec<Result<Value>>> {
+    acted(qs);
     answer(&exchange(r, w, qs)?, qs.len()).map(|x| x.1)
+}
+
+fn acted(qs: &[(Method, Value)]) {
+    let reads = |m: Method| matches!(m, Method::Script | Method::Hello) || m.in_script() == proto::Access::Read;
+    if !qs.iter().all(|q| reads(q.0)) {
+        crate::session::look::forget();
+    }
+}
+
+/// `program` run beside the terminals on `w` (`script`) within `timeout`: shed's reply; the only place drover sends `script`.
+pub fn script(r: &dyn Runner, w: &Wire, program: &str, timeout: Duration) -> Result<proto::ScriptResult> {
+    let p = proto::ScriptParams {
+        code: program.into(),
+        timeout: Some(timeout.as_secs_f64()),
+        ..proto::ScriptParams::default()
+    };
+    Ok(serde_json::from_value(call(r, w, Method::Script, json!(p))?)?)
 }
 
 fn exchange(r: &dyn Runner, w: &Wire, qs: &[(Method, Value)]) -> Result<String> {
@@ -290,6 +358,7 @@ launchctl kickstart \"gui/$(id -u)/dev.shed.serve\"";
 
 /// The `shed` CLI (ACP mode only: its bridge and prompt framing are shed's own); fails on a non-zero exit.
 pub fn cli(r: &dyn Runner, a: &[&str]) -> Result<Out> {
+    crate::session::look::forget();
     let o = r.run("shed", &argv(a))?;
     ensure!(
         o.code == 0,
@@ -299,14 +368,6 @@ pub fn cli(r: &dyn Runner, a: &[&str]) -> Result<Out> {
         o.stderr.trim()
     );
     Ok(o)
-}
-
-/// An agent's installed adapter command from `shed agents --json`: under `installed` since shed#129, else top level.
-pub fn adapter(r: &dyn Runner, id: &str) -> Result<Option<Vec<String>>> {
-    let agents: Value = serde_json::from_str(&cli(r, &["agents", "--json"])?.stdout)?;
-    let a = agents.as_array().into_iter().flatten().find(|a| a["id"] == id);
-    let a = a.map(|a| a.get("installed").unwrap_or(a));
-    Ok(a.and_then(|a| serde_json::from_value(a.get("cmd")?.clone()).ok()))
 }
 
 /// The kept events after `since` (shed keeps the last 1,000), read until the stream is quiet for `quiet`.
@@ -379,5 +440,8 @@ impl Runner for With<'_> {
     }
     fn shed(&self) -> Option<Shed> {
         Some(self.1.clone())
+    }
+    fn machine(&self) -> Option<&str> {
+        self.0.machine()
     }
 }

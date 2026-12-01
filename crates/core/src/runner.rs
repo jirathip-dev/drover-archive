@@ -10,6 +10,27 @@ pub struct Out {
     pub stderr: String,
 }
 
+/// How a watched call may end before its limit, and the one variable it adds to the child's environment.
+#[derive(Clone, Copy)]
+pub struct Until<'a> {
+    /// Asked between polls: true ends the call as timed out.
+    pub stop: &'a dyn Fn() -> bool,
+    /// A variable set in the child's environment.
+    pub env: Option<(&'a str, &'a std::path::Path)>,
+}
+
+fn never() -> bool {
+    false
+}
+
+impl Until<'_> {
+    /// A call that runs to its limit with nothing added.
+    pub const NEVER: Until<'static> = Until {
+        stop: &never,
+        env: None,
+    };
+}
+
 pub trait Runner: Sync {
     fn run(&self, prog: &str, args: &[String]) -> Result<Out>;
     fn run_in(&self, prog: &str, args: &[String], _input: &str) -> Result<Out> {
@@ -17,6 +38,9 @@ pub trait Runner: Sync {
     }
     fn run_for(&self, prog: &str, args: &[String], input: &str, _limit: Duration) -> Result<Out> {
         self.run_in(prog, args, input)
+    }
+    fn run_until(&self, prog: &str, args: &[String], input: &str, limit: Duration, _until: &Until) -> Result<Out> {
+        self.run_for(prog, args, input, limit)
     }
     fn sleep(&self, secs: u64) {
         crate::clock::sleep(std::time::Duration::from_secs(secs));
@@ -31,7 +55,18 @@ pub trait Runner: Sync {
         let st = here(&mut Command::new(prog)).args(args).status()?;
         Ok(st.code().or(st.signal().map(|s| 128 + s)).unwrap_or(1))
     }
+    fn attached_until(&self, prog: &str, args: &[String], limit: Duration, stop: &dyn Fn() -> bool) -> Result<i32> {
+        use std::os::unix::process::{CommandExt, ExitStatusExt};
+        let start = || Ok(here(&mut Command::new(prog)).args(args).process_group(0).spawn()?);
+        match settle_until(None, limit, stop, start)? {
+            Ended::Exited(st) => Ok(st.code().or(st.signal().map(|s| 128 + s)).unwrap_or(1)),
+            Ended::TimedOut | Ended::Busy => Ok(124),
+        }
+    }
     fn shed(&self) -> Option<crate::shed::Shed> {
+        None
+    }
+    fn machine(&self) -> Option<&str> {
         None
     }
     fn recheck(&self) -> bool {
@@ -144,10 +179,13 @@ impl Runner for Real {
         self.run_in(prog, args, "")
     }
     fn run_in(&self, prog: &str, args: &[String], input: &str) -> Result<Out> {
-        self.within(prog, args, input.as_bytes(), limit(prog, args))
+        self.within(prog, args, input.as_bytes(), limit(prog, args), &Until::NEVER)
     }
     fn run_for(&self, prog: &str, args: &[String], input: &str, limit: Duration) -> Result<Out> {
-        self.within(prog, args, input.as_bytes(), limit)
+        self.within(prog, args, input.as_bytes(), limit, &Until::NEVER)
+    }
+    fn run_until(&self, prog: &str, args: &[String], input: &str, limit: Duration, until: &Until) -> Result<Out> {
+        self.within(prog, args, input.as_bytes(), limit, until)
     }
     fn detach(&self, exe: &str, args: &[String], log: &std::path::Path) -> Result<u32> {
         let log = std::fs::File::options().create(true).append(true).open(log)?;
@@ -225,8 +263,8 @@ impl Real {
         let out = c.stdout.take().context("stdout")?;
         Ok(Box::new(Streamed(c, out)))
     }
-    /// `run_in` with bytes on stdin, killed (exit 124) once `limit` has passed.
-    pub fn within(&self, prog: &str, args: &[String], input: &[u8], limit: Duration) -> Result<Out> {
+    /// `run_in` with bytes on stdin, killed (exit 124) once `limit` has passed or `until` stops it.
+    pub fn within(&self, prog: &str, args: &[String], input: &[u8], limit: Duration, until: &Until) -> Result<Out> {
         use std::io::Write;
         use std::process::Stdio;
         debug_assert!(!in_request(), "#859: `{prog}` started on a board request");
@@ -247,23 +285,30 @@ impl Real {
                 ..Out::default()
             });
         }
-        let mut pipes = None;
+        let (mut pipes, mut pid) = (None, None);
         let end = crate::clock::instant() + limit;
         let start = || {
             use std::os::unix::process::CommandExt;
             let mut c = here(&mut Command::new(prog))
                 .args(args)
+                .envs(until.env)
                 .process_group(0)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
                 .with_context(|| format!("cannot run {prog}"))?;
+            pid = Some(c.id());
+            running().insert(c.id());
             let _ = c.stdin.take().map(|mut s| s.write_all(input));
             pipes = Some((drain(c.stdout.take()), drain(c.stderr.take())));
             Ok(c)
         };
-        let ended = settle(dir.map(String::as_str), limit, start)?;
+        let ended = settle_until(dir.map(String::as_str), limit, until.stop, start);
+        if let Some(p) = pid {
+            running().remove(&p);
+        }
+        let ended = ended?;
         let text = |b: std::sync::mpsc::Receiver<Vec<u8>>| {
             let left = end.saturating_duration_since(crate::clock::instant());
             let v = b.recv_timeout(left).ok()?;
@@ -290,6 +335,19 @@ impl Real {
     }
 }
 
+fn running() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<u32>> {
+    static RUNNING: std::sync::Mutex<std::collections::BTreeSet<u32>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    RUNNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// SIGKILL to the process group of every call still running here, as a pass ending on its deadline leaves none behind.
+pub fn kill_running() {
+    for p in running().iter() {
+        drover_sys::kill_group(*p);
+    }
+}
+
 /// The argv a `git` really gets (graft-blind: drover never sees a lane's baseline view); every other program's is unchanged.
 pub fn plain(prog: &str, args: &[String]) -> Vec<String> {
     let git = std::path::Path::new(prog).file_name().is_some_and(|n| n == "git");
@@ -297,7 +355,7 @@ pub fn plain(prog: &str, args: &[String]) -> Vec<String> {
     flag.into_iter().chain(args.iter().cloned()).collect()
 }
 
-/// Every call's time limit by the program's file name, unless `run_for` gives one: a call that hits it is killed and exits 124. - `security`, `codesign`: 10 s; they wait on the login Keychain, which can stop answering (11-08). - `git clone|fetch|pull|push`: 10 min; a large repo over the network. - `cp`, `rm`: 10 min; copying (spawn's build cache) or deleting a worktree's build folder of many GB. - `cargo`: 30 min; self-update's release build. - `ssh` through `hosts::On`: the limit of the command it carries; `hosts bootstrap`'s installs 30 min by `run_for`. - arch-check's `generate`: `gate_check_minutes` by `run_for`. - anything else: 60 s.
+/// Every call's time limit by the program's file name, unless `run_for` gives one: a call that hits it is killed and exits 124. - `security`, `codesign`: 10 s; they wait on the login Keychain, which can stop answering (11-08). - `git clone|fetch|pull|push`: 10 min; a large repo over the network. - `cp`, `rm`: 10 min; copying (spawn's build cache) or deleting a worktree's build folder of many GB. - `compact`: 10 min; its dry run mirrors the repo. - `cargo`: 30 min; self-update's release build. - `ssh` through `hosts::On`: the limit of the command it carries. - arch-check's `generate`: `gate_check_minutes` by `run_for`. - anything else: 60 s.
 pub fn limit(prog: &str, args: &[String]) -> Duration {
     let net = |w: &String| ["clone", "fetch", "pull", "push"].contains(&w.as_str());
     let name = std::path::Path::new(prog)
@@ -314,7 +372,7 @@ pub fn limit(prog: &str, args: &[String]) -> Duration {
     let secs = match &*name {
         "security" | "codesign" => 10,
         "git" if args.iter().any(net) => 600,
-        "cp" | "rm" => 600,
+        "cp" | "rm" | "compact" => 600,
         "cargo" => 1800,
         _ => 60,
     };
@@ -332,15 +390,15 @@ pub fn answers(dir: &std::path::Path) -> bool {
 }
 
 fn listed(dir: &str) -> String {
-    let load = crate::host::load().map_or("?".into(), |l| format!("{:.1}", l.0));
+    let idle = crate::host::idle().map_or("?".into(), |i| format!("{i:.0}%"));
     match probes().get(dir) {
         Some(p) if !p.done.load(std::sync::atomic::Ordering::Relaxed) => {
             format!(
-                "folder listing still running after {:.1} s at load {load}",
+                "folder listing still running after {:.1} s at cpu idle {idle}",
                 p.at.elapsed().as_secs_f64()
             )
         }
-        _ => format!("a call on its disk ran out of time; load {load}"),
+        _ => format!("a call on its disk ran out of time; cpu idle {idle}"),
     }
 }
 
@@ -583,6 +641,15 @@ impl Drop for Claim {
 
 /// `start` a call on `key` (None: no path) and watch it up to `limit`. At the limit its child is killed and abandoned, never waited on, and the caller gets `TimedOut` even when the child cannot die. No second call on `key` starts while one is in flight: it waits for it (within its own limit), or is `Busy` at once while an abandoned one lives.
 pub fn settle<P: Proc>(key: Option<&str>, limit: Duration, start: impl FnOnce() -> Result<P>) -> Result<Ended> {
+    settle_until(key, limit, &|| false, start)
+}
+
+fn settle_until<P: Proc>(
+    key: Option<&str>,
+    limit: Duration,
+    quit: &dyn Fn() -> bool,
+    start: impl FnOnce() -> Result<P>,
+) -> Result<Ended> {
     let end = crate::clock::instant() + limit;
     gone().retain_mut(|(c, _)| matches!(c.try_wait(), Ok(None)));
     let claim = match key.map(|k| Claim::take(k, end)) {
@@ -597,6 +664,9 @@ pub fn settle<P: Proc>(key: Option<&str>, limit: Duration, start: impl FnOnce() 
     {
         if let Some(st) = c.try_wait()? {
             return Ok(Ended::Exited(st));
+        }
+        if quit() {
+            break;
         }
         crate::clock::sleep(step.min(left));
         step = (step * 2).min(poll());

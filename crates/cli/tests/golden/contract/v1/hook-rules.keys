@@ -1,0 +1,5 @@
+fleet: string
+profile: string
+rules[].blocks: string
+rules[].id: string
+rules[].reason: string

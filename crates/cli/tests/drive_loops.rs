@@ -79,14 +79,14 @@ fn with_one_fleets_pass_hung_the_others_last_pass_advances_each_fast_step() {
         r.until_held();
         let step = std::fs::read_to_string(c.state.with_file_name("drive-slowfleet.lock.step")).unwrap();
         let started = |f: &str| {
-            let a = format!("'/opt/drover/bin/drover' drive {f} >>");
+            let a = format!("'/opt/drover/bin/drover' drive {f} --due >>");
             r.f.calls
                 .borrow()
                 .iter()
                 .filter(|l| l.starts_with("sh -c nohup") && l.contains(&a))
                 .count()
         };
-        for (i, k) in (0..4).enumerate() {
+        for (i, k) in (0..3).enumerate() {
             let now = at(&c, c.now + k * 30);
             let (code, out) = run_only(&now, &r, &["drive"]);
             assert_eq!(code, 0, "{out}");
@@ -164,12 +164,51 @@ fn a_hung_pass_ends_itself_at_pass_max_secs_and_names_its_step() {
         Some(124),
         "ended by its deadline after {secs:.1} s: {said}"
     );
-    assert!(secs < 4.0, "the pass ran {secs:.1} s past a 1 s limit");
+    assert_time!(secs < 4.0, "the pass ran {secs:.1} s past a 1 s limit");
     let ev = read(&c.state).unwrap();
     let slow = ev.iter().find(|e| e.kind == "pass-slow").expect("pass-slow logged");
     assert_eq!(slow.fleet, "sendmeter");
     assert_eq!(slow.str("step"), Some("closed issues"), "{:?}", slow.data);
     assert!(ev.iter().all(|e| e.kind != "drive-pass"), "it never finished");
+}
+
+#[test]
+fn a_hung_kick_ends_itself_at_pass_max_secs_and_logs_pass_slow() {
+    let d = tmpdir("loops-kick-deadline");
+    let c = ctx(&d, &CONFIG.replace("[limits]\n", "[limits]\npass_max_secs = 1\n"));
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let _sh = FakeShed::attached(&c);
+    let d12 = serde_json::json!({"role": "impl", "agent": "sendmeter-impl-12", "pane": "sendmeter-impl-12", "branch": "issue-12"});
+    drover::events::append(&c.state, &Event::new(c.now - 60, "sendmeter", Some(12), "spawn", d12)).unwrap();
+    let bin = d.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let gh = bin.join("gh");
+    std::fs::write(&gh, "#!/bin/sh\nexec sleep 5\n").unwrap();
+    std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let home = c.state.parent().unwrap().parent().unwrap();
+    let t = Instant::now();
+    let st = std::process::Command::new(env!("CARGO_BIN_EXE_drover"))
+        .args(["kick", "sendmeter", "12", "--why", "test", "--now"])
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("HOME", home)
+        .env("DROVER_HOME", home)
+        .env("FLEET_CONFIG", &c.config)
+        .env("FLEET_STATE", &c.state)
+        .env("FLEET_WORKTREES", &c.worktrees)
+        .output()
+        .unwrap();
+    let secs = t.elapsed().as_secs_f64();
+    let said = String::from_utf8_lossy(&st.stdout).into_owned() + &String::from_utf8_lossy(&st.stderr);
+    assert_eq!(
+        st.status.code(),
+        Some(124),
+        "ended by its deadline after {secs:.1} s: {said}"
+    );
+    assert_time!(secs < 4.0, "the kick ran {secs:.1} s past a 1 s limit");
+    let ev = read(&c.state).unwrap();
+    let slow = ev.iter().find(|e| e.kind == "pass-slow").expect("pass-slow logged");
+    assert_eq!((slow.fleet.as_str(), slow.issue), ("sendmeter", Some(12)));
+    assert_eq!(slow.str("step"), Some("kick #12"), "{:?}", slow.data);
 }
 
 #[test]
@@ -199,23 +238,14 @@ fn a_wake_starts_its_fleets_pass_within_a_second() {
     }
     let ms = t.elapsed().as_millis();
     assert_eq!(pass("sendmeter"), before.0 + 1, "the wake started sendmeter's pass");
-    assert!(ms < 1000, "sendmeter's pass started {ms} ms after its wake");
+    assert_time!(ms < 1000, "sendmeter's pass started {ms} ms after its wake");
     assert_eq!(pass("slowfleet"), before.1, "a wake starts its own fleet's pass only");
 }
 
 #[test]
 fn a_service_that_answers_a_wake_but_runs_no_pass_never_leaves_a_fleets_last_pass_stale() {
     let c = ctx(&tmpdir("loops-1625-deaf"), CONFIG);
-    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
-    let _sh = FakeShed::attached(&c);
-    let deaf = std::os::unix::net::UnixListener::bind(drover::service::sock(&c)).unwrap();
-    std::thread::spawn(move || {
-        for s in deaf.incoming().flatten() {
-            let mut line = String::new();
-            std::io::BufRead::read_line(&mut std::io::BufReader::new(&s), &mut line).ok();
-            std::io::Write::write_all(&mut &s, b"{\"pid\": 1}\n").ok();
-        }
-    });
+    let _sh = deaf(&c);
     assert!(drover::service::wake(&c, "sendmeter"), "the service answers a wake");
     let last = c.state.with_file_name("drive-sendmeter.last");
     let detached = "sh -c nohup '/opt/drover/bin/drover' drive sendmeter";
@@ -228,4 +258,167 @@ fn a_service_that_answers_a_wake_but_runs_no_pass_never_leaves_a_fleets_last_pas
     let (code, out) = run_only(&c, &r, &["drive"]);
     assert_eq!(code, 0, "{out}");
     assert_eq!(r.count(detached), 1, "a 15 min old pass: drive starts it itself: {out}");
+}
+
+fn deaf(c: &drover::Ctx) -> FakeShed {
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let sh = FakeShed::attached(c);
+    fake_service(c, 1);
+    sh
+}
+
+#[test]
+fn a_tick_skips_a_fleet_the_live_service_drove_within_the_tick_interval() {
+    let c = ctx(&tmpdir("loops-1802-tick"), CONFIG);
+    let _sh = deaf(&c);
+    let last = c.state.with_file_name("drive-sendmeter.last");
+    let detached = "sh -c nohup '/opt/drover/bin/drover' drive sendmeter";
+    let r = Fake::default().reply("sh -c nohup", "4321\n").reply("git -C", "");
+    std::fs::write(&last, (c.now - 240).to_string()).unwrap();
+    let (code, out) = run_only(&c, &r, &["tick"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(r.count(detached), 0, "driven by the service 4 min ago: {out}");
+    std::fs::write(&last, (c.now - 400).to_string()).unwrap();
+    let (code, out) = run_only(&c, &r, &["tick"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        r.count(detached),
+        1,
+        "older than the tick interval: the tick drives it: {out}"
+    );
+}
+
+#[test]
+fn a_pass_ended_by_its_deadline_leaves_no_process_it_started_alive() {
+    let d = tmpdir("loops-deadline-kill");
+    let c = ctx(&d, &CONFIG.replace("[limits]\n", "[limits]\npass_max_secs = 1\n"));
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let _sh = FakeShed::attached(&c);
+    let d12 = serde_json::json!({"role": "impl", "agent": "sendmeter-impl-12", "pane": "sendmeter-impl-12", "branch": "issue-12"});
+    drover::events::append(&c.state, &Event::new(c.now - 60, "sendmeter", Some(12), "spawn", d12)).unwrap();
+    let bin = d.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let pid = d.join("child.pid");
+    let gh = bin.join("gh");
+    std::fs::write(
+        &gh,
+        format!("#!/bin/sh\nsleep 30 &\necho $! > '{}'\nwait\n", pid.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let home = c.state.parent().unwrap().parent().unwrap();
+    let st = std::process::Command::new(env!("CARGO_BIN_EXE_drover"))
+        .args(["drive", "sendmeter"])
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("HOME", home)
+        .env("DROVER_HOME", home)
+        .env("FLEET_CONFIG", &c.config)
+        .env("FLEET_STATE", &c.state)
+        .env("FLEET_WORKTREES", &c.worktrees)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&st.stdout).into_owned() + &String::from_utf8_lossy(&st.stderr);
+    assert_eq!(st.status.code(), Some(124), "{said}");
+    let child = std::fs::read_to_string(&pid).expect("the pass started its call");
+    let alive = || {
+        let o = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", child.trim()])
+            .output()
+            .unwrap();
+        o.status.success() && !String::from_utf8_lossy(&o.stdout).trim_start().starts_with('Z')
+    };
+    let end = Instant::now() + Duration::from_secs(5);
+    while alive() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!alive(), "pid {} outlived its pass", child.trim());
+}
+
+fn self_cost(c: &drover::Ctx) -> Vec<(String, String, String)> {
+    let ev = read(&c.state).unwrap().to_vec().into_iter();
+    ev.filter(|e| e.kind.starts_with("self-cost"))
+        .map(|e| (e.kind.clone(), e.fleet.clone(), e.str("reason").unwrap().to_string()))
+        .collect()
+}
+
+fn log(c: &drover::Ctx, ts: u64, n: Option<u64>, kind: &str, why: &str) {
+    let d = serde_json::json!({"why": why, "result": "sendmeter: nothing due"});
+    drover::events::append(&c.state, &Event::new(ts, "sendmeter", n, kind, d)).unwrap();
+}
+
+#[test]
+fn kicks_over_the_10_minute_limit_alert_self_cost_once_naming_the_top_kicked_issues_then_clear() {
+    let t = 1_000_000;
+    let c = ctx(
+        &tmpdir("self-cost-kicks"),
+        &CONFIG.replace("[limits]\n", "[limits]\ndrive_passes_per_10m = 6\n"),
+    );
+    let f = Fake::default();
+    for i in 0..3 {
+        log(&c, t + i, None, "drive-pass", "");
+        log(&c, t + i, Some(14), "kick", "drive");
+    }
+    assert_eq!(run(&at(&c, t + 10), &f, &["check"]).0, 0);
+    assert_eq!(self_cost(&c), [], "3 passes and 3 kicks: under");
+    for (n, why, k) in [(15, "plan", 5), (16, "verdict", 1), (12, "answer", 1)] {
+        for i in 0..k {
+            log(&c, t + 20 + i, Some(n), "kick", why);
+        }
+    }
+    log(&c, t + 30, Some(15), "kick", "drive");
+    let (code, out) = run(&at(&c, t + 60), &f, &["check"]);
+    assert_eq!(code, 0, "{out}");
+    let want = "sendmeter: 3 drive passes, 11 kicks in 10 min; top kicked: #15 ×6 (plan), #14 ×3 (drive), #12 ×1 (answer) (limit 6)";
+    assert_eq!(
+        self_cost(&c),
+        [("self-cost".into(), "sendmeter".into(), want.into())],
+        "{out}"
+    );
+    let e = read(&c.state)
+        .unwrap()
+        .to_vec()
+        .into_iter()
+        .find(|e| e.kind == "self-cost")
+        .unwrap();
+    assert!(e.is_push(), "it reaches the phone");
+    assert_eq!(run(&at(&c, t + 300), &f, &["check"]).0, 0);
+    assert_eq!(self_cost(&c).len(), 1, "the same state: no second alert");
+    assert_eq!(run(&at(&c, t + 640), &f, &["check"]).0, 0);
+    let kinds: Vec<String> = self_cost(&c).into_iter().map(|x| x.0).collect();
+    assert_eq!(kinds, ["self-cost", "self-cost-ok"], "the window fell back under");
+}
+
+#[test]
+fn drovers_own_cpu_share_over_self_cpu_pct_on_average_alerts_self_cost_and_clears() {
+    let t = 1_000_000;
+    let c = ctx(&tmpdir("self-cost-cpu"), CONFIG);
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let hist = c.state.with_file_name("host-history.jsonl");
+    let rows = |rows: &[(u64, f64)]| {
+        let text: String = (rows.iter())
+            .map(|(ts, own)| format!("{{\"ts\":{ts},\"host\":\"mini\",\"lanes\":0,\"own_cpu\":{own}}}\n"))
+            .collect();
+        std::fs::write(&hist, text).unwrap();
+    };
+    let f = Fake::default();
+    rows(&[(t - 300, 10.0), (t - 60, 30.0)]);
+    assert_eq!(run(&at(&c, t), &f, &["check"]).0, 0);
+    assert_eq!(self_cost(&c), [], "an average of 20% is under 25%");
+    for i in 0..3 {
+        log(&c, t + i, None, "drive-pass", "");
+    }
+    log(&c, t + 5, Some(15), "kick", "plan");
+    rows(&[(t - 300, 10.0), (t - 60, 30.0), (t + 60, 80.0)]);
+    let (code, out) = run(&at(&c, t + 60), &f, &["check"]);
+    assert_eq!(code, 0, "{out}");
+    let want = "drover's own processes averaged 40% of the host's CPU over 10 min (limit 25%); most active sendmeter: 3 drive passes, 1 kicks in 10 min; top kicked: #15 ×1 (plan)";
+    assert_eq!(
+        self_cost(&c),
+        [("self-cost".into(), "drover".into(), want.into())],
+        "{out}"
+    );
+    rows(&[(t + 60, 80.0), (t + 700, 5.0)]);
+    assert_eq!(run(&at(&c, t + 700), &f, &["check"]).0, 0);
+    let kinds: Vec<String> = self_cost(&c).into_iter().map(|x| x.0).collect();
+    assert_eq!(kinds, ["self-cost", "self-cost-ok"], "the old sample left the window");
 }

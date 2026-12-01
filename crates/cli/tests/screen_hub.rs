@@ -207,7 +207,7 @@ fn fresh_data_is_under_150ms_p95_on_every_screen_and_sheet() {
     }
     let mut ms = vec![];
     for (n, p) in paths.iter().enumerate() {
-        event(&b.c, n as u64);
+        event(&b.c, u64::try_from(n).unwrap());
         let t = Instant::now();
         let (status, _, body) = get(&b, p, "");
         ms.push((t.elapsed().as_millis(), p.clone()));
@@ -225,7 +225,7 @@ fn fresh_data_is_under_150ms_p95_on_every_screen_and_sheet() {
     if cfg!(debug_assertions) {
         return eprintln!("debug build: the 150 ms budget applies in release");
     }
-    assert!(p95.0 < 150, "p95 {} ms on {}", p95.0, p95.1);
+    assert_time!(p95.0 < 150, "p95 {} ms on {}", p95.0, p95.1);
 }
 
 fn sheets(v: &Value, out: &mut Vec<String>) {

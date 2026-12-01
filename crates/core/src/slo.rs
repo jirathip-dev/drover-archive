@@ -258,7 +258,7 @@ fn heal(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, h: &Heal) 
         }
         Heal::Recount(fleet, n) => {
             let was = crate::check::worktree_gb(ctx).unwrap_or_default();
-            if let Err(e) = crate::check::budget(ctx, cfg, r, out) {
+            if let Err(e) = crate::check::recount(ctx, cfg) {
                 return format!("recount failed: {e:#}");
             }
             let now = crate::check::worktree_gb(ctx).unwrap_or_default();
@@ -494,7 +494,8 @@ fn errors(ctx: &Ctx, events: &[Event], fleet: &str) -> Vec<Breach> {
             && e.str("by") != Some("fast")
             && e.data.get("kick").is_none_or(Value::is_null)
     };
-    let last = events.iter().rfind(slow);
+    let newer = crate::drive::last_pass(ctx, fleet);
+    let last = events.iter().rfind(slow).filter(|e| newer.is_none_or(|t| t <= e.ts));
     let acts = last
         .and_then(|e| e.data.get("actions")?.as_array())
         .into_iter()

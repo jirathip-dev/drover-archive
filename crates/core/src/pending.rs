@@ -4,7 +4,8 @@ use anyhow::Result;
 use serde_json::json;
 
 /// Refusals that only mean "not yet": the action stays pending.
-pub const SOFT: [&str; 11] = [
+pub const SOFT: [&str; 12] = [
+    "RESPAWN_LOOP",
     "HOST_BUSY",
     "HOST_FULL",
     "MEM_LOW",
@@ -38,9 +39,11 @@ pub struct Pending {
 }
 
 impl Pending {
-    /// Its card is back: a hard refusal, or (never an extend's) still not started after `BACK_SECS`.
+    /// Its card is back: a hard refusal, or (never an extend's, nor one waiting for host room) still not started after `BACK_SECS`.
     pub fn back(&self, now: u64) -> bool {
-        self.failed || self.action != "extend" && now >= self.since + BACK_SECS && self.reason.as_deref() != Some(LOAD)
+        let room = |r: &str| r == LOAD || crate::starts::ROOM.contains(&r);
+        self.failed
+            || self.action != "extend" && now >= self.since + BACK_SECS && !self.reason.as_deref().is_some_and(room)
     }
     /// The row's line while it waits: `starting, waiting for host: <reason> · <age>`.
     pub fn line(&self, now: u64) -> Option<String> {
@@ -141,7 +144,7 @@ pub fn stalled(ctx: &Ctx, cfg: &crate::config::Config, fleet: &str) -> Result<()
         let tried = (from.1.iter()).rfind(|e| e.kind == "driven" && e.str("step") == Some("start"));
         let code = tried.and_then(|e| e.str("code"));
         let wait = code.is_some_and(|c| SOFT.contains(&c) || SKIP.contains(&c) || DISK.contains(&c));
-        if wait || ctx.now < from.0 + cfg.limits.stall_minutes * 60 {
+        if !crate::clock::reached(ctx.now, from.0 + cfg.limits.stall_minutes * 60, "requeue") {
             continue;
         }
         let result = tried.and_then(|e| e.str("result")).unwrap_or_default();
@@ -149,6 +152,14 @@ pub fn stalled(ctx: &Ctx, cfg: &crate::config::Config, fleet: &str) -> Result<()
             format!("{c}: {}", result.split_once(": ").map_or(result, |p| p.1))
         });
         let held = age(ctx.now.saturating_sub(from.0));
+        if wait {
+            let key = format!("extend:{}", from.0);
+            if !ev.iter().any(|e| e.is("stall", fleet, n) && e.str("key") == Some(&key)) {
+                let d = json!({"key": key, "reason": format!("one more round still waiting after {held}: {why}")});
+                crate::events::emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "stall", d))?;
+            }
+            continue;
+        }
         let d = json!({"code": code.unwrap_or("NOT_STARTED"), "reason": format!("one more round did not start in {held}: {why}"), "start": true});
         crate::events::emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "needs-human", d))?;
     }
@@ -161,10 +172,10 @@ pub fn refused(ctx: &Ctx, (fleet, n): (&str, u64), code: &str, why: &str) -> Res
     let Some(p) = of(&ev, fleet, n).filter(|p| !p.failed) else {
         return Ok(false);
     };
-    let soft = SOFT.contains(&code);
+    let soft = SOFT.contains(&code) || crate::starts::ROOM.contains(&code);
     let signals = why.split(" (top:").next().unwrap_or_default();
     let load = code == "HOST_BUSY"
-        && signals.contains("load/cpu")
+        && signals.contains("cpu idle")
         && !signals.contains("pressure")
         && !signals.contains("swap");
     let reason = match () {
@@ -196,14 +207,13 @@ pub(crate) fn stuck(
         "HOST_FULL",
         "IN_FLIGHT",
         "ALREADY_DONE",
-        "LANE_LIVE",
         "EXIT",
         "ERROR",
-        "ROUND_LIMIT",
-        "UPDATE_LIMIT",
+        "STUCK",
     ];
     let carded = step == "start" || step == "respawn" && crate::drive::owner_refusal(code);
-    if carded || waits.contains(&code) || SOFT.contains(&code) || crate::starts::stops(Some(code)) {
+    let stale_check = step == "review" && code == "LANE_LIVE";
+    if carded || stale_check || waits.contains(&code) || SOFT.contains(&code) || crate::starts::stops(Some(code)) {
         return Ok(());
     }
     let mine = crate::events::of_issue(ev, fleet, n);
@@ -212,7 +222,7 @@ pub(crate) fn stuck(
     let same = |e: &&&Event| e.kind == "driven" && e.str("step") == Some(step) && e.str("code") == Some(code);
     let Some(first) = (mine.get(from..).unwrap_or_default().iter())
         .find(same)
-        .filter(|e| ctx.now >= e.ts + cfg.limits.stall_minutes * 60)
+        .filter(|e| crate::clock::reached(ctx.now, e.ts + cfg.limits.stall_minutes * 60, "repeated refusal"))
     else {
         return Ok(());
     };

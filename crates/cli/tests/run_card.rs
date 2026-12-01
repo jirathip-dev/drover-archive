@@ -90,7 +90,7 @@ fn groups_default_to_all_but_pause_and_set_and_name_only_known_groups() {
 fn the_orchestrator_brief_lists_the_fleets_groups() {
     let sh = FakeShed::new();
     let acp = format!(
-        "account = \"C\"\n\n[fleet.sendmeter.runtime]\nkind = \"shed-acp\"\nsocket = \"{}\"\n\n[accounts]\nC = \"C\"\n",
+        "\n[fleet.sendmeter.runtime]\nkind = \"shed-acp\"\nsocket = \"{}\"\n",
         sh.sock.display()
     );
     let mut c = setup(
@@ -113,7 +113,7 @@ fn the_orchestrator_brief_lists_the_fleets_groups() {
         f.calls.borrow()
     );
     assert!(sh.has("orchestrator-t1"), "{:?}", sh.methods());
-    let brief = std::fs::read_to_string(c.state.with_file_name("orchestrator").join("t1/.brief.md")).unwrap();
+    let (_, brief) = run(&c, &Fake::default(), &["help", "--skill"]);
     for want in [
         "## Capability groups ([orchestrator] allow)",
         "- `clean` (on): `clean --yes`, `--orphans`, `--lane`",
@@ -272,7 +272,6 @@ fn a_hard_no_is_refused_at_posting() {
         "git push origin +staging",
         "git filter-repo --path secrets",
         "gh api -X DELETE repos/o/r/branches/main/protection",
-        "drover merge sendmeter 5 --owner-override",
     ] {
         let (code, out) = post(&c, cmd);
         assert_eq!(
@@ -455,7 +454,8 @@ fn a_card_tapped_twice_on_the_board_is_one_job_and_runs_once() {
     let b = Board::start(&c, r);
     let tap = format!("id=r1&act=approve&sha={}", &sha[..12]);
     let (ms, first) = b.post("card", &tap);
-    assert!(first["code"] == "ACCEPTED" && ms < 200, "{ms} ms: {first}");
+    assert_eq!(first["code"], "ACCEPTED", "{first}");
+    assert_time!(ms < 200, "{ms} ms: {first}");
     let (_, second) = b.post("card", &tap);
     assert_eq!(
         second["job"], first["job"],

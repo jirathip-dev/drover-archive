@@ -189,6 +189,7 @@ fn post(s: &Sub, k: &SecretKey, sub: &str, body: &[u8]) -> Result<u16> {
         &args,
         body,
         std::time::Duration::from_secs(crate::config::limits().notify_secs),
+        &crate::runner::Until::NEVER,
     )?;
     Ok(o.stdout.trim().parse().unwrap_or(0))
 }
@@ -238,6 +239,7 @@ pub fn send(log: &Path, sub: &str, ev: &Event, only: Option<&str>) -> Result<Str
     }
     let (wk, said) = match (ev.kind.as_str(), ev.issue) {
         ("merged", Some(n)) => ("merged", format!("#{n} merged")),
+        ("epic-landed", Some(n)) => ("merged", format!("#{n} landed")),
         ("needs-human" | "needs-decision", Some(n)) => ("needs", format!("{} #{n} needs you", ev.fleet)),
         _ => ("", String::new()),
     };

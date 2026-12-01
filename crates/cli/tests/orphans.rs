@@ -68,12 +68,9 @@ fn review(c: &drover::Ctx, verdict: &str) -> PathBuf {
 #[test]
 fn spawn_logs_spawn_started_before_the_harness_starts() {
     let sh = FakeShed::new();
-    let cfg = CONFIG.replace(
-        "harness  =  \"claude\"    # toggled in tests",
-        "harness = \"claude\"\naccount = \"C\"",
-    );
+    let cfg = CONFIG.replace("harness  =  \"claude\"    # toggled in tests", "harness = \"claude\"");
     let cfg = format!(
-        "{cfg}\n[fleet.sendmeter.runtime]\nkind = \"shed-acp\"\nsocket = \"{}\"\n\n[accounts]\nC = \"C\"\n",
+        "{cfg}\n[fleet.sendmeter.runtime]\nkind = \"shed-acp\"\nsocket = \"{}\"\n",
         sh.sock.display()
     );
     let mut c = ctx(&tmpdir("orphan-started"), &cfg);
@@ -165,8 +162,8 @@ fn a_finished_orphan_review_at_the_head_is_recorded_then_closed() {
         "{out} {:?}",
         read(&c.state).unwrap().to_vec()
     );
-    let (get, kill) = (at(&sh, "get", name).unwrap(), at(&sh, "kill", name).unwrap());
-    assert!(kill > get, "{:?}", sh.methods());
+    let looked = sh.methods().iter().position(|m| m == "get" || m == "script").unwrap();
+    assert!(at(&sh, "kill", name).unwrap() > looked, "{:?}", sh.methods());
     assert!(!sh.has(name), "removed");
 }
 
@@ -279,7 +276,7 @@ fn a_remote_orphan_is_adopted_on_its_host() {
         (sp.str("host"), sp.str("machine"), sp.str("worktree")),
         (Some("bazzite"), Some("bazzite"), Some(wt))
     );
-    assert!(baz.called("get", "sendmeter-impl-12"), "{:?}", baz.methods());
+    assert!(baz.methods().iter().any(|m| m == "script"), "{:?}", baz.methods());
     assert!(!sh.called("get", "sendmeter-impl-12"), "never adopted on this host");
 }
 

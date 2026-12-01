@@ -39,7 +39,8 @@ fn get(addr: SocketAddr, path: &str, cookie: &str, want: usize) -> (String, Dura
     let t = Instant::now();
     let mut s = TcpStream::connect(addr).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-    let _ = s.write_all(format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\n{cookie}\r\n").as_bytes());
+    s.write_all(format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\n{cookie}\r\n").as_bytes())
+        .ok();
     let (mut out, mut b) = (vec![], vec![0u8; 65_536]);
     while let Ok(n @ 1..) = s.read(&mut b) {
         out.extend_from_slice(&b[..n]);
@@ -89,8 +90,8 @@ fn api_v1_reads_and_live_answer_within_200ms_with_the_db_write_locked_and_gh_slo
         p95(live.clone())
     );
     assert!(status.iter().all(|s| s == "HTTP/1.1 200 OK"), "{status:?}");
-    assert!(p95(api) < Duration::from_millis(200));
-    assert!(p95(live) < Duration::from_millis(200));
+    assert_time!(p95(api) < Duration::from_millis(200));
+    assert_time!(p95(live) < Duration::from_millis(200));
     assert_eq!(gh.load(Ordering::SeqCst), 0, "no read waited on gh");
 }
 

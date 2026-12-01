@@ -294,22 +294,14 @@ fn amend_text_naming_a_private_name_is_refused_before_the_edit() {
     let r = Fake::default()
         .reply("gh issue view 60", &json!({"body": "Tidy the tab.\n"}).to_string())
         .reply("gh issue edit 60", "");
-    let (code, out) = run(
-        &c,
-        &r,
-        &["amend", "sendmeter", "60", "--basis", "q1", "match initech's tab"],
-    );
+    let (code, out) = amend_60(&c, &r, "Tidy the tab only.\n", "match initech's tab");
     assert_eq!(code, 3, "{out}");
     assert!(
         out.contains("REFUSED PUBLIC_LEAK: the amendment has a private-name #1"),
         "{out}"
     );
     assert!(!r.called("gh issue edit"), "{:?}", r.calls.borrow());
-    let (code, out) = run(
-        &c,
-        &r,
-        &["amend", "sendmeter", "60", "--basis", "q1", "scope: tab only"],
-    );
+    let (code, out) = amend_60(&c, &r, "Tidy the tab only.\n", "scope: tab only");
     assert_eq!(code, 0, "{out}");
     assert!(r.called("gh issue edit 60"));
 }
@@ -570,4 +562,18 @@ fn push_is_the_owners_never_a_lanes_or_an_orchestrators() {
         assert!(out.contains("REFUSED OWNER_ONLY"), "{lane}: {out}");
     }
     assert!(!bash(&d, "open", "drover hygiene check --base origin/staging").contains("REFUSED"));
+}
+
+#[test]
+fn the_guard_matches_private_names_as_the_shared_set_says() {
+    let set = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/private-names");
+    let read = |f: &str| std::fs::read_to_string(set.join(f)).unwrap();
+    let check = drover::hygiene::Check {
+        private: read("names").lines().map(String::from).collect(),
+        ..Default::default()
+    };
+    let hits: Vec<String> = (read("lines.md").lines().zip(1..))
+        .filter_map(|(l, n)| Some(format!("{} at lines.md:{n}", check.find(l)?)))
+        .collect();
+    assert_eq!(hits.join("\n"), read("expect").trim());
 }

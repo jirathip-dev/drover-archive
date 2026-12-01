@@ -1,4 +1,6 @@
 use super::*;
+#[path = "fetches.rs"]
+mod fetches;
 
 struct Live(Fake);
 impl Runner for Live {
@@ -64,7 +66,7 @@ fn live_shaped() -> (drover::Ctx, Fake, &'static FakeShed) {
             sh.screen(&agent, "⏺ Working on it\n\n❯ \n");
         }
     }
-    for i in 0..3_000 - log.len() as u64 {
+    for i in 0..3_000 - u64::try_from(log.len()).unwrap() {
         let d = json!({"step": "review", "code": "EXIT", "result": "exit 1: boom"});
         log.push(ev(NOW - 5_000 + i, Some(1 + i % 150), "driven", d));
     }
@@ -152,7 +154,7 @@ fn screens_on_a_live_shaped_fixture() {
     }
     for (path, t) in p95 {
         let budget = if path == "/screens/hosts" { 50 } else { 150 };
-        assert!(t < budget, "{path} p95 {t} ms (budget {budget})");
+        assert_time!(t < budget, "{path} p95 {t} ms (budget {budget})");
     }
 }
 

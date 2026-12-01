@@ -9,7 +9,29 @@ use std::io::Write;
 
 const SPEC_CHECKS: &[&str] = &["board-freeze"];
 
-/// Append `- **Amendment (<YYYY-MM-DD>)**: <text>` under the body's `## Amendments` (made once), log `amend`, then re-run the open PR's failed spec checks. `basis` must be an ask on this issue answered by the owner (or by default); else `NO_DECISION`, before any `gh` call.
+/// The arguments of `amend`.
+#[derive(clap::Args)]
+pub struct Args {
+    fleet: String,
+    issue: u64,
+    text: String,
+    #[arg(help = "The ask the owner answered (or an old routine ask's default) on this issue that decided it")]
+    #[arg(long, value_name = "ID")]
+    basis: String,
+    #[arg(long, value_name = "FILE")]
+    #[arg(
+        help = "The current spec (every amendment applied, the latest winning, AC kept): the body becomes `## Spec (current)` over the old text folded"
+    )]
+    spec: std::path::PathBuf,
+}
+
+/// The `amend` verb: [`amend`] with the `--spec` file's text.
+pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: &Args) -> Result<()> {
+    let spec = std::fs::read_to_string(&a.spec)?;
+    amend(ctx, cfg, r, out, (&a.fleet, a.issue), &a.basis, (&a.text, Some(&spec)))
+}
+
+/// Append `- **Amendment (<YYYY-MM-DD>)**: <text>` under `## Amendments` (made once) of the body, or of `spec` written as `## Spec (current)` over the old body folded as `triage fold` folds it; log `amend`, then re-run the open PR's failed spec checks. `basis` must be an ask on this issue answered by the owner (or by default); else `NO_DECISION`, before any `gh` call.
 pub fn amend(
     ctx: &Ctx,
     cfg: &Config,
@@ -17,7 +39,7 @@ pub fn amend(
     out: &mut dyn Write,
     (fleet, issue): (&str, u64),
     basis: &str,
-    text: &str,
+    (text, spec): (&str, Option<&str>),
 ) -> Result<()> {
     let f = cfg.fleet(fleet)?;
     let events = working(&ctx.state)?;
@@ -34,16 +56,22 @@ pub fn amend(
         return gate::refused("BAD_VALUE", "an amendment is one line of text");
     }
     crate::hygiene::text(ctx, r, cfg, fleet, "the amendment", text)?;
+    let spec = spec.map(str::trim);
+    if spec == Some("") {
+        return gate::refused("BAD_VALUE", "--spec is an empty file");
+    }
+    if let Some(spec) = spec {
+        crate::hygiene::text(ctx, r, cfg, fleet, "the spec", spec)?;
+    }
     let n = issue.to_string();
     let body = json(r, "gh", &["issue", "view", &n, "-R", &f.repo, "--json", "body"])?;
     let body = body.at("body").as_str().unwrap_or_default().trim_end();
-    let head = if crate::triage::live(body).lines().any(|l| l.trim() == "## Amendments") {
-        "\n"
-    } else {
-        "\n\n## Amendments\n"
-    };
     let day = crate::lesson::ymd(ctx.now / 86_400);
-    let body = format!("{body}{head}- **Amendment ({day})**: {text}\n");
+    let line = format!("- **Amendment ({day})**: {text}");
+    let body = match spec {
+        Some(spec) => crate::triage::folded(&with_line(spec, &line), body, "amend", ctx.now),
+        None => with_line(body, &line) + "\n",
+    };
     ok(r, "gh", &["issue", "edit", &n, "-R", &f.repo, "--body", &body])?;
     let d = json!({"id": basis, "text": text});
     emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(issue), "amend", d))?;
@@ -70,4 +98,11 @@ pub fn amend(
         }
     }
     Ok(())
+}
+
+fn with_line(body: &str, line: &str) -> String {
+    let body = body.trim_end();
+    let made = crate::triage::live(body).lines().any(|l| l.trim() == "## Amendments");
+    let head = if made { "\n" } else { "\n\n## Amendments\n" };
+    format!("{body}{head}{line}")
 }

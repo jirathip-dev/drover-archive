@@ -96,7 +96,7 @@ fn profile(ctx: &Ctx, cfg: &Config, id: &str) -> Result<ChatProfile> {
         return Ok(hidden(id, seat.name, "", why));
     };
     let p = seat.role.profile_or("orchestrator");
-    let why = crate::spawn::unguarded(ctx, (&p, "orchestrator", &seat.role.harness), agent, false);
+    let why = crate::spawn::unguarded(ctx, (&p, "orchestrator", &seat.role.harness), agent);
     if !why.is_empty() {
         return Ok(hidden(id, seat.name, agent, why));
     }
@@ -106,7 +106,7 @@ fn profile(ctx: &Ctx, cfg: &Config, id: &str) -> Result<ChatProfile> {
         .unwrap_or(&ctx.state)
         .join("chat")
         .join(format!("{id}.md"));
-    let text = brief::chat(cfg, &seat);
+    let text = brief::chat(&seat);
     if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {
         std::fs::create_dir_all(file.parent().unwrap_or(&file))?;
         let tmp = file.with_extension("md.tmp");

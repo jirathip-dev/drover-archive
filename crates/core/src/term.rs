@@ -6,13 +6,25 @@ use serde_json::{json, Value};
 use shed_proto::{KeysParams, Method, ReadParams, RunParams, SendParams, Target, WaitParams};
 use std::path::PathBuf;
 
-/// An ACP lane's start: its adapter command, the role's MCP servers file (`--mcp`), the provider's session options (`--meta`) and whether shed may never hibernate it (`--no-hibernate`).
+/// An ACP lane's start: its adapter command, the role's MCP servers file (`--mcp`), the provider's session options (`--meta`), whether shed may never hibernate it (`--no-hibernate`) and its shed account (`--account`; none on another host).
 #[derive(Clone, Debug, Default)]
 pub struct Acp {
     pub cmd: Vec<String>,
     pub mcp: Option<PathBuf>,
     pub meta: Option<Value>,
     pub awake: bool,
+    pub account: Option<crate::config::Account>,
+    pub judge: Option<Judged>,
+}
+
+/// A judged lane's start: shed's `judge` policy runs `cmd` per permission request within `secs`; `env` is what the judge and the agent share.
+#[derive(Clone, Debug, Default)]
+pub struct Judged {
+    pub cmd: String,
+    pub secs: u64,
+    pub env: Vec<(String, String)>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 /// Shed's lanes: terminals named as their agents, labelled `fleet`, `issue`, `role` and `harness`.
@@ -43,6 +55,7 @@ impl Shed {
             parent: None,
             rows: None,
             cols: None,
+            ..RunParams::default()
         }
     }
     /// Start lane `name` (`run_params`), or with `[runtime] acp` that ACP agent (shed's CLI makes its bridge), its adapter `cmd` after `--`. A terminal of that name an earlier lane left exited is removed first.
@@ -93,17 +106,15 @@ impl Shed {
     /// The `shed run --acp` words that start ACP lane `name`.
     pub fn acp_argv(&self, name: &str, labels: &[(&str, String)], cwd: &str, acp: &Acp) -> Vec<String> {
         let id = self.0.acp.as_deref().unwrap_or_default();
-        let mut a = argv(&[
-            "run",
-            "--acp",
-            id,
-            "--policy",
-            &self.0.policy,
-            "--name",
-            name,
-            "--cwd",
-            cwd,
-        ]);
+        let policy = if acp.judge.is_some() { "judge" } else { &self.0.policy };
+        let mut a = argv(&["run", "--acp", id, "--policy", policy]);
+        if let Some(j) = &acp.judge {
+            a.extend(argv(&["--judge", &j.cmd, "--judge-secs", &j.secs.to_string()]));
+            a.extend(j.env.iter().flat_map(|(k, v)| ["--env".into(), format!("{k}={v}")]));
+            a.extend(j.model.iter().flat_map(|m| ["--model".into(), m.clone()]));
+            a.extend(j.effort.iter().flat_map(|e| ["--effort".into(), e.clone()]));
+        }
+        a.extend(argv(&["--name", name, "--cwd", cwd]));
         a.extend(
             acp.mcp
                 .iter()
@@ -111,6 +122,11 @@ impl Shed {
         );
         a.extend(acp.meta.iter().flat_map(|m| ["--meta".into(), m.to_string()]));
         a.extend(acp.awake.then(|| "--no-hibernate".to_string()));
+        a.extend(
+            acp.account
+                .iter()
+                .flat_map(|x| ["--account".into(), x.word().to_string()]),
+        );
         a.extend(labels.iter().flat_map(|(k, v)| ["--label".into(), format!("{k}={v}")]));
         a.extend(
             (!acp.cmd.is_empty())
@@ -164,6 +180,7 @@ fn request(a: &[String]) -> Option<(Method, Value)> {
                     events: false,
                     before: None,
                     n: None,
+                    since: None,
                 }),
             )
         }
@@ -258,6 +275,7 @@ impl Shed {
             Err(e) if format!("{e:#}").starts_with("NO_SUCH_TERMINAL") => {
                 return Ok(failed("pane_not_found", &format!("{e:#}")))
             }
+            Err(e) if timed_out(&e) => return Ok(failed("timeout", &format!("{e:#}"))),
             Err(e) => return Ok(failed("shed", &format!("{e:#}"))),
         };
         let stdout = match m {
@@ -366,11 +384,53 @@ pub fn landed(r: &dyn Runner, agent: &str, pane: &str, text: &str) -> bool {
 /// Close the session, its log archived first (`session::transcript::archive`); one already gone is closed.
 pub fn close(ctx: &crate::Ctx, r: &dyn Runner, pane: &str) -> Result<String> {
     crate::session::transcript::archive(r, ctx, pane).ok();
-    let o = exec(r, &argv(&["pane", "close", pane]))?;
+    let shut = || exec(r, &argv(&["pane", "close", pane]));
+    let mut o = shut()?;
+    if failed_with(&o, "timeout") {
+        o = shut()?;
+    }
+    if failed_with(&o, "timeout") {
+        return Err(CloseTimedOut {
+            pane: pane.into(),
+            error: message(&o),
+        }
+        .into());
+    }
     if o.code != 0 && ![&o.stderr, &o.stdout].iter().any(|s| s.contains("pane_not_found")) {
         bail!("pane close {pane} failed ({}): {}", o.code, o.stderr.trim());
     }
     Ok(o.stdout)
+}
+
+/// A `pane close` that timed out twice: the pane may still be open.
+#[derive(Debug)]
+pub struct CloseTimedOut {
+    pub pane: String,
+    pub error: String,
+}
+
+impl std::fmt::Display for CloseTimedOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "pane close {} timed out twice: {}", self.pane, self.error)
+    }
+}
+
+impl std::error::Error for CloseTimedOut {}
+
+pub(crate) fn let_go<T>(closed: Result<T>, log: &dyn Fn(&str, Value) -> Result<()>) -> Result<Option<T>> {
+    match closed.map_err(anyhow::Error::downcast::<CloseTimedOut>) {
+        Ok(v) => Ok(Some(v)),
+        Err(Ok(t)) => log("pane-close-failed", json!({"pane": t.pane, "error": t.to_string()})).map(|()| None),
+        Err(Err(e)) => Err(e),
+    }
+}
+
+fn timed_out(e: &anyhow::Error) -> bool {
+    let io = |c: &(dyn std::error::Error + 'static)| {
+        c.downcast_ref::<std::io::Error>()
+            .is_some_and(|i| matches!(i.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut))
+    };
+    e.chain().any(io) || format!("{e:#}").contains("timed out")
 }
 
 /// A `{"error": {"code": <code>}}` answer (on stderr or stdout), e.g. `timeout`.

@@ -18,6 +18,8 @@ pub struct Args {
     #[arg(help = "Each issue's flow state, condition and table row under its line")]
     #[arg(long)]
     pub flow: bool,
+    #[arg(long, hide = true)]
+    pub compare: bool,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields = nullable))]
@@ -98,9 +100,17 @@ pub fn fix_done<'a>(events: &'a [Event], f: &str, n: u64) -> Option<&'a Event> {
 
 /// A gone impl/fix lane's wait (`lane gone, no push: respawning impl`); drive respawns no more often than this.
 pub const NO_PUSH: &str = ", no push: ";
+const HELD_UNTIL: &str = "held until ";
+const BLOCKED_BY: &str = "blocked by ";
+
+/// A row that waits on a blocker or a hold outside drive's pass: no kick can move it.
+pub fn outside(w: &Waiting) -> bool {
+    [HELD_UNTIL, BLOCKED_BY].iter().any(|p| w.what.starts_with(p))
+}
+
 /// A lesson lane ended without a push or `done`: drive prompts it once, then closes the issue.
-pub const LESSON_PROMPT: &str = "lesson lane ended without a push: prompting it once";
-pub const LESSON_CLOSE: &str = "lesson lane ended without a push: closing as no repeated class";
+pub const LESSON_PROMPT: &str = "job lane ended without a push: prompting it once";
+pub const LESSON_CLOSE: &str = "job lane ended without a push: closing its issue";
 const RESPAWN_SECS: u64 = 1800;
 const DRAFT: &str = "PR is a draft";
 /// A build lane's typed turn end, as drive acts on it (`turn`): nudged once, prompted to go on, or blocked.
@@ -167,10 +177,30 @@ fn no_verdict(events: &[Event], s: &IssueState, path: &str, gone: bool, w: &mut 
     w.next_cmd = Some(format!("drover spawn {f} {n} {c} --supersede"));
 }
 
+type Seen = std::cell::OnceCell<std::collections::BTreeMap<String, crate::hosts::Seen>>;
+
+fn away((ctx, seen): (&Ctx, &Seen), cfg: &Config, sp: Option<&Event>) -> Option<(&'static str, String)> {
+    let down = |h: &str| {
+        seen.get_or_init(|| crate::hosts::cached(ctx))
+            .get(h)
+            .is_some_and(|s| !s.up)
+    };
+    let sp = sp?;
+    let h = crate::hosts::offline_by(down, Some(cfg), Some(sp))?;
+    let removed = sp.str("machine").is_some_and(|m| !crate::hosts::configured(cfg, m));
+    Some(match sp.str("agent").filter(|_| removed) {
+        Some(a) => (
+            "owner",
+            format!("{h}: lane {a} is on a host no longer in [hosts]; needs you"),
+        ),
+        None => ("none", h),
+    })
+}
+
 fn rev_exited(ctx: &Ctx, cfg: &Config, events: &[Event], lane: &str, agents: &[Session]) -> bool {
     let sp = last_spawn(events, lane);
     !agents.iter().any(|a| a.name == lane)
-        && sp.is_none_or(|e| ctx.now >= e.ts + cfg.limits.stall_minutes * 60)
+        && sp.is_none_or(|e| crate::clock::reached(ctx.now, e.ts + cfg.limits.stall_minutes * 60, "rev exited"))
         && crate::hosts::offline(ctx, Some(cfg), sp).is_none()
 }
 
@@ -207,7 +237,7 @@ fn done_working(ctx: &Ctx, cfg: &Config, events: &[Event], session: Option<&Sess
         return false;
     };
     let since = crate::session::stamp::since(events, &a.name).unwrap_or(t.ts).max(t.ts);
-    t.str("state") == Some("working") && ctx.now >= since + cfg.limits.stall_minutes * 60
+    t.str("state") == Some("working") && crate::clock::reached(ctx.now, since + cfg.limits.stall_minutes * 60, "turn")
 }
 
 fn turned(events: &[Event], t: &Event, lane: &str, now: u64, stall: u64) -> (Who, String) {
@@ -219,7 +249,7 @@ fn turned(events: &[Event], t: &Event, lane: &str, now: u64, stall: u64) -> (Who
     match state {
         "done" => match events.iter().rfind(since(sp)) {
             None => ("drive", TURN_NUDGE.into()),
-            Some(p) if t.ts > p.ts || now >= p.ts + NUDGE_SECS => {
+            Some(p) if t.ts > p.ts || crate::clock::reached(now, p.ts + NUDGE_SECS, "turn nudge") => {
                 ("drive", format!("{TURN_BLOCKED}done again with nothing pushed"))
             }
             Some(p) => (
@@ -233,7 +263,7 @@ fn turned(events: &[Event], t: &Event, lane: &str, now: u64, stall: u64) -> (Who
         ),
         "need-input" => match events.iter().rfind(since(sp)) {
             None => ("drive", format!("reported need-input{why} {TURN_ASK}")),
-            Some(p) if t.ts > p.ts || now >= p.ts + NUDGE_SECS => (
+            Some(p) if t.ts > p.ts || crate::clock::reached(now, p.ts + NUDGE_SECS, "turn nudge") => (
                 "drive",
                 format!(
                     "{TURN_BLOCKED}need-input with no ask: {}",
@@ -253,7 +283,7 @@ fn turned(events: &[Event], t: &Event, lane: &str, now: u64, stall: u64) -> (Who
                 "none",
                 format!("reported working{why}: prompted to continue {} ago", age(now - p.ts)),
             ),
-            None if now >= t.ts + stall => ("drive", TURN_GO_ON.into()),
+            None if crate::clock::reached(now, t.ts + stall, "turn") => ("drive", TURN_GO_ON.into()),
             None => (
                 "none",
                 format!("reported working{why}: a continue prompt after {}", age(stall)),
@@ -283,7 +313,7 @@ pub(crate) fn respawns(events: &[Event], fleet: &str, n: u64) -> (usize, u64) {
 
 /// A gone lane's wait (or `respawn` why) that names a resumable exit cause.
 pub fn resumed(why: &str) -> bool {
-    [Cause::Limit, Cause::Crash, Cause::Refused]
+    [Cause::Limit, Cause::Crash]
         .iter()
         .any(|c| why.contains(&format!("({})", c.word())))
 }
@@ -358,6 +388,14 @@ pub fn waiting_on(
     w
 }
 
+fn on_ask(events: &[Event], s: &IssueState, a: &Event, id: &str) -> String {
+    if turn(events, s).is_some_and(|t| t.str("state") == Some("need-input")) {
+        let q: String = a.str("question").unwrap_or(id).chars().take(60).collect();
+        return format!("need-input · waiting on {q} ({id})");
+    }
+    format!("waiting on your answer ({id})")
+}
+
 fn holds(ask: &Event, s: &IssueState) -> bool {
     ask.data.get("extend").is_none() || s.state == "needs-human"
 }
@@ -411,7 +449,7 @@ fn waits(
     if let Some(a) = log.asks.iter().copied().find(|a| mine(a) && holds(a, s)) {
         let id = a.str("id").unwrap_or("?");
         let next = crate::design::is_ask(a).then(|| format!("drover answer {f} {id} approve|revise|reject"));
-        return w("owner", &format!("waiting on your answer ({id})"), a.ts, next);
+        return w("owner", &on_ask(events, s, a, id), a.ts, next);
     }
     if s.state == "merged" || pr["state"] == "MERGED" && !s.state.starts_with("fix") {
         return w("none", "nothing to do (merged): clean me", s.last_ts, None);
@@ -438,7 +476,7 @@ fn waits(
         return w(
             "drive",
             &format!(
-                "held until {} merge{}",
+                "{HELD_UNTIL}{} merge{}",
                 crate::queue::hashes(&on),
                 if on.len() > 1 { "" } else { "s" }
             ),
@@ -449,7 +487,7 @@ fn waits(
     let on = log.blockers(f, n);
     if !on.is_empty() {
         let (who, next) = log.unblock(f, n);
-        return w(who, &format!("blocked by {on}"), s.last_ts, next);
+        return w(who, &format!("{BLOCKED_BY}{on}"), s.last_ts, next);
     }
     let pushed = pr["headRefOid"].as_str().unwrap_or_default();
     let mut base = pushed;
@@ -475,7 +513,7 @@ fn waits(
         .verdicts
         .last()
         .is_some_and(|v| v.0.eq_ignore_ascii_case(base) || v.0.eq_ignore_ascii_case(pushed));
-    let done = passed.is_some() && crate::gate::verified(fc, Some(s), pushed, false).is_ok();
+    let done = passed.is_some() && crate::gate::verified(fc, Some(s), pushed).is_ok();
     let mut outcomes = s
         .verdicts
         .iter()
@@ -701,6 +739,7 @@ pub fn scan_where(
     let listed = view.as_ref().map(crate::link::view::View::sessions).unwrap_or_default();
     let busy = |l: &str| agents.iter().any(|a| a.name == l && a.busy());
     let hung = crate::roots::hung_now(events);
+    let (probed, starts) = (std::cell::OnceCell::new(), crate::starts::line(cfg, events, ctx.now));
     let mine = |st: &crate::events::States| {
         st.values()
             .filter(|s| cfg.fleet.contains_key(&s.fleet) && !s.settled() && keep(s))
@@ -847,7 +886,7 @@ pub fn scan_where(
         let unknown = sp.and_then(|e| e.str("machine")).filter(unread);
         let gone = !agents.iter().any(|a| a.name == built) && unknown.is_none();
         let settled = || {
-            sp.is_some_and(|e| ctx.now >= e.ts + 120)
+            sp.is_some_and(|e| crate::clock::reached(ctx.now, e.ts + 120, "ended lane"))
                 && !crate::drive::pending(ctx, cfg, r)
                     .iter()
                     .any(|p| p.fleet == s.fleet && p.issue == Some(s.issue))
@@ -867,18 +906,15 @@ pub fn scan_where(
         let waiting_turn = turn(mine, &s);
         let quiet = |t: &Event| done_working(ctx, cfg, mine, session, t);
         let ended = ended.or(waiting_turn.filter(|t| idle && quiet(t)).map(|_| "done"));
-        if idle && crate::lesson::no_pr(s.build.as_deref()) && settled() {
+        if idle && crate::jobs::empty(cfg, mine, &s.fleet, s.issue).is_some() && settled() {
             let asked = mine
                 .iter()
                 .rfind(|e| e.kind == "lesson-prompted" && e.str("agent") == Some(built.as_str()));
             (w.who, w.lane, w.next_cmd) = ("drive", built, None);
             w.what = match asked {
                 None if !gone && !unconfirmed => LESSON_PROMPT.into(),
-                Some(e) if !gone && ctx.now < e.ts + RESPAWN_SECS => {
-                    format!(
-                        "lesson lane prompted {} ago, closing it after 30 min",
-                        age(ctx.now - e.ts)
-                    )
+                Some(e) if !gone && !crate::clock::reached(ctx.now, e.ts + RESPAWN_SECS, "job lane") => {
+                    format!("job lane prompted {} ago, closing it after 30 min", age(ctx.now - e.ts))
                 }
                 _ => LESSON_CLOSE.into(),
             };
@@ -906,7 +942,7 @@ pub fn scan_where(
             w.what = if n >= 2 && !resume {
                 w.next_cmd = None;
                 format!("lane keeps ending{NO_PUSH}needs you")
-            } else if last > 0 && ctx.now < last + RESPAWN_SECS {
+            } else if last > 0 && !crate::clock::reached(ctx.now, last + RESPAWN_SECS, "respawn") {
                 format!(
                     "{why}{NO_PUSH}respawned {} ago, again after 30 min",
                     age(ctx.now.saturating_sub(last))
@@ -919,8 +955,9 @@ pub fn scan_where(
             (w.who, w.next_cmd, w.promise) = ("none", None, None);
             w.what = format!("lane unknown: {m}'s shed listing unreadable");
         }
-        if let Some(h) = crate::hosts::offline(ctx, Some(cfg), sp).filter(|_| s.active_lane().is_some()) {
-            (w.who, w.what, w.next_cmd, w.promise) = ("none", h, None, None);
+        let lane_sp = s.active_lane().and_then(|(_, a)| last_spawn(mine, a));
+        if let Some((who, what)) = away((ctx, &probed), cfg, lane_sp) {
+            (w.who, w.what, w.next_cmd, w.promise) = (who, what, None, None);
         }
         let stuck = ["idle without pushing", "rev idle without", "reviewer exited"]
             .iter()
@@ -933,10 +970,7 @@ pub fn scan_where(
         {
             (w.who, w.what, w.next_cmd, w.promise) = ("none", t, None, None);
         }
-        let sp = s.active_lane().and_then(|(_, a)| last_spawn(mine, a));
-        if sp.is_some_and(|e| crate::hook::rules_stale(cfg, &s.fleet, e)) {
-            w.what += " · rules stale";
-        }
+        w.what += &notes(ctx.now, cfg, mine, (&s, lane_sp), &w);
         let gone = || gh::missing(ctx, live.then_some(r), cfg, (&s.fleet, s.issue), mine, &pr);
         let m = w.what.starts_with("PASS · CI running").then(gone).flatten();
         w.what = m.map_or(w.what, |m| format!("PASS · {m}"));
@@ -970,6 +1004,12 @@ pub fn scan_where(
                 Some(p) => format!("{p}{h}"),
                 None => format!("{} · {h}", w.what),
             };
+        }
+        if let Some((_, at)) = spawn
+            .then(|| crate::starts::place(&starts, (&s.fleet, s.issue)))
+            .flatten()
+        {
+            w.what += &format!(" · {at}");
         }
         let pass = w.what.starts_with("PASS · ");
         let at = pass.then(|| gh::cached_at(ctx, &s.fleet, s.issue)).flatten();
@@ -1023,11 +1063,28 @@ pub fn scan_where(
     out
 }
 
+fn notes(now: u64, cfg: &Config, ev: &[Event], (s, sp): (&IssueState, Option<&Event>), w: &Waiting) -> String {
+    let quiet = w.who == "none" && w.next_cmd.is_none();
+    let quiet = quiet && (w.what.starts_with("idle without pushing") || w.what.starts_with(IDLE));
+    let ladder = if quiet {
+        crate::stall::step(cfg.limits.stall_minutes * 60, ev, s, &w.lane, now)
+    } else {
+        String::new()
+    };
+    let stale = sp.is_some_and(|e| crate::hook::rules_stale(cfg, &s.fleet, e));
+    format!("{ladder}{}", if stale { " · rules stale" } else { "" })
+}
+
 /// The issues `check` guards: impl, fix, review or ready, and each fleet's next startable queued one.
 pub fn guarded(events: &[Event], cfg: &Config) -> Vec<IssueState> {
     let st = fold(events);
     let busy = |s: &&IssueState| cfg.fleet.contains_key(&s.fleet) && crate::queue::in_flight(&s.state);
-    let mut out: Vec<IssueState> = st.values().filter(busy).cloned().collect();
+    let held = |s: &&IssueState| crate::respawn::held(events, &s.fleet, s.issue).is_some() && !busy(s);
+    let held = st
+        .values()
+        .filter(|s| s.state == "queued" && cfg.fleet.contains_key(&s.fleet))
+        .filter(held);
+    let mut out: Vec<IssueState> = st.values().filter(busy).chain(held).cloned().collect();
     for f in cfg.fleet.keys() {
         let Some(n) = crate::queue::startable(events, f).first().and_then(|n| n.parse().ok()) else {
             continue;
@@ -1116,5 +1173,5 @@ pub fn undriven(log: &Log, s: &IssueState, f: &Fleet, pr: &Value, agents: &[Sess
             }
         }
     }
-    (seen && now >= since + ORPHAN_SECS).then_some(since)
+    (seen && crate::clock::reached(now, since + ORPHAN_SECS, "undriven")).then_some(since)
 }

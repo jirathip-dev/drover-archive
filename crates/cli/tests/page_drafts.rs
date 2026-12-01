@@ -147,7 +147,8 @@ fn a_thread_whose_stream_was_refused_shows_a_new_message_within_5_s() {
         serde_json::from_slice(&o.stdout).unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&o.stderr)));
     assert!(out.get("error").is_none() && out["errors"] == json!([]), "{out}");
     assert_eq!(out["refused"], 1, "the thread's first stream got a 503: {out}");
-    assert!(
+    assert!(out["ms"].is_u64(), "{out}");
+    assert_time!(
         out["ms"].as_u64().is_some_and(|ms| ms < 5000),
         "a message logged after the refused stream shows within 5 s: {out}"
     );
@@ -318,7 +319,8 @@ fn a_send_shows_at_once_then_once_and_an_answered_card_goes_at_once_and_stays_go
         serde_json::from_slice(&o.stdout).unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&o.stderr)));
     assert!(out.get("error").is_none() && out["errors"] == json!([]), "{out}");
     let send = &out["send"];
-    assert!(
+    assert!(send["ms"].is_number(), "{out}");
+    assert_time!(
         send["ms"].as_f64().is_some_and(|ms| ms < 100.0),
         "the sent message is in the DOM within 100 ms: {out}"
     );
@@ -332,7 +334,8 @@ fn a_send_shows_at_once_then_once_and_an_answered_card_goes_at_once_and_stays_go
         "once confirmed by the stream it shows once: {out}"
     );
     let answer = &out["answer"];
-    assert!(
+    assert!(answer["ms"].is_number(), "{out}");
+    assert_time!(
         answer["ms"].as_f64().is_some_and(|ms| ms < 100.0),
         "the answered card is gone within 100 ms: {out}"
     );
@@ -482,14 +485,16 @@ fn a_settled_config_run_or_secret_card_leaves_the_cards_and_the_thread_at_once()
     for t in ["config proposal c2", "config proposal c1", "run one", "secret API_KEY"] {
         let s = &out["steps"][t];
         assert_eq!(s["status"], 200, "{t}: {out}");
-        assert!(
+        assert!(s["ms"].is_u64(), "{t}: {out}");
+        assert_time!(
             s["ms"].as_u64().is_some_and(|ms| ms < 1000),
             "{t} leaves the cards and the thread within 1 s: {out}"
         );
         assert_eq!(s["after"], json!([false, false]), "{t}: {out}");
     }
     for t in ["c4", "r2"] {
-        assert!(
+        assert!(out["steps"]["terminal"][t].is_u64(), "{t}: {out}");
+        assert_time!(
             out["steps"]["terminal"][t].as_u64().is_some_and(|ms| ms < 1500),
             "{t} settled in the terminal leaves within one stream update: {out}"
         );

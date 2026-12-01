@@ -158,6 +158,8 @@ fn an_extra_round_for_a_lane_that_never_pushed_is_no_review_fail() {
 #[test]
 fn a_lessons_issue_done_with_no_change_and_no_pr_closes() {
     let (c, r, sh) = lane("lesson-close", "lessons: sendmeter week of 2026-11-05");
+    let filed = json!({"job": "lesson", "role": "lesson", "title": "lessons: sendmeter week of 2026-11-05"});
+    ev(&c, 9, 12, "job-filed", filed);
     ok(&c, &r, &["brief", "sendmeter", "12"]);
     let out = ok(&c, &r, &["done", "--no-change", "no repeated class", "sendmeter", "12"]);
     assert!(out.contains("closed sendmeter#12: no repeated class"), "{out}");
@@ -367,6 +369,12 @@ fn an_issue_closed_past_the_first_thousand_closed_issues_is_seen_closed() {
 
 fn ghost(name: &str, prefix: &str, reply: &str, why: &str) {
     let (c, r, sh) = lane(name, "t");
+    let kicks = std::fs::read_to_string(&c.config).unwrap();
+    std::fs::write(
+        &c.config,
+        kicks.replace("max_parallel_spawns = 0", "max_parallel_spawns = 6"),
+    )
+    .unwrap();
     let r = r.reply(prefix, reply);
     lane_ends(&c, 20);
     ev(&c, 30, 12, "parked", json!({"by": "owner"}));
@@ -404,4 +412,144 @@ fn drive_drops_an_unparked_row_whose_number_is_a_merged_pr_and_never_restarts_it
 fn drive_drops_an_unparked_row_whose_issue_was_closed_unmerged_and_never_restarts_it() {
     let reply = r#"{"data": {"repository": {"i12": {"__typename": "Issue", "state": "CLOSED"}}}}"#;
     ghost("ghost-closed", ASK_STATE, reply, "issue closed on GitHub");
+}
+
+fn laned(c: &drover::Ctx, n: u64) {
+    let (agent, wt) = (
+        format!("sendmeter-impl-{n}"),
+        c.worktrees.join(format!("sendmeter/issue-{n}")),
+    );
+    std::fs::create_dir_all(&wt).unwrap();
+    let d = json!({"role": "impl", "agent": agent, "pane": agent, "worktree": wt, "branch": format!("issue-{n}")});
+    ev(c, c.now, n, "spawn", d);
+}
+
+fn plan_kicks(r: &Fake, n: u64) -> usize {
+    let kick = format!("kick sendmeter {n} --why plan --now");
+    r.calls.borrow().iter().filter(|c| c.contains(&kick)).count()
+}
+
+fn plan_setup(name: &str) -> (drover::Ctx, Fake, FakeShed) {
+    let view = "gh issue view 87 -R jirathip-dev/cooee --json state";
+    let (c, r, sh) = lane(name, "t");
+    let kicks = std::fs::read_to_string(&c.config).unwrap();
+    std::fs::write(
+        &c.config,
+        kicks.replace("max_parallel_spawns = 0", "max_parallel_spawns = 6"),
+    )
+    .unwrap();
+    let r = r.reply(view, r#"{"state":"OPEN"}"#);
+    for n in [13, 14, 15] {
+        laned(&c, n);
+    }
+    ok(&c, &r, &["queue", "sendmeter", "add", "12", "13"]);
+    ok(
+        &c,
+        &r,
+        &["queue", "sendmeter", "block", "12", "--on", "jirathip-dev/cooee#87"],
+    );
+    ok(&c, &r, &["queue", "sendmeter", "block", "13", "--on", "11"]);
+    for n in [14, 15] {
+        ev(
+            &c,
+            c.now,
+            n,
+            "turn-end",
+            json!({"state": "blocked", "why": "waits on #11", "role": "impl"}),
+        );
+    }
+    drover::db::take(&c.state, "kick-sendmeter-14.lock", c.now, 3600, "sendmeter", &|_| false).unwrap();
+    (c, r, sh)
+}
+
+#[test]
+fn drive_kicks_no_issue_that_waits_outside_its_pass_and_still_kicks_a_due_one() {
+    let (c, r, _sh) = plan_setup("plan-outside");
+    let w = ok(&c, &r, &["waiting", "sendmeter"]);
+    assert!(w.contains("blocked by cooee#87"), "{w}");
+    assert!(w.contains("held until #11 merges"), "{w}");
+    for i in 0..4 {
+        let (code, out) = passes(&at(&c, i * 60), &r);
+        assert_eq!(code, 0, "{out}");
+    }
+    assert_eq!(
+        [12, 13, 14].map(|n| plan_kicks(&r, n)),
+        [0, 0, 0],
+        "a blocker, a hold and a pending kick get none"
+    );
+    assert_eq!(plan_kicks(&r, 15), 4, "a due step is kicked each pass");
+}
+
+#[test]
+fn an_issue_whose_kick_found_nothing_due_is_not_kicked_again_until_a_new_event() {
+    let (c, r, _sh) = plan_setup("plan-idle");
+    let d = json!({"why": "plan", "result": "sendmeter: nothing due"});
+    ev(&c, c.now, 15, "kick", d);
+    for i in 0..4 {
+        let (code, out) = passes(&at(&c, i * 60), &r);
+        assert_eq!(code, 0, "{out}");
+    }
+    assert_eq!(plan_kicks(&r, 15), 0, "nothing new since its kick");
+    ev(
+        &c,
+        c.now + 300,
+        15,
+        "turn-end",
+        json!({"state": "blocked", "why": "still #11", "role": "impl"}),
+    );
+    passes(&at(&c, 360), &r);
+    assert_eq!(plan_kicks(&r, 15), 1, "a new event: kicked once");
+}
+
+const SOAK_TICKS: u64 = 10;
+const TICK_SECS: u64 = 30;
+
+#[test]
+fn an_idle_fleet_soaks_its_ticks_with_no_kick_and_no_pass_over_one_a_tick() {
+    let (c, r, sh) = plan_setup("idle-soak");
+    let pid = std::process::id();
+    let r = (r.reply(&format!("kill -0 {pid}"), "")).reply(&format!("ps -o etime= -p {pid}"), "10:00\n");
+    let cfg = std::fs::read_to_string(&c.config).unwrap();
+    let capped = cfg.replace(
+        "integration = \"staging\"",
+        "integration = \"staging\"\nmax_in_flight = 1",
+    );
+    std::fs::write(&c.config, capped).unwrap();
+    let job = json!({"job": "lesson", "role": "lesson", "title": "lessons: sendmeter week of 2026-11-26"});
+    ev(&c, c.now, 17, "job-filed", job);
+    let wt = c.worktrees.join("sendmeter/issue-17");
+    std::fs::create_dir_all(&wt).unwrap();
+    let agent = "sendmeter-lesson-17";
+    let d = json!({"role": "lesson", "agent": agent, "pane": agent, "worktree": wt, "branch": "issue-17"});
+    ev(&c, c.now, 17, "spawn", d);
+    sh.lane(agent, "working", wt.to_str().unwrap());
+    ok(&c, &r, &["queue", "sendmeter", "add", "16"]);
+    let d = json!({"why": "plan", "result": "sendmeter: nothing due"});
+    ev(&c, c.now, 15, "kick", d);
+    let w = ok(&c, &r, &["waiting", "sendmeter"]);
+    assert!(
+        w.contains("blocked by cooee#87") && w.contains("held until #11 merges"),
+        "{w}"
+    );
+    assert!(w.contains("#17 none: waiting on sendmeter-lesson-17 (working)"), "{w}");
+    let before = kinds(&c, "drive-pass").len();
+    for i in 0..SOAK_TICKS {
+        let (code, out) = passes(&at(&c, i * TICK_SECS), &r);
+        assert_eq!(code, 0, "{out}");
+    }
+    let kicks: Vec<String> = (r.calls.borrow().iter())
+        .filter(|c| c.contains("kick sendmeter "))
+        .cloned()
+        .collect();
+    assert_eq!(kicks, Vec::<String>::new(), "a pass kicked another with nothing due");
+    let n = kinds(&c, "drive-pass").len() - before;
+    assert!(
+        n <= usize::try_from(SOAK_TICKS).unwrap(),
+        "{n} drive passes in {SOAK_TICKS} ticks"
+    );
+    let capped = kinds(&c, "drive-pass").into_iter().any(|e| {
+        let acts = e.data["actions"].as_array().cloned().unwrap_or_default();
+        acts.iter().any(|a| a["issue"] == 16 && a["code"] == "IN_FLIGHT_CAP")
+    });
+    assert!(capped, "#16 waits at the in-flight cap");
 }

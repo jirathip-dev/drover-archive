@@ -1,0 +1,11 @@
+every = "1h"
+check = "{drover} integration {fleet} flaky"
+title = "flaky: {item}"
+body = """
+`{item}` failed, then passed on a rerun, in gatekeeper's last push run on `{fleet}`'s `{integration}` branch: it is on gatekeeper's flaky list (#1762).
+
+{report}
+
+1. Your first commit is that entry file alone, at that path, with `issue = <this issue's number>` added: it quarantines the test for 7 days.
+2. Then fix the test at its root cause, or delete it, and delete the entry file with it."""
+role = "impl"

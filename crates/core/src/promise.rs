@@ -187,7 +187,10 @@ pub fn pass(
             continue;
         }
         let Some((p, missed)) = was else { continue };
-        if ctx.now < p.deadline || p.moved(s, &head) || matches!(s.state.as_str(), "merged" | "closed") {
+        if p.moved(s, &head)
+            || matches!(s.state.as_str(), "merged" | "closed")
+            || !crate::clock::reached(ctx.now, p.deadline, "promise")
+        {
             continue;
         }
         if w.promise.is_none() {
@@ -279,7 +282,7 @@ mod tests {
 
     fn tmp(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("drover-{name}-{}", crate::runner::pid()));
-        let _ = std::fs::remove_dir_all(&d);
+        std::fs::remove_dir_all(&d).ok();
         std::fs::create_dir_all(&d).unwrap();
         d
     }

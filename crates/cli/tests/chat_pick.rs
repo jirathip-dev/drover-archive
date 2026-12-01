@@ -19,9 +19,9 @@ fn config(extra: &str) -> String {
 }
 
 fn acp_config(extra: &str, b: &FakeShed) -> String {
-    let c = config(extra).replace("effort = \"high\"\n", "effort = \"high\"\naccount = \"C\"\n");
+    let c = config(extra);
     format!(
-        "{c}\n[fleet.sendmeter.runtime]\nkind = \"shed-acp\"\nsocket = \"{}\"\n\n[accounts]\nC = \"C\"\n",
+        "{c}\n[fleet.sendmeter.runtime]\nkind = \"shed-acp\"\nsocket = \"{}\"\n",
         b.sock.display()
     )
 }
@@ -51,7 +51,7 @@ fn req(s: &Server, path: &str, body: &str, extra: &str) -> String {
 }
 
 fn chat(s: &Server, cookie: &str) -> Value {
-    serde_json::from_str(&api(s, ADDR, cookie, T, "chat")).unwrap()
+    chat_all(s, ADDR, cookie, T)
 }
 
 fn thread<'a>(chat: &'a Value, id: &str) -> &'a Value {
@@ -167,7 +167,7 @@ fn thread_new_harness_is_recorded_and_its_conductor_starts_on_it() {
 }
 
 #[test]
-fn the_conductors_instructions_reach_the_thread_brief() {
+fn the_thread_brief_is_one_line_and_the_skill_names_the_orchestrator_file() {
     let notes = tmpdir("pick-notes").join("AGENTS.md");
     std::fs::write(&notes, "Always grill scope first.\n").unwrap();
     let extra = format!("[conductor]\ninstructions = \"{}\"\n", notes.display());
@@ -180,11 +180,18 @@ fn the_conductors_instructions_reach_the_thread_brief() {
     let dir = drover::orchestrator::dir(&c, &Config::load(&c.config).unwrap(), "t1");
     let brief = std::fs::read_to_string(dir.join(".brief.md")).unwrap();
     assert!(
-        brief.contains("# Orchestrator brief: thread") && brief.contains("Always grill scope first."),
+        brief.starts_with("You are the drover orchestrator of drover thread t1 (Grill)")
+            && brief.lines().count() == 1
+            && !brief.contains("Always grill scope first."),
         "{brief}"
     );
+    let (_, skill) = run(&c, &Fake::default(), &["help", "--skill"]);
     assert!(
-        f.called("shed send orchestrator-t1 # Orchestrator brief: thread"),
+        skill.contains(&notes.display().to_string()) && !skill.contains("Always grill scope first."),
+        "{skill}"
+    );
+    assert!(
+        f.called("shed send orchestrator-t1 You are the drover orchestrator"),
         "{:?}",
         f.calls.borrow()
     );
@@ -306,7 +313,10 @@ fn the_model_chip_offers_the_models_list_and_a_pick_from_it_is_taken() {
         drover::orchestrator::harness_models(&m, "claude"),
         ["claude-opus-5-5", "fable", "opus"]
     );
-    assert_eq!(drover::orchestrator::harness_models(&m, "codex"), [] as [&str; 0]);
+    assert_eq!(
+        drover::orchestrator::harness_models(&m, "codex"),
+        <[&str; 0]>::default()
+    );
     let c = ctx(&tmpdir("pick-listed"), &listed("\"opus\", \"fable\""));
     assert_eq!(run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Grill"]).0, 0);
     pick_fable(&c);

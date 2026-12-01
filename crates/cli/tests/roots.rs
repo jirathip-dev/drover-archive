@@ -366,7 +366,8 @@ fn reflinks(d: &std::path::Path) -> bool {
         .arg(&dst)
         .status()
         .is_ok_and(|s| s.success());
-    let _ = (std::fs::remove_file(&src), std::fs::remove_file(&dst));
+    std::fs::remove_file(&src).ok();
+    std::fs::remove_file(&dst).ok();
     ok
 }
 
@@ -480,13 +481,13 @@ fn eject_of_a_hung_root_returns_at_once_skips_the_saves_and_restarts_on_the_next
     let (tx, rx) = std::sync::mpsc::channel::<()>();
     let dir = r.nvme.to_string_lossy().into_owned();
     assert!(drover::runner::hung(&dir, std::time::Duration::ZERO, move |_| {
-        let _ = rx.recv();
+        rx.recv().ok();
         None
     }));
     let f = fake(&r, &r.nvme);
     let t = std::time::Instant::now();
     let (code, out) = run(&r.c, &Git(&f), &["hosts", "eject", "mini"]);
-    assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
+    assert_time!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
     assert_eq!(code, 0, "{out} {:?}", f.calls.borrow());
     assert!(out.contains(&format!("not saved {}", old.display())), "{out}");
     let ev = read(&r.c.state).unwrap();

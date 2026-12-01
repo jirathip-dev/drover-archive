@@ -36,6 +36,7 @@ mod hub;
 mod jobs;
 #[path = "screens_kit.rs"]
 mod kit;
+mod rows;
 #[path = "screens.rs"]
 mod screens;
 pub use screens::local::{Done, Local, Place};
@@ -362,7 +363,7 @@ struct Watch {
     seen: Option<u64>,
 }
 
-/// The theme moment an event plays on the page (an `ev`'s `k` on `/live`): merged, fail or needs-you.
+/// The theme moment an event plays on the page (an `ev`'s `k` on `/live`): merged, fail or needs-you; `/live` is retired (#746, #1560), remove-by: 2026-12-15.
 pub fn moment(e: &Event) -> Option<&'static str> {
     match e.kind.as_str() {
         "merged" => Some("merged"),
@@ -410,7 +411,7 @@ pub struct Server<'a> {
     timing: Mutex<slo::Timing>,
     phone: Mutex<slo::Timing>,
     rss: std::sync::atomic::AtomicU64,
-    hosts_read: Mutex<(usize, Option<Vec<String>>)>,
+    hosts_read: Mutex<usize>,
     streams: Mutex<BTreeMap<String, usize>>,
     hub: hub::Hub,
     tails: tails::Tails,
@@ -425,6 +426,7 @@ fn hung_up(s: &TcpStream) -> bool {
 enum Later {
     Thread(Event, String),
     Prompt(Box<lanes::Lane>, String, String),
+    Scope(String),
 }
 
 const JSON: &str = "application/json; charset=utf-8";
@@ -732,8 +734,8 @@ fn wait_of(l: &lanes::Lane, waits: &[crate::waiting::Waiting]) -> Option<crate::
 
 fn herd_host(h: Host, lim: &Limits) -> HerdHost {
     HerdHost {
-        load: h.load_per_cpu,
-        limit: lim.load_per_cpu,
+        load: h.cpu_idle.map(|i| 100.0 - i),
+        limit: 100.0 - lim.min_cpu_idle,
         gate: host::admit(&h, lim).err(),
         pressure: h.pressure,
         swapouts: h.swapout,
@@ -925,6 +927,9 @@ impl<'a> Server<'a> {
             return Ok(false);
         }
         drop(clients);
+        if req.starts_with("GET ") && path == "/api/v1/rows/stream" {
+            return self.rows_stream(s, &req).map(|()| false);
+        }
         if req.starts_with("GET ") && path.starts_with("/screens/") && path.ends_with("/stream") {
             return self.stream(s, &req, path, query).map(|()| false);
         }
@@ -954,6 +959,9 @@ impl<'a> Server<'a> {
             match job {
                 Later::Thread(e, l) => chat::deliver(&c, &self.r, &(e, l)),
                 Later::Prompt(l, fleet, text) => self.tell(&c, &l, &fleet, &text),
+                Later::Scope(fleet) => {
+                    drop(Config::kept(&c).and_then(|cfg| crate::scope::next(&c, &cfg, &self.r, &mut vec![], &fleet)));
+                }
             }
             self.kick.store(true, Relaxed);
         }
@@ -1195,7 +1203,7 @@ impl<'a> Server<'a> {
                 let f = form(&format!("f={f}")).remove("f").unwrap_or_default();
                 let n = n.parse().unwrap_or(0);
                 let ask = |e: &Event| crate::design::is_ask(e) && e.fleet == f && e.issue == Some(n) && q.is_none_or(|q| e.str("id") == Some(q));
-                let ev = crate::events::since(&ctx.state, &["needs-decision", "design-review"], 0).unwrap_or_default();
+                let ev = crate::events::issue(&ctx.state, (&f, n), &["needs-decision", "design-review"]).unwrap_or_default();
                 let k = ev.iter().rposition(ask);
                 let at = k.and_then(|k| chat::files_of(ev.get(k)?).nth(i.parse().ok()?)?.at("path").as_str().map(String::from));
                 let sha = k.filter(|_| q.is_some()).and_then(|k| ev.get(..k)?.iter().rfind(|e| e.is("design-review", &f, n))?.str("sha"));
@@ -1205,8 +1213,8 @@ impl<'a> Server<'a> {
                 let mut it = p[6..].splitn(4, '/');
                 let (f, n, i, sha) = (it.next().unwrap_or_default(), it.next().unwrap_or_default(), it.next().unwrap_or_default(), it.next().filter(|s| !s.is_empty()));
                 let f = form(&format!("f={f}")).remove("f").unwrap_or_default();
-                let ev = crate::events::since(&ctx.state, &["spawn", "verdict"], 0).unwrap_or_default();
-                let shots = n.parse().map(|n| crate::verify::served(&ev, (f.as_str(), n), sha)).unwrap_or_default();
+                let ev = |n| crate::events::issue(&ctx.state, (&f, n), &["spawn", "verdict"]).unwrap_or_default();
+                let shots = n.parse().map(|n| crate::verify::served(&ev(n), (f.as_str(), n), sha)).unwrap_or_default();
                 let at = i.parse().ok().and_then(|i: usize| shots.into_iter().nth(i));
                 self.round_file(sha, at.map(|(_, p)| p.display().to_string()), "no such screenshot\n")
             }
@@ -1416,7 +1424,7 @@ impl<'a> Server<'a> {
                 &self.r,
                 &mut out,
                 Some(&fleet),
-                (None, Some(agent), false, false),
+                (None, Some(agent), false, false, false),
                 yes,
             )?),
             "close" => crate::check::close(ctx, &cfg, &self.r, &mut out, agent, None)?,
@@ -1555,7 +1563,7 @@ impl<'a> Server<'a> {
             }
             "drive" => {
                 let cfg = Config::kept(ctx)?;
-                crate::drive::drive(ctx, &cfg, &self.r, &mut out, fleet, true)?;
+                crate::drive::drive(ctx, &cfg, &self.r, &mut out, fleet, crate::drive::due::Run::Press)?;
                 crate::drive::summary(fleet, &String::from_utf8_lossy(&out))
             }
             op @ ("override" | "extend" | "park") => {
@@ -1614,7 +1622,7 @@ impl<'a> Server<'a> {
         [
             ("needs", json!(self.needs_tab(ctx, paired)).to_string()),
             ("lanes", json!(self.lanes_tab(ctx, paired)).to_string()),
-            ("chat", json!(self.chat_tab(ctx, rw)).to_string()),
+            ("chat", json!(self.chat_tab(ctx, rw, &BTreeMap::new())).to_string()),
         ]
     }
 
@@ -1784,7 +1792,7 @@ impl<'a> Server<'a> {
                 pr: pr_data(ctx, fc, f, n, None),
                 repo: fc.map(|c| c.repo.clone()),
                 mergeable: m.to_lowercase(),
-                merge: fc.is_some_and(|c| gate(c, &pr, Some(s), true).is_ok()) && m == "MERGEABLE",
+                merge: fc.is_some_and(|c| gate(c, &pr, Some(s)).is_ok()) && m == "MERGEABLE",
                 shots: crate::verify::served(events, (f, n), None)
                     .into_iter()
                     .map(|x| x.0)
@@ -1948,7 +1956,7 @@ impl<'a> Server<'a> {
                     })
                     .collect();
                 let mut notes: Vec<String> = crate::land::note(events, f, n).into_iter().collect();
-                notes.extend(queue::park_why(events, st, f, n).map(|w| format!("parked: {w}")));
+                notes.extend(queue::notes(events, st, (f, n), now));
                 let bare = |e: &&&Event| e.kind == "verify-no-recipe" && e.str("sha") == Some(head);
                 notes.extend(
                     of.iter()
@@ -2032,7 +2040,7 @@ impl<'a> Server<'a> {
             let bl = gh::cached(ctx, "backlog", f, 0).unwrap_or_default();
             let mut open: BTreeMap<String, BacklogIssue> =
                 serde_json::from_value(bl.at("issues").clone()).unwrap_or_default();
-            open.retain(|n, _| n.parse().is_ok_and(|n| !queued(n) && !st.contains_key(&(f.clone(), n))));
+            open.retain(|n, _| n.parse().is_ok_and(|n| queue::unheld(&q, st, f, n)));
             let backlog = bl.at("issues").is_object().then(|| Backlog {
                 issues: open,
                 ago: age(now.saturating_sub(bl.at("ts").as_u64().unwrap_or(now))),
@@ -2050,6 +2058,7 @@ impl<'a> Server<'a> {
                 done_n: done.len(),
                 backlog,
                 config: config_sheet(ctx, cfg, f, fc, st),
+                epics: crate::epic::open(ctx, events, st, f),
                 ..QueueCard::default()
             };
             if fc.paused {
@@ -2097,12 +2106,6 @@ impl<'a> Server<'a> {
                 card.notes
                     .push(format!("landing paused: {} red since {at}", fc.integration));
             }
-            let cap = gh::cached(ctx, "cap", f, 0).unwrap_or_default();
-            let left = cap.at("cap").as_i64().zip(cap.at("lines").as_i64()).map(|(c, n)| c - n);
-            if let Some(l) = left.filter(|l| *l < cap.at("warn").as_i64().unwrap_or(500)) {
-                card.notes
-                    .push(format!("cap-near: {l} lines of headroom on {}", fc.integration));
-            }
             d.fleets.push(card);
         }
         d.fleets.sort_by_key(|c| c.need == 0);
@@ -2134,7 +2137,7 @@ impl<'a> Server<'a> {
         let waits = self.waits(ctx, &cfg, &events, &all);
         let lanes = |f: Option<&String>| -> Vec<_> {
             all.iter()
-                .filter(|l| l.fleet.as_ref() == f && l.state.word() != "asleep")
+                .filter(|l| l.fleet.as_ref() == f)
                 .map(|l| {
                     let (title, tone, shown, a) = view(ctx, l, &waits);
                     let is = l.issue.and_then(|i| st.get(&(f?.clone(), i)));
@@ -2207,7 +2210,7 @@ impl<'a> Server<'a> {
         let h = forced.map_or_else(
             || self.sample(),
             |(k, p)| Host {
-                load_per_cpu: Some(k * lim.load_per_cpu),
+                cpu_idle: Some(100.0 - k * (100.0 - lim.min_cpu_idle)),
                 pressure: Some(p.into()),
                 swapout: Some(0.0),
                 ..Host::default()
@@ -2328,7 +2331,7 @@ impl<'a> Server<'a> {
             },
             now: busy,
             gone: l.session.is_none(),
-            thread: l.thread.clone(),
+            thread: None,
             head: format!("{issue} {}", o(&title)).trim().into(),
             shown,
             facts: join(&facts.iter().map(String::as_str).collect::<Vec<_>>()),
@@ -2493,28 +2496,24 @@ impl<'a> Server<'a> {
     }
 
     fn cards(&self, ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], hs: &Host) -> Vec<HostCard> {
-        let (lim, seen, hist, now) = (
-            &cfg.limits,
-            crate::hosts::cached(ctx),
-            crate::hosts::history(ctx),
-            ctx.now,
-        );
+        let (seen, hist, now) = (crate::hosts::cached(ctx), crate::hosts::history(ctx), ctx.now);
         let mut out = vec![];
         for (name, h) in crate::hosts::cards(cfg, r) {
             let (main, on) = (h.is_none_or(|h| h.machine.is_none()), h.is_none_or(|h| h.enabled));
+            let lim = &cfg.limits_on(h.and_then(|h| h.machine.as_deref()));
             let mut mem = vec![];
             let mut s = seen.get(&name).cloned().unwrap_or_default();
             let word = |p: Option<u8>| p.and_then(|p| ["normal", "warn", "critical"].get(usize::from(p)).copied());
             let mut gate = Host {
                 pressure: word(s.pressure).map(String::from),
                 swapout: s.swap,
-                load_per_cpu: s.load,
+                cpu_idle: s.idle,
                 free_mem_gb: s.mem,
                 ..Host::default()
             };
             if main {
                 gate = hs.clone();
-                (s.up, s.seen, s.load, s.mem, s.swap) = (true, now, hs.load_per_cpu, hs.free_mem_gb, hs.swapout);
+                (s.up, s.seen, s.idle, s.mem, s.swap) = (true, now, hs.cpu_idle, hs.free_mem_gb, hs.swapout);
                 ((s.disk, s.disk_total), s.mem_total) = (host::df(r).unzip(), hs.mem_total_gb);
                 let all = crate::session::live_on(r).unwrap_or_default();
                 s.top = host::top(r, &all);
@@ -2543,9 +2542,6 @@ impl<'a> Server<'a> {
             }
             let lanes = crate::hosts::lanes_on(cfg, events, &name);
             let (mut t, mut words) = crate::hosts::shown(on, &s, lanes.len(), now);
-            let cloud = crate::cloud::card(ctx, cfg, events, (&name, lanes.len()));
-            let title = cloud.as_ref().map(|c| c[0].clone()).filter(|w| !w.is_empty());
-            (t, words) = title.map_or((t, words), |w| ("m", w));
             let held = t == "g" && host::admit(&gate, lim).is_err();
             if t == "g" {
                 (t, words) = match host::admit(&gate, lim) {
@@ -2610,11 +2606,11 @@ impl<'a> Server<'a> {
             };
             let of = |l: f64| format!("/ {l}");
             let (lt, lv) = val(
-                s.load,
-                s.load,
-                lim.load_per_cpu,
-                None,
-                (2, "", "", of(lim.load_per_cpu), vec![]),
+                s.idle,
+                s.idle,
+                lim.min_cpu_idle,
+                Some((100.0 - s.idle.unwrap_or(100.0), 100.0)),
+                (0, "idle ", "%", String::new(), vec![]),
             );
             let avg = gate.swap_median.map(|m| format!("· {m:.0} avg"));
             let sw = (0, "", "", of(lim.swapout_rate), avg.into_iter().collect());
@@ -2654,7 +2650,7 @@ impl<'a> Server<'a> {
                 ..Cell::default()
             };
             let mut rows = vec![
-                row("load/cpu", "load", grey(lt), lv, Some(lim.load_per_cpu)),
+                row("cpu", "idle", grey(lt), lv, Some(lim.min_cpu_idle)),
                 row("swap-out", "swap", grey(st), sv, Some(lim.swapout_rate)),
                 row("memory", "mem", grey(mt), mv, Some(lim.min_free_mem_gb)),
             ];
@@ -2673,7 +2669,6 @@ impl<'a> Server<'a> {
                     at.into_iter().collect(),
                 ));
             }
-            rows.extend(cloud.map(|c| plain("cloud", &c[1], None, c[2].clone(), vec![])));
             let ls = if lanes.is_empty() {
                 "none".into()
             } else {
@@ -2687,7 +2682,7 @@ impl<'a> Server<'a> {
             let worst = [lt, st, mt, dt].map(rank).into_iter().max().unwrap_or(0);
             let dot = grey("gar".get(worst..=worst).unwrap_or("g"));
             let why: Vec<String> = [
-                (lt, "load", "limit"),
+                (lt, "cpu idle", "floor"),
                 (st, "swap-out", "limit"),
                 (mt, "memory", "floor"),
                 (dt, "disk", "floor"),
@@ -2744,7 +2739,7 @@ LOGIN_NEEDED|a|held|{why}
 CAP|a|waiting|{why} · starts when a lane finishes
 NO_HOST HOST_OFFLINE|a|waiting|{why}
 SERIAL_BUSY|a|waiting|{slots} full ({busy} must merge first)
-ROUND_LIMIT UPDATE_LIMIT|r|needs you|#{n}: {why} · your call on its card
+STUCK|r|needs you|#{n}: {why} · your call on its card
 WORKTREE_DIRTY|r|needs you|#{n}: {why} · `drover kill` it, or spawn `--supersede`
 CI_NOT_GREEN|a|waiting|#{n}'s CI is not green yet
 NO_VERDICT STALE_VERDICT VERDICT_FAIL|a|waiting|#{n} has no PASS for its head · a new round
@@ -3228,10 +3223,6 @@ fn config_sheet(ctx: &Ctx, cfg: &Config, fleet: &str, fc: &crate::config::Fleet,
     let path = ctx.config.display().to_string();
     let home = crate::config::home().display().to_string();
     let l = &cfg.limits;
-    let line_cap = std::fs::read_to_string(fc.local_path().join("ci/cap.toml"))
-        .ok()
-        .and_then(|t| t.parse::<toml::Table>().ok())
-        .and_then(|t| t.get("fleet")?.get(fleet)?.get("line_cap")?.as_integer());
     let notify = |n: &[crate::config::Notify]| {
         let on = |n: &crate::config::Notify| {
             if n.on.is_empty() {
@@ -3251,10 +3242,7 @@ fn config_sheet(ctx: &Ctx, cfg: &Config, fleet: &str, fc: &crate::config::Fleet,
         model: r.model.clone(),
         effort: r.effort.clone(),
         efforts: strs(crate::providers::get(&r.harness).efforts()),
-        model_default: crate::providers::get(&r.harness)
-            .model_default()
-            .unwrap_or(&r.harness)
-            .into(),
+        model_default: r.harness.clone(),
         effort_default: l.effort.clone().unwrap_or_else(|| "none".into()),
         accounts: vec![],
         mcp: r.mcp.clone(),
@@ -3286,13 +3274,10 @@ fn config_sheet(ctx: &Ctx, cfg: &Config, fleet: &str, fc: &crate::config::Fleet,
         env: fc.env.keys().cloned().collect(),
         node_modules: fc.clone_node_modules,
         builtin: fc.flow().builtin,
-        review_rounds: l.review_rounds,
-        update_rounds: l.update_rounds,
         stall_minutes: l.stall_minutes,
         ask_minutes: l.ask_default_minutes,
         max_impl: fc.max_impl,
         max_rev: fc.max_rev,
-        line_cap,
         serial: (fc.serial.iter())
             .map(|g| format!("🔒{} {} at a time: {}", g.name, g.max, g.paths.join(", ")))
             .collect(),
@@ -3452,7 +3437,7 @@ fn pipe(fleet: &str, fc: &crate::config::Fleet, st: &States) -> serde_json::Valu
                 format!("{} · {m} · effort {}", r.harness, r.effort.as_deref().unwrap_or("none"))
             });
             let here = count(&|x| stage_at(fc, x).is_some_and(|a| a.0 == s.name));
-            json!({"name": s.name, "kind": s.kind, "role": s.role, "run": run, "next": s.next, "rounds": s.rounds,
+            json!({"name": s.name, "kind": s.kind, "role": s.role, "run": run, "next": s.next,
                 "line": s.line, "here": here, "loop": p.loop_of(&s.name)})
         })
         .collect();

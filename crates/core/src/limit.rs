@@ -130,7 +130,8 @@ pub fn due(
             .iter()
             .any(|a| a.name == lane && a.status() == Some(Status::Limited));
         let at = p.data.get("at").and_then(Value::as_u64).unwrap_or(u64::MAX);
-        if ctx.now < at || sent || !limited || hit.is_some_and(|h| h.seq > p.seq) {
+        if sent || !limited || hit.is_some_and(|h| h.seq > p.seq) || !crate::clock::reached(ctx.now, at, "limit reset")
+        {
             continue;
         }
         let sent = term::prompt(&On::of(r, last_spawn(ev, lane)), lane, CONTINUE).is_ok();

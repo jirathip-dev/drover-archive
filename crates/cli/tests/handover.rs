@@ -166,8 +166,8 @@ fn a_handover_fails_no_request_and_loses_no_live_event() {
     poller.join().unwrap();
     client.join().unwrap();
     let still = p.try_wait().unwrap();
-    let _ = p.kill();
-    let _ = p.wait();
+    p.kill().ok();
+    p.wait().ok();
 
     assert!(still.is_none(), "the supervised pid serves on (exec in place)");
     let log = log.lock().unwrap().clone();
@@ -271,8 +271,8 @@ fn a_serve_over_its_memory_limit_hands_over_with_no_failed_request() {
     stop.store(true, SeqCst);
     poller.join().unwrap();
     let still = p.try_wait().unwrap();
-    let _ = p.kill();
-    let _ = p.wait();
+    p.kill().ok();
+    p.wait().ok();
 
     let log = log.lock().unwrap().clone();
     let high = high();
@@ -329,8 +329,8 @@ fn a_serve_that_starts_over_its_memory_limit_logs_once_and_keeps_serving() {
     std::thread::sleep(Duration::from_millis(5_000));
     get(&addr).unwrap();
     let still = p.try_wait().unwrap();
-    let _ = p.kill();
-    let _ = p.wait();
+    p.kill().ok();
+    p.wait().ok();
     let high: Vec<Event> = read(&c.state)
         .unwrap()
         .iter()
@@ -380,15 +380,26 @@ fn piped(p: &mut std::process::Child) -> (Arc<Mutex<String>>, std::thread::JoinH
     (log, reader)
 }
 
-fn exited(p: &mut std::process::Child, secs: u64) -> Option<std::process::ExitStatus> {
+fn until(secs: u64, mut done: impl FnMut() -> bool) -> bool {
     let t = Instant::now();
     while t.elapsed() < Duration::from_secs(secs) {
-        if let Some(s) = p.try_wait().unwrap() {
-            return Some(s);
+        if done() {
+            return true;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    let _ = p.kill();
+    false
+}
+
+fn exited(p: &mut std::process::Child, secs: u64) -> Option<std::process::ExitStatus> {
+    let mut end = None;
+    if until(secs, || {
+        end = p.try_wait().unwrap();
+        end.is_some()
+    }) {
+        return end;
+    }
+    p.kill().ok();
     None
 }
 
@@ -417,7 +428,8 @@ fn a_second_serve_on_a_port_its_own_build_holds_exits_0_once() {
     let log = lines(&mut second);
     let code = exited(&mut second, 30);
     let still = first.try_wait().unwrap();
-    let _ = (first.kill(), first.wait());
+    first.kill().ok();
+    first.wait().ok();
     let log = log.lock().unwrap().clone();
     assert_eq!(code.and_then(|s| s.code()), Some(0), "{log}");
     assert!(
@@ -467,10 +479,15 @@ fn a_serve_on_a_port_an_older_build_holds_has_it_hand_over_to_this_binary() {
         BufReader::new(&asker).read_line(&mut line).unwrap();
         assert_eq!(line, "handover\n");
         drover::runner::hand_fds(&argv, &[std::os::fd::AsRawFd::as_raw_fd(&l)], true).unwrap();
-        let (mut bridge, _) = ctl.accept().unwrap();
-        let mut ready = String::new();
-        BufReader::new(&bridge).read_line(&mut ready).unwrap();
-        let pid = ready.trim().strip_prefix("ready ").unwrap().to_string();
+        let (mut bridge, pid) = loop {
+            let (mut c, _) = ctl.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&c).read_line(&mut line).unwrap();
+            match line.trim().strip_prefix("ready ") {
+                Some(pid) => break (c, pid.to_string()),
+                None => writeln!(c, "error: unknown request {:?}", line.trim()).unwrap(),
+            }
+        };
         writeln!(bridge, "ok").unwrap();
         writeln!(asker, "ok {pid}").unwrap();
         pid
@@ -515,7 +532,8 @@ fn a_serve_started_by_a_handover_hands_over_again_past_its_memory_limit() {
         std::thread::sleep(Duration::from_millis(50));
     }
     let Ok(pid) = drover::update::ask_handover(&sock, 60) else {
-        let _ = (p.kill(), p.wait());
+        p.kill().ok();
+        p.wait().ok();
         panic!("no handover: {}", log.lock().unwrap());
     };
     let t = Instant::now();
@@ -548,7 +566,8 @@ fn a_serve_started_by_a_handover_hands_over_again_past_its_memory_limit() {
     }
     std::thread::sleep(Duration::from_millis(1_000));
     let still = p.try_wait().unwrap();
-    let _ = (p.kill(), p.wait());
+    p.kill().ok();
+    p.wait().ok();
     let t = Instant::now();
     while !reader.is_finished() && t.elapsed() < Duration::from_secs(60) {
         std::thread::sleep(Duration::from_millis(50));
@@ -612,7 +631,8 @@ fn a_job_started_serve_takes_the_port_from_a_same_build_serve_it_does_not_own() 
     let (owner, ended) = (listening(&addr), job.try_wait().unwrap());
     let health = drover::update::serving(&addr, 20);
     let stray_gone = exited(&mut stray, 10);
-    let _ = (job.kill(), job.wait());
+    job.kill().ok();
+    job.wait().ok();
     let log = log.lock().unwrap().clone();
     assert!(
         ended.is_none(),
@@ -622,4 +642,105 @@ fn a_job_started_serve_takes_the_port_from_a_same_build_serve_it_does_not_own() 
     assert_eq!(health.as_deref(), Some(drover::SHA), "{log}");
     assert!(stray_gone.is_some(), "the serve the job does not own is gone\n{log}");
     assert!(!log.contains("already serves"), "{log}");
+}
+
+fn inherit(c: &drover::Ctx, l: &std::net::TcpListener) -> std::process::Child {
+    let fd = std::os::fd::AsRawFd::as_raw_fd(l);
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_drover"));
+    cmd.args(["serve", "--addr", &l.local_addr().unwrap().to_string()])
+        .env("FLEET_CONFIG", &c.config)
+        .env("FLEET_STATE", &c.state)
+        .env("FLEET_WORKTREES", &c.worktrees)
+        .env("DROVER_HOME", &c.home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("DROVER_SERVE_FDS", fd.to_string())
+        .env_remove("DROVER_LANE")
+        .stderr(std::process::Stdio::piped());
+    drover_sys::keep_fds(&mut cmd, vec![fd]);
+    cmd.spawn().unwrap()
+}
+
+fn owns_sock(c: &drover::Ctx, addr: &str, log: &Mutex<String>) {
+    let port = addr.rsplit_once(':').unwrap().1.parse().unwrap();
+    let sock = drover::update::serve_sock(c, port);
+    let up = || sock.exists() && std::os::unix::net::UnixStream::connect(&sock).is_ok();
+    assert!(until(30, up), "{}", log.lock().unwrap());
+    get(addr).unwrap();
+}
+
+#[test]
+fn a_second_serve_handed_the_port_with_no_handover_exits_0_and_leaves_one_serve() {
+    let c = ctx(&tmpdir("ho-twice"), CONFIG);
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap().to_string();
+    let mut first = inherit(&c, &l);
+    let first_log = lines(&mut first);
+    owns_sock(&c, &addr, &first_log);
+    let mut second = inherit(&c, &l);
+    let log = lines(&mut second);
+    drop(l);
+    let code = exited(&mut second, 15);
+    let (still, health) = (first.try_wait().unwrap(), get(&addr));
+    first.kill().ok();
+    first.wait().ok();
+    let (log, first_log) = (log.lock().unwrap().clone(), first_log.lock().unwrap().clone());
+    assert_eq!(
+        code.and_then(|s| s.code()),
+        Some(0),
+        "the second serve exits at once, not serving beside the first\n{log}"
+    );
+    assert!(still.is_none(), "the first serve serves on\n{first_log}");
+    assert!(health.is_ok(), "{health:?}");
+}
+
+struct RealPs(Fake);
+
+impl drover::runner::Runner for RealPs {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
+        if matches!(prog, "ps" | "kill") {
+            return drover::runner::Real.run(prog, args);
+        }
+        self.0.run(prog, args)
+    }
+}
+
+#[test]
+fn check_stops_every_serve_on_a_port_but_the_control_socket_owner_and_logs_serve_extra_stopped() {
+    let cs: Vec<_> = (0..3).map(|n| ctx(&tmpdir(&format!("ho-extra{n}")), CONFIG)).collect();
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap().to_string();
+    let mut ps: Vec<_> = cs
+        .iter()
+        .map(|c| {
+            std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+            let mut p = inherit(c, &l);
+            let log = lines(&mut p);
+            owns_sock(c, &addr, &log);
+            p
+        })
+        .collect();
+    drop(l);
+    let ids: Vec<u32> = ps.iter().map(std::process::Child::id).collect();
+    let (code, out) = run(&cs[0], &RealPs(Fake::default()), &["check"]);
+    let ends: Vec<_> = ps.iter_mut().skip(1).map(|p| exited(p, 15)).collect();
+    let still = ps[0].try_wait().unwrap();
+    ps[0].kill().ok();
+    ps[0].wait().ok();
+    assert_eq!(code, 0, "{out}");
+    assert!(ends.iter().all(Option::is_some), "the extras are stopped: {ends:?}");
+    assert!(still.is_none(), "the control socket's owner serves on");
+    let stopped: Vec<_> = read(&cs[0].state)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == "serve-extra-stopped")
+        .cloned()
+        .collect();
+    assert_eq!(stopped.len(), 1, "{stopped:?}");
+    let mut pids: Vec<u32> = serde_json::from_value(stopped[0].data["pids"].clone()).unwrap();
+    pids.sort_unstable();
+    let mut extras = ids[1..].to_vec();
+    extras.sort_unstable();
+    assert_eq!(pids, extras, "{stopped:?}");
+    assert_eq!(stopped[0].data["kept"], json!(ids[0]), "{stopped:?}");
 }

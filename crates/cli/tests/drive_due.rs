@@ -1,0 +1,191 @@
+mod common;
+use common::*;
+use drover::drive::due::Record;
+use drover::events::{append, read, Event};
+use drover::runner::{Out, Runner};
+use serde_json::json;
+
+const OTHER: &str = "\n[fleet.otherfleet]\nrepo = \"jirathip-dev/otherfleet\"\nlocal = \"/tmp/does-not-matter/otherfleet\"\nintegration = \"staging\"\n\n[fleet.otherfleet.role.impl]\nharness = \"claude\"\nprofile = \"fleet-impl\"\n\n[fleet.otherfleet.role.rev]\nharness = \"claude\"\nprofile = \"fleet-rev\"\n";
+
+struct Repo {
+    f: Fake,
+    check: Shared<&'static str>,
+}
+
+impl Repo {
+    fn pr(&self) -> String {
+        let pr = json!({"number": 40, "headRefName": "issue-12", "headRefOid": "a".repeat(40), "baseRefName": "staging",
+            "isDraft": false, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "labels": [], "title": "t", "body": "b",
+            "statusCheckRollup": [{"__typename": "CheckRun", "databaseId": 7, "name": "ci", "status": self.check.get(),
+                "conclusion": if self.check.get() == "COMPLETED" { "SUCCESS" } else { "" }}]});
+        format!("{pr}\n")
+    }
+}
+
+impl Runner for Repo {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
+        if prog == "gh" && args.iter().any(|a| a == "graphql") {
+            self.f.calls.borrow_mut().push(format!("gh {}", args.join(" ")));
+            let mine = args.iter().any(|a| a == "name=sendmeter");
+            return Ok(Out {
+                stdout: if mine { self.pr() } else { String::new() },
+                ..Out::default()
+            });
+        }
+        self.f.run(prog, args)
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
+        self.f.run_in(prog, args, input)
+    }
+    fn sleep(&self, _: u64) {}
+}
+
+struct Tick<'a> {
+    c: drover::Ctx,
+    r: &'a Repo,
+}
+
+impl Tick<'_> {
+    fn passes(&self, fleet: &str) -> usize {
+        let pass = |e: &&Event| {
+            e.kind == "drive-pass" && e.fleet == fleet && e.data.get("kick").is_none_or(serde_json::Value::is_null)
+        };
+        read(&self.c.state).unwrap().iter().filter(pass).count()
+    }
+    fn due(&mut self, secs: u64, fleet: &str) -> (bool, String) {
+        self.c.now += secs;
+        let before = self.passes(fleet);
+        let (code, out) = run_only(&self.c, self.r, &["drive", fleet, "--due"]);
+        assert_eq!(code, 0, "{out}");
+        let after = self.passes(fleet);
+        assert!(after <= before + 1, "{out}");
+        (after == before + 1, out)
+    }
+    fn settle(&mut self, fleet: &str) {
+        for _ in 0..4 {
+            let seq = drover::db::last_seq(&self.c.state);
+            let (passed, out) = self.due(15, fleet);
+            if !passed {
+                assert_eq!(
+                    drover::db::last_seq(&self.c.state),
+                    seq,
+                    "a skip writes no event: {out}"
+                );
+                assert!(out.contains(&format!("{fleet}: unchanged since")), "{out}");
+                return;
+            }
+        }
+        panic!("{fleet} never settled");
+    }
+    fn record(&self, fleet: &str) -> Record {
+        drover::db::get::<Record>(&self.c.state, &format!("pass-{fleet}"))
+            .unwrap()
+            .1
+    }
+    fn ran(&self, fleet: &str) -> String {
+        let ev = read(&self.c.state).unwrap();
+        let last = ev.iter().rfind(|e| e.kind == "drive-pass" && e.fleet == fleet).unwrap();
+        last.str("ran").unwrap_or_default().to_string()
+    }
+}
+
+#[test]
+fn a_fleet_with_nothing_new_gets_no_pass_and_each_change_or_due_time_gets_one() {
+    let c = ctx(&tmpdir("drive-due"), &format!("{CONFIG}{OTHER}"));
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let _sh = FakeShed::attached(&c);
+    let r = Repo {
+        f: Fake::default().reply("git -C", "").reply("sh -c nohup", "4321\n"),
+        check: Shared::new("IN_PROGRESS"),
+    };
+    let mut t = Tick { c, r: &r };
+
+    assert!(t.due(0, "sendmeter").0, "no record yet: a pass");
+    assert_eq!(t.ran("sendmeter"), "first");
+    t.settle("sendmeter");
+    t.settle("otherfleet");
+
+    let (seq, rec) = (drover::db::last_seq(&t.c.state), t.record("sendmeter"));
+    let (passed, out) = t.due(15, "sendmeter");
+    assert!(!passed, "nothing moved: no pass: {out}");
+    assert!(
+        !out.contains("unchanged since"),
+        "only the first skip prints its line: {out}"
+    );
+    assert_eq!(drover::db::last_seq(&t.c.state), seq, "a skip writes no event");
+    assert_eq!(t.record("sendmeter").started, rec.started, "a skip keeps the record");
+    assert_eq!(
+        drover::drive::last_pass(&t.c, "sendmeter"),
+        Some(t.c.now),
+        "a skip stamps the last look"
+    );
+
+    let d = json!({"agent": "sendmeter-impl-12", "state": "working"});
+    append(&t.c.state, &Event::new(t.c.now, "sendmeter", Some(12), "turn-end", d)).unwrap();
+    assert!(t.due(15, "sendmeter").0, "a new event: a pass");
+    assert_eq!(t.ran("sendmeter"), "event");
+    assert!(!t.due(0, "otherfleet").0, "another fleet's event: no pass there");
+    t.settle("sendmeter");
+
+    r.check.set("COMPLETED");
+    let (passed, out) = t.due(61, "sendmeter");
+    assert!(passed, "the PR's check went green: a pass: {out}");
+    assert_eq!(t.ran("sendmeter"), "prs");
+    t.settle("sendmeter");
+
+    let text = std::fs::read_to_string(&t.c.config).unwrap();
+    std::fs::write(&t.c.config, format!("{text}\n# edited\n")).unwrap();
+    assert!(t.due(15, "sendmeter").0, "fleet.toml edited: a pass");
+    assert_eq!(t.ran("sendmeter"), "config");
+    t.settle("sendmeter");
+
+    let rec = t.record("sendmeter");
+    assert_eq!(rec.wait, "idle", "{rec:?}");
+    assert!(rec.due > rec.started && rec.due <= rec.started + 300, "{rec:?}");
+    let left = rec.due - t.c.now;
+    assert!(!t.due(left - 1, "sendmeter").0, "a second before its due time: no pass");
+    assert!(t.due(1, "sendmeter").0, "its due time came: a pass");
+    assert_eq!(t.ran("sendmeter"), "idle");
+
+    let (code, out) = run_only(&t.c, &r, &["drive", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(t.ran("sendmeter"), "asked", "a typed pass is never gated");
+}
+
+#[test]
+fn a_time_check_that_says_not_yet_makes_the_pass_due_then() {
+    let waits = drover::clock::waits();
+    assert!(!drover::clock::reached(100, 400, "stall"));
+    assert!(!drover::clock::reached(100, 250, "limit reset"));
+    assert!(drover::clock::reached(100, 50, "promise"));
+    assert_eq!(drover::clock::horizon(), Some((250, "limit reset".to_string())));
+    drop(waits);
+    assert!(!drover::clock::reached(100, 200, "stall"));
+    assert_eq!(drover::clock::horizon(), None, "no pass collecting: nothing recorded");
+}
+
+#[test]
+fn the_fast_step_starts_every_fleets_gated_pass_and_waits_for_none() {
+    let c = ctx(&tmpdir("drive-due-par"), &format!("{CONFIG}{OTHER}"));
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let _sh = FakeShed::attached(&c);
+    let r = Fake::default().reply("sh -c nohup", "4321\n").reply("git -C", "");
+    let (code, out) = run_only(&c, &r, &["drive"]);
+    assert_eq!(code, 0, "{out}");
+    for f in ["sendmeter", "otherfleet"] {
+        let a = format!("'/opt/drover/bin/drover' drive {f} --due >>");
+        assert_eq!(r.count("sh -c nohup"), 2, "{out}");
+        assert!(
+            r.calls
+                .borrow()
+                .iter()
+                .any(|l| l.starts_with("sh -c nohup") && l.contains(&a)),
+            "{f}: {out}"
+        );
+    }
+    assert_eq!(
+        drover::db::get::<Record>(&c.state, "pass-sendmeter").map(|x| x.0),
+        None,
+        "the fast step saves no record"
+    );
+}

@@ -12,8 +12,8 @@ const ADDR: &str = "127.0.0.1:7777";
 const TIMEOUT: &str = "timed out waiting for agent startup";
 fn setup(name: &str, b: &FakeShed) -> drover::Ctx {
     let cfg = format!(
-        "{CONFIG}\n[fleet.sendmeter.role.orchestrator]\nharness = \"claude\"\nmodel = \"opus\"\naccount = \"C\"\n\n\
-         [fleet.sendmeter.runtime]\nkind = \"shed-acp\"\nsocket = \"{}\"\n\n[accounts]\nC = \"C\"\n",
+        "{CONFIG}\n[fleet.sendmeter.role.orchestrator]\nharness = \"claude\"\nmodel = \"opus\"\n\n\
+         [fleet.sendmeter.runtime]\nkind = \"shed-acp\"\nsocket = \"{}\"\n",
         b.sock.display()
     );
     let mut c = ctx(&tmpdir(name), &cfg);
@@ -83,7 +83,7 @@ fn call(addr: SocketAddr, method: &str, path: &str, cookie: &str, body: &str) ->
     );
     s.write_all(req.as_bytes()).unwrap();
     let mut res = vec![];
-    let _ = s.read_to_end(&mut res);
+    s.read_to_end(&mut res).ok();
     (t.elapsed().as_millis(), String::from_utf8_lossy(&res).into_owned())
 }
 
@@ -119,13 +119,13 @@ fn a_blocked_orchestrator_start_holds_no_request() {
 
     let (ms, res) = call(addr, "GET", "/", "", "");
     assert!(res.starts_with("HTTP/1.1 200"), "GET / during the start: {res:.300}");
-    assert!(ms < 1000, "GET / took {ms} ms during the start");
+    assert_time!(ms < 1000, "GET / took {ms} ms during the start");
     let (ms, res) = call(addr, "POST", "/thread", &b, "op=say&t=t1&text=hi");
     assert!(
         res.starts_with("HTTP/1.1 200"),
         "device B's send during the start: {res:.300}"
     );
-    assert!(ms < 1000, "device B's send took {ms} ms during the start");
+    assert_time!(ms < 1000, "device B's send took {ms} ms during the start");
     let (ms, res) = rx
         .recv_timeout(Duration::from_secs(1))
         .expect("the answer's reply waits on the start");
@@ -133,7 +133,7 @@ fn a_blocked_orchestrator_start_holds_no_request() {
         res.starts_with("HTTP/1.1 200") && res.contains("answer accepted · job "),
         "{res:.300}"
     );
-    assert!(ms < 1000, "the answer took {ms} ms");
+    assert_time!(ms < 1000, "the answer took {ms} ms");
     r.2.store(true, SeqCst);
     let (t, mut last) = (Instant::now(), String::new());
     while t.elapsed() < Duration::from_secs(10) {

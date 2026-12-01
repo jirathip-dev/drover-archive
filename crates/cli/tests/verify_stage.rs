@@ -259,7 +259,7 @@ fn next(cfg: &Config, events: &[Event], head: &str) -> (Option<String>, Result<(
         f,
         None,
     );
-    (w.next_cmd, gate(f, &pr, Some(s), false).map(drop).map_err(|r| r.code))
+    (w.next_cmd, gate(f, &pr, Some(s)).map(drop).map_err(|r| r.code))
 }
 
 #[test]
@@ -327,7 +327,7 @@ fn a_verify_pass_at_an_older_sha_does_not_let_the_new_head_merge() {
 }
 
 #[test]
-fn verify_fails_count_in_revs_rounds_and_the_third_fail_parks() {
+fn verify_fails_count_in_revs_rounds_with_no_limit() {
     let d = tmpdir("verify-rounds");
     let c = ctx(&d, &config());
     let (a, b, h) = (sha("a"), sha("b"), sha("c"));
@@ -353,27 +353,25 @@ fn verify_fails_count_in_revs_rounds_and_the_third_fail_parks() {
     let shot = "FAIL\n\n- non-blocking: the badge is gone, see shots/home-390.png\n";
     spawn(1, "impl");
     spawn(2, "rev");
-    assert!(verdict("FAIL", &a, fail).contains("(round 1/3)"));
+    assert!(verdict("FAIL", &a, fail).contains("(round 1)"));
     spawn(3, "impl");
     spawn(4, "rev");
-    assert!(verdict("PASS", &b, "PASS\n").contains("(round 2/3)"));
+    assert!(verdict("PASS", &b, "PASS\n").contains("(round 2)"));
     spawn(5, "verify");
     let out = verdict("FAIL", &b, shot);
-    assert!(out.contains("(round 2/3)") && !out.contains("needs-human"), "{out}");
+    assert!(out.contains("(round 2)") && !out.contains("needs-human"), "{out}");
     spawn(6, "impl");
     spawn(7, "rev");
-    assert!(verdict("PASS", &h, "PASS\n").contains("(round 3/3)"));
+    assert!(verdict("PASS", &h, "PASS\n").contains("(round 3)"));
     spawn(8, "verify");
     let out = verdict("FAIL", &h, shot);
-    assert!(
-        out.contains("(round 3/3)") && out.contains("round limit reached → needs-human"),
-        "{out}"
-    );
+    assert!(out.contains("(round 3)") && !out.contains("needs-human"), "{out}");
     let s = &fold(&read(&c.state).unwrap())[&("sendmeter".to_string(), 12)];
-    assert_eq!((s.state.as_str(), s.stage_rounds["rev"]), ("needs-human", 3));
+    assert_eq!((s.state.as_str(), s.stage_rounds["rev"]), ("fix(3)", 3));
     let v = kinds(&c, "verdict").pop().unwrap();
     assert_eq!(v.str("stage"), Some("verify"));
     assert_eq!(v.val("files")[0]["name"], "shots/home-390.png");
+    ev(&c, 9, "needs-human", json!({"code": "STUCK", "reason": "stuck"}));
     let none = Fake::default();
     let s = Server::new(&c, &none, Some(ADDR.into()));
     let get = |p: &str| {
@@ -456,7 +454,7 @@ fn parity_70_shots_are_only_a_verify_verdicts_files_inside_its_lane_folder() {
     ev(&c, 3, "verdict", old);
     assert_eq!(
         drover::verify::served(&read(&c.state).unwrap(), ("sendmeter", 12), None),
-        [] as [(std::string::String, std::path::PathBuf); 0]
+        <[(std::string::String, std::path::PathBuf); 0]>::default()
     );
     assert!(get("/shot/sendmeter/12/0").starts_with("HTTP/1.1 404"));
 }
@@ -675,7 +673,7 @@ fn a_shot_on_a_hung_disk_answers_504_and_the_board_stays_up() {
         }
         let (png, took) = shot.join().unwrap();
         assert!(png.starts_with("HTTP/1.1 504"), "{png}");
-        assert!(
+        assert_time!(
             took < drover::runner::probe_wait() + std::time::Duration::from_secs(1),
             "{took:?}"
         );
@@ -765,6 +763,91 @@ fn a_same_name_verify_lane_without_a_verdict_is_still_lane_live() {
     assert_eq!(code, 3, "{out}");
     assert!(out.contains("REFUSED LANE_LIVE: live agent(s)"), "{out}");
     assert!(kinds(&c, "supersede").is_empty() && !started(&sh, "sendmeter-verify-12-r1"));
+}
+
+fn verify_behind(name: &str, pin: &str) -> (drover::Ctx, Fake, FakeShed, String) {
+    let (c, sh) = sctx(name, &config());
+    let (a, b) = (sha("a"), sha("b"));
+    let wt = |n: &str| c.worktrees.join("sendmeter").join(n).to_string_lossy().into_owned();
+    let spawn = |ts, role: &str, agent: &str, dir: &str, at: &str| {
+        let d = json!({"role": role, "stage": role, "check": role != "impl", "agent": agent, "pane": agent,
+            "worktree": wt(dir), "branch": "issue-12", "sha": at});
+        ev(&c, ts, "spawn", d);
+    };
+    let verdict = |ts, at: &str| {
+        let d = json!({"verdict": "PASS", "sha": at, "stage": "rev", "loop": "rev", "round": 1, "body": "PASS"});
+        ev(&c, ts, "verdict", d);
+    };
+    spawn(10, "impl", "sendmeter-impl-12", "issue-12", "");
+    spawn(20, "rev", "sendmeter-rev-12-r1", "rev-12-r1", &a);
+    verdict(30, &a);
+    spawn(40, "verify", "sendmeter-verify-12-r1", "verify-12-r1", pin);
+    spawn(50, "impl", "sendmeter-impl-12", "issue-12", "");
+    spawn(60, "rev", "sendmeter-rev-12-r2", "rev-12-r2", &b);
+    verdict(70, &b);
+    std::fs::create_dir_all(wt("verify-12-r1")).unwrap();
+    sh.lane("sendmeter-verify-12-r1", "working", &wt("verify-12-r1"));
+    let mut r = Fake::default().reply(&format!("git -C {} rev-parse HEAD", wt("verify-12-r1")), &b);
+    r.replies
+        .extend(fake(&b, "web/src/queue.ts\n").reply(RECIPE, "").replies);
+    (c, r, sh, b)
+}
+
+fn at(c: &drover::Ctx, now: u64) -> drover::Ctx {
+    drover::Ctx { now, ..c.clone() }
+}
+
+fn replaced(c: &drover::Ctx) -> Vec<Event> {
+    kinds(c, "rev-stale-replaced")
+}
+
+#[test]
+fn a_verify_lane_pinned_to_a_head_the_pr_moved_past_is_superseded_at_the_current_head() {
+    let (c, r, sh, b) = verify_behind("verify-1998-moved", &sha("a"));
+    let out = drive(&c, &r);
+    let sup = kinds(&c, "supersede");
+    assert_eq!(sup.len(), 1, "{out}");
+    assert_eq!(sup[0].str("agent"), Some("sendmeter-verify-12-r1"));
+    assert_eq!(replaced(&c).len(), 1, "{out}");
+    let sp = kinds(&c, "spawn").pop().unwrap();
+    assert_eq!(
+        (sp.str("role"), sp.str("sha")),
+        (Some("verify"), Some(b.as_str())),
+        "{out}"
+    );
+    assert!(started(&sh, "sendmeter-verify-12-r1"), "{:?}", sh.methods());
+}
+
+#[test]
+fn a_quiet_verify_lane_in_the_way_of_a_spawn_past_stall_minutes_is_respawned() {
+    let (c, r, sh, b) = verify_behind("verify-1998-quiet", "");
+    let t0 = 1_000_000;
+    ev(
+        &c,
+        t0,
+        "lane-state",
+        json!({"agent": "sendmeter-verify-12-r1", "state": "working", "since": t0}),
+    );
+    let no_turn = json!({"sendmeter-verify-12-r1": {"turn": false, "at": t0}});
+    std::fs::write(c.state.with_file_name("shed-out.json"), no_turn.to_string()).unwrap();
+    let out = drive(&at(&c, t0 + 29 * 60), &r);
+    assert!(out.contains("LANE_LIVE"), "{out}");
+    assert!(
+        kinds(&c, "supersede").is_empty(),
+        "progressed inside stall_minutes: {out}"
+    );
+    let out = drive(&at(&c, t0 + 31 * 60), &r);
+    let st = replaced(&c);
+    assert_eq!(st.len(), 1, "{out}");
+    assert_eq!(st[0].str("agent"), Some("sendmeter-verify-12-r1"));
+    assert_eq!(st[0].val("idle_minutes").as_u64(), Some(31));
+    let sp = kinds(&c, "spawn").pop().unwrap();
+    assert_eq!(
+        (sp.str("role"), sp.str("sha")),
+        (Some("verify"), Some(b.as_str())),
+        "{out}"
+    );
+    assert!(started(&sh, "sendmeter-verify-12-r1"), "{:?}", sh.methods());
 }
 
 fn extend_ask(c: &drover::Ctx, ts: u64) {

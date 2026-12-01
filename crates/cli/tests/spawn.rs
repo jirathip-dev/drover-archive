@@ -44,17 +44,12 @@ fn export(p: &Value) -> Vec<String> {
 }
 
 fn low() -> Vec<String> {
-    drover::spawn::BACKGROUND.split_whitespace().map(String::from).collect()
+    drover::spawn::UTILITY.split_whitespace().map(String::from).collect()
 }
 
 fn claude(model: &[&str]) -> Vec<String> {
     let env = ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1"];
-    let unset = ["&&", "unset", "CLAUDE_CODE_OAUTH_TOKEN"];
-    [&env[..], model, &unset[..]]
-        .concat()
-        .into_iter()
-        .map(String::from)
-        .collect()
+    [&env[..], model].concat().into_iter().map(String::from).collect()
 }
 
 fn exports(p: &Value) -> String {
@@ -114,7 +109,7 @@ fn claude_role_dry_run_uses_synced_profile() {
     );
     assert_eq!(
         *r.calls.borrow(),
-        ["which shed", "shed help run", "shed agents --json"],
+        ["which shed", "shed agents --json", "shed help run"],
         "a dry run only reads"
     );
     assert!(sh.methods().is_empty(), "dry-run calls nothing");
@@ -185,21 +180,22 @@ fn rev_role_flags_new_commit_trailers_only() {
 }
 
 #[test]
-fn cap_asks_only_when_your_own_pr_crosses() {
+fn briefs_ask_for_src_net_and_name_no_line_cap() {
     let d = tmpdir("help-429");
+    let (code, out) = run(&ctx(&d, CONFIG), &Fake::default(), &["cap", "sendmeter"]);
+    assert_ne!(code, 0, "{out}");
     let (_, help) = run(&ctx(&d, CONFIG), &Fake::default(), &["help", "--agent"]);
     let impl_ = drover::spawn::role_prompt("impl").replace("\n  ", " ");
+    let orch = drover::spawn::role_prompt("orchestrator");
     for t in [impl_.as_str(), help.as_str()] {
-        for w in [
-            "The cap in `ci/cap.toml` is a total for the repo",
-            "ask only when your own PR, merged onto current integration, would put the total over `line_cap`; trim first, then ask `--kind owner`.",
-            "Being near the cap, or another PR's growth, is never a reason to ask.",
-            "A `STAGING_WOULD_BREAK` from the cap after another merge is a fix round: trim, or ask under the same rule.",
-            "Never edit `ci/cap.toml` or add a raise in `ci/cap.d/` (the hook refuses both",
-            "`drover cap <fleet>`'s queue-wide view",
-            "in one orchestrator-filed issue (recommended), or trim.",
-        ] {
-            assert!(t.contains(w), "{w}");
+        assert!(
+            t.contains("The PR body states `src/ net +N (budget +M)` with one line on why; the budget is a guide, never a gate."),
+            "{t}"
+        );
+    }
+    for t in [impl_.as_str(), help.as_str(), orch] {
+        for w in ["line_cap", "CAP.toml", "drover cap", "cap ask"] {
+            assert!(!t.contains(w), "{w}");
         }
     }
 }
@@ -721,7 +717,7 @@ fn each_roles_effort_is_its_own_or_the_fleet_default() {
             "harness  =  \"claude\"    # toggled in tests",
             "harness = \"claude\"\neffort = \"high\"",
         )
-        .replace("review_rounds = 3", "review_rounds = 3\neffort = \"xhigh\"");
+        .replace("stall_minutes = 30", "stall_minutes = 30\neffort = \"xhigh\"");
     let c = ctx(&d, &cfg);
     let _sh = on_shed(&c);
     assert_eq!(plan(&c, &shed_fake(), "impl")["effort"], "high");
@@ -751,7 +747,7 @@ fn invalid_effort_is_refused_at_config_load() {
             "fleet.sendmeter.role.rev: effort \"max\" must be one of",
         ),
         (
-            CONFIG.replace("review_rounds = 3", "review_rounds = 3\neffort = \"ultra\""),
+            CONFIG.replace("stall_minutes = 30", "stall_minutes = 30\neffort = \"ultra\""),
             "limits.effort: \"ultra\" must be one of",
         ),
     ] {
@@ -823,31 +819,32 @@ fn lane_title_strips_prefixes_and_cuts_at_words() {
 }
 
 #[test]
-fn a_spawned_lanes_build_command_runs_in_the_background_but_a_design_lanes_does_not() {
+fn impl_and_rev_lanes_run_at_utility_qos_but_design_architect_and_orchestrator_lanes_are_unclamped() {
     let stages = "\n[fleet.sendmeter.role.design]\nharness = \"claude\"\n\n[fleet.sendmeter.role.architect]\nharness = \"claude\"\n";
     let c = ctx(&tmpdir("spawn-nice"), &format!("{CONFIG}{stages}"));
     let _sh = on_shed(&c);
-    let line = exports(&plan(&c, &shed_fake(), "impl"));
-    let build = "sh -c 'ps -o pri= -o nice= -p $$'";
-    let out = std::process::Command::new("sh")
-        .args(["-c", &format!("{line} && {build}")])
-        .output()
-        .unwrap();
-    let got: Vec<i32> = String::from_utf8_lossy(&out.stdout)
-        .split_whitespace()
-        .map(|w| w.parse().unwrap())
-        .collect();
-    let background = if cfg!(target_os = "macos") {
-        got[0] <= 4
-    } else {
-        got[1] >= 10
-    };
-    assert!(background, "the build's pri, nice: {got:?}");
-    for role in ["design", "architect"] {
-        let line = exports(&plan(&c, &shed_fake(), role));
+    for role in ["impl", "rev"] {
+        let p = plan(&c, &shed_fake(), role);
+        let full = line(&p);
         assert!(
-            !line.contains("taskpolicy") && !line.contains("renice"),
-            "{role}: {line}"
+            full.ends_with("exec /usr/sbin/taskpolicy -c utility \"$@\"; else exec \"$@\"; fi"),
+            "{role}: {full}"
+        );
+        assert!(!full.contains("taskpolicy -b"), "{role}: {full}");
+        let build = "sh -c 'ps -o nice= -p $$'";
+        let out = std::process::Command::new("sh")
+            .args(["-c", &format!("{} && {build}", exports(&p))])
+            .output()
+            .unwrap();
+        let nice: i32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+        let want = if cfg!(target_os = "macos") { 0 } else { 10 };
+        assert_eq!(nice, want, "{role}: only off macOS is the shell reniced");
+    }
+    for role in ["design", "architect"] {
+        let full = line(&plan(&c, &shed_fake(), role));
+        assert!(
+            !full.contains("taskpolicy") && !full.contains("renice"),
+            "{role}: {full}"
         );
     }
 }
@@ -885,4 +882,142 @@ fn a_new_lane_worktree_leaves_out_docs_archive_unless_opted_out() {
     );
     let off = "[fleet.sendmeter.hygiene]\ndocs_trust = []\n\n[limits]";
     assert_eq!(sparse(off, "sparse-off"), None);
+}
+
+#[test]
+fn a_host_with_cache_size_gives_its_lanes_sccache_and_pnpms_store_under_its_root() {
+    let caches = |hosts: &str| {
+        let c = ctx(&tmpdir("spawn-caches"), &(CONFIG.to_string() + hosts));
+        let _sh = on_shed(&c);
+        let keys = [
+            "RUSTC_WRAPPER=",
+            "SCCACHE_DIR=",
+            "SCCACHE_CACHE_SIZE=",
+            "npm_config_store_dir=",
+        ];
+        let w = raw_export(&plan(&c, &shed_fake(), "impl"));
+        w.into_iter()
+            .filter(|w| keys.iter().any(|k| w.starts_with(k)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        caches("\n[hosts.mini]\nroot = \"/c\"\ncache_size = \"40G\"\n"),
+        [
+            "RUSTC_WRAPPER='sccache'",
+            "SCCACHE_CACHE_SIZE='40G'",
+            "SCCACHE_DIR='/c/.cache/sccache'",
+            "npm_config_store_dir='/c/.cache/pnpm'"
+        ]
+    );
+    assert_eq!(caches("\n[hosts.mini]\nroot = \"/c\"\n"), Vec::<String>::new());
+}
+
+struct Locked<'a>(&'a Fake, std::path::PathBuf);
+
+impl Locked<'_> {
+    fn git(&self, prog: &str, args: &[String]) -> Option<drover::runner::Out> {
+        let reset = prog == "git" && args.iter().any(|a| a == "reset");
+        (reset && self.1.exists()).then(|| drover::runner::Out {
+            code: 128,
+            stdout: String::new(),
+            stderr: format!("fatal: Unable to create '{}': File exists.\n", self.1.display()),
+        })
+    }
+}
+
+impl drover::runner::Runner for Locked<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
+        self.git(prog, args).map_or_else(|| self.0.run(prog, args), Ok)
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<drover::runner::Out> {
+        self.git(prog, args)
+            .map_or_else(|| self.0.run_in(prog, args, input), Ok)
+    }
+    fn sleep(&self, secs: u64) {
+        self.0.sleep(secs);
+    }
+}
+
+fn rev_with_lock(name: &str, age: u64) -> (drover::Ctx, Fake, std::path::PathBuf, Result<String, String>) {
+    let d = tmpdir(name);
+    let local = d.join("local");
+    let c = ctx(
+        &d,
+        &CONFIG.replace("/tmp/does-not-matter/sendmeter", &local.to_string_lossy()),
+    );
+    let wt = c.worktrees.join("sendmeter/rev-12-r1");
+    let gitdir = local.join(".git/worktrees/rev-12-r1");
+    std::fs::create_dir_all(&wt).unwrap();
+    std::fs::create_dir_all(&gitdir).unwrap();
+    std::fs::write(wt.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
+    let lock = gitdir.join("index.lock");
+    let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(c.now - age);
+    std::fs::File::create(&lock).unwrap().set_modified(at).unwrap();
+    let _sh = on_shed(&c);
+    let r = shed_fake()
+        .reply("gh issue view 12", r#"{"title":"t","body":"b"}"#)
+        .reply("lsof ", "")
+        .reply("ps ", "")
+        .reply(&format!("git -C {} rev-list", wt.display()), "0\n")
+        .reply("git -C", "");
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    let locked = Locked(&r, lock.clone());
+    let with = drover::shed::With(&locked, cfg.shed().unwrap());
+    let mut out = Vec::new();
+    let o = drover::spawn::Opts::default();
+    let res = drover::spawn::spawn(&c, &cfg, &with, &mut out, ("sendmeter", 12, "rev"), &o);
+    let out = String::from_utf8_lossy(&out).into_owned();
+    let res = res.map(|_| out).map_err(|e| format!("{e:#}"));
+    (c, r, lock, res)
+}
+
+#[test]
+fn a_rev_reopen_clears_a_stale_index_lock_and_starts() {
+    let (c, r, lock, res) = rev_with_lock("stale-lock", 3600);
+    assert!(res.is_ok(), "{res:?} {:?}", r.calls.borrow());
+    assert!(!lock.exists(), "the stale lock is gone");
+    let ev = read(&c.state).unwrap();
+    let cleared = ev
+        .iter()
+        .find(|e| e.kind == "stale-lock-cleared")
+        .expect("stale-lock-cleared logged");
+    assert_eq!(cleared.str("path"), Some(lock.to_string_lossy().as_ref()));
+    assert_eq!(cleared.data["age_secs"], json!(3600));
+    assert!(ev.iter().any(|e| e.kind == "spawn" && e.str("role") == Some("rev")));
+}
+
+#[test]
+fn a_fresh_index_lock_is_left_and_the_rev_spawn_names_it() {
+    let (c, _r, lock, res) = rev_with_lock("fresh-lock", 60);
+    let err = res.expect_err("a fresh lock fails the spawn");
+    assert!(err.contains(&format!("{}': File exists", lock.display())), "{err}");
+    assert!(lock.exists(), "a fresh lock stays");
+    let ev = read(&c.state).unwrap();
+    assert!(!ev.iter().any(|e| e.kind == "stale-lock-cleared" || e.kind == "spawn"));
+}
+
+#[test]
+fn a_heavy_command_over_the_slot_count_runs_in_the_background_and_one_in_a_slot_does_not() {
+    let d = tmpdir("heavy-qos");
+    let ran = |name: &str, max: usize, wait: u64| {
+        let out = d.join(name);
+        let cmd = format!("ps -ww -o command= -p $$ > '{}'", out.display());
+        let me = drover::heavy::Ticket::new("lane".into(), "test".into(), cmd, None);
+        let code = drover::heavy::run(
+            &drover::runner::Real,
+            &d.join("slots"),
+            me,
+            max,
+            wait,
+            &|| None,
+            |_, _| None,
+        );
+        assert_eq!(code.unwrap(), 0);
+        std::fs::read_to_string(out).unwrap()
+    };
+    let over = ran("over", 0, 0);
+    assert!(over.contains(drover::heavy::BACKGROUND), "{over}");
+    let slot = ran("slot", 1, 30);
+    assert!(!slot.contains("taskpolicy") && !slot.contains("renice"), "{slot}");
+    std::fs::remove_dir_all(&d).ok();
 }

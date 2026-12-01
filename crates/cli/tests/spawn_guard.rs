@@ -50,44 +50,77 @@ fn assert_refused(c: &drover::Ctx, sh: &FakeShed, r: &Fake, extra: &[&str], code
     out
 }
 
+fn vm(pages: u64, swapouts: u64) -> String {
+    format!("Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: {pages}.\nPages inactive: {pages}.\nSwapouts: {swapouts}.\n")
+}
+
+fn pressed(config: &str, level: &str, prev: &str, swapouts: u64, pages: u64) -> (drover::Ctx, FakeShed, Fake) {
+    let c = ctx(&tmpdir("host-pressure"), config);
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    std::fs::write(c.state.with_file_name("swapouts"), prev).unwrap();
+    std::fs::write(c.state.with_file_name("swapcount"), "999998 100").unwrap();
+    let (sh, r) = shed_happy(&c);
+    let r = r
+        .once("sysctl -n kern.memorystatus_vm_pressure_level", 0, level)
+        .once("vm_stat", 0, &vm(pages, swapouts))
+        .once("vm_stat", 0, &vm(pages, swapouts));
+    (c, sh, r)
+}
+
 #[test]
-fn host_busy_on_memory_pressure() {
-    for level in ["2", "4"] {
-        let d = tmpdir("host-pressure");
-        let c = ctx(&d, CONFIG);
-        let (sh, r) = shed_happy(&c);
-        let r = r.once("sysctl -n kern.memorystatus_vm_pressure_level", 0, level);
-        let out = assert_refused(&c, &sh, &r, &[], "HOST_BUSY");
-        assert!(out.contains("memory pressure"), "{out}");
-    }
+fn warn_pressure_alone_admits() {
+    let (c, sh, r) = pressed(CONFIG, "2", "0 0 0 0", 100, 98304);
+    let (exit, out) = spawn(&c, &r, &[]);
+    assert_eq!(exit, 0, "warn with no swap-out, 3 GB free and idle CPU admits: {out}");
+    assert!(sh.has("sendmeter-impl-12"), "the lane started");
+}
+
+#[test]
+fn critical_pressure_refuses_whatever_the_other_signals() {
+    let (c, sh, r) = pressed(CONFIG, "4", "0 0 0 0", 100, 98304);
+    let out = assert_refused(&c, &sh, &r, &[], "HOST_BUSY");
+    assert!(out.contains("memory pressure critical"), "{out}");
+    assert!(!out.contains("swap-out"), "{out}");
 }
 
 #[test]
 fn swap_refuses_on_sustained_median_with_pressure_not_one_spike() {
-    let swap = |prev: &str, level: &str| {
-        let d = tmpdir("host-swap");
-        let c = ctx(&d, CONFIG);
-        std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
-        std::fs::write(c.state.with_file_name("swapouts"), prev).unwrap();
-        std::fs::write(c.state.with_file_name("swapcount"), "999998 100").unwrap();
-        let (sh, r) = shed_happy(&c);
-        let r =
-            r.once("sysctl -n kern.memorystatus_vm_pressure_level", 0, level)
-                .once("vm_stat", 0, "Swapouts: 5100.\n");
-        (c, sh, r)
-    };
-    let (c, sh, r) = swap("0 0 0 0", "1");
+    let (c, sh, r) = pressed(CONFIG, "1", "0 0 0 0", 5100, 98304);
     assert_eq!(spawn(&c, &r, &[]).0, 0, "a spike with normal pressure admits");
     assert!(!r.called("sleep"), "the rate is from the count kept 2 s before");
     assert!(sh.has("sendmeter-impl-12"), "the lane started");
-    let (c, sh, r) = swap("0 0 0 0", "2");
+    let (c, sh, r) = pressed(CONFIG, "2", "0 0 0 0", 5100, 98304);
+    assert_eq!(spawn(&c, &r, &[]).0, 0, "a spike's median is low: warn admits");
+    assert!(sh.has("sendmeter-impl-12"), "the lane started");
+    let (c, sh, r) = pressed(CONFIG, "1", "4000 5000 6000 3000", 5100, 98304);
+    assert_eq!(spawn(&c, &r, &[]).0, 0, "sustained swap-out at normal pressure admits");
+    assert!(sh.has("sendmeter-impl-12"), "the lane started");
+    let (c, sh, r) = pressed(CONFIG, "2", "4000 5000 6000 3000", 5100, 98304);
     let out = assert_refused(&c, &sh, &r, &[], "HOST_BUSY");
-    assert!(!out.contains("swap-out"), "a spike's median is low: {out}");
-    let (c, sh, r) = swap("4000 5000 6000 3000", "2");
-    let out = assert_refused(&c, &sh, &r, &[], "HOST_BUSY");
-    assert!(out.contains("swap-out median 5000 pages/2s > 2000"), "{out}");
+    assert!(
+        out.contains("memory pressure warn; swap-out median 5000 pages/2s > 2000"),
+        "{out}"
+    );
     let w = std::fs::read_to_string(c.state.with_file_name("swapouts")).unwrap();
     assert_eq!(w, "4000 5000 6000 3000 5000", "the window keeps the last 5");
+}
+
+#[test]
+fn a_hosts_own_swapout_rate_wins_over_limits() {
+    let own = format!("{CONFIG}\n[hosts.mini]\ntags = []\nswapout_rate = 6000.0\n");
+    let (c, sh, r) = pressed(&own, "2", "4000 5000 6000 3000", 5100, 98304);
+    let (exit, out) = spawn(&c, &r, &[]);
+    assert_eq!(exit, 0, "a median of 5000 is under the host's own 6000: {out}");
+    assert!(sh.has("sendmeter-impl-12"), "the lane started");
+}
+
+#[test]
+fn mem_low_refuses_at_normal_and_warn_pressure() {
+    for level in ["1", "2"] {
+        let (c, sh, r) = pressed(CONFIG, level, "0 0 0 0", 100, 32768);
+        let out = assert_refused(&c, &sh, &r, &[], "MEM_LOW");
+        assert!(out.contains("only 1.0 GB of memory free (floor 2 GB)"), "{out}");
+    }
 }
 
 #[test]
@@ -129,35 +162,62 @@ fn disk_low_under_min_free_gb() {
 }
 
 #[test]
-fn host_busy_on_load_per_cpu() {
-    let d = tmpdir("host-load");
-    let c = ctx(&d, CONFIG);
+fn cpu_idle_gates_admission_not_the_load_average() {
+    let c = ctx(&tmpdir("host-idle-ok"), CONFIG);
     let (sh, r) = shed_happy(&c);
-    let r = r.once("sysctl -n vm.loadavg", 0, "{ 26.00 3.00 2.00 }\n");
+    let r = r
+        .once("sysctl -n vm.loadavg", 0, "{ 52.00 50.00 48.00 }\n")
+        .once("iostat", 0, &iostat(43));
+    let (exit, out) = spawn(&c, &r, &[]);
+    assert_eq!(exit, 0, "load 52 on 10 CPUs with 43% idle admits: {out}");
+    assert!(sh.has("sendmeter-impl-12"), "the lane started");
+    let c = ctx(&tmpdir("host-idle-low"), CONFIG);
+    let (sh, r) = shed_happy(&c);
+    let ps = "  103     1 900.0 /usr/bin/rustc\n  104     1 120.0 /usr/libexec/fseventsd\n";
+    let r = r
+        .once("sysctl -n vm.loadavg", 0, "{ 3.00 3.00 3.00 }\n")
+        .once("iostat", 0, &iostat(5))
+        .reply("ps -Ao", ps);
     let out = assert_refused(&c, &sh, &r, &[], "HOST_BUSY");
-    assert!(out.contains("load/cpu 2.60"), "{out}");
+    assert!(
+        out.contains("cpu idle 5% < 15% (top: rustc 900%, fseventsd 120%)"),
+        "{out}"
+    );
 }
 
 #[test]
-fn load_from_drovers_own_processes_admits_and_an_outside_one_is_named() {
+fn a_hosts_own_cpu_and_memory_floor_wins_over_limits() {
+    let own = "\n[hosts.mini]\ntags = []\nmin_cpu_idle = 3.0\nmin_free_mem_gb = 0.5\n";
+    let c = ctx(&tmpdir("host-own-floor"), &format!("{CONFIG}{own}"));
+    let vm = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 32768.\nPages inactive: 32768.\nSwapouts: 100.\n";
+    let (sh, r) = shed_happy(&c);
+    let r = r.once("iostat", 0, &iostat(5)).reply("vm_stat", vm);
+    let (exit, out) = spawn(&c, &r, &[]);
+    assert_eq!(exit, 0, "5% idle and 1 GB free pass the host's own floors: {out}");
+    assert!(sh.has("sendmeter-impl-12"), "the lane started");
+    let c = ctx(&tmpdir("host-limits-floor"), CONFIG);
+    let (sh, r) = shed_happy(&c);
+    let r = r.once("iostat", 0, &iostat(5));
+    let out = assert_refused(&c, &sh, &r, &[], "HOST_BUSY");
+    assert!(out.contains("cpu idle 5% < 15%"), "{out}");
+}
+
+#[test]
+fn cpu_from_drovers_own_processes_admits_and_an_outside_one_is_named() {
     let c = ctx(&tmpdir("host-own-load"), CONFIG);
-    let ps = "  101     1 600.0 /opt/drover/bin/drover\n  102   101 350.0 /bin/cp\n  103     1   5.0 /usr/sbin/mds\n";
+    let ps = "  101     1  50.0 /opt/drover/bin/drover\n  102   101  30.0 /bin/cp\n  103     1   5.0 /usr/sbin/mds\n";
     let (sh, own) = shed_happy(&c);
-    let own = own
-        .once("sysctl -n vm.loadavg", 0, "{ 26.00 3.00 2.00 }\n")
-        .reply("ps -Ao", ps);
+    let own = own.once("iostat", 0, &iostat(10)).reply("ps -Ao", ps);
     let (exit, out) = spawn(&c, &own, &[]);
     assert_eq!(exit, 0, "drover's own drive and clone: {out}");
     assert!(sh.has("sendmeter-impl-12"), "the lane started");
     let busy = format!("{ps}  104     1 900.0 /usr/bin/rustc\n  105     1 120.0 /usr/libexec/fseventsd\n");
     let c = ctx(&tmpdir("host-other-load"), CONFIG);
     let (sh, other) = shed_happy(&c);
-    let other = other
-        .once("sysctl -n vm.loadavg", 0, "{ 36.00 3.00 2.00 }\n")
-        .reply("ps -Ao", &busy);
+    let other = other.once("iostat", 0, &iostat(0)).reply("ps -Ao", &busy);
     let out = assert_refused(&c, &sh, &other, &[], "HOST_BUSY");
     assert!(
-        out.contains("load/cpu 2.65 > 2.5 (top: rustc 900%, fseventsd 120%, mds 5%)"),
+        out.contains("cpu idle 8% < 15% (top: rustc 900%, fseventsd 120%, mds 5%)"),
         "{out}"
     );
 }
@@ -391,7 +451,7 @@ fn host_busy_creates_no_worktree_dir() {
     let d = tmpdir("host-busy-nothing");
     let c = ctx(&d, CONFIG);
     let (sh, r) = shed_happy(&c);
-    let r = r.once("sysctl -n vm.loadavg", 0, "{ 26.90 3.00 2.00 }\n");
+    let r = r.once("iostat", 0, &iostat(2));
     std::fs::remove_dir_all(wt(&c)).unwrap();
     assert_refused(&c, &sh, &r, &[], "HOST_BUSY");
     assert!(!wt(&c).exists(), "no worktree dir");
@@ -551,4 +611,76 @@ fn a_rejected_wip_push_leaves_the_worktree_as_it_was() {
     assert_eq!(sh_git(&["-C", &w, "diff", "--cached", "--name-only"]), "");
     assert!(!sh_git(&["-C", &w, "log", "--format=%s"]).contains("wip:"));
     assert!(out.contains("nothing committed, nothing pushed, pane kept"), "{out}");
+}
+
+fn progressing(name: &str, status: &str, at: u64) -> (drover::Ctx, FakeShed, Fake) {
+    let c = ctx(&tmpdir(name), CONFIG);
+    let w = wt(&c).to_string_lossy().into_owned();
+    let d0 = json!({"role": "impl", "agent": "sendmeter-impl-12", "branch": "issue-12", "worktree": w, "pane": "sendmeter-impl-12"});
+    append(&c.state, &Event::new(10, "sendmeter", Some(12), "spawn", d0)).unwrap();
+    append(
+        &c.state,
+        &Event::new(at, "sendmeter", Some(12), "pushed", json!({"sha": "abc"})),
+    )
+    .unwrap();
+    let (sh, r) = shed_happy(&c);
+    sh.lane("sendmeter-impl-12", status, &w);
+    (c, sh, r)
+}
+
+#[test]
+fn a_supersede_of_a_progressing_lane_is_refused_unless_it_says_why() {
+    for (status, at, age) in [("idle", 1_000_000 - 120, "2m"), ("working", 10, "0s")] {
+        let (c, sh, r) = progressing("supersede-progressing", status, at);
+        let out = assert_refused(&c, &sh, &r, &["--supersede"], "LANE_PROGRESSING");
+        assert!(
+            out.contains("sendmeter-impl-12") && out.contains(&format!("{age} ago")),
+            "{out}"
+        );
+        let (exit, out) = spawn(&c, &r, &["--supersede", "--why", "wrong brief"]);
+        assert_eq!(exit, 0, "{out}");
+        let ev = read(&c.state).unwrap();
+        let s = ev.iter().find(|e| e.kind == "supersede").expect("supersede logged");
+        assert_eq!(s.str("why"), Some("wrong brief"));
+        assert!(s.str("by").is_some_and(|b| !b.is_empty()), "{s:?}");
+        assert!(sh.has("sendmeter-impl-12"), "the new lane started");
+    }
+}
+
+#[test]
+fn a_dead_or_quiet_lane_supersedes_with_no_why() {
+    let (c, sh, r) = progressing("supersede-quiet", "idle", 1_000_000 - 31 * 60);
+    let (exit, out) = spawn(&c, &r, &["--supersede"]);
+    assert_eq!(exit, 0, "quiet past stall_minutes: {out}");
+    assert!(read(&c.state).unwrap().iter().any(|e| e.kind == "supersede"));
+    assert!(sh.has("sendmeter-impl-12"), "the new lane started");
+    let c = ctx(&tmpdir("supersede-dead"), CONFIG);
+    let w = wt(&c).to_string_lossy().into_owned();
+    let d0 = json!({"role": "impl", "agent": "sendmeter-impl-12", "branch": "issue-12", "worktree": w});
+    append(&c.state, &Event::new(10, "sendmeter", Some(12), "spawn", d0)).unwrap();
+    append(
+        &c.state,
+        &Event::new(999_990, "sendmeter", Some(12), "pushed", json!({"sha": "abc"})),
+    )
+    .unwrap();
+    let (sh, r) = shed_happy(&c);
+    let (exit, out) = spawn(&c, &r, &["--supersede"]);
+    assert_eq!(exit, 0, "a dead lane: {out}");
+    assert!(sh.has("sendmeter-impl-12"), "{sh:?}", sh = sh.methods());
+}
+
+#[test]
+fn drives_own_respawn_of_a_progressing_lane_is_not_refused() {
+    let (c, sh, r) = progressing("supersede-internal", "working", 10);
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    let o = drover::spawn::Opts {
+        supersede: true,
+        ..Default::default()
+    };
+    let r = drover::shed::With(&r, cfg.shed().unwrap());
+    let mut out = Vec::new();
+    let res = drover::spawn::spawn(&c, &cfg, &r, &mut out, ("sendmeter", 12, "impl"), &o);
+    assert!(res.is_ok(), "{res:?} {}", String::from_utf8_lossy(&out));
+    assert!(read(&c.state).unwrap().iter().any(|e| e.kind == "supersede"));
+    assert!(sh.has("sendmeter-impl-12"));
 }

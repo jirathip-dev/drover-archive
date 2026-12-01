@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use crate::db::Endings;
+use crate::view::Scope;
 
 mod passive;
 mod push;
@@ -275,6 +276,21 @@ pub fn emit(state: &Path, cfg: &Config, ev: Event) -> Result<()> {
     notify(state, cfg, &ev)
 }
 
+pub(crate) fn emit_once(state: &Path, cfg: &Config, id: &str, ev: &Event) -> Result<bool> {
+    let done = Event::new(
+        ev.ts,
+        &ev.fleet,
+        None,
+        "done",
+        serde_json::json!({"action_id": id, "step": "once"}),
+    );
+    let (_, took) = crate::db::claim(state, &[done, ev.clone()], id, &|l| l.is_none())?;
+    if took {
+        notify(state, cfg, ev)?;
+    }
+    Ok(took)
+}
+
 /// `db::ask`, then notify each event logged: they, the asks numbered, or none when `once` is logged already.
 pub fn ask(state: &Path, cfg: &Config, evs: Vec<Event>, once: Option<&str>) -> Result<Vec<Event>> {
     let evs = crate::db::ask(state, evs, once)?.unwrap_or_default();
@@ -339,6 +355,15 @@ pub fn plain(ev: &Event) -> String {
         "merged" => {
             let sha: String = s("merge_sha").chars().take(7).collect();
             format!("{who} merged → {} {sha} (PR #{})", s("into"), s("pr"))
+        }
+        "epic-landed" => {
+            let n = |k: &str| ev.val(k).as_array().map_or(0, Vec::len);
+            let d = if n("dropped") > 0 {
+                format!(" · {} dropped", n("dropped"))
+            } else {
+                String::new()
+            };
+            format!("{who} {} landed: {} issues{d}", s("title"), n("merged"))
         }
         "blocked" => format!("{who} blocked {}: {}", s("code"), s("reason")),
         "needs-decision" | "ask-owner" => {
@@ -416,14 +441,9 @@ pub struct IssueState {
     /// The latest lane's reasoning effort, as spawned.
     pub effort: Option<String>,
     pub rounds: u32,
-    /// Extra rounds the owner allowed (`round-extended`); the latest grants the round after any stage's.
-    pub extra: u32,
-    pub granted: u32,
     /// Passed `--update` rounds, apart from `rounds`; `updating` while one is open (state `fix(n)+uk`).
     pub updates: u32,
     pub updating: bool,
-    /// Update rounds the owner allowed past `update_rounds` (`round-extended` on an `UPDATE_LIMIT` card).
-    pub update_extra: u32,
     pub last_ts: u64,
     pub last_event: String,
     /// Latest agent per role (impl, rev).
@@ -439,6 +459,8 @@ pub struct IssueState {
     pub form: u32,
     /// Worktrees its lanes were spawned in (an agent: a spawn naming none) and not cleaned since.
     pub worktrees: std::collections::BTreeSet<String>,
+    /// The PR its `merged` event names: kept past the 14-day archive of its events.
+    pub pr: Option<u64>,
 }
 
 /// Per-issue state, keyed by (fleet, issue).
@@ -681,43 +703,22 @@ pub(crate) fn queues(events: &[Event]) -> Option<Queues> {
     cached(events).map(|l| l.queues.clone())
 }
 
-static LOGS: Mutex<BTreeMap<(PathBuf, bool), Gated>> = Mutex::new(BTreeMap::new());
+static LOGS: Mutex<BTreeMap<(PathBuf, Option<Scope>), Gated>> = Mutex::new(BTreeMap::new());
 
 static LIVE: Mutex<Vec<Weak<Log>>> = Mutex::new(Vec::new());
 
 /// The cached `Log` of `path` (by its database: a demo's scratch one apart), brought up to its last seq: each call reads only the events appended since (serve's requests and watcher).
 pub fn shared(path: &Path) -> Result<Arc<Log>> {
-    log(path, false)
+    log(path, None)
 }
 
-/// The `WORKING` events and the saved fold, cached like `shared` (whose log a process holding it reads instead).
+/// The events of this thread's `view::scope` and the saved fold, cached like `shared` (whose log a process holding it reads instead).
 pub fn working(path: &Path) -> Result<Arc<Log>> {
     let full = (LOGS.lock().unwrap_or_else(PoisonError::into_inner))
-        .get(&(crate::db::file(path), false))
+        .get(&(crate::db::file(path), None))
         .is_some_and(|l| l.1.seq > 0);
-    log(path, !full)
+    log(path, (!full).then(crate::view::scope).as_ref())
 }
-
-const WORKING: &str = concat!(
-    "archived = 0 AND seq <= ?1 AND type NOT IN ('build-cloned', 'build-reused')",
-    " AND (issue IS NULL OR (fleet, issue) NOT IN (SELECT fleet, issue FROM states WHERE done = 2",
-    " EXCEPT SELECT fleet, issue FROM events WHERE seq > ?1 - 10000))",
-    " AND (type NOT IN ('thread-msg', 'thread-read') OR seq IN (SELECT MAX(seq) FROM events WHERE type IN",
-    " ('thread-msg', 'thread-read') GROUP BY type, json_extract(json, '$.thread')) OR json_extract(json, '$.thread') NOT IN",
-    " (SELECT t FROM (SELECT json_extract(json, '$.thread') AS t, type, MAX(seq) FROM events",
-    " WHERE type IN ('thread-archive', 'thread-restore') GROUP BY t) WHERE type = 'thread-archive'))",
-    " AND (seq > ?1 - 10000",
-    " OR (fleet, issue) IN (SELECT fleet, issue FROM states WHERE done = 0)",
-    " OR seq IN (SELECT MAX(seq) FROM events WHERE seq <= ?1 AND type IN ('driven', 'kick', 'drive-pass', 'lane-state', 'conflict-predicted', 'intent', 'push-sent', 'pass-slow')",
-    " GROUP BY type, fleet, issue, json_extract(json, '$.agent'), json_extract(json, '$.step'))",
-    " OR type = 'lane-state' AND json_extract(json, '$.state') = 'gone'",
-    " OR type NOT IN ('driven', 'kick', 'drive-pass', 'lane-state', 'conflict-predicted', 'intent', 'push-sent', 'pass-slow') AND (issue IS NULL",
-    " OR (fleet, issue) IN (SELECT fleet, issue FROM events WHERE seq > ?1 - 10000) OR type GLOB 'ask-*' OR type IN (",
-    "'needs-decision', 'decision', 'queue', 'merged', 'closed', 'closed-other', 'why', ",
-    "'premerge-failed', 'landed', 'revert-opened', ",
-    "'revert-failed', 'reverted', 'land-fix', 'land-bisect', 'lesson-skipped', 'compacted', 'compact-undone'",
-    ")))"
-);
 
 /// The live events of `kinds` logged at `ts` or later, by seq: a reader over more history than `working` holds.
 pub fn since(path: &Path, kinds: &[&str], ts: u64) -> Result<Vec<Event>> {
@@ -727,6 +728,11 @@ pub fn since(path: &Path, kinds: &[&str], ts: u64) -> Result<Vec<Event>> {
         &format!("archived = 0 AND ts >= ?1 AND type IN ({})", kinds.join(", ")),
         ts,
     )
+}
+
+/// `fleet` #`n`'s live events of `kinds`, by seq: read by the issue's index, never a walk of the log.
+pub fn issue(path: &Path, (fleet, n): (&str, u64), kinds: &[&str]) -> Result<Vec<Event>> {
+    crate::db::issue(path, (fleet, n), &crate::view::sql_list(kinds))
 }
 
 /// At most `limit` live events numbered after `since`, up to `until`, by seq: the board's event feed.
@@ -744,8 +750,8 @@ pub fn between(path: &Path, (since, until): (u64, u64), limit: usize) -> Result<
     )
 }
 
-fn log(path: &Path, live: bool) -> Result<Arc<Log>> {
-    let (file, logs) = ((crate::db::file(path), live), || {
+fn log(path: &Path, scope: Option<&Scope>) -> Result<Arc<Log>> {
+    let (file, logs) = ((crate::db::file(path), scope.cloned()), || {
         LOGS.lock().unwrap_or_else(PoisonError::into_inner)
     });
     let gate = logs().entry(file.clone()).or_default().0.clone();
@@ -759,7 +765,7 @@ fn log(path: &Path, live: bool) -> Result<Arc<Log>> {
         }
         std::mem::take(l)
     };
-    let got = catch_up(path, &mut l, last, key, live);
+    let got = catch_up(path, &mut l, last, key, scope);
     logs().entry(file).or_default().1 = l.clone();
     let mut live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
     live.retain(|w| w.strong_count() > 0 && !std::ptr::eq(w.as_ptr(), Arc::as_ptr(&l)));
@@ -767,14 +773,20 @@ fn log(path: &Path, live: bool) -> Result<Arc<Log>> {
     got.map(|()| l)
 }
 
-fn catch_up(path: &Path, l: &mut Arc<Log>, last: u64, key: (Option<u64>, Option<u64>), live: bool) -> Result<()> {
+fn catch_up(
+    path: &Path,
+    l: &mut Arc<Log>,
+    last: u64,
+    key: (Option<u64>, Option<u64>),
+    scope: Option<&Scope>,
+) -> Result<()> {
     if key != l.key {
         *l = Arc::new(Log { key, ..Log::default() });
     }
     let fresh = l.seq == 0 && l.events.is_empty();
-    let (mut new, states, asks) = crate::db::since(path, l.seq, fresh, (live && fresh).then_some(WORKING))?;
+    let (mut new, states, asks) = crate::db::since(path, l.seq, fresh, scope.filter(|_| fresh))?;
     if fresh {
-        new.extend(crate::db::lanes(path, live)?);
+        new.extend(crate::db::lanes(path, scope)?);
         new.sort_by_key(|e| e.seq);
         new.dedup_by_key(|e| e.seq);
     }
@@ -836,7 +848,8 @@ pub fn names(e: &Event, a: &Event) -> bool {
 pub(crate) fn closes(a: &Event, e: &Event, own: impl FnOnce() -> bool) -> Option<&'static str> {
     VISITS.fetch_add(1, Relaxed);
     let on = |k: &str| e.kind == k && a.issue.is_some() && e.issue == a.issue;
-    let mine = matches!(e.kind.as_str(), "spawn" | "lane-killed") && e.str("agent") == a.str("agent");
+    let mine =
+        a.issue.is_none() && matches!(e.kind.as_str(), "spawn" | "lane-killed") && e.str("agent") == a.str("agent");
     let superseded = a.issue.is_some() && e.issue == a.issue && went_on(&e.kind) && a.data.get("extend").is_some();
     let id = names(e, a);
     if e.fleet != a.fleet {
@@ -899,6 +912,10 @@ pub(crate) fn issue_events<'a>(events: &'a [Event], fleet: &str, n: u64) -> Vec<
             .filter(|e| e.fleet == fleet && e.issue == Some(n))
             .collect(),
     }
+}
+
+pub(crate) fn last_of<'a>(events: &'a [Event], kind: &str, (fleet, n): (&str, u64)) -> Option<&'a Event> {
+    issue_events(events, fleet, n).into_iter().rfind(|e| e.kind == kind)
 }
 
 pub(crate) fn last_at<'a>(events: &'a [Event], kind: &str, (fleet, n): (&str, u64), ts: u64) -> Option<&'a Event> {
@@ -966,7 +983,9 @@ pub fn with_states<T>(events: &[Event], f: impl FnOnce(&States) -> T) -> T {
 
 pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
     for e in events {
-        let Some(n) = e.issue else { continue };
+        let Some(n) = e.issue.filter(|n| *n != crate::scope::LANE) else {
+            continue;
+        };
         let new = || IssueState {
             fleet: e.fleet.clone(),
             issue: n,
@@ -975,7 +994,7 @@ pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
         };
         let s = m.entry((e.fleet.clone(), n)).or_insert_with(new);
         match (e.kind.as_str(), e.str("worktree")) {
-            ("clean", Some(w)) => drop(s.worktrees.remove(w)),
+            ("clean" | "clean-settled", Some(w)) => drop(s.worktrees.remove(w)),
             ("spawn", w) => s.worktrees.extend(w.or(e.str("agent")).map(String::from)),
             (k, Some(w)) if k.starts_with("spawn") => drop(s.worktrees.insert(w.into())),
             _ => {}
@@ -1055,7 +1074,11 @@ pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
                 let (sha, stage) = (e.str("sha").unwrap_or_default(), e.str("stage").unwrap_or("verify"));
                 s.verdicts.push((sha.into(), "PASS".into(), stage.into()));
             }
-            "merged" | "closed" | "blocked" | "needs-human" | "parked" => s.state.clone_from(&e.kind),
+            "merged" | "epic-landed" => {
+                s.state = "merged".into();
+                s.pr = e.val("pr").as_u64().or_else(|| e.str("pr")?.parse().ok());
+            }
+            "closed" | "blocked" | "needs-human" | "parked" => s.state.clone_from(&e.kind),
             "closed-other" => s.state = "closed".into(),
             "design-review" => s.state = "design-review".into(),
             "design-approved" | "design-revise" => (s.state, s.lane) = ("queued".into(), None),
@@ -1070,11 +1093,6 @@ pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
             "round-extended" if s.state == "needs-human" && s.card() == "start lane" => s.state = "queued".into(),
             "round-extended" => {
                 let on = |k: &str| e.data.get(k) == Some(&Value::Bool(true));
-                if on("update") {
-                    s.update_extra += 1;
-                } else {
-                    (s.extra, s.granted) = (s.extra + 1, s.stage_rounds.values().max().unwrap_or(&0) + 1);
-                }
                 if s.state == "needs-human" && on("update") && on("spawn") {
                     s.state = "ready".into();
                 } else if s.state == "needs-human" && on("queued") {
@@ -1148,7 +1166,7 @@ pub const STATES: &[(&str, &[(&str, &str)])] = &[
         &[
             ("ready", "PASS at head"),
             ("fix(n)", "FAIL at head"),
-            ("needs-human", "ROUND_LIMIT after review_rounds"),
+            ("needs-human", "STUCK: the same blocking finding in 3 FAILs in a row"),
         ],
     ),
     (
@@ -1165,15 +1183,16 @@ pub const STATES: &[(&str, &[(&str, &str)])] = &[
         "ready",
         &[
             ("review(n)", "verify stage at head for ui_paths, a verify or repro mark"),
-            (
-                "fix(n)",
-                "update round +uN when behind or conflicting, UPDATE_LIMIT after update_rounds",
-            ),
+            ("fix(n)", "update round +uN when behind or conflicting"),
             (
                 "merged",
                 "squash-merge into one commit, with PASS at head and CI green, no STAGING_WOULD_BREAK",
             ),
             ("blocked", "merge refused, or PR closed outside drover"),
+            (
+                "needs-human",
+                "STUCK: CI red at the same check for 2 fix rounds, or still conflicting after 2 update rounds",
+            ),
         ],
     ),
     (

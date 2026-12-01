@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::events::{append, emit, fold, last_spawn, Event};
+use crate::events::{append, emit, fold, last_spawn, Event, IssueState};
 use crate::hosts::On;
 use crate::lanes::Health;
 use crate::runner::Runner;
@@ -13,12 +13,11 @@ use std::io::Write;
 /// A lane that shows no output this long after its spawn (or its first prompt sent again) never started.
 pub const START_SECS: u64 = 600;
 
-/// Why drive restarts a live lane the token proxy refused (401): one `self-heal` an hour per issue.
-pub const KEY_401: &str = "lane key refused";
-
-/// What drive does about a stalled lane: respawn it (`why`), or a needs-human card (code, reason).
+/// What drive does about a stalled lane: prompt it, respawn it (`why`), put a lane that never started back in the queue quietly (why), or a needs-human card (code, reason).
 pub enum Act {
+    Nudge(&'static str),
     Respawn(String, &'static str),
+    Requeue(String),
     Escalate(&'static str, String),
 }
 
@@ -70,42 +69,33 @@ pub fn stalled(ctx: &Ctx, cfg: &Config, ev: &[Event], sessions: &Sessions, w: &W
     let role = sp.str("role")?;
     let (n, _) = crate::waiting::respawns(ev, &w.fleet, w.issue);
     let ago = |t: u64| crate::events::age(ctx.now.saturating_sub(t));
-    if let Some(x) = sessions.get(lane).filter(|x| x.key_refused()) {
-        let healed = |e: &&Event| e.is("self-heal", &w.fleet, w.issue) && e.str("why") == Some(KEY_401);
-        let Some(e) = ev.iter().rfind(healed).filter(|e| ctx.now < e.ts + 3600) else {
-            return Some(Act::Respawn(role.into(), KEY_401));
-        };
-        let note = x.note.as_deref().map(crate::lanes::mask).unwrap_or_default();
-        let why = format!("lane {lane}'s key refused again {} after its heal: {note}", ago(e.ts));
-        return Some(Act::Escalate("LANE_KEY_REFUSED", why));
-    }
     match crate::lanes::health(ctx, cfg, ev, sessions, &s) {
         Health::NeverStarted { since } => Some(if n == 0 {
             Act::Respawn(role.into(), "failed start")
         } else {
-            Act::Escalate(
-                "START_FAILED",
-                format!(
-                    "lane {lane} never started: no report {} after its spawn, retried once",
-                    ago(since)
-                ),
-            )
+            Act::Requeue(format!(
+                "lane {lane} never started: no report {} after its spawn, retried once",
+                ago(since)
+            ))
         }),
+        Health::Stalled { since } if ladders(&s, role) && !errored(sessions, lane) => {
+            if !round(ev, &s).iter().any(|e| e.kind == "respawn") {
+                return rung(ctx.now, cfg.limits.stall_minutes * 60, ev, &s, sp);
+            }
+            let why = format!(
+                "lane {lane} stalled again after its {}: shed quiet for {}, no push, turn-end or verdict; shed says: {}",
+                history(ctx.now, ev, &s),
+                ago(since),
+                said(ev, sessions, sp, role)
+            );
+            Some(Act::Escalate("LANE_STALLED", why))
+        }
         Health::Stalled { .. } if n == 0 => Some(Act::Respawn(role.into(), "lane stalled")),
         Health::Stalled { since } => {
-            let note = sessions
-                .get(lane)
-                .and_then(|x| x.note.as_deref())
-                .map(crate::lanes::mask);
-            let hook = refusals(ev, sp, role)
-                .last()
-                .and_then(|e| e.str("cause"))
-                .map(|c| format!("; hook: {c}"));
             let why = format!(
-                "lane {lane} stalled again after its respawn: shed quiet for {}, no turn-end; shed says: {}{}",
+                "lane {lane} stalled again after its respawn: shed quiet for {}, no turn-end; shed says: {}",
                 ago(since),
-                note.unwrap_or_else(|| "nothing".into()),
-                hook.unwrap_or_default()
+                said(ev, sessions, sp, role)
             );
             Some(Act::Escalate("LANE_STALLED", why))
         }
@@ -113,29 +103,137 @@ pub fn stalled(ctx: &Ctx, cfg: &Config, ev: &[Event], sessions: &Sessions, w: &W
     }
 }
 
+fn errored(sessions: &Sessions, lane: &str) -> bool {
+    sessions.get(lane).and_then(Session::status) == Some(crate::session::Status::Failed)
+}
+
+fn said(ev: &[Event], sessions: &Sessions, sp: &Event, role: &str) -> String {
+    let lane = sp.str("agent").unwrap_or_default();
+    let note = sessions
+        .get(lane)
+        .and_then(|x| x.note.as_deref())
+        .map(crate::lanes::mask);
+    let hook = refusals(ev, sp, role).last().and_then(|e| e.str("cause"));
+    let hook = hook.map(|c| format!("; hook: {c}")).unwrap_or_default();
+    format!("{}{hook}", note.unwrap_or_else(|| "nothing".into()))
+}
+
+pub(crate) const PUSH_NUDGE: &str =
+    "drover: you are quiet with nothing new pushed: push and `drover turn done`; or `drover turn blocked --why <reason>`.";
+pub(crate) const VERDICT_NUDGE: &str =
+    "drover: your review has no verdict yet: write verdict.md for the PR head and run `drover verdict`.";
+pub(crate) const LADDER_RESPAWN: &str = "stalled after its nudge";
+
+pub(crate) fn ladders(s: &IssueState, role: &str) -> bool {
+    s.build.as_deref() == Some(role) || s.check.as_deref() == Some(role) && role != "verify"
+}
+
+fn round<'a>(ev: &'a [Event], s: &IssueState) -> Vec<&'a Event> {
+    let reset = [
+        "pushed",
+        "verdict",
+        "needs-human",
+        "round-extended",
+        "repaired",
+        "runtime-cleared",
+    ];
+    let rung = |e: &&Event| e.kind == "stall-nudged" || e.kind == "respawn" && e.str("why") == Some(LADDER_RESPAWN);
+    let mut v: Vec<&Event> = (ev.iter().rev())
+        .filter(|e| e.fleet == s.fleet && e.issue == Some(s.issue))
+        .take_while(|e| !reset.contains(&e.kind.as_str()))
+        .filter(rung)
+        .collect();
+    v.reverse();
+    v
+}
+
+fn rung(now: u64, stall: u64, ev: &[Event], s: &IssueState, sp: &Event) -> Option<Act> {
+    let steps = round(ev, s);
+    let role = sp.str("role").unwrap_or_default();
+    let nudged = steps
+        .iter()
+        .rfind(|e| e.str("agent") == sp.str("agent") && e.ts >= sp.ts);
+    match nudged {
+        None if s.build.as_deref() == Some(role) => Some(Act::Nudge(PUSH_NUDGE)),
+        None => Some(Act::Nudge(VERDICT_NUDGE)),
+        Some(e) if crate::clock::reached(now, e.ts + stall, "stall") => Some(Act::Respawn(role.into(), LADDER_RESPAWN)),
+        Some(_) => None,
+    }
+}
+
+fn history(now: u64, ev: &[Event], s: &IssueState) -> String {
+    let ago = |e: &&Event| crate::events::age(now.saturating_sub(e.ts));
+    let steps: Vec<String> = (round(ev, s).iter())
+        .map(|e| match e.kind.as_str() {
+            "respawn" => format!("respawned {} ago", ago(e)),
+            _ => format!("nudged {} ago", ago(e)),
+        })
+        .collect();
+    format!("ladder ({})", steps.join(", "))
+}
+
+/// Quiet ladder lane `lane`'s step on its row: ` · nudged 2/2 · respawn next 12m` (the stop hook's prompt is a build lane's first).
+pub fn step(stall: u64, ev: &[Event], s: &IssueState, lane: &str, now: u64) -> String {
+    let role = s.lanes.iter().find(|x| x.1 == lane).map(|x| x.0.as_str());
+    let (Some(role), Some(sp)) = (role.filter(|r| ladders(s, r)), last_spawn(ev, lane)) else {
+        return String::new();
+    };
+    let k = if s.build.as_deref() == Some(role) { 2 } else { 1 };
+    let steps = round(ev, s);
+    let age = crate::events::age;
+    if let Some(r) = steps.iter().rfind(|e| e.kind == "respawn") {
+        return format!(
+            " · respawned {} ago after its nudge · a card if it stalls again",
+            age(now.saturating_sub(r.ts))
+        );
+    }
+    match steps.iter().rfind(|e| e.str("agent") == Some(lane) && e.ts >= sp.ts) {
+        None => String::new(),
+        Some(e) if now >= e.ts + stall => format!(" · nudged {k}/{k} · respawn due"),
+        Some(e) => format!(" · nudged {k}/{k} · respawn next {}", age(e.ts + stall - now)),
+    }
+}
+
 /// A check lane with no verdict since its spawn and nothing new from shed this long is replaced.
 pub const STALE_CHECK_SECS: u64 = 2 * 3600;
 
-/// The minutes check lane `lane` of `fleet` #`n` has been quiet (no shed event, no status change), once that is [`STALE_CHECK_SECS`].
-pub fn stale_check(ctx: &Ctx, ev: &[Event], agents: &[Session], (fleet, n): (&str, u64), lane: &str) -> Option<u64> {
+/// The minutes check lane `lane` of `fleet` #`n` has been quiet once that is [`STALE_CHECK_SECS`] (`stall` seconds with no turn open), and the old head it is pinned to once the PR's `pr_head` moved past it.
+pub fn stale_check<'a>(
+    ctx: &Ctx,
+    ev: &'a [Event],
+    agents: &[Session],
+    (fleet, n): (&str, u64),
+    lane: &str,
+    (pr_head, stall): (Option<&str>, u64),
+) -> Option<(u64, Option<&'a str>)> {
     let i = ev
         .iter()
         .rposition(|e| e.kind == "spawn" && e.str("agent") == Some(lane))?;
     let sp = ev.get(i)?;
-    if !agents.iter().any(|a| a.name == lane) || ev.iter().skip(i + 1).any(|e| e.is("verdict", fleet, n)) {
+    let stage = sp.str("stage");
+    let judged = |e: &Event| e.is("verdict", fleet, n) && (stage.is_none() || e.str("stage") == stage);
+    if !agents.iter().any(|a| a.name == lane) || ev.iter().skip(i + 1).any(judged) {
         return None;
     }
     let p = crate::session::pulse::of(ctx, lane);
-    if p.as_ref().is_some_and(|p| !p.open_tools.is_empty()) {
-        return None;
-    }
     let heard = [
-        p.map_or(0, |p| p.heard),
+        p.as_ref().map_or(0, |p| p.heard),
         crate::session::stamp::since(ev, lane).unwrap_or(0),
         sp.ts,
     ];
     let quiet = ctx.now.saturating_sub(heard.into_iter().max().unwrap_or_default());
-    (quiet >= STALE_CHECK_SECS).then_some(quiet / 60)
+    let moved = sp
+        .str("sha")
+        .filter(|pin| !pin.is_empty() && pr_head.is_some_and(|h| !h.is_empty() && h != *pin));
+    if moved.is_some() {
+        return Some((quiet / 60, moved));
+    }
+    let after = match p {
+        Some(p) if !p.open_tools.is_empty() => return None,
+        Some(p) if !p.turn_open => stall,
+        _ => STALE_CHECK_SECS,
+    };
+    (quiet >= after).then_some((quiet / 60, None))
 }
 
 /// The prompt a silent ACP lane gets once its turn is cancelled.
@@ -175,10 +273,10 @@ pub fn silent(ctx: &Ctx, cfg: &Config, ev: &[Event], agents: &[Session], fleet: 
         let nudged = ev.iter().rfind(mine("nudged")).filter(|e| e.ts >= sp.ts);
         let since = [o.heard, sp.ts, nudged.map_or(0, |e| e.ts)];
         let since = since.into_iter().max().unwrap_or_default();
-        if ctx.now < since + cfg.limits.silent_minutes * 60 {
+        if !crate::clock::reached(ctx.now, since + cfg.limits.silent_minutes * 60, "silent") {
             continue;
         }
-        let hour = |e: &&Event| ctx.now < e.ts + 3600;
+        let hour = |e: &&Event| !crate::clock::reached(ctx.now, e.ts + 3600, "silent window");
         let respawned = ev.iter().rfind(mine("respawned-silent")).filter(hour);
         let recent = respawned.or(ev.iter().rfind(mine("nudged")).filter(hour));
         let quiet = crate::events::age(ctx.now - since);

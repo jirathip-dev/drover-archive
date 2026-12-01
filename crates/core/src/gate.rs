@@ -44,8 +44,8 @@ pub fn branch_of(st: Option<&IssueState>, issue: u64) -> String {
         .unwrap_or_else(|| format!("issue-{issue}"))
 }
 
-/// A FAIL drover refuses: a blocker in a category the `turn done` gate owns (`PAPERWORK`), else one without its Proof block (`NO_PROOF`).
-pub fn unfit(body: &str) -> Option<(&'static str, String)> {
+/// A FAIL drover refuses: a blocker in a category the `turn done` gate owns (`PAPERWORK`), one outside the AC and the hard rules (`OUT_OF_SCOPE`), else one without its Proof block (`NO_PROOF`).
+pub fn unfit(body: &str, form: &[String]) -> Option<(&'static str, String)> {
     let gate = |(b, ls): (bool, Vec<&str>)| {
         let l = ls.first().filter(|_| b)?.trim();
         let t = tag(&l.to_lowercase()).filter(|t| ["why-note", "pr-body", "format"].contains(&t.as_str()))?;
@@ -56,7 +56,91 @@ pub fn unfit(body: &str) -> Option<(&'static str, String)> {
     let bad: Vec<String> = findings(body).into_iter().filter_map(gate).collect();
     (!bad.is_empty())
         .then(|| ("PAPERWORK", bad.join("; ")))
+        .or_else(|| Some(("OUT_OF_SCOPE", out_of_scope(body, form)?)))
         .or_else(|| Some(("NO_PROOF", no_proof(body)?)))
+}
+
+/// The kinds a finding may block on (#1809): an AC or Amendments miss, a hard rule, red CI, a dead control (#1849); any other finding is a `follow-up`.
+pub const BLOCKING: [&str; 8] = [
+    "ac",
+    "amendment",
+    "rules",
+    "parity",
+    "for-humans",
+    "trailer",
+    "ci",
+    "dead-control",
+];
+
+fn out_of_scope(body: &str, form: &[String]) -> Option<String> {
+    let kind = |l: &str| tag(&l.to_lowercase()).filter(|t| BLOCKING.contains(&t.as_str()) || form.contains(t));
+    let outside = |(b, ls): (bool, Vec<&str>)| {
+        let l = ls.first().filter(|_| b)?.trim();
+        kind(l).is_none().then(|| format!("`{l}`"))
+    };
+    let bad: Vec<String> = findings(body).into_iter().filter_map(outside).collect();
+    (!bad.is_empty()).then(|| {
+        format!(
+            "{}: a blocker is tagged [{}]; make any other finding `- follow-up [<category>] file:line: what`",
+            bad.join("; "),
+            BLOCKING.join("], [")
+        )
+    })
+}
+
+/// A verdict's `- follow-up [<category>] file:line: what` lines (#1809), each the text after `follow-up`.
+pub fn follow_ups(body: &str) -> Vec<String> {
+    let mut fence = false;
+    let line = |l: &str| {
+        let t = l.trim_start();
+        let open = fence;
+        fence ^= t.starts_with("```") || t.starts_with("~~~");
+        let item = t.strip_prefix(['-', '*'])?.trim_start_matches(['*', '_', ' ']);
+        let rest = item
+            .get(..9)
+            .filter(|h| h.eq_ignore_ascii_case("follow-up"))
+            .and(item.get(9..))?;
+        let rest = rest.trim_start_matches(['*', '_', ':', ' ']).trim();
+        (!open && !rest.is_empty()).then(|| rest.to_string())
+    };
+    body.lines().filter_map(line).collect()
+}
+
+fn spot(l: &str) -> Option<(String, String)> {
+    let t = tag(&l.to_lowercase())?;
+    let at = l.split_once(']')?.1.trim_start_matches(['*', '_', ' ', ':']);
+    let at = at.split_once(": ").map_or(at, |x| x.0).trim_matches(['`', ' ']);
+    let line = |n: &str| n.chars().all(|c| c.is_ascii_digit() || c == '-');
+    let at = at.rsplit_once(':').filter(|x| line(x.1)).map_or(at, |x| x.0);
+    Some((t, at.to_string()))
+}
+
+/// Why check `stage` is stuck (#1809): its last 3 verdicts, at 3 heads, are FAILs blocking on the same `[category] file` (2 fix rounds), red CI on the same check.
+pub fn stuck(events: &[Event], (fleet, n): (&str, u64), stage: &str) -> Option<String> {
+    let mut last: Vec<&Event> = vec![];
+    for e in events
+        .iter()
+        .filter(|e| e.is("verdict", fleet, n) && e.str("stage") == Some(stage))
+    {
+        last.retain(|x| x.str("sha") != e.str("sha"));
+        last.push(e);
+    }
+    let spots = |e: &&Event| -> std::collections::BTreeSet<(String, String)> {
+        let fail = e.str("verdict") == Some("FAIL");
+        let blockers = findings(e.str("body").unwrap_or_default())
+            .into_iter()
+            .filter(|f| fail && f.0);
+        blockers.filter_map(|f| spot(f.1.first()?)).collect()
+    };
+    let mut sets = last.get(last.len().checked_sub(3)?..)?.iter().map(spots);
+    let first = sets.next()?;
+    let same = sets.fold(first, |a, b| a.intersection(&b).cloned().collect());
+    let (t, at) = same.into_iter().next()?;
+    Some(if t == "ci" {
+        format!("CI red at the same check `{at}` for 2 fix rounds")
+    } else {
+        format!("the same blocking finding `[{t}] {at}` in 3 FAILs in a row (2 fix rounds)")
+    })
 }
 
 /// Each blocker of a FAIL carries a well-formed Proof block; whether it holds is the next round's call. The `NO_PROOF` text naming each one that doesn't.
@@ -79,7 +163,14 @@ fn pr_diff(ctx: &Ctx, r: &dyn Runner, f: &Fleet, branch: &str, head: &str) -> Re
 }
 
 /// The refusals of a verdict file itself: `drover verdict` logs each as a passive `verdict-refused`.
-pub const VERDICT_REFUSALS: [&str; 5] = ["NO_PROOF", "NO_REPRO", "NO_BASELINE", "PAPERWORK", "TESTS_CHANGED"];
+pub const VERDICT_REFUSALS: [&str; 6] = [
+    "NO_PROOF",
+    "NO_REPRO",
+    "NO_BASELINE",
+    "PAPERWORK",
+    "OUT_OF_SCOPE",
+    "TESTS_CHANGED",
+];
 
 /// `drover verdict`: the verdict recorded, or its refusal; a refusal of the file itself also logs `verdict-refused`.
 pub fn record(
@@ -123,7 +214,7 @@ fn verdict(
     }
     let body = crate::link::read(ctx, cfg, r, at, file).with_context(|| format!("cannot read verdict file {file}"))?;
     anyhow::ensure!(!body.trim().is_empty(), "verdict file {file} is empty");
-    if let Some((code, bad)) = unfit(&body).filter(|_| !pass) {
+    if let Some((code, bad)) = unfit(&body, f.form_categories.as_deref().unwrap_or_default()).filter(|_| !pass) {
         return refused(code, bad);
     }
     let st = issue_state(ctx, fleet, issue)?;
@@ -219,30 +310,27 @@ fn verdict(
     let lane = at.filter(|_| stage == "verify").and_then(|e| e.str("worktree"));
     let shots = crate::verify::shots(&body, Path::new(file), lane);
     let data = json!({"verdict": v, "sha": head, "branch": branch, "file": file, "body": body, "round": round,
-        "stage": stage, "loop": lp, "form_only": form, "spawn_sha": at.and_then(|e| e.str("sha")), "files": shots, "repro": repro});
+        "stage": stage, "loop": lp, "form_only": form, "spawn_sha": at.and_then(|e| e.str("sha")), "files": shots, "repro": repro,
+        "follow_ups": follow_ups(&body)});
     crate::status::verdict(ctx, cfg, r, Event::new(ctx.now, fleet, Some(issue), "verdict", data))?;
-    let (limit, of_limit) = limit(f, cnt, st.as_ref());
+    crate::chore::lessons(ctx, cfg, fleet)?;
     let (v, note) = if form {
         ("FAIL (form-only)", format!(" · not counted · form {}/{of}", used + 1))
     } else {
         (v, String::new())
     };
-    writeln!(
-        out,
-        "recorded {v} for {fleet}#{issue} @ {head} (round {round}{of_limit}{note})"
-    )?;
-    if !pass && !form && round >= limit {
-        let of = match used {
-            0 => String::new(),
-            n => format!(", {n} form-only not counted"),
-        };
-        let d = json!({"reason": format!("review rounds ran out ({round}{of_limit}{of})"), "findings": body});
+    writeln!(out, "recorded {v} for {fleet}#{issue} @ {head} (round {round}{note})")?;
+    let evs = working(&ctx.state)?;
+    let told =
+        |e: &Event| e.is("needs-human", fleet, issue) && e.str("code") == Some("STUCK") && e.str("sha") == Some(&head);
+    if let Some(why) = stuck(&evs, (fleet, issue), stage).filter(|_| !pass && !evs.iter().any(told)) {
+        let d = json!({"code": "STUCK", "reason": format!("stuck: {why}"), "sha": head, "findings": body});
         emit(
             &ctx.state,
             cfg,
             Event::new(ctx.now, fleet, Some(issue), "needs-human", d),
         )?;
-        writeln!(out, "round limit reached → needs-human")?;
+        writeln!(out, "stuck → needs-human: {why}")?;
     }
     if pass && f.merge_label.is_some() {
         gh::forget_pr(ctx, fleet, issue);
@@ -280,7 +368,7 @@ fn verdict(
         Some(why) => Err(anyhow::anyhow!(why)),
         None => check::reap(ctx, cfg, r, Some(e), (fleet, Some(issue)), wt)
             .and_then(|_| check::remove(r, cfg, fleet, wt))
-            .and_then(|()| term::close(ctx, r, pane).map(drop)),
+            .and_then(|_| term::close(ctx, r, pane).map(drop)),
     };
     let kind = if gone.is_ok() { "lane-closed" } else { "lane-kept" };
     let reason = gone.map_or_else(|why| format!("{wt}: {why:#}"), |()| "verdict recorded".into());
@@ -618,17 +706,8 @@ fn unverified(events: &[Event], issue: (&str, u64), head: &str) -> bool {
         && !at_head(events, issue, head).any(|e| e.str("stage") == Some("verify") && e.str("verdict") == Some("PASS"))
 }
 
-/// A check stage's rounds (unset: no limit) plus the owner's extends, worded `/3` or ` of 9+1 (owner extended)`.
-pub fn limit(f: &Fleet, stage: &str, st: Option<&IssueState>) -> (u32, String) {
-    let base = f.flow().get(stage).and_then(|s| s.rounds).unwrap_or(u32::MAX);
-    match st.map_or((0, base), |s| (s.extra, base.saturating_add(s.extra).max(s.granted))) {
-        (0, l) => (l, format!("/{l}")),
-        (_, l) => (l, format!(" of {base}+{} (owner extended)", l - base)),
-    }
-}
-
-/// The one rule for "verified enough to merge", shared by `gate`, drive and `waiting`: every check stage's last outcome at `head` is a PASS (a `verify-skipped`/`verify-no-recipe` there is verify's), within its rounds.
-pub fn verified(f: &Fleet, st: Option<&IssueState>, head: &str, over: bool) -> Result<(), Refusal> {
+/// The one rule for "verified enough to merge", shared by `gate`, drive and `waiting`: every check stage's last outcome at `head` is a PASS (a `verify-skipped`/`verify-no-recipe` there is verify's).
+pub fn verified(f: &Fleet, st: Option<&IssueState>, head: &str) -> Result<(), Refusal> {
     let verdicts = st.map(|s| s.verdicts.as_slice()).unwrap_or_default();
     let at = |x: &&(String, String, String)| x.0.eq_ignore_ascii_case(head);
     for c in f.flow().checks() {
@@ -638,18 +717,12 @@ pub fn verified(f: &Fleet, st: Option<&IssueState>, head: &str, over: bool) -> R
             Some(v) => return Err(refuse("VERDICT_FAIL", format!("{} verdict for {head} is {v}", c.name))),
             None => return Err(refuse("STALE_VERDICT", format!("no {} PASS for head {head}", c.name))),
         }
-        let cnt = f.flow().counts(&c.name);
-        let n = st.map_or(0, |s| s.stage_rounds.get(cnt).copied().unwrap_or_default());
-        let (limit, of) = limit(f, cnt, st);
-        if n > limit && !over {
-            return Err(refuse("ROUND_LIMIT", format!("review rounds ran out ({n}{of})")));
-        }
     }
     Ok(())
 }
 
-/// Pure merge gate: every check stage's PASS at the head, within its rounds (`over`: past them). Returns the head sha that may be merged.
-pub fn gate(f: &Fleet, pr: &Value, st: Option<&IssueState>, over: bool) -> Result<String, Refusal> {
+/// Pure merge gate: every check stage's PASS at the head. Returns the head sha that may be merged.
+pub fn gate(f: &Fleet, pr: &Value, st: Option<&IssueState>) -> Result<String, Refusal> {
     let integration = f.integration.as_str();
     let base = pr["baseRefName"].as_str().unwrap_or_default();
     if is_main(integration) || is_main(base) {
@@ -682,12 +755,12 @@ pub fn gate(f: &Fleet, pr: &Value, st: Option<&IssueState>, over: bool) -> Resul
     if v != "PASS" {
         return Err(refuse("VERDICT_FAIL", format!("verdict for {head} is {v}")));
     }
-    verified(f, st, &head, over)?;
+    verified(f, st, &head)?;
     ci_green(&pr["statusCheckRollup"], f.checks(pr)).map_err(|m| refuse("CI_NOT_GREEN", format!("{m} at {head}")))?;
     Ok(head)
 }
 
-/// The merge commit reads like a changelog: `<title> (#PR)`, then the PR body's `## For humans` lines, a facts line and the commits' `Cap:` trailers. Returns (subject, body, whether the summary was there).
+/// The merge commit reads like a changelog: `<title> (#PR)`, then the PR body's `## For humans` lines, and a facts line. Returns (subject, body, whether the summary was there).
 pub fn merge_message(pr: &Value, issue: u64, rounds: u32, sha: &str) -> (String, String, bool) {
     let title = pr["title"].as_str().unwrap_or_default().trim();
     let strip = |open: &str, close: char| {
@@ -710,13 +783,6 @@ pub fn merge_message(pr: &Value, issue: u64, rounds: u32, sha: &str) -> (String,
         .sum();
     let s = if rounds == 1 { "" } else { "s" };
     let facts = format!("Closes #{issue} · {rounds} review round{s} · src {src:+} · PASS {sha:.7}");
-    let commits = pr["commits"].as_array().into_iter().flatten();
-    let lines = commits.filter_map(|c| c["messageBody"].as_str()).flat_map(str::lines);
-    let caps: Vec<&str> = lines
-        .map(str::trim)
-        .filter(|l| crate::overlap::cap_trailer(l))
-        .collect();
-    let facts = [&[facts.as_str()][..], &caps].concat().join("\n");
     let body = if human.is_empty() {
         facts
     } else {
@@ -732,61 +798,7 @@ fn premerge_file(ctx: &Ctx, fleet: &str, issue: u64) -> std::path::PathBuf {
     ctx.state.with_file_name(format!("premerge-{fleet}-{issue}.md"))
 }
 
-fn premerge(
-    ctx: &Ctx,
-    cfg: &Config,
-    r: &dyn Runner,
-    out: &mut dyn Write,
-    (fleet, issue): (&str, u64),
-    head: &str,
-) -> Result<Result<Option<u64>, Refusal>> {
-    let f = cfg.fleet(fleet)?;
-    let checks = premerge_checks(ctx, f, &f.local_path());
-    let rules = std::fs::read_to_string(crate::repo_path(&f.local_path().join(".drover/rules.md"))).unwrap_or_default();
-    if checks.is_empty() && crate::lesson::checks(&rules).iter().all(|c| c.active) {
-        return Ok(Ok(None));
-    }
-    let (wt, into) = (
-        ctx.state.with_file_name(format!("premerge-{fleet}")),
-        format!("origin/{}", f.integration),
-    );
-    let (dir, wts) = (f.local_path(), wt.to_string_lossy());
-    let tip = || crate::clone::fetch_branches(ctx, r, &dir).and_then(|_| git(r, &dir, &["rev-parse", &into]));
-    let tree = |a: &[&str]| git(r, &dir, &[&["worktree"][..], a].concat());
-    for _ in 0..2 {
-        let base = tip()?;
-        tree(&["remove", "--force", &wts]).ok();
-        tree(&["add", "-f", "--detach", &wts, &base])?;
-        let clean = git(r, &wt, &["merge", "--no-ff", "--no-edit", head]).is_ok();
-        let t = crate::clock::instant();
-        let checks = premerge_checks(ctx, f, &wt);
-        let fail = clean.then(|| run_checks(r, &wt, &base, &checks)).flatten();
-        if clean && fail.is_none() {
-            crate::lesson::record(ctx, r, &wt, (fleet, issue))?;
-        }
-        let secs = t.elapsed().as_secs();
-        tree(&["remove", "--force", &wts]).ok();
-        if !clean {
-            return Ok(Err(refuse("NOT_MERGEABLE", format!("{head:.7} conflicts with {into}"))));
-        }
-        if let Some((c, o)) = fail {
-            let at = format!("{head:.7} merged with {into} @ {base:.7}, {secs}s");
-            return Err(premerge_failed(ctx, cfg, r, out, (fleet, issue), (head, &at), (c, &o))?.into());
-        }
-        if tip()? == base {
-            return Ok(Ok(Some(secs)));
-        }
-    }
-    Ok(Err(refuse(
-        "STAGING_MOVED",
-        format!("{into} moved during the premerge checks twice"),
-    )))
-}
-
-pub(crate) fn premerge_checks(ctx: &Ctx, f: &Fleet, tree: &Path) -> Vec<Check> {
-    let has = f.local_path().join("ci/cap.toml").exists();
-    let own = || format!("{} cap-check --config ci/cap.toml", ctx.exe);
-    let cap = has.then(|| Premerge::Cmd(crate::gatekeeper::cap(tree).unwrap_or_else(own)));
+pub(crate) fn premerge_checks(f: &Fleet) -> Vec<Check> {
     let check = |p| match p {
         Premerge::Cmd(run) => Check {
             name: run.clone(),
@@ -795,19 +807,35 @@ pub(crate) fn premerge_checks(ctx: &Ctx, f: &Fleet, tree: &Path) -> Vec<Check> {
         },
         Premerge::Named(c) => c,
     };
-    let all = f.premerge.clone().unwrap_or(cap.into_iter().collect());
-    all.into_iter().map(check).collect()
+    f.premerge.clone().unwrap_or_default().into_iter().map(check).collect()
 }
 
-pub(crate) fn run_checks<'a>(r: &dyn Runner, wt: &Path, base: &str, cs: &'a [Check]) -> Option<(&'a Check, String)> {
+pub(crate) fn scratch(r: &dyn Runner, dir: &Path, wt: &Path, rev: &str) -> Result<()> {
+    let reset = || git(r, wt, &["reset", "-q", "--hard", rev]).and_then(|_| git(r, wt, &["clean", "-fdq"]));
+    if wt.join(".git").exists() && reset().is_ok() {
+        return Ok(());
+    }
+    let wts = wt.to_string_lossy();
+    git(r, dir, &["worktree", "remove", "--force", "--force", &wts]).ok();
+    git(r, dir, &["worktree", "add", "-f", "--detach", &wts, rev]).map(drop)
+}
+
+pub(crate) fn run_checks<'a>(
+    r: &dyn Runner,
+    (heavy, exe): (&crate::heavy::Heavy, &str),
+    wt: &Path,
+    base: &str,
+    cs: &'a [Check],
+) -> Option<(&'a Check, String)> {
     let diff = || git(r, wt, &["diff", "--name-only", base, "HEAD"]).unwrap_or_default();
     let files = cs.iter().any(|c| !c.when.is_empty()).then(diff).unwrap_or_default();
     let glob = |g: &String| files.lines().any(|p| crate::config::glob(g.as_bytes(), p.as_bytes()));
     let hit = |c: &&Check| c.when.is_empty() || c.when.iter().any(&glob);
     cs.iter().filter(hit).find_map(|c| {
-        let sh = argv(&["-c", &format!("cd \"$0\" && {}", c.run), &wt.to_string_lossy()]);
-        let limit = std::time::Duration::from_secs(crate::config::limits().gate_check_minutes * 60);
-        let o = r.run_for("sh", &sh, "", limit).unwrap_or_default();
+        let sh = heavy.check(exe, &c.run, &wt.to_string_lossy());
+        let limit = crate::gate_clock::backstop(&crate::config::limits(), heavy.wait_minutes);
+        let o = crate::gate_clock::Clocked::new(r, heavy.wait_minutes).run_for("sh", &sh, "", limit);
+        let o = o.unwrap_or_default();
         (o.code != 0).then(|| (c, format!("{}{}", o.stdout, o.stderr)))
     })
 }
@@ -870,16 +898,8 @@ pub(crate) fn unjoined(
         .collect())
 }
 
-/// `over` (`--owner-override`) lifts only `ROUND_LIMIT`.
-pub fn merge(
-    ctx: &Ctx,
-    cfg: &Config,
-    r: &dyn Runner,
-    out: &mut dyn Write,
-    fleet: &str,
-    issue: u64,
-    over: bool,
-) -> Result<()> {
+/// `drover merge`: every gate at the PR head, then the squash merge, the closing comment and the follow-ups filed.
+pub fn merge(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str, issue: u64) -> Result<()> {
     let f = cfg.fleet(fleet)?;
     let events = working(&ctx.state)?;
     let st = fold(&events).remove(&(fleet.to_string(), issue));
@@ -889,22 +909,18 @@ pub fn merge(
         writeln!(out, "already merged → {} (PR #{})", s("merge_sha"), s("pr"))?;
         return Ok(());
     }
-    let _one = crate::drive::job::merging(ctx, cfg, r, fleet, issue)?;
-    let landed = |num: &str| -> Result<bool> {
-        Ok(json(r, "gh", &["pr", "view", num, "-R", &f.repo, "--json", "state"])?.at("state") == "MERGED")
-    };
+    let lock = crate::drive::job::merging(ctx, cfg, r, fleet, issue)?;
     if let Some(a) = unlogged_merge(&events, fleet, issue) {
         let (num, head) = (a.str("pr").unwrap_or_default(), a.str("head").unwrap_or_default());
         if a.ts + MERGE_SECS > ctx.now && !crate::action::dead(r, a) {
             return refused("IN_FLIGHT", format!("skipped: merge of PR #{num} in flight"));
         }
         let d = json!({"pr": num, "head": head, "recovered": true});
-        let done = a.kind == "done" || landed(num)?;
+        let done = a.kind == "done" || landed(r, f, num)?;
         if a.kind == "intent" {
             crate::action::finish(&ctx.state, ctx.now, a, if done { "done" } else { "failed" }, d)?;
         }
         if done {
-            let over = a.data.get("over") == Some(&json!(true));
             let fast = a.data.get("fast") == Some(&json!(true));
             return merged(
                 ctx,
@@ -913,10 +929,77 @@ pub fn merge(
                 out,
                 (fleet, issue),
                 &json!({}),
-                (num, head, over, None, fast),
+                (num, head, None, fast, None),
             );
         }
     }
+    let lane = st.as_ref().is_none_or(|s| s.lane.is_none());
+    let (pr, res) = eligible(ctx, r, f, &events, (fleet, issue), st)?;
+    let fail = |rf: Refusal| -> Result<()> {
+        let pending = || gh::ci(&gh::required(pr.at("statusCheckRollup"), f.checks(&pr))) == "pending";
+        let quiet = ["STAGING_MOVED", "BEHIND"].contains(&rf.code)
+            || rf.code == "NO_PR" && lane
+            || rf.code == "CI_NOT_GREEN" && pending();
+        if !quiet {
+            let at = pr.at("headRefOid").as_str().unwrap_or_default();
+            refusal(ctx, cfg, &events, (fleet, issue, at), &rf)?;
+        }
+        Err(rf.into())
+    };
+    let lead = match res {
+        Ok(lead) => lead,
+        Err(rf) => return fail(rf),
+    };
+    let riders = crate::batch::plan(ctx, cfg, r, out, &events, fleet, &lead)?;
+    crate::batch::run(ctx, cfg, r, out, (fleet, &lock), lead, riders)?.or_else(fail)
+}
+
+fn landed(r: &dyn Runner, f: &Fleet, num: &str) -> Result<bool> {
+    Ok(json(r, "gh", &["pr", "view", num, "-R", &f.repo, "--json", "state"])?.at("state") == "MERGED")
+}
+
+fn holds(
+    ctx: &Ctx,
+    r: &dyn Runner,
+    f: &Fleet,
+    events: &[Event],
+    (fleet, issue): (&str, u64),
+    (num, head): (&str, String),
+    fast: bool,
+) -> Result<Result<String, Refusal>> {
+    let res = match unjoined(ctx, r, f, (fleet, issue), (num, &head))?
+        .iter()
+        .find(|(g, _)| f.serial.iter().any(|c| c.name == g.name))
+        .map(|(g, p)| {
+            (
+                "SERIAL_UNMARKED",
+                format!("{}: PR touches {p}; queue #{issue} with `--serial {0}` first", g.name),
+            )
+        }) {
+        Some((code, why)) => Err(refuse(code, why)),
+        None if unverified(events, (fleet, issue), &head) => Err(refuse("NO_REPRO", no_verify_pass(f, &head))),
+        None => Ok(head),
+    };
+    match res.and_then(|h| crate::reroot::head(r, events, (fleet, f), h)) {
+        Ok(h) if fast && !crate::land::based(ctx, r, f, &h) => Ok(Err(refuse(
+            "BEHIND",
+            format!(
+                "{} moved past {h:.7}; drive catches it up, its fast checks run again",
+                f.integration
+            ),
+        ))),
+        res => Ok(res),
+    }
+}
+
+pub(crate) fn eligible(
+    ctx: &Ctx,
+    r: &dyn Runner,
+    f: &Fleet,
+    events: &[Event],
+    (fleet, issue): (&str, u64),
+    st: Option<IssueState>,
+) -> Result<(Value, Result<crate::batch::Ready, Refusal>)> {
     let branch = branch_of(st.as_ref(), issue);
     let mut pr = if is_main(&f.integration) {
         json!({"baseRefName": f.integration})
@@ -926,7 +1009,7 @@ pub fn merge(
             _ => json!({"error": "no-pr"}),
         }
     };
-    crate::land::mark(ctx, Some(r), f, (fleet, issue), &events, &mut pr);
+    crate::land::mark(ctx, Some(r), f, (fleet, issue), events, &mut pr);
     let fast = pr.at("landing") == "fast-first";
     let h = pr.at("headRefOid").as_str().unwrap_or_default();
     let st = st.map(|mut s| {
@@ -940,60 +1023,44 @@ pub fn merge(
     let res = if pr.get("error").is_some() {
         Err(refuse("NO_PR", format!("no open PR for branch {branch} in {}", f.repo)))
     } else {
-        gate(f, &pr, st.as_ref(), over)
+        gate(f, &pr, st.as_ref())
     };
     let res = match res {
-        Ok(head) => match unjoined(ctx, r, f, (fleet, issue), (&num, &head))?
-            .iter()
-            .find(|(g, _)| f.serial.iter().any(|c| c.name == g.name))
-            .map(|(g, p)| {
-                (
-                    "SERIAL_UNMARKED",
-                    format!("{}: PR touches {p}; queue #{issue} with `--serial {0}` first", g.name),
-                )
-            }) {
-            Some((code, why)) => Err(refuse(code, why)),
-            None if unverified(&events, (fleet, issue), &head) => Err(refuse("NO_REPRO", no_verify_pass(f, &head))),
-            None => Ok(head),
-        },
-        res => res,
+        Ok(h) => holds(ctx, r, f, events, (fleet, issue), (&num, h), fast)?,
+        Err(e) => Err(e),
     };
-    let res = match res.and_then(|h| crate::compact::head(r, &events, (fleet, f), h)) {
-        Ok(h) if fast && !crate::land::based(ctx, r, f, &h) => Err(refuse(
-            "BEHIND",
-            format!(
-                "{} moved past {h:.7}; drive catches it up, its fast checks run again",
-                f.integration
-            ),
-        )),
-        res => res,
+    let passed = |h: &str| {
+        let pass = |e: &&Event| e.is("verdict", fleet, issue) && e.str("sha") == Some(h);
+        events.iter().rfind(pass).map_or(0, |e| e.ts)
     };
-    let res = match res {
-        Ok(h) => premerge(ctx, cfg, r, out, (fleet, issue), &h)?.map(|s| (h, s)),
-        Err(rf) => Err(rf),
-    };
-    let (head, secs) = match res {
-        Ok(h) => h,
-        Err(rf)
-            if rf.code == "STAGING_MOVED"
-                || rf.code == "BEHIND"
-                || rf.code == "NO_PR" && st.as_ref().is_none_or(|s| s.lane.is_none())
-                || rf.code == "CI_NOT_GREEN"
-                    && gh::ci(&gh::required(pr.at("statusCheckRollup"), f.checks(&pr))) == "pending" =>
-        {
-            return Err(rf.into());
-        }
-        Err(rf) => {
-            let at = pr.at("headRefOid").as_str().unwrap_or_default();
-            refusal(ctx, cfg, &events, (fleet, issue, at), &rf)?;
-            return Err(rf.into());
-        }
-    };
+    let ready = res.map(|head| crate::batch::Ready {
+        issue,
+        pr: pr.clone(),
+        num,
+        passed_at: passed(&head),
+        head,
+        fast,
+        rounds: st.as_ref().map_or(0, |s| s.rounds),
+    });
+    Ok((pr, ready))
+}
+
+pub(crate) fn land_one(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    fleet: &str,
+    m: &crate::batch::Ready,
+    (secs, batch): (Option<u64>, Option<&str>),
+) -> Result<()> {
+    let (f, events, issue, num, head) = (cfg.fleet(fleet)?, working(&ctx.state)?, m.issue, &m.num, &m.head);
+    gh::flaky(ctx, out, (fleet, Some(issue)), &events, head)?;
     gh::forget_pr(ctx, fleet, issue);
     let fields = "number,title,body,files,commits";
-    let view = ["pr", "view", &num, "-R", &f.repo, "--json", fields];
-    let info = json(r, "gh", &view).unwrap_or_else(|_| pr.clone());
-    let (subject, body, human) = merge_message(&info, issue, st.as_ref().map_or(0, |s| s.rounds), &head);
+    let view = ["pr", "view", num, "-R", &f.repo, "--json", fields];
+    let info = json(r, "gh", &view).unwrap_or_else(|_| m.pr.clone());
+    let (subject, body, human) = merge_message(&info, issue, m.rounds, head);
     if !human {
         let d = json!({"pr": num});
         emit(
@@ -1002,20 +1069,28 @@ pub fn merge(
             Event::new(ctx.now, fleet, Some(issue), "no-human-summary", d),
         )?;
     }
-    let m = [
+    let flags = [
         f.merge.flags(),
-        &["--match-head-commit", &head, "--subject", &subject, "--body", &body],
+        &["--match-head-commit", head, "--subject", &subject, "--body", &body],
     ]
     .concat();
-    let inputs = json!({"pr": num, "head": head, "over": over, "fast": fast});
-    let probe = |_: &Event| Ok(landed(&num)?.then(|| json!({"pr": num, "head": head})));
-    let full = [&["pr", "merge", &num, "-R", &f.repo][..], &m].concat();
+    let inputs = json!({"pr": num, "head": head, "fast": m.fast});
+    let probe = |_: &Event| Ok(landed(r, f, num)?.then(|| json!({"pr": num, "head": head})));
+    let full = [&["pr", "merge", num, "-R", &f.repo][..], &flags].concat();
     crate::hygiene::args(ctx, r, cfg, fleet, &full)?;
     let at = (fleet, issue, "merge", head.as_str());
     let intent = crate::action::begin(r, &ctx.state, ctx.now, at, inputs, MERGE_SECS, &probe)?.act()?;
     ok(r, "gh", &full)?;
     intent.done(json!({"pr": num, "head": head}))?;
-    merged(ctx, cfg, r, out, (fleet, issue), &pr, (&num, &head, over, secs, fast))
+    merged(
+        ctx,
+        cfg,
+        r,
+        out,
+        (fleet, issue),
+        &m.pr,
+        (num, head, secs, m.fast, batch),
+    )
 }
 
 fn refusal(
@@ -1026,11 +1101,7 @@ fn refusal(
     rf: &Refusal,
 ) -> Result<()> {
     let unreviewable = NO_REVIEW_FIXES.contains(&rf.code);
-    let kind = if rf.code == "ROUND_LIMIT" || unreviewable {
-        "needs-human"
-    } else {
-        "blocked"
-    };
+    let kind = if unreviewable { "needs-human" } else { "blocked" };
     let told = |e: &Event| e.is(kind, fleet, issue) && e.str("code") == Some(rf.code) && e.str("sha") == Some(at);
     if unreviewable && events.iter().any(told) {
         return Ok(());
@@ -1059,7 +1130,7 @@ fn merged(
     out: &mut dyn Write,
     (fleet, issue): (&str, u64),
     pr: &Value,
-    (num, head, over, secs, fast): (&str, &str, bool, Option<u64>, bool),
+    (num, head, secs, fast, batch): (&str, &str, Option<u64>, bool, Option<&str>),
 ) -> Result<()> {
     let f = cfg.fleet(fleet)?;
     let mc = json(
@@ -1072,22 +1143,15 @@ fn merged(
     if let Some(s) = secs {
         d.put("premerge_secs", json!(s));
     }
-    if over {
-        d.put("by", json!("owner")).put("override", json!("ROUND_LIMIT"));
+    if let Some(b) = batch {
+        d.put("batch", json!(b));
     }
     emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(issue), "merged", d))?;
     let body = mc.at("body").as_str().unwrap_or_default();
-    crate::propose::open_rollout(ctx, cfg, r, (fleet, issue), body)?;
-    if over {
-        let desc = format!("ROUND_LIMIT overridden at {head:.7} · by: owner");
-        crate::status::post(
-            ctx,
-            cfg,
-            r,
-            (fleet, issue),
-            head,
-            (crate::status::OVERRIDE, "success", &desc),
-        )?;
+    crate::propose::open_rollout(ctx, cfg, (fleet, issue), body)?;
+    crate::chore::promote(ctx, cfg, fleet)?;
+    if let Err(e) = follow_up(ctx, cfg, r, out, (fleet, issue), (num, head)) {
+        writeln!(out, "follow-ups: {e:#}")?;
     }
     if f.land.is_some() {
         let checks = gh::required(&pr["statusCheckRollup"], f.checks(pr));
@@ -1107,38 +1171,134 @@ fn merged(
         emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(issue), "landed", d))?;
     }
     let evidence = format!(
-        "Merged via `drover merge`: PR #{num} → `{}` @ `{merge_sha}`\nPinned PASS verdict sha: `{head}`{}",
+        "Merged via `drover merge`: PR #{num} → `{}` @ `{merge_sha}`\nPinned PASS verdict sha: `{head}`",
         f.integration,
-        if over { "\nOwner override: ROUND_LIMIT" } else { "" },
     );
-    let n = issue.to_string();
     writeln!(out, "{evidence}")?;
-    let comment = ["issue", "comment", &n, "-R", &f.repo, "--body", &evidence];
-    let sent = crate::hygiene::args(ctx, r, cfg, fleet, &comment);
-    if let Err(e) = sent.and_then(|()| ok(r, "gh", &comment).or_else(|_| ok(r, "gh", &comment))) {
-        let reason = format!("PR #{num} merged @ {merge_sha}, but the evidence comment failed twice: {e:#}");
-        let e = Event::new(
-            ctx.now,
-            fleet,
-            Some(issue),
-            "evidence-missing",
-            json!({"reason": reason}),
-        );
-        emit(&ctx.state, cfg, e)?;
+    let at = (num, merge_sha.as_str());
+    if let Err(reason) = close_with(ctx, cfg, r, (fleet, issue), &evidence, at, "completed")? {
         bail!("{reason}; issue #{issue} left open");
     }
-    r.run(
-        "gh",
-        &argv(&["issue", "close", &n, "-R", &f.repo, "--reason", "completed"]),
-    )
-    .ok();
+    let mut missing = vec![];
+    for (n, moot) in named(body).into_iter().filter(|x| x.0 != issue) {
+        if let Some(w) = crate::triage::busy(ctx, cfg, r, (fleet, n)).unwrap_or(Some("could not be checked")) {
+            writeln!(out, "skipped #{n}: it {w}")?;
+            continue;
+        }
+        let (word, reason) = if moot {
+            ("Moot", "not planned")
+        } else {
+            ("Closed", "completed")
+        };
+        let text = format!("{word} by PR #{num} (#{issue}) → `{}` @ `{merge_sha}`", f.integration);
+        match close_with(ctx, cfg, r, (fleet, n), &text, at, reason)? {
+            Ok(()) => writeln!(out, "closed #{n}: {reason}")?,
+            Err(e) => missing.push(format!("#{n}: {e}")),
+        }
+    }
     if let Err(e) = crate::check::teardown(ctx, cfg, r, out, fleet, issue) {
         writeln!(out, "teardown: {e:#}")?;
+    }
+    if let Err(e) = crate::epic::settle(ctx, cfg, r, out, fleet) {
+        writeln!(out, "epics: {e:#}")?;
+    }
+    if !missing.is_empty() {
+        bail!("left open: {}", missing.join("; "));
     }
     Ok(())
 }
 
-/// A needs-human card's `override` / `extend` / `park`; `drover extend|park` (`spawn: false` = `--no-spawn`). `why` is `park --why`, stored on the `parked` event.
+fn follow_up(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (fleet, issue): (&str, u64),
+    (num, head): (&str, &str),
+) -> Result<()> {
+    let events = working(&ctx.state)?;
+    let at = |e: &&Event| e.str("sha").is_some_and(|s| s.eq_ignore_ascii_case(head));
+    let pass = |e: &&Event| e.is("verdict", fleet, issue) && e.str("verdict") == Some("PASS") && at(e);
+    let mut all: Vec<&str> = vec![];
+    for e in events.iter().filter(pass) {
+        let lines = e.data.get("follow_ups").and_then(Value::as_array).into_iter().flatten();
+        for x in lines.filter_map(Value::as_str) {
+            if !all.contains(&x) {
+                all.push(x);
+            }
+        }
+    }
+    let filed = |x: &str| {
+        let mine = |e: &Event| e.is("follow-up-filed", fleet, issue) && e.str("finding") == Some(x);
+        events.iter().any(|e| mine(e) && at(&e))
+    };
+    let new: Vec<&str> = all.into_iter().filter(|x| !filed(x)).collect();
+    if new.is_empty() {
+        return Ok(());
+    }
+    let sha7: String = head.chars().take(7).collect();
+    let date = crate::lesson::ymd(ctx.now / 86400);
+    let lines: Vec<String> = (new.iter())
+        .map(|x| format!("{x} (from #{issue} PR #{num} at {sha7}, {date})"))
+        .collect();
+    let n = crate::digest::append(ctx, cfg, r, fleet, &lines)?;
+    for x in &new {
+        let d = json!({"sha": head, "finding": x, "digest": n, "pr": num});
+        emit(
+            &ctx.state,
+            cfg,
+            Event::new(ctx.now, fleet, Some(issue), "follow-up-filed", d),
+        )?;
+    }
+    Ok(writeln!(out, "follow-ups: {} lines to {fleet}#{n}", new.len())?)
+}
+
+fn named(body: &str) -> Vec<(u64, bool)> {
+    let mut v: Vec<(u64, bool)> = vec![];
+    for l in body.lines().map(|l| l.trim().trim_start_matches(['-', '*', ' '])) {
+        let (rest, moot) = match (l.strip_prefix("Closes "), l.strip_prefix("Moot:")) {
+            (Some(r), _) => (r, false),
+            (_, Some(r)) => (r, true),
+            _ => continue,
+        };
+        let nums = rest.split([',', ' ']).filter_map(|w| w.strip_prefix('#')?.parse().ok());
+        for n in nums {
+            if !v.iter().any(|x| x.0 == n) {
+                v.push((n, moot));
+            }
+        }
+    }
+    v
+}
+
+fn close_with(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    (fleet, n): (&str, u64),
+    text: &str,
+    (num, merge_sha): (&str, &str),
+    reason: &str,
+) -> Result<Result<(), String>> {
+    let (repo, s) = (&cfg.fleet(fleet)?.repo, n.to_string());
+    let comment = ["issue", "comment", &s, "-R", repo, "--body", text];
+    let sent = crate::hygiene::args(ctx, r, cfg, fleet, &comment);
+    if let Err(e) = sent.and_then(|()| ok(r, "gh", &comment).or_else(|_| ok(r, "gh", &comment))) {
+        let why = format!("PR #{num} merged @ {merge_sha}, but the evidence comment failed twice: {e:#}");
+        let d = json!({"reason": why});
+        emit(
+            &ctx.state,
+            cfg,
+            Event::new(ctx.now, fleet, Some(n), "evidence-missing", d),
+        )?;
+        return Ok(Err(why));
+    }
+    r.run("gh", &argv(&["issue", "close", &s, "-R", repo, "--reason", reason]))
+        .ok();
+    Ok(Ok(()))
+}
+
+/// A needs-human card's `override` (a plain merge: every gate still applies) / `extend` / `park`; `drover extend|park` (`spawn: false` = `--no-spawn`). `why` is `park --why`, stored on the `parked` event.
 pub fn needs_human(
     ctx: &Ctx,
     cfg: &Config,
@@ -1151,7 +1311,7 @@ pub fn needs_human(
     let state = held(ctx, fleet, n)?;
     let state = state.as_str();
     match op {
-        "override" => merge(ctx, cfg, r, out, fleet, n, true)?,
+        "override" => merge(ctx, cfg, r, out, fleet, n)?,
         "extend" => extended(ctx, cfg, (fleet, n), (spawn, by), state)?,
         _ => return park(ctx, cfg, r, out, (fleet, n), by, why),
     }
@@ -1195,7 +1355,10 @@ fn extended(ctx: &Ctx, cfg: &Config, (fleet, n): (&str, u64), (spawn, by): (bool
         .iter()
         .rfind(|e| e.is("needs-human", fleet, n))
         .cloned();
-    let update = state == "needs-human" && nh.as_ref().and_then(|e| e.str("code")) == Some("UPDATE_LIMIT");
+    let update = state == "needs-human"
+        && nh
+            .as_ref()
+            .is_some_and(|e| e.str("code") == Some("STUCK") && e.data.get("update") == Some(&json!(true)));
     let unstarted = nh.as_ref().is_some_and(|e| e.data.get("start") == Some(&json!(true)));
     let (kind, e) = match state {
         _ if update => ("round-extended", json!({"by": by, "spawn": spawn, "update": true})),

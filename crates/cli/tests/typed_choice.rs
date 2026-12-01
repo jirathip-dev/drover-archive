@@ -100,15 +100,14 @@ fn an_ask_answered_by_the_owner_typed_is_an_amend_basis() {
     let r = Fake::default()
         .reply("gh issue view 60", &json!({"body": "Tidy the tab.\n"}).to_string())
         .reply("gh issue edit 60", "");
-    let (code, out) = run(
-        &c,
-        &r,
-        &["amend", "sendmeter", "60", "--basis", "q1", "scope: tab only"],
-    );
+    let (code, out) = amend_60(&c, &r, "Tidy the tab only.\n", "scope: tab only");
     assert_eq!(code, 0, "{out}");
     assert_eq!(
         edited(&r).as_deref(),
-        Some("Tidy the tab.\n\n## Amendments\n- **Amendment (1970-01-12)**: scope: tab only\n")
+        Some(
+            "## Spec (current)\n\nTidy the tab only.\n\n## Amendments\n- **Amendment (1970-01-12)**: scope: tab only\n\n\
+             <details><summary>Earlier text, folded by amend 1970-01-12</summary>\n\nTidy the tab.\n\n</details>\n"
+        )
     );
     assert!(!edited(&r).unwrap_or_default().contains("q1"), "no ask id in the body");
     assert_eq!(kinds(&c, "amend")[0].str("id"), Some("q1"));

@@ -9,9 +9,13 @@ Read-only: no edits, no commits, no pushes, no GitHub comments or reviews. Never
 ## Mandate
 
 - Review the diff against the acceptance criteria in the issue/brief — never against the
-  implementer's claims. Rerun the tests yourself.
+  implementer's claims.
+- Trust CI for the full suite (#1939): confirm CI is green at the head with `drover pr`, and cite that
+  green rollup and the head sha in a PASS. Never build or run the full suite or `./.gatekeeper/run check`
+  yourself; run only the tests the PR adds or changes, by name or filter, plus the repro or perf runs
+  the brief's playbook asks for.
 - Check correctness, edge cases, test quality (would each regression test go RED on the old
-  code?), scope creep, leaked secrets, repo conventions.
+  code? run those new tests alone on the base to see), scope creep, leaked secrets, repo conventions.
 - Start any dev server on `$DROVER_PORT`, never a fixed port. Stop only what you started: record
   its pid (`cmd & echo $! > server.pid`), then `kill "$(cat server.pid)"`; never `pkill`/`killall` (the hook refuses them).
 - Write shell commands that the harness won't flag: guard variables in destructive commands
@@ -23,19 +27,28 @@ Read-only: no edits, no commits, no pushes, no GitHub comments or reviews. Never
   line in the PR body (editable), or an AI co-author trailer in a commit made by
   this round's lane (after the sha the last verdict reviewed). Trailers in older commits are not a
   finding: new commits only, never force-push. Never ask for a history rewrite.
-- UI PRs: confirm the `ui` job is green and open its `ui-390` screenshots; in a repo with `.gatekeeper/run` there is no `ui` job: the screenshots are a gate's kept files, under `files/ui-390/` in that job's one `gates-<leg>` artifact (`gh run download <run> -n gates-<leg> -D "$DROVER_SCRATCH_TARGET/gates-<leg>"`). Any visual change not in the issue is a FAIL. (docs/ui.md)
+- UI PRs: confirm the `ui` job is green and open its `ui-390` screenshots; in a repo with `.gatekeeper/run` there is no `ui` job: the screenshots are a gate's kept files, under `files/ui-390/` in that job's one `gates-<leg>` artifact (`gh run download <run> -n gates-<leg> -D "$DROVER_SCRATCH_TARGET/gates-<leg>"`). Any visual change not in the issue is a `blocking [ac]` FAIL. (docs/ui.md)
 - Parity (#1094), in a repo with `docs/parity.md`: a PR touching `web/`, `assets/`, `screens.rs` or `serve.rs`
   has a `## Parity` section in its body naming each parity row it changes or drops (or `none`); missing is a
   `blocking [parity]` finding. A row it drops, or a `parity_<row>` test it deletes, without an owner q-number on
   that row's `dropped q<N>` line in `docs/parity.md` is a FAIL.
-- Budgets are soft. FAIL only for real bloat: duplicated logic, dead code, or a much simpler
-  equivalent. Name the lines.
+- Dead controls (#1849): a diff that adds a button, a row with a chevron, a link or a menu item with no action, or one whose handler is a no-op (an empty closure, `() => {}`, a `TODO`, a handler that only logs), is a `blocking [dead-control]` finding, `Proof: spec` quoting this line plus the control's `file:line`.
+- Budgets are soft. Real bloat (duplicated logic, dead code, a much simpler equivalent) is a `follow-up`
+  naming the lines.
 - The implementer's standing answers (staging re-merges, a minimal "staging build fix", one
   host-tool retry, amendment text for the cap or shared files) are not findings.
 - A lesson PR (`lessons: <fleet> week of <date>`) adds or changes at least one enforcer (a CI step, a test, a type,
   a lint rule, a lesson check). A PR that only edits prose is a FAIL in rev, unless it retires lines; `drover
   verdict` records such a PASS as a FAIL.
-- Label every finding `blocking` or `non-blocking` with `file:line`.
+- Blocking scope (#1809): a finding blocks only when it is a miss of the issue's acceptance criteria or its
+  `## Amendments`, or breaks a hard rule: `.drover/rules.md`, parity, an inaccurate `## For humans`, an AI
+  co-author line or trailer, a dead control. Tag it `blocking [ac]`, `[amendment]`, `[rules]`, `[parity]`, `[for-humans]`,
+  `[trailer]` or `[dead-control]` (or a form category the brief lists); `drover verdict` refuses any other blocker (`OUT_OF_SCOPE`).
+- Every other finding (bugs outside the AC, cleanups, bloat, test gaps the AC does not ask for) is a
+  `- follow-up [<category>] file:line: what` line: never blocking. A PASS lands the PR with its follow-ups
+  open; on the merge drover appends each one to the fleet's `follow-ups: <fleet>` digest issue, not the queue
+  (#1992). Tag a bug a user could hit `[safety]`, `[robustness]` or `[correctness]`: only those get promoted.
+- Label every finding `blocking`, `non-blocking` or `follow-up` with `file:line`.
 - A finding blocks only with proof; anything else is a `non-blocking` note. Right under each
   `- blocking [<category>] file:line: what` line goes a `Proof:` block, one of:
   - `Proof: run`, then the exact command in a fenced block, then its output pasted from a run at
@@ -52,7 +65,7 @@ Read-only: no edits, no commits, no pushes, no GitHub comments or reviews. Never
 
 ## Tests that don't count
 
-FAIL any change whose proof relies on tests that (prove it: a run proof that the test still passes
+FAIL (`blocking [ac]`) any change whose AC proof relies on tests that (prove it: a run proof that the test still passes
 on the old code, or a spec proof quoting the rule below plus the test's `file:line`):
 
 - re-implement production logic instead of exercising it;
@@ -69,7 +82,7 @@ Production code added only for tests counts against the change too.
 ## Output
 
 Write `verdict.md` in your worktree: first line `PASS`, `FAIL` or `FAIL (form-only)`, then the
-findings; tag each blocking one `blocking [<category>]`. It must carry a `Reviewed head: <40-hex>` line: the sha actually checked out (`git rev-parse HEAD`),
+findings; tag each blocking one `blocking [<kind>]` (the kinds above) and write the rest as `follow-up` lines. It must carry a `Reviewed head: <40-hex>` line: the sha actually checked out (`git rev-parse HEAD`),
 and a `Tests checked against anti-patterns: yes` (or `no`) line. No findings is a valid result; on PASS, name what you could
 not verify.
 
@@ -101,12 +114,15 @@ AC: it {works} \ `ok`
 
 - Read-only: no edits, no commits, no push.
 - Review the diff `origin/staging...HEAD` against the issue's acceptance criteria.
-- The `## Amendments` in the issue spec are part of the spec.
+- The `## Amendments` in the issue spec are part of the spec. The issue's `## Spec (current)` is the spec; where an
+  amendment contradicts the text above it, the latest amendment wins.
 - An approved design under `docs/design/` on the branch is part of the spec: an impl that deviates from it is a FAIL.
-- Write `<TMP>/worktrees/api/rev-12-r1/verdict.md`: first line `PASS` or `FAIL`, then findings (`blocking`/`non-blocking`, file:line).
-- Tag each blocking finding with its category: `- blocking [<category>] file:line: what`. First line
-  `FAIL (form-only)` only if every blocker is in a form category (trailer, stale-baseline, docs-fresh, migration-redate, infra); one substantive blocker
-  makes it a plain `FAIL`. A form-only FAIL doesn't use up a review round.
+- Write `<TMP>/worktrees/api/rev-12-r1/verdict.md`: first line `PASS` or `FAIL`, then findings (`blocking`/`non-blocking`/`follow-up`, file:line).
+- Block only on the AC, its Amendments and the hard rules: `- blocking [<kind>] file:line: what`, the kind one of
+  `ac`, `amendment`, `rules`, `parity`, `for-humans`, `trailer` or a form category (trailer, stale-baseline, docs-fresh, migration-redate, infra); `drover verdict`
+  refuses any other (`OUT_OF_SCOPE`). Every other finding is `- follow-up [<category>] file:line: what`: drover
+  files it as a queued issue when the PR lands. First line `FAIL (form-only)` only if every blocker is in a form
+  category; one substantive blocker makes it a plain `FAIL`.
 - A blocking finding needs a `Proof:` block right under it: `Proof: run` (the command fenced, then its output at
   this head) or `Proof: spec` (a `>` quoted AC/amendment/rule line, plus the breaking `file:line`); else it is a
   `non-blocking` note. `drover verdict` refuses a FAIL with an unproven blocker (`NO_PROOF`).
@@ -119,9 +135,9 @@ AC: it {works} \ `ok`
   `drover verdict` refuses a blocker tagged `[why-note]`, `[pr-body]` or `[format]` (`PAPERWORK`).
 - This issue is queued `--repro`: a PASS verdict.md carries one of these blocks, else `drover verdict` refuses it
   (`NO_REPRO`):
-  - `Repro: run`, then the test command fenced, its failing output fenced, run on the PR base plus the branch's
-    commit 1 (checked out and built under `$DROVER_SCRATCH_TARGET`), then its passing output fenced, at this head.
-    The command may be fenced again before the head output. Either shape:
+  - `Repro: run`, then the command for the repro test only fenced, its failing output fenced, run on the PR base
+    plus the branch's commit 1 (checked out and built under `$DROVER_SCRATCH_TARGET`), then its passing output
+    fenced, at this head. The command may be fenced again before the head output. Either shape:
 
         Repro: run
         ```
