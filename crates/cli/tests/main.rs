@@ -6,6 +6,7 @@ mod access;
 mod action_ids;
 mod adapter_death;
 mod admission;
+mod agent_time;
 mod amendments;
 mod answer_delivery;
 mod api_v1;
