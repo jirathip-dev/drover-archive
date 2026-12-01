@@ -251,8 +251,11 @@ impl Shed {
             return Ok(failed("unsupported", &format!("shed runs no `{}`", a.join(" "))));
         };
         let name = params.at("name").as_str().unwrap_or_default().to_string();
-        let acp = matches!(m, Method::Send | Method::Keys)
-            && crate::session::get(r, &name).is_ok_and(|s| s.is_some_and(|s| s.acp));
+        let acp = match matches!(m, Method::Send | Method::Keys).then(|| crate::session::get(r, &name)) {
+            Some(Err(e)) if timed_out(&e) => return Ok(failed("timeout", &format!("{e:#}"))),
+            Some(got) => got.is_ok_and(|s| s.is_some_and(|s| s.acp)),
+            None => false,
+        };
         let got = match m {
             Method::Send if acp => {
                 shed::cli(r, &["send", &name, params.at("text").as_str().unwrap_or_default()]).map(|_| json!({}))

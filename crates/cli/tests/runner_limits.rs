@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use drover::runner::{argv, limit, settle, Ended, Proc, Real, Runner};
+use drover::runner::{argv, limit, settle, Bounded, Ended, Proc, Real, Runner};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
