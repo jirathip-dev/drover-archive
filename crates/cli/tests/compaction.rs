@@ -218,6 +218,8 @@ fn a_merged_issue_is_archived_a_day_on_and_the_new_heartbeats_go_after_two() {
         Event::new(at(985), "a", Some(1), "merged", json!({})),
         Event::new(at(992), "a", Some(2), "spawn", spawn(2)),
         Event::new(at(995), "a", Some(2), "merged", json!({})),
+        Event::new(at(950), "a", Some(4), "spawn", spawn(4)),
+        Event::new(at(995), "a", Some(4), "merged", json!({})),
         Event::new(at(970), "a", Some(3), "kick-in-flight", json!({"why": "drive"})),
         Event::new(at(970), "a", Some(3), "conflict-predicted", json!({"other": 0})),
         Event::new(at(970), "a", None, "pass-slow", json!({"secs": 900})),
@@ -251,11 +253,13 @@ fn a_merged_issue_is_archived_a_day_on_and_the_new_heartbeats_go_after_two() {
             format!("mergedSome(1)@{}", at(985)),
             format!("spawnSome(2)@{}", at(992)),
             format!("mergedSome(2)@{}", at(995)),
+            format!("spawnSome(4)@{}", at(950)),
+            format!("mergedSome(4)@{}", at(995)),
             format!("kick-in-flightSome(3)@{}", at(990)),
             format!("conflict-predictedSome(3)@{}", at(990)),
             format!("pass-slowNone@{}", at(990)),
         ],
-        "the heartbeats under 2 days old and the issue merged half a day ago stay"
+        "the heartbeats under 2 days old and the issues merged half a day ago stay, their old events too"
     );
 }
 

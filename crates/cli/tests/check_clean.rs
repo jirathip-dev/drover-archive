@@ -985,6 +985,46 @@ fn a_lane_worktree_locked_initializing_with_no_live_agent_is_unlocked_and_remove
 }
 
 #[test]
+fn a_worktree_locked_initializing_with_a_live_session_inside_is_never_unlocked() {
+    const REV: &str = "sendmeter-rev-12-r1";
+    let d = tmpdir("verdict-locked-live");
+    let c = ctx(&d, CONFIG);
+    let sh = shed(&c, &[]);
+    let w = c.worktrees.join("sendmeter/rev-12-r1");
+    std::fs::create_dir_all(&w).unwrap();
+    let w = w.to_string_lossy().into_owned();
+    sh.lane("sendmeter-rev-12-r2", "working", &w);
+    spawn_ev(&c, 10, 12, LANE);
+    let rev = json!({"role": "rev", "agent": REV, "worktree": w, "pane": REV, "runtime": "shed"});
+    ev(&c, 20, 12, "spawn", rev);
+    let f = d.join("verdict.md");
+    std::fs::write(&f, "FAIL\n1. blocking [ac] a.rs:1\nProof: spec\n> AC 1\n").unwrap();
+    let r = Fake::default()
+        .reply("gh api repos/jirathip-dev/sendmeter/branches/issue-12", HEAD)
+        .reply("gh api -X POST repos/jirathip-dev/sendmeter/statuses/", "{}")
+        .once_err(
+            &format!("{LOCAL} worktree remove --force {w}"),
+            128,
+            "fatal: cannot remove a locked working tree, lock reason: initializing\nuse 'remove -f -f' to override or unlock first",
+        )
+        .reply(&format!("git -C {w} status"), "?? verdict.md\n")
+        .reply(&format!("git -C {w} rev-list"), "0\n")
+        .reply("git -C", "");
+    let f = f.to_str().unwrap();
+    let args = ["verdict", "sendmeter", "12", "FAIL", "--sha", HEAD, "--file", f];
+    let (code, out) = run(&c, &r, &args);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        !r.called(&format!("{LOCAL} worktree unlock {w}")),
+        "{:?}",
+        r.calls.borrow()
+    );
+    let e = read(&c.state).unwrap().to_vec().pop().unwrap();
+    assert_eq!(e.kind, "lane-kept", "{out}");
+    assert!(e.str("reason").unwrap().contains("sendmeter-rev-12-r2"), "{e:?}");
+}
+
+#[test]
 fn a_failed_removal_never_suggests_a_clean_lane_that_refuses_the_lane() {
     let d = tmpdir("clean-hint");
     let root = d.join("internal");

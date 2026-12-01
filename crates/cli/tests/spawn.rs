@@ -910,6 +910,16 @@ fn a_host_with_cache_size_gives_its_lanes_sccache_and_pnpms_store_under_its_root
         ]
     );
     assert_eq!(caches("\n[hosts.mini]\nroot = \"/c\"\n"), Vec::<String>::new());
+    let two = "\n[hosts.a]\nroot = \"/a\"\ncache_size = \"10G\"\n\n[hosts.mini]\nroot = \"/c\"\ncache_size = \"40G\"\n";
+    assert_eq!(
+        caches(two),
+        [
+            "RUSTC_WRAPPER='sccache'",
+            "SCCACHE_CACHE_SIZE='10G'",
+            "SCCACHE_DIR='/a/.cache/sccache'",
+            "npm_config_store_dir='/a/.cache/pnpm'"
+        ]
+    );
 }
 
 struct Locked<'a>(&'a Fake, std::path::PathBuf);
