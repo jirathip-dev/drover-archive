@@ -32,7 +32,7 @@ pub(super) fn tallied(
     Ok(None)
 }
 
-/// Remove worktree `wt`, forced: its caller found nothing unsaved there, or saved it to `wip/`; what is left is lane scratch; a folder git no longer lists goes as a folder (`unlisted`), one left locked `initializing` is unlocked first (`unlocked`).
+/// Remove worktree `wt`, forced: its caller found nothing unsaved there, or saved it to `wip/`; what is left is lane scratch; a folder git no longer lists goes as a folder (`unlisted`), one left locked `initializing` with no live session inside is unlocked first (`unlocked`).
 pub fn remove(r: &On, cfg: &Config, fleet: &str, wt: &str) -> Result<Option<&'static str>> {
     for f in own_files() {
         r.remove(&Path::new(wt).join(f)).context(format!("removing {f}"))?;
@@ -65,6 +65,13 @@ pub fn remove(r: &On, cfg: &Config, fleet: &str, wt: &str) -> Result<Option<&'st
         return Ok(Some("unlisted"));
     }
     if why.contains("lock reason: initializing") {
+        let live = crate::session::live_on(r)?;
+        if let Some(s) = live.iter().find(|s| s.cwd.starts_with(wt)) {
+            anyhow::bail!(
+                "{wt}: locked initializing with live session {} inside; not unlocked",
+                s.name
+            );
+        }
         ok(r, "git", &["-C", &local, "worktree", "unlock", wt])?;
         ok(r, "git", &rm)?;
         return Ok(Some("unlocked"));

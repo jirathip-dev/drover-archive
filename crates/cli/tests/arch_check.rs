@@ -936,3 +936,11 @@ fn drovers_own_docs_name_only_real_commands_and_flags() {
     std::fs::remove_dir_all(&d).ok();
     assert_eq!(code, 0, "{out}");
 }
+
+#[test]
+fn release_prs_skip_only_the_watched_key_docs_check_in_gatekeeper() {
+    let conf: toml::Value = toml::from_str(include_str!("../../../.gatekeeper/config.toml")).unwrap();
+    let docs = &conf["docs"];
+    assert_eq!(docs["watch_skip_heads"], toml::Value::Array(vec!["release/*".into()]));
+    assert!(docs["watch"].as_array().is_some_and(|w| !w.is_empty()));
+}
