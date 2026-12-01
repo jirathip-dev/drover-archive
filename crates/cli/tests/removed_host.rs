@@ -90,3 +90,17 @@ fn a_lane_only_on_a_removed_host_is_an_owner_card_naming_the_host_and_the_lane()
     let what = row["what"].as_str().unwrap();
     assert!(what.contains(GONE) && what.contains("sendmeter-impl-12"), "{what}");
 }
+
+#[test]
+fn a_removed_hosts_view_rows_are_dropped_on_the_next_look() {
+    let d = tmpdir("removed-host-prune");
+    let c = ctx(&d, CONFIG);
+    on_gone_host(&c, 1, "impl", "sendmeter-impl-12", false);
+    let sh = FakeShed::new();
+    sh.attach(&c);
+    let (code, out) = run(&c, &drive_fake(), &["waiting", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    let (hosts, lanes) = drover::db::view(&c.state).unwrap();
+    assert!(hosts.iter().all(|h| h.host != GONE), "{hosts:?}");
+    assert!(lanes.iter().all(|l| l.0 != GONE), "{lanes:?}");
+}

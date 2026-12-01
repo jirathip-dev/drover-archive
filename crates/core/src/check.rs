@@ -882,7 +882,7 @@ pub fn clean_all(
         };
         let (on, held) = (On::of(r, Some(e)), held(e));
         let away = e.str("host").filter(|_| on.machine.is_some());
-        if seen.contains(wt) || held.is_none() && !there.contains(&(on.machine, wt)) {
+        if seen.contains(wt) || settled.gone((ctx, cfg, &states), e, (held.is_none(), &there), yes && lane.is_none())? {
             continue;
         }
         let unsafe_lane =
