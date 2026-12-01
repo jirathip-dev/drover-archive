@@ -12,6 +12,7 @@ pub struct Agent {
     pub login: Option<String>,
     pub takes_model: bool,
     pub efforts: Vec<String>,
+    pub keys: crate::acp::call::Keys,
 }
 
 /// An installed agent's version and adapter command.
@@ -53,7 +54,20 @@ fn agent(v: &Value) -> Agent {
         efforts: (p.get("efforts").and_then(Value::as_array).into_iter().flatten())
             .filter_map(|e| e.as_str().map(String::from))
             .collect(),
+        keys: crate::acp::call::Keys {
+            command: names(p, "command_keys"),
+            cwd: names(p, "cwd_keys"),
+        },
     }
+}
+
+fn names(p: &Value, k: &str) -> Vec<String> {
+    let all = p.get("execute").and_then(|e| e.get(k)).and_then(Value::as_array);
+    (all.into_iter().flatten())
+        .filter_map(Value::as_str)
+        .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c)))
+        .map(String::from)
+        .collect()
 }
 
 impl Catalog {

@@ -20,8 +20,8 @@ impl Ran<'_> {
         matches!(self.kind, Some("execute" | "edit" | "delete" | "move"))
     }
 
-    /// The rules' call for it, judged in `cwd`; None when shed's record cannot be read.
-    pub fn call(&self, cwd: &str) -> Option<Call> {
+    /// The rules' call for it, judged in `cwd` and read by `keys`; None when shed's record cannot be read.
+    pub fn call(&self, cwd: &str, keys: &super::call::Keys) -> Option<Call> {
         let kind = self
             .kind
             .and_then(|k| serde_json::from_value::<Kind>(Value::from(k)).ok());
@@ -39,14 +39,14 @@ impl Ran<'_> {
             tool_call: Some(tool_call),
             options: vec![],
         };
-        super::call::of(&req).ok()
+        super::call::of(&req, keys).ok()
     }
 }
 
 /// The rule an unasked call of lane spawn `sp` breaks, replayed on drover's rules; None when none does or it cannot be read.
 pub fn replay(ctx: &Ctx, r: &dyn Runner, sp: &Event, ran: &Ran) -> Option<String> {
     let cwd = sp.str("worktree").unwrap_or(".");
-    let call = ran.call(cwd)?;
+    let call = ran.call(cwd, &super::call::Keys::of(sp.data.get("keys")))?;
     let lane = format!("{}:{}:{}", sp.fleet, sp.issue?, sp.str("role")?);
     let (policy, _) = crate::hook::policy(ctx, r, &lane, false, Some(cwd)).ok()?;
     let git = |d: &str, a: &[&str]| {
