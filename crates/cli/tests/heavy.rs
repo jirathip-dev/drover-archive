@@ -1,4 +1,6 @@
 mod common;
+#[path = "heavy/handoff.rs"]
+mod handoff;
 use common::{tmpdir, CONFIG};
 use serde_json::{json, Value};
 use std::io::Write;
@@ -195,25 +197,6 @@ fn a_killed_holder_frees_its_slot() {
     drop(holders.remove(0));
     until("c's start", || log(&d).contains("start c"));
     for j in ["a", "b", "c"] {
-        go(&d, j);
-    }
-    finish(holders);
-    finish(vec![c]);
-}
-
-#[test]
-fn a_long_waiter_takes_a_freed_slot_within_a_second() {
-    let d = lane("");
-    let holders = vec![start(&d, "sh test.sh a"), start(&d, "sh test.sh b")];
-    let c = start(&d, "sh test.sh c");
-    until("two running", || log(&d).lines().count() == 2);
-    std::thread::sleep(Duration::from_secs(3));
-    go(&d, "a");
-    until("a's end", || log(&d).contains("end a"));
-    let freed = Instant::now();
-    until("c's start", || log(&d).contains("start c"));
-    assert!(freed.elapsed() < Duration::from_secs(1), "{:?}", freed.elapsed());
-    for j in ["b", "c"] {
         go(&d, j);
     }
     finish(holders);
