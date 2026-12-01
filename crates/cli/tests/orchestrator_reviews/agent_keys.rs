@@ -1,18 +1,12 @@
-mod common;
-use common::*;
+use super::common::*;
+use super::env;
 use drover::callers;
 use drover::events::{append, read, Event};
 use serde_json::{json, Value};
-use std::sync::{Mutex, MutexGuard};
 
 const NOW: u64 = 1_000_000;
 const SPEC: &str = "Split the sender.\n\nKeep the old sender behind a flag\nuntil the owner says so.";
 const QUOTE: &str = "Keep the old sender behind a flag";
-
-fn env() -> MutexGuard<'static, ()> {
-    static ENV: Mutex<()> = Mutex::new(());
-    ENV.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 fn log(c: &drover::Ctx, kind: &str, issue: Option<u64>, d: Value) {
     append(&c.state, &Event::new(NOW - 100, "sendmeter", issue, kind, d)).unwrap();
