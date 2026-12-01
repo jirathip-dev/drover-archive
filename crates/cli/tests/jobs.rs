@@ -711,7 +711,7 @@ fn the_gatekeeper_job_is_built_in_daily_and_a_repo_without_gatekeeper_passes() {
     assert!(out.contains("gatekeeper every 1d"), "{out}");
     let out = gk_tick(&c, NOW, &r);
     assert!(out.contains("sendmeter gatekeeper: its check passed"), "{out}");
-    assert!(created(&r).is_empty());
+    assert_eq!(created(&r), Vec::<String>::new());
     assert!(!read(&c.state).unwrap().iter().any(|e| e.kind == "job-failed"));
 }
 
@@ -725,12 +725,12 @@ fn a_behind_pin_files_one_issue_per_version_and_a_lookup_error_files_nothing_but
     let r = fake();
     let out = gk_tick(&c, NOW, &r);
     assert!(out.contains("gatekeeper: its check passed"), "{out}");
-    assert!(created(&r).is_empty());
+    assert_eq!(created(&r), Vec::<String>::new());
 
     pin(&c, 2, "pin: lookup failed: HTTP 404");
     let r = fake();
     gk_tick(&c, NOW + day, &r);
-    assert!(created(&r).is_empty(), "a lookup error files nothing");
+    assert_eq!(created(&r), Vec::<String>::new(), "a lookup error files nothing");
     let events = read(&c.state).unwrap();
     let failed = events.iter().find(|e| e.kind == "job-failed").expect("job-failed");
     assert_eq!(failed.str("job"), Some("gatekeeper"));
@@ -766,7 +766,7 @@ fn a_behind_pin_files_one_issue_per_version_and_a_lookup_error_files_nothing_but
     let r = fake().reply("gh issue create", &format!("{CREATED}96\n"));
     let out = gk_tick(&c, NOW + 3 * day, &r);
     assert!(out.contains("its issue #95 is open"), "{out}");
-    assert!(created(&r).is_empty(), "the same version files nothing");
+    assert_eq!(created(&r), Vec::<String>::new(), "the same version files nothing");
 
     let closed = Event::new(NOW + 3 * day, "sendmeter", Some(95), "closed", json!({"why": "x"}));
     append(&c.state, &closed).unwrap();
