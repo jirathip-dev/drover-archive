@@ -11,6 +11,10 @@ skip = [".drover/**", "roles/usage-tail.md", "scripts/test-shards.txt"]
 projects = ["web"]
 install = "npm --prefix web ci --no-audit --no-fund"
 
+[off]
+"rust/test" = "#2093: local/test-1..4 run the whole suite on nextest in four shards with their own slow lists; one 300 s run would only repeat them"
+"rust/doctest" = "#2093: no doc comment in crates/ holds a code block (one /// line per item, .drover/rules.md); the run would build the workspace to test nothing"
+
 [budgets]
 "core/arch" = 600
 
