@@ -890,8 +890,7 @@ fn group(r: &[&str]) -> Option<&'static str> {
     })
 }
 
-/// Whether a shell call names drover at all: only then does an orchestrator's hook read the log for `held`.
-pub fn names_drover(input: &Value) -> bool {
+pub(crate) fn names_drover(input: &Value) -> bool {
     let cmd = tool_input(input)["command"].as_str().unwrap_or_default();
     ["drover", "herdsman", "fleet"].iter().any(|w| cmd.contains(w))
 }

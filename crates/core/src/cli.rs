@@ -1444,14 +1444,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
         Cmd::Serve {
             cmd: Some(ServeCmd::Devices),
             ..
-        } => {
-            for d in devices::load(ctx).into_iter().filter(|d| d.code.is_none()) {
-                let left = (d.used + devices::YEAR).saturating_sub(ctx.now);
-                if left > 0 {
-                    writeln!(out, "{} expires in {}d", d.label, left / 86_400)?;
-                }
-            }
-        }
+        } => devices::show(ctx, out)?,
         Cmd::Serve {
             cmd: Some(ServeCmd::Keys { cmd }),
             ..
@@ -1459,15 +1452,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
         Cmd::Serve {
             cmd: Some(ServeCmd::Pending),
             ..
-        } => devices::pending(ctx).iter().try_for_each(|d| {
-            writeln!(
-                out,
-                "{} {} {}m left",
-                d.code.as_deref().unwrap_or_default(),
-                d.label,
-                (d.created + 600 - ctx.now).div_ceil(60)
-            )
-        })?,
+        } => devices::show_pending(ctx, out)?,
         Cmd::Serve {
             export: Some(dir),
             demo,

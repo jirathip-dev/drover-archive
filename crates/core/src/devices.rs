@@ -84,6 +84,28 @@ pub fn store(ctx: &Ctx, d: &[Device]) -> Result<()> {
     r
 }
 
+pub(crate) fn show(ctx: &Ctx, out: &mut dyn Write) -> io::Result<()> {
+    for d in load(ctx).into_iter().filter(|d| d.code.is_none()) {
+        let left = (d.used + YEAR).saturating_sub(ctx.now);
+        if left > 0 {
+            writeln!(out, "{} expires in {}d", d.label, left / 86_400)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn show_pending(ctx: &Ctx, out: &mut dyn Write) -> io::Result<()> {
+    pending(ctx).iter().try_for_each(|d| {
+        let left = (d.created + 600 - ctx.now).div_ceil(60);
+        writeln!(
+            out,
+            "{} {} {left}m left",
+            d.code.as_deref().unwrap_or_default(),
+            d.label
+        )
+    })
+}
+
 /// The open (unexpired) pairing requests.
 pub fn pending(ctx: &Ctx) -> Vec<Device> {
     load(ctx)
