@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use drover::events::{read, Event};
+use drover::events::{fold, read, Event};
 use serde_json::json;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -176,4 +176,41 @@ fn a_host_off_and_down_is_one_summary_line_and_no_ssh_call() {
     drop(calls);
     let (_, out) = run(&c, &r, &["clean", "--verbose"]);
     assert_eq!(out.matches("host unreachable (not cleaned)").count(), 42, "{out}");
+}
+
+#[test]
+fn a_done_issue_whose_worktrees_are_gone_settles_on_the_next_clean_pass_and_only_once() {
+    let d = tmpdir("clean-gone");
+    let c = ctx(&d, CONFIG);
+    let sh = FakeShed::new();
+    sh.attach(&c);
+    let gone = c.worktrees.join("sendmeter").join("issue-7");
+    let rev = c.worktrees.join("sendmeter").join("rev-7-r1");
+    let mut log = line(&Event::new(
+        NOW - 900,
+        "sendmeter",
+        Some(7),
+        "spawn",
+        lane(7, &gone, None),
+    ));
+    let mut r1 = lane(7, &rev, None);
+    r1["role"] = "rev".into();
+    r1["agent"] = "sendmeter-rev-7-r1".into();
+    log += &line(&Event::new(NOW - 850, "sendmeter", Some(7), "spawn", r1));
+    log += &line(&Event::new(NOW - 800, "sendmeter", Some(7), "merged", json!({"pr": 7})));
+    rewrite_log(&c.state, &log);
+    let settled = |c: &drover::Ctx| fold(&read(&c.state).unwrap().to_vec())[&("sendmeter".into(), 7)].settled();
+    assert!(!settled(&c), "the fixture starts unsettled");
+    let r = Fake::default().reply("git ", "");
+    let (code, out) = run(&c, &r, &["clean", "--yes"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(settled(&c), "a done issue with no worktree left settles: {out}");
+    assert!(!gone.exists() && !rev.exists(), "settling makes no folder");
+    let (_, status) = run(&c, &Fake::default(), &["status"]);
+    assert!(!status.contains("clean me"), "{status}");
+    let marks = |c: &drover::Ctx| read(&c.state).unwrap().len();
+    let before = marks(&c);
+    let (code, out) = run(&c, &r, &["clean", "--yes"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(marks(&c), before, "a second pass records nothing: {out}");
 }

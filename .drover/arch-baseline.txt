@@ -2,7 +2,7 @@ crates/cli/tests/drive.rs 2978
 crates/cli/tests/hook.rs 1502
 crates/cli/tests/hosts.rs 1718
 crates/cli/tests/shed.rs 2398
-crates/core/src/check.rs 2458
+crates/core/src/check.rs 2454
 crates/core/src/check.rs:check 463
 crates/core/src/check.rs:clean_all 251
 crates/core/src/cli.rs 2386

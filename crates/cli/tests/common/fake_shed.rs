@@ -552,12 +552,14 @@ impl Runner for Cli<'_> {
                 "state": "running", "exit": null, "pid": 3, "acp": "claude-acp"});
             self.state.lock().unwrap().terms.insert(name.clone(), t);
             if let Some(i) = args.iter().position(|a| a == "--") {
+                let judge = args.iter().position(|a| a == "--judge").map(|j| args[j + 1].clone());
                 let o = std::process::Command::new(&args[i + 1])
                     .current_dir(at("--cwd"))
                     .args(&args[i + 2..])
                     .env_clear()
                     .env("PATH", std::env::var("PATH").unwrap())
                     .env("SHED", name)
+                    .env("SHED_JUDGE", judge.unwrap_or_default())
                     .output()
                     .unwrap();
                 self.out.borrow_mut().push(String::from_utf8(o.stdout).unwrap());

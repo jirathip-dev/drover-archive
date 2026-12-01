@@ -192,15 +192,11 @@ pub fn refs(v: &Value) -> Vec<String> {
     all.filter_map(|b| b.as_str().map(String::from)).collect()
 }
 
-/// Blocker `b` (`fleet#n`, `owner/repo#n`) is merged in its fleet or read closed on GitHub.
-pub fn released(events: &[Event], st: &States, b: &str) -> bool {
+fn released(st: &States, closed: &std::collections::HashSet<&str>, b: &str) -> bool {
     let merged = b
         .split_once('#')
         .and_then(|(f, n)| Some(state(st, f, n.parse().ok()?) == "merged"));
-    merged == Some(true)
-        || events
-            .iter()
-            .any(|e| e.kind == "blocker-closed" && e.str("ref") == Some(b))
+    merged == Some(true) || closed.contains(b)
 }
 
 /// A queued issue's blocker nothing will satisfy: open in no queue and with no lane, or closed unmerged.
@@ -610,9 +606,13 @@ pub fn view(events: &[Event], st: &States, fleet: &str) -> Vec<Item> {
     let open = replay(events, fleet)
         .into_iter()
         .filter(|i| !matches!(state(st, fleet, i.issue), "merged" | "closed"));
+    let closed: std::collections::HashSet<&str> = crate::events::of_kind(events, &["blocker-closed"])
+        .into_iter()
+        .filter_map(|e| e.str("ref"))
+        .collect();
     open.map(|mut i| {
-        i.blockers.retain(|&b| !released(events, st, &format!("{fleet}#{b}")));
-        i.ext.retain(|b| !released(events, st, b));
+        i.blockers.retain(|&b| !released(st, &closed, &format!("{fleet}#{b}")));
+        i.ext.retain(|b| !released(st, &closed, b));
         i.blocked_by = i.blockers.first().copied();
         i
     })

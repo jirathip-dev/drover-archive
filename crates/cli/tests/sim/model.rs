@@ -594,6 +594,7 @@ fn git(w: &mut World, a: &[&str]) -> Out {
         | ["fetch" | "rev-list" | "log" | "diff" | "branch" | "ls-files" | "add" | "ls-tree" | "commit" | "push"
         | "stash" | "remote" | "config" | "replace", ..]
         | ["reset", "-q", ..]
+        | ["clean", "-fdq"]
         | ["worktree", "prune"]
         | ["merge-base", "--is-ancestor", BASELINE, _]
         | ["sparse-checkout", "set", ..] => ok(""),

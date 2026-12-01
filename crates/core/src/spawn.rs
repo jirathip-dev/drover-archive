@@ -1157,8 +1157,7 @@ fn start(
         crate::shed::ready(&on, &bt.0.wire, o.dry_run)?;
     }
     let acp_id = bt.0.acp.clone().context(crate::config::NO_RUNTIME)?;
-    let n = round(&working(&ctx.state)?, fleet, issue, &p);
-    let labels = labels(&p, f, n);
+    let labels = labels(&p, f, round(&working(&ctx.state)?, fleet, issue, &p));
     let offline = placed
         .as_ref()
         .and_then(|pl| pl.refusal.clone())
@@ -1553,7 +1552,8 @@ fn start(
             d.put("runtime", json!("shed-acp"))
                 .put("acp", json!(agent.id))
                 .put("guard", json!(guard.word()))
-                .put("version", json!(agent.installed.as_ref().map(|i| &i.version)));
+                .put("version", json!(agent.installed.as_ref().map(|i| &i.version)))
+                .put("keys", json!(agent.keys));
             let confirmed = kicked.as_ref().is_ok_and(|c| *c);
             d.put("confirmed", json!(confirmed))
                 .put("error", json!(kicked.as_ref().err().map(|e| format!("{e:#}"))))
