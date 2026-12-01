@@ -30,8 +30,9 @@ pub fn cwds(r: &dyn Runner) -> Vec<(String, String, String)> {
 /// The processes of `ps` whose cwd is inside `dir` (an absolute path at least two levels deep).
 pub fn inside(ps: &[(String, String, String)], dir: &Path) -> Vec<(String, String, String)> {
     let deep = dir.is_absolute() && dir.components().count() > 2;
+    let head = dir.to_str().unwrap_or_default().trim_end_matches('/');
     ps.iter()
-        .filter(|p| deep && Path::new(&p.2).starts_with(dir))
+        .filter(|p| deep && p.2.starts_with(head) && Path::new(&p.2).starts_with(dir))
         .cloned()
         .collect()
 }

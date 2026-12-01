@@ -8,6 +8,8 @@ use serde_json::Value;
 use std::sync::atomic::Ordering::Relaxed;
 
 pub(super) fn card(now: u64, cfg: &Config, ev: &[Event]) -> Value {
+    let scoped: Vec<Event> = ev.iter().filter(|e| e.kind.starts_with("scope-")).cloned().collect();
+    let ev = scoped.as_slice();
     let mut rows = vec![];
     let mut folds = vec![];
     for fleet in cfg.fleet.keys() {
