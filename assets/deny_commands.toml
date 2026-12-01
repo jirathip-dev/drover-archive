@@ -1,5 +1,6 @@
 # #216: the default [limits] deny_commands (src/config.rs). Lanes never start containers (owner rule); CI may.
 # #502: `pkill` and `killall` are denied on top of this list, whatever a fleet sets (hook::broad_kill).
+# #2073: full gates and whole-workspace suites are CI's; `cargo test`, `cargo nextest run` and `npm test` only unscoped at a workspace root (hook::full_gate).
 # The same entry syntax as fleet.toml: a command word or command + subcommand prefix; `why` is the whole message.
 deny_commands = [
   { cmd = "docker", why = "REFUSED NO_CONTAINERS: lanes never start containers (owner rule). Use the repo's non-container test path, or ask the orchestrator." },
@@ -15,4 +16,12 @@ deny_commands = [
   { cmd = "DOCKER_HOST=", why = "REFUSED NO_CONTAINERS: lanes never start containers (owner rule). Use the repo's non-container test path, or ask the orchestrator." },
   { cmd = "open -a Docker", why = "REFUSED NO_CONTAINERS: lanes never start containers (owner rule). Use the repo's non-container test path, or ask the orchestrator." },
   { cmd = "open -a OrbStack", why = "REFUSED NO_CONTAINERS: lanes never start containers (owner rule). Use the repo's non-container test path, or ask the orchestrator." },
+  { cmd = ".gatekeeper/run", why = "REFUSED NO_FULL_GATE: lanes never run a full gate or a whole test suite locally: run targeted tests only (`cargo test -p <crate>`, `--test <name>`, a single test filter), push, `drover turn done`; CI runs the full gate and a red CI comes back as a fix round." },
+  { cmd = "just check", why = "REFUSED NO_FULL_GATE: lanes never run a full gate or a whole test suite locally: run targeted tests only (`cargo test -p <crate>`, `--test <name>`, a single test filter), push, `drover turn done`; CI runs the full gate and a red CI comes back as a fix round." },
+  { cmd = "just gate", why = "REFUSED NO_FULL_GATE: lanes never run a full gate or a whole test suite locally: run targeted tests only (`cargo test -p <crate>`, `--test <name>`, a single test filter), push, `drover turn done`; CI runs the full gate and a red CI comes back as a fix round." },
+  { cmd = "cargo test", why = "REFUSED NO_FULL_GATE: lanes never run a full gate or a whole test suite locally: run targeted tests only (`cargo test -p <crate>`, `--test <name>`, a single test filter), push, `drover turn done`; CI runs the full gate and a red CI comes back as a fix round." },
+  { cmd = "cargo nextest run", why = "REFUSED NO_FULL_GATE: lanes never run a full gate or a whole test suite locally: run targeted tests only (`cargo test -p <crate>`, `--test <name>`, a single test filter), push, `drover turn done`; CI runs the full gate and a red CI comes back as a fix round." },
+  { cmd = "pnpm -r test", why = "REFUSED NO_FULL_GATE: lanes never run a full gate or a whole test suite locally: run targeted tests only (`cargo test -p <crate>`, `--test <name>`, a single test filter), push, `drover turn done`; CI runs the full gate and a red CI comes back as a fix round." },
+  { cmd = "pnpm --recursive test", why = "REFUSED NO_FULL_GATE: lanes never run a full gate or a whole test suite locally: run targeted tests only (`cargo test -p <crate>`, `--test <name>`, a single test filter), push, `drover turn done`; CI runs the full gate and a red CI comes back as a fix round." },
+  { cmd = "npm test", why = "REFUSED NO_FULL_GATE: lanes never run a full gate or a whole test suite locally: run targeted tests only (`cargo test -p <crate>`, `--test <name>`, a single test filter), push, `drover turn done`; CI runs the full gate and a red CI comes back as a fix round." },
 ]

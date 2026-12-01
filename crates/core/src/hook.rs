@@ -215,6 +215,43 @@ fn stress(cmd: &str) -> bool {
     looped && cmd.char_indices().any(alone) || !capped && (yes || runs(cmd, "stress") || runs(cmd, "stress-ng"))
 }
 
+const FULL_GATE: &str = "REFUSED NO_FULL_GATE";
+
+fn full_gate(cmd: &str, cwd: &str, gates: &[Deny]) -> Option<String> {
+    let mut cwd = cwd.to_string();
+    for seg in cmd.split([';', '|', '&', '\n', '(', ')', '`']) {
+        let t: Vec<&str> = seg.split_whitespace().map(|w| w.trim_matches(['"', '\''])).collect();
+        if let ["cd" | "pushd", ref args @ ..] = t[..] {
+            if let Some(dir) = args.iter().find(|a| !a.starts_with('-')) {
+                cwd = resolve(dir, &cwd);
+            }
+        }
+        let Some(d) = denied(seg, gates) else { continue };
+        let at = |f: &str| Path::new(&cwd).join(f);
+        let flags: Vec<&str> = t.iter().copied().take_while(|w| *w != "--").collect();
+        let scoped = flags.iter().any(|w| {
+            ["-p", "--package", "--test", "--lib", "--bin"]
+                .iter()
+                .any(|s| w == s || w.starts_with(&format!("{s}=")))
+                || w.starts_with("-p") && !w.starts_with("--")
+        });
+        let whole = match d.cmd() {
+            "npm test" => at("pnpm-workspace.yaml").exists(),
+            c if c.starts_with("cargo ") => {
+                flags.iter().any(|w| matches!(*w, "--workspace" | "--all"))
+                    || !scoped
+                        && std::fs::read_to_string(at("Cargo.toml"))
+                            .is_ok_and(|s| s.lines().any(|l| l.trim() == "[workspace]"))
+            }
+            _ => true,
+        };
+        if whole {
+            return Some(d.reason());
+        }
+    }
+    None
+}
+
 fn tool_input(input: &Value) -> &Value {
     let mut keys = dialects().flat_map(|d| d.input.iter());
     keys.find_map(|k| input.get(k).filter(|v| v.is_object()))
@@ -378,11 +415,16 @@ fn notes(t: &[&str]) -> Option<String> {
 
 fn bash(cmd: &str, cwd: &str, p: &Policy, cur_branch: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let bare = dups(&unquote(cmd, true));
-    if let Some(d) = denied(&bare, &p.deny) {
+    let (gates, plain): (Vec<Deny>, Vec<Deny>) =
+        p.deny.iter().cloned().partition(|d| d.reason().starts_with(FULL_GATE));
+    if let Some(d) = denied(&bare, &plain) {
         return Some(d.reason());
     }
     if stress(&bare) {
         return Some(HOST_STRESS.into());
+    }
+    if let Some(r) = full_gate(&bare, cwd, &gates) {
+        return Some(r);
     }
     let cmd = &dups(&unquote(cmd, false));
     let mut cwd = cwd.to_string();
@@ -784,12 +826,14 @@ pub fn denied<'a>(cmd: &str, deny: &'a [Deny]) -> Option<&'a Deny> {
             let value = VALUE_FLAGS.contains(w) && !deny.iter().any(|d| d.cmd().split_whitespace().next() == next);
             i += if value { 2 } else { 1 };
         }
-        let (first, rest) = t.get(i..)?.split_first()?;
-        let first = Some(word(first));
+        let (raw, rest) = t.get(i..)?.split_first()?;
+        let first = word(raw);
+        let path = |c: &str| c.contains('/') && (*raw == c || raw.ends_with(&format!("/{c}")));
         deny.iter().find(|d| {
             let mut e = d.cmd().split_whitespace();
             let mut r = rest.iter().map(|w| w.trim_end_matches(".app"));
-            e.next() == first && e.all(|w| r.find(|x| *x == w || !x.starts_with('-')) == Some(w))
+            e.next().is_some_and(|c| c == first || path(c))
+                && e.all(|w| r.find(|x| *x == w || !x.starts_with('-')) == Some(w))
         })
     })
 }

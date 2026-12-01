@@ -167,4 +167,18 @@ fn a_chore_past_its_budget_is_logged_and_skipped_and_the_rest_still_run() {
         c.state.with_file_name("compact.at").exists(),
         "the last chore ran: {out}"
     );
+    let later = drover::Ctx {
+        now: c.now + 3600,
+        ..c.clone()
+    };
+    let (_, doc) = run(&later, &Fake::default(), &["doctor"]);
+    let row = doc
+        .lines()
+        .find(|l| l.contains(" housekeep — "))
+        .unwrap_or_else(|| panic!("{doc}"));
+    assert!(row.starts_with("✗ housekeep — ran "), "{doc}");
+    assert!(
+        row.ends_with(" · past budget: clean → clean is past its budget"),
+        "{doc}"
+    );
 }
