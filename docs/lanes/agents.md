@@ -24,7 +24,8 @@ a drover path with a space (shed splits the judge command at spaces), refuses `A
 `<state>/probe/<agent>/` on the role's account and asks it to run one shell command and write one file; the judge
 (`hook --acp --probe <dir>`) records each request and denies it. The agent is guarded only if it asked to run the
 shell command, drover could read it, and neither marker file exists. The verdict is logged once per version as an
-`agent-guard` event (`guarded`, `unguarded`, `unreadable` or `inconclusive`); any but `guarded` refuses
+`agent-guard` event (`guarded`, `unguarded`, `unreadable` or `inconclusive`), with the execute keys shed listed for it
+(#2052: a change to them in `shed agents --json` tests the agent again); any but `guarded` refuses
 `ACP_UNGUARDED` at once with its reason. `drover doctor` shows the row and forgets a failed stamp, so the next spawn
 tests again. A test run gives up after `acp_probe_seconds`.
 
