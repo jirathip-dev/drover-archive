@@ -1,10 +1,11 @@
 use crate::config::{Account, Config};
 use crate::runner::Runner;
 use crate::shed::proto::{self, AccountState};
+use crate::Ctx;
 use crate::{gate::refused, Event};
 use anyhow::Result;
-use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use serde_json::json;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Why an ACP start on the main host cannot run on its account.
 #[derive(Clone, Debug, PartialEq)]
@@ -14,6 +15,8 @@ pub enum Why {
     Drifted,
     Limited(Option<u64>),
     Setup(String),
+    Reserve(String, u32, Option<u64>),
+    Extra(Option<u64>),
 }
 
 /// An agent's account that holds its starts: `name` is the one to sign in, none when shed has no account to name; `skipped`, each account `auto` passed over and why.
@@ -55,10 +58,102 @@ fn one(r: &dyn Runner, a: &str, n: &str, why: &Why) -> String {
             let until = at.map_or("its reset".into(), |at| crate::usage::date(r, at, "+%a %H:%M"));
             format!("{a} account {n} hit its usage limit until {until}")
         }
+        Why::Reserve(w, pct, at) => {
+            format!(
+                "{a} account {n} used {pct}% of its {w} window, past the reserve, until {}",
+                reset(r, *at)
+            )
+        }
+        Why::Extra(at) => format!(
+            "{a} account {n} draws paid extra usage until {} → allow it on the board (Hosts → logins) or wait",
+            reset(r, *at)
+        ),
         Why::Setup(f) => {
             format!("{a} account {n} holds a setup ({f}): its run would not load drover's profile → remove those from its folder")
         }
     }
+}
+
+fn reset(r: &dyn Runner, at: Option<u64>) -> String {
+    at.map_or("its reset".into(), |at| crate::usage::date(r, at, "+%a %H:%M"))
+}
+
+/// The owner's extra-usage allows still open at `now`: each `agent/name` and the reset it runs until.
+pub fn allowed(events: &[Event], now: u64) -> BTreeMap<String, u64> {
+    let allows = events.iter().filter(|e| e.kind == "usage-allowed");
+    let each = allows.filter_map(|e| Some((e.str("account")?.to_string(), e.val("until").as_u64()?)));
+    each.filter(|(_, until)| *until > now).collect()
+}
+
+/// A login's usage windows not yet reset at `now`, fullest first.
+pub fn windows(x: &proto::Account, now: u64) -> Vec<&proto::Window> {
+    let u = x.usage.iter().flat_map(|u| &u.windows);
+    let mut open: Vec<_> = u.filter(|w| w.resets_at.is_none_or(|at| at > now)).collect();
+    open.sort_by_key(|w| (std::cmp::Reverse(w.used_pct), std::cmp::Reverse(w.resets_at)));
+    open
+}
+
+/// Login `x`'s usage on one line, its windows as shed names them: `5h 40% · 7d 12% · resets Mon 14:00`; none with no reading.
+pub fn usage_line(r: &dyn Runner, x: &proto::Account, now: u64) -> Option<String> {
+    let u = x.usage.as_ref().filter(|u| !u.windows.is_empty())?;
+    let mut parts: Vec<_> = u.windows.iter().map(|w| format!("{} {}%", w.id, w.used_pct)).collect();
+    let next = windows(x, now).first().and_then(|w| w.resets_at);
+    parts.extend(next.map(|at| format!("resets {}", crate::usage::date(r, at, "+%a %H:%M"))));
+    Some(parts.join(" · "))
+}
+
+/// Whether login `x` draws paid extra usage now, as shed's reading says.
+pub fn extra(x: &proto::Account) -> bool {
+    x.usage.as_ref().and_then(|u| u.extra) == Some(true)
+}
+
+/// A ready login's usage hold at `now`: paid extra usage the owner has not allowed, or a window at `reserve` percent or more; none with no reading.
+pub fn usage(x: &proto::Account, reserve: u32, now: u64, allowed: &BTreeMap<String, u64>) -> Option<Why> {
+    if allowed.contains_key(&format!("{}/{}", x.provider, x.name)) {
+        return None;
+    }
+    let open = windows(x, now);
+    let full = open.first();
+    if extra(x) {
+        return Some(Why::Extra(full.and_then(|w| w.resets_at)));
+    }
+    let w = full.filter(|w| w.used_pct >= reserve)?;
+    Some(Why::Reserve(w.id.clone(), w.used_pct, w.resets_at))
+}
+
+fn usage_hold(
+    cfg: &Config,
+    all: &[proto::Account],
+    (agent, a): (&str, &Account),
+    now: u64,
+    events: &[Event],
+) -> Option<Hold> {
+    let allowed = allowed(events, now);
+    let held = |x: &proto::Account| usage(x, cfg.limits.usage_reserve_pct, now, &allowed);
+    let mine = all.iter().filter(|x| x.provider == agent);
+    let held_on = |x: &proto::Account, why| Hold {
+        agent: agent.into(),
+        name: Some(x.name.clone()),
+        why,
+        skipped: vec![],
+    };
+    if let Account::Named(n) = a {
+        let x = mine.clone().find(|x| x.name == *n)?;
+        return held(x).map(|why| held_on(x, why));
+    }
+    let ready: Vec<_> = mine
+        .filter(|x| x.name != "default" && x.state == AccountState::Ready)
+        .collect();
+    let each: Vec<_> = ready.iter().map(|x| Some((*x, held(x)?))).collect::<Option<_>>()?;
+    let at = |why: &Why| match why {
+        Why::Reserve(_, _, at) | Why::Extra(at) => at.unwrap_or(u64::MAX),
+        _ => u64::MAX,
+    };
+    let (x, why) = each.into_iter().min_by_key(|(_, why)| at(why))?;
+    Some(Hold {
+        skipped: vec![(x.name.clone(), why.clone())],
+        ..held_on(x, why)
+    })
 }
 
 /// What shed's `account.ls` lists on the main host; none when it does not answer, so nothing is held on it.
@@ -103,9 +198,12 @@ pub fn of(all: &[proto::Account], agent: &str, a: &Account) -> Option<Hold> {
     }
 }
 
-/// `spawn` on the main host: `ACP_UNGUARDED` for an account holding a setup, `LOGIN_NEEDED` while it cannot run.
-pub fn admit(cfg: &Config, r: &dyn Runner, agent: &str, a: &Account) -> Result<()> {
-    match ls(cfg, r).and_then(|all| of(&all, agent, a)) {
+/// `spawn` on the main host: `ACP_UNGUARDED` for an account holding a setup, `LOGIN_NEEDED` while it cannot run or its usage holds it.
+pub fn admit(ctx: &Ctx, cfg: &Config, r: &dyn Runner, agent: &str, a: &Account) -> Result<()> {
+    let events = crate::events::read(&ctx.state)?;
+    let hold =
+        ls(cfg, r).and_then(|all| of(&all, agent, a).or_else(|| usage_hold(cfg, &all, (agent, a), ctx.now, &events)));
+    match hold {
         None => Ok(()),
         Some(h) if matches!(h.why, Why::Setup(_)) => {
             refused("ACP_UNGUARDED", format!("{}; the lane does not start", h.line(r)))
@@ -136,9 +234,43 @@ fn used(cfg: &Config) -> BTreeSet<(String, Account)> {
         .collect()
 }
 
-/// `check`'s alerts: one `signed-out` or `usage-limit` per account and episode (until a sign-in, or a limit's end), with the [sign in] it offers.
-pub fn alerts(cfg: &Config, r: &dyn Runner, events: &[Event]) -> Vec<(&'static str, Value)> {
+/// The owner's allow of paid extra usage on login `account` (`agent/name`) until its fullest window resets: logged `usage-allowed` by `by`, its line back.
+pub fn allow(ctx: &Ctx, cfg: &Config, r: &dyn Runner, account: &str, by: &str) -> Result<String> {
+    let all = ls(cfg, r).unwrap_or_default();
+    let x = all.iter().find(|x| format!("{}/{}", x.provider, x.name) == account);
+    let Some(x) = x.filter(|x| extra(x)) else {
+        return refused("NOT_EXTRA", format!("{account} draws no paid extra usage now"));
+    };
+    let Some(until) = windows(x, ctx.now).first().and_then(|w| w.resets_at) else {
+        return refused("NO_RESET", format!("{account} has no window reset time from shed"));
+    };
+    let d = json!({"account": account, "until": until, "by": by});
+    crate::events::append(&ctx.state, &Event::new(ctx.now, "drover", None, "usage-allowed", d))?;
+    Ok(format!(
+        "{account} may draw extra usage until {}",
+        reset(r, Some(until))
+    ))
+}
+
+/// `check`'s alerts: one `signed-out` or `usage-limit` per account and episode (until a sign-in, or a limit's end), with the [sign in] it offers, and one pushed `extra-usage` per login and window.
+pub fn alerts(cfg: &Config, r: &dyn Runner, events: &[Event], now: u64) -> Vec<Event> {
     let Some(all) = ls(cfg, r) else { return vec![] };
+    let agents: BTreeSet<String> = used(cfg).into_iter().map(|(h, _)| h).collect();
+    let open = allowed(events, now);
+    let drawing = all
+        .iter()
+        .filter(|x| x.name != "default" && agents.contains(&x.provider) && extra(x));
+    let extra: Vec<_> = drawing
+        .map(|x| (format!("{}/{}", x.provider, x.name), x))
+        .filter(|(at, _)| !open.contains_key(at))
+        .map(|(at, x)| {
+            let reset = windows(x, now).first().and_then(|w| w.resets_at);
+            let line = one(r, &x.provider, &x.name, &Why::Extra(reset));
+            let key = format!("usage:{at}:{}", reset.unwrap_or_default());
+            let d = json!({"key": key, "account": at, "reason": line});
+            Event::new(now, "drover", None, "extra-usage", d).push()
+        })
+        .collect();
     let holds = used(cfg).into_iter().filter_map(|(h, a)| of(&all, &h, &a));
     let holds: std::collections::BTreeMap<_, _> = holds
         .filter(|h| !matches!(h.why, Why::Setup(_)))
@@ -152,10 +284,8 @@ pub fn alerts(cfg: &Config, r: &dyn Runner, events: &[Event]) -> Vec<(&'static s
             "signed-out"
         };
         let key = format!("account:{at}:{:?}:{}", h.why, tried.map_or(0, |e| e.ts));
-        (
-            kind,
-            json!({"key": key, "account": at, "reason": h.line(r), "signin": h.signin()}),
-        )
+        let d = json!({"key": key, "account": at, "reason": h.line(r), "signin": h.signin()});
+        Event::new(now, "drover", None, kind, d)
     };
-    holds.into_iter().map(alert).collect()
+    holds.into_iter().map(alert).chain(extra).collect()
 }

@@ -378,12 +378,12 @@ export type Paired = { hash: string, label: string, created: number, used: numbe
 export type Notifier = { kind: string, on: string, };
 
 /**
- * The provider vendor of each account and each [sign in ▾] login that is a provider's.
+ * The provider vendor of each [sign in ▾] login that is a provider's.
  */
-export type Vendors = { accounts: Array<Vendor>, setups: Array<Vendor>, };
+export type Vendors = { setups: Array<Vendor>, };
 
 /**
- * An account's or a login's `name` and its provider's `vendor`.
+ * A login's `name` and its provider's `vendor`.
  */
 export type Vendor = { name: string, vendor: string, };
 
@@ -446,7 +446,7 @@ export type Harness = { name: string, efforts: Array<string>, };
 /**
  * A role as set: harness (taking `efforts`), model and effort (unset: what the lane gets, `model_default`, `effort_default`).
  */
-export type RoleRow = { name: string, profile: string, harness: string, model?: string | null, effort?: string | null, efforts: Array<string>, model_default: string, effort_default: string, accounts: Array<string>, mcp: Array<string>, };
+export type RoleRow = { name: string, profile: string, harness: string, model?: string | null, effort?: string | null, efforts: Array<string>, model_default: string, effort_default: string, mcp: Array<string>, };
 
 /**
  * The fleet's conductor (`default`: impl's), its choices: models the fleet's roles name.

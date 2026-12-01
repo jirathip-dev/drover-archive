@@ -38,6 +38,21 @@ is sent once, by itself, on the first `check` where an account is ready (or at t
 message is sent`. When shed moves a live orchestrator to another
 account, its thread shows `<was> hit its limit; now on <now>` (or `switched to <now>`).
 
+## Usage windows hold new lanes (#1746)
+
+shed reads each login's usage windows (shed#386: each window's percent used and reset time, whether the account
+draws paid extra usage); drover only acts on that reading. A lane's start on a ready login is refused
+`LOGIN_NEEDED` once any window not yet reset is `[limits] usage_reserve_pct` (default 90) percent used, naming
+the window and its reset (`claude account work used 93% of its 5h window, past the reserve, until Tue 12:00`), and
+while the login draws paid extra usage. For `auto` the start waits only when every ready named login is held so.
+Live lanes run on. The hold clears by itself once the window resets or shed reads it lower; a login with no
+reading is never held.
+
+Extra usage is spend, so it stays the owner's call: `drover check` raises one `extra-usage` alert per login and
+window, and the board's Hosts sheet lists each login's usage (`5h 40% · 7d 12% · resets Tue 12:00`, its windows
+as shed names them) with an `extra usage` flag whose [Allow] (owner only) logs `usage-allowed` with who and until
+when: new lanes may start on that login until its fullest window resets. Not allowing it is the hold.
+
 ## A lane on another host: a usage limit or a sign-out holds the host
 
 A lane there (or a terminal lane) that shows its CLI's usage-limit banner or a sign-in prompt raises one alert
@@ -47,14 +62,13 @@ that host (spawn refuses `LOGIN_NEEDED`) until the owner signs in there and turn
 ## Retired keys
 
 A fleet.toml that still has a role's `accounts` / `fallback`, `[chat] account(s)` or the `[accounts]` tables
-loads, and `check` warns once (`config-warning`) naming the keys to delete. They do nothing; that covers
-`[accounts.usage]`'s `cap_pattern` too. The old board's Accounts panel is gone with them, and with it the account
+fails to load with an error naming the key and saying it is retired (#1560): delete it. The old board's Accounts panel is gone with them, and with it the account
 API fields `tone`, `meters`, `hint` and each meter's `label` and `pct`.
 
 ## The old store
 
 drover ≤ #683 kept secrets in the login Keychain as `drover/<fleet>/<NAME>`. It reads none of them now and deletes
-none: `drover migrate` prints the `security delete-generic-password` lines for the owner to run. `secret:` env and the
+none: the owner deletes them with `security delete-generic-password`. `secret:` env and the
 other secrets are files: see [providers](providers.md).
 
 On macOS, Claude Code's own login lives in the login Keychain (the `Claude Code-credentials` item), so a headless Mac

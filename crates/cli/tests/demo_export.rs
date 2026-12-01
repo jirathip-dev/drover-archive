@@ -14,7 +14,6 @@ fn export() -> (PathBuf, Fake) {
         exe: "drover".into(),
         now: 1,
         home: d.join("home"),
-        hints: vec![],
     };
     let r = Fake::default();
     drover::serve::export(&c, &r, &d.join("site"), true).unwrap();
