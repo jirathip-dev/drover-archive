@@ -2,7 +2,7 @@ use crate::config::Config;
 use crate::events::{emit, status_line, working, Event, Json};
 use crate::runner::{self, Runner};
 use crate::{
-    check, devices, gate, gh, hook, migrate, pause, protection, providers, queue, queue_change, set, spawn, Ctx, SERVE,
+    check, devices, gate, gh, hook, pause, protection, providers, queue, queue_change, set, spawn, Ctx, SERVE,
 };
 use anyhow::{bail, Context, Result};
 use clap::{CommandFactory, Parser, Subcommand};
@@ -580,9 +580,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: ProfilesCmd,
     },
-    #[command(
-        about = "Move the pre-rename herdsman config, state and share trees to their drover paths (DROVER_HOME selects the tree); all or nothing"
-    )]
+    #[command(about = "Import the event log files left beside the database (docs/architecture.md); all or nothing")]
     Migrate {
         #[arg(help = "Allow it on the live state dir (~/.local/state/drover); without it migrate refuses there")]
         #[arg(long)]
@@ -1093,25 +1091,6 @@ pub fn main_with(args: Vec<String>, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Wri
             return if e.use_stderr() { 2 } else { 0 };
         }
     };
-    let quiet = matches!(
-        cli.cmd,
-        Cmd::Hook { .. }
-            | Cmd::LaneEvent { .. }
-            | Cmd::Heavy(_)
-            | Cmd::Statusline
-            | Cmd::Migrate { .. }
-            | Cmd::Help { .. }
-    ) || matches!(
-        cli.cmd,
-        Cmd::ArchCheck { .. } | Cmd::LessonCheck { .. } | Cmd::PrBody { .. }
-    );
-    if !quiet && args.first().is_some_and(|a| a.ends_with("herdsman")) {
-        crate::stderr!("herdsman is now drover: the old name works for one more release");
-    }
-    if !quiet && !ctx.hints.is_empty() {
-        crate::stderr!("{}", ctx.hints.join("\n"));
-        return 1;
-    }
     let lane_write = matches!(
         cli.cmd,
         Cmd::Ask { .. } | Cmd::Answer { .. } | Cmd::Verdict { .. } | Cmd::Done { .. } | Cmd::Turn { .. }
@@ -1198,23 +1177,13 @@ pub(crate) fn run(args: &[&str], ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write)
 
 fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mut dyn Read) -> Result<i32> {
     match cmd {
-        Cmd::Migrate { .. } if crate::config::env_os("DROVER_HOME").is_some_and(|v| v.is_empty()) => {
-            bail!("DROVER_HOME is set but empty; unset it or point it at a home tree")
-        }
         Cmd::Migrate { live: false } if crate::db::live(&ctx.state) => bail!(
             "{} is the live state dir: `drover migrate --live` to migrate it",
             ctx.state.parent().unwrap_or(std::path::Path::new(".")).display()
         ),
         Cmd::Migrate { live } => {
             crate::db::LIVE.store(live, std::sync::atomic::Ordering::Relaxed);
-            migrate(&ctx.home, out)?;
-            let old = ctx.home.join(".local/state/herdsman");
-            let state = match ctx.state.strip_prefix(&old) {
-                Ok(rest) => ctx.home.join(".local/state/drover").join(rest),
-                _ => ctx.state.clone(),
-            };
-            crate::db::migrate(&state, out)?;
-            crate::secret::retired(&state, out)?;
+            crate::db::migrate(&ctx.state, out)?;
         }
         Cmd::Events { .. } => write!(out, "{}", crate::events::jsonl(&ctx.state)?)?,
         Cmd::Config {
@@ -1227,17 +1196,8 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
             write_baseline,
             base,
             pr_body,
-        } => {
-            return crate::arch::check(
-                &crate::repo_path(&config),
-                write_baseline,
-                base.as_deref(),
-                pr_body.as_deref(),
-                r,
-                out,
-            )
-        }
-        Cmd::LessonCheck { rules } => return crate::lesson::ci(r, &crate::repo_path(&rules), out),
+        } => return crate::arch::check(&config, write_baseline, base.as_deref(), pr_body.as_deref(), r, out),
+        Cmd::LessonCheck { rules } => return crate::lesson::ci(r, &rules, out),
         Cmd::Hygiene { cmd } => return crate::hygiene::run(ctx, r, out, cmd),
         Cmd::PrBody { file, head, base } => return crate::done::pr_body(r, &file, &head, &base, out),
         Cmd::Help { skill: true, .. } => {
@@ -1598,14 +1558,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 Cmd::Ask {
                     cmd: Some(AskCmd::Withdraw { fleet, id, by, new }),
                     ..
-                } => crate::withdraw(
-                    ctx,
-                    &cfg,
-                    out,
-                    (&fleet, &id),
-                    &crate::orchestrator::by(&by),
-                    new.as_deref(),
-                )?,
+                } => crate::withdraw(ctx, &cfg, out, (&fleet, &id), &by, new.as_deref())?,
                 Cmd::Ask {
                     fleet: Some(fleet),
                     issue: Some(issue),
@@ -1650,15 +1603,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                         let how = (t.as_str(), basis.as_deref().unwrap_or_default());
                         crate::orchestrator_answer(ctx, &cfg, r, out, (&fleet, &id), &choice, how)?;
                     }
-                    None => crate::answer(
-                        ctx,
-                        &cfg,
-                        r,
-                        out,
-                        (&fleet, &id),
-                        &choice,
-                        (&crate::orchestrator::by(&by), None),
-                    )?,
+                    None => crate::answer(ctx, &cfg, r, out, (&fleet, &id), &choice, (&by, None))?,
                 },
                 Cmd::Amend(a) => crate::amend::cli(ctx, &cfg, r, out, &a)?,
                 Cmd::Check => check::check(ctx, &cfg, r, out)?,
@@ -2012,7 +1957,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     return Ok(i32::from(min_fails.is_some_and(|m| fails >= m)));
                 }
                 Cmd::Lesson(LessonCmd::Apply { fleet, rules }) => {
-                    crate::lesson::apply(ctx, &cfg, r, out, &fleet, &crate::repo_path(&rules))?;
+                    crate::lesson::apply(ctx, &cfg, r, out, &fleet, &rules)?;
                 }
                 Cmd::Triage(a) => return crate::triage::cli(ctx, &cfg, r, out, a),
                 Cmd::Epic(a) => writeln!(out, "{}", crate::epic::cli(ctx, &cfg, r, a)?)?,
@@ -2197,9 +2142,7 @@ fn run_hook(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mut dyn Read
     if both && (hook::after(&input) || !hook::pre_call(&input)) {
         return Ok(());
     }
-    let term = crate::config::env("SHED")
-        .or_else(|| crate::config::env("BERTH"))
-        .filter(|_| !both);
+    let term = crate::config::env("SHED").filter(|_| !both);
     if let (Some(name), Some(state)) = (term, hook::reported(&input)) {
         let w = r
             .shed()

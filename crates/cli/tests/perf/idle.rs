@@ -118,7 +118,6 @@ fn cold_child() {
         exe: "/opt/drover/bin/drover".into(),
         now: w[1].parse().unwrap(),
         home: dir.join("home"),
-        hints: vec![],
     };
     let r = Cold(cold_fake(), w[2].into());
     let args: Vec<&str> = w[3].split(' ').collect();

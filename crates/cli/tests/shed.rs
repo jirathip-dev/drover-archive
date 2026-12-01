@@ -836,37 +836,6 @@ fn another_product_at_the_same_version_is_refused() {
 }
 
 #[test]
-fn the_old_env_still_reports_the_lanes_state() {
-    let b = FakeShed::new();
-    b.add("sendmeter-impl-12", lane_labels());
-    let err = hook_in("BERTH", &b.sock, "Stop");
-    assert_eq!(b.last("state"), json!({"name": "sendmeter-impl-12", "state": "done"}));
-    assert!(!err.contains("deprecated"), "{err}");
-}
-
-#[test]
-fn drive_reads_berths_seq_file_once_when_sheds_is_missing() {
-    let ev = json!({"seq": 9, "name": "sendmeter-impl-12", "labels": lane_labels(), "event": "killed"});
-    let b = FakeShed::start(shed::proto::VERSION, vec![ev]);
-    let d = tmpdir("shed-old-seq");
-    let c = ctx(&d, &shed_config(&b, ""));
-    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
-    std::fs::write(c.state.with_file_name("berth.seq"), "8").unwrap();
-    let cfg = drover::config::Config::load(&c.config).unwrap();
-    assert_eq!(
-        drover::session::stamp::intake(&c, &cfg, &drover::runner::Real, &b.shed().wire).unwrap(),
-        1
-    );
-    assert_eq!(b.last("events")["since"], 8);
-    assert_eq!(
-        std::fs::read_to_string(c.state.with_file_name("shed.seq")).unwrap(),
-        "9"
-    );
-    drover::session::stamp::intake(&c, &cfg, &drover::runner::Real, &b.shed().wire).unwrap();
-    assert_eq!(b.last("events")["since"], 9, "shed's file wins once it exists");
-}
-
-#[test]
 fn the_lanes_tab_lists_a_running_shed_acp_lane_live() {
     let b = FakeShed::new();
     b.add("sendmeter-impl-12", lane_labels());

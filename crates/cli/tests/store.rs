@@ -7,7 +7,7 @@ fn setup(name: &str) -> drover::Ctx {
     let cfg = CONFIG.replace(
         "[fleet.sendmeter.role.impl]",
         "[fleet.sendmeter.env]\nAPI_KEY = \"secret:API_KEY\"\n\n[fleet.sendmeter.role.impl]",
-    ) + "\n[accounts]\nA = \"A\"\nB = \"B\"\n";
+    );
     ctx(&d, &cfg)
 }
 
@@ -39,25 +39,4 @@ fn secret_rm_deletes_the_secret_file() {
     let (code, out) = run(&c, &Fake::default(), &["secret", "rm", "all", "../fleet.toml"]);
     assert_eq!(code, 3, "{out}");
     assert!(c.config.exists());
-}
-
-#[test]
-fn migrate_leaves_the_keychain_alone_and_prints_how_to_delete_its_items() {
-    let c = setup("migrate-keychain");
-    let e = drover::events::Event::new(
-        1,
-        "sendmeter",
-        None,
-        "secret-set",
-        serde_json::json!({"name": "API_KEY"}),
-    );
-    drover::events::append(&c.state, &e).unwrap();
-    let r = Fake::default();
-    let (code, out) = run(&c, &r, &["migrate"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(
-        out.contains("security delete-generic-password -a herdsman -s herdsman/sendmeter/API_KEY"),
-        "{out}"
-    );
-    assert!(!r.called("security"), "nothing deleted: {:?}", r.calls.borrow());
 }

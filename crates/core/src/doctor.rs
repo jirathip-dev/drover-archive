@@ -553,9 +553,7 @@ pub fn serve_plist(ctx: &Ctx) -> Option<std::path::PathBuf> {
 
 fn serve_plists(ctx: &Ctx) -> Vec<std::path::PathBuf> {
     let agents = std::fs::read_dir(ctx.home.join("Library/LaunchAgents"));
-    let serves = |text: String| {
-        (text.contains("drover") || text.contains("herdsman")) && text.contains("<string>serve</string>")
-    };
+    let serves = |text: String| text.contains("drover") && text.contains("<string>serve</string>");
     let plists = agents.into_iter().flatten().flatten().map(|entry| entry.path());
     let mut found: Vec<_> = plists
         .filter(|plist| std::fs::read_to_string(plist).is_ok_and(serves))

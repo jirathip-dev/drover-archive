@@ -166,13 +166,7 @@ impl Plan {
     pub fn lane_cmd(&self, pane: &str) -> Vec<String> {
         let (lane, port) = (format!("DROVER_LANE='{}'", self.lane), self.port.to_string());
         let mut c = term::run_argv(pane, &["export", &lane, &format!("DROVER_PORT={port}")]);
-        let v = |v: &str| {
-            expand(v)
-                .display()
-                .to_string()
-                .replace("$DROVER_PORT", &port)
-                .replace("$HERDSMAN_PORT", &port)
-        };
+        let v = |v: &str| expand(v).display().to_string().replace("$DROVER_PORT", &port);
         let plain = self.env.iter().filter(|(_, x)| !x.starts_with("secret:"));
         c.extend(plain.map(|(k, x)| format!("{k}='{}'", v(x))));
         c.extend(providers::get(&self.harness).env().iter().map(|v| String::from(*v)));
@@ -729,15 +723,11 @@ pub const OWN_FILES: &[&str] = &[
     crate::outbox::ACKED,
 ];
 
-const OWN_REPO: [&str; 8] = [
+const OWN_REPO: [&str; 4] = [
     ".drover/rules.md",
     ".drover/verify.md",
     ".drover/design.md",
     ".drover/arch.toml",
-    ".herdsman/rules.md",
-    ".herdsman/verify.md",
-    ".herdsman/design.md",
-    ".herdsman/arch.toml",
 ];
 
 /// `OWN_FILES` and the harness files spawn copies in (`providers::LOCAL_FILES`).
@@ -876,7 +866,7 @@ pub fn clone_warm(r: &dyn Runner, fleet: &str, t: &Path, swift: bool) -> Option<
 
 /// The ignored files `.drover/worktree-include` lists (one path per line, `#` comments), copied from the main checkout into a new lane's worktree when missing there. Never secrets: those stay in `secret:` env.
 pub fn copy_included(local: &Path, wt: &Path) -> Result<()> {
-    let list = std::fs::read_to_string(crate::repo_path(&local.join(".drover/worktree-include"))).unwrap_or_default();
+    let list = std::fs::read_to_string(local.join(".drover/worktree-include")).unwrap_or_default();
     for l in list
         .lines()
         .map(str::trim)
@@ -1007,7 +997,7 @@ fn integration_view(
     (fleet, issue, update): (&str, u64, bool),
     local: &str,
 ) -> Result<(Option<String>, Option<String>)> {
-    let own = || crate::repo_read("rules.md", |x| on.read(&p.worktree.join(x)));
+    let own = || on.read(&p.worktree.join(".drover/rules.md"));
     let int = &f.integration;
     if p.family != "rev" {
         return Ok((
@@ -1017,9 +1007,12 @@ fn integration_view(
     }
     crate::clone::fetch(ctx, r, Path::new(local), &["origin", &refspec(int)])?;
     let at_int = |name: &str| {
-        crate::repo_read(name, |x| {
-            ok(r, "git", &["-C", local, "show", &format!("origin/{int}:{x}")]).ok()
-        })
+        ok(
+            r,
+            "git",
+            &["-C", local, "show", &format!("origin/{int}:.drover/{name}")],
+        )
+        .ok()
     };
     if let Some(v) = (p.role == "verify").then(|| at_int("verify.md")).flatten() {
         on.write(&p.worktree.join(".verify.md"), &v)?;
@@ -1499,7 +1492,7 @@ fn start(
             (
                 fix,
                 rules.as_deref(),
-                crate::repo_read("docs.md", |f| on.read(&p.worktree.join(f))).as_deref(),
+                on.read(&p.worktree.join(".drover/docs.md")).as_deref(),
                 crate::queue::repro(&events, fleet, issue),
                 crate::queue::playbook(&events, fleet, issue),
             ),

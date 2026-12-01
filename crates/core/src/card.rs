@@ -58,7 +58,7 @@ pub fn forbidden(cmd: &str) -> Option<&'static str> {
     let del = has("delete") || has("-xdelete") || has("--method=delete");
     if (del && any(&|x| x.contains("protection") || x.contains("rulesets")))
         || has("--no-verify")
-        || ((has("drover") || has("herdsman")) && has("timer") && has("remove"))
+        || (has("drover") && has("timer") && has("remove"))
     {
         return Some("turns off branch protection or drover's gates");
     }
