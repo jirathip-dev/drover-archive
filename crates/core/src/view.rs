@@ -129,6 +129,15 @@ pub const KEPT: [&str; 17] = [
     "compact-undone",
 ];
 
+/// The kinds every view holds at any age: a rollout and its config card wait on the owner until applied or dismissed.
+pub const OWNER_HELD: [&str; 5] = [
+    "rollout-open",
+    "rollout-done",
+    "rollout-dismissed",
+    "config-propose",
+    "config-settled",
+];
+
 pub(crate) use facts::FACTS;
 
 pub(crate) const CHAT: [&str; 2] = ["thread-msg", "thread-read"];

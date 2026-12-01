@@ -485,7 +485,9 @@ pub fn view_sql(scope: &Scope) -> String {
             OR NOT EXISTS (SELECT 1 FROM states k WHERE k.fleet = e.fleet AND k.issue = e.issue AND k.done = 2) \
             OR EXISTS (SELECT 1 FROM recent k WHERE k.fleet = e.fleet AND k.issue = e.issue) \
         UNION SELECT seq FROM events INDEXED BY events_fleetwide WHERE issue IS NULL AND {fleetwide} \
+        UNION SELECT seq FROM events INDEXED BY events_type WHERE type IN ({held}) \
         UNION SELECT e.seq FROM {done} AND {kept}{more}) ORDER BY seq",
+        held = view::sql_list(&view::OWNER_HELD),
     )
 }
 
