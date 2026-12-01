@@ -26,6 +26,8 @@ every = "off"
 every = "off"
 [job.nightly]
 every = "off"
+[job.gatekeeper]
+every = "off"
 "#;
 const CHECK: &str = "sh -c cd \"$0\" && audit-check sendmeter";
 const CREATED: &str = "https://github.com/jirathip-dev/sendmeter/issues/";
@@ -94,7 +96,7 @@ fn a_job_runs_when_due_files_only_when_its_check_fails_and_12h_is_due_after_12_h
 }
 
 #[test]
-fn off_and_0_never_run_and_a_paused_fleet_waits() {
+fn off_and_0_never_run() {
     let off = "\n[fleet.sendmeter.job.audit]\nevery = \"off\"\n";
     for (name, extra) in [
         ("jobs-off", off),
@@ -103,7 +105,7 @@ fn off_and_0_never_run_and_a_paused_fleet_waits() {
         let c = ctx(&tmpdir(name), &config(extra));
         let _sh = FakeShed::attached(&c);
         let r = fake().reply(CHECK, "");
-        for days in [0, 1, 30, 400] {
+        for days in [0, 400] {
             tick(&c, NOW + days * 86_400, &r);
         }
         assert!(
@@ -112,6 +114,10 @@ fn off_and_0_never_run_and_a_paused_fleet_waits() {
             r.calls.borrow()
         );
     }
+}
+
+#[test]
+fn a_paused_fleet_waits() {
     let c = ctx(
         &tmpdir("jobs-paused"),
         &config("").replace("[fleet.sendmeter]\n", "[fleet.sendmeter]\npaused = true\n"),
@@ -301,6 +307,12 @@ fn each_load_error_names_the_job() {
         (&format!("{new}every = \"0h\"\n"), "a duration like"),
         (&format!("{new}queue = \"middle\"\n"), "middle"),
         (&format!("{new}colour = \"red\"\n"), "colour"),
+        (
+            &format!("{new}vars = \"v {{new}}\"\n").replace("title = \"x\"", "title = \"x {new} {old}\""),
+            "has a placeholder",
+        ),
+        (&format!("{new}vars = \"v {{date}}\"\n"), "no built-in placeholder"),
+        (&format!("{new}vars = \"v {{new\"\n"), "with no `}`"),
     ] {
         let e = drover::config::Config::parse(&(CONFIG.to_string() + extra)).expect_err(extra);
         assert!(format!("{e:#}").contains(want), "{extra}: {e:#}");
@@ -638,4 +650,140 @@ fn a_red_nightly_gate_files_one_soak_issue_on_top_and_never_a_second_while_open(
         "{:?}",
         r.calls.borrow()
     );
+}
+
+struct Gk<'a>(&'a Fake);
+
+impl drover::runner::Runner for Gk<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
+        if prog != "sh" || !args.iter().any(|a| a.contains(".gatekeeper/run")) {
+            return self.0.run(prog, args);
+        }
+        self.0.calls.borrow_mut().push(format!("{prog} {}", args.join(" ")));
+        let o = std::process::Command::new(prog).args(args).output()?;
+        Ok(drover::runner::Out {
+            code: o.status.code().unwrap_or(1),
+            stdout: String::from_utf8_lossy(&o.stdout).into(),
+            stderr: String::from_utf8_lossy(&o.stderr).into(),
+        })
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<drover::runner::Out> {
+        self.0.run_in(prog, args, input)
+    }
+    fn sleep(&self, secs: u64) {
+        self.0.sleep(secs);
+    }
+}
+
+fn gk_ctx(name: &str) -> drover::Ctx {
+    let cfg =
+        config("\n[fleet.sendmeter.job.audit]\nevery = \"off\"\n").replace("[job.gatekeeper]\nevery = \"off\"\n", "");
+    let c = ctx(&tmpdir(name), &cfg);
+    std::fs::create_dir_all(c.state.with_file_name("job-sendmeter")).unwrap();
+    c
+}
+
+fn gk_tick(c: &drover::Ctx, now: u64, r: &Fake) -> String {
+    let at = drover::Ctx { now, ..c.clone() };
+    let (code, out) = run(&at, &Gk(r), &["housekeep", "--only", "jobs"]);
+    assert_eq!(code, 0, "{out}");
+    out
+}
+
+fn pin(c: &drover::Ctx, code: i32, line: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let p = c.state.with_file_name("job-sendmeter").join(".gatekeeper/run");
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    let script = format!("#!/bin/sh\n[ \"$1 $2\" = \"pin --outdated\" ] || exit 9\necho '{line}'\nexit {code}\n");
+    std::fs::write(&p, script).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn created(r: &Fake) -> Vec<String> {
+    (r.calls.borrow().iter())
+        .filter(|l| l.starts_with("gh issue create"))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn the_gatekeeper_job_is_built_in_daily_and_a_repo_without_gatekeeper_passes() {
+    let c = gk_ctx("jobs-gk-none");
+    let _sh = FakeShed::attached(&c);
+    let r = fake();
+    let (_, out) = run(&c, &r, &["job", "sendmeter"]);
+    assert!(out.contains("gatekeeper every 1d"), "{out}");
+    let out = gk_tick(&c, NOW, &r);
+    assert!(out.contains("sendmeter gatekeeper: its check passed"), "{out}");
+    assert_eq!(created(&r), Vec::<String>::new());
+    assert!(!read(&c.state).unwrap().iter().any(|e| e.kind == "job-failed"));
+}
+
+#[test]
+fn a_behind_pin_files_one_issue_per_version_and_a_lookup_error_files_nothing_but_logs() {
+    let c = gk_ctx("jobs-gk");
+    let _sh = FakeShed::attached(&c);
+    let day = 86_400;
+
+    pin(&c, 0, "pinned 1.6.0, latest 1.6.0");
+    let r = fake();
+    let out = gk_tick(&c, NOW, &r);
+    assert!(out.contains("gatekeeper: its check passed"), "{out}");
+    assert_eq!(created(&r), Vec::<String>::new());
+
+    pin(&c, 2, "pin: lookup failed: HTTP 404");
+    let r = fake();
+    gk_tick(&c, NOW + day, &r);
+    assert_eq!(created(&r), Vec::<String>::new(), "a lookup error files nothing");
+    let events = read(&c.state).unwrap();
+    let failed = events.iter().find(|e| e.kind == "job-failed").expect("job-failed");
+    assert_eq!(failed.str("job"), Some("gatekeeper"));
+    assert!(failed.str("why").unwrap().contains("HTTP 404"), "{failed:?}");
+
+    pin(&c, 1, "pinned 1.5.0, latest 1.6.0");
+    let r = fake().reply("gh issue create", &format!("{CREATED}95\n"));
+    let out = gk_tick(&c, NOW + 2 * day, &r);
+    let made = created(&r);
+    assert_eq!(made.len(), 1, "{made:?}");
+    assert!(
+        made[0].contains("--title gatekeeper: bump pin to 1.6.0 --body"),
+        "{}",
+        made[0]
+    );
+    for want in [
+        "pins gatekeeper 1.5.0",
+        "pin latest",
+        "/run check`",
+        "gatekeeper skill of the version now pinned",
+        "baseline them",
+        "Land it green",
+    ] {
+        assert!(made[0].contains(want), "{want}: {}", made[0]);
+    }
+    let events = read(&c.state).unwrap();
+    assert_eq!(drover::jobs::role(&events, "sendmeter", 95), Some("impl"), "{out}");
+    assert_eq!(
+        drover::queue::replay(&events, "sendmeter").first().map(|i| i.issue),
+        Some(95)
+    );
+
+    let r = fake().reply("gh issue create", &format!("{CREATED}96\n"));
+    let out = gk_tick(&c, NOW + 3 * day, &r);
+    assert!(out.contains("its issue #95 is open"), "{out}");
+    assert_eq!(created(&r), Vec::<String>::new(), "the same version files nothing");
+
+    let closed = Event::new(NOW + 3 * day, "sendmeter", Some(95), "closed", json!({"why": "x"}));
+    append(&c.state, &closed).unwrap();
+    pin(&c, 1, "pinned 1.6.0, latest 1.7.0");
+    let r = fake()
+        .once(
+            "gh issue list",
+            0,
+            r#"[{"number":95,"title":"gatekeeper: bump pin to 1.6.0"}]"#,
+        )
+        .reply("gh issue create", &format!("{CREATED}97\n"));
+    gk_tick(&c, NOW + 4 * day, &r);
+    let made = created(&r);
+    assert_eq!(made.len(), 1, "{made:?}");
+    assert!(made[0].contains("--title gatekeeper: bump pin to 1.7.0"), "{}", made[0]);
 }

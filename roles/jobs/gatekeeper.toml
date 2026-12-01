@@ -1,0 +1,19 @@
+every = "1d"
+check = "[ ! -e .gatekeeper/run ] || ./.gatekeeper/run pin --outdated"
+vars = "pinned {old}, latest {new}"
+title = "gatekeeper: bump pin to {new}"
+body = """
+`{fleet}`'s `{integration}` head pins gatekeeper {old}; the latest release is {new} (#1890).
+
+```
+{report}
+```
+
+In one PR:
+
+1. Run `./.gatekeeper/run pin latest` to move the pin (it takes the newest release, even one past {new}).
+2. Run `./.gatekeeper/run check`, working by the gatekeeper skill of the version now pinned.
+3. A gate the new version turns red: fix its findings, or baseline them with gatekeeper's baseline mechanism and say
+   which in the PR body.
+4. Land it green. Stuck: end the turn with `drover turn blocked --why "<what>"`."""
+role = "impl"
