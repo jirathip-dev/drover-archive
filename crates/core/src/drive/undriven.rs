@@ -37,13 +37,13 @@ pub(super) fn cards(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write
             continue;
         };
         let marked = since + waiting::ORPHAN_SECS;
-        let passes = ev
-            .iter()
-            .filter(|e| e.kind == "drive-pass" && e.fleet == fleet && e.ts >= marked);
+        let passes = crate::events::of_kind(&ev, &["drive-pass"])
+            .into_iter()
+            .filter(|e| e.fleet == fleet && e.ts >= marked);
         let key = format!("undriven:{since}");
-        if ev
-            .iter()
-            .any(|e| e.is("stall", fleet, s.issue) && e.str("key") == Some(&key))
+        if crate::events::issue_events(&ev, fleet, s.issue)
+            .into_iter()
+            .any(|e| e.kind == "stall" && e.str("key") == Some(&key))
         {
             continue;
         }

@@ -215,7 +215,7 @@ pub(crate) fn ungated(
     r: &dyn Runner,
     out: &mut dyn Write,
     (fleet, n): (&str, u64),
-    ev: &[Event],
+    (ev, agents): (&[Event], &[crate::session::Session]),
     (lane, head): (&str, &str),
     idle: bool,
 ) -> Result<bool> {
@@ -234,7 +234,10 @@ pub(crate) fn ungated(
         },
     );
     let quiet = told.map(|t| refused.last().map_or(t.ts, |e| e.ts.max(t.ts)));
-    if refused.len() >= 3 || quiet.is_some_and(|q| ctx.now >= q + cfg.limits.stall_minutes * 60) {
+    let stall = cfg.limits.stall_minutes * 60;
+    let live: Vec<_> = agents.iter().filter(|a| a.name == lane).collect();
+    let progressed = || crate::spawn::progressed(ctx.now, stall, ev, &live, (fleet, n, lane)).is_some();
+    if refused.len() >= 3 || quiet.is_some_and(|q| ctx.now >= q + stall) && !progressed() {
         writeln!(out, "{fleet} #{n} needs-human: {why}")?;
         let d = json!({"code": "DONE_REFUSED", "reason": why, "agent": lane, "sha": head});
         emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "needs-human", d))?;
