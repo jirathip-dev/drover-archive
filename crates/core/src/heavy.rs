@@ -671,6 +671,25 @@ fn waited(mark: char) {
     }
 }
 
+fn save(f: &mut File, t: &Ticket) -> Result<()> {
+    f.set_len(0)?;
+    f.rewind()?;
+    Ok(f.write_all(&serde_json::to_vec(t)?)?)
+}
+
+fn join(dir: &Path, me: &Ticket) -> Result<(File, String, File)> {
+    std::fs::create_dir_all(dir)?;
+    let guard = File::create(dir.join(".lock"))?;
+    guard.lock()?;
+    let nanos = crate::clock::nanos();
+    let name = format!("{nanos:020}-{}.json", crate::runner::pid());
+    let mut mine = File::create_new(dir.join(&name))?;
+    mine.lock()?;
+    save(&mut mine, me)?;
+    guard.unlock()?;
+    Ok((guard, name, mine))
+}
+
 fn run_with(
     dir: &Path,
     mut me: Ticket,
@@ -680,21 +699,8 @@ fn run_with(
     exec: impl FnOnce(&Ticket) -> Result<i32>,
 ) -> Result<i32> {
     waited('w');
-    std::fs::create_dir_all(dir)?;
-    let guard = File::create(dir.join(".lock"))?;
-    guard.lock()?;
-    let nanos = crate::clock::nanos();
-    let name = format!("{nanos:020}-{}.json", crate::runner::pid());
+    let (guard, name, mut mine) = join(dir, &me)?;
     let path = dir.join(&name);
-    let mut mine = File::create_new(&path)?;
-    mine.lock()?;
-    let save = |f: &mut File, t: &Ticket| -> Result<()> {
-        f.set_len(0)?;
-        f.rewind()?;
-        Ok(f.write_all(&serde_json::to_vec(t)?)?)
-    };
-    save(&mut mine, &me)?;
-    guard.unlock()?;
     let limits = crate::config::limits();
     let slot_wait = std::time::Duration::from_millis(limits.heavy_poll_millis);
     let mut idle = std::time::Duration::from_millis(limits.poll_millis).min(slot_wait);

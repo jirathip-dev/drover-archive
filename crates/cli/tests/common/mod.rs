@@ -24,6 +24,8 @@ macro_rules! assert_time {
 pub mod fake_shed;
 #[allow(unused_imports, reason = "not every test crate drives the fake shed")]
 pub use fake_shed::{FakeShed, Fault, OnShed, OverSsh};
+/// The heavy-slot lane the heavy tests share.
+pub mod heavy;
 /// The large board fixture the t141 performance tests share.
 pub mod large;
 /// The recorded sendmeter fleet the screen tests share.
