@@ -126,7 +126,8 @@ impl Server<'_> {
                 ("id", c["id"].as_str().unwrap_or_default().trim_start_matches("run-")),
             ])
         });
-        cards.extend(super::super::chat::owner_cards(ctx, ev, paired));
+        let config_flying = |id: &str| self.flying(&[("op", "config"), ("id", id)]);
+        cards.extend(super::super::chat::owner_cards(ctx, ev, paired, config_flying));
         cards.extend(tab.config.as_ref().map(|e| {
             json!({"type": "card", "id": "config-invalid", "kind": "alert", "tone": "bad",
                 "title": "fleet.toml is invalid", "blocks": [{"type": "text", "id": "config-why", "markdown": e}]})
@@ -222,6 +223,7 @@ pub(super) fn gone_ops(name: &str, block: &str, fleet: &str, issue: &str) -> Vec
         "answer" => format!("ask-{block}"),
         "needs-human" => format!("nhc-{fleet}-{issue}"),
         "run-card" => format!("run-{block}"),
+        "config-card" | "secret-card" => block.rsplit_once('-').map_or(block, |(card, _)| card).into(),
         _ => return vec![],
     };
     vec![blocks::Op::Remove { id: gone }]
