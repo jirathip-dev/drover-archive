@@ -1221,7 +1221,7 @@ fn pass(
     let promised = crate::promise::pass(ctx, cfg, fleet, &events, &waits);
     failed(promised, out, fleet, "promises");
     failed(external(ctx, cfg, out, fleet), out, fleet, "outside changes");
-    if handoff(ctx, cfg, r, out, fleet, &events, &waits)? {
+    if handoff(ctx, cfg, r, out, fleet, (&events, &agents), &waits)? {
         waits = waiting::scan(ctx, cfg, seen, &working(&ctx.state)?, &agents, false, Some(fleet));
         waits.retain(|(s, _)| KICK.get().is_none_or(|k| k == s.issue));
     }
@@ -1758,7 +1758,7 @@ fn handoff(
     r: &dyn Runner,
     out: &mut dyn Write,
     fleet: &str,
-    ev: &[Event],
+    (ev, agents): (&[Event], &[Session]),
     waits: &[(IssueState, Waiting)],
 ) -> Result<bool> {
     let f = cfg.fleet(fleet)?;
@@ -1795,7 +1795,7 @@ fn handoff(
         }
         let gated = |e: &Event| e.is("turn-end", fleet, s.issue) && e.str("sha") == Some(head);
         if !ev.iter().any(gated) {
-            any |= crate::done::ungated(ctx, cfg, r, out, (fleet, s.issue), ev, (&w.lane, head), idle)?;
+            any |= crate::done::ungated(ctx, cfg, r, out, (fleet, s.issue), (ev, agents), (&w.lane, head), idle)?;
             continue;
         }
         writeln!(out, "{fleet} #{} pushed: {head:.7} via pr", s.issue)?;
