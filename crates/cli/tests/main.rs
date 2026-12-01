@@ -87,6 +87,7 @@ mod herd;
 mod history;
 mod hook;
 mod hook_acp;
+mod hook_gate;
 mod hook_own_folder;
 mod hook_wrapped;
 mod host_deadline;

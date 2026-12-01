@@ -61,3 +61,7 @@ path = "tests/spawn_force.rs"
 [[test]]
 name = "sim"
 path = "tests/sim/main.rs"
+
+[[test]]
+name = "perf_gate"
+path = "tests/perf_gate.rs"

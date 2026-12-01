@@ -1,4 +1,4 @@
-mod common;
+use crate::support as common;
 use common::{hook_with, tmpdir, CONFIG};
 use serde_json::json;
 
