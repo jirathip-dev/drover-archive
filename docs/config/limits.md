@@ -57,7 +57,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `pass_max_secs` | `60` | a fleet's pass ends itself here, `pass-slow` naming its step; a lock held past 2 × it logs `pass-stuck` and is taken over |
 | `pass_idle_secs` | `300` | a fleet with no new event, no PR or CI change and nothing due still gets a full pass after 75% to 100% of this, fixed by its name; `0`: every tick passes; at most `slow_secs` is used |
 | `drive_passes_per_10m` | `120` | a fleet with more drive passes or kicks than this in 10 min alerts `self-cost`, naming its most kicked issues |
-| `self_cpu_pct` | `25.0` | drover's own processes over this percent of the host's CPU on average over 10 min alert `self-cost` |
+| `self_cpu_pct` | `25.0` | drover's own processes over this percent of one core on average over 10 min alert `self-cost` and file one issue on top of drover's own fleet's queue per episode |
 | `fetch_fresh_secs` | `30` | a fleet clone's fetch of refspecs fetched this recently, their refs there, is skipped; a fetch waiting on the clone's lock gets the one before it |
 | `ssh_connect_secs` | `10` | every host ssh's `-oConnectTimeout`; the whole `ssh <host> true` probe's retry and `hosts refresh`'s probe |
 | `ssh_quick_secs` | `5` | a maintenance ssh's connect timeout and the `ssh <host> true` probe's; the whole first probe |
