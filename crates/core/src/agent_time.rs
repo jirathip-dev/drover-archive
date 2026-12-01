@@ -230,29 +230,8 @@ pub fn series(ev: &[Event], fleet: Option<&str>, days: u64, now: u64) -> Vec<Day
         *sum.entry((*d, key.clone())).or_default() += s;
     }
     for ((d, k), s) in sum {
-        let Some(day) = out.get_mut(&d) else { continue };
-        let mut it = k.splitn(3, ':');
-        match (it.next(), it.next(), it.next()) {
-            (Some("lane"), Some(r), Some(kind)) => {
-                let l = day.roles.entry(r.into()).or_default();
-                let slot = match kind {
-                    "generating" => &mut l.generating,
-                    "shell" => &mut l.shell,
-                    "heavy_wait" => &mut l.heavy_wait,
-                    _ => &mut l.idle_done,
-                };
-                *slot = hours(s);
-                if kind == "generating" {
-                    day.generating += hours(s);
-                }
-            }
-            (Some("wait"), Some(w), Some(cause)) => {
-                day.waits.entry(w.into()).or_default().insert(cause.into(), hours(s));
-            }
-            (Some("fleet"), Some(f), _) => {
-                day.fleets.insert(f.into(), hours(s));
-            }
-            _ => {}
+        if let Some(day) = out.get_mut(&d) {
+            fill(day, &k, s);
         }
     }
     for day in out.values_mut() {
@@ -262,6 +241,32 @@ pub fn series(ev: &[Event], fleet: Option<&str>, days: u64, now: u64) -> Vec<Day
         }
     }
     out.into_values().collect()
+}
+
+fn fill(day: &mut Day, k: &str, s: u64) {
+    let mut it = k.splitn(3, ':');
+    match (it.next(), it.next(), it.next()) {
+        (Some("lane"), Some(r), Some(kind)) => {
+            let l = day.roles.entry(r.into()).or_default();
+            let slot = match kind {
+                "generating" => &mut l.generating,
+                "shell" => &mut l.shell,
+                "heavy_wait" => &mut l.heavy_wait,
+                _ => &mut l.idle_done,
+            };
+            *slot = hours(s);
+            if kind == "generating" {
+                day.generating += hours(s);
+            }
+        }
+        (Some("wait"), Some(w), Some(cause)) => {
+            day.waits.entry(w.into()).or_default().insert(cause.into(), hours(s));
+        }
+        (Some("fleet"), Some(f), _) => {
+            day.fleets.insert(f.into(), hours(s));
+        }
+        _ => {}
+    }
 }
 
 fn line(d: &Day) -> Vec<String> {
