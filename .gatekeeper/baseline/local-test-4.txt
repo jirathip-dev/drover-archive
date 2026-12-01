@@ -34,4 +34,3 @@ over budget: drover::shed_batch a_drive_pass_reads_every_crashed_lanes_last_word
 over budget: drover::shed_batch a_drive_pass_reads_every_crashed_lanes_last_words_on_a_host_over_one_shed_connect
 over budget: drover::slo idle_21_minutes_with_spawnable_work_heals_and_never_makes_a_card
 over budget: drover::slo named_waits_never_restart_or_move_a_quiet_lane
-over budget: drover::store serve_starts_with_no_secret_store

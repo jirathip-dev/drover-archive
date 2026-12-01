@@ -165,7 +165,6 @@ pub fn boat(r: &dyn Runner, prog: &str, args: &[String], input: &str) -> Option<
         exe: "/opt/drover/bin/drover".into(),
         now: 1_000_000,
         home: PathBuf::from("/nonexistent/drover/home"),
-        hints: vec![],
     };
     let mut stdout = vec![];
     let cmd = ["drover", "hosts", "report"].map(String::from).to_vec();
@@ -436,7 +435,6 @@ pub fn ctx(dir: &Path, config: &str) -> Ctx {
         exe: "/opt/drover/bin/drover".into(),
         now: 1_000_000,
         home: dir.join("home"),
-        hints: vec![],
     };
     synced(&c);
     c

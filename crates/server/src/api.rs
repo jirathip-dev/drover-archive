@@ -623,13 +623,12 @@ pub struct HostTab {
     pub vendors: Vendors,
 }
 
-/// The provider vendor of each account and each [sign in ▾] login that is a provider's.
+/// The provider vendor of each [sign in ▾] login that is a provider's.
 pub struct Vendors {
-    pub accounts: Vec<Vendor>,
     pub setups: Vec<Vendor>,
 }
 
-/// An account's or a login's `name` and its provider's `vendor`.
+/// A login's `name` and its provider's `vendor`.
 pub struct Vendor {
     pub name: String,
     pub vendor: String,
@@ -902,7 +901,6 @@ pub struct RoleRow {
     pub efforts: Vec<String>,
     pub model_default: String,
     pub effort_default: String,
-    pub accounts: Vec<String>,
     pub mcp: Vec<String>,
 }
 

@@ -431,29 +431,6 @@ fn load_per_cpu_warns_naming_min_cpu_idle_and_each_host_shows_its_own_floor() {
 }
 
 #[test]
-fn retired_account_keys_warn_until_they_are_dropped() {
-    let (c, _) = setup("doc-retired", "claude");
-    let text = std::fs::read_to_string(&c.config).unwrap();
-    let old = text.replace(
-        "profile = \"fleet-impl\"\n",
-        "profile = \"fleet-impl\"\naccount = \"main\"\n",
-    ) + "\n[accounts]\nmain = \"TOKEN_MAIN\"\naccounts_env = \"/x/tokens.env\"\n";
-    std::fs::write(&c.config, &old).unwrap();
-    let warn = "! config — [accounts] is removed (#1576): accounts are shed's, a role or fleet names one with `account`; delete [accounts]";
-
-    let r = good();
-    let (code, out) = run(&c, &r, &["doctor"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(out.lines().any(|l| l == warn), "{out}");
-    assert!(!out.contains("TOKEN_MAIN") && !out.contains(" accounts — "), "{out}");
-
-    std::fs::write(&c.config, &text).unwrap();
-    let (code, out) = run(&c, &good(), &["doctor"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(!out.contains('!'), "{out}");
-}
-
-#[test]
 fn a_hook_naming_another_binary_is_named() {
     let (mut c, d) = setup("doc-stray-hook", "claude");
     let other = d.join("other/drover");

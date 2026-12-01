@@ -99,18 +99,10 @@ A path variable that is set but empty counts as unset.
 
 ## Rename from `herdsman`
 
-drover was called `herdsman` (#456). Only `drover migrate` moves `~/.config/herdsman`, `~/.local/state/herdsman` and
-`~/.local/share/herdsman` to their `drover` names, all or none, and leaves each old name as a link to the new one, so a
-running lane's paths still resolve; `DROVER_HOME` overrides `$HOME` for it. With both an old and a new tree it moves
-nothing and says so. Until it has run, every command but `hook`, `lane-event`, `statusline`, `migrate` and `help`
-refuses with one line naming `drover migrate`; those read the old dirs in place.
-
-For one release: the binary also answers to `herdsman` (a link beside it; it prints a one-line notice), every
-`HERDSMAN_*` variable is read as its `DROVER_*` name unless that is set, the lane hook still guards a command typed as
-`herdsman …`, and a repo's `.herdsman/` folder is read when it has no `.drover/` file of that name. The launchd and
-systemd jobs are `dev.drover.*`: `drover timer install` writes them and, while a `dev.herdsman.*` job file is still
-there, prints the unload, remove and load commands for the owner instead of running them. Fleet names, lane and
-worktree names, event kinds and log fields are unchanged: events drover logs about itself keep the fleet `herdsman`.
+drover was called `herdsman` (#456). The rename layer is gone (#1560): drover reads no `HERDSMAN_*` variable, no
+`herdsman` config, state or share tree and no repo `.herdsman/` folder, and `drover migrate` moves no tree. Rename
+those by hand. Fleet names, lane and worktree names, event kinds and log fields are unchanged: events drover logs
+about itself keep the fleet `herdsman`.
 
 ## Module map
 

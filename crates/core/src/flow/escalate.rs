@@ -166,7 +166,6 @@ mod tests {
                 exe: "drover".into(),
                 now: 10_000,
                 home: dir.clone(),
-                hints: vec![],
             };
             let s = IssueState {
                 fleet: "f".into(),

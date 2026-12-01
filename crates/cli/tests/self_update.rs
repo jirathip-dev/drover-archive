@@ -636,17 +636,6 @@ fn setup_and_timer_write_the_update_and_housekeeping_jobs() {
 }
 
 #[test]
-fn a_config_with_telegram_keys_loads_with_a_warning() {
-    let text = format!("{FLEET}\n[telegram]\nchat = -100123\nowner = 4242\n");
-    let c = ctx(&tmpdir("upd-telegram"), &text);
-    let (code, out) = run(&c, &Fake::default(), &["doctor", "--config-only"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(out.starts_with("✓ config — "), "{out}");
-    let warn = "! config — [telegram] is removed (#557): drover has no Telegram bridge now; drop the table";
-    assert!(out.lines().any(|l| l == warn), "{out}");
-}
-
-#[test]
 fn a_job_launchd_refuses_is_rebootstrapped_after_the_swap() {
     use std::os::unix::fs::MetadataExt;
     let (c, live) = setup("upd-refused");

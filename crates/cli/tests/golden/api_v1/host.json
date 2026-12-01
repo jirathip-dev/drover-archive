@@ -209,7 +209,6 @@
       "tone": "g"
     },
     "vendors": {
-      "accounts": [],
       "setups": [
         {
           "name": "claude",
@@ -253,7 +252,6 @@
       "tone": "string"
     },
     "vendors": {
-      "accounts": [],
       "setups": []
     }
   },

@@ -122,8 +122,8 @@ pub(crate) fn aliased(mut ev: Event) -> Event {
     if ev.str("from") == Some("conductor") {
         ev.data.insert("from".into(), "orchestrator".into());
     }
-    if let Some(b) = ev.str("by").filter(|b| b.starts_with("conductor-")) {
-        ev.data.insert("by".into(), crate::orchestrator::by(b).into());
+    if let Some(t) = ev.str("by").and_then(|b| b.strip_prefix("conductor-")) {
+        ev.data.insert("by".into(), format!("orchestrator-{t}").into());
     }
     ev
 }

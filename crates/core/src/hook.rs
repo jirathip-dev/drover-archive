@@ -675,9 +675,7 @@ fn target_dir(t: &[&str], p: &Policy) -> Option<String> {
         let v = v.or_else(|| flags.iter().find_map(|f| w.strip_prefix(f)?.strip_prefix('=')));
         v.or_else(|| flags.contains(w).then(|| t.get(i + 1).copied()).flatten())
     });
-    let mut vars: Vec<String> = ["DROVER_SCRATCH_TARGET", "HERDSMAN_SCRATCH_TARGET", "CARGO_TARGET_DIR"]
-        .map(String::from)
-        .into();
+    let mut vars: Vec<String> = ["DROVER_SCRATCH_TARGET", "CARGO_TARGET_DIR"].map(String::from).into();
     vars.extend(crate::spawn::SWIFT.map(|v| v.0.to_string()));
     let vars: Vec<String> = vars
         .iter()

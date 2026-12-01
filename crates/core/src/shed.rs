@@ -413,7 +413,6 @@ pub fn follow(
 /// The last shed `seq` taken in (`shed.seq` beside the log).
 pub fn seen(ctx: &Ctx) -> u64 {
     std::fs::read_to_string(ctx.state.with_file_name("shed.seq"))
-        .or_else(|_| std::fs::read_to_string(ctx.state.with_file_name("berth.seq")))
         .ok()
         .and_then(|s| s.trim().parse().ok())
         .unwrap_or(0)
