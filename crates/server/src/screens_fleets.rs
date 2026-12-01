@@ -45,7 +45,7 @@ pub(super) fn sheet(cfg: &Config) -> Value {
             "blocks": [{"type": "form", "id": format!("f-{f}"), "fields": fields}]}));
     }
     let n = cfg.notify.len() + cfg.fleet.values().map(|f| f.notify.len()).sum::<usize>();
-    let notify = format!("{n} notifier{} · Telegram off", if n == 1 { "" } else { "s" });
+    let notify = format!("{n} notifier{}", if n == 1 { "" } else { "s" });
     blocks.push(json!({"type": "list", "id": "menu-list", "rows": [
         {"type": "row", "id": "menu-hosts", "title": "Hosts", "subtitle": "on/off, reap, disk and orphans", "accessory": "chevron", "tap": {"sheet": "/screens/hosts"}},
         {"type": "row", "id": "menu-notify", "title": "Notifications", "subtitle": notify, "accessory": "chevron", "tap": {"sheet": "/screens/notify"}}]}));
@@ -100,14 +100,6 @@ pub(super) fn notify(cfg: &Config) -> Value {
             &fc.notify,
         ));
     }
-    let tg = if cfg.telegram.is_some() {
-        json!({"text": "removed (#557): drop the leftover [telegram] table", "tone": "warn"})
-    } else {
-        json!("removed (#557): a command notifier sends to Telegram")
-    };
-    let row = json!({"type": "row", "id": "telegram", "title": "Telegram bridge", "badge": {"text": "off", "tone": "mute"}, "subtitle": tg});
-    blocks.push(json!({"type": "section", "id": "nf-telegram", "header": "Telegram",
-        "blocks": [{"type": "list", "id": "nf-telegram-list", "rows": [row]}]}));
     json!({"type": "sheet", "id": "notify", "title": "Notifications", "cancel": "Done", "blocks": blocks})
 }
 

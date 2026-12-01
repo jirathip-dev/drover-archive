@@ -18,8 +18,6 @@ pub struct Proc {
     pub depth: usize,
     pub cmd: String,
     pub kind: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub remote: Option<String>,
     pub cpu: f64,
     pub secs: u64,
     pub background: bool,
@@ -31,9 +29,6 @@ pub struct Wait {
     pub kind: String,
     pub cmd: String,
     pub secs: u64,
-    /// Why a routed check holds a slot here instead of running on its build machine.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub here: Option<String>,
 }
 
 /// A live lane: its agent, `<fleet>:<issue>:<role>`, process tree and heavy-slot waits.
@@ -82,15 +77,11 @@ fn ps(r: &dyn Runner, cfg: &Config) -> Vec<Proc> {
         let (pri, nice): (i32, i32) = (w.get(4)?.parse().ok()?, w.get(5)?.parse().ok()?);
         let (prog, rest) = cmd.split_once(' ').unwrap_or((&cmd, ""));
         let bare = format!("{} {rest}", prog.rsplit('/').next().unwrap_or(prog));
-        let tag = (bare.starts_with("runners run "))
-            .then(|| rest.split_once("--tag "))
-            .flatten();
         Some(Proc {
             pid: w.first()?.to_string(),
             ppid: w.get(1)?.to_string(),
             depth: 0,
             kind: heavy.kind(bare.trim_end()).map(String::from),
-            remote: tag.and_then(|(_, t)| t.split_whitespace().next()).map(String::from),
             cpu: w.get(2)?.parse().ok()?,
             secs: host::etime_secs(w.get(3)?),
             background: pri <= 4 || nice >= 10,
@@ -136,7 +127,6 @@ fn lanes(
                     kind: t.kind.clone(),
                     cmd: t.cmd.clone(),
                     secs: ctx.now.saturating_sub(t.since),
-                    here: t.here.clone(),
                 })
                 .collect()
         };
@@ -244,7 +234,6 @@ pub fn print(t: &Top, out: &mut dyn Write) -> Result<()> {
         writeln!(out, "{} ({})", l.agent, l.lane)?;
         for p in &l.procs {
             let mut kind = p.kind.as_ref().map_or(String::new(), |k| format!(" [{k}]"));
-            kind.extend(p.remote.as_ref().map(|t| format!(" [remote {t}]")));
             if l.build && !p.background {
                 kind.push_str(" [normal priority]");
             }
@@ -255,8 +244,7 @@ pub fn print(t: &Top, out: &mut dyn Write) -> Result<()> {
             writeln!(out, "  waiting for heavy slot {} {}: {}", w.kind, age(w.secs), w.cmd)?;
         }
         for w in &l.held {
-            let why = w.here.as_ref().map_or(String::new(), |h| format!(" ({h})"));
-            writeln!(out, "  heavy slot {} here{why} {}: {}", w.kind, age(w.secs), w.cmd)?;
+            writeln!(out, "  heavy slot {} here {}: {}", w.kind, age(w.secs), w.cmd)?;
         }
     }
     for h in &t.holds {

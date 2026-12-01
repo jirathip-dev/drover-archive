@@ -26,10 +26,7 @@ fn runner(fleet: &str) -> String {
 }
 
 pub(super) fn queue(ctx: &Ctx, (fleet, n): (&str, u64), why: &str, id: Option<&str>) {
-    let (key, ttl) = (
-        format!("kick-{fleet}-{n}.queued"),
-        crate::config::limits().spawn_pending_max_secs,
-    );
+    let (key, ttl) = (format!("kick-{fleet}-{n}.queued"), ctx.limits().spawn_pending_max_secs);
     let d = json!({"why": why, "id": id}).to_string();
     drop(crate::db::take(&ctx.state, &key, ctx.now, ttl, &d, &|_| false));
 }
@@ -52,7 +49,7 @@ pub(super) fn queued(ctx: &Ctx, fleet: &str, take: bool) -> Vec<(u64, String, Op
 }
 
 pub(super) fn starting(ctx: &Ctx, r: &dyn Runner, fleet: &str) -> Option<crate::db::Lease> {
-    let ttl = crate::config::limits().kick_max_secs;
+    let ttl = ctx.limits().kick_max_secs;
     crate::db::take(&ctx.state, &runner(fleet), ctx.now, ttl, "starting", &|l| {
         super::gone(r, l, ctx.now)
     })
@@ -66,7 +63,7 @@ pub(super) fn started(ctx: &Ctx, l: &crate::db::Lease, pid: Option<u32>) {
 }
 
 pub(super) fn claim(ctx: &Ctx, r: &dyn Runner, fleet: &str) -> Option<Lock> {
-    let (key, ttl) = (runner(fleet), crate::config::limits().kick_max_secs);
+    let (key, ttl) = (runner(fleet), ctx.limits().kick_max_secs);
     let me = crate::db::Lease {
         key: key.clone(),
         pid: crate::sim::pid(),
@@ -197,7 +194,7 @@ pub(super) fn one(
         }
         slot => slot.flatten(),
     };
-    let _end = super::deadline(ctx, cfg, fleet, Some(n));
+    let end = super::deadline(ctx, cfg, fleet, Some(n));
     let mut buf = vec![];
     super::KICK.set(Some(n));
     super::SLOT.set(pending.is_some());
@@ -212,5 +209,5 @@ pub(super) fn one(
         let d = json!({"why": why, "result": super::summary(fleet, &text)});
         append(&ctx.state, &Event::new(ctx.now, fleet, Some(n), "kick", d))?;
     }
-    res.map(|()| busy)
+    end.over(res).map(|()| busy)
 }

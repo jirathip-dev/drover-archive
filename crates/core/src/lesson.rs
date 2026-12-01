@@ -87,7 +87,7 @@ pub fn digest(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, days: u64) -
         }
     }
     let show = |p: &str| ok(r, "git", &["-C", local.as_str(), "show", &format!("{integration}:{p}")]).ok();
-    let rules = crate::repo_read("rules.md", show).unwrap_or_default();
+    let rules = show(".drover/rules.md").unwrap_or_default();
     let checks = review(ctx, cfg, r, fleet, &rules)?;
     if !checks.is_empty() {
         s += "\n## Lesson checks (`drover lesson apply` promotes and retires them)\n\n";
@@ -99,7 +99,7 @@ pub fn digest(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, days: u64) -
     Ok((text, fails.len()))
 }
 
-const RULES: [&str; 2] = [".drover/rules.md", ".herdsman/rules.md"];
+const RULES: &str = ".drover/rules.md";
 pub const PROSE_ONLY: &str = "- blocking [lesson] .drover/rules.md:1: this lesson PR adds or changes no enforcer \
 (a CI step, a test, a type, a lint rule, a lesson check) and retires no rules line\n  Proof: spec\n  > A PR that only \
 edits prose is a FAIL in rev, unless it retires lines.\n  roles/lesson.md:3 says each class is fixed by a check";
@@ -122,12 +122,9 @@ pub fn prose_only(diff: &str) -> bool {
             {
                 return false;
             }
-        } else if RULES.contains(&file) && l.starts_with('-') && !l.starts_with("---") {
+        } else if file == RULES && l.starts_with('-') && !l.starts_with("---") {
             return false;
-        } else if let Some(a) = l
-            .strip_prefix('+')
-            .filter(|_| RULES.contains(&file) && !l.starts_with("+++"))
-        {
+        } else if let Some(a) = l.strip_prefix('+').filter(|_| file == RULES && !l.starts_with("+++")) {
             added += &format!("{a}\n");
         }
     }
@@ -217,7 +214,7 @@ pub fn ci(r: &dyn Runner, rules: &std::path::Path, out: &mut dyn Write) -> Resul
 
 /// At a merge's premerge (`wt`: the PR merged with integration) each shadow check runs; one `lesson-shadow` event (the checks run, those that would fail) is the history the next lesson run promotes or retires by.
 pub fn record(ctx: &Ctx, r: &dyn Runner, wt: &std::path::Path, (fleet, n): (&str, u64)) -> Result<()> {
-    let text = std::fs::read_to_string(crate::repo_path(&wt.join(".drover/rules.md"))).unwrap_or_default();
+    let text = std::fs::read_to_string(wt.join(".drover/rules.md")).unwrap_or_default();
     let shadow: Vec<LessonCheck> = checks(&text).into_iter().filter(|c| !c.active).collect();
     if shadow.is_empty() {
         return Ok(());

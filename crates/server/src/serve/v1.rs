@@ -524,7 +524,7 @@ impl Server<'_> {
         let seen = crate::hosts::cached(ctx);
         let host = |(name, h): (String, Option<&crate::config::HostCfg>)| {
             let n = crate::hosts::lanes_on(&cfg, &events, &name).len();
-            let on = |s| crate::hosts::shown(h.is_none_or(|h| h.enabled), s, n, ctx.now);
+            let on = |s| crate::hosts::shown(&cfg.limits, h.is_none_or(|h| h.enabled), s, n, ctx.now);
             let (t, detail) = seen.get(&name).map_or(("g", "this host".into()), on);
             Row {
                 name,

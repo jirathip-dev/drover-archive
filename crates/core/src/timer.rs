@@ -290,15 +290,6 @@ pub fn install(ctx: &Ctx, cfg: &Config, r: &dyn Runner, label: &str, args: &[&st
             return format!("✗ {label}: {e} → check {}", p.display());
         }
     }
-    let was = label.replace("dev.drover.", "dev.herdsman.");
-    let stale: Vec<String> = (self::files(ctx, &was, &[], "", u64::from(every), MAC).iter())
-        .filter(|f| was != label && f.0.exists())
-        .map(|f| f.0.display().to_string())
-        .collect();
-    if !stale.is_empty() {
-        let off = &ctl(ctx, &was, every)[2];
-        return format!("✓ wrote {label}; swap it in: {off}; rm {} && {up}", stale.join(" "));
-    }
     if !load {
         return format!("✓ wrote {label}; load it: {up}");
     }
@@ -418,7 +409,10 @@ pub fn tick(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write) -> Result<i32> {
     std::fs::write(ctx.state.with_file_name("tick.at"), ctx.now.to_string()).ok();
     let loaded = crate::check::config(ctx);
     let (stop, rx) = std::sync::mpsc::channel::<()>();
-    let every = std::time::Duration::from_secs(crate::config::limits().tick_beat_secs);
+    let beat_secs = loaded
+        .as_ref()
+        .map_or(r.limits().tick_beat_secs, |c| c.limits.tick_beat_secs);
+    let every = std::time::Duration::from_secs(beat_secs);
     let beating = std::thread::spawn(move || {
         while rx.recv_timeout(every) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
             write();

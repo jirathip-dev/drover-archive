@@ -81,11 +81,9 @@ and restores the terminal. The lane hook refuses it (`OWNER_ONLY`).
   cover the repo, else the default (`[orchestrator]` itself). Its lane gets `DROVER_ORCHESTRATOR=<id>`, and every
   event it logs carries `orchestrator: <id>`. Two orchestrators on one fleet go through the same queue, spawn and
   merge gates as anyone.
-- **Old names (#780, one release):** `[conductor]`, `role.conductor`, `--by conductor-<thread>`, a lane's
-  `DROVER_LANE` role `conductor` and the old `<state dir>/conductor/` folder are read as the new names, and so are
-  the log's old rows: `conductor-start|sleep|attached|detached` as `orchestrator-…`, `from: conductor` and
-  `by: conductor-<thread>`. New writes use the new names only. `doctor` prints one deprecation line while fleet.toml
-  has the old keys.
+- **Old names (#780):** a fleet.toml with `[conductor]` or `role.conductor` fails to load naming the key as
+  retired (#1560). The log's old rows still read as the new names: `conductor-start|sleep|attached|detached` as
+  `orchestrator-…`, `from: conductor` and `by: conductor-<thread>`. New writes use the new names only.
 
 - **Sleep and resume:** `check` closes an awake orchestrator whose thread has been quiet for 30 min and that is not
   working (`orchestrator-sleep`). The next message starts it again with the same session id. Claude Code is started
@@ -205,7 +203,7 @@ newest still attached), else as an owner card (an alert on the repo's cards, pus
 - **Groups:** `[orchestrator] allow = [...]` switches on owner-level drover verbs for orchestrators; the lane hook allows
   a group's verbs from an orchestrator and refuses them from every other lane (`OWNER_ONLY`), and refuses an off group's
   `GROUP_OFF`. Unset, every group but `pause` and `set` is on. The groups: `design` (`spawn … design`), `clean`
-  (`clean --yes`, `--orphans`, `--lane`), `hosts` (`hosts on|off|refresh`), `reclaim`, `runners` (#537's `runners …`), `pause` (`pause`, `resume`), `set`. The brief lists each, on or off. The
+  (`clean --yes`, `--orphans`, `--lane`), `hosts` (`hosts on|off|refresh`), `reclaim`, `pause` (`pause`, `resume`), `set`. The brief lists each, on or off. The
   orchestrator never edits `allow`: it proposes the change as a config card the owner applies. Its group verbs show in
   the thread as tool rows with their group (`thread-cmd`'s `group`).
 - **Run cards:** `drover card post <thread> --cmd "<command>" --why "…" --blast "…" --dir <folder> [--timeout
@@ -240,6 +238,6 @@ shows a sign-in prompt, it sleeps and the thread gets a `<harness> is signed out
 
 ## Telegram
 
-There is no Telegram bridge: the page and web push are the owner UI. A `[telegram]` table in fleet.toml loads with a
-warning (`drover doctor` shows a `!` row); drop it.
+There is no Telegram bridge: the page and web push are the owner UI. A `[telegram]` table in fleet.toml fails to
+load as a retired key (#1560); drop it.
 

@@ -50,7 +50,9 @@ pub fn hygiene(ctx: &Ctx, cfg: &Config, r: &dyn Runner, name: &str) -> Vec<Strin
     if h.comments.as_deref() == Some("strict") && !arch.contains_key("comments") {
         add += "\n[comments]\npolicy = \"strict\"\n";
     }
-    if h.docs.as_deref() == Some("on") && !arch.contains_key("docs") {
+    let gatekeeper = std::fs::read_to_string(dir.join(".gatekeeper/config.toml")).unwrap_or_default();
+    let gatekeeper_docs = toml::from_str::<toml::Table>(&gatekeeper).is_ok_and(|t| t.contains_key("docs"));
+    if h.docs.as_deref() == Some("on") && !arch.contains_key("docs") && !gatekeeper_docs {
         let files = ok(r, "git", &["-C", &dir.display().to_string(), "ls-files"]).unwrap_or_default();
         let stem = |p: &&str| {
             let n = p.rsplit('/').next().unwrap_or(p);
@@ -130,6 +132,7 @@ fn login(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (provider, account): (&str, &s
         provider: provider.into(),
         name: account.into(),
         token: false,
+        remote: false,
     };
     let v = crate::shed::call(r, &w, crate::shed::proto::Method::AccountLogin, json!(p))?;
     let pane = serde_json::from_value::<crate::shed::proto::Login>(v)?.terminal;

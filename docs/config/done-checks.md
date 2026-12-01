@@ -15,5 +15,4 @@ spends waiting for a heavy slot (`drover heavy`'s line) is not counted. While it
 every `hold_sample_secs`: its limit is `gate_check_minutes` × the mean load per core (never under 1×), up to
 `gate_check_max_minutes` (0, the default: 3 × `gate_check_minutes`). A check past its limit is killed (exit 124), and the
 refusal says which applied: `timed out after N min running (limit M min at load L/C; S min waiting for a slot not
-counted)`. A check routed to a build machine counts its whole `runners run` as running: runners shows drover neither
-its queue time nor the machine's load.
+counted)`.

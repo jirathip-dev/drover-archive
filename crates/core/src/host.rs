@@ -5,7 +5,7 @@ use anyhow::Result;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-const SPARE: &[&str] = &["shed", "drover", "herdsman", "launchd"];
+const SPARE: &[&str] = &["shed", "drover", "launchd"];
 
 /// `(pid, command, cwd)` of every process `lsof` sees, but `SPARE`, pid 1, this process and its parent.
 pub fn cwds(r: &dyn Runner) -> Vec<(String, String, String)> {
@@ -264,9 +264,7 @@ pub fn lane_cpu(r: &dyn Runner, dirs: &BTreeMap<PathBuf, String>) -> Vec<(String
 
 fn own_cpus(ps: &str, args: &str) -> (f64, Vec<String>, BTreeMap<String, f64>) {
     let procs = procs(ps);
-    let ours: Vec<u64> = (procs.iter().filter(|p| ["drover", "herdsman"].contains(&p.3.as_str())))
-        .map(|p| p.0)
-        .collect();
+    let ours: Vec<u64> = (procs.iter().filter(|p| p.3 == "drover")).map(|p| p.0).collect();
     let (own, mut other): (Vec<_>, Vec<_>) =
         (procs.iter()).partition(|p| ours.contains(&p.0) || p.3 == "cp" && ours.contains(&p.1));
     other.sort_by(|a, b| b.2.total_cmp(&a.2));
@@ -445,13 +443,13 @@ pub fn idle() -> Option<f64> {
 }
 
 /// This host is under `min_cpu_idle` now.
-pub fn loaded() -> bool {
-    idle().is_some_and(|i| i < crate::config::limits().min_cpu_idle)
+pub fn loaded(l: &crate::config::Limits) -> bool {
+    idle().is_some_and(|i| i < l.min_cpu_idle)
 }
 
 /// Why a host with `disk` GB free on `/` takes no new lane: under `min_free_gb`.
-pub fn disk_low(disk: Option<f64>) -> Option<String> {
-    let min = crate::config::limits().min_free_gb;
+pub fn disk_low(l: &crate::config::Limits, disk: Option<f64>) -> Option<String> {
+    let min = l.min_free_gb;
     disk.filter(|gb| *gb < min)
         .map(|gb| format!("DISK_LOW {gb:.1} GB free < {min}: no new lanes"))
 }

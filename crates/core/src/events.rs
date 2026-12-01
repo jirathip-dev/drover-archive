@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::runner::{Real, Runner};
+use crate::runner::{Bounded, Real, Runner};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -122,8 +122,8 @@ pub(crate) fn aliased(mut ev: Event) -> Event {
     if ev.str("from") == Some("conductor") {
         ev.data.insert("from".into(), "orchestrator".into());
     }
-    if let Some(b) = ev.str("by").filter(|b| b.starts_with("conductor-")) {
-        ev.data.insert("by".into(), crate::orchestrator::by(b).into());
+    if let Some(t) = ev.str("by").and_then(|b| b.strip_prefix("conductor-")) {
+        ev.data.insert("by".into(), format!("orchestrator-{t}").into());
     }
     ev
 }
@@ -333,9 +333,9 @@ fn notify(state: &Path, cfg: &Config, ev: &Event) -> Result<()> {
             plain(ev) + "\n"
         };
         let res = if n.webpush() {
-            crate::webpush::send(state, n.sub.as_deref().unwrap_or_default(), ev, None).map(drop)
+            crate::webpush::send((state, &cfg.limits), n.sub.as_deref().unwrap_or_default(), ev, None).map(drop)
         } else {
-            run_notifier(&n.cmd, &payload)
+            run_notifier(&cfg.limits, &n.cmd, &payload)
         };
         if let Err(e) = res {
             let cmd = if n.webpush() { "webpush" } else { &n.cmd };
@@ -415,7 +415,7 @@ pub fn plain(ev: &Event) -> String {
     }
 }
 
-fn run_notifier(cmd: &str, payload: &str) -> Result<()> {
+fn run_notifier(l: &crate::config::Limits, cmd: &str, payload: &str) -> Result<()> {
     let mut args: Vec<String> = crate::config::envs()
         .filter_map(|(k, _)| k.into_string().ok())
         .filter(|k| crate::providers::all().any(|p| p.scrubs_env(k)))
@@ -426,8 +426,8 @@ fn run_notifier(cmd: &str, payload: &str) -> Result<()> {
         "-c",
         &format!("exec >/dev/null 2>&1\n{cmd}"),
     ]));
-    let secs = crate::config::limits().notify_secs;
-    let o = Real.run_for("env", &args, payload, Duration::from_secs(secs))?;
+    let secs = l.notify_secs;
+    let o = Bounded(l.clone()).run_for("env", &args, payload, Duration::from_secs(secs))?;
     anyhow::ensure!(o.code != 124, "timed out after {secs}s");
     anyhow::ensure!(o.code == 0, "exit {}", o.code);
     Ok(())

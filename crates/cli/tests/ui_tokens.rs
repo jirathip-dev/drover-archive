@@ -161,7 +161,6 @@ fn rendered_page_has_no_inline_px() {
         exe: "drover".into(),
         now: 1,
         home: d.join("home"),
-        hints: vec![],
     };
     drover::serve::export(&c, &Fake::default(), &d.join("site"), true).unwrap();
     let page = std::fs::read_to_string(d.join("site/index.html")).unwrap();

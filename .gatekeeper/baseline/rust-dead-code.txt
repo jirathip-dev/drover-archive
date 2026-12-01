@@ -34,13 +34,11 @@ crates/core/src/clone.rs: pub fn fetch_branches: no other crate names it
 crates/core/src/clone.rs: pub fn refspec: no other crate names it
 crates/core/src/config.rs: pub const NO_RUNTIME: no other crate names it
 crates/core/src/config.rs: pub const ORCHESTRATOR_CHANGE_MINUTES: no other crate names it
-crates/core/src/config.rs: pub const TERMINAL_RUNTIME: no other crate names it
 crates/core/src/config.rs: pub fn env_os: no other crate names it
 crates/core/src/config.rs: pub fn heavy_kinds: no other crate names it
 crates/core/src/config.rs: pub fn hygiene_default: no other crate names it
 crates/core/src/config.rs: pub fn in_flight_cap: no other crate names it
 crates/core/src/config.rs: pub fn local_path: no other crate names it
-crates/core/src/config.rs: pub fn never_routed: no other crate names it
 crates/core/src/config.rs: pub fn repo_name: no other crate names it
 crates/core/src/config.rs: pub fn role_key: no other crate names it
 crates/core/src/config.rs: pub fn secret_like: no other crate names it
@@ -96,8 +94,6 @@ crates/core/src/gh.rs: pub fn label_fix: no other crate names it
 crates/core/src/gh.rs: pub fn not_green: no other crate names it
 crates/core/src/gh.rs: pub fn reds: no other crate names it
 crates/core/src/gh.rs: pub fn update_ready: no other crate names it
-crates/core/src/heavy.rs: pub const GATE_KIND: no other crate names it
-crates/core/src/heavy.rs: pub const NEVER_ROUTED: no other crate names it
 crates/core/src/hook.rs: pub fn broad_kill: no other crate names it
 crates/core/src/hook.rs: pub fn deny_json: no other crate names it
 crates/core/src/hook.rs: pub fn filed_issue: no other crate names it
@@ -133,7 +129,6 @@ crates/core/src/hosts.rs: pub fn on_account: no other crate names it
 crates/core/src/hosts.rs: pub fn rehome: no other crate names it
 crates/core/src/hosts.rs: pub fn shed_row: no other crate names it
 crates/core/src/hosts.rs: pub fn slots_line: no other crate names it
-crates/core/src/hosts.rs: pub fn sshd_step: no other crate names it
 crates/core/src/hosts.rs: pub fn working_full: no other crate names it
 crates/core/src/hosts.rs: pub fn write_private: no other crate names it
 crates/core/src/hosts/probe.rs: pub fn why_down: no other crate names it
@@ -150,8 +145,6 @@ crates/core/src/lesson.rs: pub fn prose_only: no other crate names it
 crates/core/src/lesson.rs: pub fn ymd: no other crate names it
 crates/core/src/lib.rs: pub fn answer_typed: no other crate names it
 crates/core/src/lib.rs: pub fn orchestrator_extend: no other crate names it
-crates/core/src/lib.rs: pub fn repo_path: no other crate names it
-crates/core/src/lib.rs: pub fn repo_read: no other crate names it
 crates/core/src/limit.rs: pub const CONTINUE: no other crate names it
 crates/core/src/link/view.rs: pub fn last_word: no other crate names it
 crates/core/src/orchestrator.rs: pub const DEFAULT: no other crate names it
@@ -213,7 +206,6 @@ crates/core/src/roots.rs: pub const DEFAULT: no other crate names it
 crates/core/src/roots.rs: pub fn clone_warm_on: no other crate names it
 crates/core/src/roots.rs: pub fn hung_now: no other crate names it
 crates/core/src/roots.rs: pub fn hung_under: no other crate names it
-crates/core/src/runner.rs: pub fn kill_running: no other crate names it
 crates/core/src/runner.rs: pub fn not_found: no other crate names it
 crates/core/src/secret.rs: pub fn name_ok: no other crate names it
 crates/core/src/secret.rs: pub fn secrets_left: no other crate names it

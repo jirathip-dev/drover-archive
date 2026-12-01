@@ -249,7 +249,7 @@ fn with_account(c: &drover::Ctx) -> &'static str {
         "harness = \"claude\"",
         "harness = \"claude\"\naccount = \"a\"",
         1,
-    ) + "\n[accounts]\nA = \"CLAUDE_CODE_OAUTH_TOKEN_A\"\n";
+    );
     std::fs::write(&c.config, toml).unwrap();
     assert_eq!(run(c, &Fake::default(), &["profiles", "sync"]).0, 0);
     TOKEN
@@ -761,7 +761,7 @@ fn an_unhealthy_host_takes_no_lanes_and_shows_red() {
     );
     let cfg = Config::load(&c.config).unwrap();
     let s = &cached(&c)["bazzite"];
-    let (tone, words) = drover::hosts::shown(cfg.hosts["bazzite"].enabled, s, 0, NOW);
+    let (tone, words) = drover::hosts::shown(&cfg.limits, cfg.hosts["bazzite"].enabled, s, 0, NOW);
     assert_eq!(
         (tone, words.as_str()),
         ("r", "unhealthy · gh — logged out → ssh bazzite gh auth login")

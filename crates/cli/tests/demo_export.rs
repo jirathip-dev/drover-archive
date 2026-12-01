@@ -14,7 +14,6 @@ fn export() -> (PathBuf, Fake) {
         exe: "drover".into(),
         now: 1,
         home: d.join("home"),
-        hints: vec![],
     };
     let r = Fake::default();
     drover::serve::export(&c, &r, &d.join("site"), true).unwrap();
@@ -198,14 +197,7 @@ fn faults(site: &std::path::Path) -> Vec<String> {
     out
 }
 
-const KNOWN: [&str; 6] = [
-    "screens/events Twice",
-    "screens/lanes Twice",
-    "screens/queue ActTwice",
-    "screens/queue ActTwice",
-    "screens/queue ActTwice",
-    "screens/scene Twice",
-];
+const KNOWN: [&str; 0] = [];
 
 #[test]
 fn demo_screens_have_no_blocks_fault_beyond_the_known_list() {

@@ -109,9 +109,15 @@ fn hygiene(
             "! hygiene {name} — comments is {policy}, hygiene says strict → set [comments] policy = \"strict\" in .drover/arch.toml"
         ));
     }
-    if h.docs.as_deref() == Some("on") && !arch.contains_key("docs") {
+    let gatekeeper_docs = || {
+        let at = format!("origin/{}:.gatekeeper/config.toml", f.integration);
+        r.run("git", &argv(&["-C", &dir, "show", &at])).is_ok_and(|o| {
+            o.code == 0 && toml::from_str::<toml::Table>(&o.stdout).is_ok_and(|t| t.contains_key("docs"))
+        })
+    };
+    if h.docs.as_deref() == Some("on") && !arch.contains_key("docs") && !gatekeeper_docs() {
         rows.push(format!(
-            "! hygiene {name} — docs: .drover/arch.toml has no [docs], hygiene says on → drover setup writes it"
+            "! hygiene {name} — docs: neither .drover/arch.toml nor .gatekeeper/config.toml has [docs], hygiene says on → drover setup writes it"
         ));
     }
 }
@@ -196,7 +202,7 @@ fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
     let line = format!("worktrees — {0} → mkdir -p {0}", ctx.worktrees.display());
     row(
         rows,
-        crate::runner::answers(&ctx.worktrees) && ctx.worktrees.is_dir(),
+        crate::runner::answers(&cfg.limits, &ctx.worktrees) && ctx.worktrees.is_dir(),
         '✗',
         &line,
     );
@@ -553,9 +559,7 @@ pub fn serve_plist(ctx: &Ctx) -> Option<std::path::PathBuf> {
 
 fn serve_plists(ctx: &Ctx) -> Vec<std::path::PathBuf> {
     let agents = std::fs::read_dir(ctx.home.join("Library/LaunchAgents"));
-    let serves = |text: String| {
-        (text.contains("drover") || text.contains("herdsman")) && text.contains("<string>serve</string>")
-    };
+    let serves = |text: String| text.contains("drover") && text.contains("<string>serve</string>");
     let plists = agents.into_iter().flatten().flatten().map(|entry| entry.path());
     let mut found: Vec<_> = plists
         .filter(|plist| std::fs::read_to_string(plist).is_ok_and(serves))

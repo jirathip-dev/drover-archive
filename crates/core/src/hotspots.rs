@@ -132,7 +132,7 @@ fn decided(r: &dyn Runner, f: &crate::config::Fleet) -> Result<Vec<String>> {
         let o = r.run("git", &argv(&["-C", &local, "show", &at])).ok()?;
         (o.code == 0).then_some(o.stdout)
     };
-    crate::repo_read("arch.toml", show).map_or(Ok(vec![]), |t| crate::arch::decided(&t))
+    show(".drover/arch.toml").map_or(Ok(vec![]), |t| crate::arch::decided(&t))
 }
 
 /// Log `hot-files` when the stored hot files less those arch.toml now marks decided differ from the last one.

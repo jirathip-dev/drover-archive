@@ -1,7 +1,7 @@
 use anyhow::{bail, Context, Result};
 use drover_core::config::Config;
 use drover_core::events::{append, emit, Event, Json};
-use drover_core::runner::{argv, Real, Runner};
+use drover_core::runner::{argv, Bounded, Runner};
 use drover_core::{devices, service, Ctx};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
@@ -43,13 +43,14 @@ pub fn main(ctx: &Ctx, api: &str, board: Option<&str>) -> Result<()> {
     if let Some(b) = board.map(String::from) {
         let c = ctx.clone();
         std::thread::spawn(move || {
-            if let Err(e) = drover_server::hooks::board(&c, &Real, &b, false, false) {
+            if let Err(e) = drover_server::hooks::board(&c, &Bounded::of(&c), &b, false, false) {
                 drover_core::stderr!("drover service: board on {b}: {e:#}");
             }
         });
     }
     let api = std::net::TcpListener::bind(api).with_context(|| format!("api {api}"))?;
-    run(ctx.clone(), &Real, drover_core::now, api)
+    let real: &'static Bounded = Box::leak(Box::new(Bounded::of(ctx)));
+    run(ctx.clone(), real, drover_core::now, api)
 }
 
 /// The service on `api` and the state dir's socket, until the process ends; a link to every host.
