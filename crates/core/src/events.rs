@@ -470,11 +470,13 @@ pub struct IssueState {
 /// Per-issue state, keyed by (fleet, issue).
 pub type States = BTreeMap<(String, u64), IssueState>;
 
-/// The newest `spawn` of `agent` (the lane fold's, for a cached log).
+/// The newest `spawn` of `agent` (by the agent index, for a cached log).
 pub fn last_spawn<'a>(events: &'a [Event], agent: &str) -> Option<&'a Event> {
     let spawn = |e: &&Event| e.kind == "spawn" && e.str("agent") == Some(agent);
     match cached(events) {
-        Some(l) => l.lane_at.iter().rev().filter_map(|i| events.get(*i)).find(spawn),
+        Some(l) => (l.agents.get(agent).into_iter().flatten().rev())
+            .filter_map(|i| events.get(*i))
+            .find(spawn),
         None => events.iter().rfind(spawn),
     }
 }

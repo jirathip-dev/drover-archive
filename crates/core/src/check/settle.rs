@@ -1,8 +1,8 @@
 use crate::config::Config;
-use crate::events::{emit, Event};
+use crate::events::{emit, Event, States};
 use crate::Ctx;
 use anyhow::Result;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
@@ -11,6 +11,7 @@ use std::path::Path;
 pub(super) struct Settled {
     cleaned: BTreeMap<String, u64>,
     roots: BTreeMap<String, usize>,
+    gone: std::collections::BTreeSet<String>,
     hosts: BTreeMap<(String, &'static str), (usize, usize)>,
 }
 
@@ -58,6 +59,29 @@ impl Settled {
         e.str("worktree")
             .and_then(|w| self.cleaned.get(w))
             .is_none_or(|t| *t < e.ts)
+    }
+
+    pub(super) fn gone(
+        &mut self,
+        (ctx, cfg, states): (&Ctx, &Config, &States),
+        e: &Event,
+        (probed, there): (bool, &BTreeMap<(Option<&str>, &str), bool>),
+        mark: bool,
+    ) -> Result<bool> {
+        let (Some(n), Some(wt)) = (e.issue, e.str("worktree")) else {
+            return Ok(true);
+        };
+        let there = there.get(&(e.str("machine"), wt)).copied();
+        if !probed || there == Some(true) {
+            return Ok(false);
+        }
+        let done = states.get(&(e.fleet.clone(), n)).filter(|s| s.done());
+        if let Some(s) = done.filter(|_| there.is_some() && mark && self.gone.insert(wt.into())) {
+            let why = if s.state == "merged" { "merged" } else { "issue closed" };
+            let d = json!({"worktree": wt, "why": why, "gone": true});
+            emit(&ctx.state, cfg, Event::new(ctx.now, &e.fleet, Some(n), "clean", d))?;
+        }
+        Ok(true)
     }
 
     pub(super) fn checked(&mut self, host: Option<&str>, done: bool) {
