@@ -198,7 +198,7 @@ pub fn finish(
     let Some(run) = run else { return Ok(()) };
     if matches!(&run.why, Why::Wait(w) if w == "idle") {
         for a in acts.iter().filter(|a| a["code"].is_null() && a["outcome"] != "pending") {
-            let d = json!({"issue": a["issue"], "step": a["step"], "idle": run.idle});
+            let d = json!({"step": a["step"], "idle": run.idle});
             let e = Event::new(ctx.now, fleet, a["issue"].as_u64(), "skip-missed", d).passive();
             crate::events::append(&ctx.state, &e)?;
         }

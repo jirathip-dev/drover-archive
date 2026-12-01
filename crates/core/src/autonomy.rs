@@ -203,6 +203,16 @@ pub enum Stats {
         #[arg(long, help = "Print what counts as an owner action instead")]
         explain: bool,
     },
+    #[command(
+        about = "#2071: agent-hours generating per day, per role its shell, heavy-slot wait and idle time, and the waits for a start, a review and CI by their logged cause"
+    )]
+    Time {
+        fleet: Option<String>,
+        #[arg(long, default_value_t = 14, help = "The last N days, today included")]
+        days: u64,
+        #[arg(long, help = "Machine-readable output")]
+        json: bool,
+    },
 }
 
 impl Stats {
@@ -210,6 +220,9 @@ impl Stats {
     pub fn run(self, ctx: &Ctx, cfg: &Config, out: &mut dyn Write) -> Result<()> {
         match self {
             Stats::Land { fleet } => crate::land::stats(ctx, cfg, out, &fleet),
+            Stats::Time { fleet, days, json } => {
+                crate::agent_time::stats(ctx, cfg, out, fleet.as_deref(), (days, json))
+            }
             Stats::Autonomy { explain: true, .. } => explain(out),
             Stats::Autonomy {
                 fleet,

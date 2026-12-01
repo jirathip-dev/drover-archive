@@ -9,3 +9,4 @@ The nightly gate `{item}` is red in gatekeeper's last scheduled run on `{fleet}`
 1. Run the gate on the `{integration}` head and find why it fails: a perf or timing test over its budget, or a soak test that broke.
 2. Fix it at the root cause in one PR. A later red night files it again once this issue is closed."""
 role = "impl"
+queue = "top"

@@ -1,15 +1,15 @@
 # cooee-threads: module boundaries and statecharts (#1571)
 
-## Who may call whom (after D4)
+## Who may call whom (after D2)
 
 ```
 a client ──HTTP, plugin token──▶ server::serve::v1     (manifest, orchestrator-attach, -detach)
 a client ──HTTP, plugin token──▶ server::serve::rows   (rows, rows/stream, thread/<id>/rows; POST said)
 a client, drover's page ─POST /action─▶ server::screens ──▶ serve::rows::action ──▶ the core verb (answer, card, …)
-drover's page, drover board ───▶ server::serve::cards, chat::board  (the owner cards, drawn from rows)
+drover's page, drover board ───▶ server::serve::chat, chat::board  (the owner cards, drawn from rows)
 the CLI attach verb ────▶ core::orchestrator::attach   (a terminal session's chat)
                                  ▼
-                 core::thread          registry (attached chats, old threads as history), rows(), home()
+                 core::thread          registry (attached chats and drover threads), rows(), home()
                  core::thread::route   emit(): log the row; never deliver into a chat
                  core::orchestrator    who acts, the role, the brief, the profiles, attach and detach
                  core::judge           which open ask or card needs a judge; its brief and its end (#1609)
@@ -20,16 +20,14 @@ core::drive ──▶ core::judge::due ──▶ core::spawn (role judge, no wor
 
 | Module | Owns | May call | Must not |
 |---|---|---|---|
-| `server::serve::rows` | the rows routes, `said`, a core row plus its block, the stream, the actions' table | `core::thread`, `serve::cards`, the hub | decide where a row goes; start, stop or type into an agent |
-| `server::serve::cards` (from `serve/chat.rs`, D4) | the block builders of asks and cards: options recommended first, the note field | `core::thread`, `screens_kit` | hold a conversation |
+| `server::serve::rows` | the rows routes, `said`, a core row plus its block, the stream, the actions' table | `core::thread`, `serve::chat`, the hub | decide where a row goes; start, stop or type into an agent |
+| `server::serve::chat` | the block builders of asks and cards, and drover's thread screens | `core::thread`, `core::orchestrator`, `screens_kit` | type into a chat a client runs |
 | `server::serve::v1` | the manifest (D5), attach and detach | `core::orchestrator` | call a client |
 | `core::thread` | the registry, `Row` without its block, `home` | `events`, `config` | import blocks; call `term`, `shed`, `spawn`, `session` or `providers` |
 | `core::thread::route` | the emitters every workflow verb uses | `core::thread`, `events`, `config` | deliver into any session: a row's `prompt` is the only way a line reaches a chat |
-| `core::orchestrator` | the acting orchestrator, the role and its sheet, `brief`, the profiles, attach and detach | `config`, `providers` | start, stop or type into a session (D4 deletes the engine) |
+| `core::orchestrator` | the acting orchestrator, the role and its sheet, `brief`, the profiles, attach and detach, drover's thread engine and store | `config`, `providers` | start, stop or type into a session of a chat a client runs (D2) |
 | `core::judge` (#1609) | `due`: open asks and needs-human cards with no judge; the judge brief; `judge-failed` | `events`, `config`, `thread::route::to_owner` | answer for itself: the lane answers through the CLI |
-| `core::events::notify` | events and the `[[notify]]` command hook | the runner | send web push or read devices (D6) |
-| `server::push` (from `core::webpush` and `core::devices`, D6) | the page's web push, its subscriptions, pairing and paired devices | `core::events`, `core::config` | read a client's subscriptions |
-| `chat` (the terminal) | the Board tab only, run by `drover board` | `core::thread`, `core::card`, core's answer | keep a Threads tab |
+| `chat` (the terminal) | the Board and Threads tabs, run by `drover board` and `drover chat` | `core::thread`, `core::card`, `core::orchestrator`, core's answer | type into a chat a client runs |
 | a client | its chats, their messages, uploads and picks, its Orchestrator agent, its devices and push | the manifest's paths, `/action` | read a row's `kind` to decide workflow; hold a path the manifest does not give |
 
 Nothing in drover calls a client. The bans in [adr.md](adr.md) hold the last column where a pattern can.
@@ -44,44 +42,36 @@ stateDiagram-v2
     Clients --> Handoffs: #1610 merged (handoffs to desk rows, [move], land gone)
     Clients --> Reading: C1 released (cooee draws rows, types prompts, sends push)
     Reading --> CooeeOrchestrator: cooee #802 released (Chief hands off; [New] attaches or adopts)
-    Handoffs --> Frozen: D3 merged, after C1 (no new thread; closing rows; attach adopts old ids)
-    CooeeOrchestrator --> Frozen
-    Frozen --> Cut: D4 merged (threads stopped and archived; store, engine, screens, drover chat deleted)
-    Cut --> Manifest: D5 merged (manifest served; cooee-plugin.toml generated)
-    Manifest --> PushInServe: D6 merged (web push and devices in drover-server; core keeps events and [[notify]])
-    PushInServe --> CapRaises: #1608 merged
+    Handoffs --> Adopting: D3 merged, after C1 (attach adopts a drover thread id)
+    CooeeOrchestrator --> Adopting
+    Adopting --> Manifest: D5 merged (#1774: manifest served; cooee-plugin.toml generated)
+    Manifest --> CapRaises: #1608 merged
     CapRaises --> [*]
 ```
 
-Each arrow is a merge or a release, and each state runs. Until D3 drover's threads work as today, and from #1609
-the judge answers a lane ask even when no thread is open. D3 waits for C1, so the owner has a chat in a client before
-drover stops taking new threads. D5 and #1608 need only D2 and #1609, and D6 only D4; they are drawn last for one line.
+Each arrow is a merge or a release, and each state runs. Drover's threads work as today in every state. D5 and #1608
+need only D2 and #1609; they are drawn last for one line. D4 and D6 are dropped by the 2026-11-30 decision.
 
-Going back: before D4, reverting D3 reopens `thread new`. After D4 the way back is a revert of D4's merge; the log
-still holds every thread event, so a restored engine reads them as before.
+Going back: reverting D3 stops a client adopting a drover thread id; no slice removes thread code.
 
-## An open drover thread, through D3 and D4
+## A drover thread
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Live: thread-new before D3
-    Live --> Frozen: D3 merged
-    Frozen --> Closing: D3's first drive pass logs its closing row (once)
-    Closing --> Adopted: a client attaches its id (cooee [New] adopt, or the CLI attach verb with an old id)
-    Closing --> Stopped: D4's first drive pass (its session ended, thread-archive by migration)
+    [*] --> Live: thread new
+    Live --> Archived: thread archive
+    Archived --> Live: thread restore
+    Live --> Adopted: a client attaches its id (cooee [New] adopt, or the CLI attach verb, D3)
+    Archived --> Adopted: a client attaches its id
     Adopted --> [*]: an attached chat; its issues route to it
-    Stopped --> Adopted: a client attaches its id later
-    Stopped --> [*]: history only
+    Archived --> [*]: history only
 ```
 
-- `Frozen`: the thread still runs, so in-flight work finishes; `thread new` and [New] are refused `THREADS_CUT`; a
-  lane ask goes to the judge, never to a thread.
-- `Closing`: a `system` row with `closing: true`: "drover threads end with D4; attach `<id>` in a client to carry on;
-  history stays readable". Its open asks and cards stay open and are on the board, as every open card is.
-- `Stopped`: D4's pass ends the thread's session once and logs `thread-archive` with `by: migration`. It is
-  idempotent: an archived thread is skipped.
-- History never moves. `GET /api/v1/thread/<id>/rows` serves an old thread's rows from the log, so a client that
-  adopts it can draw them. The uploads folder stays on disk; deleting it is an owner run card.
+- `Live`: drover's engine runs it as today; the owner chats in it on drover's page or in `drover chat`.
+- `Adopted`: a client runs the chat; drover delivers nothing into its session (D2) and the client types each row's
+  `prompt`.
+- History never moves. `GET /api/v1/thread/<id>/rows` serves a thread's rows from the log, so a client that adopts it
+  can draw them.
 
 ## A judge (#1609)
 

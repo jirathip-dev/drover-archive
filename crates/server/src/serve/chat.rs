@@ -891,9 +891,12 @@ pub(super) fn drawn(ctx: &Ctx, events: &[Event], e: &Event, row: &crate::thread:
     wire(&msg_body(ctx.now, id, &m, true, None).block())
 }
 
-pub(super) fn owner_cards(ctx: &Ctx, events: &[Event], paired: bool) -> Vec<Value> {
+pub(super) fn owner_cards(ctx: &Ctx, events: &[Event], paired: bool, flying: impl Fn(&str) -> bool) -> Vec<Value> {
     let all = crate::events::of_kind(events, &["config-propose", "secret-request"]);
     let card = |e: &Event| {
+        if e.kind == "config-propose" && flying(e.str("id").unwrap_or_default()) {
+            return None;
+        }
         let m = owner_card(ctx, events, e).filter(|m| m.answer.is_none())?;
         Some(wire(
             &msg_body(ctx.now, e.str("thread").unwrap_or_default(), &m, paired, None).block(),

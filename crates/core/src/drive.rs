@@ -2116,6 +2116,7 @@ fn act(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev: &[Event
                 "hosts": FULL_ON.with_borrow(Clone::clone)}),
         );
     });
+    crate::agent_time::cause(ctx, ev, (fleet, issue, step), (code, outcome))?;
     let who = issue.map_or(fleet.to_string(), |n| format!("{fleet} #{n}"));
     if outcome == "pending" {
         writeln!(out, "{who} {step}: pending")?;
