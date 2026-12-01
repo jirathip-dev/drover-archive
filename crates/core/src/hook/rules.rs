@@ -1,4 +1,4 @@
-use super::{broad_kill, Rules};
+use super::Rules;
 use crate::config::{Config, Deny};
 
 /// Whom a hook rule binds: every lane, an orchestrator only, every lane but an orchestrator, or one kind of lane.
@@ -11,6 +11,7 @@ pub enum Who {
     Design,
     Triage,
     Scope,
+    Deny,
 }
 
 /// One rule the hook enforces: its refusal code, the plain reason, what it blocks in words, and whom it binds.
@@ -34,6 +35,14 @@ pub const RULES: &[Rule] = &[
         who: Who::All,
         reason: "lanes share the host's CPU, so one lane's burn holds back every other lane",
         blocks: "uncapped `yes` into a file or a loop, `stress`, `stress-ng`, a loop that backgrounds its body",
+    },
+    Rule {
+        id: "NO_FULL_GATE",
+        who: Who::Deny,
+        reason: "run targeted tests only, push and `drover turn done`; CI runs the full gate and a red CI comes back \
+                 as a fix round",
+        blocks: "a gatekeeper gate run, `just check|gate`, `pnpm -r test`, `cargo test` and `cargo nextest run` with \
+                 `--workspace`/`--all` or unscoped at a workspace root, `npm test` at a pnpm workspace root",
     },
     Rule {
         id: "MODE_SWITCH",
@@ -180,7 +189,7 @@ pub fn of(cfg: &Config, fleet: &str, profile: &str) -> Vec<Shown> {
     let rules = Rules::resolve(cfg, fleet, profile, "");
     let orchestrator = crate::orchestrator::is_role(profile);
     let binds = |w: Who| match w {
-        Who::All => true,
+        Who::All | Who::Deny => true,
         Who::Orchestrator => orchestrator,
         Who::Lanes => !orchestrator,
         Who::Reviewer => rules.reviewer,
@@ -198,11 +207,18 @@ pub fn of(cfg: &Config, fleet: &str, profile: &str) -> Vec<Shown> {
                 blocks,
             }),
         };
-    for r in RULES.iter().filter(|r| binds(r.who)) {
+    let kept = |id: &str| rules.deny.iter().any(|d| code(&d.reason()).0 == id);
+    for r in RULES
+        .iter()
+        .filter(|r| binds(r.who) && (r.who != Who::Deny || kept(r.id)))
+    {
         add(r.id, r.reason, r.blocks.into());
     }
-    let kill = broad_kill();
-    for d in rules.deny.iter().filter(|d| !kill.contains(d)) {
+    for d in rules
+        .deny
+        .iter()
+        .filter(|d| !RULES.iter().any(|r| r.id == code(&d.reason()).0))
+    {
         let why = match d {
             Deny::Cmd(_) => "REFUSED NO_COMMAND: lanes never run a command the fleet's deny_commands lists".into(),
             Deny::Why { why, .. } => why.clone(),
@@ -251,6 +267,22 @@ mod tests {
         assert!(given.len() > 15, "{given:?}");
         let missing: Vec<_> = given.iter().filter(|c| !RULES.iter().any(|r| r.id == **c)).collect();
         assert!(missing.is_empty(), "add these to hook::rules::RULES: {missing:?}");
+    }
+
+    #[test]
+    fn every_lane_lists_no_full_gate_by_default_and_a_host_may_drop_it() {
+        let cfg: Config = toml::from_str("[hosts.mini]\nallow_commands = [\"just gate\"]\n").unwrap();
+        for profile in ["impl", "rev", "orchestrator"] {
+            let rules = of(&cfg, "none", profile);
+            let gate = rules.iter().find(|r| r.id == "NO_FULL_GATE").unwrap();
+            assert!(gate.blocks.contains("gatekeeper"), "{}", gate.blocks);
+            assert!(gate.blocks.contains("`cargo nextest run`"), "{}", gate.blocks);
+        }
+        let mini = Rules::resolve(&cfg, "none", "impl", "mini");
+        assert!(!mini.deny.iter().any(|d| d.cmd() == "just gate"));
+        assert!(mini.deny.iter().any(|d| d.cmd() == "just check"));
+        let off: Config = toml::from_str("[limits]\ndeny_commands = []\n").unwrap();
+        assert!(!of(&off, "none", "impl").iter().any(|r| r.id == "NO_FULL_GATE"));
     }
 
     #[test]
