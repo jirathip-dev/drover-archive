@@ -76,6 +76,9 @@ impl Runner for Tape<'_> {
     fn machine(&self) -> Option<&str> {
         self.r.and_then(Runner::machine)
     }
+    fn limits(&self) -> &crate::config::Limits {
+        self.r.map_or(crate::config::Limits::fallback(), Runner::limits)
+    }
 }
 
 fn lines(rows: &Rows) -> Lines {

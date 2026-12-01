@@ -180,6 +180,9 @@ impl Runner for Snap<'_> {
     fn shed(&self) -> Option<crate::shed::Shed> {
         self.r.shed()
     }
+    fn limits(&self) -> &crate::config::Limits {
+        self.r.limits()
+    }
 }
 
 /// The board's lanes: every host's shed sessions joined with the log.

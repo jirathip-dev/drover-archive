@@ -73,7 +73,7 @@ fn every_ssh_drover_starts_is_bounded_by_a_deadline() {
     let call = &call[..call.find("\n    fn ").unwrap()];
     let remote = call.split_once("        };\n").unwrap().1;
     assert!(
-        remote.contains("crate::config::limits().ssh_call_secs")
+        remote.contains("self.r.limits().ssh_call_secs")
             && !remote.contains("self.r.run(")
             && !remote.contains("self.r.run_in("),
         "Pass::call runs every remote call with its own limit, else the ssh_call_secs deadline"

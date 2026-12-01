@@ -82,7 +82,7 @@ fn setup(name: &str, extra: &str, threads: &[&str]) -> (drover::Ctx, FakeShed) {
         ("auth", "BTBZMqHH6r4Tts7J_aSIgg".into()),
     ];
     let f = f.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-    webpush::subscribe(&c.state, &f, "Mac", 1, None).unwrap();
+    webpush::subscribe((&c.state, &c.limits()), &f, "Mac", 1, None).unwrap();
     as_owner();
     for t in threads {
         assert_eq!(run(&c, &Fake::default(), &["thread", "new", "sendmeter", t]).0, 0);

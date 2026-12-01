@@ -1,3 +1,4 @@
+use crate::config::Limits;
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 use std::process::Command;
@@ -58,7 +59,7 @@ pub trait Runner: Sync {
     fn attached_until(&self, prog: &str, args: &[String], limit: Duration, stop: &dyn Fn() -> bool) -> Result<i32> {
         use std::os::unix::process::{CommandExt, ExitStatusExt};
         let start = || Ok(here(&mut Command::new(prog)).args(args).process_group(0).spawn()?);
-        match settle_until(None, limit, stop, start)? {
+        match settle_until(None, (limit, self.limits().poll_millis), stop, start)? {
             Ended::Exited(st) => Ok(st.code().or(st.signal().map(|s| 128 + s)).unwrap_or(1)),
             Ended::TimedOut | Ended::Busy => Ok(124),
         }
@@ -71,6 +72,9 @@ pub trait Runner: Sync {
     }
     fn recheck(&self) -> bool {
         false
+    }
+    fn limits(&self) -> &Limits {
+        Limits::fallback()
     }
     fn stream(&self, prog: &str, args: &[String], input: &str) -> Result<Box<dyn std::io::Read + Send>> {
         Real::stream(prog, args, input)
@@ -172,9 +176,119 @@ pub fn not_found(o: &Result<Out>) -> bool {
     }
 }
 
+/// The host's own processes, under the default limits.
 pub struct Real;
 
+/// The host's own processes, under `.0`'s disk and poll limits.
+pub struct Bounded(pub Limits);
+
+impl Bounded {
+    /// The runner of a process whose config is `ctx`'s: its `[limits]`, else the defaults.
+    pub fn of(ctx: &crate::Ctx) -> Bounded {
+        Bounded(ctx.limits().as_ref().clone())
+    }
+}
+
+/// A command's runner under its loaded config: its `[limits]`, and its shed where the runner has none.
+pub struct Configured<'a> {
+    r: &'a dyn Runner,
+    limits: Limits,
+    shed: Option<crate::shed::Shed>,
+}
+
+impl<'a> Configured<'a> {
+    /// `r` under `cfg`, `ctx`'s state database tuned to its limits too.
+    pub fn of(ctx: &crate::Ctx, r: &'a dyn Runner, cfg: &crate::config::Config) -> Self {
+        crate::db::tune(&ctx.state, &cfg.limits);
+        let shed = r.shed().or_else(|| cfg.shed());
+        Configured {
+            r,
+            limits: cfg.limits.clone(),
+            shed,
+        }
+    }
+}
+
+impl Runner for Configured<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> Result<Out> {
+        self.r.run(prog, args)
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> Result<Out> {
+        self.r.run_in(prog, args, input)
+    }
+    fn run_for(&self, prog: &str, args: &[String], input: &str, limit: Duration) -> Result<Out> {
+        self.r.run_for(prog, args, input, limit)
+    }
+    fn run_until(&self, prog: &str, args: &[String], input: &str, limit: Duration, until: &Until) -> Result<Out> {
+        self.r.run_until(prog, args, input, limit, until)
+    }
+    fn sleep(&self, secs: u64) {
+        self.r.sleep(secs);
+    }
+    fn detach(&self, exe: &str, args: &[String], log: &std::path::Path) -> Result<u32> {
+        self.r.detach(exe, args, log)
+    }
+    fn attached(&self, prog: &str, args: &[String]) -> Result<i32> {
+        self.r.attached(prog, args)
+    }
+    fn attached_until(&self, prog: &str, args: &[String], limit: Duration, stop: &dyn Fn() -> bool) -> Result<i32> {
+        self.r.attached_until(prog, args, limit, stop)
+    }
+    fn shed(&self) -> Option<crate::shed::Shed> {
+        self.shed.clone()
+    }
+    fn machine(&self) -> Option<&str> {
+        self.r.machine()
+    }
+    fn recheck(&self) -> bool {
+        self.r.recheck()
+    }
+    fn stream(&self, prog: &str, args: &[String], input: &str) -> Result<Box<dyn std::io::Read + Send>> {
+        self.r.stream(prog, args, input)
+    }
+    fn pipe(&self, prog: &str, args: &[String]) -> Result<Duplex> {
+        self.r.pipe(prog, args)
+    }
+    fn secret(&self, svc: &str) -> Result<Option<String>> {
+        self.r.secret(svc)
+    }
+    fn set_secret(&self, svc: &str, value: Option<&str>) -> Result<()> {
+        self.r.set_secret(svc, value)
+    }
+    fn limits(&self) -> &Limits {
+        &self.limits
+    }
+}
+
 impl Runner for Real {
+    fn run(&self, prog: &str, args: &[String]) -> Result<Out> {
+        within(Limits::fallback(), prog, args, b"", limit(prog, args), &Until::NEVER)
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> Result<Out> {
+        within(
+            Limits::fallback(),
+            prog,
+            args,
+            input.as_bytes(),
+            limit(prog, args),
+            &Until::NEVER,
+        )
+    }
+    fn run_for(&self, prog: &str, args: &[String], input: &str, limit: Duration) -> Result<Out> {
+        within(Limits::fallback(), prog, args, input.as_bytes(), limit, &Until::NEVER)
+    }
+    fn run_until(&self, prog: &str, args: &[String], input: &str, limit: Duration, until: &Until) -> Result<Out> {
+        within(Limits::fallback(), prog, args, input.as_bytes(), limit, until)
+    }
+    fn detach(&self, exe: &str, args: &[String], log: &std::path::Path) -> Result<u32> {
+        detach(exe, args, log)
+    }
+}
+
+impl Runner for Bounded {
+    fn limits(&self) -> &Limits {
+        &self.0
+    }
     fn run(&self, prog: &str, args: &[String]) -> Result<Out> {
         self.run_in(prog, args, "")
     }
@@ -188,19 +302,23 @@ impl Runner for Real {
         self.within(prog, args, input.as_bytes(), limit, until)
     }
     fn detach(&self, exe: &str, args: &[String], log: &std::path::Path) -> Result<u32> {
-        let log = std::fs::File::options().create(true).append(true).open(log)?;
-        let mut c = Command::new(exe);
-        here(&mut c)
-            .args(args)
-            .stdin(std::process::Stdio::null())
-            .stdout(log.try_clone()?)
-            .stderr(log);
-        drover_sys::new_session(&mut c);
-        let mut child = c.spawn().with_context(|| format!("cannot run {exe}"))?;
-        let pid = child.id();
-        std::thread::spawn(move || child.wait());
-        Ok(pid)
+        detach(exe, args, log)
     }
+}
+
+fn detach(exe: &str, args: &[String], log: &std::path::Path) -> Result<u32> {
+    let log = std::fs::File::options().create(true).append(true).open(log)?;
+    let mut c = Command::new(exe);
+    here(&mut c)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log);
+    drover_sys::new_session(&mut c);
+    let mut child = c.spawn().with_context(|| format!("cannot run {exe}"))?;
+    let pid = child.id();
+    std::thread::spawn(move || child.wait());
+    Ok(pid)
 }
 
 struct Streamed(std::process::Child, std::process::ChildStdout);
@@ -263,75 +381,89 @@ impl Real {
         let out = c.stdout.take().context("stdout")?;
         Ok(Box::new(Streamed(c, out)))
     }
+}
+
+impl Real {
     /// `run_in` with bytes on stdin, killed (exit 124) once `limit` has passed or `until` stops it.
     pub fn within(&self, prog: &str, args: &[String], input: &[u8], limit: Duration, until: &Until) -> Result<Out> {
-        use std::io::Write;
-        use std::process::Stdio;
-        debug_assert!(!in_request(), "#859: `{prog}` started on a board request");
-        let args = &plain(prog, args)[..];
-        let dir = args.iter().position(|a| a == "-C").and_then(|i| args.get(i + 1));
-        let fail = |why: String| {
-            let stderr = format!("{prog} {}: {why}", args.join(" "));
-            Ok(Out {
-                code: 124,
-                stderr,
-                ..Out::default()
-            })
-        };
-        if let Some(dir) = dir.filter(|d| hung(d, probe_wait(), list)) {
-            return Ok(Out {
-                code: 124,
-                stderr: format!("{dir} is on a disk that is not answering: {}", listed(dir)),
-                ..Out::default()
-            });
-        }
-        let (mut pipes, mut pid) = (None, None);
-        let end = crate::clock::instant() + limit;
-        let start = || {
-            use std::os::unix::process::CommandExt;
-            let mut c = here(&mut Command::new(prog))
-                .args(args)
-                .envs(until.env)
-                .process_group(0)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .with_context(|| format!("cannot run {prog}"))?;
-            pid = Some(c.id());
-            running().insert(c.id());
-            let _ = c.stdin.take().map(|mut s| s.write_all(input));
-            pipes = Some((drain(c.stdout.take()), drain(c.stderr.take())));
-            Ok(c)
-        };
-        let ended = settle_until(dir.map(String::as_str), limit, until.stop, start);
-        if let Some(p) = pid {
-            running().remove(&p);
-        }
-        let ended = ended?;
-        let text = |b: std::sync::mpsc::Receiver<Vec<u8>>| {
-            let left = end.saturating_duration_since(crate::clock::instant());
-            let v = b.recv_timeout(left).ok()?;
-            Some(String::from_utf8_lossy(&v).into_owned())
-        };
-        match ended {
-            Ended::Exited(st) => {
-                let (so, se) = pipes.context("pipes")?;
-                match (text(so), text(se)) {
-                    (Some(stdout), Some(stderr)) => Ok(Out {
-                        code: st.code().unwrap_or(-1),
-                        stdout,
-                        stderr,
-                    }),
-                    _ => fail(format!("it ended, but its output stayed open past {limit:?}")),
-                }
+        within(Limits::fallback(), prog, args, input, limit, until)
+    }
+}
+
+impl Bounded {
+    /// `run_in` with bytes on stdin, killed (exit 124) once `limit` has passed or `until` stops it.
+    pub fn within(&self, prog: &str, args: &[String], input: &[u8], limit: Duration, until: &Until) -> Result<Out> {
+        within(&self.0, prog, args, input, limit, until)
+    }
+}
+
+fn within(l: &Limits, prog: &str, args: &[String], input: &[u8], limit: Duration, until: &Until) -> Result<Out> {
+    use std::io::Write;
+    use std::process::Stdio;
+    debug_assert!(!in_request(), "#859: `{prog}` started on a board request");
+    let args = &plain(prog, args)[..];
+    let dir = args.iter().position(|a| a == "-C").and_then(|i| args.get(i + 1));
+    let fail = |why: String| {
+        let stderr = format!("{prog} {}: {why}", args.join(" "));
+        Ok(Out {
+            code: 124,
+            stderr,
+            ..Out::default()
+        })
+    };
+    if let Some(dir) = dir.filter(|d| hung(l, d, probe_wait(l), list)) {
+        return Ok(Out {
+            code: 124,
+            stderr: format!("{dir} is on a disk that is not answering: {}", listed(dir)),
+            ..Out::default()
+        });
+    }
+    let (mut pipes, mut pid) = (None, None);
+    let end = crate::clock::instant() + limit;
+    let start = || {
+        use std::os::unix::process::CommandExt;
+        let mut c = here(&mut Command::new(prog))
+            .args(args)
+            .envs(until.env)
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .with_context(|| format!("cannot run {prog}"))?;
+        pid = Some(c.id());
+        running().insert(c.id());
+        let _ = c.stdin.take().map(|mut s| s.write_all(input));
+        pipes = Some((drain(c.stdout.take()), drain(c.stderr.take())));
+        Ok(c)
+    };
+    let ended = settle_until(dir.map(String::as_str), (limit, l.poll_millis), until.stop, start);
+    if let Some(p) = pid {
+        running().remove(&p);
+    }
+    let ended = ended?;
+    let text = |b: std::sync::mpsc::Receiver<Vec<u8>>| {
+        let left = end.saturating_duration_since(crate::clock::instant());
+        let v = b.recv_timeout(left).ok()?;
+        Some(String::from_utf8_lossy(&v).into_owned())
+    };
+    match ended {
+        Ended::Exited(st) => {
+            let (so, se) = pipes.context("pipes")?;
+            match (text(so), text(se)) {
+                (Some(stdout), Some(stderr)) => Ok(Out {
+                    code: st.code().unwrap_or(-1),
+                    stdout,
+                    stderr,
+                }),
+                _ => fail(format!("it ended, but its output stayed open past {limit:?}")),
             }
-            Ended::TimedOut => {
-                dir.inspect(|d| sicken(d));
-                fail(format!("no answer in {limit:?}"))
-            }
-            Ended::Busy => fail(format!("an earlier call on {} has not ended", dir.map_or("", |d| d))),
         }
+        Ended::TimedOut => {
+            dir.inspect(|d| sicken(d));
+            fail(format!("no answer in {limit:?}"))
+        }
+        Ended::Busy => fail(format!("an earlier call on {} has not ended", dir.map_or("", |d| d))),
     }
 }
 
@@ -380,13 +512,13 @@ pub fn limit(prog: &str, args: &[String]) -> Duration {
 }
 
 /// How long a folder's listing may take before its disk counts as not answering (`disk_probe_secs`).
-pub fn probe_wait() -> Duration {
-    Duration::from_secs(crate::config::limits().disk_probe_secs)
+pub fn probe_wait(l: &Limits) -> Duration {
+    Duration::from_secs(l.disk_probe_secs)
 }
 
 /// `dir` listed within `disk_probe_secs` (`hung`'s probe); a dead disk's root is skipped for the pass.
-pub fn answers(dir: &std::path::Path) -> bool {
-    !hung(&dir.to_string_lossy(), probe_wait(), list)
+pub fn answers(l: &Limits, dir: &std::path::Path) -> bool {
+    !hung(l, &dir.to_string_lossy(), probe_wait(l), list)
 }
 
 fn listed(dir: &str) -> String {
@@ -400,14 +532,6 @@ fn listed(dir: &str) -> String {
         }
         _ => format!("a call on its disk ran out of time; cpu idle {idle}"),
     }
-}
-
-fn sick_for() -> Duration {
-    Duration::from_secs(crate::config::limits().disk_sick_secs)
-}
-
-fn poll() -> Duration {
-    Duration::from_millis(crate::config::limits().poll_millis)
 }
 
 fn list(dir: &str) -> Option<u64> {
@@ -468,10 +592,11 @@ fn mark(dev: u64) -> Option<std::path::PathBuf> {
     )
 }
 
-fn is_sick(dev: u64) -> bool {
-    let fresh = |t: std::time::SystemTime| t.elapsed().is_ok_and(|e| e < sick_for());
+fn is_sick(l: &Limits, dev: u64) -> bool {
+    let sick_for = Duration::from_secs(l.disk_sick_secs);
+    let fresh = |t: std::time::SystemTime| t.elapsed().is_ok_and(|e| e < sick_for);
     dev != 0
-        && (sick().get(&dev).is_some_and(|t| t.elapsed() < sick_for())
+        && (sick().get(&dev).is_some_and(|t| t.elapsed() < sick_for)
             || mark(dev)
                 .and_then(|p| p.metadata().ok()?.modified().ok())
                 .is_some_and(fresh))
@@ -491,7 +616,7 @@ pub fn sicken(dir: &str) {
 }
 
 /// Whether `dir`'s disk has stopped answering: `probe(dir)` (its disk and a listing) runs on its own thread and must finish within `wait`, or within `disk_hung_secs` of its start while the host is over its load limit. A probe still running is never repeated: the folder stays hung, with no new thread, until it ends. A folder whose disk `sicken` marked is hung; one that answered is otherwise trusted for a minute.
-pub fn hung(dir: &str, wait: Duration, probe: impl FnOnce(&str) -> Option<u64> + Send + 'static) -> bool {
+pub fn hung(l: &Limits, dir: &str, wait: Duration, probe: impl FnOnce(&str) -> Option<u64> + Send + 'static) -> bool {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     use std::sync::Arc;
     let (done, dev, at, end) = {
@@ -500,12 +625,12 @@ pub fn hung(dir: &str, wait: Duration, probe: impl FnOnce(&str) -> Option<u64> +
             if !p.done.get() {
                 let (done, dev, at, end) = (p.done.clone(), p.dev.clone(), p.at, p.end);
                 drop(m);
-                return hangs_past(&done, &dev, at, end);
+                return hangs_past(l, &done, &dev, (at, end));
             }
-            if is_sick(p.dev.load(Relaxed)) {
+            if is_sick(l, p.dev.load(Relaxed)) {
                 return true;
             }
-            if p.at.elapsed() < Duration::from_secs(crate::config::limits().disk_trust_secs) {
+            if p.at.elapsed() < Duration::from_secs(l.disk_trust_secs) {
                 return false;
             }
         }
@@ -528,25 +653,25 @@ pub fn hung(dir: &str, wait: Duration, probe: impl FnOnce(&str) -> Option<u64> +
         v.store(probe(&owned).unwrap_or(0), Relaxed);
         d.set();
     });
-    hangs_past(&done, &dev, at, end)
+    hangs_past(l, &done, &dev, (at, end))
 }
 
-fn hangs_past(done: &Done, dev: &std::sync::atomic::AtomicU64, at: Instant, end: Instant) -> bool {
-    let never = at + Duration::from_secs(crate::config::limits().disk_hung_secs);
-    let end = if crate::host::loaded() { end.max(never) } else { end };
-    !done.by(end) || is_sick(dev.load(std::sync::atomic::Ordering::Relaxed))
+fn hangs_past(l: &Limits, done: &Done, dev: &std::sync::atomic::AtomicU64, (at, end): (Instant, Instant)) -> bool {
+    let never = at + Duration::from_secs(l.disk_hung_secs);
+    let end = if crate::host::loaded(l) { end.max(never) } else { end };
+    !done.by(end) || is_sick(l, dev.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 /// `path`'s bytes for a request thread (serve's screenshots, designs, thread files), within `PROBE`: a `TimedOut` error when its folder is hung, an earlier read of it has not ended, or this one takes too long, which marks the folder's disk. The stuck read keeps its own thread, and holds the path until it ends.
-pub fn read_file(path: impl AsRef<std::path::Path>) -> std::io::Result<Vec<u8>> {
+pub fn read_file(l: &Limits, path: impl AsRef<std::path::Path>) -> std::io::Result<Vec<u8>> {
     let path = path.as_ref().to_path_buf();
     let late = || std::io::Error::new(std::io::ErrorKind::TimedOut, format!("{}: no answer", path.display()));
-    let end = crate::clock::instant() + probe_wait();
+    let end = crate::clock::instant() + probe_wait(l);
     let dir = path
         .parent()
         .map(|d| d.to_string_lossy().into_owned())
         .unwrap_or_default();
-    if hung(&dir, probe_wait(), list) {
+    if hung(l, &dir, probe_wait(l), list) {
         return Err(late());
     }
     let claim = Claim::take(&path.to_string_lossy(), end).ok_or_else(late)?;
@@ -650,12 +775,12 @@ impl Drop for Claim {
 
 /// `start` a call on `key` (None: no path) and watch it up to `limit`. At the limit its child is killed and abandoned, never waited on, and the caller gets `TimedOut` even when the child cannot die. No second call on `key` starts while one is in flight: it waits for it (within its own limit), or is `Busy` at once while an abandoned one lives.
 pub fn settle<P: Proc>(key: Option<&str>, limit: Duration, start: impl FnOnce() -> Result<P>) -> Result<Ended> {
-    settle_until(key, limit, &|| false, start)
+    settle_until(key, (limit, Limits::fallback().poll_millis), &|| false, start)
 }
 
 fn settle_until<P: Proc>(
     key: Option<&str>,
-    limit: Duration,
+    (limit, poll_millis): (Duration, u64),
     quit: &dyn Fn() -> bool,
     start: impl FnOnce() -> Result<P>,
 ) -> Result<Ended> {
@@ -666,7 +791,8 @@ fn settle_until<P: Proc>(
         c => c.flatten(),
     };
     let mut c = start()?;
-    let mut step = poll() / 32;
+    let poll = Duration::from_millis(poll_millis);
+    let mut step = poll / 32;
     while let Some(left) = end
         .checked_duration_since(crate::clock::instant())
         .filter(|d| !d.is_zero())
@@ -678,7 +804,7 @@ fn settle_until<P: Proc>(
             break;
         }
         crate::clock::sleep(step.min(left));
-        step = (step * 2).min(poll());
+        step = (step * 2).min(poll);
     }
     c.kill().ok();
     if let Some(cl) = &claim {

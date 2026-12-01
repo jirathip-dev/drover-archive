@@ -151,7 +151,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
         let s = root.to_string_lossy();
         let was = |e: &&Event| e.str("root") == Some(&s) && matches!(e.kind.as_str(), "root-hung" | "root-answers");
         let last = events.iter().rev().find(was);
-        let hung = !crate::runner::answers(&root);
+        let hung = !crate::runner::answers(&cfg.limits, &root);
         if hung != last.is_some_and(|e| e.kind == "root-hung") {
             let (kind, how) = if hung {
                 ("root-hung", "not answering")
@@ -843,7 +843,7 @@ pub fn clean_all(
     let mut fresh = std::collections::BTreeSet::new();
     let revs: Vec<Event> = (cfg.fleet.iter().filter(|(n, _)| fleet.is_none_or(|f| f == n.as_str())))
         .flat_map(|(name, f)| {
-            let dirs = (crate::runner::answers(&ctx.worktrees))
+            let dirs = (crate::runner::answers(&cfg.limits, &ctx.worktrees))
                 .then(|| std::fs::read_dir(ctx.worktrees.join(f.repo_name())))
                 .into_iter()
                 .flatten()

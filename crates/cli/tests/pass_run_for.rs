@@ -32,9 +32,9 @@ impl Runner for SlowCheck {
 
 #[test]
 fn a_remote_run_for_past_ssh_call_secs_keeps_its_limit_and_its_host() {
-    let call = Duration::from_secs(drover::config::limits().ssh_call_secs);
+    let call = Duration::from_secs(drover::config::Limits::fallback().ssh_call_secs);
     assert!(call < TAKES);
-    let gate = Duration::from_secs(drover::config::limits().gate_check_minutes * 60);
+    let gate = Duration::from_secs(drover::config::Limits::fallback().gate_check_minutes * 60);
     let ssh = SlowCheck::default();
     let pass = Pass::fast(&ssh);
     let on = On::new(&pass, Some("boat"));

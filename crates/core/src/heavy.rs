@@ -303,7 +303,7 @@ impl Args {
             got(me);
             r.attached("bash", &["-c".into(), me.cmd.clone()])
         };
-        run_with(dir, me, (self.max, self.wait), &|| None, late, exec)
+        run_with(dir, me, (self.max, self.wait), &|| None, late, exec, r.limits())
     }
 }
 
@@ -383,7 +383,7 @@ pub fn run(
     late: impl FnOnce(&Ticket, &str) -> Option<i32>,
 ) -> Result<i32> {
     let exec = |me: &Ticket| r.attached("bash", &["-c".into(), me.cmd.clone()]);
-    run_with(dir, me, (max, wait_minutes), busy, late, exec)
+    run_with(dir, me, (max, wait_minutes), busy, late, exec, r.limits())
 }
 
 fn waited(mark: char) {
@@ -401,6 +401,7 @@ fn run_with(
     busy: &dyn Fn() -> Option<String>,
     late: impl FnOnce(&Ticket, &str) -> Option<i32>,
     exec: impl FnOnce(&Ticket) -> Result<i32>,
+    limits: &crate::config::Limits,
 ) -> Result<i32> {
     waited('w');
     std::fs::create_dir_all(dir)?;
@@ -418,7 +419,6 @@ fn run_with(
     };
     save(&mut mine, &me)?;
     guard.unlock()?;
-    let limits = crate::config::limits();
     let mut late = Some(late);
     loop {
         guard.lock()?;
@@ -496,14 +496,14 @@ pub fn hold(ctx: &crate::Ctx, r: &dyn crate::runner::Runner, wait: u64, cmd: &[S
         Some(75)
     };
     let exec = |me: &Ticket| {
-        let limits = crate::config::limits();
-        let w = crate::gate_clock::Watch::new(&limits, &crate::gate_clock::local_load, None);
+        let limits = r.limits();
+        let w = crate::gate_clock::Watch::new(limits, &crate::gate_clock::local_load, None);
         let args = ["-c".into(), me.cmd.clone()];
-        let code = r.attached_until("bash", &args, crate::gate_clock::backstop(&limits, 0), &|| w.stop())?;
+        let code = r.attached_until("bash", &args, crate::gate_clock::backstop(limits, 0), &|| w.stop())?;
         if code == 124 && w.stopped() {
             crate::stderr!("drover hold: {}", w.why());
         }
         Ok(code)
     };
-    run_with(&dir, me, (max, wait), &busy, late, exec)
+    run_with(&dir, me, (max, wait), &busy, late, exec, r.limits())
 }

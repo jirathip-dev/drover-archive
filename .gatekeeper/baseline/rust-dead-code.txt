@@ -129,7 +129,6 @@ crates/core/src/hosts.rs: pub fn on_account: no other crate names it
 crates/core/src/hosts.rs: pub fn rehome: no other crate names it
 crates/core/src/hosts.rs: pub fn shed_row: no other crate names it
 crates/core/src/hosts.rs: pub fn slots_line: no other crate names it
-crates/core/src/hosts.rs: pub fn sshd_step: no other crate names it
 crates/core/src/hosts.rs: pub fn working_full: no other crate names it
 crates/core/src/hosts.rs: pub fn write_private: no other crate names it
 crates/core/src/hosts/probe.rs: pub fn why_down: no other crate names it
@@ -207,7 +206,6 @@ crates/core/src/roots.rs: pub const DEFAULT: no other crate names it
 crates/core/src/roots.rs: pub fn clone_warm_on: no other crate names it
 crates/core/src/roots.rs: pub fn hung_now: no other crate names it
 crates/core/src/roots.rs: pub fn hung_under: no other crate names it
-crates/core/src/runner.rs: pub fn kill_running: no other crate names it
 crates/core/src/runner.rs: pub fn not_found: no other crate names it
 crates/core/src/secret.rs: pub fn name_ok: no other crate names it
 crates/core/src/secret.rs: pub fn secrets_left: no other crate names it

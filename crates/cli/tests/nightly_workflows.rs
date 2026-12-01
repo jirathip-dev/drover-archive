@@ -14,6 +14,8 @@ every = "off"
 every = "off"
 [job.nightly]
 every = "off"
+[job.gatekeeper]
+every = "off"
 [fleet.sendmeter.job.nightly]
 every = "1h"
 "#;
