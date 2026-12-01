@@ -699,7 +699,7 @@ struct RealPs(Fake);
 impl drover::runner::Runner for RealPs {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
         if matches!(prog, "ps" | "kill") {
-            return drover::runner::Real::default().run(prog, args);
+            return drover::runner::Real.run(prog, args);
         }
         self.0.run(prog, args)
     }

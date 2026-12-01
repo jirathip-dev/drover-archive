@@ -190,7 +190,7 @@ fn post(l: &crate::config::Limits, s: &Sub, k: &SecretKey, sub: &str, body: &[u8
         "TTL: 86400",
         &s.endpoint,
     ]);
-    let o = crate::runner::Real(l.clone()).within(
+    let o = crate::runner::Bounded(l.clone()).within(
         "curl",
         &args,
         body,

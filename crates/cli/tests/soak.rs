@@ -17,7 +17,7 @@ struct Leaky(Mutex<Vec<Vec<u8>>>);
 impl Runner for Leaky {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
         self.0.lock().unwrap().push(vec![7; 1 << 20]);
-        Real::default().run(prog, args)
+        Real.run(prog, args)
     }
 }
 
@@ -29,7 +29,7 @@ fn soak_child() {
     };
     let ctx = drover::Ctx::from_env();
     let leaky = Leaky(Mutex::default());
-    let r: &dyn Runner = if mode == "leak" { &leaky } else { &Real::default() };
+    let r: &dyn Runner = if mode == "leak" { &leaky } else { &Real };
     drover::hooks::board(&ctx, r, "127.0.0.1:0", false, true).unwrap();
 }
 

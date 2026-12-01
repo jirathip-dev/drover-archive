@@ -203,7 +203,7 @@ impl drover::runner::Runner for RealGit {
                 stderr: "forced".into(),
             });
         }
-        drover::runner::Real::default().run(prog, args)
+        drover::runner::Real.run(prog, args)
     }
 }
 

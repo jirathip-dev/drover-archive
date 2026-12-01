@@ -558,7 +558,7 @@ impl Runner for WtGit {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
         if prog == "git" && args.first().is_some_and(|a| a == "-C") && args.get(1) == Some(&self.1) {
             self.0.calls.borrow_mut().push(format!("git {}", args.join(" ")));
-            return drover::runner::Real::default().run(prog, args);
+            return drover::runner::Real.run(prog, args);
         }
         self.0.run(prog, args)
     }

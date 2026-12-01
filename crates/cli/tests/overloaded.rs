@@ -1,26 +1,26 @@
 mod common;
 use common::*;
 use drover::config::Limits;
-use drover::runner::{argv, hung, Real, Runner};
+use drover::runner::{argv, hung, Bounded, Runner};
 use std::time::Duration;
 
 fn overloaded() -> Limits {
     let d = tmpdir("overloaded");
     let c = ctx(
         &d,
-        &CONFIG.replace("[limits]\n", "[limits]\nmin_cpu_idle = 101.0\ndisk_hung_secs = 4\n"),
+        &CONFIG.replace("[limits]\n", "[limits]\nmin_cpu_idle = 101.0\ndisk_hung_secs = 1\n"),
     );
     drover::config::Config::load(&c.config).unwrap().limits
 }
 
-fn slow_probe(l: &Limits, dir: &str, secs: u64) -> std::thread::JoinHandle<bool> {
+fn slow_probe(l: &Limits, dir: &str, millis: u64) -> std::thread::JoinHandle<bool> {
     let l = l.clone();
     let (began, rx) = std::sync::mpsc::channel();
     let owned = dir.to_string();
     let t = std::thread::spawn(move || {
-        hung(&l, &owned, Duration::from_secs(2), move |d| {
+        hung(&l, &owned, Duration::from_millis(100), move |d| {
             began.send(()).unwrap();
-            std::thread::sleep(Duration::from_secs(secs));
+            std::thread::sleep(Duration::from_millis(millis));
             drop(std::fs::read_dir(d));
             None
         })
@@ -33,8 +33,8 @@ fn slow_probe(l: &Limits, dir: &str, secs: u64) -> std::thread::JoinHandle<bool>
 fn on_an_overloaded_host_a_slow_listing_waits_and_the_git_call_runs() {
     let l = overloaded();
     let dir = tmpdir("overloaded-slow").to_string_lossy().into_owned();
-    let first = slow_probe(&l, &dir, 3);
-    let o = Real(l.clone())
+    let first = slow_probe(&l, &dir, 500);
+    let o = Bounded(l.clone())
         .run("git", &argv(&["-C", &dir, "rev-parse", "--is-inside-work-tree"]))
         .unwrap();
     assert_ne!(o.code, 124, "{o:?}");
@@ -53,11 +53,11 @@ fn on_an_overloaded_host_a_listing_that_never_returns_still_marks_the_disk_not_a
         None
     }));
     assert!(
-        t.elapsed() >= Duration::from_secs(3),
+        t.elapsed() >= Duration::from_secs(1),
         "it waited out the load: {:?}",
         t.elapsed()
     );
-    let o = Real(l.clone())
+    let o = Bounded(l.clone())
         .run("git", &argv(&["-C", &dir, "rev-parse", "--is-inside-work-tree"]))
         .unwrap();
     assert_eq!(o.code, 124, "{o:?}");
@@ -74,7 +74,7 @@ fn the_refusal_names_the_listings_time_and_the_cpu_idle_and_no_command() {
         rx.recv().ok();
         None
     }));
-    let o = Real(l.clone()).run("git", &argv(&["-C", &dir, "status"])).unwrap();
+    let o = Bounded(l.clone()).run("git", &argv(&["-C", &dir, "status"])).unwrap();
     assert_eq!(o.code, 124, "{o:?}");
     assert!(o.stderr.contains("folder listing still running after "), "{}", o.stderr);
     assert!(o.stderr.contains(" s at cpu idle "), "{}", o.stderr);

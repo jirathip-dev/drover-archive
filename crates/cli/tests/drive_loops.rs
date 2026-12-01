@@ -172,19 +172,18 @@ fn a_hung_pass_ends_itself_at_pass_max_secs_and_names_its_step() {
     assert!(ev.iter().all(|e| e.kind != "drive-pass"), "it never finished");
 }
 
-struct SlowGh(
-    Fake,
-    Mutex<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
-);
+struct SlowGh(Fake, std::sync::Once);
 
 impl Runner for SlowGh {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
         if prog == "gh" {
-            let past = drover::clock::left().unwrap_or_default() + Duration::from_secs(1);
-            assert!(
-                self.1.lock().unwrap().1.recv_timeout(past).is_err(),
-                "gh hangs past the deadline"
-            );
+            self.1.call_once(|| {
+                let (_tx, rx) = std::sync::mpsc::channel::<()>();
+                assert!(
+                    rx.recv_timeout(Duration::from_millis(1200)).is_err(),
+                    "the first gh hangs past the deadline"
+                );
+            });
         }
         self.0.run(prog, args)
     }
@@ -200,7 +199,7 @@ fn a_pass_past_pass_max_secs_in_process_returns_124_and_the_process_lives_on() {
     drover::events::append(&c.state, &Event::new(c.now - 60, "sendmeter", Some(12), "spawn", d12)).unwrap();
     let (code, out) = run(
         &c,
-        &SlowGh(Fake::default(), Mutex::new(std::sync::mpsc::channel())),
+        &SlowGh(Fake::default(), std::sync::Once::new()),
         &["drive", "sendmeter"],
     );
     assert_eq!(

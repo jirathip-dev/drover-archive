@@ -634,7 +634,7 @@ fn zstd_append(file: &Path, text: &str) -> Result<()> {
     let (src, part) = (file.with_extension("new"), file.with_extension("part"));
     std::fs::write(&src, text)?;
     let (s, p) = (src.to_string_lossy(), part.to_string_lossy());
-    crate::runner::ok(&crate::runner::Real::default(), "zstd", &["-qf", "--rm", &s, "-o", &p])?;
+    crate::runner::ok(&crate::runner::Real, "zstd", &["-qf", "--rm", &s, "-o", &p])?;
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(file)?;
     f.write_all(&std::fs::read(&part)?)?;
     Ok(std::fs::remove_file(part)?)
@@ -648,7 +648,7 @@ pub fn archived(state: &Path) -> Result<Vec<Event>> {
     files.sort();
     let mut all = vec![];
     for f in files {
-        let text = crate::runner::ok(&crate::runner::Real::default(), "zstd", &["-dcq", &f.to_string_lossy()])?;
+        let text = crate::runner::ok(&crate::runner::Real, "zstd", &["-dcq", &f.to_string_lossy()])?;
         all.extend(events::parse(&text, &f));
     }
     all.sort_by_key(|e| e.seq);

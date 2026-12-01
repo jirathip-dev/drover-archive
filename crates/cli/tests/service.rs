@@ -157,7 +157,7 @@ fn a_service_killed_mid_spawn_leaves_no_stale_state_and_a_new_one_resumes() {
             .reply("git -C", "")
     };
     let cfgv = drover::config::Config::load(&c.config).unwrap();
-    let live = || drover::drive::markers(&c, &cfgv, &drover::runner::Real::default(), false).0;
+    let live = || drover::drive::markers(&c, &cfgv, &drover::runner::Real, false).0;
     let marker = || lease_on(&c, "spawn-sendmeter-1.pending");
 
     let (a, pid_a) = service(&c, &bin, "127.0.0.1:0");

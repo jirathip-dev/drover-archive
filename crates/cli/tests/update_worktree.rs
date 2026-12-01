@@ -11,7 +11,7 @@ impl Runner for Git<'_> {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
         if prog == "git" && args.len() > 1 && args[0] == "-C" && self.1.contains(&args[1]) {
             self.0.calls.borrow_mut().push(format!("git {}", args.join(" ")));
-            return Real::default().run(prog, args);
+            return Real.run(prog, args);
         }
         self.0.run(prog, args)
     }

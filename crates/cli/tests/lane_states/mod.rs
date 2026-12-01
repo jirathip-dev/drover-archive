@@ -195,7 +195,7 @@ fn a_busy_lane_flipping_between_working_and_running_stamps_once() {
             .map(|e| e.str("state").unwrap().to_string())
             .collect::<Vec<_>>()
     };
-    let pass = || drover::session::stamp::intake(&c, &cfg, &drover::runner::Real::default(), &b.shed().wire).unwrap();
+    let pass = || drover::session::stamp::intake(&c, &cfg, &drover::runner::Real, &b.shed().wire).unwrap();
     assert_eq!(pass(), 2);
     assert_eq!(stamps(), ["working", "done"]);
     assert_eq!(pass(), 0, "a pass over the unchanged lane stamps nothing");
@@ -220,7 +220,7 @@ fn a_drive_pass_over_a_busy_lane_now_running_appends_no_lane_state() {
     let live = |status: &str| {
         sessions(&json!([{"name": "sendmeter-impl-12", "labels": lane_labels(), "status": status, "note": "Terminal"}]))
     };
-    let observe = |s| drover::session::stamp::observe(&c, &cfg, &drover::runner::Real::default(), &s).unwrap();
+    let observe = |s| drover::session::stamp::observe(&c, &cfg, &drover::runner::Real, &s).unwrap();
     assert_eq!(observe(live("running")), 0);
     assert_eq!(observe(live("working")), 0);
     assert_eq!(observe(live("done")), 1, "a real change still stamps");
@@ -312,7 +312,7 @@ fn a_busy_stretch_ending_stamps_its_shell_seconds() {
     let cfg = drover::config::Config::load(&c.config).unwrap();
     let pass = |now: u64| {
         let at = drover::Ctx { now, ..c.clone() };
-        drover::session::stamp::intake(&at, &cfg, &drover::runner::Real::default(), &b.shed().wire).unwrap()
+        drover::session::stamp::intake(&at, &cfg, &drover::runner::Real, &b.shed().wire).unwrap()
     };
     assert_eq!(pass(c.now), 1);
     b.lock().events.extend([

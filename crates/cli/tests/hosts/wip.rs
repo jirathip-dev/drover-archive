@@ -12,7 +12,7 @@ impl Runner for RealGit<'_> {
         match line {
             Some(l) if prog == "ssh" => {
                 self.0.r.f.calls.borrow_mut().push(format!("{prog} {}", args.join(" ")));
-                drover::runner::Real::default().run("sh", &drover::runner::argv(&["-c", l]))
+                drover::runner::Real.run("sh", &drover::runner::argv(&["-c", l]))
             }
             _ => self.0.run(prog, args),
         }

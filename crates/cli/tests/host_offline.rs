@@ -208,7 +208,7 @@ fn a_call_is_killed_at_its_limit() {
     use drover::runner::{argv, Real, Until};
     use std::time::{Duration, Instant};
     let t = Instant::now();
-    let o = Real::default()
+    let o = Real
         .within(
             "sh",
             &argv(&["-c", "sleep 30"]),
@@ -223,7 +223,7 @@ fn a_call_is_killed_at_its_limit() {
         t.elapsed() < Duration::from_secs(5),
         "killed at its limit, not after the sleep"
     );
-    let o = Real::default()
+    let o = Real
         .within(
             "sh",
             &argv(&["-c", "echo up"]),

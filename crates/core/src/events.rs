@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::runner::{Real, Runner};
+use crate::runner::{Bounded, Real, Runner};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -193,7 +193,7 @@ pub(crate) fn archives(path: &Path) -> Result<Vec<Event>> {
     gz.sort();
     let mut all = vec![];
     for g in gz {
-        let o = Real::default().run("gzip", &["-dc".into(), g.to_string_lossy().into_owned()])?;
+        let o = Real.run("gzip", &["-dc".into(), g.to_string_lossy().into_owned()])?;
         all.extend(parse(&o.stdout, &g));
     }
     Ok(all)
@@ -427,7 +427,7 @@ fn run_notifier(l: &crate::config::Limits, cmd: &str, payload: &str) -> Result<(
         &format!("exec >/dev/null 2>&1\n{cmd}"),
     ]));
     let secs = l.notify_secs;
-    let o = Real(l.clone()).run_for("env", &args, payload, Duration::from_secs(secs))?;
+    let o = Bounded(l.clone()).run_for("env", &args, payload, Duration::from_secs(secs))?;
     anyhow::ensure!(o.code != 124, "timed out after {secs}s");
     anyhow::ensure!(o.code == 0, "exit {}", o.code);
     Ok(())

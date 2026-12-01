@@ -17,7 +17,7 @@ struct RealShed<'a>(&'a dyn Runner);
 impl Runner for RealShed<'_> {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
         if prog == "shed" && args.first().is_some_and(|a| a == "run") {
-            let o = drover::runner::Real::default().run("sh", &["-c".to_string(), SHED.into()])?;
+            let o = drover::runner::Real.run("sh", &["-c".to_string(), SHED.into()])?;
             if o.code != 0 {
                 return Ok(o);
             }
@@ -113,13 +113,7 @@ fn a_stop_hook_from_a_cleaned_worktree_kicks_from_a_directory_that_exists() {
     let stop = json!({"hook_event_name": "Stop", "session_id": "s"}).to_string();
     let argv = ["drover", "hook", "--role", "rev"].map(String::from).to_vec();
     let mut out = vec![];
-    let code = drover::main_with(
-        argv,
-        &c,
-        &drover::runner::Real::default(),
-        &mut out,
-        &mut stop.as_bytes(),
-    );
+    let code = drover::main_with(argv, &c, &drover::runner::Real, &mut out, &mut stop.as_bytes());
     std::env::remove_var("DROVER_LANE");
     std::env::set_current_dir("/").unwrap();
     assert_eq!(code, 0, "{}", String::from_utf8_lossy(&out));

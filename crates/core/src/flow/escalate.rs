@@ -212,7 +212,7 @@ mod tests {
                 say: String::new(),
             };
             let pass = Pass::test(&self.ctx, "f");
-            escalate(&pass, &self.cfg, &Real::default(), (&self.s, &self.ep()), &step, code).unwrap()
+            escalate(&pass, &self.cfg, &Real, (&self.s, &self.ep()), &step, code).unwrap()
         }
 
         fn count(&self, kind: &str) -> usize {
@@ -311,7 +311,7 @@ mod tests {
             say: String::new(),
         };
         let pass = Pass::test(&fx.ctx, "f");
-        escalate(&pass, &fx.cfg, &Real::default(), (&s, &Episode::default()), &step, None).unwrap();
+        escalate(&pass, &fx.cfg, &Real, (&s, &Episode::default()), &step, None).unwrap();
         assert_eq!(
             (fx.count("needs-decision"), fx.count("needs-human")),
             (1, 1),
@@ -348,15 +348,7 @@ mod tests {
         let mut out = Vec::new();
         let mut go = |by: &str| {
             let ep = fx.ep();
-            settle(
-                &pass,
-                &fx.cfg,
-                &Real::default(),
-                &mut out,
-                (&fx.s, &ep),
-                (ROW, "retry", by),
-            )
-            .unwrap()
+            settle(&pass, &fx.cfg, &Real, &mut out, (&fx.s, &ep), (ROW, "retry", by)).unwrap()
         };
         assert!(go("orchestrator-t1"));
         assert_eq!(fx.ep().tries.get(ROW), None);

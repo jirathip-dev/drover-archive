@@ -293,7 +293,7 @@ struct GitHerdr(Fake);
 impl drover::runner::Runner for GitHerdr {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
         if prog == "git" {
-            return drover::runner::Real::default().run(prog, args);
+            return drover::runner::Real.run(prog, args);
         }
         self.0.run(prog, args)
     }
@@ -474,9 +474,9 @@ impl drover::runner::Runner for TwoHosts<'_> {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
         let line = args.last().map_or("", String::as_str);
         match prog {
-            "git" => drover::runner::Real::default().run(prog, args),
+            "git" => drover::runner::Real.run(prog, args),
             "ssh" if line.starts_with("'date' ") => self.0.run("date", &[]),
-            "ssh" => drover::runner::Real::default().run("sh", &["-c".into(), line.into()]),
+            "ssh" => drover::runner::Real.run("sh", &["-c".into(), line.into()]),
             _ => self.0.run(prog, args),
         }
     }
@@ -495,7 +495,7 @@ impl drover::runner::Runner for TwoHosts<'_> {
         }
         match prog {
             "ssh" if !line.starts_with("'date' ") => {
-                drover::runner::Real::default().run_in("sh", &["-c".into(), line.into()], input)
+                drover::runner::Real.run_in("sh", &["-c".into(), line.into()], input)
             }
             _ => self.run(prog, args),
         }

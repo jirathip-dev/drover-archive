@@ -8,7 +8,7 @@ struct RealGit(Fake);
 impl Runner for RealGit {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
         if prog == "git" {
-            return Real::default().run(prog, args);
+            return Real.run(prog, args);
         }
         self.0.run(prog, args)
     }
@@ -143,7 +143,7 @@ fn lanes_see_history_since_the_baseline_and_drover_and_older_branches_see_all_of
         all,
         "the owner's checkout sees everything"
     );
-    let through = Real::default()
+    let through = Real
         .run("git", &argv(&["-C", wt.to_str().unwrap(), "rev-list", "HEAD"]))
         .unwrap();
     assert_eq!(through.stdout.lines().count(), all, "drover's own git is graft-blind");

@@ -111,7 +111,7 @@ fn gone(
     stamp(ctx, &events, (fleet, issue), agent, d)?;
     let hit = (exit.note.as_deref()).filter(|n| exit.cause == Cause::Limit && super::limit_text(n));
     if let Some((sp, note)) = last_spawn(&events, agent).zip(hit) {
-        crate::hosts::hold_limit(ctx, cfg, &crate::runner::Real(cfg.limits.clone()), sp, note)?;
+        crate::hosts::hold_limit(ctx, cfg, &crate::runner::Bounded(cfg.limits.clone()), sp, note)?;
     } else if exit.cause == Cause::Limit {
         let events = crate::events::working(&ctx.state)?;
         if let Some(sp) = last_spawn(&events, agent).filter(|sp| !crate::hosts::on_account(sp)) {
@@ -174,7 +174,7 @@ pub fn on_event(ctx: &Ctx, cfg: &Config, r: &dyn Runner, w: &crate::shed::Wire, 
                 said: None,
             };
             let said = || {
-                super::transcript::last_words(&crate::runner::Real(cfg.limits.clone()), w, &[&e.name])
+                super::transcript::last_words(&crate::runner::Bounded(cfg.limits.clone()), w, &[&e.name])
                     .pop()
                     .flatten()
             };

@@ -12,7 +12,7 @@ impl Runner for Mixed {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
         if prog == "git" {
             self.0.calls.borrow_mut().push(format!("git {}", args.join(" ")));
-            return Real::default().run(prog, args);
+            return Real.run(prog, args);
         }
         self.0.run(prog, args)
     }

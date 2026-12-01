@@ -12,7 +12,7 @@ fn main() {
     let code = drover::main_with(
         std::env::args().collect(),
         &ctx,
-        &drover::runner::Real::of(&ctx),
+        &drover::runner::Bounded::of(&ctx),
         &mut std::io::stdout(),
         &mut std::io::stdin(),
     );
