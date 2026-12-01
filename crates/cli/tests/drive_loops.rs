@@ -423,46 +423,61 @@ fn drovers_own_cpu_share_over_self_cpu_pct_on_average_alerts_self_cost_and_clear
     assert_eq!(kinds, ["self-cost", "self-cost-ok"], "the old sample left the window");
 }
 
-#[test]
-fn over_the_cpu_budget_files_one_top_of_queue_issue_per_episode_on_drovers_own_fleet() {
-    let t = 1_000_000;
+fn watchdog_ctx(name: &str) -> drover::Ctx {
     let own = "\n[fleet.self]\nrepo = \"jirathip-dev/drover\"\nlocal = \"/tmp/does-not-matter/drover\"\nintegration = \"staging\"\n";
-    let c = ctx(&tmpdir("self-cost-watchdog"), &format!("{CONFIG}{own}"));
+    let c = ctx(&tmpdir(name), &format!("{CONFIG}{own}"));
     std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
-    let hist = c.state.with_file_name("host-history.jsonl");
-    let rows = |rows: &[(u64, f64, f64)]| {
-        let text: String = (rows.iter())
-            .map(|(ts, drive, serve)| {
-                let own = drive + serve;
-                format!("{{\"ts\":{ts},\"host\":\"mini\",\"lanes\":0,\"own_cpu\":{own},\"own_procs\":{{\"drive\":{drive},\"serve\":{serve}}}}}\n")
-            })
-            .collect();
-        std::fs::write(&hist, text).unwrap();
-    };
+    c
+}
+
+fn own_rows(c: &drover::Ctx, rows: &[(u64, f64, f64)]) {
+    let text: String = (rows.iter())
+        .map(|(ts, drive, serve)| {
+            let own = drive + serve;
+            format!("{{\"ts\":{ts},\"host\":\"mini\",\"lanes\":0,\"own_cpu\":{own},\"own_procs\":{{\"drive\":{drive},\"serve\":{serve}}}}}\n")
+        })
+        .collect();
+    std::fs::write(c.state.with_file_name("host-history.jsonl"), text).unwrap();
+}
+
+fn watchdog_issue(n: u64) -> Fake {
+    let url = format!("https://github.com/jirathip-dev/drover/issues/{n}\n");
+    Fake::default().once("gh issue create", 0, &url)
+}
+
+fn check_at(c: &drover::Ctx, f: &Fake, ts: u64) {
+    let (code, out) = run(&at(c, ts), f, &["check"]);
+    assert_eq!(code, 0, "{out}");
+}
+
+fn watchdog_alerts(c: &drover::Ctx) -> Vec<String> {
+    let own = self_cost(c).into_iter().filter(|x| x.1 == "drover");
+    own.map(|x| x.0).collect()
+}
+
+fn self_queue(c: &drover::Ctx) -> Vec<u64> {
+    let events = read(&c.state).unwrap();
+    drover::queue::replay(&events, "self").iter().map(|i| i.issue).collect()
+}
+
+#[test]
+fn over_the_cpu_budget_files_one_top_of_queue_issue_with_the_evidence_and_not_a_second_while_over() {
+    let t = 1_000_000;
+    let c = watchdog_ctx("self-cost-watchdog");
     let pass = |ts: u64, fleet: &str, cpu: f64, mb: u64| {
         let d = serde_json::json!({"secs": cpu + 1.0, "step": "spawns", "step_secs": 2.5, "cpu_secs": cpu, "peak_mb": mb, "actions": [{"step": "start"}]});
         drover::events::append(&c.state, &Event::new(ts, fleet, None, "drive-pass", d)).unwrap();
     };
-    let f = Fake::default().once(
-        "gh issue create",
-        0,
-        "https://github.com/jirathip-dev/drover/issues/77\n",
-    );
+    let f = watchdog_issue(77);
     assert_eq!(run(&c, &f, &["queue", "self", "add", "5"]).0, 0);
     pass(t + 10, "sendmeter", 42.5, 180);
     pass(t + 20, "sendmeter", 3.0, 90);
     pass(t + 30, "self", 12.0, 120);
-    rows(&[(t - 120, 20.0, 5.0), (t + 60, 90.0, 5.0)]);
-    let (code, out) = run(&at(&c, t + 60), &f, &["check"]);
-    assert_eq!(code, 0, "{out}");
-    assert_eq!(f.count("gh issue create"), 1, "{out}");
-    let call = f
-        .calls
-        .borrow()
-        .iter()
-        .find(|l| l.starts_with("gh issue create"))
-        .unwrap()
-        .clone();
+    own_rows(&c, &[(t - 120, 20.0, 5.0), (t + 60, 90.0, 5.0)]);
+    check_at(&c, &f, t + 60);
+    assert_eq!(f.count("gh issue create"), 1);
+    let calls = f.calls.borrow();
+    let call = calls.iter().find(|l| l.starts_with("gh issue create")).unwrap();
     for want in [
         "-R jirathip-dev/drover",
         "watchdog: drover averaged 60% of one core over 10 min (budget 25%)",
@@ -472,34 +487,41 @@ fn over_the_cpu_budget_files_one_top_of_queue_issue_per_episode_on_drovers_own_f
     ] {
         assert!(call.contains(want), "{want:?} not in {call}");
     }
-    let events = read(&c.state).unwrap();
-    let q: Vec<u64> = drover::queue::replay(&events, "self").iter().map(|i| i.issue).collect();
-    assert_eq!(q, [77, 5], "the issue goes on top of the queue");
-    let alerts = |c: &drover::Ctx| self_cost(c).into_iter().filter(|x| x.1 == "drover").count();
-    assert_eq!(alerts(&c), 1, "one alert for the episode");
+    drop(calls);
+    assert_eq!(self_queue(&c), [77, 5], "the issue goes on top of the queue");
+    assert_eq!(watchdog_alerts(&c).len(), 1, "one alert for the episode");
 
-    rows(&[(t + 60, 90.0, 5.0), (t + 300, 80.0, 5.0)]);
-    assert_eq!(run(&at(&c, t + 300), &f, &["check"]).0, 0);
+    own_rows(&c, &[(t + 60, 90.0, 5.0), (t + 300, 80.0, 5.0)]);
+    check_at(&c, &f, t + 300);
     assert_eq!(f.count("gh issue create"), 1, "still over: no second issue");
-    assert_eq!(alerts(&c), 1, "still over: no second alert");
+    assert_eq!(watchdog_alerts(&c).len(), 1, "still over: no second alert");
+}
 
-    rows(&[(t + 1000, 5.0, 1.0)]);
-    assert_eq!(run(&at(&c, t + 1000), &f, &["check"]).0, 0);
-    let kinds: Vec<String> = self_cost(&c)
-        .into_iter()
-        .filter(|x| x.1 == "drover")
-        .map(|x| x.0)
-        .collect();
-    assert_eq!(kinds, ["self-cost", "self-cost-ok"], "back under clears the alert");
+#[test]
+fn back_under_clears_the_watchdog_alert_and_a_new_episode_files_again_once_the_issue_closed() {
+    let t = 1_000_000;
+    let c = watchdog_ctx("self-cost-episodes");
+    let f = watchdog_issue(77);
+    own_rows(&c, &[(t + 60, 90.0, 5.0)]);
+    check_at(&c, &f, t + 60);
+    assert_eq!(f.count("gh issue create"), 1);
+
+    own_rows(&c, &[(t + 1000, 5.0, 1.0)]);
+    check_at(&c, &f, t + 1000);
+    assert_eq!(
+        watchdog_alerts(&c),
+        ["self-cost", "self-cost-ok"],
+        "back under clears the alert"
+    );
     assert_eq!(f.count("gh issue create"), 1, "back under: no issue");
 
-    rows(&[(t + 1000, 5.0, 1.0), (t + 1100, 70.0, 5.0)]);
-    assert_eq!(run(&at(&c, t + 1100), &f, &["check"]).0, 0);
-    assert_eq!(alerts(&c), 3, "a new episode alerts again");
+    own_rows(&c, &[(t + 1000, 5.0, 1.0), (t + 1100, 70.0, 5.0)]);
+    check_at(&c, &f, t + 1100);
+    assert_eq!(watchdog_alerts(&c).len(), 3, "a new episode alerts again");
     assert_eq!(f.count("gh issue create"), 1, "#77 is still open: no second issue");
 
-    rows(&[(t + 1800, 5.0, 1.0)]);
-    assert_eq!(run(&at(&c, t + 1800), &f, &["check"]).0, 0);
+    own_rows(&c, &[(t + 1800, 5.0, 1.0)]);
+    check_at(&c, &f, t + 1800);
     let closed = Event::new(
         t + 1801,
         "self",
@@ -513,17 +535,14 @@ fn over_the_cpu_budget_files_one_top_of_queue_issue_per_episode_on_drovers_own_f
         0,
         "https://github.com/jirathip-dev/drover/issues/78\n",
     );
-    rows(&[(t + 1800, 5.0, 1.0), (t + 1900, 70.0, 5.0)]);
-    let (code, out) = run(&at(&c, t + 1900), &f, &["check"]);
-    assert_eq!(code, 0, "{out}");
+    own_rows(&c, &[(t + 1800, 5.0, 1.0), (t + 1900, 70.0, 5.0)]);
+    check_at(&c, &f, t + 1900);
     assert_eq!(
         f.count("gh issue create"),
         2,
-        "a new episode after #77 closed files a new one: {out}"
+        "a new episode after #77 closed files a new one"
     );
-    let events = read(&c.state).unwrap();
-    let q: Vec<u64> = drover::queue::replay(&events, "self").iter().map(|i| i.issue).collect();
-    assert_eq!(q.first(), Some(&78), "{q:?}");
+    assert_eq!(self_queue(&c).first(), Some(&78));
 }
 
 #[test]

@@ -1651,7 +1651,6 @@ pub struct Row {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub own_cpu: Option<f64>,
     /// `own_cpu` by subcommand (`drive`, `serve`, …), each in percent of one core.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub own_procs: BTreeMap<String, f64>,
     /// MB per `host::groups` group, only while `/live?tab=host` was seen in the last 2 min (else no `ps` walk).
     #[serde(skip_serializing_if = "Option::is_none")]
