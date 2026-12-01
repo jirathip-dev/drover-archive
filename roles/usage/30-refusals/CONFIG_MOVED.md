@@ -1,0 +1,1 @@
+- CONFIG_MOVED: config propose / apply (#2070): fleet.toml is no longer the one the proposal was made from (`--base`'s sha256 at propose, the recorded base at apply); apply names the diff since; copy fleet.toml again and propose anew

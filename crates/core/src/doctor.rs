@@ -168,18 +168,21 @@ fn housekeep(ctx: &Ctx, cfg: &Config, rows: &mut Vec<String>) {
     let fresh = last
         .as_ref()
         .is_some_and(|(at, secs, _)| ctx.now <= at + secs + crate::timer::stuck_secs(cfg));
-    let line = last.map_or("housekeep — never ran".into(), |(at, secs, late)| {
-        let late = if late.is_empty() {
-            String::new()
-        } else {
-            format!(" · past budget: {}", late.join(", "))
-        };
-        format!(
-            "housekeep — ran {} ago, took {secs} s{late}",
-            crate::events::age(ctx.now.saturating_sub(at))
-        )
-    });
-    row(rows, fresh, '✗', &format!("{line} → drover timer install"));
+    let line = last.map_or(
+        "housekeep — never ran → drover timer install".into(),
+        |(at, secs, late)| {
+            let late = if late.is_empty() {
+                " → drover timer install".into()
+            } else {
+                format!(" · past budget: {0} → {0} is past its budget", late.join(", "))
+            };
+            format!(
+                "housekeep — ran {} ago, took {secs} s{late}",
+                crate::events::age(ctx.now.saturating_sub(at))
+            )
+        },
+    );
+    row(rows, fresh, '✗', &line);
 }
 
 fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
