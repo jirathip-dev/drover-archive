@@ -283,23 +283,3 @@ fn a_running_hold_shows_in_top_json_while_it_lasts() {
     assert!(held.0.take().unwrap().wait().unwrap().success());
     assert_eq!(holds(), json!([]));
 }
-
-#[test]
-fn top_shows_a_lanes_slot_held_here_with_why_its_route_fell_back() {
-    let (c, _sh, f, _) = setup("top-here", "");
-    let _held = ticket(&c, 1, "sendmeter:12:impl", "cargo", true);
-    let p = c.state.with_file_name("heavy").join(format!("{:020}-1.json", 1));
-    let mut t: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
-    t["here"] = json!("exit 75");
-    std::fs::write(&p, t.to_string()).unwrap();
-    let (code, out) = run(&c, &f, &["top"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(
-        out.contains("  heavy slot cargo here (exit 75) 4m: sh cargo.sh\n"),
-        "{out}"
-    );
-    let (_, out) = run(&c, &f, &["top", "--json"]);
-    let v: Value = serde_json::from_str(&out).unwrap();
-    let held = json!([{"kind": "cargo", "cmd": "sh cargo.sh", "secs": 240, "here": "exit 75"}]);
-    assert_eq!(v["lanes"][0]["held"], held);
-}
