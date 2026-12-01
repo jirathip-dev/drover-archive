@@ -290,3 +290,41 @@ fn a_supersede_whose_pane_close_times_out_starts_the_new_lane_and_drive_stops_th
         "{closed:?}"
     );
 }
+
+#[test]
+fn a_busy_stretch_ending_stamps_its_shell_seconds() {
+    let ev = |seq: u64, kind: Value| {
+        let mut e = json!({"seq": seq, "name": "sendmeter-impl-12", "labels": lane_labels()});
+        e.as_object_mut().unwrap().extend(kind.as_object().unwrap().clone());
+        e
+    };
+    let b = FakeShed::start(
+        shed::proto::VERSION,
+        vec![
+            ev(1, json!({"event": "turn", "prompt": "# Brief"})),
+            ev(2, json!({"event": "state", "state": "working"})),
+            ev(3, json!({"event": "state", "state": "running", "note": "cargo test"})),
+        ],
+    );
+    let d = tmpdir("shed-shell-secs");
+    let c = ctx(&d, &shed_config(&b, ""));
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    let pass = |now: u64| {
+        let at = drover::Ctx { now, ..c.clone() };
+        drover::session::stamp::intake(&at, &cfg, &drover::runner::Real, &b.shed().wire).unwrap()
+    };
+    assert_eq!(pass(c.now), 1);
+    b.lock().events.extend([
+        ev(4, json!({"event": "state", "state": "working"})),
+        ev(5, json!({"event": "state", "state": "done", "note": "end_turn"})),
+    ]);
+    assert_eq!(pass(c.now + 600), 1);
+    let stamps = drover::events::read(&c.state).unwrap();
+    let got: Vec<_> = stamps
+        .iter()
+        .filter(|e| e.kind == "lane-state")
+        .map(|e| (e.str("state").unwrap(), e.data.get("shell").cloned()))
+        .collect();
+    assert_eq!(got, [("working", None), ("done", Some(json!(600)))]);
+}

@@ -530,13 +530,13 @@ pub struct Args {
 }
 
 impl Args {
-    /// Run it on its route's build machines, else as `who` in slot folder `dir`'s line; `fell` gets a routed run that falls back here.
+    /// Run it on its route's build machines, else as `who` in slot folder `dir`'s line; `fell` gets a routed run that falls back here, `got` the ticket as it runs.
     pub fn run(
         self,
         r: &dyn Runner,
         dir: &Path,
         who: String,
-        fell: impl FnOnce(&Ticket),
+        (fell, got): (impl FnOnce(&Ticket), impl FnOnce(&Ticket)),
         late: impl FnOnce(&Ticket, &str) -> Option<i32>,
     ) -> Result<i32> {
         let mut me = Ticket::new(who, self.kind, self.cmd, self.kind_max);
@@ -547,7 +547,11 @@ impl Args {
             }
             fell(&me);
         }
-        run(r, dir, me, self.max, self.wait, &|| None, late)
+        let exec = |me: &Ticket| {
+            got(me);
+            r.attached("bash", &["-c".into(), me.cmd.clone()])
+        };
+        run_with(dir, me, (self.max, self.wait), &|| None, late, exec)
     }
 }
 

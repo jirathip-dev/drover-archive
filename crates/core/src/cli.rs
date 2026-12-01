@@ -615,7 +615,7 @@ enum Cmd {
         #[arg(long, required = true)]
         jsonl: bool,
     },
-    #[command(about = "Numbers from the event log: `stats land <fleet>`, `stats autonomy <fleet>`")]
+    #[command(about = "Numbers from the event log: `stats land|autonomy <fleet>`, `stats time [<fleet>]`")]
     Stats {
         #[command(subcommand)]
         cmd: crate::autonomy::Stats,
@@ -2348,7 +2348,11 @@ fn heavy(ctx: &Ctx, r: &dyn Runner, a: crate::heavy::Args) -> Result<i32> {
         let d = json!({"kind": t.kind, "cmd": t.cmd, "why": t.here});
         lane_event(ctx, "heavy-here", d);
     };
-    a.run(r, &ctx.state.with_file_name("heavy"), lane, fell, timeout)
+    let got = |t: &crate::heavy::Ticket| match crate::now().saturating_sub(t.since) {
+        0 => {}
+        secs => lane_event(ctx, "heavy-waited", json!({"kind": t.kind, "secs": secs})),
+    };
+    a.run(r, &ctx.state.with_file_name("heavy"), lane, (fell, got), timeout)
 }
 
 fn lane_event(ctx: &Ctx, kind: &str, mut d: serde_json::Value) {
