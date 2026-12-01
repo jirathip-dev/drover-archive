@@ -81,10 +81,7 @@ fn the_host_api_shows_each_root_with_its_state_and_free_space() {
 
 #[test]
 fn the_host_api_gives_each_provider_login_its_vendor_and_no_account() {
-    let c = ctx(
-        &tmpdir("host-vendors"),
-        &(CONFIG.to_string() + "[accounts]\nA = \"A\"\n"),
-    );
+    let c = ctx(&tmpdir("host-vendors"), CONFIG);
     let sh = FakeShed::attached(&c);
     let r = Fake::default();
     let w = sh.on(&r);
@@ -100,7 +97,6 @@ fn the_host_api_gives_each_provider_login_its_vendor_and_no_account() {
     assert_eq!(
         v["vendors"],
         serde_json::json!({
-            "accounts": [],
             "setups": [{"name": "claude", "vendor": "anthropic"}],
         }),
         "gh is no provider's login: {v}"

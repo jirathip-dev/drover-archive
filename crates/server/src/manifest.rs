@@ -1,7 +1,7 @@
 use crate::api::{Manifest, Place, Threads};
 use serde::Serialize;
 
-const ACTIONS: [&str; 30] = [
+const ACTIONS: [&str; 27] = [
     "filter",
     "drive",
     "pause",
@@ -29,12 +29,9 @@ const ACTIONS: [&str; 30] = [
     "host",
     "reap",
     "orphans",
-    "new-issue",
-    "scope-drop",
-    "scope-anyway",
 ];
 
-const DESTRUCTIVE: [&str; 13] = [
+const DESTRUCTIVE: [&str; 12] = [
     "stop",
     "drop",
     "remove-fleet",
@@ -47,7 +44,6 @@ const DESTRUCTIVE: [&str; 13] = [
     "host",
     "reap",
     "orphans",
-    "scope-drop",
 ];
 
 const ATTACH: &str = "http://127.0.0.1:7777";

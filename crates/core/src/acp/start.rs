@@ -83,7 +83,7 @@ pub fn acp_cmd(
     let meta = meta.map(|m| serde_json::from_str(&home(vec![m.to_string()]).remove(0)).unwrap_or(m));
     let own = guard == Guard::Judge;
     let judge = (guard != Guard::Hooked).then(|| term::Judged {
-        cmd: crate::acp::command(ctx),
+        cmd: crate::acp::command(ctx, &agent.keys),
         secs: crate::config::limits().acp_judge_secs,
         env: p.judge_env(),
         model: p.model.clone().filter(|_| own && agent.takes_model),

@@ -553,9 +553,7 @@ pub fn serve_plist(ctx: &Ctx) -> Option<std::path::PathBuf> {
 
 fn serve_plists(ctx: &Ctx) -> Vec<std::path::PathBuf> {
     let agents = std::fs::read_dir(ctx.home.join("Library/LaunchAgents"));
-    let serves = |text: String| {
-        (text.contains("drover") || text.contains("herdsman")) && text.contains("<string>serve</string>")
-    };
+    let serves = |text: String| text.contains("drover") && text.contains("<string>serve</string>");
     let plists = agents.into_iter().flatten().flatten().map(|entry| entry.path());
     let mut found: Vec<_> = plists
         .filter(|plist| std::fs::read_to_string(plist).is_ok_and(serves))
@@ -564,14 +562,15 @@ fn serve_plists(ctx: &Ctx) -> Vec<std::path::PathBuf> {
     found
 }
 
-fn agent_row(ctx: &Ctx, cfg: &Config, events: &[crate::Event], id: &str, version: &str) -> String {
+fn agent_row(ctx: &Ctx, cfg: &Config, events: &[crate::Event], a: &crate::agents::Agent, version: &str) -> String {
+    let id = a.id.as_str();
     let mine = |e: &&crate::Event| e.str("acp") == Some(id);
     let rounds = (events.iter().filter(mine)).filter(|e| e.kind == "spawn" && e.str("guard") != Some("hooked"));
     let unasked: u64 = (events.iter().filter(mine))
         .filter(|e| e.kind == "acp-unasked")
         .filter_map(|e| e.data.get("n")?.as_u64())
         .sum();
-    match crate::acp::probe::latest(events, id, version) {
+    match crate::acp::probe::latest(events, id, version, &a.keys) {
         Some((w, _)) if w == "guarded" => {
             format!(
                 "✓ agent {id} {version} — guarded, {} judged rounds, {unasked} unasked",
@@ -626,7 +625,9 @@ fn shed_rows(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
             continue;
         };
         if named.get(&id).is_some_and(|g| *g != crate::acp::Guard::Hooked) {
-            rows.push(agent_row(ctx, cfg, &events, &id, &i.version));
+            if let Some(a) = agent {
+                rows.push(agent_row(ctx, cfg, &events, a, &i.version));
+            }
         }
         let Some(cmd) = i.cmd.first() else { continue };
         let found = if cmd.contains('/') {

@@ -22,7 +22,7 @@ pub fn scope(ctx: &Ctx, r: &dyn Runner, cwd: Option<&str>, fleet: &str, n: Optio
         .and_then(|n| crate::gh::cached_spec(ctx, fleet, n))
         .unwrap_or_default();
     let root = top.map_or_else(|_| cwd.to_string(), |t| t.trim().to_string());
-    let text = std::fs::read_to_string(crate::repo_path(&Path::new(&root).join(RECIPE))).unwrap_or_default();
+    let text = std::fs::read_to_string(Path::new(&root).join(RECIPE)).unwrap_or_default();
     let allow = Recipe::of(&text, spec.at("body").as_str().unwrap_or_default(), &|_| None).folders;
     crate::hook::Design { root, allow }
 }
@@ -124,7 +124,7 @@ impl Recipe {
             let o = ok(r, "git", &["-C", dir, "show", &format!("{rev}:{p}")]).ok();
             o.filter(|s| !s.is_empty())
         };
-        Recipe::of(&crate::repo_read("design.md", show).unwrap_or_default(), body, &show)
+        Recipe::of(&show(".drover/design.md").unwrap_or_default(), body, &show)
     }
 }
 

@@ -13,5 +13,5 @@ fn empty_values_are_unset() {
     assert_eq!(c.state, h.join(".local/state/drover/events.jsonl"));
     assert_eq!(c.worktrees, h.join(".local/share/drover/work"));
     assert_eq!(c.home, h);
-    assert!(c.hints.is_empty() && !Path::new(&h).exists(), "{:?}", c.hints);
+    assert!(!Path::new(&h).exists());
 }

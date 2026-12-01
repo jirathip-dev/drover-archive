@@ -5,7 +5,7 @@ use anyhow::Result;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-const SPARE: &[&str] = &["shed", "drover", "herdsman", "launchd"];
+const SPARE: &[&str] = &["shed", "drover", "launchd"];
 
 /// `(pid, command, cwd)` of every process `lsof` sees, but `SPARE`, pid 1, this process and its parent.
 pub fn cwds(r: &dyn Runner) -> Vec<(String, String, String)> {
@@ -264,9 +264,7 @@ pub fn lane_cpu(r: &dyn Runner, dirs: &BTreeMap<PathBuf, String>) -> Vec<(String
 
 fn own_cpus(ps: &str, args: &str) -> (f64, Vec<String>, BTreeMap<String, f64>) {
     let procs = procs(ps);
-    let ours: Vec<u64> = (procs.iter().filter(|p| ["drover", "herdsman"].contains(&p.3.as_str())))
-        .map(|p| p.0)
-        .collect();
+    let ours: Vec<u64> = (procs.iter().filter(|p| p.3 == "drover")).map(|p| p.0).collect();
     let (own, mut other): (Vec<_>, Vec<_>) =
         (procs.iter()).partition(|p| ours.contains(&p.0) || p.3 == "cp" && ours.contains(&p.1));
     other.sort_by(|a, b| b.2.total_cmp(&a.2));

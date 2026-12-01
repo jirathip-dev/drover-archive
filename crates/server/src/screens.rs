@@ -97,8 +97,6 @@ pub fn page_places() -> Value {
 mod fleets;
 #[path = "screens_hosts.rs"]
 mod hosts;
-#[path = "screens_scope.rs"]
-mod scope;
 
 const THREAD_ACTIONS: [&str; 11] = [
     "thread-new",
@@ -1316,7 +1314,8 @@ fn groups(now: u64, q: &Q, rows: Vec<(u64, k::Row)>, more: Option<String>) -> Ve
 }
 
 fn events_screen(ctx: &Ctx, q: &Q) -> k::Block {
-    let before = q.get("before").and_then(|b| b.parse().ok()).unwrap_or(ctx.now);
+    let cut: Option<u64> = q.get("before").and_then(|b| b.parse().ok());
+    let before = cut.unwrap_or(ctx.now);
     let picked: Vec<&str> = q.get("kind").map_or("all", String::as_str).split(',').collect();
     let all = picked.contains(&"all") || picked.iter().all(|k| !KINDS.iter().any(|(v, _)| v == k));
     let imp = picked.contains(&"imp");
@@ -1325,7 +1324,7 @@ fn events_screen(ctx: &Ctx, q: &Q) -> k::Block {
     let kinds = ["merged", "verdict", "needs-human", "spawn", "needs-decision"];
     let window = crate::events::since(&ctx.state, &kinds, before.saturating_sub(86_400)).unwrap_or_default();
     let keep = |e: &Event| {
-        e.ts < before
+        cut.is_none_or(|b| e.ts < b)
             && kind_of(&e.kind).is_some_and(|k| all || picked.contains(&k))
             && (!imp || super::words(e, serial(e)).3)
     };

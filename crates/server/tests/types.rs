@@ -205,7 +205,6 @@ fn demo() -> (Ctx, Vec<Event>) {
         exe: "drover".into(),
         now: events.iter().map(|e| e.ts).max().unwrap_or(0) + 60,
         home: d.join("home"),
-        hints: vec![],
     };
     (ctx, events)
 }

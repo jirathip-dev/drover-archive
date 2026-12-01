@@ -122,8 +122,8 @@ pub(crate) fn aliased(mut ev: Event) -> Event {
     if ev.str("from") == Some("conductor") {
         ev.data.insert("from".into(), "orchestrator".into());
     }
-    if let Some(b) = ev.str("by").filter(|b| b.starts_with("conductor-")) {
-        ev.data.insert("by".into(), crate::orchestrator::by(b).into());
+    if let Some(t) = ev.str("by").and_then(|b| b.strip_prefix("conductor-")) {
+        ev.data.insert("by".into(), format!("orchestrator-{t}").into());
     }
     ev
 }
@@ -470,11 +470,13 @@ pub struct IssueState {
 /// Per-issue state, keyed by (fleet, issue).
 pub type States = BTreeMap<(String, u64), IssueState>;
 
-/// The newest `spawn` of `agent` (the lane fold's, for a cached log).
+/// The newest `spawn` of `agent` (by the agent index, for a cached log).
 pub fn last_spawn<'a>(events: &'a [Event], agent: &str) -> Option<&'a Event> {
     let spawn = |e: &&Event| e.kind == "spawn" && e.str("agent") == Some(agent);
     match cached(events) {
-        Some(l) => l.lane_at.iter().rev().filter_map(|i| events.get(*i)).find(spawn),
+        Some(l) => (l.agents.get(agent).into_iter().flatten().rev())
+            .filter_map(|i| events.get(*i))
+            .find(spawn),
         None => events.iter().rfind(spawn),
     }
 }
@@ -987,9 +989,7 @@ pub fn with_states<T>(events: &[Event], f: impl FnOnce(&States) -> T) -> T {
 
 pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
     for e in events {
-        let Some(n) = e.issue.filter(|n| *n != crate::scope::LANE) else {
-            continue;
-        };
+        let Some(n) = e.issue else { continue };
         let new = || IssueState {
             fleet: e.fleet.clone(),
             issue: n,

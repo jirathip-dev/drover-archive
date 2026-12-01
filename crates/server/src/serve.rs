@@ -426,7 +426,6 @@ fn hung_up(s: &TcpStream) -> bool {
 enum Later {
     Thread(Event, String),
     Prompt(Box<lanes::Lane>, String, String),
-    Scope(String),
 }
 
 const JSON: &str = "application/json; charset=utf-8";
@@ -954,9 +953,6 @@ impl<'a> Server<'a> {
             match job {
                 Later::Thread(e, l) => chat::deliver(&c, &self.r, &(e, l)),
                 Later::Prompt(l, fleet, text) => self.tell(&c, &l, &fleet, &text),
-                Later::Scope(fleet) => {
-                    drop(Config::kept(&c).and_then(|cfg| crate::scope::next(&c, &cfg, &self.r, &mut vec![], &fleet)));
-                }
             }
             self.kick.store(true, Relaxed);
         }
@@ -3239,7 +3235,6 @@ fn config_sheet(ctx: &Ctx, cfg: &Config, fleet: &str, fc: &crate::config::Fleet,
         efforts: strs(crate::providers::get(&r.harness).efforts()),
         model_default: r.harness.clone(),
         effort_default: l.effort.clone().unwrap_or_else(|| "none".into()),
-        accounts: vec![],
         mcp: r.mcp.clone(),
     };
     let conductor = fc.role.get("conductor").map(|r| Conductor {

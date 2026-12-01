@@ -272,7 +272,6 @@ mod tests {
             exe: "drover".into(),
             now,
             home: dir.into(),
-            hints: vec![],
         };
         let cfg = crate::config::Config::default();
         let ev = crate::events::working(&state).unwrap_or_default();

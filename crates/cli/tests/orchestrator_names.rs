@@ -25,53 +25,47 @@ fn ev(c: &drover::Ctx, ts: u64, kind: &str, d: Value) {
     append(&c.state, &Event::new(ts, "sendmeter", None, kind, d)).unwrap();
 }
 
-#[test]
-fn the_old_names_load_and_act_the_same_with_one_doctor_line() {
-    let _env = ENV.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let old = format!(
-        "{CONFIG}\n[fleet.sendmeter.role.conductor]\nharness = \"claude\"\nmodel = \"sonnet\"\n\n[conductor]\nallow = [\"design\"]\n"
-    );
-    let cfg = Config::parse(&old).unwrap();
-    let role = &cfg.fleet["sendmeter"].role["orchestrator"];
-    assert_eq!(
-        (role.model.as_deref(), role.default),
-        (Some("sonnet"), false),
-        "role.conductor is the role"
-    );
-    assert!(!cfg.fleet["sendmeter"].role.contains_key("conductor"));
-    assert_eq!(cfg.orchestrator.groups(), ["design"], "[conductor] is [orchestrator]");
-
-    let c = ctx(&tmpdir("orch-old"), &old);
-    let (_, doc) = run(&c, &Fake::default(), &["doctor"]);
-    let lines: Vec<&str> = doc.lines().filter(|l| l.contains("conductor")).collect();
-    assert_eq!(
-        lines,
-        ["! config — [conductor] is renamed (#780): call it [orchestrator] and role.orchestrator; the old names are \
-          read for one release"]
-    );
-    let new = format!("{CONFIG}\n[fleet.sendmeter.role.orchestrator]\nharness = \"claude\"\n");
-    let c2 = ctx(&tmpdir("orch-new"), &new);
-    assert!(!run(&c2, &Fake::default(), &["doctor"]).1.contains("[conductor]"));
-
-    ev(&c, NOW - 300, "thread-new", json!({"thread": "t1", "title": "Grill"}));
+fn old_thread(c: &drover::Ctx) {
+    ev(c, NOW - 300, "thread-new", json!({"thread": "t1", "title": "Grill"}));
     ev(
-        &c,
+        c,
         NOW - 250,
         "conductor-start",
         json!({"thread": "t1", "agent": "conductor-t1", "pane": "w1:p1"}),
     );
     ev(
-        &c,
+        c,
         NOW - 240,
         "thread-msg",
         json!({"thread": "t1", "from": "conductor", "text": "Hi"}),
     );
     ev(
-        &c,
+        c,
         NOW - 230,
         "conductor-sleep",
         json!({"thread": "t1", "agent": "conductor-t1", "why": "idle"}),
     );
+}
+
+#[test]
+fn the_old_config_names_fail_to_load() {
+    for old in [
+        format!("{CONFIG}\n[conductor]\nallow = [\"design\"]\n"),
+        format!("{CONFIG}\n[fleet.sendmeter.role.conductor]\nharness = \"claude\"\n"),
+    ] {
+        let e = format!("{:#}", Config::parse(&old).unwrap_err());
+        assert!(e.contains("conductor is retired (#780"), "{e}");
+    }
+}
+
+#[test]
+fn old_events_read_as_the_new_ones() {
+    let _env = ENV.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let new = format!("{CONFIG}\n[fleet.sendmeter.role.orchestrator]\nharness = \"claude\"\n");
+    let c = ctx(&tmpdir("orch-old"), &new);
+    assert!(!run(&c, &Fake::default(), &["doctor"]).1.contains("conductor"));
+
+    old_thread(&c);
     assert_eq!(
         (
             kinds(&c, "orchestrator-start").len(),
@@ -114,7 +108,7 @@ fn the_old_names_load_and_act_the_same_with_one_doctor_line() {
     let (code, out) = run(
         &c,
         &Fake::default(),
-        &["ask", "withdraw", "sendmeter", "q2", "--by", "conductor-t1"],
+        &["ask", "withdraw", "sendmeter", "q2", "--by", "orchestrator-t1"],
     );
     assert_eq!(code, 0, "{out}");
     assert_eq!(kinds(&c, "ask-withdrawn")[0].str("by"), Some("orchestrator-t1"));

@@ -434,11 +434,10 @@ pub fn lanes_sql(scope: &Scope) -> String {
     let shown = if matches!(scope, Scope::Live { .. }) { SHOWN } else { "" };
     format!(
         "{RECENT}{shown} SELECT seq, json FROM lanes WHERE lane IN (SELECT lane FROM lanes WHERE issue IS NULL \
-        UNION SELECT lane FROM lanes WHERE issue = {lane}{} UNION SELECT l.lane FROM states k CROSS JOIN lanes l \
+        {} UNION SELECT l.lane FROM states k CROSS JOIN lanes l \
         ON l.issue = k.issue AND l.fleet = k.fleet WHERE k.{}{more}) ORDER BY seq",
         by("recent k"),
         done,
-        lane = crate::scope::LANE,
     )
 }
 
@@ -461,8 +460,7 @@ pub fn view_sql(scope: &Scope) -> String {
         ),
     };
     format!(
-        "{RECENT}{shown}, fleets AS (SELECT fleet FROM states UNION SELECT fleet FROM lanes WHERE issue = {lane}) \
-        SELECT seq, json FROM events WHERE archived = 0 AND type NOT IN ('build-cloned', 'build-reused') \
+        "{RECENT}{shown} SELECT seq, json FROM events WHERE archived = 0 AND type NOT IN ('build-cloned', 'build-reused') \
         AND seq NOT IN ({SHUT}) AND seq IN ( \
         SELECT seq FROM events WHERE seq > ?1 \
         UNION SELECT e.seq FROM states k CROSS JOIN events e ON e.fleet = k.fleet AND e.issue = k.issue WHERE k.done = 0 \
@@ -471,10 +469,8 @@ pub fn view_sql(scope: &Scope) -> String {
         UNION SELECT p.seq FROM pulses p JOIN events e ON e.seq = p.seq WHERE e.issue IS NULL \
             OR NOT EXISTS (SELECT 1 FROM states k WHERE k.fleet = e.fleet AND k.issue = e.issue AND k.done = 2) \
             OR EXISTS (SELECT 1 FROM recent k WHERE k.fleet = e.fleet AND k.issue = e.issue) \
-        UNION SELECT e.seq FROM fleets f CROSS JOIN events e ON e.fleet = f.fleet AND e.issue = {lane} AND {kept} \
         UNION SELECT seq FROM events INDEXED BY events_fleetwide WHERE issue IS NULL AND {fleetwide} \
         UNION SELECT e.seq FROM {done} AND {kept}{more}) ORDER BY seq",
-        lane = crate::scope::LANE,
     )
 }
 
@@ -853,6 +849,20 @@ pub fn view_put(state: &Path, h: &crate::link::view::HostSeen, lanes: Option<&[(
     })
 }
 
+pub(crate) fn view_prune(state: &Path, keep: &[String]) -> Result<()> {
+    let keep = serde_json::to_string(keep)?;
+    with(state, true, (), |c| {
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for t in ["host_view", "lane_view"] {
+            tx.execute(
+                &format!("DELETE FROM {t} WHERE host NOT IN (SELECT value FROM json_each(?1))"),
+                [&keep],
+            )?;
+        }
+        Ok(tx.commit()?)
+    })
+}
+
 /// `lane_view` rows as (host, json).
 pub type Rows = Vec<(String, String)>;
 
@@ -1112,12 +1122,12 @@ fn legacy(state: &Path) -> (Vec<PathBuf>, [PathBuf; 2]) {
 /// Set by `drover migrate --live`: the only way files in the owner's own state dir (`live`) are imported.
 pub static LIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The owner's default state dir, `$HOME/.local/state/drover` (or its pre-rename `herdsman`): never imported on its own, so a test build run without `FLEET_STATE` cannot take the installed build's log away.
+/// The owner's default state dir, `$HOME/.local/state/drover`: never imported on its own, so a test build run without `FLEET_STATE` cannot take the installed build's log away.
 pub fn live(state: &Path) -> bool {
     let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let dir = canon(state.parent().unwrap_or(Path::new(".")));
     let root = crate::config::home().join(".local/state");
-    ["drover", "herdsman"].iter().any(|d| canon(&root.join(d)) == dir)
+    canon(&root.join("drover")) == dir
 }
 
 fn import(c: &mut Connection, state: &Path) -> Result<()> {

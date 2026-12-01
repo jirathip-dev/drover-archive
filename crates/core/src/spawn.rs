@@ -27,7 +27,6 @@ pub fn role_prompt(role: &str) -> &'static str {
         ),
         "lesson" => include_str!("../roles/lesson.md"),
         "triage" => include_str!("../roles/triage.md"),
-        "scope" => include_str!("../roles/scope.md"),
         "deps" => concat!(include_str!("../roles/impl.md"), "\n", include_str!("../roles/deps.md")),
         "prune" => concat!(
             include_str!("../roles/impl.md"),
@@ -49,8 +48,7 @@ fn lane_prompt(f: &Fleet, role: &str) -> String {
 }
 
 fn prompt_kind<'a>(f: &'a Fleet, role: &'a str) -> &'a str {
-    let own =
-        matches!(role, "lesson" | "triage" | "deps" | "prune" | "scope") || role == "verify" && f.family(role) == "rev";
+    let own = matches!(role, "lesson" | "triage" | "deps" | "prune") || role == "verify" && f.family(role) == "rev";
     if own {
         role
     } else {
@@ -168,13 +166,7 @@ impl Plan {
     pub fn lane_cmd(&self, pane: &str) -> Vec<String> {
         let (lane, port) = (format!("DROVER_LANE='{}'", self.lane), self.port.to_string());
         let mut c = term::run_argv(pane, &["export", &lane, &format!("DROVER_PORT={port}")]);
-        let v = |v: &str| {
-            expand(v)
-                .display()
-                .to_string()
-                .replace("$DROVER_PORT", &port)
-                .replace("$HERDSMAN_PORT", &port)
-        };
+        let v = |v: &str| expand(v).display().to_string().replace("$DROVER_PORT", &port);
         let plain = self.env.iter().filter(|(_, x)| !x.starts_with("secret:"));
         c.extend(plain.map(|(k, x)| format!("{k}='{}'", v(x))));
         c.extend(providers::get(&self.harness).env().iter().map(|v| String::from(*v)));
@@ -497,11 +489,6 @@ fn brief(
                     ""
                 }
         }
-        _ if p.role == "scope" => format!(
-            include_str!("../roles/brief-scope.md"),
-            fleet = p.lane.split(':').next().unwrap_or_default(),
-            integration = integration
-        ),
         _ if p.role == "triage" => format!(
             include_str!("../roles/brief-triage.md"),
             fleet = p.lane.split(':').next().unwrap_or_default(),
@@ -736,15 +723,11 @@ pub const OWN_FILES: &[&str] = &[
     crate::outbox::ACKED,
 ];
 
-const OWN_REPO: [&str; 8] = [
+const OWN_REPO: [&str; 4] = [
     ".drover/rules.md",
     ".drover/verify.md",
     ".drover/design.md",
     ".drover/arch.toml",
-    ".herdsman/rules.md",
-    ".herdsman/verify.md",
-    ".herdsman/design.md",
-    ".herdsman/arch.toml",
 ];
 
 /// `OWN_FILES` and the harness files spawn copies in (`providers::LOCAL_FILES`).
@@ -883,7 +866,7 @@ pub fn clone_warm(r: &dyn Runner, fleet: &str, t: &Path, swift: bool) -> Option<
 
 /// The ignored files `.drover/worktree-include` lists (one path per line, `#` comments), copied from the main checkout into a new lane's worktree when missing there. Never secrets: those stay in `secret:` env.
 pub fn copy_included(local: &Path, wt: &Path) -> Result<()> {
-    let list = std::fs::read_to_string(crate::repo_path(&local.join(".drover/worktree-include"))).unwrap_or_default();
+    let list = std::fs::read_to_string(local.join(".drover/worktree-include")).unwrap_or_default();
     for l in list
         .lines()
         .map(str::trim)
@@ -1014,7 +997,7 @@ fn integration_view(
     (fleet, issue, update): (&str, u64, bool),
     local: &str,
 ) -> Result<(Option<String>, Option<String>)> {
-    let own = || crate::repo_read("rules.md", |x| on.read(&p.worktree.join(x)));
+    let own = || on.read(&p.worktree.join(".drover/rules.md"));
     let int = &f.integration;
     if p.family != "rev" {
         return Ok((
@@ -1024,9 +1007,12 @@ fn integration_view(
     }
     crate::clone::fetch(ctx, r, Path::new(local), &["origin", &refspec(int)])?;
     let at_int = |name: &str| {
-        crate::repo_read(name, |x| {
-            ok(r, "git", &["-C", local, "show", &format!("origin/{int}:{x}")]).ok()
-        })
+        ok(
+            r,
+            "git",
+            &["-C", local, "show", &format!("origin/{int}:.drover/{name}")],
+        )
+        .ok()
     };
     if let Some(v) = (p.role == "verify").then(|| at_int("verify.md")).flatten() {
         on.write(&p.worktree.join(".verify.md"), &v)?;
@@ -1171,8 +1157,7 @@ fn start(
         crate::shed::ready(&on, &bt.0.wire, o.dry_run)?;
     }
     let acp_id = bt.0.acp.clone().context(crate::config::NO_RUNTIME)?;
-    let n = round(&working(&ctx.state)?, fleet, issue, &p);
-    let labels = labels(&p, f, n);
+    let labels = labels(&p, f, round(&working(&ctx.state)?, fleet, issue, &p));
     let offline = placed
         .as_ref()
         .and_then(|pl| pl.refusal.clone())
@@ -1393,7 +1378,7 @@ fn start(
     let mut sha = None;
     let (note, history);
     let brief_text = {
-        let iss = crate::scope::spec(ctx, base, (f, fleet, issue), role)?;
+        let iss = crate::gh::spec(ctx, base, f, fleet, issue, true)?;
         if on.machine.is_some() && !on.exists(&Path::new(&local).join(".git")) {
             ok(r, "sh", &["-c", &clone_sh(&f.repo, &f.integration, &local)])?;
         }
@@ -1506,7 +1491,7 @@ fn start(
             (
                 fix,
                 rules.as_deref(),
-                crate::repo_read("docs.md", |f| on.read(&p.worktree.join(f))).as_deref(),
+                on.read(&p.worktree.join(".drover/docs.md")).as_deref(),
                 crate::queue::repro(&events, fleet, issue),
                 crate::queue::playbook(&events, fleet, issue),
             ),
@@ -1567,7 +1552,8 @@ fn start(
             d.put("runtime", json!("shed-acp"))
                 .put("acp", json!(agent.id))
                 .put("guard", json!(guard.word()))
-                .put("version", json!(agent.installed.as_ref().map(|i| &i.version)));
+                .put("version", json!(agent.installed.as_ref().map(|i| &i.version)))
+                .put("keys", json!(agent.keys));
             let confirmed = kicked.as_ref().is_ok_and(|c| *c);
             d.put("confirmed", json!(confirmed))
                 .put("error", json!(kicked.as_ref().err().map(|e| format!("{e:#}"))))

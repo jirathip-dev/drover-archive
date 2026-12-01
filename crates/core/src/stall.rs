@@ -54,9 +54,8 @@ pub fn refused(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev:
 fn refusals<'a>(ev: &'a [Event], sp: &Event, role: &str) -> Vec<&'a Event> {
     let (f, n) = (&sp.fleet, sp.issue.unwrap_or_default());
     let lane = format!("{f}:{n}:{role}");
-    let mine =
-        |e: &&Event| e.is("hook-failed-closed", f, n) && e.ts >= sp.ts && e.str("lane").is_none_or(|l| l == lane);
-    ev.iter().filter(mine).collect()
+    let mine = |e: &&Event| e.kind == "hook-failed-closed" && e.ts >= sp.ts && e.str("lane").is_none_or(|l| l == lane);
+    crate::events::issue_events(ev, f, n).into_iter().filter(mine).collect()
 }
 
 /// What to do about row `w`'s live lane that nothing else waits on, when `lanes::health` says it never started or stalled.

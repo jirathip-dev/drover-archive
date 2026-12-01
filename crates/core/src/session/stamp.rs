@@ -13,7 +13,7 @@ use std::time::Duration;
 pub fn latest<'a>(events: &'a [Event], agent: &str) -> Option<&'a Event> {
     let from = last_spawn(events, agent).map_or(0, |e| e.ts);
     let mine = |e: &&Event| e.kind == "lane-state" && e.str("agent") == Some(agent) && e.ts >= from;
-    events.iter().rev().find(mine)
+    crate::events::of_agent(events, agent).into_iter().rev().find(mine)
 }
 
 /// Since when shed has said lane `agent`'s current status (drover's stamp; shed has no time on it).
