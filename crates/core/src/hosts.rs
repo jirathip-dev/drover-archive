@@ -89,13 +89,13 @@ impl<'a> On<'a> {
         On {
             r,
             machine,
-            connect: crate::config::limits().ssh_connect_secs,
+            connect: r.limits().ssh_connect_secs,
         }
     }
     /// A maintenance call that must not hold up a pass: a 5 s connect timeout.
     pub fn quick(r: &'a dyn Runner, machine: Option<&'a str>) -> Self {
         On {
-            connect: crate::config::limits().ssh_quick_secs,
+            connect: r.limits().ssh_quick_secs,
             ..Self::new(r, machine)
         }
     }
@@ -210,8 +210,8 @@ static SESSIONS: (std::sync::Mutex<BTreeMap<String, usize>>, std::sync::Condvar)
 struct Slot<'a>(&'a str);
 
 impl<'a> Slot<'a> {
-    fn take(m: &'a str) -> Self {
-        let cap = crate::config::limits().ssh_sessions.max(1);
+    fn take(m: &'a str, cap: usize) -> Self {
+        let cap = cap.max(1);
         let mut held = lock(&SESSIONS.0);
         while held.get(m).is_some_and(|n| *n >= cap) {
             held = SESSIONS.1.wait(held).unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -238,7 +238,7 @@ impl On<'_> {
         input: &str,
         limit: Option<(Duration, &Until)>,
     ) -> Result<Out> {
-        let _slot = Slot::take(m);
+        let _slot = Slot::take(m, self.r.limits().ssh_sessions);
         let send = || match limit {
             Some((l, until)) => self.r.run_until(&p, &a, input, l, until),
             None => self.r.run_in(&p, &a, input),
@@ -248,7 +248,7 @@ impl On<'_> {
             if o.code != 255 || !o.stderr.contains(MUX_REFUSED) {
                 break;
             }
-            self.r.sleep(crate::config::limits().ssh_retry_secs);
+            self.r.sleep(self.r.limits().ssh_retry_secs);
             o = send()?;
         }
         Ok(o)
@@ -294,6 +294,9 @@ impl Runner for On<'_> {
     }
     fn machine(&self) -> Option<&str> {
         self.machine
+    }
+    fn limits(&self) -> &crate::config::Limits {
+        self.r.limits()
     }
 }
 
@@ -445,10 +448,7 @@ impl<'a> Pass<'a> {
                 ..Out::default()
             });
         }
-        let (limit, until) = limit.unwrap_or((
-            Duration::from_secs(crate::config::limits().ssh_call_secs),
-            &Until::NEVER,
-        ));
+        let (limit, until) = limit.unwrap_or((Duration::from_secs(self.r.limits().ssh_call_secs), &Until::NEVER));
         let input = input.unwrap_or_default();
         let refused =
             |o: &Out| o.code == 255 && (o.stderr.contains("connect to host") || o.stderr.contains(KEY_CHANGED));
@@ -557,6 +557,9 @@ impl Runner for Pass<'_> {
     }
     fn shed(&self) -> Option<crate::shed::Shed> {
         self.r.shed()
+    }
+    fn limits(&self) -> &crate::config::Limits {
+        self.r.limits()
     }
 }
 
@@ -1250,17 +1253,6 @@ END { c = 0; for (i in n) if (!(i in p)) c++; print \"stale\", c }'";
 
 const STALE_SESSIONS: u64 = 20;
 
-/// `hosts bootstrap`'s sshd step: dead clients' sessions end within 3 min, and `MaxSessions` well over `ssh_sessions`.
-pub fn sshd_step() -> String {
-    let max = crate::config::limits().ssh_sessions * 4;
-    let conf = "/etc/ssh/sshd_config.d/10-drover.conf";
-    format!(
-        "sshd keepalive\tgrep -qx 'MaxSessions {max}' {conf}\tprintf 'ClientAliveInterval 60\\nClientAliveCountMax 3\\nMaxSessions {max}\\n' | \
-sudo tee {conf} >/dev/null && sudo sshd -t && {{ sudo systemctl reload ssh || sudo systemctl reload sshd || \
-sudo launchctl kickstart -k system/com.openssh.sshd || true; }} 2>/dev/null"
-    )
-}
-
 /// Doctor's sshd row for host `name`: `✓` with keepalive on, `MaxSessions` at least twice `ssh_sessions` and few stale sessions, else `!`.
 pub fn sshd_row(on: &On, name: &str) -> String {
     let o = ok(on, "sh", &["-c", SSHD_LOOK]).unwrap_or_default();
@@ -1279,7 +1271,7 @@ pub fn sshd_row(on: &On, name: &str) -> String {
         get("clientalivecountmax", 3),
         get("maxsessions", 10),
     );
-    let want = u64::try_from(crate::config::limits().ssh_sessions * 2).unwrap_or(u64::MAX);
+    let want = u64::try_from(on.r.limits().ssh_sessions * 2).unwrap_or(u64::MAX);
     let pass = alive > 0 && count > 0 && max >= want && stale <= STALE_SESSIONS;
     let line = format!(
         "host {name} sshd — ClientAliveInterval {alive}, ClientAliveCountMax {count}, MaxSessions {max} (want {want}+), \
@@ -1532,7 +1524,7 @@ pub fn evacuate(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) ->
 }
 
 /// A host as the board and `hosts` say it: (tone, words). Offline and off are grey: neither pages.
-pub fn shown(enabled: bool, s: &Seen, lanes: usize, now: u64) -> (&'static str, String) {
+pub fn shown(l: &crate::config::Limits, enabled: bool, s: &Seen, lanes: usize, now: u64) -> (&'static str, String) {
     if !s.up {
         let last = (s.seen != 0).then(|| age(now.saturating_sub(s.seen)));
         let last = last.unwrap_or_else(|| "never".into());
@@ -1542,7 +1534,7 @@ pub fn shown(enabled: bool, s: &Seen, lanes: usize, now: u64) -> (&'static str, 
     match (enabled, lanes) {
         (false, 0) => ("m", "off · not used for lanes".into()),
         (false, n) => ("m", format!("off · draining {n} lane{}", if n == 1 { "" } else { "s" })),
-        _ => match (sick('✗'), host::disk_low(s.disk).as_deref().or(sick('!'))) {
+        _ => match (sick('✗'), host::disk_low(l, s.disk).as_deref().or(sick('!'))) {
             (Some(w), _) => ("r", format!("unhealthy · {w}")),
             (_, Some(w)) => ("a", format!("up · {w}")),
             _ => ("g", "up".into()),
@@ -1566,7 +1558,7 @@ pub fn list(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, refres
         let lanes = lanes_on(cfg, &events, name);
         let there = h.machine.as_deref().filter(|_| view.is_some());
         let failing = there.and_then(|m| view.as_ref()?.failing(Some(m)));
-        let mut words = shown(h.enabled, &s, lanes.len(), ctx.now).1;
+        let mut words = shown(&cfg.limits, h.enabled, &s, lanes.len(), ctx.now).1;
         words.extend(failing.map(|w| format!(" · report: {}", w.lines().next().unwrap_or_default())));
         let probed = h.machine.as_deref().filter(|_| refresh && !s.up);
         words.extend(probed.map(|m| format!(" · {}", probe::why_down(ctx, r, m))));

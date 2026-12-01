@@ -338,7 +338,7 @@ fn settled(r: &dyn Runner, f: &Fleet, m: &Ready, tip_same: bool) -> Result<Optio
     if !tip_same {
         return Ok(Some("tip moved"));
     }
-    for _ in 0..=crate::config::limits().batch_settle_secs / 5 {
+    for _ in 0..=r.limits().batch_settle_secs / 5 {
         let v = json(
             r,
             "gh",

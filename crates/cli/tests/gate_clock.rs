@@ -32,7 +32,7 @@ fn a_check_that_waits_past_the_limit_for_a_slot_then_runs_within_it_passes() {
     let clock = Clock::new(&l, start);
     let me = drover::heavy::Ticket::new("lane".into(), "build".into(), "true".into(), None);
     let wait = l.gate_check_minutes + 10;
-    let code = drover::heavy::run(&Real, &d.join("slots"), me, 0, wait, &|| None, |_, _| None).unwrap();
+    let code = drover::heavy::run(&Real::default(), &d.join("slots"), me, 0, wait, &|| None, |_, _| None).unwrap();
     let now = t.load(Ordering::SeqCst);
     drover::sim::env(vec![]);
     drover::sim::set(None);
@@ -93,7 +93,7 @@ fn a_hanging_check_at_high_load_is_killed_at_the_cap() {
     let w = Watch::new(&l, &load, None);
     let hang = argv(&["-c", "sleep 30"]);
     let limit = std::time::Duration::from_secs(20);
-    let o = Real
+    let o = Real::default()
         .run_until(
             "sh",
             &hang,

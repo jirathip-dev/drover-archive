@@ -194,7 +194,10 @@ fn delivery_201_sent_410_pruned_500_notify_failed() {
         .map(|kv| kv.split_once('=').unwrap())
         .map(|(k, v)| (k.into(), v.into()))
         .collect();
-    assert_eq!(webpush::subscribe(&c.state, &f, "Mac", 1, None).unwrap(), webpush::OFF);
+    assert_eq!(
+        webpush::subscribe((&c.state, &c.limits()), &f, "Mac", 1, None).unwrap(),
+        webpush::OFF
+    );
     let merged = || {
         Event::new(
             1,
@@ -286,7 +289,7 @@ fn phones_hear_owner_asks_and_defaults_never_a_waiting_routine_ask() {
         .map(|kv| kv.split_once('=').unwrap())
         .map(|(k, v)| (k.into(), v.into()))
         .collect();
-    webpush::subscribe(&c.state, &f, "Mac", 1, None).unwrap();
+    webpush::subscribe((&c.state, &c.limits()), &f, "Mac", 1, None).unwrap();
     let pushes = || {
         std::fs::read_to_string(dir.join("calls"))
             .unwrap_or_default()
@@ -331,7 +334,7 @@ fn needs_human_push_names_the_issue_the_reason_and_the_finding() {
         .map(|kv| kv.split_once('=').unwrap())
         .map(|(k, v)| (k.into(), v.into()))
         .collect();
-    webpush::subscribe(&c.state, &f, "Mac", 1, None).unwrap();
+    webpush::subscribe((&c.state, &c.limits()), &f, "Mac", 1, None).unwrap();
     let ev = |kind: &str, d: serde_json::Value| Event::new(1, "sendmeter", Some(96), kind, d);
     let v = serde_json::json!({"verdict": "FAIL", "sha": "a", "body": "FAIL\n\nblocking: src/x.rs:9 wrong\n"});
     emit(&c.state, &cfg, ev("verdict", v)).unwrap();
@@ -467,7 +470,14 @@ fn check_warns_once_when_devices_are_subscribed_but_no_notifier_is() {
     };
     let check = || run(&c, &r, &["check"]);
     assert_eq!(check(), (0, String::new()), "no device: no warning");
-    webpush::subscribe(&c.state, &f("https://push.example/ep"), "iPhone", 1, None).unwrap();
+    webpush::subscribe(
+        (&c.state, &c.limits()),
+        &f("https://push.example/ep"),
+        "iPhone",
+        1,
+        None,
+    )
+    .unwrap();
     let (code, out) = check();
     assert_eq!(code, 0);
     assert!(
@@ -482,7 +492,7 @@ fn check_warns_once_when_devices_are_subscribed_but_no_notifier_is() {
         .count();
     assert_eq!(warned, 1);
     std::fs::write(&c.config, format!("{CONFIG}\n{PUSH}")).unwrap();
-    webpush::subscribe(&c.state, &f("https://push.example/two"), "iPad", 2, None).unwrap();
+    webpush::subscribe((&c.state, &c.limits()), &f("https://push.example/two"), "iPad", 2, None).unwrap();
     assert_eq!(check(), (0, String::new()), "a notifier: no warning");
 }
 
@@ -500,14 +510,35 @@ fn push_titles_use_each_devices_theme_words() {
             .map(|(k, v)| (k.into(), v.into()))
             .collect()
     };
-    webpush::subscribe(&c.state, &form("https://push.example/plain", ""), "Mac", 1, None).unwrap();
+    webpush::subscribe(
+        (&c.state, &c.limits()),
+        &form("https://push.example/plain", ""),
+        "Mac",
+        1,
+        None,
+    )
+    .unwrap();
     let words = r#"&words={"merged":"Over the fence","needs":"At the gate"}"#;
-    webpush::subscribe(&c.state, &form("https://push.example/phone", words), "iPhone", 1, None).unwrap();
+    webpush::subscribe(
+        (&c.state, &c.limits()),
+        &form("https://push.example/phone", words),
+        "iPhone",
+        1,
+        None,
+    )
+    .unwrap();
     let kitchen = form(
         "https://push.example/phone",
         r#"&words={"merged":"Order up","needs":"The bell"}&quiet=1"#,
     );
-    let said = webpush::subscribe(&c.state, &kitchen, "iPhone", 1, Some("mailto:owner@example.com")).unwrap();
+    let said = webpush::subscribe(
+        (&c.state, &c.limits()),
+        &kitchen,
+        "iPhone",
+        1,
+        Some("mailto:owner@example.com"),
+    )
+    .unwrap();
     assert_eq!((said.as_str(), dir.join("calls").exists()), (webpush::OFF, false));
     let titles = |kind: &str| {
         let ev = Event::new(
@@ -518,7 +549,7 @@ fn push_titles_use_each_devices_theme_words() {
             serde_json::json!({"reason": "r", "id": "q1", "question": "Split?", "options": ["yes", "no"], "recommend": 1, "agent": "a"}),
         );
         let n = std::fs::read_to_string(dir.join("calls")).map_or(0, |c| c.lines().count());
-        webpush::send(&c.state, "mailto:owner@example.com", &ev, None).unwrap();
+        webpush::send((&c.state, &c.limits()), "mailto:owner@example.com", &ev, None).unwrap();
         let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
         let mut t: Vec<(String, String)> = calls
             .lines()
@@ -571,7 +602,7 @@ fn a_orchestrator_reply_and_a_thread_choice_push_with_the_thread_named() {
         .map(|kv| kv.split_once('=').unwrap())
         .map(|(k, v)| (k.into(), v.into()))
         .collect();
-    webpush::subscribe(&c.state, &f, "Mac", 1, None).unwrap();
+    webpush::subscribe((&c.state, &c.limits()), &f, "Mac", 1, None).unwrap();
     let pushes = || {
         std::fs::read_to_string(dir.join("calls"))
             .unwrap_or_default()
@@ -618,7 +649,7 @@ fn parity_9_no_push_for_the_thread_open_on_a_board() {
         .map(|kv| kv.split_once('=').unwrap())
         .map(|(k, v)| (k.into(), v.into()))
         .collect();
-    webpush::subscribe(&c.state, &f, "Mac", 1, None).unwrap();
+    webpush::subscribe((&c.state, &c.limits()), &f, "Mac", 1, None).unwrap();
     let pushes = || {
         std::fs::read_to_string(dir.join("calls"))
             .unwrap_or_default()

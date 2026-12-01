@@ -8,7 +8,7 @@ impl Runner for RealClone<'_> {
         match args.last().filter(|l| prog == "ssh" && l.contains("reflink")) {
             Some(l) => {
                 self.0.r.f.calls.borrow_mut().push(format!("{prog} {}", args.join(" ")));
-                drover::runner::Real.run("sh", &drover::runner::argv(&["-c", l]))
+                drover::runner::Real::default().run("sh", &drover::runner::argv(&["-c", l]))
             }
             None => self.0.run(prog, args),
         }

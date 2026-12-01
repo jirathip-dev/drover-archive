@@ -76,7 +76,12 @@ impl Check {
         let public = || {
             self.tree.as_ref().is_some_and(|(dir, branch)| {
                 let at = format!("origin/{branch}");
-                ok(&crate::runner::Real, "git", &["-C", dir, "grep", "-qiF", "-e", id, &at]).is_ok()
+                ok(
+                    &crate::runner::Real::default(),
+                    "git",
+                    &["-C", dir, "grep", "-qiF", "-e", id, &at],
+                )
+                .is_ok()
             })
         };
         (self.session_dirs.iter().any(|d| filed(Path::new(d), id, 4)) || logged()) && !public()

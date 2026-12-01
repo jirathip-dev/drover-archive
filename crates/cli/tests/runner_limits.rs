@@ -13,12 +13,12 @@ fn sleeper(dir: &Path, name: &str) -> String {
     p.to_string_lossy().into_owned()
 }
 
-fn idle() {
+fn idle() -> drover::config::Limits {
     let c = ctx(
         &tmpdir("idle"),
         &CONFIG.replace("[limits]\n", "[limits]\nmin_cpu_idle = -1.0\n"),
     );
-    drover::config::Config::load(&c.config).unwrap();
+    drover::config::Config::load(&c.config).unwrap().limits
 }
 
 fn exec_fresh<T>(call: impl Fn() -> anyhow::Result<T>) -> T {
@@ -37,7 +37,7 @@ fn exec_fresh<T>(call: impl Fn() -> anyhow::Result<T>) -> T {
 fn a_call_past_its_limit_is_cut_at_the_limit_with_124() {
     let prog = sleeper(&tmpdir("limit-for"), "slow");
     let t = Instant::now();
-    let o = exec_fresh(|| Real.run_for(&prog, &[], "", Duration::from_secs(1)));
+    let o = exec_fresh(|| Real::default().run_for(&prog, &[], "", Duration::from_secs(1)));
     let took = t.elapsed();
     assert_eq!(o.code, 124, "{o:?}");
     assert!(o.stderr.contains("no answer in 1s"), "{}", o.stderr);
@@ -51,7 +51,7 @@ fn a_call_past_its_limit_is_cut_at_the_limit_with_124() {
 fn a_call_with_no_explicit_limit_is_bounded_by_the_table() {
     let prog = sleeper(&tmpdir("limit-default"), "codesign");
     let t = Instant::now();
-    let o = exec_fresh(|| Real.run(&prog, &argv(&["-v", "x"])));
+    let o = exec_fresh(|| Real::default().run(&prog, &argv(&["-v", "x"])));
     let took = t.elapsed();
     assert_eq!(o.code, 124, "{o:?}");
     assert!(
@@ -172,7 +172,7 @@ fn a_folder_whose_listing_hangs_is_hung_and_probed_once() {
     use drover::runner::hung;
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     use std::sync::Arc;
-    idle();
+    let l = idle();
     let dir = tmpdir("hung-probe").to_string_lossy().into_owned();
     let probes = Arc::new(AtomicUsize::new(0));
     let slow = |n: Arc<AtomicUsize>| {
@@ -186,10 +186,10 @@ fn a_folder_whose_listing_hangs_is_hung_and_probed_once() {
         }
     };
     let t = Instant::now();
-    assert!(hung(&dir, Duration::from_millis(300), slow(probes.clone())));
+    assert!(hung(&l, &dir, Duration::from_millis(300), slow(probes.clone())));
     assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
     let t = Instant::now();
-    assert!(hung(&dir, Duration::from_millis(300), slow(probes.clone())));
+    assert!(hung(&l, &dir, Duration::from_millis(300), slow(probes.clone())));
     assert!(
         t.elapsed() < Duration::from_millis(100),
         "the second call waits on nothing: {:?}",
@@ -201,22 +201,29 @@ fn a_folder_whose_listing_hangs_is_hung_and_probed_once() {
 #[test]
 fn a_folder_that_answers_is_not_hung() {
     let dir = tmpdir("hung-ok").to_string_lossy().into_owned();
-    assert!(!drover::runner::hung(&dir, Duration::from_secs(2), |d| {
-        drop(std::fs::read_dir(d));
-        None
-    }));
+    assert!(!drover::runner::hung(
+        drover::config::Limits::fallback(),
+        &dir,
+        Duration::from_secs(2),
+        |d| {
+            drop(std::fs::read_dir(d));
+            None
+        }
+    ));
 }
 
 #[test]
 fn a_git_call_on_a_hung_folder_fails_at_once() {
-    idle();
+    let l = idle();
     let dir = tmpdir("hung-git").to_string_lossy().into_owned();
-    assert!(drover::runner::hung(&dir, Duration::from_millis(100), |_| {
+    assert!(drover::runner::hung(&l, &dir, Duration::from_millis(100), |_| {
         std::thread::sleep(Duration::from_secs(5));
         None
     }));
     let t = Instant::now();
-    let o = Real.run("git", &argv(&["-C", &dir, "status", "--porcelain"])).unwrap();
+    let o = Real(l.clone())
+        .run("git", &argv(&["-C", &dir, "status", "--porcelain"]))
+        .unwrap();
     assert_eq!(o.code, 124, "{o:?}");
     assert!(o.stderr.contains("not answering"), "{}", o.stderr);
     assert!(t.elapsed() < Duration::from_millis(200), "{:?}", t.elapsed());
@@ -225,7 +232,7 @@ fn a_git_call_on_a_hung_folder_fails_at_once() {
 #[test]
 fn a_git_call_on_a_healthy_folder_runs() {
     let dir = tmpdir("hung-healthy-git").to_string_lossy().into_owned();
-    let o = Real
+    let o = Real::default()
         .run("git", &argv(&["-C", &dir, "rev-parse", "--is-inside-work-tree"]))
         .unwrap();
     assert_ne!(o.code, 124, "{o:?}");
@@ -239,12 +246,27 @@ fn a_disk_marked_hung_fails_every_folder_on_it() {
         tmpdir("sick-a").to_string_lossy().into_owned(),
         tmpdir("sick-b").to_string_lossy().into_owned(),
     );
-    assert!(!hung(&a, Duration::from_secs(2), move |_| Some(dev)));
-    assert!(!hung(&b, Duration::from_secs(2), move |_| Some(dev)));
+    assert!(!hung(
+        drover::config::Limits::fallback(),
+        &a,
+        Duration::from_secs(2),
+        move |_| Some(dev)
+    ));
+    assert!(!hung(
+        drover::config::Limits::fallback(),
+        &b,
+        Duration::from_secs(2),
+        move |_| Some(dev)
+    ));
     sicken(&a);
     let t = Instant::now();
     assert!(
-        hung(&b, Duration::from_secs(2), move |_| Some(dev)),
+        hung(
+            drover::config::Limits::fallback(),
+            &b,
+            Duration::from_secs(2),
+            move |_| Some(dev)
+        ),
         "the other folder on the same disk"
     );
     assert!(t.elapsed() < Duration::from_millis(100), "{:?}", t.elapsed());
@@ -252,18 +274,18 @@ fn a_disk_marked_hung_fails_every_folder_on_it() {
 
 #[test]
 fn read_file_returns_bytes_and_gives_up_on_a_hung_folder() {
-    idle();
+    let l = idle();
     let ok = tmpdir("read-ok");
     std::fs::write(ok.join("shot.png"), b"png").unwrap();
-    assert_eq!(drover::runner::read_file(ok.join("shot.png")).unwrap(), b"png");
+    assert_eq!(drover::runner::read_file(&l, ok.join("shot.png")).unwrap(), b"png");
     let bad = tmpdir("read-hung");
     let dir = bad.to_string_lossy().into_owned();
-    assert!(drover::runner::hung(&dir, Duration::from_millis(100), |_| {
+    assert!(drover::runner::hung(&l, &dir, Duration::from_millis(100), |_| {
         std::thread::sleep(Duration::from_secs(5));
         None
     }));
     let t = Instant::now();
-    let e = drover::runner::read_file(bad.join("shot.png")).unwrap_err();
+    let e = drover::runner::read_file(&l, bad.join("shot.png")).unwrap_err();
     assert_eq!(e.kind(), std::io::ErrorKind::TimedOut, "{e}");
     assert!(t.elapsed() < Duration::from_millis(200), "{:?}", t.elapsed());
 }
@@ -278,7 +300,12 @@ fn a_disk_mark_is_seen_by_a_process_that_never_saw_the_timeout() {
     std::fs::create_dir_all(mark.parent().unwrap()).unwrap();
     std::fs::write(&mark, b"").unwrap();
     let dir = tmpdir("sick-shared").to_string_lossy().into_owned();
-    let hung = drover::runner::hung(&dir, Duration::from_secs(2), move |_| Some(dev));
+    let hung = drover::runner::hung(
+        drover::config::Limits::fallback(),
+        &dir,
+        Duration::from_secs(2),
+        move |_| Some(dev),
+    );
     std::fs::remove_file(&mark).unwrap();
     assert!(hung, "a folder on a disk marked by another process");
 }
@@ -357,7 +384,7 @@ fn calls_on_one_path_run_one_at_a_time_and_a_dead_child_frees_its_path() {
 fn a_hundred_quick_calls_wait_on_no_polling_floor() {
     let t = Instant::now();
     for _ in 0..100 {
-        assert_eq!(Real.run("true", &[]).unwrap().code, 0);
+        assert_eq!(Real::default().run("true", &[]).unwrap().code, 0);
     }
     let took = t.elapsed();
     eprintln!("100 runs of true: {took:?}");
@@ -368,7 +395,7 @@ fn a_hundred_quick_calls_wait_on_no_polling_floor() {
 fn a_call_over_its_limit_is_killed_within_50_ms_of_it() {
     let prog = sleeper(&tmpdir("limit-tight"), "slow");
     let t = Instant::now();
-    let o = exec_fresh(|| Real.run_for(&prog, &[], "", Duration::from_millis(300)));
+    let o = exec_fresh(|| Real::default().run_for(&prog, &[], "", Duration::from_millis(300)));
     let took = t.elapsed();
     assert_eq!(o.code, 124, "{o:?}");
     assert!(

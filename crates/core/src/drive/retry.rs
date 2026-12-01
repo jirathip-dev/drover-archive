@@ -62,7 +62,7 @@ pub fn backoff(ctx: &Ctx, ev: &[Event], fleet: &str, n: u64) -> Option<(usize, u
     let f = failures(ev, fleet, n);
     let last = f.last()?;
     let pushed = gh::cached_pr(ctx, fleet, n).at("headRefOid").as_str() != last.str("head");
-    let l = crate::config::limits();
+    let l = ctx.limits();
     let shift = u32::try_from(f.len().saturating_sub(1)).unwrap_or(u32::MAX).min(16);
     let wait = (l.fast_secs << shift).min(l.stall_minutes * 60);
     let left = (last.ts + wait).saturating_sub(ctx.now);
@@ -72,9 +72,9 @@ pub fn backoff(ctx: &Ctx, ev: &[Event], fleet: &str, n: u64) -> Option<(usize, u
 /// `starting · retry k/<respawn_max> in <age>: <error>` while `fleet` #`n` backs off; its quiet hold's line while held.
 pub fn retrying(ctx: &Ctx, ev: &[Event], fleet: &str, n: u64) -> Option<String> {
     if let Some(h) = crate::respawn::held(ev, fleet, n) {
-        return Some(crate::respawn::line(ctx.now, h));
+        return Some(crate::respawn::line(&ctx.limits(), ctx.now, h));
     }
-    let max = crate::config::limits().respawn_max;
+    let max = ctx.limits().respawn_max;
     backoff(ctx, ev, fleet, n)
         .map(|(k, left, e)| format!("starting · retry {k}/{max} in {}: {e}", crate::events::age(left)))
 }

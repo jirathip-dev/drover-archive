@@ -196,7 +196,7 @@ fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
     let line = format!("worktrees — {0} → mkdir -p {0}", ctx.worktrees.display());
     row(
         rows,
-        crate::runner::answers(&ctx.worktrees) && ctx.worktrees.is_dir(),
+        crate::runner::answers(&cfg.limits, &ctx.worktrees) && ctx.worktrees.is_dir(),
         '✗',
         &line,
     );

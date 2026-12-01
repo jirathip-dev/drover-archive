@@ -172,6 +172,35 @@ fn a_hung_pass_ends_itself_at_pass_max_secs_and_names_its_step() {
     assert!(ev.iter().all(|e| e.kind != "drive-pass"), "it never finished");
 }
 
+struct SlowGh(Fake);
+
+impl Runner for SlowGh {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
+        if prog == "gh" {
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        self.0.run(prog, args)
+    }
+}
+
+#[test]
+fn a_pass_past_pass_max_secs_in_process_returns_124_and_the_process_lives_on() {
+    let d = tmpdir("loops-deadline-inproc");
+    let c = ctx(&d, &CONFIG.replace("[limits]\n", "[limits]\npass_max_secs = 1\n"));
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let _sh = FakeShed::attached(&c);
+    let d12 = serde_json::json!({"role": "impl", "agent": "sendmeter-impl-12", "pane": "sendmeter-impl-12", "branch": "issue-12"});
+    drover::events::append(&c.state, &Event::new(c.now - 60, "sendmeter", Some(12), "spawn", d12)).unwrap();
+    let (code, out) = run(&c, &SlowGh(Fake::default()), &["drive", "sendmeter"]);
+    assert_eq!(
+        code, 124,
+        "the pass past its deadline ends in an error the CLI maps to 124: {out}"
+    );
+    let ev = read(&c.state).unwrap();
+    let slow = ev.iter().find(|e| e.kind == "pass-slow").expect("pass-slow logged");
+    assert_eq!(slow.fleet, "sendmeter");
+}
+
 #[test]
 fn a_hung_kick_ends_itself_at_pass_max_secs_and_logs_pass_slow() {
     let d = tmpdir("loops-kick-deadline");

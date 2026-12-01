@@ -942,7 +942,16 @@ fn a_heavy_done_check_waits_for_a_free_slot_and_runs_in_it() {
     let hold_slots = slots.clone();
     let holder = std::thread::spawn(move || {
         let me = drover::heavy::Ticket::new("holder".into(), "build".into(), held, None);
-        drover::heavy::run(&drover::runner::Real, &hold_slots, me, 1, 30, &|| None, |_, _| None).unwrap()
+        drover::heavy::run(
+            &drover::runner::Real::default(),
+            &hold_slots,
+            me,
+            1,
+            30,
+            &|| None,
+            |_, _| None,
+        )
+        .unwrap()
     });
     until("the holder's slot", &|| tickets().iter().any(|t| t.running));
     let waiting = tickets.clone();

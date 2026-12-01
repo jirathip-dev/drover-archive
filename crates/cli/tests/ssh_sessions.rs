@@ -50,7 +50,7 @@ impl Runner for Mux {
         m.open += 1;
         m.most = m.most.max(m.open);
         self.cv.notify_all();
-        let cap = drover::config::limits().ssh_sessions;
+        let cap = drover::config::Limits::fallback().ssh_sessions;
         while self.hold && !m.free && m.open < MAX_SESSIONS {
             if m.open < cap.min(CALLS - m.done) {
                 m = self.cv.wait(m).unwrap();
@@ -96,7 +96,7 @@ fn twenty_parallel_calls_to_one_host_stay_under_its_max_sessions_and_all_succeed
         assert_eq!((o.code, o.stdout.as_str()), (0, "ok\n"), "{}", o.stderr);
         assert!(!o.stderr.contains("host offline"), "{}", o.stderr);
     }
-    let cap = drover::config::limits().ssh_sessions;
+    let cap = drover::config::Limits::fallback().ssh_sessions;
     assert!(cap < MAX_SESSIONS);
     assert_eq!(m.most, cap, "at most ssh_sessions sessions open on the master at once");
     assert_eq!((m.refused, m.bare), (0, 0));
@@ -120,7 +120,7 @@ fn a_session_the_master_refuses_runs_again_on_the_master_and_the_host_stays_up()
         (2, 0, 2),
         "retried on the master, never bare"
     );
-    let wait = drover::config::limits().ssh_retry_secs;
+    let wait = drover::config::Limits::fallback().ssh_retry_secs;
     assert_eq!(*mux.sleeps.lock().unwrap(), [wait, wait]);
 }
 

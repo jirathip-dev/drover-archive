@@ -122,19 +122,34 @@ fn with<T>(state: &Path, create: bool, empty: T, f: impl FnOnce(&mut Connection)
     r
 }
 
+static TUNED: std::sync::Mutex<std::collections::BTreeMap<PathBuf, (u64, u64)>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// `state`'s database opens under `l`'s `db_busy_secs` and `db_retry_millis` (the defaults until a config tunes it).
+pub fn tune(state: &Path, l: &crate::config::Limits) {
+    let mut t = TUNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    t.insert(state.to_path_buf(), (l.db_busy_secs, l.db_retry_millis));
+}
+
+fn tuned(state: &Path) -> (u64, u64) {
+    let t = TUNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let l = crate::config::Limits::fallback();
+    t.get(state).copied().unwrap_or((l.db_busy_secs, l.db_retry_millis))
+}
+
 fn open(state: &Path) -> Result<Connection> {
     std::fs::create_dir_all(state.parent().unwrap_or(Path::new(".")))?;
     let mut o = std::fs::OpenOptions::new();
     drop(std::os::unix::fs::OpenOptionsExt::mode(o.create(true).append(true), 0o600).open(file(state))?);
     let c = Connection::open(file(state)).with_context(|| format!("cannot open {}", file(state).display()))?;
-    let l = crate::config::limits();
-    c.busy_timeout(std::time::Duration::from_secs(l.db_busy_secs))?;
+    let (busy, retry) = tuned(state);
+    c.busy_timeout(std::time::Duration::from_secs(busy))?;
     let mode = |c: &Connection| c.pragma_query_value(None, "journal_mode", |r| r.get::<_, String>(0));
     for _ in 0..6000 {
         if mode(&c)? == "wal" || c.pragma_update(None, "journal_mode", "WAL").is_ok() {
             break;
         }
-        crate::clock::sleep(std::time::Duration::from_millis(l.db_retry_millis));
+        crate::clock::sleep(std::time::Duration::from_millis(retry));
     }
     anyhow::ensure!(mode(&c)? == "wal", "{} is not in WAL mode", file(state).display());
     c.execute_batch(SCHEMA)?;
@@ -619,7 +634,7 @@ fn zstd_append(file: &Path, text: &str) -> Result<()> {
     let (src, part) = (file.with_extension("new"), file.with_extension("part"));
     std::fs::write(&src, text)?;
     let (s, p) = (src.to_string_lossy(), part.to_string_lossy());
-    crate::runner::ok(&crate::runner::Real, "zstd", &["-qf", "--rm", &s, "-o", &p])?;
+    crate::runner::ok(&crate::runner::Real::default(), "zstd", &["-qf", "--rm", &s, "-o", &p])?;
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(file)?;
     f.write_all(&std::fs::read(&part)?)?;
     Ok(std::fs::remove_file(part)?)
@@ -633,7 +648,7 @@ pub fn archived(state: &Path) -> Result<Vec<Event>> {
     files.sort();
     let mut all = vec![];
     for f in files {
-        let text = crate::runner::ok(&crate::runner::Real, "zstd", &["-dcq", &f.to_string_lossy()])?;
+        let text = crate::runner::ok(&crate::runner::Real::default(), "zstd", &["-dcq", &f.to_string_lossy()])?;
         all.extend(events::parse(&text, &f));
     }
     all.sort_by_key(|e| e.seq);
@@ -944,7 +959,7 @@ pub fn store_now<T: Serialize>(state: &Path, table: &str, all: &[T]) -> Result<(
     with(state, true, (), |c| {
         c.busy_timeout(std::time::Duration::ZERO)?;
         let r = replace(c, table, all);
-        c.busy_timeout(std::time::Duration::from_secs(crate::config::limits().db_busy_secs))?;
+        c.busy_timeout(std::time::Duration::from_secs(tuned(state).0))?;
         r
     })
 }

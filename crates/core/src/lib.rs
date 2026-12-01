@@ -128,6 +128,11 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    /// This context's `[limits]`: its own fleet.toml's, else the defaults.
+    pub fn limits(&self) -> std::sync::Arc<config::Limits> {
+        config::Limits::of(&self.config)
+    }
+
     pub fn from_env() -> Ctx {
         for (k, v) in crate::config::envs() {
             let new = k

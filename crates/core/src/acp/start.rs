@@ -84,7 +84,7 @@ pub fn acp_cmd(
     let own = guard == Guard::Judge;
     let judge = (guard != Guard::Hooked).then(|| term::Judged {
         cmd: crate::acp::command(ctx),
-        secs: crate::config::limits().acp_judge_secs,
+        secs: ctx.limits().acp_judge_secs,
         env: p.judge_env(),
         model: p.model.clone().filter(|_| own && agent.takes_model),
         effort: p.effort.clone().filter(|e| own && agent.efforts.contains(e)),

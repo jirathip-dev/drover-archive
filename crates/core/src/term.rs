@@ -361,9 +361,9 @@ pub fn awake(r: &dyn Runner, agent: &str) -> Result<()> {
     if asleep != Some(crate::session::Status::Asleep) {
         return Ok(());
     }
-    let (l, h) = (crate::config::limits(), crate::host::sample(r));
+    let (l, h) = (r.limits(), crate::host::sample(r));
     let low = (h.free_mem_gb.filter(|g| *g < l.min_free_mem_gb)).map(|g| format!("only {g:.1} GB of memory free"));
-    match low.or_else(|| crate::host::admit(&h, &l).err()) {
+    match low.or_else(|| crate::host::admit(&h, l).err()) {
         Some(why) => bail!("REFUSED HOST_BUSY: {agent} is asleep and waking it starts its agent: {why}; held"),
         None => Ok(()),
     }

@@ -667,7 +667,7 @@ fn an_acp_lanes_state_follows_its_turn_events() {
     let sh = cfg.shed_for("sendmeter").unwrap();
     assert_eq!((sh.acp.as_deref(), sh.policy.as_str()), (Some("claude-acp"), "allow"));
     assert_eq!(
-        drover::session::stamp::intake(&c, &cfg, &drover::runner::Real, &cfg.shed().unwrap().wire).unwrap(),
+        drover::session::stamp::intake(&c, &cfg, &drover::runner::Real::default(), &cfg.shed().unwrap().wire).unwrap(),
         4
     );
     let states: Vec<_> = drover::events::read(&c.state)
@@ -767,7 +767,7 @@ fn drive_logs_sheds_state_changes_since_its_last_pass() {
     std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
     let cfg = drover::config::Config::load(&c.config).unwrap();
     assert_eq!(
-        drover::session::stamp::intake(&c, &cfg, &drover::runner::Real, &b.shed().wire).unwrap(),
+        drover::session::stamp::intake(&c, &cfg, &drover::runner::Real::default(), &b.shed().wire).unwrap(),
         2
     );
     assert_eq!(b.last("events"), json!({"labels": {}, "since": 0}));
@@ -792,14 +792,14 @@ fn drive_logs_sheds_state_changes_since_its_last_pass() {
         std::fs::read_to_string(c.state.with_file_name("shed.seq")).unwrap(),
         "7"
     );
-    drover::session::stamp::intake(&c, &cfg, &drover::runner::Real, &b.shed().wire).unwrap();
+    drover::session::stamp::intake(&c, &cfg, &drover::runner::Real::default(), &b.shed().wire).unwrap();
     assert_eq!(
         b.last("events")["since"],
         7,
         "the next pass asks only for what it has not seen"
     );
     let none = Wire::Socket(d.join("none.sock"));
-    assert!(drover::session::stamp::intake(&c, &cfg, &drover::runner::Real, &none).is_err());
+    assert!(drover::session::stamp::intake(&c, &cfg, &drover::runner::Real::default(), &none).is_err());
 }
 
 #[test]
@@ -854,7 +854,7 @@ fn drive_reads_berths_seq_file_once_when_sheds_is_missing() {
     std::fs::write(c.state.with_file_name("berth.seq"), "8").unwrap();
     let cfg = drover::config::Config::load(&c.config).unwrap();
     assert_eq!(
-        drover::session::stamp::intake(&c, &cfg, &drover::runner::Real, &b.shed().wire).unwrap(),
+        drover::session::stamp::intake(&c, &cfg, &drover::runner::Real::default(), &b.shed().wire).unwrap(),
         1
     );
     assert_eq!(b.last("events")["since"], 8);
@@ -862,7 +862,7 @@ fn drive_reads_berths_seq_file_once_when_sheds_is_missing() {
         std::fs::read_to_string(c.state.with_file_name("shed.seq")).unwrap(),
         "9"
     );
-    drover::session::stamp::intake(&c, &cfg, &drover::runner::Real, &b.shed().wire).unwrap();
+    drover::session::stamp::intake(&c, &cfg, &drover::runner::Real::default(), &b.shed().wire).unwrap();
     assert_eq!(b.last("events")["since"], 9, "shed's file wins once it exists");
 }
 
@@ -1115,7 +1115,7 @@ fn lane_dead_and_waiting_carry_an_acp_lanes_exit_cause() {
     exits(&b, &[json!({"event": "exited", "code": 139})]);
     let cfg = drover::config::Config::load(&c.config).unwrap();
     let c = later(&c, 300);
-    drover::session::stamp::intake(&c, &cfg, &drover::runner::Real, &cfg.shed().unwrap().wire).unwrap();
+    drover::session::stamp::intake(&c, &cfg, &drover::runner::Real::default(), &cfg.shed().unwrap().wire).unwrap();
     let cli = Push(b.cli(&f), wt.clone());
     let (code, out) = run(&c, &cli, &["check"]);
     assert_eq!(code, 0, "{out}");
@@ -2004,7 +2004,7 @@ fn an_acp_lane_silent_after_its_first_turn_is_a_failed_start() {
         json!({"seq": seq, "name": "sendmeter-impl-12", "labels": lane_labels(), "event": "turn", "prompt": "# Brief"});
     b.lock().events.push(turn);
     let cfg = drover::config::Config::load(&c.config).unwrap();
-    drover::session::stamp::intake(&c, &cfg, &drover::runner::Real, &cfg.shed().unwrap().wire).unwrap();
+    drover::session::stamp::intake(&c, &cfg, &drover::runner::Real::default(), &cfg.shed().unwrap().wire).unwrap();
     let cli = Push(b.cli(&f), wt.clone());
     let check = |secs| {
         let (code, out) = run(&later(&c, secs), &cli, &["check"]);
@@ -2223,7 +2223,7 @@ fn thread_say_restarts_a_hung_acp_orchestrator_and_delivers_to_the_fresh_one() {
     drover::session::stamp::intake(
         &at(&c, c.now + 20 * 60),
         &cfg,
-        &drover::runner::Real,
+        &drover::runner::Real::default(),
         &cfg.shed().unwrap().wire,
     )
     .unwrap();

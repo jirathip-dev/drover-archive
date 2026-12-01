@@ -89,6 +89,9 @@ impl Runner for Memo<'_> {
     fn shed(&self) -> Option<crate::shed::Shed> {
         self.0.shed()
     }
+    fn limits(&self) -> &crate::config::Limits {
+        self.0.limits()
+    }
 }
 
 pub(super) struct Tally<'a>(
@@ -139,5 +142,8 @@ impl Runner for Tally<'_> {
     }
     fn shed(&self) -> Option<crate::shed::Shed> {
         self.0.shed()
+    }
+    fn limits(&self) -> &crate::config::Limits {
+        self.0.limits()
     }
 }

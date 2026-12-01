@@ -24,7 +24,7 @@ impl Runner for Mixed {
                     ..Out::default()
                 });
             }
-            return Real.run(prog, args);
+            return Real::default().run(prog, args);
         }
         self.0.run(prog, args)
     }

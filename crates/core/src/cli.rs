@@ -1130,11 +1130,10 @@ pub fn main_with(args: Vec<String>, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Wri
         }
         file = *s == "--file";
     }
-    let with = (r.shed().is_none())
-        .then(|| Config::load(&ctx.config).ok()?.shed())
-        .flatten()
-        .map(|b| crate::shed::With(r, b));
-    let r: &dyn Runner = with.as_ref().map_or(r, |w| w);
+    let under = Config::load(&ctx.config)
+        .ok()
+        .map(|c| runner::Configured::of(ctx, r, &c));
+    let r: &dyn Runner = under.as_ref().map_or(r, |u| u);
     let res = match lane_write.then(|| forward(&sent)).flatten() {
         Some(o) => o.map(|o| {
             write!(out, "{}", o.stdout).ok();
@@ -1151,7 +1150,7 @@ pub fn main_with(args: Vec<String>, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Wri
                 3
             } else {
                 crate::stderr!("drover: {e:#}");
-                1
+                e.downcast_ref::<crate::drive::Late>().map_or(1, |_| 124)
             }
         }
     }
@@ -1471,7 +1470,8 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 bail!("no `type = \"webpush\"` notifier in fleet.toml (docs/serve.md)")
             };
             let ev = crate::events::Event::new(ctx.now, "drover", None, "push-test", json!({"reason": "test alert"}));
-            writeln!(out, "{}", crate::webpush::send(&ctx.state, sub, &ev, None)?)?;
+            let sent = crate::webpush::send((&ctx.state, r.limits()), sub, &ev, None)?;
+            writeln!(out, "{sent}")?;
         }
         Cmd::Queue {
             fleet,

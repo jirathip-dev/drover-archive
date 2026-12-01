@@ -314,7 +314,7 @@ struct RealGit(Fake);
 impl Runner for RealGit {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
         if prog == "git" {
-            return Real.run(prog, args);
+            return Real::default().run(prog, args);
         }
         self.0.run(prog, args)
     }

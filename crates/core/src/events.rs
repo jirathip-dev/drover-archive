@@ -193,7 +193,7 @@ pub(crate) fn archives(path: &Path) -> Result<Vec<Event>> {
     gz.sort();
     let mut all = vec![];
     for g in gz {
-        let o = Real.run("gzip", &["-dc".into(), g.to_string_lossy().into_owned()])?;
+        let o = Real::default().run("gzip", &["-dc".into(), g.to_string_lossy().into_owned()])?;
         all.extend(parse(&o.stdout, &g));
     }
     Ok(all)
@@ -333,9 +333,9 @@ fn notify(state: &Path, cfg: &Config, ev: &Event) -> Result<()> {
             plain(ev) + "\n"
         };
         let res = if n.webpush() {
-            crate::webpush::send(state, n.sub.as_deref().unwrap_or_default(), ev, None).map(drop)
+            crate::webpush::send((state, &cfg.limits), n.sub.as_deref().unwrap_or_default(), ev, None).map(drop)
         } else {
-            run_notifier(&n.cmd, &payload)
+            run_notifier(&cfg.limits, &n.cmd, &payload)
         };
         if let Err(e) = res {
             let cmd = if n.webpush() { "webpush" } else { &n.cmd };
@@ -415,7 +415,7 @@ pub fn plain(ev: &Event) -> String {
     }
 }
 
-fn run_notifier(cmd: &str, payload: &str) -> Result<()> {
+fn run_notifier(l: &crate::config::Limits, cmd: &str, payload: &str) -> Result<()> {
     let mut args: Vec<String> = crate::config::envs()
         .filter_map(|(k, _)| k.into_string().ok())
         .filter(|k| crate::providers::all().any(|p| p.scrubs_env(k)))
@@ -426,8 +426,8 @@ fn run_notifier(cmd: &str, payload: &str) -> Result<()> {
         "-c",
         &format!("exec >/dev/null 2>&1\n{cmd}"),
     ]));
-    let secs = crate::config::limits().notify_secs;
-    let o = Real.run_for("env", &args, payload, Duration::from_secs(secs))?;
+    let secs = l.notify_secs;
+    let o = Real(l.clone()).run_for("env", &args, payload, Duration::from_secs(secs))?;
     anyhow::ensure!(o.code != 124, "timed out after {secs}s");
     anyhow::ensure!(o.code == 0, "exit {}", o.code);
     Ok(())

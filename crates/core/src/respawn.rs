@@ -129,7 +129,7 @@ pub fn guard(
     let n = w.starts.iter().filter(|s| s.1.is_some()).count();
     match verdict(ctx, cfg, &w, key.2) {
         Loop::Clear => Ok(false),
-        Loop::Held(e) => refused("RESPAWN_LOOP", line(ctx.now, e)),
+        Loop::Held(e) => refused("RESPAWN_LOOP", line(&cfg.limits, ctx.now, e)),
         Loop::Hold(why) => hold(ctx, key, (n, why), w.host),
         Loop::Repair(why) => repair(ctx, cfg, on, (local, p), key, (n, &why), w.host),
     }
@@ -177,7 +177,7 @@ fn hold(ctx: &Ctx, (fleet, issue, role): (&str, u64, &str), (n, why): (usize, &s
         "updated": updated(ctx, fleet, issue)});
     let e = Event::new(ctx.now, fleet, Some(issue), "start-held", d);
     append(&ctx.state, &e)?;
-    refused("RESPAWN_LOOP", line(ctx.now, &e))
+    refused("RESPAWN_LOOP", line(&ctx.limits(), ctx.now, &e))
 }
 
 fn updated(ctx: &Ctx, fleet: &str, n: u64) -> Option<String> {
@@ -206,8 +206,8 @@ pub fn held<'a>(ev: &'a [Event], fleet: &str, n: u64) -> Option<&'a Event> {
 }
 
 /// A held issue's row: `failed start ×N: <error> · held, retried on an issue edit, a new build, the host back or in <age>`.
-pub fn line(now: u64, h: &Event) -> String {
-    let left = (h.ts + crate::config::limits().start_hold_hours * 3600).saturating_sub(now);
+pub fn line(l: &crate::config::Limits, now: u64, h: &Event) -> String {
+    let left = (h.ts + l.start_hold_hours * 3600).saturating_sub(now);
     format!(
         "failed start ×{}: {} · held, retried on an issue edit, a new build, the host back or in {}",
         h.val("count").as_u64().unwrap_or(1),

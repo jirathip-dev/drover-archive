@@ -967,13 +967,31 @@ impl Default for Limits {
 mod limit_docs;
 pub use limit_docs::LIMIT_DOCS;
 
-static ACTIVE: std::sync::RwLock<Option<std::sync::Arc<Limits>>> = std::sync::RwLock::new(None);
+impl Limits {
+    /// The built-in defaults, for a runner no loaded config put under its own.
+    pub fn fallback() -> &'static Limits {
+        static DEFAULT: std::sync::OnceLock<Limits> = std::sync::OnceLock::new();
+        DEFAULT.get_or_init(Limits::default)
+    }
 
-/// The last loaded fleet.toml's `[limits]` (defaults before one loads), for code that holds no `Config`.
-pub fn limits() -> std::sync::Arc<Limits> {
-    static DEFAULT: std::sync::OnceLock<std::sync::Arc<Limits>> = std::sync::OnceLock::new();
-    let active = ACTIVE.read().ok().and_then(|a| a.clone());
-    active.unwrap_or_else(|| DEFAULT.get_or_init(Default::default).clone())
+    /// The `[limits]` of the fleet.toml at `path` (the defaults while it fails to load), parsed again only when the file changes.
+    pub fn of(path: &Path) -> std::sync::Arc<Limits> {
+        type Stamp = (Option<std::time::SystemTime>, u64, u64);
+        type Seen = BTreeMap<PathBuf, (Stamp, std::sync::Arc<Limits>)>;
+        static SEEN: std::sync::Mutex<Seen> = std::sync::Mutex::new(BTreeMap::new());
+        let seen = || SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let stamp = std::fs::metadata(path)
+            .ok()
+            .map(|m| (m.modified().ok(), m.len(), std::os::unix::fs::MetadataExt::ino(&m)));
+        if let Some(l) = seen().get(path).filter(|s| Some(s.0) == stamp).map(|s| s.1.clone()) {
+            return l;
+        }
+        let l = std::sync::Arc::new(Config::load(path).map(|c| c.limits).unwrap_or_default());
+        if let Some(stamp) = stamp {
+            seen().insert(path.to_path_buf(), (stamp, l.clone()));
+        }
+        l
+    }
 }
 
 /// `drover config show`: each `[limits]` key, its value and its doc line.
@@ -1121,12 +1139,7 @@ impl Config {
     fn load_text(path: &Path) -> Result<(Config, String)> {
         let text = std::fs::read_to_string(path).with_context(|| format!("cannot read config {}", path.display()))?;
         let e = match Self::parse(&text) {
-            Ok(c) => {
-                if let Ok(mut a) = ACTIVE.write() {
-                    *a = Some(std::sync::Arc::new(c.limits.clone()));
-                }
-                return Ok((c, text));
-            }
+            Ok(c) => return Ok((c, text)),
             Err(e) => e,
         };
         let rf = e.downcast_ref::<crate::gate::Refusal>();
@@ -1174,9 +1187,6 @@ impl Config {
             .filter(|k| Some(k.0) == stamp)
             .map(|k| k.1.clone());
         if let Some(c) = hit {
-            if let Ok(mut a) = ACTIVE.write() {
-                *a = Some(std::sync::Arc::new(c.limits.clone()));
-            }
             return Ok(c);
         }
         let c = Self::loaded(ctx).map_err(|(e, good)| good.map(|g| *g).ok_or(e));

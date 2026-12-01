@@ -28,7 +28,7 @@ impl Runner for Remote {
             return self.f.run_in(prog, args, input);
         }
         self.f.calls.borrow_mut().push(format!("{prog} {}", args.join(" ")));
-        Real.run_for(&self.ssh.to_string_lossy(), args, input, limit)
+        Real::default().run_for(&self.ssh.to_string_lossy(), args, input, limit)
     }
     fn detach(&self, exe: &str, args: &[String], log: &Path) -> anyhow::Result<u32> {
         self.f.detach(exe, args, log)
@@ -175,7 +175,7 @@ impl Runner for Two {
             return on.run_in(prog, args, input);
         }
         self.f.calls.borrow_mut().push(format!("{prog} {}", args.join(" ")));
-        Real.run_for(&self.ssh.to_string_lossy(), args, input, limit)
+        Real::default().run_for(&self.ssh.to_string_lossy(), args, input, limit)
     }
     fn sleep(&self, secs: u64) {
         self.f.sleep(secs);

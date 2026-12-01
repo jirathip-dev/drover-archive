@@ -425,13 +425,13 @@ pub fn idle() -> Option<f64> {
 }
 
 /// This host is under `min_cpu_idle` now.
-pub fn loaded() -> bool {
-    idle().is_some_and(|i| i < crate::config::limits().min_cpu_idle)
+pub fn loaded(l: &crate::config::Limits) -> bool {
+    idle().is_some_and(|i| i < l.min_cpu_idle)
 }
 
 /// Why a host with `disk` GB free on `/` takes no new lane: under `min_free_gb`.
-pub fn disk_low(disk: Option<f64>) -> Option<String> {
-    let min = crate::config::limits().min_free_gb;
+pub fn disk_low(l: &crate::config::Limits, disk: Option<f64>) -> Option<String> {
+    let min = l.min_free_gb;
     disk.filter(|gb| *gb < min)
         .map(|gb| format!("DISK_LOW {gb:.1} GB free < {min}: no new lanes"))
 }

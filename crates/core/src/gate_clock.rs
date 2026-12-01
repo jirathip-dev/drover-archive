@@ -192,7 +192,7 @@ impl<'a> Clocked<'a> {
     pub fn new(r: &'a dyn Runner, wait_minutes: u64) -> Self {
         Clocked {
             r,
-            backstop: backstop(&crate::config::limits(), wait_minutes),
+            backstop: backstop(r.limits(), wait_minutes),
         }
     }
 }
@@ -214,7 +214,7 @@ impl Runner for Clocked<'_> {
             None => local_load(),
             Some(_) => load_on(self.r),
         };
-        let w = Watch::new(&crate::config::limits(), &load, Some(file.clone()));
+        let w = Watch::new(self.r.limits(), &load, Some(file.clone()));
         let until = Until {
             stop: &|| w.stop(),
             env: Some((WAITS, &file)),
@@ -233,5 +233,8 @@ impl Runner for Clocked<'_> {
     }
     fn machine(&self) -> Option<&str> {
         self.r.machine()
+    }
+    fn limits(&self) -> &crate::config::Limits {
+        self.r.limits()
     }
 }

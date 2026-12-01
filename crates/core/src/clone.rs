@@ -36,8 +36,7 @@ pub fn fetch(ctx: &Ctx, r: &dyn Runner, dir: &Path, args: &[&str]) -> Result<Str
     let _held = lock(r, dir)?;
     let (key, spec) = (format!("fetched:{}", dir.display()), specs(args));
     let mut done = crate::db::get::<BTreeMap<String, u64>>(&ctx.state, &key).map_or_else(BTreeMap::new, |d| d.1);
-    let secs =
-        Config::load(&ctx.config).map_or(crate::config::limits().fetch_fresh_secs, |c| c.limits.fetch_fresh_secs);
+    let secs = ctx.limits().fetch_fresh_secs;
     if fresh(r, dir, (&done, secs), &spec) {
         return Ok(String::new());
     }

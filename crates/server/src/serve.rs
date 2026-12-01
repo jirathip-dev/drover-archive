@@ -210,7 +210,7 @@ pub fn serve_with(
     );
     let s = &s;
     std::thread::scope(|sc| {
-        let limits = crate::config::limits;
+        let limits = || ctx.limits();
         sc.spawn(move || loop {
             let mut hs = host::sample(r);
             host::pace(&ctx.state, None, &mut hs, crate::now());
@@ -338,6 +338,9 @@ impl Runner for Memo<'_> {
     }
     fn set_secret(&self, svc: &str, value: Option<&str>) -> Result<()> {
         self.0.set_secret(svc, value)
+    }
+    fn limits(&self) -> &crate::config::Limits {
+        self.0.limits()
     }
 }
 
@@ -524,11 +527,12 @@ fn drive(ctx: &Ctx, events: &[Event], fleet: &str, meta: Vec<String>) -> Drive {
 }
 
 fn disk_file<P: AsRef<std::path::Path>>(
+    l: &Limits,
     at: Option<P>,
     ct: &'static str,
     missing: &str,
 ) -> (&'static str, &'static str, Vec<u8>) {
-    match at.map(crate::runner::read_file) {
+    match at.map(|p| crate::runner::read_file(l, p)) {
         Some(Ok(b)) => ("200 OK", ct, b),
         Some(Err(e)) if e.kind() == std::io::ErrorKind::TimedOut => (
             "504 Gateway Timeout",
@@ -543,10 +547,10 @@ impl Server<'_> {
     fn round_file(
         &self,
         sha: Option<&str>,
-        path: Option<String>,
+        path: Option<&str>,
         missing: &str,
     ) -> (&'static str, &'static str, Vec<u8>) {
-        let p = path.as_deref().map(std::path::Path::new);
+        let p = path.map(std::path::Path::new);
         let show = |(sha, dir, name): (&str, &std::path::Path, &std::ffi::OsStr)| {
             let args = crate::runner::argv(&["-C", &dir.to_string_lossy(), "cat-file", "--batch"]);
             let spec = format!("{sha}:./{}\n", name.to_string_lossy());
@@ -569,9 +573,9 @@ impl Server<'_> {
             .zip(dir)
             .zip(name)
             .map(|((s, d), n)| (s, d, n))
-            .filter(|g| crate::runner::answers(g.1));
-        git.and_then(show)
-            .map_or_else(|| disk_file(path, PNG, missing), |b| ("200 OK", PNG, b))
+            .filter(|g| crate::runner::answers(&self.ctx.limits(), g.1));
+        let file = || disk_file(&self.ctx.limits(), p, PNG, missing);
+        git.and_then(show).map_or_else(file, |b| ("200 OK", PNG, b))
     }
 }
 
@@ -775,6 +779,7 @@ fn kind(head: &str) -> String {
 
 impl<'a> Server<'a> {
     pub fn new(ctx: &'a Ctx, r: &'a dyn Runner, addr: Option<String>) -> Self {
+        crate::db::tune(&ctx.state, &ctx.limits());
         Server {
             ctx,
             r: fresh::Fresh::new(r),
@@ -1190,7 +1195,7 @@ impl<'a> Server<'a> {
                 let (t, name) = p[8..].split_once('/').unwrap_or_default();
                 let name = form(&format!("n={name}")).remove("n").unwrap_or_default();
                 let at = working(&ctx.state).ok().and_then(|ev| chat::file(ctx, &ev, t, &name, false));
-                disk_file(at, ctype(&name), "no such file in the thread\n")
+                disk_file(&ctx.limits(), at, ctype(&name), "no such file in the thread\n")
             }
             ("GET", p) if p.starts_with("/design/") => {
                 let mut it = p[8..].splitn(4, '/');
@@ -1202,7 +1207,7 @@ impl<'a> Server<'a> {
                 let k = ev.iter().rposition(ask);
                 let at = k.and_then(|k| chat::files_of(ev.get(k)?).nth(i.parse().ok()?)?.at("path").as_str().map(String::from));
                 let sha = k.filter(|_| q.is_some()).and_then(|k| ev.get(..k)?.iter().rfind(|e| e.is("design-review", &f, n))?.str("sha"));
-                self.round_file(sha, at, "no such design file\n")
+                self.round_file(sha, at.as_deref(), "no such design file\n")
             }
             ("GET", p) if p.starts_with("/shot/") => {
                 let mut it = p[6..].splitn(4, '/');
@@ -1211,7 +1216,7 @@ impl<'a> Server<'a> {
                 let ev = |n| crate::events::issue(&ctx.state, (&f, n), &["spawn", "verdict"]).unwrap_or_default();
                 let shots = n.parse().map(|n| crate::verify::served(&ev(n), (f.as_str(), n), sha)).unwrap_or_default();
                 let at = i.parse().ok().and_then(|i: usize| shots.into_iter().nth(i));
-                self.round_file(sha, at.map(|(_, p)| p.display().to_string()), "no such screenshot\n")
+                self.round_file(sha, at.map(|(_, p)| p.display().to_string()).as_deref(), "no such screenshot\n")
             }
             ("GET", "/sw.js") => ("200 OK", "text/javascript", text(&SW.replace("@V", &format!("{VER:08x}")))),
             ("GET", p) => {
@@ -1247,7 +1252,7 @@ impl<'a> Server<'a> {
             ("POST", "/push/subscribe" | "/push/unsubscribe") if dev().is_none() => deny("pair this device first\n"),
             ("POST", "/push/subscribe") => {
                 let sub = Config::kept(ctx).ok().and_then(|c| c.webpush_sub().map(String::from));
-                match crate::webpush::subscribe(&ctx.state, &form(body.trim()), &kind(head), now, sub.as_deref()) {
+                match crate::webpush::subscribe((&ctx.state, &ctx.limits()), &form(body.trim()), &kind(head), now, sub.as_deref()) {
                     Ok(msg) => ("200 OK", "text/plain", format!("{msg}\n").into_bytes()),
                     Err(e) => ("400 Bad Request", "text/plain", format!("{}\n", shown(&e)).into_bytes()),
                 }
@@ -1951,7 +1956,7 @@ impl<'a> Server<'a> {
                     })
                     .collect();
                 let mut notes: Vec<String> = crate::land::note(events, f, n).into_iter().collect();
-                notes.extend(queue::notes(events, st, (f, n), now));
+                notes.extend(queue::notes(&ctx.limits(), events, st, (f, n), now));
                 let bare = |e: &&&Event| e.kind == "verify-no-recipe" && e.str("sha") == Some(head);
                 notes.extend(
                     of.iter()
@@ -2536,7 +2541,7 @@ impl<'a> Server<'a> {
                 s.pressure = hs.pressure.as_deref().map(crate::hosts::level);
             }
             let lanes = crate::hosts::lanes_on(cfg, events, &name);
-            let (mut t, mut words) = crate::hosts::shown(on, &s, lanes.len(), now);
+            let (mut t, mut words) = crate::hosts::shown(&cfg.limits, on, &s, lanes.len(), now);
             let held = t == "g" && host::admit(&gate, lim).is_err();
             if t == "g" {
                 (t, words) = match host::admit(&gate, lim) {

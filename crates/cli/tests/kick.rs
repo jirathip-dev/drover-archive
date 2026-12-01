@@ -211,7 +211,7 @@ fn a_detached_kick_runs_in_its_own_process_group() {
         String::from_utf8_lossy(&o.stdout).trim().to_string()
     };
     let args = ["-c".to_string(), "ps -o pgid= -p $$".into()];
-    let child = drover::runner::Real.detach("sh", &args, &log).unwrap();
+    let child = drover::runner::Real::default().detach("sh", &args, &log).unwrap();
     let mut theirs = String::new();
     for _ in 0..100 {
         theirs = std::fs::read_to_string(&log).unwrap_or_default().trim().to_string();

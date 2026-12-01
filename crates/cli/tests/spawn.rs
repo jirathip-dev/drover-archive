@@ -1004,7 +1004,7 @@ fn a_heavy_command_over_the_slot_count_runs_in_the_background_and_one_in_a_slot_
         let cmd = format!("ps -ww -o command= -p $$ > '{}'", out.display());
         let me = drover::heavy::Ticket::new("lane".into(), "test".into(), cmd, None);
         let code = drover::heavy::run(
-            &drover::runner::Real,
+            &drover::runner::Real::default(),
             &d.join("slots"),
             me,
             max,

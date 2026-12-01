@@ -14,7 +14,7 @@ impl<R: Runner> Runner for Git<'_, R> {
         let ours = |a: &String| self.2.iter().any(|d| a.starts_with(d.as_str()));
         if prog == "git" && args.len() > 1 && args[0] == "-C" && ours(&args[1]) {
             self.1.calls.borrow_mut().push(format!("git {}", args.join(" ")));
-            return Real.run(prog, args);
+            return Real::default().run(prog, args);
         }
         self.0.run(prog, args)
     }

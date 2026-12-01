@@ -111,7 +111,13 @@ pub fn jwt(k: &SecretKey, endpoint: &str, sub: &str, now: u64) -> String {
 pub const OFF: &str = "alerts are saved but off: add `[[notify]] type = \"webpush\"` to fleet.toml (docs/serve.md)";
 
 /// `POST /push/subscribe` (endpoint, p256dh, auth; `words` JSON, `quiet`: no push): add or replace this endpoint's subscription, then push "alerts are on" to it alone; with no webpush notifier (`sub`), say the alerts are saved but off.
-pub fn subscribe(log: &Path, f: &BTreeMap<String, String>, label: &str, now: u64, sub: Option<&str>) -> Result<String> {
+pub fn subscribe(
+    (log, l): (&Path, &crate::config::Limits),
+    f: &BTreeMap<String, String>,
+    label: &str,
+    now: u64,
+    sub: Option<&str>,
+) -> Result<String> {
     let g = |k: &str| f.get(k).cloned().unwrap_or_default();
     let s = Sub {
         endpoint: g("endpoint"),
@@ -140,7 +146,7 @@ pub fn subscribe(log: &Path, f: &BTreeMap<String, String>, label: &str, now: u64
         "push-test",
         serde_json::json!({"reason": "alerts are on"}),
     );
-    let sent = send(log, sub, &ev, Some(&g("endpoint")));
+    let sent = send((log, l), sub, &ev, Some(&g("endpoint")));
     Ok(sent.map_or_else(
         |e| format!("alerts on; the test push failed: {e:#}"),
         |_| "alerts on".into(),
@@ -156,7 +162,7 @@ pub fn remove(log: &Path, ids: &[String]) -> Result<usize> {
     Ok(n - all.len())
 }
 
-fn post(s: &Sub, k: &SecretKey, sub: &str, body: &[u8]) -> Result<u16> {
+fn post(l: &crate::config::Limits, s: &Sub, k: &SecretKey, sub: &str, body: &[u8]) -> Result<u16> {
     let auth = format!(
         "Authorization: vapid t={}, k={}",
         jwt(k, &s.endpoint, sub, crate::now()),
@@ -184,18 +190,18 @@ fn post(s: &Sub, k: &SecretKey, sub: &str, body: &[u8]) -> Result<u16> {
         "TTL: 86400",
         &s.endpoint,
     ]);
-    let o = crate::runner::Real.within(
+    let o = crate::runner::Real(l.clone()).within(
         "curl",
         &args,
         body,
-        std::time::Duration::from_secs(crate::config::limits().notify_secs),
+        std::time::Duration::from_secs(l.notify_secs),
         &crate::runner::Until::NEVER,
     )?;
     Ok(o.stdout.trim().parse().unwrap_or(0))
 }
 
 /// Push `ev` once to every subscription, or only to endpoint `only` (no retry): a 404/410 prunes it, any other failure is the error. A delivery logs one passive `push-sent` with the device count.
-pub fn send(log: &Path, sub: &str, ev: &Event, only: Option<&str>) -> Result<String> {
+pub fn send((log, l): (&Path, &crate::config::Limits), sub: &str, ev: &Event, only: Option<&str>) -> Result<String> {
     let all: Vec<Sub> = load(log)
         .into_iter()
         .filter(|s| only.is_none_or(|e| s.endpoint == e))
@@ -250,6 +256,7 @@ pub fn send(log: &Path, sub: &str, ev: &Event, only: Option<&str>) -> Result<Str
         let one = || -> Result<u16> {
             let salt: [u8; 16] = random(16)?.try_into().map_err(|_| anyhow!("salt"))?;
             post(
+                l,
                 s,
                 &k,
                 sub,

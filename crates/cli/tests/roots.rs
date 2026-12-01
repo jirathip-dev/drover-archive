@@ -14,7 +14,7 @@ impl Runner for Git<'_> {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
         if prog == "git" || prog == "cp" {
             self.0.calls.borrow_mut().push(format!("git {}", args.join(" ")));
-            return Real.run(prog, args);
+            return Real::default().run(prog, args);
         }
         self.0.run(prog, args)
     }
@@ -480,10 +480,15 @@ fn eject_of_a_hung_root_returns_at_once_skips_the_saves_and_restarts_on_the_next
     let old = working_on_nvme(&r);
     let (tx, rx) = std::sync::mpsc::channel::<()>();
     let dir = r.nvme.to_string_lossy().into_owned();
-    assert!(drover::runner::hung(&dir, std::time::Duration::ZERO, move |_| {
-        rx.recv().ok();
-        None
-    }));
+    assert!(drover::runner::hung(
+        drover::config::Limits::fallback(),
+        &dir,
+        std::time::Duration::ZERO,
+        move |_| {
+            rx.recv().ok();
+            None
+        }
+    ));
     let f = fake(&r, &r.nvme);
     let t = std::time::Instant::now();
     let (code, out) = run(&r.c, &Git(&f), &["hosts", "eject", "mini"]);
