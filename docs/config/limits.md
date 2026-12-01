@@ -88,6 +88,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `lane_read_secs` | `5` | a lane worktree read slower than this skips the lane for the pass (`root-hung`) |
 | `guard_secs` | `180` | `turn done`'s UI check (`just guard`) runs this long at most; past it the turn ends and `ui-check` logs a timeout |
 | `poll_millis` | `20` | the pause between polls of a child process or disk probe |
+| `heavy_poll_millis` | `500` | a command waiting for a taken heavy slot looks at the line again after `poll_millis`, doubling each time up to this |
 | `hold_sample_secs` | `10` | `drover hold` at the front of the heavy line samples the host's admission this often, and a running gate check its host's load |
 | `tick_beat_secs` | `60` | a running tick writes `tick.beat` this often |
 | `orchestrator_idle_minutes` | `30` | an orchestrator whose thread is quiet this long closes on the next `check` |
