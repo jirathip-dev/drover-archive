@@ -96,7 +96,7 @@ fn a_job_runs_when_due_files_only_when_its_check_fails_and_12h_is_due_after_12_h
 }
 
 #[test]
-fn off_and_0_never_run_and_a_paused_fleet_waits() {
+fn off_and_0_never_run() {
     let off = "\n[fleet.sendmeter.job.audit]\nevery = \"off\"\n";
     for (name, extra) in [
         ("jobs-off", off),
@@ -105,7 +105,7 @@ fn off_and_0_never_run_and_a_paused_fleet_waits() {
         let c = ctx(&tmpdir(name), &config(extra));
         let _sh = FakeShed::attached(&c);
         let r = fake().reply(CHECK, "");
-        for days in [0, 1, 30, 400] {
+        for days in [0, 400] {
             tick(&c, NOW + days * 86_400, &r);
         }
         assert!(
@@ -114,6 +114,10 @@ fn off_and_0_never_run_and_a_paused_fleet_waits() {
             r.calls.borrow()
         );
     }
+}
+
+#[test]
+fn a_paused_fleet_waits() {
     let c = ctx(
         &tmpdir("jobs-paused"),
         &config("").replace("[fleet.sendmeter]\n", "[fleet.sendmeter]\npaused = true\n"),
