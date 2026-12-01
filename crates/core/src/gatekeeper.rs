@@ -19,6 +19,6 @@ pub fn check(on: &On, timed: &dyn Runner, wt: &Path, pr: &Pr, names: &[String]) 
     on.write(&wt.join(BODY), pr.body)?;
     let line = format!("cd \"$0\" && {NAMES_ENV}=\"$(cat)\" GATEKEEPER_HEAD=\"$1\" {CHECK} --pr-body {BODY}");
     let sh = argv(&["-c", &line, &wt.to_string_lossy(), pr.head]);
-    let limit = crate::gate_clock::backstop(&crate::config::limits(), 0);
+    let limit = crate::gate_clock::backstop(timed.limits(), 0);
     timed.run_for("sh", &sh, &names.join("\n"), limit)
 }

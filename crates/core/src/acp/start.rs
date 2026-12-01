@@ -36,7 +36,7 @@ pub fn of(
         return Ok((acp, agent, guard));
     }
     if let Some(a) = &p.account {
-        crate::accounts::admit(cfg, r, &agent.vendor, a)?;
+        crate::accounts::admit(ctx, cfg, r, &agent.vendor, a)?;
     }
     if guard != Guard::Hooked {
         super::probe::guarded(ctx, cfg, r, &agent, p.account.as_ref())?;
@@ -84,7 +84,7 @@ pub fn acp_cmd(
     let own = guard == Guard::Judge;
     let judge = (guard != Guard::Hooked).then(|| term::Judged {
         cmd: crate::acp::command(ctx, &agent.keys),
-        secs: crate::config::limits().acp_judge_secs,
+        secs: ctx.limits().acp_judge_secs,
         env: p.judge_env(),
         model: p.model.clone().filter(|_| own && agent.takes_model),
         effort: p.effort.clone().filter(|e| own && agent.efforts.contains(e)),

@@ -92,7 +92,6 @@ pub const GROUPS: &[(&str, &str)] = &[
     ("clean", "`clean --yes`, `--orphans`, `--lane`"),
     ("hosts", "`hosts on|off|refresh`"),
     ("reclaim", "`reclaim`"),
-    ("runners", "`runners …`"),
     ("pause", "`pause`, `resume`"),
     ("set", "`set` a role's harness, model or effort"),
 ];
@@ -410,11 +409,6 @@ pub struct Fleet {
     /// `[fleet.<n>.heavy]`: kind → command patterns (`*` any text) its lanes run in a host's heavy slots.
     #[serde(default)]
     pub heavy: BTreeMap<String, Vec<String>>,
-    /// `[fleet.<n>.remote.<kind>]`: a heavy kind's commands run on `runners` build machines of a tag first.
-    #[serde(default)]
-    pub remote: BTreeMap<String, crate::heavy::Route>,
-    #[serde(default)]
-    pub remote_deny: Vec<String>,
     /// Globs of UI files: a PR touching one goes through the verify stage.
     #[serde(default)]
     pub ui_paths: Vec<String>,
@@ -697,6 +691,7 @@ pub struct Limits {
     pub sweep_remote: bool,
     pub stray_roots: Vec<String>,
     pub min_free_mem_gb: f64,
+    pub usage_reserve_pct: u32,
     pub effort: Option<String>,
     pub ask_default_minutes: u64,
     pub promote_after_merges: u64,
@@ -846,6 +841,7 @@ impl Default for Limits {
             sweep_remote: true,
             stray_roots: vec!["/tmp".into(), "$TMPDIR".into()],
             min_free_mem_gb: 2.0,
+            usage_reserve_pct: 90,
             effort: None,
             ask_default_minutes: 30,
             promote_after_merges: 10,
@@ -959,13 +955,31 @@ impl Default for Limits {
 mod limit_docs;
 pub use limit_docs::LIMIT_DOCS;
 
-static ACTIVE: std::sync::RwLock<Option<std::sync::Arc<Limits>>> = std::sync::RwLock::new(None);
+impl Limits {
+    /// The built-in defaults, for a runner no loaded config put under its own.
+    pub fn fallback() -> &'static Limits {
+        static DEFAULT: std::sync::OnceLock<Limits> = std::sync::OnceLock::new();
+        DEFAULT.get_or_init(Limits::default)
+    }
 
-/// The last loaded fleet.toml's `[limits]` (defaults before one loads), for code that holds no `Config`.
-pub fn limits() -> std::sync::Arc<Limits> {
-    static DEFAULT: std::sync::OnceLock<std::sync::Arc<Limits>> = std::sync::OnceLock::new();
-    let active = ACTIVE.read().ok().and_then(|a| a.clone());
-    active.unwrap_or_else(|| DEFAULT.get_or_init(Default::default).clone())
+    /// The `[limits]` of the fleet.toml at `path` (the defaults while it fails to load), parsed again only when the file changes.
+    pub fn of(path: &Path) -> std::sync::Arc<Limits> {
+        type Stamp = (Option<std::time::SystemTime>, u64, u64);
+        type Seen = BTreeMap<PathBuf, (Stamp, std::sync::Arc<Limits>)>;
+        static SEEN: std::sync::Mutex<Seen> = std::sync::Mutex::new(BTreeMap::new());
+        let seen = || SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let stamp = std::fs::metadata(path)
+            .ok()
+            .map(|m| (m.modified().ok(), m.len(), std::os::unix::fs::MetadataExt::ino(&m)));
+        if let Some(l) = seen().get(path).filter(|s| Some(s.0) == stamp).map(|s| s.1.clone()) {
+            return l;
+        }
+        let l = std::sync::Arc::new(Config::load(path).map(|c| c.limits).unwrap_or_default());
+        if let Some(stamp) = stamp {
+            seen().insert(path.to_path_buf(), (stamp, l.clone()));
+        }
+        l
+    }
 }
 
 /// `drover config show`: each `[limits]` key, its value and its doc line.
@@ -1100,12 +1114,7 @@ impl Config {
     fn load_text(path: &Path) -> Result<(Config, String)> {
         let text = std::fs::read_to_string(path).with_context(|| format!("cannot read config {}", path.display()))?;
         let e = match Self::parse(&text) {
-            Ok(c) => {
-                if let Ok(mut a) = ACTIVE.write() {
-                    *a = Some(std::sync::Arc::new(c.limits.clone()));
-                }
-                return Ok((c, text));
-            }
+            Ok(c) => return Ok((c, text)),
             Err(e) => e,
         };
         let rf = e.downcast_ref::<crate::gate::Refusal>();
@@ -1153,9 +1162,6 @@ impl Config {
             .filter(|k| Some(k.0) == stamp)
             .map(|k| k.1.clone());
         if let Some(c) = hit {
-            if let Ok(mut a) = ACTIVE.write() {
-                *a = Some(std::sync::Arc::new(c.limits.clone()));
-            }
             return Ok(c);
         }
         let c = Self::loaded(ctx).map_err(|(e, good)| good.map(|g| *g).ok_or(e));
@@ -1205,17 +1211,7 @@ impl Config {
             bail!("fleet.{n}: `all` and `none` are reserved: a chat attaches to a repo, `all` or `none`");
         }
         orchestrator_ids(&c)?;
-        if let Some(g) = c
-            .orchestrator
-            .groups()
-            .iter()
-            .find(|g| !GROUPS.iter().any(|k| k.0 == **g))
-        {
-            bail!(
-                "orchestrator.allow: \"{g}\" is no group; one of {:?}",
-                GROUPS.iter().map(|g| g.0).collect::<Vec<_>>()
-            );
-        }
+        allow_ok(&raw, &c)?;
         let ch = &c.chat;
         if let Some(h) = ch
             .harness
@@ -1335,23 +1331,11 @@ impl Config {
 
     fn routes_ok(&self) -> Result<()> {
         for (name, f) in &self.fleet {
-            let (never, hits) = (f.never_routed(), crate::heavy::hits);
             if f.batch_max == Some(0) {
                 bail!("fleet.{name}: batch_max is at least 1");
             }
             if f.riders() > 0 && f.fast_first().is_some() {
                 bail!("fleet.{name}: batch_max and fast-first landing together; keep one");
-            }
-            for kind in f.remote.keys() {
-                let Some(ps) = f.heavy_kinds().remove(kind) else {
-                    bail!("fleet.{name}.remote.{kind}: no [fleet.{name}.heavy] kind \"{kind}\" to route");
-                };
-                if let Some((p, n)) = ps
-                    .iter()
-                    .find_map(|p| Some((p, never.iter().find(|n| hits(n, p) || hits(p, n))?)))
-                {
-                    bail!("fleet.{name}.remote.{kind}: pattern \"{p}\" hits never-routed \"{n}\"");
-                }
             }
         }
         Ok(())
@@ -1468,20 +1452,14 @@ impl Fleet {
         d.extend(self.deny_commands_add.iter().cloned());
         d
     }
-    /// Its heavy kinds: `[fleet.<n>.heavy]` plus, with any kind or route, `heavy::CARGO` as `cargo` unless it sets its own.
+    /// Its heavy kinds: `[fleet.<n>.heavy]` plus, with any kind, `heavy::CARGO` as `cargo` unless it sets its own.
     pub fn heavy_kinds(&self) -> BTreeMap<String, Vec<String>> {
         let mut k = self.heavy.clone();
-        if !k.is_empty() || !self.remote.is_empty() {
+        if !k.is_empty() {
             let cargo = || crate::heavy::CARGO.split(',').map(String::from).collect();
             k.entry("cargo".into()).or_insert_with(cargo);
         }
         k
-    }
-    /// Commands its lanes never send to a build machine: `heavy::NEVER_ROUTED` plus `remote_deny`.
-    pub fn never_routed(&self) -> Vec<String> {
-        let mut n: Vec<String> = crate::heavy::NEVER_ROUTED.split(',').map(String::from).collect();
-        n.extend(self.remote_deny.iter().cloned());
-        n
     }
     pub(crate) fn riders(&self) -> usize {
         self.batch_max.unwrap_or(1).saturating_sub(1)
@@ -1560,7 +1538,29 @@ impl Account {
     }
 }
 
-const RETIRED: [(&str, &str); 9] = [
+fn allow_ok(raw: &toml::Table, c: &Config) -> Result<()> {
+    let allow = raw
+        .get("orchestrator")
+        .and_then(|o| o.get("allow"))
+        .and_then(toml::Value::as_array);
+    if allow.into_iter().flatten().any(|g| g.as_str() == Some("runners")) {
+        bail!("orchestrator.allow \"runners\" is retired ({REMOTE}): delete it");
+    }
+    if let Some(g) = c
+        .orchestrator
+        .groups()
+        .iter()
+        .find(|g| !GROUPS.iter().any(|k| k.0 == **g))
+    {
+        bail!(
+            "orchestrator.allow: \"{g}\" is no group; one of {:?}",
+            GROUPS.iter().map(|g| g.0).collect::<Vec<_>>()
+        );
+    }
+    Ok(())
+}
+
+const RETIRED: [(&str, &str); 11] = [
     ("accounts", ACCOUNTS),
     ("chat.account", ACCOUNTS),
     ("chat.accounts", ACCOUNTS),
@@ -1570,7 +1570,10 @@ const RETIRED: [(&str, &str); 9] = [
     ("telegram", "#557: drover has no Telegram bridge"),
     ("conductor", "#780: it is [orchestrator]"),
     ("fleet.*.role.conductor", "#780: it is role.orchestrator"),
+    ("fleet.*.remote", REMOTE),
+    ("fleet.*.remote_deny", REMOTE),
 ];
+const REMOTE: &str = "#2043: lane builds run on the host under heavy slots";
 const ACCOUNTS: &str = "#1576: accounts are shed's, a role or fleet names one with `account`";
 
 fn retired(raw: &toml::Table, path: &str, at: &str) -> Option<String> {

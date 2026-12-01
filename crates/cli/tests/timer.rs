@@ -324,6 +324,30 @@ fn setup_writes_a_fleets_missing_hygiene_once() {
 }
 
 #[test]
+fn setup_leaves_docs_to_a_gatekeeper_config_that_has_them() {
+    let d = tmpdir("timer-hygiene-gk");
+    let local = d.join("sendmeter");
+    std::fs::create_dir_all(local.join(".gatekeeper")).unwrap();
+    std::fs::write(
+        local.join(".gatekeeper/config.toml"),
+        "[docs]\nwatch = [\"src/cli.rs\"]\n",
+    )
+    .unwrap();
+    let cfg = CONFIG.replace("/tmp/does-not-matter/sendmeter", local.to_str().unwrap());
+    let c = ctx(&d, &cfg);
+    let _sh = FakeShed::attached(&c);
+    let r = host(Fake::default())
+        .reply("launchctl print", "")
+        .reply("systemctl --user is-active", "")
+        .reply("sh -c cd ", "");
+    run(&c, &r, &["setup", "--no-load"]);
+    assert_eq!(
+        std::fs::read_to_string(local.join(".drover/arch.toml")).unwrap(),
+        "\n[comments]\npolicy = \"strict\"\n"
+    );
+}
+
+#[test]
 fn setup_adopts_a_serve_job_under_another_label() {
     let c = ctx(&tmpdir("timer-adopt"), CONFIG);
     let _sh = FakeShed::attached(&c);

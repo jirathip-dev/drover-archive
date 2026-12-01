@@ -19,7 +19,7 @@ impl Pass<'_> {
         if !self.probe {
             return true;
         }
-        let l = crate::config::limits();
+        let l = self.r.limits();
         let late = |o: &Result<Out>| o.as_ref().is_ok_and(|o| o.code == 124);
         let mut o = ssh(self.r, &[CM[1], "-O", "check", m], l.ssh_quick_secs);
         if !o.as_ref().is_ok_and(|o| o.code == 0) {
@@ -42,7 +42,7 @@ impl Pass<'_> {
 
 /// The fresh handshake with machine `m` (`ssh … true`, no shared connection): `ssh_quick_secs` to connect, `secs` in all; the command as run and its answer.
 pub fn reach(r: &dyn Runner, m: &str, secs: u64) -> (String, Result<Out>) {
-    let connect = format!("-oConnectTimeout={}", crate::config::limits().ssh_quick_secs);
+    let connect = format!("-oConnectTimeout={}", r.limits().ssh_quick_secs);
     let a = ["-oBatchMode=yes", &connect, "-oControlPath=none", m, "--", "true"];
     (format!("ssh {}", a.join(" ")), ssh(r, &a, secs))
 }
@@ -53,7 +53,7 @@ fn ssh(r: &dyn Runner, a: &[&str], secs: u64) -> Result<Out> {
 
 /// Why `hosts refresh` finds machine `m` offline: its probe's command, exit code and last stderr line; the shared offline mark set or cleared by it.
 pub fn why_down(ctx: &crate::Ctx, r: &dyn Runner, m: &str) -> String {
-    let (cmd, o) = reach(r, m, crate::config::limits().ssh_connect_secs);
+    let (cmd, o) = reach(r, m, r.limits().ssh_connect_secs);
     super::went(ctx, m, o.as_ref().is_ok_and(|o| o.code == 0));
     let said = o.map_or_else(
         |e| format!("{e:#}"),

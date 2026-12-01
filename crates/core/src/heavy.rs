@@ -16,50 +16,14 @@ pub struct Heavy {
     pub max: usize,
     pub kind_max: BTreeMap<String, usize>,
     pub wait_minutes: u64,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub routes: BTreeMap<String, Route>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub never: Vec<String>,
 }
 
-/// One heavy kind's build machines: `runners run --tag <tag>` with its optional flags.
-#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, clap::Args)]
-#[serde(default, deny_unknown_fields)]
-pub struct Route {
-    #[arg(long = "remote", required = false)]
-    pub tag: String,
-    #[arg(id = "remote_wait", long = "remote-wait")]
-    pub wait: Option<u64>,
-    #[arg(long)]
-    pub setup: Option<String>,
-    #[arg(long)]
-    pub env: Vec<String>,
-    #[arg(long)]
-    pub out: Vec<String>,
-}
-
-impl Route {
-    fn flags(&self, wait: &str) -> Vec<String> {
-        let mut a: Vec<String> = (self.wait.iter()).flat_map(|w| [wait.into(), w.to_string()]).collect();
-        a.extend(self.setup.iter().flat_map(|s| ["--setup".into(), s.clone()]));
-        a.extend(self.env.iter().flat_map(|e| ["--env".into(), e.clone()]));
-        a.extend(self.out.iter().flat_map(|o| ["--out".into(), o.clone()]));
-        a
-    }
-}
-
-/// Commands never sent to a build machine, whatever a fleet's patterns: history readers, `gh`, `drover`, signing, release builds, containers, stdin and `.env` readers.
-pub const NEVER_ROUTED: &str = "git *,gh *,drover *,*nx affected*,*--changed*,*merge-base*,*origin/*,*codesign*,*notarytool*,*--release*,cargo install*,docker *,podman *,colima *,orb *,*supabase start*,*<*,*.env*";
-
-/// The `cargo` kind of a fleet with heavy kinds or routes that sets no `cargo` kind of its own.
-pub const CARGO: &str = "cargo build*,cargo check*,cargo clippy*,cargo test*,cargo nextest*,cargo run*,cargo xtask*";
+pub(crate) const CARGO: &str =
+    "cargo build*,cargo check*,cargo clippy*,cargo test*,cargo nextest*,cargo run*,cargo xtask*";
 
 #[derive(Default)]
 struct Part {
-    words: Vec<String>,
     plain: Vec<String>,
-    redirs: Vec<String>,
-    op: String,
     group: Vec<Part>,
 }
 
@@ -77,53 +41,22 @@ impl Part {
         self.args().join(" ")
     }
 
-    fn dirs(&self) -> Vec<&str> {
-        let a = self.args();
-        let cd = matches!(a.first(), Some(&("cd" | "pushd"))).then(|| a.get(1).copied().unwrap_or("~"));
-        let pairs = a.iter().zip(a.iter().skip(1));
-        let flags = pairs
-            .filter(|(f, _)| matches!(**f, "-C" | "--manifest-path"))
-            .map(|(_, v)| *v);
-        let joined = a.iter().filter_map(|w| w.strip_prefix("--manifest-path="));
-        cd.into_iter().chain(flags).chain(joined).collect()
-    }
-
     fn flat(&self) -> Vec<&Part> {
         match self.group.as_slice() {
             [] => vec![self],
             g => g.iter().collect(),
         }
     }
-
-    fn cmd(&self) -> String {
-        let inner = |p: &Part| match p.op.as_str() {
-            ")" => p.text(),
-            op => format!("{} {op} ", p.text()),
-        };
-        match self.group.as_slice() {
-            [] => self.words.join(" "),
-            g => g.iter().map(inner).collect(),
-        }
-    }
-
-    fn text(&self) -> String {
-        let group = (!self.group.is_empty()).then(|| format!("({})", self.cmd()));
-        (group.into_iter())
-            .chain(self.words.iter().chain(&self.redirs).cloned())
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
 }
 
 #[derive(Default)]
 struct Line {
     parts: Vec<Part>,
-    unsplit: Option<&'static str>,
     part: Part,
     w: String,
     m: String,
     word: bool,
-    to: Option<String>,
+    to: bool,
     open: Option<usize>,
 }
 
@@ -133,28 +66,18 @@ impl Line {
             return;
         }
         self.word = false;
-        let (w, m) = (std::mem::take(&mut self.w), std::mem::take(&mut self.m));
-        if let Some(op) = self.to.take() {
-            self.part.redirs.push(op + &w);
-        } else {
-            if !self.part.group.is_empty() {
-                self.why("a subshell");
-            }
-            self.part.words.push(w);
+        let m = std::mem::take(&mut self.m);
+        self.w.clear();
+        if !std::mem::take(&mut self.to) {
             self.part.plain.push(m);
         }
     }
 
-    fn end_part(&mut self, op: &str) {
+    fn end_part(&mut self) {
         self.end_word();
-        self.part.redirs.extend(self.to.take());
-        let mut p = std::mem::take(&mut self.part);
-        p.op = op.into();
+        self.to = false;
+        let p = std::mem::take(&mut self.part);
         self.parts.push(p);
-    }
-
-    fn why(&mut self, why: &'static str) {
-        self.unsplit.get_or_insert(why);
     }
 
     fn push(&mut self, c: char, plain: bool) {
@@ -166,33 +89,25 @@ impl Line {
     }
 
     fn can_open(&self) -> bool {
-        !self.word && self.open.is_none() && self.part.words.is_empty() && self.part.group.is_empty()
+        !self.word && self.open.is_none() && self.part.plain.is_empty() && self.part.group.is_empty()
     }
 
     fn close_group(&mut self) {
-        self.end_part(")");
+        self.end_part();
         let group = self.parts.split_off(self.open.take().unwrap_or_default());
-        let ops = group.iter().rev().skip(1).all(|p| matches!(p.op.as_str(), "&&" | ";"));
-        if !ops || group.iter().any(|p| !p.redirs.is_empty()) {
-            self.why("a subshell");
-        }
         self.part.group = group;
     }
 
     fn redirect(&mut self, n: Option<char>) -> usize {
-        let fd = if self.word && self.to.is_none() && self.w.chars().all(|c| c.is_ascii_digit()) {
+        if self.word && !self.to && self.w.chars().all(|c| c.is_ascii_digit()) {
             self.word = false;
             self.m.clear();
-            std::mem::take(&mut self.w)
+            self.w.clear();
         } else {
             self.end_word();
-            String::new()
-        };
-        let mut op = fd + ">";
-        let e = n.filter(|e| matches!(e, '>' | '&' | '|'));
-        op.extend(e);
-        self.to = Some(op);
-        usize::from(e.is_some())
+        }
+        self.to = true;
+        usize::from(n.is_some_and(|e| matches!(e, '>' | '&' | '|')))
     }
 
     fn parse(cmd: &str) -> Line {
@@ -201,9 +116,6 @@ impl Line {
         let mut l = Line::default();
         let mut docs: Vec<String> = Vec::new();
         let mut i = 0;
-        if cmd.contains(".env") {
-            l.why(".env");
-        }
         while let Some(ch) = at(i) {
             let n = at(i + 1);
             i += 1;
@@ -226,18 +138,8 @@ impl Line {
                         if ch == '"' && q == '\\' {
                             l.push(at(i).unwrap_or_default(), false);
                             i += 1;
-                        } else if ch == '"' && (q == '`' || (q == '$' && at(i) == Some('('))) {
-                            l.why("a subshell");
                         }
                     }
-                }
-                '`' => {
-                    l.why("a subshell");
-                    l.push(ch, true);
-                }
-                '$' if n == Some('(') => {
-                    l.why("a subshell");
-                    l.push(ch, true);
                 }
                 '#' if !l.word => {
                     while at(i).is_some_and(|c| c != '\n') {
@@ -246,12 +148,7 @@ impl Line {
                 }
                 '(' if l.can_open() => l.open = Some(l.parts.len()),
                 ')' if l.open.is_some() => l.close_group(),
-                '(' | ')' => {
-                    l.why("a subshell");
-                    l.end_part(";");
-                }
                 '<' if n == Some('<') && at(i + 1) != Some('<') => {
-                    l.why("a here-doc");
                     i += 1;
                     i += usize::from(at(i) == Some('-'));
                     while at(i).is_some_and(|c| c == ' ' || c == '\t') {
@@ -266,33 +163,25 @@ impl Line {
                     }
                     docs.push(d);
                 }
-                '<' => l.why("stdin (<)"),
+                '<' => {}
                 '>' => i += l.redirect(n),
                 '&' if n == Some('>') => {
                     l.end_word();
                     i += 1;
-                    let mut op = String::from("&>");
-                    if at(i) == Some('>') {
-                        op.push('>');
-                        i += 1;
-                    }
-                    l.to = Some(op);
+                    i += usize::from(at(i) == Some('>'));
+                    l.to = true;
                 }
                 '&' | '|' if n == Some(ch) => {
                     i += 1;
-                    l.end_part(&format!("{ch}{ch}"));
+                    l.end_part();
                 }
-                '&' => {
-                    l.why("a background job (&)");
-                    l.end_part("&");
-                }
+                '(' | ')' | '&' | ';' => l.end_part(),
                 '|' => {
                     i += usize::from(n == Some('&'));
-                    l.end_part("|");
+                    l.end_part();
                 }
-                ';' => l.end_part(";"),
                 '\n' => {
-                    l.end_part("\n");
+                    l.end_part();
                     for d in docs.drain(..) {
                         i = skip_doc(&c, i, &d);
                     }
@@ -301,10 +190,7 @@ impl Line {
                 c => l.push(c, true),
             }
         }
-        if l.open.is_some() {
-            l.why("a subshell");
-        }
-        l.end_part("");
+        l.end_part();
         l
     }
 }
@@ -320,22 +206,6 @@ fn skip_doc(c: &[char], mut i: usize, d: &str) -> usize {
     i
 }
 
-fn inside(dir: &str, to: &str) -> bool {
-    use std::path::Component;
-    if to == "-" || to.contains(['$', '~', '`']) {
-        return false;
-    }
-    let mut n = std::path::PathBuf::new();
-    for c in Path::new(dir).join(to).components() {
-        match c {
-            Component::ParentDir if !n.pop() => return false,
-            Component::ParentDir | Component::CurDir => {}
-            c => n.push(c),
-        }
-    }
-    n.starts_with(dir)
-}
-
 /// Whether shell pattern `p` (`*` any text) matches `s`.
 pub fn hits(p: &str, s: &str) -> bool {
     crate::config::glob(p.replace('*', "**").as_bytes(), s.as_bytes())
@@ -347,44 +217,14 @@ fn matches(ps: &[String], p: &Part) -> bool {
 
 pub(crate) const WAIT_MINUTES: u64 = 30;
 
-/// The kind whose `[remote.<kind>]` route a fleet's gate checks, done checks and `drover hold` take.
-pub const GATE_KIND: &str = "cargo";
-
 impl Heavy {
-    /// Fleet `f`'s kinds, routes and never-routed list under host `h`'s slot limits.
+    /// Fleet `f`'s kinds under host `h`'s slot limits.
     pub fn of(f: &crate::config::Fleet, h: Option<&crate::config::HostCfg>) -> Heavy {
         Heavy {
             kinds: f.heavy_kinds(),
             max: h.and_then(|h| h.heavy_max).unwrap_or(3),
             kind_max: h.map(|h| h.heavy_kind_max.clone()).unwrap_or_default(),
             wait_minutes: h.and_then(|h| h.heavy_wait_minutes).unwrap_or(WAIT_MINUTES),
-            routes: f.remote.clone(),
-            never: f.never_routed(),
-        }
-    }
-
-    /// Whether `cmd` goes whole to the `cargo` route's build machines: it has a `cargo` command and no never-routed one.
-    pub fn gated(&self, cmd: &str) -> bool {
-        let line = Line::parse(cmd);
-        let ps = self.kinds.get(GATE_KIND).map_or(&[][..], Vec::as_slice);
-        let never = |p: &Part| self.never(p);
-        self.routes.contains_key(GATE_KIND)
-            && line.unsplit.is_none()
-            && line.parts.iter().any(|p| matches(ps, p))
-            && !line.parts.iter().any(never)
-    }
-
-    fn never(&self, p: &Part) -> bool {
-        let one = |p: &&Part| (self.never.iter()).any(|n| hits(n, &p.plain()) || hits(n, &p.text()));
-        p.flat().iter().any(one)
-    }
-
-    /// Gate check `cmd` as a shell line: under `exe heavy` on the `cargo` route's build machines from worktree `dir` when `gated`, else unchanged.
-    pub fn gate(&self, exe: &str, cmd: &str, dir: &str) -> String {
-        if self.gated(cmd) {
-            self.wrap(exe, GATE_KIND, cmd, Some(dir))
-        } else {
-            cmd.into()
         }
     }
 
@@ -394,13 +234,11 @@ impl Heavy {
         Self::of(f, host.and_then(|n| cfg.hosts.get(n)).or_else(main))
     }
 
-    /// `run` as a check's `sh -c` argv in `wt` at background priority: on the `cargo` route when `gated`, else in a slot of the kind it matches.
+    /// `run` as a check's `sh -c` argv in `wt` at background priority, in a slot of the kind it matches.
     pub fn check(&self, exe: &str, run: &str, wt: &str) -> Vec<String> {
-        let line = match self.kind(run) {
-            _ if self.gated(run) => self.wrap(exe, GATE_KIND, run, Some(wt)),
-            Some(kind) => self.wrap(exe, kind, run, None),
-            None => run.to_string(),
-        };
+        let line = self
+            .kind(run)
+            .map_or_else(|| run.to_string(), |kind| self.wrap(exe, kind, run));
         let sh = format!("renice -n 19 -p $$ >/dev/null 2>&1; cd \"$0\" && {line}");
         crate::runner::argv(&["-c", &sh, wt])
     }
@@ -414,7 +252,8 @@ impl Heavy {
             .map(|(k, _)| k.as_str())
     }
 
-    fn slot(&self, exe: &str, kind: &str, on: Option<(&Route, &str)>, cmd: &str) -> String {
+    /// `cmd` as a shell line under `exe heavy` in a `kind` slot.
+    pub fn wrap(&self, exe: &str, kind: &str, cmd: &str) -> String {
         let mut a = [
             exe,
             "heavy",
@@ -429,89 +268,13 @@ impl Heavy {
         if let Some(m) = self.kind_max.get(kind) {
             a.extend(["--kind-max".into(), m.to_string()]);
         }
-        if let Some((r, dir)) = on {
-            a.extend(["--remote".into(), r.tag.clone(), "--dir".into(), dir.into()]);
-            a.extend(r.flags("--remote-wait"));
-        }
         a.extend(["--".into(), cmd.into()]);
         let q = |w: &String| format!("'{}'", w.replace('\'', r"'\''"));
         a.iter().map(q).collect::<Vec<_>>().join(" ")
     }
-
-    /// `cmd` as a shell line under `exe heavy` in a `kind` slot; with a route and the lane's worktree `dir`, its `kind` commands on a build machine first and, in a line mixing them with never-routed ones, only those.
-    pub fn wrap(&self, exe: &str, kind: &str, cmd: &str, dir: Option<&str>) -> String {
-        let here = self.slot(exe, kind, None, cmd);
-        let (Some(r), Some(dir)) = (self.routes.get(kind), dir) else {
-            return here;
-        };
-        let line = Line::parse(cmd);
-        let ps = self.kinds.get(kind).map_or(&[][..], Vec::as_slice);
-        let never = |p: &Part| self.never(p);
-        let routed: Vec<bool> = line.parts.iter().map(|p| matches(ps, p) && !never(p)).collect();
-        let (mut prev, mut piped, mut split) = ("", false, false);
-        for (p, r) in line.parts.iter().zip(&routed) {
-            piped |= *r && prev == "|";
-            split |= *r && (p.op == "|" || !p.redirs.is_empty());
-            prev = &p.op;
-        }
-        if !routed.contains(&true) {
-            return here;
-        }
-        let away = line
-            .parts
-            .iter()
-            .flat_map(Part::flat)
-            .flat_map(Part::dirs)
-            .any(|to| !inside(dir, to));
-        let why = line.unsplit.or(piped.then_some("a pipe"));
-        if let Some(why) = why.or(away.then_some("another checkout")) {
-            return format!("echo 'heavy: {why} in the line, running here' >&2; {here}");
-        }
-        if !split && !line.parts.iter().any(never) {
-            return self.slot(exe, kind, Some((r, dir)), cmd);
-        }
-        let part = |(p, on): (&Part, &bool)| {
-            let t = match on {
-                true => [self.slot(exe, kind, Some((r, dir)), &p.cmd())]
-                    .into_iter()
-                    .chain(p.redirs.iter().cloned())
-                    .collect::<Vec<_>>()
-                    .join(" "),
-                false => p.text(),
-            };
-            match p.op.as_str() {
-                "" | "\n" => format!("{t}{}", p.op),
-                op => format!("{t} {op} "),
-            }
-        };
-        line.parts
-            .iter()
-            .zip(&routed)
-            .map(part)
-            .collect::<String>()
-            .trim_end()
-            .into()
-    }
 }
 
-/// `runners run` for `cmd` in worktree `dir` on route `r`: `Ok(code)` once it ran there (the command's own code), else the reason, printed: run it here.
-pub fn remote(run: &dyn Runner, r: &Route, dir: &str, cmd: &str) -> Result<i32, String> {
-    let mut a: Vec<String> = ["run", "--tag", &r.tag, "--dir", dir].map(String::from).to_vec();
-    a.extend(r.flags("--wait"));
-    a.extend(["--", "bash", "-c", cmd].map(String::from));
-    let why = match run.attached("runners", &a) {
-        Ok(c @ (75 | 76 | 64 | 78)) => format!("exit {c}"),
-        Ok(c) => return Ok(c),
-        Err(e) => match e.downcast_ref::<std::io::Error>().map(std::io::Error::kind) {
-            Some(std::io::ErrorKind::NotFound) => "not found".into(),
-            _ => format!("{e:#}"),
-        },
-    };
-    crate::stderr!("runners: {why}, running here");
-    Err(why)
-}
-
-/// `drover heavy`: a lane's heavy command, its host slot limits and its route's build machines.
+/// `drover heavy`: a lane's heavy command and its host slot limits.
 #[derive(clap::Args)]
 pub struct Args {
     kind: String,
@@ -521,48 +284,26 @@ pub struct Args {
     kind_max: Option<usize>,
     #[arg(long)]
     wait: u64,
-    #[arg(long)]
-    dir: Option<String>,
-    #[command(flatten)]
-    route: Option<Route>,
     #[arg(last = true)]
     cmd: String,
 }
 
 impl Args {
-    /// Run it on its route's build machines, else as `who` in slot folder `dir`'s line; `fell` gets a routed run that falls back here, `got` the ticket as it runs.
+    /// Run it as `who` in slot folder `dir`'s line; `got` gets the ticket as it runs.
     pub fn run(
         self,
         r: &dyn Runner,
         dir: &Path,
         who: String,
-        (fell, got): (impl FnOnce(&Ticket), impl FnOnce(&Ticket)),
+        got: impl FnOnce(&Ticket),
         late: impl FnOnce(&Ticket, &str) -> Option<i32>,
     ) -> Result<i32> {
-        let mut me = Ticket::new(who, self.kind, self.cmd, self.kind_max);
-        if let (Some(route), Some(wt)) = (&self.route, &self.dir) {
-            match remote(r, route, wt, &me.cmd) {
-                Ok(code) => return Ok(code),
-                Err(why) => me.here = Some(why),
-            }
-            fell(&me);
-        }
+        let me = Ticket::new(who, self.kind, self.cmd, self.kind_max);
         let exec = |me: &Ticket| {
             got(me);
             r.attached("bash", &["-c".into(), me.cmd.clone()])
         };
-        run_with(dir, me, (self.max, self.wait), &|| None, late, exec)
-    }
-}
-
-/// `runners forget --dir <wt>` for a removed worktree: the failure, if any (no `runners` here is none).
-pub fn forget(r: &dyn Runner, wt: &str) -> Option<String> {
-    let o = r.run("runners", &crate::runner::argv(&["forget", "--dir", wt]));
-    match o {
-        _ if crate::runner::not_found(&o) => None,
-        Ok(o) if o.code == 0 => None,
-        Ok(o) => Some(format!("exit {}: {}", o.code, o.stderr.trim())),
-        Err(e) => Some(format!("{e:#}")),
+        run_with(dir, me, (self.max, self.wait), &|| None, late, exec, r.limits())
     }
 }
 
@@ -576,9 +317,6 @@ pub struct Ticket {
     pub since: u64,
     pub running: bool,
     pub kind_max: Option<usize>,
-    /// Why a routed command runs here instead of on its build machine.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub here: Option<String>,
 }
 
 impl Ticket {
@@ -592,7 +330,6 @@ impl Ticket {
             since,
             running: false,
             kind_max,
-            here: None,
         }
     }
 }
@@ -660,7 +397,7 @@ pub fn run(
     late: impl FnOnce(&Ticket, &str) -> Option<i32>,
 ) -> Result<i32> {
     let exec = |me: &Ticket| r.attached("bash", &["-c".into(), me.cmd.clone()]);
-    run_with(dir, me, (max, wait_minutes), busy, late, exec)
+    run_with(dir, me, (max, wait_minutes), busy, late, exec, r.limits())
 }
 
 fn waited(mark: char) {
@@ -697,11 +434,11 @@ fn run_with(
     busy: &dyn Fn() -> Option<String>,
     late: impl FnOnce(&Ticket, &str) -> Option<i32>,
     exec: impl FnOnce(&Ticket) -> Result<i32>,
+    limits: &crate::config::Limits,
 ) -> Result<i32> {
     waited('w');
     let (guard, name, mut mine) = join(dir, &me)?;
     let path = dir.join(&name);
-    let limits = crate::config::limits();
     let slot_wait = std::time::Duration::from_millis(limits.heavy_poll_millis);
     let mut idle = std::time::Duration::from_millis(limits.poll_millis).min(slot_wait);
     let mut late = Some(late);
@@ -758,7 +495,7 @@ fn run_with(
     code
 }
 
-/// `drover hold`: run `cmd` on its fleet's (the lane's, else the repo's) `cargo` route's build machines when `gated`, else as holder `ci:<repo>` once the main host passes spawn admission and a heavy slot is free; 75 past `wait` minutes.
+/// `drover hold`: run `cmd` as holder `ci:<repo>` once the main host passes spawn admission and a heavy slot is free; 75 past `wait` minutes.
 pub fn hold(ctx: &crate::Ctx, r: &dyn crate::runner::Runner, wait: u64, cmd: &[String]) -> Result<i32> {
     let (prog, args) = cmd.split_first().context("hold: no command")?;
     let cfg = crate::config::Config::load(&ctx.config)?;
@@ -776,15 +513,6 @@ pub fn hold(ctx: &crate::Ctx, r: &dyn crate::runner::Runner, wait: u64, cmd: &[S
         })
         .unwrap_or_default();
     let line = crate::hosts::quote(prog, args);
-    let of_lane = crate::config::env("DROVER_LANE").and_then(|l| Some(l.split(':').next()?.to_string()));
-    let fleet = (of_lane.and_then(|l| cfg.fleet.get(&l)))
-        .or_else(|| (cfg.fleet.values()).find(|f| f.repo.rsplit('/').next() == Some(repo.as_str())));
-    let heavy = fleet.map(|f| Heavy::of(f, host)).filter(|h| h.gated(&cmd.join(" ")));
-    let route = heavy.as_ref().and_then(|h| h.routes.get(GATE_KIND));
-    let here = std::env::current_dir()?;
-    if let Some(Ok(code)) = route.map(|rt| remote(r, rt, &here.to_string_lossy(), &line)) {
-        return Ok(code);
-    }
     let kind_max = host.and_then(|h| h.heavy_kind_max.get("ci").copied());
     let me = Ticket::new(format!("ci:{repo}"), "ci".into(), line, kind_max);
     let max = host.and_then(|h| h.heavy_max).unwrap_or(3);
@@ -800,14 +528,14 @@ pub fn hold(ctx: &crate::Ctx, r: &dyn crate::runner::Runner, wait: u64, cmd: &[S
         Some(75)
     };
     let exec = |me: &Ticket| {
-        let limits = crate::config::limits();
-        let w = crate::gate_clock::Watch::new(&limits, &crate::gate_clock::local_load, None);
+        let limits = r.limits();
+        let w = crate::gate_clock::Watch::new(limits, &crate::gate_clock::local_load, None);
         let args = ["-c".into(), me.cmd.clone()];
-        let code = r.attached_until("bash", &args, crate::gate_clock::backstop(&limits, 0), &|| w.stop())?;
+        let code = r.attached_until("bash", &args, crate::gate_clock::backstop(limits, 0), &|| w.stop())?;
         if code == 124 && w.stopped() {
             crate::stderr!("drover hold: {}", w.why());
         }
         Ok(code)
     };
-    run_with(&dir, me, (max, wait), &busy, late, exec)
+    run_with(&dir, me, (max, wait), &busy, late, exec, r.limits())
 }

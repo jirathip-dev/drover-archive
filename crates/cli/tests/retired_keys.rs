@@ -93,3 +93,30 @@ fn check_alerts_an_old_key_once_and_the_board_shows_it() {
     assert_eq!(first, "! [limits] review_rounds is retired → drover doctor");
     assert!(first.chars().count() <= 60);
 }
+
+#[test]
+fn a_remote_build_route_or_the_runners_group_fails_to_load_naming_the_retired_key() {
+    let fleet = "[fleet.sendmeter]\n";
+    for (text, key) in [
+        (
+            format!("{CONFIG}\n[fleet.sendmeter.remote.cargo]\ntag = \"linux\"\n"),
+            "fleet.sendmeter.remote",
+        ),
+        (
+            CONFIG.replace(fleet, &format!("{fleet}remote_deny = [\"x\"]\n")),
+            "fleet.sendmeter.remote_deny",
+        ),
+        (
+            format!("{CONFIG}\n[orchestrator]\nallow = [\"runners\"]\n"),
+            "orchestrator.allow \"runners\"",
+        ),
+    ] {
+        let c = ctx(&tmpdir("retired-remote"), &text);
+        let (code, out) = run(&c, &Fake::default(), &["doctor", "--config-only"]);
+        assert_eq!(code, 1, "{key}: {out}");
+        assert!(
+            out.starts_with("✗ config — ") && out.contains(&format!("{key} is retired (#2043: ")),
+            "{out}"
+        );
+    }
+}

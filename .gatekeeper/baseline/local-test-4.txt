@@ -14,7 +14,6 @@ over budget: drover::hook container_commands_are_denied_as_command_words
 over budget: drover::hook_wrapped guard_rules_see_inside_compound_and_wrapped_forms
 over budget: drover::host_offline a_start_on_a_host_offline_this_pass_waits_for_it_with_no_card_or_backoff
 over budget: drover::host_spared a_changed_host_key_alerts_once_and_is_never_retried_in_a_loop
-over budget: drover::jobs off_and_0_never_run_and_a_paused_fleet_waits
 over budget: drover::lane_hog a_busy_lane_on_a_host_under_its_load_limit_is_left_alone
 over budget: drover::lane_hog a_lane_over_half_the_cpu_three_passes_running_is_paused_once_and_killed_only_on_the_owners_tap
 over budget: drover::link a_hundred_lines_across_three_cut_streams_run_once_each

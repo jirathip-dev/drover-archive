@@ -453,10 +453,7 @@ pub fn fleets_use(
 
 /// The issues of `fleet` with a spawn marker younger than `spawn_pending_max_secs` that no spawn, error or failure ended.
 pub fn starting(ctx: &crate::Ctx, events: &[Event], fleet: &str) -> Vec<u64> {
-    let (pre, window) = (
-        format!("spawn-{fleet}-"),
-        crate::config::limits().spawn_pending_max_secs,
-    );
+    let (pre, window) = (format!("spawn-{fleet}-"), ctx.limits().spawn_pending_max_secs);
     let fresh = |l: &crate::db::Lease| {
         ctx.now < l.expires_at && ctx.now.saturating_sub(l.at) <= window && !crate::starts::ended(events, l)
     };
@@ -664,7 +661,7 @@ pub fn skipped(
     let s = |e: &&Event| e.kind == "driven" && e.fleet == fleet && e.issue == Some(n) && e.str("step") == Some("start");
     let is = st.get(&(fleet.to_string(), n)).filter(|s| s.state == "queued")?;
     if let Some(h) = crate::respawn::held(events, fleet, n) {
-        return Some(("failed start".into(), crate::respawn::line(ctx.now, h)));
+        return Some(("failed start".into(), crate::respawn::line(&ctx.limits(), ctx.now, h)));
     }
     let free = view(events, st, fleet)
         .iter()
@@ -738,9 +735,15 @@ pub(crate) fn park_why<'a>(events: &'a [Event], st: &States, fleet: &str, n: u64
 }
 
 /// A Queue row's park and quiet-hold notes: `parked: <why>`, `failed start ×N: <error> · held…`.
-pub fn notes(events: &[Event], st: &States, (fleet, n): (&str, u64), now: u64) -> Vec<String> {
+pub fn notes(
+    l: &crate::config::Limits,
+    events: &[Event],
+    st: &States,
+    (fleet, n): (&str, u64),
+    now: u64,
+) -> Vec<String> {
     let parked = park_why(events, st, fleet, n).map(|w| format!("parked: {w}"));
-    let held = crate::respawn::held(events, fleet, n).map(|h| crate::respawn::line(now, h));
+    let held = crate::respawn::held(events, fleet, n).map(|h| crate::respawn::line(l, now, h));
     parked.into_iter().chain(held).collect()
 }
 

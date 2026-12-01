@@ -47,10 +47,10 @@ fn host() -> Fake {
         .reply("git ", "")
 }
 
-fn hang(root: &Path) -> std::sync::mpsc::Sender<()> {
+fn hang(l: &drover::config::Limits, root: &Path) -> std::sync::mpsc::Sender<()> {
     let (tx, rx) = std::sync::mpsc::channel::<()>();
     let dir = root.to_string_lossy().into_owned();
-    assert!(drover::runner::hung(&dir, Duration::ZERO, move |_| {
+    assert!(drover::runner::hung(l, &dir, Duration::ZERO, move |_| {
         rx.recv().ok();
         None
     }));
@@ -69,7 +69,7 @@ fn hung_alerts(c: &drover::Ctx) -> Vec<Event> {
 #[test]
 fn a_root_whose_listing_never_returns_costs_one_probe_and_the_pass_goes_on() {
     let r = setup("hung-root-tick");
-    let _held = hang(&r.dead);
+    let _held = hang(&r.c.limits(), &r.dead);
     assert_eq!(run(&r.c, &Fake::default(), &["queue", "sendmeter", "add", "12"]).0, 0);
     let f = host();
     let t = Instant::now();
@@ -77,7 +77,7 @@ fn a_root_whose_listing_never_returns_costs_one_probe_and_the_pass_goes_on() {
     let took = t.elapsed();
     assert_eq!(code, 0, "{out}");
     assert_time!(
-        took < drover::runner::probe_wait() + Duration::from_secs(20),
+        took < drover::runner::probe_wait(drover::config::Limits::fallback()) + Duration::from_secs(20),
         "{took:?}"
     );
     assert!(r.sh.has("sendmeter-impl-12"), "drive still starts: {out}");
@@ -110,14 +110,16 @@ fn a_root_whose_listing_never_returns_costs_one_probe_and_the_pass_goes_on() {
 fn root_hung_alerts_once_per_episode_and_clears_when_the_root_answers() {
     let r = setup("hung-root-episode");
     let f = host();
-    let held = hang(&r.dead);
+    let held = hang(&r.c.limits(), &r.dead);
     for _ in 0..2 {
         assert_eq!(run(&r.c, &f, &["check"]).0, 0);
     }
     assert_eq!(hung_alerts(&r.c).len(), 1, "once while it stays hung");
     drop(held);
     let back = Instant::now() + Duration::from_secs(5);
-    while drover::runner::hung(&r.dead.to_string_lossy(), Duration::from_secs(1), |_| None) {
+    while drover::runner::hung(&r.c.limits(), &r.dead.to_string_lossy(), Duration::from_secs(1), |_| {
+        None
+    }) {
         assert!(Instant::now() < back, "the probe ended");
     }
     assert_eq!(run(&r.c, &f, &["check"]).0, 0);
@@ -125,7 +127,7 @@ fn root_hung_alerts_once_per_episode_and_clears_when_the_root_answers() {
     assert!(events.iter().any(|e| e.kind == "root-answers"), "the episode clears");
     let (_, w) = run(&r.c, &f, &["waiting", "sendmeter"]);
     assert!(!w.contains("root hung"), "{w}");
-    let _again = hang(&r.dead);
+    let _again = hang(&r.c.limits(), &r.dead);
     assert_eq!(run(&r.c, &f, &["check"]).0, 0);
     assert_eq!(hung_alerts(&r.c).len(), 2, "a new episode alerts again");
 }
@@ -238,16 +240,23 @@ fn a_probe_another_thread_started_is_waited_out_not_taken_for_a_hang() {
     let first = {
         let dir = dir.clone();
         std::thread::spawn(move || {
-            drover::runner::hung(&dir, Duration::from_secs(5), move |_| {
-                began.send(()).unwrap();
-                std::thread::sleep(Duration::from_millis(300));
-                None
-            })
+            drover::runner::hung(
+                drover::config::Limits::fallback(),
+                &dir,
+                Duration::from_secs(5),
+                move |_| {
+                    began.send(()).unwrap();
+                    std::thread::sleep(Duration::from_millis(300));
+                    None
+                },
+            )
         })
     };
     rx.recv().unwrap();
     assert!(
-        !drover::runner::hung(&dir, Duration::from_secs(5), |_| None),
+        !drover::runner::hung(drover::config::Limits::fallback(), &dir, Duration::from_secs(5), |_| {
+            None
+        }),
         "a probe still in its time answers"
     );
     assert!(!first.join().unwrap());

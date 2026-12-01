@@ -79,30 +79,10 @@ first served (a kind at its own cap lets later kinds by); after `heavy_wait_minu
 and logs `heavy-timeout`. Each command in line is a file in `<state>/heavy/` naming its `lane`, `kind`, `cmd`,
 `since` and `running`. Other commands are unchanged.
 
-Build machines (#1708): `[fleet.<n>.remote.<kind>]` sends a heavy kind's commands to the runners repo's build machines first:
-`tag = "linux"` (required), and optional `wait` (minutes for a free machine slot), `setup`, `env = ["NAME"]` and
-`out = ["path"]`, passed as `runners run --tag … --dir <lane worktree> … -- bash -c <cmd>`. Its output and exit code
-are the command's; a remote run holds no slot here. On runners' exit 75, 76, 64 or 78, or no `runners` on `PATH`,
-`drover heavy` prints `runners: exit 75, running here`, logs `heavy-here` (its `kind`, `cmd` and `why`) and runs the
-command here in a heavy slot as above; `drover top` lists that slot as `heavy slot <kind> here (<why>)`. Never
-routed, whatever the patterns: `git`, `gh`, `drover`, `nx affected`, `--changed`, `merge-base`, `origin/`, code
-signing, `--release` and `cargo install`, containers, and lines reading stdin (`<`) or `.env`
-(`heavy::NEVER_ROUTED`); `remote_deny = ["…"]` in `[fleet.<n>]` adds more. A line mixing a routed kind's commands with
-never-routed ones (#1748) sends only those commands, each with its own redirects kept here, and runs the rest here
-in order, so its output and exit code are the line's; so does a line where such a command heads a pipe
-(`cargo test 2>&1 | tail`) or redirects to a file (#1819). A line with a pipe into such a command, a subshell,
-a here-doc, `<`, `&` or `.env` stays here in a slot and prints `heavy: <why> in the line, running here`. Text in
-quotes, comments and here-doc bodies never makes a command a heavy kind. A fleet with any heavy kind or route
-gets the `cargo` kind (`heavy::CARGO`: build, check, clippy, test, nextest, run, xtask) unless it sets its own. Config load refuses a routed kind whose
-pattern overlaps that list, naming both. `drover clean` runs `runners forget --dir <worktree>` for each worktree it
-removes; a failure is printed and kept in the `clean` event's `forget`, and the clean goes on. `drover top` marks a
-`runners run` process `[remote <tag>]`.
-
-Gate checks (#1747): a fleet with `[fleet.<n>.remote.cargo]` sends its gate checks the same way. `turn done` runs
-each done check that is a plain `cargo` step under `drover heavy cargo --remote <tag>`; `just check…` and the
-gatekeeper check read git and a build machine's tree has no `.git` (#1803, #1827), so they run in the lane's worktree; `drover hold` sends its command to the fleet whose repo is the job's (`GITHUB_REPOSITORY`)
-and holds no slot. Each falls back here as above, printing the `runners:` line. The never-routed list still applies;
-a fleet whose gate builds platform-only code (Metal, `xcodebuild`) lists its gate command in `remote_deny`.
+Text in quotes, comments and here-doc bodies never makes a command a heavy kind. A fleet with any heavy kind gets the
+`cargo` kind (`heavy::CARGO`: build, check, clippy, test, nextest, run, xtask) unless it sets its own. Remote build
+machines (#1708, #1747) are retired (#2043): a fleet.toml with a `[fleet.<n>.remote.<kind>]` table, `remote_deny` or
+a `runners` group in `[orchestrator] allow` fails to load, naming the retired key; every heavy command runs here in a slot.
 
 A CI job on a self-hosted runner that shares the main host runs its step as `drover hold --wait <minutes> -- <cmd>`
 (#1492): it waits until the host passes spawn admission (`MEM_LOW`, `HOST_BUSY`, …) and a slot is free by the main

@@ -1105,11 +1105,10 @@ pub fn main_with(args: Vec<String>, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Wri
         }
         file = *s == "--file";
     }
-    let with = (r.shed().is_none())
-        .then(|| Config::load(&ctx.config).ok()?.shed())
-        .flatten()
-        .map(|b| crate::shed::With(r, b));
-    let r: &dyn Runner = with.as_ref().map_or(r, |w| w);
+    let under = Config::load(&ctx.config)
+        .ok()
+        .map(|c| runner::Configured::of(ctx, r, &c));
+    let r: &dyn Runner = under.as_ref().map_or(r, |u| u);
     let res = match lane_write.then(|| forward(&sent)).flatten() {
         Some(o) => o.map(|o| {
             write!(out, "{}", o.stdout).ok();
@@ -1126,7 +1125,7 @@ pub fn main_with(args: Vec<String>, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Wri
                 3
             } else {
                 crate::stderr!("drover: {e:#}");
-                1
+                e.downcast_ref::<crate::drive::Late>().map_or(1, |_| 124)
             }
         }
     }
@@ -1416,7 +1415,8 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 bail!("no `type = \"webpush\"` notifier in fleet.toml (docs/serve.md)")
             };
             let ev = crate::events::Event::new(ctx.now, "drover", None, "push-test", json!({"reason": "test alert"}));
-            writeln!(out, "{}", crate::webpush::send(&ctx.state, sub, &ev, None)?)?;
+            let sent = crate::webpush::send((&ctx.state, r.limits()), sub, &ev, None)?;
+            writeln!(out, "{sent}")?;
         }
         Cmd::Queue {
             fleet,
@@ -2207,7 +2207,7 @@ fn run_hook(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mut dyn Read
     if both {
         return Ok(());
     }
-    if let Some(v) = heavy.and_then(|h| hook::heavy(&input, &h, &ctx.exe, &git)) {
+    if let Some(v) = heavy.and_then(|h| hook::heavy(&input, &h, &ctx.exe)) {
         writeln!(out, "{v}")?;
         return Ok(());
     }
@@ -2272,15 +2272,11 @@ fn heavy(ctx: &Ctx, r: &dyn Runner, a: crate::heavy::Args) -> Result<i32> {
         lane_event(ctx, "heavy-timeout", d);
         None
     };
-    let fell = |t: &crate::heavy::Ticket| {
-        let d = json!({"kind": t.kind, "cmd": t.cmd, "why": t.here});
-        lane_event(ctx, "heavy-here", d);
-    };
     let got = |t: &crate::heavy::Ticket| match crate::now().saturating_sub(t.since) {
         0 => {}
         secs => lane_event(ctx, "heavy-waited", json!({"kind": t.kind, "secs": secs})),
     };
-    a.run(r, &ctx.state.with_file_name("heavy"), lane, (fell, got), timeout)
+    a.run(r, &ctx.state.with_file_name("heavy"), lane, got, timeout)
 }
 
 fn lane_event(ctx: &Ctx, kind: &str, mut d: serde_json::Value) {

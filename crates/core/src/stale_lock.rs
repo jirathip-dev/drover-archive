@@ -11,7 +11,7 @@ pub fn clear(on: &On, now: u64, wt: &Path, repo: &Path) -> Result<Vec<(PathBuf, 
     let dir = (on.read(&dot))
         .and_then(|t| t.trim().strip_prefix("gitdir: ").map(PathBuf::from))
         .unwrap_or(dot);
-    let after = crate::config::limits().stale_lock_minutes.saturating_mul(60);
+    let after = on.r.limits().stale_lock_minutes.saturating_mul(60);
     let stale: Vec<(PathBuf, u64)> = (LOCKS.iter().map(|l| dir.join(l)))
         .filter_map(|p| Some((now.saturating_sub(on.mtime(&p)?), p)))
         .filter(|(age, _)| *age >= after)

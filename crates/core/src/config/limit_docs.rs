@@ -50,6 +50,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "min_free_mem_gb",
         "spawn refuses MEM_LOW under this many GB of free + inactive memory; `[hosts.<n>]` may set its own",
     ),
+    (
+        "usage_reserve_pct",
+        "drive starts no new lane on a login once a usage window shed reports is this percent used, nor while it draws paid extra usage unless the owner allowed it (LOGIN_NEEDED)",
+    ),
     ("effort", "default reasoning effort for roles that set none"),
     (
         "ask_default_minutes",
