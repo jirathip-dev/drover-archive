@@ -49,7 +49,12 @@ The default (`[limits] deny_commands`, listed in `assets/deny_commands.toml`) is
 no-containers rule: `docker`, `docker-compose`, `podman`, `nerdctl`, `colima`, `orb`, `orbctl`,
 `limactl`, `supabase start`, `supabase db start`, `DOCKER_HOST=…` and `open -a Docker|OrbStack`, each
 refused with `REFUSED NO_CONTAINERS: lanes never start containers (owner rule). Use the repo's
-non-container test path, or ask the orchestrator.` `[fleet.<n>] deny_commands` replaces the list (`[]` turns
+non-container test path, or ask the orchestrator.` It also carries the full-gate rule (#2073,
+`REFUSED NO_FULL_GATE`): `.gatekeeper/run` (by path too), `just check|gate`, `pnpm -r test`, and
+`cargo test`, `cargo nextest run` with `--workspace`/`--all` or, in a folder whose `Cargo.toml` has
+`[workspace]` (after any `cd`), with no `-p`/`--package`/`--test`/`--lib`/`--bin`, and `npm test` in a
+folder with `pnpm-workspace.yaml`; the message says to run targeted tests, push and `drover turn done`.
+`turn done`'s checks and `drover hold` run outside the hook. `[fleet.<n>] deny_commands` replaces the list (`[]` turns
 it off, noted on every config load), `deny_commands_add` extends whichever applies. The board's [config]
 sheet shows the active list. Each refusal is logged `hook-denied` (`rule` = the message) and shows on Events.
 

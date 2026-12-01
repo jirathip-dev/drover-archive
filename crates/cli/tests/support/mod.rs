@@ -934,13 +934,19 @@ pub fn fake_service(c: &Ctx, pid: u64) {
 
 /// `drover hook --role impl` run as lane `lane` in folder `d` (its `fleet.toml` written by the caller) on one `PreToolUse` call: its stdout.
 pub fn hook_in(d: &Path, lane: &str, tool: &str, input: &serde_json::Value) -> String {
+    hook_with(d, &[("DROVER_LANE", lane)], tool, input)
+}
+
+/// `hook_in` with the lane's env vars (`DROVER_LANE`, `DROVER_HOST`) given by the caller.
+pub fn hook_with(d: &Path, vars: &[(&str, &str)], tool: &str, input: &serde_json::Value) -> String {
     let call = serde_json::json!({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": input});
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_drover"))
         .args(["hook", "--role", "impl"])
         .current_dir(d)
         .env_remove("FLEET_LANE")
         .env_remove("DROVER_SCRATCH_TARGET")
-        .env("DROVER_LANE", lane)
+        .env_remove("DROVER_HOST")
+        .envs(vars.iter().copied())
         .env("FLEET_CONFIG", d.join("fleet.toml"))
         .env("FLEET_STATE", d.join("state/events.jsonl"))
         .stdin(std::process::Stdio::piped())

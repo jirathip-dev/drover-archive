@@ -592,7 +592,7 @@ fn the_flaky_check_downloads_a_new_runs_list_and_passes_on_a_run_without_one() {
 }
 
 #[test]
-fn a_red_nightly_gate_files_one_soak_issue_and_never_a_second_while_open() {
+fn a_red_nightly_gate_files_one_soak_issue_on_top_and_never_a_second_while_open() {
     let c = health("jobs-nightly", "nightly");
     let _sh = FakeShed::attached(&c);
     let green = r#"[{"databaseId":9,"conclusion":"success","url":"u9"}]"#;
@@ -606,10 +606,20 @@ fn a_red_nightly_gate_files_one_soak_issue_and_never_a_second_while_open() {
     let (code, listed) = run(&c, &r, &["integration", "sendmeter", "nightly"]);
     assert_eq!(code, 1, "{listed}");
 
+    assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12"]).0, 0);
     let r = fake()
         .once(NIGHTLY, 1, &listed)
         .reply("gh issue create", &format!("{CREATED}130\n"));
     tick(&c, NOW, &r);
+    let queue: Vec<u64> = drover::queue::replay(&read(&c.state).unwrap(), "sendmeter")
+        .iter()
+        .map(|i| i.issue)
+        .collect();
+    assert_eq!(
+        queue.first(),
+        Some(&130),
+        "the red night's issue goes on top: {queue:?}"
+    );
     let created = filed(&r);
     assert_eq!(created.len(), 1, "{created:?}");
     assert!(created[0].contains("--title soak: local/soak --body"), "{}", created[0]);

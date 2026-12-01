@@ -558,7 +558,7 @@ fn a_hold_never_routes_a_never_routed_command_or_an_unrouted_fleets() {
 fn a_gatekeeper_check_never_goes_to_a_build_machine() {
     let d = gated();
     let gate = "./.gatekeeper/run check --gate core/fmt";
-    assert_eq!(hook(&d, gate), "", "the hook leaves it on the lane's host");
+    assert!(hook(&d, gate).contains("NO_FULL_GATE"), "a lane never runs it");
     std::fs::create_dir_all(d.join(".gatekeeper")).unwrap();
     std::fs::write(d.join(".gatekeeper/run"), "#!/bin/sh\nexit 6\n").unwrap();
     Command::new("chmod")
@@ -577,7 +577,7 @@ fn a_gatekeeper_check_never_goes_to_a_build_machine() {
 #[test]
 fn a_just_check_never_goes_to_a_build_machine() {
     let d = gated();
-    assert_eq!(hook(&d, "just check"), "", "the hook leaves it on the lane's host");
+    assert!(hook(&d, "just check").contains("NO_FULL_GATE"), "a lane never runs it");
     let path = fake_runners(&d, Some(0));
     let just = d.join("bin/just");
     std::fs::write(&just, "#!/bin/sh\npwd -P > just.log\nexit 6\n").unwrap();

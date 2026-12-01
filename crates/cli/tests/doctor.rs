@@ -320,7 +320,7 @@ fn each_check_fails_with_its_fix_and_exit_one() {
                 r
             },
             "housekeep",
-            "ran 60m ago, took 30 s · past budget: clean → drover timer install",
+            "ran 60m ago, took 30 s · past budget: clean → clean is past its budget",
         ),
         (
             |c, _, r| {

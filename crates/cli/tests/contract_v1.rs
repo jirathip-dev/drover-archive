@@ -353,6 +353,13 @@ fn hook_rules_list_the_orchestrators_rules_with_the_fleets_deny_commands_read_on
     );
     let mcp = by("MCP_FORBIDDEN").unwrap();
     assert!(mcp["blocks"].as_str().unwrap().contains("`*prod*`"), "{mcp}");
+    let gate = by("NO_FULL_GATE").unwrap();
+    let blocks = gate["blocks"].as_str().unwrap();
+    assert!(
+        blocks.contains("gatekeeper") && blocks.contains("`cargo test`"),
+        "{gate}"
+    );
+    assert!(gate["reason"].as_str().unwrap().contains("targeted tests"), "{gate}");
     let post = format!(
         "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n{}Content-Length: 0\r\n\r\n",
         bearer()
