@@ -15,7 +15,6 @@ crates/core/src/pipeline.rs:validate 159
 crates/core/src/spawn.rs:start 495
 crates/core/src/waiting.rs:scan_where 339
 crates/core/src/waiting.rs:waits 294
-crates/server/src/screens.rs:action 170
 crates/server/src/serve.rs 3463
 crates/server/src/serve.rs:cards 224
 crates/server/src/serve.rs:queue_tab 241
