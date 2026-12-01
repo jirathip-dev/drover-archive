@@ -160,7 +160,7 @@ fn soak(name: &str, mode: &str, config: &str) -> Result<Vec<u64>, String> {
         .map(|i| pair(&s, &c, &format!("soak {i}"), drover::now()))
         .collect();
     let mut cmd = Command::new(std::env::current_exe().unwrap());
-    cmd.args(["soak_child", "--exact", "--ignored", "--nocapture"])
+    cmd.args(["soak::soak_child", "--exact", "--ignored", "--nocapture"])
         .env("SOAK_CHILD", mode)
         .stdout(Stdio::null())
         .stderr(Stdio::piped());

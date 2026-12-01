@@ -85,7 +85,7 @@ fn cold(c: &drover::Ctx, sh: &FakeShed, args: &str) -> (f64, Vec<String>) {
         sh.sock.display()
     );
     let o = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["idle::cold_child", "--exact", "--nocapture"])
+        .args(["perf::idle::cold_child", "--exact", "--nocapture"])
         .env("DROVER_PERF_1749", spec)
         .output()
         .unwrap();
@@ -241,7 +241,7 @@ fn a_quiet_serve_stays_under_one_percent_of_a_core_with_no_page_and_with_one() {
     if cfg!(debug_assertions) {
         return eprintln!("debug build: budgets apply in release (cargo test --release --test perf)");
     }
-    let pct = |page: &str| cpu_in_a_child("idle::quiet_serve_child", 2057, page) / 300.0;
+    let pct = |page: &str| cpu_in_a_child("perf::idle::quiet_serve_child", 2057, page) / 300.0;
     let (idle, page) = (pct("0"), pct("1"));
     report(&format!(
         "#2057 perf (5 fleets, 200 lanes, 600 old worktrees, 1,800 processes, no change, 30 s): no page {idle:.2}% CPU; one page {page:.2}% CPU"

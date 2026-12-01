@@ -939,11 +939,11 @@ fn a_new_event_costs_the_same_on_a_log_twice_as_long() {
     if cfg!(debug_assertions) {
         return eprintln!("debug build: budgets apply in release (cargo test --release --test perf)");
     }
-    let idle = cpu_in_a_child("serve_cpu_child", 971, "150000,0,0");
+    let idle = cpu_in_a_child("perf::serve_cpu_child", 971, "150000,0,0");
     let mut cpu = [f64::MAX; 2];
     for _ in 0..3 {
         for (k, spec) in ["150000,0,1", "300000,150000,1"].into_iter().enumerate() {
-            cpu[k] = cpu[k].min(cpu_in_a_child("serve_cpu_child", 971, spec));
+            cpu[k] = cpu[k].min(cpu_in_a_child("perf::serve_cpu_child", 971, spec));
         }
     }
     report(&format!(
@@ -1489,7 +1489,7 @@ fn serve_stays_light_idle_and_with_the_board_open_through_a_passs_event_burst() 
     if cfg!(debug_assertions) {
         return eprintln!("debug build: budgets apply in release (cargo test --release --test perf)");
     }
-    let pct = |rate: &str| cpu_in_a_child("idle_serve_child", 1588, rate) / 600.0;
+    let pct = |rate: &str| cpu_in_a_child("perf::idle_serve_child", 1588, rate) / 600.0;
     let (idle, board) = (pct("0"), pct("20"));
     report(&format!(
         "#1588 perf (5 fleets, 200 working lanes, 150,000 events, 60 s): no requests {idle:.2}% CPU; the board open through 20 events/s {board:.2}% CPU"
