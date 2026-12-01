@@ -1,10 +1,9 @@
 mod common;
 use common::heavy::*;
-use common::tmpdir;
 use serde_json::Value;
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::Path;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 fn alive(pid: &str) -> bool {
