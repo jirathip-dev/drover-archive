@@ -28,6 +28,8 @@ pub struct Policy {
     pub design: Option<Design>,
     /// A public fleet's text check (`PUBLIC_LEAK`); none for a private repo.
     pub hygiene: Option<crate::hygiene::Check>,
+    /// The outside agent holding the orchestrator's thread (`callers::asked`): no group verb, no spawn.
+    pub held: Option<String>,
 }
 
 /// A design lane's worktree `root` and the folders under it (`crate::design::Recipe`) it may write.
@@ -148,6 +150,7 @@ pub fn policy(
         scratch: crate::config::env("DROVER_SCRATCH_TARGET").filter(|s| !s.is_empty()),
         design: (lane.split(':').nth(2) == Some("design")).then(|| crate::design::scope(ctx, r, cwd, fleet, n)),
         hygiene: rules.hygiene,
+        held: None,
     };
     Ok((policy, rules.heavy))
 }
@@ -887,6 +890,11 @@ fn group(r: &[&str]) -> Option<&'static str> {
     })
 }
 
+pub(crate) fn names_drover(input: &Value) -> bool {
+    let cmd = tool_input(input)["command"].as_str().unwrap_or_default();
+    ["drover", "herdsman", "fleet"].iter().any(|w| cmd.contains(w))
+}
+
 /// The capability group of the `drover` verb `cmd` runs, if any (its thread row names it).
 pub fn group_of(cmd: &str) -> Option<&'static str> {
     cmd.split([';', '|', '&', '\n', '(', ')', '`']).find_map(|seg| {
@@ -906,6 +914,11 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
     let r = t.get(i + 1..)?;
     if r.first() == Some(&"serve") && ["approve", "unpair", "--revoke"].iter().any(|w| r.contains(w)) {
         return Some("REFUSED OWNER_ONLY: only the owner pairs or unpairs devices, never a lane (#288)".into());
+    }
+    if r.first() == Some(&"serve") && r.get(1) == Some(&"keys") {
+        return Some(
+            "REFUSED OWNER_ONLY: only the owner makes, lists or revokes an agent's key, never a lane (#1657)".into(),
+        );
     }
     if matches!(
         (r.first(), r.get(1)),
@@ -989,6 +1002,17 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
     }
     if !orchestrator && r.first() == Some(&"card") {
         return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator posts run cards (#538)".into());
+    }
+    if let Some(a) = p
+        .held
+        .as_deref()
+        .filter(|_| r.first() == Some(&"spawn") || group(r).is_some())
+    {
+        return Some(format!(
+            "REFUSED OWNER_ONLY: {a} wrote last in this thread: `drover {}` waits for the owner's line there, or post \
+             a run card (#1657)",
+            r.first().unwrap_or(&"")
+        ));
     }
     let g = group(r)?;
     if g == "design" && !orchestrator {

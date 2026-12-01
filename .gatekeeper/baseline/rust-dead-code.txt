@@ -302,4 +302,3 @@ crates/server/src/serve/chat.rs: pub fn files_of: no other crate names it
 crates/server/src/serve/chat.rs: pub fn list_screen: no other crate names it
 crates/server/src/serve/chat.rs: pub fn new_screen: no other crate names it
 crates/server/src/serve/chat.rs: pub fn thread_screen: no other crate names it
-crates/sys/src/lib.rs: pub fn rusage: only tests name it

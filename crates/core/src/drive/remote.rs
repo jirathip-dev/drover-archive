@@ -18,12 +18,21 @@ pub(super) struct Laps(
     std::time::Instant,
     std::time::Instant,
     Vec<(&'static str, std::time::Duration)>,
+    Option<(f64, f64)>,
 );
+
+fn usage() -> Option<(f64, f64)> {
+    let u = drover_sys::rusage()?;
+    let n = |x: i64| Some(f64::from(u32::try_from(x).ok()?));
+    let cpu = n(u[0])? + n(u[2])? + (n(u[1])? + n(u[3])?) / 1e6;
+    let kb = if cfg!(target_os = "macos") { u[4] / 1024 } else { u[4] };
+    Some((cpu, n(kb)? / 1024.0))
+}
 
 impl Laps {
     pub(super) fn new() -> Self {
         PROBED.with(|m| guard(m).clear());
-        Self(crate::clock::instant(), crate::clock::instant(), Vec::new())
+        Self(crate::clock::instant(), crate::clock::instant(), Vec::new(), usage())
     }
     pub(super) fn lap(&mut self, step: &'static str) {
         self.2.push((step, self.1.elapsed()));
@@ -46,8 +55,18 @@ impl Laps {
             ("step", json!(slow.0)),
             ("step_secs", json!(r1(slow.1))),
         ];
+        let used = self.3.zip(usage()).map(|((c0, _), (c1, mb))| {
+            [
+                ("cpu_secs", json!(((c1 - c0) * 10.0).round() / 10.0)),
+                ("peak_mb", json!(mb.round())),
+            ]
+        });
         if let Some(o) = d.as_object_mut() {
-            o.extend(more.map(|(k, v)| (k.to_string(), v)));
+            o.extend(
+                more.into_iter()
+                    .chain(used.into_iter().flatten())
+                    .map(|(k, v)| (k.to_string(), v)),
+            );
             o.insert("steps".into(), steps.into());
         }
         d

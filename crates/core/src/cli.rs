@@ -955,6 +955,11 @@ enum ServeCmd {
     Pending,
     #[command(about = "The paired devices and the days until each expires (a year after its last use)")]
     Devices,
+    #[command(about = "#1657: outside agents' keys (name, scope, made, last used, state); only their hash is kept")]
+    Keys {
+        #[command(subcommand)]
+        cmd: Option<crate::callers::KeysCmd>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1438,26 +1443,15 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
         Cmd::Serve {
             cmd: Some(ServeCmd::Devices),
             ..
-        } => {
-            for d in devices::load(ctx).into_iter().filter(|d| d.code.is_none()) {
-                let left = (d.used + devices::YEAR).saturating_sub(ctx.now);
-                if left > 0 {
-                    writeln!(out, "{} expires in {}d", d.label, left / 86_400)?;
-                }
-            }
-        }
+        } => devices::show(ctx, out)?,
+        Cmd::Serve {
+            cmd: Some(ServeCmd::Keys { cmd }),
+            ..
+        } => crate::callers::cli(ctx, out, cmd)?,
         Cmd::Serve {
             cmd: Some(ServeCmd::Pending),
             ..
-        } => devices::pending(ctx).iter().try_for_each(|d| {
-            writeln!(
-                out,
-                "{} {} {}m left",
-                d.code.as_deref().unwrap_or_default(),
-                d.label,
-                (d.created + 600 - ctx.now).div_ceil(60)
-            )
-        })?,
+        } => devices::show_pending(ctx, out)?,
         Cmd::Serve {
             export: Some(dir),
             demo,
@@ -2180,6 +2174,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     {
                         d.put("design_thread", json!(t));
                     }
+                    crate::callers::stamp(ctx, &mut d);
                     writeln!(out, "{}", queue_change(ctx, &cfg, &fleet, d, None)?)?;
                     if let Some((p, issues)) = link {
                         let said = crate::epic::change(ctx, &cfg, r, &fleet, p, crate::epic::Op::Add { issues })?;
@@ -2260,10 +2255,11 @@ fn run_hook(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mut dyn Read
         }
         return Ok(());
     }
-    let (policy, heavy) = match hook::policy(ctx, r, &lane, reviewer, input.at("cwd").as_str()) {
+    let (mut policy, heavy) = match hook::policy(ctx, r, &lane, reviewer, input.at("cwd").as_str()) {
         Ok(p) => p,
         Err(cause) => return fail_closed(ctx, out, &input, &cause),
     };
+    policy.held = crate::callers::held(ctx, (policy.orchestrator, &thread), &input);
     let git = |d: &str, a: &[&str]| {
         runner::ok(r, "git", &[&["-C", d][..], a].concat())
             .ok()
