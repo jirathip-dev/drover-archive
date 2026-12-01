@@ -137,3 +137,65 @@ pub fn asked<'a>(events: &'a [Event], t: &str) -> Option<&'a str> {
     let who = |e: &'a Event| from(e).filter(|f| *f == "owner" || is_agent(f));
     events.iter().rev().find_map(who).filter(|f| is_agent(f))
 }
+
+/// `drover serve keys`: list, `add <name> [--act]`, `revoke <name>`.
+#[derive(clap::Subcommand)]
+pub enum KeysCmd {
+    #[command(about = "A new key for agent <name> (read only unless --act); its secret is printed once")]
+    Add {
+        name: String,
+        #[arg(help = "It may act: answer routine asks, ask to queue, file issues, reply in threads")]
+        #[arg(long)]
+        act: bool,
+    },
+    #[command(about = "Stop the key at once; its name is never given again")]
+    Revoke { name: String },
+}
+
+/// `drover serve keys`: the table (never a key or its hash), or the add or revoke.
+pub fn cli(ctx: &Ctx, out: &mut dyn std::io::Write, cmd: Option<KeysCmd>) -> Result<()> {
+    let word = |s: Scope| if s == Scope::Act { "act" } else { "read" };
+    match cmd {
+        Some(KeysCmd::Add { name, act }) => {
+            let scope = if act { Scope::Act } else { Scope::Read };
+            let secret = add(ctx, &name, scope)?;
+            writeln!(
+                out,
+                "{name} ({}): {secret}\nshown once: only its hash is kept",
+                word(scope)
+            )?;
+        }
+        Some(KeysCmd::Revoke { name }) => {
+            revoke(ctx, &name)?;
+            writeln!(out, "{name} revoked: its next call is refused")?;
+        }
+        None => {
+            let day = |t: u64| crate::lesson::ymd(t / 86_400);
+            writeln!(out, "{:<24}  SCOPE  MADE        LAST USED   STATE", "NAME")?;
+            for k in list(ctx) {
+                let used = if k.used == 0 { "never".into() } else { day(k.used) };
+                let (made, scope, state) = (day(k.created), word(k.scope), k.state(ctx.now));
+                writeln!(out, "{:<24}  {scope:<5}  {made}  {used:<10}  {state}", k.name)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// An orchestrator's `queue add` from a thread an agent holds is the agent's (an owner ask).
+pub fn stamp(ctx: &Ctx, d: &mut serde_json::Value) {
+    use crate::events::Json;
+    let thread = crate::config::env("DROVER_THREAD").filter(|_| d.at("op") == "add");
+    let events = thread.as_ref().and_then(|_| crate::events::working(&ctx.state).ok());
+    if let Some(a) = thread.zip(events.as_ref()).and_then(|(t, ev)| asked(ev, &t)) {
+        d.put("by", json!(a));
+    }
+}
+
+/// The hook's `held`: for an orchestrator in thread `t` whose call names drover, the agent holding `t`.
+pub fn held(ctx: &Ctx, (orchestrator, t): (bool, &str), input: &serde_json::Value) -> Option<String> {
+    if !orchestrator || t.is_empty() || !crate::hook::names_drover(input) {
+        return None;
+    }
+    asked(&crate::events::working(&ctx.state).ok()?, t).map(String::from)
+}
