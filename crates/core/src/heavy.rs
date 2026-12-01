@@ -18,7 +18,6 @@ pub struct Heavy {
     pub wait_minutes: u64,
 }
 
-/// The `cargo` kind of a fleet with heavy kinds that sets no `cargo` kind of its own.
 pub(crate) const CARGO: &str =
     "cargo build*,cargo check*,cargo clippy*,cargo test*,cargo nextest*,cargo run*,cargo xtask*";
 
