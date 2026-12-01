@@ -111,19 +111,6 @@ fn seeded(name: &str, seed: u64) -> std::path::PathBuf {
             log.extend(chat(fleet, t, t.is_multiple_of(2), t == 4));
         }
         log.push(ev(fleet, None, "thread-msg", json!({"text": "no thread"})));
-        log.push(ev(
-            fleet,
-            Some(0),
-            "spawn",
-            json!({"role": "scope", "agent": format!("{fleet}-scope")}),
-        ));
-        log.push(ev(
-            fleet,
-            Some(0),
-            "needs-decision",
-            json!({"id": "q0", "question": "scope?"}),
-        ));
-        log.push(ev(fleet, Some(0), "kick", json!({"why": "scope"})));
         log.push(ev(fleet, None, "queue", json!({"action": "add", "issues": [1, 2]})));
         log.push(ev(fleet, None, "kick", json!({"why": "board", "agent": "a"})));
         log.push(ev(fleet, None, "orchestrator-start", json!({"id": "o1"})));

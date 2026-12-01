@@ -120,7 +120,7 @@ A view is the union of these parts. Each part is found by a key or an index.
 | the open asks | `asks.rank IS NULL` | yes | yes |
 | fleet-level events (no issue), heartbeats aside | `events_fleetwide` | **all of them**, but the messages and read marks of archived threads | **the fact kinds only** (below) |
 | the kept kinds of a done issue that is not settled | `events_issue` | **every such issue** (about 1,800 today) | **the `shown` issues only** |
-| lane rows | `lanes_issue`, `lanes_agent` | **every issue that is not settled** | no issue, the scope lane, issues not done or in the tail, `shown`, and every lane shed lists now |
+| lane rows | `lanes_issue`, `lanes_agent` | **every issue that is not settled** | no issue, issues not done or in the tail, `shown`, and every lane shed lists now |
 
 Never in either: `build-cloned`, `build-reused`, archived rows, and the events of a settled issue outside the
 tail.
@@ -149,7 +149,6 @@ a pass, a job run) is something that happened; the live view holds reports only 
 | `runtime-down`, `runtime-up` | `breaker::says` in the scan |
 | `root-eject`, `root-gone`, `root-back` | `roots::state` |
 | `host-on`, `host-off`, `usage-limit`, `signed-out` | `hosts::login_hold`, from the link's poll |
-| `scope-request`, `scope-done`, `scope-started` | `scope::next` in a pass |
 | `orchestrator-start`, `orchestrator-attached`, `orchestrator-detached`, `thread-new`, `thread-archive`, `thread-restore`, `thread-facts` | `lanes::join` in every lane listing; thread routing |
 | `answer-undelivered`, `answer-delivered`, `answer-delivered-live` | `undelivered` |
 | `self-update-paused`, `self-update-resumed`, `auto-update-failed`, `compacted`, `compact-undone` | `update::paused_line`, `drive::catch_up`, `reroot::Shas` |

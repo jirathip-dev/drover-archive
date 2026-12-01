@@ -209,14 +209,6 @@ enum Cmd {
         note: Option<String>,
     },
     #[command(
-        about = "A scope lane's issue draft as the owner's ask: approve files it and queues it with its marks, drop files nothing, a typed note revises it"
-    )]
-    Draft(crate::scope::Draft),
-    #[command(
-        about = "A scope lane's line that is no issue (a question, not a bug, a duplicate, already fixed, a stuck fleet): its answer ends the request, nothing filed"
-    )]
-    Settle(crate::scope::Settle),
-    #[command(
         about = "Orchestrators and the owner: rewrite the issue body as the current spec with the owner-decided amendment, the old text folded; re-runs the PR's failed spec checks"
     )]
     Amend(crate::amend::Args),
@@ -1668,8 +1660,6 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                         (&crate::orchestrator::by(&by), None),
                     )?,
                 },
-                Cmd::Draft(d) => crate::scope::draft(ctx, &cfg, out, &d)?,
-                Cmd::Settle(a) => crate::scope::settle(ctx, &cfg, r, out, &a)?,
                 Cmd::Amend(a) => crate::amend::cli(ctx, &cfg, r, out, &a)?,
                 Cmd::Check => check::check(ctx, &cfg, r, out)?,
                 Cmd::Attach { repo, thread } => {

@@ -434,11 +434,10 @@ pub fn lanes_sql(scope: &Scope) -> String {
     let shown = if matches!(scope, Scope::Live { .. }) { SHOWN } else { "" };
     format!(
         "{RECENT}{shown} SELECT seq, json FROM lanes WHERE lane IN (SELECT lane FROM lanes WHERE issue IS NULL \
-        UNION SELECT lane FROM lanes WHERE issue = {lane}{} UNION SELECT l.lane FROM states k CROSS JOIN lanes l \
+        {} UNION SELECT l.lane FROM states k CROSS JOIN lanes l \
         ON l.issue = k.issue AND l.fleet = k.fleet WHERE k.{}{more}) ORDER BY seq",
         by("recent k"),
         done,
-        lane = crate::scope::LANE,
     )
 }
 
@@ -461,8 +460,7 @@ pub fn view_sql(scope: &Scope) -> String {
         ),
     };
     format!(
-        "{RECENT}{shown}, fleets AS (SELECT fleet FROM states UNION SELECT fleet FROM lanes WHERE issue = {lane}) \
-        SELECT seq, json FROM events WHERE archived = 0 AND type NOT IN ('build-cloned', 'build-reused') \
+        "{RECENT}{shown} SELECT seq, json FROM events WHERE archived = 0 AND type NOT IN ('build-cloned', 'build-reused') \
         AND seq NOT IN ({SHUT}) AND seq IN ( \
         SELECT seq FROM events WHERE seq > ?1 \
         UNION SELECT e.seq FROM states k CROSS JOIN events e ON e.fleet = k.fleet AND e.issue = k.issue WHERE k.done = 0 \
@@ -471,10 +469,8 @@ pub fn view_sql(scope: &Scope) -> String {
         UNION SELECT p.seq FROM pulses p JOIN events e ON e.seq = p.seq WHERE e.issue IS NULL \
             OR NOT EXISTS (SELECT 1 FROM states k WHERE k.fleet = e.fleet AND k.issue = e.issue AND k.done = 2) \
             OR EXISTS (SELECT 1 FROM recent k WHERE k.fleet = e.fleet AND k.issue = e.issue) \
-        UNION SELECT e.seq FROM fleets f CROSS JOIN events e ON e.fleet = f.fleet AND e.issue = {lane} AND {kept} \
         UNION SELECT seq FROM events INDEXED BY events_fleetwide WHERE issue IS NULL AND {fleetwide} \
         UNION SELECT e.seq FROM {done} AND {kept}{more}) ORDER BY seq",
-        lane = crate::scope::LANE,
     )
 }
 
