@@ -172,12 +172,19 @@ fn a_hung_pass_ends_itself_at_pass_max_secs_and_names_its_step() {
     assert!(ev.iter().all(|e| e.kind != "drive-pass"), "it never finished");
 }
 
-struct SlowGh(Fake);
+struct SlowGh(
+    Fake,
+    Mutex<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
+);
 
 impl Runner for SlowGh {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
         if prog == "gh" {
-            std::thread::sleep(Duration::from_secs(2));
+            let past = drover::clock::left().unwrap_or_default() + Duration::from_secs(1);
+            assert!(
+                self.1.lock().unwrap().1.recv_timeout(past).is_err(),
+                "gh hangs past the deadline"
+            );
         }
         self.0.run(prog, args)
     }
@@ -191,7 +198,11 @@ fn a_pass_past_pass_max_secs_in_process_returns_124_and_the_process_lives_on() {
     let _sh = FakeShed::attached(&c);
     let d12 = serde_json::json!({"role": "impl", "agent": "sendmeter-impl-12", "pane": "sendmeter-impl-12", "branch": "issue-12"});
     drover::events::append(&c.state, &Event::new(c.now - 60, "sendmeter", Some(12), "spawn", d12)).unwrap();
-    let (code, out) = run(&c, &SlowGh(Fake::default()), &["drive", "sendmeter"]);
+    let (code, out) = run(
+        &c,
+        &SlowGh(Fake::default(), Mutex::new(std::sync::mpsc::channel())),
+        &["drive", "sendmeter"],
+    );
     assert_eq!(
         code, 124,
         "the pass past its deadline ends in an error the CLI maps to 124: {out}"
