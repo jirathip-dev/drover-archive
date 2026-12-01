@@ -1386,7 +1386,7 @@ fn a_lanes_git_notes_write_or_notes_push_is_refused() {
 #[test]
 fn the_stop_hook_asks_for_the_turn_only_in_impl_lanes() {
     let stop = |lane: Option<&str>, role: &str| hook_in(lane, role, &json!({"hook_event_name": "Stop"}));
-    for lane in [None, Some("sendmeter:-:orchestrator"), Some("sendmeter:-:conductor")] {
+    for lane in [None, Some("sendmeter:-:orchestrator")] {
         assert_eq!(stop(lane, "orchestrator"), "", "{lane:?} ends its turn freely");
     }
     let lane = [("DROVER_LANE", Some("sendmeter:24:impl")), ("DROVER_OUTBOX", Some("1"))];

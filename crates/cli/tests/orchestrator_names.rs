@@ -25,9 +25,30 @@ fn ev(c: &drover::Ctx, ts: u64, kind: &str, d: Value) {
     append(&c.state, &Event::new(ts, "sendmeter", None, kind, d)).unwrap();
 }
 
+fn old_thread(c: &drover::Ctx) {
+    ev(c, NOW - 300, "thread-new", json!({"thread": "t1", "title": "Grill"}));
+    ev(
+        c,
+        NOW - 250,
+        "conductor-start",
+        json!({"thread": "t1", "agent": "conductor-t1", "pane": "w1:p1"}),
+    );
+    ev(
+        c,
+        NOW - 240,
+        "thread-msg",
+        json!({"thread": "t1", "from": "conductor", "text": "Hi"}),
+    );
+    ev(
+        c,
+        NOW - 230,
+        "conductor-sleep",
+        json!({"thread": "t1", "agent": "conductor-t1", "why": "idle"}),
+    );
+}
+
 #[test]
-fn the_old_config_names_fail_to_load_and_old_events_read_as_the_new_ones() {
-    let _env = ENV.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+fn the_old_config_names_fail_to_load() {
     for old in [
         format!("{CONFIG}\n[conductor]\nallow = [\"design\"]\n"),
         format!("{CONFIG}\n[fleet.sendmeter.role.conductor]\nharness = \"claude\"\n"),
@@ -35,29 +56,16 @@ fn the_old_config_names_fail_to_load_and_old_events_read_as_the_new_ones() {
         let e = format!("{:#}", Config::parse(&old).unwrap_err());
         assert!(e.contains("conductor is retired (#780"), "{e}");
     }
+}
+
+#[test]
+fn old_events_read_as_the_new_ones() {
+    let _env = ENV.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let new = format!("{CONFIG}\n[fleet.sendmeter.role.orchestrator]\nharness = \"claude\"\n");
     let c = ctx(&tmpdir("orch-old"), &new);
     assert!(!run(&c, &Fake::default(), &["doctor"]).1.contains("conductor"));
 
-    ev(&c, NOW - 300, "thread-new", json!({"thread": "t1", "title": "Grill"}));
-    ev(
-        &c,
-        NOW - 250,
-        "conductor-start",
-        json!({"thread": "t1", "agent": "conductor-t1", "pane": "w1:p1"}),
-    );
-    ev(
-        &c,
-        NOW - 240,
-        "thread-msg",
-        json!({"thread": "t1", "from": "conductor", "text": "Hi"}),
-    );
-    ev(
-        &c,
-        NOW - 230,
-        "conductor-sleep",
-        json!({"thread": "t1", "agent": "conductor-t1", "why": "idle"}),
-    );
+    old_thread(&c);
     assert_eq!(
         (
             kinds(&c, "orchestrator-start").len(),
