@@ -24,7 +24,10 @@ fn at(c: &drover::Ctx, now: u64) -> drover::Ctx {
 }
 
 fn stuck(name: &str, pin: Option<&str>) -> (drover::Ctx, FakeShed) {
-    let c = ctx(&tmpdir(name), CONFIG);
+    let c = ctx(
+        &tmpdir(name),
+        &CONFIG.replace("[limits]\n", "[limits]\nshed_read_millis = 20\n"),
+    );
     let sh = FakeShed::attached(&c);
     let impl_ = json!({"role": "impl", "agent": "sendmeter-impl-12", "branch": "issue-12"});
     ev(&c, 10, "spawn", impl_.clone());
