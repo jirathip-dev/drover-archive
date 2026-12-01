@@ -1,5 +1,7 @@
 use super::*;
 use drover::shed::{Shed, Wire};
+#[path = "pass_cost.rs"]
+mod pass_cost;
 
 const IDLE: u64 = 15;
 const TICK: f64 = 32.0;
