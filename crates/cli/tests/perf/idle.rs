@@ -195,3 +195,62 @@ fn status_on_the_largest_fleet_stays_under_its_budget() {
     let what = "status on the largest fleet (30 lanes, 150 queued, 10,000 events), in a fresh process";
     budget(what, median(t.clone()), &t, calibrate(&log), STATUS);
 }
+
+fn quiet_fixture() -> (drover::Ctx, Fake) {
+    let (c, f) = huge();
+    let ev = |ts, f: &str, n, kind, d| serde_json::to_string(&Event::new(ts, f, Some(n), kind, d)).unwrap();
+    let mut log = vec![];
+    for n in 2_000..2_600u64 {
+        let f = FLEETS[usize::try_from(n).unwrap() % 5];
+        let agent = format!("{f}-impl-{n}");
+        let wt = format!("/Users/me/.local/share/drover/work/{f}/issue-{n}");
+        let d = json!({"role": "impl", "agent": agent, "pane": agent, "runtime": "shed", "worktree": wt});
+        log.push(ev(NOW - 600_000 + n, f, n, "spawn", d));
+        log.push(ev(NOW - 590_000 + n, f, n, "merged", json!({"pr": n})));
+    }
+    log.push(std::fs::read_to_string(&c.state).unwrap());
+    std::fs::write(&c.state, log.join("\n")).unwrap();
+    let lsof: String = (1_000..2_800)
+        .map(|p| format!("p{p}\nczsh\nn/Users/me/.local/share/drover/work/other/proc-{p}/src\n"))
+        .collect();
+    (c, f.reply("lsof", &lsof))
+}
+
+#[test]
+fn quiet_serve_child() {
+    let Ok(page) = std::env::var("DROVER_PERF_2057") else {
+        return;
+    };
+    let (c, f) = quiet_fixture();
+    let (c, _, addr) = serve(c, f);
+    if page == "1" {
+        let cookie = pair_on(addr, c);
+        let mut s = std::net::TcpStream::connect(addr).unwrap();
+        write!(s, "GET /screens/cards/stream HTTP/1.1\r\nHost: {addr}\r\n{cookie}\r\n").unwrap();
+        let mut head = [0u8; 15];
+        s.read_exact(&mut head).unwrap();
+        assert_eq!(&head, b"HTTP/1.1 200 OK", "the page's stream opened");
+        std::thread::spawn(move || std::io::copy(&mut s, &mut std::io::sink()));
+    }
+    std::thread::sleep(Duration::from_secs(15));
+    let t = cpu_ms();
+    std::thread::sleep(Duration::from_secs(30));
+    eprintln!("#2057 cpu {}", cpu_ms() - t);
+}
+
+#[test]
+fn a_quiet_serve_stays_under_one_percent_of_a_core_with_no_page_and_with_one() {
+    if cfg!(debug_assertions) {
+        return eprintln!("debug build: budgets apply in release (cargo test --release --test perf)");
+    }
+    let pct = |page: &str| cpu_in_a_child("idle::quiet_serve_child", 2057, page) / 300.0;
+    let (idle, page) = (pct("0"), pct("1"));
+    report(&format!(
+        "#2057 perf (5 fleets, 200 lanes, 600 old worktrees, 1,800 processes, no change, 30 s): no page {idle:.2}% CPU; one page {page:.2}% CPU"
+    ));
+    assert_time!(idle < 1.0, "a quiet serve with no page used {idle:.2}% CPU (budget 1%)");
+    assert_time!(
+        page < 1.0,
+        "a quiet serve with one page used {page:.2}% CPU (budget 1%)"
+    );
+}

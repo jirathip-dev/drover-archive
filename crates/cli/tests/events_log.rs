@@ -148,3 +148,23 @@ fn seq_is_monotonic_across_concurrent_writers() {
     let line = drover::events::jsonl(&p).unwrap().lines().nth(400).unwrap().to_string();
     assert!(line.starts_with("{\"seq\":401,"), "{line}");
 }
+
+#[test]
+fn a_data_key_the_event_writes_itself_keeps_the_log_readable() {
+    let p = tmpdir("own-keys").join("events.jsonl");
+    let d = json!({"issue": 12, "step": "start", "idle": 300, "ts": 1, "fleet": "x", "type": "y", "seq": 3});
+    append(&p, &Event::new(5, "sendmeter", Some(12), "skip-missed", d)).unwrap();
+    append(&p, &Event::new(6, "sendmeter", None, "note", json!({"issue": 9}))).unwrap();
+    let all = read(&p).unwrap();
+    let got: Vec<_> = all
+        .iter()
+        .map(|e| (e.ts, e.fleet.as_str(), e.issue, e.kind.as_str(), e.str("step")))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            (5, "sendmeter", Some(12), "skip-missed", Some("start")),
+            (6, "sendmeter", Some(9), "note", None)
+        ]
+    );
+}

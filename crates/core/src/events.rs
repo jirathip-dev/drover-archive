@@ -42,10 +42,14 @@ pub struct Event {
 
 impl Event {
     pub fn new(ts: u64, fleet: &str, issue: Option<u64>, kind: &str, data: Value) -> Event {
-        let data = match data {
+        let mut data = match data {
             Value::Object(m) => m,
             _ => Map::new(),
         };
+        let issue = issue.or_else(|| data.get("issue").and_then(Value::as_u64));
+        for own in ["seq", "ts", "fleet", "issue", "type"] {
+            data.remove(own);
+        }
         Event {
             seq: 0,
             ts,

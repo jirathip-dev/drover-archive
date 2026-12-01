@@ -832,6 +832,11 @@ fn wip_prune_dry_run_lists_and_deletes_nothing() {
     let remote = || git(&["ls-remote", "--heads", &o, "wip/*"]).lines().count();
     assert_eq!(remote(), 3, "a dry run deletes nothing");
     assert!(!r.0.called(&format!("git -C {l} push")));
+    r.0.calls.borrow_mut().clear();
+    let (code, again) = run(&c, &r, &["wip", "prune", "sendmeter", "--dry-run"]);
+    assert_eq!((code, again.lines().collect::<Vec<_>>()), (0, want.to_vec()));
+    assert!(!r.0.called(&format!("git -C {l} rev-list")), "a tip is walked once");
+    assert!(!r.0.called(&format!("git -C {l} log")), "a tip is walked once");
     let (code, out) = run(&c, &r, &["wip", "prune", "sendmeter"]);
     assert!(
         code == 0 && out.starts_with(&want[0].replace("would delete", "deleted")),

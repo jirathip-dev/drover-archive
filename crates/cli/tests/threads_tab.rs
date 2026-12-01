@@ -729,10 +729,10 @@ fn cards(name: &str) -> drover::Ctx {
     let file = c.config.with_file_name("proposed.toml");
     let old = std::fs::read_to_string(&c.config).unwrap();
     std::fs::write(&file, old.replacen("model = \"opus\"", "model = \"sonnet\"", 1)).unwrap();
-    assert_eq!(
-        run(&c, &f, &["config", "propose", "t4", file.to_str().unwrap()]),
-        (0, "c1\n".into())
-    );
+    let base = config_sha(&c);
+    let path = file.to_str().unwrap();
+    let propose = ["config", "propose", "t4", path, "--base", base.as_str()];
+    assert_eq!(run(&c, &f, &propose), (0, "c1\n".into()));
     let secret = ["secret", "request", "t4", "API_KEY", "--why", "the search API"];
     assert_eq!(run(&c, &f, &secret).0, 0);
     let card = |cmd: &str| {

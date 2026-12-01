@@ -392,7 +392,7 @@ pub fn answers(dir: &std::path::Path) -> bool {
 fn listed(dir: &str) -> String {
     let idle = crate::host::idle().map_or("?".into(), |i| format!("{i:.0}%"));
     match probes().get(dir) {
-        Some(p) if !p.done.load(std::sync::atomic::Ordering::Relaxed) => {
+        Some(p) if !p.done.get() => {
             format!(
                 "folder listing still running after {:.1} s at cpu idle {idle}",
                 p.at.elapsed().as_secs_f64()
@@ -417,8 +417,29 @@ fn list(dir: &str) -> Option<u64> {
     Some(dev)
 }
 
+#[derive(Default)]
+struct Done(std::sync::Mutex<bool>, std::sync::Condvar);
+
+impl Done {
+    fn lock(&self) -> std::sync::MutexGuard<'_, bool> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    fn get(&self) -> bool {
+        *self.lock()
+    }
+    fn set(&self) {
+        *self.lock() = true;
+        self.1.notify_all();
+    }
+    fn by(&self, end: Instant) -> bool {
+        let left = end.saturating_duration_since(crate::clock::instant());
+        let waited = self.1.wait_timeout_while(self.lock(), left, |d| !*d);
+        *waited.unwrap_or_else(std::sync::PoisonError::into_inner).0
+    }
+}
+
 struct Probe {
-    done: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    done: std::sync::Arc<Done>,
     dev: std::sync::Arc<std::sync::atomic::AtomicU64>,
     at: Instant,
     end: Instant,
@@ -471,12 +492,12 @@ pub fn sicken(dir: &str) {
 
 /// Whether `dir`'s disk has stopped answering: `probe(dir)` (its disk and a listing) runs on its own thread and must finish within `wait`, or within `disk_hung_secs` of its start while the host is over its load limit. A probe still running is never repeated: the folder stays hung, with no new thread, until it ends. A folder whose disk `sicken` marked is hung; one that answered is otherwise trusted for a minute.
 pub fn hung(dir: &str, wait: Duration, probe: impl FnOnce(&str) -> Option<u64> + Send + 'static) -> bool {
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     use std::sync::Arc;
     let (done, dev, at, end) = {
         let mut m = probes();
         if let Some(p) = m.get(dir) {
-            if !p.done.load(Relaxed) {
+            if !p.done.get() {
                 let (done, dev, at, end) = (p.done.clone(), p.dev.clone(), p.at, p.end);
                 drop(m);
                 return hangs_past(&done, &dev, at, end);
@@ -488,7 +509,7 @@ pub fn hung(dir: &str, wait: Duration, probe: impl FnOnce(&str) -> Option<u64> +
                 return false;
             }
         }
-        let (done, dev) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU64::new(0)));
+        let (done, dev) = (Arc::new(Done::default()), Arc::new(AtomicU64::new(0)));
         let at = crate::clock::instant();
         let end = at + wait;
         m.insert(
@@ -505,27 +526,15 @@ pub fn hung(dir: &str, wait: Duration, probe: impl FnOnce(&str) -> Option<u64> +
     let (d, v, owned) = (done.clone(), dev.clone(), dir.to_string());
     std::thread::spawn(move || {
         v.store(probe(&owned).unwrap_or(0), Relaxed);
-        d.store(true, Relaxed);
+        d.set();
     });
     hangs_past(&done, &dev, at, end)
 }
 
-fn hangs_past(
-    done: &std::sync::atomic::AtomicBool,
-    dev: &std::sync::atomic::AtomicU64,
-    at: Instant,
-    end: Instant,
-) -> bool {
-    use std::sync::atomic::Ordering::Relaxed;
+fn hangs_past(done: &Done, dev: &std::sync::atomic::AtomicU64, at: Instant, end: Instant) -> bool {
     let never = at + Duration::from_secs(crate::config::limits().disk_hung_secs);
     let end = if crate::host::loaded() { end.max(never) } else { end };
-    while crate::clock::instant() < end {
-        if done.load(Relaxed) {
-            return is_sick(dev.load(Relaxed));
-        }
-        crate::clock::sleep(poll());
-    }
-    !done.load(Relaxed)
+    !done.by(end) || is_sick(dev.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 /// `path`'s bytes for a request thread (serve's screenshots, designs, thread files), within `PROBE`: a `TimedOut` error when its folder is hung, an earlier read of it has not ended, or this one takes too long, which marks the folder's disk. The stuck read keeps its own thread, and holds the path until it ends.

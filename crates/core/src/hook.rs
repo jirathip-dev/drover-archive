@@ -28,6 +28,8 @@ pub struct Policy {
     pub design: Option<Design>,
     /// A public fleet's text check (`PUBLIC_LEAK`); none for a private repo.
     pub hygiene: Option<crate::hygiene::Check>,
+    /// The outside agent holding the orchestrator's thread (`callers::asked`): no group verb, no spawn.
+    pub held: Option<String>,
 }
 
 /// A design lane's worktree `root` and the folders under it (`crate::design::Recipe`) it may write.
@@ -148,6 +150,7 @@ pub fn policy(
         scratch: crate::config::env("DROVER_SCRATCH_TARGET").filter(|s| !s.is_empty()),
         design: (lane.split(':').nth(2) == Some("design")).then(|| crate::design::scope(ctx, r, cwd, fleet, n)),
         hygiene: rules.hygiene,
+        held: None,
     };
     Ok((policy, rules.heavy))
 }
@@ -210,6 +213,43 @@ fn stress(cmd: &str) -> bool {
         .split(['|', ';', '&', '\n'])
         .any(|s| runs(s, "yes") && (s.contains('>') || looped));
     looped && cmd.char_indices().any(alone) || !capped && (yes || runs(cmd, "stress") || runs(cmd, "stress-ng"))
+}
+
+const FULL_GATE: &str = "REFUSED NO_FULL_GATE";
+
+fn full_gate(cmd: &str, cwd: &str, gates: &[Deny]) -> Option<String> {
+    let mut cwd = cwd.to_string();
+    for seg in cmd.split([';', '|', '&', '\n', '(', ')', '`']) {
+        let t: Vec<&str> = seg.split_whitespace().map(|w| w.trim_matches(['"', '\''])).collect();
+        if let ["cd" | "pushd", ref args @ ..] = t[..] {
+            if let Some(dir) = args.iter().find(|a| !a.starts_with('-')) {
+                cwd = resolve(dir, &cwd);
+            }
+        }
+        let Some(d) = denied(seg, gates) else { continue };
+        let at = |f: &str| Path::new(&cwd).join(f);
+        let flags: Vec<&str> = t.iter().copied().take_while(|w| *w != "--").collect();
+        let scoped = flags.iter().any(|w| {
+            ["-p", "--package", "--test", "--lib", "--bin"]
+                .iter()
+                .any(|s| w == s || w.starts_with(&format!("{s}=")))
+                || w.starts_with("-p") && !w.starts_with("--")
+        });
+        let whole = match d.cmd() {
+            "npm test" => at("pnpm-workspace.yaml").exists(),
+            c if c.starts_with("cargo ") => {
+                flags.iter().any(|w| matches!(*w, "--workspace" | "--all"))
+                    || !scoped
+                        && std::fs::read_to_string(at("Cargo.toml"))
+                            .is_ok_and(|s| s.lines().any(|l| l.trim() == "[workspace]"))
+            }
+            _ => true,
+        };
+        if whole {
+            return Some(d.reason());
+        }
+    }
+    None
 }
 
 fn tool_input(input: &Value) -> &Value {
@@ -375,11 +415,16 @@ fn notes(t: &[&str]) -> Option<String> {
 
 fn bash(cmd: &str, cwd: &str, p: &Policy, cur_branch: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let bare = dups(&unquote(cmd, true));
-    if let Some(d) = denied(&bare, &p.deny) {
+    let (gates, plain): (Vec<Deny>, Vec<Deny>) =
+        p.deny.iter().cloned().partition(|d| d.reason().starts_with(FULL_GATE));
+    if let Some(d) = denied(&bare, &plain) {
         return Some(d.reason());
     }
     if stress(&bare) {
         return Some(HOST_STRESS.into());
+    }
+    if let Some(r) = full_gate(&bare, cwd, &gates) {
+        return Some(r);
     }
     let cmd = &dups(&unquote(cmd, false));
     let mut cwd = cwd.to_string();
@@ -781,12 +826,14 @@ pub fn denied<'a>(cmd: &str, deny: &'a [Deny]) -> Option<&'a Deny> {
             let value = VALUE_FLAGS.contains(w) && !deny.iter().any(|d| d.cmd().split_whitespace().next() == next);
             i += if value { 2 } else { 1 };
         }
-        let (first, rest) = t.get(i..)?.split_first()?;
-        let first = Some(word(first));
+        let (raw, rest) = t.get(i..)?.split_first()?;
+        let first = word(raw);
+        let path = |c: &str| c.contains('/') && (*raw == c || raw.ends_with(&format!("/{c}")));
         deny.iter().find(|d| {
             let mut e = d.cmd().split_whitespace();
             let mut r = rest.iter().map(|w| w.trim_end_matches(".app"));
-            e.next() == first && e.all(|w| r.find(|x| *x == w || !x.starts_with('-')) == Some(w))
+            e.next().is_some_and(|c| c == first || path(c))
+                && e.all(|w| r.find(|x| *x == w || !x.starts_with('-')) == Some(w))
         })
     })
 }
@@ -843,6 +890,11 @@ fn group(r: &[&str]) -> Option<&'static str> {
     })
 }
 
+pub(crate) fn names_drover(input: &Value) -> bool {
+    let cmd = tool_input(input)["command"].as_str().unwrap_or_default();
+    ["drover", "herdsman", "fleet"].iter().any(|w| cmd.contains(w))
+}
+
 /// The capability group of the `drover` verb `cmd` runs, if any (its thread row names it).
 pub fn group_of(cmd: &str) -> Option<&'static str> {
     cmd.split([';', '|', '&', '\n', '(', ')', '`']).find_map(|seg| {
@@ -862,6 +914,11 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
     let r = t.get(i + 1..)?;
     if r.first() == Some(&"serve") && ["approve", "unpair", "--revoke"].iter().any(|w| r.contains(w)) {
         return Some("REFUSED OWNER_ONLY: only the owner pairs or unpairs devices, never a lane (#288)".into());
+    }
+    if r.first() == Some(&"serve") && r.get(1) == Some(&"keys") {
+        return Some(
+            "REFUSED OWNER_ONLY: only the owner makes, lists or revokes an agent's key, never a lane (#1657)".into(),
+        );
     }
     if matches!(
         (r.first(), r.get(1)),
@@ -945,6 +1002,17 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
     }
     if !orchestrator && r.first() == Some(&"card") {
         return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator posts run cards (#538)".into());
+    }
+    if let Some(a) = p
+        .held
+        .as_deref()
+        .filter(|_| r.first() == Some(&"spawn") || group(r).is_some())
+    {
+        return Some(format!(
+            "REFUSED OWNER_ONLY: {a} wrote last in this thread: `drover {}` waits for the owner's line there, or post \
+             a run card (#1657)",
+            r.first().unwrap_or(&"")
+        ));
     }
     let g = group(r)?;
     if g == "design" && !orchestrator {

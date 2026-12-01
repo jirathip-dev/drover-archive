@@ -141,7 +141,14 @@ fn a_config_card_switches_a_group_on_only_at_the_owners_apply() {
     let (code, out) = run(
         &c,
         &Fake::default(),
-        &["config", "propose", "t1", file.to_str().unwrap()],
+        &[
+            "config",
+            "propose",
+            "t1",
+            file.to_str().unwrap(),
+            "--base",
+            &config_sha(&c),
+        ],
     );
     assert_eq!((code, out.as_str()), (0, "c1\n"));
     assert!(orchestrator_hook(&c, "drover pause sendmeter").contains("REFUSED GROUP_OFF"));

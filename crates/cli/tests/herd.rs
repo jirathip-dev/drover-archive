@@ -9,7 +9,7 @@ const T: u64 = 1_000_000;
 const SCREEN: &str = "⏺ Bash(cargo test)\n  ⎿ PANE-SECRET-TEXT ok\n";
 
 fn fixture(name: &str) -> (drover::Ctx, OnShed) {
-    fixture_at(name, "2", 61)
+    fixture_at(name, "4", 61)
 }
 
 fn fixture_at(name: &str, pressure: &str, idle: u32) -> (drover::Ctx, OnShed) {
@@ -145,9 +145,9 @@ fn the_herd_read_shape_on_a_fixture() {
         (&h["limit"], &h["pressure"], &h["swapouts"], &h["gate"]),
         (
             &json!(85.0),
-            &json!("warn"),
+            &json!("critical"),
             &json!(null),
-            &json!("memory pressure warn")
+            &json!("memory pressure critical")
         )
     );
     assert!((h["load"].as_f64().unwrap() - 39.0).abs() < 1e-9, "{h}");
@@ -336,7 +336,7 @@ fn scene_at(query: &str, name: &str, pick: &str, level: &str, reduce: bool, chec
     let (pressure, idle) = match level {
         "calm" => ("1", 80),
         "busy" => ("1", 40),
-        _ => ("2", 61),
+        _ => ("4", 61),
     };
     let (c, r) = fixture_at(&format!("load-{name}-{level}"), pressure, idle);
     append(

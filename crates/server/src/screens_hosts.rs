@@ -116,6 +116,17 @@ impl Server<'_> {
         Some(json!({"type": "sheet", "id": "hosts", "title": "Hosts", "cancel": "Close", "blocks": blocks}))
     }
 
+    pub(crate) fn reread(&self, now: u64, hosts: bool) {
+        let l = Config::kept(self.ctx).map(|c| c.limits).unwrap_or_default();
+        for src in super::super::fresh::Source::ALL {
+            self.r.refresh(src, src.every(&l), now);
+        }
+        if hosts {
+            self.read_hosts(now);
+        }
+        self.feed(now);
+    }
+
     pub(crate) fn read_hosts(&self, now: u64) {
         let Ok(cfg) = Config::kept(self.ctx) else { return };
         let ctx = &Ctx {

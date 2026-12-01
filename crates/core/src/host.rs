@@ -30,8 +30,9 @@ pub fn cwds(r: &dyn Runner) -> Vec<(String, String, String)> {
 /// The processes of `ps` whose cwd is inside `dir` (an absolute path at least two levels deep).
 pub fn inside(ps: &[(String, String, String)], dir: &Path) -> Vec<(String, String, String)> {
     let deep = dir.is_absolute() && dir.components().count() > 2;
+    let head = dir.to_str().unwrap_or_default().trim_end_matches('/');
     ps.iter()
-        .filter(|p| deep && Path::new(&p.2).starts_with(dir))
+        .filter(|p| deep && p.2.starts_with(head) && Path::new(&p.2).starts_with(dir))
         .cloned()
         .collect()
 }
@@ -451,16 +452,14 @@ pub fn df(r: &dyn Runner) -> Option<(f64, f64)> {
 /// Err(reason) when any signal is over its limit.
 pub fn admit(h: &Host, l: &Limits) -> Result<(), String> {
     let mut why = vec![];
-    let pressed = h.pressure.as_deref().filter(|p| *p != "normal");
-    if let Some(p) = pressed {
-        why.push(format!("memory pressure {p}"));
-    }
-    let median = h
-        .swap_median
-        .or(h.swapout)
-        .filter(|s| *s > l.swapout_rate && pressed.is_some());
-    if let Some(s) = median {
-        why.push(format!("swap-out median {s} pages/2s > {}", l.swapout_rate));
+    let median = h.swap_median.or(h.swapout).filter(|s| *s > l.swapout_rate);
+    match (h.pressure.as_deref(), median) {
+        (Some("critical"), _) => why.push("memory pressure critical".to_string()),
+        (Some(p), Some(s)) if p != "normal" => why.push(format!(
+            "memory pressure {p}; swap-out median {s} pages/2s > {}",
+            l.swapout_rate
+        )),
+        _ => {}
     }
     if let Some(x) = h.cpu_idle.filter(|x| *x < l.min_cpu_idle) {
         let top = (!h.top.is_empty()).then(|| format!(" (top: {})", h.top.join(", ")));
