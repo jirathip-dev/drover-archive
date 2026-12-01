@@ -41,7 +41,8 @@ run = '''
 set -eu
 set -- {--base}
 base=${2:-HEAD^1}
-export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_STRIP=false CARGO_PROFILE_RELEASE_OPT_LEVEL=1
+export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_STRIP=false
+level() { for p in drover-core drover-sys drover; do printf ' --config profile.release.package.%s.opt-level=1' "$p"; done; for p in drover-server drover-chat drover-service; do printf ' --config profile.release.package.%s.opt-level=0' "$p"; done; }
 export DROVER_PERF_GATE_REPEATS=5 DROVER_PERF_GATE_NOISE_PCT=10
 target=${CARGO_TARGET_DIR:-$PWD/target}
 out=$target/perf-gate
@@ -49,7 +50,7 @@ git worktree remove --force "$out/base" 2>/dev/null || true
 git worktree add --detach "$out/base" "$base"
 trap 'git worktree remove --force "$out/base"' EXIT
 cp crates/cli/tests/perf_gate.rs "$out/base/crates/cli/tests/perf_gate.rs"
-exe=$(cd "$out/base" && CARGO_TARGET_DIR=$target cargo test --release --locked -p drover --test perf_gate --no-run --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -n 1) || exe=
+exe=$(cd "$out/base" && CARGO_TARGET_DIR=$target cargo test --release $(level) --locked -p drover --test perf_gate --no-run --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -n 1) || exe=
 if [ -n "$exe" ]; then
     cp "$exe" "$out/base-bench"
     export DROVER_PERF_GATE_BASE="$out/base-bench"
@@ -57,5 +58,5 @@ else
     echo "perf gate: the base $base does not build this bench; head's numbers only" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 fi
 find crates -type f -exec touch {} +
-cargo test --release --locked -p drover --test perf_gate -- pr_gate --exact --ignored --nocapture --test-threads=1
+cargo test --release $(level) --locked -p drover --test perf_gate -- pr_gate --exact --ignored --nocapture --test-threads=1
 '''
