@@ -725,7 +725,7 @@ fn the_worktrees_rows_check_each_configured_root_and_name_why_one_fails() {
 #[test]
 fn a_failed_local_row_names_the_exit_and_stderr() {
     let (c, _) = setup("doc-local-why", "claude");
-    let r = good().once("git -C ", 128, "fatal: Needed a single revision\n");
+    let r = good().once_err("git -C ", 128, "fatal: Needed a single revision\n");
     let (code, out) = run(&c, &r, &["doctor"]);
     assert_eq!(code, 1, "{out}");
     let l = line(&out, "local demo");

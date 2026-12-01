@@ -199,13 +199,17 @@ fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
     let log = ctx.state.with_file_name("serve.log");
     let line = format!("board auth — 24 h: {n401} × 401, {n503} × 503 → see {}", log.display());
     row(rows, n503 == 0, '!', &line);
-    let line = format!("worktrees — {0} → mkdir -p {0}", ctx.worktrees.display());
-    row(
-        rows,
-        crate::runner::answers(&cfg.limits, &ctx.worktrees) && ctx.worktrees.is_dir(),
-        '✗',
-        &line,
-    );
+    for root in crate::roots::local(ctx, cfg) {
+        let why = if !crate::runner::answers(&cfg.limits, &root) {
+            format!(": no listing in {} s", cfg.limits.disk_probe_secs)
+        } else if root.is_dir() {
+            String::new()
+        } else {
+            ": not a folder".into()
+        };
+        let line = format!("worktrees — {0}{why} → mkdir -p {0}", root.display());
+        row(rows, why.is_empty(), '✗', &line);
+    }
     for (name, fleet) in &cfg.fleet {
         let repo = &fleet.repo;
         let view = ok(r, "gh", &["repo", "view", repo, "--json", VIEW]);
@@ -224,9 +228,20 @@ fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
         }
         let dir = fleet.local_path().display().to_string();
         let (branch, origin) = (refspec(&fleet.integration), format!("origin/{}", fleet.integration));
-        let git = ok(r, "git", &["-C", &dir, "rev-parse", "--verify", &origin]).is_ok();
+        let why = match r.run("git", &argv(&["-C", &dir, "rev-parse", "--verify", &origin])) {
+            Ok(o) if o.code == 0 => String::new(),
+            Ok(o) if o.stderr.trim().is_empty() => format!(" (exit {})", o.code),
+            Ok(o) => format!(" (exit {}: {})", o.code, o.stderr.trim()),
+            Err(e) => format!(" ({e:#})"),
+        };
+        let git = why.is_empty();
         let fix = format!("git -C {dir} fetch origin {branch} || git clone https://github.com/{repo}.git {dir}");
-        row(rows, git, '✗', &format!("local {name} — {dir} has {origin} → {fix}"));
+        row(
+            rows,
+            git,
+            '✗',
+            &format!("local {name} — {dir} has {origin}{why} → {fix}"),
+        );
         rows.extend(git.then(|| crate::clone::doctor(r, name, &fleet.local_path())));
         hygiene(r, (name, fleet), &cfg.hygiene(name), view.as_ref(), rows);
         if let Some(m) = fleet
