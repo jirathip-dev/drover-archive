@@ -122,8 +122,7 @@ pub fn by(name: &str) -> String {
     format!("mcp-{name}")
 }
 
-/// Whether a `by` is an outside agent's.
-pub fn is_agent(by: &str) -> bool {
+pub(crate) fn is_agent(by: &str) -> bool {
     by.starts_with("mcp-")
 }
 
