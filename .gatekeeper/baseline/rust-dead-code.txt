@@ -40,7 +40,6 @@ crates/core/src/config.rs: pub fn heavy_kinds: no other crate names it
 crates/core/src/config.rs: pub fn hygiene_default: no other crate names it
 crates/core/src/config.rs: pub fn in_flight_cap: no other crate names it
 crates/core/src/config.rs: pub fn local_path: no other crate names it
-crates/core/src/config.rs: pub fn never_routed: no other crate names it
 crates/core/src/config.rs: pub fn repo_name: no other crate names it
 crates/core/src/config.rs: pub fn role_key: no other crate names it
 crates/core/src/config.rs: pub fn secret_like: no other crate names it
@@ -96,8 +95,6 @@ crates/core/src/gh.rs: pub fn label_fix: no other crate names it
 crates/core/src/gh.rs: pub fn not_green: no other crate names it
 crates/core/src/gh.rs: pub fn reds: no other crate names it
 crates/core/src/gh.rs: pub fn update_ready: no other crate names it
-crates/core/src/heavy.rs: pub const GATE_KIND: no other crate names it
-crates/core/src/heavy.rs: pub const NEVER_ROUTED: no other crate names it
 crates/core/src/hook.rs: pub fn broad_kill: no other crate names it
 crates/core/src/hook.rs: pub fn deny_json: no other crate names it
 crates/core/src/hook.rs: pub fn filed_issue: no other crate names it
