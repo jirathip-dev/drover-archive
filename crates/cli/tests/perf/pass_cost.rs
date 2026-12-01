@@ -12,7 +12,7 @@ const OTHERS: [&str; 11] = [
     "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet", "kilo",
 ];
 
-fn fleet(busy: bool) -> (drover::Ctx, &'static FakeShed, Vec<String>) {
+fn config() -> String {
     let mut cfg = CONFIG
         .replace(
             "integration = \"staging\"   # never main",
@@ -25,19 +25,20 @@ fn fleet(busy: bool) -> (drover::Ctx, &'static FakeShed, Vec<String>) {
              [fleet.{f}.role.impl]\nharness = \"claude\"\n[fleet.{f}.role.rev]\nharness = \"claude\"\n"
         );
     }
-    let c = ctx(&tmpdir("perf-pass-cost"), &cfg);
-    let sh: &'static FakeShed = Box::leak(Box::new(FakeShed::new()));
-    sh.attach(&c);
-    let ev = |ts, f: &str, n: Option<u64>, kind, d| serde_json::to_string(&Event::new(ts, f, n, kind, d)).unwrap();
-    let spawn = |f: &str, n: u64| {
-        let agent = format!("{f}-impl-{n}");
-        json!({"role": "impl", "agent": agent, "pane": agent, "runtime": "shed", "worktree": format!("/wt/{agent}"), "branch": format!("issue-{n}")})
-    };
-    let fleets: Vec<&str> = std::iter::once("sendmeter")
-        .chain(OTHERS.into_iter().filter(|_| busy))
-        .collect();
-    let mut log = vec![];
-    for &f in &fleets {
+    cfg
+}
+
+fn ev(ts: u64, f: &str, n: Option<u64>, kind: &str, d: serde_json::Value) -> String {
+    serde_json::to_string(&Event::new(ts, f, n, kind, d)).unwrap()
+}
+
+fn spawn(f: &str, n: u64) -> serde_json::Value {
+    let agent = format!("{f}-impl-{n}");
+    json!({"role": "impl", "agent": agent, "pane": agent, "runtime": "shed", "worktree": format!("/wt/{agent}"), "branch": format!("issue-{n}")})
+}
+
+fn merged(fleets: &[&str], log: &mut Vec<String>) {
+    for &f in fleets {
         for n in 1..=DONE {
             let t = NOW - 50_000 + n * 100;
             log.push(ev(t, f, Some(n), "spawn", spawn(f, n)));
@@ -52,40 +53,45 @@ fn fleet(busy: bool) -> (drover::Ctx, &'static FakeShed, Vec<String>) {
             ));
         }
     }
-    if busy {
-        let queued: Vec<u64> = (DONE + OPEN + 1..=DONE + OPEN + QUEUED).collect();
-        for &f in &fleets {
-            log.push(ev(
-                NOW - 9_900,
-                f,
-                None,
-                "queue",
-                json!({"op": "add", "issues": queued}),
-            ));
-            for &n in queued.iter().rev().take(BLOCKED) {
-                let on = if n % 4 == 0 {
-                    json!([format!("other/repo#{n}")])
-                } else {
-                    json!([n - 30])
-                };
-                log.push(ev(
-                    NOW - 9_800,
-                    f,
-                    None,
-                    "queue",
-                    json!({"op": "block", "issues": [n], "on": on}),
-                ));
-            }
-            let live = if f == "sendmeter" { OPEN } else { LIVE };
-            for n in DONE + 1..=DONE + live {
-                let (agent, t) = (format!("{f}-impl-{n}"), NOW - 9_000 + n);
-                log.push(ev(t, f, Some(n), "spawn", spawn(f, n)));
-                log.push(ev(t + 1, f, Some(n), "pushed", json!({"sha": "a".repeat(40)})));
-                sh.lane(&agent, "idle", &format!("/wt/{agent}"));
-                sh.screen(&agent, "⏺ Working on it\n\n❯ \n");
-            }
-        }
+}
+
+fn queued(f: &str, log: &mut Vec<String>) {
+    let queued: Vec<u64> = (DONE + OPEN + 1..=DONE + OPEN + QUEUED).collect();
+    log.push(ev(
+        NOW - 9_900,
+        f,
+        None,
+        "queue",
+        json!({"op": "add", "issues": queued}),
+    ));
+    for &n in queued.iter().rev().take(BLOCKED) {
+        let on = if n % 4 == 0 {
+            json!([format!("other/repo#{n}")])
+        } else {
+            json!([n - 30])
+        };
+        log.push(ev(
+            NOW - 9_800,
+            f,
+            None,
+            "queue",
+            json!({"op": "block", "issues": [n], "on": on}),
+        ));
     }
+}
+
+fn live(f: &str, sh: &FakeShed, log: &mut Vec<String>) {
+    let live = if f == "sendmeter" { OPEN } else { LIVE };
+    for n in DONE + 1..=DONE + live {
+        let (agent, t) = (format!("{f}-impl-{n}"), NOW - 9_000 + n);
+        log.push(ev(t, f, Some(n), "spawn", spawn(f, n)));
+        log.push(ev(t + 1, f, Some(n), "pushed", json!({"sha": "a".repeat(40)})));
+        sh.lane(&agent, "idle", &format!("/wt/{agent}"));
+        sh.screen(&agent, "⏺ Working on it\n\n❯ \n");
+    }
+}
+
+fn history(fleets: &[&str], busy: bool, log: &mut Vec<String>) {
     let (first, open) = if busy { (DONE + 1, OPEN + QUEUED) } else { (1, DONE) };
     for i in 0..HISTORY {
         let (f, n) = (
@@ -102,6 +108,24 @@ fn fleet(busy: bool) -> (drover::Ctx, &'static FakeShed, Vec<String>) {
         };
         log.push(ev(NOW - 9_700 + i / 20, f, Some(n), kind, d));
     }
+}
+
+fn fleet(busy: bool) -> (drover::Ctx, &'static FakeShed, Vec<String>) {
+    let c = ctx(&tmpdir("perf-pass-cost"), &config());
+    let sh: &'static FakeShed = Box::leak(Box::new(FakeShed::new()));
+    sh.attach(&c);
+    let fleets: Vec<&str> = std::iter::once("sendmeter")
+        .chain(OTHERS.into_iter().filter(|_| busy))
+        .collect();
+    let mut log = vec![];
+    merged(&fleets, &mut log);
+    if busy {
+        for &f in &fleets {
+            queued(f, &mut log);
+            live(f, sh, &mut log);
+        }
+    }
+    history(&fleets, busy, &mut log);
     std::fs::create_dir_all(c.state.parent().unwrap().join("cache")).unwrap();
     std::fs::write(&c.state, log.join("\n") + "\n").unwrap();
     (c, sh, log)
