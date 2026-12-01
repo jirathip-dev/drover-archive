@@ -433,8 +433,9 @@ fn send(
 ) -> Result<String> {
     let events = working(&ctx.state)?;
     let target = format!("{} · {to}", self::title(&events, to));
+    let asked = crate::callers::asked(&events, from).map(String::from);
     let d = json!({"thread": from, "from": from, "to": to, "title": title, "text": text, "target": target,
-        "forwards": fwd, "moves": moves});
+        "forwards": fwd, "moves": moves, "asked": asked});
     let t = find(&events, from)?.fleet.clone();
     emit(&ctx.state, cfg, Event::new(ctx.now, &t, None, "thread-handoff", d))?;
     say(

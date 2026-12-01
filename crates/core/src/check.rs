@@ -558,7 +558,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
             emit(&ctx.state, cfg, ev)?;
         }
     }
-    health(ctx, cfg, out, &events).and_then(|()| crate::update::stop_extra_serves(ctx, cfg, r))?;
+    health(ctx, cfg, r, out, &events).and_then(|()| crate::update::stop_extra_serves(ctx, cfg, r))?;
     if let Some(a) = &agents {
         leftovers(ctx, cfg, r, a, true)?;
     }
@@ -566,7 +566,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
     Ok(())
 }
 
-fn health(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, events: &[Event]) -> Result<()> {
+fn health(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, events: &[Event]) -> Result<()> {
     let starts = std::fs::read_to_string(ctx.state.with_file_name("serve-starts")).unwrap_or_default();
     let day = |t: &u64| t + 86_400 >= ctx.now;
     let cold = (starts.lines()).filter_map(|l| l.strip_suffix(" cold")?.parse::<u64>().ok());
@@ -656,7 +656,7 @@ fn health(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, events: &[Event]) -> Res
             fire_event(ctx, cfg, out, events, if push { ev.push() } else { ev })?;
         }
     }
-    Ok(())
+    cost::watchdog(ctx, cfg, r, out)
 }
 
 fn handoff(r: &dyn Runner, events: &[Event], e: &Event, (n, wt): (u64, &str)) -> Option<u64> {

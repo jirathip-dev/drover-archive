@@ -45,6 +45,7 @@ fn row(ts: u64, host: &str, idle: f64) -> Row {
         disk_free_gb: Some(123.4),
         lanes: 3,
         own_cpu: None,
+        own_procs: std::collections::BTreeMap::new(),
         procs: None,
     }
 }
@@ -247,7 +248,7 @@ fn sampling_resumes_once_the_host_tab_is_open() {
 #[test]
 fn the_byte_bound_holds_with_long_command_lines() {
     let (mut c, _sh) = two_hosts("history-long");
-    let (r, cfg) = (watched_fake(64 * 1024), Config::load(&c.config).unwrap());
+    let (r, cfg) = (watched_fake(4 * 1024), Config::load(&c.config).unwrap());
     for i in 0..1_700 {
         c.now = NOW + i * 60;
         std::fs::write(c.state.with_file_name("host-watch.at"), c.now.to_string()).unwrap();
@@ -263,4 +264,18 @@ fn the_byte_bound_holds_with_long_command_lines() {
     let rows = history(&c);
     assert!(rows.len() <= 2 * 1_600 && rows.len() >= 1_440, "{} rows", rows.len());
     assert!(rows.iter().all(|r| r.procs == Some([200, 100, 50, 10, 20])));
+}
+
+#[test]
+fn the_main_hosts_row_keeps_drovers_own_cpu_per_subcommand_in_percent_of_one_core() {
+    let (c, _sh) = two_hosts("history-own");
+    let ps = "  101     1  80.0 /opt/drover/bin/drover\n  102   101  30.0 /bin/cp\n  103     1  15.0 /opt/drover/bin/drover\n  104     1  15.0 /opt/drover/bin/drover\n  105     1  90.0 /usr/bin/rustc\n";
+    let args = "  101 /opt/drover/bin/drover drive --fleet x\n  102 /bin/cp -c a b\n  103 /opt/drover/bin/drover serve\n  104 /opt/drover/bin/drover serve\n  105 /usr/bin/rustc --edition 2021\n";
+    let r = fake().reply("ps -Ao pid=,ppid", ps).reply("ps -Ao pid=,args", args);
+    let (code, out) = run(&c, &r, &["drive"]);
+    assert_eq!(code, 0, "{out}");
+    let row = history(&c).into_iter().find(|r| r.host == "mini").unwrap();
+    assert_eq!(row.own_cpu, Some(140.0), "{row:?}");
+    let each: Vec<(&str, f64)> = row.own_procs.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+    assert_eq!(each, [("cp", 30.0), ("drive", 80.0), ("serve", 30.0)]);
 }

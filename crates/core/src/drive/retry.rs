@@ -18,7 +18,7 @@ pub(super) fn stuck_start(
 ) -> Result<()> {
     let ended = |e: &&Event| matches!(e.kind.as_str(), "spawn" | "spawn-error" | "driven");
     let stale = |e: &&Event| e.kind == "stale-marker" && e.str("file").is_some_and(|f| f.starts_with("spawn-"));
-    let mine = ev.iter().rev().filter(|e| e.fleet == fleet && e.issue == Some(n));
+    let mine = crate::events::issue_events(ev, fleet, n).into_iter().rev();
     let first = mine.take_while(|e| !ended(e)).filter(stale).last();
     let from = first.map_or(l.at, |e| e.ts.saturating_sub(e.val("age").as_u64().unwrap_or(0)));
     let held = ctx.now.saturating_sub(from.min(l.at));
@@ -42,7 +42,7 @@ pub(super) fn failed_to_start(ctx: &Ctx, (fleet, n, role): (&str, u64, &str), st
 }
 
 pub(crate) fn failures<'a>(ev: &'a [Event], fleet: &str, n: u64) -> Vec<&'a Event> {
-    let mine = ev.iter().rev().filter(|e| e.fleet == fleet && e.issue == Some(n));
+    let mine = crate::events::issue_events(ev, fleet, n).into_iter().rev();
     let mut v: Vec<&Event> = mine
         .take_while(|e| e.kind != "spawn")
         .filter(|e| e.kind == "spawn-error" && failed_start(e))
