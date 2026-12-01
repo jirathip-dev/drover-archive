@@ -7,6 +7,31 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+fn until(what: &str, ok: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !ok() {
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn start(d: &Path, cmd: &str) -> Job {
+    let out: Value = serde_json::from_str(&hook(d, cmd)).unwrap();
+    let wrapped = out["hookSpecificOutput"]["updatedInput"]["command"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let n = tickets(d).len();
+    let child = in_lane("bash", d)
+        .args(["-c", &wrapped])
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let job = Job(Some(child));
+    until("its ticket", || tickets(d).len() > n);
+    job
+}
+
 fn alive(pid: &str) -> bool {
     let out = Command::new("ps")
         .args(["-o", "stat=", "-p", pid.trim()])
