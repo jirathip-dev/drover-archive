@@ -16,9 +16,13 @@ hour. Its rules come from the binary and the loaded fleet.toml only, never from 
 
 `drover hook --acp` is shed's judge for a judged lane ([agents](agents.md)): one permission request on stdin
 (`name`, `labels`, `cwd`, `tool_call`, `options`), one verdict on stdout (`{"decision": "allow"|"deny", "reason"}`).
-It maps the ACP `toolCall` onto the same rules: an `execute` is a shell call (`rawInput.command`, `cmd` or `script`,
-a string or an argv list; its own absolute `cwd` or `workdir`, else the request's); an `edit`, `delete` or `move` is
-a write of every path its `locations`, path fields or patch text name; a `switch_mode` is denied `MODE_SWITCH`;
+It maps the ACP `toolCall` onto the same rules: an `execute` is a shell call (its command, a string or an argv list,
+and its own absolute folder, else the request's); an `edit`, `delete` or `move` is
+a write of every path its `locations`, path fields or patch text name;
+#2052: the command and folder keys are the agent's `execute.command_keys` and `execute.cwd_keys` in its provider
+record (shed's `config/providers/`, overridable from shed's config folder), read from `shed agents --json` at spawn
+and handed to the judge as `--command-keys` / `--cwd-keys`; an agent shed lists none for keeps `command`, `cmd`,
+`script` and `cwd`, `workdir`. No fleet.toml key sets them; a `switch_mode` is denied `MODE_SWITCH`;
 `read`, `search`, `think` and `fetch` are allowed; `other` reads as a shell call or a write when it carries one.
 It fails closed: input that is not a request, no `tool_call`, an `execute` with no readable command, a write with no
 path, no `DROVER_LANE` or a fleet.toml that does not load is denied `HOOK_FAILED_CLOSED`.

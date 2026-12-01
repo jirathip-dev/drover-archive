@@ -1,3 +1,4 @@
+use super::call::Keys;
 use crate::agents::Agent;
 use crate::config::{Account, Config};
 use crate::events::{emit, Event, Json};
@@ -32,26 +33,26 @@ impl Verdict {
     }
 }
 
-/// Log agent `acp` `version`'s `agent-guard` stamp: guarded, else unguarded with `why`.
-pub fn stamp(ctx: &Ctx, cfg: &Config, acp: &str, version: &str, v: Result<(), &str>) -> Result<()> {
+/// Log agent `acp` `version`'s `agent-guard` stamp under its execute `keys`: guarded, else unguarded with `why`.
+pub fn stamp(ctx: &Ctx, cfg: &Config, at: (&str, &str, &Keys), v: Result<(), &str>) -> Result<()> {
     let v = v.map_or_else(|w| Verdict::Unguarded(w.into()), |()| Verdict::Guarded);
-    log(ctx, cfg, acp, version, &v)
+    log(ctx, cfg, at, &v)
 }
 
-fn log(ctx: &Ctx, cfg: &Config, acp: &str, version: &str, v: &Verdict) -> Result<()> {
+fn log(ctx: &Ctx, cfg: &Config, (acp, version, keys): (&str, &str, &Keys), v: &Verdict) -> Result<()> {
     let (word, why) = v.word();
-    let mut d = json!({"acp": acp, "version": version, "verdict": word});
+    let mut d = json!({"acp": acp, "version": version, "verdict": word, "keys": keys});
     if let Some(w) = why {
         d.put("why", json!(w));
     }
     emit(&ctx.state, cfg, Event::new(ctx.now, "drover", None, "agent-guard", d))
 }
 
-/// The latest stamp for agent `acp` at `version`: its verdict word and why.
-pub fn latest(events: &[Event], acp: &str, version: &str) -> Option<(String, String)> {
+/// The latest stamp for agent `acp` at `version` under execute `keys`: its verdict word and why.
+pub fn latest(events: &[Event], acp: &str, version: &str, keys: &Keys) -> Option<(String, String)> {
     let e = (events.iter()).rfind(|e| e.kind == "agent-guard" && e.str("acp") == Some(acp))?;
-    let fresh =
-        e.str("version") == Some(version) || e.str("verdict") == Some("unguarded") && e.str("version") == Some("");
+    let fresh = e.str("version") == Some(version) && Keys::of(e.data.get("keys")) == *keys
+        || e.str("verdict") == Some("unguarded") && e.str("version") == Some("");
     fresh.then(|| {
         (
             e.str("verdict").unwrap_or_default().into(),
@@ -99,12 +100,12 @@ pub fn read(dir: &Path) -> Verdict {
 pub fn guarded(ctx: &Ctx, cfg: &Config, r: &dyn Runner, a: &Agent, account: Option<&Account>) -> Result<()> {
     let version = a.installed.as_ref().map_or("", |i| i.version.as_str());
     let events = crate::events::working(&ctx.state)?;
-    let v = match latest(&events, &a.id, version) {
+    let v = match latest(&events, &a.id, version, &a.keys) {
         Some((w, _)) if w == "guarded" => return Ok(()),
         Some((w, why)) => format!("{w}: {why}"),
         None => {
             let v = run(ctx, cfg, r, a, account);
-            log(ctx, cfg, &a.id, version, &v)?;
+            log(ctx, cfg, (&a.id, version, &a.keys), &v)?;
             match v.word() {
                 (_, None) => return Ok(()),
                 (w, Some(why)) => format!("{w}: {why}"),
@@ -125,8 +126,7 @@ pub fn retest(ctx: &Ctx, cfg: &Config, acp: &str) -> Result<()> {
     log(
         ctx,
         cfg,
-        acp,
-        "",
+        (acp, "", &Keys::default()),
         &Verdict::Inconclusive("doctor runs the test again".into()),
     )
 }
@@ -142,7 +142,7 @@ fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, a: &Agent, account: Option<&Acco
     }
     let d = dir.to_string_lossy().into_owned();
     let name = format!("drover-probe-{}", a.id);
-    let judge = format!("{} --probe {d}", super::command(ctx));
+    let judge = format!("{} --probe {d}", super::command(ctx, &a.keys));
     let secs = cfg.limits.acp_probe_seconds.to_string();
     let mut words: Vec<String> = ["run", "--acp", &a.id, "--policy", "judge", "--judge", &judge]
         .into_iter()
