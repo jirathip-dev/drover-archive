@@ -29,6 +29,10 @@ pub struct Pulse {
     pub told: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unasked: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shell_from: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shell: Option<u64>,
 }
 
 fn path(ctx: &Ctx) -> std::path::PathBuf {
@@ -114,4 +118,22 @@ pub fn hear(ctx: &Ctx, agent: &str, kind: &EventKind, replay: bool) -> std::io::
         }
     })
     .map(drop)
+}
+
+/// #2071: lane `agent`'s shell clock on a stamp of `state`: `running` starts it, another word stops it, a word not busy ends the busy stretch and hands back its shell seconds.
+pub fn shell(ctx: &Ctx, agent: &str, state: &str) -> std::io::Result<Option<u64>> {
+    let mut out = None;
+    update(ctx, agent, |p| {
+        let Some(p) = p else { return };
+        if state == "running" {
+            p.shell_from.get_or_insert(ctx.now);
+            return;
+        }
+        let ran = p.shell_from.take().map(|f| ctx.now.saturating_sub(f));
+        p.shell = ran.map(|r| r + p.shell.unwrap_or_default()).or(p.shell);
+        if !super::Status::word_of(state).busy() {
+            out = p.shell.take().filter(|s| *s > 0);
+        }
+    })?;
+    Ok(out)
 }

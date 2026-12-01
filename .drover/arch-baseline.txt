@@ -5,11 +5,11 @@ crates/cli/tests/shed.rs 2398
 crates/core/src/check.rs 2458
 crates/core/src/check.rs:check 463
 crates/core/src/check.rs:clean_all 251
-crates/core/src/cli.rs 2387
+crates/core/src/cli.rs 2383
 crates/core/src/cli.rs:dispatch 998
 crates/core/src/config.rs:parse 170
 crates/core/src/doctor.rs:checks 254
-crates/core/src/drive.rs 2135
+crates/core/src/drive.rs 2133
 crates/core/src/drive.rs:pass 363
 crates/core/src/gate.rs:verdict 183
 crates/core/src/pipeline.rs:validate 159
