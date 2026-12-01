@@ -684,3 +684,47 @@ fn need_input_with_an_ask_from_an_earlier_round_waits_on_it_and_gets_the_decisio
         sh.methods()
     );
 }
+
+#[test]
+fn a_turn_end_working_after_the_nudge_restarts_the_ungated_clock() {
+    let head = sha("abc");
+    let (c, r, sh) = lane_at(
+        "turn-ungated-working",
+        true,
+        Some(&pr(&head, "green")),
+        Some(&sha("def")),
+    );
+    drive(&at(&c, 200), &r);
+    assert_eq!(typed(&sh, UNGATED), 1, "{:?}", sh.methods());
+    turn(&at(&c, 300), &r, &["working", "--why", "running benches"]);
+    let (out, _) = drive(&at(&c, 200 + 1800), &r);
+    assert!(
+        kinds(&c, "needs-human").is_empty(),
+        "a working lane is not quiet: {out}"
+    );
+    assert_eq!(state(&c), "impl");
+    let (out, _) = drive(&at(&c, 300 + 1800), &r);
+    assert!(
+        out.contains("needs-human: head abc0000 is pushed with no passing `drover turn done`"),
+        "{out}"
+    );
+    assert_eq!(kinds(&c, "needs-human").len(), 1);
+}
+
+#[test]
+fn a_busy_pane_after_the_nudge_restarts_the_ungated_clock() {
+    let head = sha("abc");
+    let (c, r, sh) = lane_at("turn-ungated-busy", true, Some(&pr(&head, "green")), Some(&sha("def")));
+    drive(&at(&c, 200), &r);
+    assert_eq!(typed(&sh, UNGATED), 1, "{:?}", sh.methods());
+    sh.set(LANE, |t| t["reported"] = json!({"state": "working"}));
+    drive(&at(&c, 1000), &r);
+    sh.set(LANE, |t| t["reported"] = json!({"state": "idle"}));
+    drive(&at(&c, 1900), &r);
+    let (out, _) = drive(&at(&c, 200 + 1800), &r);
+    assert!(
+        kinds(&c, "needs-human").is_empty(),
+        "a lane busy since the nudge is not quiet: {out}"
+    );
+    assert_eq!(state(&c), "impl");
+}
