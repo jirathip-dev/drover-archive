@@ -78,8 +78,9 @@ pub fn on(ctx: &Ctx, cfg: &Config, r: &dyn Runner, sp: &Event, e: &shed_proto::E
                 }
             }
             let cwd = sp.str("worktree").unwrap_or(".");
-            if let Some(crate::hook::Call::Shell { cmd, cwd }) =
-                ran.call(cwd).filter(|_| kind.as_deref() == Some("execute"))
+            if let Some(crate::hook::Call::Shell { cmd, cwd }) = ran
+                .call(cwd, &crate::acp::call::Keys::of(sp.data.get("keys")))
+                .filter(|_| kind.as_deref() == Some("execute"))
             {
                 if crate::hook::push_dir(&json!({"tool_input": {"command": cmd}, "cwd": cwd})).is_some() {
                     crate::drive::kick_once(ctx, r, at, "push", Some(id));
@@ -143,6 +144,8 @@ fn unguarded(
         Event::new(ctx.now, &sp.fleet, sp.issue, "lane-unguarded", d),
     )?;
     let why = format!("ran `{tool}` without asking, which a rule refuses");
-    crate::acp::probe::stamp(ctx, cfg, acp, sp.str("version").unwrap_or_default(), Err(&why))?;
+    let keys = crate::acp::call::Keys::of(sp.data.get("keys"));
+    let at = (acp, sp.str("version").unwrap_or_default(), &keys);
+    crate::acp::probe::stamp(ctx, cfg, at, Err(&why))?;
     crate::check::kill(ctx, cfg, r, &mut std::io::sink(), (name, None), true)
 }

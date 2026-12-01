@@ -184,3 +184,26 @@ fn the_probe_mode_records_each_request_and_denies_it() {
     let asked = std::fs::read_to_string(p.join("asked")).unwrap();
     assert!(asked.starts_with("shell touch x/ran-shell\nunreadable "), "{asked}");
 }
+
+#[test]
+fn the_acp_mode_reads_an_execute_call_by_the_keys_shed_lists_for_its_agent() {
+    let d = dir("hook-acp-keys", CONFIG);
+    let lane = Some("sendmeter:24:impl");
+    let push = json!({"toolCallId": "t", "kind": "execute",
+        "rawInput": {"CommandLine": "git push origin staging", "Cwd": d}});
+    let keyed = ["hook", "--acp", "--command-keys", "CommandLine", "--cwd-keys", "Cwd"];
+    let v: Value = serde_json::from_str(&drover(&d, &keyed, lane, &request(&d, &push))).unwrap();
+    assert_eq!(v["decision"], "deny", "{v}");
+    assert!(
+        v["reason"].as_str().unwrap().contains("staging") && !v["reason"].as_str().unwrap().contains("CLOSED"),
+        "the listed key carries the command: {v}"
+    );
+    let v = acp(&d, lane, &request(&d, &push));
+    assert!(
+        v["reason"].as_str().unwrap().contains("HOOK_FAILED_CLOSED"),
+        "no keys listed: today's list, which misses it: {v}"
+    );
+    let ok = json!({"toolCallId": "t", "kind": "execute", "rawInput": {"CommandLine": "ls"}});
+    let v: Value = serde_json::from_str(&drover(&d, &keyed, lane, &request(&d, &ok))).unwrap();
+    assert_eq!(v["decision"], "allow", "{v}");
+}
