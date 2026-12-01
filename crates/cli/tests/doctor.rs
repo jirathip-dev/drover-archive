@@ -704,3 +704,34 @@ fn the_scene_device_line_says_off_by_default_and_on_with_its_address() {
         "{out}"
     );
 }
+
+#[test]
+fn the_worktrees_rows_check_each_configured_root_and_name_why_one_fails() {
+    let (c, d) = setup("doc-roots", "claude");
+    let (a, b) = (d.join("root-a"), d.join("root-b"));
+    std::fs::create_dir_all(&a).unwrap();
+    let text = std::fs::read_to_string(&c.config).unwrap();
+    let hosts = format!("\n[hosts.mini]\nroots = [\"{}\", \"{}\"]\n", a.display(), b.display());
+    std::fs::write(&c.config, text + &hosts).unwrap();
+    let (_, out) = run(&c, &good(), &["doctor"]);
+    let rows: Vec<&str> = out.lines().filter(|l| l.contains(" worktrees — ")).collect();
+    let want = [
+        format!("✓ worktrees — {}", a.display()),
+        format!("✗ worktrees — {0}: not a folder → mkdir -p {0}", b.display()),
+    ];
+    assert_eq!(rows, want, "{out}");
+}
+
+#[test]
+fn a_failed_local_row_names_the_exit_and_stderr() {
+    let (c, _) = setup("doc-local-why", "claude");
+    let r = good().once("git -C ", 128, "fatal: Needed a single revision\n");
+    let (code, out) = run(&c, &r, &["doctor"]);
+    assert_eq!(code, 1, "{out}");
+    let l = line(&out, "local demo");
+    assert!(l.starts_with('✗'), "{out}");
+    assert!(
+        l.contains("has origin/staging (exit 128: fatal: Needed a single revision) → git -C"),
+        "{out}"
+    );
+}
