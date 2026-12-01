@@ -19,7 +19,8 @@ pub struct Heavy {
 }
 
 /// The `cargo` kind of a fleet with heavy kinds that sets no `cargo` kind of its own.
-pub const CARGO: &str = "cargo build*,cargo check*,cargo clippy*,cargo test*,cargo nextest*,cargo run*,cargo xtask*";
+pub(crate) const CARGO: &str =
+    "cargo build*,cargo check*,cargo clippy*,cargo test*,cargo nextest*,cargo run*,cargo xtask*";
 
 #[derive(Default)]
 struct Part {
