@@ -443,7 +443,9 @@ fn every_key_of_the_designs_list_does_what_the_list_says() {
         assert_eq!(later(&mut t, &mut app, &clock), bottom, "Esc backs out");
         key(&mut app, KeyCode::Char('d'));
         key(&mut app, KeyCode::Enter);
-        until(&mut app, |_| !kinds(&c, "run-settled").is_empty());
+        until(&mut app, |a| {
+            !kinds(&c, "run-settled").is_empty() && !shot(&mut term(40, 18), a).contains("sending…")
+        });
         assert_eq!(kinds(&c, "run-settled")[0].val("approved"), &serde_json::json!(false));
         typed(&mut app, "q");
         assert!(!app.quit, "q types in the chat");
