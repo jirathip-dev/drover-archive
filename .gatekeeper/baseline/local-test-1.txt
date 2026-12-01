@@ -5,7 +5,6 @@ over budget: drover::settled_snapshot settled_issues_and_archived_threads_are_re
 over budget: drover::settled_snapshot settled_reads_cost
 over budget: drover::sim a_broken_invariant_fails_with_seed_and_trace
 over budget: drover::sim a_fixture_db_replays_to_its_merge_order_and_counts
-over budget: drover::sim a_metric_over_20_percent_worse_is_a_warning
 over budget: drover::sim a_seed_replays_to_the_same_trace
 over budget: drover::sim a_sometimes_state_never_reached_fails_the_run
 over budget: drover::sim breaking_the_head_sha_check_fails_always

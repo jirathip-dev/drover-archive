@@ -1004,13 +1004,9 @@ pub fn clean_all(
         if !pane.is_empty() {
             term::close(ctx, &on, pane).ok();
         }
-        let mut d = json!({"worktree": wt, "pane": pane, "why": why, "unstuck": unstuck});
+        let d = json!({"worktree": wt, "pane": pane, "why": why, "unstuck": unstuck});
         if on.machine.is_none() {
             crate::providers::remove_tmp(&stray_roots(cfg), wt);
-            if let Some(f) = crate::heavy::forget(r, wt) {
-                writeln!(out, "runners forget {wt} failed: {f}")?;
-                d.put("forget", f.into());
-            }
         }
         drop_log(ctx, e.str("agent"));
         writeln!(out, "removed {shown} ({}#{n} {why})", e.fleet)?;

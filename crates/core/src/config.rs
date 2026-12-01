@@ -92,7 +92,6 @@ pub const GROUPS: &[(&str, &str)] = &[
     ("clean", "`clean --yes`, `--orphans`, `--lane`"),
     ("hosts", "`hosts on|off|refresh`"),
     ("reclaim", "`reclaim`"),
-    ("runners", "`runners …`"),
     ("pause", "`pause`, `resume`"),
     ("set", "`set` a role's harness, model or effort"),
 ];
@@ -410,11 +409,6 @@ pub struct Fleet {
     /// `[fleet.<n>.heavy]`: kind → command patterns (`*` any text) its lanes run in a host's heavy slots.
     #[serde(default)]
     pub heavy: BTreeMap<String, Vec<String>>,
-    /// `[fleet.<n>.remote.<kind>]`: a heavy kind's commands run on `runners` build machines of a tag first.
-    #[serde(default)]
-    pub remote: BTreeMap<String, crate::heavy::Route>,
-    #[serde(default)]
-    pub remote_deny: Vec<String>,
     /// Globs of UI files: a PR touching one goes through the verify stage.
     #[serde(default)]
     pub ui_paths: Vec<String>,
@@ -1215,17 +1209,7 @@ impl Config {
             bail!("fleet.{n}: `all` and `none` are reserved: a chat attaches to a repo, `all` or `none`");
         }
         orchestrator_ids(&c)?;
-        if let Some(g) = c
-            .orchestrator
-            .groups()
-            .iter()
-            .find(|g| !GROUPS.iter().any(|k| k.0 == **g))
-        {
-            bail!(
-                "orchestrator.allow: \"{g}\" is no group; one of {:?}",
-                GROUPS.iter().map(|g| g.0).collect::<Vec<_>>()
-            );
-        }
+        allow_ok(&raw, &c)?;
         let ch = &c.chat;
         if let Some(h) = ch
             .harness
@@ -1345,23 +1329,11 @@ impl Config {
 
     fn routes_ok(&self) -> Result<()> {
         for (name, f) in &self.fleet {
-            let (never, hits) = (f.never_routed(), crate::heavy::hits);
             if f.batch_max == Some(0) {
                 bail!("fleet.{name}: batch_max is at least 1");
             }
             if f.riders() > 0 && f.fast_first().is_some() {
                 bail!("fleet.{name}: batch_max and fast-first landing together; keep one");
-            }
-            for kind in f.remote.keys() {
-                let Some(ps) = f.heavy_kinds().remove(kind) else {
-                    bail!("fleet.{name}.remote.{kind}: no [fleet.{name}.heavy] kind \"{kind}\" to route");
-                };
-                if let Some((p, n)) = ps
-                    .iter()
-                    .find_map(|p| Some((p, never.iter().find(|n| hits(n, p) || hits(p, n))?)))
-                {
-                    bail!("fleet.{name}.remote.{kind}: pattern \"{p}\" hits never-routed \"{n}\"");
-                }
             }
         }
         Ok(())
@@ -1478,20 +1450,14 @@ impl Fleet {
         d.extend(self.deny_commands_add.iter().cloned());
         d
     }
-    /// Its heavy kinds: `[fleet.<n>.heavy]` plus, with any kind or route, `heavy::CARGO` as `cargo` unless it sets its own.
+    /// Its heavy kinds: `[fleet.<n>.heavy]` plus, with any kind, `heavy::CARGO` as `cargo` unless it sets its own.
     pub fn heavy_kinds(&self) -> BTreeMap<String, Vec<String>> {
         let mut k = self.heavy.clone();
-        if !k.is_empty() || !self.remote.is_empty() {
+        if !k.is_empty() {
             let cargo = || crate::heavy::CARGO.split(',').map(String::from).collect();
             k.entry("cargo".into()).or_insert_with(cargo);
         }
         k
-    }
-    /// Commands its lanes never send to a build machine: `heavy::NEVER_ROUTED` plus `remote_deny`.
-    pub fn never_routed(&self) -> Vec<String> {
-        let mut n: Vec<String> = crate::heavy::NEVER_ROUTED.split(',').map(String::from).collect();
-        n.extend(self.remote_deny.iter().cloned());
-        n
     }
     pub(crate) fn riders(&self) -> usize {
         self.batch_max.unwrap_or(1).saturating_sub(1)
@@ -1570,7 +1536,29 @@ impl Account {
     }
 }
 
-const RETIRED: [(&str, &str); 9] = [
+fn allow_ok(raw: &toml::Table, c: &Config) -> Result<()> {
+    let allow = raw
+        .get("orchestrator")
+        .and_then(|o| o.get("allow"))
+        .and_then(toml::Value::as_array);
+    if allow.into_iter().flatten().any(|g| g.as_str() == Some("runners")) {
+        bail!("orchestrator.allow \"runners\" is retired ({REMOTE}): delete it");
+    }
+    if let Some(g) = c
+        .orchestrator
+        .groups()
+        .iter()
+        .find(|g| !GROUPS.iter().any(|k| k.0 == **g))
+    {
+        bail!(
+            "orchestrator.allow: \"{g}\" is no group; one of {:?}",
+            GROUPS.iter().map(|g| g.0).collect::<Vec<_>>()
+        );
+    }
+    Ok(())
+}
+
+const RETIRED: [(&str, &str); 11] = [
     ("accounts", ACCOUNTS),
     ("chat.account", ACCOUNTS),
     ("chat.accounts", ACCOUNTS),
@@ -1580,7 +1568,10 @@ const RETIRED: [(&str, &str); 9] = [
     ("telegram", "#557: drover has no Telegram bridge"),
     ("conductor", "#780: it is [orchestrator]"),
     ("fleet.*.role.conductor", "#780: it is role.orchestrator"),
+    ("fleet.*.remote", REMOTE),
+    ("fleet.*.remote_deny", REMOTE),
 ];
+const REMOTE: &str = "#2043: lane builds run on the host under heavy slots";
 const ACCOUNTS: &str = "#1576: accounts are shed's, a role or fleet names one with `account`";
 
 fn retired(raw: &toml::Table, path: &str, at: &str) -> Option<String> {

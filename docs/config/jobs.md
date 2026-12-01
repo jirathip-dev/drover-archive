@@ -33,7 +33,7 @@ every = "30d"
 ```
 
 `integration` (#1785), off by default: `drover integration <fleet>` runs the fleet's `premerge` gate on the
-integration head (on runners when the fleet routes its heavy kinds there), once per head. A red head files
+integration head, once per head. A red head files
 `integration: <fleet> red at <sha>` with the failing tail and the PRs merged since the last green head; the next green
 head closes it. `drover waiting` and the board show the last check (sha, result, age). Hourly:
 

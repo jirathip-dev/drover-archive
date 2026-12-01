@@ -2207,7 +2207,7 @@ fn run_hook(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mut dyn Read
     if both {
         return Ok(());
     }
-    if let Some(v) = heavy.and_then(|h| hook::heavy(&input, &h, &ctx.exe, &git)) {
+    if let Some(v) = heavy.and_then(|h| hook::heavy(&input, &h, &ctx.exe)) {
         writeln!(out, "{v}")?;
         return Ok(());
     }
@@ -2272,15 +2272,11 @@ fn heavy(ctx: &Ctx, r: &dyn Runner, a: crate::heavy::Args) -> Result<i32> {
         lane_event(ctx, "heavy-timeout", d);
         None
     };
-    let fell = |t: &crate::heavy::Ticket| {
-        let d = json!({"kind": t.kind, "cmd": t.cmd, "why": t.here});
-        lane_event(ctx, "heavy-here", d);
-    };
     let got = |t: &crate::heavy::Ticket| match crate::now().saturating_sub(t.since) {
         0 => {}
         secs => lane_event(ctx, "heavy-waited", json!({"kind": t.kind, "secs": secs})),
     };
-    a.run(r, &ctx.state.with_file_name("heavy"), lane, (fell, got), timeout)
+    a.run(r, &ctx.state.with_file_name("heavy"), lane, got, timeout)
 }
 
 fn lane_event(ctx: &Ctx, kind: &str, mut d: serde_json::Value) {
