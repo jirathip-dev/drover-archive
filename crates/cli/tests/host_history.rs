@@ -248,7 +248,7 @@ fn sampling_resumes_once_the_host_tab_is_open() {
 #[test]
 fn the_byte_bound_holds_with_long_command_lines() {
     let (mut c, _sh) = two_hosts("history-long");
-    let (r, cfg) = (watched_fake(64 * 1024), Config::load(&c.config).unwrap());
+    let (r, cfg) = (watched_fake(4 * 1024), Config::load(&c.config).unwrap());
     for i in 0..1_700 {
         c.now = NOW + i * 60;
         std::fs::write(c.state.with_file_name("host-watch.at"), c.now.to_string()).unwrap();
