@@ -2,10 +2,6 @@
   "guard": 3,
   "known": [
     {
-      "rule": "lint/fault",
-      "at": ""
-    },
-    {
       "rule": "lint/title-long",
       "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-103"
     },

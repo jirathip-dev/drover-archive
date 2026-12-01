@@ -109,9 +109,15 @@ fn hygiene(
             "! hygiene {name} — comments is {policy}, hygiene says strict → set [comments] policy = \"strict\" in .drover/arch.toml"
         ));
     }
-    if h.docs.as_deref() == Some("on") && !arch.contains_key("docs") {
+    let gatekeeper_docs = || {
+        let at = format!("origin/{}:.gatekeeper/config.toml", f.integration);
+        r.run("git", &argv(&["-C", &dir, "show", &at])).is_ok_and(|o| {
+            o.code == 0 && toml::from_str::<toml::Table>(&o.stdout).is_ok_and(|t| t.contains_key("docs"))
+        })
+    };
+    if h.docs.as_deref() == Some("on") && !arch.contains_key("docs") && !gatekeeper_docs() {
         rows.push(format!(
-            "! hygiene {name} — docs: .drover/arch.toml has no [docs], hygiene says on → drover setup writes it"
+            "! hygiene {name} — docs: neither .drover/arch.toml nor .gatekeeper/config.toml has [docs], hygiene says on → drover setup writes it"
         ));
     }
 }
