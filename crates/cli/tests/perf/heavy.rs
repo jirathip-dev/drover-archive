@@ -1,5 +1,4 @@
-mod common;
-use common::heavy::{finish, go, lane, log, start, until};
+use crate::common::heavy::{finish, go, lane, log, start, until};
 use std::thread;
 use std::time::{Duration, Instant};
 

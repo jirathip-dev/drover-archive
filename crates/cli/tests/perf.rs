@@ -1,6 +1,8 @@
 mod common;
 #[path = "perf/fleet.rs"]
 mod fleet;
+#[path = "perf/heavy.rs"]
+mod heavy;
 #[path = "perf/idle.rs"]
 mod idle;
 #[path = "perf/screens.rs"]
