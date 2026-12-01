@@ -956,7 +956,7 @@ pub fn dirty_past(r: &dyn Runner, wt: &Path, kept: Option<&str>) -> Option<Strin
     }
 }
 
-fn progressed(
+pub(crate) fn progressed(
     now: u64,
     stall: u64,
     events: &[Event],
