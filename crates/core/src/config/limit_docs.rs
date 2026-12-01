@@ -178,7 +178,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "self_cpu_pct",
-        "drover's own processes over this percent of the host's CPU on average over 10 min alert `self-cost`",
+        "drover's own processes over this percent of one core on average over 10 min alert `self-cost` and file one issue on top of drover's own fleet's queue per episode",
     ),
     (
         "fetch_fresh_secs",
