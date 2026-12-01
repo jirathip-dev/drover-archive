@@ -39,6 +39,9 @@ pub(super) fn deadline(ctx: &Ctx, cfg: &Config, fleet: &str, kick: Option<u64>) 
     let (state, fleet, secs) = (ctx.state.clone(), fleet.to_string(), cfg.limits.pass_max_secs);
     let hit = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let flag = hit.clone();
+    if crate::sim::now().is_some() {
+        return Deadline { _end: end, hit, secs };
+    }
     crate::clock::end_in(std::time::Duration::from_secs(secs));
     std::thread::spawn(move || {
         let late = rx.recv_timeout(std::time::Duration::from_secs(secs));

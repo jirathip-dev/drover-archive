@@ -260,6 +260,16 @@ fn gate_scenarios_hold_always_and_reach_every_sometimes() {
 }
 
 #[test]
+fn a_simulated_pass_is_never_cut_by_the_wall_clock_deadline() {
+    let (m, cfg) = gates::world(9597);
+    let cfg = cfg.replace("[limits]\n", "[limits]\npass_max_secs = 0\n");
+    let o = run_world(9597, (m, cfg), STEPS, None);
+    assert!(o.failure.is_none(), "{}", o.report());
+    let slow: Vec<_> = o.events.iter().filter(|e| e.kind == "pass-slow").collect();
+    assert!(slow.is_empty(), "{slow:?}");
+}
+
+#[test]
 fn breaking_the_head_sha_check_fails_always() {
     let o = gate_runs(&[9591], Some(Sabotage::HeadSha)).remove(0);
     let f = o.failure.clone().unwrap_or_default();
