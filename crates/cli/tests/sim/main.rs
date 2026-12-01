@@ -458,13 +458,13 @@ fn a_metric_over_20_percent_worse_is_a_warning() {
     assert_eq!(
         warns,
         [
-            "WARNING ci_wait_min: 8 -> 10 (+25%) against the last staging baseline",
+            "WARNING ci_wait_min: 8 -> 15 (+88%) against the last staging baseline",
             "WARNING wasted_spawns: 0 -> 1 (from 0) against the last staging baseline",
         ],
         "{t}"
     );
     assert!(
-        t.contains("| ci_wait_min | 10 | 8 |\n") && t.contains("| caps | 0 | - |\n"),
+        t.contains("| ci_wait_min | 15 | 8 |\n") && t.contains("| caps | 0 | - |\n"),
         "{t}"
     );
     let back: serde_json::Value = serde_json::from_str(&metrics::to_json(1, &s).to_string()).unwrap();
