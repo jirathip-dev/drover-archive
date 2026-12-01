@@ -173,7 +173,12 @@ fn a_paused_fleets_prs_leave_the_total_until_it_resumes() {
 
 #[test]
 fn free_shared_slots_go_to_the_next_fleet_when_the_starts_ranked_ahead_cannot_start() {
-    let fleets = [capped("a", ""), capped("b", ""), capped("c", "max_in_flight = 0\nmax_impl = 13")].concat();
+    let fleets = [
+        capped("a", ""),
+        capped("b", ""),
+        capped("c", "max_in_flight = 0\nmax_impl = 13"),
+    ]
+    .concat();
     let c = setup_with(
         "total-free",
         &fleets,
@@ -193,7 +198,10 @@ fn free_shared_slots_go_to_the_next_fleet_when_the_starts_ranked_ahead_cannot_st
     let out = run(&later, &fake(), &["drive"]).1;
     assert!(!out.contains("b #677 start: REFUSED"), "{out}");
     assert_eq!(state_of(&c, "b", 677), "impl", "{out}");
-    assert_eq!((state_of(&c, "a", 20), state_of(&c, "c", 20)), ("queued".into(), "queued".into()));
+    assert_eq!(
+        (state_of(&c, "a", 20), state_of(&c, "c", 20)),
+        ("queued".into(), "queued".into())
+    );
 }
 
 #[test]
@@ -209,7 +217,10 @@ fn an_undated_queue_entry_ranks_after_the_dated_ones_and_shows_no_epoch_age() {
         "{out}"
     );
     let status = run(&c, &fake(), &["status"]).1;
-    let row = status.lines().find(|l| l.starts_with("c ") && l.contains("#3")).expect(&status);
+    let row = status
+        .lines()
+        .find(|l| l.starts_with("c ") && l.contains("#3"))
+        .expect(&status);
     assert_eq!(row.split_whitespace().nth(4), Some("-"), "{status}");
 }
 

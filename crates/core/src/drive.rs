@@ -2107,8 +2107,10 @@ fn act(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev: &[Event
         return Ok(None);
     }
     let recent = |e: &Event| e.kind == "driven" && e.fleet == fleet && e.issue == issue && ctx.now < e.ts + 3600;
-    let same = |e: &Event| e.str("step") == Some(step) && e.str("code") == code;
-    if code.is_some() && ev.iter().any(|e| recent(e) && same(e)) {
+    let fresh = code == Some("IN_FLIGHT_CAP");
+    let same = |e: &Event| e.str("code") == code && (!fresh || e.str("result") == Some(result.as_str()));
+    let last = ev.iter().rev().find(|e| recent(e) && e.str("step") == Some(step));
+    if code.is_some() && last.is_some_and(same) {
         return Ok(code);
     }
     writeln!(out, "{who} {step}: {result}")?;
