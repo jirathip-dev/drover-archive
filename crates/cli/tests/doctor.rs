@@ -609,10 +609,21 @@ fn hygiene_is_on_by_default_and_drift_is_flagged() {
         [
             "! hygiene demo — merge: o/demo does not allow squash, hygiene says squash → gh repo edit o/demo --enable-squash-merge",
             "! hygiene demo — comments is off, hygiene says strict → set [comments] policy = \"strict\" in .drover/arch.toml",
-            "! hygiene demo — docs: .drover/arch.toml has no [docs], hygiene says on → drover setup writes it",
+            "! hygiene demo — docs: neither .drover/arch.toml nor .gatekeeper/config.toml has [docs], hygiene says on → drover setup writes it",
         ],
         "{out}"
     );
+    let gatekeeper = format!(
+        "git -C {} show origin/staging:.gatekeeper/config.toml",
+        d.join("local").display()
+    );
+    let (_, out) = run(
+        &c,
+        &drift().once(&gatekeeper, 0, "[docs]\nwatch = [\"src/cli.rs\"]\n"),
+        &["doctor"],
+    );
+    assert!(!out.contains("! hygiene demo — docs"), "{out}");
+    assert!(out.contains("! hygiene demo — comments is off"), "{out}");
     let own = std::fs::read_to_string(&c.config).unwrap()
         + "\n[hygiene]\ncomments = \"off\"\ndocs = \"off\"\n\n[fleet.demo.hygiene]\nmerge = \"merge\"\n";
     std::fs::write(&c.config, own).unwrap();
