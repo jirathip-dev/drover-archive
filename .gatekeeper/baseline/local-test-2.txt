@@ -15,7 +15,6 @@ over budget: drover::handover a_handover_fails_no_request_and_loses_no_live_even
 over budget: drover::handover a_serve_over_its_memory_limit_hands_over_with_no_failed_request
 over budget: drover::handover a_serve_started_by_a_handover_hands_over_again_past_its_memory_limit
 over budget: drover::handover a_serve_that_starts_over_its_memory_limit_logs_once_and_keeps_serving
-over budget: drover::hosts warm::a_remote_lane_clones_its_fleets_warmest_build_on_its_hosts_root
 over budget: drover::hung_read a_read_that_blocks_times_out_within_the_limit
 over budget: drover::lane_fold quiet_merged_lanes_and_old_ask_endings_come_from_the_saved_folds
 over budget: drover::never_started waiting_names_the_card_or_the_load_never_a_question_mark

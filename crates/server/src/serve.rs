@@ -3240,7 +3240,6 @@ fn config_sheet(ctx: &Ctx, cfg: &Config, fleet: &str, fc: &crate::config::Fleet,
         efforts: strs(crate::providers::get(&r.harness).efforts()),
         model_default: r.harness.clone(),
         effort_default: l.effort.clone().unwrap_or_else(|| "none".into()),
-        accounts: vec![],
         mcp: r.mcp.clone(),
     };
     let conductor = fc.role.get("conductor").map(|r| Conductor {

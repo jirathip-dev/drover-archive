@@ -864,6 +864,20 @@ pub fn view_put(state: &Path, h: &crate::link::view::HostSeen, lanes: Option<&[(
     })
 }
 
+pub(crate) fn view_prune(state: &Path, keep: &[String]) -> Result<()> {
+    let keep = serde_json::to_string(keep)?;
+    with(state, true, (), |c| {
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for t in ["host_view", "lane_view"] {
+            tx.execute(
+                &format!("DELETE FROM {t} WHERE host NOT IN (SELECT value FROM json_each(?1))"),
+                [&keep],
+            )?;
+        }
+        Ok(tx.commit()?)
+    })
+}
+
 /// `lane_view` rows as (host, json).
 pub type Rows = Vec<(String, String)>;
 
@@ -1123,12 +1137,12 @@ fn legacy(state: &Path) -> (Vec<PathBuf>, [PathBuf; 2]) {
 /// Set by `drover migrate --live`: the only way files in the owner's own state dir (`live`) are imported.
 pub static LIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The owner's default state dir, `$HOME/.local/state/drover` (or its pre-rename `herdsman`): never imported on its own, so a test build run without `FLEET_STATE` cannot take the installed build's log away.
+/// The owner's default state dir, `$HOME/.local/state/drover`: never imported on its own, so a test build run without `FLEET_STATE` cannot take the installed build's log away.
 pub fn live(state: &Path) -> bool {
     let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let dir = canon(state.parent().unwrap_or(Path::new(".")));
     let root = crate::config::home().join(".local/state");
-    ["drover", "herdsman"].iter().any(|d| canon(&root.join(d)) == dir)
+    canon(&root.join("drover")) == dir
 }
 
 fn import(c: &mut Connection, state: &Path) -> Result<()> {

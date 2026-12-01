@@ -249,7 +249,7 @@ fn with_account(c: &drover::Ctx) -> &'static str {
         "harness = \"claude\"",
         "harness = \"claude\"\naccount = \"a\"",
         1,
-    ) + "\n[accounts]\nA = \"CLAUDE_CODE_OAUTH_TOKEN_A\"\n";
+    );
     std::fs::write(&c.config, toml).unwrap();
     assert_eq!(run(c, &Fake::default(), &["profiles", "sync"]).0, 0);
     TOKEN

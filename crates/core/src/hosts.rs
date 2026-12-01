@@ -57,22 +57,25 @@ pub const OFFLINE: &str = "host offline this pass";
 /// `On::existing`'s script: the paths on stdin, a line each.
 pub const EXISTS: &str = "while IFS= read -r p; do test -e \"$p\" && echo y || echo n; done";
 
-/// The worktrees of `spawns` that exist, as `(machine, worktree)`: one `existing` call per host.
+/// Whether each worktree of `spawns` exists, by `(machine, worktree)`: one probe per host; a host that does not answer has no entry.
 pub fn present<'e>(
     r: &dyn Runner,
     spawns: impl IntoIterator<Item = &'e Event>,
-) -> std::collections::BTreeSet<(Option<&'e str>, &'e str)> {
+) -> BTreeMap<(Option<&'e str>, &'e str), bool> {
     let mut by: BTreeMap<Option<&str>, Vec<&str>> = BTreeMap::new();
     for e in spawns {
         if let Some(w) = e.str("worktree") {
             by.entry(e.str("machine")).or_default().push(w);
         }
     }
-    let mut there = std::collections::BTreeSet::new();
+    let mut there = BTreeMap::new();
     for (m, mut ws) in by {
         ws.sort_unstable();
         ws.dedup();
-        there.extend(On::new(r, m).existing(&ws).into_iter().map(|w| (m, w)));
+        let Some(found) = On::new(r, m).probe(&ws) else {
+            continue;
+        };
+        there.extend(ws.iter().map(|w| ((m, *w), found.contains(w))));
     }
     there
 }
@@ -124,22 +127,28 @@ impl<'a> On<'a> {
     }
     /// Which of `paths` exist here: one call (one ssh to a remote host), a `y` or `n` line back per path.
     pub fn existing<'p>(&self, paths: &[&'p str]) -> std::collections::BTreeSet<&'p str> {
+        self.probe(paths).unwrap_or_default()
+    }
+    /// `existing`, or None when the host did not answer.
+    pub fn probe<'p>(&self, paths: &[&'p str]) -> Option<std::collections::BTreeSet<&'p str>> {
         if self.machine.is_none() || paths.is_empty() {
-            return paths.iter().copied().filter(|p| Path::new(p).exists()).collect();
+            return Some(paths.iter().copied().filter(|p| Path::new(p).exists()).collect());
         }
         let input: String = paths.iter().map(|p| format!("{p}\n")).collect();
         let o = self.run_in("sh", &argv(&["-c", EXISTS]), &input);
         let o = o.ok().filter(|o| o.code == 0).map(|o| o.stdout).unwrap_or_default();
         let seen: Vec<&str> = o.lines().collect();
         if seen.len() != paths.len() {
-            return std::collections::BTreeSet::new();
+            return None;
         }
-        paths
-            .iter()
-            .zip(seen)
-            .filter(|(_, y)| *y == "y")
-            .map(|(p, _)| *p)
-            .collect()
+        Some(
+            paths
+                .iter()
+                .zip(seen)
+                .filter(|(_, y)| *y == "y")
+                .map(|(p, _)| *p)
+                .collect(),
+        )
     }
     pub fn read(&self, p: &Path) -> Option<String> {
         match self.machine {

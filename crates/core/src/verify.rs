@@ -60,7 +60,7 @@ pub fn due(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, s: &Iss
         ),
         Some(w) => {
             let api = |p: &str| format!("repos/{}/contents/{p}?ref={}", f.repo, f.integration);
-            if crate::repo_read("verify.md", |p| ok(r, "gh", &["api", &api(p), "--silent"]).ok()).is_some() {
+            if ok(r, "gh", &["api", &api(".drover/verify.md"), "--silent"]).is_ok() {
                 return Ok(true);
             }
             ("verify-no-recipe", format!("{w}, but the repo has no {RECIPE}"))

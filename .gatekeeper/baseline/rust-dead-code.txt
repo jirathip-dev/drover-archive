@@ -34,7 +34,6 @@ crates/core/src/clone.rs: pub fn fetch_branches: no other crate names it
 crates/core/src/clone.rs: pub fn refspec: no other crate names it
 crates/core/src/config.rs: pub const NO_RUNTIME: no other crate names it
 crates/core/src/config.rs: pub const ORCHESTRATOR_CHANGE_MINUTES: no other crate names it
-crates/core/src/config.rs: pub const TERMINAL_RUNTIME: no other crate names it
 crates/core/src/config.rs: pub fn env_os: no other crate names it
 crates/core/src/config.rs: pub fn heavy_kinds: no other crate names it
 crates/core/src/config.rs: pub fn hygiene_default: no other crate names it
@@ -149,8 +148,6 @@ crates/core/src/lesson.rs: pub fn prose_only: no other crate names it
 crates/core/src/lesson.rs: pub fn ymd: no other crate names it
 crates/core/src/lib.rs: pub fn answer_typed: no other crate names it
 crates/core/src/lib.rs: pub fn orchestrator_extend: no other crate names it
-crates/core/src/lib.rs: pub fn repo_path: no other crate names it
-crates/core/src/lib.rs: pub fn repo_read: no other crate names it
 crates/core/src/limit.rs: pub const CONTINUE: no other crate names it
 crates/core/src/link/view.rs: pub fn last_word: no other crate names it
 crates/core/src/orchestrator.rs: pub const DEFAULT: no other crate names it
