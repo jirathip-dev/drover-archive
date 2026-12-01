@@ -182,7 +182,6 @@ crates/core/src/check.rs: fn health: over 60 lines
 crates/core/src/check.rs: fn prune: over 60 lines
 crates/core/src/cli.rs: fn dispatch: cognitive complexity over 25
 crates/core/src/cli.rs: fn dispatch: over 60 lines
-crates/core/src/cli.rs: fn main_with: over 60 lines
 crates/core/src/cli.rs: fn run_hook: over 60 lines
 crates/core/src/config.rs: fn default: over 60 lines
 crates/core/src/config.rs: fn parse: over 60 lines
