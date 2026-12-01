@@ -65,3 +65,34 @@ pub(super) fn deadline(ctx: &Ctx, cfg: &Config, fleet: &str, kick: Option<u64>) 
     });
     Deadline { _end: end, hit, secs }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::config::Config;
+    use crate::sim::{set, Hooks};
+    use crate::Ctx;
+
+    #[test]
+    fn a_simulated_pass_arms_no_wall_clock_deadline() {
+        let dir = std::env::temp_dir().join(format!("drover-deadline-sim-{}", crate::runner::pid()));
+        let ctx = Ctx {
+            config: dir.join("fleet.toml"),
+            state: dir.join("events.jsonl"),
+            worktrees: dir.join("w"),
+            exe: "drover".into(),
+            now: 1,
+            home: dir.clone(),
+            hints: vec![],
+        };
+        set(Some(Hooks {
+            now: Box::new(|| 1),
+            pid: 1,
+            point: Box::new(|_| {}),
+        }));
+        let end = super::deadline(&ctx, &Config::default(), "f", None);
+        set(None);
+        assert_eq!(crate::clock::left(), None);
+        assert!(end.over(Ok(())).is_ok());
+        assert!(!dir.exists());
+    }
+}
