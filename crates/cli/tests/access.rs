@@ -38,44 +38,6 @@ fn spawn(c: &drover::Ctx, sh: &FakeShed, n: u64) {
 }
 
 #[test]
-fn retired_account_keys_load_warn_once_and_the_lane_runs_on_shed_account_auto() {
-    let d = tmpdir("acct-retired");
-    let old = config(&d, "accounts = [\"A\", \"B\"]\nfallback = [\"codex\"]")
-        + "\n[accounts]\nA = \"token-file:/nowhere/A\"\ncap_reset_minutes = 300\naccount_env = \"cooee accounts env {provider} {name}\"\n\n[accounts.usage]\nA = \"/nowhere\"\n";
-    let c = ctx(&d, &old);
-    let sh = FakeShed::attached(&c);
-    let (code, out) = run(&c, &Fake::default(), &["check"]);
-    assert_eq!(code, 0, "{out}");
-    let warns: Vec<&str> = out.lines().filter(|l| l.contains("config-warning")).collect();
-    assert_eq!(warns.len(), 1, "{out}");
-    assert!(
-        warns[0].contains("[accounts]")
-            && warns[0].contains("fleet.sendmeter.role.impl.accounts")
-            && warns[0].contains("fleet.sendmeter.role.impl.fallback"),
-        "{out}"
-    );
-    assert!(
-        !run(&c, &Fake::default(), &["check"]).1.contains("config-warning"),
-        "once"
-    );
-    assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
-    let env =
-        r#"[{"id": "claude-acp", "cmd": ["sh", "-c", "printf '%s|%s' \"$CLAUDE_CONFIG_DIR\" \"$DROVER_ACCOUNT\""]}]"#;
-    let f = spawner(&c, 12).reply("shed agents --json", env);
-    let cli = sh.cli(&f);
-    let (code, out) = run(&c, &cli, &["spawn", "sendmeter", "12", "impl"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(sh.has("sendmeter-impl-12"), "{out}");
-    assert_eq!(
-        cli.out.borrow().as_slice(),
-        ["|"],
-        "drover sets no folder: shed injects the account's"
-    );
-    let sp = kinds(&c, "spawn");
-    assert_eq!(sp[0].str("account"), Some("auto"), "{sp:?}");
-}
-
-#[test]
 fn an_account_lanes_banner_holds_nothing_and_account_ls_holds_new_lanes() {
     let d = tmpdir("acct-banner-hold");
     let c = ctx(&d, &config(&d, ""));

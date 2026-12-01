@@ -316,23 +316,7 @@ lands, you turn it on from the installed app.
 
 ## Coming from herdsman (#456)
 
-drover was called herdsman. An installed herdsman cannot update itself across the rename, so move each host by hand,
-the main host first, from its checkout at the new code:
-
-```sh
-launchctl bootout gui/$(id -u)/dev.herdsman.tick; launchctl bootout gui/$(id -u)/dev.herdsman.fast   # no pass mid-move
-cargo build --release --locked -p drover
-sh scripts/signing-identity.sh                                         # once: creates "drover-local"
-b=~/.local/share/herdsman/bin; n=target/release/drover; cp "$n" "$b/drover.new"  # signed beside, renamed over (#968)
-sh scripts/signing-identity.sh sign "$b/drover.new" && mv "$b/drover.new" "$b/drover"
-ln -sf "$b/drover" "$b/herdsman"                                       # the old name, for one release
-~/.local/share/herdsman/bin/drover migrate --live                      # config, state and share trees; old names become links
-drover timer install        # writes dev.drover.*; prints the unload, rm and load line of each old job: run them
-drover profiles sync
-drover setup --no-load      # the serve restart: writes dev.drover.serve and prints the swap lines the same way
-drover doctor
-```
-
-Put `~/.local/share/drover/bin` on `PATH` in place of the herdsman one. Lanes already running keep working: their
-`HERDSMAN_*` variables, their hook's old path and their worktree paths all still resolve. What reads the old names
-for one release is listed in [architecture](architecture.md) (Rename from `herdsman`).
+drover was called herdsman. drover no longer reads the old names (#1560): move `~/.config/herdsman`,
+`~/.local/state/herdsman` and `~/.local/share/herdsman` to their `drover` names and a repo's `.herdsman/` to `.drover/`
+by hand, replace the `dev.herdsman.*` launchd jobs with the `dev.drover.*` ones (step 4), and set each `HERDSMAN_*`
+variable under its `DROVER_*` name.

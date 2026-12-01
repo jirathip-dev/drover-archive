@@ -110,7 +110,7 @@ pub(crate) fn run(
 ) -> Result<Result<(), Refusal>> {
     let f = cfg.fleet(fleet)?;
     let checks = crate::gate::premerge_checks(f);
-    let rules = std::fs::read_to_string(crate::repo_path(&f.local_path().join(".drover/rules.md"))).unwrap_or_default();
+    let rules = std::fs::read_to_string(f.local_path().join(".drover/rules.md")).unwrap_or_default();
     if riders.is_empty() && checks.is_empty() && crate::lesson::checks(&rules).iter().all(|c| c.active) {
         return crate::gate::land_one(ctx, cfg, r, out, fleet, &lead, (None, None)).map(Ok);
     }

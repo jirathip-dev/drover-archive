@@ -202,5 +202,5 @@ The acceptance trial is one drover lane on shed end to end (spawn, push, review,
 
 ## berth, shed's old name (#455)
 
-shed was called berth. `kind = "berth"` no longer loads (#1726), like `kind = "shed"`. The lane hook reads `$BERTH` when `$SHED` is unset, and drive
-reads `berth.seq` once when `shed.seq` is missing.
+shed was called berth. `kind = "berth"` no longer loads (#1726), like `kind = "shed"`. The hook reads only `$SHED` and
+drive only `shed.seq` (#1560).

@@ -91,11 +91,8 @@ fn chat_defaults_come_from_the_chat_table_else_the_conductor_role() {
     );
     let bad = Config::parse(&config("[chat]\nharness = \"codex\"\n")).unwrap_err();
     assert!(format!("{bad:#}").contains("chat.harness"), "{bad:#}");
-    let old = Config::parse(&config("[chat]\naccount = \"nobody\"\n")).unwrap();
-    assert!(
-        old.warnings().iter().any(|w| w.1.contains("chat.account")),
-        "#923: a warning, never an error"
-    );
+    let old = Config::parse(&config("[chat]\naccount = \"nobody\"\n")).unwrap_err();
+    assert!(format!("{old:#}").contains("chat.account is retired"), "{old:#}");
 }
 
 #[test]
@@ -170,7 +167,7 @@ fn thread_new_harness_is_recorded_and_its_conductor_starts_on_it() {
 fn the_thread_brief_is_one_line_and_the_skill_names_the_orchestrator_file() {
     let notes = tmpdir("pick-notes").join("AGENTS.md");
     std::fs::write(&notes, "Always grill scope first.\n").unwrap();
-    let extra = format!("[conductor]\ninstructions = \"{}\"\n", notes.display());
+    let extra = format!("[orchestrator]\ninstructions = \"{}\"\n", notes.display());
     let b = FakeShed::new();
     let c = acp_ctx("pick-reach", &extra, &b);
     assert_eq!(run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Grill"]).0, 0);

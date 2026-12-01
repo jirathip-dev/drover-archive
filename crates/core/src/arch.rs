@@ -174,7 +174,7 @@ pub fn check(
         config.display()
     );
     let base_path = a.baseline.as_deref().unwrap_or(".drover/arch-baseline.txt");
-    let base_text = std::fs::read_to_string(crate::repo_path(Path::new(base_path))).unwrap_or_default();
+    let base_text = std::fs::read_to_string(base_path).unwrap_or_default();
     let trimmed = base_text.lines().map(str::trim);
     let crossings: BTreeSet<&str> = trimmed.filter(|l| l.contains(" -> ")).collect();
     let base = sizes(&base_text);

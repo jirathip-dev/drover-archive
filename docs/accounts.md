@@ -47,14 +47,13 @@ that host (spawn refuses `LOGIN_NEEDED`) until the owner signs in there and turn
 ## Retired keys
 
 A fleet.toml that still has a role's `accounts` / `fallback`, `[chat] account(s)` or the `[accounts]` tables
-loads, and `check` warns once (`config-warning`) naming the keys to delete. They do nothing; that covers
-`[accounts.usage]`'s `cap_pattern` too. The old board's Accounts panel is gone with them, and with it the account
+fails to load with an error naming the key and saying it is retired (#1560): delete it. The old board's Accounts panel is gone with them, and with it the account
 API fields `tone`, `meters`, `hint` and each meter's `label` and `pct`.
 
 ## The old store
 
 drover ≤ #683 kept secrets in the login Keychain as `drover/<fleet>/<NAME>`. It reads none of them now and deletes
-none: `drover migrate` prints the `security delete-generic-password` lines for the owner to run. `secret:` env and the
+none: the owner deletes them with `security delete-generic-password`. `secret:` env and the
 other secrets are files: see [providers](providers.md).
 
 On macOS, Claude Code's own login lives in the login Keychain (the `Claude Code-credentials` item), so a headless Mac
