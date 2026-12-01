@@ -399,3 +399,41 @@ fn the_owner_dismisses_an_open_rollout_with_by() {
         "an orchestrator never dismisses"
     );
 }
+
+#[test]
+fn an_open_rollout_older_than_the_tail_stays_in_waiting() {
+    let b = FakeShed::new();
+    let c = setup("rollout-old", &b);
+    filed_in(&c, "t1");
+    merge(&c, &b, BODY);
+    let clean = json!({"worktree": "sendmeter-impl-12"});
+    append(&c.state, &Event::new(90, "sendmeter", Some(12), "clean", clean)).unwrap();
+    for i in 0..=drover::view::TAIL {
+        append(
+            &c.state,
+            &Event::new(100 + i, "sendmeter", None, "drive-pass", json!({})),
+        )
+        .unwrap();
+    }
+    let st = drover::events::states(&c.state).unwrap();
+    assert!(
+        st[&("sendmeter".to_string(), 12)].settled(),
+        "the merged issue is settled"
+    );
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_drover"));
+    for k in ["FLEET_LANE", "DROVER_OUTBOX", "SHED", "BERTH", "DROVER_LANE"] {
+        cmd.env_remove(k);
+    }
+    let o = cmd
+        .args(["waiting", "sendmeter"])
+        .env("FLEET_CONFIG", &c.config)
+        .env("FLEET_STATE", &c.state)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&o.stdout);
+    assert_eq!(o.status.code(), Some(0), "{text}{}", String::from_utf8_lossy(&o.stderr));
+    assert!(
+        text.contains("sendmeter #12 owner: rollout not applied (card c1)"),
+        "a fresh process reads the working set: {text}"
+    );
+}
