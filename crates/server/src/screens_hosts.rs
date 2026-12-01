@@ -3,7 +3,7 @@ use crate::events::Json;
 use anyhow::Context;
 use serde_json::{json, Value};
 
-pub(super) const HOST_ACTIONS: [&str; 3] = ["host", "reap", "orphans"];
+pub(super) const HOST_ACTIONS: [&str; 4] = ["host", "reap", "orphans", "usage-allow"];
 
 pub(super) fn weather(host: &crate::api::HerdHost) -> (&'static str, &'static str) {
     let ratio = host.load.unwrap_or_default() / host.limit.max(0.01);
@@ -80,6 +80,31 @@ fn disk(ctx: &Ctx, cfg: &Config) -> Value {
         "blocks": [{"type": "list", "id": "disk-list", "rows": [wt, orphans]}]})
 }
 
+fn logins(ctx: &Ctx, cfg: &Config, r: &dyn crate::runner::Runner, ev: &[crate::events::Event]) -> Option<Value> {
+    let all = crate::accounts::ls(cfg, r)?;
+    let open = crate::accounts::allowed(ev, ctx.now);
+    let rows: Vec<Value> = (all.iter().filter(|x| x.name != "default"))
+        .filter_map(|x| {
+            let line = crate::accounts::usage_line(r, x, ctx.now)?;
+            let at = format!("{}/{}", x.provider, x.name);
+            let mut row = json!({"type": "row", "id": format!("login-{at}"), "title": at, "value": line});
+            if crate::accounts::extra(x) && open.contains_key(&at) {
+                row.put("badge", json!({"text": "extra usage allowed", "tone": "warn"}));
+            } else if crate::accounts::extra(x) {
+                row.put("badge", json!({"text": "extra usage", "tone": "bad"}));
+                row.put("subtitle", json!({"text": "paid extra usage: new lanes on it wait", "tone": "bad"}));
+                row.put("swipe", json!([{"label": "Allow", "tone": "bad", "action": "usage-allow", "values": {"account": at},
+                    "confirm": {"title": format!("Allow {at} paid extra usage?"), "message": "New lanes may start on it until its usage window resets.", "ok": "Allow"}}]));
+            }
+            Some(row)
+        })
+        .collect();
+    (!rows.is_empty()).then(|| {
+        json!({"type": "section", "id": "logins-sec", "header": "logins", "footer": "Usage as shed last read it. Over the reserve, new lanes on a login wait.",
+            "blocks": [{"type": "list", "id": "logins-list", "rows": rows}]})
+    })
+}
+
 impl Server<'_> {
     pub(super) fn hosts_sheet(&self, ctx: &Ctx) -> Option<Value> {
         let (cfg, ev) = (Config::kept(ctx).ok()?, working(&ctx.state).ok()?);
@@ -113,6 +138,10 @@ impl Server<'_> {
             "blocks": [{"type": "list", "id": "hosts-list", "rows": rows}]}),
             disk(ctx, &cfg),
         ];
+        let blocks = blocks
+            .into_iter()
+            .chain(logins(ctx, &cfg, &self.r, &ev))
+            .collect::<Vec<_>>();
         Some(json!({"type": "sheet", "id": "hosts", "title": "Hosts", "cancel": "Close", "blocks": blocks}))
     }
 
@@ -139,9 +168,13 @@ impl Server<'_> {
         *lock(&self.hosts_read) = left;
     }
 
-    pub(super) fn host_op(&self, ctx: &Ctx, op: &str, v: &Value) -> Result<Value> {
+    pub(super) fn host_op(&self, ctx: &Ctx, op: &str, v: &Value, by: &str) -> Result<Value> {
         let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
-        let line = self.form_op(ctx, op, &[("host", s("host")), ("to", s("to"))])?;
+        let line = if op == "usage-allow" {
+            crate::accounts::allow(ctx, &Config::kept(ctx)?, &self.r, &s("account"), by)?
+        } else {
+            self.form_op(ctx, op, &[("host", s("host")), ("to", s("to"))])?
+        };
         let sh = self.hosts_sheet(ctx).context("no hosts")?;
         Ok(json!({"ops": [{"op": "screen", "screen": sh}], "toast": line}))
     }

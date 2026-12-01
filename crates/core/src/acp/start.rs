@@ -36,7 +36,7 @@ pub fn of(
         return Ok((acp, agent, guard));
     }
     if let Some(a) = &p.account {
-        crate::accounts::admit(cfg, r, &agent.vendor, a)?;
+        crate::accounts::admit(ctx, cfg, r, &agent.vendor, a)?;
     }
     if guard != Guard::Hooked {
         super::probe::guarded(ctx, cfg, r, &agent, p.account.as_ref())?;

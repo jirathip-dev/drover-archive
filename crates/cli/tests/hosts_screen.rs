@@ -123,3 +123,49 @@ fn parity_75() {
     assert!(r.called("kill -TERM 101 102"), "{:?}", r.calls.borrow());
     assert!(read(&c.state).unwrap().iter().any(|e| e.kind == "lane-reaped"));
 }
+
+fn logins(v: &Value) -> Vec<Value> {
+    let sec = v["blocks"].as_array().unwrap().iter().find(|b| b["id"] == "logins-sec");
+    sec.map_or(vec![], |s| s["blocks"][0]["rows"].as_array().unwrap().clone())
+}
+
+#[test]
+fn the_hosts_sheet_shows_each_logins_usage_and_its_extra_usage_flag_whose_allow_is_logged() {
+    let (c, wt) = fleet("hosts-logins");
+    let sh = FakeShed::attached(&c);
+    let (reset, week) = (1_010_000, 1_500_000);
+    let windows =
+        json!([{"id": "5h", "used_pct": 100, "resets_at": reset}, {"id": "7d", "used_pct": 40, "resets_at": week}]);
+    sh.lock().accounts = vec![
+        json!({"provider": "claude", "name": "work", "state": "ready", "usage": {"windows": windows, "read_at": 999_000, "extra": true}}),
+        json!({"provider": "claude", "name": "home", "state": "ready"}),
+    ];
+    let r = runner(&wt).reply(&format!("date -r {reset} +%a %H:%M"), "Tue 12:00");
+    let w = sh.on(&r);
+    let s = Server::new(&c, &w, Some(ADDR.into()));
+    s.refresh(NOW);
+    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", NOW);
+    let rows = logins(&get(&s, "/screens/hosts").1);
+    assert_eq!(rows.len(), 1, "a login with no reading shows none: {rows:?}");
+    assert_eq!(rows[0]["title"], "claude/work");
+    assert_eq!(rows[0]["value"], "5h 100% · 7d 40% · resets Tue 12:00");
+    assert_eq!(rows[0]["badge"]["text"], "extra usage");
+    let allow = json!({"account": "claude/work"});
+    assert_eq!(rows[0]["swipe"][0]["action"], "usage-allow");
+    assert_eq!(rows[0]["swipe"][0]["values"], allow);
+    let (status, v) = post(&s, &ck, "usage-allow", &allow);
+    assert_eq!(
+        (status, &v["toast"]),
+        (200, &json!("claude/work may draw extra usage until Tue 12:00")),
+        "{v}"
+    );
+    let ev = read(&c.state).unwrap();
+    let a = ev.iter().rfind(|e| e.kind == "usage-allowed").unwrap();
+    assert_eq!(
+        (a.str("account"), a.val("until").as_u64()),
+        (Some("claude/work"), Some(reset))
+    );
+    let rows = logins(&v["ops"][0]["screen"]);
+    assert_eq!(rows[0]["badge"]["text"], "extra usage allowed", "{rows:?}");
+    assert!(rows[0].get("swipe").is_none(), "{rows:?}");
+}
