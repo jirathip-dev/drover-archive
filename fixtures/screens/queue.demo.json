@@ -538,7 +538,7 @@
                   "id": "q-acme-web-45",
                   "swipe": [
                     {
-                      "action": "move",
+                      "action": "move-down",
                       "label": "▼",
                       "values": {
                         "after": 46,
@@ -599,7 +599,7 @@
                       }
                     },
                     {
-                      "action": "move",
+                      "action": "move-down",
                       "label": "▼",
                       "values": {
                         "after": 47,
@@ -674,7 +674,7 @@
                       }
                     },
                     {
-                      "action": "move",
+                      "action": "move-down",
                       "label": "▼",
                       "values": {
                         "after": 49,
@@ -740,7 +740,7 @@
                       }
                     },
                     {
-                      "action": "move",
+                      "action": "move-down",
                       "label": "▼",
                       "values": {
                         "after": 50,

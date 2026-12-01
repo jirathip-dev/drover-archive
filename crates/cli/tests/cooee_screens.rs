@@ -974,7 +974,7 @@ fn parity_45_a_row_opens_its_issue_sheet_with_lit_stage_links_and_its_asking_thr
         (&pick["type"], &pick["action"], &pick["recommended"]),
         (&json!("choice"), &json!("answer"), &json!("keep"))
     );
-    assert_eq!(find(&asked, "▼")["action"], "move");
+    assert_eq!(find(&asked, "▼")["action"], "move-down");
     assert_eq!(find(&asked, "Drop")["action"], "drop");
     assert_eq!(
         find(&asked, "Top")["values"],
