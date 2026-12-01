@@ -24,17 +24,8 @@ pub struct Config {
     /// `[[setup]]` logins a host card's [sign in] runs (`crate::setup`).
     pub setup: Vec<SetupCfg>,
     pub runtime: Option<Runtime>,
-    /// `[conductor]`: the conductor profile, plain markdown in a repo the owner picks (`crate::conductor`).
-    #[serde(alias = "conductor")]
+    /// `[orchestrator]`: the orchestrator profile, plain markdown in a repo the owner picks.
     pub orchestrator: OrchestratorCfg,
-    /// The retired account keys still set (`Config::warnings`).
-    #[serde(skip)]
-    pub retired: Vec<String>,
-    /// Fleet.toml still names `[conductor]` or a `role.conductor` (doctor's deprecation line); #1560, remove-by: 2026-12-15.
-    #[serde(skip)]
-    pub old_names: bool,
-    /// The Telegram bridge is removed; a leftover `[telegram]` is a warning (`Config::warnings`).
-    pub telegram: Option<toml::Value>,
     /// `[chat]`, new threads' orchestrator defaults over the fleet's `role.orchestrator` (`orchestrator::defaults`).
     pub chat: Chat,
     /// `[self_update]`, the release branch the live install follows and the optional staging serve.
@@ -135,16 +126,15 @@ pub const NO_RUNTIME: &str = "no shed runtime: set [runtime] kind = \"shed-acp\"
 pub const RETIRED_RUNTIME: &str = "runtime \"herdr\" is retired (#721): set kind = \"shed-acp\" (each lane an ACP \
      session); docs/runtimes.md has the migration";
 
-/// The load error for `kind = "shed"` (and its old name `berth`): terminal lanes are gone, every lane is an ACP session.
-pub const TERMINAL_RUNTIME: &str = "runtime \"shed\" (terminal lanes) is retired (#1726): use kind = \"shed-acp\", \
-     each lane an ACP session (docs/runtimes.md)";
-
 impl TryFrom<String> for RuntimeKind {
     type Error = String;
     fn try_from(k: String) -> std::result::Result<Self, String> {
         match k.as_str() {
             "shed-acp" => Ok(Self::ShedAcp),
-            "shed" | "berth" => Err(TERMINAL_RUNTIME.into()),
+            "shed" | "berth" => Err(format!(
+                "runtime \"{k}\" (terminal lanes) is retired (#1726): use kind = \"shed-acp\", each lane an ACP \
+                 session (docs/runtimes.md)"
+            )),
             "herdr" => Err(RETIRED_RUNTIME.into()),
             _ => Err(format!("unknown runtime \"{k}\": \"shed-acp\"")),
         }
@@ -1060,15 +1050,8 @@ impl Config {
         own.or(&self.hygiene).or(&hygiene_default())
     }
 
-    /// Each retired key still set, as `(key, what to do)`: doctor's `!` rows, the board's line, `check`'s `config-warning`; never a load error; #1560, remove-by: 2026-12-15.
+    /// Each old key still read, as `(key, what to do)`: doctor's `!` rows, the board's line, `check`'s `config-warning`.
     pub fn warnings(&self) -> Vec<(&'static str, String)> {
-        let gone = "removed (#1576): accounts are shed's, a role or fleet names one with `account`; delete";
-        let acct = (!self.retired.is_empty()).then(|| ("[accounts]", format!("{gone} {}", self.retired.join(", "))));
-        let tg = "removed (#557): drover has no Telegram bridge now; drop the table".to_string();
-        let tg = self.telegram.as_ref().map(|_| ("[telegram]", tg));
-        let old =
-            "renamed (#780): call it [orchestrator] and role.orchestrator; the old names are read for one release";
-        let old = self.old_names.then(|| ("[conductor]", old.to_string()));
         let jobs = self.fleet.iter().flat_map(|(n, f)| {
             let old = [
                 ("lessons", &f.lessons, &["lesson"][..]),
@@ -1094,13 +1077,7 @@ impl Config {
         .into_iter()
         .filter(|k| k.1.is_some())
         .map(move |k| (k.0, rounds.to_string()));
-        acct.into_iter()
-            .chain(tg)
-            .chain(old)
-            .chain(load)
-            .chain(rounds)
-            .chain(jobs)
-            .collect()
+        load.into_iter().chain(rounds).chain(jobs).collect()
     }
 
     /// `[limits]` with host `machine`'s (`None`: the main host) `min_cpu_idle`, `min_free_mem_gb` and `swapout_rate` over them.
@@ -1187,8 +1164,11 @@ impl Config {
     }
 
     pub fn parse(text: &str) -> Result<Config> {
-        let c: Config = toml::from_str(text)?;
         let raw: toml::Table = toml::from_str(text)?;
+        if let Some((at, why)) = RETIRED.iter().find_map(|(k, why)| Some((retired(&raw, k, "")?, why))) {
+            bail!("{at} is retired ({why}): delete it");
+        }
+        let c: Config = toml::from_str(text)?;
         if let Some((k, _)) = strings("", &toml::Value::Table(raw.clone()))
             .into_iter()
             .find(|(k, v)| secret_like(v) && !(k.ends_with(".baseline") && Baseline::try_from(v.clone()).is_ok()))
@@ -1252,13 +1232,7 @@ impl Config {
         }
         accounts_ok(&c)?;
         let mut c = c;
-        c.retired = retired(&raw);
-        c.old_names = raw.contains_key("conductor");
         for (name, f) in &mut c.fleet {
-            if let Some(r) = f.role.remove("conductor") {
-                f.role.entry("orchestrator".into()).or_insert(r);
-                c.old_names = true;
-            }
             let mut p = f
                 .pipeline
                 .take()
@@ -1584,29 +1558,30 @@ impl Account {
     }
 }
 
-fn retired(raw: &toml::Table) -> Vec<String> {
-    let mut out: Vec<String> = raw
-        .contains_key("accounts")
-        .then(|| "[accounts]".into())
-        .into_iter()
-        .collect();
-    let keys = ["account", "accounts", "fallback"];
-    let has = |t: Option<&toml::Value>, at: &str, out: &mut Vec<String>| {
-        let t = t.and_then(toml::Value::as_table);
-        out.extend(
-            keys.iter()
-                .filter(|k| t.is_some_and(|t| t.contains_key(**k)))
-                .filter(|k| at == "chat" || **k != "account")
-                .map(|k| format!("{at}.{k}")),
-        );
-    };
-    has(raw.get("chat"), "chat", &mut out);
-    for (f, v) in raw.get("fleet").and_then(toml::Value::as_table).into_iter().flatten() {
-        for (r, rv) in v.get("role").and_then(toml::Value::as_table).into_iter().flatten() {
-            has(Some(rv), &format!("fleet.{f}.role.{r}"), &mut out);
-        }
-    }
-    out
+const RETIRED: [(&str, &str); 9] = [
+    ("accounts", ACCOUNTS),
+    ("chat.account", ACCOUNTS),
+    ("chat.accounts", ACCOUNTS),
+    ("chat.fallback", ACCOUNTS),
+    ("fleet.*.role.*.accounts", ACCOUNTS),
+    ("fleet.*.role.*.fallback", ACCOUNTS),
+    ("telegram", "#557: drover has no Telegram bridge"),
+    ("conductor", "#780: it is [orchestrator]"),
+    ("fleet.*.role.conductor", "#780: it is role.orchestrator"),
+];
+const ACCOUNTS: &str = "#1576: accounts are shed's, a role or fleet names one with `account`";
+
+fn retired(raw: &toml::Table, path: &str, at: &str) -> Option<String> {
+    let (head, rest) = path.split_once('.').map_or((path, None), |(h, r)| (h, Some(r)));
+    raw.iter()
+        .filter(|(k, _)| head == "*" || *k == head)
+        .find_map(|(k, v)| {
+            let at = if at.is_empty() { k.clone() } else { format!("{at}.{k}") };
+            match rest {
+                None => Some(at),
+                Some(rest) => retired(v.as_table()?, rest, &at),
+            }
+        })
 }
 
 pub fn secret_like(v: &str) -> bool {

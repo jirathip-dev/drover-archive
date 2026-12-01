@@ -110,7 +110,6 @@ crates/cli/tests/host_deadline.rs: thread::sleep( #2
 crates/cli/tests/host_deadline.rs: thread::sleep( #3
 crates/cli/tests/host_history.rs: thread::sleep( #1
 crates/cli/tests/host_offline.rs: Instant::now( #1
-crates/cli/tests/hosts/warm.rs: thread::sleep( #1
 crates/cli/tests/hung_read.rs: Instant::now( #1
 crates/cli/tests/hung_read.rs: Instant::now( #2
 crates/cli/tests/hung_root.rs: Instant::now( #1

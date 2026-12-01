@@ -308,7 +308,7 @@
         {
           "accessory": "chevron",
           "id": "menu-notify",
-          "subtitle": "0 notifiers · Telegram off",
+          "subtitle": "0 notifiers",
           "tap": {
             "sheet": "/screens/notify"
           },

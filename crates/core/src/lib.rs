@@ -121,124 +121,27 @@ pub struct Ctx {
     pub worktrees: PathBuf,
     pub exe: String,
     pub now: u64,
-    /// Tree `drover migrate` works on: `DROVER_HOME`, else `$HOME`.
+    /// Home tree for the default paths: `DROVER_HOME`, else `$HOME`.
     pub home: PathBuf,
-    /// Pre-rename fallbacks in use this run; data commands print them on stderr; the herdsman rename layer, #1560, remove-by: 2026-12-15.
-    pub hints: Vec<String>,
 }
 
 impl Ctx {
     pub fn from_env() -> Ctx {
-        for (k, v) in crate::config::envs() {
-            let new = k
-                .to_str()
-                .and_then(|k| k.strip_prefix("HERDSMAN_"))
-                .map(|k| format!("DROVER_{k}"));
-            if let Some(new) = new.filter(|n| crate::config::env_os(n).is_none()) {
-                std::env::set_var(new, v);
-            }
-        }
         let env = |k: &str, d: PathBuf| var(k).map_or(d, PathBuf::from);
         let root = var("DROVER_HOME").map_or_else(home, PathBuf::from);
-        let mut old = vec![];
-        let mut path = |k: &str, d: &str, file: &str| {
-            if let Some(p) = var(k) {
-                return PathBuf::from(p);
-            }
-            let (was, new) = (root.join(d).join("herdsman"), root.join(d).join("drover"));
-            if was.is_dir() && !new.exists() {
-                old.push(was.display().to_string());
-                return was.join(file);
-            }
-            new.join(file)
-        };
-        let config = path("FLEET_CONFIG", ".config", "fleet.toml");
-        let state = path("FLEET_STATE", ".local/state", "events.jsonl");
-        let hint = format!(
-            "drover: {} is from before the rename: run `drover migrate` first",
-            old.join(", ")
-        );
         Ctx {
-            config,
-            state,
+            config: env("FLEET_CONFIG", root.join(".config/drover/fleet.toml")),
+            state: env("FLEET_STATE", root.join(".local/state/drover/events.jsonl")),
             worktrees: env("FLEET_WORKTREES", home().join(roots::DEFAULT.trim_start_matches("~/"))),
             exe: std::env::current_exe().map_or("drover".into(), |p| p.to_string_lossy().into()),
             now: now(),
             home: root,
-            hints: if old.is_empty() { vec![] } else { vec![hint] },
         }
     }
 }
 
 fn var(k: &str) -> Option<std::ffi::OsString> {
     crate::config::env_os(k).filter(|v| !v.is_empty())
-}
-
-/// `drover migrate` (docs/architecture.md): both moves or neither.
-pub fn migrate(home: &std::path::Path, out: &mut dyn Write) -> Result<()> {
-    let tree = |d| (home.join(d).join("herdsman"), home.join(d).join("drover"));
-    let trees = [".config", ".local/state", ".local/share"].map(tree);
-    if let Some((old, new)) = trees
-        .iter()
-        .find(|(old, new)| new.exists() && old.is_dir() && !same(old, new))
-    {
-        bail!(
-            "both {} and {} exist: nothing moved; keep one",
-            old.display(),
-            new.display()
-        );
-    }
-    let mut moved: Vec<&(PathBuf, PathBuf)> = vec![];
-    for t in &trees {
-        let (old, new) = t;
-        if new.exists() || !old.is_dir() {
-            let why = if new.exists() {
-                format!("{} is in place", new.display())
-            } else {
-                format!("no {}", old.display())
-            };
-            writeln!(out, "nothing to move: {why}")?;
-            continue;
-        }
-        if let Err(e) = std::fs::rename(old, new) {
-            let mut msg = format!("moving {} -> {} failed: {e}", old.display(), new.display());
-            for (o, n) in moved.iter().rev() {
-                msg += &match std::fs::rename(n, o) {
-                    Ok(()) => format!("; rolled back {} -> {}", n.display(), o.display()),
-                    Err(e) => format!("; ROLLBACK FAILED {} -> {}: {e}", n.display(), o.display()),
-                };
-            }
-            bail!(msg);
-        }
-        writeln!(out, "moved {} -> {}", old.display(), new.display())?;
-        moved.push(t);
-    }
-    for (old, new) in moved {
-        std::os::unix::fs::symlink(new, old)?;
-    }
-    Ok(())
-}
-
-fn same(a: &std::path::Path, b: &std::path::Path) -> bool {
-    a.canonicalize().is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b))
-}
-
-/// A repo's `.drover/…` path, or its pre-rename `.herdsman/…` twin while only that exists (one release).
-pub fn repo_path(p: &std::path::Path) -> PathBuf {
-    let old = |c| if c == ".drover" { ".herdsman".as_ref() } else { c };
-    let old: PathBuf = p.iter().map(old).collect();
-    if !p.exists() && old.exists() {
-        old
-    } else {
-        p.to_path_buf()
-    }
-}
-
-/// The same for a read off the local disk (git, the API, another host): the first folder that answers.
-pub fn repo_read<T>(name: &str, read: impl Fn(&str) -> Option<T>) -> Option<T> {
-    [".drover", ".herdsman"]
-        .iter()
-        .find_map(|d| read(&format!("{d}/{name}")))
 }
 
 /// (`serve`, `serve --export`), set by the binary: the server crate depends on this one, never the reverse.

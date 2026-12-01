@@ -609,34 +609,6 @@ fn tick_repairs_only_the_missing_job() {
 }
 
 #[test]
-fn install_beside_an_old_job_prints_the_swap_and_runs_none_of_it() {
-    let c = ctx(&tmpdir("timer-swap"), CONFIG);
-    let old = job(&c, "dev.herdsman.tick");
-    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
-    std::fs::write(&old, "old").unwrap();
-    let r = host(Fake::default());
-    let (_, out) = run(&c, &r, &["timer", "install"]);
-    let first = out.lines().next().unwrap();
-    assert!(
-        first.starts_with("✓ wrote dev.drover.tick; swap it in: ")
-            && first.contains("dev.herdsman.tick")
-            && first.contains(&format!("rm {} && ", old.display())),
-        "{out}"
-    );
-    assert!(
-        job(&c, "dev.drover.tick").exists() && old.exists(),
-        "written, the old job left"
-    );
-    let calls = r.calls.borrow().join("\n");
-    let ran = |a: &str, b: &str| calls.lines().any(|l| l.contains(a) && l.contains(b));
-    assert!(
-        !calls.contains("dev.herdsman") && !ran("bootstrap", "dev.drover.tick.plist"),
-        "{calls}"
-    );
-    assert!(!ran("enable", "dev.drover.tick"), "{calls}");
-}
-
-#[test]
 fn install_run_by_the_local_bin_symlink_names_the_install_roots_binary() {
     let d = tmpdir("timer-canonical");
     let mut c = ctx(&d, CONFIG);

@@ -52,14 +52,15 @@ fn remote_root(name: &str) -> (drover::Ctx, std::path::PathBuf) {
 fn a_remote_lane_clones_its_fleets_warmest_build_on_its_hosts_root() {
     let (c, root) = remote_root("hosts-warm");
     let b = root.join(".build");
-    for (d, f) in [
-        ("sendmeter-impl-9", "old"),
-        ("sendmeter-rev-11-r1", "warm"),
-        ("other-impl-1", "theirs"),
+    for (d, f, at) in [
+        ("sendmeter-impl-9", "old", 1_700_000_000),
+        ("sendmeter-rev-11-r1", "warm", 1_700_000_100),
+        ("other-impl-1", "theirs", 1_700_000_200),
     ] {
         std::fs::create_dir_all(b.join(d).join("release")).unwrap();
         std::fs::write(b.join(d).join("release").join(f), f).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(at);
+        std::fs::File::open(b.join(d)).unwrap().set_modified(at).unwrap();
     }
     let (_sh, bazzite, f) = (FakeShed::attached(&c), FakeShed::new(), remote_fake());
     let (code, out) = run(&c, &RealClone(acp(&f, &bazzite)), &["spawn", "sendmeter", "12", "impl"]);

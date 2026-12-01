@@ -122,7 +122,6 @@
       "required": [],
       "roles": [
         {
-          "accounts": [],
           "effort": null,
           "effort_default": "none",
           "efforts": [
@@ -140,7 +139,6 @@
           "profile": "fleet-impl"
         },
         {
-          "accounts": [],
           "effort": null,
           "effort_default": "none",
           "efforts": [
@@ -158,7 +156,6 @@
           "profile": "lane-orchestrator"
         },
         {
-          "accounts": [],
           "effort": null,
           "effort_default": "none",
           "efforts": [

@@ -131,23 +131,6 @@ pub fn rm(ctx: &Ctx, cfg: &Config, fleet: &str, name: &str) -> Result<()> {
     )
 }
 
-/// `drover migrate`: the old store's Keychain items are left alone; the commands that delete them (each `secret-set` the log `state` names, and a search for the rest), for the owner to run.
-pub fn retired(state: &Path, out: &mut dyn Write) -> Result<()> {
-    let set = working(state).unwrap_or_default();
-    let svc: std::collections::BTreeSet<String> = (set.iter().filter(|e| e.kind == "secret-set"))
-        .map(|e| format!("herdsman/{}/{}", e.fleet, e.str("name").unwrap_or_default()))
-        .collect();
-    writeln!(
-        out,
-        "drover keeps no secret store now (#707); delete its old Keychain items yourself:"
-    )?;
-    for s in svc {
-        writeln!(out, "  security delete-generic-password -a herdsman -s {s}")?;
-    }
-    writeln!(out, "  (list any others: security dump-keychain | grep '\"herdsman/')")?;
-    Ok(())
-}
-
 /// The secrets file `deliver` wrote; removed on drop (the lane's shell has read it by then), else `secrets-left`.
 pub struct Delivered<'a> {
     pub(crate) ctx: &'a Ctx,

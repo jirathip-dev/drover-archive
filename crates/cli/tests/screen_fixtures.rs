@@ -39,7 +39,6 @@ fn demo_ctx(d: &Path) -> Ctx {
         exe: "drover".into(),
         now: 1,
         home: d.join("home"),
-        hints: vec![],
     }
 }
 
