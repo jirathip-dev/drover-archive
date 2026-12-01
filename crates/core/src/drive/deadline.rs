@@ -82,7 +82,6 @@ mod tests {
             exe: "drover".into(),
             now: 1,
             home: dir.clone(),
-            hints: vec![],
         };
         set(Some(Hooks {
             now: Box::new(|| 1),
