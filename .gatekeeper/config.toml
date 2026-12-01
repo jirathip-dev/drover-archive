@@ -21,6 +21,9 @@ install = "npm --prefix web ci --no-audit --no-fund"
 [legs.coverage]
 platform = "linux"
 
+[legs.perf-pr]
+platform = "linux"
+
 [legs.release]
 platform = "linux"
 

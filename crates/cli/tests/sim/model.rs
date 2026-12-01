@@ -554,9 +554,9 @@ fn git(w: &mut World, a: &[&str]) -> Out {
         },
         ["for-each-ref", _, "refs/remotes/origin/wip/"] => ok(m
             .origin
-            .keys()
-            .filter(|b| b.starts_with("wip/"))
-            .map(|b| format!("{b}\n"))
+            .iter()
+            .filter(|b| b.0.starts_with("wip/"))
+            .map(|(b, h)| format!("{b} {h}\n"))
             .collect::<String>()),
         ["write-tree"] => ok(format!("{:040x}\n", 8)),
         ["push", "-q", "origin", to] if to.starts_with("HEAD:") && !to.contains("refs/") => {

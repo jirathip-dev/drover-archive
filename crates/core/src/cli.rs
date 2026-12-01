@@ -754,6 +754,11 @@ enum ConfigCmd {
     Propose {
         thread: String,
         file: PathBuf,
+        #[arg(
+            long,
+            help = "The sha256 of the fleet.toml <file> was copied from; refused CONFIG_MOVED once the live one differs"
+        )]
+        base: String,
         #[arg(long, help = "The merged issue whose open rollout its apply closes")]
         rollout: Option<u64>,
     },
@@ -1736,8 +1741,14 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 Cmd::Config { cmd } => {
                     let (id, apply) = match cmd {
                         ConfigCmd::Show { .. } => return crate::config::show(&cfg, out).map(|()| 0),
-                        ConfigCmd::Propose { thread, file, rollout } => {
-                            return crate::propose::propose(ctx, &cfg, out, (&thread, &file), rollout).map(|()| 0)
+                        ConfigCmd::Propose {
+                            thread,
+                            file,
+                            base,
+                            rollout,
+                        } => {
+                            return crate::propose::propose(ctx, &cfg, out, (&thread, &file, &base), rollout)
+                                .map(|()| 0)
                         }
                         ConfigCmd::Apply { id } => (id, true),
                         ConfigCmd::Discard { id } => (id, false),
@@ -1932,11 +1943,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                         check::orphans(ctx, &cfg, out, orphans && yes)?;
                         check::strays(ctx, &cfg, out, yes).and_then(|()| check::secrets_files(ctx, out, yes))?;
                         check::remote_orphans(&cfg, r, out, (orphans && yes, yes))?;
-                        for f in cfg.fleet.keys().filter(|f| fleet.as_ref().is_none_or(|x| x == *f)) {
-                            if let Err(e) = check::prune(ctx, &cfg, r, out, f, (!yes, verbose)) {
-                                writeln!(out, "{f}: wip prune failed: {e:#}")?;
-                            }
-                        }
+                        check::prune_all((ctx, &cfg, r), out, fleet.as_deref(), (!yes, verbose))?;
                     }
                 }
                 Cmd::Reclaim { apply } => check::reclaim(ctx, &cfg, r, out, stdin, apply)?,
