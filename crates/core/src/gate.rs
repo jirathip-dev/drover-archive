@@ -56,6 +56,7 @@ pub fn unfit(body: &str, form: &[String]) -> Option<(&'static str, String)> {
     let bad: Vec<String> = findings(body).into_iter().filter_map(gate).collect();
     (!bad.is_empty())
         .then(|| ("PAPERWORK", bad.join("; ")))
+        .or_else(|| Some(("PAPERWORK", reflow(body)?)))
         .or_else(|| Some(("OUT_OF_SCOPE", out_of_scope(body, form)?)))
         .or_else(|| Some(("NO_PROOF", no_proof(body)?)))
 }
@@ -104,6 +105,35 @@ pub fn follow_ups(body: &str) -> Vec<String> {
         (!open && !rest.is_empty()).then(|| rest.to_string())
     };
     body.lines().filter_map(line).collect()
+}
+
+const LAYOUT: [&str; 3] = ["format", "fmt", "style"];
+
+fn layout(x: &str) -> bool {
+    let t = x.trim_start_matches(['*', '_', ':', ' ']).strip_prefix('[');
+    t.and_then(|r| r.split_once(']'))
+        .is_some_and(|t| LAYOUT.contains(&t.0.trim().to_lowercase().as_str()))
+}
+
+/// A `follow-up` or `non-blocking` line tagged `[format]`, `[fmt]` or `[style]` naming a reflow, rewrap or whitespace change (#2047): formatter layout is never a finding.
+pub fn reflow(body: &str) -> Option<String> {
+    let note = |l: &str| {
+        let t = l.trim_start().to_lowercase();
+        let i = t.find("non-blocking").filter(|_| t.starts_with(['-', '*']))?;
+        t.get(i + 12..).map(str::to_string)
+    };
+    let words = ["reflow", "rewrap", "re-wrap", "line wrap", "whitespace"];
+    let named = |x: &String| layout(x) && words.iter().any(|w| x.to_lowercase().contains(w));
+    let bad: Vec<String> = (follow_ups(body).into_iter().chain(body.lines().filter_map(note)))
+        .filter(named)
+        .map(|x| format!("`{}`", x.trim()))
+        .collect();
+    (!bad.is_empty()).then(|| {
+        format!(
+            "{} (formatter layout is never a finding: run the repo's formatter check on the file; drop it if the formatter requires it)",
+            bad.join("; ")
+        )
+    })
 }
 
 fn spot(l: &str) -> Option<(String, String)> {
@@ -214,7 +244,8 @@ fn verdict(
     }
     let body = crate::link::read(ctx, cfg, r, at, file).with_context(|| format!("cannot read verdict file {file}"))?;
     anyhow::ensure!(!body.trim().is_empty(), "verdict file {file} is empty");
-    if let Some((code, bad)) = unfit(&body, f.form_categories.as_deref().unwrap_or_default()).filter(|_| !pass) {
+    let fit = unfit(&body, f.form_categories.as_deref().unwrap_or_default()).filter(|_| !pass);
+    if let Some((code, bad)) = reflow(&body).map(|b| ("PAPERWORK", b)).or(fit) {
         return refused(code, bad);
     }
     let st = issue_state(ctx, fleet, issue)?;
@@ -1222,7 +1253,7 @@ fn follow_up(
     let mut all: Vec<&str> = vec![];
     for e in events.iter().filter(pass) {
         let lines = e.data.get("follow_ups").and_then(Value::as_array).into_iter().flatten();
-        for x in lines.filter_map(Value::as_str) {
+        for x in lines.filter_map(Value::as_str).filter(|x| !layout(x)) {
             if !all.contains(&x) {
                 all.push(x);
             }
