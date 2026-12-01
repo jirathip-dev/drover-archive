@@ -952,3 +952,8 @@ pub fn hook_in(d: &Path, lane: &str, tool: &str, input: &serde_json::Value) -> S
     assert!(out.status.success());
     String::from_utf8(out.stdout).unwrap()
 }
+
+/// The sha256 of `c`'s live fleet.toml: `config propose --base`.
+pub fn config_sha(c: &Ctx) -> String {
+    drover::devices::sha256(&std::fs::read(&c.config).unwrap())
+}

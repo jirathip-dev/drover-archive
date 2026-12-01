@@ -11,12 +11,12 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 
-/// `drover config propose <thread> <file> [--rollout N]`: `file` is the whole new fleet.toml; validated, its diff is the card; `rollout` names the open rollout its apply closes.
+/// `drover config propose <thread> <file> --base <sha256> [--rollout N]`: `file` is the whole new fleet.toml made from the one hashing `base`; validated, its diff is the card; `rollout` names the open rollout its apply closes.
 pub fn propose(
     ctx: &Ctx,
     cfg: &Config,
     out: &mut dyn Write,
-    (thread, file): (&str, &Path),
+    (thread, file, base): (&str, &Path, &str),
     rollout: Option<u64>,
 ) -> Result<()> {
     let events = working(&ctx.state)?;
@@ -35,6 +35,12 @@ pub fn propose(
     let text = std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))?;
     Config::parse(&text).context("the proposed fleet.toml is invalid")?;
     let cur = std::fs::read_to_string(&ctx.config)?;
+    if sha256(cur.as_bytes()) != base {
+        return refused(
+            "CONFIG_MOVED",
+            "fleet.toml changed since the copy hashing --base was taken; copy it again, redo the edit and propose that",
+        );
+    }
     if diff(&cur, &text).is_empty() {
         return refused("BAD_VALUE", "the proposal changes nothing");
     }
@@ -60,6 +66,7 @@ fn post(
         Ok(text) => {
             let sha = sha256(text.as_bytes());
             crate::devices::write0600(&stored_at(ctx, &id), text.as_bytes())?;
+            crate::devices::write0600(&stored_at(ctx, &format!("{id}.base")), cur.as_bytes())?;
             stored(ctx, &id, Some(&sha))?;
             d.put("diff", json!(diff(cur, text))).put("sha", json!(sha));
         }
@@ -183,9 +190,13 @@ pub fn settle(ctx: &Ctx, cfg: &Config, r: &dyn Runner, id: &str, apply: bool) ->
             return refused("BAD_VALUE", format!("{id} has no diff to apply ({why}); discard it"));
         }
         if stale(ctx, p) {
+            let base = std::fs::read_to_string(stored_at(ctx, &format!("{id}.base")));
             return refused(
-                "STALE",
-                format!("fleet.toml changed since {id} was proposed; ask for a new one"),
+                "CONFIG_MOVED",
+                format!(
+                    "fleet.toml changed since {id} was proposed:\n{}redo the proposal over the live fleet.toml",
+                    diff(&base.unwrap_or_else(|_| cur.clone()), &cur)
+                ),
             );
         }
         let text = stored(ctx, id, p.str("sha"))?;

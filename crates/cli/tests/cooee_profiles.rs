@@ -285,7 +285,20 @@ fn a_cooee_chat_posts_each_owner_card_and_reads_how_it_settled() {
     let file = c.config.with_file_name("proposed.toml");
     let cur = std::fs::read_to_string(&c.config).unwrap();
     std::fs::write(&file, cur.replace("[orchestrator.ops]", "[orchestrator.ops2]")).unwrap();
-    let propose = |chat: &str| run(&c, &r, &["config", "propose", chat, file.to_str().unwrap()]);
+    let propose = |chat: &str| {
+        run(
+            &c,
+            &r,
+            &[
+                "config",
+                "propose",
+                chat,
+                file.to_str().unwrap(),
+                "--base",
+                &config_sha(&c),
+            ],
+        )
+    };
     let secret = |chat: &str| {
         run(
             &c,

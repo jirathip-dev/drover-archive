@@ -337,7 +337,20 @@ fn the_owners_apply_of_drovers_rollout_card_sets_its_lines_and_closes_the_rollou
     let file = c.config.with_file_name("proposed.toml");
     std::fs::write(&file, before.replacen("stall_minutes = 30", "stall_minutes = 31", 1)).unwrap();
     let f = file.to_str().unwrap();
-    let (code, out) = run(&c, &Fake::default(), &["config", "propose", "t1", f, "--rollout", "99"]);
+    let (code, out) = run(
+        &c,
+        &Fake::default(),
+        &[
+            "config",
+            "propose",
+            "t1",
+            f,
+            "--base",
+            &config_sha(&c),
+            "--rollout",
+            "99",
+        ],
+    );
     assert!(code == 3 && out.contains("REFUSED NO_SUCH_ROLLOUT"), "{out}");
     assert!(
         kinds(&c, "rollout-done").is_empty(),

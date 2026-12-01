@@ -30,7 +30,14 @@ fn propose(c: &drover::Ctx) {
     let (code, out) = run(
         c,
         &Fake::default(),
-        &["config", "propose", "t1", file.to_str().unwrap()],
+        &[
+            "config",
+            "propose",
+            "t1",
+            file.to_str().unwrap(),
+            "--base",
+            &config_sha(c),
+        ],
     );
     assert_eq!((code, out.as_str()), (0, "c1\n"));
 }
@@ -109,7 +116,7 @@ fn a_waiting_card_stays_on_the_first_page_and_a_stale_one_cannot_apply() {
         "stale: {older}"
     );
     let (code, out) = run(&c, &Fake::default(), &["config", "apply", "c1"]);
-    assert!(code == 3 && out.contains("REFUSED STALE"), "{code} {out}");
+    assert!(code == 3 && out.contains("REFUSED CONFIG_MOVED"), "{code} {out}");
     assert!(std::fs::read_to_string(&c.config).unwrap().ends_with("# hand edit\n"));
 }
 
@@ -143,21 +150,23 @@ fn a_proposal_reaches_a_thread_open_on_the_phone_live() {
     s.write_all(format!("GET /live?tab=chat&thread=t1 HTTP/1.1\r\nHost: {addr}\r\n\r\n").as_bytes())
         .unwrap();
     s.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
-    assert!(drain(&mut s, 1_500).starts_with("HTTP/1.1 200 OK"));
-    propose(&c);
-    msgs(&c, T + 100, 0..40);
     let chat = |got: &str| {
         let parts = got.split("event: chat\ndata: ").skip(1);
         parts
             .filter_map(|l| serde_json::from_str::<Value>(l.lines().next()?).ok())
             .last()
     };
-    let (t0, mut got) = (Instant::now(), String::new());
-    while !chat(&got).is_some_and(|j| j.to_string().contains("\"line\":\"conductor: m39\""))
-        && t0.elapsed() < Duration::from_secs(5)
-    {
-        got += &drain(&mut s, 100);
+    propose(&c);
+    msgs(&c, T + 100, 0..40);
+    let (t0, mut got, mut n) = (Instant::now(), String::new(), 40);
+    while chat(&got).is_none() && t0.elapsed() < Duration::from_secs(5) {
+        got += &drain(&mut s, 250);
+        if chat(&got).is_none() {
+            msgs(&c, T + 100, n..n + 1);
+            n += 1;
+        }
     }
+    assert!(got.starts_with("HTTP/1.1 200 OK"), "{got}");
     let j = chat(&got).unwrap_or_else(|| panic!("no chat data within 5 s: {got}"));
     assert_eq!(j["threads"], json!([]), "the push carries the rows, not each thread");
     let mut o = TcpStream::connect(addr).unwrap();
@@ -174,7 +183,7 @@ fn a_proposal_reaches_a_thread_open_on_the_phone_live() {
         (Some("config"), Some("c1"), &json!(true)),
         "first, past the window: {t}"
     );
-    assert_eq!(msgs.last().unwrap()["text"], "m39", "{t}");
+    assert_eq!(msgs.last().unwrap()["text"], format!("m{}", n - 1), "{t}");
     assert_eq!(t["waiting"], json!(["c1"]), "{t}");
     let repo = j["repos"]
         .as_array()
@@ -194,7 +203,19 @@ fn applying_a_new_fleet_kicks_its_first_queued_issue() {
     std::fs::write(&file, format!("{old}\n{added}")).unwrap();
     let r = Fake::default();
     assert_eq!(
-        run(&c, &r, &["config", "propose", "t1", file.to_str().unwrap()]).1,
+        run(
+            &c,
+            &r,
+            &[
+                "config",
+                "propose",
+                "t1",
+                file.to_str().unwrap(),
+                "--base",
+                &config_sha(&c)
+            ]
+        )
+        .1,
         "c1\n"
     );
     for (f, n) in [("drover", 5), ("drover", 6), ("sendmeter", 9)] {
@@ -222,7 +243,19 @@ fn applying_a_new_role_syncs_its_profile() {
     std::fs::write(&file, format!("{old}{role}")).unwrap();
     let r = Fake::default();
     assert_eq!(
-        run(&c, &r, &["config", "propose", "t1", file.to_str().unwrap()]).1,
+        run(
+            &c,
+            &r,
+            &[
+                "config",
+                "propose",
+                "t1",
+                file.to_str().unwrap(),
+                "--base",
+                &config_sha(&c)
+            ]
+        )
+        .1,
         "c1\n"
     );
     let (code, out) = run(&c, &r, &["config", "apply", "c1"]);
@@ -243,7 +276,18 @@ fn a_proposal_over_16_kb_applies_byte_for_byte() {
     let file = c.config.with_file_name("proposed.toml");
     std::fs::write(&file, &new).unwrap();
     let r = Fake::default();
-    let (code, out) = run(&c, &r, &["config", "propose", "t1", file.to_str().unwrap()]);
+    let (code, out) = run(
+        &c,
+        &r,
+        &[
+            "config",
+            "propose",
+            "t1",
+            file.to_str().unwrap(),
+            "--base",
+            &config_sha(&c),
+        ],
+    );
     assert_eq!((code, out.as_str()), (0, "c1\n"));
     let (code, out) = run(&c, &r, &["config", "apply", "c1"]);
     assert_eq!(code, 0, "{out}");
@@ -344,4 +388,43 @@ fn a_proposal_whose_fleet_toml_changed_another_way_shows_stale_with_discard() {
         cards[0]
     );
     assert_eq!(labels(&cards[0]), ["discard", "later"]);
+}
+
+#[test]
+fn a_proposal_applied_after_a_resume_is_refused_with_what_changed_and_the_file_kept() {
+    let c = setup("cfg-moved-apply");
+    let r = Fake::default();
+    assert_eq!(run(&c, &r, &["pause", "sendmeter"]).0, 0);
+    propose(&c);
+    assert_eq!(run(&c, &r, &["resume", "sendmeter"]).0, 0);
+    let live = std::fs::read_to_string(&c.config).unwrap();
+    let (code, out) = run(&c, &r, &["config", "apply", "c1"]);
+    assert!(code == 3 && out.contains("REFUSED CONFIG_MOVED"), "{code} {out}");
+    assert!(
+        out.contains("- paused = true") && out.contains("+ paused = false") && out.contains("propose"),
+        "{out}"
+    );
+    assert_eq!(std::fs::read_to_string(&c.config).unwrap(), live);
+}
+
+#[test]
+fn a_proposal_made_from_a_copy_taken_before_a_resume_is_refused() {
+    let c = setup("cfg-moved-propose");
+    let r = Fake::default();
+    assert_eq!(run(&c, &r, &["pause", "sendmeter"]).0, 0);
+    let copy = std::fs::read_to_string(&c.config).unwrap();
+    let base = drover::devices::sha256(copy.as_bytes());
+    let file = c.config.with_file_name("proposed.toml");
+    std::fs::write(&file, copy.replacen("model = \"opus\"", "model = \"sonnet\"", 1)).unwrap();
+    assert_eq!(run(&c, &r, &["resume", "sendmeter"]).0, 0);
+    let live = std::fs::read_to_string(&c.config).unwrap();
+    let (code, out) = run(
+        &c,
+        &r,
+        &["config", "propose", "t1", file.to_str().unwrap(), "--base", &base],
+    );
+    assert!(code == 3 && out.contains("REFUSED CONFIG_MOVED"), "{code} {out}");
+    let (code, out) = run(&c, &r, &["config", "apply", "c1"]);
+    assert!(code == 3 && out.contains("NO_SUCH_PROPOSAL"), "{code} {out}");
+    assert_eq!(std::fs::read_to_string(&c.config).unwrap(), live);
 }

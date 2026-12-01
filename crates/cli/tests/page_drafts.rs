@@ -418,7 +418,14 @@ fn a_settled_config_run_or_secret_card_leaves_the_cards_and_the_thread_at_once()
         let file = c.config.with_file_name("proposed.toml");
         let cur = std::fs::read_to_string(&c.config).unwrap();
         std::fs::write(&file, format!("{cur}# {line}\n")).unwrap();
-        cli(&["config", "propose", "t1", file.to_str().unwrap()])
+        cli(&[
+            "config",
+            "propose",
+            "t1",
+            file.to_str().unwrap(),
+            "--base",
+            &config_sha(&c),
+        ])
     };
     cli(&["thread", "new", "sendmeter", "Models"]);
     assert_eq!((propose("one"), propose("two")), ("c1\n".into(), "c2\n".into()));

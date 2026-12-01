@@ -385,6 +385,24 @@ fn a_queue_change_made_elsewhere_shows_within_two_seconds_with_no_key_press() {
 }
 
 #[test]
+fn an_idle_board_reads_the_hosts_once_per_host_interval_not_every_tick() {
+    let (c, r) = recorded("board-idle");
+    board(&c, &r, |app, t| {
+        let before = r.0.count("lsof -n -d cwd");
+        for _ in 0..15 {
+            app.tick(Duration::from_millis(100)).unwrap();
+            shot(t, app);
+        }
+        assert!(before > 0, "the first pass reads the hosts");
+        assert_eq!(
+            r.0.count("lsof -n -d cwd"),
+            before,
+            "1.5 s idle, three feed passes under serve_host_secs: no host read again"
+        );
+    });
+}
+
+#[test]
 fn backlog_search_types_in_place_ticks_flip_locally_and_done_queues_them() {
     let (c, r) = recorded("board-backlog");
     board(&c, &r, |app, _| {
