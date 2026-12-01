@@ -1,17 +1,19 @@
 use super::{tmpdir, CONFIG};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::io::Write;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 
 pub const JOB: &str = "echo $$ > \"pid-$1\"; echo \"start $1\" >> log; for i in $(seq 200); do [ -f \"go-$1\" ] || [ ! -f \"$0\" ] && break; sleep 0.05; done; [ -f \"go-$1\" ] || exit 1; echo \"end $1\" >> log\n";
 
 pub const IDLE: &str = "min_cpu_idle = -1.0\nmin_free_gb = 0.0\nmin_free_mem_gb = 0.0\n";
 
-pub const FAST: &str = "heavy_poll_millis = 20\n";
+pub const FAST_POLL: &str = "heavy_poll_millis = 20\n";
 
 pub fn lane(host: &str) -> PathBuf {
-    host_with(&format!("{IDLE}{FAST}"), host)
+    host_with(&format!("{IDLE}{FAST_POLL}"), host)
 }
 
 pub fn host_with(limits: &str, host: &str) -> PathBuf {
@@ -93,4 +95,29 @@ pub fn finish(jobs: Vec<Job>) {
         let mut c = j.0.take().unwrap();
         assert!(c.wait().unwrap().success());
     }
+}
+
+pub fn until(what: &str, ok: impl Fn() -> bool) {
+    let end = drover::clock::instant() + Duration::from_secs(20);
+    while !ok() {
+        assert!(drover::clock::instant() < end, "timed out waiting for {what}");
+        drover::clock::sleep(Duration::from_millis(20));
+    }
+}
+
+pub fn start(d: &Path, cmd: &str) -> Job {
+    let out: Value = serde_json::from_str(&hook(d, cmd)).unwrap();
+    let wrapped = out["hookSpecificOutput"]["updatedInput"]["command"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let n = tickets(d).len();
+    let child = in_lane("bash", d)
+        .args(["-c", &wrapped])
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let job = Job(Some(child));
+    until("its ticket", || tickets(d).len() > n);
+    job
 }
