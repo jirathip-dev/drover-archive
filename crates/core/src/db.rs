@@ -849,6 +849,21 @@ pub fn view_put(state: &Path, h: &crate::link::view::HostSeen, lanes: Option<&[(
     })
 }
 
+/// Drop the `host_view` and `lane_view` rows of every host not in `keep`: a host removed from the config leaves no stale lane behind.
+pub fn view_prune(state: &Path, keep: &[String]) -> Result<()> {
+    let keep = serde_json::to_string(keep)?;
+    with(state, true, (), |c| {
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for t in ["host_view", "lane_view"] {
+            tx.execute(
+                &format!("DELETE FROM {t} WHERE host NOT IN (SELECT value FROM json_each(?1))"),
+                [&keep],
+            )?;
+        }
+        Ok(tx.commit()?)
+    })
+}
+
 /// `lane_view` rows as (host, json).
 pub type Rows = Vec<(String, String)>;
 

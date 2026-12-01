@@ -102,7 +102,9 @@ fn poll(
 ) -> Result<view::View> {
     let events = working(&ctx.state)?;
     let off = crate::hosts::idle_off(cfg, &events);
-    let all = (hosts(cfg).into_iter())
+    let known = hosts(cfg);
+    crate::db::view_prune(&ctx.state, &known.iter().map(|h| h.0.clone()).collect::<Vec<_>>())?;
+    let all = (known.into_iter())
         .filter(|h| h.1.as_ref().is_none_or(|m| !off.contains(m)))
         .filter(|h| pick(&h.0, h.1.as_deref()));
     let all: Vec<_> = all.collect();
