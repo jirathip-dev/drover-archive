@@ -1,4 +1,6 @@
 .gatekeeper/gates/handover-soak.toml: runs cargo test without --doc: run the tests with cargo nextest run and the doctests with cargo test --doc
+.gatekeeper/gates/perf-pr.toml: runs cargo test without --doc: run the tests with cargo nextest run and the doctests with cargo test --doc
+.gatekeeper/gates/perf-pr.toml: runs cargo test without --doc: run the tests with cargo nextest run and the doctests with cargo test --doc
 .gatekeeper/gates/perf.toml: runs cargo test without --doc: run the tests with cargo nextest run and the doctests with cargo test --doc
 .gatekeeper/gates/screen-hub.toml: runs cargo test without --doc: run the tests with cargo nextest run and the doctests with cargo test --doc
 .gatekeeper/gates/soak.toml: runs cargo test without --doc: run the tests with cargo nextest run and the doctests with cargo test --doc
