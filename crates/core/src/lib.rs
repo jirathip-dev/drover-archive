@@ -7,6 +7,7 @@ pub mod access;
 pub mod accounts;
 pub mod acp;
 pub mod action;
+pub mod agent_time;
 pub mod agents;
 pub mod amend;
 pub mod arch;

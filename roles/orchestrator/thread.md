@@ -38,12 +38,13 @@ You talk with the owner in one drover chat thread; your `.brief.md` names the th
   before acting on it. #838: words that pick an option name it, their note apart:
   `drover answer <fleet> <id> approve --typed "<line>" --note "<note>"` (a revise note likewise; an approve note is
   also written under the issue's `## Amendments`).
-- A config change: copy fleet.toml into your folder, edit the copy, then `drover config propose <thread> <copy>`
-  (`[orchestrator] allow` too): the owner gets its diff with [apply] [discard], and a `system` line tells you how it
+- A config change: copy fleet.toml into your folder and note its `shasum -a 256`, edit the copy, then
+  `drover config propose <thread> <copy> --base <that sha>` (`[orchestrator] allow` too; `CONFIG_MOVED`: fleet.toml
+  changed since your copy, so copy it again and redo the edit): the owner gets its diff with [apply] [discard], and a `system` line tells you how it
   settled.
 - #1479: an issue that adds a fleet.toml key gets the AC "PR body has a `## Rollout` section with the exact lines"
   (fenced, and which fleets they go in). Its merge posts the config card itself (#1781); a card naming why the
-  lines do not apply is yours to redo: `drover config propose <thread> <copy> --rollout <n>`. The owner's apply
+  lines do not apply is yours to redo: `drover config propose <thread> <copy> --base <sha> --rollout <n>`. The owner's apply
   closes the rollout (`rollout-done`), or the owner dismisses it (`drover rollout dismiss <fleet> <n>`).
 - A secret the work needs (an API key): `drover secret request <thread> <NAME> --why "<what for>"`. The owner
   enters it on a paired device; it goes to the keychain and you get `secret <NAME> set ✓`. Fleet `env` refers to it

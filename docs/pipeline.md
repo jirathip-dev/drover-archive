@@ -187,6 +187,22 @@ the later start wins. `--json` prints the same numbers. `--explain` prints the o
   the summed queue-to-merge time.
 - **Closed unmerged, parked.** `closed` and `parked` events of issues that never merged, in the week they happened.
 
+## Agent time (#2071)
+
+`drover stats time [<fleet>] [--days N] [--json]` reads the whole event log and prints one line per UTC day over
+the last N days (default 14), today included. The headline is agent-hours generating, all fleets or the one named.
+Under it come each role's generating, shell, heavy-slot wait and idle-after-done hours, then the waits by their
+logged cause. Without a fleet, each fleet's generating hours are listed too. `--json` prints the same series.
+
+- **Lane time.** A lane's `lane-state` stamps. A busy stretch splits by the `shell` seconds on the stamp that ends
+  it; a stretch with no `shell` (before #2071) counts by its word (`working` generating, `running` shell).
+  `done`/`idle` time until the lane is closed, killed, respawned or gone is idle after done, kept apart from the
+  headline. Heavy-slot waits are `heavy-waited` events (a held `drover heavy` command's wait) and sit inside shell time.
+- **Waits.** Queued: a `queue` add until the issue's first `spawn`. Review: a `turn-end` done until the next
+  `spawn`. CI: the `issue/ready/ci-running` and `ci-not-started` rows. Start and review waits take their cause from
+  `wait-cause` events (drive logs one when a start's or review's refusal code changes); a wait with none logged is
+  `unattributed`.
+
 ## The board
 
 The Pipeline group of the fleet's `[config]` sheet draws the pipeline as a node graph. `serve` sends the pipeline as

@@ -210,7 +210,7 @@ pub fn serve_with(
     );
     let s = &s;
     std::thread::scope(|sc| {
-        let limits = || Config::kept(ctx).map(|c| c.limits).unwrap_or_default();
+        let limits = crate::config::limits;
         sc.spawn(move || loop {
             let mut hs = host::sample(r);
             host::pace(&ctx.state, None, &mut hs, crate::now());
@@ -814,12 +814,7 @@ impl<'a> Server<'a> {
 
     /// Read again, at `now`, each source's reads due by its `[limits] serve_<source>_secs` (a new one at once).
     pub fn refresh(&self, now: u64) {
-        let l = Config::kept(self.ctx).map(|c| c.limits).unwrap_or_default();
-        for src in fresh::Source::ALL {
-            self.r.refresh(src, src.every(&l), now);
-        }
-        self.read_hosts(now);
-        self.feed(now);
+        self.reread(now, true);
     }
 
     fn one(&self, s: &mut TcpStream, buf: &[u8], over: bool) -> std::io::Result<bool> {

@@ -28,11 +28,13 @@ mod settle;
 mod stranded;
 mod sweep;
 mod unset;
+mod wip;
 
 use idle::{busy, idle, Idle};
 pub use remove::remove;
 use sweep::{disabled, sweep_off};
 pub use sweep::{drop_scratch, sweep, Sweep};
+pub(crate) use wip::prune_all;
 
 fn ready<'a>(ctx: &Ctx, r: &dyn Runner, cfg: &'a Config, s: &IssueState) -> Option<(&'a Fleet, Value)> {
     let f = cfg.fleet(&s.fleet).ok().filter(|_| s.state == "ready")?;
@@ -1143,12 +1145,11 @@ pub fn leftovers(
             .get(&(e.fleet.clone(), n))
             .and_then(IssueState::active_lane)
             .is_some_and(|l| Some(l.1) == agent);
+        if !seen.insert(wt) || active {
+            continue;
+        }
         let here = host::inside(&ps, Path::new(wt));
-        if !seen.insert(wt)
-            || active
-            || here.is_empty()
-            || agents.iter().any(|a| a.in_dir(agent.unwrap_or("\0"), Path::new(wt)))
-        {
+        if here.is_empty() || agents.iter().any(|a| a.in_dir(agent.unwrap_or("\0"), Path::new(wt))) {
             continue;
         }
         if yes {
@@ -2286,9 +2287,13 @@ pub fn prune(
     let integ = format!("origin/{}", f.integration);
     let refs = git(&[
         "for-each-ref",
-        "--format=%(refname:lstrip=3)",
+        "--format=%(refname:lstrip=3) %(objectname)",
         "refs/remotes/origin/wip/",
     ])?;
+    let (refs, mut walks): (Vec<(&str, &str)>, _) = (
+        refs.lines().filter_map(|l| l.split_once(' ')).collect(),
+        wip::Walks::load(ctx, fleet),
+    );
     let of = |b: &str| {
         let mut w = b.split_once(&format!("{fleet}-"))?.1.split('-');
         let role = w.next()?.to_string();
@@ -2302,7 +2307,7 @@ pub fn prune(
             .map(|p| p.join("-"))
     };
     let mut newest: BTreeMap<(u64, String), (Option<String>, &str)> = BTreeMap::new();
-    for b in refs.lines() {
+    for &(b, _) in &refs {
         if let Some(k) = of(b) {
             let e = newest.entry(k).or_insert((None, b));
             if (stamp(b), b) >= (e.0.clone(), e.1) {
@@ -2312,14 +2317,8 @@ pub fn prune(
     }
     let mut rows = vec![];
     let mut counts: BTreeMap<Option<u64>, (usize, usize)> = BTreeMap::new();
-    for b in refs.lines() {
-        let tip = format!("origin/{b}");
-        let size: u64 = git(&["rev-list", "--objects", "--disk-usage", &tip, "--not", &integ])?
-            .trim()
-            .parse()?;
-        let has = git(&["log", "--name-only", "--format=", &tip, "--not", &integ])?
-            .lines()
-            .any(build);
+    for &(b, tip) in &refs {
+        let (size, has) = walks.of(&git, tip, &integ)?;
         let k = of(b);
         let n = k.as_ref().map(|k| k.0);
         let st = n.and_then(|n| states.get(&(fleet.to_string(), n)));
@@ -2332,6 +2331,7 @@ pub fn prune(
         (c.0, c.1) = (c.0 + 1, c.1 + usize::from(go));
         rows.push((b, size, n, st, has, go));
     }
+    walks.save(ctx)?;
     let gone = if dry { "would delete" } else { "deleted" };
     let (wips, dels) = counts.values().fold((0, 0), |a, c| (a.0 + c.0, a.1 + c.1));
     if !listed {

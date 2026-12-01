@@ -184,7 +184,7 @@ impl<'a> Local<'a> {
             *lock(&self.0.host) = crate::host::sample(self.0.r.r);
             self.0.r.sampled(now);
         }
-        self.0.refresh(now);
+        self.0.reread(now, due);
     }
 
     /// The log's last seq and the snapshot's stamp: a screen may differ only when this moved.
