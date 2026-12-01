@@ -904,7 +904,7 @@ impl drover_core::runner::Runner for Slow {
 
 #[test]
 fn generate_gets_the_gate_check_limit_not_the_60s_default() {
-    let gate = drover_core::config::limits().gate_check_minutes * 60;
+    let gate = drover_core::config::Limits::fallback().gate_check_minutes * 60;
     let check = |secs: u64| {
         let d = tmpdir("arch-generate-limit");
         let conf = format!("generated = [\"gen/never-written.ts\"]\ngenerate = \"takes {secs}\"\n");

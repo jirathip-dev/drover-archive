@@ -251,8 +251,11 @@ impl Shed {
             return Ok(failed("unsupported", &format!("shed runs no `{}`", a.join(" "))));
         };
         let name = params.at("name").as_str().unwrap_or_default().to_string();
-        let acp = matches!(m, Method::Send | Method::Keys)
-            && crate::session::get(r, &name).is_ok_and(|s| s.is_some_and(|s| s.acp));
+        let acp = match matches!(m, Method::Send | Method::Keys).then(|| crate::session::get(r, &name)) {
+            Some(Err(e)) if timed_out(&e) => return Ok(failed("timeout", &format!("{e:#}"))),
+            Some(got) => got.is_ok_and(|s| s.is_some_and(|s| s.acp)),
+            None => false,
+        };
         let got = match m {
             Method::Send if acp => {
                 shed::cli(r, &["send", &name, params.at("text").as_str().unwrap_or_default()]).map(|_| json!({}))
@@ -361,9 +364,9 @@ pub fn awake(r: &dyn Runner, agent: &str) -> Result<()> {
     if asleep != Some(crate::session::Status::Asleep) {
         return Ok(());
     }
-    let (l, h) = (crate::config::limits(), crate::host::sample(r));
+    let (l, h) = (r.limits(), crate::host::sample(r));
     let low = (h.free_mem_gb.filter(|g| *g < l.min_free_mem_gb)).map(|g| format!("only {g:.1} GB of memory free"));
-    match low.or_else(|| crate::host::admit(&h, &l).err()) {
+    match low.or_else(|| crate::host::admit(&h, l).err()) {
         Some(why) => bail!("REFUSED HOST_BUSY: {agent} is asleep and waking it starts its agent: {why}; held"),
         None => Ok(()),
     }
