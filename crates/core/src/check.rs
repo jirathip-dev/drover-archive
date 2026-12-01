@@ -126,8 +126,8 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
             }
         }
     }
-    for (kind, d) in crate::accounts::alerts(cfg, r, &events) {
-        fire(ctx, cfg, out, &events, ("drover", None), kind, d)?;
+    for e in crate::accounts::alerts(cfg, r, &events, ctx.now) {
+        fire_event(ctx, cfg, out, &events, e)?;
     }
     let (stall, remote) = (cfg.limits.stall_minutes * 60, crate::hosts::survey(ctx, cfg, r, false));
     crate::session::stamp::observe(ctx, cfg, r, &sessions)?;

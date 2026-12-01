@@ -38,6 +38,21 @@ is sent once, by itself, on the first `check` where an account is ready (or at t
 message is sent`. When shed moves a live orchestrator to another
 account, its thread shows `<was> hit its limit; now on <now>` (or `switched to <now>`).
 
+## Usage windows hold new lanes (#1746)
+
+shed reads each login's usage windows (shed#386: each window's percent used and reset time, whether the account
+draws paid extra usage); drover only acts on that reading. A lane's start on a ready login is refused
+`LOGIN_NEEDED` once any window not yet reset is `[limits] usage_reserve_pct` (default 90) percent used, naming
+the window and its reset (`claude account work used 93% of its 5h window, past the reserve, until Tue 12:00`), and
+while the login draws paid extra usage. For `auto` the start waits only when every ready named login is held so.
+Live lanes run on. The hold clears by itself once the window resets or shed reads it lower; a login with no
+reading is never held.
+
+Extra usage is spend, so it stays the owner's call: `drover check` raises one `extra-usage` alert per login and
+window, and the board's Hosts sheet lists each login's usage (`5h 40% · 7d 12% · resets Tue 12:00`, its windows
+as shed names them) with an `extra usage` flag whose [Allow] (owner only) logs `usage-allowed` with who and until
+when: new lanes may start on that login until its fullest window resets. Not allowing it is the hold.
+
 ## A lane on another host: a usage limit or a sign-out holds the host
 
 A lane there (or a terminal lane) that shows its CLI's usage-limit banner or a sign-in prompt raises one alert
