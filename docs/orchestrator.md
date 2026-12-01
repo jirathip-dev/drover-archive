@@ -205,7 +205,7 @@ newest still attached), else as an owner card (an alert on the repo's cards, pus
 - **Groups:** `[orchestrator] allow = [...]` switches on owner-level drover verbs for orchestrators; the lane hook allows
   a group's verbs from an orchestrator and refuses them from every other lane (`OWNER_ONLY`), and refuses an off group's
   `GROUP_OFF`. Unset, every group but `pause` and `set` is on. The groups: `design` (`spawn … design`), `clean`
-  (`clean --yes`, `--orphans`, `--lane`), `hosts` (`hosts on|off|refresh`), `reclaim`, `runners` (#537's `runners …`), `pause` (`pause`, `resume`), `set`. The brief lists each, on or off. The
+  (`clean --yes`, `--orphans`, `--lane`), `hosts` (`hosts on|off|refresh`), `reclaim`, `pause` (`pause`, `resume`), `set`. The brief lists each, on or off. The
   orchestrator never edits `allow`: it proposes the change as a config card the owner applies. Its group verbs show in
   the thread as tool rows with their group (`thread-cmd`'s `group`).
 - **Run cards:** `drover card post <thread> --cmd "<command>" --why "…" --blast "…" --dir <folder> [--timeout

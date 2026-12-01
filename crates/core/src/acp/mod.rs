@@ -170,16 +170,11 @@ pub fn answer(
             .ok()
             .map(|s| s.trim().to_string())
     };
-    Ok(hook::decide(&call, &policy, &git).or_else(|| heavy_line(&call, heavy.as_ref(), &ctx.exe, &git)))
+    Ok(hook::decide(&call, &policy, &git).or_else(|| heavy_line(&call, heavy.as_ref(), &ctx.exe)))
 }
 
-fn heavy_line(
-    call: &Call,
-    h: Option<&Heavy>,
-    exe: &str,
-    git: &dyn Fn(&str, &[&str]) -> Option<String>,
-) -> Option<String> {
-    let (Call::Shell { cmd, cwd }, Some(h)) = (call, h) else {
+fn heavy_line(call: &Call, h: Option<&Heavy>, exe: &str) -> Option<String> {
+    let (Call::Shell { cmd, .. }, Some(h)) = (call, h) else {
         return None;
     };
     let mut w = cmd.split_whitespace().map(|w| w.trim_matches(['\'', '"']));
@@ -187,11 +182,7 @@ fn heavy_line(
         return None;
     }
     let kind = h.kind(cmd)?;
-    let dir = (h.routes.contains_key(kind))
-        .then(|| git(cwd, &["rev-parse", "--show-toplevel"]))
-        .flatten()
-        .filter(|t| !t.is_empty());
-    let line = h.wrap(exe, kind, cmd, dir.as_deref());
+    let line = h.wrap(exe, kind, cmd);
     Some(format!(
         "REFUSED HEAVY_SLOT: a heavy command runs in a host slot; run it as: {line}"
     ))
