@@ -1,10 +1,14 @@
 use crate::config::Config;
 use crate::events::Event;
+use crate::runner::Runner;
 use crate::Ctx;
-use anyhow::Result;
+use anyhow::{Context, Result};
+use serde_json::json;
 use std::collections::BTreeMap;
+use std::io::Write;
 
 pub(super) const KIND: &str = "self-cost";
+const JOB: &str = "self-cost";
 const WINDOW: u64 = 600;
 
 struct Cost<'a> {
@@ -57,6 +61,20 @@ fn cost<'a>(fleet: &'a str, events: &[Event]) -> Cost<'a> {
     }
 }
 
+fn cpu(ctx: &Ctx, from: u64) -> (Option<f64>, BTreeMap<String, f64>) {
+    let rows = crate::hosts::history(ctx);
+    let rows: Vec<_> = (rows.iter().filter(|r| r.ts >= from && r.ts <= ctx.now))
+        .filter(|r| r.own_cpu.is_some())
+        .collect();
+    let n = f64::from(u32::try_from(rows.len()).unwrap_or(u32::MAX));
+    let mut each = BTreeMap::<String, f64>::new();
+    for (k, v) in rows.iter().flat_map(|r| &r.own_procs) {
+        *each.entry(k.clone()).or_default() += v / n;
+    }
+    let avg = (n > 0.0).then(|| rows.iter().filter_map(|r| r.own_cpu).sum::<f64>() / n);
+    (avg, each)
+}
+
 pub(super) fn over<'a>(ctx: &Ctx, cfg: &'a Config) -> Result<Vec<(&'a str, Option<String>)>> {
     let from = ctx.now.saturating_sub(WINDOW);
     let events = crate::events::since(&ctx.state, &["drive-pass", "kick"], from)?;
@@ -68,18 +86,80 @@ pub(super) fn over<'a>(ctx: &Ctx, cfg: &'a Config) -> Result<Vec<(&'a str, Optio
             (c.fleet, why)
         })
         .collect();
-    let rows = crate::hosts::history(ctx);
-    let cpu: Vec<f64> = (rows.iter().filter(|r| r.ts >= from && r.ts <= ctx.now))
-        .filter_map(|r| r.own_cpu)
-        .collect();
-    let n = f64::from(u32::try_from(cpu.len()).unwrap_or(u32::MAX));
-    let avg = (n > 0.0).then(|| cpu.iter().sum::<f64>() / n);
     let limit = cfg.limits.self_cpu_pct;
-    let why = avg.filter(|a| *a > limit).map(|a| {
+    let why = cpu(ctx, from).0.filter(|a| *a > limit).map(|a| {
         let active = (all.iter().filter(|c| c.passes + c.kicks > 0)).max_by_key(|c| c.passes + c.kicks);
         let active = active.map_or(String::new(), |c| format!("; most active {}", c.line()));
-        format!("drover's own processes averaged {a:.0}% of the host's CPU over 10 min (limit {limit}%){active}")
+        format!("drover's own processes averaged {a:.0}% of one core over 10 min (limit {limit}%){active}")
     });
     out.push(("drover", why));
     Ok(out)
+}
+
+fn pass_line(e: &Event) -> String {
+    let n = |k: &str| e.data.get(k).and_then(serde_json::Value::as_f64);
+    let num = |k: &str| n(k).map_or("?".into(), |v| v.to_string());
+    let acts = e.val("actions").as_array().map_or(0, Vec::len);
+    format!(
+        "- {}: {} s CPU, peak {} MB, {} s wall, slowest step {} ({} s), {acts} actions",
+        e.fleet,
+        num("cpu_secs"),
+        num("peak_mb"),
+        num("secs"),
+        e.str("step").unwrap_or("?"),
+        num("step_secs"),
+    )
+}
+
+pub(super) fn watchdog(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<()> {
+    let from = ctx.now.saturating_sub(WINDOW);
+    let (Some(avg), each) = cpu(ctx, from) else {
+        return Ok(());
+    };
+    let limit = cfg.limits.self_cpu_pct;
+    let Some((fleet, f)) = cfg.fleet.iter().find(|f| crate::update::ours(f.1)) else {
+        return Ok(());
+    };
+    let events = crate::events::working(&ctx.state)?;
+    let start = (events.iter().rev())
+        .find(|e| e.fleet == "drover" && e.issue.is_none() && [KIND, "self-cost-ok"].contains(&e.kind.as_str()))
+        .filter(|e| e.kind == KIND)
+        .map(|e| e.ts);
+    let Some(start) = start.filter(|_| avg > limit) else {
+        return Ok(());
+    };
+    let mine = |e: &&Event| e.kind == "job-filed" && e.fleet == *fleet && e.str("job") == Some(JOB);
+    if events.iter().filter(mine).any(|e| e.ts >= start) || crate::jobs::open(&events, fleet, JOB, None).is_some() {
+        return Ok(());
+    }
+    let pass = crate::events::since(&ctx.state, &["drive-pass", "kick"], from)?;
+    let mut procs: Vec<_> = each.iter().collect();
+    procs.sort_by(|a, b| b.1.total_cmp(a.1));
+    let procs: String = procs.iter().map(|(k, v)| format!("- {k}: {v:.0}%\n")).collect();
+    let mut slow: Vec<&Event> = pass.iter().filter(|e| e.kind == "drive-pass").collect();
+    let key = |e: &&Event| {
+        e.data
+            .get("cpu_secs")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.0)
+    };
+    slow.sort_by(|a, b| key(b).total_cmp(&key(a)));
+    let slow: String = slow.iter().take(5).map(|e| pass_line(e) + "\n").collect();
+    let ran: String = (cfg.fleet.keys().map(|f| cost(f, &pass)))
+        .filter(|c| c.passes > 0)
+        .map(|c| format!("- {}\n", c.line()))
+        .collect();
+    let title = format!("watchdog: drover averaged {avg:.0}% of one core over 10 min (budget {limit}%)");
+    let body = format!(
+        "drover's own processes averaged {avg:.0}% of one core over the last 10 min (budget `self_cpu_pct` = {limit}%).\n\n## Per process (average % of one core)\n\n{procs}\n## Slowest drive passes\n\n{slow}\n## Fleets that ran\n\n{ran}"
+    );
+    let a = ["issue", "create", "-R", &f.repo, "--title", &title, "--body", &body];
+    let url = crate::hygiene::gh(ctx, r, cfg, fleet, &a)?;
+    let n: u64 = (url.trim().rsplit('/').next().and_then(|n| n.parse().ok())).context("gh issue create: no number")?;
+    writeln!(out, "filed {fleet}#{n}: {title}")?;
+    let d = json!({"job": JOB, "role": "impl", "title": title});
+    crate::events::append(&ctx.state, &Event::new(ctx.now, fleet, Some(n), "job-filed", d))?;
+    let op = crate::queue::op("add", &[n], true, None, None, None);
+    writeln!(out, "{}", crate::queue_change(ctx, cfg, fleet, op, None)?)?;
+    Ok(())
 }

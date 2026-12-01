@@ -411,7 +411,7 @@ fn drovers_own_cpu_share_over_self_cpu_pct_on_average_alerts_self_cost_and_clear
     rows(&[(t - 300, 10.0), (t - 60, 30.0), (t + 60, 80.0)]);
     let (code, out) = run(&at(&c, t + 60), &f, &["check"]);
     assert_eq!(code, 0, "{out}");
-    let want = "drover's own processes averaged 40% of the host's CPU over 10 min (limit 25%); most active sendmeter: 3 drive passes, 1 kicks in 10 min; top kicked: #15 ×1 (plan)";
+    let want = "drover's own processes averaged 40% of one core over 10 min (limit 25%); most active sendmeter: 3 drive passes, 1 kicks in 10 min; top kicked: #15 ×1 (plan)";
     assert_eq!(
         self_cost(&c),
         [("self-cost".into(), "drover".into(), want.into())],
@@ -421,4 +421,124 @@ fn drovers_own_cpu_share_over_self_cpu_pct_on_average_alerts_self_cost_and_clear
     assert_eq!(run(&at(&c, t + 700), &f, &["check"]).0, 0);
     let kinds: Vec<String> = self_cost(&c).into_iter().map(|x| x.0).collect();
     assert_eq!(kinds, ["self-cost", "self-cost-ok"], "the old sample left the window");
+}
+
+#[test]
+fn over_the_cpu_budget_files_one_top_of_queue_issue_per_episode_on_drovers_own_fleet() {
+    let t = 1_000_000;
+    let own = "\n[fleet.self]\nrepo = \"jirathip-dev/drover\"\nlocal = \"/tmp/does-not-matter/drover\"\nintegration = \"staging\"\n";
+    let c = ctx(&tmpdir("self-cost-watchdog"), &format!("{CONFIG}{own}"));
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let hist = c.state.with_file_name("host-history.jsonl");
+    let rows = |rows: &[(u64, f64, f64)]| {
+        let text: String = (rows.iter())
+            .map(|(ts, drive, serve)| {
+                let own = drive + serve;
+                format!("{{\"ts\":{ts},\"host\":\"mini\",\"lanes\":0,\"own_cpu\":{own},\"own_procs\":{{\"drive\":{drive},\"serve\":{serve}}}}}\n")
+            })
+            .collect();
+        std::fs::write(&hist, text).unwrap();
+    };
+    let pass = |ts: u64, fleet: &str, cpu: f64, mb: u64| {
+        let d = serde_json::json!({"secs": cpu + 1.0, "step": "spawns", "step_secs": 2.5, "cpu_secs": cpu, "peak_mb": mb, "actions": [{"step": "start"}]});
+        drover::events::append(&c.state, &Event::new(ts, fleet, None, "drive-pass", d)).unwrap();
+    };
+    let f = Fake::default().once(
+        "gh issue create",
+        0,
+        "https://github.com/jirathip-dev/drover/issues/77\n",
+    );
+    assert_eq!(run(&c, &f, &["queue", "self", "add", "5"]).0, 0);
+    pass(t + 10, "sendmeter", 42.5, 180);
+    pass(t + 20, "sendmeter", 3.0, 90);
+    pass(t + 30, "self", 12.0, 120);
+    rows(&[(t - 120, 20.0, 5.0), (t + 60, 90.0, 5.0)]);
+    let (code, out) = run(&at(&c, t + 60), &f, &["check"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(f.count("gh issue create"), 1, "{out}");
+    let call = f
+        .calls
+        .borrow()
+        .iter()
+        .find(|l| l.starts_with("gh issue create"))
+        .unwrap()
+        .clone();
+    for want in [
+        "-R jirathip-dev/drover",
+        "watchdog: drover averaged 60% of one core over 10 min (budget 25%)",
+        "- drive: 55%\n- serve: 5%",
+        "- sendmeter: 42.5 s CPU, peak 180 MB, 43.5 s wall, slowest step spawns (2.5 s), 1 actions\n- self: 12 s CPU, peak 120 MB",
+        "- self: 1 drive passes, 0 kicks in 10 min\n- sendmeter: 2 drive passes, 0 kicks in 10 min",
+    ] {
+        assert!(call.contains(want), "{want:?} not in {call}");
+    }
+    let events = read(&c.state).unwrap();
+    let q: Vec<u64> = drover::queue::replay(&events, "self").iter().map(|i| i.issue).collect();
+    assert_eq!(q, [77, 5], "the issue goes on top of the queue");
+    let alerts = |c: &drover::Ctx| self_cost(c).into_iter().filter(|x| x.1 == "drover").count();
+    assert_eq!(alerts(&c), 1, "one alert for the episode");
+
+    rows(&[(t + 60, 90.0, 5.0), (t + 300, 80.0, 5.0)]);
+    assert_eq!(run(&at(&c, t + 300), &f, &["check"]).0, 0);
+    assert_eq!(f.count("gh issue create"), 1, "still over: no second issue");
+    assert_eq!(alerts(&c), 1, "still over: no second alert");
+
+    rows(&[(t + 1000, 5.0, 1.0)]);
+    assert_eq!(run(&at(&c, t + 1000), &f, &["check"]).0, 0);
+    let kinds: Vec<String> = self_cost(&c)
+        .into_iter()
+        .filter(|x| x.1 == "drover")
+        .map(|x| x.0)
+        .collect();
+    assert_eq!(kinds, ["self-cost", "self-cost-ok"], "back under clears the alert");
+    assert_eq!(f.count("gh issue create"), 1, "back under: no issue");
+
+    rows(&[(t + 1000, 5.0, 1.0), (t + 1100, 70.0, 5.0)]);
+    assert_eq!(run(&at(&c, t + 1100), &f, &["check"]).0, 0);
+    assert_eq!(alerts(&c), 3, "a new episode alerts again");
+    assert_eq!(f.count("gh issue create"), 1, "#77 is still open: no second issue");
+
+    rows(&[(t + 1800, 5.0, 1.0)]);
+    assert_eq!(run(&at(&c, t + 1800), &f, &["check"]).0, 0);
+    let closed = Event::new(
+        t + 1801,
+        "self",
+        Some(77),
+        "closed",
+        serde_json::json!({"why": "fixed"}),
+    );
+    drover::events::append(&c.state, &closed).unwrap();
+    let f = f.once(
+        "gh issue create",
+        0,
+        "https://github.com/jirathip-dev/drover/issues/78\n",
+    );
+    rows(&[(t + 1800, 5.0, 1.0), (t + 1900, 70.0, 5.0)]);
+    let (code, out) = run(&at(&c, t + 1900), &f, &["check"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        f.count("gh issue create"),
+        2,
+        "a new episode after #77 closed files a new one: {out}"
+    );
+    let events = read(&c.state).unwrap();
+    let q: Vec<u64> = drover::queue::replay(&events, "self").iter().map(|i| i.issue).collect();
+    assert_eq!(q.first(), Some(&78), "{q:?}");
+}
+
+#[test]
+fn each_drive_pass_logs_its_cpu_time_and_the_peak_memory() {
+    let c = ctx(&tmpdir("pass-usage"), CONFIG);
+    let _sh = FakeShed::attached(&c);
+    let (code, out) = run(&c, &Fake::default(), &["drive"]);
+    assert_eq!(code, 0, "{out}");
+    let p = read(&c.state)
+        .unwrap()
+        .to_vec()
+        .into_iter()
+        .find(|e| e.kind == "drive-pass")
+        .unwrap();
+    let cpu = p.data["cpu_secs"].as_f64().unwrap();
+    let mb = p.data["peak_mb"].as_f64().unwrap();
+    assert!(cpu >= 0.0 && mb > 0.0, "{:?}", p.data);
 }
