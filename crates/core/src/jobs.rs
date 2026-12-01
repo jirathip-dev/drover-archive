@@ -125,7 +125,7 @@ pub fn last(ctx: &Ctx, name: &str, fleet: &str) -> Option<u64> {
 }
 
 fn filed<'a>(events: &'a [Event], fleet: &str, n: u64) -> Option<&'a Event> {
-    events.iter().rfind(|e| e.is("job-filed", fleet, n))
+    crate::events::last_of(events, "job-filed", (fleet, n))
 }
 
 /// The job that filed issue `n`, from its `job-filed`.
