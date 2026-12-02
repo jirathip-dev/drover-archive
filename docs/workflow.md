@@ -154,6 +154,7 @@ flowchart TD
     other -.- k_serve_host_secs(["serve_host_secs = 10"])
     other -.- k_serve_heartbeat_secs(["serve_heartbeat_secs = 15"])
     other -.- k_serve_handover_secs(["serve_handover_secs = 300"])
+    other -.- k_serve_stop_secs(["serve_stop_secs = 10"])
     other -.- k_slo_api_minutes(["slo_api_minutes = 10"])
     other -.- k_slo_idle_minutes(["slo_idle_minutes = 20"])
     other -.- k_slo_tick_minutes(["slo_tick_minutes = 10"])
