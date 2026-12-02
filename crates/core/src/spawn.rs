@@ -435,7 +435,13 @@ fn brief(
     p: &Plan,
     title: &str,
     body: &str,
-    (fix, rules, docs, repro, play): (Option<&str>, Option<&str>, Option<&str>, bool, Option<String>),
+    (fix, rules, docs, repro, play): (
+        Option<&str>,
+        (Option<&str>, Option<&str>),
+        Option<&str>,
+        bool,
+        Option<String>,
+    ),
     recipe: &crate::design::Recipe,
 ) -> String {
     let (branch, integration) = (&p.branch, &f.integration);
@@ -523,8 +529,11 @@ fn brief(
     let contract = contract.trim_end().to_string() + "\n" + steps + play + swift;
     let head = "## Review findings to fix (latest FAIL verdict)";
     let fix = fix.map_or(String::new(), |v| format!("{head}\n\n{PUSHBACK}\n\n{v}\n\n"));
+    let (rules, recipes) = rules;
     let rules = rules.map_or(String::new(), |r| {
         format!("## Repo rules (.drover/rules.md)\n\n{}\n\n", r.trim_end())
+    }) + &recipes.map_or(String::new(), |r| {
+        format!("## Change recipes (.drover/recipes.md)\n\n{}\n\n", r.trim_end())
     });
     let docs = docs.map_or(String::new(), |d| {
         format!("## Docs you may trust (.drover/docs.md)\n\nAny other doc is not current: don't read it, unless this brief names it.\n\n{}\n\n", d.trim_end())
@@ -1490,7 +1499,13 @@ fn start(
             &decided.fold(body.to_string(), |b, d| b + &d),
             (
                 fix,
-                rules.as_deref(),
+                (
+                    rules.as_deref(),
+                    (p.family == "impl")
+                        .then(|| on.read(&p.worktree.join(".drover/recipes.md")))
+                        .flatten()
+                        .as_deref(),
+                ),
                 on.read(&p.worktree.join(".drover/docs.md")).as_deref(),
                 crate::queue::repro(&events, fleet, issue),
                 crate::queue::playbook(&events, fleet, issue),

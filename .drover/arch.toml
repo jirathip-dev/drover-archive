@@ -15,6 +15,7 @@ generated = [
     "crates/cli/tests/golden/briefs/design.md",
     "crates/cli/tests/golden/briefs/impl.md",
     "crates/cli/tests/golden/briefs/impl-fix.md",
+    "crates/cli/tests/golden/briefs/impl-recipes.md",
     "crates/cli/tests/golden/briefs/impl-repro.md",
     "crates/cli/tests/golden/briefs/impl-update.md",
     "crates/cli/tests/golden/briefs/rev.md",
