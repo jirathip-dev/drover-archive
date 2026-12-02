@@ -229,6 +229,44 @@ pub fn turn<'a>(events: &'a [Event], s: &IssueState) -> Option<&'a Event> {
     mine.into_iter().rev().find(role)
 }
 
+fn pr_of(ctx: &Ctx, r: &dyn Runner, f: &Fleet, s: &IssueState, branch: &str, live: bool) -> Value {
+    match (s.state.as_str(), live) {
+        ("merged" | "closed", _) => Value::Null,
+        (_, true) => gh::pr(ctx, r, f, (&s.fleet, s.issue), branch, ctx.now)
+            .unwrap_or_else(|_| gh::cached_pr(ctx, &s.fleet, s.issue)),
+        _ => gh::cached_pr(ctx, &s.fleet, s.issue),
+    }
+}
+
+fn said_done(
+    view: Option<&crate::link::view::View>,
+    s: &IssueState,
+    (mine, agents): (&[Event], &[Session]),
+    head: impl Fn() -> Value,
+) -> bool {
+    let lane = s.lane.as_ref();
+    let built = s.build.as_ref().and_then(|b| s.lanes.get(b)) == lane;
+    let turned = turn(mine, s).filter(|t| built && t.str("state") == Some("done"));
+    let mid_turn = |a: &Session| Some(&a.name) == lane && a.status() == Some(crate::session::Status::Working);
+    let sp = s
+        .check_lane()
+        .filter(|l| Some(*l) == lane)
+        .and_then(|l| last_spawn(mine, l));
+    let written = sp.filter(|_| !agents.iter().any(mid_turn)).and_then(|sp| {
+        let since = sp.data.get("since").and_then(Value::as_u64).unwrap_or(sp.ts);
+        let v = view?.worktree(sp)?.verdict.as_ref().filter(|v| v.mtime > since)?;
+        let word = v.text.lines().next().unwrap_or_default().trim();
+        matches!(word, "PASS" | "FAIL" | "FAIL (form-only)").then(|| reviewed_head(&v.text))?
+    });
+    let Some(sha) = turned.and_then(|t| t.str("sha")).or(written) else {
+        return false;
+    };
+    head()
+        .at("headRefOid")
+        .as_str()
+        .is_some_and(|h| h.eq_ignore_ascii_case(sha))
+}
+
 fn done_working(ctx: &Ctx, cfg: &Config, events: &[Event], session: Option<&Session>, t: &Event) -> bool {
     let Some(a) = session.filter(|a| a.status() == Some(crate::session::Status::Done)) else {
         return false;
@@ -782,7 +820,12 @@ pub fn scan_where(
             out.push((s, w));
             continue;
         }
-        if busy(&lane) && !sp.is_some_and(|sp| crate::lanes::closed(mine, sp)) {
+        if busy(&lane)
+            && !sp.is_some_and(|sp| crate::lanes::closed(mine, sp))
+            && !said_done(view.as_ref(), &s, (mine, agents), || {
+                pr_of(ctx, r, f, &s, &branch, live)
+            })
+        {
             let who = if s.check_lane() == Some(&lane) {
                 "reviewer"
             } else {
@@ -801,12 +844,7 @@ pub fn scan_where(
             out.extend(s.lanes.values().filter(|l| !busy(l)).map(|l| (s.clone(), w.on(l))));
             continue;
         }
-        let mut pr = match (s.state.as_str(), live) {
-            ("merged" | "closed", _) => Value::Null,
-            (_, true) => gh::pr(ctx, r, f, (&s.fleet, s.issue), &branch, ctx.now)
-                .unwrap_or_else(|_| gh::cached_pr(ctx, &s.fleet, s.issue)),
-            _ => gh::cached_pr(ctx, &s.fleet, s.issue),
-        };
+        let mut pr = pr_of(ctx, r, f, &s, &branch, live);
         crate::land::mark(ctx, None, f, (&s.fleet, s.issue), events, &mut pr);
         let sp = last_spawn(mine, &lane).filter(|_| !s.done());
         let spawn = s.check_lane().and_then(|l| last_spawn(mine, l));
