@@ -1315,6 +1315,10 @@ pub fn status_line(s: &IssueState, now: u64) -> String {
         s.fleet,
         s.issue,
         s.shown(),
-        age(now.saturating_sub(s.last_ts))
+        if s.last_ts == 0 {
+            "-".into()
+        } else {
+            age(now.saturating_sub(s.last_ts))
+        }
     )
 }

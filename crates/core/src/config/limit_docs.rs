@@ -347,6 +347,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "how long serve waits for a held port's serve to answer, hand over, or let go of the port (#1244), and a handover's successor to take over before it exits (#1930)",
     ),
     (
+        "serve_stop_secs",
+        "`check` waits this long for an extra serve on a port to exit after SIGTERM, then sends SIGKILL (#1980)",
+    ),
+    (
         "serve_mem_mb",
         "serve over this much RSS logs `serve-mem-high` once and hands over to a fresh copy of itself",
     ),
