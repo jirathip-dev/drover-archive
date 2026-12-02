@@ -61,6 +61,12 @@ pub fn unfit(body: &str, form: &[String]) -> Option<(&'static str, String)> {
         .or_else(|| Some(("NO_PROOF", no_proof(body)?)))
 }
 
+fn verdict_refusal(body: &str, form: &[String], pass: bool) -> Option<(&'static str, String)> {
+    unfit(body, form)
+        .filter(|_| !pass)
+        .or_else(|| Some(("PAPERWORK", reflow(body)?)))
+}
+
 /// The kinds a finding may block on (#1809): an AC or Amendments miss, a hard rule, red CI, a dead control (#1849); any other finding is a `follow-up`.
 pub const BLOCKING: [&str; 8] = [
     "ac",
@@ -244,8 +250,7 @@ fn verdict(
     }
     let body = crate::link::read(ctx, cfg, r, at, file).with_context(|| format!("cannot read verdict file {file}"))?;
     anyhow::ensure!(!body.trim().is_empty(), "verdict file {file} is empty");
-    let fit = unfit(&body, f.form_categories.as_deref().unwrap_or_default()).filter(|_| !pass);
-    if let Some((code, bad)) = reflow(&body).map(|b| ("PAPERWORK", b)).or(fit) {
+    if let Some((code, bad)) = verdict_refusal(&body, f.form_categories.as_deref().unwrap_or_default(), pass) {
         return refused(code, bad);
     }
     let st = issue_state(ctx, fleet, issue)?;
