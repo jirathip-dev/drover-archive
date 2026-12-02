@@ -32,7 +32,7 @@ that exists?
 - `web/src/main.ts` is 701 lines: the page's view loop. Its busy functions (`paint`, `load`, `stream`, `go`, `show`,
   `act`) call each other over the same module state; 17 of its 24 PRs touch one of them. #1341 (blocks D3, queued)
   replaces the file with one `mount` call.
-- `crates/server/src/screens.rs` is 1,985 lines under a 2,000-line limit, after #1342 rebuilt its screens on typed
+- crates/server/src/screens.rs is 1,985 lines under a 2,000-line limit, after #1342 rebuilt its screens on typed
   builders. Its two `match` lists (the route of each screen, the handler of each action) are as they were.
 - #1147's follow-ups A (CI), B (docs), C (the CLI folder) and D (limits) were approved and never filed.
 
@@ -86,7 +86,7 @@ that exists?
 
 - Six rows leave the list on drive's first pass after the merge: the four docs (frozen), the example (generated),
   the page script (shared). `scripts/test-shards.txt` no longer exists and leaves at the next daily store.
-- `.github/workflows/ci.yml` and `crates/server/src/screens.rs` stay on the list until #1587 and #1556 merge. Next
+- `.github/workflows/ci.yml` and crates/server/src/screens.rs stay on the list until #1587 and #1556 merge. Next
   week's hotspots issue will name them again; its answer is this ADR. Neither can be frozen before then: nothing
   else would take a new step or a new screen.
 - A new test file, doc section or optional fleet key no longer edits a file another PR edits. A new limits key

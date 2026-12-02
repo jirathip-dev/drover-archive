@@ -1,9 +1,11 @@
-use super::{
-    label, link, open, picked, plain, row, rows_list, section, sheet, since, state, titled, view, Ctx, Event, Figure,
-    Kind, Lane, QueueCard, Tone, Q,
-};
+use super::card::{picked, row, view};
+use crate::api::Lane;
 use crate::epic::{Epic, Member};
+use crate::serve::kit::{label, open, plain, sheet, titled, Kind};
+use crate::serve::screens::parts::{link, rows_list, section, since, state, Q};
+use crate::serve::{Ctx, Event, QueueCard};
 use blocks as k;
+use blocks::{Figure, Tone};
 
 fn head(f: &str, e: &Epic) -> k::Row {
     let bar = "▰".repeat(e.merged()) + &"▱".repeat(e.total().saturating_sub(e.merged()));

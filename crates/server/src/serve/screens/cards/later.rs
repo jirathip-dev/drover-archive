@@ -1,8 +1,7 @@
-use super::{
-    ask_card, ask_minutes, devices, health_line, needs_card, run_cards, wire, working, BTreeMap, Ctx, Event, Kind,
-    Result, Server,
-};
+use super::{ask_card, ask_minutes, health_line, needs_card, run_cards};
 use crate::events::Json;
+use crate::serve::kit::{wire, Kind};
+use crate::serve::{devices, working, BTreeMap, Ctx, Event, Result, Server};
 use anyhow::Context;
 use serde_json::{json, Value};
 
@@ -124,12 +123,12 @@ impl Server<'_> {
             ])
         });
         let config_flying = |id: &str| self.flying(&[("op", "config"), ("id", id)]);
-        cards.extend(super::super::chat::owner_cards(ctx, ev, paired, config_flying));
+        cards.extend(crate::serve::chat::owner_cards(ctx, ev, paired, config_flying));
         cards.extend(tab.config.as_ref().map(|e| {
             json!({"type": "card", "id": "config-invalid", "kind": "alert", "tone": "bad",
                 "title": "fleet.toml is invalid", "blocks": [{"type": "text", "id": "config-why", "markdown": e}]})
         }));
-        cards.extend(super::super::v1::slo_open(ev).map(|e| {
+        cards.extend(crate::serve::v1::slo_open(ev).map(|e| {
             json!({"type": "card", "id": format!("slo-{}", e.seq), "kind": "alert", "tone": "warn",
                 "title": "The board is slow", "blocks": [{"type": "text", "id": "slo-why", "markdown": e.str("reason")}]})
         }));
@@ -213,15 +212,4 @@ fn refusal(card: &mut Value, why: Option<String>) {
     if let (Some(w), Some(b)) = (why, card.get_mut("blocks").and_then(Value::as_array_mut)) {
         b.push(json!({"type": "text", "id": id, "markdown": w}));
     }
-}
-
-pub(super) fn gone_ops(name: &str, block: &str, fleet: &str, issue: &str) -> Vec<blocks::Op> {
-    let gone = match name {
-        "answer" => format!("ask-{block}"),
-        "needs-human" => format!("nhc-{fleet}-{issue}"),
-        "run-card" => format!("run-{block}"),
-        "config-card" | "secret-card" => block.rsplit_once('-').map_or(block, |(card, _)| card).into(),
-        _ => return vec![],
-    };
-    vec![blocks::Op::Remove { id: gone }]
 }

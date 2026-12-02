@@ -13,7 +13,7 @@ Status: proposed (architect lane, 2026-11-19). Read on staging `babffa58b`, with
 
 Read this page first (the callers), then [adr.md](adr.md), [shapes.md](shapes.md), [boundaries.md](boundaries.md).
 
-Three words. A **screen** is the JSON tree of blocks `crates/server/src/screens.rs` builds. The **door** is the new
+Three words. A **screen** is the JSON tree of blocks `crates/server/src/serve/screens/` builds. The **door** is the new
 in-process way to it (`serve::Local`). A **hot** is one thing the cursor can stand on: a row, a button, a field.
 
 ## The callers, sketched first
