@@ -647,7 +647,7 @@ pub struct Cli<'a> {
 }
 
 impl FakeShed {
-    /// Runner `f`, with this server running each ACP `run`'s adapter (`Cli::out`).
+    /// Runner `f`, with this server running each ACP `run`'s adapter (`Cli::out`); a second of its `sleep` waits 10 ms, so a call this server answers on another thread can land.
     pub fn cli<'a>(&self, f: &'a Fake) -> Cli<'a> {
         self.lock().adapters = true;
         Cli {
@@ -670,6 +670,7 @@ impl Runner for Cli<'_> {
     }
     fn sleep(&self, secs: u64) {
         self.f.sleep(secs);
+        std::thread::sleep(std::time::Duration::from_millis(10 * secs));
     }
 }
 
