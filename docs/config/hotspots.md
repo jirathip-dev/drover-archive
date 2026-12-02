@@ -6,6 +6,6 @@ touched in the last 14 days on the integration branch; a merge touching more tha
 (#973: pairs, not one per push) and the update rounds of the issues that touched it (drover's log, every fleet on the
 same repo). A file no longer at the integration tip, or one `.drover/arch.toml` lists frozen, generated or shared, is
 left out. It keeps the list in the state folder as
-`hotspots-<fleet>.json`. With any hot file it opens `hotspots: <fleet> week of <monday>`, or updates that issue while it
-is open, and queues it `--architect`. `drover tick` stores each fleet's list daily and files its issue weekly; `hotspots = "off"` in `[fleet.<n>]` opts
-out.
+`hotspots-<fleet>.json` and exits 1 with any hot file. It is the check of the built-in `hotspots` job
+([jobs.md](jobs.md)): `drover tick` runs it daily and, with any hot file, files `hotspots: <fleet> week of <monday>`
+with the list and queues it `--architect`; `[fleet.<n>.job.hotspots] every = "off"` opts a fleet out.

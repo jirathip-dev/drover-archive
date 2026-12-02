@@ -473,22 +473,11 @@ fn brief(
                 )
             ))
         ),
-        "architect" => {
-            let hot = include_str!("../roles/brief-hotspots-architect.md");
-            format!(
-                include_str!("../roles/brief-architect.md"),
-                branch = branch,
-                integration = integration
-            )
-            .trim_end()
-            .to_string()
-                + "\n"
-                + if title.starts_with(crate::hotspots::TITLE) {
-                    hot
-                } else {
-                    ""
-                }
-        }
+        "architect" => format!(
+            include_str!("../roles/brief-architect.md"),
+            branch = branch,
+            integration = integration
+        ),
         _ if p.role == "triage" => format!(
             include_str!("../roles/brief-triage.md"),
             fleet = p.lane.split(':').next().unwrap_or_default(),
@@ -1641,14 +1630,11 @@ pub(crate) fn lane_admit(
     let events = &[events, &pending].concat();
     let others: Vec<_> = st.values().filter(|s| s.fleet == fleet && s.issue != issue).collect();
     let building = |s: &str| s == "impl" || s.starts_with("fix");
-    let gs = crate::queue::groups(&crate::queue::replay(events, fleet), events, f, fleet, issue);
     let pushed = crate::gh::cached_pr(ctx, fleet, issue).at("state") == "OPEN";
-    for g in gs.into_iter().filter(|_| role == "impl" && !pushed) {
-        let h = crate::queue::holders(events, &st, f, fleet, &g.name);
-        if !h.iter().any(|s| s.issue == issue) && h.len() >= g.max {
-            let why = format!("{}; retry after they merge", crate::queue::holds(&g, &h));
-            return refused("SERIAL_BUSY", why);
-        }
+    let busy = (role == "impl" && !pushed).then(|| crate::queue::serial_full(events, &st, f, (fleet, issue)));
+    if let Some((g, h)) = busy.flatten() {
+        let why = format!("{}; retry after they merge", crate::queue::holds(&g, &h));
+        return refused("SERIAL_BUSY", why);
     }
     let fam = f.family(role);
     let (cap, n) = match fam {
