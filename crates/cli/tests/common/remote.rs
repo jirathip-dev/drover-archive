@@ -65,10 +65,8 @@ pub fn start_line(f: &Fake, host: &str) -> Option<String> {
     let to_host = inputs
         .iter()
         .filter(|(l, _)| l.contains(&format!("{host} -- 'shed' 'connect'")));
-    let runs = to_host.flat_map(|(_, i)| i.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()));
-    let run = runs
-        .filter(|q| q["method"] == "run" && q["params"]["acp"].is_string())
-        .last()?;
+    let mut runs = to_host.flat_map(|(_, i)| i.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()));
+    let run = runs.rfind(|q| q["method"] == "run" && q["params"]["acp"].is_string())?;
     let line = run["params"]["cmd"][2].as_str()?;
     Some(line.split(" && mkdir -p .claude").next()?.to_string())
 }

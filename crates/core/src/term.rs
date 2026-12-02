@@ -102,8 +102,7 @@ impl Shed {
         self.rm(r, name).ok();
         ok
     }
-    /// The one `run` call that starts ACP lane `name`: shed builds its bridge from these typed params.
-    pub fn acp_params(&self, name: &str, labels: &[(&str, String)], cwd: &str, acp: &Acp) -> RunParams {
+    pub(crate) fn acp_params(&self, name: &str, labels: &[(&str, String)], cwd: &str, acp: &Acp) -> RunParams {
         let word = if acp.judge.is_some() { "judge" } else { &self.0.policy };
         let j = acp.judge.clone().unwrap_or_default();
         RunParams {

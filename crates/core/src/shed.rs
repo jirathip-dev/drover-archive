@@ -3,7 +3,8 @@ use crate::{Config, Ctx, Event};
 use anyhow::{anyhow, ensure, Context, Result};
 use serde_json::{json, Value};
 use shed_client::proto::{EventsParams, Hello, Input, Method, Reported, SendParams, StateParams};
-use shed_client::{Calls, Streamed};
+use shed_client::Streamed;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -88,54 +89,70 @@ fn refused(m: Method) -> impl Fn(shed_client::Error) -> anyhow::Error {
     }
 }
 
-fn client(r: &dyn Runner, p: &Path, qs: &[(Method, Value)]) -> shed_client::Shed {
+fn dial(r: &dyn Runner, p: &Path, qs: &[(Method, Value)], m: Method) -> Result<shed_client::Conn> {
     let waits: f64 = qs.iter().filter_map(|q| q.1.get("timeout")?.as_f64()).sum();
     let limit = Duration::from_secs(r.limits().shed_call_secs)
         .saturating_add(Duration::try_from_secs_f64(waits).unwrap_or_default());
-    shed_client::Shed::at(p).timeout(Some(limit))
+    let s = UnixStream::connect(p).with_context(|| format!("no shed server on {}", p.display()))?;
+    s.set_read_timeout(Some(limit))?;
+    s.set_write_timeout(Some(limit))?;
+    let c = shed_client::Conn::over(s).map_err(refused(m))?;
+    checked(c.server(), m)?;
+    Ok(c)
 }
 
 fn exchange(r: &dyn Runner, w: &Wire, qs: &[(Method, Value)]) -> Result<(Hello, Vec<Result<Value>>)> {
+    let first = qs.first().map_or(Method::Hello, |q| q.0);
     match w {
         Wire::Socket(p) => {
-            let s = client(r, p, qs);
-            let first = qs.first().map_or(Method::Hello, |q| q.0);
-            let h = s.hello().map_err(refused(first))?;
-            checked(&h, first)?;
-            let each = qs.iter().map(|(m, v)| s.call_raw(*m, v.clone()).map_err(failed));
-            Ok((h, each.collect()))
+            let mut c = dial(r, p, qs, first)?;
+            let each: Vec<_> = qs.iter().map(|(m, v)| c.call(*m, v).map_err(failed)).collect();
+            Ok((c.server().clone(), each))
         }
-        Wire::Connect => {
-            let (mut hello, mut each) = (None, vec![]);
-            for (m, v) in qs {
-                let (h, got) = once(r, (*m, v), *m)?;
-                hello = hello.or(h);
-                each.push(got);
-            }
-            Ok((hello.unwrap_or_else(Hello::ours), each))
-        }
+        Wire::Connect => once(r, qs, first).map(|(h, each)| (h.unwrap_or_else(Hello::ours), each)),
     }
 }
 
-fn once(r: &dyn Runner, (m, v): (Method, &Value), named: Method) -> Result<(Option<Hello>, Result<Value>)> {
-    let mut raw = String::new();
-    let got = shed_client::once::<_, Value>(m, v, |lines| {
-        raw = connect(r, lines).map_err(|e| std::io::Error::other(format!("{e:#}")))?;
-        Ok(raw.clone())
+fn once(r: &dyn Runner, qs: &[(Method, Value)], named: Method) -> Result<(Option<Hello>, Vec<Result<Value>>)> {
+    let ((m, v), rest) = qs.split_first().context("shed: nothing to send")?;
+    let more: String = (rest.iter().zip(3u64..))
+        .map(|((m, v), id)| json!(proto::Request::new(id, *m, v.clone())).to_string() + "\n")
+        .collect();
+    let (mut raw, mut lost) = (String::new(), None);
+    let got = shed_client::once::<_, Value>(*m, v, |lines| match connect(r, &(lines.to_owned() + &more)) {
+        Ok(o) => {
+            raw.clone_from(&o);
+            Ok(o)
+        }
+        Err(e) => {
+            lost = Some(e);
+            Err(std::io::Error::other("shed connect"))
+        }
     });
-    let first = raw
-        .lines()
-        .next()
-        .and_then(|l| serde_json::from_str::<proto::Response>(l).ok());
-    let h = first.and_then(|a| serde_json::from_value::<Hello>(a.result?).ok());
+    if let Some(e) = lost {
+        return Err(e);
+    }
+    let answers: Vec<proto::Response> = raw.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let h = answers
+        .first()
+        .and_then(|a| serde_json::from_value::<Hello>(a.result.clone()?).ok());
     if let Some(h) = &h {
         checked(h, named)?;
     }
-    match got {
-        Ok(v) => Ok((h, Ok(v))),
-        Err(e @ shed_client::Error::Rpc(_)) => Ok((h, Err(failed(e)))),
-        Err(e) => Err(e.into()),
+    let mut each = vec![match got {
+        Ok(v) => Ok(v),
+        Err(e @ shed_client::Error::Rpc(_)) => Err(failed(e)),
+        Err(e) => return Err(e.into()),
+    }];
+    for id in (3u64..).take(rest.len()) {
+        let a = answers.iter().find(|a| a.id == json!(id));
+        each.push(match a.map(|a| (&a.result, &a.error)) {
+            Some((_, Some(e))) => Err(anyhow!(e.message.clone())),
+            Some((Some(v), None)) => Ok(v.clone()),
+            _ => Err(anyhow!("shed: connection closed")),
+        });
     }
+    Ok((h, each))
 }
 
 /// Doctor's `shed` line for the server on `w`: its build and protocol against drover's minimum, `✗` under it, `!` when it does not answer; then whether a `shed` on `r`'s PATH runs, and where.
@@ -251,14 +268,10 @@ fn on_path(r: &dyn Runner) -> Option<Hello> {
 
 fn hello(r: &dyn Runner, w: &Wire, m: Method) -> Result<Hello> {
     match w {
-        Wire::Socket(p) => {
-            let h = client(r, p, &[]).hello().map_err(refused(m))?;
-            checked(&h, m)?;
-            Ok(h)
-        }
-        Wire::Connect => {
-            once(r, (Method::Hello, &json!(Hello::ours())), m).and_then(|(h, _)| h.context("shed: no hello"))
-        }
+        Wire::Socket(p) => Ok(dial(r, p, &[], m)?.server().clone()),
+        Wire::Connect => once(r, &[(Method::Hello, json!(Hello::ours()))], m)?
+            .0
+            .context("shed: no hello"),
     }
 }
 

@@ -97,7 +97,7 @@ pub struct Fake {
 impl Fake {
     pub fn reply(mut self, prefix: &str, stdout: &str) -> Self {
         if prefix == "shed agents --json" {
-            fake_shed::agents(serde_json::from_str(stdout).unwrap_or_default());
+            fake_shed::agents(&serde_json::from_str(stdout).unwrap_or_default());
         }
         self.replies.push((
             prefix.into(),

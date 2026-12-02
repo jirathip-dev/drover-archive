@@ -69,9 +69,10 @@ fn two_messages_while_a_start_is_in_flight_start_one_orchestrator_and_reach_it_i
     let lists = || b.methods().iter().filter(|m| *m == "ls").count();
     std::thread::scope(|s| {
         let a = s.spawn(|| run(&c, &r, &["thread", "say", "t1", "one"]));
-        let began =
-            (0..100).any(|_| !b.lock().parked.is_empty() || (std::thread::sleep(Duration::from_millis(100)), false).1);
-        assert!(began, "the start never reached shed");
+        let waited = b
+            .moved
+            .wait_timeout_while(b.lock(), Duration::from_secs(10), |s| s.parked.is_empty());
+        assert!(!waited.unwrap().1.timed_out(), "the start never reached shed");
         let before = lists();
         let second = s.spawn(|| run(&c, &r, &["thread", "say", "t1", "two"]));
         std::thread::sleep(Duration::from_millis(500));

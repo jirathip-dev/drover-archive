@@ -12,6 +12,7 @@ fn fleet(name: &str, host: &str, extra: &str, issues: &[&str], flags: &[&str]) -
     assert!(issues.is_empty() || run(&c, &Fake::default(), &add).0 == 0);
     let sh = FakeShed::new();
     sh.attach(&c);
+    sh.lock().prompts_work = true;
     (c, sh)
 }
 
@@ -26,26 +27,8 @@ fn fake() -> Fake {
         .reply("git -C", "")
 }
 
-struct Prompted<'a>(Fake, &'a FakeShed);
-
-impl drover::runner::Runner for Prompted<'_> {
-    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
-        let o = self.0.run(prog, args);
-        let sent = args
-            .get(1)
-            .filter(|n| prog == "shed" && args[0] == "send" && self.1.has(n));
-        if let Some(name) = sent {
-            self.1.set(name, |t| t["reported"] = json!({"state": "working"}));
-        }
-        o
-    }
-    fn sleep(&self, secs: u64) {
-        self.0.sleep(secs);
-    }
-}
-
 fn drive(c: &drover::Ctx, sh: &FakeShed) -> String {
-    let (code, out) = run(c, &Prompted(fake(), sh), &["drive"]);
+    let (code, out) = run(c, &fake(), &["drive"]);
     assert_eq!(code, 0, "{out}");
     out
 }
@@ -176,6 +159,7 @@ fn three_hosts(name: &str, needs: &[&str]) -> (drover::Ctx, FakeShed) {
     std::fs::write(c.state.with_file_name("hosts.json"), seen.to_string()).unwrap();
     let sh = FakeShed::new();
     sh.attach(&c);
+    sh.lock().prompts_work = true;
     (c, sh)
 }
 

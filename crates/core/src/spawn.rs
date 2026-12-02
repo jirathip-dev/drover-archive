@@ -588,8 +588,7 @@ pub fn unguarded(ctx: &Ctx, (profile, family, h): (&str, &str, &str), id: &str) 
     }
 }
 
-/// An ACP lane's MCP servers, sent in its `run` call: the role's servers as ACP's list (stdio, `http`, `sse`).
-pub fn acp_mcp(p: &Plan) -> Vec<Value> {
+pub(crate) fn acp_mcp(p: &Plan) -> Vec<Value> {
     let pairs = |v: &Value| -> Vec<Value> {
         let kv = v.as_object().into_iter().flatten();
         kv.map(|(k, v)| json!({"name": k, "value": v})).collect()
@@ -1628,7 +1627,13 @@ pub(crate) fn lane_admit(
     let pending = crate::drive::pending(ctx, cfg, r);
     let st = crate::events::fold_into(lanes.clone(), &pending);
     let full = || crate::queue::flight_full(ctx, events, &lanes, f, (fleet, issue));
-    let events = &[events, &pending].concat();
+    let all;
+    let events = if pending.is_empty() {
+        events
+    } else {
+        all = [events, &pending].concat();
+        &all
+    };
     let others: Vec<_> = st.values().filter(|s| s.fleet == fleet && s.issue != issue).collect();
     let building = |s: &str| s == "impl" || s.starts_with("fix");
     let pushed = crate::gh::cached_pr(ctx, fleet, issue).at("state") == "OPEN";

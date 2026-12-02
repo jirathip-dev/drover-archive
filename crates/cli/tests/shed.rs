@@ -152,21 +152,9 @@ fn spawn_fake() -> Fake {
         .reply("which shed", "/opt/shed/bin/shed\n")
 }
 
-#[test]
-fn a_lane_spawns_on_shed() {
-    let b = FakeShed::new();
-    let d = tmpdir("shed-spawn");
-    let c = ctx(&d, &shed_config(&b, ""));
-    assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
-    let settings = std::fs::read_to_string(c.config.parent().unwrap().join("claude/fleet-impl/settings.json")).unwrap();
-    let s: Value = serde_json::from_str(&settings).unwrap();
-    assert!(
-        s["hooks"]["UserPromptSubmit"].is_array() && s["hooks"]["Notification"].is_array(),
-        "{s}"
-    );
-
+fn dry_run_prints_each_call(c: &drover::Ctx, b: &FakeShed) {
     let (code, out) = run(
-        &c,
+        c,
         &Fake::default().reply("which shed", "/opt/shed/bin/shed\n"),
         &["spawn", "sendmeter", "12", "impl", "--dry-run", "--json"],
     );
@@ -194,6 +182,22 @@ fn a_lane_spawns_on_shed() {
         json!({"call": "send", "machine": null, "params": {"name": "sendmeter-impl-12", "text": "<the brief>"}})
     );
     assert_eq!(b.methods(), ["agents"], "a dry run only reads");
+}
+
+#[test]
+fn a_lane_spawns_on_shed() {
+    let b = FakeShed::new();
+    let d = tmpdir("shed-spawn");
+    let c = ctx(&d, &shed_config(&b, ""));
+    assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
+    let settings = std::fs::read_to_string(c.config.parent().unwrap().join("claude/fleet-impl/settings.json")).unwrap();
+    let s: Value = serde_json::from_str(&settings).unwrap();
+    assert!(
+        s["hooks"]["UserPromptSubmit"].is_array() && s["hooks"]["Notification"].is_array(),
+        "{s}"
+    );
+
+    dry_run_prints_each_call(&c, &b);
 
     let f = spawn_fake();
     let (code, out) = run(&c, &f, &["spawn", "sendmeter", "12", "impl"]);
@@ -1116,25 +1120,8 @@ fn at(c: &drover::Ctx, now: u64) -> drover::Ctx {
     drover::Ctx { now, ..c.clone() }
 }
 
-#[test]
-fn a_shed_acp_fleets_thread_runs_its_orchestrator_as_an_acp_session_that_sleeps_and_restarts() {
-    let b = FakeShed::new();
-    let c = acp_ctx("acp-orchestrator", &acp_config(&b.sock, "claude"));
-    assert_eq!(
-        run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Grill #12"]).1,
-        "t1\n"
-    );
-    let f = acp_fake(&["echo", "claude-agent-acp"]);
-    let cli = b.cli(&f);
-    let (code, out) = run(&c, &cli, &["thread", "say", "t1", "what should #12 cover?"]);
-    assert_eq!(
-        (code, out.as_str()),
-        (0, "t1: -> orchestrator-t1\n"),
-        "{:?}",
-        f.calls.borrow()
-    );
+fn first_say_starts_one_run(c: &drover::Ctx, b: &FakeShed, calls: &[String]) -> std::path::PathBuf {
     let dir = c.state.with_file_name("orchestrator").join("t1");
-    let calls = f.calls.borrow().clone();
     assert!(
         !calls.iter().any(|c| c.starts_with("shed ")),
         "no shed command line: {calls:?}"
@@ -1175,13 +1162,34 @@ fn a_shed_acp_fleets_thread_runs_its_orchestrator_as_an_acp_session_that_sleeps_
     );
     assert_eq!(b.sent("orchestrator-t1"), [first]);
     assert!(brief.contains("drover thread t1 (Grill #12)"), "{brief}");
-    let st = &thread_events(&c, "orchestrator-start")[0];
+    let st = &thread_events(c, "orchestrator-start")[0];
     assert_eq!(
         (st.str("runtime"), st.str("pane"), st.str("account")),
         (Some("shed-acp"), Some("orchestrator-t1"), Some("auto")),
         "no account key: auto"
     );
     assert_eq!(*st.val("confirmed"), json!(true));
+    thread
+}
+
+#[test]
+fn a_shed_acp_fleets_thread_runs_its_orchestrator_as_an_acp_session_that_sleeps_and_restarts() {
+    let b = FakeShed::new();
+    let c = acp_ctx("acp-orchestrator", &acp_config(&b.sock, "claude"));
+    assert_eq!(
+        run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Grill #12"]).1,
+        "t1\n"
+    );
+    let f = acp_fake(&["echo", "claude-agent-acp"]);
+    let cli = b.cli(&f);
+    let (code, out) = run(&c, &cli, &["thread", "say", "t1", "what should #12 cover?"]);
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "t1: -> orchestrator-t1\n"),
+        "{:?}",
+        f.calls.borrow()
+    );
+    let thread = first_say_starts_one_run(&c, &b, &f.calls.borrow());
 
     let f = acp_fake(&["echo"]);
     let cli = b.cli(&f);

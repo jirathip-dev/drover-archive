@@ -564,12 +564,16 @@ fn a_failed_delivery_shows_red_with_retry_and_retry_types_it_again() {
     assert_eq!(log.matches("\"from\":\"owner\",\"text\":\"hello\"").count(), 1, "{log}");
     let res = req(&s, "POST", "/thread", "op=retry&t=t1&n=1", &cookie, T + 20);
     assert!(body(&res).contains("nothing to retry"), "{res}");
+    shows_working(&c, &b, &cookie);
+}
+
+fn shows_working(c: &drover::Ctx, b: &FakeShed, cookie: &str) {
     b.set("orchestrator-t1", |t| {
         t["reported"] = serde_json::json!({"state": "working"});
     });
     let none = Fake::default();
     let busy = b.on(&none);
-    let page = chat(&Server::new(&c, &busy, Some(ADDR.into())), &cookie, T + 30);
+    let page = chat(&Server::new(c, &busy, Some(ADDR.into())), cookie, T + 30);
     let t1 = thread(&page, "t1");
     assert_eq!((&t1["state"], &t1["since"]), (&json!("working"), &json!(T)), "{t1}");
 }

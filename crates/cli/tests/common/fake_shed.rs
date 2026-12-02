@@ -51,12 +51,16 @@ pub struct State {
     pub ran: Vec<String>,
     /// What `agents` answers (default: claude-acp on `claude-acp`).
     pub agents: Option<Value>,
+    /// A prompt to a terminal with no reported state leaves it `working` (else its turn ends at once).
+    pub prompts_work: bool,
 }
 
-thread_local!(static SHEDS: std::cell::RefCell<(Option<Value>, Vec<Arc<Mutex<State>>>)> = std::cell::RefCell::default());
+type Sheds = (Option<Value>, Vec<Arc<Mutex<State>>>);
+
+thread_local!(static SHEDS: std::cell::RefCell<Sheds> = std::cell::RefCell::default());
 
 /// The agent list a test scripted (`Fake::reply("shed agents --json", …)`): every server this thread started answers `agents` with it.
-pub fn agents(list: Value) {
+pub fn agents(list: &Value) {
     SHEDS.with(|s| {
         let mut s = s.borrow_mut();
         s.0 = Some(list.clone());
@@ -451,6 +455,7 @@ fn conn(c: UnixStream, st: &Mutex<State>, moved: &Condvar) {
         let mut s = st.lock().unwrap();
         if held(&mut s) {
             s.parked.push(q.method.clone());
+            moved.notify_all();
         }
         drop(moved.wait_while(s, held).unwrap());
         writeln!(w, "{}", answer(st, &q)).unwrap();
@@ -480,6 +485,38 @@ fn kill_fault(name: &str, st: &mut State) -> Result<(), RpcError> {
     Ok(())
 }
 
+fn run(name: String, p: &Value, st: &mut State) -> Result<Value, RpcError> {
+    if let Some(why) = st.run_errors.pop_front() {
+        return Err(RpcError::new(ErrorCode::Io, why));
+    }
+    let t = json!({"name": name, "labels": p["labels"], "cwd": p["cwd"], "cmd": p["cmd"], "keep": p["keep"],
+        "state": "running", "exit": null, "pid": 9, "acp": p["acp"]});
+    st.terms.insert(name, t.clone());
+    if st.adapters && p["acp"].is_string() && p["cmd"].as_array().is_some_and(|c| !c.is_empty()) {
+        let out = adapter(p);
+        st.ran.push(out);
+    }
+    Ok(t)
+}
+
+fn login(p: &Value, terms: &mut BTreeMap<String, Value>) -> Value {
+    let pane = format!(
+        "login-{}-{}",
+        p["provider"].as_str().unwrap_or_default(),
+        p["name"].as_str().unwrap_or_default()
+    );
+    terms.insert(pane.clone(), json!({"name": pane, "labels": {}, "cwd": "/", "cmd": [], "keep": false, "state": "running", "exit": null, "pid": 9, "redacted": true}));
+    json!({"terminal": pane})
+}
+
+fn history(p: &Value, t: &Value) -> Value {
+    let before = p["before"].as_u64().unwrap_or(u64::MAX);
+    let kept = t["events"].as_array().cloned().unwrap_or_default();
+    let all: Vec<&Value> = kept.iter().filter(|e| e["seq"].as_u64() < Some(before)).collect();
+    let n = p["n"].as_u64().map_or(all.len(), |n| usize::try_from(n).unwrap());
+    json!({"text": "", "events": all[all.len().saturating_sub(n)..], "cursor": {"seq": 0, "screen": 0}})
+}
+
 fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
     if st.missing.iter().any(|x| x == m) {
         return Err(RpcError::new(ErrorCode::MethodNotFound, m));
@@ -491,20 +528,7 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
     let gone = || RpcError::new(ErrorCode::NoSuchTerminal, &name);
     let terms = &mut st.terms;
     match m {
-        "run" if !st.run_errors.is_empty() => {
-            let why = st.run_errors.pop_front().unwrap_or_default();
-            Err(RpcError::new(ErrorCode::Io, why))
-        }
-        "run" => {
-            let t = json!({"name": name, "labels": p["labels"], "cwd": p["cwd"], "cmd": p["cmd"], "keep": p["keep"],
-                "state": "running", "exit": null, "pid": 9, "acp": p["acp"]});
-            terms.insert(name, t.clone());
-            if st.adapters && p["acp"].is_string() && p["cmd"].as_array().is_some_and(|c| !c.is_empty()) {
-                let out = adapter(p);
-                st.ran.push(out);
-            }
-            Ok(t)
-        }
+        "run" => run(name, p, st),
         "agents" => Ok(st
             .agents
             .clone()
@@ -513,31 +537,18 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
         "ls" => Ok(json!(terms.values().collect::<Vec<_>>())),
         "events" => Ok(json!({})),
         "account.ls" => Ok(json!(st.accounts)),
-        "account.login" => {
-            let pane = format!(
-                "login-{}-{}",
-                p["provider"].as_str().unwrap_or_default(),
-                p["name"].as_str().unwrap_or_default()
-            );
-            terms.insert(pane.clone(), json!({"name": pane, "labels": {}, "cwd": "/", "cmd": [], "keep": false, "state": "running", "exit": null, "pid": 9, "redacted": true}));
-            Ok(json!({"terminal": pane}))
-        }
+        "account.login" => Ok(login(p, terms)),
         _ if !terms.contains_key(&name) => Err(gone()),
         "get" => Ok(terms[&name].clone()),
-        "read" if p["events"] == true && terms[&name]["acp"].is_string() => {
-            let before = p["before"].as_u64().unwrap_or(u64::MAX);
-            let kept = terms[&name]["events"].as_array().cloned().unwrap_or_default();
-            let all: Vec<&Value> = kept.iter().filter(|e| e["seq"].as_u64() < Some(before)).collect();
-            let n = p["n"].as_u64().map_or(all.len(), |n| usize::try_from(n).unwrap());
-            Ok(json!({"text": "", "events": all[all.len().saturating_sub(n)..], "cursor": {"seq": 0, "screen": 0}}))
-        }
+        "read" if p["events"] == true && terms[&name]["acp"].is_string() => Ok(history(p, &terms[&name])),
         "read" => Ok(json!({
             "text": terms[&name]["text"].as_str().map_or(format!("screen of {name}"), String::from),
             "cursor": {"seq": 0, "screen": 0},
         })),
         "send" if p["text"].as_str().is_some_and(|t| t.starts_with("\x1e{\"prompt\"")) => {
             let t = terms.get_mut(&name).unwrap();
-            if let Some(was) = t.as_object_mut().unwrap().remove("was") {
+            let was = t.as_object_mut().unwrap().remove("was");
+            if let Some(was) = was.filter(|w| !st.prompts_work || !w.is_null()) {
                 t["reported"] = was;
             }
             Ok(json!({}))
@@ -647,7 +658,7 @@ pub struct Cli<'a> {
 }
 
 impl FakeShed {
-    /// Runner `f`, with this server running each ACP `run`'s adapter (`Cli::out`); a second of its `sleep` waits 10 ms, so a call this server answers on another thread can land.
+    /// Runner `f`, with this server running each ACP `run`'s adapter (`Cli::out`).
     pub fn cli<'a>(&self, f: &'a Fake) -> Cli<'a> {
         self.lock().adapters = true;
         Cli {
@@ -670,7 +681,6 @@ impl Runner for Cli<'_> {
     }
     fn sleep(&self, secs: u64) {
         self.f.sleep(secs);
-        std::thread::sleep(std::time::Duration::from_millis(10 * secs));
     }
 }
 

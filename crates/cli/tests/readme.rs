@@ -128,13 +128,11 @@ fn quick_start_runs_as_written() {
     let block = text.split("```sh\n").nth(1).unwrap().split("```").next().unwrap();
     let home = common::tmpdir("readme-quick-start");
     let bindir = Path::new(BIN).parent().unwrap();
-    let shed = home.join("bin/shed");
-    std::fs::create_dir_all(shed.parent().unwrap()).unwrap();
-    let script = "#!/bin/sh\ncase \"$*\" in\n'help run') echo '--meta <JSON>';;\n\
-'agents --json') echo '[{\"id\": \"claude-acp\", \"cmd\": [\"claude-acp\"]}]';;\nesac\n";
-    std::fs::write(&shed, script).unwrap();
-    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-    std::fs::set_permissions(&shed, mode).unwrap();
+    let server = common::FakeShed::new();
+    for at in [home.join("Library/Caches/shed"), home.join("run")] {
+        std::fs::create_dir_all(&at).unwrap();
+        std::os::unix::fs::symlink(&server.sock, at.join("shed.sock")).unwrap();
+    }
     let path = format!(
         "{}:{}/bin:{}",
         bindir.display(),
@@ -144,6 +142,7 @@ fn quick_start_runs_as_written() {
     let cmd = |prog: &str| {
         let mut c = Command::new(prog);
         c.env("HOME", &home).env("DROVER_HOME", &home).env("PATH", &path);
+        c.env("XDG_RUNTIME_DIR", home.join("run"));
         for k in [
             "FLEET_CONFIG",
             "FLEET_STATE",
