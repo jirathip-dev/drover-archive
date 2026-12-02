@@ -21,11 +21,6 @@ fn lane_labels() -> Value {
     json!({"fleet": "sendmeter", "issue": "12", "role": "impl", "harness": "claude"})
 }
 
-fn spawned(c: &drover::Ctx) {
-    let sp = json!({"role": "impl", "agent": "sendmeter-impl-12", "branch": "issue-12"});
-    drover::events::append(&c.state, &Event::new(c.now - 60, "sendmeter", Some(12), "spawn", sp)).unwrap();
-}
-
 #[test]
 fn every_adapter_call_is_a_shed_request() {
     let b = FakeShed::new();
@@ -671,7 +666,17 @@ fn an_acp_lanes_state_follows_its_turn_events() {
     assert!(cfg.runtime.is_none(), "no global runtime: the fleet's own");
     let sh = cfg.shed_for("sendmeter").unwrap();
     assert_eq!((sh.acp.as_deref(), sh.policy.as_str()), (Some("claude-acp"), "allow"));
-    spawned(&c);
+    drover::events::append(
+        &c.state,
+        &Event::new(
+            c.now - 60,
+            "sendmeter",
+            Some(12),
+            "spawn",
+            json!({"role": "impl", "agent": "sendmeter-impl-12", "branch": "issue-12"}),
+        ),
+    )
+    .unwrap();
     assert_eq!(
         drover::session::stamp::intake(&c, &cfg, &drover::runner::Real, &cfg.shed().unwrap().wire).unwrap(),
         4
@@ -771,7 +776,17 @@ fn drive_logs_sheds_state_changes_since_its_last_pass() {
     let d = tmpdir("shed-drive");
     let c = ctx(&d, &shed_config(&b, ""));
     std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
-    spawned(&c);
+    drover::events::append(
+        &c.state,
+        &Event::new(
+            c.now - 60,
+            "sendmeter",
+            Some(12),
+            "spawn",
+            json!({"role": "impl", "agent": "sendmeter-impl-12", "branch": "issue-12"}),
+        ),
+    )
+    .unwrap();
     let cfg = drover::config::Config::load(&c.config).unwrap();
     assert_eq!(
         drover::session::stamp::intake(&c, &cfg, &drover::runner::Real, &b.shed().wire).unwrap(),
