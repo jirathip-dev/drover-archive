@@ -252,3 +252,37 @@ fn an_in_flight_cap_hold_reason_is_recomputed_on_the_next_pass() {
         "{out}\n{waiting}"
     );
 }
+
+fn serial_held(name: &str, queued: &[&str]) -> drover::Ctx {
+    let g = "\n[[fleet.a.serial]]\nname = \"g\"\npaths = [\"x/**\"]\nmax = 1\n";
+    let fleets = [capped("a", g), fleet("b")].concat();
+    let total = queued.len() + 1;
+    let limits = format!("max_in_flight_total = {total}\nfleet_priority = [\"a\"]");
+    let c = setup_with(name, &fleets, &limits);
+    building(&c, "a", &[1]);
+    ev(&c, "a", 1, "serial-joined", json!({"group": "g"}));
+    let args = [&["queue", "a", "add", "--serial"][..], queued].concat();
+    assert_eq!(run(&c, &Fake::default(), &args).0, 0);
+    c
+}
+
+#[test]
+fn a_higher_ranked_fleets_serial_held_start_leaves_the_free_slot_to_the_next_fleet() {
+    let c = serial_held("total-serial", &["2"]);
+    let (code, out) = run(&c, &fake(), &["spawn", "a", "2", "impl"]);
+    assert!(code == 3 && out.contains("REFUSED SERIAL_BUSY"), "{out}");
+    queue(&c, "b", "5");
+    let (code, out) = run(&c, &fake(), &["spawn", "b", "5", "impl"]);
+    assert_eq!((code, state_of(&c, "b", 5)), (0, "impl".into()), "{out}");
+}
+
+#[test]
+fn a_higher_ranked_fleet_with_room_but_nothing_startable_holds_back_no_free_slot() {
+    let c = serial_held("total-room", &["2", "3"]);
+    queue(&c, "b", "5");
+    queue(&c, "b", "6");
+    for n in [5, 6] {
+        let (code, out) = run(&c, &fake(), &["spawn", "b", &n.to_string(), "impl"]);
+        assert_eq!((code, state_of(&c, "b", n)), (0, "impl".into()), "{out}");
+    }
+}
