@@ -1045,11 +1045,3 @@ pub fn hook_with(d: &Path, vars: &[(&str, &str)], tool: &str, input: &serde_json
 pub fn config_sha(c: &Ctx) -> String {
     drover::devices::sha256(&std::fs::read(&c.config).unwrap())
 }
-
-/// `iostat -n 0 -c 2 -w 1`'s output whose last second had `idle` percent of the CPUs idle.
-pub fn iostat(idle: u32) -> String {
-    format!(
-        "      cpu    load average\n us sy id   1m   5m   15m\n 40 20 40  1 1 1\n 50 {} {idle}  1 1 1\n",
-        50 - idle.min(50)
-    )
-}
