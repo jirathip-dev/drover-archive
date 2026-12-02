@@ -292,5 +292,8 @@ fn red_at_the_same_check_after_two_ci_red_fix_rounds_is_stuck() {
         "{nh:?}"
     );
     assert_eq!(all.iter().filter(|e| e.kind == "ci-red-fix").count(), 3);
-    assert!(started("sendmeter-rev-12").is_empty());
+    assert!(
+        started("sendmeter-rev-12").is_empty(),
+        "a stuck red head is never reviewed"
+    );
 }

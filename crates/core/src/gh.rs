@@ -676,8 +676,7 @@ pub fn missing(x: &Ctx, r: Option<&dyn Runner>, c: &Config, k: (&str, u64), e: &
     Some(broken.map_or_else(missing, |w| format!("CI broken: {w} did not start")))
 }
 
-/// The PR view as `waiting` reads it: `land::mark`'s landing, and `ciMissing` when its head has no checks `ci_start_minutes` after the push.
-pub fn mark_view(x: &Ctx, c: &Config, f: &Fleet, k: (&str, u64), e: &[Event], pr: &mut Value) {
+pub(crate) fn mark_view(x: &Ctx, c: &Config, f: &Fleet, k: (&str, u64), e: &[Event], pr: &mut Value) {
     crate::land::mark(x, None, f, k, e, pr);
     if unstarted(x.now, c.limits.ci_start_minutes * 60, k, e, pr) {
         pr.put("ciMissing", Value::Bool(true));

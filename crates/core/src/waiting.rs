@@ -100,10 +100,8 @@ pub fn fix_done<'a>(events: &'a [Event], f: &str, n: u64) -> Option<&'a Event> {
 
 /// A gone impl/fix lane's wait (`lane gone, no push: respawning impl`); drive respawns no more often than this.
 pub const NO_PUSH: &str = ", no push: ";
-/// A new push held from review until CI at its head is done (#2161).
-pub const WAITING_CI: &str = "waiting CI";
-/// A new push whose CI is red at its head: drive starts a fix round with the failed logs, no review.
-pub const CI_RED: &str = "CI red at ";
+pub(crate) const WAITING_CI: &str = "waiting CI";
+pub(crate) const CI_RED: &str = "CI red at ";
 const HELD_UNTIL: &str = "held until ";
 const BLOCKED_BY: &str = "blocked by ";
 
