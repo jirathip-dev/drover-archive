@@ -859,7 +859,7 @@ fn a_merge_appends_each_follow_up_once_to_the_fleet_digest_and_queues_nothing() 
     );
     let (exit, out) = run(&c, &r, &["merge", "sendmeter", "12"]);
     assert_eq!(exit, 0, "{out}");
-    assert!(out.contains("follow-ups: 2 lines to sendmeter#77"), "{out}");
+    assert!(out.contains("follow-ups: 1 lines to sendmeter#77"), "{out}");
     let calls = r.calls.borrow();
     assert!(!calls.iter().any(|c| c.starts_with("gh issue create")), "{calls:?}");
     let edits: Vec<&String> = calls.iter().filter(|c| c.starts_with("gh issue edit")).collect();
@@ -869,9 +869,12 @@ fn a_merge_appends_each_follow_up_once_to_the_fleet_digest_and_queues_nothing() 
         e.starts_with("gh issue edit 77 -R jirathip-dev/sendmeter --body "),
         "{e}"
     );
-    let new = "- [ ] [tests] src/a.rs:3: no edge case (from #12 PR #34 at 1111111, 1970-01-12)\n\
-- [ ] [style] src/b.rs:9: long fn (from #12 PR #34 at 1111111, 1970-01-12)\n";
+    let new = "- [ ] [tests] src/a.rs:3: no edge case (from #12 PR #34 at 1111111, 1970-01-12)\n";
     assert!(e.contains(&format!("Dropped: 2\n\n{old}\n{new}")), "{e}");
+    assert!(
+        !e.contains("[style]") && !e.contains("[fmt]"),
+        "a layout follow-up is never filed: {e}"
+    );
     assert!(!e.contains("README.md"), "filed once at this head already: {e}");
     let all = read(&c.state).unwrap();
     assert_eq!(drover::queue::replay(&all, "sendmeter").len(), 0);
@@ -879,7 +882,7 @@ fn a_merge_appends_each_follow_up_once_to_the_fleet_digest_and_queues_nothing() 
         .iter()
         .filter(|e| e.kind == "follow-up-filed" && e.str("pr") == Some("34"))
         .collect();
-    assert_eq!(logged.len(), 2);
+    assert_eq!(logged.len(), 1);
     assert!(logged.iter().all(|e| e.data["digest"] == 77), "{logged:?}");
     assert_eq!(fold(&all)[&("sendmeter".to_string(), 12)].state, "merged");
 }
@@ -889,7 +892,7 @@ fn pass_with_follow_ups(d: &std::path::Path, c: &drover::Ctx) {
     append(&c.state, &Event::new(15, "sendmeter", Some(12), "spawn", rev)).unwrap();
     let file = d.join("verdict.md");
     let body = "PASS\n\n- follow-up [tests] src/a.rs:3: no edge case\n- follow-up [style] src/b.rs:9: long fn\n\
-- follow-up [docs] README.md:1: stale line\n";
+- follow-up [fmt] src/c.rs:2: odd import order\n- follow-up [docs] README.md:1: stale line\n";
     std::fs::write(&file, body).unwrap();
     let args = [
         "verdict",

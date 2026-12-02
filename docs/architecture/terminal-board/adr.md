@@ -18,13 +18,13 @@ How does a terminal draw every screen the phone draws, run every action they off
 
 ## Where it stands
 
-- `crates/server/src/screens.rs:1439` builds every screen from a path and a query. `crates/server/src/screens.rs:1683`
+- crates/server/src/screens.rs:1439 builds every screen from a path and a query. crates/server/src/screens.rs:1683
   runs every action. Both are private methods of `Server`, reached only through HTTP text
-  (`crates/server/src/screens.rs:1625`).
+  (crates/server/src/screens.rs:1625).
 - `Server` needs no socket: `crates/server/src/serve.rs:746` makes one from a context and a runner, and the static
   export already uses one that never listens.
 - The permission check, the `later` and host actions and the reply's status sit inline in the HTTP arm
-  (`crates/server/src/screens.rs:1648`), so nothing else can run "the same handler" today.
+  (crates/server/src/screens.rs:1648), so nothing else can run "the same handler" today.
 - A stream (`crates/server/src/serve/hub.rs:361`) waits on the hub (#1372): one publisher rebuilds each held
   screen once per change and hands every stream holding it the difference.
 - The snapshot the screens replay is taken by the timer's fast step, not by serve.
@@ -32,7 +32,7 @@ How does a terminal draw every screen the phone draws, run every action they off
   line. It depends on core only. Its two-press panel calls core's `answer` and `card::settle` directly.
 - `web/src/blocks.ts` is the phone's renderer: one function per block type. `header-strip` and `menu-row` are places
   from the manifest, not blocks; `toggle`, `picker` and `secret` are form fields; `diagram` has no phone renderer.
-- `crates/server/src/screens.rs` is 1,990 lines of the 2,000 a file may have.
+- crates/server/src/screens.rs is 1,990 lines of the 2,000 a file may have.
 
 ## Options
 

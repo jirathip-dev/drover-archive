@@ -524,7 +524,7 @@ fn login_token(r: &dyn Runner, host: Option<&str>) -> Option<String> {
     ))
 }
 
-const SERVE_ADDR: &str = "127.0.0.1:7777";
+pub(crate) const SERVE_ADDR: &str = "127.0.0.1:7777";
 
 /// Doctor's serve rows that fail, for `drover chat`'s top line; none while serve is up.
 pub fn serve_down(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Vec<String> {

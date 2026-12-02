@@ -456,6 +456,55 @@ pub fn sock_owner(sock: &Path, secs: u64) -> Option<u32> {
     line.trim().strip_prefix("pid ")?.parse().ok()
 }
 
+fn serve_port(exe: &str, args: &[&str]) -> Option<u16> {
+    let ours = |a: &str| {
+        let name = Path::new(a).file_name().and_then(|n| n.to_str()).unwrap_or(a);
+        name.starts_with("drover")
+            || name.starts_with("herdsman")
+            || Path::new(exe).file_name().and_then(|n| n.to_str()) == Some(name)
+    };
+    let at = args.windows(2).position(|p| matches!(p, [d, "serve"] if ours(d)))?;
+    let rest = args.get(at + 2..)?;
+    if rest.first().is_some_and(|a| !a.starts_with('-')) || rest.contains(&"--export") {
+        return None;
+    }
+    let addr = rest.windows(2).find_map(|p| match p {
+        ["--addr", a] => Some(*a),
+        _ => None,
+    });
+    let addr = addr.or_else(|| rest.iter().find_map(|a| a.strip_prefix("--addr=")));
+    addr.unwrap_or(crate::doctor::SERVE_ADDR)
+        .rsplit_once(':')?
+        .1
+        .parse()
+        .ok()
+}
+
+enum Stopped {
+    Term,
+    Kill,
+    Alive,
+}
+
+fn stop(r: &dyn Runner, pid: &str, secs: u64) -> Stopped {
+    let alive = |s: String| !s.trim().is_empty() && !s.trim().starts_with('Z');
+    let gone = || !ok(r, "ps", &["-o", "stat=", "-p", pid]).is_ok_and(alive);
+    ok(r, "kill", &["-TERM", pid]).ok();
+    for _ in 0..secs.max(1) {
+        if gone() {
+            return Stopped::Term;
+        }
+        r.sleep(1);
+    }
+    ok(r, "kill", &["-KILL", pid]).ok();
+    r.sleep(1);
+    if gone() {
+        Stopped::Kill
+    } else {
+        Stopped::Alive
+    }
+}
+
 pub(crate) fn stop_extra_serves(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<()> {
     let mut ports = std::collections::BTreeMap::<u16, Vec<u32>>::new();
     for l in ok(r, "ps", &["-Ao", "pid=,args="]).unwrap_or_default().lines() {
@@ -463,13 +512,7 @@ pub(crate) fn stop_extra_serves(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Resu
         let Some(pid) = w.next().and_then(|p| p.parse().ok()) else {
             continue;
         };
-        let w: Vec<&str> = w.collect();
-        let serve = w.windows(2).any(|p| matches!(p, [d, "serve"] if d.ends_with("drover")));
-        let port = w.windows(2).find_map(|p| match p {
-            ["--addr", a] => a.rsplit_once(':')?.1.parse().ok(),
-            _ => None,
-        });
-        if let Some(port) = port.filter(|_| serve) {
+        if let Some(port) = serve_port(&ctx.exe, &w.collect::<Vec<_>>()) {
             ports.entry(port).or_default().push(pid);
         }
     }
@@ -482,10 +525,15 @@ pub(crate) fn stop_extra_serves(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Resu
             continue;
         }
         let extra: Vec<u32> = pids.into_iter().filter(|p| *p != kept).collect();
+        let (mut killed, mut alive) = (vec![], vec![]);
         for p in &extra {
-            ok(r, "kill", &[&p.to_string()]).ok();
+            match stop(r, &p.to_string(), cfg.limits.serve_stop_secs) {
+                Stopped::Term => {}
+                Stopped::Kill => killed.push(*p),
+                Stopped::Alive => alive.push(*p),
+            }
         }
-        let d = json!({"port": port, "kept": kept, "pids": extra});
+        let d = json!({"port": port, "kept": kept, "pids": extra, "killed": killed, "alive": alive});
         emit(
             &ctx.state,
             cfg,
@@ -537,4 +585,25 @@ pub fn paused_line(r: &dyn Runner, events: &[Event]) -> Option<String> {
     Some(format!(
         "! self-update — paused since {at} → drover self-update --resume"
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::serve_port;
+
+    fn port(line: &str) -> Option<u16> {
+        serve_port("/opt/x/drv", &line.split_whitespace().collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_serve_is_counted_by_any_drover_name_and_its_default_or_given_port() {
+        assert_eq!(port("drover serve"), Some(7777));
+        assert_eq!(port("/a/drover-aarch64 serve --read-only"), Some(7777));
+        assert_eq!(port("/b/drv serve --addr 0.0.0.0:7787"), Some(7787));
+        assert_eq!(port("herdsman serve --addr=127.0.0.1:9"), Some(9));
+        assert_eq!(port("drover serve devices"), None);
+        assert_eq!(port("drover serve --export /x"), None);
+        assert_eq!(port("vim serve --addr 1:2"), None);
+        assert_eq!(port("drover check"), None);
+    }
 }

@@ -91,6 +91,46 @@ fn a_fail_blocking_on_the_done_gates_paperwork_is_refused_naming_it() {
 }
 
 #[test]
+fn a_pass_with_a_formatter_reflow_note_is_refused_naming_it() {
+    let (c, d) = fixture("form-reflow", "");
+    let file = d.join("verdict.md");
+    let sha = "a".repeat(40);
+    let args = [
+        "verdict",
+        "sendmeter",
+        "12",
+        "PASS",
+        "--sha",
+        &sha,
+        "--file",
+        &file.to_string_lossy(),
+    ];
+    for line in [
+        "- follow-up [format] src/x.rs:3: unrelated reflow of the match arms",
+        "- non-blocking [fmt] src/x.rs:3: whitespace-only hunk",
+        "- follow-up [style] src/x.rs:3: rewrap of a long call",
+    ] {
+        std::fs::write(
+            &file,
+            format!("PASS\n\n{line}\n- follow-up [tests] src/y.rs:1: no edge case\n"),
+        )
+        .unwrap();
+        let (code, out) = run(&c, &Fake::default().reply("gh api", &sha), &args);
+        assert_eq!(code, 3, "{line}: {out}");
+        assert!(
+            out.contains("REFUSED PAPERWORK: `[f") || out.contains("REFUSED PAPERWORK: `[s"),
+            "{out}"
+        );
+        assert!(!out.contains("no edge case"), "only the layout line is named: {out}");
+    }
+    assert_eq!(logged(&c, "verdict"), 0);
+    std::fs::write(&file, "PASS\n\n- follow-up [style] src/x.rs:3: a long fn\n").unwrap();
+    let (code, out) = run(&c, &Fake::default().reply("gh api", &sha), &args);
+    assert_eq!(code, 0, "a style note naming no layout is fine: {out}");
+    assert_eq!(logged(&c, "verdict"), 1);
+}
+
+#[test]
 fn an_all_form_fail_is_not_counted() {
     let (c, d) = fixture("form-all", "");
     let out = verdict(&c, &d, 'a', FORM);

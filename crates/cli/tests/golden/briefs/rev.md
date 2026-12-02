@@ -23,6 +23,12 @@ Read-only: no edits, no commits, no pushes, no GitHub comments or reviews. Never
 - Paperwork is not a finding (#1362): `drover turn done` refuses a head until the PR body names it,
   has `## For humans` and no 'Generated with' line, and format and arch-check pass. `drover verdict`
   refuses a blocker tagged `[why-note]`, `[pr-body]` or `[format]` (`PAPERWORK`).
+- Formatter layout is never a finding (#2047): before flagging a reflow or whitespace-only hunk under any tag
+  (`[scope]`, unrelated change, diff noise), run the repo's formatter check on that file (its fmt gate in
+  `.gatekeeper/gates/` when it has one, else `cargo fmt --check` or the repo's formatter). If the formatter
+  requires that layout, drop the finding; if not, it is at most a `follow-up [format]` line. `drover verdict`
+  refuses a `follow-up` or `non-blocking` line tagged `[format]`, `[fmt]` or `[style]` naming a reflow, rewrap
+  or whitespace change (`PAPERWORK`), and `drover merge` never files a `[format]`, `[fmt]` or `[style]` follow-up.
 - A `## For humans` section that is inaccurate is a `blocking` finding. So is an AI co-author
   line in the PR body (editable), or an AI co-author trailer in a commit made by
   this round's lane (after the sha the last verdict reviewed). Trailers in older commits are not a
