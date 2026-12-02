@@ -120,6 +120,17 @@ pub fn run(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, (old, new): (&str, &s
             "state.db: {strays} stray events under the repo's name {new} join {new}"
         ));
     }
+    let clash: Vec<u64> = (states.keys())
+        .filter(|(f, n)| f == new && states.contains_key(&(old.to_string(), *n)))
+        .map(|k| k.1)
+        .collect();
+    if !clash.is_empty() {
+        let ns: Vec<String> = clash.iter().map(|n| format!("#{n}")).collect();
+        lines.push(format!(
+            "state.db: stray rows under {new} dropped, {old}'s win: {}",
+            ns.join(", ")
+        ));
+    }
     let secrets: std::collections::BTreeSet<&str> = mine
         .iter()
         .filter(|e| e.kind == "secret-set")
@@ -147,7 +158,7 @@ pub fn run(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, (old, new): (&str, &s
         new,
         None,
         "fleet-renamed",
-        json!({"old": old, "new": new, "by": "owner"}),
+        json!({"old": old, "new": new, "by": "owner", "dropped": clash}),
     );
     let done = crate::db::rename_fleet(&ctx.state, (old, new), &ev, &bak.join("state.db"), || {
         moves.iter().try_for_each(|(a, b)| std::fs::rename(a, b))?;
