@@ -5,7 +5,7 @@ this file is on staging when its lane starts. Redrawn here over #1342's typed bu
 
 ## Where it stands (origin/staging d989c5be)
 
-- `crates/server/src/screens.rs` is 1,985 lines under a 2,000-line limit. It holds most screens' builders and two
+- crates/server/src/screens.rs is 1,985 lines under a 2,000-line limit. It holds most screens' builders and two
   `match` lists in `impl Server`: `build_screen` (19 route arms) and `action` (the handlers of 34 actions; 170 lines,
   over the 150 limit, held by the baseline). 27 of its 52 PRs add or change an arm of one.
 - Seven sibling files are mounted with `#[path]`: `screens_lanes.rs`, `screens_fleets.rs`, `screens_hosts.rs`,
@@ -177,7 +177,7 @@ The order of `AREAS` decides nothing: no two areas take the same route, and the 
 
 ## Consequences
 
-- `crates/server/src/screens.rs` no longer exists and leaves the list at the next daily store after #1556 merges.
+- crates/server/src/screens.rs no longer exists and leaves the list at the next daily store after #1556 merges.
 - A new screen or action edits one area's file. The busiest area (the queue's) had 16 of the 52 PRs.
 - The move adds import lines and eight area tables: `src/` net about +150. The baseline loses `screens.rs:action 170`.
 - A fleet's serial group that names the old screens path matches nothing afterwards; the new folder is under

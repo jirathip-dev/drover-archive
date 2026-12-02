@@ -118,6 +118,17 @@ fn briefs_carry_the_test_antipatterns() {
 }
 
 #[test]
+fn the_rev_brief_says_formatter_layout_is_never_a_finding() {
+    let rev = brief("fmt-rev", "12", "rev", false, false);
+    assert!(
+        rev.contains("Formatter layout is never a finding (#2047)")
+            && rev.contains("run the repo's formatter check on that file")
+            && rev.contains("If the formatter\n  requires that layout, drop the finding"),
+        "{rev}"
+    );
+}
+
+#[test]
 fn only_a_repro_issues_briefs_carry_the_repro_steps() {
     let (imp, rev) = (
         brief("r-impl-repro", "12", "impl", false, false),

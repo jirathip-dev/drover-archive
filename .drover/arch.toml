@@ -268,7 +268,13 @@ reason = "#1786: an epic starts nothing: it reads states and closes its parent"
 
 [[ban]]
 pattern = "json!"
-paths = ["crates/server/src/screens.rs", "crates/server/src/screens_kit.rs", "crates/server/src/screens_lanes.rs", "crates/server/src/screens_epics.rs", "crates/server/src/serve/chat.rs"]
+paths = ["crates/server/src/serve/screens/**", "crates/server/src/serve/kit.rs", "crates/server/src/serve/chat.rs"]
+except = [
+    "crates/server/src/serve/screens/fleets.rs",
+    "crates/server/src/serve/screens/hosts.rs",
+    "crates/server/src/serve/screens/local.rs",
+    "crates/server/src/serve/screens/cards/later.rs",
+]
 reason = "#1342 (q2063): screens are built through blocks' typed kinds and ops, never a hand-written json! literal"
 
 [[ban]]
@@ -392,8 +398,22 @@ reason = "#1318 (q2044): tokio is serve's and service's transport; core and sys 
 [[ban]]
 pattern = ".build_screen("
 paths = ["crates/server/src/**"]
-except = ["crates/server/src/serve/hub.rs", "crates/server/src/screens.rs", "crates/server/src/screens_local.rs"]
+except = [
+    "crates/server/src/serve/hub.rs",
+    "crates/server/src/serve/screens/mod.rs",
+    "crates/server/src/serve/screens/places.rs",
+    "crates/server/src/serve/screens/local.rs",
+]
 reason = "#1318: a screen is built once per change by the hub (serve/hub.rs); a request and a stream read its cache"
+
+[[size]]
+paths = ["crates/server/src/serve/screens/mod.rs"]
+max_file_lines = 300
+
+[[ban]]
+pattern = '"/screens/'
+paths = ["crates/server/src/serve/screens/mod.rs"]
+reason = "#1911: a route is matched in its area's file (crates/server/src/serve/screens/<area>.rs), never in the router"
 
 [[ban]]
 pattern = ".gatekeeper/run"

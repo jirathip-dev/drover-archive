@@ -592,17 +592,24 @@ fn mark(dev: u64) -> Option<std::path::PathBuf> {
     )
 }
 
+fn home_disk() -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    static DEV: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *DEV.get_or_init(|| Some(std::fs::metadata(crate::config::env_os("HOME")?).ok()?.dev()))
+}
+
 fn is_sick(l: &Limits, dev: u64) -> bool {
     let sick_for = Duration::from_secs(l.disk_sick_secs);
     let fresh = |t: std::time::SystemTime| t.elapsed().is_ok_and(|e| e < sick_for);
     dev != 0
+        && Some(dev) != home_disk()
         && (sick().get(&dev).is_some_and(|t| t.elapsed() < sick_for)
             || mark(dev)
                 .and_then(|p| p.metadata().ok()?.modified().ok())
                 .is_some_and(fresh))
 }
 
-/// Mark the disk `dir`'s last probe named as hung for `disk_sick_secs` (a call on it ran out of time).
+/// Mark the disk `dir`'s last probe named as hung for `disk_sick_secs` (a call on it ran out of time); the disk holding `$HOME` never counts as hung.
 pub fn sicken(dir: &str) {
     use std::sync::atomic::Ordering::Relaxed;
     let dev = probes().get(dir).map_or(0, |p| p.dev.load(Relaxed));

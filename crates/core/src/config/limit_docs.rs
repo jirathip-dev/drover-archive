@@ -281,6 +281,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "the pause between polls of a child process or disk probe",
     ),
     (
+        "heavy_poll_millis",
+        "a command waiting for a taken heavy slot looks at the line again after `poll_millis`, doubling each time up to this",
+    ),
+    (
         "hold_sample_secs",
         "`drover hold` at the front of the heavy line samples the host's admission this often, and a running gate check its host's load",
     ),
@@ -341,6 +345,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     (
         "serve_handover_secs",
         "how long serve waits for a held port's serve to answer, hand over, or let go of the port (#1244), and a handover's successor to take over before it exits (#1930)",
+    ),
+    (
+        "serve_stop_secs",
+        "`check` waits this long for an extra serve on a port to exit after SIGTERM, then sends SIGKILL (#1980)",
     ),
     (
         "serve_mem_mb",

@@ -1,6 +1,40 @@
-use super::{cut, Config, Ctx, Result, Server, LINE};
+use super::area::{Answer, Area, Built, Call, Req};
+use super::parts::{cut, LINE};
 use crate::config::{Fleet, Notify, Role};
+use crate::serve::{Config, Ctx, Result, Server};
 use serde_json::{json, Value};
+
+pub(super) const AREA: Area = Area {
+    screen,
+    action,
+    owner: &[],
+};
+
+fn screen(_: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
+    Some(Built::Wire(match r.path {
+        "/screens/fleets" => sheet(&Config::kept(ctx).ok()?),
+        "/screens/notify" => notify(&Config::kept(ctx).ok()?),
+        _ => return None,
+    }))
+}
+
+fn action(s: &Server<'_>, c: &Call<'_>) -> Option<Result<Answer>> {
+    Some(match c.name {
+        "save-fleets" => s.save_fleets(c.ctx, c.cfg, c.values).map(Answer::closing),
+        "remove-fleet" => remove(s, c).map(Answer::closing),
+        _ => return None,
+    })
+}
+
+fn remove(s: &Server<'_>, c: &Call<'_>) -> Result<String> {
+    let hash = crate::propose::view(c.ctx)?.hash;
+    let change = crate::propose::ConfigChange {
+        hash,
+        remove: Some(c.fleet()),
+        ..Default::default()
+    };
+    crate::propose::edit(c.ctx, c.cfg, &s.r, &change, "owner (cooee)")
+}
 
 fn roles(fc: &Fleet) -> Vec<(&str, &Role)> {
     let mut all: Vec<(&str, &Role)> = (fc.role.iter().filter(|r| !r.1.default))
@@ -18,7 +52,7 @@ fn effort(cfg: &Config, r: &Role) -> String {
     r.effort_or(&cfg.limits).unwrap_or_default()
 }
 
-pub(super) fn sheet(cfg: &Config) -> Value {
+fn sheet(cfg: &Config) -> Value {
     let mut blocks = vec![];
     for (f, fc) in &cfg.fleet {
         let mut fields = vec![
@@ -90,7 +124,7 @@ fn notify_section(id: &str, header: &str, all: &[Notify]) -> Value {
     json!({"type": "section", "id": id, "header": header, "blocks": [{"type": "list", "id": format!("{id}-list"), "rows": rows}]})
 }
 
-pub(super) fn notify(cfg: &Config) -> Value {
+fn notify(cfg: &Config) -> Value {
     let mut blocks = vec![notify_section("nf-global", "[[notify]]", &cfg.notify)];
     for (f, fc) in cfg.fleet.iter().filter(|f| !f.1.notify.is_empty()) {
         let with = if fc.notify_global { "with" } else { "instead of" };
@@ -104,7 +138,7 @@ pub(super) fn notify(cfg: &Config) -> Value {
 }
 
 impl Server<'_> {
-    pub(super) fn save_fleets(&self, ctx: &Ctx, cfg: &Config, v: &Value) -> Result<String> {
+    fn save_fleets(&self, ctx: &Ctx, cfg: &Config, v: &Value) -> Result<String> {
         let (mut done, mut set) = (vec![], vec![]);
         for (f, fc) in &cfg.fleet {
             let val = |k: &str| v.get(format!("{f}.{k}")).filter(|x| !x.is_null());

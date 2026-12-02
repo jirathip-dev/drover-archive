@@ -10,7 +10,7 @@ Open questions: (1) Should `m` (menu: Hosts, Fleets, Workflow) stay a key of its
 around it (top line, tabs, hint row, two-press panel) is #1352's. The JSON in `fixtures.js` comes from the demo
 export (`drover serve --export <dir> --demo`). `fixtures.mjs` regenerates it and adds the trees the demo has no state
 for: an ask card, a needs-human card, a run card, an issue sheet, backlog and two more hosts. Each is built in the
-shape `crates/server/src/screens.rs` returns. `lay` names no screen and no action. Every text wraps and none is cut
+shape `crates/server/src/serve/screens/` returns. `lay` names no screen and no action. Every text wraps and none is cut
 (the `…` you see is in the server's own strings). A row past the grid stops the render.
 
 `node docs/design/terminal-board/shoot.mjs <chrome-headless-shell>` (from the repo root) writes every PNG at DPR 2 and

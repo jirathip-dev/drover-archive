@@ -248,16 +248,7 @@ crates/core/src/waiting.rs: fn waits: cognitive complexity over 25
 crates/core/src/waiting.rs: fn waits: over 60 lines
 crates/core/src/webpush.rs: fn send: over 60 lines
 crates/core/src/why.rs: fn show: over 60 lines
-crates/server/src/later.rs: fn owner_cards: over 60 lines
 crates/server/src/lifeboat.rs: fn page: over 60 lines
-crates/server/src/screens.rs: fn action: over 60 lines
-crates/server/src/screens.rs: fn build_screen: over 60 lines
-crates/server/src/screens.rs: fn events_screen: over 60 lines
-crates/server/src/screens.rs: fn fleet_card: over 60 lines
-crates/server/src/screens.rs: fn issue_sheet: over 60 lines
-crates/server/src/screens.rs: fn lane_sheet: over 60 lines
-crates/server/src/screens.rs: fn row: over 60 lines
-crates/server/src/screens_lanes.rs: fn scene_repo: over 60 lines
 crates/server/src/serve.rs: fn cards: over 60 lines
 crates/server/src/serve.rs: fn config_sheet: over 60 lines
 crates/server/src/serve.rs: fn export: over 60 lines
@@ -281,6 +272,13 @@ crates/server/src/serve/chat.rs: fn page: over 60 lines
 crates/server/src/serve/chat.rs: fn post: over 60 lines
 crates/server/src/serve/chat.rs: fn thread_screen: over 60 lines
 crates/server/src/serve/hub.rs: fn stream: over 60 lines
+crates/server/src/serve/screens/cards/later.rs: fn owner_cards: over 60 lines
+crates/server/src/serve/screens/events.rs: fn events_screen: over 60 lines
+crates/server/src/serve/screens/lanes.rs: fn lane_sheet: over 60 lines
+crates/server/src/serve/screens/queue/card.rs: fn fleet_card: over 60 lines
+crates/server/src/serve/screens/queue/card.rs: fn row: over 60 lines
+crates/server/src/serve/screens/queue/issue.rs: fn issue_sheet: over 60 lines
+crates/server/src/serve/screens/scene.rs: fn scene_repo: over 60 lines
 crates/server/src/serve/v1.rs: fn acp_numbered: over 60 lines
 crates/server/src/serve/v1.rs: fn api: cognitive complexity over 25
 crates/server/src/serve/v1.rs: fn api: over 60 lines
