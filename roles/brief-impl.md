@@ -11,5 +11,7 @@
   and the repo's gatekeeper lint gates the diff touches, or `cargo fmt --check` without gatekeeper), and `PR_BODY` until the PR body names your pushed head sha, has
   `## For humans` and no "Generated with" line (`gh pr edit --body` first). A refusal ends nothing and starts no
   review: fix what it names, push, then `drover turn done` again.
+- Already fixed on `{integration}` or a duplicate of a merged issue: end with `drover done --no-change "<why>" --dup <#N|sha> <fleet> {issue}`
+  (`#N` a merged PR or closed issue, or a commit on `{integration}`); drover closes the issue. Not `turn blocked`.
 - #735: a non-obvious reason goes in the PR body, never in a comment: arch-check fails a new comment line but
   `// SAFETY:` over `unsafe` and one `///` line on a public item.
