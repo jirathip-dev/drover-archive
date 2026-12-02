@@ -90,7 +90,7 @@ fn a_lane_ending_its_turn_on_an_ask_waits_on_the_owner_until_it_is_answered() {
     assert_eq!(state(&later(&c, 80)), "waiting-owner");
     let id = logged(&c, "needs-decision")[0].str("id").unwrap().to_string();
     assert_eq!(run(&later(&c, 90), &cli, &["answer", "sendmeter", &id, "1"]).0, 0);
-    assert_eq!(state(&later(&c, 100)), "done");
+    assert_eq!(state(&later(&c, 100)), "working", "the DECISION prompt starts a turn");
 }
 
 #[test]
@@ -100,12 +100,12 @@ fn a_pending_tool_call_in_a_live_session_is_not_silent() {
     session(&b, &[turn(), tool("in_progress"), cpu(80)]);
     let cli = Push(b.cli(&f), wt.clone());
     drive_at(&c, &cli, 60 + 3 * SILENT);
-    assert!(!f.called("shed cancel"));
+    assert!(!b.cancelled("sendmeter-impl-12"));
     assert!(logged(&c, "nudged").is_empty());
     session(&b, &[tool("completed")]);
     drive_at(&c, &cli, 60 + 3 * SILENT + 1);
     let out = drive_at(&c, &cli, 60 + 4 * SILENT + 1);
-    assert!(f.called("shed cancel sendmeter-impl-12"), "{out}");
+    assert!(b.cancelled("sendmeter-impl-12"), "{out}");
 }
 
 #[test]
@@ -118,7 +118,7 @@ fn a_running_lane_is_never_nudged() {
     let cli = Push(b.cli(&f), wt.clone());
     drive_at(&c, &cli, 60);
     let out = drive_at(&c, &cli, 60 + 3 * SILENT);
-    assert!(!f.called("shed cancel"), "{out}");
+    assert!(!b.cancelled("sendmeter-impl-12"), "{out}");
     assert!(logged(&c, "nudged").is_empty(), "{out}");
     assert!(logged(&c, "respawned-silent").is_empty(), "{out}");
 }
@@ -143,7 +143,10 @@ fn wait_sends_continue_at_the_reset_only_on_the_owners_pick() {
     let (code, out) = passes(&later(&c, 2 * 86_400), &cli);
     assert_eq!(code, 0, "{out}");
     assert_eq!(
-        f.count("shed send sendmeter-impl-12 continue"),
+        b.sent("sendmeter-impl-12")
+            .iter()
+            .filter(|t| t.starts_with("continue"))
+            .count(),
         0,
         "no pick, no continue: {out}"
     );
@@ -160,13 +163,23 @@ fn wait_sends_continue_at_the_reset_only_on_the_owners_pick() {
     let pass_at = |secs: u64| assert_eq!(passes(&later(&c, secs), &cli).0, 0);
     pass_at(at - c.now - 1);
     assert_eq!(
-        f.count("shed send sendmeter-impl-12 continue"),
+        b.sent("sendmeter-impl-12")
+            .iter()
+            .filter(|t| t.starts_with("continue"))
+            .count(),
         0,
         "not before the reset"
     );
     pass_at(at - c.now);
     pass_at(at - c.now + 60);
-    assert_eq!(f.count("shed send sendmeter-impl-12 continue"), 1, "once at the reset");
+    assert_eq!(
+        b.sent("sendmeter-impl-12")
+            .iter()
+            .filter(|t| t.starts_with("continue"))
+            .count(),
+        1,
+        "once at the reset"
+    );
     assert_eq!(logged(&c, "spawn").len(), 1);
 }
 
@@ -260,7 +273,15 @@ fn a_supersede_whose_pane_close_times_out_starts_the_new_lane_and_drive_stops_th
     let (code, out) = run(
         &later(&c, 20),
         &cli,
-        &["spawn", "sendmeter", "12", "impl", "--supersede"],
+        &[
+            "spawn",
+            "sendmeter",
+            "12",
+            "impl",
+            "--supersede",
+            "--why",
+            "its pane hangs",
+        ],
     );
     assert_eq!(code, 0, "{out}");
     assert!(

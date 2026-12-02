@@ -85,11 +85,7 @@ fn acp_setup(name: &str, role_extra: &str, extra: &str, b: &FakeShed) -> drover:
 
 fn acp(adapter: &[&str]) -> Fake {
     let agents = json!([{"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": adapter}]);
-    Fake::default()
-        .reply("shed help run", "--meta <JSON>")
-        .reply("shed agents --json", &agents.to_string())
-        .reply("shed run", "")
-        .reply("shed send", "")
+    Fake::default().reply("shed agents --json", &agents.to_string())
 }
 
 fn shed_setup(name: &str, role_extra: &str, extra: &str) -> (drover::Ctx, FakeShed) {
@@ -326,7 +322,7 @@ fn a_secret_goes_only_to_the_keychain_from_an_owner_device_and_a_secret_referenc
         assert!(!text.contains(value), "the secret is in {what}: {text}");
     }
     assert!(show.contains("secret API_KEY set ✓ (by owner)"));
-    assert_eq!(*cli.out.borrow(), [format!("{value}\n")], "{calls}");
+    assert_eq!(cli.out(), [format!("{value}\n")], "{calls}");
     assert!(calls.contains("&& . '") && !f.inputs.borrow().iter().any(|i| i.1.contains(value)));
     assert!(
         body(&req(&s, "/thread", &form, &cookie, T + 30)).contains("NO_SUCH_REQUEST"),

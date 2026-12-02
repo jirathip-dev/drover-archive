@@ -311,7 +311,7 @@ pub fn nudge(
     if let Err(e) = term::awake(&on, lane) {
         return Ok(writeln!(out, "{fleet} #{n} nudge of {lane} waits: {e:#}")?);
     }
-    let cancelled = crate::shed::cli(&on, &["cancel", lane]).is_ok();
+    let cancelled = crate::shed::cancel(&on, lane).is_ok();
     let sent = term::prompt(&on, lane, NUDGE).is_ok();
     writeln!(out, "{fleet} #{n} nudged {lane}: {why}")?;
     let d = json!({"agent": lane, "why": why, "cancelled": cancelled, "sent": sent});

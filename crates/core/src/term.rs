@@ -1,16 +1,15 @@
 use crate::events::Json;
 use crate::runner::{argv, Out, Runner};
 use crate::shed;
+use crate::shed::proto::{KeysParams, Method, ReadParams, RunParams, SendParams, Target, WaitParams};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
-use shed_proto::{KeysParams, Method, ReadParams, RunParams, SendParams, Target, WaitParams};
-use std::path::PathBuf;
 
-/// An ACP lane's start: its adapter command, the role's MCP servers file (`--mcp`), the provider's session options (`--meta`), whether shed may never hibernate it (`--no-hibernate`) and its shed account (`--account`; none on another host).
+/// An ACP lane's start: its adapter command, the role's MCP servers (ACP's list), the provider's session options (`meta`), whether shed may never hibernate it and its shed account (none on another host).
 #[derive(Clone, Debug, Default)]
 pub struct Acp {
     pub cmd: Vec<String>,
-    pub mcp: Option<PathBuf>,
+    pub mcp: Vec<Value>,
     pub meta: Option<Value>,
     pub awake: bool,
     pub account: Option<crate::config::Account>,
@@ -58,7 +57,7 @@ impl Shed {
             ..RunParams::default()
         }
     }
-    /// Start lane `name` (`run_params`), or with `[runtime] acp` that ACP agent (shed's CLI makes its bridge), its adapter `cmd` after `--`. A terminal of that name an earlier lane left exited is removed first.
+    /// Start lane `name` (`run_params`), or with `[runtime] acp` that ACP agent (`acp_params`: shed makes its bridge), in one `run` call. A terminal of that name an earlier lane left exited is removed first.
     pub fn start(
         &self,
         ctx: &crate::Ctx,
@@ -72,11 +71,11 @@ impl Shed {
             crate::session::transcript::archive(r, ctx, name)?;
             self.rm(r, name)?;
         }
-        if self.0.acp.is_none() {
-            return self.call(r, Method::Run, Self::run_params(name, labels, cwd)).map(drop);
-        }
-        let a = self.acp_argv(name, labels, cwd, acp);
-        shed::cli(r, &a.iter().map(String::as_str).collect::<Vec<_>>()).map(drop)
+        let p = match self.0.acp {
+            None => Self::run_params(name, labels, cwd),
+            Some(_) => self.acp_params(name, labels, cwd, acp),
+        };
+        shed::run(r, &self.0.wire, &p)
     }
     /// Remove session `name`.
     pub fn rm(&self, r: &dyn Runner, name: &str) -> Result<()> {
@@ -103,40 +102,28 @@ impl Shed {
         self.rm(r, name).ok();
         ok
     }
-    /// The `shed run --acp` words that start ACP lane `name`.
-    pub fn acp_argv(&self, name: &str, labels: &[(&str, String)], cwd: &str, acp: &Acp) -> Vec<String> {
-        let id = self.0.acp.as_deref().unwrap_or_default();
-        let policy = if acp.judge.is_some() { "judge" } else { &self.0.policy };
-        let mut a = argv(&["run", "--acp", id, "--policy", policy]);
-        if let Some(j) = &acp.judge {
-            a.extend(argv(&["--judge", &j.cmd, "--judge-secs", &j.secs.to_string()]));
-            a.extend(j.env.iter().flat_map(|(k, v)| ["--env".into(), format!("{k}={v}")]));
-            a.extend(j.model.iter().flat_map(|m| ["--model".into(), m.clone()]));
-            a.extend(j.effort.iter().flat_map(|e| ["--effort".into(), e.clone()]));
+    /// The one `run` call that starts ACP lane `name`: shed builds its bridge from these typed params.
+    pub fn acp_params(&self, name: &str, labels: &[(&str, String)], cwd: &str, acp: &Acp) -> RunParams {
+        let word = if acp.judge.is_some() { "judge" } else { &self.0.policy };
+        let j = acp.judge.clone().unwrap_or_default();
+        RunParams {
+            cmd: acp.cmd.clone(),
+            acp: self.0.acp.clone(),
+            policy: Some(serde_json::from_value(json!(word)).unwrap_or_default()),
+            judge: j.cmd.split_whitespace().map(String::from).collect(),
+            judge_secs: acp.judge.as_ref().map(|j| j.secs),
+            env: j.env.into_iter().collect(),
+            model: j.model,
+            effort: j.effort,
+            mcp_servers: acp.mcp.clone(),
+            meta: acp.meta.as_ref().and_then(|m| m.as_object().cloned()),
+            no_hibernate: acp.awake,
+            account: acp.account.as_ref().map(|a| a.word().to_string()),
+            keep: false,
+            ..Self::run_params(name, labels, cwd)
         }
-        a.extend(argv(&["--name", name, "--cwd", cwd]));
-        a.extend(
-            acp.mcp
-                .iter()
-                .flat_map(|f| ["--mcp".into(), f.to_string_lossy().into_owned()]),
-        );
-        a.extend(acp.meta.iter().flat_map(|m| ["--meta".into(), m.to_string()]));
-        a.extend(acp.awake.then(|| "--no-hibernate".to_string()));
-        a.extend(
-            acp.account
-                .iter()
-                .flat_map(|x| ["--account".into(), x.word().to_string()]),
-        );
-        a.extend(labels.iter().flat_map(|(k, v)| ["--label".into(), format!("{k}={v}")]));
-        a.extend(
-            (!acp.cmd.is_empty())
-                .then(|| "--".to_string())
-                .into_iter()
-                .chain(acp.cmd.iter().cloned()),
-        );
-        a
     }
-    /// The ACP lane's kick: once its session is ready, the prompt (framed by shed's CLI), confirmed by its state.
+    /// The ACP lane's kick: once its session is ready, the prompt (framed by shed's client), confirmed by its state.
     pub fn kick_acp(&self, r: &dyn Runner, name: &str, text: &str) -> Result<bool> {
         let ready = WaitParams {
             children: None,
@@ -149,7 +136,7 @@ impl Shed {
         if self.call(r, Method::Wait, ready)?.at("outcome") != "matched" {
             return Ok(false);
         }
-        shed::cli(r, &["send", name, text])?;
+        shed::prompt(r, name, text)?;
         let up = WaitParams {
             children: None,
             kind: None,
@@ -258,7 +245,7 @@ impl Shed {
         };
         let got = match m {
             Method::Send if acp => {
-                shed::cli(r, &["send", &name, params.at("text").as_str().unwrap_or_default()]).map(|_| json!({}))
+                shed::prompt(r, &name, params.at("text").as_str().unwrap_or_default()).map(|()| json!({}))
             }
             Method::Keys
                 if acp

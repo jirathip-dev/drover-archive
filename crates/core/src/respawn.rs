@@ -7,14 +7,13 @@ use crate::Ctx;
 use anyhow::Result;
 use serde_json::json;
 
-const HOST_WIDE: [&str; 11] = [
+const HOST_WIDE: [&str; 10] = [
     "HOST_OFFLINE",
     "LOGIN_NEEDED",
     "DISK_LOW",
     "DISK_BUDGET",
     "MEM_LOW",
     "HOST_BUSY",
-    "SHED_MISSING",
     "SHED_VERSION",
     "RUNTIME_DOWN",
     "No space left on device",

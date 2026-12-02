@@ -46,11 +46,7 @@ fn acp_setup(name: &str, b: &FakeShed) -> drover::Ctx {
 
 fn acp(adapter: &[&str]) -> Fake {
     let agents = json!([{"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": adapter}]);
-    Fake::default()
-        .reply("shed help run", "--meta <JSON>")
-        .reply("shed agents --json", &agents.to_string())
-        .reply("shed run", "")
-        .reply("shed send", "")
+    Fake::default().reply("shed agents --json", &agents.to_string())
 }
 
 fn shed_calls(f: &Fake) -> Vec<String> {
@@ -143,7 +139,7 @@ fn a_thread_starts_sleeps_when_idle_and_restarts_with_its_history() {
         assert!(skill.contains(want), "{want}: {skill}");
     }
     assert!(!skill.contains("Grill before filing."), "{skill}");
-    let env = cli.out.borrow().concat();
+    let env = cli.out().concat();
     assert!(
         env.lines().any(|l| l == "DROVER_LANE=sendmeter:-:orchestrator"),
         "{env}"

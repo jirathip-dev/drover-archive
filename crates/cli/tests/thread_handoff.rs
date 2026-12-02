@@ -26,11 +26,7 @@ fn acp_setup(name: &str, b: &FakeShed) -> drover::Ctx {
 
 fn acp() -> Fake {
     let agents = json!([{"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo"]}]);
-    Fake::default()
-        .reply("shed help run", "--meta <JSON>")
-        .reply("shed agents --json", &agents.to_string())
-        .reply("shed run", "")
-        .reply("shed send", "")
+    Fake::default().reply("shed agents --json", &agents.to_string())
 }
 
 fn kinds(c: &drover::Ctx, kind: &str) -> Vec<Event> {

@@ -101,7 +101,7 @@ fn a_shed_protocol_under_drovers_minimum_is_refused_naming_both_and_a_newer_one_
     assert_eq!(
         format!("{e:#}"),
         format!(
-            "SHED_VERSION: shed serve is 9.9.9 (0000000) protocol {}, drover needs shed protocol {min} or newer → {}",
+            "SHED_VERSION: shed serve is 9.9.9 (0000000) protocol {}, drover needs shed protocol {min} or newer → {} (refused `ls`)",
             min - 1,
             shed::UPDATE
         )
@@ -113,8 +113,8 @@ fn a_shed_protocol_under_drovers_minimum_is_refused_naming_both_and_a_newer_one_
 #[test]
 fn another_host_is_reached_through_shed_connect_over_ssh() {
     let b = FakeShed::new();
-    let hello = json!(Response::ok(json!(0), json!(shed::proto::Hello::ours())));
-    let read = json!(Response::ok(json!(1), json!({"text": "remote screen"})));
+    let hello = json!(Response::ok(json!(1), json!(shed::proto::Hello::ours())));
+    let read = json!(Response::ok(json!(2), json!({"text": "remote screen"})));
     let f = Fake::default().reply("ssh", &format!("{hello}\n{read}\n"));
     let base = shed::With(&f, b.shed());
     let on = On::new(&base, Some("box"));
@@ -181,12 +181,19 @@ fn a_lane_spawns_on_shed() {
         cmds[2].as_array().unwrap()[3..5],
         [json!("config"), json!("branch.issue-12.remote")]
     );
+    assert_eq!(cmds.len(), 4, "no shed command line: {cmds:?}");
+    let calls = plan["shed"].as_array().unwrap();
     assert_eq!(
-        (cmds[4][0].as_str(), cmds[4][1].as_str(), cmds[4][2].as_str()),
-        (Some("shed"), Some("run"), Some("--acp"))
+        (calls[0]["call"].as_str(), calls[0]["params"]["acp"].as_str()),
+        (Some("run"), Some("claude-acp"))
     );
-    assert_eq!(cmds[5], json!(["shed", "send", "sendmeter-impl-12", "<the brief>"]));
-    assert!(b.methods().is_empty(), "a dry run calls nothing");
+    assert_eq!(calls[0]["params"]["name"], "sendmeter-impl-12");
+    assert_eq!(calls[0]["params"]["labels"]["issue"], "12");
+    assert_eq!(
+        calls[1],
+        json!({"call": "send", "machine": null, "params": {"name": "sendmeter-impl-12", "text": "<the brief>"}})
+    );
+    assert_eq!(b.methods(), ["agents"], "a dry run only reads");
 
     let f = spawn_fake();
     let (code, out) = run(&c, &f, &["spawn", "sendmeter", "12", "impl"]);
@@ -201,27 +208,25 @@ fn a_lane_spawns_on_shed() {
         "{:?}",
         f.calls.borrow()
     );
-    let start = f
-        .calls
-        .borrow()
-        .iter()
-        .find(|l| l.starts_with("shed run --acp"))
-        .cloned();
-    let start = start.expect("an ACP session started");
-    let labels = [
-        "--label fleet=sendmeter",
-        "--label issue=12",
-        "--label role=impl",
-        "--label harness=claude",
-    ];
-    assert!(
-        start.contains(&format!("--name sendmeter-impl-12 --cwd {} ", wt.display()))
-            && labels.iter().all(|l| start.contains(l)),
-        "{start}"
+    assert!(!f.called("shed run"), "no shed command line: {:?}", f.calls.borrow());
+    let start = b.last("run");
+    assert_eq!(
+        (start["name"].as_str(), start["acp"].as_str()),
+        (Some("sendmeter-impl-12"), Some("claude-acp"))
     );
+    assert_eq!(start["cwd"], json!(wt));
+    for (k, v) in [
+        ("fleet", "sendmeter"),
+        ("issue", "12"),
+        ("role", "impl"),
+        ("harness", "claude"),
+    ] {
+        assert_eq!(start["labels"][k], v, "{start}");
+    }
+    let cmd: Vec<String> = serde_json::from_value(start["cmd"].clone()).unwrap();
     assert!(
-        start.contains(" -- sh -c export DROVER_LANE='sendmeter:12:impl'") && start.ends_with(" sh claude-acp"),
-        "{start}"
+        cmd[2].starts_with("export DROVER_LANE='sendmeter:12:impl'") && cmd[3..] == ["sh", "claude-acp"],
+        "{cmd:?}"
     );
     assert_eq!(b.last("wait")["until"], json!(["working", "blocked", "done"]));
     let brief = std::fs::read_to_string(wt.join(".brief.md")).unwrap();
@@ -288,30 +293,41 @@ fn a_shed_acp_fleet_starts_its_lane_as_an_acp_session_with_the_brief_as_its_firs
     let (code, out) = run(&c, &cli, &["spawn", "sendmeter", "12", "impl", "--supersede"]);
     assert_eq!(code, 0, "{out} {:?}", f.calls.borrow());
     let wt = c.worktrees.join("sendmeter/issue-12");
-    let calls = f.calls.borrow();
-    let start = calls.iter().find(|c| c.starts_with("shed run")).unwrap();
-    let head = format!(
-        "shed run --acp claude-acp --policy allow --name sendmeter-impl-12 --cwd {0} --mcp {0}/.mcp.lane.json \
-         --meta {1} --account auto --label fleet=sendmeter --label issue=12 --label role=impl --label harness=claude --label source=drover --label group=sendmeter \
-         --label item=#12 --label round=0 --label url=https://github.com/jirathip-dev/sendmeter/issues/12 \
-         --label drover.fleet=sendmeter --label drover.issue=12 --label drover.role=impl --label drover.round=0 -- sh -c ",
-        wt.display(), *META
+    assert!(!f.called("shed "), "no shed command line: {:?}", f.calls.borrow());
+    assert_eq!(b.starts().len(), 1, "one run call");
+    let start = b.started();
+    let labels = json!({"fleet": "sendmeter", "issue": "12", "role": "impl", "harness": "claude", "source": "drover",
+        "group": "sendmeter", "item": "#12", "round": "0", "url": "https://github.com/jirathip-dev/sendmeter/issues/12",
+        "drover.fleet": "sendmeter", "drover.issue": "12", "drover.role": "impl", "drover.round": "0"});
+    assert_eq!(
+        (&start["acp"], &start["name"], &start["cwd"], &start["labels"]),
+        (&json!("claude-acp"), &json!("sendmeter-impl-12"), &json!(wt), &labels),
+        "{start}"
     );
-    assert!(start.starts_with(&head), "{start}");
-    assert!(start.ends_with(" sh echo claude-agent-acp"), "{start}");
-    let mcp: Value = serde_json::from_str(&std::fs::read_to_string(wt.join(".mcp.lane.json")).unwrap()).unwrap();
-    assert_eq!(mcp, json!([]), "a role with no mcp sends an empty list");
+    assert_eq!((&start["policy"], &start["account"]), (&json!("allow"), &json!("auto")));
+    assert_eq!(start["meta"], serde_json::from_str::<Value>(&META).unwrap());
     assert!(
-        !start.contains(TOKEN_C) && !out.contains(TOKEN_C),
-        "no token in argv: {start}"
+        start.get("mcp_servers").is_none(),
+        "a role with no mcp sends none: {start}"
+    );
+    assert!(!wt.join(".mcp.lane.json").exists(), "no MCP file");
+    let cmd: Vec<String> = serde_json::from_value(start["cmd"].clone()).unwrap();
+    assert_eq!(
+        (&cmd[..2], &cmd[3..]),
+        (
+            &["sh".to_string(), "-c".into()][..],
+            &["sh".to_string(), "echo".into(), "claude-agent-acp".into()][..]
+        )
+    );
+    assert!(
+        !start.to_string().contains(TOKEN_C) && !out.contains(TOKEN_C),
+        "no token in the run call: {start}"
     );
     let brief = std::fs::read_to_string(wt.join(".brief.md")).unwrap();
     assert!(brief.contains("AC: it works"));
-    let sends: Vec<_> = calls.iter().filter(|c| c.starts_with("shed send")).collect();
-    assert_eq!(sends, [&format!("shed send sendmeter-impl-12 {brief}")]);
+    assert_eq!(b.sent("sendmeter-impl-12"), [brief], "the brief is the one prompt");
     let m = b.methods();
     assert_eq!(m.iter().filter(|m| *m == "rm").count(), 1, "{m:?}");
-    assert!(!m.iter().any(|m| m == "send" || m == "keys" || m == "run"), "{m:?}");
     assert_eq!(b.last("wait")["until"], json!(["working", "blocked", "done"]));
     let ev = drover::events::read(&c.state).unwrap();
     let sp = ev.iter().rfind(|e| e.kind == "spawn").unwrap();
@@ -321,7 +337,6 @@ fn a_shed_acp_fleet_starts_its_lane_as_an_acp_session_with_the_brief_as_its_firs
     );
     assert!(!drover::events::jsonl(&c.state).unwrap().contains(TOKEN_C));
 
-    drop(calls);
     let (none, s) = (Fake::default(), b.shed());
     let none = shed::With(&none, s);
     assert!(
@@ -335,12 +350,12 @@ fn a_shed_acp_fleet_starts_its_lane_as_an_acp_session_with_the_brief_as_its_firs
     let r = shed::With(&f, cfg.shed().unwrap());
     let to = drover::deliver(&c, &cfg, &r, &ask, "DECISION q1: go on", false).unwrap();
     assert_eq!(to.as_deref(), Some("sendmeter-impl-12"));
-    assert!(f.called("shed send sendmeter-impl-12 DECISION q1: go on"));
-    assert!(
-        !b.methods().iter().any(|m| m == "send" || m == "keys"),
-        "{:?}",
-        b.methods()
+    assert_eq!(
+        b.sent("sendmeter-impl-12").last().map(String::as_str),
+        Some("DECISION q1: go on")
     );
+    assert_eq!(b.last("state")["state"], "working", "the prompt starts a turn");
+    assert!(!b.methods().iter().any(|m| m == "keys"), "{:?}", b.methods());
 }
 
 #[test]
@@ -365,21 +380,14 @@ fn an_acp_lane_gets_only_its_roles_mcp_servers_in_acps_shape() {
     let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl"]);
     assert_eq!(code, 0, "{out}");
     let wt = c.worktrees.join("sendmeter/issue-12");
-    let file = wt.join(".mcp.lane.json");
-    let start = f
-        .calls
-        .borrow()
-        .iter()
-        .find(|c| c.starts_with("shed run"))
-        .cloned()
-        .unwrap();
     assert!(
-        start.contains(&format!(" --mcp {} --meta {} ", file.display(), *META)),
-        "{start}"
+        !wt.join(".mcp.lane.json").exists(),
+        "no MCP file: the servers ride the run call"
     );
-    let mcp: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let start = b.started();
+    assert_eq!(start["meta"], serde_json::from_str::<Value>(&META).unwrap());
     assert_eq!(
-        mcp,
+        start["mcp_servers"],
         json!([
             {"name": "docs", "command": "npx", "args": ["docs"], "env": [{"name": "K", "value": "v"}]},
             {"type": "http", "name": "web", "url": "http://x", "headers": [{"name": "H", "value": "h"}]}
@@ -388,30 +396,34 @@ fn an_acp_lane_gets_only_its_roles_mcp_servers_in_acps_shape() {
 }
 
 #[test]
-fn a_shed_without_run_meta_is_a_doctor_cross_and_refuses_acp_lanes() {
+fn an_old_server_is_shed_version_naming_the_call_and_nothing_says_shed_old() {
     let b = FakeShed::new();
     let c = acp_ctx("acp-old-shed", &acp_config(&b.sock, "claude"));
-    let help = "      --mcp <FILE>\n";
-    let old = acp_fake(&["echo", "claude-agent-acp"])
-        .once("shed help run", 0, help)
-        .once("shed help run", 0, help);
-    let (code, out) = run(&c, &b.cli(&old), &["spawn", "sendmeter", "12", "impl"]);
-    assert_eq!(code, 3, "{out}");
-    assert!(out.contains("REFUSED SHED_OLD: "), "{out}");
+    b.lock().missing = vec!["run".into()];
+    let f = acp_fake(&["echo", "claude-agent-acp"]);
+    let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(!out.contains("SHED_OLD") && !f.called("shed "), "{out}");
+    let p = shed::proto::RunParams {
+        name: Some("x".into()),
+        cwd: "/".into(),
+        ..Default::default()
+    };
+    let e = format!("{:#}", shed::run(&f, &b.shed().wire, &p).unwrap_err());
     assert!(
-        !old.called("shed run") && !old.called("git"),
-        "{:?}",
-        old.calls.borrow()
+        e.starts_with("SHED_VERSION: ") && e.contains("it does not know run"),
+        "{e}"
     );
-    let (_, out) = run(&c, &old, &["doctor"]);
+    b.lock().missing.clear();
+    b.lock().hello.as_mut().unwrap().protocol = shed::MIN_PROTOCOL - 1;
+    let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl", "--supersede"]);
+    assert_eq!(code, 3, "{out}");
     assert!(
-        out.contains("✗ shed run --meta — this host's shed predates shed#94"),
+        out.contains("REFUSED SHED_VERSION: ") && out.contains("(refused `run`)"),
         "{out}"
     );
-    assert!(out.contains(&format!("→ {}", shed::UPDATE)), "{out}");
-    let new = acp_fake(&["echo", "claude-agent-acp"]);
-    let (_, out) = run(&c, &new, &["doctor"]);
-    assert!(out.contains("✓ shed run --meta — "), "{out}");
+    let (_, out) = run(&c, &f, &["doctor"]);
+    assert!(!out.contains("SHED_OLD") && !out.contains("shed run --meta"), "{out}");
 }
 
 #[test]
@@ -462,7 +474,7 @@ fn a_guarded_command_is_refused_inside_an_acp_lane() {
     let cli = b.cli(&ef);
     let (code, out) = run(&c, &cli, &["spawn", "sendmeter", "12", "impl"]);
     assert_eq!(code, 0, "{out}");
-    let dump = cli.out.borrow().concat();
+    let dump = cli.out().concat();
     let env: BTreeMap<&str, &str> = dump.lines().filter_map(|l| l.split_once('=')).collect();
     assert!(!env.contains_key("CLAUDE_CONFIG_DIR"), "the host's own login: {env:?}");
     assert!(!env.contains_key("CLAUDE_CODE_OAUTH_TOKEN"), "{env:?}");
@@ -526,7 +538,7 @@ fn an_acp_lanes_adapter_and_its_grandchild_run_below_normal_even_after_it_sets_i
     let cli = b.cli(&f);
     let (code, out) = run(&c, &cli, &["spawn", "sendmeter", "12", "impl"]);
     assert_eq!(code, 0, "{out}");
-    let dump = cli.out.borrow().concat();
+    let dump = cli.out().concat();
     let rows: Vec<Vec<i32>> = (dump.lines())
         .map(|l| l.split_whitespace().map(|w| w.parse().unwrap()).collect())
         .collect();
@@ -553,15 +565,15 @@ fn an_unguardable_acp_lane_refuses_to_start() {
         let (code, out) = run(&c, &cli, &["spawn", "sendmeter", "12", "impl"]);
         assert_eq!(code, 3, "{out}");
         assert!(out.contains("REFUSED ACP_UNGUARDED") && out.contains(why), "{out}");
-        assert!(
-            !f.called("shed run") && !f.called("git"),
-            "nothing started: {:?}",
-            f.calls.borrow()
-        );
+        assert!(!f.called("git"), "nothing started: {:?}", f.calls.borrow());
         let (code, out) = run(&c, &f, &["spawn", "sendmeter", "12", "impl", "--dry-run"]);
         assert!(code == 3 && out.contains("ACP_UNGUARDED"), "the dry run too: {out}");
     }
-    assert!(b.methods().is_empty(), "{:?}", b.methods());
+    assert!(
+        b.methods().iter().all(|m| m == "agents"),
+        "only the agent list read: {:?}",
+        b.methods()
+    );
 }
 
 #[test]
@@ -572,11 +584,13 @@ fn an_acp_lane_with_no_account_starts_guarded_on_auto_and_keeps_sheds_token() {
     let cli = b.cli(&f);
     let (code, out) = run(&c, &cli, &["spawn", "sendmeter", "12", "impl"]);
     assert_eq!(code, 0, "{out} {:?}", f.calls.borrow());
-    let calls = f.calls.borrow();
-    let start = calls
-        .iter()
-        .find(|c| c.starts_with("shed run --acp claude-acp"))
-        .unwrap();
+    let run = b.started();
+    assert_eq!(
+        (&run["acp"], &run["account"]),
+        (&json!("claude-acp"), &json!("auto")),
+        "{run}"
+    );
+    let start = run["cmd"].to_string();
     assert!(
         start.contains("settings.local.json"),
         "its profile, so the hook guards it: {start}"
@@ -585,7 +599,6 @@ fn an_acp_lane_with_no_account_starts_guarded_on_auto_and_keeps_sheds_token() {
         !start.contains("CLAUDE_CONFIG_DIR=") && !start.contains("HERDSMAN_ACCOUNT="),
         "no account env: {start}"
     );
-    assert!(start.contains(" --account auto "), "{start}");
     assert!(
         !start.contains("unset CLAUDE_CODE_OAUTH_TOKEN"),
         "shed scrubs an inherited token and injects the account's: {start}"
@@ -593,45 +606,39 @@ fn an_acp_lane_with_no_account_starts_guarded_on_auto_and_keeps_sheds_token() {
 }
 
 #[test]
-fn a_missing_shed_is_named_by_spawn_and_doctor_and_timer_install_adds_it() {
+fn with_no_shed_on_path_a_start_succeeds_while_the_server_answers_and_doctor_names_the_path() {
     let b = FakeShed::new();
     let c = acp_ctx("shed-missing", &acp_config(&b.sock, "claude"));
     let f = acp_fake(&["no-such-adapter-600"]).once("which shed", 1, "");
     let (code, out) = run(&c, &f, &["spawn", "sendmeter", "12", "impl"]);
-    assert_eq!(code, 3, "{out}");
-    assert!(out.contains("REFUSED SHED_MISSING: shed is not on PATH ("), "{out}");
-    assert!(!out.contains("os error 2"), "{out}");
-    assert!(!c.worktrees.join("sendmeter/issue-12").exists(), "no worktree");
-    assert!(!f.called("shed ") && !f.called("git"), "{:?}", f.calls.borrow());
-
-    let agents = json!([{"id": "claude-acp", "cmd": ["no-such-adapter-600"]}]);
-    let none = Fake::default().reply("shed agents --json", &agents.to_string());
-    assert_eq!(run(&c, &none, &["timer", "install", "--no-load"]).0, 0);
-    let (_, out) = run(&c, &none, &["doctor"]);
-    assert!(out.contains("✗ shed — not on the timer's PATH → "), "{out}");
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("SHED_MISSING") && !out.contains("SHED_OLD"), "{out}");
+    assert_eq!(b.started()["name"], "sendmeter-impl-12", "one run call on the socket");
+    assert!(!f.called("shed "), "{:?}", f.calls.borrow());
+    assert!(!f.called("which"), "a start never looks for shed on PATH");
+    let (_, out) = run(&c, &f, &["doctor"]);
+    let row = out
+        .lines()
+        .find(|l| l.starts_with("✓ shed — server "))
+        .unwrap_or_else(|| panic!("{out}"));
     assert!(
-        out.contains("✗ shed agent claude-acp — no-such-adapter-600 not on the timer's PATH → "),
-        "{out}"
+        row.contains(&format!("({})", shed::proto::BUILD)),
+        "the server's build: {row}"
+    );
+    let path = drover::config::env("PATH").unwrap_or_default();
+    assert!(
+        row.ends_with(&format!(
+            "; no shed on PATH (looked in {path}); none is needed while serve answers"
+        )),
+        "{row}"
     );
 
-    let bin = c.home.join("cargo-bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("shed"), "").unwrap();
-    let r = none.reply("which shed", &format!("{}\n", bin.join("shed").display()));
-    assert_eq!(run(&c, &r, &["timer", "install", "--no-load"]).0, 0);
-    let job = [
-        "Library/LaunchAgents/dev.drover.tick.plist",
-        ".config/systemd/user/dev.drover.tick.service",
-    ];
-    let text = job
-        .iter()
-        .find_map(|j| std::fs::read_to_string(c.home.join(j)).ok())
-        .unwrap();
-    let path = text.split_once("PATH").unwrap().1;
-    assert!(path.contains(&format!("{}:", bin.display())), "{text}");
-    let (_, out) = run(&c, &r, &["doctor"]);
+    let on = acp_fake(&["no-such-adapter-600"])
+        .reply("shed --version", "shed 1.2.3 (abc1234)\n")
+        .reply("which shed", "/opt/shed/bin/shed\n");
+    let (_, out) = run(&c, &on, &["doctor"]);
     assert!(
-        out.contains(&format!("✓ shed — {} on the timer's PATH", bin.join("shed").display())),
+        out.contains("; shed on PATH at /opt/shed/bin/shed runs: shed 1.2.3 (abc1234)"),
         "{out}"
     );
 }
@@ -825,7 +832,7 @@ fn no_runtime_is_no_shed_and_herdr_fails_to_load() {
 
 #[test]
 fn another_product_at_the_same_version_is_refused() {
-    let hello = json!(Response::ok(json!(0), json!({"version": shed::proto::VERSION})));
+    let hello = json!(Response::ok(json!(1), json!({"version": shed::proto::VERSION})));
     let f = Fake::default().reply("ssh", &format!("{hello}\n"));
     let on = On::new(&f, Some("box"));
     let e = shed::call(&on, &Wire::Connect, shed::proto::Method::Ls, json!({})).unwrap_err();
@@ -996,6 +1003,7 @@ fn acp_lane(name: &str) -> (drover::Ctx, FakeShed, Fake, PathBuf, PathBuf) {
         .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n");
     let (code, out) = run(&c, &Push(b.cli(&f), wt.clone()), &["spawn", "sendmeter", "12", "impl"]);
     assert_eq!(code, 0, "{out}");
+    b.set("sendmeter-impl-12", |t| t["reported"] = Value::Null);
     (c, b, f, wt, origin)
 }
 
@@ -1124,26 +1132,45 @@ fn a_shed_acp_fleets_thread_runs_its_orchestrator_as_an_acp_session_that_sleeps_
     );
     let dir = c.state.with_file_name("orchestrator").join("t1");
     let calls = f.calls.borrow().clone();
-    let start = calls.iter().find(|c| c.starts_with("shed run")).unwrap();
-    let head = format!(
-        "shed run --acp claude-acp --policy allow --name orchestrator-t1 --cwd {0} --mcp {0}/.mcp.lane.json \
-         --meta {1} --account auto --label fleet=sendmeter --label issue=- \
-         --label role=orchestrator --label harness=claude --label source=drover --label group=sendmeter --label thread=t1 \
-         -- sh -c ",
-        dir.display(), *META
+    assert!(
+        !calls.iter().any(|c| c.starts_with("shed ")),
+        "no shed command line: {calls:?}"
     );
-    assert!(start.starts_with(&head), "{start}");
+    assert_eq!(b.starts().len(), 1, "one run call");
+    let start = b.started();
+    let labels = json!({"fleet": "sendmeter", "issue": "-", "role": "orchestrator", "harness": "claude",
+        "source": "drover", "group": "sendmeter", "thread": "t1"});
+    assert_eq!(
+        (
+            &start["acp"],
+            &start["name"],
+            &start["cwd"],
+            &start["labels"],
+            &start["account"],
+            &start["policy"]
+        ),
+        (
+            &json!("claude-acp"),
+            &json!("orchestrator-t1"),
+            &json!(dir),
+            &labels,
+            &json!("auto"),
+            &json!("allow")
+        ),
+        "{start}"
+    );
+    assert_eq!(start["meta"], serde_json::from_str::<Value>(&META).unwrap());
+    assert!(!dir.join(".mcp.lane.json").exists(), "no MCP file");
     let herdr = |c: &&String| c.starts_with("herdr") && *c != "herdr agent list";
     assert!(!calls.iter().any(|c| herdr(&c)), "no herdr pane: {calls:?}");
     let brief = std::fs::read_to_string(dir.join(".brief.md")).unwrap();
     let thread = dir.join(".thread.md");
     let first = format!(
-        "shed send orchestrator-t1 {}\n\nThe thread so far is in {}, the last message new.\n\n[t1] owner: what should #12 cover?",
+        "{}\n\nThe thread so far is in {}, the last message new.\n\n[t1] owner: what should #12 cover?",
         brief.trim_end(),
         thread.display()
     );
-    let sends: Vec<_> = calls.iter().filter(|c| c.starts_with("shed send")).collect();
-    assert_eq!(sends, [&first]);
+    assert_eq!(b.sent("orchestrator-t1"), [first]);
     assert!(brief.contains("drover thread t1 (Grill #12)"), "{brief}");
     let st = &thread_events(&c, "orchestrator-start")[0];
     assert_eq!(
@@ -1159,19 +1186,13 @@ fn a_shed_acp_fleets_thread_runs_its_orchestrator_as_an_acp_session_that_sleeps_
         run(&at(&c, c.now + 60), &cli, &["thread", "say", "t1", "scope\nthen tests"]).0,
         0
     );
+    b.set("orchestrator-t1", |t| t["reported"] = Value::Null);
     assert_eq!(
-        f.calls
-            .borrow()
-            .iter()
-            .filter(|c| c.starts_with("shed"))
-            .collect::<Vec<_>>(),
-        [&"shed send orchestrator-t1 [t1] owner: scope\nthen tests".to_string()]
+        b.sent("orchestrator-t1").last().map(String::as_str),
+        Some("[t1] owner: scope\nthen tests")
     );
-    assert!(
-        !b.methods().iter().any(|m| m == "send" || m == "keys"),
-        "{:?}",
-        b.methods()
-    );
+    assert_eq!((b.starts().len(), b.all("send").len()), (1, 2), "{:?}", b.methods());
+    assert!(!b.methods().iter().any(|m| m == "keys"), "{:?}", b.methods());
 
     let quiet = at(&c, c.now + 60 + 31 * 60);
     assert_eq!(run(&quiet, &cli, &["check"]).0, 0);
@@ -1193,15 +1214,9 @@ fn a_shed_acp_fleets_thread_runs_its_orchestrator_as_an_acp_session_that_sleeps_
         run(&at(&c, quiet.now + 60), &cli, &["thread", "say", "t1", "third"]).0,
         0
     );
-    assert_eq!(f.count("shed run --acp claude-acp"), 1);
-    let sends: Vec<_> = f
-        .calls
-        .borrow()
-        .iter()
-        .filter(|c| c.starts_with("shed send"))
-        .cloned()
-        .collect();
-    assert!(sends.len() == 1 && sends[0].ends_with("[t1] owner: third"), "{sends:?}");
+    assert_eq!(b.starts().len(), 2);
+    let sends = b.sent("orchestrator-t1");
+    assert!(sends.len() == 3 && sends[2].ends_with("[t1] owner: third"), "{sends:?}");
     let history = std::fs::read_to_string(&thread).unwrap();
     assert!(
         history.contains("owner: scope\nthen tests") && history.ends_with("owner: third\n"),
@@ -1225,7 +1240,7 @@ fn an_acp_orchestrator_runs_under_the_orchestrator_guard() {
     let ef = acp_fake(&["env"]);
     let cli = b.cli(&ef);
     assert_eq!(run(&c, &cli, &["thread", "say", "t1", "hi"]).0, 0);
-    let dump = cli.out.borrow().concat();
+    let dump = cli.out().concat();
     let env: BTreeMap<&str, &str> = dump.lines().filter_map(|l| l.split_once('=')).collect();
     assert_eq!(env.get("DROVER_LANE"), Some(&"sendmeter:-:orchestrator"));
     assert_eq!(env.get("DROVER_THREAD"), Some(&"t1"));
@@ -1284,9 +1299,10 @@ fn an_unguardable_acp_orchestrator_refuses_with_a_system_line_and_never_falls_ba
     assert!(
         !calls
             .iter()
-            .any(|c| c.starts_with("shed run") || c.starts_with("herdr w") || c.starts_with("herdr agent s")),
+            .any(|c| c.starts_with("herdr w") || c.starts_with("herdr agent s")),
         "{calls:?}"
     );
+    assert!(b.starts().is_empty(), "{:?}", b.methods());
     let msgs = thread_events(&c, "thread-msg");
     let sys: Vec<_> = msgs.iter().filter(|e| e.str("from") == Some("system")).collect();
     assert_eq!(sys.len(), 1, "{msgs:?}");
@@ -1366,8 +1382,8 @@ fn every_lane_says_where_it_runs() {
     let ssh = "ssh -oBatchMode=yes -oConnectTimeout=10 -oControlMaster=auto -oControlPath=/tmp/drover-ssh-%C \
                -oControlPersist=10m air -- 'shed' 'connect'";
     let ls = |terms: Value| {
-        let hello = json!({"jsonrpc": "2.0", "id": 0, "result": {"product": "shed", "version": shed::proto::VERSION}});
-        format!("{hello}\n{}\n", json!({"jsonrpc": "2.0", "id": 1, "result": terms}))
+        let hello = json!({"jsonrpc": "2.0", "id": 1, "result": {"product": "shed", "version": shed::proto::VERSION, "protocol": shed::proto::PROTOCOL}});
+        format!("{hello}\n{}\n", json!({"jsonrpc": "2.0", "id": 2, "result": terms}))
     };
     let rev9 = json!([{"name": "sendmeter-rev-9", "labels": {"fleet": "sendmeter", "harness": "claude"},
         "cwd": "/w/issue-9", "cmd": ["sh"], "keep": true, "state": "running", "exit": null, "pid": 8,
@@ -1821,13 +1837,24 @@ fn a_silent_acp_lane_is_nudged_then_respawned_once_then_escalated() {
     let cli = Push(b.cli(&f), wt.clone());
     drive_at(&c, &cli, 60);
     drive_at(&c, &cli, 60 + SILENT - 1);
-    assert!(!f.called("shed cancel"), "not silent yet");
+    assert!(!b.cancelled("sendmeter-impl-12"), "not silent yet");
     let out = drive_at(&c, &cli, 60 + SILENT);
-    assert!(f.called("shed cancel sendmeter-impl-12"), "{out}");
-    assert_eq!(f.count("shed send sendmeter-impl-12 continue: "), 1, "{out}");
+    assert!(b.cancelled("sendmeter-impl-12"), "{out}");
+    assert_eq!(
+        b.sent("sendmeter-impl-12")
+            .iter()
+            .filter(|t| t.starts_with("continue: "))
+            .count(),
+        1,
+        "{out}"
+    );
     assert_eq!(logged(&c, "nudged").len(), 1);
     drive_at(&c, &cli, 60 + SILENT + 60);
-    assert_eq!(f.count("shed cancel"), 1, "one nudge");
+    assert_eq!(
+        b.all("send").iter().filter(|p| p["cancel"] == true).count(),
+        1,
+        "one nudge"
+    );
     let (_, w) = run(&later(&c, 60 + SILENT + 60), &cli, &["waiting", "sendmeter"]);
     assert!(w.contains("nudged"), "waiting shows the nudge: {w}");
     let out = drive_at(&c, &cli, 60 + 2 * SILENT + 1);
@@ -1866,7 +1893,7 @@ fn a_silent_design_lane_is_nudged() {
     session_of(&b, lane, &[turn(), tool("failed")]);
     drive_at(&c, &cli, 60);
     let out = drive_at(&c, &cli, 60 + SILENT);
-    assert!(f.called("shed cancel sendmeter-design-12"), "{out}");
+    assert!(b.cancelled("sendmeter-design-12"), "{out}");
     assert_eq!(logged(&c, "nudged").len(), 1, "{out}");
 }
 
@@ -1878,7 +1905,7 @@ fn a_pending_tool_call_whose_process_died_is_silent() {
     let cli = Push(b.cli(&f), wt.clone());
     drive_at(&c, &cli, 60);
     let out = drive_at(&c, &cli, 60 + SILENT);
-    assert!(f.called("shed cancel sendmeter-impl-12"), "{out}");
+    assert!(b.cancelled("sendmeter-impl-12"), "{out}");
     assert_eq!(logged(&c, "nudged").len(), 1, "{out}");
 }
 
@@ -2120,17 +2147,7 @@ fn hung_orchestrator(name: &str) -> (drover::Ctx, FakeShed) {
 }
 
 fn hang_fake() -> Fake {
-    acp_fake(&["echo"]).reply("shed kill", "")
-}
-
-fn shed_calls(f: &Fake) -> Vec<String> {
-    let calls = f.calls.borrow();
-    let words = |c: &&String| c.split(' ').take(2).collect::<Vec<_>>().join(" ");
-    calls
-        .iter()
-        .filter(|c| c.starts_with("shed "))
-        .map(|c| words(&c))
-        .collect()
+    acp_fake(&["echo"])
 }
 
 #[test]
@@ -2175,6 +2192,7 @@ fn thread_say_restarts_a_hung_acp_orchestrator_and_delivers_to_the_fresh_one() {
     )
     .unwrap();
     let f = hang_fake();
+    let mark = b.mark();
     assert_eq!(
         run(
             &at(&c, c.now + 31 * 60),
@@ -2184,29 +2202,27 @@ fn thread_say_restarts_a_hung_acp_orchestrator_and_delivers_to_the_fresh_one() {
         .0,
         0
     );
-    assert_eq!(shed_calls(&f), ["shed send"]);
+    assert_eq!(b.acp_calls(mark), ["send orchestrator-t1"]);
     let f = hang_fake();
+    let mark = b.mark();
     let (code, out) = run(&at(&c, c.now + 51 * 60), &b.cli(&f), &["thread", "say", "t1", "hello?"]);
     assert_eq!((code, out.as_str()), (0, "t1: -> orchestrator-t1\n"));
+    let calls = b.acp_calls(mark);
     assert_eq!(
-        shed_calls(&f),
+        calls.iter().filter(|c| *c != "rm orchestrator-t1").collect::<Vec<_>>(),
         [
-            "shed cancel",
-            "shed kill",
-            "shed agents",
-            "shed help",
-            "shed run",
-            "shed send"
+            "cancel orchestrator-t1",
+            "kill orchestrator-t1",
+            "agents",
+            "run orchestrator-t1",
+            "send orchestrator-t1"
         ]
     );
-    let sends = f
-        .calls
-        .borrow()
-        .iter()
-        .filter(|c| c.starts_with("shed send"))
-        .cloned()
-        .collect::<Vec<_>>();
-    assert!(sends[0].ends_with("[t1] owner: hello?"), "{sends:?}");
+    assert!(b
+        .sent("orchestrator-t1")
+        .last()
+        .unwrap()
+        .ends_with("[t1] owner: hello?"));
     let sl = thread_events(&c, "orchestrator-sleep");
     assert_eq!(sl.len(), 1);
     assert_eq!(
@@ -2220,9 +2236,10 @@ fn thread_say_restarts_a_hung_acp_orchestrator_and_delivers_to_the_fresh_one() {
 fn stop_ends_a_hung_acp_orchestrator_by_its_thread() {
     let (c, b) = hung_orchestrator("acp-orchestrator-stop");
     let f = hang_fake();
+    let mark = b.mark();
     let (code, out) = run(&at(&c, c.now + 60), &b.cli(&f), &["stop", "t1"]);
     assert_eq!((code, out.as_str()), (0, "stopped orchestrator-t1\n"));
-    assert_eq!(shed_calls(&f), ["shed cancel", "shed kill"]);
+    assert_eq!(b.acp_calls(mark), ["cancel orchestrator-t1", "kill orchestrator-t1"]);
     let st = thread_events(&c, "stop");
     assert_eq!(
         (st[0].str("thread"), st[0].str("agent")),
@@ -2239,8 +2256,8 @@ fn stop_ends_a_hung_acp_orchestrator_by_its_thread() {
 fn a_host_with_the_shed_job_starts_it_and_never_autostarts_a_server_outside_it() {
     let ssh = "ssh -oBatchMode=yes -oConnectTimeout=10 -oControlMaster=auto -oControlPath=/tmp/drover-ssh-%C \
                -oControlPersist=10m box -- ";
-    let hello = json!(Response::ok(json!(0), json!(shed::proto::Hello::ours())));
-    let ls = json!(Response::ok(json!(1), json!([])));
+    let hello = json!(Response::ok(json!(1), json!(shed::proto::Hello::ours())));
+    let ls = json!(Response::ok(json!(2), json!([])));
     let up = format!("{hello}\n{ls}\n");
     let (connect, auto) = (
         format!("{ssh}'shed' 'connect'"),

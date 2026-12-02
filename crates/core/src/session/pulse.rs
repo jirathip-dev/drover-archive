@@ -1,6 +1,6 @@
+use crate::shed::proto::EventKind;
 use crate::Ctx;
 use serde::{Deserialize, Serialize};
-use shed_proto::EventKind;
 use std::collections::BTreeMap;
 
 /// An ACP session's pulse from shed's events only, kept in `shed-out.json`.

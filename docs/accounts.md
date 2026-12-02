@@ -20,7 +20,7 @@ account = "personal"
 ```
 
 `auto` lets shed pick a signed-in named account and move a run at a limit; `default` (the CLI's own login) is used
-only when named. A lane's or a thread's ACP start on the main host carries it (`shed run --account`), and its
+only when named. A lane's or a thread's ACP start on the main host carries it (the `run` call's `account`), and its
 `spawn` or `orchestrator-start` event records it. A terminal (dsh) lane and a lane on another host carry none.
 
 ## A signed-out or limited account holds its starts

@@ -2,10 +2,10 @@ use crate::config::Config;
 use crate::events::{append, Event};
 use crate::hosts::On;
 use crate::runner::{argv, Runner};
+use crate::shed::proto::{Method, Target};
 use crate::Ctx;
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
-use shed_proto::{Method, Target};
 use std::io::Write;
 use std::path::Path;
 

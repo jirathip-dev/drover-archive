@@ -8,7 +8,7 @@ pub mod turn;
 pub use list::{get, live_on, on};
 pub use pulse::Pulse;
 
-use shed_proto::{Reported, TerminalInfo};
+use crate::shed::proto::{Reported, TerminalInfo};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -109,8 +109,8 @@ impl From<TerminalInfo> for Session {
     fn from(t: TerminalInfo) -> Session {
         let status = Status::of(t.reported.as_ref());
         let life = match t.state {
-            shed_proto::State::Running => Life::Running(status),
-            shed_proto::State::Exited => Life::Exited {
+            crate::shed::proto::State::Running => Life::Running(status),
+            crate::shed::proto::State::Exited => Life::Exited {
                 code: t.exit,
                 last: status,
             },

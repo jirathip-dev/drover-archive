@@ -496,3 +496,15 @@ paths = [
     "crates/server/src/**",
 ]
 reason = "#1940: a pass, a check and the server read the working set or the live view, never the whole live log"
+
+[[ban]]
+pattern = "Hello::ours"
+paths = ["crates/*/src/**"]
+except = ["crates/core/src/shed.rs"]
+reason = "#1667: shake hands through shed_client in crate::shed; no hand-written client"
+
+[[ban]]
+pattern = "shed_client"
+paths = ["crates/*/src/**"]
+except = ["crates/core/src/shed.rs"]
+reason = "#1667: crate::shed is the one door to shed's client"

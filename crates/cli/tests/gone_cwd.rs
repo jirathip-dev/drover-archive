@@ -52,11 +52,7 @@ fn acp_fake(c: &drover::Ctx) -> Fake {
         .reply("gh issue view 12", r#"{"title":"Fix the meter","body":"AC: it works"}"#)
         .reply("git -C", "")
         .reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("shed help run", "--meta <JSON>")
         .reply("shed agents --json", &agents.to_string())
-        .reply("shed run", "")
-        .reply("shed send", "")
-        .reply("shed cancel", "")
 }
 
 fn gone(dir: &Path) -> PathBuf {

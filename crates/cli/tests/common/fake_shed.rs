@@ -1,4 +1,4 @@
-use super::{Fake, Shared};
+use super::Fake;
 use drover::runner::{Out, Runner};
 use drover::shed::proto::{ErrorCode, Hello, Request, Response, RpcError, VERSION};
 use drover::shed::{Shed, Wire};
@@ -35,8 +35,27 @@ pub struct State {
     pub kill_fails: u32,
     /// An old build: `script` is an unknown method.
     pub no_script: bool,
+    /// An old build: these methods are unknown.
+    pub missing: Vec<String>,
     /// Bytes of every answer it wrote, `hello` included.
     pub sent: usize,
+    /// An ACP `run` runs its adapter `cmd` in its `cwd` (env `SHED`, `SHED_JUDGE`), its stdout kept in `ran` (`FakeShed::cli`).
+    pub adapters: bool,
+    /// Each adapter's stdout, in order.
+    pub ran: Vec<String>,
+    /// What `agents` answers (default: claude-acp on `claude-acp`).
+    pub agents: Option<Value>,
+}
+
+thread_local!(static SHEDS: std::cell::RefCell<(Option<Value>, Vec<Arc<Mutex<State>>>)> = std::cell::RefCell::default());
+
+/// The agent list a test scripted (`Fake::reply("shed agents --json", …)`): every server this thread started answers `agents` with it.
+pub fn agents(list: Value) {
+    SHEDS.with(|s| {
+        let mut s = s.borrow_mut();
+        s.0 = Some(list.clone());
+        s.1.iter().for_each(|st| st.lock().unwrap().agents = Some(list.clone()));
+    });
 }
 
 /// A fault the fake link injects into each connection: `Hang` reads and never answers, `Latency` answers late, `Loss(n)` closes the next n unanswered, `Gone` takes the socket away.
@@ -89,6 +108,11 @@ impl FakeShed {
             accounts: vec![json!({"provider": "claude", "name": "work", "state": "ready"})],
             ..State::default()
         }));
+        SHEDS.with(|s| {
+            let mut s = s.borrow_mut();
+            state.lock().unwrap().agents.clone_from(&s.0);
+            s.1.push(state.clone());
+        });
         let (s, moved) = (state.clone(), Arc::new(Condvar::new()));
         let m = moved.clone();
         std::thread::spawn(move || {
@@ -111,9 +135,8 @@ impl FakeShed {
     pub fn on<'a>(&self, r: &'a dyn Runner) -> drover::shed::With<'a> {
         drover::shed::With(r, self.shed())
     }
-    /// Fleet config `base` with its lanes on this server (`[runtime] kind = "shed-acp"`); this thread's unscripted `shed` CLI calls reach it (`acp_cli`).
+    /// Fleet config `base` with its lanes on this server (`[runtime] kind = "shed-acp"`).
     pub fn config(&self, base: &str) -> String {
-        ATTACHED.with(|a| *a.borrow_mut() = Some(self.state.clone()));
         format!(
             "{base}\n[runtime]\nkind = \"shed-acp\"\nsocket = \"{}\"\n",
             self.sock.display()
@@ -183,6 +206,37 @@ impl FakeShed {
         all.map(|p| p["text"].as_str().unwrap_or_default().to_string())
             .collect()
     }
+    /// The params of each ACP `run`, in order.
+    pub fn starts(&self) -> Vec<Value> {
+        self.all("run").into_iter().filter(|p| p["acp"].is_string()).collect()
+    }
+    /// The last ACP `run`'s params (null: none).
+    pub fn started(&self) -> Value {
+        self.starts().pop().unwrap_or_default()
+    }
+    /// Whether a `send` cancelled terminal `name`'s turn.
+    pub fn cancelled(&self, name: &str) -> bool {
+        self.all("send")
+            .iter()
+            .any(|p| p["name"] == name && p["cancel"] == true)
+    }
+    /// How many requests it has seen: a mark for `acp_calls`.
+    pub fn mark(&self) -> usize {
+        self.lock().seen.len()
+    }
+    /// Each ACP call since `mark`, in order, as `method name` (`cancel` for a cancelled turn).
+    pub fn acp_calls(&self, mark: usize) -> Vec<String> {
+        let st = self.lock();
+        let acp = ["run", "send", "kill", "rm", "agents"];
+        let each = st.seen[mark..].iter().filter(|s| acp.contains(&s.0.as_str()));
+        each.map(|(m, p)| {
+            let m = if p["cancel"] == true { "cancel" } else { m.as_str() };
+            format!("{m} {}", p["name"].as_str().unwrap_or_default())
+                .trim_end()
+                .to_string()
+        })
+        .collect()
+    }
     /// Whether a `method` request named terminal `name`.
     pub fn called(&self, method: &str, name: &str) -> bool {
         self.all(method).iter().any(|p| p["name"] == name)
@@ -245,7 +299,7 @@ impl FakeShed {
 fn answer(st: &Mutex<State>, q: &Request) -> String {
     let mut st = st.lock().unwrap();
     if q.method != "hello" {
-        st.seen.push((q.method.clone(), q.params.clone()));
+        st.seen.push((q.method.clone(), unframed(&q.params)));
     }
     let res = match q.method.as_str() {
         "hello" => Ok(json!(st.hello)),
@@ -256,6 +310,33 @@ fn answer(st: &Mutex<State>, q: &Request) -> String {
     let line = serde_json::to_string(&resp).unwrap();
     st.sent += line.len() + 1;
     line
+}
+
+fn unframed(p: &Value) -> Value {
+    let framed = p["text"].as_str().and_then(|t| t.strip_prefix('\x1e'));
+    let input = framed.and_then(|t| serde_json::from_str::<drover::shed::proto::Input>(t.trim_end()).ok());
+    let mut p = p.clone();
+    match input {
+        Some(drover::shed::proto::Input::Prompt(text)) => p["text"] = json!(text),
+        Some(drover::shed::proto::Input::Cancel) => p["cancel"] = json!(true),
+        _ => {}
+    }
+    p
+}
+
+fn adapter(p: &Value) -> String {
+    let cmd: Vec<String> = serde_json::from_value(p["cmd"].clone()).unwrap();
+    let judge: Vec<String> = serde_json::from_value(p["judge"].clone()).unwrap_or_default();
+    let o = std::process::Command::new(&cmd[0])
+        .current_dir(p["cwd"].as_str().unwrap())
+        .args(&cmd[1..])
+        .env_clear()
+        .env("PATH", std::env::var("PATH").unwrap())
+        .env("SHED", p["name"].as_str().unwrap())
+        .env("SHED_JUDGE", judge.join(" "))
+        .output()
+        .unwrap();
+    String::from_utf8(o.stdout).unwrap()
 }
 
 fn script(p: &Value, st: &mut State) -> Result<Value, RpcError> {
@@ -386,6 +467,9 @@ fn kill_fault(name: &str, st: &mut State) -> Result<(), RpcError> {
 }
 
 fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
+    if st.missing.iter().any(|x| x == m) {
+        return Err(RpcError::new(ErrorCode::MethodNotFound, m));
+    }
     let name = p["name"].as_str().unwrap_or_default().to_string();
     if m == "kill" {
         kill_fault(&name, st)?;
@@ -395,10 +479,18 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
     match m {
         "run" => {
             let t = json!({"name": name, "labels": p["labels"], "cwd": p["cwd"], "cmd": p["cmd"], "keep": p["keep"],
-                "state": "running", "exit": null, "pid": 9});
+                "state": "running", "exit": null, "pid": 9, "acp": p["acp"]});
             terms.insert(name, t.clone());
+            if st.adapters && p["acp"].is_string() && p["cmd"].as_array().is_some_and(|c| !c.is_empty()) {
+                let out = adapter(p);
+                st.ran.push(out);
+            }
             Ok(t)
         }
+        "agents" => Ok(st
+            .agents
+            .clone()
+            .unwrap_or_else(|| json!([{"id": "claude-acp", "version": "0.101.0", "cmd": ["claude-acp"]}]))),
         "script" => script(p, st),
         "ls" => Ok(json!(terms.values().collect::<Vec<_>>())),
         "events" => Ok(json!({})),
@@ -525,47 +617,28 @@ impl Runner for OverSsh<'_> {
 pub struct Cli<'a> {
     pub f: &'a Fake,
     pub state: Arc<Mutex<State>>,
-    pub out: Shared<Vec<String>>,
 }
 
 impl FakeShed {
-    /// shed's CLI on this server, around `f` (`Cli`).
+    /// Runner `f`, with this server running each ACP `run`'s adapter (`Cli::out`).
     pub fn cli<'a>(&self, f: &'a Fake) -> Cli<'a> {
+        self.lock().adapters = true;
         Cli {
             f,
             state: self.state.clone(),
-            out: Shared::default(),
         }
+    }
+}
+
+impl Cli<'_> {
+    /// Each ACP adapter's stdout, in order.
+    pub fn out(&self) -> Vec<String> {
+        self.state.lock().unwrap().ran.clone()
     }
 }
 
 impl Runner for Cli<'_> {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
-        if prog == "shed" && args[0] == "run" {
-            let at = |k: &str| &args[args.iter().position(|a| a == k).unwrap() + 1];
-            let name = at("--name");
-            let ls = args.iter().zip(&args[1..]).filter(|(k, _)| *k == "--label");
-            let labels: serde_json::Map<String, Value> = ls
-                .filter_map(|(_, kv)| kv.split_once('='))
-                .map(|(k, v)| (k.to_string(), json!(v)))
-                .collect();
-            let t = json!({"name": name, "labels": labels, "cwd": "/w", "cmd": ["shed"], "keep": false,
-                "state": "running", "exit": null, "pid": 3, "acp": "claude-acp"});
-            self.state.lock().unwrap().terms.insert(name.clone(), t);
-            if let Some(i) = args.iter().position(|a| a == "--") {
-                let judge = args.iter().position(|a| a == "--judge").map(|j| args[j + 1].clone());
-                let o = std::process::Command::new(&args[i + 1])
-                    .current_dir(at("--cwd"))
-                    .args(&args[i + 2..])
-                    .env_clear()
-                    .env("PATH", std::env::var("PATH").unwrap())
-                    .env("SHED", name)
-                    .env("SHED_JUDGE", judge.unwrap_or_default())
-                    .output()
-                    .unwrap();
-                self.out.borrow_mut().push(String::from_utf8(o.stdout).unwrap());
-            }
-        }
         self.f.run(prog, args)
     }
     fn sleep(&self, secs: u64) {
@@ -601,48 +674,4 @@ impl Runner for OnShed {
     fn shed(&self) -> Option<Shed> {
         Some(self.1.shed())
     }
-}
-
-thread_local!(static ATTACHED: std::cell::RefCell<Option<Arc<Mutex<State>>>> = const { std::cell::RefCell::new(None) });
-
-/// shed's CLI as an ACP lane calls it, on the server this thread's config last named (`FakeShed::config`): `help run`, `agents --json`, `run --acp` (the session added), `send`, `cancel` and `kill`.
-pub fn acp_cli(args: &[String]) -> Option<Out> {
-    let st = ATTACHED.with(|a| a.borrow().clone())?;
-    let w: Vec<&str> = args.iter().map(String::as_str).collect();
-    let stdout = match w[..] {
-        ["help", "run", ..] => "--meta <JSON>".to_string(),
-        ["agents", "--json"] => json!([{"id": "claude-acp", "version": "0.101.0", "cmd": ["claude-acp"]}]).to_string(),
-        ["run", "--acp", ..] => {
-            let at = |k: &str| w.iter().position(|a| *a == k).map(|i| w[i + 1]).unwrap_or_default();
-            let labels: serde_json::Map<String, Value> = w
-                .windows(2)
-                .filter(|p| p[0] == "--label")
-                .filter_map(|p| p[1].split_once('='))
-                .map(|(k, v)| (k.to_string(), json!(v)))
-                .collect();
-            let t = json!({"name": at("--name"), "labels": labels, "cwd": at("--cwd"), "cmd": ["shed"], "keep": false,
-                "state": "running", "exit": null, "pid": 3, "acp": at("--acp")});
-            st.lock().unwrap().terms.insert(at("--name").into(), t);
-            String::new()
-        }
-        ["send", name, text] => {
-            st.lock()
-                .unwrap()
-                .seen
-                .push(("send".into(), json!({"name": name, "text": text})));
-            String::new()
-        }
-        ["cancel", _] => String::new(),
-        ["kill", name] => {
-            if let Some(t) = st.lock().unwrap().terms.get_mut(name) {
-                t["state"] = json!("exited");
-            }
-            String::new()
-        }
-        _ => return None,
-    };
-    Some(Out {
-        stdout,
-        ..Out::default()
-    })
 }

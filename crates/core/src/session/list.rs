@@ -1,8 +1,8 @@
 use super::Session;
 use crate::runner::Runner;
+use crate::shed::proto::{LsParams, Method, Target, TerminalInfo};
 use anyhow::{Context, Result};
 use serde_json::json;
-use shed_proto::{LsParams, Method, Target, TerminalInfo};
 
 /// The wire `r`'s shed runtime answers on.
 pub fn wire(r: &dyn Runner) -> Result<crate::shed::Wire> {
