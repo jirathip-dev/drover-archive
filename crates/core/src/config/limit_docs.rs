@@ -113,7 +113,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "fleet_priority",
-        "fleets in the order a freed `max_in_flight_total` slot goes to, oldest queue entry first; unlisted fleets after",
+        "fleets in the order a freed `max_in_flight_total` slot goes to; unlisted fleets after, earliest-added queue head first",
     ),
     (
         "start_max",
