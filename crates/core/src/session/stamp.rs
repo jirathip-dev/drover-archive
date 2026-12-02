@@ -140,7 +140,9 @@ pub fn on_event(
     };
     let events = crate::events::working(&ctx.state)?;
     let sp = last_spawn(&events, &e.name);
-    if sp.is_some_and(|sp| sp.str("machine").is_some()) {
+    let started = |x: &&Event| matches!(x.kind.as_str(), "spawn" | "spawn-started" | "spawn-adopted");
+    let lane = || crate::events::of_agent(&events, &e.name).iter().any(started);
+    if sp.is_some_and(|sp| sp.str("machine").is_some()) || issue.is_some() && !lane() {
         return Ok(false);
     }
     pulse::hear(ctx, &e.name, &e.kind, e.replay)?;
