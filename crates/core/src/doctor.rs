@@ -191,14 +191,7 @@ fn housekeep(ctx: &Ctx, cfg: &Config, rows: &mut Vec<String>) {
     row(rows, fresh, '✗', &line);
 }
 
-fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
-    config_rows(ctx, cfg, r, rows);
-    let line = crate::drive::spawns_line(ctx, cfg, r, &crate::events::working(&ctx.state).unwrap_or_default());
-    row(rows, !line.contains(" · stale"), '!', &line);
-    let (n401, n503) = crate::devices::denials(ctx);
-    let log = ctx.state.with_file_name("serve.log");
-    let line = format!("board auth — 24 h: {n401} × 401, {n503} × 503 → see {}", log.display());
-    row(rows, n503 == 0, '!', &line);
+fn worktree_rows(ctx: &Ctx, cfg: &Config, rows: &mut Vec<String>) {
     for root in crate::roots::local(ctx, cfg) {
         let why = if !crate::runner::answers(&cfg.limits, &root) {
             format!(": no listing in {} s", cfg.limits.disk_probe_secs)
@@ -210,6 +203,35 @@ fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
         let line = format!("worktrees — {0}{why} → mkdir -p {0}", root.display());
         row(rows, why.is_empty(), '✗', &line);
     }
+}
+
+fn local_rows(r: &dyn Runner, (name, fleet): (&str, &crate::config::Fleet), rows: &mut Vec<String>) {
+    let (dir, repo) = (fleet.local_path().display().to_string(), &fleet.repo);
+    let (branch, origin) = (refspec(&fleet.integration), format!("origin/{}", fleet.integration));
+    let why = match r.run("git", &argv(&["-C", &dir, "rev-parse", "--verify", &origin])) {
+        Ok(o) if o.code == 0 => String::new(),
+        Ok(o) if o.stderr.trim().is_empty() => format!(" (exit {})", o.code),
+        Ok(o) => format!(" (exit {}: {})", o.code, o.stderr.trim()),
+        Err(e) => format!(" ({e:#})"),
+    };
+    let fix = format!("git -C {dir} fetch origin {branch} || git clone https://github.com/{repo}.git {dir}");
+    let line = format!("local {name} — {dir} has {origin}{why} → {fix}");
+    row(rows, why.is_empty(), '✗', &line);
+    rows.extend(
+        why.is_empty()
+            .then(|| crate::clone::doctor(r, name, &fleet.local_path())),
+    );
+}
+
+fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
+    config_rows(ctx, cfg, r, rows);
+    let line = crate::drive::spawns_line(ctx, cfg, r, &crate::events::working(&ctx.state).unwrap_or_default());
+    row(rows, !line.contains(" · stale"), '!', &line);
+    let (n401, n503) = crate::devices::denials(ctx);
+    let log = ctx.state.with_file_name("serve.log");
+    let line = format!("board auth — 24 h: {n401} × 401, {n503} × 503 → see {}", log.display());
+    row(rows, n503 == 0, '!', &line);
+    worktree_rows(ctx, cfg, rows);
     for (name, fleet) in &cfg.fleet {
         let repo = &fleet.repo;
         let view = ok(r, "gh", &["repo", "view", repo, "--json", VIEW]);
@@ -226,23 +248,7 @@ fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
             let fix = crate::gh::label_fix(fleet, l);
             row(rows, has, '✗', &format!("label {name} — {l} in {repo} → {fix}"));
         }
-        let dir = fleet.local_path().display().to_string();
-        let (branch, origin) = (refspec(&fleet.integration), format!("origin/{}", fleet.integration));
-        let why = match r.run("git", &argv(&["-C", &dir, "rev-parse", "--verify", &origin])) {
-            Ok(o) if o.code == 0 => String::new(),
-            Ok(o) if o.stderr.trim().is_empty() => format!(" (exit {})", o.code),
-            Ok(o) => format!(" (exit {}: {})", o.code, o.stderr.trim()),
-            Err(e) => format!(" ({e:#})"),
-        };
-        let git = why.is_empty();
-        let fix = format!("git -C {dir} fetch origin {branch} || git clone https://github.com/{repo}.git {dir}");
-        row(
-            rows,
-            git,
-            '✗',
-            &format!("local {name} — {dir} has {origin}{why} → {fix}"),
-        );
-        rows.extend(git.then(|| crate::clone::doctor(r, name, &fleet.local_path())));
+        local_rows(r, (name, fleet), rows);
         hygiene(r, (name, fleet), &cfg.hygiene(name), view.as_ref(), rows);
         if let Some(m) = fleet
             .land
