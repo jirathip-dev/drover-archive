@@ -1005,12 +1005,13 @@ fn integration_view(
     p: &Plan,
     (fleet, issue, update): (&str, u64, bool),
     local: &str,
-) -> Result<(Option<String>, Option<String>)> {
+) -> Result<((Option<String>, Option<String>), Option<String>)> {
     let own = || on.read(&p.worktree.join(".drover/rules.md"));
     let int = &f.integration;
     if p.family != "rev" {
+        let recipes = (p.family == "impl").then(|| on.read(&p.worktree.join(".drover/recipes.md")));
         return Ok((
-            own(),
+            (own(), recipes.flatten()),
             update.then(|| format!(include_str!("../roles/brief-update.md"), int)),
         ));
     }
@@ -1027,7 +1028,7 @@ fn integration_view(
         on.write(&p.worktree.join(".verify.md"), &v)?;
     }
     if crate::lesson::is_lesson(ctx, None, (fleet, issue)) {
-        return Ok((own(), None));
+        return Ok(((own(), None), None));
     }
     let wt = p.worktree.to_string_lossy();
     let diff = ok(
@@ -1049,7 +1050,7 @@ fn integration_view(
             names.join(", ")
         )
     });
-    Ok((at_int("rules.md").or_else(own), changed))
+    Ok(((at_int("rules.md").or_else(own), None), changed))
 }
 
 fn add_worktree(r: &dyn Runner, local: &str, p: &Plan, h: &crate::config::Hygiene) -> Result<()> {
@@ -1499,13 +1500,7 @@ fn start(
             &decided.fold(body.to_string(), |b, d| b + &d),
             (
                 fix,
-                (
-                    rules.as_deref(),
-                    (p.family == "impl")
-                        .then(|| on.read(&p.worktree.join(".drover/recipes.md")))
-                        .flatten()
-                        .as_deref(),
-                ),
+                (rules.0.as_deref(), rules.1.as_deref()),
                 on.read(&p.worktree.join(".drover/docs.md")).as_deref(),
                 crate::queue::repro(&events, fleet, issue),
                 crate::queue::playbook(&events, fleet, issue),
