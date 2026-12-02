@@ -1,0 +1,2 @@
+floor = 95.0
+why = "#2144 (owner decision q4921): crates/cli/tests/live.rs is a soak file run by the nightly local/live gate, so its lines leave the PR coverage run"
