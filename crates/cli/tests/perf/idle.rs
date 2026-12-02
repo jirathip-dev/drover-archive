@@ -130,7 +130,7 @@ fn cold_child() {
     eprintln!("#1749 cpu {cpu:.0}");
     for l in r.0.calls.borrow().iter() {
         let f = l.strip_prefix("sh -c nohup '/opt/drover/bin/drover' drive ");
-        if let Some(f) = f.and_then(|f| f.split_whitespace().next()) {
+        if let Some(f) = f.and_then(|f| f.split(" >>").next()) {
             eprintln!("#1749 pass {f}");
         }
     }
@@ -167,7 +167,7 @@ fn budget(what: &str, cpu: f64, t: &[f64], cal: f64, times: f64) {
 #[test]
 fn one_tick_over_16_fleets_15_idle_stays_under_its_cpu_budget() {
     let (c, r, log) = sixteen();
-    assert_eq!(run(&c, &r, &["tick"]).0, 0);
+    tick(&c, &r.1);
     let t: Vec<f64> = (1..=3)
         .map(|k| {
             let c = drover::Ctx {

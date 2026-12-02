@@ -6,12 +6,11 @@ use serde_json::json;
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
-const MARKS: [(&str, &str); 6] = [
+const MARKS: [(&str, &str); 5] = [
     ("check", "check.at"),
     ("clean", "clean.kept"),
     ("budget", "worktrees.du"),
     ("jobs", "lesson-sendmeter.at"),
-    ("hotspots", "hotspots-sendmeter.day"),
     ("compact", "compact.at"),
 ];
 

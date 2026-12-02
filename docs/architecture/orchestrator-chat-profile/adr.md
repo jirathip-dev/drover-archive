@@ -125,7 +125,7 @@ Files this issue touches that 5 or more merged PRs touched in 14 days, and what 
 | File | PRs | Class | Here |
 |---|---|---|---|
 | `crates/server/src/serve.rs` | 79 | central list (the router), frozen by board-freeze | +3 once; all `/cooee/` routes then live in the new file |
-| `crates/server/src/screens.rs` | 10 | central list (screens, actions) | no entry added; one visibility word |
+| crates/server/src/screens.rs | 10 | central list (screens, actions) | no entry added; one visibility word |
 | `crates/core/src/orchestrator.rs` | 13 | large module | shrinks: the brief moves to its own file, the chat code is a new file |
 | `crates/core/src/config.rs` | 83 | validation list | +5 beside the existing orchestrator check |
 | `crates/core/src/spawn.rs` | 88 | large module | one match arm changed |

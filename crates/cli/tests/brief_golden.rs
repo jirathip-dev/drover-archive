@@ -38,8 +38,15 @@ fn brief(name: &str, issue: &str, role: &str, fail: bool, update: bool) -> Strin
     if name.ends_with("repro") {
         assert_eq!(run(&c, &fake(), &["queue", "api", "add", issue, "--repro"]).0, 0);
     }
+    let mut r = fake();
+    if name.ends_with("recipes") {
+        let wt = c.worktrees.join("api/issue-12");
+        std::fs::create_dir_all(wt.join(".drover")).unwrap();
+        std::fs::write(wt.join(".drover/recipes.md"), "### A new verb\n\n- Edit: cli.rs\n").unwrap();
+        r = r.once(&format!("git -C {} status", wt.display()), 0, "");
+    }
     let args = ["spawn", "api", issue, role, "--update"];
-    let (code, out) = run(&c, &fake(), &args[..4 + usize::from(update)]);
+    let (code, out) = run(&c, &r, &args[..4 + usize::from(update)]);
     assert!(code == 0 || code == 4, "{name}: {code} {out}");
     let path = match role {
         "rev" => c.worktrees.join("api/rev-12-r1/.brief.md"),
@@ -55,6 +62,7 @@ fn brief(name: &str, issue: &str, role: &str, fail: bool, update: bool) -> Strin
 fn lane_briefs_match_staging() {
     let cases = [
         ("impl", "12", "impl", false, false),
+        ("impl-recipes", "12", "impl", false, false),
         ("impl-fix", "12", "impl", true, false),
         ("impl-update", "12", "impl", false, true),
         ("rev", "12", "rev", false, false),
@@ -105,6 +113,17 @@ fn briefs_carry_the_test_antipatterns() {
     assert!(rev.contains("`Tests checked against anti-patterns: yes`"), "{rev}");
     assert!(
         rev.contains("has a `## Parity` section in its body") && rev.contains("without an owner q-number"),
+        "{rev}"
+    );
+}
+
+#[test]
+fn the_rev_brief_says_formatter_layout_is_never_a_finding() {
+    let rev = brief("fmt-rev", "12", "rev", false, false);
+    assert!(
+        rev.contains("Formatter layout is never a finding (#2047)")
+            && rev.contains("run the repo's formatter check on that file")
+            && rev.contains("If the formatter\n  requires that layout, drop the finding"),
         "{rev}"
     );
 }

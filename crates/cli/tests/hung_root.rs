@@ -261,3 +261,37 @@ fn a_probe_another_thread_started_is_waited_out_not_taken_for_a_hang() {
     );
     assert!(!first.join().unwrap());
 }
+
+#[test]
+fn a_root_whose_disk_mark_is_stale_drops_root_hung_on_the_next_pass() {
+    let r = setup("hung-root-stale-mark");
+    let f = host();
+    let dead = r.dead.to_string_lossy().into_owned();
+    let d = json!({"key": 0, "root": dead, "reason": format!("root {dead} not answering")});
+    append(&r.c.state, &Event::new(NOW - 300, "drover", None, "root-hung", d)).unwrap();
+    let dev = 0xDEAD_2136_1000_0000 | u64::from(std::process::id());
+    assert!(!drover::runner::hung(
+        &r.c.limits(),
+        &dead,
+        Duration::from_secs(2),
+        move |_| Some(dev)
+    ));
+    drover::runner::sicken(&dead);
+    let code = run(&r.c, &f, &["check"]).0;
+    let mark = Path::new(&std::env::var("HOME").unwrap())
+        .join(".cache/drover/sick-disks")
+        .join(dev.to_string());
+    std::fs::remove_file(&mark).ok();
+    assert_eq!(code, 0);
+    let events = read(&r.c.state).unwrap();
+    let last = events
+        .iter()
+        .rfind(|e| e.str("root") == Some(&*dead) && matches!(e.kind.as_str(), "root-hung" | "root-answers"));
+    assert_eq!(
+        last.map(|e| e.kind.as_str()),
+        Some("root-answers"),
+        "the root lists at once"
+    );
+    let (_, w) = run(&r.c, &f, &["waiting", "sendmeter"]);
+    assert!(!w.contains("root hung"), "{w}");
+}

@@ -405,6 +405,19 @@ pub fn holders<'a>(events: &[Event], st: &'a States, f: &Fleet, fleet: &str, g: 
     st.values().filter(|s| s.fleet == fleet).filter(holds).collect()
 }
 
+pub(crate) fn serial_full<'a>(
+    events: &[Event],
+    st: &'a States,
+    f: &Fleet,
+    (fleet, n): (&str, u64),
+) -> Option<(Serial, Vec<&'a IssueState>)> {
+    let gs = groups(&replay(events, fleet), events, f, fleet, n);
+    gs.into_iter().find_map(|g| {
+        let h = holders(events, st, f, fleet, &g.name);
+        (!h.iter().any(|s| s.issue == n) && h.len() >= g.max).then_some((g, h))
+    })
+}
+
 /// `ci: #N holds 1/1`, group `g`'s holders.
 pub fn holds(g: &Serial, h: &[&IssueState]) -> String {
     let who: Vec<_> = h.iter().map(|s| format!("#{}", s.issue)).collect();
@@ -424,7 +437,11 @@ pub fn fleet_use(
     let one = |g: &Serial| format!("{} {}/{}", g.name, holders(events, st, f, fleet, &g.name).len(), g.max);
     let gs: Vec<_> = f.serial.iter().map(one).collect();
     let serial = (!gs.is_empty()).then(|| format!("serial: {}", gs.join(" · ")));
-    let flight = flight(ctx, events, st, f, fleet).map(|(v, s, cap)| format!("in flight {}/{cap}", v.len() + s.len()));
+    let flight = flight(ctx, events, st, f, fleet).map(|(v, s, cap)| match () {
+        () if f.paused && v.is_empty() => "in flight paused".into(),
+        () if f.paused => format!("in flight paused ({})", hashes(&v)),
+        () => format!("in flight {}/{cap}", v.len() + s.len()),
+    });
     let both: Vec<String> = flight.into_iter().chain(serial).collect();
     (!both.is_empty()).then(|| both.join(", "))
 }
@@ -541,7 +558,8 @@ fn ahead(
         let add = |e: &&Event| {
             e.fleet == g && e.str("op") == Some("add") && e.data.get("issues").is_some_and(|v| nums(v).contains(&m))
         };
-        adds.iter().copied().rfind(add).map_or(0, |e| e.ts)
+        let ts = adds.iter().copied().rfind(add).map(|e| e.ts);
+        ts.filter(|&t| t > 0).unwrap_or(u64::MAX)
     };
     let order = &cfg.limits.fleet_priority;
     let rank = |g: &str, ts: u64| {
@@ -554,7 +572,12 @@ fn ahead(
     let me = rank(fleet, entered(fleet, n));
     let others = cfg.fleet.iter().filter(|(g, f)| *g != fleet && !f.paused);
     let waiting = |(g, f): (&String, &Fleet)| {
-        let free = |m: &u64| !starts.contains(&(g.clone(), *m)) && crate::drive::backoff(ctx, events, g, *m).is_none();
+        let free = |m: &u64| {
+            !starts.contains(&(g.clone(), *m))
+                && crate::drive::backoff(ctx, events, g, *m).is_none()
+                && !held_back(ctx.now, events, st, g, *m)
+                && serial_full(events, st, f, (g.as_str(), *m)).is_none()
+        };
         let ms: Vec<u64> = startable(events, g)
             .iter()
             .filter_map(|m| m.parse().ok())
@@ -563,9 +586,24 @@ fn ahead(
         let first = ms.iter().map(|&m| entered(g, m)).min()?;
         let used = flying(ctx, events, st, g).len() + starts.iter().filter(|s| s.0 == *g).count();
         let room = f.in_flight_cap().map_or(ms.len(), |c| c.saturating_sub(used));
+        let building = |s: &&IssueState| s.fleet == *g && (s.state == "impl" || s.state.starts_with("fix"));
+        let lanes = st.values().filter(building).count();
+        let room = f.max_impl.map_or(room, |c| room.min(c.saturating_sub(lanes)));
         (rank(g, first) < me).then(|| ms.len().min(room))
     };
     others.filter_map(waiting).sum()
+}
+
+fn held_back(now: u64, events: &[Event], st: &States, fleet: &str, n: u64) -> bool {
+    let since = st.get(&(fleet.to_string(), n)).map_or(0, |s| s.last_ts);
+    let start =
+        |e: &&Event| e.kind == "driven" && e.fleet == fleet && e.issue == Some(n) && e.str("step") == Some("start");
+    let last = events
+        .iter()
+        .rev()
+        .find(start)
+        .filter(|e| now < e.ts + 3600 && e.ts >= since);
+    last.and_then(|e| e.str("code")).is_some_and(|c| c != "IN_FLIGHT_CAP")
 }
 
 /// The fleet's in-flight slots and its cap, unless off: (its PRs that occupy a slot, or held with an open PR; its other starts; cap).

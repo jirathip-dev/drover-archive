@@ -1,6 +1,8 @@
 mod common;
 #[path = "perf/fleet.rs"]
 mod fleet;
+#[path = "perf/heavy.rs"]
+mod heavy;
 #[path = "perf/idle.rs"]
 mod idle;
 #[path = "perf/screens.rs"]
@@ -13,7 +15,6 @@ use std::io::{Read, Write};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-
 const NOW: u64 = 1_000_000;
 const ADDR: &str = "127.0.0.1:7777";
 
@@ -1444,7 +1445,7 @@ fn five_fleets_with_40_lanes_on_4_boats_at_700ms_a_call_end_every_pass_within_10
         r.per_host()
     ));
     assert_eq!(done, FLEETS.into(), "{out}");
-    let mut one: Vec<Vec<String>> = FLEETS.iter().map(|f| vec!["drive".into(), (*f).into()]).collect();
+    let mut one = FLEETS.map(|f| ["drive", f, "--due"].map(String::from).to_vec());
     one.sort();
     assert_eq!(passes, one, "the fast job starts each fleet's pass as its own process");
     assert_time!(secs < 10.0, "every pass done in {secs:.1} s (target < 10)");

@@ -8,7 +8,7 @@ A scheduled job is one config entry. `drover tick` runs each due job of each fle
 | `every` | `"12h"`, `"1d"`, `"7d"`; `0` or `"off"`: only by hand |
 | `check` | a command run in a checkout of the integration head: it passes, nothing to do; it fails, the job files and its output is `{report}` |
 | `title`, `body` | the issue; `{fleet}`, `{integration}`, `{head}` (the checked head's short sha), `{date}`, `{monday}`, `{month}`, each `vars` name, and `{report}` in the body |
-| `role` | the lane that works the issue; a role the fleet does not configure runs on impl's |
+| `role` | the lane that works the issue; a role the fleet does not configure runs on impl's; `design` or `architect` queues the issue with that mark, never a spawn |
 | `queue` | `top` (default: its role spawned at once) or `end` (drive starts it in turn) |
 | `empty` | set: a lane that ends with nothing pushed closes its issue with this line and its undo list |
 | `vars` | a line like `"pinned {old}, latest {new}"`: the first line of the check's output it matches gives each `{name}` to the title and body; a failed check with no such line files nothing and logs `job-failed` with its output's tail. A title placeholder that is neither built in nor a var is a load error |
@@ -16,7 +16,8 @@ A scheduled job is one config entry. `drover tick` runs each due job of each fle
 Three layers, merged key by key: the built-in entry in `roles/jobs/`, then `[job.<name>]`, then
 `[fleet.<n>.job.<name>]`. A missing `title`, `body` or `role`, a bad `every` or an unknown key is a load error.
 
-Built in, all on: `lesson` every 7d (files when `drover lesson digest <fleet> --min-fails 2` finds 2 review FAILs in the week), `triage` 1d, `deps` 30d, `advisory`
+Built in, all on: `lesson` every 7d (files when `drover lesson digest <fleet> --min-fails 2` finds 2 review FAILs in the week), `triage` 1d, `deps` 30d, `hotspots`
+1d (files when `drover hotspots` finds a hot file), `advisory`
 1d (files when the repo's audit fails). A fleet opts out with one line:
 
 ```toml
@@ -48,5 +49,5 @@ every = "1h"
 pin (exit 0) files nothing; a lookup error (exit 2) files nothing and logs `job-failed`.
 
 At most one issue per job is open, and a title that exists is never filed again. A job that fails to file logs
-`job-failed`, which alerts. The old `[fleet.<n>]` keys `lessons`, `triage` and `deps` are still read under the
+`job-failed`, which alerts. The old `[fleet.<n>]` keys `lessons`, `triage`, `deps` and `hotspots` are still read under the
 fleet's own entry, with a doctor warning naming the lines that replace them.

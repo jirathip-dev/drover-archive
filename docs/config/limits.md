@@ -84,11 +84,12 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `service_call_secs` | `2` | a call to the running service's socket times out after this long |
 | `disk_probe_secs` | `2` | a folder listing slower than this on a host over `min_cpu_idle` marks its disk as not answering |
 | `disk_hung_secs` | `6` | under `min_cpu_idle` a call waits this long for a slow folder listing, then the disk is not answering |
-| `disk_sick_secs` | `300` | a disk that let a call run out of time stays hung this long |
+| `disk_sick_secs` | `300` | a disk that let a call run out of time has its folders listed again, not trusted, this long; a listing that answers clears it |
 | `disk_trust_secs` | `60` | a folder that answered is trusted this long before it is probed again |
 | `lane_read_secs` | `5` | a lane worktree read slower than this skips the lane for the pass (`root-hung`) |
 | `guard_secs` | `180` | `turn done`'s UI check (`just guard`) runs this long at most; past it the turn ends and `ui-check` logs a timeout |
 | `poll_millis` | `20` | the pause between polls of a child process or disk probe |
+| `heavy_poll_millis` | `500` | a command waiting for a taken heavy slot looks at the line again after `poll_millis`, doubling each time up to this |
 | `hold_sample_secs` | `10` | `drover hold` at the front of the heavy line samples the host's admission this often, and a running gate check its host's load |
 | `tick_beat_secs` | `60` | a running tick writes `tick.beat` this often |
 | `orchestrator_idle_minutes` | `30` | an orchestrator whose thread is quiet this long closes on the next `check` |
@@ -106,6 +107,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `serve_host_secs` | `10` | serve re-samples this host's load in the background this often |
 | `serve_heartbeat_secs` | `15` | `/live` pings this often; a stream whose last 2 pings are still unsent is dropped |
 | `serve_handover_secs` | `300` | how long serve waits for a held port's serve to answer, hand over, or let go of the port (#1244), and a handover's successor to take over before it exits (#1930) |
+| `serve_stop_secs` | `10` | `check` waits this long for an extra serve on a port to exit after SIGTERM, then sends SIGKILL (#1980) |
 | `serve_mem_mb` | `300` | serve over this much RSS logs `serve-mem-high` once and hands over to a fresh copy of itself |
 | `slo_api_p95_ms` | `1000` | `/api/v1` p95 over this many ms for `slo_api_minutes` alerts `slo-api` once |
 | `slo_api_minutes` | `10` | how long `/api/v1` p95 must stay over `slo_api_p95_ms` before `slo-api` |

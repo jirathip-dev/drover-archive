@@ -25,7 +25,7 @@ is named for the day the window ends: `docs/architecture/hotspots-2026-11-16/` i
 
 | file | PRs | where they land | ending | by |
 |---|---|---|---|---|
-| `crates/server/src/screens.rs` | 52 | 27 the route or the action match; no screen area's own code over 16 | one file per area | #1556 |
+| crates/server/src/screens.rs | 52 | 27 the route or the action match; no screen area's own code over 16 | one file per area | #1556 |
 | `scripts/test-shards.txt` | 44 | each adds a `<shard> <target>` line for a new test file | no line for a new test; the path goes | slice 1 |
 | `.github/workflows/ci.yml` | 43 | 12 the WebKit path list, 11 a `rust` step, 9 a `ui-webkit` step | one gate file per check; frozen | #1587 |
 | `docs/serve.md` | 41 | 15 the screens, 15 API v1, 7 health, 7 the page | one file per section; frozen index | slice 4 |

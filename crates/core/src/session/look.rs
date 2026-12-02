@@ -13,7 +13,7 @@ pub const PROGRAM: &str = r"
 const quiet = ['usage', 'session', 'resources']
 const kept = (t) => ({
   name: t.name, labels: t.labels, cwd: t.cwd, cmd: [], keep: t.keep, state: t.state,
-  exit: t.exit, pid: t.pid, reported: t.reported, resources: t.resources, acp: t.acp,
+  exit: t.exit, pid: t.pid, reported: t.reported, resources: t.resources, acp: t.acp, account: t.account,
 })
 const last = async (t) => {
   const [screen, acp] = await Promise.all([

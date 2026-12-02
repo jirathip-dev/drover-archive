@@ -294,7 +294,7 @@ enum Cmd {
         json: bool,
     },
     #[command(
-        about = "#889: files 5+ merged PRs touched in 14 days; opens or updates the week's issue, queued `--architect`"
+        about = "#889: files 5+ merged PRs touched in 14 days; exit 1 with any (its job files the week's issue)"
     )]
     Hotspots { fleet: Option<String> },
     #[command(about = "#845: the issue statechart and the timers' pass chart as Mermaid (docs/workflow.md)")]
@@ -1988,8 +1988,12 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     }
                 }
                 Cmd::Hotspots { fleet } => {
+                    let mut hot = false;
                     for name in fleet.map_or_else(|| cfg.fleet.keys().cloned().collect(), |f| vec![f]) {
-                        crate::hotspots::run(ctx, &cfg, r, out, &name)?;
+                        hot |= crate::hotspots::run(ctx, &cfg, r, out, &name)?;
+                    }
+                    if hot {
+                        return Ok(1);
                     }
                 }
                 Cmd::Wait {

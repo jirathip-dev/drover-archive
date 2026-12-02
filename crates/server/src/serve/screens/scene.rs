@@ -1,45 +1,23 @@
-use super::{
-    devices, hosts, k, plain, rows_list, section, sheet, state, text, titled, wire, word, Block, Figure, Herd,
-    HerdFleet, HerdLane, Kind, LaneRow, LanesTab, Tone, Value,
+use super::area::{Area, Built, Req};
+use super::parts::weather;
+use crate::api::{Herd, HerdFleet, HerdLane};
+use crate::serve::kit::{sheet, word, Kind};
+use crate::serve::screens::parts::state;
+use crate::serve::{Ctx, Server};
+use blocks as k;
+use k::{Figure, Tone};
+
+pub(super) const AREA: Area = Area {
+    screen,
+    action: |_, _| None,
+    owner: &[],
 };
 
-const COATS: [&str; 5] = ["bay", "blk", "ch", "gry", "wht"];
-
-fn lane_figure(name: &str, state: &str, act: &str) -> Figure {
-    let i = usize::from_str_radix(&devices::sha256(name.as_bytes())[..2], 16).unwrap_or(0) % COATS.len();
-    let state = match state {
-        "working" => Tone::Working,
-        "blocked" => Tone::Needs,
-        "done" => Tone::Done,
-        "dead" => Tone::Fail,
-        _ => Tone::Idle,
-    };
-    Figure {
-        coat: COATS.get(i).map(|c| (*c).into()),
-        state: Some(state),
-        act: Some(act.into()),
-        ..Figure::default()
+fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
+    match r.path {
+        "/screens/scene" => Some(Built::Block(scene_screen(&s.herd(ctx, None).ok()?))),
+        _ => None,
     }
-}
-
-fn lane_row(fleet: &str, l: &LaneRow) -> k::Block {
-    let title = l.issue.map_or(l.name.clone(), |n| format!("{fleet} #{n}"));
-    let now = l.now.as_ref().map(|n| n.title.clone());
-    let now = now.or_else(|| l.why.clone()).unwrap_or_else(|| l.activity.clone());
-    let sub: Vec<&str> = [l.role.as_str(), l.host.as_str(), now.as_str()]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect();
-    let mut fig = lane_figure(&l.name, &l.state, &l.act);
-    if l.issue.is_some() {
-        fig.grow = Some(l.grow.clone());
-        fig.issue = l.issue;
-    }
-    let row = titled(format!("l-{}", l.name), title)
-        .subtitle(plain(sub.join(" · ")))
-        .value(l.ago.as_str())
-        .tap(sheet(format!("/screens/lanes/{}", l.name)));
-    row.figure(fig).block()
 }
 
 const BANDS: [(&str, &[&str]); 4] = [
@@ -144,7 +122,7 @@ fn scene_repo(name: &str, color: &str, lanes: &[HerdLane], f: Option<&HerdFleet>
     })
 }
 
-pub(super) fn scene_screen(h: &Herd) -> k::Block {
+fn scene_screen(h: &Herd) -> k::Block {
     let mut repos: Vec<k::SceneRepo> = (h.fleets.iter())
         .filter_map(|f| scene_repo(&f.name, &f.color, &f.lanes, Some(f)))
         .collect();
@@ -156,7 +134,7 @@ pub(super) fn scene_screen(h: &Herd) -> k::Block {
         Some("critical") => 2,
         _ => 0,
     };
-    let (sky, level) = hosts::weather(host);
+    let (sky, level) = weather(host);
     let load = host.load.map_or("?".into(), |l| format!("{l:.0}%"));
     let swap = host.swapouts.map_or("?".into(), |s| format!("{s:.0}"));
     let line = format!(
@@ -183,94 +161,5 @@ pub(super) fn scene_screen(h: &Herd) -> k::Block {
         .block()
 }
 
-fn section_word(state: &str) -> &str {
-    match state {
-        "blocked" => "waiting",
-        "idle" => "asleep",
-        s => s,
-    }
-}
-
-pub(super) fn lanes_screen(t: &LanesTab) -> k::Block {
-    let mut blocks: Vec<k::Block> = t
-        .sections
-        .iter()
-        .map(|sec| {
-            let rows: Vec<k::Block> = sec
-                .repos
-                .iter()
-                .flat_map(|r| r.lanes.iter().map(move |l| lane_row(&r.name, l)))
-                .collect();
-            let header = format!("{} ({})", section_word(&sec.name), rows.len());
-            section(
-                &format!("lanes-{}", sec.name),
-                &header,
-                vec![rows_list(&format!("lanes-list-{}", sec.name), rows)],
-            )
-        })
-        .collect();
-    if let Some(e) = t.error.as_deref().or(t.failed.then_some("the lane list failed")) {
-        blocks.insert(0, text("error", e));
-    }
-    let others: Vec<k::Block> = t
-        .shed
-        .iter()
-        .enumerate()
-        .map(|(i, o)| {
-            let name = o.name.clone().unwrap_or_else(|| o.host.clone());
-            let what = [Some(&o.host), o.state.as_ref(), o.last.as_ref(), o.error.as_ref()];
-            let sub: Vec<&str> = what.into_iter().flatten().map(String::as_str).collect();
-            titled(format!("o-{i}"), name)
-                .figure(state(Tone::Idle))
-                .subtitle(plain(sub.join(" · ")))
-                .value(o.age.clone().unwrap_or_default())
-                .block()
-        })
-        .collect();
-    if !others.is_empty() {
-        let header = format!("other in shed ({})", others.len());
-        blocks.push(section("others", &header, vec![rows_list("others-list", others)]));
-    }
-    k::Screen::new()
-        .id("lanes")
-        .title("Lanes")
-        .stream("/screens/lanes/stream")
-        .blocks(blocks)
-        .block()
-}
-
-pub(in crate::serve) fn said(id: &str, b: &Block, lines: &[String]) -> Value {
-    let text = |m: String| text(id, m);
-    let said = match b {
-        Block::Prompt { text: t } => text(format!("**›** {t}")),
-        Block::Reply { markdown } => text(markdown.clone()),
-        Block::Tool { title_line, status, .. } => {
-            let t = match status.as_str() {
-                "completed" => Tone::Done,
-                "failed" => Tone::Fail,
-                "pending" => Tone::Idle,
-                _ => Tone::Working,
-            };
-            titled(id, title_line.as_str())
-                .figure(state(t))
-                .subtitle(plain(status.as_str()))
-                .block()
-        }
-        Block::Plan { entries } => text(
-            entries
-                .iter()
-                .map(|e| {
-                    let mark = if e["status"] == "completed" { "x" } else { " " };
-                    format!("- [{mark}] {}", e["content"].as_str().unwrap_or_default())
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
-        ),
-        Block::Approval { tool, answered, .. } => text(format!(
-            "**asks:** {tool} · {}",
-            answered.as_deref().unwrap_or("waiting")
-        )),
-        Block::Screen => text(format!("```\n{}\n```", lines.join("\n"))),
-    };
-    wire(&said)
-}
+#[cfg(test)]
+mod tests;

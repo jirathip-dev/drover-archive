@@ -72,8 +72,7 @@ flowchart TD
     h5["trim"] --> h6
     h6["jobs"] --> h7
     h7["soak"] --> h8
-    h8["hotspots"] --> h9
-    h9["compact"]
+    h8["compact"]
     d0["look, repair"] --> d1
     d1["closed issues"] --> d2
     d2["PR reads, gates, steps"] --> d3
@@ -141,6 +140,7 @@ flowchart TD
     other -.- k_lane_read_secs(["lane_read_secs = 5"])
     other -.- k_guard_secs(["guard_secs = 180"])
     other -.- k_poll_millis(["poll_millis = 20"])
+    other -.- k_heavy_poll_millis(["heavy_poll_millis = 500"])
     other -.- k_hold_sample_secs(["hold_sample_secs = 10"])
     other -.- k_tick_beat_secs(["tick_beat_secs = 60"])
     other -.- k_orchestrator_idle_minutes(["orchestrator_idle_minutes = 30"])
@@ -154,6 +154,7 @@ flowchart TD
     other -.- k_serve_host_secs(["serve_host_secs = 10"])
     other -.- k_serve_heartbeat_secs(["serve_heartbeat_secs = 15"])
     other -.- k_serve_handover_secs(["serve_handover_secs = 300"])
+    other -.- k_serve_stop_secs(["serve_stop_secs = 10"])
     other -.- k_slo_api_minutes(["slo_api_minutes = 10"])
     other -.- k_slo_idle_minutes(["slo_idle_minutes = 20"])
     other -.- k_slo_tick_minutes(["slo_tick_minutes = 10"])

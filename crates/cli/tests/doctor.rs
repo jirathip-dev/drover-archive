@@ -1,7 +1,9 @@
 mod common;
 use common::*;
-use std::os::unix::fs::PermissionsExt;
+use drover::runner::{Out, Real, Runner};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const TOKEN: &str = concat!("sk", "-ant-oat01-FAKEtokenFAKEtokenFAKEtoken0123456789");
 const PLIST: &str = "<plist><dict><key>ProgramArguments</key><array><string>/x/drover</string>\
@@ -703,4 +705,106 @@ fn the_scene_device_line_says_off_by_default_and_on_with_its_address() {
         "✓ scene device — on 0.0.0.0:7779, the scene to the LAN",
         "{out}"
     );
+}
+
+#[test]
+fn the_worktrees_rows_check_each_configured_root_and_name_why_one_fails() {
+    let (c, d) = setup("doc-roots", "claude");
+    let (a, b) = (d.join("root-a"), d.join("root-b"));
+    std::fs::create_dir_all(&a).unwrap();
+    let text = std::fs::read_to_string(&c.config).unwrap();
+    let hosts = format!("\n[hosts.mini]\nroots = [\"{}\", \"{}\"]\n", a.display(), b.display());
+    std::fs::write(&c.config, text + &hosts).unwrap();
+    let (_, out) = run(&c, &good(), &["doctor"]);
+    let rows: Vec<&str> = out.lines().filter(|l| l.contains(" worktrees — ")).collect();
+    let want = [
+        format!("✓ worktrees — {}", a.display()),
+        format!("✗ worktrees — {0}: not a folder → mkdir -p {0}", b.display()),
+    ];
+    assert_eq!(rows, want, "{out}");
+}
+
+#[test]
+fn a_failed_local_row_names_the_exit_and_stderr() {
+    let (c, _) = setup("doc-local-why", "claude");
+    let r = good().once_err("git -C ", 128, "fatal: Needed a single revision\n");
+    let (code, out) = run(&c, &r, &["doctor"]);
+    assert_eq!(code, 1, "{out}");
+    let l = line(&out, "local demo");
+    assert!(l.starts_with('✗'), "{out}");
+    assert!(
+        l.contains("has origin/staging (exit 128: fatal: Needed a single revision) → git -C"),
+        "{out}"
+    );
+}
+
+struct RealGit(Fake);
+
+impl Runner for RealGit {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
+        if prog == "git" {
+            Real.run(prog, args)
+        } else {
+            self.0.run(prog, args)
+        }
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let st = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@t", "-C"])
+        .arg(dir)
+        .args(args)
+        .status()
+        .unwrap();
+    assert!(st.success(), "git {args:?}");
+}
+
+fn checkout(dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    git(dir, &["init", "-q", "-b", "staging"]);
+    git(dir, &["commit", "-q", "--allow-empty", "-m", "x"]);
+    git(dir, &["update-ref", "refs/remotes/origin/staging", "HEAD"]);
+}
+
+#[test]
+fn doctor_shows_every_local_checkout_true_after_a_timeout_marked_the_home_disk() {
+    let Some(d) = std::env::var_os("DOCTOR_HOME_DISK_DIR").map(PathBuf::from) else {
+        let d = tmpdir("home-disk");
+        let home = d.join("home");
+        let marks = home.join(".cache/drover/sick-disks");
+        std::fs::create_dir_all(&marks).unwrap();
+        let dev = std::fs::metadata(&home).unwrap().dev();
+        std::fs::write(marks.join(dev.to_string()), b"").unwrap();
+        let o = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "doctor_shows_every_local_checkout_true_after_a_timeout_marked_the_home_disk",
+            ])
+            .env("HOME", &home)
+            .env("DOCTOR_HOME_DISK_DIR", &d)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+        return;
+    };
+    without_lane_env();
+    let mut config = String::new();
+    for name in ["alpha", "beta"] {
+        let local = d.join(name);
+        checkout(&local);
+        config += &format!(
+            "[fleet.{name}]\nrepo = \"o/{name}\"\nlocal = \"{}\"\nintegration = \"staging\"\nmerge_label = \"off\"\n\n",
+            local.display()
+        );
+    }
+    let c = ctx(&d, &config);
+    std::fs::create_dir_all(&c.worktrees).unwrap();
+    let (_, out) = run(&c, &RealGit(Fake::default()), &["doctor"]);
+    for name in ["alpha", "beta"] {
+        let pre = format!("✓ local {name} — ");
+        assert!(out.lines().any(|l| l.starts_with(&pre)), "{out}");
+    }
+    let pre = format!("✓ worktrees — {}", c.worktrees.display());
+    assert!(out.lines().any(|l| l == pre), "{out}");
 }

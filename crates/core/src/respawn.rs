@@ -7,7 +7,7 @@ use crate::Ctx;
 use anyhow::Result;
 use serde_json::json;
 
-const HOST_WIDE: [&str; 10] = [
+const HOST_WIDE: [&str; 11] = [
     "HOST_OFFLINE",
     "LOGIN_NEEDED",
     "DISK_LOW",
@@ -18,6 +18,7 @@ const HOST_WIDE: [&str; 10] = [
     "SHED_VERSION",
     "RUNTIME_DOWN",
     "No space left on device",
+    crate::runner::DISK_HUNG,
 ];
 
 pub(crate) fn host_wide(error: &str) -> bool {
@@ -155,12 +156,15 @@ fn repair(
     };
     let wip = match crate::check::save_lane(ctx, (cfg, fleet), on, &p.agent, &wt) {
         Ok(w) => w,
+        Err(e) if host_wide(&format!("{e:#}")) => return Err(e),
         Err(e) => return hold(ctx, key, (n, &format!("repair's wip snapshot failed: {e:#}")), host),
     };
     step("wip", json!({"wip": wip, "why": why}))?;
     if on.exists(&p.worktree) {
-        if let Err(e) = ok(on, "git", &["-C", local, "worktree", "remove", "--force", &wt]) {
-            return hold(ctx, key, (n, &format!("repair's worktree rebuild failed: {e:#}")), host);
+        match ok(on, "git", &["-C", local, "worktree", "remove", "--force", &wt]) {
+            Err(e) if host_wide(&format!("{e:#}")) => return Err(e),
+            Err(e) => return hold(ctx, key, (n, &format!("repair's worktree rebuild failed: {e:#}")), host),
+            Ok(_) => {}
         }
     }
     step("worktree", json!({"worktree": wt}))?;

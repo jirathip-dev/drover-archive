@@ -352,6 +352,20 @@ pub fn line(dir: &Path) -> Vec<(String, Ticket)> {
     all
 }
 
+fn names(dir: &Path) -> Vec<String> {
+    let mut all: Vec<String> = (std::fs::read_dir(dir).into_iter().flatten().flatten())
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".json"))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    all.sort();
+    all
+}
+
+fn unchanged(dir: &Path, me: &str, seen: &[String]) -> bool {
+    let held = |n: &&String| File::open(dir.join(n)).is_ok_and(|f| f.try_lock().is_err());
+    names(dir) == seen && seen.iter().take_while(|n| *n != me).all(|n| held(&n))
+}
+
 fn admitted(dir: &Path, me: &str, max: usize) -> bool {
     let all = line(dir);
     let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
@@ -394,6 +408,25 @@ fn waited(mark: char) {
     }
 }
 
+fn save(f: &mut File, t: &Ticket) -> Result<()> {
+    f.set_len(0)?;
+    f.rewind()?;
+    Ok(f.write_all(&serde_json::to_vec(t)?)?)
+}
+
+fn join(dir: &Path, me: &Ticket) -> Result<(File, String, File)> {
+    std::fs::create_dir_all(dir)?;
+    let guard = File::create(dir.join(".lock"))?;
+    guard.lock()?;
+    let nanos = crate::clock::nanos();
+    let name = format!("{nanos:020}-{}.json", crate::runner::pid());
+    let mut mine = File::create_new(dir.join(&name))?;
+    mine.lock()?;
+    save(&mut mine, me)?;
+    guard.unlock()?;
+    Ok((guard, name, mine))
+}
+
 fn run_with(
     dir: &Path,
     mut me: Ticket,
@@ -404,23 +437,20 @@ fn run_with(
     limits: &crate::config::Limits,
 ) -> Result<i32> {
     waited('w');
-    std::fs::create_dir_all(dir)?;
-    let guard = File::create(dir.join(".lock"))?;
-    guard.lock()?;
-    let nanos = crate::clock::nanos();
-    let name = format!("{nanos:020}-{}.json", crate::runner::pid());
+    let (guard, name, mut mine) = join(dir, &me)?;
     let path = dir.join(&name);
-    let mut mine = File::create_new(&path)?;
-    mine.lock()?;
-    let save = |f: &mut File, t: &Ticket| -> Result<()> {
-        f.set_len(0)?;
-        f.rewind()?;
-        Ok(f.write_all(&serde_json::to_vec(t)?)?)
-    };
-    save(&mut mine, &me)?;
-    guard.unlock()?;
+    let slot_wait = std::time::Duration::from_millis(limits.heavy_poll_millis);
+    let mut idle = std::time::Duration::from_millis(limits.poll_millis).min(slot_wait);
     let mut late = Some(late);
+    let deadline = me.since + wait_minutes * 60;
+    let mut seen: Option<Vec<String>> = None;
     loop {
+        if (seen.as_ref()).is_some_and(|s| crate::now() < deadline && unchanged(dir, &name, s)) {
+            idle = (idle * 2).min(slot_wait);
+            crate::clock::sleep(idle);
+            continue;
+        }
+        let listed = names(dir);
         guard.lock()?;
         let free = admitted(dir, &name, max);
         guard.unlock()?;
@@ -429,7 +459,7 @@ fn run_with(
         } else {
             Some(format!("every heavy slot is taken ({max} on this host)"))
         };
-        let timed_out = crate::now() >= me.since + wait_minutes * 60;
+        let timed_out = crate::now() >= deadline;
         guard.lock()?;
         let go = why.is_none() && admitted(dir, &name, max);
         if !go && timed_out {
@@ -451,10 +481,12 @@ fn run_with(
             break;
         }
         guard.unlock()?;
+        seen = (!free).then_some(listed);
         let pause = if free && why.is_some() {
             std::time::Duration::from_secs(limits.hold_sample_secs)
         } else {
-            std::time::Duration::from_millis(limits.poll_millis)
+            idle = (idle * 2).min(slot_wait);
+            idle
         };
         crate::clock::sleep(pause);
     }
