@@ -3,6 +3,9 @@ use common::*;
 use drover::events::{append, fold, read, Event};
 use serde_json::json;
 
+#[path = "turn/waiting.rs"]
+mod waiting;
+
 const LANE: &str = "sendmeter-impl-12";
 
 fn setup(name: &str) -> drover::Ctx {

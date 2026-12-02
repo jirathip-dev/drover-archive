@@ -1,5 +1,4 @@
-mod common;
-use common::*;
+use crate::common::*;
 use drover::events::{append, fold, read, Event};
 use serde_json::json;
 
@@ -74,7 +73,7 @@ fn told(sh: &FakeShed, on: &str) -> usize {
 }
 
 fn no_card(c: &drover::Ctx) {
-    assert!(kinds(&c, "needs-human").is_empty() && kinds(&c, "ask").is_empty());
+    assert!(kinds(c, "needs-human").is_empty() && kinds(c, "ask").is_empty());
     assert_eq!(state(c), "impl");
 }
 
@@ -231,5 +230,5 @@ fn a_wait_past_wait_max_hours_is_one_owner_card_naming_the_target() {
     let cards = kinds(&c, "needs-human");
     assert_eq!(cards.len(), 1, "once per wait");
     assert!(cards[0].str("reason").unwrap().contains("#7"));
-    assert!(sh.sent(LANE).is_empty());
+    assert_eq!(sh.sent(LANE), Vec::<String>::new());
 }

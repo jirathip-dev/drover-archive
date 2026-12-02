@@ -120,8 +120,7 @@ pub const TURN_NUDGE: &str = "reported done, nothing new pushed: nudging it once
 pub const TURN_GO_ON: &str = "reported working, idle: prompting it to continue";
 pub const TURN_BLOCKED: &str = "reported blocked: ";
 pub const TURN_ASK: &str = "with no open ask: nudging it once to ask";
-/// A build lane's `turn waiting --on <target>`: drive checks the target each pass and tells the lane once it clears.
-pub const WAITING_ON: &str = "waiting on ";
+pub(crate) const WAITING_ON: &str = "waiting on ";
 /// A reviewer's verdict.md drive could not fetch or record; drive tries again each pass.
 pub const PICKUP: &str = "verdict pickup failed: ";
 const NUDGE_SECS: u64 = 600;
@@ -228,8 +227,7 @@ fn wait_cleared<'a>(events: &'a [Event], t: &Event) -> Option<&'a Event> {
     events.iter().rfind(mine)
 }
 
-/// The build lane's `turn waiting` whose target has not cleared yet.
-pub fn open_wait<'a>(events: &'a [Event], s: &IssueState) -> Option<&'a Event> {
+pub(crate) fn open_wait<'a>(events: &'a [Event], s: &IssueState) -> Option<&'a Event> {
     let t = turn(events, s).filter(|t| t.str("state") == Some("waiting"))?;
     wait_cleared(events, t).is_none().then_some(t)
 }
@@ -290,6 +288,21 @@ fn done_working(ctx: &Ctx, cfg: &Config, events: &[Event], session: Option<&Sess
     t.str("state") == Some("working") && crate::clock::reached(ctx.now, since + cfg.limits.stall_minutes * 60, "turn")
 }
 
+fn waited(events: &[Event], t: &Event, now: u64, wait_max: u64, why: &str) -> (Who, String) {
+    let on = t.str("on").unwrap_or_default();
+    match wait_cleared(events, t) {
+        Some(c) => (
+            "none",
+            format!("{on} cleared: prompted to continue {} ago", age(now - c.ts)),
+        ),
+        None if crate::clock::reached(now, t.ts + wait_max, "wait") => (
+            "drive",
+            format!("{TURN_BLOCKED}waiting on {on} past {}{why}", age(wait_max)),
+        ),
+        None => ("none", format!("{WAITING_ON}{on}{why}")),
+    }
+}
+
 fn turned(events: &[Event], t: &Event, lane: &str, now: u64, (stall, wait_max): (u64, u64)) -> (Who, String) {
     let why = t.str("why").map_or(String::new(), |y| format!(" ({y})"));
     let state = t.str("state").unwrap_or_default();
@@ -307,20 +320,7 @@ fn turned(events: &[Event], t: &Event, lane: &str, now: u64, (stall, wait_max): 
                 format!("reported done, nothing pushed: nudged {} ago", age(now - p.ts)),
             ),
         },
-        "waiting" => {
-            let on = t.str("on").unwrap_or_default();
-            match wait_cleared(events, t) {
-                Some(c) => (
-                    "none",
-                    format!("{on} cleared: prompted to continue {} ago", age(now - c.ts)),
-                ),
-                None if crate::clock::reached(now, t.ts + wait_max, "wait") => (
-                    "drive",
-                    format!("{TURN_BLOCKED}waiting on {on} past {}{why}", age(wait_max)),
-                ),
-                None => ("none", format!("{WAITING_ON}{on}{why}")),
-            }
-        }
+        "waiting" => waited(events, t, now, wait_max, &why),
         "blocked" => (
             "drive",
             format!("{TURN_BLOCKED}{}", t.str("why").unwrap_or("no reason given")),
