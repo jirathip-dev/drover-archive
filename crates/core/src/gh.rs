@@ -529,8 +529,7 @@ pub fn check_name(c: &Value) -> &str {
     c["name"].as_str().or(c["context"].as_str()).unwrap_or("?")
 }
 
-/// The Actions run id in a check's `detailsUrl`, none for a commit status.
-pub fn run_of(c: &Value) -> Option<String> {
+pub(crate) fn run_of(c: &Value) -> Option<String> {
     let u = c["detailsUrl"].as_str()?;
     Some(u.split("/runs/").nth(1)?.split('/').next()?.to_string()).filter(|r| !r.is_empty())
 }
