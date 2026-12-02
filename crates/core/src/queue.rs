@@ -405,8 +405,7 @@ pub fn holders<'a>(events: &[Event], st: &'a States, f: &Fleet, fleet: &str, g: 
     st.values().filter(|s| s.fleet == fleet).filter(holds).collect()
 }
 
-/// The first serial group of `n` whose other holders fill it: a start of `n` waits on it (`SERIAL_BUSY`).
-pub fn serial_full<'a>(
+pub(crate) fn serial_full<'a>(
     events: &[Event],
     st: &'a States,
     f: &Fleet,
