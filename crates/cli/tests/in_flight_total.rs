@@ -286,3 +286,29 @@ fn a_higher_ranked_fleet_with_room_but_nothing_startable_holds_back_no_free_slot
         assert_eq!((code, state_of(&c, "b", n)), (0, "impl".into()), "{out}");
     }
 }
+
+#[test]
+fn two_unlisted_fleets_whose_heads_are_newer_than_each_others_oldest_entry_still_start_one() {
+    let c = setup("total-cross", "max_in_flight_total = 1");
+    let at = |s: u64| {
+        let mut t = c.clone();
+        t.now += s;
+        t
+    };
+    queue(&c, "a", "1");
+    queue(&at(10), "b", "2");
+    assert_eq!(
+        run(&at(20), &Fake::default(), &["queue", "a", "add", "--top", "3"]).0,
+        0
+    );
+    assert_eq!(
+        run(&at(30), &Fake::default(), &["queue", "b", "add", "--top", "4"]).0,
+        0
+    );
+    let out = run(&at(40), &fake(), &["drive"]).1;
+    let started = [("a", 1), ("a", 3), ("b", 2), ("b", 4)]
+        .into_iter()
+        .filter(|(f, n)| state_of(&c, f, *n) == "impl")
+        .collect::<Vec<_>>();
+    assert_eq!(started, [("a", 3)], "{out}");
+}
