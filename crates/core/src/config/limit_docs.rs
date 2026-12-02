@@ -120,6 +120,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "lanes starting at once on a remote host that sets no `start_max`",
     ),
     (
+        "fleet_start_max",
+        "lanes one fleet starts at once on one host; past 2 the fleet-weight split shares a host other fleets wait on",
+    ),
+    (
         "start_release",
         "a start frees its slot once its harness is up (`started`) or its prompt is confirmed (`confirmed`)",
     ),

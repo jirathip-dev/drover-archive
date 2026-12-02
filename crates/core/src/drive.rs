@@ -58,6 +58,7 @@ pub const STEPS: [(&str, &[&str]); 4] = [
         &[
             "max_parallel_spawns",
             "start_max",
+            "fleet_start_max",
             "start_release",
             "spawn_pending_max_secs",
             "respawn_max",
@@ -400,7 +401,7 @@ fn admitted(
     if let Some((code, why)) = skip(&all, host) {
         return crate::gate::refused(code, why + &by());
     }
-    let mut d = json!({"role": role, "check": cfg.fleet(fleet)?.flow().is_check(role)});
+    let mut d = json!({"role": role, "check": cfg.fleet(fleet)?.flow().is_check(role), "first": start});
     if let Some(p) = placed {
         d.put("host", p.name.into());
     }
