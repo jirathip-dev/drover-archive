@@ -8,8 +8,6 @@ use k::{Confirm, Tone};
 
 mod later;
 
-pub(super) use later::undelivered;
-
 pub(super) const AREA: Area = Area {
     screen,
     action,

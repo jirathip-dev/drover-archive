@@ -19,7 +19,6 @@
     "kill",
     "clean",
     "close",
-    "send",
     "move",
     "queue",
     "config-card",

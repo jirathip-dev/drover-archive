@@ -11,7 +11,7 @@ use crate::handover::Handover;
 use crate::host::{self, Host};
 use crate::runner::{Out, Runner};
 use crate::snapshot::{key_in, out, Snapshot};
-use crate::{devices, gh, lanes, queue, term, Ctx};
+use crate::{devices, gh, lanes, queue, Ctx};
 use anyhow::{bail, Context, Result};
 use blocks::theme::Scheme;
 use serde_json::json;
@@ -426,7 +426,6 @@ fn hung_up(s: &TcpStream) -> bool {
 
 enum Later {
     Thread(Event, String),
-    Prompt(Box<lanes::Lane>, String, String),
 }
 
 const JSON: &str = "application/json; charset=utf-8";
@@ -955,27 +954,8 @@ impl<'a> Server<'a> {
         for (c, job) in jobs {
             match job {
                 Later::Thread(e, l) => chat::deliver(&c, &self.r, &(e, l)),
-                Later::Prompt(l, fleet, text) => self.tell(&c, &l, &fleet, &text),
             }
             self.kick.store(true, Relaxed);
-        }
-    }
-
-    fn tell(&self, ctx: &Ctx, l: &lanes::Lane, fleet: &str, text: &str) {
-        let pane = l.pane().unwrap_or_default();
-        match term::reply(&l.on(&self.r), &l.name, pane, text) {
-            Ok(()) => {
-                if let Some(n) = l.issue {
-                    crate::drive::kick(ctx, &self.r, fleet, n, "board");
-                }
-            }
-            Err(e) => {
-                let d = serde_json::json!({"via": "web", "agent": l.name, "error": shown(&e)});
-                drop(append(
-                    &ctx.state,
-                    &Event::new(ctx.now, fleet, l.issue, "prompt-failed", d),
-                ));
-            }
         }
     }
 
@@ -1345,61 +1325,20 @@ impl<'a> Server<'a> {
             let (via, s) = (format!("web {}", dev.label), body::<crate::api::Setup>(f));
             Config::kept(ctx).and_then(|c| crate::setup::start(ctx, &c, &self.r, &s.host, &s.name, &via))
         } else if pick {
-            refused("BAD_VALUE", "no menu: shed reports none; answer with the reply box")
+            refused("BAD_VALUE", "no menu: shed reports none")
         } else if act {
             self.act(ctx, dev, &body(f))
         } else if path == "/report" {
             Config::kept(ctx).and_then(|c| crate::report::save(ctx, &c, f, &dev.label))
         } else {
             let s = body::<crate::api::Send>(f);
-            s.setup.as_deref().map_or_else(
-                || self.prompt(ctx, dev, &s),
-                |p| crate::setup::send(ctx, &self.r, p, &s.text),
-            )
+            crate::setup::send(ctx, &self.r, &s.setup, &s.text)
         };
         if pick || act || path == "/thread" {
             self.purge();
             self.kick.store(true, Relaxed);
         }
         res.map_or_else(|e| ("409 Conflict", shown(&e)), |msg| ("200 OK", msg))
-    }
-
-    fn lane(&self, ctx: &Ctx, agent: &str) -> Result<(lanes::Lane, String, String)> {
-        let (cfg, events) = (Config::kept(ctx)?, working(&ctx.state)?);
-        let all = self
-            .lanes(ctx.now, &cfg, &events, &events.states)
-            .context("the agent list failed")?;
-        let l = all
-            .into_iter()
-            .find(|l| l.name == agent)
-            .with_context(|| format!("no agent `{agent}`"))?;
-        let (Some(fleet), Some(pane)) = (l.fleet.clone(), l.pane().map(String::from)) else {
-            bail!("`{agent}` is not a live fleet lane")
-        };
-        if cfg.fleet.get(&fleet).is_some_and(|f| f.paused) {
-            return refused("PAUSED", format!("{fleet} is paused (`drover resume {fleet}`)"));
-        }
-        Ok((l, fleet, pane))
-    }
-
-    fn prompt(&self, ctx: &Ctx, dev: &devices::Device, f: &crate::api::Send) -> Result<String> {
-        let (agent, text) = (f.agent.as_str(), f.text.as_str());
-        let (l, fleet, _) = self.lane(ctx, agent)?;
-        if reviewer(ctx, &fleet, &l.role) {
-            return refused("REV_READONLY", "reviewer lanes are not steered mid-review");
-        }
-        let n = text.chars().count();
-        if text.trim().is_empty() || n > 2000 {
-            return refused("BAD_VALUE", format!("a message is 1 to 2000 chars, not {n}"));
-        }
-        if text.chars().any(|c| (c < ' ' && c != '\n') || c == '\x7f') {
-            return refused("BAD_VALUE", "a message has no control characters (newlines are fine)");
-        }
-        let d = serde_json::json!({"via": "web", "agent": agent, "device": dev.label, "chars": n});
-        append(&ctx.state, &Event::new(ctx.now, &fleet, l.issue, "prompt", d))?;
-        let job = Later::Prompt(Box::new(l), fleet, text.to_string());
-        lock(&self.later).push((ctx.clone(), job));
-        Ok(format!("sent to {agent}"))
     }
 
     fn act(&self, ctx: &Ctx, dev: &devices::Device, f: &crate::api::Act) -> Result<String> {
@@ -3359,11 +3298,6 @@ fn check(stage: &str) -> &'static str {
     } else {
         "review"
     }
-}
-
-fn reviewer(ctx: &Ctx, fleet: &str, role: &str) -> bool {
-    let cfg = Config::kept(ctx).ok();
-    role == "rev" || cfg.and_then(|c| Some(c.fleet.get(fleet)?.family(role) == "rev")) == Some(true)
 }
 
 fn stage_at<'a>(fc: &'a crate::config::Fleet, s: &'a IssueState) -> Option<(&'a str, String)> {
