@@ -1445,7 +1445,9 @@ fn five_fleets_with_40_lanes_on_4_boats_at_700ms_a_call_end_every_pass_within_10
         r.per_host()
     ));
     assert_eq!(done, FLEETS.into(), "{out}");
-    let mut one: Vec<Vec<String>> = FLEETS.iter().map(|f| vec!["drive".into(), (*f).into()]).collect();
+    let mut one: Vec<Vec<String>> = (FLEETS.iter())
+        .map(|f| vec!["drive".into(), (*f).into(), "--due".into()])
+        .collect();
     one.sort();
     assert_eq!(passes, one, "the fast job starts each fleet's pass as its own process");
     assert_time!(secs < 10.0, "every pass done in {secs:.1} s (target < 10)");
