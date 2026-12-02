@@ -1426,7 +1426,7 @@ impl Fleet {
         self.pipeline.as_ref().unwrap_or(&NONE)
     }
     /// The prompt family a role's lane gets: `rev` for a check role, `design`, else `impl` (a build).
-    pub fn family(&self, role: &str) -> &'static str {
+    pub(crate) fn family(&self, role: &str) -> &'static str {
         match role {
             "design" => "design",
             "architect" => "architect",

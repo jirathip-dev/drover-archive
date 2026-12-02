@@ -3,101 +3,50 @@
     {
       "blocks": [
         {
-          "id": "facts-list",
-          "rows": [
-            {
-              "id": "f-issue",
-              "title": "issue",
-              "type": "row",
-              "value": "acme-web #41"
-            },
-            {
-              "id": "f-role",
-              "title": "role",
-              "type": "row",
-              "value": "impl"
-            },
-            {
-              "id": "f-state",
-              "title": "state",
-              "type": "row",
-              "value": "working"
-            },
-            {
-              "id": "f-host",
-              "title": "host",
-              "type": "row",
-              "value": "local"
-            },
-            {
-              "id": "f-branch",
-              "title": "branch",
-              "type": "row",
-              "value": "issue-41"
-            },
-            {
-              "id": "f-pr",
-              "tap": {
-                "url": "https://github.com/acme-example/acme-web/pull/57"
-              },
-              "title": "PR",
-              "type": "row",
-              "value": "#57"
-            }
-          ],
-          "type": "list"
+          "id": "head-lines",
+          "markdown": "impl · working · local · 53m\n[acme-web #41](https://github.com/acme-example/acme-web/issues/41) · [PR #57 …](https://github.com/acme-example/acme-web/pull/57) · issue-41\nclaude · opus · xhigh",
+          "type": "text"
         }
       ],
-      "header": "lane",
-      "id": "facts",
-      "type": "section"
-    },
-    {
-      "action": "stop",
-      "confirm": {
-        "ok": "Stop",
-        "title": "Stop acme-web-impl-41?"
-      },
-      "id": "act-stop",
-      "label": "Stop",
-      "style": "destructive",
-      "type": "button",
-      "values": {
-        "agent": "acme-web-impl-41"
-      }
-    },
-    {
-      "action": "kill",
-      "id": "act-kill",
-      "label": "Kill",
-      "style": "destructive",
-      "type": "button",
-      "values": {
-        "agent": "acme-web-impl-41"
-      }
-    },
-    {
-      "action": "clean",
-      "id": "act-clean",
-      "label": "Clean",
-      "style": "destructive",
-      "type": "button",
-      "values": {
-        "agent": "acme-web-impl-41"
-      }
-    },
-    {
-      "fields": [
+      "buttons": [
         {
-          "label": "Say",
-          "name": "text",
-          "placeholder": "a line to the lane",
-          "type": "text",
-          "value": ""
+          "action": "stop",
+          "confirm": {
+            "ok": "Stop",
+            "title": "Stop acme-web-impl-41?"
+          },
+          "id": "act-stop",
+          "label": "Stop",
+          "style": "destructive",
+          "type": "button",
+          "values": {
+            "agent": "acme-web-impl-41"
+          }
+        },
+        {
+          "action": "kill",
+          "id": "act-kill",
+          "label": "Kill",
+          "style": "destructive",
+          "type": "button",
+          "values": {
+            "agent": "acme-web-impl-41"
+          }
+        },
+        {
+          "action": "clean",
+          "id": "act-clean",
+          "label": "Clean",
+          "style": "destructive",
+          "type": "button",
+          "values": {
+            "agent": "acme-web-impl-41"
+          }
         }
       ],
-      "id": "say",
-      "type": "form"
+      "id": "head",
+      "title": "acme-web-impl-41",
+      "type": "card"
     },
     {
       "blocks": [
@@ -113,13 +62,6 @@
     }
   ],
   "cancel": "Close",
-  "done": {
-    "action": "send",
-    "label": "Send",
-    "values": {
-      "agent": "acme-web-impl-41"
-    }
-  },
   "id": "lane-acme-web-impl-41",
   "title": "acme-web-impl-41",
   "type": "sheet"

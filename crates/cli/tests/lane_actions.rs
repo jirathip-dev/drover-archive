@@ -936,7 +936,7 @@ fn parity_59_the_lanes_sheets_stop_and_kill_run_the_verbs_and_log_via_the_screen
     .into_owned();
     let sheet: serde_json::Value = serde_json::from_str(sheet.split_once("\r\n\r\n").unwrap().1).unwrap();
     let button = |id: &str| {
-        let b = sheet["blocks"]
+        let b = sheet["blocks"][0]["buttons"]
             .as_array()
             .unwrap_or_else(|| panic!("{sheet}"))
             .iter()
