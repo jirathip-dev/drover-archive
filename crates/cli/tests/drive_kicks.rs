@@ -1,4 +1,6 @@
 mod common;
+#[path = "drive_kicks/start_slots.rs"]
+mod start_slots;
 use common::*;
 use drover::events::read;
 
@@ -62,6 +64,13 @@ fn marker(c: &drover::Ctx, n: u64) -> Option<drover::db::Lease> {
     lease_on(c, &format!("spawn-sendmeter-{n}.pending"))
 }
 
+fn first_starts(c: &drover::Ctx, max: usize) {
+    let cfg = std::fs::read_to_string(&c.config)
+        .unwrap()
+        .replace("[limits]", "[limits]\nfleet_start_max = N");
+    std::fs::write(&c.config, cfg.replace("= N", &format!("= {max}"))).unwrap();
+}
+
 fn pass(c: &drover::Ctx, r: &Fake) -> serde_json::Value {
     let (code, out) = passes(c, r);
     assert_eq!(code, 0, "{out}");
@@ -72,6 +81,7 @@ fn pass(c: &drover::Ctx, r: &Fake) -> serde_json::Value {
 #[test]
 fn a_pass_with_ten_due_spawns_launches_ten_kicks_and_starts_no_harness() {
     let (c, sh) = fleet_with("kicks-ten", 11, "max_in_flight = 0", 10, &[]);
+    first_starts(&c, 10);
     let r = fake(80);
     let t0 = std::time::Instant::now();
     let d = pass(&c, &r);
@@ -356,7 +366,7 @@ fn due_fix_rounds_run_before_the_starts() {
         fixes.iter().all(|f| f.is_some_and(|f| starts.iter().all(|s| f < *s))),
         "{d}"
     );
-    assert_eq!((starts.len(), pending(&d)), (3, 5), "{d}");
+    assert_eq!((starts.len(), pending(&d)), (2, 4), "{d}");
 }
 
 #[test]
@@ -985,13 +995,14 @@ fn each_host_fills_its_own_start_slots_in_one_pass() {
 
 #[test]
 fn a_shared_host_splits_its_start_slots_by_fleet_weight() {
-    let hosts = "\n[hosts.mini]\nstart_max = 0\n\n[hosts.boat1]\nmachine = \"boat1\"\nstart_max = 4\n";
+    let hosts = "\n[hosts.mini]\nstart_max = 0\n\n[hosts.boat1]\nmachine = \"boat1\"\nstart_max = 8\n";
     let c = hosted(
         "kicks-1186-weight",
         &[("alpha", 2), ("beta", 1), ("gamma", 1)],
         6,
         hosts,
     );
+    first_starts(&c, 4);
     let sh = FakeShed::new();
     sh.attach(&c);
     let r = fake_with(80, Fake::default().reply("ssh ", ""));
@@ -999,7 +1010,7 @@ fn a_shared_host_splits_its_start_slots_by_fleet_weight() {
     assert_eq!(code, 0, "{out}");
     let on = starting_on(&c);
     let n = |f: &str| on.get("boat1").map_or(0, |v| v.iter().filter(|x| *x == f).count());
-    assert_eq!((n("alpha"), n("beta"), n("gamma")), (2, 1, 1), "{on:?}\n{out}");
+    assert_eq!((n("alpha"), n("beta"), n("gamma")), (4, 2, 2), "{on:?}\n{out}");
     assert!(!on.contains_key("mini"), "{on:?}");
     assert!(out.contains("SPAWN_PENDING: boat1 "), "{out}");
 }
@@ -1208,6 +1219,7 @@ fn a_start_that_never_finishes_stops_blocking_the_next_spawn_once_the_limit_pass
 #[test]
 fn free_in_flight_slots_go_to_the_first_queued_issues_while_their_kicks_run_slowly() {
     let (c, _sh) = fleet_with("kicks-1371-order", 11, "max_in_flight = 3", 6, &[]);
+    first_starts(&c, 4);
     let alive = |at: &str| {
         fake(80)
             .reply("sh -c nohup", "4242\n")

@@ -1,0 +1,106 @@
+use crate::common::*;
+use drover::events::read;
+
+fn fleets(dir: &str, names: &[&str], max: usize, issues: u64) -> (drover::Ctx, FakeShed) {
+    let (fleet, limits) = CONFIG.split_once("[limits]").unwrap();
+    let all: String = names.iter().map(|n| fleet.replace("sendmeter", n)).collect();
+    let limits = limits.replace("max_parallel_spawns = 0", &format!("max_parallel_spawns = {max}"));
+    let c = ctx(&tmpdir(dir), &format!("{all}[limits]{limits}"));
+    for n in names {
+        let mut add = vec!["queue".to_string(), n.to_string(), "add".into()];
+        add.extend((1..=issues).map(|i| i.to_string()));
+        let add: Vec<&str> = add.iter().map(String::as_str).collect();
+        assert_eq!(run(&c, &Fake::default(), &add).0, 0);
+    }
+    let sh = FakeShed::new();
+    sh.attach(&c);
+    (c, sh)
+}
+
+fn fake(f: Fake) -> Fake {
+    f.reply("which shed", "/opt/shed/bin/shed\n")
+        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
+        .reply("iostat", &iostat(80))
+        .reply("sysctl -n hw.ncpu", "10\n")
+        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
+        .reply("gh issue view", r#"{"title":"t","body":"b"}"#)
+        .reply("git -C", "")
+}
+
+fn launched(r: &Fake, n: u64) -> usize {
+    r.count(&format!(
+        "sh -c nohup '/opt/drover/bin/drover' kick sendmeter {n} --why drive --now"
+    ))
+}
+
+fn marker(c: &drover::Ctx, n: u64) -> Option<drover::db::Lease> {
+    lease_on(c, &format!("spawn-sendmeter-{n}.pending"))
+}
+
+fn last_pass(c: &drover::Ctx) -> serde_json::Value {
+    let ev = read(&c.state).unwrap();
+    serde_json::Value::Object(ev.iter().rfind(|e| e.kind == "drive-pass").unwrap().data.clone())
+}
+
+fn act(d: &serde_json::Value, n: u64) -> serde_json::Value {
+    let a = d["actions"].as_array().unwrap();
+    a.iter().rfind(|a| a["issue"] == n).cloned().unwrap()
+}
+
+fn kick(c: &drover::Ctx, r: &Fake, n: u64) {
+    let (code, out) = run(c, r, &["kick", "sendmeter", &n.to_string(), "--why", "drive", "--now"]);
+    assert_eq!(code, 0, "{out}");
+}
+
+fn broken() -> Fake {
+    let mut f = fake(Fake::default());
+    let used = drover::runner::Out {
+        code: 1,
+        stderr: "fatal: 'issue-2' is already used by worktree at '/w/old/worktrees/x'".into(),
+        ..Default::default()
+    };
+    f.replies
+        .insert(0, ("git -C /tmp/does-not-matter/sendmeter worktree add".into(), used));
+    f
+}
+
+#[test]
+fn a_start_refused_on_every_pass_never_holds_the_next_start() {
+    let (c, sh) = fleets("kicks-2167-live", &["sendmeter", "b", "c", "d", "e"], 6, 1);
+    assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "2", "3"]).0, 0);
+    sh.lane(
+        "someone",
+        "working",
+        c.worktrees.join("sendmeter/issue-1/src").to_str().unwrap(),
+    );
+    for _ in 0..2 {
+        let r = fake(Fake::default());
+        let (code, out) = run(&c, &r, &["drive", "sendmeter"]);
+        assert!(code == 0 && launched(&r, 1) == 1 && marker(&c, 1).is_some(), "{out}");
+        assert!(launched(&r, 2) == 1 || marker(&c, 2).is_some(), "{out}");
+        kick(&c, &fake(Fake::default()), 1);
+        assert_eq!(act(&last_pass(&c), 1)["code"], "LANE_LIVE");
+        let (_, out) = run(&c, &fake(Fake::default()), &["waiting", "sendmeter"]);
+        assert!(
+            marker(&c, 1).is_none() && !out.contains("spawn-sendmeter-1.pending"),
+            "{out}"
+        );
+    }
+    kick(&c, &broken(), 2);
+    assert!(["EXIT", "ERROR"].contains(&act(&last_pass(&c), 2)["code"].as_str().unwrap()));
+    assert!(marker(&c, 2).is_none());
+}
+
+#[test]
+fn two_starts_of_one_fleet_run_at_once_on_a_host_and_a_third_waits() {
+    let (c, _sh) = fleets("kicks-2167-two", &["sendmeter"], 6, 3);
+    let r = fake(Fake::default());
+    let (code, out) = passes(&c, &r);
+    assert_eq!(code, 0, "{out}");
+    let d = last_pass(&c);
+    assert_eq!((launched(&r, 1), launched(&r, 2), launched(&r, 3)), (1, 1, 0), "{d}");
+    assert!(marker(&c, 1).is_some() && marker(&c, 2).is_some(), "{d}");
+    let third = act(&d, 3);
+    let slot = third["words"].as_str().unwrap().starts_with("waiting for a spawn slot");
+    assert!(third["code"] == "SPAWN_PENDING" && slot, "{d}");
+}
