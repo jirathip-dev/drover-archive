@@ -1,5 +1,4 @@
-mod common;
-use common::*;
+use crate::common::*;
 use drover::events::read;
 
 fn fleets(dir: &str, names: &[&str], max: usize, issues: u64) -> (drover::Ctx, FakeShed) {
