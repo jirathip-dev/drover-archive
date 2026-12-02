@@ -62,11 +62,12 @@ try {
   await page.evaluate(() => {
     const d = document.querySelector('#dot');
     let open = false;
-    window.ended = new Promise(r => new MutationObserver(() => { if (d.classList.contains('g')) open = true; else if (open) r(true); }).observe(d, { attributes: true }));
+    window.ended = false;
+    new MutationObserver(() => { if (d.classList.contains('g')) open = true; else if (open) window.ended = true; }).observe(d, { attributes: true });
   });
   send();
   await done;
-  await page.evaluate(() => window.ended);
+  await until(() => window.ended === true, 'the newer-build stream event');
   out.focused = { ...(await seen()), value: await page.evaluate(() => document.querySelector('.cmp textarea').value), focus: await page.evaluate(() => document.activeElement?.tagName) };
   await page.evaluate(() => document.activeElement.blur());
   await until(() => Number(sessionStorage.getItem('loads')) === 4 && !!document.querySelector('.cmp textarea') && document.querySelector('#dot').classList.contains('g'), 'the reload on blur with its stream open');
