@@ -109,6 +109,7 @@ flowchart TD
     d2 -.- k_job_max(["job_max = 4"])
     d3 -.- k_max_parallel_spawns(["max_parallel_spawns = 6"])
     d3 -.- k_start_max(["start_max = 2"])
+    d3 -.- k_fleet_start_max(["fleet_start_max = 2"])
     d3 -.- k_start_release(["start_release = "started""])
     d3 -.- k_spawn_pending_max_secs(["spawn_pending_max_secs = 300"])
     d3 -.- k_respawn_max(["respawn_max = 3"])

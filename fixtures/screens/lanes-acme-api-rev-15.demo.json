@@ -3,95 +3,50 @@
     {
       "blocks": [
         {
-          "id": "facts-list",
-          "rows": [
-            {
-              "id": "f-issue",
-              "title": "issue",
-              "type": "row",
-              "value": "acme-api #15"
-            },
-            {
-              "id": "f-role",
-              "title": "role",
-              "type": "row",
-              "value": "rev"
-            },
-            {
-              "id": "f-state",
-              "title": "state",
-              "type": "row",
-              "value": "done"
-            },
-            {
-              "id": "f-host",
-              "title": "host",
-              "type": "row",
-              "value": "local"
-            },
-            {
-              "id": "f-pr",
-              "tap": {
-                "url": "https://github.com/acme-example/acme-api/pull/33"
-              },
-              "title": "PR",
-              "type": "row",
-              "value": "#33"
-            }
-          ],
-          "type": "list"
+          "id": "head-lines",
+          "markdown": "rev · done · local · 69m\n[acme-api #15](https://github.com/acme-example/acme-api/issues/15) · [PR #33 ✓](https://github.com/acme-example/acme-api/pull/33)\nclaude · opus",
+          "type": "text"
         }
       ],
-      "header": "lane",
-      "id": "facts",
-      "type": "section"
-    },
-    {
-      "action": "stop",
-      "confirm": {
-        "ok": "Stop",
-        "title": "Stop acme-api-rev-15?"
-      },
-      "id": "act-stop",
-      "label": "Stop",
-      "style": "destructive",
-      "type": "button",
-      "values": {
-        "agent": "acme-api-rev-15"
-      }
-    },
-    {
-      "action": "kill",
-      "id": "act-kill",
-      "label": "Kill",
-      "style": "destructive",
-      "type": "button",
-      "values": {
-        "agent": "acme-api-rev-15"
-      }
-    },
-    {
-      "action": "clean",
-      "id": "act-clean",
-      "label": "Clean",
-      "style": "destructive",
-      "type": "button",
-      "values": {
-        "agent": "acme-api-rev-15"
-      }
-    },
-    {
-      "fields": [
+      "buttons": [
         {
-          "label": "Say",
-          "name": "text",
-          "placeholder": "a line to the lane",
-          "type": "text",
-          "value": ""
+          "action": "stop",
+          "confirm": {
+            "ok": "Stop",
+            "title": "Stop acme-api-rev-15?"
+          },
+          "id": "act-stop",
+          "label": "Stop",
+          "style": "destructive",
+          "type": "button",
+          "values": {
+            "agent": "acme-api-rev-15"
+          }
+        },
+        {
+          "action": "kill",
+          "id": "act-kill",
+          "label": "Kill",
+          "style": "destructive",
+          "type": "button",
+          "values": {
+            "agent": "acme-api-rev-15"
+          }
+        },
+        {
+          "action": "clean",
+          "id": "act-clean",
+          "label": "Clean",
+          "style": "destructive",
+          "type": "button",
+          "values": {
+            "agent": "acme-api-rev-15"
+          }
         }
       ],
-      "id": "say",
-      "type": "form"
+      "id": "head",
+      "title": "acme-api-rev-15",
+      "type": "card"
     },
     {
       "blocks": [
@@ -107,13 +62,6 @@
     }
   ],
   "cancel": "Close",
-  "done": {
-    "action": "send",
-    "label": "Send",
-    "values": {
-      "agent": "acme-api-rev-15"
-    }
-  },
   "id": "lane-acme-api-rev-15",
   "title": "acme-api-rev-15",
   "type": "sheet"

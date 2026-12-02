@@ -399,17 +399,18 @@ fn parity_50_the_lanes_screen_and_a_lanes_sheet_are_cooees_blocks() {
         (&v["type"], &v["title"]),
         (&json!("sheet"), &json!("sendmeter-impl-12"))
     );
-    assert_eq!(find(&v, "f-issue")["value"], "sendmeter #12");
-    assert_eq!(find(&v, "f-role")["value"], "fix");
+    let head = find(&v, "head");
+    assert_eq!(head["title"], "sendmeter-impl-12");
+    assert_eq!(
+        find(head, "head-lines")["markdown"],
+        "fix · working · local · 50m\n[sendmeter #12](https://github.com/jirathip-dev/sendmeter/issues/12)\nclaude"
+    );
     let acts: Vec<&Value> = ["act-stop", "act-kill", "act-clean"]
         .iter()
         .map(|a| &find(&v, a)["action"])
         .collect();
     assert_eq!(acts, [&json!("stop"), &json!("kill"), &json!("clean")]);
-    assert_eq!(
-        v["done"],
-        json!({"label": "Send", "action": "send", "values": {"agent": "sendmeter-impl-12"}})
-    );
+    assert!(v.get("done").is_none() && !v.to_string().contains("\"say\""), "{v}");
     assert_eq!(find(&v, "transcript")["blocks"][0]["type"], "text");
     assert_eq!(req(&s, T, "GET", "/screens/lanes/nobody", "", &ck).0, 404);
 }

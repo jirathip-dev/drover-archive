@@ -115,9 +115,7 @@ crates/cli/tests/hung_root.rs: Instant::now( #3
 crates/cli/tests/hung_root.rs: thread::sleep( #1
 crates/cli/tests/kick.rs: thread::sleep( #1
 crates/cli/tests/lanes_sheet.rs: Instant::now( #1
-crates/cli/tests/lanes_sheet.rs: Instant::now( #2
 crates/cli/tests/lanes_sheet.rs: thread::sleep( #1
-crates/cli/tests/lanes_sheet.rs: thread::sleep( #2
 crates/cli/tests/link.rs: Instant::now( #1
 crates/cli/tests/link.rs: Instant::now( #2
 crates/cli/tests/link.rs: Instant::now( #3
