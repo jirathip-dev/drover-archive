@@ -186,6 +186,8 @@ fn a_busy_lane_flipping_between_working_and_running_stamps_once() {
     let d = tmpdir("shed-busy");
     let c = ctx(&d, &shed_config(&b, ""));
     std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let sp = json!({"role": "impl", "agent": "sendmeter-impl-12", "branch": "issue-12"});
+    drover::events::append(&c.state, &Event::new(c.now - 60, "sendmeter", Some(12), "spawn", sp)).unwrap();
     let cfg = drover::config::Config::load(&c.config).unwrap();
     let stamps = || {
         drover::events::read(&c.state)
@@ -309,6 +311,8 @@ fn a_busy_stretch_ending_stamps_its_shell_seconds() {
     let d = tmpdir("shed-shell-secs");
     let c = ctx(&d, &shed_config(&b, ""));
     std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let sp = json!({"role": "impl", "agent": "sendmeter-impl-12", "branch": "issue-12"});
+    drover::events::append(&c.state, &Event::new(c.now - 60, "sendmeter", Some(12), "spawn", sp)).unwrap();
     let cfg = drover::config::Config::load(&c.config).unwrap();
     let pass = |now: u64| {
         let at = drover::Ctx { now, ..c.clone() };
@@ -327,4 +331,29 @@ fn a_busy_stretch_ending_stamps_its_shell_seconds() {
         .map(|e| (e.str("state").unwrap(), e.data.get("shell").cloned()))
         .collect();
     assert_eq!(got, [("working", None), ("done", Some(json!(600)))]);
+}
+
+#[test]
+fn a_relayed_copy_of_a_lanes_terminal_stamps_no_lane_state() {
+    let ev = |seq: u64, name: &str| json!({"seq": seq, "name": name, "labels": lane_labels(), "event": "state", "state": "working"});
+    let relayed = ["air/mini/sendmeter-impl-12", "air/mini/air/mini/sendmeter-impl-12"];
+    let b = FakeShed::start(
+        shed::proto::VERSION,
+        vec![ev(1, relayed[0]), ev(2, relayed[1]), ev(3, "sendmeter-impl-12")],
+    );
+    let d = tmpdir("shed-relayed");
+    let c = ctx(&d, &shed_config(&b, ""));
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let sp = json!({"role": "impl", "agent": "sendmeter-impl-12", "branch": "issue-12"});
+    drover::events::append(&c.state, &Event::new(c.now - 60, "sendmeter", Some(12), "spawn", sp)).unwrap();
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    let n = drover::session::stamp::intake(&c, &cfg, &drover::runner::Real, &b.shed().wire).unwrap();
+    assert_eq!(n, 1);
+    let stamps = drover::events::read(&c.state).unwrap();
+    let agents: Vec<_> = stamps
+        .iter()
+        .filter(|e| e.kind == "lane-state")
+        .map(|e| e.str("agent").unwrap())
+        .collect();
+    assert_eq!(agents, ["sendmeter-impl-12"]);
 }

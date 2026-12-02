@@ -6,10 +6,15 @@
 # #1586: `test-shards.sh balance <nextest output>...` writes a new list from the PASS lines of nextest runs (a shard
 # job's log, `gh run view --job <id> --log`): each target's summed test time, averaged over the logs that ran it,
 # goes longest first to the shard with the least time so far. It removes the list before it.
+# #2159: `test-shards.sh <n> <crate root>...` keeps only the test targets under those roots (gatekeeper's {projects}).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 dir=scripts/test-shards.d
-targets=$({ echo unit; ls crates/*/tests/*.rs crates/*/tests/*/main.rs; } | sed -E 's|.*/tests/||; s|/main\.rs$||; s|\.rs$||' | sort)
+files=$(ls crates/*/tests/*.rs crates/*/tests/*/main.rs)
+if [[ ${1:-} == [1-4] && $# -gt 1 ]]; then
+  files=$(printf '%s\n' "$files" | awk -v roots="${*:2}" 'BEGIN { n = split(roots, r, " ") } { for (i = 1; i <= n; i++) if (index($0, r[i] "/") == 1) { print; next } }')
+fi
+targets=$({ echo unit; printf '%s\n' "$files"; } | sed -E '/^$/d; s|.*/tests/||; s|/main\.rs$||; s|\.rs$||' | sort)
 case ${1:-} in
   balance)
     shift

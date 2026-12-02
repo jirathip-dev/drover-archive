@@ -5,11 +5,10 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
 
-permissions:
-  contents: read
+permissions: { contents: read, actions: read }
 
 jobs:
   gates:
-    uses: jirathip-dev/gatekeeper/.github/workflows/gates.yml@005fa097f57d05b9461fa4a627e8ccbffad5269d # v1.9.0
+    uses: jirathip-dev/gatekeeper/.github/workflows/gates.yml@fccbccd610d60cba67c2ac13b86dced70871e4be # v1.10.1
     secrets:
       private-names: ${{ secrets.PRIVATE_NAMES }}
