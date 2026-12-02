@@ -532,3 +532,52 @@ fn a_repair_whose_wip_snapshot_hits_a_hung_disk_holds_nothing() {
     assert!(kinds(&c, "start-held").is_empty(), "{:?}", kinds(&c, "start-held"));
     assert_eq!(steps(&c), Vec::<String>::new());
 }
+
+fn spawn_by(c: &drover::Ctx, r: &Fake, mins: u64, by: &str) -> Result<bool, String> {
+    let c = at(c, mins);
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    let with = drover::shed::With(r, cfg.shed().unwrap());
+    let o = drover::spawn::Opts {
+        supersede: true,
+        why: Some("retry".into()),
+        by: Some(by.into()),
+        ..Default::default()
+    };
+    let key = ("sendmeter", 12, "impl");
+    drover::spawn::spawn(&c, &cfg, &with, &mut Vec::new(), key, &o).map_err(|e| format!("{e:#}"))
+}
+
+fn held_on_a_lock(name: &str) -> (drover::Ctx, FakeShed, Fake) {
+    let c = ctx(&tmpdir(name), CONFIG);
+    let (sh, r) = dying(&c);
+    assert_eq!(run(&c, &r, &["spawn", "sendmeter", "12", "impl"]).0, 4);
+    respawn(&c, &r, 5);
+    respawn(&c, &r, 10);
+    let wt = c.worktrees.join("sendmeter/issue-12");
+    let lock = format!("fatal: Unable to create '{}/.git/index.lock': File exists.", wt.display());
+    let locked = Fake::default()
+        .reply("which shed", "/opt/shed/bin/shed\n")
+        .reply(&format!("git -C {} rev-list", wt.display()), "1\n")
+        .once_err(&format!("git -C {} push", wt.display()), 128, &lock)
+        .reply("gh issue view 12", r#"{"title":"t","body":"b"}"#)
+        .reply("git -C", "");
+    let (code, out) = respawn(&c, &locked, 15);
+    assert!(code == 3 && out.contains("index.lock"), "{out}");
+    assert_eq!(kinds(&c, "start-held").len(), 1);
+    sh.lock().waits.remove("sendmeter-impl-12");
+    (c, sh, r)
+}
+
+#[test]
+fn an_orchestrator_supersede_releases_a_hold_a_stale_index_lock_left() {
+    let (c, _sh, r) = held_on_a_lock("respawn-release-orch");
+    let res = spawn_by(&c, &r, 20, "orchestrator-desk");
+    assert_eq!(res, Ok(true), "the lock is gone, the orchestrator restarts it");
+    let rel = released(&c);
+    assert_eq!(rel.len(), 1, "{rel:?}");
+    assert_eq!(rel[0].str("why"), Some("released by orchestrator-desk"));
+    assert_eq!(rel[0].str("by"), Some("orchestrator-desk"));
+    assert_eq!(rel[0].str("role"), Some("impl"));
+    let last = kinds(&c, "spawn").pop().unwrap();
+    assert_eq!(last.val("confirmed"), &json!(true));
+}
