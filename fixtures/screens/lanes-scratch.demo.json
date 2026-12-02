@@ -3,47 +3,30 @@
     {
       "blocks": [
         {
-          "id": "facts-list",
-          "rows": [
-            {
-              "id": "f-role",
-              "title": "role",
-              "type": "row",
-              "value": "other"
-            },
-            {
-              "id": "f-state",
-              "title": "state",
-              "type": "row",
-              "value": "idle"
-            },
-            {
-              "id": "f-host",
-              "title": "host",
-              "type": "row",
-              "value": "local"
-            }
-          ],
-          "type": "list"
+          "id": "head-lines",
+          "markdown": "other · idle · local\ncodex",
+          "type": "text"
         }
       ],
-      "header": "lane",
-      "id": "facts",
-      "type": "section"
-    },
-    {
-      "action": "close",
-      "confirm": {
-        "ok": "Close pane",
-        "title": "Close pane scratch?"
-      },
-      "id": "act-close",
-      "label": "Close pane",
-      "style": "destructive",
-      "type": "button",
-      "values": {
-        "agent": "scratch"
-      }
+      "buttons": [
+        {
+          "action": "close",
+          "confirm": {
+            "ok": "Close pane",
+            "title": "Close pane scratch?"
+          },
+          "id": "act-close",
+          "label": "Close pane",
+          "style": "destructive",
+          "type": "button",
+          "values": {
+            "agent": "scratch"
+          }
+        }
+      ],
+      "id": "head",
+      "title": "scratch",
+      "type": "card"
     },
     {
       "blocks": [
