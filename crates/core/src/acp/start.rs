@@ -23,7 +23,7 @@ pub fn of(
         p.env.insert("DROVER_GUARD".into(), guard.word().into());
     }
     let catalog = crate::agents::Catalog::read(r)?;
-    let (acp, agent) = acp_cmd(ctx, r, p, (id, guard, &catalog), remote)?;
+    let (mut acp, agent) = acp_cmd(ctx, r, p, (id, guard, &catalog), remote)?;
     let f = cfg.fleet(fleet)?;
     if guard == Guard::Judge {
         let own = f.role(role)?;
@@ -36,7 +36,9 @@ pub fn of(
         return Ok((acp, agent, guard));
     }
     if let Some(a) = &p.account {
-        crate::accounts::admit(ctx, cfg, r, &agent.vendor, a)?;
+        let to = crate::accounts::admit(ctx, cfg, r, &agent.vendor, a)?;
+        acp.account = Some(to.clone());
+        p.account = Some(to);
     }
     if guard != Guard::Hooked {
         super::probe::guarded(ctx, cfg, r, &agent, p.account.as_ref())?;

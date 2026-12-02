@@ -25,7 +25,7 @@ only when named. A lane's or a thread's ACP start on the main host carries it (`
 
 ## A signed-out or limited account holds its starts
 
-On the main host drover reads `account.ls`, never a lane's banner. A start whose account is signed out, limited or
+On the main host drover reads `account.ls`, plus a lane's or orchestrator's sign-in prompt (below). A start whose account is signed out, limited or
 missing (for `auto`: no named account ready) is refused `LOGIN_NEEDED`, and goes through again by itself once
 shed lists the account ready. For `auto` the refusal names each named account it skipped and why (a setup and
 its folders, signed out, drifted, limited until), each with its fix; with no named account at all it says
@@ -37,6 +37,17 @@ message is kept. New threads will fail too until then.`; for a sign-out or a mis
 is sent once, by itself, on the first `check` where an account is ready (or at the reset), with one row `your kept
 message is sent`. When shed moves a live orchestrator to another
 account, its thread shows `<was> hit its limit; now on <now>` (or `switched to <now>`).
+
+## A signed-out account's lanes move to a ready one (#2114)
+
+A live lane or orchestrator showing the sign-in prompt (shed's `error` with an `auth:` note) marks the account it runs
+on signed out, though `account.ls` may still list it ready: one `signed-out` alert per account and episode (until a
+sign-in, or shed lists it ready from a later check) names where its lanes go. Each such lane is respawned with
+`--supersede` (its unsaved work pushed to `wip/` first) on a ready named account, shed's preferred first, and logs
+`lane-moved` with `from` and `to`. New starts skip that account and run on a ready one; the host is never held for
+it. With no ready account left the lanes wait: no respawn, the alert says `its lanes wait`. An orchestrator on it
+sleeps (`why: signed out`) and its thread gets `<agent> account <name> is signed out; the next message resumes the
+orchestrator on <ready>`.
 
 ## Usage windows hold new lanes (#1746)
 

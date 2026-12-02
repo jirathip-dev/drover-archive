@@ -1916,28 +1916,6 @@ fn a_silent_lanes_respawn_waits_under_host_busy_and_mem_low() {
 }
 
 #[test]
-fn an_account_lanes_auth_failure_is_held_by_account_ls_not_its_banner() {
-    let (c, b, f, wt, _) = acp_lane("acp-auth");
-    mid_turn(&b);
-    let err = "auth: API Error: 401 authentication_error";
-    b.lock().terms.get_mut("sendmeter-impl-12").unwrap()["reported"] = json!({"state": "error", "note": err});
-    let cli = Push(b.cli(&f), wt.clone());
-    look(&later(&c, 60), &b.on(&cli));
-    let (code, out) = run(&later(&c, 60), &cli, &["check"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(logged(&c, "signed-out").is_empty(), "the banner holds nothing");
-    b.lock().accounts = vec![acct("work", "signed-out")];
-    for s in [120, 180] {
-        look(&later(&c, s), &b.on(&cli));
-        let (code, out) = run(&later(&c, s), &cli, &["check"]);
-        assert_eq!(code, 0, "{out}");
-    }
-    let out = logged(&c, "signed-out");
-    assert_eq!(out.len(), 1, "alerted once: {out:?}");
-    assert_eq!(out[0].str("signin"), Some("claude/work"), "{out:?}");
-}
-
-#[test]
 fn a_skipped_fix_round_spawn_shows_its_refusal_in_waiting() {
     let (c, b, mut f, wt, _) = acp_lane("acp-held");
     let ev = |ts: u64, kind: &str, d: Value| {
