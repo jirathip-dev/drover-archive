@@ -129,7 +129,6 @@ pub const KEPT: [&str; 17] = [
     "compact-undone",
 ];
 
-/// The kinds every view holds at any age: a rollout and its config card wait on the owner until applied or dismissed.
 pub(crate) const OWNER_HELD: [&str; 5] = [
     "rollout-open",
     "rollout-done",
