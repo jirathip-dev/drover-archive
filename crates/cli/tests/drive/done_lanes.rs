@@ -280,7 +280,7 @@ fn working_fake(wt: &Path, head: &str, ci: &str) -> Fake {
 #[test]
 fn a_done_turn_at_the_pr_head_starts_review_while_the_impl_lane_still_works() {
     let (c, wt, head) = working_impl_done_at("drive-busy-done");
-    let (out, steps) = drive(&c, &working_fake(&wt, &head, "pending"));
+    let (out, steps) = drive(&c, &working_fake(&wt, &head, "green"));
     assert_eq!(steps, ["review"], "{out}");
     assert!(out.contains("sendmeter #12 pushed: aab2fc9 via pr"), "{out}");
     assert_eq!(state(&c), "review(1)");
@@ -292,7 +292,7 @@ fn a_done_turn_at_the_pr_head_starts_review_while_the_impl_lane_still_works() {
 #[test]
 fn a_done_turn_at_the_pr_head_has_a_waiting_line_naming_the_review() {
     let (c, wt, head) = working_impl_done_at("drive-busy-line");
-    let r = working_fake(&wt, &head, "pending");
+    let r = working_fake(&wt, &head, "green");
     look(&c, &r);
     let w = run(&c, &r, &["waiting", "sendmeter"]).1;
     assert!(w.contains("drover spawn sendmeter 12 rev"), "{w}");

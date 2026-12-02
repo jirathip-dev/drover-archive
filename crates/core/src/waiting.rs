@@ -100,6 +100,8 @@ pub fn fix_done<'a>(events: &'a [Event], f: &str, n: u64) -> Option<&'a Event> {
 
 /// A gone impl/fix lane's wait (`lane gone, no push: respawning impl`); drive respawns no more often than this.
 pub const NO_PUSH: &str = ", no push: ";
+pub(crate) const WAITING_CI: &str = "waiting CI";
+pub(crate) const CI_RED: &str = "CI red at ";
 const HELD_UNTIL: &str = "held until ";
 const BLOCKED_BY: &str = "blocked by ";
 
@@ -414,13 +416,54 @@ pub fn waiting_on(
     fc: &Fleet,
     rev: Option<(&str, &str)>,
 ) -> Waiting {
-    let mut w = waits(log, events, s, head, pr, fc, rev);
+    let mut w = ci_hold(s, pr, fc, waits(log, events, s, head, pr, fc, rev));
     let mut since = events.iter().rev().take_while(|e| !e.is("pushed", &s.fleet, s.issue));
     let moved = since.find(|e| e.is("root-moved", &s.fleet, s.issue));
     if let Some(l) = moved.and_then(|e| e.str("lost")).filter(|l| !l.is_empty()) {
         w.what += &format!(" · moved off a pulled root, lost {l}");
     }
     w
+}
+
+fn ci_hold(s: &IssueState, pr: &Value, fc: &Fleet, w: Waiting) -> Waiting {
+    let pushed = pr["headRefOid"].as_str().unwrap_or_default();
+    let review = (w.next_cmd.as_deref())
+        .and_then(|c| c.split(' ').nth(4))
+        .is_some_and(|r| fc.flow().is_check(r));
+    let building = matches!(s.state.split('(').next(), Some("impl" | "fix"));
+    let checks = gh::required(&pr["statusCheckRollup"], fc.checks(pr));
+    let ci = gh::ci(&checks);
+    let gated = building && review && !s.reviewed(pushed) && pr["mergeable"] != "CONFLICTING";
+    if !gated || pr["ciMissing"] == true || ci == "green" {
+        return w;
+    }
+    let all = checks.as_array().map(Vec::as_slice).unwrap_or_default();
+    let names = |red: bool| -> Vec<&str> {
+        let st = |c: &&Value| (gh::check_state(c) == "failed") == red && (red || gh::check_state(c) != "green");
+        all.iter().filter(st).map(gh::check_name).collect()
+    };
+    let mut held = Waiting {
+        who: "ci",
+        next_cmd: None,
+        promise: None,
+        ..w
+    };
+    if ci == "failed" {
+        held.who = "drive";
+        held.say(&Say::Drive {
+            reason: format!("{CI_RED}{pushed:.7}: {}", names(true).join(", ")),
+            step: "start a fix round".into(),
+        });
+    } else {
+        let open = names(false);
+        let open = if open.is_empty() {
+            "no checks yet".to_string()
+        } else {
+            open.join(", ")
+        };
+        held.what = format!("{WAITING_CI} at {pushed:.7}: {open} · review when green, a fix round when red");
+    }
+    held
 }
 
 fn on_ask(events: &[Event], s: &IssueState, a: &Event, id: &str) -> String {
@@ -845,7 +888,7 @@ pub fn scan_where(
             continue;
         }
         let mut pr = pr_of(ctx, r, f, &s, &branch, live);
-        crate::land::mark(ctx, None, f, (&s.fleet, s.issue), events, &mut pr);
+        gh::mark_view(ctx, cfg, f, (&s.fleet, s.issue), events, &mut pr);
         let sp = last_spawn(mine, &lane).filter(|_| !s.done());
         let spawn = s.check_lane().and_then(|l| last_spawn(mine, l));
         let pushed = pr.at("headRefOid").as_str().unwrap_or_default();

@@ -52,12 +52,40 @@ say = "a verdict at a build state: reconcile"
 
 [[row]]
 id = "pushed"
-when = { lane = "*", host = "*", pr = ["open", "pending", "red", "green", "conflicting"], verdict = ["none"], ask = ["none"], turn = ["done"] }
+when = { lane = "*", host = "*", pr = ["green", "conflicting"], verdict = ["none"], ask = ["none"], turn = ["done"] }
 do = "spawn-check"
 owner = "drive"
 timeout = "act_minutes"
 to = ["review"]
-say = "pushed: review starts"
+say = "pushed, CI green: review starts"
+
+[[row]]
+id = "waiting-ci"
+when = { lane = "*", host = "*", pr = ["pending"], verdict = ["none"], ask = ["none"], turn = ["done"] }
+do = "wait"
+owner = "drive"
+timeout = "ci_stuck_minutes"
+to = ["review", "fix"]
+say = "pushed, waiting CI at the head: review once green, a fix round once red"
+
+[[row]]
+id = "ci-not-started"
+when = { lane = "*", host = "*", pr = ["open"], verdict = ["none"], ask = ["none"], turn = ["done"] }
+do = "wait"
+then = ["spawn-check"]
+owner = "drive"
+timeout = "ci_start_minutes"
+to = ["review"]
+say = "pushed, no checks yet: review once ci_start_minutes pass"
+
+[[row]]
+id = "ci-red-fix"
+when = { lane = "*", host = "*", pr = ["red"], verdict = ["none"], ask = ["none"], turn = ["done"] }
+do = "ci-fail"
+owner = "drive"
+timeout = "act_minutes"
+to = ["fix", "needs-human"]
+say = "pushed, CI red: a fix round with each failed check's log tail, no review"
 
 [[row]]
 id = "no-change"
