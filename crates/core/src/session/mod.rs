@@ -26,6 +26,7 @@ pub struct Session {
     pub note: Option<String>,
     pub host: Option<String>,
     pub machine: Option<String>,
+    pub account: Option<String>,
 }
 
 /// Running with its reported status, or exited with its code and the last status it reported.
@@ -126,6 +127,7 @@ impl From<TerminalInfo> for Session {
             life,
             host: None,
             machine: None,
+            account: t.account,
         }
     }
 }

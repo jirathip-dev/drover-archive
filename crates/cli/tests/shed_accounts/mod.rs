@@ -337,3 +337,131 @@ fn extra_usage_holds_new_lanes_until_the_owner_allows_it_for_that_window() {
     assert_eq!(code, 3, "the allow ends with its window: {out}");
     assert!(out.contains("draws paid extra usage until Tue 17:00"), "{out}");
 }
+
+fn auth_error(b: &FakeShed, name: &str, account: &str) {
+    let mut st = b.lock();
+    let t = st.terms.get_mut(name).unwrap();
+    t["account"] = json!(account);
+    t["reported"] = json!({"state": "error", "note": "auth: API Error: 401 authentication_error"});
+}
+
+#[test]
+fn a_lane_on_a_signed_out_account_moves_to_a_ready_one_with_its_work_saved_and_the_host_stays_open() {
+    let (c, b, f, wt, origin) = acp_lane("acct-move");
+    b.lock().accounts = vec![acct("work", "ready"), acct("jk", "ready")];
+    std::fs::write(wt.join("draft.rs"), "unsaved").unwrap();
+    auth_error(&b, "sendmeter-impl-12", "work");
+    let cli = Push(b.cli(&f), wt.clone());
+    let out = drive_at(&c, &cli, 60);
+    let moved = logged(&c, "lane-moved");
+    assert_eq!(moved.len(), 1, "{out}");
+    assert_eq!(moved[0].str("agent"), Some("sendmeter-impl-12"));
+    assert_eq!(moved[0].str("from"), Some("claude/work"));
+    assert_eq!(moved[0].str("to"), Some("claude/jk"));
+    let sup = logged(&c, "supersede");
+    let wip = sup
+        .last()
+        .and_then(|e| e.str("wip"))
+        .expect("unsaved work pushed to wip/ first");
+    assert!(wip.starts_with("wip/sendmeter-impl-12-"), "{wip}");
+    assert!(!git(&origin, &["branch", "--list", wip]).is_empty(), "{wip} pushed");
+    let starts: Vec<String> = f
+        .calls
+        .borrow()
+        .iter()
+        .filter(|c| c.starts_with("shed run"))
+        .cloned()
+        .collect();
+    assert!(starts.last().unwrap().contains(" --account jk --label "), "{starts:?}");
+    assert_eq!(logged(&c, "spawn").last().unwrap().str("account"), Some("jk"));
+
+    for s in [120, 180] {
+        drive_at(&c, &cli, s);
+        assert_eq!(run(&later(&c, s), &cli, &["check"]).0, 0);
+    }
+    let alerts = logged(&c, "signed-out");
+    assert_eq!(alerts.len(), 1, "one alert per episode: {alerts:?}");
+    assert_eq!(alerts[0].str("signin"), Some("claude/work"));
+    let why = alerts[0].str("reason").unwrap();
+    assert!(
+        why.contains("claude account work is signed out") && why.contains("its lanes move to jk"),
+        "{why}"
+    );
+    assert_eq!(logged(&c, "lane-moved").len(), 1, "moved once");
+
+    let f13 = acp_fake(&["true"])
+        .reply("gh issue view 13", r#"{"title":"Next","body":"AC: it works"}"#)
+        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
+        .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
+        .reply("sysctl -n hw.ncpu", "10\n")
+        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n");
+    let (code, out) = run(&later(&c, 200), &b.cli(&f13), &["spawn", "sendmeter", "13", "impl"]);
+    assert_eq!(code, 0, "the host takes new lanes on a ready account: {out}");
+    let start = f13
+        .calls
+        .borrow()
+        .iter()
+        .rfind(|c| c.contains("--name sendmeter-impl-13"))
+        .cloned();
+    assert!(
+        start.unwrap().contains(" --account jk --label "),
+        "a new start skips work"
+    );
+}
+
+#[test]
+fn with_no_ready_account_left_a_signed_out_lane_waits_under_one_alert() {
+    let (c, b, f, wt, _) = acp_lane("acct-none");
+    b.lock().accounts = vec![acct("work", "ready"), acct("jk", "signed-out")];
+    auth_error(&b, "sendmeter-impl-12", "work");
+    let cli = Push(b.cli(&f), wt.clone());
+    for s in [60, 120, 180] {
+        drive_at(&c, &cli, s);
+        assert_eq!(run(&later(&c, s), &cli, &["check"]).0, 0);
+    }
+    assert!(logged(&c, "lane-moved").is_empty(), "nowhere to go");
+    assert_eq!(logged(&c, "spawn").len(), 1, "no respawn");
+    let alerts: Vec<Event> = logged(&c, "signed-out")
+        .into_iter()
+        .filter(|e| e.str("account") == Some("claude/work"))
+        .collect();
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    let why = alerts[0].str("reason").unwrap();
+    assert!(why.contains("no claude account is ready, its lanes wait"), "{why}");
+    let (code, out) = run(&later(&c, 200), &cli, &["spawn", "sendmeter", "13", "impl"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("REFUSED LOGIN_NEEDED"), "{out}");
+}
+
+#[test]
+fn an_orchestrator_on_a_signed_out_account_resumes_on_a_ready_one() {
+    let b = FakeShed::new();
+    b.lock().accounts = vec![acct("work", "ready"), acct("jk", "ready")];
+    let c = acp_ctx("acct-orch-move", &acp_config(&b.sock, "claude"));
+    assert_eq!(run(&c, &Fake::default(), &["thread", "new", "sendmeter", "One"]).0, 0);
+    let f = acp_fake(&["echo", "claude-agent-acp"]);
+    let (code, out) = run(&c, &b.cli(&f), &["thread", "say", "t1", "ship the fix"]);
+    assert_eq!(code, 0, "{out}");
+    auth_error(&b, "orchestrator-t1", "work");
+    let f = acp_fake(&["echo", "claude-agent-acp"]);
+    for s in [60, 120] {
+        look(&later(&c, s), &b.on(&f));
+        assert_eq!(run(&later(&c, s), &b.cli(&f), &["check"]).0, 0);
+    }
+    let sleeps = thread_events(&c, "orchestrator-sleep");
+    assert_eq!(sleeps.len(), 1, "{sleeps:?}");
+    assert_eq!(sleeps[0].str("why"), Some("signed out"));
+    assert_eq!(
+        rows(&c, "t1"),
+        ["claude account work is signed out; the next message resumes the orchestrator on jk"]
+    );
+    assert_eq!(logged(&c, "signed-out").len(), 1);
+    let f = acp_fake(&["echo", "claude-agent-acp"]);
+    let (code, out) = run(&later(&c, 180), &b.cli(&f), &["thread", "say", "t1", "and now?"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        shed_run(&f).unwrap().contains(" --account jk "),
+        "{:?}",
+        f.calls.borrow()
+    );
+}
