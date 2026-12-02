@@ -527,7 +527,7 @@ fn a_repair_whose_wip_snapshot_hits_a_hung_disk_holds_nothing() {
         .reply("gh issue view 12", r#"{"title":"t","body":"b"}"#)
         .reply("git -C", "");
     let (code, out) = respawn(&c, &r, 15);
-    assert_ne!(code, 3, "{out}");
+    assert!(code != 0 && !out.contains("RESPAWN_LOOP"), "{out}");
     assert!(out.contains("not answering"), "{out}");
     assert!(kinds(&c, "start-held").is_empty(), "{:?}", kinds(&c, "start-held"));
     assert_eq!(steps(&c), Vec::<String>::new());
