@@ -42,8 +42,15 @@ fn full(cfg: &Config, live: &[&Event], h: &str, (fleet, weight, others): Me, sta
     let main = cfg.hosts.get(h).is_none_or(|c| c.machine.is_none());
     let room = max.saturating_sub(usize::from(main && start && max > 1));
     let mine = on.iter().filter(|p| p.fleet == fleet).count();
-    let share = start && mine * (weight + others) >= room * weight;
-    let full = on.len() >= room || others > 0 && (mine >= max.div_ceil(2) || share);
+    let firsts = on
+        .iter()
+        .filter(|p| p.fleet == fleet && p.data.get("first") == Some(&json!(true)));
+    let (firsts, cap) = (firsts.count(), cfg.limits.fleet_start_max);
+    if on.len() < room && start && firsts >= cap {
+        return Some(format!("{h} {fleet} {firsts}/{cap} first starts"));
+    }
+    let (half, share) = (max.div_ceil(2), start && mine * (weight + others) >= room * weight);
+    let full = on.len() >= room || others > 0 && mine >= half.min(2) && (mine >= half || share);
     full.then(|| format!("{h} {}/{max} starting", on.len()))
 }
 

@@ -1,0 +1,12 @@
+[
+  {
+    "rule": "lint/destructive-unconfirmed",
+    "at": "sheet#lane-acme-api-impl-19/card#head/button#act-clean",
+    "reason": "Kill and Clean ask for no confirm on purpose: the tap runs a dry run whose sheet holds the confirm (#2131)"
+  },
+  {
+    "rule": "lint/destructive-unconfirmed",
+    "at": "sheet#lane-acme-api-impl-19/card#head/button#act-kill",
+    "reason": "Kill and Clean ask for no confirm on purpose: the tap runs a dry run whose sheet holds the confirm (#2131)"
+  }
+]

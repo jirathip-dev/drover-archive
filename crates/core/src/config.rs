@@ -713,6 +713,7 @@ pub struct Limits {
     pub max_in_flight_total: usize,
     pub fleet_priority: Vec<String>,
     pub start_max: usize,
+    pub fleet_start_max: usize,
     pub start_release: StartRelease,
     pub spawn_pending_max_secs: u64,
     pub acp_start_minutes: u64,
@@ -869,6 +870,7 @@ impl Default for Limits {
             max_in_flight_total: 6,
             fleet_priority: vec![],
             start_max: 2,
+            fleet_start_max: 2,
             start_release: StartRelease::Started,
             spawn_pending_max_secs: 300,
             acp_start_minutes: 3,
@@ -1429,8 +1431,7 @@ impl Fleet {
         };
         self.pipeline.as_ref().unwrap_or(&NONE)
     }
-    /// The prompt family a role's lane gets: `rev` for a check role, `design`, else `impl` (a build).
-    pub fn family(&self, role: &str) -> &'static str {
+    pub(crate) fn family(&self, role: &str) -> &'static str {
         match role {
             "design" => "design",
             "architect" => "architect",

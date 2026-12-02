@@ -171,6 +171,7 @@ fn texts(v: &Value, out: &mut Vec<String>) {
                     continue;
                 }
                 match m.get(k) {
+                    Some(Value::String(t)) if k == "markdown" => out.push(link_text(t)),
                     Some(Value::String(t)) => out.push(t.clone()),
                     Some(Value::Object(o)) if o.get("text").is_some_and(Value::is_string) => {
                         out.push(o["text"].as_str().unwrap().into());
@@ -186,6 +187,18 @@ fn texts(v: &Value, out: &mut Vec<String>) {
         Value::Array(a) => a.iter().for_each(|x| texts(x, out)),
         _ => {}
     }
+}
+
+fn link_text(t: &str) -> String {
+    let mut out = String::new();
+    let mut rest = t;
+    while let Some(m) = rest.find("](") {
+        let Some(e) = rest[m..].find(')') else { break };
+        out.push_str(&rest[..m]);
+        rest = &rest[m + e + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 fn bare(s: &str) -> String {

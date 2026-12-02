@@ -255,9 +255,9 @@ export type RunCard = { id: string, cmd: string, why: string, blast: string, hos
 export type BacklogIssue = { number: number, title: string, state: string, created: string, updated: string, labels: Array<string>, ac: boolean, pr: boolean, };
 
 /**
- * `POST /send`: a reply to lane `agent`, or to the setup pane `setup`.
+ * `POST /send`: `text` typed into the setup pane `setup`.
  */
-export type Send = { agent: string, setup?: string | null, text: string, };
+export type Send = { setup: string, text: string, };
 
 /**
  * `POST /answer`: menu option `choice` of the menu hashed `h`.

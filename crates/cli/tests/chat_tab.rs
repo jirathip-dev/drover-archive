@@ -1322,3 +1322,33 @@ fn the_list_carries_open_rows_only_and_a_thread_comes_alone_then_only_its_newer_
         "{arch}"
     );
 }
+
+#[test]
+fn a_page_message_reaches_the_orchestrator_awake_or_asleep() {
+    let c = setup("chat-page-say");
+    let b = FakeShed::attached(&c);
+    let r = Fake::default();
+    assert_eq!(run(&c, &r, &["thread", "new", "sendmeter", "Look"]).0, 0);
+    assert_eq!(run(&c, &r, &["thread", "say", "t1", "hi"]).0, 0);
+    let on = b.on(&r);
+    let s = Server::new(&c, &on, Some(ADDR.into()));
+    let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    let say = |text: &str, now: u64| req(&s, "POST", "/thread", &format!("op=say&t=t1&text={text}"), &cookie, now);
+    let last = || b.sent("orchestrator-t1").last().cloned().unwrap_or_default();
+    let res = say("still+there", T + 10);
+    assert!(res.starts_with("HTTP/1.1 200 OK"), "{res}");
+    assert!(
+        last().ends_with("[t1] owner: still there"),
+        "awake: {:?}",
+        b.sent("orchestrator-t1")
+    );
+    b.remove("orchestrator-t1");
+    let res = say("wake+up", T + 20);
+    assert!(res.starts_with("HTTP/1.1 200 OK"), "{res}");
+    assert!(b.has("orchestrator-t1"), "{:?}", b.methods());
+    assert!(
+        last().ends_with("[t1] owner: wake up"),
+        "asleep: {:?}",
+        b.sent("orchestrator-t1")
+    );
+}
