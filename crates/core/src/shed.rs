@@ -336,7 +336,7 @@ fn framed(name: &str, input: &Input) -> Value {
     })
 }
 
-/// Start a turn of ACP terminal `name` with `text`: its state `working`, then the framed prompt.
+/// Start a turn of ACP terminal `name` with `text`: its state `working`, then the framed prompt, on one connection.
 pub fn prompt(r: &dyn Runner, name: &str, text: &str) -> Result<()> {
     let w = &crate::session::list::wire(r)?;
     let working = StateParams {
@@ -346,8 +346,11 @@ pub fn prompt(r: &dyn Runner, name: &str, text: &str) -> Result<()> {
             ..Reported::default()
         },
     };
-    call(r, w, Method::State, json!(working))?;
-    call(r, w, Method::Send, framed(name, &Input::Prompt(text.into()))).map(drop)
+    let qs = [
+        (Method::State, json!(working)),
+        (Method::Send, framed(name, &Input::Prompt(text.into()))),
+    ];
+    calls(r, w, &qs)?.into_iter().try_for_each(|got| got.map(drop))
 }
 
 /// Cancel ACP terminal `name`'s turn.
