@@ -1,13 +1,4 @@
 {
   "guard": 3,
-  "known": [
-    {
-      "rule": "lint/destructive-unconfirmed",
-      "at": "sheet#lane-docs-impl-9/card#head/button#act-clean"
-    },
-    {
-      "rule": "lint/destructive-unconfirmed",
-      "at": "sheet#lane-docs-impl-9/card#head/button#act-kill"
-    }
-  ]
+  "known": []
 }

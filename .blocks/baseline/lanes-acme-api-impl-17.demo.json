@@ -1,13 +1,4 @@
 {
   "guard": 3,
-  "known": [
-    {
-      "rule": "lint/destructive-unconfirmed",
-      "at": "sheet#lane-acme-api-impl-17/card#head/button#act-clean"
-    },
-    {
-      "rule": "lint/destructive-unconfirmed",
-      "at": "sheet#lane-acme-api-impl-17/card#head/button#act-kill"
-    }
-  ]
+  "known": []
 }
