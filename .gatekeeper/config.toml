@@ -57,6 +57,6 @@ soak = ["crates/cli/tests/perf.rs", "crates/cli/tests/perf/**", "crates/cli/test
 unsafe_crates = ["drover-sys"]
 
 [pin]
-version = "1.9.0"
-aarch64-apple-darwin = "2024729f9b0127cb89a52c096088011bf12bac3de3c5539a2850e3359eb9be4a"
-x86_64-unknown-linux-gnu = "e37b8f5259e4be82295bc3142be308b05a3e53f72fca342968509d48fd922cb7"
+version = "1.10.1"
+aarch64-apple-darwin = "64726e38cf1a352a356dfb903704a12804114355d027ccc1fee7345b91f250a1"
+x86_64-unknown-linux-gnu = "7113cda6fa7a3943b11d80997b19a567a878abb96f8bfaf2263e9f8f7b91d408"
