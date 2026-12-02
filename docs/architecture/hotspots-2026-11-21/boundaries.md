@@ -41,7 +41,7 @@ stateDiagram-v2
 ```
 
 - `hot`: the file is a one-slot serial group (`hot <file>`).
-- `waiting`: `.github/workflows/ci.yml` (#1587), `crates/server/src/screens.rs` (#1556). Still a serial group.
+- `waiting`: `.github/workflows/ci.yml` (#1587), crates/server/src/screens.rs (#1556). Still a serial group.
 - `decided` by this PR: the four docs, `fleet.example.toml`, `web/src/main.ts`.
 - `gone` by this PR: `scripts/test-shards.txt`. Up to a day longer on the list than the rest.
 - The new files start at one merge each, and that merge is a sweep, so at none.

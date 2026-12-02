@@ -744,3 +744,63 @@ fn check_stops_every_serve_on_a_port_but_the_control_socket_owner_and_logs_serve
     assert_eq!(pids, extras, "{stopped:?}");
     assert_eq!(stopped[0].data["kept"], json!(ids[0]), "{stopped:?}");
 }
+
+#[test]
+fn check_counts_a_serve_without_addr_or_under_another_name_and_kills_one_that_ignores_term() {
+    let c = ctx(
+        &tmpdir("ho-term-kill"),
+        &format!("{CONFIG}[limits]\nserve_stop_secs = 2\n"),
+    );
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let sock = drover::update::serve_sock(&c, 7777);
+    let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let owner = std::thread::spawn(move || {
+        let (mut s, _) = l.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(s.try_clone().unwrap()).read_line(&mut line).unwrap();
+        writeln!(s, "pid 9001").unwrap();
+    });
+    let ps = "9001 drover serve --addr 127.0.0.1:7777\n\
+              9002 /opt/bin/drover-aarch64-apple-darwin serve\n\
+              9003 /usr/local/bin/drover serve --addr=127.0.0.1:7777 --read-only\n\
+              9004 drover serve\n\
+              9005 drover serve devices\n\
+              9006 drover serve --export /x\n\
+              9007 drover serve --addr 127.0.0.1:7787\n";
+    let f = Fake::default()
+        .reply("ps -Ao pid=,args=", ps)
+        .once("ps -o stat= -p 9003", 0, "S")
+        .once("ps -o stat= -p 9003", 0, "S")
+        .reply("ps -o stat= -p 9004", "S");
+    let (code, out) = run(&c, &f, &["check"]);
+    owner.join().unwrap();
+    assert_eq!(code, 0, "{out}");
+    let stopped: Vec<_> = read(&c.state)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == "serve-extra-stopped")
+        .cloned()
+        .collect();
+    assert_eq!(stopped.len(), 1, "{stopped:?}");
+    let d = &stopped[0].data;
+    assert_eq!(d["port"], json!(7777), "{d:?}");
+    assert_eq!(d["kept"], json!(9001), "{d:?}");
+    assert_eq!(d["pids"], json!([9002, 9003, 9004]), "{d:?}");
+    assert_eq!(
+        d["killed"],
+        json!([9003]),
+        "a serve that outlives SIGTERM gets SIGKILL: {d:?}"
+    );
+    assert_eq!(
+        d["alive"],
+        json!([9004]),
+        "one that outlives SIGKILL too is reported: {d:?}"
+    );
+    for p in ["9002", "9003", "9004"] {
+        assert!(f.called(&format!("kill -TERM {p}")), "{p}");
+    }
+    assert!(!f.called("kill -KILL 9002"), "a serve gone after SIGTERM is not killed");
+    for p in ["9001", "9005", "9006", "9007"] {
+        assert!(!f.called(&format!("kill -TERM {p}")), "{p} is kept or no serve on 7777");
+    }
+}

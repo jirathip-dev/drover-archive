@@ -4,7 +4,7 @@
 line). `--read-only` serves GET only.
 
 #927: the page is a renderer of Drover's screens, the same JSON blocks cooee draws (below, "cooee's native
-screens"): one definition per screen in `crates/server/src/screens.rs`, two renderers, cooee's native one and this
+screens"): one definition per screen in `crates/server/src/serve/screens/`, two renderers, cooee's native one and this
 page (`web/src`, built to `web/dist/board.js` and `board.css`). The page shell (`GET /`) carries `cooee-plugin.toml`'s
 `[[places]]`: each `header-strip` place is a tab (Queue, Events, Lanes, in the manifest's order), each `menu-row` place
 opens from `[⚙]` (the Fleets sheet), and the `chat-cards` place is the cards above every tab (open asks, design

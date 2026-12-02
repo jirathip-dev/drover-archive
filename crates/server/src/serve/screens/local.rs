@@ -1,5 +1,6 @@
 use super::super::{form, lock, shown, Config, Ctx, Result, Server};
-use super::{hosts::HOST_ACTIONS, page_places, permitted, THREAD_ACTIONS};
+use super::area::Who;
+use super::places::page_places;
 use crate::events::Json;
 use crate::runner::Runner;
 use serde_json::{json, Value};
@@ -7,37 +8,6 @@ use std::sync::Mutex;
 
 const OFF: [&str; 2] = ["/screens/scene", "/screens/threads"];
 const CARDS: &str = "/screens/cards";
-
-pub(in super::super) enum Who<'a> {
-    Device(&'a str),
-    Plugin,
-    Local,
-}
-
-impl Server<'_> {
-    pub(in super::super) fn perform(&self, ctx: &Ctx, who: &Who, a: &Value) -> Result<Value> {
-        let name = a["action"].as_str().unwrap_or_default();
-        let owner = !matches!(who, Who::Plugin);
-        let secret = matches!(who, Who::Local) && name == "secret-card" && a.at("values").at("act") == "save";
-        if secret {
-            return crate::gate::refused("NOT_PERMITTED", "a secret is entered on a paired device only");
-        }
-        if !permitted(name) && (!owner || !THREAD_ACTIONS.contains(&name) && !HOST_ACTIONS.contains(&name)) {
-            let why = format!("`{name}` is not in the manifest's actions");
-            return crate::gate::refused("NOT_PERMITTED", why);
-        }
-        let by = match who {
-            Who::Device(l) => l,
-            Who::Plugin => "cooee",
-            Who::Local => "owner",
-        };
-        match name {
-            "later" => self.hide_card(ctx, by, &a["values"]),
-            n if HOST_ACTIONS.contains(&n) => self.host_op(ctx, n, &a["values"], by),
-            _ => self.action(ctx, name, a),
-        }
-    }
-}
 
 /// A place the terminal offers: a root screen of the Board (`root`), else a menu row opened as a sheet.
 pub struct Place {
