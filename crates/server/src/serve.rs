@@ -34,10 +34,8 @@ mod device;
 mod fresh;
 mod hub;
 mod jobs;
-#[path = "screens_kit.rs"]
 mod kit;
 mod rows;
-#[path = "screens.rs"]
 mod screens;
 pub use screens::local::{Done, Local, Place};
 mod slo;

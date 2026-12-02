@@ -26,7 +26,7 @@ Open questions: none
 
 ## Data and art (for impl)
 
-- The data is `/screens/scene` (the current `/screens/herd` renamed). Its `scene` block is `fixture.json`'s shape, which already matches `herd_screen` in `crates/server/src/screens.rs`, plus four things: each row's `figure.act` (impl, fix, rev, update, idle, done or blocked, which picks the action sprite), `figure.coat` (one of Corral's 8 coats), each repo's `needs` cards, and the block's `art` pin. No `/herd.json`, and no old board route comes back.
+- The data is `/screens/scene` (the current `/screens/herd` renamed). Its `scene` block is `fixture.json`'s shape, which already matches `scene_screen` in `crates/server/src/serve/screens/scene.rs`, plus four things: each row's `figure.act` (impl, fix, rev, update, idle, done or blocked, which picks the action sprite), `figure.coat` (one of Corral's 8 coats), each repo's `needs` cards, and the block's `art` pin. No `/herd.json`, and no old board route comes back.
 - The art is swag's **`legacy-board/farm`** at the pinned `68c01f0e…`, checked against its `SHA256SUMS`. `packs/` cannot be used yet: at that commit it holds only cooee's row sprites (`s-edit`, `s-run`, …), with no horse action poses, no loading horse and no `rail` bale. The scene backdrop (hills, barn, trees, fence, grass, night sky) is the old procedural drawing in code, as at `c34235855^`. A theme with a `scene.svg` (kitchen, garden) draws that instead, as before.
 - Impl note: the old scene layer's class `.rs` now clashes with the board's row-subtitle `.rs`, so this mockup calls it `.rsn`.
 

@@ -1,5 +1,6 @@
 use super::*;
 use crate::api::HerdHost;
+use crate::serve::kit::wire;
 
 #[test]
 fn the_scene_sends_the_load_level_of_the_host() {

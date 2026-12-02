@@ -1,18 +1,26 @@
-use super::{super::lock, working, Config, Ctx, Result, Server};
+use super::area::{Answer, Area, Built, Call, Req};
+use super::parts::weather;
 use crate::events::Json;
+use crate::serve::{lock, working, Config, Ctx, Result, Server};
 use anyhow::Context;
 use serde_json::{json, Value};
 
-pub(super) const HOST_ACTIONS: [&str; 4] = ["host", "reap", "orphans", "usage-allow"];
+const HOST_ACTIONS: [&str; 4] = ["host", "reap", "orphans", "usage-allow"];
 
-pub(super) fn weather(host: &crate::api::HerdHost) -> (&'static str, &'static str) {
-    let ratio = host.load.unwrap_or_default() / host.limit.max(0.01);
-    match host.pressure.as_deref() {
-        _ if host.gate.is_some() => ("storm", "held"),
-        Some("warn" | "critical") => ("fog", "busy"),
-        _ if ratio >= 0.5 => ("windy", "busy"),
-        _ => ("clear", "calm"),
-    }
+pub(super) const AREA: Area = Area {
+    screen,
+    action,
+    owner: &HOST_ACTIONS,
+};
+
+fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
+    (r.path == "/screens/hosts").then(|| s.hosts_sheet(ctx).map(Built::Wire))?
+}
+
+fn action(s: &Server<'_>, c: &Call<'_>) -> Option<Result<Answer>> {
+    HOST_ACTIONS
+        .contains(&c.name)
+        .then(|| s.host_op(c.ctx, c.name, c.values, c.who.by()).map(Answer::Whole))
 }
 
 fn plural(n: usize, w: &str) -> String {
@@ -106,10 +114,10 @@ fn logins(ctx: &Ctx, cfg: &Config, r: &dyn crate::runner::Runner, ev: &[crate::e
 }
 
 impl Server<'_> {
-    pub(super) fn hosts_sheet(&self, ctx: &Ctx) -> Option<Value> {
+    fn hosts_sheet(&self, ctx: &Ctx) -> Option<Value> {
         let (cfg, ev) = (Config::kept(ctx).ok()?, working(&ctx.state).ok()?);
         let left = *lock(&self.hosts_read);
-        let (_, level) = weather(&super::super::herd_host(self.sample(), &cfg.limits));
+        let (_, level) = weather(&crate::serve::herd_host(self.sample(), &cfg.limits));
         let rows: Vec<Value> = crate::hosts::cards(&cfg, &self.r)
             .into_iter()
             .map(|(name, h)| {
@@ -147,7 +155,7 @@ impl Server<'_> {
 
     pub(crate) fn reread(&self, now: u64, hosts: bool) {
         let l = Config::kept(self.ctx).map(|c| c.limits).unwrap_or_default();
-        for src in super::super::fresh::Source::ALL {
+        for src in crate::serve::fresh::Source::ALL {
             self.r.refresh(src, src.every(&l), now);
         }
         if hosts {
@@ -168,7 +176,7 @@ impl Server<'_> {
         *lock(&self.hosts_read) = left;
     }
 
-    pub(super) fn host_op(&self, ctx: &Ctx, op: &str, v: &Value, by: &str) -> Result<Value> {
+    fn host_op(&self, ctx: &Ctx, op: &str, v: &Value, by: &str) -> Result<Value> {
         let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
         let line = if op == "usage-allow" {
             crate::accounts::allow(ctx, &Config::kept(ctx)?, &self.r, &s("account"), by)?
