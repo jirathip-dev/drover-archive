@@ -3,9 +3,7 @@ on:
   schedule:
     - cron: "0 18 * * *"
 
-permissions:
-  contents: read
-  actions: read
+permissions: { contents: read, actions: read }
 
 jobs:
   gates:

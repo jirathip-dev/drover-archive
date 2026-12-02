@@ -521,7 +521,7 @@ pub struct TotalFull {
     pub cap: usize,
 }
 
-/// A start of `n` in `fleet` that holds no slot yet, against `max_in_flight_total`: every fleet's PRs in flight, the `pending` starts and the startable issues `fleet_priority` (then the oldest queue entry) puts ahead of it fill the free slots.
+/// A start of `n` in `fleet` that holds no slot yet, against `max_in_flight_total`: every fleet's PRs in flight, the `pending` starts and the startable issues `fleet_priority` (then the add time of each fleet's next start) puts ahead of it fill the free slots.
 pub fn total_full(
     ctx: &crate::Ctx,
     (events, st): (&[Event], &States),
@@ -569,21 +569,26 @@ fn ahead(
             g.to_string(),
         )
     };
-    let me = rank(fleet, entered(fleet, n));
-    let others = cfg.fleet.iter().filter(|(g, f)| *g != fleet && !f.paused);
-    let waiting = |(g, f): (&String, &Fleet)| {
+    let free = |g: &String, f: &Fleet| -> Vec<u64> {
         let free = |m: &u64| {
             !starts.contains(&(g.clone(), *m))
                 && crate::drive::backoff(ctx, events, g, *m).is_none()
                 && !held_back(ctx.now, events, st, g, *m)
                 && serial_full(events, st, f, (g.as_str(), *m)).is_none()
         };
-        let ms: Vec<u64> = startable(events, g)
+        startable(events, g)
             .iter()
             .filter_map(|m| m.parse().ok())
             .filter(free)
-            .collect();
-        let first = ms.iter().map(|&m| entered(g, m)).min()?;
+            .collect()
+    };
+    let mine = cfg.fleet.get_key_value(fleet).map(|(g, f)| free(g, f));
+    let next = mine.and_then(|ms| ms.first().copied()).unwrap_or(n);
+    let me = rank(fleet, entered(fleet, next));
+    let others = cfg.fleet.iter().filter(|(g, f)| *g != fleet && !f.paused);
+    let waiting = |(g, f): (&String, &Fleet)| {
+        let ms = free(g, f);
+        let first = entered(g, *ms.first()?);
         let used = flying(ctx, events, st, g).len() + starts.iter().filter(|s| s.0 == *g).count();
         let room = f.in_flight_cap().map_or(ms.len(), |c| c.saturating_sub(used));
         let building = |s: &&IssueState| s.fleet == *g && (s.state == "impl" || s.state.starts_with("fix"));

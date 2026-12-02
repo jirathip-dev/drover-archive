@@ -118,22 +118,38 @@ fn verdict<'a>(ctx: &Ctx, cfg: &Config, w: &Walk<'a>, role: &str) -> Loop<'a> {
     ))
 }
 
-/// `RESPAWN_LOOP`: `respawn_max` failed starts of `role` in the window (host-wide ones not counted) repair the lane first: a `wip/` snapshot, its worktree removed for a fresh one, the cached issue dropped so the brief is rendered again; a start that fails after it holds the issue quietly. True if it repaired.
+/// `RESPAWN_LOOP`: `respawn_max` failed starts of `role` in the window (host-wide ones not counted) repair the lane first: stale git locks cleared, a `wip/` snapshot, its worktree removed for a fresh one, the cached issue dropped so the brief is rendered again; a start that fails after it holds the issue quietly, and only the owner's or an orchestrator's spawn releases a hold. True if it repaired.
 pub fn guard(
     ctx: &Ctx,
     cfg: &Config,
     on: &On,
-    (events, local, p): (&[Event], &str, &crate::spawn::Plan),
+    (events, local, p, o): (&[Event], &str, &crate::spawn::Plan, &crate::spawn::Opts),
     key: (&str, u64, &str),
 ) -> Result<bool> {
     let w = walk(events, key);
     let n = w.starts.iter().filter(|s| s.1.is_some()).count();
     match verdict(ctx, cfg, &w, key.2) {
         Loop::Clear => Ok(false),
-        Loop::Held(e) => refused("RESPAWN_LOOP", line(&cfg.limits, ctx.now, e)),
-        Loop::Hold(why) => hold(ctx, key, (n, why), w.host),
+        Loop::Held(e) => match o
+            .by
+            .as_deref()
+            .filter(|b| *b == "owner" || b.starts_with("orchestrator-"))
+        {
+            Some(by) => release(ctx, key, by),
+            None => refused("RESPAWN_LOOP", line(&cfg.limits, ctx.now, e)),
+        },
+        Loop::Hold(why) => hold((ctx, cfg, on.r), key, (n, why), w.host),
         Loop::Repair(why) => repair(ctx, cfg, on, (local, p), key, (n, &why), w.host),
     }
+}
+
+fn release(ctx: &Ctx, (fleet, issue, role): (&str, u64, &str), by: &str) -> Result<bool> {
+    let d = json!({"role": role, "why": format!("released by {by}"), "by": by});
+    append(
+        &ctx.state,
+        &Event::new(ctx.now, fleet, Some(issue), "start-released", d),
+    )?;
+    Ok(false)
 }
 
 fn repair(
@@ -154,16 +170,39 @@ fn repair(
             &Event::new(ctx.now, fleet, Some(issue), "start-repaired", d),
         )
     };
+    crate::spawn::clear_locks(ctx, cfg, on, key, p, local)?;
+    if let Some(locks) = crate::stale_lock::left(on, ctx.now, &p.worktree, std::path::Path::new(local)) {
+        return hold(
+            (ctx, cfg, on.r),
+            key,
+            (n, &format!("repair's wip snapshot blocked: {locks}")),
+            host,
+        );
+    }
     let wip = match crate::check::save_lane(ctx, (cfg, fleet), on, &p.agent, &wt) {
         Ok(w) => w,
         Err(e) if host_wide(&format!("{e:#}")) => return Err(e),
-        Err(e) => return hold(ctx, key, (n, &format!("repair's wip snapshot failed: {e:#}")), host),
+        Err(e) => {
+            return hold(
+                (ctx, cfg, on.r),
+                key,
+                (n, &format!("repair's wip snapshot failed: {e:#}")),
+                host,
+            )
+        }
     };
     step("wip", json!({"wip": wip, "why": why}))?;
     if on.exists(&p.worktree) {
         match ok(on, "git", &["-C", local, "worktree", "remove", "--force", &wt]) {
             Err(e) if host_wide(&format!("{e:#}")) => return Err(e),
-            Err(e) => return hold(ctx, key, (n, &format!("repair's worktree rebuild failed: {e:#}")), host),
+            Err(e) => {
+                return hold(
+                    (ctx, cfg, on.r),
+                    key,
+                    (n, &format!("repair's worktree rebuild failed: {e:#}")),
+                    host,
+                )
+            }
             Ok(_) => {}
         }
     }
@@ -176,12 +215,36 @@ fn repair(
     Ok(true)
 }
 
-fn hold(ctx: &Ctx, (fleet, issue, role): (&str, u64, &str), (n, why): (usize, &str), host: &str) -> Result<bool> {
+fn hold(
+    (ctx, cfg, r): (&Ctx, &Config, &dyn crate::runner::Runner),
+    (fleet, issue, role): (&str, u64, &str),
+    (n, why): (usize, &str),
+    host: &str,
+) -> Result<bool> {
+    let cached = updated(ctx, fleet, issue);
     let d = json!({"role": role, "count": n.max(1), "error": why, "host": host, "build": crate::SHA,
-        "updated": updated(ctx, fleet, issue)});
+        "updated": live(cfg, r, fleet, issue).or_else(|| cached.clone()), "cached": cached});
     let e = Event::new(ctx.now, fleet, Some(issue), "start-held", d);
     append(&ctx.state, &e)?;
     refused("RESPAWN_LOOP", line(&ctx.limits(), ctx.now, &e))
+}
+
+fn live(cfg: &Config, r: &dyn crate::runner::Runner, fleet: &str, n: u64) -> Option<String> {
+    let repo = &cfg.fleet(fleet).ok()?.repo;
+    let v = crate::runner::json(
+        r,
+        "gh",
+        &["issue", "view", &n.to_string(), "-R", repo, "--json", "updatedAt"],
+    );
+    v.ok().and_then(|v| v.at("updatedAt").as_str().map(String::from))
+}
+
+fn changed(ctx: &Ctx, cfg: &Config, r: &dyn crate::runner::Runner, (fleet, n): (&str, u64), h: &Event) -> bool {
+    if let Some(u) = live(cfg, r, fleet, n) {
+        return Some(u.as_str()) != h.str("updated");
+    }
+    let base = h.data.get("cached").map_or(h.str("updated"), serde_json::Value::as_str);
+    updated(ctx, fleet, n).as_deref() != base
 }
 
 fn updated(ctx: &Ctx, fleet: &str, n: u64) -> Option<String> {
@@ -221,7 +284,7 @@ pub fn line(l: &crate::config::Limits, now: u64, h: &Event) -> String {
 }
 
 /// Each held issue of `fleet` is let go (`start-released`) once its issue changed, the drover build changed, its host came back or `start_hold_hours` passed; then the host alert.
-pub fn pass(ctx: &Ctx, cfg: &Config, fleet: &str) -> Result<()> {
+pub fn pass(ctx: &Ctx, cfg: &Config, r: &dyn crate::runner::Runner, fleet: &str) -> Result<()> {
     let ev = working(&ctx.state)?;
     for s in ev.states.values().filter(|s| s.fleet == fleet && !s.done()) {
         let Some(h) = held(&ev, fleet, s.issue) else {
@@ -230,7 +293,7 @@ pub fn pass(ctx: &Ctx, cfg: &Config, fleet: &str) -> Result<()> {
         let host = h.str("host").unwrap_or("local");
         let up = |e: &&Event| e.seq > h.seq && matches!(e.kind.as_str(), "runtime-up" | "host-on");
         let why = [
-            (updated(ctx, fleet, s.issue).as_deref() != h.str("updated")).then_some("the issue changed"),
+            changed(ctx, cfg, r, (fleet, s.issue), h).then_some("the issue changed"),
             (h.str("build") != Some(crate::SHA)).then_some("a new drover build"),
             ev.iter()
                 .filter(up)

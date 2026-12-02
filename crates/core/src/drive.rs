@@ -9,7 +9,9 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 
+mod ci_red;
 mod deadline;
+mod fix;
 pub(crate) mod job;
 use deadline::deadline;
 pub use deadline::{Late, PAST_DEADLINE};
@@ -1198,7 +1200,7 @@ fn pass(
     }
     let unread = design_handoffs(ctx, cfg, r, out, &agents, st.values().filter(|s| s.fleet == fleet))?;
     crate::stall::refused(ctx, cfg, r, out, &working(&ctx.state)?, fleet)?;
-    crate::respawn::pass(ctx, cfg, fleet)?;
+    crate::respawn::pass(ctx, cfg, r, fleet)?;
     silent(ctx, cfg, r, out, &agents, fleet)?;
     if let Err(e) = crate::hotspots::sync(ctx, cfg, r, fleet) {
         writeln!(out, "{fleet} hotspots: {e:#}")?;
@@ -1307,6 +1309,8 @@ fn pass(
         {
             crate::jobs::close(ctx, cfg, r, out, (fleet, s.issue), line)?;
         } else if pickup::stuck(ctx, cfg, out, f, (&events, &agents), (s, w))? {
+        } else if w.who == "drive" && w.next_cmd.is_none() && w.what.starts_with(waiting::CI_RED) {
+            ci_red::ci_red(ctx, cfg, (r, seen), out, (&events, &agents), s, (&pr, None, true))?;
         } else if w.who == "drive" {
             let gone = w.what.split_once(waiting::NO_PUSH);
             let ends =
@@ -1371,6 +1375,9 @@ fn pass(
             let cause = cause.map(crate::session::Cause::word);
             if let Some(why) = cause.filter(|_| arg(0) == "spawn") {
                 save(ctx, cfg, r, out, f, (&events, s.issue, &w.lane), why)?;
+            }
+            if step == "fix" && fix::prompted(ctx, cfg, (r, out), (&events, &agents), (s, arg(3)))? {
+                continue;
             }
             let mut code = act(ctx, cfg, r, out, &events, (fleet, Some(s.issue), step), &args)?;
             if arg(0) == "spawn" && crate::starts::stops(code) {
@@ -1460,7 +1467,15 @@ fn pass(
             let d = json!({"why": w.what});
             append(&ctx.state, &Event::new(ctx.now, fleet, Some(s.issue), "no-action", d))?;
         } else if s.state == "ready" && (ci == "failed" || gone.is_some()) {
-            ci_red(ctx, cfg, (r, seen), out, (&events, &agents), s, (&pr, gone.as_deref()))?;
+            ci_red::ci_red(
+                ctx,
+                cfg,
+                (r, seen),
+                out,
+                (&events, &agents),
+                s,
+                (&pr, gone.as_deref(), false),
+            )?;
         } else if s.state == "ready" && ci == "pending" {
             gh::unstick(ctx, cfg, r, out, (fleet, s.issue), &events, &pr)?;
         }
@@ -1475,41 +1490,6 @@ fn pass(
         }
     }
     Ok(())
-}
-
-fn ci_red(
-    ctx: &Ctx,
-    cfg: &Config,
-    (r, seen): (&dyn Runner, &dyn Runner),
-    out: &mut dyn Write,
-    (events, agents): (&[Event], &[Session]),
-    s: &IssueState,
-    (pr, gone): (&Value, Option<&str>),
-) -> Result<()> {
-    let (fleet, n, f) = (s.fleet.as_str(), s.issue.to_string(), cfg.fleet(&s.fleet)?);
-    let head = pr.at("headRefOid").as_str().unwrap_or_default();
-    let file = state_dir(ctx).join(format!("ci-{fleet}-{n}.md"));
-    let body = match gone {
-        Some(m) => format!("FAIL\n\n{m} at {head}: no checks; fix the workflow.\n"),
-        None => match gh::final_red(ctx, cfg, r, out, (fleet, s.issue), events, pr)? {
-            Some(twice) => gh::findings(r, f, pr, head, &twice),
-            None => return Ok(()),
-        },
-    };
-    std::fs::write(&file, body)?;
-    let file = file.to_string_lossy();
-    let args = ["verdict", fleet, &n, "FAIL", "--sha", head, "--file", &file];
-    if act(ctx, cfg, r, out, events, (fleet, Some(s.issue), "ci-red"), &args)?.is_some() {
-        return Ok(());
-    }
-    let ev = working(&ctx.state)?;
-    let this = |x: &IssueState| x.fleet == fleet && x.issue == s.issue;
-    let row = waiting::scan_where(ctx, cfg, seen, (&ev, agents), false, this).pop();
-    let Some(c) = row.and_then(|x| x.1.next_cmd).filter(|c| c.ends_with(" --supersede")) else {
-        return Ok(());
-    };
-    let a: Vec<&str> = c.split_whitespace().skip(1).collect();
-    act(ctx, cfg, r, out, &ev, (fleet, Some(s.issue), "fix"), &a).map(drop)
 }
 
 fn no_proof(
