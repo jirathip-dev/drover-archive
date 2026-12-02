@@ -488,7 +488,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
             continue;
         }
         let mb = host::held(r, &[a]).first().copied().unwrap_or_default();
-        if term::close(ctx, r, pane).is_ok() {
+        if !crate::lanes::restarted(ctx, e) && term::close(ctx, r, pane).is_ok() {
             let d = json!({"key": format!("{name}:{at}"), "agent": name, "freed_mb": mb, "reason": "done"});
             fire(ctx, cfg, out, &events, (&e.fleet, Some(n)), "lane-closed", d)?;
         }

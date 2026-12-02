@@ -47,24 +47,37 @@ fn today(f: &Fleet, s: &IssueState, w: Option<&Waiting>) -> (&'static str, Strin
         _ => "lane",
     };
     let cmd: Vec<&str> = w.next_cmd.as_deref().unwrap_or_default().split(' ').collect();
-    let has = |x: &str| cmd.contains(&x);
     let check = cmd.get(4).is_some_and(|r| f.flow().is_check(r));
     let act = match (w.who, cmd.get(1).copied()) {
         ("drive", Some("verdict")) => "record",
         ("drive", Some("merge")) => "merge",
         ("drive", Some("done")) => "no-change",
-        ("drive", Some("spawn")) if has("--update") => "update",
-        ("drive", Some("spawn")) if has("--supersede") && check => "respawn-check",
-        ("drive", Some("spawn")) if has("--supersede") => "respawn",
-        ("drive", Some("spawn")) if check => "spawn-check",
-        ("drive", Some("spawn")) if s.state == "queued" => "start",
-        ("drive", Some("spawn")) => "spawn-build",
+        ("drive", Some("spawn")) => spawned(&cmd, &w.what, check, s.state == "queued"),
         ("drive", Some(v)) if !v.is_empty() => v,
         ("drive", _) if w.what.starts_with(crate::waiting::CI_RED) => "ci-fail",
         ("drive", _) => "nudge",
         _ => "wait",
     };
     (owner, act.into(), w.what.clone())
+}
+
+fn spawned(cmd: &[&str], what: &str, check: bool, queued: bool) -> &'static str {
+    let has = |x: &str| cmd.contains(&x);
+    if has("--update") {
+        "update"
+    } else if has("--supersede") && check {
+        "respawn-check"
+    } else if has("--supersede") && what.contains(crate::waiting::NO_PUSH) {
+        "respawn"
+    } else if has("--supersede") {
+        "fix"
+    } else if check {
+        "spawn-check"
+    } else if queued {
+        "start"
+    } else {
+        "spawn-build"
+    }
 }
 
 fn log(pass: &Pass, s: &IssueState, kind: &str, d: Value) -> Result<()> {
@@ -179,6 +192,29 @@ fn median(mut v: Vec<i64>) -> Option<i64> {
     v.get(v.len() / 2).copied()
 }
 
+fn respawns_per_day(events: &[Event], from: u64, fleet: Option<&str>, out: &mut dyn Write) -> Result<()> {
+    let mut days: BTreeMap<(&str, u64), (usize, usize)> = BTreeMap::new();
+    for e in events
+        .iter()
+        .filter(|e| e.ts >= from && fleet.is_none_or(|f| f == e.fleet))
+    {
+        let killed = e.val("killed").as_array().is_some_and(|k| !k.is_empty());
+        let replaced = e.kind == "supersede" && e.str("by") == Some("drive") && killed;
+        if e.kind == "respawn" || replaced {
+            let n = days.entry((&e.fleet, e.ts / 86400)).or_default();
+            *if replaced { &mut n.1 } else { &mut n.0 } += 1;
+        }
+    }
+    for ((f, day), (gone, replaced)) in days {
+        let (day, all) = (crate::lesson::ymd(day), gone + replaced);
+        writeln!(
+            out,
+            "respawns {f} {day} · {all} ({gone} lane gone or stalled, {replaced} live lane replaced)"
+        )?;
+    }
+    Ok(())
+}
+
 /// `drover flow report`: the last `days` of `flow-disagree`, grouped by kind, row and today's step or code.
 pub fn report(ctx: &Ctx, fleet: Option<&str>, days: u64, out: &mut dyn Write) -> Result<()> {
     let events = crate::events::read(&ctx.state)?;
@@ -199,6 +235,7 @@ pub fn report(ctx: &Ctx, fleet: Option<&str>, days: u64, out: &mut dyn Write) ->
     if groups.is_empty() {
         writeln!(out, "no flow-disagree in the last {days} days")?;
     }
+    respawns_per_day(&events, from, fleet, out)?;
     for ((kind, row, today), es) in &groups {
         let at = |k: &str, e: &Event| e.val(k).as_i64();
         let lead = median(
@@ -227,4 +264,16 @@ pub fn report(ctx: &Ctx, fleet: Option<&str>, days: u64, out: &mut dyn Write) ->
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_fix_round_is_named_fix_and_only_a_gone_lane_is_a_respawn() {
+        let cmd = ["drover", "spawn", "demo", "12", "impl", "--supersede"];
+        let fix = "review FAIL: start fix round";
+        assert_eq!(super::spawned(&cmd, fix, false, false), "fix");
+        let gone = "lane gone, no push: respawning impl";
+        assert_eq!(super::spawned(&cmd, gone, false, false), "respawn");
+    }
 }

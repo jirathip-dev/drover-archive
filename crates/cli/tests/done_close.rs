@@ -154,3 +154,38 @@ fn a_done_verify_lane_holding_only_its_own_outputs_closes() {
     assert_eq!(kinds(&c, "lane-closed").len(), 1, "{out}");
     assert!(sh.called("kill", lane) && !sh.has(lane), "{:?}", sh.methods());
 }
+
+struct Respawned {
+    f: Fake,
+    state: std::path::PathBuf,
+    wt: String,
+}
+
+impl drover::runner::Runner for Respawned {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
+        if prog == "lsof" {
+            let sp = json!({"role": "impl", "agent": LANE, "pane": LANE, "worktree": self.wt, "by": "drive"});
+            append(&self.state, &Event::new(T, "sendmeter", Some(12), "spawn", sp)).unwrap();
+        }
+        self.f.run(prog, args)
+    }
+}
+
+#[test]
+fn a_lane_drive_starts_again_while_check_runs_is_not_closed_as_done() {
+    let (c, wt, sh) = lane("close-respawned", 400);
+    let f = fake(&sh, &wt, "", "0\n");
+    let r = Respawned {
+        f,
+        state: c.state.clone(),
+        wt: wt.clone(),
+    };
+    let (code, out) = run(&c, &r, &["check"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        !sh.called("kill", LANE) && sh.has(LANE),
+        "the new lane under the same name lives: {:?}",
+        sh.methods()
+    );
+    assert!(kinds(&c, "lane-closed").is_empty(), "{out}");
+}

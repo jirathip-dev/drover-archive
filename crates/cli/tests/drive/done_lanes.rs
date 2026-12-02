@@ -225,6 +225,43 @@ fn a_quiet_reviewer_with_no_verdict_is_nudged_then_respawned_at_the_head_then_ca
     assert_eq!(respawns(&c), 1);
 }
 
+#[test]
+fn a_fail_with_the_impl_lane_live_and_idle_prompts_it_instead_of_a_new_lane() {
+    let c = setup("drive-fix-prompt");
+    let wt = lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
+    let head = sha("abc");
+    done_at(&c, 20, &head);
+    let body = "FAIL\n1. blocking: src/x.rs:3 off by one";
+    ev(
+        &c,
+        30,
+        "verdict",
+        json!({"verdict": "FAIL", "sha": head, "stage": "rev", "body": body}),
+    );
+    let at_ = wt.display().to_string();
+    let live = [("sendmeter-impl-12", "done", at_.as_str())];
+    let r = || {
+        fake(&live)
+            .reply("gh pr view issue-12", &pr(&head, "green"))
+            .reply("git -C", "")
+    };
+    let (out, _) = drive(&c, &r());
+    assert!(kinds(&c, "supersede").is_empty(), "the idle lane is not killed: {out}");
+    assert!(started("sendmeter-impl-12").is_empty(), "no new lane: {out}");
+    let told = sh().sent("sendmeter-impl-12");
+    assert_eq!(told.iter().filter(|t| t.contains(body)).count(), 1, "{told:?} {out}");
+    assert_eq!(state(&c), "fix(1)");
+    let (again, _) = drive(&at(&c, 60), &r());
+    assert!(kinds(&c, "supersede").is_empty(), "{again}");
+    assert!(kinds(&c, "respawn").is_empty(), "{again}");
+    assert!(started("sendmeter-impl-12").is_empty(), "{again}");
+    assert_eq!(
+        sh().sent("sendmeter-impl-12").len(),
+        told.len(),
+        "prompted once: {again}"
+    );
+}
+
 fn working_impl_done_at(name: &str) -> (drover::Ctx, PathBuf, String) {
     let c = setup(name);
     let wt = lane(&c, c.now - 3000, "impl", "sendmeter-impl-12", "issue-12");

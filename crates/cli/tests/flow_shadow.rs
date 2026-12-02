@@ -352,3 +352,20 @@ fn a_deadline_passed_spends_a_shadow_try_and_three_reach_the_orchestrator() {
         (Some("orchestrator"), true)
     );
 }
+
+#[test]
+fn the_report_counts_respawns_per_fleet_per_day() {
+    let (c, r, _sh) = ready("flow-respawns", CONFIG);
+    let ev = |kind: &str, d| append(&c.state, &Event::new(c.now, "sendmeter", Some(12), kind, d)).unwrap();
+    ev("respawn", json!({"role": "impl", "why": "lane gone"}));
+    ev(
+        "supersede",
+        json!({"role": "impl", "by": "drive", "killed": ["sendmeter-impl-12"]}),
+    );
+    ev("supersede", json!({"role": "impl", "by": "drive", "killed": []}));
+    let (code, out) = run(&c, &r, &["flow", "report", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    let day = drover::lesson::ymd(c.now / 86400);
+    let line = format!("respawns sendmeter {day} · 2 (1 lane gone or stalled, 1 live lane replaced)");
+    assert!(out.contains(&line), "{out}");
+}
