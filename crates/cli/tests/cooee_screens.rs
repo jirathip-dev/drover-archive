@@ -974,7 +974,7 @@ fn parity_45_a_row_opens_its_issue_sheet_with_lit_stage_links_and_its_asking_thr
         (&pick["type"], &pick["action"], &pick["recommended"]),
         (&json!("choice"), &json!("answer"), &json!("keep"))
     );
-    assert_eq!(find(&asked, "▼")["action"], "move");
+    assert_eq!(find(&asked, "▼")["action"], "move-down");
     assert_eq!(find(&asked, "Drop")["action"], "drop");
     assert_eq!(
         find(&asked, "Top")["values"],
@@ -1305,8 +1305,7 @@ fn parity_68_later_hides_a_card_on_every_client_logs_it_and_folds_into_one_n_lat
     let restarted = Server::new(&c, &r, Some(ADDR.into()));
     for (s, ck) in [(&s, ""), (&s, ck.as_str()), (&restarted, "")] {
         let cards = req(s, T, "GET", "/screens/cards", "", ck).1;
-        let new = if ck.is_empty() { &[][..] } else { &["new-issue"][..] };
-        assert_eq!(top_of(&cards), [&["nhc-sendmeter-5", "later"][..], new].concat());
+        assert_eq!(top_of(&cards), ["nhc-sendmeter-5", "later"]);
         assert_eq!(later_of(&cards), ["run-r1", "ask-q7"]);
         let line = find(&cards, "later");
         assert_eq!(

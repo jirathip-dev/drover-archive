@@ -28,6 +28,8 @@ pub struct Policy {
     pub design: Option<Design>,
     /// A public fleet's text check (`PUBLIC_LEAK`); none for a private repo.
     pub hygiene: Option<crate::hygiene::Check>,
+    /// The outside agent holding the orchestrator's thread (`callers::asked`): no group verb, no spawn.
+    pub held: Option<String>,
 }
 
 /// A design lane's worktree `root` and the folders under it (`crate::design::Recipe`) it may write.
@@ -75,8 +77,8 @@ impl Rules {
             branches,
             deny,
             groups: cfg.orchestrator.groups().into_iter().map(String::from).collect(),
-            reviewer: family == Some("rev") || matches!(role, "triage" | "scope"),
-            builds: !matches!(role, "lesson" | "triage" | "scope") && family == Some("impl"),
+            reviewer: family == Some("rev") || role == "triage",
+            builds: !matches!(role, "lesson" | "triage") && family == Some("impl"),
             hygiene: None,
         }
     }
@@ -148,6 +150,7 @@ pub fn policy(
         scratch: crate::config::env("DROVER_SCRATCH_TARGET").filter(|s| !s.is_empty()),
         design: (lane.split(':').nth(2) == Some("design")).then(|| crate::design::scope(ctx, r, cwd, fleet, n)),
         hygiene: rules.hygiene,
+        held: None,
     };
     Ok((policy, rules.heavy))
 }
@@ -672,9 +675,7 @@ fn target_dir(t: &[&str], p: &Policy) -> Option<String> {
         let v = v.or_else(|| flags.iter().find_map(|f| w.strip_prefix(f)?.strip_prefix('=')));
         v.or_else(|| flags.contains(w).then(|| t.get(i + 1).copied()).flatten())
     });
-    let mut vars: Vec<String> = ["DROVER_SCRATCH_TARGET", "HERDSMAN_SCRATCH_TARGET", "CARGO_TARGET_DIR"]
-        .map(String::from)
-        .into();
+    let mut vars: Vec<String> = ["DROVER_SCRATCH_TARGET", "CARGO_TARGET_DIR"].map(String::from).into();
     vars.extend(crate::spawn::SWIFT.map(|v| v.0.to_string()));
     let vars: Vec<String> = vars
         .iter()
@@ -880,11 +881,15 @@ fn group(r: &[&str]) -> Option<&'static str> {
         ("clean", _) if has("--yes") || has("--orphans") || has("--lane") => "clean",
         ("hosts" | "host", Some("on" | "off" | "refresh")) => "hosts",
         ("reclaim", _) => "reclaim",
-        ("runners", Some(_)) => "runners",
         ("pause" | "resume", _) => "pause",
         ("set", _) => "set",
         _ => return None,
     })
+}
+
+pub(crate) fn names_drover(input: &Value) -> bool {
+    let cmd = tool_input(input)["command"].as_str().unwrap_or_default();
+    ["drover", "herdsman", "fleet"].iter().any(|w| cmd.contains(w))
 }
 
 /// The capability group of the `drover` verb `cmd` runs, if any (its thread row names it).
@@ -906,6 +911,11 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
     let r = t.get(i + 1..)?;
     if r.first() == Some(&"serve") && ["approve", "unpair", "--revoke"].iter().any(|w| r.contains(w)) {
         return Some("REFUSED OWNER_ONLY: only the owner pairs or unpairs devices, never a lane (#288)".into());
+    }
+    if r.first() == Some(&"serve") && r.get(1) == Some(&"keys") {
+        return Some(
+            "REFUSED OWNER_ONLY: only the owner makes, lists or revokes an agent's key, never a lane (#1657)".into(),
+        );
     }
     if matches!(
         (r.first(), r.get(1)),
@@ -935,11 +945,6 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
         return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner runs a job by hand (#1756)".into());
     }
     let triage = lane.split(':').nth(2) == Some("triage");
-    if lane.split(':').nth(2) == Some("scope") && matches!(r.first(), Some(&("spawn" | "merge"))) {
-        return Some(
-            "REFUSED SCOPE_ONLY: a scope lane asks and drafts one issue; it never spawns or merges (#1783)".into(),
-        );
-    }
     let acts = matches!(
         r.get(1),
         Some(&("close" | "fold" | "label" | "docs" | "tick" | "dedupe" | "age" | "promote"))
@@ -989,6 +994,17 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
     }
     if !orchestrator && r.first() == Some(&"card") {
         return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator posts run cards (#538)".into());
+    }
+    if let Some(a) = p
+        .held
+        .as_deref()
+        .filter(|_| r.first() == Some(&"spawn") || group(r).is_some())
+    {
+        return Some(format!(
+            "REFUSED OWNER_ONLY: {a} wrote last in this thread: `drover {}` waits for the owner's line there, or post \
+             a run card (#1657)",
+            r.first().unwrap_or(&"")
+        ));
     }
     let g = group(r)?;
     if g == "design" && !orchestrator {
@@ -1219,18 +1235,14 @@ pub fn turn_end(input: &Value, mark: &Path, builds: impl FnOnce() -> bool) -> Op
     Some(again(TURN_ASK))
 }
 
-/// A shell call matching a heavy kind, rewritten (in a dialect that can) to run under `exe heavy`: on its route's build machines from the lane's worktree (`git`'s top level of its `cwd`), else in a host slot.
-pub fn heavy(input: &Value, h: &Heavy, exe: &str, git: &dyn Fn(&str, &[&str]) -> Option<String>) -> Option<Value> {
+/// A shell call matching a heavy kind, rewritten (in a dialect that can) to run under `exe heavy` in a host slot.
+pub fn heavy(input: &Value, h: &Heavy, exe: &str) -> Option<Value> {
     let tool = input["tool_name"].as_str()?;
     let rewrite = dialects().find(|d| (d.sent)(input) && d.shell == tool)?.rewrite?;
     let mut ti = tool_input(input).clone();
     let cmd = ti.at("command").as_str()?;
     let kind = h.kind(cmd)?;
-    let cwd = input.at("cwd").as_str().filter(|_| h.routes.contains_key(kind));
-    let dir = cwd
-        .and_then(|d| git(d, &["rev-parse", "--show-toplevel"]))
-        .filter(|t| !t.is_empty());
-    ti.put("command", h.wrap(exe, kind, cmd, dir.as_deref()).into());
+    ti.put("command", h.wrap(exe, kind, cmd).into());
     Some(rewrite(ti))
 }
 

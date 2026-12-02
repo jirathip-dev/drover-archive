@@ -155,7 +155,7 @@ fn parity_84_the_drover_menu_opens_hosts_and_the_notifications_sheet() {
     assert_eq!(find(&fleets, "menu-hosts")["tap"], json!({"sheet": "/screens/hosts"}));
     let row = find(&fleets, "menu-notify");
     assert_eq!(row["tap"], json!({"sheet": "/screens/notify"}));
-    assert_eq!(row["subtitle"], "3 notifiers · Telegram off");
+    assert_eq!(row["subtitle"], "3 notifiers");
 
     let v = get(&s, "/screens/notify");
     assert_eq!((&v["type"], &v["title"]), (&json!("sheet"), &json!("Notifications")));
@@ -176,17 +176,6 @@ fn parity_84_the_drover_menu_opens_hosts_and_the_notifications_sheet() {
     let own = find(&v, "nf-sendmeter-0");
     assert_eq!(own["subtitle"], "command · json · pauses, reverts and stalls only");
     assert_eq!(own["title"], "curl -s https://hooks.example.com/drover");
-    let tg = find(&v, "telegram");
-    assert_eq!(tg["badge"], json!({"text": "off", "tone": "mute"}));
-
-    let c = ctx(
-        &tmpdir("parity-84-tg"),
-        &format!("{CONFIG}\n[telegram]\ntoken_file = \"x\"\n"),
-    );
-    let s = Server::new(&c, &f, Some(ADDR.into()));
-    let v = get(&s, "/screens/notify");
-    assert_eq!(find(&v, "nf-global-none")["title"], "no notifiers");
-    assert_eq!(find(&v, "telegram")["subtitle"]["tone"], "warn", "{v}");
 }
 
 #[test]

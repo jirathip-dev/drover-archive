@@ -47,8 +47,8 @@ login Keychain after the move to secret files.
 **Cause.** drover stopped reading them (#707) and deletes nothing itself.
 
 **Fix.** Put each value you still need in its file (`<config dir>/secrets/<NAME>`, mode 0600; see
-[providers](providers.md)), then run the `security delete-generic-password -a drover -s …` lines `drover migrate`
-prints, naming the login keychain over ssh as in §1.
+[providers](providers.md)), then delete each item with `security delete-generic-password -s <item>`,
+naming the login keychain over ssh as in §1.
 
 **Confirm.** `security dump-keychain ~/Library/Keychains/login.keychain-db | grep '"drover/'` prints nothing.
 

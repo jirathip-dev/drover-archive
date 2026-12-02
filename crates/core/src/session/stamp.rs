@@ -13,7 +13,7 @@ use std::time::Duration;
 pub fn latest<'a>(events: &'a [Event], agent: &str) -> Option<&'a Event> {
     let from = last_spawn(events, agent).map_or(0, |e| e.ts);
     let mine = |e: &&Event| e.kind == "lane-state" && e.str("agent") == Some(agent) && e.ts >= from;
-    events.iter().rev().find(mine)
+    crate::events::of_agent(events, agent).into_iter().rev().find(mine)
 }
 
 /// Since when shed has said lane `agent`'s current status (drover's stamp; shed has no time on it).
@@ -111,7 +111,7 @@ fn gone(
     stamp(ctx, &events, (fleet, issue), agent, d)?;
     let hit = (exit.note.as_deref()).filter(|n| exit.cause == Cause::Limit && super::limit_text(n));
     if let Some((sp, note)) = last_spawn(&events, agent).zip(hit) {
-        crate::hosts::hold_limit(ctx, cfg, &crate::runner::Real, sp, note)?;
+        crate::hosts::hold_limit(ctx, cfg, &crate::runner::Bounded(cfg.limits.clone()), sp, note)?;
     } else if exit.cause == Cause::Limit {
         let events = crate::events::working(&ctx.state)?;
         if let Some(sp) = last_spawn(&events, agent).filter(|sp| !crate::hosts::on_account(sp)) {
@@ -174,7 +174,7 @@ pub fn on_event(ctx: &Ctx, cfg: &Config, r: &dyn Runner, w: &crate::shed::Wire, 
                 said: None,
             };
             let said = || {
-                super::transcript::last_words(&crate::runner::Real, w, &[&e.name])
+                super::transcript::last_words(&crate::runner::Bounded(cfg.limits.clone()), w, &[&e.name])
                     .pop()
                     .flatten()
             };
@@ -303,7 +303,7 @@ pub fn observe(ctx: &Ctx, cfg: &Config, r: &dyn Runner, sessions: &Sessions) -> 
 pub fn intake(ctx: &Ctx, cfg: &Config, r: &dyn Runner, w: &crate::shed::Wire) -> Result<usize> {
     let got = crate::shed::events(
         w,
-        crate::shed::seen(ctx),
+        (crate::shed::seen(ctx), Duration::from_secs(cfg.limits.shed_call_secs)),
         Duration::from_millis(cfg.limits.shed_read_millis),
     )?;
     let mut n = 0;

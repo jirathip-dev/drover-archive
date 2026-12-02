@@ -254,3 +254,86 @@ fn a_message_held_for_a_sign_in_is_delivered_once_when_an_account_is_ready() {
     assert_eq!(typed(&f), 0, "not again: {:?}", f.calls.borrow());
     assert_eq!(rows(&c, "t1").len(), 2, "one row when it is sent: {:?}", rows(&c, "t1"));
 }
+
+fn metered(extra: bool, windows: &[(&str, u32, u64)]) -> Value {
+    let mut a = acct("work", "ready");
+    let w: Vec<Value> = (windows.iter())
+        .map(|(id, pct, at)| json!({"id": id, "used_pct": pct, "resets_at": at}))
+        .collect();
+    a["usage"] = json!({"windows": w, "read_at": 999_000, "extra": extra});
+    a
+}
+
+#[test]
+fn a_login_past_its_usage_reserve_holds_new_lanes_naming_the_window_and_its_reset_and_leaves_live_ones() {
+    let b = FakeShed::new();
+    let (reset, week) = (1_010_000, 1_500_000);
+    b.lock().accounts = vec![metered(false, &[("5h", 89, reset), ("7d", 20, week)])];
+    let mut c = acp_ctx("usage-reserve", &acp_config(&b.sock, "claude"));
+    let f = acp_fake(&["echo", "claude-agent-acp"]).reply(&format!("date -r {reset} +%a %H:%M"), "Tue 12:00");
+    let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl"]);
+    assert_eq!(code, 0, "under the reserve: {out}");
+    b.lock().accounts = vec![metered(false, &[("5h", 93, reset), ("7d", 20, week)])];
+    let f = acp_fake(&["echo", "claude-agent-acp"]).reply(&format!("date -r {reset} +%a %H:%M"), "Tue 12:00");
+    let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "14", "impl"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.contains(
+            "REFUSED LOGIN_NEEDED: claude account work used 93% of its 5h window, past the reserve, until Tue 12:00"
+        ),
+        "{out}"
+    );
+    assert!(shed_run(&f).is_none(), "{:?}", f.calls.borrow());
+    assert_eq!(run(&c, &b.cli(&Fake::default()), &["check"]).0, 0);
+    assert!(b.has("sendmeter-impl-12"), "the live lane runs on");
+    let ev = drover::events::read(&c.state).unwrap();
+    assert!(
+        !ev.iter().any(|e| e.kind == "usage-limit"),
+        "a reserve hold is no limit card"
+    );
+
+    c.now = reset;
+    let f = acp_fake(&["echo", "claude-agent-acp"]).reply("gh issue view 14", r#"{"title":"t","body":"b"}"#);
+    let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "14", "impl"]);
+    assert_eq!(code, 0, "its window reset: {out}");
+}
+
+#[test]
+fn extra_usage_holds_new_lanes_until_the_owner_allows_it_for_that_window() {
+    let b = FakeShed::new();
+    let (reset, next) = (1_010_000, 1_030_000);
+    b.lock().accounts = vec![metered(true, &[("5h", 100, reset), ("7d", 40, 1_500_000)])];
+    let mut c = acp_ctx("usage-extra", &acp_config(&b.sock, "claude"));
+    let date = |at: u64| format!("date -r {at} +%a %H:%M");
+    let f = acp_fake(&["echo", "claude-agent-acp"]).reply(&date(reset), "Tue 12:00");
+    let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl"]);
+    assert_eq!(code, 3, "held: {out}");
+    assert!(
+        out.contains(
+            "REFUSED LOGIN_NEEDED: claude account work draws paid extra usage until Tue 12:00 → allow it on the board"
+        ),
+        "{out}"
+    );
+    assert!(shed_run(&f).is_none());
+    for _ in 0..2 {
+        assert_eq!(run(&c, &b.cli(&f), &["check"]).0, 0);
+    }
+    let ev = drover::events::read(&c.state).unwrap();
+    let cards: Vec<_> = ev.iter().filter(|e| e.kind == "extra-usage").collect();
+    assert_eq!(cards.len(), 1, "one card a window: {cards:?}");
+    assert_eq!(cards[0].str("account"), Some("claude/work"));
+
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    let line = drover::accounts::allow(&c, &cfg, &b.on(&f), "claude/work", "owner").unwrap();
+    assert_eq!(line, "claude/work may draw extra usage until Tue 12:00");
+    let f = acp_fake(&["echo", "claude-agent-acp"]);
+    let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl"]);
+    assert_eq!(code, 0, "allowed for this window: {out}");
+
+    c.now = reset;
+    b.lock().accounts = vec![metered(true, &[("5h", 100, next)])];
+    let f = acp_fake(&["echo", "claude-agent-acp"]).reply(&date(next), "Tue 17:00");
+    let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "14", "impl"]);
+    assert_eq!(code, 3, "the allow ends with its window: {out}");
+    assert!(out.contains("draws paid extra usage until Tue 17:00"), "{out}");
+}

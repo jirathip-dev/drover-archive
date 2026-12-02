@@ -403,8 +403,7 @@ fn tick(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Option<Breach> {
     if pid.as_ref().is_some_and(|p| ok(r, "kill", &["-0", p]).is_err()) {
         return None;
     }
-    let ours =
-        |c: &str| (c.contains("drover") || c.contains("herdsman")) && [" tick", " drive"].iter().any(|w| c.contains(w));
+    let ours = |c: &str| c.contains("drover") && [" tick", " drive"].iter().any(|w| c.contains(w));
     let named = pid.filter(|p| ok(r, "ps", &["-o", "command=", "-p", p]).is_ok_and(|c| ours(&c)));
     let child = m.at("child").as_str().filter(|c| !c.is_empty()).unwrap_or("none");
     let step = m.at("step").as_str().unwrap_or("?");

@@ -262,7 +262,8 @@ fn exchange(r: &dyn Runner, w: &Wire, qs: &[(Method, Value)]) -> Result<String> 
     Ok(match w {
         Wire::Socket(p) => {
             let waits: f64 = qs.iter().filter_map(|q| q.1.get("timeout")?.as_f64()).sum();
-            let limit = bound().saturating_add(Duration::try_from_secs_f64(waits).unwrap_or_default());
+            let limit = Duration::from_secs(r.limits().shed_call_secs)
+                .saturating_add(Duration::try_from_secs_f64(waits).unwrap_or_default());
             let (mut rd, mut text) = (dial(p, limit)?, String::new());
             rd.get_mut().write_all(lines(qs).as_bytes())?;
             for _ in 0..=qs.len() {
@@ -272,10 +273,6 @@ fn exchange(r: &dyn Runner, w: &Wire, qs: &[(Method, Value)]) -> Result<String> 
         }
         Wire::Connect => connect(r, &lines(qs))?,
     })
-}
-
-fn bound() -> Duration {
-    Duration::from_secs(crate::config::limits().shed_call_secs)
 }
 
 fn dial(p: &std::path::Path, limit: Duration) -> Result<BufReader<UnixStream>> {
@@ -294,7 +291,7 @@ fn silent(p: &std::path::Path, limit: Duration) -> String {
 }
 
 fn connect(r: &dyn Runner, q: &str) -> Result<String> {
-    let limit = Duration::from_secs(crate::config::limits().ssh_call_secs);
+    let limit = Duration::from_secs(r.limits().ssh_call_secs);
     let send = |a: &[&str]| r.run_for("shed", &argv(a), q, limit);
     let lost = |o: &Out| matches!(o.code, 124 | 255);
     let mut o = send(&["connect"])?;
@@ -371,16 +368,16 @@ pub fn cli(r: &dyn Runner, a: &[&str]) -> Result<Out> {
 }
 
 /// The kept events after `since` (shed keeps the last 1,000), read until the stream is quiet for `quiet`.
-pub fn events(w: &Wire, since: u64, quiet: Duration) -> Result<Vec<shed_proto::Event>> {
+pub fn events(w: &Wire, (since, bound): (u64, Duration), quiet: Duration) -> Result<Vec<shed_proto::Event>> {
     let mut out = vec![];
-    follow(w, since, Some(quiet), |e| out.extend(e))?;
+    follow(w, (since, bound), Some(quiet), |e| out.extend(e))?;
     Ok(out)
 }
 
 /// `events` kept open: `f(None)` once the server took it, then `f(Some(event))` for each kept event after `since` and each new one, until the stream ends (or is quiet for `quiet`).
 pub fn follow(
     w: &Wire,
-    since: u64,
+    (since, bound): (u64, Duration),
     quiet: Option<Duration>,
     mut f: impl FnMut(Option<shed_proto::Event>),
 ) -> Result<()> {
@@ -391,11 +388,11 @@ pub fn follow(
         since: Some(since),
         ..Default::default()
     };
-    let (mut rd, mut head) = (dial(p, bound())?, String::new());
+    let (mut rd, mut head) = (dial(p, bound)?, String::new());
     rd.get_mut()
         .write_all(lines(&[(Method::Events, json!(params))]).as_bytes())?;
     for _ in 0..2 {
-        rd.read_line(&mut head).with_context(|| silent(p, bound()))?;
+        rd.read_line(&mut head).with_context(|| silent(p, bound))?;
     }
     one(&head)?;
     rd.get_ref().set_read_timeout(quiet)?;
@@ -413,7 +410,6 @@ pub fn follow(
 /// The last shed `seq` taken in (`shed.seq` beside the log).
 pub fn seen(ctx: &Ctx) -> u64 {
     std::fs::read_to_string(ctx.state.with_file_name("shed.seq"))
-        .or_else(|_| std::fs::read_to_string(ctx.state.with_file_name("berth.seq")))
         .ok()
         .and_then(|s| s.trim().parse().ok())
         .unwrap_or(0)
@@ -443,5 +439,8 @@ impl Runner for With<'_> {
     }
     fn machine(&self) -> Option<&str> {
         self.0.machine()
+    }
+    fn limits(&self) -> &crate::config::Limits {
+        self.0.limits()
     }
 }

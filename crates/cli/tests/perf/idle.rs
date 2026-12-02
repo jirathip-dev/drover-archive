@@ -1,5 +1,7 @@
 use super::*;
 use drover::shed::{Shed, Wire};
+#[path = "pass_cost.rs"]
+mod pass_cost;
 
 const IDLE: u64 = 15;
 const TICK: f64 = 32.0;
@@ -118,7 +120,6 @@ fn cold_child() {
         exe: "/opt/drover/bin/drover".into(),
         now: w[1].parse().unwrap(),
         home: dir.join("home"),
-        hints: vec![],
     };
     let r = Cold(cold_fake(), w[2].into());
     let args: Vec<&str> = w[3].split(' ').collect();

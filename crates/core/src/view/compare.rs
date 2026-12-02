@@ -76,6 +76,9 @@ impl Runner for Tape<'_> {
     fn machine(&self) -> Option<&str> {
         self.r.and_then(Runner::machine)
     }
+    fn limits(&self) -> &crate::config::Limits {
+        self.r.map_or(crate::config::Limits::fallback(), Runner::limits)
+    }
 }
 
 fn lines(rows: &Rows) -> Lines {
@@ -131,16 +134,17 @@ pub(crate) fn drive(
     let tape = Tape::record(seen);
     let ours = crate::waiting::scan(ctx, cfg, &tape, ev, agents, true, Some(fleet));
     let replay = tape.replay();
-    let same = ours.clone();
+    let live = {
+        let _live = super::live();
+        crate::events::working(&ctx.state)
+    };
+    let Ok(live) = live else { return ours };
+    let upto_seq = |e: &&Event| e.seq <= upto;
+    if live.iter().filter(upto_seq).map(|e| e.seq).eq(ev.iter().map(|e| e.seq)) {
+        return ours;
+    }
+    let seen: Vec<Event> = live.iter().filter(upto_seq).cloned().collect();
     compare(ctx, cfg, ours, || {
-        let seen: Vec<Event> = crate::events::working(&ctx.state)?
-            .iter()
-            .filter(|e| e.seq <= upto)
-            .cloned()
-            .collect();
-        if seen.iter().map(|e| e.seq).eq(ev.iter().map(|e| e.seq)) {
-            return Ok(same);
-        }
         Ok(crate::waiting::scan(
             ctx,
             cfg,

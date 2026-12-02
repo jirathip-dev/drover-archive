@@ -151,13 +151,54 @@ pub fn look(c: &Ctx, r: &dyn Runner) {
     drover::link::look(c, &cfg, r, &mut std::io::sink(), true).unwrap();
 }
 
+struct Remote<'a>(&'a dyn Runner, drover::config::Limits);
+
+impl Runner for Remote<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
+        self.0.run(prog, args)
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
+        self.0.run_in(prog, args, input)
+    }
+    fn run_for(&self, prog: &str, args: &[String], input: &str, limit: std::time::Duration) -> anyhow::Result<Out> {
+        self.0.run_for(prog, args, input, limit)
+    }
+    fn run_until(
+        &self,
+        prog: &str,
+        args: &[String],
+        input: &str,
+        limit: std::time::Duration,
+        until: &drover::runner::Until,
+    ) -> anyhow::Result<Out> {
+        self.0.run_until(prog, args, input, limit, until)
+    }
+    fn sleep(&self, secs: u64) {
+        self.0.sleep(secs);
+    }
+    fn shed(&self) -> Option<drover::shed::Shed> {
+        self.0.shed()
+    }
+    fn machine(&self) -> Option<&str> {
+        self.0.machine()
+    }
+    fn limits(&self) -> &drover::config::Limits {
+        &self.1
+    }
+}
+
 /// `ssh … <m> -- '<drover>' 'hosts' 'report'` answered in this process by the CLI on `r` as host `m`, which has no fleet.toml (its facts read through `r` over ssh).
 pub fn boat(r: &dyn Runner, prog: &str, args: &[String], input: &str) -> Option<anyhow::Result<Out>> {
     let end = args.iter().position(|a| a == "--")?;
     if prog != "ssh" || !args.last()?.ends_with("'hosts' 'report'") {
         return None;
     }
-    let on = drover::hosts::On::new(r, Some(args.get(end.checked_sub(1)?)?));
+    let wide = drover::config::Limits {
+        ssh_sessions: 1 << 10,
+        ..drover::config::Limits::default()
+    };
+    let remote = Remote(r, wide);
+    let on = drover::hosts::On::new(&remote, Some(args.get(end.checked_sub(1)?)?));
     let bare = Ctx {
         config: PathBuf::from("/nonexistent/drover/fleet.toml"),
         state: PathBuf::from("/nonexistent/drover/state/events.jsonl"),
@@ -165,7 +206,6 @@ pub fn boat(r: &dyn Runner, prog: &str, args: &[String], input: &str) -> Option<
         exe: "/opt/drover/bin/drover".into(),
         now: 1_000_000,
         home: PathBuf::from("/nonexistent/drover/home"),
-        hints: vec![],
     };
     let mut stdout = vec![];
     let cmd = ["drover", "hosts", "report"].map(String::from).to_vec();
@@ -436,7 +476,6 @@ pub fn ctx(dir: &Path, config: &str) -> Ctx {
         exe: "/opt/drover/bin/drover".into(),
         now: 1_000_000,
         home: dir.join("home"),
-        hints: vec![],
     };
     synced(&c);
     c

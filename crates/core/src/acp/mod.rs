@@ -119,9 +119,19 @@ pub fn guard(policy: &str, agent: &str) -> Guard {
     }
 }
 
-/// The judge command shed runs per request: this binary's hook in ACP mode.
-pub fn command(ctx: &Ctx) -> String {
-    format!("{} hook --acp", real(&ctx.exe))
+/// `drover hook --acp`'s options: a test run's folder and the agent's execute keys.
+#[derive(Debug, Clone, Default, clap::Args)]
+pub struct Judge {
+    #[arg(help = "An agent's test run: record each request in this folder and deny it")]
+    #[arg(long, requires = "acp")]
+    pub probe: Option<PathBuf>,
+    #[command(flatten)]
+    pub keys: call::Keys,
+}
+
+/// The judge command shed runs per request: this binary's hook in ACP mode, reading execute calls by `keys`.
+pub fn command(ctx: &Ctx, keys: &call::Keys) -> String {
+    format!("{} hook --acp{}", real(&ctx.exe), keys.args())
 }
 
 fn real(path: &str) -> String {
@@ -142,16 +152,11 @@ pub fn ready(ctx: &Ctx, r: &dyn Runner) -> Result<(), String> {
     Ok(())
 }
 
-/// The hook's ACP mode on request `text`: Ok(None) allows, Ok(Some(reason)) denies, Err(cause) fails closed.
-pub fn answer(
-    ctx: &Ctx,
-    r: &dyn Runner,
-    text: &str,
-    probe: Option<&std::path::Path>,
-) -> Result<Option<String>, String> {
+/// The hook's ACP mode on request `text` under `judge`'s options: Ok(None) allows, Ok(Some(reason)) denies, Err(cause) fails closed.
+pub fn answer(ctx: &Ctx, r: &dyn Runner, text: &str, judge: &Judge) -> Result<Option<String>, String> {
     let req: Request = serde_json::from_str(text).map_err(|e| format!("its input is not a judge request ({e})"))?;
-    let call = call::of(&req);
-    if let Some(dir) = probe {
+    let call = call::of(&req, &judge.keys);
+    if let Some(dir) = &judge.probe {
         return Ok(Some(probe::seen(dir, call.as_ref().map_err(String::as_str))));
     }
     let call = call?;
@@ -170,16 +175,11 @@ pub fn answer(
             .ok()
             .map(|s| s.trim().to_string())
     };
-    Ok(hook::decide(&call, &policy, &git).or_else(|| heavy_line(&call, heavy.as_ref(), &ctx.exe, &git)))
+    Ok(hook::decide(&call, &policy, &git).or_else(|| heavy_line(&call, heavy.as_ref(), &ctx.exe)))
 }
 
-fn heavy_line(
-    call: &Call,
-    h: Option<&Heavy>,
-    exe: &str,
-    git: &dyn Fn(&str, &[&str]) -> Option<String>,
-) -> Option<String> {
-    let (Call::Shell { cmd, cwd }, Some(h)) = (call, h) else {
+fn heavy_line(call: &Call, h: Option<&Heavy>, exe: &str) -> Option<String> {
+    let (Call::Shell { cmd, .. }, Some(h)) = (call, h) else {
         return None;
     };
     let mut w = cmd.split_whitespace().map(|w| w.trim_matches(['\'', '"']));
@@ -187,11 +187,7 @@ fn heavy_line(
         return None;
     }
     let kind = h.kind(cmd)?;
-    let dir = (h.routes.contains_key(kind))
-        .then(|| git(cwd, &["rev-parse", "--show-toplevel"]))
-        .flatten()
-        .filter(|t| !t.is_empty());
-    let line = h.wrap(exe, kind, cmd, dir.as_deref());
+    let line = h.wrap(exe, kind, cmd);
     Some(format!(
         "REFUSED HEAVY_SLOT: a heavy command runs in a host slot; run it as: {line}"
     ))

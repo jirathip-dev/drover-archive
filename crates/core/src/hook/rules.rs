@@ -10,7 +10,6 @@ pub enum Who {
     Reviewer,
     Design,
     Triage,
-    Scope,
     Deny,
 }
 
@@ -122,7 +121,7 @@ pub const RULES: &[Rule] = &[
         who: Who::Lanes,
         reason: "some drover verbs are the owner's alone",
         blocks: "`compact` but `--dry-run`, `spawn --force`, `limit`, a design spawn and the capability group \
-                 verbs (`set`, `pause`, `resume`, `hosts on|off|refresh`, `reclaim`, `runners`, `clean --yes`)",
+                 verbs (`set`, `pause`, `resume`, `hosts on|off|refresh`, `reclaim`, `clean --yes`)",
     },
     Rule {
         id: "ORCHESTRATOR_ONLY",
@@ -168,12 +167,6 @@ pub const RULES: &[Rule] = &[
         reason: "triage changes issues only through drover's guarded verbs",
         blocks: "`gh issue close|edit|reopen`",
     },
-    Rule {
-        id: "SCOPE_ONLY",
-        who: Who::Scope,
-        reason: "a scope lane asks and drafts one issue",
-        blocks: "`drover spawn` and `drover merge`",
-    },
 ];
 
 /// One rule as a client shows it.
@@ -195,7 +188,6 @@ pub fn of(cfg: &Config, fleet: &str, profile: &str) -> Vec<Shown> {
         Who::Reviewer => rules.reviewer,
         Who::Design => profile == "design",
         Who::Triage => profile == "triage",
-        Who::Scope => profile == "scope",
     };
     let mut out: Vec<Shown> = vec![];
     let mut add =

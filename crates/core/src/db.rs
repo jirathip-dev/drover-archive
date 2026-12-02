@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS leases (key TEXT PRIMARY KEY, pid INTEGER NOT NULL, h
     expires_at INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS devices (n INTEGER PRIMARY KEY, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS push (n INTEGER PRIMARY KEY, json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS callers (n INTEGER PRIMARY KEY, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS snapshot (n INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT UNIQUE NOT NULL, ts INTEGER NOT NULL,
     json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS processed (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
@@ -122,19 +123,34 @@ fn with<T>(state: &Path, create: bool, empty: T, f: impl FnOnce(&mut Connection)
     r
 }
 
+static TUNED: std::sync::Mutex<std::collections::BTreeMap<PathBuf, (u64, u64)>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// `state`'s database opens under `l`'s `db_busy_secs` and `db_retry_millis` (the defaults until a config tunes it).
+pub fn tune(state: &Path, l: &crate::config::Limits) {
+    let mut t = TUNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    t.insert(state.to_path_buf(), (l.db_busy_secs, l.db_retry_millis));
+}
+
+fn tuned(state: &Path) -> (u64, u64) {
+    let t = TUNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let l = crate::config::Limits::fallback();
+    t.get(state).copied().unwrap_or((l.db_busy_secs, l.db_retry_millis))
+}
+
 fn open(state: &Path) -> Result<Connection> {
     std::fs::create_dir_all(state.parent().unwrap_or(Path::new(".")))?;
     let mut o = std::fs::OpenOptions::new();
     drop(std::os::unix::fs::OpenOptionsExt::mode(o.create(true).append(true), 0o600).open(file(state))?);
     let c = Connection::open(file(state)).with_context(|| format!("cannot open {}", file(state).display()))?;
-    let l = crate::config::limits();
-    c.busy_timeout(std::time::Duration::from_secs(l.db_busy_secs))?;
+    let (busy, retry) = tuned(state);
+    c.busy_timeout(std::time::Duration::from_secs(busy))?;
     let mode = |c: &Connection| c.pragma_query_value(None, "journal_mode", |r| r.get::<_, String>(0));
     for _ in 0..6000 {
         if mode(&c)? == "wal" || c.pragma_update(None, "journal_mode", "WAL").is_ok() {
             break;
         }
-        crate::clock::sleep(std::time::Duration::from_millis(l.db_retry_millis));
+        crate::clock::sleep(std::time::Duration::from_millis(retry));
     }
     anyhow::ensure!(mode(&c)? == "wal", "{} is not in WAL mode", file(state).display());
     c.execute_batch(SCHEMA)?;
@@ -433,11 +449,10 @@ pub fn lanes_sql(scope: &Scope) -> String {
     let shown = if matches!(scope, Scope::Live { .. }) { SHOWN } else { "" };
     format!(
         "{RECENT}{shown} SELECT seq, json FROM lanes WHERE lane IN (SELECT lane FROM lanes WHERE issue IS NULL \
-        UNION SELECT lane FROM lanes WHERE issue = {lane}{} UNION SELECT l.lane FROM states k CROSS JOIN lanes l \
+        {} UNION SELECT l.lane FROM states k CROSS JOIN lanes l \
         ON l.issue = k.issue AND l.fleet = k.fleet WHERE k.{}{more}) ORDER BY seq",
         by("recent k"),
         done,
-        lane = crate::scope::LANE,
     )
 }
 
@@ -460,8 +475,7 @@ pub fn view_sql(scope: &Scope) -> String {
         ),
     };
     format!(
-        "{RECENT}{shown}, fleets AS (SELECT fleet FROM states UNION SELECT fleet FROM lanes WHERE issue = {lane}) \
-        SELECT seq, json FROM events WHERE archived = 0 AND type NOT IN ('build-cloned', 'build-reused') \
+        "{RECENT}{shown} SELECT seq, json FROM events WHERE archived = 0 AND type NOT IN ('build-cloned', 'build-reused') \
         AND seq NOT IN ({SHUT}) AND seq IN ( \
         SELECT seq FROM events WHERE seq > ?1 \
         UNION SELECT e.seq FROM states k CROSS JOIN events e ON e.fleet = k.fleet AND e.issue = k.issue WHERE k.done = 0 \
@@ -470,10 +484,8 @@ pub fn view_sql(scope: &Scope) -> String {
         UNION SELECT p.seq FROM pulses p JOIN events e ON e.seq = p.seq WHERE e.issue IS NULL \
             OR NOT EXISTS (SELECT 1 FROM states k WHERE k.fleet = e.fleet AND k.issue = e.issue AND k.done = 2) \
             OR EXISTS (SELECT 1 FROM recent k WHERE k.fleet = e.fleet AND k.issue = e.issue) \
-        UNION SELECT e.seq FROM fleets f CROSS JOIN events e ON e.fleet = f.fleet AND e.issue = {lane} AND {kept} \
         UNION SELECT seq FROM events INDEXED BY events_fleetwide WHERE issue IS NULL AND {fleetwide} \
         UNION SELECT e.seq FROM {done} AND {kept}{more}) ORDER BY seq",
-        lane = crate::scope::LANE,
     )
 }
 
@@ -582,7 +594,8 @@ const HOT_SECS: u64 = 86_400;
 pub fn compact(state: &Path, now: u64) -> Result<(usize, usize)> {
     let dir = state.with_file_name("archive");
     std::fs::create_dir_all(&dir)?;
-    let done = "ts < ?1 AND (fleet, issue) IN (SELECT fleet, issue FROM states WHERE done > 0)";
+    let done = "(fleet, issue) IN (SELECT fleet, issue FROM states WHERE done > 0 \
+        EXCEPT SELECT fleet, issue FROM events WHERE issue IS NOT NULL AND ts >= ?1)";
     let n = with(state, true, (0, 0), |c| {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let q = "DELETE FROM events WHERE type IN ('drive-pass', 'driven', 'kick', 'kick-in-flight', 'conflict-predicted', 'pass-slow') AND ts < ?1";
@@ -852,6 +865,20 @@ pub fn view_put(state: &Path, h: &crate::link::view::HostSeen, lanes: Option<&[(
     })
 }
 
+pub(crate) fn view_prune(state: &Path, keep: &[String]) -> Result<()> {
+    let keep = serde_json::to_string(keep)?;
+    with(state, true, (), |c| {
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for t in ["host_view", "lane_view"] {
+            tx.execute(
+                &format!("DELETE FROM {t} WHERE host NOT IN (SELECT value FROM json_each(?1))"),
+                [&keep],
+            )?;
+        }
+        Ok(tx.commit()?)
+    })
+}
+
 /// `lane_view` rows as (host, json).
 pub type Rows = Vec<(String, String)>;
 
@@ -944,7 +971,7 @@ pub fn store_now<T: Serialize>(state: &Path, table: &str, all: &[T]) -> Result<(
     with(state, true, (), |c| {
         c.busy_timeout(std::time::Duration::ZERO)?;
         let r = replace(c, table, all);
-        c.busy_timeout(std::time::Duration::from_secs(crate::config::limits().db_busy_secs))?;
+        c.busy_timeout(std::time::Duration::from_secs(tuned(state).0))?;
         r
     })
 }
@@ -1111,12 +1138,12 @@ fn legacy(state: &Path) -> (Vec<PathBuf>, [PathBuf; 2]) {
 /// Set by `drover migrate --live`: the only way files in the owner's own state dir (`live`) are imported.
 pub static LIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The owner's default state dir, `$HOME/.local/state/drover` (or its pre-rename `herdsman`): never imported on its own, so a test build run without `FLEET_STATE` cannot take the installed build's log away.
+/// The owner's default state dir, `$HOME/.local/state/drover`: never imported on its own, so a test build run without `FLEET_STATE` cannot take the installed build's log away.
 pub fn live(state: &Path) -> bool {
     let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let dir = canon(state.parent().unwrap_or(Path::new(".")));
     let root = crate::config::home().join(".local/state");
-    ["drover", "herdsman"].iter().any(|d| canon(&root.join(d)) == dir)
+    canon(&root.join("drover")) == dir
 }
 
 fn import(c: &mut Connection, state: &Path) -> Result<()> {

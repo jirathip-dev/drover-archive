@@ -1253,7 +1253,6 @@ fn capability_groups_gate_a_orchestrators_owner_verbs() {
         "drover hosts off mini",
         "drover hosts refresh",
         "drover reclaim --apply",
-        "drover runners add x",
     ];
     let off = [
         "drover pause tangelo",
@@ -1323,23 +1322,10 @@ fn run_cards_post_from_a_orchestrator_settle_by_the_owner_and_hard_nos_never_run
 }
 
 #[test]
-fn runners_verbs_are_a_orchestrators_and_docker_in_message_text_is_not_a_command() {
+fn docker_in_message_text_is_not_a_command() {
     let input =
         |cmd: &str| json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": cmd}});
     let run = |lane: &str, cmd: &str| hook_cfg(&config(), &[("DROVER_LANE", Some(lane))], "impl", &input(cmd)).0;
-    for cmd in [
-        "drover runners status",
-        "drover runners revive vm1",
-        "drover runners add 2",
-        "drover runners remove vm1 --approved q3",
-        "drover runners tokens",
-        "drover runners retire-local",
-    ] {
-        assert_eq!(run("tangelo:-:orchestrator", cmd), "", "{cmd}");
-        for lane in ["tangelo:12:impl", "tangelo:12:rev"] {
-            assert!(run(lane, cmd).contains("REFUSED OWNER_ONLY"), "{lane} {cmd}");
-        }
-    }
     for lane in ["tangelo:-:orchestrator", "tangelo:12:impl"] {
         for cmd in [
             "docker ps",
@@ -1386,7 +1372,7 @@ fn a_lanes_git_notes_write_or_notes_push_is_refused() {
 #[test]
 fn the_stop_hook_asks_for_the_turn_only_in_impl_lanes() {
     let stop = |lane: Option<&str>, role: &str| hook_in(lane, role, &json!({"hook_event_name": "Stop"}));
-    for lane in [None, Some("sendmeter:-:orchestrator"), Some("sendmeter:-:conductor")] {
+    for lane in [None, Some("sendmeter:-:orchestrator")] {
         assert_eq!(stop(lane, "orchestrator"), "", "{lane:?} ends its turn freely");
     }
     let lane = [("DROVER_LANE", Some("sendmeter:24:impl")), ("DROVER_OUTBOX", Some("1"))];

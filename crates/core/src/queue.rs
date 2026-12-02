@@ -192,15 +192,11 @@ pub fn refs(v: &Value) -> Vec<String> {
     all.filter_map(|b| b.as_str().map(String::from)).collect()
 }
 
-/// Blocker `b` (`fleet#n`, `owner/repo#n`) is merged in its fleet or read closed on GitHub.
-pub fn released(events: &[Event], st: &States, b: &str) -> bool {
+fn released(st: &States, closed: &std::collections::HashSet<&str>, b: &str) -> bool {
     let merged = b
         .split_once('#')
         .and_then(|(f, n)| Some(state(st, f, n.parse().ok()?) == "merged"));
-    merged == Some(true)
-        || events
-            .iter()
-            .any(|e| e.kind == "blocker-closed" && e.str("ref") == Some(b))
+    merged == Some(true) || closed.contains(b)
 }
 
 /// A queued issue's blocker nothing will satisfy: open in no queue and with no lane, or closed unmerged.
@@ -457,10 +453,7 @@ pub fn fleets_use(
 
 /// The issues of `fleet` with a spawn marker younger than `spawn_pending_max_secs` that no spawn, error or failure ended.
 pub fn starting(ctx: &crate::Ctx, events: &[Event], fleet: &str) -> Vec<u64> {
-    let (pre, window) = (
-        format!("spawn-{fleet}-"),
-        crate::config::limits().spawn_pending_max_secs,
-    );
+    let (pre, window) = (format!("spawn-{fleet}-"), ctx.limits().spawn_pending_max_secs);
     let fresh = |l: &crate::db::Lease| {
         ctx.now < l.expires_at && ctx.now.saturating_sub(l.at) <= window && !crate::starts::ended(events, l)
     };
@@ -610,9 +603,13 @@ pub fn view(events: &[Event], st: &States, fleet: &str) -> Vec<Item> {
     let open = replay(events, fleet)
         .into_iter()
         .filter(|i| !matches!(state(st, fleet, i.issue), "merged" | "closed"));
+    let closed: std::collections::HashSet<&str> = crate::events::of_kind(events, &["blocker-closed"])
+        .into_iter()
+        .filter_map(|e| e.str("ref"))
+        .collect();
     open.map(|mut i| {
-        i.blockers.retain(|&b| !released(events, st, &format!("{fleet}#{b}")));
-        i.ext.retain(|b| !released(events, st, b));
+        i.blockers.retain(|&b| !released(st, &closed, &format!("{fleet}#{b}")));
+        i.ext.retain(|b| !released(st, &closed, b));
         i.blocked_by = i.blockers.first().copied();
         i
     })
@@ -664,7 +661,7 @@ pub fn skipped(
     let s = |e: &&Event| e.kind == "driven" && e.fleet == fleet && e.issue == Some(n) && e.str("step") == Some("start");
     let is = st.get(&(fleet.to_string(), n)).filter(|s| s.state == "queued")?;
     if let Some(h) = crate::respawn::held(events, fleet, n) {
-        return Some(("failed start".into(), crate::respawn::line(ctx.now, h)));
+        return Some(("failed start".into(), crate::respawn::line(&ctx.limits(), ctx.now, h)));
     }
     let free = view(events, st, fleet)
         .iter()
@@ -738,9 +735,15 @@ pub(crate) fn park_why<'a>(events: &'a [Event], st: &States, fleet: &str, n: u64
 }
 
 /// A Queue row's park and quiet-hold notes: `parked: <why>`, `failed start ×N: <error> · held…`.
-pub fn notes(events: &[Event], st: &States, (fleet, n): (&str, u64), now: u64) -> Vec<String> {
+pub fn notes(
+    l: &crate::config::Limits,
+    events: &[Event],
+    st: &States,
+    (fleet, n): (&str, u64),
+    now: u64,
+) -> Vec<String> {
     let parked = park_why(events, st, fleet, n).map(|w| format!("parked: {w}"));
-    let held = crate::respawn::held(events, fleet, n).map(|h| crate::respawn::line(now, h));
+    let held = crate::respawn::held(events, fleet, n).map(|h| crate::respawn::line(l, now, h));
     parked.into_iter().chain(held).collect()
 }
 

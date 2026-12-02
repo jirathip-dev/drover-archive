@@ -15,6 +15,7 @@ pub mod autonomy;
 pub mod baseline;
 pub mod batch;
 pub mod breaker;
+pub mod callers;
 pub mod card;
 pub mod check;
 pub mod chore;
@@ -71,7 +72,6 @@ pub mod respawn;
 pub mod roots;
 pub mod runner;
 pub mod sandbox;
-pub mod scope;
 pub mod secret;
 pub mod service;
 pub mod session;
@@ -121,124 +121,32 @@ pub struct Ctx {
     pub worktrees: PathBuf,
     pub exe: String,
     pub now: u64,
-    /// Tree `drover migrate` works on: `DROVER_HOME`, else `$HOME`.
+    /// Home tree for the default paths: `DROVER_HOME`, else `$HOME`.
     pub home: PathBuf,
-    /// Pre-rename fallbacks in use this run; data commands print them on stderr; the herdsman rename layer, #1560, remove-by: 2026-12-15.
-    pub hints: Vec<String>,
 }
 
 impl Ctx {
+    /// This context's `[limits]`: its own fleet.toml's, else the defaults.
+    pub fn limits(&self) -> std::sync::Arc<config::Limits> {
+        config::Limits::of(&self.config)
+    }
+
     pub fn from_env() -> Ctx {
-        for (k, v) in crate::config::envs() {
-            let new = k
-                .to_str()
-                .and_then(|k| k.strip_prefix("HERDSMAN_"))
-                .map(|k| format!("DROVER_{k}"));
-            if let Some(new) = new.filter(|n| crate::config::env_os(n).is_none()) {
-                std::env::set_var(new, v);
-            }
-        }
         let env = |k: &str, d: PathBuf| var(k).map_or(d, PathBuf::from);
         let root = var("DROVER_HOME").map_or_else(home, PathBuf::from);
-        let mut old = vec![];
-        let mut path = |k: &str, d: &str, file: &str| {
-            if let Some(p) = var(k) {
-                return PathBuf::from(p);
-            }
-            let (was, new) = (root.join(d).join("herdsman"), root.join(d).join("drover"));
-            if was.is_dir() && !new.exists() {
-                old.push(was.display().to_string());
-                return was.join(file);
-            }
-            new.join(file)
-        };
-        let config = path("FLEET_CONFIG", ".config", "fleet.toml");
-        let state = path("FLEET_STATE", ".local/state", "events.jsonl");
-        let hint = format!(
-            "drover: {} is from before the rename: run `drover migrate` first",
-            old.join(", ")
-        );
         Ctx {
-            config,
-            state,
+            config: env("FLEET_CONFIG", root.join(".config/drover/fleet.toml")),
+            state: env("FLEET_STATE", root.join(".local/state/drover/events.jsonl")),
             worktrees: env("FLEET_WORKTREES", home().join(roots::DEFAULT.trim_start_matches("~/"))),
             exe: std::env::current_exe().map_or("drover".into(), |p| p.to_string_lossy().into()),
             now: now(),
             home: root,
-            hints: if old.is_empty() { vec![] } else { vec![hint] },
         }
     }
 }
 
 fn var(k: &str) -> Option<std::ffi::OsString> {
     crate::config::env_os(k).filter(|v| !v.is_empty())
-}
-
-/// `drover migrate` (docs/architecture.md): both moves or neither.
-pub fn migrate(home: &std::path::Path, out: &mut dyn Write) -> Result<()> {
-    let tree = |d| (home.join(d).join("herdsman"), home.join(d).join("drover"));
-    let trees = [".config", ".local/state", ".local/share"].map(tree);
-    if let Some((old, new)) = trees
-        .iter()
-        .find(|(old, new)| new.exists() && old.is_dir() && !same(old, new))
-    {
-        bail!(
-            "both {} and {} exist: nothing moved; keep one",
-            old.display(),
-            new.display()
-        );
-    }
-    let mut moved: Vec<&(PathBuf, PathBuf)> = vec![];
-    for t in &trees {
-        let (old, new) = t;
-        if new.exists() || !old.is_dir() {
-            let why = if new.exists() {
-                format!("{} is in place", new.display())
-            } else {
-                format!("no {}", old.display())
-            };
-            writeln!(out, "nothing to move: {why}")?;
-            continue;
-        }
-        if let Err(e) = std::fs::rename(old, new) {
-            let mut msg = format!("moving {} -> {} failed: {e}", old.display(), new.display());
-            for (o, n) in moved.iter().rev() {
-                msg += &match std::fs::rename(n, o) {
-                    Ok(()) => format!("; rolled back {} -> {}", n.display(), o.display()),
-                    Err(e) => format!("; ROLLBACK FAILED {} -> {}: {e}", n.display(), o.display()),
-                };
-            }
-            bail!(msg);
-        }
-        writeln!(out, "moved {} -> {}", old.display(), new.display())?;
-        moved.push(t);
-    }
-    for (old, new) in moved {
-        std::os::unix::fs::symlink(new, old)?;
-    }
-    Ok(())
-}
-
-fn same(a: &std::path::Path, b: &std::path::Path) -> bool {
-    a.canonicalize().is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b))
-}
-
-/// A repo's `.drover/…` path, or its pre-rename `.herdsman/…` twin while only that exists (one release).
-pub fn repo_path(p: &std::path::Path) -> PathBuf {
-    let old = |c| if c == ".drover" { ".herdsman".as_ref() } else { c };
-    let old: PathBuf = p.iter().map(old).collect();
-    if !p.exists() && old.exists() {
-        old
-    } else {
-        p.to_path_buf()
-    }
-}
-
-/// The same for a read off the local disk (git, the API, another host): the first folder that answers.
-pub fn repo_read<T>(name: &str, read: impl Fn(&str) -> Option<T>) -> Option<T> {
-    [".drover", ".herdsman"]
-        .iter()
-        .find_map(|d| read(&format!("{d}/{name}")))
 }
 
 /// (`serve`, `serve --export`), set by the binary: the server crate depends on this one, never the reverse.
@@ -272,6 +180,13 @@ pub fn queue_change(ctx: &Ctx, cfg: &Config, fleet: &str, d: Value, via: Option<
     cfg.fleet(fleet)?;
     let events = working(&ctx.state)?;
     let mut q = queue::replay(&events, fleet);
+    if let Some(agent) = d
+        .at("by")
+        .as_str()
+        .filter(|b| d.at("op") == "add" && callers::is_agent(b))
+    {
+        return ask_to_queue(ctx, cfg, (fleet, &events, &q), &d, agent);
+    }
     queue::apply(&mut q, &d)?;
     for b in queue::refs(d.at("on"))
         .iter()
@@ -298,6 +213,46 @@ pub fn queue_change(ctx: &Ctx, cfg: &Config, fleet: &str, d: Value, via: Option<
         order.join(" ")
     };
     Ok(format!("{fleet} queue: {order}"))
+}
+
+fn ask_to_queue(
+    ctx: &Ctx,
+    cfg: &Config,
+    (fleet, events, q): (&str, &[Event], &[queue::Item]),
+    d: &Value,
+    agent: &str,
+) -> Result<String> {
+    let all = d
+        .at("issues")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64);
+    let issues: Vec<u64> = all.filter(|n| !q.iter().any(|i| i.issue == *n)).collect();
+    let Some(&n) = issues.first() else {
+        let order: Vec<String> = q.iter().map(|i| format!("#{}", i.issue)).collect();
+        return Ok(format!("{fleet} queue: {}", order.join(" ")));
+    };
+    let open = |e: &&Event| e.is("needs-decision", fleet, n) && e.data.get("queue").is_some();
+    let asked = |a: &Event| format!("asked the owner to queue #{n} ({})", a.str("id").unwrap_or_default());
+    if let Some(a) = events
+        .iter()
+        .rfind(open)
+        .filter(|a| events::closed(events, a).is_none())
+    {
+        return Ok(asked(a));
+    }
+    let title = gh::cached_title(ctx, fleet, n).map_or(String::new(), |t| format!(": {t}"));
+    let mut op = d.clone();
+    op.as_object_mut().map(|m| m.remove("by"));
+    op.put("issues", json!(issues)).put("check", json!(true));
+    let d = json!({"kind": "owner", "question": format!("{agent} asks to queue #{n}{title}"),
+        "options": ["queue", "no"], "queue": op, "asked": agent});
+    let ev = Event::new(ctx.now, fleet, Some(n), "needs-decision", d);
+    let ev = events::ask(&ctx.state, cfg, vec![ev], None)?
+        .pop()
+        .context("ask not logged")?;
+    Ok(asked(&ev))
 }
 
 /// `drover set` (and the page's model/effort dropdowns, with `via`): `wanted` is (key, new value).
@@ -424,7 +379,7 @@ pub fn ask(
     let from_lane = lane
         .rsplit(':')
         .next()
-        .is_some_and(|r| !r.is_empty() && r != "scope" && !orchestrator::is_role(r));
+        .is_some_and(|r| !r.is_empty() && !orchestrator::is_role(r));
     if from_lane && !owner_topic(&format!("{q} {}", opts.join(" "))) {
         return gate::refused(
             "IN_SCOPE",
@@ -500,7 +455,10 @@ pub fn orchestrator_answer(
         let v = gh::spec(ctx, r, cfg.fleet(fleet)?, fleet, n, false)?;
         Ok(flat(v.at("body").as_str().unwrap_or_default()).contains(&quote))
     };
-    let why = if owner_topic(&format!("{} {text}", ask.str("question").unwrap_or_default())) {
+    let held = callers::asked(&events, t).map(|a| format!("{a} wrote last in {t}"));
+    let why = if let Some(h) = &held {
+        h
+    } else if owner_topic(&format!("{} {text}", ask.str("question").unwrap_or_default())) {
         "it names an owner topic"
     } else if ask.data.get("extend").is_some() && text == "park" {
         "parking is the owner's"
@@ -730,6 +688,10 @@ pub(crate) fn answer_with(
 ) -> Result<()> {
     let events = working(&ctx.state)?;
     let (fleet, id) = (ask.fleet.as_str(), ask.str("id").unwrap_or_default());
+    if callers::is_agent(by) && ask.str("kind") != Some("routine") {
+        let why = format!("{id} waits for the owner: an outside agent answers routine asks only");
+        return gate::refused("OWNER_ASK", why);
+    }
     let last = (events.iter().rev()).find(|e| e.kind == "decision" && events::names(e, ask));
     let orchestrator = |b: &str| b.starts_with("orchestrator-");
     let change = |d: &&Event| {
@@ -756,7 +718,6 @@ pub(crate) fn answer_with(
     if design {
         crate::design::decide(ctx, cfg, r, ask, text, by)?;
     }
-    let settled = crate::scope::is_draft(ask) && crate::scope::decide(ctx, cfg, r, out, ask, text)?;
     let extend = ask.issue.filter(|_| ask.data.get("extend").is_some());
     let acts = match extend {
         Some(n) => !gate::past_extend(ctx, fleet, n)?,
@@ -767,6 +728,12 @@ pub(crate) fn answer_with(
     } else if let Some(n) = extend.filter(|_| acts && last.is_none()) {
         let spawn = *ask.val("spawn") != json!(false);
         gate::extend_ask(ctx, cfg, r, out, (fleet, n), (spawn, by))?;
+    }
+    let queue = ask.data.get("queue").filter(|_| last.is_none());
+    if let Some(op) = queue.filter(|_| text == "queue") {
+        let mut op = op.clone();
+        op.put("by", json!(by)).put("asked", json!(ask.str("asked")));
+        queue_change(ctx, cfg, fleet, op, via)?;
     }
     let mut d =
         json!({"id": id, "ask_seq": ask.seq, "choice": text, "by": by, "basis": basis, "note": note, "via": via});
@@ -781,7 +748,7 @@ pub(crate) fn answer_with(
         let d = json!({"thread": t, "from": "system", "text": text, "change": id});
         emit(&ctx.state, cfg, Event::new(ctx.now, fleet, None, "thread-msg", d))?;
     }
-    if extend.is_some() {
+    if extend.is_some() || queue.is_some() {
         return Ok(writeln!(out, "{fleet} {id}: {text}")?);
     }
     let why = via.map_or("answer", |_| "board");
@@ -804,7 +771,7 @@ pub(crate) fn answer_with(
         crate::thread::route::flow(ctx, cfg, t, &format!("answered {id}: {q} → {text}"))?;
         return Ok(writeln!(out, "{fleet} {id}: {text} -> {agent}")?);
     }
-    if design || settled {
+    if design {
         return Ok(writeln!(out, "{fleet} {id}: {text}")?);
     }
     let Some(agent) = deliver(ctx, cfg, r, ask, &msg, true)? else {

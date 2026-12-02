@@ -266,7 +266,6 @@ fn reply(w: &mut World, me: usize, prog: &str, args: &[String]) -> Out {
         "date" => err(1, "date"),
         "lsof" => ok(""),
         "hostname" => ok("sim\n"),
-        "runners" => err(127, "runners: not installed"),
         _ => err(127, "unmodelled"),
     };
     if o.code == 127 && o.stderr == "unmodelled" {
@@ -594,6 +593,7 @@ fn git(w: &mut World, a: &[&str]) -> Out {
         | ["fetch" | "rev-list" | "log" | "diff" | "branch" | "ls-files" | "add" | "ls-tree" | "commit" | "push"
         | "stash" | "remote" | "config" | "replace", ..]
         | ["reset", "-q", ..]
+        | ["clean", "-fdq"]
         | ["worktree", "prune"]
         | ["merge-base", "--is-ancestor", BASELINE, _]
         | ["sparse-checkout", "set", ..] => ok(""),

@@ -126,8 +126,8 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
             }
         }
     }
-    for (kind, d) in crate::accounts::alerts(cfg, r, &events) {
-        fire(ctx, cfg, out, &events, ("drover", None), kind, d)?;
+    for e in crate::accounts::alerts(cfg, r, &events, ctx.now) {
+        fire_event(ctx, cfg, out, &events, e)?;
     }
     let (stall, remote) = (cfg.limits.stall_minutes * 60, crate::hosts::survey(ctx, cfg, r, false));
     crate::session::stamp::observe(ctx, cfg, r, &sessions)?;
@@ -151,7 +151,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
         let s = root.to_string_lossy();
         let was = |e: &&Event| e.str("root") == Some(&s) && matches!(e.kind.as_str(), "root-hung" | "root-answers");
         let last = events.iter().rev().find(was);
-        let hung = !crate::runner::answers(&root);
+        let hung = !crate::runner::answers(&cfg.limits, &root);
         if hung != last.is_some_and(|e| e.kind == "root-hung") {
             let (kind, how) = if hung {
                 ("root-hung", "not answering")
@@ -558,7 +558,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
             emit(&ctx.state, cfg, ev)?;
         }
     }
-    health(ctx, cfg, out, &events).and_then(|()| crate::update::stop_extra_serves(ctx, cfg, r))?;
+    health(ctx, cfg, r, out, &events).and_then(|()| crate::update::stop_extra_serves(ctx, cfg, r))?;
     if let Some(a) = &agents {
         leftovers(ctx, cfg, r, a, true)?;
     }
@@ -566,7 +566,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
     Ok(())
 }
 
-fn health(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, events: &[Event]) -> Result<()> {
+fn health(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, events: &[Event]) -> Result<()> {
     let starts = std::fs::read_to_string(ctx.state.with_file_name("serve-starts")).unwrap_or_default();
     let day = |t: &u64| t + 86_400 >= ctx.now;
     let cold = (starts.lines()).filter_map(|l| l.strip_suffix(" cold")?.parse::<u64>().ok());
@@ -656,7 +656,7 @@ fn health(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, events: &[Event]) -> Res
             fire_event(ctx, cfg, out, events, if push { ev.push() } else { ev })?;
         }
     }
-    Ok(())
+    cost::watchdog(ctx, cfg, r, out)
 }
 
 fn handoff(r: &dyn Runner, events: &[Event], e: &Event, (n, wt): (u64, &str)) -> Option<u64> {
@@ -843,7 +843,7 @@ pub fn clean_all(
     let mut fresh = std::collections::BTreeSet::new();
     let revs: Vec<Event> = (cfg.fleet.iter().filter(|(n, _)| fleet.is_none_or(|f| f == n.as_str())))
         .flat_map(|(name, f)| {
-            let dirs = (crate::runner::answers(&ctx.worktrees))
+            let dirs = (crate::runner::answers(&cfg.limits, &ctx.worktrees))
                 .then(|| std::fs::read_dir(ctx.worktrees.join(f.repo_name())))
                 .into_iter()
                 .flatten()
@@ -882,7 +882,7 @@ pub fn clean_all(
         };
         let (on, held) = (On::of(r, Some(e)), held(e));
         let away = e.str("host").filter(|_| on.machine.is_some());
-        if seen.contains(wt) || held.is_none() && !there.contains(&(on.machine, wt)) {
+        if seen.contains(wt) || settled.gone((ctx, cfg, &states), e, (held.is_none(), &there), yes && lane.is_none())? {
             continue;
         }
         let unsafe_lane =
@@ -1004,13 +1004,9 @@ pub fn clean_all(
         if !pane.is_empty() {
             term::close(ctx, &on, pane).ok();
         }
-        let mut d = json!({"worktree": wt, "pane": pane, "why": why, "unstuck": unstuck});
+        let d = json!({"worktree": wt, "pane": pane, "why": why, "unstuck": unstuck});
         if on.machine.is_none() {
             crate::providers::remove_tmp(&stray_roots(cfg), wt);
-            if let Some(f) = crate::heavy::forget(r, wt) {
-                writeln!(out, "runners forget {wt} failed: {f}")?;
-                d.put("forget", f.into());
-            }
         }
         drop_log(ctx, e.str("agent"));
         writeln!(out, "removed {shown} ({}#{n} {why})", e.fleet)?;

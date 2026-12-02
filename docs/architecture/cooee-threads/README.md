@@ -1,19 +1,21 @@
-# cooee-threads: drover's threads are cut; chat lives in a client; a judge lane answers asks (#1571)
+# cooee-threads: drover keeps its threads; a client chat is an additional path; a judge lane answers asks (#1571)
 
 ## Summary
 
-Decision: drover cuts its thread store, its thread engine, its thread screens and `drover chat`. Chat lives only in
-a client: cooee's Orchestrator agent, or a terminal session, each loading drover's orchestrator rulebook as a
-profile and calling drover's CLI and `/api/v1`. Drover keeps asks, cards, the rulebook, the row and action contract,
+Decision: drover keeps its threads for good: its thread store, its thread engine, its thread screens, the `thread`
+verbs and `drover chat`. A client chat is an additional path, not a replacement: cooee's Orchestrator agent, or a
+terminal session, each loading drover's orchestrator rulebook as a profile and calling drover's CLI and `/api/v1`.
+Drover also keeps asks, cards, the rulebook, the row and action contract,
 its web push, and its board, TUI and page, which answer asks and cards with taps. A short-lived judge lane, one per
-open lane ask or needs-human card, does the autonomous answering that a thread's orchestrator did. Drover never
+open lane ask or needs-human card, does the autonomous answering. Drover never
 calls a client, and neither side has a code dependency on the other: only the plugin manifest, rows and actions.
-Slices: D1 (#1617) is merged. Next come #1609 (the judge lane), D2 (clients), #1610 (handoffs), D3 (the freeze and
-the migration of open threads), D4 (the deletion), D5 (the manifest), D6 (push into drover-server) and #1608, then C1
-and cooee #802 on cooee's side. #1598 closes with D2, #1610 with its own slice.
+Slices: D1 (#1617) and D5 (#1774, the manifest) are merged. Next come #1609 (the judge lane), D2 (clients), #1610
+(handoffs), D3 (attach adopts a drover thread id) and #1608, then C1 and cooee #802 on cooee's side. D4 (#1773) and
+D6 (#1775) are dropped: closed by the 2026-11-30 decision. #1598 closes with D2, #1610 with its own slice.
 Open questions: none.
 
-Status: revised after the owner's 2026-11-25 decisions. Read on drover staging `fd81ef5c3` (D1 included).
+Status: 2026-11-30: the owner decided drover keeps its threads for good, even with cooee's Orchestrator agent online,
+replacing the 2026-11-25 "cut" revision. Read on drover staging `b13c702`.
 
 | File | What |
 |---|---|
@@ -21,7 +23,7 @@ Status: revised after the owner's 2026-11-25 decisions. Read on drover staging `
 | [adr.md](adr.md) | question, options, decision, consequences, the judge lane, the contract test, the coupling list, the issues in order, the rules lines |
 | [shapes.md](shapes.md) | the row, action, manifest and judge contracts as types |
 | [boundaries.md](boundaries.md) | which module may call which; the migration, open-thread, judge and row statecharts |
-| [owners.md](owners.md) | every function of the three files: keep, move inside drover, or delete |
+| [owners.md](owners.md) | every function of the three files, and where it stays |
 
 ## The callers, sketched first
 
@@ -80,24 +82,25 @@ escalated ask is an owner card. A routine ask nobody answers still takes its rec
 
 ## The design on one screen
 
-| Thing | Before (staging today) | After D4 |
+| Thing | Before (staging today) | After D2 and C1 |
 |---|---|---|
-| Orchestrator chat | drover threads (`thread new`, the page, `drover chat`), or a cooee chat attached | a client only: cooee's Orchestrator, or a terminal session |
-| Messages, uploads, model and effort pick, running the chat agent | drover for its threads | the client |
+| Orchestrator chat | drover threads (`thread new`, the page, `drover chat`), or a cooee chat attached | drover threads as today, plus a client chat: cooee's Orchestrator, or a terminal session |
+| Messages, uploads, model and effort pick, running the chat agent | drover for its threads | drover for its threads; the client for its chats |
 | Role text, brief, hook, permissions | drover's | drover's, served as profiles and by `orchestrator attach` |
 | Asks, cards, handoffs, system lines, merges, alerts | drover rows | the same rows, with the same keys |
-| A workflow line for the chat agent | drover types it in (`deliver`) | the client types the row's `prompt` |
+| A workflow line for the chat agent | drover types it in (`deliver`) | drover for its threads; the client types the row's `prompt` in its chats |
 | Answering a lane ask or needs-human card on the owner's behalf | the routed thread's orchestrator | a judge lane per ask or card |
 | Answer, approve, deny, apply, secret, [move] | drover actions | the same actions, on every surface |
-| Drover's board, TUI and page | queue, lanes, events, PRs, hosts, cards, threads | queue, lanes, events, PRs, hosts, cards |
+| Drover's board, TUI and page | queue, lanes, events, PRs, hosts, cards, threads | the same |
 | Notifications | drover's web push | drover's web push for its page; the client's own from a row's `push` |
 
 A device subscribes to one sender or the other, so nothing arrives twice. Every arrow is a client calling drover.
 
 ## The owner's decisions
 
-1. Chat lives only in a client: cooee's Orchestrator agent, on drover's rulebook served as a profile, or a terminal
-   session loading that rulebook. Drover's threads are cut (2026-11-25).
+1. Drover keeps its threads for good, even with cooee's Orchestrator agent online (2026-11-30, replacing the
+   2026-11-25 cut). A client chat is an additional path: cooee's Orchestrator agent, on drover's rulebook served as a
+   profile, or a terminal session loading that rulebook.
 2. Drover keeps asks, cards and the rulebook. The board, the TUI and the page answer asks and cards with taps
    (options, recommended first, plus a short note) and keep the queue, lanes, events, PRs and hosts.
 3. Autonomous answering moves to a judge lane: drover spawns a short-lived orchestrator-role lane in shed for each
@@ -112,11 +115,10 @@ A device subscribes to one sender or the other, so nothing arrives twice. Every 
 6. Cooee has one Orchestrator agent. Each of its chats names a repo, `all` or `none`, picked on [New], and the thread
    list filters by repo. A `none` chat is a free chat: no cards are routed there, and it can still act on any repo.
 7. Asks and cards route to the chat that filed the work, by thread id. Drover never calls a client.
-8. Drover core keeps events and the generic `[[notify]]` command hook only. Web push and paired devices
-   (`webpush.rs`, `devices.rs`) move into drover-server as the page's own push, not deleted (D6). Cooee sends its
-   own push from `/api/v1` events. A device subscribes to one or the other.
-9. `crates/server/src/serve/device.rs` stays in drover-server, beside the pairing D6 moves there: it serves the
-   scene to a companion device (#1497), not alerts.
+8. Drover's web push and paired devices (`webpush.rs`, `devices.rs`) stay where they are (D6 closed on
+   2026-11-30). Cooee sends its own push from `/api/v1` events. A device subscribes to one or the other.
+9. `crates/server/src/serve/device.rs` stays in drover-server: it serves the scene to a companion device (#1497),
+   not alerts.
 10. #1609 (judgment, quiet decisions, routing by thread id, the digest) follows D1. #1610 (handoffs) and #1608 (cap
     raises) are drover's, as rows and actions. #1638 closes with #1609; #1598 and #1610 close with this ADR's slices.
 11. The API contract, the row and action shapes and the contract test stay. #1617, #1645 and #1663 stand.

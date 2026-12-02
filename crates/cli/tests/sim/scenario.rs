@@ -53,7 +53,6 @@ pub fn ctx(root: &Path, now: u64) -> Ctx {
         exe: "/opt/drover/bin/drover".into(),
         now,
         home: root.join("home"),
-        hints: vec![],
     }
 }
 

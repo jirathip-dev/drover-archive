@@ -5,7 +5,7 @@ use anyhow::Result;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-const SPARE: &[&str] = &["shed", "drover", "herdsman", "launchd"];
+const SPARE: &[&str] = &["shed", "drover", "launchd"];
 
 /// `(pid, command, cwd)` of every process `lsof` sees, but `SPARE`, pid 1, this process and its parent.
 pub fn cwds(r: &dyn Runner) -> Vec<(String, String, String)> {
@@ -194,6 +194,8 @@ pub struct Host {
     pub mem_total_gb: Option<f64>,
     /// Percent of the CPUs drover's own processes use.
     pub own_cpu: Option<f64>,
+    /// Drover's own processes by subcommand (`drive`, `serve`, …; `cp` for their copies), each in percent of one core.
+    pub own_procs: BTreeMap<String, f64>,
     /// The 3 busiest processes drover did not start, `name cpu%`.
     pub top: Vec<String>,
     /// The probe tools the shell could not find.
@@ -260,16 +262,29 @@ pub fn lane_cpu(r: &dyn Runner, dirs: &BTreeMap<PathBuf, String>) -> Vec<(String
     out
 }
 
-fn own_cpus(ps: &str) -> (f64, Vec<String>) {
+fn own_cpus(ps: &str, args: &str) -> (f64, Vec<String>, BTreeMap<String, f64>) {
     let procs = procs(ps);
-    let ours: Vec<u64> = (procs.iter().filter(|p| ["drover", "herdsman"].contains(&p.3.as_str())))
-        .map(|p| p.0)
-        .collect();
+    let ours: Vec<u64> = (procs.iter().filter(|p| p.3 == "drover")).map(|p| p.0).collect();
     let (own, mut other): (Vec<_>, Vec<_>) =
         (procs.iter()).partition(|p| ours.contains(&p.0) || p.3 == "cp" && ours.contains(&p.1));
     other.sort_by(|a, b| b.2.total_cmp(&a.2));
     let top = other.iter().take(3).map(|p| format!("{} {:.0}%", p.3, p.2)).collect();
-    (own.iter().map(|p| p.2 / 100.0).sum(), top)
+    let verb: BTreeMap<u64, &str> = (args.lines())
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            Some((w.next()?.parse().ok()?, w.nth(1).unwrap_or("drover")))
+        })
+        .collect();
+    let mut each = BTreeMap::<String, f64>::new();
+    for p in &own {
+        let name = if p.3 == "cp" {
+            "cp"
+        } else {
+            verb.get(&p.0).copied().unwrap_or("drover")
+        };
+        *each.entry(name.to_string()).or_default() += p.2;
+    }
+    (own.iter().map(|p| p.2 / 100.0).sum(), top, each)
 }
 
 fn stdout(r: &dyn Runner, prog: &str, args: &[&str]) -> Option<String> {
@@ -292,7 +307,7 @@ fn mem_gb(s: &str) -> Option<f64> {
     Some((field(s, "Pages free:")? + field(s, "Pages inactive:")?) * page / 1_073_741_824.0)
 }
 
-const PROBES: [&[&str]; 10] = [
+const PROBES: [&[&str]; 11] = [
     &["sysctl", "-n", "kern.memorystatus_vm_pressure_level"],
     &["vm_stat"],
     &["iostat", "-n", "0", "-c", "2", "-w", "1"],
@@ -303,6 +318,7 @@ const PROBES: [&[&str]; 10] = [
     &["nproc"],
     &["grep", "MemAvailable", "/proc/meminfo"],
     &["grep", "MemTotal", "/proc/meminfo"],
+    &["ps", "-Ao", "pid=,args="],
 ];
 
 fn level(s: &str) -> Option<String> {
@@ -352,12 +368,13 @@ pub fn sample(r: &dyn Runner) -> Host {
     let vm = vm.unwrap_or_default();
     let mut linux = || next().filter(|_| vm.is_empty()).unwrap_or_default();
     let (vmstat, nproc, avail, total) = (linux(), linux(), linux(), linux());
+    let args = next().unwrap_or_default();
     let word = |s: &str, n: usize| s.split_whitespace().nth(n)?.parse::<f64>().ok();
     let idle = iostat.as_deref().and_then(idle_column).or_else(|| idle_column(&vmstat));
     let ncpu = ncpu
         .and_then(|s| s.trim().parse::<f64>().ok())
         .or_else(|| word(&nproc, 0));
-    let (own, top) = own_cpus(&ps.unwrap_or_default());
+    let (own, top, own_procs) = own_cpus(&ps.unwrap_or_default(), &args);
     let own_cpu = ncpu.filter(|n| *n > 0.0).map(|n| own * 100.0 / n);
     let cpu_idle = idle.map(|i| (i + own_cpu.unwrap_or(0.0)).min(100.0));
     let size = size
@@ -371,6 +388,7 @@ pub fn sample(r: &dyn Runner) -> Host {
         free_mem_gb: mem_gb(&vm).or_else(|| Some(word(&avail, 1)? / 1_048_576.0)),
         mem_total_gb: size,
         own_cpu,
+        own_procs,
         top,
         missing,
         ..Host::default()
@@ -425,13 +443,13 @@ pub fn idle() -> Option<f64> {
 }
 
 /// This host is under `min_cpu_idle` now.
-pub fn loaded() -> bool {
-    idle().is_some_and(|i| i < crate::config::limits().min_cpu_idle)
+pub fn loaded(l: &crate::config::Limits) -> bool {
+    idle().is_some_and(|i| i < l.min_cpu_idle)
 }
 
 /// Why a host with `disk` GB free on `/` takes no new lane: under `min_free_gb`.
-pub fn disk_low(disk: Option<f64>) -> Option<String> {
-    let min = crate::config::limits().min_free_gb;
+pub fn disk_low(l: &crate::config::Limits, disk: Option<f64>) -> Option<String> {
+    let min = l.min_free_gb;
     disk.filter(|gb| *gb < min)
         .map(|gb| format!("DISK_LOW {gb:.1} GB free < {min}: no new lanes"))
 }

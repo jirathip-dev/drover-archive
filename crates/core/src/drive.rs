@@ -9,7 +9,10 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 
+mod deadline;
 pub(crate) mod job;
+use deadline::deadline;
+pub use deadline::{Late, PAST_DEADLINE};
 mod kicks;
 mod pass;
 pub use pass::Pass;
@@ -659,33 +662,15 @@ fn start_pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, flee
 /// `drover drive`: with a fleet, its pass under its own `pass_max_secs` deadline (`--due`: only if something changed or is due); without, every fleet's pass started.
 pub fn job(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: Option<&str>, due: bool) -> Result<()> {
     let Some(f) = fleet else { return start(ctx, cfg, r, out) };
-    let _end = deadline(ctx, cfg, f, None);
-    drive(ctx, cfg, r, out, f, if due { due::Run::IfDue } else { due::Run::Now })
-}
-
-fn deadline(ctx: &Ctx, cfg: &Config, fleet: &str, kick: Option<u64>) -> std::sync::mpsc::Sender<()> {
-    let (end, rx) = std::sync::mpsc::channel::<()>();
-    let (state, fleet, secs) = (ctx.state.clone(), fleet.to_string(), cfg.limits.pass_max_secs);
-    crate::clock::end_in(std::time::Duration::from_secs(secs));
-    std::thread::spawn(move || {
-        let late = rx.recv_timeout(std::time::Duration::from_secs(secs));
-        if late != Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
-            return;
-        }
-        let mark = state.with_file_name(format!("drive-{fleet}.lock.step"));
-        let step = if let Some(n) = kick {
-            format!("kick #{n}")
-        } else {
-            let last = mark.with_file_name(format!("drive-{fleet}.last"));
-            std::fs::write(last, crate::now().to_string()).ok();
-            std::fs::read_to_string(&mark).unwrap_or_default().trim().to_string()
-        };
-        let d = json!({"secs": secs, "step": step, "ended": true});
-        append(&state, &Event::new(crate::now(), &fleet, kick, "pass-slow", d)).ok();
-        crate::runner::kill_running();
-        crate::runner::exit(124);
-    });
-    end
+    let end = deadline(ctx, cfg, f, None);
+    end.over(drive(
+        ctx,
+        cfg,
+        r,
+        out,
+        f,
+        if due { due::Run::IfDue } else { due::Run::Now },
+    ))
 }
 
 /// Fleet `fleet`'s pass under `drive-<fleet>.lock` (a kick's: its issue alone, under the kick's lock); `Press` waits out a pass that holds it, `IfDue` skips a fleet with nothing changed or due.
@@ -801,7 +786,6 @@ fn one(
     laps.lap("PR reads, gates, steps");
     mark("spawns");
     res = res.or(failed(starts(ctx, cfg, r, out, name), out, name, "spawns"));
-    res = res.or(failed(crate::scope::next(ctx, cfg, r, out, name), out, name, "spawns"));
     if KICK.get().is_none() {
         res = res.or(failed(undriven::cards(ctx, cfg, r, out, name), out, name, "spawns"));
     }
@@ -1221,7 +1205,7 @@ fn pass(
     let promised = crate::promise::pass(ctx, cfg, fleet, &events, &waits);
     failed(promised, out, fleet, "promises");
     failed(external(ctx, cfg, out, fleet), out, fleet, "outside changes");
-    if handoff(ctx, cfg, r, out, fleet, &events, &waits)? {
+    if handoff(ctx, cfg, r, out, fleet, (&events, &agents), &waits)? {
         waits = waiting::scan(ctx, cfg, seen, &working(&ctx.state)?, &agents, false, Some(fleet));
         waits.retain(|(s, _)| KICK.get().is_none_or(|k| k == s.issue));
     }
@@ -1758,7 +1742,7 @@ fn handoff(
     r: &dyn Runner,
     out: &mut dyn Write,
     fleet: &str,
-    ev: &[Event],
+    (ev, agents): (&[Event], &[Session]),
     waits: &[(IssueState, Waiting)],
 ) -> Result<bool> {
     let f = cfg.fleet(fleet)?;
@@ -1795,7 +1779,7 @@ fn handoff(
         }
         let gated = |e: &Event| e.is("turn-end", fleet, s.issue) && e.str("sha") == Some(head);
         if !ev.iter().any(gated) {
-            any |= crate::done::ungated(ctx, cfg, r, out, (fleet, s.issue), ev, (&w.lane, head), idle)?;
+            any |= crate::done::ungated(ctx, cfg, r, out, (fleet, s.issue), (ev, agents), (&w.lane, head), idle)?;
             continue;
         }
         writeln!(out, "{fleet} #{} pushed: {head:.7} via pr", s.issue)?;

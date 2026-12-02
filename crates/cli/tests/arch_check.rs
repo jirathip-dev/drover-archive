@@ -652,12 +652,12 @@ fn a_generated_file_that_differs_from_its_regenerated_output_fails() {
 }
 
 #[test]
-fn the_pre_rename_folder_is_read_only_while_the_new_one_has_no_such_file() {
+fn the_pre_rename_folder_is_never_read() {
     let d = tmpdir("arch-old-folder");
     std::fs::create_dir_all(d.join(".herdsman")).unwrap();
     std::fs::write(d.join(".herdsman/arch.toml"), "[[ban").unwrap();
-    let (code, out) = arch(&d, &[]);
-    assert!(code != 0 && out.contains("parsing .herdsman/arch.toml"), "{out}");
+    let (_, out) = arch(&d, &[]);
+    assert!(!out.contains(".herdsman"), "{out}");
     std::fs::create_dir_all(d.join(".drover")).unwrap();
     std::fs::write(d.join(".drover/arch.toml"), "[[layer").unwrap();
     let (code, out) = arch(&d, &[]);
@@ -904,7 +904,7 @@ impl drover_core::runner::Runner for Slow {
 
 #[test]
 fn generate_gets_the_gate_check_limit_not_the_60s_default() {
-    let gate = drover_core::config::limits().gate_check_minutes * 60;
+    let gate = drover_core::config::Limits::fallback().gate_check_minutes * 60;
     let check = |secs: u64| {
         let d = tmpdir("arch-generate-limit");
         let conf = format!("generated = [\"gen/never-written.ts\"]\ngenerate = \"takes {secs}\"\n");
@@ -935,4 +935,12 @@ fn drovers_own_docs_name_only_real_commands_and_flags() {
     let (code, out) = arch(&root, &["--config", config.to_str().unwrap()]);
     std::fs::remove_dir_all(&d).ok();
     assert_eq!(code, 0, "{out}");
+}
+
+#[test]
+fn release_prs_skip_only_the_watched_key_docs_check_in_gatekeeper() {
+    let conf: toml::Value = toml::from_str(include_str!("../../../.gatekeeper/config.toml")).unwrap();
+    let docs = &conf["docs"];
+    assert_eq!(docs["watch_skip_heads"], toml::Value::Array(vec!["release/*".into()]));
+    assert!(docs["watch"].as_array().is_some_and(|w| !w.is_empty()));
 }

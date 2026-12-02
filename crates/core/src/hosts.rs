@@ -57,22 +57,25 @@ pub const OFFLINE: &str = "host offline this pass";
 /// `On::existing`'s script: the paths on stdin, a line each.
 pub const EXISTS: &str = "while IFS= read -r p; do test -e \"$p\" && echo y || echo n; done";
 
-/// The worktrees of `spawns` that exist, as `(machine, worktree)`: one `existing` call per host.
+/// Whether each worktree of `spawns` exists, by `(machine, worktree)`: one probe per host; a host that does not answer has no entry.
 pub fn present<'e>(
     r: &dyn Runner,
     spawns: impl IntoIterator<Item = &'e Event>,
-) -> std::collections::BTreeSet<(Option<&'e str>, &'e str)> {
+) -> BTreeMap<(Option<&'e str>, &'e str), bool> {
     let mut by: BTreeMap<Option<&str>, Vec<&str>> = BTreeMap::new();
     for e in spawns {
         if let Some(w) = e.str("worktree") {
             by.entry(e.str("machine")).or_default().push(w);
         }
     }
-    let mut there = std::collections::BTreeSet::new();
+    let mut there = BTreeMap::new();
     for (m, mut ws) in by {
         ws.sort_unstable();
         ws.dedup();
-        there.extend(On::new(r, m).existing(&ws).into_iter().map(|w| (m, w)));
+        let Some(found) = On::new(r, m).probe(&ws) else {
+            continue;
+        };
+        there.extend(ws.iter().map(|w| ((m, *w), found.contains(w))));
     }
     there
 }
@@ -89,13 +92,13 @@ impl<'a> On<'a> {
         On {
             r,
             machine,
-            connect: crate::config::limits().ssh_connect_secs,
+            connect: r.limits().ssh_connect_secs,
         }
     }
     /// A maintenance call that must not hold up a pass: a 5 s connect timeout.
     pub fn quick(r: &'a dyn Runner, machine: Option<&'a str>) -> Self {
         On {
-            connect: crate::config::limits().ssh_quick_secs,
+            connect: r.limits().ssh_quick_secs,
             ..Self::new(r, machine)
         }
     }
@@ -124,22 +127,28 @@ impl<'a> On<'a> {
     }
     /// Which of `paths` exist here: one call (one ssh to a remote host), a `y` or `n` line back per path.
     pub fn existing<'p>(&self, paths: &[&'p str]) -> std::collections::BTreeSet<&'p str> {
+        self.probe(paths).unwrap_or_default()
+    }
+    /// `existing`, or None when the host did not answer.
+    pub fn probe<'p>(&self, paths: &[&'p str]) -> Option<std::collections::BTreeSet<&'p str>> {
         if self.machine.is_none() || paths.is_empty() {
-            return paths.iter().copied().filter(|p| Path::new(p).exists()).collect();
+            return Some(paths.iter().copied().filter(|p| Path::new(p).exists()).collect());
         }
         let input: String = paths.iter().map(|p| format!("{p}\n")).collect();
         let o = self.run_in("sh", &argv(&["-c", EXISTS]), &input);
         let o = o.ok().filter(|o| o.code == 0).map(|o| o.stdout).unwrap_or_default();
         let seen: Vec<&str> = o.lines().collect();
         if seen.len() != paths.len() {
-            return std::collections::BTreeSet::new();
+            return None;
         }
-        paths
-            .iter()
-            .zip(seen)
-            .filter(|(_, y)| *y == "y")
-            .map(|(p, _)| *p)
-            .collect()
+        Some(
+            paths
+                .iter()
+                .zip(seen)
+                .filter(|(_, y)| *y == "y")
+                .map(|(p, _)| *p)
+                .collect(),
+        )
     }
     pub fn read(&self, p: &Path) -> Option<String> {
         match self.machine {
@@ -210,8 +219,8 @@ static SESSIONS: (std::sync::Mutex<BTreeMap<String, usize>>, std::sync::Condvar)
 struct Slot<'a>(&'a str);
 
 impl<'a> Slot<'a> {
-    fn take(m: &'a str) -> Self {
-        let cap = crate::config::limits().ssh_sessions.max(1);
+    fn take(m: &'a str, cap: usize) -> Self {
+        let cap = cap.max(1);
         let mut held = lock(&SESSIONS.0);
         while held.get(m).is_some_and(|n| *n >= cap) {
             held = SESSIONS.1.wait(held).unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -238,7 +247,7 @@ impl On<'_> {
         input: &str,
         limit: Option<(Duration, &Until)>,
     ) -> Result<Out> {
-        let _slot = Slot::take(m);
+        let _slot = Slot::take(m, self.r.limits().ssh_sessions);
         let send = || match limit {
             Some((l, until)) => self.r.run_until(&p, &a, input, l, until),
             None => self.r.run_in(&p, &a, input),
@@ -248,7 +257,7 @@ impl On<'_> {
             if o.code != 255 || !o.stderr.contains(MUX_REFUSED) {
                 break;
             }
-            self.r.sleep(crate::config::limits().ssh_retry_secs);
+            self.r.sleep(self.r.limits().ssh_retry_secs);
             o = send()?;
         }
         Ok(o)
@@ -294,6 +303,9 @@ impl Runner for On<'_> {
     }
     fn machine(&self) -> Option<&str> {
         self.machine
+    }
+    fn limits(&self) -> &crate::config::Limits {
+        self.r.limits()
     }
 }
 
@@ -445,10 +457,7 @@ impl<'a> Pass<'a> {
                 ..Out::default()
             });
         }
-        let (limit, until) = limit.unwrap_or((
-            Duration::from_secs(crate::config::limits().ssh_call_secs),
-            &Until::NEVER,
-        ));
+        let (limit, until) = limit.unwrap_or((Duration::from_secs(self.r.limits().ssh_call_secs), &Until::NEVER));
         let input = input.unwrap_or_default();
         let refused =
             |o: &Out| o.code == 255 && (o.stderr.contains("connect to host") || o.stderr.contains(KEY_CHANGED));
@@ -557,6 +566,9 @@ impl Runner for Pass<'_> {
     }
     fn shed(&self) -> Option<crate::shed::Shed> {
         self.r.shed()
+    }
+    fn limits(&self) -> &crate::config::Limits {
+        self.r.limits()
     }
 }
 
@@ -1250,17 +1262,6 @@ END { c = 0; for (i in n) if (!(i in p)) c++; print \"stale\", c }'";
 
 const STALE_SESSIONS: u64 = 20;
 
-/// `hosts bootstrap`'s sshd step: dead clients' sessions end within 3 min, and `MaxSessions` well over `ssh_sessions`.
-pub fn sshd_step() -> String {
-    let max = crate::config::limits().ssh_sessions * 4;
-    let conf = "/etc/ssh/sshd_config.d/10-drover.conf";
-    format!(
-        "sshd keepalive\tgrep -qx 'MaxSessions {max}' {conf}\tprintf 'ClientAliveInterval 60\\nClientAliveCountMax 3\\nMaxSessions {max}\\n' | \
-sudo tee {conf} >/dev/null && sudo sshd -t && {{ sudo systemctl reload ssh || sudo systemctl reload sshd || \
-sudo launchctl kickstart -k system/com.openssh.sshd || true; }} 2>/dev/null"
-    )
-}
-
 /// Doctor's sshd row for host `name`: `✓` with keepalive on, `MaxSessions` at least twice `ssh_sessions` and few stale sessions, else `!`.
 pub fn sshd_row(on: &On, name: &str) -> String {
     let o = ok(on, "sh", &["-c", SSHD_LOOK]).unwrap_or_default();
@@ -1279,7 +1280,7 @@ pub fn sshd_row(on: &On, name: &str) -> String {
         get("clientalivecountmax", 3),
         get("maxsessions", 10),
     );
-    let want = u64::try_from(crate::config::limits().ssh_sessions * 2).unwrap_or(u64::MAX);
+    let want = u64::try_from(on.r.limits().ssh_sessions * 2).unwrap_or(u64::MAX);
     let pass = alive > 0 && count > 0 && max >= want && stale <= STALE_SESSIONS;
     let line = format!(
         "host {name} sshd — ClientAliveInterval {alive}, ClientAliveCountMax {count}, MaxSessions {max} (want {want}+), \
@@ -1336,7 +1337,7 @@ pub fn place(
     let pre = (events, last.and_then(|e| e.str("root")));
     let design = crate::events::STAGES.contains(&f.family(role));
     let pin = f.role.get(f.role_key(role)).and_then(|r| r.host.as_deref());
-    if let Some(h) = force.or(pin).or((design || role == "scope").then_some("main")) {
+    if let Some(h) = force.or(pin).or(design.then_some("main")) {
         let main = cfg
             .hosts
             .iter()
@@ -1532,7 +1533,7 @@ pub fn evacuate(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) ->
 }
 
 /// A host as the board and `hosts` say it: (tone, words). Offline and off are grey: neither pages.
-pub fn shown(enabled: bool, s: &Seen, lanes: usize, now: u64) -> (&'static str, String) {
+pub fn shown(l: &crate::config::Limits, enabled: bool, s: &Seen, lanes: usize, now: u64) -> (&'static str, String) {
     if !s.up {
         let last = (s.seen != 0).then(|| age(now.saturating_sub(s.seen)));
         let last = last.unwrap_or_else(|| "never".into());
@@ -1542,7 +1543,7 @@ pub fn shown(enabled: bool, s: &Seen, lanes: usize, now: u64) -> (&'static str, 
     match (enabled, lanes) {
         (false, 0) => ("m", "off · not used for lanes".into()),
         (false, n) => ("m", format!("off · draining {n} lane{}", if n == 1 { "" } else { "s" })),
-        _ => match (sick('✗'), host::disk_low(s.disk).as_deref().or(sick('!'))) {
+        _ => match (sick('✗'), host::disk_low(l, s.disk).as_deref().or(sick('!'))) {
             (Some(w), _) => ("r", format!("unhealthy · {w}")),
             (_, Some(w)) => ("a", format!("up · {w}")),
             _ => ("g", "up".into()),
@@ -1566,7 +1567,7 @@ pub fn list(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, refres
         let lanes = lanes_on(cfg, &events, name);
         let there = h.machine.as_deref().filter(|_| view.is_some());
         let failing = there.and_then(|m| view.as_ref()?.failing(Some(m)));
-        let mut words = shown(h.enabled, &s, lanes.len(), ctx.now).1;
+        let mut words = shown(&cfg.limits, h.enabled, &s, lanes.len(), ctx.now).1;
         words.extend(failing.map(|w| format!(" · report: {}", w.lines().next().unwrap_or_default())));
         let probed = h.machine.as_deref().filter(|_| refresh && !s.up);
         words.extend(probed.map(|m| format!(" · {}", probe::why_down(ctx, r, m))));
@@ -1647,9 +1648,11 @@ pub struct Row {
     pub mem_free_gb: Option<f64>,
     pub disk_free_gb: Option<f64>,
     pub lanes: usize,
-    /// Percent of the CPUs drover's own processes used, on the main host only.
+    /// Percent of one core drover's own processes used, on the main host only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub own_cpu: Option<f64>,
+    /// `own_cpu` by subcommand (`drive`, `serve`, …), each in percent of one core.
+    pub own_procs: BTreeMap<String, f64>,
     /// MB per `host::groups` group, only while `/live?tab=host` was seen in the last 2 min (else no `ps` walk).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub procs: Option<[u64; 5]>,
@@ -1723,6 +1726,7 @@ fn row(ts: u64, host: &str, s: &Seen, (lanes, procs): (usize, Option<[u64; 5]>))
         disk_free_gb: q(s.disk, 10.0),
         lanes,
         own_cpu: None,
+        own_procs: BTreeMap::new(),
         procs,
     }
 }
@@ -1745,7 +1749,8 @@ pub fn sample(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event]) -> Resu
     let procs = (watch.trim().parse::<u64>().is_ok_and(|t| t + 120 >= ctx.now)).then(|| host::groups(r));
     let rows: Vec<Row> = main
         .map(|(n, _)| Row {
-            own_cpu: hs.own_cpu.map(f64::round),
+            own_cpu: (!hs.own_procs.is_empty()).then(|| hs.own_procs.values().sum::<f64>().round()),
+            own_procs: (hs.own_procs.iter()).map(|(k, v)| (k.clone(), v.round())).collect(),
             ..row(ctx.now, n, &s, (lanes_on(cfg, events, n).len(), procs))
         })
         .into_iter()

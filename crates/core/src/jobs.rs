@@ -56,6 +56,45 @@ pub struct Job {
     #[serde(default)]
     pub queue: Place,
     pub empty: Option<String>,
+    pub vars: Option<String>,
+}
+
+const BUILTIN_VARS: [&str; 9] = [
+    "fleet",
+    "integration",
+    "head",
+    "item",
+    "date",
+    "monday",
+    "month",
+    "report",
+    "drover",
+];
+
+fn parts(pattern: &str) -> Option<(&str, Vec<(&str, &str)>)> {
+    let mut it = pattern.split('{');
+    let first = it.next().unwrap_or_default();
+    let rest = it.map(|p| p.split_once('}')).collect::<Option<Vec<_>>>()?;
+    Some((first, rest))
+}
+
+fn bind(pattern: &str, line: &str) -> Option<Vec<(String, String)>> {
+    let (first, rest) = parts(pattern)?;
+    let mut line = line.trim().strip_prefix(first)?;
+    let mut bound = vec![];
+    for (name, lit) in rest {
+        let (value, after) = if lit.is_empty() {
+            (line, "")
+        } else {
+            line.split_once(lit)?
+        };
+        if value.is_empty() {
+            return None;
+        }
+        bound.push((format!("{{{name}}}"), value.to_string()));
+        line = after;
+    }
+    line.is_empty().then_some(bound)
 }
 
 /// Fleet `fleet`'s jobs: each built-in entry, then each of `layers` over it key by key; a bad key or a title with an unknown placeholder is a load error.
@@ -75,19 +114,31 @@ pub fn entries(fleet: &str, layers: &[&BTreeMap<String, toml::Table>]) -> Result
         if role.is_empty() || !role.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
             bail!("{at}: role \"{role}\" is letters, digits and `-`");
         }
-        if fill(
-            &job.title,
-            &[
-                ("{fleet}", fleet),
-                ("{integration}", "x"),
-                ("{head}", "x"),
-                ("{item}", "x"),
-            ],
-            0,
-        )
-        .contains('{')
-        {
-            bail!("{at}: title \"{}\" has a placeholder other than {{fleet}} {{integration}} {{head}} {{item}} {{date}} {{monday}} {{month}}", job.title);
+        let names = match &job.vars {
+            None => vec![],
+            Some(v) => {
+                let (_, rest) = parts(v).with_context(|| format!("{at}: vars \"{v}\" has a `{{` with no `}}`"))?;
+                let names: Vec<String> = rest.iter().map(|(n, _)| format!("{{{n}}}")).collect();
+                let bad = |n: &&str| {
+                    n.is_empty()
+                        || BUILTIN_VARS.contains(n)
+                        || !n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                };
+                if let Some((n, _)) = rest.iter().find(|(n, _)| bad(n)) {
+                    bail!("{at}: vars \"{v}\" names {{{n}}}: a var is letters, digits and `_`, and no built-in placeholder");
+                }
+                names
+            }
+        };
+        let mut known = vec![
+            ("{fleet}", fleet),
+            ("{integration}", "x"),
+            ("{head}", "x"),
+            ("{item}", "x"),
+        ];
+        known.extend(names.iter().map(|n| (n.as_str(), "x")));
+        if fill(&job.title, &known, 0).contains('{') {
+            bail!("{at}: title \"{}\" has a placeholder other than {{fleet}} {{integration}} {{head}} {{item}} {{date}} {{monday}} {{month}} {}", job.title, names.join(" "));
         }
         if job.title.contains("{item}") && job.check.is_none() {
             bail!(
@@ -125,7 +176,7 @@ pub fn last(ctx: &Ctx, name: &str, fleet: &str) -> Option<u64> {
 }
 
 fn filed<'a>(events: &'a [Event], fleet: &str, n: u64) -> Option<&'a Event> {
-    events.iter().rfind(|e| e.is("job-filed", fleet, n))
+    crate::events::last_of(events, "job-filed", (fleet, n))
 }
 
 /// The job that filed issue `n`, from its `job-filed`.
@@ -264,7 +315,7 @@ pub fn run(
         ("{integration}", f.integration.as_str()),
         ("{drover}", ctx.exe.as_str()),
     ];
-    let (mut report, mut head, mut items) = (String::new(), String::new(), Vec::new());
+    let (mut report, mut head, mut items, mut bound) = (String::new(), String::new(), Vec::new(), Vec::new());
     if let Some(cmd) = &job.check {
         let d = checkout(ctx, r, f, fleet)?;
         if job.title.contains("{head}") {
@@ -283,8 +334,19 @@ pub fn run(
         if o.code == 0 && matches!(how, Trigger::Tick) {
             return Ok(Ran::Nothing("its check passed".into()));
         }
+        if let Some(v) = &job.vars {
+            let tail = text.lines().skip(text.lines().count().saturating_sub(5));
+            bound = (text.lines().find_map(|l| bind(v, l))).with_context(|| {
+                format!(
+                    "its check (exit {}) printed no line like {v:?}: {}",
+                    o.code,
+                    tail.collect::<Vec<_>>().join("\n")
+                )
+            })?;
+        }
     }
     vars.push(("{head}", &head));
+    vars.extend(bound.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     let events = working(&ctx.state)?;
     if !job.title.contains("{item}") {
         if let Some(n) = open(&events, fleet, name, None) {

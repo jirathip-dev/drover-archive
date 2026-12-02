@@ -110,7 +110,7 @@ pub(crate) fn run(
 ) -> Result<Result<(), Refusal>> {
     let f = cfg.fleet(fleet)?;
     let checks = crate::gate::premerge_checks(f);
-    let rules = std::fs::read_to_string(crate::repo_path(&f.local_path().join(".drover/rules.md"))).unwrap_or_default();
+    let rules = std::fs::read_to_string(f.local_path().join(".drover/rules.md")).unwrap_or_default();
     if riders.is_empty() && checks.is_empty() && crate::lesson::checks(&rules).iter().all(|c| c.active) {
         return crate::gate::land_one(ctx, cfg, r, out, fleet, &lead, (None, None)).map(Ok);
     }
@@ -338,7 +338,7 @@ fn settled(r: &dyn Runner, f: &Fleet, m: &Ready, tip_same: bool) -> Result<Optio
     if !tip_same {
         return Ok(Some("tip moved"));
     }
-    for _ in 0..=crate::config::limits().batch_settle_secs / 5 {
+    for _ in 0..=r.limits().batch_settle_secs / 5 {
         let v = json(
             r,
             "gh",

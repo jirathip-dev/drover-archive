@@ -182,4 +182,7 @@ impl Runner for Fresh<'_> {
     fn set_secret(&self, svc: &str, value: Option<&str>) -> Result<()> {
         self.r.set_secret(svc, value)
     }
+    fn limits(&self) -> &crate::config::Limits {
+        self.r.limits()
+    }
 }

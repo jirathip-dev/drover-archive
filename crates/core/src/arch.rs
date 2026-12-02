@@ -174,7 +174,7 @@ pub fn check(
         config.display()
     );
     let base_path = a.baseline.as_deref().unwrap_or(".drover/arch-baseline.txt");
-    let base_text = std::fs::read_to_string(crate::repo_path(Path::new(base_path))).unwrap_or_default();
+    let base_text = std::fs::read_to_string(base_path).unwrap_or_default();
     let trimmed = base_text.lines().map(str::trim);
     let crossings: BTreeSet<&str> = trimmed.filter(|l| l.contains(" -> ")).collect();
     let base = sizes(&base_text);
@@ -386,7 +386,7 @@ fn stale_generated(a: &Arch, r: &dyn Runner) -> Result<Vec<String>> {
         before.insert(p.clone(), std::fs::read(&p).ok());
         std::fs::remove_file(&p)?;
     }
-    let limit = std::time::Duration::from_secs(crate::config::limits().gate_check_minutes * 60);
+    let limit = std::time::Duration::from_secs(r.limits().gate_check_minutes * 60);
     let o = r.run_for("sh", &argv(&["-c", cmd]), "", limit);
     let mut paths: BTreeSet<String> = before.keys().cloned().collect();
     paths.extend(matched());

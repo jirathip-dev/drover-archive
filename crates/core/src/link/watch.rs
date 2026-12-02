@@ -66,7 +66,7 @@ pub fn report(r: &dyn Runner, watch: &Watch) -> Report {
     };
     let mut lanes = vec![];
     let dead: Vec<&String> = (watch.roots.iter())
-        .filter(|r| !crate::runner::answers(Path::new(r)))
+        .filter(|d| !crate::runner::answers(r.limits(), Path::new(d)))
         .collect();
     for wt in watch
         .worktrees

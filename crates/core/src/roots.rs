@@ -29,7 +29,7 @@ pub fn state(events: &[Event], on: &On, name: &str, root: &Path) -> &'static str
     let mark =
         |e: &&Event| KINDS.contains(&e.kind.as_str()) && e.str("host") == Some(name) && e.str("root") == Some(&r);
     let mounted = match on.machine {
-        None if !crate::runner::answers(root) => return "unreachable",
+        None if !crate::runner::answers(on.r.limits(), root) => return "unreachable",
         None => root.is_dir() && std::fs::metadata(root).is_ok_and(|m| !m.permissions().readonly()),
         Some(_) => on
             .sh("test -d \"$1\" && test -w \"$1\"", root, "")
@@ -87,12 +87,12 @@ pub fn rows(cfg: &Config, events: &[Event], on: &On, name: &str, home: &str) -> 
 
 /// This host's roots (the one `[hosts]` entry without a `machine`), whether they answer or not.
 pub fn local(ctx: &Ctx, cfg: &Config) -> Vec<PathBuf> {
-    let name = cfg
-        .hosts
-        .iter()
-        .find(|h| h.1.machine.is_none())
-        .map_or("", |h| h.0.as_str());
+    let name = this_host(cfg).map_or("", |h| h.0.as_str());
     listed(cfg, name, None, &ctx.worktrees)
+}
+
+fn this_host(cfg: &Config) -> Option<(&String, &HostCfg)> {
+    cfg.hosts.iter().find(|h| h.1.machine.is_none())
 }
 
 pub(crate) fn lane_caches(
@@ -111,11 +111,7 @@ pub(crate) fn lane_caches(
 
 pub(crate) fn cache_env(cfg: &Config, root: &Path) -> Vec<(String, String)> {
     let at = |n: &str| root.join(CACHE).join(n).display().to_string();
-    let size = cfg
-        .hosts
-        .values()
-        .find(|h| h.machine.is_none())
-        .and_then(|h| h.cache_size.clone());
+    let size = this_host(cfg).and_then(|h| h.1.cache_size.clone());
     let vars = size.map(|s| {
         [
             ("RUSTC_WRAPPER", "sccache".into()),
@@ -146,23 +142,23 @@ pub fn caches(ctx: &Ctx, cfg: &Config) -> String {
 pub fn answering(ctx: &Ctx, cfg: &Config) -> Vec<PathBuf> {
     local(ctx, cfg)
         .into_iter()
-        .filter(|r| crate::runner::answers(r))
+        .filter(|r| crate::runner::answers(&cfg.limits, r))
         .collect()
 }
 
 /// Why a pass skips `sp`'s worktree: `off-root`, `root unreachable` or `root-hung` (its `.git` read timed out).
 pub fn skip(ctx: &Ctx, cfg: &Config, sp: &Event) -> Option<&'static str> {
     let wt = sp.str("worktree").filter(|_| sp.str("machine").is_none())?;
-    let (roots, set) = (local(ctx, cfg), cfg.hosts.values().find(|h| h.machine.is_none()));
+    let (roots, set) = (local(ctx, cfg), this_host(cfg).map(|h| h.1));
     let root = roots.iter().find(|r| inside(sp, r));
     if root.is_none() && set.is_some_and(|h| !h.roots().is_empty()) {
         return Some("off-root");
     }
-    if root.is_some_and(|r| !crate::runner::answers(r)) {
+    if root.is_some_and(|r| !crate::runner::answers(&cfg.limits, r)) {
         return Some("root unreachable");
     }
     let wait = std::time::Duration::from_secs(cfg.limits.lane_read_secs);
-    let hung = crate::runner::hung(wt, wait, |d| {
+    let hung = crate::runner::hung(&cfg.limits, wt, wait, |d| {
         use std::os::unix::fs::MetadataExt;
         let dev = std::fs::metadata(d).ok()?.dev();
         drop(std::fs::read(Path::new(d).join(".git")));
@@ -334,7 +330,7 @@ fn restart(
             .map(|h| h.home)
             .filter(|_| on.machine.is_some());
         let local = under(&f.local, home.as_deref()).display().to_string();
-        let hung = on.machine.is_none() && !crate::runner::answers(root);
+        let hung = on.machine.is_none() && !crate::runner::answers(r.limits(), root);
         let mut lost = vec![];
         for e in &mine {
             let (wt, agent) = (

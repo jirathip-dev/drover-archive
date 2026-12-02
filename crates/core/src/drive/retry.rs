@@ -18,7 +18,7 @@ pub(super) fn stuck_start(
 ) -> Result<()> {
     let ended = |e: &&Event| matches!(e.kind.as_str(), "spawn" | "spawn-error" | "driven");
     let stale = |e: &&Event| e.kind == "stale-marker" && e.str("file").is_some_and(|f| f.starts_with("spawn-"));
-    let mine = ev.iter().rev().filter(|e| e.fleet == fleet && e.issue == Some(n));
+    let mine = crate::events::issue_events(ev, fleet, n).into_iter().rev();
     let first = mine.take_while(|e| !ended(e)).filter(stale).last();
     let from = first.map_or(l.at, |e| e.ts.saturating_sub(e.val("age").as_u64().unwrap_or(0)));
     let held = ctx.now.saturating_sub(from.min(l.at));
@@ -42,7 +42,7 @@ pub(super) fn failed_to_start(ctx: &Ctx, (fleet, n, role): (&str, u64, &str), st
 }
 
 pub(crate) fn failures<'a>(ev: &'a [Event], fleet: &str, n: u64) -> Vec<&'a Event> {
-    let mine = ev.iter().rev().filter(|e| e.fleet == fleet && e.issue == Some(n));
+    let mine = crate::events::issue_events(ev, fleet, n).into_iter().rev();
     let mut v: Vec<&Event> = mine
         .take_while(|e| e.kind != "spawn")
         .filter(|e| e.kind == "spawn-error" && failed_start(e))
@@ -62,7 +62,7 @@ pub fn backoff(ctx: &Ctx, ev: &[Event], fleet: &str, n: u64) -> Option<(usize, u
     let f = failures(ev, fleet, n);
     let last = f.last()?;
     let pushed = gh::cached_pr(ctx, fleet, n).at("headRefOid").as_str() != last.str("head");
-    let l = crate::config::limits();
+    let l = ctx.limits();
     let shift = u32::try_from(f.len().saturating_sub(1)).unwrap_or(u32::MAX).min(16);
     let wait = (l.fast_secs << shift).min(l.stall_minutes * 60);
     let left = (last.ts + wait).saturating_sub(ctx.now);
@@ -72,9 +72,9 @@ pub fn backoff(ctx: &Ctx, ev: &[Event], fleet: &str, n: u64) -> Option<(usize, u
 /// `starting · retry k/<respawn_max> in <age>: <error>` while `fleet` #`n` backs off; its quiet hold's line while held.
 pub fn retrying(ctx: &Ctx, ev: &[Event], fleet: &str, n: u64) -> Option<String> {
     if let Some(h) = crate::respawn::held(ev, fleet, n) {
-        return Some(crate::respawn::line(ctx.now, h));
+        return Some(crate::respawn::line(&ctx.limits(), ctx.now, h));
     }
-    let max = crate::config::limits().respawn_max;
+    let max = ctx.limits().respawn_max;
     backoff(ctx, ev, fleet, n)
         .map(|(k, left, e)| format!("starting · retry {k}/{max} in {}: {e}", crate::events::age(left)))
 }

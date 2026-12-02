@@ -97,8 +97,6 @@ pub fn page_places() -> Value {
 mod fleets;
 #[path = "screens_hosts.rs"]
 mod hosts;
-#[path = "screens_scope.rs"]
-mod scope;
 
 const THREAD_ACTIONS: [&str; 11] = [
     "thread-new",
@@ -361,7 +359,7 @@ fn row(ctx: &Ctx, ev: &[Event], paused: bool, f: &str, r: &QueueRow, k: Option<u
         }
     }
     if k.is_some() {
-        let mut swipe = moves(f, r, |l, values| act(l, "move", values));
+        let mut swipe = moves(f, r, |l, a, values| act(l, a, values));
         swipe.extend([
             act("Top", "top", vals.clone()),
             Act {
@@ -375,15 +373,18 @@ fn row(ctx: &Ctx, ev: &[Event], paused: bool, f: &str, r: &QueueRow, k: Option<u
     v
 }
 
-fn moves<T>(f: &str, r: &QueueRow, each: impl Fn(&str, k::Fields) -> T) -> Vec<T> {
+fn moves<T>(f: &str, r: &QueueRow, each: impl Fn(&str, &str, k::Fields) -> T) -> Vec<T> {
     let to = |key: &str, at: Option<u64>| {
         at.map(|at| fields([("fleet", f.into()), ("issue", r.issue.into()), (key, at.into())]))
     };
     let (up, down) = (to("before", r.up), to("after", r.down));
-    [up.map(|x| each("▲", x)), down.map(|x| each("▼", x))]
-        .into_iter()
-        .flatten()
-        .collect()
+    [
+        up.map(|x| each("▲", "move", x)),
+        down.map(|x| each("▼", "move-down", x)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn hot(r: &QueueRow) -> Vec<&str> {
@@ -846,7 +847,7 @@ fn issue_sheet(ctx: &Ctx, ev: &crate::events::Log, c: &QueueCard, r: &QueueRow) 
         blocks.push(section("history", "history", vec![rows_list("history-list", rows)]));
     }
     let button = |l: &str, action: &str, values: k::Fields| button(l, l, action, values);
-    blocks.extend(moves(f, r, |l, values| button(l, "move", values).block()));
+    blocks.extend(moves(f, r, |l, a, values| button(l, a, values).block()));
     if r.state == "parked" {
         blocks.push(button("Unpark", "unpark", vals.clone()).block());
     }
@@ -1316,7 +1317,8 @@ fn groups(now: u64, q: &Q, rows: Vec<(u64, k::Row)>, more: Option<String>) -> Ve
 }
 
 fn events_screen(ctx: &Ctx, q: &Q) -> k::Block {
-    let before = q.get("before").and_then(|b| b.parse().ok()).unwrap_or(ctx.now);
+    let cut: Option<u64> = q.get("before").and_then(|b| b.parse().ok());
+    let before = cut.unwrap_or(ctx.now);
     let picked: Vec<&str> = q.get("kind").map_or("all", String::as_str).split(',').collect();
     let all = picked.contains(&"all") || picked.iter().all(|k| !KINDS.iter().any(|(v, _)| v == k));
     let imp = picked.contains(&"imp");
@@ -1325,7 +1327,7 @@ fn events_screen(ctx: &Ctx, q: &Q) -> k::Block {
     let kinds = ["merged", "verdict", "needs-human", "spawn", "needs-decision"];
     let window = crate::events::since(&ctx.state, &kinds, before.saturating_sub(86_400)).unwrap_or_default();
     let keep = |e: &Event| {
-        e.ts < before
+        cut.is_none_or(|b| e.ts < b)
             && kind_of(&e.kind).is_some_and(|k| all || picked.contains(&k))
             && (!imp || super::words(e, serial(e)).3)
     };
@@ -1532,7 +1534,7 @@ impl Server<'_> {
                     });
                 }
             } else {
-                let row = titled("age", "Snapshot").subtitle(toned(line, tone));
+                let row = titled("age-row", "Snapshot").subtitle(toned(line, tone));
                 b.insert(
                     0,
                     section("age", "snapshot", vec![rows_list("age-list", vec![row.block()])]),
@@ -1821,7 +1823,7 @@ impl Server<'_> {
                 if v["on"] == false { "resume" } else { "pause" },
                 &[("fleet", fleet)],
             )?,
-            "top" | "drop" | "move" => {
+            "top" | "drop" | "move" | "move-down" => {
                 let at = |k: &str| v.at(k).as_u64();
                 let op = if name == "drop" { "rm" } else { "mv" };
                 let d = crate::queue::op(op, &[n()?], name == "top", at("before"), at("after"), None);

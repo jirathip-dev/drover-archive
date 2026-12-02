@@ -2,7 +2,7 @@ use crate::config::Config;
 use crate::events::{emit, status_line, working, Event, Json};
 use crate::runner::{self, Runner};
 use crate::{
-    check, devices, gate, gh, hook, migrate, pause, protection, providers, queue, queue_change, set, spawn, Ctx, SERVE,
+    check, devices, gate, gh, hook, pause, protection, providers, queue, queue_change, set, spawn, Ctx, SERVE,
 };
 use anyhow::{bail, Context, Result};
 use clap::{CommandFactory, Parser, Subcommand};
@@ -208,14 +208,6 @@ enum Cmd {
         #[arg(long, requires_all = ["typed", "choice"], help = "A typed choice's note; an approve's goes in Amendments")]
         note: Option<String>,
     },
-    #[command(
-        about = "A scope lane's issue draft as the owner's ask: approve files it and queues it with its marks, drop files nothing, a typed note revises it"
-    )]
-    Draft(crate::scope::Draft),
-    #[command(
-        about = "A scope lane's line that is no issue (a question, not a bug, a duplicate, already fixed, a stuck fleet): its answer ends the request, nothing filed"
-    )]
-    Settle(crate::scope::Settle),
     #[command(
         about = "Orchestrators and the owner: rewrite the issue body as the current spec with the owner-decided amendment, the old text folded; re-runs the PR's failed spec checks"
     )]
@@ -588,9 +580,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: ProfilesCmd,
     },
-    #[command(
-        about = "Move the pre-rename herdsman config, state and share trees to their drover paths (DROVER_HOME selects the tree); all or nothing"
-    )]
+    #[command(about = "Import the event log files left beside the database (docs/architecture.md); all or nothing")]
     Migrate {
         #[arg(help = "Allow it on the live state dir (~/.local/state/drover); without it migrate refuses there")]
         #[arg(long)]
@@ -637,9 +627,8 @@ enum Cmd {
         #[arg(help = "#1694: judge one shed permission request (shed's `judge` policy) on stdin")]
         #[arg(long)]
         acp: bool,
-        #[arg(help = "An agent's test run: record each request in this folder and deny it")]
-        #[arg(long, requires = "acp")]
-        probe: Option<PathBuf>,
+        #[command(flatten)]
+        judge: crate::acp::Judge,
     },
     #[command(hide = true, about = "A provider's status line: the lane's fleet and issue")]
     Statusline,
@@ -955,6 +944,11 @@ enum ServeCmd {
     Pending,
     #[command(about = "The paired devices and the days until each expires (a year after its last use)")]
     Devices,
+    #[command(about = "#1657: outside agents' keys (name, scope, made, last used, state); only their hash is kept")]
+    Keys {
+        #[command(subcommand)]
+        cmd: Option<crate::callers::KeysCmd>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1096,25 +1090,6 @@ pub fn main_with(args: Vec<String>, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Wri
             return if e.use_stderr() { 2 } else { 0 };
         }
     };
-    let quiet = matches!(
-        cli.cmd,
-        Cmd::Hook { .. }
-            | Cmd::LaneEvent { .. }
-            | Cmd::Heavy(_)
-            | Cmd::Statusline
-            | Cmd::Migrate { .. }
-            | Cmd::Help { .. }
-    ) || matches!(
-        cli.cmd,
-        Cmd::ArchCheck { .. } | Cmd::LessonCheck { .. } | Cmd::PrBody { .. }
-    );
-    if !quiet && args.first().is_some_and(|a| a.ends_with("herdsman")) {
-        crate::stderr!("herdsman is now drover: the old name works for one more release");
-    }
-    if !quiet && !ctx.hints.is_empty() {
-        crate::stderr!("{}", ctx.hints.join("\n"));
-        return 1;
-    }
     let lane_write = matches!(
         cli.cmd,
         Cmd::Ask { .. } | Cmd::Answer { .. } | Cmd::Verdict { .. } | Cmd::Done { .. } | Cmd::Turn { .. }
@@ -1130,11 +1105,10 @@ pub fn main_with(args: Vec<String>, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Wri
         }
         file = *s == "--file";
     }
-    let with = (r.shed().is_none())
-        .then(|| Config::load(&ctx.config).ok()?.shed())
-        .flatten()
-        .map(|b| crate::shed::With(r, b));
-    let r: &dyn Runner = with.as_ref().map_or(r, |w| w);
+    let under = Config::load(&ctx.config)
+        .ok()
+        .map(|c| runner::Configured::of(ctx, r, &c));
+    let r: &dyn Runner = under.as_ref().map_or(r, |u| u);
     let res = match lane_write.then(|| forward(&sent)).flatten() {
         Some(o) => o.map(|o| {
             write!(out, "{}", o.stdout).ok();
@@ -1151,7 +1125,7 @@ pub fn main_with(args: Vec<String>, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Wri
                 3
             } else {
                 crate::stderr!("drover: {e:#}");
-                1
+                e.downcast_ref::<crate::drive::Late>().map_or(1, |_| 124)
             }
         }
     }
@@ -1201,23 +1175,13 @@ pub(crate) fn run(args: &[&str], ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write)
 
 fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mut dyn Read) -> Result<i32> {
     match cmd {
-        Cmd::Migrate { .. } if crate::config::env_os("DROVER_HOME").is_some_and(|v| v.is_empty()) => {
-            bail!("DROVER_HOME is set but empty; unset it or point it at a home tree")
-        }
         Cmd::Migrate { live: false } if crate::db::live(&ctx.state) => bail!(
             "{} is the live state dir: `drover migrate --live` to migrate it",
             ctx.state.parent().unwrap_or(std::path::Path::new(".")).display()
         ),
         Cmd::Migrate { live } => {
             crate::db::LIVE.store(live, std::sync::atomic::Ordering::Relaxed);
-            migrate(&ctx.home, out)?;
-            let old = ctx.home.join(".local/state/herdsman");
-            let state = match ctx.state.strip_prefix(&old) {
-                Ok(rest) => ctx.home.join(".local/state/drover").join(rest),
-                _ => ctx.state.clone(),
-            };
-            crate::db::migrate(&state, out)?;
-            crate::secret::retired(&state, out)?;
+            crate::db::migrate(&ctx.state, out)?;
         }
         Cmd::Events { .. } => write!(out, "{}", crate::events::jsonl(&ctx.state)?)?,
         Cmd::Config {
@@ -1230,17 +1194,8 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
             write_baseline,
             base,
             pr_body,
-        } => {
-            return crate::arch::check(
-                &crate::repo_path(&config),
-                write_baseline,
-                base.as_deref(),
-                pr_body.as_deref(),
-                r,
-                out,
-            )
-        }
-        Cmd::LessonCheck { rules } => return crate::lesson::ci(r, &crate::repo_path(&rules), out),
+        } => return crate::arch::check(&config, write_baseline, base.as_deref(), pr_body.as_deref(), r, out),
+        Cmd::LessonCheck { rules } => return crate::lesson::ci(r, &rules, out),
         Cmd::Hygiene { cmd } => return crate::hygiene::run(ctx, r, out, cmd),
         Cmd::PrBody { file, head, base } => return crate::done::pr_body(r, &file, &head, &base, out),
         Cmd::Help { skill: true, .. } => {
@@ -1252,7 +1207,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
         Cmd::Hosts {
             cmd: Some(c @ (HostsCmd::Report | HostsCmd::Watch)),
         } => crate::link::watch::answer(r, matches!(c, HostsCmd::Watch), stdin, out)?,
-        Cmd::Hook { acp: true, probe, .. } => run_acp(ctx, r, out, stdin, probe.as_deref())?,
+        Cmd::Hook { acp: true, judge, .. } => run_acp(ctx, r, out, stdin, &judge)?,
         Cmd::Hook { role, .. } => run_hook(ctx, r, out, stdin, role.as_deref() == Some("rev"))?,
         Cmd::Statusline => crate::usage::statusline(&crate::config::env("DROVER_LANE").unwrap_or_default(), out),
         Cmd::LaneEvent { kind, data } => lane_event(ctx, &kind, serde_json::from_str(&data)?),
@@ -1439,26 +1394,15 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
         Cmd::Serve {
             cmd: Some(ServeCmd::Devices),
             ..
-        } => {
-            for d in devices::load(ctx).into_iter().filter(|d| d.code.is_none()) {
-                let left = (d.used + devices::YEAR).saturating_sub(ctx.now);
-                if left > 0 {
-                    writeln!(out, "{} expires in {}d", d.label, left / 86_400)?;
-                }
-            }
-        }
+        } => devices::show(ctx, out)?,
+        Cmd::Serve {
+            cmd: Some(ServeCmd::Keys { cmd }),
+            ..
+        } => crate::callers::cli(ctx, out, cmd)?,
         Cmd::Serve {
             cmd: Some(ServeCmd::Pending),
             ..
-        } => devices::pending(ctx).iter().try_for_each(|d| {
-            writeln!(
-                out,
-                "{} {} {}m left",
-                d.code.as_deref().unwrap_or_default(),
-                d.label,
-                (d.created + 600 - ctx.now).div_ceil(60)
-            )
-        })?,
+        } => devices::show_pending(ctx, out)?,
         Cmd::Serve {
             export: Some(dir),
             demo,
@@ -1471,7 +1415,8 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 bail!("no `type = \"webpush\"` notifier in fleet.toml (docs/serve.md)")
             };
             let ev = crate::events::Event::new(ctx.now, "drover", None, "push-test", json!({"reason": "test alert"}));
-            writeln!(out, "{}", crate::webpush::send(&ctx.state, sub, &ev, None)?)?;
+            let sent = crate::webpush::send((&ctx.state, r.limits()), sub, &ev, None)?;
+            writeln!(out, "{sent}")?;
         }
         Cmd::Queue {
             fleet,
@@ -1612,14 +1557,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 Cmd::Ask {
                     cmd: Some(AskCmd::Withdraw { fleet, id, by, new }),
                     ..
-                } => crate::withdraw(
-                    ctx,
-                    &cfg,
-                    out,
-                    (&fleet, &id),
-                    &crate::orchestrator::by(&by),
-                    new.as_deref(),
-                )?,
+                } => crate::withdraw(ctx, &cfg, out, (&fleet, &id), &by, new.as_deref())?,
                 Cmd::Ask {
                     fleet: Some(fleet),
                     issue: Some(issue),
@@ -1664,18 +1602,8 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                         let how = (t.as_str(), basis.as_deref().unwrap_or_default());
                         crate::orchestrator_answer(ctx, &cfg, r, out, (&fleet, &id), &choice, how)?;
                     }
-                    None => crate::answer(
-                        ctx,
-                        &cfg,
-                        r,
-                        out,
-                        (&fleet, &id),
-                        &choice,
-                        (&crate::orchestrator::by(&by), None),
-                    )?,
+                    None => crate::answer(ctx, &cfg, r, out, (&fleet, &id), &choice, (&by, None))?,
                 },
-                Cmd::Draft(d) => crate::scope::draft(ctx, &cfg, out, &d)?,
-                Cmd::Settle(a) => crate::scope::settle(ctx, &cfg, r, out, &a)?,
                 Cmd::Amend(a) => crate::amend::cli(ctx, &cfg, r, out, &a)?,
                 Cmd::Check => check::check(ctx, &cfg, r, out)?,
                 Cmd::Attach { repo, thread } => {
@@ -2028,7 +1956,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     return Ok(i32::from(min_fails.is_some_and(|m| fails >= m)));
                 }
                 Cmd::Lesson(LessonCmd::Apply { fleet, rules }) => {
-                    crate::lesson::apply(ctx, &cfg, r, out, &fleet, &crate::repo_path(&rules))?;
+                    crate::lesson::apply(ctx, &cfg, r, out, &fleet, &rules)?;
                 }
                 Cmd::Triage(a) => return crate::triage::cli(ctx, &cfg, r, out, a),
                 Cmd::Epic(a) => writeln!(out, "{}", crate::epic::cli(ctx, &cfg, r, a)?)?,
@@ -2180,6 +2108,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     {
                         d.put("design_thread", json!(t));
                     }
+                    crate::callers::stamp(ctx, &mut d);
                     writeln!(out, "{}", queue_change(ctx, &cfg, &fleet, d, None)?)?;
                     if let Some((p, issues)) = link {
                         let said = crate::epic::change(ctx, &cfg, r, &fleet, p, crate::epic::Op::Add { issues })?;
@@ -2212,9 +2141,7 @@ fn run_hook(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mut dyn Read
     if both && (hook::after(&input) || !hook::pre_call(&input)) {
         return Ok(());
     }
-    let term = crate::config::env("SHED")
-        .or_else(|| crate::config::env("BERTH"))
-        .filter(|_| !both);
+    let term = crate::config::env("SHED").filter(|_| !both);
     if let (Some(name), Some(state)) = (term, hook::reported(&input)) {
         let w = r
             .shed()
@@ -2260,10 +2187,11 @@ fn run_hook(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mut dyn Read
         }
         return Ok(());
     }
-    let (policy, heavy) = match hook::policy(ctx, r, &lane, reviewer, input.at("cwd").as_str()) {
+    let (mut policy, heavy) = match hook::policy(ctx, r, &lane, reviewer, input.at("cwd").as_str()) {
         Ok(p) => p,
         Err(cause) => return fail_closed(ctx, out, &input, &cause),
     };
+    policy.held = crate::callers::held(ctx, (policy.orchestrator, &thread), &input);
     let git = |d: &str, a: &[&str]| {
         runner::ok(r, "git", &[&["-C", d][..], a].concat())
             .ok()
@@ -2279,7 +2207,7 @@ fn run_hook(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mut dyn Read
     if both {
         return Ok(());
     }
-    if let Some(v) = heavy.and_then(|h| hook::heavy(&input, &h, &ctx.exe, &git)) {
+    if let Some(v) = heavy.and_then(|h| hook::heavy(&input, &h, &ctx.exe)) {
         writeln!(out, "{v}")?;
         return Ok(());
     }
@@ -2301,20 +2229,20 @@ fn run_acp(
     r: &dyn Runner,
     out: &mut dyn Write,
     stdin: &mut dyn Read,
-    probe: Option<&std::path::Path>,
+    judge: &crate::acp::Judge,
 ) -> Result<()> {
     let mut buf = String::new();
     let got = stdin
         .read_to_string(&mut buf)
         .map_err(|e| format!("its input is unreadable ({e})"));
-    let reason = match got.and_then(|_| crate::acp::answer(ctx, r, &buf, probe)) {
+    let reason = match got.and_then(|_| crate::acp::answer(ctx, r, &buf, judge)) {
         Ok(reason) => reason,
         Err(cause) => {
             lane_event(ctx, "hook-failed-closed", json!({"cause": cause}));
             Some(format!("REFUSED HOOK_FAILED_CLOSED: {cause}; fix it, or ask the owner"))
         }
     };
-    if let Some(why) = reason.as_ref().filter(|_| probe.is_none()) {
+    if let Some(why) = reason.as_ref().filter(|_| judge.probe.is_none()) {
         lane_event(ctx, "hook-denied", json!({"rule": why, "acp": true}));
     }
     writeln!(out, "{}", json!(crate::acp::Verdict::of(reason)))?;
@@ -2344,15 +2272,11 @@ fn heavy(ctx: &Ctx, r: &dyn Runner, a: crate::heavy::Args) -> Result<i32> {
         lane_event(ctx, "heavy-timeout", d);
         None
     };
-    let fell = |t: &crate::heavy::Ticket| {
-        let d = json!({"kind": t.kind, "cmd": t.cmd, "why": t.here});
-        lane_event(ctx, "heavy-here", d);
-    };
     let got = |t: &crate::heavy::Ticket| match crate::now().saturating_sub(t.since) {
         0 => {}
         secs => lane_event(ctx, "heavy-waited", json!({"kind": t.kind, "secs": secs})),
     };
-    a.run(r, &ctx.state.with_file_name("heavy"), lane, (fell, got), timeout)
+    a.run(r, &ctx.state.with_file_name("heavy"), lane, got, timeout)
 }
 
 fn lane_event(ctx: &Ctx, kind: &str, mut d: serde_json::Value) {

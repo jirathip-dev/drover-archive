@@ -324,6 +324,30 @@ fn setup_writes_a_fleets_missing_hygiene_once() {
 }
 
 #[test]
+fn setup_leaves_docs_to_a_gatekeeper_config_that_has_them() {
+    let d = tmpdir("timer-hygiene-gk");
+    let local = d.join("sendmeter");
+    std::fs::create_dir_all(local.join(".gatekeeper")).unwrap();
+    std::fs::write(
+        local.join(".gatekeeper/config.toml"),
+        "[docs]\nwatch = [\"src/cli.rs\"]\n",
+    )
+    .unwrap();
+    let cfg = CONFIG.replace("/tmp/does-not-matter/sendmeter", local.to_str().unwrap());
+    let c = ctx(&d, &cfg);
+    let _sh = FakeShed::attached(&c);
+    let r = host(Fake::default())
+        .reply("launchctl print", "")
+        .reply("systemctl --user is-active", "")
+        .reply("sh -c cd ", "");
+    run(&c, &r, &["setup", "--no-load"]);
+    assert_eq!(
+        std::fs::read_to_string(local.join(".drover/arch.toml")).unwrap(),
+        "\n[comments]\npolicy = \"strict\"\n"
+    );
+}
+
+#[test]
 fn setup_adopts_a_serve_job_under_another_label() {
     let c = ctx(&tmpdir("timer-adopt"), CONFIG);
     let _sh = FakeShed::attached(&c);
@@ -606,34 +630,6 @@ fn tick_repairs_only_the_missing_job() {
         (1, 1),
         "{events:?}"
     );
-}
-
-#[test]
-fn install_beside_an_old_job_prints_the_swap_and_runs_none_of_it() {
-    let c = ctx(&tmpdir("timer-swap"), CONFIG);
-    let old = job(&c, "dev.herdsman.tick");
-    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
-    std::fs::write(&old, "old").unwrap();
-    let r = host(Fake::default());
-    let (_, out) = run(&c, &r, &["timer", "install"]);
-    let first = out.lines().next().unwrap();
-    assert!(
-        first.starts_with("✓ wrote dev.drover.tick; swap it in: ")
-            && first.contains("dev.herdsman.tick")
-            && first.contains(&format!("rm {} && ", old.display())),
-        "{out}"
-    );
-    assert!(
-        job(&c, "dev.drover.tick").exists() && old.exists(),
-        "written, the old job left"
-    );
-    let calls = r.calls.borrow().join("\n");
-    let ran = |a: &str, b: &str| calls.lines().any(|l| l.contains(a) && l.contains(b));
-    assert!(
-        !calls.contains("dev.herdsman") && !ran("bootstrap", "dev.drover.tick.plist"),
-        "{calls}"
-    );
-    assert!(!ran("enable", "dev.drover.tick"), "{calls}");
 }
 
 #[test]

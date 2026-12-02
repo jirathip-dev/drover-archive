@@ -109,9 +109,15 @@ fn hygiene(
             "! hygiene {name} — comments is {policy}, hygiene says strict → set [comments] policy = \"strict\" in .drover/arch.toml"
         ));
     }
-    if h.docs.as_deref() == Some("on") && !arch.contains_key("docs") {
+    let gatekeeper_docs = || {
+        let at = format!("origin/{}:.gatekeeper/config.toml", f.integration);
+        r.run("git", &argv(&["-C", &dir, "show", &at])).is_ok_and(|o| {
+            o.code == 0 && toml::from_str::<toml::Table>(&o.stdout).is_ok_and(|t| t.contains_key("docs"))
+        })
+    };
+    if h.docs.as_deref() == Some("on") && !arch.contains_key("docs") && !gatekeeper_docs() {
         rows.push(format!(
-            "! hygiene {name} — docs: .drover/arch.toml has no [docs], hygiene says on → drover setup writes it"
+            "! hygiene {name} — docs: neither .drover/arch.toml nor .gatekeeper/config.toml has [docs], hygiene says on → drover setup writes it"
         ));
     }
 }
@@ -196,7 +202,7 @@ fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
     let line = format!("worktrees — {0} → mkdir -p {0}", ctx.worktrees.display());
     row(
         rows,
-        crate::runner::answers(&ctx.worktrees) && ctx.worktrees.is_dir(),
+        crate::runner::answers(&cfg.limits, &ctx.worktrees) && ctx.worktrees.is_dir(),
         '✗',
         &line,
     );
@@ -553,9 +559,7 @@ pub fn serve_plist(ctx: &Ctx) -> Option<std::path::PathBuf> {
 
 fn serve_plists(ctx: &Ctx) -> Vec<std::path::PathBuf> {
     let agents = std::fs::read_dir(ctx.home.join("Library/LaunchAgents"));
-    let serves = |text: String| {
-        (text.contains("drover") || text.contains("herdsman")) && text.contains("<string>serve</string>")
-    };
+    let serves = |text: String| text.contains("drover") && text.contains("<string>serve</string>");
     let plists = agents.into_iter().flatten().flatten().map(|entry| entry.path());
     let mut found: Vec<_> = plists
         .filter(|plist| std::fs::read_to_string(plist).is_ok_and(serves))
@@ -564,14 +568,15 @@ fn serve_plists(ctx: &Ctx) -> Vec<std::path::PathBuf> {
     found
 }
 
-fn agent_row(ctx: &Ctx, cfg: &Config, events: &[crate::Event], id: &str, version: &str) -> String {
+fn agent_row(ctx: &Ctx, cfg: &Config, events: &[crate::Event], a: &crate::agents::Agent, version: &str) -> String {
+    let id = a.id.as_str();
     let mine = |e: &&crate::Event| e.str("acp") == Some(id);
     let rounds = (events.iter().filter(mine)).filter(|e| e.kind == "spawn" && e.str("guard") != Some("hooked"));
     let unasked: u64 = (events.iter().filter(mine))
         .filter(|e| e.kind == "acp-unasked")
         .filter_map(|e| e.data.get("n")?.as_u64())
         .sum();
-    match crate::acp::probe::latest(events, id, version) {
+    match crate::acp::probe::latest(events, id, version, &a.keys) {
         Some((w, _)) if w == "guarded" => {
             format!(
                 "✓ agent {id} {version} — guarded, {} judged rounds, {unasked} unasked",
@@ -626,7 +631,9 @@ fn shed_rows(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
             continue;
         };
         if named.get(&id).is_some_and(|g| *g != crate::acp::Guard::Hooked) {
-            rows.push(agent_row(ctx, cfg, &events, &id, &i.version));
+            if let Some(a) = agent {
+                rows.push(agent_row(ctx, cfg, &events, a, &i.version));
+            }
         }
         let Some(cmd) = i.cmd.first() else { continue };
         let found = if cmd.contains('/') {
