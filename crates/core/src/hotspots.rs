@@ -1,9 +1,8 @@
 use crate::config::Config;
-use crate::events::{working, Json};
-use crate::lesson::ymd;
+use crate::events::working;
 use crate::runner::{argv, ok, Runner};
 use crate::Ctx;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,8 +12,6 @@ const DAYS: u64 = 14;
 const HOT: usize = 5;
 const HOT_IN: usize = 20;
 const SWEEP: usize = 40;
-/// How a hotspots issue's title starts.
-pub const TITLE: &str = "hotspots: ";
 
 /// What the window held: merges counted, sweeps (over `SWEEP` files) skipped, the bar, and decided files over it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,100 +179,10 @@ pub fn path(ctx: &Ctx, fleet: &str) -> std::path::PathBuf {
     ctx.state.with_file_name(format!("hotspots-{fleet}.json"))
 }
 
-fn store(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result<(Window, Vec<Hot>)> {
+/// Report and store the hot files; true with any.
+pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<bool> {
     let (w, hot) = find(ctx, cfg, r, fleet)?;
     std::fs::write(path(ctx, fleet), serde_json::to_string_pretty(&hot)?)?;
-    Ok((w, hot))
-}
-
-/// Report and store the hot files; with any, open (or update) the week's issue and queue it `--architect`.
-pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<()> {
-    let (w, hot) = store(ctx, cfg, r, fleet)?;
-    let body = report(fleet, &w, &hot);
-    write!(out, "{body}")?;
-    if hot.is_empty() {
-        return Ok(());
-    }
-    file(ctx, cfg, r, out, fleet, &body)
-}
-
-fn file(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str, body: &str) -> Result<()> {
-    let f = cfg.fleet(fleet)?;
-    let day = ctx.now / 86400;
-    let title = format!("{TITLE}{fleet} week of {}", ymd(day - (day + 3) % 7));
-    let search = format!("\"{title}\" in:title");
-    let list = [
-        "issue",
-        "list",
-        "-R",
-        &f.repo,
-        "--state",
-        "open",
-        "--search",
-        &search,
-        "--json",
-        "number,title",
-    ];
-    let open: Value = serde_json::from_str(&ok(r, "gh", &list)?).unwrap_or_default();
-    let found = (open.as_array().into_iter().flatten()).find(|i| i["title"] == title.as_str());
-    let n = if let Some(n) = found.and_then(|i| i["number"].as_u64()) {
-        crate::hygiene::gh(
-            ctx,
-            r,
-            cfg,
-            fleet,
-            &["issue", "edit", &n.to_string(), "-R", &f.repo, "--body", body],
-        )?;
-        writeln!(out, "updated {fleet}#{n}: {title}")?;
-        n
-    } else {
-        let url = crate::hygiene::gh(
-            ctx,
-            r,
-            cfg,
-            fleet,
-            &["issue", "create", "-R", &f.repo, "--title", &title, "--body", body],
-        )?;
-        let n = (url.trim().rsplit('/').next().and_then(|n| n.parse().ok())).context("gh issue create: no number")?;
-        writeln!(out, "filed {fleet}#{n}: {title}")?;
-        n
-    };
-    if crate::queue::replay(&working(&ctx.state)?, fleet)
-        .iter()
-        .all(|i| i.issue != n)
-    {
-        let mut op = crate::queue::op("add", &[n], false, None, None, None);
-        op.put("architect", json!(true));
-        writeln!(out, "{}", crate::queue_change(ctx, cfg, fleet, op, None)?)?;
-    }
-    Ok(())
-}
-
-/// `tick`'s run: store each fleet's list once a day, file its issue once in 7 days (`hotspots = "off"` opts out; a paused fleet waits).
-pub fn daily(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<()> {
-    let on = |f: &crate::config::Fleet| f.hotspots.as_deref() != Some("off") && !f.paused;
-    let due = |name: &str, ext: &str, every: u64| {
-        let at = ctx.state.with_file_name(format!("hotspots-{name}.{ext}"));
-        let last = std::fs::read_to_string(&at)
-            .ok()
-            .and_then(|t| t.trim().parse::<u64>().ok());
-        (last.is_none_or(|t| ctx.now >= t + every)).then_some(at)
-    };
-    for name in cfg.fleet.iter().filter(|(_, f)| on(f)).map(|x| x.0) {
-        let Some(day) = due(name, "day", 86400) else { continue };
-        std::fs::write(&day, ctx.now.to_string())?;
-        let filed = store(ctx, cfg, r, name).and_then(|(w, hot)| {
-            let Some(at) = due(name, "at", 7 * 86400).filter(|_| !hot.is_empty()) else {
-                return Ok(());
-            };
-            std::fs::write(&at, ctx.now.to_string())?;
-            let body = report(name, &w, &hot);
-            write!(out, "{body}")?;
-            file(ctx, cfg, r, out, name, &body)
-        });
-        if let Err(e) = filed {
-            writeln!(out, "{name} hotspots: {e:#}")?;
-        }
-    }
-    Ok(())
+    write!(out, "{}", report(fleet, &w, &hot))?;
+    Ok(!hot.is_empty())
 }

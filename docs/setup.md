@@ -157,7 +157,7 @@ has its own job ([below](#housekeeping-and-self-update-1805-557)). No cron neede
   `drover check` sends), `clean` (worktrees of merged or closed issues, never a live one; unsaved work goes to
   `wip/` first, as `clean --yes`; a failure alerts `clean-failed` once), `budget` (frees idle lanes' build folders
   over `worktree_budget_gb`), `hogs`, `backlog`, `trim` (other hosts' build folders), then the scheduled `jobs`,
-  `soak`, `hotspots` and `compact`. Each chore gets its own `slow_secs` budget: one past it is logged
+  `soak` and `compact`. Each chore gets its own `slow_secs` budget: one past it is logged
   (`housekeep: <chore> past its N s budget; skipped`) and the next starts. A drive pass never calls a chore and
   never waits on one; it reads their results from the event log and state files. `drover housekeep --only <chore>`
   runs one. Doctor's `housekeep` row shows the last run, its length and any chore past its budget.

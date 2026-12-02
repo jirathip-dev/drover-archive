@@ -1003,9 +1003,11 @@ fn start(
     let shed = cfg.shed_for(fleet).context(crate::config::NO_RUNTIME)?;
     let wire = r.shed().map_or(shed.wire.clone(), |w| w.wire);
     let all = crate::shed::accounts(r, &wire).ok();
-    let hold = (p.account.as_ref()).and_then(|a| crate::accounts::of(all.as_deref()?, &p.harness, a));
-    if let (Some(h), Some(a)) = (hold, p.account.as_ref()) {
-        return on_hold(ctx, cfg, r, (t, events), &h, a);
+    if let (Some(all), Some(a)) = (all, p.account.clone()) {
+        match crate::accounts::pick(&all, events, &p.harness, &a) {
+            Ok(to) => p.account = Some(to),
+            Err(h) => return on_hold(ctx, cfg, r, (t, events), &h, &a),
+        }
     }
     let aid = shed.acp.clone().context(crate::config::NO_RUNTIME)?;
     let catalog = crate::agents::Catalog::read(r)?;
@@ -1265,14 +1267,28 @@ pub fn sleep_idle(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], age
             continue;
         };
         let a = a.as_ref();
-        let out = account(s).filter(|_| a.is_some()).and_then(|(h, acct)| {
-            let all = all.get_or_init(|| crate::accounts::ls(cfg, r));
-            let out = crate::accounts::of(all.as_deref()?, &h, &acct);
-            out.filter(|h| matches!(h.why, crate::accounts::Why::SignedOut | crate::accounts::Why::Drifted))
-        });
-        if let Some(h) = out {
-            signed_out(ctx, cfg, r, t, s, &h)?;
-            continue;
+        let ls = all.get_or_init(|| crate::accounts::ls(cfg, r));
+        if let (Some(a), Some((h, acct)), Some(ls)) = (a, account(s), ls.as_deref()) {
+            let seen = crate::accounts::saw(ctx, cfg, ls, events, &h, a)?.is_some();
+            let events = working(&ctx.state)?;
+            let runs = |x: &crate::shed::proto::Account| x.provider == h && a.account.as_deref() == Some(&x.name);
+            let marked = crate::accounts::marked(ls.to_vec(), &events);
+            let off = marked
+                .iter()
+                .any(|x| runs(x) && x.state != crate::shed::proto::AccountState::Ready);
+            let held = crate::accounts::of(&marked, &h, &acct)
+                .filter(|h| matches!(h.why, crate::accounts::Why::SignedOut | crate::accounts::Why::Drifted));
+            if seen || off || held.is_some() {
+                signed_out(
+                    ctx,
+                    cfg,
+                    r,
+                    (t, s),
+                    crate::accounts::pick(ls, &events, &h, &acct),
+                    a.account.as_deref(),
+                )?;
+                continue;
+            }
         }
         if a.is_some() && pending(events, id).is_some() {
             continue;
@@ -1319,7 +1335,14 @@ fn account(s: &Event) -> Option<(String, crate::config::Account)> {
     Some((s.str("harness")?.into(), a))
 }
 
-fn signed_out(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, s: &Event, h: &crate::accounts::Hold) -> Result<()> {
+fn signed_out(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    (t, s): (&Event, &Event),
+    to: std::result::Result<crate::config::Account, crate::accounts::Hold>,
+    from: Option<&str>,
+) -> Result<()> {
     let id = t.str("thread").unwrap_or_default();
     close(ctx, r, s)?;
     let d = json!({"thread": id, "agent": s.str("agent"), "why": "signed out"});
@@ -1328,7 +1351,18 @@ fn signed_out(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, s: &Event, h: 
         cfg,
         Event::new(ctx.now, &t.fleet, None, "orchestrator-sleep", d),
     )?;
-    let d = json!({"thread": id, "from": "system", "text": h.line(r), "signin": h.signin()});
+    let h = s.str("harness").unwrap_or_default();
+    let d = match to {
+        Ok(to) => {
+            let text = format!(
+                "{h} account {} is signed out; the next message resumes the orchestrator on {}",
+                from.unwrap_or("auto"),
+                to.word()
+            );
+            json!({"thread": id, "from": "system", "text": text, "account": to.word()})
+        }
+        Err(h) => json!({"thread": id, "from": "system", "text": h.line(r), "signin": h.signin()}),
+    };
     emit(&ctx.state, cfg, Event::new(ctx.now, &t.fleet, None, "thread-msg", d))
 }
 
@@ -1414,7 +1448,7 @@ pub fn silence(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], agents
         };
         let all = all.get_or_init(|| crate::accounts::ls(cfg, r));
         all.as_deref()
-            .is_some_and(|all| crate::accounts::of(all, &harness, &acct).is_none())
+            .is_some_and(|all| crate::accounts::pick(all, events, &harness, &acct).is_ok())
     };
     for t in threads(events) {
         let id = t.str("thread").unwrap_or_default();

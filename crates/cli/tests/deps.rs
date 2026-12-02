@@ -3,7 +3,7 @@ use common::*;
 use drover::events::read;
 
 const NOW: u64 = 1_000_000;
-const OFF: &str = "\n[job.lesson]\nevery = \"off\"\n[job.triage]\nevery = \"off\"\n";
+const OFF: &str = "\n[job.lesson]\nevery = \"off\"\n[job.triage]\nevery = \"off\"\n[job.hotspots]\nevery = \"off\"\n";
 const QUIET: &str = "\n[fleet.quiet]\nrepo = \"acme/quiet\"\nlocal = \"/tmp/does-not-matter/quiet\"\nintegration = \"staging\"\ndeps = \"off\"\n[fleet.quiet.role.impl]\nharness = \"claude\"\n";
 const AUDIT: &str = "sh -c cd \"$0\" && { [ ! -f Cargo.lock ] || cargo deny check advisories; }";
 

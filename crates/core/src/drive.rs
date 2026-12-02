@@ -625,6 +625,9 @@ pub fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
         writeln!(out, "offline hosts: {e:#}")?;
     }
     crate::link::look(ctx, cfg, r, out, true).map_or_else(|e| drop(writeln!(out, "look: {e:#}")), drop);
+    if let Err(e) = crate::accounts::moves(ctx, cfg, r, out) {
+        writeln!(out, "signed-out accounts: {e:#}")?;
+    }
     let on = |n: &&str| crate::reroot::drives(ctx, cfg, r, n, out);
     let fleets: Vec<&str> = cfg.fleet.keys().map(String::as_str).filter(on).collect();
     if !fleets.is_empty() {

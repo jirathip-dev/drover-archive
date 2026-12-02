@@ -479,10 +479,9 @@ pub struct BacklogIssue {
     pub pr: bool,
 }
 
-/// `POST /send`: a reply to lane `agent`, or to the setup pane `setup`.
+/// `POST /send`: `text` typed into the setup pane `setup`.
 pub struct Send {
-    pub agent: String,
-    pub setup: Option<String>,
+    pub setup: String,
     pub text: String,
 }
 
