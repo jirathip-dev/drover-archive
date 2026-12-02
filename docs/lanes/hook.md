@@ -77,7 +77,10 @@ takes one of the host's slots first and frees it when the command exits or its h
 `heavy_kind_max = { swiftlint = 1 }` caps a kind lower. A full host keeps the command waiting in line, first come
 first served (a kind at its own cap lets later kinds by); after `heavy_wait_minutes` (default 30) it runs anyway
 and logs `heavy-timeout`. Each command in line is a file in `<state>/heavy/` naming its `lane`, `kind`, `cmd`,
-`since` and `running`. Other commands are unchanged.
+`since`, `running` and its own `--max`; a waiter that its own `--max` keeps out takes no place from those behind it.
+Other commands are unchanged, and so is a call that already runs `drover heavy` or `drover hold`: it is in line
+already. A slot's command runs with `DROVER_HEAVY_SLOT` set, and a `drover heavy` under it runs at once in that slot
+with no second ticket. Lanes never type `drover heavy` themselves (#2170).
 
 Text in quotes, comments and here-doc bodies never makes a command a heavy kind. A fleet with any heavy kind gets the
 `cargo` kind (`heavy::CARGO`: build, check, clippy, test, nextest, run, xtask) unless it sets its own. Remote build
