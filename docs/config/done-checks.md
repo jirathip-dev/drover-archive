@@ -2,9 +2,18 @@
 
 `turn done` is a hard gate: before any review it checks, in the lane's worktree on its host, that `HEAD` is the pushed PR
 head, that the PR body names it (`PR_BODY`), and runs each `done_checks` command (`[fleet.<n>] done_checks = ["…"]`),
-each on the gate clock (#1797, below). Unset = light checks only, in seconds (#1863): `drover arch-check` where the repo
-has `.drover/arch.toml` and `cargo fmt --check` where it has a `Cargo.toml`, in every repo, one with `.gatekeeper/run`
-included. CI is the one full gate run a merge needs; a red CI after `done` is a fix round. A fleet that sets
+each on the gate clock (#1797, below). Unset = `drover arch-check` where the repo has `.drover/arch.toml`, then, in a repo with `.gatekeeper/run`
+(#2156), CI's own lint gates scoped to the diff: drover reads `./.gatekeeper/run list --json` and runs
+`./.gatekeeper/run check --gate <gate>` for each gate that would run there, in its own pack's leg (`rust/*` in `rust`,
+`local/*` in `local`: a gate moved to a leg of its own, such as tests, UI, perf or coverage, is CI's), with no `timed`
+step and no test runner (`cargo test`, `cargo nextest`, `vitest`, `npm test`, `pnpm test`) in its run lines, and whose
+`paths` match a changed file (`git diff origin/<integration>...HEAD`); a gate with no `paths` runs when the diff touches
+its `setup` toolchain (`rust`: `.rs`, `Cargo.toml`, `Cargo.lock` and the rust config files; `node`: `.ts`, `.js`,
+`package.json`, lock and tsconfig files), or always with no setup. `core/arch` is left to `drover arch-check`. Adding a
+gate to `.gatekeeper/` adds it to done; no drover change. A gate runs in a heavy slot of the kind its run line matches,
+else `cargo` for a `rust` gate, as CI's flags run it (workspace-wide: gatekeeper's cache keeps a rerun cheap). A repo
+with no `.gatekeeper/run` runs `cargo fmt --check` where it has a `Cargo.toml`. CI is the one full gate run a merge
+needs; a red CI after `done` is a fix round. A fleet that sets
 `done_checks = ["./.gatekeeper/run check"]` opts back into the full set at done: the wrapper fetches gatekeeper, so no
 host installs it; drover writes the PR body to a file under the worktree's build folder and hands the fleet's
 `private_names` on stdin as `DROVER_PRIVATE_NAMES`, so a remote host needs no fleet config. A check only checks; one
