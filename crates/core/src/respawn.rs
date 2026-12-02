@@ -221,22 +221,32 @@ fn hold(
     (n, why): (usize, &str),
     host: &str,
 ) -> Result<bool> {
+    let cached = updated(ctx, fleet, issue);
     let d = json!({"role": role, "count": n.max(1), "error": why, "host": host, "build": crate::SHA,
-        "updated": live(ctx, cfg, r, fleet, issue)});
+        "updated": live(cfg, r, fleet, issue).or_else(|| cached.clone()), "cached": cached});
     let e = Event::new(ctx.now, fleet, Some(issue), "start-held", d);
     append(&ctx.state, &e)?;
     refused("RESPAWN_LOOP", line(&ctx.limits(), ctx.now, &e))
 }
 
-fn live(ctx: &Ctx, cfg: &Config, r: &dyn crate::runner::Runner, fleet: &str, n: u64) -> Option<String> {
+fn live(cfg: &Config, r: &dyn crate::runner::Runner, fleet: &str, n: u64) -> Option<String> {
     let repo = &cfg.fleet(fleet).ok()?.repo;
     let v = crate::runner::json(
         r,
         "gh",
         &["issue", "view", &n.to_string(), "-R", repo, "--json", "updatedAt"],
     );
-    let v = v.ok().and_then(|v| v.at("updatedAt").as_str().map(String::from));
-    v.or_else(|| updated(ctx, fleet, n))
+    v.ok().and_then(|v| v.at("updatedAt").as_str().map(String::from))
+}
+
+fn changed(ctx: &Ctx, cfg: &Config, r: &dyn crate::runner::Runner, (fleet, n): (&str, u64), h: &Event) -> bool {
+    match live(cfg, r, fleet, n) {
+        Some(u) => Some(u.as_str()) != h.str("updated"),
+        None => {
+            let base = h.data.get("cached").map_or(h.str("updated"), serde_json::Value::as_str);
+            updated(ctx, fleet, n).as_deref() != base
+        }
+    }
 }
 
 fn updated(ctx: &Ctx, fleet: &str, n: u64) -> Option<String> {
@@ -285,7 +295,7 @@ pub fn pass(ctx: &Ctx, cfg: &Config, r: &dyn crate::runner::Runner, fleet: &str)
         let host = h.str("host").unwrap_or("local");
         let up = |e: &&Event| e.seq > h.seq && matches!(e.kind.as_str(), "runtime-up" | "host-on");
         let why = [
-            (live(ctx, cfg, r, fleet, s.issue).as_deref() != h.str("updated")).then_some("the issue changed"),
+            changed(ctx, cfg, r, (fleet, s.issue), h).then_some("the issue changed"),
             (h.str("build") != Some(crate::SHA)).then_some("a new drover build"),
             ev.iter()
                 .filter(up)

@@ -169,12 +169,11 @@ fn broken_worktree_on(f: Fake) -> Fake {
 }
 
 fn held_worktree(name: &str) -> (drover::Ctx, FakeShed, Fake) {
-    held_worktree_at(ctx(&tmpdir(name), CONFIG))
+    held_worktree_at(ctx(&tmpdir(name), CONFIG), broken_worktree())
 }
 
-fn held_worktree_at(c: drover::Ctx) -> (drover::Ctx, FakeShed, Fake) {
+fn held_worktree_at(c: drover::Ctx, r: Fake) -> (drover::Ctx, FakeShed, Fake) {
     let sh = FakeShed::attached(&c);
-    let r = broken_worktree();
     assert_eq!(run(&c, &r, &["queue", "sendmeter", "add", "12", "13"]).0, 0);
     for m in [0, 5, 10] {
         assert_eq!(run(&at(&c, m), &r, &["spawn", "sendmeter", "12", "impl"]).0, 1);
@@ -247,7 +246,7 @@ fn live(updated: &str) -> Fake {
 fn a_held_issue_is_let_go_on_a_live_edit_the_backlog_cache_has_not_seen() {
     let c = ctx(&tmpdir("respawn-held-live"), CONFIG);
     edit(&c, "2026-11-28T21:40:50Z");
-    let (c, _sh, _r) = held_worktree_at(c);
+    let (c, _sh, _r) = held_worktree_at(c, broken_worktree());
     assert_eq!(kinds(&c, "start-held")[0].str("updated"), Some("2026-11-28T21:40:50Z"));
     run(&at(&c, 22), &live("2026-11-28T21:40:50Z"), &["drive"]);
     assert!(released(&c).is_empty(), "live equals the hold's: still held");
@@ -261,6 +260,23 @@ fn a_held_issue_is_let_go_on_a_live_edit_the_backlog_cache_has_not_seen() {
     let rel = released(&c);
     assert_eq!(rel.len(), 1, "{rel:?}");
     assert_eq!(rel[0].str("why"), Some("the issue changed"));
+}
+
+#[test]
+fn a_failed_live_read_after_a_hold_recorded_live_keeps_it_held() {
+    let c = ctx(&tmpdir("respawn-held-live-fail"), CONFIG);
+    edit(&c, "2026-11-28T21:40:50Z");
+    let (c, _sh, _r) = held_worktree_at(c, live("2026-11-30T12:39:42Z"));
+    assert_eq!(kinds(&c, "start-held")[0].str("updated"), Some("2026-11-30T12:39:42Z"));
+    let failed = broken_worktree_on(Fake::default().reply(LIVE, ""));
+    run(&at(&c, 22), &failed, &["drive"]);
+    assert!(
+        released(&c).is_empty(),
+        "a failed read with the cache unmoved releases nothing"
+    );
+    edit(&c, "2026-11-30T12:39:42Z");
+    run(&at(&c, 23), &failed, &["drive"]);
+    assert_eq!(released(&c).len(), 1, "the cache moved: the fallback sees the edit");
 }
 
 #[test]
