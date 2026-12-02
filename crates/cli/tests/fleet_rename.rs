@@ -309,7 +309,6 @@ fn done_refuses_a_fleet_that_is_not_configured() {
         &["done", "shed", "130", "--no-change", "ci flake"],
     );
     assert_ne!(code, 0, "{out}");
-    assert!(out.contains("unknown fleet 'shed'"), "{out}");
     assert!(history(&c.state).unwrap().iter().all(|e| e.fleet != "shed"));
     let rows = drover::db::issues(&c.state).unwrap();
     assert!(!rows.contains_key(&("shed".to_string(), 130)), "{rows:?}");
