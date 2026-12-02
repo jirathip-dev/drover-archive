@@ -288,3 +288,93 @@ fn a_screen_get_answers_304_to_its_etag() {
     assert_ne!(body3, body);
     assert!(body3.contains("change 7"), "{body3}");
 }
+
+fn ids(addr: SocketAddr, cookie: &str, path: &str, extra: &str) -> std::sync::mpsc::Receiver<(String, String)> {
+    let mut s = TcpStream::connect(addr).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    write!(s, "GET {path}/stream HTTP/1.1\r\nHost: {addr}\r\n{cookie}{extra}\r\n").unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut r, mut line, mut id) = (BufReader::new(s), String::new(), String::new());
+        while r.read_line(&mut line).unwrap_or(0) > 0 {
+            if let Some(i) = line.strip_prefix("id: ") {
+                id = i.trim_end().to_string();
+            } else if let Some(d) = line.strip_prefix("data: ") {
+                if tx.send((id.clone(), d.trim_end().to_string())).is_err() {
+                    return;
+                }
+            }
+            line.clear();
+        }
+    });
+    rx
+}
+
+fn next(rx: &std::sync::mpsc::Receiver<(String, String)>) -> (String, String) {
+    rx.recv_timeout(Duration::from_secs(30)).expect("no frame")
+}
+
+#[test]
+fn each_stream_frame_is_tagged_with_the_etag_a_get_returns_after_it() {
+    let b = board("hub-sse-id");
+    let p = "/screens/threads/t1";
+    let rx = ids(b.addr, &b.cookies[0], p, "");
+    let (id, first) = next(&rx);
+    assert!(first.contains(r#""op":"screen""#), "{first}");
+    settled_early_in_a_clock_window(&b);
+    let (_, tag, _) = get(&b, p, "");
+    assert_eq!(id, tag, "the first frame's id is the snapshot's ETag");
+    event(&b.c, 9);
+    let (id, delta) = next(&rx);
+    assert!(delta.contains("change 9"), "{delta}");
+    let (status, tag2, body) = get(&b, p, "");
+    assert!(status.contains("200") && body.contains("change 9"), "{status}");
+    assert_ne!(tag2, tag);
+    assert_eq!(id, tag2, "the event's id is the ETag a GET right after it returns");
+}
+
+#[test]
+fn a_reconnect_with_an_old_or_unknown_last_event_id_gets_a_whole_first_frame() {
+    let b = board("hub-last-event-id");
+    let p = "/screens/threads/t1";
+    for last in ["41", "\"0badb007.0000000000000001\"", "garbage"] {
+        let rx = ids(b.addr, &b.cookies[0], p, &format!("Last-Event-ID: {last}\r\n"));
+        let (id, first) = next(&rx);
+        assert!(first.contains(r#""op":"screen""#), "{last}: {first}");
+        assert!(id.starts_with('"') && id != last, "{last}: {id}");
+    }
+}
+
+#[test]
+fn a_stale_or_foreign_etag_gets_the_whole_screen() {
+    let b = board("hub-etag-foreign");
+    let (_, tag, body) = get(&b, "/screens/events", "");
+    for t in ["\"x\"", "\"0badb007.1\"", "*"] {
+        let (status, got, again) = get(&b, "/screens/events", &format!("If-None-Match: {t}\r\n"));
+        assert!(status.contains("200"), "{t}: {status}");
+        assert_eq!((got.as_str(), again.as_str()), (tag.as_str(), body.as_str()), "{t}");
+    }
+}
+
+#[test]
+fn a_restarted_serve_never_answers_304_to_a_tag_from_before() {
+    let b = board("hub-etag-restart");
+    let (_, old, body) = get(&b, "/screens/events", "");
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let c2 = b.c.clone();
+    std::thread::spawn(move || {
+        let sh = FakeShed::attached(&c2);
+        drover::serve::serve_on(&c2, &OnShed(Fake::default(), sh), l, false)
+    });
+    let (status, new, again) = fetch(
+        addr,
+        &b.cookies[0],
+        "/screens/events",
+        &format!("If-None-Match: {old}\r\n"),
+    );
+    assert!(status.contains("200"), "{status}");
+    assert_eq!(again, body, "same content");
+    assert_ne!(new, old, "a new boot never reuses a tag");
+    assert_ne!(new.split('.').next(), old.split('.').next(), "{old} {new}");
+}
