@@ -271,3 +271,46 @@ fn rename_onto_another_real_fleet_is_refused() {
     }
     assert!(history(&c.state).unwrap().iter().all(|e| e.fleet != "other"));
 }
+
+#[test]
+fn stray_target_rows_for_the_same_issue_yield_to_the_source() {
+    let (c, _sh) = fixture("rename-clash", true);
+    repo(&c, "shed");
+    append(
+        &c.state,
+        &Event::new(T + 1, "shed", Some(12), "fix-done", json!({"why": "ci flake"})),
+    )
+    .unwrap();
+    let rows = drover::db::issues(&c.state).unwrap();
+    assert_eq!(rows[&("shed".to_string(), 12)].state, "queued");
+    let (code, out) = run(&c, &Fake::default(), &["fleet", "rename", "sendmeter", "shed"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("stray rows under shed dropped, sendmeter's win: #12"),
+        "{out}"
+    );
+    let (code, out) = run(&c, &Fake::default(), &["fleet", "rename", "sendmeter", "shed", "--yes"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("UNIQUE"), "{out}");
+    let rows = drover::db::issues(&c.state).unwrap();
+    assert_eq!(rows[&("shed".to_string(), 12)].state, "merged", "{rows:?}");
+    assert!(rows.iter().all(|(k, s)| k.0 == "shed" && s.fleet == "shed"));
+    let evs = history(&c.state).unwrap();
+    let renamed = evs.iter().rfind(|e| e.kind == "fleet-renamed").unwrap();
+    assert_eq!(renamed.data["dropped"], json!([12]), "{renamed:?}");
+}
+
+#[test]
+fn done_refuses_a_fleet_that_is_not_configured() {
+    let (c, _sh) = fixture("done-unknown", true);
+    let (code, out) = run(
+        &c,
+        &Fake::default(),
+        &["done", "shed", "130", "--no-change", "ci flake"],
+    );
+    assert_ne!(code, 0, "{out}");
+    assert!(out.contains("unknown fleet 'shed'"), "{out}");
+    assert!(history(&c.state).unwrap().iter().all(|e| e.fleet != "shed"));
+    let rows = drover::db::issues(&c.state).unwrap();
+    assert!(!rows.contains_key(&("shed".to_string(), 130)), "{rows:?}");
+}
