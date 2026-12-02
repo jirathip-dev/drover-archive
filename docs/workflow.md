@@ -72,8 +72,7 @@ flowchart TD
     h5["trim"] --> h6
     h6["jobs"] --> h7
     h7["soak"] --> h8
-    h8["hotspots"] --> h9
-    h9["compact"]
+    h8["compact"]
     d0["look, repair"] --> d1
     d1["closed issues"] --> d2
     d2["PR reads, gates, steps"] --> d3

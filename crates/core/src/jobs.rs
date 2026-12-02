@@ -404,8 +404,14 @@ fn file(
         Trigger::Hand { by } => by,
         Trigger::Tick => None,
     };
-    let mut d = json!({"job": name, "role": job.role, "title": title});
+    let mark = ["architect", "design"].contains(&job.role.as_str());
+    let mut d = json!({"job": name, "title": title});
     let mut op = crate::queue::op("add", &[n], job.queue == Place::Top, None, None, None);
+    if mark {
+        op.put(&job.role, json!(true));
+    } else {
+        d.put("role", json!(job.role));
+    }
     if let Some(by) = by {
         d.put("by", json!(by));
         op.put("by", json!(by));
@@ -413,15 +419,16 @@ fn file(
     append(&ctx.state, &Event::new(ctx.now, fleet, Some(n), "job-filed", d))?;
     writeln!(out, "{}", crate::queue_change(ctx, cfg, fleet, op, by.map(|_| "web"))?)?;
     let o = crate::spawn::Opts::default();
-    let confirmed =
-        match (job.queue == Place::Top).then(|| crate::spawn::spawn(ctx, cfg, r, out, (fleet, n, &job.role), &o)) {
-            Some(Err(e)) if e.downcast_ref::<crate::gate::Refusal>().is_some() => {
-                writeln!(out, "{fleet}#{n} stays queued; drive starts it as {}: {e}", job.role)?;
-                true
-            }
-            Some(res) => res?,
-            None => true,
-        };
+    let confirmed = match (job.queue == Place::Top && !mark)
+        .then(|| crate::spawn::spawn(ctx, cfg, r, out, (fleet, n, &job.role), &o))
+    {
+        Some(Err(e)) if e.downcast_ref::<crate::gate::Refusal>().is_some() => {
+            writeln!(out, "{fleet}#{n} stays queued; drive starts it as {}: {e}", job.role)?;
+            true
+        }
+        Some(res) => res?,
+        None => true,
+    };
     Ok(Ran::Filed { issue: n, confirmed })
 }
 

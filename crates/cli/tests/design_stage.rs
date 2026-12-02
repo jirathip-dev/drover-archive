@@ -996,7 +996,7 @@ fn an_architect_lane_that_errors_with_no_commit_over_an_unrelated_adr_folder_rai
 }
 
 #[test]
-fn a_hotspots_issues_architect_brief_carries_the_hot_files_playbook_and_profiles_sync_writes_it() {
+fn the_architect_brief_carries_the_hot_files_playbook_and_profiles_sync_writes_it() {
     let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let claude = "\n[fleet.sendmeter.role.architect]\nharness = \"claude\"\nprofile = \"fleet-architect\"\n";
     let (c, _sh) = setup("architect-hotspots", claude);
@@ -1013,28 +1013,6 @@ fn a_hotspots_issues_architect_brief_carries_the_hot_files_playbook_and_profiles
     for want in classes {
         assert!(synced.contains(want), "role.md lacks {want:?}");
     }
-    let (c, _sh) = setup("architect-hotspots-brief", ARCHITECT);
-    assert_eq!(
-        run(
-            &c,
-            &Fake::default(),
-            &["queue", "sendmeter", "add", "12", "--architect"]
-        )
-        .0,
-        0
-    );
-    let title = r#"{"title":"hotspots: sendmeter week of 2026-11-09","body":"b"}"#;
-    let base = fake(&c, HEAD);
-    let r = Both(adr(&c, HEAD).reply("gh issue view", title), &base);
-    drive(&c, &r);
-    let b = brief(&c);
-    for want in classes {
-        assert!(b.contains(want), "brief lacks {want:?}\n{b}");
-    }
-    assert!(
-        b.contains("- This is a hotspots issue: convert each file it lists"),
-        "{b}"
-    );
     let (c, _sh) = setup("architect-plain-brief", ARCHITECT);
     assert_eq!(
         run(
@@ -1047,7 +1025,10 @@ fn a_hotspots_issues_architect_brief_carries_the_hot_files_playbook_and_profiles
     );
     let base = fake(&c, HEAD);
     drive(&c, &Both(adr(&c, HEAD), &base));
-    assert!(!brief(&c).contains("This is a hotspots issue"), "{}", brief(&c));
+    let b = brief(&c);
+    for want in classes {
+        assert!(b.contains(want), "brief lacks {want:?}\n{b}");
+    }
 }
 
 fn beacon(c: &drover::Ctx, sh: &FakeShed, role: &str) -> String {
