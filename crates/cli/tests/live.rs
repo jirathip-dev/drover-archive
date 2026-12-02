@@ -77,15 +77,10 @@ fn drain(s: &mut TcpStream, ms: u64) -> String {
 }
 
 fn status(s: &mut TcpStream) -> String {
-    let (end, mut out, mut b) = (Instant::now() + Duration::from_secs(15), vec![], vec![0u8; 4_096]);
-    while Instant::now() < end && !out.windows(2).any(|w| w == b"\r\n") {
-        match s.read(&mut b) {
-            Ok(0) => break,
-            Ok(n) => out.extend_from_slice(&b[..n]),
-            Err(_) => {}
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
+    s.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(&*s), &mut line).unwrap();
+    line
 }
 
 #[test]

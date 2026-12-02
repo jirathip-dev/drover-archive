@@ -131,7 +131,6 @@ crates/cli/tests/live.rs: Instant::now( #4
 crates/cli/tests/live.rs: Instant::now( #5
 crates/cli/tests/live.rs: SystemTime::now( #1
 crates/cli/tests/live.rs: thread::sleep( #1
-crates/cli/tests/live.rs: thread::sleep( #2
 crates/cli/tests/orchestrator_adopt.rs: thread::sleep( #1
 crates/cli/tests/orchestrator_cold_start.rs: Instant::now( #1
 crates/cli/tests/orchestrator_cold_start.rs: Instant::now( #2
