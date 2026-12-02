@@ -1463,3 +1463,51 @@ fn two_fleets_admit_their_spawns_on_different_hosts_at_once() {
         "{on:?}\n{out}\n{beta}"
     );
 }
+
+fn slot_holders(c: &drover::Ctx, fleet: &str, n: u64) -> String {
+    let (code, out) = run(c, &fake(80), &["waiting", fleet]);
+    assert_eq!(code, 0, "{out}");
+    out.lines()
+        .filter(|l| l.contains(&format!("#{n}")) || l.contains("spawn slot"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn a_start_refused_on_every_pass_never_holds_the_next_start() {
+    let names = ["sendmeter", "b", "c", "d", "e"];
+    let (c, sh) = fleets("kicks-2167-live", &names, 6, 1);
+    assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "2", "3"]).0, 0);
+    let wt = c.worktrees.join("sendmeter/issue-1");
+    sh.lane("someone", "working", wt.join("src").to_str().unwrap());
+    for _ in 0..2 {
+        let r = fake(80);
+        let (code, out) = run(&c, &r, &["drive", "sendmeter"]);
+        assert_eq!(code, 0, "{out}");
+        assert_eq!(launched(&r, 1), 1, "{out}");
+        assert!(launched(&r, 2) == 1 || marker(&c, 2).is_some(), "{out}");
+        assert!(marker(&c, 1).is_some(), "{out}");
+        let (code, out) = run(&c, &fake(80), &["kick", "sendmeter", "1", "--why", "drive", "--now"]);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("LANE_LIVE"), "{out}");
+        assert!(marker(&c, 1).is_none(), "{out}");
+        assert!(!slot_holders(&c, "sendmeter", 3).contains("spawn-sendmeter-1.pending"));
+    }
+    fail_kick(&c, &broken(Fake::default()), "sendmeter", 2);
+    assert!(marker(&c, 2).is_none());
+}
+
+#[test]
+fn two_starts_of_one_fleet_run_at_once_on_a_host_and_a_third_waits() {
+    let (c, _sh) = fleet("kicks-2167-two", 6, 3);
+    let r = fake(80);
+    let d = pass(&c, &r);
+    assert_eq!((launched(&r, 1), launched(&r, 2), launched(&r, 3)), (1, 1, 0), "{d}");
+    assert!(marker(&c, 1).is_some() && marker(&c, 2).is_some(), "{d}");
+    let third = act(&d, 3);
+    assert_eq!(third["code"], "SPAWN_PENDING", "{d}");
+    assert!(
+        third["words"].as_str().unwrap().starts_with("waiting for a spawn slot"),
+        "{d}"
+    );
+}
