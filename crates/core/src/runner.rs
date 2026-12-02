@@ -594,7 +594,8 @@ fn mark(dev: u64) -> Option<std::path::PathBuf> {
 
 fn home_disk() -> Option<u64> {
     use std::os::unix::fs::MetadataExt;
-    Some(std::fs::metadata(crate::config::env_os("HOME")?).ok()?.dev())
+    static DEV: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *DEV.get_or_init(|| Some(std::fs::metadata(crate::config::env_os("HOME")?).ok()?.dev()))
 }
 
 fn is_sick(l: &Limits, dev: u64) -> bool {
