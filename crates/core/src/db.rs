@@ -736,6 +736,8 @@ pub fn rename_fleet(
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let q = "UPDATE events SET fleet = ?2, json = json_set(json, '$.fleet', ?2) WHERE fleet = ?1";
         let n = tx.execute(q, params![old, new])?;
+        let q = "DELETE FROM states WHERE fleet = ?2 AND issue IN (SELECT issue FROM states WHERE fleet = ?1)";
+        tx.execute(q, params![old, new])?;
         for t in ["states", "asks"] {
             let q = format!("UPDATE {t} SET fleet = ?2, json = json_set(json, '$.fleet', ?2) WHERE fleet = ?1");
             tx.execute(&q, params![old, new])?;

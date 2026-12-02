@@ -760,7 +760,7 @@ enum ConfigCmd {
 #[derive(Subcommand)]
 enum FleetCmd {
     #[command(
-        about = "Owner only (a run card): move a paused fleet's queue, history, asks, secrets and state files to a new name"
+        about = "Owner only (a run card): move a paused fleet's queue, history, asks, secrets and state files to a new name; stray rows already under the new name for its issues are dropped, its own win"
     )]
     Rename {
         old: String,
@@ -1915,6 +1915,8 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     issue,
                     no_change,
                 } => {
+                    let fleet = crate::rename::current(&ctx.state, &fleet);
+                    cfg.fleet(&fleet)?;
                     let e = Event::new(ctx.now, &fleet, Some(issue), "fix-done", json!({"why": no_change}));
                     emit(&ctx.state, &cfg, e)?;
                     writeln!(out, "recorded {fleet}#{issue} fix-done: {no_change}")?;
