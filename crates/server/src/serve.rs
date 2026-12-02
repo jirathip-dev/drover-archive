@@ -2449,7 +2449,7 @@ impl<'a> Server<'a> {
                 (s.up, s.seen, s.idle, s.mem, s.swap) = (true, now, hs.cpu_idle, hs.free_mem_gb, hs.swapout);
                 ((s.disk, s.disk_total), s.mem_total) = (host::df(r).unzip(), hs.mem_total_gb);
                 let all = crate::session::live_on(r).unwrap_or_default();
-                s.top = host::top(r, &all);
+                s.top = hs.top_mem.clone();
                 let mut by: BTreeMap<String, Vec<&crate::session::Session>> = BTreeMap::new();
                 for (a, label) in all.iter().filter_map(|a| {
                     Some((

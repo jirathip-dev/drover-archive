@@ -76,9 +76,7 @@ fn wedged() -> Wedged {
                 "herdr status",
                 "client:\n  version: 0.9.5\n\nserver:\n  status: running\n  version: 0.9.5\n",
             )
-            .reply("sysctl -n vm.loadavg", "{ 0.4 1 1 }")
-            .reply("sysctl -n hw.ncpu", "4")
-            .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n"),
+            .pressure("1\n"),
     )
 }
 

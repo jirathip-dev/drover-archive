@@ -391,10 +391,7 @@ fn a_lane_on_a_signed_out_account_moves_to_a_ready_one_with_its_work_saved_and_t
 
     let f13 = acp_fake(&["true"])
         .reply("gh issue view 13", r#"{"title":"Next","body":"AC: it works"}"#)
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n");
+        .pressure("1\n");
     let (code, out) = run(&later(&c, 200), &b.cli(&f13), &["spawn", "sendmeter", "13", "impl"]);
     assert_eq!(code, 0, "the host takes new lanes on a ready account: {out}");
     let start = f13

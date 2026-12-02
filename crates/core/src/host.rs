@@ -1,9 +1,10 @@
 use crate::config::Limits;
 use crate::runner::{ok, Runner};
 use crate::session::Session;
+use crate::shed::proto::Proc;
 use anyhow::Result;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const SPARE: &[&str] = &["shed", "drover", "launchd"];
 
@@ -136,32 +137,12 @@ pub fn jam_line((readers, agent): &(Vec<Stuck>, Option<Stuck>)) -> String {
     )
 }
 
-/// The MB each agent's processes hold (those whose cwd is inside the agent's cwd).
+/// The MB each agent's process tree holds (`terminal.procs`).
 pub fn held(r: &dyn Runner, agents: &[&Session]) -> Vec<u64> {
-    let (ps, rss) = (cwds(r), stdout(r, "ps", &["-axo", "pid=,rss="]).unwrap_or_default());
-    let rss: std::collections::BTreeMap<&str, &str> = rss.lines().filter_map(|l| l.trim().split_once(' ')).collect();
-    let kb = |pid: &str| rss.get(pid)?.trim().parse::<u64>().ok();
-    let mb = |a: &&Session| inside(&ps, &a.cwd).iter().filter_map(|p| kb(&p.0)).sum::<u64>() / 1024;
+    let mb = |a: &&Session| crate::shed::procs(r, &a.name).map_or(0, |ps| ps.iter().map(|p| p.rss_mb).sum());
     agents.iter().map(mb).collect()
 }
 
-/// The top 3 memory users by footprint (`top`) as `mem command (owner)`: `lane <agent>` when inside a live agent's cwd, else `other`; a virtual machine is `mem VM (colima)` (no nested brackets).
-pub fn top(r: &dyn Runner, agents: &[Session]) -> Vec<String> {
-    let (ps, out) = (cwds(r), stdout(r, "top", &TOP).unwrap_or_default());
-    let row = |l: &str| {
-        let (pid, w) = l.trim().split_once(' ')?;
-        let (cmd, mem) = w.trim().rsplit_once(' ')?;
-        let cwd = Path::new(ps.iter().find(|p| p.0 == pid).map_or("\0", |p| &p.2));
-        let lane = agents.iter().find(|a| cwd.starts_with(&a.cwd));
-        if l.contains("Virtua") || l.contains("qemu") {
-            return Some(format!("{mem} VM (colima)"));
-        }
-        let owner = lane.map_or("other".into(), |a| format!("lane {}", a.name));
-        Some(format!("{mem} {} ({owner})", cmd.trim()))
-    };
-    out.split_once("MEM")
-        .map_or(vec![], |(_, t)| t.lines().filter_map(row).collect())
-}
 /// The MB `ps` sees per group, never per PID: lanes (a harness's process), CI/Colima, browsers, drover, other.
 pub fn groups(r: &dyn Runner) -> [u64; 5] {
     const G: [&str; 3] = ["colima qemu lima virtualiz", "chrom safari firefox", "herd drover"];
@@ -175,151 +156,83 @@ pub fn groups(r: &dyn Runner) -> [u64; 5] {
     }
     kb.map(|k| k / 1024)
 }
-const TOP: [&str; 8] = ["-l", "1", "-o", "mem", "-stats", "pid,command,mem", "-n", "3"];
 
 #[derive(Debug, Default, Clone)]
 pub struct Host {
     /// normal | warn | critical
     pub pressure: Option<String>,
     pub swapout: Option<f64>,
-    /// `vm_stat`'s swap-out count since boot.
+    /// Pages swapped out since boot (`machine.stats`).
     pub swap_count: Option<f64>,
     /// The median of the last `WINDOW` swap-out samples (`window`); the gate reads this, not one spike.
     pub swap_median: Option<f64>,
-    /// Percent of the CPUs idle over a 1 s `iostat` (`vmstat` on Linux), drover's own processes counted idle.
+    /// Percent of the CPUs idle by the 1-minute load, drover's own processes counted idle.
     pub cpu_idle: Option<f64>,
-    /// `vm_stat` free + inactive pages, in GB.
+    /// Memory available without swapping, in GB.
     pub free_mem_gb: Option<f64>,
     /// The memory size in GB.
     pub mem_total_gb: Option<f64>,
     /// Percent of the CPUs drover's own processes use.
     pub own_cpu: Option<f64>,
-    /// Drover's own processes by subcommand (`drive`, `serve`, …; `cp` for their copies), each in percent of one core.
+    /// Drover's own processes by subcommand (`drive`, `serve`, …), each in percent of one core.
     pub own_procs: BTreeMap<String, f64>,
-    /// The 3 busiest processes drover did not start, `name cpu%`.
+    /// The 3 busiest processes no terminal holds and drover did not start, `name cpu%`.
     pub top: Vec<String>,
-    /// The probe tools the shell could not find.
-    pub missing: Vec<String>,
+    /// The 3 largest memory users as `mem command (owner)`: `lane <terminal>` or `other`; a virtual machine is `mem VM (colima)`.
+    pub top_mem: Vec<String>,
+    /// Why there are no numbers: shed's error.
+    pub unknown: Option<String>,
 }
 
-impl Host {
-    /// The first of `tools` the sample could not find, as `<tool> not found`.
-    pub fn not_found(&self, tools: &[&str]) -> Option<String> {
-        let tool = self.missing.iter().find(|m| tools.contains(&m.as_str()));
-        tool.map(|t| format!("{t} not found"))
-    }
+fn num(n: u64) -> f64 {
+    f64::from(u32::try_from(n).unwrap_or(u32::MAX))
 }
 
-fn procs(ps: &str) -> Vec<(u64, u64, f64, String)> {
-    let row = |l: &str| {
-        let mut w = l.split_whitespace();
-        let (pid, parent, cpu) = (
-            w.next()?.parse::<u64>().ok()?,
-            w.next()?.parse::<u64>().ok()?,
-            w.next()?,
-        );
-        let comm = w.collect::<Vec<_>>().join(" ");
-        let name = comm.rsplit('/').next().unwrap_or_default().to_string();
-        Some((pid, parent, cpu.parse::<f64>().ok()?, name))
-    };
-    ps.lines().filter_map(row).collect()
+fn name(cmd: &str) -> &str {
+    let exe = cmd.split_whitespace().next().unwrap_or_default();
+    exe.rsplit('/').next().unwrap_or(exe)
 }
-const PS: [&str; 2] = ["-Ao", "pid=,ppid=,pcpu=,comm="];
 
-/// Per lane (`dirs` holds its process's or an ancestor's cwd): its % of the host's CPUs and `n × busiest`.
-pub fn lane_cpu(r: &dyn Runner, dirs: &BTreeMap<PathBuf, String>) -> Vec<(String, f64, String)> {
-    let cpus = stdout(r, "sysctl", &["-n", "hw.ncpu"]).or_else(|| stdout(r, "nproc", &[]));
-    let Some(cpus) = cpus.and_then(|s| s.trim().parse::<f64>().ok()).filter(|n| *n > 0.0) else {
+/// Each process of `b`'s % of one core between reads `a` and `b`, `gap` s apart: the CPU time it gained since `a` (all of it when it started between them).
+pub fn shares(a: &[Proc], b: &[Proc], gap: u64) -> Vec<f64> {
+    let per = num(gap.max(1).saturating_mul(10));
+    let was = |p: &Proc| a.iter().find(|q| q.pid == p.pid && p.elapsed_s >= q.elapsed_s);
+    let used = |p: &Proc| p.cpu_ms.saturating_sub(was(p).map_or(0, |q| q.cpu_ms));
+    b.iter().map(|p| num(used(p)) / per).collect()
+}
+
+/// Per lane in `agents` with CPU in use: its % of the host's CPUs over two `terminal.procs` reads `cpu_sample_secs` apart and `n × busiest`, busiest first.
+pub fn lane_cpu(r: &dyn Runner, agents: &std::collections::BTreeSet<String>) -> Vec<(String, f64, String)> {
+    let cpus = crate::shed::stats(r, 0).map(|s| s.now.cpus).unwrap_or(0);
+    if cpus == 0 || agents.is_empty() {
         return vec![];
-    };
-    let ps = procs(&stdout(r, "ps", &PS).unwrap_or_default());
-    let cwd: BTreeMap<u64, String> = cwds(r)
-        .into_iter()
-        .filter_map(|p| Some((p.0.parse().ok()?, p.2)))
-        .collect();
-    let parent: BTreeMap<u64, u64> = ps.iter().map(|p| (p.0, p.1)).collect();
-    let lane = |pid: u64| {
-        let up = std::iter::successors(Some(pid), |p| parent.get(p).copied().filter(|q| *q > 1)).take(64);
-        up.filter_map(|p| cwd.get(&p))
-            .find_map(|c| Path::new(c).ancestors().find_map(|d| dirs.get(d)))
-    };
-    let mut by = BTreeMap::<&String, BTreeMap<&str, (usize, f64)>>::new();
-    for (pid, _, cpu, name) in ps.iter().filter(|p| p.2 > 0.0) {
-        if let Some(l) = lane(*pid) {
-            let n = by.entry(l).or_default().entry(name).or_default();
-            *n = (n.0 + 1, n.1 + cpu);
-        }
     }
-    let mut out: Vec<_> = (by.into_iter())
-        .map(|(l, names)| {
-            let top = names.iter().max_by(|a, b| a.1 .1.total_cmp(&b.1 .1));
-            let top = top.map_or(String::new(), |(n, (k, _))| format!("{k} × {n}"));
-            let sum: f64 = names.values().map(|v| v.1).sum();
-            (l.clone(), (sum / cpus).min(100.0), top)
-        })
+    let gap = r.limits().cpu_sample_secs;
+    let first: Vec<_> = (agents.iter())
+        .map(|a| crate::shed::procs(r, a).unwrap_or_default())
         .collect();
+    r.sleep(gap);
+    let lane = |(a, before): (&String, Vec<Proc>)| {
+        let now = crate::shed::procs(r, a).ok()?;
+        let cpu = shares(&before, &now, gap);
+        let mut by = BTreeMap::<&str, (usize, f64)>::new();
+        for (p, c) in now.iter().zip(&cpu).filter(|x| *x.1 > 0.0) {
+            let n = by.entry(name(&p.command)).or_default();
+            *n = (n.0 + 1, n.1 + c);
+        }
+        let top = by.iter().max_by(|x, y| x.1 .1.total_cmp(&y.1 .1));
+        let top = top.map_or(String::new(), |(n, (k, _))| format!("{k} × {n}"));
+        let sum: f64 = cpu.iter().sum();
+        (sum > 0.0).then(|| (a.clone(), (sum / num(cpus)).min(100.0), top))
+    };
+    let mut out: Vec<_> = agents.iter().zip(first).filter_map(lane).collect();
     out.sort_by(|a, b| b.1.total_cmp(&a.1));
     out
-}
-
-fn own_cpus(ps: &str, args: &str) -> (f64, Vec<String>, BTreeMap<String, f64>) {
-    let procs = procs(ps);
-    let ours: Vec<u64> = (procs.iter().filter(|p| p.3 == "drover")).map(|p| p.0).collect();
-    let (own, mut other): (Vec<_>, Vec<_>) =
-        (procs.iter()).partition(|p| ours.contains(&p.0) || p.3 == "cp" && ours.contains(&p.1));
-    other.sort_by(|a, b| b.2.total_cmp(&a.2));
-    let top = other.iter().take(3).map(|p| format!("{} {:.0}%", p.3, p.2)).collect();
-    let verb: BTreeMap<u64, &str> = (args.lines())
-        .filter_map(|l| {
-            let mut w = l.split_whitespace();
-            Some((w.next()?.parse().ok()?, w.nth(1).unwrap_or("drover")))
-        })
-        .collect();
-    let mut each = BTreeMap::<String, f64>::new();
-    for p in &own {
-        let name = if p.3 == "cp" {
-            "cp"
-        } else {
-            verb.get(&p.0).copied().unwrap_or("drover")
-        };
-        *each.entry(name.to_string()).or_default() += p.2;
-    }
-    (own.iter().map(|p| p.2 / 100.0).sum(), top, each)
 }
 
 fn stdout(r: &dyn Runner, prog: &str, args: &[&str]) -> Option<String> {
     ok(r, prog, args).ok()
 }
-
-fn field(s: &str, name: &str) -> Option<f64> {
-    let line = s.lines().find(|l| l.trim_start().starts_with(name))?;
-    line.split(':').nth(1)?.trim().trim_end_matches('.').parse().ok()
-}
-
-fn mem_gb(s: &str) -> Option<f64> {
-    let page: f64 = s
-        .split("page size of ")
-        .nth(1)?
-        .split_whitespace()
-        .next()?
-        .parse()
-        .ok()?;
-    Some((field(s, "Pages free:")? + field(s, "Pages inactive:")?) * page / 1_073_741_824.0)
-}
-
-const PROBES: [&[&str]; 11] = [
-    &["sysctl", "-n", "kern.memorystatus_vm_pressure_level"],
-    &["vm_stat"],
-    &["iostat", "-n", "0", "-c", "2", "-w", "1"],
-    &["sysctl", "-n", "hw.ncpu"],
-    &["ps", "-Ao", "pid=,ppid=,pcpu=,comm="],
-    &["sysctl", "-n", "hw.memsize"],
-    &["vmstat", "1", "2"],
-    &["nproc"],
-    &["grep", "MemAvailable", "/proc/meminfo"],
-    &["grep", "MemTotal", "/proc/meminfo"],
-    &["ps", "-Ao", "pid=,args="],
-];
 
 fn level(s: &str) -> Option<String> {
     match s.trim() {
@@ -331,12 +244,6 @@ fn level(s: &str) -> Option<String> {
     .map(String::from)
 }
 
-fn idle_column(s: &str) -> Option<f64> {
-    let head = s.lines().rfind(|l| l.split_whitespace().any(|w| w == "id"))?;
-    let i = head.split_whitespace().position(|w| w == "id")?;
-    s.lines().last()?.split_whitespace().nth(i)?.parse().ok()
-}
-
 /// This host's own `Sample` for its frame, with no process started: its CPU idle and its memory pressure.
 pub fn own() -> Option<crate::link::frame::Sample> {
     Some(crate::link::frame::Sample {
@@ -346,51 +253,63 @@ pub fn own() -> Option<crate::link::frame::Sample> {
     })
 }
 
-/// Sample the host in one `sh -c` (no sleep; `pace` turns the swap-out count into a rate).
+/// The host's numbers from its shed (`machine.stats` with the 3 busiest processes; `pace` turns the swap-out count into a rate).
 pub fn sample(r: &dyn Runner) -> Host {
-    let lines: Vec<String> = (PROBES.iter())
-        .map(|p| {
-            crate::hosts::quote(
-                p.first().copied().unwrap_or_default(),
-                &crate::runner::argv(p.get(1..).unwrap_or_default()),
-            )
-        })
+    of(crate::shed::stats(r, 3))
+}
+
+/// The host's numbers from a `machine.stats` answer; `unknown` holds shed's error.
+pub fn of(stats: Result<crate::shed::proto::MachineStats>) -> Host {
+    stats.map_or_else(
+        |e| Host {
+            unknown: Some(format!("shed machine.stats: {e:#}")),
+            ..Host::default()
+        },
+        |s| numbers(&s),
+    )
+}
+
+fn numbers(s: &crate::shed::proto::MachineStats) -> Host {
+    let n = &s.now;
+    let cpus = (n.cpus > 0).then(|| num(n.cpus));
+    let ours: Vec<i32> = (s.top_cpu.iter().filter(|p| name(&p.command) == "drover"))
+        .map(|p| p.pid)
         .collect();
-    let ran = crate::snapshot::exits(r, &lines);
-    let missing: Vec<String> = (PROBES.iter().zip(&ran))
-        .filter(|(_, (_, code))| *code == Some(127))
-        .filter_map(|(p, _)| p.first().map(|t| (*t).to_string()))
-        .collect();
-    let mut outs = (ran.into_iter()).map(|(o, code)| o.filter(|_| code == Some(0)));
-    let mut next = || outs.next().flatten();
-    let (pressure, vm, iostat, ncpu, ps, size) = (next(), next(), next(), next(), next(), next());
-    let pressure = pressure.as_deref().and_then(level);
-    let vm = vm.unwrap_or_default();
-    let mut linux = || next().filter(|_| vm.is_empty()).unwrap_or_default();
-    let (vmstat, nproc, avail, total) = (linux(), linux(), linux(), linux());
-    let args = next().unwrap_or_default();
-    let word = |s: &str, n: usize| s.split_whitespace().nth(n)?.parse::<f64>().ok();
-    let idle = iostat.as_deref().and_then(idle_column).or_else(|| idle_column(&vmstat));
-    let ncpu = ncpu
-        .and_then(|s| s.trim().parse::<f64>().ok())
-        .or_else(|| word(&nproc, 0));
-    let (own, top, own_procs) = own_cpus(&ps.unwrap_or_default(), &args);
-    let own_cpu = ncpu.filter(|n| *n > 0.0).map(|n| own * 100.0 / n);
-    let cpu_idle = idle.map(|i| (i + own_cpu.unwrap_or(0.0)).min(100.0));
-    let size = size
-        .and_then(|s| s.trim().parse::<f64>().ok())
-        .map(|b| b / 1_073_741_824.0);
-    let size = size.or_else(|| Some(word(&total, 1)? / 1_048_576.0));
+    let (own, other): (Vec<&Proc>, Vec<&Proc>) =
+        (s.top_cpu.iter()).partition(|p| ours.contains(&p.pid) || name(&p.command) == "cp" && ours.contains(&p.ppid));
+    let mut own_procs = BTreeMap::<String, f64>::new();
+    for p in &own {
+        let verb = if ours.contains(&p.pid) {
+            p.command.split_whitespace().nth(1).unwrap_or("drover")
+        } else {
+            "cp"
+        };
+        *own_procs.entry(verb.into()).or_default() += num(p.cpu_pct);
+    }
+    let own_cpu = cpus.map(|c| own_procs.values().sum::<f64>() / c);
+    let free = (other.iter()).filter(|p| p.terminal.is_none());
+    let mem = |p: &Proc| {
+        let mb = format!("{}M", p.rss_mb);
+        if ["Virtua", "qemu"].iter().any(|v| p.command.contains(v)) {
+            return format!("{mb} VM (colima)");
+        }
+        let owner = p.terminal.as_ref().map_or("other".into(), |t| format!("lane {t}"));
+        format!("{mb} {} ({owner})", name(&p.command))
+    };
+    let gb = |mb: u64| (mb > 0).then(|| num(mb) / 1024.0);
     Host {
-        pressure,
-        swap_count: field(&vm, "Swapouts:"),
-        cpu_idle,
-        free_mem_gb: mem_gb(&vm).or_else(|| Some(word(&avail, 1)? / 1_048_576.0)),
-        mem_total_gb: size,
+        pressure: n.mem_level.map(|l| format!("{l:?}").to_lowercase()),
+        swap_count: Some(num(n.swap_out_pages)),
+        cpu_idle: own_cpu.map(|o| (100.0 * (1.0 - n.load_per_cpu) + o).clamp(0.0, 100.0)),
+        free_mem_gb: gb(n.mem_free_mb),
+        mem_total_gb: gb(n.mem_total_mb),
         own_cpu,
         own_procs,
-        top,
-        missing,
+        top: free
+            .take(3)
+            .map(|p| format!("{} {}%", name(&p.command), p.cpu_pct))
+            .collect(),
+        top_mem: s.top_mem.iter().take(3).map(mem).collect(),
         ..Host::default()
     }
 }

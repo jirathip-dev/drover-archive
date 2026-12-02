@@ -164,6 +164,9 @@ fn hold_with_every_slot_taken_gives_up_with_75_and_the_reason() {
 #[test]
 fn hold_on_a_host_over_its_admission_limits_gives_up_with_75_and_the_reason() {
     let d = host_with("min_cpu_idle = 101.0\nmin_free_gb = 0.0\nmin_free_mem_gb = 0.0\n", "");
+    let sh = common::fake_shed::FakeShed::new();
+    let cfg = std::fs::read_to_string(d.join("fleet.toml")).unwrap();
+    std::fs::write(d.join("fleet.toml"), sh.config(&cfg)).unwrap();
     let why = refused(&d);
     assert!(why.contains("HOST_BUSY") && why.contains("cpu idle"), "{why}");
     assert_eq!(tickets(&d), <[drover::heavy::Ticket; 0]>::default());

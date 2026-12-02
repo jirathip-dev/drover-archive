@@ -43,10 +43,7 @@ fn lane_at(name: &str, live: bool, pr: Option<&str>, head: Option<&str>) -> (dro
     }
     let mut r = Fake::default()
         .reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
+        .pressure("1\n")
         .reply("gh issue view 12", r#"{"title":"t","body":"b"}"#);
     if let Some(pr) = pr {
         let head: serde_json::Value = serde_json::from_str(pr).unwrap();
@@ -468,8 +465,7 @@ fn a_working_lane_that_hibernated_and_died_is_respawned_after_a_false_failed_sta
 fn done_from_an_asleep_lane_on_a_busy_host_is_still_a_card_after_the_nudge_window() {
     let (c, r, sh) = lane("turn-done-asleep", true, None);
     sh.set(LANE, |t| t["reported"] = json!({"state": "hibernated"}));
-    let p = "sysctl -n kern.memorystatus_vm_pressure_level";
-    let r = (0..40).fold(r, |r, _| r.once(p, 0, "4\n"));
+    let r = (0..40).fold(r, |r, _| r.pressure_once("4"));
     turn(&c, &r, &["done"]);
     drive(&c, &r);
     assert_eq!(typed(&sh, NUDGE), 0, "an asleep lane is not woken on a busy host");

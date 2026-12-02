@@ -18,10 +18,6 @@ fn shed_happy(c: &drover::Ctx) -> (FakeShed, Fake) {
     std::fs::write(&c.config, sh.config(base)).unwrap();
     let f = Fake::default()
         .reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
         .reply(&format!("git -C {} rev-list", w.display()), "0\n")
         .reply("git -C", "")
         .reply("gh issue view 12", r#"{"title":"t","body":"b"}"#);
@@ -50,26 +46,36 @@ fn assert_refused(c: &drover::Ctx, sh: &FakeShed, r: &Fake, extra: &[&str], code
     out
 }
 
-fn vm(pages: u64, swapouts: u64) -> String {
-    format!("Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: {pages}.\nPages inactive: {pages}.\nSwapouts: {swapouts}.\n")
+fn host(level: &str, swapouts: u64, free_mb: u64, idle: f64) -> serde_json::Value {
+    let mut v = common::fake_shed::load(idle);
+    (v["mem_level"], v["swap_out_pages"], v["mem_free_mb"]) = (json!(level), json!(swapouts), json!(free_mb));
+    v
 }
 
-fn pressed(config: &str, level: &str, prev: &str, swapouts: u64, pages: u64) -> (drover::Ctx, FakeShed, Fake) {
+fn busy(idle: f64, top: &[(i32, i32, u64, &str)]) -> serde_json::Value {
+    let mut v = common::fake_shed::load(idle);
+    v["top_cpu"] = (top.iter())
+        .map(|(pid, ppid, pct, cmd)| {
+            json!({"pid": pid, "ppid": ppid, "depth": 0, "cpu_pct": pct, "cpu_ms": 0, "rss_mb": 1, "elapsed_s": 60,
+                   "command": cmd, "own": false})
+        })
+        .collect();
+    v
+}
+
+fn pressed(config: &str, level: &str, prev: &str, swapouts: u64, free_mb: u64) -> (drover::Ctx, FakeShed, Fake) {
     let c = ctx(&tmpdir("host-pressure"), config);
     std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
     std::fs::write(c.state.with_file_name("swapouts"), prev).unwrap();
     std::fs::write(c.state.with_file_name("swapcount"), "999998 100").unwrap();
     let (sh, r) = shed_happy(&c);
-    let r = r
-        .once("sysctl -n kern.memorystatus_vm_pressure_level", 0, level)
-        .once("vm_stat", 0, &vm(pages, swapouts))
-        .once("vm_stat", 0, &vm(pages, swapouts));
+    sh.lock().stats = host(level, swapouts, free_mb, 100.0);
     (c, sh, r)
 }
 
 #[test]
 fn warn_pressure_alone_admits() {
-    let (c, sh, r) = pressed(CONFIG, "2", "0 0 0 0", 100, 98304);
+    let (c, sh, r) = pressed(CONFIG, "warn", "0 0 0 0", 100, 3072);
     let (exit, out) = spawn(&c, &r, &[]);
     assert_eq!(exit, 0, "warn with no swap-out, 3 GB free and idle CPU admits: {out}");
     assert!(sh.has("sendmeter-impl-12"), "the lane started");
@@ -77,7 +83,7 @@ fn warn_pressure_alone_admits() {
 
 #[test]
 fn critical_pressure_refuses_whatever_the_other_signals() {
-    let (c, sh, r) = pressed(CONFIG, "4", "0 0 0 0", 100, 98304);
+    let (c, sh, r) = pressed(CONFIG, "critical", "0 0 0 0", 100, 3072);
     let out = assert_refused(&c, &sh, &r, &[], "HOST_BUSY");
     assert!(out.contains("memory pressure critical"), "{out}");
     assert!(!out.contains("swap-out"), "{out}");
@@ -85,17 +91,17 @@ fn critical_pressure_refuses_whatever_the_other_signals() {
 
 #[test]
 fn swap_refuses_on_sustained_median_with_pressure_not_one_spike() {
-    let (c, sh, r) = pressed(CONFIG, "1", "0 0 0 0", 5100, 98304);
+    let (c, sh, r) = pressed(CONFIG, "normal", "0 0 0 0", 5100, 3072);
     assert_eq!(spawn(&c, &r, &[]).0, 0, "a spike with normal pressure admits");
     assert!(!r.called("sleep"), "the rate is from the count kept 2 s before");
     assert!(sh.has("sendmeter-impl-12"), "the lane started");
-    let (c, sh, r) = pressed(CONFIG, "2", "0 0 0 0", 5100, 98304);
+    let (c, sh, r) = pressed(CONFIG, "warn", "0 0 0 0", 5100, 3072);
     assert_eq!(spawn(&c, &r, &[]).0, 0, "a spike's median is low: warn admits");
     assert!(sh.has("sendmeter-impl-12"), "the lane started");
-    let (c, sh, r) = pressed(CONFIG, "1", "4000 5000 6000 3000", 5100, 98304);
+    let (c, sh, r) = pressed(CONFIG, "normal", "4000 5000 6000 3000", 5100, 3072);
     assert_eq!(spawn(&c, &r, &[]).0, 0, "sustained swap-out at normal pressure admits");
     assert!(sh.has("sendmeter-impl-12"), "the lane started");
-    let (c, sh, r) = pressed(CONFIG, "2", "4000 5000 6000 3000", 5100, 98304);
+    let (c, sh, r) = pressed(CONFIG, "warn", "4000 5000 6000 3000", 5100, 3072);
     let out = assert_refused(&c, &sh, &r, &[], "HOST_BUSY");
     assert!(
         out.contains("memory pressure warn; swap-out median 5000 pages/2s > 2000"),
@@ -108,7 +114,7 @@ fn swap_refuses_on_sustained_median_with_pressure_not_one_spike() {
 #[test]
 fn a_hosts_own_swapout_rate_wins_over_limits() {
     let own = format!("{CONFIG}\n[hosts.mini]\ntags = []\nswapout_rate = 6000.0\n");
-    let (c, sh, r) = pressed(&own, "2", "4000 5000 6000 3000", 5100, 98304);
+    let (c, sh, r) = pressed(&own, "warn", "4000 5000 6000 3000", 5100, 3072);
     let (exit, out) = spawn(&c, &r, &[]);
     assert_eq!(exit, 0, "a median of 5000 is under the host's own 6000: {out}");
     assert!(sh.has("sendmeter-impl-12"), "the lane started");
@@ -116,8 +122,8 @@ fn a_hosts_own_swapout_rate_wins_over_limits() {
 
 #[test]
 fn mem_low_refuses_at_normal_and_warn_pressure() {
-    for level in ["1", "2"] {
-        let (c, sh, r) = pressed(CONFIG, level, "0 0 0 0", 100, 32768);
+    for level in ["normal", "warn"] {
+        let (c, sh, r) = pressed(CONFIG, level, "0 0 0 0", 100, 1024);
         let out = assert_refused(&c, &sh, &r, &[], "MEM_LOW");
         assert!(out.contains("only 1.0 GB of memory free (floor 2 GB)"), "{out}");
     }
@@ -127,15 +133,12 @@ fn mem_low_refuses_at_normal_and_warn_pressure() {
 fn mem_low_under_the_floor() {
     let d = tmpdir("mem-low");
     let c = ctx(&d, CONFIG);
-    let vm = |pages: u64| {
-        format!("Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: {pages}.\nPages inactive: {pages}.\nSwapouts: 100.\n")
-    };
     let (sh, r) = shed_happy(&c);
-    let r = r.once("vm_stat", 0, &vm(32768)).once("vm_stat", 0, &vm(32768));
+    sh.lock().stats = host("normal", 100, 1024, 100.0);
     let out = assert_refused(&c, &sh, &r, &[], "MEM_LOW");
     assert!(out.contains("only 1.0 GB of memory free (floor 2 GB)"), "{out}");
     let (sh, r) = shed_happy(&c);
-    let r = r.once("vm_stat", 0, &vm(65536)).once("vm_stat", 0, &vm(98304));
+    sh.lock().stats = host("normal", 100, 3072, 100.0);
     assert_eq!(spawn(&c, &r, &[]).0, 0, "3 GB free admits");
     assert!(sh.has("sendmeter-impl-12"), "the lane started");
 }
@@ -162,22 +165,19 @@ fn disk_low_under_min_free_gb() {
 }
 
 #[test]
-fn cpu_idle_gates_admission_not_the_load_average() {
+fn cpu_idle_by_shed_s_load_per_cpu_gates_admission() {
     let c = ctx(&tmpdir("host-idle-ok"), CONFIG);
     let (sh, r) = shed_happy(&c);
-    let r = r
-        .once("sysctl -n vm.loadavg", 0, "{ 52.00 50.00 48.00 }\n")
-        .once("iostat", 0, &iostat(43));
+    sh.lock().stats = busy(43.0, &[]);
     let (exit, out) = spawn(&c, &r, &[]);
-    assert_eq!(exit, 0, "load 52 on 10 CPUs with 43% idle admits: {out}");
+    assert_eq!(exit, 0, "43% idle admits: {out}");
     assert!(sh.has("sendmeter-impl-12"), "the lane started");
     let c = ctx(&tmpdir("host-idle-low"), CONFIG);
     let (sh, r) = shed_happy(&c);
-    let ps = "  103     1 900.0 /usr/bin/rustc\n  104     1 120.0 /usr/libexec/fseventsd\n";
-    let r = r
-        .once("sysctl -n vm.loadavg", 0, "{ 3.00 3.00 3.00 }\n")
-        .once("iostat", 0, &iostat(5))
-        .reply("ps -Ao", ps);
+    sh.lock().stats = busy(
+        5.0,
+        &[(103, 1, 900, "/usr/bin/rustc"), (104, 1, 120, "/usr/libexec/fseventsd")],
+    );
     let out = assert_refused(&c, &sh, &r, &[], "HOST_BUSY");
     assert!(
         out.contains("cpu idle 5% < 15% (top: rustc 900%, fseventsd 120%)"),
@@ -189,15 +189,14 @@ fn cpu_idle_gates_admission_not_the_load_average() {
 fn a_hosts_own_cpu_and_memory_floor_wins_over_limits() {
     let own = "\n[hosts.mini]\ntags = []\nmin_cpu_idle = 3.0\nmin_free_mem_gb = 0.5\n";
     let c = ctx(&tmpdir("host-own-floor"), &format!("{CONFIG}{own}"));
-    let vm = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 32768.\nPages inactive: 32768.\nSwapouts: 100.\n";
     let (sh, r) = shed_happy(&c);
-    let r = r.once("iostat", 0, &iostat(5)).reply("vm_stat", vm);
+    sh.lock().stats = host("normal", 100, 1024, 5.0);
     let (exit, out) = spawn(&c, &r, &[]);
     assert_eq!(exit, 0, "5% idle and 1 GB free pass the host's own floors: {out}");
     assert!(sh.has("sendmeter-impl-12"), "the lane started");
     let c = ctx(&tmpdir("host-limits-floor"), CONFIG);
     let (sh, r) = shed_happy(&c);
-    let r = r.once("iostat", 0, &iostat(5));
+    sh.lock().stats = busy(5.0, &[]);
     let out = assert_refused(&c, &sh, &r, &[], "HOST_BUSY");
     assert!(out.contains("cpu idle 5% < 15%"), "{out}");
 }
@@ -205,16 +204,21 @@ fn a_hosts_own_cpu_and_memory_floor_wins_over_limits() {
 #[test]
 fn cpu_from_drovers_own_processes_admits_and_an_outside_one_is_named() {
     let c = ctx(&tmpdir("host-own-load"), CONFIG);
-    let ps = "  101     1  50.0 /opt/drover/bin/drover\n  102   101  30.0 /bin/cp\n  103     1   5.0 /usr/sbin/mds\n";
+    let ps = [
+        (101, 1, 50, "/opt/drover/bin/drover drive"),
+        (102, 101, 30, "/bin/cp"),
+        (103, 1, 5, "/usr/sbin/mds"),
+    ];
     let (sh, own) = shed_happy(&c);
-    let own = own.once("iostat", 0, &iostat(10)).reply("ps -Ao", ps);
+    sh.lock().stats = busy(10.0, &ps);
     let (exit, out) = spawn(&c, &own, &[]);
     assert_eq!(exit, 0, "drover's own drive and clone: {out}");
     assert!(sh.has("sendmeter-impl-12"), "the lane started");
-    let busy = format!("{ps}  104     1 900.0 /usr/bin/rustc\n  105     1 120.0 /usr/libexec/fseventsd\n");
+    let mut top = vec![(104, 1, 900, "/usr/bin/rustc"), (105, 1, 120, "/usr/libexec/fseventsd")];
+    top.extend(ps);
     let c = ctx(&tmpdir("host-other-load"), CONFIG);
     let (sh, other) = shed_happy(&c);
-    let other = other.once("iostat", 0, &iostat(0)).reply("ps -Ao", &busy);
+    sh.lock().stats = busy(0.0, &top);
     let out = assert_refused(&c, &sh, &other, &[], "HOST_BUSY");
     assert!(
         out.contains("cpu idle 8% < 15% (top: rustc 900%, fseventsd 120%, mds 5%)"),
@@ -246,8 +250,8 @@ fn host_under_every_threshold_admits() {
     let (exit, out) = spawn(&c, &r, &[]);
     assert_eq!(exit, 0, "{out} {:?}", r.calls.borrow());
     assert!(
-        r.called("sysctl -n kern.memorystatus_vm_pressure_level"),
-        "the host was probed"
+        sh.methods().contains(&"machine.stats".to_string()),
+        "the host was sampled"
     );
     assert!(sh.has("sendmeter-impl-12"));
     let ev = read(&c.state).unwrap();
@@ -260,7 +264,7 @@ fn force_admits_busy_host_and_logs_override() {
     let d = tmpdir("host-force");
     let c = ctx(&d, CONFIG);
     let (sh, r) = shed_happy(&c);
-    let r = r.once("sysctl -n kern.memorystatus_vm_pressure_level", 0, "4");
+    sh.lock().stats = host("critical", 0, 32768, 100.0);
     let (exit, out) = spawn(&c, &r, &["--force"]);
     assert_eq!(exit, 0, "{out}");
     assert!(sh.has("sendmeter-impl-12"), "the lane started");
@@ -451,7 +455,7 @@ fn host_busy_creates_no_worktree_dir() {
     let d = tmpdir("host-busy-nothing");
     let c = ctx(&d, CONFIG);
     let (sh, r) = shed_happy(&c);
-    let r = r.once("iostat", 0, &iostat(2));
+    sh.lock().stats = busy(2.0, &[]);
     std::fs::remove_dir_all(wt(&c)).unwrap();
     assert_refused(&c, &sh, &r, &[], "HOST_BUSY");
     assert!(!wt(&c).exists(), "no worktree dir");

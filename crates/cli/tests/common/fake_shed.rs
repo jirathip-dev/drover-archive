@@ -37,6 +37,14 @@ pub struct State {
     pub no_script: bool,
     /// Bytes of every answer it wrote, `hello` included.
     pub sent: usize,
+    /// What `machine.stats` answers (null: an idle 10-CPU host; a string: that error).
+    pub stats: Value,
+    /// What the next `machine.stats` calls answer, in turn, before `stats`.
+    pub stats_next: std::collections::VecDeque<Value>,
+    /// Each terminal's process tree for `terminal.procs`: the n-th read answers each `cpu_ms` times n (none: `[]`).
+    pub procs: BTreeMap<String, Vec<Value>>,
+    /// How many times `terminal.procs` read each terminal.
+    pub reads: BTreeMap<String, u64>,
 }
 
 /// A fault the fake link injects into each connection: `Hang` reads and never answers, `Latency` answers late, `Loss(n)` closes the next n unanswered, `Gone` takes the socket away.
@@ -242,6 +250,13 @@ impl FakeShed {
     }
 }
 
+/// A 10-CPU host's `machine.stats` with `idle` percent of its CPUs idle by load, 32 GB of 64 free, pressure normal.
+pub fn load(idle: f64) -> Value {
+    json!({"at": 0, "load_per_cpu": 1.0 - idle / 100.0, "mem_pressure_pct": 0, "mem_level": "normal",
+        "mem_free_mb": 32768, "mem_total_mb": 65536, "swap_used_mb": 0, "swap_out_pages": 0, "disk_free_mb": 0,
+        "cpus": 10, "uptime_s": 0, "terminals": {}})
+}
+
 fn answer(st: &Mutex<State>, q: &Request) -> String {
     let mut st = st.lock().unwrap();
     if q.method != "hello" {
@@ -402,6 +417,22 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
         "script" => script(p, st),
         "ls" => Ok(json!(terms.values().collect::<Vec<_>>())),
         "events" => Ok(json!({})),
+        "machine.stats" => {
+            let v = st.stats_next.pop_front().unwrap_or_else(|| st.stats.clone());
+            match v {
+                Value::String(e) => Err(RpcError::new(ErrorCode::Io, e)),
+                Value::Null => Ok(load(100.0)),
+                v => Ok(v),
+            }
+        }
+        "terminal.procs" => {
+            let n = *st.reads.entry(name.clone()).and_modify(|n| *n += 1).or_insert(1);
+            let mut tree = st.procs.get(&name).cloned().unwrap_or_default();
+            for p in &mut tree {
+                p["cpu_ms"] = json!(p["cpu_ms"].as_u64().unwrap_or(0) * n);
+            }
+            Ok(json!(tree))
+        }
         "account.ls" => Ok(json!(st.accounts)),
         "account.login" => {
             let pane = format!(
@@ -604,6 +635,35 @@ impl Runner for OnShed {
 }
 
 thread_local!(static ATTACHED: std::cell::RefCell<Option<Arc<Mutex<State>>>> = const { std::cell::RefCell::new(None) });
+
+/// Change what the server this thread's config last named (`FakeShed::config`) answers `machine.stats` with from now on.
+pub fn host(f: impl FnOnce(&mut Value)) {
+    ATTACHED.with(|a| {
+        if let Some(st) = a.borrow().as_ref() {
+            let mut st = st.lock().unwrap();
+            if st.stats.is_null() {
+                st.stats = load(100.0);
+            }
+            f(&mut st.stats);
+        }
+    });
+}
+
+/// Queue one `machine.stats` answer on the server this thread's config last named: its current one, changed by `f`.
+pub fn next(f: impl FnOnce(&mut Value)) {
+    ATTACHED.with(|a| {
+        if let Some(st) = a.borrow().as_ref() {
+            let mut st = st.lock().unwrap();
+            let mut v = if st.stats.is_null() {
+                load(100.0)
+            } else {
+                st.stats.clone()
+            };
+            f(&mut v);
+            st.stats_next.push_back(v);
+        }
+    });
+}
 
 /// shed's CLI as an ACP lane calls it, on the server this thread's config last named (`FakeShed::config`): `help run`, `agents --json`, `run --acp` (the session added), `send`, `cancel` and `kill`.
 pub fn acp_cli(args: &[String]) -> Option<Out> {

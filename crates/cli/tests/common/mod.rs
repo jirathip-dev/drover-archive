@@ -92,9 +92,65 @@ pub struct Fake {
     pub onces: Shared<Vec<(String, Out)>>,
     /// Each `run_in`'s command line and its stdin.
     pub inputs: Shared<Vec<(String, String)>>,
+    /// The attached shed's `machine.stats` while this fake runs: each key set over an idle host (`""`: the whole answer).
+    pub host: Vec<(String, serde_json::Value)>,
 }
 
 impl Fake {
+    /// The attached shed's `machine.stats` answers `value` at `key` while this fake runs (`""`: the whole answer); like `reply`, the first one set for a key wins.
+    pub fn stat(mut self, key: &str, value: serde_json::Value) -> Self {
+        if !self.host.iter().any(|h| h.0 == key) {
+            self.host.push((key.into(), value));
+        }
+        self.sample();
+        self
+    }
+    fn sample(&self) {
+        if !self.host.is_empty() {
+            fake_shed::host(|v| {
+                *v = fake_shed::load(100.0);
+                for (k, x) in &self.host {
+                    if k.is_empty() {
+                        *v = x.clone();
+                    } else {
+                        v[k.as_str()] = x.clone();
+                    }
+                }
+            });
+        }
+    }
+    /// The attached shed's host at memory level `level` (`1`, `2`, `4`: normal, warn, critical).
+    pub fn pressure(self, level: &str) -> Self {
+        let word = match level.trim() {
+            "4" => "critical",
+            "2" => "warn",
+            _ => "normal",
+        };
+        self.stat("mem_level", serde_json::json!(word))
+    }
+    /// The attached shed's next sample at memory level `level`; later ones as before.
+    pub fn pressure_once(self, level: &str) -> Self {
+        let word = match level.trim() {
+            "4" => "critical",
+            "2" => "warn",
+            _ => "normal",
+        };
+        fake_shed::next(|v| v["mem_level"] = serde_json::json!(word));
+        self
+    }
+    /// The attached shed's next sample with `idle` percent of its CPUs idle; later ones as before.
+    pub fn idle_once(self, idle: u32) -> Self {
+        fake_shed::next(|v| v["load_per_cpu"] = serde_json::json!(1.0 - f64::from(idle) / 100.0));
+        self
+    }
+    /// The attached shed's host with `mb` MB of memory free.
+    pub fn free_mb(self, mb: u64) -> Self {
+        self.stat("mem_free_mb", serde_json::json!(mb))
+    }
+    /// The attached shed's host with `idle` percent of its CPUs idle by load.
+    pub fn idle(self, idle: u32) -> Self {
+        self.stat("load_per_cpu", serde_json::json!(1.0 - f64::from(idle) / 100.0))
+    }
     pub fn reply(mut self, prefix: &str, stdout: &str) -> Self {
         self.replies.push((
             prefix.into(),
@@ -261,6 +317,7 @@ impl Fake {
         self.onces.borrow().iter().any(|o| hit(&o.0)) || self.replies.iter().any(|o| hit(&o.0))
     }
     fn answer(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
+        self.sample();
         let line = format!("{prog} {}", args.join(" "));
         self.calls.borrow_mut().push(line.clone());
         let script = args

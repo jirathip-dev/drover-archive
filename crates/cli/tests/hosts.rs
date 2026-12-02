@@ -41,13 +41,14 @@ fn setup(name: &str, extra: &str, bazzite_up: bool, seen: u64) -> drover::Ctx {
     c
 }
 
+thread_local!(static LOAD: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((100, 100)) });
+thread_local!(static TREE: std::cell::RefCell<Vec<serde_json::Value>> = const { std::cell::RefCell::new(vec![]) });
+
 fn fake(mini: u32, remote: u32) -> Fake {
+    LOAD.with(|l| l.set((mini, remote)));
     Fake::default()
         .reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("iostat", &iostat(mini))
-        .reply("sysctl -n hw.ncpu", "4")
-        .reply(&format!("{SSH}'vmstat' '1' '2'"), &vmstat(remote))
-        .reply(&format!("{SSH}'nproc'"), "4")
+        .idle(mini)
         .reply(
             &format!("{SSH}'/opt/drover/bin/drover' 'profiles' 'sync' '--profile'"),
             "",
@@ -55,6 +56,7 @@ fn fake(mini: u32, remote: u32) -> Fake {
 }
 
 fn two<'a>(f: &'a Fake, bazzite: &'a FakeShed) -> OverSsh<'a> {
+    bazzite.lock().stats = common::fake_shed::load(f64::from(LOAD.with(std::cell::Cell::get).1));
     OverSsh {
         f,
         hosts: vec![("bazzite", bazzite)],
@@ -99,6 +101,11 @@ fn placed(c: &drover::Ctx, r: &Fake, issue: u64, role: &str, force: Option<&str>
     let cfg = Config::load(&c.config).unwrap();
     let events = read(&c.state).unwrap();
     let (mini, bazzite) = (FakeShed::new(), FakeShed::new());
+    mini.lock().stats = common::fake_shed::load(f64::from(LOAD.with(std::cell::Cell::get).0));
+    mini.lock().stats["cpus"] = json!(4);
+    mini.lock()
+        .procs
+        .insert("sendmeter-impl-9".into(), TREE.with(|t| t.borrow().clone()));
     match place(
         c,
         &cfg,
@@ -225,23 +232,19 @@ fn host_busy_names_the_lane_holding_the_cpu() {
     let (wt, agent) = ("/Users/me/work/sendmeter/issue-9", "sendmeter-impl-9");
     let d = json!({"role": "impl", "agent": agent, "worktree": wt, "pane": "w1:p1", "branch": "issue-9"});
     ev(&c, NOW - 60, 9, "spawn", d);
-    let mut ps = String::from("500 1 0.0 /bin/zsh\n900 1 50.0 /Applications/Safari\n");
-    let mut lsof = format!("p500\nczsh\nfcwd\nn{wt}\np900\ncSafari\nfcwd\nn/Users/me\n");
-    for i in 0..24 {
-        ps += &format!("{} 500 10.0 /usr/bin/yes\n", 600 + i);
-        let cwd = if i % 2 == 0 {
-            "/Users/me/work/.build/.scratch/sendmeter-impl-9"
-        } else {
-            "/"
-        };
-        lsof += &format!("p{}\ncyes\nfcwd\nn{cwd}\n", 600 + i);
-    }
-    let r = fake(10, 0).reply("ps -Ao", &ps).reply("lsof", &lsof);
-    let e = placed(&c, &r, 12, "impl", Some("mini")).unwrap_err();
+    let proc = |pid: u32, ppid: u32, ms: u32, cmd: &str| {
+        json!({"pid": pid, "ppid": ppid, "depth": 1, "cpu_pct": 0, "cpu_ms": ms, "rss_mb": 1, "elapsed_s": 100,
+               "command": cmd, "own": false})
+    };
+    let yes = (0..24).map(|i| proc(600 + i, 500, 500, "/usr/bin/yes"));
+    TREE.with(|t| *t.borrow_mut() = std::iter::once(proc(500, 1, 0, "/bin/zsh")).chain(yes).collect());
+    let e = placed(&c, &fake(10, 0), 12, "impl", Some("mini")).unwrap_err();
     assert!(e.starts_with("HOST_BUSY: mini: cpu idle 10% < 15%"), "{e}");
     assert!(e.ends_with("; sendmeter-impl-9 holds 60% (24 × yes)"), "{e}");
-    let calm = fake(70, 0).reply("ps -Ao", &ps).reply("lsof", &lsof);
-    assert_eq!(placed(&c, &calm, 12, "impl", Some("mini")).as_deref(), Ok("mini"));
+    assert_eq!(
+        placed(&c, &fake(70, 0), 12, "impl", Some("mini")).as_deref(),
+        Ok("mini")
+    );
 }
 
 fn with_account(c: &drover::Ctx) -> &'static str {
@@ -1089,10 +1092,6 @@ fn asks_stranded_on_a_remote_host_are_imported_once() {
 fn live_fake() -> Fake {
     Fake::default()
         .reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("sysctl -n vm.loadavg", "{ 0.4 1 1 }")
-        .reply("sysctl -n hw.ncpu", "4")
-        .reply(&format!("{SSH}'vmstat' '1' '2'"), &vmstat(90))
-        .reply(&format!("{SSH}'nproc'"), "4")
         .reply(
             &format!("{SSH}'/opt/drover/bin/drover' 'profiles' 'sync' '--profile'"),
             "",
@@ -1308,7 +1307,7 @@ fn the_tick_drives_and_leaves_trimming_remote_hosts_to_housekeeping() {
             "herdr status",
             "client:\n  version: 0.9.5\n\nserver:\n  status: running\n  version: 0.9.5\n",
         )
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "4\n")
+        .pressure("4\n")
         .reply("git -C", "")
         .reply(QUICK, &format!("{TRIMMED}\ntotal 9 freed 9\n"));
     let r = r.reply(SWEEP, "").reply("sh -c nohup", "4321\n");

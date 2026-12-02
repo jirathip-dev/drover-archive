@@ -122,6 +122,7 @@ flowchart TD
     other -.- k_runtime_down_minutes(["runtime_down_minutes = 30"])
     other -.- k_fetch_fresh_secs(["fetch_fresh_secs = 30"])
     other -.- k_ssh_connect_secs(["ssh_connect_secs = 10"])
+    other -.- k_cpu_sample_secs(["cpu_sample_secs = 5"])
     other -.- k_ssh_retry_secs(["ssh_retry_secs = 1"])
     other -.- k_link_beat_secs(["link_beat_secs = 5"])
     other -.- k_link_stale_secs(["link_stale_secs = 20"])

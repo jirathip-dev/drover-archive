@@ -39,8 +39,7 @@ fn hosts_with(name: &str, needs: &str, mini: [&str; 2], bazzite: [&str; 2]) -> d
 fn fake(diff: &str) -> Fake {
     Fake::default()
         .reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("iostat", &iostat(90))
-        .reply("sysctl -n hw.ncpu", "4")
+        .idle(90)
         .reply(&format!("{SSH}'vmstat' '1' '2'"), &vmstat(40))
         .reply(&format!("{SSH}'nproc'"), "4")
         .reply("gh pr diff issue-12", diff)

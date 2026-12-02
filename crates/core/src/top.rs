@@ -7,10 +7,10 @@ use crate::Ctx;
 use anyhow::Result;
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::io::Write;
-use std::path::Path;
 
-/// One process as `ps` sees it: its depth in its lane's tree, CPU %, seconds up and heavy kind.
+/// One process of a lane's tree (`terminal.procs`): its depth in its lane's tree, CPU %, seconds up and heavy kind.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Proc {
     pub pid: String,
@@ -64,59 +64,69 @@ pub struct Top {
     pub holds: Vec<crate::heavy::Ticket>,
 }
 
-fn ps(r: &dyn Runner, cfg: &Config) -> Vec<Proc> {
-    let kinds = cfg.fleet.values().flat_map(crate::config::Fleet::heavy_kinds).collect();
-    let heavy = crate::heavy::Heavy {
-        kinds,
-        ..Default::default()
-    };
-    let out = ok(r, "ps", &["-axo", "pid=,ppid=,pcpu=,etime=,pri=,nice=,command="]).unwrap_or_default();
+fn priorities(r: &dyn Runner) -> BTreeMap<String, bool> {
+    let out = ok(r, "ps", &["-axo", "pid=,pri=,nice="]).unwrap_or_default();
     let row = |l: &str| {
         let w: Vec<&str> = l.split_whitespace().collect();
-        let cmd = w.get(6..)?.join(" ");
-        let (pri, nice): (i32, i32) = (w.get(4)?.parse().ok()?, w.get(5)?.parse().ok()?);
-        let (prog, rest) = cmd.split_once(' ').unwrap_or((&cmd, ""));
-        let bare = format!("{} {rest}", prog.rsplit('/').next().unwrap_or(prog));
-        Some(Proc {
-            pid: w.first()?.to_string(),
-            ppid: w.get(1)?.to_string(),
-            depth: 0,
-            kind: heavy.kind(bare.trim_end()).map(String::from),
-            cpu: w.get(2)?.parse().ok()?,
-            secs: host::etime_secs(w.get(3)?),
-            background: pri <= 4 || nice >= 10,
-            cmd,
-        })
+        let (pri, nice): (i32, i32) = (w.get(1)?.parse().ok()?, w.get(2)?.parse().ok()?);
+        Some((w.first()?.to_string(), pri <= 4 || nice >= 10))
     };
     out.lines().filter_map(row).collect()
 }
 
-fn walk(mine: &[&Proc], at: &Proc, depth: usize, out: &mut Vec<Proc>) {
+fn walk(mine: &[Proc], at: &Proc, depth: usize, out: &mut Vec<Proc>) {
     out.push(Proc { depth, ..at.clone() });
     for c in mine.iter().filter(|c| c.ppid == at.pid && depth < 64) {
         walk(mine, c, depth + 1, out);
     }
 }
 
-fn lanes(
-    ctx: &Ctx,
-    cfg: &Config,
-    events: &[Event],
-    agents: &[Session],
-    all: &[Proc],
-    cwds: &[(String, String, String)],
-) -> Vec<Lane> {
+fn snapshot(ctx: &Ctx, cfg: &Config, r: &dyn Runner, agents: &[Session], gap: Option<u64>) -> Result<Vec<Lane>> {
+    let events = crate::events::working(&ctx.state)?;
+    let kinds = cfg.fleet.values().flat_map(crate::config::Fleet::heavy_kinds).collect();
+    let heavy = crate::heavy::Heavy {
+        kinds,
+        ..Default::default()
+    };
     let queue = crate::heavy::line(&ctx.state.with_file_name("heavy"));
-    let lane = |a: &Session| {
-        let agent = a.name.as_str();
-        let sp = (events.iter()).rfind(|e| e.kind == "spawn" && e.str("agent") == Some(agent))?;
+    let spawned = |a: &Session| (events.iter()).rfind(|e| e.kind == "spawn" && e.str("agent") == Some(a.name.as_str()));
+    let lanes: Vec<(&Session, &Event)> = agents.iter().filter_map(|a| Some((a, spawned(a)?))).collect();
+    let first: Vec<_> = (lanes.iter())
+        .map(|(a, _)| crate::shed::procs(r, &a.name).unwrap_or_default())
+        .collect();
+    let reads: Vec<_> = match gap {
+        Some(g) => {
+            r.sleep(g);
+            let now = lanes
+                .iter()
+                .map(|(a, _)| crate::shed::procs(r, &a.name).unwrap_or_default());
+            let both = now.zip(&first).map(|(b, a)| (host::shares(a, &b, g), b));
+            both.collect()
+        }
+        None => first.into_iter().map(|b| (vec![0.0; b.len()], b)).collect(),
+    };
+    let bg = priorities(r);
+    let lane = |((a, sp), (cpu, read)): ((&Session, &Event), (Vec<f64>, Vec<crate::shed::proto::Proc>))| {
         let issue = sp.issue.map_or("-".into(), |n| n.to_string());
         let role = sp.str("role").unwrap_or_default();
         let key = format!("{}:{issue}:{role}", sp.fleet);
         let family = cfg.fleet.get(&sp.fleet).map(|f| f.family(role));
-        let dir = sp.str("worktree").map_or(a.cwd.as_path(), Path::new);
-        let pids: Vec<String> = host::inside(cwds, dir).into_iter().map(|p| p.0).collect();
-        let mine: Vec<&Proc> = all.iter().filter(|p| pids.contains(&p.pid)).collect();
+        let mine: Vec<Proc> = (read.iter().zip(cpu))
+            .map(|(p, cpu)| {
+                let (prog, rest) = p.command.split_once(' ').unwrap_or((&p.command, ""));
+                let bare = format!("{} {rest}", prog.rsplit('/').next().unwrap_or(prog));
+                Proc {
+                    pid: p.pid.to_string(),
+                    ppid: p.ppid.to_string(),
+                    depth: 0,
+                    kind: heavy.kind(bare.trim_end()).map(String::from),
+                    cpu,
+                    secs: p.elapsed_s,
+                    background: bg.get(&p.pid.to_string()).copied().unwrap_or(true),
+                    cmd: p.command.clone(),
+                }
+            })
+            .collect();
         let mut procs = vec![];
         for root in mine.iter().filter(|p| !mine.iter().any(|q| q.pid == p.ppid)) {
             walk(&mine, root, 0, &mut procs);
@@ -130,59 +140,39 @@ fn lanes(
                 })
                 .collect()
         };
-        Some(Lane {
-            agent: agent.into(),
+        Lane {
+            agent: a.name.clone(),
             waits: of(false),
             held: of(true),
             lane: key,
             procs,
             build: matches!(family, Some("impl" | "rev")),
-        })
+        }
     };
-    agents.iter().filter_map(lane).collect()
+    Ok(lanes.into_iter().zip(reads).map(lane).collect())
 }
 
-fn snapshot(ctx: &Ctx, cfg: &Config, r: &dyn Runner, agents: &[Session]) -> Result<(Vec<Proc>, Vec<Lane>)> {
-    let events = crate::events::working(&ctx.state)?;
-    let all = ps(r, cfg);
-    let lanes = lanes(ctx, cfg, &events, agents, &all, &host::cwds(r));
-    Ok((all, lanes))
-}
-
-/// The `n` busiest processes by CPU as `cpu% command (lane agent | other)`, for `host-overloaded`.
-pub fn busiest(ctx: &Ctx, cfg: &Config, r: &dyn Runner, agents: &[Session], n: usize) -> Result<Vec<String>> {
-    let (mut all, lanes) = snapshot(ctx, cfg, r, agents)?;
-    all.sort_by(|a, b| b.cpu.total_cmp(&a.cpu));
-    let owner = |p: &Proc| {
-        let l = lanes.iter().find(|l| l.procs.iter().any(|q| q.pid == p.pid));
-        l.map_or("other".into(), |l| format!("lane {}", l.agent))
-    };
-    Ok(all
-        .iter()
-        .take(n)
-        .map(|p| format!("{:.0}% {} ({})", p.cpu, p.cmd, owner(p)))
+/// The `n` busiest processes by CPU (`machine.stats`) as `cpu% command (lane <terminal> | other)`, for `host-overloaded`.
+pub fn busiest(r: &dyn Runner, n: u32) -> Result<Vec<String>> {
+    let top = crate::shed::stats(r, n)?.top_cpu;
+    let owner = |p: &crate::shed::proto::Proc| p.terminal.as_ref().map_or("other".into(), |t| format!("lane {t}"));
+    Ok((top.iter().take(usize::try_from(n).unwrap_or(usize::MAX)))
+        .map(|p| format!("{}% {} ({})", p.cpu_pct, p.command, owner(p)))
         .collect())
 }
 
 /// Each live build lane process not at background priority, as `(agent, pid)`, for doctor's `lane priority`.
 pub fn normal(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<Vec<(String, String)>> {
-    let (_, lanes) = snapshot(ctx, cfg, r, &crate::session::live_on(r)?)?;
+    let lanes = snapshot(ctx, cfg, r, &crate::session::live_on(r)?, None)?;
     let procs = (lanes.iter().filter(|l| l.build)).flat_map(|l| l.procs.iter().map(move |p| (l, p)));
     let normal = procs.filter(|(_, p)| !p.background);
     Ok(normal.map(|(l, p)| (l.agent.clone(), p.pid.clone())).collect())
 }
 
-/// Sample the host and build `drover top`'s rows.
+/// Sample the host and build `drover top`'s rows: each lane's CPU over two reads `cpu_sample_secs` apart.
 pub fn top(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<Top> {
     let agents = crate::session::live_on(r)?;
-    let (all, lanes) = snapshot(ctx, cfg, r, &agents)?;
-    let exe = Path::new(&ctx.exe).file_name().unwrap_or_default();
-    let ours = |p: &&Proc| {
-        p.cmd
-            .split(' ')
-            .next()
-            .is_some_and(|c| Path::new(c).file_name() == Some(exe))
-    };
+    let lanes = snapshot(ctx, cfg, r, &agents, Some(r.limits().cpu_sample_secs))?;
     let main = crate::hosts::cards(cfg, r).into_iter().next().and_then(|c| c.1);
     let line = crate::heavy::line(&ctx.state.with_file_name("heavy"));
     let passes = crate::events::since(&ctx.state, &["drive-pass"], ctx.now.saturating_sub(3600))?;
@@ -195,16 +185,20 @@ pub fn top(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<Top> {
             .unwrap_or_default()
     };
     let held = cfg.fleet.keys().filter_map(last).flat_map(acts);
-    let h = host::sample(r);
+    let stats = crate::shed::stats(r, 3);
+    let busy = stats.as_ref().map_or(0.0, |s| {
+        s.now.load_per_cpu * f64::from(u32::try_from(s.now.cpus).unwrap_or(0)) * 100.0
+    });
+    let h = host::of(stats);
     Ok(Top {
         cpu_idle: h.cpu_idle,
-        idle_unknown: h.not_found(&["iostat", "vmstat"]).filter(|_| h.cpu_idle.is_none()),
+        idle_unknown: h.unknown.filter(|_| h.cpu_idle.is_none()),
         limit: cfg.limits_on(None).min_cpu_idle,
         heavy_used: line.iter().filter(|(_, t)| t.running).count(),
         heavy_max: main.and_then(|h| h.heavy_max).unwrap_or(3),
         respawns_held: held.filter(|a| a["code"] == "RESPAWN_PACED").count(),
-        drover_cpu: all.iter().filter(ours).map(|p| p.cpu).sum(),
-        busy_cpu: all.iter().map(|p| p.cpu).sum(),
+        drover_cpu: h.own_procs.values().sum(),
+        busy_cpu: busy,
         lanes,
         holds: (line.iter())
             .filter(|(_, t)| t.lane.starts_with("ci:"))

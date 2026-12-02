@@ -31,10 +31,7 @@ fn lane(name: &str, title: &str) -> (drover::Ctx, Fake, FakeShed) {
     spawn(&c, 10);
     let r = Fake::default()
         .reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
+        .pressure("1\n")
         .reply("gh issue view 12", &json!({"title": title, "body": "b"}).to_string())
         .reply("gh issue close", "")
         .reply("git -C", "");

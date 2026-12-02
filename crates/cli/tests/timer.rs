@@ -10,10 +10,7 @@ fn host(r: Fake) -> Fake {
     r.reply("which claude", "/opt/claude/bin/claude\n")
         .reply("which gh", "/opt/homebrew/bin/gh\n")
         .reply("which shed", "/opt/homebrew/bin/shed\n")
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("sysctl -n vm.loadavg", "{ 1.00 1.00 1.00 }\n")
-        .reply("sysctl -n hw.ncpu", "8\n")
-        .reply("vm_stat", "Swapouts: 5.\n")
+        .pressure("1\n")
 }
 
 #[test]
@@ -138,7 +135,7 @@ fn tick_runs_drive_and_exits_zero_on_refusals() {
     let c = ctx(&tmpdir("timer-tick"), CONFIG);
     let _sh = FakeShed::attached(&c);
     assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12"]).0, 0);
-    let r = host(Fake::default().reply("sysctl -n kern.memorystatus_vm_pressure_level", "4\n"))
+    let r = host(Fake::default().pressure("4\n"))
         .reply("which shed", "/opt/shed/bin/shed\n")
         .reply("git -C", "");
     let (code, out) = run(&c, &r, &["tick"]);

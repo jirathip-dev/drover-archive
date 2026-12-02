@@ -148,14 +148,7 @@ fn a_service_killed_mid_spawn_leaves_no_stale_state_and_a_new_one_resumes() {
     let sh = FakeShed::new();
     sh.attach(&c);
     let pass = |r: &Fake| assert_eq!(run(&c, r, &["drive"]).0, 0);
-    let host = || {
-        Fake::default()
-            .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-            .reply("sysctl -n vm.loadavg", "{ 1.0 1.0 1.0 }\n")
-            .reply("sysctl -n hw.ncpu", "10\n")
-            .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
-            .reply("git -C", "")
-    };
+    let host = || Fake::default().pressure("1\n").reply("git -C", "");
     let cfgv = drover::config::Config::load(&c.config).unwrap();
     let live = || drover::drive::markers(&c, &cfgv, &drover::runner::Real, false).0;
     let marker = || lease_on(&c, "spawn-sendmeter-1.pending");
