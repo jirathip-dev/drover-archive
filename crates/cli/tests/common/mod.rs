@@ -57,6 +57,7 @@ max_parallel_spawns = 0   # spawns in the pass; tests/drive_kicks.rs runs them a
 build_root = ""           # #630: retired (builds go under the worktree root); a stale key is ignored
 stray_roots = []          # #536: never clean the real /tmp or $TMPDIR
 max_in_flight_total = 0   # #1801: tests/in_flight_total.rs turns it on
+shed_read_millis = 20     # a fake shed's event stream is quiet at once
 "#;
 
 /// `RefCell`'s API over an `RwLock`: runners are `Sync` (serve's watcher has its own thread).
@@ -1043,4 +1044,12 @@ pub fn hook_with(d: &Path, vars: &[(&str, &str)], tool: &str, input: &serde_json
 /// The sha256 of `c`'s live fleet.toml: `config propose --base`.
 pub fn config_sha(c: &Ctx) -> String {
     drover::devices::sha256(&std::fs::read(&c.config).unwrap())
+}
+
+/// `iostat -n 0 -c 2 -w 1`'s output whose last second had `idle` percent of the CPUs idle.
+pub fn iostat(idle: u32) -> String {
+    format!(
+        "      cpu    load average\n us sy id   1m   5m   15m\n 40 20 40  1 1 1\n 50 {} {idle}  1 1 1\n",
+        50 - idle.min(50)
+    )
 }

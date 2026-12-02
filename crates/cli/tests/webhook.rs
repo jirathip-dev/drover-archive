@@ -265,7 +265,10 @@ fn with_webhooks_on_the_fast_step_reads_prs_only_every_webhook_poll_minutes_or_a
     let sh = FakeShed::new();
     sh.attach(&c);
     let r = Fake::default()
-        .pressure("1\n")
+        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
+        .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
+        .reply("sysctl -n hw.ncpu", "10\n")
+        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
         .reply("gh api graphql", &open_pr())
         .reply("gh pr view issue-7", &pr("COMPLETED", Some("SUCCESS")));
     let at = |t: u64| drover::Ctx {
