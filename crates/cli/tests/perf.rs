@@ -1,6 +1,8 @@
 mod common;
 #[path = "perf/fleet.rs"]
 mod fleet;
+#[path = "perf/heavy.rs"]
+mod heavy;
 #[path = "perf/idle.rs"]
 mod idle;
 #[path = "perf/screens.rs"]
@@ -13,7 +15,6 @@ use std::io::{Read, Write};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-
 const NOW: u64 = 1_000_000;
 const ADDR: &str = "127.0.0.1:7777";
 
