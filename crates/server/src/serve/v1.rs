@@ -32,6 +32,17 @@ const V1_PAIRED: &[&str] = &[
     "send",
 ];
 
+const PATHS: [(&str, &str); 4] = [
+    ("send", "/send"),
+    ("menu", "/answer"),
+    ("act", "/act"),
+    ("setup", "/setup"),
+];
+
+fn lane_send(body: &str) -> bool {
+    !fields(body).contains_key("setup")
+}
+
 const PHONE: &[&str] = &["tap", "sheet", "tab", "send", "answer", "delta"];
 const PHONE_P95_MS: u64 = 150;
 
@@ -256,23 +267,13 @@ impl Server<'_> {
             ("POST", Some(op)) if paired_op(op) && !paired => {
                 reply("401 Unauthorized", "UNPAIRED", "pair this device first")
             }
-            ("POST", Some("send")) if !fields(body).contains_key("setup") => reply(
-                "404 Not Found",
-                "NOT_FOUND",
-                "no send to a lane: talk to it through a thread",
-            ),
+            ("POST", Some("send")) if lane_send(body) => reply("404 Not Found", "NOT_FOUND", "use a thread"),
             ("POST", Some(op @ ("send" | "menu" | "act" | "setup" | "chat-about"))) => {
                 let mut f = fields(body);
                 if op == "chat-about" {
                     f = about(ctx, &f);
                 }
-                let path = match op {
-                    "send" => "/send",
-                    "menu" => "/answer",
-                    "act" => "/act",
-                    "setup" => "/setup",
-                    _ => "/thread",
-                };
+                let path = PATHS.iter().find(|p| p.0 == op).map_or("/thread", |p| p.1);
                 let (status, msg) = self.send(ctx, head, &f, path, &auth.clone().into());
                 let refusal = msg.strip_prefix("REFUSED ").and_then(|m| m.split_once(": "));
                 let code = match &status[..3] {

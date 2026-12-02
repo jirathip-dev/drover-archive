@@ -230,7 +230,7 @@ impl Server<'_> {
         } else {
             &[("stop", "Stop"), ("kill", "Kill"), ("clean", "Clean")]
         };
-        let buttons = (acts.iter())
+        let buttons: Vec<k::Block> = (acts.iter())
             .map(|(a, label)| {
                 let mut b = button(format!("act-{a}"), *label, a, values.clone()).style(k::ButtonStyle::Destructive);
                 if !DRY.contains(a) {
