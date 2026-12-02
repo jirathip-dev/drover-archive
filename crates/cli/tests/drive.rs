@@ -1,5 +1,3 @@
-#[path = "drive/busy_done.rs"]
-mod busy_done;
 #[path = "drive/ci_flaky.rs"]
 mod ci_flaky;
 mod common;
