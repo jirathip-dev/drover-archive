@@ -118,22 +118,38 @@ fn verdict<'a>(ctx: &Ctx, cfg: &Config, w: &Walk<'a>, role: &str) -> Loop<'a> {
     ))
 }
 
-/// `RESPAWN_LOOP`: `respawn_max` failed starts of `role` in the window (host-wide ones not counted) repair the lane first: a `wip/` snapshot, its worktree removed for a fresh one, the cached issue dropped so the brief is rendered again; a start that fails after it holds the issue quietly. True if it repaired.
+/// `RESPAWN_LOOP`: `respawn_max` failed starts of `role` in the window (host-wide ones not counted) repair the lane first: stale git locks cleared, a `wip/` snapshot, its worktree removed for a fresh one, the cached issue dropped so the brief is rendered again; a start that fails after it holds the issue quietly, and only the owner's or an orchestrator's spawn releases a hold. True if it repaired.
 pub fn guard(
     ctx: &Ctx,
     cfg: &Config,
     on: &On,
-    (events, local, p): (&[Event], &str, &crate::spawn::Plan),
+    (events, local, p, o): (&[Event], &str, &crate::spawn::Plan, &crate::spawn::Opts),
     key: (&str, u64, &str),
 ) -> Result<bool> {
     let w = walk(events, key);
     let n = w.starts.iter().filter(|s| s.1.is_some()).count();
     match verdict(ctx, cfg, &w, key.2) {
         Loop::Clear => Ok(false),
-        Loop::Held(e) => refused("RESPAWN_LOOP", line(&cfg.limits, ctx.now, e)),
+        Loop::Held(e) => match o
+            .by
+            .as_deref()
+            .filter(|b| *b == "owner" || b.starts_with("orchestrator-"))
+        {
+            Some(by) => release(ctx, key, by),
+            None => refused("RESPAWN_LOOP", line(&cfg.limits, ctx.now, e)),
+        },
         Loop::Hold(why) => hold(ctx, key, (n, why), w.host),
         Loop::Repair(why) => repair(ctx, cfg, on, (local, p), key, (n, &why), w.host),
     }
+}
+
+fn release(ctx: &Ctx, (fleet, issue, role): (&str, u64, &str), by: &str) -> Result<bool> {
+    let d = json!({"role": role, "why": format!("released by {by}"), "by": by});
+    append(
+        &ctx.state,
+        &Event::new(ctx.now, fleet, Some(issue), "start-released", d),
+    )?;
+    Ok(false)
 }
 
 fn repair(
@@ -154,6 +170,10 @@ fn repair(
             &Event::new(ctx.now, fleet, Some(issue), "start-repaired", d),
         )
     };
+    crate::spawn::clear_locks(ctx, cfg, on, key, p, local)?;
+    if let Some(locks) = crate::stale_lock::left(on, ctx.now, &p.worktree, std::path::Path::new(local)) {
+        return hold(ctx, key, (n, &format!("repair's wip snapshot blocked: {locks}")), host);
+    }
     let wip = match crate::check::save_lane(ctx, (cfg, fleet), on, &p.agent, &wt) {
         Ok(w) => w,
         Err(e) if host_wide(&format!("{e:#}")) => return Err(e),
