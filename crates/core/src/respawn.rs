@@ -240,13 +240,11 @@ fn live(cfg: &Config, r: &dyn crate::runner::Runner, fleet: &str, n: u64) -> Opt
 }
 
 fn changed(ctx: &Ctx, cfg: &Config, r: &dyn crate::runner::Runner, (fleet, n): (&str, u64), h: &Event) -> bool {
-    match live(cfg, r, fleet, n) {
-        Some(u) => Some(u.as_str()) != h.str("updated"),
-        None => {
-            let base = h.data.get("cached").map_or(h.str("updated"), serde_json::Value::as_str);
-            updated(ctx, fleet, n).as_deref() != base
-        }
+    if let Some(u) = live(cfg, r, fleet, n) {
+        return Some(u.as_str()) != h.str("updated");
     }
+    let base = h.data.get("cached").map_or(h.str("updated"), serde_json::Value::as_str);
+    updated(ctx, fleet, n).as_deref() != base
 }
 
 fn updated(ctx: &Ctx, fleet: &str, n: u64) -> Option<String> {
