@@ -10,5 +10,5 @@ only today's drive acts, asks and raises cards in every mode.
 | `"legacy"` | no shadow run |
 
 `drover flow report [FLEET] [--days 7]` groups the disagreements by kind, row and today's step or `needs-human` code:
-count, first and last seen, the median lead or lag of the table's escalation, and three example issues. The shadow
+count, first and last seen, the median lead or lag of the table's escalation, and three example issues; then, per fleet and day, its respawns: `respawn` events (a lane gone or stalled) and drive's `supersede` of a live lane. The shadow
 week's report goes into slice 5's issue, where every group gets a class (`row fixed` or `today's bug`).

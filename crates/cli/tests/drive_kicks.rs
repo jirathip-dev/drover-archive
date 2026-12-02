@@ -1338,7 +1338,7 @@ fn ci_red_after_pass(name: &str, live: bool) -> (drover::Ctx, FakeShed, Replies)
     (c, sh, r)
 }
 
-fn fix_round_starts(c: &drover::Ctx, sh: &FakeShed, r: &Replies) {
+fn fix_round_starts(c: &drover::Ctx, sh: &FakeShed, r: &Replies, live: bool) {
     let later = drover::Ctx {
         now: c.now + 300,
         ..c.clone()
@@ -1346,9 +1346,19 @@ fn fix_round_starts(c: &drover::Ctx, sh: &FakeShed, r: &Replies) {
     let (code, out) = run(&later, &Kicked(r(), later.clone(), r.clone(), sh.twin()), &["drive"]);
     assert_eq!(code, 0, "{out}");
     let runs = sh.briefed();
-    assert!(runs.iter().any(|p| p == "sendmeter-impl-1"), "{out} {runs:?}");
-    let brief = std::fs::read_to_string(c.worktrees.join("sendmeter/issue-1/.brief.md")).unwrap();
-    assert!(brief.contains("ui-webkit sheet close failed"), "{brief}");
+    let red = "ui-webkit sheet close failed";
+    if live {
+        assert!(
+            runs.is_empty(),
+            "the idle lane is prompted, not replaced: {out} {runs:?}"
+        );
+        let told = sh.sent("sendmeter-impl-1");
+        assert!(told.iter().any(|t| t.contains(red)), "{out} {told:?}");
+    } else {
+        assert!(runs.iter().any(|p| p == "sendmeter-impl-1"), "{out} {runs:?}");
+        let brief = std::fs::read_to_string(c.worktrees.join("sendmeter/issue-1/.brief.md")).unwrap();
+        assert!(brief.contains(red), "{brief}");
+    }
     let much_later = drover::Ctx {
         now: c.now + 3600,
         ..c.clone()
@@ -1366,13 +1376,13 @@ fn fix_round_starts(c: &drover::Ctx, sh: &FakeShed, r: &Replies) {
 #[test]
 fn a_ci_only_fail_after_a_pass_starts_its_fix_round_on_the_next_pass() {
     let (c, sh, r) = ci_red_after_pass("kicks-ci-fail-fix", false);
-    fix_round_starts(&c, &sh, &r);
+    fix_round_starts(&c, &sh, &r, false);
 }
 
 #[test]
-fn a_ci_only_fail_starts_its_fix_round_past_a_live_idle_impl_lane() {
+fn a_ci_only_fail_prompts_its_fix_round_to_a_live_idle_impl_lane() {
     let (c, sh, r) = ci_red_after_pass("kicks-ci-fail-live", true);
-    fix_round_starts(&c, &sh, &r);
+    fix_round_starts(&c, &sh, &r, true);
 }
 
 struct Admitting {
