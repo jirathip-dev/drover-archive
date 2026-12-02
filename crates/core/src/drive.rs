@@ -10,6 +10,7 @@ use std::io::Write;
 use std::path::Path;
 
 mod deadline;
+mod fix;
 pub(crate) mod job;
 use deadline::deadline;
 pub use deadline::{Late, PAST_DEADLINE};
@@ -1371,6 +1372,9 @@ fn pass(
             let cause = cause.map(crate::session::Cause::word);
             if let Some(why) = cause.filter(|_| arg(0) == "spawn") {
                 save(ctx, cfg, r, out, f, (&events, s.issue, &w.lane), why)?;
+            }
+            if step == "fix" && fix::prompted(ctx, cfg, (r, out), (&events, &agents), (s, arg(3)))? {
+                continue;
             }
             let mut code = act(ctx, cfg, r, out, &events, (fleet, Some(s.issue), step), &args)?;
             if arg(0) == "spawn" && crate::starts::stops(code) {
