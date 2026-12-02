@@ -21,14 +21,14 @@
 
 ### A new refusal code
 
-- Edit: `refuse("CODE", "why")` (crates/core/src/gate.rs) where it is refused, and its doc roles/usage/30-refusals/CODE.md.
+- Edit: `refuse("CODE", "why")` (crates/core/src/gate.rs) where it is refused, and its doc roles/usage/30-refusals/<CODE>.md.
 - Rerun: nothing to regenerate: crates/core/build.rs collects roles/usage/ into `drover help --agent`.
 - Proof: a crates/cli/tests/ test that hits the real refusing path and asserts exit 3 and `REFUSED CODE`; crates/cli/tests/flow_shadow.rs checks a flow row's code has its doc.
 - Don't: reuse a code for a different reason, or refuse without naming what fixes it.
 
 ### A new screen or block
 
-- Edit: its builder in crates/server/src/screens_*.rs (the route in crates/server/src/screens.rs), its renderer in web/src/blocks.ts, its doc in docs/serve/screens.md; a mockup first under docs/design/<slug>/ when the issue asks for one.
+- Edit: its builder in crates/server/src/serve/screens/<area>.rs (the route in `build_screen`, crates/server/src/serve/screens/mod.rs), its renderer in web/src/blocks.ts, its doc in docs/serve/screens.md; a mockup first under docs/design/<slug>/ when the issue asks for one.
 - Rerun: `just types` (assets/types/api.d.ts), `just gen` (web/dist), `BLESS=1 cargo test -p drover --test screen_fixtures` (fixtures/screens), then `just guard`.
 - Proof: crates/cli/tests/screen_fixtures.rs and the 390 px UI gates (crates/cli/tests/ui/).
 - Don't: build HTML in crates/server, hand-copy a generated type, or retype a key of crates/cli/tests/golden/contract/v1/.
