@@ -84,7 +84,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `service_call_secs` | `2` | a call to the running service's socket times out after this long |
 | `disk_probe_secs` | `2` | a folder listing slower than this on a host over `min_cpu_idle` marks its disk as not answering |
 | `disk_hung_secs` | `6` | under `min_cpu_idle` a call waits this long for a slow folder listing, then the disk is not answering |
-| `disk_sick_secs` | `300` | a disk that let a call run out of time stays hung this long |
+| `disk_sick_secs` | `300` | a disk that let a call run out of time has its folders listed again, not trusted, this long; a listing that answers clears it |
 | `disk_trust_secs` | `60` | a folder that answered is trusted this long before it is probed again |
 | `lane_read_secs` | `5` | a lane worktree read slower than this skips the lane for the pass (`root-hung`) |
 | `guard_secs` | `180` | `turn done`'s UI check (`just guard`) runs this long at most; past it the turn ends and `ui-check` logs a timeout |

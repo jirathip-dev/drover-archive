@@ -237,37 +237,30 @@ fn a_git_call_on_a_healthy_folder_runs() {
 }
 
 #[test]
-fn a_disk_marked_hung_fails_every_folder_on_it() {
+fn a_disk_marked_hung_lists_every_folder_on_it_again() {
     use drover::runner::{hung, sicken};
+    let l = drover::config::Limits {
+        min_cpu_idle: -1.0,
+        ..drover::config::Limits::fallback().clone()
+    };
     let dev = 0xDEAD_0776_0000_0000 | u64::from(std::process::id());
     let (a, b) = (
         tmpdir("sick-a").to_string_lossy().into_owned(),
         tmpdir("sick-b").to_string_lossy().into_owned(),
     );
-    assert!(!hung(
-        drover::config::Limits::fallback(),
-        &a,
-        Duration::from_secs(2),
-        move |_| Some(dev)
-    ));
-    assert!(!hung(
-        drover::config::Limits::fallback(),
-        &b,
-        Duration::from_secs(2),
-        move |_| Some(dev)
-    ));
+    assert!(!hung(&l, &a, Duration::from_secs(2), move |_| Some(dev)));
+    assert!(!hung(&l, &b, Duration::from_secs(2), move |_| Some(dev)));
     sicken(&a);
-    let t = Instant::now();
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let hangs = hung(&l, &b, Duration::from_millis(100), move |_| {
+        rx.recv().ok();
+        None
+    });
+    drop(tx);
     assert!(
-        hung(
-            drover::config::Limits::fallback(),
-            &b,
-            Duration::from_secs(2),
-            move |_| Some(dev)
-        ),
-        "the other folder on the same disk"
+        hangs,
+        "the other folder on the same disk is not trusted, and its listing hangs"
     );
-    assert!(t.elapsed() < Duration::from_millis(100), "{:?}", t.elapsed());
 }
 
 #[test]
@@ -293,22 +286,32 @@ fn read_file_returns_bytes_and_gives_up_on_a_hung_folder() {
 
 #[test]
 fn a_disk_mark_is_seen_by_a_process_that_never_saw_the_timeout() {
+    let l = drover::config::Limits {
+        min_cpu_idle: -1.0,
+        ..drover::config::Limits::fallback().clone()
+    };
     let dev = 0xDEAD_0777_0000_0000 | u64::from(std::process::id());
+    let dir = tmpdir("sick-shared").to_string_lossy().into_owned();
+    assert!(!drover::runner::hung(&l, &dir, Duration::from_secs(2), move |_| Some(
+        dev
+    )));
     let home = std::env::var("HOME").unwrap();
     let mark = std::path::Path::new(&home)
         .join(".cache/drover/sick-disks")
         .join(dev.to_string());
     std::fs::create_dir_all(mark.parent().unwrap()).unwrap();
     std::fs::write(&mark, b"").unwrap();
-    let dir = tmpdir("sick-shared").to_string_lossy().into_owned();
-    let hung = drover::runner::hung(
-        drover::config::Limits::fallback(),
-        &dir,
-        Duration::from_secs(2),
-        move |_| Some(dev),
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let hung = drover::runner::hung(&l, &dir, Duration::from_millis(100), move |_| {
+        rx.recv().ok();
+        None
+    });
+    drop(tx);
+    std::fs::remove_file(&mark).ok();
+    assert!(
+        hung,
+        "a trusted folder on a disk marked by another process is listed again"
     );
-    std::fs::remove_file(&mark).unwrap();
-    assert!(hung, "a folder on a disk marked by another process");
 }
 
 struct Never;
@@ -403,4 +406,22 @@ fn a_call_over_its_limit_is_killed_within_50_ms_of_it() {
         took >= Duration::from_millis(300) && took < Duration::from_millis(350),
         "{took:?}"
     );
+}
+
+#[test]
+fn a_stale_disk_mark_never_fails_a_call_on_a_folder_that_lists_at_once() {
+    use drover::runner::{hung, sicken};
+    let l = drover::config::Limits::fallback().clone();
+    let dev = 0xDEAD_2136_0000_0000 | u64::from(std::process::id());
+    let dir = tmpdir("sick-stale").to_string_lossy().into_owned();
+    assert!(!hung(&l, &dir, Duration::from_secs(2), move |_| Some(dev)));
+    sicken(&dir);
+    let o = Bounded(l)
+        .run("git", &argv(&["-C", &dir, "rev-parse", "--is-inside-work-tree"]))
+        .unwrap();
+    let mark = Path::new(&std::env::var("HOME").unwrap())
+        .join(".cache/drover/sick-disks")
+        .join(dev.to_string());
+    std::fs::remove_file(&mark).ok();
+    assert_ne!(o.code, 124, "a fresh listing answered: {o:?}");
 }

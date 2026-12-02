@@ -414,7 +414,7 @@ fn within(l: &Limits, prog: &str, args: &[String], input: &[u8], limit: Duration
     if let Some(dir) = dir.filter(|d| hung(l, d, probe_wait(l), list)) {
         return Ok(Out {
             code: 124,
-            stderr: format!("{dir} is on a disk that is not answering: {}", listed(dir)),
+            stderr: format!("{dir} is on {DISK_HUNG}: {}", listed(dir)),
             ..Out::default()
         });
     }
@@ -510,6 +510,9 @@ pub fn limit(prog: &str, args: &[String]) -> Duration {
     };
     Duration::from_secs(secs)
 }
+
+/// The words of a call refused (exit 124) because its folder's disk did not answer the probe.
+pub const DISK_HUNG: &str = "a disk that is not answering";
 
 /// How long a folder's listing may take before its disk counts as not answering (`disk_probe_secs`).
 pub fn probe_wait(l: &Limits) -> Duration {
@@ -622,7 +625,7 @@ pub fn sicken(dir: &str) {
     }
 }
 
-/// Whether `dir`'s disk has stopped answering: `probe(dir)` (its disk and a listing) runs on its own thread and must finish within `wait`, or within `disk_hung_secs` of its start while the host is over its load limit. A probe still running is never repeated: the folder stays hung, with no new thread, until it ends. A folder whose disk `sicken` marked is hung; one that answered is otherwise trusted for a minute.
+/// Whether `dir`'s disk has stopped answering: `probe(dir)` (its disk and a listing) runs on its own thread and must finish within `wait`, or within `disk_hung_secs` of its start while the host is over its load limit. A probe still running is never repeated: the folder stays hung, with no new thread, until it ends. A folder whose disk `sicken` marked is probed again, and a listing that answers clears the mark; one that answered is otherwise trusted for a minute.
 pub fn hung(l: &Limits, dir: &str, wait: Duration, probe: impl FnOnce(&str) -> Option<u64> + Send + 'static) -> bool {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     use std::sync::Arc;
@@ -634,10 +637,7 @@ pub fn hung(l: &Limits, dir: &str, wait: Duration, probe: impl FnOnce(&str) -> O
                 drop(m);
                 return hangs_past(l, &done, &dev, (at, end));
             }
-            if is_sick(l, p.dev.load(Relaxed)) {
-                return true;
-            }
-            if p.at.elapsed() < Duration::from_secs(l.disk_trust_secs) {
+            if !is_sick(l, p.dev.load(Relaxed)) && p.at.elapsed() < Duration::from_secs(l.disk_trust_secs) {
                 return false;
             }
         }
@@ -666,7 +666,18 @@ pub fn hung(l: &Limits, dir: &str, wait: Duration, probe: impl FnOnce(&str) -> O
 fn hangs_past(l: &Limits, done: &Done, dev: &std::sync::atomic::AtomicU64, (at, end): (Instant, Instant)) -> bool {
     let never = at + Duration::from_secs(l.disk_hung_secs);
     let end = if crate::host::loaded(l) { end.max(never) } else { end };
-    !done.by(end) || is_sick(l, dev.load(std::sync::atomic::Ordering::Relaxed))
+    if !done.by(end) {
+        return true;
+    }
+    heal(dev.load(std::sync::atomic::Ordering::Relaxed));
+    false
+}
+
+fn heal(dev: u64) {
+    sick().remove(&dev);
+    if let Some(p) = mark(dev).filter(|p| p.exists()) {
+        std::fs::remove_file(p).ok();
+    }
 }
 
 /// `path`'s bytes for a request thread (serve's screenshots, designs, thread files), within `PROBE`: a `TimedOut` error when its folder is hung, an earlier read of it has not ended, or this one takes too long, which marks the folder's disk. The stuck read keeps its own thread, and holds the path until it ends.
