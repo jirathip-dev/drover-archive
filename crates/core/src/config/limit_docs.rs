@@ -262,7 +262,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "disk_sick_secs",
-        "a disk that let a call run out of time stays hung this long",
+        "a disk that let a call run out of time has its folders listed again, not trusted, this long; a listing that answers clears it",
     ),
     (
         "disk_trust_secs",
@@ -279,6 +279,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     (
         "poll_millis",
         "the pause between polls of a child process or disk probe",
+    ),
+    (
+        "heavy_poll_millis",
+        "a command waiting for a taken heavy slot looks at the line again after `poll_millis`, doubling each time up to this",
     ),
     (
         "hold_sample_secs",

@@ -327,6 +327,7 @@ fn kept_fields(t: &Value) -> Value {
         "reported",
         "resources",
         "acp",
+        "account",
     ];
     let mut k: serde_json::Map<String, Value> = keys.iter().map(|&f| (f.into(), t[f].clone())).collect();
     k.insert("cmd".into(), json!([]));

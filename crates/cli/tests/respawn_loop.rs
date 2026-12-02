@@ -487,3 +487,48 @@ fn three_pane_close_failures_repair_the_lane_and_start_it_with_no_card() {
         "only the fixture's STUCK card"
     );
 }
+
+const DISK_HUNG: &str =
+    "/w/sendmeter is on a disk that is not answering: a call on its disk ran out of time; cpu idle 4%";
+
+#[test]
+fn a_disk_hung_start_counts_for_no_issue() {
+    let c = ctx(&tmpdir("respawn-disk-hung"), CONFIG);
+    let _sh = FakeShed::attached(&c);
+    let mut r = Fake::default().reply("which shed", "/opt/shed/bin/shed\n");
+    for _ in 0..8 {
+        r = r.once_err(ADD, 124, DISK_HUNG);
+    }
+    let r = r
+        .reply("gh issue view", r#"{"title":"t","body":"b"}"#)
+        .reply("git -C", "");
+    for m in [0, 5, 10, 15, 20] {
+        let (code, out) = run(&at(&c, m), &r, &["spawn", "sendmeter", "12", "impl"]);
+        assert_eq!(code, 1, "{out}");
+    }
+    assert!(
+        steps(&c).is_empty() && kinds(&c, "start-held").is_empty(),
+        "host-wide: no count, no repair, no hold"
+    );
+}
+
+#[test]
+fn a_repair_whose_wip_snapshot_hits_a_hung_disk_holds_nothing() {
+    let c = ctx(&tmpdir("respawn-snap-hung"), CONFIG);
+    let (_sh, r) = dying(&c);
+    assert_eq!(run(&c, &r, &["spawn", "sendmeter", "12", "impl"]).0, 4);
+    respawn(&c, &r, 5);
+    respawn(&c, &r, 10);
+    let wt = c.worktrees.join("sendmeter/issue-12");
+    let r = Fake::default()
+        .reply("which shed", "/opt/shed/bin/shed\n")
+        .reply(&format!("git -C {} rev-list", wt.display()), "1\n")
+        .once_err(&format!("git -C {} push", wt.display()), 124, DISK_HUNG)
+        .reply("gh issue view 12", r#"{"title":"t","body":"b"}"#)
+        .reply("git -C", "");
+    let (code, out) = respawn(&c, &r, 15);
+    assert!(code != 0 && !out.contains("RESPAWN_LOOP"), "{out}");
+    assert!(out.contains("not answering"), "{out}");
+    assert!(kinds(&c, "start-held").is_empty(), "{:?}", kinds(&c, "start-held"));
+    assert_eq!(steps(&c), Vec::<String>::new());
+}

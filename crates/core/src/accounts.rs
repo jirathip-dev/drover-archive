@@ -1,11 +1,14 @@
 use crate::config::{Account, Config};
+use crate::events::{emit, last_spawn, working, Json};
 use crate::runner::Runner;
+use crate::session::Session;
 use crate::shed::proto::{self, AccountState};
 use crate::Ctx;
 use crate::{gate::refused, Event};
 use anyhow::Result;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
 
 /// Why an ACP start on the main host cannot run on its account.
 #[derive(Clone, Debug, PartialEq)]
@@ -198,17 +201,22 @@ pub fn of(all: &[proto::Account], agent: &str, a: &Account) -> Option<Hold> {
     }
 }
 
-/// `spawn` on the main host: `ACP_UNGUARDED` for an account holding a setup, `LOGIN_NEEDED` while it cannot run or its usage holds it.
-pub fn admit(ctx: &Ctx, cfg: &Config, r: &dyn Runner, agent: &str, a: &Account) -> Result<()> {
+/// `spawn` on the main host: the account its start runs on (`pick`); `ACP_UNGUARDED` for an account holding a setup, `LOGIN_NEEDED` while none can run it or its usage holds it.
+pub fn admit(ctx: &Ctx, cfg: &Config, r: &dyn Runner, agent: &str, a: &Account) -> Result<Account> {
     let events = crate::events::read(&ctx.state)?;
-    let hold =
-        ls(cfg, r).and_then(|all| of(&all, agent, a).or_else(|| usage_hold(cfg, &all, (agent, a), ctx.now, &events)));
-    match hold {
-        None => Ok(()),
-        Some(h) if matches!(h.why, Why::Setup(_)) => {
+    let Some(all) = ls(cfg, r) else {
+        return Ok(a.clone());
+    };
+    let to = pick(&all, &events, agent, a).and_then(|to| {
+        let all = marked(all.clone(), &events);
+        usage_hold(cfg, &all, (agent, &to), ctx.now, &events).map_or(Ok(to), Err)
+    });
+    match to {
+        Ok(to) => Ok(to),
+        Err(h) if matches!(h.why, Why::Setup(_)) => {
             refused("ACP_UNGUARDED", format!("{}; the lane does not start", h.line(r)))
         }
-        Some(h) => refused(
+        Err(h) => refused(
             "LOGIN_NEEDED",
             format!(
                 "{}; new lanes on it wait (`shed account ls` lists the accounts)",
@@ -216,6 +224,134 @@ pub fn admit(ctx: &Ctx, cfg: &Config, r: &dyn Runner, agent: &str, a: &Account) 
             ),
         ),
     }
+}
+
+fn login(x: &proto::Account) -> String {
+    format!("{}/{}", x.provider, x.name)
+}
+
+fn seen_out(all: &[proto::Account], events: &[Event]) -> BTreeSet<String> {
+    let seen = events
+        .iter()
+        .filter(|e| e.kind == "signed-out" && e.data.get("seen").is_some());
+    seen.filter_map(|e| {
+        let at = e.str("account")?;
+        let signed_in = (events.iter()).any(|s| s.kind == "setup" && s.str("name") == Some(at) && s.ts > e.ts);
+        let checked = |x: &proto::Account| x.checked_at.is_some_and(|c| c > e.ts);
+        let ready = (all.iter()).any(|x| login(x) == at && x.state == AccountState::Ready && checked(x));
+        (!signed_in && !ready).then(|| at.to_string())
+    })
+    .collect()
+}
+
+/// `all` with each account a lane saw signed out (since its last sign-in, until shed lists it ready from a later check) marked signed out.
+pub fn marked(mut all: Vec<proto::Account>, events: &[Event]) -> Vec<proto::Account> {
+    let out = seen_out(&all, events);
+    for x in all.iter_mut().filter(|x| out.contains(&login(x))) {
+        x.state = AccountState::SignedOut;
+    }
+    all
+}
+
+/// The account a start of agent `agent` asking for `a` runs on: `a`, or a ready named one (shed's preferred first) when `a` is signed out or a lane saw one `auto` could take signed out; the hold when none can run it.
+pub fn pick(all: &[proto::Account], events: &[Event], agent: &str, a: &Account) -> Result<Account, Hold> {
+    let seen = seen_out(all, events);
+    let all = marked(all.to_vec(), events);
+    let ready = (all.iter())
+        .filter(|x| x.provider == agent && x.name != "default" && x.state == AccountState::Ready && x.setup.is_empty())
+        .min_by_key(|x| !x.preferred)
+        .map(|x| Account::Named(x.name.clone()));
+    let mine = seen
+        .iter()
+        .any(|at| at.split_once('/').is_some_and(|(p, _)| p == agent));
+    match of(&all, agent, a) {
+        Some(h) if matches!(h.why, Why::SignedOut | Why::Drifted) => ready.ok_or(h),
+        Some(h) => Err(h),
+        None if *a == Account::Auto && mine => Ok(ready.unwrap_or(Account::Auto)),
+        None => Ok(a.clone()),
+    }
+}
+
+/// Run `a` of agent `agent` shows the sign-in prompt on its shed account: that account's `agent/name`, alerted `signed-out` once per episode (until a sign-in) naming where its runs go; none off an account or without the prompt.
+pub fn saw(
+    ctx: &Ctx,
+    cfg: &Config,
+    all: &[proto::Account],
+    events: &[Event],
+    agent: &str,
+    a: &Session,
+) -> Result<Option<String>> {
+    let Some(n) = a.account.as_deref().filter(|_| a.signed_out()) else {
+        return Ok(None);
+    };
+    let at = format!("{agent}/{n}");
+    let tried = events.iter().rfind(|e| e.kind == "setup" && e.str("name") == Some(&at));
+    let key = format!("account:{at}:{:?}:{}", Why::SignedOut, tried.map_or(0, |e| e.ts));
+    if events
+        .iter()
+        .any(|e| e.kind == "signed-out" && e.str("key") == Some(&key))
+    {
+        return Ok(Some(at));
+    }
+    let mut d = json!({"key": key, "account": at, "seen": a.name, "signin": at});
+    let mut ev = events.to_vec();
+    ev.push(Event::new(ctx.now, "drover", None, "signed-out", d.clone()));
+    let head = format!(
+        "{agent} account {n} is signed out ({} shows the sign-in prompt)",
+        a.name
+    );
+    let fix = format!("sign in (shed account login {agent} {n})");
+    let reason = match pick(all, &ev, agent, &Account::Auto) {
+        Ok(to) => format!("{head}; its lanes move to {} → {fix}", to.word()),
+        Err(_) => format!("{head}; no {agent} account is ready, its lanes wait → {fix}"),
+    };
+    d.put("reason", json!(reason));
+    emit(&ctx.state, cfg, Event::new(ctx.now, "drover", None, "signed-out", d))?;
+    Ok(Some(at))
+}
+
+/// Drive: each live lane showing the sign-in prompt on a shed account alerts that account (`saw`) and, while a ready account can take its role, is respawned there (its unsaved work saved to `wip/` first), logged `lane-moved` from and to; with none ready it waits.
+pub fn moves(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<()> {
+    let Some(all) = ls(cfg, r).filter(|_| r.shed().is_some()) else {
+        return Ok(());
+    };
+    for a in crate::session::live_on(r)?.iter().filter(|a| a.signed_out()) {
+        let events = working(&ctx.state)?;
+        let active = |s: &crate::events::IssueState| {
+            let l = s.active_lane().filter(|l| l.1 == a.name && !s.done())?;
+            Some((s.fleet.clone(), s.issue, l.0.to_string()))
+        };
+        let lane = crate::events::with_states(&events, |st| st.values().find_map(active));
+        let sp = last_spawn(&events, &a.name).filter(|sp| crate::hosts::on_account(sp));
+        let (Some((fleet, issue, role)), Some(harness)) = (lane, sp.and_then(|sp| sp.str("harness"))) else {
+            continue;
+        };
+        let Some(from) = saw(ctx, cfg, &all, &events, harness, a)? else {
+            continue;
+        };
+        if pick(&all, &working(&ctx.state)?, harness, &cfg.account(&fleet, &role)).is_err() {
+            continue;
+        }
+        let o = crate::spawn::Opts {
+            supersede: true,
+            ..Default::default()
+        };
+        if let Err(e) = crate::spawn::spawn(ctx, cfg, r, out, (&fleet, issue, &role), &o) {
+            writeln!(out, "{}: move off {from} failed: {e:#}", a.name)?;
+            continue;
+        }
+        let now = working(&ctx.state)?;
+        let to = last_spawn(&now, &a.name)
+            .and_then(|e| e.str("account"))
+            .map(|n| format!("{harness}/{n}"));
+        let d = json!({"agent": a.name, "from": from, "to": to, "why": "signed out"});
+        emit(
+            &ctx.state,
+            cfg,
+            Event::new(ctx.now, &fleet, Some(issue), "lane-moved", d),
+        )?;
+    }
+    Ok(())
 }
 
 fn used(cfg: &Config) -> BTreeSet<(String, Account)> {
@@ -254,7 +390,9 @@ pub fn allow(ctx: &Ctx, cfg: &Config, r: &dyn Runner, account: &str, by: &str) -
 
 /// `check`'s alerts: one `signed-out` or `usage-limit` per account and episode (until a sign-in, or a limit's end), with the [sign in] it offers, and one pushed `extra-usage` per login and window.
 pub fn alerts(cfg: &Config, r: &dyn Runner, events: &[Event], now: u64) -> Vec<Event> {
-    let Some(all) = ls(cfg, r) else { return vec![] };
+    let Some(all) = ls(cfg, r).map(|all| marked(all, events)) else {
+        return vec![];
+    };
     let agents: BTreeSet<String> = used(cfg).into_iter().map(|(h, _)| h).collect();
     let open = allowed(events, now);
     let drawing = all

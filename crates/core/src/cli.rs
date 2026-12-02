@@ -294,7 +294,7 @@ enum Cmd {
         json: bool,
     },
     #[command(
-        about = "#889: files 5+ merged PRs touched in 14 days; opens or updates the week's issue, queued `--architect`"
+        about = "#889: files 5+ merged PRs touched in 14 days; exit 1 with any (its job files the week's issue)"
     )]
     Hotspots { fleet: Option<String> },
     #[command(about = "#845: the issue statechart and the timers' pass chart as Mermaid (docs/workflow.md)")]
@@ -760,7 +760,7 @@ enum ConfigCmd {
 #[derive(Subcommand)]
 enum FleetCmd {
     #[command(
-        about = "Owner only (a run card): move a paused fleet's queue, history, asks, secrets and state files to a new name"
+        about = "Owner only (a run card): move a paused fleet's queue, history, asks, secrets and state files to a new name; stray rows already under the new name for its issues are dropped, its own win"
     )]
     Rename {
         old: String,
@@ -1915,6 +1915,8 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     issue,
                     no_change,
                 } => {
+                    let fleet = crate::rename::current(&ctx.state, &fleet);
+                    cfg.fleet(&fleet)?;
                     let e = Event::new(ctx.now, &fleet, Some(issue), "fix-done", json!({"why": no_change}));
                     emit(&ctx.state, &cfg, e)?;
                     writeln!(out, "recorded {fleet}#{issue} fix-done: {no_change}")?;
@@ -1988,8 +1990,12 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     }
                 }
                 Cmd::Hotspots { fleet } => {
+                    let mut hot = false;
                     for name in fleet.map_or_else(|| cfg.fleet.keys().cloned().collect(), |f| vec![f]) {
-                        crate::hotspots::run(ctx, &cfg, r, out, &name)?;
+                        hot |= crate::hotspots::run(ctx, &cfg, r, out, &name)?;
+                    }
+                    if hot {
+                        return Ok(1);
                     }
                 }
                 Cmd::Wait {

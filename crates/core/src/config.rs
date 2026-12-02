@@ -392,7 +392,7 @@ pub struct Fleet {
     pub merge: MergeMode,
     /// Old: `off` is `[fleet.<n>.job.lesson] every = "off"` (`Config::warnings`).
     pub lessons: Option<String>,
-    /// `weekly` (unset) has `tick` run `drover hotspots` every 7 days; `off` opts out.
+    /// Old: `off` is `[fleet.<n>.job.hotspots] every = "off"` (`Config::warnings`).
     pub hotspots: Option<String>,
     /// Old: `weekly` or `off` is `[fleet.<n>.job.triage] every` (`Config::warnings`).
     pub triage: Option<String>,
@@ -452,7 +452,7 @@ fn jobs(name: &str, all: &BTreeMap<String, toml::Table>, f: &Fleet) -> Result<BT
             toml::Table::from_iter([("every".into(), old_every(f, j)?.into())]),
         ))
     };
-    let was = ["lesson", "triage", "deps", "advisory"]
+    let was = ["lesson", "triage", "deps", "advisory", "hotspots"]
         .into_iter()
         .filter_map(every)
         .collect();
@@ -464,6 +464,7 @@ fn old_every(f: &Fleet, job: &str) -> Option<&'static str> {
         ("lesson", Some("off"), ..) | ("triage", _, Some("off"), _) | ("deps" | "advisory", .., Some("off")) => {
             Some("off")
         }
+        ("hotspots", ..) if f.hotspots.as_deref() == Some("off") => Some("off"),
         ("triage", _, Some("weekly"), _) => Some("7d"),
         ("deps", .., Some("monthly")) => Some("30d"),
         ("advisory", .., Some("monthly")) => Some("1d"),
@@ -759,6 +760,7 @@ pub struct Limits {
     pub lane_read_secs: u64,
     pub guard_secs: u64,
     pub poll_millis: u64,
+    pub heavy_poll_millis: u64,
     pub hold_sample_secs: u64,
     pub tick_beat_secs: u64,
     pub orchestrator_idle_minutes: u64,
@@ -914,6 +916,7 @@ impl Default for Limits {
             lane_read_secs: 5,
             guard_secs: 180,
             poll_millis: 20,
+            heavy_poll_millis: 500,
             hold_sample_secs: 10,
             tick_beat_secs: 60,
             orchestrator_idle_minutes: 30,
@@ -1073,6 +1076,7 @@ impl Config {
                 ("lessons", &f.lessons, &["lesson"][..]),
                 ("triage", &f.triage, &["triage"]),
                 ("deps", &f.deps, &["deps", "advisory"]),
+                ("hotspots", &f.hotspots, &["hotspots"]),
             ];
             old.into_iter().filter(|k| k.1.is_some()).map(move |(k, _, jobs)| {
                 let add = |j: &&str| Some(format!(", add [fleet.{n}.job.{j}] every = \"{}\"", old_every(f, j)?));

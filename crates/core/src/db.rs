@@ -485,7 +485,9 @@ pub fn view_sql(scope: &Scope) -> String {
             OR NOT EXISTS (SELECT 1 FROM states k WHERE k.fleet = e.fleet AND k.issue = e.issue AND k.done = 2) \
             OR EXISTS (SELECT 1 FROM recent k WHERE k.fleet = e.fleet AND k.issue = e.issue) \
         UNION SELECT seq FROM events INDEXED BY events_fleetwide WHERE issue IS NULL AND {fleetwide} \
+        UNION SELECT seq FROM events INDEXED BY events_type WHERE type IN ({held}) \
         UNION SELECT e.seq FROM {done} AND {kept}{more}) ORDER BY seq",
+        held = view::sql_list(&view::OWNER_HELD),
     )
 }
 
@@ -734,6 +736,8 @@ pub fn rename_fleet(
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let q = "UPDATE events SET fleet = ?2, json = json_set(json, '$.fleet', ?2) WHERE fleet = ?1";
         let n = tx.execute(q, params![old, new])?;
+        let q = "DELETE FROM states WHERE fleet = ?2 AND issue IN (SELECT issue FROM states WHERE fleet = ?1)";
+        tx.execute(q, params![old, new])?;
         for t in ["states", "asks"] {
             let q = format!("UPDATE {t} SET fleet = ?2, json = json_set(json, '$.fleet', ?2) WHERE fleet = ?1");
             tx.execute(&q, params![old, new])?;

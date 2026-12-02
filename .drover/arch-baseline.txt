@@ -7,7 +7,7 @@ crates/core/src/check.rs:clean_all 247
 crates/core/src/cli.rs 2368
 crates/core/src/cli.rs:dispatch 998
 crates/core/src/config.rs:parse 160
-crates/core/src/doctor.rs:checks 254
+crates/core/src/doctor.rs:checks 243
 crates/core/src/drive.rs 2133
 crates/core/src/drive.rs:pass 363
 crates/core/src/gate.rs:verdict 183

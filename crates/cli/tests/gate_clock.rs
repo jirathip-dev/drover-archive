@@ -25,7 +25,7 @@ fn s(n: u64) -> f64 {
 fn a_check_that_waits_past_the_limit_for_a_slot_then_runs_within_it_passes() {
     let d = tmpdir("gate-clock-wait");
     let waits = d.join("waits");
-    let t = fast_clock(60);
+    let t = fast_clock(600);
     drover::sim::env(vec![(WAITS.into(), waits.to_string_lossy().into())]);
     let l = Limits::default();
     let start = t.load(Ordering::SeqCst);

@@ -435,7 +435,7 @@ fn brief(
     p: &Plan,
     title: &str,
     body: &str,
-    (fix, rules, docs, repro, play): (Option<&str>, Option<&str>, Option<&str>, bool, Option<String>),
+    (fix, rules, docs, repro, play): (Option<&str>, &RepoDocs, Option<&str>, bool, Option<String>),
     recipe: &crate::design::Recipe,
 ) -> String {
     let (branch, integration) = (&p.branch, &f.integration);
@@ -473,22 +473,11 @@ fn brief(
                 )
             ))
         ),
-        "architect" => {
-            let hot = include_str!("../roles/brief-hotspots-architect.md");
-            format!(
-                include_str!("../roles/brief-architect.md"),
-                branch = branch,
-                integration = integration
-            )
-            .trim_end()
-            .to_string()
-                + "\n"
-                + if title.starts_with(crate::hotspots::TITLE) {
-                    hot
-                } else {
-                    ""
-                }
-        }
+        "architect" => format!(
+            include_str!("../roles/brief-architect.md"),
+            branch = branch,
+            integration = integration
+        ),
         _ if p.role == "triage" => format!(
             include_str!("../roles/brief-triage.md"),
             fleet = p.lane.split(':').next().unwrap_or_default(),
@@ -523,8 +512,11 @@ fn brief(
     let contract = contract.trim_end().to_string() + "\n" + steps + play + swift;
     let head = "## Review findings to fix (latest FAIL verdict)";
     let fix = fix.map_or(String::new(), |v| format!("{head}\n\n{PUSHBACK}\n\n{v}\n\n"));
-    let rules = rules.map_or(String::new(), |r| {
+    let RepoDocs(rules, recipes) = rules;
+    let rules = rules.as_deref().map_or(String::new(), |r| {
         format!("## Repo rules (.drover/rules.md)\n\n{}\n\n", r.trim_end())
+    }) + &recipes.as_deref().map_or(String::new(), |r| {
+        format!("## Change recipes (.drover/recipes.md)\n\n{}\n\n", r.trim_end())
     });
     let docs = docs.map_or(String::new(), |d| {
         format!("## Docs you may trust (.drover/docs.md)\n\nAny other doc is not current: don't read it, unless this brief names it.\n\n{}\n\n", d.trim_end())
@@ -989,6 +981,8 @@ pub struct Opts {
     pub by: Option<String>,
 }
 
+struct RepoDocs(Option<String>, Option<String>);
+
 fn integration_view(
     ctx: &Ctx,
     (r, on): (&dyn Runner, &crate::hosts::On),
@@ -996,12 +990,13 @@ fn integration_view(
     p: &Plan,
     (fleet, issue, update): (&str, u64, bool),
     local: &str,
-) -> Result<(Option<String>, Option<String>)> {
+) -> Result<(RepoDocs, Option<String>)> {
     let own = || on.read(&p.worktree.join(".drover/rules.md"));
     let int = &f.integration;
     if p.family != "rev" {
+        let recipes = (p.family == "impl").then(|| on.read(&p.worktree.join(".drover/recipes.md")));
         return Ok((
-            own(),
+            RepoDocs(own(), recipes.flatten()),
             update.then(|| format!(include_str!("../roles/brief-update.md"), int)),
         ));
     }
@@ -1018,7 +1013,7 @@ fn integration_view(
         on.write(&p.worktree.join(".verify.md"), &v)?;
     }
     if crate::lesson::is_lesson(ctx, None, (fleet, issue)) {
-        return Ok((own(), None));
+        return Ok((RepoDocs(own(), None), None));
     }
     let wt = p.worktree.to_string_lossy();
     let diff = ok(
@@ -1040,7 +1035,7 @@ fn integration_view(
             names.join(", ")
         )
     });
-    Ok((at_int("rules.md").or_else(own), changed))
+    Ok((RepoDocs(at_int("rules.md").or_else(own), None), changed))
 }
 
 fn add_worktree(r: &dyn Runner, local: &str, p: &Plan, h: &crate::config::Hygiene) -> Result<()> {
@@ -1490,7 +1485,7 @@ fn start(
             &decided.fold(body.to_string(), |b, d| b + &d),
             (
                 fix,
-                rules.as_deref(),
+                &rules,
                 on.read(&p.worktree.join(".drover/docs.md")).as_deref(),
                 crate::queue::repro(&events, fleet, issue),
                 crate::queue::playbook(&events, fleet, issue),
@@ -1635,14 +1630,11 @@ pub(crate) fn lane_admit(
     let events = &[events, &pending].concat();
     let others: Vec<_> = st.values().filter(|s| s.fleet == fleet && s.issue != issue).collect();
     let building = |s: &str| s == "impl" || s.starts_with("fix");
-    let gs = crate::queue::groups(&crate::queue::replay(events, fleet), events, f, fleet, issue);
     let pushed = crate::gh::cached_pr(ctx, fleet, issue).at("state") == "OPEN";
-    for g in gs.into_iter().filter(|_| role == "impl" && !pushed) {
-        let h = crate::queue::holders(events, &st, f, fleet, &g.name);
-        if !h.iter().any(|s| s.issue == issue) && h.len() >= g.max {
-            let why = format!("{}; retry after they merge", crate::queue::holds(&g, &h));
-            return refused("SERIAL_BUSY", why);
-        }
+    let busy = (role == "impl" && !pushed).then(|| crate::queue::serial_full(events, &st, f, (fleet, issue)));
+    if let Some((g, h)) = busy.flatten() {
+        let why = format!("{}; retry after they merge", crate::queue::holds(&g, &h));
+        return refused("SERIAL_BUSY", why);
     }
     let fam = f.family(role);
     let (cap, n) = match fam {

@@ -39,8 +39,7 @@ try {
   out.newer = await seen();
 
   await page.evaluate(() => document.querySelector('[data-id="t2"]').click());
-  await until(() => !!document.querySelector('.cmp textarea'), 'the composer');
-  await wait(1000);
+  await until(() => !!document.querySelector('.cmp textarea') && document.querySelector('#dot').classList.contains('g'), 'the composer with its stream open');
   out.same = await seen();
 
   let send;
@@ -60,13 +59,18 @@ try {
   await until(() => !!document.querySelector('.cmp textarea'), 'the composer again');
   await page.evaluate(() => document.querySelector('.cmp textarea').focus());
   await page.keyboard.type('half a thought');
+  await page.evaluate(() => {
+    const d = document.querySelector('#dot');
+    let open = false;
+    window.ended = false;
+    new MutationObserver(() => { if (d.classList.contains('g')) open = true; else if (open) window.ended = true; }).observe(d, { attributes: true });
+  });
   send();
   await done;
-  await wait(1000);
+  await until(() => window.ended === true, 'the newer-build stream event');
   out.focused = { ...(await seen()), value: await page.evaluate(() => document.querySelector('.cmp textarea').value), focus: await page.evaluate(() => document.activeElement?.tagName) };
   await page.evaluate(() => document.activeElement.blur());
-  await until(() => Number(sessionStorage.getItem('loads')) === 4 && !!document.querySelector('.cmp textarea'), 'the reload on blur');
-  await wait(500);
+  await until(() => Number(sessionStorage.getItem('loads')) === 4 && !!document.querySelector('.cmp textarea') && document.querySelector('#dot').classList.contains('g'), 'the reload on blur with its stream open');
   out.blurred = { ...(await seen()), value: await page.evaluate(() => document.querySelector('.cmp textarea').value), draft: await page.evaluate(() => localStorage.getItem('draft:thread-t2:say:text')) };
 } catch (e) {
   out.error = String(e.stack ?? e);

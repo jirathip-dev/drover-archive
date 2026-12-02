@@ -231,7 +231,6 @@ crates/core/src/session/turn.rs: fn on: over 60 lines
 crates/core/src/slo.rs: fn stalls: over 60 lines
 crates/core/src/spawn.rs: fn brief: over 60 lines
 crates/core/src/spawn.rs: fn handover: over 60 lines
-crates/core/src/spawn.rs: fn lane_admit: over 60 lines
 crates/core/src/spawn.rs: fn orphans: over 60 lines
 crates/core/src/spawn.rs: fn plan: over 60 lines
 crates/core/src/spawn.rs: fn start: cognitive complexity over 25

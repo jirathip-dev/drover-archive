@@ -647,7 +647,7 @@ fn the_queue_stream_updates_rows_in_place_and_the_strip_count() {
     let (seq, ops) = next(&mut r);
     assert_eq!(
         (seq, &ops[0]["op"], &ops[1]),
-        (41, &json!("screen"), &json!({"op": "badge", "count": 2}))
+        (1, &json!("screen"), &json!({"op": "badge", "count": 2}))
     );
     let mut screen = ops[0]["screen"].clone();
     let ev =
@@ -661,7 +661,7 @@ fn the_queue_stream_updates_rows_in_place_and_the_strip_count() {
     let (seq, ops) = next(&mut r);
     assert_eq!(
         (seq, &ops[0]["op"], &ops[0]["id"]),
-        (42, &json!("merge"), &json!("q-sendmeter-12"))
+        (2, &json!("merge"), &json!("q-sendmeter-12"))
     );
     assert_eq!(ops[0]["fields"]["badge"]["text"], "▲ [◆ rev · r2] ◫", "{ops:?}");
     apply(&mut screen, &ops);

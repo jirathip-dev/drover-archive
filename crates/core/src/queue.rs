@@ -405,6 +405,19 @@ pub fn holders<'a>(events: &[Event], st: &'a States, f: &Fleet, fleet: &str, g: 
     st.values().filter(|s| s.fleet == fleet).filter(holds).collect()
 }
 
+pub(crate) fn serial_full<'a>(
+    events: &[Event],
+    st: &'a States,
+    f: &Fleet,
+    (fleet, n): (&str, u64),
+) -> Option<(Serial, Vec<&'a IssueState>)> {
+    let gs = groups(&replay(events, fleet), events, f, fleet, n);
+    gs.into_iter().find_map(|g| {
+        let h = holders(events, st, f, fleet, &g.name);
+        (!h.iter().any(|s| s.issue == n) && h.len() >= g.max).then_some((g, h))
+    })
+}
+
 /// `ci: #N holds 1/1`, group `g`'s holders.
 pub fn holds(g: &Serial, h: &[&IssueState]) -> String {
     let who: Vec<_> = h.iter().map(|s| format!("#{}", s.issue)).collect();
@@ -563,6 +576,7 @@ fn ahead(
             !starts.contains(&(g.clone(), *m))
                 && crate::drive::backoff(ctx, events, g, *m).is_none()
                 && !held_back(ctx.now, events, st, g, *m)
+                && serial_full(events, st, f, (g.as_str(), *m)).is_none()
         };
         let ms: Vec<u64> = startable(events, g)
             .iter()
