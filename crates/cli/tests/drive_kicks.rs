@@ -1,4 +1,6 @@
 mod common;
+#[path = "drive_kicks/start_slots.rs"]
+mod start_slots;
 use common::*;
 use drover::events::read;
 

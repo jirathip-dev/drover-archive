@@ -13,8 +13,6 @@ mod remote_unlisted;
 mod rev_unlisted;
 #[path = "drive/stale_view.rs"]
 mod stale_view;
-#[path = "drive/start_slots.rs"]
-mod start_slots;
 #[path = "drive/undriven.rs"]
 mod undriven;
 #[path = "drive/update_limit.rs"]
