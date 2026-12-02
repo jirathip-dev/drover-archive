@@ -402,8 +402,8 @@ fn pairing_behind_a_proxy_and_retaps() {
     assert!(req(
         &s3,
         "POST",
-        "/api/v1/send",
-        "agent=sendmeter-impl-12&text=hi",
+        "/api/v1/act",
+        "agent=sendmeter-impl-12&op=stop",
         &cookie,
         T + 4
     )
@@ -411,7 +411,7 @@ fn pairing_behind_a_proxy_and_retaps() {
 }
 
 #[test]
-fn pairing_codes_devices_and_prompt_events() {
+fn pairing_codes_devices_and_no_lane_send() {
     use std::os::unix::fs::PermissionsExt;
     let (c, r) = fixture("pair");
     let s = Server::new(&c, &r, Some(ADDR.into()));
@@ -442,42 +442,12 @@ fn pairing_codes_devices_and_prompt_events() {
         !stored.contains(tok) && stored.contains(&drover::devices::sha256(tok.as_bytes())),
         "{stored}"
     );
-    let res = send(&cookie, "hello+secret+words");
+    let res = send(&cookie, "hello");
     assert!(
-        res.starts_with("HTTP/1.1 200 OK") && res.contains("\"message\":\"sent to sendmeter-impl-12\""),
+        res.starts_with("HTTP/1.1 404 ") && res.contains("\"code\":\"NOT_FOUND\""),
         "{res}"
     );
-    assert_eq!(r.1.sent("sendmeter-impl-12"), ["hello secret words"]);
-    let seen = r.1.lock().seen.clone();
-    let at = |m: &str| {
-        seen.iter()
-            .position(|(k, p)| k == m && p["name"] == "sendmeter-impl-12")
-    };
-    assert!(at("send") < at("keys"), "{seen:?}");
-    assert_eq!(
-        r.1.last("keys"),
-        json!({"name": "sendmeter-impl-12", "keys": ["Enter"]})
-    );
-    let e = read(&c.state).unwrap().to_vec().pop().unwrap();
-    let label = drover::devices::load(&c)[0].label.clone();
-    assert!(label.starts_with("iPhone "), "{label}");
-    assert_eq!(
-        (e.kind.as_str(), e.fleet.as_str(), e.issue),
-        ("prompt", "sendmeter", Some(12))
-    );
-    assert_eq!(
-        serde_json::Value::Object(e.data),
-        json!({"via": "web", "agent": "sendmeter-impl-12", "device": label, "chars": 18})
-    );
-    assert!(
-        !drover::events::jsonl(&c.state).unwrap().contains("secret"),
-        "no message text in the log"
-    );
-    for ctl in ["%1B%5B2J", "stop%03", "x%7F", "a%0Db", "a%09b"] {
-        assert!(send(&cookie, ctl).contains("\"code\":\"BAD_VALUE\""), "{ctl}");
-    }
-    assert!(send(&cookie, "--wait%0Aline+two").starts_with("HTTP/1.1 200 OK"));
-    assert_eq!(r.1.sent("sendmeter-impl-12")[1], "--wait\nline two");
+    assert!(r.1.sent("sendmeter-impl-12").is_empty() && !read(&c.state).unwrap().iter().any(|e| e.kind == "prompt"));
     let mt = json_of(&req(&s, "GET", "/api/v1/state", "", "", T))["mtime"]
         .as_str()
         .unwrap()
@@ -504,32 +474,22 @@ fn pairing_codes_devices_and_prompt_events() {
 }
 
 #[test]
-fn reply_refusals_rate_limit_and_read_only() {
+fn lane_send_is_gone_and_read_only_refuses_posts() {
     let (c, r) = fixture("refuse");
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let cookie = paired(&s, &c);
-    let send = |agent: &str, text: &str| {
-        req(
+    for agent in ["sendmeter-rev-9-r1", "sendmeter-impl-12", "tangelo-impl-8"] {
+        let res = req(
             &s,
             "POST",
             "/api/v1/send",
-            &format!("agent={agent}&text={text}"),
+            &format!("agent={agent}&text=go"),
             &cookie,
             T,
-        )
-    };
-    let code = |res: String| json_of(&res)["code"].as_str().unwrap().to_string();
-    assert_eq!(code(send("sendmeter-rev-9-r1", "stop")), "REV_READONLY");
-    assert_eq!(code(send("sendmeter-impl-12", &"x".repeat(2001))), "BAD_VALUE");
-    assert_eq!(code(send("sendmeter-impl-12", "+++")), "BAD_VALUE", "blank");
-    assert_eq!(run(&c, &Fake::default(), &["pause", "sendmeter"]).0, 0);
-    assert_eq!(code(send("sendmeter-impl-12", "go")), "PAUSED");
-    assert!(r.1.all("send").is_empty() && !read(&c.state).unwrap().iter().any(|e| e.kind == "prompt"));
-    for _ in 0..6 {
-        send("tangelo-impl-8", "go");
+        );
+        assert!(res.starts_with("HTTP/1.1 404 "), "{res}");
     }
-    assert!(send("tangelo-impl-8", "go").starts_with("HTTP/1.1 429 "));
-    assert_eq!(r.1.sent("tangelo-impl-8").len(), 6, "10 attempts incl. the 4 refused");
+    assert!(r.1.all("send").is_empty() && !read(&c.state).unwrap().iter().any(|e| e.kind == "prompt"));
     let ro = Server::new(&c, &r, None);
     assert!(req(&ro, "POST", "/api/v1/send", "agent=tangelo-impl-8&text=go", &cookie, T).starts_with("HTTP/1.1 405 "));
 }
@@ -682,146 +642,8 @@ fn older_pages_back_200_lines_out_of_the_kept_tail() {
     .starts_with("HTTP/1.1 401 "));
 }
 
-static STREAM_SLOTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn http(addr: std::net::SocketAddr, method: &str, path: &str, body: &str, cookie: &str) -> String {
-    use std::io::{Read, Write};
-    let mut s = std::net::TcpStream::connect(addr).unwrap();
-    write!(
-        s,
-        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\n{cookie}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    )
-    .unwrap();
-    let mut r = String::new();
-    s.read_to_string(&mut r).unwrap();
-    r
-}
-
-#[test]
-fn a_lane_prompt_replies_before_shed_takes_it_and_a_failed_delivery_reaches_the_sheet() {
-    let _slots = STREAM_SLOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (c, r) = fixture("prompt-later");
-    let s = Server::new(&c, &r, Some(ADDR.into()));
-    let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", drover::now());
-    drop(s);
-    let (shed, moved) = (r.1.state.clone(), r.1.moved.clone());
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = l.local_addr().unwrap();
-    let c2 = c.clone();
-    std::thread::spawn(move || drover::serve::serve_on(&c2, &r, l, false));
-    let agent = "sendmeter-impl-12";
-    assert!(http(addr, "GET", "/api/v1/lanes", "", &cookie).starts_with("HTTP/1.1 200 "));
-    let sent = || {
-        shed.lock()
-            .unwrap()
-            .seen
-            .iter()
-            .filter(|(m, p)| m == "send" && p["name"] == agent)
-            .count()
-    };
-    let settle = |done: &dyn Fn() -> bool| {
-        for _ in 0..500 {
-            if done() {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        panic!("the delivery never ran");
-    };
-
-    shed.lock().unwrap().held = Some(agent.into());
-    let t0 = std::time::Instant::now();
-    let res = http(
-        addr,
-        "POST",
-        "/api/v1/send",
-        &format!("agent={agent}&text=hello"),
-        &cookie,
-    );
-    let took = t0.elapsed();
-    assert!(
-        res.starts_with("HTTP/1.1 200 ") && res.contains("sent to sendmeter-impl-12"),
-        "{res}"
-    );
-    assert_time!(
-        took < std::time::Duration::from_millis(50),
-        "replied in {took:?} while shed held the prompt"
-    );
-    let log = read(&c.state).unwrap().to_vec();
-    assert_eq!(
-        log.last().map(|e| e.kind.as_str()),
-        Some("prompt"),
-        "logged before the reply"
-    );
-    shed.lock().unwrap().held = None;
-    moved.notify_all();
-    settle(&|| sent() == 1);
-
-    shed.lock().unwrap().held = Some(agent.into());
-    let res = http(
-        addr,
-        "POST",
-        "/api/v1/send",
-        &format!("agent={agent}&text=again"),
-        &cookie,
-    );
-    assert!(res.starts_with("HTTP/1.1 200 "), "{res}");
-    let gone = shed.lock().unwrap().terms.remove(agent).unwrap();
-    shed.lock().unwrap().held = None;
-    moved.notify_all();
-    let failed = || {
-        read(&c.state)
-            .unwrap()
-            .to_vec()
-            .into_iter()
-            .rfind(|e| e.kind == "prompt-failed")
-    };
-    settle(&|| failed().is_some());
-    shed.lock().unwrap().terms.insert(agent.into(), gone);
-    let e = failed().unwrap();
-    assert_eq!((e.str("agent"), e.issue), (Some(agent), Some(12)), "{e:?}");
-    let sheet = json_of(&http(addr, "GET", &format!("/screens/lanes/{agent}"), "", &cookie));
-    let said = sheet["blocks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|b| b["id"] == "transcript")
-        .unwrap();
-    let row = said["blocks"].as_array().unwrap().last().unwrap();
-    assert_eq!(
-        (&row["id"], &row["title"], &row["subtitle"]["tone"]),
-        (
-            &json!(format!("undelivered-{}", e.seq)),
-            &json!("✗ not delivered"),
-            &json!("bad")
-        ),
-        "{sheet}"
-    );
-    assert!(row["subtitle"]["text"].as_str().unwrap().contains(agent), "{row}");
-    let first = {
-        use std::io::{BufRead, Write};
-        let mut s = std::net::TcpStream::connect(addr).unwrap();
-        write!(
-            s,
-            "GET /screens/lanes/{agent}/stream HTTP/1.1\r\nHost: {addr}\r\n{cookie}\r\n"
-        )
-        .unwrap();
-        let line = std::io::BufReader::new(s)
-            .lines()
-            .map_while(Result::ok)
-            .find(|l| l.starts_with("data: "));
-        serde_json::from_str::<serde_json::Value>(&line.unwrap()[6..]).unwrap()
-    };
-    assert_eq!(
-        first["ops"][0]["screen"], sheet,
-        "the sheet's stream carries the row: {first}"
-    );
-}
-
 #[test]
 fn a_stream_the_client_left_frees_its_slot_within_two_seconds() {
-    let _slots = STREAM_SLOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (c, r) = fixture("stream-slots");
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = l.local_addr().unwrap();
@@ -857,4 +679,65 @@ fn a_stream_the_client_left_frees_its_slot_within_two_seconds() {
         );
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
+}
+
+#[test]
+fn the_lane_sheet_is_a_short_header_with_its_actions_then_the_transcript() {
+    let (c, r) = fixture("sheet-head");
+    let d = json!({"role": "impl", "agent": "sendmeter-impl-12", "harness": "claude", "model": "opus",
+        "effort": "high", "branch": "issue-12", "port": 41983});
+    append(&c.state, &Event::new(T - 720, "sendmeter", Some(12), "spawn", d)).unwrap();
+    let cache = c.state.parent().unwrap().join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    let green = [json!({"__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS"})];
+    let pr = json!({"number": 31, "state": "OPEN", "baseRefName": "staging", "statusCheckRollup": green});
+    std::fs::write(
+        cache.join("pr-sendmeter-12.json"),
+        json!({"ts": T, "pr": pr}).to_string(),
+    )
+    .unwrap();
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let cookie = paired(&s, &c);
+    let sheet = |agent: &str| json_of(&req(&s, "GET", &format!("/screens/lanes/{agent}"), "", &cookie, T));
+    let head = |agent: &str, lines: &str, acts: &[(&str, &str, Option<&str>)]| {
+        let buttons: Vec<_> = acts
+            .iter()
+            .map(|(a, label, ok)| {
+                let mut b = json!({"type": "button", "id": format!("act-{a}"), "label": label, "action": a,
+                    "style": "destructive", "values": {"agent": agent}});
+                if let Some(ok) = ok {
+                    b["confirm"] = json!({"title": format!("{label} {agent}?"), "ok": ok});
+                }
+                b
+            })
+            .collect();
+        json!({"type": "card", "id": "head", "title": agent,
+            "blocks": [{"type": "text", "id": "head-lines", "markdown": lines}], "buttons": buttons})
+    };
+    let lane = sheet("sendmeter-impl-12");
+    let ids: Vec<&serde_json::Value> = lane["blocks"].as_array().unwrap().iter().map(|b| &b["id"]).collect();
+    assert_eq!(ids, [&json!("head"), &json!("transcript")], "{lane}");
+    let lines = "impl · working · local · 12m\n\
+        [sendmeter #12](https://github.com/jirathip-dev/sendmeter/issues/12) · \
+        [PR #31 ✓](https://github.com/jirathip-dev/sendmeter/pull/31) · issue-12 · :41983\n\
+        claude · opus · high";
+    let acts = [
+        ("stop", "Stop", Some("Stop")),
+        ("kill", "Kill", None),
+        ("clean", "Clean", None),
+    ];
+    assert_eq!(lane["blocks"][0], head("sendmeter-impl-12", lines, &acts), "{lane}");
+    assert!(
+        lane.get("done").is_none() && !lane.to_string().contains("\"form\""),
+        "{lane}"
+    );
+
+    let other = sheet("side-project");
+    let acts = [("close", "Close pane", Some("Close pane"))];
+    assert_eq!(
+        other["blocks"][0],
+        head("side-project", "other · asleep · local\ncodex", &acts),
+        "{other}"
+    );
+    assert_eq!(other["blocks"][1]["id"], "transcript", "{other}");
 }

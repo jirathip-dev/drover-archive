@@ -44,33 +44,16 @@ fn kinds(c: &drover::Ctx, kind: &str) -> Vec<Event> {
 }
 
 #[test]
-fn send_prompts_a_lane_with_the_boards_refusals_and_rate_limit() {
+fn a_lane_send_is_gone_and_types_nothing() {
     let (c, r) = v1_board("v1-send");
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let msg = json!({"agent": IMPL, "text": "run the tests again"});
     assert_eq!(post(&s, "send", &msg.clone(), "").1, "UNPAIRED");
-    assert_eq!(r.1.sent(IMPL), <[std::string::String; 0]>::default());
     let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
-    assert_eq!(
-        post(&s, "send", &msg.clone(), &ck),
-        (200, "OK".into(), format!("sent to {IMPL}"))
-    );
-    assert_eq!(r.1.sent(IMPL), ["run the tests again"]);
-    let e = kinds(&c, "prompt").pop().unwrap();
-    assert_eq!(
-        (e.str("via"), e.str("agent"), e.data.get("text")),
-        (Some("web"), Some(IMPL), None)
-    );
-    let (status, code, _) = post(&s, "send", &json!({"agent": IMPL, "text": " "}), &ck);
-    assert_eq!((status, code.as_str()), (409, "BAD_VALUE"));
-    let (_, code, why) = post(&s, "send", &json!({"agent": REV, "text": "hi"}), &ck);
-    assert_eq!(code, "REV_READONLY", "{why}");
-    let (status, code, _) = post(&s, "send", &json!({"agent": "nobody", "text": "hi"}), &ck);
-    assert_eq!((status, code.as_str()), (400, "ERROR"));
-    for _ in 0..6 {
-        post(&s, "send", &msg.clone(), &ck);
-    }
-    assert_eq!(post(&s, "send", &msg, &ck).1, "RATE_LIMIT");
+    let (status, code, _) = post(&s, "send", &msg, &ck);
+    assert_eq!((status, code.as_str()), (404, "NOT_FOUND"));
+    assert_eq!(r.1.sent(IMPL), <[std::string::String; 0]>::default());
+    assert!(kinds(&c, "prompt").is_empty());
 }
 
 #[test]
@@ -165,6 +148,12 @@ fn setup_starts_a_configured_terminal_and_reads_its_screen() {
         r.1.sent(pane)
     );
     assert!(!drover::events::jsonl(&c.state).unwrap().contains("SECRET"));
+    let codes: Vec<String> = (0..8).map(|_| post(&s, "send", &typed, &ck).1).collect();
+    assert_eq!(
+        codes,
+        [&["OK"; 7][..], &["RATE_LIMIT"]].concat(),
+        "10 a minute per device"
+    );
 }
 
 #[test]

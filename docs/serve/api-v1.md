@@ -28,8 +28,8 @@ transcript, a setup screen, and the paired ops: answer, drive, override, extend,
 | `GET herd` | #555: the Herd scene's data |
 | `GET roles?fleet=F` | #555: the fleet's [config] sheet (`config`: its roles with the model/effort pickers, the orchestrator) and `chat`, `[chat]`'s new-thread defaults with the harnesses it may name |
 | `GET setup/<pane>` | #555: a setup terminal's screen (`lines`, `urls`, `closed`), the old board's `/lane?setup=` |
-| `POST send` | #555: `{agent, text}` to a lane, or `{setup, text}` into a setup terminal: the old board's `/send` (10 a minute per device: `RATE_LIMIT`; `PAUSED`, `REV_READONLY`, `BAD_VALUE`) |
-| `POST menu` | #555: `{agent, choice, h}`; #1053: refused `BAD_VALUE` (shed reports no menu; answer with `send`) |
+| `POST send` | #555: `{setup, text}` into a setup terminal (10 a minute per device: `RATE_LIMIT`; `BAD_VALUE`); #2131: no send to a lane (`NOT_FOUND`): the owner talks to lanes through a thread's orchestrator |
+| `POST menu` | #555: `{agent, choice, h}`; #1053: refused `BAD_VALUE` (shed reports no menu) |
 | `POST act` | #555: `{agent, op, confirm}`, stop, kill, clean or close: `/act` (kill and clean dry-run without `confirm`) |
 | `POST setup` | #555: `{host, name}`, start a configured setup terminal: `/setup` (`NO_SUCH_SETUP`) |
 | `POST chat-about` | #555: `{fleet, issue}`, a backlog row's [chat about]: a new thread in the fleet's repo whose first message names the issue |

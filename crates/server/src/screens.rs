@@ -1550,63 +1550,69 @@ impl Server<'_> {
         let all = crate::snapshot::lanes(ctx, &cfg, (&ev, &ev.states), &list);
         let l = all.into_iter().find(|l| l.name == agent)?;
         let spawn = crate::events::last_spawn(&ev, agent);
-        let fc = l.fleet.as_ref().and_then(|f| cfg.fleet.get(f));
-        let pr = l.issue.zip(l.fleet.as_ref()).and_then(|(n, f)| {
-            let s = ev.states.get(&(f.clone(), n));
-            super::pr_data(ctx, fc, f, n, s).pr.zip(fc)
-        });
-        let issue = l.issue.zip(l.fleet.as_ref()).map(|(n, f)| format!("{f} #{n}"));
-        let fact = |k: &str, v: Option<String>| v.filter(|v| !v.is_empty()).map(|v| (k.to_string(), v));
-        let mut facts: Vec<k::Block> = [
-            fact("issue", issue),
-            fact("role", Some(l.role.clone())),
-            fact("state", Some(l.state.word())),
-            fact("host", Some(l.at())),
-            fact("branch", spawn.and_then(|e| e.str("branch")).map(String::from)),
-            fact("port", l.port.clone()),
-        ]
-        .into_iter()
-        .flatten()
-        .map(|(key, v)| titled(format!("f-{key}"), key.as_str()).value(v).block())
-        .collect();
-        if let Some((n, fc)) = pr {
-            let to = format!("https://github.com/{}/pull/{n}", fc.repo);
-            facts.push(titled("f-pr", "PR").value(format!("#{n}")).tap(url(to)).block());
-        }
-        let mut said: Vec<k::Block> = self.tails.sheet(&l).into_iter().map(typed).collect();
-        said.extend(later::undelivered(&ev, agent).map(typed));
+        let at = l.issue.zip(l.fleet.as_ref());
+        let fc = at.and_then(|(_, f)| cfg.fleet.get(f));
+        let pr = at.map(|(n, f)| super::pr_data(ctx, fc, f, n, ev.states.get(&(f.clone(), n))));
+        let link = |t: String, kind: &str, n: u64| match fc {
+            Some(c) => format!("[{t}](https://github.com/{}/{kind}/{n})", c.repo),
+            None => t,
+        };
+        let mark = |ci: Option<&str>| match ci {
+            Some("green") => " ✓",
+            Some("failed") => " ✗",
+            Some(_) => " …",
+            None => "",
+        };
+        let age = (l.since > 0).then(|| crate::events::age(ctx.now.saturating_sub(l.since)));
+        let pr = pr.and_then(|p| Some(link(format!("PR #{}{}", p.pr?, mark(p.ci.as_deref())), "pull", p.pr?)));
+        let lines = [
+            vec![Some(l.role.clone()), Some(l.state.word()), Some(l.at()), age],
+            vec![
+                at.map(|(n, f)| link(format!("{f} #{n}"), "issues", n)),
+                pr,
+                spawn.and_then(|e| e.str("branch")).map(String::from),
+                l.port.clone(),
+            ],
+            vec![Some(l.harness.clone()), l.model.clone(), l.effort.clone()],
+        ];
+        let lines: Vec<String> = (lines.into_iter())
+            .map(|p| {
+                p.into_iter()
+                    .flatten()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            })
+            .filter(|s| !s.is_empty())
+            .collect();
         let values = fields([("agent", agent.into())]);
-        let other = l.role == "other";
-        let acts: &[(&str, &str)] = if other {
+        let acts: &[(&str, &str)] = if l.role == "other" {
             &[("close", "Close pane")]
         } else {
             &[("stop", "Stop"), ("kill", "Kill"), ("clean", "Clean")]
         };
-        let mut blocks = vec![section("facts", "lane", vec![rows_list("facts-list", facts)])];
-        blocks.extend(acts.iter().map(|(a, label)| {
-            let mut b = button(format!("act-{a}"), *label, a, values.clone()).style(k::ButtonStyle::Destructive);
-            if !DRY.contains(a) {
-                b = b.confirm(confirm(format!("{label} {agent}?"), *label));
-            }
-            b.block()
-        }));
-        let mut v = k::Modal::new(agent, vec![]).id(format!("lane-{agent}")).cancel("Close");
-        if !other {
-            let field = k::TextField::new("text")
-                .label("Say")
-                .value(k::FieldValue::Text(String::new()))
-                .placeholder("a line to the lane");
-            blocks.push(k::Form::new(vec![field.into()]).id("say").block());
-            v = v.done(k::Submit {
-                label: "Send".into(),
-                action: "send".into(),
-                values: Some(values),
-                ..k::Submit::default()
-            });
-        }
-        blocks.push(section("transcript", "transcript", said));
-        v.blocks = blocks;
-        Some(v.block())
+        let buttons = (acts.iter())
+            .map(|(a, label)| {
+                let mut b = button(format!("act-{a}"), *label, a, values.clone()).style(k::ButtonStyle::Destructive);
+                if !DRY.contains(a) {
+                    b = b.confirm(confirm(format!("{label} {agent}?"), *label));
+                }
+                b.block()
+            })
+            .collect();
+        let head = k::Card::new()
+            .id("head")
+            .title(agent)
+            .blocks(vec![text("head-lines", lines.join("\n"))])
+            .buttons(buttons);
+        let said = self.tails.sheet(&l).into_iter().map(typed).collect();
+        let blocks = vec![head.block(), section("transcript", "transcript", said)];
+        Some(
+            k::Modal::new(agent, blocks)
+                .id(format!("lane-{agent}"))
+                .cancel("Close")
+                .block(),
+        )
     }
 
     fn dry_run(&self, ctx: &Ctx, op: &str, agent: &str) -> Reply {
@@ -1858,14 +1864,6 @@ impl Server<'_> {
                     confirm: "1".into(),
                 };
                 self.act(ctx, &cooee(), &act)?
-            }
-            "send" => {
-                let send = crate::api::Send {
-                    agent: s("agent"),
-                    setup: None,
-                    text: s("text"),
-                };
-                self.prompt(ctx, &cooee(), &send)?
             }
             "answer" => {
                 let open = crate::events::open_asks(&working(&ctx.state)?)

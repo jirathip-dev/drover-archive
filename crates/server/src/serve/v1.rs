@@ -15,7 +15,7 @@ use anyhow::{bail, Context};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-const LANE_OPS: &[&str] = &["send", "menu", "act", "setup", "chat-about", "chat", "close"];
+const LANE_OPS: &[&str] = &["menu", "act", "setup", "chat-about", "chat", "close"];
 
 const V1_PAIRED: &[&str] = &[
     "qset",
@@ -29,6 +29,7 @@ const V1_PAIRED: &[&str] = &[
     "config-edit",
     "timings",
     "handoff-move",
+    "send",
 ];
 
 const PHONE: &[&str] = &["tap", "sheet", "tab", "send", "answer", "delta"];
@@ -255,15 +256,23 @@ impl Server<'_> {
             ("POST", Some(op)) if paired_op(op) && !paired => {
                 reply("401 Unauthorized", "UNPAIRED", "pair this device first")
             }
+            ("POST", Some("send")) if !fields(body).contains_key("setup") => reply(
+                "404 Not Found",
+                "NOT_FOUND",
+                "no send to a lane: talk to it through a thread",
+            ),
             ("POST", Some(op @ ("send" | "menu" | "act" | "setup" | "chat-about"))) => {
                 let mut f = fields(body);
                 if op == "chat-about" {
                     f = about(ctx, &f);
                 }
-                let path = ["/send", "/answer", "/act", "/setup", "/thread"]
-                    .get(LANE_OPS.iter().position(|o| *o == op).unwrap_or(0))
-                    .copied()
-                    .unwrap_or("/send");
+                let path = match op {
+                    "send" => "/send",
+                    "menu" => "/answer",
+                    "act" => "/act",
+                    "setup" => "/setup",
+                    _ => "/thread",
+                };
                 let (status, msg) = self.send(ctx, head, &f, path, &auth.clone().into());
                 let refusal = msg.strip_prefix("REFUSED ").and_then(|m| m.split_once(": "));
                 let code = match &status[..3] {
