@@ -3,6 +3,7 @@ fix = "fix the view the audit names in its JSON; ui-390/ holds the screenshots"
 budget_secs = 600
 leg = "ui"
 setup = ["rust", "node"]
+paths = ["crates/**", "web/**", "assets/**", "demo/**", "fixtures/**", "templates/**", "tools/**", "scripts/**", "Cargo.toml", "Cargo.lock", "package.json", "rust-toolchain.toml"]
 run = '''
 if [ "${GATEKEEPER_HOST:-}" != ci ]; then echo "CI's ui leg runs it"; exit 0; fi
 set -eu
