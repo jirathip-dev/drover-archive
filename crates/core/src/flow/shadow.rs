@@ -60,6 +60,7 @@ fn today(f: &Fleet, s: &IssueState, w: Option<&Waiting>) -> (&'static str, Strin
         ("drive", Some("spawn")) if s.state == "queued" => "start",
         ("drive", Some("spawn")) => "spawn-build",
         ("drive", Some(v)) if !v.is_empty() => v,
+        ("drive", _) if w.what.starts_with(crate::waiting::CI_RED) => "ci-fail",
         ("drive", _) => "nudge",
         _ => "wait",
     };

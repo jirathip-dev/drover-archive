@@ -27,16 +27,18 @@ stateDiagram-v2
     design_review --> design : decided
     design_review --> needs_human : decided
     impl --> merged : merged-outside
-    impl --> needs_human : pr-closed, lane-blocked
-    impl --> review : pushed, no-change
+    impl --> needs_human : pr-closed, ci-red-fix, lane-blocked
+    impl --> review : pushed, waiting-ci, ci-not-started, no-change
+    impl --> fix : waiting-ci, ci-red-fix
     impl --> ready : no-change
     review --> merged : merged-outside
     review --> needs_human : pr-closed, record
     review --> ready : record
     review --> fix : record
     fix --> merged : merged-outside
-    fix --> needs_human : pr-closed, lane-blocked
-    fix --> review : pushed, no-change
+    fix --> needs_human : pr-closed, ci-red-fix, lane-blocked
+    fix --> review : pushed, waiting-ci, ci-not-started, no-change
+    fix --> fix : waiting-ci, ci-red-fix
     fix --> ready : no-change
     ready --> merged : merged-outside, merge
     ready --> needs_human : pr-closed, ci-red, conflict

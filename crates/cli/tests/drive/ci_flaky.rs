@@ -131,3 +131,166 @@ fn a_check_red_again_after_its_rerun_is_ci_red_naming_it_with_no_second_rerun() 
     assert!(body.contains("failed again after its re-run: `ci`"), "{body}");
     assert!(all.iter().all(|e| e.kind != "ci-flaky?"));
 }
+
+fn check(name: &str, ci: &str, run: u32) -> serde_json::Value {
+    let url = format!("https://github.com/jirathip-dev/sendmeter/actions/runs/{run}/job/1");
+    match ci {
+        "green" => json!({"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": "SUCCESS"}),
+        "red" => json!({"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": "FAILURE",
+            "detailsUrl": url}),
+        _ => json!({"__typename": "CheckRun", "name": name, "status": "IN_PROGRESS"}),
+    }
+}
+
+fn view(head: &str, checks: &[serde_json::Value]) -> String {
+    json!({"number": 100, "state": "OPEN", "baseRefName": "staging", "headRefOid": head, "statusCheckRollup": checks})
+        .to_string()
+}
+
+fn pushed(name: &str, at: u64) -> (drover::Ctx, PathBuf, String) {
+    let c = setup(name);
+    let wt = lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
+    let head = sha("abc");
+    done_at(&c, at, &head);
+    (c, wt, head)
+}
+
+fn on(wt: &Path, head: &str, view: &str) -> Fake {
+    fake(&[("sendmeter-impl-12", "idle", &wt.to_string_lossy())])
+        .reply("gh pr view issue-12", view)
+        .reply(&format!("git -C {} log", wt.display()), &format!("{head} 20"))
+        .reply("git -C", "")
+}
+
+fn waiting(c: &drover::Ctx, r: &Fake) -> String {
+    let (code, out) = run(c, r, &["waiting", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    out
+}
+
+#[test]
+fn a_push_with_ci_pending_waits_for_ci_then_green_starts_rev() {
+    let (c, wt, head) = pushed("ci-hold-pending", 11);
+    let running = view(&head, &[check("build", "green", 1), check("test", "pending", 1)]);
+    let r = on(&wt, &head, &running);
+    let (out, steps) = drive(&c, &r);
+    assert!(steps.is_empty(), "{out}");
+    assert!(started("sendmeter-rev-12").is_empty(), "no review while CI runs");
+    assert_eq!(state(&c), "impl");
+    let line = waiting(&c, &r);
+    assert!(
+        line.contains("waiting CI at abc0000: test · review when green, a fix round when red"),
+        "{line}"
+    );
+    let (code, status) = run(&c, &r, &["status", "sendmeter"]);
+    assert_eq!(code, 0, "{status}");
+    assert!(status.contains("waiting CI at abc0000"), "{status}");
+    let green = view(&head, &[check("build", "green", 1), check("test", "green", 1)]);
+    let r = on(&wt, &head, &green).once(
+        "git -C /tmp/does-not-matter/sendmeter rev-parse --verify --quiet rev-12-r1",
+        1,
+        "",
+    );
+    let (out, steps) = drive(&at(&c, 120), &r);
+    assert_eq!(steps, ["review"], "{out}");
+    assert_ne!(started("sendmeter-rev-12-r1"), Vec::<String>::new());
+    assert_eq!(state(&c), "review(1)");
+}
+
+#[test]
+fn a_push_with_no_checks_yet_waits_until_ci_start_minutes_then_starts_rev() {
+    let (c, wt, head) = pushed("ci-hold-unstarted", 1_000_000 - 60);
+    let none = view(&head, &[]);
+    let (out, steps) = drive(&c, &on(&wt, &head, &none));
+    assert!(steps.is_empty(), "{out}");
+    assert!(waiting(&c, &on(&wt, &head, &none)).contains("waiting CI at abc0000: no checks yet"));
+    let later = at(&c, 600);
+    let r = on(&wt, &head, &none).once(
+        "git -C /tmp/does-not-matter/sendmeter rev-parse --verify --quiet rev-12-r1",
+        1,
+        "",
+    );
+    let (out, steps) = drive(&later, &r);
+    assert_eq!(steps, ["review"], "{out}");
+    assert_eq!(state(&c), "review(1)");
+}
+
+#[test]
+fn a_push_with_ci_red_starts_a_fix_round_with_each_failed_check_log_and_no_rev() {
+    let (c, wt, head) = pushed("ci-hold-red", 11);
+    let red = view(
+        &head,
+        &[
+            check("lint", "red", 777),
+            check("test", "red", 778),
+            check("build", "green", 1),
+        ],
+    );
+    let noise: String = (1..=100).map(|i| format!("test\tstep\tnoise line {i}\n")).collect();
+    let r = on(&wt, &head, &red)
+        .reply(
+            "gh run view 777 -R jirathip-dev/sendmeter --log-failed",
+            "lint\tclippy\twarning: unused import\n",
+        )
+        .reply(
+            "gh run view 778 -R jirathip-dev/sendmeter --log-failed",
+            &format!("{noise}test\tcargo\terror: 1 test failed\n"),
+        )
+        .reply(
+            "gh api repos/jirathip-dev/sendmeter/branches/issue-12",
+            &format!("{head}\n"),
+        );
+    assert!(waiting(&c, &r).contains("CI red at abc0000: lint, test"));
+    let (out, steps) = drive(&c, &r);
+    assert_eq!(steps, ["ci-red", "fix"], "{out}");
+    assert!(started("sendmeter-rev-12").is_empty(), "no review of a red head");
+    assert_eq!(state(&c), "fix(1)");
+    let all = read(&c.state).unwrap();
+    let e = all.iter().find(|e| e.kind == "ci-red-fix").expect(&out);
+    assert_eq!(e.str("sha"), Some(head.as_str()));
+    assert_eq!(e.data["checks"], json!(["lint", "test"]));
+    let brief = std::fs::read_to_string(wt.join(".brief.md")).unwrap();
+    assert!(brief.contains("- blocking [ci] lint: red at abc0000"), "{brief}");
+    assert!(brief.contains("warning: unused import"), "{brief}");
+    assert!(brief.contains("- blocking [ci] test: red at abc0000"), "{brief}");
+    assert!(brief.contains("error: 1 test failed"), "{brief}");
+    assert!(brief.contains("noise line 100"), "{brief}");
+    assert!(!brief.contains("noise line 60\n"), "the tail is capped: {brief}");
+}
+
+#[test]
+fn red_at_the_same_check_after_two_ci_red_fix_rounds_is_stuck() {
+    let c = setup("ci-hold-stuck");
+    let wt = lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
+    for (i, p) in [0, 1, 2].into_iter().zip(["a1", "a2", "a3"]) {
+        let (head, now) = (sha(p), at(&c, i * 120));
+        done_at(&c, now.now, &head);
+        let red = view(&head, &[check("test", "red", 777)]);
+        let r = on(&wt, &head, &red)
+            .reply(
+                "gh run view 777 -R jirathip-dev/sendmeter --log-failed",
+                "test\tcargo\terror: 1 test failed\n",
+            )
+            .reply(
+                "gh api repos/jirathip-dev/sendmeter/branches/issue-12",
+                &format!("{head}\n"),
+            );
+        let (out, steps) = drive(&now, &r);
+        if i < 2 {
+            assert_eq!(steps, ["ci-red", "fix"], "{out}");
+            assert_eq!(state(&c), format!("fix({})", i + 1));
+        } else {
+            assert_eq!(steps, ["ci-red"], "{out}");
+        }
+    }
+    assert_eq!(state(&c), "needs-human");
+    let all = read(&c.state).unwrap();
+    let nh = all.iter().find(|e| e.kind == "needs-human").unwrap();
+    assert_eq!(nh.str("code"), Some("STUCK"));
+    assert!(
+        nh.str("reason").unwrap().contains("CI red at the same check `test`"),
+        "{nh:?}"
+    );
+    assert_eq!(all.iter().filter(|e| e.kind == "ci-red-fix").count(), 3);
+    assert!(started("sendmeter-rev-12").is_empty());
+}
