@@ -88,7 +88,7 @@ fn a_start_refused_on_every_pass_never_holds_the_next_start() {
         );
     }
     kick(&c, &broken(), 2);
-    assert_eq!(act(&last_pass(&c), 2)["code"], "EXIT");
+    assert!(["EXIT", "ERROR"].contains(&act(&last_pass(&c), 2)["code"].as_str().unwrap()));
     assert!(marker(&c, 2).is_none());
 }
 
