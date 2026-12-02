@@ -288,7 +288,6 @@ crates/core/src/waiting.rs: pub fn scan_where: no other crate names it
 crates/server/src/handover.rs: pub fn watch_mem: no other crate names it
 crates/server/src/manifest.rs: pub fn permitted: no other crate names it
 crates/server/src/manifest.rs: pub fn plugin_toml: only tests name it
-crates/server/src/screens.rs: pub fn page_places: no other crate names it
 crates/server/src/serve.rs: pub fn respond: only tests name it
 crates/server/src/serve.rs: pub fn serve_on: only tests name it
 crates/server/src/serve.rs: pub fn serve_with: no other crate names it
@@ -296,3 +295,4 @@ crates/server/src/serve/chat.rs: pub fn files_of: no other crate names it
 crates/server/src/serve/chat.rs: pub fn list_screen: no other crate names it
 crates/server/src/serve/chat.rs: pub fn new_screen: no other crate names it
 crates/server/src/serve/chat.rs: pub fn thread_screen: no other crate names it
+crates/server/src/serve/screens/places.rs: pub fn page_places: no other crate names it
