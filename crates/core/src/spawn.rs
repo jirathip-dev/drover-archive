@@ -473,22 +473,11 @@ fn brief(
                 )
             ))
         ),
-        "architect" => {
-            let hot = include_str!("../roles/brief-hotspots-architect.md");
-            format!(
-                include_str!("../roles/brief-architect.md"),
-                branch = branch,
-                integration = integration
-            )
-            .trim_end()
-            .to_string()
-                + "\n"
-                + if title.starts_with(crate::hotspots::TITLE) {
-                    hot
-                } else {
-                    ""
-                }
-        }
+        "architect" => format!(
+            include_str!("../roles/brief-architect.md"),
+            branch = branch,
+            integration = integration
+        ),
         _ if p.role == "triage" => format!(
             include_str!("../roles/brief-triage.md"),
             fleet = p.lane.split(':').next().unwrap_or_default(),
