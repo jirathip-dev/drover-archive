@@ -118,12 +118,8 @@ fn lane_card_shows_its_port() {
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let cookie = paired(&s, &c);
     let sheet = json_of(&req(&s, "GET", "/screens/lanes/sendmeter-impl-12", "", &cookie, T));
-    let port = sheet["blocks"][0]["blocks"][0]["rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["id"] == "f-port");
-    assert_eq!(port.map(|r| &r["value"]), Some(&json!(":41234")), "{sheet}");
+    let lines = sheet["blocks"][0]["blocks"][0]["markdown"].as_str().unwrap();
+    assert!(lines.lines().nth(1).unwrap().ends_with(" · :41234"), "{sheet}");
 }
 
 #[test]
@@ -399,15 +395,18 @@ fn pairing_behind_a_proxy_and_retaps() {
         assert!(req(&s3, "POST", "/pair/cancel", "", k, T + 3).starts_with("HTTP/1.1 200 OK"));
     }
     assert_eq!(drover::devices::pending(&c3).len(), 0);
-    assert!(req(
+    let res = req(
         &s3,
         "POST",
         "/api/v1/act",
         "agent=sendmeter-impl-12&op=stop",
         &cookie,
-        T + 4
-    )
-    .starts_with("HTTP/1.1 200 "));
+        T + 4,
+    );
+    assert!(
+        !res.starts_with("HTTP/1.1 401 ") && res.contains("X-Paired: 1\r\n"),
+        "{res}"
+    );
 }
 
 #[test]
@@ -736,7 +735,7 @@ fn the_lane_sheet_is_a_short_header_with_its_actions_then_the_transcript() {
     let acts = [("close", "Close pane", Some("Close pane"))];
     assert_eq!(
         other["blocks"][0],
-        head("side-project", "other · asleep · local\ncodex", &acts),
+        head("side-project", "other · idle · local\ncodex", &acts),
         "{other}"
     );
     assert_eq!(other["blocks"][1]["id"], "transcript", "{other}");

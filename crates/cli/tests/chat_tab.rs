@@ -1330,7 +1330,8 @@ fn a_page_message_reaches_the_orchestrator_awake_or_asleep() {
     let r = Fake::default();
     assert_eq!(run(&c, &r, &["thread", "new", "sendmeter", "Look"]).0, 0);
     assert_eq!(run(&c, &r, &["thread", "say", "t1", "hi"]).0, 0);
-    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let on = b.on(&r);
+    let s = Server::new(&c, &on, Some(ADDR.into()));
     let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
     let say = |text: &str, now: u64| req(&s, "POST", "/thread", &format!("op=say&t=t1&text={text}"), &cookie, now);
     let last = || b.sent("orchestrator-t1").last().cloned().unwrap_or_default();
