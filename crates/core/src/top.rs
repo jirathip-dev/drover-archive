@@ -81,6 +81,38 @@ fn walk(mine: &[Proc], at: &Proc, depth: usize, out: &mut Vec<Proc>) {
     }
 }
 
+type Read = (Vec<f64>, Vec<crate::shed::proto::Proc>);
+
+fn reads(r: &dyn Runner, names: &[&str], gap: Option<u64>) -> Vec<Read> {
+    let read = |n: &&str| crate::shed::procs(r, n).unwrap_or_default();
+    let first: Vec<_> = names.iter().map(read).collect();
+    let Some(g) = gap else {
+        return first.into_iter().map(|b| (vec![0.0; b.len()], b)).collect();
+    };
+    r.sleep(g);
+    let now = names.iter().map(read);
+    now.zip(&first).map(|(b, a)| (host::shares(a, &b, g), b)).collect()
+}
+
+fn mine((cpu, read): &Read, heavy: &crate::heavy::Heavy, bg: &BTreeMap<String, bool>) -> Vec<Proc> {
+    (read.iter().zip(cpu))
+        .map(|(p, cpu)| {
+            let (prog, rest) = p.command.split_once(' ').unwrap_or((&p.command, ""));
+            let bare = format!("{} {rest}", prog.rsplit('/').next().unwrap_or(prog));
+            Proc {
+                pid: p.pid.to_string(),
+                ppid: p.ppid.to_string(),
+                depth: 0,
+                kind: heavy.kind(bare.trim_end()).map(String::from),
+                cpu: *cpu,
+                secs: p.elapsed_s,
+                background: bg.get(&p.pid.to_string()).copied().unwrap_or(true),
+                cmd: p.command.clone(),
+            }
+        })
+        .collect()
+}
+
 fn snapshot(ctx: &Ctx, cfg: &Config, r: &dyn Runner, agents: &[Session], gap: Option<u64>) -> Result<Vec<Lane>> {
     let events = crate::events::working(&ctx.state)?;
     let kinds = cfg.fleet.values().flat_map(crate::config::Fleet::heavy_kinds).collect();
@@ -91,42 +123,15 @@ fn snapshot(ctx: &Ctx, cfg: &Config, r: &dyn Runner, agents: &[Session], gap: Op
     let queue = crate::heavy::line(&ctx.state.with_file_name("heavy"));
     let spawned = |a: &Session| (events.iter()).rfind(|e| e.kind == "spawn" && e.str("agent") == Some(a.name.as_str()));
     let lanes: Vec<(&Session, &Event)> = agents.iter().filter_map(|a| Some((a, spawned(a)?))).collect();
-    let first: Vec<_> = (lanes.iter())
-        .map(|(a, _)| crate::shed::procs(r, &a.name).unwrap_or_default())
-        .collect();
-    let reads: Vec<_> = match gap {
-        Some(g) => {
-            r.sleep(g);
-            let now = lanes
-                .iter()
-                .map(|(a, _)| crate::shed::procs(r, &a.name).unwrap_or_default());
-            let both = now.zip(&first).map(|(b, a)| (host::shares(a, &b, g), b));
-            both.collect()
-        }
-        None => first.into_iter().map(|b| (vec![0.0; b.len()], b)).collect(),
-    };
+    let names: Vec<&str> = lanes.iter().map(|(a, _)| a.name.as_str()).collect();
+    let reads = reads(r, &names, gap);
     let bg = priorities(r);
-    let lane = |((a, sp), (cpu, read)): ((&Session, &Event), (Vec<f64>, Vec<crate::shed::proto::Proc>))| {
+    let lane = |((a, sp), read): ((&Session, &Event), Read)| {
         let issue = sp.issue.map_or("-".into(), |n| n.to_string());
         let role = sp.str("role").unwrap_or_default();
         let key = format!("{}:{issue}:{role}", sp.fleet);
         let family = cfg.fleet.get(&sp.fleet).map(|f| f.family(role));
-        let mine: Vec<Proc> = (read.iter().zip(cpu))
-            .map(|(p, cpu)| {
-                let (prog, rest) = p.command.split_once(' ').unwrap_or((&p.command, ""));
-                let bare = format!("{} {rest}", prog.rsplit('/').next().unwrap_or(prog));
-                Proc {
-                    pid: p.pid.to_string(),
-                    ppid: p.ppid.to_string(),
-                    depth: 0,
-                    kind: heavy.kind(bare.trim_end()).map(String::from),
-                    cpu,
-                    secs: p.elapsed_s,
-                    background: bg.get(&p.pid.to_string()).copied().unwrap_or(true),
-                    cmd: p.command.clone(),
-                }
-            })
-            .collect();
+        let mine = mine(&read, &heavy, &bg);
         let mut procs = vec![];
         for root in mine.iter().filter(|p| !mine.iter().any(|q| q.pid == p.ppid)) {
             walk(&mine, root, 0, &mut procs);

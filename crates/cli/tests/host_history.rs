@@ -25,8 +25,6 @@ fn fake() -> Fake {
             "df -k /",
             "Filesystem 1024-blocks Used Available\n/dev/disk3 488245288 400000000 44040192\n",
         )
-        .reply(&format!("{SSH}'vmstat' '1' '2'"), &vmstat(80))
-        .reply(&format!("{SSH}'nproc'"), "4")
         .reply(
             &format!("{SSH}'df' '-k' '/'"),
             "Filesystem 1024-blocks Used Available\n/dev/sda 1048576 0 524288\n",

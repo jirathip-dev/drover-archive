@@ -657,7 +657,7 @@ pub fn survey(ctx: &Ctx, cfg: &Config, r: &dyn Runner, refresh: bool) -> BTreeMa
             s.pressure = hs.pressure.as_deref().map(level);
             s.roots = crate::roots::rows(cfg, &events, &on, name, &s.home);
             if a.is_some() && h.machine.is_some() {
-                s.top = hs.top_mem.clone();
+                s.top.clone_from(&hs.top_mem);
                 rows.push(row(ctx.now, name, s, (lanes_on(cfg, &events, name).len(), None)));
                 import(ctx, cfg, &on, name, &s.home);
             }

@@ -203,7 +203,7 @@ pub fn shares(a: &[Proc], b: &[Proc], gap: u64) -> Vec<f64> {
 
 /// Per lane in `agents` with CPU in use: its % of the host's CPUs over two `terminal.procs` reads `cpu_sample_secs` apart and `n × busiest`, busiest first.
 pub fn lane_cpu(r: &dyn Runner, agents: &std::collections::BTreeSet<String>) -> Vec<(String, f64, String)> {
-    let cpus = crate::shed::stats(r, 0).map(|s| s.now.cpus).unwrap_or(0);
+    let cpus = crate::shed::stats(r, 0).map_or(0, |s| s.now.cpus);
     if cpus == 0 || agents.is_empty() {
         return vec![];
     }

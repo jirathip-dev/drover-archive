@@ -202,6 +202,12 @@ impl FakeShed {
         t["labels"] = labels;
         self.lock().terms.insert(name.into(), t);
     }
+    /// Give terminal `name` one process holding `mb` MB (`terminal.procs`).
+    pub fn holds(&self, name: &str, mb: u64) {
+        let p = json!({"pid": 201, "ppid": 1, "depth": 0, "cpu_pct": 0, "cpu_ms": 0, "rss_mb": mb,
+                       "elapsed_s": 60, "command": "2.1.311", "terminal": name, "own": false});
+        self.lock().procs.insert(name.into(), vec![p]);
+    }
     pub fn lane(&self, name: &str, status: &str, cwd: &str) {
         let mut w: Vec<&str> = name.split('-').collect();
         if w.len() > 3 && w[w.len() - 1].starts_with('r') {
@@ -400,10 +406,32 @@ fn kill_fault(name: &str, st: &mut State) -> Result<(), RpcError> {
     Ok(())
 }
 
+fn machine(m: &str, name: &str, st: &mut State) -> Option<Result<Value, RpcError>> {
+    match m {
+        "machine.stats" => Some(match st.stats_next.pop_front().unwrap_or_else(|| st.stats.clone()) {
+            Value::String(e) => Err(RpcError::new(ErrorCode::Io, e)),
+            Value::Null => Ok(load(100.0)),
+            v => Ok(v),
+        }),
+        "terminal.procs" => {
+            let n = *st.reads.entry(name.into()).and_modify(|n| *n += 1).or_insert(1);
+            let mut tree = st.procs.get(name).cloned().unwrap_or_default();
+            for p in &mut tree {
+                p["cpu_ms"] = json!(p["cpu_ms"].as_u64().unwrap_or(0) * n);
+            }
+            Some(Ok(json!(tree)))
+        }
+        _ => None,
+    }
+}
+
 fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
     let name = p["name"].as_str().unwrap_or_default().to_string();
     if m == "kill" {
         kill_fault(&name, st)?;
+    }
+    if let Some(r) = machine(m, &name, st) {
+        return r;
     }
     let gone = || RpcError::new(ErrorCode::NoSuchTerminal, &name);
     let terms = &mut st.terms;
@@ -417,22 +445,6 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
         "script" => script(p, st),
         "ls" => Ok(json!(terms.values().collect::<Vec<_>>())),
         "events" => Ok(json!({})),
-        "machine.stats" => {
-            let v = st.stats_next.pop_front().unwrap_or_else(|| st.stats.clone());
-            match v {
-                Value::String(e) => Err(RpcError::new(ErrorCode::Io, e)),
-                Value::Null => Ok(load(100.0)),
-                v => Ok(v),
-            }
-        }
-        "terminal.procs" => {
-            let n = *st.reads.entry(name.clone()).and_modify(|n| *n += 1).or_insert(1);
-            let mut tree = st.procs.get(&name).cloned().unwrap_or_default();
-            for p in &mut tree {
-                p["cpu_ms"] = json!(p["cpu_ms"].as_u64().unwrap_or(0) * n);
-            }
-            Ok(json!(tree))
-        }
         "account.ls" => Ok(json!(st.accounts)),
         "account.login" => {
             let pane = format!(
