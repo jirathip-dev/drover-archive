@@ -3,11 +3,11 @@
   "known": [
     {
       "rule": "lint/destructive-unconfirmed",
-      "at": "sheet#lane-acme-web-rev-38/button#act-clean"
+      "at": "sheet#lane-acme-web-rev-38/card#head/button#act-clean"
     },
     {
       "rule": "lint/destructive-unconfirmed",
-      "at": "sheet#lane-acme-web-rev-38/button#act-kill"
+      "at": "sheet#lane-acme-web-rev-38/card#head/button#act-kill"
     }
   ]
 }

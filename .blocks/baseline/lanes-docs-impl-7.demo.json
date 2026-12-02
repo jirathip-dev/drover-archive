@@ -3,15 +3,11 @@
   "known": [
     {
       "rule": "lint/destructive-unconfirmed",
-      "at": "sheet#lane-docs-impl-7/button#act-clean"
+      "at": "sheet#lane-docs-impl-7/card#head/button#act-clean"
     },
     {
       "rule": "lint/destructive-unconfirmed",
-      "at": "sheet#lane-docs-impl-7/button#act-kill"
-    },
-    {
-      "rule": "lint/empty-state",
-      "at": "sheet#lane-docs-impl-7/section#transcript"
+      "at": "sheet#lane-docs-impl-7/card#head/button#act-kill"
     }
   ]
 }
