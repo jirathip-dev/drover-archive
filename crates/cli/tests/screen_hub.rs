@@ -365,7 +365,7 @@ fn a_restarted_serve_never_answers_304_to_a_tag_from_before() {
     let c2 = b.c.clone();
     std::thread::spawn(move || {
         let sh = FakeShed::attached(&c2);
-        drover::serve::serve_on(&c2, &OnShed(Fake::default(), sh), l, false);
+        drover::serve::serve_on(&c2, &OnShed(Fake::default(), sh), l, false)
     });
     let (status, new, again) = fetch(
         addr,
