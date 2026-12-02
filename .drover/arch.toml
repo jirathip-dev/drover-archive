@@ -1,5 +1,4 @@
 frozen = [
-    ".github/workflows/ci.yml",
     "crates/core/src/events/passive.rs",
     "crates/core/src/events/push.rs",
     "docs/serve.md",
