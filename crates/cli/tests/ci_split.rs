@@ -105,3 +105,25 @@ fn every_target_runs_in_exactly_one_shard_whatever_the_newest_list_holds() {
         assert!(hashed.contains(&(t.to_string(), shard(t))), "{t}: {hashed:?}");
     }
 }
+
+#[test]
+fn crate_roots_after_the_shard_keep_only_their_test_targets_and_every_root_keeps_all() {
+    let d = shard_dir(&[("2000-01-01.txt", "1 slow\n1 quick\n1 unit\n1 corecheck\n")]);
+    std::fs::create_dir_all(d.join("crates/core/tests")).unwrap();
+    std::fs::write(d.join("crates/core/tests/corecheck.rs"), "").unwrap();
+
+    assert_eq!(
+        shards(&d, &["1", "crates/core"]),
+        (0, "--test corecheck --lib --bins ".into())
+    );
+    assert_eq!(
+        shards(&d, &["1", "crates/cli"]),
+        (0, "--test quick --test slow --lib --bins ".into())
+    );
+    assert_eq!(shards(&d, &["1", "crates/cl"]), (0, "--lib --bins ".into()));
+    assert_eq!(shards(&d, &["1", "crates/core", "crates/cli"]), shards(&d, &["1"]));
+    assert_eq!(
+        shards(&d, &["1"]).1,
+        "--test corecheck --test quick --test slow --lib --bins "
+    );
+}
