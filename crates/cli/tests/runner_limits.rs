@@ -251,10 +251,12 @@ fn a_disk_marked_hung_lists_every_folder_on_it_again() {
     assert!(!hung(&l, &a, Duration::from_secs(2), move |_| Some(dev)));
     assert!(!hung(&l, &b, Duration::from_secs(2), move |_| Some(dev)));
     sicken(&a);
-    let hangs = hung(&l, &b, Duration::from_millis(100), |_| {
-        std::thread::sleep(Duration::from_secs(5));
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let hangs = hung(&l, &b, Duration::from_millis(100), move |_| {
+        rx.recv().ok();
         None
     });
+    drop(tx);
     assert!(
         hangs,
         "the other folder on the same disk is not trusted, and its listing hangs"
@@ -299,10 +301,12 @@ fn a_disk_mark_is_seen_by_a_process_that_never_saw_the_timeout() {
         .join(dev.to_string());
     std::fs::create_dir_all(mark.parent().unwrap()).unwrap();
     std::fs::write(&mark, b"").unwrap();
-    let hung = drover::runner::hung(&l, &dir, Duration::from_millis(100), |_| {
-        std::thread::sleep(Duration::from_secs(5));
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let hung = drover::runner::hung(&l, &dir, Duration::from_millis(100), move |_| {
+        rx.recv().ok();
         None
     });
+    drop(tx);
     std::fs::remove_file(&mark).ok();
     assert!(
         hung,

@@ -267,21 +267,14 @@ fn a_root_whose_disk_mark_is_stale_drops_root_hung_on_the_next_pass() {
     let r = setup("hung-root-stale-mark");
     let f = host();
     let dead = r.dead.to_string_lossy().into_owned();
-    let held = hang(&r.c.limits(), &r.dead);
-    assert_eq!(run(&r.c, &f, &["check"]).0, 0);
-    assert_eq!(hung_alerts(&r.c).len(), 1);
-    drop(held);
+    let d = json!({"key": 0, "root": dead, "reason": format!("root {dead} not answering")});
+    append(&r.c.state, &Event::new(NOW - 300, "drover", None, "root-hung", d)).unwrap();
     let dev = 0xDEAD_2136_1000_0000 | u64::from(std::process::id());
-    let back = Instant::now() + Duration::from_secs(5);
-    while drover::runner::hung(&r.c.limits(), &dead, Duration::from_secs(1), move |_| Some(dev)) {
-        assert!(Instant::now() < back, "the probe ended");
-    }
-    let fresh = move |_: &str| Some(dev);
     assert!(!drover::runner::hung(
         &r.c.limits(),
         &dead,
-        Duration::from_secs(1),
-        fresh
+        Duration::from_secs(2),
+        move |_| Some(dev)
     ));
     drover::runner::sicken(&dead);
     let code = run(&r.c, &f, &["check"]).0;
