@@ -748,7 +748,7 @@ fn check_stops_every_serve_on_a_port_but_the_control_socket_owner_and_logs_serve
 #[test]
 fn check_counts_a_serve_without_addr_or_under_another_name_and_kills_one_that_ignores_term() {
     let c = ctx(
-        &tmpdir("ho-escalate"),
+        &tmpdir("ho-term-kill"),
         &format!("{CONFIG}[limits]\nserve_stop_secs = 2\n"),
     );
     std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
