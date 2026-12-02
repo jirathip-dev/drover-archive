@@ -25,7 +25,8 @@ const ALL: u8 = 0b11_1111;
 const TAIL: u8 = 1 << 6;
 
 type Q = BTreeMap<String, String>;
-type Frame = (u64, u64, Arc<str>);
+type Frame = (u64, u64, Arc<str>, Arc<str>);
+type Snap = (u64, Arc<str>, Arc<str>);
 
 /// One screen as every client of its kind sees it: its path, its query without empty values, paired or not.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -78,6 +79,7 @@ struct Entry {
     built: bool,
     rev: u64,
     json: Option<Arc<str>>,
+    tag: Arc<str>,
     seen: Signals,
     building: bool,
     holders: Vec<Weak<Queue>>,
@@ -86,7 +88,7 @@ struct Entry {
     built_at: u64,
 }
 
-/// One stream's outbound frames (from, rev, ops): the hub pushes, the stream's thread writes.
+/// One stream's outbound frames (from, rev, ops, tag): the hub pushes, the stream's thread writes.
 #[derive(Default)]
 pub struct Queue {
     out: Mutex<(VecDeque<Frame>, usize, bool)>,
@@ -96,10 +98,10 @@ pub struct Queue {
 impl Queue {
     fn push(&self, f: Frame) {
         let mut o = lock(&self.out);
-        if o.0.len() >= FRAMES || o.1 + f.2.len() > FRAME_BYTES {
+        if o.0.len() >= FRAMES || o.1 + f.2.len() + f.3.len() > FRAME_BYTES {
             *o = (VecDeque::new(), 0, true);
         } else {
-            o.1 += f.2.len();
+            o.1 += f.2.len() + f.3.len();
             o.0.push_back(f);
         }
         self.wake.notify_one();
@@ -142,13 +144,17 @@ impl Hub {
         }
     }
 
+    fn tag(&self, json: &str) -> Arc<str> {
+        format!("\"{}.{:016x}\"", self.epoch, hash(&json)).into()
+    }
+
     /// Wake the publisher now: something was written.
     pub fn kick(&self) {
         *lock(&self.kicked.0) = true;
         self.kicked.1.notify_one();
     }
 
-    fn read(&self, s: &Server, ctx: &Ctx, k: &Key) -> Option<(u64, Arc<str>)> {
+    fn read(&self, s: &Server, ctx: &Ctx, k: &Key) -> Option<Snap> {
         if let Some(a) = k.path.strip_prefix("/screens/lanes/") {
             s.tails.watch(a, ctx.now);
         }
@@ -158,7 +164,7 @@ impl Hub {
             let e = m.entry(k.clone()).or_default();
             e.read_at = ctx.now;
             if e.built && !e.seen.moved(now, k.deps()) {
-                return e.json.clone().map(|j| (e.rev, j));
+                return e.json.clone().map(|j| (e.rev, e.tag.clone(), j));
             }
             if !e.building {
                 e.building = true;
@@ -171,7 +177,7 @@ impl Hub {
         self.build(s, ctx, k, now, old.as_deref())
     }
 
-    fn build(&self, s: &Server, ctx: &Ctx, k: &Key, now: Signals, old: Option<&str>) -> Option<(u64, Arc<str>)> {
+    fn build(&self, s: &Server, ctx: &Ctx, k: &Key, now: Signals, old: Option<&str>) -> Option<Snap> {
         let new = {
             let s0 = || lock(&self.slots.0);
             let _slot = self
@@ -183,6 +189,7 @@ impl Hub {
             crate::runner::request(|| super::build(|| s.build_screen(ctx, &k.path, &k.q, k.paired)))
         };
         let text: Option<Arc<str>> = new.as_ref().map(|v| v.to_string().into());
+        let tag = text.as_deref().map(|t| self.tag(t)).unwrap_or_default();
         let delta = old.zip(new.as_ref()).filter(|(o, _)| Some(*o) != text.as_deref());
         let delta = delta.and_then(|(o, new)| {
             let o: Value = serde_json::from_str(o).ok()?;
@@ -198,11 +205,12 @@ impl Hub {
             e.rev += 1;
         }
         if let Some(d) = delta {
-            let f: Frame = (e.rev - 1, e.rev, Value::Array(d).to_string().into());
+            let f: Frame = (e.rev - 1, e.rev, Value::Array(d).to_string().into(), tag.clone());
             e.holders.retain(|h| h.upgrade().map(|q| q.push(f.clone())).is_some());
         }
         e.json.clone_from(&text);
-        let out = text.map(|j| (e.rev, j));
+        e.tag = tag;
+        let out = text.map(|j| (e.rev, e.tag.clone(), j));
         drop(m);
         self.built.notify_all();
         s.mark_read(ctx, &k.path, k.paired);
@@ -282,8 +290,8 @@ impl Hub {
     }
 }
 
-fn frame(seq: u64, ops: &str) -> String {
-    format!("id: {seq}\ndata: {{\"build\":\"{VER:08x}\",\"ops\":{ops},\"seq\":{seq}}}\n\n")
+fn frame(seq: u64, tag: &str, ops: &str) -> String {
+    format!("id: {tag}\ndata: {{\"build\":\"{VER:08x}\",\"ops\":{ops},\"seq\":{seq}}}\n\n")
 }
 
 fn whole(j: &str) -> String {
@@ -342,7 +350,7 @@ impl Server<'_> {
 
     pub(super) fn scene(&self, ctx: &Ctx) -> Option<Arc<str>> {
         let k = Key::new("/screens/scene", &Q::new(), false);
-        self.hub.read(self, ctx, &k).map(|(_, j)| j)
+        self.hub.read(self, ctx, &k).map(|(_, _, j)| j)
     }
 
     pub(super) fn screen_get(
@@ -370,12 +378,11 @@ impl Server<'_> {
             let gone = || line("410 Gone", "the tail was read again: open the lane once more");
             return page.map_or_else(gone, |v| ("200 OK", JSON, v.to_string().into_bytes()));
         }
-        let Some((rev, json)) = self.hub.read(self, ctx, &Key::new(path, &form(query), paired)) else {
+        let Some((_, tag, json)) = self.hub.read(self, ctx, &Key::new(path, &form(query), paired)) else {
             return line("404 Not Found", "no such screen");
         };
-        let tag = format!("\"{}.{rev}\"", self.hub.epoch);
         *extra += &format!("ETag: {tag}\r\n");
-        if header(head, "if-none-match") == Some(tag.as_str()) {
+        if header(head, "if-none-match") == Some(&*tag) {
             return ("304 Not Modified", JSON, vec![]);
         }
         ("200 OK", JSON, json.as_bytes().to_vec())
@@ -404,12 +411,12 @@ impl Server<'_> {
         let first = (slot.is_some() && (plugin || self.allowed(self.ctx, head)))
             .then(|| self.hub.read(self, &ctx(), &Key::new(base, &q, paired)))
             .flatten()
-            .and_then(|(_, j)| {
+            .and_then(|(_, _, j)| {
                 let key = Key::new(base, &pages::window(q, &serde_json::from_str(&j).ok()?), paired);
                 self.hub.hold(&key, &mine);
                 Some((self.hub.read(self, &ctx(), &key)?, key))
             });
-        let Some(((mut have, json), key)) = first else {
+        let Some(((mut have, tag, json), key)) = first else {
             let st = if slot.is_some() {
                 "404 Not Found"
             } else {
@@ -422,13 +429,10 @@ impl Server<'_> {
                 "HTTP/1.1 {st}\r\nContent-Type: {JSON}\r\nContent-Length: {n}\r\nConnection: close\r\n\r\n{body}"
             );
         };
-        let mut seq = header(head, "last-event-id")
-            .and_then(|n| n.parse::<u64>().ok())
-            .unwrap_or(0)
-            + 1;
+        let mut seq = 1;
         let mut msg = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\r\n"
             .to_string()
-            + &frame(seq, &whole(&json));
+            + &frame(seq, &tag, &whole(&json));
         let mut ping = drover_core::clock::instant();
         let mut z = wire::Stream::new(head);
         let mut missed = 0;
@@ -443,20 +447,20 @@ impl Server<'_> {
                     break 'out;
                 }
                 let (frames, mut lag) = mine.take(Duration::from_millis(500));
-                for (from, rev, ops) in &frames {
+                for (from, rev, ops, tag) in &frames {
                     if *rev <= have {
                         continue;
                     }
                     lag |= *from != have;
                     if !lag {
                         seq += 1;
-                        msg += &frame(seq, ops);
+                        msg += &frame(seq, tag, ops);
                         have = *rev;
                     }
                 }
-                if let Some((rev, j)) = self.hub.read(self, &ctx(), &key).filter(|r| lag && r.0 != have) {
+                if let Some((rev, tag, j)) = self.hub.read(self, &ctx(), &key).filter(|r| lag && r.0 != have) {
                     seq += 1;
-                    msg += &frame(seq, &whole(&j));
+                    msg += &frame(seq, &tag, &whole(&j));
                     have = rev;
                 }
                 if msg.is_empty() && ping.elapsed() >= Duration::from_secs(5) {
