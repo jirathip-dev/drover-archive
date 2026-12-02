@@ -115,7 +115,6 @@ fn an_attached_cooee_thread_is_the_repos_orchestrator_until_detached() {
     assert_eq!(e["data"]["options"], json!(["small", "full"]));
     assert_eq!(e["data"]["recommend"], 2);
     let m = call(&s, &ck, ("GET", "/api/v1/state"), "")["mtime"].clone();
-    let calls = r.calls.borrow().len();
     let ans = post(
         "answer",
         json!({"fleet": "sendmeter", "id": "q1", "choice": "2", "mtime": m}),
@@ -128,9 +127,8 @@ fn an_attached_cooee_thread_is_the_repos_orchestrator_until_detached() {
         .rfind(|e| e.kind == "decision")
         .unwrap();
     assert_eq!((d.str("id"), d.str("choice")), (Some("q1"), Some("full")));
-    let started = r.calls.borrow()[calls..].iter().any(|c| c.starts_with("shed run"));
     assert!(
-        !started && !b.methods().iter().any(|m| m == "run"),
+        !b.methods().iter().any(|m| m == "run"),
         "{:?} {:?}",
         r.calls.borrow(),
         b.methods()
@@ -154,7 +152,7 @@ fn an_attached_cooee_thread_is_the_repos_orchestrator_until_detached() {
         .unwrap();
     assert_eq!(q.str("routed"), None, "a lane ask goes to the owner: {:?}", q.data);
     assert!(
-        !r.calls.borrow().iter().any(|c| c.starts_with("shed send")) && !b.methods().iter().any(|m| m == "send"),
+        !b.methods().iter().any(|m| m == "send"),
         "{:?} {:?}",
         r.calls.borrow(),
         b.methods()
@@ -201,9 +199,8 @@ fn a_lane_ask_to_an_attached_chat_starts_no_session_and_goes_to_the_owner() {
     let (code, out) = ask(&c, &r, None);
     std::env::remove_var("DROVER_LANE");
     assert_eq!((code, out.as_str()), (0, "q1\n"));
-    let shed = |c: &String| c.starts_with("shed run") || c.starts_with("shed send");
     assert!(
-        !r.calls.borrow().iter().any(shed) && !b.methods().iter().any(|m| m == "run" || m == "send"),
+        !b.methods().iter().any(|m| m == "run" || m == "send"),
         "{:?} {:?}",
         r.calls.borrow(),
         b.methods()

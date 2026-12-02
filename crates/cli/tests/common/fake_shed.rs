@@ -23,8 +23,12 @@ pub struct State {
     pub waits: BTreeMap<String, String>,
     /// What it answers `hello` with.
     pub hello: Option<Hello>,
-    /// A `send`, `keys` or `kill` naming this terminal waits until the test clears it and notifies `FakeShed::moved`.
+    /// A `send`, `keys` or `kill` (with `hold_run`, a `run` too) naming this terminal waits until the test clears it and notifies `FakeShed::moved`.
     pub held: Option<String>,
+    /// `held` holds a `run` too.
+    pub hold_run: bool,
+    /// The methods that waited on `held`, in order.
+    pub parked: Vec<String>,
     /// What the link does to each connection (`Fault::None`: answers at once).
     pub fault: Fault,
     /// The accounts `account.ls` answers with.
@@ -37,6 +41,8 @@ pub struct State {
     pub no_script: bool,
     /// An old build: these methods are unknown.
     pub missing: Vec<String>,
+    /// The next `run`s fail with these messages (an `IO` error), in order, and start nothing.
+    pub run_errors: std::collections::VecDeque<String>,
     /// Bytes of every answer it wrote, `hello` included.
     pub sent: usize,
     /// An ACP `run` runs its adapter `cmd` in its `cwd` (env `SHED`, `SHED_JUDGE`), its stdout kept in `ran` (`FakeShed::cli`).
@@ -437,8 +443,16 @@ fn conn(c: UnixStream, st: &Mutex<State>, moved: &Condvar) {
         }
         let q: Request = serde_json::from_str(&line).unwrap();
         let writes = matches!(q.method.as_str(), "send" | "keys" | "kill");
-        let held = |s: &mut State| writes && s.held.is_some() && s.held.as_deref() == q.params["name"].as_str();
-        drop(moved.wait_while(st.lock().unwrap(), held).unwrap());
+        let held = |s: &mut State| {
+            (writes || q.method == "run" && s.hold_run)
+                && s.held.is_some()
+                && s.held.as_deref() == q.params["name"].as_str()
+        };
+        let mut s = st.lock().unwrap();
+        if held(&mut s) {
+            s.parked.push(q.method.clone());
+        }
+        drop(moved.wait_while(s, held).unwrap());
         writeln!(w, "{}", answer(st, &q)).unwrap();
         if q.method == "events" {
             let since = q.params["since"].as_u64().unwrap_or(0);
@@ -477,6 +491,10 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
     let gone = || RpcError::new(ErrorCode::NoSuchTerminal, &name);
     let terms = &mut st.terms;
     match m {
+        "run" if !st.run_errors.is_empty() => {
+            let why = st.run_errors.pop_front().unwrap_or_default();
+            Err(RpcError::new(ErrorCode::Io, why))
+        }
         "run" => {
             let t = json!({"name": name, "labels": p["labels"], "cwd": p["cwd"], "cmd": p["cmd"], "keep": p["keep"],
                 "state": "running", "exit": null, "pid": 9, "acp": p["acp"]});
@@ -517,6 +535,13 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
             "text": terms[&name]["text"].as_str().map_or(format!("screen of {name}"), String::from),
             "cursor": {"seq": 0, "screen": 0},
         })),
+        "send" if p["text"].as_str().is_some_and(|t| t.starts_with("\x1e{\"prompt\"")) => {
+            let t = terms.get_mut(&name).unwrap();
+            if let Some(was) = t.as_object_mut().unwrap().remove("was") {
+                t["reported"] = was;
+            }
+            Ok(json!({}))
+        }
         "send" | "keys" => Ok(json!({})),
         "wait" => {
             let outcome = st.waits.get(&name).map_or("matched", String::as_str);
@@ -528,7 +553,9 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
         }
         "rm" => Ok(terms.remove(&name).unwrap()),
         "state" => {
-            terms.get_mut(&name).unwrap()["reported"] = json!({"state": p["state"]});
+            let t = terms.get_mut(&name).unwrap();
+            t["was"] = t["reported"].take();
+            t["reported"] = json!({"state": p["state"]});
             Ok(terms[&name].clone())
         }
         _ => Err(RpcError::new(ErrorCode::MethodNotFound, m)),

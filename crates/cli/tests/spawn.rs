@@ -24,19 +24,18 @@ fn shed_fake() -> Fake {
     Fake::default().reply("which shed", "/opt/shed/bin/shed\n")
 }
 
+fn run_call(p: &Value) -> &Value {
+    let calls = p["shed"].as_array().unwrap();
+    let run = calls.iter().find(|c| c["call"] == "run").expect("no run call");
+    &run["params"]
+}
+
 fn start(p: &Value) -> Vec<String> {
-    let cmds = p["commands"].as_array().unwrap();
-    let run = cmds
-        .iter()
-        .find(|c| c[0] == "shed" && c[1] == "run")
-        .expect("no shed run");
-    let words = run.as_array().unwrap().iter();
-    words.map(|w| w.as_str().unwrap().to_string()).collect()
+    serde_json::from_value(run_call(p)["cmd"].clone()).unwrap()
 }
 
 fn line(p: &Value) -> String {
-    let s = start(p);
-    s[s.iter().position(|w| w == "--").unwrap() + 3].clone()
+    start(p)[2].clone()
 }
 
 fn export(p: &Value) -> Vec<String> {
@@ -68,21 +67,17 @@ fn claude_role_dry_run_uses_synced_profile() {
     let r = shed_fake();
     let p = plan(&c, &r, "impl");
     let s = start(&p);
+    let run = run_call(&p);
     assert_eq!(
-        s[..9],
-        [
-            "shed",
-            "run",
-            "--acp",
-            "claude-acp",
-            "--policy",
-            "allow",
-            "--name",
-            "sendmeter-impl-12",
-            "--cwd"
-        ]
+        (&run["acp"], &run["policy"], &run["name"], &run["labels"]["harness"]),
+        (
+            &json!("claude-acp"),
+            &json!("allow"),
+            &json!("sendmeter-impl-12"),
+            &json!("claude")
+        ),
+        "{run}"
     );
-    assert!(s.windows(2).any(|w| w == ["--label", "harness=claude"]), "{s:?}");
     assert_eq!(
         export(&p),
         [
@@ -104,15 +99,15 @@ fn claude_role_dry_run_uses_synced_profile() {
     assert_eq!(p["branch"], "issue-12");
     assert_eq!(p["base"], "origin/staging");
     assert_eq!(
-        p["commands"].as_array().unwrap().last().unwrap(),
-        &json!(["shed", "send", "sendmeter-impl-12", "<the brief>"])
+        p["shed"].as_array().unwrap().last().unwrap()["params"],
+        json!({"name": "sendmeter-impl-12", "text": "<the brief>"})
     );
-    assert_eq!(
-        *r.calls.borrow(),
-        ["which shed", "shed agents --json", "shed help run"],
-        "a dry run only reads"
+    assert!(
+        r.calls.borrow().is_empty(),
+        "no shed command line: {:?}",
+        r.calls.borrow()
     );
-    assert!(sh.methods().is_empty(), "dry-run calls nothing");
+    assert_eq!(sh.methods(), ["agents"], "a dry run only reads");
     assert!(read(&c.state).unwrap().is_empty(), "dry-run logs nothing");
 }
 
@@ -480,9 +475,7 @@ struct Checkout<'a> {
     f: &'a Fake,
     wt: std::path::PathBuf,
     sh: &'a FakeShed,
-    kicking: Shared<bool>,
     beside: Shared<bool>,
-    waited: Shared<bool>,
     cloned: Shared<bool>,
     started: Shared<bool>,
 }
@@ -503,14 +496,12 @@ impl drover::runner::Runner for Checkout<'_> {
             std::fs::create_dir_all(&self.wt).unwrap();
             std::fs::write(self.wt.join("Cargo.lock"), "a").unwrap();
         }
-        if prog == "shed" && args.first().is_some_and(|a| a == "send") {
-            self.kicking.set(true);
-            self.waited.set(within(|| self.cloned.get()));
-        }
         if prog == "cp" {
-            self.beside.set(within(|| self.kicking.get()));
+            self.beside.set(within(|| !self.sh.lock().parked.is_empty()));
             self.started.set(self.sh.has(LANE));
             self.cloned.set(true);
+            self.sh.lock().held = None;
+            self.sh.moved.notify_all();
         }
         self.f.run(prog, args)
     }
@@ -543,15 +534,14 @@ fn failed_clone_is_logged_and_the_spawn_succeeds() {
         f: &f,
         wt,
         sh: &sh,
-        kicking: Shared::new(false),
         beside: Shared::new(false),
-        waited: Shared::new(false),
         cloned: Shared::new(false),
         started: Shared::new(false),
     };
+    sh.lock().held = Some(LANE.into());
     let (code, out) = run(&c, &ck, &["spawn", "sendmeter", "12", "impl"]);
     assert!(
-        ck.beside.get() && ck.waited.get(),
+        ck.beside.get() && ck.cloned.get() && !sh.sent(LANE).is_empty(),
         "the clone runs beside the kick, not before or after it"
     );
     assert_eq!(code, 0, "{out} {:?}", f.calls.borrow());
@@ -592,8 +582,7 @@ fn rev_role_dry_run_starts_on_the_issue_branch() {
         ]
         .concat()
     );
-    let s = start(&p);
-    assert_eq!(s[6..8], ["--name", "sendmeter-rev-12-r1"].map(String::from));
+    assert_eq!(run_call(&p)["name"], "sendmeter-rev-12-r1");
     assert_eq!(p["base"], "origin/issue-12");
 }
 
@@ -624,7 +613,7 @@ fn real_claude_spawn_writes_brief_and_logs_event() {
         .reply("git -C", "");
     let (code, out) = run(&c, &r, &["spawn", "sendmeter", "12", "impl"]);
     assert_eq!(code, 0, "{out} {:?}", r.calls.borrow());
-    assert_eq!(r.count("shed run --acp claude-acp"), 1, "{:?}", r.calls.borrow());
+    assert_eq!(sh.starts().len(), 1, "{:?}", sh.methods());
     let brief = std::fs::read_to_string(wt.join(".brief.md")).unwrap();
     assert_eq!(
         sh.sent(LANE),

@@ -1503,9 +1503,7 @@ fn start(
     if on.machine.is_none() {
         copy_included(&f.local_path(), &p.worktree)?;
     }
-    if bt.0.acp.is_none() {
-        h.prepare(ctx, &on, &p)?;
-    }
+    bt.0.acp.is_none().then(|| h.prepare(ctx, &on, &p)).transpose()?;
     let _secrets = deliver(ctx, &on, &p)?;
     if p.sandbox.is_some() {
         let rules = serde_json::to_string_pretty(&crate::sandbox::settings(ctx, f, &p, on.machine.is_none()))?;

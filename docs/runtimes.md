@@ -188,8 +188,8 @@ adapter loads both the same way. The tests in `crates/cli/tests/shed.rs` cover s
    systemd unit). `shed connect --autostart` starts it on another host when needed. #1289: drover never installs or
    updates shed: shed updates itself from its own releases and hands its serve over itself. drover declares the
    oldest shed protocol it accepts (`shed::MIN_PROTOCOL`); spawn and `doctor` refuse `SHED_VERSION` only when serve's
-   protocol is under it (or newer than shed's own window still serves), naming both. A shed on PATH of another
-   build than serve is shown by `doctor` as info, never refused.
+   protocol is under it (or newer than shed's own window still serves), naming both and the call. `doctor` shows
+   each host's serve build and whether a `shed` on PATH runs (or the PATH it searched), as info, never refused.
 2. Set `[runtime] kind = "shed-acp"` in fleet.toml on the main host (and on another host's fleet.toml if its lane hooks
    should use a non-default socket; without one, the hook uses shed's default socket).
 3. Run `drover profiles sync` so the Claude profiles get the state hooks.

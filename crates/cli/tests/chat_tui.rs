@@ -125,8 +125,7 @@ fn with_no_serve_the_list_opens_a_thread_a_sent_line_reaches_the_orchestrator_an
             "the box clears once it is logged"
         );
         until(&mut app, |_| {
-            f.calls
-                .borrow()
+            b.sent("orchestrator-t1")
                 .iter()
                 .any(|l| l.contains("[t1] owner: is anything lost?"))
         });
@@ -464,7 +463,8 @@ fn every_key_of_the_designs_list_does_what_the_list_says() {
 fn a_message_shed_did_not_take_stays_logged_and_goes_once_shed_answers() {
     let b = FakeShed::new();
     let c = setup("chat-tui-wait", &b);
-    let f = acp().once_err("shed run", 1, "shed: no server");
+    b.lock().run_errors.push_back("shed: no server".into());
+    let f = acp();
     let cli = b.cli(&f);
     let cli = b.on(&cli);
     let door = Local::new(&c, &cli);
@@ -478,7 +478,7 @@ fn a_message_shed_did_not_take_stays_logged_and_goes_once_shed_answers() {
             kinds(&c, "thread-msg").last().unwrap().str("text"),
             Some("still there?")
         );
-        until(&mut app, |_| f.count("shed run") == 2);
+        until(&mut app, |_| b.all("run").len() == 2);
         let shown = screen(&mut t, &mut app);
         assert!(!shown.contains("not delivered"), "{shown}");
         assert!(

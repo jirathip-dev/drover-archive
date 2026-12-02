@@ -234,11 +234,7 @@ fn a_lane_ends_after_an_idle_trim_gets_one_respawn() {
     );
     let runs: Vec<_> = sh.lock().terms.values().cloned().collect();
     assert_eq!(
-        (
-            r.count("shed run --acp"),
-            runs[0]["name"].as_str(),
-            runs[0]["cwd"].as_str()
-        ),
+        (sh.starts().len(), runs[0]["name"].as_str(), runs[0]["cwd"].as_str()),
         (1, Some(LANE), wt.to_str()),
         "its lane restarted on shed in that worktree"
     );

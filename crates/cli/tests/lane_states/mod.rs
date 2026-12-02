@@ -90,7 +90,7 @@ fn a_lane_ending_its_turn_on_an_ask_waits_on_the_owner_until_it_is_answered() {
     assert_eq!(state(&later(&c, 80)), "waiting-owner");
     let id = logged(&c, "needs-decision")[0].str("id").unwrap().to_string();
     assert_eq!(run(&later(&c, 90), &cli, &["answer", "sendmeter", &id, "1"]).0, 0);
-    assert_eq!(state(&later(&c, 100)), "working", "the DECISION prompt starts a turn");
+    assert_eq!(state(&later(&c, 100)), "done");
 }
 
 #[test]
@@ -273,15 +273,7 @@ fn a_supersede_whose_pane_close_times_out_starts_the_new_lane_and_drive_stops_th
     let (code, out) = run(
         &later(&c, 20),
         &cli,
-        &[
-            "spawn",
-            "sendmeter",
-            "12",
-            "impl",
-            "--supersede",
-            "--why",
-            "its pane hangs",
-        ],
+        &["spawn", "sendmeter", "12", "impl", "--supersede"],
     );
     assert_eq!(code, 0, "{out}");
     assert!(

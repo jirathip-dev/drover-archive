@@ -1003,7 +1003,6 @@ fn acp_lane(name: &str) -> (drover::Ctx, FakeShed, Fake, PathBuf, PathBuf) {
         .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n");
     let (code, out) = run(&c, &Push(b.cli(&f), wt.clone()), &["spawn", "sendmeter", "12", "impl"]);
     assert_eq!(code, 0, "{out}");
-    b.set("sendmeter-impl-12", |t| t["reported"] = Value::Null);
     (c, b, f, wt, origin)
 }
 
@@ -1186,7 +1185,6 @@ fn a_shed_acp_fleets_thread_runs_its_orchestrator_as_an_acp_session_that_sleeps_
         run(&at(&c, c.now + 60), &cli, &["thread", "say", "t1", "scope\nthen tests"]).0,
         0
     );
-    b.set("orchestrator-t1", |t| t["reported"] = Value::Null);
     assert_eq!(
         b.sent("orchestrator-t1").last().map(String::as_str),
         Some("[t1] owner: scope\nthen tests")

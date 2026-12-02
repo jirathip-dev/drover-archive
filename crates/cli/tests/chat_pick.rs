@@ -123,7 +123,7 @@ fn thread_new_harness_is_recorded_and_its_conductor_starts_on_it() {
         (st.str("harness"), st.str("model"), st.str("runtime")),
         (Some("claude"), Some("opus"), Some("shed-acp"))
     );
-    assert_eq!(f.count("shed run --acp claude-acp"), 1, "{:?}", f.calls.borrow());
+    assert_eq!(b.starts().len(), 1, "{:?}", b.methods());
     let r = b.on(&cli);
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
@@ -146,8 +146,10 @@ fn thread_new_harness_is_recorded_and_its_conductor_starts_on_it() {
     );
     assert!(res.ends_with("t3 started\n"), "{res}");
     assert_eq!(kind(&c, "thread-new")[2].str("harness"), Some("claude"));
+    let t3 = b.starts().into_iter().filter(|p| p["name"] == "orchestrator-t3");
     assert_eq!(
-        f.count("shed run --acp claude-acp --policy allow --name orchestrator-t3"),
+        t3.filter(|p| p["acp"] == "claude-acp" && p["policy"] == "allow")
+            .count(),
         1
     );
     let page = chat(&s, &cookie);
@@ -184,9 +186,11 @@ fn the_thread_brief_is_one_line_and_the_skill_names_the_orchestrator_file() {
         "{skill}"
     );
     assert!(
-        f.called("shed send orchestrator-t1 You are the drover orchestrator"),
+        b.sent("orchestrator-t1")
+            .iter()
+            .any(|t| t.starts_with("You are the drover orchestrator")),
         "{:?}",
-        f.calls.borrow()
+        b.methods()
     );
 }
 
@@ -231,7 +235,7 @@ fn a_model_and_effort_pick_is_logged_shown_and_the_next_turn_restarts_on_it() {
         show.ends_with("system: model sonnet · effort low from the next turn\n"),
         "{show}"
     );
-    let first = f.count("shed run --acp");
+    let first = b.starts().len();
     let f2 = acp();
     assert_eq!(run(&c, &b.cli(&f2), &["thread", "say", "t1", "next"]).0, 0);
     assert!(b.called("kill", "orchestrator-t1"), "{:?}", b.methods());
@@ -240,14 +244,18 @@ fn a_model_and_effort_pick_is_logged_shown_and_the_next_turn_restarts_on_it() {
     let next = &kind(&c, "orchestrator-start")[1];
     assert_eq!((next.str("model"), next.str("effort")), (Some("sonnet"), Some("low")));
     assert_eq!(next.val("resumed").as_bool(), Some(false));
-    let calls = f2.calls.borrow().join("\n");
-    let start = calls.lines().find(|l| l.starts_with("shed run --acp")).unwrap();
+    let start = b.started()["cmd"].to_string();
     assert!(start.contains("ANTHROPIC_MODEL='sonnet'"), "{start}");
-    assert_eq!(first, 1);
+    assert_eq!((first, b.starts().len()), (1, 2));
     let f3 = acp();
     assert_eq!(run(&c, &b.cli(&f3), &["thread", "say", "t1", "again"]).0, 0);
     assert_eq!(kind(&c, "orchestrator-start").len(), 2);
-    assert!(f3.called("shed send orchestrator-t1 [t1] owner: again") && !f3.called("shed run"));
+    assert!(
+        b.sent("orchestrator-t1")
+            .last()
+            .is_some_and(|t| t == "[t1] owner: again")
+            && b.starts().len() == 2
+    );
 }
 
 #[test]
@@ -329,7 +337,7 @@ fn a_pick_dropped_from_the_models_list_is_refused_on_send_and_the_message_stays(
     let f = acp();
     let (code, out) = run(&c, &b.cli(&f), &["thread", "say", "t1", "keep me"]);
     assert!(code == 3 && out.contains("REFUSED BAD_VALUE"), "{out}");
-    assert!(!f.called("shed run"), "{:?}", f.calls.borrow());
+    assert!(b.starts().is_empty(), "{:?}", b.methods());
     let sys = system(&c);
     assert_eq!(sys.len(), 1, "{sys:?}");
     assert!(

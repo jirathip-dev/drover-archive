@@ -104,12 +104,15 @@ fn a_handoff_to_a_repo_starts_its_desk_thread_and_wakes_its_orchestrator_with_th
         (h[0].str("from"), h[0].str("to"), h[0].str("title"), h[0].str("text")),
         (Some("t1"), Some("t2"), Some("Rate limits"), Some("429s from #19"))
     );
-    assert!(
-        r.called("shed run --acp claude-acp --policy allow --name orchestrator-t2"),
+    let t2 = b.starts().into_iter().filter(|p| p["name"] == "orchestrator-t2");
+    assert_eq!(
+        t2.filter(|p| p["acp"] == "claude-acp" && p["policy"] == "allow")
+            .count(),
+        1,
         "{:?}",
-        r.calls.borrow()
+        b.methods()
     );
-    let sent = r.calls.borrow().join("\n");
+    let sent = b.sent("orchestrator-t2").join("\n");
     assert!(
         sent.contains("\n\n[t2] t1: handoff to Desk · t2: 429s from #19"),
         "{sent}"
@@ -188,12 +191,13 @@ fn a_handoff_to_an_existing_thread_appends_to_it_and_types_into_its_awake_orches
         kinds(&c, "needs-decision").is_empty(),
         "a thread id is delivered at once, no card"
     );
-    assert!(
-        r.called("shed send orchestrator-t2 [t2] t1: handoff to Search · t2: burst 100, not 50"),
+    assert_eq!(
+        b.sent("orchestrator-t2"),
+        ["[t2] t1: handoff to Search · t2: burst 100, not 50"],
         "{:?}",
-        r.calls.borrow()
+        b.methods()
     );
-    assert!(!r.called("shed run"));
+    assert!(b.starts().is_empty(), "typed into the awake one: {:?}", b.methods());
     assert!(
         show(&c, "t2").ends_with("from t1: handoff to Search · t2: burst 100, not 50\n"),
         "{}",
@@ -306,11 +310,15 @@ fn an_issue_filed_and_an_ask_answered_in_the_target_each_add_one_row_to_the_sour
     ];
     assert_eq!(run(&c, &Fake::default(), &ask).1, "q1\n");
     let r = acp();
+    let runs = b.starts().len();
     assert_eq!(run(&c, &b.cli(&r), &["answer", "sendmeter", "q1", "1"]).0, 0);
     assert!(
-        r.called("shed send orchestrator-t2 DECISION q1: small") && !r.called("shed run"),
+        b.sent("orchestrator-t2")
+            .last()
+            .is_some_and(|t| t == "DECISION q1: small")
+            && b.starts().len() == runs,
         "{:?}",
-        r.calls.borrow()
+        b.methods()
     );
     let t1 = show(&c, "t1");
     assert_eq!(t1.lines().count(), rows + 1, "{t1}");
@@ -435,14 +443,8 @@ fn a_long_handoff_lands_in_full_in_a_new_thread_and_in_an_asleep_one() {
         "{}",
         std::fs::read_to_string(&md).unwrap()
     );
-    assert_eq!(f.count("shed run --acp"), 2, "{:?}", f.calls.borrow());
-    let prompts: Vec<String> = f
-        .calls
-        .borrow()
-        .iter()
-        .filter(|l| l.starts_with("shed send orchestrator-t2 "))
-        .cloned()
-        .collect();
+    assert_eq!(b.starts().len(), 2, "{:?}", b.methods());
+    let prompts = b.sent("orchestrator-t2");
     assert_eq!(prompts.len(), 2, "{prompts:?}");
     for p in &prompts {
         assert!(p.ends_with(&format!("\n\n[t2] t1: {line}")), "{p}");
@@ -552,12 +554,11 @@ fn a_move_redelivers_a_desk_handoff_marks_the_first_copy_forwarded_and_flows_bac
         show(&c, "t3")
     );
     assert!(
-        f.calls
-            .borrow()
+        b.sent("orchestrator-t2")
             .iter()
-            .any(|l| l.starts_with("shed send orchestrator-t2 ") && l.contains("moved to t3: don't act on it here")),
+            .any(|l| l.contains("moved to t3: don't act on it here")),
         "{:?}",
-        f.calls.borrow()
+        b.sent("orchestrator-t2")
     );
     let desk = items(&s, &ck, c.now, "t2");
     assert_eq!(desk[0]["state"], json!("forwarded"), "{desk:?}");

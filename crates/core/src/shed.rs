@@ -77,6 +77,17 @@ fn failed(e: shed_client::Error) -> anyhow::Error {
     }
 }
 
+fn refused(m: Method) -> impl Fn(shed_client::Error) -> anyhow::Error {
+    move |e| match &e {
+        shed_client::Error::Version {
+            theirs: Some(h),
+            needs: None,
+            ..
+        } => checked(h, m).err().unwrap_or_else(|| failed(e)),
+        _ => failed(e),
+    }
+}
+
 fn client(r: &dyn Runner, p: &Path, qs: &[(Method, Value)]) -> shed_client::Shed {
     let waits: f64 = qs.iter().filter_map(|q| q.1.get("timeout")?.as_f64()).sum();
     let limit = Duration::from_secs(r.limits().shed_call_secs)
@@ -88,8 +99,9 @@ fn exchange(r: &dyn Runner, w: &Wire, qs: &[(Method, Value)]) -> Result<(Hello, 
     match w {
         Wire::Socket(p) => {
             let s = client(r, p, qs);
-            let h = s.hello().map_err(failed)?;
-            checked(&h, qs.first().map_or(Method::Hello, |q| q.0))?;
+            let first = qs.first().map_or(Method::Hello, |q| q.0);
+            let h = s.hello().map_err(refused(first))?;
+            checked(&h, first)?;
             let each = qs.iter().map(|(m, v)| s.call_raw(*m, v.clone()).map_err(failed));
             Ok((h, each.collect()))
         }
@@ -240,7 +252,7 @@ fn on_path(r: &dyn Runner) -> Option<Hello> {
 fn hello(r: &dyn Runner, w: &Wire, m: Method) -> Result<Hello> {
     match w {
         Wire::Socket(p) => {
-            let h = client(r, p, &[]).hello().map_err(failed)?;
+            let h = client(r, p, &[]).hello().map_err(refused(m))?;
             checked(&h, m)?;
             Ok(h)
         }
@@ -457,7 +469,7 @@ pub fn follow(
     let conn = shed_client::Shed::at(p)
         .timeout(Some(bound))
         .connect()
-        .map_err(failed)?;
+        .map_err(refused(Method::Events))?;
     checked(conn.server(), Method::Events)?;
     let mut stream = conn
         .stream::<_, proto::Event>(Method::Events, &params)

@@ -39,7 +39,6 @@ fn fake(c: &drover::Ctx, head: &str) -> Fake {
         )
         .reply("git -C", "")
         .reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("shed send orchestrator-t1", "")
 }
 
 fn drive(c: &drover::Ctx, r: &dyn Runner) -> String {
