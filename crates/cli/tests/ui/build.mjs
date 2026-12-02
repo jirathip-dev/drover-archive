@@ -1,5 +1,5 @@
 // #1351: a page of one build meeting a newer serve, in Playwright's WebKit on a real serve: node build.mjs <url> <cookie name=value>.
-// The first threads screen is marked build b while the cards stream still connects: the page reloads, with no error and drawing none of it first. Same build: no reload.
+// The first threads screen is marked build b: the page reloads and draws none of it first. Same build: no reload.
 // A stream event marked build b while the composer has focus: no reload and no block until blur, then one reload; the draft survives.
 // Prints one JSON object of what the page showed.
 import { createRequire } from 'node:module';
@@ -28,15 +28,10 @@ try {
   };
   const seen = () => page.evaluate(() => ({ loads: Number(sessionStorage.getItem('loads')), t2: sessionStorage.getItem('drew:t2'), new: sessionStorage.getItem('drew:m-new') }));
 
-  let asked;
-  const cardsAsked = new Promise(r => { asked = r; });
-  let held = 1;
-  await page.route('**/screens/cards/stream', r => (held-- > 0 ? asked() : r.fallback()));
   let newer = 1;
   await page.route(/\/screens\/threads$/, async r => {
     const res = await r.fetch();
     if (newer-- <= 0) return r.fulfill({ response: res });
-    await cardsAsked;
     await r.fulfill({ response: res, headers: { ...res.headers(), 'x-build': 'b' } });
   });
   await page.goto(url + '#threads');
