@@ -18,6 +18,7 @@ function upgrade(b: string) {
   const k = 'reloads:' + b, n = Number(sessionStorage.getItem(k) ?? 0);
   if (n >= 3) return;
   sessionStorage.setItem(k, String(n + 1));
+  [...tabs.map(t => t.v), cards, lst, scv, shv].forEach(v => v && close(v));
   location.reload();
 }
 let leaving = false;
