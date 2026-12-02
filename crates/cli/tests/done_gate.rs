@@ -435,24 +435,150 @@ fn set_checks(c: &drover::Ctx, checks: &str) {
 
 const FULL: &str = "done_checks = [\"./.gatekeeper/run check\"]";
 
+fn gate(id: &str, leg: &str, setup: &[&str], paths: &[&str], run: &str) -> Value {
+    let steps = if run.is_empty() {
+        json!([{"check": "x"}])
+    } else {
+        json!([{ "run": run }])
+    };
+    let budget = if leg == "core" { 5 } else { 60 };
+    json!({"gate": {"id": id, "leg": leg, "budget": budget, "setup": setup, "paths": paths,
+        "steps": steps, "timed": null}, "decision": "run"})
+}
+
+fn listing(extra: &[Value]) -> Value {
+    let mut gates = vec![
+        gate("core/arch", "core", &[], &[], ""),
+        gate(
+            "rust/clippy",
+            "rust",
+            &["rust"],
+            &[],
+            "CLIPPY_CONF_DIR={files} cargo clippy --workspace -- -D warnings",
+        ),
+        gate("rust/complexity", "rust", &["rust"], &[], ""),
+        gate("core/test-sleeps", "core", &[], &[], ""),
+        gate("local/leak-docs", "local", &[], &["docs/**"], "grep -r ts.net docs"),
+        gate(
+            "local/ts-types",
+            "local",
+            &["rust"],
+            &["**.rs"],
+            "cargo test -p server serde_json_fits",
+        ),
+        gate("local/test-1", "test-1", &["rust"], &[], "scripts/test-shards.sh 1"),
+        gate(
+            "local/webkit-herd",
+            "ui-webkit",
+            &["rust", "node"],
+            &[],
+            "scripts/webkit.sh herd",
+        ),
+        gate("ts/tsc", "ts", &["node"], &[], ""),
+    ];
+    let mut nightly = gate("local/perf", "local", &["rust"], &[], "cargo run --release --bin perf");
+    nightly["decision"] = json!({"skip": "nightly"});
+    gates.push(nightly);
+    gates.extend(extra.iter().cloned());
+    json!({"affected": null, "jobs": [{"leg": "all", "gates": gates}]})
+}
+
+fn listed(name: &str) -> (Repo, drover::Ctx, FakeShed, PathBuf) {
+    let (repo, c, sh, bin) = checked(name, (0, 0));
+    let gk = repo.wt.join(".gatekeeper");
+    std::fs::create_dir_all(&gk).unwrap();
+    std::fs::write(gk.join("list.json"), listing(&[]).to_string()).unwrap();
+    let script = "#!/bin/sh\ngk=.gatekeeper\necho \"$*\" >> $gk/ran.log\n[ \"$1\" = list ] && { cat $gk/list.json; exit 0; }\n\
+                  [ -f $gk/fail ] && [ \"$3\" = \"$(head -1 $gk/fail)\" ] && { tail -n +2 $gk/fail; exit 1; }\nexit 0\n";
+    std::fs::write(gk.join("run"), script).unwrap();
+    std::fs::set_permissions(gk.join("run"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    (repo, c, sh, bin)
+}
+
+fn gates_ran(repo: &Repo) -> Vec<String> {
+    let log = repo.wt.join(".gatekeeper/ran.log");
+    let ran = std::fs::read_to_string(&log).unwrap_or_default();
+    std::fs::remove_file(&log).ok();
+    ran.lines()
+        .map(|l| l.replace(" --pr-body target/gatekeeper/pr-body.md", ""))
+        .collect()
+}
+
 #[test]
-fn a_gatekeeper_repo_with_no_done_checks_runs_only_the_light_checks() {
-    let (repo, c, _sh, bin) = gatekept("done-gk-light", 1);
+fn a_rust_change_runs_the_repos_own_lint_gates_and_a_failing_one_refuses_the_done() {
+    let (repo, mut c, _sh, bin) = listed("done-gk-rust");
+    let cfg = std::fs::read_to_string(&c.config).unwrap() + "\n[fleet.sendmeter.heavy]\nbuild = [\"sh build.sh*\"]\n";
+    std::fs::write(&c.config, cfg).unwrap();
+    let exe = bin.join("drover-heavy");
+    let heavy = format!(
+        "#!/bin/sh\nfor a; do last=$a; done\necho \"$1 $2 $last\" >> '{}'\nsh -c \"$last\"\n",
+        bin.join("heavy.log").display()
+    );
+    std::fs::write(&exe, heavy).unwrap();
+    std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    c.exe = exe.to_string_lossy().into();
     let f = fake(&repo.head);
+    let lint = "error: this function has too many lines (75/60)\n  --> crates/meter/src/lib.rs:12:1\n  = help: clippy::too_many_lines";
+    let fail = repo.wt.join(".gatekeeper/fail");
+    std::fs::write(&fail, format!("rust/complexity\n{lint}\n")).unwrap();
+    let (out, e) = refused(&c, &ui(Git::new(&f), &bin, false), "DONE_CHECK");
+    let want = format!("`./.gatekeeper/run check --gate rust/complexity` failed (exit 1):\n{lint}");
+    assert!(out.contains(&want), "{out}");
+    assert!(e.str("why").unwrap().contains("clippy::too_many_lines"));
+    std::fs::remove_file(&fail).unwrap();
+    gates_ran(&repo);
+    std::fs::remove_file(bin.join("ran.log")).unwrap();
+    std::fs::remove_file(bin.join("heavy.log")).unwrap();
+
     let (code, out) = run(&c, &ui(Git::new(&f), &bin, false), &["turn", "done"]);
     assert_eq!(code, 0, "{out}");
-    assert!(
-        !repo.wt.join(".gatekeeper/ran.log").exists(),
-        "the full gatekeeper check never runs at done"
+    assert_eq!(
+        gates_ran(&repo),
+        [
+            "list --json",
+            "check --gate core/test-sleeps",
+            "check --gate rust/clippy",
+            "check --gate rust/complexity"
+        ]
     );
     let wt = repo.wt.canonicalize().unwrap();
     let ran = std::fs::read_to_string(bin.join("ran.log")).unwrap();
-    let want = format!(
-        "drover arch-check {}\ncargo fmt --check {}\n",
-        wt.display(),
-        wt.display()
+    assert_eq!(ran, format!("drover arch-check {}\n", wt.display()));
+    let heavy = std::fs::read_to_string(bin.join("heavy.log")).unwrap();
+    let slot =
+        |g: &str| format!("heavy cargo ./.gatekeeper/run check --gate {g} --pr-body target/gatekeeper/pr-body.md\n");
+    assert_eq!(heavy, slot("rust/clippy") + &slot("rust/complexity"));
+
+    let added = gate("local/new-lint", "local", &[], &[], "scripts/new-lint.sh");
+    std::fs::write(repo.wt.join(".gatekeeper/list.json"), listing(&[added]).to_string()).unwrap();
+    let (code, out) = run(&c, &ui(Git::new(&f), &bin, false), &["turn", "done"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(gates_ran(&repo).contains(&"check --gate local/new-lint".to_string()));
+}
+
+#[test]
+fn a_change_with_no_rust_runs_no_cargo_step() {
+    let (repo, c, _sh, bin) = listed("done-gk-docs");
+    std::fs::write(repo.wt.join("a.rs"), "one\ntwo\nthree\n").unwrap();
+    std::fs::create_dir_all(repo.wt.join("docs")).unwrap();
+    std::fs::write(repo.wt.join("docs/meter.md"), "# Meter\n").unwrap();
+    g(&repo.wt, &["add", "a.rs", "docs/meter.md"]);
+    g(&repo.wt, &["commit", "-qm", "meter: docs only"]);
+    g(&repo.wt, &["push", "-q", "origin", "issue-12"]);
+    let head = g(&repo.wt, &["rev-parse", "HEAD"]);
+    let f = fake(&head);
+    let (code, out) = run(&c, &ui(Git::new(&f), &bin, false), &["turn", "done"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        gates_ran(&repo),
+        [
+            "list --json",
+            "check --gate core/test-sleeps",
+            "check --gate local/leak-docs"
+        ]
     );
-    assert_eq!(ran, want);
+    let ran = std::fs::read_to_string(bin.join("ran.log")).unwrap();
+    assert!(ran.lines().all(|l| l.starts_with("drover arch-check ")), "{ran}");
 }
 
 #[test]

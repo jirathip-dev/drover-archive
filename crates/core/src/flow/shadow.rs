@@ -54,6 +54,7 @@ fn today(f: &Fleet, s: &IssueState, w: Option<&Waiting>) -> (&'static str, Strin
         ("drive", Some("done")) => "no-change",
         ("drive", Some("spawn")) => spawned(&cmd, &w.what, check, s.state == "queued"),
         ("drive", Some(v)) if !v.is_empty() => v,
+        ("drive", _) if w.what.starts_with(crate::waiting::CI_RED) => "ci-fail",
         ("drive", _) => "nudge",
         _ => "wait",
     };

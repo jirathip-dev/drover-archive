@@ -46,7 +46,7 @@ fn lane(c: &drover::Ctx, n: u64) {
 }
 
 fn pr(n: u64) -> String {
-    let check = json!({"__typename": "CheckRun", "name": "ci", "status": "IN_PROGRESS"});
+    let check = json!({"__typename": "CheckRun", "name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"});
     json!({"number": 100 + n, "state": "OPEN", "baseRefName": "staging", "headRefOid": sha(&format!("{n}a")),
         "statusCheckRollup": [check]})
     .to_string()

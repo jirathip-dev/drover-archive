@@ -1156,7 +1156,11 @@ pub const STATES: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "review(n)",
-                "turn done passes its gate at the pushed head, review spawned",
+                "turn done passes its gate at the pushed head and CI there is green (or has no checks past ci_start_minutes), review spawned; waiting CI while it runs",
+            ),
+            (
+                "fix(n)",
+                "CI red at the pushed head: ci-red-fix, a fix round with each failed check's log tail, no review",
             ),
             (
                 "needs-human",
@@ -1176,10 +1180,14 @@ pub const STATES: &[(&str, &[(&str, &str)])] = &[
     (
         "fix(n)",
         &[
-            ("review(n)", "fix pushed and turn done passed, next review round"),
+            (
+                "review(n)",
+                "fix pushed and turn done passed, CI green at its head (or no checks past ci_start_minutes), next review round",
+            ),
+            ("fix(n)", "CI red at the pushed head: ci-red-fix, the next fix round, no review"),
             (
                 "needs-human",
-                "turn blocked, 3 done refusals at a head, or stalled past stall_minutes",
+                "turn blocked, 3 done refusals at a head, stalled past stall_minutes, or STUCK: CI red at the same check for 2 fix rounds",
             ),
         ],
     ),
