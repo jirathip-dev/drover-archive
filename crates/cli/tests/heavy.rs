@@ -142,6 +142,12 @@ fn refused(d: &Path) -> String {
 fn hold_runs_its_command_and_returns_its_exit_code() {
     let d = lane("");
     assert_eq!(hold(&d, "1", &["true"]).status().unwrap().code(), Some(0));
+    assert_eq!(tickets(&d), <[drover::heavy::Ticket; 0]>::default());
+}
+
+#[test]
+fn hold_returns_its_commands_failing_exit_code() {
+    let d = lane("");
     let seven = hold(&d, "1", &["sh", "-c", "exit 7"]).status().unwrap();
     assert_eq!(seven.code(), Some(7));
     assert_eq!(tickets(&d), <[drover::heavy::Ticket; 0]>::default());
