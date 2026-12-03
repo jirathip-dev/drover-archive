@@ -720,3 +720,36 @@ fn a_repair_holds_on_a_lock_it_cannot_clear_and_names_it() {
         assert!(kinds(&c, "stale-lock-cleared").is_empty() && steps(&c).is_empty());
     }
 }
+
+#[test]
+fn a_logged_lane_whose_terminal_is_gone_is_a_failed_start_not_lane_live() {
+    let c = ctx(&tmpdir("respawn-gone"), CONFIG);
+    let (sh, r) = dying(&c);
+    sh.lock().waits.remove("sendmeter-impl-12");
+    let start = |m| run(&at(&c, m), &r, &["spawn", "sendmeter", "12", "impl"]);
+    for m in [0, 5, 10, 15] {
+        let (code, out) = start(m);
+        assert_eq!(code, 0, "the start replaces the gone lane: {out}");
+        assert!(
+            sh.lock().terms.remove("sendmeter-impl-12").is_some(),
+            "{:?}",
+            sh.methods()
+        );
+    }
+    let sup = kinds(&c, "supersede");
+    assert_eq!(sup.len(), 3, "{sup:?}");
+    assert!(
+        sup.iter()
+            .all(|e| e.str("reason").unwrap().contains("unfinished impl lane")),
+        "{sup:?}"
+    );
+    assert!(steps(&c).is_empty());
+    let (code, out) = start(20);
+    assert_eq!(code, 0, "{out}");
+    let rep = kinds(&c, "start-repaired");
+    assert!(
+        rep[0].str("why").unwrap().contains("3 failed impl starts"),
+        "counted: {rep:?}"
+    );
+    assert!(asks(&c).is_empty() && kinds(&c, "needs-human").is_empty(), "no card");
+}

@@ -3,7 +3,7 @@
 ## Summary
 
 Decision: the flow table owns each open issue's one current step. The start scheduler only shares out start slots among the steps that need one, and the live view is the sample both read. A step cannot be built without a deadline and an exit: at the deadline drive retries, hands the issue up (its orchestrator once, then one owner card) or holds it with a named release. What clears by itself (a slot, a host, another issue, a release, CI, a backoff) is a hold and never the issue's own owner card. A failed start is never a card. New drive behaviour is a flow-table row, a code file or an action's own file, never a line in the drive file.
-Slices: none in this issue, whose PR is this folder. The work lands in the children, filed as one epic (#2233), in this order: #2219, #2205, #2202 and #2203 as they are; #1962; the shadow slice #2232 (the step's new shape, the holds, the start count, the scheduler fed from steps); then #2085 amended, which closes #2064, #2042 and #2083. #2227 and #2166 keep their specs, a line or two amended. #2129 is closed: it was already fixed. Outside the epic, #2220 (PR adoption), #2158 (the spike) and #2229 (the job role) each gain one line that fits them to the model.
+Slices: one in this issue, beside this folder: the amendment q4989 (a logged lane whose terminal is gone is a failed start, not `LANE_LIVE`) with its regression test. The rest lands in the children, filed as one epic (#2233), in this order: #2219, #2205, #2202 and #2203 as they are; #1962; the shadow slice #2232 (the step's new shape, the holds, the start count, the scheduler fed from steps); then #2085 amended, which closes #2064, #2042 and #2083. #2227 and #2166 keep their specs, a line or two amended. #2129 is closed: it was already fixed. Outside the epic, #2220 (PR adoption), #2158 (the spike) and #2229 (the job role) each gain one line that fits them to the model.
 Open questions: none. The owner accepted both on approve (2026-12-03): a held start gets no alert of its own, and the shadow slice is its own issue.
 
 ## Read in this order
@@ -15,7 +15,7 @@ Open questions: none. The owner accepted both on approve (2026-12-03): a held st
 | `shapes.md` | `Step`, `Hold`, `Release`, the code files, the start count, what the scheduler takes and gives |
 | `boundaries.md` | which module may call which; a step's life; what happens at a deadline |
 
-Approved by the owner on 2026-12-03 (decision q4942) with one amendment, folded in. It amends
+Approved by the owner on 2026-12-03 (decision q4942, then q4989) with two amendments, folded in. It amends
 `docs/architecture/flow-table/`. What this folder does not name there stays.
 
 ## The design on one screen
@@ -74,3 +74,5 @@ Those but the first row and the last are the epic #2233. Outside it, one line ea
 2. **The shadow slice is its own issue: accepted.** #2232, three days in shadow before #2085's report is taken.
 3. **New behaviour is a row, a code file or an action's own file, never a line in `drive.rs`.**
 4. **The children are one epic**, #2233.
+5. **A logged lane whose terminal is gone is a failed start, not `LANE_LIVE`** (q4989): the start replaces it and
+   counts it, no card. It lands in this PR with its regression test (the #2228/#2158 stall).

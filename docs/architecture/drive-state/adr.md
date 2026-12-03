@@ -3,12 +3,12 @@
 ## Summary
 
 Decision: the flow table owns each open issue's one current step. The start scheduler only shares out start slots among the steps that need one, and the live view is the sample both read. A step cannot be built without a deadline and an exit: at the deadline drive retries, hands the issue up (its orchestrator once, then one owner card) or holds it with a named release. What clears by itself (a slot, a host, another issue, a release, CI, a backoff) is a hold and never the issue's own owner card. A failed start is never a card. New drive behaviour is a flow-table row, a code file or an action's own file, never a line in the drive file.
-Slices: none in this issue, whose PR is this folder. The work lands in the children, filed as one epic (#2233), in this order: #2219, #2205, #2202 and #2203 as they are; #1962; the shadow slice #2232 (the step's new shape, the holds, the start count, the scheduler fed from steps); then #2085 amended, which closes #2064, #2042 and #2083. #2227 and #2166 keep their specs, a line or two amended. #2129 is closed: it was already fixed. Outside the epic, #2220 (PR adoption), #2158 (the spike) and #2229 (the job role) each gain one line that fits them to the model.
+Slices: one in this issue, beside this folder: the amendment q4989 (a logged lane whose terminal is gone is a failed start, not `LANE_LIVE`) with its regression test. The rest lands in the children, filed as one epic (#2233), in this order: #2219, #2205, #2202 and #2203 as they are; #1962; the shadow slice #2232 (the step's new shape, the holds, the start count, the scheduler fed from steps); then #2085 amended, which closes #2064, #2042 and #2083. #2227 and #2166 keep their specs, a line or two amended. #2129 is closed: it was already fixed. Outside the epic, #2220 (PR adoption), #2158 (the spike) and #2229 (the job role) each gain one line that fits them to the model.
 Open questions: none. The owner accepted both on approve (2026-12-03): a held start gets no alert of its own, and the shadow slice is its own issue.
 
 ## Status
 
-Approved by the owner on 2026-12-03 (decision q4942), with one amendment, folded in here: both open questions
+Approved by the owner on 2026-12-03 (decision q4942, then q4989), with two amendments, folded in here: both open questions
 accepted; new drive behaviour goes in as rows and code files, never in `drive.rs`; #2220, #2158 and #2229 fit as
 "The rethink's new behaviour" says; the children are one epic. Written against staging `161f57ac73`.
 
@@ -102,6 +102,7 @@ Who can end the wait decides it (`boundaries.md` has the chart).
 | a failed start | the backoff's time | `respawn_max` in the window | one repair, then the quiet hold |
 | a held start (#1997) | an edit, a new build, the host back, a spawn by hand | `start_hold_hours` | one more start; never a card |
 | a terminal in the way with no logged lane (#2205) | the sweep adopts or closes it | `start_minutes` | a failed start; still in the way: the ladder |
+| a logged lane whose terminal is gone (#2228, q4989) | the next start | none: it is not a wait | a failed start: the start replaces it and counts it, no card; never `LANE_LIVE` |
 | a lane's `turn waiting --on` (#2202) | the issue lands, the tag exists, CI gets a runner | `wait_max_hours` | one owner card, once per wait |
 | a rate limit | its reset | `stall_minutes` after it | respawn, then the ladder |
 | CI not started or running | CI | `ci_start_minutes`, `ci_stuck_minutes` | unstick, a fix round, then the ladder |
@@ -212,6 +213,10 @@ its impl after #2085.
    three days in shadow before #2085's report is taken.
 3. **New behaviour never goes in `drive.rs`** (decision 8), and #2220, #2158 and #2229 fit as the table above says.
 4. **The children are one epic**, #2233.
+5. **A logged lane whose terminal is gone is a failed start, not `LANE_LIVE`** (q4989): the start replaces it
+   (a `supersede`) and the start count counts it, with no card. It lands in this PR with its regression test,
+   `crates/cli/tests/respawn_loop.rs`'s `a_logged_lane_whose_terminal_is_gone_is_a_failed_start_not_lane_live`
+   (the #2228/#2158 stall of 2026-12-03).
 
 ## `.drover/arch.toml` lines
 
