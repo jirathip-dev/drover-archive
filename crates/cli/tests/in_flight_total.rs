@@ -365,7 +365,7 @@ fn drive_gives_the_one_start_slot_to_the_priority_fleet_with_no_in_flight_total(
     queue(&c, "c", "3");
     queue(&c, "a", "1");
     queue(&c, "b", "2");
-    let r = fake().reply("iostat", &iostat(80));
+    let r = fake().idle(80);
     let out = run(&c, &r, &["drive", "a"]).1;
     assert!(
         out.contains("a #1 start: REFUSED SPAWN_PENDING: waits its turn behind b #2 on local"),

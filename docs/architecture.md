@@ -106,7 +106,7 @@ about itself keep the fleet `herdsman`.
 
 ## Target shape
 
-The target the owner set on 2026-12-03 ([#2234](https://github.com/jirathip-dev/drover/issues/2234)), not today's
+The target the owner set on 2026-12-03 (#2234), not today's
 code. drover is one personal-only app of 4 parts; best fit of today's modules:
 
 | Part | What | Modules today |
