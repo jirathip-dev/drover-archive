@@ -1831,15 +1831,14 @@ fn external(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, fleet: &str) -> Result
         let num = pr.at("number").to_string();
         let seen = |e: &Event| e.is("blocked", fleet, s.issue) && e.str("pr") == Some(&num);
         let back = |e: &Event| e.issue == Some(s.issue) && e.fleet == fleet && e.str("landed_pr") == Some(&num);
+        let ours = crate::gate::unlogged_merge(&events, fleet, s.issue);
         let (kind, mut d) = match pr.at("state").as_str() {
-            Some("MERGED")
-                if crate::gate::unlogged_merge(&events, fleet, s.issue)
-                    .is_some_and(|a| ctx.now < a.ts + crate::gate::MERGE_SECS) =>
-            {
-                continue
-            }
+            Some("MERGED") if ours.is_some_and(|a| ctx.now < a.ts + crate::gate::MERGE_SECS) => continue,
             Some("MERGED") if !events.iter().any(back) => {
-                let m = json!({"into": pr.at("baseRefName"), "merge_sha": pr.at("mergeCommit").at("oid"), "merged_at": pr.at("mergedAt")});
+                let mut m = json!({"into": pr.at("baseRefName"), "merge_sha": pr.at("mergeCommit").at("oid"), "merged_at": pr.at("mergedAt")});
+                if let Some(h) = ours.and_then(|a| a.str("head")) {
+                    m.put("verdict_sha", json!(h));
+                }
                 ("merged", m)
             }
             Some("CLOSED") if !events.iter().any(seen) => (

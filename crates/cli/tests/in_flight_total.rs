@@ -347,13 +347,16 @@ fn a_ready_issue_whose_pr_merged_holds_no_in_flight_slot_in_its_fleet_or_the_tot
 fn drive_reconciles_a_ready_issue_whose_merge_never_logged_once_the_merge_is_stale() {
     let c = setup("total-stale-ready", "");
     landed(&c, "a", 1);
-    let merge = json!({"step": "merge", "id": "m1"});
+    let merge = json!({"step": "merge", "id": "m1", "head": "h1"});
     append(&c.state, &Event::new(c.now - 900, "a", Some(1), "intent", merge)).unwrap();
     let pr = std::fs::read_to_string(c.state.with_file_name("cache").join("pr-a-1.json")).unwrap();
     let pr: serde_json::Value = serde_json::from_str(&pr).unwrap();
     let r = fake().reply("gh pr view", &pr["pr"].to_string());
     let out = run(&c, &r, &["drive", "a"]).1;
     assert_eq!(state_of(&c, "a", 1), "merged", "{out}");
+    let events = read(&c.state).unwrap();
+    let m = events.iter().rfind(|e| e.is("merged", "a", 1)).unwrap();
+    assert_eq!(m.str("verdict_sha"), Some("h1"));
 }
 
 #[test]
