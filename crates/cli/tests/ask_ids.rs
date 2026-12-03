@@ -190,10 +190,7 @@ fn concurrent_full_fast_and_kick_passes_over_one_finished_design_lane_post_one_a
     );
     let wt = c.worktrees.join("sendmeter/issue-12").display().to_string();
     let fake = Fake::default()
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
+        .pressure("1\n")
         .reply("gh issue view", r#"{"title":"t","body":"b"}"#)
         .reply("which shed", "/opt/shed/bin/shed\n")
         .reply(&format!("git -C {wt} log -1"), &format!("{HEAD}\n"))

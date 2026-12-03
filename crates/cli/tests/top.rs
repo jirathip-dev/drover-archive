@@ -3,19 +3,35 @@ use common::*;
 use drover::events::{append, Event};
 use serde_json::{json, Value};
 
-const PS: &str = "ps -axo pid=,ppid=,pcpu=,etime=,pri=,nice=,command=";
+const PS: &str = "ps -axo pid=,pri=,nice=";
+const CARGO: &str = "/Users/me/.cargo/bin/cargo test --all";
 
-fn ps() -> String {
-    "  101    50  12.5    05:00  4  0 /Users/me/.cargo/bin/cargo test --all
-  102   101  85.0 01:02:03 31  0 /Users/me/.rustup/bin/rustc --crate-name meter
-  103     1  40.0    10:00 31  0 /opt/homebrew/bin/node server.js
-  104     1  30.0    10:00 31  0 /usr/bin/python3 job.py
-  105     1  20.0    10:00 31  0 /usr/bin/ruby gem.rb
-  106     1   1.5    10:00 31  0 /bin/zsh -l
-  107     1  10.0    10:00 31  0 /opt/drover/bin/drover drive sendmeter
-  108     1   5.0    10:00 31  0 /opt/drover/bin/drover serve
-"
-    .into()
+fn proc(pid: i32, parent: i32, pct: u64, secs: u64, cmd: &str, terminal: Option<&str>) -> Value {
+    json!({"pid": pid, "ppid": parent, "depth": 0, "cpu_pct": pct, "cpu_ms": 0, "rss_mb": 10,
+           "elapsed_s": secs, "command": cmd, "terminal": terminal, "own": false})
+}
+
+fn stats() -> Value {
+    let lane = Some("sendmeter-impl-12");
+    let top = [
+        proc(
+            102,
+            101,
+            85,
+            3723,
+            "/Users/me/.rustup/bin/rustc --crate-name meter",
+            lane,
+        ),
+        proc(103, 1, 40, 600, "/opt/homebrew/bin/node server.js", None),
+        proc(104, 1, 30, 600, "/usr/bin/python3 job.py", None),
+        proc(105, 1, 20, 600, "/usr/bin/ruby gem.rb", None),
+        proc(101, 50, 12, 300, CARGO, lane),
+        proc(107, 1, 10, 600, "/opt/drover/bin/drover drive sendmeter", None),
+        proc(108, 1, 5, 600, "/opt/drover/bin/drover serve", None),
+    ];
+    json!({"at": 0, "load_per_cpu": 0.975, "mem_pressure_pct": 0, "mem_level": "normal", "mem_free_mb": 8192,
+           "mem_total_mb": 16384, "swap_used_mb": 0, "swap_out_pages": 0, "disk_free_mb": 0, "cpus": 2,
+           "uptime_s": 0, "terminals": {}, "top_cpu": top})
 }
 
 fn setup(name: &str, limits: &str) -> (drover::Ctx, FakeShed, Fake, String) {
@@ -26,17 +42,23 @@ fn setup(name: &str, limits: &str) -> (drover::Ctx, FakeShed, Fake, String) {
     let sh = FakeShed::attached(&c);
     sh.lane("sendmeter-impl-12", "working", &wt);
     sh.lane("sendmeter-impl-13", "working", "/elsewhere");
+    let mut tree = vec![
+        proc(101, 50, 0, 300, CARGO, None),
+        proc(
+            102,
+            101,
+            0,
+            3723,
+            "/Users/me/.rustup/bin/rustc --crate-name meter",
+            None,
+        ),
+    ];
+    (tree[0]["cpu_ms"], tree[1]["cpu_ms"]) = (json!(625), json!(4250));
+    sh.lock().procs.insert("sendmeter-impl-12".into(), tree);
+    sh.lock().stats = stats();
     let d = json!({"role": "impl", "agent": "sendmeter-impl-12", "worktree": wt});
     append(&c.state, &Event::new(10, "sendmeter", Some(12), "spawn", d)).unwrap();
-    let lsof = format!("p101\nccargo\nfcwd\nn{wt}\np102\ncrustc\nfcwd\nn{wt}/meter\np103\ncnode\nfcwd\nn/Users/me\n");
-    let f = Fake::default()
-        .reply(PS, &ps())
-        .reply("lsof", &lsof)
-        .reply(
-            "iostat",
-            " us sy id   1m   5m   15m\n 50 30 20  6 5 4\n 60 30 10  6 5 4\n",
-        )
-        .reply("sysctl -n hw.ncpu", "2\n");
+    let f = Fake::default().reply(PS, "101 4 0\n102 31 0\n103 31 0\n");
     (c, sh, f, wt)
 }
 
@@ -65,7 +87,7 @@ fn top_lists_each_live_lane_with_its_process_tree_and_heavy_waits_in_text_and_js
     let (code, out) = run(&c, &f, &["top"]);
     assert_eq!(code, 0, "{out}");
     let want = [
-        "cpu idle 10% (floor 15%) · heavy slots 1/2 · respawns held 1 · drover 7% of busy CPU (15% of 204%)\n",
+        "cpu idle 10% (floor 15%) · heavy slots 1/2 · respawns held 1 · drover 8% of busy CPU (15% of 195%)\n",
         "sendmeter-impl-12 (sendmeter:12:impl)\n",
         "  101 12% 5m /Users/me/.cargo/bin/cargo test --all [cargo]\n",
         "    102 85% 62m /Users/me/.rustup/bin/rustc --crate-name meter [normal priority]\n",
@@ -85,7 +107,7 @@ fn top_lists_each_live_lane_with_its_process_tree_and_heavy_waits_in_text_and_js
     let (code, out) = run(&c, &f, &["top", "--json"]);
     assert_eq!(code, 0, "{out}");
     let v: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(v["cpu_idle"], 10.0);
+    assert!((v["cpu_idle"].as_f64().unwrap() - 10.0).abs() < 1e-9, "{v}");
     assert_eq!(
         (v["limit"].clone(), v["heavy_used"].clone(), v["heavy_max"].clone()),
         (json!(15.0), json!(1), json!(2))
@@ -93,7 +115,7 @@ fn top_lists_each_live_lane_with_its_process_tree_and_heavy_waits_in_text_and_js
     assert_eq!(v["respawns_held"], 1);
     assert_eq!(
         (v["drover_cpu"].clone(), v["busy_cpu"].clone()),
-        (json!(15.0), json!(204.0))
+        (json!(15.0), json!(195.0))
     );
     assert_eq!(v["lanes"].as_array().unwrap().len(), 1, "{v}");
     let l = &v["lanes"][0];
@@ -132,10 +154,10 @@ fn doctor_crosses_lane_priority_for_a_build_lane_process_at_normal_priority_and_
         out.contains("✗ lane priority — 1 lane processes at normal priority (sendmeter-impl-12, 102)\n"),
         "{out}"
     );
-    let low = ps().replace("01:02:03 31  0", "01:02:03 20 10");
+    let low = "101 4 0\n102 20 10\n";
     let mut f = f;
     f.replies.retain(|r| r.0 != PS);
-    let f = f.reply(PS, &low);
+    let f = f.reply(PS, low);
     let (_, out) = run(&c, &f, &["doctor"]);
     assert!(out.contains("✓ lane priority\n"), "{out}");
     let (_, out) = run(&c, &f, &["top"]);
@@ -225,16 +247,30 @@ fn overload_minutes_comes_from_the_config() {
 }
 
 #[test]
-fn a_missing_tool_names_itself_on_the_cpu_line() {
-    let (c, _sh, f, _) = setup("top-missing-tool", "");
-    let f = f.once("iostat", 127, "");
+fn shed_s_error_names_itself_on_the_cpu_line() {
+    let (c, sh, f, _) = setup("top-shed-error", "");
+    sh.lock().stats = json!("stats down");
     let (code, out) = run(&c, &f, &["top"]);
     assert_eq!(code, 0, "{out}");
     let first = out.lines().next().unwrap();
     assert!(
-        first.starts_with("? cpu idle — iostat not found (floor 15%) · "),
+        first.starts_with("? cpu idle — shed machine.stats: IO: stats down (floor 15%) · "),
         "{out}"
     );
+}
+
+#[test]
+fn a_lane_s_cpu_is_the_time_it_used_between_two_reads_cpu_sample_secs_apart() {
+    let (c, sh, f, _) = setup("top-two-reads", "cpu_sample_secs = 2\n");
+    let (code, out) = run(&c, &f, &["top", "--json"]);
+    assert_eq!(code, 0, "{out}");
+    let v: Value = serde_json::from_str(&out).unwrap();
+    let cpu: Vec<f64> = (v["lanes"][0]["procs"].as_array().unwrap().iter())
+        .map(|p| p["cpu"].as_f64().unwrap())
+        .collect();
+    assert_eq!(cpu, [31.25, 212.5], "625 and 4250 ms a read over 2 s");
+    assert!(f.called("sleep 2"), "{:?}", f.calls.borrow());
+    assert_eq!(sh.lock().reads["sendmeter-impl-12"], 2);
 }
 
 struct Held(Option<std::process::Child>);

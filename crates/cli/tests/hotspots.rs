@@ -168,7 +168,7 @@ fn job_fixture(name: &str) -> drover::Ctx {
 fn filer() -> Fake {
     Fake::default()
         .reply("herdr status", "server:\n  status: running\n")
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
+        .pressure("1\n")
         .reply("git -C", "0\n")
         .reply("gh issue list", "[]")
         .reply(

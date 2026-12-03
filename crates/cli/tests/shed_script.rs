@@ -79,7 +79,9 @@ fn a_drive_pass_reads_each_host_with_one_script_and_decides_as_separate_calls_di
     let (new, after) = pass(false);
     for (passes, _) in &after {
         for h in passes {
-            assert_eq!(h, &["script"], "one script and nothing else per host a pass");
+            let reads: Vec<&str> = h.iter().map(String::as_str).filter(|m| *m != "machine.stats").collect();
+            assert_eq!(reads, ["script"], "one script per host a pass: {h:?}");
+            assert!(h.len() <= 2, "at most admission's one machine.stats beside it: {h:?}");
         }
     }
     for (passes, _) in &before {

@@ -28,13 +28,13 @@ fn setup(name: &str, extra: &str, bazzite_up: bool, seen: u64) -> drover::Ctx {
     c
 }
 
+thread_local!(static LOAD: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((100, 100)) });
+
 fn fake(mini: u32, remote: u32) -> Fake {
+    LOAD.with(|l| l.set((mini, remote)));
     Fake::default()
         .reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("iostat", &iostat(mini))
-        .reply("sysctl -n hw.ncpu", "4")
-        .reply(&format!("{SSH}'vmstat' '1' '2'"), &vmstat(remote))
-        .reply(&format!("{SSH}'nproc'"), "4")
+        .idle(mini)
         .reply(
             &format!("{SSH}'/opt/drover/bin/drover' 'profiles' 'sync' '--profile'"),
             "",
@@ -42,6 +42,7 @@ fn fake(mini: u32, remote: u32) -> Fake {
 }
 
 fn two<'a>(f: &'a Fake, bazzite: &'a FakeShed) -> OverSsh<'a> {
+    bazzite.lock().stats = common::fake_shed::load(f64::from(LOAD.with(std::cell::Cell::get).1));
     OverSsh {
         f,
         hosts: vec![("bazzite", bazzite)],
@@ -62,6 +63,7 @@ fn placed(c: &drover::Ctx, r: &Fake, issue: u64, role: &str, force: Option<&str>
     let cfg = Config::load(&c.config).unwrap();
     let events = read(&c.state).unwrap();
     let (mini, bazzite) = (FakeShed::new(), FakeShed::new());
+    mini.lock().stats = common::fake_shed::load(f64::from(LOAD.with(std::cell::Cell::get).0));
     match place(
         c,
         &cfg,
@@ -131,6 +133,7 @@ fn load_wait(c: &drover::Ctx) {
 fn slo_pass(c: &drover::Ctx, r: &Fake) {
     let cfg = Config::load(&c.config).unwrap();
     let (mini, bazzite) = (FakeShed::new(), FakeShed::new());
+    mini.lock().stats = common::fake_shed::load(f64::from(LOAD.with(std::cell::Cell::get).0));
     let ssh = two(r, &bazzite);
     let on = mini.on(&ssh);
     look(c, &on);

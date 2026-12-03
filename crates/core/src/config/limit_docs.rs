@@ -206,6 +206,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     ("ssh_call_secs", "a remote call in a pass is killed after this long"),
     (
+        "cpu_sample_secs",
+        "a lane's CPU share in `top`, lane-hog and `HOST_BUSY` is the CPU time its processes used between two reads this far apart",
+    ),
+    (
         "shed_call_secs",
         "a call to this host's shed server with no answer this long (past a `wait`'s own timeout) fails instead of blocking",
     ),
