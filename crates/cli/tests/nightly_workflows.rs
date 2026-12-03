@@ -18,6 +18,8 @@ every = "off"
 every = "off"
 [job.hotspots]
 every = "off"
+[job.rethink]
+every = "off"
 [fleet.sendmeter.job.nightly]
 every = "1h"
 "#;

@@ -30,6 +30,8 @@ every = "off"
 every = "off"
 [job.hotspots]
 every = "off"
+[job.rethink]
+every = "off"
 "#;
 const CHECK: &str = "sh -c cd \"$0\" && audit-check sendmeter";
 const CREATED: &str = "https://github.com/jirathip-dev/sendmeter/issues/";

@@ -244,7 +244,7 @@ pub fn close(
     Ok(writeln!(out, "closed {fleet}#{n}: {why}: {url}")?)
 }
 
-fn shut(
+pub(crate) fn shut(
     ctx: &Ctx,
     cfg: &Config,
     r: &dyn Runner,

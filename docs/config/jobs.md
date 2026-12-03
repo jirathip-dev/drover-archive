@@ -43,6 +43,19 @@ head closes it. `drover waiting` and the board show the last check (sha, result,
 every = "1h"
 ```
 
+`rethink` (#2226), daily: `drover rethink <fleet>` counts the fleet's last 14 days of bugs: each issue queued
+`--repro` or filed by `drover triage promote` opened in the window (open or closed), and each line added to the
+`follow-ups: <fleet>` digest in the window (any category). An item's subsystem comes from the repo paths it names (an
+issue's title and body, a digest line's `file:line`): under a crate's `src/` the module (`crates/core/src/drive.rs`
+and `crates/core/src/drive/x.rs` are `core::drive`, `crates/core/src/serve/screens/x.rs` is `core::serve`), a crate's
+tests their own (`crates/cli/tests/drive.rs` is `cli::tests`), else the first two path segments (`roles/jobs/x.toml`
+is `roles/jobs`); an item naming several subsystems counts once in each. A subsystem with 3 or more items is due: one
+`rethink: <fleet> <subsystem>` issue each, queued `--architect`, listing every item and asking for the invariant they
+all break. An item an open `rethink:` issue lists never counts again. Each listed open issue with no live lane and no
+open PR is blocked on it (queued first); one with either is listed and left alone. When its PR merges, each child it
+blocked that is still open is closed with a comment linking the PR, each listed digest line is ticked fixed, and each
+`#N` under the ADR's `## Not fixed` heading is unblocked instead.
+
 `gatekeeper` (#1890), daily: in a repo with `.gatekeeper/run`, its `pin --outdated` exits 1 with
 `pinned <old>, latest <new>` and files `gatekeeper: bump pin to <new>` for an `impl` lane (`pin latest`, then
 `check` with the pinned version's skill, fix or baseline new findings, land green). No `.gatekeeper/run` or a current

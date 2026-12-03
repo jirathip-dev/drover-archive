@@ -149,6 +149,10 @@ fn save(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, d: &Digest) -> Res
     Ok(())
 }
 
+pub(crate) fn lines(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result<Option<(u64, Vec<String>)>> {
+    Ok(find(ctx, cfg, r, fleet, false)?.map(|d| (d.n, d.lines)))
+}
+
 pub(crate) fn append(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, lines: &[String]) -> Result<u64> {
     let mut d = find(ctx, cfg, r, fleet, true)?.context("no digest")?;
     for l in lines {
@@ -161,7 +165,7 @@ pub(crate) fn append(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, lines
     Ok(d.n)
 }
 
-fn day(line: &str) -> Option<u64> {
+pub(crate) fn day(line: &str) -> Option<u64> {
     let (_, tail) = line.rsplit_once(", ")?;
     let date = tail.get(..10)?;
     crate::usage::epoch(&format!("{date}T00:00:00Z")).map(|s| s / 86400)

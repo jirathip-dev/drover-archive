@@ -69,6 +69,7 @@ pub mod rename;
 pub mod report;
 pub mod reroot;
 pub mod respawn;
+pub mod rethink;
 pub mod roots;
 pub mod runner;
 pub mod sandbox;

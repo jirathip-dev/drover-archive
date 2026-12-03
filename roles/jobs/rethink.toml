@@ -1,0 +1,14 @@
+every = "1d"
+check = "{drover} rethink {fleet}"
+title = "rethink: {fleet} {item}"
+body = """
+3 or more bugs or follow-ups in `{item}` within 14 days (#2226):
+
+{report}
+
+This is a rethink issue: these were each patched (or queued) on their own. Find the one invariant they all break, the
+design that makes the whole class impossible, and which of them it fixes. The ADR lists under `## Not fixed` each `#N`
+above it does not fix: those are unblocked when this issue's PR merges; every other open one is closed with a link to
+that PR and each digest line is ticked fixed."""
+role = "architect"
+queue = "end"
