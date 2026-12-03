@@ -26,10 +26,7 @@ fn wt(c: &drover::Ctx, n: u64) -> String {
 fn fake(c: &drover::Ctx, head: &str) -> Fake {
     let w = wt(c, 12);
     Fake::default()
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
+        .pressure("1\n")
         .reply("gh issue view", r#"{"title":"t","body":"b"}"#)
         .reply(&format!("git -C {w} log -1"), &format!("{head}\n"))
         .reply(&format!("git -C {w} rev-list"), "0\n")
@@ -114,9 +111,7 @@ fn a_marked_issue_gets_design_until_approved_and_an_unmarked_one_goes_straight_t
     assert_eq!(run(&c, &r, &["answer", "sendmeter", "q1", "approve"]).0, 0);
     assert_eq!(kinds(&c, "design-approved").len(), 1);
     assert!(sh.called("kill", "sendmeter-design-12"), "the design pane goes");
-    let busy = fake(&c, HEAD)
-        .once("sysctl -n kern.memorystatus_vm_pressure_level", 0, "4\n")
-        .once("sysctl -n kern.memorystatus_vm_pressure_level", 0, "4\n");
+    let busy = fake(&c, HEAD).pressure_once("4").pressure_once("4");
     drive(&c, &busy);
     let p = drover::pending::of(&read(&c.state).unwrap(), "sendmeter", 12).expect("pending");
     assert_eq!((p.action.as_str(), p.reason.as_deref()), ("approve", Some("HOST_BUSY")));

@@ -25,10 +25,7 @@ fn fake(level: &str) -> Fake {
     let pr = json!({"number": 100, "state": "OPEN", "baseRefName": "staging", "headRefOid": sha("3"),
         "statusCheckRollup": [{"__typename": "CheckRun", "name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}]});
     Fake::default()
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", &format!("{level}\n"))
-        .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
+        .pressure(&format!("{level}\n"))
         .reply("gh issue view 12", r#"{"title":"t","body":"b"}"#)
         .reply("gh pr view issue-12", &pr.to_string())
         .once("git -C /tmp/does-not-matter/sendmeter rev-parse --verify", 1, "")
@@ -148,22 +145,9 @@ fn a_start_held_by_host_load_alone_never_goes_back_to_the_owner_and_starts_once_
     let ask = json!({"id": "q1", "question": "Which DB?", "options": ["sqlite", "postgres"], "kind": "owner",
         "agent": "sendmeter-impl-12"});
     ev(&c, 20, "needs-decision", ask);
-    let load = Out {
-        stdout: iostat(5),
-        ..Out::default()
-    };
-    let swapd = Out {
-        stdout: "  104     1 900.0 /usr/sbin/swapd\n".into(),
-        ..Out::default()
-    };
-    let loaded = Fake {
-        replies: [
-            vec![("iostat".to_string(), load), ("ps -Ao".to_string(), swapd)],
-            fake("1").replies,
-        ]
-        .concat(),
-        ..Fake::default()
-    };
+    let swapd = json!([{"pid": 104, "ppid": 1, "depth": 0, "cpu_pct": 900, "rss_mb": 1, "elapsed_s": 60,
+        "command": "/usr/sbin/swapd", "own": false}]);
+    let loaded = fake("1").idle(5).stat("top_cpu", swapd);
     let calm = fake("1");
     let (code, out) = run(&c, &loaded, &["answer", "sendmeter", "q1", "1"]);
     assert!(code == 0 && out.contains("asking agent gone"), "{out}");

@@ -297,10 +297,8 @@ fn force_on_a_stuck_issue_spawns_it_past_the_load_limit_by_the_owner_and_its_lin
     assert!(card(&c, &sh, NOW + 500).is_some());
     let r = Fake::default()
         .reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("iostat", &iostat(5))
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
+        .pressure("1\n")
+        .idle(5)
         .reply("git -C", "")
         .reply("gh issue view 7", r#"{"title":"t","body":"b"}"#);
     let on = sh.on(&r);
@@ -366,8 +364,6 @@ fn pass_with(c: &drover::Ctx, sh: &FakeShed, pr: Option<&str>) -> Fake {
     let r = pr
         .map_or_else(Fake::default, |p| Fake::default().reply("gh pr view issue-7", p))
         .reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("sysctl -n vm.loadavg", "{ 1.0 1.0 1.0 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
         .reply("git ", "")
         .reply("gh issue view 7", r#"{"title":"t","body":"b"}"#)
         .reply("sh -c nohup", "4321");

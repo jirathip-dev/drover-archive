@@ -55,7 +55,7 @@ platform = "linux"
 
 [tests]
 budget_secs = 2
-soak = ["crates/cli/tests/perf.rs", "crates/cli/tests/perf/**", "crates/cli/tests/soak.rs", "crates/cli/tests/screen_hub.rs", "crates/cli/tests/phone_timings.rs", "crates/cli/tests/handover_soak.rs"]
+soak = ["crates/cli/tests/perf.rs", "crates/cli/tests/perf/**", "crates/cli/tests/soak.rs", "crates/cli/tests/screen_hub.rs", "crates/cli/tests/phone_timings.rs", "crates/cli/tests/handover_soak.rs", "crates/cli/tests/live.rs"]
 
 [rust]
 unsafe_crates = ["drover-sys"]

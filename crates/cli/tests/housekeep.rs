@@ -16,10 +16,7 @@ const MARKS: [(&str, &str); 5] = [
 
 fn host(r: Fake) -> Fake {
     r.reply("which shed", "/opt/homebrew/bin/shed\n")
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "4\n")
-        .reply("sysctl -n vm.loadavg", "{ 1.00 1.00 1.00 }\n")
-        .reply("sysctl -n hw.ncpu", "8\n")
-        .reply("vm_stat", "Swapouts: 5.\n")
+        .pressure("4\n")
         .reply("git -C", "")
 }
 
