@@ -1243,7 +1243,12 @@ fn pass(
         }
         let mut pr = gh::cached_pr(ctx, fleet, s.issue);
         crate::land::mark(ctx, Some(r), f, (fleet, s.issue), &events, &mut pr);
-        let ci = gh::ci(&gh::required(pr.at("statusCheckRollup"), f.checks(&pr)));
+        let cancel = gh::cancelled(ctx, cfg, r, out, (fleet, s.issue), &events, &pr)?;
+        let ci = if cancel {
+            "failed"
+        } else {
+            gh::ci(&gh::required(pr.at("statusCheckRollup"), f.checks(&pr)))
+        };
         let gone = gh::missing(ctx, None, cfg, (fleet, s.issue), &events, &pr).filter(|m| w.what.contains(m));
         let n = s.issue.to_string();
         if pr.at("state") == "OPEN" && !queue::serials(&events, f, fleet).is_empty() {
@@ -1313,7 +1318,9 @@ fn pass(
         {
             crate::jobs::close(ctx, cfg, r, out, (fleet, s.issue), line)?;
         } else if pickup::stuck(ctx, cfg, out, f, (&events, &agents), (s, w))? {
-        } else if w.who == "drive" && w.next_cmd.is_none() && w.what.starts_with(waiting::CI_RED) {
+        } else if w.who == "drive" && w.next_cmd.is_none() && w.what.starts_with(waiting::CI_RED)
+            || cancel && w.who == "ci" && s.state != "ready"
+        {
             ci_red::ci_red(ctx, cfg, (r, seen), out, (&events, &agents), s, (&pr, None, true))?;
         } else if w.who == "drive" {
             let gone = w.what.split_once(waiting::NO_PUSH);
