@@ -11,9 +11,11 @@ it through orchestrator threads, in cooee or on the phone page. Setup and detail
 
 drover is one personal-only app of 4 parts: the **Tracker** (queue, states, blockers, epics, board; the issue text,
 the spec, lives on GitHub), **Threads** (threads, asks, cards, handoffs, secret requests), the **Runner** (drive,
-lanes, review, gates, merge) and the **MCP door** (a thin local-only server over `/api/v1`, on the host or tailnet,
-for cooee). Its callers are the owner, the orchestrators, the lanes and cooee (paired once like the phone); owner-only
-acts (secrets, config apply, run-card approve, park, merge overrides) never go through the MCP door. `gh` is the only
+lanes, review, gates, merge) and the **MCP door** (a thin server over `/api/v1`, never reachable from the public
+internet: no Funnel). Its callers are the owner, the orchestrators, the lanes, cooee (paired once like the phone) and
+the owner's own agents: local ones (stdio or localhost) and cloud ones on a host that joins the owner's tailnet (a cloud
+VM or container running Tailscale), through serve's existing HTTPS. Each agent has its own revocable key and is logged
+by name. Owner-only acts (secrets, config apply, run-card approve, park, merge overrides) never go through the MCP door. `gh` is the only
 Tracker and Forge adapter, and adapters never read a raw token: they get credentials from the host keychain and the
 `gh` login. The [target shape](docs/architecture.md#target-shape) maps today's modules to the parts.
 
@@ -32,9 +34,9 @@ drover-serve (the page relay, webpush, paired devices) and drover-tui (a termina
 - **shed-cloud** owns what a machine has on it (toolchains, sccache, disk) and pool VM lifecycle: drover runs no
   lanes on other hosts and starts no cloud VMs.
 - **cooee** is a separate app that owns its own chat app, personas, push, cooee-only chat features and the sign-in
-  screens that call shed. It is an MCP client of drover, never a plugin: it reaches drover only through the local MCP
+  screens that call shed. It is an MCP client of drover, never a plugin: it reaches drover only through the MCP
   door, and drover never calls cooee.
-- No third-party callers or agents, no public API, no OIDC, no Slack, no Linear and no hosted credential broker.
+- No third-party callers or agents (the owner's own local and tailnet agents are not third-party), no public API, no OIDC, no Slack, no Linear and no hosted credential broker.
 - **gatekeeper** owns repo gate checks and what passing means; **runners** owns CI runners; **compact** owns history
   rewrite; **farrier** owns timer jobs.
 - Tests stay at most 1x src.
