@@ -21,10 +21,7 @@ fn started(sh: &FakeShed) -> Vec<String> {
 fn fake(live: usize) -> Fake {
     let mut r = Fake::default()
         .reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
+        .pressure("1\n")
         .reply("gh issue view", r#"{"title":"t","body":"b"}"#)
         .reply("git -C", "");
     for _ in 0..live {

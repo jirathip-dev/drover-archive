@@ -41,10 +41,8 @@ fn fake(idle: u32) -> Fake {
 
 fn fake_with(idle: u32, f: Fake) -> Fake {
     f.reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("iostat", &iostat(idle))
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
+        .pressure("1\n")
+        .idle(idle)
         .reply("gh issue view", r#"{"title":"t","body":"b"}"#)
         .reply("git -C", "")
 }
@@ -139,10 +137,7 @@ fn a_failed_kick_clears_its_marker_and_the_next_pass_retries() {
     assert!(marker(&c, 1).is_some());
     let broken = Fake::default()
         .reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("sysctl -n vm.loadavg", "{ 1.0 1.0 1.0 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n");
+        .pressure("1\n");
     let _ = run(&c, &broken, &["kick", "sendmeter", "1", "--why", "drive", "--now"]);
     assert!(!started(&sh) && marker(&c, 1).is_none());
     let next = drover::Ctx {

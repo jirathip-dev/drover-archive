@@ -36,8 +36,6 @@ fn remote_spawn(c: &drover::Ctx) {
 
 fn mini_only() -> Fake {
     Fake::default()
-        .reply("sysctl -n vm.loadavg", "{ 0.4 1 1 }")
-        .reply("sysctl -n hw.ncpu", "4")
         .reply("gh issue view", r#"{"title":"Fix the meter","body":"AC: it works"}"#)
         .reply("git ", "")
         .reply("which shed", "/opt/shed/bin/shed\n")

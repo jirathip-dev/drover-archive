@@ -248,6 +248,23 @@ fn acted(qs: &[(Method, Value)]) {
     }
 }
 
+/// `machine.stats` from `r`'s shed, with the `top` busiest processes.
+pub fn stats(r: &dyn Runner, top: u32) -> Result<proto::MachineStats> {
+    let w = r.shed().context("no shed runtime")?.wire;
+    let p = proto::StatsParams {
+        top: (top > 0).then_some(top),
+        ..proto::StatsParams::default()
+    };
+    Ok(serde_json::from_value(call(r, &w, Method::MachineStats, json!(p))?)?)
+}
+
+/// Terminal `name`'s live process tree on `r`'s shed (`terminal.procs`), parents first.
+pub fn procs(r: &dyn Runner, name: &str) -> Result<Vec<proto::Proc>> {
+    let w = r.shed().context("no shed runtime")?.wire;
+    let p = proto::Target { name: name.into() };
+    Ok(serde_json::from_value(call(r, &w, Method::TerminalProcs, json!(p))?)?)
+}
+
 /// `program` run beside the terminals on `w` (`script`) within `timeout`: shed's reply; the only place drover sends `script`.
 pub fn script(r: &dyn Runner, w: &Wire, program: &str, timeout: Duration) -> Result<proto::ScriptResult> {
     let p = proto::ScriptParams {

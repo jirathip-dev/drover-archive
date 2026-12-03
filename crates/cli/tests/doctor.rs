@@ -77,14 +77,6 @@ fn setup(name: &str, harness: &str) -> (drover::Ctx, PathBuf) {
 
 fn good() -> Fake {
     Fake::default()
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1")
-        .reply("vm_stat", "Swapouts: 5.\n")
-        .reply("sysctl -n vm.loadavg", "{ 1.00 1.00 1.00 }")
-        .reply(
-            "iostat",
-            " us sy id   1m   5m   15m\n 10 10 80  1 1 1\n 30 27 43  52 1 1\n",
-        )
-        .reply("sysctl -n hw.ncpu", "8")
         .reply("gh auth status", "")
         .reply("gh repo view o/demo", "{}")
         .reply("git -C ", "abc\n")
@@ -110,7 +102,7 @@ fn all_good_exits_zero_and_never_writes() {
     let (code, out) = run(&c, &r, &["doctor"]);
     assert_eq!(code, 0, "{out}");
     assert!(!out.contains('✗') && !out.contains('!'), "{out}");
-    for check in ["host", "gh", "config", "worktrees", "gh demo", "local demo"] {
+    for check in ["gh", "config", "worktrees", "gh demo", "local demo"] {
         assert!(line(&out, check).starts_with('✓'), "{out}");
     }
     for check in [
@@ -237,7 +229,6 @@ fn secrets_never_echo() {
 fn each_check_fails_with_its_fix_and_exit_one() {
     type Break = fn(&drover::Ctx, &Path, Fake) -> Fake;
     let cases: Vec<(Break, &str, &str)> = vec![
-        (|_, _, r| r.once("vm_stat", 1, ""), "host", "→ put /usr/sbin"),
         (|_, _, r| r.once("gh auth status", 1, ""), "gh", "→ gh auth login"),
         (|_, _, r| r.once("gh repo view", 1, ""), "gh demo", "→ gh auth refresh"),
         (
@@ -412,7 +403,9 @@ fn load_per_cpu_warns_naming_min_cpu_idle_and_each_host_shows_its_own_floor() {
     let text = std::fs::read_to_string(&c.config).unwrap();
     let old = format!("{text}\n[limits]\nload_per_cpu = 5.0\n\n[hosts.mini]\nmin_cpu_idle = 50.0\n");
     std::fs::write(&c.config, &old).unwrap();
-    let (code, out) = run(&c, &good(), &["doctor"]);
+    let sh = common::fake_shed::FakeShed::new();
+    sh.lock().stats = common::fake_shed::load(43.0);
+    let (code, out) = run(&c, &sh.on(&good()), &["doctor"]);
     assert_eq!(code, 0, "a warning never fails: {out}");
     let warn = "! config — [limits] load_per_cpu is replaced (#1780): load average is no gate now; set `min_cpu_idle`";
     assert!(out.lines().any(|l| l.starts_with(warn)), "{out}");
@@ -422,7 +415,7 @@ fn load_per_cpu_warns_naming_min_cpu_idle_and_each_host_shows_its_own_floor() {
         "the host's own floor, not [limits]' 15: {out}"
     );
     std::fs::write(&c.config, format!("{text}\n[hosts.mini]\n")).unwrap();
-    let (code, out) = run(&c, &good(), &["doctor"]);
+    let (code, out) = run(&c, &sh.on(&good()), &["doctor"]);
     assert_eq!(code, 0, "{out}");
     assert!(!out.contains("load_per_cpu"), "{out}");
     assert!(
@@ -665,15 +658,22 @@ fn a_serve_on_the_port_the_job_does_not_own_is_red() {
 }
 
 #[test]
-fn a_missing_tool_is_unknown_with_its_name_and_leaves_the_exit_code() {
+fn a_missing_tool_or_shed_s_numbers_is_unknown_with_its_reason_and_leaves_the_exit_code() {
     let (c, _) = setup("doc-missing-tool", "claude");
-    let r = good()
-        .once("sysctl -n kern.memorystatus_vm_pressure_level", 127, "")
-        .once("lsof -nP -iTCP:7777", 127, "");
-    let (code, out) = run(&c, &r, &["doctor"]);
+    let sh = common::fake_shed::FakeShed::new();
+    sh.lock().stats = serde_json::json!("stats down");
+    let r = good().once("lsof -nP -iTCP:7777", 127, "");
+    let (code, out) = run(&c, &sh.on(&r), &["doctor"]);
     assert_eq!(code, 0, "{out}");
-    assert_eq!(line(&out, "host"), "? host — sysctl not found", "{out}");
+    assert_eq!(
+        line(&out, "host"),
+        "? host — shed machine.stats: IO: stats down",
+        "{out}"
+    );
     assert_eq!(line(&out, "serve"), "? serve — lsof not found", "{out}");
+    sh.lock().stats = serde_json::Value::Null;
+    let (_, out) = run(&c, &sh.on(&r), &["doctor"]);
+    assert_eq!(line(&out, "host"), "✓ host — shed machine.stats", "{out}");
 }
 
 #[test]

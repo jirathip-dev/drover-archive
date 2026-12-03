@@ -18,10 +18,7 @@ fn fleet(name: &str, host: &str, extra: &str, issues: &[&str], flags: &[&str]) -
 fn fake() -> Fake {
     Fake::default()
         .reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("sysctl -n vm.loadavg", "{ 1.0 1.0 1.0 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
+        .pressure("1\n")
         .reply("gh issue view", r#"{"title":"t","body":"b"}"#)
         .reply("git -C", "")
 }

@@ -117,10 +117,7 @@ fn main_host() -> Fake {
             "client:\n  version: 0.9.5\n\nserver:\n  status: running\n  version: 0.9.5\n",
         )
         .reply(PROBE, "")
-        .reply("sysctl -n vm.loadavg", "{ 0.4 1 1 }")
-        .reply("sysctl -n hw.ncpu", "4")
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("vm_stat", "Swapouts: 5.\n")
+        .pressure("1\n")
         .reply("git ", "")
         .reply("gh issue view", r#"{"title":"Fix the meter","body":"AC: it works"}"#)
         .reply("which shed", "/opt/shed/bin/shed\n")

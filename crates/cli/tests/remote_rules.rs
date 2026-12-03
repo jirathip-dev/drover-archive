@@ -31,8 +31,6 @@ fn setup(name: &str) -> (drover::Ctx, FakeShed) {
 
 fn remote_fake() -> Fake {
     Fake::default()
-        .reply("sysctl -n vm.loadavg", "{ 0.4 1 1 }")
-        .reply("sysctl -n hw.ncpu", "4")
         .reply(&format!("{SSH}'cat' '/proc/loadavg'"), "0.4 1 1 1/9 42")
         .reply(&format!("{SSH}'nproc'"), "4")
         .reply(
