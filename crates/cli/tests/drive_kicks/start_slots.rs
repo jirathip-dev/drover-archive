@@ -66,7 +66,7 @@ fn broken() -> Fake {
 
 #[test]
 fn a_start_refused_on_every_pass_never_holds_the_next_start() {
-    let (c, sh) = fleets("kicks-2167-live", &["sendmeter", "b", "c", "d", "e"], 6, 1);
+    let (c, sh) = fleets("kicks-2167-live", &["sendmeter", "b", "c", "d", "e"], 7, 1);
     assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "2", "3"]).0, 0);
     sh.lane(
         "someone",

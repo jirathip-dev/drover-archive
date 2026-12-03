@@ -1,6 +1,7 @@
 use crate::config::Config;
 use crate::events::{append, emit, fold, working, Event, IssueState, Json};
 use crate::runner::{ok, Runner};
+use crate::schedule::Decision;
 use crate::{gh, queue, session::Session, stall, waiting, waiting::Waiting, Ctx};
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -355,9 +356,8 @@ fn admitted(
         .filter(|p| bound(p).is_some_and(low))
         .map(|p| (p.fleet, p.issue))
         .collect();
-    let others = crate::starts::others(ctx, cfg, ev, fleet);
     let counts = |p: &&Event| !full.iter().any(|f| f.0 == p.fleet && f.1 == p.issue);
-    let me = (fleet, cfg.fleet(fleet)?.weight.unwrap_or(1).max(1), others);
+    let first = start || queue::startable(ev, fleet).contains(&n.to_string());
     let by = || {
         Some(held_by(ctx, cfg, r))
             .filter(|b| !b.is_empty())
@@ -370,16 +370,17 @@ fn admitted(
         }
         Ok(())
     };
-    let skip = |all: &[Event], h: &str| {
+    let behind = |all: &[Event]| {
+        let live: Vec<Event> = all.iter().filter(counts).cloned().collect();
+        match crate::starts::plan(ctx, cfg, ev, &live, Some((fleet, n, first))).decision(fleet, n) {
+            Some(Decision::Wait(w) | Decision::Held(w)) if w.code == "SPAWN_PENDING" => Some(w.why.clone()),
+            _ => None,
+        }
+    };
+    let skip = |all: &[Event], behind: &Option<String>, h: &str| {
         let live: Vec<&Event> = all.iter().filter(counts).collect();
-        let behind = crate::starts::ahead(cfg, ev, ctx.now, (fleet, n), h, all);
-        let behind = behind.map(|w| {
-            (
-                "SPAWN_PENDING",
-                format!("waits its turn behind {} #{} on {h}", w.fleet, w.n),
-            )
-        });
-        let why = behind.or_else(|| crate::starts::skip(ctx, (cfg, p), ev, (all, &live), (me, start, n, role), h));
+        let behind = behind.clone().map(|w| ("SPAWN_PENDING", w));
+        let why = behind.or_else(|| crate::starts::skip(ctx, (cfg, p), ev, (all, &live), (fleet, start, n, role), h));
         if why.is_some() {
             FULL_ON.with_borrow_mut(|v| v.push(h.into()));
         }
@@ -388,11 +389,12 @@ fn admitted(
     let all = pending(ctx, cfg, r);
     starting(&all)?;
     let live: Vec<&Event> = all.iter().filter(counts).collect();
-    if let Some(held) = crate::starts::every_full(cfg, &live, me, start) {
+    if let Some(held) = crate::starts::every_full(cfg, &live, fleet, start) {
         return crate::gate::refused("SPAWN_PENDING", held + &by());
     }
     crate::spawn::lane_admit(ctx, (cfg, r), ev, (fleet, n, role), false)?;
-    let placed = crate::hosts::place(ctx, cfg, p, ev, (fleet, n, role), (None, &|h| skip(&all, h)))?;
+    let wait = behind(&all);
+    let placed = crate::hosts::place(ctx, cfg, p, ev, (fleet, n, role), (None, &|h| skip(&all, &wait, h)))?;
     if let Some((code, why)) = room(ctx, cfg, r) {
         return crate::gate::refused(code, why);
     }
@@ -400,7 +402,7 @@ fn admitted(
     let _admit = admit(ctx, r, host)?;
     let all = pending(ctx, cfg, r);
     starting(&all)?;
-    if let Some((code, why)) = skip(&all, host) {
+    if let Some((code, why)) = skip(&all, &behind(&all), host) {
         return crate::gate::refused(code, why + &by());
     }
     let mut d = json!({"role": role, "check": cfg.fleet(fleet)?.flow().is_check(role), "first": start});
@@ -631,7 +633,7 @@ pub fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
         writeln!(out, "signed-out accounts: {e:#}")?;
     }
     let on = |n: &&str| crate::reroot::drives(ctx, cfg, r, n, out);
-    let fleets: Vec<&str> = cfg.fleet.keys().map(String::as_str).filter(on).collect();
+    let mut fleets: Vec<&str> = cfg.fleet.keys().map(String::as_str).filter(on).collect();
     if !fleets.is_empty() {
         if let Some(_one) = take(ctx, r, "orphans.lock", cfg.limits.pass_max_secs, "") {
             crate::spawn::orphans(ctx, cfg, r, out).map_or_else(|e| drop(writeln!(out, "orphans: {e:#}")), drop);
@@ -644,6 +646,8 @@ pub fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
     if !fleets.is_empty() && r.shed().is_none() {
         anyhow::bail!(crate::config::NO_RUNTIME);
     }
+    let order = &cfg.limits.fleet_priority;
+    fleets.sort_by_key(|f| order.iter().position(|p| p == f).unwrap_or(order.len()));
     for f in &fleets {
         start_pass(ctx, cfg, r, out, f)?;
     }
@@ -1828,7 +1832,12 @@ fn external(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, fleet: &str) -> Result
         let seen = |e: &Event| e.is("blocked", fleet, s.issue) && e.str("pr") == Some(&num);
         let back = |e: &Event| e.issue == Some(s.issue) && e.fleet == fleet && e.str("landed_pr") == Some(&num);
         let (kind, mut d) = match pr.at("state").as_str() {
-            Some("MERGED") if crate::gate::unlogged_merge(&events, fleet, s.issue).is_some() => continue,
+            Some("MERGED")
+                if crate::gate::unlogged_merge(&events, fleet, s.issue)
+                    .is_some_and(|a| ctx.now < a.ts + crate::gate::MERGE_SECS) =>
+            {
+                continue
+            }
             Some("MERGED") if !events.iter().any(back) => {
                 let m = json!({"into": pr.at("baseRefName"), "merge_sha": pr.at("mergeCommit").at("oid"), "merged_at": pr.at("mergedAt")});
                 ("merged", m)

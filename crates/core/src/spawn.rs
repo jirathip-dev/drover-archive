@@ -7,6 +7,7 @@ use crate::gate::refused;
 use crate::orchestrator::actor;
 use crate::providers;
 use crate::runner::{argv, ok, Runner};
+use crate::schedule::Decision;
 use crate::session::{Session, Status};
 use crate::term;
 use crate::Ctx;
@@ -1664,6 +1665,14 @@ pub(crate) fn lane_admit(
     if fam != "impl" || admitted {
         return Ok(());
     }
+    let total = || {
+        let (prs, cap) = crate::queue::total(ctx, events, &lanes, cfg)?;
+        (!prs.iter().any(|(f, n)| f == fleet && *n == issue)).then_some(())?;
+        let plan = crate::starts::plan(ctx, cfg, events, &pending, Some((fleet, issue, true)));
+        let wait = |d: &Decision| matches!(d, Decision::Wait(w) if w.code == "IN_FLIGHT_CAP");
+        plan.decision(fleet, issue).filter(|d| wait(d))?;
+        Some((prs, cap, plan.firsts_ahead(fleet, issue)))
+    };
     let named = |v: String, starting: usize| {
         let starting = (starting > 0).then(|| format!("{starting} starting"));
         let v = (!v.is_empty()).then_some(v);
@@ -1675,13 +1684,19 @@ pub(crate) fn lane_admit(
             "{count}/{cap} PRs in flight in {fleet} ({})",
             named(crate::queue::hashes(&v), starting)
         )
-    } else if let Some(t) = crate::queue::total_full(ctx, (events, &lanes), cfg, (fleet, issue, &pending)) {
-        let (count, cap) = (t.prs.len() + t.starts, t.cap);
-        let ahead = (t.ahead > 0).then(|| format!("; {} start(s) in other fleets go first", t.ahead));
-        let all = named(crate::queue::by_fleet(&t.prs), t.starts);
+    } else if let Some((prs, cap, ahead)) = total() {
+        let starts = pending.iter().filter(|p| p.fleet != fleet || p.issue != Some(issue));
+        let starts = starts.filter(|p| !prs.iter().any(|(f, n)| *f == p.fleet && Some(*n) == p.issue));
+        let starts = starts.count();
+        let go = (!ahead.is_empty()).then(|| {
+            let k = ahead.len();
+            format!("; {k} start(s) in other fleets go first ({})", ahead.join(", "))
+        });
         format!(
-            "{count}/{cap} PRs in flight across fleets ({all}){}",
-            ahead.unwrap_or_default()
+            "{}/{cap} PRs in flight across fleets ({}){}",
+            prs.len() + starts,
+            named(crate::queue::by_fleet(&prs), starts),
+            go.unwrap_or_default()
         )
     } else {
         return Ok(());

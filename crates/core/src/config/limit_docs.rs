@@ -113,7 +113,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "fleet_priority",
-        "fleets in the order a freed `max_in_flight_total` slot goes to; unlisted fleets after, earliest-added queue head first",
+        "fleets in the order drive starts their passes and hands out start and `max_in_flight_total` slots; unlisted fleets after",
     ),
     (
         "start_max",
@@ -121,7 +121,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "fleet_start_max",
-        "lanes one fleet starts at once on one host; past 2 the fleet-weight split shares a host other fleets wait on",
+        "first starts one fleet runs at once on one host; a fleet at it holds back no other fleet",
     ),
     (
         "start_release",

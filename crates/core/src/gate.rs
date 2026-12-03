@@ -1157,7 +1157,7 @@ pub fn unlogged_merge<'a>(events: &'a [Event], fleet: &str, issue: u64) -> Optio
     crate::action::last(events, fleet, issue, "merge").filter(|a| a.kind != "failed" && !logged(a))
 }
 
-const MERGE_SECS: u64 = 600;
+pub(crate) const MERGE_SECS: u64 = 600;
 
 fn merged(
     ctx: &Ctx,
