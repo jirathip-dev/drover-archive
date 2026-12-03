@@ -815,6 +815,8 @@ pub fn scan_where(
     log.stranded = crate::events::with_states(events, |st| crate::queue::stranded(events, st, cfg));
     let view = crate::link::view::View::load(ctx, cfg).ok();
     let listed = view.as_ref().map(crate::link::view::View::sessions).unwrap_or_default();
+    let all = crate::session::Sessions::of(agents.iter().cloned());
+    let orphans = crate::lanes::orphans(ctx, cfg, events, &all);
     let busy = |l: &str| agents.iter().any(|a| a.name == l && a.busy());
     let hung = crate::roots::hung_now(events);
     let (probed, starts) = (std::cell::OnceCell::new(), crate::starts::line(cfg, events, ctx.now));
@@ -942,6 +944,21 @@ pub fn scan_where(
         });
         let ev = ev.as_deref().unwrap_or(mine);
         let mut w = waiting_on(&log, ev, &s, at.or(head), &pr, f, path.as_deref().zip(word.as_deref()));
+        let lone = (orphans.iter())
+            .find(|o| crate::lanes::whose(cfg, o).is_some_and(|x| (x.0, x.1) == (&s.fleet, Some(s.issue))));
+        if let Some(o) = lone.filter(|_| s.state == "queued") {
+            let role = crate::lanes::whose(cfg, o)
+                .and_then(|x| x.2)
+                .unwrap_or(f.flow().start());
+            w.say(&Say::Drive {
+                reason: format!("failed start: orphan terminal {}", o.name),
+                step: "adopt it or start again".into(),
+            });
+            (w.who, w.next_cmd) = (
+                "drive",
+                Some(format!("drover spawn {} {} {role} --supersede", s.fleet, s.issue)),
+            );
+        }
         if w.what.starts_with("PASS · behind ") && !gh::update_ready(ctx, None, f, &s.fleet) {
             let green = gh::ci(&gh::required(pr.at("statusCheckRollup"), f.checks(&pr))) == "green";
             let merge = format!("drover merge {} {}", s.fleet, s.issue);

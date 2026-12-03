@@ -35,7 +35,7 @@ pub(super) fn stuck_start(
     failed_to_start(ctx, (fleet, n, &role), "spawn", &why)
 }
 
-pub(super) fn failed_to_start(ctx: &Ctx, (fleet, n, role): (&str, u64, &str), step: &str, error: &str) -> Result<()> {
+pub(crate) fn failed_to_start(ctx: &Ctx, (fleet, n, role): (&str, u64, &str), step: &str, error: &str) -> Result<()> {
     let head = gh::cached_pr(ctx, fleet, n).at("headRefOid").clone();
     let d = json!({"step": step, "role": role, "error": error, "head": head});
     append(&ctx.state, &Event::new(ctx.now, fleet, Some(n), "spawn-error", d))
