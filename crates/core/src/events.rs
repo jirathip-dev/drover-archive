@@ -646,7 +646,15 @@ pub fn repeat(events: &[Event], e: &Event) -> bool {
 pub fn ends_asks(kind: &str) -> bool {
     matches!(
         kind,
-        "needs-decision" | "decision" | "merged" | "closed" | "closed-other" | "clean" | "spawn" | "lane-killed"
+        "needs-decision"
+            | "decision"
+            | "merged"
+            | "closed"
+            | "closed-other"
+            | "closed-dup"
+            | "clean"
+            | "spawn"
+            | "lane-killed"
     ) || kind.starts_with("ask-")
         || went_on(kind)
 }
@@ -872,7 +880,7 @@ pub(crate) fn closes(a: &Event, e: &Event, own: impl FnOnce() -> bool) -> Option
             .find(|k| *k == w)
     } else if on("merged") {
         Some("closed: merged")
-    } else if on("closed") || on("closed-other") {
+    } else if on("closed") || on("closed-other") || on("closed-dup") {
         Some("closed: issue closed")
     } else if mine && !(e.kind == "spawn" && own()) || on("clean") {
         Some("closed: lane gone")
@@ -1083,7 +1091,7 @@ pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
                 s.pr = e.val("pr").as_u64().or_else(|| e.str("pr")?.parse().ok());
             }
             "closed" | "blocked" | "needs-human" | "parked" => s.state.clone_from(&e.kind),
-            "closed-other" => s.state = "closed".into(),
+            "closed-other" | "closed-dup" => s.state = "closed".into(),
             "design-review" => s.state = "design-review".into(),
             "design-approved" | "design-revise" => (s.state, s.lane) = ("queued".into(), None),
             "design-rejected" => (s.state, s.lane) = ("needs-human".into(), None),

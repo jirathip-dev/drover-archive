@@ -120,6 +120,7 @@ pub const TURN_NUDGE: &str = "reported done, nothing new pushed: nudging it once
 pub const TURN_GO_ON: &str = "reported working, idle: prompting it to continue";
 pub const TURN_BLOCKED: &str = "reported blocked: ";
 pub const TURN_ASK: &str = "with no open ask: nudging it once to ask";
+pub(crate) const WAITING_ON: &str = "waiting on ";
 /// A reviewer's verdict.md drive could not fetch or record; drive tries again each pass.
 pub const PICKUP: &str = "verdict pickup failed: ";
 const NUDGE_SECS: u64 = 600;
@@ -221,6 +222,16 @@ fn failed_start(events: &[Event], s: &IssueState) -> bool {
         .any(|e| e.is("turn-end", &s.fleet, s.issue))
 }
 
+fn wait_cleared<'a>(events: &'a [Event], t: &Event) -> Option<&'a Event> {
+    let mine = |e: &&Event| e.kind == "wait-cleared" && e.fleet == t.fleet && e.issue == t.issue && e.seq > t.seq;
+    events.iter().rfind(mine)
+}
+
+pub(crate) fn open_wait<'a>(events: &'a [Event], s: &IssueState) -> Option<&'a Event> {
+    let t = turn(events, s).filter(|t| t.str("state") == Some("waiting"))?;
+    wait_cleared(events, t).is_none().then_some(t)
+}
+
 /// The build lane's latest `drover turn` since its spawn and any extra round the owner gave.
 pub fn turn<'a>(events: &'a [Event], s: &IssueState) -> Option<&'a Event> {
     let sp = last_spawn(events, s.build.as_ref().and_then(|b| s.lanes.get(b))?)?;
@@ -277,7 +288,22 @@ fn done_working(ctx: &Ctx, cfg: &Config, events: &[Event], session: Option<&Sess
     t.str("state") == Some("working") && crate::clock::reached(ctx.now, since + cfg.limits.stall_minutes * 60, "turn")
 }
 
-fn turned(events: &[Event], t: &Event, lane: &str, now: u64, stall: u64) -> (Who, String) {
+fn waited(events: &[Event], t: &Event, now: u64, wait_max: u64, why: &str) -> (Who, String) {
+    let on = t.str("on").unwrap_or_default();
+    match wait_cleared(events, t) {
+        Some(c) => (
+            "none",
+            format!("{on} cleared: prompted to continue {} ago", age(now - c.ts)),
+        ),
+        None if crate::clock::reached(now, t.ts + wait_max, "wait") => (
+            "drive",
+            format!("{TURN_BLOCKED}waiting on {on} past {}{why}", age(wait_max)),
+        ),
+        None => ("none", format!("{WAITING_ON}{on}{why}")),
+    }
+}
+
+fn turned(events: &[Event], t: &Event, lane: &str, now: u64, (stall, wait_max): (u64, u64)) -> (Who, String) {
     let why = t.str("why").map_or(String::new(), |y| format!(" ({y})"));
     let state = t.str("state").unwrap_or_default();
     let told = |e: &&Event| e.kind == "turn-prompted" && e.str("agent") == Some(lane) && e.str("state") == Some(state);
@@ -294,6 +320,7 @@ fn turned(events: &[Event], t: &Event, lane: &str, now: u64, stall: u64) -> (Who
                 format!("reported done, nothing pushed: nudged {} ago", age(now - p.ts)),
             ),
         },
+        "waiting" => waited(events, t, now, wait_max, &why),
         "blocked" => (
             "drive",
             format!("{TURN_BLOCKED}{}", t.str("why").unwrap_or("no reason given")),
@@ -983,6 +1010,7 @@ pub fn scan_where(
             });
         let waiting_turn = turn(mine, &s);
         let quiet = |t: &Event| done_working(ctx, cfg, mine, session, t);
+        let parked = |t: &Event| t.str("state") == Some("blocked") || open_wait(mine, &s).is_some();
         let ended = ended.or(waiting_turn.filter(|t| idle && quiet(t)).map(|_| "done"));
         if idle && crate::jobs::empty(cfg, mine, &s.fleet, s.issue).is_some() && settled() {
             let asked = mine
@@ -996,10 +1024,9 @@ pub fn scan_where(
                 }
                 _ => LESSON_CLOSE.into(),
             };
-        } else if let Some(t) =
-            waiting_turn.filter(|t| idle && !quiet(t) && (!gone && !unconfirmed || t.str("state") == Some("blocked")))
-        {
-            (w.who, w.what) = turned(mine, t, &built, ctx.now, cfg.limits.stall_minutes * 60);
+        } else if let Some(t) = waiting_turn.filter(|t| idle && !quiet(t) && (!gone && !unconfirmed || parked(t))) {
+            let limits = (cfg.limits.stall_minutes * 60, cfg.limits.wait_max_hours * 3600);
+            (w.who, w.what) = turned(mine, t, &built, ctx.now, limits);
             (w.lane, w.since) = (built, t.ts);
         } else if (idle && (gone || unconfirmed) || s.state == "design" && gone || ended.is_some()) && settled() {
             let (n, last) = respawns(mine, &s.fleet, s.issue);
@@ -1265,7 +1292,7 @@ pub fn undriven(log: &Log, s: &IssueState, f: &Fleet, pr: &Value, agents: &[Sess
     let label = f.merge_label.as_deref().is_none_or(|l| gh::has_label(pr, l));
     let ci = s.state == "ready" && label && gh::ci(&gh::required(&pr["statusCheckRollup"], f.checks(pr))) == "pending";
     let held = !crate::events::held_on(log.all, s).is_empty() || !log.blockers(&s.fleet, s.issue).is_empty();
-    let held = held || self::held(log.all, (&s.fleet, s.issue), None).is_some();
+    let held = held || self::held(log.all, (&s.fleet, s.issue), None).is_some() || open_wait(log.all, s).is_some();
     if f.paused || ci || held || s.lanes.values().any(working) || log.asks.iter().any(asked) {
         return None;
     }
