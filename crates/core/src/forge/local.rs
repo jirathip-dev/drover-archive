@@ -446,11 +446,10 @@ impl<'a> LocalForge<'a> {
 
     /// Merge PR `pr` into its base as `gh pr merge` would with `flags`: a scratch clone of the bare repo, the same
     /// squash or merge commit, pushed back; then the row is marked merged and its issue closed through the tracker.
+    /// Retry-safe: a head already in the base (a push whose bookkeeping failed) is not merged again, only marked
+    /// merged; a merged row whose issue is still open only has it closed.
     fn land(&self, pr: &str, flags: &Flags) -> Result<()> {
         let mut p = self.find(pr)?;
-        if p.state != "OPEN" {
-            bail!("PR #{} is {}, not open", p.number, p.state.to_lowercase());
-        }
         if crate::gate::is_main(&p.base) {
             bail!(
                 "MAIN_TARGET: PR #{} targets `{}`: main is promoted by a human only",
@@ -458,33 +457,75 @@ impl<'a> LocalForge<'a> {
                 p.base
             );
         }
+        if p.state == "MERGED" {
+            return self.close_issue(&p);
+        }
+        if p.state != "OPEN" {
+            bail!("PR #{} is {}, not open", p.number, p.state.to_lowercase());
+        }
         let head = self.fresh(&mut p);
         if let Some(want) = flags.head.filter(|w| !head.eq_ignore_ascii_case(w)) {
             bail!("PR #{} head is {head:.7}, not the pinned {want:.7}: it moved", p.number);
         }
-        let scratch = self
-            .state
-            .with_file_name(format!("forge-merge-{}-{}", self.fleet, p.number));
-        std::fs::remove_dir_all(&scratch).ok();
-        let res = self.merge_in(&scratch, &p, &head, flags);
-        std::fs::remove_dir_all(&scratch).ok();
-        let sha = res?;
+        let landed = self.landed(&p.base, &head);
+        let sha = if let Some(tip) = landed {
+            tip
+        } else {
+            let scratch = self
+                .state
+                .with_file_name(format!("forge-merge-{}-{}", self.fleet, p.number));
+            std::fs::remove_dir_all(&scratch).ok();
+            let res = self.merge_in(&scratch, &p, &head, flags);
+            std::fs::remove_dir_all(&scratch).ok();
+            res?
+        };
         if flags.delete {
             self.git(&["update-ref", "-d", &format!("refs/heads/{}", p.branch), &head])
                 .ok();
         }
         let now = self.now;
-        self.change(p.number, |x| {
+        let p = self.change(p.number, |x| {
             x.state = "MERGED".into();
             x.merge_sha = Some(sha);
             x.head_sha = head;
             x.merged = Some(now);
             x.closed = Some(now);
         })?;
-        if let Some(n) = p.issue {
-            self.tracker.close(n, Some("completed"), None)?;
+        self.close_issue(&p)
+    }
+
+    /// `base`'s tip when `head` is already in it: an ancestor (a merge commit pushed), or merging it changes
+    /// nothing (a squash commit pushed). None while it still has to be merged.
+    fn landed(&self, base: &str, head: &str) -> Option<String> {
+        let tip = self.head(base)?;
+        if self.git(&["merge-base", "--is-ancestor", head, &tip]).is_ok() {
+            return Some(tip);
         }
-        Ok(())
+        let merged = self.git(&["merge-tree", "--write-tree", &tip, head]).ok()?;
+        let tree = self.git(&["rev-parse", &format!("{tip}^{{tree}}")]).ok()?;
+        (merged.lines().next().map(str::trim) == Some(tree.trim())).then_some(tip)
+    }
+
+    /// Close merged `p`'s issue through the tracker; one already closed is fine.
+    fn close_issue(&self, p: &Pr) -> Result<()> {
+        let Some(n) = p.issue else { return Ok(()) };
+        let Err(e) = self.tracker.close(n, Some("completed"), None) else {
+            return Ok(());
+        };
+        let state = self.tracker.closed(&[n]).ok();
+        let closed = state.is_some_and(|v| {
+            v.pointer(&format!("/data/repository/i{n}/state"))
+                .and_then(Value::as_str)
+                == Some("CLOSED")
+        });
+        if closed {
+            Ok(())
+        } else {
+            Err(e.context(format!(
+                "PR #{} is merged; closing issue #{n} failed: retry the merge",
+                p.number
+            )))
+        }
     }
 
     fn merge_in(&self, scratch: &Path, p: &Pr, head: &str, flags: &Flags) -> Result<String> {

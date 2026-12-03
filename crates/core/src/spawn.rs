@@ -730,9 +730,15 @@ pub fn own_files() -> impl Iterator<Item = &'static str> {
 /// Screenshot folders a lane leaves behind; `clean` removes them with `OWN_FILES`.
 pub const SHOT_DIRS: &[&str] = &["ui-390/", "ui-1440/", "shots/"];
 
-/// A drover-made clone of `url` in `dir`: `branch` only, then every branch but `wip/*` on each later fetch.
+/// A drover-made clone of `url` in `dir`: `branch` only, then every branch but `wip/*` on each later fetch. A forge
+/// url or path (anything but GitHub's own) is single-quoted for the `sh -c` it runs in.
 pub fn clone_sh(url: &str, branch: &str, dir: &str) -> String {
     let all = "'+refs/heads/*:refs/remotes/origin/*'";
+    let url = if url.starts_with("https://github.com/") {
+        url.to_string()
+    } else {
+        format!("'{}'", url.replace('\'', "'\\''"))
+    };
     format!(
         "git clone --single-branch --branch '{branch}' {url} '{dir}' && git -C '{dir}' config \
          remote.origin.fetch {all} && git -C '{dir}' config --add remote.origin.fetch '^refs/heads/wip/*'"

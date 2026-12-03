@@ -474,6 +474,81 @@ fn main_is_still_refused() {
     assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
 }
 
+/// A merge whose push landed but whose bookkeeping did not (row still OPEN, issue open): the retry marks it merged
+/// and closes the issue without a second commit; a merged row whose issue reopened only has the issue closed.
+#[test]
+fn a_merge_retried_after_its_push_finishes_without_a_second_commit() {
+    let w = world("forge-retry", "staging");
+    let fake = Fake::default();
+    let r = Git(&fake);
+    let head = issue_pushed(&w, &r, ("meter.txt", "one\nTWO\nthree\n"));
+    assert_eq!(open(&w, &r, "2300").0, 0);
+    let before = g(&w.forge, &["rev-parse", "staging"]);
+    // The push of a squash merge happened; the row update and issue close did not.
+    g(&w.work, &["checkout", "-q", "-B", "staging", "origin/staging"]);
+    g(&w.work, &["merge", "-q", "--squash", "issue-2300"]);
+    g(&w.work, &["commit", "-qm", "Meter it (#2301)"]);
+    g(&w.work, &["push", "-q", "origin", "staging"]);
+    let tip = g(&w.forge, &["rev-parse", "staging"]);
+    assert_eq!(g(&w.forge, &["rev-parse", "staging^"]), before);
+    let tracker = drover::tracker::local::LocalTracker::new(&w.c, "sendmeter", 2300);
+    let f = forge_of(&w, &r);
+    assert_eq!(f.get(2301).unwrap().unwrap().state, "OPEN");
+
+    f.merge("issue-2300", &["--squash", "--match-head-commit", &head])
+        .unwrap();
+    assert_eq!(g(&w.forge, &["rev-parse", "staging"]), tip, "no second commit");
+    let pr = f.get(2301).unwrap().unwrap();
+    assert_eq!(
+        (pr.state.as_str(), pr.merge_sha.as_deref()),
+        ("MERGED", Some(tip.as_str()))
+    );
+    assert_eq!(tracker.get(2300).unwrap().unwrap().state, "CLOSED");
+
+    // The close failed after the row was marked: a retry only closes the issue.
+    drover::tracker::Tracker::reopen(&tracker, 2300).unwrap();
+    f.merge("2301", &["--squash"]).unwrap();
+    assert_eq!(tracker.get(2300).unwrap().unwrap().state, "CLOSED");
+    assert_eq!(g(&w.forge, &["rev-parse", "staging"]), tip, "still no second commit");
+    // Already closed is fine too.
+    f.merge("2301", &["--squash"]).unwrap();
+
+    // A merge commit pushed but not recorded: its head is an ancestor of the base, and the retry finishes it.
+    let other = push(&w, "other", ("other.txt", "x\n"));
+    let o = f.open(None, ("staging", "other"), ("Other", "x")).unwrap();
+    g(&w.work, &["checkout", "-q", "staging"]);
+    g(&w.work, &["pull", "-q", "--ff-only", "origin", "staging"]);
+    g(&w.work, &["merge", "-q", "--no-ff", "-m", "Other", "other"]);
+    g(&w.work, &["push", "-q", "origin", "staging"]);
+    let tip = g(&w.forge, &["rev-parse", "staging"]);
+    f.merge("other", &["--merge", "--match-head-commit", &other]).unwrap();
+    assert_eq!(g(&w.forge, &["rev-parse", "staging"]), tip, "no second merge commit");
+    let o = f.get(o.number).unwrap().unwrap();
+    assert_eq!(
+        (o.state.as_str(), o.merge_sha.as_deref()),
+        ("MERGED", Some(tip.as_str()))
+    );
+    assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
+}
+
+/// A PR into main whose head main already has is still refused, never marked merged.
+#[test]
+fn main_is_refused_even_when_its_head_is_already_in_main() {
+    let w = world("forge-main-landed", "staging");
+    let fake = Fake::default();
+    let r = Git(&fake);
+    let main = g(&w.forge, &["rev-parse", "main"]);
+    g(&w.forge, &["branch", "already", &main]);
+    let f = forge_of(&w, &r);
+    let p = f.open(None, ("main", "already"), ("Already", "x")).unwrap();
+    for how in ["--merge", "--squash"] {
+        let e = f.merge("already", &[how]).unwrap_err();
+        assert!(format!("{e:#}").contains("MAIN_TARGET"), "{e:#}");
+    }
+    assert_eq!(f.get(p.number).unwrap().unwrap().state, "OPEN");
+    assert_eq!(g(&w.forge, &["rev-parse", "main"]), main, "main never moves");
+}
+
 #[test]
 fn a_conflicting_pr_is_not_mergeable() {
     let w = world("forge-conflict", "staging");
@@ -567,7 +642,7 @@ fn a_remote_host_lane_clones_and_pushes_through_forge_url() {
     assert_eq!(code, 0, "{out} {:?}", r.calls.borrow());
     let calls = r.calls.borrow();
     let clone = format!(
-        "{SSH}'sh' '-c' 'git clone --single-branch --branch '\\''staging'\\'' {FORGE_URL} \
+        "{SSH}'sh' '-c' 'git clone --single-branch --branch '\\''staging'\\'' '\\''{FORGE_URL}'\\'' \
          '\\''/tmp/does-not-matter/sendmeter'\\''"
     );
     assert!(
@@ -592,6 +667,35 @@ fn a_remote_host_lane_clones_and_pushes_through_forge_url() {
     assert!(
         !calls.iter().any(|c| c.starts_with("gh ") || c.contains("'gh'")),
         "{calls:?}"
+    );
+}
+
+/// A forge path with a space (and a quote) is one word to the `sh -c` clone; GitHub's url stays as it was.
+#[test]
+fn clone_sh_quotes_a_forge_url_with_a_space() {
+    let d = tmpdir("forge-clone-space");
+    let forge = d.join("my forge/it's.git");
+    std::fs::create_dir_all(&forge).unwrap();
+    g(&forge, &["init", "-q", "--bare"]);
+    let seed = d.join("seed");
+    std::fs::create_dir_all(&seed).unwrap();
+    g(&seed, &["init", "-q"]);
+    std::fs::write(seed.join("a.txt"), "a\n").unwrap();
+    g(&seed, &["add", "."]);
+    g(&seed, &["commit", "-qm", "a"]);
+    g(&seed, &["push", "-q", &forge.to_string_lossy(), "staging"]);
+    let url = forge.to_string_lossy();
+    let into = d.join("lane");
+    let sh = drover::spawn::clone_sh(&url, "staging", &into.to_string_lossy());
+    assert!(sh.contains("'\\''s.git'"), "{sh}");
+    let o = Command::new("sh").args(["-c", &sh]).output().unwrap();
+    assert!(o.status.success(), "{sh}: {}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(std::fs::read_to_string(into.join("a.txt")).unwrap(), "a\n");
+    assert_eq!(
+        drover::spawn::clone_sh("https://github.com/o/r.git", "staging", "/x"),
+        "git clone --single-branch --branch 'staging' https://github.com/o/r.git '/x' && git -C '/x' config \
+         remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*' && git -C '/x' config --add remote.origin.fetch \
+         '^refs/heads/wip/*'"
     );
 }
 
