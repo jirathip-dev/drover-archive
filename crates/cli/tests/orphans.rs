@@ -403,3 +403,83 @@ fn a_merged_issues_fix_round_orphan_is_closed() {
     );
     assert!(sh.called("kill", "sendmeter-impl-12"), "{:?}", sh.methods());
 }
+
+fn timed_out_start(c: &drover::Ctx, sh: &FakeShed, status: Option<&str>) {
+    let wt = c.worktrees.join("sendmeter/issue-12");
+    std::fs::create_dir_all(&wt).unwrap();
+    let name = "sendmeter-impl-12";
+    let lane = json!({"agent": name, "role": "impl", "worktree": wt, "pane": name});
+    assert_eq!(run(c, &Fake::default(), &["queue", "sendmeter", "add", "12"]).0, 0);
+    let mut sp = lane.clone();
+    sp["branch"] = json!("issue-12");
+    ev(c, 20, "spawn", sp);
+    ev(
+        c,
+        30,
+        "lane-closed",
+        json!({"agent": name, "pane": name, "reason": "failed start"}),
+    );
+    let d = json!({"agent": name, "role": "impl", "failed_start": true, "state": "queued", "reason": "never started"});
+    ev(c, 31, "repaired", d);
+    ev(c, 40, "spawn-started", lane);
+    sh.lane(name, status.unwrap_or("idle"), &wt.to_string_lossy());
+    if status.is_none() {
+        sh.set(name, |t| t["reported"] = serde_json::Value::Null);
+    }
+}
+
+#[test]
+fn a_timed_out_starts_empty_terminal_is_killed_and_the_start_retried() {
+    let (c, sh) = shed_ctx("orphan-2205-empty", "");
+    timed_out_start(&c, &sh, None);
+    let name = "sendmeter-impl-12";
+    let r = fake().reply("git -C", "");
+    fast(&c, &r);
+    assert!(sh.called("kill", name) && !sh.has(name), "{:?}", sh.methods());
+    assert!(
+        kinds(&c, "spawn-adopted").is_empty(),
+        "an empty terminal is never adopted"
+    );
+    let err = kinds(&c, "spawn-error");
+    assert_eq!(err.len(), 1, "counted as a failed start");
+    assert!(err[0].str("error").unwrap().contains("orphan terminal"), "{err:?}");
+    let later = drover::Ctx {
+        now: c.now + 3600,
+        ..c.clone()
+    };
+    let r = r.reply("which shed", "/opt/shed/bin/shed\n");
+    let (code, out) = run(&later, &r, &["drive", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    let driven = kinds(&c, "driven");
+    let start = driven.iter().rfind(|e| e.str("step") == Some("start"));
+    assert!(
+        start.is_some_and(|e| e.str("code") != Some("LANE_LIVE")),
+        "{out} {start:?}"
+    );
+    assert_eq!(kinds(&c, "spawn-started").len(), 2, "{out}");
+}
+
+#[test]
+fn a_timed_out_starts_terminal_whose_prompt_landed_is_adopted() {
+    let (c, sh) = shed_ctx("orphan-2205-landed", "");
+    timed_out_start(&c, &sh, Some("working"));
+    let name = "sendmeter-impl-12";
+    let r = fake().reply("git -C", "");
+    let out = fast(&c, &r);
+    assert!(out.contains("adopted sendmeter-impl-12 as sendmeter-impl-12"), "{out}");
+    assert!(!sh.called("kill", name) && sh.has(name), "{:?}", sh.methods());
+    assert_eq!(kinds(&c, "spawn-adopted").len(), 1);
+    assert_eq!(fold(&read(&c.state).unwrap())[&("sendmeter".into(), 12)].state, "impl");
+}
+
+#[test]
+fn waiting_names_an_orphan_terminal_never_nothing_to_do() {
+    let (c, sh) = shed_ctx("orphan-2205-waiting", "");
+    timed_out_start(&c, &sh, None);
+    let r = fake().reply("git -C", "");
+    let (code, out) = run(&c, &r, &["waiting", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("nothing to do (queued)"), "{out}");
+    assert!(out.contains("failed start: orphan terminal sendmeter-impl-12"), "{out}");
+    assert!(out.contains("drover spawn sendmeter 12 impl --supersede"), "{out}");
+}
