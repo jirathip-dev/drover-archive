@@ -109,13 +109,14 @@ pub(crate) const PULSES: [&str; 8] = [
 ];
 
 /// The kinds read of a done issue that is not settled, `ask-*` besides.
-pub const KEPT: [&str; 17] = [
+pub const KEPT: [&str; 18] = [
     "needs-decision",
     "decision",
     "queue",
     "merged",
     "closed",
     "closed-other",
+    "closed-dup",
     "why",
     "premerge-failed",
     "landed",
