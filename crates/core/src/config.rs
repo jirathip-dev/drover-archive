@@ -316,6 +316,9 @@ pub struct Fleet {
     pub forge_path: Option<String>,
     /// The same bare repo as other hosts' lanes reach it (`ssh://<main-host>/~/forge/<repo>.git`).
     pub forge_url: Option<String>,
+    /// A `local` forge's CI: the one command its hosts run once per PR head after a passed `turn done`, reported as
+    /// the `gates` check; unset = `./.gatekeeper/run check` when the clone has `.gatekeeper/run`.
+    pub local_check: Option<String>,
     pub local: String,
     pub integration: String,
     /// `[[fleet.<n>.serial]]` groups: globs only `max` issues at a time may touch (`SERIAL_BUSY`, `SERIAL_UNMARKED`).
@@ -1320,6 +1323,7 @@ impl Config {
                      (ssh://<main-host>/~/forge/<repo>.git), how they reach forge_path"
                 );
             }
+            local_checks(name, f)?;
             if let Some(r) = f.role.get("impl").filter(|_| !f.role.contains_key("orchestrator")) {
                 let r = Role {
                     profile: Some("lane-orchestrator".into()),
@@ -1733,6 +1737,43 @@ pub fn glob(g: &[u8], s: &[u8]) -> bool {
         [b'?', rest @ ..] => s.split_first().is_some_and(|(&c, t)| c != b'/' && glob(rest, t)),
         [c, rest @ ..] => s.split_first().is_some_and(|(h, t)| h == c && glob(rest, t)),
     }
+}
+
+/// A `local` forge's one check: `local_check` (or the clone's `.gatekeeper/run check`) named `gates`, the only name
+/// its `required_checks` and fast-first `fast` checks may give (empty = `gates`).
+fn local_checks(name: &str, f: &mut Fleet) -> Result<()> {
+    if f.forge != ForgeKind::Local {
+        return Ok(());
+    }
+    if f.local_check.as_deref().is_some_and(|c| c.trim().is_empty()) {
+        bail!("fleet.{name}: local_check is empty: give the command its hosts run once per PR head");
+    }
+    if f.local_check.is_none() {
+        let local = f.local_path();
+        if local.exists() && !crate::gatekeeper::wrapped(&local) {
+            bail!(
+                "fleet.{name}: forge = \"local\" needs local_check, the CI command its hosts run once per PR head \
+                 ({} has no gatekeeper wrapper for `{}`)",
+                local.display(),
+                crate::forge::checks::DEFAULT
+            );
+        }
+        f.local_check = Some(crate::forge::checks::DEFAULT.into());
+    }
+    let one = crate::forge::checks::NAME;
+    let fast = f.land.as_mut().map(|l| &mut l.fast);
+    for (key, names) in [("required_checks", Some(&mut f.required_checks)), ("land.fast", fast)] {
+        let Some(names) = names else { continue };
+        if names.iter().any(|n| n != one) {
+            bail!(
+                "fleet.{name}: a local forge runs one check, `{one}`: {key} = {names:?} names others it never reports"
+            );
+        }
+        if names.is_empty() {
+            names.push(one.into());
+        }
+    }
+    Ok(())
 }
 
 pub fn expand(p: &str) -> PathBuf {

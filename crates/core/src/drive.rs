@@ -93,7 +93,7 @@ fn gone(r: &dyn Runner, l: &crate::db::Lease, now: u64) -> bool {
     l.pid != 0 && l.host == crate::db::host() && !alive(r, &l.pid.to_string(), now.saturating_sub(l.at))
 }
 
-fn alive(r: &dyn Runner, pid: &str, age: u64) -> bool {
+pub(crate) fn alive(r: &dyn Runner, pid: &str, age: u64) -> bool {
     let up = |s: String| {
         let (d, hms) = s
             .trim()
@@ -784,6 +784,14 @@ fn one(
     }
     laps.lap("closed issues");
     mark("PR reads, gates, steps");
+    if KICK.get().is_none() {
+        failed(
+            crate::forge::checks::pass(ctx, cfg, r, out, name),
+            out,
+            name,
+            "local checks",
+        );
+    }
     let mut res = failed(
         lanes(ctx, cfg, r, out, name).and_then(|l| l.map_or(Ok(()), |s| pass(ctx, cfg, (r, seen), out, name, &s))),
         out,

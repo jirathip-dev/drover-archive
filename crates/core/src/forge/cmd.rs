@@ -19,6 +19,16 @@ enum ForgeCmd {
         about = "Make the `forge = \"local\"` bare repo at forge_path: a --mirror clone of the fleet's current origin; idempotent"
     )]
     Init { fleet: String },
+    #[command(
+        about = "Run a local fleet's check (`local_check`, the `gates` row) at a PR head in a scratch checkout; drive starts it once per head"
+    )]
+    Check { fleet: String, sha: String },
+    #[command(about = "Drop the `gates` row at the issue's PR head (or a sha) and queue it again; drive runs it")]
+    Rerun {
+        fleet: String,
+        #[arg(help = "The issue (its PR's head), or a head sha")]
+        at: String,
+    },
 }
 
 /// `drover pr open|edit-body`: a lane's PR verbs (`drover pr <fleet> <issue>` reads the PR).
@@ -76,9 +86,30 @@ fn body(file: Option<PathBuf>, text: Option<String>) -> Result<String> {
 }
 
 /// Run `drover forge`.
-pub fn cli(cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args) -> Result<i32> {
+pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args) -> Result<i32> {
     match a.cmd {
         ForgeCmd::Init { fleet } => super::local::init(r, cfg.fleet(&fleet)?, out)?,
+        ForgeCmd::Check { fleet, sha } => return super::checks::run(ctx, cfg, r, out, (&fleet, &sha)),
+        ForgeCmd::Rerun { fleet, at } => {
+            let f = cfg.fleet(&fleet)?;
+            if f.forge_dir().is_none() {
+                return refused(
+                    "BAD_VALUE",
+                    format!("{fleet} has forge = \"github\": re-run its checks on GitHub"),
+                );
+            }
+            let forge = super::local::LocalForge::new(ctx, r, f);
+            let sha = match at.parse::<u64>() {
+                Ok(n) if at.len() < 7 => {
+                    let branch = branch_of(issue_state(ctx, &fleet, n)?.as_ref(), n);
+                    super::Forge::branch_head(&forge, &branch)?
+                }
+                _ => at,
+            };
+            super::Forge::rerun(&forge, &sha, super::Rerun::All)?;
+            crate::gh::stale(ctx, &fleet);
+            writeln!(out, "{fleet} check {} queued again at {sha:.7}", super::checks::NAME)?;
+        }
     }
     Ok(0)
 }

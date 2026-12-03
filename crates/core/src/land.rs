@@ -99,6 +99,9 @@ pub fn watch(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
         let fields = "headRefOid,statusCheckRollup,state";
         let pr = f.forge(ctx, r).pr_view(num, fields)?;
         let head = pr.at("headRefOid").as_str().unwrap_or_default();
+        if f.forge_dir().is_some() && pr.at("state") == "OPEN" && !head.is_empty() {
+            crate::forge::checks::queue(ctx, fleet, head)?;
+        }
         let st = gh::ci(&gh::required(pr.at("statusCheckRollup"), &l.fast));
         if pr.at("state") != "OPEN" || st != "green" {
             let told = |e: &Event| mine("revert-failed")(&e) && e.str("pr") == Some(num);
@@ -123,6 +126,10 @@ pub fn watch(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
         return Ok(());
     }
     let tip = f.forge(ctx, r).branch_head(&f.integration)?;
+    let local = f.forge_dir().is_some();
+    if local {
+        crate::forge::checks::queue(ctx, fleet, &tip)?;
+    }
     let (st, checks) = suite(ctx, r, f, &tip);
     if st == "green" {
         log(None, "land-green", json!({"sha": tip}))?;
@@ -135,6 +142,7 @@ pub fn watch(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
         return Ok(());
     }
     let (job, run, infra) = red(&checks);
+    let run = if local { tip.clone() } else { run };
     if pause.is_none() {
         let again = |e: &Event| mine("land-rerun")(&e) && e.str("sha") == Some(&tip);
         if infra && !ev.iter().any(again) {
@@ -249,6 +257,15 @@ fn culprit<'a>(
             "failed" if bisect.is_some() || !red(&checks).2 => return Ok(Some(c)),
             "pending" => return Ok(None),
             _ => {}
+        }
+        if f.forge_dir().is_some() {
+            crate::forge::checks::queue(ctx, fleet, sha)?;
+            emit(
+                &ctx.state,
+                cfg,
+                Event::new(ctx.now, fleet, c.issue, "land-bisect", json!({"sha": sha})),
+            )?;
+            return Ok(None);
         }
         let tmp = format!("drover-bisect-{sha:.7}");
         let wf = f.forge(ctx, r).run_view(run, "workflowName").unwrap_or_default();

@@ -86,7 +86,7 @@ fn config(local: &Path, forge: &Path, integration: &str, extra: &str) -> String 
             "repo = \"jirathip-dev/sendmeter\"",
             &format!(
                 "repo = \"jirathip-dev/sendmeter\"\ntracker = \"local\"\nissue_start = 2300\nforge = \"local\"\n\
-                 forge_path = \"{}\"{extra}",
+                 forge_path = \"{}\"\nlocal_check = \"./check.sh\"{extra}",
                 forge.display()
             ),
             1,
@@ -402,6 +402,15 @@ fn merge_ready(w: &World, r: &dyn Runner, head: &str) {
         json!({"verdict": "PASS", "sha": head, "round": 1}),
     );
     drover::status::verdict(&w.c, &cfg, r, pass).unwrap();
+    green(w, head);
+}
+
+/// The `gates` check at `head` green, as a run of it would leave its row (slice 1 step 4).
+fn green(w: &World, head: &str) {
+    assert!(drover::forge::checks::queue(&w.c, "sendmeter", head).unwrap());
+    let db = rusqlite::Connection::open(w.c.state.with_file_name("state.db")).unwrap();
+    let q = "UPDATE checks SET state = 'success', started_at = 1, finished_at = 2 WHERE head_sha = ?1";
+    assert_eq!(db.execute(q, [head]).unwrap(), 1);
 }
 
 #[test]

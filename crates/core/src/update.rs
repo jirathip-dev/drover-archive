@@ -303,6 +303,7 @@ fn retry_red(
             name: x["workflowName"].as_str().unwrap_or("?").into(),
             run: x["databaseId"].as_u64().map(|i| i.to_string()),
             done: x["updatedAt"].as_str().and_then(crate::usage::epoch),
+            log: None,
         })
         .collect();
     let max = f.ci_flaky_retries.unwrap_or(cfg.limits.ci_flaky_retries);

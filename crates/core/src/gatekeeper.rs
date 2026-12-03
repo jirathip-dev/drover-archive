@@ -92,6 +92,11 @@ pub fn kept(on: &On, wt: &Path) -> bool {
     on.exists(&wt.join(WRAPPER))
 }
 
+/// The local clone `dir` has the wrapper (a local forge's default check is then `CHECK`).
+pub fn wrapped(dir: &Path) -> bool {
+    dir.join(WRAPPER).exists()
+}
+
 /// The gates the repo's gatekeeper in `wt` runs for a change to `changed`, cheapest first; Err names a list that failed.
 pub fn gates(timed: &dyn Runner, wt: &Path, changed: &[&str]) -> Result<Vec<Gate>, String> {
     let sh = argv(&["-c", &format!("cd \"$0\" && {LIST}"), &wt.to_string_lossy()]);

@@ -1,3 +1,4 @@
+pub mod checks;
 pub mod cmd;
 pub mod gh;
 pub mod local;

@@ -14,7 +14,7 @@ const COLUMNS: &str = "number, issue, branch, base, title, body, head_sha, state
 /// What `protection` reports for every branch of a local forge: only drover pushes there (the lane hook blocks the rest).
 pub const PROTECTED: &str = "local: drover-only pushes";
 
-/// The statuses a local forge keeps (`set_status`); the premerge check rows come with slice 1 step 4.
+/// The statuses a local forge keeps (`set_status`); its CI is the `checks` rows (`super::checks`).
 pub const CONTEXTS: [&str; 3] = [crate::status::REVIEW, "drover/verify", "drover/override"];
 
 /// A fleet's code in a bare repo on the main host (`forge_path`), its PRs and statuses as state.db rows
@@ -24,6 +24,7 @@ pub struct LocalForge<'a> {
     tracker: Box<dyn Tracker + 'a>,
     state: PathBuf,
     now: u64,
+    ctx: Ctx,
     fleet: String,
     dir: PathBuf,
     start: u64,
@@ -131,6 +132,7 @@ impl<'a> LocalForge<'a> {
             tracker: f.tracker(ctx, r),
             state: ctx.state.clone(),
             now: ctx.now,
+            ctx: ctx.clone(),
             fleet: f.name.clone(),
             dir: f.forge_dir().unwrap_or_default(),
             start: f.issue_start.unwrap_or(1),
@@ -332,6 +334,13 @@ impl<'a> LocalForge<'a> {
         })
     }
 
+    /// The rollup at `sha`: its check rows (`CheckRun`, the fleet's CI) and its statuses (`StatusContext`).
+    pub fn rollup(&self, sha: &str) -> Result<Vec<Value>> {
+        let mut all = super::checks::rollup(&self.ctx, &self.fleet, sha)?;
+        all.extend(self.statuses(sha)?);
+        Ok(all)
+    }
+
     /// `p`'s head: the bare repo's ref while the branch is there (stored when it moved), else the last one seen.
     fn fresh(&self, p: &mut Pr) -> String {
         if p.state == "OPEN" {
@@ -420,7 +429,7 @@ impl<'a> LocalForge<'a> {
                 _ => "UNKNOWN",
             }),
             "labels" => json!(p.labels.iter().map(|l| json!({"name": l})).collect::<Vec<_>>()),
-            "statusCheckRollup" => json!(self.statuses(head).unwrap_or_default()),
+            "statusCheckRollup" => json!(self.rollup(head).unwrap_or_default()),
             "mergedAt" => p.merged.map_or(Value::Null, |t| json!(time(t))),
             "closedAt" => p.closed.map_or(Value::Null, |t| json!(time(t))),
             "createdAt" => json!(time(p.created)),
@@ -677,7 +686,7 @@ impl Forge for LocalForge<'_> {
     }
 
     fn checks(&self, sha: &str) -> Result<Value> {
-        Ok(Value::Array(self.statuses(sha)?))
+        Ok(Value::Array(self.rollup(sha)?))
     }
 
     fn failed_runs(&self, _head: &str) -> Result<String> {
@@ -716,16 +725,30 @@ impl Forge for LocalForge<'_> {
         bail!("local forge: no run {run} (it runs no Actions)")
     }
 
-    fn run_log(&self, _run: &str) -> Result<String> {
-        Ok(String::new())
+    /// A local check's "run" is its head: the log of the check at `run`, empty when there is none.
+    fn run_log(&self, run: &str) -> Result<String> {
+        let c = super::checks::get(&self.ctx, &self.fleet, run.trim())?;
+        Ok(c.and_then(|c| std::fs::read_to_string(c.log_path).ok())
+            .unwrap_or_default())
     }
 
     fn annotations(&self, _job: &str) -> Result<Value> {
         Ok(json!([]))
     }
 
+    /// A local check's "run" is its head (or a PR / branch, its head): its row is dropped and queued again.
     fn rerun(&self, run: &str, _how: Rerun) -> Result<()> {
-        bail!("local forge: no run {run} to re-run (it runs no Actions)")
+        let t = run.trim();
+        let sha = if t.len() >= 7 && t.chars().all(|c| c.is_ascii_hexdigit()) {
+            t.to_string()
+        } else {
+            let mut p = self.find(t)?;
+            self.fresh(&mut p)
+        };
+        if sha.is_empty() {
+            bail!("local forge: no head to re-run for {run}");
+        }
+        super::checks::rerun(&self.ctx, &self.fleet, &sha)
     }
 
     fn dispatch(&self, workflow: &str, _at: &str) -> Result<()> {

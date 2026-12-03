@@ -683,6 +683,8 @@ pub struct Red {
     pub name: String,
     pub run: Option<String>,
     pub done: Option<u64>,
+    /// A local forge's check: its log file (`detailsUrl`).
+    pub log: Option<String>,
 }
 
 /// The failed checks of a rollup.
@@ -693,6 +695,9 @@ pub fn reds(checks: &Value) -> Vec<Red> {
             name: check_name(c).into(),
             run: run_of(c),
             done: c["completedAt"].as_str().and_then(crate::usage::epoch),
+            log: (c["workflowName"] == "local")
+                .then(|| c["detailsUrl"].as_str().map(String::from))
+                .flatten(),
         })
         .collect()
 }
@@ -866,11 +871,22 @@ pub fn findings(ctx: &Ctx, r: &dyn Runner, f: &Fleet, pr: &Value, head: &str, tw
             name: "CI".into(),
             run: None,
             done: None,
+            log: None,
         });
     }
     let mut logs: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
     let mut body = format!("FAIL\n\nCI is red at {head}: {what}.\n\n");
     for c in &reds {
+        if let Some(path) = &c.log {
+            let tail = crate::forge::checks::tail(path).filter(|t| !t.trim().is_empty());
+            body += &format!(
+                "- blocking [ci] {}: red at {head:.7}\n  Proof: run\n  ```\n  tail -n {} {path}\n  ```\n```\n{}\n```\n",
+                c.name,
+                crate::forge::checks::TAIL_LINES,
+                tail.as_deref().unwrap_or("(no log)")
+            );
+            continue;
+        }
         let run = c.run.as_deref().unwrap_or_default();
         let log = logs.entry(run.to_string()).or_insert_with(|| {
             (!run.is_empty())

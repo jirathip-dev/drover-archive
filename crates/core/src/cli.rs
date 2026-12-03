@@ -1990,6 +1990,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     } else {
                         None
                     };
+                    crate::forge::checks::done(ctx, &cfg, out, (f, n), head.as_deref())?;
                     let ui = done.then(|| crate::guard::turn(ctx, &cfg, r, out, (f, n), role));
                     let ui = ui.transpose()?.flatten();
                     let mut d = json!({"state": state, "why": why, "role": role, "sha": head});
@@ -2036,7 +2037,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     writeln!(out, "# Issue #{issue}: {}\n\n{}", s("title"), s("body"))?;
                 }
                 Cmd::Pr { cmd: Some(c), .. } => return crate::forge::cmd::pr(ctx, &cfg, r, out, c),
-                Cmd::Forge(a) => return crate::forge::cmd::cli(&cfg, r, out, a),
+                Cmd::Forge(a) => return crate::forge::cmd::cli(ctx, &cfg, r, out, a),
                 Cmd::Pr {
                     cmd: None,
                     fleet: Some(fleet),
@@ -2050,6 +2051,9 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     } else {
                         let summary = gh::summary(&pr, &branch, &cfg.fleet(&fleet)?.required_checks);
                         writeln!(out, "{summary}")?;
+                        for l in crate::forge::checks::lines(ctx, cfg.fleet(&fleet)?, &pr) {
+                            writeln!(out, "{l}")?;
+                        }
                     }
                     if pr.is_null() {
                         return Ok(1);
