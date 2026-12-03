@@ -119,7 +119,7 @@ fn with_max_simulators_one_a_second_sim_lane_waits() {
 
 #[test]
 fn kicked_starts_count_against_the_cap_before_any_lane_is_up() {
-    let (c, _sh) = fleet("slots-kicks", "max_working = 2", "6", &["1", "2", "3"], &[]);
+    let (c, _sh) = fleet("slots-kicks", "max_working = 1", "6", &["1", "2", "3"], &[]);
     let r = fake();
     let (code, out) = run(&c, &r, &["drive"]);
     assert_eq!(code, 0, "{out}");
@@ -128,12 +128,12 @@ fn kicked_starts_count_against_the_cap_before_any_lane_is_up() {
             "sh -c nohup '/opt/drover/bin/drover' kick sendmeter {n} --why drive --now"
         ))
     };
-    assert_eq!((kick(1), kick(2), kick(3)), (1, 1, 0), "{out}");
+    assert_eq!((kick(1), kick(2), kick(3)), (1, 0, 0), "{out}");
     let ev = read(&c.state).unwrap();
     let pass = ev.iter().rfind(|e| e.kind == "drive-pass").unwrap();
     let acts = pass.val("actions").as_array().unwrap();
-    let three = acts.iter().find(|a| a["issue"] == 3).unwrap();
-    assert_eq!(three["code"], "HOST_FULL", "{pass:?}");
+    let two = acts.iter().find(|a| a["issue"] == 2).unwrap();
+    assert_eq!(two["code"], "HOST_FULL", "{pass:?}");
 }
 
 #[test]

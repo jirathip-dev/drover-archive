@@ -78,10 +78,8 @@ crates/cli/tests/land.rs: fn a_single_culprit_is_reverted_and_its_issue_reopened
 crates/cli/tests/lane_actions.rs: fn parity_59_the_lanes_sheets_stop_and_kill_run_the_verbs_and_log_via_the_screen: over 60 lines
 crates/cli/tests/lane_actions.rs: fn secret_flags_real_shapes_only: over 60 lines
 crates/cli/tests/lane_fold.rs: fn quiet_merged_lanes_and_old_ask_endings_come_from_the_saved_folds: over 60 lines
-crates/cli/tests/lanes_sheet.rs: fn a_lane_prompt_replies_before_shed_takes_it_and_a_failed_delivery_reaches_the_sheet: over 60 lines
 crates/cli/tests/lanes_sheet.rs: fn older_pages_back_200_lines_out_of_the_kept_tail: over 60 lines
 crates/cli/tests/lanes_sheet.rs: fn pairing_behind_a_proxy_and_retaps: over 60 lines
-crates/cli/tests/lanes_sheet.rs: fn pairing_codes_devices_and_prompt_events: over 60 lines
 crates/cli/tests/lanes_sheet.rs: fn parity_6_pairing_is_a_phone_request_approved_on_the_mac: cognitive complexity over 25
 crates/cli/tests/lanes_sheet.rs: fn parity_6_pairing_is_a_phone_request_approved_on_the_mac: over 60 lines
 crates/cli/tests/lesson.rs: fn a_prose_only_lesson_pr_is_a_fail: over 60 lines
@@ -233,7 +231,6 @@ crates/core/src/session/turn.rs: fn on: over 60 lines
 crates/core/src/slo.rs: fn stalls: over 60 lines
 crates/core/src/spawn.rs: fn brief: over 60 lines
 crates/core/src/spawn.rs: fn handover: over 60 lines
-crates/core/src/spawn.rs: fn lane_admit: over 60 lines
 crates/core/src/spawn.rs: fn orphans: over 60 lines
 crates/core/src/spawn.rs: fn plan: over 60 lines
 crates/core/src/spawn.rs: fn start: cognitive complexity over 25

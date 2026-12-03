@@ -381,7 +381,7 @@ pub struct Fleet {
     pub deny_commands_add: Vec<Deny>,
     /// Fast checks `merge` runs on the PR merged into current integration; unset = none.
     pub premerge: Option<Vec<Premerge>>,
-    /// Commands `turn done` runs in the lane's worktree before any review; unset = the light checks only, `drover arch-check` with `.drover/arch.toml` and `cargo fmt --check` with `Cargo.toml` (never `./.gatekeeper/run check`): CI is the one full run.
+    /// Commands `turn done` runs in the lane's worktree before any review; unset = `drover arch-check` with `.drover/arch.toml`, then the gatekeeper lint gates the diff touches (else `cargo fmt --check` with `Cargo.toml`), never `./.gatekeeper/run check`: CI is the one full run.
     pub done_checks: Option<Vec<String>>,
     /// `[fleet.<n>.land]`: how a passed PR lands; unset = full-first (today's rule).
     pub land: Option<Land>,
@@ -713,6 +713,7 @@ pub struct Limits {
     pub max_in_flight_total: usize,
     pub fleet_priority: Vec<String>,
     pub start_max: usize,
+    pub fleet_start_max: usize,
     pub start_release: StartRelease,
     pub spawn_pending_max_secs: u64,
     pub acp_start_minutes: u64,
@@ -722,6 +723,7 @@ pub struct Limits {
     pub respawn_max: u32,
     pub respawn_window_minutes: u64,
     pub start_hold_hours: u64,
+    pub wait_max_hours: u64,
     pub respawn_per_pass: usize,
     pub crash_wave_minutes: u64,
     pub runtime_down_failures: u64,
@@ -869,6 +871,7 @@ impl Default for Limits {
             max_in_flight_total: 6,
             fleet_priority: vec![],
             start_max: 2,
+            fleet_start_max: 2,
             start_release: StartRelease::Started,
             spawn_pending_max_secs: 300,
             acp_start_minutes: 3,
@@ -878,6 +881,7 @@ impl Default for Limits {
             respawn_max: 3,
             respawn_window_minutes: 60,
             start_hold_hours: 24,
+            wait_max_hours: 24,
             respawn_per_pass: 2,
             crash_wave_minutes: 5,
             runtime_down_failures: 5,
@@ -1429,8 +1433,7 @@ impl Fleet {
         };
         self.pipeline.as_ref().unwrap_or(&NONE)
     }
-    /// The prompt family a role's lane gets: `rev` for a check role, `design`, else `impl` (a build).
-    pub fn family(&self, role: &str) -> &'static str {
+    pub(crate) fn family(&self, role: &str) -> &'static str {
         match role {
             "design" => "design",
             "architect" => "architect",

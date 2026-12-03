@@ -525,3 +525,10 @@ pub fn others(cfg: &Config, r: &dyn Runner, events: &[Event]) -> Vec<Value> {
     }
     out
 }
+
+/// A start of spawn `sp`'s agent logged after it, read fresh: a close by the agent's name would end that newer lane.
+pub fn restarted(ctx: &Ctx, sp: &Event) -> bool {
+    let newer = |e: &Event| e.seq > sp.seq && matches!(e.kind.as_str(), "spawn" | "spawn-started");
+    let log = crate::events::working(&ctx.state);
+    log.is_ok_and(|l| l.iter().any(|e| newer(e) && e.str("agent") == sp.str("agent")))
+}

@@ -180,7 +180,7 @@ fn review_spawns_rev_at_the_pushed_head() {
             1,
             "",
         )
-        .reply("gh pr view issue-12", &pr(&head, "pending"))
+        .reply("gh pr view issue-12", &pr(&head, "green"))
         .reply(&format!("git -C {} log", wt.display()), &format!("{head} 20"))
         .reply("git -C", "");
     let (out, steps) = drive(&c, &r);
@@ -1581,7 +1581,7 @@ fn a_pr_head_with_a_passed_done_is_handed_off_by_the_pr() {
             .reply(&format!("git -C {} log", wt.display()), &format!("{} 20", sha("a1")))
             .reply("git -C", "")
     };
-    let (out, steps) = drive(&c, &r("pending"));
+    let (out, steps) = drive(&c, &r("green"));
     assert_eq!(steps, ["review"], "{out}");
     assert!(out.contains("sendmeter #12 pushed: bee0000 via pr"), "{out}");
     let all = read(&c.state).unwrap();
@@ -1638,7 +1638,7 @@ fn under_limited_admission_a_review_goes_before_the_fleets_new_start() {
     done_at(&c, 11, &head);
     let r = Fake {
         replies: fake(&[("sendmeter-impl-12", "idle", &wt.to_string_lossy())])
-            .reply("gh pr view issue-12", &pr(&head, "pending"))
+            .reply("gh pr view issue-12", &pr(&head, "green"))
             .reply(&format!("git -C {} log", wt.display()), &format!("{head} 20"))
             .reply("git -C", "")
             .reply("gh issue view", r#"{"title":"t","body":"b"}"#)
@@ -1715,7 +1715,7 @@ fn a_refused_review_start_shows_waiting_for_a_reviewer_slot() {
     done_at(&c, 11, &head);
     let r = Fake {
         replies: fake(&[("sendmeter-impl-12", "idle", &wt.to_string_lossy())])
-            .reply("gh pr view issue-12", &pr(&head, "pending"))
+            .reply("gh pr view issue-12", &pr(&head, "green"))
             .reply(&format!("git -C {} log", wt.display()), &format!("{head} 20"))
             .reply("git -C", "")
             .replies,

@@ -85,7 +85,10 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `ask-open` | | | | | open | | wait | owner | `ask_waiting_minutes` | remind | owner |  | waiting on the owner's answer |
 | `decided` | | | | | answered | | deliver | drive | `act_minutes` |  |  |  | apply the answer |
 | `reviewed-here` | | | | written, PASS, refused | none | | reconcile | drive | `act_minutes` |  | orch |  | a verdict at a build state: reconcile |
-| `pushed` | | | open, pending, red, green, conflicting | none | none | done | spawn-check | drive | `act_minutes` |  |  | review | pushed: review starts |
+| `pushed` | | | green, conflicting | none | none | done | spawn-check | drive | `act_minutes` |  |  | review | pushed, CI green: review starts |
+| `waiting-ci` | | | pending | none | none | done | wait | drive | `ci_stuck_minutes` |  |  | review, fix | pushed, waiting CI at the head: review once green, a fix round once red |
+| `ci-not-started` | | | open | none | none | done | wait | drive | `ci_start_minutes` | spawn-check |  | review | pushed, no checks yet: review once ci_start_minutes pass |
+| `ci-red-fix` | | | red | none | none | done | ci-fail | drive | `act_minutes` |  |  | fix, needs-human | pushed, CI red: a fix round with each failed check's log tail, no review |
 | `no-change` | | | | FAIL | none | done | no-change | drive | `act_minutes` |  |  | review, ready | done with no change: review the same head |
 | `lane-blocked` | | | | none, FAIL | none | blocked | raise-card | drive | `act_minutes` |  | orch | needs-human | the lane is blocked: a card |
 | `host-offline` | | offline | | none, FAIL | none | | wait | drive | `host_offline_minutes` · host heard | move |  |  | the lane's host is offline |

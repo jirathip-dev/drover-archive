@@ -113,11 +113,15 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "fleet_priority",
-        "fleets in the order a freed `max_in_flight_total` slot goes to, oldest queue entry first; unlisted fleets after",
+        "fleets in the order a freed `max_in_flight_total` slot goes to; unlisted fleets after, earliest-added queue head first",
     ),
     (
         "start_max",
         "lanes starting at once on a remote host that sets no `start_max`",
+    ),
+    (
+        "fleet_start_max",
+        "lanes one fleet starts at once on one host; past 2 the fleet-weight split shares a host other fleets wait on",
     ),
     (
         "start_release",
@@ -151,6 +155,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     (
         "start_hold_hours",
         "a quiet hold after a failed repaired start is retried this often, else on an issue edit, a new build or the host back",
+    ),
+    (
+        "wait_max_hours",
+        "a lane's `turn waiting --on` whose target has not cleared this long becomes one owner card naming the target",
     ),
     (
         "respawn_per_pass",

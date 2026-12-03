@@ -106,11 +106,27 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
     };
     let timed = crate::gate_clock::Clocked::new(&on, heavy.wait_minutes);
     let limit = crate::gate_clock::backstop(&cfg.limits, heavy.wait_minutes);
-    for c in checks(f, &on, Path::new(wt)) {
-        let o = if c == crate::gatekeeper::CHECK {
-            crate::gatekeeper::check(&on, &timed, Path::new(wt), &pr, &f.private_names)
-        } else {
-            timed.run_for("sh", &heavy.check(&ctx.exe, &c, wt), "", limit)
+    let kept = f.done_checks.is_none() && crate::gatekeeper::kept(&on, Path::new(wt));
+    let gates = if kept {
+        let base = format!("origin/{}...HEAD", f.integration);
+        let changed = git(&["diff", "--name-only", &base]).or_else(|e| crate::gate::refused(CODE, e))?;
+        match crate::gatekeeper::gates(&timed, Path::new(wt), &changed.lines().collect::<Vec<_>>()) {
+            Ok(g) => g,
+            Err(e) => return refuse(CODE, e),
+        }
+    } else {
+        vec![]
+    };
+    let wrap = |g: &crate::gatekeeper::Gate| {
+        g.kind(&heavy)
+            .map_or_else(|| g.command(), |k| heavy.wrap(&ctx.exe, k, &g.command()))
+    };
+    let full = |c: &String| (c == crate::gatekeeper::CHECK).then(crate::gatekeeper::full);
+    let light = checks(f, &on, Path::new(wt), kept).into_iter().map(|c| (full(&c), c));
+    for (gk, c) in light.chain(gates.iter().map(|g| (Some(wrap(g)), g.name()))) {
+        let o = match gk {
+            Some(cmd) => crate::gatekeeper::check(&on, &timed, Path::new(wt), &pr, &f.private_names, &cmd),
+            None => timed.run_for("sh", &heavy.check(&ctx.exe, &c, wt), "", limit),
         };
         let o = match o {
             Ok(o) if o.code == 0 => continue,
@@ -130,7 +146,7 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
     Ok(Some((head, None)))
 }
 
-fn checks(f: &Fleet, on: &On, wt: &Path) -> Vec<String> {
+fn checks(f: &Fleet, on: &On, wt: &Path, kept: bool) -> Vec<String> {
     if let Some(c) = &f.done_checks {
         return c.clone();
     }
@@ -139,7 +155,7 @@ fn checks(f: &Fleet, on: &On, wt: &Path) -> Vec<String> {
     let there = on.existing(&[&arch, &cargo]);
     [(&arch, "drover arch-check"), (&cargo, "cargo fmt --check")]
         .into_iter()
-        .filter(|(p, _)| there.contains(p.as_ref()))
+        .filter(|(p, c)| there.contains(p.as_ref()) && !(kept && c.starts_with("cargo")))
         .map(|(_, c)| c.to_string())
         .collect()
 }

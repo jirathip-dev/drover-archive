@@ -508,7 +508,7 @@ pub fn ensure_label(r: &dyn Runner, f: &Fleet, label: &str) -> String {
     }
 }
 
-/// One check of a statusCheckRollup: green | pending | failed | missing.
+/// One check of a statusCheckRollup: green | pending | cancelled | failed | missing.
 pub fn check_state(c: &Value) -> &'static str {
     match c["__typename"].as_str() {
         _ if c["status"] == "MISSING" => "missing",
@@ -518,6 +518,7 @@ pub fn check_state(c: &Value) -> &'static str {
             _ => "failed",
         },
         _ if matches!(c["conclusion"].as_str(), Some("SUCCESS" | "NEUTRAL" | "SKIPPED")) => "green",
+        _ if matches!(c["conclusion"].as_str(), Some("CANCELLED" | "STALE")) => "cancelled",
         _ if c["conclusion"].as_str().is_some_and(|s| !s.is_empty()) => "failed",
         _ if c["status"] != "COMPLETED" => "pending",
         _ => "failed",
@@ -528,10 +529,15 @@ pub fn check_name(c: &Value) -> &str {
     c["name"].as_str().or(c["context"].as_str()).unwrap_or("?")
 }
 
-/// The latest run of each check name (by `startedAt`, `completedAt`, then id), only the `required` ones if set.
+pub(crate) fn run_of(c: &Value) -> Option<String> {
+    let u = c["detailsUrl"].as_str()?;
+    Some(u.split("/runs/").nth(1)?.split('/').next()?.to_string()).filter(|r| !r.is_empty())
+}
+
+/// The latest run of each check name (by `startedAt`, `completedAt`, then id), only the `required` ones if set; an unexpanded `${{ … }}` name is skipped, and a failure in a run whose latest job was cancelled reads as cancelled.
 pub fn required(rollup: &Value, required: &[String]) -> Value {
     let all: Vec<Value> = (rollup.as_array().into_iter().flatten())
-        .filter(|c| !crate::status::ours(check_name(c)))
+        .filter(|c| !crate::status::ours(check_name(c)) && !check_name(c).contains("${{"))
         .cloned()
         .collect();
     let latest = |n: &str| {
@@ -540,17 +546,26 @@ pub fn required(rollup: &Value, required: &[String]) -> Value {
         runs.max_by_key(|c| (at(c, "startedAt"), at(c, "completedAt"), c["databaseId"].as_u64()))
             .cloned()
     };
+    let mut seen = Vec::new();
+    let names: Vec<&str> = (all.iter().map(check_name))
+        .filter(|n| !seen.contains(n) && (seen.push(*n), true).1)
+        .collect();
+    let cancelled: Vec<String> = (names.iter().filter_map(|n| latest(n)))
+        .filter(|c| check_state(c) == "cancelled")
+        .filter_map(|c| run_of(&c))
+        .collect();
+    let read = |mut c: Value| {
+        if check_state(&c) == "failed" && run_of(&c).is_some_and(|r| cancelled.contains(&r)) {
+            c.put("conclusion", json!("CANCELLED"));
+        }
+        c
+    };
     if required.is_empty() {
-        let mut seen = Vec::new();
-        let names = all
-            .iter()
-            .map(check_name)
-            .filter(|n| !seen.contains(n) && (seen.push(*n), true).1);
-        return names.filter_map(latest).collect();
+        return names.into_iter().filter_map(latest).map(read).collect();
     }
     required
         .iter()
-        .map(|n| latest(n).unwrap_or_else(|| json!({"name": n, "status": "MISSING"})))
+        .map(|n| latest(n).map_or_else(|| json!({"name": n, "status": "MISSING"}), read))
         .collect()
 }
 
@@ -654,20 +669,9 @@ pub fn wait(
 /// An open PR head with no checks `ci_start_minutes` after its first event: CI broken (a jobless run) or missing.
 pub fn missing(x: &Ctx, r: Option<&dyn Runner>, c: &Config, k: (&str, u64), e: &[Event], pr: &Value) -> Option<String> {
     let ((fleet, issue), g, f) = (k, c.limits.ci_start_minutes * 60, c.fleet(k.0).ok()?);
-    let head = pr["headRefOid"].as_str().filter(|_| pr["state"] == "OPEN")?;
-    let named = |e: &&Event| e.str("sha").or(e.str("to")) == Some(head);
-    let since = crate::events::issue_events(e, fleet, issue)
-        .into_iter()
-        .filter(named)
-        .map(|e| e.ts)
-        .min()?;
+    let head = pr["headRefOid"].as_str()?;
     let labelled = f.merge_label.as_deref().is_none_or(|l| has_label(pr, l));
-    (labelled
-        && required(&pr["statusCheckRollup"], &[])
-            .as_array()
-            .is_none_or(Vec::is_empty)
-        && crate::clock::reached(x.now, since + g, "ci start"))
-    .then_some(())?;
+    (labelled && unstarted(x.now, g, k, e, pr)).then_some(())?;
     let p = cache_path(x, "runs", fleet, issue);
     let api = format!("repos/{}/actions/runs", f.repo);
     let c = load::<Value>(&p).filter(|c| c["head"] == head);
@@ -685,6 +689,32 @@ pub fn missing(x: &Ctx, r: Option<&dyn Runner>, c: &Config, k: (&str, u64), e: &
     };
     let missing = || format!("CI missing (no checks {} after push)", crate::events::age(g));
     Some(broken.map_or_else(missing, |w| format!("CI broken: {w} did not start")))
+}
+
+pub(crate) fn mark_view(x: &Ctx, c: &Config, f: &Fleet, k: (&str, u64), e: &[Event], pr: &mut Value) {
+    crate::land::mark(x, None, f, k, e, pr);
+    if unstarted(x.now, c.limits.ci_start_minutes * 60, k, e, pr) {
+        pr.put("ciMissing", Value::Bool(true));
+    }
+}
+
+/// An open PR head with no checks `g` seconds after the first event naming it.
+pub fn unstarted(now: u64, g: u64, (fleet, issue): (&str, u64), e: &[Event], pr: &Value) -> bool {
+    let Some(head) = pr["headRefOid"].as_str().filter(|_| pr["state"] == "OPEN") else {
+        return false;
+    };
+    let named = |e: &&Event| e.str("sha").or(e.str("to")) == Some(head);
+    let since = crate::events::issue_events(e, fleet, issue)
+        .into_iter()
+        .filter(named)
+        .map(|e| e.ts)
+        .min();
+    since.is_some_and(|t| {
+        required(&pr["statusCheckRollup"], &[])
+            .as_array()
+            .is_none_or(Vec::is_empty)
+            && crate::clock::reached(now, t + g, "ci start")
+    })
 }
 
 /// A ready PR's check pending `ci_stuck_minutes` after its run completed: re-run its job once a head (`ci-rerun`), then alert `ci-stuck` once.
@@ -761,15 +791,11 @@ pub struct Red {
 
 /// The failed checks of a rollup.
 pub fn reds(checks: &Value) -> Vec<Red> {
-    let run = |c: &Value| {
-        let u = c["detailsUrl"].as_str()?;
-        Some(u.split("/runs/").nth(1)?.split('/').next()?.to_string()).filter(|r| !r.is_empty())
-    };
     (checks.as_array().into_iter().flatten())
         .filter(|c| check_state(c) == "failed")
         .map(|c| Red {
             name: check_name(c).into(),
-            run: run(c),
+            run: run_of(c),
             done: c["completedAt"].as_str().and_then(crate::usage::epoch),
         })
         .collect()
@@ -856,6 +882,66 @@ pub fn flaky(x: &Ctx, out: &mut dyn Write, k: (&str, Option<u64>), ev: &[Event],
     crate::events::append(&x.state, &Event::new(x.now, fleet, n, "ci-flaky?", d).passive())
 }
 
+/// An open PR's required checks cancelled at its head: false while another run of their workflow is queued or running there, else drover re-runs their runs once a head (`ci-rerun`, why cancelled); true once a run is cancelled again after that re-run (it reads as failed).
+pub fn cancelled(
+    x: &Ctx,
+    c: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (fleet, n): (&str, u64),
+    ev: &[Event],
+    pr: &Value,
+) -> Result<bool> {
+    let (f, head) = (c.fleet(fleet)?, pr["headRefOid"].as_str().unwrap_or_default());
+    let checks = required(&pr["statusCheckRollup"], f.checks(pr));
+    let gone: Vec<&Value> = (checks.as_array().into_iter().flatten())
+        .filter(|c| check_state(c) == "cancelled")
+        .collect();
+    if gone.is_empty() || head.is_empty() || pr["state"] != "OPEN" {
+        return Ok(false);
+    }
+    let mut runs: Vec<String> = gone.iter().filter_map(|c| run_of(c)).collect();
+    runs.sort_unstable();
+    runs.dedup();
+    let api = format!("repos/{}/actions/runs?head_sha={head}", f.repo);
+    let jq = ".workflow_runs[] | \"\\(.id) \\(.workflow_id) \\(.status)\"";
+    let Ok(all) = ok(r, "gh", &["api", &api, "--jq", jq]) else {
+        return Ok(false);
+    };
+    let all: Vec<Vec<&str>> = all.lines().map(|l| l.split_whitespace().collect()).collect();
+    let flows: Vec<&str> = (all.iter())
+        .filter(|l| l.first().is_some_and(|id| runs.iter().any(|r| r == id)))
+        .filter_map(|l| l.get(1).copied())
+        .collect();
+    let busy = |l: &Vec<&str>| l.get(1).is_some_and(|w| flows.contains(w)) && l.get(2) != Some(&"completed");
+    if all.iter().any(busy) {
+        return Ok(false);
+    }
+    let rerun = ev
+        .iter()
+        .rfind(|e| e.is("ci-rerun", fleet, n) && e.str("why") == Some("cancelled") && e.str("sha") == Some(head));
+    if let Some(e) = rerun {
+        let after = |c: &&&Value| {
+            c["completedAt"]
+                .as_str()
+                .and_then(crate::usage::epoch)
+                .is_some_and(|d| d > e.ts)
+        };
+        return Ok(gone.iter().any(|c| after(&c)));
+    }
+    for run in &runs {
+        ok(r, "gh", &["run", "rerun", run, "-R", &f.repo])?;
+    }
+    let names: Vec<&str> = gone.iter().map(|c| check_name(c)).collect();
+    writeln!(
+        out,
+        "{fleet} #{n} ci-rerun: {} cancelled at {head:.7} with no run queued; re-run once",
+        names.join(", ")
+    )?;
+    let d = json!({"sha": head, "why": "cancelled", "checks": names, "runs": runs});
+    crate::events::append(&x.state, &Event::new(x.now, fleet, Some(n), "ci-rerun", d).passive()).map(|()| false)
+}
+
 /// A ready PR's red CI: None while a re-run of its failed checks is due or running, else the checks red again after theirs.
 pub fn final_red(
     x: &Ctx,
@@ -873,28 +959,54 @@ pub fn final_red(
     retry(x, r, out, (fleet, Some(n)), ev, (&f.repo, head, max), &reds)
 }
 
-/// The CI FAIL verdict's body: the failed check, the checks red again after their re-run, the failed log's tail.
+/// The CI FAIL verdict's body: each failed check with its failed log's tail, the checks red again after their re-run.
 pub fn findings(r: &dyn Runner, f: &Fleet, pr: &Value, head: &str, twice: &[String]) -> String {
     let checks = required(&pr["statusCheckRollup"], &f.required_checks);
-    let failed = (checks.as_array().into_iter().flatten()).find(|c| check_state(c) == "failed");
-    let url = failed.and_then(|c| c["detailsUrl"].as_str()).unwrap_or_default();
-    let run = (url.split("/runs/").nth(1).and_then(|t| t.split('/').next())).unwrap_or_default();
-    let log = (!run.is_empty()).then(|| ok(r, "gh", &["run", "view", run, "-R", &f.repo, "--log-failed"]).ok());
-    let log = log.flatten().unwrap_or_default();
-    let lines: Vec<&str> = log.lines().collect();
-    let tail = lines.get(lines.len().saturating_sub(40)..).unwrap_or_default();
     let mut what = not_green(&checks).unwrap_or_else(|| "a check failed".into());
     if !twice.is_empty() {
         what += &format!("; failed again after its re-run: `{}`", twice.join("`, `"));
     }
-    let name = failed
-        .and_then(|c| c["name"].as_str().or(c["context"].as_str()))
-        .unwrap_or("CI");
-    let tail = match crate::lanes::mask(&tail.join("\n")) {
+    let mut reds = reds(&checks);
+    if reds.is_empty() {
+        reds.push(Red {
+            name: "CI".into(),
+            run: None,
+            done: None,
+        });
+    }
+    let mut logs: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    let mut body = format!("FAIL\n\nCI is red at {head}: {what}.\n\n");
+    for c in &reds {
+        let run = c.run.as_deref().unwrap_or_default();
+        let log = logs.entry(run.to_string()).or_insert_with(|| {
+            (!run.is_empty())
+                .then(|| ok(r, "gh", &["run", "view", run, "-R", &f.repo, "--log-failed"]).ok())
+                .flatten()
+                .unwrap_or_default()
+        });
+        body += &format!(
+            "- blocking [ci] {}: red at {head:.7}\n  Proof: run\n  ```\n  gh run view {run} --log-failed\n  ```\n```\n{}\n```\n",
+            c.name,
+            log_tail(log, &c.name)
+        );
+    }
+    body
+}
+
+fn log_tail(log: &str, check: &str) -> String {
+    let job = format!("{check}\t");
+    let own: Vec<&str> = log.lines().filter(|l| l.starts_with(&job)).collect();
+    let lines = if own.is_empty() { log.lines().collect() } else { own };
+    let tail = lines
+        .get(lines.len().saturating_sub(TAIL_LINES)..)
+        .unwrap_or_default()
+        .join("\n");
+    let cut = tail.char_indices().rev().nth(TAIL_CHARS).map_or(0, |(i, _)| i);
+    match crate::lanes::mask(tail.get(cut..).unwrap_or_default()) {
         t if t.trim().is_empty() => "(no failed log)".to_string(),
         t => t,
-    };
-    format!(
-        "FAIL\n\nCI is red at {head}: {what}.\n\n- blocking [ci] {name}: red at {head:.7}\n  Proof: run\n  ```\n  gh run view {run} --log-failed\n  ```\n```\n{tail}\n```\n"
-    )
+    }
 }
+
+const TAIL_LINES: usize = 40;
+const TAIL_CHARS: usize = 4000;

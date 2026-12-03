@@ -3,3 +3,4 @@
 - Later commits fix the bug. The test changes only if the spec changes.
 - No cheap test path (for example a pure visual bug): skip commit 1 and give the PR body a `## Repro` section saying
   why. The verify stage then runs for this issue and must show the bug before and after.
+- Already fixed (`done --no-change … --dup`): your why says the spec's failing test passes on the integration branch.

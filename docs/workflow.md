@@ -27,16 +27,18 @@ stateDiagram-v2
     design_review --> design : decided
     design_review --> needs_human : decided
     impl --> merged : merged-outside
-    impl --> needs_human : pr-closed, lane-blocked
-    impl --> review : pushed, no-change
+    impl --> needs_human : pr-closed, ci-red-fix, lane-blocked
+    impl --> review : pushed, waiting-ci, ci-not-started, no-change
+    impl --> fix : waiting-ci, ci-red-fix
     impl --> ready : no-change
     review --> merged : merged-outside
     review --> needs_human : pr-closed, record
     review --> ready : record
     review --> fix : record
     fix --> merged : merged-outside
-    fix --> needs_human : pr-closed, lane-blocked
-    fix --> review : pushed, no-change
+    fix --> needs_human : pr-closed, ci-red-fix, lane-blocked
+    fix --> review : pushed, waiting-ci, ci-not-started, no-change
+    fix --> fix : waiting-ci, ci-red-fix
     fix --> ready : no-change
     ready --> merged : merged-outside, merge
     ready --> needs_human : pr-closed, ci-red, conflict
@@ -107,6 +109,7 @@ flowchart TD
     d2 -.- k_job_max(["job_max = 4"])
     d3 -.- k_max_parallel_spawns(["max_parallel_spawns = 6"])
     d3 -.- k_start_max(["start_max = 2"])
+    d3 -.- k_fleet_start_max(["fleet_start_max = 2"])
     d3 -.- k_start_release(["start_release = "started""])
     d3 -.- k_spawn_pending_max_secs(["spawn_pending_max_secs = 300"])
     d3 -.- k_respawn_max(["respawn_max = 3"])
@@ -115,6 +118,7 @@ flowchart TD
     other -.- k_thread_resend_minutes(["thread_resend_minutes = 5"])
     other -.- k_transcript_days(["transcript_days = 30"])
     other -.- k_start_hold_hours(["start_hold_hours = 24"])
+    other -.- k_wait_max_hours(["wait_max_hours = 24"])
     other -.- k_crash_wave_minutes(["crash_wave_minutes = 5"])
     other -.- k_runtime_down_minutes(["runtime_down_minutes = 30"])
     other -.- k_fetch_fresh_secs(["fetch_fresh_secs = 30"])

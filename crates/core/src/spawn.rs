@@ -1063,14 +1063,7 @@ fn reopened(
     p: &Plan,
     local: &str,
 ) -> Result<()> {
-    for (path, age) in crate::stale_lock::clear(on, ctx.now, &p.worktree, Path::new(local))? {
-        let d = json!({"role": role, "agent": p.agent, "path": path, "age_secs": age});
-        emit(
-            &ctx.state,
-            cfg,
-            Event::new(ctx.now, fleet, Some(issue), "stale-lock-cleared", d),
-        )?;
-    }
+    clear_locks(ctx, cfg, on, (fleet, issue, role), p, local)?;
     if p.family == "rev" {
         ok(
             on,
@@ -1078,6 +1071,25 @@ fn reopened(
             &["-C", &p.worktree.to_string_lossy(), "reset", "--hard", &p.base],
         )?;
         on.remove(&p.worktree.join("verdict.md")).ok();
+    }
+    Ok(())
+}
+
+pub(crate) fn clear_locks(
+    ctx: &Ctx,
+    cfg: &Config,
+    on: &crate::hosts::On,
+    (fleet, issue, role): (&str, u64, &str),
+    p: &Plan,
+    local: &str,
+) -> Result<()> {
+    for (path, age) in crate::stale_lock::clear(on, ctx.now, &p.worktree, Path::new(local))? {
+        let d = json!({"role": role, "agent": p.agent, "path": path, "age_secs": age});
+        emit(
+            &ctx.state,
+            cfg,
+            Event::new(ctx.now, fleet, Some(issue), "stale-lock-cleared", d),
+        )?;
     }
     Ok(())
 }
@@ -1279,7 +1291,7 @@ fn start(
     }
 
     lane_admit(ctx, (cfg, r), &events, (fleet, issue, role), o.force)?;
-    let reopen = !crate::respawn::guard(ctx, cfg, &on, (&events, &local, &p), (fleet, issue, role))? && reopen;
+    let reopen = !crate::respawn::guard(ctx, cfg, &on, (&events, &local, &p, o), (fleet, issue, role))? && reopen;
     if o.update {
         update_guard(ctx, cfg, &events, (fleet, issue))?;
     }
@@ -1630,14 +1642,11 @@ pub(crate) fn lane_admit(
     let events = &[events, &pending].concat();
     let others: Vec<_> = st.values().filter(|s| s.fleet == fleet && s.issue != issue).collect();
     let building = |s: &str| s == "impl" || s.starts_with("fix");
-    let gs = crate::queue::groups(&crate::queue::replay(events, fleet), events, f, fleet, issue);
     let pushed = crate::gh::cached_pr(ctx, fleet, issue).at("state") == "OPEN";
-    for g in gs.into_iter().filter(|_| role == "impl" && !pushed) {
-        let h = crate::queue::holders(events, &st, f, fleet, &g.name);
-        if !h.iter().any(|s| s.issue == issue) && h.len() >= g.max {
-            let why = format!("{}; retry after they merge", crate::queue::holds(&g, &h));
-            return refused("SERIAL_BUSY", why);
-        }
+    let busy = (role == "impl" && !pushed).then(|| crate::queue::serial_full(events, &st, f, (fleet, issue)));
+    if let Some((g, h)) = busy.flatten() {
+        let why = format!("{}; retry after they merge", crate::queue::holds(&g, &h));
+        return refused("SERIAL_BUSY", why);
     }
     let fam = f.family(role);
     let (cap, n) = match fam {

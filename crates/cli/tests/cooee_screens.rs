@@ -399,17 +399,18 @@ fn parity_50_the_lanes_screen_and_a_lanes_sheet_are_cooees_blocks() {
         (&v["type"], &v["title"]),
         (&json!("sheet"), &json!("sendmeter-impl-12"))
     );
-    assert_eq!(find(&v, "f-issue")["value"], "sendmeter #12");
-    assert_eq!(find(&v, "f-role")["value"], "fix");
+    let head = find(&v, "head");
+    assert_eq!(head["title"], "sendmeter-impl-12");
+    assert_eq!(
+        find(head, "head-lines")["markdown"],
+        "fix · working · local · 50m\n[sendmeter #12](https://github.com/jirathip-dev/sendmeter/issues/12)\nclaude"
+    );
     let acts: Vec<&Value> = ["act-stop", "act-kill", "act-clean"]
         .iter()
         .map(|a| &find(&v, a)["action"])
         .collect();
     assert_eq!(acts, [&json!("stop"), &json!("kill"), &json!("clean")]);
-    assert_eq!(
-        v["done"],
-        json!({"label": "Send", "action": "send", "values": {"agent": "sendmeter-impl-12"}})
-    );
+    assert!(v.get("done").is_none() && !v.to_string().contains("\"say\""), "{v}");
     assert_eq!(find(&v, "transcript")["blocks"][0]["type"], "text");
     assert_eq!(req(&s, T, "GET", "/screens/lanes/nobody", "", &ck).0, 404);
 }
@@ -646,7 +647,7 @@ fn the_queue_stream_updates_rows_in_place_and_the_strip_count() {
     let (seq, ops) = next(&mut r);
     assert_eq!(
         (seq, &ops[0]["op"], &ops[1]),
-        (41, &json!("screen"), &json!({"op": "badge", "count": 2}))
+        (1, &json!("screen"), &json!({"op": "badge", "count": 2}))
     );
     let mut screen = ops[0]["screen"].clone();
     let ev =
@@ -660,7 +661,7 @@ fn the_queue_stream_updates_rows_in_place_and_the_strip_count() {
     let (seq, ops) = next(&mut r);
     assert_eq!(
         (seq, &ops[0]["op"], &ops[0]["id"]),
-        (42, &json!("merge"), &json!("q-sendmeter-12"))
+        (2, &json!("merge"), &json!("q-sendmeter-12"))
     );
     assert_eq!(ops[0]["fields"]["badge"]["text"], "▲ [◆ rev · r2] ◫", "{ops:?}");
     apply(&mut screen, &ops);

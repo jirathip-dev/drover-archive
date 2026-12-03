@@ -40,8 +40,9 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `max_pushes_per_pass` | `3` | push alerts `check` sends a pass before a summary |
 | `max_parallel_spawns` | `6` | concurrent detached spawn kicks on the main host (0: in the pass) |
 | `max_in_flight_total` | `6` | PRs in flight across every fleet before a first start is refused `IN_FLIGHT_CAP` (0: off) |
-| `fleet_priority` | `[]` | fleets in the order a freed `max_in_flight_total` slot goes to, oldest queue entry first; unlisted fleets after |
+| `fleet_priority` | `[]` | fleets in the order a freed `max_in_flight_total` slot goes to; unlisted fleets after, earliest-added queue head first |
 | `start_max` | `2` | lanes starting at once on a remote host that sets no `start_max` |
+| `fleet_start_max` | `2` | lanes one fleet starts at once on one host; past 2 the fleet-weight split shares a host other fleets wait on |
 | `start_release` | `"started"` | a start frees its slot once its harness is up (`started`) or its prompt is confirmed (`confirmed`) |
 | `spawn_pending_max_secs` | `300` | a spawn marker older than this is stale |
 | `acp_start_minutes` | `3` | an ACP lane with no event back this long after its first turn is a failed start |
@@ -51,6 +52,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `respawn_max` | `3` | failed starts of an issue's role in the window before drive repairs its worktree and brief (RESPAWN_LOOP) |
 | `respawn_window_minutes` | `60` | the window `respawn_max` counts failed starts in |
 | `start_hold_hours` | `24` | a quiet hold after a failed repaired start is retried this often, else on an issue edit, a new build or the host back |
+| `wait_max_hours` | `24` | a lane's `turn waiting --on` whose target has not cleared this long becomes one owner card naming the target |
 | `respawn_per_pass` | `2` | respawns a drive pass starts, each through admission (a fleet may set its own) |
 | `crash_wave_minutes` | `5` | 3+ lanes of one host dying by an adapter crash within it are one `lane-wave`: respawned together, one alert |
 | `runtime_down_failures` | `5` | lanes on one host failing to start or ending without a push in the window before drive trips `runtime-down` there |

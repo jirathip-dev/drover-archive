@@ -142,7 +142,6 @@ crates/core/src/lanes.rs: pub fn redact: no other crate names it
 crates/core/src/lesson.rs: pub const PROSE_ONLY: no other crate names it
 crates/core/src/lesson.rs: pub fn is_lesson: no other crate names it
 crates/core/src/lesson.rs: pub fn prose_only: no other crate names it
-crates/core/src/lesson.rs: pub fn ymd: no other crate names it
 crates/core/src/lib.rs: pub fn answer_typed: no other crate names it
 crates/core/src/lib.rs: pub fn orchestrator_extend: no other crate names it
 crates/core/src/limit.rs: pub const CONTINUE: no other crate names it

@@ -115,7 +115,7 @@ enum Cmd {
         basis: Option<String>,
     },
     #[command(
-        about = "End a fix round with no new commit: drive reviews the same head again (a CI-only FAIL with green CI merges)"
+        about = "End a fix round with no new commit: drive reviews the same head again (a CI-only FAIL with green CI merges); with --dup, an impl lane closes its already-fixed issue"
     )]
     Done {
         fleet: String,
@@ -123,17 +123,28 @@ enum Cmd {
         #[arg(help = "Why nothing changed (the finding adjudicated away, CI-infra red)")]
         #[arg(long, value_name = "WHY")]
         no_change: String,
+        #[arg(
+            long,
+            value_name = "REF",
+            help = "An impl lane's own issue is already fixed: `#N` (a merged PR or closed issue) or a commit sha on the integration branch; drover closes the issue"
+        )]
+        dup: Option<String>,
     },
     #[command(about = "An impl lane's end of turn, for its own issue; logs `turn-end` and drive acts on it at once")]
     Turn {
         #[arg(
-            help = "done (pushed, ready for review) | blocked (--why) | need-input (`ask` first) | working (mid-task)"
+            help = "done (pushed, ready for review) | blocked (--why: needs the owner) | waiting (--on, --why: resumes itself) | need-input (`ask` first) | working (mid-task)"
         )]
-        #[arg(value_parser = ["done", "blocked", "need-input", "working"])]
+        #[arg(value_parser = ["done", "blocked", "waiting", "need-input", "working"])]
         state: String,
         #[arg(help = "Why: the blocker, the question, what is left")]
-        #[arg(long, required_if_eq("state", "blocked"))]
+        #[arg(long, required_if_eq_any([("state", "blocked"), ("state", "waiting")]))]
         why: Option<String>,
+        #[arg(
+            help = "waiting's target: `#N`, `<fleet>#N`, `<owner/repo>#N` (merged or closed), `release:<owner/repo>@<version>` (the tag exists) or `ci` (a check run got a runner, or a newer push)"
+        )]
+        #[arg(long, required_if_eq("state", "waiting"))]
+        on: Option<String>,
     },
     #[command(about = "Owner only: park a needs-human issue (its card's [park]); the card clears")]
     Park {
@@ -760,7 +771,7 @@ enum ConfigCmd {
 #[derive(Subcommand)]
 enum FleetCmd {
     #[command(
-        about = "Owner only (a run card): move a paused fleet's queue, history, asks, secrets and state files to a new name"
+        about = "Owner only (a run card): move a paused fleet's queue, history, asks, secrets and state files to a new name; stray rows already under the new name for its issues are dropped, its own win"
     )]
     Rename {
         old: String,
@@ -1914,14 +1925,26 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     fleet,
                     issue,
                     no_change,
+                    dup: Some(dup),
                 } => {
+                    let fleet = crate::rename::current(&ctx.state, &fleet);
+                    crate::triage::dup(ctx, &cfg, r, out, (&fleet, issue), (&no_change, &dup))?;
+                }
+                Cmd::Done {
+                    fleet,
+                    issue,
+                    no_change,
+                    dup: None,
+                } => {
+                    let fleet = crate::rename::current(&ctx.state, &fleet);
+                    cfg.fleet(&fleet)?;
                     let e = Event::new(ctx.now, &fleet, Some(issue), "fix-done", json!({"why": no_change}));
                     emit(&ctx.state, &cfg, e)?;
                     writeln!(out, "recorded {fleet}#{issue} fix-done: {no_change}")?;
                     crate::triage::flag_orphans(ctx, &cfg, r, out, (&fleet, issue))?;
                     crate::jobs::done(ctx, &cfg, r, out, (&fleet, issue), &no_change)?;
                 }
-                Cmd::Turn { state, why } => {
+                Cmd::Turn { state, why, on } => {
                     let lane = crate::config::env("DROVER_LANE").unwrap_or_default();
                     let mut it = lane.splitn(3, ':');
                     let (Some(f), Some(Ok(n)), Some(role)) = (it.next(), it.next().map(str::parse), it.next()) else {
@@ -1941,6 +1964,12 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     let mut d = json!({"state": state, "why": why, "role": role, "sha": head});
                     if let Some(u) = ui {
                         d.put("ui_check", u);
+                    }
+                    if let Some(on) = on.filter(|_| state == "waiting") {
+                        crate::drive::wait::target(&on)?;
+                        let head = runner::ok(r, "git", &["rev-parse", "HEAD"]).unwrap_or_default();
+                        d.put("head", json!(head.trim()));
+                        d.put("on", json!(on));
                     }
                     emit(&ctx.state, &cfg, Event::new(ctx.now, f, Some(n), "turn-end", d))?;
                     writeln!(out, "recorded {f}#{n} turn-end: {state}")?;

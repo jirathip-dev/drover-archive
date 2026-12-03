@@ -3,6 +3,9 @@ use common::*;
 use drover::events::{append, fold, read, Event};
 use serde_json::json;
 
+#[path = "turn/waiting.rs"]
+mod waiting;
+
 const LANE: &str = "sendmeter-impl-12";
 
 fn setup(name: &str) -> drover::Ctx {
@@ -148,9 +151,9 @@ fn no_state_reads_idle_without_pushing_as_before() {
 }
 
 #[test]
-fn done_at_a_pushed_head_spawns_review_at_once_without_waiting_for_ci() {
+fn done_at_a_pushed_head_with_ci_green_spawns_review_at_once() {
     let head = sha("abc");
-    let (c, r, sh) = lane_at("turn-done-pushed", true, Some(&pr(&head, "pending")), Some(&sha("def")));
+    let (c, r, sh) = lane_at("turn-done-pushed", true, Some(&pr(&head, "green")), Some(&sha("def")));
     let (w, _) = texts(&c, &r);
     assert!(w.contains("idle without pushing"), "{w}");
     turn(&c, &r, &["done"]);

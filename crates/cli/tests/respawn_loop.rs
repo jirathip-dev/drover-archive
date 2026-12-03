@@ -96,7 +96,8 @@ fn three_failed_starts_repair_the_lane_then_a_failed_try_is_a_quiet_hold() {
     let held = kinds(&c, "start-held");
     assert_eq!(held.len(), 1, "{held:?}");
     assert_eq!((held[0].str("role"), held[0].val("count")), (Some("impl"), &json!(4)));
-    assert_eq!(respawn(&c, &r, 25).0, 3);
+    let res = spawn_by(&c, &r, 25, "drive");
+    assert!(res.as_ref().is_err_and(|e| e.contains("RESPAWN_LOOP")), "{res:?}");
     assert_eq!((kinds(&c, "start-held").len(), steps(&c).len(), spawns()), (1, 3, 4));
     assert!(asks(&c).is_empty(), "never an ask: {:?}", asks(&c));
     assert!(kinds(&c, "needs-human").is_empty());
@@ -155,7 +156,11 @@ fn a_repair_whose_wip_snapshot_fails_rebuilds_nothing_and_holds() {
 const ADD: &str = "git -C /tmp/does-not-matter/sendmeter worktree add";
 
 fn broken_worktree() -> Fake {
-    let mut f = Fake::default().reply("which shed", "/opt/shed/bin/shed\n");
+    broken_worktree_on(Fake::default())
+}
+
+fn broken_worktree_on(f: Fake) -> Fake {
+    let mut f = f.reply("which shed", "/opt/shed/bin/shed\n");
     for _ in 0..8 {
         f = f.once_err(ADD, 128, "fatal: a broken worktree");
     }
@@ -164,9 +169,11 @@ fn broken_worktree() -> Fake {
 }
 
 fn held_worktree(name: &str) -> (drover::Ctx, FakeShed, Fake) {
-    let c = ctx(&tmpdir(name), CONFIG);
+    held_worktree_at(ctx(&tmpdir(name), CONFIG), broken_worktree())
+}
+
+fn held_worktree_at(c: drover::Ctx, r: Fake) -> (drover::Ctx, FakeShed, Fake) {
     let sh = FakeShed::attached(&c);
-    let r = broken_worktree();
     assert_eq!(run(&c, &r, &["queue", "sendmeter", "add", "12", "13"]).0, 0);
     for m in [0, 5, 10] {
         assert_eq!(run(&at(&c, m), &r, &["spawn", "sendmeter", "12", "impl"]).0, 1);
@@ -227,6 +234,49 @@ fn a_held_issue_shows_its_failed_starts_skips_the_queue_and_is_let_go_on_an_edit
     assert_eq!(rel[0].str("why"), Some("the issue changed"));
     let (code, out) = run(&at(&c, 24), &r, &["next", "sendmeter"]);
     assert_eq!((code, out.trim()), (0, "12"), "let go: drive starts it again");
+}
+
+const LIVE: &str = "gh issue view 12 -R jirathip-dev/sendmeter --json updatedAt";
+
+fn live(updated: &str) -> Fake {
+    broken_worktree_on(Fake::default().reply(LIVE, &json!({ "updatedAt": updated }).to_string()))
+}
+
+#[test]
+fn a_held_issue_is_let_go_on_a_live_edit_the_backlog_cache_has_not_seen() {
+    let c = ctx(&tmpdir("respawn-held-live"), CONFIG);
+    edit(&c, "2026-11-28T21:40:50Z");
+    let (c, _sh, _r) = held_worktree_at(c, broken_worktree());
+    assert_eq!(kinds(&c, "start-held")[0].str("updated"), Some("2026-11-28T21:40:50Z"));
+    run(&at(&c, 22), &live("2026-11-28T21:40:50Z"), &["drive"]);
+    assert!(released(&c).is_empty(), "live equals the hold's: still held");
+    run(
+        &at(&c, 23),
+        &broken_worktree_on(Fake::default().reply(LIVE, "")),
+        &["drive"],
+    );
+    assert!(released(&c).is_empty(), "a failed live read releases nothing");
+    run(&at(&c, 24), &live("2026-11-30T12:39:42Z"), &["drive"]);
+    let rel = released(&c);
+    assert_eq!(rel.len(), 1, "{rel:?}");
+    assert_eq!(rel[0].str("why"), Some("the issue changed"));
+}
+
+#[test]
+fn a_failed_live_read_after_a_hold_recorded_live_keeps_it_held() {
+    let c = ctx(&tmpdir("respawn-held-live-fail"), CONFIG);
+    edit(&c, "2026-11-28T21:40:50Z");
+    let (c, _sh, _r) = held_worktree_at(c, live("2026-11-30T12:39:42Z"));
+    assert_eq!(kinds(&c, "start-held")[0].str("updated"), Some("2026-11-30T12:39:42Z"));
+    let failed = broken_worktree_on(Fake::default().reply(LIVE, ""));
+    run(&at(&c, 22), &failed, &["drive"]);
+    assert!(
+        released(&c).is_empty(),
+        "a failed read with the cache unmoved releases nothing"
+    );
+    edit(&c, "2026-11-30T12:39:42Z");
+    run(&at(&c, 23), &failed, &["drive"]);
+    assert_eq!(released(&c).len(), 1, "the cache moved: the fallback sees the edit");
 }
 
 #[test]
@@ -531,4 +581,142 @@ fn a_repair_whose_wip_snapshot_hits_a_hung_disk_holds_nothing() {
     assert!(out.contains("not answering"), "{out}");
     assert!(kinds(&c, "start-held").is_empty(), "{:?}", kinds(&c, "start-held"));
     assert_eq!(steps(&c), Vec::<String>::new());
+}
+
+fn spawn_by(c: &drover::Ctx, r: &Fake, mins: u64, by: &str) -> Result<bool, String> {
+    let c = at(c, mins);
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    let with = drover::shed::With(r, cfg.shed().unwrap());
+    let o = drover::spawn::Opts {
+        supersede: true,
+        why: Some("retry".into()),
+        by: Some(by.into()),
+        ..Default::default()
+    };
+    let key = ("sendmeter", 12, "impl");
+    drover::spawn::spawn(&c, &cfg, &with, &mut Vec::new(), key, &o).map_err(|e| format!("{e:#}"))
+}
+
+fn held_on_a_lock(name: &str) -> (drover::Ctx, FakeShed, Fake) {
+    let c = ctx(&tmpdir(name), CONFIG);
+    let (sh, r) = dying(&c);
+    assert_eq!(run(&c, &r, &["spawn", "sendmeter", "12", "impl"]).0, 4);
+    respawn(&c, &r, 5);
+    respawn(&c, &r, 10);
+    let wt = c.worktrees.join("sendmeter/issue-12");
+    let lock = format!(
+        "fatal: Unable to create '{}/.git/index.lock': File exists.",
+        wt.display()
+    );
+    let locked = Fake::default()
+        .reply("which shed", "/opt/shed/bin/shed\n")
+        .reply(&format!("git -C {} rev-list", wt.display()), "1\n")
+        .once_err(&format!("git -C {} push", wt.display()), 128, &lock)
+        .reply("gh issue view 12", r#"{"title":"t","body":"b"}"#)
+        .reply("git -C", "");
+    let (code, out) = respawn(&c, &locked, 15);
+    assert!(code == 3 && out.contains("index.lock"), "{out}");
+    assert_eq!(kinds(&c, "start-held").len(), 1);
+    sh.lock().waits.remove("sendmeter-impl-12");
+    (c, sh, r)
+}
+
+#[test]
+fn an_orchestrator_supersede_releases_a_hold_a_stale_index_lock_left() {
+    let (c, _sh, r) = held_on_a_lock("respawn-release-orch");
+    let res = spawn_by(&c, &r, 20, "orchestrator-desk");
+    assert_eq!(res, Ok(true), "the lock is gone, the orchestrator restarts it");
+    let rel = released(&c);
+    assert_eq!(rel.len(), 1, "{rel:?}");
+    assert_eq!(rel[0].str("why"), Some("released by orchestrator-desk"));
+    assert_eq!(rel[0].str("by"), Some("orchestrator-desk"));
+    assert_eq!(rel[0].str("role"), Some("impl"));
+    let last = kinds(&c, "spawn").pop().unwrap();
+    assert_eq!(last.val("confirmed"), &json!(true));
+}
+
+#[test]
+fn drive_and_unnamed_spawns_stay_held() {
+    let (c, _sh, r) = held_on_a_lock("respawn-release-drive");
+    for (m, by) in [(20, "drive"), (21, "lane")] {
+        let res = spawn_by(&c, &r, m, by);
+        assert!(
+            res.as_ref().is_err_and(|e| e.contains("REFUSED RESPAWN_LOOP")),
+            "{by}: {res:?}"
+        );
+    }
+    let o = drover::spawn::Opts {
+        supersede: true,
+        why: Some("retry".into()),
+        ..Default::default()
+    };
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    let with = drover::shed::With(&r, cfg.shed().unwrap());
+    let res = drover::spawn::spawn(&at(&c, 22), &cfg, &with, &mut Vec::new(), ("sendmeter", 12, "impl"), &o);
+    let err = format!("{:#}", res.unwrap_err());
+    assert!(err.contains("REFUSED RESPAWN_LOOP"), "{err}");
+    assert!(released(&c).is_empty(), "{:?}", released(&c));
+    assert_eq!(kinds(&c, "spawn").len(), 3);
+}
+
+fn three_failed_with_lock(name: &str, age: u64, git: bool) -> (drover::Ctx, FakeShed, Fake, std::path::PathBuf) {
+    let c = ctx(&tmpdir(name), CONFIG);
+    let (sh, r) = dying(&c);
+    let wt = c.worktrees.join("sendmeter/issue-12");
+    let ps = if git {
+        format!("git -C {} status\n", wt.display())
+    } else {
+        String::new()
+    };
+    let r = r.reply("ps ", &ps).reply("lsof ", "");
+    assert_eq!(run(&c, &r, &["spawn", "sendmeter", "12", "impl"]).0, 4);
+    respawn(&c, &r, 5);
+    respawn(&c, &r, 10);
+    sh.lock().waits.remove("sendmeter-impl-12");
+    let dir = c.worktrees.join("sendmeter/issue-12/.git");
+    std::fs::create_dir_all(&dir).unwrap();
+    let lock = dir.join("index.lock");
+    let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(c.now + 15 * 60 - age);
+    std::fs::File::create(&lock).unwrap().set_modified(t).unwrap();
+    (c, sh, r, lock)
+}
+
+#[test]
+fn a_repair_clears_a_stale_index_lock_then_snapshots_and_starts() {
+    let (c, _sh, r, lock) = three_failed_with_lock("respawn-stale-lock", 3600, false);
+    let (code, out) = respawn(&c, &r, 15);
+    assert_eq!(code, 0, "{out}");
+    assert!(!lock.exists(), "the stale lock is gone");
+    let cleared = kinds(&c, "stale-lock-cleared");
+    assert_eq!(cleared.len(), 1, "{cleared:?}");
+    assert_eq!(cleared[0].str("path"), Some(lock.to_string_lossy().as_ref()));
+    assert_eq!(cleared[0].data["age_secs"], json!(3600));
+    assert_eq!(steps(&c), ["wip", "worktree", "brief"]);
+    assert!(kinds(&c, "start-held").is_empty());
+    assert_eq!(kinds(&c, "spawn").pop().unwrap().val("confirmed"), &json!(true));
+}
+
+#[test]
+fn a_repair_holds_on_a_lock_it_cannot_clear_and_names_it() {
+    for (name, age, git, running) in [
+        ("respawn-fresh-lock", 60, false, "60s"),
+        ("respawn-git-lock", 3600, true, "60m"),
+    ] {
+        let (c, _sh, r, lock) = three_failed_with_lock(name, age, git);
+        let (code, out) = respawn(&c, &r, 15);
+        assert_eq!(code, 3, "{name}: {out}");
+        assert!(lock.exists(), "{name}: the lock stays");
+        let held = kinds(&c, "start-held");
+        assert_eq!(held.len(), 1, "{name}: {held:?}");
+        let want = format!(
+            "index.lock {running} old in {}, git running: {}",
+            lock.parent().unwrap().display(),
+            if git { "yes" } else { "no" }
+        );
+        assert!(
+            held[0].str("error").unwrap().contains(&want),
+            "{name}: {held:?} wants {want}"
+        );
+        assert!(kinds(&c, "stale-lock-cleared").is_empty() && steps(&c).is_empty());
+    }
 }

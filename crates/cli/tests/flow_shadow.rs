@@ -68,15 +68,29 @@ fn the_acceptance_walk_of_usage_md_runs_against_decide() {
     let out = step("impl", ended, &tried(row, 3), quiet);
     assert_eq!((out.act, out.owner), (None, Owner::Orchestrator));
 
-    let pushed = Cond {
+    let pushed = |pr| Cond {
         turn: Turn::Done,
-        pr: Pr::Open,
+        pr,
         ..BASE
     };
-    let s = step("impl", pushed, &fresh, now);
+    let s = step("impl", pushed(Pr::Green), &fresh, now);
     assert_eq!(
         (s.row.as_str(), s.act),
         ("issue/build/pushed", Some(Action::SpawnCheck))
+    );
+    let s = step("fix(1)", pushed(Pr::Pending), &fresh, now);
+    assert_eq!((s.row.as_str(), s.act), ("issue/build/waiting-ci", None));
+    let s = step("impl", pushed(Pr::Red), &fresh, now);
+    assert_eq!(
+        (s.row.as_str(), s.act),
+        ("issue/build/ci-red-fix", Some(Action::CiFail))
+    );
+    let row = "issue/build/ci-not-started";
+    let s = step("impl", pushed(Pr::Open), &fresh, now);
+    assert_eq!((s.row.as_str(), s.act), (row, None));
+    assert_eq!(
+        step("impl", pushed(Pr::Open), &tried(row, 1), now).act,
+        Some(Action::SpawnCheck)
     );
 
     let written = Cond {
@@ -337,4 +351,21 @@ fn a_deadline_passed_spends_a_shadow_try_and_three_reach_the_orchestrator() {
         (esc[0].str("table_level"), esc[0].data["drive_at"].is_null()),
         (Some("orchestrator"), true)
     );
+}
+
+#[test]
+fn the_report_counts_respawns_per_fleet_per_day() {
+    let (c, r, _sh) = ready("flow-respawns", CONFIG);
+    let ev = |kind: &str, d| append(&c.state, &Event::new(c.now, "sendmeter", Some(12), kind, d)).unwrap();
+    ev("respawn", json!({"role": "impl", "why": "lane gone"}));
+    ev(
+        "supersede",
+        json!({"role": "impl", "by": "drive", "killed": ["sendmeter-impl-12"]}),
+    );
+    ev("supersede", json!({"role": "impl", "by": "drive", "killed": []}));
+    let (code, out) = run(&c, &r, &["flow", "report", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    let day = drover::lesson::ymd(c.now / 86400);
+    let line = format!("respawns sendmeter {day} · 2 (1 lane gone or stalled, 1 live lane replaced)");
+    assert!(out.contains(&line), "{out}");
 }
