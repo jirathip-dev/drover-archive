@@ -182,8 +182,8 @@ fn a_release_tag_present_clears_the_wait() {
     assert!(missing.called("gh release view v0.9.1 -R jirathip-dev/gatekeeper"));
     assert_eq!(told(&sh, on), 0);
     let out = r#"{"tagName":"v0.9.1"}"#;
-    let tagged = fake(&[("gh release view v0.9.1 -R jirathip-dev/gatekeeper --json tagName", out)]);
-    drive(&at(&c, 60), &tagged);
+    let released = fake(&[("gh release view v0.9.1 -R jirathip-dev/gatekeeper --json tagName", out)]);
+    drive(&at(&c, 60), &released);
     assert_eq!(told(&sh, on), 1, "{:?}", sh.methods());
     assert_eq!(kinds(&c, "wait-cleared")[0].str("on"), Some(on));
     no_card(&c);
