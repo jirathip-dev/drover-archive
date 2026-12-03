@@ -291,18 +291,6 @@ fn live_agent_in_worktree_is_lane_live() {
 }
 
 #[test]
-fn unfinished_lane_in_log_is_lane_live() {
-    let d = tmpdir("dup-log");
-    let c = ctx(&d, CONFIG);
-    let w = wt(&c).to_string_lossy().into_owned();
-    let d0 = json!({"role": "impl", "agent": "sendmeter-impl-12", "branch": "issue-12", "worktree": w});
-    append(&c.state, &Event::new(10, "sendmeter", Some(12), "spawn", d0)).unwrap();
-    let (sh, r) = shed_happy(&c);
-    let out = assert_refused(&c, &sh, &r, &[], "LANE_LIVE");
-    assert!(out.contains("unfinished impl lane"), "{out}");
-}
-
-#[test]
 fn dirty_unknown_worktree_is_worktree_dirty() {
     let d = tmpdir("dup-dirty");
     let c = ctx(&d, CONFIG);

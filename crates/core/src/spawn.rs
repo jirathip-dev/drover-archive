@@ -2,7 +2,7 @@ use crate::access;
 pub use crate::acp::start::acp_cmd;
 use crate::clone::refspec;
 use crate::config::{expand, Config, Fleet, Role};
-use crate::events::{emit, fold, last_spawn, plain, working, Event, Json};
+use crate::events::{emit, fold, last_spawn, plain, working, Event, IssueState, Json};
 use crate::gate::refused;
 use crate::orchestrator::actor;
 use crate::providers;
@@ -1200,7 +1200,8 @@ fn start(
     let names: Vec<&str> = live.iter().map(|a| a.name.as_str()).collect();
     let mut dup = vec![];
     let ended = errored(ctx, (cfg, r), &events, &live)?;
-    let supersede = o.supersede || ended;
+    let unfinished = unfinished(&events, (fleet, issue, role), f.family(role) == "rev");
+    let supersede = o.supersede || ended || gone((&events, &agents, &live), unfinished.as_ref(), (role, on.machine));
     let stale = live.iter().all(|a| !a.busy()) && orphan(&agents, &events, &p).is_some();
     if stale {
         let last = events
@@ -1216,9 +1217,6 @@ fn start(
             ),
         ));
     }
-    let unfinished = fold(&events)
-        .remove(&(fleet.to_string(), issue))
-        .filter(|s| s.unfinished(role, f.family(role) == "rev"));
     let over = |a: &&Session| {
         let sp = (events.iter()).rposition(|e| e.is("spawn", fleet, issue) && e.str("agent") == Some(a.name.as_str()));
         let after = |i: usize| {
@@ -1615,6 +1613,23 @@ fn errored(ctx: &Ctx, (cfg, r): (&Config, &dyn Runner), events: &[Event], live: 
         crate::hosts::hold_limit(ctx, cfg, r, sp, a.note.as_deref().unwrap_or_default())?;
     }
     Ok(ended)
+}
+
+fn unfinished(events: &[Event], (fleet, issue, role): (&str, u64, &str), rev: bool) -> Option<IssueState> {
+    fold(events)
+        .remove(&(fleet.to_string(), issue))
+        .filter(|s| s.unfinished(role, rev))
+}
+
+fn gone(
+    (events, agents, live): (&[Event], &[Session], &[&Session]),
+    s: Option<&IssueState>,
+    (role, machine): (&str, Option<&str>),
+) -> bool {
+    let lane = s.and_then(|s| s.lanes.get(role)).filter(|_| live.is_empty());
+    lane.is_some_and(|l| {
+        !agents.iter().any(|a| &a.name == l) && last_spawn(events, l).is_some_and(|e| e.str("machine") == machine)
+    })
 }
 
 fn orphan(agents: &[Session], events: &[Event], p: &Plan) -> Option<String> {
