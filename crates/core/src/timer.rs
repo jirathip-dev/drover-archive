@@ -563,7 +563,7 @@ pub fn setup(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, load: bool) -> Resu
         exec(r, &up).map_or_else(|e| format!("✗ tailscale serve: {e:#} → {up}"), |_| format!("✓ {up}"))
     };
     let before = snap(ctx, &cfg);
-    let synced = crate::spawn::profiles_sync(ctx, &cfg, &crate::usage_doc(), &mut std::io::sink());
+    let synced = crate::spawn::profiles_sync(ctx, &cfg, &crate::cli::usage_for, &mut std::io::sink());
     let sync = match synced {
         Err(e) => format!("✗ profiles sync: {e:#} → drover profiles sync"),
         Ok(()) if snap(ctx, &cfg) == before => "= already profiles synced".into(),

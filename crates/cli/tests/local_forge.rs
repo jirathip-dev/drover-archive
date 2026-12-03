@@ -344,6 +344,14 @@ fn pr_open_makes_one_row_per_branch_numbered_with_the_issues() {
     );
     assert_eq!((code, out.as_str()), (0, "sendmeter#2300 PR body edited\n"));
     assert_eq!(forge_of(&w, &r).pr_body("issue-2300").unwrap(), "Fixed body.\n");
+    let again = body_file(&w.c, "again.md", "Again.\n");
+    let args = ["pr", "edit", "sendmeter", "2300", "--body-file", &again];
+    assert_eq!(
+        run(&w.c, &r, &args),
+        (0, "sendmeter#2300 PR body edited\n".into()),
+        "`pr edit` is its name"
+    );
+    assert_eq!(forge_of(&w, &r).pr_body("issue-2300").unwrap(), "Again.\n");
     assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
 }
 

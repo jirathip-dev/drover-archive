@@ -5,7 +5,7 @@ and review like any impl PR; it is not the refactor playbook, because it deletes
 
 1. Compat code past its stated window: grep for "one more release", "read for one release", "deprecated", "old key",
    "renamed" and aliases of renamed things, and remove each whose window has passed.
-2. What a closed issue removed: for each issue closed as removed or replaced (`gh issue list --state closed`), remove
+2. What a closed issue removed: for each issue closed as removed or replaced (<!--gh-issue-->`gh issue list --state closed`<!--local-->`drover issue ls <fleet> --state closed`<!--/-->), remove
    the routes, keys, files and endpoints the code still has.
 3. Retired config keys: remove their branches; keep one generic "retired key" error that names the key.
 4. No caller: pub items, routes and endpoints nothing calls (grep the workspace, `web/`, the tests that are not their

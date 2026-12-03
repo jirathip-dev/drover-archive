@@ -328,6 +328,7 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
         |e| ("error", format!("checkout of {sha:.7} failed: {e:#}")),
         |_| held(ctx, cfg, r, f, (&scratch, &log), &cmd),
     );
+    keep_files(&scratch, &log);
     std::fs::remove_dir_all(&scratch).ok();
     note(&format!("# drover check {NAME}: {state} ({why})"))?;
     let kept = if state == "queued" {
@@ -348,6 +349,15 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
         c.log_path
     )?;
     Ok(i32::from(state != "success"))
+}
+
+fn keep_files(dir: &Path, log: &Path) {
+    let kept = dir.join("target/gatekeeper/files");
+    let to = log.with_extension("files");
+    std::fs::remove_dir_all(&to).ok();
+    if kept.is_dir() {
+        std::fs::rename(&kept, &to).ok();
+    }
 }
 
 /// `cmd` in the checkout `dir` under `drover hold` (the main host's spawn admission and a heavy slot), its output

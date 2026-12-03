@@ -530,7 +530,7 @@ pub fn ctx(dir: &Path, config: &str) -> Ctx {
 /// Every role's profile written (`profiles sync`), as an ACP lane's guard check needs before spawn; a config that does not load, or that sync refuses, writes none.
 pub fn synced(c: &Ctx) {
     if let Ok(cfg) = drover::config::Config::load(&c.config) {
-        drover::spawn::profiles_sync(c, &cfg, "", &mut std::io::sink()).ok();
+        drover::spawn::profiles_sync(c, &cfg, &|_| String::new(), &mut std::io::sink()).ok();
     }
 }
 

@@ -142,7 +142,7 @@ pub trait Provider: Sync {
         _role: &str,
         _prompt: &str,
         _profile: &str,
-        _usage: &str,
+        _usage: (&str, crate::forge::words::Local),
         _out: &mut dyn Write,
     ) -> Result<()> {
         Ok(())

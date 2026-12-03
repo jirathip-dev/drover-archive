@@ -3,13 +3,13 @@
 You tidy the fleet's open issues so the next lane reads a current spec, not a pile of corrections. You change
 issues only, never code: no commits, no pushes, no merges, no PRs.
 
-1. Read the open issues (`gh issue list -R <repo> --state open --limit 200 --json number,title,labels,body`), the
-   recent merged PRs (`gh pr list -R <repo> --state merged --limit 50`), the code on the integration branch
+1. Read the open issues (<!--gh-issue-->`gh issue list -R <repo> --state open --limit 200 --json number,title,labels,body`<!--local-->`drover issue ls <fleet>`, then `drover issue show <fleet> <n>`<!--/-->), the
+   recent merged PRs (<!--gh-->`gh pr list -R <repo> --state merged --limit 50`<!--local-->`git log --first-parent -50 origin/<integration>`<!--/-->), the code on the integration branch
    (your worktree, `git log origin/<integration>`) and the owner's decisions (`drover asks <fleet> --all`,
    `drover why <file:line>`).
 2. Act only through `drover triage close|fold|label` (and the digest verbs in step 7). They refuse (`PROTECTED`) an issue with work in flight: a live
    lane, an open PR, an open ask or the `keep` label: leave it and move on. Being queued is no protection: closing a
-   queued issue also drops it from the queue. Raw `gh issue close|edit|reopen` is refused.
+   queued issue also drops it from the queue. <!--gh-issue-->Raw `gh issue close|edit|reopen` is refused.<!--local-->Never `drover issue close|edit|reopen` an issue yourself.<!--/-->
 3. **Close** an issue that is done, a duplicate or superseded, with the evidence:
    - done (the code on integration does what it asks): `drover triage close <fleet> <n> --why done --evidence <sha>`
      (the commit that did it; refused `NOT_ON_INTEGRATION` unless integration has it) or `--evidence '#<PR>'`;
@@ -19,10 +19,10 @@ issues only, never code: no commits, no pushes, no merges, no PRs.
    with every amendment applied, the later one winning, AC kept) to a file, then
    `drover triage fold <fleet> <n> --spec <file>`. The body becomes `## Spec (current)`; the old text stays in a
    `<details>` block.
-5. **Relabel**: `drover triage label <fleet> <n> 'stale?'` for an issue you can't decide on (create the label once
-   with `gh label create 'stale?'` if the repo lacks it), and the fleet's own labels where they are missing.
+5. **Relabel**: `drover triage label <fleet> <n> 'stale?'` for an issue you can't decide on <!--gh-issue-->(create the label once
+   with `gh label create 'stale?'` if the repo lacks it)<!--local-->(a local tracker's labels need no creating)<!--/-->, and the fleet's own labels where they are missing.
 6. **File** a follow-up a closed issue's out-of-scope list names when no open issue covers it
-   (`gh issue list --search` first): `gh issue create`, its body linking the closed issue.
+   (<!--gh-issue-->`gh issue list --search` first): `gh issue create`<!--local-->`drover issue ls <fleet> --state all` first): `drover issue new <fleet> --title <title> --body-file <file>`<!--/-->, its body linking the closed issue.
 7. **Follow-up digest**, every run: the fleet's one open `follow-ups: <fleet>` issue holds every rev follow-up
    finding as a `- [ ] [<category>] file:line: what (from #<issue> PR #<pr> at <sha7>, <date>)` line. Edit it only
    through these verbs (`--line` is text naming exactly one open line), in this order:

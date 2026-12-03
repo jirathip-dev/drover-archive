@@ -312,7 +312,7 @@ impl<'a> LocalForge<'a> {
         })
     }
 
-    /// `drover pr edit-body`: PR `pr`'s body now `body` (the `PR_BODY` fix path).
+    /// `drover pr edit`: PR `pr`'s body now `body` (the `PR_BODY` fix path).
     pub fn edit_body(&self, pr: &str, body: &str) -> Result<Pr> {
         let p = self.find(pr)?;
         self.change(p.number, |p| p.body = body.into())

@@ -3,6 +3,7 @@ pub use crate::acp::start::acp_cmd;
 use crate::clone::refspec;
 use crate::config::{expand, Config, Fleet, Role};
 use crate::events::{emit, fold, last_spawn, plain, working, Event, Json};
+use crate::forge::words::Local;
 use crate::gate::refused;
 use crate::orchestrator::actor;
 use crate::providers;
@@ -67,12 +68,14 @@ pub(crate) fn profiles(cfg: &Config) -> Vec<(&str, &Fleet, &str, &Role, String)>
 }
 
 /// Write every harness's files for every role's profile, so `drover set` alone can switch a role's harness; a generated profile no role names any more (a retired role's) is removed.
-pub fn profiles_sync(ctx: &Ctx, cfg: &Config, usage: &str, out: &mut dyn Write) -> Result<()> {
+pub fn profiles_sync(ctx: &Ctx, cfg: &Config, usage: &dyn Fn(Local) -> String, out: &mut dyn Write) -> Result<()> {
     let all = profiles(cfg);
     for (_, f, role, r, profile) in &all {
         access::mcp_servers(cfg, f, r)?;
+        let local = Local::profile(cfg, profile);
+        let usage = usage(local);
         for h in providers::lanes() {
-            h.sync(ctx, f.family(role), prompt_kind(f, role), profile, usage, out)?;
+            h.sync(ctx, f.family(role), prompt_kind(f, role), profile, (&usage, local), out)?;
         }
     }
     let root = providers::profiles_root(ctx);
@@ -488,7 +491,8 @@ fn brief(
             include_str!("../roles/brief-impl.md"),
             branch = branch,
             integration = integration,
-            issue = issue
+            issue = issue,
+            fleet = p.lane.split(':').next().unwrap_or_default()
         ),
     };
     let steps = match (repro, p.family, p.stage.as_str()) {
@@ -509,7 +513,8 @@ fn brief(
         _ if f.swift_build => include_str!("../roles/brief-swift.md"),
         _ => "",
     };
-    let contract = contract.trim_end().to_string() + "\n" + steps + play + swift;
+    let words = Local::of(f);
+    let contract = words.words(&(contract.trim_end().to_string() + "\n" + steps + play + swift));
     let head = "## Review findings to fix (latest FAIL verdict)";
     let fix = fix.map_or(String::new(), |v| format!("{head}\n\n{PUSHBACK}\n\n{v}\n\n"));
     let RepoDocs(rules, recipes) = rules;
@@ -528,7 +533,7 @@ fn brief(
         agent = p.agent,
         repo = f.repo,
         issue = issue,
-        role = lane_prompt(f, &p.role),
+        role = words.words(&lane_prompt(f, &p.role)),
         title = title,
         body = body,
         fix = fix,
@@ -1180,11 +1185,8 @@ fn start(
     }
     if on.machine.is_some() && offline.is_none() && !o.dry_run {
         let exe = home(vec![ctx.exe.clone()]).remove(0);
-        ok(
-            r,
-            &exe,
-            &["profiles", "sync", "--profile", &p.profile, "--role", p.family],
-        )?;
+        let sync = ["profiles", "sync", "--profile", &p.profile, "--role", p.family];
+        ok(r, &exe, &[&sync[..], &Local::of(f).flags()].concat())?;
     }
     p.account = on.machine.is_none().then(|| cfg.account(fleet, role));
     let remote = hm.filter(|_| on.machine.is_some());

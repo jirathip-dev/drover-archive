@@ -297,7 +297,7 @@ enum Cmd {
         json: bool,
     },
     #[command(
-        about = "The issue PR's head sha, base, mergeable and check rollup: one `gh pr view` per 60 s (a local forge: its row); `pr open|edit-body`: a lane's PR",
+        about = "The issue PR's head sha, base, mergeable and check rollup: one `gh pr view` per 60 s (a local forge: its row); `pr open|edit`: a lane's PR",
         args_conflicts_with_subcommands = true,
         subcommand_negates_reqs = true
     )]
@@ -1050,11 +1050,20 @@ enum ProfilesCmd {
         profile: Option<String>,
         #[arg(long, requires = "profile", hide = true)]
         role: Option<String>,
+        #[arg(long, requires = "profile", hide = true)]
+        local_forge: bool,
+        #[arg(long, requires = "profile", hide = true)]
+        local_tracker: bool,
     },
 }
 
-/// The one usage doc both harnesses get: the commands generated from the CLI definition, the rest from `roles/usage-*.md`.
+/// The one usage doc both harnesses get: the commands generated from the CLI definition, the rest from `roles/usage-*.md`; a GitHub fleet's wording.
 pub fn usage_doc() -> String {
+    usage_for(crate::forge::words::Local::default())
+}
+
+/// The usage doc in a fleet's wording (`forge::words`): a local fleet's lanes get `drover pr`, never `gh`.
+pub fn usage_for(local: crate::forge::words::Local) -> String {
     let mut cmd = Cli::command();
     cmd.build();
     let mut s = String::from(include_str!("../roles/usage-head.md"));
@@ -1105,7 +1114,7 @@ pub fn usage_doc() -> String {
             s += &format!("  --{}  {h}\n", a.get_long().unwrap_or_default());
         }
     }
-    s + include_str!(concat!(env!("OUT_DIR"), "/usage-tail.md"))
+    local.words(&(s + include_str!(concat!(env!("OUT_DIR"), "/usage-tail.md"))))
 }
 
 /// Entry point used by main and tests. Returns the process exit code.
@@ -1244,7 +1253,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
             let cfg = crate::config::Config::load(&ctx.config).ok();
             write!(out, "{}", crate::orchestrator::skill(cfg.as_ref()))?;
         }
-        Cmd::Help { agent: true, .. } => write!(out, "{}", usage_doc())?,
+        Cmd::Help { agent: true, .. } => write!(out, "{}", usage_for(crate::forge::words::Local::lane(ctx)))?,
         Cmd::Help { .. } => write!(out, "{}", Cli::command().render_long_help())?,
         Cmd::Hosts {
             cmd: Some(c @ (HostsCmd::Report | HostsCmd::Watch)),
@@ -1532,11 +1541,17 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 ProfilesCmd::Sync {
                     profile: Some(p),
                     role: Some(role),
+                    local_forge,
+                    local_tracker,
                     ..
                 },
         } => {
+            let local = crate::forge::words::Local {
+                forge: local_forge,
+                tracker: local_tracker,
+            };
             for h in crate::providers::lanes() {
-                h.sync(ctx, &role, &role, &p, &usage_doc(), out)?;
+                h.sync(ctx, &role, &role, &p, (&usage_for(local), local), out)?;
             }
         }
         Cmd::Service { api, board } => (crate::SERVICE.get().context("no service")?)(ctx, &api, board.as_deref())?,
@@ -1574,7 +1589,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 }
                 Cmd::Profiles {
                     cmd: ProfilesCmd::Sync { check: false, .. },
-                } => spawn::profiles_sync(ctx, &cfg, &usage_doc(), out)?,
+                } => spawn::profiles_sync(ctx, &cfg, &usage_for, out)?,
                 Cmd::Spawn { fleet, issue, role, o } => {
                     if crate::orchestrator::is_role(&role) {
                         return gate::refused("BAD_VALUE", "an orchestrator starts from `drover thread say`");

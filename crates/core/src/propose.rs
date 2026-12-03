@@ -158,7 +158,7 @@ fn install(ctx: &Ctx, r: &dyn Runner, cur: &str, text: &str) -> Result<(Config, 
     let backup = format!("{}.bak-{}", ctx.config.display(), ctx.now);
     std::fs::write(&backup, cur)?;
     crate::devices::write0600(&ctx.config, text.as_bytes())?;
-    crate::spawn::profiles_sync(ctx, &new, &crate::cli::usage_doc(), &mut vec![])?;
+    crate::spawn::profiles_sync(ctx, &new, &crate::cli::usage_for, &mut vec![])?;
     let ok = crate::doctor::doctor(ctx, r, &mut vec![], false, false)? == 0;
     Ok((new, backup, ok))
 }

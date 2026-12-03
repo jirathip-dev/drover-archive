@@ -65,7 +65,7 @@ pub fn setup(root: &Path, cfg: &str) {
     std::fs::write(root.join("config/fleet.toml"), cfg).unwrap();
     let c = ctx(root, T0);
     let cfg = drover::config::Config::load(&c.config).unwrap();
-    drover::spawn::profiles_sync(&c, &cfg, "", &mut std::io::sink()).unwrap();
+    drover::spawn::profiles_sync(&c, &cfg, &|_| String::new(), &mut std::io::sink()).unwrap();
 }
 
 /// The three timers launchd runs, each first at a seeded offset.

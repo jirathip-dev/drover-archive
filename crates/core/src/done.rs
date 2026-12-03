@@ -80,6 +80,12 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
         if let Some(e) = failed.take() {
             return crate::gate::refused(CODE, e);
         }
+        let fix = format!("`drover pr edit {fleet} {n} --body-file <file>`");
+        let e = if f.forge_dir().is_some() {
+            e.replace("`gh pr edit --body`", &fix)
+        } else {
+            e
+        };
         return refuse("PR_BODY", e);
     }
     let legs = crate::gh::reds(&crate::gh::required(pr.at("statusCheckRollup"), &[]));

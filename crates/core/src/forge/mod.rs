@@ -2,6 +2,7 @@ pub mod checks;
 pub mod cmd;
 pub mod gh;
 pub mod local;
+pub mod words;
 
 use crate::runner::{Out, Runner};
 use anyhow::Result;

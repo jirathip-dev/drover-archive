@@ -708,3 +708,39 @@ fn a_drive_pass_starts_the_queued_check() {
     assert_eq!(row(&w, &head).unwrap().state, "running");
     assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
 }
+
+#[test]
+fn the_gates_kept_files_land_beside_its_log() {
+    let w = world("checks-kept", "");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let keep = "mkdir -p target/gatekeeper/files/ui-390 && echo png > target/gatekeeper/files/ui-390/board.png";
+    let head = opened(&w, &r, (keep, 0));
+    done_at(&w, &head);
+    let (code, out) = ran(&w, &r, &head);
+    assert_eq!(code, 0, "{out}");
+    let log = PathBuf::from(row(&w, &head).unwrap().log_path);
+    let kept = log.with_extension("files").join("ui-390/board.png");
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "png\n", "{}", kept.display());
+}
+
+#[test]
+fn a_pr_body_refusal_on_a_local_fleet_names_drover_pr_edit() {
+    let w = world("checks-body", "");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    opened(&w, &r, ("echo ok", 0));
+    let bad = file(&w.c, "bad.md", "Closes #2300\n");
+    let args = ["pr", "edit", "sendmeter", "2300", "--body-file", &bad];
+    assert_eq!(run(&w.c, &r, &args).0, 0);
+    set_env("DROVER_LANE", "sendmeter:2300:impl");
+    let (code, out) = run_only(&w.c, &r, &["turn", "done"]);
+    without_lane_env();
+    assert_ne!(code, 0, "{out}");
+    assert!(out.contains("PR_BODY"), "{out}");
+    assert!(
+        out.contains("`drover pr edit sendmeter 2300 --body-file <file>`"),
+        "{out}"
+    );
+    assert!(!out.contains("gh pr edit"), "{out}");
+}

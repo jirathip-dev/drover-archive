@@ -31,7 +31,7 @@ enum ForgeCmd {
     },
 }
 
-/// `drover pr open|edit-body`: a lane's PR verbs (`drover pr <fleet> <issue>` reads the PR).
+/// `drover pr open|edit`: a lane's PR verbs (`drover pr <fleet> <issue>` reads the PR).
 #[derive(clap::Subcommand)]
 pub enum PrCmd {
     #[command(about = "Open the PR for the issue's branch into the integration branch; refused while one is open")]
@@ -46,8 +46,8 @@ pub enum PrCmd {
         #[arg(long, hide = true, conflicts_with = "body_file")]
         body: Option<String>,
     },
-    #[command(about = "Replace the body of the issue's PR (the PR_BODY fix)")]
-    EditBody {
+    #[command(about = "Replace the body of the issue's PR (the PR_BODY fix)", alias = "edit-body")]
+    Edit {
         fleet: String,
         issue: u64,
         #[arg(long, value_name = "FILE", required_unless_present = "body")]
@@ -61,7 +61,7 @@ impl PrCmd {
     /// The fleet and issue it names (a lane's outbox line must name its own).
     pub fn of(&self) -> (&str, u64) {
         match self {
-            Self::Open { fleet, issue, .. } | Self::EditBody { fleet, issue, .. } => (fleet, *issue),
+            Self::Open { fleet, issue, .. } | Self::Edit { fleet, issue, .. } => (fleet, *issue),
         }
     }
 }
@@ -114,7 +114,7 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
     Ok(0)
 }
 
-/// Run `drover pr open|edit-body`.
+/// Run `drover pr open|edit`.
 pub fn pr(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, c: PrCmd) -> Result<i32> {
     match c {
         PrCmd::Open {
@@ -151,7 +151,7 @@ pub fn pr(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, c: PrCmd
             crate::gh::stale(ctx, &fleet);
             writeln!(out, "{fleet}#{issue} PR {}", url.trim())?;
         }
-        PrCmd::EditBody {
+        PrCmd::Edit {
             fleet,
             issue,
             body_file,
