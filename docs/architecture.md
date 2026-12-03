@@ -125,7 +125,7 @@ code. drover is one personal-only app of 4 parts; best fit of today's modules:
   `gh` login.
 - **cooee** is a separate app, an MCP client of drover, never a drover plugin.
 
-#2234's ADR (`docs/architecture/modules-tracker-forge-mcp/`) settles the exact boundaries and traits.
+#2234's ADR (folder modules-tracker-forge-mcp under docs/architecture, once it lands) settles the exact boundaries and traits.
 
 ## Module map
 
