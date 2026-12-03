@@ -95,17 +95,19 @@ impl Service {
         Event::new((self.clock)(), "drover", None, kind, d)
     }
 
+    /// `drover <args>` as a child process, killed past `secs`: its exit code; `None` when it could not run or ran out of time. A child, never `main_with` in this process: a pass past its `pass_max_secs` exits 124, which here would end the whole service.
     async fn job(&self, args: Vec<String>, secs: u64) -> Option<i32> {
         let _slot = self.jobs.acquire().await.ok()?;
-        let c = Ctx {
-            now: (self.clock)(),
-            ..self.ctx.clone()
-        };
-        let (r, a) = (self.r, args.clone());
-        let full = std::iter::once("drover".to_string()).chain(a).collect();
-        let run = move || drover_core::main_with(full, &c, r, &mut std::io::sink(), &mut std::io::empty());
-        if let Ok(code) = timeout(Duration::from_secs(secs), tokio::task::spawn_blocking(run)).await {
-            return code.ok();
+        let (r, exe, a) = (self.r, self.ctx.exe.clone(), args.clone());
+        let limit = Duration::from_secs(secs);
+        let t = std::time::Instant::now();
+        let run = move || r.run_for(&exe, &a, "", limit);
+        let out = tokio::task::spawn_blocking(run).await.ok()?.ok()?;
+        if !out.stderr.trim().is_empty() {
+            drover_core::stderr!("{}", out.stderr.trim_end());
+        }
+        if out.code != 124 || t.elapsed() < limit {
+            return Some(out.code);
         }
         let d = json!({"job": args.join(" "), "secs": secs});
         append(&self.ctx.state, &self.event("service-timeout", d)).ok();
@@ -196,7 +198,7 @@ impl Service {
             let id = k.at("id").as_str().map(|i| ["--id".to_string(), i.into()]);
             let mut k = argv(&["kick", f, &n.to_string(), "--why", why, "--now"]);
             k.extend(id.into_iter().flatten());
-            if self.job(k, KICK_SECS).await.is_none() {
+            if matches!(self.job(k, KICK_SECS).await, None | Some(124)) {
                 drover_core::db::release(&self.ctx.state, &format!("spawn-{f}-{n}.pending"), None);
             }
             wake(Some(f));
