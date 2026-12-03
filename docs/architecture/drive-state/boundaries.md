@@ -23,6 +23,7 @@
 | `flow::board` (new) | every open issue's step in one sample: the holds that need a second issue (blocker, serial group, paused fleet), then the plan's | `decide`, `schedule::plan`, `queue` (order, blockers, score) | any I/O; act |
 | `schedule` (#2219) | `plan`, `rank`, `admit`, the start slots' leases | `Step` and `Hold` types, `starts` (leases), `hosts` (room) | find candidates anywhere but the board; refuse a step with a code that has no code file; know a row |
 | `flow::act` | effects, `row-tried`, `row-held` | `schedule::admit`, `spawn`, `gate`, `term`, `land`, `flow::escalate` | choose another action than the step's; spawn without a slot from `admit` |
+| `drive` (`drive.rs`, `drive/`) | the pass and kick leases, `Pass`, the walk over the board | `flow::board`, `flow::act` | hold a step's logic: new behaviour is a row, a code file or an action's own file |
 | `flow::episode` | the row episode, the start count (`Starts`), the standing hold | the log | write |
 | `queue` | order, pins, blockers, the score (#2166) | nothing new | say what starts next: `drover next` prints the board |
 | `starts` (after #2219) | the slot leases: taken, started, ended; until slice 6, #2219's `snapshot` for `flow = "legacy"` | `db`, `schedule` | gather candidates for a fleet whose flow is on |
@@ -30,7 +31,7 @@
 | `waiting` | `Waiting` for API v1, printed from a `Step` | `flow::board` | compute a step or a hold |
 | `respawn`, `pending`, `drive/retry.rs`, `stall.rs` | nothing after cut-over: frozen at #2085, deleted in slice 6 | until then, `flow::episode`'s start count, so there is one count | keep a list of codes |
 
-Three rules, each with its check:
+Four rules, each with its check:
 
 1. **One function says what an issue does next.** `decide` is total, and `board` is the only caller of
    `schedule::plan` outside `admit`. Check: the two bans in `adr.md`; the table test.
@@ -38,6 +39,8 @@ Three rules, each with its check:
    the loader refuses a code file that is neither final nor a hold with a release, and `holder` on a release that
    has no holder.
 3. **Every step ends.** Check: the walk test (`usage.md`).
+4. **`drive.rs` learns nothing new.** A new step is a row, a new "not yet" a code file, a new effect an action
+   in a file of its own. Check: `drive.rs`'s size baseline, which only shrinks, then slice 6's cap (`adr.md`).
 
 ## A step's life
 

@@ -96,7 +96,7 @@ say     = "no start slot on {host} ({used}/{max}){behind}"
 | `SPAWN_PENDING` | slot | holder | |
 | `HOST_BUSY`, `HOST_FULL`, `HOST_OFFLINE`, `MEM_LOW`, `DISK_LOW`, `DISK_BUDGET`, `LOGIN_NEEDED`, `RUNTIME_DOWN` | host | holder | |
 | `SERIAL_BUSY`, `BLOCKED_ON`, `CAP`, `IN_FLIGHT_CAP` (until #2227: `CHURN_GUARD`) | lands | holder | |
-| `PAUSED` | owner | holder | |
+| `PAUSED`, `PR_ADOPT` (new, #2220: another author's PR links the issue, or two do) | owner | holder | |
 | `IN_FLIGHT`, `ALREADY_DONE` | at | `pass_max_secs` | retry |
 | `LANE_LIVE` (was `final`) | sweep | `start_minutes` | ladder |
 | `RESPAWN_LOOP` | repair | `start_hold_hours` | retry |
@@ -137,6 +137,9 @@ pub struct Starts {                    // Episode.starts[role], read from the lo
 Every other action keeps the row's three tries and the ladder. The row episode still restarts at a `spawn`;
 the start count does not, so a lane that starts and dies is counted.
 
+The role is the one the lane is spawned as. After #2229 that is `job` for every upkeep issue, whichever job
+filed it; a job has no count of its own. A spike's lane (#2158) counts the same way under its role.
+
 ## What the scheduler takes and gives (#2219's types, fed differently)
 
 ```rust
@@ -162,6 +165,9 @@ the same code and text. `rank` is #2219's until #2166 puts the score in the tier
 | `Action::Repair` | the start count's repair, today inside `respawn::guard` |
 
 No lifecycle state is added. #2203's `closed-dup` leads to `closed`, which `issue/ended` already covers.
+
+Later behaviour comes the same way, never as a line in `drive.rs` (`adr.md`, decision 8): #2220 adds the code
+file `pr-adopt.toml` and a first part to `start`; #2158 adds its rows and one action that files its ask.
 
 ## Events and API
 

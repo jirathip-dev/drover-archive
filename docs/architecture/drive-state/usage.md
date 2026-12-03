@@ -91,6 +91,47 @@ then    = "owner"
 say     = "waits on {on}"
 ```
 
+## New behaviour: a row or a file, never `drive.rs`
+
+#2220's PR adoption is the first part of the start action, before a slot is asked for. Its code is one file,
+`crates/core/src/flow/act/adopt.rs`:
+
+```rust
+Action::Start => {
+    let branch = match adopt::linked_pr(pass, &seen, issue)? {   // `pr-adopted` or `pr-ignored` on the log: no lookup
+        Adopt::Branch(b) => b,                                   // the owner's or an agent's linked PR, else issue-<n>
+        Adopt::Ask(hold) => return Ok(Outcome::Held(hold)),      // another author's, or two matches: PR_ADOPT, the card filed once
+    };
+    start_with_slot(pass, &seen, (issue, step), branch)          // the spawn arm above
+}
+```
+
+The pass that finds the PR logs `row-held` once and files the card. From the next sample the issue is on the
+owner's row, and a `drover spawn` by hand is refused `PR_ADOPT`:
+
+```text
+demo #230  queued     ask open                        queued/ask-open
+           → owner: PR #2301 by another author links this issue · [adopt] [ignore]
+             released by the answer · a reminder in 30m
+```
+
+#2158's spike is rows. The file's name and the state's are its own ADR's; the shape is fixed here:
+
+```toml
+[[row]]
+id = "running"
+when = { lane = ["working"], ask = ["none"] }
+do = "wait"
+owner = "lane"
+timeout = "spike_minutes"          # the time box, from the lane's start
+then = ["ask-promote"]             # the exit: one promote-or-drop ask; a lane that ends early makes it due at once
+escalate = "owner"
+say = "spike running"
+```
+
+With the ask open the step is the owner's, released by the answer, as on any `ask-open` row. Neither issue adds
+a line to `drive.rs`: the pass above already runs whatever the step says.
+
 ## A reported bug becomes a test of the step
 
 ```rust

@@ -2,15 +2,18 @@
 
 ## Summary
 
-Decision: the flow table owns each open issue's one current step. The start scheduler only shares out start slots among the steps that need one, and the live view is the sample both read. A step cannot be built without a deadline and an exit: at the deadline drive retries, hands the issue up (its orchestrator once, then one owner card) or holds it with a named release. What clears by itself (a slot, a host, another issue, a release, CI, a backoff) is a hold and never the issue's own owner card. A failed start is never a card.
-Slices: none in this issue, whose PR is this folder. The work lands in the children, in this order: #2219, #2205, #2202 and #2203 as they are; #1962; one new shadow slice (the step's new shape, the holds, the start count, the scheduler fed from steps); then #2085 amended, which closes #2064, #2042 and #2083. #2227 and #2166 keep their specs, a line or two amended. #2129 closes now: it is already fixed.
-Open questions: (1) a start that is held gets no alert of its own; the host that holds it gets one card: accept (it changes #2064's last AC line)? (2) file the shadow slice as a new issue that blocks #2085, three days in shadow before the cut-over: accept?
+Decision: the flow table owns each open issue's one current step. The start scheduler only shares out start slots among the steps that need one, and the live view is the sample both read. A step cannot be built without a deadline and an exit: at the deadline drive retries, hands the issue up (its orchestrator once, then one owner card) or holds it with a named release. What clears by itself (a slot, a host, another issue, a release, CI, a backoff) is a hold and never the issue's own owner card. A failed start is never a card. New drive behaviour is a flow-table row, a code file or an action's own file, never a line in the drive file.
+Slices: none in this issue, whose PR is this folder. The work lands in the children, filed as one epic (#2233), in this order: #2219, #2205, #2202 and #2203 as they are; #1962; the shadow slice #2232 (the step's new shape, the holds, the start count, the scheduler fed from steps); then #2085 amended, which closes #2064, #2042 and #2083. #2227 and #2166 keep their specs, a line or two amended. #2129 is closed: it was already fixed. Outside the epic, #2220 (PR adoption), #2158 (the spike) and #2229 (the job role) each gain one line that fits them to the model.
+Open questions: none. The owner accepted both on approve (2026-12-03): a held start gets no alert of its own, and the shadow slice is its own issue.
 
 ## Status
 
-Proposed (architect lane, 2026-12-03, staging `161f57ac73`). It amends `docs/architecture/flow-table/` (decisions 3
-and 4, `Outcome`, `Step`); everything there that this page does not name stays. Read `usage.md` first, then
-this, `shapes.md`, `boundaries.md`.
+Approved by the owner on 2026-12-03 (decision q4942), with one amendment, folded in here: both open questions
+accepted; new drive behaviour goes in as rows and code files, never in `drive.rs`; #2220, #2158 and #2229 fit as
+"The rethink's new behaviour" says; the children are one epic. Written against staging `161f57ac73`.
+
+It amends `docs/architecture/flow-table/` (decisions 3 and 4, `Outcome`, `Step`); everything there that this
+page does not name stays. Read `usage.md` first, then this, `shapes.md`, `boundaries.md`.
 
 ## Question
 
@@ -80,6 +83,12 @@ deadline with nothing after it?
    - the walk test: assuming the worst from every row, an issue reaches an owner card, the owner's own stop or
      a limited hold with a named release; anything else fails the build (`usage.md`);
    - one regression test per bug, through a real drive pass, asserting the row and the hold.
+8. **New behaviour is a row, a code file or an action's own file, never a line in `drive.rs`.** A new step of
+   an issue is a row in `crates/core/flow/`. A new "not yet" is a file in `crates/core/flow/code/`. A new effect
+   is an `Action` whose code is a file of its own, called from its arm in `flow::act`. `drive.rs` takes the
+   pass and walks the board (`usage.md`) and learns nothing new. Check: its size baseline (2,133 lines, `pass`
+   363), which a PR that touches the file must lower; slice 6 puts a cap in the baseline's place (the last
+   section).
 
 ## Escalation: what happens when a deadline passes
 
@@ -97,7 +106,8 @@ Who can end the wait decides it (`boundaries.md` has the chart).
 | a rate limit | its reset | `stall_minutes` after it | respawn, then the ladder |
 | CI not started or running | CI | `ci_start_minutes`, `ci_stuck_minutes` | unstick, a fix round, then the ladder |
 | a lane's `turn blocked`; a final refusal; three failed tries of an action that is no start | a person | none | the ladder now: the orchestrator once, then one owner card |
-| an open owner card; `parked`; a paused fleet | the owner | none | a reminder for the card; nothing else |
+| an open owner card (#2220's adopt-or-ignore and #2158's promote-or-drop too); `parked`; a paused fleet | the owner | none | a reminder for the card; nothing else |
+| a spike's time box (#2158) | the lane ends its turn | the time box | the promote-or-drop ask, once |
 | the issue is already fixed or a duplicate (#2203) | the lane: `done --no-change --dup` | none | closed; no step is left |
 
 So a lane ends a turn with the verb that says which case it is: `turn waiting --on` clears by itself, `turn
@@ -126,6 +136,23 @@ blocked` needs a person, `done --no-change --dup` is finished.
   #2064, #2042 and #2083 assert the row and the hold."
 - In place of "slot holders counted from `in_flight`": "a serial group's holders are counted from `in_flight`;
   start capacity is the scheduler's."
+- "`jobs::run` files, queues and kicks the issue: a job lane's first start is its `queued/start` step's, like
+  any other. `crates/core/src/drive.rs` gains no line."
+
+The epic is #2233: #2232, #2085, #2166, #2227, #2064, #2042 and #2083. #2129 is closed.
+
+## The rethink's new behaviour
+
+The owner's amendment: each goes in as rows and code files. None is in the epic; each gains one spec line.
+
+| Issue | Goes in as | Its step, deadline and exit | The line it gains |
+|---|---|---|---|
+| #2220 PR adoption | the first part of the `start` action on `queued/start`, in a file of its own; one code file, `PR_ADOPT` | Looked up before a slot is asked for, once per issue (`pr-adopted` or `pr-ignored` on the log ends it). One linked PR by the owner or an agent: adopted, and the start goes on, on its branch. Another author's PR, or two matches: a hold on the owner, released by the card's answer ([adopt] [ignore]), with the card's reminder. It takes no slot and spends no start | "Adoption is the first part of the start action (`docs/architecture/drive-state/`), in a file of its own, before a start slot is taken. Another author's PR, or more than one match, is the hold `PR_ADOPT` (one code file; release: the owner's answer): the issue's line names the PR and its author, no slot is held and no start is counted. No line in `drive.rs`." |
+| #2158 the spike | rows of its own, in a file under `crates/core/flow/issue/`; its lane's start is a start like any other | While the lane runs: the lane's move, the deadline is the time box, the exit is the action that files the promote-or-drop ask (a lane that ends early makes it due at once). Then the owner's answer is the release; promote and drop are that answer's `apply-decision` | "Its ADR builds on `docs/architecture/drive-state/`: a running spike is a flow-table row whose deadline is the time box and whose exit is the action that files the one promote-or-drop ask. Its lane starts with a slot from `schedule::admit` and the one start count. No timer of its own and no line in `drive.rs`; impl is blocked on #2085, since a row acts only after the cut-over." |
+| #2229 the job role | no row: an upkeep issue's `queued/start`, with the role `job` | the start count's key is the issue and the role, so every upkeep issue counts under `job`: backoff, one repair, the quiet hold, never a card | "An upkeep issue's lane starts by its `queued/start` step with the role `job`. Its failed starts are in the one start count per issue and role (`docs/architecture/drive-state/shapes.md`); a job keeps no count, retry or hold of its own." |
+
+What #2158's own ADR still decides: its role, its state's name, its host, the time box's `[limits]` key and what
+the lane is told when the box ends. A spike opens no PR, so #2227's churn guard never holds it.
 
 ## What the four mid-review PRs keep
 
@@ -160,9 +187,9 @@ They land as they are. At cut-over (#2085):
 
 ## Order
 
-1. Now: #2219, #2205, #2202, #2203 as they are. #2129 closed with its evidence.
+1. Now: #2219, #2205, #2202, #2203 as they are. #2129 is closed with its evidence.
 2. #1962, the live view's cut-over, as it is.
-3. **The shadow slice (new issue).** `Step` with `now`, `deadline`, `exit`; `Hold` and `Release`; the code
+3. **The shadow slice, #2232.** `Step` with `now`, `deadline`, `exit`; `Hold` and `Release`; the code
    folder, `outcomes.toml` deleted; the start count in `flow::episode`, called by `respawn::guard` too so
    there is one; `flow::board`, which plans from steps beside today's admission and logs a `flow-disagree`
    where the two differ; `Turn::Waiting`, `build/waiting-on`, `await-target`, `repair`; `row-held` marked
@@ -172,15 +199,19 @@ They land as they are. At cut-over (#2085):
 5. #2085 amended: the cut-over. Closes #2064, #2042, #2083.
 6. Slice 6 of the flow-table ADR, as planned, with those three added to its list.
 
-## Open questions for the owner
+Beside the epic: #2229 any time. #2220 after #2232, so that its hold is a code file; it needs no cut-over,
+because the old start path and the start action call the same adoption file. #2158's architect lane any time;
+its impl after #2085.
 
-1. **No alert per held start.** #2064 asks for one `stall` alert or card when a restart has not started after
-   `stall_minutes`. Under the model the issue's line names its holder, and the holder (the host) gets the one
-   card after `host_wait_minutes`. That is #1997's rule and `starts-down`'s. Recommend: accept. The
-   alternative, an alert per held issue, brings back the cards #2042 reports.
-2. **The shadow slice as its own issue.** Recommend: the orchestrator files it on approve, queued after #1962,
-   blocking #2085, with three days in shadow before #2085's report is taken. The alternative is to fold it
-   into #2085: one larger PR whose shadow report predates the shapes it cuts over to.
+## Decided by the owner (q4942, 2026-12-03)
+
+1. **No alert per held start: accepted.** #2064's `stall` alert per restart is dropped. The issue's line names
+   its holder, and the holder (the host) gets the one card after `host_wait_minutes`: #1997's rule and
+   `starts-down`'s.
+2. **The shadow slice is its own issue: accepted.** It is #2232, queued after #1962 and blocking #2085, with
+   three days in shadow before #2085's report is taken.
+3. **New behaviour never goes in `drive.rs`** (decision 8), and #2220, #2158 and #2229 fit as the table above says.
+4. **The children are one epic**, #2233.
 
 ## `.drover/arch.toml` lines
 
@@ -212,3 +243,15 @@ reason = "#2228: only flow::board and schedule::admit plan the start slots (star
 
 `respawn.rs` and `pending.rs` are frozen by #2085 as the flow-table ADR already says; #2085 adds
 `"crates/core/src/drive/retry.rs"` to that `frozen` list.
+
+`crates/core/src/drive.rs` stays in `shared`. Until slice 6 its entries in `.drover/arch-baseline.txt`
+(`drive.rs 2133`, `drive.rs:pass 363`) are decision 8's check: a PR that touches the file must lower them, so
+the file only shrinks. Slice 6 deletes the pass body, which takes the file under the general cap and
+its entries out of the baseline, so the same PR adds a cap of the file's own, as `serve/screens/mod.rs` has
+(#1911):
+
+```toml
+[[size]]
+paths = ["crates/core/src/drive.rs"]
+max_file_lines = N   # N: the file's line count after slice 6's delete, rounded up to the next 50
+```

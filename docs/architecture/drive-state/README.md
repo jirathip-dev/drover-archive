@@ -2,20 +2,21 @@
 
 ## Summary
 
-Decision: the flow table owns each open issue's one current step. The start scheduler only shares out start slots among the steps that need one, and the live view is the sample both read. A step cannot be built without a deadline and an exit: at the deadline drive retries, hands the issue up (its orchestrator once, then one owner card) or holds it with a named release. What clears by itself (a slot, a host, another issue, a release, CI, a backoff) is a hold and never the issue's own owner card. A failed start is never a card.
-Slices: none in this issue, whose PR is this folder. The work lands in the children, in this order: #2219, #2205, #2202 and #2203 as they are; #1962; one new shadow slice (the step's new shape, the holds, the start count, the scheduler fed from steps); then #2085 amended, which closes #2064, #2042 and #2083. #2227 and #2166 keep their specs, a line or two amended. #2129 closes now: it is already fixed.
-Open questions: (1) a start that is held gets no alert of its own; the host that holds it gets one card: accept (it changes #2064's last AC line)? (2) file the shadow slice as a new issue that blocks #2085, three days in shadow before the cut-over: accept?
+Decision: the flow table owns each open issue's one current step. The start scheduler only shares out start slots among the steps that need one, and the live view is the sample both read. A step cannot be built without a deadline and an exit: at the deadline drive retries, hands the issue up (its orchestrator once, then one owner card) or holds it with a named release. What clears by itself (a slot, a host, another issue, a release, CI, a backoff) is a hold and never the issue's own owner card. A failed start is never a card. New drive behaviour is a flow-table row, a code file or an action's own file, never a line in the drive file.
+Slices: none in this issue, whose PR is this folder. The work lands in the children, filed as one epic (#2233), in this order: #2219, #2205, #2202 and #2203 as they are; #1962; the shadow slice #2232 (the step's new shape, the holds, the start count, the scheduler fed from steps); then #2085 amended, which closes #2064, #2042 and #2083. #2227 and #2166 keep their specs, a line or two amended. #2129 is closed: it was already fixed. Outside the epic, #2220 (PR adoption), #2158 (the spike) and #2229 (the job role) each gain one line that fits them to the model.
+Open questions: none. The owner accepted both on approve (2026-12-03): a held start gets no alert of its own, and the shadow slice is its own issue.
 
 ## Read in this order
 
 | File | What |
 |---|---|
-| `usage.md` | how the callers read: drive's pass, the spawn arm, `drover waiting`'s lines, a new code file, a bug as a test, the walk test |
-| `adr.md` | the question, where it stands, options, decision, the escalation table, each child's verdict and amended line, what the four mid-review PRs keep, the order, the questions, the `.drover/arch.toml` lines |
+| `usage.md` | how the callers read: drive's pass, the spawn arm, `drover waiting`'s lines, a new code file, new behaviour as a row or a file, a bug as a test, the walk test |
+| `adr.md` | the question, where it stands, options, decision, the escalation table, each child's verdict and amended line, how #2220, #2158 and #2229 fit, what the four mid-review PRs keep, the order, what the owner decided, the `.drover/arch.toml` lines |
 | `shapes.md` | `Step`, `Hold`, `Release`, the code files, the start count, what the scheduler takes and gives |
 | `boundaries.md` | which module may call which; a step's life; what happens at a deadline |
 
-It amends `docs/architecture/flow-table/`. What this folder does not name there stays.
+Approved by the owner on 2026-12-03 (decision q4942) with one amendment, folded in. It amends
+`docs/architecture/flow-table/`. What this folder does not name there stays.
 
 ## The design on one screen
 
@@ -44,24 +45,32 @@ It amends `docs/architecture/flow-table/`. What this folder does not name there 
 | A held issue shows `no waiting line`, an answered ask or `nothing to do (queued)` | every line says what is due, until when, and what then |
 | A card per issue for a busy host; a card for a wait that clears by itself | one card per host; a lane's `turn waiting --on` is a hold with a 24 h limit |
 | The same refusal logged every pass | logged once, when the hold begins or changes |
+| New drive behaviour is more lines in `drive.rs`'s pass | a row, a code file or an action's own file; `drive.rs` may only shrink |
 
 ## The children at a glance
 
 | Issue | Verdict |
 |---|---|
 | #2219, #2205, #2202, #2203 | land as they are; `adr.md` names what each keeps |
-| #2085 | amend: five lines; blocked on the new shadow slice |
+| #2232 | the shadow slice, filed on approve; blocks #2085 |
+| #2085 | amend: six lines; blocked on #2232 |
 | #2166 | amend: one line (the score ranks steps; `drover next` reads the plan) |
 | #2227 | amend: two lines (counts running lanes from the lane fact; the churn guard is one code file) |
 | #2064, #2042, #2083 | no fix of their own: the model removes each; close with #2085, one line of each amended |
-| #2129 | close now: fixed by #2033 |
+| #2129 | closed: fixed by #2033 |
 
-## Open questions
+Those but the first row and the last are the epic #2233. Outside it, one line each:
 
-1. **No alert per held start.** #2064 asks for one `stall` alert or card when a restart has not started after
-   `stall_minutes`. Under the model the issue's line names its holder, and the holder (the host) gets the one
-   card after `host_wait_minutes`. That is #1997's rule and `starts-down`'s. Recommended: accept. The
-   alternative, an alert per held issue, brings back the cards #2042 reports.
-2. **The shadow slice as its own issue.** Recommended: the orchestrator files it on approve, queued after
-   #1962, blocking #2085, with three days in shadow before #2085's report is taken. The alternative is to fold
-   it into #2085: one larger PR whose shadow report predates the shapes it cuts over to.
+| Issue | How it fits |
+|---|---|
+| #2220 PR adoption | the first part of the start action, in its own file; another author's PR is a hold on the owner (`PR_ADOPT`), with no slot taken and no start counted |
+| #2158 the spike | a row: its deadline is the time box, its exit the promote-or-drop ask; impl after #2085 |
+| #2229 the job role | an upkeep issue's start is `queued/start` with the role `job`, in the same start count |
+
+## Decided by the owner (q4942, 2026-12-03)
+
+1. **No alert per held start: accepted.** The issue's line names its holder; the host that holds it gets the one
+   card after `host_wait_minutes`. #2064's last AC line changes.
+2. **The shadow slice is its own issue: accepted.** #2232, three days in shadow before #2085's report is taken.
+3. **New behaviour is a row, a code file or an action's own file, never a line in `drive.rs`.**
+4. **The children are one epic**, #2233.
