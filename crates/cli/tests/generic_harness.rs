@@ -30,9 +30,8 @@ fn a_generic_lane_reads_its_pane_answers_by_reply_and_gets_its_own_memory_row() 
     sh.lane(LANE, "blocked", &wt);
     sh.set(LANE, |t| t["labels"]["harness"] = json!("gemini"));
     sh.screen(LANE, MENU);
-    let r = Fake::default()
-        .reply("lsof", &format!("p201\ncgemini\nfcwd\nn{wt}\n"))
-        .reply("ps -axo pid=,rss=", "  201 1048576\n");
+    sh.holds(LANE, 1024);
+    let r = Fake::default();
     let r = sh.on(&r);
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let ck = pair(&s, &c, "", T);

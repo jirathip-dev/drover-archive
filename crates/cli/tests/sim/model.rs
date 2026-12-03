@@ -250,18 +250,6 @@ fn reply(w: &mut World, me: usize, prog: &str, args: &[String]) -> Out {
                 None => err(1, ""),
             }
         }
-        "sysctl" => match a.last().copied() {
-            Some("kern.memorystatus_vm_pressure_level") => ok("1\n"),
-            Some("hw.ncpu") => ok("10\n"),
-            Some("hw.memsize") => ok("68719476736\n"),
-            _ => err(1, "sysctl"),
-        },
-        "iostat" => {
-            let idle = if w.model.load >= 25 { 5 } else { 80 };
-            ok(format!(" us sy id   1m   5m   15m\n 10 10 80  1 1 1\n 50 {} {idle}  1 1 1\n", 95 - idle))
-        }
-        "vmstat" => err(127, "vmstat"),
-        "vm_stat" => ok("Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 400000.\nPages inactive: 400000.\nPages speculative: 0.\nSwapouts: 100.\n"),
         "df" => ok("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 1000000000 100000000 900000000 10% /\n"),
         "date" => err(1, "date"),
         "lsof" => ok(""),
@@ -311,6 +299,14 @@ fn shed(w: &mut World, a: &[&str]) -> Out {
     match *m {
         "account.ls" => ok(json!([{"provider": "claude", "name": "work", "state": "ready"}]).to_string()),
         "script" => err(1, "METHOD_NOT_FOUND"),
+        "machine.stats" => {
+            let busy = if w.model.load >= 25 { 0.95 } else { 0.2 };
+            ok(json!({"at": 0, "load_per_cpu": busy, "mem_pressure_pct": 0, "mem_level": "normal",
+                "mem_free_mb": 12500, "mem_total_mb": 65536, "swap_used_mb": 0, "swap_out_pages": 100, "disk_free_mb": 0,
+                "cpus": 10, "uptime_s": 0, "terminals": {}})
+            .to_string())
+        }
+        "terminal.procs" => ok("[]"),
         "ls" => ok(Value::from(
             w.model
                 .panes

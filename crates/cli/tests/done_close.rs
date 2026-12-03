@@ -25,6 +25,7 @@ fn lane(name: &str, pushed: u64) -> (drover::Ctx, String, FakeShed) {
 
 fn fake(sh: &FakeShed, wt: &str, status: &str, ahead: &str) -> Fake {
     sh.lane(LANE, "done", wt);
+    sh.holds(LANE, 270);
     with(wt, status, ahead)
 }
 
@@ -33,8 +34,6 @@ fn with(wt: &str, status: &str, ahead: &str) -> Fake {
         .reply(&format!("git -C {wt} status --porcelain"), status)
         .reply(&format!("git -C {wt} rev-list --count"), ahead)
         .reply("git -C", "")
-        .reply("lsof", &format!("p201\nc2.1.311\nfcwd\nn{wt}\n"))
-        .reply("ps -axo pid=,rss=", "  201 276480\n")
 }
 
 fn kinds(c: &drover::Ctx, kind: &str) -> Vec<Event> {
@@ -163,7 +162,7 @@ struct Respawned {
 
 impl drover::runner::Runner for Respawned {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
-        if prog == "lsof" {
+        if args.iter().any(|a| a == "status") {
             let sp = json!({"role": "impl", "agent": LANE, "pane": LANE, "worktree": self.wt, "by": "drive"});
             append(&self.state, &Event::new(T, "sendmeter", Some(12), "spawn", sp)).unwrap();
         }

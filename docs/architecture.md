@@ -104,6 +104,29 @@ drover was called `herdsman` (#456). The rename layer is gone (#1560): drover re
 those by hand. Fleet names, lane and worktree names, event kinds and log fields are unchanged: events drover logs
 about itself keep the fleet `herdsman`.
 
+## Target shape
+
+The target the owner set on 2026-12-03 ([#2234](https://github.com/jirathip-dev/drover/issues/2234)), not today's
+code. drover is one personal-only app of 4 parts; best fit of today's modules:
+
+| Part | What | Modules today |
+|---|---|---|
+| Tracker | queue, states, blockers, epics, board; the spec is the GitHub issue text | `queue`, `epic`, `events`, `db`, `pipeline`, `waiting`, `gh` |
+| Threads | threads, asks, cards, handoffs, secret requests | `lib` (asks), `orchestrator`, `card`, `propose`, `secret` |
+| Runner | drive, lanes, review, gates, merge | `drive`, `timer`, `spawn`, `providers/*`, `hook`, `gate`, `check`, `host`, `hosts`, `overlap`, `status`, `runner`, `term` |
+| MCP door | a thin local-only server over `/api/v1` (host or tailnet), for cooee | none yet: `serve` is the `/api/v1` it wraps |
+
+- **Callers:** the owner, the orchestrators, the lanes and cooee (paired once like the phone, with a paired token).
+  No third-party agents, no public API, no OIDC.
+- **Owner-only acts never go through the MCP door:** secrets, config apply, run-card approve, park, merge overrides.
+- **GitHub** holds code, PRs, CI and the public issue text; `gh` is the only Tracker and Forge adapter. A later
+  adapter plugs in behind the Tracker or Forge interface without a rework.
+- **Adapters never read a raw token:** they get credentials through a broker, locally the host keychain and the
+  `gh` login.
+- **cooee** is a separate app, an MCP client of drover, never a drover plugin.
+
+#2234's ADR (folder modules-tracker-forge-mcp under docs/architecture, once it lands) settles the exact boundaries and traits.
+
 ## Module map
 
 Three crates (#264): `crates/core` (every module below but `serve`), `crates/server` (`serve`, over core only) and

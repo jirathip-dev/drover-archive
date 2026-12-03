@@ -138,7 +138,7 @@ has its own job ([below](#housekeeping-and-self-update-1805-557)). No cron neede
 - Linux: `~/.config/systemd/user/dev.drover.tick.{service,timer}`, loaded with
   `systemctl --user enable --now dev.drover.tick.timer`.
 - Its PATH is explicit: the directories of the harness binaries, `gh`, `shed` and drover, then
-  `/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin` (`sysctl` and `vm_stat` live in `/usr/sbin`).
+  `/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin` (`sysctl` lives in `/usr/sbin`).
 - Both streams go to `~/.local/state/drover/tick.log`; the tick empties it past 1 MB.
 - A refusal (`HOST_BUSY`, …) is logged and the tick exits 0. A real error (config, shed missing)
   logs `tick-failed`, which notifiers send at most once an hour. A red SERVICES row (`GET /api/v1/host`)

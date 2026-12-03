@@ -49,16 +49,14 @@ fn fixture_at(name: &str, pressure: &str, idle: u32) -> (drover::Ctx, OnShed) {
         json!({"title": "Herd mode"}).to_string(),
     )
     .unwrap();
-    let r = OnShed::new(
-        Fake::default()
-            .reply(
-                "sysctl -n kern.memorystatus_vm_pressure_level",
-                &format!("{pressure}\n"),
-            )
-            .reply("iostat", &iostat(idle))
-            .reply("sysctl -n hw.ncpu", "10\n")
-            .reply("vm_stat", "Swapouts: 100.\n"),
-    );
+    let r = OnShed::new(Fake::default());
+    let mut host = common::fake_shed::load(f64::from(idle));
+    host["mem_level"] = json!(match pressure {
+        "4" => "critical",
+        "2" => "warn",
+        _ => "normal",
+    });
+    r.1.lock().stats = host;
     for (n, st) in [
         ("sendmeter-impl-12", "working"),
         ("tangelo-impl-7", "blocked"),

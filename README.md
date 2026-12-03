@@ -9,6 +9,14 @@ it through orchestrator threads, in cooee or on the phone page. Setup and detail
 
 ## Scope
 
+drover is one personal-only app of 4 parts: the **Tracker** (queue, states, blockers, epics, board; the issue text,
+the spec, lives on GitHub), **Threads** (threads, asks, cards, handoffs, secret requests), the **Runner** (drive,
+lanes, review, gates, merge) and the **MCP door** (a thin local-only server over `/api/v1`, on the host or tailnet,
+for cooee). Its callers are the owner, the orchestrators, the lanes and cooee (paired once like the phone); owner-only
+acts (secrets, config apply, run-card approve, park, merge overrides) never go through the MCP door. `gh` is the only
+Tracker and Forge adapter, and adapters never read a raw token: they get credentials from the host keychain and the
+`gh` login. The [target shape](docs/architecture.md#target-shape) maps today's modules to the parts.
+
 drover is the autonomous agent workflow plus its `/api/v1`: queue, spawn, hook, drive, check, flow, gate, land,
 events, asks, cards, config propose, the design, architect and judge lanes, host-load admission, the generic
 `[[notify]]` command hook and the screens JSON. It owns policy and each lane's env, its cache env included. Its own
@@ -23,8 +31,10 @@ drover-serve (the page relay, webpush, paired devices) and drover-tui (a termina
   its own.
 - **shed-cloud** owns what a machine has on it (toolchains, sccache, disk) and pool VM lifecycle: drover runs no
   lanes on other hosts and starts no cloud VMs.
-- **cooee** owns chat and its push: personas, chat threads, cooee-only chat features and the sign-in screens that
-  call shed. drover keeps no chat or thread store; drover never calls cooee and cooee never needs drover.
+- **cooee** is a separate app that owns its own chat app, personas, push, cooee-only chat features and the sign-in
+  screens that call shed. It is an MCP client of drover, never a plugin: it reaches drover only through the local MCP
+  door, and drover never calls cooee.
+- No third-party callers or agents, no public API, no OIDC, no Slack, no Linear and no hosted credential broker.
 - **gatekeeper** owns repo gate checks and what passing means; **runners** owns CI runners; **compact** owns history
   rewrite; **farrier** owns timer jobs.
 - Tests stay at most 1x src.
@@ -74,7 +84,8 @@ Shipped on `staging`. Each line names the PR (or file) that proves it.
 
 **API and apps**
 - `/api/v1`: the read and act API every screen uses, pinned by a contract test (#589, #583, #797); [serve health](docs/serve/health.md) (#898).
-- Drover in cooee: drover serves the plugin itself, `cooee-plugin.toml` and `/screens/` JSON blocks (#822).
+- Drover in cooee: cooee reaches drover through the MCP door; until the door replaces it, drover serves
+  `cooee-plugin.toml` and `/screens/` JSON blocks (#822).
 - An orchestrator thread can live in cooee (#690).
 - The lifeboat page at `/api/v1/lifeboat` for when cooee is down (#757).
 - The phone page (`drover serve`) stays: it draws the same `/screens/` JSON cooee draws: Queue, Lanes, Events, the
@@ -89,8 +100,8 @@ Shipped on `staging`. Each line names the PR (or file) that proves it.
 - Every #553 parity row names its test in `docs/parity.md`; CI fails a dropped one without the owner's q-number (#1094).
 - A held port hands over to the installed build; a stale or looping serve alerts (#1081).
 
-**cooee plugin**
-- Shed's lane states on the board and in the plugin (#983); each orchestrator as a cooee chat profile (#1057); run
+**cooee (through the MCP door; `cooee-plugin.toml` stays until the door replaces it)**
+- Shed's lane states on the board and in cooee (#983); each orchestrator as a cooee chat profile (#1057); run
   cards, config proposals and secret requests in a cooee chat (#1066).
 
 **Merge, history and rules**

@@ -416,11 +416,11 @@ fn unpaired_viewers_see_no_pane_text() {
 fn the_sampler_thread_fills_the_host() {
     let c = ctx(&tmpdir("sampler"), CONFIG);
     let sh = FakeShed::new();
+    sh.lock().stats = common::fake_shed::load(100.0);
+    sh.lock().stats["mem_level"] = json!("critical");
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = l.local_addr().unwrap();
-    let r = Fake::default()
-        .reply("vm_stat", "Swapouts: 100.\n")
-        .reply("sysctl", "4\n");
+    let r = Fake::default();
     let b = sh.shed();
     std::thread::spawn(move || drover::serve::serve_on(&c, &drover::shed::With(&r, b), l, false));
     let end = Instant::now() + Duration::from_secs(5);

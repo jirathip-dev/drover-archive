@@ -361,8 +361,6 @@ fn a_remote_hosts_clone_gets_the_same_heal() {
     let gone = "4f50d959cad0891493b08636928fbfd2db083ea0";
     let bad = "fatal: bad object refs/remotes/origin/issue-9\nerror: did not send all necessary objects";
     let r = Fake::default()
-        .reply("sysctl -n vm.loadavg", "{ 0.4 1 1 }")
-        .reply("sysctl -n hw.ncpu", "4")
         .reply(&format!("{SSH}'cat' '/proc/loadavg'"), "0.4 1 1 1/9 42")
         .reply(&format!("{SSH}'nproc'"), "4")
         .reply(
@@ -459,8 +457,6 @@ fn a_remote_fetch_racing_another_on_staging_is_retried_and_the_spawn_starts() {
         format!("{SSH}'git' '--no-replace-objects' '-C' '/tmp/does-not-matter/sendmeter' 'fetch' 'origin' '+refs/heads/staging:refs/remotes/origin/staging'");
     let race = "error: fetching ref refs/remotes/origin/staging failed: incorrect old value provided";
     let r = Fake::default()
-        .reply("sysctl -n vm.loadavg", "{ 0.4 1 1 }")
-        .reply("sysctl -n hw.ncpu", "4")
         .reply(&format!("{SSH}'cat' '/proc/loadavg'"), "0.4 1 1 1/9 42")
         .reply(&format!("{SSH}'nproc'"), "4")
         .reply(

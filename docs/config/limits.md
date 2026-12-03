@@ -40,7 +40,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `max_pushes_per_pass` | `3` | push alerts `check` sends a pass before a summary |
 | `max_parallel_spawns` | `6` | concurrent detached spawn kicks on the main host (0: in the pass) |
 | `max_in_flight_total` | `6` | PRs in flight across every fleet before a first start is refused `IN_FLIGHT_CAP` (0: off) |
-| `fleet_priority` | `[]` | fleets in the order a freed `max_in_flight_total` slot goes to; unlisted fleets after, earliest-added queue head first |
+| `fleet_priority` | `[]` | fleets in the order a freed `max_in_flight_total` slot or host start slot goes to; unlisted fleets after, earliest-added queue head first |
 | `start_max` | `2` | lanes starting at once on a remote host that sets no `start_max` |
 | `fleet_start_max` | `2` | lanes one fleet starts at once on one host; past 2 the fleet-weight split shares a host other fleets wait on |
 | `start_release` | `"started"` | a start frees its slot once its harness is up (`started`) or its prompt is confirmed (`confirmed`) |
@@ -65,6 +65,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `ssh_connect_secs` | `10` | every host ssh's `-oConnectTimeout`; the whole `ssh <host> true` probe's retry and `hosts refresh`'s probe |
 | `ssh_quick_secs` | `5` | a maintenance ssh's connect timeout and the `ssh <host> true` probe's; the whole first probe |
 | `ssh_call_secs` | `20` | a remote call in a pass is killed after this long |
+| `cpu_sample_secs` | `5` | a lane's CPU share in `top`, lane-hog and `HOST_BUSY` is the CPU time its processes used between two reads this far apart |
 | `shed_call_secs` | `30` | a call to this host's shed server with no answer this long (past a `wait`'s own timeout) fails instead of blocking |
 | `ssh_sessions` | `8` | remote calls open at once to one host over its shared connection; more wait their turn (under sshd's `MaxSessions`) |
 | `ssh_retry_secs` | `1` | a call the shared connection refused (`Session open refused by peer`) runs again on it after this long, up to 3 times |
