@@ -114,10 +114,13 @@ code. drover is one personal-only app of 4 parts; best fit of today's modules:
 | Tracker | queue, states, blockers, epics, board; the spec is the GitHub issue text | `queue`, `epic`, `events`, `db`, `pipeline`, `waiting`, `gh` |
 | Threads | threads, asks, cards, handoffs, secret requests | `lib` (asks), `orchestrator`, `card`, `propose`, `secret` |
 | Runner | drive, lanes, review, gates, merge | `drive`, `timer`, `spawn`, `providers/*`, `hook`, `gate`, `check`, `host`, `hosts`, `overlap`, `status`, `runner`, `term` |
-| MCP door | a thin local-only server over `/api/v1` (host or tailnet), for cooee | none yet: `serve` is the `/api/v1` it wraps |
+| MCP door | a thin server over `/api/v1` for local and tailnet callers, never on the public internet | none yet: `serve` is the `/api/v1` it wraps |
 
-- **Callers:** the owner, the orchestrators, the lanes and cooee (paired once like the phone, with a paired token).
-  No third-party agents, no public API, no OIDC.
+- **Callers:** the owner, the orchestrators, the lanes, cooee (paired once like the phone, with a paired token) and
+  the owner's own agents: local ones (stdio or localhost) and cloud ones on a host that joins the owner's tailnet (a
+  cloud VM or container running Tailscale), through serve's existing HTTPS. Each agent has its own revocable key and
+  is logged by name. The door is never reachable from the public internet (no Funnel). No third-party agents (the
+  owner's own are not third-party), no public API, no OIDC.
 - **Owner-only acts never go through the MCP door:** secrets, config apply, run-card approve, park, merge overrides.
 - **GitHub** holds code, PRs, CI and the public issue text; `gh` is the only Tracker and Forge adapter. A later
   adapter plugs in behind the Tracker or Forge interface without a rework.
