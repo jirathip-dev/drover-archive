@@ -115,7 +115,7 @@ enum Cmd {
         basis: Option<String>,
     },
     #[command(
-        about = "End a fix round with no new commit: drive reviews the same head again (a CI-only FAIL with green CI merges)"
+        about = "End a fix round with no new commit: drive reviews the same head again (a CI-only FAIL with green CI merges); with --dup, an impl lane closes its already-fixed issue"
     )]
     Done {
         fleet: String,
@@ -123,6 +123,12 @@ enum Cmd {
         #[arg(help = "Why nothing changed (the finding adjudicated away, CI-infra red)")]
         #[arg(long, value_name = "WHY")]
         no_change: String,
+        #[arg(
+            long,
+            value_name = "REF",
+            help = "An impl lane's own issue is already fixed: `#N` (a merged PR or closed issue) or a commit sha on the integration branch; drover closes the issue"
+        )]
+        dup: Option<String>,
     },
     #[command(about = "An impl lane's end of turn, for its own issue; logs `turn-end` and drive acts on it at once")]
     Turn {
@@ -1919,6 +1925,16 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     fleet,
                     issue,
                     no_change,
+                    dup: Some(dup),
+                } => {
+                    let fleet = crate::rename::current(&ctx.state, &fleet);
+                    crate::triage::dup(ctx, &cfg, r, out, (&fleet, issue), (&no_change, &dup))?;
+                }
+                Cmd::Done {
+                    fleet,
+                    issue,
+                    no_change,
+                    dup: None,
                 } => {
                     let fleet = crate::rename::current(&ctx.state, &fleet);
                     cfg.fleet(&fleet)?;
