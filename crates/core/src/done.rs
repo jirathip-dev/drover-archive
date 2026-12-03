@@ -1,7 +1,7 @@
 use crate::config::{Config, Fleet};
 use crate::events::{append, emit, fold, last_spawn, working, Event, Json};
 use crate::hosts::On;
-use crate::runner::{argv, json, Runner};
+use crate::runner::{argv, Runner};
 use crate::Ctx;
 use anyhow::{Context, Result};
 use serde_json::json;
@@ -42,16 +42,7 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
     let (Some(sp), branch) = (last_spawn(&events, &agent), crate::gate::branch_of(Some(&s), n)) else {
         return Ok(None);
     };
-    let fields = [
-        "pr",
-        "view",
-        &branch,
-        "-R",
-        &f.repo,
-        "--json",
-        "body,headRefOid,state,statusCheckRollup",
-    ];
-    let pr = json(r, "gh", &fields).unwrap_or_default();
+    let pr = crate::gh::view(r, f, &branch, "body,headRefOid,state,statusCheckRollup");
     let head = pr.at("headRefOid").as_str().unwrap_or_default().to_string();
     if head.is_empty() || pr.at("state") != "OPEN" || s.reviewed(&head) {
         return Ok(None);

@@ -8,6 +8,10 @@ const COMMITS: &str = "gh pr view issue-12 -R jirathip-dev/sendmeter --json comm
 const DIFF: &str = "gh pr diff issue-12 -R jirathip-dev/sendmeter";
 const PERF: &str = "Perf:\n```\ncargo bench totals\n```\nbefore 41 ms, after 12 ms (3.4x), 5 runs each, spread 2%\n";
 
+fn first(headline: &str) -> String {
+    json!({"commits": [{"messageHeadline": headline, "messageBody": ""}]}).to_string()
+}
+
 fn setup(name: &str, flag: &str) -> (drover::Ctx, std::path::PathBuf) {
     let d = tmpdir(name);
     let c = ctx(&d, CONFIG);
@@ -49,7 +53,7 @@ fn a_perf_pass_needs_a_baseline_commit_and_a_perf_block() {
     let (code, out) = run(&c, &Fake::default(), &["queue", "sendmeter", "ls"]);
     assert!(code == 0 && out.contains("perf"), "{out}");
     let sha = "a".repeat(40);
-    let fake = |first: &str| Fake::default().reply(BRANCH, &sha).reply(COMMITS, first);
+    let fake = |first: &str| Fake::default().reply(BRANCH, &sha).reply(COMMITS, &self::first(first));
     let (code, out, n) = pass(&c, &d, &fake("speed up totals\n"), PERF);
     assert_eq!((code, n), (3, 0), "{out}");
     assert!(
@@ -168,7 +172,7 @@ fn a_perf_block_under_a_heading_or_in_bold_passes() {
     let (c, d) = setup("perf-heading", "--perf");
     let sha = "a".repeat(40);
     let baseline = "baseline: cargo bench totals\nmedian 41 ms over 5 runs\n";
-    let r = Fake::default().reply(BRANCH, &sha).reply(COMMITS, baseline);
+    let r = Fake::default().reply(BRANCH, &sha).reply(COMMITS, &first(baseline));
     for (i, head) in ["## Perf:", "**Perf:**"].into_iter().enumerate() {
         let (code, out, n) = pass(&c, &d, &r, &PERF.replacen("Perf:", head, 1));
         assert_eq!((code, n), (0, i + 1), "{head}: {out}");

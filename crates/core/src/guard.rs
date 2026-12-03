@@ -1,7 +1,7 @@
 use crate::config::Config;
 use crate::events::{emit, fold, last_spawn, working, Event, Json};
 use crate::hosts::On;
-use crate::runner::{argv, json, Runner};
+use crate::runner::{argv, Runner};
 use crate::Ctx;
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -45,16 +45,7 @@ pub fn turn(
         return Ok(None);
     };
     let branch = crate::gate::branch_of(Some(&s), n);
-    let fields = [
-        "pr",
-        "view",
-        &branch,
-        "-R",
-        &f.repo,
-        "--json",
-        "number,headRefOid,state",
-    ];
-    let pr = json(r, "gh", &fields).unwrap_or_default();
+    let pr = crate::gh::view(r, f, &branch, "number,headRefOid,state");
     let head = pr.at("headRefOid").as_str().unwrap_or_default();
     if head.is_empty() || pr.at("state") != "OPEN" || s.reviewed(head) {
         return Ok(None);

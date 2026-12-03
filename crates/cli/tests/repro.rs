@@ -45,7 +45,9 @@ fn verdict(c: &drover::Ctx, d: &std::path::Path, r: &Fake, v: &str, body: &str) 
 }
 
 fn fake(pr_body: &str) -> Fake {
-    Fake::default().reply(PR_BODY, pr_body).reply(BRANCH, &sha())
+    Fake::default()
+        .reply(PR_BODY, &json!({"body": pr_body}).to_string())
+        .reply(BRANCH, &sha())
 }
 
 fn verdicts(c: &drover::Ctx) -> Vec<Event> {

@@ -340,13 +340,28 @@ pub fn pr(ctx: &Ctx, r: &dyn Runner, f: &Fleet, (fleet, issue): (&str, u64), bra
     let open = (!forgot).then(|| snapshot(ctx, r, f, fleet, now)).transpose()?;
     let pr = match open.as_ref().and_then(|o| o.get(branch)) {
         Some(v) => v.clone(),
-        None if forgot || old.at("state") == "OPEN" || old.is_null() && !FORCE.get() => {
-            json(r, "gh", &["pr", "view", branch, "-R", &f.repo, "--json", PR_FIELDS]).unwrap_or_default()
-        }
+        None if forgot || old.at("state") == "OPEN" || old.is_null() && !FORCE.get() => view(r, f, branch, PR_FIELDS),
         None => old,
     };
     store(&p, &json!({"ts": now, "branch": branch, "pr": pr}))?;
     Ok(pr)
+}
+
+/// The newest PR of `branch` as `gh pr view --json fields`, Null when none: by branch, else by its number from REST `pulls?head=`.
+pub fn view(r: &dyn Runner, f: &Fleet, branch: &str, fields: &str) -> Value {
+    let by = |pr: &str| json(r, "gh", &["pr", "view", pr, "-R", &f.repo, "--json", fields]).unwrap_or_default();
+    let pr = by(branch);
+    if !pr.is_null() {
+        return pr;
+    }
+    let owner = f.repo.split_once('/').map_or(f.repo.as_str(), |o| o.0);
+    let path = format!("repos/{}/pulls?head={owner}:{branch}&state=all&per_page=1", f.repo);
+    let num = ok(r, "gh", &["api", &path, "--jq", ".[0].number // empty"]).unwrap_or_default();
+    let num = num.trim();
+    if num.is_empty() {
+        return Value::Null;
+    }
+    by(num)
 }
 
 /// The last cached PR read, however old; never calls `gh` (Null when none).
