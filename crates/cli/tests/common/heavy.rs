@@ -34,6 +34,7 @@ pub fn in_lane(prog: &str, d: &Path) -> Command {
         "DROVER_RULES",
         "DROVER_OUTBOX",
         "DROVER_THREAD",
+        "DROVER_HEAVY_SLOT",
     ] {
         c.env_remove(k);
     }
