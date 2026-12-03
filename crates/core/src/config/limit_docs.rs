@@ -157,6 +157,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "a quiet hold after a failed repaired start is retried this often, else on an issue edit, a new build or the host back",
     ),
     (
+        "wait_max_hours",
+        "a lane's `turn waiting --on` whose target has not cleared this long becomes one owner card naming the target",
+    ),
+    (
         "respawn_per_pass",
         "respawns a drive pass starts, each through admission (a fleet may set its own)",
     ),

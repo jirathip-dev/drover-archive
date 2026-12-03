@@ -27,6 +27,7 @@ use retry::{failed_to_start, stuck_start};
 pub mod due;
 mod stalled;
 mod undriven;
+pub(crate) mod wait;
 
 /// A fleet pass's steps in order (`drive-<fleet>.lock.step` names the running one, `pass-slow` the one its deadline hit) and the `[limits]` keys that time them.
 pub const STEPS: [(&str, &[&str]); 4] = [
@@ -1226,7 +1227,7 @@ fn pass(
     let verdict = |w: &Waiting| w.next_cmd.as_deref().is_some_and(|c| c.starts_with("drover verdict "));
     let merge = |w: &Waiting| w.next_cmd.as_deref().is_some_and(|c| c.starts_with("drover merge "));
     waits.sort_by_key(|(s, w)| (!verdict(w), !merge(w), !rev(w), conflicts.contains_key(&s.issue)));
-    let (mut updated, mut spawns_held): (bool, Code) = (false, None);
+    let (mut updated, mut spawns_held, mut targets): (bool, Code, _) = (false, None, BTreeMap::new());
     for (s, w) in waits
         .iter()
         .filter(|(s, w)| s.fleet == fleet && !s.done() && s.lane.as_ref() == Some(&w.lane))
@@ -1241,7 +1242,12 @@ fn pass(
         }
         let mut pr = gh::cached_pr(ctx, fleet, s.issue);
         crate::land::mark(ctx, Some(r), f, (fleet, s.issue), &events, &mut pr);
-        let ci = gh::ci(&gh::required(pr.at("statusCheckRollup"), f.checks(&pr)));
+        let cancel = gh::cancelled(ctx, cfg, r, out, (fleet, s.issue), &events, &pr)?;
+        let ci = if cancel {
+            "failed"
+        } else {
+            gh::ci(&gh::required(pr.at("statusCheckRollup"), f.checks(&pr)))
+        };
         let gone = gh::missing(ctx, None, cfg, (fleet, s.issue), &events, &pr).filter(|m| w.what.contains(m));
         let n = s.issue.to_string();
         if pr.at("state") == "OPEN" && !queue::serials(&events, f, fleet).is_empty() {
@@ -1304,12 +1310,16 @@ fn pass(
                 cfg,
                 Event::new(ctx.now, fleet, Some(s.issue), "needs-human", d),
             )?;
+        } else if let Some(t) = waiting::open_wait(&events, s).filter(|_| w.what.starts_with(waiting::WAITING_ON)) {
+            wait::check(ctx, cfg, r, out, (&events, &st, &mut targets), (s, &w.lane, t), &pr)?;
         } else if let Some(line) = crate::jobs::empty(cfg, &events, fleet, s.issue)
             .filter(|_| w.who == "drive" && w.what == waiting::LESSON_CLOSE)
         {
             crate::jobs::close(ctx, cfg, r, out, (fleet, s.issue), line)?;
         } else if pickup::stuck(ctx, cfg, out, f, (&events, &agents), (s, w))? {
-        } else if w.who == "drive" && w.next_cmd.is_none() && w.what.starts_with(waiting::CI_RED) {
+        } else if w.who == "drive" && w.next_cmd.is_none() && w.what.starts_with(waiting::CI_RED)
+            || cancel && w.who == "ci" && s.state != "ready"
+        {
             ci_red::ci_red(ctx, cfg, (r, seen), out, (&events, &agents), s, (&pr, None, true))?;
         } else if w.who == "drive" {
             let gone = w.what.split_once(waiting::NO_PUSH);
@@ -1739,7 +1749,7 @@ fn handoff(
         let pr = gh::cached_pr(ctx, fleet, s.issue);
         let head = pr.at("headRefOid").as_str().unwrap_or_default();
         let building = matches!(s.state.split('(').next(), Some("impl" | "fix"));
-        if !building || pr.at("state") != "OPEN" || head.is_empty() {
+        if !building || pr.at("state") != "OPEN" || head.is_empty() || waiting::open_wait(ev, s).is_some() {
             continue;
         }
         let handed = ev
