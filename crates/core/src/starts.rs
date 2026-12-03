@@ -2,7 +2,7 @@ use crate::config::{Config, StartRelease};
 use crate::events::Event;
 use crate::events::{IssueState, States};
 use crate::runner::Runner;
-use crate::schedule::{Candidate, Host, Plan, Refusal, Snapshot};
+use crate::schedule::{Candidate, Decision, Host, Plan, Refusal, Snapshot};
 use crate::{queue, Ctx};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -277,49 +277,63 @@ pub fn snapshot(ctx: &Ctx, cfg: &Config, ev: &[Event], live: &[Event], me: Optio
             s.flight_free.insert(g.clone(), cap.saturating_sub(busy));
         }
         let weight = f.weight.unwrap_or(1).max(1);
-        let going = (live.iter())
-            .filter(|p| p.fleet == *g && p.data.get("first") == Some(&json!(true)))
-            .count();
-        let queued = queue::startable(ev, g)
-            .into_iter()
-            .filter_map(|m| m.parse::<u64>().ok());
-        let queued: Vec<u64> = queued.filter(|m| !leased(g, *m)).collect();
-        for (i, m) in queued.into_iter().enumerate() {
-            s.candidates.push(Candidate {
-                fleet: g.clone(),
-                n: m,
-                first: true,
-                turn: going + i,
-                weight,
-                since: entered(ev, g, m),
-                held: held(ctx, ev, &st, (g, f), m),
-            });
-        }
+        s.candidates.extend(firsts(ctx, (ev, &st, live), (g, f)));
         let rounds = rounds(ctx, cfg, ev, &st, (g, weight)).into_iter();
         s.candidates.extend(rounds.filter(|c| !leased(g, c.n)));
     }
     s.total_free = Some(cfg.limits.max_in_flight_total)
         .filter(|&n| n > 0)
         .map(|cap| cap.saturating_sub(used));
-    let Some(me) = me else { return s };
-    if let Some(c) = s.candidates.iter_mut().find(|c| is_me(&c.fleet, c.n)) {
+    if let Some(me) = me {
+        place_me(ctx, cfg, &mut s, me);
+    }
+    s
+}
+
+fn firsts(
+    ctx: &Ctx,
+    (ev, st, live): (&[Event], &States, &[Event]),
+    (g, f): (&str, &crate::config::Fleet),
+) -> Vec<Candidate> {
+    let weight = f.weight.unwrap_or(1).max(1);
+    let going = (live.iter())
+        .filter(|p| p.fleet == g && p.data.get("first") == Some(&json!(true)))
+        .count();
+    let leased = |m: u64| live.iter().any(|p| p.fleet == g && p.issue == Some(m));
+    let queued = queue::startable(ev, g)
+        .into_iter()
+        .filter_map(|m| m.parse::<u64>().ok())
+        .filter(|m| !leased(*m));
+    (queued.enumerate())
+        .map(|(i, m)| Candidate {
+            fleet: g.into(),
+            n: m,
+            first: true,
+            turn: going + i,
+            weight,
+            since: entered(ev, g, m),
+            held: held(ctx, ev, st, (g, f), m),
+        })
+        .collect()
+}
+
+fn place_me(ctx: &Ctx, cfg: &Config, s: &mut Snapshot, me: (&str, u64, bool)) {
+    if let Some(c) = s.candidates.iter_mut().find(|c| c.fleet == me.0 && c.n == me.1) {
         c.held = None;
         c.first |= me.2;
-        return s;
+        return;
     }
     let weight = cfg.fleet.get(me.0).and_then(|f| f.weight).unwrap_or(1).max(1);
     let turn = s.candidates.iter().filter(|c| c.fleet == me.0 && c.first).count();
-    let (fleet, n, first) = (me.0.into(), me.1, me.2);
     s.candidates.push(Candidate {
-        fleet,
-        n,
-        first,
+        fleet: me.0.into(),
+        n: me.1,
+        first: me.2,
         turn,
         weight,
         since: ctx.now,
         held: None,
     });
-    s
 }
 
 /// The plan over `snapshot`'s view.
@@ -327,8 +341,7 @@ pub fn plan(ctx: &Ctx, cfg: &Config, ev: &[Event], live: &[Event], me: Option<(&
     crate::schedule::plan(&snapshot(ctx, cfg, ev, live, me))
 }
 
-/// The live start leases, read from the state db alone (no runner): what `waiting` and `board` plan with.
-pub fn leased(ctx: &Ctx, ev: &[Event]) -> Vec<Event> {
+pub(crate) fn leased(ctx: &Ctx, ev: &[Event]) -> Vec<Event> {
     let window = ctx.limits().spawn_pending_max_secs;
     let fresh =
         |l: &crate::db::Lease| ctx.now < l.expires_at && ctx.now.saturating_sub(l.at) <= window && !ended(ev, l);
@@ -336,4 +349,37 @@ pub fn leased(ctx: &Ctx, ev: &[Event]) -> Vec<Event> {
         .filter(|l| l.key.ends_with(".pending") && fresh(l))
         .filter_map(|l| serde_json::from_str(&l.data).ok())
         .collect()
+}
+
+pub(crate) fn named(v: String, starting: usize) -> String {
+    let starting = (starting > 0).then(|| format!("{starting} starting"));
+    let v = (!v.is_empty()).then_some(v);
+    v.into_iter().chain(starting).collect::<Vec<_>>().join(", ")
+}
+
+pub(crate) fn total_full(
+    ctx: &Ctx,
+    cfg: &Config,
+    (events, lanes, pending): (&[Event], &crate::events::States, &[Event]),
+    (fleet, issue): (&str, u64),
+) -> Option<String> {
+    let (prs, cap) = crate::queue::total(ctx, events, lanes, cfg)?;
+    (!prs.iter().any(|(f, n)| f == fleet && *n == issue)).then_some(())?;
+    let plan = plan(ctx, cfg, events, pending, Some((fleet, issue, true)));
+    let wait = |d: &Decision| matches!(d, Decision::Wait(w) if w.code == "IN_FLIGHT_CAP");
+    plan.decision(fleet, issue).filter(|d| wait(d))?;
+    let ahead = plan.firsts_ahead(fleet, issue);
+    let starts = pending.iter().filter(|p| p.fleet != fleet || p.issue != Some(issue));
+    let starts = starts.filter(|p| !prs.iter().any(|(f, n)| *f == p.fleet && Some(*n) == p.issue));
+    let starts = starts.count();
+    let go = (!ahead.is_empty()).then(|| {
+        let k = ahead.len();
+        format!("; {k} start(s) in other fleets go first ({})", ahead.join(", "))
+    });
+    Some(format!(
+        "{}/{cap} PRs in flight across fleets ({}){}",
+        prs.len() + starts,
+        named(crate::queue::by_fleet(&prs), starts),
+        go.unwrap_or_default()
+    ))
 }

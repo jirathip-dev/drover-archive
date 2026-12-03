@@ -157,8 +157,7 @@ impl Plan {
         matches!(self.decision(fleet, n), Some(Decision::Admit(_)))
     }
 
-    /// The first starts ranked ahead of `fleet` #`n` that the plan admits, in another fleet.
-    pub fn firsts_ahead(&self, fleet: &str, n: u64) -> Vec<String> {
+    pub(crate) fn firsts_ahead(&self, fleet: &str, n: u64) -> Vec<String> {
         let me = |c: &Candidate| c.fleet == fleet && c.n == n;
         let ahead = self.0.iter().take_while(|c| !me(&c.0));
         ahead
