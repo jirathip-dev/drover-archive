@@ -79,16 +79,18 @@ fn spawn_logs_spawn_started_before_the_harness_starts() {
     let f = fake()
         .reply("which shed", "/opt/shed/bin/shed\n")
         .reply("git -C", "")
-        .reply("shed help run", "--meta <JSON>")
         .reply(
             "shed agents --json",
             r#"[{"id": "claude-acp", "cmd": ["claude-agent-acp"]}]"#,
-        )
-        .once_err("shed run", 1, "claude-agent-acp: command not found");
+        );
+    sh.lock()
+        .run_errors
+        .push_back("claude-agent-acp: command not found".into());
     let r = sh.cli(&f);
     let (code, out) = run(&c, &r, &["spawn", "sendmeter", "12", "impl"]);
     assert_eq!(code, 1, "{out} {:?}", f.calls.borrow());
-    assert!(f.called("shed run --acp"), "the harness start was tried");
+    assert_eq!(sh.all("run").len(), 1, "the harness start was tried");
+    assert!(!sh.has("sendmeter-impl-12"), "{:?}", sh.methods());
     let st = &kinds(&c, "spawn-started")[0];
     assert_eq!(
         (st.str("agent"), st.str("role"), st.str("pane")),
@@ -194,7 +196,7 @@ fn a_stale_head_orphan_review_is_closed_not_recorded() {
     assert!(r.called(&push), "{:?}", r.calls.borrow());
     assert!(sh.called("kill", name) && !sh.has(name), "{:?}", sh.methods());
     assert!(
-        kinds(&c, "verdict").is_empty() && kinds(&c, "spawn").len() == 1,
+        kinds(&c, "verdict").is_empty() && kinds(&c, "spawn").iter().all(|e| e.str("pane") != Some(name)),
         "not recorded, not adopted"
     );
     assert!(
@@ -353,7 +355,10 @@ fn an_orphan_rev_lane_of_the_wrong_round_is_closed() {
         "{out}"
     );
     assert_eq!(kinds(&c, "lane-closed")[0].str("why"), Some("stale-orphan"));
-    assert_eq!(kinds(&c, "spawn").len(), 1, "never adopted");
+    assert!(
+        kinds(&c, "spawn").iter().all(|e| e.str("pane") != Some(name)),
+        "never adopted"
+    );
     assert!(sh.called("kill", name) && !sh.has(name), "{:?}", sh.methods());
 }
 

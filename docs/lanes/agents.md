@@ -10,15 +10,14 @@ agent = "<a shed agent id>"   # no drover code knows the id
 drover reads what it needs from that list (`core::agents`): the installed version and adapter, the install line,
 the program it fronts (the account key, and what rev-is-not-impl compares), whether it takes a model and which efforts.
 A role's own `model` or `effort` the agent does not take is refused `BAD_VALUE` at spawn; `[limits].effort` is
-dropped for it. shed applies the model and effort itself (`shed run --model --effort`).
+dropped for it. shed applies the model and effort itself (the `run` call's `model` and `effort`).
 
 **The guard.** An agent with no drover module is judged: spawn starts it with shed's `judge` policy,
-`shed run --policy judge --judge "<drover> hook --acp" --judge-secs <acp_judge_secs> --env DROVER_LANE=… --env
-DROVER_GUARD=judge …`. shed runs the judge for each permission request and picks a once-only option by its answer.
+one `run` call with `policy` `judge`, `judge` `<drover> hook --acp`, `judge_secs` `<acp_judge_secs>` and `env`
+`DROVER_LANE=…`, `DROVER_GUARD=judge` …. shed runs the judge for each permission request and picks a once-only option by its answer.
 Claude, the one agent with a module and a hook format, stays on its hook until a runtime sets
 `acp_policy = "judge"`; then it runs both (`DROVER_GUARD=both`: judged, its hook format left on only to deny before
-a call). A judged start runs on the main host only. A shed with no judge (`shed help run` lists no `--judge`), or
-a drover path with a space (shed splits the judge command at spaces), refuses `ACP_UNGUARDED`, naming the agent.
+a call). A judged start runs on the main host only. A drover path with a space (shed splits the judge command at spaces), refuses `ACP_UNGUARDED`, naming the agent.
 
 **The test run.** Before an agent version's first judged lane, spawn starts a throwaway judged session in
 `<state>/probe/<agent>/` on the role's account and asks it to run one shell command and write one file; the judge

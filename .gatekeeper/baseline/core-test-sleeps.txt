@@ -136,10 +136,8 @@ crates/cli/tests/orchestrator_adopt.rs: thread::sleep( #1
 crates/cli/tests/orchestrator_cold_start.rs: Instant::now( #1
 crates/cli/tests/orchestrator_cold_start.rs: Instant::now( #2
 crates/cli/tests/orchestrator_cold_start.rs: Instant::now( #3
-crates/cli/tests/orchestrator_cold_start.rs: Instant::now( #4
 crates/cli/tests/orchestrator_cold_start.rs: thread::sleep( #1
 crates/cli/tests/orchestrator_cold_start.rs: thread::sleep( #2
-crates/cli/tests/orchestrator_cold_start.rs: thread::sleep( #3
 crates/cli/tests/overlap.rs: Instant::now( #1
 crates/cli/tests/overloaded.rs: Instant::now( #1
 crates/cli/tests/overloaded.rs: thread::sleep( #1

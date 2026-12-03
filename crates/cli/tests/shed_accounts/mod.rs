@@ -4,8 +4,8 @@ pub fn acct(name: &str, state: &str) -> Value {
     json!({"provider": "claude", "name": name, "state": state})
 }
 
-fn shed_run(f: &Fake) -> Option<String> {
-    f.calls.borrow().iter().find(|c| c.starts_with("shed run")).cloned()
+fn shed_run(b: &FakeShed) -> Option<Value> {
+    b.starts().pop()
 }
 
 #[test]
@@ -18,10 +18,10 @@ fn a_roles_account_rides_its_acp_start_and_the_fleets_covers_the_others() {
     let f = acp_fake(&["echo", "claude-agent-acp"]);
     let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl"]);
     assert_eq!(code, 0, "{out}");
-    let start = shed_run(&f).unwrap();
-    assert!(start.contains(" --account auto --label "), "{start}");
+    let start = shed_run(&b).unwrap();
+    assert_eq!(start["account"], "auto", "{start}");
     assert!(
-        !start.contains("unset CLAUDE_CODE_OAUTH_TOKEN"),
+        !start["cmd"].to_string().contains("unset CLAUDE_CODE_OAUTH_TOKEN"),
         "shed sets the account's login: {start}"
     );
     let ev = drover::events::read(&c.state).unwrap();
@@ -59,7 +59,7 @@ fn a_signed_out_account_holds_its_starts_with_one_alert_whose_sign_in_is_account
         out.contains("new lanes on it wait (`shed account ls` lists the accounts)"),
         "{out}"
     );
-    assert!(shed_run(&f).is_none(), "{:?}", f.calls.borrow());
+    assert!(shed_run(&b).is_none(), "{:?}", f.calls.borrow());
     for _ in 0..2 {
         assert_eq!(run(&c, &b.cli(&Fake::default()), &["check"]).0, 0);
     }
@@ -96,7 +96,7 @@ fn an_account_holding_a_setup_is_refused_acp_unguarded() {
         out.contains("REFUSED ACP_UNGUARDED: claude account work holds a setup (settings.json)"),
         "{out}"
     );
-    assert!(shed_run(&f).is_none());
+    assert!(shed_run(&b).is_none());
 }
 
 #[test]
@@ -113,7 +113,7 @@ fn the_default_account_runs_when_named_and_auto_never_takes_it() {
     let f = acp_fake(&["echo", "claude-agent-acp"]);
     let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl"]);
     assert_eq!(code, 0, "{out}");
-    assert!(shed_run(&f).unwrap().contains(" --account default --label "));
+    assert_eq!(shed_run(&b).unwrap()["account"], "default");
 }
 
 fn rows(c: &drover::Ctx, id: &str) -> Vec<String> {
@@ -141,23 +141,17 @@ fn a_limited_account_gives_each_thread_one_row_starts_no_orchestrator_and_alerts
         let row = "claude account work hit its usage limit until Tue 12:00; your message is kept. New threads will fail too until then.";
         assert_eq!(rows(&c, t), [row], "{t}");
     }
-    assert!(shed_run(&f).is_none(), "no orchestrator starts: {:?}", f.calls.borrow());
+    assert!(shed_run(&b).is_none(), "no orchestrator starts: {:?}", f.calls.borrow());
     for _ in 0..2 {
         assert_eq!(run(&c, &b.cli(&f), &["check"]).0, 0);
     }
     assert_eq!(thread_events(&c, "usage-limit").len(), 1, "one alert for two threads");
-    assert!(shed_run(&f).is_none());
+    assert!(shed_run(&b).is_none());
 
     b.lock().accounts = vec![acct("work", "ready")];
     let f = acp_fake(&["echo", "claude-agent-acp"]);
     assert_eq!(run(&at(&c, reset), &b.cli(&f), &["check"]).0, 0);
-    let starts: Vec<_> = f
-        .calls
-        .borrow()
-        .iter()
-        .filter(|c| c.starts_with("shed run"))
-        .cloned()
-        .collect();
+    let starts = b.starts();
     assert_eq!(starts.len(), 2, "one continue per thread at the reset: {starts:?}");
 }
 
@@ -234,24 +228,24 @@ fn a_message_held_for_a_sign_in_is_delivered_once_when_an_account_is_ready() {
     assert!(!out.contains("the orchestrator waits"), "{out}");
     let row = "claude account work is signed out → sign in (shed account login claude work); your message is kept";
     assert_eq!(rows(&c, "t1"), [row]);
-    assert!(shed_run(&f).is_none());
+    assert!(shed_run(&b).is_none());
     assert_eq!(run(&c, &b.cli(&f), &["check"]).0, 0);
-    assert!(shed_run(&f).is_none(), "still signed out: {:?}", f.calls.borrow());
+    assert!(shed_run(&b).is_none(), "still signed out: {:?}", f.calls.borrow());
 
     b.lock().accounts = vec![acct("work", "ready")];
-    let typed = |f: &Fake| {
-        let calls = f.calls.borrow();
-        let sends = calls
+    let typed = |_: &Fake| {
+        let sends = b.all("send");
+        sends
             .iter()
-            .filter(|c| c.starts_with("shed send") && c.contains("ship the fix"));
-        sends.count()
+            .filter(|p| p["text"].as_str().is_some_and(|t| t.contains("ship the fix")))
+            .count()
     };
     let f = acp_fake(&["echo", "claude-agent-acp"]);
     assert_eq!(run(&c, &b.cli(&f), &["check"]).0, 0);
     assert_eq!(typed(&f), 1, "delivered once: {:?}", f.calls.borrow());
     let f = acp_fake(&["echo", "claude-agent-acp"]);
     assert_eq!(run(&c, &b.cli(&f), &["check"]).0, 0);
-    assert_eq!(typed(&f), 0, "not again: {:?}", f.calls.borrow());
+    assert_eq!(typed(&f), 1, "not again: {:?}", f.calls.borrow());
     assert_eq!(rows(&c, "t1").len(), 2, "one row when it is sent: {:?}", rows(&c, "t1"));
 }
 
@@ -283,7 +277,7 @@ fn a_login_past_its_usage_reserve_holds_new_lanes_naming_the_window_and_its_rese
         ),
         "{out}"
     );
-    assert!(shed_run(&f).is_none(), "{:?}", f.calls.borrow());
+    assert_eq!(b.starts().len(), 1, "only #12's start: {:?}", b.methods());
     assert_eq!(run(&c, &b.cli(&Fake::default()), &["check"]).0, 0);
     assert!(b.has("sendmeter-impl-12"), "the live lane runs on");
     let ev = drover::events::read(&c.state).unwrap();
@@ -314,7 +308,7 @@ fn extra_usage_holds_new_lanes_until_the_owner_allows_it_for_that_window() {
         ),
         "{out}"
     );
-    assert!(shed_run(&f).is_none());
+    assert!(shed_run(&b).is_none());
     for _ in 0..2 {
         assert_eq!(run(&c, &b.cli(&f), &["check"]).0, 0);
     }
@@ -365,14 +359,8 @@ fn a_lane_on_a_signed_out_account_moves_to_a_ready_one_with_its_work_saved_and_t
         .expect("unsaved work pushed to wip/ first");
     assert!(wip.starts_with("wip/sendmeter-impl-12-"), "{wip}");
     assert!(!git(&origin, &["branch", "--list", wip]).is_empty(), "{wip} pushed");
-    let starts: Vec<String> = f
-        .calls
-        .borrow()
-        .iter()
-        .filter(|c| c.starts_with("shed run"))
-        .cloned()
-        .collect();
-    assert!(starts.last().unwrap().contains(" --account jk --label "), "{starts:?}");
+    let starts = b.starts();
+    assert_eq!(starts.last().unwrap()["account"], "jk", "{starts:?}");
     assert_eq!(logged(&c, "spawn").last().unwrap().str("account"), Some("jk"));
 
     for s in [120, 180] {
@@ -397,16 +385,12 @@ fn a_lane_on_a_signed_out_account_moves_to_a_ready_one_with_its_work_saved_and_t
         .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n");
     let (code, out) = run(&later(&c, 200), &b.cli(&f13), &["spawn", "sendmeter", "13", "impl"]);
     assert_eq!(code, 0, "the host takes new lanes on a ready account: {out}");
-    let start = f13
-        .calls
-        .borrow()
-        .iter()
-        .rfind(|c| c.contains("--name sendmeter-impl-13"))
-        .cloned();
-    assert!(
-        start.unwrap().contains(" --account jk --label "),
-        "a new start skips work"
-    );
+    let start = b
+        .starts()
+        .into_iter()
+        .rfind(|p| p["name"] == "sendmeter-impl-13")
+        .unwrap();
+    assert_eq!(start["account"], "jk", "a new start skips work");
 }
 
 #[test]
@@ -459,9 +443,5 @@ fn an_orchestrator_on_a_signed_out_account_resumes_on_a_ready_one() {
     let f = acp_fake(&["echo", "claude-agent-acp"]);
     let (code, out) = run(&later(&c, 180), &b.cli(&f), &["thread", "say", "t1", "and now?"]);
     assert_eq!(code, 0, "{out}");
-    assert!(
-        shed_run(&f).unwrap().contains(" --account jk "),
-        "{:?}",
-        f.calls.borrow()
-    );
+    assert!(shed_run(&b).unwrap()["account"] == "jk", "{:?}", f.calls.borrow());
 }

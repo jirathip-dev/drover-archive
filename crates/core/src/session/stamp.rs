@@ -3,10 +3,10 @@ use crate::config::Config;
 use crate::events::{append, last_spawn, Event, Json};
 use crate::hosts::On;
 use crate::runner::Runner;
+use crate::shed::proto::EventKind;
 use crate::Ctx;
 use anyhow::Result;
 use serde_json::{json, Value};
-use shed_proto::EventKind;
 use std::time::Duration;
 
 /// Lane `agent`'s latest `lane-state` since its last spawn.
@@ -128,7 +128,13 @@ fn gone(
 }
 
 /// One shed event on wire `w` into the log: its pulse, and its lane's `lane-state` stamp (an exit or kill is `gone`, with its cause and a crash's last words); whether it stamped.
-pub fn on_event(ctx: &Ctx, cfg: &Config, r: &dyn Runner, w: &crate::shed::Wire, e: &shed_proto::Event) -> Result<bool> {
+pub fn on_event(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    w: &crate::shed::Wire,
+    e: &crate::shed::proto::Event,
+) -> Result<bool> {
     let Some((fleet, issue)) = whose(cfg, &e.labels) else {
         return Ok(false);
     };

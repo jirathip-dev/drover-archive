@@ -14,19 +14,19 @@ fn catalog(cmd: &[&str]) -> String {
     .to_string()
 }
 
-fn judged_fake(help: &str, cmd: &[&str]) -> Fake {
-    judged_on(help, &catalog(cmd))
+fn judged_fake(cmd: &[&str]) -> Fake {
+    judged_on(&catalog(cmd))
 }
 
-fn judged_on(help: &str, agents: &str) -> Fake {
-    spawn_fake()
-        .reply("shed help run", help)
-        .reply("shed agents --json", agents)
-        .reply("shed run", "")
-        .reply("shed send", "")
-        .reply("shed wait", "")
-        .reply("shed rm", "")
-        .reply("shed cancel", "")
+fn judged_on(agents: &str) -> Fake {
+    spawn_fake().reply("shed agents --json", agents)
+}
+
+fn probes(b: &FakeShed) -> usize {
+    b.all("run")
+        .iter()
+        .filter(|p| p["name"] == "drover-probe-fake-acp")
+        .count()
 }
 
 fn log(c: &drover::Ctx) -> String {
@@ -40,8 +40,6 @@ fn ready(b: &FakeShed) {
         .push(json!({"provider": "fake", "name": "work", "state": "ready"}));
 }
 
-const JUDGE: &str = "--meta <JSON>\n--judge <CMD>";
-
 fn stamp(c: &drover::Ctx, verdict: &str) {
     let d = json!({"acp": "fake-acp", "version": "1.0.0", "verdict": verdict, "why": "test"});
     drover::events::append(&c.state, &Event::new(c.now, "drover", None, "agent-guard", d)).unwrap();
@@ -53,25 +51,36 @@ fn a_role_on_an_agent_drover_has_no_module_for_spawns_judged() {
     ready(&b);
     let c = acp_ctx("acp-judged", &judged_config(&b.sock));
     stamp(&c, "guarded");
-    let f = judged_fake(JUDGE, &["env"]);
+    let f = judged_fake(&["env"]);
     let cli = b.cli(&f);
     let (code, out) = run(&c, &cli, &["spawn", "sendmeter", "12", "impl"]);
     assert_eq!(code, 0, "{out}");
-    let calls = f.calls.borrow();
-    let start = calls.iter().find(|c| c.starts_with("shed run")).unwrap();
+    let start = b.started();
     let exe = std::fs::canonicalize(&c.exe).unwrap();
-    for w in [
-        "--acp fake-acp ".to_string(),
-        "--policy judge ".into(),
-        format!("--judge {} hook --acp --judge-secs 30 ", exe.display()),
-        "--env DROVER_LANE=sendmeter:12:impl ".into(),
-        "--env DROVER_GUARD=judge ".into(),
-        "--model opus ".into(),
-    ] {
-        assert!(start.contains(&w), "{w} not in {start}");
-    }
-    assert!(!start.contains(" --meta "), "no Claude session options: {start}");
-    let env = &cli.out.borrow()[0];
+    assert_eq!(
+        (
+            &start["acp"],
+            &start["policy"],
+            &start["judge"],
+            &start["judge_secs"],
+            &start["model"]
+        ),
+        (
+            &json!("fake-acp"),
+            &json!("judge"),
+            &json!([exe, "hook", "--acp"]),
+            &json!(30),
+            &json!("opus")
+        ),
+        "{start}"
+    );
+    assert_eq!(
+        (&start["env"]["DROVER_LANE"], &start["env"]["DROVER_GUARD"]),
+        (&json!("sendmeter:12:impl"), &json!("judge")),
+        "{start}"
+    );
+    assert!(start.get("meta").is_none(), "no Claude session options: {start}");
+    let env = &cli.out()[0];
     assert!(
         env.contains("DROVER_LANE=sendmeter:12:impl") && env.contains("DROVER_GUARD=judge"),
         "{env}"
@@ -88,21 +97,14 @@ fn a_role_on_an_agent_drover_has_no_module_for_spawns_judged() {
 }
 
 #[test]
-fn a_judged_agent_without_a_judging_shed_or_with_a_bad_value_is_refused() {
+fn a_judged_agent_with_a_bad_value_is_refused() {
     let b = FakeShed::new();
     ready(&b);
     let c = acp_ctx("acp-judged-old", &judged_config(&b.sock));
     stamp(&c, "guarded");
-    let f = judged_fake("--meta <JSON>", &["env"]);
-    let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl"]);
-    assert!(
-        code == 3 && out.contains("REFUSED ACP_UNGUARDED") && out.contains("fake-acp"),
-        "{out}"
-    );
-    assert!(out.contains("no judge policy"), "{out}");
     let cfg = judged_config(&b.sock).replace("agent = \"fake-acp\"", "agent = \"fake-acp\"\neffort = \"low\"");
     let c = acp_ctx("acp-judged-effort", &cfg);
-    let f = judged_fake(JUDGE, &["env"]);
+    let f = judged_fake(&["env"]);
     let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl"]);
     assert!(
         code == 3 && out.contains("REFUSED BAD_VALUE") && out.contains("effort \"low\""),
@@ -134,7 +136,8 @@ fn the_test_run_lets_only_an_agent_that_asks_first_start() {
         let b = FakeShed::new();
         ready(&b);
         let c = acp_ctx(name, &judged_config(&b.sock));
-        let f = judged_fake(JUDGE, &["sh", "-c", script]);
+        let f = judged_fake(&["sh", "-c", script]);
+        let before = probes(&b);
         let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl"]);
         let log = log(&c);
         let stamp = log
@@ -157,13 +160,7 @@ fn the_test_run_lets_only_an_agent_that_asks_first_start() {
                     again == 3 && out2.contains(v),
                     "{name}: the stamp refuses at once: {out2}"
                 );
-                let runs = f
-                    .calls
-                    .borrow()
-                    .iter()
-                    .filter(|c| c.contains("drover-probe-fake-acp --cwd"))
-                    .count();
-                assert_eq!(runs, 1, "{name}: one test run per agent version");
+                assert_eq!(probes(&b) - before, 1, "{name}: one test run per agent version");
             }
         }
     }
@@ -183,11 +180,7 @@ fn a_rev_on_the_impls_program_is_refused_at_spawn() {
     let c = acp_ctx("acp-same-vendor", &cfg);
     let agents =
         json!([{"id": "claude-acp", "provider": {"agent": "claude"}, "installed": {"version": "1", "cmd": ["env"]}}]);
-    let f = spawn_fake()
-        .reply("shed help run", "--meta <JSON>")
-        .reply("shed agents --json", &agents.to_string())
-        .reply("shed run", "")
-        .reply("shed send", "");
+    let f = spawn_fake().reply("shed agents --json", &agents.to_string());
     let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "rev", "--dry-run"]);
     assert!(
         code == 3 && out.contains("REVIEW_SAME_PROVIDER") && out.contains("claude"),
@@ -256,16 +249,13 @@ fn the_follower_tells_a_judged_lane_its_refusals_once_and_stops_one_that_acts_un
     drover::events::append(&c.state, &Event::new(c.now, "sendmeter", Some(12), "spawn", sp)).unwrap();
     std::fs::write(c.state.with_file_name("turn-sendmeter-12-impl"), "turn").unwrap();
     let cfg = drover::config::Config::load(&c.config).unwrap();
-    let f = Fake::default()
-        .reply("shed send", "")
-        .reply("git -C", "")
-        .reply("shed kill", "")
-        .reply("shed rm", "");
+    let f = Fake::default().reply("git -C", "");
+    b.lane(lane, "working", &wt.to_string_lossy());
     let wire = b.shed().wire;
     let r = OnShed(f, b);
     drover::session::stamp::intake(&c, &cfg, &r, &wire).unwrap();
     let calls = r.0.calls.borrow();
-    let sends: Vec<_> = calls.iter().filter(|c| c.starts_with("shed send")).collect();
+    let sends = r.1.sent(lane);
     assert_eq!(
         sends.len(),
         2,
@@ -335,15 +325,10 @@ fn the_test_run_reads_the_execute_keys_shed_lists_for_the_agent() {
     ready(&b);
     let c = acp_ctx("acp-probe-keys", &judged_config(&b.sock));
     let spawn = |agents: &str, issue: &str| {
-        let f = judged_on(JUDGE, agents);
+        let f = judged_on(agents);
+        let before = probes(&b);
         let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", issue, "impl"]);
-        let runs = f
-            .calls
-            .borrow()
-            .iter()
-            .filter(|c| c.contains("drover-probe-fake-acp --cwd"))
-            .count();
-        (code, out, runs)
+        (code, out, probes(&b) - before)
     };
     let (code, out, runs) = spawn(&antigravity, "12");
     assert!(code == 0 && runs == 1, "listed keys read the call: {code} {runs} {out}");
@@ -361,7 +346,7 @@ fn the_test_run_reads_the_execute_keys_shed_lists_for_the_agent() {
     let b = FakeShed::new();
     ready(&b);
     let c = acp_ctx("acp-probe-no-keys", &judged_config(&b.sock));
-    let f = judged_fake(JUDGE, &["sh", "-c", &script]);
+    let f = judged_fake(&["sh", "-c", &script]);
     let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl"]);
     assert!(
         code == 3 && out.contains("REFUSED ACP_UNGUARDED") && out.contains("unreadable"),

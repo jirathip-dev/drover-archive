@@ -320,10 +320,7 @@ fn a_remote_lane_runs_every_command_on_its_host() {
         !sent.iter().any(|t| t.contains("OAUTH_TOKEN=") || t.contains(token)),
         "token typed: {sent:?}"
     );
-    let start = calls
-        .iter()
-        .find(|c| c.starts_with(&format!("{SSH}'shed' 'run' '--acp'")))
-        .unwrap();
+    let start = bazzite.started().to_string();
     assert!(
         !start.contains("DROVER_ACCOUNT") && !start.contains("CLAUDE_CONFIG_DIR"),
         "{start}"
@@ -841,7 +838,7 @@ fn a_remote_dry_run_prints_the_argv_the_spawn_sends() {
             w.join(" ").replace("<pane>", "w9:p1")
         })
         .collect();
-    let all = cmds.join("\n");
+    let all = format!("{}\n{}", cmds.join("\n"), pj["shed"]);
     assert!(!all.contains("OAUTH_TOKEN=") && !all.contains(token), "{all}");
     assert!(pj.get("account").is_none() && pj["machine"] == "bazzite", "{pj}");
     assert!(!all.contains(&format!("{mine}/")), "main host's home: {all}");
@@ -849,20 +846,23 @@ fn a_remote_dry_run_prints_the_argv_the_spawn_sends() {
         all.contains("'git' '--no-replace-objects' '-C' '/home/me/src/sendmeter' 'worktree' 'add' '-b' 'issue-12'"),
         "{all}"
     );
-    let typed = all.replace("'\\''", "'");
-    assert!(typed.contains("TOOLS='/home/me/bin'"), "{all}");
+    let (planned, brief) = (&pj["shed"][0], json!({"name": IMPL, "text": "<the brief>"}));
+    assert_eq!(
+        (&planned["call"], &planned["machine"]),
+        (&json!("run"), &json!("bazzite"))
+    );
+    let line = planned["params"]["cmd"][2].as_str().unwrap();
+    assert!(line.contains("TOOLS='/home/me/bin'"), "{planned}");
     assert!(
         cmds[0].starts_with(&format!("{SSH}{GIT} '-C' '/home/me/src/sendmeter' 'fetch'")),
         "{all}"
     );
     assert!(cmds[1..].iter().all(|c| c.starts_with(SSH)), "{all}");
     assert!(
-        cmds.iter()
-            .any(|c| c.starts_with(&format!("{SSH}'shed' 'run' '--acp' "))),
-        "{all}"
+        !cmds.iter().any(|c| c.contains("'shed' 'run'")),
+        "no shed command line: {all}"
     );
-    let brief = format!("{SSH}'shed' 'send' '{IMPL}' ");
-    assert_eq!(cmds.last(), Some(&format!("{brief}'<the brief>'")), "{all}");
+    assert_eq!(pj["shed"][1]["params"], brief, "{all}");
     let verify = format!("{SSH}{GIT} '-C' '/home/me/src/sendmeter' 'rev-parse' '--verify'");
     let new = drover::runner::Out {
         code: 1,
@@ -873,10 +873,10 @@ fn a_remote_dry_run_prints_the_argv_the_spawn_sends() {
     let (code, out) = run(&c, &r, &args);
     assert_eq!(code, 0, "{out}");
     let sent = f.calls.borrow()[n..].to_vec();
-    for c in &cmds[..cmds.len() - 1] {
+    for c in &cmds {
         assert!(sent.contains(c), "planned but not sent: {c}\nsent: {sent:#?}");
     }
-    assert!(sent.iter().any(|c| c.starts_with(&brief)), "{sent:#?}");
+    assert_eq!(bazzite.started()["cmd"], planned["params"]["cmd"], "sent as planned");
     assert!(bazzite.sent(IMPL).iter().any(|t| t.contains("AC: it works")));
 }
 
@@ -997,25 +997,19 @@ fn a_remote_lane_knows_the_main_host_and_answers_reach_it() {
     );
     let after: Vec<_> = bazzite.lock().seen[seen..]
         .iter()
-        .filter(|(m, _)| ["send", "keys", "wait"].contains(&m.as_str()))
-        .cloned()
+        .filter(|(m, p)| ["send", "keys", "wait"].contains(&m.as_str()) && p["name"] == IMPL)
+        .map(|(m, p)| (m.clone(), p["text"].clone(), p["until"].clone()))
         .collect();
-    assert_eq!(
-        after,
-        [
-            ("send".to_string(), json!({"name": IMPL, "text": "DECISION q1: a"})),
-            (
-                "wait".to_string(),
-                json!({"name": IMPL, "until": ["working", "blocked"], "timeout": 20.0})
-            ),
-        ],
-        "{after:?}"
-    );
+    let (none, until) = (serde_json::Value::Null, json!(["working", "blocked"]));
+    let want = [
+        ("send".into(), json!("DECISION q1: a"), none.clone()),
+        ("wait".into(), none, until),
+    ];
+    assert_eq!(after, want, "{after:?}");
     assert!(!sh.called("send", IMPL) && !sh.called("keys", IMPL));
     let calls = f.calls.borrow();
     let other: Vec<_> = calls.iter().filter(|c| !c.contains("'shed' 'connect'")).collect();
-    assert_eq!(other.len(), 2, "{calls:?}");
-    assert!(f.called(&format!("{SSH}'shed' 'send' '{IMPL}' 'DECISION q1: a'")));
+    assert_eq!(other.len(), 1, "{calls:?}");
     assert!(f.called("sh -c nohup '/opt/drover/bin/drover' kick sendmeter 12 --why answer --now"));
 }
 

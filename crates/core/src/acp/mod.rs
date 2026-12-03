@@ -138,11 +138,8 @@ fn real(path: &str) -> String {
     std::fs::canonicalize(path).map_or(path.into(), |p| p.to_string_lossy().into())
 }
 
-/// Why this host cannot start a judged lane: its shed has no `judge` policy, or drover's own path has a space.
-pub fn ready(ctx: &Ctx, r: &dyn Runner) -> Result<(), String> {
-    if !crate::shed::cli(r, &["help", "run"]).is_ok_and(|o| o.stdout.contains("--judge")) {
-        return Err("this host's shed has no judge policy (`shed run --judge`); update shed".into());
-    }
+/// Why this host cannot start a judged lane: drover's own path has a space.
+pub fn ready(ctx: &Ctx) -> Result<(), String> {
     let exe = real(&ctx.exe);
     if exe.contains(char::is_whitespace) {
         return Err(format!(

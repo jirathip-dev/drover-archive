@@ -3,7 +3,7 @@ use crate::config::Config;
 use crate::gate::refused;
 use crate::providers;
 use crate::runner::{argv, Runner};
-use crate::spawn::{shed_meta, unguarded, Plan, SHED_OLD, UTILITY_EXEC};
+use crate::spawn::{acp_mcp, unguarded, Plan, UTILITY_EXEC};
 use crate::term;
 use crate::Ctx;
 use anyhow::Result;
@@ -23,7 +23,7 @@ pub fn of(
         p.env.insert("DROVER_GUARD".into(), guard.word().into());
     }
     let catalog = crate::agents::Catalog::read(r)?;
-    let (mut acp, agent) = acp_cmd(ctx, r, p, (id, guard, &catalog), remote)?;
+    let (mut acp, agent) = acp_cmd(ctx, p, (id, guard, &catalog), remote)?;
     let f = cfg.fleet(fleet)?;
     if guard == Guard::Judge {
         let own = f.role(role)?;
@@ -46,10 +46,9 @@ pub fn of(
     Ok((acp, agent, guard))
 }
 
-/// An ACP lane's start words for plan `p` on agent `id`, refused `ACP_UNGUARDED` when its guard cannot run here.
+/// An ACP lane's start for plan `p` on agent `id`, refused `ACP_UNGUARDED` when its guard cannot run here.
 pub fn acp_cmd(
     ctx: &Ctx,
-    r: &dyn Runner,
     p: &Plan,
     (id, guard, catalog): (&str, Guard, &crate::agents::Catalog),
     remote: Option<&str>,
@@ -59,13 +58,10 @@ pub fn acp_cmd(
     let why = match guard {
         Guard::Hooked => unguarded(ctx, (&p.profile, p.family, &p.harness), id),
         _ if remote.is_some() => format!("agent {id} is judged, and a judged lane runs on the main host only"),
-        _ => crate::acp::ready(ctx, r).map_or_else(|w| format!("agent {id}: {w}"), |()| String::new()),
+        _ => crate::acp::ready(ctx).map_or_else(|w| format!("agent {id}: {w}"), |()| String::new()),
     };
     if !why.is_empty() {
         return refused("ACP_UNGUARDED", format!("{why}; the lane does not start"));
-    }
-    if !shed_meta(r) {
-        return refused("SHED_OLD", format!("{SHED_OLD}; the lane does not start"));
     }
     let agent = crate::agents::installed(catalog, id)?;
     let cmd = agent.installed.clone().map(|i| i.cmd).unwrap_or_default();
@@ -93,7 +89,7 @@ pub fn acp_cmd(
     });
     let acp = term::Acp {
         cmd: [argv(&["sh", "-c", &line, "sh"]), cmd].concat(),
-        mcp: (meta.is_some() || !p.mcp.is_empty()).then(|| p.mcp_file.clone()),
+        mcp: acp_mcp(p),
         meta,
         awake: p.sources_secrets(),
         account: p.account.clone(),

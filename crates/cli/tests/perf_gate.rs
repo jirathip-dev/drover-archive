@@ -123,7 +123,8 @@ fn seed(dir: &Path) {
 
 fn child(case: &str, dir: &Path) {
     let c = ctx(dir, &config());
-    let r = OnShed::new(Fake::default().reply("git -C", &format!("{} {}\n", "a".repeat(40), NOW - 600)));
+    let host = Fake::default().reply("which shed", "/opt/shed/bin/shed\n");
+    let r = OnShed::new(host.reply("git -C", &format!("{} {}\n", "a".repeat(40), NOW - 600)));
     r.1.attach(&c);
     for n in 1..=LANES {
         let agent = format!("sendmeter-impl-{n}");

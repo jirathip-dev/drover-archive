@@ -1,5 +1,7 @@
+mod chat_acp;
 mod common;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use chat_acp::{shows_working, soon, starts_t1, typed, Typing};
 use common::*;
 use drover::serve::Server;
 use serde_json::{json, Value};
@@ -70,8 +72,6 @@ fn acp() -> Fake {
         .reply("shed send", "")
 }
 
-const START_T1: &str = "shed run --acp claude-acp --policy allow --name orchestrator-t1";
-
 fn leaked() -> &'static FakeShed {
     Box::leak(Box::new(FakeShed::new()))
 }
@@ -97,8 +97,12 @@ fn a_thread_starts_from_the_board_and_a_tapped_choice_types_its_decision_into_th
         res.starts_with("HTTP/1.1 200 OK") && body(&res) == "t1 started\n",
         "{res}"
     );
-    assert!(f.called(START_T1), "{:?}", f.calls.borrow());
+    assert_eq!(starts_t1(&b), 1, "{:?}", b.methods());
     assert!(b.has("orchestrator-t1"));
+    assert!(
+        until(|| log(&c).contains("\"orchestrator-start\"")),
+        "the start's kick ends"
+    );
     let ask = [
         "ask",
         "sendmeter",
@@ -138,11 +142,7 @@ fn a_thread_starts_from_the_board_and_a_tapped_choice_types_its_decision_into_th
         T + 10,
     );
     assert_eq!(body(&res), "answered q1\n", "{res}");
-    assert!(
-        f.called("shed send orchestrator-t1 DECISION q1: small"),
-        "{:?}",
-        f.calls.borrow()
-    );
+    assert!(until(|| typed(&b, "DECISION q1: small")), "{:?}", f.calls.borrow());
     let page = chat(&s, &cookie, T + 20);
     let ask = msgs(&page, "t1").into_iter().find(|m| m["kind"] == "ask").unwrap();
     assert_eq!(
@@ -161,7 +161,7 @@ fn a_thread_starts_from_the_board_and_a_tapped_choice_types_its_decision_into_th
         T + 30,
     );
     assert_eq!(body(&res), "answered q2\n", "{res}");
-    assert!(f.called("shed send orchestrator-t1 DECISION q2: 600 a minute"));
+    assert!(until(|| typed(&b, "DECISION q2: 600 a minute")));
     let page = chat(&s, &cookie, T + 40);
     let q2 = msgs(&page, "t1")
         .into_iter()
@@ -210,10 +210,7 @@ fn an_attached_image_reaches_the_conductor_and_its_reply_file_shows_inline() {
         .join(format!("{T}-IMG_1.PNG"));
     assert_eq!(std::fs::read(&saved).unwrap(), png, "in the conductor's folder");
     assert!(
-        f.called(&format!(
-            "shed send orchestrator-t1 [t1] owner: see this (attached: {})",
-            saved.display()
-        )),
+        until(|| typed(&b, &format!("[t1] owner: see this (attached: {})", saved.display()))),
         "the conductor gets its path: {:?}",
         f.calls.borrow()
     );
@@ -343,9 +340,9 @@ fn a_device_that_is_not_paired_reads_the_thread_but_cannot_write() {
         assert!(res.starts_with("HTTP/1.1 401"), "{b}: {res}");
     }
     assert!(
-        !f.called("shed send") && !f.called("shed run"),
+        b.sent("orchestrator-t1").is_empty() && b.starts().is_empty(),
         "{:?}",
-        f.calls.borrow()
+        b.methods()
     );
 }
 
@@ -369,15 +366,12 @@ fn a_large_attachment_arrives_whole_over_the_socket() {
         "Mozilla/5.0 (iPhone)",
         now,
     );
-    let (go, held) = std::sync::mpsc::channel();
-    let (typed, seen) = std::sync::mpsc::channel();
-    go.send(()).unwrap();
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = l.local_addr().unwrap();
     let c2 = c.clone();
     std::thread::spawn(move || {
         let f = acp();
-        drover::serve::serve_on(&c2, &Held(b.cli(&f), held.into(), typed.into()), l, false)
+        drover::serve::serve_on(&c2, &b.cli(&f), l, false)
     });
     let png: Vec<u8> = (0..600_000u32).map(|i| u8::try_from(i % 253).unwrap()).collect();
     let body = format!("op=say&t=t1&text=big&name=big.png&data={}", url_enc(&B64.encode(&png)));
@@ -394,8 +388,12 @@ fn a_large_attachment_arrives_whole_over_the_socket() {
     let up = c.state.with_file_name("orchestrator").join("t1/uploads");
     let saved = std::fs::read_dir(&up).unwrap().next().unwrap().unwrap().path();
     assert_eq!(std::fs::read(saved).unwrap(), png);
-    let line = seen.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
-    assert!(line.starts_with("shed send orchestrator-t1 "), "{line}");
+    let big = || {
+        b.sent("orchestrator-t1")
+            .iter()
+            .any(|t| t.starts_with("[t1] owner: big"))
+    };
+    assert!(until(big), "{:?}", b.sent("orchestrator-t1"));
 }
 
 #[test]
@@ -447,29 +445,6 @@ const nav = async url => {{
     assert_eq!(got[1], serde_json::json!(["body of /", "cache /", "net /"]), "the page");
 }
 
-struct Held<'a>(
-    common::fake_shed::Cli<'a>,
-    std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
-    std::sync::Mutex<std::sync::mpsc::Sender<String>>,
-);
-impl drover::runner::Runner for Held<'_> {
-    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
-        let typing = prog == "shed" && args[0] == "send";
-        if typing {
-            self.1.lock().unwrap().recv().unwrap();
-        }
-        let out = self.0.run(prog, args);
-        if typing {
-            self.2
-                .lock()
-                .unwrap()
-                .send(format!("{prog} {}", args.join(" ")))
-                .unwrap();
-        }
-        out
-    }
-}
-
 #[test]
 fn a_message_is_answered_once_logged_and_typed_into_the_conductor_after() {
     use std::io::{Read, Write};
@@ -494,15 +469,13 @@ fn a_message_is_answered_once_logged_and_typed_into_the_conductor_after() {
         "Mozilla/5.0 (iPhone)",
         now,
     );
-    let (go, held) = std::sync::mpsc::channel();
-    let (typed, seen) = std::sync::mpsc::channel();
+    b.lock().held = Some("orchestrator-t1".into());
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = l.local_addr().unwrap();
     let c2 = c.clone();
     std::thread::spawn(move || {
         let f = acp();
-        let r = Held(b.cli(&f), held.into(), typed.into());
-        drover::serve::serve_on(&c2, &r, l, false)
+        drover::serve::serve_on(&c2, &b.cli(&f), l, false)
     });
     let body = "op=say&t=t1&text=a+long+message";
     let mut s = std::net::TcpStream::connect(addr).unwrap();
@@ -525,13 +498,11 @@ fn a_message_is_answered_once_logged_and_typed_into_the_conductor_after() {
             .contains("\"from\":\"owner\",\"text\":\"a long message\""),
         "logged"
     );
-    assert!(
-        seen.try_recv().is_err(),
-        "the reply came while the conductor was still not typed into"
-    );
-    go.send(()).unwrap();
-    let line = seen.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
-    assert_eq!(line, "shed send orchestrator-t1 [t1] owner: a long message");
+    let long = || typed(b, "[t1] owner: a long message");
+    assert!(!long(), "the reply came while the conductor was still not typed into");
+    b.lock().held = None;
+    b.moved.notify_all();
+    assert!(until(long), "{:?}", b.sent("orchestrator-t1"));
 }
 
 #[test]
@@ -542,6 +513,9 @@ fn a_failed_delivery_shows_red_with_retry_and_retry_types_it_again() {
         run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Look"]).1,
         "t1\n"
     );
+    b.lock()
+        .run_errors
+        .extend(["shed: no server".to_string(), "shed: no server".to_string()]);
     let down = Fake::default();
     let on = b.on(&down);
     let s = Server::new(&c, &on, Some(ADDR.into()));
@@ -564,22 +538,29 @@ fn a_failed_delivery_shows_red_with_retry_and_retry_types_it_again() {
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let res = req(&s, "POST", "/thread", &format!("op=retry&t=t1&n={n}"), &cookie, T + 10);
     assert_eq!(body(&res), "retrying\n", "{res}");
-    assert!(f.called(START_T1), "{:?}", f.calls.borrow());
+    let hello = || {
+        b.sent("orchestrator-t1")
+            .iter()
+            .any(|l| l.ends_with("[t1] owner: hello"))
+    };
     assert!(
-        f.called("shed send orchestrator-t1 ") && f.calls.borrow().iter().any(|l| l.ends_with("[t1] owner: hello"))
+        until(hello),
+        "{:?} {}",
+        b.methods(),
+        drover::events::jsonl(&c.state).unwrap()
     );
+    assert_eq!(
+        starts_t1(&b),
+        3,
+        "two refused tries, then the retry's: {:?}",
+        b.methods()
+    );
+    assert!(b.has("orchestrator-t1"));
     let log = drover::events::jsonl(&c.state).unwrap();
     assert_eq!(log.matches("\"from\":\"owner\",\"text\":\"hello\"").count(), 1, "{log}");
     let res = req(&s, "POST", "/thread", "op=retry&t=t1&n=1", &cookie, T + 20);
     assert!(body(&res).contains("nothing to retry"), "{res}");
-    b.set("orchestrator-t1", |t| {
-        t["reported"] = serde_json::json!({"state": "working"});
-    });
-    let none = Fake::default();
-    let busy = b.on(&none);
-    let page = chat(&Server::new(&c, &busy, Some(ADDR.into())), &cookie, T + 30);
-    let t1 = thread(&page, "t1");
-    assert_eq!((&t1["state"], &t1["since"]), (&json!("working"), &json!(T)), "{t1}");
+    shows_working(&c, &b, &cookie);
 }
 
 fn long(name: &str, n: u64, now: u64) -> (drover::Ctx, String) {
@@ -691,7 +672,7 @@ fn a_first_message_starts_the_thread_titled_by_its_first_line_and_thread_title_r
         "owner: Grill me on #12\nthe land mode part\n",
         "the conductor gets the message only"
     );
-    assert!(f.called(START_T1), "{:?}", f.calls.borrow());
+    assert_eq!(starts_t1(&b), 1, "{:?}", b.methods());
     let (code, out) = run(&c, &r, &["thread", "title", "t1", "Land mode for #12"]);
     assert_eq!(code, 0, "{out}");
     let t = drover::events::read(&c.state)
@@ -832,7 +813,7 @@ fn archive_stops_the_conductor_and_folds_the_thread_and_restore_resumes_it() {
     let st = starts(&c);
     assert_eq!(st.len(), 2, "{st:?}");
     assert_eq!(st[1], ("shed-acp".to_string(), false), "{st:?}");
-    assert_eq!(f.count(START_T1), 2, "{:?}", f.calls.borrow());
+    assert_eq!(starts_t1(&b), 2, "{:?}", b.methods());
     assert_eq!(run(&c, &cli, &["thread", "archive", "t1"]).0, 0);
     assert_eq!(b.all("kill").len(), 2, "{:?}", b.methods());
     assert_eq!(run(&c, &cli, &["thread", "restore", "t1"]).0, 0);
@@ -942,11 +923,9 @@ fn a_message_with_three_images_delivers_all_three_and_eleven_are_refused() {
     }
     let att: String = saved.iter().map(|p| format!(" (attached: {})", p.display())).collect();
     assert!(
-        f.called(&format!(
-            "shed send orchestrator-t1 [t1] owner: IMG_0.PNG, IMG_1.PNG, IMG_2.PNG{att}"
-        )),
+        until(|| typed(&b, &format!("[t1] owner: IMG_0.PNG, IMG_1.PNG, IMG_2.PNG{att}"))),
         "{:?}",
-        f.calls.borrow()
+        b.sent("orchestrator-t1")
     );
     let got = files(&chat(&s, &cookie, T + 2), "t1");
     for i in 0..3 {
@@ -958,44 +937,19 @@ fn a_message_with_three_images_delivers_all_three_and_eleven_are_refused() {
     let (code, out) = run(&c, &cli, &["thread", "say", "t1", "two", "--file", a, "--file", a]);
     assert_eq!(code, 0, "{out}");
     assert!(
-        f.calls
-            .borrow()
+        b.sent("orchestrator-t1")
             .iter()
-            .any(|l| l.starts_with("shed send orchestrator-t1 ")
-                && l.contains("owner: two (attached: ")
+            .any(|l| l.contains("owner: two (attached: ")
                 && l.contains("-a.png) (attached: ")
                 && l.contains("-2-a.png)")),
         "{:?}",
-        f.calls.borrow()
+        b.sent("orchestrator-t1")
     );
 }
 
 fn working(b: &FakeShed, on: bool) {
     let st = ["idle", "working"][usize::from(on)];
     b.set("orchestrator-t1", |t| t["reported"] = serde_json::json!({"state": st}));
-}
-
-struct Typing<'a>(
-    common::fake_shed::Cli<'a>,
-    &'a FakeShed,
-    std::sync::Mutex<Vec<(String, usize)>>,
-);
-impl Typing<'_> {
-    fn esc(&self) -> usize {
-        let keys = self.1.all("keys");
-        keys.iter()
-            .filter(|k| k["name"] == "orchestrator-t1" && k["keys"] == serde_json::json!(["esc"]))
-            .count()
-    }
-}
-impl drover::runner::Runner for Typing<'_> {
-    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
-        if prog == "shed" && args[0] == "send" {
-            let line = format!("{prog} {}", args.join(" "));
-            self.2.lock().unwrap().push((line, self.esc()));
-        }
-        self.0.run(prog, args)
-    }
 }
 
 fn post_to(addr: &std::net::SocketAddr, cookie: &str, body: &str) -> String {
@@ -1052,15 +1006,16 @@ fn a_queued_message_waits_for_the_turn_to_end_and_steer_interrupts_and_sends_now
     );
     working(b, true);
     let f: &'static Fake = Box::leak(Box::new(acp()));
-    let r: &'static Typing = Box::leak(Box::new(Typing(b.cli(f), b, std::sync::Mutex::default())));
+    let r: &'static Typing = Box::leak(Box::new(Typing(b.cli(f), b)));
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = l.local_addr().unwrap();
     let c2 = c.clone();
     std::thread::spawn(move || drover::serve::serve_on(&c2, r, l, false));
-    let typed = |t: &str| f.called(&format!("shed send orchestrator-t1 [t1] owner: {t}"));
+    let typed = |t: &str| typed(b, &format!("[t1] owner: {t}"));
     for t in ["one", "two", "three"] {
         assert_eq!(post_to(&addr, &cookie, &format!("op=queue&t=t1&text={t}")), "queued\n");
     }
+    let mark = b.mark();
     let ids = queued_ids(&c);
     assert_eq!(
         ids.iter().map(|q| q.1.as_str()).collect::<Vec<_>>(),
@@ -1072,9 +1027,12 @@ fn a_queued_message_waits_for_the_turn_to_end_and_steer_interrupts_and_sends_now
         post_to(&addr, &cookie, &format!("op=unqueue&t=t1&q={}", ids[2].0)),
         "removed\n"
     );
-    assert_eq!(
-        post_to(&addr, &cookie, "op=unqueue&t=t1&q=1"),
-        "error: no such queued message\n"
+    let read = || b.lock().seen[mark..].iter().any(|s| s.0 == "ls");
+    assert!(soon(read), "a tick reads the sessions mid-turn");
+    assert!(
+        !typed("one") && !typed("two"),
+        "typed mid-turn: {:?}",
+        b.sent("orchestrator-t1")
     );
     let on = b.on(r);
     let page = chat(&Server::new(&c, &on, Some(ADDR.into())), &cookie, now);
@@ -1083,11 +1041,13 @@ fn a_queued_message_waits_for_the_turn_to_end_and_steer_interrupts_and_sends_now
         json!([{"q": ids[0].0, "text": "one edited"}, {"q": ids[1].0, "text": "two"}]),
         "{page}"
     );
-    std::thread::sleep(std::time::Duration::from_secs(3));
-    assert!(!typed("one") && !typed("two"), "typed mid-turn: {:?}", f.calls.borrow());
     working(b, false);
-    assert!(until(|| typed("two")), "{:?}", f.calls.borrow());
-    let calls = f.calls.borrow().clone();
+    assert_eq!(
+        post_to(&addr, &cookie, "op=unqueue&t=t1&q=1"),
+        "error: no such queued message\n"
+    );
+    assert!(soon(|| typed("two")), "{:?}", b.sent("orchestrator-t1"));
+    let calls = b.sent("orchestrator-t1");
     let at = |t: &str| calls.iter().position(|c| c.ends_with(&format!("owner: {t}")));
     assert!(
         at("one edited") < at("two") && at("three").is_none() && at("one").is_none(),
@@ -1103,14 +1063,17 @@ fn a_queued_message_waits_for_the_turn_to_end_and_steer_interrupts_and_sends_now
     working(b, true);
     assert_eq!(r.esc(), 0);
     assert_eq!(post_to(&addr, &cookie, "op=steer&t=t1&text=stop+that"), "sent\n");
-    assert!(until(|| typed("stop that")), "{:?}", f.calls.borrow());
-    let seen = r.2.lock().unwrap().clone();
-    let esc = seen.iter().find(|(l, _)| l.ends_with("owner: stop that")).map(|s| s.1);
-    assert_eq!(esc, Some(1), "Esc before the message: {seen:?}");
+    assert!(soon(|| typed("stop that")), "{:?}", b.sent("orchestrator-t1"));
+    assert_eq!(
+        r.esc_before("owner: stop that"),
+        Some(1),
+        "Esc before the message: {:?}",
+        b.methods()
+    );
     assert_eq!(post_to(&addr, &cookie, "op=queue&t=t1&text=four"), "queued\n");
     let four = queued_ids(&c).last().unwrap().0;
     assert_eq!(post_to(&addr, &cookie, &format!("op=steer&t=t1&q={four}")), "sent\n");
-    assert!(until(|| typed("four")), "{:?}", f.calls.borrow());
+    assert!(soon(|| typed("four")), "{:?}", b.sent("orchestrator-t1"));
     assert_eq!(r.esc(), 2);
     assert_eq!(log(&c).matches("\"why\":\"sent\"").count(), 3);
     assert_eq!(post_to(&addr, &cookie, "op=stop&t=t1"), "stopping\n");
@@ -1141,9 +1104,9 @@ fn a_finished_turns_commands_fold_and_the_live_turns_stay_open() {
     assert_eq!(run(&c, &cli, &["thread", "reply", "t1", "done"]).0, 0);
     assert_eq!(run(&c, &cli, &["thread", "say", "t1", "again"]).0, 0);
     assert!(
-        f.called("shed send orchestrator-t1 [t1] owner: again"),
+        until(|| typed(&b, "[t1] owner: again")),
         "{:?}",
-        f.calls.borrow()
+        b.sent("orchestrator-t1")
     );
     cmd("3");
     let ev = drover::events::read(&c.state).unwrap();
@@ -1338,17 +1301,17 @@ fn a_page_message_reaches_the_orchestrator_awake_or_asleep() {
     let res = say("still+there", T + 10);
     assert!(res.starts_with("HTTP/1.1 200 OK"), "{res}");
     assert!(
-        last().ends_with("[t1] owner: still there"),
+        until(|| last().ends_with("[t1] owner: still there")),
         "awake: {:?}",
         b.sent("orchestrator-t1")
     );
     b.remove("orchestrator-t1");
     let res = say("wake+up", T + 20);
     assert!(res.starts_with("HTTP/1.1 200 OK"), "{res}");
-    assert!(b.has("orchestrator-t1"), "{:?}", b.methods());
     assert!(
-        last().ends_with("[t1] owner: wake up"),
+        until(|| last().ends_with("[t1] owner: wake up")),
         "asleep: {:?}",
         b.sent("orchestrator-t1")
     );
+    assert!(b.has("orchestrator-t1"), "{:?}", b.methods());
 }

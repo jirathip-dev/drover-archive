@@ -1,8 +1,8 @@
 use crate::runner::Runner;
+use crate::shed::proto::{EventKind, Logged, Method, ReadParams, ReadResult};
 use crate::Ctx;
 use anyhow::{Context, Result};
 use serde_json::json;
-use shed_proto::{EventKind, Logged, Method, ReadParams, ReadResult};
 use std::path::PathBuf;
 
 /// A session's own log as shed keeps it: an ACP session's events, a PTY session's text.

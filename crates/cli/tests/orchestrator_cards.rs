@@ -85,11 +85,7 @@ fn acp_setup(name: &str, role_extra: &str, extra: &str, b: &FakeShed) -> drover:
 
 fn acp(adapter: &[&str]) -> Fake {
     let agents = json!([{"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": adapter}]);
-    Fake::default()
-        .reply("shed help run", "--meta <JSON>")
-        .reply("shed agents --json", &agents.to_string())
-        .reply("shed run", "")
-        .reply("shed send", "")
+    Fake::default().reply("shed agents --json", &agents.to_string())
 }
 
 fn shed_setup(name: &str, role_extra: &str, extra: &str) -> (drover::Ctx, FakeShed) {
@@ -206,9 +202,11 @@ fn a_config_proposal_is_applied_only_by_the_owners_tap_with_a_backup_and_a_docto
         "{page}"
     );
     assert!(
-        r.called("shed send orchestrator-t1 [t1] system: config c1 applied by owner"),
+        sh.sent("orchestrator-t1")
+            .iter()
+            .any(|t| t.starts_with("[t1] system: config c1 applied by owner")),
         "the orchestrator learns it: {:?}",
-        r.calls.borrow()
+        sh.sent("orchestrator-t1")
     );
     assert!(body(&req(&s, "/thread", "op=config&id=c1&act=discard", &cookie, T + 30)).contains("ALREADY_SETTLED"));
 
@@ -317,7 +315,7 @@ fn a_secret_goes_only_to_the_keychain_from_an_owner_device_and_a_secret_referenc
     assert_eq!(body(&res), "secret API_KEY set ✓ (by owner)\n", "{res}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), value);
     assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
-    let calls = f.calls.borrow().join("\n");
+    let calls = format!("{}\n{}", f.calls.borrow().join("\n"), json!(sh.all("run")));
     let log = drover::events::jsonl(&c.state).unwrap();
     let (_, show) = run(&c, &Fake::default(), &["thread", "show", "t1", "--json"]);
     let page = chat(&s, &cookie, T + 20);
@@ -326,8 +324,10 @@ fn a_secret_goes_only_to_the_keychain_from_an_owner_device_and_a_secret_referenc
         assert!(!text.contains(value), "the secret is in {what}: {text}");
     }
     assert!(show.contains("secret API_KEY set ✓ (by owner)"));
-    assert_eq!(*cli.out.borrow(), [format!("{value}\n")], "{calls}");
-    assert!(calls.contains("&& . '") && !f.inputs.borrow().iter().any(|i| i.1.contains(value)));
+    assert_eq!(cli.out(), [format!("{value}\n")], "{calls}");
+    assert!(
+        sh.started()["cmd"].to_string().contains("&& . '") && !f.inputs.borrow().iter().any(|i| i.1.contains(value))
+    );
     assert!(
         body(&req(&s, "/thread", &form, &cookie, T + 30)).contains("NO_SUCH_REQUEST"),
         "one value per request"

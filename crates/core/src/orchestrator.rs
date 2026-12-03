@@ -662,9 +662,9 @@ fn once(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, line: &str) -> Resul
         let was = ended.status().map_or("exited", Status::word);
         crate::session::transcript::archive(r, ctx, agent).ok();
         let w = r.shed().context(crate::config::NO_RUNTIME)?.wire;
-        let target = json!(shed_proto::Target { name: agent.into() });
-        crate::shed::call(r, &w, shed_proto::Method::Kill, target.clone()).ok();
-        crate::shed::call(r, &w, shed_proto::Method::Rm, target)?;
+        let target = json!(crate::shed::proto::Target { name: agent.into() });
+        crate::shed::call(r, &w, crate::shed::proto::Method::Kill, target.clone()).ok();
+        crate::shed::call(r, &w, crate::shed::proto::Method::Rm, target)?;
         return start(ctx, cfg, r, (t, Some(was)), &events, line);
     }
     let agents: Vec<Session> = found.into_iter().collect();
@@ -700,7 +700,7 @@ fn once(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, line: &str) -> Resul
         return start(ctx, cfg, r, (t, None), &working(&ctx.state)?, line);
     };
     let agent = s.str("agent").unwrap_or_default();
-    crate::shed::cli(r, &["send", agent, line])?;
+    crate::shed::prompt(r, agent, line)?;
     held(ctx, cfg, r, t, &events, agents.first())?;
     Ok(agent.into())
 }
@@ -724,8 +724,8 @@ pub fn hung<'a>(
 
 fn end(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (t, s): (&Event, &Event), mut d: Value) -> Result<()> {
     let agent = s.str("agent").unwrap_or_default();
-    crate::shed::cli(r, &["cancel", agent]).ok();
-    crate::shed::cli(r, &["kill", agent])?;
+    crate::shed::cancel(r, agent).ok();
+    crate::shed::kill(r, agent)?;
     d.put("thread", json!(t.str("thread"))).put("agent", json!(agent));
     emit(
         &ctx.state,
@@ -1011,7 +1011,7 @@ fn start(
     }
     let aid = shed.acp.clone().context(crate::config::NO_RUNTIME)?;
     let catalog = crate::agents::Catalog::read(r)?;
-    let acp = match crate::spawn::acp_cmd(ctx, r, &p, (&aid, crate::acp::Guard::Hooked, &catalog), None) {
+    let acp = match crate::spawn::acp_cmd(ctx, &p, (&aid, crate::acp::Guard::Hooked, &catalog), None) {
         Ok((cmd, _)) => cmd,
         Err(e) => {
             if e.downcast_ref::<crate::gate::Refusal>().is_some() {
@@ -1029,8 +1029,6 @@ fn start(
     h.ready(ctx, r, &p)?;
     let text = brief::thread(cfg, t, fleet);
     on.write(&brief, &text)?;
-    h.prepare(ctx, &on, &p)?;
-    crate::spawn::write_acp_mcp(&on, &p, &acp)?;
     let _secrets = crate::spawn::deliver(ctx, &on, &p)?;
     let labels = [
         ("fleet", fleet),

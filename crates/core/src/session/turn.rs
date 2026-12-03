@@ -3,13 +3,13 @@ use crate::acp::audit::{self, Ran};
 use crate::config::Config;
 use crate::events::{emit, Event, Json};
 use crate::runner::Runner;
+use crate::shed::proto::EventKind;
 use crate::Ctx;
 use anyhow::Result;
 use serde_json::json;
-use shed_proto::EventKind;
 
 /// A judged lane spawn `sp`'s shed event: its turn mark, the calls it asked about, a judge's refusals, the audit of an unasked call, and at a turn's end the refusals as its next prompt, the turn line and drive's kick.
-pub fn on(ctx: &Ctx, cfg: &Config, r: &dyn Runner, sp: &Event, e: &shed_proto::Event) -> Result<()> {
+pub fn on(ctx: &Ctx, cfg: &Config, r: &dyn Runner, sp: &Event, e: &crate::shed::proto::Event) -> Result<()> {
     let (Some(issue), Some(role)) = (sp.issue, sp.str("role")) else {
         return Ok(());
     };
@@ -121,7 +121,7 @@ fn ended(ctx: &Ctx, cfg: &Config, r: &dyn Runner, sp: &Event, (name, lane): (&st
         }
     })?;
     if let Some(t) = text {
-        crate::shed::cli(r, &["send", name, &t])?;
+        crate::shed::prompt(r, name, &t)?;
     }
     if let Some(issue) = sp.issue {
         crate::drive::kick_once(ctx, r, (&sp.fleet, issue), "stop", None);

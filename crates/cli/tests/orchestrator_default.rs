@@ -47,10 +47,7 @@ fn host() -> Fake {
     let agents =
         serde_json::json!([{"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo"]}]);
     Fake::default()
-        .reply("shed help run", "--meta <JSON>")
         .reply("shed agents --json", &agents.to_string())
-        .reply("shed run", "")
-        .reply("shed send", "")
         .reply("which claude", "/usr/local/bin/claude\n")
 }
 
@@ -59,10 +56,9 @@ fn starts(c: &drover::Ctx) -> Vec<Event> {
     all.filter(|e| e.kind == "orchestrator-start").collect()
 }
 
-fn start_line(r: &Fake) -> String {
-    let calls = r.calls.borrow();
-    let start = calls.iter().find(|c| c.starts_with("shed run --acp claude-acp"));
-    start.cloned().unwrap_or_default()
+fn start_line(b: &FakeShed) -> String {
+    let start = b.starts().into_iter().rfind(|p| p["acp"] == "claude-acp");
+    start.map(|p| p["cmd"].to_string()).unwrap_or_default()
 }
 
 #[test]
@@ -82,7 +78,7 @@ fn a_fleet_without_a_orchestrator_role_starts_one_on_its_impl_role_from_the_boar
     let st = &starts(&c)[0];
     assert_eq!((st.str("harness"), st.str("model")), (Some("claude"), Some("opus")));
     let lane = profile.join("settings.json");
-    assert!(start_line(&f).contains(&*lane.to_string_lossy()), "{}", start_line(&f));
+    assert!(start_line(&b).contains(&*lane.to_string_lossy()), "{}", start_line(&b));
     let (code, out) = run(&c, &Fake::default(), &["thread", "reply", "t1", "Scope first."]);
     assert_eq!(code, 0, "{out}");
     let (_, show) = run(&c, &Fake::default(), &["thread", "show", "t1"]);
@@ -142,7 +138,7 @@ fn a_orchestrator_choice_in_config_writes_its_table_after_a_backup_and_the_next_
         .config
         .with_file_name("claude")
         .join("lane-orchestrator/settings.json");
-    let start = start_line(&f);
+    let start = start_line(&b);
     assert!(start.contains(&*lane.to_string_lossy()), "{start}");
     assert!(start.contains("ANTHROPIC_MODEL='sonnet'"), "{start}");
 }

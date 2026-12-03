@@ -548,7 +548,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "shed-proto",
+ "shed-client",
  "toml",
  "ts-rs",
 ]
@@ -1398,6 +1398,17 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "digest",
+]
+
+[[package]]
+name = "shed-client"
+version = "0.0.0"
+source = "git+https://github.com/jirathip-dev/shed?rev=20ec5257174b98571e282e2d7892186cc832d13a#20ec5257174b98571e282e2d7892186cc832d13a"
+dependencies = [
+ "serde",
+ "serde_json",
+ "shed-proto",
+ "thiserror",
 ]
 
 [[package]]

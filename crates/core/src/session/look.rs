@@ -1,9 +1,9 @@
 use crate::runner::Runner;
+use crate::shed::proto::{Logged, LsParams, Method, TerminalInfo};
 use crate::shed::Wire;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use shed_proto::{Logged, LsParams, Method, TerminalInfo};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;

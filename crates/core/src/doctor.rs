@@ -617,27 +617,12 @@ fn agent_row(ctx: &Ctx, cfg: &Config, events: &[crate::Event], a: &crate::agents
 fn shed_rows(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
     let path = crate::timer::job_path(ctx, cfg, r);
     let find = |b: &str| path.split(':').map(|d| Path::new(d).join(b)).find(|p| p.is_file());
-    rows.push(find("shed").map_or_else(
-        || "✗ shed — not on the timer's PATH → drover timer install from a shell where `which shed` finds it".into(),
-        |p| format!("✓ shed — {} on the timer's PATH", p.display()),
-    ));
     let named = crate::agents::named(cfg);
     let ids: BTreeSet<String> = named.keys().cloned().collect();
-    if !ids.is_empty() {
-        rows.push(if crate::spawn::shed_meta(r) {
-            "✓ shed run --meta — ACP lanes get their provider's session options".into()
-        } else {
-            format!(
-                "✗ shed run --meta — {} → {}",
-                crate::spawn::SHED_OLD,
-                crate::shed::UPDATE
-            )
-        });
-    }
     if named.values().any(|g| *g != crate::acp::Guard::Hooked) {
-        rows.push(crate::acp::ready(ctx, r).map_or_else(
+        rows.push(crate::acp::ready(ctx).map_or_else(
             |w| format!("✗ shed judge — {w}"),
-            |()| "✓ shed judge — judged lanes start under `shed run --policy judge`".into(),
+            |()| "✓ shed judge — judged lanes start under shed's `judge` policy".into(),
         ));
     }
     let catalog = crate::agents::Catalog::read(r).unwrap_or_default();

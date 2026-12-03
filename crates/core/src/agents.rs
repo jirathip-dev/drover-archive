@@ -71,9 +71,9 @@ fn names(p: &Value, k: &str) -> Vec<String> {
 }
 
 impl Catalog {
-    /// `shed agents --json` on runner `r`'s host.
+    /// shed's `agents` on runner `r`'s host.
     pub fn read(r: &dyn Runner) -> Result<Catalog> {
-        let all: Value = serde_json::from_str(&crate::shed::cli(r, &["agents", "--json"])?.stdout)?;
+        let all = crate::shed::agents(r)?;
         Ok(Catalog(all.as_array().into_iter().flatten().map(agent).collect()))
     }
     pub fn get(&self, id: &str) -> Option<&Agent> {

@@ -2727,7 +2727,7 @@ impl Runner for Canned {
         })
     }
     fn run_in(&self, prog: &str, args: &[String], input: &str) -> Result<crate::runner::Out> {
-        use crate::shed::proto::{ErrorCode, Hello, Request, Response, RpcError};
+        use crate::shed::proto::{ErrorCode, Request, Response, RpcError};
         if prog != "shed" {
             return self.run(prog, args);
         }
@@ -2736,7 +2736,7 @@ impl Runner for Canned {
             let id = q.id.clone().unwrap_or_default();
             let key = format!("shed {} {}", q.method, q.params.at("name").as_str().unwrap_or_default());
             let got = match q.method.as_str() {
-                "hello" => serde_json::to_value(Hello::ours()).ok(),
+                "hello" => serde_json::to_value(crate::shed::ours()).ok(),
                 _ => self.0.get(key.trim_end()).and_then(|v| serde_json::from_str(v).ok()),
             };
             let none = || RpcError::new(ErrorCode::NoSuchTerminal, &key);

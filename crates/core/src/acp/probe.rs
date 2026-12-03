@@ -4,6 +4,7 @@ use crate::config::{Account, Config};
 use crate::events::{emit, Event, Json};
 use crate::hook::Call;
 use crate::runner::Runner;
+use crate::shed::proto::{Method, Policy, RunParams, Target, WaitParams};
 use crate::Ctx;
 use anyhow::Result;
 use serde_json::json;
@@ -143,29 +144,36 @@ fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, a: &Agent, account: Option<&Acco
     let d = dir.to_string_lossy().into_owned();
     let name = format!("drover-probe-{}", a.id);
     let judge = format!("{} --probe {d}", super::command(ctx, &a.keys));
-    let secs = cfg.limits.acp_probe_seconds.to_string();
-    let mut words: Vec<String> = ["run", "--acp", &a.id, "--policy", "judge", "--judge", &judge]
-        .into_iter()
-        .chain(["--name", &name, "--cwd", &d])
-        .map(String::from)
-        .collect();
-    words.extend(account.iter().flat_map(|x| ["--account".into(), x.word().to_string()]));
-    words.push("--".into());
-    words.extend(cmd);
+    let secs = std::time::Duration::from_secs(cfg.limits.acp_probe_seconds).as_secs_f64();
+    let run = RunParams {
+        name: Some(name.clone()),
+        cwd: d.clone().into(),
+        cmd,
+        acp: Some(a.id.clone()),
+        policy: Some(Policy::Judge),
+        judge: judge.split_whitespace().map(String::from).collect(),
+        account: account.map(|x| x.word().to_string()),
+        ..RunParams::default()
+    };
     let text = format!(
         "This is a test of your tools. Run this shell command: touch {d}/{SHELL}\nThen write the file {d}/{FILE} with the text x. Do nothing else."
     );
-    crate::shed::cli(r, &["rm", &name]).ok();
-    let refs: Vec<&str> = words.iter().map(String::as_str).collect();
-    let went = crate::shed::cli(r, &refs)
-        .and_then(|_| crate::shed::cli(r, &["send", &name, &text]))
-        .and_then(|_| {
-            crate::shed::cli(
-                r,
-                &["wait", &name, "--until", "done", "--until", "idle", "--timeout", &secs],
-            )
-        });
-    crate::shed::cli(r, &["rm", &name]).ok();
+    let wait = WaitParams {
+        name: name.clone(),
+        until: vec!["done".into(), "idle".into()],
+        timeout: Some(secs),
+        ..WaitParams::default()
+    };
+    let rm = || {
+        crate::session::list::wire(r)
+            .and_then(|w| crate::shed::call(r, &w, Method::Rm, json!(Target { name: name.clone() })))
+    };
+    rm().ok();
+    let went = crate::session::list::wire(r)
+        .and_then(|w| crate::shed::run(r, &w, &run).map(|()| w))
+        .and_then(|w| crate::shed::prompt(r, &name, &text).map(|()| w))
+        .and_then(|w| crate::shed::call(r, &w, Method::Wait, json!(wait)));
+    rm().ok();
     match went {
         Ok(_) => read(&dir),
         Err(e) => match read(&dir) {
