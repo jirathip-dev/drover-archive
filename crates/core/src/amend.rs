@@ -77,16 +77,7 @@ pub fn amend(
     emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(issue), "amend", d))?;
     writeln!(out, "{fleet} #{issue}: amended ({basis})")?;
     let branch = gate::branch_of(gate::issue_state(ctx, fleet, issue)?.as_ref(), issue);
-    let a = [
-        "pr",
-        "view",
-        &branch,
-        "-R",
-        &f.repo,
-        "--json",
-        "state,statusCheckRollup",
-    ];
-    let pr = json(r, "gh", &a).unwrap_or_default();
+    let pr = gh::view(r, f, &branch, "state,statusCheckRollup");
     let open = pr.at("state") == "OPEN";
     let checks = pr.at("statusCheckRollup").as_array().filter(|_| open);
     for c in checks.into_iter().flatten() {

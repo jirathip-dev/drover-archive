@@ -282,8 +282,7 @@ fn verdict(
     };
     let v = if pass { "PASS" } else { "FAIL" };
     let repro = if pass && stage != "verify" && crate::queue::repro(&evs, fleet, issue) {
-        let view = ["pr", "view", &branch, "-R", &f.repo, "--json", "body", "--jq", ".body"];
-        let section = || ok(r, "gh", &view).ok().and_then(|b| repro_section(&b));
+        let section = || repro_section(gh::view(r, f, &branch, "body").at("body").as_str()?);
         Some(reproduced(&body, verify_role(f), section).or_else(|why| refused("NO_REPRO", why))?)
     } else {
         None
@@ -293,13 +292,10 @@ fn verdict(
         .as_deref()
     {
         Some("perf") => {
-            let q = ".commits[0] | .messageHeadline + \"\\n\" + .messageBody";
-            let first = ok(
-                r,
-                "gh",
-                &["pr", "view", &branch, "-R", &f.repo, "--json", "commits", "--jq", q],
-            );
-            if !first.unwrap_or_default().to_ascii_lowercase().contains("baseline") {
+            let c = gh::view(r, f, &branch, "commits");
+            let msg =
+                ["messageHeadline", "messageBody"].map(|k| c.at("commits").at(0).at(k).as_str().map(str::to_lowercase));
+            if !msg.into_iter().flatten().any(|m| m.contains("baseline")) {
                 return refused(
                     "NO_BASELINE",
                     "the PR's first commit records no baseline (`baseline:` command and numbers)",
