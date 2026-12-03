@@ -429,11 +429,15 @@ fn recorded(evs: &[Event], sp: &Event, file: &str, sha: &str) -> bool {
     })
 }
 
-fn passed(events: &[Event], s: &IssueState, head: &str) -> bool {
+fn passed(events: &[Event], s: &IssueState, head: &str, ever: bool) -> bool {
     let mut h = head;
     loop {
-        if let Some((_, v, _)) = s.verdicts.iter().rev().find(|(x, ..)| x.eq_ignore_ascii_case(h)) {
-            return v == "PASS";
+        let at: Vec<&str> = (s.verdicts.iter())
+            .filter(|(x, ..)| x.eq_ignore_ascii_case(h))
+            .map(|v| v.1.as_str())
+            .collect();
+        if let Some(v) = at.last() {
+            return *v == "PASS" || ever && at.contains(&"PASS");
         }
         let up = events
             .iter()
@@ -445,7 +449,7 @@ fn passed(events: &[Event], s: &IssueState, head: &str) -> bool {
     }
 }
 
-/// Keep the fleet's `merge_label` on the open PR exactly while a PASS stands at its head: add it once (`labelled`), take it off a head that moved past the PASS (`unlabelled`), so a stale PASS never starts the full run.
+/// Keep the fleet's `merge_label` on the open PR while a PASS stands at its head, a later CI-only FAIL there included: add it once a head (`labelled`), take it off only a head that moved past the PASS (`unlabelled`), so a stale PASS never starts the full run and no label churn cancels a run.
 pub fn sync_label(
     ctx: &Ctx,
     cfg: &Config,
@@ -463,11 +467,12 @@ pub fn sync_label(
         return Ok(());
     }
     let carried = || s.verdicts.iter().any(|v| v.1 == "PASS") && crate::overlap::pure(ctx, r, f, s, head);
-    let (flag, kind) = match (
-        passed(&working(&ctx.state)?, s, head) || carried(),
-        gh::has_label(pr, label),
-    ) {
-        (true, false) => ("--add-label", "labelled"),
+    let ev = working(&ctx.state)?;
+    let once = ev
+        .iter()
+        .any(|e| e.is("labelled", fleet, s.issue) && e.str("sha") == Some(head));
+    let (flag, kind) = match (passed(&ev, s, head, true) || carried(), gh::has_label(pr, label)) {
+        (true, false) if !once => ("--add-label", "labelled"),
         (false, true) => ("--remove-label", "unlabelled"),
         _ => return Ok(()),
     };
@@ -493,7 +498,7 @@ pub fn ready_draft(
     let Some(num) = pr["number"].as_u64() else {
         return Ok(false);
     };
-    if pr["isDraft"] != true || pr["state"] != "OPEN" || s.done() || !passed(&working(&ctx.state)?, s, head) {
+    if pr["isDraft"] != true || pr["state"] != "OPEN" || s.done() || !passed(&working(&ctx.state)?, s, head, false) {
         return Ok(false);
     }
     let n = num.to_string();
