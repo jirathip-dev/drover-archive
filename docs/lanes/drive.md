@@ -12,6 +12,7 @@ Every fleet is driven by drover itself. `drover drive [fleet]` does one pass, fr
 | `verdict.md` written since the rev spawn, first line `PASS` or `FAIL`, rev spawned at the PR head | `verdict --sha <head>` |
 | the same, but the PR head moved since the rev spawn (its logged `sha`) | `spawn rev --supersede` at the new head (review) |
 | `ready`, CI green | `merge`; CI pending: wait |
+| an open PR's required check `CANCELLED` or `STALE` at its head (#2200), or a failure in a run whose job was cancelled | no failure: pending while another run of its workflow is queued or running there; with none, `gh run rerun <id>` once a head (`ci-rerun`, why cancelled); cancelled again after that re-run, it reads red (the rows below) |
 | `ready`, CI red | `verdict FAIL` at the same head (no new round), a `- blocking [ci] <check>` finding with the failed check's log tail (secrets masked) as its proof (ci-red) |
 | `fix(n)` after a FAIL | `spawn impl --supersede` (fix); the brief carries the findings verbatim |
 | `ready` or a pushed fix, PR `CONFLICTING` or `BEHIND` the integration branch | `spawn impl --supersede --update` (conflict): the brief says merge `origin/<integration>` (no rebase, no force-push), resolve keeping both sides, run the targeted tests, push, report the resolved files; a fresh review follows; a FAIL counts as a normal round; due again while the PR still conflicts after 2 update rounds in a row (each with its PASS), it logs `needs-human STUCK` (#1809) |
