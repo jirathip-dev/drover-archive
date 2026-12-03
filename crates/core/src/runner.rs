@@ -852,10 +852,31 @@ pub fn ok<S: AsRef<str>>(r: &dyn Runner, prog: &str, args: &[S]) -> Result<Strin
     let args: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
     let o = r.run(prog, &argv(&args))?;
     if o.code != 0 {
-        bail!("{prog} {} failed ({}): {}", args.join(" "), o.code, o.stderr.trim());
+        return Err(Failed {
+            call: format!("{prog} {}", args.join(" ")),
+            code: o.code,
+            stderr: o.stderr.trim().to_string(),
+        }
+        .into());
     }
     Ok(o.stdout)
 }
+
+/// A call that exited non-zero: [`ok`]'s error, its stderr kept for a caller's own message.
+#[derive(Debug)]
+pub struct Failed {
+    pub call: String,
+    pub code: i32,
+    pub stderr: String,
+}
+
+impl std::fmt::Display for Failed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} failed ({}): {}", self.call, self.code, self.stderr)
+    }
+}
+
+impl std::error::Error for Failed {}
 
 pub fn json<S: AsRef<str>>(r: &dyn Runner, prog: &str, args: &[S]) -> Result<Value> {
     let s = ok(r, prog, args)?;

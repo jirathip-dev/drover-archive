@@ -706,7 +706,7 @@ fn unquote(cmd: &str, args: bool) -> String {
             '\'' | '"' => {
                 let i = words
                     .iter()
-                    .position(|w| matches!(word(w), "drover" | "herdsman" | "fleet" | "gh"));
+                    .position(|w| matches!(word(w), "drover" | "herdsman" | "fleet" | crate::forge::gh::CLI));
                 let i = i.filter(|&i| {
                     words
                         .iter()
@@ -841,7 +841,7 @@ fn word(w: &str) -> &str {
 }
 
 fn gh(t: &[&str]) -> Option<String> {
-    let i = t.iter().position(|w| *w == "gh")?;
+    let i = t.iter().position(|w| *w == crate::forge::gh::CLI)?;
     let rest = t.get(i + 1..)?;
     let merge = rest.windows(2).any(|w| w == ["pr", "merge"])
         || (rest.first() == Some(&"api") && rest.iter().any(|w| w.contains("/merge")));
@@ -1138,7 +1138,7 @@ pub fn fleet_cmd(input: &Value) -> Option<&str> {
     let cmd = tool_input(input)["command"].as_str()?.trim();
     let first = cmd.split_whitespace().next().map(word)?;
     (dialects().any(|d| d.shell == tool)
-        && ["drover", "herdsman", "gh"].contains(&first)
+        && ["drover", "herdsman", crate::forge::gh::CLI].contains(&first)
         && !cmd.contains("thread reply"))
     .then_some(cmd)
 }

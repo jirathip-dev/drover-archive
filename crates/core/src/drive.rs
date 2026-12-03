@@ -1864,16 +1864,16 @@ fn ext_closed(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, flee
         .collect();
     for b in refs {
         let Some((repo, n)) = b.rsplit_once('#') else { continue };
-        let repo = match cfg.fleet.get(repo) {
-            Some(f) => &f.repo,
-            None => repo,
+        let tracker = match cfg.fleet.get(repo) {
+            Some(f) => f.tracker(r),
+            None => crate::tracker::for_repo(r, repo),
         };
         let p = gh::cache_path(ctx, "blocker", &b.replace(['/', '#'], "-"), 0);
         let ts = crate::usage::load::<Value>(&p).and_then(|c| c.at("ts").as_u64());
         if ts.is_some_and(|t| !crate::clock::reached(ctx.now, t + 300, "blocker")) {
             continue;
         }
-        let v = crate::runner::json(r, "gh", &["issue", "view", n, "-R", repo, "--json", "state"]);
+        let v = tracker.view(n, "state");
         gh::store(&p, &json!({"ts": ctx.now}))?;
         if v.is_ok_and(|v| v.at("state") == "CLOSED") {
             writeln!(out, "{fleet}: blocker {b} closed")?;

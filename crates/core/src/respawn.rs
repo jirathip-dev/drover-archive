@@ -230,12 +230,7 @@ fn hold(
 }
 
 fn live(cfg: &Config, r: &dyn crate::runner::Runner, fleet: &str, n: u64) -> Option<String> {
-    let repo = &cfg.fleet(fleet).ok()?.repo;
-    let v = crate::runner::json(
-        r,
-        "gh",
-        &["issue", "view", &n.to_string(), "-R", repo, "--json", "updatedAt"],
-    );
+    let v = cfg.fleet(fleet).ok()?.tracker(r).view(&n.to_string(), "updatedAt");
     v.ok().and_then(|v| v.at("updatedAt").as_str().map(String::from))
 }
 

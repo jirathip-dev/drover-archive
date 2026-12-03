@@ -1,6 +1,6 @@
 use crate::config::Config;
 use crate::events::{emit, working, Event, IssueState};
-use crate::runner::{ok, Runner};
+use crate::runner::Runner;
 use crate::Ctx;
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -59,8 +59,7 @@ pub fn due(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, s: &Iss
             "no design stage, no UI files, not queued --verify".to_string(),
         ),
         Some(w) => {
-            let api = |p: &str| format!("repos/{}/contents/{p}?ref={}", f.repo, f.integration);
-            if ok(r, "gh", &["api", &api(".drover/verify.md"), "--silent"]).is_ok() {
+            if f.forge(r).has_file(".drover/verify.md", &f.integration) {
                 return Ok(true);
             }
             ("verify-no-recipe", format!("{w}, but the repo has no {RECIPE}"))

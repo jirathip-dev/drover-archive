@@ -3,7 +3,7 @@ use crate::drive::Lock;
 use crate::events::{emit, fold, working, Event, Json};
 use crate::gate::{refuse, Refusal};
 use crate::overlap::git;
-use crate::runner::{json, Runner};
+use crate::runner::Runner;
 use crate::Ctx;
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -339,11 +339,7 @@ fn settled(r: &dyn Runner, f: &Fleet, m: &Ready, tip_same: bool) -> Result<Optio
         return Ok(Some("tip moved"));
     }
     for _ in 0..=r.limits().batch_settle_secs / 5 {
-        let v = json(
-            r,
-            "gh",
-            &["pr", "view", &m.num, "-R", &f.repo, "--json", "headRefOid,mergeable"],
-        )?;
+        let v = f.forge(r).pr_view(&m.num, "headRefOid,mergeable")?;
         if v.at("headRefOid") != m.head.as_str() {
             return Ok(Some("head moved"));
         }

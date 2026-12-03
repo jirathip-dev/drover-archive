@@ -1423,6 +1423,14 @@ impl Config {
 }
 
 impl Fleet {
+    /// The fleet's issue tracker, calling out through `r`.
+    pub fn tracker<'a>(&self, r: &'a dyn crate::runner::Runner) -> Box<dyn crate::tracker::Tracker + 'a> {
+        Box::new(crate::tracker::gh::GhTracker::new(r, &self.repo))
+    }
+    /// The fleet's forge (PRs, checks, merges), calling out through `r`.
+    pub fn forge<'a>(&self, r: &'a dyn crate::runner::Runner) -> Box<dyn crate::forge::Forge + 'a> {
+        Box::new(crate::forge::gh::GhForge::new(r, &self.repo, &self.integration))
+    }
     /// `max_in_flight`, unset 8; `None` when `0` turns it off.
     pub fn in_flight_cap(&self) -> Option<usize> {
         Some(self.max_in_flight.unwrap_or(8)).filter(|&n| n > 0)

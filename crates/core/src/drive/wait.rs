@@ -44,7 +44,7 @@ fn cleared(cfg: &Config, r: &dyn Runner, (fleet, st): (&str, &States), t: &Event
         return moved || ran;
     }
     if let Some((repo, tag)) = on.strip_prefix("release:").and_then(|x| x.split_once('@')) {
-        let v = crate::runner::json(r, "gh", &["release", "view", tag, "-R", repo, "--json", "tagName"]);
+        let v = crate::forge::for_repo(r, repo).release(tag);
         return v.is_ok_and(|v| v.at("tagName") == tag);
     }
     let Some((at, Ok(n))) = on.rsplit_once('#').map(|(a, n)| (a, n.parse::<u64>())) else {
@@ -55,9 +55,11 @@ fn cleared(cfg: &Config, r: &dyn Runner, (fleet, st): (&str, &States), t: &Event
     if st.get(&(at.to_string(), n)).is_some_and(done) {
         return true;
     }
-    let repo = cfg.fleet.get(at).map_or(at, |f| f.repo.as_str());
-    let n = n.to_string();
-    let v = crate::runner::json(r, "gh", &["issue", "view", &n, "-R", repo, "--json", "state"]);
+    let t = cfg
+        .fleet
+        .get(at)
+        .map_or_else(|| crate::tracker::for_repo(r, at), |f| f.tracker(r));
+    let v = t.view(&n.to_string(), "state");
     v.is_ok_and(|v| v.at("state") == "CLOSED")
 }
 

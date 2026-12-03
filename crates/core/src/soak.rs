@@ -139,8 +139,7 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: 
             continue;
         }
         let body = format!("The nightly soak missed its `{target}` target: {why}.\n\n```json\n{d:#}\n```\n");
-        let args = ["issue", "create", "-R", &f.repo, "--title", &title, "--body", &body];
-        let url = crate::runner::ok(r, "gh", &args)?;
+        let url = f.tracker(r).file(&title, &body)?;
         writeln!(out, "{fleet} soak: filed {}", url.trim())?;
     }
     Ok(i32::from(!misses.is_empty()))

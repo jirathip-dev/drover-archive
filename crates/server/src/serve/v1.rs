@@ -10,7 +10,6 @@ use crate::api::{
     WhyNote,
 };
 use crate::events::{plain, Json};
-use crate::runner::Runner;
 use anyhow::{bail, Context};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -404,12 +403,11 @@ impl Server<'_> {
                 format!("#{n} is queued or has a lane: only a backlog issue closes here"),
             );
         }
-        let o = self.r.run(
-            "gh",
-            &crate::runner::argv(&["issue", "close", &n.to_string(), "-R", &fc.repo]),
-        )?;
-        if o.code != 0 {
-            bail!("gh issue close #{n}: {}", o.stderr.trim());
+        if let Err(e) = fc.tracker(&self.r).close(n, None, None) {
+            match e.downcast_ref::<crate::runner::Failed>() {
+                Some(f) => bail!("gh issue close #{n}: {}", f.stderr),
+                None => return Err(e),
+            }
         }
         let d = serde_json::json!({"why": "backlog", "via": "web"});
         crate::events::append(&ctx.state, &Event::new(ctx.now, fleet, Some(n), "closed", d))?;

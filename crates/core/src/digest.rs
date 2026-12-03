@@ -1,7 +1,7 @@
 use crate::config::Config;
 use crate::events::{working, Event, Json};
 use crate::gate::refused;
-use crate::runner::{json, ok, Runner};
+use crate::runner::Runner;
 use crate::Ctx;
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
@@ -86,22 +86,9 @@ impl Digest {
 fn find(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, create: bool) -> Result<Option<Digest>> {
     let f = cfg.fleet(fleet)?;
     let t = title(fleet);
-    let search = format!("\"{t}\" in:title");
-    let a = [
-        "issue",
-        "list",
-        "-R",
-        &f.repo,
-        "--state",
-        "open",
-        "--search",
-        &search,
-        "--json",
-        "number,title,body",
-        "--limit",
-        "20",
-    ];
-    let list = json(r, "gh", &a)?;
+    let list = f
+        .tracker(r)
+        .find_by_title(&t, "open", "number,title,body", Some("20"))?;
     let mine = (list.as_array().into_iter().flatten())
         .filter(|i| i.at("title") == t.as_str())
         .filter_map(|i| Some((i.at("number").as_u64()?, i.at("body").as_str().unwrap_or_default())))
@@ -118,13 +105,7 @@ fn find(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, create: bool) -> R
         lines: vec![],
     };
     let body = d.body(fleet);
-    let url = crate::hygiene::gh(
-        ctx,
-        r,
-        cfg,
-        fleet,
-        &["issue", "create", "-R", &f.repo, "--title", &t, "--body", &body],
-    )?;
+    let url = crate::hygiene::file(ctx, r, cfg, fleet, (&t, &body))?;
     d.n = (url.trim().rsplit('/').next().and_then(|n| n.parse().ok())).context("gh issue create: no number")?;
     Ok(Some(d))
 }
@@ -137,16 +118,7 @@ fn open(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result<Digest> 
 }
 
 fn save(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, d: &Digest) -> Result<()> {
-    let repo = &cfg.fleet(fleet)?.repo;
-    let body = d.body(fleet);
-    crate::hygiene::gh(
-        ctx,
-        r,
-        cfg,
-        fleet,
-        &["issue", "edit", &d.n.to_string(), "-R", repo, "--body", &body],
-    )?;
-    Ok(())
+    crate::hygiene::amend(ctx, r, cfg, fleet, d.n, &d.body(fleet))
 }
 
 pub(crate) fn append(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, lines: &[String]) -> Result<u64> {
@@ -295,13 +267,7 @@ pub(crate) fn promote(
         "Promoted from the follow-up digest https://github.com/{}/issues/{} by triage:\n\n- {finding}\n",
         f.repo, d.n
     );
-    let url = crate::hygiene::gh(
-        ctx,
-        r,
-        cfg,
-        fleet,
-        &["issue", "create", "-R", &f.repo, "--title", &t, "--body", &body],
-    )?;
+    let url = crate::hygiene::file(ctx, r, cfg, fleet, (&t, &body))?;
     let n: u64 = (url.trim().rsplit('/').next().and_then(|n| n.parse().ok())).context("gh issue create: no number")?;
     d.tick(i, &format!("promoted: #{n}"));
     save(ctx, cfg, r, fleet, &d)?;
@@ -334,19 +300,7 @@ fn folded_line(i: &Value, n: u64) -> String {
 
 pub(crate) fn gather(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<()> {
     let f = cfg.fleet(fleet)?;
-    let a = [
-        "issue",
-        "list",
-        "-R",
-        &f.repo,
-        "--state",
-        "open",
-        "--limit",
-        "1000",
-        "--json",
-        "number,title,body,labels,createdAt",
-    ];
-    let list = json(r, "gh", &a)?;
+    let list = f.tracker(r).list("open", "number,title,body,labels,createdAt")?;
     let mut fold: Vec<(u64, String)> = vec![];
     for i in list.as_array().into_iter().flatten() {
         let Some(n) = i.at("number").as_u64() else { continue };
@@ -389,19 +343,7 @@ fn close_folded(
         .collect();
     for (n, _) in fold {
         let text = format!("Folded into the follow-up digest: {url} (#1992)");
-        let s = n.to_string();
-        let a = [
-            "issue",
-            "close",
-            &s,
-            "-R",
-            &f.repo,
-            "--reason",
-            "not planned",
-            "--comment",
-            &text,
-        ];
-        ok(r, "gh", &a)?;
+        f.tracker(r).close(*n, Some("not planned"), Some(&text))?;
         if queued.contains(n) {
             let rm = crate::queue::op("rm", &[*n], false, None, None, None);
             writeln!(out, "{}", crate::queue_change(ctx, cfg, fleet, rm, Some("triage"))?)?;

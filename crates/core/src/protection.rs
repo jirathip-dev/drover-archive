@@ -1,4 +1,4 @@
-use crate::runner::{argv, Runner};
+use crate::runner::Runner;
 use crate::{config::Config, events::Json};
 use anyhow::Result;
 use serde_json::Value;
@@ -13,8 +13,8 @@ fn requires_review(body: &Value) -> bool {
     named("contexts", "") || named("checks", "context")
 }
 
-fn branch(r: &dyn Runner, repo: &str, b: &str, integration: bool) -> (Option<bool>, Vec<String>) {
-    let o = match r.run("gh", &argv(&["api", &format!("repos/{repo}/branches/{b}/protection")])) {
+fn branch(forge: &dyn crate::forge::Forge, b: &str, integration: bool) -> (Option<bool>, Vec<String>) {
+    let o = match forge.protection(b) {
         Ok(o) => o,
         Err(e) => return (Some(false), vec![format!("✗ unavailable: no HTTP status ({e:#})")]),
     };
@@ -88,7 +88,7 @@ pub fn protection(cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<i
         }
         let mut seen = false;
         for b in branches {
-            let (ok, lines) = branch(r, &f.repo, b, b == f.integration);
+            let (ok, lines) = branch(f.forge(r).as_ref(), b, b == f.integration);
             seen |= ok.is_some();
             if ok == Some(false) {
                 code = 1;

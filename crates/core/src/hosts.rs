@@ -754,7 +754,7 @@ fn repro_needs(
     }
     let st = crate::events::fold(events).remove(&(fleet.to_string(), issue));
     let branch = crate::gate::branch_of(st.as_ref(), issue);
-    let diff = ok(r, "gh", &["pr", "diff", &branch, "-R", &f.repo]).ok()?;
+    let diff = f.forge(r).pr_diff(&branch).ok()?;
     let added = || diff.lines().filter(|l| l.starts_with('+'));
     let os = added().find_map(|l| {
         let os = l.split_once("cfg(target_os")?.1.split('"').nth(1)?;
@@ -1218,7 +1218,7 @@ pub fn health(ctx: &Ctx, cfg: &Config, on: &On, tags: &[String], home: &str) -> 
         fail(o.is_some_and(|o| o.code == 0), line);
     }
     let gh = format!("ssh {} gh auth login", on.machine.unwrap_or_default());
-    let mut logins = vec![("gh", "gh auth status", gh.as_str())];
+    let mut logins = vec![(crate::forge::gh::CLI, "gh auth status", gh.as_str())];
     logins.extend(providers::lanes().filter_map(|h| h.health_check()));
     for (tool, c, fix) in logins {
         fail(

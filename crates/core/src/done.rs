@@ -1,7 +1,7 @@
 use crate::config::{Config, Fleet};
 use crate::events::{append, emit, fold, last_spawn, working, Event, Json};
 use crate::hosts::On;
-use crate::runner::{argv, json, Runner};
+use crate::runner::{argv, Runner};
 use crate::Ctx;
 use anyhow::{Context, Result};
 use serde_json::json;
@@ -42,16 +42,10 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
     let (Some(sp), branch) = (last_spawn(&events, &agent), crate::gate::branch_of(Some(&s), n)) else {
         return Ok(None);
     };
-    let fields = [
-        "pr",
-        "view",
-        &branch,
-        "-R",
-        &f.repo,
-        "--json",
-        "body,headRefOid,state,statusCheckRollup",
-    ];
-    let pr = json(r, "gh", &fields).unwrap_or_default();
+    let pr = f
+        .forge(r)
+        .pr_view(&branch, "body,headRefOid,state,statusCheckRollup")
+        .unwrap_or_default();
     let head = pr.at("headRefOid").as_str().unwrap_or_default().to_string();
     if head.is_empty() || pr.at("state") != "OPEN" || s.reviewed(&head) {
         return Ok(None);
@@ -95,7 +89,15 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
         .collect();
     let k = (fleet, Some(n));
     let max = f.ci_flaky_retries.unwrap_or(cfg.limits.ci_flaky_retries);
-    crate::gh::retry(ctx, r, &mut std::io::sink(), k, &events, (&f.repo, &head, max), &legs).ok();
+    crate::gh::retry(
+        ctx,
+        &mut std::io::sink(),
+        k,
+        &events,
+        (f.forge(r).as_ref(), &head, max),
+        &legs,
+    )
+    .ok();
     let pr = crate::gatekeeper::Pr {
         head: &head,
         body: text,

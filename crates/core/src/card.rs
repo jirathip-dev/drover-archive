@@ -36,7 +36,7 @@ pub fn forbidden(cmd: &str) -> Option<&'static str> {
     ]
     .iter()
     .any(|x| has(x))
-        || (has("gh") && has("auth") && has("token"))
+        || (has(crate::forge::gh::CLI) && has("auth") && has("token"))
         || (has("secret-tool") && has("lookup"))
         || any(&|x| x.contains('$') && ["token", "secret", "password", "key"].iter().any(|k| x.contains(k)));
     if secret {

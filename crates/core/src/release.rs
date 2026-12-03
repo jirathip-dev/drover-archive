@@ -1,3 +1,4 @@
+use crate::forge::Forge;
 use crate::runner::{argv, Runner};
 use anyhow::{bail, Result};
 use std::collections::BTreeMap;
@@ -62,17 +63,17 @@ pub fn tag(branch: &str, sha: &str) -> String {
     }
 }
 
-/// The release of `sha` on `branch` in `repo`, read from its `SHA256SUMS` by one `gh release download`.
-pub fn find(r: &dyn Runner, repo: &str, branch: &str, sha: &str) -> Found {
+/// The release of `sha` on `branch` in `forge`, read from its `SHA256SUMS` by one download.
+pub fn find(forge: &dyn Forge, branch: &str, sha: &str) -> Found {
     let tag = tag(branch, sha);
-    let args = ["release", "download", &tag, "-R", repo, "-p", "SHA256SUMS", "-O", "-"];
-    let o = match r.run("gh", &argv(&args)) {
-        Ok(o) if o.code == 0 => o,
-        Ok(o) => return Found::Missing(format!("no release {tag}: {}", o.stderr.trim())),
-        Err(e) => return Found::Missing(format!("no release {tag}: {e:#}")),
+    let stdout = match forge.release_sums(&tag) {
+        Ok(o) => o,
+        Err(e) => match e.downcast_ref::<crate::runner::Failed>() {
+            Some(f) => return Found::Missing(format!("no release {tag}: {}", f.stderr)),
+            None => return Found::Missing(format!("no release {tag}: {e:#}")),
+        },
     };
-    let sums: BTreeMap<String, String> = o
-        .stdout
+    let sums: BTreeMap<String, String> = stdout
         .lines()
         .filter_map(|l| {
             let (h, n) = l.split_once(char::is_whitespace)?;
@@ -89,31 +90,14 @@ pub fn find(r: &dyn Runner, repo: &str, branch: &str, sha: &str) -> Found {
     })
 }
 
-/// The release workflow's first error annotation on `sha` in `repo`: the job that logged it and its message.
-pub fn failure(r: &dyn Runner, repo: &str, sha: &str) -> Option<(String, String)> {
-    let gh = |args: &[&str]| -> Option<serde_json::Value> {
-        let o = r.run("gh", &argv(args)).ok().filter(|o| o.code == 0)?;
-        serde_json::from_str(&o.stdout).ok()
-    };
-    let runs = gh(&[
-        "run",
-        "list",
-        "-R",
-        repo,
-        "-w",
-        "release.yml",
-        "-c",
-        sha,
-        "--json",
-        "databaseId",
-        "-L",
-        "1",
-    ])?;
+/// The release workflow's first error annotation on `sha` in `forge`: the job that logged it and its message.
+pub fn failure(forge: &dyn Forge, sha: &str) -> Option<(String, String)> {
+    let runs = forge.workflow_run("release.yml", sha).ok()?;
     let id = runs.get(0)?.get("databaseId")?.as_u64()?.to_string();
-    let jobs = gh(&["run", "view", &id, "-R", repo, "--json", "jobs"])?;
+    let jobs = forge.run_view(&id, "jobs").ok()?;
     jobs.get("jobs")?.as_array()?.iter().find_map(|j| {
         let job = j.get("databaseId")?.as_u64()?;
-        let notes = gh(&["api", &format!("repos/{repo}/check-runs/{job}/annotations")])?;
+        let notes = forge.annotations(&job.to_string()).ok()?;
         let first = notes.as_array()?.iter().find(|a| a["annotation_level"] == "failure")?;
         Some((
             j.get("name")?.as_str()?.to_string(),
@@ -236,8 +220,9 @@ pub fn repo() -> &'static str {
 /// The check and the install line that put this build at `exe` on a host with `tags`: its main release, else its staging one.
 pub fn install_lines(r: &dyn Runner, exe: &str, tags: &[String]) -> (String, String) {
     let check = format!("[ \"$('{exe}' --version)\" = 'drover {}' ]", crate::VERSION);
-    let found = match find(r, repo(), "main", crate::SHA) {
-        Found::Missing(_) => find(r, repo(), "staging", crate::SHA),
+    let forge = crate::forge::for_repo(r, repo());
+    let found = match find(forge.as_ref(), "main", crate::SHA) {
+        Found::Missing(_) => find(forge.as_ref(), "staging", crate::SHA),
         f @ Found::Release(_) => f,
     };
     let install = match &found {

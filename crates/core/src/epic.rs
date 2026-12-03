@@ -1,7 +1,7 @@
 use crate::config::Config;
 use crate::events::{fold, of_kind, working, Event, Json, States};
 use crate::gate::refused;
-use crate::runner::{argv, ok, Runner};
+use crate::runner::Runner;
 use crate::Ctx;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -403,9 +403,9 @@ pub fn settle(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, flee
         }
         let (n, body) = (e.parent.to_string(), summary(&l));
         writeln!(out, "{fleet} #{n} landed: {} issues", l.merged.len())?;
-        let comment = ["issue", "comment", &n, "-R", &f.repo, "--body", &body];
-        let sent = crate::hygiene::args(ctx, r, cfg, fleet, &comment);
-        if let Err(err) = sent.and_then(|()| ok(r, "gh", &comment).or_else(|_| ok(r, "gh", &comment))) {
+        let t = f.tracker(r);
+        let sent = crate::hygiene::fields(ctx, r, cfg, fleet, "issue comment", &[("--body", &body)]);
+        if let Err(err) = sent.and_then(|()| t.comment(e.parent, &body).or_else(|_| t.comment(e.parent, &body))) {
             let reason = format!("epic #{n} landed, but its comment failed twice: {err:#}");
             let d = json!({"reason": reason});
             crate::events::emit(
@@ -416,11 +416,7 @@ pub fn settle(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, flee
             writeln!(out, "{reason}; issue #{n} left open")?;
             continue;
         }
-        r.run(
-            "gh",
-            &argv(&["issue", "close", &n, "-R", &f.repo, "--reason", "completed"]),
-        )
-        .ok();
+        t.close(e.parent, Some("completed"), None).ok();
     }
     Ok(())
 }

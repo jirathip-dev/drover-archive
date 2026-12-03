@@ -215,12 +215,7 @@ pub fn close(
         .filter_map(undo)
         .collect();
     let why = format!("{line}{list}");
-    let repo = &cfg.fleet(fleet)?.repo;
-    ok(
-        r,
-        "gh",
-        &["issue", "close", &format!("{n}"), "-R", repo, "--comment", &why],
-    )?;
+    cfg.fleet(fleet)?.tracker(r).close(n, None, Some(&why))?;
     let e = Event::new(ctx.now, fleet, Some(n), "closed", json!({"why": why}));
     emit(&ctx.state, cfg, e)?;
     Ok(writeln!(out, "closed {fleet}#{n}: {line}")?)
@@ -395,9 +390,8 @@ fn file(
     how: Trigger,
     (title, body): (&str, &str),
 ) -> Result<Ran> {
-    let f = cfg.fleet(fleet)?;
-    let a = ["issue", "create", "-R", &f.repo, "--title", title, "--body", body];
-    let url = crate::hygiene::gh(ctx, r, cfg, fleet, &a)?;
+    cfg.fleet(fleet)?;
+    let url = crate::hygiene::file(ctx, r, cfg, fleet, (title, body))?;
     let n: u64 = (url.trim().rsplit('/').next().and_then(|n| n.parse().ok())).context("gh issue create: no number")?;
     writeln!(out, "filed {fleet}#{n}: {title}")?;
     let by = match how {
