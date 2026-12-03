@@ -985,7 +985,12 @@ pub fn merge(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
         Err(rf) => return fail(rf),
     };
     let riders = crate::batch::plan(ctx, cfg, r, out, &events, fleet, &lead)?;
-    crate::batch::run(ctx, cfg, r, out, (fleet, &lock), lead, riders)?.or_else(fail)
+    let res = crate::batch::run(ctx, cfg, r, out, (fleet, &lock), lead, riders)?;
+    drop(lock);
+    if res.is_ok() {
+        crate::forge::mirror::after_merge(ctx, cfg, r, out, fleet);
+    }
+    res.or_else(fail)
 }
 
 fn landed(ctx: &Ctx, r: &dyn Runner, f: &Fleet, num: &str) -> Result<bool> {

@@ -164,7 +164,13 @@ pub fn public(ctx: &Ctx, r: Option<&dyn Runner>, cfg: &Config, name: &str) -> bo
 
 /// Fleet `name`'s check, or None when its repo is private.
 pub fn of(ctx: &Ctx, r: Option<&dyn Runner>, cfg: &Config, name: &str) -> Option<Check> {
-    let f = cfg.fleet.get(name).filter(|_| public(ctx, r, cfg, name))?;
+    cfg.fleet.get(name).filter(|_| public(ctx, r, cfg, name))?;
+    patterns(ctx, cfg, name)
+}
+
+/// Fleet `name`'s check whether or not its own repo is public: what a public mirror of it gets checked against.
+pub fn patterns(ctx: &Ctx, cfg: &Config, name: &str) -> Option<Check> {
+    let f = cfg.fleet.get(name)?;
     let home = crate::config::home();
     let rel = |p: &Path| {
         format!(

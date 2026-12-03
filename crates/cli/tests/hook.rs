@@ -350,6 +350,25 @@ fn only_the_owner_or_an_orchestrator_forces_a_spawn() {
 }
 
 #[test]
+fn only_a_orchestrator_pushes_mirrors() {
+    let run = |lane: Option<&str>, cmd: &str| {
+        let input = json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": cmd}});
+        hook_in(lane, "impl", &input)
+    };
+    let push = "drover mirror push tangelo";
+    assert_eq!(run(Some("tangelo:-:orchestrator"), push), "", "an orchestrator may");
+    assert_eq!(run(None, push), "", "the owner may");
+    assert_eq!(
+        run(Some("tangelo:12:impl"), "drover mirror status tangelo"),
+        "",
+        "anyone reads"
+    );
+    for lane in ["tangelo:12:impl", "tangelo:12:rev"] {
+        assert!(run(Some(lane), push).contains("REFUSED ORCHESTRATOR_ONLY"), "{lane}");
+    }
+}
+
+#[test]
 fn only_a_orchestrator_runs_timer_install() {
     let run = |lane: Option<&str>, cmd: &str| {
         let input = json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": cmd}});

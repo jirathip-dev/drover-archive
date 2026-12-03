@@ -773,6 +773,7 @@ fn one(
     let tally = remote::Tally(r, std::sync::Mutex::default());
     let r: &dyn Runner = &tally;
     ACTS.with_borrow_mut(BTreeMap::clear);
+    let _mirrors = KICK.get().is_none().then(crate::forge::mirror::Pass::begin);
     undriven::clear();
     ROOM.set((false, None));
     mark("closed issues");
@@ -798,6 +799,10 @@ fn one(
         name,
         "PR reads, gates, steps",
     );
+    if KICK.get().is_none() {
+        let mirrors = crate::forge::mirror::pass(ctx, cfg, r, out, name);
+        res = res.or(failed(mirrors, out, name, "PR reads, gates, steps"));
+    }
     laps.lap("PR reads, gates, steps");
     mark("spawns");
     res = res.or(failed(starts(ctx, cfg, r, out, name), out, name, "spawns"));

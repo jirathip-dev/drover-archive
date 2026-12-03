@@ -317,6 +317,10 @@ enum Cmd {
     )]
     Forge(crate::forge::cmd::Args),
     #[command(
+        about = "A fleet's mirrors (`[[fleet.<n>.mirror]]`): `mirror status <fleet>`, `mirror push <fleet> [<mirror>]`; code only, fast-forward only"
+    )]
+    Mirror(crate::forge::mirror::Args),
+    #[command(
         about = "#889: files 5+ merged PRs touched in 14 days; exit 1 with any (its job files the week's issue)"
     )]
     Hotspots { fleet: Option<String> },
@@ -2053,6 +2057,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 }
                 Cmd::Pr { cmd: Some(c), .. } => return crate::forge::cmd::pr(ctx, &cfg, r, out, c),
                 Cmd::Forge(a) => return crate::forge::cmd::cli(ctx, &cfg, r, out, a),
+                Cmd::Mirror(a) => return crate::forge::mirror::cli(ctx, &cfg, r, out, a),
                 Cmd::Pr {
                     cmd: None,
                     fleet: Some(fleet),

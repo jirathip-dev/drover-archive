@@ -451,6 +451,65 @@ pub struct Fleet {
     /// `flow`: `shadow` (default) runs the flow table beside today's drive and only logs; `legacy` turns it off (#1649).
     #[serde(default, rename = "flow")]
     pub engine: Engine,
+    /// `[[fleet.<n>.mirror]]`: where drover pushes the fleet's code after a merge (fast-forward only, never forced).
+    #[serde(default)]
+    pub mirror: Vec<Mirror>,
+}
+
+/// One `[[fleet.<n>.mirror]]`: a remote that gets main, staging, the integration branch and tags (code only).
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Mirror {
+    /// Unique in the fleet; `a-z`, `0-9`, `-`.
+    pub name: String,
+    /// ssh, https, or a path / `file://`; never a password or token (that is `key`).
+    pub url: String,
+    /// `secret:<NAME>`: the deploy key (ssh) or token (https); unset = the main host's own credentials.
+    pub key: Option<String>,
+    /// The leak check (`PUBLIC_LEAK`'s patterns) runs on what is pushed unless `false`.
+    #[serde(default = "yes")]
+    pub public: bool,
+}
+
+impl Mirror {
+    /// The secret `key` names.
+    pub fn secret(&self) -> Option<&str> {
+        self.key.as_deref().and_then(|k| k.strip_prefix("secret:"))
+    }
+}
+
+/// Fleet `name`'s mirrors: unique `[a-z0-9-]` names, a url with no password or token in it, `key` only `secret:<NAME>`.
+fn mirrors_ok(name: &str, f: &Fleet) -> Result<()> {
+    let mut seen = std::collections::BTreeSet::new();
+    for m in &f.mirror {
+        let at = format!("fleet.{name}.mirror \"{}\"", m.name);
+        let ok = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+        if m.name.is_empty() || !m.name.chars().all(ok) {
+            bail!("{at}: a mirror's name is a-z, 0-9 and -");
+        }
+        if !seen.insert(m.name.as_str()) {
+            bail!("{at}: two mirrors share the name; names are unique in a fleet");
+        }
+        let url = m.url.trim();
+        if url.is_empty() {
+            bail!("{at}: url is empty");
+        }
+        let auth = url
+            .split_once("://")
+            .map(|(_, rest)| rest.split('/').next().unwrap_or_default());
+        if auth
+            .and_then(|a| a.rsplit_once('@'))
+            .is_some_and(|(user, _)| user.contains(':') || secret_like(user))
+        {
+            bail!("{at}: the url carries a password or token: put the token in a secret (key = \"secret:<NAME>\")");
+        }
+        if let Some(k) = &m.key {
+            if !k.strip_prefix("secret:").is_some_and(crate::secret::name_ok) {
+                bail!("{at}: key is `secret:<NAME>` (A-Z, 0-9, _), a secret the owner enters; never the key itself");
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `[fleet.<n>] tracker`.
@@ -1324,6 +1383,7 @@ impl Config {
                 );
             }
             local_checks(name, f)?;
+            mirrors_ok(name, f)?;
             if let Some(r) = f.role.get("impl").filter(|_| !f.role.contains_key("orchestrator")) {
                 let r = Role {
                     profile: Some("lane-orchestrator".into()),
