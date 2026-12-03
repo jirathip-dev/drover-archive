@@ -192,7 +192,6 @@ crates/core/src/queue.rs: pub fn needs_of: no other crate names it
 crates/core/src/queue.rs: pub fn nums: no other crate names it
 crates/core/src/queue.rs: pub fn occupies: no other crate names it
 crates/core/src/queue.rs: pub fn serials: no other crate names it
-crates/core/src/queue.rs: pub fn total_full: no other crate names it
 crates/core/src/release.rs: pub fn install_lines: no other crate names it
 crates/core/src/release.rs: pub fn sha_of: no other crate names it
 crates/core/src/release.rs: pub fn stage_line: no other crate names it

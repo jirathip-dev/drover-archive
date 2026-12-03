@@ -72,6 +72,7 @@ pub mod respawn;
 pub mod roots;
 pub mod runner;
 pub mod sandbox;
+pub mod schedule;
 pub mod secret;
 pub mod service;
 pub mod session;
