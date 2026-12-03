@@ -63,12 +63,21 @@ pub(crate) fn suite(r: &dyn Runner, f: &Fleet, sha: &str) -> (&'static str, Valu
     let all = json(r, "gh", &["api", &api, "--jq", jq]).unwrap_or(json!([]));
     let c = gh::required(&all, &f.required_checks);
     let none = all.as_array().is_none_or(Vec::is_empty);
-    (if none { "none" } else { gh::ci(&c) }, c)
+    (if none { "none" } else { ci(&c) }, c)
+}
+
+fn ci(checks: &Value) -> &'static str {
+    let gone = (checks.as_array().into_iter().flatten()).any(|c| gh::check_state(c) == "cancelled");
+    if gone {
+        "failed"
+    } else {
+        gh::ci(checks)
+    }
 }
 
 fn red(checks: &Value) -> (String, String, bool) {
     let failed: Vec<&Value> = (checks.as_array().into_iter().flatten())
-        .filter(|c| gh::check_state(c) == "failed")
+        .filter(|c| matches!(gh::check_state(c), "failed" | "cancelled"))
         .collect();
     let first = failed.first().copied().unwrap_or(&Value::Null);
     let url = first["detailsUrl"].as_str().unwrap_or_default();
@@ -244,11 +253,7 @@ fn culprit<'a>(
                 .filter(since_b)
                 .cloned()
                 .collect();
-            st = if fresh.is_empty() {
-                "pending"
-            } else {
-                gh::ci(&json!(fresh))
-            };
+            st = if fresh.is_empty() { "pending" } else { ci(&json!(fresh)) };
         }
         match st {
             "green" => continue,
