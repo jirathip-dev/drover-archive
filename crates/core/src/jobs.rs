@@ -375,7 +375,11 @@ pub fn run(
         }
         v.push(("{report}", &it.report));
         let body = fill(&job.body, &v, ctx.now);
-        ran = match (ran, file(ctx, cfg, r, out, (fleet, name, job), how, (&title, &body))?) {
+        let now = file(ctx, cfg, r, out, (fleet, name, job), how, (&title, &body))?;
+        if let (Ran::Filed { issue, .. }, "rethink") = (&now, name) {
+            crate::rethink::filed(ctx, cfg, r, out, (fleet, *issue), &it.item)?;
+        }
+        ran = match (ran, now) {
             (Ran::Filed { confirmed: a, .. }, Ran::Filed { issue, confirmed }) => Ran::Filed {
                 issue,
                 confirmed: a && confirmed,

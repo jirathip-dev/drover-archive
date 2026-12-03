@@ -308,6 +308,10 @@ enum Cmd {
         about = "#889: files 5+ merged PRs touched in 14 days; exit 1 with any (its job files the week's issue)"
     )]
     Hotspots { fleet: Option<String> },
+    #[command(
+        about = "#2226: subsystems with 3+ bugs or follow-ups in 14 days, one JSON line each; exit 1 with any (its job files a rethink issue each)"
+    )]
+    Rethink { fleet: String },
     #[command(about = "#845: the issue statechart and the timers' pass chart as Mermaid (docs/workflow.md)")]
     Diagram {
         #[arg(
@@ -2022,6 +2026,11 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                         hot |= crate::hotspots::run(ctx, &cfg, r, out, &name)?;
                     }
                     if hot {
+                        return Ok(1);
+                    }
+                }
+                Cmd::Rethink { fleet } => {
+                    if crate::rethink::run(ctx, &cfg, r, out, &fleet)? {
                         return Ok(1);
                     }
                 }

@@ -1194,6 +1194,9 @@ fn merged(
     if let Err(e) = follow_up(ctx, cfg, r, out, (fleet, issue), (num, head)) {
         writeln!(out, "follow-ups: {e:#}")?;
     }
+    if let Err(e) = crate::rethink::settle(ctx, cfg, r, out, (fleet, issue), (num, head)) {
+        writeln!(out, "rethink: {e:#}")?;
+    }
     if f.land.is_some() {
         let checks = gh::required(&pr["statusCheckRollup"], f.checks(pr));
         let at = |k: &'static str| {
