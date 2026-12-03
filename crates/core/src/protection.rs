@@ -79,16 +79,22 @@ fn branch(forge: &dyn crate::forge::Forge, b: &str, integration: bool) -> (Optio
 }
 
 /// One line per repo/branch; exit 0 only if every existing branch is protected, each integration branch requires `drover/review`, and each repo has one.
-pub fn protection(cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<i32> {
+pub fn protection(ctx: &crate::Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<i32> {
     let mut code = 0;
     for f in cfg.fleet.values() {
         let mut branches = vec!["main", "staging"];
         if !branches.contains(&f.integration.as_str()) {
             branches.push(&f.integration);
         }
+        if f.forge_dir().is_some() {
+            for b in branches {
+                writeln!(out, "{} {b}: ✓ {}", f.repo, crate::forge::local::PROTECTED)?;
+            }
+            continue;
+        }
         let mut seen = false;
         for b in branches {
-            let (ok, lines) = branch(f.forge(r).as_ref(), b, b == f.integration);
+            let (ok, lines) = branch(f.forge(ctx, r).as_ref(), b, b == f.integration);
             seen |= ok.is_some();
             if ok == Some(false) {
                 code = 1;

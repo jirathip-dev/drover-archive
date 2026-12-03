@@ -78,7 +78,7 @@ pub fn amend(
     writeln!(out, "{fleet} #{issue}: amended ({basis})")?;
     let branch = gate::branch_of(gate::issue_state(ctx, fleet, issue)?.as_ref(), issue);
     let pr = f
-        .forge(r)
+        .forge(ctx, r)
         .pr_view(&branch, "state,statusCheckRollup")
         .unwrap_or_default();
     let open = pr.at("state") == "OPEN";
@@ -87,7 +87,7 @@ pub fn amend(
         let (name, url) = (gh::check_name(c), c["detailsUrl"].as_str().unwrap_or_default());
         let run = url.split("/runs/").nth(1).and_then(|t| t.split('/').next());
         if let Some(run) = run.filter(|_| SPEC_CHECKS.contains(&name) && gh::check_state(c) == "failed") {
-            f.forge(r).rerun(run, crate::forge::Rerun::Failed)?;
+            f.forge(ctx, r).rerun(run, crate::forge::Rerun::Failed)?;
             writeln!(out, "{fleet} #{issue}: re-ran {name} (run {run})")?;
         }
     }

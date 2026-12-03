@@ -307,7 +307,7 @@ fn land(
         let m = &l.member;
         if let Some(why) = last
             .as_ref()
-            .map(|t| settled(r, f, m, tip()? == *t))
+            .map(|t| settled(ctx, r, f, m, tip()? == *t))
             .transpose()?
             .flatten()
         {
@@ -334,12 +334,12 @@ fn land(
     Ok((landed, None))
 }
 
-fn settled(r: &dyn Runner, f: &Fleet, m: &Ready, tip_same: bool) -> Result<Option<&'static str>> {
+fn settled(ctx: &Ctx, r: &dyn Runner, f: &Fleet, m: &Ready, tip_same: bool) -> Result<Option<&'static str>> {
     if !tip_same {
         return Ok(Some("tip moved"));
     }
     for _ in 0..=r.limits().batch_settle_secs / 5 {
-        let v = f.forge(r).pr_view(&m.num, "headRefOid,mergeable")?;
+        let v = f.forge(ctx, r).pr_view(&m.num, "headRefOid,mergeable")?;
         if v.at("headRefOid") != m.head.as_str() {
             return Ok(Some("head moved"));
         }

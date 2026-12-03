@@ -55,8 +55,8 @@ pub fn based(ctx: &Ctx, r: &dyn Runner, f: &Fleet, head: &str) -> bool {
         && git(r, &dir, &["merge-base", "--is-ancestor", &tip, head]).is_ok()
 }
 
-pub(crate) fn suite(r: &dyn Runner, f: &Fleet, sha: &str) -> (&'static str, Value) {
-    let all = f.forge(r).checks(sha).unwrap_or(json!([]));
+pub(crate) fn suite(ctx: &Ctx, r: &dyn Runner, f: &Fleet, sha: &str) -> (&'static str, Value) {
+    let all = f.forge(ctx, r).checks(sha).unwrap_or(json!([]));
     let c = gh::required(&all, &f.required_checks);
     let none = all.as_array().is_none_or(Vec::is_empty);
     (if none { "none" } else { ci(&c) }, c)
@@ -97,7 +97,7 @@ pub fn watch(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     for o in ev.iter().filter(mine("revert-opened")).filter(|o| !done(o)) {
         let num = o.str("pr").unwrap_or_default();
         let fields = "headRefOid,statusCheckRollup,state";
-        let pr = f.forge(r).pr_view(num, fields)?;
+        let pr = f.forge(ctx, r).pr_view(num, fields)?;
         let head = pr.at("headRefOid").as_str().unwrap_or_default();
         let st = gh::ci(&gh::required(pr.at("statusCheckRollup"), &l.fast));
         if pr.at("state") != "OPEN" || st != "green" {
@@ -111,7 +111,7 @@ pub fn watch(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
             continue;
         }
         let pin = ["--match-head-commit", head];
-        f.forge(r).merge(num, &[f.merge.flags(), &pin].concat())?;
+        f.forge(ctx, r).merge(num, &[f.merge.flags(), &pin].concat())?;
         let how =
             format!("Its landing was reverted by PR #{num}: bring the change back (revert that revert) with the fix.");
         reopen(ctx, cfg, r, out, (f, fleet), o, ("reverted", &how))?;
@@ -122,8 +122,8 @@ pub fn watch(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     if since.is_empty() && pause.is_none() {
         return Ok(());
     }
-    let tip = f.forge(r).branch_head(&f.integration)?;
-    let (st, checks) = suite(r, f, &tip);
+    let tip = f.forge(ctx, r).branch_head(&f.integration)?;
+    let (st, checks) = suite(ctx, r, f, &tip);
     if st == "green" {
         log(None, "land-green", json!({"sha": tip}))?;
         if pause.is_some() {
@@ -138,7 +138,7 @@ pub fn watch(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     if pause.is_none() {
         let again = |e: &Event| mine("land-rerun")(&e) && e.str("sha") == Some(&tip);
         if infra && !ev.iter().any(again) {
-            f.forge(r).rerun(&run, crate::forge::Rerun::Failed).ok();
+            f.forge(ctx, r).rerun(&run, crate::forge::Rerun::Failed).ok();
             writeln!(
                 out,
                 "{fleet} {} red @ {tip:.7} ({job}): runner/infra, re-run once",
@@ -208,7 +208,7 @@ pub fn watch(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
         "pr create",
         &[("--title", &title), ("--body", &body)],
     )?;
-    let url = f.forge(r).pr_create(&f.integration, &branch, &title, &body)?;
+    let url = f.forge(ctx, r).pr_create(&f.integration, &branch, &title, &body)?;
     let num = url.trim().rsplit('/').next().unwrap_or_default().to_string();
     writeln!(out, "{fleet} #{n} revert PR #{num} opened: {job} red after {sha:.7}")?;
     d.put("pr", json!(num))
@@ -235,7 +235,7 @@ fn culprit<'a>(
         let sha = c.str("sha").unwrap_or_default();
         let at = |e: &&Event| e.fleet == fleet && e.kind == "land-bisect" && e.str("sha") == Some(sha);
         let bisect = ev.iter().rfind(at);
-        let (mut st, checks) = suite(r, f, sha);
+        let (mut st, checks) = suite(ctx, r, f, sha);
         if let Some(b) = bisect {
             let since_b = |c: &&Value| c["startedAt"].as_str().and_then(crate::usage::epoch) >= Some(b.ts);
             let fresh: Vec<Value> = (checks.as_array().into_iter().flatten())
@@ -251,12 +251,12 @@ fn culprit<'a>(
             _ => {}
         }
         let tmp = format!("drover-bisect-{sha:.7}");
-        let wf = f.forge(r).run_view(run, "workflowName").unwrap_or_default();
+        let wf = f.forge(ctx, r).run_view(run, "workflowName").unwrap_or_default();
         let wf = wf.at("workflowName").as_str().unwrap_or_default();
         let push = ["push", "-q", "-f", "origin", &format!("{sha}:refs/heads/{tmp}")];
         let sent = git(r, &f.local_path(), &push).and_then(|_| {
             anyhow::ensure!(!wf.is_empty(), "no workflow for run {run}");
-            f.forge(r).dispatch(wf, &tmp)
+            f.forge(ctx, r).dispatch(wf, &tmp)
         });
         let told = |e: &Event| e.fleet == fleet && e.kind == "revert-failed" && e.str("sha") == Some(sha);
         let d = match sent {
@@ -287,7 +287,7 @@ fn reopen(
 ) -> Result<()> {
     let n = o.issue.unwrap_or_default();
     let s = |k| o.str(k).unwrap_or_default();
-    let log = f.forge(r).run_log(s("run")).unwrap_or_default();
+    let log = f.forge(ctx, r).run_log(s("run")).unwrap_or_default();
     let tail: Vec<&str> = log.lines().rev().take(40).collect();
     let tail: Vec<&str> = tail.into_iter().rev().collect();
     let mut d = Value::Object(o.data.clone());

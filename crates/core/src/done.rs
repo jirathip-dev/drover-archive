@@ -43,7 +43,7 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
         return Ok(None);
     };
     let pr = f
-        .forge(r)
+        .forge(ctx, r)
         .pr_view(&branch, "body,headRefOid,state,statusCheckRollup")
         .unwrap_or_default();
     let head = pr.at("headRefOid").as_str().unwrap_or_default().to_string();
@@ -94,7 +94,7 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
         &mut std::io::sink(),
         k,
         &events,
-        (f.forge(r).as_ref(), &head, max),
+        (f.forge(ctx, r).as_ref(), &head, max),
         &legs,
     )
     .ok();

@@ -730,11 +730,11 @@ pub fn own_files() -> impl Iterator<Item = &'static str> {
 /// Screenshot folders a lane leaves behind; `clean` removes them with `OWN_FILES`.
 pub const SHOT_DIRS: &[&str] = &["ui-390/", "ui-1440/", "shots/"];
 
-/// A drover-made clone of `repo` in `dir`: `branch` only, then every branch but `wip/*` on each later fetch.
-pub fn clone_sh(repo: &str, branch: &str, dir: &str) -> String {
+/// A drover-made clone of `url` in `dir`: `branch` only, then every branch but `wip/*` on each later fetch.
+pub fn clone_sh(url: &str, branch: &str, dir: &str) -> String {
     let all = "'+refs/heads/*:refs/remotes/origin/*'";
     format!(
-        "git clone --single-branch --branch '{branch}' https://github.com/{repo}.git '{dir}' && git -C '{dir}' config \
+        "git clone --single-branch --branch '{branch}' {url} '{dir}' && git -C '{dir}' config \
          remote.origin.fetch {all} && git -C '{dir}' config --add remote.origin.fetch '^refs/heads/wip/*'"
     )
 }
@@ -1386,8 +1386,19 @@ fn start(
     let (note, history);
     let brief_text = {
         let iss = crate::gh::spec(ctx, base, f, fleet, issue, true)?;
+        let forge = f.forge_origin(on.machine.is_some());
+        if f.forge_dir().is_some() && forge.is_none() {
+            let why = format!("{fleet} has forge = \"local\": a lane on another host needs forge_url in fleet.toml");
+            return refused("NO_FORGE_URL", why);
+        }
         if on.machine.is_some() && !on.exists(&Path::new(&local).join(".git")) {
-            ok(r, "sh", &["-c", &clone_sh(&f.repo, &f.integration, &local)])?;
+            let url = forge
+                .clone()
+                .unwrap_or_else(|| format!("https://github.com/{}.git", f.repo));
+            ok(r, "sh", &["-c", &clone_sh(&url, &f.integration, &local)])?;
+        }
+        if let Some(url) = &forge {
+            ok(r, "git", &["-C", &local, "remote", "set-url", "origin", url])?;
         }
         let from = p.base.trim_start_matches("origin/");
         crate::clone::fetch(ctx, r, Path::new(&local), &["origin", &refspec(from)])?;

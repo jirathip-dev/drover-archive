@@ -31,7 +31,7 @@ pub fn refused<T>(code: &'static str, msg: impl Into<String>) -> Result<T> {
     Err(refuse(code, msg).into())
 }
 
-fn is_main(b: &str) -> bool {
+pub fn is_main(b: &str) -> bool {
     b == "main" || b == "master"
 }
 
@@ -188,7 +188,7 @@ pub fn no_proof(body: &str) -> Option<String> {
 }
 
 fn pr_diff(ctx: &Ctx, r: &dyn Runner, f: &Fleet, branch: &str, head: &str) -> Result<String> {
-    match f.forge(r).pr_diff(branch) {
+    match f.forge(ctx, r).pr_diff(branch) {
         Err(e) if format!("{e:#}").contains("too_large") => {
             let (dir, range) = (f.local_path(), format!("origin/{}...{head}", f.integration));
             crate::clone::fetch_branches(ctx, r, &dir)?;
@@ -255,7 +255,7 @@ fn verdict(
     }
     let st = issue_state(ctx, fleet, issue)?;
     let branch = branch_of(st.as_ref(), issue);
-    let head = f.forge(r).branch_head(&branch)?;
+    let head = f.forge(ctx, r).branch_head(&branch)?;
     let carried = || {
         st.as_ref()
             .is_some_and(|s| crate::overlap::carries(ctx, r, f, s, sha, &head))
@@ -281,7 +281,7 @@ fn verdict(
     };
     let v = if pass { "PASS" } else { "FAIL" };
     let repro = if pass && stage != "verify" && crate::queue::repro(&evs, fleet, issue) {
-        let section = || f.forge(r).pr_body(&branch).ok().and_then(|b| repro_section(&b));
+        let section = || f.forge(ctx, r).pr_body(&branch).ok().and_then(|b| repro_section(&b));
         Some(reproduced(&body, verify_role(f), section).or_else(|why| refused("NO_REPRO", why))?)
     } else {
         None
@@ -291,7 +291,7 @@ fn verdict(
         .as_deref()
     {
         Some("perf") => {
-            let first = f.forge(r).pr_first_commit(&branch);
+            let first = f.forge(ctx, r).pr_first_commit(&branch);
             if !first.unwrap_or_default().to_ascii_lowercase().contains("baseline") {
                 return refused(
                     "NO_BASELINE",
@@ -470,7 +470,7 @@ pub fn sync_label(
         _ => return Ok(()),
     };
     let n = num.to_string();
-    f.forge(r).pr_label(&n, add, label)?;
+    f.forge(ctx, r).pr_label(&n, add, label)?;
     gh::forget_pr(ctx, fleet, s.issue);
     writeln!(out, "{fleet} #{} {kind} PR #{n} `{label}` @ {head:.7}", s.issue)?;
     let d = json!({"label": label, "pr": num, "sha": head});
@@ -495,7 +495,7 @@ pub fn ready_draft(
         return Ok(false);
     }
     let n = num.to_string();
-    if let Err(e) = f.forge(r).pr_ready(&n) {
+    if let Err(e) = f.forge(ctx, r).pr_ready(&n) {
         writeln!(out, "{fleet} #{} PR #{n} is a draft: {e:#}", s.issue)?;
         return Ok(true);
     }
@@ -950,7 +950,7 @@ pub fn merge(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
             return refused("IN_FLIGHT", format!("skipped: merge of PR #{num} in flight"));
         }
         let d = json!({"pr": num, "head": head, "recovered": true});
-        let done = a.kind == "done" || landed(r, f, num)?;
+        let done = a.kind == "done" || landed(ctx, r, f, num)?;
         if a.kind == "intent" {
             crate::action::finish(&ctx.state, ctx.now, a, if done { "done" } else { "failed" }, d)?;
         }
@@ -988,8 +988,8 @@ pub fn merge(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     crate::batch::run(ctx, cfg, r, out, (fleet, &lock), lead, riders)?.or_else(fail)
 }
 
-fn landed(r: &dyn Runner, f: &Fleet, num: &str) -> Result<bool> {
-    Ok(f.forge(r).pr_view(num, "state")?.at("state") == "MERGED")
+fn landed(ctx: &Ctx, r: &dyn Runner, f: &Fleet, num: &str) -> Result<bool> {
+    Ok(f.forge(ctx, r).pr_view(num, "state")?.at("state") == "MERGED")
 }
 
 fn holds(
@@ -1092,7 +1092,7 @@ pub(crate) fn land_one(
     gh::flaky(ctx, out, (fleet, Some(issue)), &events, head)?;
     gh::forget_pr(ctx, fleet, issue);
     let fields = "number,title,body,files,commits";
-    let info = f.forge(r).pr_view(num, fields).unwrap_or_else(|_| m.pr.clone());
+    let info = f.forge(ctx, r).pr_view(num, fields).unwrap_or_else(|_| m.pr.clone());
     let (subject, body, human) = merge_message(&info, issue, m.rounds, head);
     if !human {
         let d = json!({"pr": num});
@@ -1108,7 +1108,7 @@ pub(crate) fn land_one(
     ]
     .concat();
     let inputs = json!({"pr": num, "head": head, "fast": m.fast});
-    let probe = |_: &Event| Ok(landed(r, f, num)?.then(|| json!({"pr": num, "head": head})));
+    let probe = |_: &Event| Ok(landed(ctx, r, f, num)?.then(|| json!({"pr": num, "head": head})));
     crate::hygiene::fields(
         ctx,
         r,
@@ -1119,7 +1119,7 @@ pub(crate) fn land_one(
     )?;
     let at = (fleet, issue, "merge", head.as_str());
     let intent = crate::action::begin(r, &ctx.state, ctx.now, at, inputs, MERGE_SECS, &probe)?.act()?;
-    f.forge(r).merge(num, &flags)?;
+    f.forge(ctx, r).merge(num, &flags)?;
     intent.done(json!({"pr": num, "head": head}))?;
     merged(
         ctx,
@@ -1172,7 +1172,7 @@ fn merged(
     (num, head, secs, fast, batch): (&str, &str, Option<u64>, bool, Option<&str>),
 ) -> Result<()> {
     let f = cfg.fleet(fleet)?;
-    let mc = f.forge(r).pr_view(num, "mergeCommit,body")?;
+    let mc = f.forge(ctx, r).pr_view(num, "mergeCommit,body")?;
     let merge_sha = mc.at("mergeCommit").at("oid").as_str().unwrap_or("?").to_string();
     let mut d = json!({"pr": num, "merge_sha": merge_sha, "verdict_sha": head, "into": f.integration});
     if let Some(s) = secs {

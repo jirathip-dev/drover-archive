@@ -37,7 +37,7 @@ fn put(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, all): (&str, &mut Value)
         w.at("context").as_str().unwrap_or_default()
     );
     let failing = all.at(&key).at("error").is_string();
-    if let Err(e) = send(cfg.fleet(fleet)?.forge(r).as_ref(), &w) {
+    if let Err(e) = send(cfg.fleet(fleet)?.forge(ctx, r).as_ref(), &w) {
         let err = format!("{e:#}");
         w.put("error", json!(err));
         if !failing {

@@ -252,6 +252,14 @@ impl LocalTracker {
     }
 }
 
+/// The fleet's next free `#N`: `start` or above, past every issue and every local PR (one numbering, as GitHub's).
+pub(crate) fn next(c: &Connection, fleet: &str, start: u64) -> Result<u64> {
+    let q = "SELECT MAX(n) FROM (SELECT number AS n FROM issues WHERE fleet = ?1 UNION ALL \
+        SELECT number FROM prs WHERE fleet = ?1)";
+    let top: Option<u64> = c.query_row(q, [fleet], |r| r.get(0))?;
+    Ok(top.map_or(start, |t| start.max(t + 1)))
+}
+
 fn insert(c: &Connection, fleet: &str, i: &Issue) -> Result<()> {
     let q = format!("INSERT INTO issues (fleet, {COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)");
     c.execute(
@@ -340,9 +348,7 @@ impl Tracker for LocalTracker {
     fn file(&self, title: &str, body: &str) -> Result<String> {
         let n = self.db(|c| {
             let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let q = "SELECT MAX(number) FROM issues WHERE fleet = ?1";
-            let top: Option<u64> = tx.query_row(q, [&self.fleet], |r| r.get(0))?;
-            let n = top.map_or(self.start, |t| self.start.max(t + 1));
+            let n = next(&tx, &self.fleet, self.start)?;
             let i = Issue {
                 number: n,
                 title: title.into(),

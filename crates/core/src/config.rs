@@ -307,8 +307,15 @@ pub struct Fleet {
     /// Where its issues live: `gh` (GitHub, the default) or `local` (state.db, `drover issue`).
     #[serde(default)]
     pub tracker: TrackerKind,
-    /// A `local` tracker's first number, above the repo's highest GitHub one so `#N` never collides.
+    /// A `local` tracker's (or forge's) first number, above the repo's highest GitHub one so `#N` never collides.
     pub issue_start: Option<u64>,
+    /// Where its code, PRs and statuses live: `github` (the default) or `local` (a bare repo, rows in state.db).
+    #[serde(default)]
+    pub forge: ForgeKind,
+    /// A `local` forge's bare repo on the main host (`~/forge/<repo>.git`).
+    pub forge_path: Option<String>,
+    /// The same bare repo as other hosts' lanes reach it (`ssh://<main-host>/~/forge/<repo>.git`).
+    pub forge_url: Option<String>,
     pub local: String,
     pub integration: String,
     /// `[[fleet.<n>.serial]]` groups: globs only `max` issues at a time may touch (`SERIAL_BUSY`, `SERIAL_UNMARKED`).
@@ -449,6 +456,15 @@ pub struct Fleet {
 pub enum TrackerKind {
     #[default]
     Gh,
+    Local,
+}
+
+/// `[fleet.<n>] forge`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ForgeKind {
+    #[default]
+    Github,
     Local,
 }
 
@@ -1284,12 +1300,25 @@ impl Config {
         }
         for (name, f) in &mut c.fleet {
             f.name.clone_from(name);
-            match (f.tracker, f.issue_start) {
-                (TrackerKind::Local, None | Some(0)) => bail!(
-                    "fleet.{name}: tracker = \"local\" needs issue_start, a number above the repo's highest GitHub issue or PR"
+            let local = f.tracker == TrackerKind::Local || f.forge == ForgeKind::Local;
+            match (local, f.issue_start) {
+                (true, None | Some(0)) => bail!(
+                    "fleet.{name}: tracker = \"local\" or forge = \"local\" needs issue_start, a number above the repo's highest GitHub issue or PR"
                 ),
-                (TrackerKind::Gh, Some(_)) => bail!("fleet.{name}: issue_start applies to tracker = \"local\" only"),
+                (false, Some(_)) => {
+                    bail!("fleet.{name}: issue_start applies to tracker = \"local\" or forge = \"local\" only")
+                }
                 _ => {}
+            }
+            if f.forge == ForgeKind::Local && f.forge_path.as_deref().is_none_or(|p| p.trim().is_empty()) {
+                bail!("fleet.{name}: forge = \"local\" needs forge_path, its bare repo on the main host (~/forge/<repo>.git)");
+            }
+            let remote = c.hosts.values().any(|h| h.enabled && h.machine.is_some());
+            if f.forge == ForgeKind::Local && remote && f.forge_url.is_none() {
+                bail!(
+                    "fleet.{name}: forge = \"local\" with lanes on other hosts needs forge_url \
+                     (ssh://<main-host>/~/forge/<repo>.git), how they reach forge_path"
+                );
             }
             if let Some(r) = f.role.get("impl").filter(|_| !f.role.contains_key("orchestrator")) {
                 let r = Role {
@@ -1463,9 +1492,23 @@ impl Fleet {
             )),
         }
     }
-    /// The fleet's forge (PRs, checks, merges), calling out through `r`.
-    pub fn forge<'a>(&self, r: &'a dyn crate::runner::Runner) -> Box<dyn crate::forge::Forge + 'a> {
-        Box::new(crate::forge::gh::GhForge::new(r, &self.repo, &self.integration))
+    /// The fleet's forge (PRs, checks, merges): GitHub's through `r`, or `local`'s bare repo and state.db rows.
+    pub fn forge<'a>(&self, ctx: &crate::Ctx, r: &'a dyn crate::runner::Runner) -> Box<dyn crate::forge::Forge + 'a> {
+        match self.forge {
+            ForgeKind::Github => Box::new(crate::forge::gh::GhForge::new(r, &self.repo, &self.integration)),
+            ForgeKind::Local => Box::new(crate::forge::local::LocalForge::new(ctx, r, self)),
+        }
+    }
+    /// A `local` forge's bare repo on the main host, `~` expanded.
+    pub fn forge_dir(&self) -> Option<PathBuf> {
+        (self.forge == ForgeKind::Local).then(|| expand(self.forge_path.as_deref().unwrap_or_default()))
+    }
+    /// The `origin` a lane's clone fetches and pushes on a `local` forge: `forge_path` on the main host, `forge_url` elsewhere.
+    pub fn forge_origin(&self, remote: bool) -> Option<String> {
+        if remote {
+            return self.forge_url.clone().filter(|_| self.forge == ForgeKind::Local);
+        }
+        self.forge_dir().map(|d| d.to_string_lossy().into_owned())
     }
     /// `max_in_flight`, unset 8; `None` when `0` turns it off.
     pub fn in_flight_cap(&self) -> Option<usize> {

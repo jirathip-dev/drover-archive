@@ -154,7 +154,7 @@ pub fn public(ctx: &Ctx, r: Option<&dyn Runner>, cfg: &Config, name: &str) -> bo
     let Some(r) = r.filter(|_| cached.is_none()) else {
         return cached.unwrap_or(true);
     };
-    let v = f.forge(r).visibility();
+    let v = f.forge(ctx, r).visibility();
     let public = v.map_or(true, |v| {
         !matches!(v.at("visibility").as_str(), Some("PRIVATE" | "INTERNAL"))
     });
@@ -452,7 +452,7 @@ pub fn scan(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, name: 
         let fields = "title,body,url,comments";
         let v = match kind {
             "issue" => f.tracker(ctx, r).list("all", fields),
-            _ => f.forge(r).pr_list("all", fields),
+            _ => f.forge(ctx, r).pr_list("all", fields),
         }?;
         for i in v.as_array().into_iter().flatten() {
             let cs = i.at("comments").as_array().into_iter().flatten();
@@ -574,7 +574,7 @@ pub fn push(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, name: 
         !names.is_empty(),
         "[fleet.{name}] has no private_names: nothing to push"
     );
-    let o = f.forge(r).set_secret(NAMES_SECRET, &names.join("\n"))?;
+    let o = f.forge(ctx, r).set_secret(NAMES_SECRET, &names.join("\n"))?;
     anyhow::ensure!(
         o.code == 0,
         "gh secret set {NAMES_SECRET} -R {} failed ({})",

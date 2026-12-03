@@ -39,6 +39,13 @@ CREATE TABLE IF NOT EXISTS issues (fleet TEXT NOT NULL, number INTEGER NOT NULL,
 CREATE TABLE IF NOT EXISTS issue_comments (id INTEGER PRIMARY KEY, fleet TEXT NOT NULL, number INTEGER NOT NULL,
     author TEXT NOT NULL, association TEXT NOT NULL, body TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS issue_comments_issue ON issue_comments (fleet, number);
+CREATE TABLE IF NOT EXISTS prs (fleet TEXT NOT NULL, number INTEGER NOT NULL, issue INTEGER, branch TEXT NOT NULL,
+    base TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, head_sha TEXT NOT NULL, state TEXT NOT NULL,
+    labels TEXT NOT NULL DEFAULT '[]', merge_sha TEXT, mergeable TEXT, mergeable_at TEXT, created INTEGER NOT NULL,
+    updated INTEGER NOT NULL, merged INTEGER, closed INTEGER, PRIMARY KEY (fleet, number));
+CREATE INDEX IF NOT EXISTS prs_branch ON prs (fleet, branch);
+CREATE TABLE IF NOT EXISTS statuses (fleet TEXT NOT NULL, head_sha TEXT NOT NULL, context TEXT NOT NULL,
+    state TEXT NOT NULL, text TEXT NOT NULL, url TEXT, at INTEGER NOT NULL, PRIMARY KEY (fleet, head_sha, context));
 CREATE INDEX IF NOT EXISTS events_started ON events (json_extract(json, '$.agent'), json_extract(json, '$.pane'))
     WHERE type = 'spawn-started';
 CREATE INDEX IF NOT EXISTS events_action ON events (json_extract(json, '$.action_id'))
@@ -752,7 +759,7 @@ pub fn rename_fleet(
         }
         let q = "UPDATE lanes SET fleet = ?2, json = json_set(json, '$.fleet', ?2) WHERE fleet = ?1";
         tx.execute(q, params![old, new])?;
-        for t in ["issues", "issue_comments"] {
+        for t in ["issues", "issue_comments", "prs", "statuses"] {
             tx.execute(
                 &format!("UPDATE {t} SET fleet = ?2 WHERE fleet = ?1"),
                 params![old, new],
@@ -927,7 +934,7 @@ pub fn view(state: &Path) -> Result<(Vec<crate::link::view::HostSeen>, Rows)> {
     })
 }
 
-/// `f` on `state`'s database (made if missing): the local tracker's `issues` and `issue_comments` rows.
+/// `f` on `state`'s database (made if missing): the local tracker's `issues` and `issue_comments` rows, the local forge's `prs` and `statuses`.
 pub(crate) fn tracker<T>(state: &Path, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
     with(state, true, None, |c| f(c).map(Some))?.context("state.db did not open")
 }

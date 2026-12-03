@@ -31,10 +31,10 @@ fn workflows(r: &dyn Runner) -> Vec<String> {
         .collect()
 }
 
-fn last_run(cfg: &Config, r: &dyn Runner, fleet: &str, event: &str) -> Result<Option<Run>> {
+fn last_run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, event: &str) -> Result<Option<Run>> {
     let f = cfg.fleet(fleet)?;
     for wf in workflows(r) {
-        let runs: Vec<Run> = serde_json::from_value(f.forge(r).last_run(&wf, &f.integration, event)?)?;
+        let runs: Vec<Run> = serde_json::from_value(f.forge(ctx, r).last_run(&wf, &f.integration, event)?)?;
         if let Some(run) = runs.into_iter().next() {
             return Ok(Some(run));
         }
@@ -52,8 +52,8 @@ fn item(out: &mut dyn Write, item: &str, report: &str) -> Result<()> {
 
 /// `drover integration <fleet> flaky`, the `flaky` job's check: each test gatekeeper's last push run on the integration branch lists in `flaky.json`, one JSON line with its entry file; any: exit 1.
 pub fn flaky(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<i32> {
-    let forge = cfg.fleet(fleet)?.forge(r);
-    let Some(run) = last_run(cfg, r, fleet, "push")? else {
+    let forge = cfg.fleet(fleet)?.forge(ctx, r);
+    let Some(run) = last_run(ctx, cfg, r, fleet, "push")? else {
         writeln!(out, "no push run of a workflow on {GATES}")?;
         return Ok(0);
     };
@@ -94,9 +94,9 @@ pub fn flaky(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
 }
 
 /// `drover integration <fleet> nightly`, the `nightly` job's check: when gatekeeper's last scheduled run on the integration branch failed, each red gate as one JSON line; any: exit 1.
-pub fn nightly(cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<i32> {
-    let forge = cfg.fleet(fleet)?.forge(r);
-    let Some(run) = last_run(cfg, r, fleet, "schedule")? else {
+pub fn nightly(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<i32> {
+    let forge = cfg.fleet(fleet)?.forge(ctx, r);
+    let Some(run) = last_run(ctx, cfg, r, fleet, "schedule")? else {
         writeln!(out, "no scheduled run of a workflow on {GATES}")?;
         return Ok(0);
     };

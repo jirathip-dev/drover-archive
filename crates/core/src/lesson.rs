@@ -245,7 +245,7 @@ pub fn review(
     }
     let bodies = cfg
         .fleet(fleet)?
-        .forge(r)
+        .forge(ctx, r)
         .pr_bodies("lessons: in:title")
         .unwrap_or_default();
     let read = "archived = 0 AND fleet = ?1 AND type IN ('lesson-shadow', 'verdict', 'thread-msg')";

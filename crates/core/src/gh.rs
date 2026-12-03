@@ -154,7 +154,7 @@ pub fn snapshot(ctx: &Ctx, r: &dyn Runner, f: &Fleet, fleet: &str, now: u64) -> 
     }
     READS.set(READS.get() + 1);
     let old = load::<Value>(&p).unwrap_or_default();
-    let mut c = if fresh(&old, now) {
+    let mut c = if fresh(&old, now) && f.forge_dir().is_none() {
         old
     } else {
         let mut etags = old.at("etags").as_array().cloned().unwrap_or_default();
@@ -166,11 +166,11 @@ pub fn snapshot(ctx: &Ctx, r: &dyn Runner, f: &Fleet, fleet: &str, now: u64) -> 
         let age = now.saturating_sub(at);
         let on = || Config::load(&ctx.config).is_ok_and(|c| crate::webhook::secrets(&c).is_ok_and(|s| !s.is_empty()));
         let hooked = || settled && age < CATCHUP.get() && on();
-        let same = PROBE.get() && (hooked() || f.forge(r).unchanged(&mut etags) && settled && age < PROBE_MAX);
+        let same = PROBE.get() && (hooked() || f.forge(ctx, r).unchanged(&mut etags) && settled && age < PROBE_MAX);
         let c = if same {
             json!({"ts": now, "at": at, "prs": old.at("prs"), "etags": etags})
         } else {
-            match f.forge(r).open_prs() {
+            match f.forge(ctx, r).open_prs() {
                 Ok(prs) => {
                     let by = prs
                         .into_iter()
@@ -240,6 +240,11 @@ pub fn backlog(ctx: &Ctx, r: &dyn Runner, f: &Fleet, fleet: &str) -> Result<()> 
 /// The PR for `branch` as of `now`, from the fleet's snapshot; Null when there is none. a PR that left the open set, or one fleet just changed (`forget_pr`), is read alone (`gh pr view`).
 pub fn pr(ctx: &Ctx, r: &dyn Runner, f: &Fleet, (fleet, issue): (&str, u64), branch: &str, now: u64) -> Result<Value> {
     let p = cache_path(ctx, "pr", fleet, issue);
+    if f.forge_dir().is_some() {
+        let pr = f.forge(ctx, r).pr_view(branch, PR_FIELDS).unwrap_or_default();
+        store(&p, &json!({"ts": now, "branch": branch, "pr": pr}))?;
+        return Ok(pr);
+    }
     let c = load::<Value>(&p).filter(|c| c["branch"] == branch);
     if let Some(c) = c.as_ref().filter(|c| fresh(c, now)) {
         return Ok(c["pr"].clone());
@@ -249,7 +254,7 @@ pub fn pr(ctx: &Ctx, r: &dyn Runner, f: &Fleet, (fleet, issue): (&str, u64), bra
     let pr = match open.as_ref().and_then(|o| o.get(branch)) {
         Some(v) => v.clone(),
         None if forgot || old.at("state") == "OPEN" || old.is_null() && !FORCE.get() => {
-            f.forge(r).pr_view(branch, PR_FIELDS).unwrap_or_default()
+            f.forge(ctx, r).pr_view(branch, PR_FIELDS).unwrap_or_default()
         }
         None => old,
     };
@@ -268,7 +273,11 @@ pub fn run(ctx: &Ctx, r: &dyn Runner, f: &Fleet, (fleet, issue): (&str, u64), br
     if FORCE.get() || load::<Value>(&p).is_some_and(|c| fresh(&c, now)) {
         return;
     }
-    let url = f.forge(r).branch_run(branch).ok().map(|v| v.at(0).at("url").clone());
+    let url = f
+        .forge(ctx, r)
+        .branch_run(branch)
+        .ok()
+        .map(|v| v.at(0).at("url").clone());
     store(&p, &json!({"ts": now, "url": url})).ok();
 }
 
@@ -318,7 +327,7 @@ pub fn diff_names(
     let files = if let Some(c) = load::<Value>(&p).filter(|c| c["head"] == head) {
         c.at("files").clone()
     } else {
-        let mut out = f.forge(r).pr_files(num)?;
+        let mut out = f.forge(ctx, r).pr_files(num)?;
         if out.lines().filter(|l| !l.trim().is_empty()).count() >= 3000 {
             let (dir, range) = (f.local_path(), format!("origin/{}...{head}", f.integration));
             crate::clone::fetch_branches(ctx, r, &dir)?;
@@ -360,7 +369,7 @@ pub fn update_ready(ctx: &Ctx, r: Option<&dyn Runner>, f: &Fleet, fleet: &str) -
     let p = cache_path(ctx, "strict", fleet, 0);
     let c = load::<Value>(&p).filter(|c| r.is_none() || ctx.now < c["ts"].as_u64().unwrap_or(0) + 3600);
     let strict = || {
-        let s = r.is_some_and(|r| f.forge(r).strict(&f.integration));
+        let s = r.is_some_and(|r| f.forge(ctx, r).strict(&f.integration));
         r.and_then(|_| store(&p, &json!({"ts": ctx.now, "strict": s})).ok());
         s
     };
@@ -378,19 +387,19 @@ pub fn label_fix(f: &Fleet, label: &str) -> String {
 }
 
 /// Whether label `label` exists in fleet `f`'s repo (GitHub label names ignore case).
-pub fn label_exists(r: &dyn Runner, f: &Fleet, label: &str) -> Result<bool> {
-    let v = f.forge(r).labels(label)?;
+pub fn label_exists(ctx: &Ctx, r: &dyn Runner, f: &Fleet, label: &str) -> Result<bool> {
+    let v = f.forge(ctx, r).labels(label)?;
     let same = |l: &Value| l["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(label));
     Ok(v.as_array().into_iter().flatten().any(same))
 }
 
 /// `setup`'s row for fleet `f`'s `merge_label`: `= already` when it exists, else made (`✓`) or `✗ … → fix`.
-pub fn ensure_label(r: &dyn Runner, f: &Fleet, label: &str) -> String {
+pub fn ensure_label(ctx: &Ctx, r: &dyn Runner, f: &Fleet, label: &str) -> String {
     let (what, fix) = (format!("label {label} in {}", f.repo), label_fix(f, label));
-    match label_exists(r, f, label) {
+    match label_exists(ctx, r, f, label) {
         Ok(true) => format!("= already {what}"),
         Ok(false) => f
-            .forge(r)
+            .forge(ctx, r)
             .label_create(label)
             .map_or_else(|e| format!("✗ {what}: {e:#} → {fix}"), |()| format!("✓ {what}")),
         Err(e) => format!("✗ {what}: {e:#} → {fix}"),
@@ -565,7 +574,7 @@ pub fn missing(x: &Ctx, r: Option<&dyn Runner>, c: &Config, k: (&str, u64), e: &
     let c = load::<Value>(&p).filter(|c| c["head"] == head);
     let broken = match r.filter(|_| c.as_ref().is_none_or(|c| c["broken"].is_null() && !fresh(c, x.now))) {
         Some(r) => {
-            let forge = f.forge(r);
+            let forge = f.forge(x, r);
             let runs = forge.failed_runs(head).unwrap_or_default();
             let zero = |id: &str| forge.job_count(id);
             let mut b = runs.lines().filter_map(|l| l.split_once(' '));
@@ -631,7 +640,7 @@ pub fn unstick(
         let (Some(job), Some(run)) = (ch["databaseId"].as_u64(), run) else {
             continue;
         };
-        let st = f.forge(r).run_status(run).unwrap_or_default();
+        let st = f.forge(x, r).run_status(run).unwrap_or_default();
         if !st
             .trim()
             .split_once(' ')
@@ -646,7 +655,7 @@ pub fn unstick(
                 .any(|e| e.is(k, fleet, n) && e.str("sha") == Some(head) && e.str("check") == Some(name))
         };
         if !seen("ci-rerun") {
-            f.forge(r).rerun(&job.to_string(), Rerun::Job)?;
+            f.forge(x, r).rerun(&job.to_string(), Rerun::Job)?;
             writeln!(
                 out,
                 "{fleet} #{n} ci-rerun: check `{name}` pending after its run completed"
@@ -789,7 +798,7 @@ pub fn cancelled(
     let mut runs: Vec<String> = gone.iter().filter_map(|c| run_of(c)).collect();
     runs.sort_unstable();
     runs.dedup();
-    let forge = f.forge(r);
+    let forge = f.forge(x, r);
     let Ok(all) = forge.head_runs(head) else {
         return Ok(false);
     };
@@ -841,11 +850,11 @@ pub fn final_red(
     let head = pr["headRefOid"].as_str().unwrap_or_default();
     let reds = reds(&required(&pr["statusCheckRollup"], f.checks(pr)));
     let max = f.ci_flaky_retries.unwrap_or(c.limits.ci_flaky_retries);
-    retry(x, out, (fleet, Some(n)), ev, (f.forge(r).as_ref(), head, max), &reds)
+    retry(x, out, (fleet, Some(n)), ev, (f.forge(x, r).as_ref(), head, max), &reds)
 }
 
 /// The CI FAIL verdict's body: each failed check with its failed log's tail, the checks red again after their re-run.
-pub fn findings(r: &dyn Runner, f: &Fleet, pr: &Value, head: &str, twice: &[String]) -> String {
+pub fn findings(ctx: &Ctx, r: &dyn Runner, f: &Fleet, pr: &Value, head: &str, twice: &[String]) -> String {
     let checks = required(&pr["statusCheckRollup"], &f.required_checks);
     let mut what = not_green(&checks).unwrap_or_else(|| "a check failed".into());
     if !twice.is_empty() {
@@ -865,7 +874,7 @@ pub fn findings(r: &dyn Runner, f: &Fleet, pr: &Value, head: &str, twice: &[Stri
         let run = c.run.as_deref().unwrap_or_default();
         let log = logs.entry(run.to_string()).or_insert_with(|| {
             (!run.is_empty())
-                .then(|| f.forge(r).run_log(run).ok())
+                .then(|| f.forge(ctx, r).run_log(run).ok())
                 .flatten()
                 .unwrap_or_default()
         });

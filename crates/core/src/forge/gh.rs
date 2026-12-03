@@ -155,6 +155,10 @@ impl Forge for GhForge<'_> {
         self.ok(&a)
     }
 
+    fn pr_edit_body(&self, pr: &str, body: &str) -> Result<()> {
+        self.ok(&["pr", "edit", pr, "-R", &self.repo, "--body", body]).map(drop)
+    }
+
     fn pr_label(&self, pr: &str, add: bool, label: &str) -> Result<()> {
         let flag = if add { "--add-label" } else { "--remove-label" };
         self.ok(&["pr", "edit", pr, "-R", &self.repo, flag, label]).map(drop)

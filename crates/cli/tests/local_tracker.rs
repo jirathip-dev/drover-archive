@@ -165,7 +165,10 @@ fn a_local_tracker_needs_issue_start_and_gh_takes_none() {
         1,
     );
     let e = drover::config::Config::parse(&gh_start).err().unwrap().to_string();
-    assert!(e.contains("issue_start applies to tracker = \"local\" only"), "{e}");
+    assert!(
+        e.contains("issue_start applies to tracker = \"local\" or forge = \"local\" only"),
+        "{e}"
+    );
     let bad = CONFIG.replacen(
         "repo = \"jirathip-dev/sendmeter\"",
         "repo = \"x/y\"\ntracker = \"jira\"",

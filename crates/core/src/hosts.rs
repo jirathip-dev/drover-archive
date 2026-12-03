@@ -744,6 +744,7 @@ struct ReproNeeds {
 }
 
 fn repro_needs(
+    ctx: &Ctx,
     r: &dyn Runner,
     f: &Fleet,
     events: &[Event],
@@ -754,7 +755,7 @@ fn repro_needs(
     }
     let st = crate::events::fold(events).remove(&(fleet.to_string(), issue));
     let branch = crate::gate::branch_of(st.as_ref(), issue);
-    let diff = f.forge(r).pr_diff(&branch).ok()?;
+    let diff = f.forge(ctx, r).pr_diff(&branch).ok()?;
     let added = || diff.lines().filter(|l| l.starts_with('+'));
     let os = added().find_map(|l| {
         let os = l.split_once("cfg(target_os")?.1.split('"').nth(1)?;
@@ -1363,7 +1364,7 @@ pub fn place(
         return Ok(Some(at(ctx, cfg, f, r, (h, machine), pre)));
     }
     let mut needs = needs(f, role, events, (fleet, issue));
-    let repro = repro_needs(r, f, events, (fleet, issue, role)).unwrap_or(ReproNeeds { os: None, webkit: None });
+    let repro = repro_needs(ctx, r, f, events, (fleet, issue, role)).unwrap_or(ReproNeeds { os: None, webkit: None });
     let webkit = repro.webkit.map(|t| format!("needs {WEBKIT}: its repro test {t}"));
     if webkit.is_some() {
         needs.retain(|t| !f.needs.contains(t));

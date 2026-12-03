@@ -578,7 +578,7 @@ pub fn setup(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, load: bool) -> Resu
     let labels = cfg
         .fleet
         .values()
-        .filter_map(|f| Some(crate::gh::ensure_label(r, f, f.merge_label.as_deref()?)));
+        .filter_map(|f| Some(crate::gh::ensure_label(ctx, r, f, f.merge_label.as_deref()?)));
     let rows: Vec<_> = [tick, service, housekeep, board, tailscale, sync, update]
         .into_iter()
         .chain(fast)

@@ -201,7 +201,7 @@ fn install(
     git(&["fetch", "-q", "origin", &crate::clone::refspec(t.branch)])?;
     let head = git(&["rev-parse", &format!("origin/{}", t.branch)])?;
     let head = head.trim();
-    let found = crate::release::find(f.forge(r).as_ref(), t.branch, head);
+    let found = crate::release::find(f.forge(ctx, r).as_ref(), t.branch, head);
     let mut m = member(ctx, cfg, r, t);
     if !m.needs(head) {
         writeln!(out, "= {what}up to date @ {head:.7}")?;
@@ -269,7 +269,7 @@ fn install(
                 t.branch
             )?;
             if alert {
-                let (job, error) = crate::release::failure(f.forge(r).as_ref(), head).unzip();
+                let (job, error) = crate::release::failure(f.forge(ctx, r).as_ref(), head).unzip();
                 let at =
                     (job.as_ref().zip(error.as_ref())).map_or(String::new(), |(j, e)| format!("; the {j} job: {e}"));
                 let reason = format!("no release build of {} {head:.7}: {why}{at}", t.branch);
@@ -296,7 +296,7 @@ fn retry_red(
     head: &str,
 ) -> Result<()> {
     let fields = "databaseId,conclusion,workflowName,updatedAt";
-    let runs = f.forge(r).commit_runs(head, fields);
+    let runs = f.forge(ctx, r).commit_runs(head, fields);
     let reds: Vec<crate::gh::Red> = (runs.unwrap_or_default().as_array().into_iter().flatten())
         .filter(|x| x["conclusion"] == "failure")
         .map(|x| crate::gh::Red {
@@ -311,7 +311,7 @@ fn retry_red(
         out,
         ("drover", None),
         events,
-        (f.forge(r).as_ref(), head, max),
+        (f.forge(ctx, r).as_ref(), head, max),
         &reds,
     )
     .map(drop)

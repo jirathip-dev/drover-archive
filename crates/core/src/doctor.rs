@@ -242,7 +242,7 @@ fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
             ));
         }
         if let Some(l) = fleet.merge_label.as_deref() {
-            let has = crate::gh::label_exists(r, fleet, l).unwrap_or(false);
+            let has = crate::gh::label_exists(ctx, r, fleet, l).unwrap_or(false);
             let fix = crate::gh::label_fix(fleet, l);
             row(rows, has, '✗', &format!("label {name} — {l} in {repo} → {fix}"));
         }

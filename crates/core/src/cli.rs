@@ -296,14 +296,26 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    #[command(about = "The issue PR's head sha, base, mergeable and check rollup: one `gh pr view` per 60 s")]
+    #[command(
+        about = "The issue PR's head sha, base, mergeable and check rollup: one `gh pr view` per 60 s (a local forge: its row); `pr open|edit-body`: a lane's PR",
+        args_conflicts_with_subcommands = true,
+        subcommand_negates_reqs = true
+    )]
     Pr {
-        fleet: String,
-        issue: u64,
+        #[command(subcommand)]
+        cmd: Option<crate::forge::cmd::PrCmd>,
+        #[arg(required = true)]
+        fleet: Option<String>,
+        #[arg(required = true)]
+        issue: Option<u64>,
         #[arg(help = "Machine-readable output")]
         #[arg(long)]
         json: bool,
     },
+    #[command(
+        about = "A fleet's `forge = \"local\"` bare repo: `forge init <fleet>` makes it from the current origin"
+    )]
+    Forge(crate::forge::cmd::Args),
     #[command(
         about = "#889: files 5+ merged PRs touched in 14 days; exit 1 with any (its job files the week's issue)"
     )]
@@ -1107,7 +1119,12 @@ pub fn main_with(args: Vec<String>, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Wri
     };
     let lane_write = matches!(
         cli.cmd,
-        Cmd::Ask { .. } | Cmd::Answer { .. } | Cmd::Verdict { .. } | Cmd::Done { .. } | Cmd::Turn { .. }
+        Cmd::Ask { .. }
+            | Cmd::Answer { .. }
+            | Cmd::Verdict { .. }
+            | Cmd::Done { .. }
+            | Cmd::Turn { .. }
+            | Cmd::Pr { cmd: Some(_), .. }
     );
     if let (Cmd::Turn { .. }, Some(lane)) = (&cli.cmd, crate::config::env("DROVER_LANE")) {
         std::fs::write(hook::turn_mark(&ctx.state, &lane), "turn").ok();
@@ -1119,6 +1136,12 @@ pub fn main_with(args: Vec<String>, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Wri
             *s = std::path::absolute(&*s).map_or(s.clone(), |p| p.display().to_string());
         }
         file = *s == "--file";
+    }
+    if matches!(cli.cmd, Cmd::Pr { cmd: Some(_), .. }) && crate::outbox::lane().is_some() {
+        if let Err(e) = crate::forge::cmd::inline_body(&mut sent) {
+            crate::stderr!("drover: {e:#}");
+            return 1;
+        }
     }
     let under = Config::load(&ctx.config)
         .ok()
@@ -1169,6 +1192,10 @@ pub(crate) fn foreign(args: &[String], lane: &str, events: &[Event], fleets: &[&
         }) => (fleet, issue),
         Ok(Cmd::Done { fleet, issue, .. } | Cmd::Verdict { fleet, issue, .. } | Cmd::Kick { fleet, issue, .. }) => {
             (fleet, issue.to_string())
+        }
+        Ok(Cmd::Pr { cmd: Some(c), .. }) => {
+            let (f, n) = c.of();
+            (f.to_string(), n.to_string())
         }
         Ok(Cmd::Answer { fleet, id, .. }) => (fleet.clone(), asked(&fleet, &id).map_or("-".into(), |n| n.to_string())),
         _ => {
@@ -1871,7 +1898,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                         )?;
                     }
                 }
-                Cmd::Protection => return protection::protection(&cfg, r, out),
+                Cmd::Protection => return protection::protection(ctx, &cfg, r, out),
                 Cmd::Stats { cmd } => cmd.run(ctx, &cfg, out)?,
                 Cmd::Clean {
                     fleet,
@@ -2008,7 +2035,14 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     let s = |k: &str| v.at(k).as_str().unwrap_or_default().to_string();
                     writeln!(out, "# Issue #{issue}: {}\n\n{}", s("title"), s("body"))?;
                 }
-                Cmd::Pr { fleet, issue, json } => {
+                Cmd::Pr { cmd: Some(c), .. } => return crate::forge::cmd::pr(ctx, &cfg, r, out, c),
+                Cmd::Forge(a) => return crate::forge::cmd::cli(&cfg, r, out, a),
+                Cmd::Pr {
+                    cmd: None,
+                    fleet: Some(fleet),
+                    issue: Some(issue),
+                    json,
+                } => {
                     let branch = gate::branch_of(gate::issue_state(ctx, &fleet, issue)?.as_ref(), issue);
                     let pr = gh::pr(ctx, r, cfg.fleet(&fleet)?, (&fleet, issue), &branch, ctx.now)?;
                     if json {

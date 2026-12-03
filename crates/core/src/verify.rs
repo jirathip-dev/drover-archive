@@ -59,7 +59,7 @@ pub fn due(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, s: &Iss
             "no design stage, no UI files, not queued --verify".to_string(),
         ),
         Some(w) => {
-            if f.forge(r).has_file(".drover/verify.md", &f.integration) {
+            if f.forge(ctx, r).has_file(".drover/verify.md", &f.integration) {
                 return Ok(true);
             }
             ("verify-no-recipe", format!("{w}, but the repo has no {RECIPE}"))

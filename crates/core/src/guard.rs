@@ -46,7 +46,7 @@ pub fn turn(
     };
     let branch = crate::gate::branch_of(Some(&s), n);
     let pr = f
-        .forge(r)
+        .forge(ctx, r)
         .pr_view(&branch, "number,headRefOid,state")
         .unwrap_or_default();
     let head = pr.at("headRefOid").as_str().unwrap_or_default();

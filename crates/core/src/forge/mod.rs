@@ -1,4 +1,6 @@
+pub mod cmd;
 pub mod gh;
+pub mod local;
 
 use crate::runner::{Out, Runner};
 use anyhow::Result;
@@ -25,6 +27,7 @@ pub trait Forge {
     fn pr_list(&self, state: &str, fields: &str) -> Result<Value>;
     fn pr_bodies(&self, search: &str) -> Result<String>;
     fn pr_create(&self, base: &str, head: &str, title: &str, body: &str) -> Result<String>;
+    fn pr_edit_body(&self, pr: &str, body: &str) -> Result<()>;
     fn pr_label(&self, pr: &str, add: bool, label: &str) -> Result<()>;
     fn pr_ready(&self, pr: &str) -> Result<()>;
     fn merge(&self, pr: &str, flags: &[&str]) -> Result<()>;
