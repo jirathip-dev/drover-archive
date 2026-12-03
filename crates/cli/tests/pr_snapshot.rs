@@ -162,3 +162,49 @@ fn an_unchanged_fast_step_spends_only_304s_and_30_prs_need_one_query() {
     assert_eq!(run(&c, &r2, &["drive"]).0, 0);
     assert_eq!(r2.count("gh api graphql --paginate"), 1, "{:?}", r2.calls.borrow());
 }
+
+fn rest_only(n: u64) -> Fake {
+    let check = json!({"__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS"});
+    let pr = json!({"number": 100 + n, "state": "OPEN", "baseRefName": "staging", "headRefName": format!("issue-{n}"),
+        "headRefOid": HEAD, "mergeable": "MERGEABLE", "labels": [], "statusCheckRollup": [check],
+        "mergeCommit": {"oid": "m3rg3"}});
+    calm()
+        .reply("gh api graphql", "")
+        .reply(
+            &format!("gh api repos/jirathip-dev/sendmeter/pulls?head=jirathip-dev:issue-{n}&state=all"),
+            &format!("{}\n", 100 + n),
+        )
+        .reply(&format!("gh pr view {}", 100 + n), &pr.to_string())
+        .reply("gh pr merge", "")
+        .reply("gh issue", "")
+}
+
+#[test]
+fn an_empty_graphql_pr_list_finds_the_pr_by_its_branch_over_rest() {
+    let c = ctx(&tmpdir("snap-rest-pr"), CONFIG);
+    lane(&c, "sendmeter", 12);
+    let r = rest_only(12);
+    let (code, out) = run(&c, &r, &["pr", "sendmeter", "12", "--json"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("\"number\": 112") && out.contains(HEAD), "{out}");
+
+    let c = ctx(&tmpdir("snap-rest-drive"), CONFIG);
+    let sh = FakeShed::new();
+    sh.attach(&c);
+    lane(&c, "sendmeter", 12);
+    let r = rest_only(12);
+    let (code, out) = run(&c, &r, &["drive"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(drover::gh::cached_pr(&c, "sendmeter", 12)["headRefOid"], HEAD);
+
+    let c = ctx(&tmpdir("snap-rest-merge"), CONFIG);
+    lane(&c, "sendmeter", 12);
+    let v = json!({"verdict": "PASS", "sha": HEAD});
+    append(&c.state, &Event::new(20, "sendmeter", Some(12), "verdict", v)).unwrap();
+    let r = rest_only(12);
+    let (code, out) = run(&c, &r, &["merge", "sendmeter", "12"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(r.called(&format!(
+        "gh pr merge 112 -R jirathip-dev/sendmeter --squash --delete-branch --match-head-commit {HEAD}"
+    )));
+}
