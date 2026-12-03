@@ -53,10 +53,7 @@ fn drive_fake(head: &str) -> Fake {
     let pr = json!({"number": 34, "state": "OPEN", "baseRefName": "staging", "headRefOid": head, "mergeable": "MERGEABLE",
         "statusCheckRollup": [{"__typename": "CheckRun", "name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}]});
     Fake::default()
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
+        .pressure("1\n")
         .reply("gh issue view 12", r#"{"title":"t","body":"b"}"#)
         .reply("gh pr view issue-12", &pr.to_string())
         .reply("gh api repos/jirathip-dev/sendmeter/pulls/34/files", "src/a.rs\n")

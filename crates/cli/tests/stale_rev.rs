@@ -24,10 +24,7 @@ fn at(c: &drover::Ctx, now: u64) -> drover::Ctx {
 }
 
 fn stuck(name: &str, pin: Option<&str>) -> (drover::Ctx, FakeShed) {
-    let c = ctx(
-        &tmpdir(name),
-        &CONFIG.replace("[limits]\n", "[limits]\nshed_read_millis = 20\n"),
-    );
+    let c = ctx(&tmpdir(name), CONFIG);
     let sh = FakeShed::attached(&c);
     let impl_ = json!({"role": "impl", "agent": "sendmeter-impl-12", "branch": "issue-12"});
     ev(&c, 10, "spawn", impl_.clone());
@@ -61,10 +58,7 @@ fn fake(sh: &FakeShed, screen: &str) -> Fake {
         "mergeable": "MERGEABLE", "statusCheckRollup": []});
     Fake::default()
         .reply("gh pr view issue-12", &pr.to_string())
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
+        .pressure("1\n")
         .reply("gh issue view 12", r#"{"title":"t","body":"b"}"#)
         .reply("git -C", "")
         .reply("which shed", "/opt/shed/bin/shed\n")

@@ -22,16 +22,14 @@ pub fn doctor(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, json: bool, config
     let mut rows = vec![];
     let sample = (!config_only).then(|| crate::host::sample(r));
     if let Some(sample) = &sample {
-        let host = sample.pressure.is_some() && sample.swap_count.is_some() && sample.cpu_idle.is_some();
-        match sample.not_found(&["sysctl", "vm_stat", "iostat"]).filter(|_| !host) {
-            Some(why) => rows.push(format!("? host — {why}")),
-            None => row(
-                &mut rows,
-                host,
-                '✗',
-                "host — sysctl + vm_stat + iostat → put /usr/sbin on PATH",
-            ),
-        }
+        rows.push(
+            sample
+                .unknown
+                .as_ref()
+                .map_or("✓ host — shed machine.stats".into(), |why| {
+                    format!("? host — {why}")
+                }),
+        );
         let gh = ok(r, "gh", &["auth", "status"]).is_ok();
         row(&mut rows, gh, '✗', "gh — auth status → gh auth login");
     }

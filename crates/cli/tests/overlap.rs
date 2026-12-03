@@ -210,10 +210,7 @@ fn gate_refuses_a_merge_head_that_adds_its_own_change() {
         Fake::default()
             .reply("gh pr view issue-3 ", &green_pr(3, &h))
             .reply("gh issue view 3", r#"{"title":"t","body":"b"}"#)
-            .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-            .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
-            .reply("sysctl -n hw.ncpu", "10\n")
-            .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
+            .pressure("1\n")
             .reply("which shed", "/opt/shed/bin/shed\n"),
     );
     let (code, out) = run(&c, &r, &["drive"]);

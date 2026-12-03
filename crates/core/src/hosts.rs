@@ -656,8 +656,8 @@ pub fn survey(ctx: &Ctx, cfg: &Config, r: &dyn Runner, refresh: bool) -> BTreeMa
             ((s.disk, s.disk_total), s.swap) = (host::df(&on).unzip(), hs.swapout);
             s.pressure = hs.pressure.as_deref().map(level);
             s.roots = crate::roots::rows(cfg, &events, &on, name, &s.home);
-            if let Some(ag) = a.as_ref().filter(|_| h.machine.is_some()) {
-                s.top = host::top(&on, ag);
+            if a.is_some() && h.machine.is_some() {
+                s.top.clone_from(&hs.top_mem);
                 rows.push(row(ctx.now, name, s, (lanes_on(cfg, &events, name).len(), None)));
                 import(ctx, cfg, &on, name, &s.home);
             }
@@ -1019,8 +1019,10 @@ pub fn gate(ctx: &Ctx, cfg: &Config, on: &On) -> (Host, Option<(&'static str, St
     }
     let load = hs.cpu_idle.is_some_and(|x| x < lim.min_cpu_idle);
     let hog = || {
-        let dirs = lane_dirs(&working(&ctx.state).unwrap_or_default(), on.machine);
-        let (lane, share, top) = host::lane_cpu(on, &dirs).into_iter().next()?;
+        let agents = lane_dirs(&working(&ctx.state).unwrap_or_default(), on.machine)
+            .into_values()
+            .collect();
+        let (lane, share, top) = host::lane_cpu(on, &agents).into_iter().next()?;
         Some(format!("; {lane} holds {share:.0}% ({top})"))
     };
     let busy = host::admit(&hs, &lim).err();

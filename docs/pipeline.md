@@ -52,6 +52,10 @@ next = { ok = "merge", ci_red = "impl", conflict = "impl:update" }
   rounds; or an update round due while the PR still conflicts after 2 update rounds in a row. Findings that change
   each round never park. It is not an outcome you map; `extend` gives one more round.
 - **Red CI** after a PASS is the gate's FAIL at the same head, a `- blocking [ci] <check>` finding.
+- **Already fixed (#2203):** an impl lane whose issue is already fixed on integration, or a duplicate of a merged
+  one, ends with `drover done --no-change "<why>" --dup <#N|sha>` instead of `turn blocked`: drover checks the
+  evidence, closes the issue with one comment linking it, drops it from the queue and logs `closed-dup`; no review,
+  no card.
 
 ## The verify stage (#417)
 

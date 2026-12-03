@@ -97,10 +97,8 @@ fn an_exit_heard_on_shed_events_carries_the_same_last_words() {
 
 fn host(idle: u32) -> Fake {
     Fake::default()
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("iostat", &iostat(idle))
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
+        .pressure("1\n")
+        .idle(idle)
         .reply("gh issue view", r#"{"title":"t","body":"b"}"#)
         .reply("git -C", "")
         .reply("which shed", "/opt/shed/bin/shed\n")

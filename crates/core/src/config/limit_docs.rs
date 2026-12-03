@@ -113,7 +113,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "fleet_priority",
-        "fleets in the order a freed `max_in_flight_total` slot goes to; unlisted fleets after, earliest-added queue head first",
+        "fleets in the order a freed `max_in_flight_total` slot or host start slot goes to; unlisted fleets after, earliest-added queue head first",
     ),
     (
         "start_max",
@@ -155,6 +155,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     (
         "start_hold_hours",
         "a quiet hold after a failed repaired start is retried this often, else on an issue edit, a new build or the host back",
+    ),
+    (
+        "wait_max_hours",
+        "a lane's `turn waiting --on` whose target has not cleared this long becomes one owner card naming the target",
     ),
     (
         "respawn_per_pass",
@@ -201,6 +205,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "a maintenance ssh's connect timeout and the `ssh <host> true` probe's; the whole first probe",
     ),
     ("ssh_call_secs", "a remote call in a pass is killed after this long"),
+    (
+        "cpu_sample_secs",
+        "a lane's CPU share in `top`, lane-hog and `HOST_BUSY` is the CPU time its processes used between two reads this far apart",
+    ),
     (
         "shed_call_secs",
         "a call to this host's shed server with no answer this long (past a `wait`'s own timeout) fails instead of blocking",

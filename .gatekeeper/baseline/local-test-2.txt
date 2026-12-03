@@ -30,7 +30,3 @@ over budget: drover::service a_service_killed_mid_spawn_leaves_no_stale_state_an
 over budget: drover::shed a_silent_acp_lane_is_nudged_then_respawned_once_then_escalated
 over budget: drover::shed a_silent_lanes_respawn_waits_under_host_busy_and_mem_low
 over budget: drover::shed an_acp_lane_that_exits_on_a_usage_limit_is_pushed_held_by_its_account_and_resumes_once_it_is_ready
-over budget: drover::shed every_lane_says_where_it_runs
-over budget: drover::shed lane_states::a_lane_ending_its_turn_on_an_ask_waits_on_the_owner_until_it_is_answered
-over budget: drover::shed lane_states::each_shed_state_reaches_api_v1_and_the_plugin_unchanged
-over budget: drover::shed the_lanes_tab_lists_a_running_shed_acp_lane_live

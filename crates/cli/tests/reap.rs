@@ -284,12 +284,22 @@ fn the_host_api_names_top_memory_users_with_their_owner() {
     use drover::serve::Server;
     let (_d, c, mine, _, sh) = setup("top-host");
     sh.lane("impl-12", "done", &mine);
-    let top = "Processes: 600 total\n\nPID    COMMAND          MEM \n18800  com.apple.Virtua 16G \n4242   node             2210M\n8138   python3.14       703M\n";
-    let r = Fake::default()
-        .reply("lsof", &format!("p4242\ncnode\nfcwd\nn{mine}\n"))
-        .reply("top -l 1 -o mem", top);
+    let p = |pid: u32, mb: u64, cmd: &str, t: Option<&str>| {
+        json!({"pid": pid, "ppid": 1, "depth": 0, "cpu_pct": 0, "cpu_ms": 0, "rss_mb": mb, "elapsed_s": 60,
+               "command": cmd, "terminal": t, "own": false})
+    };
+    let top = [
+        p(18800, 16384, "com.apple.Virtualization.VirtualMachine", None),
+        p(4242, 2210, "/opt/homebrew/bin/node server.js", Some("impl-12")),
+        p(8138, 703, "/usr/bin/python3.14 job.py", None),
+    ];
+    let mut stats = fake_shed::load(100.0);
+    stats["top_mem"] = json!(top);
+    sh.lock().stats = stats;
+    let r = Fake::default();
     let on = sh.on(&r);
     let s = Server::new(&c, &on, Some("127.0.0.1:7777".into()));
+    *s.host.lock().unwrap() = drover::host::sample(&on);
     let page = api(&s, "127.0.0.1:7777", "", 1_000_000, "host");
     let host: serde_json::Value = serde_json::from_str(&page).unwrap();
     let row = host["hosts"][0]["rows"]
@@ -299,7 +309,7 @@ fn the_host_api_names_top_memory_users_with_their_owner() {
         .find(|r| r["k"] == "top memory")
         .cloned();
     let text = row.expect("no top memory row")["text"].as_str().unwrap().to_string();
-    assert!(text.contains("16G VM (colima) · "), "the VM is classified: {text}");
+    assert!(text.contains("16384M VM (colima) · "), "the VM is classified: {text}");
     assert!(
         text.contains("2210M node (lane impl-12)"),
         "a lane's process names the lane: {text}"
@@ -313,12 +323,9 @@ fn the_host_api_sums_claude_lane_memory_by_state() {
     let (_d, c, mine, sibling, sh) = setup("claude-host");
     sh.lane("impl-12", "done", &mine);
     sh.lane("impl-120", "working", &sibling);
-    let r = Fake::default()
-        .reply(
-            "lsof",
-            &format!("p201\nc2.1.311\nfcwd\nn{mine}\np202\nc2.1.311\nfcwd\nn{sibling}\n"),
-        )
-        .reply("ps -axo pid=,rss=", "  201 2097152\n  202 1048576\n");
+    sh.holds("impl-12", 2048);
+    sh.holds("impl-120", 1024);
+    let r = Fake::default();
     let on = sh.on(&r);
     let s = Server::new(&c, &on, Some("127.0.0.1:7777".into()));
     let page = api(&s, "127.0.0.1:7777", "", 1_000_000, "host");
