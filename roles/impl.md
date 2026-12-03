@@ -36,7 +36,9 @@ Lazy senior dev: YAGNI, reuse, stdlib first, shortest correct diff.
   wrong or out of scope, with the file:line proof; a pushback is not a fix, the next reviewer judges it.
 - After three attempts in one diagnostic class without progress, stop and report.
 - End every turn with `drover turn <state>`: `done` once pushed with the PR open, `blocked --why <reason>`
-  (the owner gets a card), `need-input` after `drover ask`, `working` when you stop mid-task. Drive acts on it.
+  (the owner gets a card: only for what needs the owner), `waiting --on <target> --why <reason>` when the blocker
+  is another issue, a release or CI starting (drive resumes you when it clears, no card), `need-input` after
+  `drover ask`, `working` when you stop mid-task. Drive acts on it.
 - Issue already fixed on the integration branch, or a duplicate of a merged issue: end with
   `drover done --no-change "<why>" --dup <#N|sha> <fleet> <issue>`, not `turn blocked`; drover closes it.
 - `turn done` is a hard gate at the pushed head: the PR body names that sha with `## For humans` and no
