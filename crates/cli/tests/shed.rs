@@ -853,7 +853,11 @@ fn the_lanes_tab_lists_a_running_shed_acp_lane_live() {
     let sc = c.clone();
     std::thread::spawn(move || drover::serve::serve_on(&sc, r, l, false));
     let mut s = std::net::TcpStream::connect(addr).unwrap();
-    write!(s, "GET /api/v1/lanes HTTP/1.1\r\nHost: {addr}\r\n\r\n").unwrap();
+    write!(
+        s,
+        "GET /api/v1/lanes HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
     let mut body = String::new();
     std::io::Read::read_to_string(&mut s, &mut body).unwrap();
     let v: Value = serde_json::from_str(body.split_once("\r\n\r\n").expect(&body).1).expect(&body);
@@ -1302,7 +1306,7 @@ fn board_get(c: &drover::Ctx, r: Fake, path: &str) -> Value {
     let sc = c.clone();
     std::thread::spawn(move || drover::serve::serve_on(&sc, r, l, false));
     let mut s = std::net::TcpStream::connect(addr).unwrap();
-    write!(s, "GET {path} HTTP/1.1\r\nHost: {addr}\r\n\r\n").unwrap();
+    write!(s, "GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n").unwrap();
     let mut body = String::new();
     std::io::Read::read_to_string(&mut s, &mut body).unwrap();
     serde_json::from_str(body.split_once("\r\n\r\n").expect(&body).1).expect(&body)

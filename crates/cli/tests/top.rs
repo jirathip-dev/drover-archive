@@ -6,8 +6,8 @@ use serde_json::{json, Value};
 const PS: &str = "ps -axo pid=,pri=,nice=";
 const CARGO: &str = "/Users/me/.cargo/bin/cargo test --all";
 
-fn proc(pid: i32, ppid: i32, pct: u64, secs: u64, cmd: &str, terminal: Option<&str>) -> Value {
-    json!({"pid": pid, "ppid": ppid, "depth": 0, "cpu_pct": pct, "cpu_ms": 0, "rss_mb": 10,
+fn proc(pid: i32, parent: i32, pct: u64, secs: u64, cmd: &str, terminal: Option<&str>) -> Value {
+    json!({"pid": pid, "ppid": parent, "depth": 0, "cpu_pct": pct, "cpu_ms": 0, "rss_mb": 10,
            "elapsed_s": secs, "command": cmd, "terminal": terminal, "own": false})
 }
 
