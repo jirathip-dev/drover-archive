@@ -62,8 +62,9 @@ impl Drop for Proc {
         self.0.kill().ok();
         self.0.wait().ok();
         for _ in 0..10 {
-            let passes = drover::db::leases(&self.1, "drive-").into_iter();
-            for l in passes.filter(|l| !l.key.trim_end_matches(".lock").ends_with(|c: char| c.is_ascii_digit())) {
+            let mut held = drover::db::leases(&self.1, "drive-");
+            held.extend(drover::db::leases(&self.1, "kick-"));
+            for l in held {
                 if l.pid == 0 || l.pid == std::process::id() {
                     continue;
                 }
@@ -71,7 +72,11 @@ impl Drop for Proc {
                     .args(["-9", &l.pid.to_string()])
                     .status()
                     .ok();
-                drover::db::release(&self.1, &l.key, Some(&l));
+                if l.key.starts_with("drive-")
+                    && !l.key.trim_end_matches(".lock").ends_with(|c: char| c.is_ascii_digit())
+                {
+                    drover::db::release(&self.1, &l.key, Some(&l));
+                }
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
