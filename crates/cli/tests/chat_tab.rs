@@ -1,5 +1,7 @@
+mod chat_acp;
 mod common;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use chat_acp::{shows_working, soon, starts_t1, typed, Typing};
 use common::*;
 use drover::serve::Server;
 use serde_json::{json, Value};
@@ -63,17 +65,11 @@ fn acp_setup(name: &str, b: &FakeShed) -> drover::Ctx {
 fn acp() -> Fake {
     let agents =
         serde_json::json!([{"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo"]}]);
-    Fake::default().reply("shed agents --json", &agents.to_string())
-}
-
-fn starts_t1(b: &FakeShed) -> usize {
-    let t1 = b.starts().into_iter().filter(|p| p["name"] == "orchestrator-t1");
-    t1.filter(|p| p["acp"] == "claude-acp" && p["policy"] == "allow")
-        .count()
-}
-
-fn typed(b: &FakeShed, text: &str) -> bool {
-    b.sent("orchestrator-t1").iter().any(|t| t == text)
+    Fake::default()
+        .reply("shed help run", "--meta <JSON>")
+        .reply("shed agents --json", &agents.to_string())
+        .reply("shed run", "")
+        .reply("shed send", "")
 }
 
 fn leaked() -> &'static FakeShed {
@@ -567,17 +563,6 @@ fn a_failed_delivery_shows_red_with_retry_and_retry_types_it_again() {
     shows_working(&c, &b, &cookie);
 }
 
-fn shows_working(c: &drover::Ctx, b: &FakeShed, cookie: &str) {
-    b.set("orchestrator-t1", |t| {
-        t["reported"] = serde_json::json!({"state": "working"});
-    });
-    let none = Fake::default();
-    let busy = b.on(&none);
-    let page = chat(&Server::new(c, &busy, Some(ADDR.into())), cookie, T + 30);
-    let t1 = thread(&page, "t1");
-    assert_eq!((&t1["state"], &t1["since"]), (&json!("working"), &json!(T)), "{t1}");
-}
-
 fn long(name: &str, n: u64, now: u64) -> (drover::Ctx, String) {
     fill(setup(name), n, now)
 }
@@ -967,36 +952,6 @@ fn working(b: &FakeShed, on: bool) {
     b.set("orchestrator-t1", |t| t["reported"] = serde_json::json!({"state": st}));
 }
 
-struct Typing<'a>(common::fake_shed::Cli<'a>, &'a FakeShed);
-impl Typing<'_> {
-    fn esc(&self) -> usize {
-        let keys = self.1.all("keys");
-        keys.iter()
-            .filter(|k| k["name"] == "orchestrator-t1" && k["keys"] == serde_json::json!(["esc"]))
-            .count()
-    }
-}
-impl Typing<'_> {
-    fn esc_before(&self, text: &str) -> Option<usize> {
-        let st = self.1.lock();
-        let t1 = st.seen.iter().filter(|(_, p)| p["name"] == "orchestrator-t1");
-        let mut esc = 0;
-        for (m, p) in t1 {
-            match m.as_str() {
-                "keys" if p["keys"] == serde_json::json!(["esc"]) => esc += 1,
-                "send" if p["text"].as_str().is_some_and(|t| t.ends_with(text)) => return Some(esc),
-                _ => {}
-            }
-        }
-        None
-    }
-}
-impl drover::runner::Runner for Typing<'_> {
-    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
-        self.0.run(prog, args)
-    }
-}
-
 fn post_to(addr: &std::net::SocketAddr, cookie: &str, body: &str) -> String {
     use std::io::{Read, Write};
     let mut s = std::net::TcpStream::connect(addr).unwrap();
@@ -1060,6 +1015,7 @@ fn a_queued_message_waits_for_the_turn_to_end_and_steer_interrupts_and_sends_now
     for t in ["one", "two", "three"] {
         assert_eq!(post_to(&addr, &cookie, &format!("op=queue&t=t1&text={t}")), "queued\n");
     }
+    let mark = b.mark();
     let ids = queued_ids(&c);
     assert_eq!(
         ids.iter().map(|q| q.1.as_str()).collect::<Vec<_>>(),
@@ -1071,9 +1027,12 @@ fn a_queued_message_waits_for_the_turn_to_end_and_steer_interrupts_and_sends_now
         post_to(&addr, &cookie, &format!("op=unqueue&t=t1&q={}", ids[2].0)),
         "removed\n"
     );
-    assert_eq!(
-        post_to(&addr, &cookie, "op=unqueue&t=t1&q=1"),
-        "error: no such queued message\n"
+    let read = || b.lock().seen[mark..].iter().any(|s| s.0 == "ls");
+    assert!(soon(read), "a tick reads the sessions mid-turn");
+    assert!(
+        !typed("one") && !typed("two"),
+        "typed mid-turn: {:?}",
+        b.sent("orchestrator-t1")
     );
     let on = b.on(r);
     let page = chat(&Server::new(&c, &on, Some(ADDR.into())), &cookie, now);
@@ -1082,14 +1041,12 @@ fn a_queued_message_waits_for_the_turn_to_end_and_steer_interrupts_and_sends_now
         json!([{"q": ids[0].0, "text": "one edited"}, {"q": ids[1].0, "text": "two"}]),
         "{page}"
     );
-    std::thread::sleep(std::time::Duration::from_secs(3));
-    assert!(
-        !typed("one") && !typed("two"),
-        "typed mid-turn: {:?}",
-        b.sent("orchestrator-t1")
-    );
     working(b, false);
-    assert!(until(|| typed("two")), "{:?}", b.sent("orchestrator-t1"));
+    assert_eq!(
+        post_to(&addr, &cookie, "op=unqueue&t=t1&q=1"),
+        "error: no such queued message\n"
+    );
+    assert!(soon(|| typed("two")), "{:?}", b.sent("orchestrator-t1"));
     let calls = b.sent("orchestrator-t1");
     let at = |t: &str| calls.iter().position(|c| c.ends_with(&format!("owner: {t}")));
     assert!(
@@ -1106,7 +1063,7 @@ fn a_queued_message_waits_for_the_turn_to_end_and_steer_interrupts_and_sends_now
     working(b, true);
     assert_eq!(r.esc(), 0);
     assert_eq!(post_to(&addr, &cookie, "op=steer&t=t1&text=stop+that"), "sent\n");
-    assert!(until(|| typed("stop that")), "{:?}", b.sent("orchestrator-t1"));
+    assert!(soon(|| typed("stop that")), "{:?}", b.sent("orchestrator-t1"));
     assert_eq!(
         r.esc_before("owner: stop that"),
         Some(1),
@@ -1116,7 +1073,7 @@ fn a_queued_message_waits_for_the_turn_to_end_and_steer_interrupts_and_sends_now
     assert_eq!(post_to(&addr, &cookie, "op=queue&t=t1&text=four"), "queued\n");
     let four = queued_ids(&c).last().unwrap().0;
     assert_eq!(post_to(&addr, &cookie, &format!("op=steer&t=t1&q={four}")), "sent\n");
-    assert!(until(|| typed("four")), "{:?}", b.sent("orchestrator-t1"));
+    assert!(soon(|| typed("four")), "{:?}", b.sent("orchestrator-t1"));
     assert_eq!(r.esc(), 2);
     assert_eq!(log(&c).matches("\"why\":\"sent\"").count(), 3);
     assert_eq!(post_to(&addr, &cookie, "op=stop&t=t1"), "stopping\n");

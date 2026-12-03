@@ -464,7 +464,6 @@ fn conn(c: UnixStream, st: &Mutex<State>, moved: &Condvar) {
             let new: Vec<Value> = st.lock().unwrap().events.clone();
             let new = new.into_iter().filter(|e| e["seq"].as_u64() > Some(since));
             new.for_each(|e| drop(writeln!(w, "{e}")));
-            std::thread::sleep(std::time::Duration::from_secs(3));
             return;
         }
     }

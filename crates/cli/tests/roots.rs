@@ -217,14 +217,18 @@ fn a_pulled_root_is_noted_once_and_its_lane_restarts_on_the_next_root_from_its_p
 fn a_new_lane_clones_its_fleets_warmest_build_on_its_root_and_gets_the_included_files() {
     let r = repo("roots-warm");
     let b = r.nvme.join(".build");
-    for (d, f) in [
-        ("sendmeter-impl-9", "old"),
-        ("sendmeter-rev-11-r1", "warm"),
-        ("other-impl-1", "theirs"),
+    let t0 = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    for (d, f, at) in [
+        ("sendmeter-impl-9", "old", 0),
+        ("sendmeter-rev-11-r1", "warm", 10),
+        ("other-impl-1", "theirs", 20),
     ] {
         std::fs::create_dir_all(b.join(d).join("release")).unwrap();
         std::fs::write(b.join(d).join("release").join(f), f).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(1100));
+        for p in [b.join(d).join("release"), b.join(d)] {
+            let at = t0 + std::time::Duration::from_secs(at);
+            std::fs::File::open(p).unwrap().set_modified(at).unwrap();
+        }
     }
     std::fs::write(r.local.join(".drover-ignored.env"), "PORT=1\n").unwrap();
     std::fs::write(r.local.join(".git/info/exclude"), ".drover-ignored.env\n").unwrap();

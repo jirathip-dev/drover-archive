@@ -1627,13 +1627,7 @@ pub(crate) fn lane_admit(
     let pending = crate::drive::pending(ctx, cfg, r);
     let st = crate::events::fold_into(lanes.clone(), &pending);
     let full = || crate::queue::flight_full(ctx, events, &lanes, f, (fleet, issue));
-    let all;
-    let events = if pending.is_empty() {
-        events
-    } else {
-        all = [events, &pending].concat();
-        &all
-    };
+    let events = &[events, &pending].concat();
     let others: Vec<_> = st.values().filter(|s| s.fleet == fleet && s.issue != issue).collect();
     let building = |s: &str| s == "impl" || s.starts_with("fix");
     let pushed = crate::gh::cached_pr(ctx, fleet, issue).at("state") == "OPEN";
