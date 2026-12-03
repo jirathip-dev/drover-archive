@@ -315,7 +315,9 @@ fn project_ask(c: &Connection, e: &Event) -> Result<()> {
     let went_on = issue.clone().filter(|_| events::went_on(&e.kind));
     let (col, key, floor) = match e.kind.as_str() {
         "decision" | "ask-withdrawn" | "ask-delivered" | "ask-failed" | "ask-expired" => ("id", text("id"), 0),
-        "merged" | "closed" | "closed-other" | "clean" if issue.is_some() => ("issue", issue.unwrap_or(Sql::Null), 5),
+        "merged" | "closed" | "closed-other" | "closed-dup" | "clean" if issue.is_some() => {
+            ("issue", issue.unwrap_or(Sql::Null), 5)
+        }
         "spawn" | "lane-killed" => ("agent", text("agent"), 7),
         _ if went_on.is_some() => ("issue", went_on.clone().unwrap_or(Sql::Null), 7),
         _ => return Ok(()),
