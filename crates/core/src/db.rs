@@ -33,6 +33,12 @@ CREATE TABLE IF NOT EXISTS pulses (key TEXT PRIMARY KEY, seq INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS asks (seq INTEGER PRIMARY KEY, fleet TEXT NOT NULL, id TEXT, issue INTEGER, agent TEXT,
     twin TEXT, json TEXT NOT NULL, rank INTEGER, closed TEXT, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS asks_twin ON asks (twin);
+CREATE TABLE IF NOT EXISTS issues (fleet TEXT NOT NULL, number INTEGER NOT NULL, title TEXT NOT NULL,
+    body TEXT NOT NULL, state TEXT NOT NULL, reason TEXT, labels TEXT NOT NULL, created INTEGER NOT NULL,
+    updated INTEGER NOT NULL, rev INTEGER NOT NULL, closed INTEGER, PRIMARY KEY (fleet, number));
+CREATE TABLE IF NOT EXISTS issue_comments (id INTEGER PRIMARY KEY, fleet TEXT NOT NULL, number INTEGER NOT NULL,
+    author TEXT NOT NULL, association TEXT NOT NULL, body TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS issue_comments_issue ON issue_comments (fleet, number);
 CREATE INDEX IF NOT EXISTS events_started ON events (json_extract(json, '$.agent'), json_extract(json, '$.pane'))
     WHERE type = 'spawn-started';
 CREATE INDEX IF NOT EXISTS events_action ON events (json_extract(json, '$.action_id'))
@@ -746,6 +752,12 @@ pub fn rename_fleet(
         }
         let q = "UPDATE lanes SET fleet = ?2, json = json_set(json, '$.fleet', ?2) WHERE fleet = ?1";
         tx.execute(q, params![old, new])?;
+        for t in ["issues", "issue_comments"] {
+            tx.execute(
+                &format!("UPDATE {t} SET fleet = ?2 WHERE fleet = ?1"),
+                params![old, new],
+            )?;
+        }
         pulses_in(&tx)?;
         tx.execute("DELETE FROM snapshot WHERE key IN ('states', 'board', 'fold')", [])?;
         tx.execute(
@@ -913,6 +925,11 @@ pub fn view(state: &Path) -> Result<(Vec<crate::link::view::HostSeen>, Rows)> {
         let lanes = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok((hosts, lanes.collect::<rusqlite::Result<Vec<_>>>()?))
     })
+}
+
+/// `f` on `state`'s database (made if missing): the local tracker's `issues` and `issue_comments` rows.
+pub(crate) fn tracker<T>(state: &Path, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
+    with(state, true, None, |c| f(c).map(Some))?.context("state.db did not open")
 }
 
 /// A snapshot row (`board`'s reads).

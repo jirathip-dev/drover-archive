@@ -1812,7 +1812,7 @@ fn handover_item(s: &str) -> String {
     }
 }
 
-fn iso(t: u64) -> String {
+pub(crate) fn iso(t: u64) -> String {
     let (d, s) = (t / 86_400, t % 86_400);
     let (m, day) = access::civil_month_day(d);
     format!(

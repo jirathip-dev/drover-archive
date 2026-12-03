@@ -223,19 +223,19 @@ fn hold(
 ) -> Result<bool> {
     let cached = updated(ctx, fleet, issue);
     let d = json!({"role": role, "count": n.max(1), "error": why, "host": host, "build": crate::SHA,
-        "updated": live(cfg, r, fleet, issue).or_else(|| cached.clone()), "cached": cached});
+        "updated": live(ctx, cfg, r, fleet, issue).or_else(|| cached.clone()), "cached": cached});
     let e = Event::new(ctx.now, fleet, Some(issue), "start-held", d);
     append(&ctx.state, &e)?;
     refused("RESPAWN_LOOP", line(&ctx.limits(), ctx.now, &e))
 }
 
-fn live(cfg: &Config, r: &dyn crate::runner::Runner, fleet: &str, n: u64) -> Option<String> {
-    let v = cfg.fleet(fleet).ok()?.tracker(r).view(&n.to_string(), "updatedAt");
+fn live(ctx: &Ctx, cfg: &Config, r: &dyn crate::runner::Runner, fleet: &str, n: u64) -> Option<String> {
+    let v = cfg.fleet(fleet).ok()?.tracker(ctx, r).view(&n.to_string(), "updatedAt");
     v.ok().and_then(|v| v.at("updatedAt").as_str().map(String::from))
 }
 
 fn changed(ctx: &Ctx, cfg: &Config, r: &dyn crate::runner::Runner, (fleet, n): (&str, u64), h: &Event) -> bool {
-    if let Some(u) = live(cfg, r, fleet, n) {
+    if let Some(u) = live(ctx, cfg, r, fleet, n) {
         return Some(u.as_str()) != h.str("updated");
     }
     let base = h.data.get("cached").map_or(h.str("updated"), serde_json::Value::as_str);

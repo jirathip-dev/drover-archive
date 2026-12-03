@@ -1315,7 +1315,7 @@ fn close_with(
     (num, merge_sha): (&str, &str),
     reason: &str,
 ) -> Result<Result<(), String>> {
-    let t = cfg.fleet(fleet)?.tracker(r);
+    let t = cfg.fleet(fleet)?.tracker(ctx, r);
     let sent = crate::hygiene::fields(ctx, r, cfg, fleet, "issue comment", &[("--body", text)]);
     if let Err(e) = sent.and_then(|()| t.comment(n, text).or_else(|_| t.comment(n, text))) {
         let why = format!("PR #{num} merged @ {merge_sha}, but the evidence comment failed twice: {e:#}");

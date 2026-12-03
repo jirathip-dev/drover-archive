@@ -118,4 +118,31 @@ impl Tracker for GhTracker<'_> {
         self.ok(&["issue", "edit", &n.to_string(), "-R", &self.repo, "--add-label", labels])
             .map(drop)
     }
+
+    fn unlabel(&self, n: u64, label: &str) -> Result<()> {
+        self.ok(&[
+            "issue",
+            "edit",
+            &n.to_string(),
+            "-R",
+            &self.repo,
+            "--remove-label",
+            label,
+        ])
+        .map(drop)
+    }
+
+    fn retitle(&self, n: u64, title: &str) -> Result<()> {
+        self.ok(&["issue", "edit", &n.to_string(), "-R", &self.repo, "--title", title])
+            .map(drop)
+    }
+
+    fn command(&self, verb: &str, n: u64, extra: &str) -> String {
+        let cmd = format!("gh issue {verb} {n} -R {}", self.repo);
+        if extra.is_empty() {
+            cmd
+        } else {
+            format!("{cmd} {extra}")
+        }
+    }
 }

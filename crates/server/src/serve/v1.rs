@@ -403,7 +403,7 @@ impl Server<'_> {
                 format!("#{n} is queued or has a lane: only a backlog issue closes here"),
             );
         }
-        if let Err(e) = fc.tracker(&self.r).close(n, None, None) {
+        if let Err(e) = fc.tracker(ctx, &self.r).close(n, None, None) {
             match e.downcast_ref::<crate::runner::Failed>() {
                 Some(f) => bail!("gh issue close #{n}: {}", f.stderr),
                 None => return Err(e),

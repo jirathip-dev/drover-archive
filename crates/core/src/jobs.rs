@@ -215,7 +215,7 @@ pub fn close(
         .filter_map(undo)
         .collect();
     let why = format!("{line}{list}");
-    cfg.fleet(fleet)?.tracker(r).close(n, None, Some(&why))?;
+    cfg.fleet(fleet)?.tracker(ctx, r).close(n, None, Some(&why))?;
     let e = Event::new(ctx.now, fleet, Some(n), "closed", json!({"why": why}));
     emit(&ctx.state, cfg, e)?;
     Ok(writeln!(out, "closed {fleet}#{n}: {line}")?)
@@ -348,7 +348,7 @@ pub fn run(
             return Ok(Ran::Nothing(format!("its issue #{n} is open")));
         }
         let title = fill(&job.title, &vars, ctx.now);
-        if let Some(n) = crate::gh::titled(cfg, r, fleet, &title)? {
+        if let Some(n) = crate::gh::titled(ctx, cfg, r, fleet, &title)? {
             return Ok(Ran::Nothing(format!("#{n} has the title {title:?}")));
         }
         vars.push(("{report}", &report));

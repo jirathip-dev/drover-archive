@@ -307,7 +307,7 @@ fn reopen(
     let d = json!({"verdict": "FAIL", "sha": s("culprit"), "stage": p.gate(), "loop": p.loop_of(p.gate()),
         "body": body, "by": "drive"});
     emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "verdict", d))?;
-    f.tracker(r).reopen(n).ok();
+    f.tracker(ctx, r).reopen(n).ok();
     gh::forget_pr(ctx, fleet, n);
     Ok(())
 }

@@ -55,16 +55,16 @@ pub fn amend(
     if text.is_empty() || text.chars().any(char::is_control) {
         return gate::refused("BAD_VALUE", "an amendment is one line of text");
     }
-    crate::hygiene::text(ctx, r, cfg, fleet, "the amendment", text)?;
+    crate::hygiene::issue_text(ctx, r, cfg, fleet, "the amendment", text)?;
     let spec = spec.map(str::trim);
     if spec == Some("") {
         return gate::refused("BAD_VALUE", "--spec is an empty file");
     }
     if let Some(spec) = spec {
-        crate::hygiene::text(ctx, r, cfg, fleet, "the spec", spec)?;
+        crate::hygiene::issue_text(ctx, r, cfg, fleet, "the spec", spec)?;
     }
     let n = issue.to_string();
-    let body = f.tracker(r).view(&n, "body")?;
+    let body = f.tracker(ctx, r).view(&n, "body")?;
     let body = body.at("body").as_str().unwrap_or_default().trim_end();
     let day = crate::lesson::ymd(ctx.now / 86_400);
     let line = format!("- **Amendment ({day})**: {text}");
@@ -72,7 +72,7 @@ pub fn amend(
         Some(spec) => crate::triage::folded(&with_line(spec, &line), body, "amend", ctx.now),
         None => with_line(body, &line) + "\n",
     };
-    f.tracker(r).amend(issue, &body)?;
+    f.tracker(ctx, r).amend(issue, &body)?;
     let d = json!({"id": basis, "text": text});
     emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(issue), "amend", d))?;
     writeln!(out, "{fleet} #{issue}: amended ({basis})")?;

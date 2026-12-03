@@ -75,10 +75,10 @@ pub fn is_pr(v: &Value) -> bool {
 }
 
 /// The number of an issue, open or closed, titled exactly `title`.
-pub fn titled(cfg: &Config, r: &dyn Runner, fleet: &str, title: &str) -> Result<Option<u64>> {
+pub fn titled(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, title: &str) -> Result<Option<u64>> {
     let list = cfg
         .fleet(fleet)?
-        .tracker(r)
+        .tracker(ctx, r)
         .find_by_title(title, "all", "number,title", None)?;
     let hit = (list.as_array().into_iter().flatten())
         .find(|i| (i.at("title").as_str()).is_some_and(|t| t == title))
@@ -114,12 +114,12 @@ pub fn spec(ctx: &Ctx, r: &dyn Runner, f: &Fleet, fleet: &str, issue: u64, refre
         if !refresh {
             return Ok(c);
         }
-        let u = f.tracker(r).view(&n, "updatedAt")?;
+        let u = f.tracker(ctx, r).view(&n, "updatedAt")?;
         if !u.at("updatedAt").is_null() && u.at("updatedAt") == c.at("updatedAt") {
             return Ok(c);
         }
     }
-    let mut v = f.tracker(r).view(&n, SPEC_FIELDS)?;
+    let mut v = f.tracker(ctx, r).view(&n, SPEC_FIELDS)?;
     let comments = v.at("comments").as_array().cloned().unwrap_or_default();
     let amends: Vec<(String, String)> = comments.iter().filter_map(amendment).collect();
     if let Some((url, _)) = amends.last() {
@@ -224,7 +224,7 @@ pub fn fingerprint(prs: &Value) -> String {
 pub fn backlog(ctx: &Ctx, r: &dyn Runner, f: &Fleet, fleet: &str) -> Result<()> {
     let p = cache_path(ctx, "backlog", fleet, 0);
     let mut c = load::<Value>(&p).unwrap_or_else(|| json!({"issues": {}}));
-    let read = f.tracker(r).backlog(c.at("since").as_str())?;
+    let read = f.tracker(ctx, r).backlog(c.at("since").as_str())?;
     for i in read {
         c.put("since", json!(c.at("since").as_str().max(i.at("updated").as_str())));
         let n = i.at("number").to_string();
@@ -289,7 +289,7 @@ pub fn closed(ctx: &Ctx, r: &dyn Runner, f: &Fleet, fleet: &str, issues: &[u64],
     let c = if let Some(c) = cached {
         c
     } else {
-        let v = f.tracker(r).closed(issues)?;
+        let v = f.tracker(ctx, r).closed(issues)?;
         let repo = v.at("data").at("repository");
         let at = |n: &&u64| repo.at(format!("i{n}"));
         let prs: Vec<_> = issues

@@ -211,8 +211,23 @@ pub fn text(ctx: &Ctx, r: &dyn Runner, cfg: &Config, name: &str, at: &str, text:
     }
 }
 
-/// Each `(flag, text)` of a `verb` (`issue create`, `pr merge`) bound for fleet `name` through [`text`].
+/// [`text`] for text bound for fleet `name`'s issues: none checked on a `local` tracker, whose rows never leave state.db.
+pub fn issue_text(ctx: &Ctx, r: &dyn Runner, cfg: &Config, name: &str, at: &str, t: &str) -> Result<()> {
+    if local(cfg, name) {
+        return Ok(());
+    }
+    text(ctx, r, cfg, name, at, t)
+}
+
+fn local(cfg: &Config, name: &str) -> bool {
+    (cfg.fleet.get(name)).is_some_and(|f| f.tracker == crate::config::TrackerKind::Local)
+}
+
+/// Each `(flag, text)` of a `verb` (`issue create`, `pr merge`) bound for fleet `name` through [`text`]; an `issue …` verb on a `local` tracker checks nothing.
 pub fn fields(ctx: &Ctx, r: &dyn Runner, cfg: &Config, name: &str, verb: &str, all: &[(&str, &str)]) -> Result<()> {
+    if verb.starts_with("issue ") && local(cfg, name) {
+        return Ok(());
+    }
     for (f, t) in all {
         text(ctx, r, cfg, name, &format!("gh {verb} {f}"), t)?;
     }
@@ -229,13 +244,13 @@ pub fn file(ctx: &Ctx, r: &dyn Runner, cfg: &Config, name: &str, (title, body): 
         "issue create",
         &[("--title", title), ("--body", body)],
     )?;
-    cfg.fleet(name)?.tracker(r).file(title, body)
+    cfg.fleet(name)?.tracker(ctx, r).file(title, body)
 }
 
 /// Replaces issue `n`'s body in fleet `name`'s tracker once [`fields`] passes.
 pub fn amend(ctx: &Ctx, r: &dyn Runner, cfg: &Config, name: &str, n: u64, body: &str) -> Result<()> {
     fields(ctx, r, cfg, name, "issue edit", &[("--body", body)])?;
-    cfg.fleet(name)?.tracker(r).amend(n, body)
+    cfg.fleet(name)?.tracker(ctx, r).amend(n, body)
 }
 
 /// Each hit in a `git log -p` or `git diff`'s added lines and commit messages: (commit, `file:line` or `message`, pattern).
@@ -436,7 +451,7 @@ pub fn scan(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, name: 
     for kind in ["issue", "pr"] {
         let fields = "title,body,url,comments";
         let v = match kind {
-            "issue" => f.tracker(r).list("all", fields),
+            "issue" => f.tracker(ctx, r).list("all", fields),
             _ => f.forge(r).pr_list("all", fields),
         }?;
         for i in v.as_array().into_iter().flatten() {

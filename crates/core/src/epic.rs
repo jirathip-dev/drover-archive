@@ -403,7 +403,7 @@ pub fn settle(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, flee
         }
         let (n, body) = (e.parent.to_string(), summary(&l));
         writeln!(out, "{fleet} #{n} landed: {} issues", l.merged.len())?;
-        let t = f.tracker(r);
+        let t = f.tracker(ctx, r);
         let sent = crate::hygiene::fields(ctx, r, cfg, fleet, "issue comment", &[("--body", &body)]);
         if let Err(err) = sent.and_then(|()| t.comment(e.parent, &body).or_else(|_| t.comment(e.parent, &body))) {
             let reason = format!("epic #{n} landed, but its comment failed twice: {err:#}");

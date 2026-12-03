@@ -49,6 +49,7 @@ pub mod hotspots;
 pub mod housekeep;
 pub mod hygiene;
 pub mod integration;
+pub mod issue;
 pub mod jobs;
 pub mod land;
 pub mod lanes;

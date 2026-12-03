@@ -1865,7 +1865,7 @@ fn ext_closed(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, flee
     for b in refs {
         let Some((repo, n)) = b.rsplit_once('#') else { continue };
         let tracker = match cfg.fleet.get(repo) {
-            Some(f) => f.tracker(r),
+            Some(f) => f.tracker(ctx, r),
             None => crate::tracker::for_repo(r, repo),
         };
         let p = gh::cache_path(ctx, "blocker", &b.replace(['/', '#'], "-"), 0);

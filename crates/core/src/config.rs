@@ -300,7 +300,15 @@ impl Serve {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Fleet {
+    /// The fleet's name, its `[fleet.<name>]` key (`Config::parse`).
+    #[serde(skip)]
+    pub name: String,
     pub repo: String,
+    /// Where its issues live: `gh` (GitHub, the default) or `local` (state.db, `drover issue`).
+    #[serde(default)]
+    pub tracker: TrackerKind,
+    /// A `local` tracker's first number, above the repo's highest GitHub one so `#N` never collides.
+    pub issue_start: Option<u64>,
     pub local: String,
     pub integration: String,
     /// `[[fleet.<n>.serial]]` groups: globs only `max` issues at a time may touch (`SERIAL_BUSY`, `SERIAL_UNMARKED`).
@@ -433,6 +441,15 @@ pub struct Fleet {
     /// `flow`: `shadow` (default) runs the flow table beside today's drive and only logs; `legacy` turns it off (#1649).
     #[serde(default, rename = "flow")]
     pub engine: Engine,
+}
+
+/// `[fleet.<n>] tracker`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TrackerKind {
+    #[default]
+    Gh,
+    Local,
 }
 
 /// `[fleet.<n>] flow`: until slice 5 only today's drive acts, so `on` logs as `shadow` does.
@@ -1266,6 +1283,14 @@ impl Config {
             (f.bad, f.pipeline, f.jobs) = (p.validate(name, &f.role), Some(p), jobs(name, &c.job, f)?);
         }
         for (name, f) in &mut c.fleet {
+            f.name.clone_from(name);
+            match (f.tracker, f.issue_start) {
+                (TrackerKind::Local, None | Some(0)) => bail!(
+                    "fleet.{name}: tracker = \"local\" needs issue_start, a number above the repo's highest GitHub issue or PR"
+                ),
+                (TrackerKind::Gh, Some(_)) => bail!("fleet.{name}: issue_start applies to tracker = \"local\" only"),
+                _ => {}
+            }
             if let Some(r) = f.role.get("impl").filter(|_| !f.role.contains_key("orchestrator")) {
                 let r = Role {
                     profile: Some("lane-orchestrator".into()),
@@ -1423,9 +1448,20 @@ impl Config {
 }
 
 impl Fleet {
-    /// The fleet's issue tracker, calling out through `r`.
-    pub fn tracker<'a>(&self, r: &'a dyn crate::runner::Runner) -> Box<dyn crate::tracker::Tracker + 'a> {
-        Box::new(crate::tracker::gh::GhTracker::new(r, &self.repo))
+    /// The fleet's issue tracker: GitHub's through `r`, or `local`'s rows in `ctx`'s state.db.
+    pub fn tracker<'a>(
+        &self,
+        ctx: &crate::Ctx,
+        r: &'a dyn crate::runner::Runner,
+    ) -> Box<dyn crate::tracker::Tracker + 'a> {
+        match self.tracker {
+            TrackerKind::Gh => Box::new(crate::tracker::gh::GhTracker::new(r, &self.repo)),
+            TrackerKind::Local => Box::new(crate::tracker::local::LocalTracker::new(
+                ctx,
+                &self.name,
+                self.issue_start.unwrap_or(1),
+            )),
+        }
     }
     /// The fleet's forge (PRs, checks, merges), calling out through `r`.
     pub fn forge<'a>(&self, r: &'a dyn crate::runner::Runner) -> Box<dyn crate::forge::Forge + 'a> {

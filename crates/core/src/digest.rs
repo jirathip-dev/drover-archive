@@ -87,7 +87,7 @@ fn find(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, create: bool) -> R
     let f = cfg.fleet(fleet)?;
     let t = title(fleet);
     let list = f
-        .tracker(r)
+        .tracker(ctx, r)
         .find_by_title(&t, "open", "number,title,body", Some("20"))?;
     let mine = (list.as_array().into_iter().flatten())
         .filter(|i| i.at("title") == t.as_str())
@@ -300,7 +300,7 @@ fn folded_line(i: &Value, n: u64) -> String {
 
 pub(crate) fn gather(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<()> {
     let f = cfg.fleet(fleet)?;
-    let list = f.tracker(r).list("open", "number,title,body,labels,createdAt")?;
+    let list = f.tracker(ctx, r).list("open", "number,title,body,labels,createdAt")?;
     let mut fold: Vec<(u64, String)> = vec![];
     for i in list.as_array().into_iter().flatten() {
         let Some(n) = i.at("number").as_u64() else { continue };
@@ -343,7 +343,7 @@ fn close_folded(
         .collect();
     for (n, _) in fold {
         let text = format!("Folded into the follow-up digest: {url} (#1992)");
-        f.tracker(r).close(*n, Some("not planned"), Some(&text))?;
+        f.tracker(ctx, r).close(*n, Some("not planned"), Some(&text))?;
         if queued.contains(n) {
             let rm = crate::queue::op("rm", &[*n], false, None, None, None);
             writeln!(out, "{}", crate::queue_change(ctx, cfg, fleet, rm, Some("triage"))?)?;

@@ -30,7 +30,7 @@ pub fn target(on: &str) -> Result<()> {
     )
 }
 
-fn cleared(cfg: &Config, r: &dyn Runner, (fleet, st): (&str, &States), t: &Event, pr: &Value) -> bool {
+fn cleared(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, st): (&str, &States), t: &Event, pr: &Value) -> bool {
     let on = t.str("on").unwrap_or_default();
     if on == "ci" {
         let moved = t
@@ -58,7 +58,7 @@ fn cleared(cfg: &Config, r: &dyn Runner, (fleet, st): (&str, &States), t: &Event
     let t = cfg
         .fleet
         .get(at)
-        .map_or_else(|| crate::tracker::for_repo(r, at), |f| f.tracker(r));
+        .map_or_else(|| crate::tracker::for_repo(r, at), |f| f.tracker(ctx, r));
     let v = t.view(&n.to_string(), "state");
     v.is_ok_and(|v| v.at("state") == "CLOSED")
 }
@@ -80,7 +80,7 @@ pub(super) fn check(
     };
     if !*seen
         .entry(key)
-        .or_insert_with(|| cleared(cfg, r, (&s.fleet, st), t, pr))
+        .or_insert_with(|| cleared(ctx, cfg, r, (&s.fleet, st), t, pr))
     {
         return Ok(());
     }

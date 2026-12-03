@@ -1,3 +1,4 @@
+use std::io;
 use std::path::{Path, PathBuf};
 
 const ADAPTERS: [&str; 2] = ["crates/core/src/tracker/gh.rs", "crates/core/src/forge/gh.rs"];
@@ -29,24 +30,25 @@ const CLI_NAME: [(&str, &str); 7] = [
     ),
 ];
 
-fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
-    for e in std::fs::read_dir(dir).unwrap() {
-        let p = e.unwrap().path();
+fn sources(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
+    for e in std::fs::read_dir(dir)? {
+        let p = e?.path();
         if p.is_dir() {
-            sources(&p, out);
+            sources(&p, out)?;
         } else if p.extension().is_some_and(|x| x == "rs") {
             out.push(p);
         }
     }
+    Ok(())
 }
 
-fn hits(needle: &str, allowed: &[&str]) -> Vec<String> {
+fn hits(needle: &str, allowed: &[&str]) -> io::Result<Vec<String>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = vec![];
-    for c in std::fs::read_dir(root.join("crates")).unwrap() {
-        let src = c.unwrap().path().join("src");
+    for c in std::fs::read_dir(root.join("crates"))? {
+        let src = c?.path().join("src");
         if src.is_dir() {
-            sources(&src, &mut files);
+            sources(&src, &mut files)?;
         }
     }
     assert!(
@@ -57,38 +59,40 @@ fn hits(needle: &str, allowed: &[&str]) -> Vec<String> {
     );
     let mut bad = vec![];
     for f in files {
-        let rel = f.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+        let rel = f.strip_prefix(&root).unwrap_or(&f).to_string_lossy().replace('\\', "/");
         if ADAPTERS.contains(&rel.as_str()) || allowed.contains(&rel.as_str()) {
             continue;
         }
-        let text = std::fs::read_to_string(&f).unwrap();
+        let text = std::fs::read_to_string(&f)?;
         for (i, l) in text.lines().enumerate() {
             if l.contains(needle) {
                 bad.push(format!("{rel}:{}: {}", i + 1, l.trim()));
             }
         }
     }
-    bad
+    Ok(bad)
 }
 
 #[test]
-fn gh_is_called_only_through_the_tracker_and_forge_adapters() {
+fn gh_is_called_only_through_the_tracker_and_forge_adapters() -> io::Result<()> {
     let allowed: Vec<&str> = GH_LITERAL.iter().map(|a| a.0).collect();
-    let bad = hits("\"gh\"", &allowed);
+    let bad = hits("\"gh\"", &allowed)?;
     assert!(
         bad.is_empty(),
         "a \"gh\" string outside tracker/gh.rs and forge/gh.rs: go through Fleet::tracker or Fleet::forge\n{}",
         bad.join("\n")
     );
+    Ok(())
 }
 
 #[test]
-fn only_the_listed_files_name_the_gh_cli() {
+fn only_the_listed_files_name_the_gh_cli() -> io::Result<()> {
     let allowed: Vec<&str> = CLI_NAME.iter().map(|a| a.0).collect();
-    let bad = hits("gh::CLI", &allowed);
+    let bad = hits("gh::CLI", &allowed)?;
     assert!(
         bad.is_empty(),
         "forge::gh::CLI outside the files that vet or install gh itself: call through a trait\n{}",
         bad.join("\n")
     );
+    Ok(())
 }

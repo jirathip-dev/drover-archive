@@ -364,6 +364,10 @@ enum Cmd {
     Lesson(LessonCmd),
     #[command(about = "#1100: a triage lane's verbs")]
     Triage(crate::triage::Args),
+    #[command(
+        about = "A fleet's issues through its tracker (`tracker = \"local\"`: rows in state.db); `import` copies GitHub's"
+    )]
+    Issue(crate::issue::Args),
     #[command(about = "#1786: an epic: a parent issue's children, shown `k/n merged`; closed when the last lands")]
     Epic(crate::epic::Args),
     #[command(
@@ -1988,6 +1992,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     crate::lesson::apply(ctx, &cfg, r, out, &fleet, &rules)?;
                 }
                 Cmd::Triage(a) => return crate::triage::cli(ctx, &cfg, r, out, a),
+                Cmd::Issue(a) => return crate::issue::cli(ctx, &cfg, r, out, a),
                 Cmd::Epic(a) => writeln!(out, "{}", crate::epic::cli(ctx, &cfg, r, a)?)?,
                 Cmd::Job(a) => return crate::jobs::cli(ctx, &cfg, r, out, &a),
                 Cmd::Integration(a) => return crate::integration::cli(ctx, &cfg, r, out, &a),
