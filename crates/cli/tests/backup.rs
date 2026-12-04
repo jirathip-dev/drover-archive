@@ -205,6 +205,28 @@ impl Runner for Cloud {
     }
 }
 
+/// Real curl (against a listener that never answers); everything else as `Cloud`.
+struct Hang(Cloud);
+
+impl Runner for Hang {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
+        self.run_in(prog, args, "")
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
+        self.run_for(prog, args, input, std::time::Duration::from_secs(60))
+    }
+    fn run_for(&self, prog: &str, args: &[String], input: &str, limit: std::time::Duration) -> anyhow::Result<Out> {
+        if prog == "curl" {
+            self.0.calls.lock().unwrap().push(format!("curl {}", args.join(" ")));
+            return drover::runner::Real.run_for(prog, args, input, limit);
+        }
+        self.0.run_in(prog, args, input)
+    }
+    fn sleep(&self, secs: u64) {
+        self.0.sleep(secs);
+    }
+}
+
 fn setup(name: &str, now: u64) -> Ctx {
     let c = ctx(&tmpdir(name), &config());
     secret_file(&c, "R2_ACCESS_KEY_ID", ID, 0o600);
@@ -553,6 +575,10 @@ fn the_restore_test_checks_the_stream_copy_and_the_snapshot_sha256() {
         why.starts_with("snapshots/daily/state-20261104-120000.db.gz.age: sha256 "),
         "{why}"
     );
+    assert_eq!(run(&c, &r, &["backup", "test"]).0, 1);
+    let failed = kinds(&c, "backup-restore-failed");
+    let pushed: Vec<bool> = failed.iter().map(drover::events::Event::is_push).collect();
+    assert_eq!(pushed, [true, false], "both logged, one pushed");
     let cfg = drover::config::Config::load(&c.config).unwrap();
     let rows = drover::backup::doctor(&c, &cfg, &r);
     assert!(
@@ -575,6 +601,11 @@ fn the_restore_test_checks_the_stream_copy_and_the_snapshot_sha256() {
     *r.at.lock().unwrap() = c.now;
     run(&c, &r, &["housekeep", "--only", "backup"]);
     assert_eq!(kinds(&c, "backup-restore-ok").len(), 2);
+    let ok: Vec<bool> = kinds(&c, "backup-restore-ok")
+        .iter()
+        .map(drover::events::Event::is_push)
+        .collect();
+    assert_eq!(ok, [false, true], "the recovery pushes, a plain ok does not");
     assert_eq!(kinds(&c, "backup-snapshot").len(), 3);
     no_secret_anywhere(&c, &r);
 }
@@ -694,4 +725,101 @@ fn only_an_orchestrator_or_the_owner_runs_backup_other_than_status() {
         );
     }
     assert!(!run("sendmeter:12:impl", "drover backup status").contains("REFUSED"));
+}
+
+#[test]
+fn check_gives_up_on_a_hanging_r2_and_raises_no_stale() {
+    let hung = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = hung.local_addr().unwrap().port();
+    let t = epoch("2026-11-04T12:00:00Z");
+    let c = setup("backup-hang", t);
+    let r = Hang(Cloud::new(t));
+    let here = config().replace(ENDPOINT, &format!("https://127.0.0.1:{port}"));
+    std::fs::write(&c.config, here).unwrap();
+    run(&c, &r, &["backup", "install", "--no-load"]);
+    let c = Ctx { now: t + 11 * 60, ..c };
+    let t0 = std::time::Instant::now();
+    run(&c, &r, &["check"]);
+    let took = t0.elapsed();
+    assert!(took < std::time::Duration::from_secs(20), "check took {took:?}");
+    assert!(kinds(&c, "backup-stale").is_empty(), "unreachable is not stale");
+    let lists: Vec<_> = r.0.calls().into_iter().filter(|l| l.starts_with("curl ")).collect();
+    assert_eq!(lists.len(), 1, "one page: {lists:?}");
+    assert!(lists[0].contains("--max-time 15 --connect-timeout 5"), "{lists:?}");
+    let (code, o) = run(&c, &r, &["backup", "status"]);
+    assert_eq!(code, 1, "{o}");
+    assert!(o.contains("· R2 unreachable: curl ") && o.contains("exit 28"), "{o}");
+    assert!(o.contains("daily: not listed: R2 unreachable"), "{o}");
+    assert!(kinds(&c, "backup-stale").is_empty());
+    drop(hung);
+}
+
+#[test]
+fn r2_unreachable_neither_raises_nor_clears_backup_stale() {
+    let t = epoch("2026-11-04T12:00:00Z");
+    let c = setup("backup-unknown", t);
+    let r = Cloud::new(t);
+    run(&c, &r, &["backup", "install", "--no-load"]);
+    run(&c, &r, &["backup", "snapshot"]);
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    let c = Ctx { now: t + 11 * 60, ..c };
+    *r.fail.lock().unwrap() = Some("<Error><Code>InternalError</Code></Error>".into());
+    drover::backup::watch(&c, &cfg, &r, &mut std::io::sink()).unwrap();
+    assert!(kinds(&c, "backup-stale").is_empty());
+    let (code, o) = run(&c, &r, &["backup", "status"]);
+    assert_eq!(code, 1, "{o}");
+    assert!(o.contains("· R2 unreachable: curl "), "{o}");
+    assert!(!o.contains("stale:"), "{o}");
+    let rows = drover::backup::doctor(&c, &cfg, &r);
+    assert!(
+        rows.iter()
+            .any(|l| l.starts_with("✗ backup — stream unknown, R2 unreachable: ")),
+        "{rows:?}"
+    );
+
+    *r.fail.lock().unwrap() = None;
+    drover::backup::watch(&c, &cfg, &r, &mut std::io::sink()).unwrap();
+    assert_eq!(kinds(&c, "backup-stale").len(), 1, "quiet once R2 answers");
+    let c = Ctx { now: c.now + 300, ..c };
+    *r.fail.lock().unwrap() = Some("<Error><Code>InternalError</Code></Error>".into());
+    drover::backup::watch(&c, &cfg, &r, &mut std::io::sink()).unwrap();
+    assert!(kinds(&c, "backup-fresh").is_empty(), "unknown does not clear it");
+    *r.fail.lock().unwrap() = None;
+    r.put("stream/ltx/0/0000000000000009-0000000000000009.ltx", b"ltx", c.now);
+    drover::backup::watch(&c, &cfg, &r, &mut std::io::sink()).unwrap();
+    assert_eq!(kinds(&c, "backup-fresh").len(), 1);
+}
+
+#[test]
+fn a_failing_snapshot_pushes_once_and_its_recovery_once() {
+    let t = epoch("2026-11-04T12:00:00Z");
+    let c = setup("backup-fail-once", t);
+    let r = Cloud::new(t);
+    run(&c, &r, &["backup", "install", "--no-load"]);
+    *r.fail.lock().unwrap() = Some("<Error><Code>InternalError</Code></Error>".into());
+    assert_eq!(run(&c, &r, &["backup", "snapshot"]).0, 1);
+    let c = Ctx { now: t + 3600, ..c };
+    assert_eq!(run(&c, &r, &["backup", "snapshot"]).0, 1);
+    let failed = kinds(&c, "backup-snapshot-failed");
+    let pushed: Vec<bool> = failed.iter().map(drover::events::Event::is_push).collect();
+    assert_eq!(pushed, [true, false], "both logged, one pushed");
+
+    *r.fail.lock().unwrap() = None;
+    let c = Ctx { now: t + 7200, ..c };
+    *r.at.lock().unwrap() = c.now;
+    assert_eq!(run(&c, &r, &["backup", "snapshot"]).0, 0);
+    let c = Ctx { now: t + 86_400, ..c };
+    *r.at.lock().unwrap() = c.now;
+    assert_eq!(run(&c, &r, &["backup", "snapshot"]).0, 0);
+    let ok = kinds(&c, "backup-snapshot-ok");
+    assert_eq!(ok.len(), 1, "recovery once");
+    assert!(ok[0].is_push());
+
+    *r.fail.lock().unwrap() = Some("<Error><Code>InternalError</Code></Error>".into());
+    let c = Ctx { now: t + 90_000, ..c };
+    run(&c, &r, &["backup", "snapshot"]);
+    assert!(
+        kinds(&c, "backup-snapshot-failed").last().unwrap().is_push(),
+        "a new failure pushes again"
+    );
 }

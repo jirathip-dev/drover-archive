@@ -295,16 +295,34 @@ fn wrote(ctx: &Ctx) -> Option<u64> {
     at(&db).max(at(&wal))
 }
 
-/// What is stale about the backup, empty when nothing: not installed, a key missing, the stream quiet 10 min, no snapshot in 26 h.
-pub fn stale(ctx: &Ctx, b: &Backup, r: &dyn Runner, events: &[Event]) -> Vec<String> {
+/// The stream's last upload from one listing page of `stream/` (Litestream v0.5 keys sort level 0, the newest LTX files, first); `Err` when R2 did not answer.
+fn uploaded(r: &dyn Runner, b: &Backup, k: &Keys) -> Result<Option<u64>> {
+    Ok(bucket(r, b, k).page("stream/")?.iter().map(|o| o.at).max())
+}
+
+/// The backup's health: what is stale (empty when nothing), and why the stream is unknown when R2 did not answer.
+pub struct Health {
+    pub stale: Vec<String>,
+    pub unknown: Option<String>,
+    /// The stream's last upload, when listed.
+    pub upload: Option<u64>,
+}
+
+/// Stale: not installed, a key missing, the stream quiet 10 min, no snapshot in 26 h. A failed listing is unknown, never stale.
+pub fn health(ctx: &Ctx, b: &Backup, r: &dyn Runner, events: &[Event]) -> Health {
     let Some(inst) = last(events, &["backup-install"]) else {
-        return vec!["never installed → drover backup install".into()];
+        return Health {
+            stale: vec!["never installed → drover backup install".into()],
+            unknown: None,
+            upload: None,
+        };
     };
-    let mut why = vec![];
-    match keys(ctx, b).and_then(|k| bucket(r, b, &k).list("stream/")) {
+    let (mut why, mut unknown, mut upload) = (vec![], None, None);
+    match keys(ctx, b).map(|k| uploaded(r, b, &k)) {
         Err(e) => why.push(format!("stream unchecked: {e:#}")),
-        Ok(objects) => {
-            let up = objects.iter().map(|o| o.at).max();
+        Ok(Err(e)) => unknown = Some(format!("R2 unreachable: {e:#}")),
+        Ok(Ok(up)) => {
+            upload = up;
             let since = up.unwrap_or(inst.ts);
             if ctx.now > since + QUIET_SECS && wrote(ctx).is_none_or(|w| w > since) {
                 why.push(format!("stream quiet: last upload {}", ago(ctx.now, up)));
@@ -318,14 +336,22 @@ pub fn stale(ctx: &Ctx, b: &Backup, r: &dyn Runner, events: &[Event]) -> Vec<Str
             ago(ctx.now, snap.map(|e| e.ts))
         ));
     }
-    why
+    Health {
+        stale: why,
+        unknown,
+        upload,
+    }
 }
 
-/// `drover check`'s step: `backup-stale` (pushed) once when the backup goes stale, `backup-fresh` once when it recovers.
+/// `drover check`'s step: `backup-stale` (pushed) once when the backup goes stale, `backup-fresh` once when it recovers; R2 unreachable changes neither.
 pub fn watch(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<()> {
     let Some(b) = &cfg.backup else { return Ok(()) };
     let events = working(&ctx.state)?;
-    let why = stale(ctx, b, r, &events);
+    let h = health(ctx, b, r, &events);
+    if h.stale.is_empty() && h.unknown.is_some() {
+        return Ok(());
+    }
+    let why = h.stale;
     let was = last(&events, &["backup-stale", "backup-fresh"]);
     if why.is_empty() != was.is_none_or(|e| e.kind == "backup-fresh") {
         let (kind, reason) = if why.is_empty() {
@@ -359,23 +385,38 @@ pub fn chore(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
     Ok(())
 }
 
+/// Whether the last of `kinds` logged is `failed`: its failure was already pushed.
+fn failing(events: &[Event], kinds: &[&str], failed: &str) -> bool {
+    last(events, kinds).is_some_and(|e| e.kind == failed)
+}
+
 fn snapshot(ctx: &Ctx, cfg: &Config, b: &Backup, r: &dyn Runner, out: &mut dyn Write) -> Result<i32> {
+    let was = failing(
+        &working(&ctx.state)?,
+        &["backup-snapshot", "backup-snapshot-failed"],
+        "backup-snapshot-failed",
+    );
     let k = keys(ctx, b);
     let took = k
         .as_ref()
         .map_err(|e| anyhow::anyhow!("{e:#}"))
         .and_then(|k| snap::snapshot(ctx, cfg, b, r, k));
     match took {
-        Ok(line) => writeln!(out, "{line}").map(|()| 0).map_err(Into::into),
+        Ok(line) => {
+            writeln!(out, "{line}")?;
+            if was {
+                let d = json!({"reason": "backup snapshot ok again"});
+                let ev = Event::new(ctx.now, "drover", None, "backup-snapshot-ok", d);
+                emit(&ctx.state, cfg, ev.push())?;
+            }
+            Ok(0)
+        }
         Err(e) => {
             let why = k.map_or(format!("{e:#}"), |k| s3::scrub(&format!("{e:#}"), &k.hide()));
             writeln!(out, "backup snapshot failed: {why}")?;
             let d = json!({"reason": why});
-            emit(
-                &ctx.state,
-                cfg,
-                Event::new(ctx.now, "drover", None, "backup-snapshot-failed", d).push(),
-            )?;
+            let ev = Event::new(ctx.now, "drover", None, "backup-snapshot-failed", d);
+            emit(&ctx.state, cfg, if was { ev } else { ev.push() })?;
             Ok(1)
         }
     }
@@ -383,27 +424,26 @@ fn snapshot(ctx: &Ctx, cfg: &Config, b: &Backup, r: &dyn Runner, out: &mut dyn W
 
 fn test(ctx: &Ctx, cfg: &Config, b: &Backup, r: &dyn Runner, out: &mut dyn Write) -> Result<i32> {
     let events = working(&ctx.state)?;
+    let was = failing(
+        &events,
+        &["backup-restore-ok", "backup-restore-failed"],
+        "backup-restore-failed",
+    );
     let k = keys(ctx, b);
     let k2 = k.as_ref().map_err(|e| anyhow::anyhow!("{e:#}"));
     match k2.and_then(|k| snap::test(ctx, b, r, k, &events)) {
         Ok(d) => {
             writeln!(out, "backup restore test ok: {d}")?;
-            emit(
-                &ctx.state,
-                cfg,
-                Event::new(ctx.now, "drover", None, "backup-restore-ok", d),
-            )?;
+            let ev = Event::new(ctx.now, "drover", None, "backup-restore-ok", d);
+            emit(&ctx.state, cfg, if was { ev.push() } else { ev })?;
             Ok(0)
         }
         Err(e) => {
             let why = k.map_or(format!("{e:#}"), |k| s3::scrub(&format!("{e:#}"), &k.hide()));
             writeln!(out, "backup restore test failed: {why}")?;
             let d = json!({"reason": why});
-            emit(
-                &ctx.state,
-                cfg,
-                Event::new(ctx.now, "drover", None, "backup-restore-failed", d).push(),
-            )?;
+            let ev = Event::new(ctx.now, "drover", None, "backup-restore-failed", d);
+            emit(&ctx.state, cfg, if was { ev } else { ev.push() })?;
             Ok(1)
         }
     }
@@ -437,12 +477,12 @@ pub fn doctor(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Vec<String> {
         "✗ age — missing → brew install age".into()
     });
     let events = working(&ctx.state).unwrap_or_default();
-    let why = stale(ctx, b, r, &events);
+    let h = health(ctx, b, r, &events);
     let snap = last(&events, &["backup-snapshot"]).map(|e| e.ts);
-    rows.push(if why.is_empty() {
-        format!("✓ backup — stream fresh · last snapshot {}", ago(ctx.now, snap))
-    } else {
-        format!("✗ backup — {} → drover backup status", why.join("; "))
+    rows.push(match (h.stale.is_empty(), h.unknown) {
+        (true, None) => format!("✓ backup — stream fresh · last snapshot {}", ago(ctx.now, snap)),
+        (true, Some(u)) => format!("✗ backup — stream unknown, {u} → drover backup status"),
+        (false, _) => format!("✗ backup — {} → drover backup status", h.stale.join("; ")),
     });
     if let Some(e) = last(&events, &["backup-restore-ok", "backup-restore-failed"]) {
         rows.push(if e.kind == "backup-restore-ok" {
@@ -476,9 +516,11 @@ fn status(ctx: &Ctx, b: &Backup, r: &dyn Runner, out: &mut dyn Write) -> Result<
             .map_err(|e| anyhow::anyhow!("{e:#}"))
             .and_then(|k| bucket(r, b, k).list(p))
     };
-    let up = match listed("stream/") {
-        Ok(o) => format!("last upload {}", ago(ctx.now, o.iter().map(|o| o.at).max())),
-        Err(e) => format!("not listed: {e:#}"),
+    let h = health(ctx, b, r, &events);
+    let up = match (&k, &h.unknown) {
+        (_, Some(u)) => u.clone(),
+        (Ok(_), None) => format!("last upload {}", ago(ctx.now, h.upload)),
+        (Err(e), None) => format!("not listed: {e:#}"),
     };
     writeln!(out, "stream: {job} · {up} · every {}", b.sync_interval)?;
     let snap = match last(&events, &["backup-snapshot"]) {
@@ -506,6 +548,10 @@ fn status(ctx: &Ctx, b: &Backup, r: &dyn Runner, out: &mut dyn Write) -> Result<
         ("daily", snap::DAILY, b.keep_daily),
         ("weekly", snap::WEEKLY, b.keep_weekly),
     ] {
+        if h.unknown.is_some() {
+            writeln!(out, "{name}: not listed: R2 unreachable")?;
+            continue;
+        }
         match listed(prefix) {
             Ok(mut o) => {
                 o.sort_by(|a, b| b.key.cmp(&a.key));
@@ -514,14 +560,14 @@ fn status(ctx: &Ctx, b: &Backup, r: &dyn Runner, out: &mut dyn Write) -> Result<
                     writeln!(out, "  {} · {} · {}", o.key, mb(o.size), ago(ctx.now, Some(o.at)))?;
                 }
             }
+            Err(e) if k.is_ok() => writeln!(out, "{name}: R2 unreachable: {e:#}")?,
             Err(e) => writeln!(out, "{name}: not listed: {e:#}")?,
         }
     }
-    let why = stale(ctx, b, r, &events);
-    if !why.is_empty() {
-        writeln!(out, "stale: {}", why.join("; "))?;
+    if !h.stale.is_empty() {
+        writeln!(out, "stale: {}", h.stale.join("; "))?;
     }
-    Ok(i32::from(!why.is_empty()))
+    Ok(i32::from(!h.stale.is_empty() || h.unknown.is_some()))
 }
 
 /// `drover backup install|stream|status|snapshot|test|restore`.

@@ -60,11 +60,16 @@ No secret value ever goes in argv, a written file, the job's plist, an event, a 
   restore test and the kept snapshots.
 - `drover check` alerts `backup-stale` once when the backup goes stale. Stale means the stream has had no upload
   for 10 min while state.db was written, or there has been no snapshot in 26 h. It logs `backup-fresh` once the
-  backup recovers. `drover doctor` shows the same condition as an ✗.
+  backup recovers. `drover doctor` shows the same condition as an ✗. The stream check reads one listing page of
+  `stream/`, and curl gives up after 15 s (5 s to connect). If R2 does not answer, the stream is unknown, not
+  stale: nothing is raised and an open `backup-stale` stays open. `drover backup status` shows "R2 unreachable".
 - The weekly restore test (from the housekeeping job, or `drover backup test`) does four things. It restores the
   stream to a temp file with `litestream restore` and runs `PRAGMA integrity_check` on it. It checks that the
   copy's events row count is near the live one. It then downloads the newest daily snapshot and checks that its
-  sha256 is the one `backup-snapshot` logged. The test logs `backup-restore-ok` or alerts `backup-restore-failed`.
+  sha256 is the one `backup-snapshot` logged. The test logs `backup-restore-ok` or `backup-restore-failed`.
+- Failures alert once per state. `backup-snapshot-failed` and `backup-restore-failed` are logged on every try,
+  but pushed only when they start failing. The first success after that pushes `backup-snapshot-ok` or
+  `backup-restore-ok`.
 
 To stop streaming, run `launchctl bootout gui/$(id -u)/dev.drover.backup`, then
 `pkill -f 'litestream replicate -config'`. Litestream runs in its own process group, so stopping the job alone

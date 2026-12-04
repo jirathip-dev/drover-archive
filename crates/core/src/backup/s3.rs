@@ -4,7 +4,14 @@ use anyhow::{bail, Result};
 use std::path::Path;
 use std::time::Duration;
 
+/// An upload or download: up to this long.
 const LIMIT: Duration = Duration::from_mins(30);
+/// A listing or delete: curl's `--max-time`, so `drover check` never waits on R2 for long.
+const QUICK_SECS: &str = "15";
+/// A listing or delete: curl's `--connect-timeout`.
+const CONNECT_SECS: &str = "5";
+/// A listing or delete: the runner's own limit, past curl's `--max-time`.
+const QUICK: Duration = Duration::from_secs(20);
 const PAGES: usize = 50;
 
 /// One listed object: its key, last-modified time (epoch seconds) and size in bytes.
@@ -39,6 +46,16 @@ impl<'a> Bucket<'a> {
     }
 
     fn curl(&self, extra: &[&str], url: &str, sha: &str) -> Result<Out> {
+        self.curl_for(extra, url, sha, LIMIT)
+    }
+
+    fn quick(&self, extra: &[&str], url: &str) -> Result<Out> {
+        let mut a = vec!["--max-time", QUICK_SECS, "--connect-timeout", CONNECT_SECS];
+        a.extend(extra);
+        self.curl_for(&a, url, &empty(), QUICK)
+    }
+
+    fn curl_for(&self, extra: &[&str], url: &str, sha: &str, limit: Duration) -> Result<Out> {
         let head = format!("x-amz-content-sha256: {sha}");
         let mut a = argv(&[
             "-sS",
@@ -53,7 +70,7 @@ impl<'a> Bucket<'a> {
         a.extend(argv(extra));
         a.push(url.into());
         let user = self.user.replace('\\', "\\\\").replace('"', "\\\"");
-        let o = self.r.run_for("curl", &a, &format!("user = \"{user}\"\n"), LIMIT)?;
+        let o = self.r.run_for("curl", &a, &format!("user = \"{user}\"\n"), limit)?;
         if o.code != 0 {
             let said = format!("{} {}", o.stderr.trim(), o.stdout.trim());
             bail!("curl {url}: exit {}: {}", o.code, scrub(said.trim(), &self.hide));
@@ -76,8 +93,7 @@ impl<'a> Bucket<'a> {
 
     /// Delete `key`.
     pub fn delete(&self, key: &str) -> Result<()> {
-        self.curl(&["-X", "DELETE"], &self.url(&format!("/{key}")), &empty())
-            .map(drop)
+        self.quick(&["-X", "DELETE"], &self.url(&format!("/{key}"))).map(drop)
     }
 
     /// Every object under `prefix`, page by page (up to 50 pages of 1,000).
@@ -88,7 +104,7 @@ impl<'a> Bucket<'a> {
                 .as_deref()
                 .map_or(String::new(), |t| format!("&continuation-token={}", enc(t)));
             let url = self.url(&format!("?list-type=2&prefix={}{more}", enc(prefix)));
-            let (objects, next) = parse(&self.curl(&[], &url, &empty())?.stdout);
+            let (objects, next) = parse(&self.quick(&[], &url)?.stdout);
             all.extend(objects);
             token = next;
             if token.is_none() {
@@ -96,6 +112,12 @@ impl<'a> Bucket<'a> {
             }
         }
         Ok(all)
+    }
+
+    /// The first page (up to 1,000) of objects under `prefix`, in key order; one request.
+    pub fn page(&self, prefix: &str) -> Result<Vec<Object>> {
+        let url = self.url(&format!("?list-type=2&prefix={}", enc(prefix)));
+        Ok(parse(&self.quick(&[], &url)?.stdout).0)
     }
 }
 
