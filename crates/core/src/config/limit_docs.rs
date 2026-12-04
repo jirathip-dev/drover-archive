@@ -19,7 +19,11 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "min_cpu_idle",
-        "spawn refuses HOST_BUSY under this percent of the CPUs idle over a 1 s sample; `[hosts.<n>]` may set its own",
+        "spawn refuses HOST_BUSY under this percent of the CPUs idle, averaged over `cpu_window_minutes` with drover's own drive, kick, housekeep and serve counted idle; `[hosts.<n>]` may set its own",
+    ),
+    (
+        "cpu_window_minutes",
+        "every CPU idle reading (admission, `hosts refresh`, `top`, doctor, serve, `check`) is the host's CPU ticks over this many minutes, from snapshots kept one a minute beside the state",
     ),
     (
         "overload_minutes",
@@ -37,6 +41,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     (
         "build_budget_gb",
         "over this many GB of lane build folders drive trims their unlocked profiles",
+    ),
+    (
+        "pipeline_cache_gb",
+        "over this many GB of local-forge pipeline caches housekeeping (and `clean --yes`) trims the least recently used keys, `-N` copies first; each repo/pipeline keeps its newest key and a running step's key stays",
     ),
     (
         "sweep_remote",
@@ -182,7 +190,11 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "pass_idle_secs",
-        "a fleet with no new event, no PR or CI change and nothing due still gets a full pass after 75% to 100% of this, fixed by its name; `0`: every tick passes; at most `slow_secs` is used",
+        "a fleet with an open issue, no new event, no PR or CI change and nothing due still gets a full pass after 75% to 100% of this, fixed by its name (a fleet with none waits for a change); `0`: every tick passes; at most `slow_secs` is used",
+    ),
+    (
+        "drive_concurrency",
+        "at most this many fleets' scheduled drive passes run at once on a host; the rest wait up to `pass_max_secs` for one, then leave for the next tick (`0`: no cap)",
     ),
     (
         "drive_passes_per_10m",
@@ -410,5 +422,18 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     (
         "stale_lock_minutes",
         "a git lock in a lane's worktree older than this, with no live git there, is removed before spawn (#1932)",
+    ),
+    (
+        "backup_call_minutes",
+        "one backup upload or download call to the bucket",
+    ),
+    ("backup_quick_secs", "one bucket listing or delete call"),
+    ("backup_age_minutes", "one `age` encrypt or decrypt of a snapshot"),
+    ("backup_restore_minutes", "one `litestream restore` of the state database"),
+    ("backup_vacuum_secs", "the snapshot's `VACUUM INTO` waits this long on a busy state database"),
+    ("mirror_call_secs", "one git call of a mirror push, at most"),
+    (
+        "mirror_spare_secs",
+        "a mirror call starts only with twice this left in the pass, and ends this long before the pass's deadline",
     ),
 ];

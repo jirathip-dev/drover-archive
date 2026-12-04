@@ -1,38 +1,32 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    reason = "a test: a panic is its failure"
-)]
-//! Slice 1 step 4: a local forge's CI is the `gates` check, run on our hosts once per PR head after a passed
-//! `turn done`, read back as a `CheckRun` in the rollup; no `gh` call.
-mod common;
-use common::*;
+use super::{g, gh_calls, local_cfg, real, seed};
+use crate::common::*;
 use drover::config::Config;
 use drover::events::{append, read, Event};
 use drover::forge::checks::{self, Check};
 use drover::runner::{Out, Runner};
 use serde_json::{json, Value};
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 
-/// Real git and real `sh` for a check's run (the fleet's `local_check` in its scratch checkout); `detach` (drive
-/// starting a run) is recorded; the fake for everything else. `hang`: a run hits its limit (the real runner kills it
-/// and answers 124).
 struct Host<'a> {
     fake: &'a Fake,
     hang: bool,
+    probe: Option<&'static str>,
+    stops: Mutex<Vec<bool>>,
     detached: Mutex<Vec<Vec<String>>>,
     limits: Mutex<Vec<Duration>>,
 }
+
+thread_local!(static NOW: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
 
 impl<'a> Host<'a> {
     fn new(fake: &'a Fake) -> Self {
         Host {
             fake,
             hang: false,
+            probe: None,
+            stops: Mutex::default(),
             detached: Mutex::default(),
             limits: Mutex::default(),
         }
@@ -40,27 +34,6 @@ impl<'a> Host<'a> {
     fn starts(&self) -> Vec<Vec<String>> {
         self.detached.lock().unwrap().clone()
     }
-}
-
-fn real(prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
-    let mut c = Command::new(prog);
-    if prog == "git" {
-        c.args(["-c", "user.name=t", "-c", "user.email=t@t"]);
-    }
-    let mut c = c
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    c.stdin.take().unwrap().write_all(input.as_bytes())?;
-    let o = c.wait_with_output()?;
-    Ok(Out {
-        code: o.status.code().unwrap_or(1),
-        stdout: String::from_utf8_lossy(&o.stdout).into(),
-        stderr: String::from_utf8_lossy(&o.stderr).into(),
-    })
 }
 
 impl Runner for Host<'_> {
@@ -72,7 +45,7 @@ impl Runner for Host<'_> {
             return self.fake.run_in(prog, args, input);
         }
         self.fake.calls.borrow_mut().push(format!("git {}", args.join(" ")));
-        real(prog, args, input)
+        real(prog, &[], args, input)
     }
     fn run_for(&self, prog: &str, args: &[String], input: &str, limit: Duration) -> anyhow::Result<Out> {
         if prog != "sh" {
@@ -87,7 +60,34 @@ impl Runner for Host<'_> {
                 ..Out::default()
             });
         }
-        real(prog, args, input)
+        real(prog, &[], args, input)
+    }
+    fn run_until(
+        &self,
+        prog: &str,
+        args: &[String],
+        input: &str,
+        limit: Duration,
+        until: &drover::runner::Until,
+    ) -> anyhow::Result<Out> {
+        let Some(_) = self.probe.filter(|m| args.iter().any(|a| a.contains(m))) else {
+            return self.run_for(prog, args, input, limit);
+        };
+        self.limits.lock().unwrap().push(limit);
+        let (t0, waits) = (NOW.get(), until.env.unwrap().1);
+        let mut stops = self.stops.lock().unwrap();
+        NOW.set(t0 + 6);
+        stops.push((until.stop)());
+        NOW.set(t0 + 7);
+        stops.push((until.stop)());
+        std::fs::write(waits, format!("w {}\nr {}\n", t0 + 1, t0 + 4)).unwrap();
+        stops.push((until.stop)());
+        NOW.set(t0 + 10);
+        stops.push((until.stop)());
+        Ok(Out {
+            code: 124,
+            ..Out::default()
+        })
     }
     fn detach(&self, exe: &str, args: &[String], _log: &Path) -> anyhow::Result<u32> {
         self.fake
@@ -102,41 +102,15 @@ impl Runner for Host<'_> {
     }
 }
 
-fn g(dir: &Path, args: &[&str]) -> String {
-    let o = Command::new("git")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "init.defaultBranch=staging",
-            "-C",
-        ])
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        o.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
-}
-
 struct World {
     c: drover::Ctx,
     forge: PathBuf,
     work: PathBuf,
 }
 
-/// `drover hold` as the check runs it: the stub checks it was asked to hold, says so, then runs what follows `--`.
 const HOLD: &str = "#!/bin/sh\n[ \"$1\" = hold ] || exit 99\nwhile [ \"$1\" != -- ]; do shift; done\nshift\n\
     echo \"held: $1 $2\"\nexec \"$@\"\n";
 
-/// A local fleet (tracker and forge) over a bare repo with `staging`, a lane's clone of it, `local_check` =
-/// `./check.sh`; `extra` goes in the fleet's table.
 fn world(name: &str, extra: &str) -> World {
     let d = tmpdir(name);
     let (origin, local, forge, work) = (
@@ -145,30 +119,8 @@ fn world(name: &str, extra: &str) -> World {
         d.join("forge/sendmeter.git"),
         d.join("work"),
     );
-    std::fs::create_dir_all(&origin).unwrap();
-    g(&origin, &["init", "-q"]);
-    std::fs::write(origin.join("meter.txt"), "one\n").unwrap();
-    g(&origin, &["add", "."]);
-    g(&origin, &["commit", "-qm", "init"]);
-    g(
-        &d,
-        &["clone", "-q", &origin.to_string_lossy(), &local.to_string_lossy()],
-    );
-    let cfg = CONFIG
-        .replacen(
-            "repo = \"jirathip-dev/sendmeter\"",
-            &format!(
-                "repo = \"jirathip-dev/sendmeter\"\ntracker = \"local\"\nissue_start = 2300\nforge = \"local\"\n\
-                 forge_path = \"{}\"\nlocal_check = \"./check.sh\"\ndone_checks = []{extra}",
-                forge.display()
-            ),
-            1,
-        )
-        .replacen(
-            "local = \"/tmp/does-not-matter/sendmeter\"",
-            &format!("local = \"{}\"", local.display()),
-            1,
-        );
+    seed(&d, (&origin, &local), &[("meter.txt", "one\n")], false);
+    let cfg = local_cfg(&forge, &local, extra);
     let mut c = ctx(&d.join("drover"), &cfg);
     let stub = d.join("bin/drover");
     std::fs::create_dir_all(stub.parent().unwrap()).unwrap();
@@ -183,7 +135,6 @@ fn world(name: &str, extra: &str) -> World {
     World { c, forge, work }
 }
 
-/// Push `issue-2300` with a `check.sh` that prints `say` and exits `code`; the head.
 fn push(w: &World, (say, code): (&str, i32)) -> String {
     if g(&w.work, &["branch", "--list", "issue-2300"]).is_empty() {
         g(&w.work, &["checkout", "-q", "-b", "issue-2300", "origin/staging"]);
@@ -210,7 +161,6 @@ fn file(c: &drover::Ctx, name: &str, text: &str) -> String {
     p.to_string_lossy().into_owned()
 }
 
-/// Issue #2300, its branch pushed with `check`, its PR (#2301) open, its impl lane's spawn logged; the head.
 fn opened(w: &World, r: &dyn Runner, check: (&str, i32)) -> String {
     let b = file(&w.c, "spec.md", "Meter it.\n");
     let (code, out) = run(
@@ -242,7 +192,6 @@ fn opened(w: &World, r: &dyn Runner, check: (&str, i32)) -> String {
     head
 }
 
-/// A passed `turn done` at `head`, as `drover turn done` logs it.
 fn done_at(w: &World, head: &str) {
     let d = json!({"state": "done", "why": "", "role": "impl", "sha": head});
     append(&w.c.state, &Event::new(w.c.now, "sendmeter", Some(2300), "turn-end", d)).unwrap();
@@ -272,17 +221,11 @@ fn pr_json(w: &World, r: &dyn Runner) -> Value {
     serde_json::from_str(&out).unwrap()
 }
 
-fn gh_calls(r: &Fake) -> Vec<String> {
-    let gh = |c: &&String| c.starts_with("gh ") || c.contains("'gh'");
-    r.calls.borrow().iter().filter(gh).cloned().collect()
-}
-
 fn db(w: &World, q: &str, head: &str) {
     let c = rusqlite::Connection::open(w.c.state.with_file_name("state.db")).unwrap();
     assert_eq!(c.execute(q, [head]).unwrap(), 1, "{q}");
 }
 
-/// Drive's pass starts the queued check; its run (what drive detached) runs it here.
 fn ran(w: &World, r: &Host, head: &str) -> (i32, String) {
     let before = r.starts().len();
     let out = pass(w, r);
@@ -365,7 +308,7 @@ fn drive_runs_the_check_in_a_scratch_checkout_once_and_stores_success() {
     assert!(log.contains("all gates green"), "{log}");
     let at = log.lines().find(|l| l.starts_with("in ")).unwrap();
     assert!(
-        at.contains(&format!("check-sendmeter-{:.12}", head)),
+        at.contains(&format!("check-sendmeter-{head:.12}")),
         "a scratch checkout: {at}"
     );
     let work = w.work.canonicalize().unwrap();
@@ -445,7 +388,7 @@ fn a_failing_check_is_red_and_its_fix_brief_carries_the_log_tail() {
         let pr = json!({"headRefOid": h, "statusCheckRollup": pr["statusCheckRollup"]});
         let b = drover::gh::findings(&w.c, &r, f, &pr, h, &[]);
         let d = json!({"verdict": "FAIL", "sha": h, "stage": "rev", "body": b});
-        let ts = w.c.now + 1 + i as u64;
+        let ts = w.c.now + 1 + u64::try_from(i).unwrap();
         append(&w.c.state, &Event::new(ts, "sendmeter", Some(2300), "verdict", d)).unwrap();
     }
     let ev = read(&w.c.state).unwrap();
@@ -604,7 +547,7 @@ fn a_check_past_its_limit_is_an_error() {
     let limits = r.limits.lock().unwrap().clone();
     assert_eq!(
         limits,
-        [Duration::from_secs((90 + 30) * 60)],
+        [Duration::from_hours(2)],
         "gate_check cap + the heavy slot wait"
     );
     assert!(std::fs::read_to_string(&c.log_path)
@@ -743,4 +686,124 @@ fn a_pr_body_refusal_on_a_local_fleet_names_drover_pr_edit() {
         "{out}"
     );
     assert!(!out.contains("gh pr edit"), "{out}");
+}
+
+fn gatekeeper(w: &World, seen: &Path) {
+    let list = r#"{"jobs":[{"gates":[{"gate":{"id":"core/pr-body","budget":2},"decision":"run"},
+        {"gate":{"id":"local/hang","budget":7},"decision":"run"},{"gate":{"id":"local/off","budget":1},"decision":{"off":"x"}}]}]}"#;
+    let s = seen.display();
+    let script = format!(
+        "#!/bin/sh\ncase \"$1\" in\nlist) echo '{list}' ;;\ncheck) echo \"gatekeeper $* names $DROVER_PRIVATE_NAMES\"\n\
+         printf %s \"$DROVER_PRIVATE_NAMES\" > {s}/names; cp target/gatekeeper/pr-body.md {s}/body; \
+         echo \"$GATEKEEPER_HEAD\" > {s}/head ;;\nesac\n"
+    );
+    let run = w.work.join(".gatekeeper").join("run");
+    std::fs::create_dir_all(run.parent().unwrap()).unwrap();
+    std::fs::write(&run, script).unwrap();
+    let mut p = std::fs::metadata(&run).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut p, 0o755);
+    std::fs::set_permissions(&run, p).unwrap();
+    let cfg = std::fs::read_to_string(&w.c.config).unwrap();
+    let default = format!("local_check = \"{}\"", checks::DEFAULT);
+    let cfg = cfg.replacen("local_check = \"./check.sh\"", &default, 1);
+    std::fs::write(&w.c.config, cfg).unwrap();
+}
+
+#[test]
+fn the_gatekeeper_check_runs_each_gate_on_the_merge_base_with_body_and_names_killed_at_its_budget() {
+    let w = world(
+        "checks-gk",
+        "\nprivate_names = [\"acme-private-one\", \"acme-private-two\"]",
+    );
+    let seen = w.work.with_file_name("seen");
+    std::fs::create_dir_all(&seen).unwrap();
+    gatekeeper(&w, &seen);
+    let fake = Fake::default();
+    let mut r = Host::new(&fake);
+    r.probe = Some("local/hang");
+    let head = opened(&w, &r, ("echo ok", 0));
+    let base = g(&w.work, &["rev-parse", "origin/staging"]);
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    NOW.set(drover::clock::wall());
+    drover::sim::set(Some(drover::sim::Hooks {
+        now: Box::new(|| NOW.get()),
+        pid: std::process::id(),
+        point: Box::new(|_| {}),
+    }));
+    let (code, out) = ran(&w, &r, &head);
+    drover::sim::set(None);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("failed: local/hang killed at its 7 s budget"), "{out}");
+    let c = row(&w, &head).unwrap();
+    assert_eq!(c.state, "failure");
+    let log = std::fs::read_to_string(&c.log_path).unwrap();
+    assert!(
+        log.contains(&format!("# base {base} (merge base with staging) · 2 gates")),
+        "{log}"
+    );
+    assert!(
+        log.contains(&format!(
+            "gatekeeper check --gate core/pr-body --base {base} --pr-body target/gatekeeper/pr-body.md"
+        )),
+        "{log}"
+    );
+    assert!(log.contains("# gate local/hang: killed at its 7 s budget"), "{log}");
+    assert!(!log.contains("local/off"), "{log}");
+    assert!(!log.contains("acme-private"), "names never printed: {log}");
+    let read = |f: &str| std::fs::read_to_string(seen.join(f)).unwrap();
+    assert_eq!(read("names"), "acme-private-one\nacme-private-two");
+    assert_eq!(read("body"), body(&head));
+    assert_eq!(read("head").trim(), head);
+    assert_eq!(
+        *r.stops.lock().unwrap(),
+        [false, true, false, true],
+        "stopped at 7 s running, a 3 s slot wait not counted"
+    );
+    assert_eq!(
+        r.limits.lock().unwrap().last(),
+        Some(&Duration::from_secs(7 + 30 * 60)),
+        "the budget plus the heavy slot wait"
+    );
+}
+
+#[test]
+fn a_custom_check_naming_a_private_name_never_prints_it_in_the_log() {
+    let w = world("checks-names", "\nprivate_names = [\"acme-private-one\"]");
+    let cfg = std::fs::read_to_string(&w.c.config).unwrap();
+    let own = "local_check = \"NAMES=acme-private-one ./check.sh\"";
+    std::fs::write(&w.c.config, cfg.replacen("local_check = \"./check.sh\"", own, 1)).unwrap();
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo \"saw $NAMES\"", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    let (code, out) = ran(&w, &r, &head);
+    assert_eq!(code, 0, "{out}");
+    let log = std::fs::read_to_string(row(&w, &head).unwrap().log_path).unwrap();
+    assert!(log.contains("saw ***"), "{log}");
+    assert!(!log.contains("acme-private"), "names never printed: {log}");
+}
+
+#[test]
+fn a_check_setting_the_names_shows_them_as_set_in_its_header() {
+    let w = world(
+        "checks-names-set",
+        "\nprivate_names = [\"acme-private-one\", \"Acme Co\"]",
+    );
+    let cfg = std::fs::read_to_string(&w.c.config).unwrap();
+    let own = r#"local_check = '''DROVER_PRIVATE_NAMES="$(printf '%s\n' acme-private-one 'Acme Co')" ./check.sh'''"#;
+    std::fs::write(&w.c.config, cfg.replacen("local_check = \"./check.sh\"", own, 1)).unwrap();
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo checked", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    let (code, out) = ran(&w, &r, &head);
+    assert_eq!(code, 0, "{out}");
+    let log = std::fs::read_to_string(row(&w, &head).unwrap().log_path).unwrap();
+    let first = log.lines().next().unwrap();
+    assert!(first.ends_with(": DROVER_PRIVATE_NAMES=<set> ./check.sh"), "{first}");
+    assert!(log.contains("checked"), "{log}");
+    assert!(
+        !log.contains("printf") && !log.contains("Acme"),
+        "names never printed: {log}"
+    );
 }

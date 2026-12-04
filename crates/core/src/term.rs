@@ -359,12 +359,12 @@ pub fn reply(r: &dyn Runner, agent: &str, pane: &str, text: &str) -> Result<()> 
 }
 
 /// Err `HOST_BUSY` (the prompt held to a later pass) while shed has `agent` asleep and the host has no room to wake it.
-pub fn awake(r: &dyn Runner, agent: &str) -> Result<()> {
+pub fn awake(ctx: &crate::Ctx, r: &dyn Runner, agent: &str) -> Result<()> {
     let asleep = crate::session::get(r, agent).ok().flatten().and_then(|s| s.status());
     if asleep != Some(crate::session::Status::Asleep) {
         return Ok(());
     }
-    let (l, h) = (r.limits(), crate::host::sample(r));
+    let (l, h) = (r.limits(), crate::host::sample(ctx, r));
     let low = (h.free_mem_gb.filter(|g| *g < l.min_free_mem_gb)).map(|g| format!("only {g:.1} GB of memory free"));
     match low.or_else(|| crate::host::admit(&h, l).err()) {
         Some(why) => bail!("REFUSED HOST_BUSY: {agent} is asleep and waking it starts its agent: {why}; held"),
@@ -373,8 +373,8 @@ pub fn awake(r: &dyn Runner, agent: &str) -> Result<()> {
 }
 
 /// `reply` once `awake` lets drover's prompt through.
-pub fn tell(r: &dyn Runner, agent: &str, pane: &str, text: &str) -> Result<()> {
-    awake(r, agent)?;
+pub fn tell(ctx: &crate::Ctx, r: &dyn Runner, agent: &str, pane: &str, text: &str) -> Result<()> {
+    awake(ctx, r, agent)?;
     reply(r, agent, pane, text)
 }
 

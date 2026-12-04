@@ -164,10 +164,7 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
     Ok(Some((head, None)))
 }
 
-/// Lane scratch (`spawn::own_files()`, at any depth) that `head` adds or changes against its merge base with `base`
-/// in repo `dir`: why it is refused, each path named with its commit, and the fix; None when there is none. A
-/// deletion of one is never a hit.
-pub fn lane_files(r: &dyn Runner, dir: &Path, (base, head): (&str, &str)) -> Result<Option<String>, GitError> {
+pub(crate) fn lane_files(r: &dyn Runner, dir: &Path, (base, head): (&str, &str)) -> Result<Option<String>, GitError> {
     let hits = crate::forge::git::added_since(r, dir, (base, head), &|p| crate::spawn::own_file(p).is_some())?;
     if hits.is_empty() {
         return Ok(None);
@@ -308,7 +305,7 @@ pub(crate) fn ungated(
     let text = format!(
         "drover: {why}. No review starts until `drover turn done` passes at the pushed head: the PR body names it and has `## For humans`, the format and arch checks pass. Fix what it names, push, then `drover turn done` again."
     );
-    let sent = crate::drive::tell(r, ev, lane, &text).unwrap_or(false);
+    let sent = crate::drive::tell(ctx, r, ev, lane, &text).unwrap_or(false);
     writeln!(out, "{fleet} #{n} no passing turn done at {head:.7}: told")?;
     let d = json!({"agent": lane, "sha": head, "sent": sent});
     append(

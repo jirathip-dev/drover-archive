@@ -166,8 +166,14 @@ pub struct Host {
     pub swap_count: Option<f64>,
     /// The median of the last `WINDOW` swap-out samples (`window`); the gate reads this, not one spike.
     pub swap_median: Option<f64>,
-    /// Percent of the CPUs idle by the 1-minute load, drover's own processes counted idle.
+    /// Percent of the CPUs idle over `cpu_window_minutes` (`cpu_idle`), drover's control plane (drive, kick, housekeep, serve) counted idle.
     pub cpu_idle: Option<f64>,
+    /// Percent of one core in use over the same window (`cpu_idle`'s complement times the CPUs).
+    pub busy_cpu: Option<f64>,
+    /// The host's CPU count.
+    pub cpus: Option<f64>,
+    /// Percent of one core drover's control plane (drive, kick, housekeep, serve) uses now.
+    pub plane: f64,
     /// Memory available without swapping, in GB.
     pub free_mem_gb: Option<f64>,
     /// The memory size in GB.
@@ -244,18 +250,95 @@ fn level(s: &str) -> Option<String> {
     .map(String::from)
 }
 
-/// This host's own `Sample` for its frame, with no process started: its CPU idle and its memory pressure.
-pub fn own() -> Option<crate::link::frame::Sample> {
+/// This host's own `Sample` for its frame, with no process started: its CPU idle (`cpu_idle`) and its memory pressure.
+pub fn own(r: &dyn Runner) -> Option<crate::link::frame::Sample> {
     Some(crate::link::frame::Sample {
-        cpu_idle: Some(idle()?),
+        cpu_idle: Some(ticked(None, r)?),
         pressure: drover_sys::pressure_level().and_then(|l| level(&l.to_string())),
         at: crate::clock::now(),
     })
 }
 
-/// The host's numbers from its shed (`machine.stats` with the 3 busiest processes; `pace` turns the swap-out count into a rate).
-pub fn sample(r: &dyn Runner) -> Host {
-    of(crate::shed::stats(r, 3))
+const TOP: u32 = 20;
+
+const PLANE: [&str; 5] = ["drive", "kick", "housekeep", "serve", "cp"];
+
+/// The host's `machine.stats` with its `TOP` busiest processes.
+pub fn stats(r: &dyn Runner) -> Result<crate::shed::proto::MachineStats> {
+    crate::shed::stats(r, TOP)
+}
+
+/// Host `r`'s numbers: shed's `stats`, with `cpu_idle` from `cpu_idle` and drover's control plane counted idle on this host (`pace` turns the swap-out count into a rate).
+pub fn sample(ctx: &crate::Ctx, r: &dyn Runner) -> Host {
+    let mut h = of(stats(r));
+    let idle = cpu_idle(Some(ctx), r);
+    h.busy_cpu = idle.zip(h.cpus).map(|(i, c)| (100.0 - i) * c);
+    let plane = if r.machine().is_none() { h.plane } else { 0.0 };
+    h.cpu_idle = idle.map(|i| (i + plane / h.cpus.unwrap_or(1.0)).clamp(0.0, 100.0));
+    h
+}
+
+/// The one CPU idle reader: percent of host `r`'s CPUs idle by its tick counts over the last `cpu_window_minutes`, never its load. This host diffs `cpu_ticks` against the newest snapshot at least that old (else the oldest) (kept beside `ctx`'s state, else in this process); a remote host's is its last link frame's.
+pub fn cpu_idle(ctx: Option<&crate::Ctx>, r: &dyn Runner) -> Option<f64> {
+    match r.machine() {
+        Some(m) => framed(ctx?, m),
+        None => ticked(ctx, r),
+    }
+}
+
+fn ticked(ctx: Option<&crate::Ctx>, r: &dyn Runner) -> Option<f64> {
+    let (i, t) = r.cpu_ticks()?;
+    let now = ctx.map_or_else(crate::clock::now, |c| c.now);
+    let window = r.limits().cpu_window_minutes * 60;
+    let file = ctx.map(|c| c.state.with_file_name("cpu-ticks"));
+    let mut kept: Vec<(u64, u64, u64)> = match &file {
+        Some(f) => (std::fs::read_to_string(f).unwrap_or_default().lines())
+            .filter_map(|l| {
+                let w: Vec<u64> = l.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+                Some((*w.first()?, *w.get(1)?, *w.get(2)?))
+            })
+            .collect(),
+        None => TICKS.lock().map(|k| k.clone()).unwrap_or_default(),
+    };
+    kept.retain(|k| k.0 <= now && k.2 <= t && k.1 <= i);
+    let stale = kept.iter().rposition(|k| k.0.saturating_add(window) < now);
+    kept.drain(..stale.unwrap_or(0));
+    let (_, i0, t0) = kept
+        .first()
+        .copied()
+        .filter(|k| t.saturating_sub(k.2) >= 100)
+        .unwrap_or_default();
+    if kept.last().is_none_or(|k| k.0.saturating_add(60) <= now) {
+        kept.push((now, i, t));
+        match &file {
+            Some(f) => {
+                let text: String = kept.iter().map(|(a, b, c)| format!("{a} {b} {c}\n")).collect();
+                std::fs::write(f, text).ok();
+            }
+            None => {
+                if let Ok(mut k) = TICKS.lock() {
+                    *k = kept;
+                }
+            }
+        }
+    }
+    let per_mille = i
+        .saturating_sub(i0)
+        .saturating_mul(1000)
+        .checked_div(t.saturating_sub(t0))?;
+    Some(f64::from(u32::try_from(per_mille).unwrap_or(1000)) / 10.0)
+}
+
+static TICKS: std::sync::Mutex<Vec<(u64, u64, u64)>> = std::sync::Mutex::new(Vec::new());
+
+fn framed(ctx: &crate::Ctx, m: &str) -> Option<f64> {
+    let cfg = crate::config::Config::load(&ctx.config).ok()?;
+    let name = crate::link::hosts(&cfg)
+        .into_iter()
+        .find(|h| h.1.as_deref() == Some(m))?
+        .0;
+    let rows = crate::db::view(&ctx.state).ok()?.0;
+    rows.into_iter().find(|h| h.host == name)?.sample?.cpu_idle
 }
 
 /// The host's numbers from a `machine.stats` answer; `unknown` holds shed's error.
@@ -287,6 +370,10 @@ fn numbers(s: &crate::shed::proto::MachineStats) -> Host {
         *own_procs.entry(verb.into()).or_default() += num(p.cpu_pct);
     }
     let own_cpu = cpus.map(|c| own_procs.values().sum::<f64>() / c);
+    let plane = (own_procs.iter())
+        .filter(|(v, _)| PLANE.contains(&v.as_str()))
+        .map(|(_, c)| c)
+        .sum::<f64>();
     let free = (other.iter()).filter(|p| p.terminal.is_none());
     let mem = |p: &Proc| {
         let mb = format!("{}M", p.rss_mb);
@@ -300,7 +387,8 @@ fn numbers(s: &crate::shed::proto::MachineStats) -> Host {
     Host {
         pressure: n.mem_level.map(|l| format!("{l:?}").to_lowercase()),
         swap_count: Some(num(n.swap_out_pages)),
-        cpu_idle: own_cpu.map(|o| (100.0 * (1.0 - n.load_per_cpu) + o).clamp(0.0, 100.0)),
+        cpus,
+        plane,
         free_mem_gb: gb(n.mem_free_mb),
         mem_total_gb: gb(n.mem_total_mb),
         own_cpu,
@@ -343,27 +431,6 @@ pub fn window(state: &Path, h: &mut Host) {
     let mut m = w.to_vec();
     m.sort_by(f64::total_cmp);
     h.swap_median = m.get(m.len() / 2).copied();
-}
-
-static TICKS: std::sync::Mutex<Option<((u64, u64), f64)>> = std::sync::Mutex::new(None);
-
-/// This host's CPU idle percent with no process started: over the ticks since the last call (since boot on the first).
-pub fn idle() -> Option<f64> {
-    let (i, t) = drover_sys::cpu_ticks()?;
-    let mut last = TICKS.lock().ok()?;
-    let ((i0, t0), was) = last.unwrap_or(((0, 0), 100.0));
-    if t.saturating_sub(t0) < 100 {
-        return Some(was);
-    }
-    let per_mille = i.saturating_sub(i0) * 1000 / (t - t0);
-    let now = f64::from(u32::try_from(per_mille).unwrap_or(1000)) / 10.0;
-    *last = Some(((i, t), now));
-    Some(now)
-}
-
-/// This host is under `min_cpu_idle` now.
-pub fn loaded(l: &crate::config::Limits) -> bool {
-    idle().is_some_and(|i| i < l.min_cpu_idle)
 }
 
 /// Why a host with `disk` GB free on `/` takes no new lane: under `min_free_gb`.

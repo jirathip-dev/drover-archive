@@ -5,8 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
-/// A run not yet finished: queued, running, or waiting for the owner's run card.
-pub const ACTIVE: [&str; 3] = ["queued", "running", "waiting-approval"];
+pub(crate) const ACTIVE: [&str; 3] = ["queued", "running", "waiting-approval"];
 
 const RUN: &str =
     "id, fleet, pipeline, trig, sha, at_ref, state, queued_at, started_at, finished_at, host, pid, attempt, \
@@ -131,8 +130,7 @@ pub fn steps(ctx: &Ctx, id: u64) -> Result<Vec<StepRun>> {
     })
 }
 
-/// `fleet`'s runs in `state`, oldest queued first.
-pub fn in_state(ctx: &Ctx, fleet: &str, state: &str) -> Result<Vec<Run>> {
+pub(crate) fn in_state(ctx: &Ctx, fleet: &str, state: &str) -> Result<Vec<Run>> {
     let q = format!("SELECT {RUN} FROM pipeline_runs WHERE fleet = ?1 AND state = ?2 ORDER BY queued_at, id");
     db(ctx, |c| many(c, &q, params![fleet, state]))
 }
@@ -380,8 +378,7 @@ pub fn step(ctx: &Ctx, run: &Run, idx: u32, state: &str, code: Option<i32>) -> R
     })
 }
 
-/// The steps of `run` after `idx` that had not run: `skipped`.
-pub fn skip_rest(ctx: &Ctx, run: &Run, idx: u32) -> Result<()> {
+pub(crate) fn skip_rest(ctx: &Ctx, run: &Run, idx: u32) -> Result<()> {
     let q = "UPDATE pipeline_steps SET state = 'skipped' WHERE run_id = ?1 AND idx > ?2 AND state = 'queued' \
         AND EXISTS (SELECT 1 FROM pipeline_runs WHERE id = ?1 AND attempt = ?3)";
     db(ctx, |c| {

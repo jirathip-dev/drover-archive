@@ -299,7 +299,7 @@ fn the_host_api_names_top_memory_users_with_their_owner() {
     let r = Fake::default();
     let on = sh.on(&r);
     let s = Server::new(&c, &on, Some("127.0.0.1:7777".into()));
-    *s.host.lock().unwrap() = drover::host::sample(&on);
+    *s.host.lock().unwrap() = drover::host::sample(&c, &on);
     let page = api(&s, "127.0.0.1:7777", "", 1_000_000, "host");
     let host: serde_json::Value = serde_json::from_str(&page).unwrap();
     let row = host["hosts"][0]["rows"]

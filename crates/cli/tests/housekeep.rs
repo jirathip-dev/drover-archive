@@ -178,3 +178,100 @@ fn a_chore_past_its_budget_is_logged_and_skipped_and_the_rest_still_run() {
         "{doc}"
     );
 }
+
+mod pipeline_cache {
+    use super::*;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, SystemTime};
+
+    const KB: usize = 1024;
+
+    fn cache(name: &str, budget_gb: &str) -> drover::Ctx {
+        let conf = CONFIG.replace("[limits]\n", &format!("[limits]\npipeline_cache_gb = {budget_gb}\n"));
+        ctx(&tmpdir(name), &conf)
+    }
+
+    fn root(c: &drover::Ctx) -> PathBuf {
+        c.state.with_file_name("pipelines").join("cache")
+    }
+
+    fn key(c: &drover::Ctx, group: &str, name: &str, age: u64) -> PathBuf {
+        let dir = root(c).join(group).join(name);
+        let target = dir.join("target");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("blob"), vec![7u8; 100 * KB]).unwrap();
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000 - age);
+        for p in [target.join("blob"), target, dir.clone()] {
+            std::fs::File::open(&p).unwrap().set_modified(at).unwrap();
+        }
+        dir
+    }
+
+    fn hold(key: &Path, pid: &str) {
+        let lock = key.with_file_name(format!("{}.lock", key.file_name().unwrap().to_string_lossy()));
+        std::fs::create_dir_all(&lock).unwrap();
+        std::fs::write(lock.join("pid"), pid).unwrap();
+    }
+
+    fn housekeep(c: &drover::Ctx, r: &Fake) -> String {
+        let (code, out) = run(c, r, &["housekeep", "--only", "cache"]);
+        assert_eq!(code, 0, "{out}");
+        out
+    }
+
+    #[test]
+    fn one_pass_brings_the_cache_under_budget_copies_first_and_keeps_each_newest_key() {
+        let c = cache("cache-trim", "0.00035");
+        let new = key(&c, "sendmeter/check", "aaa", 10);
+        let mid = key(&c, "sendmeter/check", "bbb", 1_000);
+        let copy = key(&c, "sendmeter/check", "aaa-1", 500);
+        let old = key(&c, "sendmeter/check", "ccc", 2_000);
+        let solo = key(&c, "shed/release", "ddd", 9_000);
+        let out = housekeep(&c, &Fake::default());
+        assert!(!copy.exists(), "the -N copy goes first: {out}");
+        assert!(!old.exists(), "then the least recently used key: {out}");
+        assert!(mid.exists(), "the cache is under budget, so trimming stops: {out}");
+        assert!(
+            new.exists() && solo.exists(),
+            "each repo/pipeline keeps its newest key: {out}"
+        );
+        let used = drover::check::du(&root(&c));
+        assert!(drover::check::gb(used) <= 0.00035, "{used} bytes left: {out}");
+        assert!(out.contains("trimmed"), "{out}");
+    }
+
+    #[test]
+    fn a_key_a_running_step_holds_is_never_removed() {
+        let c = cache("cache-held", "0");
+        let new = key(&c, "sendmeter/check", "aaa", 10);
+        let held = key(&c, "sendmeter/check", "bbb", 5_000);
+        let stale = key(&c, "sendmeter/check", "ccc", 4_000);
+        hold(&held, "4242");
+        hold(&stale, "4343");
+        let r = Fake::default().reply("kill -0 4242", "");
+        let out = housekeep(&c, &r);
+        assert!(held.exists(), "a running step's key stays: {out}");
+        assert!(out.contains("held by a running step"), "{out}");
+        assert!(!stale.exists(), "a key whose step died is trimmed: {out}");
+        assert!(new.exists(), "{out}");
+    }
+
+    #[test]
+    fn clean_previews_the_cache_and_yes_trims_it() {
+        let c = cache("cache-clean", "0");
+        let _sh = FakeShed::attached(&c);
+        let new = key(&c, "sendmeter/check", "aaa", 10);
+        let old = key(&c, "sendmeter/check", "bbb", 5_000);
+        let (code, out) = run(&c, &Fake::default(), &["clean"]);
+        assert_eq!(code, 0, "{out}");
+        assert!(
+            out.contains("pipeline cache: "),
+            "the dry run names the cache's size: {out}"
+        );
+        assert!(out.contains(&format!("would trim {}", old.display())), "{out}");
+        assert!(old.exists() && new.exists(), "a dry run removes nothing: {out}");
+        let (code, out) = run(&c, &Fake::default(), &["clean", "--yes"]);
+        assert_eq!(code, 0, "{out}");
+        assert!(!old.exists() && new.exists(), "{out}");
+    }
+}

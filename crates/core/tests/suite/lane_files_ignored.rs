@@ -1,9 +1,6 @@
-//! herdsman's own `.gitignore` lists every lane file drover writes into a worktree (`spawn::own_files()`, at any
-//! depth), so a lane's `git add -A` in this repo never stages one; `turn done`, merge and the mirror refuse them too.
 use drover_core::spawn::{own_file, own_files};
 use std::path::Path;
 
-/// The line that ignores `f` at any depth: the bare name, or `**/` before an entry with a folder in it.
 fn line(f: &str) -> String {
     if f.contains('/') {
         format!("**/{f}")

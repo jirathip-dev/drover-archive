@@ -1,5 +1,4 @@
-mod common;
-use common::*;
+use crate::common::*;
 use drover::forge::words::Local;
 use std::path::{Path, PathBuf};
 

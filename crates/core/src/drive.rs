@@ -21,9 +21,10 @@ pub use pass::Pass;
 mod pickup;
 mod remote;
 pub(crate) mod retry;
+mod slot;
+use retry::stuck_start;
 pub use retry::{backoff, retrying};
-pub(crate) use retry::{failed_start, failures, same_run};
-use retry::{failed_to_start, stuck_start};
+pub(crate) use retry::{failed_start, failed_to_start, failures, same_run};
 pub mod due;
 mod stalled;
 mod undriven;
@@ -693,6 +694,9 @@ pub fn drive(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
         None => None,
     };
     let manual = asked == due::Run::Press;
+    let Some(_slot) = slot::wait(ctx, cfg, r, out, fleet, asked)? else {
+        return Ok(());
+    };
     let lock = format!("drive-{fleet}.lock");
     let _held = match KICK.get() {
         Some(_) => None,
@@ -705,11 +709,7 @@ pub fn drive(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     if !crate::reroot::drives(ctx, cfg, r, fleet, out) {
         return Ok(());
     }
-    let catchup = if KICK.get().is_some() {
-        0
-    } else {
-        cfg.limits.webhook_poll_minutes * 60
-    };
+    let catchup = KICK.get().map_or(cfg.limits.webhook_poll_minutes * 60, |_| 0);
     let was = (
         gh::FORCE.replace(KICK.get().is_some()),
         gh::CATCHUP.replace(catchup),
@@ -1203,7 +1203,7 @@ fn pass(
         let n = s.issue.to_string();
         let c = ["spawn", fleet, &n, role, "--supersede"];
         let woke = match pane {
-            Some(p) => crate::term::tell(&crate::hosts::On::of(r, sp), lane, p, &text).is_ok(),
+            Some(p) => crate::term::tell(ctx, &crate::hosts::On::of(r, sp), lane, p, &text).is_ok(),
             None => act(ctx, cfg, r, out, &ev, (fleet, None, "respawn"), &c)?.is_none(),
         };
         let d = json!({"agent": lane, "on": on, "respawn": !live});
@@ -1287,7 +1287,7 @@ fn pass(
         } else if job::planned(ctx, cfg, r, out, (s, w), &events)? {
         } else if w.who == "drive" && w.what == waiting::LESSON_PROMPT {
             let p = crate::jobs::prompt(cfg, &events, (fleet, s.issue));
-            let Some(sent) = tell(r, &events, &w.lane, &p) else {
+            let Some(sent) = tell(ctx, r, &events, &w.lane, &p) else {
                 continue;
             };
             writeln!(
@@ -1301,7 +1301,7 @@ fn pass(
                 &Event::new(ctx.now, fleet, Some(s.issue), "lesson-prompted", d),
             )?;
         } else if let Some((state, text)) = turn_prompt(&w.what).filter(|_| w.who == "drive") {
-            let Some(sent) = tell(r, &events, &w.lane, text).or((state != "working").then_some(false)) else {
+            let Some(sent) = tell(ctx, r, &events, &w.lane, text).or((state != "working").then_some(false)) else {
                 continue;
             };
             writeln!(
@@ -1651,11 +1651,11 @@ fn repro_refused(
     Ok(())
 }
 
-pub(crate) fn tell(r: &dyn Runner, events: &[Event], lane: &str, text: &str) -> Option<bool> {
+pub(crate) fn tell(ctx: &Ctx, r: &dyn Runner, events: &[Event], lane: &str, text: &str) -> Option<bool> {
     let sp = crate::events::last_spawn(events, lane);
     let pane = sp.and_then(|e| e.str("pane")).unwrap_or_default();
     let on = crate::hosts::On::of(r, sp);
-    crate::term::awake(&on, lane).ok()?;
+    crate::term::awake(ctx, &on, lane).ok()?;
     Some(crate::term::reply(&on, lane, pane, text).is_ok())
 }
 
@@ -1777,7 +1777,7 @@ fn handoff(
         let idle = done || quiet && crate::clock::reached(ctx.now, w.since + 120, "handoff");
         if s.reviewed(head) {
             if idle && (done || unlabelled || ci != "pending") {
-                any |= no_change(ctx, cfg, out, (fleet, s.issue), ev, head, ci)?;
+                any |= fix::no_change(ctx, cfg, out, (fleet, s.issue), ev, head, ci)?;
             }
             continue;
         }
@@ -1795,49 +1795,6 @@ fn handoff(
         any = true;
     }
     Ok(any)
-}
-
-fn no_change(
-    ctx: &Ctx,
-    cfg: &Config,
-    out: &mut dyn Write,
-    (fleet, n): (&str, u64),
-    ev: &[Event],
-    head: &str,
-    ci: &str,
-) -> Result<bool> {
-    let Some((v, since)) =
-        (ev.iter().rposition(|e| e.is("verdict", fleet, n))).and_then(|i| ev.get(i..)?.split_first())
-    else {
-        return Ok(false);
-    };
-    let at = v.str("sha").is_some_and(|x| x.eq_ignore_ascii_case(head));
-    if v.str("verdict") != Some("FAIL") || !at || since.iter().any(|e| e.is("fix-no-change", fleet, n)) {
-        return Ok(false);
-    }
-    let gate = cfg
-        .fleet(fleet)?
-        .flow()
-        .get(v.str("stage").unwrap_or_default())
-        .is_some_and(|g| g.kind == "gate");
-    let pass = ci == "green" && (gate || crate::gate::form_only(v.str("body").unwrap_or_default(), &["ci".into()]));
-    let done = since
-        .iter()
-        .rfind(|e| e.is("fix-done", fleet, n))
-        .and_then(|e| e.str("why"));
-    let Some(why) = done.or(pass.then_some("CI-only FAIL, CI green at the same head")) else {
-        return Ok(false);
-    };
-    writeln!(out, "{fleet} #{n} fix-no-change at {head:.7}: {why} (CI {ci})")?;
-    let d = json!({"sha": head, "why": why, "ci": ci});
-    emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "fix-no-change", d))?;
-    if pass {
-        let body = format!("PASS\n\nNo new commit: the CI-only FAIL at {head} is resolved, CI is green there now.\n");
-        let d = json!({"verdict": "PASS", "sha": head, "stage": v.str("stage"), "loop": v.str("loop"), "body": body,
-            "by": "drive"});
-        emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "verdict", d))?;
-    }
-    Ok(true)
 }
 
 fn external(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, fleet: &str) -> Result<()> {

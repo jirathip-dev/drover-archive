@@ -10,12 +10,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Where the nightly snapshots go; the newest `keep_daily` stay.
-pub const DAILY: &str = "snapshots/daily/";
-/// Where Sunday's snapshot also goes; the newest `keep_weekly` stay.
-pub const WEEKLY: &str = "snapshots/weekly/";
-const AGE_LIMIT: Duration = Duration::from_mins(10);
-const RESTORE_LIMIT: Duration = Duration::from_mins(30);
+pub(crate) const DAILY: &str = "snapshots/daily/";
+pub(crate) const WEEKLY: &str = "snapshots/weekly/";
 
 struct Gone(Vec<PathBuf>);
 
@@ -27,8 +23,7 @@ impl Drop for Gone {
     }
 }
 
-/// `<state dir>/backup-tmp`, mode 0700: a copy lives here only while one step runs.
-pub fn tmp_dir(ctx: &Ctx) -> Result<PathBuf> {
+pub(crate) fn tmp_dir(ctx: &Ctx) -> Result<PathBuf> {
     let d = ctx.state.with_file_name("backup-tmp");
     std::fs::create_dir_all(&d)?;
     std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700))?;
@@ -42,8 +37,7 @@ pub fn stamp(now: u64) -> String {
     format!("{ymd}-{:02}{:02}{:02}", s / 3600, s % 3600 / 60, s % 60)
 }
 
-/// Whether `now` falls on a Sunday (UTC).
-pub fn sunday(now: u64) -> bool {
+pub(crate) fn sunday(now: u64) -> bool {
     (now / 86_400 + 4).is_multiple_of(7)
 }
 
@@ -51,11 +45,11 @@ fn private(p: &Path) -> Result<()> {
     Ok(std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600))?)
 }
 
-fn vacuum(live: &Path, to: &Path) -> Result<()> {
+fn vacuum(live: &Path, to: &Path, busy: Duration) -> Result<()> {
     use rusqlite::OpenFlags;
     let c = rusqlite::Connection::open_with_flags(live, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .with_context(|| format!("opening {}", live.display()))?;
-    c.busy_timeout(Duration::from_secs(30))?;
+    c.busy_timeout(busy)?;
     c.execute("VACUUM INTO ?1", [to.to_string_lossy()])
         .context("VACUUM INTO")?;
     private(to)
@@ -77,8 +71,7 @@ fn gunzip(from: &Path, to: &Path) -> Result<()> {
     Ok(f.sync_all()?)
 }
 
-/// The SHA-256 (lowercase hex) and size of file `p`.
-pub fn sha_file(p: &Path) -> Result<(String, u64)> {
+pub(crate) fn sha_file(p: &Path) -> Result<(String, u64)> {
     use sha2::Digest;
     use std::io::Read;
     let (mut h, mut f, mut buf, mut n) = (sha2::Sha256::new(), std::fs::File::open(p)?, vec![0u8; 1 << 16], 0u64);
@@ -111,7 +104,12 @@ fn rows(c: &rusqlite::Connection) -> Result<u64> {
 }
 
 fn age(r: &dyn Runner, args: &[&str]) -> Result<()> {
-    let o = r.run_for("age", &argv(args), "", AGE_LIMIT)?;
+    let o = r.run_for(
+        "age",
+        &argv(args),
+        "",
+        Duration::from_secs(r.limits().backup_age_minutes * 60),
+    )?;
     if o.code != 0 {
         bail!("age: exit {}: {}", o.code, o.stderr.trim());
     }
@@ -137,7 +135,11 @@ pub fn snapshot(ctx: &Ctx, cfg: &Config, b: &Backup, r: &dyn Runner, k: &Keys) -
     for p in &gone.0 {
         std::fs::remove_file(p).ok();
     }
-    vacuum(&crate::db::file(&ctx.state), &db)?;
+    vacuum(
+        &crate::db::file(&ctx.state),
+        &db,
+        Duration::from_secs(r.limits().backup_vacuum_secs),
+    )?;
     gzip(&db, &gz)?;
     std::fs::remove_file(&db)?;
     let (gz_s, enc_s) = (gz.to_string_lossy(), enc.to_string_lossy());
@@ -206,7 +208,7 @@ pub fn test(ctx: &Ctx, b: &Backup, r: &dyn Runner, k: &Keys, events: &[Event]) -
         k,
         &["restore", "-config", &yml, "-o", &db_s, &live_s],
         None,
-        RESTORE_LIMIT,
+        Duration::from_secs(r.limits().backup_restore_minutes * 60),
     )?;
     if o.code != 0 {
         bail!("litestream restore: exit {}: {}", o.code, o.stderr.trim());
@@ -272,7 +274,7 @@ pub fn restore(
             &k,
             &["restore", "-config", &yml, "-o", &to_s, &live_s],
             None,
-            RESTORE_LIMIT,
+            Duration::from_secs(r.limits().backup_restore_minutes * 60),
         )?;
         if o.code != 0 {
             bail!("litestream restore: exit {}: {}", o.code, o.stderr.trim());

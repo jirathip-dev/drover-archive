@@ -1,21 +1,9 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    clippy::panic,
-    reason = "a test: a panic is its failure"
-)]
-#![allow(clippy::print_stderr, reason = "each pass's output, read when the test fails")]
-//! Slice 1 step 7: dogfood. A `herdsman-local` fleet (`tracker = "local"`, `forge = "local"`) takes one issue from
-//! queued to merged through the real verbs and drive passes, the fake shed standing in for the agents, with no `gh`
-//! anywhere: the runner fails on any `gh` call, and every real subprocess (the detached pipeline run, the lanes'
-//! shells) runs on a PATH built in the tempdir that holds no `gh`.
-mod common;
-use common::*;
+use super::{exec, g};
+use crate::common::*;
 use drover::events::{read, Event};
 use drover::runner::{Out, Runner};
 use serde_json::{json, Value};
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -24,8 +12,6 @@ use std::time::Duration;
 const FLEET: &str = "herdsman-local";
 const ISSUE: &str = "2300";
 
-/// The tools a lane's shell, a pipeline run and git need, each linked one by one: a real bin folder is never on the
-/// PATH (Homebrew's holds `gh` beside `git`).
 const TOOLS: [&str; 52] = [
     "sh", "bash", "env", "cat", "mkdir", "rm", "rmdir", "ls", "cp", "mv", "ln", "sed", "grep", "tail", "head", "kill",
     "sleep", "dirname", "basename", "mktemp", "tr", "cut", "wc", "date", "uname", "test", "ps", "nohup", "shasum",
@@ -33,7 +19,6 @@ const TOOLS: [&str; 52] = [
     "tar", "gzip", "sysctl", "vm_stat", "df", "pwd", "readlink", "stat", "expr", "tee",
 ];
 
-/// Where `prog` lives on the test host's own PATH (never a folder, the file itself).
 fn which(prog: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
@@ -42,7 +27,6 @@ fn which(prog: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// The tempdir's own bin: each tool linked, `drover` the binary under test, and no `gh`.
 fn bin(d: &Path) -> PathBuf {
     let b = d.join("bin");
     std::fs::create_dir_all(&b).unwrap();
@@ -58,7 +42,6 @@ fn bin(d: &Path) -> PathBuf {
     b
 }
 
-/// A fleet's world: its tempdir, ctx, the PATH every real subprocess gets, the bare repo, the mirror, the tripwire.
 struct World {
     d: PathBuf,
     c: drover::Ctx,
@@ -69,7 +52,6 @@ struct World {
 }
 
 impl World {
-    /// The env of every real subprocess: the tempdir's PATH and home, the fleet's config and state, a git identity.
     fn env(&self, cmd: &mut Command) {
         cmd.env_clear()
             .env("PATH", &self.path)
@@ -96,7 +78,6 @@ impl World {
     fn tripped(&self) -> String {
         std::fs::read_to_string(&self.trip).unwrap_or_default()
     }
-    /// This ctx at the wall clock: the detached run and the lanes' `drover` calls stamp their events with it.
     fn now(&self) -> drover::Ctx {
         let mut c = self.c.clone();
         c.now = drover::clock::wall();
@@ -104,8 +85,6 @@ impl World {
     }
 }
 
-/// Real git (on the tempdir's PATH), a real detached `drover pipeline run`, the fake for everything else; any `gh`
-/// call trips the wire and fails the test.
 struct Dog<'a> {
     w: &'a World,
     fake: &'a Fake,
@@ -124,7 +103,6 @@ impl<'a> Dog<'a> {
             logs: Mutex::default(),
         }
     }
-    /// Wait for every detached run; each one's exit and args.
     fn settle(&self) -> Vec<(Vec<String>, i32)> {
         let kids: Vec<_> = self.kids.lock().unwrap().drain(..).collect();
         kids.into_iter()
@@ -157,19 +135,7 @@ impl Runner for Dog<'_> {
         self.fake.calls.borrow_mut().push(format!("{prog} {}", args.join(" ")));
         let mut c = Command::new(self.w.d.join("bin").join(prog));
         self.w.env(&mut c);
-        let mut c = c
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        c.stdin.take().unwrap().write_all(input.as_bytes())?;
-        let o = c.wait_with_output()?;
-        Ok(Out {
-            code: o.status.code().unwrap_or(1),
-            stdout: String::from_utf8_lossy(&o.stdout).into(),
-            stderr: String::from_utf8_lossy(&o.stderr).into(),
-        })
+        piped(c.args(args), input)
     }
     fn run_for(&self, prog: &str, args: &[String], input: &str, _limit: Duration) -> anyhow::Result<Out> {
         self.run_in(prog, args, input)
@@ -203,35 +169,6 @@ impl Runner for Dog<'_> {
     }
 }
 
-fn g(dir: &Path, args: &[&str]) -> String {
-    let o = Command::new("git")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "init.defaultBranch=staging",
-            "-C",
-        ])
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        o.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
-}
-
-fn exec(p: &Path) {
-    let mut m = std::fs::metadata(p).unwrap().permissions();
-    m.set_mode(0o755);
-    std::fs::set_permissions(p, m).unwrap();
-}
-
 fn config(local: &Path, forge: &Path, gitlab: &Path) -> String {
     let limits = &CONFIG[CONFIG.find("[limits]").unwrap()..];
     format!(
@@ -247,7 +184,6 @@ fn config(local: &Path, forge: &Path, gitlab: &Path) -> String {
     )
 }
 
-/// The gate: green, or red (exit 1) when the tree holds `RED`; a `gh` on its PATH trips the wire.
 fn gate(trip: &Path) -> String {
     format!(
         "#!/bin/sh\nif command -v gh >/dev/null 2>&1; then echo \"gate: gh on PATH\" >> '{}'; fi\n\
@@ -269,7 +205,6 @@ fn world() -> World {
     std::fs::create_dir_all(seed.join(".gatekeeper")).unwrap();
     g(&seed, &["init", "-q"]);
     std::fs::write(seed.join("README.md"), "herdsman\n").unwrap();
-    // No lane file in the repo's .gitignore: the agent's plain `git add -A` stages them, and `turn done` refuses it.
     std::fs::write(seed.join(".gitignore"), "target*/\n").unwrap();
     std::fs::write(seed.join("meter.txt"), "one\n").unwrap();
     std::fs::write(seed.join(".gatekeeper/run"), gate(&trip)).unwrap();
@@ -321,7 +256,6 @@ fn spawns(w: &World, role: &str) -> Vec<Event> {
         .collect()
 }
 
-/// One drive pass (every host polled first), then every run it detached waited for.
 fn pass(w: &World, r: &Dog) -> String {
     let (code, out) = passes(&w.now(), r);
     let ran = r.settle();
@@ -335,7 +269,6 @@ fn pass(w: &World, r: &Dog) -> String {
     out
 }
 
-/// A lane's shell: `script` in the lane's worktree as its pane would run it, the lane's env and the tempdir's PATH.
 fn lane(w: &World, lane: &str, wt: &Path, script: &str) -> String {
     let mut c = Command::new(w.d.join("bin/sh"));
     w.env(&mut c);
@@ -365,7 +298,6 @@ fn lane(w: &World, lane: &str, wt: &Path, script: &str) -> String {
     text
 }
 
-/// A line that runs `gh` (`gh <args>`) or tells of a run of it (a shell's `gh: …`), `gh` a word of its own.
 fn gh_word(l: &str) -> bool {
     l.match_indices("gh").any(|(i, _)| {
         let before = l[..i].chars().next_back();
@@ -378,13 +310,10 @@ fn worktree(e: &Event) -> PathBuf {
     PathBuf::from(e.str("worktree").unwrap())
 }
 
-/// The impl lane's round: `change` in its worktree, committed and pushed to the forge, the PR's body naming the new
-/// head (`drover pr open` the first time, `drover pr edit` after), then `drover turn done`; the new head.
 fn round(w: &World, wt: &Path, change: (&str, &str), open: bool) -> String {
     rounds(w, wt, change, open, true).0
 }
 
-/// `round`, its `drover turn done` passing (`done`) or refused; the new head and the lane's output.
 fn rounds(w: &World, wt: &Path, (change, msg): (&str, &str), open: bool, done: bool) -> (String, String) {
     let verb = if open {
         "open herdsman-local 2300 --title 'Meter it'"
@@ -405,8 +334,6 @@ fn rounds(w: &World, wt: &Path, (change, msg): (&str, &str), open: bool, done: b
     (g(wt, &["rev-parse", "HEAD"]), out)
 }
 
-/// The rev lane's verdict.md at its checked-out head, written right after its spawn (drive reads one written after
-/// the spawn's millisecond, so in the same second too).
 fn review(w: &World, sp: &Event, verdict: &str) {
     let wt = worktree(sp);
     let body = match verdict {
@@ -422,7 +349,6 @@ fn review(w: &World, sp: &Event, verdict: &str) {
     lane(w, &format!("{FLEET}:{ISSUE}:rev"), &wt, &script);
 }
 
-/// Passes until `done` holds (at most 6); the passes' output.
 fn until(w: &World, r: &Dog, what: &str, done: impl Fn(&World) -> bool) -> String {
     let mut out = String::new();
     for _ in 0..6 {
@@ -485,7 +411,6 @@ fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh() {
     assert_eq!(out, "herdsman-local#2300 drover://herdsman-local/issues/2300\n");
     says(&w, &r, &["queue", FLEET, "add", ISSUE]);
 
-    // A drive pass spawns impl; its brief names `drover pr open`, never gh.
     until(&w, &r, "impl spawn", |w| spawns(w, "impl").len() == 1);
     let imp = spawns(&w, "impl");
     let (name, wt) = (imp[0].str("agent").unwrap().to_string(), worktree(&imp[0]));
@@ -496,8 +421,6 @@ fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh() {
     );
     assert!(!brief.contains("gh pr") && !brief.contains("gh issue"), "{brief}");
 
-    // The agent commits with a plain `git add -A`, which stages the lane files drover wrote into its worktree; it
-    // pushes, opens the PR with its head and `## For humans`; `turn done` refuses, naming each lane file and its commit.
     let change = ("printf 'one\\ntwo\\n' > meter.txt", "meter: count two");
     let (leaked, said) = rounds(&w, &wt, change, true, false);
     assert!(said.contains("REFUSED DONE_CHECK: "), "{said}");
@@ -520,7 +443,6 @@ fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh() {
     assert_eq!(refused[0].str("sha"), Some(leaked.as_str()));
     assert!(kinds(&w, "turn-end").is_empty(), "a refused done ends no turn");
 
-    // The agent does what the refusal says: out of the index, kept out of the next `git add -A`; the done passes.
     let excludes: String = paths
         .iter()
         .map(|p| format!("echo '{p}' >> \"$(git rev-parse --git-path info/exclude)\"\n"))
@@ -533,7 +455,6 @@ fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh() {
     assert!(wt.join(".mcp.lane.json").exists(), "the lane keeps its own copy");
     idle(&sh, &name);
 
-    // The check pipeline runs `gates` once at that head, a real subprocess; `drover pr` shows it green.
     until(&w, &r, "gates at the first head", |w| {
         check_of(w, &first).as_deref() == Some("success")
     });
@@ -544,7 +465,6 @@ fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh() {
     );
     assert!(pr.contains(&format!("check gates success at {first:.7}")), "{pr}");
 
-    // Rev spawns; its verdict is FAIL with a valid Proof block; a fix round goes to the impl lane.
     until(&w, &r, "rev spawn", |w| spawns(w, "rev").len() == 1);
     let rev = spawns(&w, "rev");
     review(&w, &rev[0], "FAIL");
@@ -555,7 +475,6 @@ fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh() {
     let fix = sh.sent(&name).last().cloned().unwrap();
     assert!(!fix.contains("gh pr") && !fix.contains("gh issue"), "{fix}");
 
-    // The fix adds the total line rev asked for, and a file RED: the gate goes red, and drive gives a fix round (ci_red).
     let red = round(
         &w,
         &wt,
@@ -571,7 +490,6 @@ fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh() {
     assert!(ci_fix.contains("CI is red"), "{ci_fix}");
     assert!(!ci_fix.contains("gh run") && !ci_fix.contains("gh pr"), "{ci_fix}");
 
-    // A commit removes RED: the gate is green, a second rev PASSes, drive merges.
     let last = round(&w, &wt, ("rm RED", "meter: drop RED"), false);
     idle(&sh, &name);
     until(&w, &r, "the second rev", |w| spawns(w, "rev").len() == 2);
@@ -587,7 +505,6 @@ fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh() {
         "rev FAIL, the red gate's FAIL (ci-red), rev PASS"
     );
 
-    // Merged into staging in the bare repo.
     let tip = g(&w.forge, &["rev-parse", "staging"]);
     assert_eq!(g(&w.forge, &["rev-parse", "staging^"]), base, "one squash commit");
     assert_eq!(g(&w.forge, &["show", "staging:meter.txt"]), "one\ntwo\ntotal 2");
@@ -601,7 +518,6 @@ fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh() {
     assert_eq!(merged.len(), 1);
     assert_eq!(merged[0].str("merge_sha"), Some(tip.as_str()));
 
-    // The issue is closed in the local tracker with drover's one closing comment; the queue no longer has it.
     let tracker = drover::tracker::local::LocalTracker::new(&w.c, FLEET, 2300);
     assert_eq!(tracker.get(2300).unwrap().unwrap().state, "CLOSED");
     let comments = tracker.comments(2300).unwrap();
@@ -615,7 +531,6 @@ fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh() {
     let q = says(&w, &r, &["queue", FLEET, "ls"]);
     assert!(!q.contains("2300"), "{q}");
 
-    // `drover/review` statuses at both heads: FAIL at the first, PASS at the last.
     let cfg = drover::config::Config::load(&w.c.config).unwrap();
     let forge = drover::forge::local::LocalForge::new(&w.c, &r, cfg.fleet(FLEET).unwrap());
     let review_at = |sha: &str| -> Vec<String> {
@@ -626,10 +541,8 @@ fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh() {
     assert_eq!(review_at(&first), ["FAILURE"]);
     assert_eq!(review_at(&last), ["SUCCESS"]);
 
-    // The `gitlab` mirror's staging is the forge's.
     assert_eq!(g(&w.gitlab, &["rev-parse", "staging"]), tip);
 
-    // `drover status` and `board` show merged; `waiting` (open issues only) waits on nothing for it.
     for verb in [&["status"][..], &["board", FLEET]] {
         let out = says(&w, &r, verb);
         let line = out.lines().find(|l| l.contains("2300"));
@@ -640,7 +553,6 @@ fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh() {
     let waits: Value = serde_json::from_str(&says(&w, &r, &["waiting", FLEET, "--json"])).unwrap();
     assert!(!waits.to_string().contains("2300"), "{waits}");
 
-    // Events in order: spawn impl, turn-end, the gate runs, the verdicts, the merge.
     let ev = events(&w);
     let at = |pred: &dyn Fn(&Event) -> bool| ev.iter().position(pred).unwrap();
     let spawn_impl = at(&|e| e.kind == "spawn" && e.str("role") == Some("impl"));
@@ -662,7 +574,6 @@ fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh() {
     let heads: Vec<&str> = runs.iter().map(|a| a.last().unwrap().as_str()).collect();
     assert_eq!(heads, [first.as_str(), red.as_str(), last.as_str()], "one run per head");
 
-    // No gh, no leftover pipeline worktree; a second drive pass does nothing.
     let trees = g(&w.forge, &["worktree", "list", "--porcelain"]);
     assert_eq!(trees.matches("worktree ").count(), 1, "{trees}");
     let (spawn_n, merge_n) = (kinds(&w, "spawn").len(), kinds(&w, "merged").len());

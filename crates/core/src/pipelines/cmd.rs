@@ -127,6 +127,33 @@ fn line(run: &Run) -> String {
     )
 }
 
+fn ls_line(p: &Value) -> String {
+    let on: Vec<&str> = p
+        .at("on")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let last = p.at("last");
+    let last = if last.is_null() {
+        "never run".to_string()
+    } else {
+        format!(
+            "last run {} {} at {:.7}",
+            last.at("run"),
+            last.at("state").as_str().unwrap_or_default(),
+            last.at("sha").as_str().unwrap_or_default()
+        )
+    };
+    format!(
+        "{} on {} · {} · {last}",
+        p.at("pipeline").as_str().unwrap_or_default(),
+        on.join(","),
+        p.at("file").as_str().unwrap_or_default()
+    )
+}
+
 fn ls(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str, json: bool) -> Result<i32> {
     let f = cfg.fleet(fleet)?;
     let Some(home) = super::home(f) else {
@@ -159,31 +186,7 @@ fn ls(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str,
         return Ok(0);
     }
     for p in &rows {
-        let on: Vec<&str> = p
-            .at("on")
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
-        let last = p.at("last");
-        let last = if last.is_null() {
-            "never run".to_string()
-        } else {
-            format!(
-                "last run {} {} at {:.7}",
-                last.at("run"),
-                last.at("state").as_str().unwrap_or_default(),
-                last.at("sha").as_str().unwrap_or_default()
-            )
-        };
-        writeln!(
-            out,
-            "{} on {} · {} · {last}",
-            p.at("pipeline").as_str().unwrap_or_default(),
-            on.join(","),
-            p.at("file").as_str().unwrap_or_default()
-        )?;
+        writeln!(out, "{}", ls_line(p))?;
     }
     for i in &loaded.invalid {
         writeln!(out, "invalid {}:{}: {}", i.file, i.line, i.error)?;

@@ -12,12 +12,14 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `ci_start_minutes` | `10` | a PR head with no checks this long after its push alerts `ci-missing` |
 | `ci_stuck_minutes` | `30` | a ready PR's check still pending this long after its run completed is re-run once, then alerts `ci-stuck` |
 | `ci_flaky_retries` | `1` | re-runs of a failed check's jobs a head gets before its red counts, `ci-rerun` why failed (0 = off; a fleet may set its own) |
-| `min_cpu_idle` | `15.0` | spawn refuses HOST_BUSY under this percent of the CPUs idle over a 1 s sample; `[hosts.<n>]` may set its own |
+| `min_cpu_idle` | `15.0` | spawn refuses HOST_BUSY under this percent of the CPUs idle, averaged over `cpu_window_minutes` with drover's own drive, kick, housekeep and serve counted idle; `[hosts.<n>]` may set its own |
+| `cpu_window_minutes` | `5` | every CPU idle reading (admission, `hosts refresh`, `top`, doctor, serve, `check`) is the host's CPU ticks over this many minutes, from snapshots kept one a minute beside the state |
 | `overload_minutes` | `10` | CPU idle under `min_cpu_idle` this long alerts `host-overloaded` once, with the 5 busiest processes |
 | `swapout_rate` | `2000.0` | pages swapped out per 2 s sample that count as swapping: spawn refuses HOST_BUSY at memory pressure warn only over it (critical always); `[hosts.<n>]` may set its own |
 | `min_free_gb` | `10.0` | spawn refuses DISK_LOW under this many GB free on `/` |
 | `worktree_budget_gb` | `25.0` | over this many GB of worktrees drive frees build folders, then spawn refuses DISK_BUDGET |
 | `build_budget_gb` | `20.0` | over this many GB of lane build folders drive trims their unlocked profiles |
+| `pipeline_cache_gb` | `20.0` | over this many GB of local-forge pipeline caches housekeeping (and `clean --yes`) trims the least recently used keys, `-N` copies first; each repo/pipeline keeps its newest key and a running step's key stays |
 | `sweep_remote` | `true` | the scratch sweep runs on every enabled remote host too |
 | `stray_roots` | `["/tmp", "$TMPDIR"]` | where `drover clean` looks for stray build folders and temp dirs |
 | `min_free_mem_gb` | `2.0` | spawn refuses MEM_LOW under this many GB of free + inactive memory; `[hosts.<n>]` may set its own |
@@ -58,7 +60,8 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `runtime_down_failures` | `5` | lanes on one host failing to start or ending without a push in the window before drive trips `runtime-down` there |
 | `runtime_down_minutes` | `30` | the window `runtime_down_failures` counts in |
 | `pass_max_secs` | `60` | a fleet's pass ends itself here, `pass-slow` naming its step; a lock held past 2 × it logs `pass-stuck` and is taken over |
-| `pass_idle_secs` | `300` | a fleet with no new event, no PR or CI change and nothing due still gets a full pass after 75% to 100% of this, fixed by its name; `0`: every tick passes; at most `slow_secs` is used |
+| `pass_idle_secs` | `300` | a fleet with an open issue, no new event, no PR or CI change and nothing due still gets a full pass after 75% to 100% of this, fixed by its name (a fleet with none waits for a change); `0`: every tick passes; at most `slow_secs` is used |
+| `drive_concurrency` | `3` | at most this many fleets' scheduled drive passes run at once on a host; the rest wait up to `pass_max_secs` for one, then leave for the next tick (`0`: no cap) |
 | `drive_passes_per_10m` | `120` | a fleet with more drive passes or kicks than this in 10 min alerts `self-cost`, naming its most kicked issues |
 | `self_cpu_pct` | `25.0` | drover's own processes over this percent of one core on average over 10 min alert `self-cost` and file one issue on top of drover's own fleet's queue per episode |
 | `fetch_fresh_secs` | `30` | a fleet clone's fetch of refspecs fetched this recently, their refs there, is skipped; a fetch waiting on the clone's lock gets the one before it |
@@ -127,3 +130,10 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `host_wait_minutes` | `30` | a flow row's loaded host, or one refusing every start, gets this long (#1649) |
 | `card_ttl_minutes` | `15` | a flow row's run card waits this long for approval (#1649) |
 | `stale_lock_minutes` | `10` | a git lock in a lane's worktree older than this, with no live git there, is removed before spawn (#1932) |
+| `backup_call_minutes` | `30` | one backup upload or download call to the bucket |
+| `backup_quick_secs` | `20` | one bucket listing or delete call |
+| `backup_age_minutes` | `10` | one `age` encrypt or decrypt of a snapshot |
+| `backup_restore_minutes` | `30` | one `litestream restore` of the state database |
+| `backup_vacuum_secs` | `30` | the snapshot's `VACUUM INTO` waits this long on a busy state database |
+| `mirror_call_secs` | `120` | one git call of a mirror push, at most |
+| `mirror_spare_secs` | `15` | a mirror call starts only with twice this left in the pass, and ends this long before the pass's deadline |

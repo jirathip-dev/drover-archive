@@ -16,6 +16,10 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+mod repo;
+pub(crate) use repo::clear_locks;
+use repo::reopened;
+
 pub fn role_prompt(role: &str) -> &'static str {
     match role {
         "impl" => include_str!("../roles/impl.md"),
@@ -732,8 +736,6 @@ pub fn own_files() -> impl Iterator<Item = &'static str> {
     OWN_FILES.iter().chain(&providers::LOCAL_FILES).copied()
 }
 
-/// The `own_files` entry repo path `path` is, at any depth: `.mcp.lane.json` is `app/.mcp.lane.json` too, and
-/// `.claude/settings.local.json` is `app/.claude/settings.local.json`.
 pub fn own_file(path: &str) -> Option<&'static str> {
     own_files().find(|f| {
         path.strip_suffix(f)
@@ -744,8 +746,6 @@ pub fn own_file(path: &str) -> Option<&'static str> {
 /// Screenshot folders a lane leaves behind; `clean` removes them with `OWN_FILES`.
 pub const SHOT_DIRS: &[&str] = &["ui-390/", "ui-1440/", "shots/"];
 
-/// A drover-made clone of `url` in `dir`: `branch` only, then every branch but `wip/*` on each later fetch. A forge
-/// url or path (anything but GitHub's own) is single-quoted for the `sh -c` it runs in.
 pub fn clone_sh(url: &str, branch: &str, dir: &str) -> String {
     let all = "'+refs/heads/*:refs/remotes/origin/*'";
     let url = if url.starts_with("https://github.com/") {
@@ -1075,45 +1075,6 @@ fn add_worktree(r: &dyn Runner, local: &str, p: &Plan, h: &crate::config::Hygien
     Ok(())
 }
 
-fn reopened(
-    ctx: &Ctx,
-    cfg: &Config,
-    on: &crate::hosts::On,
-    (fleet, issue, role): (&str, u64, &str),
-    p: &Plan,
-    local: &str,
-) -> Result<()> {
-    clear_locks(ctx, cfg, on, (fleet, issue, role), p, local)?;
-    if p.family == "rev" {
-        ok(
-            on,
-            "git",
-            &["-C", &p.worktree.to_string_lossy(), "reset", "--hard", &p.base],
-        )?;
-        on.remove(&p.worktree.join("verdict.md")).ok();
-    }
-    Ok(())
-}
-
-pub(crate) fn clear_locks(
-    ctx: &Ctx,
-    cfg: &Config,
-    on: &crate::hosts::On,
-    (fleet, issue, role): (&str, u64, &str),
-    p: &Plan,
-    local: &str,
-) -> Result<()> {
-    for (path, age) in crate::stale_lock::clear(on, ctx.now, &p.worktree, Path::new(local))? {
-        let d = json!({"role": role, "agent": p.agent, "path": path, "age_secs": age});
-        emit(
-            &ctx.state,
-            cfg,
-            Event::new(ctx.now, fleet, Some(issue), "stale-lock-cleared", d),
-        )?;
-    }
-    Ok(())
-}
-
 pub fn spawn(
     ctx: &Ctx,
     cfg: &Config,
@@ -1403,20 +1364,7 @@ fn start(
     let (note, history);
     let brief_text = {
         let iss = crate::gh::spec(ctx, base, f, fleet, issue, true)?;
-        let forge = f.forge_origin(on.machine.is_some());
-        if f.forge_dir().is_some() && forge.is_none() {
-            let why = format!("{fleet} has forge = \"local\": a lane on another host needs forge_url in fleet.toml");
-            return refused("NO_FORGE_URL", why);
-        }
-        if on.machine.is_some() && !on.exists(&Path::new(&local).join(".git")) {
-            let url = forge
-                .clone()
-                .unwrap_or_else(|| format!("https://github.com/{}.git", f.repo));
-            ok(r, "sh", &["-c", &clone_sh(&url, &f.integration, &local)])?;
-        }
-        if let Some(url) = &forge {
-            ok(r, "git", &["-C", &local, "remote", "set-url", "origin", url])?;
-        }
+        repo::origin(r, &on, (fleet, f), &local)?;
         let from = p.base.trim_start_matches("origin/");
         crate::clone::fetch(ctx, r, Path::new(&local), &["origin", &refspec(from)])?;
         let body = iss.at("body").as_str().unwrap_or("");
@@ -1948,6 +1896,10 @@ pub fn orphans(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> 
             None => None,
         };
         let agent = name.filter(|n| !n.is_empty()).unwrap_or(pane);
+        let empty = started.filter(|_| a.status() == Some(Status::Unreported));
+        if empty.is_some_and(|e| !crate::clock::reached(ctx.now, e.ts + crate::stall::START_SECS, "start")) {
+            continue;
+        }
         let res = if let Some(why) = stale {
             (|| {
                 if let Some(w) = wt.as_deref().filter(|w| dirty(&on, Path::new(w)).is_some()) {
@@ -1958,6 +1910,15 @@ pub fn orphans(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> 
                 writeln!(out, "closed stale orphan {agent} ({why})")?;
                 let d = json!({"agent": agent, "pane": pane, "host": a.host, "why": "stale-orphan", "reason": why});
                 emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "lane-closed", d))
+            })()
+        } else if empty.is_some() {
+            (|| {
+                term::close(ctx, &on, pane)?;
+                let why = format!("orphan terminal {agent}: start timed out, prompt never landed");
+                writeln!(out, "closed {why}; starting again")?;
+                let d = json!({"agent": agent, "pane": pane, "host": a.host, "why": "failed-start", "reason": why});
+                emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "lane-closed", d))?;
+                crate::drive::failed_to_start(ctx, (fleet, n, &role), "spawn", &why)
             })()
         } else {
             let since = started.map_or(0, |e| e.ts);

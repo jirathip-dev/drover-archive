@@ -3,9 +3,8 @@ use common::*;
 use drover::events::{append, read, Event};
 use drover::runner::{Out, Runner};
 use serde_json::{json, Value};
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 struct Git<'a> {
     fake: &'a Fake,
@@ -26,46 +25,11 @@ impl Runner for Git<'_> {
             return self.fake.run_in(prog, args, input);
         }
         self.fake.calls.borrow_mut().push(format!("git {}", args.join(" ")));
-        let mut c = Command::new("git")
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        c.stdin.take().unwrap().write_all(input.as_bytes())?;
-        let o = c.wait_with_output()?;
-        Ok(Out {
-            code: o.status.code().unwrap_or(1),
-            stdout: String::from_utf8_lossy(&o.stdout).into(),
-            stderr: String::from_utf8_lossy(&o.stderr).into(),
-        })
+        piped(Command::new("git").args(args), input)
     }
     fn sleep(&self, secs: u64) {
         self.fake.sleep(secs);
     }
-}
-
-fn g(dir: &Path, args: &[&str]) -> String {
-    let o = Command::new("git")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "init.defaultBranch=staging",
-            "-C",
-        ])
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        o.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
 }
 
 const SPEC: &str = "Meter the sends. The meter counts every send once, retries included.";
@@ -326,7 +290,6 @@ fn an_unpushed_commit_is_refused_push_first() {
     assert_eq!(e.str("sha"), Some(repo.head.as_str()));
 }
 
-/// `files` written in the lane's worktree (`None`: removed from the index only), committed and pushed; the new head.
 fn lane_commit(repo: &Repo, files: &[(&str, Option<&str>)], msg: &str) -> String {
     for (path, text) in files {
         match text {
@@ -368,7 +331,6 @@ fn a_committed_lane_file_at_any_depth_is_refused_naming_it_and_its_commit_until_
     );
     assert!(e.str("why").unwrap().contains(&named));
 
-    // A later commit that only edits it is named too.
     let edited = lane_commit(&repo, &[("app/.mcp.lane.json", Some("{}"))], "tweak");
     let (out, _) = refused(&c, &Git::new(&fake(&edited)), "DONE_CHECK");
     assert!(
@@ -376,7 +338,6 @@ fn a_committed_lane_file_at_any_depth_is_refused_naming_it_and_its_commit_until_
         "{out}"
     );
 
-    // Taken out of the index as the refusal says: the PR's diff no longer has it, and the done passes.
     let fixed = lane_commit(&repo, &[("app/.mcp.lane.json", None)], "drop the lane file");
     assert!(repo.wt.join("app/.mcp.lane.json").exists(), "the lane's own copy stays");
     let (code, out) = run(&c, &Git::new(&fake(&fixed)), &["turn", "done"]);
@@ -693,22 +654,14 @@ impl Runner for Far<'_> {
             return self.fake.run_in(prog, args, input);
         }
         self.sent.lock().unwrap().push(args.join(" "));
-        let mut c = Command::new("sh")
-            .args(["-c", args.last().unwrap()])
-            .env_clear()
-            .env("PATH", std::env::var("PATH").unwrap())
-            .env("HOME", &self.home)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        c.stdin.take().unwrap().write_all(input.as_bytes())?;
-        let o = c.wait_with_output()?;
-        Ok(Out {
-            code: o.status.code().unwrap_or(1),
-            stdout: String::from_utf8_lossy(&o.stdout).into(),
-            stderr: String::from_utf8_lossy(&o.stderr).into(),
-        })
+        piped(
+            Command::new("sh")
+                .args(["-c", args.last().unwrap()])
+                .env_clear()
+                .env("PATH", std::env::var("PATH").unwrap())
+                .env("HOME", &self.home),
+            input,
+        )
     }
     fn run_for(&self, prog: &str, args: &[String], input: &str, _: std::time::Duration) -> anyhow::Result<Out> {
         self.run_in(prog, args, input)

@@ -1,5 +1,4 @@
-mod common;
-use common::{hook_with, tmpdir, CONFIG};
+use crate::common::{hook_with, tmpdir, CONFIG};
 use serde_json::json;
 
 fn workspace(cfg: &str) -> std::path::PathBuf {

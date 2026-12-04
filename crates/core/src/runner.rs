@@ -73,6 +73,9 @@ pub trait Runner: Sync {
     fn recheck(&self) -> bool {
         false
     }
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        None
+    }
     fn limits(&self) -> &Limits {
         Limits::fallback()
     }
@@ -234,6 +237,9 @@ impl Runner for Configured<'_> {
     fn attached_until(&self, prog: &str, args: &[String], limit: Duration, stop: &dyn Fn() -> bool) -> Result<i32> {
         self.r.attached_until(prog, args, limit, stop)
     }
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        self.r.cpu_ticks()
+    }
     fn shed(&self) -> Option<crate::shed::Shed> {
         self.shed.clone()
     }
@@ -283,11 +289,17 @@ impl Runner for Real {
     fn detach(&self, exe: &str, args: &[String], log: &std::path::Path) -> Result<u32> {
         detach(exe, args, log)
     }
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        drover_sys::cpu_ticks()
+    }
 }
 
 impl Runner for Bounded {
     fn limits(&self) -> &Limits {
         &self.0
+    }
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        drover_sys::cpu_ticks()
     }
     fn run(&self, prog: &str, args: &[String]) -> Result<Out> {
         self.run_in(prog, args, "")
@@ -525,7 +537,7 @@ pub fn answers(l: &Limits, dir: &std::path::Path) -> bool {
 }
 
 fn listed(dir: &str) -> String {
-    let idle = crate::host::idle().map_or("?".into(), |i| format!("{i:.0}%"));
+    let idle = crate::host::cpu_idle(None, &Real).map_or("?".into(), |i| format!("{i:.0}%"));
     match probes().get(dir) {
         Some(p) if !p.done.get() => {
             format!(
@@ -665,7 +677,11 @@ pub fn hung(l: &Limits, dir: &str, wait: Duration, probe: impl FnOnce(&str) -> O
 
 fn hangs_past(l: &Limits, done: &Done, dev: &std::sync::atomic::AtomicU64, (at, end): (Instant, Instant)) -> bool {
     let never = at + Duration::from_secs(l.disk_hung_secs);
-    let end = if crate::host::loaded(l) { end.max(never) } else { end };
+    let end = if crate::host::cpu_idle(None, &Real).is_some_and(|i| i < l.min_cpu_idle) {
+        end.max(never)
+    } else {
+        end
+    };
     if !done.by(end) {
         return true;
     }

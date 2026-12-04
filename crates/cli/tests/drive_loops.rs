@@ -250,7 +250,6 @@ fn a_hung_kick_ends_itself_at_pass_max_secs_and_logs_pass_slow() {
     assert_eq!(slow.str("step"), Some("kick #12"), "{:?}", slow.data);
 }
 
-/// The service's own `drover drive` child, run here on the fake as that child would (it wakes each fleet's loop); every other call goes to the fake.
 struct ChildDrive(Fake, drover::Ctx);
 
 impl Runner for ChildDrive {

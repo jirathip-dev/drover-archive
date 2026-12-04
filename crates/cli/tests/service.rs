@@ -241,7 +241,7 @@ fn a_kick_past_pass_max_secs_ends_in_error_and_the_service_lives_on() {
             .iter()
             .any(|e| e.kind == "pass-slow" && e.issue == Some(12) && e.str("step") == Some("kick #12"))
     });
-    std::thread::sleep(std::time::Duration::from_millis(1500));
+    until("the kick's job ended", || health(&addr).contains("\"jobs\":0"));
     assert_eq!(drover::service::up(&c), Some(pid), "the same service still answers");
     let h = health(&addr);
     assert!(h.starts_with("HTTP/1.1 200") && h.contains("\"ok\":true"), "{h}");

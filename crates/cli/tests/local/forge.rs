@@ -1,22 +1,14 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    reason = "a test: a panic is its failure"
-)]
-//! Slice 1 step 3: `forge = "local"`: a bare repo, PR rows, statuses and merges, with no `gh` call.
-mod common;
-use common::*;
+use super::{body_file, g, gh_calls, seed};
+use crate::common::*;
 use drover::config::Config;
 use drover::events::{append, Event};
 use drover::forge::local::LocalForge;
 use drover::forge::Forge;
 use drover::runner::{Out, Runner};
 use serde_json::{json, Value};
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
-/// Real git (the bare repo and its clones live in a tempdir), the fake for everything else.
 struct Git<'a>(&'a Fake);
 
 impl Runner for Git<'_> {
@@ -28,55 +20,22 @@ impl Runner for Git<'_> {
             return self.0.run_in(prog, args, input);
         }
         self.0.calls.borrow_mut().push(format!("git {}", args.join(" ")));
-        let mut c = Command::new("git")
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        c.stdin.take().unwrap().write_all(input.as_bytes())?;
-        let o = c.wait_with_output()?;
-        Ok(Out {
-            code: o.status.code().unwrap_or(1),
-            stdout: String::from_utf8_lossy(&o.stdout).into(),
-            stderr: String::from_utf8_lossy(&o.stderr).into(),
-        })
+        piped(
+            Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .env("GIT_TERMINAL_PROMPT", "0"),
+            input,
+        )
     }
     fn sleep(&self, secs: u64) {
         self.0.sleep(secs);
     }
 }
 
-fn g(dir: &Path, args: &[&str]) -> String {
-    let o = Command::new("git")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "init.defaultBranch=staging",
-            "-C",
-        ])
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        o.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
-}
-
 struct World {
     c: drover::Ctx,
-    /// The bare repo (forge_path).
     forge: PathBuf,
-    /// A lane's clone of it, `origin` = the forge.
     work: PathBuf,
 }
 
@@ -103,8 +62,6 @@ fn config(local: &Path, forge: &Path, integration: &str, extra: &str) -> String 
         )
 }
 
-/// The GitHub-era origin with `staging` (one commit), the fleet's local clone of it, and a config naming a bare repo
-/// not made yet.
 fn bare_world(name: &str, integration: &str) -> World {
     let d = tmpdir(name);
     let (origin, local, forge, work) = (
@@ -113,21 +70,11 @@ fn bare_world(name: &str, integration: &str) -> World {
         d.join("forge/sendmeter.git"),
         d.join("work"),
     );
-    std::fs::create_dir_all(&origin).unwrap();
-    g(&origin, &["init", "-q"]);
-    std::fs::write(origin.join("meter.txt"), "one\ntwo\nthree\n").unwrap();
-    g(&origin, &["add", "."]);
-    g(&origin, &["commit", "-qm", "init"]);
-    g(&origin, &["branch", "main"]);
-    g(
-        &d,
-        &["clone", "-q", &origin.to_string_lossy(), &local.to_string_lossy()],
-    );
+    seed(&d, (&origin, &local), &[("meter.txt", "one\ntwo\nthree\n")], true);
     let c = ctx(&d.join("drover"), &config(&local, &forge, integration, ""));
     World { c, forge, work }
 }
 
-/// `bare_world` with the bare repo made (`forge init`) and a lane's clone of it.
 fn world(name: &str, integration: &str) -> World {
     let w = bare_world(name, integration);
     let (code, out) = run(&w.c, &Git(&Fake::default()), &["forge", "init", "sendmeter"]);
@@ -140,7 +87,6 @@ fn world(name: &str, integration: &str) -> World {
     w
 }
 
-/// Issue `#2300` in the local tracker, its branch `issue-2300` pushed with `file` changed to `text`; the head sha.
 fn issue_pushed(w: &World, r: &dyn Runner, (file, text): (&str, &str)) -> String {
     let b = body_file(&w.c, "spec.md", "Meter it.\n\n## Acceptance criteria\n- metered\n");
     let (code, out) = run(
@@ -169,13 +115,6 @@ fn push(w: &World, branch: &str, (file, text): (&str, &str)) -> String {
     g(&w.work, &["rev-parse", "HEAD"])
 }
 
-fn body_file(c: &drover::Ctx, name: &str, text: &str) -> String {
-    std::fs::create_dir_all(&c.worktrees).unwrap();
-    let p = c.worktrees.join(name);
-    std::fs::write(&p, text).unwrap();
-    p.to_string_lossy().into_owned()
-}
-
 fn open(w: &World, r: &dyn Runner, issue: &str) -> (i32, String) {
     let b = body_file(
         &w.c,
@@ -202,11 +141,6 @@ fn pr_json(w: &World, r: &dyn Runner, issue: &str) -> Value {
     let (code, out) = run(&w.c, r, &["pr", "sendmeter", issue, "--json"]);
     assert_eq!(code, 0, "{out}");
     serde_json::from_str(&out).unwrap()
-}
-
-fn gh_calls(r: &Fake) -> Vec<String> {
-    let gh = |c: &&String| c.starts_with("gh ") || c.contains("'gh'");
-    r.calls.borrow().iter().filter(gh).cloned().collect()
 }
 
 fn forge_of<'a>(w: &World, r: &'a dyn Runner) -> LocalForge<'a> {
@@ -413,7 +347,6 @@ fn merge_ready(w: &World, r: &dyn Runner, head: &str) {
     green(w, head);
 }
 
-/// The `gates` check at `head` green, as a run of it would leave its row (slice 1 step 4).
 fn green(w: &World, head: &str) {
     assert!(drover::forge::checks::queue(&w.c, "sendmeter", head).unwrap());
     let db = rusqlite::Connection::open(w.c.state.with_file_name("state.db")).unwrap();
@@ -492,7 +425,6 @@ fn a_pr_that_commits_a_lane_file_is_refused_like_a_failing_gate_and_never_merged
     );
     assert_eq!(g(&w.forge, &["rev-parse", "staging"]), before, "never merged");
 
-    // Its fix round: a FAIL verdict at the head naming the path and the fix; never the file's content.
     let ev = drover::events::read(&w.c.state).unwrap();
     let fail = ev.iter().rfind(|e| e.is("verdict", "sendmeter", 2300)).unwrap();
     assert_eq!(
@@ -509,12 +441,10 @@ fn a_pr_that_commits_a_lane_file_is_refused_like_a_failing_gate_and_never_merged
     let all = std::fs::read_to_string(&w.c.state).unwrap_or_default();
     assert!(!out.contains("sk-live-1") && !all.contains("sk-live-1"));
 
-    // Asked again at the same head: the FAIL stands, still nothing merged.
     let (code, out) = run(&w.c, &r, &["merge", "sendmeter", "2300"]);
     assert_ne!(code, 0, "{out}");
     assert_eq!(g(&w.forge, &["rev-parse", "staging"]), before);
 
-    // The lane takes it out of the index and pushes: the new head's diff has no lane file and merges.
     g(&w.work, &["rm", "-q", "--cached", "app/.mcp.lane.json"]);
     g(&w.work, &["commit", "-qm", "drop the lane file"]);
     g(&w.work, &["push", "-q", "origin", "issue-2300"]);
@@ -550,8 +480,6 @@ fn main_is_still_refused() {
     assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
 }
 
-/// A merge whose push landed but whose bookkeeping did not (row still OPEN, issue open): the retry marks it merged
-/// and closes the issue without a second commit; a merged row whose issue reopened only has the issue closed.
 #[test]
 fn a_merge_retried_after_its_push_finishes_without_a_second_commit() {
     let w = world("forge-retry", "staging");
@@ -560,7 +488,6 @@ fn a_merge_retried_after_its_push_finishes_without_a_second_commit() {
     let head = issue_pushed(&w, &r, ("meter.txt", "one\nTWO\nthree\n"));
     assert_eq!(open(&w, &r, "2300").0, 0);
     let before = g(&w.forge, &["rev-parse", "staging"]);
-    // The push of a squash merge happened; the row update and issue close did not.
     g(&w.work, &["checkout", "-q", "-B", "staging", "origin/staging"]);
     g(&w.work, &["merge", "-q", "--squash", "issue-2300"]);
     g(&w.work, &["commit", "-qm", "Meter it (#2301)"]);
@@ -581,15 +508,12 @@ fn a_merge_retried_after_its_push_finishes_without_a_second_commit() {
     );
     assert_eq!(tracker.get(2300).unwrap().unwrap().state, "CLOSED");
 
-    // The close failed after the row was marked: a retry only closes the issue.
     drover::tracker::Tracker::reopen(&tracker, 2300).unwrap();
     f.merge("2301", &["--squash"]).unwrap();
     assert_eq!(tracker.get(2300).unwrap().unwrap().state, "CLOSED");
     assert_eq!(g(&w.forge, &["rev-parse", "staging"]), tip, "still no second commit");
-    // Already closed is fine too.
     f.merge("2301", &["--squash"]).unwrap();
 
-    // A merge commit pushed but not recorded: its head is an ancestor of the base, and the retry finishes it.
     let other = push(&w, "other", ("other.txt", "x\n"));
     let o = f.open(None, ("staging", "other"), ("Other", "x")).unwrap();
     g(&w.work, &["checkout", "-q", "staging"]);
@@ -607,7 +531,6 @@ fn a_merge_retried_after_its_push_finishes_without_a_second_commit() {
     assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
 }
 
-/// A PR into main whose head main already has is still refused, never marked merged.
 #[test]
 fn main_is_refused_even_when_its_head_is_already_in_main() {
     let w = world("forge-main-landed", "staging");
@@ -655,7 +578,6 @@ const SSH: &str = "ssh -oBatchMode=yes -oConnectTimeout=10 -oControlMaster=auto 
 const GIT: &str = "'git' '--no-replace-objects'";
 const FORGE_URL: &str = "ssh://mini/~/forge/sendmeter.git";
 
-/// A lane on another host (fake ssh): its clone comes from forge_url and its `origin` is set to it; nothing calls gh.
 #[test]
 fn a_remote_host_lane_clones_and_pushes_through_forge_url() {
     let d = tmpdir("forge-remote");
@@ -709,7 +631,7 @@ fn a_remote_host_lane_clones_and_pushes_through_forge_url() {
         .reply(&format!("{SSH}'sh' '-c' 'umask 077"), "")
         .reply(&format!("{SSH}'rm' '-f'"), "");
     let (_sh, bazzite) = (FakeShed::attached(&c), FakeShed::new());
-    bazzite.lock().stats = common::fake_shed::load(97.0);
+    bazzite.lock().stats = crate::common::fake_shed::load(97.0);
     let o = remote::Acp::over(OverSsh {
         f: &r,
         hosts: vec![("bazzite", &bazzite)],
@@ -746,7 +668,6 @@ fn a_remote_host_lane_clones_and_pushes_through_forge_url() {
     );
 }
 
-/// A forge path with a space (and a quote) is one word to the `sh -c` clone; GitHub's url stays as it was.
 #[test]
 fn clone_sh_quotes_a_forge_url_with_a_space() {
     let d = tmpdir("forge-clone-space");
@@ -775,7 +696,6 @@ fn clone_sh_quotes_a_forge_url_with_a_space() {
     );
 }
 
-/// The main host's lane: `origin` of the fleet's clone is forge_path.
 #[test]
 fn forge_origin_is_forge_path_on_the_main_host() {
     let w = world("forge-origin", "staging");

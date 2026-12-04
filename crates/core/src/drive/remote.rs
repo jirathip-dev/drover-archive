@@ -105,6 +105,9 @@ impl Runner for Memo<'_> {
     fn sleep(&self, secs: u64) {
         self.0.sleep(secs);
     }
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        self.0.cpu_ticks()
+    }
     fn shed(&self) -> Option<crate::shed::Shed> {
         self.0.shed()
     }
@@ -158,6 +161,9 @@ impl Runner for Tally<'_> {
     }
     fn recheck(&self) -> bool {
         self.0.recheck()
+    }
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        self.0.cpu_ticks()
     }
     fn shed(&self) -> Option<crate::shed::Shed> {
         self.0.shed()

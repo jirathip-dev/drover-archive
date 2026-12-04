@@ -1,7 +1,3 @@
-//! A fleet's mirrors (`[[fleet.<n>.mirror]]`): after a merge, and on each drive pass while one is behind, drover
-//! pushes main, staging, the integration branch and tags outward with a plain fast-forward push. Never forced: a
-//! mirror head that is not an ancestor of ours is left alone (`mirror-diverged`). Code and commit messages only;
-//! a public mirror's pushed commits pass the `PUBLIC_LEAK` patterns first (`mirror-leak`).
 use super::git::{self, GitError, Oid};
 use crate::config::{Config, Fleet, Mirror};
 use crate::events::{emit, working, Event, Json};
@@ -14,11 +10,6 @@ use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
-/// The most one mirror call (ls-remote, the leak check's log, push) may take.
-const CALL_SECS: u64 = 120;
-/// Left of the pass's deadline: no mirror call starts with less than this, and each ends this far before it.
-const SPARE_SECS: u64 = 15;
 
 /// `drover mirror …`: a fleet's mirrors.
 #[derive(clap::Args)]
@@ -45,12 +36,10 @@ enum MirrorCmd {
 
 thread_local!(static IN_PASS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
 
-/// While alive, this thread runs a drive pass: a merge leaves its mirrors to the pass's own step (one push per mirror
-/// per pass).
 pub struct Pass(bool);
 
 impl Pass {
-    pub fn begin() -> Self {
+    pub(crate) fn begin() -> Self {
         Pass(IN_PASS.replace(true))
     }
 }
@@ -61,8 +50,6 @@ impl Drop for Pass {
     }
 }
 
-/// After a merge into `fleet`'s integration branch (outside its lock): push to the mirrors now, unless a drive pass
-/// runs (its mirror step does). Never fails the merge: a failure is `mirror-failed`, retried by the next pass.
 pub fn after_merge(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) {
     if IN_PASS.get() || cfg.fleet(fleet).map_or(true, |f| f.mirror.is_empty()) {
         return;
@@ -72,8 +59,6 @@ pub fn after_merge(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write,
     }
 }
 
-/// Drive's step: each mirror that is behind gets one push (a fleet with no mirrors: nothing, no git call). A mirror's
-/// trouble is its own line and alert, never the pass's error.
 pub fn pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<()> {
     if cfg.fleet(fleet)?.mirror.is_empty() {
         return Ok(());
@@ -84,23 +69,18 @@ pub fn pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet:
     Ok(())
 }
 
-/// How long the next mirror call may take: `CALL_SECS`, less inside a pass whose deadline is near; None when too
-/// little is left (the next pass pushes).
-fn budget() -> Option<Duration> {
-    let most = Duration::from_secs(CALL_SECS);
+fn budget(r: &dyn Runner) -> Option<Duration> {
+    let most = Duration::from_secs(r.limits().mirror_call_secs);
+    let spare = Duration::from_secs(r.limits().mirror_spare_secs);
     match crate::clock::left() {
         None => Some(most),
-        Some(l) if l > Duration::from_secs(2 * SPARE_SECS) => {
-            Some(most.min(l.saturating_sub(Duration::from_secs(SPARE_SECS))))
-        }
+        Some(l) if l > spare * 2 => Some(most.min(l.saturating_sub(spare))),
         Some(_) => None,
     }
 }
 
-/// Where the fleet's own code is: the bare repo (`forge = "local"`) or the clone's `origin` refs.
 struct Home {
     dir: PathBuf,
-    /// `refs/heads/` in the bare repo, `refs/remotes/origin/` in a clone.
     prefix: &'static str,
 }
 
@@ -123,7 +103,6 @@ impl Home {
         }))
     }
 
-    /// What a mirror gets: `refs/heads/<b>` for main, staging and the integration branch, and each tag, that exist here.
     fn refs(&self, r: &dyn Runner, f: &Fleet) -> Vec<(String, Oid)> {
         let mut want: Vec<&str> = vec!["main", "staging", &f.integration];
         want.dedup();
@@ -140,7 +119,6 @@ impl Home {
         all
     }
 
-    /// The commit is here (a mirror head we can exclude from the leak check).
     fn has(&self, r: &dyn Runner, sha: &str) -> bool {
         git::has_commit(r, &self.dir, sha)
     }
@@ -155,8 +133,6 @@ impl Home {
     }
 }
 
-/// A mirror's `key` for one call: the secret in a 0600 file beside state.db, handed to git through `GIT_SSH_COMMAND`
-/// (ssh) or a `GIT_ASKPASS` helper (https); both files are removed when this drops. Never in argv, a url or a log.
 struct Creds {
     env: Vec<String>,
     files: Vec<PathBuf>,
@@ -225,9 +201,8 @@ impl Creds {
     }
 }
 
-/// The mirror's refs (`git ls-remote`, its credentials in the environment): name → sha.
 fn heads(r: &dyn Runner, home: &Home, c: &Creds, url: &str) -> Result<BTreeMap<String, Oid>> {
-    let limit = budget().ok_or_else(|| anyhow!("no time left in the pass"))?;
+    let limit = budget(r).ok_or_else(|| anyhow!("no time left in the pass"))?;
     match git::ls_remote(r, &home.dir, &c.env, url, limit) {
         Ok(all) => Ok(all),
         Err(GitError::Failed { stderr_tail, .. }) => bail!("{stderr_tail}"),
@@ -235,13 +210,10 @@ fn heads(r: &dyn Runner, home: &Home, c: &Creds, url: &str) -> Result<BTreeMap<S
     }
 }
 
-/// One ref's standing on a mirror.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Standing {
     Same,
-    /// Ours is ahead by this many commits (all of them while the mirror lacks it).
     Behind(u64),
-    /// The mirror's head is not an ancestor of ours (or a tag points elsewhere): never overwritten.
     Diverged,
 }
 
@@ -264,7 +236,6 @@ fn standing(r: &dyn Runner, home: &Home, (name, ours): (&str, &str), theirs: Opt
     }
 }
 
-/// `mirrors/<fleet>.json`: per mirror, its last push and its last error.
 fn record_path(ctx: &Ctx, fleet: &str) -> PathBuf {
     ctx.state.with_file_name("mirrors").join(format!("{fleet}.json"))
 }
@@ -294,7 +265,6 @@ fn record(ctx: &Ctx, fleet: &str, mirror: &str, o: &Outcome) {
     crate::gh::store(&record_path(ctx, fleet), &all).ok();
 }
 
-/// `kind` about `fleet`, once per `key` (as `drover check`'s alerts are): a push alert, not activity.
 fn alert(
     ctx: &Ctx,
     cfg: &Config,
@@ -315,20 +285,13 @@ fn alert(
     emit(&ctx.state, cfg, ev)
 }
 
-/// What one mirror got.
 enum Outcome {
-    /// These refs were pushed.
     Pushed(Vec<String>),
-    /// Nothing to push (all same, or only diverged branches).
     Same,
-    /// The leak check held it all back (alerted `mirror-leak`): why.
     Held(String),
-    /// The mirror could not be read or pushed: the error's tail.
     Failed(String),
 }
 
-/// Push `fleet`'s code to each of its mirrors (or the one named): ff only, diverged branches skipped, a public
-/// mirror's leak check first; one push per mirror. Every outcome is a line on `out` and the mirror's record.
 fn sync(
     ctx: &Ctx,
     cfg: &Config,
@@ -361,7 +324,7 @@ fn sync(
     let ours = home.refs(r, f);
     let events = working(&ctx.state)?;
     for m in f.mirror.iter().filter(|m| only.is_none_or(|o| o == m.name)) {
-        if budget().is_none() {
+        if budget(r).is_none() {
             writeln!(
                 out,
                 "{fleet} mirror {}: no time left in the pass; the next one pushes",
@@ -372,35 +335,45 @@ fn sync(
         let o = one(ctx, cfg, r, out, (&home, f, m), (&ours, &events))
             .unwrap_or_else(|e| Outcome::Failed(crate::lanes::mask(&format!("{e:#}"))));
         record(ctx, fleet, &m.name, &o);
-        match &o {
-            Outcome::Failed(e) => {
-                let last = records(ctx, fleet)
-                    .at(&m.name)
-                    .at("pushed_at")
-                    .as_u64()
-                    .unwrap_or_default();
-                let reason = format!("mirror {}: push failed: {e}", m.name);
-                let d =
-                    json!({"key": format!("{}:{last}:{e}", m.name), "mirror": m.name, "error": e, "reason": reason});
-                alert(ctx, cfg, out, &events, (fleet, "mirror-failed"), d)?;
-            }
-            Outcome::Held(_) => {}
-            Outcome::Same => writeln!(out, "{fleet} mirror {}: nothing to push", m.name)?,
-            Outcome::Pushed(refs) => {
-                writeln!(out, "{fleet} mirror {}: pushed {}", m.name, refs.join(", "))?;
-                let d = json!({"mirror": m.name, "refs": refs});
-                emit(
-                    &ctx.state,
-                    cfg,
-                    Event::new(ctx.now, fleet, None, "mirror-pushed", d).passive(),
-                )?;
-            }
+        report(ctx, cfg, out, (fleet, &m.name), &events, &o)?;
+    }
+    Ok(())
+}
+
+fn report(
+    ctx: &Ctx,
+    cfg: &Config,
+    out: &mut dyn Write,
+    (fleet, name): (&str, &str),
+    events: &[Event],
+    o: &Outcome,
+) -> Result<()> {
+    match o {
+        Outcome::Failed(e) => {
+            let last = records(ctx, fleet)
+                .at(name)
+                .at("pushed_at")
+                .as_u64()
+                .unwrap_or_default();
+            let reason = format!("mirror {name}: push failed: {e}");
+            let d = json!({"key": format!("{name}:{last}:{e}"), "mirror": name, "error": e, "reason": reason});
+            alert(ctx, cfg, out, events, (fleet, "mirror-failed"), d)?;
+        }
+        Outcome::Held(_) => {}
+        Outcome::Same => writeln!(out, "{fleet} mirror {name}: nothing to push")?,
+        Outcome::Pushed(refs) => {
+            writeln!(out, "{fleet} mirror {name}: pushed {}", refs.join(", "))?;
+            let d = json!({"mirror": name, "refs": refs});
+            emit(
+                &ctx.state,
+                cfg,
+                Event::new(ctx.now, fleet, None, "mirror-pushed", d).passive(),
+            )?;
         }
     }
     Ok(())
 }
 
-/// One mirror: its heads, what is behind (diverged ones alerted and skipped), the leak check, one push.
 fn one(
     ctx: &Ctx,
     cfg: &Config,
@@ -436,33 +409,11 @@ fn one(
     }
     if m.public {
         let known: Vec<&str> = theirs.values().map(Oid::as_str).filter(|t| home.has(r, t)).collect();
-        if let Some((sha, path)) = lane_file(r, home, (&push, &known))? {
-            let why = format!(
-                "REFUSED {}: commit {sha:.7} adds lane file {path} ({LANE_FILE}), and mirror {} is public: nothing was \
-                 sent; take it out of that branch's history by hand",
-                crate::hygiene::CODE,
-                m.name
-            );
-            let d = json!({"key": format!("{}:{sha}:{LANE_FILE}", m.name), "mirror": m.name, "commit": sha,
-                "pattern": LANE_FILE, "path": path, "reason": why});
-            alert(ctx, cfg, out, events, (fleet, "mirror-leak"), d)?;
-            writeln!(out, "{fleet} mirror {}: {why}", m.name)?;
-            return Ok(Outcome::Held(format!("{LANE_FILE} at commit {sha:.7}: nothing pushed")));
-        }
-        if let Some((sha, at, pattern)) = leak(ctx, cfg, r, home, f, (&push, &known))? {
-            let why = crate::hygiene::why(
-                &format!("mirror {}", m.name),
-                &format!("commit {sha:.7} {at}"),
-                &pattern,
-            );
-            let d = json!({"key": format!("{}:{sha}:{pattern}", m.name), "mirror": m.name, "commit": sha,
-                "pattern": pattern, "reason": why});
-            alert(ctx, cfg, out, events, (fleet, "mirror-leak"), d)?;
-            writeln!(out, "{fleet} mirror {}: {why}", m.name)?;
-            return Ok(Outcome::Held(format!("{pattern} at commit {sha:.7}: nothing pushed")));
+        if let Some(o) = held(ctx, cfg, r, out, (home, f, m), (&push, &known), events)? {
+            return Ok(o);
         }
     }
-    let limit = budget().ok_or_else(|| anyhow!("no time left in the pass"))?;
+    let limit = budget(r).ok_or_else(|| anyhow!("no time left in the pass"))?;
     let o = git::push_refs(r, &home.dir, &creds.env, &m.url, &push, limit);
     drop(creds);
     match o {
@@ -474,17 +425,57 @@ fn one(
     Ok(Outcome::Pushed(push.iter().map(|(n, _)| short(n)).collect()))
 }
 
+fn held(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (home, f, m): (&Home, &Fleet, &Mirror),
+    (push, known): (&[(&str, &str)], &[&str]),
+    events: &[Event],
+) -> Result<Option<Outcome>> {
+    let fleet = f.name.as_str();
+    if let Some((sha, path)) = lane_file(r, home, (push, known))? {
+        let why = format!(
+            "REFUSED {}: commit {sha:.7} adds lane file {path} ({LANE_FILE}), and mirror {} is public: nothing was \
+             sent; take it out of that branch's history by hand",
+            crate::hygiene::CODE,
+            m.name
+        );
+        let d = json!({"key": format!("{}:{sha}:{LANE_FILE}", m.name), "mirror": m.name, "commit": sha,
+            "pattern": LANE_FILE, "path": path, "reason": why});
+        alert(ctx, cfg, out, events, (fleet, "mirror-leak"), d)?;
+        writeln!(out, "{fleet} mirror {}: {why}", m.name)?;
+        return Ok(Some(Outcome::Held(format!(
+            "{LANE_FILE} at commit {sha:.7}: nothing pushed"
+        ))));
+    }
+    if let Some((sha, at, pattern)) = leak(ctx, cfg, r, home, f, (push, known))? {
+        let why = crate::hygiene::why(
+            &format!("mirror {}", m.name),
+            &format!("commit {sha:.7} {at}"),
+            &pattern,
+        );
+        let d = json!({"key": format!("{}:{sha}:{pattern}", m.name), "mirror": m.name, "commit": sha,
+            "pattern": pattern, "reason": why});
+        alert(ctx, cfg, out, events, (fleet, "mirror-leak"), d)?;
+        writeln!(out, "{fleet} mirror {}: {why}", m.name)?;
+        return Ok(Some(Outcome::Held(format!(
+            "{pattern} at commit {sha:.7}: nothing pushed"
+        ))));
+    }
+    Ok(None)
+}
+
 /// The leak check's pattern for lane scratch (`spawn::own_files()`) in a pushed commit.
 pub const LANE_FILE: &str = "lane-file";
 
-/// The first lane file (`spawn::own_files()`, at any depth) a commit about to be pushed adds or changes, from the
-/// mirror's heads we know: (commit, path); never its content.
 fn lane_file(
     r: &dyn Runner,
     home: &Home,
     (push, known): (&[(&str, &str)], &[&str]),
 ) -> Result<Option<(String, String)>> {
-    let limit = budget().ok_or_else(|| anyhow!("no time left in the pass"))?;
+    let limit = budget(r).ok_or_else(|| anyhow!("no time left in the pass"))?;
     let new: Vec<&str> = push.iter().map(|(_, s)| *s).collect();
     let own = |p: &str| crate::spawn::own_file(p).is_some();
     let hits = match git::added_by_commits(r, &home.dir, (&new, known), &own, limit) {
@@ -495,8 +486,6 @@ fn lane_file(
     Ok(hits.into_iter().find_map(|t| Some((t.commit?.into_string(), t.path))))
 }
 
-/// The first `PUBLIC_LEAK` pattern in the commits about to be pushed (messages and added lines), from the mirror's
-/// heads we know (all of history on a first push): (commit, `message` or `file:line`, pattern); never the value.
 fn leak(
     ctx: &Ctx,
     cfg: &Config,
@@ -508,7 +497,7 @@ fn leak(
     let Some(check) = crate::hygiene::patterns(ctx, cfg, &f.name) else {
         return Ok(None);
     };
-    let limit = budget().ok_or_else(|| anyhow!("no time left in the pass"))?;
+    let limit = budget(r).ok_or_else(|| anyhow!("no time left in the pass"))?;
     let new: Vec<&str> = push.iter().map(|(_, s)| *s).collect();
     let text = match git::patches(r, &home.dir, (&new, known), limit) {
         Ok(t) => t,
@@ -526,7 +515,6 @@ fn leak(
     }))
 }
 
-/// One ref's row of `drover mirror status`.
 fn row(r: &dyn Runner, home: &Home, (name, ours): (&str, &str), theirs: Option<&str>) -> Value {
     let st = standing(r, home, (name, ours), theirs);
     json!({"ref": name.trim_start_matches("refs/heads/"), "ours": ours, "theirs": theirs, "state": st.word()})
@@ -565,7 +553,12 @@ fn status(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, 
         writeln!(out, "{}", serde_json::to_string_pretty(&all)?)?;
         return Ok(0);
     }
-    for m in &all {
+    print_status(out, &all)?;
+    Ok(0)
+}
+
+fn print_status(out: &mut dyn Write, all: &[Value]) -> Result<()> {
+    for m in all {
         let pushed = m
             .at("pushed_at")
             .as_u64()
@@ -594,7 +587,7 @@ fn status(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, 
             writeln!(out, "  last error: {e}")?;
         }
     }
-    Ok(0)
+    Ok(())
 }
 
 /// Run `drover mirror`.

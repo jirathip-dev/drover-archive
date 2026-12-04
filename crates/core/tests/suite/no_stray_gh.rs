@@ -1,5 +1,6 @@
+use super::sources;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const ADAPTERS: [&str; 2] = ["crates/core/src/tracker/gh.rs", "crates/core/src/forge/gh.rs"];
 
@@ -29,18 +30,6 @@ const CLI_NAME: [(&str, &str); 7] = [
         "a test that setup offers no gh login for the fake provider",
     ),
 ];
-
-fn sources(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
-    for e in std::fs::read_dir(dir)? {
-        let p = e?.path();
-        if p.is_dir() {
-            sources(&p, out)?;
-        } else if p.extension().is_some_and(|x| x == "rs") {
-            out.push(p);
-        }
-    }
-    Ok(())
-}
 
 fn hits(needle: &str, allowed: &[&str]) -> io::Result<Vec<String>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

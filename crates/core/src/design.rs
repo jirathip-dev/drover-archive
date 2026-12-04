@@ -258,7 +258,7 @@ pub fn handoff(
         None => None,
         Some(_) => match crate::guard::run(ctx, cfg, r, (f, n), (&ev, sp), head)? {
             Ok(u) => Some(u),
-            Err((count, lines)) => return back(r, out, (f, n), sp, (count, &lines)).map(|()| None),
+            Err((count, lines)) => return back(ctx, r, out, (f, n), sp, (count, &lines)).map(|()| None),
         },
     };
     let d = json!({"sha": head, "pre": pre, "agent": sp.str("agent"), "files": files, "role": role, "adr": adr,
@@ -298,6 +298,7 @@ pub fn handoff(
 }
 
 fn back(
+    ctx: &Ctx,
     r: &dyn Runner,
     out: &mut dyn Write,
     (f, n): (&str, u64),
@@ -309,7 +310,7 @@ fn back(
     let msg = format!(
         "`blocks check` found {count} new finding(s) on your design screens; fix them, put the result in the README, push and end your turn:\n{lines}"
     );
-    let sent = crate::term::awake(&on, agent).and_then(|()| crate::term::prompt(&on, agent, &msg));
+    let sent = crate::term::awake(ctx, &on, agent).and_then(|()| crate::term::prompt(&on, agent, &msg));
     let how = sent.map_or_else(|e| format!("not sent: {e:#}"), |_| format!("sent to {agent}"));
     Ok(writeln!(
         out,

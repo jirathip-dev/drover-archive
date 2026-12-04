@@ -103,30 +103,15 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
             body_file,
             add_label,
             remove_label,
-        } => {
-            let t = cfg.fleet(&fleet)?.tracker(ctx, r);
-            if title.is_none() && body_file.is_none() && add_label.is_empty() && remove_label.is_empty() {
-                return refused(
-                    "BAD_VALUE",
-                    "nothing to change: give --title, --body-file or a label flag",
-                );
-            }
-            if let Some(title) = title {
-                let title = one_line(&title, "--title")?;
-                crate::hygiene::fields(ctx, r, cfg, &fleet, "issue edit", &[("--title", &title)])?;
-                t.retitle(issue, &title)?;
-            }
-            if let Some(p) = body_file {
-                crate::hygiene::amend(ctx, r, cfg, &fleet, issue, &read(&p)?)?;
-            }
-            if !add_label.is_empty() {
-                t.label(issue, &add_label.join(","))?;
-            }
-            if !remove_label.is_empty() {
-                t.unlabel(issue, &remove_label.join(","))?;
-            }
-            writeln!(out, "{fleet}#{issue}: edited")?;
-        }
+        } => edit(
+            ctx,
+            cfg,
+            r,
+            out,
+            (&fleet, issue),
+            (title, body_file),
+            (&add_label, &remove_label),
+        )?,
         Verb::Close {
             fleet,
             issue,
@@ -144,26 +129,63 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
             cfg.fleet(&fleet)?.tracker(ctx, r).reopen(issue)?;
             writeln!(out, "{fleet}#{issue}: reopened")?;
         }
-        Verb::Ls { fleet, state } => {
-            let v = cfg
-                .fleet(&fleet)?
-                .tracker(ctx, r)
-                .list(&state, "number,title,state,labels")?;
-            for i in v.as_array().into_iter().flatten() {
-                let labels = names(i.at("labels"));
-                let labels = if labels.is_empty() {
-                    String::new()
-                } else {
-                    format!("  [{labels}]")
-                };
-                let shut = if i.at("state") == "CLOSED" { "  (closed)" } else { "" };
-                let n = i.at("number").as_u64().unwrap_or_default();
-                writeln!(out, "#{n:<6} {}{labels}{shut}", str(i.at("title")))?;
-            }
-        }
+        Verb::Ls { fleet, state } => ls(ctx, cfg, r, out, &fleet, &state)?,
         Verb::Import { fleet, issues } => return import(ctx, cfg, r, out, &fleet, &issues),
     }
     Ok(0)
+}
+
+fn edit(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (fleet, issue): (&str, u64),
+    (title, body_file): (Option<String>, Option<std::path::PathBuf>),
+    (add_label, remove_label): (&[String], &[String]),
+) -> Result<()> {
+    let t = cfg.fleet(fleet)?.tracker(ctx, r);
+    if title.is_none() && body_file.is_none() && add_label.is_empty() && remove_label.is_empty() {
+        return refused(
+            "BAD_VALUE",
+            "nothing to change: give --title, --body-file or a label flag",
+        );
+    }
+    if let Some(title) = title {
+        let title = one_line(&title, "--title")?;
+        crate::hygiene::fields(ctx, r, cfg, fleet, "issue edit", &[("--title", &title)])?;
+        t.retitle(issue, &title)?;
+    }
+    if let Some(p) = body_file {
+        crate::hygiene::amend(ctx, r, cfg, fleet, issue, &read(&p)?)?;
+    }
+    if !add_label.is_empty() {
+        t.label(issue, &add_label.join(","))?;
+    }
+    if !remove_label.is_empty() {
+        t.unlabel(issue, &remove_label.join(","))?;
+    }
+    writeln!(out, "{fleet}#{issue}: edited")?;
+    Ok(())
+}
+
+fn ls(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str, state: &str) -> Result<()> {
+    let v = cfg
+        .fleet(fleet)?
+        .tracker(ctx, r)
+        .list(state, "number,title,state,labels")?;
+    for i in v.as_array().into_iter().flatten() {
+        let labels = names(i.at("labels"));
+        let labels = if labels.is_empty() {
+            String::new()
+        } else {
+            format!("  [{labels}]")
+        };
+        let shut = if i.at("state") == "CLOSED" { "  (closed)" } else { "" };
+        let n = i.at("number").as_u64().unwrap_or_default();
+        writeln!(out, "#{n:<6} {}{labels}{shut}", str(i.at("title")))?;
+    }
+    Ok(())
 }
 
 fn read(p: &std::path::Path) -> Result<String> {
@@ -240,7 +262,6 @@ fn local(ctx: &Ctx, f: &Fleet, fleet: &str) -> Result<LocalTracker> {
     }
 }
 
-/// gh's `issue view` JSON as a row.
 fn from_gh(n: u64, v: &Value, now: u64) -> (Issue, Vec<Comment>) {
     let at = |v: &Value| v.as_str().and_then(crate::usage::epoch);
     let labels = (v.at("labels").as_array().into_iter().flatten())
@@ -275,7 +296,6 @@ fn from_gh(n: u64, v: &Value, now: u64) -> (Issue, Vec<Comment>) {
     (i, comments)
 }
 
-/// `drover issue import`: each number from GitHub (`gh issue view`, its comments kept), else from drover's cached spec (amendments already folded into the body); one already local is left alone.
 fn import(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str, ns: &[u64]) -> Result<i32> {
     let f = cfg.fleet(fleet)?;
     let t = local(ctx, f, fleet)?;

@@ -46,7 +46,6 @@ struct File {
     step: Vec<StepFile>,
 }
 
-/// `branch = "main"` or `branch = ["staging", "main"]`.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Branches {
@@ -111,8 +110,7 @@ pub struct Spec {
 }
 
 impl Spec {
-    /// Its `branch` filter lets `b` through (no filter: every branch).
-    pub fn on_branch(&self, b: &str) -> bool {
+    pub(crate) fn on_branch(&self, b: &str) -> bool {
         self.branch.is_empty() || self.branch.iter().any(|x| x == b)
     }
     /// It runs on `on`.
@@ -124,8 +122,7 @@ impl Spec {
         let steps = serde_json::to_string(&self.steps).unwrap_or_default();
         crate::devices::sha256(format!("{}\n{steps}", self.name).as_bytes())
     }
-    /// A green run of it may stand in for a head with the same tree: none of its steps has secrets or waits for approval.
-    pub fn reusable(&self) -> bool {
+    pub(crate) fn reusable(&self) -> bool {
         self.steps.iter().all(|s| s.secrets.is_empty() && !s.approve)
     }
 }
@@ -146,8 +143,7 @@ pub struct Loaded {
     pub at: String,
 }
 
-/// `a-z`, `0-9` and `-`, not empty.
-pub fn name_ok(s: &str) -> bool {
+pub(crate) fn name_ok(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
@@ -163,6 +159,105 @@ fn secs(s: &str) -> Option<u64> {
 fn line_of(text: &str, needle: &str, nth: usize) -> usize {
     let hits = text.lines().enumerate().filter(|(_, l)| l.contains(needle));
     hits.map(|(i, _)| i + 1).nth(nth).unwrap_or(1)
+}
+
+fn every(file: &File, text: &str, bad: &impl Fn(usize, String) -> Invalid) -> Result<Option<u64>, Invalid> {
+    let schedule = file.on.contains(&On::Schedule);
+    match (&file.every, schedule) {
+        (Some(e), true) => Ok(Some(crate::jobs::every_secs(e).ok_or_else(|| {
+            bad(
+                line_of(text, "every", 0),
+                format!("every = {e:?}: a duration like \"12h\" or \"1d\""),
+            )
+        })?)),
+        (None, true) => Err(bad(
+            line_of(text, "on", 0),
+            "a `schedule` pipeline needs `every`".into(),
+        )),
+        (Some(_), false) => Err(bad(line_of(text, "every", 0), "`every` is only for `schedule`".into())),
+        (None, false) => Ok(None),
+    }
+}
+
+fn branches(
+    branch: Option<Branches>,
+    on: &[On],
+    text: &str,
+    bad: &impl Fn(usize, String) -> Invalid,
+) -> Result<Vec<String>, Invalid> {
+    if branch.is_some() && !on.iter().any(|o| matches!(o, On::Merge | On::Tag)) {
+        return Err(bad(
+            line_of(text, "branch", 0),
+            "`branch` filters only `merge` and `tag`".into(),
+        ));
+    }
+    let branch = match branch {
+        None => vec![],
+        Some(Branches::One(b)) => vec![b],
+        Some(Branches::Many(bs)) => bs,
+    };
+    if branch.iter().any(|b| b.trim().is_empty()) {
+        return Err(bad(line_of(text, "branch", 0), "`branch` names an empty branch".into()));
+    }
+    Ok(branch)
+}
+
+fn step(
+    s: StepFile,
+    steps: &[Step],
+    text: &str,
+    f: &Fleet,
+    bad: &impl Fn(usize, String) -> Invalid,
+) -> Result<Step, Invalid> {
+    let at = |nth| line_of(text, &format!("\"{}\"", s.name), nth);
+    if !name_ok(&s.name) {
+        return Err(bad(
+            at(0),
+            format!("step `{}`: a step's name is a-z, 0-9 and -", s.name),
+        ));
+    }
+    if steps.iter().any(|x| x.name == s.name) {
+        return Err(bad(at(1), format!("step `{}` twice: a step's name is unique", s.name)));
+    }
+    if s.run.trim().is_empty() {
+        return Err(bad(at(0), format!("step `{}`: `run` is empty", s.name)));
+    }
+    if let Some(n) = s.secrets.iter().find(|n| !crate::secret::name_ok(n)) {
+        return Err(bad(
+            line_of(text, n, 0),
+            format!("secret `{n}`: a secret's name is A-Z, 0-9 and _"),
+        ));
+    }
+    if s.keep
+        .iter()
+        .chain(s.needs.iter().flatten())
+        .any(|x| x.trim().is_empty())
+    {
+        return Err(bad(
+            at(0),
+            format!("step `{}`: an empty `needs` or `keep` entry", s.name),
+        ));
+    }
+    let timeout = match &s.timeout {
+        Some(t) => Some(secs(t).ok_or_else(|| {
+            bad(
+                line_of(text, t, 0),
+                format!("timeout = {t:?}: a duration like \"90s\", \"60m\" or \"2h\""),
+            )
+        })?),
+        None => None,
+    };
+    Ok(Step {
+        needs: s.needs.unwrap_or_else(|| f.needs.clone()),
+        heavy: s.heavy.unwrap_or(true),
+        name: s.name,
+        run: s.run,
+        secrets: s.secrets,
+        keep: s.keep,
+        timeout,
+        approve: s.approve,
+        optional: s.optional,
+    })
 }
 
 /// Pipeline `name`'s file `path` (`text`) for fleet `f` (a step's `needs` default to the fleet's).
@@ -184,91 +279,15 @@ pub fn parse(name: &str, path: &str, text: &str, f: &Fleet) -> Result<Spec, Inva
     if file.on.is_empty() {
         return Err(bad(line_of(text, "on", 0), "`on` names no trigger".into()));
     }
-    let schedule = file.on.contains(&On::Schedule);
-    let every = match (&file.every, schedule) {
-        (Some(e), true) => Some(crate::jobs::every_secs(e).ok_or_else(|| {
-            bad(
-                line_of(text, "every", 0),
-                format!("every = {e:?}: a duration like \"12h\" or \"1d\""),
-            )
-        })?),
-        (None, true) => {
-            return Err(bad(
-                line_of(text, "on", 0),
-                "a `schedule` pipeline needs `every`".into(),
-            ))
-        }
-        (Some(_), false) => return Err(bad(line_of(text, "every", 0), "`every` is only for `schedule`".into())),
-        (None, false) => None,
-    };
-    if file.branch.is_some() && !file.on.iter().any(|o| matches!(o, On::Merge | On::Tag)) {
-        return Err(bad(
-            line_of(text, "branch", 0),
-            "`branch` filters only `merge` and `tag`".into(),
-        ));
-    }
-    let branch = match file.branch {
-        None => vec![],
-        Some(Branches::One(b)) => vec![b],
-        Some(Branches::Many(bs)) => bs,
-    };
-    if branch.iter().any(|b| b.trim().is_empty()) {
-        return Err(bad(line_of(text, "branch", 0), "`branch` names an empty branch".into()));
-    }
+    let every = every(&file, text, &bad)?;
+    let branch = branches(file.branch, &file.on, text, &bad)?;
     if file.step.is_empty() {
         return Err(bad(1, "no [[step]]".into()));
     }
     let mut steps: Vec<Step> = vec![];
     for s in file.step {
-        let at = |nth| line_of(text, &format!("\"{}\"", s.name), nth);
-        if !name_ok(&s.name) {
-            return Err(bad(
-                at(0),
-                format!("step `{}`: a step's name is a-z, 0-9 and -", s.name),
-            ));
-        }
-        if steps.iter().any(|x| x.name == s.name) {
-            return Err(bad(at(1), format!("step `{}` twice: a step's name is unique", s.name)));
-        }
-        if s.run.trim().is_empty() {
-            return Err(bad(at(0), format!("step `{}`: `run` is empty", s.name)));
-        }
-        if let Some(n) = s.secrets.iter().find(|n| !crate::secret::name_ok(n)) {
-            return Err(bad(
-                line_of(text, n, 0),
-                format!("secret `{n}`: a secret's name is A-Z, 0-9 and _"),
-            ));
-        }
-        if s.keep
-            .iter()
-            .chain(s.needs.iter().flatten())
-            .any(|x| x.trim().is_empty())
-        {
-            return Err(bad(
-                at(0),
-                format!("step `{}`: an empty `needs` or `keep` entry", s.name),
-            ));
-        }
-        let timeout = match &s.timeout {
-            Some(t) => Some(secs(t).ok_or_else(|| {
-                bad(
-                    line_of(text, t, 0),
-                    format!("timeout = {t:?}: a duration like \"90s\", \"60m\" or \"2h\""),
-                )
-            })?),
-            None => None,
-        };
-        steps.push(Step {
-            needs: s.needs.unwrap_or_else(|| f.needs.clone()),
-            heavy: s.heavy.unwrap_or(true),
-            name: s.name,
-            run: s.run,
-            secrets: s.secrets,
-            keep: s.keep,
-            timeout,
-            approve: s.approve,
-            optional: s.optional,
-        });
+        let step = step(s, &steps, text, f, &bad)?;
+        steps.push(step);
     }
     if file.on.contains(&On::Head) {
         if let Some(s) = steps.iter().find(|s| !s.secrets.is_empty()) {

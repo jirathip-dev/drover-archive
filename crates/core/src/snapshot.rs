@@ -177,6 +177,9 @@ impl Runner for Snap<'_> {
     fn run_for(&self, prog: &str, args: &[String], input: &str, limit: std::time::Duration) -> anyhow::Result<Out> {
         self.sent(prog, args, input, Some(limit))
     }
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        self.r.cpu_ticks()
+    }
     fn shed(&self) -> Option<crate::shed::Shed> {
         self.r.shed()
     }

@@ -1,16 +1,11 @@
-//! Every `git` process the forge and Pipelines start: one typed function per operation, run through the `Runner`
-//! as `git -C <dir> …`. Callers get ids as [`Oid`], merges as [`MergeOutcome`], failures as [`GitError`]; all stdout
-//! parsing is here, so a later swap to gitoxide touches this file only. Each call writes one debug line (its op and
-//! milliseconds) to stderr while `DROVER_DEBUG` is set.
 use crate::runner::{argv, Out, Runner};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const GIT: &str = "git";
-/// The error lines a network call's failure keeps.
 const TAIL_LINES: usize = 6;
 
 /// A commit or tree id: 40 hex digits, checked once when git's output is read.
@@ -27,7 +22,7 @@ impl Oid {
         &self.0
     }
 
-    pub fn into_string(self) -> String {
+    pub(crate) fn into_string(self) -> String {
         self.0
     }
 }
@@ -54,26 +49,29 @@ pub enum MergeOutcome {
 /// Why a git call gave no answer.
 #[derive(Debug)]
 pub enum GitError {
-    /// The ref or object asked for is not there.
-    NotFound { op: &'static str, what: String },
-    /// A merge stopped on conflicts (exit 1).
+    NotFound {
+        op: &'static str,
+        what: String,
+    },
     Conflict {
         op: &'static str,
         call: String,
         stderr_tail: String,
     },
-    /// A call with a time limit ran out of it.
-    Timeout { op: &'static str, secs: u64 },
-    /// Any other non-zero exit, or output that is not what the op gives. `stderr_tail` is what the old path kept:
-    /// a local call's trimmed stderr; a network call's last lines, masked (stdout when stderr is empty).
+    Timeout {
+        op: &'static str,
+        secs: u64,
+    },
     Failed {
         op: &'static str,
         call: String,
         code: i32,
         stderr_tail: String,
     },
-    /// git could not be run at all (the runner's own error).
-    Start { op: &'static str, err: anyhow::Error },
+    Start {
+        op: &'static str,
+        err: anyhow::Error,
+    },
 }
 
 impl std::fmt::Display for GitError {
@@ -104,12 +102,11 @@ impl std::error::Error for GitError {
 
 fn debug_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("DROVER_DEBUG").is_some_and(|v| !v.is_empty()))
+    *ON.get_or_init(|| crate::config::env_os("DROVER_DEBUG").is_some_and(|v| !v.is_empty()))
 }
 
-/// One debug line per call: its op and how long it took (a forge profile reads whether git time adds up).
 fn timed<T>(op: &'static str, f: impl FnOnce() -> T) -> T {
-    let t = Instant::now();
+    let t = crate::clock::instant();
     let v = f();
     if debug_on() {
         writeln!(std::io::stderr(), "debug git {op} {}ms", t.elapsed().as_millis()).ok();
@@ -126,7 +123,6 @@ fn failed(op: &'static str, args: &[&str], o: &Out) -> GitError {
     }
 }
 
-/// Output that is not what `op` gives (no text of it kept).
 fn unexpected(op: &'static str) -> GitError {
     GitError::Failed {
         op,
@@ -136,12 +132,10 @@ fn unexpected(op: &'static str) -> GitError {
     }
 }
 
-/// `git <args>`, any exit.
 fn call(r: &dyn Runner, op: &'static str, args: &[&str]) -> Result<Out, GitError> {
     timed(op, || r.run(GIT, &argv(args))).map_err(|err| GitError::Start { op, err })
 }
 
-/// `git <args>`: its stdout on exit 0.
 fn ok(r: &dyn Runner, op: &'static str, args: &[&str]) -> Result<String, GitError> {
     let o = call(r, op, args)?;
     if o.code != 0 {
@@ -150,7 +144,6 @@ fn ok(r: &dyn Runner, op: &'static str, args: &[&str]) -> Result<String, GitErro
     Ok(o.stdout)
 }
 
-/// `git -C <dir> <a>`, any exit.
 fn call_in(r: &dyn Runner, op: &'static str, dir: &Path, a: &[&str]) -> Result<(Out, Vec<String>), GitError> {
     let d = dir.to_string_lossy();
     let args = [&["-C", d.as_ref()][..], a].concat();
@@ -158,7 +151,6 @@ fn call_in(r: &dyn Runner, op: &'static str, dir: &Path, a: &[&str]) -> Result<(
     Ok((o, argv(&args)))
 }
 
-/// `git -C <dir> <a>`: its stdout on exit 0.
 fn ok_in(r: &dyn Runner, op: &'static str, dir: &Path, a: &[&str]) -> Result<String, GitError> {
     let d = dir.to_string_lossy();
     ok(r, op, &[&["-C", d.as_ref()][..], a].concat())
@@ -173,8 +165,7 @@ fn oid(op: &'static str, s: &str) -> Result<Oid, GitError> {
     Oid::parse(s.lines().next().unwrap_or_default()).ok_or_else(|| unexpected(op))
 }
 
-/// `rev`'s id (`git rev-parse <rev>`).
-pub fn rev_parse(r: &dyn Runner, dir: &Path, rev: &str) -> Result<Oid, GitError> {
+pub(crate) fn rev_parse(r: &dyn Runner, dir: &Path, rev: &str) -> Result<Oid, GitError> {
     oid("rev-parse", &ok_in(r, "rev-parse", dir, &["rev-parse", rev])?)
 }
 
@@ -189,18 +180,15 @@ pub fn resolve(r: &dyn Runner, dir: &Path, rev: &str) -> Result<Oid, GitError> {
     }
 }
 
-/// The commit `rev` names, `NotFound` when it names none.
-pub fn commit_at(r: &dyn Runner, dir: &Path, rev: &str) -> Result<Oid, GitError> {
+pub(crate) fn commit_at(r: &dyn Runner, dir: &Path, rev: &str) -> Result<Oid, GitError> {
     resolve(r, dir, &format!("{rev}^{{commit}}"))
 }
 
-/// The tree of `rev`, `NotFound` when it has none.
-pub fn tree_of(r: &dyn Runner, dir: &Path, rev: &str) -> Result<Oid, GitError> {
+pub(crate) fn tree_of(r: &dyn Runner, dir: &Path, rev: &str) -> Result<Oid, GitError> {
     resolve(r, dir, &format!("{rev}^{{tree}}"))
 }
 
-/// The commit `rev` names; git's own complaint when it names none (`git rev-parse --verify <rev>^{commit}`).
-pub fn require_commit(r: &dyn Runner, dir: &Path, rev: &str) -> Result<Oid, GitError> {
+pub(crate) fn require_commit(r: &dyn Runner, dir: &Path, rev: &str) -> Result<Oid, GitError> {
     let at = format!("{rev}^{{commit}}");
     oid(
         "require-commit",
@@ -208,13 +196,15 @@ pub fn require_commit(r: &dyn Runner, dir: &Path, rev: &str) -> Result<Oid, GitE
     )
 }
 
-/// `dir` is a bare repo.
-pub fn is_bare(r: &dyn Runner, dir: &Path) -> bool {
+pub(crate) fn is_bare(r: &dyn Runner, dir: &Path) -> bool {
     ok_in(r, "is-bare", dir, &["rev-parse", "--is-bare-repository"]).is_ok_and(|b| b.trim() == "true")
 }
 
-/// `a` is an ancestor of `b` (or is `b`).
-pub fn is_ancestor(r: &dyn Runner, dir: &Path, a: &str, b: &str) -> Result<bool, GitError> {
+pub(crate) fn merge_base(r: &dyn Runner, dir: &Path, a: &str, b: &str) -> Result<Oid, GitError> {
+    oid("merge-base", &ok_in(r, "merge-base", dir, &["merge-base", a, b])?)
+}
+
+pub(crate) fn is_ancestor(r: &dyn Runner, dir: &Path, a: &str, b: &str) -> Result<bool, GitError> {
     let op = "is-ancestor";
     let (o, args) = call_in(r, op, dir, &["merge-base", "--is-ancestor", a, b])?;
     match o.code {
@@ -224,8 +214,7 @@ pub fn is_ancestor(r: &dyn Runner, dir: &Path, a: &str, b: &str) -> Result<bool,
     }
 }
 
-/// Whether `head` merges into `base` without conflicts (a dry merge, nothing written out).
-pub fn merges_cleanly(r: &dyn Runner, dir: &Path, base: &str, head: &str) -> Result<bool, GitError> {
+pub(crate) fn merges_cleanly(r: &dyn Runner, dir: &Path, base: &str, head: &str) -> Result<bool, GitError> {
     let op = "merges-cleanly";
     let (o, args) = call_in(r, op, dir, &["merge-tree", "--write-tree", "--quiet", base, head])?;
     match o.code {
@@ -235,8 +224,7 @@ pub fn merges_cleanly(r: &dyn Runner, dir: &Path, base: &str, head: &str) -> Res
     }
 }
 
-/// `head` merged into `base` as a tree in the object store (no work tree): its id, or the conflicting paths.
-pub fn merge_tree_write(r: &dyn Runner, dir: &Path, base: &str, head: &str) -> Result<MergeOutcome, GitError> {
+pub(crate) fn merge_tree_write(r: &dyn Runner, dir: &Path, base: &str, head: &str) -> Result<MergeOutcome, GitError> {
     let op = "merge-tree";
     let (o, args) = call_in(r, op, dir, &["merge-tree", "--write-tree", base, head])?;
     match o.code {
@@ -256,8 +244,7 @@ pub fn merge_tree_write(r: &dyn Runner, dir: &Path, base: &str, head: &str) -> R
     }
 }
 
-/// Branch `branch` deleted, only while it is still at `old`.
-pub fn delete_branch(r: &dyn Runner, dir: &Path, branch: &str, old: &str) -> Result<(), GitError> {
+pub(crate) fn delete_branch(r: &dyn Runner, dir: &Path, branch: &str, old: &str) -> Result<(), GitError> {
     let name = format!("refs/heads/{branch}");
     ok_in(r, "delete-branch", dir, &["update-ref", "-d", &name, old]).map(drop)
 }
@@ -270,8 +257,7 @@ pub struct FileStat {
     pub deleted: i64,
 }
 
-/// The files `range` changes, renames as a delete and an add.
-pub fn changed_files(r: &dyn Runner, dir: &Path, range: &str) -> Result<Vec<FileStat>, GitError> {
+pub(crate) fn changed_files(r: &dyn Runner, dir: &Path, range: &str) -> Result<Vec<FileStat>, GitError> {
     let out = ok_in(r, "changed-files", dir, &["diff", "--numstat", "--no-renames", range])?;
     Ok(out
         .lines()
@@ -294,8 +280,7 @@ pub struct Changed {
     pub to: Option<String>,
 }
 
-/// The paths `range` changes, renames found.
-pub fn changed_paths(r: &dyn Runner, dir: &Path, range: &str) -> Result<Vec<Changed>, GitError> {
+pub(crate) fn changed_paths(r: &dyn Runner, dir: &Path, range: &str) -> Result<Vec<Changed>, GitError> {
     let out = ok_in(r, "changed-paths", dir, &["diff", "--name-status", "-M", range])?;
     Ok(out
         .lines()
@@ -318,9 +303,7 @@ pub struct Touched {
     pub commit: Option<Oid>,
 }
 
-/// The paths `head` adds or changes against its merge base with `base` (`base...head`; a rename is a delete and an
-/// add, a deletion left out) that `keep` picks, each with the newest commit of `base..head` that touched it.
-pub fn added_since(
+pub(crate) fn added_since(
     r: &dyn Runner,
     dir: &Path,
     (base, head): (&str, &str),
@@ -347,9 +330,7 @@ pub fn added_since(
     Ok(all)
 }
 
-/// Each path that a commit reachable from `new` and not from `known` adds or changes (never a deletion; a merge's
-/// own diff not read) that `keep` picks, with that commit, oldest first, within `limit`; Failed carries the masked tail.
-pub fn added_by_commits(
+pub(crate) fn added_by_commits(
     r: &dyn Runner,
     dir: &Path,
     (new, known): (&[&str], &[&str]),
@@ -418,18 +399,15 @@ pub fn commits(r: &dyn Runner, dir: &Path, range: &str) -> Result<Vec<Commit>, G
         .collect())
 }
 
-/// `path` exists at `at`.
-pub fn has_path(r: &dyn Runner, dir: &Path, at: &str, path: &str) -> bool {
+pub(crate) fn has_path(r: &dyn Runner, dir: &Path, at: &str, path: &str) -> bool {
     ok_in(r, "has-path", dir, &["cat-file", "-e", &format!("{at}:{path}")]).is_ok()
 }
 
-/// Commit `sha` is in the repo.
-pub fn has_commit(r: &dyn Runner, dir: &Path, sha: &str) -> bool {
+pub(crate) fn has_commit(r: &dyn Runner, dir: &Path, sha: &str) -> bool {
     ok_in(r, "has-commit", dir, &["cat-file", "-e", &format!("{sha}^{{commit}}")]).is_ok()
 }
 
-/// A scratch clone of `src`'s `branch` alone at `dst`, no tags.
-pub fn clone_branch(r: &dyn Runner, src: &Path, dst: &Path, branch: &str) -> Result<(), GitError> {
+pub(crate) fn clone_branch(r: &dyn Runner, src: &Path, dst: &Path, branch: &str) -> Result<(), GitError> {
     let (s, d) = (src.to_string_lossy(), dst.to_string_lossy());
     let a = [
         "clone",
@@ -449,8 +427,7 @@ pub fn fetch(r: &dyn Runner, dir: &Path, remote: &str, refspec: &str) -> Result<
     ok_in(r, "fetch", dir, &["fetch", "-q", remote, refspec]).map(drop)
 }
 
-/// Config `key`'s value, trimmed.
-pub fn config_get(r: &dyn Runner, dir: &Path, key: &str) -> Result<String, GitError> {
+pub(crate) fn config_get(r: &dyn Runner, dir: &Path, key: &str) -> Result<String, GitError> {
     Ok(ok_in(r, "config-get", dir, &["config", key])?.trim().to_string())
 }
 
@@ -491,8 +468,7 @@ fn merge_err(op: &'static str, e: GitError) -> GitError {
     }
 }
 
-/// `head`'s changes staged on the work tree's branch as one squash, not committed.
-pub fn squash_merge(r: &dyn Runner, dir: &Path, head: &str) -> Result<(), GitError> {
+pub(crate) fn squash_merge(r: &dyn Runner, dir: &Path, head: &str) -> Result<(), GitError> {
     let op = "squash-merge";
     ok_in(r, op, dir, &["merge", "-q", "--squash", head])
         .map(drop)
@@ -505,8 +481,7 @@ pub fn commit(r: &dyn Runner, dir: &Path, who: Ident, (subject, body): (&str, &s
     ok_in(r, "commit", dir, &a).map(drop)
 }
 
-/// `head` merged into the work tree's branch as a merge commit `subject` (and `body`), hooks skipped.
-pub fn merge_commit(
+pub(crate) fn merge_commit(
     r: &dyn Runner,
     dir: &Path,
     who: Ident,
@@ -524,26 +499,22 @@ pub fn merge_commit(
     ok_in(r, op, dir, &a).map(drop).map_err(|e| merge_err(op, e))
 }
 
-/// The work tree's HEAD pushed to `remote`'s branch `branch`.
-pub fn push_head(r: &dyn Runner, dir: &Path, remote: &str, branch: &str) -> Result<(), GitError> {
+pub(crate) fn push_head(r: &dyn Runner, dir: &Path, remote: &str, branch: &str) -> Result<(), GitError> {
     let to = format!("HEAD:refs/heads/{branch}");
     ok_in(r, "push-head", dir, &["push", "-q", remote, &to]).map(drop)
 }
 
-/// Remote `name`'s url, trimmed.
-pub fn remote_get_url(r: &dyn Runner, dir: &Path, name: &str) -> Result<String, GitError> {
+pub(crate) fn remote_get_url(r: &dyn Runner, dir: &Path, name: &str) -> Result<String, GitError> {
     Ok(ok_in(r, "remote-get-url", dir, &["remote", "get-url", name])?
         .trim()
         .to_string())
 }
 
-/// Remote `name` gone.
-pub fn remote_remove(r: &dyn Runner, dir: &Path, name: &str) -> Result<(), GitError> {
+pub(crate) fn remote_remove(r: &dyn Runner, dir: &Path, name: &str) -> Result<(), GitError> {
     ok_in(r, "remote-remove", dir, &["remote", "remove", name]).map(drop)
 }
 
-/// A bare `--mirror` clone of `from` at `dir`.
-pub fn clone_bare_mirror(r: &dyn Runner, from: &str, dir: &Path) -> Result<(), GitError> {
+pub(crate) fn clone_bare_mirror(r: &dyn Runner, from: &str, dir: &Path) -> Result<(), GitError> {
     let d = dir.to_string_lossy();
     ok(
         r,
@@ -553,15 +524,13 @@ pub fn clone_bare_mirror(r: &dyn Runner, from: &str, dir: &Path) -> Result<(), G
     .map(drop)
 }
 
-/// A detached work tree of `repo` at `at`, checked out at `sha`.
-pub fn worktree_add_detached(r: &dyn Runner, repo: &Path, at: &Path, sha: &str) -> Result<(), GitError> {
+pub(crate) fn worktree_add_detached(r: &dyn Runner, repo: &Path, at: &Path, sha: &str) -> Result<(), GitError> {
     let d = at.to_string_lossy();
     let a = ["worktree", "add", "-q", "--detach", d.as_ref(), sha];
     ok_in(r, "worktree-add", repo, &a).map(drop)
 }
 
-/// `repo`'s work tree at `at` removed, changes and all.
-pub fn worktree_remove(r: &dyn Runner, repo: &Path, at: &Path) -> Result<(), GitError> {
+pub(crate) fn worktree_remove(r: &dyn Runner, repo: &Path, at: &Path) -> Result<(), GitError> {
     let d = at.to_string_lossy();
     ok_in(
         r,
@@ -572,8 +541,7 @@ pub fn worktree_remove(r: &dyn Runner, repo: &Path, at: &Path) -> Result<(), Git
     .map(drop)
 }
 
-/// `repo`'s entries for work trees whose folders are gone dropped.
-pub fn worktree_prune(r: &dyn Runner, repo: &Path) -> Result<(), GitError> {
+pub(crate) fn worktree_prune(r: &dyn Runner, repo: &Path) -> Result<(), GitError> {
     ok_in(r, "worktree-prune", repo, &["worktree", "prune"]).map(drop)
 }
 
@@ -594,9 +562,7 @@ pub fn tags(r: &dyn Runner, dir: &Path) -> Result<Vec<(String, Oid)>, GitError> 
         .collect())
 }
 
-/// Tag `name` at commit `sha` (a lightweight tag, as a release's): kept when it is there already at `sha`; a tag of
-/// that name at another commit is never moved (`Failed`).
-pub fn tag_create(r: &dyn Runner, dir: &Path, name: &str, sha: &str) -> Result<(), GitError> {
+pub(crate) fn tag_create(r: &dyn Runner, dir: &Path, name: &str, sha: &str) -> Result<(), GitError> {
     let full = format!("refs/tags/{name}");
     match commit_at(r, dir, &full) {
         Ok(at) if at.as_str() == sha => return Ok(()),
@@ -614,8 +580,7 @@ pub fn tag_create(r: &dyn Runner, dir: &Path, name: &str, sha: &str) -> Result<(
     ok_in(r, "tag-create", dir, &["tag", name, sha]).map(drop)
 }
 
-/// Tag `name` gone (none: nothing to do).
-pub fn tag_delete(r: &dyn Runner, dir: &Path, name: &str) -> Result<(), GitError> {
+pub(crate) fn tag_delete(r: &dyn Runner, dir: &Path, name: &str) -> Result<(), GitError> {
     if matches!(
         resolve(r, dir, &format!("refs/tags/{name}")),
         Err(GitError::NotFound { .. })
@@ -625,8 +590,7 @@ pub fn tag_delete(r: &dyn Runner, dir: &Path, name: &str) -> Result<(), GitError
     ok_in(r, "tag-delete", dir, &["tag", "-d", name]).map(drop)
 }
 
-/// Each branch and tag and the commit it is at (an annotated tag peeled to its commit).
-pub fn refs_peeled(r: &dyn Runner, dir: &Path) -> Result<Vec<(String, Oid)>, GitError> {
+pub(crate) fn refs_peeled(r: &dyn Runner, dir: &Path) -> Result<Vec<(String, Oid)>, GitError> {
     let fmt = "--format=%(refname) %(objectname) %(*objectname)";
     let out = ok_in(r, "refs", dir, &["for-each-ref", fmt, "refs/heads", "refs/tags"])?;
     Ok(out
@@ -639,24 +603,20 @@ pub fn refs_peeled(r: &dyn Runner, dir: &Path) -> Result<Vec<(String, Oid)>, Git
         .collect())
 }
 
-/// How many commits `range` has.
-pub fn count_commits(r: &dyn Runner, dir: &Path, range: &str) -> Result<u64, GitError> {
+pub(crate) fn count_commits(r: &dyn Runner, dir: &Path, range: &str) -> Result<u64, GitError> {
     let n = ok_in(r, "count-commits", dir, &["rev-list", "--count", range])?;
     Ok(n.trim().parse().unwrap_or_default())
 }
 
-/// The paths under `prefix` at `at`.
-pub fn list_files(r: &dyn Runner, dir: &Path, at: &str, prefix: &str) -> Result<Vec<String>, GitError> {
+pub(crate) fn list_files(r: &dyn Runner, dir: &Path, at: &str, prefix: &str) -> Result<Vec<String>, GitError> {
     let out = ok_in(r, "list-files", dir, &["ls-tree", "--name-only", at, "--", prefix])?;
     Ok(out.lines().map(|l| l.trim().to_string()).collect())
 }
 
-/// File `path`'s text at `at`.
-pub fn show_file(r: &dyn Runner, dir: &Path, at: &str, path: &str) -> Result<String, GitError> {
+pub(crate) fn show_file(r: &dyn Runner, dir: &Path, at: &str, path: &str) -> Result<String, GitError> {
     ok_in(r, "show-file", dir, &["show", &format!("{at}:{path}")])
 }
 
-/// A network call's last error lines, masked; its stdout's when stderr is empty, its exit code when both are.
 fn tail(o: &Out) -> String {
     let text = if o.stderr.trim().is_empty() {
         &o.stdout
@@ -673,8 +633,6 @@ fn tail(o: &Out) -> String {
     }
 }
 
-/// `git -C <dir> <a>` against a remote: `env` (its credentials) set through `env`, within `limit`; Failed carries
-/// the masked tail, never the url.
 fn net(
     r: &dyn Runner,
     op: &'static str,
@@ -705,8 +663,7 @@ fn net(
     Ok(o)
 }
 
-/// `url`'s branches and tags (`git ls-remote`, peeled `^{}` lines left out): name → id.
-pub fn ls_remote(
+pub(crate) fn ls_remote(
     r: &dyn Runner,
     dir: &Path,
     env: &[String],
@@ -733,8 +690,7 @@ pub fn ls_remote(
         .collect())
 }
 
-/// Each `(ref, id)` pushed to `url` in one plain (never forced) push, hooks skipped.
-pub fn push_refs(
+pub(crate) fn push_refs(
     r: &dyn Runner,
     dir: &Path,
     env: &[String],
@@ -748,9 +704,7 @@ pub fn push_refs(
     net(r, "push-refs", dir, env, &a, limit).map(drop)
 }
 
-/// The patches (zero context, no colour, no external diff or textconv) of the commits reachable from `new` and not
-/// from `known`, within `limit`; Failed carries the masked tail.
-pub fn patches(
+pub(crate) fn patches(
     r: &dyn Runner,
     dir: &Path,
     (new, known): (&[&str], &[&str]),
@@ -763,7 +717,6 @@ pub fn patches(
     limited(r, "patches", dir, &a, limit)
 }
 
-/// `git -C <dir> <a>` within `limit`: its stdout on exit 0; Failed carries the masked tail, never the args.
 fn limited(r: &dyn Runner, op: &'static str, dir: &Path, a: &[&str], limit: Duration) -> Result<String, GitError> {
     let d = dir.to_string_lossy();
     let all = [&["-C", d.as_ref()][..], a].concat();
@@ -779,10 +732,7 @@ fn limited(r: &dyn Runner, op: &'static str, dir: &Path, a: &[&str], limit: Dura
     Ok(o.stdout)
 }
 
-/// Another host's checkout, run by `sh -c` over ssh: a bare cache repo per fleet, the head fetched into it, a
-/// detached work tree of it at `$HOME/$7`, the shell left in it. Positional: `$1` forge url, `$2` sha, `$7` work
-/// dir (under `$HOME`), `$8` fleet, `$9` pipeline; it sets `$r` (the cache root) and `$cb` (the build cache base).
-pub fn away_checkout() -> &'static str {
+pub(crate) fn away_checkout() -> &'static str {
     r#"r="$HOME/.drover/pipelines/cache"; b="$r/repos/$8.git"; d="$HOME/$7"; cb="$r/$8/$9"
 [ -d "$b" ] || git init -q --bare "$b" || exit 1
 git -C "$b" cat-file -e "$2^{commit}" 2>/dev/null || git -C "$b" fetch -q "$1" "+refs/heads/*:refs/heads/*" || true
@@ -792,8 +742,7 @@ mkdir -p "$(dirname "$d")" && git -C "$b" worktree add -q --detach "$d" "$2" && 
 "#
 }
 
-/// Another host's checkout gone, run by `sh -c` over ssh: `$1` the work dir (under `$HOME`), `$2` the fleet.
-pub fn away_drop() -> &'static str {
+pub(crate) fn away_drop() -> &'static str {
     r#"b="$HOME/.drover/pipelines/cache/repos/$2.git"; d="$HOME/$1"
 git -C "$b" worktree remove --force "$d" 2>/dev/null; rm -rf "$d"; git -C "$b" worktree prune 2>/dev/null; true
 "#

@@ -1,0 +1,21 @@
+use crate::check;
+use crate::config::Config;
+use crate::runner::Runner;
+use crate::Ctx;
+use anyhow::Result;
+use std::io::Write;
+
+/// `drover clean`'s host-wide part after the lanes: orphan folders, the pipeline cache, strays, secrets files, remote orphans and `wip/` branches.
+pub fn host(
+    (ctx, cfg, r): (&Ctx, &Config, &dyn Runner),
+    out: &mut dyn Write,
+    fleet: Option<&str>,
+    (orphans, yes, verbose): (bool, bool, bool),
+) -> Result<()> {
+    check::orphans(ctx, cfg, out, orphans && yes)?;
+    crate::pipelines::cache::trim(ctx, cfg, r, out, !yes)?;
+    check::strays(ctx, cfg, out, yes).and_then(|()| check::secrets_files(ctx, out, yes))?;
+    check::remote_orphans(cfg, r, out, (orphans && yes, yes))?;
+    check::prune_all((ctx, cfg, r), out, fleet, (!yes, verbose))?;
+    Ok(())
+}

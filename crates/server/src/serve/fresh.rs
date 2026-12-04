@@ -173,6 +173,9 @@ impl Runner for Fresh<'_> {
     fn detach(&self, exe: &str, args: &[String], log: &std::path::Path) -> Result<u32> {
         self.r.detach(exe, args, log)
     }
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        self.r.cpu_ticks()
+    }
     fn shed(&self) -> Option<crate::shed::Shed> {
         self.r.shed()
     }

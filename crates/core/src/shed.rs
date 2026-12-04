@@ -451,6 +451,9 @@ impl Runner for With<'_> {
     fn detach(&self, exe: &str, args: &[String], log: &std::path::Path) -> Result<u32> {
         self.0.detach(exe, args, log)
     }
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        self.0.cpu_ticks()
+    }
     fn shed(&self) -> Option<Shed> {
         Some(self.1.clone())
     }

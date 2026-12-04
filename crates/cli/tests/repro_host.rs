@@ -46,6 +46,7 @@ fn place_on(c: &drover::Ctx, r: &Fake, role: &str) -> anyhow::Result<Option<drov
     let (mini, bazzite) = (FakeShed::new(), FakeShed::new());
     mini.lock().stats = fake_shed::load(90.0);
     bazzite.lock().stats = fake_shed::load(40.0);
+    common::framed(c, "bazzite", 40.0);
     let over = OverSsh {
         f: r,
         hosts: vec![("bazzite", &bazzite)],

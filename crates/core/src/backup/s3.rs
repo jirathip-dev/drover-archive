@@ -4,14 +4,8 @@ use anyhow::{bail, Result};
 use std::path::Path;
 use std::time::Duration;
 
-/// An upload or download: up to this long.
-const LIMIT: Duration = Duration::from_mins(30);
-/// A listing or delete: curl's `--max-time`, so `drover check` never waits on R2 for long.
 const QUICK_SECS: &str = "15";
-/// A listing or delete: curl's `--connect-timeout`.
 const CONNECT_SECS: &str = "5";
-/// A listing or delete: the runner's own limit, past curl's `--max-time`.
-const QUICK: Duration = Duration::from_secs(20);
 const PAGES: usize = 50;
 
 /// One listed object: its key, last-modified time (epoch seconds) and size in bytes.
@@ -46,13 +40,23 @@ impl<'a> Bucket<'a> {
     }
 
     fn curl(&self, extra: &[&str], url: &str, sha: &str) -> Result<Out> {
-        self.curl_for(extra, url, sha, LIMIT)
+        self.curl_for(
+            extra,
+            url,
+            sha,
+            Duration::from_secs(self.r.limits().backup_call_minutes * 60),
+        )
     }
 
     fn quick(&self, extra: &[&str], url: &str) -> Result<Out> {
         let mut a = vec!["--max-time", QUICK_SECS, "--connect-timeout", CONNECT_SECS];
         a.extend(extra);
-        self.curl_for(&a, url, &empty(), QUICK)
+        self.curl_for(
+            &a,
+            url,
+            &empty(),
+            Duration::from_secs(self.r.limits().backup_quick_secs),
+        )
     }
 
     fn curl_for(&self, extra: &[&str], url: &str, sha: &str, limit: Duration) -> Result<Out> {

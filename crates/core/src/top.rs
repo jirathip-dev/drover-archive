@@ -190,11 +190,7 @@ pub fn top(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<Top> {
             .unwrap_or_default()
     };
     let held = cfg.fleet.keys().filter_map(last).flat_map(acts);
-    let stats = crate::shed::stats(r, 3);
-    let busy = stats.as_ref().map_or(0.0, |s| {
-        s.now.load_per_cpu * f64::from(u32::try_from(s.now.cpus).unwrap_or(0)) * 100.0
-    });
-    let h = host::of(stats);
+    let h = host::sample(ctx, r);
     Ok(Top {
         cpu_idle: h.cpu_idle,
         idle_unknown: h.unknown.filter(|_| h.cpu_idle.is_none()),
@@ -203,7 +199,7 @@ pub fn top(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<Top> {
         heavy_max: main.and_then(|h| h.heavy_max).unwrap_or(3),
         respawns_held: held.filter(|a| a["code"] == "RESPAWN_PACED").count(),
         drover_cpu: h.own_procs.values().sum(),
-        busy_cpu: busy,
+        busy_cpu: h.busy_cpu.unwrap_or(0.0),
         lanes,
         holds: (line.iter())
             .filter(|(_, t)| t.lane.starts_with("ci:"))

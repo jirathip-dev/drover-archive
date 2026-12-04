@@ -63,7 +63,6 @@ pub trait Forge {
     fn label_create(&self, label: &str) -> Result<()>;
     fn release_sums(&self, tag: &str) -> Result<String>;
     fn release(&self, tag: &str) -> Result<Value>;
-    /// Where a host fetches asset `name` of release `tag` (`crate::release::Source`).
     fn release_asset(&self, tag: &str, name: &str) -> Result<crate::release::Source>;
 }
 

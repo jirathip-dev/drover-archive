@@ -99,7 +99,7 @@ shed terminal's tree (`terminal.procs`) with its CPU % (the CPU time it used bet
 cpu_sample_secs` apart, default 5), run time and heavy kind, and `waiting for heavy slot <kind> <age>` for each of its
 commands in line; the header gives the host's CPU idle against `min_cpu_idle`, heavy slots used of `heavy_max` and
 the respawns the last drive pass held back (`RESPAWN_PACED`), then drover's own share of the busy CPU (#1749: its
-processes' CPU % in shed's `machine.stats` against the host's load). When CPU idle stays under `min_cpu_idle` for
+processes' CPU % in shed's `machine.stats` against the host's busy CPU by its ticks). When CPU idle stays under `min_cpu_idle` for
 `[limits] overload_minutes` (default 10) in the host history, `drover check` alerts `host-overloaded` once, naming
 the 5 busiest processes and their lanes; once idle is back over the floor, the next overload alerts again.
 

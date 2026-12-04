@@ -90,12 +90,12 @@ impl Cloud {
         let i = args.iter().position(|a| a == f)?;
         args.get(i + 1).map(String::as_str)
     }
-    fn curl(&self, args: &[String], input: &str) -> anyhow::Result<Out> {
+    fn curl(&self, args: &[String], input: &str) -> Out {
         assert_eq!(Self::flag(args, "-K"), Some("-"), "{args:?}");
         assert_eq!(Self::flag(args, "--aws-sigv4"), Some("aws:amz:auto:s3"));
         assert_eq!(input, format!("user = \"{ID}:{SECRET}\"\n"));
         if let Some(body) = self.fail.lock().unwrap().clone() {
-            return Ok(out(22, &body));
+            return out(22, &body);
         }
         let url = args.last().unwrap();
         let rest = url.strip_prefix(&format!("{ENDPOINT}/{BUCKET}")).unwrap();
@@ -123,7 +123,7 @@ impl Cloud {
                     b.len()
                 );
             }
-            return Ok(out(0, &(xml + "</ListBucketResult>")));
+            return out(0, &(xml + "</ListBucketResult>"));
         }
         let key = rest.strip_prefix('/').unwrap();
         if Self::flag(args, "-X") == Some("DELETE") {
@@ -138,13 +138,13 @@ impl Cloud {
             self.put(key, &b, at);
         } else if let Some(f) = Self::flag(args, "-o") {
             let Some((b, _)) = self.objects.lock().unwrap().get(key).cloned() else {
-                return Ok(out(22, "<Error><Code>NoSuchKey</Code></Error>"));
+                return out(22, "<Error><Code>NoSuchKey</Code></Error>");
             };
             std::fs::write(f, b).unwrap();
         }
-        Ok(out(0, ""))
+        out(0, "")
     }
-    fn age(args: &[String]) -> anyhow::Result<Out> {
+    fn age(args: &[String]) -> Out {
         let (to, from) = (Self::flag(args, "-o").unwrap(), args.last().unwrap());
         let b = std::fs::read(from).unwrap();
         let b = if args[0] == "-r" {
@@ -155,9 +155,9 @@ impl Cloud {
             b.strip_prefix(b"AGE[").unwrap().strip_suffix(b"]").unwrap().to_vec()
         };
         std::fs::write(to, b).unwrap();
-        Ok(out(0, ""))
+        out(0, "")
     }
-    fn litestream(args: &[String], input: &str) -> anyhow::Result<Out> {
+    fn litestream(args: &[String], input: &str) -> Out {
         assert!(
             input.contains(&format!("export DROVER_BACKUP_SSE_C_KEY='{SSEC}'")),
             "{input}"
@@ -170,12 +170,12 @@ impl Cloud {
             let log = &args[3];
             let mut f = std::fs::OpenOptions::new().create(true).append(true).open(log).unwrap();
             std::io::Write::write_all(&mut f, b"litestream: replicating\n").unwrap();
-            return Ok(out(1, ""));
+            return out(1, "");
         }
         let (to, live) = (Self::flag(args, "-o").unwrap(), args.last().unwrap());
         let c = rusqlite::Connection::open(live).unwrap();
         c.execute("VACUUM INTO ?1", [to]).unwrap();
-        Ok(out(0, ""))
+        out(0, "")
     }
 }
 
@@ -188,12 +188,12 @@ impl Runner for Cloud {
         self.stdin.lock().unwrap().push(input.into());
         let lite = prog == "sh" && args.get(1).is_some_and(|s| s.contains("exec litestream"));
         match prog {
-            "curl" => self.curl(args, input),
+            "curl" => Ok(self.curl(args, input)),
             "age" if args[0] == "--version" => Ok(out(0, "v1.2.1\n")),
-            "age" => Self::age(args),
+            "age" => Ok(Self::age(args)),
             "litestream" => Ok(out(0, "v0.5.19\n")),
             "pkill" => Ok(out(1, "")),
-            _ if lite => Self::litestream(args, input),
+            _ if lite => Ok(Self::litestream(args, input)),
             _ => self.fake.run_in(prog, args, input),
         }
     }
@@ -205,7 +205,6 @@ impl Runner for Cloud {
     }
 }
 
-/// Real curl (against a listener that never answers); everything else as `Cloud`.
 struct Hang(Cloud);
 
 impl Runner for Hang {
@@ -217,7 +216,8 @@ impl Runner for Hang {
     }
     fn run_for(&self, prog: &str, args: &[String], input: &str, limit: std::time::Duration) -> anyhow::Result<Out> {
         if prog == "curl" {
-            self.0.calls.lock().unwrap().push(format!("curl {}", args.join(" ")));
+            let line = format!("curl {} limit={}s", args.join(" "), limit.as_secs());
+            self.0.calls.lock().unwrap().push(line);
             return drover::runner::Real.run_for(prog, args, input, limit);
         }
         self.0.run_in(prog, args, input)
@@ -430,7 +430,7 @@ fn a_snapshot_is_compressed_encrypted_uploaded_and_kept_seven_daily_and_four_wee
     let e = &kinds(&c, "backup-snapshot")[0];
     assert_eq!(e.str("key"), Some(key));
     assert_eq!(e.str("sha256"), Some(sha(&b).as_str()));
-    assert_eq!(e.val("size").as_u64(), Some(b.len() as u64));
+    assert_eq!(e.val("size").as_u64(), u64::try_from(b.len()).ok());
     assert_eq!(e.val("deleted").as_array().map(Vec::len), Some(6));
     assert_eq!(
         std::fs::read_dir(c.state.with_file_name("backup-tmp")).unwrap().count(),
@@ -738,14 +738,12 @@ fn check_gives_up_on_a_hanging_r2_and_raises_no_stale() {
     std::fs::write(&c.config, here).unwrap();
     run(&c, &r, &["backup", "install", "--no-load"]);
     let c = Ctx { now: t + 11 * 60, ..c };
-    let t0 = std::time::Instant::now();
     run(&c, &r, &["check"]);
-    let took = t0.elapsed();
-    assert!(took < std::time::Duration::from_secs(20), "check took {took:?}");
     assert!(kinds(&c, "backup-stale").is_empty(), "unreachable is not stale");
     let lists: Vec<_> = r.0.calls().into_iter().filter(|l| l.starts_with("curl ")).collect();
     assert_eq!(lists.len(), 1, "one page: {lists:?}");
     assert!(lists[0].contains("--max-time 15 --connect-timeout 5"), "{lists:?}");
+    assert!(lists[0].ends_with(" limit=20s"), "{lists:?}");
     let (code, o) = run(&c, &r, &["backup", "status"]);
     assert_eq!(code, 1, "{o}");
     assert!(o.contains("· R2 unreachable: curl ") && o.contains("exit 28"), "{o}");

@@ -31,7 +31,7 @@ pub fn refused<T>(code: &'static str, msg: impl Into<String>) -> Result<T> {
     Err(refuse(code, msg).into())
 }
 
-pub fn is_main(b: &str) -> bool {
+pub(crate) fn is_main(b: &str) -> bool {
     b == "main" || b == "master"
 }
 
@@ -944,28 +944,8 @@ pub fn merge(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
         return Ok(());
     }
     let lock = crate::drive::job::merging(ctx, cfg, r, fleet, issue)?;
-    if let Some(a) = unlogged_merge(&events, fleet, issue) {
-        let (num, head) = (a.str("pr").unwrap_or_default(), a.str("head").unwrap_or_default());
-        if a.ts + MERGE_SECS > ctx.now && !crate::action::dead(r, a) {
-            return refused("IN_FLIGHT", format!("skipped: merge of PR #{num} in flight"));
-        }
-        let d = json!({"pr": num, "head": head, "recovered": true});
-        let done = a.kind == "done" || landed(ctx, r, f, num)?;
-        if a.kind == "intent" {
-            crate::action::finish(&ctx.state, ctx.now, a, if done { "done" } else { "failed" }, d)?;
-        }
-        if done {
-            let fast = a.data.get("fast") == Some(&json!(true));
-            return merged(
-                ctx,
-                cfg,
-                r,
-                out,
-                (fleet, issue),
-                &json!({}),
-                (num, head, None, fast, None),
-            );
-        }
+    if recover(ctx, cfg, r, out, f, &events, (fleet, issue))? {
+        return Ok(());
     }
     let lane = st.as_ref().is_none_or(|s| s.lane.is_none());
     let (pr, res) = eligible(ctx, r, f, &events, (fleet, issue), st)?;
@@ -998,8 +978,43 @@ pub fn merge(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     res.or_else(fail)
 }
 
-/// Why `head` may not merge for the lane scratch it commits (`done::lane_files`), read in the forge's bare repo or
-/// the fleet's fetched clone; None when it commits none, or a GitHub fleet has no clone to read it in.
+fn recover(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    f: &Fleet,
+    events: &[Event],
+    (fleet, issue): (&str, u64),
+) -> Result<bool> {
+    let Some(a) = unlogged_merge(events, fleet, issue) else {
+        return Ok(false);
+    };
+    let (num, head) = (a.str("pr").unwrap_or_default(), a.str("head").unwrap_or_default());
+    if a.ts + MERGE_SECS > ctx.now && !crate::action::dead(r, a) {
+        return refused("IN_FLIGHT", format!("skipped: merge of PR #{num} in flight"));
+    }
+    let d = json!({"pr": num, "head": head, "recovered": true});
+    let done = a.kind == "done" || landed(ctx, r, f, num)?;
+    if a.kind == "intent" {
+        crate::action::finish(&ctx.state, ctx.now, a, if done { "done" } else { "failed" }, d)?;
+    }
+    if done {
+        let fast = a.data.get("fast") == Some(&json!(true));
+        merged(
+            ctx,
+            cfg,
+            r,
+            out,
+            (fleet, issue),
+            &json!({}),
+            (num, head, None, fast, None),
+        )?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 fn lane_hit(ctx: &Ctx, r: &dyn Runner, f: &Fleet, head: &str) -> Result<Option<String>> {
     let (dir, base) = if let Some(d) = f.forge_dir() {
         (d, f.integration.clone())
@@ -1014,8 +1029,6 @@ fn lane_hit(ctx: &Ctx, r: &dyn Runner, f: &Fleet, head: &str) -> Result<Option<S
     Ok(crate::done::lane_files(r, &dir, (&base, head))?)
 }
 
-/// The lead's lane scratch, refused before any merge as a failing premerge check is: a FAIL verdict at its head
-/// naming each path (its fix round), `premerge-failed` with code `LANE_FILE`.
 fn lane_files(
     ctx: &Ctx,
     cfg: &Config,

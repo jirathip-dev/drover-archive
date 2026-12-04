@@ -34,7 +34,7 @@ Each host starts its own lanes: `[hosts.<name>] start_max = 2` caps the lanes st
 start_max`, 2), so a clone and install burst on one host never waits on another host's starts. The main host is also
 bounded by `[limits] max_parallel_spawns` (6), and keeps one of those slots for a fix round or review. Drive picks the
 host at admission, passing over hosts whose start or working slots are full, and the spawn runs there; when every
-fitting host is full it is skipped with `SPAWN_PENDING: boat-dev-2 2/2 starting`. A host's start slots are split
+fitting host is full it is skipped with `SPAWN_PENDING: spare-2 2/2 starting`. A host's start slots are split
 between the fleets with something to start, by fleet weight. `start_release = "started"` (the default, also in
 `[limits]`) frees a start's slot once its harness is up on the host; `"confirmed"` holds it until its first prompt is
 confirmed. `spawn_pending_max_secs` stays the stale backstop: a start that has not finished by then stops counting (logged

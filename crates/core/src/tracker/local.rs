@@ -59,7 +59,6 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Issue> {
     })
 }
 
-/// gh's `updatedAt` text for a row: its time, and its revision as the fraction so two edits in one second still differ.
 fn stamp(t: u64, rev: u64) -> String {
     format!("{}.{:06}Z", crate::spawn::iso(t), rev % 1_000_000)
 }
@@ -68,14 +67,12 @@ fn time(t: u64) -> String {
     format!("{}Z", crate::spawn::iso(t))
 }
 
-/// `#12`, `12` or a url ending in `/12`: the number.
 fn number(n: &str) -> Result<u64> {
     let t = n.trim();
     let t = t.rsplit('/').next().unwrap_or(t).trim_start_matches('#');
     t.parse().map_err(|_| anyhow!("\"{n}\" is no issue number"))
 }
 
-/// Who writes through drover: the owner, as gh would show their own account.
 fn author() -> String {
     crate::config::env("USER")
         .filter(|u| !u.is_empty())
@@ -178,7 +175,6 @@ impl LocalTracker {
         })
     }
 
-    /// Change issue `n` with `f`, bumping its revision and time.
     fn change(&self, n: u64, f: impl FnOnce(&mut Issue)) -> Result<()> {
         self.db(|c| {
             let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -225,7 +221,6 @@ impl LocalTracker {
         self.change(n, |_| {})
     }
 
-    /// Issue `i` in gh's `issue view --json` shape, every field.
     fn full(&self, i: &Issue) -> Result<Value> {
         let comments: Vec<Value> = (self.comments(i.number)?.iter())
             .map(|m| {
@@ -242,7 +237,6 @@ impl LocalTracker {
         )
     }
 
-    /// `full`, only `fields` (gh's `--json a,b`) kept; an unknown one is null.
     fn pick(&self, i: &Issue, fields: &str) -> Result<Value> {
         let all = self.full(i)?;
         let m: Map<String, Value> = (fields.split(',').map(str::trim).filter(|f| !f.is_empty()))
@@ -252,7 +246,6 @@ impl LocalTracker {
     }
 }
 
-/// The fleet's next free `#N`: `start` or above, past every issue and every local PR (one numbering, as GitHub's).
 pub(crate) fn next(c: &Connection, fleet: &str, start: u64) -> Result<u64> {
     let q = "SELECT MAX(n) FROM (SELECT number AS n FROM issues WHERE fleet = ?1 UNION ALL \
         SELECT number FROM prs WHERE fleet = ?1)";

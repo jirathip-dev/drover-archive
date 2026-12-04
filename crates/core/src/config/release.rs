@@ -1,11 +1,8 @@
-//! `[fleet.<n>] release`: who builds and serves a fleet's releases (slice 1 step 8, docs/releases.md).
 use super::{Fleet, ForgeKind};
 use anyhow::{bail, Result};
 use serde::Deserialize;
 use std::path::PathBuf;
 
-/// `github`: GitHub Actions builds and GitHub releases serve; `local`: the fleet's `release` pipeline builds on our
-/// hosts and the forge's releases folder serves; `mirror`: drover only tags main, the mirror's own pipeline builds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ReleaseKind {
@@ -34,15 +31,12 @@ impl Fleet {
         })
     }
 
-    /// A `local` forge's releases folder for this fleet: `<forge_path's parent>/releases/<fleet>`.
-    pub fn releases_dir(&self) -> Option<PathBuf> {
+    pub(crate) fn releases_dir(&self) -> Option<PathBuf> {
         let d = self.forge_dir()?;
         Some(d.parent()?.join("releases").join(&self.name))
     }
 }
 
-/// Fleet `name`'s `release` against its forge: `github` needs GitHub's, `local` and `mirror` a local one, `mirror` a
-/// mirror as well.
 pub(super) fn check(name: &str, f: &Fleet) -> Result<()> {
     let mode = f.release_mode();
     match (f.forge, mode) {

@@ -1,4 +1,5 @@
 mod common;
+use common::g as git;
 use common::*;
 use drover::events::{append, fold, read, Event};
 use serde_json::json;
@@ -917,7 +918,6 @@ fn pass_with_follow_ups(d: &std::path::Path, c: &drover::Ctx) {
     .unwrap();
 }
 
-/// Real git (a tempdir origin and the fleet's clone of it), the fake for everything else.
 struct Git<'a>(&'a Fake);
 
 impl drover::runner::Runner for Git<'_> {
@@ -944,29 +944,6 @@ impl drover::runner::Runner for Git<'_> {
     }
 }
 
-fn git(dir: &std::path::Path, args: &[&str]) -> String {
-    let o = std::process::Command::new("git")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "init.defaultBranch=staging",
-            "-C",
-        ])
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        o.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
-}
-
 #[test]
 fn a_github_fleets_pr_that_commits_a_lane_file_is_refused_before_gh_merges_it() {
     let d = tmpdir("merge-lane-file");
@@ -982,7 +959,6 @@ fn a_github_fleets_pr_that_commits_a_lane_file_is_refused_before_gh_merges_it() 
     std::fs::create_dir_all(seed.join("pkg/.claude")).unwrap();
     std::fs::write(seed.join("pkg/.claude/settings.local.json"), "{}\n").unwrap();
     std::fs::write(seed.join("a.rs"), "two\n").unwrap();
-    // Forced: a global gitignore may list it (as Claude Code's own advice has it).
     git(&seed, &["add", "-A", "-f"]);
     git(&seed, &["commit", "-qm", "meter"]);
     git(&seed, &["push", "-q", "origin", "issue-12"]);
