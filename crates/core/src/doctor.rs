@@ -451,7 +451,12 @@ fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
         let bad = host_rows(ctx, cfg, &on, &tags, &home);
         let h = crate::providers::lanes().filter_map(|h| h.health_check());
         let logins: String = h.map(|c| format!("{}, ", c.0)).collect();
-        let ok = format!("✓ host {name} — git, gh, {logins}drover {}, shed", crate::VERSION);
+        let gh = if crate::hosts::github_on(cfg, &tags) {
+            "gh, "
+        } else {
+            ""
+        };
+        let ok = format!("✓ host {name} — git, {gh}{logins}drover {}, shed", crate::VERSION);
         let at = |w: &String| w.replacen(' ', &format!(" host {name} "), 1);
         let shed = on.shed().filter(|_| !bad.iter().any(|w| w.contains(" shed")));
         rows.extend(bad.iter().map(at));

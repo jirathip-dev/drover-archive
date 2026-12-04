@@ -1,4 +1,4 @@
-use crate::config::{expand, set_in, write_atomic, Config, Fleet, HostCfg};
+use crate::config::{expand, set_in, write_atomic, Config, Fleet, ForgeKind, HostCfg};
 use crate::events::{age, append, emit, fold, last_spawn, open_asks, working, Event, IssueState, Json};
 use crate::flow::facts;
 use crate::gate::refused;
@@ -1170,8 +1170,7 @@ fn at(ctx: &Ctx, cfg: &Config, f: &Fleet, r: &dyn Runner, (name, machine): (&str
         [one] => one.clone(),
         _ => crate::roots::pick(cfg, pre.0, &on, name, &roots, pre.1),
     };
-    let reach = format!("can't reach {}:", f.repo);
-    let sick = (seen.health.iter()).find(|w| w.starts_with('✗') && (!w.starts_with("✗ git ") || w.contains(&reach)));
+    let sick = (seen.health.iter()).find(|w| blocks(f, machine.is_some(), w));
     let mut full = false;
     let (hs, refusal) = match crate::session::live_on(&on) {
         Err(_) => (Host::default(), Some(("HOST_OFFLINE", "unreachable".to_string()))),
@@ -1207,19 +1206,64 @@ pub fn under(p: &str, home: Option<&str>) -> PathBuf {
     }
 }
 
+/// What a fleet's lanes on a host clone from, as its health row names it: the GitHub repo, or a `local` forge's
+/// remote (`forge_path` on the main host, `forge_url` on another; `remote`).
+fn reach(f: &Fleet, remote: bool) -> String {
+    match f.forge {
+        ForgeKind::Github => f.repo.clone(),
+        ForgeKind::Local => f
+            .forge_origin(remote)
+            .unwrap_or_else(|| "its forge (no forge_url)".into()),
+    }
+}
+
+/// The `✗` row a missing `gh` login gives.
+fn gh_row(w: &str) -> bool {
+    w.starts_with(&format!("✗ {} — ", crate::forge::gh::CLI))
+}
+
+/// Whether health row `w` keeps fleet `f`'s lanes off its host: any `✗` but another fleet's git row, and a missing
+/// gh login only for a GitHub-forge fleet.
+fn blocks(f: &Fleet, remote: bool, w: &str) -> bool {
+    let reach = format!("can't reach {}:", reach(f, remote));
+    let github = f.forge == ForgeKind::Github;
+    w.starts_with('✗') && (!w.starts_with("✗ git ") || w.contains(&reach)) && (github || !gh_row(w))
+}
+
+/// The fleets whose lanes a host with probed `tags` can take.
+fn fleets_on<'a>(cfg: &'a Config, tags: &'a [String]) -> impl Iterator<Item = (&'a String, &'a Fleet)> {
+    cfg.fleet.iter().filter(|f| f.1.needs.iter().all(|t| tags.contains(t)))
+}
+
+/// Whether a host with probed `tags` takes a GitHub-forge fleet's lanes (it then needs a gh login).
+pub fn github_on(cfg: &Config, tags: &[String]) -> bool {
+    fleets_on(cfg, tags).any(|f| f.1.forge == ForgeKind::Github)
+}
+
 pub fn health(ctx: &Ctx, cfg: &Config, on: &On, tags: &[String], home: &str) -> Vec<String> {
     let mut bad = vec![];
     let mut fail = |pass: bool, row: String| bad.extend((!pass).then_some(row));
-    for (name, f) in cfg.fleet.iter().filter(|f| f.1.needs.iter().all(|t| tags.contains(t))) {
-        let url = format!("https://github.com/{}.git", f.repo);
-        let fix = "add the host's SSH key to GitHub and set `git config --global url.git@github.com:.insteadOf https://github.com/`";
-        let o = on.run("git", &argv(&["ls-remote", &url, "HEAD"])).ok();
+    let remote = on.machine.is_some();
+    for (name, f) in fleets_on(cfg, tags) {
+        let (url, fix) = match f.forge {
+            ForgeKind::Github => (
+                Some(format!("https://github.com/{}.git", f.repo)),
+                "add the host's SSH key to GitHub and set `git config --global url.git@github.com:.insteadOf https://github.com/`".to_string(),
+            ),
+            ForgeKind::Local if remote => (
+                f.forge_origin(true),
+                "let the host ssh to the main host's forge (forge_url), or set forge_url in fleet.toml".into(),
+            ),
+            ForgeKind::Local => (f.forge_origin(false), format!("drover forge init {name}")),
+        };
+        let o = url.and_then(|u| on.run("git", &argv(&["ls-remote", &u, "HEAD"])).ok());
         let first = o.as_ref().and_then(|o| o.stderr.lines().next()).unwrap_or("no stderr");
-        let line = format!("✗ git {name} — can't reach {}: {first} → {fix}", f.repo);
+        let line = format!("✗ git {name} — can't reach {}: {first} → {fix}", reach(f, remote));
         fail(o.is_some_and(|o| o.code == 0), line);
     }
     let gh = format!("ssh {} gh auth login", on.machine.unwrap_or_default());
-    let mut logins = vec![(crate::forge::gh::CLI, "gh auth status", gh.as_str())];
+    let github = github_on(cfg, tags).then_some((crate::forge::gh::CLI, "gh auth status", gh.as_str()));
+    let mut logins: Vec<_> = github.into_iter().collect();
     logins.extend(providers::lanes().filter_map(|h| h.health_check()));
     for (tool, c, fix) in logins {
         fail(
