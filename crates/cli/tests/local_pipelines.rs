@@ -944,9 +944,15 @@ fn a_run_at_an_unmerged_sha_or_from_a_head_never_gets_secrets() {
     assert!(!log.contains("got:") && !log.contains(value), "{log}");
 
     let staging = g(&w.adm, &["rev-parse", "origin/staging"]);
-    let forged = runs::queue(&w.c, "sendmeter", "deploy", ("head", &staging, ""))
-        .unwrap()
-        .unwrap();
+    let forged = runs::queue(
+        &w.c,
+        "sendmeter",
+        "deploy",
+        ("head", &staging, ""),
+        &runs::Key::default(),
+    )
+    .unwrap()
+    .unwrap();
     let (code, out) = go(&w, &r, forged);
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("a `head` run runs the PR's own code"), "{out}");
@@ -1006,4 +1012,240 @@ fn kept_files_of_a_step_on_another_host_come_back_and_show_lists_them() {
         .map(|d| d.flatten().collect())
         .unwrap_or_default();
     assert!(left.is_empty(), "its checkout there is gone: {left:?}");
+}
+
+fn forge(w: &World) -> PathBuf {
+    w.adm.parent().unwrap().join("forge/sendmeter.git")
+}
+
+fn worktrees(w: &World) -> String {
+    g(&forge(w), &["worktree", "list", "--porcelain"])
+}
+
+#[test]
+fn a_runs_checkout_is_a_worktree_of_the_bare_repo_gone_after_and_after_a_crash() {
+    let w = world("pl-worktree");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let toml = "on = [\"card\"]\n[[step]]\nname = \"look\"\nheavy = false\n\
+        run = \"git worktree list --porcelain; echo here=$(pwd -P)\"\n";
+    pipeline(&w, "look", toml);
+    let (id, code, out) = started(&w, &r, "look");
+    assert_eq!(code, 0, "{out}");
+    let run0 = runs::get(&w.c, id).unwrap().unwrap();
+    let scratch = drover::pipelines::scratch(&w.c, &run0);
+    let name = scratch.file_name().unwrap().to_string_lossy().to_string();
+    let log = std::fs::read_to_string(&runs::steps(&w.c, id).unwrap()[0].log_path).unwrap();
+    assert!(log.contains("bare") && log.contains("detached"), "{log}");
+    assert!(
+        log.lines().any(|l| l.starts_with("worktree ") && l.ends_with(&name)),
+        "a worktree of the bare repo while it runs: {log}"
+    );
+    assert!(log.contains("here=") && log.contains(&name), "{log}");
+    let calls = fake.calls.borrow().clone();
+    assert!(!calls.iter().any(|c| c.contains(" clone ")), "never a clone: {calls:?}");
+    assert!(!worktrees(&w).contains(&name), "{}", worktrees(&w));
+    assert!(!scratch.exists());
+
+    assert_eq!(run(&w.c, &r, &["pipeline", "start", "sendmeter", "look"]).0, 0);
+    let id = all(&w, Some("look"))[0].id;
+    pass(&w, &r);
+    let crashed = runs::get(&w.c, id).unwrap().unwrap();
+    let scratch = drover::pipelines::scratch(&w.c, &crashed);
+    let at = scratch.to_string_lossy().to_string();
+    g(&forge(&w), &["worktree", "add", "-q", "--detach", &at, &crashed.sha]);
+    assert!(worktrees(&w).contains(&at));
+    let c = rusqlite::Connection::open(w.c.state.with_file_name("state.db")).unwrap();
+    c.execute("UPDATE pipeline_runs SET pid = 999999 WHERE id = ?1", [id])
+        .unwrap();
+    let out = pass(&w, &r);
+    assert!(out.contains("queued again: its run (pid 999999) is gone"), "{out}");
+    assert!(!worktrees(&w).contains(&at), "pruned: {}", worktrees(&w));
+    assert!(!scratch.exists());
+}
+
+fn amend(w: &World, msg: &str) -> String {
+    g(&w.work, &["commit", "-q", "--amend", "--allow-empty", "-m", msg]);
+    g(&w.work, &["push", "-q", "-f", "origin", "issue-2300"]);
+    let head = g(&w.work, &["rev-parse", "HEAD"]);
+    let d = json!({"state": "done", "why": "", "role": "impl", "sha": head});
+    append(&w.c.state, &Event::new(w.c.now, "sendmeter", Some(2300), "turn-end", d)).unwrap();
+    head
+}
+
+fn check_at(w: &World, r: &Host, head: &str) -> (i32, String) {
+    run(&w.c, r, &["forge", "check", "sendmeter", head])
+}
+
+#[test]
+fn a_head_with_a_green_heads_tree_reuses_it_and_a_red_one_rerun_or_changed_file_runs() {
+    let w = world("pl-reuse");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    pipeline(
+        &w,
+        "gated",
+        "on = [\"head\"]\n[[step]]\nname = \"ok\"\nrun = \"true\"\nheavy = false\napprove = true\n",
+    );
+    let green = opened(&w, &r, &[("check.sh", "#!/bin/sh\necho all gates green\n")]);
+    pass(&w, &r);
+    assert_eq!(check_at(&w, &r, &green).0, 0);
+    let first = runs::at(&w.c, "sendmeter", "check", &green).unwrap().unwrap();
+    assert_eq!(first.state, "success");
+    let db = rusqlite::Connection::open(w.c.state.with_file_name("state.db")).unwrap();
+    db.execute(
+        "UPDATE pipeline_runs SET state = 'success' WHERE pipeline = 'gated'",
+        [],
+    )
+    .unwrap();
+    let starts = r.starts().len();
+
+    let same = amend(&w, "same tree, new sha");
+    assert_ne!(same, green);
+    let out = pass(&w, &r);
+    assert!(
+        out.contains("check gates at") && out.contains(&format!("reused green run {}", first.id)),
+        "{out}"
+    );
+    let reused = runs::at(&w.c, "sendmeter", "check", &same).unwrap().unwrap();
+    assert_eq!(
+        (reused.state.as_str(), reused.reused_from, reused.tree.as_str()),
+        ("reused", Some(first.id), first.tree.as_str())
+    );
+    assert_ne!(reused.tree, "");
+    let gated = all(&w, Some("gated"));
+    assert_eq!(
+        (gated[0].sha.as_str(), gated[0].reused_from),
+        (same.as_str(), None),
+        "an approve step is never reused"
+    );
+    assert_eq!(r.starts().len(), starts + 1, "only gated started: {out}");
+    let rollup = checks::rollup(&w.c, "sendmeter", &same).unwrap();
+    assert_eq!(
+        (&rollup[0]["name"], &rollup[0]["conclusion"]),
+        (&json!("gates"), &json!("SUCCESS"))
+    );
+    let (code, out) = run(&w.c, &r, &["pr", "sendmeter", "2300"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains(&format!("check gates success (reused run {}, same tree)", first.id)),
+        "{out}"
+    );
+
+    assert_eq!(
+        run(&w.c, &r, &["pipeline", "rerun", "sendmeter", &reused.id.to_string()]).0,
+        0
+    );
+    let starts = r.starts().len();
+    pass(&w, &r);
+    assert_eq!(r.starts().len(), starts + 1, "rerun always runs");
+    assert_eq!(
+        r.starts().last().unwrap(),
+        &["forge", "check", "sendmeter", same.as_str()]
+    );
+    assert_eq!(check_at(&w, &r, &same).0, 0);
+    assert_eq!(runs::get(&w.c, reused.id).unwrap().unwrap().reused_from, None);
+
+    std::fs::write(w.work.join("check.sh"), "#!/bin/sh\necho red\nexit 1\n").unwrap();
+    g(&w.work, &["add", "-A"]);
+    let red = amend(&w, "red");
+    pass(&w, &r);
+    assert_eq!(check_at(&w, &r, &red).0, 1);
+    let red_again = amend(&w, "red, same tree");
+    let starts = r.starts().len();
+    let out = pass(&w, &r);
+    assert!(!out.contains("reused green run"), "{out}");
+    assert_eq!(
+        runs::at(&w.c, "sendmeter", "check", &red_again).unwrap().unwrap().state,
+        "running"
+    );
+    assert_eq!(
+        r.starts().len(),
+        starts + 2,
+        "a red tree runs again (check and gated): {out}"
+    );
+
+    pipeline(
+        &w,
+        "check",
+        "on = [\"head\"]\n[[step]]\nname = \"gates\"\nrun = \"./check.sh && echo v2\"\n",
+    );
+    g(&w.work, &["reset", "-q", "--hard", &green]);
+    let back = amend(&w, "the green tree again, a new check.toml");
+    assert_eq!(
+        g(&w.work, &["rev-parse", "HEAD^{tree}"]),
+        g(&w.work, &["rev-parse", &format!("{green}^{{tree}}")])
+    );
+    let out = pass(&w, &r);
+    assert!(!out.contains("reused green run"), "a changed pipeline file runs: {out}");
+    assert_eq!(
+        runs::at(&w.c, "sendmeter", "check", &back)
+            .unwrap()
+            .unwrap()
+            .reused_from,
+        None
+    );
+}
+
+fn cache_of(log: &str) -> PathBuf {
+    let l = log.lines().find_map(|l| l.strip_prefix("# drover cache ")).unwrap();
+    PathBuf::from(l)
+}
+
+#[test]
+fn build_caches_are_per_lockfile_and_never_shared_by_two_runs_at_once() {
+    let w = world("pl-cache");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    commit_on(&w, "staging", &[("Cargo.lock", "# lock v1\n")]);
+    let toml = "on = [\"card\"]\n[[step]]\nname = \"b\"\nheavy = false\nrun = 'echo \"target=$CARGO_TARGET_DIR\"'\n";
+    pipeline(&w, "build", toml);
+    let log_of = |id: u64| std::fs::read_to_string(&runs::steps(&w.c, id).unwrap()[0].log_path).unwrap();
+    let (id, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    let one = cache_of(&log_of(id));
+    let sum = Command::new("shasum")
+        .args(["-a", "256"])
+        .arg(w.adm.join("Cargo.lock"))
+        .output()
+        .unwrap();
+    let sum = String::from_utf8_lossy(&sum.stdout)
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string();
+    let root = drover::pipelines::cache_root(&w.c).join("sendmeter/build");
+    assert_eq!(one, root.join(&sum), "{}", log_of(id));
+    assert!(log_of(id).contains(&format!("target={}/target", one.display())));
+    assert!(!one.with_extension("lock").exists(), "its lock is released at the end");
+
+    let held = PathBuf::from(format!("{}.lock", one.display()));
+    std::fs::create_dir_all(&held).unwrap();
+    std::fs::write(held.join("pid"), std::process::id().to_string()).unwrap();
+    let (id, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    let two = cache_of(&log_of(id));
+    assert_eq!(two, root.join(format!("{sum}-1")), "a folder in use is never shared");
+    std::fs::remove_dir_all(&held).unwrap();
+
+    let (id, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        cache_of(&log_of(id)),
+        one,
+        "the same lockfile reuses the folder once free"
+    );
+
+    std::fs::create_dir_all(&held).unwrap();
+    std::fs::write(held.join("pid"), "999999").unwrap();
+    let (id, _, _) = started(&w, &r, "build");
+    assert_eq!(cache_of(&log_of(id)), one, "a dead run's lock is taken over");
+
+    commit_on(&w, "staging", &[("Cargo.lock", "# lock v2\n")]);
+    let (id, _, _) = started(&w, &r, "build");
+    let three = cache_of(&log_of(id));
+    assert!(
+        three.starts_with(&root) && three != one && !three.ends_with("-1"),
+        "{three:?}"
+    );
 }

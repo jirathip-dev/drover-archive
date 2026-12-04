@@ -10,7 +10,7 @@ pub const ACTIVE: [&str; 3] = ["queued", "running", "waiting-approval"];
 
 const RUN: &str =
     "id, fleet, pipeline, trig, sha, at_ref, state, queued_at, started_at, finished_at, host, pid, attempt, \
-    resolved, why";
+    resolved, why, tree, spec_id, reused_from";
 const STEP: &str =
     "run_id, idx, name, state, exit_code, log_path, kept_dir, started_at, finished_at, approved, card, spec";
 
@@ -33,6 +33,9 @@ pub struct Run {
     pub attempt: u32,
     pub resolved: bool,
     pub why: String,
+    pub tree: String,
+    pub spec_id: String,
+    pub reused_from: Option<u64>,
 }
 
 /// One step of a run: its state, exit code, log, kept-files folder and, while it waits, its run card.
@@ -76,6 +79,9 @@ fn run_row(r: &rusqlite::Row) -> rusqlite::Result<Run> {
         attempt: r.get(12)?,
         resolved: r.get(13)?,
         why: r.get(14)?,
+        tree: r.get(15)?,
+        spec_id: r.get(16)?,
+        reused_from: r.get(17)?,
     })
 }
 
@@ -200,6 +206,7 @@ pub fn queue(
     fleet: &str,
     pipeline: &str,
     (trigger, sha, at_ref): (&str, &str, &str),
+    key: &Key,
 ) -> Result<Option<u64>> {
     let sha = sha.trim().to_lowercase();
     if sha.is_empty() {
@@ -214,22 +221,50 @@ pub fn queue(
         if n > 0 {
             return Ok(None);
         }
-        let q = "INSERT INTO pipeline_runs (fleet, pipeline, trig, sha, at_ref, state, queued_at) \
-            VALUES (?1, ?2, ?3, ?4, ?5, 'queued', ?6)";
-        tx.execute(q, params![fleet, pipeline, trigger, sha, at_ref, ctx.now])?;
+        let green: Option<u64> = if key.reuse && !key.tree.is_empty() && !key.spec.is_empty() {
+            let q = "SELECT id FROM pipeline_runs WHERE fleet = ?1 AND pipeline = ?2 AND tree = ?3 AND spec_id = ?4 \
+                AND state = 'success' ORDER BY id DESC LIMIT 1";
+            tx.query_row(q, params![fleet, pipeline, key.tree, key.spec], |r| r.get(0))
+                .optional()?
+        } else {
+            None
+        };
+        if let Some(from) = green {
+            let why = format!("reused run {from}: same tree {:.7} and pipeline file", key.tree);
+            let q = "INSERT INTO pipeline_runs (fleet, pipeline, trig, sha, at_ref, state, queued_at, started_at, \
+                finished_at, resolved, why, tree, spec_id, reused_from) \
+                VALUES (?1, ?2, ?3, ?4, ?5, 'reused', ?6, ?6, ?6, 1, ?7, ?8, ?9, ?10)";
+            let p = params![fleet, pipeline, trigger, sha, at_ref, ctx.now, why, key.tree, key.spec, from];
+            tx.execute(q, p)?;
+        } else {
+            let q = "INSERT INTO pipeline_runs (fleet, pipeline, trig, sha, at_ref, state, queued_at, tree, spec_id) \
+                VALUES (?1, ?2, ?3, ?4, ?5, 'queued', ?6, ?7, ?8)";
+            tx.execute(
+                q,
+                params![fleet, pipeline, trigger, sha, at_ref, ctx.now, key.tree, key.spec],
+            )?;
+        }
         let id = tx.last_insert_rowid();
         tx.commit()?;
         Ok(Some(u64::try_from(id)?))
     })
 }
 
+/// A run's key beside its sha: its tree, its steps' id (`Spec::id`), and whether a green run of both may stand in.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Key<'a> {
+    pub tree: &'a str,
+    pub spec: &'a str,
+    pub reuse: bool,
+}
+
 /// Give unresolved run `id` its steps, each with its log and kept-files folder; false when it has them already.
-pub fn resolve(ctx: &Ctx, id: u64, steps: &[(Step, PathBuf, PathBuf)]) -> Result<bool> {
+pub fn resolve(ctx: &Ctx, (id, spec): (u64, &str), steps: &[(Step, PathBuf, PathBuf)]) -> Result<bool> {
     db(ctx, |c| {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if tx.execute(
-            "UPDATE pipeline_runs SET resolved = 1 WHERE id = ?1 AND resolved = 0",
-            [id],
+            "UPDATE pipeline_runs SET resolved = 1, spec_id = ?2 WHERE id = ?1 AND resolved = 0",
+            params![id, spec],
         )? == 0
         {
             return Ok(false);
@@ -392,7 +427,7 @@ pub fn rerun(ctx: &Ctx, id: u64) -> Result<bool> {
     db(ctx, |c| {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let q = "UPDATE pipeline_runs SET state = 'queued', queued_at = ?2, started_at = NULL, finished_at = NULL, \
-            host = NULL, pid = 0, attempt = attempt + 1, resolved = 0, why = '' WHERE id = ?1";
+            host = NULL, pid = 0, attempt = attempt + 1, resolved = 0, why = '', reused_from = NULL WHERE id = ?1";
         let n = tx.execute(q, params![id, ctx.now])?;
         tx.execute("DELETE FROM pipeline_steps WHERE run_id = ?1", [id])?;
         tx.commit()?;

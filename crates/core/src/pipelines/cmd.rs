@@ -209,7 +209,12 @@ fn show(ctx: &Ctx, out: &mut dyn Write, fleet: &str, id: u64, json: bool) -> Res
         return Ok(0);
     }
     writeln!(out, "{}", line(&run))?;
-    if steps.is_empty() {
+    if let (true, Some(n)) = (steps.is_empty(), run.reused_from) {
+        writeln!(
+            out,
+            "  (nothing ran: run {n}'s green result stands, the same tree and pipeline file)"
+        )?;
+    } else if steps.is_empty() {
         writeln!(
             out,
             "  (its steps are read from the integration head when drive claims it)"

@@ -5,15 +5,54 @@ pub mod spec;
 pub mod trigger;
 
 use crate::config::{Config, Fleet};
+use crate::runner::{ok, Runner};
 use crate::Ctx;
 use anyhow::Result;
 use runs::Run;
 use spec::{Loaded, CHECK, DIR, GATES};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Where fleet `f`'s code is: the local forge's bare repo while it exists; None on a GitHub fleet.
 pub fn home(f: &Fleet) -> Option<PathBuf> {
     f.forge_dir().filter(|d| d.exists())
+}
+
+/// Where `run`'s checkout (a detached worktree of the bare repo) is while it runs.
+pub fn scratch(ctx: &Ctx, run: &Run) -> PathBuf {
+    if run.pipeline == CHECK {
+        ctx.state.with_file_name(format!("check-{}-{:.12}", run.fleet, run.sha))
+    } else {
+        ctx.state.with_file_name(format!("pipeline-{}-{}", run.fleet, run.id))
+    }
+}
+
+/// This host's build caches: `<cache>/<fleet>/<pipeline>/<lockfiles' sha256>`, one run at a time in each.
+pub fn cache_root(ctx: &Ctx) -> PathBuf {
+    ctx.state.with_file_name("pipelines").join("cache")
+}
+
+/// The tree id of `sha` in `home` (empty when git cannot tell).
+pub fn tree(r: &dyn Runner, home: &Path, sha: &str) -> String {
+    let d = home.to_string_lossy();
+    let at = format!("{}^{{tree}}", sha.trim());
+    ok(r, "git", &["-C", d.as_ref(), "rev-parse", "--verify", "-q", &at])
+        .map(|t| t.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// Checkout `dir` gone: its worktree removed from `home`, the folder too, and stale worktree entries pruned.
+pub fn drop_checkout(r: &dyn Runner, home: &Path, dir: &Path) {
+    let (h, d) = (home.to_string_lossy(), dir.to_string_lossy());
+    if dir.exists() {
+        ok(
+            r,
+            "git",
+            &["-C", h.as_ref(), "worktree", "remove", "--force", d.as_ref()],
+        )
+        .ok();
+        std::fs::remove_dir_all(dir).ok();
+    }
+    ok(r, "git", &["-C", h.as_ref(), "worktree", "prune"]).ok();
 }
 
 /// Step `step`'s log and kept-files folder: a check's under `checks/`, any other run's under `pipelines/<fleet>/<id>/`.
@@ -82,7 +121,7 @@ pub fn resolve(ctx: &Ctx, f: &Fleet, loaded: &Loaded, run: &Run) -> Result<bool>
                 (st.clone(), log, kept)
             })
             .collect();
-        runs::resolve(ctx, run.id, &steps)?;
+        runs::resolve(ctx, (run.id, &s.id()), &steps)?;
         return Ok(true);
     }
     let file = format!("{DIR}/{}.toml", run.pipeline);

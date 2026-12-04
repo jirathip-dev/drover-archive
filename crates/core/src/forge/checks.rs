@@ -30,6 +30,7 @@ pub struct Check {
     /// The host it runs (ran) on, and its run's pid there (0 until the run takes it).
     pub host: Option<String>,
     pub pid: u32,
+    pub reused_from: Option<u64>,
 }
 
 fn time(t: u64) -> String {
@@ -43,7 +44,7 @@ fn entry(name: &str, state: &str, (started, finished): (Option<u64>, Option<u64>
         _ => "COMPLETED",
     };
     let conclusion = match state {
-        "success" => "SUCCESS",
+        "success" | "reused" => "SUCCESS",
         "failure" => "FAILURE",
         "error" => "TIMED_OUT",
         "skipped" => "SKIPPED",
@@ -58,7 +59,10 @@ fn entry(name: &str, state: &str, (started, finished): (Option<u64>, Option<u64>
 impl Check {
     /// Done: success, failure, error or cancelled.
     pub fn finished(&self) -> bool {
-        matches!(self.state.as_str(), "success" | "failure" | "error" | "cancelled")
+        matches!(
+            self.state.as_str(),
+            "success" | "reused" | "failure" | "error" | "cancelled"
+        )
     }
 
     /// The row as gh's `CheckRun` rollup entry; its `detailsUrl` is the log's path.
@@ -89,7 +93,7 @@ fn deciding(steps: &[StepRun]) -> Option<&StepRun> {
 }
 
 pub(crate) fn of_run(ctx: &Ctx, run: &Run) -> Result<Check> {
-    let steps = runs::steps(ctx, run.id)?;
+    let steps = runs::steps(ctx, run.reused_from.unwrap_or(run.id))?;
     let log = deciding(&steps).map_or_else(
         || log_path(ctx, &run.fleet, &run.sha).to_string_lossy().into_owned(),
         |s| s.log_path.clone(),
@@ -105,6 +109,7 @@ pub(crate) fn of_run(ctx: &Ctx, run: &Run) -> Result<Check> {
         log_path: log,
         host: run.host.clone(),
         pid: run.pid,
+        reused_from: run.reused_from,
     })
 }
 
@@ -130,7 +135,10 @@ pub fn rollup(ctx: &Ctx, fleet: &str, sha: &str) -> Result<Vec<Value>> {
         return Ok(vec![]);
     };
     let mut all = vec![of_run(ctx, &run)?.rollup()];
-    for s in runs::steps(ctx, run.id)?.iter().filter(|s| s.name != NAME) {
+    for s in runs::steps(ctx, run.reused_from.unwrap_or(run.id))?
+        .iter()
+        .filter(|s| s.name != NAME)
+    {
         all.push(entry(&s.name, &s.state, (s.started_at, s.finished_at), &s.log_path));
     }
     Ok(all)
@@ -138,7 +146,7 @@ pub fn rollup(ctx: &Ctx, fleet: &str, sha: &str) -> Result<Vec<Value>> {
 
 /// Queue the check of `fleet` at `sha` once: false when the head has one already (once per head).
 pub fn queue(ctx: &Ctx, fleet: &str, sha: &str) -> Result<bool> {
-    Ok(runs::queue(ctx, fleet, CHECK, ("head", sha, ""))?.is_some())
+    Ok(runs::queue(ctx, fleet, CHECK, ("head", sha, ""), &runs::Key::default())?.is_some())
 }
 
 /// `rerun`: the check at `sha` queued again from its first step; queued when the head has none.
@@ -195,10 +203,15 @@ pub fn lines(ctx: &Ctx, f: &Fleet, pr: &Value) -> Vec<String> {
         return vec![];
     }
     match get(ctx, &f.name, head).ok().flatten() {
-        Some(c) => vec![format!(
-            "check {} {} at {:.7} · log {}",
-            c.name, c.state, c.head_sha, c.log_path
-        )],
+        Some(c) => {
+            let state = c
+                .reused_from
+                .map_or_else(|| c.state.clone(), |n| format!("success (reused run {n}, same tree)"));
+            vec![format!(
+                "check {} {state} at {:.7} · log {}",
+                c.name, c.head_sha, c.log_path
+            )]
+        }
         None if !head.is_empty() => vec![format!(
             "check {NAME}: none at {head:.7} (queued after a passed turn done)"
         )],

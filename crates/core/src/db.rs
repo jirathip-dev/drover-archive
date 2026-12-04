@@ -233,6 +233,22 @@ fn upgrade(c: &mut Connection, state: &Path) -> Result<()> {
         tx.pragma_update(None, "user_version", 6)?;
         tx.commit()?;
     }
+    if version(c)? < 7 {
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for (col, ty) in [
+            ("tree", "TEXT NOT NULL DEFAULT ''"),
+            ("spec_id", "TEXT NOT NULL DEFAULT ''"),
+            ("reused_from", "INTEGER"),
+        ] {
+            let q = "SELECT COUNT(*) FROM pragma_table_info('pipeline_runs') WHERE name = ?1";
+            if tx.query_row(q, [col], |r| r.get::<_, u64>(0))? == 0 {
+                tx.execute_batch(&format!("ALTER TABLE pipeline_runs ADD COLUMN {col} {ty}"))?;
+            }
+        }
+        tx.execute_batch("CREATE INDEX IF NOT EXISTS pipeline_runs_tree ON pipeline_runs (fleet, pipeline, tree)")?;
+        tx.pragma_update(None, "user_version", 7)?;
+        tx.commit()?;
+    }
     Ok(())
 }
 

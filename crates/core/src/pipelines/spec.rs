@@ -101,6 +101,15 @@ impl Spec {
     pub fn has(&self, on: On) -> bool {
         self.on.contains(&on)
     }
+    /// Its steps' id (sha256 of them as a run keeps them): equal ids run the same commands the same way.
+    pub fn id(&self) -> String {
+        let steps = serde_json::to_string(&self.steps).unwrap_or_default();
+        crate::devices::sha256(format!("{}\n{steps}", self.name).as_bytes())
+    }
+    /// A green run of it may stand in for a head with the same tree: none of its steps has secrets or waits for approval.
+    pub fn reusable(&self) -> bool {
+        self.steps.iter().all(|s| s.secrets.is_empty() && !s.approve)
+    }
 }
 
 /// A file that did not load: where, and why.

@@ -11,6 +11,41 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const NO_SLOT: i32 = 75;
+const CACHE: &str = r#"k=nolock; s=""
+for x in Cargo.lock package-lock.json pnpm-lock.yaml yarn.lock bun.lock go.sum Gemfile.lock Package.resolved; do
+  [ -f "$x" ] && s="$s $x"
+done
+if [ -n "$s" ]; then
+  if command -v sha256sum >/dev/null 2>&1; then k=$(cat $s | sha256sum); else k=$(cat $s | shasum -a 256); fi
+  k=${k%% *}
+fi
+mkdir -p "$cb" || exit 1
+n=0
+while :; do
+  c="$cb/$k"; [ "$n" -gt 0 ] && c="$c-$n"
+  if mkdir "$c.lock" 2>/dev/null; then echo $$ > "$c.lock/pid"; break; fi
+  p=$(cat "$c.lock/pid" 2>/dev/null)
+  if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then rm -rf "$c.lock"; continue; fi
+  n=$((n+1))
+done
+trap 'rm -rf "$c.lock"' EXIT
+mkdir -p "$c" || exit 1
+DROVER_CACHE="$c"; CARGO_TARGET_DIR="$c/target"; export DROVER_CACHE CARGO_TARGET_DIR
+"#;
+const AWAY: &str = r#"r="$HOME/.drover/pipelines/cache"; b="$r/repos/$8.git"; d="$HOME/$7"; cb="$r/$8/$9"
+[ -d "$b" ] || git init -q --bare "$b" || exit 1
+git -C "$b" cat-file -e "$2^{commit}" 2>/dev/null || git -C "$b" fetch -q "$1" "+refs/heads/*:refs/heads/*" || true
+git -C "$b" cat-file -e "$2^{commit}" 2>/dev/null || git -C "$b" fetch -q "$1" "$2" || exit 1
+git -C "$b" worktree remove --force "$d" 2>/dev/null; rm -rf "$d"; git -C "$b" worktree prune
+mkdir -p "$(dirname "$d")" && git -C "$b" worktree add -q --detach "$d" "$2" && cd "$d" || exit 1
+"#;
+const AWAY_RUN: &str = r##"echo "# drover cache $c"
+if [ -n "$3" ]; then . "$HOME/$3" && rm -f "$HOME/$3" || exit 1; fi
+if [ "$5" = 1 ]; then drover hold --wait "$6" -- sh -c "$4"; else sh -c "$4"; fi 2>&1
+"##;
+const AWAY_DROP: &str = r#"b="$HOME/.drover/pipelines/cache/repos/$2.git"; d="$HOME/$1"
+git -C "$b" worktree remove --force "$d" 2>/dev/null; rm -rf "$d"; git -C "$b" worktree prune 2>/dev/null; true
+"#;
 /// The log lines a `pipeline-failed` carries.
 pub const EVENT_LINES: usize = 20;
 
@@ -53,15 +88,20 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
         run.resolved = true;
     }
     let steps = runs::steps(ctx, id)?;
-    let scratch = if run.pipeline == CHECK {
-        ctx.state.with_file_name(format!("check-{fleet}-{:.12}", run.sha))
-    } else {
-        ctx.state.with_file_name(format!("pipeline-{fleet}-{id}"))
-    };
-    std::fs::remove_dir_all(&scratch).ok();
+    let scratch = super::scratch(ctx, &run);
+    super::drop_checkout(r, &home, &scratch);
     let (src, dst) = (home.to_string_lossy(), scratch.to_string_lossy());
-    let checkout = ok(r, "git", &["clone", "-q", "--no-checkout", src.as_ref(), dst.as_ref()])
-        .and_then(|_| ok(r, "git", &["-C", dst.as_ref(), "checkout", "-q", "--detach", &run.sha]));
+    let add = [
+        "-C",
+        src.as_ref(),
+        "worktree",
+        "add",
+        "-q",
+        "--detach",
+        dst.as_ref(),
+        &run.sha,
+    ];
+    let checkout = ok(r, "git", &add);
     let end = match checkout {
         Err(e) => {
             let why = format!("checkout of {:.7} failed: {e:#}", run.sha);
@@ -77,7 +117,7 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
         }
         Ok(_) => each(ctx, cfg, r, out, f, (&run, &steps), (&scratch, &home, &host, me))?,
     };
-    std::fs::remove_dir_all(&scratch).ok();
+    super::drop_checkout(r, &home, &scratch);
     report(ctx, cfg, out, &run, (&host, me), end)
 }
 
@@ -361,18 +401,25 @@ fn local(ctx: &Ctx, cfg: &Config, r: &dyn Runner, f: &Fleet, (run, s): (&Run, &S
         crate::hosts::quote("sh", &argv(&["-c", &s.spec.run]))
     };
     let src = if file.is_some() {
-        ". \"$2\" && rm -f \"$2\" && "
+        ". \"$2\" && rm -f \"$2\" || exit 1\n"
     } else {
         ""
     };
-    let sh = format!("cd \"$0\" && {src}exec {line} >> \"$1\" 2>&1 < /dev/null");
+    let sh = format!("cd \"$0\" || exit 1\ncb=\"$3\"\n{CACHE}echo \"# drover cache $c\" >> \"$1\"\n{src}{line} >> \"$1\" 2>&1 < /dev/null");
     let limit = limit(cfg, &s.spec, heavy.wait_minutes);
     let secret = file
         .as_ref()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
     let (d, log) = (dir.to_string_lossy(), s.log_path.as_str());
-    let o = r.run_for("sh", &argv(&["-c", &sh, d.as_ref(), log, &secret]), "", limit);
+    let cache = super::cache_root(ctx).join(&run.fleet).join(&run.pipeline);
+    let cache = cache.to_string_lossy();
+    let o = r.run_for(
+        "sh",
+        &argv(&["-c", &sh, d.as_ref(), log, &secret, cache.as_ref()]),
+        "",
+        limit,
+    );
     if let Some(p) = &file {
         std::fs::remove_file(p).ok();
     }
@@ -449,15 +496,12 @@ fn remote(ctx: &Ctx, cfg: &Config, r: &dyn Runner, f: &Fleet, (run, s): (&Run, &
     }
     let work = format!(".drover/pipelines/work/{}-{}-{}", run.fleet, run.id, s.name);
     let heavy = crate::heavy::Heavy::at(cfg, f, None);
-    let script = "d=\"$HOME/$7\" && rm -rf \"$d\" && mkdir -p \"$d\" && git clone -q --no-checkout \"$1\" \"$d\" && \
-        git -C \"$d\" checkout -q --detach \"$2\" && cd \"$d\" && \
-        { [ -z \"$3\" ] || { . \"$HOME/$3\" && rm -f \"$HOME/$3\"; }; } && \
-        if [ \"$5\" = 1 ]; then drover hold --wait \"$6\" -- sh -c \"$4\"; else sh -c \"$4\"; fi 2>&1";
+    let script = format!("{AWAY}{CACHE}{AWAY_RUN}");
     let secret = if text.is_empty() { "" } else { rel.as_str() };
     let (heavy_flag, wait) = (if s.spec.heavy { "1" } else { "0" }, heavy.wait_minutes.to_string());
     let args = argv(&[
         "-c",
-        script,
+        &script,
         "sh",
         &url,
         &run.sha,
@@ -466,6 +510,8 @@ fn remote(ctx: &Ctx, cfg: &Config, r: &dyn Runner, f: &Fleet, (run, s): (&Run, &
         heavy_flag,
         &wait,
         &work,
+        &run.fleet,
+        &run.pipeline,
     ]);
     let (prog, args) = on.wrap("sh", &args);
     let limit = limit(cfg, &s.spec, heavy.wait_minutes);
@@ -481,7 +527,7 @@ fn remote(ctx: &Ctx, cfg: &Config, r: &dyn Runner, f: &Fleet, (run, s): (&Run, &
         )
         .ok();
     }
-    ok(&on, "sh", &["-c", "rm -rf \"$HOME/$1\"", "sh", &work]).ok();
+    ok(&on, "sh", &["-c", AWAY_DROP, "sh", &work, &run.fleet]).ok();
     match o {
         Ok(o) if o.code == 0 => Ran("success", "exit 0".into(), Some(0)),
         Ok(o) if o.code == 124 => Ran(
