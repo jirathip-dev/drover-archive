@@ -86,6 +86,10 @@ goes through a trait method. A test fails the build on any `"gh"` string outside
   finished site to the GitLab mirror's `pages` branch, whose one-job `.gitlab-ci.yml` serves it on GitLab Pages;
   no new token, the demo URL moves from github.io to gitlab.io) now; provider CLIs (Cloudflare, Vercel) only when a repo needs one,
   their token and cost being the owner's call.
+- Owner decision (learnings from t326, 2026-12-04): runs are keyed by tree as well as sha: a head whose tree id
+  matches a green run of the same pipeline file reuses it (no-op rebase, empty update round, same merge result);
+  red is never reused. A run's checkout is a `git worktree add --detach` of the forge's bare repo, removed after,
+  never a clone. Build caches are per host keyed by the lockfile hash, never a target dir shared by concurrent runs.
 
 ### 5. Config (new fleet.toml keys)
 
@@ -167,7 +171,8 @@ Synergy repo work, filed and run on the synergy fleet, not drover code:
 ## Out of scope (later issues)
 
 Forgejo adapter, MCP door and cooee plugin removal (#2234), typed structs instead of gh JSON, phone screens
-for writing issues (reading works through the trait), exporting local issues back to GitHub (not wanted for now), Azure Boards (code and pipelines move to Azure; issues stay local).
+for writing issues (reading works through the trait), exporting local issues back to GitHub (not wanted for now), Azure Boards (code and pipelines move to Azure; issues stay local). A merge queue that tests a batch of ready PRs
+by stacking `git merge-tree --write-tree` results on the bare repo (no checkout) and gates the batch's tree once.
 
 ## GitHub exit (follows from grill 6/6)
 
