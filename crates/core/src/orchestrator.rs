@@ -1092,9 +1092,10 @@ pub fn items(events: &[Event], id: &str) -> Vec<Value> {
                 json!({"ts": e.ts, "from": "orchestrator", "text": crate::card::text(e), "card": e.data, "open": open}),
             )
         }
-        "timer-install" => {
+        "timer-install" | "backup-install" => {
             let (by, w, l) = (e.str("by").unwrap_or("?"), &e.val("written"), &e.val("reloaded"));
-            let text = format!("{by} ran `drover timer install`: wrote {w}, reloaded {l}");
+            let verb = &e.kind[..e.kind.len() - 8];
+            let text = format!("{by} ran `drover {verb} install`: wrote {w}, reloaded {l}");
             Some(json!({"ts": e.ts, "from": "system", "text": text}))
         }
         "thread-handoff" => Some(

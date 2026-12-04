@@ -321,6 +321,10 @@ enum Cmd {
     )]
     Mirror(crate::forge::mirror::Args),
     #[command(
+        about = "Off-site copies of state.db (`[backup]`): `backup install|status|snapshot|test|restore`; Litestream to R2 with SSE-C, nightly age snapshots"
+    )]
+    Backup(crate::backup::Args),
+    #[command(
         about = "A fleet's pipelines (`.drover/pipelines/*.toml`, the built-in `check`): `pipeline ls|runs|show|start|rerun|approve <fleet> …`; steps on our hosts"
     )]
     Pipeline(crate::pipelines::cmd::Args),
@@ -1076,6 +1080,7 @@ pub fn usage_for(local: crate::forge::words::Local) -> String {
     cmd.build();
     let mut s = String::from(include_str!("../roles/usage-head.md"));
     let owner = [
+        "backup",
         "baseline",
         "doctor",
         "drive",
@@ -2062,6 +2067,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 Cmd::Pr { cmd: Some(c), .. } => return crate::forge::cmd::pr(ctx, &cfg, r, out, c),
                 Cmd::Forge(a) => return crate::forge::cmd::cli(ctx, &cfg, r, out, a),
                 Cmd::Mirror(a) => return crate::forge::mirror::cli(ctx, &cfg, r, out, a),
+                Cmd::Backup(a) => return crate::backup::cli(ctx, &cfg, r, out, a),
                 Cmd::Pipeline(a) => return crate::pipelines::cmd::cli(ctx, &cfg, r, out, a),
                 Cmd::Pr {
                     cmd: None,

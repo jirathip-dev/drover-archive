@@ -12,6 +12,7 @@ pub mod agents;
 pub mod amend;
 pub mod arch;
 pub mod autonomy;
+pub mod backup;
 pub mod baseline;
 pub mod batch;
 pub mod breaker;

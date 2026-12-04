@@ -34,6 +34,79 @@ pub struct Config {
     pub hygiene: Hygiene,
     /// `[job.<name>]`, a scheduled job for every fleet over the built-in entry (`crate::jobs`).
     pub job: BTreeMap<String, toml::Table>,
+    /// `[backup]`, state.db's off-site copies (docs/backup.md); none: no backup runs.
+    pub backup: Option<Backup>,
+}
+
+/// `[backup]`: the R2 bucket, its S3 endpoint, the `secret:<NAME>` keys, the age public key and the retention.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Backup {
+    pub bucket: String,
+    pub endpoint: String,
+    pub access_key: String,
+    pub secret_key: String,
+    pub sse_c_key: String,
+    pub age_recipient: String,
+    pub sync_interval: String,
+    pub keep_daily: usize,
+    pub keep_weekly: usize,
+}
+
+impl Default for Backup {
+    fn default() -> Self {
+        Backup {
+            bucket: String::new(),
+            endpoint: String::new(),
+            access_key: "secret:R2_ACCESS_KEY_ID".into(),
+            secret_key: "secret:R2_SECRET_ACCESS_KEY".into(),
+            sse_c_key: "secret:R2_SSEC_KEY".into(),
+            age_recipient: String::new(),
+            sync_interval: "1m".into(),
+            keep_daily: 7,
+            keep_weekly: 4,
+        }
+    }
+}
+
+fn public(k: &str, v: &str) -> bool {
+    (k.ends_with(".baseline") && Baseline::try_from(v.to_string()).is_ok())
+        || (k == "backup.age_recipient" && v.starts_with("age1"))
+        || (k == "backup.endpoint" && v.starts_with("https://") && !v.contains('@'))
+}
+
+fn backup_ok(b: &Backup) -> Result<()> {
+    let bucket = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.';
+    if b.bucket.is_empty() || !b.bucket.chars().all(bucket) {
+        bail!("backup.bucket: a bucket name is a-z, 0-9, - and .");
+    }
+    let host = b.endpoint.strip_prefix("https://").unwrap_or_default();
+    if host.is_empty() || host.contains(['@', '?', '#', ' ', '\'', '"']) {
+        bail!(
+            "backup.endpoint: the bucket's S3 endpoint as https://<account>.r2.cloudflarestorage.com, no user or query"
+        );
+    }
+    for (k, v) in [
+        ("access_key", &b.access_key),
+        ("secret_key", &b.secret_key),
+        ("sse_c_key", &b.sse_c_key),
+    ] {
+        if !v.strip_prefix("secret:").is_some_and(crate::secret::name_ok) {
+            bail!("backup.{k}: `secret:<NAME>` (A-Z, 0-9, _), a secret the owner enters; never the key itself");
+        }
+    }
+    let age = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    if !b.age_recipient.starts_with("age1") || !b.age_recipient.chars().all(age) {
+        bail!("backup.age_recipient: an age public key (age1…); the private key stays off this host");
+    }
+    let n = b.sync_interval.trim_end_matches(['s', 'm', 'h']);
+    if n.is_empty() || n.len() + 1 != b.sync_interval.len() || !n.parse::<u32>().is_ok_and(|n| n > 0) {
+        bail!("backup.sync_interval: a duration such as \"1m\" or \"30s\"");
+    }
+    if b.keep_daily == 0 {
+        bail!("backup.keep_daily: keep at least one daily snapshot");
+    }
+    Ok(())
 }
 
 /// `branch` (default `main`) `self-update` installs; `staging_serve` adds a read-only staging build on `staging_addr`.
@@ -1284,7 +1357,7 @@ impl Config {
         let c: Config = toml::from_str(text)?;
         if let Some((k, _)) = strings("", &toml::Value::Table(raw.clone()))
             .into_iter()
-            .find(|(k, v)| secret_like(v) && !(k.ends_with(".baseline") && Baseline::try_from(v.clone()).is_ok()))
+            .find(|(k, v)| secret_like(v) && !public(k, v))
         {
             return crate::gate::refused(
                 "SECRET_IN_CONFIG",
@@ -1316,7 +1389,7 @@ impl Config {
             bail!("fleet.{n}: `all` and `none` are reserved: a chat attaches to a repo, `all` or `none`");
         }
         orchestrator_ids(&c)?;
-        allow_ok(&raw, &c)?;
+        allow_ok(&raw, &c).and_then(|()| c.backup.as_ref().map_or(Ok(()), backup_ok))?;
         let ch = &c.chat;
         if let Some(h) = ch
             .harness

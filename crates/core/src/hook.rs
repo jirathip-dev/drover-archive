@@ -1021,6 +1021,12 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
             "REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner runs `drover timer install` (#461)".into(),
         );
     }
+    if !orchestrator && !lane.is_empty() && r.first() == Some(&"backup") && r.get(1).is_some_and(|w| *w != "status") {
+        return Some(
+            "REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner runs `drover backup` (other than `status`)"
+                .into(),
+        );
+    }
     if r.first() == Some(&"wip") && !r.contains(&"--dry-run") {
         return Some("REFUSED OWNER_ONLY: only the owner prunes wip branches (a run card), never a lane (#646)".into());
     }

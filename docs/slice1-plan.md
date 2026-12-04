@@ -123,6 +123,44 @@ url = "git@gitlab.com:guyjrt/drover.git"
 key = "secret:GITLAB_MIRROR_KEY"
 ```
 
+### 6b. Backup (before cutover; owner decisions 2026-12-04, #2250)
+
+Once the tracker and forge are local, state.db holds the issues, PRs and checks, so it gets off-site copies first.
+The runbook and details are in docs/backup.md.
+
+- **Stream:** Litestream (v0.5.19 or later, its own binary, never linked into drover) replicates every write to a
+  Cloudflare R2 bucket under `stream/`, syncing every minute. It is encrypted at rest with R2 SSE-C:
+  `sse-customer-key` exists for S3 replicas in v0.5.19's `cmd/litestream/main.go` and `s3/replica_client.go`.
+  `drover backup install` (owner or orchestrator, logged `backup-install`) writes the Litestream config and the
+  `dev.drover.backup` job beside the timer's. That job runs `drover backup stream`, which hands the keys to
+  `litestream replicate` through its environment only and restarts it with backoff. Without a valid SSE-C key
+  nothing streams.
+- **Nightly snapshot** (the housekeeping job's `backup` chore): `VACUUM INTO`, gzip, `age` to `age_recipient`
+  (only the public key on the mini), uploaded with `curl --aws-sigv4` under `snapshots/daily/`, and also under
+  `snapshots/weekly/` on Sundays. 7 daily and 4 weekly are kept. It logs `backup-snapshot` with the size, key and
+  sha256.
+- **Checks:** `drover backup status`. `drover check` alerts `backup-stale` once per state: the stream quiet for
+  10 min, or no snapshot in 26 h. Doctor shows the same as an ✗, and reports Litestream or age missing.
+- **Restore test:** weekly, it restores the stream, runs `PRAGMA integrity_check` and compares the events count;
+  it also checks the newest snapshot's sha256. It logs `backup-restore-ok` or alerts `backup-restore-failed`.
+  `drover backup restore --from stream|snapshot` writes a copy and refuses the live state.db.
+- **Live fleet.toml lines**, for the owner to propose as a config card. The `<account-id>` and the `age1…` public
+  key are the owner's (R2 dashboard; `age-keygen` run off the mini). The three secrets are entered with
+  `drover secret request`.
+
+```toml
+[backup]
+bucket = "drover-state"
+endpoint = "https://<account-id>.r2.cloudflarestorage.com"
+access_key = "secret:R2_ACCESS_KEY_ID"
+secret_key = "secret:R2_SECRET_ACCESS_KEY"
+sse_c_key = "secret:R2_SSEC_KEY"
+age_recipient = "age1<public key from age-keygen, run off the mini>"
+sync_interval = "1m"
+keep_daily = 7
+keep_weekly = 4
+```
+
 ### 8. Releases (per fleet)
 
 - `release = "local"`: our hosts build and sign; files go in the local releases folder and hosts
@@ -155,6 +193,7 @@ Synergy repo work, filed and run on the synergy fleet, not drover code:
    `approve` steps through run cards), the default `check` pipeline; step 4's check becomes it.
 5. Hook + briefs: lanes on a local fleet are told `drover pr open`, never `gh`; `gh` refused there.
 6. Mirrors: push after merge, `mirror-diverged` alert, `drover mirror status <fleet>`.
+6b. Backup: Litestream stream and nightly age snapshot to R2, `backup-stale`, weekly restore test (before cutover).
 7. Dogfood: a `herdsman-local` fleet in a test (fake runner, no `gh` on PATH) runs one issue end to end.
 8. Release mode per fleet: `local` (build, sign, self-update from local) or `mirror` (mirror pipeline).
 9. Synergy (synergy fleet, in parallel from now): Azure Pipelines per app, service connections,

@@ -1,11 +1,11 @@
 crates/cli/tests/drive.rs 2978
 crates/cli/tests/hosts.rs 1718
 crates/cli/tests/shed.rs 2398
-crates/core/src/check.rs 2450
+crates/core/src/check.rs 2444
 crates/core/src/check.rs:check 463
 crates/core/src/check.rs:clean_all 247
 crates/core/src/cli.rs 2368
-crates/core/src/cli.rs:dispatch 998
+crates/core/src/cli.rs:dispatch 991
 crates/core/src/config.rs:parse 160
 crates/core/src/doctor.rs:checks 243
 crates/core/src/drive.rs 2133
