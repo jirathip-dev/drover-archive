@@ -200,6 +200,10 @@ pub(crate) fn is_bare(r: &dyn Runner, dir: &Path) -> bool {
     ok_in(r, "is-bare", dir, &["rev-parse", "--is-bare-repository"]).is_ok_and(|b| b.trim() == "true")
 }
 
+pub(crate) fn merge_base(r: &dyn Runner, dir: &Path, a: &str, b: &str) -> Result<Oid, GitError> {
+    oid("merge-base", &ok_in(r, "merge-base", dir, &["merge-base", a, b])?)
+}
+
 pub(crate) fn is_ancestor(r: &dyn Runner, dir: &Path, a: &str, b: &str) -> Result<bool, GitError> {
     let op = "is-ancestor";
     let (o, args) = call_in(r, op, dir, &["merge-base", "--is-ancestor", a, b])?;

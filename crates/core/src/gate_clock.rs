@@ -115,6 +115,12 @@ impl Clock {
     }
 }
 
+/// A run started at `start` has run `budget` seconds by now, its slot waits recorded in `waits` not counted.
+pub fn spent(l: &Limits, start: u64, budget: u64, waits: &std::path::Path) -> bool {
+    let w = std::fs::read_to_string(waits).unwrap_or_default();
+    Clock::new(l, start).times(crate::now(), &w).0 >= secs(budget)
+}
+
 pub(crate) fn local_load() -> Option<(f64, f64)> {
     let cores = std::thread::available_parallelism().ok()?.get();
     Some((drover_sys::load_avg()?, f64::from(u32::try_from(cores).ok()?)))

@@ -1,13 +1,18 @@
 use crate::config::{Config, Fleet};
 use crate::events::Json;
+use crate::gate_clock::WAITS;
+use crate::gatekeeper::Planned;
+use crate::hygiene::NAMES_ENV;
+use crate::pipelines::run::NO_SLOT;
 use crate::pipelines::runs::{self, Run, StepRun};
 use crate::pipelines::spec::{CHECK, GATES};
-use crate::runner::Runner;
+use crate::runner::{argv, Runner, Until};
 use crate::Ctx;
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// The check's name in the rollup: the `check` run's verdict, the one a local fleet's `required_checks` names.
 pub const NAME: &str = GATES;
@@ -156,13 +161,110 @@ pub fn rerun(ctx: &Ctx, fleet: &str, sha: &str) -> Result<()> {
     }
 }
 
-pub(crate) fn issue_at(ctx: &Ctx, r: &dyn Runner, f: &Fleet, sha: &str) -> Option<u64> {
+fn pr_at(ctx: &Ctx, r: &dyn Runner, f: &Fleet, sha: &str) -> Option<super::local::Pr> {
     let forge = super::local::LocalForge::new(ctx, r, f);
     let open = forge.all("open").ok()?;
-    let hit = open
-        .into_iter()
-        .find(|p| forge.head(&p.branch).is_some_and(|h| h.eq_ignore_ascii_case(sha)))?;
-    hit.issue
+    open.into_iter()
+        .find(|p| forge.head(&p.branch).is_some_and(|h| h.eq_ignore_ascii_case(sha)))
+}
+
+pub(crate) fn issue_at(ctx: &Ctx, r: &dyn Runner, f: &Fleet, sha: &str) -> Option<u64> {
+    pr_at(ctx, r, f, sha)?.issue
+}
+
+pub(crate) type Ended = (&'static str, String, Option<i32>);
+
+fn note(log: &Path, line: &str) {
+    let l = std::fs::File::options().create(true).append(true).open(log);
+    l.and_then(|mut l| writeln!(l, "{line}")).ok();
+}
+
+fn plan(
+    ctx: &Ctx,
+    r: &dyn Runner,
+    f: &Fleet,
+    sha: &str,
+    dir: &Path,
+    log: &Path,
+) -> Result<(String, Vec<Planned>), Ended> {
+    let pr = pr_at(ctx, r, f, sha);
+    let onto = pr.as_ref().map_or(f.integration.as_str(), |p| p.base.as_str());
+    let home = f.forge_dir().unwrap_or_default();
+    let base = super::git::merge_base(r, &home, sha, &format!("refs/heads/{onto}"))
+        .map_err(|e| ("error", format!("no merge base with {onto}: {e}"), None))?
+        .into_string();
+    let body = pr.as_ref().map_or("", |p| p.body.as_str());
+    crate::gatekeeper::write_body(dir, body).map_err(|e| ("error", format!("PR body: {e:#}"), None))?;
+    let gates = crate::gatekeeper::planned(r, dir).map_err(|e| ("error", e, None))?;
+    let n = gates.len();
+    note(
+        log,
+        &format!("# base {base} (merge base with {onto}) · {n} gates, each killed at its budget"),
+    );
+    Ok((base, gates))
+}
+
+fn gate_sh(exe: &str, held: Option<u64>, id: &str, base: &str) -> String {
+    let line = crate::gatekeeper::ci_line(id, base);
+    let line = match held {
+        Some(w) => crate::hosts::quote(exe, &argv(&["hold", "--wait", &w.to_string(), "--", "sh", "-c", &line])),
+        None => line,
+    };
+    format!(
+        "cd \"$0\" || exit 1\n{NAMES_ENV}=\"$(cat)\" GATEKEEPER_HEAD=\"$2\"; export {NAMES_ENV} GATEKEEPER_HEAD\n\
+         {line} >> \"$1\" 2>&1 < /dev/null"
+    )
+}
+
+pub(crate) fn ci(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    f: &Fleet,
+    (run, s): (&Run, &StepRun),
+    dir: &Path,
+) -> Option<Ended> {
+    if run.pipeline != CHECK || s.spec.run != DEFAULT || !crate::gatekeeper::wrapped(dir) {
+        return None;
+    }
+    let log = Path::new(&s.log_path);
+    let (base, gates) = match plan(ctx, r, f, &run.sha, dir, log) {
+        Ok(p) => p,
+        Err(e) => return Some(e),
+    };
+    let wait = crate::heavy::Heavy::at(cfg, f, None).wait_minutes;
+    let (names, waits) = (f.private_names.join("\n"), log.with_extension("waits"));
+    let mut failed: Vec<(String, i32)> = vec![];
+    for g in &gates {
+        let sh = gate_sh(&ctx.exe, s.spec.heavy.then_some(wait), &g.id, &base);
+        let held = if s.spec.heavy { wait.saturating_mul(60) } else { 0 };
+        let limit = Duration::from_secs(g.budget.saturating_add(held));
+        let (start, l) = (crate::now(), r.limits());
+        let until = Until {
+            stop: &|| crate::gate_clock::spent(l, start, g.budget, &waits),
+            env: Some((WAITS, &waits)),
+        };
+        let args = argv(&["-c", &sh, &dir.to_string_lossy(), &s.log_path, &run.sha]);
+        let o = r.run_until("sh", &args, &names, limit, &until);
+        std::fs::remove_file(&waits).ok();
+        match o {
+            Ok(o) if o.code == 0 => {}
+            Ok(o) if o.code == 124 => {
+                note(log, &format!("# gate {}: killed at its {} s budget", g.id, g.budget));
+                failed.push((format!("{} killed at its {} s budget", g.id, g.budget), 124));
+            }
+            Ok(o) if o.code == NO_SLOT && s.spec.heavy => {
+                return Some(("queued", format!("no heavy slot in {wait} min for {}", g.id), None));
+            }
+            Ok(o) => failed.push((format!("{} exit {}", g.id, o.code), o.code)),
+            Err(e) => return Some(("error", format!("{} cannot start: {e:#}", g.id), None)),
+        }
+    }
+    let Some(code) = failed.first().map(|f| f.1) else {
+        return Some(("success", "exit 0".into(), Some(0)));
+    };
+    let why: Vec<String> = failed.into_iter().map(|f| f.0).collect();
+    Some(("failure", format!("failed: {}", why.join(", ")), Some(code)))
 }
 
 /// Drive's step for a local fleet: its pipelines' (`crate::pipelines::trigger::pass`), the check's among them.

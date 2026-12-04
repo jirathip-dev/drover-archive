@@ -11,7 +11,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const NO_SLOT: i32 = 75;
+pub(crate) const NO_SLOT: i32 = 75;
 const CACHE: &str = r#"k=nolock; s=""
 for x in Cargo.lock package-lock.json pnpm-lock.yaml yarn.lock bun.lock go.sum Gemfile.lock Package.resolved; do
   [ -f "$x" ] && s="$s $x"
@@ -259,7 +259,7 @@ fn exec(
             "# drover {} at {} on {name}: {}\n",
             what(run, &s.name),
             run.sha,
-            s.spec.run
+            names_set(&s.spec.run)
         ),
     )?;
     let ran = match machine {
@@ -267,10 +267,9 @@ fn exec(
         Some(m) => remote(ctx, cfg, r, f, (run, s), m),
     };
     let Ran(state, why, _) = &ran;
-    append(
-        &PathBuf::from(&s.log_path),
-        &format!("# drover {}: {state} ({why})", what(run, &s.name)),
-    )?;
+    let log = PathBuf::from(&s.log_path);
+    scrub(&log, &f.private_names);
+    append(&log, &format!("# drover {}: {state} ({why})", what(run, &s.name)))?;
     Ok(ran)
 }
 
@@ -382,6 +381,38 @@ fn secrets_file(ctx: &Ctx, run: &Run, step: &str, text: &str) -> Result<PathBuf>
     Ok(p)
 }
 
+fn names_set(run: &str) -> String {
+    let key = format!("{}=", crate::hygiene::NAMES_ENV);
+    let Some((head, rest)) = run.split_once(&key) else {
+        return run.to_string();
+    };
+    let (mut depth, mut quoted, mut end) = (0_u32, false, rest.len());
+    let mut chars = rest.char_indices().peekable();
+    while let Some((i, ch)) = chars.next() {
+        match ch {
+            '\'' if !quoted || depth > 0 => {
+                chars.by_ref().find(|&(_, c)| c == '\'');
+            }
+            '\\' => {
+                chars.next();
+            }
+            '$' if chars.peek().is_some_and(|&(_, n)| n == '(') => {
+                chars.next();
+                depth = depth.saturating_add(1);
+            }
+            ')' if depth > 0 => depth = depth.saturating_sub(1),
+            '"' if depth == 0 => quoted = !quoted,
+            c if c.is_whitespace() && depth == 0 && !quoted => {
+                end = i;
+                break;
+            }
+            _ => {}
+        }
+    }
+    let tail = rest.get(end..).unwrap_or_default();
+    format!("{head}{key}<set>{}", names_set(tail))
+}
+
 fn scrub(log: &Path, values: &[String]) {
     let Ok(text) = std::fs::read_to_string(log) else { return };
     let clean = values
@@ -394,6 +425,10 @@ fn scrub(log: &Path, values: &[String]) {
 }
 
 fn local(ctx: &Ctx, cfg: &Config, r: &dyn Runner, f: &Fleet, (run, s): (&Run, &StepRun), dir: &Path) -> Ran {
+    if let Some((state, why, code)) = crate::forge::checks::ci(ctx, cfg, r, f, (run, s), dir) {
+        keep(dir, &s.spec.keep, Path::new(&s.kept_dir));
+        return Ran(state, why, code);
+    }
     let (text, values) = match secrets(ctx, &s.spec) {
         Ok(x) => x,
         Err(e) => return Ran("error", format!("{e:#}"), None),

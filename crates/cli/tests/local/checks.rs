@@ -12,15 +12,21 @@ use std::time::Duration;
 struct Host<'a> {
     fake: &'a Fake,
     hang: bool,
+    probe: Option<&'static str>,
+    stops: Mutex<Vec<bool>>,
     detached: Mutex<Vec<Vec<String>>>,
     limits: Mutex<Vec<Duration>>,
 }
+
+thread_local!(static NOW: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
 
 impl<'a> Host<'a> {
     fn new(fake: &'a Fake) -> Self {
         Host {
             fake,
             hang: false,
+            probe: None,
+            stops: Mutex::default(),
             detached: Mutex::default(),
             limits: Mutex::default(),
         }
@@ -55,6 +61,33 @@ impl Runner for Host<'_> {
             });
         }
         real(prog, &[], args, input)
+    }
+    fn run_until(
+        &self,
+        prog: &str,
+        args: &[String],
+        input: &str,
+        limit: Duration,
+        until: &drover::runner::Until,
+    ) -> anyhow::Result<Out> {
+        let Some(_) = self.probe.filter(|m| args.iter().any(|a| a.contains(m))) else {
+            return self.run_for(prog, args, input, limit);
+        };
+        self.limits.lock().unwrap().push(limit);
+        let (t0, waits) = (NOW.get(), until.env.unwrap().1);
+        let mut stops = self.stops.lock().unwrap();
+        NOW.set(t0 + 6);
+        stops.push((until.stop)());
+        NOW.set(t0 + 7);
+        stops.push((until.stop)());
+        std::fs::write(waits, format!("w {}\nr {}\n", t0 + 1, t0 + 4)).unwrap();
+        stops.push((until.stop)());
+        NOW.set(t0 + 10);
+        stops.push((until.stop)());
+        Ok(Out {
+            code: 124,
+            ..Out::default()
+        })
     }
     fn detach(&self, exe: &str, args: &[String], _log: &Path) -> anyhow::Result<u32> {
         self.fake
@@ -653,4 +686,124 @@ fn a_pr_body_refusal_on_a_local_fleet_names_drover_pr_edit() {
         "{out}"
     );
     assert!(!out.contains("gh pr edit"), "{out}");
+}
+
+fn gatekeeper(w: &World, seen: &Path) {
+    let list = r#"{"jobs":[{"gates":[{"gate":{"id":"core/pr-body","budget":2},"decision":"run"},
+        {"gate":{"id":"local/hang","budget":7},"decision":"run"},{"gate":{"id":"local/off","budget":1},"decision":{"off":"x"}}]}]}"#;
+    let s = seen.display();
+    let script = format!(
+        "#!/bin/sh\ncase \"$1\" in\nlist) echo '{list}' ;;\ncheck) echo \"gatekeeper $* names $DROVER_PRIVATE_NAMES\"\n\
+         printf %s \"$DROVER_PRIVATE_NAMES\" > {s}/names; cp target/gatekeeper/pr-body.md {s}/body; \
+         echo \"$GATEKEEPER_HEAD\" > {s}/head ;;\nesac\n"
+    );
+    let run = w.work.join(".gatekeeper").join("run");
+    std::fs::create_dir_all(run.parent().unwrap()).unwrap();
+    std::fs::write(&run, script).unwrap();
+    let mut p = std::fs::metadata(&run).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut p, 0o755);
+    std::fs::set_permissions(&run, p).unwrap();
+    let cfg = std::fs::read_to_string(&w.c.config).unwrap();
+    let default = format!("local_check = \"{}\"", checks::DEFAULT);
+    let cfg = cfg.replacen("local_check = \"./check.sh\"", &default, 1);
+    std::fs::write(&w.c.config, cfg).unwrap();
+}
+
+#[test]
+fn the_gatekeeper_check_runs_each_gate_on_the_merge_base_with_body_and_names_killed_at_its_budget() {
+    let w = world(
+        "checks-gk",
+        "\nprivate_names = [\"acme-private-one\", \"acme-private-two\"]",
+    );
+    let seen = w.work.with_file_name("seen");
+    std::fs::create_dir_all(&seen).unwrap();
+    gatekeeper(&w, &seen);
+    let fake = Fake::default();
+    let mut r = Host::new(&fake);
+    r.probe = Some("local/hang");
+    let head = opened(&w, &r, ("echo ok", 0));
+    let base = g(&w.work, &["rev-parse", "origin/staging"]);
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    NOW.set(drover::clock::wall());
+    drover::sim::set(Some(drover::sim::Hooks {
+        now: Box::new(|| NOW.get()),
+        pid: std::process::id(),
+        point: Box::new(|_| {}),
+    }));
+    let (code, out) = ran(&w, &r, &head);
+    drover::sim::set(None);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("failed: local/hang killed at its 7 s budget"), "{out}");
+    let c = row(&w, &head).unwrap();
+    assert_eq!(c.state, "failure");
+    let log = std::fs::read_to_string(&c.log_path).unwrap();
+    assert!(
+        log.contains(&format!("# base {base} (merge base with staging) · 2 gates")),
+        "{log}"
+    );
+    assert!(
+        log.contains(&format!(
+            "gatekeeper check --gate core/pr-body --base {base} --pr-body target/gatekeeper/pr-body.md"
+        )),
+        "{log}"
+    );
+    assert!(log.contains("# gate local/hang: killed at its 7 s budget"), "{log}");
+    assert!(!log.contains("local/off"), "{log}");
+    assert!(!log.contains("acme-private"), "names never printed: {log}");
+    let read = |f: &str| std::fs::read_to_string(seen.join(f)).unwrap();
+    assert_eq!(read("names"), "acme-private-one\nacme-private-two");
+    assert_eq!(read("body"), body(&head));
+    assert_eq!(read("head").trim(), head);
+    assert_eq!(
+        *r.stops.lock().unwrap(),
+        [false, true, false, true],
+        "stopped at 7 s running, a 3 s slot wait not counted"
+    );
+    assert_eq!(
+        r.limits.lock().unwrap().last(),
+        Some(&Duration::from_secs(7 + 30 * 60)),
+        "the budget plus the heavy slot wait"
+    );
+}
+
+#[test]
+fn a_custom_check_naming_a_private_name_never_prints_it_in_the_log() {
+    let w = world("checks-names", "\nprivate_names = [\"acme-private-one\"]");
+    let cfg = std::fs::read_to_string(&w.c.config).unwrap();
+    let own = "local_check = \"NAMES=acme-private-one ./check.sh\"";
+    std::fs::write(&w.c.config, cfg.replacen("local_check = \"./check.sh\"", own, 1)).unwrap();
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo \"saw $NAMES\"", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    let (code, out) = ran(&w, &r, &head);
+    assert_eq!(code, 0, "{out}");
+    let log = std::fs::read_to_string(row(&w, &head).unwrap().log_path).unwrap();
+    assert!(log.contains("saw ***"), "{log}");
+    assert!(!log.contains("acme-private"), "names never printed: {log}");
+}
+
+#[test]
+fn a_check_setting_the_names_shows_them_as_set_in_its_header() {
+    let w = world(
+        "checks-names-set",
+        "\nprivate_names = [\"acme-private-one\", \"Acme Co\"]",
+    );
+    let cfg = std::fs::read_to_string(&w.c.config).unwrap();
+    let own = r#"local_check = '''DROVER_PRIVATE_NAMES="$(printf '%s\n' acme-private-one 'Acme Co')" ./check.sh'''"#;
+    std::fs::write(&w.c.config, cfg.replacen("local_check = \"./check.sh\"", own, 1)).unwrap();
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo checked", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    let (code, out) = ran(&w, &r, &head);
+    assert_eq!(code, 0, "{out}");
+    let log = std::fs::read_to_string(row(&w, &head).unwrap().log_path).unwrap();
+    let first = log.lines().next().unwrap();
+    assert!(first.ends_with(": DROVER_PRIVATE_NAMES=<set> ./check.sh"), "{first}");
+    assert!(log.contains("checked"), "{log}");
+    assert!(
+        !log.contains("printf") && !log.contains("Acme"),
+        "names never printed: {log}"
+    );
 }
