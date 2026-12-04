@@ -54,3 +54,56 @@ pub(super) fn prompted(
     writeln!(out, "{fleet} #{n} fix: prompted {lane}, its idle lane")?;
     Ok(true)
 }
+
+pub(super) fn no_change(
+    ctx: &Ctx,
+    cfg: &Config,
+    out: &mut dyn Write,
+    (fleet, n): (&str, u64),
+    ev: &[Event],
+    head: &str,
+    ci: &str,
+) -> Result<bool> {
+    let Some(i) = ev.iter().rposition(|e| e.is("verdict", fleet, n)) else {
+        return Ok(false);
+    };
+    let Some((v, since)) = ev.get(i..).and_then(<[Event]>::split_first) else {
+        return Ok(false);
+    };
+    let premerge = ev
+        .get(..i)
+        .and_then(|b| {
+            b.iter()
+                .rfind(|e| e.is("verdict", fleet, n) || e.is("premerge-failed", fleet, n))
+        })
+        .is_some_and(|e| e.kind == "premerge-failed");
+    let at = v.str("sha").is_some_and(|x| x.eq_ignore_ascii_case(head));
+    if v.str("verdict") != Some("FAIL") || !at || since.iter().any(|e| e.is("fix-no-change", fleet, n)) {
+        return Ok(false);
+    }
+    let gate = cfg
+        .fleet(fleet)?
+        .flow()
+        .get(v.str("stage").unwrap_or_default())
+        .is_some_and(|g| g.kind == "gate");
+    let pass = ci == "green"
+        && !premerge
+        && (gate || crate::gate::form_only(v.str("body").unwrap_or_default(), &["ci".into()]));
+    let done = since
+        .iter()
+        .rfind(|e| e.is("fix-done", fleet, n))
+        .and_then(|e| e.str("why"));
+    let Some(why) = done.or(pass.then_some("CI-only FAIL, CI green at the same head")) else {
+        return Ok(false);
+    };
+    writeln!(out, "{fleet} #{n} fix-no-change at {head:.7}: {why} (CI {ci})")?;
+    let d = json!({"sha": head, "why": why, "ci": ci});
+    emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "fix-no-change", d))?;
+    if pass {
+        let body = format!("PASS\n\nNo new commit: the CI-only FAIL at {head} is resolved, CI is green there now.\n");
+        let d = json!({"verdict": "PASS", "sha": head, "stage": v.str("stage"), "loop": v.str("loop"), "body": body,
+            "by": "drive"});
+        emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "verdict", d))?;
+    }
+    Ok(true)
+}
