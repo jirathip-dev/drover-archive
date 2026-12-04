@@ -1,16 +1,11 @@
-//! Every `git` process the forge and Pipelines start: one typed function per operation, run through the `Runner`
-//! as `git -C <dir> …`. Callers get ids as [`Oid`], merges as [`MergeOutcome`], failures as [`GitError`]; all stdout
-//! parsing is here, so a later swap to gitoxide touches this file only. Each call writes one debug line (its op and
-//! milliseconds) to stderr while `DROVER_DEBUG` is set.
 use crate::runner::{argv, Out, Runner};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const GIT: &str = "git";
-/// The error lines a network call's failure keeps.
 const TAIL_LINES: usize = 6;
 
 /// A commit or tree id: 40 hex digits, checked once when git's output is read.
@@ -54,26 +49,29 @@ pub enum MergeOutcome {
 /// Why a git call gave no answer.
 #[derive(Debug)]
 pub enum GitError {
-    /// The ref or object asked for is not there.
-    NotFound { op: &'static str, what: String },
-    /// A merge stopped on conflicts (exit 1).
+    NotFound {
+        op: &'static str,
+        what: String,
+    },
     Conflict {
         op: &'static str,
         call: String,
         stderr_tail: String,
     },
-    /// A call with a time limit ran out of it.
-    Timeout { op: &'static str, secs: u64 },
-    /// Any other non-zero exit, or output that is not what the op gives. `stderr_tail` is what the old path kept:
-    /// a local call's trimmed stderr; a network call's last lines, masked (stdout when stderr is empty).
+    Timeout {
+        op: &'static str,
+        secs: u64,
+    },
     Failed {
         op: &'static str,
         call: String,
         code: i32,
         stderr_tail: String,
     },
-    /// git could not be run at all (the runner's own error).
-    Start { op: &'static str, err: anyhow::Error },
+    Start {
+        op: &'static str,
+        err: anyhow::Error,
+    },
 }
 
 impl std::fmt::Display for GitError {
@@ -104,12 +102,11 @@ impl std::error::Error for GitError {
 
 fn debug_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("DROVER_DEBUG").is_some_and(|v| !v.is_empty()))
+    *ON.get_or_init(|| crate::config::env_os("DROVER_DEBUG").is_some_and(|v| !v.is_empty()))
 }
 
-/// One debug line per call: its op and how long it took (a forge profile reads whether git time adds up).
 fn timed<T>(op: &'static str, f: impl FnOnce() -> T) -> T {
-    let t = Instant::now();
+    let t = crate::clock::instant();
     let v = f();
     if debug_on() {
         writeln!(std::io::stderr(), "debug git {op} {}ms", t.elapsed().as_millis()).ok();
@@ -126,7 +123,6 @@ fn failed(op: &'static str, args: &[&str], o: &Out) -> GitError {
     }
 }
 
-/// Output that is not what `op` gives (no text of it kept).
 fn unexpected(op: &'static str) -> GitError {
     GitError::Failed {
         op,
@@ -136,12 +132,10 @@ fn unexpected(op: &'static str) -> GitError {
     }
 }
 
-/// `git <args>`, any exit.
 fn call(r: &dyn Runner, op: &'static str, args: &[&str]) -> Result<Out, GitError> {
     timed(op, || r.run(GIT, &argv(args))).map_err(|err| GitError::Start { op, err })
 }
 
-/// `git <args>`: its stdout on exit 0.
 fn ok(r: &dyn Runner, op: &'static str, args: &[&str]) -> Result<String, GitError> {
     let o = call(r, op, args)?;
     if o.code != 0 {
@@ -150,7 +144,6 @@ fn ok(r: &dyn Runner, op: &'static str, args: &[&str]) -> Result<String, GitErro
     Ok(o.stdout)
 }
 
-/// `git -C <dir> <a>`, any exit.
 fn call_in(r: &dyn Runner, op: &'static str, dir: &Path, a: &[&str]) -> Result<(Out, Vec<String>), GitError> {
     let d = dir.to_string_lossy();
     let args = [&["-C", d.as_ref()][..], a].concat();
@@ -158,7 +151,6 @@ fn call_in(r: &dyn Runner, op: &'static str, dir: &Path, a: &[&str]) -> Result<(
     Ok((o, argv(&args)))
 }
 
-/// `git -C <dir> <a>`: its stdout on exit 0.
 fn ok_in(r: &dyn Runner, op: &'static str, dir: &Path, a: &[&str]) -> Result<String, GitError> {
     let d = dir.to_string_lossy();
     ok(r, op, &[&["-C", d.as_ref()][..], a].concat())
@@ -318,8 +310,6 @@ pub struct Touched {
     pub commit: Option<Oid>,
 }
 
-/// The paths `head` adds or changes against its merge base with `base` (`base...head`; a rename is a delete and an
-/// add, a deletion left out) that `keep` picks, each with the newest commit of `base..head` that touched it.
 pub fn added_since(
     r: &dyn Runner,
     dir: &Path,
@@ -347,8 +337,6 @@ pub fn added_since(
     Ok(all)
 }
 
-/// Each path that a commit reachable from `new` and not from `known` adds or changes (never a deletion; a merge's
-/// own diff not read) that `keep` picks, with that commit, oldest first, within `limit`; Failed carries the masked tail.
 pub fn added_by_commits(
     r: &dyn Runner,
     dir: &Path,
@@ -594,8 +582,6 @@ pub fn tags(r: &dyn Runner, dir: &Path) -> Result<Vec<(String, Oid)>, GitError> 
         .collect())
 }
 
-/// Tag `name` at commit `sha` (a lightweight tag, as a release's): kept when it is there already at `sha`; a tag of
-/// that name at another commit is never moved (`Failed`).
 pub fn tag_create(r: &dyn Runner, dir: &Path, name: &str, sha: &str) -> Result<(), GitError> {
     let full = format!("refs/tags/{name}");
     match commit_at(r, dir, &full) {
@@ -656,7 +642,6 @@ pub fn show_file(r: &dyn Runner, dir: &Path, at: &str, path: &str) -> Result<Str
     ok_in(r, "show-file", dir, &["show", &format!("{at}:{path}")])
 }
 
-/// A network call's last error lines, masked; its stdout's when stderr is empty, its exit code when both are.
 fn tail(o: &Out) -> String {
     let text = if o.stderr.trim().is_empty() {
         &o.stdout
@@ -673,8 +658,6 @@ fn tail(o: &Out) -> String {
     }
 }
 
-/// `git -C <dir> <a>` against a remote: `env` (its credentials) set through `env`, within `limit`; Failed carries
-/// the masked tail, never the url.
 fn net(
     r: &dyn Runner,
     op: &'static str,
@@ -748,8 +731,6 @@ pub fn push_refs(
     net(r, "push-refs", dir, env, &a, limit).map(drop)
 }
 
-/// The patches (zero context, no colour, no external diff or textconv) of the commits reachable from `new` and not
-/// from `known`, within `limit`; Failed carries the masked tail.
 pub fn patches(
     r: &dyn Runner,
     dir: &Path,
@@ -763,7 +744,6 @@ pub fn patches(
     limited(r, "patches", dir, &a, limit)
 }
 
-/// `git -C <dir> <a>` within `limit`: its stdout on exit 0; Failed carries the masked tail, never the args.
 fn limited(r: &dyn Runner, op: &'static str, dir: &Path, a: &[&str], limit: Duration) -> Result<String, GitError> {
     let d = dir.to_string_lossy();
     let all = [&["-C", d.as_ref()][..], a].concat();
@@ -779,9 +759,6 @@ fn limited(r: &dyn Runner, op: &'static str, dir: &Path, a: &[&str], limit: Dura
     Ok(o.stdout)
 }
 
-/// Another host's checkout, run by `sh -c` over ssh: a bare cache repo per fleet, the head fetched into it, a
-/// detached work tree of it at `$HOME/$7`, the shell left in it. Positional: `$1` forge url, `$2` sha, `$7` work
-/// dir (under `$HOME`), `$8` fleet, `$9` pipeline; it sets `$r` (the cache root) and `$cb` (the build cache base).
 pub fn away_checkout() -> &'static str {
     r#"r="$HOME/.drover/pipelines/cache"; b="$r/repos/$8.git"; d="$HOME/$7"; cb="$r/$8/$9"
 [ -d "$b" ] || git init -q --bare "$b" || exit 1

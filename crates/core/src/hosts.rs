@@ -1206,8 +1206,6 @@ pub fn under(p: &str, home: Option<&str>) -> PathBuf {
     }
 }
 
-/// What a fleet's lanes on a host clone from, as its health row names it: the GitHub repo, or a `local` forge's
-/// remote (`forge_path` on the main host, `forge_url` on another; `remote`).
 fn reach(f: &Fleet, remote: bool) -> String {
     match f.forge {
         ForgeKind::Github => f.repo.clone(),
@@ -1217,20 +1215,16 @@ fn reach(f: &Fleet, remote: bool) -> String {
     }
 }
 
-/// The `✗` row a missing `gh` login gives.
 fn gh_row(w: &str) -> bool {
     w.starts_with(&format!("✗ {} — ", crate::forge::gh::CLI))
 }
 
-/// Whether health row `w` keeps fleet `f`'s lanes off its host: any `✗` but another fleet's git row, and a missing
-/// gh login only for a GitHub-forge fleet.
 fn blocks(f: &Fleet, remote: bool, w: &str) -> bool {
     let reach = format!("can't reach {}:", reach(f, remote));
     let github = f.forge == ForgeKind::Github;
     w.starts_with('✗') && (!w.starts_with("✗ git ") || w.contains(&reach)) && (github || !gh_row(w))
 }
 
-/// The fleets whose lanes a host with probed `tags` can take.
 fn fleets_on<'a>(cfg: &'a Config, tags: &'a [String]) -> impl Iterator<Item = (&'a String, &'a Fleet)> {
     cfg.fleet.iter().filter(|f| f.1.needs.iter().all(|t| tags.contains(t)))
 }

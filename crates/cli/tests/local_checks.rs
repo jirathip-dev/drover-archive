@@ -3,8 +3,6 @@
     clippy::indexing_slicing,
     reason = "a test: a panic is its failure"
 )]
-//! Slice 1 step 4: a local forge's CI is the `gates` check, run on our hosts once per PR head after a passed
-//! `turn done`, read back as a `CheckRun` in the rollup; no `gh` call.
 mod common;
 use common::*;
 use drover::config::Config;
@@ -18,9 +16,6 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 
-/// Real git and real `sh` for a check's run (the fleet's `local_check` in its scratch checkout); `detach` (drive
-/// starting a run) is recorded; the fake for everything else. `hang`: a run hits its limit (the real runner kills it
-/// and answers 124).
 struct Host<'a> {
     fake: &'a Fake,
     hang: bool,
@@ -131,12 +126,9 @@ struct World {
     work: PathBuf,
 }
 
-/// `drover hold` as the check runs it: the stub checks it was asked to hold, says so, then runs what follows `--`.
 const HOLD: &str = "#!/bin/sh\n[ \"$1\" = hold ] || exit 99\nwhile [ \"$1\" != -- ]; do shift; done\nshift\n\
     echo \"held: $1 $2\"\nexec \"$@\"\n";
 
-/// A local fleet (tracker and forge) over a bare repo with `staging`, a lane's clone of it, `local_check` =
-/// `./check.sh`; `extra` goes in the fleet's table.
 fn world(name: &str, extra: &str) -> World {
     let d = tmpdir(name);
     let (origin, local, forge, work) = (
@@ -183,7 +175,6 @@ fn world(name: &str, extra: &str) -> World {
     World { c, forge, work }
 }
 
-/// Push `issue-2300` with a `check.sh` that prints `say` and exits `code`; the head.
 fn push(w: &World, (say, code): (&str, i32)) -> String {
     if g(&w.work, &["branch", "--list", "issue-2300"]).is_empty() {
         g(&w.work, &["checkout", "-q", "-b", "issue-2300", "origin/staging"]);
@@ -210,7 +201,6 @@ fn file(c: &drover::Ctx, name: &str, text: &str) -> String {
     p.to_string_lossy().into_owned()
 }
 
-/// Issue #2300, its branch pushed with `check`, its PR (#2301) open, its impl lane's spawn logged; the head.
 fn opened(w: &World, r: &dyn Runner, check: (&str, i32)) -> String {
     let b = file(&w.c, "spec.md", "Meter it.\n");
     let (code, out) = run(
@@ -242,7 +232,6 @@ fn opened(w: &World, r: &dyn Runner, check: (&str, i32)) -> String {
     head
 }
 
-/// A passed `turn done` at `head`, as `drover turn done` logs it.
 fn done_at(w: &World, head: &str) {
     let d = json!({"state": "done", "why": "", "role": "impl", "sha": head});
     append(&w.c.state, &Event::new(w.c.now, "sendmeter", Some(2300), "turn-end", d)).unwrap();
@@ -282,7 +271,6 @@ fn db(w: &World, q: &str, head: &str) {
     assert_eq!(c.execute(q, [head]).unwrap(), 1, "{q}");
 }
 
-/// Drive's pass starts the queued check; its run (what drive detached) runs it here.
 fn ran(w: &World, r: &Host, head: &str) -> (i32, String) {
     let before = r.starts().len();
     let out = pass(w, r);

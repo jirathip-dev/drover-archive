@@ -1,5 +1,3 @@
-//! A reviewer's verdict.md is read as the new verdict only when written after its spawn: by the millisecond the
-//! spawn stamped (`at_ms`), so a verdict in the spawn's own second counts and a file left over from before does not.
 use drover_core::events::Event;
 use drover_core::link::frame::Verdict;
 use serde_json::json;

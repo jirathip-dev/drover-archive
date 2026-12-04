@@ -78,7 +78,6 @@ fn base(c: &drover::Ctx, live: &Path) -> Fake {
         .reply("systemctl", "")
 }
 
-/// codesign runs on macOS only, and only as `release::signed` on the live binary (release.rs:174); on Linux never.
 fn codesign_only_on(r: &Fake, live: &Path) {
     let calls = r.calls.borrow();
     let signs: Vec<&String> = calls.iter().filter(|c| c.starts_with("codesign")).collect();
@@ -295,7 +294,6 @@ fn the_staging_serve_runs_the_staging_head_and_cannot_write_the_live_state() {
     assert!(has(&bin, STAGING) && has(&live, MAIN), "main installed apart");
     std::fs::copy(env!("CARGO_BIN_EXE_drover"), &bin).unwrap();
     let args = job_args(&c, "dev.drover.serve-staging");
-    // macOS resolves /var to /private/var: compare the binary's real path.
     let real = |p: &Path| std::fs::canonicalize(p).ok();
     let mut a = args.iter();
     assert_eq!(a.next().and_then(|x| real(Path::new(x))), real(&bin));
@@ -678,7 +676,6 @@ fn a_job_launchd_refuses_is_rebootstrapped_after_the_swap() {
         .reply(&clean_up, "")
         .reply(&serve_down, "")
         .reply(&serve_up, "");
-    // serve: refused, gone once booted out, then up with a pid, as the real host answers.
     let r = Fake {
         replies: [r.replies, release(base(&c, &live), "main", SHA, &live).replies].concat(),
         ..Fake::default()

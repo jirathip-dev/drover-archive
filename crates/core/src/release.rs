@@ -17,9 +17,6 @@ pub enum Found {
     Missing(String),
 }
 
-/// Where a host gets an asset, as the fleet's forge gives it: a public URL (GitHub), a file on this host (a local
-/// forge's releases folder, on the main host), or a shell command printing it (another host: `ssh <main-host> cat …`,
-/// the same ssh its `forge_url` takes).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
     Url(String),
@@ -117,8 +114,6 @@ pub fn failure(forge: &dyn Forge, sha: &str) -> Option<(String, String)> {
 }
 
 impl Release {
-    /// The asset for a host with probed `tags` (`os:macos` + `arch:arm64`, or `os:linux` + `arch:x86_64`), from
-    /// where `forge` serves it.
     pub fn asset(&self, forge: &dyn Forge, tags: &[String]) -> Result<Asset, Unstaged> {
         let none = || Unstaged::NoAsset(tags.join(","));
         let name = Self::name(tags).ok_or_else(none)?;
@@ -129,7 +124,6 @@ impl Release {
         Ok(Asset { from, sha256 })
     }
 
-    /// The asset name for a host with `tags`: `drover-<triple>`.
     fn name(tags: &[String]) -> Option<String> {
         let has = |t: &str| tags.iter().any(|x| x == t);
         let triple = match (
@@ -184,7 +178,6 @@ fn quoted(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-/// The shell words that write `from` to `$p`.
 fn fetch(from: &Source) -> String {
     match from {
         Source::Url(u) => format!("curl -fsSL --retry 2 -o \"$p\" {}", quoted(u)),

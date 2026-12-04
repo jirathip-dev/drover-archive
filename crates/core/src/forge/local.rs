@@ -18,8 +18,6 @@ pub const PROTECTED: &str = "local: drover-only pushes";
 /// The statuses a local forge keeps (`set_status`); its CI is the `checks` rows (`super::checks`).
 pub const CONTEXTS: [&str; 3] = [crate::status::REVIEW, "drover/verify", "drover/override"];
 
-/// A fleet's code in a bare repo on the main host (`forge_path`), its PRs and statuses as state.db rows
-/// (`forge = "local"`). Every method answers with the JSON shape `gh` gives, as the GitHub adapter does.
 pub struct LocalForge<'a> {
     r: &'a dyn Runner,
     tracker: Box<dyn Tracker + 'a>,
@@ -29,7 +27,6 @@ pub struct LocalForge<'a> {
     fleet: String,
     dir: PathBuf,
     start: u64,
-    /// Its releases folder as this host reaches it (`release = "local"`), or why it has none.
     releases: std::result::Result<super::releases::Folder, String>,
 }
 
@@ -84,16 +81,13 @@ fn time(t: u64) -> String {
     format!("{}Z", crate::spawn::iso(t))
 }
 
-/// `issue-123` (drover's branch name): 123.
 fn issue_of(branch: &str) -> Option<u64> {
     branch.strip_prefix("issue-")?.parse().ok()
 }
 
-/// The fields `open_prs` gives each PR (gh's graphql read).
 const OPEN_FIELDS: &str = "number,title,body,state,baseRefName,headRefName,headRefOid,isDraft,mergeable,\
     mergeStateStatus,labels,statusCheckRollup";
 
-/// `gh pr merge`'s flags as drover passes them: squash or merge commit, the pinned head, subject and body.
 #[derive(Default)]
 struct Flags<'f> {
     squash: bool,
@@ -127,8 +121,6 @@ fn flags<'f>(a: &[&'f str]) -> Result<Flags<'f>> {
 }
 
 impl<'a> LocalForge<'a> {
-    /// Fleet `f`'s local forge: its bare repo read with `r`'s git, its rows in `ctx`'s state.db, its issues closed
-    /// through `f`'s tracker.
     pub fn new(ctx: &Ctx, r: &'a dyn Runner, f: &Fleet) -> Self {
         Self {
             r,
@@ -178,7 +170,6 @@ impl<'a> LocalForge<'a> {
         self.db(|c| Ok(c.query_row(&q, params![self.fleet, branch], row).optional()?))
     }
 
-    /// `#12`, `12`, a url ending in `/12`, or a branch name: its PR.
     fn find(&self, pr: &str) -> Result<Pr> {
         let t = pr.trim();
         let n = t.rsplit('/').next().unwrap_or(t).trim_start_matches('#');
@@ -206,8 +197,6 @@ impl<'a> LocalForge<'a> {
         })
     }
 
-    /// Open a PR from `branch` into `base` for `issue`: its number shares the tracker's (`issue_start`); refused while
-    /// `branch` has an open one or is not in the bare repo.
     pub fn open(&self, issue: Option<u64>, (base, branch): (&str, &str), (title, body): (&str, &str)) -> Result<Pr> {
         let Some(head) = self.head(branch) else {
             bail!(
@@ -270,7 +259,6 @@ impl<'a> LocalForge<'a> {
         Ok(pr)
     }
 
-    /// Change PR `n` with `f`, stamping its time.
     fn change(&self, n: u64, f: impl FnOnce(&mut Pr)) -> Result<Pr> {
         self.db(|c| {
             let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -333,7 +321,6 @@ impl<'a> LocalForge<'a> {
         Ok(all)
     }
 
-    /// `p`'s head: the bare repo's ref while the branch is there (stored when it moved), else the last one seen.
     fn fresh(&self, p: &mut Pr) -> String {
         if p.state == "OPEN" {
             if let Some(h) = self.head(&p.branch).filter(|h| *h != p.head_sha) {
@@ -344,8 +331,6 @@ impl<'a> LocalForge<'a> {
         p.head_sha.clone()
     }
 
-    /// Whether `head` merges cleanly into `base`'s tip: a dry merge (`git merge-tree`, no work tree), kept per
-    /// `<head>:<tip>` on the row.
     fn mergeable(&self, p: &mut Pr, head: &str) -> &'static str {
         if p.state != "OPEN" {
             return "UNKNOWN";
@@ -371,7 +356,6 @@ impl<'a> LocalForge<'a> {
         }
     }
 
-    /// The files `p` changes (base...head), with their added/deleted line counts.
     fn files(&self, p: &Pr, head: &str) -> Vec<Value> {
         let range = format!("{}...{head}", p.base);
         let all = git::changed_files(self.r, &self.dir, &range).unwrap_or_default();
@@ -388,7 +372,6 @@ impl<'a> LocalForge<'a> {
             .collect()
     }
 
-    /// One field of gh's `pr view --json` for `p` at `head`; unknown ones are null.
     fn field(&self, p: &Pr, (head, mergeable): (&str, &str), name: &str) -> Value {
         match name {
             "number" => json!(p.number),
@@ -431,10 +414,6 @@ impl<'a> LocalForge<'a> {
         Value::Object(m)
     }
 
-    /// Merge PR `pr` into its base as `gh pr merge` would with `flags`: a scratch clone of the bare repo, the same
-    /// squash or merge commit, pushed back; then the row is marked merged and its issue closed through the tracker.
-    /// Retry-safe: a head already in the base (a push whose bookkeeping failed) is not merged again, only marked
-    /// merged; a merged row whose issue is still open only has it closed.
     fn land(&self, pr: &str, flags: &Flags) -> Result<()> {
         let mut p = self.find(pr)?;
         if crate::gate::is_main(&p.base) {
@@ -480,8 +459,6 @@ impl<'a> LocalForge<'a> {
         self.close_issue(&p)
     }
 
-    /// `base`'s tip when `head` is already in it: an ancestor (a merge commit pushed), or merging it changes
-    /// nothing (a squash commit pushed). None while it still has to be merged.
     fn landed(&self, base: &str, head: &str) -> Option<String> {
         let tip = self.head(base)?;
         if git::is_ancestor(self.r, &self.dir, head, &tip).is_ok_and(|a| a) {
@@ -494,7 +471,6 @@ impl<'a> LocalForge<'a> {
         (merged == tree).then_some(tip)
     }
 
-    /// Close merged `p`'s issue through the tracker; one already closed is fine.
     fn close_issue(&self, p: &Pr) -> Result<()> {
         let Some(n) = p.issue else { return Ok(()) };
         let Err(e) = self.tracker.close(n, Some("completed"), None) else {
@@ -684,7 +660,6 @@ impl Forge for LocalForge<'_> {
         bail!("local forge: no run {run} (it runs no Actions)")
     }
 
-    /// A local check's "run" is its head: the log of the check at `run`, empty when there is none.
     fn run_log(&self, run: &str) -> Result<String> {
         let c = super::checks::get(&self.ctx, &self.fleet, run.trim())?;
         Ok(c.and_then(|c| std::fs::read_to_string(c.log_path).ok())
@@ -695,7 +670,6 @@ impl Forge for LocalForge<'_> {
         Ok(json!([]))
     }
 
-    /// A local check's "run" is its head (or a PR / branch, its head): its row is dropped and queued again.
     fn rerun(&self, run: &str, _how: Rerun) -> Result<()> {
         let t = run.trim();
         let sha = if t.len() >= 7 && t.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -791,8 +765,6 @@ impl Forge for LocalForge<'_> {
     }
 }
 
-/// `drover forge init <fleet>`: the bare repo at `forge_path`, a `--mirror` clone of the fleet's current `origin`.
-/// Idempotent: an existing bare repo is kept; anything else at the path is refused.
 pub fn init(r: &dyn Runner, f: &Fleet, out: &mut dyn std::io::Write) -> Result<()> {
     let Some(dir) = f.forge_dir() else {
         bail!(

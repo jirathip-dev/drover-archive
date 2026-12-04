@@ -1,12 +1,10 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// The one file under forge/ and pipelines/ that starts git (a later swap to gitoxide touches it alone).
 const GIT_RS: &str = "crates/core/src/forge/git.rs";
 
 const DIRS: [&str; 2] = ["crates/core/src/forge", "crates/core/src/pipelines"];
 
-/// `"git"` as a program name, and git command lines in a shell script.
 const NEEDLES: [&str; 3] = ["\"git\"", "git -C", "git init"];
 
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {

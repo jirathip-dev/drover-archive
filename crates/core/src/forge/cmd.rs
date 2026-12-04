@@ -42,7 +42,6 @@ pub enum PrCmd {
         title: String,
         #[arg(long, value_name = "FILE", required_unless_present = "body")]
         body_file: Option<PathBuf>,
-        /// The body itself: what an outbox line from another host carries in place of its --body-file.
         #[arg(long, hide = true, conflicts_with = "body_file")]
         body: Option<String>,
     },
@@ -66,8 +65,6 @@ impl PrCmd {
     }
 }
 
-/// `args` with each `--body-file <path>` replaced by `--body <its text>`: an outbox line runs on the main host,
-/// where the lane's file is not.
 pub fn inline_body(args: &mut Vec<String>) -> Result<()> {
     if let Some(i) = args.iter().position(|a| a == "--body-file") {
         let p = args.get(i + 1).context("--body-file needs a file")?;

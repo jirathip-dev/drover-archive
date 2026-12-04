@@ -809,7 +809,6 @@ fn doctor_shows_every_local_checkout_true_after_a_timeout_marked_the_home_disk()
     assert!(out.lines().any(|l| l == pre), "{out}");
 }
 
-/// Turn `[fleet.demo]` into a local-forge fleet, its tracker `tracker` (`gh` or `local`).
 fn local_forge(c: &drover::Ctx, d: &Path, tracker: &str) {
     let text = std::fs::read_to_string(&c.config).unwrap().replacen(
         "merge_label = \"off\"\n",

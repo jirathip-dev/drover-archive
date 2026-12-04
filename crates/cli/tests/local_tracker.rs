@@ -37,7 +37,6 @@ fn put(c: &drover::Ctx, n: u64, body: &str, comments: &[Comment]) {
     assert!(local(c).put(&i, comments).unwrap());
 }
 
-/// Calls that would have gone to GitHub's issues: none may run on a local tracker.
 fn issue_calls(r: &Fake) -> Vec<String> {
     let issues = |c: &&String| {
         c.starts_with("gh issue")

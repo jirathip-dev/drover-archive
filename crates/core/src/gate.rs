@@ -998,8 +998,6 @@ pub fn merge(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     res.or_else(fail)
 }
 
-/// Why `head` may not merge for the lane scratch it commits (`done::lane_files`), read in the forge's bare repo or
-/// the fleet's fetched clone; None when it commits none, or a GitHub fleet has no clone to read it in.
 fn lane_hit(ctx: &Ctx, r: &dyn Runner, f: &Fleet, head: &str) -> Result<Option<String>> {
     let (dir, base) = if let Some(d) = f.forge_dir() {
         (d, f.integration.clone())
@@ -1014,8 +1012,6 @@ fn lane_hit(ctx: &Ctx, r: &dyn Runner, f: &Fleet, head: &str) -> Result<Option<S
     Ok(crate::done::lane_files(r, &dir, (&base, head))?)
 }
 
-/// The lead's lane scratch, refused before any merge as a failing premerge check is: a FAIL verdict at its head
-/// naming each path (its fix round), `premerge-failed` with code `LANE_FILE`.
 fn lane_files(
     ctx: &Ctx,
     cfg: &Config,

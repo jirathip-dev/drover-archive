@@ -240,7 +240,6 @@ fn local(ctx: &Ctx, f: &Fleet, fleet: &str) -> Result<LocalTracker> {
     }
 }
 
-/// gh's `issue view` JSON as a row.
 fn from_gh(n: u64, v: &Value, now: u64) -> (Issue, Vec<Comment>) {
     let at = |v: &Value| v.as_str().and_then(crate::usage::epoch);
     let labels = (v.at("labels").as_array().into_iter().flatten())
@@ -275,7 +274,6 @@ fn from_gh(n: u64, v: &Value, now: u64) -> (Issue, Vec<Comment>) {
     (i, comments)
 }
 
-/// `drover issue import`: each number from GitHub (`gh issue view`, its comments kept), else from drover's cached spec (amendments already folded into the body); one already local is left alone.
 fn import(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str, ns: &[u64]) -> Result<i32> {
     let f = cfg.fleet(fleet)?;
     let t = local(ctx, f, fleet)?;

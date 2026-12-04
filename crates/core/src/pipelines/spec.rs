@@ -46,7 +46,6 @@ struct File {
     step: Vec<StepFile>,
 }
 
-/// `branch = "main"` or `branch = ["staging", "main"]`.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Branches {

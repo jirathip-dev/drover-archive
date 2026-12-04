@@ -439,7 +439,6 @@ fn local(ctx: &Ctx, cfg: &Config, r: &dyn Runner, f: &Fleet, (run, s): (&Run, &S
     }
 }
 
-/// A kept file holding one of the step's secret values: every kept file is dropped, and why (never the value).
 fn holds_secret(kept: &Path, values: &[String]) -> Option<String> {
     let values: Vec<&[u8]> = values.iter().filter(|v| v.len() >= 4).map(String::as_bytes).collect();
     if values.is_empty() {

@@ -917,7 +917,6 @@ fn pass_with_follow_ups(d: &std::path::Path, c: &drover::Ctx) {
     .unwrap();
 }
 
-/// Real git (a tempdir origin and the fleet's clone of it), the fake for everything else.
 struct Git<'a>(&'a Fake);
 
 impl drover::runner::Runner for Git<'_> {
@@ -982,7 +981,6 @@ fn a_github_fleets_pr_that_commits_a_lane_file_is_refused_before_gh_merges_it() 
     std::fs::create_dir_all(seed.join("pkg/.claude")).unwrap();
     std::fs::write(seed.join("pkg/.claude/settings.local.json"), "{}\n").unwrap();
     std::fs::write(seed.join("a.rs"), "two\n").unwrap();
-    // Forced: a global gitignore may list it (as Claude Code's own advice has it).
     git(&seed, &["add", "-A", "-f"]);
     git(&seed, &["commit", "-qm", "meter"]);
     git(&seed, &["push", "-q", "origin", "issue-12"]);

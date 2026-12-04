@@ -1,12 +1,3 @@
-//! Releases on our hosts (slice 1 step 8, docs/releases.md "Local releases").
-//!
-//! `release = "local"`: the repo's `release` pipeline (`.drover/pipelines/release.toml`, on a merge into staging and
-//! main) builds and signs; what its steps keep under `dist/` is published here into the forge's releases folder,
-//! `<forge_path's parent>/releases/<fleet>/<tag>/` with its `SHA256SUMS`, and tagged in the bare repo (`build-<sha7>`
-//! for main, kept; `build-staging-<sha7>` for staging, pruned after 14 days). A failed step publishes nothing and
-//! logs `release-failed`; an `optional` step that was skipped or failed is a `release-partial` note.
-//!
-//! `release = "mirror"`: nothing is built; main's head is tagged `build-<sha7>` and the mirror push carries the tag.
 use super::runs::{self, Run, StepRun};
 use crate::config::{Config, Fleet, ReleaseKind};
 use crate::events::{emit, Event};
@@ -26,7 +17,6 @@ pub const PIPELINE: &str = "release";
 pub const DIST: &str = "dist/";
 /// How long a staging release is kept.
 pub const STAGING_KEEP_SECS: u64 = 14 * 86_400;
-/// The lines of a failed step's log a `release-failed` carries.
 const TAIL_LINES: usize = 20;
 
 /// Run `run`'s end is a release's: its fleet has `release = "local"` and it is the `release` pipeline.
@@ -105,7 +95,6 @@ pub fn ended(
     Ok(())
 }
 
-/// `release-failed` for `run`: the step that failed (None: publishing did) and its log's tail. Staging stays green.
 fn failed(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, run: &Run, step: Option<&StepRun>, why: &str) -> Result<()> {
     let tail = step.map(|s| runs::tail(s, TAIL_LINES)).unwrap_or_default();
     let name = step.map_or_else(|| "publish".to_string(), |s| s.name.clone());
@@ -137,7 +126,6 @@ pub fn failure(events: &[Event], fleet: &str, sha: &str) -> Option<(String, Stri
     Some((e.str("step")?.to_string(), error))
 }
 
-/// The kept `dist/<name>` files of `steps` that succeeded, by name.
 fn assets(steps: &[StepRun]) -> BTreeMap<String, PathBuf> {
     let mut all = BTreeMap::new();
     for s in steps.iter().filter(|s| s.state == "success") {
@@ -156,8 +144,6 @@ fn assets(steps: &[StepRun]) -> BTreeMap<String, PathBuf> {
     all
 }
 
-/// Tag `tag` at the run's sha in the bare repo, then its folder: each asset (mode 755) and `SHA256SUMS`, put in
-/// place by one rename (a reader never sees half a release).
 fn publish(r: &dyn Runner, f: &Fleet, run: &Run, steps: &[StepRun], tag: &str) -> Result<BTreeMap<String, PathBuf>> {
     use std::os::unix::fs::PermissionsExt;
     let assets = assets(steps);
@@ -186,7 +172,6 @@ fn publish(r: &dyn Runner, f: &Fleet, run: &Run, steps: &[StepRun], tag: &str) -
     Ok(assets)
 }
 
-/// Staging releases published more than 14 days ago gone: folder and tag (`release-pruned`).
 fn prune(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, f: &Fleet) -> Result<()> {
     let (Some(root), Some(home)) = (f.releases_dir(), super::home(f)) else {
         return Ok(());
@@ -221,8 +206,6 @@ fn prune(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, f: &Fleet
     Ok(())
 }
 
-/// `release = "mirror"`: main's head in the bare repo `home` tagged `build-<sha7>` (once); the new tag, if any. The
-/// mirror push that follows carries it; the mirror's own pipeline builds.
 pub fn mirror_tag(r: &dyn Runner, f: &Fleet, home: &Path) -> Result<Option<String>> {
     if f.release_mode() != ReleaseKind::Mirror {
         return Ok(None);

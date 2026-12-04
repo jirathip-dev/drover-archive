@@ -295,7 +295,6 @@ fn wrote(ctx: &Ctx) -> Option<u64> {
     at(&db).max(at(&wal))
 }
 
-/// The stream's last upload from one listing page of `stream/` (Litestream v0.5 keys sort level 0, the newest LTX files, first); `Err` when R2 did not answer.
 fn uploaded(r: &dyn Runner, b: &Backup, k: &Keys) -> Result<Option<u64>> {
     Ok(bucket(r, b, k).page("stream/")?.iter().map(|o| o.at).max())
 }
@@ -385,7 +384,6 @@ pub fn chore(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
     Ok(())
 }
 
-/// Whether the last of `kinds` logged is `failed`: its failure was already pushed.
 fn failing(events: &[Event], kinds: &[&str], failed: &str) -> bool {
     last(events, kinds).is_some_and(|e| e.kind == failed)
 }

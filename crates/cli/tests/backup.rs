@@ -205,7 +205,6 @@ impl Runner for Cloud {
     }
 }
 
-/// Real curl (against a listener that never answers); everything else as `Cloud`.
 struct Hang(Cloud);
 
 impl Runner for Hang {

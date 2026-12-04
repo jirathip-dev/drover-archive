@@ -4,13 +4,6 @@
     clippy::panic,
     reason = "a test: a panic is its failure"
 )]
-//! Slice 1 step 8: release mode per fleet. `release = "local"`: the repo's `release` pipeline (fake build and sign
-//! commands here) runs on a merge into staging, drover publishes what it kept under `dist/` into the forge's
-//! releases folder with `SHA256SUMS` and tags it; `self-update` on the main host (a file copy) and on another host
-//! (over the `forge_url`'s ssh, faked) stages and swaps it. A failed sign publishes nothing (`release-failed`), old
-//! staging releases are pruned, and no secret value reaches a log, an event, a kept or a published file.
-//! `release = "mirror"`: nothing is built; main's tag reaches the mirror. No `gh` anywhere: the runner fails on any
-//! gh call and every real subprocess runs on a PATH built in the tempdir without one.
 mod common;
 use common::*;
 use drover::config::Config;
@@ -34,7 +27,6 @@ const SECRETS: [(&str, &str); 5] = [
     ("ASC_API_ISSUER_ID", "issuer-0000-1111-2222"),
 ];
 
-/// Tools a step's shell, the stage line and git need, each linked one by one: no `gh` is ever on the PATH.
 const TOOLS: [&str; 30] = [
     "sh", "bash", "env", "cat", "mkdir", "rm", "ls", "cp", "mv", "ln", "sed", "grep", "tail", "head", "dirname",
     "basename", "mktemp", "tr", "chmod", "touch", "find", "true", "false", "printf", "echo", "shasum", "tar", "date",
@@ -55,16 +47,13 @@ fn exec(p: &Path) {
     std::fs::set_permissions(p, m).unwrap();
 }
 
-/// The fake ssh: drops its options and host, runs the command in the main host's home (`$MINI_HOME`).
 const SSH: &str =
     "#!/bin/sh\necho \"ssh $*\" >> \"$MINI_HOME/ssh.log\"\nwhile [ \"$1\" != -- ]; do shift; done\nshift\n\
     cd \"$MINI_HOME\" || exit 255\nexec sh -c \"$*\"\n";
 
-/// `drover hold` as a heavy step runs it: says so, then runs what follows `--`.
 const HOLD: &str = "#!/bin/sh\n[ \"$1\" = hold ] || exit 99\nwhile [ \"$1\" != -- ]; do shift; done\nshift\n\
     echo \"held: $1 $2\"\nexec \"$@\"\n";
 
-/// The tempdir's own bin: the tools, git, the fake ssh; no `gh`.
 fn bin(d: &Path) -> PathBuf {
     let b = d.join("bin");
     std::fs::create_dir_all(&b).unwrap();
@@ -80,8 +69,6 @@ fn bin(d: &Path) -> PathBuf {
     b
 }
 
-/// Real git, sh, tar and the fake ssh on the tempdir's PATH; drive's detach recorded; the fake for everything else.
-/// Any gh call fails the test.
 struct Rel<'a> {
     fake: &'a Fake,
     bin: PathBuf,
@@ -205,8 +192,6 @@ fn config(local: &Path, forge: &Path, keys: &str, tail: &str) -> String {
     )
 }
 
-/// A local fleet over `<d>/forge/herdsman.git` (staging and main), `[hosts.mini]` tagged mac, the five signing
-/// secrets entered; the owner's clone (`adm`) pushes to the bare repo.
 fn world(name: &str, keys: &str, tail: &str) -> World {
     let d = tmpdir(name);
     bin(&d);
@@ -246,7 +231,6 @@ fn world(name: &str, keys: &str, tail: &str) -> World {
     World { d, c, forge, adm }
 }
 
-/// `files` committed on `branch` of the bare repo through the owner's clone (a merge, as drive's would land); the sha.
 fn commit_on(w: &World, branch: &str, files: &[(&str, &str)]) -> String {
     g(&w.adm, &["fetch", "-q", "origin"]);
     g(&w.adm, &["checkout", "-q", "-B", branch, &format!("origin/{branch}")]);
@@ -261,10 +245,8 @@ fn commit_on(w: &World, branch: &str, files: &[(&str, &str)]) -> String {
     g(&w.adm, &["rev-parse", "HEAD"])
 }
 
-/// The fake build writes a binary that says it is drover at the checkout's sha.
 const BUILD: &str = "mkdir -p dist && printf '#!/bin/sh\\necho \"drover 0.1.0 (%s)\"\\n' \"$(git rev-parse HEAD)\" \
     > dist/drover-aarch64-apple-darwin && chmod 755 dist/drover-aarch64-apple-darwin && echo built";
-/// The fake sign: says what it got (scrubbed), checks each secret is there, marks the binary signed.
 const SIGN: &str = "echo \"signing with $MACOS_CERT_PASSWORD and $ASC_API_KEY_ID\"; \
     [ -n \"$MACOS_CERT_P12\" ] && [ -n \"$ASC_API_KEY_P8\" ] && [ -n \"$ASC_API_ISSUER_ID\" ] || exit 7; \
     echo '# signed' >> dist/drover-aarch64-apple-darwin";
@@ -295,13 +277,11 @@ fn kinds(c: &drover::Ctx, kind: &str) -> Vec<Event> {
         .collect()
 }
 
-/// The release pipeline committed on staging and the refs recorded (a first look only records).
 fn armed(w: &World, r: &Rel, sign: &str) {
     commit_on(w, "staging", &[(".drover/pipelines/release.toml", &release_toml(sign))]);
     pass(w, r);
 }
 
-/// A merge into staging: its release run queued and started by the pass, then run here; (sha, run id, exit, output).
 fn merged(w: &World, r: &Rel, file: &str) -> (String, u64, i32, String) {
     let sha = commit_on(w, "staging", &[(file, file)]);
     let out = pass(w, r);
@@ -328,7 +308,6 @@ fn sha256(p: &Path) -> String {
         .collect()
 }
 
-/// Every file under `d` (logs, kept files, releases, events, state).
 fn every_file(d: &Path, all: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
         let p = e.path();
@@ -340,7 +319,6 @@ fn every_file(d: &Path, all: &mut Vec<PathBuf>) {
     }
 }
 
-/// No secret value in any file drover wrote (state, logs, kept and published files) nor in an argv.
 fn no_secret_anywhere(w: &World, r: &Rel) {
     let mut all = vec![];
     every_file(&w.c.state.parent().unwrap().parent().unwrap().join("state"), &mut all);
@@ -358,7 +336,6 @@ fn no_secret_anywhere(w: &World, r: &Rel) {
     }
 }
 
-/// The main host's live binary: an old build; `[serve]` answers; launchctl, codesign and profiles sync faked.
 fn live_host(w: &World, name: &str) -> (drover::Ctx, PathBuf) {
     let live = w.d.join(name).join("bin/drover");
     version_bin(&live, "drover 0.1.0 (0000000000000000000000000000000000000000)");
@@ -433,7 +410,6 @@ fn a_merge_into_staging_publishes_its_release_and_both_hosts_self_update_from_it
         return;
     }
 
-    // The main host: a file copy from the releases folder, checked, staged, swapped.
     let (c, live) = live_host(&w, "mini");
     let hf = host_fake(&live);
     let hr = Rel::new(&hf, &w.d);
@@ -451,7 +427,6 @@ fn a_merge_into_staging_publishes_its_release_and_both_hosts_self_update_from_it
         hr.calls()
     );
 
-    // Another host (the Air): no bare repo there; it reads the folder over forge_url's ssh.
     let air = w.d.join("air");
     let air_local = air.join("local");
     g(

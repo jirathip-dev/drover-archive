@@ -1,6 +1,3 @@
-//! A local forge's releases folder (`release = "local"`, slice 1 step 8): `<forge_path's parent>/releases/<fleet>/<tag>/`
-//! holds a release's binaries and its `SHA256SUMS`. The main host reads it in place; another host reads it over the
-//! same ssh its `forge_url` takes (`ssh <main-host> cat …`), never a new service.
 use crate::config::{Fleet, ReleaseKind};
 use crate::release::Source;
 use crate::runner::Runner;
@@ -13,14 +10,10 @@ pub const SUMS: &str = "SHA256SUMS";
 /// Where this host finds a fleet's releases folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Folder {
-    /// On this host (the main host: its bare repo is here).
     Here(PathBuf),
-    /// On `host`, at `dir` (relative: under the login's home), read over ssh.
     Away { host: String, dir: String },
 }
 
-/// `(host, path)` of an ssh `forge_url`: `ssh://[user@]host/path` or `[user@]host:path`; a path under `~/` comes back
-/// relative to the login's home. None: not an ssh url, or one with a port (drover's ssh never passes one).
 pub fn ssh_parts(url: &str) -> Option<(String, String)> {
     let (host, path) = match url.strip_prefix("ssh://") {
         Some(rest) => {
@@ -77,12 +70,10 @@ pub fn folder(f: &Fleet) -> Result<Folder> {
     })
 }
 
-/// `name` of release `tag`'s file path in `folder`'s terms.
 fn file(dir: &str, tag: &str, name: &str) -> String {
     format!("{dir}/{tag}/{name}")
 }
 
-/// The `cat` of `path` on `host` through drover's own ssh (`hosts::On`): its program and argv.
 fn cat(r: &dyn Runner, host: &str, path: &str) -> (String, Vec<String>) {
     crate::hosts::On::new(r, Some(host)).wrap("cat", &[path.to_string()])
 }

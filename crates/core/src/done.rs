@@ -164,9 +164,6 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
     Ok(Some((head, None)))
 }
 
-/// Lane scratch (`spawn::own_files()`, at any depth) that `head` adds or changes against its merge base with `base`
-/// in repo `dir`: why it is refused, each path named with its commit, and the fix; None when there is none. A
-/// deletion of one is never a hit.
 pub fn lane_files(r: &dyn Runner, dir: &Path, (base, head): (&str, &str)) -> Result<Option<String>, GitError> {
     let hits = crate::forge::git::added_since(r, dir, (base, head), &|p| crate::spawn::own_file(p).is_some())?;
     if hits.is_empty() {

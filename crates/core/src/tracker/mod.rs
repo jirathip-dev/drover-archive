@@ -21,7 +21,6 @@ pub trait Tracker {
     fn label(&self, n: u64, labels: &str) -> Result<()>;
     fn unlabel(&self, n: u64, label: &str) -> Result<()>;
     fn retitle(&self, n: u64, title: &str) -> Result<()>;
-    /// The command line that runs `verb` (`reopen`, `edit`) on issue `n` by hand, `extra` flags last: an undo hint.
     fn command(&self, verb: &str, n: u64, extra: &str) -> String;
 }
 

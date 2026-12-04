@@ -3,9 +3,6 @@
     clippy::indexing_slicing,
     reason = "a test: a panic is its failure"
 )]
-//! Slice 1 step 4b: Pipelines. A repo's `.drover/pipelines/*.toml` (read from the integration head) or the built-in
-//! `check`; runs and steps in state.db; triggers (head, merge, tag, schedule, card); steps on our hosts with their
-//! needs, heavy slots, secrets, kept files and `approve` run cards; crash safety; invalid files; step 4's rows kept.
 mod common;
 use common::*;
 use drover::config::Config;
@@ -21,8 +18,6 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 
-/// Real git and real `sh` for a run's steps; `detach` (drive starting a run) recorded; the fake for the rest. Each step's
-/// secrets file is looked at as its shell starts: its mode, and whether it exists.
 struct Host<'a> {
     fake: &'a Fake,
     detached: Mutex<Vec<Vec<String>>>,
@@ -151,7 +146,6 @@ struct World {
     adm: PathBuf,
 }
 
-/// `drover hold` as a heavy step runs it: says so, then runs what follows `--`.
 const HOLD: &str = "#!/bin/sh\n[ \"$1\" = hold ] || exit 99\nwhile [ \"$1\" != -- ]; do shift; done\nshift\n\
     echo \"held: $1 $2\"\nexec \"$@\"\n";
 
@@ -161,8 +155,6 @@ fn exec(p: &Path) {
     std::fs::set_permissions(p, m).unwrap();
 }
 
-/// A local fleet over a bare repo with `staging` and `main`, `local_check` = `./check.sh`; a lane's clone (`work`)
-/// and the owner's (`adm`, for the integration branch's files).
 fn world(name: &str) -> World {
     let d = tmpdir(name);
     let (origin, local, forge, work, adm) = (
@@ -214,7 +206,6 @@ fn world(name: &str) -> World {
     World { c, work, adm }
 }
 
-/// `files` committed on `branch` of the bare repo (through the owner's clone); the new sha.
 fn commit_on(w: &World, branch: &str, files: &[(&str, &str)]) -> String {
     g(&w.adm, &["fetch", "-q", "origin"]);
     g(&w.adm, &["checkout", "-q", "-B", branch, &format!("origin/{branch}")]);
@@ -236,7 +227,6 @@ fn pipeline(w: &World, name: &str, text: &str) -> String {
     commit_on(w, "staging", &[(&format!(".drover/pipelines/{name}.toml"), text)])
 }
 
-/// Issue #2300, its branch (off staging) with `files`, its PR open, its impl lane's spawn logged; the head.
 fn opened(w: &World, r: &dyn Runner, files: &[(&str, &str)]) -> String {
     std::fs::create_dir_all(&w.c.worktrees).unwrap();
     let spec = w.c.worktrees.join("spec.md");
@@ -304,7 +294,6 @@ fn all(w: &World, pipeline: Option<&str>) -> Vec<runs::Run> {
     runs::list(&w.c, "sendmeter", pipeline).unwrap()
 }
 
-/// `drover pipeline start`, drive's pass starting it, and its run: (its id, the run's exit and output).
 fn started(w: &World, r: &Host, name: &str) -> (u64, i32, String) {
     let (code, out) = run(&w.c, r, &["pipeline", "start", "sendmeter", name]);
     assert_eq!(code, 0, "{out}");
@@ -313,7 +302,6 @@ fn started(w: &World, r: &Host, name: &str) -> (u64, i32, String) {
     (id, code, out)
 }
 
-/// Drive's pass starts run `id` (asserted), then the detached run runs here.
 fn go(w: &World, r: &Host, id: u64) -> (i32, String) {
     let before = r.starts().len();
     let out = pass(w, r);

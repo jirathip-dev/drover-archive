@@ -4,13 +4,9 @@ use anyhow::{bail, Result};
 use std::path::Path;
 use std::time::Duration;
 
-/// An upload or download: up to this long.
 const LIMIT: Duration = Duration::from_mins(30);
-/// A listing or delete: curl's `--max-time`, so `drover check` never waits on R2 for long.
 const QUICK_SECS: &str = "15";
-/// A listing or delete: curl's `--connect-timeout`.
 const CONNECT_SECS: &str = "5";
-/// A listing or delete: the runner's own limit, past curl's `--max-time`.
 const QUICK: Duration = Duration::from_secs(20);
 const PAGES: usize = 50;
 

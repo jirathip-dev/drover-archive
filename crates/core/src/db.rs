@@ -982,7 +982,6 @@ pub fn view(state: &Path) -> Result<(Vec<crate::link::view::HostSeen>, Rows)> {
     })
 }
 
-/// `f` on `state`'s database (made if missing): the local tracker's `issues` and `issue_comments` rows, the local forge's `prs` and `statuses`, pipelines' runs and steps.
 pub(crate) fn tracker<T>(state: &Path, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
     with(state, true, None, |c| f(c).map(Some))?.context("state.db did not open")
 }
