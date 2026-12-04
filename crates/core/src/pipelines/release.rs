@@ -11,16 +11,12 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// The pipeline a `release = "local"` fleet publishes from.
-pub const PIPELINE: &str = "release";
-/// Where a release step leaves its finished files in its checkout (and so in its kept files).
-pub const DIST: &str = "dist/";
-/// How long a staging release is kept.
-pub const STAGING_KEEP_SECS: u64 = 14 * 86_400;
+pub(crate) const PIPELINE: &str = "release";
+pub(crate) const DIST: &str = "dist/";
+pub(crate) const STAGING_KEEP_SECS: u64 = 14 * 86_400;
 const TAIL_LINES: usize = 20;
 
-/// Run `run`'s end is a release's: its fleet has `release = "local"` and it is the `release` pipeline.
-pub fn publishes(cfg: &Config, run: &Run) -> bool {
+pub(crate) fn publishes(cfg: &Config, run: &Run) -> bool {
     run.pipeline == PIPELINE
         && cfg
             .fleet(&run.fleet)
@@ -206,7 +202,7 @@ fn prune(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, f: &Fleet
     Ok(())
 }
 
-pub fn mirror_tag(r: &dyn Runner, f: &Fleet, home: &Path) -> Result<Option<String>> {
+pub(crate) fn mirror_tag(r: &dyn Runner, f: &Fleet, home: &Path) -> Result<Option<String>> {
     if f.release_mode() != ReleaseKind::Mirror {
         return Ok(None);
     }

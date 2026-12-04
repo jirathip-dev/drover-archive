@@ -65,7 +65,7 @@ impl PrCmd {
     }
 }
 
-pub fn inline_body(args: &mut Vec<String>) -> Result<()> {
+pub(crate) fn inline_body(args: &mut Vec<String>) -> Result<()> {
     if let Some(i) = args.iter().position(|a| a == "--body-file") {
         let p = args.get(i + 1).context("--body-file needs a file")?;
         let text = std::fs::read_to_string(p).with_context(|| format!("cannot read {p}"))?;

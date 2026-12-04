@@ -13,8 +13,7 @@ use std::path::PathBuf;
 pub const NAME: &str = GATES;
 /// `local_check` when unset and the clone has the gatekeeper wrapper: its full check.
 pub const DEFAULT: &str = crate::gatekeeper::CHECK;
-/// The log lines a fix brief carries.
-pub const TAIL_LINES: usize = 80;
+pub(crate) const TAIL_LINES: usize = 80;
 
 /// A head's check: its `check` run as a row, its log the step that decides it.
 #[derive(Debug, Clone, PartialEq, Eq)]

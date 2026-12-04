@@ -175,6 +175,13 @@ flowchart TD
     other -.- k_host_wait_minutes(["host_wait_minutes = 30"])
     other -.- k_card_ttl_minutes(["card_ttl_minutes = 15"])
     other -.- k_stale_lock_minutes(["stale_lock_minutes = 10"])
+    other -.- k_backup_call_minutes(["backup_call_minutes = 30"])
+    other -.- k_backup_quick_secs(["backup_quick_secs = 20"])
+    other -.- k_backup_age_minutes(["backup_age_minutes = 10"])
+    other -.- k_backup_restore_minutes(["backup_restore_minutes = 30"])
+    other -.- k_backup_vacuum_secs(["backup_vacuum_secs = 30"])
+    other -.- k_mirror_call_secs(["mirror_call_secs = 120"])
+    other -.- k_mirror_spare_secs(["mirror_spare_secs = 15"])
 ```
 
 ## History baseline

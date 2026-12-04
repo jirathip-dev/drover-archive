@@ -15,8 +15,7 @@ const COLUMNS: &str = "number, issue, branch, base, title, body, head_sha, state
 /// What `protection` reports for every branch of a local forge: only drover pushes there (the lane hook blocks the rest).
 pub const PROTECTED: &str = "local: drover-only pushes";
 
-/// The statuses a local forge keeps (`set_status`); its CI is the `checks` rows (`super::checks`).
-pub const CONTEXTS: [&str; 3] = [crate::status::REVIEW, "drover/verify", "drover/override"];
+pub(crate) const CONTEXTS: [&str; 3] = [crate::status::REVIEW, "drover/verify", "drover/override"];
 
 pub struct LocalForge<'a> {
     r: &'a dyn Runner,
@@ -162,8 +161,7 @@ impl<'a> LocalForge<'a> {
         self.db(|c| Ok(c.query_row(&q, params![self.fleet, n], row).optional()?))
     }
 
-    /// The PR for `branch`: its open one, else its newest.
-    pub fn for_branch(&self, branch: &str) -> Result<Option<Pr>> {
+    pub(crate) fn for_branch(&self, branch: &str) -> Result<Option<Pr>> {
         let q = format!(
             "SELECT {COLUMNS} FROM prs WHERE fleet = ?1 AND branch = ?2 ORDER BY state = 'OPEN' DESC, number DESC LIMIT 1"
         );
@@ -292,8 +290,7 @@ impl<'a> LocalForge<'a> {
         })
     }
 
-    /// `drover pr edit`: PR `pr`'s body now `body` (the `PR_BODY` fix path).
-    pub fn edit_body(&self, pr: &str, body: &str) -> Result<Pr> {
+    pub(crate) fn edit_body(&self, pr: &str, body: &str) -> Result<Pr> {
         let p = self.find(pr)?;
         self.change(p.number, |p| p.body = body.into())
     }

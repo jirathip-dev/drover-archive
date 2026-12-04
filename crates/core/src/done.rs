@@ -164,7 +164,7 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
     Ok(Some((head, None)))
 }
 
-pub fn lane_files(r: &dyn Runner, dir: &Path, (base, head): (&str, &str)) -> Result<Option<String>, GitError> {
+pub(crate) fn lane_files(r: &dyn Runner, dir: &Path, (base, head): (&str, &str)) -> Result<Option<String>, GitError> {
     let hits = crate::forge::git::added_since(r, dir, (base, head), &|p| crate::spawn::own_file(p).is_some())?;
     if hits.is_empty() {
         return Ok(None);

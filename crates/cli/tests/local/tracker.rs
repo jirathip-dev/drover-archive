@@ -1,10 +1,5 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    reason = "a test: a panic is its failure"
-)]
-mod common;
-use common::*;
+use super::body_file;
+use crate::common::*;
 use drover::events::{append, fold, read, Event};
 use drover::tracker::local::{Comment, Issue, LocalTracker};
 use drover::tracker::Tracker;
@@ -54,13 +49,6 @@ fn gh_calls(r: &Fake) -> Vec<String> {
         .filter(|c| c.starts_with("gh "))
         .cloned()
         .collect()
-}
-
-fn body_file(c: &drover::Ctx, name: &str, text: &str) -> String {
-    std::fs::create_dir_all(&c.worktrees).unwrap();
-    let p = c.worktrees.join(name);
-    std::fs::write(&p, text).unwrap();
-    p.to_string_lossy().into_owned()
 }
 
 #[test]

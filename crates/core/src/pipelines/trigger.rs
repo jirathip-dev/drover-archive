@@ -348,8 +348,13 @@ fn detach(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, f: &Fleet, run: &Run) 
     Ok(())
 }
 
-/// `drover pipeline start`: queue `pipeline` of `f` at `sha` (default: the integration head) by hand; its id.
-pub fn start_by_card(ctx: &Ctx, r: &dyn Runner, f: &Fleet, pipeline: &str, sha: Option<&str>) -> Result<Option<u64>> {
+pub(crate) fn start_by_card(
+    ctx: &Ctx,
+    r: &dyn Runner,
+    f: &Fleet,
+    pipeline: &str,
+    sha: Option<&str>,
+) -> Result<Option<u64>> {
     let Some(home) = super::home(f) else {
         return crate::gate::refused("BAD_VALUE", format!("{} runs no pipeline on our hosts yet", f.name));
     };

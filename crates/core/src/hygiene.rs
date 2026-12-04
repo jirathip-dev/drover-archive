@@ -217,8 +217,7 @@ pub fn text(ctx: &Ctx, r: &dyn Runner, cfg: &Config, name: &str, at: &str, text:
     }
 }
 
-/// [`text`] for text bound for fleet `name`'s issues: none checked on a `local` tracker, whose rows never leave state.db.
-pub fn issue_text(ctx: &Ctx, r: &dyn Runner, cfg: &Config, name: &str, at: &str, t: &str) -> Result<()> {
+pub(crate) fn issue_text(ctx: &Ctx, r: &dyn Runner, cfg: &Config, name: &str, at: &str, t: &str) -> Result<()> {
     if local(cfg, name) {
         return Ok(());
     }

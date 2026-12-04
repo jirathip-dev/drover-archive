@@ -127,3 +127,10 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `host_wait_minutes` | `30` | a flow row's loaded host, or one refusing every start, gets this long (#1649) |
 | `card_ttl_minutes` | `15` | a flow row's run card waits this long for approval (#1649) |
 | `stale_lock_minutes` | `10` | a git lock in a lane's worktree older than this, with no live git there, is removed before spawn (#1932) |
+| `backup_call_minutes` | `30` | one backup upload or download call to the bucket |
+| `backup_quick_secs` | `20` | one bucket listing or delete call |
+| `backup_age_minutes` | `10` | one `age` encrypt or decrypt of a snapshot |
+| `backup_restore_minutes` | `30` | one `litestream restore` of the state database |
+| `backup_vacuum_secs` | `30` | the snapshot's `VACUUM INTO` waits this long on a busy state database |
+| `mirror_call_secs` | `120` | one git call of a mirror push, at most |
+| `mirror_spare_secs` | `15` | a mirror call starts only with twice this left in the pass, and ends this long before the pass's deadline |

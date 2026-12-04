@@ -3,7 +3,7 @@ use super::spec::{Step, CHECK};
 use crate::config::{Config, Fleet};
 use crate::events::{emit, working, Event};
 use crate::forge::git;
-use crate::runner::{argv, ok, Runner};
+use crate::runner::{argv, ok, Out, Runner};
 use crate::Ctx;
 use anyhow::{bail, Context, Result};
 use serde_json::json;
@@ -37,8 +37,7 @@ const AWAY_RUN: &str = r##"echo "# drover cache $c"
 if [ -n "$3" ]; then . "$HOME/$3" && rm -f "$HOME/$3" || exit 1; fi
 if [ "$5" = 1 ]; then drover hold --wait "$6" -- sh -c "$4"; else sh -c "$4"; fi 2>&1
 "##;
-/// The log lines a `pipeline-failed` carries.
-pub const EVENT_LINES: usize = 20;
+pub(crate) const EVENT_LINES: usize = 20;
 
 enum End {
     Done,
@@ -186,17 +185,8 @@ fn each(
     (dir, home, host, me): (&Path, &Path, &str, u32),
 ) -> Result<End> {
     for s in steps.iter().filter(|s| s.state == "queued") {
-        let refused = if s.spec.secrets.is_empty() {
-            None
-        } else {
-            untrusted(r, f, home, run)
-        };
-        if let Some(why) = refused {
-            let why = format!("step {} gets no secrets: {why}", s.name);
-            write_log(s, &format!("# drover {}: error ({why})\n", what(run, &s.name)))?;
-            runs::step(ctx, run, s.idx, "error", None)?;
-            runs::skip_rest(ctx, run, s.idx)?;
-            return Ok(End::Stopped(s.idx, "error", why));
+        if let Some(end) = no_secrets(ctx, r, f, home, (run, s))? {
+            return Ok(end);
         }
         if s.spec.approve && !s.approved {
             return ask(ctx, cfg, out, run, s, (host, me));
@@ -218,21 +208,7 @@ fn each(
         if !runs::step(ctx, run, s.idx, "running", None)? {
             return Ok(End::Stopped(s.idx, "error", "its run was replaced".into()));
         }
-        let log = PathBuf::from(&s.log_path);
-        write_log(
-            s,
-            &format!(
-                "# drover {} at {} on {name}: {}\n",
-                what(run, &s.name),
-                run.sha,
-                s.spec.run
-            ),
-        )?;
-        let Ran(state, why, code) = match machine.as_deref() {
-            None => local(ctx, cfg, r, f, (run, s), dir),
-            Some(m) => remote(ctx, cfg, r, f, (run, s), m),
-        };
-        append(&log, &format!("# drover {}: {state} ({why})", what(run, &s.name)))?;
+        let Ran(state, why, code) = exec(ctx, cfg, r, f, (run, s), (dir, &name, machine.as_deref()))?;
         if state == "queued" {
             runs::step(ctx, run, s.idx, "queued", None)?;
             return Ok(End::Again(why));
@@ -253,6 +229,49 @@ fn each(
         }
     }
     Ok(End::Done)
+}
+
+fn no_secrets(ctx: &Ctx, r: &dyn Runner, f: &Fleet, home: &Path, (run, s): (&Run, &StepRun)) -> Result<Option<End>> {
+    if s.spec.secrets.is_empty() {
+        return Ok(None);
+    }
+    let Some(why) = untrusted(r, f, home, run) else {
+        return Ok(None);
+    };
+    let why = format!("step {} gets no secrets: {why}", s.name);
+    write_log(s, &format!("# drover {}: error ({why})\n", what(run, &s.name)))?;
+    runs::step(ctx, run, s.idx, "error", None)?;
+    runs::skip_rest(ctx, run, s.idx)?;
+    Ok(Some(End::Stopped(s.idx, "error", why)))
+}
+
+fn exec(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    f: &Fleet,
+    (run, s): (&Run, &StepRun),
+    (dir, name, machine): (&Path, &str, Option<&str>),
+) -> Result<Ran> {
+    write_log(
+        s,
+        &format!(
+            "# drover {} at {} on {name}: {}\n",
+            what(run, &s.name),
+            run.sha,
+            s.spec.run
+        ),
+    )?;
+    let ran = match machine {
+        None => local(ctx, cfg, r, f, (run, s), dir),
+        Some(m) => remote(ctx, cfg, r, f, (run, s), m),
+    };
+    let Ran(state, why, _) = &ran;
+    append(
+        &PathBuf::from(&s.log_path),
+        &format!("# drover {}: {state} ({why})", what(run, &s.name)),
+    )?;
+    Ok(ran)
 }
 
 fn untrusted(r: &dyn Runner, f: &Fleet, home: &Path, run: &Run) -> Option<String> {
@@ -323,8 +342,7 @@ fn ask(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, run: &Run, s: &StepRun, (ho
     Ok(End::Waits(card))
 }
 
-/// The one command that runs an `approve` step: what its run card carries.
-pub fn approve_cmd(run: &Run, step: &str) -> String {
+pub(crate) fn approve_cmd(run: &Run, step: &str) -> String {
     format!("drover pipeline approve {} {} {step}", run.fleet, run.id)
 }
 
@@ -426,17 +444,8 @@ fn local(ctx: &Ctx, cfg: &Config, r: &dyn Runner, f: &Fleet, (run, s): (&Run, &S
     if let Some(bad) = holds_secret(Path::new(&s.kept_dir), &values) {
         return Ran("error", bad, None);
     }
-    match o {
-        Ok(o) if o.code == 0 => Ran("success", "exit 0".into(), Some(0)),
-        Ok(o) if o.code == 124 => Ran(
-            "error",
-            format!("timed out after {} min", limit.as_secs() / 60),
-            Some(124),
-        ),
-        Ok(o) if o.code == NO_SLOT && s.spec.heavy => Ran("queued", format!("no heavy slot in {wait} min"), None),
-        Ok(o) => Ran("failure", format!("exit {}", o.code), Some(o.code)),
-        Err(e) => Ran("error", format!("cannot start: {e:#}"), None),
-    }
+    let busy = format!("no heavy slot in {wait} min");
+    ended(o, limit, (s.spec.heavy, busy), None)
 }
 
 fn holds_secret(kept: &Path, values: &[String]) -> Option<String> {
@@ -551,17 +560,23 @@ fn remote(ctx: &Ctx, cfg: &Config, r: &dyn Runner, f: &Fleet, (run, s): (&Run, &
     if let Some(bad) = holds_secret(Path::new(&s.kept_dir), &values) {
         return Ran("error", bad, None);
     }
-    match o {
-        Ok(o) if o.code == 0 => Ran("success", "exit 0".into(), Some(0)),
-        Ok(o) if o.code == 124 => Ran(
+    let busy = format!("no heavy slot on {machine}");
+    ended(o, limit, (s.spec.heavy, busy), Some(machine))
+}
+
+fn ended(o: Result<Out>, limit: Duration, (heavy, busy): (bool, String), away: Option<&str>) -> Ran {
+    match (o, away) {
+        (Ok(o), _) if o.code == 0 => Ran("success", "exit 0".into(), Some(0)),
+        (Ok(o), _) if o.code == 124 => Ran(
             "error",
             format!("timed out after {} min", limit.as_secs() / 60),
             Some(124),
         ),
-        Ok(o) if o.code == NO_SLOT && s.spec.heavy => Ran("queued", format!("no heavy slot on {machine}"), None),
-        Ok(o) if o.code == 255 => Ran("queued", format!("{machine} did not answer"), None),
-        Ok(o) => Ran("failure", format!("exit {}", o.code), Some(o.code)),
-        Err(e) => Ran("error", format!("cannot reach {machine}: {e:#}"), None),
+        (Ok(o), _) if o.code == NO_SLOT && heavy => Ran("queued", busy, None),
+        (Ok(o), Some(m)) if o.code == 255 => Ran("queued", format!("{m} did not answer"), None),
+        (Ok(o), _) => Ran("failure", format!("exit {}", o.code), Some(o.code)),
+        (Err(e), Some(m)) => Ran("error", format!("cannot reach {m}: {e:#}"), None),
+        (Err(e), None) => Ran("error", format!("cannot start: {e:#}"), None),
     }
 }
 

@@ -1229,8 +1229,7 @@ fn fleets_on<'a>(cfg: &'a Config, tags: &'a [String]) -> impl Iterator<Item = (&
     cfg.fleet.iter().filter(|f| f.1.needs.iter().all(|t| tags.contains(t)))
 }
 
-/// Whether a host with probed `tags` takes a GitHub-forge fleet's lanes (it then needs a gh login).
-pub fn github_on(cfg: &Config, tags: &[String]) -> bool {
+pub(crate) fn github_on(cfg: &Config, tags: &[String]) -> bool {
     fleets_on(cfg, tags).any(|f| f.1.forge == ForgeKind::Github)
 }
 

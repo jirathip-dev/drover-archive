@@ -21,7 +21,7 @@ pub enum Found {
 pub enum Source {
     Url(String),
     File(String),
-    Command(String),
+    Remote(String),
 }
 
 /// One host's download: where it comes from and its expected sha256.
@@ -169,8 +169,7 @@ pub fn signed(on: &dyn Runner, exe: &str) -> bool {
         .is_ok_and(|o| o.code == 0)
 }
 
-/// Asset `name` of GitHub release `tag` in `repo` (`owner/name`): its public download URL.
-pub fn github_url(repo: &str, tag: &str, name: &str) -> String {
+pub(crate) fn github_url(repo: &str, tag: &str, name: &str) -> String {
     format!("https://github.com/{repo}/releases/download/{tag}/{name}")
 }
 
@@ -182,7 +181,7 @@ fn fetch(from: &Source) -> String {
     match from {
         Source::Url(u) => format!("curl -fsSL --retry 2 -o \"$p\" {}", quoted(u)),
         Source::File(f) => format!("cp {} \"$p\"", quoted(f)),
-        Source::Command(c) => format!("{c} > \"$p\""),
+        Source::Remote(c) => format!("{c} > \"$p\""),
     }
 }
 

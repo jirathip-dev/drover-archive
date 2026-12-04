@@ -1,18 +1,11 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    reason = "a test: a panic is its failure"
-)]
-mod common;
-use common::*;
+use super::{g, gh_calls, local_cfg, real, seed};
+use crate::common::*;
 use drover::config::Config;
 use drover::events::{append, read, Event};
 use drover::forge::checks::{self, Check};
 use drover::runner::{Out, Runner};
 use serde_json::{json, Value};
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -37,27 +30,6 @@ impl<'a> Host<'a> {
     }
 }
 
-fn real(prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
-    let mut c = Command::new(prog);
-    if prog == "git" {
-        c.args(["-c", "user.name=t", "-c", "user.email=t@t"]);
-    }
-    let mut c = c
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    c.stdin.take().unwrap().write_all(input.as_bytes())?;
-    let o = c.wait_with_output()?;
-    Ok(Out {
-        code: o.status.code().unwrap_or(1),
-        stdout: String::from_utf8_lossy(&o.stdout).into(),
-        stderr: String::from_utf8_lossy(&o.stderr).into(),
-    })
-}
-
 impl Runner for Host<'_> {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
         self.run_in(prog, args, "")
@@ -67,7 +39,7 @@ impl Runner for Host<'_> {
             return self.fake.run_in(prog, args, input);
         }
         self.fake.calls.borrow_mut().push(format!("git {}", args.join(" ")));
-        real(prog, args, input)
+        real(prog, &[], args, input)
     }
     fn run_for(&self, prog: &str, args: &[String], input: &str, limit: Duration) -> anyhow::Result<Out> {
         if prog != "sh" {
@@ -82,7 +54,7 @@ impl Runner for Host<'_> {
                 ..Out::default()
             });
         }
-        real(prog, args, input)
+        real(prog, &[], args, input)
     }
     fn detach(&self, exe: &str, args: &[String], _log: &Path) -> anyhow::Result<u32> {
         self.fake
@@ -95,29 +67,6 @@ impl Runner for Host<'_> {
     fn sleep(&self, secs: u64) {
         self.fake.sleep(secs);
     }
-}
-
-fn g(dir: &Path, args: &[&str]) -> String {
-    let o = Command::new("git")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "init.defaultBranch=staging",
-            "-C",
-        ])
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        o.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
 }
 
 struct World {
@@ -137,30 +86,8 @@ fn world(name: &str, extra: &str) -> World {
         d.join("forge/sendmeter.git"),
         d.join("work"),
     );
-    std::fs::create_dir_all(&origin).unwrap();
-    g(&origin, &["init", "-q"]);
-    std::fs::write(origin.join("meter.txt"), "one\n").unwrap();
-    g(&origin, &["add", "."]);
-    g(&origin, &["commit", "-qm", "init"]);
-    g(
-        &d,
-        &["clone", "-q", &origin.to_string_lossy(), &local.to_string_lossy()],
-    );
-    let cfg = CONFIG
-        .replacen(
-            "repo = \"jirathip-dev/sendmeter\"",
-            &format!(
-                "repo = \"jirathip-dev/sendmeter\"\ntracker = \"local\"\nissue_start = 2300\nforge = \"local\"\n\
-                 forge_path = \"{}\"\nlocal_check = \"./check.sh\"\ndone_checks = []{extra}",
-                forge.display()
-            ),
-            1,
-        )
-        .replacen(
-            "local = \"/tmp/does-not-matter/sendmeter\"",
-            &format!("local = \"{}\"", local.display()),
-            1,
-        );
+    seed(&d, (&origin, &local), &[("meter.txt", "one\n")], false);
+    let cfg = local_cfg(&forge, &local, extra);
     let mut c = ctx(&d.join("drover"), &cfg);
     let stub = d.join("bin/drover");
     std::fs::create_dir_all(stub.parent().unwrap()).unwrap();
@@ -261,11 +188,6 @@ fn pr_json(w: &World, r: &dyn Runner) -> Value {
     serde_json::from_str(&out).unwrap()
 }
 
-fn gh_calls(r: &Fake) -> Vec<String> {
-    let gh = |c: &&String| c.starts_with("gh ") || c.contains("'gh'");
-    r.calls.borrow().iter().filter(gh).cloned().collect()
-}
-
 fn db(w: &World, q: &str, head: &str) {
     let c = rusqlite::Connection::open(w.c.state.with_file_name("state.db")).unwrap();
     assert_eq!(c.execute(q, [head]).unwrap(), 1, "{q}");
@@ -353,7 +275,7 @@ fn drive_runs_the_check_in_a_scratch_checkout_once_and_stores_success() {
     assert!(log.contains("all gates green"), "{log}");
     let at = log.lines().find(|l| l.starts_with("in ")).unwrap();
     assert!(
-        at.contains(&format!("check-sendmeter-{:.12}", head)),
+        at.contains(&format!("check-sendmeter-{head:.12}")),
         "a scratch checkout: {at}"
     );
     let work = w.work.canonicalize().unwrap();
@@ -433,7 +355,7 @@ fn a_failing_check_is_red_and_its_fix_brief_carries_the_log_tail() {
         let pr = json!({"headRefOid": h, "statusCheckRollup": pr["statusCheckRollup"]});
         let b = drover::gh::findings(&w.c, &r, f, &pr, h, &[]);
         let d = json!({"verdict": "FAIL", "sha": h, "stage": "rev", "body": b});
-        let ts = w.c.now + 1 + i as u64;
+        let ts = w.c.now + 1 + u64::try_from(i).unwrap();
         append(&w.c.state, &Event::new(ts, "sendmeter", Some(2300), "verdict", d)).unwrap();
     }
     let ev = read(&w.c.state).unwrap();
@@ -592,7 +514,7 @@ fn a_check_past_its_limit_is_an_error() {
     let limits = r.limits.lock().unwrap().clone();
     assert_eq!(
         limits,
-        [Duration::from_secs((90 + 30) * 60)],
+        [Duration::from_hours(2)],
         "gate_check cap + the heavy slot wait"
     );
     assert!(std::fs::read_to_string(&c.log_path)

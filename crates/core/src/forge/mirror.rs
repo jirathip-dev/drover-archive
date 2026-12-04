@@ -11,9 +11,6 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const CALL_SECS: u64 = 120;
-const SPARE_SECS: u64 = 15;
-
 /// `drover mirror …`: a fleet's mirrors.
 #[derive(clap::Args)]
 pub struct Args {
@@ -42,7 +39,7 @@ thread_local!(static IN_PASS: std::cell::Cell<bool> = const { std::cell::Cell::n
 pub struct Pass(bool);
 
 impl Pass {
-    pub fn begin() -> Self {
+    pub(crate) fn begin() -> Self {
         Pass(IN_PASS.replace(true))
     }
 }
@@ -72,13 +69,12 @@ pub fn pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet:
     Ok(())
 }
 
-fn budget() -> Option<Duration> {
-    let most = Duration::from_secs(CALL_SECS);
+fn budget(r: &dyn Runner) -> Option<Duration> {
+    let most = Duration::from_secs(r.limits().mirror_call_secs);
+    let spare = Duration::from_secs(r.limits().mirror_spare_secs);
     match crate::clock::left() {
         None => Some(most),
-        Some(l) if l > Duration::from_secs(2 * SPARE_SECS) => {
-            Some(most.min(l.saturating_sub(Duration::from_secs(SPARE_SECS))))
-        }
+        Some(l) if l > spare * 2 => Some(most.min(l.saturating_sub(spare))),
         Some(_) => None,
     }
 }
@@ -206,7 +202,7 @@ impl Creds {
 }
 
 fn heads(r: &dyn Runner, home: &Home, c: &Creds, url: &str) -> Result<BTreeMap<String, Oid>> {
-    let limit = budget().ok_or_else(|| anyhow!("no time left in the pass"))?;
+    let limit = budget(r).ok_or_else(|| anyhow!("no time left in the pass"))?;
     match git::ls_remote(r, &home.dir, &c.env, url, limit) {
         Ok(all) => Ok(all),
         Err(GitError::Failed { stderr_tail, .. }) => bail!("{stderr_tail}"),
@@ -328,7 +324,7 @@ fn sync(
     let ours = home.refs(r, f);
     let events = working(&ctx.state)?;
     for m in f.mirror.iter().filter(|m| only.is_none_or(|o| o == m.name)) {
-        if budget().is_none() {
+        if budget(r).is_none() {
             writeln!(
                 out,
                 "{fleet} mirror {}: no time left in the pass; the next one pushes",
@@ -339,29 +335,40 @@ fn sync(
         let o = one(ctx, cfg, r, out, (&home, f, m), (&ours, &events))
             .unwrap_or_else(|e| Outcome::Failed(crate::lanes::mask(&format!("{e:#}"))));
         record(ctx, fleet, &m.name, &o);
-        match &o {
-            Outcome::Failed(e) => {
-                let last = records(ctx, fleet)
-                    .at(&m.name)
-                    .at("pushed_at")
-                    .as_u64()
-                    .unwrap_or_default();
-                let reason = format!("mirror {}: push failed: {e}", m.name);
-                let d =
-                    json!({"key": format!("{}:{last}:{e}", m.name), "mirror": m.name, "error": e, "reason": reason});
-                alert(ctx, cfg, out, &events, (fleet, "mirror-failed"), d)?;
-            }
-            Outcome::Held(_) => {}
-            Outcome::Same => writeln!(out, "{fleet} mirror {}: nothing to push", m.name)?,
-            Outcome::Pushed(refs) => {
-                writeln!(out, "{fleet} mirror {}: pushed {}", m.name, refs.join(", "))?;
-                let d = json!({"mirror": m.name, "refs": refs});
-                emit(
-                    &ctx.state,
-                    cfg,
-                    Event::new(ctx.now, fleet, None, "mirror-pushed", d).passive(),
-                )?;
-            }
+        report(ctx, cfg, out, (fleet, &m.name), &events, &o)?;
+    }
+    Ok(())
+}
+
+fn report(
+    ctx: &Ctx,
+    cfg: &Config,
+    out: &mut dyn Write,
+    (fleet, name): (&str, &str),
+    events: &[Event],
+    o: &Outcome,
+) -> Result<()> {
+    match o {
+        Outcome::Failed(e) => {
+            let last = records(ctx, fleet)
+                .at(name)
+                .at("pushed_at")
+                .as_u64()
+                .unwrap_or_default();
+            let reason = format!("mirror {name}: push failed: {e}");
+            let d = json!({"key": format!("{name}:{last}:{e}"), "mirror": name, "error": e, "reason": reason});
+            alert(ctx, cfg, out, events, (fleet, "mirror-failed"), d)?;
+        }
+        Outcome::Held(_) => {}
+        Outcome::Same => writeln!(out, "{fleet} mirror {name}: nothing to push")?,
+        Outcome::Pushed(refs) => {
+            writeln!(out, "{fleet} mirror {name}: pushed {}", refs.join(", "))?;
+            let d = json!({"mirror": name, "refs": refs});
+            emit(
+                &ctx.state,
+                cfg,
+                Event::new(ctx.now, fleet, None, "mirror-pushed", d).passive(),
+            )?;
         }
     }
     Ok(())
@@ -402,33 +409,11 @@ fn one(
     }
     if m.public {
         let known: Vec<&str> = theirs.values().map(Oid::as_str).filter(|t| home.has(r, t)).collect();
-        if let Some((sha, path)) = lane_file(r, home, (&push, &known))? {
-            let why = format!(
-                "REFUSED {}: commit {sha:.7} adds lane file {path} ({LANE_FILE}), and mirror {} is public: nothing was \
-                 sent; take it out of that branch's history by hand",
-                crate::hygiene::CODE,
-                m.name
-            );
-            let d = json!({"key": format!("{}:{sha}:{LANE_FILE}", m.name), "mirror": m.name, "commit": sha,
-                "pattern": LANE_FILE, "path": path, "reason": why});
-            alert(ctx, cfg, out, events, (fleet, "mirror-leak"), d)?;
-            writeln!(out, "{fleet} mirror {}: {why}", m.name)?;
-            return Ok(Outcome::Held(format!("{LANE_FILE} at commit {sha:.7}: nothing pushed")));
-        }
-        if let Some((sha, at, pattern)) = leak(ctx, cfg, r, home, f, (&push, &known))? {
-            let why = crate::hygiene::why(
-                &format!("mirror {}", m.name),
-                &format!("commit {sha:.7} {at}"),
-                &pattern,
-            );
-            let d = json!({"key": format!("{}:{sha}:{pattern}", m.name), "mirror": m.name, "commit": sha,
-                "pattern": pattern, "reason": why});
-            alert(ctx, cfg, out, events, (fleet, "mirror-leak"), d)?;
-            writeln!(out, "{fleet} mirror {}: {why}", m.name)?;
-            return Ok(Outcome::Held(format!("{pattern} at commit {sha:.7}: nothing pushed")));
+        if let Some(o) = held(ctx, cfg, r, out, (home, f, m), (&push, &known), events)? {
+            return Ok(o);
         }
     }
-    let limit = budget().ok_or_else(|| anyhow!("no time left in the pass"))?;
+    let limit = budget(r).ok_or_else(|| anyhow!("no time left in the pass"))?;
     let o = git::push_refs(r, &home.dir, &creds.env, &m.url, &push, limit);
     drop(creds);
     match o {
@@ -440,6 +425,48 @@ fn one(
     Ok(Outcome::Pushed(push.iter().map(|(n, _)| short(n)).collect()))
 }
 
+fn held(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (home, f, m): (&Home, &Fleet, &Mirror),
+    (push, known): (&[(&str, &str)], &[&str]),
+    events: &[Event],
+) -> Result<Option<Outcome>> {
+    let fleet = f.name.as_str();
+    if let Some((sha, path)) = lane_file(r, home, (push, known))? {
+        let why = format!(
+            "REFUSED {}: commit {sha:.7} adds lane file {path} ({LANE_FILE}), and mirror {} is public: nothing was \
+             sent; take it out of that branch's history by hand",
+            crate::hygiene::CODE,
+            m.name
+        );
+        let d = json!({"key": format!("{}:{sha}:{LANE_FILE}", m.name), "mirror": m.name, "commit": sha,
+            "pattern": LANE_FILE, "path": path, "reason": why});
+        alert(ctx, cfg, out, events, (fleet, "mirror-leak"), d)?;
+        writeln!(out, "{fleet} mirror {}: {why}", m.name)?;
+        return Ok(Some(Outcome::Held(format!(
+            "{LANE_FILE} at commit {sha:.7}: nothing pushed"
+        ))));
+    }
+    if let Some((sha, at, pattern)) = leak(ctx, cfg, r, home, f, (push, known))? {
+        let why = crate::hygiene::why(
+            &format!("mirror {}", m.name),
+            &format!("commit {sha:.7} {at}"),
+            &pattern,
+        );
+        let d = json!({"key": format!("{}:{sha}:{pattern}", m.name), "mirror": m.name, "commit": sha,
+            "pattern": pattern, "reason": why});
+        alert(ctx, cfg, out, events, (fleet, "mirror-leak"), d)?;
+        writeln!(out, "{fleet} mirror {}: {why}", m.name)?;
+        return Ok(Some(Outcome::Held(format!(
+            "{pattern} at commit {sha:.7}: nothing pushed"
+        ))));
+    }
+    Ok(None)
+}
+
 /// The leak check's pattern for lane scratch (`spawn::own_files()`) in a pushed commit.
 pub const LANE_FILE: &str = "lane-file";
 
@@ -448,7 +475,7 @@ fn lane_file(
     home: &Home,
     (push, known): (&[(&str, &str)], &[&str]),
 ) -> Result<Option<(String, String)>> {
-    let limit = budget().ok_or_else(|| anyhow!("no time left in the pass"))?;
+    let limit = budget(r).ok_or_else(|| anyhow!("no time left in the pass"))?;
     let new: Vec<&str> = push.iter().map(|(_, s)| *s).collect();
     let own = |p: &str| crate::spawn::own_file(p).is_some();
     let hits = match git::added_by_commits(r, &home.dir, (&new, known), &own, limit) {
@@ -470,7 +497,7 @@ fn leak(
     let Some(check) = crate::hygiene::patterns(ctx, cfg, &f.name) else {
         return Ok(None);
     };
-    let limit = budget().ok_or_else(|| anyhow!("no time left in the pass"))?;
+    let limit = budget(r).ok_or_else(|| anyhow!("no time left in the pass"))?;
     let new: Vec<&str> = push.iter().map(|(_, s)| *s).collect();
     let text = match git::patches(r, &home.dir, (&new, known), limit) {
         Ok(t) => t,
@@ -526,7 +553,12 @@ fn status(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, 
         writeln!(out, "{}", serde_json::to_string_pretty(&all)?)?;
         return Ok(0);
     }
-    for m in &all {
+    print_status(out, &all)?;
+    Ok(0)
+}
+
+fn print_status(out: &mut dyn Write, all: &[Value]) -> Result<()> {
+    for m in all {
         let pushed = m
             .at("pushed_at")
             .as_u64()
@@ -555,7 +587,7 @@ fn status(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, 
             writeln!(out, "  last error: {e}")?;
         }
     }
-    Ok(0)
+    Ok(())
 }
 
 /// Run `drover mirror`.

@@ -1,10 +1,5 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    reason = "a test: a panic is its failure"
-)]
-mod common;
-use common::*;
+use super::{exec, g, local_cfg, real, seed};
+use crate::common::*;
 use drover::config::Config;
 use drover::events::{append, read, Event};
 use drover::forge::checks;
@@ -47,27 +42,6 @@ impl<'a> Host<'a> {
     }
 }
 
-fn real(prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
-    let mut c = Command::new(prog);
-    if prog == "git" {
-        c.args(["-c", "user.name=t", "-c", "user.email=t@t"]);
-    }
-    let mut c = c
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    c.stdin.take().unwrap().write_all(input.as_bytes())?;
-    let o = c.wait_with_output()?;
-    Ok(Out {
-        code: o.status.code().unwrap_or(1),
-        stdout: String::from_utf8_lossy(&o.stdout).into(),
-        stderr: String::from_utf8_lossy(&o.stderr).into(),
-    })
-}
-
 impl Runner for Host<'_> {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
         self.run_in(prog, args, "")
@@ -89,13 +63,13 @@ impl Runner for Host<'_> {
             });
         }
         if prog == "tar" {
-            return real(prog, args, input);
+            return real(prog, &[], args, input);
         }
         if prog != "git" {
             return self.fake.run_in(prog, args, input);
         }
         self.fake.calls.borrow_mut().push(format!("git {}", args.join(" ")));
-        real(prog, args, input)
+        real(prog, &[], args, input)
     }
     fn run_for(&self, prog: &str, args: &[String], input: &str, _limit: Duration) -> anyhow::Result<Out> {
         if prog != "sh" {
@@ -106,7 +80,7 @@ impl Runner for Host<'_> {
             let mode = std::fs::metadata(p).map_or(0, |m| m.permissions().mode() & 0o777);
             self.secret_files.lock().unwrap().push((p.clone(), mode));
         }
-        real(prog, args, input)
+        real(prog, &[], args, input)
     }
     fn detach(&self, _exe: &str, args: &[String], _log: &Path) -> anyhow::Result<u32> {
         self.detached.lock().unwrap().push(args.to_vec());
@@ -115,29 +89,6 @@ impl Runner for Host<'_> {
     fn sleep(&self, secs: u64) {
         self.fake.sleep(secs);
     }
-}
-
-fn g(dir: &Path, args: &[&str]) -> String {
-    let o = Command::new("git")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "init.defaultBranch=staging",
-            "-C",
-        ])
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        o.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
 }
 
 struct World {
@@ -149,12 +100,6 @@ struct World {
 const HOLD: &str = "#!/bin/sh\n[ \"$1\" = hold ] || exit 99\nwhile [ \"$1\" != -- ]; do shift; done\nshift\n\
     echo \"held: $1 $2\"\nexec \"$@\"\n";
 
-fn exec(p: &Path) {
-    let mut m = std::fs::metadata(p).unwrap().permissions();
-    m.set_mode(0o755);
-    std::fs::set_permissions(p, m).unwrap();
-}
-
 fn world(name: &str) -> World {
     let d = tmpdir(name);
     let (origin, local, forge, work, adm) = (
@@ -164,33 +109,13 @@ fn world(name: &str) -> World {
         d.join("work"),
         d.join("adm"),
     );
-    std::fs::create_dir_all(&origin).unwrap();
-    g(&origin, &["init", "-q"]);
-    std::fs::write(origin.join("meter.txt"), "one\n").unwrap();
-    std::fs::write(origin.join("check.sh"), "#!/bin/sh\necho staging check\n").unwrap();
-    exec(&origin.join("check.sh"));
-    g(&origin, &["add", "."]);
-    g(&origin, &["commit", "-qm", "init"]);
-    g(&origin, &["branch", "main"]);
-    g(
+    seed(
         &d,
-        &["clone", "-q", &origin.to_string_lossy(), &local.to_string_lossy()],
+        (&origin, &local),
+        &[("meter.txt", "one\n"), ("check.sh", "#!/bin/sh\necho staging check\n")],
+        true,
     );
-    let cfg = CONFIG
-        .replacen(
-            "repo = \"jirathip-dev/sendmeter\"",
-            &format!(
-                "repo = \"jirathip-dev/sendmeter\"\ntracker = \"local\"\nissue_start = 2300\nforge = \"local\"\n\
-                 forge_path = \"{}\"\nlocal_check = \"./check.sh\"\ndone_checks = []",
-                forge.display()
-            ),
-            1,
-        )
-        .replacen(
-            "local = \"/tmp/does-not-matter/sendmeter\"",
-            &format!("local = \"{}\"", local.display()),
-            1,
-        );
+    let cfg = local_cfg(&forge, &local, "");
     let mut c = ctx(&d.join("drover"), &cfg);
     let stub = d.join("bin/drover");
     std::fs::create_dir_all(stub.parent().unwrap()).unwrap();
@@ -213,7 +138,7 @@ fn commit_on(w: &World, branch: &str, files: &[(&str, &str)]) -> String {
         let at = w.adm.join(p);
         std::fs::create_dir_all(at.parent().unwrap()).unwrap();
         std::fs::write(&at, text).unwrap();
-        if p.ends_with(".sh") {
+        if Path::new(p).extension().is_some_and(|e| e == "sh") {
             exec(&at);
         }
     }

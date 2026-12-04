@@ -1,18 +1,12 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    reason = "a test: a panic is its failure"
-)]
-mod common;
-use common::*;
+use super::{body_file, g, real, seed};
+use crate::common::*;
 use drover::config::Config;
 use drover::events::{append, Event};
 use drover::runner::{Out, Runner};
 use serde_json::json;
-use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 type Hook = Box<dyn Fn(&[(String, String)], &[String]) -> Option<Out> + Sync>;
 
@@ -25,27 +19,6 @@ impl<'a> Git<'a> {
     fn new(fake: &'a Fake) -> Self {
         Git { fake, hook: None }
     }
-}
-
-fn real(env: &[(String, String)], args: &[String], input: &str) -> anyhow::Result<Out> {
-    let mut c = Command::new("git");
-    c.args(["-c", "user.name=t", "-c", "user.email=t@t"])
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for (k, v) in env {
-        c.env(k, v);
-    }
-    let mut c = c.spawn()?;
-    c.stdin.take().unwrap().write_all(input.as_bytes())?;
-    let o = c.wait_with_output()?;
-    Ok(Out {
-        code: o.status.code().unwrap_or(1),
-        stdout: String::from_utf8_lossy(&o.stdout).into(),
-        stderr: String::from_utf8_lossy(&o.stderr).into(),
-    })
 }
 
 impl Runner for Git<'_> {
@@ -72,34 +45,11 @@ impl Runner for Git<'_> {
         if let Some(o) = self.hook.as_ref().and_then(|h| h(&env, &git)) {
             return Ok(o);
         }
-        real(&env, &git, input)
+        real("git", &env, &git, input)
     }
     fn sleep(&self, secs: u64) {
         self.fake.sleep(secs);
     }
-}
-
-fn g(dir: &Path, args: &[&str]) -> String {
-    let o = Command::new("git")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "init.defaultBranch=staging",
-            "-C",
-        ])
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        o.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
 }
 
 fn at(dir: &Path, r: &str) -> Option<String> {
@@ -156,16 +106,7 @@ fn bare(p: &Path) {
 fn world(name: &str, fleet_keys: &str, tail: impl Fn(&Path, &Path) -> String) -> World {
     let d = tmpdir(name);
     let (origin, local, forge, work) = (d.join("origin"), d.join("local"), d.join("forge/s.git"), d.join("work"));
-    std::fs::create_dir_all(&origin).unwrap();
-    g(&origin, &["init", "-q"]);
-    std::fs::write(origin.join("meter.txt"), "one\ntwo\nthree\n").unwrap();
-    g(&origin, &["add", "."]);
-    g(&origin, &["commit", "-qm", "init"]);
-    g(&origin, &["branch", "main"]);
-    g(
-        &d,
-        &["clone", "-q", &origin.to_string_lossy(), &local.to_string_lossy()],
-    );
+    seed(&d, (&origin, &local), &[("meter.txt", "one\ntwo\nthree\n")], true);
     let (a, b) = (d.join("mirror-a.git"), d.join("mirror-b.git"));
     bare(&a);
     bare(&b);
@@ -179,13 +120,6 @@ fn world(name: &str, fleet_keys: &str, tail: impl Fn(&Path, &Path) -> String) ->
 
 fn two(a: &Path, b: &Path) -> String {
     mirror("a", &url(a), "") + &mirror("b", &url(b), "")
-}
-
-fn body_file(c: &drover::Ctx, name: &str, text: &str) -> String {
-    std::fs::create_dir_all(&c.worktrees).unwrap();
-    let p = c.worktrees.join(name);
-    std::fs::write(&p, text).unwrap();
-    p.to_string_lossy().into_owned()
 }
 
 fn push(w: &World, branch: &str, (file, text): (&str, &str), msg: &str) -> String {

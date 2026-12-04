@@ -10,7 +10,7 @@ with no answer for `[limits] shed_call_secs` (30 s, plus a `wait`'s own timeout)
 
 ```toml
 [fleet.drover.soak]
-hosts = ["mini", "air", "boat-dev-1"]   # [hosts] names
+hosts = ["mini", "air", "spare-1"]      # [hosts] names
 spawn_secs = 30                         # shed's run of the throwaway lane answered within
 verdict_minutes = 2                     # its verdict file read back over the host's link within
 stuck = 0                               # throwaway lanes that did not come up, write or end

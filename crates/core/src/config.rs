@@ -932,6 +932,13 @@ pub struct Limits {
     pub host_wait_minutes: u64,
     pub card_ttl_minutes: u64,
     pub stale_lock_minutes: u64,
+    pub backup_call_minutes: u64,
+    pub backup_quick_secs: u64,
+    pub backup_age_minutes: u64,
+    pub backup_restore_minutes: u64,
+    pub backup_vacuum_secs: u64,
+    pub mirror_call_secs: u64,
+    pub mirror_spare_secs: u64,
 }
 
 /// A `deny_commands` entry: a command word or command + subcommand prefix, bare or `{ cmd, why }`.
@@ -1091,6 +1098,13 @@ impl Default for Limits {
             host_wait_minutes: 30,
             card_ttl_minutes: 15,
             stale_lock_minutes: 10,
+            backup_call_minutes: 30,
+            backup_quick_secs: 20,
+            backup_age_minutes: 10,
+            backup_restore_minutes: 30,
+            backup_vacuum_secs: 30,
+            mirror_call_secs: 120,
+            mirror_spare_secs: 15,
         }
     }
 }
@@ -1562,8 +1576,7 @@ impl Config {
 }
 
 impl Fleet {
-    /// Whether the main host reaches GitHub through gh for this fleet: its tracker or its forge is GitHub's.
-    pub fn on_gh(&self) -> bool {
+    pub(crate) fn on_gh(&self) -> bool {
         self.tracker == TrackerKind::Gh || self.forge == ForgeKind::Github
     }
 

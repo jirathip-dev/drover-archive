@@ -1,4 +1,5 @@
 mod common;
+use common::g as git;
 use common::*;
 use drover::events::{append, fold, read, Event};
 use serde_json::json;
@@ -941,29 +942,6 @@ impl drover::runner::Runner for Git<'_> {
     fn sleep(&self, secs: u64) {
         self.0.sleep(secs);
     }
-}
-
-fn git(dir: &std::path::Path, args: &[&str]) -> String {
-    let o = std::process::Command::new("git")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "init.defaultBranch=staging",
-            "-C",
-        ])
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        o.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
 }
 
 #[test]

@@ -3,9 +3,8 @@ use common::*;
 use drover::events::{append, read, Event};
 use drover::runner::{Out, Runner};
 use serde_json::{json, Value};
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 struct Git<'a> {
     fake: &'a Fake,
@@ -26,46 +25,11 @@ impl Runner for Git<'_> {
             return self.fake.run_in(prog, args, input);
         }
         self.fake.calls.borrow_mut().push(format!("git {}", args.join(" ")));
-        let mut c = Command::new("git")
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        c.stdin.take().unwrap().write_all(input.as_bytes())?;
-        let o = c.wait_with_output()?;
-        Ok(Out {
-            code: o.status.code().unwrap_or(1),
-            stdout: String::from_utf8_lossy(&o.stdout).into(),
-            stderr: String::from_utf8_lossy(&o.stderr).into(),
-        })
+        piped(Command::new("git").args(args), input)
     }
     fn sleep(&self, secs: u64) {
         self.fake.sleep(secs);
     }
-}
-
-fn g(dir: &Path, args: &[&str]) -> String {
-    let o = Command::new("git")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "init.defaultBranch=staging",
-            "-C",
-        ])
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        o.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
 }
 
 const SPEC: &str = "Meter the sends. The meter counts every send once, retries included.";
@@ -690,22 +654,14 @@ impl Runner for Far<'_> {
             return self.fake.run_in(prog, args, input);
         }
         self.sent.lock().unwrap().push(args.join(" "));
-        let mut c = Command::new("sh")
-            .args(["-c", args.last().unwrap()])
-            .env_clear()
-            .env("PATH", std::env::var("PATH").unwrap())
-            .env("HOME", &self.home)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        c.stdin.take().unwrap().write_all(input.as_bytes())?;
-        let o = c.wait_with_output()?;
-        Ok(Out {
-            code: o.status.code().unwrap_or(1),
-            stdout: String::from_utf8_lossy(&o.stdout).into(),
-            stderr: String::from_utf8_lossy(&o.stderr).into(),
-        })
+        piped(
+            Command::new("sh")
+                .args(["-c", args.last().unwrap()])
+                .env_clear()
+                .env("PATH", std::env::var("PATH").unwrap())
+                .env("HOME", &self.home),
+            input,
+        )
     }
     fn run_for(&self, prog: &str, args: &[String], input: &str, _: std::time::Duration) -> anyhow::Result<Out> {
         self.run_in(prog, args, input)

@@ -1045,3 +1045,45 @@ pub fn hook_with(d: &Path, vars: &[(&str, &str)], tool: &str, input: &serde_json
 pub fn config_sha(c: &Ctx) -> String {
     drover::devices::sha256(&std::fs::read(&c.config).unwrap())
 }
+
+/// Git in `dir` as user t, with `staging` as the default branch; its trimmed stdout, asserting success.
+pub fn g(dir: &Path, args: &[&str]) -> String {
+    let o = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "init.defaultBranch=staging",
+            "-C",
+        ])
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+/// Runs `c` with `input` on its stdin and collects its exit code and output.
+pub fn piped(c: &mut std::process::Command, input: &str) -> anyhow::Result<Out> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut c = c
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    c.stdin.take().unwrap().write_all(input.as_bytes())?;
+    let o = c.wait_with_output()?;
+    Ok(Out {
+        code: o.status.code().unwrap_or(1),
+        stdout: String::from_utf8_lossy(&o.stdout).into(),
+        stderr: String::from_utf8_lossy(&o.stderr).into(),
+    })
+}

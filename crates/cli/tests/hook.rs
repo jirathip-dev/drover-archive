@@ -1,6 +1,8 @@
 mod common;
 #[path = "hook/design.rs"]
 mod design;
+#[path = "hook/gate.rs"]
+mod gate;
 use common::{tmpdir, CONFIG};
 use serde_json::{json, Value};
 use std::io::Write;

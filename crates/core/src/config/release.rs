@@ -31,8 +31,7 @@ impl Fleet {
         })
     }
 
-    /// A `local` forge's releases folder for this fleet: `<forge_path's parent>/releases/<fleet>`.
-    pub fn releases_dir(&self) -> Option<PathBuf> {
+    pub(crate) fn releases_dir(&self) -> Option<PathBuf> {
         let d = self.forge_dir()?;
         Some(d.parent()?.join("releases").join(&self.name))
     }

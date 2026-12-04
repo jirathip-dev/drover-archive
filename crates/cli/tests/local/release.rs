@@ -1,19 +1,11 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    clippy::panic,
-    reason = "a test: a panic is its failure"
-)]
-mod common;
-use common::*;
+use super::{exec, g, seed};
+use crate::common::*;
 use drover::config::Config;
 use drover::events::{read, Event};
 use drover::pipelines::runs;
 use drover::runner::{Out, Runner};
-use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -39,12 +31,6 @@ fn which(prog: &str) -> Option<PathBuf> {
         .chain(["/bin".into(), "/usr/bin".into()])
         .map(|d| d.join(prog))
         .find(|p| p.is_file())
-}
-
-fn exec(p: &Path) {
-    let mut m = std::fs::metadata(p).unwrap().permissions();
-    m.set_mode(0o755);
-    std::fs::set_permissions(p, m).unwrap();
 }
 
 const SSH: &str =
@@ -97,23 +83,14 @@ impl<'a> Rel<'a> {
         if prog == "git" {
             c.args(["-c", "user.name=t", "-c", "user.email=t@t"]);
         }
-        let mut c = c
-            .args(args)
-            .env("PATH", &self.bin)
-            .env("MINI_HOME", &self.mini)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        c.stdin.take().unwrap().write_all(input.as_bytes())?;
-        let o = c.wait_with_output()?;
-        Ok(Out {
-            code: o.status.code().unwrap_or(1),
-            stdout: String::from_utf8_lossy(&o.stdout).into(),
-            stderr: String::from_utf8_lossy(&o.stderr).into(),
-        })
+        piped(
+            c.args(args)
+                .env("PATH", &self.bin)
+                .env("MINI_HOME", &self.mini)
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .env("GIT_CONFIG_NOSYSTEM", "1"),
+            input,
+        )
     }
     fn calls(&self) -> Vec<String> {
         self.argvs.lock().unwrap().clone()
@@ -147,29 +124,6 @@ impl Runner for Rel<'_> {
     }
 }
 
-fn g(dir: &Path, args: &[&str]) -> String {
-    let o = Command::new("git")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "init.defaultBranch=staging",
-            "-C",
-        ])
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        o.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
-}
-
 struct World {
     d: PathBuf,
     c: drover::Ctx,
@@ -201,16 +155,7 @@ fn world(name: &str, keys: &str, tail: &str) -> World {
         d.join("forge/herdsman.git"),
         d.join("adm"),
     );
-    std::fs::create_dir_all(&origin).unwrap();
-    g(&origin, &["init", "-q"]);
-    std::fs::write(origin.join("README"), "drover\n").unwrap();
-    g(&origin, &["add", "."]);
-    g(&origin, &["commit", "-qm", "init"]);
-    g(&origin, &["branch", "main"]);
-    g(
-        &d,
-        &["clone", "-q", &origin.to_string_lossy(), &local.to_string_lossy()],
-    );
+    seed(&d, (&origin, &local), &[("README", "drover\n")], true);
     let tail = format!("{tail}\n[hosts.mini]\ntags = [\"mac\"]\n");
     let mut c = ctx(&d.join("drover"), &config(&local, &forge, keys, &tail));
     c.now = drover::clock::wall();

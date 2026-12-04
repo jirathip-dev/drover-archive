@@ -4,8 +4,7 @@ use crate::runner::Runner;
 use anyhow::{bail, Context, Result};
 use std::path::PathBuf;
 
-/// Its checksums file, beside the binaries.
-pub const SUMS: &str = "SHA256SUMS";
+pub(crate) const SUMS: &str = "SHA256SUMS";
 
 /// Where this host finds a fleet's releases folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,7 +13,7 @@ pub enum Folder {
     Away { host: String, dir: String },
 }
 
-pub fn ssh_parts(url: &str) -> Option<(String, String)> {
+pub(crate) fn ssh_parts(url: &str) -> Option<(String, String)> {
     let (host, path) = match url.strip_prefix("ssh://") {
         Some(rest) => {
             let (host, path) = rest.split_once('/')?;
@@ -102,7 +101,7 @@ pub fn source(r: &dyn Runner, folder: &Folder, tag: &str, name: &str) -> Source 
         Folder::Here(d) => Source::File(d.join(tag).join(name).to_string_lossy().into_owned()),
         Folder::Away { host, dir } => {
             let (prog, args) = cat(r, host, &file(dir, tag, name));
-            Source::Command(crate::hosts::quote(&prog, &args))
+            Source::Remote(crate::hosts::quote(&prog, &args))
         }
     }
 }

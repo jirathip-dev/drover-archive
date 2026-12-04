@@ -40,8 +40,7 @@ pub fn tree(r: &dyn Runner, home: &Path, sha: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Checkout `dir` gone: its worktree removed from `home`, the folder too, and stale worktree entries pruned.
-pub fn drop_checkout(r: &dyn Runner, home: &Path, dir: &Path) {
+pub(crate) fn drop_checkout(r: &dyn Runner, home: &Path, dir: &Path) {
     if dir.exists() {
         git::worktree_remove(r, home, dir).ok();
         std::fs::remove_dir_all(dir).ok();
@@ -78,8 +77,7 @@ pub fn label(run: &Run) -> String {
     }
 }
 
-/// The host whose tags cover `needs` (the main host first): its name and machine (None: this one).
-pub fn host_for(ctx: &Ctx, cfg: &Config, needs: &[String]) -> Option<(String, Option<String>)> {
+pub(crate) fn host_for(ctx: &Ctx, cfg: &Config, needs: &[String]) -> Option<(String, Option<String>)> {
     let main = cfg.hosts.iter().find(|(_, h)| h.machine.is_none());
     let main_name = main.map_or_else(|| "main".to_string(), |(n, _)| n.clone());
     if needs.is_empty() {

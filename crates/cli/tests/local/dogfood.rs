@@ -1,17 +1,9 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    clippy::panic,
-    reason = "a test: a panic is its failure"
-)]
-#![allow(clippy::print_stderr, reason = "each pass's output, read when the test fails")]
-mod common;
-use common::*;
+use super::{exec, g};
+use crate::common::*;
 use drover::events::{read, Event};
 use drover::runner::{Out, Runner};
 use serde_json::{json, Value};
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -143,19 +135,7 @@ impl Runner for Dog<'_> {
         self.fake.calls.borrow_mut().push(format!("{prog} {}", args.join(" ")));
         let mut c = Command::new(self.w.d.join("bin").join(prog));
         self.w.env(&mut c);
-        let mut c = c
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        c.stdin.take().unwrap().write_all(input.as_bytes())?;
-        let o = c.wait_with_output()?;
-        Ok(Out {
-            code: o.status.code().unwrap_or(1),
-            stdout: String::from_utf8_lossy(&o.stdout).into(),
-            stderr: String::from_utf8_lossy(&o.stderr).into(),
-        })
+        piped(c.args(args), input)
     }
     fn run_for(&self, prog: &str, args: &[String], input: &str, _limit: Duration) -> anyhow::Result<Out> {
         self.run_in(prog, args, input)
@@ -187,35 +167,6 @@ impl Runner for Dog<'_> {
     fn sleep(&self, secs: u64) {
         self.fake.sleep(secs);
     }
-}
-
-fn g(dir: &Path, args: &[&str]) -> String {
-    let o = Command::new("git")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "init.defaultBranch=staging",
-            "-C",
-        ])
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        o.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
-}
-
-fn exec(p: &Path) {
-    let mut m = std::fs::metadata(p).unwrap().permissions();
-    m.set_mode(0o755);
-    std::fs::set_permissions(p, m).unwrap();
 }
 
 fn config(local: &Path, forge: &Path, gitlab: &Path) -> String {

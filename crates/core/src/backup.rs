@@ -12,14 +12,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// The launchd (or systemd) job that runs `drover backup stream`, beside the timer's jobs.
-pub const LABEL: &str = "dev.drover.backup";
-/// The oldest Litestream `backup stream` runs: the first with SSE-C for an S3 replica checked here.
-pub const LITESTREAM: (u32, u32, u32) = (0, 5, 19);
-/// The stream's alert: no upload this many seconds after a write.
-pub const QUIET_SECS: u64 = 600;
-/// The snapshot's alert: none for this many seconds.
-pub const SNAPSHOT_SECS: u64 = 26 * 3600;
+pub(crate) const LABEL: &str = "dev.drover.backup";
+pub(crate) const LITESTREAM: (u32, u32, u32) = (0, 5, 19);
+pub(crate) const QUIET_SECS: u64 = 600;
+pub(crate) const SNAPSHOT_SECS: u64 = 26 * 3600;
 const MAC: bool = cfg!(target_os = "macos");
 const HOUR: u64 = 3600;
 const SSEC_VAR: &str = "DROVER_BACKUP_SSE_C_KEY";
@@ -79,8 +75,7 @@ pub struct Keys {
 }
 
 impl Keys {
-    /// The values no output may carry.
-    pub fn hide(&self) -> Vec<String> {
+    pub(crate) fn hide(&self) -> Vec<String> {
         vec![self.id.clone(), self.secret.clone(), self.ssec.clone()]
     }
 
@@ -500,6 +495,27 @@ fn mb(bytes: u64) -> String {
     format!("{}.{} MB", bytes / 1_000_000, bytes % 1_000_000 / 100_000)
 }
 
+fn snapshot_line(now: u64, events: &[Event]) -> String {
+    match last(events, &["backup-snapshot"]) {
+        Some(e) => format!(
+            "last {} · {} · {} · sha256 {}",
+            ago(now, Some(e.ts)),
+            mb(e.val("size").as_u64().unwrap_or(0)),
+            e.str("key").unwrap_or("?"),
+            e.str("sha256").unwrap_or("?")
+        ),
+        None => "never".into(),
+    }
+}
+
+fn test_line(now: u64, events: &[Event]) -> String {
+    match last(events, &["backup-restore-ok", "backup-restore-failed"]) {
+        Some(e) if e.kind == "backup-restore-ok" => format!("ok {}", ago(now, Some(e.ts))),
+        Some(e) => format!("failed {}: {}", ago(now, Some(e.ts)), e.str("reason").unwrap_or("?")),
+        None => "never".into(),
+    }
+}
+
 fn status(ctx: &Ctx, b: &Backup, r: &dyn Runner, out: &mut dyn Write) -> Result<i32> {
     let events = working(&ctx.state)?;
     writeln!(out, "backup: bucket {} · {}", b.bucket, b.endpoint)?;
@@ -521,27 +537,8 @@ fn status(ctx: &Ctx, b: &Backup, r: &dyn Runner, out: &mut dyn Write) -> Result<
         (Err(e), None) => format!("not listed: {e:#}"),
     };
     writeln!(out, "stream: {job} · {up} · every {}", b.sync_interval)?;
-    let snap = match last(&events, &["backup-snapshot"]) {
-        Some(e) => format!(
-            "last {} · {} · {} · sha256 {}",
-            ago(ctx.now, Some(e.ts)),
-            mb(e.val("size").as_u64().unwrap_or(0)),
-            e.str("key").unwrap_or("?"),
-            e.str("sha256").unwrap_or("?")
-        ),
-        None => "never".into(),
-    };
-    writeln!(out, "snapshot: {snap}")?;
-    let test = match last(&events, &["backup-restore-ok", "backup-restore-failed"]) {
-        Some(e) if e.kind == "backup-restore-ok" => format!("ok {}", ago(ctx.now, Some(e.ts))),
-        Some(e) => format!(
-            "failed {}: {}",
-            ago(ctx.now, Some(e.ts)),
-            e.str("reason").unwrap_or("?")
-        ),
-        None => "never".into(),
-    };
-    writeln!(out, "restore test: {test}")?;
+    writeln!(out, "snapshot: {}", snapshot_line(ctx.now, &events))?;
+    writeln!(out, "restore test: {}", test_line(ctx.now, &events))?;
     for (name, prefix, keep) in [
         ("daily", snap::DAILY, b.keep_daily),
         ("weekly", snap::WEEKLY, b.keep_weekly),

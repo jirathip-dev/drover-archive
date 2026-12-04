@@ -1,5 +1,4 @@
-mod common;
-use common::*;
+use crate::common::*;
 use drover::events::{working, Event, IssueState};
 use drover::waiting::Waiting;
 use serde_json::json;

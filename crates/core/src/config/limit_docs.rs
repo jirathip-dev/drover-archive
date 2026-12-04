@@ -411,4 +411,17 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "stale_lock_minutes",
         "a git lock in a lane's worktree older than this, with no live git there, is removed before spawn (#1932)",
     ),
+    (
+        "backup_call_minutes",
+        "one backup upload or download call to the bucket",
+    ),
+    ("backup_quick_secs", "one bucket listing or delete call"),
+    ("backup_age_minutes", "one `age` encrypt or decrypt of a snapshot"),
+    ("backup_restore_minutes", "one `litestream restore` of the state database"),
+    ("backup_vacuum_secs", "the snapshot's `VACUUM INTO` waits this long on a busy state database"),
+    ("mirror_call_secs", "one git call of a mirror push, at most"),
+    (
+        "mirror_spare_secs",
+        "a mirror call starts only with twice this left in the pass, and ends this long before the pass's deadline",
+    ),
 ];

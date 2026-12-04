@@ -1033,7 +1033,7 @@ fn a_lanes_outbox_env_never_reaches_the_remote_lane_test() {
         .current_dir(&wt)
         .env("DROVER_OUTBOX", &ob)
         .env("DROVER_LANE", "drover:1131:impl")
-        .env("DROVER_HOST", "boat-dev-4")
+        .env("DROVER_HOST", "remote-lane-host")
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));

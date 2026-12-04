@@ -1,19 +1,13 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    reason = "a test: a panic is its failure"
-)]
-mod common;
-use common::*;
+use super::{body_file, g, gh_calls, seed};
+use crate::common::*;
 use drover::config::Config;
 use drover::events::{append, Event};
 use drover::forge::local::LocalForge;
 use drover::forge::Forge;
 use drover::runner::{Out, Runner};
 use serde_json::{json, Value};
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 struct Git<'a>(&'a Fake);
 
@@ -26,48 +20,17 @@ impl Runner for Git<'_> {
             return self.0.run_in(prog, args, input);
         }
         self.0.calls.borrow_mut().push(format!("git {}", args.join(" ")));
-        let mut c = Command::new("git")
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        c.stdin.take().unwrap().write_all(input.as_bytes())?;
-        let o = c.wait_with_output()?;
-        Ok(Out {
-            code: o.status.code().unwrap_or(1),
-            stdout: String::from_utf8_lossy(&o.stdout).into(),
-            stderr: String::from_utf8_lossy(&o.stderr).into(),
-        })
+        piped(
+            Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .env("GIT_TERMINAL_PROMPT", "0"),
+            input,
+        )
     }
     fn sleep(&self, secs: u64) {
         self.0.sleep(secs);
     }
-}
-
-fn g(dir: &Path, args: &[&str]) -> String {
-    let o = Command::new("git")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "init.defaultBranch=staging",
-            "-C",
-        ])
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        o.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    String::from_utf8_lossy(&o.stdout).trim().to_string()
 }
 
 struct World {
@@ -107,16 +70,7 @@ fn bare_world(name: &str, integration: &str) -> World {
         d.join("forge/sendmeter.git"),
         d.join("work"),
     );
-    std::fs::create_dir_all(&origin).unwrap();
-    g(&origin, &["init", "-q"]);
-    std::fs::write(origin.join("meter.txt"), "one\ntwo\nthree\n").unwrap();
-    g(&origin, &["add", "."]);
-    g(&origin, &["commit", "-qm", "init"]);
-    g(&origin, &["branch", "main"]);
-    g(
-        &d,
-        &["clone", "-q", &origin.to_string_lossy(), &local.to_string_lossy()],
-    );
+    seed(&d, (&origin, &local), &[("meter.txt", "one\ntwo\nthree\n")], true);
     let c = ctx(&d.join("drover"), &config(&local, &forge, integration, ""));
     World { c, forge, work }
 }
@@ -161,13 +115,6 @@ fn push(w: &World, branch: &str, (file, text): (&str, &str)) -> String {
     g(&w.work, &["rev-parse", "HEAD"])
 }
 
-fn body_file(c: &drover::Ctx, name: &str, text: &str) -> String {
-    std::fs::create_dir_all(&c.worktrees).unwrap();
-    let p = c.worktrees.join(name);
-    std::fs::write(&p, text).unwrap();
-    p.to_string_lossy().into_owned()
-}
-
 fn open(w: &World, r: &dyn Runner, issue: &str) -> (i32, String) {
     let b = body_file(
         &w.c,
@@ -194,11 +141,6 @@ fn pr_json(w: &World, r: &dyn Runner, issue: &str) -> Value {
     let (code, out) = run(&w.c, r, &["pr", "sendmeter", issue, "--json"]);
     assert_eq!(code, 0, "{out}");
     serde_json::from_str(&out).unwrap()
-}
-
-fn gh_calls(r: &Fake) -> Vec<String> {
-    let gh = |c: &&String| c.starts_with("gh ") || c.contains("'gh'");
-    r.calls.borrow().iter().filter(gh).cloned().collect()
 }
 
 fn forge_of<'a>(w: &World, r: &'a dyn Runner) -> LocalForge<'a> {
@@ -689,7 +631,7 @@ fn a_remote_host_lane_clones_and_pushes_through_forge_url() {
         .reply(&format!("{SSH}'sh' '-c' 'umask 077"), "")
         .reply(&format!("{SSH}'rm' '-f'"), "");
     let (_sh, bazzite) = (FakeShed::attached(&c), FakeShed::new());
-    bazzite.lock().stats = common::fake_shed::load(97.0);
+    bazzite.lock().stats = crate::common::fake_shed::load(97.0);
     let o = remote::Acp::over(OverSsh {
         f: &r,
         hosts: vec![("bazzite", &bazzite)],
