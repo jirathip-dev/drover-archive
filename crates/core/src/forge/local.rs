@@ -29,6 +29,8 @@ pub struct LocalForge<'a> {
     fleet: String,
     dir: PathBuf,
     start: u64,
+    /// Its releases folder as this host reaches it (`release = "local"`), or why it has none.
+    releases: std::result::Result<super::releases::Folder, String>,
 }
 
 /// One PR row.
@@ -137,6 +139,7 @@ impl<'a> LocalForge<'a> {
             fleet: f.name.clone(),
             dir: f.forge_dir().unwrap_or_default(),
             start: f.issue_start.unwrap_or(1),
+            releases: super::releases::folder(f).map_err(|e| format!("{e:#}")),
         }
     }
 
@@ -773,11 +776,18 @@ impl Forge for LocalForge<'_> {
     }
 
     fn release_sums(&self, tag: &str) -> Result<String> {
-        bail!("local forge: no release {tag}")
+        let folder = self.releases.as_ref().map_err(|e| anyhow!("{e}"))?;
+        super::releases::sums(self.r, folder, tag)
     }
 
     fn release(&self, tag: &str) -> Result<Value> {
-        bail!("local forge: no release {tag}")
+        self.release_sums(tag)?;
+        Ok(json!({"tagName": tag}))
+    }
+
+    fn release_asset(&self, tag: &str, name: &str) -> Result<crate::release::Source> {
+        let folder = self.releases.as_ref().map_err(|e| anyhow!("{e}"))?;
+        Ok(super::releases::source(self.r, folder, tag, name))
     }
 }
 

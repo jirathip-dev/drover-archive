@@ -344,6 +344,20 @@ fn sync(
         writeln!(out, "{fleet} mirrors: no home repo yet; nothing pushed")?;
         return Ok(());
     };
+    if home.prefix == "refs/heads/" {
+        if let Some(tag) = crate::pipelines::release::mirror_tag(r, f, &home.dir)? {
+            writeln!(
+                out,
+                "{fleet} release = \"mirror\": tagged main {tag}; the mirror's pipeline builds it"
+            )?;
+            let d = json!({"tag": tag, "release": "mirror"});
+            emit(
+                &ctx.state,
+                cfg,
+                Event::new(ctx.now, fleet, None, "release-tagged", d).passive(),
+            )?;
+        }
+    }
     let ours = home.refs(r, f);
     let events = working(&ctx.state)?;
     for m in f.mirror.iter().filter(|m| only.is_none_or(|o| o == m.name)) {

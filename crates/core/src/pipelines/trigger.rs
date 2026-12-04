@@ -24,7 +24,7 @@ fn queue_on(
         .specs
         .values()
         .filter(|s| s.has(on))
-        .filter(|s| on != On::Merge || s.branch.as_deref().is_none_or(|b| b == at_ref))
+        .filter(|s| on != On::Merge || s.on_branch(at_ref))
         .map(|s| s.name.as_str())
         .collect();
     if on == On::Head && !names.contains(&CHECK) {
@@ -183,12 +183,12 @@ fn refs(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, f: &Fleet, (home, loaded
             let filtered = loaded
                 .specs
                 .values()
-                .any(|s| s.has(On::Merge) && s.branch.as_deref() == Some(b));
+                .any(|s| s.has(On::Merge) && s.branch.iter().any(|x| x == b));
             if !watched.contains(&b) && !filtered {
                 continue;
             }
             let mut l = loaded.clone();
-            l.specs.retain(|_, s| s.branch.is_some() || watched.contains(&b));
+            l.specs.retain(|_, s| !s.branch.is_empty() || watched.contains(&b));
             for q in queue_on(ctx, (r, Some(home)), (&f.name, &l), On::Merge, (sha, b))? {
                 writeln!(out, "{} (merge into {b})", queued_line(&f.name, None, &q, sha))?;
             }
@@ -196,7 +196,7 @@ fn refs(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, f: &Fleet, (home, loaded
             let on = |b: &str| git::is_ancestor(r, home, sha, b).is_ok_and(|a| a);
             let mut l = loaded.clone();
             l.specs
-                .retain(|_, s| s.branch.as_deref().is_none_or(|b| on(&format!("refs/heads/{b}"))));
+                .retain(|_, s| s.branch.is_empty() || s.branch.iter().any(|b| on(&format!("refs/heads/{b}"))));
             for q in queue_on(ctx, (r, Some(home)), (&f.name, &l), On::Tag, (sha, t))? {
                 writeln!(out, "{} (tag {t})", queued_line(&f.name, None, &q, sha))?;
             }
@@ -295,7 +295,7 @@ fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, f: &Fleet
             continue;
         }
         let steps = runs::steps(ctx, run.id)?;
-        if let Some(s) = steps.iter().find(|s| s.state == "queued") {
+        if let Some(s) = steps.iter().find(|s| s.state == "queued" && !s.spec.optional) {
             if super::host_for(ctx, cfg, &s.spec.needs).is_none() {
                 let why = format!("step {} waits for a host with {}", s.name, s.spec.needs.join(", "));
                 if runs::note(ctx, run.id, &why)? {

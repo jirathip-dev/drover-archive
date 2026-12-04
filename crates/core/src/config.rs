@@ -389,6 +389,8 @@ pub struct Fleet {
     pub forge_path: Option<String>,
     /// The same bare repo as other hosts' lanes reach it (`ssh://<main-host>/~/forge/<repo>.git`).
     pub forge_url: Option<String>,
+    /// Who builds its releases (`github`, `local`, `mirror`; unset: its forge's); `Fleet::release_mode`.
+    pub release: Option<ReleaseKind>,
     /// A `local` forge's CI: the one command its hosts run once per PR head after a passed `turn done`, reported as
     /// the `gates` check; unset = `./.gatekeeper/run check` when the clone has `.gatekeeper/run`.
     pub local_check: Option<String>,
@@ -551,7 +553,8 @@ impl Mirror {
     }
 }
 
-/// Fleet `name`'s mirrors: unique `[a-z0-9-]` names, a url with no password or token in it, `key` only `secret:<NAME>`.
+/// Fleet `name`'s mirrors: unique `[a-z0-9-]` names, a url with no password or token in it, `key` only `secret:<NAME>`;
+/// then its `release` mode against its forge and mirrors (`release::check`).
 fn mirrors_ok(name: &str, f: &Fleet) -> Result<()> {
     let mut seen = std::collections::BTreeSet::new();
     for m in &f.mirror {
@@ -582,7 +585,7 @@ fn mirrors_ok(name: &str, f: &Fleet) -> Result<()> {
             }
         }
     }
-    Ok(())
+    release::check(name, f)
 }
 
 /// `[fleet.<n>] tracker`.
@@ -1130,7 +1133,9 @@ impl Default for Limits {
 }
 
 mod limit_docs;
+mod release;
 pub use limit_docs::LIMIT_DOCS;
+pub use release::ReleaseKind;
 
 impl Limits {
     /// The built-in defaults, for a runner no loaded config put under its own.

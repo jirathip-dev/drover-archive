@@ -98,10 +98,17 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
         Ok(()) => each(ctx, cfg, r, out, f, (&run, &steps), (&scratch, &home, &host, me))?,
     };
     super::drop_checkout(r, &home, &scratch);
-    report(ctx, cfg, out, &run, (&host, me), end)
+    report(ctx, cfg, (r, out), &run, (&host, me), end)
 }
 
-fn report(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, run: &Run, (host, me): (&str, u32), end: End) -> Result<i32> {
+fn report(
+    ctx: &Ctx,
+    cfg: &Config,
+    (r, out): (&dyn Runner, &mut dyn Write),
+    run: &Run,
+    (host, me): (&str, u32),
+    end: End,
+) -> Result<i32> {
     let label = super::label(run);
     let (state, why, at) = match end {
         End::Waits(card) => {
@@ -124,7 +131,9 @@ fn report(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, run: &Run, (host, me): (
     let now = runs::steps(ctx, run.id)?;
     let step = at.and_then(|i| now.iter().find(|s| s.idx == i)).or_else(|| now.last());
     let log = step.map_or_else(String::new, |s| s.log_path.clone());
-    if state != "success" && run.pipeline != CHECK {
+    if super::release::publishes(cfg, run) {
+        super::release::ended(ctx, cfg, r, out, run, (state, &why))?;
+    } else if state != "success" && run.pipeline != CHECK {
         let tail = step.map(|s| runs::tail(s, EVENT_LINES)).unwrap_or_default();
         let d = json!({"pipeline": run.pipeline, "step": step.map(|s| s.name.clone()), "sha": run.sha,
             "run": run.id, "state": state, "why": why, "tail": tail});
@@ -139,7 +148,9 @@ fn report(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, run: &Run, (host, me): (
 
 fn last_why(ctx: &Ctx, run: &Run) -> String {
     let all = runs::steps(ctx, run.id).unwrap_or_default();
-    all.last()
+    all.iter()
+        .rev()
+        .find(|s| s.state != "skipped")
         .and_then(|s| s.exit_code)
         .map_or_else(|| "no step left".into(), |c| format!("exit {c}"))
 }
@@ -191,6 +202,13 @@ fn each(
             return ask(ctx, cfg, out, run, s, (host, me));
         }
         let Some((name, machine)) = super::host_for(ctx, cfg, &s.spec.needs) else {
+            if s.spec.optional {
+                let why = format!("no host has {}", s.spec.needs.join(", "));
+                write_log(s, &format!("# drover {}: skipped ({why})\n", what(run, &s.name)))?;
+                runs::step(ctx, run, s.idx, "skipped", None)?;
+                writeln!(out, "{}: optional step {} skipped ({why})", super::label(run), s.name)?;
+                continue;
+            }
             return Ok(End::Again(format!(
                 "step {} waits for a host with {}",
                 s.name,
@@ -220,6 +238,15 @@ fn each(
             return Ok(End::Again(why));
         }
         runs::step(ctx, run, s.idx, state, code)?;
+        if state != "success" && s.spec.optional {
+            writeln!(
+                out,
+                "{}: optional step {} {state} ({why}); the run goes on",
+                super::label(run),
+                s.name
+            )?;
+            continue;
+        }
         if state != "success" {
             runs::skip_rest(ctx, run, s.idx)?;
             return Ok(End::Stopped(s.idx, state, why));
@@ -396,6 +423,9 @@ fn local(ctx: &Ctx, cfg: &Config, r: &dyn Runner, f: &Fleet, (run, s): (&Run, &S
     }
     scrub(Path::new(&s.log_path), &values);
     keep(dir, &s.spec.keep, Path::new(&s.kept_dir));
+    if let Some(bad) = holds_secret(Path::new(&s.kept_dir), &values) {
+        return Ran("error", bad, None);
+    }
     match o {
         Ok(o) if o.code == 0 => Ran("success", "exit 0".into(), Some(0)),
         Ok(o) if o.code == 124 => Ran(
@@ -407,6 +437,26 @@ fn local(ctx: &Ctx, cfg: &Config, r: &dyn Runner, f: &Fleet, (run, s): (&Run, &S
         Ok(o) => Ran("failure", format!("exit {}", o.code), Some(o.code)),
         Err(e) => Ran("error", format!("cannot start: {e:#}"), None),
     }
+}
+
+/// A kept file holding one of the step's secret values: every kept file is dropped, and why (never the value).
+fn holds_secret(kept: &Path, values: &[String]) -> Option<String> {
+    let values: Vec<&[u8]> = values.iter().filter(|v| v.len() >= 4).map(String::as_bytes).collect();
+    if values.is_empty() {
+        return None;
+    }
+    let mut all = vec![];
+    files(kept, kept, &mut all);
+    let leaks = |rel: &PathBuf| {
+        let bytes = std::fs::read(kept.join(rel)).unwrap_or_default();
+        values.iter().any(|v| bytes.windows(v.len()).any(|w| w == *v))
+    };
+    let hit = all.iter().find(|rel| leaks(rel))?.clone();
+    std::fs::remove_dir_all(kept).ok();
+    Some(format!(
+        "kept file {} holds a secret value: nothing of this step is kept",
+        hit.display()
+    ))
 }
 
 fn files(root: &Path, d: &Path, all: &mut Vec<PathBuf>) {
@@ -499,6 +549,9 @@ fn remote(ctx: &Ctx, cfg: &Config, r: &dyn Runner, f: &Fleet, (run, s): (&Run, &
         .ok();
     }
     ok(&on, "sh", &["-c", git::away_drop(), "sh", &work, &run.fleet]).ok();
+    if let Some(bad) = holds_secret(Path::new(&s.kept_dir), &values) {
+        return Ran("error", bad, None);
+    }
     match o {
         Ok(o) if o.code == 0 => Ran("success", "exit 0".into(), Some(0)),
         Ok(o) if o.code == 124 => Ran(

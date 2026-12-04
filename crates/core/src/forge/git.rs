@@ -594,6 +594,37 @@ pub fn tags(r: &dyn Runner, dir: &Path) -> Result<Vec<(String, Oid)>, GitError> 
         .collect())
 }
 
+/// Tag `name` at commit `sha` (a lightweight tag, as a release's): kept when it is there already at `sha`; a tag of
+/// that name at another commit is never moved (`Failed`).
+pub fn tag_create(r: &dyn Runner, dir: &Path, name: &str, sha: &str) -> Result<(), GitError> {
+    let full = format!("refs/tags/{name}");
+    match commit_at(r, dir, &full) {
+        Ok(at) if at.as_str() == sha => return Ok(()),
+        Ok(at) => {
+            return Err(GitError::Failed {
+                op: "tag-create",
+                call: format!("{GIT} tag {name}"),
+                code: 1,
+                stderr_tail: format!("tag {name} is at {:.7}, not {sha:.7}: never moved", at.as_str()),
+            })
+        }
+        Err(GitError::NotFound { .. }) => {}
+        Err(e) => return Err(e),
+    }
+    ok_in(r, "tag-create", dir, &["tag", name, sha]).map(drop)
+}
+
+/// Tag `name` gone (none: nothing to do).
+pub fn tag_delete(r: &dyn Runner, dir: &Path, name: &str) -> Result<(), GitError> {
+    if matches!(
+        resolve(r, dir, &format!("refs/tags/{name}")),
+        Err(GitError::NotFound { .. })
+    ) {
+        return Ok(());
+    }
+    ok_in(r, "tag-delete", dir, &["tag", "-d", name]).map(drop)
+}
+
 /// Each branch and tag and the commit it is at (an annotated tag peeled to its commit).
 pub fn refs_peeled(r: &dyn Runner, dir: &Path) -> Result<Vec<(String, Oid)>, GitError> {
     let fmt = "--format=%(refname) %(objectname) %(*objectname)";

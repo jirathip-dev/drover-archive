@@ -1,4 +1,5 @@
 pub mod cmd;
+pub mod release;
 pub mod run;
 pub mod runs;
 pub mod spec;

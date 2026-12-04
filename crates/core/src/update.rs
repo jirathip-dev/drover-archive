@@ -42,6 +42,14 @@ pub fn self_update(
         writeln!(out, "= self-update: no fleet for the drover repo")?;
         return Ok(0);
     };
+    if f.release_mode() == crate::config::ReleaseKind::Mirror {
+        writeln!(
+            out,
+            "= self-update: fleet {} has release = \"mirror\": its mirror's pipeline publishes; nothing is read here",
+            f.name
+        )?;
+        return Ok(0);
+    }
     let live = std::fs::canonicalize(&ctx.exe).unwrap_or_else(|_| ctx.exe.clone().into());
     let t = Target {
         branch: &cfg.self_update.branch,
@@ -232,9 +240,7 @@ fn install(
         }
         let limit = std::time::Duration::from_secs(cfg.limits.self_update_stage_secs);
         if !m.staged(head) {
-            let staged = rel
-                .asset(&f.repo, &m.tags)
-                .ok_or_else(|| Unstaged::NoAsset(m.tags.join(",")));
+            let staged = rel.asset(f.forge(ctx, r).as_ref(), &m.tags);
             let gate = m.on.exists(Path::new(&m.conf));
             match staged.and_then(|a| crate::release::stage(&m.on, &m.exe, rel, &a, gate, limit)) {
                 Ok(()) => m.builds.staged = Some(head.into()),
@@ -269,7 +275,11 @@ fn install(
                 t.branch
             )?;
             if alert {
-                let (job, error) = crate::release::failure(f.forge(ctx, r).as_ref(), head).unzip();
+                let (job, error) = match f.release_mode() {
+                    crate::config::ReleaseKind::Local => crate::pipelines::release::failure(events, &f.name, head),
+                    _ => crate::release::failure(f.forge(ctx, r).as_ref(), head),
+                }
+                .unzip();
                 let at =
                     (job.as_ref().zip(error.as_ref())).map_or(String::new(), |(j, e)| format!("; the {j} job: {e}"));
                 let reason = format!("no release build of {} {head:.7}: {why}{at}", t.branch);

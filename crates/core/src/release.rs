@@ -17,9 +17,19 @@ pub enum Found {
     Missing(String),
 }
 
-/// One host's download: the asset's public URL and its expected sha256.
+/// Where a host gets an asset, as the fleet's forge gives it: a public URL (GitHub), a file on this host (a local
+/// forge's releases folder, on the main host), or a shell command printing it (another host: `ssh <main-host> cat …`,
+/// the same ssh its `forge_url` takes).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    Url(String),
+    File(String),
+    Command(String),
+}
+
+/// One host's download: where it comes from and its expected sha256.
 pub struct Asset {
-    pub url: String,
+    pub from: Source,
     pub sha256: String,
 }
 
@@ -107,8 +117,20 @@ pub fn failure(forge: &dyn Forge, sha: &str) -> Option<(String, String)> {
 }
 
 impl Release {
-    /// The asset for a host with probed `tags` (`os:macos` + `arch:arm64`, or `os:linux` + `arch:x86_64`).
-    pub fn asset(&self, repo: &str, tags: &[String]) -> Option<Asset> {
+    /// The asset for a host with probed `tags` (`os:macos` + `arch:arm64`, or `os:linux` + `arch:x86_64`), from
+    /// where `forge` serves it.
+    pub fn asset(&self, forge: &dyn Forge, tags: &[String]) -> Result<Asset, Unstaged> {
+        let none = || Unstaged::NoAsset(tags.join(","));
+        let name = Self::name(tags).ok_or_else(none)?;
+        let sha256 = self.sums.get(&name).ok_or_else(none)?.clone();
+        let from = forge
+            .release_asset(&self.tag, &name)
+            .map_err(|e| Unstaged::Download(format!("{e:#}")))?;
+        Ok(Asset { from, sha256 })
+    }
+
+    /// The asset name for a host with `tags`: `drover-<triple>`.
+    fn name(tags: &[String]) -> Option<String> {
         let has = |t: &str| tags.iter().any(|x| x == t);
         let triple = match (
             has("os:macos") && has("arch:arm64"),
@@ -118,11 +140,7 @@ impl Release {
             (_, true) => "x86_64-unknown-linux-gnu",
             _ => return None,
         };
-        let name = format!("drover-{triple}");
-        Some(Asset {
-            url: format!("https://github.com/{repo}/releases/download/{}/{name}", self.tag),
-            sha256: self.sums.get(&name)?.clone(),
-        })
+        Some(format!("drover-{triple}"))
     }
 }
 
@@ -157,13 +175,32 @@ pub fn signed(on: &dyn Runner, exe: &str) -> bool {
         .is_ok_and(|o| o.code == 0)
 }
 
-/// The shell line that downloads `a` to `exe.new`, checks its sha256 and prints its `--version` (exit 3: download, 4: checksum).
+/// Asset `name` of GitHub release `tag` in `repo` (`owner/name`): its public download URL.
+pub fn github_url(repo: &str, tag: &str, name: &str) -> String {
+    format!("https://github.com/{repo}/releases/download/{tag}/{name}")
+}
+
+fn quoted(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// The shell words that write `from` to `$p`.
+fn fetch(from: &Source) -> String {
+    match from {
+        Source::Url(u) => format!("curl -fsSL --retry 2 -o \"$p\" {}", quoted(u)),
+        Source::File(f) => format!("cp {} \"$p\"", quoted(f)),
+        Source::Command(c) => format!("{c} > \"$p\""),
+    }
+}
+
+/// The shell line that fetches `a` to `exe.new`, checks its sha256 and prints its `--version` (exit 3: download, 4: checksum).
 pub fn stage_line(a: &Asset, exe: &str) -> String {
     format!(
-        "( n='{exe}.new'; p=\"$n.part\"; mkdir -p \"$(dirname \"$n\")\" && rm -f \"$p\" && curl -fsSL --retry 2 -o \"$p\" '{}' || \
+        "( n='{exe}.new'; p=\"$n.part\"; mkdir -p \"$(dirname \"$n\")\" && rm -f \"$p\" && {} || \
 {{ rm -f \"$p\"; exit 3; }}; s=$(sha256sum \"$p\" 2>/dev/null || shasum -a 256 \"$p\") || exit 3; \
 [ \"${{s%% *}}\" = '{}' ] || {{ rm -f \"$p\"; exit 4; }}; chmod 755 \"$p\" && mv -f \"$p\" \"$n\" && \"$n\" --version )",
-        a.url, a.sha256
+        fetch(&a.from),
+        a.sha256
     )
 }
 
@@ -227,7 +264,8 @@ pub fn install_lines(r: &dyn Runner, exe: &str, tags: &[String]) -> (String, Str
     };
     let install = match &found {
         Found::Release(rel) => rel
-            .asset(repo(), tags)
+            .asset(forge.as_ref(), tags)
+            .ok()
             .map(|a| format!("{} && {}", stage_line(&a, exe), swap_line(exe))),
         Found::Missing(w) => Some(format!("echo '{}' >&2; false", w.replace('\'', ""))),
     };

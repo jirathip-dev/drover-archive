@@ -41,9 +41,17 @@ impl On {
 struct File {
     on: Vec<On>,
     every: Option<String>,
-    branch: Option<String>,
+    branch: Option<Branches>,
     #[serde(default)]
     step: Vec<StepFile>,
+}
+
+/// `branch = "main"` or `branch = ["staging", "main"]`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Branches {
+    One(String),
+    Many(Vec<String>),
 }
 
 #[derive(Deserialize)]
@@ -60,6 +68,8 @@ struct StepFile {
     timeout: Option<String>,
     #[serde(default)]
     approve: bool,
+    #[serde(default)]
+    optional: bool,
 }
 
 fn yes() -> bool {
@@ -83,21 +93,28 @@ pub struct Step {
     pub timeout: Option<u64>,
     #[serde(default)]
     pub approve: bool,
+    /// No host with its `needs`: skipped, not waited for; failed: the run goes on (a release ships without it).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub optional: bool,
 }
 
-/// A pipeline: its triggers, `every` (seconds, with `schedule`), the `branch` filter (merge, tag) and its steps.
+/// A pipeline: its triggers, `every` (seconds, with `schedule`), the `branch` filter (merge, tag; empty: any) and its steps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Spec {
     pub name: String,
     pub on: Vec<On>,
     pub every: Option<u64>,
-    pub branch: Option<String>,
+    pub branch: Vec<String>,
     pub steps: Vec<Step>,
     /// Its file in the repo; None: the built-in `check`.
     pub file: Option<String>,
 }
 
 impl Spec {
+    /// Its `branch` filter lets `b` through (no filter: every branch).
+    pub fn on_branch(&self, b: &str) -> bool {
+        self.branch.is_empty() || self.branch.iter().any(|x| x == b)
+    }
     /// It runs on `on`.
     pub fn has(&self, on: On) -> bool {
         self.on.contains(&on)
@@ -190,6 +207,14 @@ pub fn parse(name: &str, path: &str, text: &str, f: &Fleet) -> Result<Spec, Inva
             "`branch` filters only `merge` and `tag`".into(),
         ));
     }
+    let branch = match file.branch {
+        None => vec![],
+        Some(Branches::One(b)) => vec![b],
+        Some(Branches::Many(bs)) => bs,
+    };
+    if branch.iter().any(|b| b.trim().is_empty()) {
+        return Err(bad(line_of(text, "branch", 0), "`branch` names an empty branch".into()));
+    }
     if file.step.is_empty() {
         return Err(bad(1, "no [[step]]".into()));
     }
@@ -242,6 +267,7 @@ pub fn parse(name: &str, path: &str, text: &str, f: &Fleet) -> Result<Spec, Inva
             keep: s.keep,
             timeout,
             approve: s.approve,
+            optional: s.optional,
         });
     }
     if file.on.contains(&On::Head) {
@@ -259,7 +285,7 @@ pub fn parse(name: &str, path: &str, text: &str, f: &Fleet) -> Result<Spec, Inva
         name: name.into(),
         on: file.on,
         every,
-        branch: file.branch,
+        branch,
         steps,
         file: Some(path.into()),
     })
@@ -272,7 +298,7 @@ pub fn builtin(f: &Fleet) -> Spec {
         name: CHECK.into(),
         on: vec![On::Head],
         every: None,
-        branch: None,
+        branch: vec![],
         steps: vec![Step {
             name: GATES.into(),
             run,
@@ -282,6 +308,7 @@ pub fn builtin(f: &Fleet) -> Spec {
             keep: vec![],
             timeout: None,
             approve: false,
+            optional: false,
         }],
         file: None,
     }
@@ -306,6 +333,9 @@ pub fn load(r: &dyn Runner, f: &Fleet, home: &Path) -> Loaded {
     {
         let name = path.trim_start_matches(&format!("{DIR}/")).trim_end_matches(".toml");
         seen_check |= name == CHECK;
+        if !super::release::loads(f, name) {
+            continue;
+        }
         let text = git::show_file(r, home, &l.at, path).unwrap_or_default();
         match parse(name, path, &text, f) {
             Ok(s) => {

@@ -138,12 +138,15 @@ fn ls(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str,
     for s in loaded.specs.values() {
         let last = runs::last(ctx, fleet, &s.name, &runs::Filter::default())?;
         let on: Vec<&str> = s.on.iter().map(|o| o.word()).collect();
-        rows.push(
-            json!({"pipeline": s.name, "on": on, "every": s.every, "branch": s.branch,
+        let branch = match s.branch.as_slice() {
+            [] => Value::Null,
+            [b] => json!(b),
+            bs => json!(bs),
+        };
+        rows.push(json!({"pipeline": s.name, "on": on, "every": s.every, "branch": branch,
             "steps": s.steps.iter().map(|x| x.name.clone()).collect::<Vec<_>>(),
             "file": s.file.clone().unwrap_or_else(|| "built-in".into()),
-            "last": last.as_ref().map(|l| json!({"run": l.id, "state": l.state, "sha": l.sha}))}),
-        );
+            "last": last.as_ref().map(|l| json!({"run": l.id, "state": l.state, "sha": l.sha}))}));
     }
     let bad: Vec<Value> = loaded
         .invalid

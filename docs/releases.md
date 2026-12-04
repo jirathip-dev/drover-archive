@@ -1,9 +1,22 @@
 # Releases and updates (#1275)
 
-drover installs only CI's signed release builds, on every host, through one path. Nothing builds drover from source on
-a host. The design is in [architecture/self-update-prebuilt](architecture/self-update-prebuilt/README.md).
+drover installs only signed release builds, on every host, through one path. Nothing builds drover from source on
+a host outside a release run. The design is in [architecture/self-update-prebuilt](architecture/self-update-prebuilt/README.md).
 
-## The release workflow
+## Release mode
+
+Each fleet says who builds and serves its releases with `release` in its `[fleet.<name>]` table:
+
+| `release` | who builds | where hosts read it | default for |
+|---|---|---|---|
+| `github` | the GitHub release workflow (below) | GitHub releases | `forge = "github"` |
+| `local` | the repo's `release` pipeline on our hosts | the local forge's releases folder | `forge = "local"` |
+| `mirror` | the mirror's own pipeline (drover only tags main) | nowhere: `self-update` never reads it | |
+
+`release = "github"` with `forge = "local"` is refused at config load (GitHub's workflow never sees that forge's
+merges), as are `local` and `mirror` on a GitHub forge and `mirror` without a `[[fleet.<n>.mirror]]`.
+
+## The release workflow (`release = "github"`)
 
 `.github/workflows/release.yml` runs after the `ci` workflow ends green on a push to main or staging (`workflow_run`).
 It builds `aarch64-apple-darwin` (macOS runner) and `x86_64-unknown-linux-gnu` (the oldest hosted Ubuntu, for a low
@@ -39,11 +52,77 @@ Set by the owner in the repo's `release` environment (branches main and staging)
 | `ASC_API_KEY_ID` | its key id |
 | `ASC_API_ISSUER_ID` | its issuer id |
 
+## Local releases (`release = "local"`)
+
+After cutover drover builds, signs and serves its own releases from our hosts; no GitHub is involved.
+
+### The pipeline
+
+The repo's `.drover/pipelines/release.toml` (herdsman's is in this repo) is a Pipelines file like any other (read from
+the integration head, steps on our hosts, `drover pipeline show` for a run's logs). It runs `on = ["merge"]`,
+`branch = ["staging", "main"]`: each merge into staging or main queues one run at the new head. herdsman's steps:
+
+| step | host | what |
+|---|---|---|
+| `build-macos` | tagged `mac`, heavy slot | `cargo build --release --locked -p drover` in a detached worktree of the bare repo; the binary goes to `dist/drover-aarch64-apple-darwin`. It keeps nothing: an unsigned binary is never published. |
+| `sign-macos` | tagged `mac` | `scripts/release-sign.sh` on that file (sign, notarize, verify, as in the workflow above), with the five secrets below; keeps `dist/drover-aarch64-apple-darwin` only when every check passed. |
+| `build-linux` | tagged `linux` | `optional = true`. No host has that tag today, so the step is skipped and the release goes out macOS-only (`release-partial`, the #1288 rule reversed). No cross toolchain is added. |
+
+The two macOS steps share the run's checkout, so they run on the main host (a Mac). `needs` picks the main host
+first when its tags fit.
+
+When the run ends green, drover publishes every file a step kept under `dist/`:
+
+- the folder `<forge_path's parent>/releases/<fleet>/<tag>/` (for herdsman `~/forge/releases/herdsman/<tag>/`): the
+  binaries (mode 755) and their `SHA256SUMS`, put in place by one rename, so a host never reads half a release;
+- the git tag in the bare repo, at the run's sha; the mirror push that follows (step 6) carries it.
+
+Tags are the same names as GitHub's: `build-<sha7>` for main (kept for good) and `build-staging-<sha7>` for staging.
+Each staging publish removes staging releases published more than 14 days ago, folder and tag (`release-pruned`).
+A step marked `optional` that was skipped or failed is a `release-partial` note naming it; the rest still ships.
+
+A failed build or signing step never turns staging red: nothing is published, no tag is made, and drover logs
+`release-failed` (pushed) with the step and its log's tail (secrets masked). `self-update-waiting` names that step
+and its error, as it names the workflow's failed job today. `drover pipeline rerun <fleet> <id>` tries again.
+
+### Secrets
+
+The sign step gets them as step secrets; the owner enters each with `drover secret request` (a masked card). They
+reach the step through a 0600 file read and removed as its shell starts, never argv; they are masked in its log and
+its `release-failed` tail; a kept file holding one is dropped (the step errors, nothing is published). A step with
+secrets runs only on a merge run at a sha on the integration branch, staging or main, never on a `head` run.
+
+| Name | What |
+|---|---|
+| `MACOS_CERT_P12` | the Developer ID Application certificate and key, a base64 `.p12` |
+| `MACOS_CERT_PASSWORD` | that file's password |
+| `ASC_API_KEY_P8` | the App Store Connect API key, a base64 `.p8` |
+| `ASC_API_KEY_ID` | its key id |
+| `ASC_API_ISSUER_ID` | its issuer id |
+
+No registry token is ever a drover secret: public packages publish from their mirror's own CI (trusted publishing),
+see the mirror mode below.
+
+### How hosts read it
+
+`self-update` asks the fleet's forge for the release (`SHA256SUMS`) and for each asset's source. On the main host
+(its bare repo is there) it reads the folder and copies the file; on another host (the Air) it reads both over the
+same ssh its `forge_url` takes (`ssh <main-host> cat ~/forge/releases/<fleet>/<tag>/<asset>`), never a new service.
+The checksum and `--version` checks are the same as for a GitHub release.
+
+## Mirror mode (`release = "mirror"`)
+
+Nothing is built on our hosts and nothing is downloaded. When main moves in the bare repo, drover tags its head
+`build-<sha7>` there (once, `release-tagged`) and the mirror push carries the tag and the code to every mirror; the
+mirror's own pipeline builds, tests and deploys (Azure Pipelines for Synergy; a GitLab mirror's `.gitlab-ci.yml`
+release job, publishing to crates.io or npm with tokenless trusted publishing). A `release.toml` is not run on such a
+fleet, and `self-update` never reads a mirror-mode fleet. Production approvals stay in the mirror's own system.
+
 ## Self-update
 
 `dev.drover.update` runs `drover self-update` every 5 minutes (`drover setup` or `timer install` writes it). It
-fetches `[self_update] branch` (default `main`) of the drover fleet and reads that head's release (`SHA256SUMS`, one
-`gh release download`).
+fetches `[self_update] branch` (default `main`) of the drover fleet and reads that head's release (`SHA256SUMS`: one
+`gh release download` on `release = "github"`, the releases folder on `release = "local"`).
 
 1. **No release yet:** nothing changes and nothing is built. The pass prints that it waits, and logs
    `self-update-waiting` once per head when the release is still missing `[limits] self_update_wait_minutes` (45)
