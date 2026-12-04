@@ -4,6 +4,9 @@
 `evidence-missing` (issue left open) if the evidence comment fails twice. Mirrors (`[[fleet.<n>.mirror]]`, pushed after each merge and on each drive pass while behind) alert once per state:
 `mirror-diverged` (a mirror branch not an ancestor of ours: never overwritten, its other branches still pushed),
 `mirror-leak` (a public mirror's pushed commits hit a `PUBLIC_LEAK` pattern: nothing pushed; the pattern and commit, never the value),
-`mirror-failed` (the mirror unreachable or the push refused: the error's tail; the merge stands, the next pass retries). Notifiers get one plain line, or raw event JSON with `format = "json"`. A fleet's own `[[fleet.<name>.notify]]` (same fields)
+`mirror-failed` (the mirror unreachable or the push refused: the error's tail; the merge stands, the next pass retries). Pipelines (`.drover/pipelines/*.toml` at the integration head, steps on our hosts) alert:
+`pipeline-failed` (a run of a pipeline other than `check` failed: fleet, pipeline, step, sha, the log's tail),
+`pipeline-invalid` (a pipeline file did not load: file, line, error; once per error; the other pipelines still run),
+`pipeline-waiting` (an `approve` step waits for the owner's run card in the desk thread). Notifiers get one plain line, or raw event JSON with `format = "json"`. A fleet's own `[[fleet.<name>.notify]]` (same fields)
 replaces the global `[[notify]]` for its events; `notify_global = true` in `[fleet.<name>]` sends to both.
 Owner-only: `drover pause|resume <fleet>` (PAUSED), `drover drive`, `drover setup|tick`, `drover timer` (the 5-minute job; `timer install` an orchestrator's too), `drover doctor` (host check), `drover reclaim` (idle worktrees' build folders), `drover serve`, the phone page (its writes log `"via":"web"`), and `drover report [id]`, its bug reports.

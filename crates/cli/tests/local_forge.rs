@@ -417,7 +417,7 @@ fn merge_ready(w: &World, r: &dyn Runner, head: &str) {
 fn green(w: &World, head: &str) {
     assert!(drover::forge::checks::queue(&w.c, "sendmeter", head).unwrap());
     let db = rusqlite::Connection::open(w.c.state.with_file_name("state.db")).unwrap();
-    let q = "UPDATE checks SET state = 'success', started_at = 1, finished_at = 2 WHERE head_sha = ?1";
+    let q = "UPDATE pipeline_runs SET state = 'success', started_at = 1, finished_at = 2 WHERE sha = ?1";
     assert_eq!(db.execute(q, [head]).unwrap(), 1);
 }
 

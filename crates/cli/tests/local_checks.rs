@@ -555,7 +555,7 @@ fn a_running_row_whose_run_is_gone_is_queued_again_and_never_runs_twice_at_once(
     pass(&w, &r);
     assert_eq!(r.starts().len(), 1);
 
-    db(&w, "UPDATE checks SET pid = 777 WHERE head_sha = ?1", &head);
+    db(&w, "UPDATE pipeline_runs SET pid = 777 WHERE sha = ?1", &head);
     let out = pass(&w, &r);
     assert_eq!(r.starts().len(), 1, "pid 777 is alive: left alone: {out}");
     assert_eq!(row(&w, &head).unwrap().state, "running");
@@ -564,7 +564,7 @@ fn a_running_row_whose_run_is_gone_is_queued_again_and_never_runs_twice_at_once(
     assert!(out.contains("not run (running)"), "a second run at once: {out}");
     assert_eq!(row(&w, &head).unwrap().pid, 777);
 
-    db(&w, "UPDATE checks SET pid = 999999 WHERE head_sha = ?1", &head);
+    db(&w, "UPDATE pipeline_runs SET pid = 999999 WHERE sha = ?1", &head);
     let out = pass(&w, &r);
     assert!(
         out.contains(&format!(

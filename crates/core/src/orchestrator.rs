@@ -368,7 +368,7 @@ pub fn handoff(ctx: &Ctx, cfg: &Config, r: &dyn Runner, [from, to, title, text]:
     send(ctx, cfg, r, (from, &to), (title, text), (fwd, None))
 }
 
-fn desk(ctx: &Ctx, cfg: &Config, events: &[Event], repo: &str) -> Result<String> {
+pub(crate) fn desk(ctx: &Ctx, cfg: &Config, events: &[Event], repo: &str) -> Result<String> {
     if let Some(d) = crate::thread::Registry::read(events).desk(repo) {
         return Ok(d.into());
     }

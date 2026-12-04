@@ -61,6 +61,7 @@ pub mod outbox;
 pub mod overlap;
 pub mod pending;
 pub mod pipeline;
+pub mod pipelines;
 pub mod promise;
 pub mod propose;
 pub mod protection;

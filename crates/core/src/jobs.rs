@@ -27,11 +27,14 @@ fn every<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<u64, D::
         toml::Value::String(s) => s,
         _ => return Err(bad()),
     };
-    let (n, unit) = (s.strip_suffix('h').map(|n| (n, HOUR)))
-        .or_else(|| s.strip_suffix('d').map(|n| (n, DAY)))
-        .ok_or_else(bad)?;
-    let n = n.parse::<u64>().ok().filter(|n| *n > 0).ok_or_else(bad)?;
-    n.checked_mul(unit).ok_or_else(bad)
+    every_secs(s).ok_or_else(bad)
+}
+
+/// A job's `every` duration (`"12h"`, `"7d"`) in seconds; None unless it is a positive count of hours or days.
+pub fn every_secs(s: &str) -> Option<u64> {
+    let (n, unit) = (s.strip_suffix('h').map(|n| (n, HOUR))).or_else(|| s.strip_suffix('d').map(|n| (n, DAY)))?;
+    let n = n.parse::<u64>().ok().filter(|n| *n > 0)?;
+    n.checked_mul(unit)
 }
 
 /// Where a job's issue goes in the queue.

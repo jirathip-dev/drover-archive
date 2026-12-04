@@ -983,6 +983,14 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
     if block && r.iter().enumerate().skip(3).any(other) {
         return Some("REFUSED OWN_ISSUE: a lane may `queue block`/`unblock` only its own issue (#425)".into());
     }
+    if r.first() == Some(&"pipeline") && r.get(1) == Some(&"approve") {
+        return Some(
+            "REFUSED OWNER_ONLY: only the owner approves a pipeline step, through its run card, never a lane".into(),
+        );
+    }
+    if !orchestrator && r.first() == Some(&"pipeline") && matches!(r.get(1), Some(&("start" | "rerun" | "run"))) {
+        return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner starts or reruns a pipeline".into());
+    }
     if !orchestrator && r.first() == Some(&"mirror") && r.get(1) == Some(&"push") {
         return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner pushes a fleet's mirrors".into());
     }

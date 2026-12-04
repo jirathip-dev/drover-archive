@@ -1,0 +1,484 @@
+//! `drover pipeline run <fleet> <id>` (a check's: `drover forge check <fleet> <sha>`), the run drive detaches: a fresh
+//! clone of the run's sha from the fleet's home in scratch (never a lane's worktree), then each step in order on a host
+//! whose tags cover its needs: its secrets in a 0600 file its shell sources and removes, a heavy step under
+//! `drover hold`, its output in its log, its `keep` files copied to its kept-files folder. The first failing step fails
+//! the run and the rest are skipped; an `approve` step waits for the owner's run card.
+use super::runs::{self, Run, StepRun};
+use super::spec::{Step, CHECK};
+use crate::config::{Config, Fleet};
+use crate::events::{emit, working, Event};
+use crate::runner::{argv, ok, Runner};
+use crate::Ctx;
+use anyhow::{bail, Context, Result};
+use serde_json::json;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// `drover hold`'s exit when no heavy slot came within its wait: the step goes back in the queue.
+const NO_SLOT: i32 = 75;
+/// The log lines a `pipeline-failed` carries.
+pub const EVENT_LINES: usize = 20;
+
+/// How a run's pass over its steps ended.
+enum End {
+    /// Every step it ran passed (or none was left).
+    Done,
+    /// Step `idx` ended the run: failure or error, why.
+    Stopped(u32, &'static str, String),
+    /// Back in the queue (no heavy slot, or no host for a step): why.
+    Again(String),
+    /// Waiting for run card `card`.
+    Waits(String),
+}
+
+/// What a step's command did: its step state, why, and its exit code.
+struct Ran(&'static str, String, Option<i32>);
+
+/// Run `id` of `fleet` once: a run another process holds, or one already finished or waiting, is left alone.
+pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, id): (&str, u64)) -> Result<i32> {
+    let f = cfg.fleet(fleet)?;
+    let Some(home) = super::home(f) else {
+        bail!("fleet {fleet} runs no pipeline on our hosts (forge = \"github\", or no forge_path yet)");
+    };
+    let (host, me) = (crate::db::host(), crate::runner::pid());
+    let dead = |pid: u32| !crate::drive::alive(r, &pid.to_string(), 0);
+    let Some(mut run) = runs::adopt(ctx, id, (&host, me), &dead)? else {
+        let st = runs::get(ctx, id)?;
+        let line = st
+            .as_ref()
+            .map_or_else(|| format!("{fleet} pipeline run {id}"), super::label);
+        let st = st.map_or_else(|| "no run".to_string(), |r| r.state);
+        writeln!(out, "{line}: not run ({st})")?;
+        return Ok(0);
+    };
+    if run.fleet != fleet {
+        bail!("run {id} is {}'s, not {fleet}'s", run.fleet);
+    }
+    if !run.resolved {
+        let loaded = super::spec::load(r, f, &home);
+        if !super::resolve(ctx, f, &loaded, &run)? {
+            let why = runs::get(ctx, id)?.map(|r| r.why).unwrap_or_default();
+            writeln!(out, "{}: error ({why})", super::label(&run))?;
+            return Ok(1);
+        }
+        run.resolved = true;
+    }
+    let steps = runs::steps(ctx, id)?;
+    let scratch = if run.pipeline == CHECK {
+        ctx.state.with_file_name(format!("check-{fleet}-{:.12}", run.sha))
+    } else {
+        ctx.state.with_file_name(format!("pipeline-{fleet}-{id}"))
+    };
+    std::fs::remove_dir_all(&scratch).ok();
+    let (src, dst) = (home.to_string_lossy(), scratch.to_string_lossy());
+    let checkout = ok(r, "git", &["clone", "-q", "--no-checkout", src.as_ref(), dst.as_ref()])
+        .and_then(|_| ok(r, "git", &["-C", dst.as_ref(), "checkout", "-q", "--detach", &run.sha]));
+    let end = match checkout {
+        Err(e) => {
+            let why = format!("checkout of {:.7} failed: {e:#}", run.sha);
+            match steps.iter().find(|s| s.state == "queued") {
+                Some(s) => {
+                    write_log(s, &format!("# drover {}: error ({why})\n", what(&run, &s.name)))?;
+                    runs::step(ctx, &run, s.idx, "error", None)?;
+                    runs::skip_rest(ctx, &run, s.idx)?;
+                    End::Stopped(s.idx, "error", why)
+                }
+                None => End::Stopped(0, "error", why),
+            }
+        }
+        Ok(_) => each(ctx, cfg, r, out, f, (&run, &steps), (&scratch, &host, me))?,
+    };
+    std::fs::remove_dir_all(&scratch).ok();
+    report(ctx, cfg, out, &run, (&host, me), end)
+}
+
+/// The run's outcome recorded and told: its line, `pipeline-failed` for a failed run of a pipeline other than `check`.
+fn report(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, run: &Run, (host, me): (&str, u32), end: End) -> Result<i32> {
+    let label = super::label(run);
+    let (state, why, at) = match end {
+        End::Waits(card) => {
+            writeln!(out, "{label}: waits for the owner's run card {card}")?;
+            return Ok(0);
+        }
+        End::Again(why) => {
+            runs::requeue(ctx, run.id, (host, me))?;
+            runs::note(ctx, run.id, &why)?;
+            writeln!(out, "{label}: queued again ({why})")?;
+            return Ok(0);
+        }
+        End::Done => ("success", last_why(ctx, run), None),
+        End::Stopped(idx, state, why) => (state, why, Some(idx)),
+    };
+    if !runs::finish(ctx, run, (host, me), state, &why)? {
+        writeln!(out, "{label}: {state}, not kept (its run was replaced)")?;
+        return Ok(0);
+    }
+    let now = runs::steps(ctx, run.id)?;
+    let step = at.and_then(|i| now.iter().find(|s| s.idx == i)).or_else(|| now.last());
+    let log = step.map_or_else(String::new, |s| s.log_path.clone());
+    if state != "success" && run.pipeline != CHECK {
+        let tail = step.map(|s| runs::tail(s, EVENT_LINES)).unwrap_or_default();
+        let d = json!({"pipeline": run.pipeline, "step": step.map(|s| s.name.clone()), "sha": run.sha,
+            "run": run.id, "state": state, "why": why, "tail": tail});
+        let ev = Event::new(ctx.now, &run.fleet, None, "pipeline-failed", d)
+            .push()
+            .passive();
+        emit(&ctx.state, cfg, ev)?;
+    }
+    writeln!(out, "{label}: {state} ({why}) · {log}")?;
+    Ok(i32::from(state != "success"))
+}
+
+fn last_why(ctx: &Ctx, run: &Run) -> String {
+    let all = runs::steps(ctx, run.id).unwrap_or_default();
+    all.last()
+        .and_then(|s| s.exit_code)
+        .map_or_else(|| "no step left".into(), |c| format!("exit {c}"))
+}
+
+/// What a step's log calls it: `check gates`, `pipeline nightly step sim`.
+fn what(run: &Run, step: &str) -> String {
+    if run.pipeline == CHECK {
+        format!("check {step}")
+    } else {
+        format!("pipeline {} step {step}", run.pipeline)
+    }
+}
+
+fn write_log(s: &StepRun, text: &str) -> Result<()> {
+    let log = Path::new(&s.log_path);
+    if let Some(d) = log.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    Ok(std::fs::write(log, text)?)
+}
+
+fn append(log: &Path, line: &str) -> Result<()> {
+    let mut l = std::fs::File::options().create(true).append(true).open(log)?;
+    Ok(writeln!(l, "{line}")?)
+}
+
+/// Each step still to run, in order, until one fails, waits or goes back in the queue.
+fn each(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    f: &Fleet,
+    (run, steps): (&Run, &[StepRun]),
+    (dir, host, me): (&Path, &str, u32),
+) -> Result<End> {
+    for s in steps.iter().filter(|s| s.state == "queued") {
+        if s.spec.approve && !s.approved {
+            return ask(ctx, cfg, out, run, s, (host, me));
+        }
+        let Some((name, machine)) = super::host_for(ctx, cfg, &s.spec.needs) else {
+            return Ok(End::Again(format!(
+                "step {} waits for a host with {}",
+                s.name,
+                s.spec.needs.join(", ")
+            )));
+        };
+        if !runs::step(ctx, run, s.idx, "running", None)? {
+            return Ok(End::Stopped(s.idx, "error", "its run was replaced".into()));
+        }
+        let log = PathBuf::from(&s.log_path);
+        write_log(
+            s,
+            &format!(
+                "# drover {} at {} on {name}: {}\n",
+                what(run, &s.name),
+                run.sha,
+                s.spec.run
+            ),
+        )?;
+        let Ran(state, why, code) = match machine.as_deref() {
+            None => local(ctx, cfg, r, f, (run, s), dir),
+            Some(m) => remote(ctx, cfg, r, f, (run, s), m),
+        };
+        append(&log, &format!("# drover {}: {state} ({why})", what(run, &s.name)))?;
+        if state == "queued" {
+            runs::step(ctx, run, s.idx, "queued", None)?;
+            return Ok(End::Again(why));
+        }
+        runs::step(ctx, run, s.idx, state, code)?;
+        if state != "success" {
+            runs::skip_rest(ctx, run, s.idx)?;
+            return Ok(End::Stopped(s.idx, state, why));
+        }
+    }
+    Ok(End::Done)
+}
+
+/// Step `s` waits for the owner: a run card in the fleet's desk thread whose command is `drover pipeline approve`;
+/// `pipeline-waiting` tells the owner. A step whose own command no card may run ends the run (`CARD_FORBIDDEN`).
+fn ask(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, run: &Run, s: &StepRun, (host, me): (&str, u32)) -> Result<End> {
+    if let Some(w) = crate::card::forbidden(&s.spec.run) {
+        let why = format!("CARD_FORBIDDEN: step {}'s command {w}; no run card may", s.name);
+        write_log(s, &format!("# drover {}: error ({why})\n", what(run, &s.name)))?;
+        runs::step(ctx, run, s.idx, "error", None)?;
+        runs::skip_rest(ctx, run, s.idx)?;
+        return Ok(End::Stopped(s.idx, "error", why));
+    }
+    let thread = crate::orchestrator::desk(ctx, cfg, &working(&ctx.state)?, &run.fleet)?;
+    let cmd = approve_cmd(run, &s.name);
+    let why = format!("pipeline {} step {} at {}", run.pipeline, s.name, run.sha);
+    let secrets = if s.spec.secrets.is_empty() {
+        "none".to_string()
+    } else {
+        s.spec.secrets.join(", ")
+    };
+    let blast = format!("runs `{}`; secrets: {secrets}", s.spec.run);
+    let dir = ctx
+        .state
+        .parent()
+        .unwrap_or(Path::new("/"))
+        .to_string_lossy()
+        .into_owned();
+    let c = crate::card::Card {
+        cmd: &cmd,
+        why: &why,
+        blast: &blast,
+        dir: &dir,
+        timeout: 300,
+    };
+    let card = crate::card::post(ctx, cfg, &thread, &c)?;
+    if !runs::wait(ctx, run, (host, me), s.idx, &card)? {
+        return Ok(End::Stopped(s.idx, "error", "its run was replaced".into()));
+    }
+    let d = json!({"pipeline": run.pipeline, "step": s.name, "sha": run.sha, "run": run.id, "card": card,
+        "thread": thread});
+    emit(
+        &ctx.state,
+        cfg,
+        Event::new(ctx.now, &run.fleet, None, "pipeline-waiting", d)
+            .push()
+            .passive(),
+    )?;
+    writeln!(
+        out,
+        "{}: step {} waits for the owner's run card {card} in {thread}",
+        super::label(run),
+        s.name
+    )?;
+    Ok(End::Waits(card))
+}
+
+/// The one command that runs an `approve` step: what its run card carries.
+pub fn approve_cmd(run: &Run, step: &str) -> String {
+    format!("drover pipeline approve {} {} {step}", run.fleet, run.id)
+}
+
+/// The step's limit: its `timeout` (or the fleet's gate cap), plus the heavy slot's wait when it takes one.
+fn limit(cfg: &Config, step: &Step, wait_minutes: u64) -> Duration {
+    let wait = if step.heavy { wait_minutes } else { 0 };
+    step.timeout.map_or_else(
+        || crate::gate_clock::backstop(&cfg.limits, wait),
+        |t| Duration::from_secs(t.saturating_add(wait.saturating_mul(60))),
+    )
+}
+
+/// The step's secrets (`<config>/secrets/<NAME>`) as `export NAME='…'` lines, and their values (to scrub from its log).
+fn secrets(ctx: &Ctx, step: &Step) -> Result<(String, Vec<String>)> {
+    let (mut text, mut values) = (String::new(), vec![]);
+    for name in &step.secrets {
+        let p = crate::secret::path(ctx, name);
+        let why = || format!("secret {name} is not set ({}): `drover secret request`", p.display());
+        let v = crate::secret::file(&p)?.with_context(why)?;
+        text += &format!("export {name}='{}'\n", v.replace('\'', r"'\''"));
+        values.push(v);
+    }
+    Ok((text, values))
+}
+
+/// A step's secrets file on this host: 0600 in a 0700 folder, sourced and removed by its shell.
+fn secrets_file(ctx: &Ctx, run: &Run, step: &str, text: &str) -> Result<PathBuf> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let dir = ctx.state.with_file_name("pipelines").join("secrets");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    let p = dir.join(format!("{}-{}-{step}.env", run.fleet, run.id));
+    std::fs::remove_file(&p).ok();
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&p)?;
+    f.write_all(text.as_bytes())?;
+    Ok(p)
+}
+
+/// Each secret value in `log` replaced by `***` (a step that prints one leaves no trace of it).
+fn scrub(log: &Path, values: &[String]) {
+    let Ok(text) = std::fs::read_to_string(log) else { return };
+    let clean = values
+        .iter()
+        .filter(|v| v.len() >= 4)
+        .fold(text.clone(), |t, v| t.replace(v.as_str(), "***"));
+    if clean != text {
+        std::fs::write(log, clean).ok();
+    }
+}
+
+/// Step `s` in checkout `dir` on this host, under `drover hold` when heavy, its output appended to its log, within
+/// its limit; then its kept files.
+fn local(ctx: &Ctx, cfg: &Config, r: &dyn Runner, f: &Fleet, (run, s): (&Run, &StepRun), dir: &Path) -> Ran {
+    let (text, values) = match secrets(ctx, &s.spec) {
+        Ok(x) => x,
+        Err(e) => return Ran("error", format!("{e:#}"), None),
+    };
+    let file = if text.is_empty() {
+        None
+    } else {
+        match secrets_file(ctx, run, &s.name, &text) {
+            Ok(p) => Some(p),
+            Err(e) => return Ran("error", format!("secrets file: {e:#}"), None),
+        }
+    };
+    let heavy = crate::heavy::Heavy::at(cfg, f, None);
+    let wait = heavy.wait_minutes.to_string();
+    let line = if s.spec.heavy {
+        crate::hosts::quote(
+            &ctx.exe,
+            &argv(&["hold", "--wait", &wait, "--", "sh", "-c", &s.spec.run]),
+        )
+    } else {
+        crate::hosts::quote("sh", &argv(&["-c", &s.spec.run]))
+    };
+    let src = if file.is_some() {
+        ". \"$2\" && rm -f \"$2\" && "
+    } else {
+        ""
+    };
+    let sh = format!("cd \"$0\" && {src}exec {line} >> \"$1\" 2>&1 < /dev/null");
+    let limit = limit(cfg, &s.spec, heavy.wait_minutes);
+    let secret = file
+        .as_ref()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let (d, log) = (dir.to_string_lossy(), s.log_path.as_str());
+    let o = r.run_for("sh", &argv(&["-c", &sh, d.as_ref(), log, &secret]), "", limit);
+    if let Some(p) = &file {
+        std::fs::remove_file(p).ok();
+    }
+    scrub(Path::new(&s.log_path), &values);
+    keep(dir, &s.spec.keep, Path::new(&s.kept_dir));
+    match o {
+        Ok(o) if o.code == 0 => Ran("success", "exit 0".into(), Some(0)),
+        Ok(o) if o.code == 124 => Ran(
+            "error",
+            format!("timed out after {} min", limit.as_secs() / 60),
+            Some(124),
+        ),
+        Ok(o) if o.code == NO_SLOT && s.spec.heavy => Ran("queued", format!("no heavy slot in {wait} min"), None),
+        Ok(o) => Ran("failure", format!("exit {}", o.code), Some(o.code)),
+        Err(e) => Ran("error", format!("cannot start: {e:#}"), None),
+    }
+}
+
+fn files(root: &Path, d: &Path, all: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(d) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.file_name().is_some_and(|n| n == ".git") {
+            continue;
+        }
+        if p.is_dir() {
+            files(root, &p, all);
+        } else if let Ok(rel) = p.strip_prefix(root) {
+            all.push(rel.to_path_buf());
+        }
+    }
+}
+
+/// The checkout's files matching `globs` copied under `to` (their paths kept), and gatekeeper's kept files
+/// (`target/gatekeeper/files`) moved there.
+fn keep(dir: &Path, globs: &[String], to: &Path) {
+    std::fs::remove_dir_all(to).ok();
+    let gk = dir.join("target/gatekeeper/files");
+    if gk.is_dir() {
+        if let Some(p) = to.parent() {
+            std::fs::create_dir_all(p).ok();
+        }
+        std::fs::rename(&gk, to).ok();
+    }
+    if globs.is_empty() {
+        return;
+    }
+    let mut all = vec![];
+    files(dir, dir, &mut all);
+    for rel in all {
+        let r = rel.to_string_lossy();
+        if globs.iter().any(|g| crate::config::glob(g.as_bytes(), r.as_bytes())) {
+            let at = to.join(&rel);
+            if let Some(p) = at.parent() {
+                std::fs::create_dir_all(p).ok();
+            }
+            std::fs::copy(dir.join(&rel), at).ok();
+        }
+    }
+}
+
+/// Step `s` on another host (`machine`, over the ssh lanes use): a fresh clone there from `forge_url`, its secrets in a
+/// 0600 file there that its shell sources and removes, its output appended here. Kept files stay there for now.
+fn remote(ctx: &Ctx, cfg: &Config, r: &dyn Runner, f: &Fleet, (run, s): (&Run, &StepRun), machine: &str) -> Ran {
+    let Some(url) = f.forge_url.clone() else {
+        return Ran("error", "another host clones from forge_url: set it".into(), None);
+    };
+    let (text, values) = match secrets(ctx, &s.spec) {
+        Ok(x) => x,
+        Err(e) => return Ran("error", format!("{e:#}"), None),
+    };
+    let on = crate::hosts::On::new(r, Some(machine));
+    let rel = format!(".drover/pipelines/{}-{}-{}.env", run.fleet, run.id, s.name);
+    if !text.is_empty() {
+        if let Err(e) = on.write_private(Path::new(&rel), &text) {
+            return Ran("error", format!("secrets file on {machine}: {e:#}"), None);
+        }
+    }
+    let heavy = crate::heavy::Heavy::at(cfg, f, None);
+    let script = "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git clone -q --no-checkout \"$1\" \"$d/w\" && \
+        git -C \"$d/w\" checkout -q --detach \"$2\" && cd \"$d/w\" && \
+        { [ -z \"$3\" ] || { . \"$HOME/$3\" && rm -f \"$HOME/$3\"; }; } && \
+        if [ \"$5\" = 1 ]; then drover hold --wait \"$6\" -- sh -c \"$4\"; else sh -c \"$4\"; fi 2>&1";
+    let secret = if text.is_empty() { "" } else { rel.as_str() };
+    let (heavy_flag, wait) = (if s.spec.heavy { "1" } else { "0" }, heavy.wait_minutes.to_string());
+    let args = argv(&[
+        "-c",
+        script,
+        "sh",
+        &url,
+        &run.sha,
+        secret,
+        &s.spec.run,
+        heavy_flag,
+        &wait,
+    ]);
+    let (prog, args) = on.wrap("sh", &args);
+    let limit = limit(cfg, &s.spec, heavy.wait_minutes);
+    let o = r.run_for(&prog, &args, "", limit);
+    if let Ok(o) = &o {
+        append(Path::new(&s.log_path), &format!("{}{}", o.stdout, o.stderr)).ok();
+    }
+    scrub(Path::new(&s.log_path), &values);
+    if !s.spec.keep.is_empty() {
+        append(
+            Path::new(&s.log_path),
+            &format!("# keep: files stay on {machine} (not copied back yet)"),
+        )
+        .ok();
+    }
+    match o {
+        Ok(o) if o.code == 0 => Ran("success", "exit 0".into(), Some(0)),
+        Ok(o) if o.code == 124 => Ran(
+            "error",
+            format!("timed out after {} min", limit.as_secs() / 60),
+            Some(124),
+        ),
+        Ok(o) if o.code == NO_SLOT && s.spec.heavy => Ran("queued", format!("no heavy slot on {machine}"), None),
+        Ok(o) if o.code == 255 => Ran("queued", format!("{machine} did not answer"), None),
+        Ok(o) => Ran("failure", format!("exit {}", o.code), Some(o.code)),
+        Err(e) => Ran("error", format!("cannot reach {machine}: {e:#}"), None),
+    }
+}

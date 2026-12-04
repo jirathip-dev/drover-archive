@@ -989,6 +989,7 @@ pub fn merge(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     drop(lock);
     if res.is_ok() {
         crate::forge::mirror::after_merge(ctx, cfg, r, out, fleet);
+        crate::pipelines::trigger::after_merge(ctx, cfg, r, out, fleet);
     }
     res.or_else(fail)
 }

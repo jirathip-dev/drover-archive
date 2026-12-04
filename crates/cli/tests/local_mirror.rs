@@ -256,7 +256,7 @@ fn ready(w: &World, r: &dyn Runner, (file, text): (&str, &str)) -> (u64, String)
     drover::status::verdict(&w.c, &cfg, r, pass).unwrap();
     assert!(drover::forge::checks::queue(&w.c, "sendmeter", &head).unwrap());
     let db = rusqlite::Connection::open(w.c.state.with_file_name("state.db")).unwrap();
-    let q = "UPDATE checks SET state = 'success', started_at = 1, finished_at = 2 WHERE head_sha = ?1";
+    let q = "UPDATE pipeline_runs SET state = 'success', started_at = 1, finished_at = 2 WHERE sha = ?1";
     assert_eq!(db.execute(q, [&head]).unwrap(), 1);
     (n, head)
 }

@@ -46,10 +46,15 @@ CREATE TABLE IF NOT EXISTS prs (fleet TEXT NOT NULL, number INTEGER NOT NULL, is
 CREATE INDEX IF NOT EXISTS prs_branch ON prs (fleet, branch);
 CREATE TABLE IF NOT EXISTS statuses (fleet TEXT NOT NULL, head_sha TEXT NOT NULL, context TEXT NOT NULL,
     state TEXT NOT NULL, text TEXT NOT NULL, url TEXT, at INTEGER NOT NULL, PRIMARY KEY (fleet, head_sha, context));
-CREATE TABLE IF NOT EXISTS checks (fleet TEXT NOT NULL, head_sha TEXT NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL,
-    queued_at INTEGER NOT NULL, started_at INTEGER, finished_at INTEGER, log_path TEXT NOT NULL, host TEXT,
-    pid INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (fleet, head_sha, name));
-CREATE INDEX IF NOT EXISTS checks_state ON checks (fleet, state);
+CREATE TABLE IF NOT EXISTS pipeline_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, fleet TEXT NOT NULL,
+    pipeline TEXT NOT NULL, trig TEXT NOT NULL, sha TEXT NOT NULL, at_ref TEXT NOT NULL DEFAULT '', state TEXT NOT NULL,
+    queued_at INTEGER NOT NULL, started_at INTEGER, finished_at INTEGER, host TEXT, pid INTEGER NOT NULL DEFAULT 0,
+    attempt INTEGER NOT NULL DEFAULT 0, resolved INTEGER NOT NULL DEFAULT 0, why TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS pipeline_runs_state ON pipeline_runs (fleet, state);
+CREATE INDEX IF NOT EXISTS pipeline_runs_sha ON pipeline_runs (fleet, pipeline, sha);
+CREATE TABLE IF NOT EXISTS pipeline_steps (run_id INTEGER NOT NULL, idx INTEGER NOT NULL, name TEXT NOT NULL,
+    state TEXT NOT NULL, exit_code INTEGER, log_path TEXT NOT NULL, kept_dir TEXT NOT NULL, started_at INTEGER,
+    finished_at INTEGER, approved INTEGER NOT NULL DEFAULT 0, card TEXT, spec TEXT NOT NULL, PRIMARY KEY (run_id, idx));
 CREATE INDEX IF NOT EXISTS events_started ON events (json_extract(json, '$.agent'), json_extract(json, '$.pane'))
     WHERE type = 'spawn-started';
 CREATE INDEX IF NOT EXISTS events_action ON events (json_extract(json, '$.action_id'))
@@ -63,6 +68,20 @@ ALTER TABLE lanes ADD COLUMN agent TEXT;";
 const LANE_KEYS: &str = "CREATE INDEX IF NOT EXISTS lanes_issue ON lanes (issue, fleet);
 CREATE INDEX IF NOT EXISTS lanes_agent ON lanes (agent);
 DROP INDEX events_issue; CREATE INDEX events_issue ON events (fleet, issue, type);";
+
+const CHECKS_TO_RUNS: &str = "
+INSERT INTO pipeline_runs (fleet, pipeline, trig, sha, at_ref, state, queued_at, started_at, finished_at, host, pid,
+    resolved)
+SELECT fleet, 'check', 'head', head_sha, '', CASE WHEN state IN ('queued', 'running') THEN 'queued' ELSE state END,
+    queued_at, CASE WHEN state IN ('queued', 'running') THEN NULL ELSE started_at END, finished_at, host, 0,
+    state NOT IN ('queued', 'running')
+FROM checks ORDER BY queued_at;
+INSERT INTO pipeline_steps (run_id, idx, name, state, log_path, kept_dir, started_at, finished_at, spec)
+SELECT r.id, 0, c.name, c.state, c.log_path, substr(c.log_path, 1, length(c.log_path) - 4) || '.files', c.started_at,
+    c.finished_at, json_object('name', c.name, 'run', '')
+FROM checks c JOIN pipeline_runs r ON r.fleet = c.fleet AND r.sha = c.head_sha AND r.pipeline = 'check'
+WHERE c.state NOT IN ('queued', 'running');
+DROP TABLE checks;";
 
 pub fn file(state: &Path) -> PathBuf {
     SCRATCH
@@ -203,6 +222,15 @@ fn upgrade(c: &mut Connection, state: &Path) -> Result<()> {
             pulses_in(&tx)?;
         }
         tx.pragma_update(None, "user_version", 5)?;
+        tx.commit()?;
+    }
+    if version(c)? < 6 {
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let q = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'checks'";
+        if tx.query_row(q, [], |r| r.get::<_, u64>(0))? == 1 {
+            tx.execute_batch(CHECKS_TO_RUNS)?;
+        }
+        tx.pragma_update(None, "user_version", 6)?;
         tx.commit()?;
     }
     Ok(())
@@ -763,7 +791,7 @@ pub fn rename_fleet(
         }
         let q = "UPDATE lanes SET fleet = ?2, json = json_set(json, '$.fleet', ?2) WHERE fleet = ?1";
         tx.execute(q, params![old, new])?;
-        for t in ["issues", "issue_comments", "prs", "statuses", "checks"] {
+        for t in ["issues", "issue_comments", "prs", "statuses", "pipeline_runs"] {
             tx.execute(
                 &format!("UPDATE {t} SET fleet = ?2 WHERE fleet = ?1"),
                 params![old, new],
@@ -938,7 +966,7 @@ pub fn view(state: &Path) -> Result<(Vec<crate::link::view::HostSeen>, Rows)> {
     })
 }
 
-/// `f` on `state`'s database (made if missing): the local tracker's `issues` and `issue_comments` rows, the local forge's `prs`, `statuses` and `checks`.
+/// `f` on `state`'s database (made if missing): the local tracker's `issues` and `issue_comments` rows, the local forge's `prs` and `statuses`, pipelines' runs and steps.
 pub(crate) fn tracker<T>(state: &Path, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
     with(state, true, None, |c| f(c).map(Some))?.context("state.db did not open")
 }

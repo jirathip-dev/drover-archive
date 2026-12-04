@@ -369,6 +369,27 @@ fn only_a_orchestrator_pushes_mirrors() {
 }
 
 #[test]
+fn only_the_owner_approves_a_pipeline_step_and_lanes_only_read_runs() {
+    let run = |lane: Option<&str>, cmd: &str| {
+        let input = json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": cmd}});
+        hook_in(lane, "impl", &input)
+    };
+    let approve = "drover pipeline approve tangelo 3 ship";
+    assert_eq!(run(None, approve), "", "the owner (the run card's command) may");
+    for lane in ["tangelo:-:orchestrator", "tangelo:12:impl"] {
+        assert!(run(Some(lane), approve).contains("REFUSED OWNER_ONLY"), "{lane}");
+    }
+    let start = "drover pipeline start tangelo nightly";
+    assert_eq!(run(Some("tangelo:-:orchestrator"), start), "", "an orchestrator may");
+    assert!(run(Some("tangelo:12:impl"), start).contains("REFUSED ORCHESTRATOR_ONLY"));
+    assert_eq!(
+        run(Some("tangelo:12:impl"), "drover pipeline show tangelo 3"),
+        "",
+        "anyone reads"
+    );
+}
+
+#[test]
 fn only_a_orchestrator_runs_timer_install() {
     let run = |lane: Option<&str>, cmd: &str| {
         let input = json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": cmd}});

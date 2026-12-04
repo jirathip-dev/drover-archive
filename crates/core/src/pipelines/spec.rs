@@ -1,0 +1,312 @@
+//! A pipeline's file, `.drover/pipelines/<name>.toml`, read from the fleet's integration head (never a PR's own
+//! branch: a PR must not change what judges it): its triggers and steps, checked at load. A repo with no `check.toml`
+//! gets the built-in `check`: one step, `gates`, running the fleet's `local_check`.
+use crate::config::Fleet;
+use crate::runner::{ok, Runner};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// Where a repo keeps its pipelines.
+pub const DIR: &str = ".drover/pipelines";
+/// The pipeline whose runs are a local forge's CI (a head's rollup).
+pub const CHECK: &str = "check";
+/// The built-in `check`'s one step: the name its rollup shows and a local fleet's `required_checks` names.
+pub const GATES: &str = "gates";
+
+/// What queues a pipeline's run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum On {
+    Head,
+    Merge,
+    Tag,
+    Schedule,
+    Card,
+}
+
+impl On {
+    /// Its word in a file, a run row and a line.
+    pub fn word(self) -> &'static str {
+        match self {
+            On::Head => "head",
+            On::Merge => "merge",
+            On::Tag => "tag",
+            On::Schedule => "schedule",
+            On::Card => "card",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    on: Vec<On>,
+    every: Option<String>,
+    branch: Option<String>,
+    #[serde(default)]
+    step: Vec<StepFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StepFile {
+    name: String,
+    run: String,
+    needs: Option<Vec<String>>,
+    heavy: Option<bool>,
+    #[serde(default)]
+    secrets: Vec<String>,
+    #[serde(default)]
+    keep: Vec<String>,
+    timeout: Option<String>,
+    #[serde(default)]
+    approve: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// One step as a run keeps it: a command, the host tags it needs, whether it takes a heavy slot, the secrets it gets
+/// (names), the files it keeps (globs), its limit (seconds; None: the fleet's gate limit) and whether it waits for
+/// the owner's run card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    pub name: String,
+    pub run: String,
+    #[serde(default)]
+    pub needs: Vec<String>,
+    #[serde(default = "yes")]
+    pub heavy: bool,
+    #[serde(default)]
+    pub secrets: Vec<String>,
+    #[serde(default)]
+    pub keep: Vec<String>,
+    #[serde(default)]
+    pub timeout: Option<u64>,
+    #[serde(default)]
+    pub approve: bool,
+}
+
+/// A pipeline: its triggers, `every` (seconds, with `schedule`), the `branch` filter (merge, tag) and its steps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spec {
+    pub name: String,
+    pub on: Vec<On>,
+    pub every: Option<u64>,
+    pub branch: Option<String>,
+    pub steps: Vec<Step>,
+    /// Its file in the repo; None: the built-in `check`.
+    pub file: Option<String>,
+}
+
+impl Spec {
+    /// It runs on `on`.
+    pub fn has(&self, on: On) -> bool {
+        self.on.contains(&on)
+    }
+}
+
+/// A file that did not load: where, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invalid {
+    pub file: String,
+    pub line: usize,
+    pub error: String,
+}
+
+/// A fleet's pipelines at its integration head (`at`), and the files that did not load.
+#[derive(Debug, Clone, Default)]
+pub struct Loaded {
+    pub specs: BTreeMap<String, Spec>,
+    pub invalid: Vec<Invalid>,
+    pub at: String,
+}
+
+/// `a-z`, `0-9` and `-`, not empty.
+pub fn name_ok(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn secs(s: &str) -> Option<u64> {
+    let (n, unit) = [('s', 1), ('m', 60), ('h', 3600)]
+        .iter()
+        .find_map(|(c, u)| s.strip_suffix(*c).map(|n| (n, *u)))?;
+    n.parse::<u64>().ok().filter(|n| *n > 0)?.checked_mul(unit)
+}
+
+fn line_of(text: &str, needle: &str, nth: usize) -> usize {
+    let hits = text.lines().enumerate().filter(|(_, l)| l.contains(needle));
+    hits.map(|(i, _)| i + 1).nth(nth).unwrap_or(1)
+}
+
+/// Pipeline `name`'s file `path` (`text`) for fleet `f` (a step's `needs` default to the fleet's).
+pub fn parse(name: &str, path: &str, text: &str, f: &Fleet) -> Result<Spec, Invalid> {
+    let bad = |line: usize, error: String| Invalid {
+        file: path.into(),
+        line,
+        error,
+    };
+    if !name_ok(name) {
+        return Err(bad(1, format!("`{name}`: a pipeline's name is a-z, 0-9 and -")));
+    }
+    let file: File = toml::from_str(text).map_err(|e| {
+        let at = e
+            .span()
+            .map_or(1, |s| text.get(..s.start).unwrap_or_default().matches('\n').count() + 1);
+        bad(at, e.message().to_string())
+    })?;
+    if file.on.is_empty() {
+        return Err(bad(line_of(text, "on", 0), "`on` names no trigger".into()));
+    }
+    let schedule = file.on.contains(&On::Schedule);
+    let every = match (&file.every, schedule) {
+        (Some(e), true) => Some(crate::jobs::every_secs(e).ok_or_else(|| {
+            bad(
+                line_of(text, "every", 0),
+                format!("every = {e:?}: a duration like \"12h\" or \"1d\""),
+            )
+        })?),
+        (None, true) => {
+            return Err(bad(
+                line_of(text, "on", 0),
+                "a `schedule` pipeline needs `every`".into(),
+            ))
+        }
+        (Some(_), false) => return Err(bad(line_of(text, "every", 0), "`every` is only for `schedule`".into())),
+        (None, false) => None,
+    };
+    if file.branch.is_some() && !file.on.iter().any(|o| matches!(o, On::Merge | On::Tag)) {
+        return Err(bad(
+            line_of(text, "branch", 0),
+            "`branch` filters only `merge` and `tag`".into(),
+        ));
+    }
+    if file.step.is_empty() {
+        return Err(bad(1, "no [[step]]".into()));
+    }
+    let mut steps: Vec<Step> = vec![];
+    for s in file.step {
+        let at = |nth| line_of(text, &format!("\"{}\"", s.name), nth);
+        if !name_ok(&s.name) {
+            return Err(bad(
+                at(0),
+                format!("step `{}`: a step's name is a-z, 0-9 and -", s.name),
+            ));
+        }
+        if steps.iter().any(|x| x.name == s.name) {
+            return Err(bad(at(1), format!("step `{}` twice: a step's name is unique", s.name)));
+        }
+        if s.run.trim().is_empty() {
+            return Err(bad(at(0), format!("step `{}`: `run` is empty", s.name)));
+        }
+        if let Some(n) = s.secrets.iter().find(|n| !crate::secret::name_ok(n)) {
+            return Err(bad(
+                line_of(text, n, 0),
+                format!("secret `{n}`: a secret's name is A-Z, 0-9 and _"),
+            ));
+        }
+        if s.keep
+            .iter()
+            .chain(s.needs.iter().flatten())
+            .any(|x| x.trim().is_empty())
+        {
+            return Err(bad(
+                at(0),
+                format!("step `{}`: an empty `needs` or `keep` entry", s.name),
+            ));
+        }
+        let timeout = match &s.timeout {
+            Some(t) => Some(secs(t).ok_or_else(|| {
+                bad(
+                    line_of(text, t, 0),
+                    format!("timeout = {t:?}: a duration like \"90s\", \"60m\" or \"2h\""),
+                )
+            })?),
+            None => None,
+        };
+        steps.push(Step {
+            needs: s.needs.unwrap_or_else(|| f.needs.clone()),
+            heavy: s.heavy.unwrap_or(true),
+            name: s.name,
+            run: s.run,
+            secrets: s.secrets,
+            keep: s.keep,
+            timeout,
+            approve: s.approve,
+        });
+    }
+    Ok(Spec {
+        name: name.into(),
+        on: file.on,
+        every,
+        branch: file.branch,
+        steps,
+        file: Some(path.into()),
+    })
+}
+
+/// The built-in `check`: on each head, one heavy step `gates` running the fleet's `local_check`.
+pub fn builtin(f: &Fleet) -> Spec {
+    let run = f.local_check.clone().unwrap_or_else(|| crate::gatekeeper::CHECK.into());
+    Spec {
+        name: CHECK.into(),
+        on: vec![On::Head],
+        every: None,
+        branch: None,
+        steps: vec![Step {
+            name: GATES.into(),
+            run,
+            needs: f.needs.clone(),
+            heavy: true,
+            secrets: vec![],
+            keep: vec![],
+            timeout: None,
+            approve: false,
+        }],
+        file: None,
+    }
+}
+
+fn git(r: &dyn Runner, home: &Path, a: &[&str]) -> Option<String> {
+    let d = home.to_string_lossy();
+    ok(r, "git", &[&["-C", d.as_ref()][..], a].concat()).ok()
+}
+
+/// Fleet `f`'s pipelines at its integration head in `home` (the bare repo): each file that loads, the built-in `check`
+/// when the repo has no `check.toml`, and the files that did not. A repo git cannot read has only the built-in.
+pub fn load(r: &dyn Runner, f: &Fleet, home: &Path) -> Loaded {
+    let branch = format!("refs/heads/{}", f.integration);
+    let at = git(r, home, &["rev-parse", "--verify", "-q", &branch]).map(|s| s.trim().to_string());
+    let mut l = Loaded {
+        at: at.clone().unwrap_or_default(),
+        ..Loaded::default()
+    };
+    let listed = at
+        .as_deref()
+        .and_then(|at| git(r, home, &["ls-tree", "--name-only", at, "--", &format!("{DIR}/")]));
+    let mut seen_check = false;
+    for path in listed
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|p| Path::new(p).extension().is_some_and(|x| x == "toml"))
+    {
+        let name = path.trim_start_matches(&format!("{DIR}/")).trim_end_matches(".toml");
+        seen_check |= name == CHECK;
+        let text = git(r, home, &["show", &format!("{}:{path}", l.at)]).unwrap_or_default();
+        match parse(name, path, &text, f) {
+            Ok(s) => {
+                l.specs.insert(name.into(), s);
+            }
+            Err(e) => l.invalid.push(e),
+        }
+    }
+    if !seen_check {
+        l.specs.insert(CHECK.into(), builtin(f));
+    }
+    l
+}

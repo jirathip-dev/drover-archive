@@ -321,6 +321,10 @@ enum Cmd {
     )]
     Mirror(crate::forge::mirror::Args),
     #[command(
+        about = "A fleet's pipelines (`.drover/pipelines/*.toml`, the built-in `check`): `pipeline ls|runs|show|start|rerun|approve <fleet> …`; steps on our hosts"
+    )]
+    Pipeline(crate::pipelines::cmd::Args),
+    #[command(
         about = "#889: files 5+ merged PRs touched in 14 days; exit 1 with any (its job files the week's issue)"
     )]
     Hotspots { fleet: Option<String> },
@@ -2009,7 +2013,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     } else {
                         None
                     };
-                    crate::forge::checks::done(ctx, &cfg, out, (f, n), head.as_deref())?;
+                    crate::pipelines::trigger::done(ctx, &cfg, r, out, (f, n), head.as_deref())?;
                     let ui = done.then(|| crate::guard::turn(ctx, &cfg, r, out, (f, n), role));
                     let ui = ui.transpose()?.flatten();
                     let mut d = json!({"state": state, "why": why, "role": role, "sha": head});
@@ -2058,6 +2062,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 Cmd::Pr { cmd: Some(c), .. } => return crate::forge::cmd::pr(ctx, &cfg, r, out, c),
                 Cmd::Forge(a) => return crate::forge::cmd::cli(ctx, &cfg, r, out, a),
                 Cmd::Mirror(a) => return crate::forge::mirror::cli(ctx, &cfg, r, out, a),
+                Cmd::Pipeline(a) => return crate::pipelines::cmd::cli(ctx, &cfg, r, out, a),
                 Cmd::Pr {
                     cmd: None,
                     fleet: Some(fleet),

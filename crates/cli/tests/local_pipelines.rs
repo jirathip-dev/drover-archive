@@ -1,0 +1,855 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "a test: a panic is its failure"
+)]
+//! Slice 1 step 4b: Pipelines. A repo's `.drover/pipelines/*.toml` (read from the integration head) or the built-in
+//! `check`; runs and steps in state.db; triggers (head, merge, tag, schedule, card); steps on our hosts with their
+//! needs, heavy slots, secrets, kept files and `approve` run cards; crash safety; invalid files; step 4's rows kept.
+mod common;
+use common::*;
+use drover::config::Config;
+use drover::events::{append, read, Event};
+use drover::forge::checks;
+use drover::pipelines::runs;
+use drover::runner::{Out, Runner};
+use serde_json::{json, Value};
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::time::Duration;
+
+/// Real git and real `sh` for a run's steps; `detach` (drive starting a run) recorded; the fake for the rest. Each step's
+/// secrets file is looked at as its shell starts: its mode, and whether it exists.
+struct Host<'a> {
+    fake: &'a Fake,
+    detached: Mutex<Vec<Vec<String>>>,
+    secret_files: Mutex<Vec<(String, u32)>>,
+    argvs: Mutex<Vec<String>>,
+}
+
+impl<'a> Host<'a> {
+    fn new(fake: &'a Fake) -> Self {
+        Host {
+            fake,
+            detached: Mutex::default(),
+            secret_files: Mutex::default(),
+            argvs: Mutex::default(),
+        }
+    }
+    fn starts(&self) -> Vec<Vec<String>> {
+        self.detached.lock().unwrap().clone()
+    }
+}
+
+fn real(prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
+    let mut c = Command::new(prog);
+    if prog == "git" {
+        c.args(["-c", "user.name=t", "-c", "user.email=t@t"]);
+    }
+    let mut c = c
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    c.stdin.take().unwrap().write_all(input.as_bytes())?;
+    let o = c.wait_with_output()?;
+    Ok(Out {
+        code: o.status.code().unwrap_or(1),
+        stdout: String::from_utf8_lossy(&o.stdout).into(),
+        stderr: String::from_utf8_lossy(&o.stderr).into(),
+    })
+}
+
+impl Runner for Host<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
+        self.run_in(prog, args, "")
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
+        self.argvs.lock().unwrap().push(format!("{prog} {}", args.join(" ")));
+        if prog != "git" {
+            return self.fake.run_in(prog, args, input);
+        }
+        self.fake.calls.borrow_mut().push(format!("git {}", args.join(" ")));
+        real(prog, args, input)
+    }
+    fn run_for(&self, prog: &str, args: &[String], input: &str, _limit: Duration) -> anyhow::Result<Out> {
+        if prog != "sh" {
+            return self.run_in(prog, args, input);
+        }
+        self.argvs.lock().unwrap().push(format!("sh {}", args.join(" ")));
+        if let Some(p) = args.get(4).filter(|p| !p.is_empty()) {
+            let mode = std::fs::metadata(p).map_or(0, |m| m.permissions().mode() & 0o777);
+            self.secret_files.lock().unwrap().push((p.clone(), mode));
+        }
+        real(prog, args, input)
+    }
+    fn detach(&self, _exe: &str, args: &[String], _log: &Path) -> anyhow::Result<u32> {
+        self.detached.lock().unwrap().push(args.to_vec());
+        Ok(4242)
+    }
+    fn sleep(&self, secs: u64) {
+        self.fake.sleep(secs);
+    }
+}
+
+fn g(dir: &Path, args: &[&str]) -> String {
+    let o = Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "init.defaultBranch=staging",
+            "-C",
+        ])
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+struct World {
+    c: drover::Ctx,
+    work: PathBuf,
+    adm: PathBuf,
+}
+
+/// `drover hold` as a heavy step runs it: says so, then runs what follows `--`.
+const HOLD: &str = "#!/bin/sh\n[ \"$1\" = hold ] || exit 99\nwhile [ \"$1\" != -- ]; do shift; done\nshift\n\
+    echo \"held: $1 $2\"\nexec \"$@\"\n";
+
+fn exec(p: &Path) {
+    let mut m = std::fs::metadata(p).unwrap().permissions();
+    m.set_mode(0o755);
+    std::fs::set_permissions(p, m).unwrap();
+}
+
+/// A local fleet over a bare repo with `staging` and `main`, `local_check` = `./check.sh`; a lane's clone (`work`)
+/// and the owner's (`adm`, for the integration branch's files).
+fn world(name: &str) -> World {
+    let d = tmpdir(name);
+    let (origin, local, forge, work, adm) = (
+        d.join("origin"),
+        d.join("local"),
+        d.join("forge/sendmeter.git"),
+        d.join("work"),
+        d.join("adm"),
+    );
+    std::fs::create_dir_all(&origin).unwrap();
+    g(&origin, &["init", "-q"]);
+    std::fs::write(origin.join("meter.txt"), "one\n").unwrap();
+    std::fs::write(origin.join("check.sh"), "#!/bin/sh\necho staging check\n").unwrap();
+    exec(&origin.join("check.sh"));
+    g(&origin, &["add", "."]);
+    g(&origin, &["commit", "-qm", "init"]);
+    g(&origin, &["branch", "main"]);
+    g(
+        &d,
+        &["clone", "-q", &origin.to_string_lossy(), &local.to_string_lossy()],
+    );
+    let cfg = CONFIG
+        .replacen(
+            "repo = \"jirathip-dev/sendmeter\"",
+            &format!(
+                "repo = \"jirathip-dev/sendmeter\"\ntracker = \"local\"\nissue_start = 2300\nforge = \"local\"\n\
+                 forge_path = \"{}\"\nlocal_check = \"./check.sh\"\ndone_checks = []",
+                forge.display()
+            ),
+            1,
+        )
+        .replacen(
+            "local = \"/tmp/does-not-matter/sendmeter\"",
+            &format!("local = \"{}\"", local.display()),
+            1,
+        );
+    let mut c = ctx(&d.join("drover"), &cfg);
+    let stub = d.join("bin/drover");
+    std::fs::create_dir_all(stub.parent().unwrap()).unwrap();
+    std::fs::write(&stub, HOLD).unwrap();
+    exec(&stub);
+    c.exe = stub.to_string_lossy().into_owned();
+    let (code, out) = run(&c, &Host::new(&Fake::default()), &["forge", "init", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    for w in [&work, &adm] {
+        g(&d, &["clone", "-q", &forge.to_string_lossy(), &w.to_string_lossy()]);
+    }
+    g(&adm, &["push", "-q", "origin", "origin/main:refs/heads/main"]);
+    World { c, work, adm }
+}
+
+/// `files` committed on `branch` of the bare repo (through the owner's clone); the new sha.
+fn commit_on(w: &World, branch: &str, files: &[(&str, &str)]) -> String {
+    g(&w.adm, &["fetch", "-q", "origin"]);
+    g(&w.adm, &["checkout", "-q", "-B", branch, &format!("origin/{branch}")]);
+    for (p, text) in files {
+        let at = w.adm.join(p);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, text).unwrap();
+        if p.ends_with(".sh") {
+            exec(&at);
+        }
+    }
+    g(&w.adm, &["add", "-A"]);
+    g(&w.adm, &["commit", "-qm", &format!("{branch}: {}", files.len())]);
+    g(&w.adm, &["push", "-q", "origin", &format!("HEAD:{branch}")]);
+    g(&w.adm, &["rev-parse", "HEAD"])
+}
+
+fn pipeline(w: &World, name: &str, text: &str) -> String {
+    commit_on(w, "staging", &[(&format!(".drover/pipelines/{name}.toml"), text)])
+}
+
+/// Issue #2300, its branch (off staging) with `files`, its PR open, its impl lane's spawn logged; the head.
+fn opened(w: &World, r: &dyn Runner, files: &[(&str, &str)]) -> String {
+    std::fs::create_dir_all(&w.c.worktrees).unwrap();
+    let spec = w.c.worktrees.join("spec.md");
+    std::fs::write(&spec, "Meter it.\n").unwrap();
+    let args = [
+        "issue",
+        "new",
+        "sendmeter",
+        "--title",
+        "Meter it",
+        "--body-file",
+        &spec.to_string_lossy(),
+    ];
+    assert_eq!(run(&w.c, r, &args).0, 0);
+    g(&w.work, &["fetch", "-q", "origin"]);
+    g(&w.work, &["checkout", "-q", "-B", "issue-2300", "origin/staging"]);
+    for (p, text) in files {
+        let at = w.work.join(p);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, text).unwrap();
+        exec(&at);
+    }
+    g(&w.work, &["add", "-A"]);
+    g(&w.work, &["commit", "-q", "--allow-empty", "-m", "work"]);
+    g(&w.work, &["push", "-q", "-f", "origin", "issue-2300"]);
+    let head = g(&w.work, &["rev-parse", "HEAD"]);
+    let body = w.c.worktrees.join("pr.md");
+    std::fs::write(
+        &body,
+        format!("Closes #2300\n\n## For humans\n\n- metered\n\n## Evidence (head {head})\n"),
+    )
+    .unwrap();
+    let args = [
+        "pr",
+        "open",
+        "sendmeter",
+        "2300",
+        "--title",
+        "Meter it",
+        "--body-file",
+        &body.to_string_lossy(),
+    ];
+    let (code, out) = run(&w.c, r, &args);
+    assert_eq!(code, 0, "{out}");
+    let spawn = json!({"role": "impl", "agent": "sendmeter-impl-2300", "pane": "sendmeter-impl-2300",
+        "worktree": w.work, "branch": "issue-2300"});
+    append(&w.c.state, &Event::new(10, "sendmeter", Some(2300), "spawn", spawn)).unwrap();
+    let d = json!({"state": "done", "why": "", "role": "impl", "sha": head});
+    append(&w.c.state, &Event::new(w.c.now, "sendmeter", Some(2300), "turn-end", d)).unwrap();
+    head
+}
+
+fn pass_at(c: &drover::Ctx, r: &dyn Runner) -> String {
+    let cfg = Config::load(&c.config).unwrap();
+    let mut out = Vec::new();
+    drover::pipelines::trigger::pass(c, &cfg, r, &mut out, "sendmeter").unwrap();
+    String::from_utf8(out).unwrap()
+}
+
+fn pass(w: &World, r: &dyn Runner) -> String {
+    pass_at(&w.c, r)
+}
+
+fn all(w: &World, pipeline: Option<&str>) -> Vec<runs::Run> {
+    runs::list(&w.c, "sendmeter", pipeline).unwrap()
+}
+
+/// `drover pipeline start`, drive's pass starting it, and its run: (its id, the run's exit and output).
+fn started(w: &World, r: &Host, name: &str) -> (u64, i32, String) {
+    let (code, out) = run(&w.c, r, &["pipeline", "start", "sendmeter", name]);
+    assert_eq!(code, 0, "{out}");
+    let id = all(w, Some(name))[0].id;
+    let (code, out) = go(w, r, id);
+    (id, code, out)
+}
+
+/// Drive's pass starts run `id` (asserted), then the detached run runs here.
+fn go(w: &World, r: &Host, id: u64) -> (i32, String) {
+    let before = r.starts().len();
+    let out = pass(w, r);
+    assert_eq!(r.starts().len(), before + 1, "{out}");
+    assert_eq!(
+        r.starts().last().unwrap(),
+        &["pipeline", "run", "sendmeter", &id.to_string()]
+    );
+    run(&w.c, r, &["pipeline", "run", "sendmeter", &id.to_string()])
+}
+
+fn steps(w: &World, id: u64) -> Vec<(String, String)> {
+    let s = runs::steps(&w.c, id).unwrap();
+    s.into_iter().map(|s| (s.name, s.state)).collect()
+}
+
+fn kinds(w: &World, kind: &str) -> Vec<Event> {
+    read(&w.c.state)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == kind)
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn no_pipelines_folder_runs_the_builtin_check_once_per_head() {
+    let w = world("pl-builtin");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, &[("check.sh", "#!/bin/sh\necho all gates green\n")]);
+    let out = pass(&w, &r);
+    assert!(
+        out.contains(&format!("sendmeter #2300 check gates queued at {head:.7}")),
+        "{out}"
+    );
+    assert_eq!(r.starts(), [vec!["forge", "check", "sendmeter", head.as_str()]]);
+    let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
+    assert_eq!(code, 0, "{out}");
+    let all = all(&w, None);
+    assert_eq!(all.len(), 1);
+    assert_eq!(
+        (all[0].pipeline.as_str(), all[0].trigger.as_str(), all[0].state.as_str()),
+        ("check", "head", "success")
+    );
+    assert_eq!(steps(&w, all[0].id), [("gates".to_string(), "success".to_string())]);
+    let rollup = checks::rollup(&w.c, "sendmeter", &head).unwrap();
+    assert_eq!(rollup.len(), 1, "{rollup:?}");
+    assert_eq!(
+        (&rollup[0]["name"], &rollup[0]["conclusion"]),
+        (&json!("gates"), &json!("SUCCESS"))
+    );
+    pass(&w, &r);
+    assert_eq!(r.starts().len(), 1, "once per head");
+    let (code, out) = run(&w.c, &r, &["pipeline", "ls", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("check on head · built-in · last run 1 success"), "{out}");
+    let (code, out) = run(&w.c, &r, &["pipeline", "runs", "sendmeter", "check", "--json"]);
+    assert_eq!(code, 0, "{out}");
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v[0]["state"], "success");
+}
+
+#[test]
+fn a_check_toml_fails_at_its_first_failing_step_and_skips_the_rest() {
+    let w = world("pl-two");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let toml = "on = [\"head\"]\n\n[[step]]\nname = \"build\"\nrun = \"echo building; seq 1 5; exit 3\"\n\
+        heavy = false\n\n[[step]]\nname = \"gates\"\nrun = \"echo never\"\n";
+    pipeline(&w, "check", toml);
+    let head = opened(&w, &r, &[]);
+    pass(&w, &r);
+    let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("failure (exit 3)"), "{out}");
+    let id = all(&w, Some("check"))[0].id;
+    assert_eq!(
+        steps(&w, id),
+        [
+            ("build".to_string(), "failure".to_string()),
+            ("gates".to_string(), "skipped".to_string())
+        ]
+    );
+    let rollup = checks::rollup(&w.c, "sendmeter", &head).unwrap();
+    let names: Vec<(&str, &str)> = rollup
+        .iter()
+        .map(|c| (c["name"].as_str().unwrap(), c["conclusion"].as_str().unwrap()))
+        .collect();
+    assert_eq!(names, [("gates", "FAILURE"), ("build", "FAILURE")]);
+    let (code, out) = run(&w.c, &r, &["pr", "sendmeter", "2300", "--json"]);
+    assert_eq!(code, 0, "{out}");
+    let pr: Value = serde_json::from_str(&out).unwrap();
+    let cfg = Config::load(&w.c.config).unwrap();
+    let f = cfg.fleet("sendmeter").unwrap();
+    assert_eq!(
+        drover::gh::ci(&drover::gh::required(&pr["statusCheckRollup"], &f.required_checks)),
+        "failed"
+    );
+    let body = drover::gh::findings(&w.c, &r, f, &pr, &head, &[]);
+    assert!(body.contains("- blocking [ci] gates: red at"), "{body}");
+    assert!(
+        body.contains("building\n1\n2\n3\n4\n5"),
+        "the first step's log tail: {body}"
+    );
+    assert!(body.contains("sendmeter-") && body.contains("-build.log"), "{body}");
+    assert!(!body.contains("never"), "{body}");
+}
+
+#[test]
+fn a_pipeline_file_changed_on_a_pr_branch_is_not_used_for_its_head() {
+    let w = world("pl-branch");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let toml = |say: &str| format!("on = [\"head\"]\n[[step]]\nname = \"gates\"\nrun = \"echo {say}\"\n");
+    pipeline(&w, "check", &toml("judged-by-staging"));
+    let head = opened(
+        &w,
+        &r,
+        &[(".drover/pipelines/check.toml", &toml("judged-by-the-branch"))],
+    );
+    pass(&w, &r);
+    let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
+    assert_eq!(code, 0, "{out}");
+    let log = std::fs::read_to_string(checks::get(&w.c, "sendmeter", &head).unwrap().unwrap().log_path).unwrap();
+    assert!(log.contains("judged-by-staging"), "{log}");
+    assert!(!log.contains("judged-by-the-branch\n"), "{log}");
+}
+
+#[test]
+fn merge_and_tag_triggers_queue_the_right_pipelines() {
+    let w = world("pl-refs");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    pipeline(&w, "ci", "on = [\"merge\"]\n[[step]]\nname = \"t\"\nrun = \"true\"\n");
+    pipeline(
+        &w,
+        "deploy",
+        "on = [\"merge\"]\nbranch = \"main\"\n[[step]]\nname = \"d\"\nrun = \"true\"\n",
+    );
+    pipeline(
+        &w,
+        "release",
+        "on = [\"tag\"]\nbranch = \"main\"\n[[step]]\nname = \"r\"\nrun = \"true\"\n",
+    );
+    let out = pass(&w, &r);
+    assert!(all(&w, Some("ci")).is_empty(), "the first look only records: {out}");
+    let staging = commit_on(&w, "staging", &[("a.txt", "a")]);
+    let out = pass(&w, &r);
+    let ci = all(&w, Some("ci"));
+    assert_eq!(ci.len(), 1, "{out}");
+    assert_eq!(
+        (ci[0].trigger.as_str(), ci[0].sha.as_str(), ci[0].at_ref.as_str()),
+        ("merge", staging.as_str(), "staging")
+    );
+    assert!(all(&w, Some("deploy")).is_empty(), "deploy is for main: {out}");
+    assert!(out.contains("(merge into staging)"), "{out}");
+    let main = commit_on(&w, "main", &[("b.txt", "b")]);
+    pass(&w, &r);
+    let deploy = all(&w, Some("deploy"));
+    assert_eq!(
+        (deploy.len(), deploy[0].sha.as_str(), deploy[0].at_ref.as_str()),
+        (1, main.as_str(), "main")
+    );
+    assert_eq!(all(&w, Some("ci")).len(), 2, "a promotion to main too");
+    pass(&w, &r);
+    assert_eq!(all(&w, Some("ci")).len(), 2, "once per new sha");
+    g(&w.adm, &["tag", "v0-staging", &staging]);
+    g(&w.adm, &["push", "-q", "origin", "v0-staging"]);
+    pass(&w, &r);
+    assert!(all(&w, Some("release")).is_empty(), "the tag's commit is not on main");
+    g(&w.adm, &["tag", "-a", "-m", "one", "v1", &main]);
+    g(&w.adm, &["push", "-q", "origin", "v1"]);
+    let out = pass(&w, &r);
+    let rel = all(&w, Some("release"));
+    assert_eq!(
+        (rel.len(), rel[0].sha.as_str(), rel[0].at_ref.as_str()),
+        (1, main.as_str(), "v1"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_schedule_pipeline_runs_once_per_every() {
+    let w = world("pl-schedule");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let at = pipeline(
+        &w,
+        "nightly",
+        "on = [\"schedule\"]\nevery = \"1d\"\n[[step]]\nname = \"sim\"\nrun = \"echo sim\"\n",
+    );
+    let out = pass(&w, &r);
+    let n = all(&w, Some("nightly"));
+    assert_eq!(
+        (n.len(), n[0].sha.as_str(), n[0].trigger.as_str()),
+        (1, at.as_str(), "schedule"),
+        "{out}"
+    );
+    let (code, out) = run(&w.c, &r, &["pipeline", "run", "sendmeter", &n[0].id.to_string()]);
+    assert_eq!(code, 0, "{out}");
+    pass(&w, &r);
+    assert_eq!(all(&w, Some("nightly")).len(), 1, "not every pass");
+    let mut later = w.c.clone();
+    later.now += 3600;
+    pass_at(&later, &r);
+    assert_eq!(all(&w, Some("nightly")).len(), 1);
+    later.now += 86_400;
+    pass_at(&later, &r);
+    assert_eq!(all(&w, Some("nightly")).len(), 2, "a day on");
+}
+
+#[test]
+fn a_step_needing_a_missing_tag_waits_and_a_heavy_one_goes_through_hold() {
+    let w = world("pl-needs");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    pipeline(
+        &w,
+        "gpu",
+        "on = [\"card\"]\n[[step]]\nname = \"train\"\nrun = \"echo t\"\nneeds = [\"gpu\"]\n",
+    );
+    pipeline(
+        &w,
+        "two",
+        "on = [\"card\"]\n[[step]]\nname = \"big\"\nrun = \"echo big\"\n\n[[step]]\nname = \"small\"\nrun = \"echo small\"\nheavy = false\n",
+    );
+    assert_eq!(run(&w.c, &r, &["pipeline", "start", "sendmeter", "gpu"]).0, 0);
+    let out = pass(&w, &r);
+    assert!(out.contains("step train waits for a host with gpu"), "{out}");
+    assert!(r.starts().is_empty(), "{out}");
+    let out = pass(&w, &r);
+    assert!(!out.contains("waits for a host"), "said once: {out}");
+    assert_eq!(all(&w, Some("gpu"))[0].state, "queued");
+    let (id, code, out) = started(&w, &r, "two");
+    assert_eq!(code, 0, "{out}");
+    let s = runs::steps(&w.c, id).unwrap();
+    let big = std::fs::read_to_string(&s[0].log_path).unwrap();
+    let small = std::fs::read_to_string(&s[1].log_path).unwrap();
+    assert!(big.contains("held: sh -c") && big.contains("big"), "{big}");
+    assert!(!small.contains("held:") && small.contains("small"), "{small}");
+}
+
+#[test]
+fn a_secret_reaches_its_step_only_through_a_0600_file_gone_after() {
+    let w = world("pl-secret");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let value = "s3cr3t-v4lue-42";
+    secret_file(&w.c, "DEPLOY_TOKEN", value, 0o600);
+    let toml = "on = [\"card\"]\n[[step]]\nname = \"ship\"\nsecrets = [\"DEPLOY_TOKEN\"]\nheavy = false\n\
+        run = 'echo \"len=${#DEPLOY_TOKEN}\"; echo \"leak: $DEPLOY_TOKEN\"'\n";
+    pipeline(&w, "deploy", toml);
+    let (id, code, out) = started(&w, &r, "deploy");
+    assert_eq!(code, 0, "{out}");
+    let files = r.secret_files.lock().unwrap().clone();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].1, 0o600, "{files:?}");
+    assert!(!Path::new(&files[0].0).exists(), "removed after");
+    let s = &runs::steps(&w.c, id).unwrap()[0];
+    let log = std::fs::read_to_string(&s.log_path).unwrap();
+    assert!(log.contains("len=15") && log.contains("leak: ***"), "{log}");
+    assert!(!log.contains(value), "{log}");
+    let argvs = r.argvs.lock().unwrap().clone();
+    assert!(!argvs.iter().any(|a| a.contains(value)), "never in argv: {argvs:?}");
+    assert!(!read(&w.c.state)
+        .unwrap()
+        .iter()
+        .any(|e| serde_json::to_string(&e.data).unwrap().contains(value)));
+    let n = id.to_string();
+    for args in [
+        vec!["pipeline", "show", "sendmeter", &n],
+        vec!["pipeline", "show", "sendmeter", &n, "--json"],
+    ] {
+        let (code, out) = run(&w.c, &r, &args);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("DEPLOY_TOKEN") && !out.contains(value), "{out}");
+    }
+    std::fs::remove_file(w.c.config.with_file_name("secrets").join("DEPLOY_TOKEN")).unwrap();
+    assert_eq!(run(&w.c, &r, &["pipeline", "rerun", "sendmeter", &id.to_string()]).0, 0);
+    let (code, out) = go(&w, &r, id);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("error (secret DEPLOY_TOKEN is not set"), "{out}");
+}
+
+#[test]
+fn kept_files_land_in_the_runs_artifacts_and_show_lists_them() {
+    let w = world("pl-keep");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let toml = "on = [\"card\"]\n[[step]]\nname = \"report\"\nheavy = false\nkeep = [\"out/**\"]\n\
+        run = \"mkdir -p out/deep && echo r > out/deep/report.txt && echo x > other.txt\"\n";
+    pipeline(&w, "nightly", toml);
+    let (id, code, out) = started(&w, &r, "nightly");
+    assert_eq!(code, 0, "{out}");
+    let s = &runs::steps(&w.c, id).unwrap()[0];
+    let kept = runs::kept(s);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(kept[0].ends_with("out/deep/report.txt"), "{kept:?}");
+    assert_eq!(std::fs::read_to_string(&kept[0]).unwrap(), "r\n");
+    assert!(kept[0].starts_with(
+        w.c.state
+            .with_file_name("pipelines")
+            .join("sendmeter")
+            .join(id.to_string())
+    ));
+    let (code, out) = run(&w.c, &r, &["pipeline", "show", "sendmeter", &id.to_string()]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains(&format!("kept {}", kept[0].display())), "{out}");
+    assert_eq!(out.matches("    kept ").count(), 1, "{out}");
+    let last = runs::last(
+        &w.c,
+        "sendmeter",
+        "nightly",
+        &runs::Filter {
+            finished: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(last.unwrap().unwrap().id, id, "the reports' read");
+    assert!(runs::tail(s, 5).contains("pipeline nightly step report: success"));
+}
+
+#[test]
+fn an_approve_step_waits_for_the_owners_card() {
+    let w = world("pl-approve");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let toml = "on = [\"card\"]\n[[step]]\nname = \"build\"\nrun = \"echo built\"\nheavy = false\n\n\
+        [[step]]\nname = \"ship\"\nrun = \"echo shipped\"\nheavy = false\napprove = true\nsecrets = []\n";
+    pipeline(&w, "deploy", toml);
+    let (id, code, out) = started(&w, &r, "deploy");
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("step ship waits for the owner's run card r1"), "{out}");
+    let run0 = runs::get(&w.c, id).unwrap().unwrap();
+    assert_eq!((run0.state.as_str(), run0.pid), ("waiting-approval", 0));
+    assert_eq!(
+        steps(&w, id),
+        [
+            ("build".to_string(), "success".to_string()),
+            ("ship".to_string(), "waiting-approval".to_string())
+        ]
+    );
+    let card = &kinds(&w, "run-card")[0];
+    let cmd = format!("drover pipeline approve sendmeter {id} ship");
+    assert_eq!(card.data["cmd"], json!(cmd));
+    assert!(
+        card.data["why"]
+            .as_str()
+            .unwrap()
+            .starts_with("pipeline deploy step ship at "),
+        "{card:?}"
+    );
+    assert_eq!(card.data["blast"], "runs `echo shipped`; secrets: none");
+    assert_eq!(kinds(&w, "pipeline-waiting").len(), 1);
+    pass(&w, &r);
+    assert_eq!(r.starts().len(), 1, "a waiting run is not started");
+    let approve = ["pipeline", "approve", "sendmeter", &id.to_string(), "ship"];
+    let (code, out) = run(&w.c, &r, &approve);
+    assert_ne!(code, 0, "{out}");
+    assert!(out.contains("OWNER_ONLY"), "no card settled: {out}");
+    let cfg = Config::load(&w.c.config).unwrap();
+    drover::card::settle(&w.c, &cfg, &r, "r1", true, None).unwrap();
+    let (code, out) = run(&w.c, &r, &approve);
+    assert_eq!(code, 0, "{out}");
+    let (code, out) = go(&w, &r, id);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(runs::get(&w.c, id).unwrap().unwrap().state, "success");
+    assert_eq!(steps(&w, id)[1].1, "success");
+    let log = std::fs::read_to_string(&runs::steps(&w.c, id).unwrap()[1].log_path).unwrap();
+    assert!(log.contains("shipped"), "{log}");
+    let (code, _) = run(&w.c, &r, &approve);
+    assert_ne!(code, 0, "approved once");
+
+    assert_eq!(run(&w.c, &r, &["pipeline", "rerun", "sendmeter", &id.to_string()]).0, 0);
+    go(&w, &r, id);
+    let card2 = kinds(&w, "run-card").last().unwrap().data["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    drover::card::settle(&w.c, &cfg, &r, &card2, false, None).unwrap();
+    let out = pass(&w, &r);
+    assert!(
+        out.contains(&format!("cancelled: the owner denied its run card ({card2})")),
+        "{out}"
+    );
+    let denied = runs::get(&w.c, id).unwrap().unwrap();
+    assert_eq!(denied.state, "cancelled");
+    assert_eq!(steps(&w, id)[1].1, "cancelled");
+
+    assert_eq!(run(&w.c, &r, &["pipeline", "rerun", "sendmeter", &id.to_string()]).0, 0);
+    go(&w, &r, id);
+    assert_eq!(runs::get(&w.c, id).unwrap().unwrap().state, "waiting-approval");
+    let mut later = w.c.clone();
+    later.now += drover::card::TTL + 1;
+    let out = pass_at(&later, &r);
+    assert!(out.contains("cancelled: its run card expired"), "{out}");
+    let (code, out) = run(&later, &r, &approve);
+    assert_ne!(code, 0, "{out}");
+}
+
+#[test]
+fn an_approve_step_whose_command_no_card_may_run_ends_the_run() {
+    let w = world("pl-forbidden");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let toml = "on = [\"card\"]\n[[step]]\nname = \"wipe\"\nrun = \"terraform destroy\"\napprove = true\n";
+    pipeline(&w, "wipe", toml);
+    let (id, code, out) = started(&w, &r, "wipe");
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("CARD_FORBIDDEN"), "{out}");
+    assert!(kinds(&w, "run-card").is_empty());
+    assert_eq!(runs::get(&w.c, id).unwrap().unwrap().state, "error");
+    assert_eq!(kinds(&w, "pipeline-failed").len(), 1);
+}
+
+#[test]
+fn a_running_run_whose_process_is_gone_is_queued_again_and_a_finished_one_only_by_rerun() {
+    let w = world("pl-crash");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    pipeline(
+        &w,
+        "lint",
+        "on = [\"card\"]\n[[step]]\nname = \"l\"\nrun = \"echo linted\"\nheavy = false\n",
+    );
+    assert_eq!(run(&w.c, &r, &["pipeline", "start", "sendmeter", "lint"]).0, 0);
+    let id = all(&w, Some("lint"))[0].id;
+    pass(&w, &r);
+    assert_eq!(r.starts().len(), 1);
+    let c = rusqlite::Connection::open(w.c.state.with_file_name("state.db")).unwrap();
+    assert_eq!(
+        c.execute("UPDATE pipeline_runs SET pid = 999999 WHERE id = ?1", [id])
+            .unwrap(),
+        1
+    );
+    let out = pass(&w, &r);
+    assert!(out.contains(&format!("pipeline lint run {id} at")), "{out}");
+    assert!(out.contains("queued again: its run (pid 999999) is gone"), "{out}");
+    assert_eq!(r.starts().len(), 2, "started again: {out}");
+    let (code, out) = run(&w.c, &r, &["pipeline", "run", "sendmeter", &id.to_string()]);
+    assert_eq!(code, 0, "{out}");
+    let (code, out) = run(&w.c, &r, &["pipeline", "run", "sendmeter", &id.to_string()]);
+    assert_eq!(code, 0);
+    assert!(out.contains("not run (success)"), "{out}");
+    pass(&w, &r);
+    assert_eq!(r.starts().len(), 2, "a finished run is never run again");
+    assert_eq!(run(&w.c, &r, &["pipeline", "start", "sendmeter", "lint"]).0, 0);
+    assert_eq!(all(&w, Some("lint")).len(), 2, "a start by hand is a new run");
+    let (code, out) = run(&w.c, &r, &["pipeline", "rerun", "sendmeter", &id.to_string()]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(runs::get(&w.c, id).unwrap().unwrap().state, "queued");
+    assert_eq!(runs::get(&w.c, id).unwrap().unwrap().attempt, 1);
+}
+
+#[test]
+fn an_invalid_file_is_one_alert_and_the_other_pipelines_still_run() {
+    let w = world("pl-invalid");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    pipeline(
+        &w,
+        "bad",
+        "on = [\"card\"]\n\n[[step]]\nname = \"x\"\nrun = \"true\"\ncolour = \"red\"\n",
+    );
+    pipeline(
+        &w,
+        "good",
+        "on = [\"card\"]\n[[step]]\nname = \"g\"\nrun = \"echo good\"\nheavy = false\n",
+    );
+    let out = pass(&w, &r);
+    assert!(out.contains("pipeline-invalid .drover/pipelines/bad.toml:6:"), "{out}");
+    pass(&w, &r);
+    let alerts = kinds(&w, "pipeline-invalid");
+    assert_eq!(alerts.len(), 1, "once");
+    assert_eq!(
+        (&alerts[0].data["file"], &alerts[0].data["line"]),
+        (&json!(".drover/pipelines/bad.toml"), &json!(6))
+    );
+    assert!(
+        alerts[0].data["error"].as_str().unwrap().contains("colour"),
+        "{alerts:?}"
+    );
+    let (_, code, out) = started(&w, &r, "good");
+    assert_eq!(code, 0, "{out}");
+    let (code, out) = run(&w.c, &r, &["pipeline", "ls", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("invalid .drover/pipelines/bad.toml:6:"), "{out}");
+    let (code, out) = run(&w.c, &r, &["pipeline", "start", "sendmeter", "bad"]);
+    assert_ne!(code, 0, "{out}");
+}
+
+#[test]
+fn a_files_checks_name_file_and_line() {
+    let cfg = Config::load(&ctx(&tmpdir("pl-parse"), CONFIG).config).unwrap();
+    let f = cfg.fleet("sendmeter").unwrap();
+    let parse = |text: &str| drover::pipelines::spec::parse("p", ".drover/pipelines/p.toml", text, f);
+    let step = "[[step]]\nname = \"a\"\nrun = \"true\"\n";
+    let e = parse(&format!("on = [\"head\"]\n{step}{step}")).unwrap_err();
+    assert_eq!(e.line, 6, "{e:?}");
+    assert!(e.error.contains("step `a` twice"), "{e:?}");
+    let e = parse(&format!("on = [\"head\"]\nevery = \"1d\"\n{step}")).unwrap_err();
+    assert!(e.error.contains("only for `schedule`"), "{e:?}");
+    let e = parse(&format!("on = [\"schedule\"]\n{step}")).unwrap_err();
+    assert!(e.error.contains("needs `every`"), "{e:?}");
+    let e = parse("on = [\"head\"]\n[[step]]\nname = \"a\"\nrun = \" \"\n").unwrap_err();
+    assert!(e.error.contains("`run` is empty"), "{e:?}");
+    let e = parse("on = [\"head\"]\n[[step]]\nname = \"a\"\nrun = \"x\"\nsecrets = [\"bad-name\"]\n").unwrap_err();
+    assert_eq!((e.line, e.error.contains("A-Z, 0-9 and _")), (5, true), "{e:?}");
+    let ok = parse(&format!(
+        "on = [\"schedule\"]\nevery = \"1d\"\n{step}timeout = \"60m\"\n"
+    ))
+    .unwrap();
+    assert_eq!(
+        (ok.every, ok.steps[0].timeout, ok.steps[0].heavy),
+        (Some(86_400), Some(3600), true)
+    );
+}
+
+#[test]
+fn step_4s_check_rows_carry_over() {
+    let d = tmpdir("pl-migrate");
+    let c = ctx(&d, CONFIG);
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let db = rusqlite::Connection::open(c.state.with_file_name("state.db")).unwrap();
+    db.execute_batch(
+        "CREATE TABLE checks (fleet TEXT NOT NULL, head_sha TEXT NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL,
+            queued_at INTEGER NOT NULL, started_at INTEGER, finished_at INTEGER, log_path TEXT NOT NULL, host TEXT,
+            pid INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (fleet, head_sha, name));
+         INSERT INTO checks VALUES ('sendmeter', 'aaaaaaa1', 'gates', 'success', 10, 11, 12, '/s/checks/sendmeter-aaaaaaa1-gates.log', 'mini', 77);
+         INSERT INTO checks VALUES ('sendmeter', 'bbbbbbb2', 'gates', 'running', 20, 21, NULL, '/s/checks/sendmeter-bbbbbbb2-gates.log', 'mini', 78);
+         INSERT INTO checks VALUES ('sendmeter', 'ccccccc3', 'gates', 'failure', 30, 31, 32, '/s/checks/sendmeter-ccccccc3-gates.log', 'mini', 79);
+         PRAGMA user_version = 5;",
+    )
+    .unwrap();
+    drop(db);
+    let a = checks::get(&c, "sendmeter", "aaaaaaa1").unwrap().unwrap();
+    assert_eq!(
+        (a.state.as_str(), a.started_at, a.finished_at),
+        ("success", Some(11), Some(12))
+    );
+    assert_eq!(a.log_path, "/s/checks/sendmeter-aaaaaaa1-gates.log");
+    assert!(
+        !checks::queue(&c, "sendmeter", "aaaaaaa1").unwrap(),
+        "a finished head is never run again"
+    );
+    let b = checks::get(&c, "sendmeter", "bbbbbbb2").unwrap().unwrap();
+    assert_eq!((b.state.as_str(), b.pid), ("queued", 0), "in flight: queued again");
+    let red = checks::rollup(&c, "sendmeter", "ccccccc3").unwrap();
+    assert_eq!(red[0]["conclusion"], "FAILURE");
+    let run = runs::at(&c, "sendmeter", "check", "aaaaaaa1").unwrap().unwrap();
+    let s = runs::steps(&c, run.id).unwrap();
+    assert_eq!(
+        (s[0].name.as_str(), s[0].kept_dir.as_str()),
+        ("gates", "/s/checks/sendmeter-aaaaaaa1-gates.files")
+    );
+    let db = rusqlite::Connection::open(c.state.with_file_name("state.db")).unwrap();
+    let left: u64 = db
+        .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'checks'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(left, 0, "the old table is gone");
+}
