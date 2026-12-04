@@ -1336,7 +1336,11 @@ pub fn sshd_row(on: &On, name: &str) -> String {
     if pass {
         format!("✓ {line}")
     } else {
-        format!("! {line} → hosts bootstrap {name}, then restart sshd there")
+        format!(
+            "! {line} → on {name} write /etc/ssh/sshd_config.d/10-drover.conf (ClientAliveInterval 60, \
+ClientAliveCountMax 3, MaxSessions {}), then restart sshd there",
+            want.saturating_mul(2)
+        )
     }
 }
 
