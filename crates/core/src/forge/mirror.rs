@@ -422,6 +422,19 @@ fn one(
     }
     if m.public {
         let known: Vec<&str> = theirs.values().map(Oid::as_str).filter(|t| home.has(r, t)).collect();
+        if let Some((sha, path)) = lane_file(r, home, (&push, &known))? {
+            let why = format!(
+                "REFUSED {}: commit {sha:.7} adds lane file {path} ({LANE_FILE}), and mirror {} is public: nothing was \
+                 sent; take it out of that branch's history by hand",
+                crate::hygiene::CODE,
+                m.name
+            );
+            let d = json!({"key": format!("{}:{sha}:{LANE_FILE}", m.name), "mirror": m.name, "commit": sha,
+                "pattern": LANE_FILE, "path": path, "reason": why});
+            alert(ctx, cfg, out, events, (fleet, "mirror-leak"), d)?;
+            writeln!(out, "{fleet} mirror {}: {why}", m.name)?;
+            return Ok(Outcome::Held(format!("{LANE_FILE} at commit {sha:.7}: nothing pushed")));
+        }
         if let Some((sha, at, pattern)) = leak(ctx, cfg, r, home, f, (&push, &known))? {
             let why = crate::hygiene::why(
                 &format!("mirror {}", m.name),
@@ -445,6 +458,27 @@ fn one(
     }
     let short = |n: &str| n.trim_start_matches("refs/heads/").to_string();
     Ok(Outcome::Pushed(push.iter().map(|(n, _)| short(n)).collect()))
+}
+
+/// The leak check's pattern for lane scratch (`spawn::own_files()`) in a pushed commit.
+pub const LANE_FILE: &str = "lane-file";
+
+/// The first lane file (`spawn::own_files()`, at any depth) a commit about to be pushed adds or changes, from the
+/// mirror's heads we know: (commit, path); never its content.
+fn lane_file(
+    r: &dyn Runner,
+    home: &Home,
+    (push, known): (&[(&str, &str)], &[&str]),
+) -> Result<Option<(String, String)>> {
+    let limit = budget().ok_or_else(|| anyhow!("no time left in the pass"))?;
+    let new: Vec<&str> = push.iter().map(|(_, s)| *s).collect();
+    let own = |p: &str| crate::spawn::own_file(p).is_some();
+    let hits = match git::added_by_commits(r, &home.dir, (&new, known), &own, limit) {
+        Ok(h) => h,
+        Err(GitError::Failed { stderr_tail, .. }) => bail!("leak check: {stderr_tail}"),
+        Err(e) => return Err(e.into()),
+    };
+    Ok(hits.into_iter().find_map(|t| Some((t.commit?.into_string(), t.path))))
 }
 
 /// The first `PUBLIC_LEAK` pattern in the commits about to be pushed (messages and added lines), from the mirror's

@@ -326,6 +326,89 @@ fn an_unpushed_commit_is_refused_push_first() {
     assert_eq!(e.str("sha"), Some(repo.head.as_str()));
 }
 
+/// `files` written in the lane's worktree (`None`: removed from the index only), committed and pushed; the new head.
+fn lane_commit(repo: &Repo, files: &[(&str, Option<&str>)], msg: &str) -> String {
+    for (path, text) in files {
+        match text {
+            Some(t) => {
+                let p = repo.wt.join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, t).unwrap();
+                g(&repo.wt, &["add", "-A"]);
+            }
+            None => drop(g(&repo.wt, &["rm", "-q", "--cached", path])),
+        }
+    }
+    g(&repo.wt, &["commit", "-qm", msg]);
+    g(&repo.wt, &["push", "-q", "origin", "issue-12"]);
+    g(&repo.wt, &["rev-parse", "HEAD"])
+}
+
+#[test]
+fn a_committed_lane_file_at_any_depth_is_refused_naming_it_and_its_commit_until_it_is_removed() {
+    let repo = repo("done-lane-file");
+    let (c, _sh) = lane(&repo);
+    let secret = "{\"mcpServers\": {\"db\": {\"env\": {\"TOKEN\": \"sk-live-1\"}}}}";
+    let added = lane_commit(
+        &repo,
+        &[("app/.mcp.lane.json", Some(secret)), ("a.rs", Some("one\nTWO\n3\n"))],
+        "meter: count sends again",
+    );
+    let (out, e) = refused(&c, &Git::new(&fake(&added)), "DONE_CHECK");
+    let named = format!("`app/.mcp.lane.json` (commit {added:.7})");
+    assert!(out.contains(&named), "{out}");
+    assert!(
+        out.contains("`git rm --cached app/.mcp.lane.json`, commit, push"),
+        "{out}"
+    );
+    assert!(!out.contains("sk-live-1"), "never the file's content: {out}");
+    assert_eq!(
+        (e.str("code"), e.str("sha")),
+        (Some("DONE_CHECK"), Some(added.as_str()))
+    );
+    assert!(e.str("why").unwrap().contains(&named));
+
+    // A later commit that only edits it is named too.
+    let edited = lane_commit(&repo, &[("app/.mcp.lane.json", Some("{}"))], "tweak");
+    let (out, _) = refused(&c, &Git::new(&fake(&edited)), "DONE_CHECK");
+    assert!(
+        out.contains(&format!("`app/.mcp.lane.json` (commit {edited:.7})")),
+        "{out}"
+    );
+
+    // Taken out of the index as the refusal says: the PR's diff no longer has it, and the done passes.
+    let fixed = lane_commit(&repo, &[("app/.mcp.lane.json", None)], "drop the lane file");
+    assert!(repo.wt.join("app/.mcp.lane.json").exists(), "the lane's own copy stays");
+    let (code, out) = run(&c, &Git::new(&fake(&fixed)), &["turn", "done"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(kinds(&c, "turn-end").pop().unwrap().str("sha"), Some(fixed.as_str()));
+}
+
+#[test]
+fn deleting_a_lane_file_already_in_integration_is_no_violation() {
+    let repo = repo("done-lane-file-deleted");
+    let other = repo.dir.join("other");
+    g(
+        &repo.dir,
+        &["clone", "-q", repo.origin.to_str().unwrap(), other.to_str().unwrap()],
+    );
+    std::fs::create_dir_all(other.join("old")).unwrap();
+    std::fs::write(other.join("old/.brief.md"), "an old brief\n").unwrap();
+    g(&other, &["add", "-A"]);
+    g(&other, &["commit", "-qm", "an old leak"]);
+    g(&other, &["push", "-q", "origin", "staging"]);
+    g(&repo.wt, &["fetch", "-q", "origin"]);
+    g(&repo.wt, &["merge", "-q", "--no-edit", "origin/staging"]);
+    g(&repo.wt, &["rm", "-q", "old/.brief.md"]);
+    g(&repo.wt, &["commit", "-qm", "drop the old brief"]);
+    g(&repo.wt, &["push", "-q", "origin", "issue-12"]);
+    let head = g(&repo.wt, &["rev-parse", "HEAD"]);
+    let (c, _sh) = lane(&repo);
+    let (code, out) = run(&c, &Git::new(&fake(&head)), &["turn", "done"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(kinds(&c, "done-refused").is_empty());
+}
+
 fn tool(bin: &Path, name: &str, code: i32, say: &str) {
     let path = bin.join(name);
     let log = bin.join("ran.log");

@@ -310,6 +310,82 @@ pub fn changed_paths(r: &dyn Runner, dir: &Path, range: &str) -> Result<Vec<Chan
         .collect())
 }
 
+/// A path a range adds or changes (never a deletion), and the commit that added or changed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Touched {
+    pub path: String,
+    /// The newest commit of the range that touched it (None when git names none, as through a merge).
+    pub commit: Option<Oid>,
+}
+
+/// The paths `head` adds or changes against its merge base with `base` (`base...head`; a rename is a delete and an
+/// add, a deletion left out) that `keep` picks, each with the newest commit of `base..head` that touched it.
+pub fn added_since(
+    r: &dyn Runner,
+    dir: &Path,
+    (base, head): (&str, &str),
+    keep: &dyn Fn(&str) -> bool,
+) -> Result<Vec<Touched>, GitError> {
+    let range = format!("{base}...{head}");
+    let a = ["diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", &range];
+    let out = ok_in(r, "added-since", dir, &a)?;
+    let commits = format!("{base}..{head}");
+    let mut all = vec![];
+    for path in out.split('\0').filter(|p| !p.is_empty() && keep(p)) {
+        let lit = format!(":(literal){path}");
+        let log = ok_in(
+            r,
+            "last-touch",
+            dir,
+            &["log", "-1", "--format=%H", &commits, "--", &lit],
+        )?;
+        all.push(Touched {
+            path: path.into(),
+            commit: Oid::parse(log.lines().next().unwrap_or_default()),
+        });
+    }
+    Ok(all)
+}
+
+/// Each path that a commit reachable from `new` and not from `known` adds or changes (never a deletion; a merge's
+/// own diff not read) that `keep` picks, with that commit, oldest first, within `limit`; Failed carries the masked tail.
+pub fn added_by_commits(
+    r: &dyn Runner,
+    dir: &Path,
+    (new, known): (&[&str], &[&str]),
+    keep: &dyn Fn(&str) -> bool,
+    limit: Duration,
+) -> Result<Vec<Touched>, GitError> {
+    let mut a = vec![
+        "log",
+        "--reverse",
+        "--no-renames",
+        "--diff-filter=d",
+        "--name-only",
+        "-z",
+        "--format=%x1e%H",
+    ];
+    a.extend(new);
+    let not: Vec<String> = known.iter().map(|k| format!("^{k}")).collect();
+    a.extend(not.iter().map(String::as_str));
+    let out = limited(r, "added-by-commits", dir, &a, limit)?;
+    let mut all = vec![];
+    for c in out.split('\x1e') {
+        let mut w = c.split('\0');
+        let Some(oid) = w.next().and_then(Oid::parse) else {
+            continue;
+        };
+        let paths = w
+            .map(|p| p.trim_start_matches('\n'))
+            .filter(|p| !p.is_empty() && keep(p));
+        all.extend(paths.map(|p| Touched {
+            path: p.into(),
+            commit: Some(oid.clone()),
+        }));
+    }
+    Ok(all)
+}
+
 /// `range`'s patch.
 pub fn diff(r: &dyn Runner, dir: &Path, range: &str) -> Result<String, GitError> {
     ok_in(r, "diff", dir, &["diff", range])
@@ -649,22 +725,18 @@ pub fn patches(
     (new, known): (&[&str], &[&str]),
     limit: Duration,
 ) -> Result<String, GitError> {
-    let op = "patches";
-    let d = dir.to_string_lossy();
-    let mut a = vec![
-        "-C",
-        d.as_ref(),
-        "log",
-        "-p",
-        "-U0",
-        "--no-color",
-        "--no-ext-diff",
-        "--no-textconv",
-    ];
+    let mut a = vec!["log", "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv"];
     a.extend(new);
     let not: Vec<String> = known.iter().map(|k| format!("^{k}")).collect();
     a.extend(not.iter().map(String::as_str));
-    let o = timed(op, || r.run_for(GIT, &argv(&a), "", limit)).map_err(|err| GitError::Start { op, err })?;
+    limited(r, "patches", dir, &a, limit)
+}
+
+/// `git -C <dir> <a>` within `limit`: its stdout on exit 0; Failed carries the masked tail, never the args.
+fn limited(r: &dyn Runner, op: &'static str, dir: &Path, a: &[&str], limit: Duration) -> Result<String, GitError> {
+    let d = dir.to_string_lossy();
+    let all = [&["-C", d.as_ref()][..], a].concat();
+    let o = timed(op, || r.run_for(GIT, &argv(&all), "", limit)).map_err(|err| GitError::Start { op, err })?;
     if o.code != 0 {
         return Err(GitError::Failed {
             op,

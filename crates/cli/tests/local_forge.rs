@@ -469,6 +469,65 @@ fn merge_lands_the_commit_in_integration_and_closes_the_issue() {
 }
 
 #[test]
+fn a_pr_that_commits_a_lane_file_is_refused_like_a_failing_gate_and_never_merged() {
+    let w = world("forge-merge-lane-file", "staging");
+    let fake = Fake::default();
+    let r = Git(&fake);
+    issue_pushed(&w, &r, ("meter.txt", "one\nTWO\nthree\n"));
+    std::fs::create_dir_all(w.work.join("app")).unwrap();
+    let head = push(
+        &w,
+        "issue-2300",
+        ("app/.mcp.lane.json", "{\"env\": {\"TOKEN\": \"sk-live-1\"}}"),
+    );
+    assert_eq!(open(&w, &r, "2300").0, 0);
+    merge_ready(&w, &r, &head);
+    let before = g(&w.forge, &["rev-parse", "staging"]);
+    let (code, out) = run(&w.c, &r, &["merge", "sendmeter", "2300"]);
+    assert_ne!(code, 0, "{out}");
+    assert!(out.contains("REFUSED LANE_FILE: "), "{out}");
+    assert!(
+        out.contains(&format!("`app/.mcp.lane.json` (commit {head:.7})")),
+        "{out}"
+    );
+    assert_eq!(g(&w.forge, &["rev-parse", "staging"]), before, "never merged");
+
+    // Its fix round: a FAIL verdict at the head naming the path and the fix; never the file's content.
+    let ev = drover::events::read(&w.c.state).unwrap();
+    let fail = ev.iter().rfind(|e| e.is("verdict", "sendmeter", 2300)).unwrap();
+    assert_eq!(
+        (fail.str("verdict"), fail.str("sha")),
+        (Some("FAIL"), Some(head.as_str()))
+    );
+    let body = fail.str("body").unwrap();
+    assert!(
+        body.contains("app/.mcp.lane.json") && body.contains("git rm --cached"),
+        "{body}"
+    );
+    let pf = ev.iter().rfind(|e| e.is("premerge-failed", "sendmeter", 2300)).unwrap();
+    assert_eq!(pf.str("code"), Some("LANE_FILE"));
+    let all = std::fs::read_to_string(&w.c.state).unwrap_or_default();
+    assert!(!out.contains("sk-live-1") && !all.contains("sk-live-1"));
+
+    // Asked again at the same head: the FAIL stands, still nothing merged.
+    let (code, out) = run(&w.c, &r, &["merge", "sendmeter", "2300"]);
+    assert_ne!(code, 0, "{out}");
+    assert_eq!(g(&w.forge, &["rev-parse", "staging"]), before);
+
+    // The lane takes it out of the index and pushes: the new head's diff has no lane file and merges.
+    g(&w.work, &["rm", "-q", "--cached", "app/.mcp.lane.json"]);
+    g(&w.work, &["commit", "-qm", "drop the lane file"]);
+    g(&w.work, &["push", "-q", "origin", "issue-2300"]);
+    let fixed = g(&w.work, &["rev-parse", "HEAD"]);
+    merge_ready(&w, &r, &fixed);
+    let (code, out) = run(&w.c, &r, &["merge", "sendmeter", "2300"]);
+    assert_eq!(code, 0, "{out}");
+    let tree = g(&w.forge, &["ls-tree", "-r", "--name-only", "staging"]);
+    assert_eq!(tree, "meter.txt", "the work alone");
+    assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
+}
+
+#[test]
 fn main_is_still_refused() {
     let w = world("forge-main", "main");
     let fake = Fake::default();

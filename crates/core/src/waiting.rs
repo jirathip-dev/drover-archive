@@ -266,8 +266,7 @@ fn said_done(
         .filter(|l| Some(*l) == lane)
         .and_then(|l| last_spawn(mine, l));
     let written = sp.filter(|_| !agents.iter().any(mid_turn)).and_then(|sp| {
-        let since = sp.data.get("since").and_then(Value::as_u64).unwrap_or(sp.ts);
-        let v = view?.worktree(sp)?.verdict.as_ref().filter(|v| v.mtime > since)?;
+        let v = view?.worktree(sp)?.verdict.as_ref().filter(|v| v.since(sp))?;
         let word = v.text.lines().next().unwrap_or_default().trim();
         matches!(word, "PASS" | "FAIL" | "FAIL (form-only)").then(|| reviewed_head(&v.text))?
     });
@@ -934,14 +933,13 @@ pub fn scan_where(
         let path = spawn
             .and_then(|e| e.str("worktree"))
             .map(|wt| format!("{wt}/verdict.md"));
-        let since = spawn.map_or(0, |e| e.data.get("since").and_then(Value::as_u64).unwrap_or(e.ts));
         let kept = spawn.and_then(|sp| {
             mine.iter()
                 .rfind(|e| e.is("verdict", &s.fleet, s.issue) && e.ts >= sp.ts)
         });
         let text = (wt(spawn.filter(|_| kept.is_none())))
             .and_then(|w| w.verdict.as_ref())
-            .filter(|v| v.mtime > since)
+            .filter(|v| spawn.is_some_and(|sp| v.since(sp)))
             .map(|v| v.text.clone());
         let word = text
             .as_deref()

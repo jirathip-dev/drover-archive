@@ -269,13 +269,8 @@ fn world() -> World {
     std::fs::create_dir_all(seed.join(".gatekeeper")).unwrap();
     g(&seed, &["init", "-q"]);
     std::fs::write(seed.join("README.md"), "herdsman\n").unwrap();
-    // The lane files drover writes into a worktree stay out of the repo by its own .gitignore (herdsman's lists
-    // `.brief.md`; `.mcp.lane.json` is written for every Claude lane too).
-    std::fs::write(
-        seed.join(".gitignore"),
-        "target*/\n.brief.md\n.role-prompt.md\n.mcp.lane.json\n",
-    )
-    .unwrap();
+    // No lane file in the repo's .gitignore: the agent's plain `git add -A` stages them, and `turn done` refuses it.
+    std::fs::write(seed.join(".gitignore"), "target*/\n").unwrap();
     std::fs::write(seed.join("meter.txt"), "one\n").unwrap();
     std::fs::write(seed.join(".gatekeeper/run"), gate(&trip)).unwrap();
     exec(&seed.join(".gatekeeper/run"));
@@ -385,27 +380,34 @@ fn worktree(e: &Event) -> PathBuf {
 
 /// The impl lane's round: `change` in its worktree, committed and pushed to the forge, the PR's body naming the new
 /// head (`drover pr open` the first time, `drover pr edit` after), then `drover turn done`; the new head.
-fn round(w: &World, wt: &Path, (change, msg): (&str, &str), open: bool) -> String {
+fn round(w: &World, wt: &Path, change: (&str, &str), open: bool) -> String {
+    rounds(w, wt, change, open, true).0
+}
+
+/// `round`, its `drover turn done` passing (`done`) or refused; the new head and the lane's output.
+fn rounds(w: &World, wt: &Path, (change, msg): (&str, &str), open: bool, done: bool) -> (String, String) {
     let verb = if open {
         "open herdsman-local 2300 --title 'Meter it'"
     } else {
         "edit herdsman-local 2300"
     };
+    let end = if done {
+        "drover turn done"
+    } else {
+        "if drover turn done; then echo 'turn done passed'; exit 9; fi"
+    };
     let script = format!(
         "{change}\ngit add -A\ngit commit -qm '{msg}'\ngit push -q origin HEAD\nh=$(git rev-parse HEAD)\n\
          printf 'Closes #2300\\n\\n## For humans\\n\\n- the meter counts two\\n\\n## Evidence (head %s)\\n' \"$h\" > ../pr-2300.md\n\
-         drover pr {verb} --body-file ../pr-2300.md\ndrover turn done\n"
+         drover pr {verb} --body-file ../pr-2300.md\n{end}\n"
     );
-    lane(w, &format!("{FLEET}:{ISSUE}:impl"), wt, &script);
-    g(wt, &["rev-parse", "HEAD"])
+    let out = lane(w, &format!("{FLEET}:{ISSUE}:impl"), wt, &script);
+    (g(wt, &["rev-parse", "HEAD"]), out)
 }
 
-/// The rev lane's verdict.md at its checked-out head, written in a later second than its spawn (drive reads a
-/// verdict.md only when it is newer than the spawn's second; a reviewer takes longer than that).
+/// The rev lane's verdict.md at its checked-out head, written right after its spawn (drive reads one written after
+/// the spawn's millisecond, so in the same second too).
 fn review(w: &World, sp: &Event, verdict: &str) {
-    while drover::clock::wall() <= sp.ts {
-        std::thread::sleep(Duration::from_millis(100));
-    }
     let wt = worktree(sp);
     let body = match verdict {
         "FAIL" => {
@@ -494,9 +496,41 @@ fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh() {
     );
     assert!(!brief.contains("gh pr") && !brief.contains("gh issue"), "{brief}");
 
-    // The agent commits, pushes to the forge, opens the PR with its head and `## For humans`, ends its turn.
-    let first = round(&w, &wt, ("printf 'one\\ntwo\\n' > meter.txt", "meter: count two"), true);
+    // The agent commits with a plain `git add -A`, which stages the lane files drover wrote into its worktree; it
+    // pushes, opens the PR with its head and `## For humans`; `turn done` refuses, naming each lane file and its commit.
+    let change = ("printf 'one\\ntwo\\n' > meter.txt", "meter: count two");
+    let (leaked, said) = rounds(&w, &wt, change, true, false);
+    assert!(said.contains("REFUSED DONE_CHECK: "), "{said}");
+    assert!(
+        said.contains(&format!("`.mcp.lane.json` (commit {leaked:.7})")),
+        "{said}"
+    );
+    let fix = said
+        .split("`git rm --cached ")
+        .nth(1)
+        .and_then(|t| t.split('`').next())
+        .unwrap();
+    let paths: Vec<&str> = fix.split_whitespace().collect();
+    assert!(
+        paths.contains(&".mcp.lane.json") && paths.contains(&".brief.md"),
+        "{said}"
+    );
+    let refused = kinds(&w, "done-refused");
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].str("sha"), Some(leaked.as_str()));
+    assert!(kinds(&w, "turn-end").is_empty(), "a refused done ends no turn");
+
+    // The agent does what the refusal says: out of the index, kept out of the next `git add -A`; the done passes.
+    let excludes: String = paths
+        .iter()
+        .map(|p| format!("echo '{p}' >> \"$(git rev-parse --git-path info/exclude)\"\n"))
+        .collect();
+    let drop = format!("git rm -q --cached {fix}\n{excludes}");
+    let first = round(&w, &wt, (&drop, "drop the lane files"), false);
     assert_eq!(g(&w.forge, &["rev-parse", "refs/heads/issue-2300"]), first);
+    let pr_tree = g(&w.forge, &["ls-tree", "-r", "--name-only", &first]);
+    assert!(!paths.iter().any(|p| pr_tree.lines().any(|l| l == *p)), "{pr_tree}");
+    assert!(wt.join(".mcp.lane.json").exists(), "the lane keeps its own copy");
     idle(&sh, &name);
 
     // The check pipeline runs `gates` once at that head, a real subprocess; `drover pr` shows it green.

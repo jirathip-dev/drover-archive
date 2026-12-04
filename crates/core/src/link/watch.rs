@@ -20,8 +20,13 @@ fn verdict(wt: &str) -> Option<Verdict> {
         .rev()
         .find(|i| text.is_char_boundary(*i));
     text.truncate(cut.unwrap_or_default());
-    let mtime = at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-    Some(Verdict { mtime, text })
+    let at = at.duration_since(std::time::UNIX_EPOCH).ok()?;
+    let mtime_ms = u64::try_from(at.as_millis()).unwrap_or(u64::MAX);
+    Some(Verdict {
+        mtime: at.as_secs(),
+        text,
+        mtime_ms,
+    })
 }
 
 fn acked(wt: &str) -> u64 {

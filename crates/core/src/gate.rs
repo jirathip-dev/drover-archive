@@ -984,7 +984,11 @@ pub fn merge(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
         Ok(lead) => lead,
         Err(rf) => return fail(rf),
     };
-    let riders = crate::batch::plan(ctx, cfg, r, out, &events, fleet, &lead)?;
+    if let Some(rf) = lane_files(ctx, cfg, r, out, fleet, &lead)? {
+        return Err(rf.into());
+    }
+    let mut riders = crate::batch::plan(ctx, cfg, r, out, &events, fleet, &lead)?;
+    riders.retain(|m| lane_hit(ctx, r, f, &m.head).is_ok_and(|h| h.is_none()));
     let res = crate::batch::run(ctx, cfg, r, out, (fleet, &lock), lead, riders)?;
     drop(lock);
     if res.is_ok() {
@@ -993,6 +997,48 @@ pub fn merge(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     }
     res.or_else(fail)
 }
+
+/// Why `head` may not merge for the lane scratch it commits (`done::lane_files`), read in the forge's bare repo or
+/// the fleet's fetched clone; None when it commits none, or a GitHub fleet has no clone to read it in.
+fn lane_hit(ctx: &Ctx, r: &dyn Runner, f: &Fleet, head: &str) -> Result<Option<String>> {
+    let (dir, base) = if let Some(d) = f.forge_dir() {
+        (d, f.integration.clone())
+    } else {
+        let d = f.local_path();
+        if !d.join(".git").exists() {
+            return Ok(None);
+        }
+        crate::clone::fetch_branches(ctx, r, &d)?;
+        (d, format!("origin/{}", f.integration))
+    };
+    Ok(crate::done::lane_files(r, &dir, (&base, head))?)
+}
+
+/// The lead's lane scratch, refused before any merge as a failing premerge check is: a FAIL verdict at its head
+/// naming each path (its fix round), `premerge-failed` with code `LANE_FILE`.
+fn lane_files(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    fleet: &str,
+    m: &crate::batch::Ready,
+) -> Result<Option<Refusal>> {
+    let Some(why) = lane_hit(ctx, r, cfg.fleet(fleet)?, &m.head)? else {
+        return Ok(None);
+    };
+    let c = Check {
+        name: "lane files".into(),
+        code: Some(LANE_FILE.into()),
+        fix: Some("Removal of each path above from the PR, as it says, then a push: the new head is reviewed.".into()),
+        ..Check::default()
+    };
+    let at = format!("{:.7}", m.head);
+    premerge_failed(ctx, cfg, r, out, (fleet, m.issue), (&m.head, &at), (&c, &why)).map(Some)
+}
+
+/// The merge refusal of a PR that commits lane scratch.
+pub const LANE_FILE: &str = "LANE_FILE";
 
 fn landed(ctx: &Ctx, r: &dyn Runner, f: &Fleet, num: &str) -> Result<bool> {
     Ok(f.forge(ctx, r).pr_view(num, "state")?.at("state") == "MERGED")

@@ -1,5 +1,6 @@
 use crate::config::{Config, Fleet};
 use crate::events::{append, emit, fold, last_spawn, working, Event, Json};
+use crate::forge::git::GitError;
 use crate::hosts::On;
 use crate::runner::{argv, Runner};
 use crate::Ctx;
@@ -70,6 +71,15 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
     if !at.eq_ignore_ascii_case(&head) {
         let why = format!("push first: the worktree is at {at:.7}, the PR head is {head:.7}");
         return refuse(CODE, why);
+    }
+    let base = format!("origin/{}", f.integration);
+    match lane_files(&on, Path::new(wt), (&base, &head)) {
+        Ok(None) => {}
+        Ok(Some(why)) => return refuse(CODE, format!("{why}, then `drover turn done` again")),
+        Err(e) => {
+            let why = format!("could not check the PR for lane files ({e}): retry `drover turn done`");
+            return crate::gate::refused(CODE, why);
+        }
     }
     let failed = std::cell::RefCell::new(None);
     let read = |a: &[&str]| git(a).map_err(|e| failed.replace(Some(e))).ok();
@@ -152,6 +162,31 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
         return refuse(CODE, format!("`{c}` {what}:\n{}", tail.join("\n")));
     }
     Ok(Some((head, None)))
+}
+
+/// Lane scratch (`spawn::own_files()`, at any depth) that `head` adds or changes against its merge base with `base`
+/// in repo `dir`: why it is refused, each path named with its commit, and the fix; None when there is none. A
+/// deletion of one is never a hit.
+pub fn lane_files(r: &dyn Runner, dir: &Path, (base, head): (&str, &str)) -> Result<Option<String>, GitError> {
+    let hits = crate::forge::git::added_since(r, dir, (base, head), &|p| crate::spawn::own_file(p).is_some())?;
+    if hits.is_empty() {
+        return Ok(None);
+    }
+    let named: Vec<String> = hits
+        .iter()
+        .map(|t| match &t.commit {
+            Some(c) => format!("`{}` (commit {c:.7})", t.path),
+            None => format!("`{}`", t.path),
+        })
+        .collect();
+    let paths: Vec<&str> = hits.iter().map(|t| t.path.as_str()).collect();
+    Ok(Some(format!(
+        "the PR commits lane files drover writes into every worktree, which never go in a commit (one can hold an \
+         MCP server's keys): {}. Fix: `git rm --cached {}`, commit, push; to keep them out of the next `git add -A`, \
+         add them to `$(git rev-parse --git-path info/exclude)`",
+        named.join(", "),
+        paths.join(" ")
+    )))
 }
 
 fn checks(f: &Fleet, on: &On, wt: &Path, kept: bool) -> Vec<String> {

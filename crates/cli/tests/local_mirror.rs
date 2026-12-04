@@ -421,6 +421,58 @@ fn a_public_mirror_gets_nothing_holding_a_private_name_and_a_private_one_does() 
 }
 
 #[test]
+fn a_public_mirror_gets_no_commit_adding_a_lane_file_named_and_never_its_content() {
+    let tail = |a: &Path, b: &Path| mirror("a", &url(a), "") + &mirror("b", &url(b), "public = false\n");
+    let w = world("mirror-lane-file", "", tail);
+    let fake = Fake::default();
+    let r = Git::new(&fake);
+    let (a, b) = (w.d.join("mirror-a.git"), w.d.join("mirror-b.git"));
+    assert!(pass(&w, &r).contains("mirror a: pushed"));
+    let before = at(&a, "staging");
+    // A lane file that reached staging (from before the merge check), then deleted: its commit is still history.
+    g(&w.work, &["fetch", "-q", "origin"]);
+    g(&w.work, &["checkout", "-q", "-B", "staging", "origin/staging"]);
+    std::fs::create_dir_all(w.work.join("app")).unwrap();
+    std::fs::write(
+        w.work.join("app/.mcp.lane.json"),
+        format!("{{\"TOKEN\": \"{SECRET}\"}}"),
+    )
+    .unwrap();
+    g(&w.work, &["add", "-A"]);
+    g(&w.work, &["commit", "-qm", "meter: plain subject"]);
+    let added = g(&w.work, &["rev-parse", "HEAD"]);
+    g(&w.work, &["rm", "-q", "app/.mcp.lane.json"]);
+    g(&w.work, &["commit", "-qm", "drop it"]);
+    g(&w.work, &["push", "-q", "origin", "staging"]);
+    let tip = g(&w.work, &["rev-parse", "HEAD"]);
+
+    let (code, out) = run(&w.c, &r, &["mirror", "push", "sendmeter"]);
+    assert_eq!(code, 1, "a held mirror: {out}");
+    assert_eq!(at(&a, "staging"), before, "the public mirror got nothing");
+    assert_eq!(at(&b, "staging").as_deref(), Some(tip.as_str()), "the private one did");
+    let leak = events(&w, "mirror-leak");
+    assert_eq!(leak.len(), 1, "{leak:?}");
+    assert_eq!(leak[0].str("pattern"), Some("lane-file"));
+    assert_eq!(leak[0].str("commit"), Some(added.as_str()));
+    assert_eq!(leak[0].str("path"), Some("app/.mcp.lane.json"));
+    let reason = leak[0].str("reason").unwrap();
+    assert!(
+        reason.contains("PUBLIC_LEAK") && reason.contains("app/.mcp.lane.json"),
+        "{reason}"
+    );
+    let (_, status) = run(&w.c, &r, &["mirror", "status", "sendmeter"]);
+    assert!(status.contains("lane-file"), "{status}");
+    let log = std::fs::read_to_string(&w.c.state).unwrap_or_default();
+    let all = format!("{log}{out}{status}{}", dump(&w));
+    assert!(!all.contains(SECRET), "never the file's content");
+
+    // A second pass holds it again, alerted once.
+    run(&w.c, &r, &["mirror", "push", "sendmeter"]);
+    assert_eq!(at(&a, "staging"), before);
+    assert_eq!(events(&w, "mirror-leak").len(), 1);
+}
+
+#[test]
 fn a_mirror_that_fails_never_fails_the_merge_and_the_next_pass_pushes() {
     let tail = |_: &Path, b: &Path| {
         let gone = b.with_file_name("later.git");

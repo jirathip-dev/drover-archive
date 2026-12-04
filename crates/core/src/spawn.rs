@@ -732,6 +732,15 @@ pub fn own_files() -> impl Iterator<Item = &'static str> {
     OWN_FILES.iter().chain(&providers::LOCAL_FILES).copied()
 }
 
+/// The `own_files` entry repo path `path` is, at any depth: `.mcp.lane.json` is `app/.mcp.lane.json` too, and
+/// `.claude/settings.local.json` is `app/.claude/settings.local.json`.
+pub fn own_file(path: &str) -> Option<&'static str> {
+    own_files().find(|f| {
+        path.strip_suffix(f)
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with('/'))
+    })
+}
+
 /// Screenshot folders a lane leaves behind; `clean` removes them with `OWN_FILES`.
 pub const SHOT_DIRS: &[&str] = &["ui-390/", "ui-1440/", "shots/"];
 
@@ -1555,6 +1564,7 @@ fn start(
     event("spawn-started", d)?;
     pj = plan_json(&p, &on, (&local, reopen), (&bt, &labels, &acp));
     pj.put("history", json!(history.line(&p.branch)));
+    let at_ms = u64::try_from(crate::clock::nanos() / 1_000_000).unwrap_or(u64::MAX);
     crate::slo::start_healed(ctx, (fleet, issue), || bt.start(ctx, r, &pane, &labels, &wt, &acp))?;
     crate::starts::started(ctx, fleet, issue);
     let mut dirs: Vec<String> = f.clone_build.clone();
@@ -1576,6 +1586,7 @@ fn start(
             let kicked = bt.kick_acp(r, &pane, &brief_text);
             let mut d = lane_data(&p, &pane);
             d.put("runtime", json!("shed-acp"))
+                .put("at_ms", json!(at_ms))
                 .put("acp", json!(agent.id))
                 .put("guard", json!(guard.word()))
                 .put("version", json!(agent.installed.as_ref().map(|i| &i.version)))
