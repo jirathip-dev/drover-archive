@@ -1619,6 +1619,11 @@ impl Config {
 }
 
 impl Fleet {
+    /// Whether the main host reaches GitHub through gh for this fleet: its tracker or its forge is GitHub's.
+    pub fn on_gh(&self) -> bool {
+        self.tracker == TrackerKind::Gh || self.forge == ForgeKind::Github
+    }
+
     /// The fleet's issue tracker: GitHub's through `r`, or `local`'s rows in `ctx`'s state.db.
     pub fn tracker<'a>(
         &self,

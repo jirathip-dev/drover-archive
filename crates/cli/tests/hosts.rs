@@ -880,6 +880,27 @@ fn a_host_without_gh_login_takes_local_forge_lanes_but_not_github_ones() {
 }
 
 #[test]
+fn a_lane_host_needs_no_gh_for_a_gh_tracker_on_a_local_forge() {
+    let gh_tracker = HOME.replacen("tracker = \"local\"", "tracker = \"gh\"", 1);
+    let c = setup("hosts-gh-tracker", &gh_tracker, true, 0);
+    let only_home = std::fs::read_to_string(&c.config).unwrap().replacen(
+        "integration = \"staging\"   # never main",
+        "integration = \"staging\"\nneeds = [\"gpu\"]",
+        1,
+    );
+    std::fs::write(&c.config, only_home).unwrap();
+    let gh_out = format!("{SSH}'sh' '-lc' 'gh auth status'");
+    let f = healthy(fake(97, 97)).once(&gh_out, 1, "");
+    let rows = health_of(&c, &f, &["docker".into()]);
+    assert!(rows.is_empty(), "the brief is cached on the main host: {rows:?}");
+    assert!(!f.called(&gh_out), "{:?}", f.calls.borrow());
+    sick(&c, rows);
+    let r = fake(40, 97);
+    run(&c, &r, &["queue", "home", "add", "12", "--needs", "docker"]);
+    assert_eq!(placed_in(&c, &r, ("home", 12, "impl"), None).as_deref(), Ok("bazzite"));
+}
+
+#[test]
 fn a_local_fleet_whose_forge_cannot_be_reached_is_refused_naming_the_forge() {
     let c = setup("hosts-forge-reach", HOME, true, 0);
     let r = healthy(fake(97, 97)).once_err(

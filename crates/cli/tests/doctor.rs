@@ -808,3 +808,43 @@ fn doctor_shows_every_local_checkout_true_after_a_timeout_marked_the_home_disk()
     let pre = format!("✓ worktrees — {}", c.worktrees.display());
     assert!(out.lines().any(|l| l == pre), "{out}");
 }
+
+/// Turn `[fleet.demo]` into a local-forge fleet, its tracker `tracker` (`gh` or `local`).
+fn local_forge(c: &drover::Ctx, d: &Path, tracker: &str) {
+    let text = std::fs::read_to_string(&c.config).unwrap().replacen(
+        "merge_label = \"off\"\n",
+        &format!(
+            "merge_label = \"off\"\ntracker = \"{tracker}\"\nissue_start = 2300\nforge = \"local\"\nforge_path = \"{}\"\nlocal_check = \"./check.sh\"\n",
+            d.join("forge/demo.git").display()
+        ),
+        1,
+    );
+    std::fs::write(&c.config, text).unwrap();
+}
+
+#[test]
+fn the_main_host_needs_gh_for_a_gh_tracker_on_a_local_forge() {
+    let (c, d) = setup("doc-gh-local", "claude");
+    local_forge(&c, &d, "gh");
+    let r = good().once("gh auth status", 1, "");
+    let (code, out) = run(&c, &r, &["doctor"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.lines().any(|l| l == "✗ gh — auth status → gh auth login"), "{out}");
+    assert!(
+        line(&out, "gh demo").starts_with('✓'),
+        "issues are read from o/demo: {out}"
+    );
+}
+
+#[test]
+fn a_local_tracker_on_a_local_forge_needs_no_gh_on_the_main_host() {
+    let (c, d) = setup("doc-no-gh", "claude");
+    local_forge(&c, &d, "local");
+    let r = good().once("gh auth status", 1, "");
+    let (_, out) = run(&c, &r, &["doctor"]);
+    assert!(
+        !out.lines().any(|l| l[l.find(' ').unwrap()..].starts_with(" gh ")),
+        "{out}"
+    );
+    assert!(!r.called("gh "), "{:?}", r.calls.borrow());
+}

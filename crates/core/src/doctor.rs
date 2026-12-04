@@ -21,6 +21,7 @@ fn mode(path: &Path) -> String {
 pub fn doctor(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, json: bool, config_only: bool) -> Result<i32> {
     let mut rows = vec![];
     let sample = (!config_only).then(|| crate::host::sample(r));
+    let loaded = Config::load(&ctx.config);
     if let Some(sample) = &sample {
         rows.push(
             sample
@@ -30,10 +31,18 @@ pub fn doctor(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, json: bool, config
                     format!("? host — {why}")
                 }),
         );
-        let gh = ok(r, "gh", &["auth", "status"]).is_ok();
-        row(&mut rows, gh, '✗', "gh — auth status → gh auth login");
+        // The main host reads every gh-tracker fleet's issues (lane hosts get the brief from here) and every
+        // GitHub-forge fleet's PRs; an unreadable config may name either.
+        if loaded
+            .as_ref()
+            .ok()
+            .is_none_or(|c| c.fleet.values().any(crate::config::Fleet::on_gh))
+        {
+            let gh = ok(r, "gh", &["auth", "status"]).is_ok();
+            row(&mut rows, gh, '✗', "gh — auth status → gh auth login");
+        }
     }
-    match Config::load(&ctx.config) {
+    match loaded {
         Ok(cfg) if config_only => config_rows(ctx, &cfg, r, &mut rows),
         Ok(cfg) => {
             checks(ctx, &cfg, r, &mut rows);
@@ -233,10 +242,14 @@ fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
     worktree_rows(ctx, cfg, rows);
     for (name, fleet) in &cfg.fleet {
         let repo = &fleet.repo;
-        let view = ok(r, "gh", &["repo", "view", repo, "--json", VIEW]);
-        let read = format!("gh {name} — read {repo} → gh auth refresh");
-        row(rows, view.is_ok(), '✗', &read);
-        let view: Option<serde_json::Value> = view.ok().and_then(|v| serde_json::from_str(&v).ok());
+        let view = fleet
+            .on_gh()
+            .then(|| ok(r, "gh", &["repo", "view", repo, "--json", VIEW]));
+        if let Some(view) = &view {
+            let read = format!("gh {name} — read {repo} → gh auth refresh");
+            row(rows, view.is_ok(), '✗', &read);
+        }
+        let view: Option<serde_json::Value> = view.and_then(Result::ok).and_then(|v| serde_json::from_str(&v).ok());
         if view.as_ref().is_some_and(|v| v.at("isArchived") == true) {
             rows.push(format!(
                 "! gh {name} — {repo} is archived → remove [fleet.{name}] from fleet.toml"
