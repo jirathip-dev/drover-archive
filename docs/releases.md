@@ -114,7 +114,7 @@ The checksum and `--version` checks are the same as for a GitHub release.
 
 Nothing is built on our hosts and nothing is downloaded. When main moves in the bare repo, drover tags its head
 `build-<sha7>` there (once, `release-tagged`) and the mirror push carries the tag and the code to every mirror; the
-mirror's own pipeline builds, tests and deploys (Azure Pipelines for Synergy; a GitLab mirror's `.gitlab-ci.yml`
+mirror's own pipeline builds, tests and deploys (Azure Pipelines for the client fleet; a GitLab mirror's `.gitlab-ci.yml`
 release job, publishing to crates.io or npm with tokenless trusted publishing). A `release.toml` is not run on such a
 fleet, and `self-update` never reads a mirror-mode fleet. Production approvals stay in the mirror's own system.
 

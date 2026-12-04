@@ -79,7 +79,7 @@ goes through a trait method. A test fails the build on any `"gh"` string outside
   owner's run card.
 - Moves out of GitHub Actions into repo pipelines: gates.yml, release.yml, testflight.yml,
   supabase-deploy.yml; the flaky and nightly jobs read Pipelines' own run records instead of Actions artifacts.
-- Owner decision (grill 5/5): agent-review-release.yml (sendmeter, synergy-apps) is retired: drover's rev
+- Owner decision (grill 5/5): agent-review-release.yml (sendmeter and the client app repo) is retired: drover's rev
   lanes already review. herdsman's sim.yml becomes a nightly pipeline in a heavy slot (baseline metrics.json in
   Pipelines' artifacts; a failing seed files an issue as today). pages.yml becomes a pipeline that builds the
   demo site, runs the leak gate on our host, then publishes to a per-repo target: `git-branch` (pushes the
@@ -110,9 +110,9 @@ issue_start = 2300         # local numbers start here
 - Issues, PRs, reviews and asks never leave state.db: a mirror carries code and commit messages only.
   For a public mirror, the `PUBLIC_LEAK` / hygiene check runs on the pushed commits as today.
 - Credentials are `secret:<NAME>` (a PAT or deploy key) the owner enters; never in fleet.toml.
-- Synergy fleets mirror to Azure Repos (private, org synergy-services, project synergy); hobby fleets
+- The client fleets mirror to Azure Repos (private, in the client's own org and project); hobby fleets
   (herdsman) to GitLab only (owner decision, grill 6/6: no GitHub mirror). The premerge gate is ours (section 4); after the push, a fleet in
-  `release = "mirror"` mode lets the mirror's pipeline build and deploy (Synergy: Azure Pipelines).
+  `release = "mirror"` mode lets the mirror's pipeline build and deploy (the client fleets: Azure Pipelines).
 - A mirror branch under a policy that refuses direct pushes (Azure "require a PR"): drover pushes
   `mirror/<branch>` and opens (or updates) the mirror's PR into it; `mirror_pr = true` per mirror.
 
@@ -170,13 +170,13 @@ keep_weekly = 4
   private releases and deploys (TestFlight, Supabase, internal binaries) run in drover Pipelines, a prod step
   marked `approve` (the owner's run card). No registry token is ever a drover secret.
 - `release = "mirror"`: drover only pushes code and the tag; the mirror's pipeline builds, tests and deploys
-  (Synergy: Azure Pipelines; openworks/Blocks: their GitLab mirror's `.gitlab-ci.yml` release job to
+  (the client fleets: Azure Pipelines; openworks/Blocks: their GitLab mirror's `.gitlab-ci.yml` release job to
   crates.io/npm, trusted publishing from GitLab CI's OIDC id token; openworks moves off its stored CARGO_REGISTRY_TOKEN / NPM_TOKEN first).
 - Production approvals stay in the mirror's own system (Azure Environments) and stay the owner's.
 
-### 9. Synergy: Azure Repos + Azure Pipelines (owner decision, part of this plan)
+### 9. Client fleets: Azure Repos + Azure Pipelines (owner decision, part of this plan)
 
-Synergy repo work, filed and run on the synergy fleet, not drover code:
+Client repo work, filed and run on the client fleets, not drover code:
 - Per app: rewrite each GitHub workflow as `azure-pipelines.yml` (build, test, deploy to staging).
 - Service connections to the Azure subscriptions replace the Actions secrets (the owner enters them).
 - Production approvals move to Azure Environments (the owner approves).
@@ -196,7 +196,7 @@ Synergy repo work, filed and run on the synergy fleet, not drover code:
 6b. Backup: Litestream stream and nightly age snapshot to R2, `backup-stale`, weekly restore test (before cutover).
 7. Dogfood: a `herdsman-local` fleet in a test (fake runner, no `gh` on PATH) runs one issue end to end.
 8. Release mode per fleet: `local` (build, sign, self-update from local) or `mirror` (mirror pipeline).
-9. Synergy (synergy fleet, in parallel from now): Azure Pipelines per app, service connections,
+9. Client fleets (their own fleets, in parallel from now): Azure Pipelines per app, service connections,
    Azure Environments, cutover.
 10. Docs + ADR, last (after 7, when the traits have settled): docs/architecture.md's Target shape gets
    **Forge** (code in the bare repo, PRs, check rows, statuses, merge, mirrors) and **Pipelines** (checks,
