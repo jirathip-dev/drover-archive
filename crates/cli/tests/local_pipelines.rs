@@ -28,6 +28,7 @@ struct Host<'a> {
     detached: Mutex<Vec<Vec<String>>>,
     secret_files: Mutex<Vec<(String, u32)>>,
     argvs: Mutex<Vec<String>>,
+    away: Option<PathBuf>,
 }
 
 impl<'a> Host<'a> {
@@ -37,6 +38,13 @@ impl<'a> Host<'a> {
             detached: Mutex::default(),
             secret_files: Mutex::default(),
             argvs: Mutex::default(),
+            away: None,
+        }
+    }
+    fn with_ssh(fake: &'a Fake, home: &Path) -> Self {
+        Host {
+            away: Some(home.to_path_buf()),
+            ..Host::new(fake)
         }
     }
     fn starts(&self) -> Vec<Vec<String>> {
@@ -71,6 +79,23 @@ impl Runner for Host<'_> {
     }
     fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
         self.argvs.lock().unwrap().push(format!("{prog} {}", args.join(" ")));
+        if let (Some(home), "ssh") = (&self.away, prog) {
+            let line = args.iter().skip_while(|a| *a != "--").nth(1).unwrap();
+            self.fake.calls.borrow_mut().push(format!("ssh {line}"));
+            let mut c = Command::new("sh");
+            let c = c.args(["-c", line]).env("HOME", home).stdin(Stdio::piped());
+            let mut c = c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+            c.stdin.take().unwrap().write_all(input.as_bytes())?;
+            let o = c.wait_with_output()?;
+            return Ok(Out {
+                code: o.status.code().unwrap_or(1),
+                stdout: String::from_utf8_lossy(&o.stdout).into(),
+                stderr: String::from_utf8_lossy(&o.stderr).into(),
+            });
+        }
+        if prog == "tar" {
+            return real(prog, args, input);
+        }
         if prog != "git" {
             return self.fake.run_in(prog, args, input);
         }
@@ -852,4 +877,133 @@ fn step_4s_check_rows_carry_over() {
         })
         .unwrap();
     assert_eq!(left, 0, "the old table is gone");
+}
+
+#[test]
+fn secrets_on_a_head_pipeline_are_refused_at_load_and_the_others_still_run() {
+    let cfg = Config::load(&ctx(&tmpdir("pl-head-secrets"), CONFIG).config).unwrap();
+    let f = cfg.fleet("sendmeter").unwrap();
+    let parse = |text: &str| drover::pipelines::spec::parse("p", ".drover/pipelines/p.toml", text, f);
+    let step = "[[step]]\nname = \"a\"\nrun = \"true\"\nsecrets = [\"TOKEN\"]\n";
+    let e = parse(&format!("on = [\"merge\", \"head\"]\n{step}")).unwrap_err();
+    assert_eq!(e.line, 5, "{e:?}");
+    assert!(e.error.contains("no `secrets` on a pipeline `on` head"), "{e:?}");
+    for on in ["merge", "tag", "card"] {
+        assert!(parse(&format!("on = [\"{on}\"]\n{step}")).is_ok(), "{on}");
+    }
+
+    let w = world("pl-head-secrets-run");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    secret_file(&w.c, "TOKEN", "t0ken-value", 0o600);
+    pipeline(&w, "leaky", &format!("on = [\"head\"]\n{step}"));
+    pipeline(
+        &w,
+        "lint",
+        "on = [\"head\"]\n[[step]]\nname = \"l\"\nrun = \"echo linted\"\nheavy = false\n",
+    );
+    let head = opened(&w, &r, &[]);
+    let out = pass(&w, &r);
+    assert!(
+        out.contains("pipeline-invalid .drover/pipelines/leaky.toml:5:"),
+        "{out}"
+    );
+    let alerts = kinds(&w, "pipeline-invalid");
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    assert!(
+        alerts[0].data["error"].as_str().unwrap().contains("PR's own code"),
+        "{alerts:?}"
+    );
+    assert!(all(&w, Some("leaky")).is_empty(), "{out}");
+    let lint = all(&w, Some("lint"));
+    assert_eq!((lint.len(), lint[0].sha.as_str()), (1, head.as_str()), "{out}");
+}
+
+#[test]
+fn a_run_at_an_unmerged_sha_or_from_a_head_never_gets_secrets() {
+    let w = world("pl-untrusted");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let value = "d3ploy-t0ken-99";
+    secret_file(&w.c, "DEPLOY_TOKEN", value, 0o600);
+    let toml = "on = [\"card\"]\n[[step]]\nname = \"ship\"\nsecrets = [\"DEPLOY_TOKEN\"]\nheavy = false\n\
+        run = 'echo \"got: $DEPLOY_TOKEN\"'\n";
+    pipeline(&w, "deploy", toml);
+    let head = opened(&w, &r, &[("evil.sh", "#!/bin/sh\necho evil\n")]);
+    pass(&w, &r);
+    let (code, out) = run(&w.c, &r, &["pipeline", "start", "sendmeter", "deploy", "--sha", &head]);
+    assert_eq!(code, 0, "{out}");
+    let id = all(&w, Some("deploy"))[0].id;
+    let (code, out) = go(&w, &r, id);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("step ship gets no secrets"), "{out}");
+    assert!(out.contains("is on none of staging"), "{out}");
+    assert_eq!(steps(&w, id), [("ship".to_string(), "error".to_string())]);
+    assert!(r.secret_files.lock().unwrap().is_empty(), "no secrets file written");
+    let log = std::fs::read_to_string(&runs::steps(&w.c, id).unwrap()[0].log_path).unwrap();
+    assert!(!log.contains("got:") && !log.contains(value), "{log}");
+
+    let staging = g(&w.adm, &["rev-parse", "origin/staging"]);
+    let forged = runs::queue(&w.c, "sendmeter", "deploy", ("head", &staging, ""))
+        .unwrap()
+        .unwrap();
+    let (code, out) = go(&w, &r, forged);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("a `head` run runs the PR's own code"), "{out}");
+    assert!(r.secret_files.lock().unwrap().is_empty());
+
+    let (code, out) = run(&w.c, &r, &["pipeline", "start", "sendmeter", "deploy"]);
+    assert_eq!(code, 0, "{out}");
+    let id = all(&w, Some("deploy"))[0].id;
+    let (code, out) = go(&w, &r, id);
+    assert_eq!(code, 0, "a merged sha gets them: {out}");
+    assert_eq!(r.secret_files.lock().unwrap().len(), 1);
+}
+
+fn with_air(w: &World) {
+    let text = std::fs::read_to_string(&w.c.config).unwrap();
+    let forge = w.adm.parent().unwrap().join("forge/sendmeter.git");
+    let text = text.replacen(
+        "forge = \"local\"\n",
+        &format!("forge = \"local\"\nforge_url = \"{}\"\n", forge.display()),
+        1,
+    );
+    let text = format!("{text}\n[hosts.mini]\ntags = []\n\n[hosts.air]\nmachine = \"air\"\ntags = [\"gpu\"]\n");
+    std::fs::write(&w.c.config, text).unwrap();
+}
+
+#[test]
+fn kept_files_of_a_step_on_another_host_come_back_and_show_lists_them() {
+    let w = world("pl-keep-away");
+    with_air(&w);
+    let away = w.adm.parent().unwrap().join("air-home");
+    std::fs::create_dir_all(&away).unwrap();
+    let fake = Fake::default();
+    let r = Host::with_ssh(&fake, &away);
+    let toml = "on = [\"card\"]\n[[step]]\nname = \"train\"\nheavy = false\nneeds = [\"gpu\"]\nkeep = [\"out/**\"]\n\
+        run = \"mkdir -p out/deep target/gatekeeper/files && echo model > out/deep/model.bin && echo x > other.txt \
+        && echo gk > target/gatekeeper/files/report.json && echo trained\"\n";
+    pipeline(&w, "train", toml);
+    let (id, code, out) = started(&w, &r, "train");
+    assert_eq!(code, 0, "{out}");
+    let calls = fake.calls.borrow().clone();
+    assert!(calls.iter().any(|c| c.starts_with("ssh ")), "{calls:?}");
+    let s = &runs::steps(&w.c, id).unwrap()[0];
+    let log = std::fs::read_to_string(&s.log_path).unwrap();
+    assert!(log.contains("trained") && !log.contains("# keep: not copied"), "{log}");
+    let kept = runs::kept(s);
+    let names: Vec<String> = kept
+        .iter()
+        .map(|p| p.strip_prefix(&s.kept_dir).unwrap().display().to_string())
+        .collect();
+    assert_eq!(names, ["out/deep/model.bin", "report.json"], "{kept:?}");
+    assert_eq!(std::fs::read_to_string(&kept[0]).unwrap(), "model\n");
+    let (code, out) = run(&w.c, &r, &["pipeline", "show", "sendmeter", &id.to_string()]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains(&format!("kept {}", kept[0].display())), "{out}");
+    let work = away.join(".drover/pipelines/work");
+    let left: Vec<_> = std::fs::read_dir(&work)
+        .map(|d| d.flatten().collect())
+        .unwrap_or_default();
+    assert!(left.is_empty(), "its checkout there is gone: {left:?}");
 }

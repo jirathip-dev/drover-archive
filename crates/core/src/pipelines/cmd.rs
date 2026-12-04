@@ -1,4 +1,3 @@
-//! `drover pipeline …`: a fleet's pipelines, their runs and steps; start, rerun, and the owner's approval of a step.
 use super::runs::{self, Run};
 use super::spec::{self, CHECK};
 use crate::config::Config;
@@ -10,7 +9,6 @@ use anyhow::Result;
 use serde_json::{json, Value};
 use std::io::Write;
 
-/// The log lines `pipeline show` prints per step.
 const SHOW_LINES: usize = 20;
 
 /// `drover pipeline …`.
@@ -239,8 +237,6 @@ fn show(ctx: &Ctx, out: &mut dyn Write, fleet: &str, id: u64, json: bool) -> Res
     Ok(0)
 }
 
-/// The owner's approval of waiting step `step`: only when the run card it posted was settled [approve] (this is that
-/// card's command); its own command must pass `CARD_FORBIDDEN` too. Drive then runs it and the rest.
 fn approve(ctx: &Ctx, out: &mut dyn Write, fleet: &str, id: u64, step: &str) -> Result<i32> {
     let run = mine(ctx, fleet, id)?;
     let steps = runs::steps(ctx, id)?;

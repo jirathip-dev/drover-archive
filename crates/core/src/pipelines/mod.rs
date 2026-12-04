@@ -1,8 +1,3 @@
-//! Pipelines: what runs on our hosts that is not a lane (checks, releases, deploys, reports), the same whichever forge
-//! a fleet uses. A repo declares each in `.drover/pipelines/<name>.toml` (`spec`); a pipeline is steps, a step is a
-//! command (drover stays language-free: gatekeeper judges, drover runs). Triggers queue runs (`trigger`), drive claims
-//! one and detaches its run (`run`) on a host whose tags cover each step's needs; its records (`runs`) are what
-//! `drover pipeline`, the check rollup (`forge::checks`) and the reports read.
 pub mod cmd;
 pub mod run;
 pub mod runs;
@@ -16,14 +11,12 @@ use runs::Run;
 use spec::{Loaded, CHECK, DIR, GATES};
 use std::path::PathBuf;
 
-/// Where fleet `f`'s code is, for a run's clone and its pipeline files: the local forge's bare repo, while it exists.
-/// None on a GitHub fleet: it runs no pipeline on our hosts yet.
+/// Where fleet `f`'s code is: the local forge's bare repo while it exists; None on a GitHub fleet.
 pub fn home(f: &Fleet) -> Option<PathBuf> {
     f.forge_dir().filter(|d| d.exists())
 }
 
-/// Where step `step` of `run` writes its log, and the folder its kept files go to: a check's beside the head
-/// (`checks/<fleet>-<sha>-<step>.log`), any other pipeline's under its run (`pipelines/<fleet>/<id>/<step>.log`).
+/// Step `step`'s log and kept-files folder: a check's under `checks/`, any other run's under `pipelines/<fleet>/<id>/`.
 pub fn paths(ctx: &Ctx, run: &Run, step: &str) -> (PathBuf, PathBuf) {
     let log = if run.pipeline == CHECK {
         ctx.state
@@ -52,8 +45,7 @@ pub fn label(run: &Run) -> String {
     }
 }
 
-/// The host a step needing `needs` runs on: the main host when its tags cover them (or none are needed), else the
-/// first enabled host whose tags do; its name and machine (None: this one). None when no host has them.
+/// The host whose tags cover `needs` (the main host first): its name and machine (None: this one).
 pub fn host_for(ctx: &Ctx, cfg: &Config, needs: &[String]) -> Option<(String, Option<String>)> {
     let main = cfg.hosts.iter().find(|(_, h)| h.machine.is_none());
     let main_name = main.map_or_else(|| "main".to_string(), |(n, _)| n.clone());
@@ -76,8 +68,7 @@ pub fn host_for(ctx: &Ctx, cfg: &Config, needs: &[String]) -> Option<(String, Op
         .map(|(n, h)| (n.clone(), h.machine.clone()))
 }
 
-/// Give `run` its steps from `loaded` (the integration head's files) once; false when it cannot run: its pipeline has
-/// no file there, or its file is invalid (the run ends `error`, a check's reason in its log for the fix brief).
+/// Give `run` its steps from `loaded` once; false when its pipeline has no valid file there (the run ends `error`).
 pub fn resolve(ctx: &Ctx, f: &Fleet, loaded: &Loaded, run: &Run) -> Result<bool> {
     if run.resolved {
         return Ok(true);

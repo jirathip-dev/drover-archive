@@ -1,6 +1,3 @@
-//! A pipeline's file, `.drover/pipelines/<name>.toml`, read from the fleet's integration head (never a PR's own
-//! branch: a PR must not change what judges it): its triggers and steps, checked at load. A repo with no `check.toml`
-//! gets the built-in `check`: one step, `gates`, running the fleet's `local_check`.
 use crate::config::Fleet;
 use crate::runner::{ok, Runner};
 use serde::{Deserialize, Serialize};
@@ -68,9 +65,7 @@ fn yes() -> bool {
     true
 }
 
-/// One step as a run keeps it: a command, the host tags it needs, whether it takes a heavy slot, the secrets it gets
-/// (names), the files it keeps (globs), its limit (seconds; None: the fleet's gate limit) and whether it waits for
-/// the owner's run card.
+/// One step as a run keeps it: command, needs, heavy, secrets, kept globs, timeout (seconds) and approve.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Step {
     pub name: String,
@@ -239,6 +234,17 @@ pub fn parse(name: &str, path: &str, text: &str, f: &Fleet) -> Result<Spec, Inva
             approve: s.approve,
         });
     }
+    if file.on.contains(&On::Head) {
+        if let Some(s) = steps.iter().find(|s| !s.secrets.is_empty()) {
+            return Err(bad(
+                line_of(text, "secrets", 0),
+                format!(
+                    "step `{}`: no `secrets` on a pipeline `on` head: a head run runs the PR's own code",
+                    s.name
+                ),
+            ));
+        }
+    }
     Ok(Spec {
         name: name.into(),
         on: file.on,
@@ -276,8 +282,7 @@ fn git(r: &dyn Runner, home: &Path, a: &[&str]) -> Option<String> {
     ok(r, "git", &[&["-C", d.as_ref()][..], a].concat()).ok()
 }
 
-/// Fleet `f`'s pipelines at its integration head in `home` (the bare repo): each file that loads, the built-in `check`
-/// when the repo has no `check.toml`, and the files that did not. A repo git cannot read has only the built-in.
+/// Fleet `f`'s pipelines at its integration head in `home`, the built-in `check` when it has none, and invalid files.
 pub fn load(r: &dyn Runner, f: &Fleet, home: &Path) -> Loaded {
     let branch = format!("refs/heads/{}", f.integration);
     let at = git(r, home, &["rev-parse", "--verify", "-q", &branch]).map(|s| s.trim().to_string());

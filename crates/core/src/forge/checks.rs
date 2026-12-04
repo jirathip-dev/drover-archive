@@ -1,5 +1,3 @@
-//! A `local` forge's CI as Forge reads it: the runs of the `check` pipeline (`crate::pipelines`), one per PR head,
-//! mapped to check rows and to `CheckRun` entries of the head's rollup. Running them is Pipelines'.
 use crate::config::{Config, Fleet};
 use crate::events::Json;
 use crate::pipelines::runs::{self, Run, StepRun};
@@ -11,16 +9,14 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::path::PathBuf;
 
-/// The check's name in the rollup (and the only one a local fleet's `required_checks` may name): the `check` run's
-/// verdict.
+/// The check's name in the rollup: the `check` run's verdict, the one a local fleet's `required_checks` names.
 pub const NAME: &str = GATES;
 /// `local_check` when unset and the clone has the gatekeeper wrapper: its full check.
 pub const DEFAULT: &str = crate::gatekeeper::CHECK;
 /// The log lines a fix brief carries.
 pub const TAIL_LINES: usize = 80;
 
-/// A head's check: its `check` run as a row: `queued`, `running`, `waiting-approval`, `success`, `failure`, `error`
-/// or `cancelled`; its log is the step that decides it (the first that failed, else the one running, else the last).
+/// A head's check: its `check` run as a row, its log the step that decides it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Check {
     pub fleet: String,
@@ -92,7 +88,6 @@ fn deciding(steps: &[StepRun]) -> Option<&StepRun> {
         .or_else(|| steps.first())
 }
 
-/// `run` (of `check`) as its head's row.
 pub(crate) fn of_run(ctx: &Ctx, run: &Run) -> Result<Check> {
     let steps = runs::steps(ctx, run.id)?;
     let log = deciding(&steps).map_or_else(
@@ -146,8 +141,7 @@ pub fn queue(ctx: &Ctx, fleet: &str, sha: &str) -> Result<bool> {
     Ok(runs::queue(ctx, fleet, CHECK, ("head", sha, ""))?.is_some())
 }
 
-/// `rerun`: the check at `sha` queued again from its first step (a run still going keeps no result); queued when
-/// the head has none.
+/// `rerun`: the check at `sha` queued again from its first step; queued when the head has none.
 pub fn rerun(ctx: &Ctx, fleet: &str, sha: &str) -> Result<()> {
     match runs::at(ctx, fleet, CHECK, sha.trim())? {
         Some(r) => runs::rerun(ctx, r.id).map(|_| ()),
@@ -155,7 +149,6 @@ pub fn rerun(ctx: &Ctx, fleet: &str, sha: &str) -> Result<()> {
     }
 }
 
-/// The issue whose open PR has `sha` as its head, read through the local forge.
 pub(crate) fn issue_at(ctx: &Ctx, r: &dyn Runner, f: &Fleet, sha: &str) -> Option<u64> {
     let forge = super::local::LocalForge::new(ctx, r, f);
     let open = forge.all("open").ok()?;

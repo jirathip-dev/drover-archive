@@ -1,7 +1,3 @@
-//! What queues a pipeline's run, and drive's step that starts them: `head` (a passed `turn done`), `merge` (a new sha
-//! on the integration branch, staging or main), `tag` (a new tag), `schedule` (once per `every`, the jobs' clock) and
-//! `card` (`drover pipeline start`). Drive claims a queued run and detaches it; a running one whose process is gone is
-//! queued again; a waiting one whose card was denied or expired is cancelled.
 use super::runs::{self, Run};
 use super::spec::{self, Loaded, On, CHECK};
 use crate::config::{Config, Fleet};
@@ -14,10 +10,8 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 
-/// A run its process has not taken (its pid) this long is queued again.
 const START_SECS: u64 = 120;
 
-/// Queue each of `loaded`'s pipelines with `on` (and `check` on a head, always) at `sha` (`at_ref`); the ones queued.
 fn queue_on(
     ctx: &Ctx,
     fleet: &str,
@@ -77,8 +71,7 @@ pub fn done(
     Ok(())
 }
 
-/// Drive's step for a local fleet: alert invalid files, queue what the heads, refs and clock call for, put a run whose
-/// process is gone back in the queue, cancel a run whose card was denied or expired, then start each queued run.
+/// Drive's step for a local fleet: alert invalid files, queue runs, recover crashed and denied ones, start the queued.
 pub fn pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<()> {
     let f = cfg.fleet(fleet)?;
     let Some(home) = super::home(f) else { return Ok(()) };
@@ -94,8 +87,7 @@ pub fn pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet:
     start(ctx, cfg, r, out, f, &loaded)
 }
 
-/// After drover's merge into `fleet`'s integration branch (outside its lock): queue the `merge` and `tag` pipelines
-/// the new refs call for. Never fails the merge.
+/// After drover's merge: queue the `merge` and `tag` pipelines the new refs call for; never fails the merge.
 pub fn after_merge(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) {
     let Some((f, home)) = cfg.fleet(fleet).ok().and_then(|f| Some((f, super::home(f)?))) else {
         return;
@@ -106,7 +98,6 @@ pub fn after_merge(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write,
     }
 }
 
-/// Each invalid file is one `pipeline-invalid` alert per file and error (the others still run).
 fn invalid(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, fleet: &str, loaded: &Loaded) -> Result<()> {
     if loaded.invalid.is_empty() {
         return Ok(());
@@ -126,7 +117,6 @@ fn invalid(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, fleet: &str, loaded: &L
     Ok(())
 }
 
-/// Each open PR head a passed `turn done` named (a remote lane's outbox line too) gets its `head` pipelines once.
 fn heads(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, f: &Fleet, loaded: &Loaded) -> Result<()> {
     let ev = working(&ctx.state)?;
     let forge = crate::forge::local::LocalForge::new(ctx, r, f);
@@ -152,9 +142,6 @@ fn refs_file(ctx: &Ctx, fleet: &str) -> std::path::PathBuf {
     ctx.state.with_file_name("pipelines").join(format!("{fleet}.refs.json"))
 }
 
-/// New shas on the integration branch, staging or main queue the `merge` pipelines (their `branch` filter honoured);
-/// new tags the `tag` ones (a `branch` filter: the tag's commit is on it). Only while a pipeline has either trigger;
-/// the first look records the refs and queues nothing.
 fn refs(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, f: &Fleet, (home, loaded): (&Path, &Loaded)) -> Result<()> {
     if !loaded.specs.values().any(|s| s.has(On::Merge) || s.has(On::Tag)) {
         return Ok(());
@@ -211,7 +198,6 @@ fn refs(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, f: &Fleet, (home, loaded
     Ok(())
 }
 
-/// Each `schedule` pipeline once per `every` (the jobs' clock, `timer::due`), at the integration head.
 fn schedule(ctx: &Ctx, out: &mut dyn Write, f: &Fleet, loaded: &Loaded) -> Result<()> {
     if loaded.at.is_empty() {
         return Ok(());
@@ -231,7 +217,6 @@ fn schedule(ctx: &Ctx, out: &mut dyn Write, f: &Fleet, loaded: &Loaded) -> Resul
     Ok(())
 }
 
-/// A running run on this host whose process is gone, or never took it in `START_SECS`, is queued again.
 fn stale(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<()> {
     let host = crate::db::host();
     for c in runs::in_state(ctx, fleet, "running")?
@@ -254,7 +239,6 @@ fn stale(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<
     Ok(())
 }
 
-/// A run waiting for a card the owner denied, or that expired (`card::TTL`) unsettled, is cancelled.
 fn approvals(ctx: &Ctx, out: &mut dyn Write, fleet: &str) -> Result<()> {
     let waiting = runs::in_state(ctx, fleet, "waiting-approval")?;
     if waiting.is_empty() {
@@ -287,8 +271,6 @@ fn approvals(ctx: &Ctx, out: &mut dyn Write, fleet: &str) -> Result<()> {
     Ok(())
 }
 
-/// Each queued run: its steps read from the integration head if it has none yet; held while no host has its next
-/// step's tags; else claimed (never two runs of one pipeline at one sha) and its run detached.
 fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, f: &Fleet, loaded: &Loaded) -> Result<()> {
     let host = crate::db::host();
     for run in runs::in_state(ctx, &f.name, "queued")? {

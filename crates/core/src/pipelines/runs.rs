@@ -1,5 +1,3 @@
-//! Pipelines' records in state.db: `pipeline_runs` (one per run of a pipeline at a sha) and `pipeline_steps` (its steps
-//! in order, each with its exit code, log and kept files), and the one read API reports use: `last`, `tail`, `kept`.
 use super::spec::Step;
 use crate::Ctx;
 use anyhow::{bail, Result};
@@ -16,9 +14,7 @@ const RUN: &str =
 const STEP: &str =
     "run_id, idx, name, state, exit_code, log_path, kept_dir, started_at, finished_at, approved, card, spec";
 
-/// One run: its pipeline, trigger, sha and ref; `queued`, `running`, `waiting-approval`, `success`, `failure`,
-/// `error` or `cancelled`; the host and pid running it (0 until its run takes it); `attempt` (a rerun's count);
-/// `resolved` once its steps are read from the integration head; `why` its last word.
+/// One run of a pipeline at a sha: its trigger, state, host and pid, attempt, whether resolved, and its last word.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Run {
     pub id: u64,
@@ -39,8 +35,7 @@ pub struct Run {
     pub why: String,
 }
 
-/// One step of a run: `queued`, `running`, `waiting-approval`, `success`, `failure`, `error`, `skipped` or
-/// `cancelled`; its exit code, log and kept-files folder; its run card while it waits for one.
+/// One step of a run: its state, exit code, log, kept-files folder and, while it waits, its run card.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StepRun {
     pub run: u64,
@@ -199,9 +194,7 @@ pub fn kept(step: &StepRun) -> Vec<PathBuf> {
     all
 }
 
-/// Queue `pipeline` of `fleet` at `sha` (`trigger`, `at_ref`): its id, or None when it has one already: a `head`
-/// run once per head ever (a finished one is never run again but by `rerun`), a `merge` or `tag` run once per sha
-/// and ref, a `schedule` or `card` run while none is still going at that sha.
+/// Queue `pipeline` of `fleet` at `sha`: its id, or None when that head, ref or still-going run has one already.
 pub fn queue(
     ctx: &Ctx,
     fleet: &str,
@@ -230,8 +223,7 @@ pub fn queue(
     })
 }
 
-/// Give unresolved run `id` its steps (read from the integration head), each with its log and kept-files folder;
-/// false when it has them already.
+/// Give unresolved run `id` its steps, each with its log and kept-files folder; false when it has them already.
 pub fn resolve(ctx: &Ctx, id: u64, steps: &[(Step, PathBuf, PathBuf)]) -> Result<bool> {
     db(ctx, |c| {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -275,8 +267,7 @@ pub fn note(ctx: &Ctx, id: u64, why: &str) -> Result<bool> {
     db(ctx, |c| Ok(c.execute(q, params![id, why])? == 1))
 }
 
-/// Take queued run `id` for a run on `host` (pid 0 until the run reports): false when it is not queued, or another run
-/// of its pipeline at its sha is going (never two at once).
+/// Take queued run `id` for `host`: false when it is not queued or its pipeline at its sha is going already.
 pub fn claim(ctx: &Ctx, id: u64, host: &str) -> Result<bool> {
     let q = "UPDATE pipeline_runs SET state = 'running', started_at = ?2, finished_at = NULL, host = ?3, pid = 0 \
         WHERE id = ?1 AND state = 'queued' AND NOT EXISTS (SELECT 1 FROM pipeline_runs o WHERE o.id <> ?1 \
@@ -302,8 +293,7 @@ pub fn requeue(ctx: &Ctx, id: u64, (host, pid): (&str, u32)) -> Result<bool> {
     })
 }
 
-/// The run's own claim on `id`: a queued run, or a running one on `host` no live run holds (pid 0, or `dead`).
-/// None while another run has it, or once it finished or waits for a card.
+/// The run's own claim on `id`: a queued run, or a running one on `host` whose process is gone.
 pub fn adopt(ctx: &Ctx, id: u64, (host, me): (&str, u32), dead: &dyn Fn(u32) -> bool) -> Result<Option<Run>> {
     db(ctx, |c| {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -397,8 +387,7 @@ pub fn approve(ctx: &Ctx, id: u64, idx: u32) -> Result<bool> {
     })
 }
 
-/// `rerun`: run `id` queued again from its first step, its steps read again from the integration head (a run still
-/// going finds its attempt gone and keeps no result).
+/// `rerun`: run `id` queued again from its first step, its steps read again from the integration head.
 pub fn rerun(ctx: &Ctx, id: u64) -> Result<bool> {
     db(ctx, |c| {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
