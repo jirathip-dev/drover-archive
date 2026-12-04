@@ -1896,6 +1896,10 @@ pub fn orphans(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> 
             None => None,
         };
         let agent = name.filter(|n| !n.is_empty()).unwrap_or(pane);
+        let empty = started.filter(|_| a.status() == Some(Status::Unreported));
+        if empty.is_some_and(|e| !crate::clock::reached(ctx.now, e.ts + crate::stall::START_SECS, "start")) {
+            continue;
+        }
         let res = if let Some(why) = stale {
             (|| {
                 if let Some(w) = wt.as_deref().filter(|w| dirty(&on, Path::new(w)).is_some()) {
@@ -1906,6 +1910,15 @@ pub fn orphans(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> 
                 writeln!(out, "closed stale orphan {agent} ({why})")?;
                 let d = json!({"agent": agent, "pane": pane, "host": a.host, "why": "stale-orphan", "reason": why});
                 emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "lane-closed", d))
+            })()
+        } else if empty.is_some() {
+            (|| {
+                term::close(ctx, &on, pane)?;
+                let why = format!("orphan terminal {agent}: start timed out, prompt never landed");
+                writeln!(out, "closed {why}; starting again")?;
+                let d = json!({"agent": agent, "pane": pane, "host": a.host, "why": "failed-start", "reason": why});
+                emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "lane-closed", d))?;
+                crate::drive::failed_to_start(ctx, (fleet, n, &role), "spawn", &why)
             })()
         } else {
             let since = started.map_or(0, |e| e.ts);
