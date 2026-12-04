@@ -95,6 +95,8 @@ pub struct Fake {
     pub inputs: Shared<Vec<(String, String)>>,
     /// The attached shed's `machine.stats` while this fake runs: each key set over an idle host (`""`: the whole answer).
     pub host: Vec<(String, serde_json::Value)>,
+    /// The CPU (idle, total) ticks this host's reads have counted so far, when `idle` set them.
+    pub ticks: Shared<(u64, u64)>,
 }
 
 impl Fake {
@@ -144,6 +146,23 @@ impl Fake {
         fake_shed::next(|v| v["load_per_cpu"] = serde_json::json!(1.0 - f64::from(idle) / 100.0));
         self
     }
+}
+
+/// Host `host`'s last link frame says `idle` percent of its CPUs are idle: a remote host's CPU idle until its next frame.
+pub fn framed(c: &drover::Ctx, host: &str, idle: f64) {
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let seen = drover::link::view::HostSeen {
+        host: host.into(),
+        sample: Some(drover::link::frame::Sample {
+            cpu_idle: Some(idle),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    drover::db::view_put(&c.state, &seen, None).unwrap();
+}
+
+impl Fake {
     /// The attached shed's host with `mb` MB of memory free.
     pub fn free_mb(self, mb: u64) -> Self {
         self.stat("mem_free_mb", serde_json::json!(mb))
@@ -213,6 +232,9 @@ pub fn look(c: &Ctx, r: &dyn Runner) {
 struct Remote<'a>(&'a dyn Runner, drover::config::Limits);
 
 impl Runner for Remote<'_> {
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        fake_shed::remote_ticks()
+    }
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
         self.0.run(prog, args)
     }
@@ -268,7 +290,9 @@ pub fn boat(r: &dyn Runner, prog: &str, args: &[String], input: &str) -> Option<
     };
     let mut stdout = vec![];
     let cmd = ["drover", "hosts", "report"].map(String::from).to_vec();
+    fake_shed::REPORTING.with(|h| h.replace(args.get(end.checked_sub(1)?).cloned()));
     let code = drover::main_with(cmd, &bare, &on, &mut stdout, &mut input.as_bytes());
+    fake_shed::REPORTING.with(|h| h.replace(None));
     Some(Ok(Out {
         code,
         stdout: String::from_utf8_lossy(&stdout).into(),
@@ -279,6 +303,22 @@ pub fn boat(r: &dyn Runner, prog: &str, args: &[String], input: &str) -> Option<
 impl Runner for Fake {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
         self.answer(prog, args)
+    }
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        let set = self
+            .host
+            .iter()
+            .find(|h| h.0 == "load_per_cpu")
+            .and_then(|h| h.1.as_f64());
+        let Some(busy) = set else {
+            return fake_shed::cpu_ticks();
+        };
+        let idle: u64 = format!("{:.0}", (1000.0 * (1.0 - busy)).clamp(0.0, 1000.0))
+            .parse()
+            .unwrap();
+        let (i, t) = self.ticks.get();
+        self.ticks.set((i + idle, t + 1000));
+        Some(self.ticks.get())
     }
     fn sleep(&self, secs: u64) {
         self.calls.borrow_mut().push(format!("sleep {secs}"));

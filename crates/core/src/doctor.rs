@@ -20,7 +20,7 @@ fn mode(path: &Path) -> String {
 
 pub fn doctor(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, json: bool, config_only: bool) -> Result<i32> {
     let mut rows = vec![];
-    let sample = (!config_only).then(|| crate::host::sample(r));
+    let sample = (!config_only).then(|| crate::host::sample(ctx, r));
     let loaded = Config::load(&ctx.config);
     if let Some(sample) = &sample {
         rows.push(

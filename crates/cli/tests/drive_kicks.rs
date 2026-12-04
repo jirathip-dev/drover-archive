@@ -626,6 +626,9 @@ fn starts_share_slots_across_fleets_passing_at_once() {
 
 struct Watch(Fake, drover::Ctx, Shared<Vec<bool>>);
 impl drover::runner::Runner for Watch {
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        self.0.cpu_ticks()
+    }
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
         if prog == "df" {
             self.2.borrow_mut().push(marker(&self.1, 1).is_some());

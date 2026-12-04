@@ -19,7 +19,11 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "min_cpu_idle",
-        "spawn refuses HOST_BUSY under this percent of the CPUs idle over a 1 s sample; `[hosts.<n>]` may set its own",
+        "spawn refuses HOST_BUSY under this percent of the CPUs idle, averaged over `cpu_window_minutes` with drover's own drive, kick, housekeep and serve counted idle; `[hosts.<n>]` may set its own",
+    ),
+    (
+        "cpu_window_minutes",
+        "every CPU idle reading (admission, `hosts refresh`, `top`, doctor, serve, `check`) is the host's CPU ticks over this many minutes, from snapshots kept one a minute beside the state",
     ),
     (
         "overload_minutes",
@@ -182,7 +186,11 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "pass_idle_secs",
-        "a fleet with no new event, no PR or CI change and nothing due still gets a full pass after 75% to 100% of this, fixed by its name; `0`: every tick passes; at most `slow_secs` is used",
+        "a fleet with an open issue, no new event, no PR or CI change and nothing due still gets a full pass after 75% to 100% of this, fixed by its name (a fleet with none waits for a change); `0`: every tick passes; at most `slow_secs` is used",
+    ),
+    (
+        "drive_concurrency",
+        "at most this many fleets' scheduled drive passes run at once on a host; the rest wait up to `pass_max_secs` for one, then leave for the next tick (`0`: no cap)",
     ),
     (
         "drive_passes_per_10m",

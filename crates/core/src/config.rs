@@ -815,6 +815,7 @@ pub struct Limits {
     pub ci_stuck_minutes: u64,
     pub ci_flaky_retries: u32,
     pub min_cpu_idle: f64,
+    pub cpu_window_minutes: u64,
     /// Retired (#1780): read only so doctor can name `min_cpu_idle` instead.
     #[serde(skip_serializing)]
     pub load_per_cpu: Option<f64>,
@@ -864,6 +865,7 @@ pub struct Limits {
     pub runtime_down_minutes: u64,
     pub pass_max_secs: u64,
     pub pass_idle_secs: u64,
+    pub drive_concurrency: usize,
     pub drive_passes_per_10m: u64,
     pub self_cpu_pct: f64,
     pub fetch_fresh_secs: u64,
@@ -978,6 +980,7 @@ impl Default for Limits {
             ci_stuck_minutes: 30,
             ci_flaky_retries: 1,
             min_cpu_idle: 15.0,
+            cpu_window_minutes: 5,
             load_per_cpu: None,
             overload_minutes: 10,
             swapout_rate: 2000.0,
@@ -1030,6 +1033,7 @@ impl Default for Limits {
             runtime_down_minutes: 30,
             pass_max_secs: 60,
             pass_idle_secs: 300,
+            drive_concurrency: 3,
             drive_passes_per_10m: 120,
             self_cpu_pct: 25.0,
             fetch_fresh_secs: 30,

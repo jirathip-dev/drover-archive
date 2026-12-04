@@ -42,7 +42,7 @@ fn fake(mini: u32, remote: u32) -> Fake {
 }
 
 fn two<'a>(f: &'a Fake, bazzite: &'a FakeShed) -> OverSsh<'a> {
-    bazzite.lock().stats = common::fake_shed::load(f64::from(LOAD.with(std::cell::Cell::get).1));
+    common::fake_shed::remote(bazzite, "bazzite", f64::from(LOAD.with(std::cell::Cell::get).1));
     OverSsh {
         f,
         hosts: vec![("bazzite", bazzite)],
@@ -63,6 +63,7 @@ fn placed(c: &drover::Ctx, r: &Fake, issue: u64, role: &str, force: Option<&str>
     let cfg = Config::load(&c.config).unwrap();
     let events = read(&c.state).unwrap();
     let (mini, bazzite) = (FakeShed::new(), FakeShed::new());
+    common::framed(c, "bazzite", f64::from(LOAD.with(std::cell::Cell::get).1));
     mini.lock().stats = common::fake_shed::load(f64::from(LOAD.with(std::cell::Cell::get).0));
     match place(
         c,

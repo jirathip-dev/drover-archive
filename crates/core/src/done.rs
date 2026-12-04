@@ -305,7 +305,7 @@ pub(crate) fn ungated(
     let text = format!(
         "drover: {why}. No review starts until `drover turn done` passes at the pushed head: the PR body names it and has `## For humans`, the format and arch checks pass. Fix what it names, push, then `drover turn done` again."
     );
-    let sent = crate::drive::tell(r, ev, lane, &text).unwrap_or(false);
+    let sent = crate::drive::tell(ctx, r, ev, lane, &text).unwrap_or(false);
     writeln!(out, "{fleet} #{n} no passing turn done at {head:.7}: told")?;
     let d = json!({"agent": lane, "sha": head, "sent": sent});
     append(

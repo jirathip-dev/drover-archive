@@ -45,6 +45,12 @@ pub struct State {
     pub procs: BTreeMap<String, Vec<Value>>,
     /// How many times `terminal.procs` read each terminal.
     pub reads: BTreeMap<String, u64>,
+    /// The `load_per_cpu` of the last `machine.stats` answer and when (`SERVED`'s count): the busy share the host's fake CPU ticks follow.
+    pub served: Option<(u64, f64)>,
+    /// The host's fake CPU (idle, total) ticks so far.
+    pub ticks: (u64, u64),
+    /// Its `FakeShed` was dropped: no host's ticks follow it.
+    pub gone: bool,
 }
 
 /// A fault the fake link injects into each connection: `Hang` reads and never answers, `Latency` answers late, `Loss(n)` closes the next n unanswered, `Gone` takes the socket away.
@@ -69,6 +75,9 @@ pub struct FakeShed {
 
 impl Drop for FakeShed {
     fn drop(&mut self) {
+        if let Ok(mut st) = self.state.lock() {
+            st.gone = true;
+        }
         std::fs::remove_file(&self.sock).ok();
     }
 }
@@ -97,6 +106,7 @@ impl FakeShed {
             accounts: vec![json!({"provider": "claude", "name": "work", "state": "ready"})],
             ..State::default()
         }));
+        SHEDS.with(|s| s.borrow_mut().push(state.clone()));
         let (s, moved) = (state.clone(), Arc::new(Condvar::new()));
         let m = moved.clone();
         std::thread::spawn(move || {
@@ -410,8 +420,12 @@ fn machine(m: &str, name: &str, st: &mut State) -> Option<Result<Value, RpcError
     match m {
         "machine.stats" => Some(match st.stats_next.pop_front().unwrap_or_else(|| st.stats.clone()) {
             Value::String(e) => Err(RpcError::new(ErrorCode::Io, e)),
-            Value::Null => Ok(load(100.0)),
-            v => Ok(v),
+            v => {
+                let v = if v.is_null() { load(100.0) } else { v };
+                let busy = v["load_per_cpu"].as_f64().unwrap_or(0.0);
+                st.served = Some((SERVED.fetch_add(1, Ordering::SeqCst), busy));
+                Ok(v)
+            }
         }),
         "terminal.procs" => {
             let n = *st.reads.entry(name.into()).and_modify(|n| *n += 1).or_insert(1);
@@ -531,6 +545,9 @@ impl OverSsh<'_> {
 }
 
 impl Runner for OverSsh<'_> {
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        self.f.cpu_ticks()
+    }
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
         self.batch(prog, args).unwrap_or_else(|| self.f.run(prog, args))
     }
@@ -583,6 +600,9 @@ impl FakeShed {
 }
 
 impl Runner for Cli<'_> {
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        ticks(&self.state).or_else(|| self.f.cpu_ticks())
+    }
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
         if prog == "shed" && args[0] == "run" {
             let at = |k: &str| &args[args.iter().position(|a| a == k).unwrap() + 1];
@@ -644,6 +664,58 @@ impl Runner for OnShed {
     fn shed(&self) -> Option<Shed> {
         Some(self.1.shed())
     }
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        ticks(&self.1.state).or_else(cpu_ticks)
+    }
+}
+
+static SERVED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+thread_local!(static SHEDS: std::cell::RefCell<Vec<Arc<Mutex<State>>>> = const { std::cell::RefCell::new(Vec::new()) });
+
+/// The main host's CPU ticks: those of this thread's newest live fake shed that answered `machine.stats`, 1000 more each read, idle by its last answer's `load_per_cpu`.
+pub fn cpu_ticks() -> Option<(u64, u64)> {
+    let st = SHEDS.with(|s| {
+        let all = s.borrow();
+        all.iter()
+            .rev()
+            .find(|st| st.lock().map(|st| st.served.is_some() && !st.gone).unwrap())
+            .cloned()
+    })?;
+    ticks(&st)
+}
+
+/// Shed `st`'s host's CPU ticks: 1000 more each read, idle by its last `machine.stats` answer's `load_per_cpu`; none before one.
+pub fn ticks(st: &Arc<Mutex<State>>) -> Option<(u64, u64)> {
+    let mut st = st.lock().unwrap();
+    let busy = st.served?.1;
+    let idle: u64 = format!("{:.0}", (1000.0 * (1.0 - busy)).clamp(0.0, 1000.0))
+        .parse()
+        .unwrap();
+    st.ticks.0 += idle;
+    st.ticks.1 += 1000;
+    Some(st.ticks)
+}
+
+thread_local!(pub static REPORTING: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) });
+thread_local!(static REMOTE_IDLE: std::cell::RefCell<BTreeMap<String, f64>> = const { std::cell::RefCell::new(BTreeMap::new()) });
+
+/// Remote host `machine` reports `idle` percent of its CPUs idle in its link frames from now on.
+pub fn remote_idle(machine: &str, idle: f64) {
+    REMOTE_IDLE.with(|r| r.borrow_mut().insert(machine.into(), idle));
+}
+
+/// Remote host `machine` on shed `sh`: its `machine.stats` and its link frames with `idle` percent of its CPUs idle.
+pub fn remote(sh: &FakeShed, machine: &str, idle: f64) {
+    sh.lock().stats = load(idle);
+    remote_idle(machine, idle);
+}
+
+/// The CPU ticks of the remote host whose `hosts report` runs now: its `remote_idle` over 1000 ticks.
+pub fn remote_ticks() -> Option<(u64, u64)> {
+    let m = REPORTING.with(|h| h.borrow().clone())?;
+    let idle = REMOTE_IDLE.with(|r| r.borrow().get(&m).copied())?;
+    Some((format!("{:.0}", idle * 10.0).parse().unwrap(), 1000))
 }
 
 thread_local!(static ATTACHED: std::cell::RefCell<Option<Arc<Mutex<State>>>> = const { std::cell::RefCell::new(None) });

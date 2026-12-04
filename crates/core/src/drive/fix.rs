@@ -39,7 +39,7 @@ pub(super) fn prompted(
         sha.get(..7).unwrap_or(sha),
         v.str("body").unwrap_or_default()
     );
-    if super::tell(r, events, lane, &text) != Some(true) {
+    if super::tell(ctx, r, events, lane, &text) != Some(true) {
         return Ok(false);
     }
     let mut d = Value::Object(sp.data.clone());

@@ -308,7 +308,7 @@ pub fn nudge(
     why: &str,
 ) -> Result<()> {
     let on = On::of(r, last_spawn(ev, lane));
-    if let Err(e) = term::awake(&on, lane) {
+    if let Err(e) = term::awake(ctx, &on, lane) {
         return Ok(writeln!(out, "{fleet} #{n} nudge of {lane} waits: {e:#}")?);
     }
     let cancelled = crate::shed::cli(&on, &["cancel", lane]).is_ok();

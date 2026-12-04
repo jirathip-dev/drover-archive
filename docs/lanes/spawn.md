@@ -2,8 +2,9 @@
 
 `drover spawn` refuses before creating anything:
 
-- `HOST_BUSY`: memory pressure critical, CPU idle over a 1 s sample under `min_cpu_idle` (#1780: macOS's
-  load average counts waiting threads, so it is no gate), or pressure warn with a sustained
+- `HOST_BUSY`: memory pressure critical, CPU idle under `min_cpu_idle` (#2314: the host's CPU ticks over
+  `cpu_window_minutes`, drover's own drive, kick, housekeep and serve counted idle; a remote host's from its last link frame;
+  #1780: macOS's load average counts waiting threads, so it is no gate), or pressure warn with a sustained
   swap-out rate (the median of the last 5 samples) over `swapout_rate` (#2072: warn alone admits);
   one spike admits. The reason names the limit that refused. `--force` overrides and logs an `override` event with `by` (`owner` or `orchestrator-<id>`);
   only the owner and orchestrators pass it, the lane hook refuses it in any other lane (#908).

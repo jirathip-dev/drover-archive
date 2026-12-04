@@ -70,6 +70,9 @@ impl Runner for Tape<'_> {
             r.sleep(secs);
         }
     }
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        self.r.and_then(Runner::cpu_ticks)
+    }
     fn shed(&self) -> Option<crate::shed::Shed> {
         self.r.and_then(Runner::shed)
     }

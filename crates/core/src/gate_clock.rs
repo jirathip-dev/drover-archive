@@ -231,6 +231,9 @@ impl Runner for Clocked<'_> {
     fn sleep(&self, secs: u64) {
         self.r.sleep(secs);
     }
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        self.r.cpu_ticks()
+    }
     fn machine(&self) -> Option<&str> {
         self.r.machine()
     }

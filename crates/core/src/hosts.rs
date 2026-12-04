@@ -292,6 +292,9 @@ impl Runner for On<'_> {
     fn sleep(&self, secs: u64) {
         self.r.sleep(secs);
     }
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        self.r.cpu_ticks()
+    }
     fn shed(&self) -> Option<crate::shed::Shed> {
         let b = self.r.shed()?;
         let wire = if self.machine.is_some() {
@@ -564,6 +567,9 @@ impl Runner for Pass<'_> {
     fn recheck(&self) -> bool {
         self.reach_held()
     }
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        self.r.cpu_ticks()
+    }
     fn shed(&self) -> Option<crate::shed::Shed> {
         self.r.shed()
     }
@@ -650,7 +656,7 @@ pub fn survey(ctx: &Ctx, cfg: &Config, r: &dyn Runner, refresh: bool) -> BTreeMa
             if due && h.machine.is_some() && h.enabled {
                 s.health = health(ctx, cfg, &on, &tags(h, Some(&*s)), &s.home);
             }
-            let mut hs = host::sample(&on);
+            let mut hs = host::sample(ctx, &on);
             host::pace(&ctx.state, on.machine, &mut hs, ctx.now);
             (s.idle, s.mem, s.mem_total) = (hs.cpu_idle, hs.free_mem_gb, hs.mem_total_gb);
             ((s.disk, s.disk_total), s.swap) = (host::df(&on).unzip(), hs.swapout);
@@ -1007,7 +1013,7 @@ pub fn gate(ctx: &Ctx, cfg: &Config, on: &On) -> (Host, Option<(&'static str, St
     if let Some(why) = disk_low(ctx, cfg, on) {
         return (Host::default(), Some(("DISK_LOW", why)));
     }
-    let mut hs = host::sample(on);
+    let mut hs = host::sample(ctx, on);
     host::pace(&ctx.state, on.machine, &mut hs, ctx.now);
     if on.machine.is_none() {
         host::window(&ctx.state, &mut hs);
@@ -1777,7 +1783,7 @@ fn row(ts: u64, host: &str, s: &Seen, (lanes, procs): (usize, Option<[u64; 5]>))
 
 /// The fast step: this host's history row, a minute apart (remote hosts' rows come from `survey`); `procs`.
 pub fn sample(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event]) -> Result<()> {
-    let mut hs = host::sample(r);
+    let mut hs = host::sample(ctx, r);
     host::pace(&ctx.state, None, &mut hs, ctx.now);
     let s = Seen {
         idle: hs.cpu_idle,

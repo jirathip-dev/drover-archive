@@ -821,7 +821,7 @@ pub fn deliver(ctx: &Ctx, cfg: &Config, r: &dyn Runner, ask: &Event, msg: &str, 
     let live = all.iter().find(|a| a.in_dir("", dir) && a.name == agent);
     let pane = sp.and_then(|e| e.str("pane")).or_else(|| Some(live?.name.as_str()));
     let typed = |p| {
-        term::awake(on, agent)
+        term::awake(ctx, on, agent)
             .and_then(|()| term::prompt(on, agent, msg))
             .and_then(|_| term::keys(on, p, "Enter"))
     };

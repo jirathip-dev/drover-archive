@@ -150,7 +150,7 @@ impl<'a> Local<'a> {
             due
         };
         if due {
-            *lock(&self.0.host) = crate::host::sample(self.0.r.r);
+            *lock(&self.0.host) = crate::host::sample(self.0.ctx, self.0.r.r);
             self.0.r.sampled(now);
         }
         self.0.reread(now, due);

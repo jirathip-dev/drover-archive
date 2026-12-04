@@ -53,6 +53,7 @@ fn rows_are_appended_per_host_per_step() {
     let (r, cfg) = (fake(), Config::load(&c.config).unwrap());
     let bazzite = FakeShed::new();
     bazzite.lock().stats = common::fake_shed::load(80.0);
+    common::fake_shed::remote_idle("bazzite", 80.0);
     let over = OverSsh {
         f: &r,
         hosts: vec![("bazzite", &bazzite)],

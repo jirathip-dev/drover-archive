@@ -21,6 +21,7 @@ pub use pass::Pass;
 mod pickup;
 mod remote;
 pub(crate) mod retry;
+mod slot;
 pub use retry::{backoff, retrying};
 pub(crate) use retry::{failed_start, failures, same_run};
 use retry::{failed_to_start, stuck_start};
@@ -693,6 +694,9 @@ pub fn drive(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
         None => None,
     };
     let manual = asked == due::Run::Press;
+    let Some(_slot) = slot::wait(ctx, cfg, r, out, fleet, asked)? else {
+        return Ok(());
+    };
     let lock = format!("drive-{fleet}.lock");
     let _held = match KICK.get() {
         Some(_) => None,
@@ -705,11 +709,7 @@ pub fn drive(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     if !crate::reroot::drives(ctx, cfg, r, fleet, out) {
         return Ok(());
     }
-    let catchup = if KICK.get().is_some() {
-        0
-    } else {
-        cfg.limits.webhook_poll_minutes * 60
-    };
+    let catchup = KICK.get().map_or(cfg.limits.webhook_poll_minutes * 60, |_| 0);
     let was = (
         gh::FORCE.replace(KICK.get().is_some()),
         gh::CATCHUP.replace(catchup),
@@ -1203,7 +1203,7 @@ fn pass(
         let n = s.issue.to_string();
         let c = ["spawn", fleet, &n, role, "--supersede"];
         let woke = match pane {
-            Some(p) => crate::term::tell(&crate::hosts::On::of(r, sp), lane, p, &text).is_ok(),
+            Some(p) => crate::term::tell(ctx, &crate::hosts::On::of(r, sp), lane, p, &text).is_ok(),
             None => act(ctx, cfg, r, out, &ev, (fleet, None, "respawn"), &c)?.is_none(),
         };
         let d = json!({"agent": lane, "on": on, "respawn": !live});
@@ -1287,7 +1287,7 @@ fn pass(
         } else if job::planned(ctx, cfg, r, out, (s, w), &events)? {
         } else if w.who == "drive" && w.what == waiting::LESSON_PROMPT {
             let p = crate::jobs::prompt(cfg, &events, (fleet, s.issue));
-            let Some(sent) = tell(r, &events, &w.lane, &p) else {
+            let Some(sent) = tell(ctx, r, &events, &w.lane, &p) else {
                 continue;
             };
             writeln!(
@@ -1301,7 +1301,7 @@ fn pass(
                 &Event::new(ctx.now, fleet, Some(s.issue), "lesson-prompted", d),
             )?;
         } else if let Some((state, text)) = turn_prompt(&w.what).filter(|_| w.who == "drive") {
-            let Some(sent) = tell(r, &events, &w.lane, text).or((state != "working").then_some(false)) else {
+            let Some(sent) = tell(ctx, r, &events, &w.lane, text).or((state != "working").then_some(false)) else {
                 continue;
             };
             writeln!(
@@ -1651,11 +1651,11 @@ fn repro_refused(
     Ok(())
 }
 
-pub(crate) fn tell(r: &dyn Runner, events: &[Event], lane: &str, text: &str) -> Option<bool> {
+pub(crate) fn tell(ctx: &Ctx, r: &dyn Runner, events: &[Event], lane: &str, text: &str) -> Option<bool> {
     let sp = crate::events::last_spawn(events, lane);
     let pane = sp.and_then(|e| e.str("pane")).unwrap_or_default();
     let on = crate::hosts::On::of(r, sp);
-    crate::term::awake(&on, lane).ok()?;
+    crate::term::awake(ctx, &on, lane).ok()?;
     Some(crate::term::reply(&on, lane, pane, text).is_ok())
 }
 

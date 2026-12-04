@@ -28,7 +28,7 @@ pub(super) fn act(
     let on = crate::breaker::blame(events, &w.lane);
     match a {
         Act::Nudge(text) => {
-            let Some(sent) = super::tell(r, events, &w.lane, text) else {
+            let Some(sent) = super::tell(ctx, r, events, &w.lane, text) else {
                 return Ok(writeln!(
                     out,
                     "{fleet} #{n} stall nudge of {} waits: pane asleep",

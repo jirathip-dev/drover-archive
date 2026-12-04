@@ -58,7 +58,7 @@ fn fake(mini: u32, remote: u32) -> Fake {
 }
 
 fn two<'a>(f: &'a Fake, bazzite: &'a FakeShed) -> OverSsh<'a> {
-    bazzite.lock().stats = common::fake_shed::load(f64::from(LOAD.with(std::cell::Cell::get).1));
+    common::fake_shed::remote(bazzite, "bazzite", f64::from(LOAD.with(std::cell::Cell::get).1));
     OverSsh {
         f,
         hosts: vec![("bazzite", bazzite)],
@@ -107,11 +107,11 @@ fn placed_in(c: &drover::Ctx, r: &Fake, lane: (&str, u64, &str), force: Option<&
     let cfg = Config::load(&c.config).unwrap();
     let events = read(&c.state).unwrap();
     let (mini, bazzite) = (FakeShed::new(), FakeShed::new());
+    common::framed(c, "bazzite", f64::from(LOAD.with(std::cell::Cell::get).1));
     mini.lock().stats = common::fake_shed::load(f64::from(LOAD.with(std::cell::Cell::get).0));
     mini.lock().stats["cpus"] = json!(4);
-    mini.lock()
-        .procs
-        .insert("sendmeter-impl-9".into(), TREE.with(|t| t.borrow().clone()));
+    let tree = TREE.with(|t| t.borrow().clone());
+    mini.lock().procs.insert("sendmeter-impl-9".into(), tree);
     match place(c, &cfg, &mini.on(&two(r, &bazzite)), &events, lane, (force, &|_| None)) {
         Ok(p) => {
             let p = p.unwrap();

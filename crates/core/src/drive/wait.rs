@@ -84,7 +84,7 @@ pub(super) fn check(
     {
         return Ok(());
     }
-    let sent = super::tell(r, events, lane, &format!("continue: {on} cleared")).unwrap_or(false);
+    let sent = super::tell(ctx, r, events, lane, &format!("continue: {on} cleared")).unwrap_or(false);
     writeln!(out, "{} #{} wait cleared: {on}", s.fleet, s.issue)?;
     let d = json!({"agent": lane, "on": on, "sent": sent});
     let e = Event::new(ctx.now, &s.fleet, Some(s.issue), "wait-cleared", d).passive();
