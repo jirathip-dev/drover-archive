@@ -1,3 +1,4 @@
+pub mod cache;
 pub mod cmd;
 pub mod release;
 pub mod run;

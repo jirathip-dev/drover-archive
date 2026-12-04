@@ -30,7 +30,7 @@ while :; do
   n=$((n+1))
 done
 trap 'rm -rf "$c.lock"' EXIT
-mkdir -p "$c" || exit 1
+mkdir -p "$c" && touch "$c" || exit 1
 DROVER_CACHE="$c"; CARGO_TARGET_DIR="$c/target"; export DROVER_CACHE CARGO_TARGET_DIR
 "#;
 const AWAY_RUN: &str = r##"echo "# drover cache $c"

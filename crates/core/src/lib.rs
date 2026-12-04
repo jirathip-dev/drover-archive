@@ -20,6 +20,7 @@ pub mod callers;
 pub mod card;
 pub mod check;
 pub mod chore;
+pub mod clean;
 mod cli;
 pub mod clock;
 pub mod clone;

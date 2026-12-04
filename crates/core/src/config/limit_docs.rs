@@ -43,6 +43,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "over this many GB of lane build folders drive trims their unlocked profiles",
     ),
     (
+        "pipeline_cache_gb",
+        "over this many GB of local-forge pipeline caches housekeeping (and `clean --yes`) trims the least recently used keys, `-N` copies first; each repo/pipeline keeps its newest key and a running step's key stays",
+    ),
+    (
         "sweep_remote",
         "the scratch sweep runs on every enabled remote host too",
     ),

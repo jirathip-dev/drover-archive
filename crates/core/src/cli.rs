@@ -1941,10 +1941,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     let what = (None, lane.as_deref(), !crate::drive::in_act(), orphans, verbose);
                     check::clean_all(ctx, &cfg, r, out, fleet.as_deref(), what, yes)?;
                     if lane.is_none() {
-                        check::orphans(ctx, &cfg, out, orphans && yes)?;
-                        check::strays(ctx, &cfg, out, yes).and_then(|()| check::secrets_files(ctx, out, yes))?;
-                        check::remote_orphans(&cfg, r, out, (orphans && yes, yes))?;
-                        check::prune_all((ctx, &cfg, r), out, fleet.as_deref(), (!yes, verbose))?;
+                        crate::clean::host((ctx, &cfg, r), out, fleet.as_deref(), (orphans, yes, verbose))?;
                     }
                 }
                 Cmd::Reclaim { apply } => check::reclaim(ctx, &cfg, r, out, stdin, apply)?,

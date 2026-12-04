@@ -72,10 +72,11 @@ flowchart TD
     h3["hogs"] --> h4
     h4["backlog"] --> h5
     h5["trim"] --> h6
-    h6["jobs"] --> h7
-    h7["soak"] --> h8
-    h8["compact"] --> h9
-    h9["backup"]
+    h6["cache"] --> h7
+    h7["jobs"] --> h8
+    h8["soak"] --> h9
+    h9["compact"] --> h10
+    h10["backup"]
     d0["look, repair"] --> d1
     d1["closed issues"] --> d2
     d2["PR reads, gates, steps"] --> d3
@@ -94,6 +95,7 @@ flowchart TD
     h0 -.- k_idle_reap_minutes(["idle_reap_minutes = 10"])
     h0 -.- k_done_close_minutes(["done_close_minutes = 5"])
     h0 -.- k_idle_merged_minutes(["idle_merged_minutes = 15"])
+    h6 -.- k_pipeline_cache_gb(["pipeline_cache_gb = 20.0"])
     d0 -.- k_pass_max_secs(["pass_max_secs = 60"])
     d0 -.- k_pass_idle_secs(["pass_idle_secs = 300"])
     d0 -.- k_ssh_quick_secs(["ssh_quick_secs = 5"])
