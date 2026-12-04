@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 
+mod ci_red;
 mod deadline;
 mod fix;
 pub(crate) mod job;
@@ -26,6 +27,7 @@ use retry::{failed_to_start, stuck_start};
 pub mod due;
 mod stalled;
 mod undriven;
+pub(crate) mod wait;
 
 /// A fleet pass's steps in order (`drive-<fleet>.lock.step` names the running one, `pass-slow` the one its deadline hit) and the `[limits]` keys that time them.
 pub const STEPS: [(&str, &[&str]); 4] = [
@@ -91,7 +93,7 @@ fn gone(r: &dyn Runner, l: &crate::db::Lease, now: u64) -> bool {
     l.pid != 0 && l.host == crate::db::host() && !alive(r, &l.pid.to_string(), now.saturating_sub(l.at))
 }
 
-fn alive(r: &dyn Runner, pid: &str, age: u64) -> bool {
+pub(crate) fn alive(r: &dyn Runner, pid: &str, age: u64) -> bool {
     let up = |s: String| {
         let (d, hms) = s
             .trim()
@@ -771,6 +773,7 @@ fn one(
     let tally = remote::Tally(r, std::sync::Mutex::default());
     let r: &dyn Runner = &tally;
     ACTS.with_borrow_mut(BTreeMap::clear);
+    let _mirrors = KICK.get().is_none().then(crate::forge::mirror::Pass::begin);
     undriven::clear();
     ROOM.set((false, None));
     mark("closed issues");
@@ -782,12 +785,24 @@ fn one(
     }
     laps.lap("closed issues");
     mark("PR reads, gates, steps");
+    if KICK.get().is_none() {
+        failed(
+            crate::forge::checks::pass(ctx, cfg, r, out, name),
+            out,
+            name,
+            "local checks",
+        );
+    }
     let mut res = failed(
         lanes(ctx, cfg, r, out, name).and_then(|l| l.map_or(Ok(()), |s| pass(ctx, cfg, (r, seen), out, name, &s))),
         out,
         name,
         "PR reads, gates, steps",
     );
+    if KICK.get().is_none() {
+        let mirrors = crate::forge::mirror::pass(ctx, cfg, r, out, name);
+        res = res.or(failed(mirrors, out, name, "PR reads, gates, steps"));
+    }
     laps.lap("PR reads, gates, steps");
     mark("spawns");
     res = res.or(failed(starts(ctx, cfg, r, out, name), out, name, "spawns"));
@@ -1199,7 +1214,7 @@ fn pass(
     }
     let unread = design_handoffs(ctx, cfg, r, out, &agents, st.values().filter(|s| s.fleet == fleet))?;
     crate::stall::refused(ctx, cfg, r, out, &working(&ctx.state)?, fleet)?;
-    crate::respawn::pass(ctx, cfg, fleet)?;
+    crate::respawn::pass(ctx, cfg, r, fleet)?;
     silent(ctx, cfg, r, out, &agents, fleet)?;
     if let Err(e) = crate::hotspots::sync(ctx, cfg, r, fleet) {
         writeln!(out, "{fleet} hotspots: {e:#}")?;
@@ -1225,7 +1240,7 @@ fn pass(
     let verdict = |w: &Waiting| w.next_cmd.as_deref().is_some_and(|c| c.starts_with("drover verdict "));
     let merge = |w: &Waiting| w.next_cmd.as_deref().is_some_and(|c| c.starts_with("drover merge "));
     waits.sort_by_key(|(s, w)| (!verdict(w), !merge(w), !rev(w), conflicts.contains_key(&s.issue)));
-    let (mut updated, mut spawns_held): (bool, Code) = (false, None);
+    let (mut updated, mut spawns_held, mut targets): (bool, Code, _) = (false, None, BTreeMap::new());
     for (s, w) in waits
         .iter()
         .filter(|(s, w)| s.fleet == fleet && !s.done() && s.lane.as_ref() == Some(&w.lane))
@@ -1240,7 +1255,12 @@ fn pass(
         }
         let mut pr = gh::cached_pr(ctx, fleet, s.issue);
         crate::land::mark(ctx, Some(r), f, (fleet, s.issue), &events, &mut pr);
-        let ci = gh::ci(&gh::required(pr.at("statusCheckRollup"), f.checks(&pr)));
+        let cancel = gh::cancelled(ctx, cfg, r, out, (fleet, s.issue), &events, &pr)?;
+        let ci = if cancel {
+            "failed"
+        } else {
+            gh::ci(&gh::required(pr.at("statusCheckRollup"), f.checks(&pr)))
+        };
         let gone = gh::missing(ctx, None, cfg, (fleet, s.issue), &events, &pr).filter(|m| w.what.contains(m));
         let n = s.issue.to_string();
         if pr.at("state") == "OPEN" && !queue::serials(&events, f, fleet).is_empty() {
@@ -1303,11 +1323,17 @@ fn pass(
                 cfg,
                 Event::new(ctx.now, fleet, Some(s.issue), "needs-human", d),
             )?;
+        } else if let Some(t) = waiting::open_wait(&events, s).filter(|_| w.what.starts_with(waiting::WAITING_ON)) {
+            wait::check(ctx, cfg, r, out, (&events, &st, &mut targets), (s, &w.lane, t), &pr)?;
         } else if let Some(line) = crate::jobs::empty(cfg, &events, fleet, s.issue)
             .filter(|_| w.who == "drive" && w.what == waiting::LESSON_CLOSE)
         {
             crate::jobs::close(ctx, cfg, r, out, (fleet, s.issue), line)?;
         } else if pickup::stuck(ctx, cfg, out, f, (&events, &agents), (s, w))? {
+        } else if w.who == "drive" && w.next_cmd.is_none() && w.what.starts_with(waiting::CI_RED)
+            || cancel && w.who == "ci" && s.state != "ready"
+        {
+            ci_red::ci_red(ctx, cfg, (r, seen), out, (&events, &agents), s, (&pr, None, true))?;
         } else if w.who == "drive" {
             let gone = w.what.split_once(waiting::NO_PUSH);
             let ends =
@@ -1464,7 +1490,15 @@ fn pass(
             let d = json!({"why": w.what});
             append(&ctx.state, &Event::new(ctx.now, fleet, Some(s.issue), "no-action", d))?;
         } else if s.state == "ready" && (ci == "failed" || gone.is_some()) {
-            ci_red(ctx, cfg, (r, seen), out, (&events, &agents), s, (&pr, gone.as_deref()))?;
+            ci_red::ci_red(
+                ctx,
+                cfg,
+                (r, seen),
+                out,
+                (&events, &agents),
+                s,
+                (&pr, gone.as_deref(), false),
+            )?;
         } else if s.state == "ready" && ci == "pending" {
             gh::unstick(ctx, cfg, r, out, (fleet, s.issue), &events, &pr)?;
         }
@@ -1479,41 +1513,6 @@ fn pass(
         }
     }
     Ok(())
-}
-
-fn ci_red(
-    ctx: &Ctx,
-    cfg: &Config,
-    (r, seen): (&dyn Runner, &dyn Runner),
-    out: &mut dyn Write,
-    (events, agents): (&[Event], &[Session]),
-    s: &IssueState,
-    (pr, gone): (&Value, Option<&str>),
-) -> Result<()> {
-    let (fleet, n, f) = (s.fleet.as_str(), s.issue.to_string(), cfg.fleet(&s.fleet)?);
-    let head = pr.at("headRefOid").as_str().unwrap_or_default();
-    let file = state_dir(ctx).join(format!("ci-{fleet}-{n}.md"));
-    let body = match gone {
-        Some(m) => format!("FAIL\n\n{m} at {head}: no checks; fix the workflow.\n"),
-        None => match gh::final_red(ctx, cfg, r, out, (fleet, s.issue), events, pr)? {
-            Some(twice) => gh::findings(r, f, pr, head, &twice),
-            None => return Ok(()),
-        },
-    };
-    std::fs::write(&file, body)?;
-    let file = file.to_string_lossy();
-    let args = ["verdict", fleet, &n, "FAIL", "--sha", head, "--file", &file];
-    if act(ctx, cfg, r, out, events, (fleet, Some(s.issue), "ci-red"), &args)?.is_some() {
-        return Ok(());
-    }
-    let ev = working(&ctx.state)?;
-    let this = |x: &IssueState| x.fleet == fleet && x.issue == s.issue;
-    let row = waiting::scan_where(ctx, cfg, seen, (&ev, agents), false, this).pop();
-    let Some(c) = row.and_then(|x| x.1.next_cmd).filter(|c| c.ends_with(" --supersede")) else {
-        return Ok(());
-    };
-    let a: Vec<&str> = c.split_whitespace().skip(1).collect();
-    act(ctx, cfg, r, out, &ev, (fleet, Some(s.issue), "fix"), &a).map(drop)
 }
 
 fn no_proof(
@@ -1763,7 +1762,7 @@ fn handoff(
         let pr = gh::cached_pr(ctx, fleet, s.issue);
         let head = pr.at("headRefOid").as_str().unwrap_or_default();
         let building = matches!(s.state.split('(').next(), Some("impl" | "fix"));
-        if !building || pr.at("state") != "OPEN" || head.is_empty() {
+        if !building || pr.at("state") != "OPEN" || head.is_empty() || waiting::open_wait(ev, s).is_some() {
             continue;
         }
         let handed = ev
@@ -1878,16 +1877,16 @@ fn ext_closed(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, flee
         .collect();
     for b in refs {
         let Some((repo, n)) = b.rsplit_once('#') else { continue };
-        let repo = match cfg.fleet.get(repo) {
-            Some(f) => &f.repo,
-            None => repo,
+        let tracker = match cfg.fleet.get(repo) {
+            Some(f) => f.tracker(ctx, r),
+            None => crate::tracker::for_repo(r, repo),
         };
         let p = gh::cache_path(ctx, "blocker", &b.replace(['/', '#'], "-"), 0);
         let ts = crate::usage::load::<Value>(&p).and_then(|c| c.at("ts").as_u64());
         if ts.is_some_and(|t| !crate::clock::reached(ctx.now, t + 300, "blocker")) {
             continue;
         }
-        let v = crate::runner::json(r, "gh", &["issue", "view", n, "-R", repo, "--json", "state"]);
+        let v = tracker.view(n, "state");
         gh::store(&p, &json!({"ts": ctx.now}))?;
         if v.is_ok_and(|v| v.at("state") == "CLOSED") {
             writeln!(out, "{fleet}: blocker {b} closed")?;

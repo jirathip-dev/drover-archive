@@ -27,7 +27,7 @@ The job, one pass over one target (the live install over every host; the staging
 
 ```rust
 let head = head(r, f, t.branch)?;
-let found = release::find(r, &f.repo, t.branch, &head);
+let found = release::find(f.forge(r).as_ref(), t.branch, &head);
 let mut members = members(ctx, cfg, r, &t);
 if let Found::Release(rel) = &found {
     for m in members.iter_mut().filter(|m| m.needs(&head)) {

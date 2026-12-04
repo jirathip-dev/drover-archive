@@ -28,10 +28,7 @@ fn ev(c: &drover::Ctx, ts: u64, kind: &str, d: Value) {
 
 fn fake(level: &str) -> Fake {
     Fake::default()
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", &format!("{level}\n"))
-        .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
+        .pressure(&format!("{level}\n"))
         .reply("gh issue view 12", r#"{"title":"t","body":"b"}"#)
         .reply("gh pr view issue-12", "")
         .reply("git -C", "")
@@ -40,13 +37,7 @@ fn fake(level: &str) -> Fake {
 }
 
 fn low_mem(level: &str) -> Fake {
-    let vm = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 16384.\n\
-        Pages inactive: 16384.\nSwapouts: 100.\n";
-    let low = Fake::default().reply("vm_stat", vm);
-    Fake {
-        replies: [low.replies, fake(level).replies].concat(),
-        ..Default::default()
-    }
+    fake(level).free_mb(512)
 }
 
 fn spawns(c: &drover::Ctx) -> usize {

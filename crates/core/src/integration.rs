@@ -38,7 +38,7 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: &Arg
     match a.of {
         Of::Gate => check(ctx, cfg, r, out, &a.fleet),
         Of::Flaky => crate::health::flaky(ctx, cfg, r, out, &a.fleet),
-        Of::Nightly => crate::health::nightly(cfg, r, out, &a.fleet),
+        Of::Nightly => crate::health::nightly(ctx, cfg, r, out, &a.fleet),
     }
 }
 

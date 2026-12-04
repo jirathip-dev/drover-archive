@@ -1,3 +1,4 @@
+use crate::forge::Forge;
 use crate::runner::{argv, Runner};
 use anyhow::{bail, Result};
 use std::collections::BTreeMap;
@@ -16,9 +17,19 @@ pub enum Found {
     Missing(String),
 }
 
-/// One host's download: the asset's public URL and its expected sha256.
+/// Where a host gets an asset, as the fleet's forge gives it: a public URL (GitHub), a file on this host (a local
+/// forge's releases folder, on the main host), or a shell command printing it (another host: `ssh <main-host> cat …`,
+/// the same ssh its `forge_url` takes).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    Url(String),
+    File(String),
+    Command(String),
+}
+
+/// One host's download: where it comes from and its expected sha256.
 pub struct Asset {
-    pub url: String,
+    pub from: Source,
     pub sha256: String,
 }
 
@@ -62,17 +73,17 @@ pub fn tag(branch: &str, sha: &str) -> String {
     }
 }
 
-/// The release of `sha` on `branch` in `repo`, read from its `SHA256SUMS` by one `gh release download`.
-pub fn find(r: &dyn Runner, repo: &str, branch: &str, sha: &str) -> Found {
+/// The release of `sha` on `branch` in `forge`, read from its `SHA256SUMS` by one download.
+pub fn find(forge: &dyn Forge, branch: &str, sha: &str) -> Found {
     let tag = tag(branch, sha);
-    let args = ["release", "download", &tag, "-R", repo, "-p", "SHA256SUMS", "-O", "-"];
-    let o = match r.run("gh", &argv(&args)) {
-        Ok(o) if o.code == 0 => o,
-        Ok(o) => return Found::Missing(format!("no release {tag}: {}", o.stderr.trim())),
-        Err(e) => return Found::Missing(format!("no release {tag}: {e:#}")),
+    let stdout = match forge.release_sums(&tag) {
+        Ok(o) => o,
+        Err(e) => match e.downcast_ref::<crate::runner::Failed>() {
+            Some(f) => return Found::Missing(format!("no release {tag}: {}", f.stderr)),
+            None => return Found::Missing(format!("no release {tag}: {e:#}")),
+        },
     };
-    let sums: BTreeMap<String, String> = o
-        .stdout
+    let sums: BTreeMap<String, String> = stdout
         .lines()
         .filter_map(|l| {
             let (h, n) = l.split_once(char::is_whitespace)?;
@@ -89,31 +100,14 @@ pub fn find(r: &dyn Runner, repo: &str, branch: &str, sha: &str) -> Found {
     })
 }
 
-/// The release workflow's first error annotation on `sha` in `repo`: the job that logged it and its message.
-pub fn failure(r: &dyn Runner, repo: &str, sha: &str) -> Option<(String, String)> {
-    let gh = |args: &[&str]| -> Option<serde_json::Value> {
-        let o = r.run("gh", &argv(args)).ok().filter(|o| o.code == 0)?;
-        serde_json::from_str(&o.stdout).ok()
-    };
-    let runs = gh(&[
-        "run",
-        "list",
-        "-R",
-        repo,
-        "-w",
-        "release.yml",
-        "-c",
-        sha,
-        "--json",
-        "databaseId",
-        "-L",
-        "1",
-    ])?;
+/// The release workflow's first error annotation on `sha` in `forge`: the job that logged it and its message.
+pub fn failure(forge: &dyn Forge, sha: &str) -> Option<(String, String)> {
+    let runs = forge.workflow_run("release.yml", sha).ok()?;
     let id = runs.get(0)?.get("databaseId")?.as_u64()?.to_string();
-    let jobs = gh(&["run", "view", &id, "-R", repo, "--json", "jobs"])?;
+    let jobs = forge.run_view(&id, "jobs").ok()?;
     jobs.get("jobs")?.as_array()?.iter().find_map(|j| {
         let job = j.get("databaseId")?.as_u64()?;
-        let notes = gh(&["api", &format!("repos/{repo}/check-runs/{job}/annotations")])?;
+        let notes = forge.annotations(&job.to_string()).ok()?;
         let first = notes.as_array()?.iter().find(|a| a["annotation_level"] == "failure")?;
         Some((
             j.get("name")?.as_str()?.to_string(),
@@ -123,8 +117,20 @@ pub fn failure(r: &dyn Runner, repo: &str, sha: &str) -> Option<(String, String)
 }
 
 impl Release {
-    /// The asset for a host with probed `tags` (`os:macos` + `arch:arm64`, or `os:linux` + `arch:x86_64`).
-    pub fn asset(&self, repo: &str, tags: &[String]) -> Option<Asset> {
+    /// The asset for a host with probed `tags` (`os:macos` + `arch:arm64`, or `os:linux` + `arch:x86_64`), from
+    /// where `forge` serves it.
+    pub fn asset(&self, forge: &dyn Forge, tags: &[String]) -> Result<Asset, Unstaged> {
+        let none = || Unstaged::NoAsset(tags.join(","));
+        let name = Self::name(tags).ok_or_else(none)?;
+        let sha256 = self.sums.get(&name).ok_or_else(none)?.clone();
+        let from = forge
+            .release_asset(&self.tag, &name)
+            .map_err(|e| Unstaged::Download(format!("{e:#}")))?;
+        Ok(Asset { from, sha256 })
+    }
+
+    /// The asset name for a host with `tags`: `drover-<triple>`.
+    fn name(tags: &[String]) -> Option<String> {
         let has = |t: &str| tags.iter().any(|x| x == t);
         let triple = match (
             has("os:macos") && has("arch:arm64"),
@@ -134,11 +140,7 @@ impl Release {
             (_, true) => "x86_64-unknown-linux-gnu",
             _ => return None,
         };
-        let name = format!("drover-{triple}");
-        Some(Asset {
-            url: format!("https://github.com/{repo}/releases/download/{}/{name}", self.tag),
-            sha256: self.sums.get(&name)?.clone(),
-        })
+        Some(format!("drover-{triple}"))
     }
 }
 
@@ -173,13 +175,32 @@ pub fn signed(on: &dyn Runner, exe: &str) -> bool {
         .is_ok_and(|o| o.code == 0)
 }
 
-/// The shell line that downloads `a` to `exe.new`, checks its sha256 and prints its `--version` (exit 3: download, 4: checksum).
+/// Asset `name` of GitHub release `tag` in `repo` (`owner/name`): its public download URL.
+pub fn github_url(repo: &str, tag: &str, name: &str) -> String {
+    format!("https://github.com/{repo}/releases/download/{tag}/{name}")
+}
+
+fn quoted(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// The shell words that write `from` to `$p`.
+fn fetch(from: &Source) -> String {
+    match from {
+        Source::Url(u) => format!("curl -fsSL --retry 2 -o \"$p\" {}", quoted(u)),
+        Source::File(f) => format!("cp {} \"$p\"", quoted(f)),
+        Source::Command(c) => format!("{c} > \"$p\""),
+    }
+}
+
+/// The shell line that fetches `a` to `exe.new`, checks its sha256 and prints its `--version` (exit 3: download, 4: checksum).
 pub fn stage_line(a: &Asset, exe: &str) -> String {
     format!(
-        "( n='{exe}.new'; p=\"$n.part\"; mkdir -p \"$(dirname \"$n\")\" && rm -f \"$p\" && curl -fsSL --retry 2 -o \"$p\" '{}' || \
+        "( n='{exe}.new'; p=\"$n.part\"; mkdir -p \"$(dirname \"$n\")\" && rm -f \"$p\" && {} || \
 {{ rm -f \"$p\"; exit 3; }}; s=$(sha256sum \"$p\" 2>/dev/null || shasum -a 256 \"$p\") || exit 3; \
 [ \"${{s%% *}}\" = '{}' ] || {{ rm -f \"$p\"; exit 4; }}; chmod 755 \"$p\" && mv -f \"$p\" \"$n\" && \"$n\" --version )",
-        a.url, a.sha256
+        fetch(&a.from),
+        a.sha256
     )
 }
 
@@ -236,13 +257,15 @@ pub fn repo() -> &'static str {
 /// The check and the install line that put this build at `exe` on a host with `tags`: its main release, else its staging one.
 pub fn install_lines(r: &dyn Runner, exe: &str, tags: &[String]) -> (String, String) {
     let check = format!("[ \"$('{exe}' --version)\" = 'drover {}' ]", crate::VERSION);
-    let found = match find(r, repo(), "main", crate::SHA) {
-        Found::Missing(_) => find(r, repo(), "staging", crate::SHA),
+    let forge = crate::forge::for_repo(r, repo());
+    let found = match find(forge.as_ref(), "main", crate::SHA) {
+        Found::Missing(_) => find(forge.as_ref(), "staging", crate::SHA),
         f @ Found::Release(_) => f,
     };
     let install = match &found {
         Found::Release(rel) => rel
-            .asset(repo(), tags)
+            .asset(forge.as_ref(), tags)
+            .ok()
             .map(|a| format!("{} && {}", stage_line(&a, exe), swap_line(exe))),
         Found::Missing(w) => Some(format!("echo '{}' >&2; false", w.replace('\'', ""))),
     };

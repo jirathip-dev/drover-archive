@@ -18,7 +18,7 @@
 
 | Module | May call | Never |
 |---|---|---|
-| `epic` | `events` (read, fold, `emit`, the new `emit_once`), `queue::replay` (is a child queued), `gh` (spec, cached title), `hygiene::args`, the runner for `gh issue comment` and `gh issue close` | `spawn`, `drive`, `gate`, `waiting`, `thread`: an epic starts nothing and decides nothing about a lane |
+| `epic` | `events` (read, fold, `emit`, the new `emit_once`), `queue::replay` (is a child queued), `gh` (spec, cached title), `hygiene::fields`, the fleet's `Tracker` for the issue comment and close | `spawn`, `drive`, `gate`, `waiting`, `thread`: an epic starts nothing and decides nothing about a lane |
 | `cli` | `epic::change` for the verb; `epic::check`, then the queue event, then `epic::change` for `queue add --epic`; `epic::is_parent` to refuse `queue add` of a parent | |
 | `spawn::plan` | `epic::is_parent` (beside its `MERGED` refusal) | |
 | `gate::merged` | `epic::settle`, last, after the issue's own comment and close; its error is printed, never returned | reading epic membership itself |

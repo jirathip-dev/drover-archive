@@ -56,10 +56,7 @@ fn fake(pressure: &str) -> Fake {
         "statusCheckRollup": []});
     Fake::default()
         .reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", pressure)
-        .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
+        .pressure(pressure)
         .reply("gh issue view", r#"{"title":"t","body":"b"}"#)
         .reply("gh pr view", &pr.to_string())
 }

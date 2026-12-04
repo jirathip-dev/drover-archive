@@ -1,7 +1,7 @@
 use crate::config::Config;
 use crate::events::{append, fold, open_asks, working, Event, Json};
 use crate::gate::refused;
-use crate::runner::{argv, json, ok, Runner};
+use crate::runner::{argv, Runner};
 use crate::Ctx;
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
@@ -173,12 +173,7 @@ pub(crate) fn protected(
 }
 
 fn unprotected(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64)) -> Result<Value> {
-    let repo = &cfg.fleet(fleet)?.repo;
-    let issue = json(
-        r,
-        "gh",
-        &["issue", "view", &n.to_string(), "-R", repo, "--json", "body,labels"],
-    )?;
+    let issue = cfg.fleet(fleet)?.tracker(ctx, r).view(&n.to_string(), "body,labels")?;
     match protected(ctx, cfg, r, (fleet, n), &issue)? {
         Some(w) => refused("PROTECTED", format!("{fleet}#{n} {w}: triage never touches it")),
         None => Ok(issue),
@@ -231,27 +226,10 @@ pub fn close(
     let f = cfg.fleet(fleet)?;
     let url = link(r, f, why, evidence)?;
     unprotected(ctx, cfg, r, (fleet, n))?;
-    let undo = format!("gh issue reopen {n} -R {}", f.repo);
+    let undo = f.tracker(ctx, r).command("reopen", n, "");
     let text = format!("triage: {why}: {url}\n\nUndo: `{undo}`");
     let reason = if why == "done" { "completed" } else { "not planned" };
-    let a = [
-        "issue",
-        "close",
-        &n.to_string(),
-        "-R",
-        &f.repo,
-        "--reason",
-        reason,
-        "--comment",
-        &text,
-    ];
-    ok(r, "gh", &a)?;
-    let events = working(&ctx.state)?;
-    let queued = (crate::queue::view(&events, &fold(&events), fleet).iter()).any(|i| i.issue == n);
-    if queued {
-        let rm = crate::queue::op("rm", &[n], false, None, None, None);
-        writeln!(out, "{}", crate::queue_change(ctx, cfg, fleet, rm, Some("triage"))?)?;
-    }
+    let queued = shut(ctx, cfg, r, out, (fleet, n), (reason, &text), "triage")?;
     log(
         ctx,
         fleet,
@@ -259,6 +237,86 @@ pub fn close(
         json!({"target": n, "why": why, "evidence": url, "undo": undo, "dequeued": queued}),
     )?;
     Ok(writeln!(out, "closed {fleet}#{n}: {why}: {url}")?)
+}
+
+fn shut(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (fleet, n): (&str, u64),
+    (reason, text): (&str, &str),
+    by: &str,
+) -> Result<bool> {
+    cfg.fleet(fleet)?.tracker(ctx, r).close(n, Some(reason), Some(text))?;
+    let events = working(&ctx.state)?;
+    let queued = (crate::queue::view(&events, &fold(&events), fleet).iter()).any(|i| i.issue == n);
+    if queued {
+        let rm = crate::queue::op("rm", &[n], false, None, None, None);
+        writeln!(out, "{}", crate::queue_change(ctx, cfg, fleet, rm, Some(by))?)?;
+    }
+    Ok(queued)
+}
+
+/// `drover done --no-change <why> --dup <ref>`: the issue's own impl lane closes it as already fixed by `#N` (merged or closed) or a sha on integration.
+pub fn dup(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (fleet, n): (&str, u64),
+    (why, evidence): (&str, &str),
+) -> Result<()> {
+    const REF: &str = "--dup is `#N` or a commit sha on the integration branch";
+    let f = cfg.fleet(fleet)?;
+    let lane = crate::config::env("DROVER_LANE").unwrap_or_default();
+    let mut it = lane.splitn(3, ':');
+    let own = it.next() == Some(fleet) && it.next().and_then(|i| i.parse().ok()) == Some(n);
+    if !own || it.next().is_none_or(|role| f.family(role) != "impl") {
+        return refused(
+            "BAD_VALUE",
+            format!("--dup is {fleet}#{n}'s own impl lane's; DROVER_LANE is `{lane}`"),
+        );
+    }
+    let why = why.trim();
+    if why.is_empty() {
+        return refused("BAD_VALUE", "--no-change names why the issue is already fixed");
+    }
+    let e = evidence.trim();
+    let url = match e.strip_prefix('#').map(str::parse::<u64>) {
+        Some(Ok(m)) if m == n => return refused("BAD_VALUE", format!("--dup #{n} is the issue itself")),
+        Some(Ok(m)) => {
+            let v = f.tracker(ctx, r).rest(m)?;
+            let pr = v.at("pull_request");
+            if v.at("state") != "closed" || !pr.is_null() && pr.at("merged_at").is_null() {
+                let what = if pr.is_null() {
+                    "an open issue"
+                } else {
+                    "an unmerged PR"
+                };
+                return refused(
+                    "NOT_ON_INTEGRATION",
+                    format!("#{m} is {what}: nothing fixed it on integration"),
+                );
+            }
+            link(r, f, "duplicate", e)?
+        }
+        Some(Err(_)) => return refused("BAD_VALUE", REF),
+        None if e.starts_with("https://") => return refused("BAD_VALUE", REF),
+        None => link(r, f, "done", e)?,
+    };
+    let st = fold(&working(&ctx.state)?).remove(&(fleet.to_string(), n));
+    let branch = crate::gate::branch_of(st.as_ref(), n);
+    if crate::gh::pr(ctx, r, f, (fleet, n), &branch, ctx.now)?.at("state") == "OPEN" {
+        let msg = format!("{fleet}#{n} has an open PR: close it first, or end with `drover turn done`");
+        return refused("PROTECTED", msg);
+    }
+    let undo = f.tracker(ctx, r).command("reopen", n, "");
+    let text = format!("already fixed: {url}\n\n{why}\n\nUndo: `{undo}`");
+    let queued = shut(ctx, cfg, r, out, (fleet, n), ("not planned", &text), &lane)?;
+    let d = json!({"why": why, "evidence": url, "by": lane, "undo": undo, "dequeued": queued});
+    crate::events::emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "closed-dup", d))?;
+    Ok(writeln!(out, "closed {fleet}#{n}: already fixed: {url}")?)
 }
 
 /// `drover triage fold`: an unprotected issue's body becomes `## Spec (current)` (the `spec` file) over its old text in a `<details>` block; `NOTHING_TO_FOLD` without amendments.
@@ -282,14 +340,7 @@ pub fn fold_spec(
         return refused("NOTHING_TO_FOLD", format!("{fleet}#{n} has no `## Amendments` to fold"));
     }
     let body = folded(spec.trim(), old, "triage", ctx.now);
-    let repo = &cfg.fleet(fleet)?.repo;
-    crate::hygiene::gh(
-        ctx,
-        r,
-        cfg,
-        fleet,
-        &["issue", "edit", &n.to_string(), "-R", repo, "--body", &body],
-    )?;
+    crate::hygiene::amend(ctx, r, cfg, fleet, n, &body)?;
     let undo = "its earlier text is in the folded block";
     log(
         ctx,
@@ -322,13 +373,9 @@ fn labeled(
     mut d: Value,
 ) -> Result<()> {
     unprotected(ctx, cfg, r, (fleet, n))?;
-    let (repo, l) = (&cfg.fleet(fleet)?.repo, labels.join(","));
-    ok(
-        r,
-        "gh",
-        &["issue", "edit", &n.to_string(), "-R", repo, "--add-label", &l],
-    )?;
-    let undo = format!("gh issue edit {n} -R {repo} --remove-label {l}");
+    let (f, l) = (cfg.fleet(fleet)?, labels.join(","));
+    f.tracker(ctx, r).label(n, &l)?;
+    let undo = f.tracker(ctx, r).command("edit", n, &format!("--remove-label {l}"));
     d.put("target", json!(n))
         .put("labels", json!(labels))
         .put("undo", json!(undo));
@@ -338,19 +385,7 @@ fn labeled(
 
 fn orphans(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result<Vec<(u64, u64)>> {
     let f = cfg.fleet(fleet)?;
-    let a = [
-        "issue",
-        "list",
-        "-R",
-        &f.repo,
-        "--state",
-        "open",
-        "--limit",
-        "1000",
-        "--json",
-        "number,body,labels",
-    ];
-    let open = json(r, "gh", &a)?;
+    let open = f.tracker(ctx, r).list("open", "number,body,labels")?;
     let stale = |i: &Value| (i.at("labels").as_array().into_iter().flatten()).any(|l| l.at("name") == "stale?");
     let rooted: Vec<(u64, u64)> = (open.as_array().into_iter().flatten().filter(|i| !stale(i)))
         .filter_map(|i| {
@@ -430,15 +465,9 @@ pub fn docs(
          README's top (intent) section.\n\n{}\n",
         items.join("\n")
     );
-    let url = crate::hygiene::gh(
-        ctx,
-        r,
-        cfg,
-        fleet,
-        &["issue", "create", "-R", &f.repo, "--title", &title, "--body", &body],
-    )?;
+    let url = crate::hygiene::file(ctx, r, cfg, fleet, (&title, &body))?;
     let n: u64 = (url.trim().rsplit('/').next().and_then(|n| n.parse().ok())).context("gh issue create: no number")?;
-    let undo = format!("gh issue close {n} -R {}", f.repo);
+    let undo = f.tracker(ctx, r).command("close", n, "");
     log(
         ctx,
         fleet,

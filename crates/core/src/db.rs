@@ -33,6 +33,28 @@ CREATE TABLE IF NOT EXISTS pulses (key TEXT PRIMARY KEY, seq INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS asks (seq INTEGER PRIMARY KEY, fleet TEXT NOT NULL, id TEXT, issue INTEGER, agent TEXT,
     twin TEXT, json TEXT NOT NULL, rank INTEGER, closed TEXT, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS asks_twin ON asks (twin);
+CREATE TABLE IF NOT EXISTS issues (fleet TEXT NOT NULL, number INTEGER NOT NULL, title TEXT NOT NULL,
+    body TEXT NOT NULL, state TEXT NOT NULL, reason TEXT, labels TEXT NOT NULL, created INTEGER NOT NULL,
+    updated INTEGER NOT NULL, rev INTEGER NOT NULL, closed INTEGER, PRIMARY KEY (fleet, number));
+CREATE TABLE IF NOT EXISTS issue_comments (id INTEGER PRIMARY KEY, fleet TEXT NOT NULL, number INTEGER NOT NULL,
+    author TEXT NOT NULL, association TEXT NOT NULL, body TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS issue_comments_issue ON issue_comments (fleet, number);
+CREATE TABLE IF NOT EXISTS prs (fleet TEXT NOT NULL, number INTEGER NOT NULL, issue INTEGER, branch TEXT NOT NULL,
+    base TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, head_sha TEXT NOT NULL, state TEXT NOT NULL,
+    labels TEXT NOT NULL DEFAULT '[]', merge_sha TEXT, mergeable TEXT, mergeable_at TEXT, created INTEGER NOT NULL,
+    updated INTEGER NOT NULL, merged INTEGER, closed INTEGER, PRIMARY KEY (fleet, number));
+CREATE INDEX IF NOT EXISTS prs_branch ON prs (fleet, branch);
+CREATE TABLE IF NOT EXISTS statuses (fleet TEXT NOT NULL, head_sha TEXT NOT NULL, context TEXT NOT NULL,
+    state TEXT NOT NULL, text TEXT NOT NULL, url TEXT, at INTEGER NOT NULL, PRIMARY KEY (fleet, head_sha, context));
+CREATE TABLE IF NOT EXISTS pipeline_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, fleet TEXT NOT NULL,
+    pipeline TEXT NOT NULL, trig TEXT NOT NULL, sha TEXT NOT NULL, at_ref TEXT NOT NULL DEFAULT '', state TEXT NOT NULL,
+    queued_at INTEGER NOT NULL, started_at INTEGER, finished_at INTEGER, host TEXT, pid INTEGER NOT NULL DEFAULT 0,
+    attempt INTEGER NOT NULL DEFAULT 0, resolved INTEGER NOT NULL DEFAULT 0, why TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS pipeline_runs_state ON pipeline_runs (fleet, state);
+CREATE INDEX IF NOT EXISTS pipeline_runs_sha ON pipeline_runs (fleet, pipeline, sha);
+CREATE TABLE IF NOT EXISTS pipeline_steps (run_id INTEGER NOT NULL, idx INTEGER NOT NULL, name TEXT NOT NULL,
+    state TEXT NOT NULL, exit_code INTEGER, log_path TEXT NOT NULL, kept_dir TEXT NOT NULL, started_at INTEGER,
+    finished_at INTEGER, approved INTEGER NOT NULL DEFAULT 0, card TEXT, spec TEXT NOT NULL, PRIMARY KEY (run_id, idx));
 CREATE INDEX IF NOT EXISTS events_started ON events (json_extract(json, '$.agent'), json_extract(json, '$.pane'))
     WHERE type = 'spawn-started';
 CREATE INDEX IF NOT EXISTS events_action ON events (json_extract(json, '$.action_id'))
@@ -46,6 +68,20 @@ ALTER TABLE lanes ADD COLUMN agent TEXT;";
 const LANE_KEYS: &str = "CREATE INDEX IF NOT EXISTS lanes_issue ON lanes (issue, fleet);
 CREATE INDEX IF NOT EXISTS lanes_agent ON lanes (agent);
 DROP INDEX events_issue; CREATE INDEX events_issue ON events (fleet, issue, type);";
+
+const CHECKS_TO_RUNS: &str = "
+INSERT INTO pipeline_runs (fleet, pipeline, trig, sha, at_ref, state, queued_at, started_at, finished_at, host, pid,
+    resolved)
+SELECT fleet, 'check', 'head', head_sha, '', CASE WHEN state IN ('queued', 'running') THEN 'queued' ELSE state END,
+    queued_at, CASE WHEN state IN ('queued', 'running') THEN NULL ELSE started_at END, finished_at, host, 0,
+    state NOT IN ('queued', 'running')
+FROM checks ORDER BY queued_at;
+INSERT INTO pipeline_steps (run_id, idx, name, state, log_path, kept_dir, started_at, finished_at, spec)
+SELECT r.id, 0, c.name, c.state, c.log_path, substr(c.log_path, 1, length(c.log_path) - 4) || '.files', c.started_at,
+    c.finished_at, json_object('name', c.name, 'run', '')
+FROM checks c JOIN pipeline_runs r ON r.fleet = c.fleet AND r.sha = c.head_sha AND r.pipeline = 'check'
+WHERE c.state NOT IN ('queued', 'running');
+DROP TABLE checks;";
 
 pub fn file(state: &Path) -> PathBuf {
     SCRATCH
@@ -188,6 +224,31 @@ fn upgrade(c: &mut Connection, state: &Path) -> Result<()> {
         tx.pragma_update(None, "user_version", 5)?;
         tx.commit()?;
     }
+    if version(c)? < 6 {
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let q = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'checks'";
+        if tx.query_row(q, [], |r| r.get::<_, u64>(0))? == 1 {
+            tx.execute_batch(CHECKS_TO_RUNS)?;
+        }
+        tx.pragma_update(None, "user_version", 6)?;
+        tx.commit()?;
+    }
+    if version(c)? < 7 {
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for (col, ty) in [
+            ("tree", "TEXT NOT NULL DEFAULT ''"),
+            ("spec_id", "TEXT NOT NULL DEFAULT ''"),
+            ("reused_from", "INTEGER"),
+        ] {
+            let q = "SELECT COUNT(*) FROM pragma_table_info('pipeline_runs') WHERE name = ?1";
+            if tx.query_row(q, [col], |r| r.get::<_, u64>(0))? == 0 {
+                tx.execute_batch(&format!("ALTER TABLE pipeline_runs ADD COLUMN {col} {ty}"))?;
+            }
+        }
+        tx.execute_batch("CREATE INDEX IF NOT EXISTS pipeline_runs_tree ON pipeline_runs (fleet, pipeline, tree)")?;
+        tx.pragma_update(None, "user_version", 7)?;
+        tx.commit()?;
+    }
     Ok(())
 }
 
@@ -315,7 +376,9 @@ fn project_ask(c: &Connection, e: &Event) -> Result<()> {
     let went_on = issue.clone().filter(|_| events::went_on(&e.kind));
     let (col, key, floor) = match e.kind.as_str() {
         "decision" | "ask-withdrawn" | "ask-delivered" | "ask-failed" | "ask-expired" => ("id", text("id"), 0),
-        "merged" | "closed" | "closed-other" | "clean" if issue.is_some() => ("issue", issue.unwrap_or(Sql::Null), 5),
+        "merged" | "closed" | "closed-other" | "closed-dup" | "clean" if issue.is_some() => {
+            ("issue", issue.unwrap_or(Sql::Null), 5)
+        }
         "spawn" | "lane-killed" => ("agent", text("agent"), 7),
         _ if went_on.is_some() => ("issue", went_on.clone().unwrap_or(Sql::Null), 7),
         _ => return Ok(()),
@@ -744,6 +807,12 @@ pub fn rename_fleet(
         }
         let q = "UPDATE lanes SET fleet = ?2, json = json_set(json, '$.fleet', ?2) WHERE fleet = ?1";
         tx.execute(q, params![old, new])?;
+        for t in ["issues", "issue_comments", "prs", "statuses", "pipeline_runs"] {
+            tx.execute(
+                &format!("UPDATE {t} SET fleet = ?2 WHERE fleet = ?1"),
+                params![old, new],
+            )?;
+        }
         pulses_in(&tx)?;
         tx.execute("DELETE FROM snapshot WHERE key IN ('states', 'board', 'fold')", [])?;
         tx.execute(
@@ -911,6 +980,11 @@ pub fn view(state: &Path) -> Result<(Vec<crate::link::view::HostSeen>, Rows)> {
         let lanes = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok((hosts, lanes.collect::<rusqlite::Result<Vec<_>>>()?))
     })
+}
+
+/// `f` on `state`'s database (made if missing): the local tracker's `issues` and `issue_comments` rows, the local forge's `prs` and `statuses`, pipelines' runs and steps.
+pub(crate) fn tracker<T>(state: &Path, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
+    with(state, true, None, |c| f(c).map(Some))?.context("state.db did not open")
 }
 
 /// A snapshot row (`board`'s reads).

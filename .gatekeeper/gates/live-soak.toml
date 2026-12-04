@@ -1,0 +1,11 @@
+about = "serve's /live stream and host sampler end to end, nightly (#1575): its real-time tests wait fixed windows to prove nothing else arrives, so they leave the 2 s pull request budget"
+fix = "fix the stream or sampler behaviour the failing live.rs test names"
+budget_secs = 600
+leg = "release"
+when = "nightly"
+setup = ["rust", "node"]
+needs = ["quiet-host"]
+paths = ["crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "assets/**", "demo/**", "web/dist/**"]
+run = '''
+{tool:cargo-nextest} nextest run --locked --no-fail-fast -p drover --test live --test-threads 1 --no-capture
+'''

@@ -10,8 +10,14 @@ with `NO_HOST: <host>: unhealthy: <reason>`. The checks, each with its fix:
   that fleet's lanes off the host; placement moves them to the next host. Fix: add the host's SSH key to GitHub
   and run `git config --global url.git@github.com:.insteadOf https://github.com/` there.
 - **gh** and **claude**: `gh auth status` and `claude auth status` succeed in a login shell on the host
-  (`sh -lc`). Lanes there need `gh` for their PRs, so `gh` logged out is
-  a red host problem. Fix: `ssh <host> gh auth login` for gh; for claude, log in from a terminal there.
+  (`sh -lc`). Lanes there need `gh` only for a GitHub-forge fleet's PRs, so `gh` is checked only on a host that
+  takes one, and logged out keeps that fleet's lanes off it; a `forge = "local"` fleet's lanes need no gh there,
+  even with `tracker = "gh"` (the brief is read on the main host at spawn). Fix: `ssh <host> gh auth login` for
+  gh; for claude, log in from a terminal there.
+
+The main host's own `✗ gh — auth status` row (`drover doctor`) shows when any fleet has `tracker = "gh"` or
+`forge = "github"`, and so does each such fleet's `gh <fleet> — read <repo>` row; a fleet with a local tracker and
+a local forge needs no gh anywhere.
 - **drover**: `drover --version` there prints the same version and git sha as on the main host. A mismatch is
   a warning (amber), not a failure.
 - **shed**: its lanes list answers there; one that does not answer (#1127: e.g. frozen by a snapshot) is

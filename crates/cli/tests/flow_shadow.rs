@@ -68,15 +68,29 @@ fn the_acceptance_walk_of_usage_md_runs_against_decide() {
     let out = step("impl", ended, &tried(row, 3), quiet);
     assert_eq!((out.act, out.owner), (None, Owner::Orchestrator));
 
-    let pushed = Cond {
+    let pushed = |pr| Cond {
         turn: Turn::Done,
-        pr: Pr::Open,
+        pr,
         ..BASE
     };
-    let s = step("impl", pushed, &fresh, now);
+    let s = step("impl", pushed(Pr::Green), &fresh, now);
     assert_eq!(
         (s.row.as_str(), s.act),
         ("issue/build/pushed", Some(Action::SpawnCheck))
+    );
+    let s = step("fix(1)", pushed(Pr::Pending), &fresh, now);
+    assert_eq!((s.row.as_str(), s.act), ("issue/build/waiting-ci", None));
+    let s = step("impl", pushed(Pr::Red), &fresh, now);
+    assert_eq!(
+        (s.row.as_str(), s.act),
+        ("issue/build/ci-red-fix", Some(Action::CiFail))
+    );
+    let row = "issue/build/ci-not-started";
+    let s = step("impl", pushed(Pr::Open), &fresh, now);
+    assert_eq!((s.row.as_str(), s.act), (row, None));
+    assert_eq!(
+        step("impl", pushed(Pr::Open), &tried(row, 1), now).act,
+        Some(Action::SpawnCheck)
     );
 
     let written = Cond {

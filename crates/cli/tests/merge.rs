@@ -916,3 +916,97 @@ fn pass_with_follow_ups(d: &std::path::Path, c: &drover::Ctx) {
     )
     .unwrap();
 }
+
+/// Real git (a tempdir origin and the fleet's clone of it), the fake for everything else.
+struct Git<'a>(&'a Fake);
+
+impl drover::runner::Runner for Git<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
+        self.run_in(prog, args, "")
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<drover::runner::Out> {
+        if prog != "git" {
+            return self.0.run_in(prog, args, input);
+        }
+        self.0.calls.borrow_mut().push(format!("git {}", args.join(" ")));
+        let o = std::process::Command::new("git")
+            .args(args)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()?;
+        Ok(drover::runner::Out {
+            code: o.status.code().unwrap_or(1),
+            stdout: String::from_utf8_lossy(&o.stdout).into(),
+            stderr: String::from_utf8_lossy(&o.stderr).into(),
+        })
+    }
+    fn sleep(&self, secs: u64) {
+        self.0.sleep(secs);
+    }
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let o = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "init.defaultBranch=staging",
+            "-C",
+        ])
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+#[test]
+fn a_github_fleets_pr_that_commits_a_lane_file_is_refused_before_gh_merges_it() {
+    let d = tmpdir("merge-lane-file");
+    let (origin, seed, local) = (d.join("origin.git"), d.join("seed"), d.join("local"));
+    git(&d, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    git(&d, &["init", "-q", seed.to_str().unwrap()]);
+    std::fs::write(seed.join("a.rs"), "one\n").unwrap();
+    git(&seed, &["add", "."]);
+    git(&seed, &["commit", "-qm", "base"]);
+    git(&seed, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(&seed, &["push", "-q", "origin", "staging"]);
+    git(&seed, &["checkout", "-qb", "issue-12"]);
+    std::fs::create_dir_all(seed.join("pkg/.claude")).unwrap();
+    std::fs::write(seed.join("pkg/.claude/settings.local.json"), "{}\n").unwrap();
+    std::fs::write(seed.join("a.rs"), "two\n").unwrap();
+    // Forced: a global gitignore may list it (as Claude Code's own advice has it).
+    git(&seed, &["add", "-A", "-f"]);
+    git(&seed, &["commit", "-qm", "meter"]);
+    git(&seed, &["push", "-q", "origin", "issue-12"]);
+    let head = git(&seed, &["rev-parse", "HEAD"]);
+    git(&d, &["clone", "-q", origin.to_str().unwrap(), local.to_str().unwrap()]);
+    let cfg = CONFIG.replace("/tmp/does-not-matter/sendmeter", local.to_str().unwrap());
+    let (_d, c) = setup("merge-lane-file-state", &cfg, &[("PASS", &head)]);
+    let view = json!({"number": 34, "state": "OPEN", "baseRefName": "staging", "headRefOid": head,
+        "statusCheckRollup": green()});
+    let fake = Fake::default()
+        .reply("gh pr view issue-12", &view.to_string())
+        .reply("gh pr merge 34", "")
+        .reply("gh api repos/jirathip-dev/sendmeter/branches/issue-12", &head)
+        .reply("gh issue", "");
+    let (exit, out) = run(&c, &Git(&fake), &["merge", "sendmeter", "12"]);
+    assert_eq!(exit, 3, "{out}");
+    assert!(out.contains("REFUSED LANE_FILE: "), "{out}");
+    assert!(
+        out.contains(&format!("`pkg/.claude/settings.local.json` (commit {head:.7})")),
+        "{out}"
+    );
+    assert!(!fake.called("gh pr merge"), "never merged: {:?}", fake.calls.borrow());
+    let ev = read(&c.state).unwrap();
+    let v = ev.iter().rfind(|e| e.is("verdict", "sendmeter", 12)).unwrap();
+    assert_eq!((v.str("verdict"), v.str("sha")), (Some("FAIL"), Some(head.as_str())));
+    assert!(v.str("body").unwrap().contains("pkg/.claude/settings.local.json"));
+}

@@ -34,6 +34,79 @@ pub struct Config {
     pub hygiene: Hygiene,
     /// `[job.<name>]`, a scheduled job for every fleet over the built-in entry (`crate::jobs`).
     pub job: BTreeMap<String, toml::Table>,
+    /// `[backup]`, state.db's off-site copies (docs/backup.md); none: no backup runs.
+    pub backup: Option<Backup>,
+}
+
+/// `[backup]`: the R2 bucket, its S3 endpoint, the `secret:<NAME>` keys, the age public key and the retention.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Backup {
+    pub bucket: String,
+    pub endpoint: String,
+    pub access_key: String,
+    pub secret_key: String,
+    pub sse_c_key: String,
+    pub age_recipient: String,
+    pub sync_interval: String,
+    pub keep_daily: usize,
+    pub keep_weekly: usize,
+}
+
+impl Default for Backup {
+    fn default() -> Self {
+        Backup {
+            bucket: String::new(),
+            endpoint: String::new(),
+            access_key: "secret:R2_ACCESS_KEY_ID".into(),
+            secret_key: "secret:R2_SECRET_ACCESS_KEY".into(),
+            sse_c_key: "secret:R2_SSEC_KEY".into(),
+            age_recipient: String::new(),
+            sync_interval: "1m".into(),
+            keep_daily: 7,
+            keep_weekly: 4,
+        }
+    }
+}
+
+fn public(k: &str, v: &str) -> bool {
+    (k.ends_with(".baseline") && Baseline::try_from(v.to_string()).is_ok())
+        || (k == "backup.age_recipient" && v.starts_with("age1"))
+        || (k == "backup.endpoint" && v.starts_with("https://") && !v.contains('@'))
+}
+
+fn backup_ok(b: &Backup) -> Result<()> {
+    let bucket = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.';
+    if b.bucket.is_empty() || !b.bucket.chars().all(bucket) {
+        bail!("backup.bucket: a bucket name is a-z, 0-9, - and .");
+    }
+    let host = b.endpoint.strip_prefix("https://").unwrap_or_default();
+    if host.is_empty() || host.contains(['@', '?', '#', ' ', '\'', '"']) {
+        bail!(
+            "backup.endpoint: the bucket's S3 endpoint as https://<account>.r2.cloudflarestorage.com, no user or query"
+        );
+    }
+    for (k, v) in [
+        ("access_key", &b.access_key),
+        ("secret_key", &b.secret_key),
+        ("sse_c_key", &b.sse_c_key),
+    ] {
+        if !v.strip_prefix("secret:").is_some_and(crate::secret::name_ok) {
+            bail!("backup.{k}: `secret:<NAME>` (A-Z, 0-9, _), a secret the owner enters; never the key itself");
+        }
+    }
+    let age = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    if !b.age_recipient.starts_with("age1") || !b.age_recipient.chars().all(age) {
+        bail!("backup.age_recipient: an age public key (age1…); the private key stays off this host");
+    }
+    let n = b.sync_interval.trim_end_matches(['s', 'm', 'h']);
+    if n.is_empty() || n.len() + 1 != b.sync_interval.len() || !n.parse::<u32>().is_ok_and(|n| n > 0) {
+        bail!("backup.sync_interval: a duration such as \"1m\" or \"30s\"");
+    }
+    if b.keep_daily == 0 {
+        bail!("backup.keep_daily: keep at least one daily snapshot");
+    }
+    Ok(())
 }
 
 /// `branch` (default `main`) `self-update` installs; `staging_serve` adds a read-only staging build on `staging_addr`.
@@ -300,7 +373,27 @@ impl Serve {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Fleet {
+    /// The fleet's name, its `[fleet.<name>]` key (`Config::parse`).
+    #[serde(skip)]
+    pub name: String,
     pub repo: String,
+    /// Where its issues live: `gh` (GitHub, the default) or `local` (state.db, `drover issue`).
+    #[serde(default)]
+    pub tracker: TrackerKind,
+    /// A `local` tracker's (or forge's) first number, above the repo's highest GitHub one so `#N` never collides.
+    pub issue_start: Option<u64>,
+    /// Where its code, PRs and statuses live: `github` (the default) or `local` (a bare repo, rows in state.db).
+    #[serde(default)]
+    pub forge: ForgeKind,
+    /// A `local` forge's bare repo on the main host (`~/forge/<repo>.git`).
+    pub forge_path: Option<String>,
+    /// The same bare repo as other hosts' lanes reach it (`ssh://<main-host>/~/forge/<repo>.git`).
+    pub forge_url: Option<String>,
+    /// Who builds its releases (`github`, `local`, `mirror`; unset: its forge's); `Fleet::release_mode`.
+    pub release: Option<ReleaseKind>,
+    /// A `local` forge's CI: the one command its hosts run once per PR head after a passed `turn done`, reported as
+    /// the `gates` check; unset = `./.gatekeeper/run check` when the clone has `.gatekeeper/run`.
+    pub local_check: Option<String>,
     pub local: String,
     pub integration: String,
     /// `[[fleet.<n>.serial]]` groups: globs only `max` issues at a time may touch (`SERIAL_BUSY`, `SERIAL_UNMARKED`).
@@ -381,7 +474,7 @@ pub struct Fleet {
     pub deny_commands_add: Vec<Deny>,
     /// Fast checks `merge` runs on the PR merged into current integration; unset = none.
     pub premerge: Option<Vec<Premerge>>,
-    /// Commands `turn done` runs in the lane's worktree before any review; unset = the light checks only, `drover arch-check` with `.drover/arch.toml` and `cargo fmt --check` with `Cargo.toml` (never `./.gatekeeper/run check`): CI is the one full run.
+    /// Commands `turn done` runs in the lane's worktree before any review; unset = `drover arch-check` with `.drover/arch.toml`, then the gatekeeper lint gates the diff touches (else `cargo fmt --check` with `Cargo.toml`), never `./.gatekeeper/run check`: CI is the one full run.
     pub done_checks: Option<Vec<String>>,
     /// `[fleet.<n>.land]`: how a passed PR lands; unset = full-first (today's rule).
     pub land: Option<Land>,
@@ -433,6 +526,84 @@ pub struct Fleet {
     /// `flow`: `shadow` (default) runs the flow table beside today's drive and only logs; `legacy` turns it off (#1649).
     #[serde(default, rename = "flow")]
     pub engine: Engine,
+    /// `[[fleet.<n>.mirror]]`: where drover pushes the fleet's code after a merge (fast-forward only, never forced).
+    #[serde(default)]
+    pub mirror: Vec<Mirror>,
+}
+
+/// One `[[fleet.<n>.mirror]]`: a remote that gets main, staging, the integration branch and tags (code only).
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Mirror {
+    /// Unique in the fleet; `a-z`, `0-9`, `-`.
+    pub name: String,
+    /// ssh, https, or a path / `file://`; never a password or token (that is `key`).
+    pub url: String,
+    /// `secret:<NAME>`: the deploy key (ssh) or token (https); unset = the main host's own credentials.
+    pub key: Option<String>,
+    /// The leak check (`PUBLIC_LEAK`'s patterns) runs on what is pushed unless `false`.
+    #[serde(default = "yes")]
+    pub public: bool,
+}
+
+impl Mirror {
+    /// The secret `key` names.
+    pub fn secret(&self) -> Option<&str> {
+        self.key.as_deref().and_then(|k| k.strip_prefix("secret:"))
+    }
+}
+
+/// Fleet `name`'s mirrors: unique `[a-z0-9-]` names, a url with no password or token in it, `key` only `secret:<NAME>`;
+/// then its `release` mode against its forge and mirrors (`release::check`).
+fn mirrors_ok(name: &str, f: &Fleet) -> Result<()> {
+    let mut seen = std::collections::BTreeSet::new();
+    for m in &f.mirror {
+        let at = format!("fleet.{name}.mirror \"{}\"", m.name);
+        let ok = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+        if m.name.is_empty() || !m.name.chars().all(ok) {
+            bail!("{at}: a mirror's name is a-z, 0-9 and -");
+        }
+        if !seen.insert(m.name.as_str()) {
+            bail!("{at}: two mirrors share the name; names are unique in a fleet");
+        }
+        let url = m.url.trim();
+        if url.is_empty() {
+            bail!("{at}: url is empty");
+        }
+        let auth = url
+            .split_once("://")
+            .map(|(_, rest)| rest.split('/').next().unwrap_or_default());
+        if auth
+            .and_then(|a| a.rsplit_once('@'))
+            .is_some_and(|(user, _)| user.contains(':') || secret_like(user))
+        {
+            bail!("{at}: the url carries a password or token: put the token in a secret (key = \"secret:<NAME>\")");
+        }
+        if let Some(k) = &m.key {
+            if !k.strip_prefix("secret:").is_some_and(crate::secret::name_ok) {
+                bail!("{at}: key is `secret:<NAME>` (A-Z, 0-9, _), a secret the owner enters; never the key itself");
+            }
+        }
+    }
+    release::check(name, f)
+}
+
+/// `[fleet.<n>] tracker`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TrackerKind {
+    #[default]
+    Gh,
+    Local,
+}
+
+/// `[fleet.<n>] forge`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ForgeKind {
+    #[default]
+    Github,
+    Local,
 }
 
 /// `[fleet.<n>] flow`: until slice 5 only today's drive acts, so `on` logs as `shadow` does.
@@ -723,6 +894,7 @@ pub struct Limits {
     pub respawn_max: u32,
     pub respawn_window_minutes: u64,
     pub start_hold_hours: u64,
+    pub wait_max_hours: u64,
     pub respawn_per_pass: usize,
     pub crash_wave_minutes: u64,
     pub runtime_down_failures: u64,
@@ -736,6 +908,7 @@ pub struct Limits {
     pub ssh_quick_secs: u64,
     pub ssh_call_secs: u64,
     pub shed_call_secs: u64,
+    pub cpu_sample_secs: u64,
     pub ssh_sessions: usize,
     pub ssh_retry_secs: u64,
     pub link_beat_secs: u64,
@@ -880,6 +1053,7 @@ impl Default for Limits {
             respawn_max: 3,
             respawn_window_minutes: 60,
             start_hold_hours: 24,
+            wait_max_hours: 24,
             respawn_per_pass: 2,
             crash_wave_minutes: 5,
             runtime_down_failures: 5,
@@ -893,6 +1067,7 @@ impl Default for Limits {
             ssh_quick_secs: 5,
             ssh_call_secs: 20,
             shed_call_secs: 30,
+            cpu_sample_secs: 5,
             ssh_sessions: 8,
             ssh_retry_secs: 1,
             link_beat_secs: 5,
@@ -958,7 +1133,9 @@ impl Default for Limits {
 }
 
 mod limit_docs;
+mod release;
 pub use limit_docs::LIMIT_DOCS;
+pub use release::ReleaseKind;
 
 impl Limits {
     /// The built-in defaults, for a runner no loaded config put under its own.
@@ -1185,7 +1362,7 @@ impl Config {
         let c: Config = toml::from_str(text)?;
         if let Some((k, _)) = strings("", &toml::Value::Table(raw.clone()))
             .into_iter()
-            .find(|(k, v)| secret_like(v) && !(k.ends_with(".baseline") && Baseline::try_from(v.clone()).is_ok()))
+            .find(|(k, v)| secret_like(v) && !public(k, v))
         {
             return crate::gate::refused(
                 "SECRET_IN_CONFIG",
@@ -1217,7 +1394,7 @@ impl Config {
             bail!("fleet.{n}: `all` and `none` are reserved: a chat attaches to a repo, `all` or `none`");
         }
         orchestrator_ids(&c)?;
-        allow_ok(&raw, &c)?;
+        allow_ok(&raw, &c).and_then(|()| c.backup.as_ref().map_or(Ok(()), backup_ok))?;
         let ch = &c.chat;
         if let Some(h) = ch
             .harness
@@ -1262,6 +1439,29 @@ impl Config {
             (f.bad, f.pipeline, f.jobs) = (p.validate(name, &f.role), Some(p), jobs(name, &c.job, f)?);
         }
         for (name, f) in &mut c.fleet {
+            f.name.clone_from(name);
+            let local = f.tracker == TrackerKind::Local || f.forge == ForgeKind::Local;
+            match (local, f.issue_start) {
+                (true, None | Some(0)) => bail!(
+                    "fleet.{name}: tracker = \"local\" or forge = \"local\" needs issue_start, a number above the repo's highest GitHub issue or PR"
+                ),
+                (false, Some(_)) => {
+                    bail!("fleet.{name}: issue_start applies to tracker = \"local\" or forge = \"local\" only")
+                }
+                _ => {}
+            }
+            if f.forge == ForgeKind::Local && f.forge_path.as_deref().is_none_or(|p| p.trim().is_empty()) {
+                bail!("fleet.{name}: forge = \"local\" needs forge_path, its bare repo on the main host (~/forge/<repo>.git)");
+            }
+            let remote = c.hosts.values().any(|h| h.enabled && h.machine.is_some());
+            if f.forge == ForgeKind::Local && remote && f.forge_url.is_none() {
+                bail!(
+                    "fleet.{name}: forge = \"local\" with lanes on other hosts needs forge_url \
+                     (ssh://<main-host>/~/forge/<repo>.git), how they reach forge_path"
+                );
+            }
+            local_checks(name, f)?;
+            mirrors_ok(name, f)?;
             if let Some(r) = f.role.get("impl").filter(|_| !f.role.contains_key("orchestrator")) {
                 let r = Role {
                     profile: Some("lane-orchestrator".into()),
@@ -1419,6 +1619,44 @@ impl Config {
 }
 
 impl Fleet {
+    /// Whether the main host reaches GitHub through gh for this fleet: its tracker or its forge is GitHub's.
+    pub fn on_gh(&self) -> bool {
+        self.tracker == TrackerKind::Gh || self.forge == ForgeKind::Github
+    }
+
+    /// The fleet's issue tracker: GitHub's through `r`, or `local`'s rows in `ctx`'s state.db.
+    pub fn tracker<'a>(
+        &self,
+        ctx: &crate::Ctx,
+        r: &'a dyn crate::runner::Runner,
+    ) -> Box<dyn crate::tracker::Tracker + 'a> {
+        match self.tracker {
+            TrackerKind::Gh => Box::new(crate::tracker::gh::GhTracker::new(r, &self.repo)),
+            TrackerKind::Local => Box::new(crate::tracker::local::LocalTracker::new(
+                ctx,
+                &self.name,
+                self.issue_start.unwrap_or(1),
+            )),
+        }
+    }
+    /// The fleet's forge (PRs, checks, merges): GitHub's through `r`, or `local`'s bare repo and state.db rows.
+    pub fn forge<'a>(&self, ctx: &crate::Ctx, r: &'a dyn crate::runner::Runner) -> Box<dyn crate::forge::Forge + 'a> {
+        match self.forge {
+            ForgeKind::Github => Box::new(crate::forge::gh::GhForge::new(r, &self.repo, &self.integration)),
+            ForgeKind::Local => Box::new(crate::forge::local::LocalForge::new(ctx, r, self)),
+        }
+    }
+    /// A `local` forge's bare repo on the main host, `~` expanded.
+    pub fn forge_dir(&self) -> Option<PathBuf> {
+        (self.forge == ForgeKind::Local).then(|| expand(self.forge_path.as_deref().unwrap_or_default()))
+    }
+    /// The `origin` a lane's clone fetches and pushes on a `local` forge: `forge_path` on the main host, `forge_url` elsewhere.
+    pub fn forge_origin(&self, remote: bool) -> Option<String> {
+        if remote {
+            return self.forge_url.clone().filter(|_| self.forge == ForgeKind::Local);
+        }
+        self.forge_dir().map(|d| d.to_string_lossy().into_owned())
+    }
     /// `max_in_flight`, unset 8; `None` when `0` turns it off.
     pub fn in_flight_cap(&self) -> Option<usize> {
         Some(self.max_in_flight.unwrap_or(8)).filter(|&n| n > 0)
@@ -1642,6 +1880,43 @@ pub fn glob(g: &[u8], s: &[u8]) -> bool {
         [b'?', rest @ ..] => s.split_first().is_some_and(|(&c, t)| c != b'/' && glob(rest, t)),
         [c, rest @ ..] => s.split_first().is_some_and(|(h, t)| h == c && glob(rest, t)),
     }
+}
+
+/// A `local` forge's one check: `local_check` (or the clone's `.gatekeeper/run check`) named `gates`, the only name
+/// its `required_checks` and fast-first `fast` checks may give (empty = `gates`).
+fn local_checks(name: &str, f: &mut Fleet) -> Result<()> {
+    if f.forge != ForgeKind::Local {
+        return Ok(());
+    }
+    if f.local_check.as_deref().is_some_and(|c| c.trim().is_empty()) {
+        bail!("fleet.{name}: local_check is empty: give the command its hosts run once per PR head");
+    }
+    if f.local_check.is_none() {
+        let local = f.local_path();
+        if local.exists() && !crate::gatekeeper::wrapped(&local) {
+            bail!(
+                "fleet.{name}: forge = \"local\" needs local_check, the CI command its hosts run once per PR head \
+                 ({} has no gatekeeper wrapper for `{}`)",
+                local.display(),
+                crate::forge::checks::DEFAULT
+            );
+        }
+        f.local_check = Some(crate::forge::checks::DEFAULT.into());
+    }
+    let one = crate::forge::checks::NAME;
+    let fast = f.land.as_mut().map(|l| &mut l.fast);
+    for (key, names) in [("required_checks", Some(&mut f.required_checks)), ("land.fast", fast)] {
+        let Some(names) = names else { continue };
+        if names.iter().any(|n| n != one) {
+            bail!(
+                "fleet.{name}: a local forge runs one check, `{one}`: {key} = {names:?} names others it never reports"
+            );
+        }
+        if names.is_empty() {
+            names.push(one.into());
+        }
+    }
+    Ok(())
 }
 
 pub fn expand(p: &str) -> PathBuf {

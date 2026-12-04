@@ -27,11 +27,14 @@ fn every<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<u64, D::
         toml::Value::String(s) => s,
         _ => return Err(bad()),
     };
-    let (n, unit) = (s.strip_suffix('h').map(|n| (n, HOUR)))
-        .or_else(|| s.strip_suffix('d').map(|n| (n, DAY)))
-        .ok_or_else(bad)?;
-    let n = n.parse::<u64>().ok().filter(|n| *n > 0).ok_or_else(bad)?;
-    n.checked_mul(unit).ok_or_else(bad)
+    every_secs(s).ok_or_else(bad)
+}
+
+/// A job's `every` duration (`"12h"`, `"7d"`) in seconds; None unless it is a positive count of hours or days.
+pub fn every_secs(s: &str) -> Option<u64> {
+    let (n, unit) = (s.strip_suffix('h').map(|n| (n, HOUR))).or_else(|| s.strip_suffix('d').map(|n| (n, DAY)))?;
+    let n = n.parse::<u64>().ok().filter(|n| *n > 0)?;
+    n.checked_mul(unit)
 }
 
 /// Where a job's issue goes in the queue.
@@ -215,12 +218,7 @@ pub fn close(
         .filter_map(undo)
         .collect();
     let why = format!("{line}{list}");
-    let repo = &cfg.fleet(fleet)?.repo;
-    ok(
-        r,
-        "gh",
-        &["issue", "close", &format!("{n}"), "-R", repo, "--comment", &why],
-    )?;
+    cfg.fleet(fleet)?.tracker(ctx, r).close(n, None, Some(&why))?;
     let e = Event::new(ctx.now, fleet, Some(n), "closed", json!({"why": why}));
     emit(&ctx.state, cfg, e)?;
     Ok(writeln!(out, "closed {fleet}#{n}: {line}")?)
@@ -353,7 +351,7 @@ pub fn run(
             return Ok(Ran::Nothing(format!("its issue #{n} is open")));
         }
         let title = fill(&job.title, &vars, ctx.now);
-        if let Some(n) = crate::gh::titled(cfg, r, fleet, &title)? {
+        if let Some(n) = crate::gh::titled(ctx, cfg, r, fleet, &title)? {
             return Ok(Ran::Nothing(format!("#{n} has the title {title:?}")));
         }
         vars.push(("{report}", &report));
@@ -395,9 +393,8 @@ fn file(
     how: Trigger,
     (title, body): (&str, &str),
 ) -> Result<Ran> {
-    let f = cfg.fleet(fleet)?;
-    let a = ["issue", "create", "-R", &f.repo, "--title", title, "--body", body];
-    let url = crate::hygiene::gh(ctx, r, cfg, fleet, &a)?;
+    cfg.fleet(fleet)?;
+    let url = crate::hygiene::file(ctx, r, cfg, fleet, (title, body))?;
     let n: u64 = (url.trim().rsplit('/').next().and_then(|n| n.parse().ok())).context("gh issue create: no number")?;
     writeln!(out, "filed {fleet}#{n}: {title}")?;
     let by = match how {

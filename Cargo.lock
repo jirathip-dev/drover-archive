@@ -542,6 +542,7 @@ dependencies = [
  "base64",
  "clap",
  "drover-sys",
+ "flate2",
  "hkdf",
  "p256",
  "rusqlite",

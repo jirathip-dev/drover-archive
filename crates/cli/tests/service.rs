@@ -61,19 +61,31 @@ impl Drop for Proc {
     fn drop(&mut self) {
         self.0.kill().ok();
         self.0.wait().ok();
-        for _ in 0..10 {
-            let passes = drover::db::leases(&self.1, "drive-").into_iter();
-            for l in passes.filter(|l| !l.key.trim_end_matches(".lock").ends_with(|c: char| c.is_ascii_digit())) {
+        let mut quiet = 0;
+        for _ in 0..20 {
+            let mut held = drover::db::leases(&self.1, "drive-");
+            held.extend(drover::db::leases(&self.1, "kick-"));
+            let mut killed = false;
+            for l in held {
                 if l.pid == 0 || l.pid == std::process::id() {
                     continue;
                 }
-                std::process::Command::new("kill")
+                killed |= std::process::Command::new("kill")
                     .args(["-9", &l.pid.to_string()])
+                    .stderr(std::process::Stdio::null())
                     .status()
-                    .ok();
-                drover::db::release(&self.1, &l.key, Some(&l));
+                    .is_ok_and(|s| s.success());
+                if l.key.starts_with("drive-")
+                    && !l.key.trim_end_matches(".lock").ends_with(|c: char| c.is_ascii_digit())
+                {
+                    drover::db::release(&self.1, &l.key, Some(&l));
+                }
             }
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            quiet = if killed { 0 } else { quiet + 1 };
+            if quiet == 3 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }
 }
@@ -185,4 +197,52 @@ fn a_service_killed_mid_spawn_leaves_no_stale_state_and_a_new_one_resumes() {
     until("the spawn was retried", || {
         std::fs::read_to_string(&log).is_ok_and(|s| s.matches("issue view 1").count() == 2)
     });
+}
+
+fn health(addr: &str) -> String {
+    let mut s = TcpStream::connect(addr).unwrap();
+    s.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+    s.write_all(b"GET /api/v1/health HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+    let mut got = String::new();
+    s.read_to_string(&mut got).ok();
+    got
+}
+
+#[test]
+fn a_kick_past_pass_max_secs_ends_in_error_and_the_service_lives_on() {
+    let d = tmpdir("svc-slow");
+    let mut c = ctx(&d, &CONFIG.replace("[limits]\n", "[limits]\npass_max_secs = 1\n"));
+    c.now = drover::now();
+    c.exe = env!("CARGO_BIN_EXE_drover").into();
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let _sh = FakeShed::attached(&c);
+    let d12 = json!({"role": "impl", "agent": "sendmeter-impl-12", "pane": "sendmeter-impl-12", "branch": "issue-12"});
+    append(&c.state, &Event::new(c.now - 60, "sendmeter", Some(12), "spawn", d12)).unwrap();
+    let bin = d.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let gh = bin.join("gh");
+    std::fs::write(&gh, "#!/bin/sh\nexec sleep 5\n").unwrap();
+    std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+
+    let (_s, pid) = service(&c, &bin, "127.0.0.1:0");
+    let started = read(&c.state).unwrap();
+    let started = started
+        .iter()
+        .find(|e| e.kind == "service-started")
+        .expect("service-started");
+    let addr = started.str("api").unwrap().to_string();
+    assert_eq!(
+        drover::service::kick(&c, "sendmeter", 12, "test", None),
+        u32::try_from(pid).ok()
+    );
+    until("the kick ran past its 1 s deadline", || {
+        read(&c.state)
+            .unwrap()
+            .iter()
+            .any(|e| e.kind == "pass-slow" && e.issue == Some(12) && e.str("step") == Some("kick #12"))
+    });
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert_eq!(drover::service::up(&c), Some(pid), "the same service still answers");
+    let h = health(&addr);
+    assert!(h.starts_with("HTTP/1.1 200") && h.contains("\"ok\":true"), "{h}");
 }

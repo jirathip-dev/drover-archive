@@ -69,7 +69,7 @@ mod tests {
         let all = crate::setup::all(&config("fake").unwrap());
         assert!(all.contains(&("fake".into(), "fake login".into())), "{all:?}");
         let v = crate::setup::vendors(&config("fake").unwrap());
-        assert!(v.contains(&("fake".into(), "fake".into())) && !v.iter().any(|x| x.0 == "gh"), "{v:?}");
+        assert!(v.contains(&("fake".into(), "fake".into())) && !v.iter().any(|x| x.0 == crate::forge::gh::CLI), "{v:?}");
     }
 
     #[test]

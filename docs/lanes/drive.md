@@ -6,10 +6,13 @@ Every fleet is driven by drover itself. `drover drive [fleet]` does one pass, fr
 | State | Step |
 | --- | --- |
 | queued, unblocked, no lane (every such item, in queue order) | `spawn impl` (start) |
-| impl/fix lane idle, head pushed, PR open, not reviewed at that head | `spawn rev` (review) |
+| impl/fix lane idle, head pushed, PR open, not reviewed at that head, CI green there (or no checks `ci_start_minutes` after the push, or the PR conflicts) | `spawn rev` (review) |
+| the same, CI still running at that head (#2161) | no rev: `waiting CI at <head>: <checks running>` in `status` / `waiting` |
+| the same, CI red at that head (#2161) | no rev: a drive `FAIL` naming each failed check with its log tail (last 40 lines, 4000 chars), `ci-red-fix` logged, `spawn impl --supersede` (fix); red at the same check for 2 fix rounds is `needs-human STUCK` |
 | `verdict.md` written since the rev spawn, first line `PASS` or `FAIL`, rev spawned at the PR head | `verdict --sha <head>` |
 | the same, but the PR head moved since the rev spawn (its logged `sha`) | `spawn rev --supersede` at the new head (review) |
 | `ready`, CI green | `merge`; CI pending: wait |
+| an open PR's required check `CANCELLED` or `STALE` at its head (#2200), or a failure in a run whose job was cancelled | no failure: pending while another run of its workflow is queued or running there; with none, `gh run rerun <id>` once a head (`ci-rerun`, why cancelled); cancelled again after that re-run, it reads red (the rows below) |
 | `ready`, CI red | `verdict FAIL` at the same head (no new round), a `- blocking [ci] <check>` finding with the failed check's log tail (secrets masked) as its proof (ci-red) |
 | `fix(n)` after a FAIL | `spawn impl --supersede` (fix); the brief carries the findings verbatim |
 | `ready` or a pushed fix, PR `CONFLICTING` or `BEHIND` the integration branch | `spawn impl --supersede --update` (conflict): the brief says merge `origin/<integration>` (no rebase, no force-push), resolve keeping both sides, run the targeted tests, push, report the resolved files; a fresh review follows; a FAIL counts as a normal round; due again while the PR still conflicts after 2 update rounds in a row (each with its PASS), it logs `needs-human STUCK` (#1809) |
@@ -17,6 +20,7 @@ Every fleet is driven by drover itself. `drover drive [fleet]` does one pass, fr
 | a check's last 3 FAILs (3 heads, 2 fix rounds) block on the same `[category] file`, or CI is red at the same check for 2 fix rounds (#1809) | `verdict` logs one `needs-human STUCK` naming it, with the findings; drive stops. There is no round limit |
 | `merge` of a PR whose PASS verdicts at the head carry `- follow-up` lines (#1809) | each filed as its own issue (title, file:line, the PR and head), queued last, `follow-up-filed`; never twice for one finding at one head |
 | a lane killed | `spawn impl` (respawn) |
+| an impl/fix lane whose last turn is `turn waiting --on <target>` (#2202) | `waiting on <target>` in `status` / `waiting`, no card, ask, stall or review; each pass checks the target (an issue merged or closed, a release tag there, a check run on the PR head past `QUEUED` or a newer push; one GitHub read per target a pass): cleared, the lane is told `continue: <target> cleared` once (`wait-cleared`); not cleared after `wait_max_hours`, one `needs-human LANE_BLOCKED` naming the target |
 | a live impl, fix or rev lane shed has said quiet for `stall_minutes` with no push, turn-end or verdict (#1913) | the ladder: one prompt (`stall-nudged`: build lanes "push and `drover turn done`", reviewers "write verdict.md and run `drover verdict`"); still quiet `stall_minutes` after it, `spawn <role> --supersede` in the same worktree (respawn `stalled after its nudge`, admitted like any respawn); the respawned lane stalled again in that round: `needs-human LANE_STALLED` naming the ladder's steps; `waiting` shows the step (`nudged 2/2 · respawn next 12m`) |
 | any other live lane (verify) quiet for `stall_minutes` with no turn-end (#666, #1053) | `spawn <role> --supersede` once (respawn `lane stalled`); stalled again: `needs-human LANE_STALLED` with shed's note |
 | a live lane whose pane or session shows no output 10 min after its spawn | an ACP session gets its brief again once; then `spawn <role> --supersede` once (respawn `failed start`); then its pane closed and the issue back in the queue at its old place, quietly (`repaired`, `failed_start`; #1997: never a card), a failed start under `RESPAWN_LOOP` |

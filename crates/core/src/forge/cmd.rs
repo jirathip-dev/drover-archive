@@ -1,0 +1,172 @@
+use crate::config::Config;
+use crate::gate::{branch_of, issue_state, refused};
+use crate::runner::Runner;
+use crate::Ctx;
+use anyhow::{Context, Result};
+use std::io::Write;
+use std::path::PathBuf;
+
+/// `drover forge …`: a fleet's local forge.
+#[derive(clap::Args)]
+pub struct Args {
+    #[command(subcommand)]
+    cmd: ForgeCmd,
+}
+
+#[derive(clap::Subcommand)]
+enum ForgeCmd {
+    #[command(
+        about = "Make the `forge = \"local\"` bare repo at forge_path: a --mirror clone of the fleet's current origin; idempotent"
+    )]
+    Init { fleet: String },
+    #[command(
+        about = "Run a local fleet's check (`local_check`, the `gates` row) at a PR head in a scratch checkout; drive starts it once per head"
+    )]
+    Check { fleet: String, sha: String },
+    #[command(about = "Drop the `gates` row at the issue's PR head (or a sha) and queue it again; drive runs it")]
+    Rerun {
+        fleet: String,
+        #[arg(help = "The issue (its PR's head), or a head sha")]
+        at: String,
+    },
+}
+
+/// `drover pr open|edit`: a lane's PR verbs (`drover pr <fleet> <issue>` reads the PR).
+#[derive(clap::Subcommand)]
+pub enum PrCmd {
+    #[command(about = "Open the PR for the issue's branch into the integration branch; refused while one is open")]
+    Open {
+        fleet: String,
+        issue: u64,
+        #[arg(long)]
+        title: String,
+        #[arg(long, value_name = "FILE", required_unless_present = "body")]
+        body_file: Option<PathBuf>,
+        /// The body itself: what an outbox line from another host carries in place of its --body-file.
+        #[arg(long, hide = true, conflicts_with = "body_file")]
+        body: Option<String>,
+    },
+    #[command(about = "Replace the body of the issue's PR (the PR_BODY fix)", alias = "edit-body")]
+    Edit {
+        fleet: String,
+        issue: u64,
+        #[arg(long, value_name = "FILE", required_unless_present = "body")]
+        body_file: Option<PathBuf>,
+        #[arg(long, hide = true, conflicts_with = "body_file")]
+        body: Option<String>,
+    },
+}
+
+impl PrCmd {
+    /// The fleet and issue it names (a lane's outbox line must name its own).
+    pub fn of(&self) -> (&str, u64) {
+        match self {
+            Self::Open { fleet, issue, .. } | Self::Edit { fleet, issue, .. } => (fleet, *issue),
+        }
+    }
+}
+
+/// `args` with each `--body-file <path>` replaced by `--body <its text>`: an outbox line runs on the main host,
+/// where the lane's file is not.
+pub fn inline_body(args: &mut Vec<String>) -> Result<()> {
+    if let Some(i) = args.iter().position(|a| a == "--body-file") {
+        let p = args.get(i + 1).context("--body-file needs a file")?;
+        let text = std::fs::read_to_string(p).with_context(|| format!("cannot read {p}"))?;
+        args.splice(i..i + 2, ["--body".to_string(), text]);
+    }
+    Ok(())
+}
+
+fn body(file: Option<PathBuf>, text: Option<String>) -> Result<String> {
+    match (file, text) {
+        (Some(p), _) => std::fs::read_to_string(&p).with_context(|| format!("cannot read {}", p.display())),
+        (None, Some(t)) => Ok(t),
+        (None, None) => refused("BAD_VALUE", "give --body-file"),
+    }
+}
+
+/// Run `drover forge`.
+pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args) -> Result<i32> {
+    match a.cmd {
+        ForgeCmd::Init { fleet } => super::local::init(r, cfg.fleet(&fleet)?, out)?,
+        ForgeCmd::Check { fleet, sha } => return super::checks::run(ctx, cfg, r, out, (&fleet, &sha)),
+        ForgeCmd::Rerun { fleet, at } => {
+            let f = cfg.fleet(&fleet)?;
+            if f.forge_dir().is_none() {
+                return refused(
+                    "BAD_VALUE",
+                    format!("{fleet} has forge = \"github\": re-run its checks on GitHub"),
+                );
+            }
+            let forge = super::local::LocalForge::new(ctx, r, f);
+            let sha = match at.parse::<u64>() {
+                Ok(n) if at.len() < 7 => {
+                    let branch = branch_of(issue_state(ctx, &fleet, n)?.as_ref(), n);
+                    super::Forge::branch_head(&forge, &branch)?
+                }
+                _ => at,
+            };
+            super::Forge::rerun(&forge, &sha, super::Rerun::All)?;
+            crate::gh::stale(ctx, &fleet);
+            writeln!(out, "{fleet} check {} queued again at {sha:.7}", super::checks::NAME)?;
+        }
+    }
+    Ok(0)
+}
+
+/// Run `drover pr open|edit`.
+pub fn pr(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, c: PrCmd) -> Result<i32> {
+    match c {
+        PrCmd::Open {
+            fleet,
+            issue,
+            title,
+            body_file,
+            body: text,
+        } => {
+            let f = cfg.fleet(&fleet)?;
+            let body = body(body_file, text)?;
+            let title = title.trim();
+            if title.is_empty() || title.contains('\n') {
+                return refused("BAD_VALUE", "--title is one non-empty line");
+            }
+            if crate::gate::is_main(&f.integration) {
+                let why = format!(
+                    "{fleet}'s integration is `{}`: main is promoted by a human only",
+                    f.integration
+                );
+                return refused("MAIN_TARGET", why);
+            }
+            let branch = branch_of(issue_state(ctx, &fleet, issue)?.as_ref(), issue);
+            let url = if f.forge_dir().is_some() {
+                let l = super::local::LocalForge::new(ctx, r, f);
+                let p = l.open(Some(issue), (&f.integration, &branch), (title, &body))?;
+                l.url(p.number)
+            } else {
+                let fields = [("--title", title), ("--body", body.as_str())];
+                crate::hygiene::fields(ctx, r, cfg, &fleet, "pr create", &fields)?;
+                f.forge(ctx, r).pr_create(&f.integration, &branch, title, &body)?
+            };
+            crate::gh::forget_pr(ctx, &fleet, issue);
+            crate::gh::stale(ctx, &fleet);
+            writeln!(out, "{fleet}#{issue} PR {}", url.trim())?;
+        }
+        PrCmd::Edit {
+            fleet,
+            issue,
+            body_file,
+            body: text,
+        } => {
+            let f = cfg.fleet(&fleet)?;
+            let body = body(body_file, text)?;
+            let branch = branch_of(issue_state(ctx, &fleet, issue)?.as_ref(), issue);
+            if f.forge_dir().is_none() {
+                crate::hygiene::fields(ctx, r, cfg, &fleet, "pr edit", &[("--body", body.as_str())])?;
+            }
+            f.forge(ctx, r).pr_edit_body(&branch, &body)?;
+            crate::gh::forget_pr(ctx, &fleet, issue);
+            writeln!(out, "{fleet}#{issue} PR body edited")?;
+        }
+    }
+    Ok(0)
+}

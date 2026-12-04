@@ -27,16 +27,18 @@ stateDiagram-v2
     design_review --> design : decided
     design_review --> needs_human : decided
     impl --> merged : merged-outside
-    impl --> needs_human : pr-closed, lane-blocked
-    impl --> review : pushed, no-change
+    impl --> needs_human : pr-closed, ci-red-fix, lane-blocked
+    impl --> review : pushed, waiting-ci, ci-not-started, no-change
+    impl --> fix : waiting-ci, ci-red-fix
     impl --> ready : no-change
     review --> merged : merged-outside
     review --> needs_human : pr-closed, record
     review --> ready : record
     review --> fix : record
     fix --> merged : merged-outside
-    fix --> needs_human : pr-closed, lane-blocked
-    fix --> review : pushed, no-change
+    fix --> needs_human : pr-closed, ci-red-fix, lane-blocked
+    fix --> review : pushed, waiting-ci, ci-not-started, no-change
+    fix --> fix : waiting-ci, ci-red-fix
     fix --> ready : no-change
     ready --> merged : merged-outside, merge
     ready --> needs_human : pr-closed, ci-red, conflict
@@ -72,7 +74,8 @@ flowchart TD
     h5["trim"] --> h6
     h6["jobs"] --> h7
     h7["soak"] --> h8
-    h8["compact"]
+    h8["compact"] --> h9
+    h9["backup"]
     d0["look, repair"] --> d1
     d1["closed issues"] --> d2
     d2["PR reads, gates, steps"] --> d3
@@ -116,10 +119,12 @@ flowchart TD
     other -.- k_thread_resend_minutes(["thread_resend_minutes = 5"])
     other -.- k_transcript_days(["transcript_days = 30"])
     other -.- k_start_hold_hours(["start_hold_hours = 24"])
+    other -.- k_wait_max_hours(["wait_max_hours = 24"])
     other -.- k_crash_wave_minutes(["crash_wave_minutes = 5"])
     other -.- k_runtime_down_minutes(["runtime_down_minutes = 30"])
     other -.- k_fetch_fresh_secs(["fetch_fresh_secs = 30"])
     other -.- k_ssh_connect_secs(["ssh_connect_secs = 10"])
+    other -.- k_cpu_sample_secs(["cpu_sample_secs = 5"])
     other -.- k_ssh_retry_secs(["ssh_retry_secs = 1"])
     other -.- k_link_beat_secs(["link_beat_secs = 5"])
     other -.- k_link_stale_secs(["link_stale_secs = 20"])

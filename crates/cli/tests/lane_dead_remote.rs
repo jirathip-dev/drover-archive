@@ -35,8 +35,6 @@ fn spawned_ago(name: &str, limits: &str, ago: u64) -> (drover::Ctx, FakeShed) {
 
 fn main_host() -> Fake {
     Fake::default()
-        .reply("sysctl -n vm.loadavg", "{ 0.4 1 1 }")
-        .reply("sysctl -n hw.ncpu", "4")
         .reply("gh issue view", r#"{"title":"Fix the meter","body":"AC: it works"}"#)
         .reply("git ", "")
         .reply("which shed", "/opt/shed/bin/shed\n")

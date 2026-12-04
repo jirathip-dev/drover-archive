@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::runner::{json, ok, Runner};
+use crate::runner::{ok, Runner};
 use crate::Ctx;
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -31,28 +31,10 @@ fn workflows(r: &dyn Runner) -> Vec<String> {
         .collect()
 }
 
-fn last_run(cfg: &Config, r: &dyn Runner, fleet: &str, event: &str) -> Result<Option<Run>> {
+fn last_run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, event: &str) -> Result<Option<Run>> {
     let f = cfg.fleet(fleet)?;
     for wf in workflows(r) {
-        let a = [
-            "run",
-            "list",
-            "-R",
-            &f.repo,
-            "-w",
-            &wf,
-            "-b",
-            &f.integration,
-            "-e",
-            event,
-            "-s",
-            "completed",
-            "-L",
-            "1",
-            "--json",
-            "databaseId,conclusion,url",
-        ];
-        let runs: Vec<Run> = serde_json::from_value(json(r, "gh", &a)?)?;
+        let runs: Vec<Run> = serde_json::from_value(f.forge(ctx, r).last_run(&wf, &f.integration, event)?)?;
         if let Some(run) = runs.into_iter().next() {
             return Ok(Some(run));
         }
@@ -70,13 +52,12 @@ fn item(out: &mut dyn Write, item: &str, report: &str) -> Result<()> {
 
 /// `drover integration <fleet> flaky`, the `flaky` job's check: each test gatekeeper's last push run on the integration branch lists in `flaky.json`, one JSON line with its entry file; any: exit 1.
 pub fn flaky(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<i32> {
-    let repo = &cfg.fleet(fleet)?.repo;
-    let Some(run) = last_run(cfg, r, fleet, "push")? else {
+    let forge = cfg.fleet(fleet)?.forge(ctx, r);
+    let Some(run) = last_run(ctx, cfg, r, fleet, "push")? else {
         writeln!(out, "no push run of a workflow on {GATES}")?;
         return Ok(0);
     };
-    let path = format!("repos/{repo}/actions/runs/{}/artifacts", run.id);
-    let names = ok(r, "gh", &["api", &path, "--jq", ".artifacts[].name"])?;
+    let names = forge.artifacts(&run.id.to_string())?;
     if !names.lines().any(|n| n == ARTIFACT) {
         writeln!(out, "no flaky test in {}", run.url)?;
         return Ok(0);
@@ -84,7 +65,7 @@ pub fn flaky(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     let dir = ctx.state.with_file_name(format!("{ARTIFACT}-{fleet}-{}", run.id));
     if !dir.exists() {
         let (id, d) = (run.id.to_string(), dir.to_string_lossy());
-        ok(r, "gh", &["run", "download", &id, "-R", repo, "-n", ARTIFACT, "-D", &d])?;
+        forge.artifact(&id, ARTIFACT, &d)?;
     }
     let read = |p: std::path::PathBuf| std::fs::read_to_string(&p).with_context(|| p.display().to_string());
     let seen: Vec<Sighting> = serde_json::from_str(&read(dir.join("flaky.json"))?)?;
@@ -113,9 +94,9 @@ pub fn flaky(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
 }
 
 /// `drover integration <fleet> nightly`, the `nightly` job's check: when gatekeeper's last scheduled run on the integration branch failed, each red gate as one JSON line; any: exit 1.
-pub fn nightly(cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<i32> {
-    let repo = &cfg.fleet(fleet)?.repo;
-    let Some(run) = last_run(cfg, r, fleet, "schedule")? else {
+pub fn nightly(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<i32> {
+    let forge = cfg.fleet(fleet)?.forge(ctx, r);
+    let Some(run) = last_run(ctx, cfg, r, fleet, "schedule")? else {
         writeln!(out, "no scheduled run of a workflow on {GATES}")?;
         return Ok(0);
     };
@@ -124,7 +105,7 @@ pub fn nightly(cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -
         return Ok(0);
     }
     let id = run.id.to_string();
-    let log = ok(r, "gh", &["run", "view", &id, "-R", repo, "--log-failed"]).unwrap_or_default();
+    let log = forge.run_log(&id).unwrap_or_default();
     let mut gates: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     for line in log.lines() {
         let words: Vec<&str> = line.split_whitespace().collect();

@@ -3,6 +3,7 @@ pub use crate::acp::start::acp_cmd;
 use crate::clone::refspec;
 use crate::config::{expand, Config, Fleet, Role};
 use crate::events::{emit, fold, last_spawn, plain, working, Event, Json};
+use crate::forge::words::Local;
 use crate::gate::refused;
 use crate::orchestrator::actor;
 use crate::providers;
@@ -67,12 +68,14 @@ pub(crate) fn profiles(cfg: &Config) -> Vec<(&str, &Fleet, &str, &Role, String)>
 }
 
 /// Write every harness's files for every role's profile, so `drover set` alone can switch a role's harness; a generated profile no role names any more (a retired role's) is removed.
-pub fn profiles_sync(ctx: &Ctx, cfg: &Config, usage: &str, out: &mut dyn Write) -> Result<()> {
+pub fn profiles_sync(ctx: &Ctx, cfg: &Config, usage: &dyn Fn(Local) -> String, out: &mut dyn Write) -> Result<()> {
     let all = profiles(cfg);
     for (_, f, role, r, profile) in &all {
         access::mcp_servers(cfg, f, r)?;
+        let local = Local::profile(cfg, profile);
+        let usage = usage(local);
         for h in providers::lanes() {
-            h.sync(ctx, f.family(role), prompt_kind(f, role), profile, usage, out)?;
+            h.sync(ctx, f.family(role), prompt_kind(f, role), profile, (&usage, local), out)?;
         }
     }
     let root = providers::profiles_root(ctx);
@@ -488,7 +491,8 @@ fn brief(
             include_str!("../roles/brief-impl.md"),
             branch = branch,
             integration = integration,
-            issue = issue
+            issue = issue,
+            fleet = p.lane.split(':').next().unwrap_or_default()
         ),
     };
     let steps = match (repro, p.family, p.stage.as_str()) {
@@ -509,7 +513,8 @@ fn brief(
         _ if f.swift_build => include_str!("../roles/brief-swift.md"),
         _ => "",
     };
-    let contract = contract.trim_end().to_string() + "\n" + steps + play + swift;
+    let words = Local::of(f);
+    let contract = words.words(&(contract.trim_end().to_string() + "\n" + steps + play + swift));
     let head = "## Review findings to fix (latest FAIL verdict)";
     let fix = fix.map_or(String::new(), |v| format!("{head}\n\n{PUSHBACK}\n\n{v}\n\n"));
     let RepoDocs(rules, recipes) = rules;
@@ -528,7 +533,7 @@ fn brief(
         agent = p.agent,
         repo = f.repo,
         issue = issue,
-        role = lane_prompt(f, &p.role),
+        role = words.words(&lane_prompt(f, &p.role)),
         title = title,
         body = body,
         fix = fix,
@@ -727,14 +732,29 @@ pub fn own_files() -> impl Iterator<Item = &'static str> {
     OWN_FILES.iter().chain(&providers::LOCAL_FILES).copied()
 }
 
+/// The `own_files` entry repo path `path` is, at any depth: `.mcp.lane.json` is `app/.mcp.lane.json` too, and
+/// `.claude/settings.local.json` is `app/.claude/settings.local.json`.
+pub fn own_file(path: &str) -> Option<&'static str> {
+    own_files().find(|f| {
+        path.strip_suffix(f)
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with('/'))
+    })
+}
+
 /// Screenshot folders a lane leaves behind; `clean` removes them with `OWN_FILES`.
 pub const SHOT_DIRS: &[&str] = &["ui-390/", "ui-1440/", "shots/"];
 
-/// A drover-made clone of `repo` in `dir`: `branch` only, then every branch but `wip/*` on each later fetch.
-pub fn clone_sh(repo: &str, branch: &str, dir: &str) -> String {
+/// A drover-made clone of `url` in `dir`: `branch` only, then every branch but `wip/*` on each later fetch. A forge
+/// url or path (anything but GitHub's own) is single-quoted for the `sh -c` it runs in.
+pub fn clone_sh(url: &str, branch: &str, dir: &str) -> String {
     let all = "'+refs/heads/*:refs/remotes/origin/*'";
+    let url = if url.starts_with("https://github.com/") {
+        url.to_string()
+    } else {
+        format!("'{}'", url.replace('\'', "'\\''"))
+    };
     format!(
-        "git clone --single-branch --branch '{branch}' https://github.com/{repo}.git '{dir}' && git -C '{dir}' config \
+        "git clone --single-branch --branch '{branch}' {url} '{dir}' && git -C '{dir}' config \
          remote.origin.fetch {all} && git -C '{dir}' config --add remote.origin.fetch '^refs/heads/wip/*'"
     )
 }
@@ -1174,11 +1194,8 @@ fn start(
     }
     if on.machine.is_some() && offline.is_none() && !o.dry_run {
         let exe = home(vec![ctx.exe.clone()]).remove(0);
-        ok(
-            r,
-            &exe,
-            &["profiles", "sync", "--profile", &p.profile, "--role", p.family],
-        )?;
+        let sync = ["profiles", "sync", "--profile", &p.profile, "--role", p.family];
+        ok(r, &exe, &[&sync[..], &Local::of(f).flags()].concat())?;
     }
     p.account = on.machine.is_none().then(|| cfg.account(fleet, role));
     let remote = hm.filter(|_| on.machine.is_some());
@@ -1386,8 +1403,19 @@ fn start(
     let (note, history);
     let brief_text = {
         let iss = crate::gh::spec(ctx, base, f, fleet, issue, true)?;
+        let forge = f.forge_origin(on.machine.is_some());
+        if f.forge_dir().is_some() && forge.is_none() {
+            let why = format!("{fleet} has forge = \"local\": a lane on another host needs forge_url in fleet.toml");
+            return refused("NO_FORGE_URL", why);
+        }
         if on.machine.is_some() && !on.exists(&Path::new(&local).join(".git")) {
-            ok(r, "sh", &["-c", &clone_sh(&f.repo, &f.integration, &local)])?;
+            let url = forge
+                .clone()
+                .unwrap_or_else(|| format!("https://github.com/{}.git", f.repo));
+            ok(r, "sh", &["-c", &clone_sh(&url, &f.integration, &local)])?;
+        }
+        if let Some(url) = &forge {
+            ok(r, "git", &["-C", &local, "remote", "set-url", "origin", url])?;
         }
         let from = p.base.trim_start_matches("origin/");
         crate::clone::fetch(ctx, r, Path::new(&local), &["origin", &refspec(from)])?;
@@ -1536,6 +1564,7 @@ fn start(
     event("spawn-started", d)?;
     pj = plan_json(&p, &on, (&local, reopen), (&bt, &labels, &acp));
     pj.put("history", json!(history.line(&p.branch)));
+    let at_ms = u64::try_from(crate::clock::nanos() / 1_000_000).unwrap_or(u64::MAX);
     crate::slo::start_healed(ctx, (fleet, issue), || bt.start(ctx, r, &pane, &labels, &wt, &acp))?;
     crate::starts::started(ctx, fleet, issue);
     let mut dirs: Vec<String> = f.clone_build.clone();
@@ -1557,6 +1586,7 @@ fn start(
             let kicked = bt.kick_acp(r, &pane, &brief_text);
             let mut d = lane_data(&p, &pane);
             d.put("runtime", json!("shed-acp"))
+                .put("at_ms", json!(at_ms))
                 .put("acp", json!(agent.id))
                 .put("guard", json!(guard.word()))
                 .put("version", json!(agent.installed.as_ref().map(|i| &i.version)))
@@ -1812,7 +1842,7 @@ fn handover_item(s: &str) -> String {
     }
 }
 
-fn iso(t: u64) -> String {
+pub(crate) fn iso(t: u64) -> String {
     let (d, s) = (t / 86_400, t % 86_400);
     let (m, day) = access::civil_month_day(d);
     format!(

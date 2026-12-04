@@ -41,13 +41,14 @@ fn setup(name: &str, extra: &str, bazzite_up: bool, seen: u64) -> drover::Ctx {
     c
 }
 
+thread_local!(static LOAD: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((100, 100)) });
+thread_local!(static TREE: std::cell::RefCell<Vec<serde_json::Value>> = const { std::cell::RefCell::new(vec![]) });
+
 fn fake(mini: u32, remote: u32) -> Fake {
+    LOAD.with(|l| l.set((mini, remote)));
     Fake::default()
         .reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("iostat", &iostat(mini))
-        .reply("sysctl -n hw.ncpu", "4")
-        .reply(&format!("{SSH}'vmstat' '1' '2'"), &vmstat(remote))
-        .reply(&format!("{SSH}'nproc'"), "4")
+        .idle(mini)
         .reply(
             &format!("{SSH}'/opt/drover/bin/drover' 'profiles' 'sync' '--profile'"),
             "",
@@ -55,6 +56,7 @@ fn fake(mini: u32, remote: u32) -> Fake {
 }
 
 fn two<'a>(f: &'a Fake, bazzite: &'a FakeShed) -> OverSsh<'a> {
+    bazzite.lock().stats = common::fake_shed::load(f64::from(LOAD.with(std::cell::Cell::get).1));
     OverSsh {
         f,
         hosts: vec![("bazzite", bazzite)],
@@ -96,17 +98,19 @@ fn remote_spawn(c: &drover::Ctx, ts: u64) {
 }
 
 fn placed(c: &drover::Ctx, r: &Fake, issue: u64, role: &str, force: Option<&str>) -> Result<String, String> {
+    placed_in(c, r, ("sendmeter", issue, role), force)
+}
+
+fn placed_in(c: &drover::Ctx, r: &Fake, lane: (&str, u64, &str), force: Option<&str>) -> Result<String, String> {
     let cfg = Config::load(&c.config).unwrap();
     let events = read(&c.state).unwrap();
     let (mini, bazzite) = (FakeShed::new(), FakeShed::new());
-    match place(
-        c,
-        &cfg,
-        &mini.on(&two(r, &bazzite)),
-        &events,
-        ("sendmeter", issue, role),
-        (force, &|_| None),
-    ) {
+    mini.lock().stats = common::fake_shed::load(f64::from(LOAD.with(std::cell::Cell::get).0));
+    mini.lock().stats["cpus"] = json!(4);
+    mini.lock()
+        .procs
+        .insert("sendmeter-impl-9".into(), TREE.with(|t| t.borrow().clone()));
+    match place(c, &cfg, &mini.on(&two(r, &bazzite)), &events, lane, (force, &|_| None)) {
         Ok(p) => {
             let p = p.unwrap();
             p.refusal
@@ -225,23 +229,19 @@ fn host_busy_names_the_lane_holding_the_cpu() {
     let (wt, agent) = ("/Users/me/work/sendmeter/issue-9", "sendmeter-impl-9");
     let d = json!({"role": "impl", "agent": agent, "worktree": wt, "pane": "w1:p1", "branch": "issue-9"});
     ev(&c, NOW - 60, 9, "spawn", d);
-    let mut ps = String::from("500 1 0.0 /bin/zsh\n900 1 50.0 /Applications/Safari\n");
-    let mut lsof = format!("p500\nczsh\nfcwd\nn{wt}\np900\ncSafari\nfcwd\nn/Users/me\n");
-    for i in 0..24 {
-        ps += &format!("{} 500 10.0 /usr/bin/yes\n", 600 + i);
-        let cwd = if i % 2 == 0 {
-            "/Users/me/work/.build/.scratch/sendmeter-impl-9"
-        } else {
-            "/"
-        };
-        lsof += &format!("p{}\ncyes\nfcwd\nn{cwd}\n", 600 + i);
-    }
-    let r = fake(10, 0).reply("ps -Ao", &ps).reply("lsof", &lsof);
-    let e = placed(&c, &r, 12, "impl", Some("mini")).unwrap_err();
+    let proc = |pid: u32, ppid: u32, ms: u32, cmd: &str| {
+        json!({"pid": pid, "ppid": ppid, "depth": 1, "cpu_pct": 0, "cpu_ms": ms, "rss_mb": 1, "elapsed_s": 100,
+               "command": cmd, "own": false})
+    };
+    let yes = (0..24).map(|i| proc(600 + i, 500, 500, "/usr/bin/yes"));
+    TREE.with(|t| *t.borrow_mut() = std::iter::once(proc(500, 1, 0, "/bin/zsh")).chain(yes).collect());
+    let e = placed(&c, &fake(10, 0), 12, "impl", Some("mini")).unwrap_err();
     assert!(e.starts_with("HOST_BUSY: mini: cpu idle 10% < 15%"), "{e}");
     assert!(e.ends_with("; sendmeter-impl-9 holds 60% (24 × yes)"), "{e}");
-    let calm = fake(70, 0).reply("ps -Ao", &ps).reply("lsof", &lsof);
-    assert_eq!(placed(&c, &calm, 12, "impl", Some("mini")).as_deref(), Ok("mini"));
+    assert_eq!(
+        placed(&c, &fake(70, 0), 12, "impl", Some("mini")).as_deref(),
+        Ok("mini")
+    );
 }
 
 fn with_account(c: &drover::Ctx) -> &'static str {
@@ -814,6 +814,117 @@ fn a_host_that_cannot_reach_a_repo_is_skipped_for_that_fleet_only() {
     );
 }
 
+/// `[fleet.home]`: a local-forge fleet beside the GitHub one; bazzite reaches its bare repo over ssh.
+const HOME: &str = "\n[fleet.home]\nrepo = \"jirathip-dev/home\"\nlocal = \"/tmp/does-not-matter/home\"\n\
+integration = \"staging\"\ntracker = \"local\"\nissue_start = 2300\nforge = \"local\"\n\
+forge_path = \"~/forge/home.git\"\nforge_url = \"ssh://mini/~/forge/home.git\"\nlocal_check = \"./check.sh\"\n\n\
+[fleet.home.role.impl]\nharness = \"claude\"\n";
+const HOME_FORGE: &str = "ssh://mini/~/forge/home.git";
+
+fn sick(c: &drover::Ctx, health: Vec<String>) {
+    let mut all = cached(c);
+    all.get_mut("bazzite").unwrap().health = health;
+    std::fs::write(
+        c.state.with_file_name("hosts.json"),
+        serde_json::to_string(&all).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_host_without_gh_login_takes_local_forge_lanes_but_not_github_ones() {
+    let c = setup("hosts-gh-local", HOME, true, 0);
+    let gh_out = format!("{SSH}'sh' '-lc' 'gh auth status'");
+    let rows = health_of(&c, &healthy(fake(97, 97)).once(&gh_out, 1, ""), &[]);
+    assert_eq!(rows, ["✗ gh — logged out → ssh bazzite gh auth login"], "{rows:?}");
+    let f = healthy(fake(97, 97));
+    health_of(&c, &f, &[]);
+    assert!(
+        f.called(&format!("{SSH}{GIT} 'ls-remote' '{HOME_FORGE}' 'HEAD'"))
+            && f.called(&format!(
+                "{SSH}{GIT} 'ls-remote' 'https://github.com/jirathip-dev/sendmeter.git' 'HEAD'"
+            )),
+        "each fleet's own forge: {:?}",
+        f.calls.borrow()
+    );
+    assert!(!f.called(&format!(
+        "{SSH}{GIT} 'ls-remote' 'https://github.com/jirathip-dev/home.git'"
+    )));
+
+    sick(&c, rows);
+    let r = fake(40, 97);
+    run(&c, &r, &["queue", "home", "add", "12", "--needs", "docker"]);
+    run(&c, &r, &["queue", "sendmeter", "add", "12", "--needs", "docker"]);
+    assert_eq!(
+        placed_in(&c, &r, ("home", 12, "impl"), None).as_deref(),
+        Ok("bazzite"),
+        "no gh login never blocks a local-forge fleet"
+    );
+    assert_eq!(
+        placed(&c, &r, 12, "impl", None).unwrap_err(),
+        "NO_HOST: bazzite: unhealthy: ✗ gh — logged out → ssh bazzite gh auth login"
+    );
+
+    let only_local = std::fs::read_to_string(&c.config).unwrap().replacen(
+        "integration = \"staging\"   # never main",
+        "integration = \"staging\"\nneeds = [\"gpu\"]",
+        1,
+    );
+    std::fs::write(&c.config, only_local).unwrap();
+    let f = healthy(fake(97, 97)).once(&gh_out, 1, "");
+    assert!(
+        health_of(&c, &f, &["docker".into()]).is_empty(),
+        "no GitHub fleet left: no gh row"
+    );
+    assert!(!f.called(&gh_out), "{:?}", f.calls.borrow());
+}
+
+#[test]
+fn a_lane_host_needs_no_gh_for_a_gh_tracker_on_a_local_forge() {
+    let gh_tracker = HOME.replacen("tracker = \"local\"", "tracker = \"gh\"", 1);
+    let c = setup("hosts-gh-tracker", &gh_tracker, true, 0);
+    let only_home = std::fs::read_to_string(&c.config).unwrap().replacen(
+        "integration = \"staging\"   # never main",
+        "integration = \"staging\"\nneeds = [\"gpu\"]",
+        1,
+    );
+    std::fs::write(&c.config, only_home).unwrap();
+    let gh_out = format!("{SSH}'sh' '-lc' 'gh auth status'");
+    let f = healthy(fake(97, 97)).once(&gh_out, 1, "");
+    let rows = health_of(&c, &f, &["docker".into()]);
+    assert!(rows.is_empty(), "the brief is cached on the main host: {rows:?}");
+    assert!(!f.called(&gh_out), "{:?}", f.calls.borrow());
+    sick(&c, rows);
+    let r = fake(40, 97);
+    run(&c, &r, &["queue", "home", "add", "12", "--needs", "docker"]);
+    assert_eq!(placed_in(&c, &r, ("home", 12, "impl"), None).as_deref(), Ok("bazzite"));
+}
+
+#[test]
+fn a_local_fleet_whose_forge_cannot_be_reached_is_refused_naming_the_forge() {
+    let c = setup("hosts-forge-reach", HOME, true, 0);
+    let r = healthy(fake(97, 97)).once_err(
+        &format!("{SSH}{GIT} 'ls-remote' '{HOME_FORGE}'"),
+        128,
+        "ssh: Could not resolve hostname mini\nfatal: Could not read from remote repository.\n",
+    );
+    let rows = health_of(&c, &r, &[]);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let want = format!("✗ git home — can't reach {HOME_FORGE}: ssh: Could not resolve hostname mini → ");
+    assert!(rows[0].starts_with(&want), "{rows:?}");
+    sick(&c, rows);
+    let r = fake(40, 97);
+    run(&c, &r, &["queue", "home", "add", "12", "--needs", "docker"]);
+    run(&c, &r, &["queue", "sendmeter", "add", "12", "--needs", "docker"]);
+    let e = placed_in(&c, &r, ("home", 12, "impl"), None).unwrap_err();
+    assert!(e.starts_with(&format!("NO_HOST: bazzite: unhealthy: {want}")), "{e}");
+    assert_eq!(
+        placed(&c, &r, 12, "impl", None).as_deref(),
+        Ok("bazzite"),
+        "the GitHub fleet still reaches its repo there"
+    );
+}
+
 #[test]
 fn a_remote_dry_run_prints_the_argv_the_spawn_sends() {
     let c = setup("hosts-dry", "", true, 0);
@@ -1089,10 +1200,6 @@ fn asks_stranded_on_a_remote_host_are_imported_once() {
 fn live_fake() -> Fake {
     Fake::default()
         .reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("sysctl -n vm.loadavg", "{ 0.4 1 1 }")
-        .reply("sysctl -n hw.ncpu", "4")
-        .reply(&format!("{SSH}'vmstat' '1' '2'"), &vmstat(90))
-        .reply(&format!("{SSH}'nproc'"), "4")
         .reply(
             &format!("{SSH}'/opt/drover/bin/drover' 'profiles' 'sync' '--profile'"),
             "",
@@ -1308,7 +1415,7 @@ fn the_tick_drives_and_leaves_trimming_remote_hosts_to_housekeeping() {
             "herdr status",
             "client:\n  version: 0.9.5\n\nserver:\n  status: running\n  version: 0.9.5\n",
         )
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "4\n")
+        .pressure("4\n")
         .reply("git -C", "")
         .reply(QUICK, &format!("{TRIMMED}\ntotal 9 freed 9\n"));
     let r = r.reply(SWEEP, "").reply("sh -c nohup", "4321\n");

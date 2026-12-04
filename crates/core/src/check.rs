@@ -447,7 +447,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
         let e = Event::new(ctx.now, "drover", None, "keychain-clear", json!({}));
         crate::events::append(&ctx.state, &e)?;
     }
-    overload(ctx, cfg, r, out, &events, agents.as_deref().unwrap_or_default())?;
+    overload(ctx, cfg, r, out, &events)?;
     for (e, lane, ts) in outbox_stale(&view, &events, (ctx.now, cfg.limits.outbox_stale_minutes * 60)) {
         let why = format!(
             "{lane}'s outbox holds a line from {} ago that drive has not delivered",
@@ -567,6 +567,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
 }
 
 fn health(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, events: &[Event]) -> Result<()> {
+    crate::backup::watch(ctx, cfg, r, out)?;
     let starts = std::fs::read_to_string(ctx.state.with_file_name("serve-starts")).unwrap_or_default();
     let day = |t: &u64| t + 86_400 >= ctx.now;
     let cold = (starts.lines()).filter_map(|l| l.strip_suffix(" cold")?.parse::<u64>().ok());
@@ -669,14 +670,7 @@ fn handoff(r: &dyn Runner, events: &[Event], e: &Event, (n, wt): (u64, &str)) ->
     events.iter().rev().find(by).map(|x| x.ts)
 }
 
-fn overload(
-    ctx: &Ctx,
-    cfg: &Config,
-    r: &dyn Runner,
-    out: &mut dyn Write,
-    events: &[Event],
-    agents: &[Session],
-) -> Result<()> {
+fn overload(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, events: &[Event]) -> Result<()> {
     let rows = crate::hosts::history(ctx);
     let remote = |h: &str| cfg.hosts.get(h).is_some_and(|c| c.machine.is_some());
     let floor = cfg.limits_on(None).min_cpu_idle;
@@ -689,7 +683,7 @@ fn overload(
     if ctx.now < since + cfg.limits.overload_minutes * 60 {
         return Ok(());
     }
-    let top = crate::top::busiest(ctx, cfg, r, agents, 5)?;
+    let top = crate::top::busiest(r, 5)?;
     let why = format!(
         "{main} cpu idle {idle:.0}% < {floor}% for {}; top: {}",
         age(ctx.now - since),
@@ -2076,7 +2070,7 @@ pub fn hogs(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Res
         .and_then(|w| w.cpu_idle)
         .is_some_and(|i| i < cfg.limits_on(None).min_cpu_idle);
     let lanes = if busy {
-        host::lane_cpu(r, &crate::hosts::lane_dirs(&events, None))
+        host::lane_cpu(r, &crate::hosts::lane_dirs(&events, None).into_values().collect())
     } else {
         vec![]
     };

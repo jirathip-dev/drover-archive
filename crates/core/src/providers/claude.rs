@@ -57,7 +57,15 @@ impl Provider for Claude {
             hosts: vec!["*.anthropic.com", "claude.ai", "*.claude.ai"],
         }
     }
-    fn sync(&self, ctx: &Ctx, role: &str, prompt: &str, profile: &str, usage: &str, out: &mut dyn Write) -> Result<()> {
+    fn sync(
+        &self,
+        ctx: &Ctx,
+        role: &str,
+        prompt: &str,
+        profile: &str,
+        (usage, local): (&str, crate::forge::words::Local),
+        out: &mut dyn Write,
+    ) -> Result<()> {
         let dir = root(ctx).join(profile);
         std::fs::create_dir_all(&dir)?;
         let hook_cmd = serde_json::to_string(&hook_command(ctx, role))?;
@@ -68,7 +76,7 @@ impl Provider for Claude {
             .replace("\"{{FLEET_STATUSLINE}}\"", &line)
             .replace("\"{{TRANSCRIPT_DAYS}}\"", &days.to_string());
         std::fs::write(dir.join("settings.json"), settings)?;
-        let role_md = format!("{}\n\n{usage}", role_prompt(prompt));
+        let role_md = format!("{}\n\n{usage}", local.words(role_prompt(prompt)));
         std::fs::write(dir.join("role.md"), role_md)?;
         std::fs::write(dir.join("fleet.md"), usage)?;
         writeln!(out, "synced {} ({prompt})", dir.display())?;

@@ -426,6 +426,7 @@ fn the_skill_is_this_builds_role_prompt_chat_part_and_usage_doc() {
         "usage-head.md",
     ] {
         let text = std::fs::read_to_string(roles.join(part)).unwrap();
+        let text = drover::forge::words::Local::default().words(&text);
         assert!(skill.contains(text.trim_end()), "{part}: {skill}");
     }
     let head = skill.lines().next().unwrap();

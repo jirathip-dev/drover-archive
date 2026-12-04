@@ -1,6 +1,6 @@
 use crate::config::Config;
 use crate::events::Json;
-use crate::runner::{json, ok, Runner};
+use crate::runner::{ok, Runner};
 use crate::Ctx;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -154,7 +154,7 @@ pub fn public(ctx: &Ctx, r: Option<&dyn Runner>, cfg: &Config, name: &str) -> bo
     let Some(r) = r.filter(|_| cached.is_none()) else {
         return cached.unwrap_or(true);
     };
-    let v = json(r, "gh", &["repo", "view", &f.repo, "--json", "visibility"]);
+    let v = f.forge(ctx, r).visibility();
     let public = v.map_or(true, |v| {
         !matches!(v.at("visibility").as_str(), Some("PRIVATE" | "INTERNAL"))
     });
@@ -164,7 +164,13 @@ pub fn public(ctx: &Ctx, r: Option<&dyn Runner>, cfg: &Config, name: &str) -> bo
 
 /// Fleet `name`'s check, or None when its repo is private.
 pub fn of(ctx: &Ctx, r: Option<&dyn Runner>, cfg: &Config, name: &str) -> Option<Check> {
-    let f = cfg.fleet.get(name).filter(|_| public(ctx, r, cfg, name))?;
+    cfg.fleet.get(name).filter(|_| public(ctx, r, cfg, name))?;
+    patterns(ctx, cfg, name)
+}
+
+/// Fleet `name`'s check whether or not its own repo is public: what a public mirror of it gets checked against.
+pub fn patterns(ctx: &Ctx, cfg: &Config, name: &str) -> Option<Check> {
+    let f = cfg.fleet.get(name)?;
     let home = crate::config::home();
     let rel = |p: &Path| {
         format!(
@@ -211,21 +217,46 @@ pub fn text(ctx: &Ctx, r: &dyn Runner, cfg: &Config, name: &str, at: &str, text:
     }
 }
 
-/// Each `--title`, `--subject` and `--body` of `gh args` for fleet `name` through [`text`].
-pub fn args(ctx: &Ctx, r: &dyn Runner, cfg: &Config, name: &str, args: &[&str]) -> Result<()> {
-    for w in args.windows(2) {
-        if let [f @ ("--title" | "--subject" | "--body"), t] = w {
-            let verb = args.get(..2).unwrap_or_default().join(" ");
-            text(ctx, r, cfg, name, &format!("gh {verb} {f}"), t)?;
-        }
+/// [`text`] for text bound for fleet `name`'s issues: none checked on a `local` tracker, whose rows never leave state.db.
+pub fn issue_text(ctx: &Ctx, r: &dyn Runner, cfg: &Config, name: &str, at: &str, t: &str) -> Result<()> {
+    if local(cfg, name) {
+        return Ok(());
+    }
+    text(ctx, r, cfg, name, at, t)
+}
+
+fn local(cfg: &Config, name: &str) -> bool {
+    (cfg.fleet.get(name)).is_some_and(|f| f.tracker == crate::config::TrackerKind::Local)
+}
+
+/// Each `(flag, text)` of a `verb` (`issue create`, `pr merge`) bound for fleet `name` through [`text`]; an `issue …` verb on a `local` tracker checks nothing.
+pub fn fields(ctx: &Ctx, r: &dyn Runner, cfg: &Config, name: &str, verb: &str, all: &[(&str, &str)]) -> Result<()> {
+    if verb.starts_with("issue ") && local(cfg, name) {
+        return Ok(());
+    }
+    for (f, t) in all {
+        text(ctx, r, cfg, name, &format!("gh {verb} {f}"), t)?;
     }
     Ok(())
 }
 
-/// `gh args` for fleet `name`, once [`args`] passes.
-pub fn gh(ctx: &Ctx, r: &dyn Runner, cfg: &Config, name: &str, a: &[&str]) -> Result<String> {
-    args(ctx, r, cfg, name, a)?;
-    ok(r, "gh", a)
+/// Files issue `title` in fleet `name`'s tracker once [`fields`] passes; its url.
+pub fn file(ctx: &Ctx, r: &dyn Runner, cfg: &Config, name: &str, (title, body): (&str, &str)) -> Result<String> {
+    fields(
+        ctx,
+        r,
+        cfg,
+        name,
+        "issue create",
+        &[("--title", title), ("--body", body)],
+    )?;
+    cfg.fleet(name)?.tracker(ctx, r).file(title, body)
+}
+
+/// Replaces issue `n`'s body in fleet `name`'s tracker once [`fields`] passes.
+pub fn amend(ctx: &Ctx, r: &dyn Runner, cfg: &Config, name: &str, n: u64, body: &str) -> Result<()> {
+    fields(ctx, r, cfg, name, "issue edit", &[("--body", body)])?;
+    cfg.fleet(name)?.tracker(ctx, r).amend(n, body)
 }
 
 /// Each hit in a `git log -p` or `git diff`'s added lines and commit messages: (commit, `file:line` or `message`, pattern).
@@ -302,7 +333,10 @@ pub fn gh_text(c: &Check, cmd: &str, cwd: &str, origin: &dyn Fn(&str) -> Option<
                 dir = crate::hook::resolve(to, &dir);
             }
         }
-        let Some(i) = seg.iter().position(|w| w == "gh" || w.ends_with("/gh")) else {
+        let Some(i) = seg
+            .iter()
+            .position(|w| w == crate::forge::gh::CLI || w.ends_with("/gh"))
+        else {
             continue;
         };
         let rest = seg.get(i + 1..).unwrap_or_default();
@@ -421,18 +455,11 @@ pub fn scan(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, name: 
     };
     let mut rows = vec![];
     for kind in ["issue", "pr"] {
-        let fields = ["title,body,url,comments"];
-        let v = json(
-            r,
-            "gh",
-            &[
-                &[
-                    kind, "list", "-R", &f.repo, "--state", "all", "--limit", "1000", "--json",
-                ][..],
-                &fields,
-            ]
-            .concat(),
-        )?;
+        let fields = "title,body,url,comments";
+        let v = match kind {
+            "issue" => f.tracker(ctx, r).list("all", fields),
+            _ => f.forge(ctx, r).pr_list("all", fields),
+        }?;
         for i in v.as_array().into_iter().flatten() {
             let cs = i.at("comments").as_array().into_iter().flatten();
             let texts = [(i, "title"), (i, "body")].into_iter().chain(cs.map(|c| (c, "body")));
@@ -553,8 +580,7 @@ pub fn push(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, name: 
         !names.is_empty(),
         "[fleet.{name}] has no private_names: nothing to push"
     );
-    let args = crate::runner::argv(&["secret", "set", NAMES_SECRET, "-R", &f.repo]);
-    let o = r.run_in("gh", &args, &names.join("\n"))?;
+    let o = f.forge(ctx, r).set_secret(NAMES_SECRET, &names.join("\n"))?;
     anyhow::ensure!(
         o.code == 0,
         "gh secret set {NAMES_SECRET} -R {} failed ({})",

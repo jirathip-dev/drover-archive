@@ -243,17 +243,11 @@ pub fn review(
     if cs.is_empty() {
         return Ok(vec![]);
     }
-    let pr = [
-        "pr",
-        "list",
-        "-R",
-        &cfg.fleet(fleet)?.repo,
-        "--state",
-        "all",
-        "--search",
-        "lessons: in:title",
-    ];
-    let bodies = ok(r, "gh", &[&pr[..], &["--json", "body", "--jq", ".[].body"]].concat()).unwrap_or_default();
+    let bodies = cfg
+        .fleet(fleet)?
+        .forge(ctx, r)
+        .pr_bodies("lessons: in:title")
+        .unwrap_or_default();
     let read = "archived = 0 AND fleet = ?1 AND type IN ('lesson-shadow', 'verdict', 'thread-msg')";
     let events = crate::db::events(&ctx.state, read, fleet)?;
     let today = ctx.now / 86400;

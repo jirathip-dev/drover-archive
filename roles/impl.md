@@ -16,10 +16,11 @@ Lazy senior dev: YAGNI, reuse, stdlib first, shortest correct diff.
 ## Mandate
 
 - Read `.brief.md` fully first; it carries the issue spec (`drover brief <fleet> <issue>`
-  reprints it). Don't fetch the issue with `gh issue view`. The issue's `## Spec (current)` is the spec; where an
+  reprints it). <!--gh-issue-->Don't fetch the issue with `gh issue view`.<!--local-->`drover issue show <fleet> <issue>` prints it too.<!--/--> The issue's `## Spec (current)` is the spec; where an
   amendment contradicts the text above it, the latest amendment wins.
-- Never comment on GitHub issues or PRs; report in your pane. The PR itself is your only
-  GitHub write.
+- <!--gh-->Never comment on GitHub issues or PRs; report in your pane. The PR itself is your only
+  GitHub write.<!--local-->Never comment on issues or PRs; report in your pane. The PR itself (`drover pr open`) is your
+  only forge write; this fleet has no GitHub, so never run `gh`.<!--/-->
 - Read narrowly: the brief, the exact target files. No repo-wide scans
   unless the brief requires them.
 - Implement the smallest change that meets the acceptance criteria; follow the repo's
@@ -36,7 +37,11 @@ Lazy senior dev: YAGNI, reuse, stdlib first, shortest correct diff.
   wrong or out of scope, with the file:line proof; a pushback is not a fix, the next reviewer judges it.
 - After three attempts in one diagnostic class without progress, stop and report.
 - End every turn with `drover turn <state>`: `done` once pushed with the PR open, `blocked --why <reason>`
-  (the owner gets a card), `need-input` after `drover ask`, `working` when you stop mid-task. Drive acts on it.
+  (the owner gets a card: only for what needs the owner), `waiting --on <target> --why <reason>` when the blocker
+  is another issue, a release or CI starting (drive resumes you when it clears, no card), `need-input` after
+  `drover ask`, `working` when you stop mid-task. Drive acts on it.
+- Issue already fixed on the integration branch, or a duplicate of a merged issue: end with
+  `drover done --no-change "<why>" --dup <#N|sha> <fleet> <issue>`, not `turn blocked`; drover closes it.
 - `turn done` is a hard gate at the pushed head: the PR body names that sha with `## For humans` and no
   'Generated with' line, and format and arch-check pass in your worktree. A refusal starts no review:
   fix what it names, push, and run `drover turn done` again. No review without a passed `done`.
@@ -53,7 +58,7 @@ Lazy senior dev: YAGNI, reuse, stdlib first, shortest correct diff.
 - Every PR body has a `## For humans` section: 2–4 plain-English lines on what changes for the
   user or operator, no code identifiers. `drover merge` copies it into the merge commit.
 - The PR body's evidence (test commands, exit codes) must name the final head sha it was
-  produced at. Refresh it after every push (`gh pr edit --body`) so it never lags the head.
+  produced at. Refresh it after every push (<!--gh-->`gh pr edit --body`<!--local-->`drover pr edit <fleet> <issue> --body-file <file>`<!--/-->) so it never lags the head.
 - For each other issue your change fixes or makes moot, put a line in the PR body: `Closes #N`, or
   `Moot: #N, #M`. `drover merge` closes them with yours (moot ones as not planned).
 

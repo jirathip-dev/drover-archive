@@ -646,7 +646,15 @@ pub fn repeat(events: &[Event], e: &Event) -> bool {
 pub fn ends_asks(kind: &str) -> bool {
     matches!(
         kind,
-        "needs-decision" | "decision" | "merged" | "closed" | "closed-other" | "clean" | "spawn" | "lane-killed"
+        "needs-decision"
+            | "decision"
+            | "merged"
+            | "closed"
+            | "closed-other"
+            | "closed-dup"
+            | "clean"
+            | "spawn"
+            | "lane-killed"
     ) || kind.starts_with("ask-")
         || went_on(kind)
 }
@@ -872,7 +880,7 @@ pub(crate) fn closes(a: &Event, e: &Event, own: impl FnOnce() -> bool) -> Option
             .find(|k| *k == w)
     } else if on("merged") {
         Some("closed: merged")
-    } else if on("closed") || on("closed-other") {
+    } else if on("closed") || on("closed-other") || on("closed-dup") {
         Some("closed: issue closed")
     } else if mine && !(e.kind == "spawn" && own()) || on("clean") {
         Some("closed: lane gone")
@@ -1083,7 +1091,7 @@ pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
                 s.pr = e.val("pr").as_u64().or_else(|| e.str("pr")?.parse().ok());
             }
             "closed" | "blocked" | "needs-human" | "parked" => s.state.clone_from(&e.kind),
-            "closed-other" => s.state = "closed".into(),
+            "closed-other" | "closed-dup" => s.state = "closed".into(),
             "design-review" => s.state = "design-review".into(),
             "design-approved" | "design-revise" => (s.state, s.lane) = ("queued".into(), None),
             "design-rejected" => (s.state, s.lane) = ("needs-human".into(), None),
@@ -1156,7 +1164,11 @@ pub const STATES: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "review(n)",
-                "turn done passes its gate at the pushed head, review spawned",
+                "turn done passes its gate at the pushed head and CI there is green (or has no checks past ci_start_minutes), review spawned; waiting CI while it runs",
+            ),
+            (
+                "fix(n)",
+                "CI red at the pushed head: ci-red-fix, a fix round with each failed check's log tail, no review",
             ),
             (
                 "needs-human",
@@ -1176,10 +1188,14 @@ pub const STATES: &[(&str, &[(&str, &str)])] = &[
     (
         "fix(n)",
         &[
-            ("review(n)", "fix pushed and turn done passed, next review round"),
+            (
+                "review(n)",
+                "fix pushed and turn done passed, CI green at its head (or no checks past ci_start_minutes), next review round",
+            ),
+            ("fix(n)", "CI red at the pushed head: ci-red-fix, the next fix round, no review"),
             (
                 "needs-human",
-                "turn blocked, 3 done refusals at a head, or stalled past stall_minutes",
+                "turn blocked, 3 done refusals at a head, stalled past stall_minutes, or STUCK: CI red at the same check for 2 fix rounds",
             ),
         ],
     ),

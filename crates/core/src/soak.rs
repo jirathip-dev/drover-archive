@@ -135,12 +135,11 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: 
     let date = format!("{}-{m:02}-{dd:02}", crate::access::civil_year(day));
     for (target, why) in &misses {
         let title = format!("soak: {fleet} {target} target missed {date}");
-        if crate::gh::titled(cfg, r, fleet, &title)?.is_some() {
+        if crate::gh::titled(ctx, cfg, r, fleet, &title)?.is_some() {
             continue;
         }
         let body = format!("The nightly soak missed its `{target}` target: {why}.\n\n```json\n{d:#}\n```\n");
-        let args = ["issue", "create", "-R", &f.repo, "--title", &title, "--body", &body];
-        let url = crate::runner::ok(r, "gh", &args)?;
+        let url = f.tracker(ctx, r).file(&title, &body)?;
         writeln!(out, "{fleet} soak: filed {}", url.trim())?;
     }
     Ok(i32::from(!misses.is_empty()))

@@ -60,10 +60,7 @@ fn fake(level: &str) -> Fake {
 fn fake_on(level: &str, f: Fake) -> Fake {
     let pr = json!({"number": 100, "state": "OPEN", "baseRefName": "staging", "headRefOid": sha("3"),
         "statusCheckRollup": [{"__typename": "CheckRun", "name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}]});
-    f.reply("sysctl -n kern.memorystatus_vm_pressure_level", &format!("{level}\n"))
-        .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
+    f.pressure(&format!("{level}\n"))
         .reply("gh issue view 12", r#"{"title":"t","body":"b"}"#)
         .reply("gh pr view issue-12", &pr.to_string())
         .once("git -C /tmp/does-not-matter/sendmeter rev-parse --verify", 1, "")

@@ -46,7 +46,7 @@ fn lane(c: &drover::Ctx, n: u64) {
 }
 
 fn pr(n: u64) -> String {
-    let check = json!({"__typename": "CheckRun", "name": "ci", "status": "IN_PROGRESS"});
+    let check = json!({"__typename": "CheckRun", "name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"});
     json!({"number": 100 + n, "state": "OPEN", "baseRefName": "staging", "headRefOid": sha(&format!("{n}a")),
         "statusCheckRollup": [check]})
     .to_string()
@@ -58,10 +58,7 @@ fn fake(prs: &[(u64, &str)]) -> Fake {
 
 fn fake_on(base: Fake, prs: &[(u64, &str)]) -> Fake {
     let mut f = base
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
+        .pressure("1\n")
         .reply("gh issue view", r#"{"title":"t","body":"b"}"#)
         .reply("which shed", "/opt/shed/bin/shed\n")
         .reply("git -C", "");

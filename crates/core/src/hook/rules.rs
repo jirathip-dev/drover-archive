@@ -11,6 +11,7 @@ pub enum Who {
     Design,
     Triage,
     Deny,
+    Local,
 }
 
 /// One rule the hook enforces: its refusal code, the plain reason, what it blocks in words, and whom it binds.
@@ -66,6 +67,12 @@ pub const RULES: &[Rule] = &[
         who: Who::All,
         reason: "integration branches change only through a gated `drover merge`",
         blocks: "`git push` to main, master, staging or an integration branch, `git push --all` or `--mirror`",
+    },
+    Rule {
+        id: "LOCAL_FORGE",
+        who: Who::Local,
+        reason: "a local fleet has no GitHub: drover's verbs do what `gh` does elsewhere",
+        blocks: "every `gh` call (a local tracker alone: `gh issue` and `gh label`)",
     },
     Rule {
         id: "MERGE_GATED",
@@ -188,6 +195,7 @@ pub fn of(cfg: &Config, fleet: &str, profile: &str) -> Vec<Shown> {
         Who::Reviewer => rules.reviewer,
         Who::Design => profile == "design",
         Who::Triage => profile == "triage",
+        Who::Local => rules.local_forge || rules.local_tracker,
     };
     let mut out: Vec<Shown> = vec![];
     let mut add =

@@ -280,7 +280,7 @@ fn ci_red(c: &drover::Ctx, d: &std::path::Path, k: u64, check: &str) -> String {
     let pr = json!({"headRefOid": sha, "statusCheckRollup": rollup});
     let log = Fake::default().reply("gh run view", "test total ... FAILED");
     let cfg = drover::config::Config::load(&c.config).unwrap();
-    let body = drover::gh::findings(&log, cfg.fleet("sendmeter").unwrap(), &pr, &sha, &[]);
+    let body = drover::gh::findings(c, &log, cfg.fleet("sendmeter").unwrap(), &pr, &sha, &[]);
     let file = d.join(format!("ci-{k}.md"));
     std::fs::write(&file, body).unwrap();
     let r = Fake::default().reply("gh api", &sha);

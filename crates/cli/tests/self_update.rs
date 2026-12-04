@@ -72,9 +72,29 @@ fn base(c: &drover::Ctx, live: &Path) -> Fake {
         .reply(&format!("{} profiles sync", live.display()), "")
         .reply("git -C /x/drover fetch", "")
         .reply("launchctl print gui/", "pid = 42\n")
+        .reply("codesign -v -R ", "")
         .reply("systemctl --user show -p MainPID", "LoadState=loaded\nMainPID=42\n")
         .reply("launchctl", "")
         .reply("systemctl", "")
+}
+
+/// codesign runs on macOS only, and only as `release::signed` on the live binary (release.rs:174); on Linux never.
+fn codesign_only_on(r: &Fake, live: &Path) {
+    let calls = r.calls.borrow();
+    let signs: Vec<&String> = calls.iter().filter(|c| c.starts_with("codesign")).collect();
+    if cfg!(target_os = "macos") {
+        let check = format!(" {}", live.display());
+        assert!(!signs.is_empty(), "the live binary's signature is read: {calls:?}");
+        assert!(
+            signs
+                .iter()
+                .all(|c| c.starts_with("codesign -v -R ") && c.ends_with(&check)),
+            "codesign only checks {}: {signs:?}",
+            live.display()
+        );
+    } else {
+        assert!(signs.is_empty(), "no codesign off macOS: {signs:?}");
+    }
 }
 
 fn heads(c: &drover::Ctx, live: &Path, heads: &[(&str, &str)]) -> Fake {
@@ -113,6 +133,7 @@ fn branch_main_ignores_a_newer_staging_head_and_installs_main_heads_release() {
             && !r.called("gh release download build-staging-")
     );
     assert!(has(&live, MAIN), "the release is live");
+    codesign_only_on(&r, &live);
 
     let r = heads(&c, &live, &[("main", MAIN), ("staging", MAIN2)]);
     assert_eq!(run(&c, &Disk(&r), &["self-update"]).1, "= up to date @ 1111111\n");
@@ -274,16 +295,12 @@ fn the_staging_serve_runs_the_staging_head_and_cannot_write_the_live_state() {
     assert!(has(&bin, STAGING) && has(&live, MAIN), "main installed apart");
     std::fs::copy(env!("CARGO_BIN_EXE_drover"), &bin).unwrap();
     let args = job_args(&c, "dev.drover.serve-staging");
-    assert_eq!(
-        args,
-        [
-            bin.to_string_lossy().as_ref(),
-            "serve",
-            "--read-only",
-            "--addr",
-            "127.0.0.1:0"
-        ]
-    );
+    // macOS resolves /var to /private/var: compare the binary's real path.
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    let mut a = args.iter();
+    assert_eq!(a.next().and_then(|x| real(Path::new(x))), real(&bin));
+    assert!(real(&bin).is_some(), "{}", bin.display());
+    assert_eq!(a.collect::<Vec<_>>(), ["serve", "--read-only", "--addr", "127.0.0.1:0"]);
 
     append(&c.state, &Event::new(c.now, "drover", None, "note", json!({}))).unwrap();
     let before = read(&c.state).unwrap().len();
@@ -368,10 +385,8 @@ fn a_release_is_staged_gated_swapped_synced_and_restarted() {
     ];
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
     let calls = r.calls.borrow().join("\n");
-    assert!(
-        !calls.contains("cargo") && !calls.contains("codesign") && !calls.contains("--tokens"),
-        "{calls}"
-    );
+    assert!(!calls.contains("cargo") && !calls.contains("--tokens"), "{calls}");
+    codesign_only_on(&r, &live);
     assert_eq!(kinds(&c, "self-updated")[0].str("sha"), Some(SHA));
 
     let r2 = release(base(&c, &live), "main", SHA, &live);
@@ -659,15 +674,17 @@ fn a_job_launchd_refuses_is_rebootstrapped_after_the_swap() {
     let [serve_probe, serve_down, serve_up] = ctl("dev.drover.serve", "service");
     let r = Fake::default()
         .reply(&clean_probe, "job state = spawn failed\n")
-        .reply(&serve_probe, "last exit reason = OS_REASON_CODESIGNING\n")
         .reply(&clean_down, "")
         .reply(&clean_up, "")
         .reply(&serve_down, "")
         .reply(&serve_up, "");
+    // serve: refused, gone once booted out, then up with a pid, as the real host answers.
     let r = Fake {
         replies: [r.replies, release(base(&c, &live), "main", SHA, &live).replies].concat(),
         ..Fake::default()
-    };
+    }
+    .once(&serve_probe, 0, "last exit reason = OS_REASON_CODESIGNING\n")
+    .once_err(&serve_probe, 113, "Could not find service");
     let (code, out) = run(&c, &Disk(&r), &["self-update"]);
     assert_eq!(code, 0, "{out}");
     let at = |p: &str| {

@@ -217,6 +217,14 @@ fn matches(ps: &[String], p: &Part) -> bool {
 
 pub(crate) const WAIT_MINUTES: u64 = 30;
 
+/// Set to the slot folder in a held slot's command: a `drover heavy` on that folder under it runs at once in that slot.
+pub const SLOT: &str = "DROVER_HEAVY_SLOT";
+
+fn queued(p: &Part) -> bool {
+    let drover = |w: &str| Path::new(w).file_name().is_some_and(|f| f == "drover");
+    matches!(p.args().as_slice(), [exe, "heavy" | "hold", ..] if drover(exe))
+}
+
 impl Heavy {
     /// Fleet `f`'s kinds under host `h`'s slot limits.
     pub fn of(f: &crate::config::Fleet, h: Option<&crate::config::HostCfg>) -> Heavy {
@@ -246,6 +254,9 @@ impl Heavy {
     /// The first kind with a pattern matching one of `cmd`'s commands (leading `VAR=value` words, quoted text, comments and here-doc bodies skipped).
     pub fn kind(&self, cmd: &str) -> Option<&str> {
         let line = Line::parse(cmd);
+        if line.parts.iter().flat_map(Part::flat).any(queued) {
+            return None;
+        }
         self.kinds
             .iter()
             .find(|(_, ps)| line.parts.iter().any(|p| matches(ps, p)))
@@ -298,6 +309,9 @@ impl Args {
         got: impl FnOnce(&Ticket),
         late: impl FnOnce(&Ticket, &str) -> Option<i32>,
     ) -> Result<i32> {
+        if crate::config::env(SLOT).is_some_and(|s| Path::new(&s) == dir) {
+            return r.attached("bash", &["-c".into(), self.cmd]);
+        }
         let me = Ticket::new(who, self.kind, self.cmd, self.kind_max);
         let exec = |me: &Ticket| {
             got(me);
@@ -317,6 +331,8 @@ pub struct Ticket {
     pub since: u64,
     pub running: bool,
     pub kind_max: Option<usize>,
+    #[serde(default)]
+    pub max: Option<usize>,
 }
 
 impl Ticket {
@@ -330,6 +346,7 @@ impl Ticket {
             since,
             running: false,
             kind_max,
+            max: None,
         }
     }
 }
@@ -375,7 +392,7 @@ fn admitted(dir: &Path, me: &str, max: usize) -> bool {
     let mut used: usize = kinds.values().sum();
     for (n, t) in all.iter().filter(|(_, t)| !t.running) {
         let k = kinds.entry(&t.kind).or_default();
-        if used < max && t.kind_max.is_none_or(|m| *k < m) {
+        if used < t.max.unwrap_or(max) && t.kind_max.is_none_or(|m| *k < m) {
             if n == me {
                 return true;
             }
@@ -437,6 +454,7 @@ fn run_with(
     limits: &crate::config::Limits,
 ) -> Result<i32> {
     waited('w');
+    me.max = Some(max);
     let (guard, name, mut mine) = join(dir, &me)?;
     let path = dir.join(&name);
     let slot_wait = std::time::Duration::from_millis(limits.heavy_poll_millis);
@@ -490,6 +508,8 @@ fn run_with(
         };
         crate::clock::sleep(pause);
     }
+    let held = dir.display().to_string().replace('\'', r"'\''");
+    me.cmd = format!("export {SLOT}='{held}'; {}", me.cmd);
     let code = exec(&me);
     std::fs::remove_file(&path).ok();
     code

@@ -171,7 +171,7 @@ fn ingest(
     };
     let view = crate::link::view::View::load(ctx, cfg)?;
     let seen = view.worktree(sp).and_then(|w| w.verdict.as_ref());
-    let Some(text) = seen.filter(|v| v.mtime >= sp.ts).map(|v| v.text.clone()) else {
+    let Some(text) = seen.filter(|v| v.since(sp)).map(|v| v.text.clone()) else {
         return Ok(false);
     };
     let v = match text.lines().next().map(str::trim) {

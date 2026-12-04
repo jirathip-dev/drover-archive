@@ -5,8 +5,6 @@ use drover::events::read;
 use drover::hosts::place;
 use serde_json::json;
 
-const SSH: &str = "ssh -oBatchMode=yes -oConnectTimeout=10 -oControlMaster=auto -oControlPath=/tmp/drover-ssh-%C -oControlPersist=10m bazzite -- ";
-
 fn setup() -> drover::Ctx {
     hosts_with(
         "repro-host",
@@ -39,10 +37,6 @@ fn hosts_with(name: &str, needs: &str, mini: [&str; 2], bazzite: [&str; 2]) -> d
 fn fake(diff: &str) -> Fake {
     Fake::default()
         .reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("iostat", &iostat(90))
-        .reply("sysctl -n hw.ncpu", "4")
-        .reply(&format!("{SSH}'vmstat' '1' '2'"), &vmstat(40))
-        .reply(&format!("{SSH}'nproc'"), "4")
         .reply("gh pr diff issue-12", diff)
 }
 
@@ -50,6 +44,8 @@ fn place_on(c: &drover::Ctx, r: &Fake, role: &str) -> anyhow::Result<Option<drov
     let cfg = Config::load(&c.config).unwrap();
     let events = read(&c.state).unwrap();
     let (mini, bazzite) = (FakeShed::new(), FakeShed::new());
+    mini.lock().stats = fake_shed::load(90.0);
+    bazzite.lock().stats = fake_shed::load(40.0);
     let over = OverSsh {
         f: r,
         hosts: vec![("bazzite", &bazzite)],

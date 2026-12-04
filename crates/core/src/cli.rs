@@ -115,7 +115,7 @@ enum Cmd {
         basis: Option<String>,
     },
     #[command(
-        about = "End a fix round with no new commit: drive reviews the same head again (a CI-only FAIL with green CI merges)"
+        about = "End a fix round with no new commit: drive reviews the same head again (a CI-only FAIL with green CI merges); with --dup, an impl lane closes its already-fixed issue"
     )]
     Done {
         fleet: String,
@@ -123,17 +123,28 @@ enum Cmd {
         #[arg(help = "Why nothing changed (the finding adjudicated away, CI-infra red)")]
         #[arg(long, value_name = "WHY")]
         no_change: String,
+        #[arg(
+            long,
+            value_name = "REF",
+            help = "An impl lane's own issue is already fixed: `#N` (a merged PR or closed issue) or a commit sha on the integration branch; drover closes the issue"
+        )]
+        dup: Option<String>,
     },
     #[command(about = "An impl lane's end of turn, for its own issue; logs `turn-end` and drive acts on it at once")]
     Turn {
         #[arg(
-            help = "done (pushed, ready for review) | blocked (--why) | need-input (`ask` first) | working (mid-task)"
+            help = "done (pushed, ready for review) | blocked (--why: needs the owner) | waiting (--on, --why: resumes itself) | need-input (`ask` first) | working (mid-task)"
         )]
-        #[arg(value_parser = ["done", "blocked", "need-input", "working"])]
+        #[arg(value_parser = ["done", "blocked", "waiting", "need-input", "working"])]
         state: String,
         #[arg(help = "Why: the blocker, the question, what is left")]
-        #[arg(long, required_if_eq("state", "blocked"))]
+        #[arg(long, required_if_eq_any([("state", "blocked"), ("state", "waiting")]))]
         why: Option<String>,
+        #[arg(
+            help = "waiting's target: `#N`, `<fleet>#N`, `<owner/repo>#N` (merged or closed), `release:<owner/repo>@<version>` (the tag exists) or `ci` (a check run got a runner, or a newer push)"
+        )]
+        #[arg(long, required_if_eq("state", "waiting"))]
+        on: Option<String>,
     },
     #[command(about = "Owner only: park a needs-human issue (its card's [park]); the card clears")]
     Park {
@@ -285,14 +296,38 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    #[command(about = "The issue PR's head sha, base, mergeable and check rollup: one `gh pr view` per 60 s")]
+    #[command(
+        about = "The issue PR's head sha, base, mergeable and check rollup: one `gh pr view` per 60 s (a local forge: its row); `pr open|edit`: a lane's PR",
+        args_conflicts_with_subcommands = true,
+        subcommand_negates_reqs = true
+    )]
     Pr {
-        fleet: String,
-        issue: u64,
+        #[command(subcommand)]
+        cmd: Option<crate::forge::cmd::PrCmd>,
+        #[arg(required = true)]
+        fleet: Option<String>,
+        #[arg(required = true)]
+        issue: Option<u64>,
         #[arg(help = "Machine-readable output")]
         #[arg(long)]
         json: bool,
     },
+    #[command(
+        about = "A fleet's `forge = \"local\"` bare repo: `forge init <fleet>` makes it from the current origin"
+    )]
+    Forge(crate::forge::cmd::Args),
+    #[command(
+        about = "A fleet's mirrors (`[[fleet.<n>.mirror]]`): `mirror status <fleet>`, `mirror push <fleet> [<mirror>]`; code only, fast-forward only"
+    )]
+    Mirror(crate::forge::mirror::Args),
+    #[command(
+        about = "Off-site copies of state.db (`[backup]`): `backup install|status|snapshot|test|restore`; Litestream to R2 with SSE-C, nightly age snapshots"
+    )]
+    Backup(crate::backup::Args),
+    #[command(
+        about = "A fleet's pipelines (`.drover/pipelines/*.toml`, the built-in `check`): `pipeline ls|runs|show|start|rerun|approve <fleet> …`; steps on our hosts"
+    )]
+    Pipeline(crate::pipelines::cmd::Args),
     #[command(
         about = "#889: files 5+ merged PRs touched in 14 days; exit 1 with any (its job files the week's issue)"
     )]
@@ -353,6 +388,10 @@ enum Cmd {
     Lesson(LessonCmd),
     #[command(about = "#1100: a triage lane's verbs")]
     Triage(crate::triage::Args),
+    #[command(
+        about = "A fleet's issues through its tracker (`tracker = \"local\"`: rows in state.db); `import` copies GitHub's"
+    )]
+    Issue(crate::issue::Args),
     #[command(about = "#1786: an epic: a parent issue's children, shown `k/n merged`; closed when the last lands")]
     Epic(crate::epic::Args),
     #[command(
@@ -1023,15 +1062,25 @@ enum ProfilesCmd {
         profile: Option<String>,
         #[arg(long, requires = "profile", hide = true)]
         role: Option<String>,
+        #[arg(long, requires = "profile", hide = true)]
+        local_forge: bool,
+        #[arg(long, requires = "profile", hide = true)]
+        local_tracker: bool,
     },
 }
 
-/// The one usage doc both harnesses get: the commands generated from the CLI definition, the rest from `roles/usage-*.md`.
+/// The one usage doc both harnesses get: the commands generated from the CLI definition, the rest from `roles/usage-*.md`; a GitHub fleet's wording.
 pub fn usage_doc() -> String {
+    usage_for(crate::forge::words::Local::default())
+}
+
+/// The usage doc in a fleet's wording (`forge::words`): a local fleet's lanes get `drover pr`, never `gh`.
+pub fn usage_for(local: crate::forge::words::Local) -> String {
     let mut cmd = Cli::command();
     cmd.build();
     let mut s = String::from(include_str!("../roles/usage-head.md"));
     let owner = [
+        "backup",
         "baseline",
         "doctor",
         "drive",
@@ -1078,7 +1127,7 @@ pub fn usage_doc() -> String {
             s += &format!("  --{}  {h}\n", a.get_long().unwrap_or_default());
         }
     }
-    s + include_str!(concat!(env!("OUT_DIR"), "/usage-tail.md"))
+    local.words(&(s + include_str!(concat!(env!("OUT_DIR"), "/usage-tail.md"))))
 }
 
 /// Entry point used by main and tests. Returns the process exit code.
@@ -1092,7 +1141,12 @@ pub fn main_with(args: Vec<String>, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Wri
     };
     let lane_write = matches!(
         cli.cmd,
-        Cmd::Ask { .. } | Cmd::Answer { .. } | Cmd::Verdict { .. } | Cmd::Done { .. } | Cmd::Turn { .. }
+        Cmd::Ask { .. }
+            | Cmd::Answer { .. }
+            | Cmd::Verdict { .. }
+            | Cmd::Done { .. }
+            | Cmd::Turn { .. }
+            | Cmd::Pr { cmd: Some(_), .. }
     );
     if let (Cmd::Turn { .. }, Some(lane)) = (&cli.cmd, crate::config::env("DROVER_LANE")) {
         std::fs::write(hook::turn_mark(&ctx.state, &lane), "turn").ok();
@@ -1104,6 +1158,12 @@ pub fn main_with(args: Vec<String>, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Wri
             *s = std::path::absolute(&*s).map_or(s.clone(), |p| p.display().to_string());
         }
         file = *s == "--file";
+    }
+    if matches!(cli.cmd, Cmd::Pr { cmd: Some(_), .. }) && crate::outbox::lane().is_some() {
+        if let Err(e) = crate::forge::cmd::inline_body(&mut sent) {
+            crate::stderr!("drover: {e:#}");
+            return 1;
+        }
     }
     let under = Config::load(&ctx.config)
         .ok()
@@ -1155,6 +1215,10 @@ pub(crate) fn foreign(args: &[String], lane: &str, events: &[Event], fleets: &[&
         Ok(Cmd::Done { fleet, issue, .. } | Cmd::Verdict { fleet, issue, .. } | Cmd::Kick { fleet, issue, .. }) => {
             (fleet, issue.to_string())
         }
+        Ok(Cmd::Pr { cmd: Some(c), .. }) => {
+            let (f, n) = c.of();
+            (f.to_string(), n.to_string())
+        }
         Ok(Cmd::Answer { fleet, id, .. }) => (fleet.clone(), asked(&fleet, &id).map_or("-".into(), |n| n.to_string())),
         _ => {
             return Some(format!(
@@ -1202,7 +1266,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
             let cfg = crate::config::Config::load(&ctx.config).ok();
             write!(out, "{}", crate::orchestrator::skill(cfg.as_ref()))?;
         }
-        Cmd::Help { agent: true, .. } => write!(out, "{}", usage_doc())?,
+        Cmd::Help { agent: true, .. } => write!(out, "{}", usage_for(crate::forge::words::Local::lane(ctx)))?,
         Cmd::Help { .. } => write!(out, "{}", Cli::command().render_long_help())?,
         Cmd::Hosts {
             cmd: Some(c @ (HostsCmd::Report | HostsCmd::Watch)),
@@ -1490,11 +1554,17 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 ProfilesCmd::Sync {
                     profile: Some(p),
                     role: Some(role),
+                    local_forge,
+                    local_tracker,
                     ..
                 },
         } => {
+            let local = crate::forge::words::Local {
+                forge: local_forge,
+                tracker: local_tracker,
+            };
             for h in crate::providers::lanes() {
-                h.sync(ctx, &role, &role, &p, &usage_doc(), out)?;
+                h.sync(ctx, &role, &role, &p, (&usage_for(local), local), out)?;
             }
         }
         Cmd::Service { api, board } => (crate::SERVICE.get().context("no service")?)(ctx, &api, board.as_deref())?,
@@ -1532,7 +1602,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 }
                 Cmd::Profiles {
                     cmd: ProfilesCmd::Sync { check: false, .. },
-                } => spawn::profiles_sync(ctx, &cfg, &usage_doc(), out)?,
+                } => spawn::profiles_sync(ctx, &cfg, &usage_for, out)?,
                 Cmd::Spawn { fleet, issue, role, o } => {
                     if crate::orchestrator::is_role(&role) {
                         return gate::refused("BAD_VALUE", "an orchestrator starts from `drover thread say`");
@@ -1856,7 +1926,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                         )?;
                     }
                 }
-                Cmd::Protection => return protection::protection(&cfg, r, out),
+                Cmd::Protection => return protection::protection(ctx, &cfg, r, out),
                 Cmd::Stats { cmd } => cmd.run(ctx, &cfg, out)?,
                 Cmd::Clean {
                     fleet,
@@ -1914,6 +1984,16 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     fleet,
                     issue,
                     no_change,
+                    dup: Some(dup),
+                } => {
+                    let fleet = crate::rename::current(&ctx.state, &fleet);
+                    crate::triage::dup(ctx, &cfg, r, out, (&fleet, issue), (&no_change, &dup))?;
+                }
+                Cmd::Done {
+                    fleet,
+                    issue,
+                    no_change,
+                    dup: None,
                 } => {
                     let fleet = crate::rename::current(&ctx.state, &fleet);
                     cfg.fleet(&fleet)?;
@@ -1923,7 +2003,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     crate::triage::flag_orphans(ctx, &cfg, r, out, (&fleet, issue))?;
                     crate::jobs::done(ctx, &cfg, r, out, (&fleet, issue), &no_change)?;
                 }
-                Cmd::Turn { state, why } => {
+                Cmd::Turn { state, why, on } => {
                     let lane = crate::config::env("DROVER_LANE").unwrap_or_default();
                     let mut it = lane.splitn(3, ':');
                     let (Some(f), Some(Ok(n)), Some(role)) = (it.next(), it.next().map(str::parse), it.next()) else {
@@ -1938,11 +2018,18 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     } else {
                         None
                     };
+                    crate::pipelines::trigger::done(ctx, &cfg, r, out, (f, n), head.as_deref())?;
                     let ui = done.then(|| crate::guard::turn(ctx, &cfg, r, out, (f, n), role));
                     let ui = ui.transpose()?.flatten();
                     let mut d = json!({"state": state, "why": why, "role": role, "sha": head});
                     if let Some(u) = ui {
                         d.put("ui_check", u);
+                    }
+                    if let Some(on) = on.filter(|_| state == "waiting") {
+                        crate::drive::wait::target(&on)?;
+                        let head = runner::ok(r, "git", &["rev-parse", "HEAD"]).unwrap_or_default();
+                        d.put("head", json!(head.trim()));
+                        d.put("on", json!(on));
                     }
                     emit(&ctx.state, &cfg, Event::new(ctx.now, f, Some(n), "turn-end", d))?;
                     writeln!(out, "recorded {f}#{n} turn-end: {state}")?;
@@ -1961,6 +2048,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     crate::lesson::apply(ctx, &cfg, r, out, &fleet, &rules)?;
                 }
                 Cmd::Triage(a) => return crate::triage::cli(ctx, &cfg, r, out, a),
+                Cmd::Issue(a) => return crate::issue::cli(ctx, &cfg, r, out, a),
                 Cmd::Epic(a) => writeln!(out, "{}", crate::epic::cli(ctx, &cfg, r, a)?)?,
                 Cmd::Job(a) => return crate::jobs::cli(ctx, &cfg, r, out, &a),
                 Cmd::Integration(a) => return crate::integration::cli(ctx, &cfg, r, out, &a),
@@ -1976,7 +2064,17 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     let s = |k: &str| v.at(k).as_str().unwrap_or_default().to_string();
                     writeln!(out, "# Issue #{issue}: {}\n\n{}", s("title"), s("body"))?;
                 }
-                Cmd::Pr { fleet, issue, json } => {
+                Cmd::Pr { cmd: Some(c), .. } => return crate::forge::cmd::pr(ctx, &cfg, r, out, c),
+                Cmd::Forge(a) => return crate::forge::cmd::cli(ctx, &cfg, r, out, a),
+                Cmd::Mirror(a) => return crate::forge::mirror::cli(ctx, &cfg, r, out, a),
+                Cmd::Backup(a) => return crate::backup::cli(ctx, &cfg, r, out, a),
+                Cmd::Pipeline(a) => return crate::pipelines::cmd::cli(ctx, &cfg, r, out, a),
+                Cmd::Pr {
+                    cmd: None,
+                    fleet: Some(fleet),
+                    issue: Some(issue),
+                    json,
+                } => {
                     let branch = gate::branch_of(gate::issue_state(ctx, &fleet, issue)?.as_ref(), issue);
                     let pr = gh::pr(ctx, r, cfg.fleet(&fleet)?, (&fleet, issue), &branch, ctx.now)?;
                     if json {
@@ -1984,6 +2082,9 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     } else {
                         let summary = gh::summary(&pr, &branch, &cfg.fleet(&fleet)?.required_checks);
                         writeln!(out, "{summary}")?;
+                        for l in crate::forge::checks::lines(ctx, cfg.fleet(&fleet)?, &pr) {
+                            writeln!(out, "{l}")?;
+                        }
                     }
                     if pr.is_null() {
                         return Ok(1);

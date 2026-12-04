@@ -109,7 +109,6 @@ crates/core/src/host.rs: pub fn etime_secs: no other crate names it
 crates/core/src/host.rs: pub fn jam_line: no other crate names it
 crates/core/src/host.rs: pub fn keychain_jam: no other crate names it
 crates/core/src/host.rs: pub fn lane_cpu: no other crate names it
-crates/core/src/host.rs: pub fn not_found: no other crate names it
 crates/core/src/host.rs: pub fn reap_built: no other crate names it
 crates/core/src/hosts.rs: pub const OFFLINE: no other crate names it
 crates/core/src/hosts.rs: pub const WEBKIT: no other crate names it

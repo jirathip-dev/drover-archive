@@ -34,10 +34,7 @@ fn pr(head: &str) -> String {
 
 fn fake(head: &str, files: &str) -> Fake {
     Fake::default()
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
+        .pressure("1\n")
         .reply("gh issue view 12", r#"{"title":"t","body":"b"}"#)
         .reply("gh pr view issue-12", &pr(head))
         .reply("gh api repos/jirathip-dev/sendmeter/pulls/100/files", files)

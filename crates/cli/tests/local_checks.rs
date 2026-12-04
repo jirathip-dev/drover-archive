@@ -1,0 +1,746 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "a test: a panic is its failure"
+)]
+//! Slice 1 step 4: a local forge's CI is the `gates` check, run on our hosts once per PR head after a passed
+//! `turn done`, read back as a `CheckRun` in the rollup; no `gh` call.
+mod common;
+use common::*;
+use drover::config::Config;
+use drover::events::{append, read, Event};
+use drover::forge::checks::{self, Check};
+use drover::runner::{Out, Runner};
+use serde_json::{json, Value};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::time::Duration;
+
+/// Real git and real `sh` for a check's run (the fleet's `local_check` in its scratch checkout); `detach` (drive
+/// starting a run) is recorded; the fake for everything else. `hang`: a run hits its limit (the real runner kills it
+/// and answers 124).
+struct Host<'a> {
+    fake: &'a Fake,
+    hang: bool,
+    detached: Mutex<Vec<Vec<String>>>,
+    limits: Mutex<Vec<Duration>>,
+}
+
+impl<'a> Host<'a> {
+    fn new(fake: &'a Fake) -> Self {
+        Host {
+            fake,
+            hang: false,
+            detached: Mutex::default(),
+            limits: Mutex::default(),
+        }
+    }
+    fn starts(&self) -> Vec<Vec<String>> {
+        self.detached.lock().unwrap().clone()
+    }
+}
+
+fn real(prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
+    let mut c = Command::new(prog);
+    if prog == "git" {
+        c.args(["-c", "user.name=t", "-c", "user.email=t@t"]);
+    }
+    let mut c = c
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    c.stdin.take().unwrap().write_all(input.as_bytes())?;
+    let o = c.wait_with_output()?;
+    Ok(Out {
+        code: o.status.code().unwrap_or(1),
+        stdout: String::from_utf8_lossy(&o.stdout).into(),
+        stderr: String::from_utf8_lossy(&o.stderr).into(),
+    })
+}
+
+impl Runner for Host<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
+        self.run_in(prog, args, "")
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
+        if prog != "git" {
+            return self.fake.run_in(prog, args, input);
+        }
+        self.fake.calls.borrow_mut().push(format!("git {}", args.join(" ")));
+        real(prog, args, input)
+    }
+    fn run_for(&self, prog: &str, args: &[String], input: &str, limit: Duration) -> anyhow::Result<Out> {
+        if prog != "sh" {
+            return self.run_in(prog, args, input);
+        }
+        self.fake.calls.borrow_mut().push(format!("sh {}", args.join(" ")));
+        self.limits.lock().unwrap().push(limit);
+        if self.hang {
+            return Ok(Out {
+                code: 124,
+                stderr: format!("sh: no answer in {limit:?}"),
+                ..Out::default()
+            });
+        }
+        real(prog, args, input)
+    }
+    fn detach(&self, exe: &str, args: &[String], _log: &Path) -> anyhow::Result<u32> {
+        self.fake
+            .calls
+            .borrow_mut()
+            .push(format!("detach {exe} {}", args.join(" ")));
+        self.detached.lock().unwrap().push(args.to_vec());
+        Ok(4242)
+    }
+    fn sleep(&self, secs: u64) {
+        self.fake.sleep(secs);
+    }
+}
+
+fn g(dir: &Path, args: &[&str]) -> String {
+    let o = Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "init.defaultBranch=staging",
+            "-C",
+        ])
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+struct World {
+    c: drover::Ctx,
+    forge: PathBuf,
+    work: PathBuf,
+}
+
+/// `drover hold` as the check runs it: the stub checks it was asked to hold, says so, then runs what follows `--`.
+const HOLD: &str = "#!/bin/sh\n[ \"$1\" = hold ] || exit 99\nwhile [ \"$1\" != -- ]; do shift; done\nshift\n\
+    echo \"held: $1 $2\"\nexec \"$@\"\n";
+
+/// A local fleet (tracker and forge) over a bare repo with `staging`, a lane's clone of it, `local_check` =
+/// `./check.sh`; `extra` goes in the fleet's table.
+fn world(name: &str, extra: &str) -> World {
+    let d = tmpdir(name);
+    let (origin, local, forge, work) = (
+        d.join("origin"),
+        d.join("local"),
+        d.join("forge/sendmeter.git"),
+        d.join("work"),
+    );
+    std::fs::create_dir_all(&origin).unwrap();
+    g(&origin, &["init", "-q"]);
+    std::fs::write(origin.join("meter.txt"), "one\n").unwrap();
+    g(&origin, &["add", "."]);
+    g(&origin, &["commit", "-qm", "init"]);
+    g(
+        &d,
+        &["clone", "-q", &origin.to_string_lossy(), &local.to_string_lossy()],
+    );
+    let cfg = CONFIG
+        .replacen(
+            "repo = \"jirathip-dev/sendmeter\"",
+            &format!(
+                "repo = \"jirathip-dev/sendmeter\"\ntracker = \"local\"\nissue_start = 2300\nforge = \"local\"\n\
+                 forge_path = \"{}\"\nlocal_check = \"./check.sh\"\ndone_checks = []{extra}",
+                forge.display()
+            ),
+            1,
+        )
+        .replacen(
+            "local = \"/tmp/does-not-matter/sendmeter\"",
+            &format!("local = \"{}\"", local.display()),
+            1,
+        );
+    let mut c = ctx(&d.join("drover"), &cfg);
+    let stub = d.join("bin/drover");
+    std::fs::create_dir_all(stub.parent().unwrap()).unwrap();
+    std::fs::write(&stub, HOLD).unwrap();
+    let mut p = std::fs::metadata(&stub).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut p, 0o755);
+    std::fs::set_permissions(&stub, p).unwrap();
+    c.exe = stub.to_string_lossy().into_owned();
+    let (code, out) = run(&c, &Host::new(&Fake::default()), &["forge", "init", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    g(&d, &["clone", "-q", &forge.to_string_lossy(), &work.to_string_lossy()]);
+    World { c, forge, work }
+}
+
+/// Push `issue-2300` with a `check.sh` that prints `say` and exits `code`; the head.
+fn push(w: &World, (say, code): (&str, i32)) -> String {
+    if g(&w.work, &["branch", "--list", "issue-2300"]).is_empty() {
+        g(&w.work, &["checkout", "-q", "-b", "issue-2300", "origin/staging"]);
+    }
+    let script = format!("#!/bin/sh\necho \"in $(pwd -P)\"\n{say}\nexit {code}\n");
+    std::fs::write(w.work.join("check.sh"), script).unwrap();
+    let mut p = std::fs::metadata(w.work.join("check.sh")).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut p, 0o755);
+    std::fs::set_permissions(w.work.join("check.sh"), p).unwrap();
+    g(&w.work, &["add", "."]);
+    g(&w.work, &["commit", "-qm", &format!("check: {say}")]);
+    g(&w.work, &["push", "-q", "origin", "issue-2300"]);
+    g(&w.work, &["rev-parse", "HEAD"])
+}
+
+fn body(head: &str) -> String {
+    format!("Closes #2300\n\n## For humans\n\n- sends are metered\n\n## Evidence (head {head})\n")
+}
+
+fn file(c: &drover::Ctx, name: &str, text: &str) -> String {
+    std::fs::create_dir_all(&c.worktrees).unwrap();
+    let p = c.worktrees.join(name);
+    std::fs::write(&p, text).unwrap();
+    p.to_string_lossy().into_owned()
+}
+
+/// Issue #2300, its branch pushed with `check`, its PR (#2301) open, its impl lane's spawn logged; the head.
+fn opened(w: &World, r: &dyn Runner, check: (&str, i32)) -> String {
+    let b = file(&w.c, "spec.md", "Meter it.\n");
+    let (code, out) = run(
+        &w.c,
+        r,
+        &["issue", "new", "sendmeter", "--title", "Meter it", "--body-file", &b],
+    );
+    assert_eq!(code, 0, "{out}");
+    let head = push(w, check);
+    let b = file(&w.c, "pr.md", &body(&head));
+    let (code, out) = run(
+        &w.c,
+        r,
+        &[
+            "pr",
+            "open",
+            "sendmeter",
+            "2300",
+            "--title",
+            "Meter it",
+            "--body-file",
+            &b,
+        ],
+    );
+    assert_eq!(code, 0, "{out}");
+    let spawn = json!({"role": "impl", "agent": "sendmeter-impl-2300", "pane": "sendmeter-impl-2300",
+        "worktree": w.work, "branch": "issue-2300"});
+    append(&w.c.state, &Event::new(10, "sendmeter", Some(2300), "spawn", spawn)).unwrap();
+    head
+}
+
+/// A passed `turn done` at `head`, as `drover turn done` logs it.
+fn done_at(w: &World, head: &str) {
+    let d = json!({"state": "done", "why": "", "role": "impl", "sha": head});
+    append(&w.c.state, &Event::new(w.c.now, "sendmeter", Some(2300), "turn-end", d)).unwrap();
+}
+
+fn row(w: &World, head: &str) -> Option<Check> {
+    checks::get(&w.c, "sendmeter", head).unwrap()
+}
+
+fn all(w: &World) -> Vec<Check> {
+    ["queued", "running", "success", "failure", "error"]
+        .iter()
+        .flat_map(|s| checks::rows(&w.c, "sendmeter", s).unwrap())
+        .collect()
+}
+
+fn pass(w: &World, r: &dyn Runner) -> String {
+    let cfg = Config::load(&w.c.config).unwrap();
+    let mut out = Vec::new();
+    checks::pass(&w.c, &cfg, r, &mut out, "sendmeter").unwrap();
+    String::from_utf8(out).unwrap()
+}
+
+fn pr_json(w: &World, r: &dyn Runner) -> Value {
+    let (code, out) = run(&w.c, r, &["pr", "sendmeter", "2300", "--json"]);
+    assert_eq!(code, 0, "{out}");
+    serde_json::from_str(&out).unwrap()
+}
+
+fn gh_calls(r: &Fake) -> Vec<String> {
+    let gh = |c: &&String| c.starts_with("gh ") || c.contains("'gh'");
+    r.calls.borrow().iter().filter(gh).cloned().collect()
+}
+
+fn db(w: &World, q: &str, head: &str) {
+    let c = rusqlite::Connection::open(w.c.state.with_file_name("state.db")).unwrap();
+    assert_eq!(c.execute(q, [head]).unwrap(), 1, "{q}");
+}
+
+/// Drive's pass starts the queued check; its run (what drive detached) runs it here.
+fn ran(w: &World, r: &Host, head: &str) -> (i32, String) {
+    let before = r.starts().len();
+    let out = pass(w, r);
+    let starts = r.starts();
+    assert_eq!(starts.len(), before + 1, "{out}");
+    assert_eq!(starts.last().unwrap(), &["forge", "check", "sendmeter", head]);
+    run(&w.c, r, &["forge", "check", "sendmeter", head])
+}
+
+#[test]
+fn a_passed_done_queues_one_check_for_its_head() {
+    let w = world("checks-done", "");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo ok", 0));
+    set_env("DROVER_LANE", "sendmeter:2300:impl");
+    let (code, out) = run_only(&w.c, &r, &["turn", "done"]);
+    without_lane_env();
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains(&format!("queued sendmeter#2300 check gates at {head:.7}")),
+        "{out}"
+    );
+    let c = row(&w, &head).unwrap();
+    assert_eq!((c.state.as_str(), c.name.as_str(), c.pid), ("queued", "gates", 0));
+    assert!(
+        c.log_path.ends_with(&format!("sendmeter-{head}-gates.log")),
+        "{}",
+        c.log_path
+    );
+    set_env("DROVER_LANE", "sendmeter:2300:impl");
+    let (code, out) = run_only(&w.c, &r, &["turn", "done"]);
+    without_lane_env();
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("queued sendmeter#2300 check"), "once per head: {out}");
+    assert_eq!(all(&w).len(), 1);
+
+    let pr = pr_json(&w, &r);
+    let rollup = pr["statusCheckRollup"].as_array().unwrap();
+    assert_eq!(rollup.len(), 1, "{rollup:?}");
+    assert_eq!(rollup[0]["__typename"], "CheckRun");
+    assert_eq!(rollup[0]["name"], "gates");
+    assert_eq!(rollup[0]["status"], "QUEUED");
+    let (code, out) = run(&w.c, &r, &["pr", "sendmeter", "2300"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("ci pending (1 checks)"), "{out}");
+    assert!(
+        out.contains(&format!("check gates queued at {head:.7} · log {}", c.log_path)),
+        "{out}"
+    );
+    assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
+}
+
+#[test]
+fn drive_runs_the_check_in_a_scratch_checkout_once_and_stores_success() {
+    let w = world("checks-run", "");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo all gates green", 0));
+    done_at(&w, &head);
+    let out = pass(&w, &r);
+    assert!(
+        out.contains(&format!("sendmeter #2300 check gates queued at {head:.7}")),
+        "{out}"
+    );
+    let c = row(&w, &head).unwrap();
+    assert_eq!((c.state.as_str(), c.pid), ("running", 0), "drive claimed it");
+    assert_eq!(r.starts(), [vec!["forge", "check", "sendmeter", head.as_str()]]);
+    assert!(out.contains("sendmeter #2300 check gates started at"), "{out}");
+
+    let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("success (exit 0)"), "{out}");
+    let c = row(&w, &head).unwrap();
+    assert_eq!(c.state, "success");
+    assert_eq!(c.pid, std::process::id());
+    assert!(c.finished_at.is_some());
+    let log = std::fs::read_to_string(&c.log_path).unwrap();
+    assert!(log.contains("held: sh -c"), "under drover hold: {log}");
+    assert!(log.contains("all gates green"), "{log}");
+    let at = log.lines().find(|l| l.starts_with("in ")).unwrap();
+    assert!(
+        at.contains(&format!("check-sendmeter-{:.12}", head)),
+        "a scratch checkout: {at}"
+    );
+    let work = w.work.canonicalize().unwrap();
+    assert!(
+        !at.contains(&work.to_string_lossy().to_string()),
+        "never the lane's worktree: {at}"
+    );
+    assert!(
+        !w.c.state.with_file_name(format!("check-sendmeter-{head:.12}")).exists(),
+        "scratch removed"
+    );
+
+    let pr = pr_json(&w, &r);
+    let run0 = &pr["statusCheckRollup"][0];
+    assert_eq!(
+        (&run0["status"], &run0["conclusion"], &run0["detailsUrl"]),
+        (&json!("COMPLETED"), &json!("SUCCESS"), &json!(c.log_path))
+    );
+
+    let out = pass(&w, &r);
+    assert_eq!(r.starts().len(), 1, "once per head: {out}");
+    let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
+    assert_eq!(code, 0);
+    assert!(out.contains("not run (success)"), "{out}");
+    assert!(!checks::queue(&w.c, "sendmeter", &head).unwrap());
+    assert_eq!(all(&w).len(), 1);
+
+    let next = push(&w, ("echo second", 0));
+    done_at(&w, &next);
+    let (code, out) = ran(&w, &r, &next);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(row(&w, &next).unwrap().state, "success");
+    assert_eq!(all(&w).len(), 2, "a new push is a new head, a new row");
+    assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
+}
+
+#[test]
+fn a_failing_check_is_red_and_its_fix_brief_carries_the_log_tail() {
+    let w = world("checks-red", "");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let mut heads = vec![];
+    for round in 0..3 {
+        let head = if round == 0 {
+            opened(&w, &r, ("seq 1 100", 1))
+        } else {
+            push(&w, (&format!("seq 1 100; echo round {round}"), 1))
+        };
+        done_at(&w, &head);
+        let (code, out) = ran(&w, &r, &head);
+        assert_eq!(code, 1, "{out}");
+        assert!(out.contains("failure (exit 1)"), "{out}");
+        heads.push(head);
+    }
+    let head = heads.last().unwrap();
+    assert_eq!(row(&w, head).unwrap().state, "failure");
+
+    let pr = pr_json(&w, &r);
+    let cfg = Config::load(&w.c.config).unwrap();
+    let f = cfg.fleet("sendmeter").unwrap();
+    let rollup = drover::gh::required(&pr["statusCheckRollup"], &f.required_checks);
+    assert_eq!(drover::gh::ci(&rollup), "failed");
+    let body = drover::gh::findings(&w.c, &r, f, &pr, head, &[]);
+    assert!(body.starts_with("FAIL\n\nCI is red at"), "{body}");
+    assert!(body.contains("check `gates` is failed"), "{body}");
+    assert!(body.contains("- blocking [ci] gates: red at"), "{body}");
+    let log = &row(&w, head).unwrap().log_path;
+    assert!(body.contains(&format!("tail -n 80 {log}")), "{body}");
+    assert!(
+        body.contains("\n100\n") && body.contains("round 2"),
+        "the log's tail: {body}"
+    );
+    assert!(!body.contains("\n20\n"), "only the last 80 lines: {body}");
+    assert!(body.contains("# drover check gates: failure (exit 1)"), "{body}");
+
+    for (i, h) in heads.iter().enumerate() {
+        let pr = json!({"headRefOid": h, "statusCheckRollup": pr["statusCheckRollup"]});
+        let b = drover::gh::findings(&w.c, &r, f, &pr, h, &[]);
+        let d = json!({"verdict": "FAIL", "sha": h, "stage": "rev", "body": b});
+        let ts = w.c.now + 1 + i as u64;
+        append(&w.c.state, &Event::new(ts, "sendmeter", Some(2300), "verdict", d)).unwrap();
+    }
+    let ev = read(&w.c.state).unwrap();
+    assert_eq!(
+        drover::gate::stuck(&ev, ("sendmeter", 2300), "rev").as_deref(),
+        Some("CI red at the same check `gates` for 2 fix rounds")
+    );
+
+    let merge = json!({"verdict": "PASS", "sha": head, "round": 1});
+    drover::status::verdict(
+        &w.c,
+        &cfg,
+        &r,
+        Event::new(w.c.now, "sendmeter", Some(2300), "verdict", merge),
+    )
+    .unwrap();
+    let (code, out) = run(&w.c, &r, &["merge", "sendmeter", "2300"]);
+    assert_eq!(code, 3, "refused: {out}");
+    assert!(out.contains("CI_NOT_GREEN"), "{out}");
+    assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
+}
+
+#[test]
+fn merge_passes_ci_only_once_the_check_is_green_beside_the_review_status() {
+    let w = world("checks-merge", "");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo ok", 0));
+    let cfg = Config::load(&w.c.config).unwrap();
+    let pass_v = json!({"verdict": "PASS", "sha": head, "round": 1});
+    drover::status::verdict(
+        &w.c,
+        &cfg,
+        &r,
+        Event::new(w.c.now, "sendmeter", Some(2300), "verdict", pass_v),
+    )
+    .unwrap();
+    let (code, out) = run(&w.c, &r, &["merge", "sendmeter", "2300"]);
+    assert_eq!(code, 3, "refused: {out}");
+    assert!(
+        out.contains("CI_NOT_GREEN") && out.contains("`gates` is missing"),
+        "{out}"
+    );
+
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    let (code, out) = run(&w.c, &r, &["merge", "sendmeter", "2300"]);
+    assert_eq!(code, 3, "refused: {out}");
+    assert!(
+        out.contains("CI_NOT_GREEN") && out.contains("`gates` is pending"),
+        "{out}"
+    );
+
+    let pr = pr_json(&w, &r);
+    let rollup = pr["statusCheckRollup"].as_array().unwrap();
+    let kinds: Vec<(&str, &str)> = rollup
+        .iter()
+        .map(|c| {
+            let name = c["name"].as_str().or(c["context"].as_str()).unwrap();
+            (c["__typename"].as_str().unwrap(), name)
+        })
+        .collect();
+    assert_eq!(kinds, [("CheckRun", "gates"), ("StatusContext", "drover/review")]);
+
+    let (code, out) = ran(&w, &r, &head);
+    assert_eq!(code, 0, "{out}");
+    let (code, out) = run(
+        &w.c,
+        &r,
+        &["wait", "sendmeter", "2300", "--until", "ci-green", "--timeout", "0"],
+    );
+    assert_eq!(code, 0, "{out}");
+    let (code, out) = run(&w.c, &r, &["merge", "sendmeter", "2300"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(g(&w.forge, &["show", "staging:check.sh"]).lines().count(), 4);
+    assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
+}
+
+#[test]
+fn rerun_drops_the_row_and_queues_it_again() {
+    let w = world("checks-rerun", "");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("exit 3", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    let (code, out) = ran(&w, &r, &head);
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(row(&w, &head).unwrap().state, "failure");
+    let (code, out) = run(&w.c, &r, &["forge", "rerun", "sendmeter", "2300"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out.trim(), format!("sendmeter check gates queued again at {head:.7}"));
+    let c = row(&w, &head).unwrap();
+    assert_eq!((c.state.as_str(), c.started_at, c.finished_at), ("queued", None, None));
+    assert_eq!(all(&w).len(), 1, "replaced, not added");
+    let (code, out) = ran(&w, &r, &head);
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(row(&w, &head).unwrap().state, "failure");
+    assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
+}
+
+#[test]
+fn a_running_row_whose_run_is_gone_is_queued_again_and_never_runs_twice_at_once() {
+    let w = world("checks-stale", "");
+    let fake = Fake::default().reply("kill -0 777", "");
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo ok", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    pass(&w, &r);
+    assert_eq!(r.starts().len(), 1);
+
+    db(&w, "UPDATE pipeline_runs SET pid = 777 WHERE sha = ?1", &head);
+    let out = pass(&w, &r);
+    assert_eq!(r.starts().len(), 1, "pid 777 is alive: left alone: {out}");
+    assert_eq!(row(&w, &head).unwrap().state, "running");
+    let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
+    assert_eq!(code, 0);
+    assert!(out.contains("not run (running)"), "a second run at once: {out}");
+    assert_eq!(row(&w, &head).unwrap().pid, 777);
+
+    db(&w, "UPDATE pipeline_runs SET pid = 999999 WHERE sha = ?1", &head);
+    let out = pass(&w, &r);
+    assert!(
+        out.contains(&format!(
+            "check gates at {head:.7} queued again: its run (pid 999999) is gone"
+        )),
+        "{out}"
+    );
+    assert_eq!(r.starts().len(), 2, "started again: {out}");
+    let c = row(&w, &head).unwrap();
+    assert_eq!((c.state.as_str(), c.pid), ("running", 0));
+
+    let mut later = w.c.clone();
+    later.now += 300;
+    let cfg = Config::load(&w.c.config).unwrap();
+    let mut out = Vec::new();
+    checks::pass(&later, &cfg, &r, &mut out, "sendmeter").unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("queued again: its run did not start in 120 s"), "{out}");
+    assert_eq!(r.starts().len(), 3);
+    let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(row(&w, &head).unwrap().state, "success");
+}
+
+#[test]
+fn a_check_past_its_limit_is_an_error() {
+    let w = world("checks-timeout", "");
+    let fake = Fake::default();
+    let mut r = Host::new(&fake);
+    let head = opened(&w, &r, ("sleep 600", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    r.hang = true;
+    let (code, out) = ran(&w, &r, &head);
+    assert_eq!(code, 1, "{out}");
+    let c = row(&w, &head).unwrap();
+    assert_eq!(c.state, "error");
+    let limits = r.limits.lock().unwrap().clone();
+    assert_eq!(
+        limits,
+        [Duration::from_secs((90 + 30) * 60)],
+        "gate_check cap + the heavy slot wait"
+    );
+    assert!(std::fs::read_to_string(&c.log_path)
+        .unwrap()
+        .contains("error (timed out after 120 min)"));
+    let pr = pr_json(&w, &r);
+    assert_eq!(pr["statusCheckRollup"][0]["conclusion"], "TIMED_OUT");
+    let cfg = Config::load(&w.c.config).unwrap();
+    let f = cfg.fleet("sendmeter").unwrap();
+    assert_eq!(
+        drover::gh::ci(&drover::gh::required(&pr["statusCheckRollup"], &f.required_checks)),
+        "failed"
+    );
+}
+
+#[test]
+fn ci_missing_fires_when_a_passed_done_head_has_no_row() {
+    let w = world("checks-missing", "");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo ok", 0));
+    done_at(&w, &head);
+    let cfg = Config::load(&w.c.config).unwrap();
+    let pr = pr_json(&w, &r);
+    let mut later = w.c.clone();
+    later.now += cfg.limits.ci_start_minutes * 60 + 1;
+    let ev = read(&w.c.state).unwrap();
+    let missing = drover::gh::missing(&later, Some(&r), &cfg, ("sendmeter", 2300), &ev, &pr);
+    assert!(
+        missing.as_deref().is_some_and(|m| m.starts_with("CI missing")),
+        "{missing:?}"
+    );
+    assert!(
+        drover::gh::missing(&w.c, Some(&r), &cfg, ("sendmeter", 2300), &ev, &pr).is_none(),
+        "not yet"
+    );
+    pass(&w, &r);
+    let pr = pr_json(&w, &r);
+    assert!(drover::gh::missing(&later, Some(&r), &cfg, ("sendmeter", 2300), &ev, &pr).is_none());
+    assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
+}
+
+#[test]
+fn config_needs_a_local_check_and_names_only_gates() {
+    let d = tmpdir("checks-config");
+    let local = d.join("clone");
+    std::fs::create_dir_all(&local).unwrap();
+    let base = CONFIG
+        .replacen(
+            "repo = \"jirathip-dev/sendmeter\"",
+            "repo = \"jirathip-dev/sendmeter\"\nforge = \"local\"\nissue_start = 2300\nforge_path = \"/tmp/f.git\"",
+            1,
+        )
+        .replacen("/tmp/does-not-matter/sendmeter", &local.to_string_lossy(), 1);
+    let load = |text: &str| {
+        let p = d.join("fleet.toml");
+        std::fs::write(&p, text).unwrap();
+        Config::load(&p).map_err(|e| format!("{e:#}"))
+    };
+    let e = load(&base).unwrap_err();
+    assert!(e.contains("forge = \"local\" needs local_check"), "{e}");
+    std::fs::create_dir_all(local.join(".gatekeeper")).unwrap();
+    std::fs::write(local.join(".gatekeeper/run"), "").unwrap();
+    let cfg = load(&base).unwrap();
+    let f = cfg.fleet("sendmeter").unwrap();
+    assert_eq!(f.local_check.as_deref(), Some("./.gatekeeper/run check"));
+    assert_eq!(f.required_checks, ["gates"]);
+    let other = base.replacen("merge_label", "required_checks = [\"build\"]\nmerge_label", 1);
+    let e = load(&other).unwrap_err();
+    assert!(e.contains("a local forge runs one check, `gates`"), "{e}");
+    let own = base.replacen("merge_label", "local_check = \"make ci\"\nmerge_label", 1);
+    assert_eq!(
+        load(&own).unwrap().fleet("sendmeter").unwrap().local_check.as_deref(),
+        Some("make ci")
+    );
+    let github = load(CONFIG).unwrap();
+    let f = github.fleet("sendmeter").unwrap();
+    assert!(
+        f.local_check.is_none() && f.required_checks.is_empty(),
+        "GitHub fleets untouched"
+    );
+}
+
+#[test]
+fn a_drive_pass_starts_the_queued_check() {
+    let w = world("checks-drive", "");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo ok", 0));
+    done_at(&w, &head);
+    let (_, out) = run_only(&w.c, &r, &["drive", "sendmeter"]);
+    assert!(
+        out.contains(&format!("sendmeter #2300 check gates queued at {head:.7}")),
+        "{out}"
+    );
+    assert_eq!(
+        r.starts(),
+        [vec!["forge", "check", "sendmeter", head.as_str()]],
+        "{out}"
+    );
+    assert_eq!(row(&w, &head).unwrap().state, "running");
+    assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
+}
+
+#[test]
+fn the_gates_kept_files_land_beside_its_log() {
+    let w = world("checks-kept", "");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let keep = "mkdir -p target/gatekeeper/files/ui-390 && echo png > target/gatekeeper/files/ui-390/board.png";
+    let head = opened(&w, &r, (keep, 0));
+    done_at(&w, &head);
+    let (code, out) = ran(&w, &r, &head);
+    assert_eq!(code, 0, "{out}");
+    let log = PathBuf::from(row(&w, &head).unwrap().log_path);
+    let kept = log.with_extension("files").join("ui-390/board.png");
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "png\n", "{}", kept.display());
+}
+
+#[test]
+fn a_pr_body_refusal_on_a_local_fleet_names_drover_pr_edit() {
+    let w = world("checks-body", "");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    opened(&w, &r, ("echo ok", 0));
+    let bad = file(&w.c, "bad.md", "Closes #2300\n");
+    let args = ["pr", "edit", "sendmeter", "2300", "--body-file", &bad];
+    assert_eq!(run(&w.c, &r, &args).0, 0);
+    set_env("DROVER_LANE", "sendmeter:2300:impl");
+    let (code, out) = run_only(&w.c, &r, &["turn", "done"]);
+    without_lane_env();
+    assert_ne!(code, 0, "{out}");
+    assert!(out.contains("PR_BODY"), "{out}");
+    assert!(
+        out.contains("`drover pr edit sendmeter 2300 --body-file <file>`"),
+        "{out}"
+    );
+    assert!(!out.contains("gh pr edit"), "{out}");
+}

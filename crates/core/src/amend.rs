@@ -1,6 +1,6 @@
 use crate::config::Config;
 use crate::events::{emit, working, Event, Json};
-use crate::runner::{json, ok, Runner};
+use crate::runner::Runner;
 use crate::Ctx;
 use crate::{gate, gh};
 use anyhow::Result;
@@ -55,16 +55,16 @@ pub fn amend(
     if text.is_empty() || text.chars().any(char::is_control) {
         return gate::refused("BAD_VALUE", "an amendment is one line of text");
     }
-    crate::hygiene::text(ctx, r, cfg, fleet, "the amendment", text)?;
+    crate::hygiene::issue_text(ctx, r, cfg, fleet, "the amendment", text)?;
     let spec = spec.map(str::trim);
     if spec == Some("") {
         return gate::refused("BAD_VALUE", "--spec is an empty file");
     }
     if let Some(spec) = spec {
-        crate::hygiene::text(ctx, r, cfg, fleet, "the spec", spec)?;
+        crate::hygiene::issue_text(ctx, r, cfg, fleet, "the spec", spec)?;
     }
     let n = issue.to_string();
-    let body = json(r, "gh", &["issue", "view", &n, "-R", &f.repo, "--json", "body"])?;
+    let body = f.tracker(ctx, r).view(&n, "body")?;
     let body = body.at("body").as_str().unwrap_or_default().trim_end();
     let day = crate::lesson::ymd(ctx.now / 86_400);
     let line = format!("- **Amendment ({day})**: {text}");
@@ -72,28 +72,22 @@ pub fn amend(
         Some(spec) => crate::triage::folded(&with_line(spec, &line), body, "amend", ctx.now),
         None => with_line(body, &line) + "\n",
     };
-    ok(r, "gh", &["issue", "edit", &n, "-R", &f.repo, "--body", &body])?;
+    f.tracker(ctx, r).amend(issue, &body)?;
     let d = json!({"id": basis, "text": text});
     emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(issue), "amend", d))?;
     writeln!(out, "{fleet} #{issue}: amended ({basis})")?;
     let branch = gate::branch_of(gate::issue_state(ctx, fleet, issue)?.as_ref(), issue);
-    let a = [
-        "pr",
-        "view",
-        &branch,
-        "-R",
-        &f.repo,
-        "--json",
-        "state,statusCheckRollup",
-    ];
-    let pr = json(r, "gh", &a).unwrap_or_default();
+    let pr = f
+        .forge(ctx, r)
+        .pr_view(&branch, "state,statusCheckRollup")
+        .unwrap_or_default();
     let open = pr.at("state") == "OPEN";
     let checks = pr.at("statusCheckRollup").as_array().filter(|_| open);
     for c in checks.into_iter().flatten() {
         let (name, url) = (gh::check_name(c), c["detailsUrl"].as_str().unwrap_or_default());
         let run = url.split("/runs/").nth(1).and_then(|t| t.split('/').next());
         if let Some(run) = run.filter(|_| SPEC_CHECKS.contains(&name) && gh::check_state(c) == "failed") {
-            ok(r, "gh", &["run", "rerun", run, "-R", &f.repo, "--failed"])?;
+            f.forge(ctx, r).rerun(run, crate::forge::Rerun::Failed)?;
             writeln!(out, "{fleet} #{issue}: re-ran {name} (run {run})")?;
         }
     }

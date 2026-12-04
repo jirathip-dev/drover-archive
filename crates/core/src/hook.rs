@@ -1,5 +1,6 @@
 use crate::config::{Config, Deny};
 use crate::events::Json;
+use crate::forge::words::Local;
 use crate::heavy::Heavy;
 use crate::providers::dialects;
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,8 @@ pub struct Policy {
     pub hygiene: Option<crate::hygiene::Check>,
     /// The outside agent holding the orchestrator's thread (`callers::asked`): no group verb, no spawn.
     pub held: Option<String>,
+    /// A local forge or tracker: `gh` is refused (`LOCAL_FORGE`), the lane uses drover's verbs.
+    pub local: Local,
 }
 
 /// A design lane's worktree `root` and the folders under it (`crate::design::Recipe`) it may write.
@@ -55,6 +58,12 @@ pub struct Rules {
     /// A public fleet's text check, resolved where a runner can read the repo's visibility.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hygiene: Option<crate::hygiene::Check>,
+    /// `forge = "local"`: no `gh pr|api|run|…` (`LOCAL_FORGE`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_forge: bool,
+    /// `tracker = "local"`: no `gh issue|label` (`LOCAL_FORGE`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_tracker: bool,
 }
 
 impl Rules {
@@ -69,6 +78,7 @@ impl Rules {
         let mut branches: Vec<String> = ["main", "master", "staging"].map(String::from).to_vec();
         branches.extend(cfg.fleet.values().map(|f| f.integration.clone()));
         let family = f.map(|f| f.family(role));
+        let local = f.map(Local::of).unwrap_or_default();
         let heavy = f
             .map(|f| Heavy::of(f, cfg.hosts.get(host)))
             .filter(|h| !h.kinds.is_empty());
@@ -80,6 +90,8 @@ impl Rules {
             reviewer: family == Some("rev") || role == "triage",
             builds: !matches!(role, "lesson" | "triage") && family == Some("impl"),
             hygiene: None,
+            local_forge: local.forge,
+            local_tracker: local.tracker,
         }
     }
 }
@@ -151,6 +163,10 @@ pub fn policy(
         design: (lane.split(':').nth(2) == Some("design")).then(|| crate::design::scope(ctx, r, cwd, fleet, n)),
         hygiene: rules.hygiene,
         held: None,
+        local: Local {
+            forge: rules.local_forge,
+            tracker: rules.local_tracker,
+        },
     };
     Ok((policy, rules.heavy))
 }
@@ -456,7 +472,8 @@ fn bash(cmd: &str, cwd: &str, p: &Policy, cur_branch: &dyn Fn(&str) -> Option<St
                 cwd = resolve(dir, &cwd);
             }
         }
-        let found = gh(&t)
+        let found = local_gh(seg, &t, p.local)
+            .or_else(|| gh(&t))
             .or_else(|| git_push(&t, &cwd, p, cur_branch))
             .or_else(|| reviewer_git(&t, p))
             .or_else(|| notes(&t))
@@ -706,7 +723,7 @@ fn unquote(cmd: &str, args: bool) -> String {
             '\'' | '"' => {
                 let i = words
                     .iter()
-                    .position(|w| matches!(word(w), "drover" | "herdsman" | "fleet" | "gh"));
+                    .position(|w| matches!(word(w), "drover" | "herdsman" | "fleet" | crate::forge::gh::CLI));
                 let i = i.filter(|&i| {
                     words
                         .iter()
@@ -840,8 +857,33 @@ fn word(w: &str) -> &str {
     w.trim_start_matches('\\').rsplit('/').next().unwrap_or(w)
 }
 
+/// The drover verbs a local fleet's lane uses where a GitHub fleet's runs `gh`.
+pub const LOCAL_FORGE: &str =
+    "REFUSED LOCAL_FORGE: this fleet has no GitHub, so lanes never run `gh`: open the PR with \
+     `drover pr open <fleet> <issue> --title <title> --body-file <file>`, fix its body with `drover pr edit <fleet> \
+     <issue> --body-file <file>`, read its head, checks and check log with `drover pr <fleet> <issue>` (wait with \
+     `drover wait <fleet> <issue> --until ci-done|ci-green|merged`), the spec with `drover brief <fleet> <issue>` or \
+     `drover issue show <fleet> <issue>`";
+
+fn local_gh(seg: &str, t: &[&str], local: Local) -> Option<String> {
+    if !(local.forge || local.tracker) || denied(seg, &[Deny::Cmd(crate::forge::gh::CLI.into())]).is_none() {
+        return None;
+    }
+    let i = t.iter().position(|w| word(w) == crate::forge::gh::CLI);
+    let mut rest = i.and_then(|i| t.get(i + 1..)).unwrap_or_default();
+    while let [f, more @ ..] = rest {
+        match *f {
+            "-R" | "--repo" => rest = more.get(1..).unwrap_or_default(),
+            f if f.starts_with('-') => rest = more,
+            _ => break,
+        }
+    }
+    let issues = matches!(rest.first(), Some(&("issue" | "label")));
+    (if issues { local.tracker } else { local.forge }).then(|| LOCAL_FORGE.into())
+}
+
 fn gh(t: &[&str]) -> Option<String> {
-    let i = t.iter().position(|w| *w == "gh")?;
+    let i = t.iter().position(|w| *w == crate::forge::gh::CLI)?;
     let rest = t.get(i + 1..)?;
     let merge = rest.windows(2).any(|w| w == ["pr", "merge"])
         || (rest.first() == Some(&"api") && rest.iter().any(|w| w.contains("/merge")));
@@ -941,6 +983,17 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
     if block && r.iter().enumerate().skip(3).any(other) {
         return Some("REFUSED OWN_ISSUE: a lane may `queue block`/`unblock` only its own issue (#425)".into());
     }
+    if r.first() == Some(&"pipeline") && r.get(1) == Some(&"approve") {
+        return Some(
+            "REFUSED OWNER_ONLY: only the owner approves a pipeline step, through its run card, never a lane".into(),
+        );
+    }
+    if !orchestrator && r.first() == Some(&"pipeline") && matches!(r.get(1), Some(&("start" | "rerun" | "run"))) {
+        return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner starts or reruns a pipeline".into());
+    }
+    if !orchestrator && r.first() == Some(&"mirror") && r.get(1) == Some(&"push") {
+        return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner pushes a fleet's mirrors".into());
+    }
     if !orchestrator && r.first() == Some(&"job") && r.len() > 2 {
         return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner runs a job by hand (#1756)".into());
     }
@@ -966,6 +1019,12 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
     if !orchestrator && !lane.is_empty() && r.first() == Some(&"timer") && r.contains(&"install") {
         return Some(
             "REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner runs `drover timer install` (#461)".into(),
+        );
+    }
+    if !orchestrator && !lane.is_empty() && r.first() == Some(&"backup") && r.get(1).is_some_and(|w| *w != "status") {
+        return Some(
+            "REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner runs `drover backup` (other than `status`)"
+                .into(),
         );
     }
     if r.first() == Some(&"wip") && !r.contains(&"--dry-run") {
@@ -1138,7 +1197,7 @@ pub fn fleet_cmd(input: &Value) -> Option<&str> {
     let cmd = tool_input(input)["command"].as_str()?.trim();
     let first = cmd.split_whitespace().next().map(word)?;
     (dialects().any(|d| d.shell == tool)
-        && ["drover", "herdsman", "gh"].contains(&first)
+        && ["drover", "herdsman", crate::forge::gh::CLI].contains(&first)
         && !cmd.contains("thread reply"))
     .then_some(cmd)
 }

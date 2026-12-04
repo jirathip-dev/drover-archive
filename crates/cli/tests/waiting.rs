@@ -136,12 +136,12 @@ fn fixture(name: &str) -> (drover::Ctx, Fake) {
     spawn(&c, t, 10, "impl", "sendmeter-impl-10");
     spawn(&c, t, 11, "impl", "sendmeter-impl-11");
     let r = Fake::default()
-        .reply("gh pr view issue-42 ", &pr(&sha("605297c"), "pending"))
+        .reply("gh pr view issue-42 ", &pr(&sha("605297c"), "green"))
         .reply(
             "git -C /wt/sendmeter-impl-42 ",
             &format!("{} {}", sha("605297c"), NOW - 480),
         )
-        .reply("gh pr view issue-31 ", &pr(&sha("70fe5a1"), "pending"))
+        .reply("gh pr view issue-31 ", &pr(&sha("70fe5a1"), "green"))
         .reply(
             "git -C /wt/sendmeter-impl-31 ",
             &format!("{} {}", sha("70fe5a1"), NOW - 180),
@@ -488,7 +488,7 @@ fn a_killed_lane_waits_on_drive_to_respawn_it() {
         json!({"role": "impl", "agent": "sendmeter-impl-3"}),
     );
     let r = Fake::default()
-        .reply("gh pr view issue-42 ", &pr(&sha("605297c"), "pending"))
+        .reply("gh pr view issue-42 ", &pr(&sha("605297c"), "green"))
         .reply(
             "git -C /wt/sendmeter-impl-42 ",
             &format!("{} {}", sha("605297c"), NOW - 480),
@@ -736,7 +736,7 @@ fn waiting_flow_prints_each_issues_state_condition_and_row_under_its_line() {
     let l = flow(42);
     assert!(l.contains("  flow: fix · lane gone · "), "{l}");
     assert!(
-        l.contains(" · pr pending · verdict none · ask none · turn done · issue/build/pushed ("),
+        l.contains(" · pr green · verdict none · ask none · turn done · issue/build/pushed ("),
         "{l}"
     );
     assert!(l.contains("PR 100 at 605297c"), "{l}");

@@ -32,6 +32,10 @@ fn sh() -> Rc<FakeShed> {
     SHED.with(Rc::clone)
 }
 
+fn samples() -> usize {
+    sh().all("machine.stats").len()
+}
+
 fn ctx(dir: &Path, config: &str) -> drover::Ctx {
     let c = common::ctx(dir, config);
     sh().attach(&c);
@@ -110,10 +114,7 @@ fn fake<A: AsRef<str>, B: AsRef<str>, C: AsRef<str>>(live: &[(A, B, C)]) -> Fake
         sh.lane(name.as_ref(), status.as_ref(), cwd.as_ref());
     }
     Fake::default()
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
+        .pressure("1")
         .reply("gh issue view 12", r#"{"title":"t","body":"b"}"#)
         .reply("gh api -X POST repos/jirathip-dev/sendmeter/statuses/", "{}")
         .reply("which shed", "/opt/shed/bin/shed\n")
@@ -180,7 +181,7 @@ fn review_spawns_rev_at_the_pushed_head() {
             1,
             "",
         )
-        .reply("gh pr view issue-12", &pr(&head, "pending"))
+        .reply("gh pr view issue-12", &pr(&head, "green"))
         .reply(&format!("git -C {} log", wt.display()), &format!("{head} 20"))
         .reply("git -C", "");
     let (out, steps) = drive(&c, &r);
@@ -680,7 +681,7 @@ fn paused_fleets_and_host_busy_are_no_ops() {
 
     let c = setup("drive-busy");
     assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12"]).0, 0);
-    let busy = Fake::default().once("sysctl -n kern.memorystatus_vm_pressure_level", 0, "4\n");
+    let busy = Fake::default().pressure_once("4");
     let busy = Fake {
         replies: fake(NONE).reply("git -C", "").replies,
         ..busy
@@ -693,14 +694,11 @@ fn paused_fleets_and_host_busy_are_no_ops() {
         replies: fake(NONE).reply("git -C", "").replies,
         ..Default::default()
     }
-    .once("sysctl -n kern.memorystatus_vm_pressure_level", 0, "4\n");
+    .pressure_once("4");
+    let n = samples();
     let (out, steps) = drive(&c, &busy);
     assert!(out.is_empty() && steps.is_empty(), "{out}");
-    assert_eq!(
-        busy.count("sysctl -n kern.memorystatus_vm_pressure_level"),
-        1,
-        "retried"
-    );
+    assert_eq!(samples() - n, 1, "retried");
     assert_eq!(state(&c), "queued");
 }
 
@@ -1095,16 +1093,13 @@ fn state_of(c: &drover::Ctx, n: u64) -> String {
 fn one_pass_starts_every_free_item_in_order_with_a_fresh_host_sample_each() {
     let c = fanout("drive-fan-all", "", &["1", "2", "3"]);
     let r = fan_fake(NONE);
+    let n = samples();
     let (out, steps) = drive(&c, &r);
     assert_eq!(steps, ["start", "start", "start"], "{out}");
     let runs = started("sendmeter-impl-");
     let at = |n: u64| runs.iter().position(|a| *a == format!("sendmeter-impl-{n}")).unwrap();
     assert!(at(1) < at(2) && at(2) < at(3), "{:?}", r.calls.borrow());
-    assert_eq!(
-        r.count("sysctl -n kern.memorystatus_vm_pressure_level"),
-        3,
-        "one sample per start"
-    );
+    assert_eq!(samples() - n, 3, "one sample per start");
     assert!((1..=3).all(|n| state_of(&c, n) == "impl"));
     idle(&c, &fake(&working(&c, &[1, 2, 3])));
 }
@@ -1235,16 +1230,13 @@ fn host_busy_stops_the_pass_and_cap_stops_starting() {
         replies: fan_fake(NONE).replies,
         ..Default::default()
     }
-    .once("sysctl -n kern.memorystatus_vm_pressure_level", 0, "1\n")
-    .once("sysctl -n kern.memorystatus_vm_pressure_level", 0, "4\n");
+    .pressure_once("1")
+    .pressure_once("4");
+    let n = samples();
     let (out, steps) = drive(&c, &busy);
     assert_eq!(steps, ["start", "start"], "{out}");
     assert!(out.contains("sendmeter #2 start: REFUSED HOST_BUSY"), "{out}");
-    assert_eq!(
-        busy.count("sysctl -n kern.memorystatus_vm_pressure_level"),
-        2,
-        "#3 not tried"
-    );
+    assert_eq!(samples() - n, 2, "#3 not tried");
     assert_eq!(state_of(&c, 3), "queued");
 
     let c = fanout("drive-fan-cap", "max_impl = 1", &["1", "2", "3"]);
@@ -1447,7 +1439,7 @@ fn every_pass_manual_or_automatic_writes_a_drive_pass_with_each_action_a_silent_
             replies: fake(NONE).reply("git -C", "").replies,
             ..Default::default()
         }
-        .once("sysctl -n kern.memorystatus_vm_pressure_level", 0, "4\n")
+        .pressure_once("4")
     };
     drive(&c, &busy());
     let (cfg, mut out) = (drover::config::Config::load(&c.config).unwrap(), vec![]);
@@ -1581,7 +1573,7 @@ fn a_pr_head_with_a_passed_done_is_handed_off_by_the_pr() {
             .reply(&format!("git -C {} log", wt.display()), &format!("{} 20", sha("a1")))
             .reply("git -C", "")
     };
-    let (out, steps) = drive(&c, &r("pending"));
+    let (out, steps) = drive(&c, &r("green"));
     assert_eq!(steps, ["review"], "{out}");
     assert!(out.contains("sendmeter #12 pushed: bee0000 via pr"), "{out}");
     let all = read(&c.state).unwrap();
@@ -1638,15 +1630,15 @@ fn under_limited_admission_a_review_goes_before_the_fleets_new_start() {
     done_at(&c, 11, &head);
     let r = Fake {
         replies: fake(&[("sendmeter-impl-12", "idle", &wt.to_string_lossy())])
-            .reply("gh pr view issue-12", &pr(&head, "pending"))
+            .reply("gh pr view issue-12", &pr(&head, "green"))
             .reply(&format!("git -C {} log", wt.display()), &format!("{head} 20"))
             .reply("git -C", "")
             .reply("gh issue view", r#"{"title":"t","body":"b"}"#)
             .replies,
         ..Default::default()
     }
-    .once("sysctl -n kern.memorystatus_vm_pressure_level", 0, "1\n")
-    .once("sysctl -n kern.memorystatus_vm_pressure_level", 0, "4\n");
+    .pressure_once("1")
+    .pressure_once("4");
     let (out, steps) = drive(&c, &r);
     assert_eq!(steps, ["review", "start"], "{out}");
     assert!(!started("sendmeter-rev-12-r1").is_empty(), "{out}");
@@ -1715,13 +1707,13 @@ fn a_refused_review_start_shows_waiting_for_a_reviewer_slot() {
     done_at(&c, 11, &head);
     let r = Fake {
         replies: fake(&[("sendmeter-impl-12", "idle", &wt.to_string_lossy())])
-            .reply("gh pr view issue-12", &pr(&head, "pending"))
+            .reply("gh pr view issue-12", &pr(&head, "green"))
             .reply(&format!("git -C {} log", wt.display()), &format!("{head} 20"))
             .reply("git -C", "")
             .replies,
         ..Default::default()
     }
-    .once("sysctl -n kern.memorystatus_vm_pressure_level", 0, "4\n");
+    .pressure_once("4");
     let (out, steps) = drive(&c, &r);
     assert_eq!(steps, ["review"], "{out}");
     let (_, out) = run(&c, &r, &["waiting", "sendmeter"]);
@@ -1933,9 +1925,6 @@ impl drover::runner::Runner for Spy<'_> {
     }
 }
 
-const LOW_MEM: &str = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 16384.\n\
-    Pages inactive: 16384.\nSwapouts: 100.\n";
-
 #[test]
 fn extend_logs_first_and_a_failed_spawn_is_the_next_passs_fix() {
     let c = setup("drive-extend");
@@ -1954,11 +1943,7 @@ fn extend_logs_first_and_a_failed_spawn_is_the_next_passs_fix() {
             .reply("gh pr view issue-12", &pr(&sha("3"), "green"))
             .reply("git -C", "")
     };
-    let low = Fake::default().reply("vm_stat", LOW_MEM);
-    let low = Fake {
-        replies: [low.replies, base().replies].concat(),
-        ..Default::default()
-    };
+    let low = base().free_mb(512);
     let spy = Spy(low, &c, std::sync::Mutex::default());
     let (code, out) = run(&c, &spy, &["extend", "sendmeter", "12"]);
     assert!(code == 0 && out.ends_with("#12: extend\n"), "{out}");
@@ -2248,14 +2233,8 @@ fn a_held_lane_whose_pane_is_gone_is_respawned_when_its_blocker_merges() {
     assert_eq!(read(&c.state).unwrap().iter().filter(|e| e.kind == "spawn").count(), 2);
 }
 
-fn busy(mut f: Fake) -> Fake {
-    let o = drover::runner::Out {
-        code: 0,
-        stdout: iostat(5),
-        stderr: String::new(),
-    };
-    f.replies.insert(0, ("iostat".into(), o));
-    f
+fn busy(f: Fake) -> Fake {
+    f.idle(5)
 }
 
 #[test]
@@ -2869,7 +2848,7 @@ fn a_refused_update_round_shows_its_reason_not_catching_up() {
         "verdict",
         json!({"verdict": "PASS", "sha": sha("a1"), "body": "PASS"}),
     );
-    let busy = Fake::default().once("sysctl -n kern.memorystatus_vm_pressure_level", 0, "4\n");
+    let busy = Fake::default().pressure_once("4");
     let busy = Fake {
         replies: fake(NONE)
             .reply("gh pr view issue-12", &stale_pr(&sha("a1"), "CONFLICTING", "DIRTY"))
