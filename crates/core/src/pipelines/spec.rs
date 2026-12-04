@@ -1,5 +1,6 @@
 use crate::config::Fleet;
-use crate::runner::{ok, Runner};
+use crate::forge::git;
+use crate::runner::Runner;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -286,32 +287,26 @@ pub fn builtin(f: &Fleet) -> Spec {
     }
 }
 
-fn git(r: &dyn Runner, home: &Path, a: &[&str]) -> Option<String> {
-    let d = home.to_string_lossy();
-    ok(r, "git", &[&["-C", d.as_ref()][..], a].concat()).ok()
-}
-
 /// Fleet `f`'s pipelines at its integration head in `home`, the built-in `check` when it has none, and invalid files.
 pub fn load(r: &dyn Runner, f: &Fleet, home: &Path) -> Loaded {
     let branch = format!("refs/heads/{}", f.integration);
-    let at = git(r, home, &["rev-parse", "--verify", "-q", &branch]).map(|s| s.trim().to_string());
+    let at = git::resolve(r, home, &branch).ok().map(git::Oid::into_string);
     let mut l = Loaded {
         at: at.clone().unwrap_or_default(),
         ..Loaded::default()
     };
     let listed = at
         .as_deref()
-        .and_then(|at| git(r, home, &["ls-tree", "--name-only", at, "--", &format!("{DIR}/")]));
+        .and_then(|at| git::list_files(r, home, at, &format!("{DIR}/")).ok());
     let mut seen_check = false;
     for path in listed
         .unwrap_or_default()
-        .lines()
-        .map(str::trim)
+        .iter()
         .filter(|p| Path::new(p).extension().is_some_and(|x| x == "toml"))
     {
         let name = path.trim_start_matches(&format!("{DIR}/")).trim_end_matches(".toml");
         seen_check |= name == CHECK;
-        let text = git(r, home, &["show", &format!("{}:{path}", l.at)]).unwrap_or_default();
+        let text = git::show_file(r, home, &l.at, path).unwrap_or_default();
         match parse(name, path, &text, f) {
             Ok(s) => {
                 l.specs.insert(name.into(), s);

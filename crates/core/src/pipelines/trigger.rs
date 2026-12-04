@@ -2,7 +2,8 @@ use super::runs::{self, Run};
 use super::spec::{self, Loaded, On, CHECK};
 use crate::config::{Config, Fleet};
 use crate::events::{emit, fold, working, Event};
-use crate::runner::{argv, ok, Runner};
+use crate::forge::git;
+use crate::runner::{argv, Runner};
 use crate::Ctx;
 use anyhow::Result;
 use serde_json::json;
@@ -163,20 +164,9 @@ fn refs(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, f: &Fleet, (home, loaded
     if !loaded.specs.values().any(|s| s.has(On::Merge) || s.has(On::Tag)) {
         return Ok(());
     }
-    let d = home.to_string_lossy();
-    let fmt = "--format=%(refname) %(objectname) %(*objectname)";
-    let list = ok(
-        r,
-        "git",
-        &["-C", d.as_ref(), "for-each-ref", fmt, "refs/heads", "refs/tags"],
-    )?;
-    let now: BTreeMap<String, String> = list
-        .lines()
-        .filter_map(|l| {
-            let mut w = l.split_whitespace();
-            let (name, obj) = (w.next()?, w.next()?);
-            Some((name.to_string(), w.next().unwrap_or(obj).to_string()))
-        })
+    let now: BTreeMap<String, String> = git::refs_peeled(r, home)?
+        .into_iter()
+        .map(|(name, at)| (name, at.into_string()))
         .collect();
     let file = refs_file(ctx, &f.name);
     let before: Option<BTreeMap<String, String>> = std::fs::read_to_string(&file)
@@ -203,7 +193,7 @@ fn refs(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, f: &Fleet, (home, loaded
                 writeln!(out, "{} (merge into {b})", queued_line(&f.name, None, &q, sha))?;
             }
         } else if let Some(t) = name.strip_prefix("refs/tags/") {
-            let on = |b: &str| ok(r, "git", &["-C", d.as_ref(), "merge-base", "--is-ancestor", sha, b]).is_ok();
+            let on = |b: &str| git::is_ancestor(r, home, sha, b).is_ok_and(|a| a);
             let mut l = loaded.clone();
             l.specs
                 .retain(|_, s| s.branch.as_deref().is_none_or(|b| on(&format!("refs/heads/{b}"))));
@@ -372,16 +362,7 @@ pub fn start_by_card(ctx: &Ctx, r: &dyn Runner, f: &Fleet, pipeline: &str, sha: 
         );
     }
     let sha = match sha {
-        Some(s) => {
-            let d = home.to_string_lossy();
-            ok(
-                r,
-                "git",
-                &["-C", d.as_ref(), "rev-parse", "--verify", &format!("{s}^{{commit}}")],
-            )?
-            .trim()
-            .to_string()
-        }
+        Some(s) => git::require_commit(r, &home, s)?.into_string(),
         None => loaded.at.clone(),
     };
     if sha.is_empty() {

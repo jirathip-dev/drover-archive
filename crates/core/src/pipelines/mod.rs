@@ -5,7 +5,8 @@ pub mod spec;
 pub mod trigger;
 
 use crate::config::{Config, Fleet};
-use crate::runner::{ok, Runner};
+use crate::forge::git;
+use crate::runner::Runner;
 use crate::Ctx;
 use anyhow::Result;
 use runs::Run;
@@ -33,26 +34,18 @@ pub fn cache_root(ctx: &Ctx) -> PathBuf {
 
 /// The tree id of `sha` in `home` (empty when git cannot tell).
 pub fn tree(r: &dyn Runner, home: &Path, sha: &str) -> String {
-    let d = home.to_string_lossy();
-    let at = format!("{}^{{tree}}", sha.trim());
-    ok(r, "git", &["-C", d.as_ref(), "rev-parse", "--verify", "-q", &at])
-        .map(|t| t.trim().to_string())
+    git::tree_of(r, home, sha.trim())
+        .map(git::Oid::into_string)
         .unwrap_or_default()
 }
 
 /// Checkout `dir` gone: its worktree removed from `home`, the folder too, and stale worktree entries pruned.
 pub fn drop_checkout(r: &dyn Runner, home: &Path, dir: &Path) {
-    let (h, d) = (home.to_string_lossy(), dir.to_string_lossy());
     if dir.exists() {
-        ok(
-            r,
-            "git",
-            &["-C", h.as_ref(), "worktree", "remove", "--force", d.as_ref()],
-        )
-        .ok();
+        git::worktree_remove(r, home, dir).ok();
         std::fs::remove_dir_all(dir).ok();
     }
-    ok(r, "git", &["-C", h.as_ref(), "worktree", "prune"]).ok();
+    git::worktree_prune(r, home).ok();
 }
 
 /// Step `step`'s log and kept-files folder: a check's under `checks/`, any other run's under `pipelines/<fleet>/<id>/`.

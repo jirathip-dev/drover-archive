@@ -2,6 +2,7 @@ use super::runs::{self, Run, StepRun};
 use super::spec::{Step, CHECK};
 use crate::config::{Config, Fleet};
 use crate::events::{emit, working, Event};
+use crate::forge::git;
 use crate::runner::{argv, ok, Runner};
 use crate::Ctx;
 use anyhow::{bail, Context, Result};
@@ -32,20 +33,10 @@ trap 'rm -rf "$c.lock"' EXIT
 mkdir -p "$c" || exit 1
 DROVER_CACHE="$c"; CARGO_TARGET_DIR="$c/target"; export DROVER_CACHE CARGO_TARGET_DIR
 "#;
-const AWAY: &str = r#"r="$HOME/.drover/pipelines/cache"; b="$r/repos/$8.git"; d="$HOME/$7"; cb="$r/$8/$9"
-[ -d "$b" ] || git init -q --bare "$b" || exit 1
-git -C "$b" cat-file -e "$2^{commit}" 2>/dev/null || git -C "$b" fetch -q "$1" "+refs/heads/*:refs/heads/*" || true
-git -C "$b" cat-file -e "$2^{commit}" 2>/dev/null || git -C "$b" fetch -q "$1" "$2" || exit 1
-git -C "$b" worktree remove --force "$d" 2>/dev/null; rm -rf "$d"; git -C "$b" worktree prune
-mkdir -p "$(dirname "$d")" && git -C "$b" worktree add -q --detach "$d" "$2" && cd "$d" || exit 1
-"#;
 const AWAY_RUN: &str = r##"echo "# drover cache $c"
 if [ -n "$3" ]; then . "$HOME/$3" && rm -f "$HOME/$3" || exit 1; fi
 if [ "$5" = 1 ]; then drover hold --wait "$6" -- sh -c "$4"; else sh -c "$4"; fi 2>&1
 "##;
-const AWAY_DROP: &str = r#"b="$HOME/.drover/pipelines/cache/repos/$2.git"; d="$HOME/$1"
-git -C "$b" worktree remove --force "$d" 2>/dev/null; rm -rf "$d"; git -C "$b" worktree prune 2>/dev/null; true
-"#;
 /// The log lines a `pipeline-failed` carries.
 pub const EVENT_LINES: usize = 20;
 
@@ -90,18 +81,7 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
     let steps = runs::steps(ctx, id)?;
     let scratch = super::scratch(ctx, &run);
     super::drop_checkout(r, &home, &scratch);
-    let (src, dst) = (home.to_string_lossy(), scratch.to_string_lossy());
-    let add = [
-        "-C",
-        src.as_ref(),
-        "worktree",
-        "add",
-        "-q",
-        "--detach",
-        dst.as_ref(),
-        &run.sha,
-    ];
-    let checkout = ok(r, "git", &add);
+    let checkout = git::worktree_add_detached(r, &home, &scratch, &run.sha);
     let end = match checkout {
         Err(e) => {
             let why = format!("checkout of {:.7} failed: {e:#}", run.sha);
@@ -115,7 +95,7 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
                 None => End::Stopped(0, "error", why),
             }
         }
-        Ok(_) => each(ctx, cfg, r, out, f, (&run, &steps), (&scratch, &home, &host, me))?,
+        Ok(()) => each(ctx, cfg, r, out, f, (&run, &steps), (&scratch, &home, &host, me))?,
     };
     super::drop_checkout(r, &home, &scratch);
     report(ctx, cfg, out, &run, (&host, me), end)
@@ -252,17 +232,8 @@ fn untrusted(r: &dyn Runner, f: &Fleet, home: &Path, run: &Run) -> Option<String
     if run.trigger == "head" {
         return Some("a `head` run runs the PR's own code".into());
     }
-    let d = home.to_string_lossy();
     let branches = [f.integration.as_str(), "staging", "main"];
-    let on = |b: &&str| {
-        let b = format!("refs/heads/{b}");
-        ok(
-            r,
-            "git",
-            &["-C", d.as_ref(), "merge-base", "--is-ancestor", &run.sha, &b],
-        )
-        .is_ok()
-    };
+    let on = |b: &&str| git::is_ancestor(r, home, &run.sha, &format!("refs/heads/{b}")).is_ok_and(|a| a);
     if branches.iter().any(on) {
         return None;
     }
@@ -496,7 +467,7 @@ fn remote(ctx: &Ctx, cfg: &Config, r: &dyn Runner, f: &Fleet, (run, s): (&Run, &
     }
     let work = format!(".drover/pipelines/work/{}-{}-{}", run.fleet, run.id, s.name);
     let heavy = crate::heavy::Heavy::at(cfg, f, None);
-    let script = format!("{AWAY}{CACHE}{AWAY_RUN}");
+    let script = format!("{}{CACHE}{AWAY_RUN}", git::away_checkout());
     let secret = if text.is_empty() { "" } else { rel.as_str() };
     let (heavy_flag, wait) = (if s.spec.heavy { "1" } else { "0" }, heavy.wait_minutes.to_string());
     let args = argv(&[
@@ -527,7 +498,7 @@ fn remote(ctx: &Ctx, cfg: &Config, r: &dyn Runner, f: &Fleet, (run, s): (&Run, &
         )
         .ok();
     }
-    ok(&on, "sh", &["-c", AWAY_DROP, "sh", &work, &run.fleet]).ok();
+    ok(&on, "sh", &["-c", git::away_drop(), "sh", &work, &run.fleet]).ok();
     match o {
         Ok(o) if o.code == 0 => Ran("success", "exit 0".into(), Some(0)),
         Ok(o) if o.code == 124 => Ran(

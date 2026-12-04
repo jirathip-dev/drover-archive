@@ -1,6 +1,7 @@
 pub mod checks;
 pub mod cmd;
 pub mod gh;
+pub mod git;
 pub mod local;
 pub mod mirror;
 pub mod words;

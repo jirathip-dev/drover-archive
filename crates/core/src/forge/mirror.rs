@@ -2,9 +2,10 @@
 //! pushes main, staging, the integration branch and tags outward with a plain fast-forward push. Never forced: a
 //! mirror head that is not an ancestor of ours is left alone (`mirror-diverged`). Code and commit messages only;
 //! a public mirror's pushed commits pass the `PUBLIC_LEAK` patterns first (`mirror-leak`).
+use super::git::{self, GitError, Oid};
 use crate::config::{Config, Fleet, Mirror};
 use crate::events::{emit, working, Event, Json};
-use crate::runner::{argv, Out, Runner};
+use crate::runner::Runner;
 use crate::Ctx;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
@@ -18,8 +19,6 @@ use std::time::Duration;
 const CALL_SECS: u64 = 120;
 /// Left of the pass's deadline: no mirror call starts with less than this, and each ends this far before it.
 const SPARE_SECS: u64 = 15;
-/// The error lines a `mirror-failed` keeps.
-const TAIL_LINES: usize = 6;
 
 /// `drover mirror …`: a fleet's mirrors.
 #[derive(clap::Args)]
@@ -124,13 +123,8 @@ impl Home {
         }))
     }
 
-    fn git(&self, r: &dyn Runner, a: &[&str]) -> Result<String> {
-        let d = self.dir.to_string_lossy();
-        crate::runner::ok(r, "git", &[&["-C", d.as_ref()][..], a].concat())
-    }
-
     /// What a mirror gets: `refs/heads/<b>` for main, staging and the integration branch, and each tag, that exist here.
-    fn refs(&self, r: &dyn Runner, f: &Fleet) -> Vec<(String, String)> {
+    fn refs(&self, r: &dyn Runner, f: &Fleet) -> Vec<(String, Oid)> {
         let mut want: Vec<&str> = vec!["main", "staging", &f.integration];
         want.dedup();
         let mut all = vec![];
@@ -138,34 +132,26 @@ impl Home {
             if all.iter().any(|(n, _)| n == &format!("refs/heads/{b}")) {
                 continue;
             }
-            let at = format!("{}{b}^{{commit}}", self.prefix);
-            if let Ok(s) = self.git(r, &["rev-parse", "--verify", "-q", &at]) {
-                all.push((format!("refs/heads/{b}"), s.trim().to_string()));
+            if let Ok(s) = git::commit_at(r, &self.dir, &format!("{}{b}", self.prefix)) {
+                all.push((format!("refs/heads/{b}"), s));
             }
         }
-        let tags = self
-            .git(r, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/tags"])
-            .unwrap_or_default();
-        all.extend(tags.lines().filter_map(|l| {
-            let (n, s) = l.trim().split_once(' ')?;
-            Some((n.to_string(), s.to_string()))
-        }));
+        all.extend(git::tags(r, &self.dir).unwrap_or_default());
         all
     }
 
     /// The commit is here (a mirror head we can exclude from the leak check).
     fn has(&self, r: &dyn Runner, sha: &str) -> bool {
-        self.git(r, &["cat-file", "-e", &format!("{sha}^{{commit}}")]).is_ok()
+        git::has_commit(r, &self.dir, sha)
     }
 
     fn ancestor(&self, r: &dyn Runner, old: &str, new: &str) -> bool {
-        self.git(r, &["merge-base", "--is-ancestor", old, new]).is_ok()
+        git::is_ancestor(r, &self.dir, old, new).is_ok_and(|a| a)
     }
 
     fn behind(&self, r: &dyn Runner, theirs: Option<&str>, ours: &str) -> u64 {
         let range = theirs.map_or_else(|| ours.to_string(), |t| format!("{t}..{ours}"));
-        let n = self.git(r, &["rev-list", "--count", &range]).unwrap_or_default();
-        n.trim().parse().unwrap_or_default()
+        git::count_commits(r, &self.dir, &range).unwrap_or_default()
     }
 }
 
@@ -239,48 +225,13 @@ impl Creds {
     }
 }
 
-/// `git -C <home> <a>` against a mirror: its credentials in the environment (`env`), within `limit`.
-fn net(r: &dyn Runner, home: &Home, c: &Creds, a: &[&str], limit: Duration) -> Result<Out> {
-    let d = home.dir.to_string_lossy();
-    let mut all: Vec<&str> = c.env.iter().map(String::as_str).collect();
-    all.extend(["git", "-C", d.as_ref()]);
-    all.extend(a);
-    let o = r.run_for("env", &argv(&all), "", limit)?;
-    if o.code == 124 {
-        bail!("timed out after {} s", limit.as_secs());
-    }
-    Ok(o)
-}
-
-/// The mirror's refs (`git ls-remote`): name → sha.
-fn heads(r: &dyn Runner, home: &Home, c: &Creds, url: &str) -> Result<BTreeMap<String, String>> {
+/// The mirror's refs (`git ls-remote`, its credentials in the environment): name → sha.
+fn heads(r: &dyn Runner, home: &Home, c: &Creds, url: &str) -> Result<BTreeMap<String, Oid>> {
     let limit = budget().ok_or_else(|| anyhow!("no time left in the pass"))?;
-    let o = net(r, home, c, &["ls-remote", "--heads", "--tags", url], limit)?;
-    if o.code != 0 {
-        bail!("{}", tail(&o));
-    }
-    Ok(o.stdout
-        .lines()
-        .filter_map(|l| {
-            let (s, n) = l.split_once('\t')?;
-            (!n.ends_with("^{}")).then(|| (n.trim().to_string(), s.trim().to_string()))
-        })
-        .collect())
-}
-
-fn tail(o: &Out) -> String {
-    let text = if o.stderr.trim().is_empty() {
-        &o.stdout
-    } else {
-        &o.stderr
-    };
-    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-    let t = lines.get(lines.len().saturating_sub(TAIL_LINES)..).unwrap_or_default();
-    let t = crate::lanes::mask(&t.join("\n"));
-    if t.is_empty() {
-        format!("exit {}", o.code)
-    } else {
-        t
+    match git::ls_remote(r, &home.dir, &c.env, url, limit) {
+        Ok(all) => Ok(all),
+        Err(GitError::Failed { stderr_tail, .. }) => bail!("{stderr_tail}"),
+        Err(e) => Err(e.into()),
     }
 }
 
@@ -442,15 +393,15 @@ fn one(
     r: &dyn Runner,
     out: &mut dyn Write,
     (home, f, m): (&Home, &Fleet, &Mirror),
-    (ours, events): (&[(String, String)], &[Event]),
+    (ours, events): (&[(String, Oid)], &[Event]),
 ) -> Result<Outcome> {
     let fleet = f.name.as_str();
     let creds = Creds::new(ctx, fleet, m)?;
     let theirs = heads(r, home, &creds, &m.url)?;
     let mut push = vec![];
     for (name, sha) in ours {
-        let t = theirs.get(name).map(String::as_str);
-        match standing(r, home, (name, sha), t) {
+        let t = theirs.get(name).map(Oid::as_str);
+        match standing(r, home, (name, sha.as_str()), t) {
             Standing::Same => {}
             Standing::Behind(_) => push.push((name.as_str(), sha.as_str())),
             Standing::Diverged if name.starts_with("refs/tags/") => {}
@@ -461,7 +412,7 @@ fn one(
                     m.name
                 );
                 let d = json!({"key": format!("{}:{b}:{t}", m.name), "mirror": m.name, "branch": b,
-                    "ours": sha, "theirs": t, "reason": reason});
+                    "ours": sha.as_str(), "theirs": t, "reason": reason});
                 alert(ctx, cfg, out, events, (fleet, "mirror-diverged"), d)?;
             }
         }
@@ -470,7 +421,7 @@ fn one(
         return Ok(Outcome::Same);
     }
     if m.public {
-        let known: Vec<&str> = theirs.values().map(String::as_str).filter(|t| home.has(r, t)).collect();
+        let known: Vec<&str> = theirs.values().map(Oid::as_str).filter(|t| home.has(r, t)).collect();
         if let Some((sha, at, pattern)) = leak(ctx, cfg, r, home, f, (&push, &known))? {
             let why = crate::hygiene::why(
                 &format!("mirror {}", m.name),
@@ -484,14 +435,13 @@ fn one(
             return Ok(Outcome::Held(format!("{pattern} at commit {sha:.7}: nothing pushed")));
         }
     }
-    let specs: Vec<String> = push.iter().map(|(n, s)| format!("{s}:{n}")).collect();
-    let mut a = vec!["push", "--no-verify", "-q", m.url.as_str()];
-    a.extend(specs.iter().map(String::as_str));
     let limit = budget().ok_or_else(|| anyhow!("no time left in the pass"))?;
-    let o = net(r, home, &creds, &a, limit)?;
+    let o = git::push_refs(r, &home.dir, &creds.env, &m.url, &push, limit);
     drop(creds);
-    if o.code != 0 {
-        return Ok(Outcome::Failed(tail(&o)));
+    match o {
+        Ok(()) => {}
+        Err(GitError::Failed { stderr_tail, .. }) => return Ok(Outcome::Failed(stderr_tail)),
+        Err(e) => return Err(e.into()),
     }
     let short = |n: &str| n.trim_start_matches("refs/heads/").to_string();
     Ok(Outcome::Pushed(push.iter().map(|(n, _)| short(n)).collect()))
@@ -511,25 +461,13 @@ fn leak(
         return Ok(None);
     };
     let limit = budget().ok_or_else(|| anyhow!("no time left in the pass"))?;
-    let d = home.dir.to_string_lossy();
-    let mut a = vec![
-        "-C",
-        d.as_ref(),
-        "log",
-        "-p",
-        "-U0",
-        "--no-color",
-        "--no-ext-diff",
-        "--no-textconv",
-    ];
-    a.extend(push.iter().map(|(_, s)| *s));
-    let not: Vec<String> = known.iter().map(|k| format!("^{k}")).collect();
-    a.extend(not.iter().map(String::as_str));
-    let o = r.run_for("git", &argv(&a), "", limit)?;
-    if o.code != 0 {
-        bail!("leak check: {}", tail(&o));
-    }
-    let hit = crate::hygiene::hits(&o.stdout, |l| check.find(l)).into_iter().next();
+    let new: Vec<&str> = push.iter().map(|(_, s)| *s).collect();
+    let text = match git::patches(r, &home.dir, (&new, known), limit) {
+        Ok(t) => t,
+        Err(GitError::Failed { stderr_tail, .. }) => bail!("leak check: {stderr_tail}"),
+        Err(e) => return Err(e.into()),
+    };
+    let hit = crate::hygiene::hits(&text, |l| check.find(l)).into_iter().next();
     Ok(hit.map(|(sha, at, p)| {
         let at = if at == "message" || check.find(&at).is_none() {
             at
@@ -565,7 +503,7 @@ fn status(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, 
             Ok(t) => (
                 ours.iter()
                     .filter(|(n, _)| n.starts_with("refs/heads/"))
-                    .map(|(n, s)| row(r, &home, (n, s), t.get(n).map(String::as_str)))
+                    .map(|(n, s)| row(r, &home, (n, s.as_str()), t.get(n).map(Oid::as_str)))
                     .collect(),
                 Value::Null,
             ),

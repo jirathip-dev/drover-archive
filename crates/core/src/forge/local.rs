@@ -1,6 +1,7 @@
+use super::git::{self, Ident, MergeOutcome};
 use super::{Forge, Rerun};
 use crate::config::Fleet;
-use crate::runner::{ok, Out, Runner};
+use crate::runner::{Out, Runner};
 use crate::tracker::Tracker;
 use crate::Ctx;
 use anyhow::{anyhow, bail, Result};
@@ -148,16 +149,6 @@ impl<'a> LocalForge<'a> {
         crate::db::tracker(&self.state, f)
     }
 
-    fn git(&self, a: &[&str]) -> Result<String> {
-        let d = self.dir.to_string_lossy();
-        ok(self.r, "git", &[&["-C", d.as_ref()][..], a].concat())
-    }
-
-    fn git_in(&self, dir: &Path, a: &[&str]) -> Result<String> {
-        let d = dir.to_string_lossy();
-        ok(self.r, "git", &[&["-C", d.as_ref()][..], a].concat())
-    }
-
     /// The url a PR row shows (its last part is the number, as a GitHub url's is).
     pub fn url(&self, n: u64) -> String {
         format!("drover://{}/pull/{n}", self.fleet)
@@ -165,11 +156,9 @@ impl<'a> LocalForge<'a> {
 
     /// `branch`'s tip in the bare repo now; None once it is gone (or the repo is).
     pub fn head(&self, branch: &str) -> Option<String> {
-        let r = format!("refs/heads/{branch}");
-        self.git(&["rev-parse", "--verify", "-q", &format!("{r}^{{commit}}")])
+        git::commit_at(self.r, &self.dir, &format!("refs/heads/{branch}"))
             .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
+            .map(git::Oid::into_string)
     }
 
     /// PR `n`, if the fleet has it.
@@ -363,12 +352,10 @@ impl<'a> LocalForge<'a> {
         };
         let at = format!("{head}:{tip}");
         if p.mergeable_at.as_deref() != Some(at.as_str()) {
-            let d = self.dir.to_string_lossy();
-            let a = ["-C", d.as_ref(), "merge-tree", "--write-tree", "--quiet", &tip, head];
-            let v = match self.r.run("git", &crate::runner::argv(&a)) {
-                Ok(o) if o.code == 0 => "MERGEABLE",
-                Ok(o) if o.code == 1 => "CONFLICTING",
-                _ => return "UNKNOWN",
+            let v = match git::merges_cleanly(self.r, &self.dir, &tip, head) {
+                Ok(true) => "MERGEABLE",
+                Ok(false) => "CONFLICTING",
+                Err(_) => return "UNKNOWN",
             };
             (p.mergeable, p.mergeable_at) = (Some(v.into()), Some(at));
             let (m, a) = (p.mergeable.clone(), p.mergeable_at.clone());
@@ -384,29 +371,17 @@ impl<'a> LocalForge<'a> {
     /// The files `p` changes (base...head), with their added/deleted line counts.
     fn files(&self, p: &Pr, head: &str) -> Vec<Value> {
         let range = format!("{}...{head}", p.base);
-        let out = self
-            .git(&["diff", "--numstat", "--no-renames", &range])
-            .unwrap_or_default();
-        out.lines()
-            .filter_map(|l| {
-                let mut w = l.splitn(3, '\t');
-                let (a, d, path) = (w.next()?, w.next()?, w.next()?);
-                Some(json!({"path": path, "additions": a.parse::<i64>().unwrap_or(0),
-                    "deletions": d.parse::<i64>().unwrap_or(0)}))
-            })
+        let all = git::changed_files(self.r, &self.dir, &range).unwrap_or_default();
+        all.into_iter()
+            .map(|f| json!({"path": f.path, "additions": f.added, "deletions": f.deleted}))
             .collect()
     }
 
     fn commits(&self, p: &Pr, head: &str) -> Vec<Value> {
         let range = format!("{}..{head}", p.base);
-        let fmt = "--format=%H%x1f%s%x1f%b%x1e";
-        let out = self.git(&["log", "--reverse", fmt, &range]).unwrap_or_default();
-        out.split('\x1e')
-            .filter_map(|c| {
-                let mut w = c.trim_start_matches('\n').splitn(3, '\x1f');
-                let (oid, head, body) = (w.next()?, w.next()?, w.next().unwrap_or_default());
-                (!oid.is_empty()).then(|| json!({"oid": oid, "messageHeadline": head, "messageBody": body.trim_end()}))
-            })
+        let all = git::commits(self.r, &self.dir, &range).unwrap_or_default();
+        all.into_iter()
+            .map(|c| json!({"oid": c.oid.as_str(), "messageHeadline": c.subject, "messageBody": c.body}))
             .collect()
     }
 
@@ -489,8 +464,7 @@ impl<'a> LocalForge<'a> {
             res?
         };
         if flags.delete {
-            self.git(&["update-ref", "-d", &format!("refs/heads/{}", p.branch), &head])
-                .ok();
+            git::delete_branch(self.r, &self.dir, &p.branch, &head).ok();
         }
         let now = self.now;
         let p = self.change(p.number, |x| {
@@ -507,12 +481,14 @@ impl<'a> LocalForge<'a> {
     /// nothing (a squash commit pushed). None while it still has to be merged.
     fn landed(&self, base: &str, head: &str) -> Option<String> {
         let tip = self.head(base)?;
-        if self.git(&["merge-base", "--is-ancestor", head, &tip]).is_ok() {
+        if git::is_ancestor(self.r, &self.dir, head, &tip).is_ok_and(|a| a) {
             return Some(tip);
         }
-        let merged = self.git(&["merge-tree", "--write-tree", &tip, head]).ok()?;
-        let tree = self.git(&["rev-parse", &format!("{tip}^{{tree}}")]).ok()?;
-        (merged.lines().next().map(str::trim) == Some(tree.trim())).then_some(tip)
+        let MergeOutcome::Clean(merged) = git::merge_tree_write(self.r, &self.dir, &tip, head).ok()? else {
+            return None;
+        };
+        let tree = git::rev_parse(self.r, &self.dir, &format!("{tip}^{{tree}}")).ok()?;
+        (merged == tree).then_some(tip)
     }
 
     /// Close merged `p`'s issue through the tracker; one already closed is fine.
@@ -538,46 +514,28 @@ impl<'a> LocalForge<'a> {
     }
 
     fn merge_in(&self, scratch: &Path, p: &Pr, head: &str, flags: &Flags) -> Result<String> {
-        let (src, dst) = (self.dir.to_string_lossy(), scratch.to_string_lossy());
-        let clone = [
-            "clone",
-            "-q",
-            "--no-tags",
-            "--single-branch",
-            "-b",
-            &p.base,
-            src.as_ref(),
-            dst.as_ref(),
-        ];
-        ok(self.r, "git", &clone)?;
-        let git = |a: &[&str]| self.git_in(scratch, a);
-        git(&["fetch", "-q", "origin", &format!("refs/heads/{}", p.branch)])?;
-        let fetched = git(&["rev-parse", "FETCH_HEAD"])?;
-        if !fetched.trim().eq_ignore_ascii_case(head) {
-            bail!("PR #{} head moved to {:.7} while merging", p.number, fetched.trim());
+        let r = self.r;
+        git::clone_branch(r, &self.dir, scratch, &p.base)?;
+        git::fetch(r, scratch, "origin", &format!("refs/heads/{}", p.branch))?;
+        let fetched = git::rev_parse(r, scratch, "FETCH_HEAD")?;
+        if !fetched.as_str().eq_ignore_ascii_case(head) {
+            bail!("PR #{} head moved to {fetched:.7} while merging", p.number);
         }
-        let who = git(&["config", "user.email"]).unwrap_or_default();
-        let id: Vec<&str> = if who.trim().is_empty() {
-            vec!["-c", "user.name=drover", "-c", "user.email=drover@localhost"]
-        } else {
-            vec![]
-        };
+        let who = git::config_get(r, scratch, "user.email").unwrap_or_default();
+        let id = if who.is_empty() { Ident::Drover } else { Ident::Own };
         let subject = flags
             .subject
             .map_or_else(|| format!("{} (#{})", p.title, p.number), String::from);
-        let body = flags.body.unwrap_or_default();
-        let msg = ["-m", &subject, "-m", body];
-        let msg = if body.is_empty() { &msg[..2] } else { &msg[..] };
+        let msg = (subject.as_str(), flags.body.unwrap_or_default());
+        let unclean = |e: git::GitError| anyhow!("PR #{} does not merge cleanly into {}: {e:#}", p.number, p.base);
         if flags.squash {
-            git(&["merge", "-q", "--squash", head])
-                .map_err(|e| anyhow!("PR #{} does not merge cleanly into {}: {e:#}", p.number, p.base))?;
-            git(&[&id[..], &["commit", "-q", "--no-verify"], msg].concat())?;
+            git::squash_merge(r, scratch, head).map_err(unclean)?;
+            git::commit(r, scratch, id, msg)?;
         } else {
-            git(&[&id[..], &["merge", "-q", "--no-ff", "--no-verify"], msg, &[head]].concat())
-                .map_err(|e| anyhow!("PR #{} does not merge cleanly into {}: {e:#}", p.number, p.base))?;
+            git::merge_commit(r, scratch, id, msg, head).map_err(unclean)?;
         }
-        git(&["push", "-q", "origin", &format!("HEAD:refs/heads/{}", p.base)])?;
-        Ok(git(&["rev-parse", "HEAD"])?.trim().to_string())
+        git::push_head(r, scratch, "origin", &p.base)?;
+        Ok(git::rev_parse(r, scratch, "HEAD")?.into_string())
     }
 }
 
@@ -616,19 +574,17 @@ impl Forge for LocalForge<'_> {
     fn pr_diff(&self, pr: &str) -> Result<String> {
         let mut p = self.find(pr)?;
         let head = self.fresh(&mut p);
-        self.git(&["diff", &format!("{}...{head}", p.base)])
+        Ok(git::diff(self.r, &self.dir, &format!("{}...{head}", p.base))?)
     }
 
     fn pr_files(&self, num: &str) -> Result<String> {
         let mut p = self.find(num)?;
         let head = self.fresh(&mut p);
         let range = format!("{}...{head}", p.base);
-        let out = self.git(&["diff", "--name-status", "-M", &range])?;
-        let names = out.lines().filter_map(|l| {
-            let mut w = l.split('\t').skip(1);
-            let (a, b) = (w.next()?, w.next());
-            Some(b.map_or_else(|| a.to_string(), |b| format!("{b}\t{a}")))
-        });
+        let all = git::changed_paths(self.r, &self.dir, &range)?;
+        let names = all
+            .into_iter()
+            .map(|c| c.to.map_or_else(|| c.path.clone(), |to| format!("{to}\t{}", c.path)));
         Ok(names.map(|l| l + "\n").collect())
     }
 
@@ -797,7 +753,7 @@ impl Forge for LocalForge<'_> {
     }
 
     fn has_file(&self, path: &str, at: &str) -> bool {
-        self.git(&["cat-file", "-e", &format!("{at}:{path}")]).is_ok()
+        git::has_path(self.r, &self.dir, at, path)
     }
 
     fn visibility(&self) -> Result<Value> {
@@ -836,8 +792,7 @@ pub fn init(r: &dyn Runner, f: &Fleet, out: &mut dyn std::io::Write) -> Result<(
     };
     let d = dir.to_string_lossy();
     if dir.exists() {
-        let bare = ok(r, "git", &["-C", d.as_ref(), "rev-parse", "--is-bare-repository"]);
-        if bare.is_ok_and(|b| b.trim() == "true") {
+        if git::is_bare(r, &dir) {
             writeln!(out, "= already {d}: a bare repo")?;
             return Ok(());
         }
@@ -848,18 +803,16 @@ pub fn init(r: &dyn Runner, f: &Fleet, out: &mut dyn std::io::Write) -> Result<(
     }
     let local = f.local_path();
     let l = local.to_string_lossy();
-    let from = ok(r, "git", &["-C", l.as_ref(), "remote", "get-url", "origin"]).map_or_else(
-        |_| format!("https://github.com/{}.git", f.repo),
-        |s| s.trim().to_string(),
-    );
+    let from =
+        git::remote_get_url(r, &local, "origin").unwrap_or_else(|_| format!("https://github.com/{}.git", f.repo));
     if let Some(p) = dir.parent() {
         std::fs::create_dir_all(p)?;
     }
     if from == d {
         bail!("{l}'s origin is already {d}, which is not a bare repo yet: set its origin back to the old remote");
     }
-    ok(r, "git", &["clone", "-q", "--bare", "--mirror", &from, d.as_ref()])?;
-    ok(r, "git", &["-C", d.as_ref(), "remote", "remove", "origin"]).ok();
+    git::clone_bare_mirror(r, &from, &dir)?;
+    git::remote_remove(r, &dir, "origin").ok();
     writeln!(out, "✓ {d}: bare repo from {from}")?;
     Ok(())
 }
