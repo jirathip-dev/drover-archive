@@ -475,7 +475,7 @@ pub(crate) fn words(code: Option<&str>, step: &str, result: &str) -> String {
             Some((_, by)) => crate::promise::Say::SpawnSlot(Some(by.into())).line(),
             None => crate::promise::Say::SpawnSlot(None).line(),
         },
-        Some("SPAWN_BACKOFF" | "HOST_FULL") => why.into(),
+        Some("SPAWN_BACKOFF" | "STEP_BACKOFF" | "HOST_FULL") => why.into(),
         Some("SERIAL_BUSY") => "another one-at-a-time issue is in flight".into(),
         Some("IN_FLIGHT" | "ALREADY_DONE") => "skipped: another pass is on it or did it".into(),
         Some("LANE_LIVE") if why.starts_with("stale pane") => why.into(),
@@ -1963,9 +1963,8 @@ fn act(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev: &[Event
     let kicks = spawn.is_some() && step != "conflict" && KICK.get().is_none() && cfg.limits.max_parallel_spawns > 0;
     IN_ACT.set(!kicks);
     FULL_ON.with_borrow_mut(Vec::clear);
-    let back = spawn
-        .filter(|_| KICK.get().is_none())
-        .and_then(|n| retrying(ctx, ev, fleet, n));
+    let back = retry::back(ctx, ev, (fleet, issue, step), spawn, KICK.get().is_some());
+    let due_at = back.as_ref().and_then(|b| b.2);
     let respawn = c.first() == Some(&"spawn") && step == "respawn" && KICK.get().is_none();
     let lane = issue.and_then(|n| {
         crate::events::of_issue(ev, fleet, n)
@@ -1986,7 +1985,7 @@ fn act(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev: &[Event
     };
     let marked = spawn.filter(|_| KICK.get().is_some() && cfg.limits.max_parallel_spawns > 0 && !SLOT.get());
     let res = match (back, paced, issue.filter(|_| kicks)) {
-        (Some(why), _, _) => crate::gate::refused("SPAWN_BACKOFF", why),
+        (Some((k, why, _)), _, _) => crate::gate::refused(k, why),
         (None, Some(why), _) => crate::gate::refused("RESPAWN_PACED", why),
         (None, None, Some(n)) => launch(ctx, cfg, r, ev, (fleet, n), c, step == "start"),
         (None, None, None) => match (full(), marked) {
@@ -2055,7 +2054,7 @@ fn act(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev: &[Event
     }
     let polled = |k: &&str| crate::flow::table::outcomes().map_or(true, |o| matches!(o.class(k), "held" | "failed"));
     if let Some(k) = code.filter(polled) {
-        crate::clock::due(ctx.now, k);
+        crate::clock::due(due_at.unwrap_or(ctx.now), k);
     }
     ACTS.with_borrow_mut(|a| {
         a.entry(fleet.into()).or_default().push(

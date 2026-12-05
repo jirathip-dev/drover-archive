@@ -112,3 +112,35 @@ fn a_review_extend_grants_no_update_round() {
     assert_eq!(nh(&c), before, "no needs-human logged");
     assert_eq!(started("sendmeter-impl-12"), Vec::<String>::new());
 }
+
+#[test]
+fn a_merge_that_keeps_failing_waits_longer_each_time_instead_of_every_pass() {
+    let c = setup("drive-merge-backoff");
+    lane(&c, 10, "impl", "sendmeter-impl-12", "gone-12");
+    std::fs::remove_dir_all(c.worktrees.join("sendmeter/gone-12")).unwrap();
+    let head = sha("abc");
+    ev(
+        &c,
+        30,
+        "verdict",
+        json!({"verdict": "PASS", "sha": head, "body": "PASS"}),
+    );
+    let r = fake(NONE)
+        .reply("gh pr view issue-12", &pr(&head, "green"))
+        .once_err("gh pr merge 100", 1, "merge failed")
+        .once_err("gh pr merge 100", 1, "merge failed")
+        .once_err("gh pr merge 100", 1, "merge failed")
+        .reply("gh issue", "");
+    let tries = |s: u64| {
+        let (out, _) = drive(&at(&c, s), &r);
+        (r.count("gh pr merge 100"), out)
+    };
+    assert_eq!(tries(0).0, 1);
+    for s in [1, 30, 59] {
+        let (n, out) = tries(s);
+        assert_eq!(n, 1, "{s}s after the first failure: no second try: {out}");
+    }
+    assert_eq!(tries(60).0, 2, "fast_secs on: the second try");
+    assert_eq!(tries(179).0, 2, "the wait doubled to 120s");
+    assert_eq!(tries(180).0, 3, "120s after the second failure: the third try");
+}
