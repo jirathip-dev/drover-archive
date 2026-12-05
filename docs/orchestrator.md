@@ -133,8 +133,8 @@ and restores the terminal. The lane hook refuses it (`OWNER_ONLY`).
 
 ## The Threads tab (#1072)
 
-**Threads** is the last tab of the standalone page only (`[queue] [events] [lanes] [threads·N]`; `cooee-plugin.toml`
-has no Threads place, so the Cooee plugin never shows it), N the threads where a choice waits. It is a JSON screen
+**Threads** is the last tab of the standalone page only (`[queue] [events] [lanes] [threads·N]`; the legacy
+`cooee-plugin.toml`, which #2234 removes, has no Threads place), N the threads where a choice waits. It is a JSON screen
 like the others (`docs/design/threads-tab/`): `/screens/threads` (the list), `/screens/threads/<id>` (a thread, opened
 in the same tab, its cards place hidden) and `/screens/threads/new/<repo>`. Its taps post `/action` `thread-new`,
 `thread-say`, `thread-retry`, `thread-archive`, `thread-restore` (the `POST /thread` ops) and `answer`. #1088: a

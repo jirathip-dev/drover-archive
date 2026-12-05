@@ -342,16 +342,11 @@ pub fn adopt(ctx: &Ctx, id: u64, (host, me): (&str, u32), dead: &dyn Fn(u32) -> 
         if !free {
             return Ok(None);
         }
-        let started = if r.state == "queued" {
-            ctx.now
-        } else {
-            r.started_at.unwrap_or(ctx.now)
-        };
         let q = "UPDATE pipeline_runs SET state = 'running', started_at = ?2, finished_at = NULL, host = ?3, pid = ?4 \
             WHERE id = ?1";
-        tx.execute(q, params![id, started, host, me])?;
+        tx.execute(q, params![id, ctx.now, host, me])?;
         tx.commit()?;
-        (r.state, r.started_at, r.host, r.pid) = ("running".into(), Some(started), Some(host.into()), me);
+        (r.state, r.started_at, r.host, r.pid) = ("running".into(), Some(ctx.now), Some(host.into()), me);
         Ok(Some(r))
     })
 }

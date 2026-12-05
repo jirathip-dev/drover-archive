@@ -1,9 +1,9 @@
-# cooee's native screens (#814)
+# drover's screens (#814)
 
-drover is cooee's `drover` plugin: `cooee-plugin.toml` at the repo root names its places (the Conductor's Queue and
-Events chips, its chat cards, the drover menu row) and `[permissions]`. cooee runs `drover serve --addr
-127.0.0.1:$PORT` and calls it with `Authorization: Bearer $COOEE_PLUGIN_TOKEN`; the page's own Host check and a paired
-device work too (the phone page draws the same screens, #927). Beside `/api/v1` it answers JSON made of cooee's blocks
+drover's screens are drover-only: the phone page (#927), the board and the TUI draw them. cooee does not; it reaches
+drover only through the CLI or the MCP door. Legacy: `cooee-plugin.toml` at the repo root still names the old plugin's
+places and `[permissions]`, and the routes still take `Authorization: Bearer $COOEE_PLUGIN_TOKEN`; #2234's door slice
+removes both. The page's own Host check and a paired device work. Beside `/api/v1` it answers JSON made of blocks
 (cooee#125's screens-as-data design):
 
 - `GET /screens/queue` (`?repo=<fleet>`), `/screens/events` (`?kind=merge,verdict,lane,ask`, `imp` for the
@@ -44,7 +44,7 @@ device work too (the phone page draws the same screens, #927). Beside `/api/v1` 
   the worktree total (drive's last walk) against `worktree_budget_gb` and the orphan folders, [Remove N] running `orphans`. No gauges or charts (Beacon's).
   #1313: the leftover count is read off the request (the host sampler, `refresh`; never by a host action);
 - #1305: `GET /screens/scene` (and its `/stream`), the page's Scene (page-only; the header's `[scene]` swaps the whole
-  page between the screens and Scene, kept per phone; cooee draws its own scene): one `scene` block with `weather`
+  page between the screens and Scene, kept per phone): one `scene` block with `weather`
   (`sky` clear, windy, fog or storm from host load, memory pressure and the spawn gate; `wind`, `fog` 0–2, `storm`,
   `line`), #1415 `load` (calm, busy or held: a `sign` theme's needle) and `repos`, each a fleet (then `others`) with its
   queued issues at the gate (`blocked_by`) and its lanes in bands (`working`, `idle`, `done`, `blocked/dead`) as rows

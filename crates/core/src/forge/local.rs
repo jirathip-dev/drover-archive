@@ -337,9 +337,9 @@ impl<'a> LocalForge<'a> {
         };
         let at = format!("{head}:{tip}");
         if p.mergeable_at.as_deref() != Some(at.as_str()) {
-            let v = match git::merges_cleanly(self.r, &self.dir, &tip, head) {
-                Ok(true) => "MERGEABLE",
-                Ok(false) => "CONFLICTING",
+            let v = match git::merge_tree_write(self.r, &self.dir, &tip, head) {
+                Ok(MergeOutcome::Clean(_)) => "MERGEABLE",
+                Ok(MergeOutcome::Conflict { .. }) => "CONFLICTING",
                 Err(_) => return "UNKNOWN",
             };
             (p.mergeable, p.mergeable_at) = (Some(v.into()), Some(at));

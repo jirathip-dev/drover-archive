@@ -3,6 +3,8 @@ use crate::common::*;
 use drover::config::Config;
 use drover::events::{append, read, Event};
 use drover::forge::checks::{self, Check};
+use drover::pipelines::runs;
+use drover::pipelines::spec::CHECK;
 use drover::runner::{Out, Runner};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -16,6 +18,7 @@ struct Host<'a> {
     stops: Mutex<Vec<bool>>,
     detached: Mutex<Vec<Vec<String>>>,
     limits: Mutex<Vec<Duration>>,
+    during: Mutex<Option<Box<dyn FnOnce() + Send + 'a>>>,
 }
 
 thread_local!(static NOW: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
@@ -29,6 +32,7 @@ impl<'a> Host<'a> {
             stops: Mutex::default(),
             detached: Mutex::default(),
             limits: Mutex::default(),
+            during: Mutex::default(),
         }
     }
     fn starts(&self) -> Vec<Vec<String>> {
@@ -52,6 +56,11 @@ impl Runner for Host<'_> {
             return self.run_in(prog, args, input);
         }
         self.fake.calls.borrow_mut().push(format!("sh {}", args.join(" ")));
+        if args.iter().any(|a| a.contains("# drover cache")) {
+            if let Some(f) = self.during.lock().unwrap().take() {
+                f();
+            }
+        }
         self.limits.lock().unwrap().push(limit);
         if self.hang {
             return Ok(Out {
@@ -307,19 +316,15 @@ fn drive_runs_the_check_in_a_scratch_checkout_once_and_stores_success() {
     assert!(log.contains("held: sh -c"), "under drover hold: {log}");
     assert!(log.contains("all gates green"), "{log}");
     let at = log.lines().find(|l| l.starts_with("in ")).unwrap();
-    assert!(
-        at.contains(&format!("check-sendmeter-{head:.12}")),
-        "a scratch checkout: {at}"
-    );
+    let id = runs::at(&w.c, "sendmeter", CHECK, &head).unwrap().unwrap().id;
+    let own = format!("check-sendmeter-{id}-0-{}", std::process::id());
+    assert!(at.contains(&own), "a scratch checkout: {at}");
     let work = w.work.canonicalize().unwrap();
     assert!(
         !at.contains(&work.to_string_lossy().to_string()),
         "never the lane's worktree: {at}"
     );
-    assert!(
-        !w.c.state.with_file_name(format!("check-sendmeter-{head:.12}")).exists(),
-        "scratch removed"
-    );
+    assert!(!w.c.state.with_file_name(&own).exists(), "scratch removed");
 
     let pr = pr_json(&w, &r);
     let run0 = &pr["statusCheckRollup"][0];
@@ -530,6 +535,79 @@ fn a_running_row_whose_run_is_gone_is_queued_again_and_never_runs_twice_at_once(
     let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
     assert_eq!(code, 0, "{out}");
     assert_eq!(row(&w, &head).unwrap().state, "success");
+}
+
+#[test]
+fn a_live_runner_adopted_late_in_a_slow_pass_is_never_taken_for_gone() {
+    let w = world("checks-slow-pass", "");
+    let fake = Fake::default()
+        .reply("kill -0 777", "")
+        .reply("ps -o etime= -p 777", "00:10");
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo ok", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    pass(&w, &r);
+    assert_eq!(r.starts().len(), 1);
+    let id = runs::at(&w.c, "sendmeter", CHECK, &head).unwrap().unwrap().id;
+    let mut runner = w.c.clone();
+    runner.now += 50;
+    let took = runs::adopt(&runner, id, (&drover::db::host(), 777), &|_| false).unwrap();
+    assert!(took.is_some(), "pid 777 took the claimed run");
+
+    let mut later = w.c.clone();
+    later.now += 60;
+    let cfg = Config::load(&w.c.config).unwrap();
+    let mut out = Vec::new();
+    checks::pass(&later, &cfg, &r, &mut out, "sendmeter").unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert!(!out.contains("queued again"), "pid 777 has run 10 s of its 10: {out}");
+    assert_eq!(r.starts().len(), 1, "no second runner: {out}");
+    let c = row(&w, &head).unwrap();
+    assert_eq!((c.state.as_str(), c.pid), ("running", 777));
+}
+
+#[test]
+fn a_rerun_while_its_runner_works_never_removes_that_runners_checkout() {
+    let w = world("checks-two-runners", "");
+    let fake = Fake::default().reply("kill -0 777", "");
+    let second = Host::new(&fake);
+    let head = opened(&w, &second, ("echo gates ran", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    let id = runs::at(&w.c, "sendmeter", CHECK, &head).unwrap().unwrap().id;
+    let (orphan, live) = (
+        format!("check-sendmeter-{id}-0-999999"),
+        format!("check-sendmeter-{id}-0-777"),
+    );
+    for d in [&orphan, &live] {
+        std::fs::create_dir_all(w.c.state.with_file_name(d).join("src")).unwrap();
+    }
+    let (c, h, two) = (&w.c, head.clone(), &second);
+    let r = Host::new(&fake);
+    *r.during.lock().unwrap() = Some(Box::new(move || {
+        let (code, out) = run(c, two, &["forge", "rerun", "sendmeter", "2300"]);
+        assert_eq!(code, 0, "{out}");
+        let (code, out) = run(c, two, &["forge", "check", "sendmeter", &h]);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("success (exit 0)"), "{out}");
+    }));
+    let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("success, not kept (its run was replaced)"),
+        "the first runner's checkout stood through the second's start and end: {out}"
+    );
+    assert_eq!(row(&w, &head).unwrap().state, "success");
+    let left: Vec<_> = std::fs::read_dir(w.c.state.parent().unwrap())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("check-"))
+        .collect();
+    assert_eq!(
+        left,
+        [live],
+        "each runner removed its own and the dead runner's, never pid 777's"
+    );
 }
 
 #[test]

@@ -1,6 +1,6 @@
 # JSON API v1 (#265)
 
-`drover serve` answers JSON under `/api/v1/`, for Drover's screens and cooee core (below). Every route checks Host/Origin like `/live`; the routes kept for a paired device (a
+`drover serve` answers JSON under `/api/v1/`, for drover's screens, the CLI and the MCP door (below). Every route checks Host/Origin like `/live`; the routes kept for a paired device (a
 transcript, a setup screen, and the paired ops: answer, drive, override, extend, park, unpair, orphans, reap, host, bqueue, cond, and
 #555's send, menu, act, setup, chat-about, chat, close) refuse an unpaired one.
 
@@ -50,7 +50,7 @@ never caches `api/`. A breaking change is `/api/v2/`.
 The types are defined once, in `crates/server/src/api.rs` beside the board's (#375): `just types` writes them to
 `assets/types/api.d.ts`, which `web/` imports, and CI fails when that file is stale. The handlers are in
 `crates/server/src/serve/v1.rs`. Each endpoint's JSON is golden-tested in `crates/cli/tests/api_v1.rs`. #555: the contract with
-cooee core and Drover's screens is `crates/cli/tests/api_v1_contract.rs`: a fixture per route in
+drover's screens and its other clients is `crates/cli/tests/api_v1_contract.rs`: a fixture per route in
 `crates/cli/tests/golden/api_v1/` (the route, its Rust type, the type's schema generated from its default, and a recorded
 response). A response whose shape (keys, each value's JSON type) or a type whose schema
 changes fails CI until the fixtures are updated in the same PR (`BLESS=1 cargo test --test api_v1_contract`).
@@ -63,8 +63,8 @@ run `npm run build` after a UI edit.
 
 ### Who consumes this
 
-- Drover's screens (`/screens/…`, #814), which cooee and the phone page draw: built from the same data;
-- cooee core, where it reads it (the lanes it shows as Workflow chats, cooee#33).
+- drover's screens (`/screens/…`, #814), which only the phone page, the board and the TUI draw: built from the same data;
+- the MCP door, cooee's only way in besides the CLI.
 
 #609: every lane in `state`, `lanes` and `herd`, and each `queue` row (its active lane's, empty with
 none), carries `runtime` (`shed` or `shed-acp`, from the lane's spawn: a config change later never moves it),

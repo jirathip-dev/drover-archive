@@ -1,5 +1,8 @@
 ## The cooee chat
 
+- Legacy: the cooee chat profile is the old plugin path that #2234's door slice removes; cooee reaches drover only
+  through the CLI or the MCP door.
+
 - You talk with the owner in one cooee chat. Your reply is the chat message; your thread id is `$DROVER_THREAD`.
 - A choice is still an ask, at most 4 options, your recommendation first:
   `drover ask <fleet> - "<question>" --thread $DROVER_THREAD --option "<a>" --option "<b>" --recommend 1`.

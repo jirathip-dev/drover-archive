@@ -21,13 +21,28 @@ pub fn home(f: &Fleet) -> Option<PathBuf> {
     f.forge_dir().filter(|d| d.exists())
 }
 
-/// Where `run`'s checkout (a detached worktree of the bare repo) is while it runs.
+/// Where `run`'s checkout (a detached worktree of the bare repo) is while it runs: its runner's own, by run, attempt and pid.
 pub fn scratch(ctx: &Ctx, run: &Run) -> PathBuf {
-    if run.pipeline == CHECK {
-        ctx.state.with_file_name(format!("check-{}-{:.12}", run.fleet, run.sha))
-    } else {
-        ctx.state.with_file_name(format!("pipeline-{}-{}", run.fleet, run.id))
+    ctx.state
+        .with_file_name(format!("{}{}-{}-{}", prefix(run), run.id, run.attempt, run.pid))
+}
+
+fn prefix(run: &Run) -> String {
+    let kind = if run.pipeline == CHECK { "check" } else { "pipeline" };
+    format!("{kind}-{}-", run.fleet)
+}
+
+pub(crate) fn sweep(ctx: &Ctx, r: &dyn Runner, home: &Path, run: &Run, dead: &dyn Fn(u32) -> bool) {
+    let mine = scratch(ctx, run);
+    let (start, dir) = (prefix(run), mine.parent().unwrap_or(Path::new(".")));
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let pid = name.rsplit('-').next().and_then(|p| p.parse::<u32>().ok());
+        if name.starts_with(&start) && pid.is_some_and(|p| p != run.pid && dead(p)) {
+            drop_checkout(r, home, &e.path());
+        }
     }
+    drop_checkout(r, home, &mine);
 }
 
 /// This host's build caches: `<cache>/<fleet>/<pipeline>/<lockfiles' sha256>`, one run at a time in each.

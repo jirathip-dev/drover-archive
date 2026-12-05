@@ -187,7 +187,7 @@ fn config(local: &Path, forge: &Path, gitlab: &Path) -> String {
 fn gate(trip: &Path) -> String {
     format!(
         "#!/bin/sh\nif command -v gh >/dev/null 2>&1; then echo \"gate: gh on PATH\" >> '{}'; fi\n\
-         if [ \"$1\" = list ]; then echo '{{\"jobs\": []}}'; exit 0; fi\necho \"gate $* in $(pwd)\"\nif [ -e RED ]; then echo 'RED is here'; exit 1; fi\necho green\nexit 0\n",
+         if [ \"$1\" = list ]; then echo '{{\"jobs\": [{{\"gates\": [{{\"gate\": {{\"id\": \"dog/red\", \"budget\": 60}}, \"decision\": \"run\"}}]}}]}}'; exit 0; fi\necho \"gate $* in $(pwd)\"\nif [ -e RED ]; then echo 'RED is here'; exit 1; fi\necho green\nexit 0\n",
         trip.display()
     )
 }

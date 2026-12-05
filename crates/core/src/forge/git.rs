@@ -214,16 +214,6 @@ pub(crate) fn is_ancestor(r: &dyn Runner, dir: &Path, a: &str, b: &str) -> Resul
     }
 }
 
-pub(crate) fn merges_cleanly(r: &dyn Runner, dir: &Path, base: &str, head: &str) -> Result<bool, GitError> {
-    let op = "merges-cleanly";
-    let (o, args) = call_in(r, op, dir, &["merge-tree", "--write-tree", "--quiet", base, head])?;
-    match o.code {
-        0 => Ok(true),
-        1 => Ok(false),
-        _ => Err(failed_args(op, &args, &o)),
-    }
-}
-
 pub(crate) fn merge_tree_write(r: &dyn Runner, dir: &Path, base: &str, head: &str) -> Result<MergeOutcome, GitError> {
     let op = "merge-tree";
     let (o, args) = call_in(r, op, dir, &["merge-tree", "--write-tree", base, head])?;

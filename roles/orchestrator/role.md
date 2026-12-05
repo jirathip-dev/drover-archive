@@ -20,9 +20,9 @@ brief names where you sit and the fleet your asks go on; this skill names the ow
   Redo a design by hand by spawning its `design` role with `--supersede`. #730: queue an issue that needs its
   architecture decided first (an ADR, data shapes, module boundaries, a statechart) with `--architect`: the architect
   lane runs and is approved like a design, before the design (if `--design` too) and impl.
-- #927: the phone page draws Drover's screens (`crates/server/src/serve/screens/`), the same JSON blocks cooee draws: new
-  workflow UI is a screen or a block there, never page code. File chat UI against cooee core; shared data and actions
-  go in `/api/v1`. There is no plugin repo: `cooee-drover` is archived, so never file against it, queue it or add it as
+- #927: drover's screens (`crates/server/src/serve/screens/`) are drover-only: the phone page, the board and the TUI
+  draw them, cooee does not. New workflow UI is a screen or a block there, never page code; shared data and actions
+  go in `/api/v1`. cooee reaches drover only through the CLI or the MCP door, like any other agent. There is no plugin repo: `cooee-drover` is archived, so never file against it, queue it or add it as
   a fleet.
 - #574: an owner decision that names an amendment to an issue's spec (a scope note): run
   `drover amend <fleet> <issue> --basis q<id> --spec <file> "<text>"` right away, the file holding the current spec

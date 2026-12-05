@@ -3,7 +3,7 @@
 A Rust CLI that runs a fleet of coding-agent lanes (impl, rev, verify, design, architect) over a GitHub issue queue.
 Each issue goes build → review → merge through hard gates. drover keeps the state in an append-only event log and
 owns spawn, verdict and merge; agents act only through it, and it refuses anything that breaks a rule. Owners talk to
-it through orchestrator threads, in cooee or on the phone page. Setup and detail: [setup](docs/setup.md),
+it through orchestrator threads on the phone page, the board or the TUI. Setup and detail: [setup](docs/setup.md),
 [config](docs/config.md), [pipeline](docs/pipeline.md), [lanes](docs/lanes.md), [serve](docs/serve.md),
 [architecture](docs/architecture.md); agents read `drover help --agent`.
 
@@ -12,7 +12,7 @@ it through orchestrator threads, in cooee or on the phone page. Setup and detail
 drover is one personal-only app of 4 parts: the **Tracker** (queue, states, blockers, epics, board; the issue text,
 the spec, lives on GitHub), **Threads** (threads, asks, cards, handoffs, secret requests), the **Runner** (drive,
 lanes, review, gates, merge) and the **MCP door** (a thin local-only server over `/api/v1`, on the host or tailnet,
-for cooee). Its callers are the owner, the orchestrators, the lanes and cooee (paired once like the phone); owner-only
+for cooee). Its callers are the owner, the orchestrators, the lanes and cooee (only through the CLI or the MCP door); owner-only
 acts (secrets, config apply, run-card approve, park, merge overrides) never go through the MCP door. `gh` is the only
 Tracker and Forge adapter, and adapters never read a raw token: they get credentials from the host keychain and the
 `gh` login. The [target shape](docs/architecture.md#target-shape) maps today's modules to the parts.
@@ -84,12 +84,11 @@ Shipped on `staging`. Each line names the PR (or file) that proves it.
 
 **API and apps**
 - `/api/v1`: the read and act API every screen uses, pinned by a contract test (#589, #583, #797); [serve health](docs/serve/health.md) (#898).
-- Drover in cooee: cooee reaches drover through the MCP door; until the door replaces it, drover serves
-  `cooee-plugin.toml` and `/screens/` JSON blocks (#822).
-- An orchestrator thread can live in cooee (#690).
+- cooee reaches drover only through the CLI or the MCP door, like any other agent. Legacy: `cooee-plugin.toml`,
+  the `/cooee/*` routes and the cooee token are still served; #2234's door slice removes them.
 - The lifeboat page at `/api/v1/lifeboat` for when cooee is down (#757).
-- The phone page (`drover serve`) stays: it draws the same `/screens/` JSON cooee draws: Queue, Lanes, Events, the
-  Fleets sheet and the cards (#927), plus a Threads tab of its own (#1072); its links open in a new tab (#1085).
+- drover's screens (`/screens/` JSON) are drover-only: the phone page, the board and the TUI draw them. The phone
+  page (`drover serve`) draws Queue, Lanes, Events, the Fleets sheet and the cards (#927), plus a Threads tab of its own (#1072); its links open in a new tab (#1085).
 - Threads: a tap or push opens the thread, `#threads/<id>` with back, and config, secret and run cards in a thread
   (#1088); typed text, focus and scroll survive repaints, with per-thread drafts (#1084).
 - Threads at parity with the old chat: reading (#1086), the composer (#1087), two panes from 1000 px (#1118) and
@@ -100,9 +99,9 @@ Shipped on `staging`. Each line names the PR (or file) that proves it.
 - Every #553 parity row names its test in `docs/parity.md`; CI fails a dropped one without the owner's q-number (#1094).
 - A held port hands over to the installed build; a stale or looping serve alerts (#1081).
 
-**cooee (through the MCP door; `cooee-plugin.toml` stays until the door replaces it)**
-- Shed's lane states on the board and in cooee (#983); each orchestrator as a cooee chat profile (#1057); run
-  cards, config proposals and secret requests in a cooee chat (#1066).
+**Legacy cooee plugin path (#2234's door slice removes it)**
+- Shed's lane states on the board (#983). Still served until #2234: each orchestrator as a cooee chat profile
+  (#1057), and run cards, config proposals and secret requests in a cooee chat (#1066).
 
 **Merge, history and rules**
 - Squash merges (#1097); one history and issue convention by default (#1101).

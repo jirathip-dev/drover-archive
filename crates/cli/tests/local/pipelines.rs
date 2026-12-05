@@ -963,14 +963,14 @@ fn a_runs_checkout_is_a_worktree_of_the_bare_repo_gone_after_and_after_a_crash()
     assert_eq!(run(&w.c, &r, &["pipeline", "start", "sendmeter", "look"]).0, 0);
     let id = all(&w, Some("look"))[0].id;
     pass(&w, &r);
+    let c = rusqlite::Connection::open(w.c.state.with_file_name("state.db")).unwrap();
+    c.execute("UPDATE pipeline_runs SET pid = 999999 WHERE id = ?1", [id])
+        .unwrap();
     let crashed = runs::get(&w.c, id).unwrap().unwrap();
     let scratch = drover::pipelines::scratch(&w.c, &crashed);
     let at = scratch.to_string_lossy().to_string();
     g(&forge(&w), &["worktree", "add", "-q", "--detach", &at, &crashed.sha]);
     assert!(worktrees(&w).contains(&at));
-    let c = rusqlite::Connection::open(w.c.state.with_file_name("state.db")).unwrap();
-    c.execute("UPDATE pipeline_runs SET pid = 999999 WHERE id = ?1", [id])
-        .unwrap();
     let out = pass(&w, &r);
     assert!(out.contains("queued again: its run (pid 999999) is gone"), "{out}");
     assert!(!worktrees(&w).contains(&at), "pruned: {}", worktrees(&w));
