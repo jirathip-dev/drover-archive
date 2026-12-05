@@ -1,12 +1,11 @@
 use crate::config::{Config, StartRelease};
 use crate::events::Event;
-use crate::events::Json;
+use crate::events::{IssueState, States};
 use crate::runner::Runner;
+use crate::schedule::{Candidate, Decision, Host, Plan, Refusal, Snapshot};
 use crate::{queue, Ctx};
-use serde_json::{json, Value};
-
-/// The asking fleet, its weight and the weight of the other fleets with something to start.
-pub type Me<'a> = (&'a str, usize, usize);
+use serde_json::json;
+use std::collections::BTreeMap;
 
 fn main_host(cfg: &Config) -> &str {
     let main = cfg.hosts.iter().find(|h| h.1.machine.is_none());
@@ -32,7 +31,7 @@ fn freed(cfg: &Config, h: &str, p: &Event) -> bool {
     p.data.get("started") == Some(&json!(true)) && cfg.start_release(h) == StartRelease::Started
 }
 
-fn full(cfg: &Config, live: &[&Event], h: &str, (fleet, weight, others): Me, start: bool) -> Option<String> {
+fn full(cfg: &Config, live: &[&Event], h: &str, fleet: &str, start: bool) -> Option<String> {
     let h = if cfg.hosts.contains_key(h) { h } else { main_host(cfg) };
     let on: Vec<&&Event> = live
         .iter()
@@ -41,7 +40,6 @@ fn full(cfg: &Config, live: &[&Event], h: &str, (fleet, weight, others): Me, sta
     let max = cfg.start_max(h);
     let main = cfg.hosts.get(h).is_none_or(|c| c.machine.is_none());
     let room = max.saturating_sub(usize::from(main && start && max > 1));
-    let mine = on.iter().filter(|p| p.fleet == fleet).count();
     let firsts = on
         .iter()
         .filter(|p| p.fleet == fleet && p.data.get("first") == Some(&json!(true)));
@@ -49,15 +47,13 @@ fn full(cfg: &Config, live: &[&Event], h: &str, (fleet, weight, others): Me, sta
     if on.len() < room && start && firsts >= cap {
         return Some(format!("{h} {fleet} {firsts}/{cap} first starts"));
     }
-    let (half, share) = (max.div_ceil(2), start && mine * (weight + others) >= room * weight);
-    let full = on.len() >= room || others > 0 && mine >= half.min(2) && (mine >= half || share);
-    full.then(|| format!("{h} {}/{max} starting", on.len()))
+    (on.len() >= room).then(|| format!("{h} {}/{max} starting", on.len()))
 }
 
 /// Every enabled host's start slots are full for `me`: each host's `<host> N/max starting`.
-pub fn every_full(cfg: &Config, live: &[&Event], me: Me, start: bool) -> Option<String> {
+pub fn every_full(cfg: &Config, live: &[&Event], fleet: &str, start: bool) -> Option<String> {
     let all = hosts(cfg);
-    let held: Vec<String> = all.iter().map_while(|h| full(cfg, live, h, me, start)).collect();
+    let held: Vec<String> = all.iter().map_while(|h| full(cfg, live, h, fleet, start)).collect();
     (held.len() == all.len() && !held.is_empty()).then(|| held.join(", "))
 }
 
@@ -94,28 +90,20 @@ pub fn ended(ev: &[Event], l: &crate::db::Lease) -> bool {
     ev.iter().rev().take_while(|e| e.ts >= l.at).any(|e| end(&e))
 }
 
-/// Some host has a free start slot, the `pending` spawns counted.
-pub fn free(cfg: &Config, pending: &[Event]) -> bool {
-    let live: Vec<&Event> = pending.iter().collect();
-    hosts(cfg)
-        .iter()
-        .any(|h| full(cfg, &live, h, ("", 1, 0), false).is_none())
-}
-
 /// Why placement passes over host `h` for `fleet` #`n`: its start slots (`SPAWN_PENDING`) or its working slots (`HOST_FULL`) are full.
 pub fn skip(
     ctx: &Ctx,
     (cfg, r): (&Config, &dyn Runner),
     ev: &[Event],
     (all, live): (&[Event], &[&Event]),
-    (me, start, n, role): (Me, bool, u64, &str),
+    (fleet, start, n, role): (&str, bool, u64, &str),
     h: &str,
 ) -> Option<(&'static str, String)> {
-    if let Some(why) = full(cfg, live, h, me, start) {
+    if let Some(why) = full(cfg, live, h, fleet, start) {
         return Some(("SPAWN_PENDING", why));
     }
     let on: Vec<&Event> = all.iter().filter(|p| host_of(cfg, p) == h).collect();
-    let why = crate::hosts::working_full(ctx, cfg, r, ev, (me.0, n, role), &on, (h, cfg.hosts.get(h)?))?;
+    let why = crate::hosts::working_full(ctx, cfg, r, ev, (fleet, n, role), &on, (h, cfg.hosts.get(h)?))?;
     Some(("HOST_FULL", why))
 }
 
@@ -141,24 +129,6 @@ pub fn started(ctx: &Ctx, fleet: &str, n: u64) {
     }
 }
 
-/// The summed weight of the other unpaused fleets with something to start, or held for a start slot last pass.
-pub fn others(ctx: &Ctx, cfg: &Config, ev: &[Event], fleet: &str) -> usize {
-    let others = cfg.fleet.iter().filter(|(g, f)| *g != fleet && !f.paused);
-    let waits = |g: &str| {
-        let start = |n: &String| n.parse().is_ok_and(|n| crate::drive::backoff(ctx, ev, g, n).is_none());
-        let pass = |e: &&Event| e.kind == "drive-pass" && e.fleet == g && e.data.get("kick").is_none_or(Value::is_null);
-        let held = ev
-            .iter()
-            .rfind(pass)
-            .and_then(|e| e.data.get("actions")?.as_array().cloned());
-        queue::startable(ev, g).iter().any(start) || held.into_iter().flatten().any(|a| a.at("code") == "SPAWN_PENDING")
-    };
-    others
-        .filter(|(g, _)| waits(g))
-        .map(|(_, f)| f.weight.unwrap_or(1).max(1))
-        .sum()
-}
-
 /// A start refused with `code` holds back the fleet's other starts this pass.
 pub fn stops(code: Option<&str>) -> bool {
     matches!(
@@ -179,105 +149,244 @@ pub fn stops(code: Option<&str>) -> bool {
 /// Refusals that mean a host has no room now: such a start waits its turn in the line, with no card.
 pub const ROOM: [&str; 5] = ["HOST_BUSY", "MEM_LOW", "DISK_LOW", "HOST_FULL", "SPAWN_PENDING"];
 
-/// A start waiting for room: `fleet_priority` rank, then rounds of issues in flight before first starts, then queue order, then the oldest refusal.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Waiter {
-    rank: usize,
-    first: bool,
-    pos: usize,
-    since: u64,
-    pub fleet: String,
-    pub n: u64,
-    hosts: Vec<String>,
+fn entered(ev: &[Event], fleet: &str, n: u64) -> u64 {
+    let add = |e: &&Event| {
+        e.kind == "queue"
+            && e.fleet == fleet
+            && e.str("op") == Some("add")
+            && e.data.get("issues").is_some_and(|v| queue::nums(v).contains(&n))
+    };
+    let ts = ev.iter().rfind(add).map(|e| e.ts);
+    ts.filter(|&t| t > 0).unwrap_or(u64::MAX)
 }
 
-impl Waiter {
-    fn on(&self, h: &str) -> bool {
-        self.hosts.is_empty() || self.hosts.iter().any(|x| x == h)
+fn tried<'a>(ev: &'a [Event], st: &States, (fleet, n): (&str, u64), start: bool) -> Option<&'a Event> {
+    let since = st.get(&(fleet.to_string(), n)).map_or(0, |s| s.last_ts);
+    let mine = crate::events::of_issue(ev, fleet, n);
+    let from = mine.iter().rposition(|e| e.kind == "spawn").map_or(0, |i| i + 1);
+    let step = |e: &&&Event| e.kind == "driven" && (e.str("step") == Some("start")) == start;
+    let last = mine.get(from..).unwrap_or_default().iter().rfind(step).copied();
+    last.filter(|e| e.ts >= since)
+}
+
+fn held(ctx: &Ctx, ev: &[Event], st: &States, (fleet, f): (&str, &crate::config::Fleet), n: u64) -> Option<Refusal> {
+    if let Some((_, _, why)) = crate::drive::backoff(ctx, ev, fleet, n) {
+        return Some(Refusal::new("SPAWN_BACKOFF", why));
     }
+    if let Some((g, h)) = queue::serial_full(ev, st, f, (fleet, n)) {
+        return Some(Refusal::new("SERIAL_BUSY", queue::holds(&g, &h)));
+    }
+    let building = |s: &&IssueState| s.fleet == fleet && (s.state == "impl" || s.state.starts_with("fix"));
+    let lanes = st.values().filter(building).count();
+    if let Some(cap) = f.max_impl.filter(|&c| lanes >= c) {
+        return Some(Refusal::new(
+            "CAP",
+            format!("{lanes} impl lane(s) open in {fleet}, max_impl = {cap}"),
+        ));
+    }
+    let last = tried(ev, st, (fleet, n), true).filter(|e| ctx.now < e.ts + 3600);
+    let code = last
+        .and_then(|e| e.str("code"))
+        .filter(|c| *c != "IN_FLIGHT_CAP" && !ROOM.contains(c))?;
+    Some(Refusal::new(
+        code,
+        last.and_then(|e| e.str("result")).unwrap_or_default(),
+    ))
 }
 
-fn rank(cfg: &Config, fleet: &str) -> usize {
-    let order = &cfg.limits.fleet_priority;
-    order.iter().position(|p| p == fleet).unwrap_or(order.len())
+fn rounds(ctx: &Ctx, cfg: &Config, ev: &[Event], st: &States, (fleet, weight): (&str, usize)) -> Vec<Candidate> {
+    let wants = |s: &&IssueState| {
+        s.fleet == fleet && (s.state == "impl" || ["fix", "review", "verify"].iter().any(|p| s.state.starts_with(p)))
+    };
+    let window = 3600 + cfg.limits.stall_minutes * 60;
+    let room = |e: &Event| e.str("code").is_some_and(|c| ROOM.contains(&c)) && ctx.now < e.ts + window;
+    let waiting = |s: &IssueState| tried(ev, st, (fleet, s.issue), false).filter(|e| room(e));
+    let backoff = |n: u64| crate::drive::backoff(ctx, ev, fleet, n).map(|b| Refusal::new("SPAWN_BACKOFF", b.2));
+    (st.values().filter(wants))
+        .filter_map(|s| {
+            Some(Candidate {
+                fleet: fleet.into(),
+                n: s.issue,
+                first: false,
+                turn: 0,
+                weight,
+                since: waiting(s)?.ts,
+                held: backoff(s.issue),
+            })
+        })
+        .collect()
 }
 
-fn pos(ev: &[Event], fleet: &str, n: u64) -> usize {
-    let q = queue::replay(ev, fleet);
-    q.iter().position(|i| i.issue == n).unwrap_or(usize::MAX)
-}
-
-/// Every start an unpaused fleet's last pass (within `stall_minutes`) left refused for room and not spawned since, first in line first.
-pub fn line(cfg: &Config, ev: &[Event], now: u64) -> Vec<Waiter> {
-    let mut out = vec![];
-    for (fleet, _) in cfg.fleet.iter().filter(|f| !f.1.paused) {
-        let full =
-            |e: &&Event| e.kind == "drive-pass" && e.fleet == *fleet && e.data.get("kick").is_none_or(Value::is_null);
-        let Some(pass) = ev
-            .iter()
-            .rfind(full)
-            .filter(|p| now < p.ts + cfg.limits.stall_minutes * 60)
-        else {
-            continue;
-        };
-        let acts = pass.data.get("actions").and_then(Value::as_array).into_iter().flatten();
-        for a in acts.filter(|a| a["code"].as_str().is_some_and(|c| ROOM.contains(&c))) {
-            let Some(n) = a["issue"].as_u64() else { continue };
-            let mine = crate::events::of_issue(ev, fleet, n);
-            let from = mine.iter().rposition(|e| e.kind == "spawn");
-            if from.and_then(|i| mine.get(i)).is_some_and(|s| s.seq > pass.seq) {
-                continue;
-            }
-            let tail = mine.get(from.map_or(0, |i| i + 1)..).unwrap_or_default();
-            let room = |e: &&&Event| e.kind == "driven" && e.str("code").is_some_and(|c| ROOM.contains(&c));
-            let hosts = a["hosts"].as_array().into_iter().flatten();
-            out.push(Waiter {
-                rank: rank(cfg, fleet),
-                first: a["step"] == "start",
-                pos: pos(ev, fleet, n),
-                since: tail.iter().find(room).map_or(pass.ts, |e| e.ts),
-                fleet: fleet.clone(),
-                n,
-                hosts: hosts.filter_map(Value::as_str).map(String::from).collect(),
-            });
+fn slots(cfg: &Config, live: &[Event]) -> Vec<Host> {
+    if cfg.limits.max_parallel_spawns == 0 {
+        let free = usize::MAX;
+        let name = main_host(cfg).into();
+        return vec![Host {
+            name,
+            max: free,
+            free,
+            first_free: free,
+            firsts: BTreeMap::new(),
+        }];
+    }
+    let one = |h: &str| {
+        let on: Vec<&Event> = (live.iter())
+            .filter(|p| host_of(cfg, p) == h && !freed(cfg, h, p))
+            .collect();
+        let max = cfg.start_max(h);
+        let main = cfg.hosts.get(h).is_none_or(|c| c.machine.is_none());
+        let room = max.saturating_sub(usize::from(main && max > 1));
+        let mut firsts = BTreeMap::<String, usize>::new();
+        for p in on.iter().filter(|p| p.data.get("first") == Some(&json!(true))) {
+            *firsts.entry(p.fleet.clone()).or_default() += 1;
         }
+        Host {
+            name: h.into(),
+            max,
+            free: max.saturating_sub(on.len()),
+            first_free: room.saturating_sub(on.len()),
+            firsts,
+        }
+    };
+    hosts(cfg).into_iter().map(one).collect()
+}
+
+/// The scheduler's view now: every unpaused fleet's first starts and rounds waiting for room, the in-flight caps and each host's start slots, from the folded log, the queue and the `live` start leases; `me` (fleet, issue, first start), when named, is in it.
+pub fn snapshot(ctx: &Ctx, cfg: &Config, ev: &[Event], live: &[Event], me: Option<(&str, u64, bool)>) -> Snapshot {
+    let st = crate::events::fold(ev);
+    let is_me = |f: &str, n: u64| me.is_some_and(|m| f == m.0 && n == m.1);
+    let leased = |f: &str, n: u64| live.iter().any(|p| p.fleet == f && p.issue == Some(n));
+    let mut s = Snapshot {
+        priority: cfg.limits.fleet_priority.clone(),
+        fleet_start_max: if cfg.limits.max_parallel_spawns == 0 {
+            usize::MAX
+        } else {
+            cfg.limits.fleet_start_max
+        },
+        hosts: slots(cfg, live),
+        ..Snapshot::default()
+    };
+    let mut used = 0;
+    for (g, f) in cfg.fleet.iter().filter(|f| !f.1.paused) {
+        let flying = queue::flying(ctx, ev, &st, g);
+        let starts = (live.iter().filter_map(|p| p.issue.filter(|_| p.fleet == *g)))
+            .filter(|n| !flying.contains(n) && !is_me(g, *n));
+        let busy = flying.iter().filter(|n| !is_me(g, **n)).count() + starts.count();
+        used += busy;
+        if let Some(cap) = f.in_flight_cap() {
+            s.flight_free.insert(g.clone(), cap.saturating_sub(busy));
+        }
+        let weight = f.weight.unwrap_or(1).max(1);
+        s.candidates.extend(firsts(ctx, (ev, &st, live), (g, f)));
+        let rounds = rounds(ctx, cfg, ev, &st, (g, weight)).into_iter();
+        s.candidates.extend(rounds.filter(|c| !leased(g, c.n)));
     }
-    out.sort();
-    out
+    s.total_free = Some(cfg.limits.max_in_flight_total)
+        .filter(|&n| n > 0)
+        .map(|cap| cap.saturating_sub(used));
+    if let Some(me) = me {
+        place_me(ctx, cfg, &mut s, me);
+    }
+    s
 }
 
-/// The first start waiting ahead of `fleet` #`n` for host `h`, one already starting (`starting`) left out.
-pub fn ahead(
-    cfg: &Config,
-    ev: &[Event],
-    now: u64,
-    (fleet, n): (&str, u64),
-    h: &str,
-    starting: &[Event],
-) -> Option<Waiter> {
-    let all = line(cfg, ev, now);
-    let me = |w: &Waiter| w.fleet == fleet && w.n == n;
-    let first = queue::startable(ev, fleet).contains(&n.to_string());
-    let mine = all.iter().find(|w| me(w)).cloned().unwrap_or_else(|| Waiter {
-        rank: rank(cfg, fleet),
-        first,
-        pos: pos(ev, fleet, n),
-        since: now,
-        fleet: fleet.into(),
-        n,
-        hosts: vec![],
-    });
-    let going = |w: &Waiter| starting.iter().any(|p| p.fleet == w.fleet && p.issue == Some(w.n));
-    all.into_iter().find(|w| *w < mine && !me(w) && w.on(h) && !going(w))
-}
-
-/// `fleet` #`n`'s place in `line`'s `all` among the starts waiting for room on its host, and `line K on <host>`.
-pub fn place(all: &[Waiter], (fleet, n): (&str, u64)) -> Option<(usize, String)> {
-    let me = all.iter().find(|w| w.fleet == fleet && w.n == n)?;
-    let h = me.hosts.first().map_or("every host", String::as_str);
-    let k = all
-        .iter()
-        .filter(|w| *w <= me && (me.hosts.is_empty() || me.hosts.iter().any(|x| w.on(x))))
+fn firsts(
+    ctx: &Ctx,
+    (ev, st, live): (&[Event], &States, &[Event]),
+    (g, f): (&str, &crate::config::Fleet),
+) -> Vec<Candidate> {
+    let weight = f.weight.unwrap_or(1).max(1);
+    let going = (live.iter())
+        .filter(|p| p.fleet == g && p.data.get("first") == Some(&json!(true)))
         .count();
-    Some((k, format!("line {k} on {h}")))
+    let leased = |m: u64| live.iter().any(|p| p.fleet == g && p.issue == Some(m));
+    let queued = queue::startable(ev, g)
+        .into_iter()
+        .filter_map(|m| m.parse::<u64>().ok())
+        .filter(|m| !leased(*m));
+    (queued.enumerate())
+        .map(|(i, m)| Candidate {
+            fleet: g.into(),
+            n: m,
+            first: true,
+            turn: going + i,
+            weight,
+            since: entered(ev, g, m),
+            held: held(ctx, ev, st, (g, f), m),
+        })
+        .collect()
+}
+
+fn place_me(ctx: &Ctx, cfg: &Config, s: &mut Snapshot, me: (&str, u64, bool)) {
+    if let Some(c) = s.candidates.iter_mut().find(|c| c.fleet == me.0 && c.n == me.1) {
+        c.held = None;
+        c.first |= me.2;
+        return;
+    }
+    let weight = cfg.fleet.get(me.0).and_then(|f| f.weight).unwrap_or(1).max(1);
+    let turn = s.candidates.iter().filter(|c| c.fleet == me.0 && c.first).count();
+    s.candidates.push(Candidate {
+        fleet: me.0.into(),
+        n: me.1,
+        first: me.2,
+        turn,
+        weight,
+        since: ctx.now,
+        held: None,
+    });
+}
+
+/// The plan over `snapshot`'s view.
+pub fn plan(ctx: &Ctx, cfg: &Config, ev: &[Event], live: &[Event], me: Option<(&str, u64, bool)>) -> Plan {
+    crate::schedule::plan(&snapshot(ctx, cfg, ev, live, me))
+}
+
+pub(crate) fn behind(ctx: &Ctx, cfg: &Config, ev: &[Event], live: &[Event], me: (&str, u64, bool)) -> Option<String> {
+    match plan(ctx, cfg, ev, live, Some(me)).decision(me.0, me.1) {
+        Some(Decision::Wait(w) | Decision::Held(w)) if w.code == "SPAWN_PENDING" => Some(w.why.clone()),
+        _ => None,
+    }
+}
+
+pub(crate) fn leased(ctx: &Ctx, ev: &[Event]) -> Vec<Event> {
+    let window = ctx.limits().spawn_pending_max_secs;
+    let fresh =
+        |l: &crate::db::Lease| ctx.now < l.expires_at && ctx.now.saturating_sub(l.at) <= window && !ended(ev, l);
+    (crate::db::leases(&ctx.state, "spawn-").into_iter())
+        .filter(|l| l.key.ends_with(".pending") && fresh(l))
+        .filter_map(|l| serde_json::from_str(&l.data).ok())
+        .collect()
+}
+
+pub(crate) fn named(v: String, starting: usize) -> String {
+    let starting = (starting > 0).then(|| format!("{starting} starting"));
+    let v = (!v.is_empty()).then_some(v);
+    v.into_iter().chain(starting).collect::<Vec<_>>().join(", ")
+}
+
+pub(crate) fn total_full(
+    ctx: &Ctx,
+    cfg: &Config,
+    (events, lanes, pending): (&[Event], &crate::events::States, &[Event]),
+    (fleet, issue): (&str, u64),
+) -> Option<String> {
+    let (prs, cap) = crate::queue::total(ctx, events, lanes, cfg)?;
+    (!prs.iter().any(|(f, n)| f == fleet && *n == issue)).then_some(())?;
+    let plan = plan(ctx, cfg, events, pending, Some((fleet, issue, true)));
+    let wait = |d: &Decision| matches!(d, Decision::Wait(w) if w.code == "IN_FLIGHT_CAP");
+    plan.decision(fleet, issue).filter(|d| wait(d))?;
+    let ahead = plan.firsts_ahead(fleet, issue);
+    let starts = pending.iter().filter(|p| p.fleet != fleet || p.issue != Some(issue));
+    let starts = starts.filter(|p| !prs.iter().any(|(f, n)| *f == p.fleet && Some(*n) == p.issue));
+    let starts = starts.count();
+    let go = (!ahead.is_empty()).then(|| {
+        let k = ahead.len();
+        format!("; {k} start(s) in other fleets go first ({})", ahead.join(", "))
+    });
+    Some(format!(
+        "{}/{cap} PRs in flight across fleets ({}){}",
+        prs.len() + starts,
+        named(crate::queue::by_fleet(&prs), starts),
+        go.unwrap_or_default()
+    ))
 }

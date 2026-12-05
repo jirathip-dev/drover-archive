@@ -297,6 +297,25 @@ fn conflicting_auto_update_spawns_an_update_lane() {
 }
 
 #[test]
+fn a_conflicting_auto_update_starts_its_update_lane_in_the_pass_not_a_kick() {
+    let (d, seed, _, _) = repos("au-conflict-kicks");
+    let config = std::fs::read_to_string(d.join("config/fleet.toml"))
+        .unwrap()
+        .replace("max_parallel_spawns = 0", "max_parallel_spawns = 6");
+    let (c, cfg) = (ctx(&d, &config), Config::parse(&config).unwrap());
+    lane(&c, &seed, 1, true);
+    git(&seed, &["merge", "-q", "--ff-only", "origin/issue-2"]);
+    git(&seed, &["push", "-q", "origin", "HEAD:staging"]);
+    let r = Mixed(Fake::default());
+    drover::land::auto_update(&c, &cfg, &r, &mut vec![], "sendmeter").unwrap();
+    let calls = r.0.calls.borrow().join("\n");
+    assert!(!calls.contains("kick sendmeter 1"), "{calls}");
+    let ev = read(&c.state).unwrap();
+    let d = ev.iter().find(|e| e.kind == "driven").expect("driven");
+    assert_eq!(d.str("cmd"), Some("drover spawn sendmeter 1 impl --supersede --update"));
+}
+
+#[test]
 fn merge_tree_finds_the_pair_and_its_files_once() {
     let (_d, seed, c, cfg) = repos("mt-pair");
     for n in 1..=3 {

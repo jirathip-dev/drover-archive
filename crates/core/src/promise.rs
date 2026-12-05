@@ -69,6 +69,89 @@ impl Say {
     }
 }
 
+/// What an issue waits on, in the owner's words: `drover waiting`'s `waits on:` part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum On {
+    Agent,
+    Ci,
+    Merge,
+    Review,
+    Ask,
+    Host,
+    BlockedOn,
+}
+
+const HOST_WORDS: [&str; 8] = [
+    "host",
+    "Mac busy",
+    "disk nearly full",
+    "login needed",
+    "lane limit reached",
+    "in-flight cap",
+    SLOT,
+    "waiting for a reviewer slot",
+];
+
+impl On {
+    /// The wait of row `w`, whose lane runs `role`; `check` says whether a role is a review stage.
+    pub fn of(w: &Waiting, role: &str, check: impl Fn(&str) -> bool) -> On {
+        let next = w.next_cmd.as_deref().unwrap_or_default();
+        let spawns = next.strip_prefix("drover spawn ").and_then(|c| c.split(' ').nth(2));
+        match w.who {
+            "owner" => On::Ask,
+            _ if crate::waiting::outside(w) => On::BlockedOn,
+            _ if HOST_WORDS.iter().any(|h| w.what.contains(h)) => On::Host,
+            _ if w.who == "ci" || w.what.starts_with(crate::waiting::WAITING_CI) => On::Ci,
+            _ if matches!(w.promise, Some(Kind::Merging | Kind::WaitingOn)) || next.starts_with("drover merge ") => {
+                On::Merge
+            }
+            _ if spawns.map_or(check(role), &check) => On::Review,
+            _ => On::Agent,
+        }
+    }
+
+    /// `waits on: <what>`, with ` (<role> live)` only while the lane runs; an idle agent wait names its role.
+    pub fn line(self, role: &str, live: bool) -> String {
+        let what = match self {
+            On::Agent => "agent",
+            On::Ci => "CI",
+            On::Merge => "merge",
+            On::Review => "review",
+            On::Ask => "ask",
+            On::Host => "host",
+            On::BlockedOn => "blocked-on",
+        };
+        match (live, self) {
+            (true, _) => format!("waits on: {what} ({role} live)"),
+            (false, On::Agent) => format!("waits on: {what} ({role}, none live)"),
+            _ => format!("waits on: {what}"),
+        }
+    }
+}
+
+/// ` · waits on: <what>` for row `w`, then its `--flow` lines.
+pub fn waits(
+    w: &Waiting,
+    (cfg, st, agents): (
+        &crate::config::Config,
+        &crate::events::States,
+        &[crate::session::Session],
+    ),
+    seen: Option<&crate::flow::facts::Seen>,
+) -> Result<String> {
+    let state = st.get(&(w.fleet.clone(), w.issue));
+    let pipe = cfg.fleet.get(&w.fleet).map(crate::config::Fleet::flow);
+    let lane = state.and_then(|s| s.lanes.iter().find(|l| *l.1 == w.lane)).map(|l| l.0);
+    let role = lane.map_or(pipe.map_or("impl", |p| p.start()), String::as_str);
+    let on = On::of(w, role, |r| pipe.is_some_and(|p| p.is_check(r)));
+    let live = agents.iter().any(|a| a.name == w.lane);
+    let spawns = (w.next_cmd.as_deref())
+        .and_then(|c| c.strip_prefix("drover spawn "))
+        .and_then(|c| c.split(' ').nth(2));
+    let on = on.line(spawns.filter(|_| !live).unwrap_or(role), live);
+    Ok(format!(" · {on}{}", crate::flow::line(seen, state)?))
+}
+
 /// A stuck reason whose only wait is the review queue (`Say::ReviewsAhead`): a queue position.
 pub fn reviews_ahead(reason: &str) -> bool {
     let wait = reason.split("; tried: ").next().unwrap_or(reason);

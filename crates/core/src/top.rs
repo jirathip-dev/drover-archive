@@ -62,6 +62,9 @@ pub struct Top {
     pub lanes: Vec<Lane>,
     /// `drover hold` jobs (holder `ci:<repo>`) running or waiting in the heavy line.
     pub holds: Vec<crate::heavy::Ticket>,
+    /// The pipeline caches' GB and when the last trim measured them; None before any trim.
+    pub pipeline_cache: Option<(f64, u64)>,
+    pub pipeline_cache_gb: f64,
 }
 
 fn priorities(r: &dyn Runner) -> BTreeMap<String, bool> {
@@ -205,6 +208,8 @@ pub fn top(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<Top> {
             .filter(|(_, t)| t.lane.starts_with("ci:"))
             .map(|(_, t)| t.clone())
             .collect(),
+        pipeline_cache: crate::pipelines::cache::total(ctx).map(|(gb, at)| (gb, ctx.now.saturating_sub(at))),
+        pipeline_cache_gb: cfg.limits.pipeline_cache_gb,
     })
 }
 
@@ -225,6 +230,15 @@ pub fn print(t: &Top, out: &mut dyn Write) -> Result<()> {
         "{idle} (floor {}%) · heavy slots {}/{} · respawns held {} · drover {:.0}% of busy CPU ({:.0}% of {:.0}%)",
         t.limit, t.heavy_used, t.heavy_max, t.respawns_held, share, t.drover_cpu, t.busy_cpu
     )?;
+    let budget = t.pipeline_cache_gb;
+    match t.pipeline_cache {
+        Some((gb, ago)) => writeln!(
+            out,
+            "pipeline cache {gb:.1} GB of {budget} GB (measured {} ago)",
+            age(ago)
+        )?,
+        None => writeln!(out, "pipeline cache not measured yet (budget {budget} GB)")?,
+    }
     for l in &t.lanes {
         writeln!(out, "{} ({})", l.agent, l.lane)?;
         for p in &l.procs {

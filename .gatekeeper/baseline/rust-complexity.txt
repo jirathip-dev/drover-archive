@@ -49,7 +49,6 @@ crates/cli/tests/disk.rs: fn leftovers_are_saved_to_wip_or_kept_on_a_secret: ove
 crates/cli/tests/disk.rs: fn parity_r24_over_budget_frees_the_idlest_lane_first_then_disk_budget: over 60 lines
 crates/cli/tests/doctor.rs: fn all_good_exits_zero_and_never_writes: over 60 lines
 crates/cli/tests/doctor.rs: fn each_check_fails_with_its_fix_and_exit_one: over 60 lines
-crates/cli/tests/done_gate.rs: fn a_heavy_done_check_waits_for_a_free_slot_and_runs_in_it: over 60 lines
 crates/cli/tests/drive.rs: fn drive_now_runs_in_the_background_and_the_board_keeps_answering: over 60 lines
 crates/cli/tests/drive_jobs.rs: fn fixture: over 60 lines
 crates/cli/tests/drive_jobs.rs: fn with_a_long_premerge_and_spawn_in_flight_every_pass_ends_under_5s_and_a_verdict_lands_within_5s: over 60 lines

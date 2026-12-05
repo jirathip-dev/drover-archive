@@ -44,7 +44,19 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "pipeline_cache_gb",
-        "over this many GB of local-forge pipeline caches housekeeping (and `clean --yes`) trims the least recently used keys, `-N` copies first; each repo/pipeline keeps its newest key and a running step's key stays",
+        "over this many GB of local-forge pipeline caches housekeeping (and `clean --yes`) trims the least recently used keys, `-N` copies first; each repo/pipeline keeps its newest key and a running step's key stays; drive's pipeline runs trim it too, before and after each run",
+    ),
+    (
+        "pipeline_cache_idle_days",
+        "a pipeline cache key or copy unused this many days is removed whatever the cache's total, its repo/pipeline's newest included; a running step's key stays",
+    ),
+    (
+        "pipeline_keep_runs",
+        "housekeeping (and `clean --yes`) removes pipeline runs' kept files past each fleet/pipeline's newest this many finished runs; running and queued runs keep theirs, logs always stay",
+    ),
+    (
+        "pipeline_failed_keep_days",
+        "a failed pipeline run's kept files stay this many days whatever `pipeline_keep_runs` is",
     ),
     (
         "sweep_remote",
@@ -121,7 +133,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "fleet_priority",
-        "fleets in the order a freed `max_in_flight_total` slot or host start slot goes to; unlisted fleets after, earliest-added queue head first",
+        "fleets in the order drive starts their passes and hands out start and `max_in_flight_total` slots; unlisted fleets after",
     ),
     (
         "start_max",
@@ -129,7 +141,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "fleet_start_max",
-        "lanes one fleet starts at once on one host; past 2 the fleet-weight split shares a host other fleets wait on",
+        "first starts one fleet runs at once on one host; a fleet at it holds back no other fleet",
     ),
     (
         "start_release",
@@ -255,6 +267,14 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     (
         "gate_check_max_minutes",
         "the hard cap on that limit, however high the load (0 = 3 × `gate_check_minutes`)",
+    ),
+    (
+        "done_slot_wait_minutes",
+        "a `turn done` check waiting this long for a heavy slot ends, refused `DONE_CHECK` naming the host, the wait, its place in line and the holders; never counted toward the owner card (done checks are admitted ahead of every other waiting command)",
+    ),
+    (
+        "done_slot_say_secs",
+        "a `turn done` check waiting for a heavy slot prints its place in line and the holders on joining and this often after",
     ),
     (
         "batch_settle_secs",

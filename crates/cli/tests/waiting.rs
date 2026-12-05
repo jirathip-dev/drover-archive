@@ -357,12 +357,15 @@ fn waiting_lists_every_open_item_with_its_next_command() {
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("sendmeter #42 drive: pushed fix 605297c, waiting for drive (next pass ≤ 5 min) to spawn review (8m) → drover spawn sendmeter 42 rev"), "{out}");
     assert!(
-        out.contains("sendmeter #1 owner: waiting on your answer (q3) (10m)\n"),
+        out.contains("sendmeter #1 owner: waiting on your answer (q3) (10m) · waits on: ask\n"),
         "{out}"
     );
-    assert!(out.contains("sendmeter #5 ci: PASS · CI running 0/1 (24m)\n"), "{out}");
     assert!(
-        out.contains("sendmeter #10 drive: lane gone, no push: respawning impl (25m) → drover spawn sendmeter 10 impl --supersede\n"),
+        out.contains("sendmeter #5 ci: PASS · CI running 0/1 (24m) · waits on: CI\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("sendmeter #10 drive: lane gone, no push: respawning impl (25m) → drover spawn sendmeter 10 impl --supersede · waits on: agent (impl, none live)\n"),
         "{out}"
     );
     let (_, j) = run(&c, &r, &["waiting", "--json"]);
@@ -378,7 +381,7 @@ fn waiting_lists_every_open_item_with_its_next_command() {
     );
     assert!(
         out.contains(
-            "sendmeter #14 drive: verdict written, waiting for drive (next pass ≤ 5 min) to record it (24m) → ?\n"
+            "sendmeter #14 drive: verdict written, waiting for drive (next pass ≤ 5 min) to record it (24m) → ? · waits on: review\n"
         ),
         "unclear verdict word: {out}"
     );
@@ -756,4 +759,86 @@ fn waiting_flow_prints_each_issues_state_condition_and_row_under_its_line() {
     );
     let (_, plain) = run(&c, &r, &["waiting", "sendmeter"]);
     assert!(!plain.contains("flow: "), "{plain}");
+}
+
+#[test]
+fn each_waiting_line_names_its_wait_from_the_fixed_set() {
+    let (c, r) = fixture("waiting-on");
+    let (code, out) = run(&c, &r, &["waiting", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    let set = ["agent", "CI", "merge", "review", "ask", "host", "blocked-on"];
+    let lines: Vec<&str> = out.lines().filter(|l| l.starts_with("sendmeter #")).collect();
+    assert!(!lines.is_empty(), "{out}");
+    for l in &lines {
+        let on = l
+            .split(" · waits on: ")
+            .nth(1)
+            .unwrap_or_else(|| panic!("no waits on: {l}"));
+        assert!(set.iter().any(|w| on.split(' ').next() == Some(*w)), "{l}");
+    }
+    let of = |n: u64| {
+        let l = lines
+            .iter()
+            .find(|l| l.starts_with(&format!("sendmeter #{n} ")))
+            .unwrap();
+        l.split(" · waits on: ").nth(1).unwrap().to_string()
+    };
+    assert_eq!(of(1), "ask");
+    assert_eq!(of(4), "merge");
+    assert_eq!(of(5), "CI");
+    assert_eq!(of(42), "review");
+    assert_eq!(of(10), "agent (impl, none live)");
+    assert_eq!(
+        of(3),
+        "agent (impl, none live)",
+        "a fix round waits on the impl it starts"
+    );
+}
+
+#[test]
+fn host_blocked_and_live_waits_read_in_the_owners_words() {
+    use drover::promise::{On, Say};
+    let row = |who, what: &str| Waiting {
+        fleet: "f".into(),
+        issue: 1,
+        lane: "f-impl-1".into(),
+        who,
+        what: what.into(),
+        since: 0,
+        next_cmd: None,
+        promise: None,
+    };
+    let rev = |r: &str| r == "rev";
+    let host = row("drive", &Say::SpawnSlot(None).line());
+    assert_eq!(On::of(&host, "impl", rev).line("impl", false), "waits on: host");
+    let busy = row("drive", "next in the queue, held back: Mac busy (CPU idle 0% < 15%)");
+    assert_eq!(On::of(&busy, "impl", rev), On::Host);
+    let held = row("drive", "blocked by #11");
+    assert_eq!(On::of(&held, "impl", rev).line("impl", false), "waits on: blocked-on");
+    let working = row("none", "waiting on f-impl-1 (working)");
+    assert_eq!(
+        On::of(&working, "impl", rev).line("impl", true),
+        "waits on: agent (impl live)"
+    );
+    assert_eq!(
+        On::of(&working, "rev", rev).line("rev", true),
+        "waits on: review (rev live)"
+    );
+}
+
+#[test]
+fn a_github_pr_with_no_pass_at_its_head_waiting_on_ci_never_says_it_lacks_the_label() {
+    let (c, mut r) = fixture("waiting-2391-no-pass");
+    let cfg = CONFIG.replace("merge_label = \"off\"", "merge_label = \"full-ci\"");
+    std::fs::write(&c.config, cfg).unwrap();
+    let out = drover::runner::Out {
+        code: 0,
+        stdout: pr(&sha("605297c"), "pending"),
+        stderr: String::new(),
+    };
+    r.replies.insert(0, ("gh pr view issue-42 ".into(), out));
+    let w = waits(&c, &r, &[]).into_iter().find(|w| w.issue == 42).unwrap();
+    assert_eq!(w.who, "ci");
+    assert!(!w.what.contains("lacks label"), "{}", w.what);
+    assert!(w.what.starts_with("waiting CI at 605297c"), "{}", w.what);
 }

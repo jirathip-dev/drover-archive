@@ -405,7 +405,7 @@ pub struct Fleet {
     /// The only checks merge, `check` and `wait` look at (latest run of each); empty = all.
     #[serde(default)]
     pub required_checks: Vec<String>,
-    /// A label the PR needs for its full CI, kept on it exactly while a PASS stands at its head; unset = `merge-ready`, `off` = none.
+    /// A label the PR needs for its full CI, kept on it exactly while a PASS stands at its head; unset = `merge-ready` (none on a `local` forge), `off` = none.
     pub merge_label: Option<String>,
     /// `always` catches every behind ready PR up with integration; unset/`needed`: only on a conflict or a strict rule.
     pub update_ready: Option<String>,
@@ -825,6 +825,9 @@ pub struct Limits {
     pub worktree_budget_gb: f64,
     pub build_budget_gb: f64,
     pub pipeline_cache_gb: f64,
+    pub pipeline_cache_idle_days: u64,
+    pub pipeline_keep_runs: u32,
+    pub pipeline_failed_keep_days: u64,
     pub sweep_remote: bool,
     pub stray_roots: Vec<String>,
     pub min_free_mem_gb: f64,
@@ -888,6 +891,8 @@ pub struct Limits {
     pub notify_secs: u64,
     pub gate_check_minutes: u64,
     pub gate_check_max_minutes: u64,
+    pub done_slot_wait_minutes: u64,
+    pub done_slot_say_secs: u64,
     pub batch_settle_secs: u64,
     pub shed_read_millis: u64,
     pub acp_judge_secs: u64,
@@ -989,6 +994,9 @@ impl Default for Limits {
             worktree_budget_gb: 25.0,
             build_budget_gb: 20.0,
             pipeline_cache_gb: 20.0,
+            pipeline_cache_idle_days: 7,
+            pipeline_keep_runs: 3,
+            pipeline_failed_keep_days: 7,
             sweep_remote: true,
             stray_roots: vec!["/tmp".into(), "$TMPDIR".into()],
             min_free_mem_gb: 2.0,
@@ -1057,6 +1065,8 @@ impl Default for Limits {
             notify_secs: 15,
             gate_check_minutes: 30,
             gate_check_max_minutes: 0,
+            done_slot_wait_minutes: 10,
+            done_slot_say_secs: 60,
             batch_settle_secs: 30,
             shed_read_millis: 300,
             acp_judge_secs: 30,
@@ -1416,7 +1426,7 @@ impl Config {
             f.respawn_per_pass.get_or_insert(c.limits.respawn_per_pass);
             f.ci_flaky_retries.get_or_insert(c.limits.ci_flaky_retries);
             f.merge_label = match f.merge_label.take().as_deref() {
-                None => Some("merge-ready".into()),
+                None => (f.forge == ForgeKind::Github).then(|| "merge-ready".into()),
                 Some("off") => None,
                 Some(l) => Some(l.into()),
             };

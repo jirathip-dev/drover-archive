@@ -122,3 +122,29 @@ pub fn start(d: &Path, cmd: &str) -> Job {
     until("its ticket", || tickets(d).len() > n);
     job
 }
+
+pub fn fast_clock_from(start: u64, step: u64) -> std::sync::Arc<std::sync::atomic::AtomicU64> {
+    let t = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(start));
+    let at = std::sync::Arc::clone(&t);
+    drover::sim::set(Some(drover::sim::Hooks {
+        now: Box::new(move || at.fetch_add(step, std::sync::atomic::Ordering::SeqCst)),
+        pid: std::process::id(),
+        point: Box::new(|_| {}),
+    }));
+    t
+}
+
+pub fn hold(slots: &Path, lane: &str, cmd: String) -> std::thread::JoinHandle<i32> {
+    let (slots, lane) = (slots.to_path_buf(), lane.to_string());
+    std::thread::spawn(move || {
+        let me = drover::heavy::Ticket::new(lane, "ci".into(), cmd, None);
+        drover::heavy::run(&drover::runner::Real, &slots, me, 1, 10_000, &|| None, |_, _| None).unwrap()
+    })
+}
+
+pub fn held_until(go: &Path) -> String {
+    format!(
+        "for i in $(seq 400); do [ -f '{}' ] && break; sleep 0.05; done",
+        go.display()
+    )
+}

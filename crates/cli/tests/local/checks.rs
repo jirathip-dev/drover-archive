@@ -807,3 +807,35 @@ fn a_check_setting_the_names_shows_them_as_set_in_its_header() {
         "names never printed: {log}"
     );
 }
+
+#[test]
+fn a_local_fleet_pass_waiting_on_its_queued_check_names_the_ci_wait_not_the_label() {
+    let w = world("checks-label-wait", "");
+    let cfg = std::fs::read_to_string(&w.c.config).unwrap();
+    std::fs::write(
+        &w.c.config,
+        cfg.replace("merge_label = \"off\"", "merge_label = \"merge-ready\""),
+    )
+    .unwrap();
+    assert_eq!(
+        Config::load(&w.c.config).unwrap().fleet["sendmeter"]
+            .merge_label
+            .as_deref(),
+        Some("merge-ready")
+    );
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo ok", 0));
+    let pass_v = json!({"verdict": "PASS", "sha": head, "round": 1});
+    append(
+        &w.c.state,
+        &Event::new(w.c.now, "sendmeter", Some(2300), "verdict", pass_v),
+    )
+    .unwrap();
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    let (code, out) = run(&w.c, &r, &["waiting", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    let line = out.lines().find(|l| l.contains("2300")).unwrap_or_default();
+    assert!(!out.contains("lacks label"), "{out}");
+    assert!(line.contains("PASS · CI running 0/1"), "{out}");
+}

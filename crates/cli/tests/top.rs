@@ -319,3 +319,24 @@ fn a_running_hold_shows_in_top_json_while_it_lasts() {
     assert!(held.0.take().unwrap().wait().unwrap().success());
     assert_eq!(holds(), json!([]));
 }
+
+#[test]
+fn top_shows_the_pipeline_cache_total_against_its_budget() {
+    let (c, _sh, f, _) = setup("top-cache", "pipeline_cache_gb = 5\n");
+    let key = c.state.with_file_name("pipelines").join("cache/sendmeter/check/aaa");
+    std::fs::create_dir_all(&key).unwrap();
+    std::fs::write(key.join("blob"), vec![7u8; 1024]).unwrap();
+    let (code, out) = run(&c, &f, &["top"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("pipeline cache not measured yet (budget 5 GB)\n"), "{out}");
+    let (code, out) = run(&c, &f, &["housekeep", "--only", "cache"]);
+    assert_eq!(code, 0, "{out}");
+    let (code, out) = run(&c, &f, &["top"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("pipeline cache 0.0 GB of 5 GB (measured "), "{out}");
+    let (code, out) = run(&c, &f, &["top", "--json"]);
+    assert_eq!(code, 0, "{out}");
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["pipeline_cache_gb"], json!(5.0), "{v}");
+    assert!(v["pipeline_cache"][0].as_f64().unwrap() > 0.0, "{v}");
+}

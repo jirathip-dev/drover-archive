@@ -78,6 +78,7 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
         run.resolved = true;
     }
     let steps = runs::steps(ctx, id)?;
+    super::cache::trim(ctx, cfg, r, out, false).ok();
     let scratch = super::scratch(ctx, &run);
     super::drop_checkout(r, &home, &scratch);
     let checkout = git::worktree_add_detached(r, &home, &scratch, &run.sha);
@@ -97,6 +98,7 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
         Ok(()) => each(ctx, cfg, r, out, f, (&run, &steps), (&scratch, &home, &host, me))?,
     };
     super::drop_checkout(r, &home, &scratch);
+    super::cache::trim(ctx, cfg, r, out, false).ok();
     report(ctx, cfg, (r, out), &run, (&host, me), end)
 }
 

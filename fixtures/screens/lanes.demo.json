@@ -23,6 +23,11 @@
       "type": "section"
     },
     {
+      "id": "live-only",
+      "markdown": "Live agents only: an issue past review, waiting on CI or a merge, shows on the Board.",
+      "type": "text"
+    },
+    {
       "blocks": [
         {
           "id": "lanes-list-blocked",

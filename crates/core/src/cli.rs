@@ -1913,7 +1913,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                             .get(&w.lane)
                             .filter(|p| !p.is_empty())
                             .map_or(String::new(), |p| format!(" · {p}"));
-                        let flow = crate::flow::line(seen.as_ref(), st.get(&(w.fleet.clone(), w.issue)))?;
+                        let flow = crate::promise::waits(w, (&cfg, &st, &agents), seen.as_ref())?;
                         writeln!(
                             out,
                             "{} #{} {}: {} ({}{place}){}{flow}",

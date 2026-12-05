@@ -237,8 +237,10 @@ fn waiting_names_why_drive_has_not_started_a_queued_issue() {
         let (code, out) = run(c, &r, &["waiting", "sendmeter"]);
         assert_eq!(code, 0, "{out}");
         assert!(!out.contains("→ ?"), "{out}");
+        assert!(out.contains(" · waits on: agent (impl, none live)\n"), "{out}");
         out.lines()
             .find(|l| l.starts_with("sendmeter #12 drive: "))
+            .and_then(|l| l.split(" · waits on: ").next())
             .unwrap()
             .to_string()
     };
@@ -270,6 +272,7 @@ fn waiting_reads_a_long_running_tick_as_running_not_stuck() {
         assert_eq!(code, 0, "{out}");
         out.lines()
             .find(|l| l.starts_with("sendmeter #12 drive: "))
+            .and_then(|l| l.split(" · waits on: ").next())
             .unwrap()
             .to_string()
     };

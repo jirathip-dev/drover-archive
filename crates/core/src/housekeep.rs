@@ -27,7 +27,15 @@ pub const CHORES: [(&str, &[&str]); 11] = [
     ("hogs", &[]),
     ("backlog", &[]),
     ("trim", &[]),
-    ("cache", &["pipeline_cache_gb"]),
+    (
+        "cache",
+        &[
+            "pipeline_cache_gb",
+            "pipeline_cache_idle_days",
+            "pipeline_keep_runs",
+            "pipeline_failed_keep_days",
+        ],
+    ),
     ("jobs", &[]),
     ("soak", &[]),
     ("compact", &[]),
@@ -42,7 +50,9 @@ fn chore(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, name: &st
         "hogs" => crate::check::hogs(ctx, cfg, r, out),
         "backlog" => backlog(ctx, cfg, r, out),
         "trim" => crate::check::trim_hosts(ctx, cfg, r, out),
-        "cache" => crate::pipelines::cache::trim(ctx, cfg, r, out, false).map(drop),
+        "cache" => crate::pipelines::cache::trim(ctx, cfg, r, out, false)
+            .and_then(|_| crate::pipelines::kept::prune(ctx, cfg, out, false))
+            .map(drop),
         "jobs" => crate::jobs::tick(ctx, cfg, r, out),
         "soak" => crate::soak::nightly(ctx, cfg, r),
         "backup" => crate::backup::chore(ctx, cfg, r, out),

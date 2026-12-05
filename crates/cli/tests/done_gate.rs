@@ -962,75 +962,27 @@ fn no_check_runs_off_ui_paths_or_without_the_setup() {
 
 #[test]
 fn a_heavy_done_check_waits_for_a_free_slot_and_runs_in_it() {
-    let (repo, mut c, _sh, bin) = ui_lane("done-heavy", None);
-    let cfg = std::fs::read_to_string(&c.config).unwrap().replace(
-        "integration = \"staging\"",
-        "integration = \"staging\"\ndone_checks = [\"sh build.sh\"]",
-    );
-    let cfg = cfg + "\n[fleet.sendmeter.heavy]\nbuild = [\"sh build.sh*\"]\n\n[hosts.mini]\nheavy_max = 1\n";
-    std::fs::write(&c.config, cfg).unwrap();
-    let (log, go) = (repo.dir.join("order.log"), repo.dir.join("go"));
-    std::fs::write(repo.wt.join("build.sh"), format!("echo check >> '{}'\n", log.display())).unwrap();
-    let exe = bin.join("drover-env");
-    let env = format!(
-        "#!/bin/sh\nexport FLEET_CONFIG='{}' FLEET_STATE='{}' DROVER_HOME='{}'\nexec '{}' \"$@\"\n",
-        c.config.display(),
-        c.state.display(),
-        repo.dir.join("home").display(),
-        env!("CARGO_BIN_EXE_drover")
-    );
-    std::fs::write(&exe, env).unwrap();
-    std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    c.exe = exe.to_string_lossy().into();
-    let slots = c.state.with_file_name("heavy");
-    let tickets = {
-        let slots = slots.clone();
-        move || {
-            drover::heavy::line(&slots)
-                .into_iter()
-                .map(|(_, t)| t)
-                .collect::<Vec<_>>()
-        }
+    let l = SlotLane::new("done-heavy");
+    let holder = l.holder();
+    let watcher = {
+        let (slots, log, go) = (l.slots.clone(), l.log.clone(), l.go.clone());
+        std::thread::spawn(move || {
+            let queued = || {
+                drover::heavy::line(&slots)
+                    .into_iter()
+                    .map(|(_, t)| t)
+                    .find(|t| !t.lane.starts_with("ci:"))
+            };
+            heavy::until("the done check in line", || queued().is_some());
+            let q = queued();
+            drover::clock::sleep(std::time::Duration::from_millis(300));
+            let before = std::fs::read_to_string(&log).unwrap_or_default();
+            std::fs::write(&go, "").unwrap();
+            (q, before)
+        })
     };
-    let until = |what: &str, ok: &dyn Fn() -> bool| {
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while !ok() {
-            assert!(std::time::Instant::now() < end, "timed out waiting for {what}");
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-    };
-    let held = format!(
-        "for i in $(seq 400); do [ -f '{}' ] && break; sleep 0.05; done; echo held >> '{}'",
-        go.display(),
-        log.display()
-    );
-    let hold_slots = slots.clone();
-    let holder = std::thread::spawn(move || {
-        let me = drover::heavy::Ticket::new("holder".into(), "build".into(), held, None);
-        drover::heavy::run(&drover::runner::Real, &hold_slots, me, 1, 30, &|| None, |_, _| None).unwrap()
-    });
-    until("the holder's slot", &|| tickets().iter().any(|t| t.running));
-    let waiting = tickets.clone();
-    let (wlog, wgo) = (log.clone(), go.clone());
-    let watcher = std::thread::spawn(move || {
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        let queued = loop {
-            let t = waiting();
-            if let Some(q) = t.iter().find(|t| t.lane != "holder") {
-                break Some(q.clone());
-            }
-            if std::time::Instant::now() > end {
-                break None;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        };
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        let before = std::fs::read_to_string(&wlog).unwrap_or_default();
-        std::fs::write(&wgo, "").unwrap();
-        (queued, before)
-    });
-    let f = fake(&repo.head);
-    let (code, out) = run(&c, &ui(Git::new(&f), &bin, false), &["turn", "done"]);
+    let f = fake(&l.repo.head);
+    let (code, out) = run(&l.c, &ui(Git::new(&f), &l.bin, false), &["turn", "done"]);
     assert_eq!(code, 0, "{out}");
     assert_eq!(holder.join().unwrap(), 0);
     let (queued, before) = watcher.join().unwrap();
@@ -1040,10 +992,160 @@ fn a_heavy_done_check_waits_for_a_free_slot_and_runs_in_it() {
         ("build", "sh build.sh", false)
     );
     assert_eq!(before, "", "the check ran while the only slot was held");
-    assert_eq!(std::fs::read_to_string(&log).unwrap(), "held\ncheck\n");
-    assert!(tickets().is_empty(), "{:?}", tickets());
+    assert_eq!(std::fs::read_to_string(&l.log).unwrap(), "held\ncheck\n");
+    assert!(l.tickets().is_empty(), "{:?}", l.tickets());
     assert_eq!(
-        kinds(&c, "turn-end").pop().unwrap().str("sha"),
-        Some(repo.head.as_str())
+        kinds(&l.c, "turn-end").pop().unwrap().str("sha"),
+        Some(l.repo.head.as_str())
+    );
+}
+
+struct Slotted<'a>(Ui<'a>);
+
+impl Runner for Slotted<'_> {
+    fn run_until(
+        &self,
+        prog: &str,
+        args: &[String],
+        input: &str,
+        limit: std::time::Duration,
+        until: &drover::runner::Until,
+    ) -> anyhow::Result<Out> {
+        if prog == "sh" {
+            return drover::runner::Real.run_until(prog, args, input, limit, until);
+        }
+        self.0.run_for(prog, args, input, limit)
+    }
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
+        self.0.run(prog, args)
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
+        self.0.run_in(prog, args, input)
+    }
+}
+
+struct SlotLane {
+    repo: Repo,
+    c: drover::Ctx,
+    bin: PathBuf,
+    slots: PathBuf,
+    log: PathBuf,
+    go: PathBuf,
+}
+
+impl SlotLane {
+    fn new(name: &str) -> Self {
+        let (repo, mut c, _sh, bin) = ui_lane(name, None);
+        let cfg = std::fs::read_to_string(&c.config).unwrap().replace(
+            "integration = \"staging\"",
+            "integration = \"staging\"\ndone_checks = [\"sh build.sh\"]",
+        );
+        let cfg = cfg + "\n[fleet.sendmeter.heavy]\nbuild = [\"sh build.sh*\"]\n\n[hosts.mini]\nheavy_max = 1\n";
+        std::fs::write(&c.config, cfg).unwrap();
+        let (log, go) = (repo.dir.join("order.log"), repo.dir.join("go"));
+        std::fs::write(repo.wt.join("build.sh"), format!("echo check >> '{}'\n", log.display())).unwrap();
+        let exe = bin.join("drover-env");
+        let env = format!(
+            "#!/bin/sh\nexport FLEET_CONFIG='{}' FLEET_STATE='{}' DROVER_HOME='{}'\nexec '{}' \"$@\"\n",
+            c.config.display(),
+            c.state.display(),
+            repo.dir.join("home").display(),
+            env!("CARGO_BIN_EXE_drover")
+        );
+        std::fs::write(&exe, env).unwrap();
+        std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        c.exe = exe.to_string_lossy().into();
+        let slots = c.state.with_file_name("heavy");
+        SlotLane {
+            repo,
+            c,
+            bin,
+            slots,
+            log,
+            go,
+        }
+    }
+
+    fn tickets(&self) -> Vec<drover::heavy::Ticket> {
+        drover::heavy::line(&self.slots).into_iter().map(|(_, t)| t).collect()
+    }
+
+    fn hold(&self, lane: &str, cmd: String) -> std::thread::JoinHandle<i32> {
+        let n = self.tickets().len() + 1;
+        let h = heavy::hold(&self.slots, lane, cmd);
+        heavy::until("the hold in line", || self.tickets().len() == n);
+        h
+    }
+
+    fn holder(&self) -> std::thread::JoinHandle<i32> {
+        let held = format!("{}; echo held >> '{}'", heavy::held_until(&self.go), self.log.display());
+        let h = self.hold("ci:check-blocks", held);
+        heavy::until("the holder's slot", || self.tickets().iter().any(|t| t.running));
+        h
+    }
+
+    fn full(&self) -> (std::thread::JoinHandle<i32>, std::thread::JoinHandle<i32>) {
+        let holder = self.holder();
+        let ci = self.hold("ci:check-shed", format!("echo ci >> '{}'", self.log.display()));
+        (holder, ci)
+    }
+}
+
+fn fast_clock(step: u64) {
+    heavy::fast_clock_from(drover::clock::wall(), step);
+}
+
+#[test]
+fn a_done_check_waiting_past_the_cap_for_a_heavy_slot_is_refused_naming_the_wait_and_never_counted() {
+    let l = SlotLane::new("done-slot-cap");
+    let (holder, ci) = l.full();
+    let f = fake(&l.repo.head);
+    fast_clock(10);
+    let (code, out) = run(&l.c, &Slotted(ui(Git::new(&f), &l.bin, false)), &["turn", "done"]);
+    drover::sim::set(None);
+    std::fs::write(&l.go, "").unwrap();
+    assert_eq!((holder.join().unwrap(), ci.join().unwrap()), (0, 0));
+    assert_eq!(code, 3, "{out}");
+    let why = "REFUSED DONE_CHECK: `sh build.sh` waited 10 min for a heavy slot on mini (1st of 2, held by ci:check-blocks), over `done_slot_wait_minutes` (10): nothing ran; retry `drover turn done`";
+    assert!(out.contains(why), "{out}");
+    assert!(
+        kinds(&l.c, "done-refused").is_empty(),
+        "a slot wait past the cap never counts toward the owner card"
+    );
+    assert!(kinds(&l.c, "turn-end").is_empty(), "{out}");
+    assert_eq!(
+        std::fs::read_to_string(&l.log).unwrap(),
+        "held\nci\n",
+        "the check never ran"
+    );
+    assert!(l.tickets().is_empty(), "{:?}", l.tickets());
+}
+
+#[test]
+fn a_done_check_goes_ahead_of_queued_ci_holds() {
+    let l = SlotLane::new("done-slot-first");
+    let (holder, ci) = l.full();
+    let watch = {
+        let (slots, go) = (l.slots.clone(), l.go.clone());
+        std::thread::spawn(move || {
+            let done = || {
+                drover::heavy::line(&slots)
+                    .iter()
+                    .any(|(_, t)| !t.lane.starts_with("ci:"))
+            };
+            heavy::until("the done check in line", done);
+            drover::clock::sleep(std::time::Duration::from_millis(300));
+            std::fs::write(&go, "").unwrap();
+        })
+    };
+    let f = fake(&l.repo.head);
+    let (code, out) = run(&l.c, &ui(Git::new(&f), &l.bin, false), &["turn", "done"]);
+    watch.join().unwrap();
+    assert_eq!((holder.join().unwrap(), ci.join().unwrap()), (0, 0));
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        std::fs::read_to_string(&l.log).unwrap(),
+        "held\ncheck\nci\n",
+        "the done check ran before the CI hold queued ahead of it"
     );
 }

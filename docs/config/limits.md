@@ -19,7 +19,10 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `min_free_gb` | `10.0` | spawn refuses DISK_LOW under this many GB free on `/` |
 | `worktree_budget_gb` | `25.0` | over this many GB of worktrees drive frees build folders, then spawn refuses DISK_BUDGET |
 | `build_budget_gb` | `20.0` | over this many GB of lane build folders drive trims their unlocked profiles |
-| `pipeline_cache_gb` | `20.0` | over this many GB of local-forge pipeline caches housekeeping (and `clean --yes`) trims the least recently used keys, `-N` copies first; each repo/pipeline keeps its newest key and a running step's key stays |
+| `pipeline_cache_gb` | `20.0` | over this many GB of local-forge pipeline caches housekeeping (and `clean --yes`) trims the least recently used keys, `-N` copies first; each repo/pipeline keeps its newest key and a running step's key stays; drive's pipeline runs trim it too, before and after each run |
+| `pipeline_cache_idle_days` | `7` | a pipeline cache key or copy unused this many days is removed whatever the cache's total, its repo/pipeline's newest included; a running step's key stays |
+| `pipeline_keep_runs` | `3` | housekeeping (and `clean --yes`) removes pipeline runs' kept files past each fleet/pipeline's newest this many finished runs; running and queued runs keep theirs, logs always stay |
+| `pipeline_failed_keep_days` | `7` | a failed pipeline run's kept files stay this many days whatever `pipeline_keep_runs` is |
 | `sweep_remote` | `true` | the scratch sweep runs on every enabled remote host too |
 | `stray_roots` | `["/tmp", "$TMPDIR"]` | where `drover clean` looks for stray build folders and temp dirs |
 | `min_free_mem_gb` | `2.0` | spawn refuses MEM_LOW under this many GB of free + inactive memory; `[hosts.<n>]` may set its own |
@@ -42,9 +45,9 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `max_pushes_per_pass` | `3` | push alerts `check` sends a pass before a summary |
 | `max_parallel_spawns` | `6` | concurrent detached spawn kicks on the main host (0: in the pass) |
 | `max_in_flight_total` | `6` | PRs in flight across every fleet before a first start is refused `IN_FLIGHT_CAP` (0: off) |
-| `fleet_priority` | `[]` | fleets in the order a freed `max_in_flight_total` slot or host start slot goes to; unlisted fleets after, earliest-added queue head first |
+| `fleet_priority` | `[]` | fleets in the order drive starts their passes and hands out start and `max_in_flight_total` slots; unlisted fleets after |
 | `start_max` | `2` | lanes starting at once on a remote host that sets no `start_max` |
-| `fleet_start_max` | `2` | lanes one fleet starts at once on one host; past 2 the fleet-weight split shares a host other fleets wait on |
+| `fleet_start_max` | `2` | first starts one fleet runs at once on one host; a fleet at it holds back no other fleet |
 | `start_release` | `"started"` | a start frees its slot once its harness is up (`started`) or its prompt is confirmed (`confirmed`) |
 | `spawn_pending_max_secs` | `300` | a spawn marker older than this is stale |
 | `acp_start_minutes` | `3` | an ACP lane with no event back this long after its first turn is a failed start |
@@ -83,6 +86,8 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `notify_secs` | `15` | a notifier command or web push send is killed after this long |
 | `gate_check_minutes` | `30` | a done, premerge or gate check (a build or test run) or a `drover hold` command running this long at load per core 1 or under is killed; time waiting for a heavy slot is not counted, and the limit grows with the load per core it runs at |
 | `gate_check_max_minutes` | `0` | the hard cap on that limit, however high the load (0 = 3 × `gate_check_minutes`) |
+| `done_slot_wait_minutes` | `10` | a `turn done` check waiting this long for a heavy slot ends, refused `DONE_CHECK` naming the host, the wait, its place in line and the holders; never counted toward the owner card (done checks are admitted ahead of every other waiting command) |
+| `done_slot_say_secs` | `60` | a `turn done` check waiting for a heavy slot prints its place in line and the holders on joining and this often after |
 | `batch_settle_secs` | `30` | how long a batch merge waits for GitHub to call the next PR mergeable after the one before it landed |
 | `shed_read_millis` | `300` | how long drive's intake waits for shed's state changes |
 | `acp_judge_secs` | `30` | shed's judge denies a judged lane's tool call when `drover hook --acp` takes longer |
