@@ -34,6 +34,11 @@ it with `codesign -dv`, `codesign -v -R=notarized --check-notarization` and `spc
 cannot carry a stapled ticket, so the notarization is recorded with Apple and checked online. Only the signed binary
 is published.
 
+#2366: the script brings its own intermediate: it imports Apple's Developer ID Certification Authority (G2), vendored
+as `scripts/certs/DeveloperIDG2CA.cer`, into its temporary keychain after checking the file's sha256 against the one it
+pins (a mismatch exits non-zero before `codesign`). Signing needs nothing from the host's login or System keychains
+and fetches nothing from the network.
+
 A failed build, signing or publish step ends its job green with an error annotation, so the workflow never turns
 staging red. #1288: a failed macOS build or signing publishes the Linux build alone (its `SHA256SUMS` lists only it), so
 the Linux hosts still update; a failed Linux build publishes nothing. No release shows up as `self-update-waiting`,
