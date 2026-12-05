@@ -24,13 +24,6 @@ crates/cli/tests/common/mod.rs: thread::sleep( #2
 crates/cli/tests/config_card.rs: Instant::now( #1
 crates/cli/tests/config_card.rs: Instant::now( #2
 crates/cli/tests/config_card.rs: Instant::now( #3
-crates/cli/tests/done_gate.rs: Instant::now( #1
-crates/cli/tests/done_gate.rs: Instant::now( #2
-crates/cli/tests/done_gate.rs: Instant::now( #3
-crates/cli/tests/done_gate.rs: Instant::now( #4
-crates/cli/tests/done_gate.rs: thread::sleep( #1
-crates/cli/tests/done_gate.rs: thread::sleep( #2
-crates/cli/tests/done_gate.rs: thread::sleep( #3
 crates/cli/tests/drive.rs: Instant::now( #1
 crates/cli/tests/drive.rs: Instant::now( #2
 crates/cli/tests/drive.rs: SystemTime::now( #1

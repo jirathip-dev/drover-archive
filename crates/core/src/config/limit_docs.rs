@@ -265,6 +265,14 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "the hard cap on that limit, however high the load (0 = 3 × `gate_check_minutes`)",
     ),
     (
+        "done_slot_wait_minutes",
+        "a `turn done` check waiting this long for a heavy slot ends, refused `DONE_CHECK` naming the host, the wait, its place in line and the holders; never counted toward the owner card (done checks are admitted ahead of every other waiting command)",
+    ),
+    (
+        "done_slot_say_secs",
+        "a `turn done` check waiting for a heavy slot prints its place in line and the holders on joining and this often after",
+    ),
+    (
         "batch_settle_secs",
         "how long a batch merge waits for GitHub to call the next PR mergeable after the one before it landed",
     ),

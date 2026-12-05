@@ -85,6 +85,8 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `notify_secs` | `15` | a notifier command or web push send is killed after this long |
 | `gate_check_minutes` | `30` | a done, premerge or gate check (a build or test run) or a `drover hold` command running this long at load per core 1 or under is killed; time waiting for a heavy slot is not counted, and the limit grows with the load per core it runs at |
 | `gate_check_max_minutes` | `0` | the hard cap on that limit, however high the load (0 = 3 × `gate_check_minutes`) |
+| `done_slot_wait_minutes` | `10` | a `turn done` check waiting this long for a heavy slot ends, refused `DONE_CHECK` naming the host, the wait, its place in line and the holders; never counted toward the owner card (done checks are admitted ahead of every other waiting command) |
+| `done_slot_say_secs` | `60` | a `turn done` check waiting for a heavy slot prints its place in line and the holders on joining and this often after |
 | `batch_settle_secs` | `30` | how long a batch merge waits for GitHub to call the next PR mergeable after the one before it landed |
 | `shed_read_millis` | `300` | how long drive's intake waits for shed's state changes |
 | `acp_judge_secs` | `30` | shed's judge denies a judged lane's tool call when `drover hook --acp` takes longer |

@@ -118,11 +118,23 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
         head: &head,
         body: text,
     };
-    let heavy = match on.machine {
-        None => crate::heavy::Heavy::at(cfg, f, sp.str("host")),
-        Some(_) => crate::heavy::Heavy::default(),
+    let heavy = crate::heavy::Heavy {
+        first: true,
+        ..match on.machine {
+            None => crate::heavy::Heavy::at(cfg, f, sp.str("host")),
+            Some(_) => crate::heavy::Heavy::default(),
+        }
     };
-    let timed = crate::gate_clock::Clocked::new(&on, heavy.wait_minutes);
+    let main_host = || {
+        cfg.hosts
+            .iter()
+            .find(|(_, h)| h.machine.is_none())
+            .map(|(n, _)| n.as_str())
+    };
+    let host = sp.str("host").or_else(main_host).unwrap_or("this host");
+    let say = |l: &str| crate::stderr!("{l}");
+    let slots = crate::gate_clock::Slots::new(ctx.state.with_file_name("heavy"), host, &cfg.limits, &say);
+    let timed = crate::gate_clock::Clocked::new(&on, heavy.wait_minutes).with_slots(slots);
     let limit = crate::gate_clock::backstop(&cfg.limits, heavy.wait_minutes);
     let kept = f.done_checks.is_none() && crate::gatekeeper::kept(&on, Path::new(wt));
     let gates = if kept {
@@ -152,7 +164,10 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
             Err(e) => return refuse(CODE, format!("`{c}` cannot start: {e:#}")),
         };
         let what = match o.code {
-            124 => return refuse(CODE, format!("`{c}` {}", o.stderr.trim())),
+            124 => match timed.capped() {
+                Some(why) => return crate::gate::refused(CODE, format!("`{c}` {why}")),
+                None => return refuse(CODE, format!("`{c}` {}", o.stderr.trim())),
+            },
             126 | 127 => "cannot start".into(),
             x => format!("failed (exit {x})"),
         };
