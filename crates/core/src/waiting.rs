@@ -1,4 +1,4 @@
-use crate::config::{Config, Fleet};
+use crate::config::{Config, Fleet, ForgeKind};
 use crate::events::{age, fold, last_spawn, open_asks, Event, IssueState, Json};
 use crate::promise::Say;
 pub use crate::promise::SLOT;
@@ -660,8 +660,8 @@ fn waits(
         }
         "ready" if gh::ci(&checks) == "green" => {
             let skip = |k: &str| events.iter().any(|e| e.is(k, f, n) && e.str("sha") == Some(pushed));
-            let fast = pr["landing"] == "fast-first";
-            let unlabelled = (fc.merge_label.as_deref()).filter(|l| !fast && !gh::has_label(pr, l));
+            let gated = pr["landing"] != "fast-first" && fc.forge == ForgeKind::Github;
+            let unlabelled = (fc.merge_label.as_deref()).filter(|l| gated && !gh::has_label(pr, l));
             let what = if pr["isDraft"] == true {
                 return w(
                     "drive",
@@ -1079,7 +1079,8 @@ pub fn scan_where(
         let m = w.what.starts_with("PASS · CI running").then(gone).flatten();
         w.what = m.map_or(w.what, |m| format!("PASS · {m}"));
         if w.who == "ci" {
-            w.what = unlabelled(&pr, f.merge_label.as_deref(), &branch).unwrap_or(w.what);
+            let passed = crate::gate::passed(mine, &s, pushed, false);
+            w.what = unlabelled(&pr, f, &branch, passed).unwrap_or(w.what);
         }
         if pr.at("isDraft") == true && w.what.starts_with("PASS") && !w.what.ends_with(DRAFT) {
             (w.what, w.promise) = (format!("PASS · {DRAFT}"), None);
@@ -1190,11 +1191,12 @@ fn orphaned(
     rows
 }
 
-fn unlabelled(pr: &Value, label: Option<&str>, branch: &str) -> Option<String> {
+fn unlabelled(pr: &Value, f: &Fleet, branch: &str, passed: bool) -> Option<String> {
     if pr.at("state") != "OPEN" {
         return Some(format!("PASS, no PR for branch {branch}"));
     }
-    let label = label.filter(|l| !gh::has_label(pr, l))?;
+    let github = f.forge == ForgeKind::Github && passed;
+    let label = f.merge_label.as_deref().filter(|l| github && !gh::has_label(pr, l))?;
     Some(format!("PASS, PR lacks label `{label}`, so the full CI has not run"))
 }
 

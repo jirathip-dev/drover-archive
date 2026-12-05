@@ -422,7 +422,8 @@ fn recorded(evs: &[Event], sp: &Event, file: &str, sha: &str) -> bool {
     })
 }
 
-fn passed(events: &[Event], s: &IssueState, head: &str, ever: bool) -> bool {
+/// The verdict at `head` (or the head it was auto-updated from) is PASS; `ever`: any PASS there.
+pub fn passed(events: &[Event], s: &IssueState, head: &str, ever: bool) -> bool {
     let mut h = head;
     loop {
         let at: Vec<&str> = (s.verdicts.iter())

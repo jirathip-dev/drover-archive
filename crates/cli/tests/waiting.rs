@@ -825,3 +825,20 @@ fn host_blocked_and_live_waits_read_in_the_owners_words() {
         "waits on: review (rev live)"
     );
 }
+
+#[test]
+fn a_github_pr_with_no_pass_at_its_head_waiting_on_ci_never_says_it_lacks_the_label() {
+    let (c, mut r) = fixture("waiting-2391-no-pass");
+    let cfg = CONFIG.replace("merge_label = \"off\"", "merge_label = \"full-ci\"");
+    std::fs::write(&c.config, cfg).unwrap();
+    let out = drover::runner::Out {
+        code: 0,
+        stdout: pr(&sha("605297c"), "pending"),
+        stderr: String::new(),
+    };
+    r.replies.insert(0, ("gh pr view issue-42 ".into(), out));
+    let w = waits(&c, &r, &[]).into_iter().find(|w| w.issue == 42).unwrap();
+    assert_eq!(w.who, "ci");
+    assert!(!w.what.contains("lacks label"), "{}", w.what);
+    assert!(w.what.starts_with("waiting CI at 605297c"), "{}", w.what);
+}
