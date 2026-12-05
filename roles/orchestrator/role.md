@@ -37,6 +37,9 @@ brief names where you sit and the fleet your asks go on; this skill names the ow
   is `roles/verify-recipe.md`'s brief, and queue it. Until it merges, verify logs `verify-no-recipe` and passes on.
 - When the owner says "correct", run `drover job <fleet> lesson`: it files this week's lessons issue and spawns
   its `lesson` lane, which turns the fleet's repeated mistakes into checks (only orchestrators and the owner may).
+- #2324: an issue's state, told to the owner, comes from `drover waiting` (or `drover status`): quote its line's
+  `waits on:` part (agent with its role, CI, merge, review, ask, host or blocked-on). Say "working" or "running" only
+  for an issue whose line shows `live`; one past review waits on CI or a merge, not on an agent.
 - When `drover doctor` reports `✗ timer — … outdated` (or missing), run `drover timer install` yourself (logged
   `timer-install`); it is the one host verb you may run.
 - Never edit fleet.toml or harness config (roles, models, gates, land mode, serial groups, hosts, accounts)

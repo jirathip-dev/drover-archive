@@ -23,7 +23,7 @@ device work too (the phone page draws the same screens, #927). Beside `/api/v1` 
   issue number), no duplicate and no gap. The page fetches it when scrolled within a screen of the end and appends the rows
   in place. An Events stream keeps the window it opened with (`to=<cursor>`): a delta adds rows on top or changes loaded
   ones, never drops one.
-- #926: `GET /screens/lanes`, the Lanes chip: each live lane grouped waiting (blocked), working, asleep (idle), done, parked, dead, with its figure
+- #926: `GET /screens/lanes`, the Lanes chip (#2324: its first line says it lists live agents only; an issue past review shows on the Board): each live lane grouped waiting (blocked), working, asleep (idle), done, parked, dead, with its figure
   (`coat`, `state`), fleet and issue, role, host, now-line and age, and for a paired device the read-only `other in
   shed` section; a lane row (and a Queue row's live lane) opens `GET /screens/lanes/<agent>` (a paired device or the
   plugin token only), the lane sheet: #2131 a `head` card (the lane's name, Stop/Kill/Clean or Close pane for an Others agent, and

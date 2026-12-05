@@ -5,7 +5,8 @@
 (`next-pass`, `merging`, `spawn-pending`, `waiting-on`; default 2 each, `slow_secs` per pass). Each pass logs a new
 one as `promise`; one past its deadline whose issue kept its state and head is logged once as `promise-missed` (a
 notifier can subscribe to it) with the reason drive sees then, and `waiting`, `status` and the board show
-`⚠ missed <age>: <reason>` in place of the stale line.
+`⚠ missed <age>: <reason>` in place of the stale line. #2324: each `drover waiting` line ends `· waits on: <what>`, one of agent, CI, merge, review, ask, host or
+blocked-on, with `(<role> live)` only while the issue's lane runs (an idle agent wait reads `agent (<role>, none live)`).
 
 #855: the fast step also checks two fleet SLOs: `slo-idle` (no lane working for `[limits] slo_idle_minutes` (20)
 while the queue has spawnable work) and `slo-tick` (#1307: a tick with no step or call for `slo_tick_minutes` (10), however long it has run; replacing

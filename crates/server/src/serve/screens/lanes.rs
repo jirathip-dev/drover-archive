@@ -96,6 +96,8 @@ fn section_word(state: &str) -> &str {
     }
 }
 
+const LIVE_ONLY: &str = "Live agents only: an issue past review, waiting on CI or a merge, shows on the Board.";
+
 fn lanes_screen(t: &LanesTab) -> k::Block {
     let mut blocks: Vec<k::Block> = t
         .sections
@@ -114,6 +116,7 @@ fn lanes_screen(t: &LanesTab) -> k::Block {
             )
         })
         .collect();
+    blocks.insert(0, text("live-only", LIVE_ONLY));
     if let Some(e) = t.error.as_deref().or(t.failed.then_some("the lane list failed")) {
         blocks.insert(0, text("error", e));
     }
