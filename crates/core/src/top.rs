@@ -62,6 +62,9 @@ pub struct Top {
     pub lanes: Vec<Lane>,
     /// `drover hold` jobs (holder `ci:<repo>`) running or waiting in the heavy line.
     pub holds: Vec<crate::heavy::Ticket>,
+    /// The pipeline caches' GB and when the last trim measured them; None before any trim.
+    pub pipeline_cache: Option<(f64, u64)>,
+    pub pipeline_cache_gb: f64,
 }
 
 fn priorities(r: &dyn Runner) -> BTreeMap<String, bool> {
@@ -190,11 +193,7 @@ pub fn top(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<Top> {
             .unwrap_or_default()
     };
     let held = cfg.fleet.keys().filter_map(last).flat_map(acts);
-    let stats = crate::shed::stats(r, 3);
-    let busy = stats.as_ref().map_or(0.0, |s| {
-        s.now.load_per_cpu * f64::from(u32::try_from(s.now.cpus).unwrap_or(0)) * 100.0
-    });
-    let h = host::of(stats);
+    let h = host::sample(ctx, r);
     Ok(Top {
         cpu_idle: h.cpu_idle,
         idle_unknown: h.unknown.filter(|_| h.cpu_idle.is_none()),
@@ -203,12 +202,14 @@ pub fn top(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<Top> {
         heavy_max: main.and_then(|h| h.heavy_max).unwrap_or(3),
         respawns_held: held.filter(|a| a["code"] == "RESPAWN_PACED").count(),
         drover_cpu: h.own_procs.values().sum(),
-        busy_cpu: busy,
+        busy_cpu: h.busy_cpu.unwrap_or(0.0),
         lanes,
         holds: (line.iter())
             .filter(|(_, t)| t.lane.starts_with("ci:"))
             .map(|(_, t)| t.clone())
             .collect(),
+        pipeline_cache: crate::pipelines::cache::total(ctx).map(|(gb, at)| (gb, ctx.now.saturating_sub(at))),
+        pipeline_cache_gb: cfg.limits.pipeline_cache_gb,
     })
 }
 
@@ -229,6 +230,15 @@ pub fn print(t: &Top, out: &mut dyn Write) -> Result<()> {
         "{idle} (floor {}%) · heavy slots {}/{} · respawns held {} · drover {:.0}% of busy CPU ({:.0}% of {:.0}%)",
         t.limit, t.heavy_used, t.heavy_max, t.respawns_held, share, t.drover_cpu, t.busy_cpu
     )?;
+    let budget = t.pipeline_cache_gb;
+    match t.pipeline_cache {
+        Some((gb, ago)) => writeln!(
+            out,
+            "pipeline cache {gb:.1} GB of {budget} GB (measured {} ago)",
+            age(ago)
+        )?,
+        None => writeln!(out, "pipeline cache not measured yet (budget {budget} GB)")?,
+    }
     for l in &t.lanes {
         writeln!(out, "{} ({})", l.agent, l.lane)?;
         for p in &l.procs {

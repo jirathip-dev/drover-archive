@@ -61,11 +61,24 @@ pub struct Worktree {
     pub lines: Vec<Line>,
 }
 
-/// A reviewer's verdict.md: when it was written, and its text.
+/// A reviewer's verdict.md: when it was written (seconds, and milliseconds), and its text.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Verdict {
     pub mtime: u64,
     pub text: String,
+    /// 0 from a host whose watcher predates it.
+    #[serde(default)]
+    pub mtime_ms: u64,
+}
+
+impl Verdict {
+    pub fn since(&self, sp: &crate::events::Event) -> bool {
+        let num = |k: &str| sp.data.get(k).and_then(serde_json::Value::as_u64);
+        match (num("since"), num("at_ms")) {
+            (None, Some(at)) if self.mtime_ms > 0 => self.mtime_ms > at,
+            (since, _) => self.mtime > since.unwrap_or(sp.ts),
+        }
+    }
 }
 
 /// One outbox line and the worktree it came from.

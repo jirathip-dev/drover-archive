@@ -34,6 +34,79 @@ pub struct Config {
     pub hygiene: Hygiene,
     /// `[job.<name>]`, a scheduled job for every fleet over the built-in entry (`crate::jobs`).
     pub job: BTreeMap<String, toml::Table>,
+    /// `[backup]`, state.db's off-site copies (docs/backup.md); none: no backup runs.
+    pub backup: Option<Backup>,
+}
+
+/// `[backup]`: the R2 bucket, its S3 endpoint, the `secret:<NAME>` keys, the age public key and the retention.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Backup {
+    pub bucket: String,
+    pub endpoint: String,
+    pub access_key: String,
+    pub secret_key: String,
+    pub sse_c_key: String,
+    pub age_recipient: String,
+    pub sync_interval: String,
+    pub keep_daily: usize,
+    pub keep_weekly: usize,
+}
+
+impl Default for Backup {
+    fn default() -> Self {
+        Backup {
+            bucket: String::new(),
+            endpoint: String::new(),
+            access_key: "secret:R2_ACCESS_KEY_ID".into(),
+            secret_key: "secret:R2_SECRET_ACCESS_KEY".into(),
+            sse_c_key: "secret:R2_SSEC_KEY".into(),
+            age_recipient: String::new(),
+            sync_interval: "1m".into(),
+            keep_daily: 7,
+            keep_weekly: 4,
+        }
+    }
+}
+
+fn public(k: &str, v: &str) -> bool {
+    (k.ends_with(".baseline") && Baseline::try_from(v.to_string()).is_ok())
+        || (k == "backup.age_recipient" && v.starts_with("age1"))
+        || (k == "backup.endpoint" && v.starts_with("https://") && !v.contains('@'))
+}
+
+fn backup_ok(b: &Backup) -> Result<()> {
+    let bucket = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.';
+    if b.bucket.is_empty() || !b.bucket.chars().all(bucket) {
+        bail!("backup.bucket: a bucket name is a-z, 0-9, - and .");
+    }
+    let host = b.endpoint.strip_prefix("https://").unwrap_or_default();
+    if host.is_empty() || host.contains(['@', '?', '#', ' ', '\'', '"']) {
+        bail!(
+            "backup.endpoint: the bucket's S3 endpoint as https://<account>.r2.cloudflarestorage.com, no user or query"
+        );
+    }
+    for (k, v) in [
+        ("access_key", &b.access_key),
+        ("secret_key", &b.secret_key),
+        ("sse_c_key", &b.sse_c_key),
+    ] {
+        if !v.strip_prefix("secret:").is_some_and(crate::secret::name_ok) {
+            bail!("backup.{k}: `secret:<NAME>` (A-Z, 0-9, _), a secret the owner enters; never the key itself");
+        }
+    }
+    let age = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    if !b.age_recipient.starts_with("age1") || !b.age_recipient.chars().all(age) {
+        bail!("backup.age_recipient: an age public key (age1…); the private key stays off this host");
+    }
+    let n = b.sync_interval.trim_end_matches(['s', 'm', 'h']);
+    if n.is_empty() || n.len() + 1 != b.sync_interval.len() || !n.parse::<u32>().is_ok_and(|n| n > 0) {
+        bail!("backup.sync_interval: a duration such as \"1m\" or \"30s\"");
+    }
+    if b.keep_daily == 0 {
+        bail!("backup.keep_daily: keep at least one daily snapshot");
+    }
+    Ok(())
 }
 
 /// `branch` (default `main`) `self-update` installs; `staging_serve` adds a read-only staging build on `staging_addr`.
@@ -300,7 +373,25 @@ impl Serve {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Fleet {
+    /// The fleet's name, its `[fleet.<name>]` key (`Config::parse`).
+    #[serde(skip)]
+    pub name: String,
     pub repo: String,
+    /// Where its issues live: `gh` (GitHub, the default) or `local` (state.db, `drover issue`).
+    #[serde(default)]
+    pub tracker: TrackerKind,
+    /// A `local` tracker's (or forge's) first number, above the repo's highest GitHub one so `#N` never collides.
+    pub issue_start: Option<u64>,
+    /// Where its code, PRs and statuses live: `github` (the default) or `local` (a bare repo, rows in state.db).
+    #[serde(default)]
+    pub forge: ForgeKind,
+    /// A `local` forge's bare repo on the main host (`~/forge/<repo>.git`).
+    pub forge_path: Option<String>,
+    /// The same bare repo as other hosts' lanes reach it (`ssh://<main-host>/~/forge/<repo>.git`).
+    pub forge_url: Option<String>,
+    /// Who builds its releases (`github`, `local`, `mirror`; unset: its forge's); `Fleet::release_mode`.
+    pub release: Option<ReleaseKind>,
+    pub local_check: Option<String>,
     pub local: String,
     pub integration: String,
     /// `[[fleet.<n>.serial]]` groups: globs only `max` issues at a time may touch (`SERIAL_BUSY`, `SERIAL_UNMARKED`).
@@ -314,7 +405,7 @@ pub struct Fleet {
     /// The only checks merge, `check` and `wait` look at (latest run of each); empty = all.
     #[serde(default)]
     pub required_checks: Vec<String>,
-    /// A label the PR needs for its full CI, kept on it exactly while a PASS stands at its head; unset = `merge-ready`, `off` = none.
+    /// A label the PR needs for its full CI, kept on it exactly while a PASS stands at its head; unset = `merge-ready` (none on a `local` forge), `off` = none.
     pub merge_label: Option<String>,
     /// `always` catches every behind ready PR up with integration; unset/`needed`: only on a conflict or a strict rule.
     pub update_ready: Option<String>,
@@ -433,6 +524,49 @@ pub struct Fleet {
     /// `flow`: `shadow` (default) runs the flow table beside today's drive and only logs; `legacy` turns it off (#1649).
     #[serde(default, rename = "flow")]
     pub engine: Engine,
+    /// `[[fleet.<n>.mirror]]`: where drover pushes the fleet's code after a merge (fast-forward only, never forced).
+    #[serde(default)]
+    pub mirror: Vec<Mirror>,
+}
+
+/// One `[[fleet.<n>.mirror]]`: a remote that gets main, staging, the integration branch and tags (code only).
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Mirror {
+    /// Unique in the fleet; `a-z`, `0-9`, `-`.
+    pub name: String,
+    /// ssh, https, or a path / `file://`; never a password or token (that is `key`).
+    pub url: String,
+    /// `secret:<NAME>`: the deploy key (ssh) or token (https); unset = the main host's own credentials.
+    pub key: Option<String>,
+    /// The leak check (`PUBLIC_LEAK`'s patterns) runs on what is pushed unless `false`.
+    #[serde(default = "yes")]
+    pub public: bool,
+}
+
+impl Mirror {
+    /// The secret `key` names.
+    pub fn secret(&self) -> Option<&str> {
+        self.key.as_deref().and_then(|k| k.strip_prefix("secret:"))
+    }
+}
+
+/// `[fleet.<n>] tracker`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TrackerKind {
+    #[default]
+    Gh,
+    Local,
+}
+
+/// `[fleet.<n>] forge`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ForgeKind {
+    #[default]
+    Github,
+    Local,
 }
 
 /// `[fleet.<n>] flow`: until slice 5 only today's drive acts, so `on` logs as `shadow` does.
@@ -681,6 +815,7 @@ pub struct Limits {
     pub ci_stuck_minutes: u64,
     pub ci_flaky_retries: u32,
     pub min_cpu_idle: f64,
+    pub cpu_window_minutes: u64,
     /// Retired (#1780): read only so doctor can name `min_cpu_idle` instead.
     #[serde(skip_serializing)]
     pub load_per_cpu: Option<f64>,
@@ -689,6 +824,10 @@ pub struct Limits {
     pub min_free_gb: f64,
     pub worktree_budget_gb: f64,
     pub build_budget_gb: f64,
+    pub pipeline_cache_gb: f64,
+    pub pipeline_cache_idle_days: u64,
+    pub pipeline_keep_runs: u32,
+    pub pipeline_failed_keep_days: u64,
     pub sweep_remote: bool,
     pub stray_roots: Vec<String>,
     pub min_free_mem_gb: f64,
@@ -730,6 +869,7 @@ pub struct Limits {
     pub runtime_down_minutes: u64,
     pub pass_max_secs: u64,
     pub pass_idle_secs: u64,
+    pub drive_concurrency: usize,
     pub drive_passes_per_10m: u64,
     pub self_cpu_pct: f64,
     pub fetch_fresh_secs: u64,
@@ -751,6 +891,8 @@ pub struct Limits {
     pub notify_secs: u64,
     pub gate_check_minutes: u64,
     pub gate_check_max_minutes: u64,
+    pub done_slot_wait_minutes: u64,
+    pub done_slot_say_secs: u64,
     pub batch_settle_secs: u64,
     pub shed_read_millis: u64,
     pub acp_judge_secs: u64,
@@ -798,6 +940,13 @@ pub struct Limits {
     pub host_wait_minutes: u64,
     pub card_ttl_minutes: u64,
     pub stale_lock_minutes: u64,
+    pub backup_call_minutes: u64,
+    pub backup_quick_secs: u64,
+    pub backup_age_minutes: u64,
+    pub backup_restore_minutes: u64,
+    pub backup_vacuum_secs: u64,
+    pub mirror_call_secs: u64,
+    pub mirror_spare_secs: u64,
 }
 
 /// A `deny_commands` entry: a command word or command + subcommand prefix, bare or `{ cmd, why }`.
@@ -837,12 +986,17 @@ impl Default for Limits {
             ci_stuck_minutes: 30,
             ci_flaky_retries: 1,
             min_cpu_idle: 15.0,
+            cpu_window_minutes: 5,
             load_per_cpu: None,
             overload_minutes: 10,
             swapout_rate: 2000.0,
             min_free_gb: 10.0,
             worktree_budget_gb: 25.0,
             build_budget_gb: 20.0,
+            pipeline_cache_gb: 20.0,
+            pipeline_cache_idle_days: 7,
+            pipeline_keep_runs: 3,
+            pipeline_failed_keep_days: 7,
             sweep_remote: true,
             stray_roots: vec!["/tmp".into(), "$TMPDIR".into()],
             min_free_mem_gb: 2.0,
@@ -889,6 +1043,7 @@ impl Default for Limits {
             runtime_down_minutes: 30,
             pass_max_secs: 60,
             pass_idle_secs: 300,
+            drive_concurrency: 3,
             drive_passes_per_10m: 120,
             self_cpu_pct: 25.0,
             fetch_fresh_secs: 30,
@@ -910,6 +1065,8 @@ impl Default for Limits {
             notify_secs: 15,
             gate_check_minutes: 30,
             gate_check_max_minutes: 0,
+            done_slot_wait_minutes: 10,
+            done_slot_say_secs: 60,
             batch_settle_secs: 30,
             shed_read_millis: 300,
             acp_judge_secs: 30,
@@ -957,12 +1114,22 @@ impl Default for Limits {
             host_wait_minutes: 30,
             card_ttl_minutes: 15,
             stale_lock_minutes: 10,
+            backup_call_minutes: 30,
+            backup_quick_secs: 20,
+            backup_age_minutes: 10,
+            backup_restore_minutes: 30,
+            backup_vacuum_secs: 30,
+            mirror_call_secs: 120,
+            mirror_spare_secs: 15,
         }
     }
 }
 
+mod forge;
 mod limit_docs;
+mod release;
 pub use limit_docs::LIMIT_DOCS;
+pub use release::ReleaseKind;
 
 impl Limits {
     /// The built-in defaults, for a runner no loaded config put under its own.
@@ -1189,7 +1356,7 @@ impl Config {
         let c: Config = toml::from_str(text)?;
         if let Some((k, _)) = strings("", &toml::Value::Table(raw.clone()))
             .into_iter()
-            .find(|(k, v)| secret_like(v) && !(k.ends_with(".baseline") && Baseline::try_from(v.clone()).is_ok()))
+            .find(|(k, v)| secret_like(v) && !public(k, v))
         {
             return crate::gate::refused(
                 "SECRET_IN_CONFIG",
@@ -1221,7 +1388,7 @@ impl Config {
             bail!("fleet.{n}: `all` and `none` are reserved: a chat attaches to a repo, `all` or `none`");
         }
         orchestrator_ids(&c)?;
-        allow_ok(&raw, &c)?;
+        allow_ok(&raw, &c).and_then(|()| c.backup.as_ref().map_or(Ok(()), backup_ok))?;
         let ch = &c.chat;
         if let Some(h) = ch
             .harness
@@ -1259,13 +1426,15 @@ impl Config {
             f.respawn_per_pass.get_or_insert(c.limits.respawn_per_pass);
             f.ci_flaky_retries.get_or_insert(c.limits.ci_flaky_retries);
             f.merge_label = match f.merge_label.take().as_deref() {
-                None => Some("merge-ready".into()),
+                None => (f.forge == ForgeKind::Github).then(|| "merge-ready".into()),
                 Some("off") => None,
                 Some(l) => Some(l.into()),
             };
             (f.bad, f.pipeline, f.jobs) = (p.validate(name, &f.role), Some(p), jobs(name, &c.job, f)?);
         }
         for (name, f) in &mut c.fleet {
+            f.name.clone_from(name);
+            forge::check(name, f, c.hosts.values().any(|h| h.enabled && h.machine.is_some()))?;
             if let Some(r) = f.role.get("impl").filter(|_| !f.role.contains_key("orchestrator")) {
                 let r = Role {
                     profile: Some("lane-orchestrator".into()),
@@ -1423,6 +1592,43 @@ impl Config {
 }
 
 impl Fleet {
+    pub(crate) fn on_gh(&self) -> bool {
+        self.tracker == TrackerKind::Gh || self.forge == ForgeKind::Github
+    }
+
+    /// The fleet's issue tracker: GitHub's through `r`, or `local`'s rows in `ctx`'s state.db.
+    pub fn tracker<'a>(
+        &self,
+        ctx: &crate::Ctx,
+        r: &'a dyn crate::runner::Runner,
+    ) -> Box<dyn crate::tracker::Tracker + 'a> {
+        match self.tracker {
+            TrackerKind::Gh => Box::new(crate::tracker::gh::GhTracker::new(r, &self.repo)),
+            TrackerKind::Local => Box::new(crate::tracker::local::LocalTracker::new(
+                ctx,
+                &self.name,
+                self.issue_start.unwrap_or(1),
+            )),
+        }
+    }
+    /// The fleet's forge (PRs, checks, merges): GitHub's through `r`, or `local`'s bare repo and state.db rows.
+    pub fn forge<'a>(&self, ctx: &crate::Ctx, r: &'a dyn crate::runner::Runner) -> Box<dyn crate::forge::Forge + 'a> {
+        match self.forge {
+            ForgeKind::Github => Box::new(crate::forge::gh::GhForge::new(r, &self.repo, &self.integration)),
+            ForgeKind::Local => Box::new(crate::forge::local::LocalForge::new(ctx, r, self)),
+        }
+    }
+    /// A `local` forge's bare repo on the main host, `~` expanded.
+    pub fn forge_dir(&self) -> Option<PathBuf> {
+        (self.forge == ForgeKind::Local).then(|| expand(self.forge_path.as_deref().unwrap_or_default()))
+    }
+    /// The `origin` a lane's clone fetches and pushes on a `local` forge: `forge_path` on the main host, `forge_url` elsewhere.
+    pub fn forge_origin(&self, remote: bool) -> Option<String> {
+        if remote {
+            return self.forge_url.clone().filter(|_| self.forge == ForgeKind::Local);
+        }
+        self.forge_dir().map(|d| d.to_string_lossy().into_owned())
+    }
     /// `max_in_flight`, unset 8; `None` when `0` turns it off.
     pub fn in_flight_cap(&self) -> Option<usize> {
         Some(self.max_in_flight.unwrap_or(8)).filter(|&n| n > 0)

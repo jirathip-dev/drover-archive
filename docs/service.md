@@ -19,7 +19,7 @@ dependency, `tokio`, in its own crate (`crates/service`); every other crate stay
   fast step first sends three conditional REST reads (open PRs latest-updated first, Actions runs, integration's
   branch) with their last ETags, and when all three answer 304 (free of rate limit) it keeps the last query's
   result. It queries anyway 5 min after the last query, or while a PR's mergeability is still UNKNOWN.
-- **API v1** (the contract the board and the future cooee plugin use):
+- **API v1** (the contract the board and the MCP door use):
   - `GET /api/v1/health`: pid, version, busy jobs, heartbeat age.
   - `GET /api/v1/events?after=<seq>`: Server-Sent Events, the log after `seq` (the last 500), then each new event as
     it is logged; this host or a paired device's cookie only.
@@ -73,7 +73,6 @@ deferred with this decision; merge #519 as the service base." Not built here:
 - (a) lane state from the runtime's event stream: built in #529 (see Lane state above);
 - (b) batched GraphQL polling of GitHub with ETags: built in #530 (see GitHub above);
 - (c) one kept-open SSH connection per host and one GitHub client;
-- (d) the board served from memory with one live stream to each phone; the board still polls, and the future cooee
-  plugin is to use `/api/v1/events`;
+- (d) the board served from memory with one live stream to each phone; the board still polls;
 - (e) the week-long soak with flat memory and the measured latencies (board < 10 ms, push → review < 5 s,
   verdict → merge < 5 s).

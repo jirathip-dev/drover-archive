@@ -1,7 +1,8 @@
 use crate::config::{Config, Fleet};
 use crate::events::{append, emit, fold, last_spawn, working, Event, Json};
+use crate::forge::git::GitError;
 use crate::hosts::On;
-use crate::runner::{argv, json, Runner};
+use crate::runner::{argv, Runner};
 use crate::Ctx;
 use anyhow::{Context, Result};
 use serde_json::json;
@@ -42,16 +43,10 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
     let (Some(sp), branch) = (last_spawn(&events, &agent), crate::gate::branch_of(Some(&s), n)) else {
         return Ok(None);
     };
-    let fields = [
-        "pr",
-        "view",
-        &branch,
-        "-R",
-        &f.repo,
-        "--json",
-        "body,headRefOid,state,statusCheckRollup",
-    ];
-    let pr = json(r, "gh", &fields).unwrap_or_default();
+    let pr = f
+        .forge(ctx, r)
+        .pr_view(&branch, "body,headRefOid,state,statusCheckRollup")
+        .unwrap_or_default();
     let head = pr.at("headRefOid").as_str().unwrap_or_default().to_string();
     if head.is_empty() || pr.at("state") != "OPEN" || s.reviewed(&head) {
         return Ok(None);
@@ -77,6 +72,15 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
         let why = format!("push first: the worktree is at {at:.7}, the PR head is {head:.7}");
         return refuse(CODE, why);
     }
+    let base = format!("origin/{}", f.integration);
+    match lane_files(&on, Path::new(wt), (&base, &head)) {
+        Ok(None) => {}
+        Ok(Some(why)) => return refuse(CODE, format!("{why}, then `drover turn done` again")),
+        Err(e) => {
+            let why = format!("could not check the PR for lane files ({e}): retry `drover turn done`");
+            return crate::gate::refused(CODE, why);
+        }
+    }
     let failed = std::cell::RefCell::new(None);
     let read = |a: &[&str]| git(a).map_err(|e| failed.replace(Some(e))).ok();
     let subject = |c: &str| read(&["log", "-1", "--format=%s", c]);
@@ -86,6 +90,12 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
         if let Some(e) = failed.take() {
             return crate::gate::refused(CODE, e);
         }
+        let fix = format!("`drover pr edit {fleet} {n} --body-file <file>`");
+        let e = if f.forge_dir().is_some() {
+            e.replace("`gh pr edit --body`", &fix)
+        } else {
+            e
+        };
         return refuse("PR_BODY", e);
     }
     let legs = crate::gh::reds(&crate::gh::required(pr.at("statusCheckRollup"), &[]));
@@ -95,16 +105,36 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
         .collect();
     let k = (fleet, Some(n));
     let max = f.ci_flaky_retries.unwrap_or(cfg.limits.ci_flaky_retries);
-    crate::gh::retry(ctx, r, &mut std::io::sink(), k, &events, (&f.repo, &head, max), &legs).ok();
+    crate::gh::retry(
+        ctx,
+        &mut std::io::sink(),
+        k,
+        &events,
+        (f.forge(ctx, r).as_ref(), &head, max),
+        &legs,
+    )
+    .ok();
     let pr = crate::gatekeeper::Pr {
         head: &head,
         body: text,
     };
-    let heavy = match on.machine {
-        None => crate::heavy::Heavy::at(cfg, f, sp.str("host")),
-        Some(_) => crate::heavy::Heavy::default(),
+    let heavy = crate::heavy::Heavy {
+        first: true,
+        ..match on.machine {
+            None => crate::heavy::Heavy::at(cfg, f, sp.str("host")),
+            Some(_) => crate::heavy::Heavy::default(),
+        }
     };
-    let timed = crate::gate_clock::Clocked::new(&on, heavy.wait_minutes);
+    let main_host = || {
+        cfg.hosts
+            .iter()
+            .find(|(_, h)| h.machine.is_none())
+            .map(|(n, _)| n.as_str())
+    };
+    let host = sp.str("host").or_else(main_host).unwrap_or("this host");
+    let say = |l: &str| crate::stderr!("{l}");
+    let slots = crate::gate_clock::Slots::new(ctx.state.with_file_name("heavy"), host, &cfg.limits, &say);
+    let timed = crate::gate_clock::Clocked::new(&on, heavy.wait_minutes).with_slots(slots);
     let limit = crate::gate_clock::backstop(&cfg.limits, heavy.wait_minutes);
     let kept = f.done_checks.is_none() && crate::gatekeeper::kept(&on, Path::new(wt));
     let gates = if kept {
@@ -134,7 +164,10 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
             Err(e) => return refuse(CODE, format!("`{c}` cannot start: {e:#}")),
         };
         let what = match o.code {
-            124 => return refuse(CODE, format!("`{c}` {}", o.stderr.trim())),
+            124 => match timed.capped() {
+                Some(why) => return crate::gate::refused(CODE, format!("`{c}` {why}")),
+                None => return refuse(CODE, format!("`{c}` {}", o.stderr.trim())),
+            },
             126 | 127 => "cannot start".into(),
             x => format!("failed (exit {x})"),
         };
@@ -144,6 +177,28 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
         return refuse(CODE, format!("`{c}` {what}:\n{}", tail.join("\n")));
     }
     Ok(Some((head, None)))
+}
+
+pub(crate) fn lane_files(r: &dyn Runner, dir: &Path, (base, head): (&str, &str)) -> Result<Option<String>, GitError> {
+    let hits = crate::forge::git::added_since(r, dir, (base, head), &|p| crate::spawn::own_file(p).is_some())?;
+    if hits.is_empty() {
+        return Ok(None);
+    }
+    let named: Vec<String> = hits
+        .iter()
+        .map(|t| match &t.commit {
+            Some(c) => format!("`{}` (commit {c:.7})", t.path),
+            None => format!("`{}`", t.path),
+        })
+        .collect();
+    let paths: Vec<&str> = hits.iter().map(|t| t.path.as_str()).collect();
+    Ok(Some(format!(
+        "the PR commits lane files drover writes into every worktree, which never go in a commit (one can hold an \
+         MCP server's keys): {}. Fix: `git rm --cached {}`, commit, push; to keep them out of the next `git add -A`, \
+         add them to `$(git rev-parse --git-path info/exclude)`",
+        named.join(", "),
+        paths.join(" ")
+    )))
 }
 
 fn checks(f: &Fleet, on: &On, wt: &Path, kept: bool) -> Vec<String> {
@@ -265,7 +320,7 @@ pub(crate) fn ungated(
     let text = format!(
         "drover: {why}. No review starts until `drover turn done` passes at the pushed head: the PR body names it and has `## For humans`, the format and arch checks pass. Fix what it names, push, then `drover turn done` again."
     );
-    let sent = crate::drive::tell(r, ev, lane, &text).unwrap_or(false);
+    let sent = crate::drive::tell(ctx, r, ev, lane, &text).unwrap_or(false);
     writeln!(out, "{fleet} #{n} no passing turn done at {head:.7}: told")?;
     let d = json!({"agent": lane, "sha": head, "sent": sent});
     append(

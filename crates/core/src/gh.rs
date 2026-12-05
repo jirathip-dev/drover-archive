@@ -1,6 +1,7 @@
 use crate::config::{Config, Fleet};
 use crate::events::{Event, Json};
-use crate::runner::{json, ok, Runner};
+use crate::forge::{Forge, Rerun};
+use crate::runner::Runner;
 use crate::usage::load;
 use crate::Ctx;
 use anyhow::Result;
@@ -74,22 +75,11 @@ pub fn is_pr(v: &Value) -> bool {
 }
 
 /// The number of an issue, open or closed, titled exactly `title`.
-pub fn titled(cfg: &Config, r: &dyn Runner, fleet: &str, title: &str) -> Result<Option<u64>> {
-    let repo = &cfg.fleet(fleet)?.repo;
-    let search = format!("\"{title}\" in:title");
-    let a = [
-        "issue",
-        "list",
-        "-R",
-        repo,
-        "--state",
-        "all",
-        "--search",
-        &search,
-        "--json",
-        "number,title",
-    ];
-    let list = json(r, "gh", &a)?;
+pub fn titled(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, title: &str) -> Result<Option<u64>> {
+    let list = cfg
+        .fleet(fleet)?
+        .tracker(ctx, r)
+        .find_by_title(title, "all", "number,title", None)?;
     let hit = (list.as_array().into_iter().flatten())
         .find(|i| (i.at("title").as_str()).is_some_and(|t| t == title))
         .and_then(|i| i.at("number").as_u64());
@@ -124,12 +114,12 @@ pub fn spec(ctx: &Ctx, r: &dyn Runner, f: &Fleet, fleet: &str, issue: u64, refre
         if !refresh {
             return Ok(c);
         }
-        let u = json(r, "gh", &["issue", "view", &n, "-R", &f.repo, "--json", "updatedAt"])?;
+        let u = f.tracker(ctx, r).view(&n, "updatedAt")?;
         if !u.at("updatedAt").is_null() && u.at("updatedAt") == c.at("updatedAt") {
             return Ok(c);
         }
     }
-    let mut v = json(r, "gh", &["issue", "view", &n, "-R", &f.repo, "--json", SPEC_FIELDS])?;
+    let mut v = f.tracker(ctx, r).view(&n, SPEC_FIELDS)?;
     let comments = v.at("comments").as_array().cloned().unwrap_or_default();
     let amends: Vec<(String, String)> = comments.iter().filter_map(amendment).collect();
     if let Some((url, _)) = amends.last() {
@@ -140,62 +130,6 @@ pub fn spec(ctx: &Ctx, r: &dyn Runner, f: &Fleet, fleet: &str, issue: u64, refre
     }
     store(&p, &v)?;
     Ok(v)
-}
-
-const PRS_QUERY: &str = "query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){\
-pullRequests(states:OPEN,first:100,after:$endCursor){pageInfo{hasNextPage endCursor}nodes{number title body state \
-baseRefName headRefName headRefOid isDraft mergeable mergeStateStatus labels(first:50){nodes{name}} commits(last:1){nodes{\
-commit{statusCheckRollup{contexts(first:100){nodes{__typename ...on CheckRun{databaseId name status conclusion startedAt \
-completedAt detailsUrl} ...on StatusContext{context state targetUrl}}}}}}}}}}}";
-const PRS_JQ: &str = ".data.repository.pullRequests.nodes[] | .labels = .labels.nodes | .statusCheckRollup = \
-[.commits.nodes[0].commit.statusCheckRollup.contexts.nodes[]?] | del(.commits)";
-
-fn probes(f: &Fleet) -> [String; 3] {
-    let r = &f.repo;
-    [
-        format!("repos/{r}/pulls?state=open&sort=updated&direction=desc&per_page=100"),
-        format!("repos/{r}/actions/runs?per_page=50"),
-        format!("repos/{r}/branches/{}", f.integration),
-    ]
-}
-
-fn unchanged(r: &dyn Runner, f: &Fleet, etags: &mut Vec<Value>) -> bool {
-    let tag = |l: &str| {
-        Some(json!(l
-            .split_once(':')
-            .filter(|(k, _)| k.eq_ignore_ascii_case("etag"))?
-            .1
-            .trim()))
-    };
-    let mut new = vec![];
-    for (i, path) in probes(f).iter().enumerate() {
-        let old = etags.get(i).and_then(Value::as_str).unwrap_or_default();
-        let h = format!("If-None-Match: {old}");
-        let a: &[&str] = if old.is_empty() {
-            &["api", "-i", path]
-        } else {
-            &["api", "-i", "-H", &h, path]
-        };
-        let out = r
-            .run("gh", &crate::runner::argv(a))
-            .map(|o| o.stdout)
-            .unwrap_or_default();
-        let mut lines = out.lines();
-        let hit = !old.is_empty() && lines.next().is_some_and(|l| l.split(' ').nth(1) == Some("304"));
-        new.push(if hit {
-            json!(old)
-        } else {
-            lines.take_while(|l| !l.trim().is_empty()).find_map(tag).into()
-        });
-    }
-    let same = new
-        .iter()
-        .zip(etags.iter())
-        .filter(|(a, b)| a == b && !a.is_null())
-        .count()
-        == 3;
-    *etags = new;
-    same
 }
 
 const PROBE_MAX: u64 = 300;
@@ -220,7 +154,7 @@ pub fn snapshot(ctx: &Ctx, r: &dyn Runner, f: &Fleet, fleet: &str, now: u64) -> 
     }
     READS.set(READS.get() + 1);
     let old = load::<Value>(&p).unwrap_or_default();
-    let mut c = if fresh(&old, now) {
+    let mut c = if fresh(&old, now) && f.forge_dir().is_none() {
         old
     } else {
         let mut etags = old.at("etags").as_array().cloned().unwrap_or_default();
@@ -232,24 +166,15 @@ pub fn snapshot(ctx: &Ctx, r: &dyn Runner, f: &Fleet, fleet: &str, now: u64) -> 
         let age = now.saturating_sub(at);
         let on = || Config::load(&ctx.config).is_ok_and(|c| crate::webhook::secrets(&c).is_ok_and(|s| !s.is_empty()));
         let hooked = || settled && age < CATCHUP.get() && on();
-        let same = PROBE.get() && (hooked() || unchanged(r, f, &mut etags) && settled && age < PROBE_MAX);
+        let same = PROBE.get() && (hooked() || f.forge(ctx, r).unchanged(&mut etags) && settled && age < PROBE_MAX);
         let c = if same {
             json!({"ts": now, "at": at, "prs": old.at("prs"), "etags": etags})
         } else {
-            let (owner, name) = f.repo.split_once('/').unwrap_or_default();
-            let v = [
-                format!("owner={owner}"),
-                format!("name={name}"),
-                format!("query={PRS_QUERY}"),
-            ];
-            let a = [
-                &["api", "graphql", "--paginate", "--jq", PRS_JQ][..],
-                &["-f", &v[0], "-f", &v[1], "-f", &v[2]],
-            ];
-            match ok(r, "gh", &a.concat()) {
-                Ok(out) => {
-                    let prs = out.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok());
-                    let by = prs.map(|v| (v.at("headRefName").as_str().unwrap_or_default().to_string(), v));
+            match f.forge(ctx, r).open_prs() {
+                Ok(prs) => {
+                    let by = prs
+                        .into_iter()
+                        .map(|v| (v.at("headRefName").as_str().unwrap_or_default().to_string(), v));
                     let prs = by.collect::<serde_json::Map<_, _>>();
                     json!({"ts": now, "at": now, "prs": prs, "etags": etags})
                 }
@@ -295,29 +220,12 @@ pub fn fingerprint(prs: &Value) -> String {
     crate::devices::sha256(Value::from(v).to_string().as_bytes())
 }
 
-const ISSUES_QUERY: &str = "query($owner:String!,$name:String!,$since:DateTime,$endCursor:String){repository(owner:$owner,\
-name:$name){issues(states:STATES,filterBy:{since:$since},first:100,after:$endCursor){pageInfo{hasNextPage endCursor}nodes{\
-number title state body createdAt updatedAt labels(first:20){nodes{name}} timelineItems(itemTypes:[CROSS_REFERENCED_EVENT],\
-first:20){nodes{...on CrossReferencedEvent{source{...on PullRequest{state}}}}}}}}}";
-const ISSUES_JQ: &str =
-    ".data.repository.issues.nodes[] | {number, title, state, created: .createdAt, updated: .updatedAt, \
-labels: [.labels.nodes[].name], ac: (.body | test(\"acceptance criteria|(^|\\\\n)#+ *ac *(\\\\n|$)\"; \"i\")), \
-pr: any(.timelineItems.nodes[].source.state?; . == \"MERGED\" or . == \"CLOSED\")}";
-
 /// The repo's open issues (the backlog) in `backlog-<fleet>-0.json`, one GraphQL read: all open ones, then those updated since (a closed one drops out); `ac`: has acceptance criteria, `pr`: a merged/closed PR mentions it.
 pub fn backlog(ctx: &Ctx, r: &dyn Runner, f: &Fleet, fleet: &str) -> Result<()> {
     let p = cache_path(ctx, "backlog", fleet, 0);
     let mut c = load::<Value>(&p).unwrap_or_else(|| json!({"issues": {}}));
-    let since = c.at("since").as_str().map(|s| format!("since={s}"));
-    let q = ISSUES_QUERY.replace("STATES", if since.is_some() { "[OPEN,CLOSED]" } else { "OPEN" });
-    let (owner, name) = f.repo.split_once('/').unwrap_or_default();
-    let v = [format!("owner={owner}"), format!("name={name}"), format!("query={q}")];
-    let mut a = ["api", "graphql", "--paginate", "--jq", ISSUES_JQ]
-        .map(String::from)
-        .to_vec();
-    a.extend(v.into_iter().chain(since).flat_map(|x| ["-f".into(), x]));
-    let out = ok(r, "gh", &a)?;
-    for i in out.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
+    let read = f.tracker(ctx, r).backlog(c.at("since").as_str())?;
+    for i in read {
         c.put("since", json!(c.at("since").as_str().max(i.at("updated").as_str())));
         let n = i.at("number").to_string();
         let m = c.get_mut("issues").and_then(Value::as_object_mut);
@@ -332,6 +240,11 @@ pub fn backlog(ctx: &Ctx, r: &dyn Runner, f: &Fleet, fleet: &str) -> Result<()> 
 /// The PR for `branch` as of `now`, from the fleet's snapshot; Null when there is none. a PR that left the open set, or one fleet just changed (`forget_pr`), is read alone (`gh pr view`).
 pub fn pr(ctx: &Ctx, r: &dyn Runner, f: &Fleet, (fleet, issue): (&str, u64), branch: &str, now: u64) -> Result<Value> {
     let p = cache_path(ctx, "pr", fleet, issue);
+    if f.forge_dir().is_some() {
+        let pr = f.forge(ctx, r).pr_view(branch, PR_FIELDS).unwrap_or_default();
+        store(&p, &json!({"ts": now, "branch": branch, "pr": pr}))?;
+        return Ok(pr);
+    }
     let c = load::<Value>(&p).filter(|c| c["branch"] == branch);
     if let Some(c) = c.as_ref().filter(|c| fresh(c, now)) {
         return Ok(c["pr"].clone());
@@ -341,7 +254,7 @@ pub fn pr(ctx: &Ctx, r: &dyn Runner, f: &Fleet, (fleet, issue): (&str, u64), bra
     let pr = match open.as_ref().and_then(|o| o.get(branch)) {
         Some(v) => v.clone(),
         None if forgot || old.at("state") == "OPEN" || old.is_null() && !FORCE.get() => {
-            json(r, "gh", &["pr", "view", branch, "-R", &f.repo, "--json", PR_FIELDS]).unwrap_or_default()
+            f.forge(ctx, r).pr_view(branch, PR_FIELDS).unwrap_or_default()
         }
         None => old,
     };
@@ -360,10 +273,11 @@ pub fn run(ctx: &Ctx, r: &dyn Runner, f: &Fleet, (fleet, issue): (&str, u64), br
     if FORCE.get() || load::<Value>(&p).is_some_and(|c| fresh(&c, now)) {
         return;
     }
-    let a = [
-        "run", "list", "-R", &f.repo, "--branch", branch, "--limit", "1", "--json", "url",
-    ];
-    let url = json(r, "gh", &a).ok().map(|v| v.at(0).at("url").clone());
+    let url = f
+        .forge(ctx, r)
+        .branch_run(branch)
+        .ok()
+        .map(|v| v.at(0).at("url").clone());
     store(&p, &json!({"ts": now, "url": url})).ok();
 }
 
@@ -384,14 +298,7 @@ pub fn closed(ctx: &Ctx, r: &dyn Runner, f: &Fleet, fleet: &str, issues: &[u64],
     let c = if let Some(c) = cached {
         c
     } else {
-        let (owner, name) = f.repo.split_once('/').unwrap_or_default();
-        let each: String = issues
-            .iter()
-            .map(|n| format!("i{n}:issueOrPullRequest(number:{n}){{__typename ...on Issue{{state}}}}"))
-            .collect();
-        let q = format!("query=query($owner:String!,$name:String!){{repository(owner:$owner,name:$name){{{each}}}}}");
-        let (o, n) = (format!("owner={owner}"), format!("name={name}"));
-        let v = json(r, "gh", &["api", "graphql", "-f", &o, "-f", &n, "-f", &q])?;
+        let v = f.tracker(ctx, r).closed(issues)?;
         let repo = v.at("data").at("repository");
         let at = |n: &&u64| repo.at(format!("i{n}"));
         let prs: Vec<_> = issues
@@ -420,9 +327,7 @@ pub fn diff_names(
     let files = if let Some(c) = load::<Value>(&p).filter(|c| c["head"] == head) {
         c.at("files").clone()
     } else {
-        let jq = r#".[] | [.filename, .previous_filename // empty] | join("\t")"#;
-        let path = format!("repos/{}/pulls/{num}/files", f.repo);
-        let mut out = ok(r, "gh", &["api", &path, "--paginate", "--jq", jq])?;
+        let mut out = f.forge(ctx, r).pr_files(num)?;
         if out.lines().filter(|l| !l.trim().is_empty()).count() >= 3000 {
             let (dir, range) = (f.local_path(), format!("origin/{}...{head}", f.integration));
             crate::clone::fetch_branches(ctx, r, &dir)?;
@@ -464,13 +369,7 @@ pub fn update_ready(ctx: &Ctx, r: Option<&dyn Runner>, f: &Fleet, fleet: &str) -
     let p = cache_path(ctx, "strict", fleet, 0);
     let c = load::<Value>(&p).filter(|c| r.is_none() || ctx.now < c["ts"].as_u64().unwrap_or(0) + 3600);
     let strict = || {
-        let read = |path: &str, jq: &str| ok(r?, "gh", &["api", &format!("repos/{}/{path}", f.repo), "--jq", jq]).ok();
-        let rule =
-            ".[] | select(.type == \"required_status_checks\") | .parameters.strict_required_status_checks_policy";
-        let b = &f.integration;
-        let s = (read(&format!("rules/branches/{b}"), rule).filter(|o| !o.trim().is_empty()))
-            .or_else(|| read(&format!("branches/{b}/protection"), ".required_status_checks.strict"))
-            .is_some_and(|o| o.trim() == "true");
+        let s = r.is_some_and(|r| f.forge(ctx, r).strict(&f.integration));
         r.and_then(|_| store(&p, &json!({"ts": ctx.now, "strict": s})).ok());
         s
     };
@@ -488,22 +387,21 @@ pub fn label_fix(f: &Fleet, label: &str) -> String {
 }
 
 /// Whether label `label` exists in fleet `f`'s repo (GitHub label names ignore case).
-pub fn label_exists(r: &dyn Runner, f: &Fleet, label: &str) -> Result<bool> {
-    let args = [
-        "label", "list", "--repo", &f.repo, "--search", label, "--json", "name", "--limit", "100",
-    ];
-    let v = json(r, "gh", &args)?;
+pub fn label_exists(ctx: &Ctx, r: &dyn Runner, f: &Fleet, label: &str) -> Result<bool> {
+    let v = f.forge(ctx, r).labels(label)?;
     let same = |l: &Value| l["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(label));
     Ok(v.as_array().into_iter().flatten().any(same))
 }
 
 /// `setup`'s row for fleet `f`'s `merge_label`: `= already` when it exists, else made (`✓`) or `✗ … → fix`.
-pub fn ensure_label(r: &dyn Runner, f: &Fleet, label: &str) -> String {
+pub fn ensure_label(ctx: &Ctx, r: &dyn Runner, f: &Fleet, label: &str) -> String {
     let (what, fix) = (format!("label {label} in {}", f.repo), label_fix(f, label));
-    let create = ["label", "create", label, "--repo", &f.repo, "--force"];
-    match label_exists(r, f, label) {
+    match label_exists(ctx, r, f, label) {
         Ok(true) => format!("= already {what}"),
-        Ok(false) => ok(r, "gh", &create).map_or_else(|e| format!("✗ {what}: {e:#} → {fix}"), |_| format!("✓ {what}")),
+        Ok(false) => f
+            .forge(ctx, r)
+            .label_create(label)
+            .map_or_else(|e| format!("✗ {what}: {e:#} → {fix}"), |()| format!("✓ {what}")),
         Err(e) => format!("✗ {what}: {e:#} → {fix}"),
     }
 }
@@ -673,13 +571,12 @@ pub fn missing(x: &Ctx, r: Option<&dyn Runner>, c: &Config, k: (&str, u64), e: &
     let labelled = f.merge_label.as_deref().is_none_or(|l| has_label(pr, l));
     (labelled && unstarted(x.now, g, k, e, pr)).then_some(())?;
     let p = cache_path(x, "runs", fleet, issue);
-    let api = format!("repos/{}/actions/runs", f.repo);
     let c = load::<Value>(&p).filter(|c| c["head"] == head);
     let broken = match r.filter(|_| c.as_ref().is_none_or(|c| c["broken"].is_null() && !fresh(c, x.now))) {
         Some(r) => {
-            let jq = ".workflow_runs[] | select(.conclusion==\"failure\") | \"\\(.id) \\(.path|split(\"/\")|last)\"";
-            let runs = ok(r, "gh", &["api", &format!("{api}?head_sha={head}"), "--jq", jq]).unwrap_or_default();
-            let zero = |id: &str| ok(r, "gh", &["api", &format!("{api}/{id}/jobs"), "--jq", ".total_count"]);
+            let forge = f.forge(x, r);
+            let runs = forge.failed_runs(head).unwrap_or_default();
+            let zero = |id: &str| forge.job_count(id);
             let mut b = runs.lines().filter_map(|l| l.split_once(' '));
             let b = b.find(|(id, _)| zero(id).is_ok_and(|n| n.trim() == "0"));
             store(&p, &json!({"ts": x.now, "head": head, "broken": b.map(|b| b.1)})).ok();
@@ -743,8 +640,7 @@ pub fn unstick(
         let (Some(job), Some(run)) = (ch["databaseId"].as_u64(), run) else {
             continue;
         };
-        let api = format!("repos/{}/actions/runs/{run}", f.repo);
-        let st = ok(r, "gh", &["api", &api, "--jq", ".status + \" \" + .updated_at"]).unwrap_or_default();
+        let st = f.forge(x, r).run_status(run).unwrap_or_default();
         if !st
             .trim()
             .split_once(' ')
@@ -759,7 +655,7 @@ pub fn unstick(
                 .any(|e| e.is(k, fleet, n) && e.str("sha") == Some(head) && e.str("check") == Some(name))
         };
         if !seen("ci-rerun") {
-            ok(r, "gh", &["run", "rerun", "--job", &job.to_string(), "-R", &f.repo])?;
+            f.forge(x, r).rerun(&job.to_string(), Rerun::Job)?;
             writeln!(
                 out,
                 "{fleet} #{n} ci-rerun: check `{name}` pending after its run completed"
@@ -787,6 +683,8 @@ pub struct Red {
     pub name: String,
     pub run: Option<String>,
     pub done: Option<u64>,
+    /// A local forge's check: its log file (`detailsUrl`).
+    pub log: Option<String>,
 }
 
 /// The failed checks of a rollup.
@@ -797,6 +695,9 @@ pub fn reds(checks: &Value) -> Vec<Red> {
             name: check_name(c).into(),
             run: run_of(c),
             done: c["completedAt"].as_str().and_then(crate::usage::epoch),
+            log: (c["workflowName"] == "local")
+                .then(|| c["detailsUrl"].as_str().map(String::from))
+                .flatten(),
         })
         .collect()
 }
@@ -814,11 +715,10 @@ fn reruns<'a>(ev: &'a [Event], (fleet, n): (&'a str, Option<u64>), head: &'a str
 /// Re-runs the failed jobs of `reds` at `head`, at most `max` times a check (`ci-rerun`, why failed). None: wait for a re-run's result; else the red is final, with the checks that failed again after their re-run.
 pub fn retry(
     x: &Ctx,
-    r: &dyn Runner,
     out: &mut dyn Write,
     k: (&str, Option<u64>),
     ev: &[Event],
-    (repo, head, max): (&str, &str, u32),
+    (forge, head, max): (&dyn Forge, &str, u32),
     reds: &[Red],
 ) -> Result<Option<Vec<String>>> {
     let (mut due, mut waiting, mut twice) = (Vec::new(), false, Vec::new());
@@ -846,7 +746,7 @@ pub fn retry(
     runs.sort_unstable();
     runs.dedup();
     for run in &runs {
-        ok(r, "gh", &["run", "rerun", run, "--failed", "-R", repo])?;
+        forge.rerun(run, Rerun::Flaky)?;
     }
     let checks: Vec<&str> = due.iter().map(|d| d.1).collect();
     let (fleet, n) = k;
@@ -903,9 +803,8 @@ pub fn cancelled(
     let mut runs: Vec<String> = gone.iter().filter_map(|c| run_of(c)).collect();
     runs.sort_unstable();
     runs.dedup();
-    let api = format!("repos/{}/actions/runs?head_sha={head}", f.repo);
-    let jq = ".workflow_runs[] | \"\\(.id) \\(.workflow_id) \\(.status)\"";
-    let Ok(all) = ok(r, "gh", &["api", &api, "--jq", jq]) else {
+    let forge = f.forge(x, r);
+    let Ok(all) = forge.head_runs(head) else {
         return Ok(false);
     };
     let all: Vec<Vec<&str>> = all.lines().map(|l| l.split_whitespace().collect()).collect();
@@ -930,7 +829,7 @@ pub fn cancelled(
         return Ok(gone.iter().any(|c| after(&c)));
     }
     for run in &runs {
-        ok(r, "gh", &["run", "rerun", run, "-R", &f.repo])?;
+        forge.rerun(run, Rerun::All)?;
     }
     let names: Vec<&str> = gone.iter().map(|c| check_name(c)).collect();
     writeln!(
@@ -956,11 +855,11 @@ pub fn final_red(
     let head = pr["headRefOid"].as_str().unwrap_or_default();
     let reds = reds(&required(&pr["statusCheckRollup"], f.checks(pr)));
     let max = f.ci_flaky_retries.unwrap_or(c.limits.ci_flaky_retries);
-    retry(x, r, out, (fleet, Some(n)), ev, (&f.repo, head, max), &reds)
+    retry(x, out, (fleet, Some(n)), ev, (f.forge(x, r).as_ref(), head, max), &reds)
 }
 
 /// The CI FAIL verdict's body: each failed check with its failed log's tail, the checks red again after their re-run.
-pub fn findings(r: &dyn Runner, f: &Fleet, pr: &Value, head: &str, twice: &[String]) -> String {
+pub fn findings(ctx: &Ctx, r: &dyn Runner, f: &Fleet, pr: &Value, head: &str, twice: &[String]) -> String {
     let checks = required(&pr["statusCheckRollup"], &f.required_checks);
     let mut what = not_green(&checks).unwrap_or_else(|| "a check failed".into());
     if !twice.is_empty() {
@@ -972,15 +871,26 @@ pub fn findings(r: &dyn Runner, f: &Fleet, pr: &Value, head: &str, twice: &[Stri
             name: "CI".into(),
             run: None,
             done: None,
+            log: None,
         });
     }
     let mut logs: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
     let mut body = format!("FAIL\n\nCI is red at {head}: {what}.\n\n");
     for c in &reds {
+        if let Some(path) = &c.log {
+            let tail = crate::forge::checks::tail(path).filter(|t| !t.trim().is_empty());
+            body += &format!(
+                "- blocking [ci] {}: red at {head:.7}\n  Proof: run\n  ```\n  tail -n {} {path}\n  ```\n```\n{}\n```\n",
+                c.name,
+                crate::forge::checks::TAIL_LINES,
+                tail.as_deref().unwrap_or("(no log)")
+            );
+            continue;
+        }
         let run = c.run.as_deref().unwrap_or_default();
         let log = logs.entry(run.to_string()).or_insert_with(|| {
             (!run.is_empty())
-                .then(|| ok(r, "gh", &["run", "view", run, "-R", &f.repo, "--log-failed"]).ok())
+                .then(|| f.forge(ctx, r).run_log(run).ok())
                 .flatten()
                 .unwrap_or_default()
         });

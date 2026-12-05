@@ -1,4 +1,4 @@
-use crate::config::{Config, Fleet};
+use crate::config::{Config, Fleet, ForgeKind};
 use crate::events::{age, fold, last_spawn, open_asks, Event, IssueState, Json};
 use crate::promise::Say;
 pub use crate::promise::SLOT;
@@ -266,8 +266,7 @@ fn said_done(
         .filter(|l| Some(*l) == lane)
         .and_then(|l| last_spawn(mine, l));
     let written = sp.filter(|_| !agents.iter().any(mid_turn)).and_then(|sp| {
-        let since = sp.data.get("since").and_then(Value::as_u64).unwrap_or(sp.ts);
-        let v = view?.worktree(sp)?.verdict.as_ref().filter(|v| v.mtime > since)?;
+        let v = view?.worktree(sp)?.verdict.as_ref().filter(|v| v.since(sp))?;
         let word = v.text.lines().next().unwrap_or_default().trim();
         matches!(word, "PASS" | "FAIL" | "FAIL (form-only)").then(|| reviewed_head(&v.text))?
     });
@@ -661,8 +660,8 @@ fn waits(
         }
         "ready" if gh::ci(&checks) == "green" => {
             let skip = |k: &str| events.iter().any(|e| e.is(k, f, n) && e.str("sha") == Some(pushed));
-            let fast = pr["landing"] == "fast-first";
-            let unlabelled = (fc.merge_label.as_deref()).filter(|l| !fast && !gh::has_label(pr, l));
+            let gated = pr["landing"] != "fast-first" && fc.forge == ForgeKind::Github;
+            let unlabelled = (fc.merge_label.as_deref()).filter(|l| gated && !gh::has_label(pr, l));
             let what = if pr["isDraft"] == true {
                 return w(
                     "drive",
@@ -844,7 +843,8 @@ pub fn scan_where(
     let listed = view.as_ref().map(crate::link::view::View::sessions).unwrap_or_default();
     let busy = |l: &str| agents.iter().any(|a| a.name == l && a.busy());
     let hung = crate::roots::hung_now(events);
-    let (probed, starts) = (std::cell::OnceCell::new(), crate::starts::line(cfg, events, ctx.now));
+    let (probed, plan) = (std::cell::OnceCell::new(), std::cell::OnceCell::new());
+    let plan = || plan.get_or_init(|| crate::starts::plan(ctx, cfg, events, &crate::starts::leased(ctx, events), None));
     let mine = |st: &crate::events::States| {
         st.values()
             .filter(|s| cfg.fleet.contains_key(&s.fleet) && !s.settled() && keep(s))
@@ -934,14 +934,13 @@ pub fn scan_where(
         let path = spawn
             .and_then(|e| e.str("worktree"))
             .map(|wt| format!("{wt}/verdict.md"));
-        let since = spawn.map_or(0, |e| e.data.get("since").and_then(Value::as_u64).unwrap_or(e.ts));
         let kept = spawn.and_then(|sp| {
             mine.iter()
                 .rfind(|e| e.is("verdict", &s.fleet, s.issue) && e.ts >= sp.ts)
         });
         let text = (wt(spawn.filter(|_| kept.is_none())))
             .and_then(|w| w.verdict.as_ref())
-            .filter(|v| v.mtime > since)
+            .filter(|v| spawn.is_some_and(|sp| v.since(sp)))
             .map(|v| v.text.clone());
         let word = text
             .as_deref()
@@ -1079,12 +1078,9 @@ pub fn scan_where(
         let gone = || gh::missing(ctx, live.then_some(r), cfg, (&s.fleet, s.issue), mine, &pr);
         let m = w.what.starts_with("PASS · CI running").then(gone).flatten();
         w.what = m.map_or(w.what, |m| format!("PASS · {m}"));
-        if let Some(l) = f
-            .merge_label
-            .as_deref()
-            .filter(|l| w.who == "ci" && !gh::has_label(&pr, l))
-        {
-            w.what = format!("PASS, PR lacks label `{l}`, so the full CI has not run");
+        if w.who == "ci" {
+            let passed = crate::gate::passed(mine, &s, pushed, false);
+            w.what = unlabelled(&pr, f, &branch, passed).unwrap_or(w.what);
         }
         if pr.at("isDraft") == true && w.what.starts_with("PASS") && !w.what.ends_with(DRAFT) {
             (w.what, w.promise) = (format!("PASS · {DRAFT}"), None);
@@ -1110,10 +1106,7 @@ pub fn scan_where(
                 None => format!("{} · {h}", w.what),
             };
         }
-        if let Some((_, at)) = spawn
-            .then(|| crate::starts::place(&starts, (&s.fleet, s.issue)))
-            .flatten()
-        {
+        if let Some((_, at)) = spawn.then(|| plan().place(&s.fleet, s.issue)).flatten() {
             w.what += &format!(" · {at}");
         }
         let pass = w.what.starts_with("PASS · ");
@@ -1165,7 +1158,46 @@ pub fn scan_where(
     for (ahead, (_, w)) in ahead.enumerate().filter(|(n, (_, w))| *n > 0 && held(w)) {
         w.say(&Say::ReviewsAhead(ahead));
     }
-    out
+    orphaned(ctx, cfg, (events, agents), out)
+}
+
+fn orphaned(
+    ctx: &Ctx,
+    cfg: &Config,
+    (events, agents): (&[Event], &[Session]),
+    mut rows: Vec<(IssueState, Waiting)>,
+) -> Vec<(IssueState, Waiting)> {
+    let all = crate::session::Sessions::of(agents.iter().cloned());
+    let lone = crate::lanes::orphans(ctx, cfg, events, &all);
+    for (s, w) in rows.iter_mut().filter(|(s, _)| s.state == "queued") {
+        let mine =
+            |o: &&Session| crate::lanes::whose(cfg, o).is_some_and(|x| (x.0, x.1) == (s.fleet.as_str(), Some(s.issue)));
+        let Some(o) = lone.iter().copied().find(mine) else {
+            continue;
+        };
+        let role = crate::lanes::whose(cfg, o).and_then(|x| x.2);
+        let role = role
+            .or(cfg.fleet.get(&s.fleet).map(|f| f.flow().start()))
+            .unwrap_or_default();
+        w.say(&Say::Drive {
+            reason: format!("failed start: orphan terminal {}", o.name),
+            step: "adopt it or start again".into(),
+        });
+        (w.who, w.next_cmd) = (
+            "drive",
+            Some(format!("drover spawn {} {} {role} --supersede", s.fleet, s.issue)),
+        );
+    }
+    rows
+}
+
+fn unlabelled(pr: &Value, f: &Fleet, branch: &str, passed: bool) -> Option<String> {
+    if pr.at("state") != "OPEN" {
+        return Some(format!("PASS, no PR for branch {branch}"));
+    }
+    let github = f.forge == ForgeKind::Github && passed;
+    let label = f.merge_label.as_deref().filter(|l| github && !gh::has_label(pr, l))?;
+    Some(format!("PASS, PR lacks label `{label}`, so the full CI has not run"))
 }
 
 fn notes(now: u64, cfg: &Config, ev: &[Event], (s, sp): (&IssueState, Option<&Event>), w: &Waiting) -> String {

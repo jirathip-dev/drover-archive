@@ -1,7 +1,7 @@
 use crate::config::Config;
 use crate::events::{append, Event, IssueState, Json};
 use crate::gh::{cache_path, cached_pr, store};
-use crate::runner::{ok, Runner};
+use crate::runner::Runner;
 use crate::usage::load;
 use crate::Ctx;
 use anyhow::Result;
@@ -24,25 +24,10 @@ fn link(cfg: &Config, issue: u64) -> Option<String> {
     ))
 }
 
-fn send(r: &dyn Runner, repo: &str, w: &Value) -> Result<()> {
+fn send(forge: &dyn crate::forge::Forge, w: &Value) -> Result<()> {
     let s = |k: &str| w.at(k).as_str().unwrap_or_default();
     let desc: String = s("description").chars().take(140).collect();
-    let mut a = vec![
-        "api".to_string(),
-        "-X".into(),
-        "POST".into(),
-        format!("repos/{repo}/statuses/{}", s("sha")),
-        "-f".into(),
-        format!("state={}", s("state")),
-        "-f".into(),
-        format!("context={}", s("context")),
-        "-f".into(),
-        format!("description={desc}"),
-    ];
-    if let Some(u) = w.at("url").as_str() {
-        a.extend(["-f".into(), format!("target_url={u}")]);
-    }
-    ok(r, "gh", &a).map(|_| ())
+    forge.set_status(s("sha"), (s("state"), s("context"), &desc), w.at("url").as_str())
 }
 
 fn put(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, all): (&str, &mut Value), mut w: Value) -> Result<()> {
@@ -52,7 +37,7 @@ fn put(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, all): (&str, &mut Value)
         w.at("context").as_str().unwrap_or_default()
     );
     let failing = all.at(&key).at("error").is_string();
-    if let Err(e) = send(r, &cfg.fleet(fleet)?.repo, &w) {
+    if let Err(e) = send(cfg.fleet(fleet)?.forge(ctx, r).as_ref(), &w) {
         let err = format!("{e:#}");
         w.put("error", json!(err));
         if !failing {

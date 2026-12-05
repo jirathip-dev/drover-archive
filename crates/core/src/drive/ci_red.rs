@@ -22,9 +22,9 @@ pub(super) fn ci_red(
     let file = state_dir(ctx).join(format!("ci-{fleet}-{n}.md"));
     let body = match gone {
         Some(m) => format!("FAIL\n\n{m} at {head}: no checks; fix the workflow.\n"),
-        None if pushed => gh::findings(r, f, pr, head, &[]),
+        None if pushed => gh::findings(ctx, r, f, pr, head, &[]),
         None => match gh::final_red(ctx, cfg, r, out, (fleet, s.issue), events, pr)? {
-            Some(twice) => gh::findings(r, f, pr, head, &twice),
+            Some(twice) => gh::findings(ctx, r, f, pr, head, &twice),
             None => return Ok(()),
         },
     };

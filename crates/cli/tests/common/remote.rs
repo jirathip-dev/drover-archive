@@ -75,6 +75,9 @@ impl<R: Runner> Acp<'_, R> {
 }
 
 impl<R: Runner> Runner for Acp<'_, R> {
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        self.r.cpu_ticks()
+    }
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
         self.or_acp(prog, args, self.r.run(prog, args))
     }

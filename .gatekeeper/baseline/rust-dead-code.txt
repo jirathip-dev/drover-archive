@@ -26,7 +26,6 @@ crates/core/src/check.rs: pub fn unhog: no other crate names it
 crates/core/src/check.rs: pub fn worktree_gb: no other crate names it
 crates/core/src/check.rs: pub fn worktree_why: no other crate names it
 crates/core/src/check/sweep.rs: pub fn drop_scratch: no other crate names it
-crates/core/src/cli.rs: pub fn usage_doc: no other crate names it
 crates/core/src/cli.rs: pub fn write_stderr: no other crate names it
 crates/core/src/clock.rs: pub fn end_in: no other crate names it
 crates/core/src/clock.rs: pub fn nanos: no other crate names it
@@ -145,7 +144,6 @@ crates/core/src/lib.rs: pub fn answer_typed: no other crate names it
 crates/core/src/lib.rs: pub fn orchestrator_extend: no other crate names it
 crates/core/src/limit.rs: pub const CONTINUE: no other crate names it
 crates/core/src/link/view.rs: pub fn last_word: no other crate names it
-crates/core/src/orchestrator.rs: pub const DEFAULT: no other crate names it
 crates/core/src/orchestrator.rs: pub fn account_moved: no other crate names it
 crates/core/src/orchestrator.rs: pub fn actor: no other crate names it
 crates/core/src/orchestrator.rs: pub fn fleet_of: no other crate names it
@@ -171,7 +169,6 @@ crates/core/src/propose.rs: pub fn open_rollout: no other crate names it
 crates/core/src/propose.rs: pub fn rollout_rows: no other crate names it
 crates/core/src/propose.rs: pub fn rollouts: no other crate names it
 crates/core/src/providers/claude.rs: pub const LOCAL_DIR: no other crate names it
-crates/core/src/providers/claude.rs: pub const LOCAL_FILES: no other crate names it
 crates/core/src/providers/claude.rs: pub fn remove_tmp: no other crate names it
 crates/core/src/providers/claude.rs: pub static PROVIDER: no other crate names it
 crates/core/src/providers/fake.rs: pub static PROVIDER: no other crate names it
@@ -192,21 +189,18 @@ crates/core/src/queue.rs: pub fn needs_of: no other crate names it
 crates/core/src/queue.rs: pub fn nums: no other crate names it
 crates/core/src/queue.rs: pub fn occupies: no other crate names it
 crates/core/src/queue.rs: pub fn serials: no other crate names it
-crates/core/src/queue.rs: pub fn total_full: no other crate names it
 crates/core/src/release.rs: pub fn install_lines: no other crate names it
 crates/core/src/release.rs: pub fn sha_of: no other crate names it
 crates/core/src/release.rs: pub fn stage_line: no other crate names it
 crates/core/src/release.rs: pub fn swap_line: no other crate names it
 crates/core/src/reroot.rs: pub fn on_root: no other crate names it
 crates/core/src/reroot.rs: pub fn rooted: no other crate names it
-crates/core/src/roots.rs: pub const DEFAULT: no other crate names it
 crates/core/src/roots.rs: pub fn clone_warm_on: no other crate names it
 crates/core/src/roots.rs: pub fn hung_now: no other crate names it
 crates/core/src/roots.rs: pub fn hung_under: no other crate names it
 crates/core/src/runner.rs: pub fn not_found: no other crate names it
 crates/core/src/secret.rs: pub fn name_ok: no other crate names it
 crates/core/src/secret.rs: pub fn secrets_left: no other crate names it
-crates/core/src/session/list.rs: pub fn tagged: no other crate names it
 crates/core/src/session/mod.rs: pub fn in_dir: no other crate names it
 crates/core/src/session/mod.rs: pub fn in_dir: no other crate names it #2
 crates/core/src/session/mod.rs: pub fn resumable: no other crate names it
@@ -219,17 +213,14 @@ crates/core/src/shed.rs: pub fn default_socket: no other crate names it
 crates/core/src/shed.rs: pub fn version_alert: no other crate names it
 crates/core/src/slo.rs: pub fn cwd_gone: no other crate names it
 crates/core/src/slo.rs: pub fn start_healed: no other crate names it
-crates/core/src/spawn.rs: pub const OWN_FILES: no other crate names it
 crates/core/src/spawn.rs: pub const SCRATCH: no other crate names it
 crates/core/src/spawn.rs: pub const SHOT_DIRS: no other crate names it
 crates/core/src/spawn.rs: pub const SPAWN_SECS: no other crate names it
-crates/core/src/spawn.rs: pub fn clone_sh: no other crate names it
 crates/core/src/spawn.rs: pub fn clone_warm: no other crate names it
 crates/core/src/spawn.rs: pub fn copy_included: no other crate names it
 crates/core/src/spawn.rs: pub fn dirty_past: no other crate names it
 crates/core/src/spawn.rs: pub fn judge_env: no other crate names it
 crates/core/src/spawn.rs: pub fn lane_cmd: no other crate names it
-crates/core/src/spawn.rs: pub fn own_files: no other crate names it
 crates/core/src/spawn.rs: pub fn profiles_check: no other crate names it
 crates/core/src/spawn.rs: pub fn rules_file: no other crate names it
 crates/core/src/spawn.rs: pub fn scratch_log: no other crate names it

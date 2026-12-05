@@ -60,6 +60,7 @@ integration = "staging"
 # env = { PORT = "$DROVER_PORT" }   # each lane's own port (a hash of fleet/branch), for dev servers
 # flow = "shadow"   # #1649: the flow table runs beside drive and only logs (`drover flow report`); "legacy" turns it off
 # hygiene = { merge = "merge", docs_trust = [] }   # #1101: this fleet's keys over [hygiene]'s (docs/config/hygiene.md); "off" opts a key out
+# issue_start = 2300   # with tracker = "local": new issues are numbered from here, above the repo's highest GitHub issue or PR, so #N never collides (required there)
 # max_impl = 2   # optional caps (CAP); unset = no cap, the host check protects the Mac
 # max_rev = 2
 # merge = "merge"   # #1097: default "squash": one commit per PR, lane branch deleted; "merge" keeps every commit
@@ -72,6 +73,7 @@ merge_label = "merge-ready"   # the full CI runs only with this label; drover ad
 # sandbox = "srt"   # #782 spike: start each lane's agent inside sandbox-runtime (`srt` on PATH); off by default (docs/spikes/lane-sandbox.md)
 # serial_paths = ["supabase/migrations/**"]   # the old form of one [[fleet.web.serial]] group named serial_label (default "db"), serial_max at a time
 # swift_build = true   # #1478: each lane gets DROVER_DERIVED_DATA (xcodebuild -derivedDataPath) and DROVER_SWIFT_SCRATCH (swift build --scratch-path), cloned warm in <root>/.build/<agent> (docs/lanes.md)
+# tracker = "local"   # default "gh": issues on GitHub; "local": rows in state.db (`drover issue new|show|edit|close|ls`); `drover issue import web <n>…` copies open ones over
 # ui_paths = ["web/**", "assets/**"]   # #417: a PR touching these goes through the verify stage (needs [fleet.web.role.verify])
 # update_ready = "always"   # catch every behind PASSed PR up with integration; default "needed": only on a conflict or a strict branch rule
 

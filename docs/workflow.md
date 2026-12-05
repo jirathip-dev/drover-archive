@@ -72,9 +72,11 @@ flowchart TD
     h3["hogs"] --> h4
     h4["backlog"] --> h5
     h5["trim"] --> h6
-    h6["jobs"] --> h7
-    h7["soak"] --> h8
-    h8["compact"]
+    h6["cache"] --> h7
+    h7["jobs"] --> h8
+    h8["soak"] --> h9
+    h9["compact"] --> h10
+    h10["backup"]
     d0["look, repair"] --> d1
     d1["closed issues"] --> d2
     d2["PR reads, gates, steps"] --> d3
@@ -93,6 +95,10 @@ flowchart TD
     h0 -.- k_idle_reap_minutes(["idle_reap_minutes = 10"])
     h0 -.- k_done_close_minutes(["done_close_minutes = 5"])
     h0 -.- k_idle_merged_minutes(["idle_merged_minutes = 15"])
+    h6 -.- k_pipeline_cache_gb(["pipeline_cache_gb = 20.0"])
+    h6 -.- k_pipeline_cache_idle_days(["pipeline_cache_idle_days = 7"])
+    h6 -.- k_pipeline_keep_runs(["pipeline_keep_runs = 3"])
+    h6 -.- k_pipeline_failed_keep_days(["pipeline_failed_keep_days = 7"])
     d0 -.- k_pass_max_secs(["pass_max_secs = 60"])
     d0 -.- k_pass_idle_secs(["pass_idle_secs = 300"])
     d0 -.- k_ssh_quick_secs(["ssh_quick_secs = 5"])
@@ -114,6 +120,7 @@ flowchart TD
     d3 -.- k_spawn_pending_max_secs(["spawn_pending_max_secs = 300"])
     d3 -.- k_respawn_max(["respawn_max = 3"])
     d3 -.- k_respawn_window_minutes(["respawn_window_minutes = 60"])
+    other -.- k_cpu_window_minutes(["cpu_window_minutes = 5"])
     other -.- k_overload_minutes(["overload_minutes = 10"])
     other -.- k_thread_resend_minutes(["thread_resend_minutes = 5"])
     other -.- k_transcript_days(["transcript_days = 30"])
@@ -134,6 +141,8 @@ flowchart TD
     other -.- k_db_busy_secs(["db_busy_secs = 60"])
     other -.- k_db_retry_millis(["db_retry_millis = 10"])
     other -.- k_notify_secs(["notify_secs = 15"])
+    other -.- k_done_slot_wait_minutes(["done_slot_wait_minutes = 10"])
+    other -.- k_done_slot_say_secs(["done_slot_say_secs = 60"])
     other -.- k_batch_settle_secs(["batch_settle_secs = 30"])
     other -.- k_shed_read_millis(["shed_read_millis = 300"])
     other -.- k_acp_judge_secs(["acp_judge_secs = 30"])
@@ -174,6 +183,13 @@ flowchart TD
     other -.- k_host_wait_minutes(["host_wait_minutes = 30"])
     other -.- k_card_ttl_minutes(["card_ttl_minutes = 15"])
     other -.- k_stale_lock_minutes(["stale_lock_minutes = 10"])
+    other -.- k_backup_call_minutes(["backup_call_minutes = 30"])
+    other -.- k_backup_quick_secs(["backup_quick_secs = 20"])
+    other -.- k_backup_age_minutes(["backup_age_minutes = 10"])
+    other -.- k_backup_restore_minutes(["backup_restore_minutes = 30"])
+    other -.- k_backup_vacuum_secs(["backup_vacuum_secs = 30"])
+    other -.- k_mirror_call_secs(["mirror_call_secs = 120"])
+    other -.- k_mirror_spare_secs(["mirror_spare_secs = 15"])
 ```
 
 ## History baseline

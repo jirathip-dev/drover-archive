@@ -265,7 +265,7 @@ fn path(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> String {
     let roles = cfg.fleet.values().flat_map(|f| f.role.values());
     let found = roles
         .map(|role| role.harness.as_str())
-        .chain(["gh", "shed", "cargo"])
+        .chain([crate::forge::gh::CLI, "shed", "cargo"])
         .filter_map(|b| ok(r, "which", &[b]).ok());
     let dir = |p: String| Some(Path::new(p.trim()).parent()?.to_string_lossy().into_owned());
     let mut dirs: Vec<String> = found.chain([ctx.exe.clone()]).filter_map(dir).collect();
@@ -563,7 +563,7 @@ pub fn setup(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, load: bool) -> Resu
         exec(r, &up).map_or_else(|e| format!("✗ tailscale serve: {e:#} → {up}"), |_| format!("✓ {up}"))
     };
     let before = snap(ctx, &cfg);
-    let synced = crate::spawn::profiles_sync(ctx, &cfg, &crate::usage_doc(), &mut std::io::sink());
+    let synced = crate::spawn::profiles_sync(ctx, &cfg, &crate::cli::usage_for, &mut std::io::sink());
     let sync = match synced {
         Err(e) => format!("✗ profiles sync: {e:#} → drover profiles sync"),
         Ok(()) if snap(ctx, &cfg) == before => "= already profiles synced".into(),
@@ -578,7 +578,7 @@ pub fn setup(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, load: bool) -> Resu
     let labels = cfg
         .fleet
         .values()
-        .filter_map(|f| Some(crate::gh::ensure_label(r, f, f.merge_label.as_deref()?)));
+        .filter_map(|f| Some(crate::gh::ensure_label(ctx, r, f, f.merge_label.as_deref()?)));
     let rows: Vec<_> = [tick, service, housekeep, board, tailscale, sync, update]
         .into_iter()
         .chain(fast)

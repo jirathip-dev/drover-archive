@@ -10,14 +10,17 @@
    check and drive still reach every host that answers. Hosts skipped two passes running log one `hosts-skipped`
    alert with the calls not sent and the pass's slowest step.
 2. On the new host, install and log in to:
-   - shed (its server job running; `hosts bootstrap` installs it);
+   - shed (its server job running);
    - git;
-   - `gh` (`gh auth login`): lanes there open their PRs with it;
+   - `gh` (`gh auth login`) for a GitHub-forge fleet: lanes there open their PRs with it (a `forge = "local"`
+     fleet's lanes need none, [health](health.md));
    - git access to each fleet repo: the host clones each repo itself the first time a lane goes there, with plain
      `git clone https://github.com/<repo>.git <local>`, so its git config (`insteadOf`, credential helper) applies;
    - the agent harness (Claude Code logged in);
-   - drover itself. The lane's tool-guard hook calls `drover hook`, and the Claude profile lives under that host's
-     own home: each spawn there syncs its lane's profile (`profiles sync --profile <p> --role <r>`, #592).
+   - drover itself, a signed release build installed as in [A manual install](../releases.md#a-manual-install) (on a
+     `release = "local"` fleet, its recipe for another host: `ssh <main-host> cat` from the release folder); after that
+     `self-update` keeps it current. The lane's tool-guard hook calls `drover hook`, and the Claude profile lives under
+     that host's own home: each spawn there syncs its lane's profile (`profiles sync --profile <p> --role <r>`, #592).
 
    drover never copies credentials to another host: a lane on another host runs on that host's own Claude login.
 3. Add the host to fleet.toml:

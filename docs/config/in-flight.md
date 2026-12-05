@@ -12,5 +12,7 @@ counts those starting. Drive gives the free slots to the queue in order; the kic
 per-fleet cap still applies and the stricter wins. A first start while the total is full is refused `IN_FLIGHT_CAP`,
 naming the total and the issues by fleet; fix, update, review and verify rounds are never held, and nothing is killed
 when over it. `[limits] fleet_priority = ["web", "api"]` orders who gets a freed slot: the first listed fleet
-with a startable issue; unlisted fleets come after, each fleet ranked by when its queue head (the issue drive starts next) was added. `drover status` and
+with a startable issue; unlisted fleets come after, each fleet's next start by its turn, then when it was added. The
+same rank (#2219, `schedule::plan`) hands out start slots and orders drive's fleet passes; a merged or closed PR holds
+no slot, even while its issue still reads `ready`. `drover status` and
 `waiting` show `in flight N/6` once.

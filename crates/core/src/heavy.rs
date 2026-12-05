@@ -16,6 +16,8 @@ pub struct Heavy {
     pub max: usize,
     pub kind_max: BTreeMap<String, usize>,
     pub wait_minutes: u64,
+    #[serde(default)]
+    pub first: bool,
 }
 
 pub(crate) const CARGO: &str =
@@ -233,6 +235,7 @@ impl Heavy {
             max: h.and_then(|h| h.heavy_max).unwrap_or(3),
             kind_max: h.map(|h| h.heavy_kind_max.clone()).unwrap_or_default(),
             wait_minutes: h.and_then(|h| h.heavy_wait_minutes).unwrap_or(WAIT_MINUTES),
+            first: false,
         }
     }
 
@@ -279,6 +282,9 @@ impl Heavy {
         if let Some(m) = self.kind_max.get(kind) {
             a.extend(["--kind-max".into(), m.to_string()]);
         }
+        if self.first {
+            a.push("--first".into());
+        }
         a.extend(["--".into(), cmd.into()]);
         let q = |w: &String| format!("'{}'", w.replace('\'', r"'\''"));
         a.iter().map(q).collect::<Vec<_>>().join(" ")
@@ -295,6 +301,8 @@ pub struct Args {
     kind_max: Option<usize>,
     #[arg(long)]
     wait: u64,
+    #[arg(long)]
+    first: bool,
     #[arg(last = true)]
     cmd: String,
 }
@@ -312,7 +320,8 @@ impl Args {
         if crate::config::env(SLOT).is_some_and(|s| Path::new(&s) == dir) {
             return r.attached("bash", &["-c".into(), self.cmd]);
         }
-        let me = Ticket::new(who, self.kind, self.cmd, self.kind_max);
+        let mut me = Ticket::new(who, self.kind, self.cmd, self.kind_max);
+        me.first = self.first;
         let exec = |me: &Ticket| {
             got(me);
             r.attached("bash", &["-c".into(), me.cmd.clone()])
@@ -333,6 +342,9 @@ pub struct Ticket {
     pub kind_max: Option<usize>,
     #[serde(default)]
     pub max: Option<usize>,
+    /// A done check's: admitted ahead of every waiting command without it.
+    #[serde(default)]
+    pub first: bool,
 }
 
 impl Ticket {
@@ -347,6 +359,7 @@ impl Ticket {
             running: false,
             kind_max,
             max: None,
+            first: false,
         }
     }
 }
@@ -383,6 +396,54 @@ fn unchanged(dir: &Path, me: &str, seen: &[String]) -> bool {
     names(dir) == seen && seen.iter().take_while(|n| *n != me).all(|n| held(&n))
 }
 
+fn waiting(all: &[(String, Ticket)]) -> Vec<&(String, Ticket)> {
+    let mut w: Vec<_> = all.iter().filter(|(_, t)| !t.running).collect();
+    w.sort_by_key(|(_, t)| !t.first);
+    w
+}
+
+/// A waiting command's place in its host's line, in admission order, and the holders running.
+pub struct Place {
+    pub nth: usize,
+    pub of: usize,
+    pub holders: Vec<String>,
+}
+
+impl std::fmt::Display for Place {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let th = match (self.nth % 100, self.nth % 10) {
+            (11..=13, _) => "th",
+            (_, 1) => "st",
+            (_, 2) => "nd",
+            (_, 3) => "rd",
+            _ => "th",
+        };
+        let held = if self.holders.is_empty() {
+            "none".into()
+        } else {
+            self.holders.join(", ")
+        };
+        write!(f, "{}{th} of {}, held by {held}", self.nth, self.of)
+    }
+}
+
+/// Where ticket file `me` waits in slot folder `dir`'s line; None once it runs or left.
+pub fn place(dir: &Path, me: &str) -> Option<Place> {
+    let all = line(dir);
+    let w = waiting(&all);
+    let at = w.iter().position(|(n, _)| n == me)?;
+    let holders = all
+        .iter()
+        .filter(|(_, t)| t.running)
+        .map(|(_, t)| t.lane.clone())
+        .collect();
+    Some(Place {
+        nth: at + 1,
+        of: w.len(),
+        holders,
+    })
+}
+
 fn admitted(dir: &Path, me: &str, max: usize) -> bool {
     let all = line(dir);
     let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
@@ -390,7 +451,7 @@ fn admitted(dir: &Path, me: &str, max: usize) -> bool {
         *kinds.entry(&t.kind).or_default() += 1;
     }
     let mut used: usize = kinds.values().sum();
-    for (n, t) in all.iter().filter(|(_, t)| !t.running) {
+    for (n, t) in waiting(&all) {
         let k = kinds.entry(&t.kind).or_default();
         if used < t.max.unwrap_or(max) && t.kind_max.is_none_or(|m| *k < m) {
             if n == me {
@@ -417,9 +478,9 @@ pub fn run(
     run_with(dir, me, (max, wait_minutes), busy, late, exec, r.limits())
 }
 
-fn waited(mark: char) {
+fn waited(mark: char, name: &str) {
     if let Some(f) = crate::config::env(crate::gate_clock::WAITS) {
-        let line = format!("{mark} {}\n", crate::now());
+        let line = format!("{mark} {} {name}\n", crate::now());
         let file = std::fs::OpenOptions::new().create(true).append(true).open(f);
         file.and_then(|mut f| f.write_all(line.as_bytes())).ok();
     }
@@ -453,9 +514,9 @@ fn run_with(
     exec: impl FnOnce(&Ticket) -> Result<i32>,
     limits: &crate::config::Limits,
 ) -> Result<i32> {
-    waited('w');
     me.max = Some(max);
     let (guard, name, mut mine) = join(dir, &me)?;
+    waited('w', &name);
     let path = dir.join(&name);
     let slot_wait = std::time::Duration::from_millis(limits.heavy_poll_millis);
     let mut idle = std::time::Duration::from_millis(limits.poll_millis).min(slot_wait);
@@ -484,7 +545,7 @@ fn run_with(
             if let Some(code) = late.take().and_then(|f| f(&me, why.as_deref().unwrap_or_default())) {
                 guard.unlock()?;
                 std::fs::remove_file(&path).ok();
-                waited('r');
+                waited('r', &name);
                 return Ok(code);
             }
         }
@@ -492,7 +553,7 @@ fn run_with(
             me.running = true;
             save(&mut mine, &me)?;
             guard.unlock()?;
-            waited('r');
+            waited('r', &name);
             if !go {
                 me.cmd = format!("{BACKGROUND}; {}", me.cmd);
             }

@@ -20,7 +20,8 @@ fn mode(path: &Path) -> String {
 
 pub fn doctor(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, json: bool, config_only: bool) -> Result<i32> {
     let mut rows = vec![];
-    let sample = (!config_only).then(|| crate::host::sample(r));
+    let sample = (!config_only).then(|| crate::host::sample(ctx, r));
+    let loaded = Config::load(&ctx.config);
     if let Some(sample) = &sample {
         rows.push(
             sample
@@ -30,16 +31,23 @@ pub fn doctor(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, json: bool, config
                     format!("? host — {why}")
                 }),
         );
-        let gh = ok(r, "gh", &["auth", "status"]).is_ok();
-        row(&mut rows, gh, '✗', "gh — auth status → gh auth login");
+        if loaded
+            .as_ref()
+            .ok()
+            .is_none_or(|c| c.fleet.values().any(crate::config::Fleet::on_gh))
+        {
+            let gh = ok(r, "gh", &["auth", "status"]).is_ok();
+            row(&mut rows, gh, '✗', "gh — auth status → gh auth login");
+        }
     }
-    match Config::load(&ctx.config) {
+    match loaded {
         Ok(cfg) if config_only => config_rows(ctx, &cfg, r, &mut rows),
         Ok(cfg) => {
             checks(ctx, &cfg, r, &mut rows);
             rows.extend(sample.iter().flat_map(|s| limit_rows(ctx, &cfg, r, s)));
             rows.extend(just_rows(ctx, &cfg, r));
             rows.extend(crate::status::doctor(ctx, &cfg));
+            rows.extend(crate::backup::doctor(ctx, &cfg, r));
             rows.extend(crate::roots::caches(ctx, &cfg).lines().map(|l| format!("✓ {l}")));
         }
         Err(e) => rows.push(format!("✗ config — {e:#} → edit {}", ctx.config.display())),
@@ -221,6 +229,23 @@ fn local_rows(r: &dyn Runner, (name, fleet): (&str, &crate::config::Fleet), rows
     );
 }
 
+fn gh_view(r: &dyn Runner, name: &str, repo: &str, rows: &mut Vec<String>) -> Option<serde_json::Value> {
+    let view = ok(r, "gh", &["repo", "view", repo, "--json", VIEW]);
+    row(
+        rows,
+        view.is_ok(),
+        '✗',
+        &format!("gh {name} — read {repo} → gh auth refresh"),
+    );
+    let view: Option<serde_json::Value> = view.ok().and_then(|v| serde_json::from_str(&v).ok());
+    if view.as_ref().is_some_and(|v| v.at("isArchived") == true) {
+        rows.push(format!(
+            "! gh {name} — {repo} is archived → remove [fleet.{name}] from fleet.toml"
+        ));
+    }
+    view
+}
+
 fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
     config_rows(ctx, cfg, r, rows);
     let line = crate::drive::spawns_line(ctx, cfg, r, &crate::events::working(&ctx.state).unwrap_or_default());
@@ -232,17 +257,9 @@ fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
     worktree_rows(ctx, cfg, rows);
     for (name, fleet) in &cfg.fleet {
         let repo = &fleet.repo;
-        let view = ok(r, "gh", &["repo", "view", repo, "--json", VIEW]);
-        let read = format!("gh {name} — read {repo} → gh auth refresh");
-        row(rows, view.is_ok(), '✗', &read);
-        let view: Option<serde_json::Value> = view.ok().and_then(|v| serde_json::from_str(&v).ok());
-        if view.as_ref().is_some_and(|v| v.at("isArchived") == true) {
-            rows.push(format!(
-                "! gh {name} — {repo} is archived → remove [fleet.{name}] from fleet.toml"
-            ));
-        }
+        let view = fleet.on_gh().then(|| gh_view(r, name, repo, rows)).flatten();
         if let Some(l) = fleet.merge_label.as_deref() {
-            let has = crate::gh::label_exists(r, fleet, l).unwrap_or(false);
+            let has = crate::gh::label_exists(ctx, r, fleet, l).unwrap_or(false);
             let fix = crate::gh::label_fix(fleet, l);
             row(rows, has, '✗', &format!("label {name} — {l} in {repo} → {fix}"));
         }
@@ -450,7 +467,12 @@ fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
         let bad = host_rows(ctx, cfg, &on, &tags, &home);
         let h = crate::providers::lanes().filter_map(|h| h.health_check());
         let logins: String = h.map(|c| format!("{}, ", c.0)).collect();
-        let ok = format!("✓ host {name} — git, gh, {logins}drover {}, shed", crate::VERSION);
+        let gh = if crate::hosts::github_on(cfg, &tags) {
+            "gh, "
+        } else {
+            ""
+        };
+        let ok = format!("✓ host {name} — git, {gh}{logins}drover {}, shed", crate::VERSION);
         let at = |w: &String| w.replacen(' ', &format!(" host {name} "), 1);
         let shed = on.shed().filter(|_| !bad.iter().any(|w| w.contains(" shed")));
         rows.extend(bad.iter().map(at));

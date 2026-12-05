@@ -29,7 +29,6 @@ fn every_adapter_call_is_a_shed_request() {
     let f = Fake::default();
     let r = shed::With(&f, b.shed());
     let lane = "sendmeter-impl-12";
-
     assert_eq!(
         term::ok(&r, &term::read_argv(lane)).unwrap(),
         "screen of sendmeter-impl-12"
@@ -164,7 +163,6 @@ fn a_lane_spawns_on_shed() {
         s["hooks"]["UserPromptSubmit"].is_array() && s["hooks"]["Notification"].is_array(),
         "{s}"
     );
-
     let (code, out) = run(
         &c,
         &Fake::default().reply("which shed", "/opt/shed/bin/shed\n"),
@@ -187,7 +185,6 @@ fn a_lane_spawns_on_shed() {
     );
     assert_eq!(cmds[5], json!(["shed", "send", "sendmeter-impl-12", "<the brief>"]));
     assert!(b.methods().is_empty(), "a dry run calls nothing");
-
     let f = spawn_fake();
     let (code, out) = run(&c, &f, &["spawn", "sendmeter", "12", "impl"]);
     assert_eq!(code, 0, "{out} {:?}", f.calls.borrow());
@@ -968,6 +965,9 @@ fn git(dir: &std::path::Path, a: &[&str]) -> String {
 struct Push<'a>(fake_shed::Cli<'a>, PathBuf);
 
 impl Runner for Push<'_> {
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        self.0.cpu_ticks()
+    }
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
         if prog == "git" && args.len() > 1 && args[0] == "-C" && std::path::Path::new(&args[1]).starts_with(&self.1) {
             self.0.f.calls.borrow_mut().push(format!("git {}", args.join(" ")));

@@ -23,7 +23,7 @@ pub fn all(cfg: &Config) -> Vec<(String, String)> {
     let login = |h: crate::providers::Entry| Some((h.name, h.login()?));
     let logins = crate::providers::lanes()
         .filter_map(login)
-        .chain([("gh", "gh auth login")]);
+        .chain([(crate::forge::gh::CLI, "gh auth login")]);
     for (n, c) in logins {
         if !v.iter().any(|x| x.0 == n) {
             v.push((n.into(), c.into()));

@@ -1,0 +1,1 @@
+# tracker = "local"   # default "gh": issues on GitHub; "local": rows in state.db (`drover issue new|show|edit|close|ls`); `drover issue import web <n>…` copies open ones over

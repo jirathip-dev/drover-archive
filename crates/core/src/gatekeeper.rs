@@ -92,8 +92,12 @@ pub fn kept(on: &On, wt: &Path) -> bool {
     on.exists(&wt.join(WRAPPER))
 }
 
-/// The gates the repo's gatekeeper in `wt` runs for a change to `changed`, cheapest first; Err names a list that failed.
-pub fn gates(timed: &dyn Runner, wt: &Path, changed: &[&str]) -> Result<Vec<Gate>, String> {
+/// The local clone `dir` has the wrapper (a local forge's default check is then `CHECK`).
+pub fn wrapped(dir: &Path) -> bool {
+    dir.join(WRAPPER).exists()
+}
+
+fn list(timed: &dyn Runner, wt: &Path) -> Result<Value, String> {
     let sh = argv(&["-c", &format!("cd \"$0\" && {LIST}"), &wt.to_string_lossy()]);
     let limit = crate::gate_clock::backstop(timed.limits(), 0);
     let o = match timed.run_for("sh", &sh, "", limit) {
@@ -101,8 +105,47 @@ pub fn gates(timed: &dyn Runner, wt: &Path, changed: &[&str]) -> Result<Vec<Gate
         Ok(o) => return Err(format!("`{LIST}` failed (exit {}):\n{}", o.code, o.stderr.trim())),
         Err(e) => return Err(format!("`{LIST}` cannot start: {e:#}")),
     };
-    let list: Value = serde_json::from_str(&o.stdout).map_err(|e| format!("`{LIST}` printed no gate list: {e}"))?;
-    Ok(selected(&list, changed))
+    serde_json::from_str(&o.stdout).map_err(|e| format!("`{LIST}` printed no gate list: {e}"))
+}
+
+/// The gates the repo's gatekeeper in `wt` runs for a change to `changed`, cheapest first; Err names a list that failed.
+pub fn gates(timed: &dyn Runner, wt: &Path, changed: &[&str]) -> Result<Vec<Gate>, String> {
+    Ok(selected(&list(timed, wt)?, changed))
+}
+
+/// A gate the repo's full check plans to run: its id and its budget in seconds.
+pub struct Planned {
+    pub id: String,
+    pub budget: u64,
+}
+
+/// Every gate the full check in `dir` plans to run (decision `run`), in its order; Err names a list that failed.
+pub fn planned(r: &dyn Runner, dir: &Path) -> Result<Vec<Planned>, String> {
+    let list = list(r, dir)?;
+    let jobs = list.get("jobs").and_then(Value::as_array).into_iter().flatten();
+    let entries = jobs.filter_map(|j| j.get("gates")?.as_array()).flatten();
+    let run = entries.filter(|e| e.get("decision").and_then(Value::as_str) == Some("run"));
+    let gate = |e: &Value| {
+        let g = e.get("gate")?;
+        let id = g.get("id")?.as_str()?.to_string();
+        Some(Planned {
+            id,
+            budget: g.get("budget").and_then(Value::as_u64).unwrap_or_default(),
+        })
+    };
+    Ok(run.filter_map(gate).collect())
+}
+
+pub(crate) fn ci_line(id: &str, base: &str) -> String {
+    format!("{CHECK} --gate '{id}' --base '{base}' --pr-body {BODY}")
+}
+
+pub(crate) fn write_body(dir: &Path, body: &str) -> Result<()> {
+    let at = dir.join(BODY);
+    if let Some(p) = at.parent() {
+        std::fs::create_dir_all(p)?;
+    }
+    Ok(std::fs::write(at, body)?)
 }
 
 fn strs(v: Option<&Value>) -> Vec<String> {

@@ -26,4 +26,4 @@
 - don't write ssh or remote command plumbing: use shed exec and file.*; trips: remote command code (enforced by: none)
 - don't write a shed protocol client of drover's own: use shed-client; trips: a shed call (enforced by: none)
 - don't handle credentials or accounts: shed owns them; trips: a login, token or account path (enforced by: none)
-- don't build a cooee-only chat feature or a chat store in drover: its threads and thread blocks (desk thread, [chat], [move]) stay, new chat goes in cooee and drover adds only the backend (/api/v1, screens JSON); trips: a chat feature or chat store (enforced by: none)
+- don't build a cooee-only chat feature or a chat store in drover: its threads and thread blocks (desk thread, [chat], [move]) stay, new chat goes in cooee, which gets drover data only through the CLI or the MCP door; trips: a chat feature or chat store (enforced by: none)

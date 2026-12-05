@@ -250,15 +250,38 @@ fn a_hung_kick_ends_itself_at_pass_max_secs_and_logs_pass_slow() {
     assert_eq!(slow.str("step"), Some("kick #12"), "{:?}", slow.data);
 }
 
+struct ChildDrive(Fake, drover::Ctx);
+
+impl Runner for ChildDrive {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
+        self.0.run(prog, args)
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
+        self.0.run_in(prog, args, input)
+    }
+    fn run_for(&self, prog: &str, args: &[String], input: &str, _limit: Duration) -> anyhow::Result<Out> {
+        if prog != self.1.exe || args != ["drive"] {
+            return self.0.run_in(prog, args, input);
+        }
+        let full = vec!["drover".to_string(), "drive".into()];
+        let code = drover::main_with(full, &self.1, &self.0, &mut std::io::sink(), &mut std::io::empty());
+        Ok(Out { code, ..Out::default() })
+    }
+    fn sleep(&self, secs: u64) {
+        self.0.sleep(secs);
+    }
+}
+
 #[test]
 fn a_wake_starts_its_fleets_pass_within_a_second() {
     let c = ctx(&tmpdir("loops-wake"), &format!("{CONFIG}{SLOW}"));
     std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
     let _sh = FakeShed::attached(&c);
-    let r: &'static Fake = Box::leak(Box::new(Fake::default()));
+    let child: &'static ChildDrive = Box::leak(Box::new(ChildDrive(Fake::default(), c.clone())));
+    let r = &child.0;
     let api = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let sc = c.clone();
-    std::thread::spawn(move || drover_service::run(sc, r, || 1_000_000, api));
+    std::thread::spawn(move || drover_service::run(sc, child, || 1_000_000, api));
     let pass = |f: &str| r.count(&format!("/opt/drover/bin/drover drive {f}"));
     let t = Instant::now();
     while (pass("sendmeter") == 0 || pass("slowfleet") == 0) && t.elapsed() < Duration::from_secs(30) {

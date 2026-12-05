@@ -34,8 +34,11 @@ Each host starts its own lanes: `[hosts.<name>] start_max = 2` caps the lanes st
 start_max`, 2), so a clone and install burst on one host never waits on another host's starts. The main host is also
 bounded by `[limits] max_parallel_spawns` (6), and keeps one of those slots for a fix round or review. Drive picks the
 host at admission, passing over hosts whose start or working slots are full, and the spawn runs there; when every
-fitting host is full it is skipped with `SPAWN_PENDING: boat-dev-2 2/2 starting`. A host's start slots are split
-between the fleets with something to start, by fleet weight. `start_release = "started"` (the default, also in
+fitting host is full it is skipped with `SPAWN_PENDING: spare-2 2/2 starting`. #2219: one scheduler (`schedule::plan`)
+hands out the start slots of every host and the `max_in_flight_total` slots in one rank: `fleet_priority` tier, rounds
+before first starts, then each fleet's turn (its starts in flight plus its place in its queue, divided by its `weight`),
+then the oldest. A start that cannot go for its own reason (blocked, `SERIAL_BUSY`, its fleet's `max_in_flight`,
+`max_impl` or `fleet_start_max`) holds back no one, so a free slot never idles while any start could take it. `start_release = "started"` (the default, also in
 `[limits]`) frees a start's slot once its harness is up on the host; `"confirmed"` holds it until its first prompt is
 confirmed. `spawn_pending_max_secs` stays the stale backstop: a start that has not finished by then stops counting (logged
 `stale-marker`), its slot is free again and its issue keeps its queue place, so the next pass starts it first (#1371). Every pass, the fast step too, runs the start step

@@ -5,6 +5,9 @@ crates/chat/src/threads/view.rs: fn top: over 60 lines
 crates/cli/tests/api_v1.rs: fn an_issues_verdicts_come_newest_first_with_repro_and_shots: over 60 lines
 crates/cli/tests/api_v1_contract.rs: fn every_route_keeps_its_fixtures_shape: over 60 lines
 crates/cli/tests/arch_check.rs: fn only_an_added_comment_fails_but_safety_over_unsafe_and_one_doc_line_on_a_pub_item: over 60 lines
+crates/cli/tests/backup.rs: fn a_snapshot_is_compressed_encrypted_uploaded_and_kept_seven_daily_and_four_weekly: over 60 lines
+crates/cli/tests/backup.rs: fn restore_refuses_the_live_state_db_and_restores_a_snapshot_copy: over 60 lines
+crates/cli/tests/backup.rs: fn status_check_and_doctor_report_a_stale_backup_once_per_state: over 60 lines
 crates/cli/tests/baseline.rs: fn lanes_see_history_since_the_baseline_and_drover_and_older_branches_see_all_of_it: over 60 lines
 crates/cli/tests/board_fresh.rs: fn a_slow_api_for_10_minutes_alerts_once_and_never_after_it_recovers: over 60 lines
 crates/cli/tests/board_style.rs: fn parity_60_every_row_figure_carries_the_fields_its_art_needs_and_the_board_reads_no_old_route: over 60 lines
@@ -46,7 +49,6 @@ crates/cli/tests/disk.rs: fn leftovers_are_saved_to_wip_or_kept_on_a_secret: ove
 crates/cli/tests/disk.rs: fn parity_r24_over_budget_frees_the_idlest_lane_first_then_disk_budget: over 60 lines
 crates/cli/tests/doctor.rs: fn all_good_exits_zero_and_never_writes: over 60 lines
 crates/cli/tests/doctor.rs: fn each_check_fails_with_its_fix_and_exit_one: over 60 lines
-crates/cli/tests/done_gate.rs: fn a_heavy_done_check_waits_for_a_free_slot_and_runs_in_it: over 60 lines
 crates/cli/tests/drive.rs: fn drive_now_runs_in_the_background_and_the_board_keeps_answering: over 60 lines
 crates/cli/tests/drive_jobs.rs: fn fixture: over 60 lines
 crates/cli/tests/drive_jobs.rs: fn with_a_long_premerge_and_spawn_in_flight_every_pass_ends_under_5s_and_a_verdict_lands_within_5s: over 60 lines
@@ -87,6 +89,16 @@ crates/cli/tests/lesson.rs: fn digest_shows_the_last_week_and_redacts_secrets: o
 crates/cli/tests/lesson.rs: fn lesson_apply_promotes_and_retires_by_history_and_never_touches_hand_written_checks: over 60 lines
 crates/cli/tests/live.rs: fn live_messages_carry_the_seq_and_a_reconnect_replays_what_it_missed: over 60 lines
 crates/cli/tests/live.rs: fn live_pushes_one_frag_per_changed_section: over 60 lines
+crates/cli/tests/local/dogfood.rs: fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh: cognitive complexity over 25
+crates/cli/tests/local/dogfood.rs: fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh: over 60 lines
+crates/cli/tests/local/forge.rs: fn a_remote_host_lane_clones_and_pushes_through_forge_url: over 60 lines
+crates/cli/tests/local/mirror.rs: fn a_key_reaches_git_only_through_its_environment_and_a_0600_file_gone_after: over 60 lines
+crates/cli/tests/local/pipelines.rs: fn a_head_with_a_green_heads_tree_reuses_it_and_a_red_one_rerun_or_changed_file_runs: over 60 lines
+crates/cli/tests/local/pipelines.rs: fn an_approve_step_waits_for_the_owners_card: cognitive complexity over 25
+crates/cli/tests/local/pipelines.rs: fn an_approve_step_waits_for_the_owners_card: over 60 lines
+crates/cli/tests/local/release.rs: fn a_merge_into_staging_publishes_its_release_and_both_hosts_self_update_from_it: cognitive complexity over 25
+crates/cli/tests/local/release.rs: fn a_merge_into_staging_publishes_its_release_and_both_hosts_self_update_from_it: over 60 lines
+crates/cli/tests/local/tracker.rs: fn issue_verbs_number_from_issue_start_and_never_call_gh: over 60 lines
 crates/cli/tests/m3.rs: fn wait_exit_codes: over 60 lines
 crates/cli/tests/m3_fixes.rs: fn clean_reaches_adopted_lanes_of_merged_issues: over 60 lines
 crates/cli/tests/orchestrator.rs: fn a_thread_starts_sleeps_when_idle_and_restarts_with_its_history: cognitive complexity over 25
@@ -180,7 +192,7 @@ crates/core/src/check.rs: fn health: over 60 lines
 crates/core/src/check.rs: fn prune: over 60 lines
 crates/core/src/cli.rs: fn dispatch: cognitive complexity over 25
 crates/core/src/cli.rs: fn dispatch: over 60 lines
-crates/core/src/cli.rs: fn run_hook: over 60 lines
+crates/core/src/cli/lane_hook.rs: fn run_hook: over 60 lines
 crates/core/src/config.rs: fn default: over 60 lines
 crates/core/src/config.rs: fn parse: over 60 lines
 crates/core/src/db.rs: fn project_ask: over 60 lines
@@ -201,7 +213,6 @@ crates/core/src/events.rs: fn fold_into: over 60 lines
 crates/core/src/flow/chart.rs: fn markdown: over 60 lines
 crates/core/src/gate.rs: fn merged: over 60 lines
 crates/core/src/gate.rs: fn verdict: over 60 lines
-crates/core/src/guard.rs: fn turn: over 60 lines
 crates/core/src/heavy.rs: fn parse: over 60 lines
 crates/core/src/hook.rs: fn bash: over 60 lines
 crates/core/src/hook.rs: fn design_spawn: over 60 lines

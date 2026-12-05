@@ -3,7 +3,7 @@ use crate::events::{age, fold, last_spawn, Event, IssueState, Json, States};
 use crate::overlap::Conflicts;
 use anyhow::{anyhow, ensure, Result};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Item {
@@ -479,11 +479,18 @@ pub fn starting(ctx: &crate::Ctx, events: &[Event], fleet: &str) -> Vec<u64> {
     all.filter(fresh).filter_map(issue).collect()
 }
 
-fn flying(ctx: &crate::Ctx, events: &[Event], st: &States, fleet: &str) -> Vec<u64> {
-    let pr = |n: u64| crate::gh::cached_pr(ctx, fleet, n).at("state") == "OPEN";
+pub(crate) fn flying(ctx: &crate::Ctx, events: &[Event], st: &States, fleet: &str) -> Vec<u64> {
+    let pr = |n: u64| {
+        crate::gh::cached_pr(ctx, fleet, n)
+            .at("state")
+            .as_str()
+            .map(String::from)
+    };
+    let open = |s: &IssueState| pr(s.issue).as_deref() == Some("OPEN");
+    let landed = |s: &IssueState| matches!(pr(s.issue).as_deref(), Some("MERGED" | "CLOSED"));
     let parked = |s: &IssueState| matches!(s.state.as_str(), "queued" | "blocked" | "needs-human");
-    let held = |s: &IssueState| (in_flight(&s.state) || parked(s)) && pr(s.issue);
-    let flies = |s: &&IssueState| s.fleet == fleet && (occupies(events, st, s) || held(s));
+    let held = |s: &IssueState| (in_flight(&s.state) || parked(s)) && open(s);
+    let flies = |s: &&IssueState| s.fleet == fleet && !landed(s) && (occupies(events, st, s) || held(s));
     st.values().filter(flies).map(|s| s.issue).collect()
 }
 
@@ -511,104 +518,6 @@ pub fn by_fleet(v: &[(String, u64)]) -> String {
     }
     let one = |(f, ns): (&str, Vec<u64>)| format!("{f}: {}", hashes(&ns));
     by.into_iter().map(one).collect::<Vec<_>>().join("; ")
-}
-
-/// Why a first start waits on `max_in_flight_total`.
-pub struct TotalFull {
-    pub prs: Vec<(String, u64)>,
-    pub starts: usize,
-    pub ahead: usize,
-    pub cap: usize,
-}
-
-/// A start of `n` in `fleet` that holds no slot yet, against `max_in_flight_total`: every fleet's PRs in flight, the `pending` starts and the startable issues `fleet_priority` (then the add time of each fleet's next start) puts ahead of it fill the free slots.
-pub fn total_full(
-    ctx: &crate::Ctx,
-    (events, st): (&[Event], &States),
-    cfg: &crate::config::Config,
-    (fleet, n, pending): (&str, u64, &[Event]),
-) -> Option<TotalFull> {
-    let me = (fleet.to_string(), n);
-    let (v, cap) = total(ctx, events, st, cfg).filter(|(v, _)| !v.contains(&me))?;
-    let starts = pending.iter().filter_map(|p| Some((p.fleet.clone(), p.issue?)));
-    let starts: BTreeSet<_> = starts.filter(|k| *k != me && !v.contains(k)).collect();
-    let used = v.len() + starts.len();
-    let ahead = if used < cap {
-        ahead(ctx, (events, st), cfg, (fleet, n), &starts)
-    } else {
-        0
-    };
-    (used + ahead >= cap).then_some(TotalFull {
-        prs: v,
-        starts: starts.len(),
-        ahead,
-        cap,
-    })
-}
-
-fn ahead(
-    ctx: &crate::Ctx,
-    (events, st): (&[Event], &States),
-    cfg: &crate::config::Config,
-    (fleet, n): (&str, u64),
-    starts: &BTreeSet<(String, u64)>,
-) -> usize {
-    let adds = crate::events::of_kind(events, &["queue"]);
-    let entered = |g: &str, m: u64| {
-        let add = |e: &&Event| {
-            e.fleet == g && e.str("op") == Some("add") && e.data.get("issues").is_some_and(|v| nums(v).contains(&m))
-        };
-        let ts = adds.iter().copied().rfind(add).map(|e| e.ts);
-        ts.filter(|&t| t > 0).unwrap_or(u64::MAX)
-    };
-    let order = &cfg.limits.fleet_priority;
-    let rank = |g: &str, ts: u64| {
-        (
-            order.iter().position(|p| p == g).unwrap_or(order.len()),
-            ts,
-            g.to_string(),
-        )
-    };
-    let free = |g: &String, f: &Fleet| -> Vec<u64> {
-        let free = |m: &u64| {
-            !starts.contains(&(g.clone(), *m))
-                && crate::drive::backoff(ctx, events, g, *m).is_none()
-                && !held_back(ctx.now, events, st, g, *m)
-                && serial_full(events, st, f, (g.as_str(), *m)).is_none()
-        };
-        startable(events, g)
-            .iter()
-            .filter_map(|m| m.parse().ok())
-            .filter(free)
-            .collect()
-    };
-    let mine = cfg.fleet.get_key_value(fleet).map(|(g, f)| free(g, f));
-    let next = mine.and_then(|ms| ms.first().copied()).unwrap_or(n);
-    let me = rank(fleet, entered(fleet, next));
-    let others = cfg.fleet.iter().filter(|(g, f)| *g != fleet && !f.paused);
-    let waiting = |(g, f): (&String, &Fleet)| {
-        let ms = free(g, f);
-        let first = entered(g, *ms.first()?);
-        let used = flying(ctx, events, st, g).len() + starts.iter().filter(|s| s.0 == *g).count();
-        let room = f.in_flight_cap().map_or(ms.len(), |c| c.saturating_sub(used));
-        let building = |s: &&IssueState| s.fleet == *g && (s.state == "impl" || s.state.starts_with("fix"));
-        let lanes = st.values().filter(building).count();
-        let room = f.max_impl.map_or(room, |c| room.min(c.saturating_sub(lanes)));
-        (rank(g, first) < me).then(|| ms.len().min(room))
-    };
-    others.filter_map(waiting).sum()
-}
-
-fn held_back(now: u64, events: &[Event], st: &States, fleet: &str, n: u64) -> bool {
-    let since = st.get(&(fleet.to_string(), n)).map_or(0, |s| s.last_ts);
-    let start =
-        |e: &&Event| e.kind == "driven" && e.fleet == fleet && e.issue == Some(n) && e.str("step") == Some("start");
-    let last = events
-        .iter()
-        .rev()
-        .find(start)
-        .filter(|e| now < e.ts + 3600 && e.ts >= since);
-    last.and_then(|e| e.str("code")).is_some_and(|c| c != "IN_FLIGHT_CAP")
 }
 
 /// The fleet's in-flight slots and its cap, unless off: (its PRs that occupy a slot, or held with an open PR; its other starts; cap).
@@ -755,7 +664,8 @@ pub fn skipped(
         _ => why.to_string(),
     };
     let ago = age(now.saturating_sub(e.ts));
-    if let Some((k, at)) = cfg.and_then(|c| crate::starts::place(&crate::starts::line(c, events, now), (fleet, n))) {
+    let plan = |c| crate::starts::plan(ctx, c, events, &crate::starts::leased(ctx, events), None);
+    if let Some((k, at)) = cfg.and_then(|c| plan(c).place(fleet, n)) {
         return Some((format!("line {k} {code}"), format!("{code} ({why}) · {ago} ago · {at}")));
     }
     Some((format!("skip {code}"), format!("{code} ({why}) · {ago} ago")))

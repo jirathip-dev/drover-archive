@@ -117,7 +117,7 @@ pub(super) fn watchdog(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Wr
         return Ok(());
     };
     let limit = cfg.limits.self_cpu_pct;
-    let Some((fleet, f)) = cfg.fleet.iter().find(|f| crate::update::ours(f.1)) else {
+    let Some((fleet, _)) = cfg.fleet.iter().find(|f| crate::update::ours(f.1)) else {
         return Ok(());
     };
     let events = crate::events::working(&ctx.state)?;
@@ -153,8 +153,7 @@ pub(super) fn watchdog(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Wr
     let body = format!(
         "drover's own processes averaged {avg:.0}% of one core over the last 10 min (budget `self_cpu_pct` = {limit}%).\n\n## Per process (average % of one core)\n\n{procs}\n## Slowest drive passes\n\n{slow}\n## Fleets that ran\n\n{ran}"
     );
-    let a = ["issue", "create", "-R", &f.repo, "--title", &title, "--body", &body];
-    let url = crate::hygiene::gh(ctx, r, cfg, fleet, &a)?;
+    let url = crate::hygiene::file(ctx, r, cfg, fleet, (&title, &body))?;
     let n: u64 = (url.trim().rsplit('/').next().and_then(|n| n.parse().ok())).context("gh issue create: no number")?;
     writeln!(out, "filed {fleet}#{n}: {title}")?;
     let d = json!({"job": JOB, "role": "impl", "title": title});

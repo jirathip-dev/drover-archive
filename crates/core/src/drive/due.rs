@@ -119,7 +119,7 @@ fn prs(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Prs {
     prs
 }
 
-/// The gate: `Later` when nothing the pass reads moved since its record and its `due` has not come.
+/// The gate: `Later` when nothing the pass reads moved since its record and its `due` has not come (or is only the idle time of a fleet with no open issue).
 pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, asked: Run) -> Due {
     let now = inputs(ctx, cfg, (asked == Run::IfDue).then_some(r), fleet);
     let rec = crate::db::get::<Record>(&ctx.state, &key(fleet)).map(|(_, rec)| rec);
@@ -128,7 +128,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, asked: Run) -
         _ if asked != Run::IfDue || cfg.limits.pass_idle_secs == 0 => Why::Asked,
         None => Why::First,
         Some(rec) if rec.inputs.config != now.config => Why::Config,
-        Some(rec) if ctx.now >= rec.due => Why::Wait(rec.wait),
+        Some(rec) if ctx.now >= rec.due && (rec.wait != "idle" || open(ctx, fleet)) => Why::Wait(rec.wait),
         Some(rec) if now.seq < rec.inputs.seq => Why::Event(now.seq),
         Some(rec) => match crate::db::changed(&ctx.state, fleet, rec.inputs.seq, &OWN) {
             Some(seq) => Why::Event(seq),
@@ -137,6 +137,11 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, asked: Run) -
         },
     };
     Due::Now(Running { inputs: now, why, idle })
+}
+
+fn open(ctx: &Ctx, fleet: &str) -> bool {
+    let quiet = |s: &crate::events::IssueState| s.done() || matches!(s.state.as_str(), "needs-human" | "parked");
+    crate::db::issues(&ctx.state).map_or(true, |st| st.values().any(|s| s.fleet == fleet && !quiet(s)))
 }
 
 /// A skipped tick: `drive-<fleet>.last` stamped, one line on the first skip after a pass; nothing written to state.db.

@@ -189,3 +189,69 @@ fn the_fast_step_starts_every_fleets_gated_pass_and_waits_for_none() {
         "the fast step saves no record"
     );
 }
+
+#[test]
+fn a_fleet_with_no_open_issue_waits_out_its_idle_time_for_a_change_on_little_cpu() {
+    let c = ctx(&tmpdir("drive-due-idle"), &format!("{CONFIG}{OTHER}"));
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let _sh = FakeShed::attached(&c);
+    let r = Repo {
+        f: Fake::default().reply("git -C", "").reply("sh -c nohup", "4321\n"),
+        check: Shared::new("IN_PROGRESS"),
+    };
+    let mut t = Tick { c, r: &r };
+    assert!(t.due(0, "otherfleet").0, "no record yet: a pass");
+    t.settle("otherfleet");
+    let rec = t.record("otherfleet");
+    assert_eq!(rec.wait, "idle", "{rec:?}");
+
+    let (seq, cpu) = (drover::db::last_seq(&t.c.state), cpu_ms());
+    let (passed, out) = t.due(rec.due - t.c.now, "otherfleet");
+    let ms = cpu_ms() - cpu;
+    assert!(!passed, "its idle time came with nothing open: no pass: {out}");
+    assert_eq!(drover::db::last_seq(&t.c.state), seq, "the skip writes no event");
+    report(&format!(
+        "#2314 an idle fleet's drive pass at its idle time: {ms:.0} ms CPU (budget 500)"
+    ));
+    assert_time!(ms < 500.0, "an idle fleet's pass took {ms:.0} ms CPU (budget 500)");
+}
+
+#[test]
+fn at_most_drive_concurrency_scheduled_passes_run_at_once() {
+    let c = ctx(&tmpdir("drive-due-slots"), &format!("{CONFIG}{OTHER}"));
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let _sh = FakeShed::attached(&c);
+    let r = Repo {
+        f: Fake::default()
+            .reply("git -C", "")
+            .reply("sh -c nohup", "4321\n")
+            .reply("kill -0 4242", ""),
+        check: Shared::new("IN_PROGRESS"),
+    };
+    for i in 0..3 {
+        lease_as(&c, &format!("drive-slot-{i}.lock"), 4242, c.now, 3600);
+    }
+    let mut t = Tick { c, r: &r };
+    let (passed, out) = t.due(0, "sendmeter");
+    assert!(!passed, "3 passes hold the 3 slots: {out}");
+    assert!(
+        out.contains("sendmeter: 3 drive passes still run (drive_concurrency)"),
+        "{out}"
+    );
+    assert!(
+        lease_on(&t.c, "drive-sendmeter.lock").is_none(),
+        "it never took the fleet's lock"
+    );
+
+    drover::db::release(&t.c.state, "drive-slot-1.lock", None);
+    assert!(t.due(0, "sendmeter").0, "a slot came free: the pass runs");
+    assert!(
+        lease_on(&t.c, "drive-slot-1.lock").is_none(),
+        "its slot is free again after the pass"
+    );
+    assert_eq!(lease_on(&t.c, "drive-slot-0.lock").unwrap().pid, 4242);
+
+    let (code, out) = run_only(&t.c, &r, &["drive", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(t.ran("sendmeter"), "asked", "a typed pass takes no slot");
+}

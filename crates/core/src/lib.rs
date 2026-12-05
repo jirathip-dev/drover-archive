@@ -12,6 +12,7 @@ pub mod agents;
 pub mod amend;
 pub mod arch;
 pub mod autonomy;
+pub mod backup;
 pub mod baseline;
 pub mod batch;
 pub mod breaker;
@@ -19,6 +20,7 @@ pub mod callers;
 pub mod card;
 pub mod check;
 pub mod chore;
+pub mod clean;
 mod cli;
 pub mod clock;
 pub mod clone;
@@ -34,6 +36,7 @@ pub mod drive;
 pub mod epic;
 pub mod events;
 pub mod flow;
+pub mod forge;
 pub mod gate;
 pub mod gate_clock;
 pub mod gatekeeper;
@@ -48,6 +51,7 @@ pub mod hotspots;
 pub mod housekeep;
 pub mod hygiene;
 pub mod integration;
+pub mod issue;
 pub mod jobs;
 pub mod land;
 pub mod lanes;
@@ -59,6 +63,7 @@ pub mod outbox;
 pub mod overlap;
 pub mod pending;
 pub mod pipeline;
+pub mod pipelines;
 pub mod promise;
 pub mod propose;
 pub mod protection;
@@ -72,6 +77,7 @@ pub mod respawn;
 pub mod roots;
 pub mod runner;
 pub mod sandbox;
+pub mod schedule;
 pub mod secret;
 pub mod service;
 pub mod session;
@@ -90,6 +96,7 @@ pub mod term;
 pub mod thread;
 pub mod timer;
 pub mod top;
+pub mod tracker;
 pub mod triage;
 pub mod update;
 pub mod usage;
@@ -101,7 +108,7 @@ pub mod webpush;
 pub mod why;
 
 use anyhow::{bail, Context, Result};
-pub use cli::{main_with, usage_doc, write_stderr};
+pub use cli::{main_with, usage_doc, usage_for, write_stderr};
 use config::{home, set_in, set_value, write_atomic, Config};
 use events::{emit, working, Event, Json};
 use runner::Runner;
@@ -816,7 +823,7 @@ pub fn deliver(ctx: &Ctx, cfg: &Config, r: &dyn Runner, ask: &Event, msg: &str, 
     let live = all.iter().find(|a| a.in_dir("", dir) && a.name == agent);
     let pane = sp.and_then(|e| e.str("pane")).or_else(|| Some(live?.name.as_str()));
     let typed = |p| {
-        term::awake(on, agent)
+        term::awake(ctx, on, agent)
             .and_then(|()| term::prompt(on, agent, msg))
             .and_then(|_| term::keys(on, p, "Enter"))
     };

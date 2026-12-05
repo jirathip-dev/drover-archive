@@ -4,7 +4,7 @@ use crate::runner::Runner;
 use crate::session::{stamp, Cause, Exit, Life, Seen, Session, Sessions, Status};
 use crate::Ctx;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 #[derive(Debug, Default, Clone)]
@@ -275,14 +275,17 @@ pub fn whose<'a>(cfg: &Config, s: &'a Session) -> Option<(&'a str, Option<u64>, 
     Some((fleet, issue, role))
 }
 
-/// The running sessions labelled for a configured fleet that no `spawn`, adoption, conductor start or young `spawn-started` names.
+/// The running sessions labelled for a configured fleet whose newest `spawn`, adoption, conductor start or `spawn-started` is none or an old `spawn-started` (a start that timed out).
 pub fn orphans<'a>(ctx: &Ctx, cfg: &Config, events: &[Event], sessions: &'a Sessions) -> Vec<&'a Session> {
-    let young = |e: &Event| e.kind == "spawn-started" && ctx.now.saturating_sub(e.ts) < crate::spawn::SPAWN_SECS;
+    let young = |e: &Event| ctx.now.saturating_sub(e.ts) < crate::spawn::SPAWN_SECS;
     let kinds = ["spawn", "spawn-adopted", "spawn-started", "orchestrator-start"];
-    let named = |e: &&Event| e.kind != "spawn-started" || young(e);
-    let ours = crate::events::of_kind(events, &kinds).into_iter().filter(named);
-    let ours: BTreeSet<&str> = ours.filter_map(|e| e.str("agent")).collect();
-    let lone = |s: &&Session| !ours.contains(s.name.as_str()) && whose(cfg, s).is_some();
+    let mut ours: BTreeMap<&str, bool> = BTreeMap::new();
+    for e in crate::events::of_kind(events, &kinds) {
+        if let Some(a) = e.str("agent") {
+            ours.insert(a, e.kind != "spawn-started" || young(e));
+        }
+    }
+    let lone = |s: &&Session| !ours.get(s.name.as_str()).is_some_and(|o| *o) && whose(cfg, s).is_some();
     sessions.live().filter(lone).collect()
 }
 

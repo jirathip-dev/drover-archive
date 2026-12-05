@@ -1,4 +1,4 @@
-use crate::config::{expand, set_in, write_atomic, Config, Fleet, HostCfg};
+use crate::config::{expand, set_in, write_atomic, Config, Fleet, ForgeKind, HostCfg};
 use crate::events::{age, append, emit, fold, last_spawn, open_asks, working, Event, IssueState, Json};
 use crate::flow::facts;
 use crate::gate::refused;
@@ -292,6 +292,9 @@ impl Runner for On<'_> {
     fn sleep(&self, secs: u64) {
         self.r.sleep(secs);
     }
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        self.r.cpu_ticks()
+    }
     fn shed(&self) -> Option<crate::shed::Shed> {
         let b = self.r.shed()?;
         let wire = if self.machine.is_some() {
@@ -564,6 +567,9 @@ impl Runner for Pass<'_> {
     fn recheck(&self) -> bool {
         self.reach_held()
     }
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        self.r.cpu_ticks()
+    }
     fn shed(&self) -> Option<crate::shed::Shed> {
         self.r.shed()
     }
@@ -650,7 +656,7 @@ pub fn survey(ctx: &Ctx, cfg: &Config, r: &dyn Runner, refresh: bool) -> BTreeMa
             if due && h.machine.is_some() && h.enabled {
                 s.health = health(ctx, cfg, &on, &tags(h, Some(&*s)), &s.home);
             }
-            let mut hs = host::sample(&on);
+            let mut hs = host::sample(ctx, &on);
             host::pace(&ctx.state, on.machine, &mut hs, ctx.now);
             (s.idle, s.mem, s.mem_total) = (hs.cpu_idle, hs.free_mem_gb, hs.mem_total_gb);
             ((s.disk, s.disk_total), s.swap) = (host::df(&on).unzip(), hs.swapout);
@@ -744,6 +750,7 @@ struct ReproNeeds {
 }
 
 fn repro_needs(
+    ctx: &Ctx,
     r: &dyn Runner,
     f: &Fleet,
     events: &[Event],
@@ -754,7 +761,7 @@ fn repro_needs(
     }
     let st = crate::events::fold(events).remove(&(fleet.to_string(), issue));
     let branch = crate::gate::branch_of(st.as_ref(), issue);
-    let diff = ok(r, "gh", &["pr", "diff", &branch, "-R", &f.repo]).ok()?;
+    let diff = f.forge(ctx, r).pr_diff(&branch).ok()?;
     let added = || diff.lines().filter(|l| l.starts_with('+'));
     let os = added().find_map(|l| {
         let os = l.split_once("cfg(target_os")?.1.split('"').nth(1)?;
@@ -1006,7 +1013,7 @@ pub fn gate(ctx: &Ctx, cfg: &Config, on: &On) -> (Host, Option<(&'static str, St
     if let Some(why) = disk_low(ctx, cfg, on) {
         return (Host::default(), Some(("DISK_LOW", why)));
     }
-    let mut hs = host::sample(on);
+    let mut hs = host::sample(ctx, on);
     host::pace(&ctx.state, on.machine, &mut hs, ctx.now);
     if on.machine.is_none() {
         host::window(&ctx.state, &mut hs);
@@ -1169,8 +1176,7 @@ fn at(ctx: &Ctx, cfg: &Config, f: &Fleet, r: &dyn Runner, (name, machine): (&str
         [one] => one.clone(),
         _ => crate::roots::pick(cfg, pre.0, &on, name, &roots, pre.1),
     };
-    let reach = format!("can't reach {}:", f.repo);
-    let sick = (seen.health.iter()).find(|w| w.starts_with('✗') && (!w.starts_with("✗ git ") || w.contains(&reach)));
+    let sick = (seen.health.iter()).find(|w| blocks(f, machine.is_some(), w));
     let mut full = false;
     let (hs, refusal) = match crate::session::live_on(&on) {
         Err(_) => (Host::default(), Some(("HOST_OFFLINE", "unreachable".to_string()))),
@@ -1206,19 +1212,57 @@ pub fn under(p: &str, home: Option<&str>) -> PathBuf {
     }
 }
 
+fn reach(f: &Fleet, remote: bool) -> String {
+    match f.forge {
+        ForgeKind::Github => f.repo.clone(),
+        ForgeKind::Local => f
+            .forge_origin(remote)
+            .unwrap_or_else(|| "its forge (no forge_url)".into()),
+    }
+}
+
+fn gh_row(w: &str) -> bool {
+    w.starts_with(&format!("✗ {} — ", crate::forge::gh::CLI))
+}
+
+fn blocks(f: &Fleet, remote: bool, w: &str) -> bool {
+    let reach = format!("can't reach {}:", reach(f, remote));
+    let github = f.forge == ForgeKind::Github;
+    w.starts_with('✗') && (!w.starts_with("✗ git ") || w.contains(&reach)) && (github || !gh_row(w))
+}
+
+fn fleets_on<'a>(cfg: &'a Config, tags: &'a [String]) -> impl Iterator<Item = (&'a String, &'a Fleet)> {
+    cfg.fleet.iter().filter(|f| f.1.needs.iter().all(|t| tags.contains(t)))
+}
+
+pub(crate) fn github_on(cfg: &Config, tags: &[String]) -> bool {
+    fleets_on(cfg, tags).any(|f| f.1.forge == ForgeKind::Github)
+}
+
 pub fn health(ctx: &Ctx, cfg: &Config, on: &On, tags: &[String], home: &str) -> Vec<String> {
     let mut bad = vec![];
     let mut fail = |pass: bool, row: String| bad.extend((!pass).then_some(row));
-    for (name, f) in cfg.fleet.iter().filter(|f| f.1.needs.iter().all(|t| tags.contains(t))) {
-        let url = format!("https://github.com/{}.git", f.repo);
-        let fix = "add the host's SSH key to GitHub and set `git config --global url.git@github.com:.insteadOf https://github.com/`";
-        let o = on.run("git", &argv(&["ls-remote", &url, "HEAD"])).ok();
+    let remote = on.machine.is_some();
+    for (name, f) in fleets_on(cfg, tags) {
+        let (url, fix) = match f.forge {
+            ForgeKind::Github => (
+                Some(format!("https://github.com/{}.git", f.repo)),
+                "add the host's SSH key to GitHub and set `git config --global url.git@github.com:.insteadOf https://github.com/`".to_string(),
+            ),
+            ForgeKind::Local if remote => (
+                f.forge_origin(true),
+                "let the host ssh to the main host's forge (forge_url), or set forge_url in fleet.toml".into(),
+            ),
+            ForgeKind::Local => (f.forge_origin(false), format!("drover forge init {name}")),
+        };
+        let o = url.and_then(|u| on.run("git", &argv(&["ls-remote", &u, "HEAD"])).ok());
         let first = o.as_ref().and_then(|o| o.stderr.lines().next()).unwrap_or("no stderr");
-        let line = format!("✗ git {name} — can't reach {}: {first} → {fix}", f.repo);
+        let line = format!("✗ git {name} — can't reach {}: {first} → {fix}", reach(f, remote));
         fail(o.is_some_and(|o| o.code == 0), line);
     }
     let gh = format!("ssh {} gh auth login", on.machine.unwrap_or_default());
-    let mut logins = vec![("gh", "gh auth status", gh.as_str())];
+    let github = github_on(cfg, tags).then_some((crate::forge::gh::CLI, "gh auth status", gh.as_str()));
+    let mut logins: Vec<_> = github.into_iter().collect();
     logins.extend(providers::lanes().filter_map(|h| h.health_check()));
     for (tool, c, fix) in logins {
         fail(
@@ -1291,7 +1335,11 @@ pub fn sshd_row(on: &On, name: &str) -> String {
     if pass {
         format!("✓ {line}")
     } else {
-        format!("! {line} → hosts bootstrap {name}, then restart sshd there")
+        format!(
+            "! {line} → on {name} write /etc/ssh/sshd_config.d/10-drover.conf (ClientAliveInterval 60, \
+ClientAliveCountMax 3, MaxSessions {}), then restart sshd there",
+            want.saturating_mul(2)
+        )
     }
 }
 
@@ -1363,7 +1411,7 @@ pub fn place(
         return Ok(Some(at(ctx, cfg, f, r, (h, machine), pre)));
     }
     let mut needs = needs(f, role, events, (fleet, issue));
-    let repro = repro_needs(r, f, events, (fleet, issue, role)).unwrap_or(ReproNeeds { os: None, webkit: None });
+    let repro = repro_needs(ctx, r, f, events, (fleet, issue, role)).unwrap_or(ReproNeeds { os: None, webkit: None });
     let webkit = repro.webkit.map(|t| format!("needs {WEBKIT}: its repro test {t}"));
     if webkit.is_some() {
         needs.retain(|t| !f.needs.contains(t));
@@ -1735,7 +1783,7 @@ fn row(ts: u64, host: &str, s: &Seen, (lanes, procs): (usize, Option<[u64; 5]>))
 
 /// The fast step: this host's history row, a minute apart (remote hosts' rows come from `survey`); `procs`.
 pub fn sample(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event]) -> Result<()> {
-    let mut hs = host::sample(r);
+    let mut hs = host::sample(ctx, r);
     host::pace(&ctx.state, None, &mut hs, ctx.now);
     let s = Seen {
         idle: hs.cpu_idle,

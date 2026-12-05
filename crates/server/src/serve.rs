@@ -210,7 +210,7 @@ pub fn serve_with(
     std::thread::scope(|sc| {
         let limits = || ctx.limits();
         sc.spawn(move || loop {
-            let mut hs = host::sample(r);
+            let mut hs = host::sample(ctx, r);
             host::pace(&ctx.state, None, &mut hs, crate::now());
             host::window(&ctx.state, &mut hs);
             *lock(&h) = hs;
@@ -3073,7 +3073,7 @@ pub fn export(ctx: &Ctx, r: &dyn Runner, dir: &std::path::Path, demo: bool) -> R
     }
     let s = Server {
         export: Some(demo),
-        host: Arc::new(Mutex::new(host::sample(r))),
+        host: Arc::new(Mutex::new(host::sample(ctx, r))),
         ..Server::new(ctx, r, demo.then(|| "demo".into()))
     };
     s.feed(ctx.now);

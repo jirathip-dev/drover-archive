@@ -285,7 +285,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
                 if let Some((url, line)) = wt.and_then(|wt| amendment(ctx, r, cfg, s, wt)) {
                     let key = format!("{lane}:{url}");
                     let seen = events.iter().any(|e| e.str("key") == Some(&key));
-                    if !seen && term::tell(r, lane, &a.name, &line).is_ok() {
+                    if !seen && term::tell(ctx, r, lane, &a.name, &line).is_ok() {
                         hits.push(("amended", key, line));
                     }
                 }
@@ -567,6 +567,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
 }
 
 fn health(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, events: &[Event]) -> Result<()> {
+    crate::backup::watch(ctx, cfg, r, out)?;
     let starts = std::fs::read_to_string(ctx.state.with_file_name("serve-starts")).unwrap_or_default();
     let day = |t: &u64| t + 86_400 >= ctx.now;
     let cold = (starts.lines()).filter_map(|l| l.strip_suffix(" cold")?.parse::<u64>().ok());

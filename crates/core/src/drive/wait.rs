@@ -30,7 +30,7 @@ pub fn target(on: &str) -> Result<()> {
     )
 }
 
-fn cleared(cfg: &Config, r: &dyn Runner, (fleet, st): (&str, &States), t: &Event, pr: &Value) -> bool {
+fn cleared(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, st): (&str, &States), t: &Event, pr: &Value) -> bool {
     let on = t.str("on").unwrap_or_default();
     if on == "ci" {
         let moved = t
@@ -44,7 +44,7 @@ fn cleared(cfg: &Config, r: &dyn Runner, (fleet, st): (&str, &States), t: &Event
         return moved || ran;
     }
     if let Some((repo, tag)) = on.strip_prefix("release:").and_then(|x| x.split_once('@')) {
-        let v = crate::runner::json(r, "gh", &["release", "view", tag, "-R", repo, "--json", "tagName"]);
+        let v = crate::forge::for_repo(r, repo).release(tag);
         return v.is_ok_and(|v| v.at("tagName") == tag);
     }
     let Some((at, Ok(n))) = on.rsplit_once('#').map(|(a, n)| (a, n.parse::<u64>())) else {
@@ -55,9 +55,11 @@ fn cleared(cfg: &Config, r: &dyn Runner, (fleet, st): (&str, &States), t: &Event
     if st.get(&(at.to_string(), n)).is_some_and(done) {
         return true;
     }
-    let repo = cfg.fleet.get(at).map_or(at, |f| f.repo.as_str());
-    let n = n.to_string();
-    let v = crate::runner::json(r, "gh", &["issue", "view", &n, "-R", repo, "--json", "state"]);
+    let t = cfg
+        .fleet
+        .get(at)
+        .map_or_else(|| crate::tracker::for_repo(r, at), |f| f.tracker(ctx, r));
+    let v = t.view(&n.to_string(), "state");
     v.is_ok_and(|v| v.at("state") == "CLOSED")
 }
 
@@ -78,11 +80,11 @@ pub(super) fn check(
     };
     if !*seen
         .entry(key)
-        .or_insert_with(|| cleared(cfg, r, (&s.fleet, st), t, pr))
+        .or_insert_with(|| cleared(ctx, cfg, r, (&s.fleet, st), t, pr))
     {
         return Ok(());
     }
-    let sent = super::tell(r, events, lane, &format!("continue: {on} cleared")).unwrap_or(false);
+    let sent = super::tell(ctx, r, events, lane, &format!("continue: {on} cleared")).unwrap_or(false);
     writeln!(out, "{} #{} wait cleared: {on}", s.fleet, s.issue)?;
     let d = json!({"agent": lane, "on": on, "sent": sent});
     let e = Event::new(ctx.now, &s.fleet, Some(s.issue), "wait-cleared", d).passive();

@@ -4,3 +4,16 @@ target*/
 /site/
 web/node_modules/
 /demo/fleet.good.toml
+# Lane scratch drover writes into every worktree: spawn::OWN_FILES and providers::LOCAL_FILES (spawn::own_files()),
+# at any depth. crates/core/tests/suite/lane_files_ignored.rs fails when one is missing here.
+.addendum.md
+.mcp.lane.json
+verdict.md
+.review-brief.md
+body.md
+.verify-browser.mjs
+.verify.md
+**/.drover/outbox.jsonl
+**/.drover/outbox.acked
+CLAUDE.local.md
+**/.claude/settings.local.json

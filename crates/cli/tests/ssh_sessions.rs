@@ -147,7 +147,8 @@ fn the_sshd_row_flags_no_keepalive_few_sessions_and_stale_ones_and_passes_a_boot
     assert_eq!(
         row("maxsessions 10\nstale 158\n"),
         "! host boat sshd — ClientAliveInterval 0, ClientAliveCountMax 3, MaxSessions 10 (want 16+), \
-         158 stale notty sessions (at most 20) → hosts bootstrap boat, then restart sshd there"
+         158 stale notty sessions (at most 20) → on boat write /etc/ssh/sshd_config.d/10-drover.conf \
+         (ClientAliveInterval 60, ClientAliveCountMax 3, MaxSessions 32), then restart sshd there"
     );
     assert_eq!(
         row("clientaliveinterval 60\nclientalivecountmax 3\nmaxsessions 32\nstale 2\n"),

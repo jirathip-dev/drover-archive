@@ -1,0 +1,323 @@
+use crate::config::{Config, Fleet};
+use crate::events::Json;
+use crate::gate_clock::WAITS;
+use crate::gatekeeper::Planned;
+use crate::hygiene::NAMES_ENV;
+use crate::pipelines::run::NO_SLOT;
+use crate::pipelines::runs::{self, Run, StepRun};
+use crate::pipelines::spec::{CHECK, GATES};
+use crate::runner::{argv, Runner, Until};
+use crate::Ctx;
+use anyhow::Result;
+use serde_json::{json, Value};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// The check's name in the rollup: the `check` run's verdict, the one a local fleet's `required_checks` names.
+pub const NAME: &str = GATES;
+/// `local_check` when unset and the clone has the gatekeeper wrapper: its full check.
+pub const DEFAULT: &str = crate::gatekeeper::CHECK;
+pub(crate) const TAIL_LINES: usize = 80;
+
+/// A head's check: its `check` run as a row, its log the step that decides it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Check {
+    pub fleet: String,
+    pub head_sha: String,
+    pub name: String,
+    pub state: String,
+    pub queued_at: u64,
+    pub started_at: Option<u64>,
+    pub finished_at: Option<u64>,
+    pub log_path: String,
+    /// The host it runs (ran) on, and its run's pid there (0 until the run takes it).
+    pub host: Option<String>,
+    pub pid: u32,
+    pub reused_from: Option<u64>,
+}
+
+fn time(t: u64) -> String {
+    format!("{}Z", crate::spawn::iso(t))
+}
+
+fn entry(name: &str, state: &str, (started, finished): (Option<u64>, Option<u64>), log: &str) -> Value {
+    let status = match state {
+        "queued" | "waiting-approval" => "QUEUED",
+        "running" => "IN_PROGRESS",
+        _ => "COMPLETED",
+    };
+    let conclusion = match state {
+        "success" | "reused" => "SUCCESS",
+        "failure" => "FAILURE",
+        "error" => "TIMED_OUT",
+        "skipped" => "SKIPPED",
+        "cancelled" => "CANCELLED",
+        _ => "",
+    };
+    let at = |t: Option<u64>| t.map_or(Value::Null, |t| json!(time(t)));
+    json!({"__typename": "CheckRun", "name": name, "workflowName": "local", "status": status,
+        "conclusion": conclusion, "startedAt": at(started), "completedAt": at(finished), "detailsUrl": log})
+}
+
+impl Check {
+    /// Done: success, failure, error or cancelled.
+    pub fn finished(&self) -> bool {
+        matches!(
+            self.state.as_str(),
+            "success" | "reused" | "failure" | "error" | "cancelled"
+        )
+    }
+
+    /// The row as gh's `CheckRun` rollup entry; its `detailsUrl` is the log's path.
+    pub fn rollup(&self) -> Value {
+        entry(
+            &self.name,
+            &self.state,
+            (self.started_at, self.finished_at),
+            &self.log_path,
+        )
+    }
+}
+
+/// Where the check of `fleet` at `sha` writes its output (its `gates` step's log).
+pub fn log_path(ctx: &Ctx, fleet: &str, sha: &str) -> PathBuf {
+    ctx.state
+        .with_file_name("checks")
+        .join(format!("{fleet}-{sha}-{NAME}.log"))
+}
+
+fn deciding(steps: &[StepRun]) -> Option<&StepRun> {
+    let open = |s: &&StepRun| !matches!(s.state.as_str(), "success" | "skipped" | "queued");
+    steps
+        .iter()
+        .find(open)
+        .or_else(|| steps.iter().rev().find(|s| s.state == "success"))
+        .or_else(|| steps.first())
+}
+
+pub(crate) fn of_run(ctx: &Ctx, run: &Run) -> Result<Check> {
+    let steps = runs::steps(ctx, run.reused_from.unwrap_or(run.id))?;
+    let log = deciding(&steps).map_or_else(
+        || log_path(ctx, &run.fleet, &run.sha).to_string_lossy().into_owned(),
+        |s| s.log_path.clone(),
+    );
+    Ok(Check {
+        fleet: run.fleet.clone(),
+        head_sha: run.sha.clone(),
+        name: NAME.into(),
+        state: run.state.clone(),
+        queued_at: run.queued_at,
+        started_at: run.started_at,
+        finished_at: run.finished_at,
+        log_path: log,
+        host: run.host.clone(),
+        pid: run.pid,
+        reused_from: run.reused_from,
+    })
+}
+
+/// The check of `fleet` at `sha`, if any.
+pub fn get(ctx: &Ctx, fleet: &str, sha: &str) -> Result<Option<Check>> {
+    runs::at(ctx, fleet, CHECK, sha.trim())?
+        .map(|r| of_run(ctx, &r))
+        .transpose()
+}
+
+/// `fleet`'s checks in `state`, oldest queued first.
+pub fn rows(ctx: &Ctx, fleet: &str, state: &str) -> Result<Vec<Check>> {
+    let all = runs::in_state(ctx, fleet, state)?;
+    all.iter()
+        .filter(|r| r.pipeline == CHECK)
+        .map(|r| of_run(ctx, r))
+        .collect()
+}
+
+/// The check at `sha` as `CheckRun` rollup entries: `gates`, the run's verdict, then each other step by its name.
+pub fn rollup(ctx: &Ctx, fleet: &str, sha: &str) -> Result<Vec<Value>> {
+    let Some(run) = runs::at(ctx, fleet, CHECK, sha.trim())? else {
+        return Ok(vec![]);
+    };
+    let mut all = vec![of_run(ctx, &run)?.rollup()];
+    for s in runs::steps(ctx, run.reused_from.unwrap_or(run.id))?
+        .iter()
+        .filter(|s| s.name != NAME)
+    {
+        all.push(entry(&s.name, &s.state, (s.started_at, s.finished_at), &s.log_path));
+    }
+    Ok(all)
+}
+
+/// Queue the check of `fleet` at `sha` once: false when the head has one already (once per head).
+pub fn queue(ctx: &Ctx, fleet: &str, sha: &str) -> Result<bool> {
+    Ok(runs::queue(ctx, fleet, CHECK, ("head", sha, ""), &runs::Key::default())?.is_some())
+}
+
+/// `rerun`: the check at `sha` queued again from its first step; queued when the head has none.
+pub fn rerun(ctx: &Ctx, fleet: &str, sha: &str) -> Result<()> {
+    match runs::at(ctx, fleet, CHECK, sha.trim())? {
+        Some(r) => runs::rerun(ctx, r.id).map(|_| ()),
+        None => queue(ctx, fleet, sha).map(|_| ()),
+    }
+}
+
+fn pr_at(ctx: &Ctx, r: &dyn Runner, f: &Fleet, sha: &str) -> Option<super::local::Pr> {
+    let forge = super::local::LocalForge::new(ctx, r, f);
+    let open = forge.all("open").ok()?;
+    open.into_iter()
+        .find(|p| forge.head(&p.branch).is_some_and(|h| h.eq_ignore_ascii_case(sha)))
+}
+
+pub(crate) fn issue_at(ctx: &Ctx, r: &dyn Runner, f: &Fleet, sha: &str) -> Option<u64> {
+    pr_at(ctx, r, f, sha)?.issue
+}
+
+pub(crate) type Ended = (&'static str, String, Option<i32>);
+
+fn note(log: &Path, line: &str) {
+    let l = std::fs::File::options().create(true).append(true).open(log);
+    l.and_then(|mut l| writeln!(l, "{line}")).ok();
+}
+
+fn plan(
+    ctx: &Ctx,
+    r: &dyn Runner,
+    f: &Fleet,
+    sha: &str,
+    dir: &Path,
+    log: &Path,
+) -> Result<(String, Vec<Planned>), Ended> {
+    let pr = pr_at(ctx, r, f, sha);
+    let onto = pr.as_ref().map_or(f.integration.as_str(), |p| p.base.as_str());
+    let home = f.forge_dir().unwrap_or_default();
+    let base = super::git::merge_base(r, &home, sha, &format!("refs/heads/{onto}"))
+        .map_err(|e| ("error", format!("no merge base with {onto}: {e}"), None))?
+        .into_string();
+    let body = pr.as_ref().map_or("", |p| p.body.as_str());
+    crate::gatekeeper::write_body(dir, body).map_err(|e| ("error", format!("PR body: {e:#}"), None))?;
+    let gates = crate::gatekeeper::planned(r, dir).map_err(|e| ("error", e, None))?;
+    let n = gates.len();
+    note(
+        log,
+        &format!("# base {base} (merge base with {onto}) · {n} gates, each killed at its budget"),
+    );
+    Ok((base, gates))
+}
+
+fn gate_sh(exe: &str, held: Option<u64>, id: &str, base: &str) -> String {
+    let line = crate::gatekeeper::ci_line(id, base);
+    let line = match held {
+        Some(w) => crate::hosts::quote(exe, &argv(&["hold", "--wait", &w.to_string(), "--", "sh", "-c", &line])),
+        None => line,
+    };
+    format!(
+        "cd \"$0\" || exit 1\n{NAMES_ENV}=\"$(cat)\" GATEKEEPER_HEAD=\"$2\"; export {NAMES_ENV} GATEKEEPER_HEAD\n\
+         {line} >> \"$1\" 2>&1 < /dev/null"
+    )
+}
+
+pub(crate) fn ci(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    f: &Fleet,
+    (run, s): (&Run, &StepRun),
+    dir: &Path,
+) -> Option<Ended> {
+    if run.pipeline != CHECK || s.spec.run != DEFAULT || !crate::gatekeeper::wrapped(dir) {
+        return None;
+    }
+    let log = Path::new(&s.log_path);
+    let (base, gates) = match plan(ctx, r, f, &run.sha, dir, log) {
+        Ok(p) => p,
+        Err(e) => return Some(e),
+    };
+    let wait = crate::heavy::Heavy::at(cfg, f, None).wait_minutes;
+    let (names, waits) = (f.private_names.join("\n"), log.with_extension("waits"));
+    let mut failed: Vec<(String, i32)> = vec![];
+    for g in &gates {
+        let sh = gate_sh(&ctx.exe, s.spec.heavy.then_some(wait), &g.id, &base);
+        let held = if s.spec.heavy { wait.saturating_mul(60) } else { 0 };
+        let limit = Duration::from_secs(g.budget.saturating_add(held));
+        let (start, l) = (crate::now(), r.limits());
+        let until = Until {
+            stop: &|| crate::gate_clock::spent(l, start, g.budget, &waits),
+            env: Some((WAITS, &waits)),
+        };
+        let args = argv(&["-c", &sh, &dir.to_string_lossy(), &s.log_path, &run.sha]);
+        let o = r.run_until("sh", &args, &names, limit, &until);
+        std::fs::remove_file(&waits).ok();
+        match o {
+            Ok(o) if o.code == 0 => {}
+            Ok(o) if o.code == 124 => {
+                note(log, &format!("# gate {}: killed at its {} s budget", g.id, g.budget));
+                failed.push((format!("{} killed at its {} s budget", g.id, g.budget), 124));
+            }
+            Ok(o) if o.code == NO_SLOT && s.spec.heavy => {
+                return Some(("queued", format!("no heavy slot in {wait} min for {}", g.id), None));
+            }
+            Ok(o) => failed.push((format!("{} exit {}", g.id, o.code), o.code)),
+            Err(e) => return Some(("error", format!("{} cannot start: {e:#}", g.id), None)),
+        }
+    }
+    let Some(code) = failed.first().map(|f| f.1) else {
+        return Some(("success", "exit 0".into(), Some(0)));
+    };
+    let why: Vec<String> = failed.into_iter().map(|f| f.0).collect();
+    Some(("failure", format!("failed: {}", why.join(", ")), Some(code)))
+}
+
+/// Drive's step for a local fleet: open a missing PR (`crate::forge::local::carry_over`), then run its pipelines, the check's among them.
+pub fn pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<()> {
+    let opened = crate::forge::local::carry_over(ctx, cfg, r, out, fleet);
+    crate::pipelines::trigger::pass(ctx, cfg, r, out, fleet)?;
+    opened
+}
+
+/// `drover forge check <fleet> <sha>`: the check run at `sha` (what drive starts for a check), run by Pipelines.
+pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, sha): (&str, &str)) -> Result<i32> {
+    let f = cfg.fleet(fleet)?;
+    if f.forge_dir().is_none() {
+        anyhow::bail!("fleet {fleet} has forge = \"github\": its CI is GitHub's");
+    }
+    let sha = sha.trim().to_lowercase();
+    let Some(run) = runs::at(ctx, fleet, CHECK, &sha)? else {
+        writeln!(out, "{fleet} check {NAME} at {sha:.7}: not run (no row)")?;
+        return Ok(0);
+    };
+    crate::pipelines::run::run(ctx, cfg, r, out, (fleet, run.id))
+}
+
+/// The last `TAIL_LINES` lines of a check's log (`detailsUrl`), masked; None when it is not a local log.
+pub fn tail(path: &str) -> Option<String> {
+    if !path.starts_with('/') {
+        return None;
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    let lines: Vec<&str> = text.lines().collect();
+    let tail = lines.get(lines.len().saturating_sub(TAIL_LINES)..).unwrap_or_default();
+    Some(crate::lanes::mask(&tail.join("\n")))
+}
+
+/// `drover pr`'s lines for a local fleet's checks at `pr`'s head: state and log path (none on a GitHub fleet).
+pub fn lines(ctx: &Ctx, f: &Fleet, pr: &Value) -> Vec<String> {
+    let head = pr.at("headRefOid").as_str().unwrap_or_default();
+    if f.forge_dir().is_none() || pr.is_null() {
+        return vec![];
+    }
+    match get(ctx, &f.name, head).ok().flatten() {
+        Some(c) => {
+            let state = c
+                .reused_from
+                .map_or_else(|| c.state.clone(), |n| format!("success (reused run {n}, same tree)"));
+            vec![format!(
+                "check {} {state} at {:.7} · log {}",
+                c.name, c.head_sha, c.log_path
+            )]
+        }
+        None if !head.is_empty() => vec![format!(
+            "check {NAME}: none at {head:.7} (queued after a passed turn done)"
+        )],
+        None => vec![],
+    }
+}

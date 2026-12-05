@@ -1,6 +1,8 @@
 mod common;
 #[path = "hosts/doctor.rs"]
 mod doctor;
+#[path = "hosts/local_forge.rs"]
+mod local_forge;
 #[path = "hosts/report.rs"]
 mod report;
 #[path = "hosts/upstream.rs"]
@@ -56,7 +58,7 @@ fn fake(mini: u32, remote: u32) -> Fake {
 }
 
 fn two<'a>(f: &'a Fake, bazzite: &'a FakeShed) -> OverSsh<'a> {
-    bazzite.lock().stats = common::fake_shed::load(f64::from(LOAD.with(std::cell::Cell::get).1));
+    common::fake_shed::remote(bazzite, "bazzite", f64::from(LOAD.with(std::cell::Cell::get).1));
     OverSsh {
         f,
         hosts: vec![("bazzite", bazzite)],
@@ -98,22 +100,19 @@ fn remote_spawn(c: &drover::Ctx, ts: u64) {
 }
 
 fn placed(c: &drover::Ctx, r: &Fake, issue: u64, role: &str, force: Option<&str>) -> Result<String, String> {
+    placed_in(c, r, ("sendmeter", issue, role), force)
+}
+
+fn placed_in(c: &drover::Ctx, r: &Fake, lane: (&str, u64, &str), force: Option<&str>) -> Result<String, String> {
     let cfg = Config::load(&c.config).unwrap();
     let events = read(&c.state).unwrap();
     let (mini, bazzite) = (FakeShed::new(), FakeShed::new());
+    common::framed(c, "bazzite", f64::from(LOAD.with(std::cell::Cell::get).1));
     mini.lock().stats = common::fake_shed::load(f64::from(LOAD.with(std::cell::Cell::get).0));
     mini.lock().stats["cpus"] = json!(4);
-    mini.lock()
-        .procs
-        .insert("sendmeter-impl-9".into(), TREE.with(|t| t.borrow().clone()));
-    match place(
-        c,
-        &cfg,
-        &mini.on(&two(r, &bazzite)),
-        &events,
-        ("sendmeter", issue, role),
-        (force, &|_| None),
-    ) {
+    let tree = TREE.with(|t| t.borrow().clone());
+    mini.lock().procs.insert("sendmeter-impl-9".into(), tree);
+    match place(c, &cfg, &mini.on(&two(r, &bazzite)), &events, lane, (force, &|_| None)) {
         Ok(p) => {
             let p = p.unwrap();
             p.refusal
@@ -1034,7 +1033,7 @@ fn a_lanes_outbox_env_never_reaches_the_remote_lane_test() {
         .current_dir(&wt)
         .env("DROVER_OUTBOX", &ob)
         .env("DROVER_LANE", "drover:1131:impl")
-        .env("DROVER_HOST", "boat-dev-4")
+        .env("DROVER_HOST", "remote-lane-host")
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));

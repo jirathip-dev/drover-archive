@@ -2,10 +2,11 @@ use crate::config::Limits;
 use crate::runner::{argv, Out, Runner, Until};
 use anyhow::Result;
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-/// The variable naming the file a check's `drover heavy` records its slot waits in: `w <since>` on joining the line, `r <at>` once it runs or gives up.
+/// The variable naming the file a check's `drover heavy` records its slot waits in: `w <since> <ticket>` on joining the line, `r <at> <ticket>` once it runs or gives up.
 pub const WAITS: &str = "DROVER_SLOT_WAITS";
 
 const LOAD: &str = "sysctl -n vm.loadavg hw.ncpu 2>/dev/null || { cut -d' ' -f1 /proc/loadavg; nproc; }";
@@ -115,6 +116,12 @@ impl Clock {
     }
 }
 
+/// A run started at `start` has run `budget` seconds by now, its slot waits recorded in `waits` not counted.
+pub fn spent(l: &Limits, start: u64, budget: u64, waits: &std::path::Path) -> bool {
+    let w = std::fs::read_to_string(waits).unwrap_or_default();
+    Clock::new(l, start).times(crate::now(), &w).0 >= secs(budget)
+}
+
 pub(crate) fn local_load() -> Option<(f64, f64)> {
     let cores = std::thread::available_parallelism().ok()?.get();
     Some((drover_sys::load_avg()?, f64::from(u32::try_from(cores).ok()?)))
@@ -181,10 +188,82 @@ impl<'a> Watch<'a> {
     }
 }
 
+type Seen = Option<(String, u64, u64)>;
+
+/// A done check's heavy-slot wait (#2384): said on joining the line and every `done_slot_say_secs`, ended past `done_slot_wait_minutes`.
+pub struct Slots<'a> {
+    dir: PathBuf,
+    host: String,
+    cap: u64,
+    every: u64,
+    say: &'a (dyn Fn(&str) + Sync),
+    seen: Mutex<Seen>,
+    capped: Mutex<Option<String>>,
+}
+
+impl<'a> Slots<'a> {
+    /// The line in slot folder `dir` on `host`, under `l`'s cap, each line said through `say`.
+    pub fn new(dir: PathBuf, host: &str, l: &Limits, say: &'a (dyn Fn(&str) + Sync)) -> Self {
+        Slots {
+            dir,
+            host: host.to_string(),
+            cap: l.done_slot_wait_minutes.saturating_mul(60),
+            every: l.done_slot_say_secs,
+            say,
+            seen: Mutex::new(None),
+            capped: Mutex::new(None),
+        }
+    }
+
+    fn stop(&self, waits: &Path) -> bool {
+        let text = std::fs::read_to_string(waits).unwrap_or_default();
+        let open = text
+            .lines()
+            .fold(None, |o, l| match l.split_whitespace().collect::<Vec<_>>().as_slice() {
+                ["w", _, n] => Some(n.to_string()),
+                ["r", ..] => None,
+                _ => o,
+            });
+        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(name) = open else {
+            *seen = None;
+            return false;
+        };
+        let now = crate::now();
+        let (since, said) = match seen.as_ref() {
+            Some((n, s, d)) if *n == name => (*s, Some(*d)),
+            _ => (now, None),
+        };
+        let Some(place) = crate::heavy::place(&self.dir, &name) else {
+            return false;
+        };
+        if now >= since.saturating_add(self.cap) {
+            let why = format!(
+                "waited {} min for a heavy slot on {} ({place}), over `done_slot_wait_minutes` ({}): nothing ran; retry `drover turn done`",
+                now.saturating_sub(since) / 60,
+                self.host,
+                self.cap / 60
+            );
+            *self.capped.lock().unwrap_or_else(PoisonError::into_inner) = Some(why);
+            return true;
+        }
+        let said = match said {
+            Some(d) if now < d.saturating_add(self.every) => d,
+            _ => {
+                (self.say)(&format!("waiting for a heavy slot on {}: {place}", self.host));
+                now
+            }
+        };
+        *seen = Some((name, since, said));
+        false
+    }
+}
+
 /// A runner whose `run_for` runs on the gate clock: the limit it is given yields to the clock, under `backstop`.
 pub struct Clocked<'a> {
     r: &'a dyn Runner,
     backstop: Duration,
+    slots: Option<Slots<'a>>,
 }
 
 impl<'a> Clocked<'a> {
@@ -193,7 +272,20 @@ impl<'a> Clocked<'a> {
         Clocked {
             r,
             backstop: backstop(r.limits(), wait_minutes),
+            slots: None,
         }
+    }
+
+    /// Its heavy-slot waits watched by `s`.
+    #[must_use]
+    pub fn with_slots(self, s: Slots<'a>) -> Self {
+        Clocked { slots: Some(s), ..self }
+    }
+
+    /// Why a heavy-slot wait ended a check past its cap, if one did.
+    pub fn capped(&self) -> Option<String> {
+        let s = self.slots.as_ref()?;
+        s.capped.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 }
 
@@ -216,7 +308,7 @@ impl Runner for Clocked<'_> {
         };
         let w = Watch::new(self.r.limits(), &load, Some(file.clone()));
         let until = Until {
-            stop: &|| w.stop(),
+            stop: &|| w.stop() || self.slots.as_ref().is_some_and(|s| s.stop(&file)),
             env: Some((WAITS, &file)),
         };
         let o = self.r.run_until(prog, args, input, self.backstop, &until);
@@ -230,6 +322,9 @@ impl Runner for Clocked<'_> {
     }
     fn sleep(&self, secs: u64) {
         self.r.sleep(secs);
+    }
+    fn cpu_ticks(&self) -> Option<(u64, u64)> {
+        self.r.cpu_ticks()
     }
     fn machine(&self) -> Option<&str> {
         self.r.machine()

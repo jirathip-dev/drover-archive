@@ -1,0 +1,46 @@
+use super::sources;
+use std::io;
+use std::path::Path;
+
+const GIT_RS: &str = "crates/core/src/forge/git.rs";
+
+const DIRS: [&str; 2] = ["crates/core/src/forge", "crates/core/src/pipelines"];
+
+const NEEDLES: [&str; 3] = ["\"git\"", "git -C", "git init"];
+
+#[test]
+fn git_is_started_only_through_forge_git_rs() -> io::Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = vec![];
+    for d in DIRS {
+        sources(&root.join(d), &mut files)?;
+    }
+    assert!(
+        files.iter().any(|f| f.ends_with("forge/git.rs")) && files.len() > 10,
+        "found only {} sources under {}",
+        files.len(),
+        root.display()
+    );
+    let mut bad = vec![];
+    for f in files {
+        let rel = f.strip_prefix(&root).unwrap_or(&f).to_string_lossy().replace('\\', "/");
+        if rel == GIT_RS {
+            continue;
+        }
+        let text = std::fs::read_to_string(&f)?;
+        for (i, l) in text.lines().enumerate() {
+            if l.trim_start().starts_with("//") {
+                continue;
+            }
+            if NEEDLES.iter().any(|n| l.contains(n)) {
+                bad.push(format!("{rel}:{}: {}", i + 1, l.trim()));
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "git named as a command under forge/ or pipelines/ outside forge/git.rs: add a function there\n{}",
+        bad.join("\n")
+    );
+    Ok(())
+}

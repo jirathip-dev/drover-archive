@@ -1,0 +1,89 @@
+#[path = "local/briefs.rs"]
+mod briefs;
+#[path = "local/checks.rs"]
+mod checks;
+mod common;
+#[path = "local/dogfood.rs"]
+mod dogfood;
+#[path = "local/forge.rs"]
+mod forge;
+#[path = "local/hook.rs"]
+mod hook;
+#[path = "local/mirror.rs"]
+mod mirror;
+#[path = "local/pipelines.rs"]
+mod pipelines;
+#[path = "local/release.rs"]
+mod release;
+#[path = "local/tracker.rs"]
+mod tracker;
+use common::{g, Fake};
+use drover::runner::Out;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::Command;
+
+fn real(prog: &str, env: &[(String, String)], args: &[String], input: &str) -> anyhow::Result<Out> {
+    let mut c = Command::new(prog);
+    if prog == "git" {
+        c.args(["-c", "user.name=t", "-c", "user.email=t@t"]);
+    }
+    c.args(args).env("GIT_TERMINAL_PROMPT", "0");
+    for (k, v) in env {
+        c.env(k, v);
+    }
+    common::piped(&mut c, input)
+}
+
+fn gh_calls(r: &Fake) -> Vec<String> {
+    let gh = |c: &&String| c.starts_with("gh ") || c.contains("'gh'");
+    r.calls.borrow().iter().filter(gh).cloned().collect()
+}
+
+fn body_file(c: &drover::Ctx, name: &str, text: &str) -> String {
+    std::fs::create_dir_all(&c.worktrees).unwrap();
+    let p = c.worktrees.join(name);
+    std::fs::write(&p, text).unwrap();
+    p.to_string_lossy().into_owned()
+}
+
+fn exec(p: &Path) {
+    let mut m = std::fs::metadata(p).unwrap().permissions();
+    m.set_mode(0o755);
+    std::fs::set_permissions(p, m).unwrap();
+}
+
+fn seed(d: &Path, (origin, local): (&Path, &Path), files: &[(&str, &str)], main: bool) {
+    std::fs::create_dir_all(origin).unwrap();
+    g(origin, &["init", "-q"]);
+    for (name, text) in files {
+        std::fs::write(origin.join(name), text).unwrap();
+        if Path::new(name).extension().is_some_and(|e| e == "sh") {
+            exec(&origin.join(name));
+        }
+    }
+    g(origin, &["add", "."]);
+    g(origin, &["commit", "-qm", "init"]);
+    if main {
+        g(origin, &["branch", "main"]);
+    }
+    g(d, &["clone", "-q", &origin.to_string_lossy(), &local.to_string_lossy()]);
+}
+
+fn local_cfg(forge: &Path, local: &Path, extra: &str) -> String {
+    common::CONFIG
+        .replacen(
+            "repo = \"jirathip-dev/sendmeter\"",
+            &format!(
+                "repo = \"jirathip-dev/sendmeter\"\ntracker = \"local\"\nissue_start = 2300\nforge = \"local\"\n\
+                 forge_path = \"{}\"\nlocal_check = \"./check.sh\"\ndone_checks = []{extra}",
+                forge.display()
+            ),
+            1,
+        )
+        .replacen(
+            "local = \"/tmp/does-not-matter/sendmeter\"",
+            &format!("local = \"{}\"", local.display()),
+            1,
+        )
+}

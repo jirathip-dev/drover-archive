@@ -35,7 +35,7 @@ pub(super) fn stuck_start(
     failed_to_start(ctx, (fleet, n, &role), "spawn", &why)
 }
 
-pub(super) fn failed_to_start(ctx: &Ctx, (fleet, n, role): (&str, u64, &str), step: &str, error: &str) -> Result<()> {
+pub(crate) fn failed_to_start(ctx: &Ctx, (fleet, n, role): (&str, u64, &str), step: &str, error: &str) -> Result<()> {
     let head = gh::cached_pr(ctx, fleet, n).at("headRefOid").clone();
     let d = json!({"step": step, "role": role, "error": error, "head": head});
     append(&ctx.state, &Event::new(ctx.now, fleet, Some(n), "spawn-error", d))
@@ -62,11 +62,41 @@ pub fn backoff(ctx: &Ctx, ev: &[Event], fleet: &str, n: u64) -> Option<(usize, u
     let f = failures(ev, fleet, n);
     let last = f.last()?;
     let pushed = gh::cached_pr(ctx, fleet, n).at("headRefOid").as_str() != last.str("head");
-    let l = ctx.limits();
-    let shift = u32::try_from(f.len().saturating_sub(1)).unwrap_or(u32::MAX).min(16);
-    let wait = (l.fast_secs << shift).min(l.stall_minutes * 60);
-    let left = (last.ts + wait).saturating_sub(ctx.now);
+    let left = (last.ts + wait(ctx, f.len())).saturating_sub(ctx.now);
     (!pushed && left > 0).then(|| (f.len(), left, last.str("error").unwrap_or_default().to_string()))
+}
+
+fn wait(ctx: &Ctx, k: usize) -> u64 {
+    let l = ctx.limits();
+    let shift = u32::try_from(k.saturating_sub(1)).unwrap_or(u32::MAX).min(16);
+    (l.fast_secs << shift).min(l.stall_minutes * 60)
+}
+
+pub(super) fn back(
+    ctx: &Ctx,
+    ev: &[Event],
+    (fleet, issue, step): (&str, Option<u64>, &str),
+    spawn: Option<u64>,
+    kick: bool,
+) -> Option<(&'static str, String, Option<u64>)> {
+    if let Some(n) = spawn {
+        return retrying(ctx, ev, fleet, n)
+            .filter(|_| !kick)
+            .map(|w| ("SPAWN_BACKOFF", w, None));
+    }
+    let n = issue?;
+    let last = crate::action::last(ev, fleet, n, step).filter(|e| e.kind == "failed")?;
+    let id = last.str("action_id");
+    let mine = crate::events::of_issue(ev, fleet, n).into_iter().rev();
+    let tries = mine.filter(|e| matches!(e.kind.as_str(), "done" | "failed") && e.str("action_id") == id);
+    let k = tries.take_while(|e| e.kind == "failed").count();
+    let at = last.ts + wait(ctx, k);
+    let left = at.saturating_sub(ctx.now);
+    let why = format!(
+        "{step} failed {k}x at this head · next try in {}",
+        crate::events::age(left)
+    );
+    (left > 0).then_some(("STEP_BACKOFF", why, Some(at)))
 }
 
 /// `starting · retry k/<respawn_max> in <age>: <error>` while `fleet` #`n` backs off; its quiet hold's line while held.

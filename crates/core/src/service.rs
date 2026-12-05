@@ -29,7 +29,7 @@ pub fn up(ctx: &Ctx) -> Option<u64> {
     call(ctx, &json!({"ping": true}))?.at("pid").as_u64()
 }
 
-/// A kick the service drives in process at once: its pid (the spawn marker's holder).
+/// A kick the service drives at once, in a child process: the service's pid (the spawn marker's holder).
 pub fn kick(ctx: &Ctx, fleet: &str, issue: u64, why: &str, id: Option<&str>) -> Option<u32> {
     let v = call(
         ctx,

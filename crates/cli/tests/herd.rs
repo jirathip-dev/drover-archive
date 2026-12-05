@@ -89,7 +89,7 @@ fn body(res: &str) -> Value {
 fn the_herd_read_shape_on_a_fixture() {
     let (c, r) = fixture("shape");
     let s = Server::new(&c, &r, Some(ADDR.into()));
-    *s.host.lock().unwrap() = drover::host::sample(&r);
+    *s.host.lock().unwrap() = drover::host::sample(&c, &r);
     let v = body(&get(&s, "/api/v1/herd", ADDR, ""));
     let names = |l: &Value| {
         l.as_array()

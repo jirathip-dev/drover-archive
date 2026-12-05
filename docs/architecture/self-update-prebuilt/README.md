@@ -27,7 +27,7 @@ The job, one pass over one target (the live install over every host; the staging
 
 ```rust
 let head = head(r, f, t.branch)?;
-let found = release::find(r, &f.repo, t.branch, &head);
+let found = release::find(f.forge(r).as_ref(), t.branch, &head);
 let mut members = members(ctx, cfg, r, &t);
 if let Found::Release(rel) = &found {
     for m in members.iter_mut().filter(|m| m.needs(&head)) {
@@ -79,10 +79,10 @@ What the owner sees:
 $ drover self-update --dry-run
 main @ 0123abc: build-0123abc found
   mini        bd6ba01                  would stage, swap last
-  boat-dev-1  bd6ba01                  would stage, swap
-  boat-dev-2  bd6ba01, staged 0123abc  would swap
-  boat-dev-3  stopped                  not waited for; caught up when it starts
-  boat-dev-4  unreachable              waited for until 14:32, then left behind
+  spare-1     bd6ba01                  would stage, swap
+  spare-2     bd6ba01, staged 0123abc  would swap
+  spare-3     stopped                  not waited for; caught up when it starts
+  spare-4     unreachable              waited for until 14:32, then left behind
 then: profiles sync, serve handed over
 ```
 
