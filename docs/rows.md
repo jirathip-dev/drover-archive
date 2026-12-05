@@ -6,7 +6,7 @@ no other store. The design is #1571's ADR; this page is the contract as served.
 
 ## Routes
 
-The cooee plugin token (`Authorization: Bearer …`) or a paired device reads them; anything else gets `401 UNPAIRED`.
+The legacy cooee plugin token (`Authorization: Bearer …`, removed by #2234) or a paired device reads them; anything else gets `401 UNPAIRED`.
 
 | Route | Answer |
 |---|---|

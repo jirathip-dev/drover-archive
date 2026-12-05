@@ -30,7 +30,7 @@ drover profiles sync                # per-role profiles and the lane hook
 drover spawn app 12 impl --dry-run  # print the plan; drop --dry-run to launch it
 drover status
 drover timer install                # the drive loop, every 5 minutes
-drover serve --addr 127.0.0.1:7777  # /api/v1, cooee's screens and the phone page
+drover serve --addr 127.0.0.1:7777  # /api/v1, drover's screens and the phone page
 ```
 
 Self-update installs CI's signed release build of the `[self_update] branch` head (default `main`) on every host ([releases](releases.md)); serve hands its sockets to the new binary without dropping a request; `staging_serve = true` adds a read-only staging serve on `staging_addr` (default `127.0.0.1:7787`) ([below](#self-update-and-the-daily-clean-557)).

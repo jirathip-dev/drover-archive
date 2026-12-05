@@ -1,5 +1,8 @@
 # Orchestrators as cooee chat profiles (#1057)
 
+Legacy: this is the old plugin path, still served until #2234's door slice removes it. cooee reaches drover only
+through the CLI or the MCP door.
+
 Drover serves each orchestrator to cooee as a chat profile
 (design: [architecture/orchestrator-chat-profile](architecture/orchestrator-chat-profile/README.md)). #1858: its
 always-on text is one line; the rest is the drover skill, `drover help --skill`, read before any drover verb. The

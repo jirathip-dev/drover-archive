@@ -3,10 +3,10 @@
 `drover serve --addr <host:port>` is one phone page (Home Screen app, works offline with a `last update hh:mm`
 line). `--read-only` serves GET only.
 
-#927: the page is a renderer of Drover's screens, the same JSON blocks cooee draws (below, "cooee's native
-screens"): one definition per screen in `crates/server/src/serve/screens/`, two renderers, cooee's native one and this
-page (`web/src`, built to `web/dist/board.js` and `board.css`). The page shell (`GET /`) carries `cooee-plugin.toml`'s
-`[[places]]`: each `header-strip` place is a tab (Queue, Events, Lanes, in the manifest's order), each `menu-row` place
+#927: the page is a renderer of drover's screens (below, "drover's screens"), which are drover-only: one definition
+per screen in `crates/server/src/serve/screens/`, drawn by this page (`web/src`, built to `web/dist/board.js` and
+`board.css`), the board and the TUI; cooee does not draw them. The page shell (`GET /`) carries the manifest's
+`[[places]]` (also rendered to the legacy `cooee-plugin.toml`, which #2234's door slice removes): each `header-strip` place is a tab (Queue, Events, Lanes, in the manifest's order), each `menu-row` place
 opens from `[⚙]` (the Fleets sheet), and the `chat-cards` place is the cards above every tab (open asks, design
 reviews, needs-human issues, run cards and alerts, each folded to its one line and main button until tapped). A new
 screen in the manifest is a new tab with no change to the page. The Threads tab is the standalone page's own
