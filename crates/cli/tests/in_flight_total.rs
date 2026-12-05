@@ -309,3 +309,74 @@ fn two_unlisted_fleets_whose_heads_are_newer_than_each_others_oldest_entry_still
         .collect::<Vec<_>>();
     assert_eq!(started, [("a", 3)], "{out}");
 }
+
+fn landed(c: &drover::Ctx, f: &str, n: u64) {
+    building(c, f, &[n]);
+    let pass = json!({"verdict": "PASS", "sha": "a".repeat(40), "body": "PASS"});
+    ev(c, f, n, "verdict", pass);
+    assert_eq!(state_of(c, f, n), "ready");
+    let pr = json!({"number": 70 + n, "state": "MERGED", "baseRefName": "staging", "headRefOid": "a".repeat(40),
+        "mergeCommit": {"oid": "3c05c00a"}, "mergedAt": "2026-11-03T06:37:00Z"});
+    let cache = c.state.with_file_name("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    let file = cache.join(format!("pr-{f}-{n}.json"));
+    std::fs::write(file, json!({"ts": c.now, "pr": pr}).to_string()).unwrap();
+}
+
+#[test]
+fn a_ready_issue_whose_pr_merged_holds_no_in_flight_slot_in_its_fleet_or_the_total() {
+    let fleets = [capped("a", "max_in_flight = 1"), fleet("b")].concat();
+    let c = setup_with("total-landed", &fleets, "max_in_flight_total = 1");
+    landed(&c, "a", 1);
+    let status = run(&c, &fake(), &["status"]).1;
+    assert!(status.contains("\nin flight 0/1\na: in flight 0/1\n"), "{status}");
+    queue(&c, "b", "5");
+    let (code, out) = run(&c, &fake(), &["spawn", "b", "5", "impl"]);
+    assert_eq!((code, state_of(&c, "b", 5)), (0, "impl".into()), "{out}");
+    let c = setup_with("total-landed-own", &fleets, "");
+    landed(&c, "a", 1);
+    queue(&c, "a", "2");
+    let (code, out) = run(&c, &fake(), &["spawn", "a", "2", "impl"]);
+    assert_eq!((code, state_of(&c, "a", 2)), (0, "impl".into()), "{out}");
+}
+
+#[test]
+fn drive_reconciles_a_ready_issue_whose_merge_never_logged_once_the_merge_is_stale() {
+    let c = setup("total-stale-ready", "");
+    landed(&c, "a", 1);
+    let merge = json!({"step": "merge", "id": "m1", "head": "h1"});
+    append(&c.state, &Event::new(c.now - 900, "a", Some(1), "intent", merge)).unwrap();
+    let pr = std::fs::read_to_string(c.state.with_file_name("cache").join("pr-a-1.json")).unwrap();
+    let pr: serde_json::Value = serde_json::from_str(&pr).unwrap();
+    let r = fake().reply("gh pr view", &pr["pr"].to_string());
+    let out = run(&c, &r, &["drive", "a"]).1;
+    assert_eq!(state_of(&c, "a", 1), "merged", "{out}");
+    let events = read(&c.state).unwrap();
+    let m = events.iter().rfind(|e| e.is("merged", "a", 1)).unwrap();
+    assert_eq!(m.str("verdict_sha"), Some("h1"));
+}
+
+#[test]
+fn drive_gives_the_one_start_slot_to_the_priority_fleet_with_no_in_flight_total() {
+    let fleets = ["a", "b", "c"].map(fleet).concat();
+    let cfg = format!("{fleets}[limits]\nmax_parallel_spawns = 1\nstray_roots = []\nfleet_priority = [\"b\", \"a\"]\n");
+    let c = common::ctx(&tmpdir("total-2217"), &cfg);
+    SHED.with(|s| s.attach(&c));
+    queue(&c, "c", "3");
+    queue(&c, "a", "1");
+    queue(&c, "b", "2");
+    let r = fake().idle(80);
+    let out = run(&c, &r, &["drive", "a"]).1;
+    assert!(
+        out.contains("a #1 start: REFUSED SPAWN_PENDING: waits its turn behind b #2 on local"),
+        "{out}"
+    );
+    let out = run(&c, &r, &["drive", "c"]).1;
+    assert!(
+        out.contains("c #3 start: REFUSED SPAWN_PENDING: waits its turn behind b #2 on local"),
+        "{out}"
+    );
+    let out = run(&c, &r, &["drive", "b"]).1;
+    assert!(lease_on(&c, "spawn-b-2.pending").is_some(), "{out}");
+    assert!(lease_on(&c, "spawn-a-1.pending").is_none() && lease_on(&c, "spawn-c-3.pending").is_none());
+}

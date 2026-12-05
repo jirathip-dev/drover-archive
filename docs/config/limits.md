@@ -45,9 +45,9 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `max_pushes_per_pass` | `3` | push alerts `check` sends a pass before a summary |
 | `max_parallel_spawns` | `6` | concurrent detached spawn kicks on the main host (0: in the pass) |
 | `max_in_flight_total` | `6` | PRs in flight across every fleet before a first start is refused `IN_FLIGHT_CAP` (0: off) |
-| `fleet_priority` | `[]` | fleets in the order a freed `max_in_flight_total` slot or host start slot goes to; unlisted fleets after, earliest-added queue head first |
+| `fleet_priority` | `[]` | fleets in the order drive starts their passes and hands out start and `max_in_flight_total` slots; unlisted fleets after |
 | `start_max` | `2` | lanes starting at once on a remote host that sets no `start_max` |
-| `fleet_start_max` | `2` | lanes one fleet starts at once on one host; past 2 the fleet-weight split shares a host other fleets wait on |
+| `fleet_start_max` | `2` | first starts one fleet runs at once on one host; a fleet at it holds back no other fleet |
 | `start_release` | `"started"` | a start frees its slot once its harness is up (`started`) or its prompt is confirmed (`confirmed`) |
 | `spawn_pending_max_secs` | `300` | a spawn marker older than this is stale |
 | `acp_start_minutes` | `3` | an ACP lane with no event back this long after its first turn is a failed start |

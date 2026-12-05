@@ -843,7 +843,8 @@ pub fn scan_where(
     let listed = view.as_ref().map(crate::link::view::View::sessions).unwrap_or_default();
     let busy = |l: &str| agents.iter().any(|a| a.name == l && a.busy());
     let hung = crate::roots::hung_now(events);
-    let (probed, starts) = (std::cell::OnceCell::new(), crate::starts::line(cfg, events, ctx.now));
+    let (probed, plan) = (std::cell::OnceCell::new(), std::cell::OnceCell::new());
+    let plan = || plan.get_or_init(|| crate::starts::plan(ctx, cfg, events, &crate::starts::leased(ctx, events), None));
     let mine = |st: &crate::events::States| {
         st.values()
             .filter(|s| cfg.fleet.contains_key(&s.fleet) && !s.settled() && keep(s))
@@ -1104,10 +1105,7 @@ pub fn scan_where(
                 None => format!("{} · {h}", w.what),
             };
         }
-        if let Some((_, at)) = spawn
-            .then(|| crate::starts::place(&starts, (&s.fleet, s.issue)))
-            .flatten()
-        {
+        if let Some((_, at)) = spawn.then(|| plan().place(&s.fleet, s.issue)).flatten() {
             w.what += &format!(" · {at}");
         }
         let pass = w.what.starts_with("PASS · ");

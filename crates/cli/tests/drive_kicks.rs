@@ -974,7 +974,7 @@ fn starting_on(c: &drover::Ctx) -> std::collections::BTreeMap<String, Vec<String
 const BOATS: &str = "\n[hosts.mini]\n\n[hosts.boat1]\nmachine = \"boat1\"\n\n[hosts.boat2]\nmachine = \"boat2\"\n";
 
 #[test]
-fn each_host_fills_its_own_start_slots_in_one_pass() {
+fn each_host_fills_its_own_start_slots_in_one_pass_and_each_fleet_gets_its_share() {
     let c = hosted("kicks-1186-hosts", &[("alpha", 1), ("beta", 1), ("gamma", 1)], 3, BOATS);
     let sh = FakeShed::new();
     sh.attach(&c);
@@ -984,10 +984,12 @@ fn each_host_fills_its_own_start_slots_in_one_pass() {
     let on = starting_on(&c);
     let n = |h: &str| on.get(h).map_or(0, Vec::len);
     assert_eq!((n("mini"), n("boat1"), n("boat2")), (2, 2, 2), "{on:?}\n{out}");
-    for h in ["boat1", "boat2"] {
-        let fleets: std::collections::BTreeSet<_> = on[h].iter().collect();
-        assert_eq!(fleets.len(), 2, "{h} is split between fleets: {on:?}");
-    }
+    let of = |f: &str| on.values().flatten().filter(|x| *x == f).count();
+    assert_eq!(
+        (of("alpha"), of("beta"), of("gamma")),
+        (2, 2, 2),
+        "the slots are split between fleets: {on:?}"
+    );
     assert!(out.contains("2/2 starting"), "{out}");
 }
 
