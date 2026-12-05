@@ -96,6 +96,8 @@ flowchart TD
     h0 -.- k_done_close_minutes(["done_close_minutes = 5"])
     h0 -.- k_idle_merged_minutes(["idle_merged_minutes = 15"])
     h6 -.- k_pipeline_cache_gb(["pipeline_cache_gb = 20.0"])
+    h6 -.- k_pipeline_keep_runs(["pipeline_keep_runs = 3"])
+    h6 -.- k_pipeline_failed_keep_days(["pipeline_failed_keep_days = 7"])
     d0 -.- k_pass_max_secs(["pass_max_secs = 60"])
     d0 -.- k_pass_idle_secs(["pass_idle_secs = 300"])
     d0 -.- k_ssh_quick_secs(["ssh_quick_secs = 5"])

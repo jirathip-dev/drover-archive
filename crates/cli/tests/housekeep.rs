@@ -275,3 +275,87 @@ mod pipeline_cache {
         assert!(!old.exists() && new.exists(), "{out}");
     }
 }
+
+mod pipeline_files {
+    use super::*;
+    use drover::pipelines::runs;
+    use std::path::PathBuf;
+
+    const DAY: u64 = 86_400;
+
+    fn finished(c: &drover::Ctx, n: u32, state: &str, age: u64) -> (PathBuf, PathBuf) {
+        let sha = format!("{n:040x}");
+        let id = runs::queue(c, "sendmeter", "desktop", ("card", &sha, ""), &runs::Key::default())
+            .unwrap()
+            .unwrap();
+        let db = rusqlite::Connection::open(c.state.with_file_name("state.db")).unwrap();
+        let q = "UPDATE pipeline_runs SET state = ?2, finished_at = ?3 WHERE id = ?1";
+        let at = (state != "running").then(|| c.now - age);
+        db.execute(q, rusqlite::params![id, state, at]).unwrap();
+        let dir = c
+            .state
+            .with_file_name("pipelines")
+            .join("sendmeter")
+            .join(id.to_string());
+        let shots = dir.join("macos.files").join("shots");
+        std::fs::create_dir_all(&shots).unwrap();
+        std::fs::write(shots.join("a.png"), vec![7u8; 4096]).unwrap();
+        std::fs::write(dir.join("macos.log"), "ran").unwrap();
+        (dir.join("macos.files"), dir.join("macos.log"))
+    }
+
+    fn seven(c: &drover::Ctx) -> Vec<(PathBuf, PathBuf)> {
+        let mut all = vec![finished(c, 1, "failure", 8 * DAY), finished(c, 2, "failure", 2 * DAY)];
+        all.extend((3..8).map(|n| finished(c, n, "success", 3 * DAY)));
+        all.push(finished(c, 8, "running", 0));
+        all
+    }
+
+    fn left(all: &[(PathBuf, PathBuf)]) -> Vec<usize> {
+        (0..all.len()).filter(|&i| all[i].0.exists()).collect()
+    }
+
+    #[test]
+    fn housekeep_keeps_the_newest_three_the_running_one_and_a_recent_failure() {
+        let c = ctx(&tmpdir("kept-files"), CONFIG);
+        let all = seven(&c);
+        let (code, out) = run(&c, &Fake::default(), &["housekeep", "--only", "cache"]);
+        assert_eq!(code, 0, "{out}");
+        assert_eq!(left(&all), vec![1, 4, 5, 6, 7], "{out}");
+        assert!(all.iter().all(|(_, log)| log.exists()), "logs stay: {out}");
+        let events = drover::events::read(&c.state).unwrap();
+        let pruned: Vec<_> = events.iter().filter(|e| e.kind == "pipeline-files-pruned").collect();
+        assert_eq!(pruned.len(), 1, "{out}");
+        assert!(pruned[0].data["gb"].as_f64().unwrap() > 0.0, "{:?}", pruned[0]);
+        let (code, out) = run(&c, &Fake::default(), &["housekeep", "--only", "cache"]);
+        assert_eq!(code, 0, "{out}");
+        let again = drover::events::read(&c.state).unwrap();
+        assert_eq!(
+            again.iter().filter(|e| e.kind == "pipeline-files-pruned").count(),
+            1,
+            "nothing left to free logs nothing: {out}"
+        );
+    }
+
+    #[test]
+    fn clean_lists_the_kept_files_with_sizes_and_yes_removes_them() {
+        let c = ctx(&tmpdir("kept-files-clean"), CONFIG);
+        let _sh = FakeShed::attached(&c);
+        let all = seven(&c);
+        let (code, out) = run(&c, &Fake::default(), &["clean"]);
+        assert_eq!(code, 0, "{out}");
+        for i in [0, 2, 3] {
+            let line = format!("pipeline files: would remove {} (", all[i].0.display());
+            assert!(out.contains(&line), "{line} in {out}");
+        }
+        assert_eq!(
+            left(&all),
+            (0..8).collect::<Vec<_>>(),
+            "a dry run removes nothing: {out}"
+        );
+        let (code, out) = run(&c, &Fake::default(), &["clean", "--yes"]);
+        assert_eq!(code, 0, "{out}");
+        assert_eq!(left(&all), vec![1, 4, 5, 6, 7], "{out}");
+        assert!(all.iter().all(|(_, log)| log.exists()), "logs stay: {out}");
+    }
+}

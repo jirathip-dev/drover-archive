@@ -20,6 +20,8 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `worktree_budget_gb` | `25.0` | over this many GB of worktrees drive frees build folders, then spawn refuses DISK_BUDGET |
 | `build_budget_gb` | `20.0` | over this many GB of lane build folders drive trims their unlocked profiles |
 | `pipeline_cache_gb` | `20.0` | over this many GB of local-forge pipeline caches housekeeping (and `clean --yes`) trims the least recently used keys, `-N` copies first; each repo/pipeline keeps its newest key and a running step's key stays |
+| `pipeline_keep_runs` | `3` | housekeeping (and `clean --yes`) removes pipeline runs' kept files past each fleet/pipeline's newest this many finished runs; running and queued runs keep theirs, logs always stay |
+| `pipeline_failed_keep_days` | `7` | a failed pipeline run's kept files stay this many days whatever `pipeline_keep_runs` is |
 | `sweep_remote` | `true` | the scratch sweep runs on every enabled remote host too |
 | `stray_roots` | `["/tmp", "$TMPDIR"]` | where `drover clean` looks for stray build folders and temp dirs |
 | `min_free_mem_gb` | `2.0` | spawn refuses MEM_LOW under this many GB of free + inactive memory; `[hosts.<n>]` may set its own |

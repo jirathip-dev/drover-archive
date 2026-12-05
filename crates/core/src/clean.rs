@@ -5,7 +5,7 @@ use crate::Ctx;
 use anyhow::Result;
 use std::io::Write;
 
-/// `drover clean`'s host-wide part after the lanes: orphan folders, the pipeline cache, strays, secrets files, remote orphans and `wip/` branches.
+/// `drover clean`'s host-wide part after the lanes: orphan folders, the pipeline cache and runs' kept files, strays, secrets files, remote orphans and `wip/` branches.
 pub fn host(
     (ctx, cfg, r): (&Ctx, &Config, &dyn Runner),
     out: &mut dyn Write,
@@ -14,6 +14,7 @@ pub fn host(
 ) -> Result<()> {
     check::orphans(ctx, cfg, out, orphans && yes)?;
     crate::pipelines::cache::trim(ctx, cfg, r, out, !yes)?;
+    crate::pipelines::kept::prune(ctx, cfg, out, !yes)?;
     check::strays(ctx, cfg, out, yes).and_then(|()| check::secrets_files(ctx, out, yes))?;
     check::remote_orphans(cfg, r, out, (orphans && yes, yes))?;
     check::prune_all((ctx, cfg, r), out, fleet, (!yes, verbose))?;

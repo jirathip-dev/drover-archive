@@ -47,6 +47,14 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "over this many GB of local-forge pipeline caches housekeeping (and `clean --yes`) trims the least recently used keys, `-N` copies first; each repo/pipeline keeps its newest key and a running step's key stays",
     ),
     (
+        "pipeline_keep_runs",
+        "housekeeping (and `clean --yes`) removes pipeline runs' kept files past each fleet/pipeline's newest this many finished runs; running and queued runs keep theirs, logs always stay",
+    ),
+    (
+        "pipeline_failed_keep_days",
+        "a failed pipeline run's kept files stay this many days whatever `pipeline_keep_runs` is",
+    ),
+    (
         "sweep_remote",
         "the scratch sweep runs on every enabled remote host too",
     ),
