@@ -795,3 +795,58 @@ pub fn init(r: &dyn Runner, f: &Fleet, out: &mut dyn std::io::Write) -> Result<(
     writeln!(out, "✓ {d}: bare repo from {from}")?;
     Ok(())
 }
+
+pub(crate) fn carry_over(
+    ctx: &Ctx,
+    cfg: &crate::config::Config,
+    r: &dyn Runner,
+    out: &mut dyn std::io::Write,
+    fleet: &str,
+) -> Result<()> {
+    let f = cfg.fleet(fleet)?;
+    if f.forge_dir().is_none() {
+        return Ok(());
+    }
+    let (l, ev) = (LocalForge::new(ctx, r, f), crate::events::working(&ctx.state)?);
+    let due = |s: &&crate::events::IssueState| {
+        s.fleet == fleet && ["ready", "review", "verify"].iter().any(|p| s.state.starts_with(p))
+    };
+    for s in crate::events::fold(&ev).values().filter(due) {
+        let branch = crate::gate::branch_of(Some(s), s.issue);
+        let last = l.for_branch(&branch)?;
+        let Some(head) = l
+            .head(&branch)
+            .filter(|_| last.as_ref().is_none_or(|p| p.state == "CLOSED"))
+        else {
+            continue;
+        };
+        let spec = crate::gh::spec(ctx, r, f, fleet, s.issue, false).unwrap_or_default();
+        let title = spec
+            .get("title")
+            .and_then(Value::as_str)
+            .map_or_else(|| format!("#{}", s.issue), String::from);
+        let body = last
+            .map(|p| p.body)
+            .filter(|b| !b.trim().is_empty())
+            .unwrap_or_else(|| {
+                format!(
+                "Carried over to the local forge by drive at `{head}`.\n\nCloses #{}\n\n## For humans\n- this change's \
+                 pull request was opened again on the local forge\n",
+                s.issue
+            )
+            });
+        let p = l.open(Some(s.issue), (&f.integration, &branch), (&title, &body))?;
+        crate::gh::pr(ctx, r, f, (fleet, s.issue), &branch, ctx.now)?;
+        writeln!(
+            out,
+            "{fleet} #{} PR #{} opened for {branch} at {head:.7}",
+            s.issue, p.number
+        )?;
+        let d = json!({"pr": p.number, "branch": branch, "sha": head});
+        crate::events::append(
+            &ctx.state,
+            &crate::events::Event::new(ctx.now, fleet, Some(s.issue), "pr-carried", d),
+        )?;
+    }
+    Ok(())
+}

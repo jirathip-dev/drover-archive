@@ -710,6 +710,52 @@ fn forge_origin_is_forge_path_on_the_main_host() {
 }
 
 #[test]
+fn a_drive_pass_opens_the_pr_a_pass_issue_never_carried_over() {
+    let w = world("forge-carry", "staging");
+    let cfg = std::fs::read_to_string(&w.c.config).unwrap();
+    let cfg = cfg.replace("merge_label = \"off\"", "merge_label = \"merge-ready\"");
+    std::fs::write(&w.c.config, cfg).unwrap();
+    let _shed = FakeShed::attached(&w.c);
+    let fake = Fake::default().pressure("1");
+    let r = Git(&fake);
+    let head = issue_pushed(&w, &r, ("meter.txt", "one\nTWO\nthree\n"));
+    let spawn = json!({"role": "impl", "agent": "sendmeter-impl-2300", "branch": "issue-2300"});
+    append(&w.c.state, &Event::new(10, "sendmeter", Some(2300), "spawn", spawn)).unwrap();
+    let pass = json!({"verdict": "PASS", "sha": head, "round": 1});
+    append(&w.c.state, &Event::new(20, "sendmeter", Some(2300), "verdict", pass)).unwrap();
+    assert!(forge_of(&w, &r)
+        .all("all")
+        .unwrap()
+        .into_iter()
+        .find(|p| p.branch == "issue-2300")
+        .is_none());
+    let (_, out) = run_only(&w.c, &r, &["status", "sendmeter"]);
+    assert!(out.contains("PASS, no PR for branch issue-2300"), "{out}");
+
+    let (_, out) = run_only(&w.c, &r, &["drive", "sendmeter"]);
+    let pr = forge_of(&w, &r)
+        .all("all")
+        .unwrap()
+        .into_iter()
+        .find(|p| p.branch == "issue-2300");
+    let pr = pr.unwrap_or_else(|| panic!("no PR opened\n{out}"));
+    assert_eq!(
+        (pr.state.as_str(), pr.base.as_str(), pr.head_sha.as_str(), pr.issue),
+        ("OPEN", "staging", head.as_str(), Some(2300)),
+        "{out}"
+    );
+    assert!(
+        pr.body.contains(&head) && pr.body.contains("## For humans"),
+        "{}",
+        pr.body
+    );
+    let (code, out) = run(&w.c, &r, &["status", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("lacks label"), "{out}");
+    assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
+}
+
+#[test]
 fn an_unset_merge_label_is_none_on_a_local_forge_so_waiting_names_no_label() {
     let w = world("forge-no-label", "staging");
     let text = std::fs::read_to_string(&w.c.config).unwrap();

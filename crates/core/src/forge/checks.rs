@@ -267,9 +267,11 @@ pub(crate) fn ci(
     Some(("failure", format!("failed: {}", why.join(", ")), Some(code)))
 }
 
-/// Drive's step for a local fleet: its pipelines' (`crate::pipelines::trigger::pass`), the check's among them.
+/// Drive's step for a local fleet: open a missing PR (`crate::forge::local::carry_over`), then run its pipelines, the check's among them.
 pub fn pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<()> {
-    crate::pipelines::trigger::pass(ctx, cfg, r, out, fleet)
+    let opened = crate::forge::local::carry_over(ctx, cfg, r, out, fleet);
+    crate::pipelines::trigger::pass(ctx, cfg, r, out, fleet)?;
+    opened
 }
 
 /// `drover forge check <fleet> <sha>`: the check run at `sha` (what drive starts for a check), run by Pipelines.
