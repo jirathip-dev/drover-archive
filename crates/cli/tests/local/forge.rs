@@ -708,3 +708,23 @@ fn forge_origin_is_forge_path_on_the_main_host() {
         "no forge_url: another host's lane is refused (NO_FORGE_URL)"
     );
 }
+
+#[test]
+fn an_unset_merge_label_is_none_on_a_local_forge_so_waiting_names_no_label() {
+    let w = world("forge-no-label", "staging");
+    let text = std::fs::read_to_string(&w.c.config).unwrap();
+    std::fs::write(&w.c.config, text.replacen("merge_label = \"off\"\n", "", 1)).unwrap();
+    let cfg = Config::load(&w.c.config).unwrap();
+    assert_eq!(cfg.fleet("sendmeter").unwrap().merge_label, None);
+    let gh = Config::parse(&CONFIG.replacen("merge_label = \"off\"\n", "", 1)).unwrap();
+    assert_eq!(gh.fleet["sendmeter"].merge_label.as_deref(), Some("merge-ready"));
+    let fake = Fake::default();
+    let r = Git(&fake);
+    let head = issue_pushed(&w, &r, ("meter.txt", "one\nTWO\nthree\n"));
+    assert_eq!(open(&w, &r, "2300").0, 0);
+    merge_ready(&w, &r, &head);
+    let (code, out) = run(&w.c, &r, &["waiting", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("PASS"), "{out}");
+    assert!(!out.contains("label"), "{out}");
+}
