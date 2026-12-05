@@ -574,6 +574,26 @@ fn a_conflicting_pr_is_not_mergeable() {
     assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
 }
 
+#[test]
+fn a_conflict_beside_both_sides_touching_one_folder_is_not_mergeable() {
+    let w = world("forge-conflict-folder", "staging");
+    let fake = Fake::default();
+    let r = Git(&fake);
+    issue_pushed(&w, &r, ("meter.txt", "one\nTWO\nthree\n"));
+    std::fs::create_dir_all(w.work.join("z")).unwrap();
+    push(&w, "issue-2300", ("z/y", "y\n"));
+    assert_eq!(open(&w, &r, "2300").0, 0);
+    push(&w, "other", ("meter.txt", "one\n2\nthree\n"));
+    std::fs::create_dir_all(w.work.join("z")).unwrap();
+    let other = push(&w, "other", ("z/x", "x\n"));
+    let f = forge_of(&w, &r);
+    f.open(None, ("staging", "other"), ("Other", "x")).unwrap();
+    f.merge("other", &["--merge", "--match-head-commit", &other]).unwrap();
+    assert_eq!(pr_json(&w, &r, "2300")["mergeable"], "CONFLICTING");
+    let e = f.merge("issue-2300", &["--squash"]).unwrap_err();
+    assert!(format!("{e:#}").contains("does not merge cleanly"), "{e:#}");
+}
+
 const SSH: &str = "ssh -oBatchMode=yes -oConnectTimeout=10 -oControlMaster=auto -oControlPath=/tmp/drover-ssh-%C -oControlPersist=10m bazzite -- ";
 const GIT: &str = "'git' '--no-replace-objects'";
 const FORGE_URL: &str = "ssh://mini/~/forge/sendmeter.git";
