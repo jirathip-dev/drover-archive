@@ -80,7 +80,7 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
     let steps = runs::steps(ctx, id)?;
     super::cache::trim(ctx, cfg, r, out, false).ok();
     let scratch = super::scratch(ctx, &run);
-    super::drop_checkout(r, &home, &scratch);
+    super::sweep(ctx, r, &home, &run, &dead);
     let checkout = git::worktree_add_detached(r, &home, &scratch, &run.sha);
     let end = match checkout {
         Err(e) => {
