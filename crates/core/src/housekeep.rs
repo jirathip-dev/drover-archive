@@ -29,7 +29,12 @@ pub const CHORES: [(&str, &[&str]); 11] = [
     ("trim", &[]),
     (
         "cache",
-        &["pipeline_cache_gb", "pipeline_keep_runs", "pipeline_failed_keep_days"],
+        &[
+            "pipeline_cache_gb",
+            "pipeline_cache_idle_days",
+            "pipeline_keep_runs",
+            "pipeline_failed_keep_days",
+        ],
     ),
     ("jobs", &[]),
     ("soak", &[]),

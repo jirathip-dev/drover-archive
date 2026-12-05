@@ -1100,6 +1100,35 @@ fn a_head_with_a_green_heads_tree_reuses_it_and_a_red_one_rerun_or_changed_file_
     );
 }
 
+#[test]
+fn a_pipeline_run_trims_the_cache_to_its_budget_before_and_after() {
+    let w = world("pl-cache-trim");
+    let conf = std::fs::read_to_string(&w.c.config).unwrap();
+    std::fs::write(
+        &w.c.config,
+        conf.replace("[limits]\n", "[limits]\npipeline_cache_gb = 0\n"),
+    )
+    .unwrap();
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let toml = "on = [\"card\"]\n[[step]]\nname = \"b\"\nheavy = false\nrun = 'echo built'\n";
+    pipeline(&w, "build", toml);
+    let root = drover::pipelines::cache_root(&w.c).join("sendmeter/build");
+    let old = root.join("old");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("blob"), "x").unwrap();
+    let at = std::time::SystemTime::UNIX_EPOCH + Duration::from_hours(250);
+    std::fs::File::open(old.join("blob")).unwrap().set_modified(at).unwrap();
+    std::fs::File::open(&old).unwrap().set_modified(at).unwrap();
+    let (id, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    let log = std::fs::read_to_string(&runs::steps(&w.c, id).unwrap()[0].log_path).unwrap();
+    let mine = cache_of(&log);
+    assert!(!old.exists(), "the older key goes once the run's own is newest: {out}");
+    assert!(out.contains(&format!("trimmed {}", old.display())), "{out}");
+    assert!(mine.exists(), "the newest key, the run's own, stays: {out}");
+}
+
 fn cache_of(log: &str) -> PathBuf {
     let l = log.lines().find_map(|l| l.strip_prefix("# drover cache ")).unwrap();
     PathBuf::from(l)

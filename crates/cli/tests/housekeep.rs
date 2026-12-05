@@ -257,6 +257,28 @@ mod pipeline_cache {
     }
 
     #[test]
+    fn a_key_unused_past_its_idle_days_goes_under_budget_too_unless_held() {
+        let day = 86_400;
+        let c = drover::Ctx {
+            now: 1_000_000_000,
+            ..cache("cache-idle", "100")
+        };
+        let fresh = key(&c, "sendmeter/check", "aaa", 10);
+        let idle = key(&c, "sendmeter/check", "bbb", 8 * day);
+        let solo = key(&c, "shed/release", "ccc", 8 * day);
+        let recent = key(&c, "blocks/check", "ddd", 6 * day);
+        let held = key(&c, "cooee/check", "eee", 9 * day);
+        hold(&held, "4242");
+        let r = Fake::default().reply("kill -0 4242", "");
+        let out = housekeep(&c, &r);
+        assert!(!idle.exists(), "unused 7 days goes under budget: {out}");
+        assert!(!solo.exists(), "its pipeline's newest key too: {out}");
+        assert!(out.contains("(0.00 GB, unused 7 days)"), "{out}");
+        assert!(fresh.exists() && recent.exists(), "{out}");
+        assert!(held.exists(), "a running step's key stays: {out}");
+    }
+
+    #[test]
     fn clean_previews_the_cache_and_yes_trims_it() {
         let c = cache("cache-clean", "0");
         let _sh = FakeShed::attached(&c);

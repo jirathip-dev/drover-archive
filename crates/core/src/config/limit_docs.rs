@@ -44,7 +44,11 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "pipeline_cache_gb",
-        "over this many GB of local-forge pipeline caches housekeeping (and `clean --yes`) trims the least recently used keys, `-N` copies first; each repo/pipeline keeps its newest key and a running step's key stays",
+        "over this many GB of local-forge pipeline caches housekeeping (and `clean --yes`) trims the least recently used keys, `-N` copies first; each repo/pipeline keeps its newest key and a running step's key stays; drive's pipeline runs trim it too, before and after each run",
+    ),
+    (
+        "pipeline_cache_idle_days",
+        "a pipeline cache key or copy unused this many days is removed whatever the cache's total, its repo/pipeline's newest included; a running step's key stays",
     ),
     (
         "pipeline_keep_runs",
