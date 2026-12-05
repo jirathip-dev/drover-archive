@@ -20,22 +20,19 @@ fn hog(name: &str, idle: u32) -> (drover::Ctx, Fake, FakeShed) {
     let d = json!({"role": "impl", "agent": LANE, "pane": LANE, "worktree": wt, "branch": "issue-12"});
     append(&c.state, &Event::new(10, "sendmeter", Some(12), "spawn", d)).unwrap();
     let scratch = c.worktrees.join(".build/.scratch").join(LANE);
-    let (mut ps, mut lsof) = (
-        String::from("500 1 0.0 /bin/zsh\n"),
-        format!("p500\nczsh\nfcwd\nn{}\n", wt.display()),
-    );
+    let mut lsof = format!("p500\nczsh\nfcwd\nn{}\n", wt.display());
+    let proc = |pid: u32, ppid: u32, ms: u32, cmd: &str| {
+        json!({"pid": pid, "ppid": ppid, "depth": 1, "cpu_pct": 0, "cpu_ms": ms, "rss_mb": 1,
+               "elapsed_s": 100, "command": cmd, "own": false})
+    };
+    let mut tree = vec![proc(500, 1, 0, "/bin/zsh")];
     for i in 0..24 {
-        ps += &format!("{} 500 40.0 /usr/bin/yes\n", 600 + i);
+        tree.push(proc(600 + i, 500, 2000, "/usr/bin/yes"));
         lsof += &format!("p{}\ncyes\nfcwd\nn{}\n", 600 + i, scratch.display());
     }
-    let r = Fake::default()
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("iostat", &iostat(idle))
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
-        .reply("ps -Ao", &ps)
-        .reply("lsof", &lsof)
-        .reply("kill", "");
+    sh.lock().procs.insert(LANE.into(), tree);
+    sh.lock().stats = common::fake_shed::load(f64::from(idle));
+    let r = Fake::default().reply("lsof", &lsof).reply("kill", "");
     (c, r, sh)
 }
 

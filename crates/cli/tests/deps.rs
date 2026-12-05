@@ -10,7 +10,7 @@ const AUDIT: &str = "sh -c cd \"$0\" && { [ ! -f Cargo.lock ] || cargo deny chec
 fn spawner(n: u64) -> Fake {
     Fake::default()
         .reply("herdr status", "server:\n  status: running\n")
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
+        .pressure("1\n")
         .reply(
             &format!("gh issue view {n}"),
             r#"{"title":"deps","body":"the template"}"#,

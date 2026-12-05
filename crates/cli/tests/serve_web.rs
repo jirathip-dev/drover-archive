@@ -705,14 +705,13 @@ fn queue_shows_open_work_only_and_folds_paused_retired_and_noise() {
 #[test]
 fn page_never_samples_the_host_and_links_immutable_assets() {
     let c = ctx(&tmpdir("assets"), &config());
-    let r = Fake::default()
-        .reply("vm_stat", "Swapouts: 100.\n")
-        .reply("sysctl", "1\n");
+    let (sh, f) = (FakeShed::new(), Fake::default());
+    let r = sh.on(&f);
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let page = get(&s, "/");
-    assert_eq!(r.count("vm_stat"), 0, "{:?}", r.calls.borrow());
+    assert!(sh.all("machine.stats").is_empty(), "{:?}", sh.methods());
     assert!(
-        !r.called("sysctl")
+        f.calls.borrow().is_empty()
             && page.contains("Cache-Control: no-store")
             && !page.contains("<style>")
             && page.matches("<script>").count() == 1
@@ -752,7 +751,7 @@ fn page_never_samples_the_host_and_links_immutable_assets() {
         get(&s, "/icon-192.png").contains("Cache-Control: public, max-age=86400\r\n")
             && get(&s, "/sw.js").contains("Cache-Control: no-store\r\n")
     );
-    assert_eq!(r.count("vm_stat"), 0);
+    assert!(sh.all("machine.stats").is_empty(), "{:?}", sh.methods());
 }
 
 #[test]

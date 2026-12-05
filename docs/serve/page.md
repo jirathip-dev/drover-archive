@@ -54,7 +54,7 @@ watcher pushes on each new snapshot instead of polling shed. `tests/perf.rs` is 
 per remote call, at most one remote call per host per step, `GET /` < 150 ms (< 40 KB),
 `status` < 300 ms; a miss fails CI and the numbers go to the job summary.
 
-Speed (#57): a background thread samples the host every 10 s (the 2 s `vm_stat` delta happens there),
+Speed (#57): a background thread reads the host's numbers from shed (`machine.stats`) every 10 s,
 so a request never waits on it. Requests share the watcher's cache of pane reads and the
 per-issue `git log`; the watcher re-reads at a third of a request's ttl, so a request finds them warm. The icons and
 manifest are `public, max-age=86400`. The page is HTML only (`no-store`); its script and style are

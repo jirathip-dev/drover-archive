@@ -179,9 +179,10 @@ pub fn stops(code: Option<&str>) -> bool {
 /// Refusals that mean a host has no room now: such a start waits its turn in the line, with no card.
 pub const ROOM: [&str; 5] = ["HOST_BUSY", "MEM_LOW", "DISK_LOW", "HOST_FULL", "SPAWN_PENDING"];
 
-/// A start waiting for room: rounds of issues in flight before first starts, then queue order, then the oldest refusal.
+/// A start waiting for room: `fleet_priority` rank, then rounds of issues in flight before first starts, then queue order, then the oldest refusal.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Waiter {
+    rank: usize,
     first: bool,
     pos: usize,
     since: u64,
@@ -194,6 +195,11 @@ impl Waiter {
     fn on(&self, h: &str) -> bool {
         self.hosts.is_empty() || self.hosts.iter().any(|x| x == h)
     }
+}
+
+fn rank(cfg: &Config, fleet: &str) -> usize {
+    let order = &cfg.limits.fleet_priority;
+    order.iter().position(|p| p == fleet).unwrap_or(order.len())
 }
 
 fn pos(ev: &[Event], fleet: &str, n: u64) -> usize {
@@ -226,6 +232,7 @@ pub fn line(cfg: &Config, ev: &[Event], now: u64) -> Vec<Waiter> {
             let room = |e: &&&Event| e.kind == "driven" && e.str("code").is_some_and(|c| ROOM.contains(&c));
             let hosts = a["hosts"].as_array().into_iter().flatten();
             out.push(Waiter {
+                rank: rank(cfg, fleet),
                 first: a["step"] == "start",
                 pos: pos(ev, fleet, n),
                 since: tail.iter().find(room).map_or(pass.ts, |e| e.ts),
@@ -252,6 +259,7 @@ pub fn ahead(
     let me = |w: &Waiter| w.fleet == fleet && w.n == n;
     let first = queue::startable(ev, fleet).contains(&n.to_string());
     let mine = all.iter().find(|w| me(w)).cloned().unwrap_or_else(|| Waiter {
+        rank: rank(cfg, fleet),
         first,
         pos: pos(ev, fleet, n),
         since: now,

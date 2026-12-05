@@ -21,11 +21,6 @@ over budget: drover::link a_sleep_a_reboot_and_a_half_open_link_each_come_level_
 over budget: drover::link a_turn_on_a_boat_starts_its_job_within_5s_p95_over_100
 over budget: drover::link an_hour_of_4_boats_and_40_lanes_at_700ms_a_call_acts_within_5s_p95_and_no_pass_reads_a_boat
 over budget: drover::link with_a_link_down_a_pass_polls_that_host_as_before
-over budget: drover::live live_caps_clients_and_checks_host
-over budget: drover::live live_messages_carry_the_seq_and_a_reconnect_replays_what_it_missed
-over budget: drover::live live_pushes_one_frag_per_changed_section
-over budget: drover::live the_sampler_thread_fills_the_host
-over budget: drover::live unpaired_viewers_see_no_pane_text
 over budget: drover::outbox a_remote_lane_only_queues_and_drive_drains_it_once
 over budget: drover::pr_snapshot an_unchanged_fast_step_spends_only_304s_and_30_prs_need_one_query
 over budget: drover::self_update the_staging_serve_runs_the_staging_head_and_cannot_write_the_live_state

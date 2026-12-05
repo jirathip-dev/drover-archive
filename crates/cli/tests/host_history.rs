@@ -20,14 +20,11 @@ fn two_hosts(name: &str) -> (drover::Ctx, FakeShed) {
 
 fn fake() -> Fake {
     Fake::default()
-        .reply("iostat", &iostat(40))
-        .reply("sysctl -n hw.ncpu", "4")
+        .idle(40)
         .reply(
             "df -k /",
             "Filesystem 1024-blocks Used Available\n/dev/disk3 488245288 400000000 44040192\n",
         )
-        .reply(&format!("{SSH}'vmstat' '1' '2'"), &vmstat(80))
-        .reply(&format!("{SSH}'nproc'"), "4")
         .reply(
             &format!("{SSH}'df' '-k' '/'"),
             "Filesystem 1024-blocks Used Available\n/dev/sda 1048576 0 524288\n",
@@ -55,6 +52,7 @@ fn rows_are_appended_per_host_per_step() {
     let (c, sh) = two_hosts("history-append");
     let (r, cfg) = (fake(), Config::load(&c.config).unwrap());
     let bazzite = FakeShed::new();
+    bazzite.lock().stats = common::fake_shed::load(80.0);
     let over = OverSsh {
         f: &r,
         hosts: vec![("bazzite", &bazzite)],
@@ -269,9 +267,18 @@ fn the_byte_bound_holds_with_long_command_lines() {
 #[test]
 fn the_main_hosts_row_keeps_drovers_own_cpu_per_subcommand_in_percent_of_one_core() {
     let (c, _sh) = two_hosts("history-own");
-    let ps = "  101     1  80.0 /opt/drover/bin/drover\n  102   101  30.0 /bin/cp\n  103     1  15.0 /opt/drover/bin/drover\n  104     1  15.0 /opt/drover/bin/drover\n  105     1  90.0 /usr/bin/rustc\n";
-    let args = "  101 /opt/drover/bin/drover drive --fleet x\n  102 /bin/cp -c a b\n  103 /opt/drover/bin/drover serve\n  104 /opt/drover/bin/drover serve\n  105 /usr/bin/rustc --edition 2021\n";
-    let r = fake().reply("ps -Ao pid=,ppid", ps).reply("ps -Ao pid=,args", args);
+    let p = |pid: u32, ppid: u32, pct: u32, cmd: &str| {
+        serde_json::json!({"pid": pid, "ppid": ppid, "depth": 0, "cpu_pct": pct, "rss_mb": 1, "elapsed_s": 60,
+            "command": cmd, "own": false})
+    };
+    let top = serde_json::json!([
+        p(105, 1, 90, "/usr/bin/rustc --edition 2021"),
+        p(101, 1, 80, "/opt/drover/bin/drover drive --fleet x"),
+        p(102, 101, 30, "/bin/cp -c a b"),
+        p(103, 1, 15, "/opt/drover/bin/drover serve"),
+        p(104, 1, 15, "/opt/drover/bin/drover serve"),
+    ]);
+    let r = fake().stat("top_cpu", top);
     let (code, out) = run(&c, &r, &["drive"]);
     assert_eq!(code, 0, "{out}");
     let row = history(&c).into_iter().find(|r| r.host == "mini").unwrap();

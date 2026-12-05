@@ -52,13 +52,7 @@ fn fixture() -> drover::Ctx {
 }
 
 fn lanes() -> OnShed {
-    let r = OnShed::new(
-        Fake::default()
-            .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-            .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
-            .reply("sysctl -n hw.ncpu", "10\n")
-            .reply("vm_stat", "Pages free: 100000.\nSwapouts: 100.\n"),
-    );
+    let r = OnShed::new(Fake::default());
     for n in 1..=ISSUES {
         r.1.lane(&format!("sendmeter-impl-{n}"), "idle", "/elsewhere");
     }

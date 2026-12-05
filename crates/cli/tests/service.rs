@@ -61,19 +61,31 @@ impl Drop for Proc {
     fn drop(&mut self) {
         self.0.kill().ok();
         self.0.wait().ok();
-        for _ in 0..10 {
-            let passes = drover::db::leases(&self.1, "drive-").into_iter();
-            for l in passes.filter(|l| !l.key.trim_end_matches(".lock").ends_with(|c: char| c.is_ascii_digit())) {
+        let mut quiet = 0;
+        for _ in 0..20 {
+            let mut held = drover::db::leases(&self.1, "drive-");
+            held.extend(drover::db::leases(&self.1, "kick-"));
+            let mut killed = false;
+            for l in held {
                 if l.pid == 0 || l.pid == std::process::id() {
                     continue;
                 }
-                std::process::Command::new("kill")
+                killed |= std::process::Command::new("kill")
                     .args(["-9", &l.pid.to_string()])
+                    .stderr(std::process::Stdio::null())
                     .status()
-                    .ok();
-                drover::db::release(&self.1, &l.key, Some(&l));
+                    .is_ok_and(|s| s.success());
+                if l.key.starts_with("drive-")
+                    && !l.key.trim_end_matches(".lock").ends_with(|c: char| c.is_ascii_digit())
+                {
+                    drover::db::release(&self.1, &l.key, Some(&l));
+                }
             }
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            quiet = if killed { 0 } else { quiet + 1 };
+            if quiet == 3 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }
 }

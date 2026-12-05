@@ -39,10 +39,8 @@ fn fake(idle: u32) -> Fake {
 
 fn fake_with(idle: u32, f: Fake) -> Fake {
     f.reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("iostat", &iostat(idle))
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
+        .pressure("1\n")
+        .idle(idle)
         .reply("gh issue view", r#"{"title":"t","body":"b"}"#)
         .reply("git -C", "")
 }
@@ -200,4 +198,52 @@ fn a_refused_start_never_sleeps_and_the_pass_goes_on() {
         );
     }
     assert!(!r.called("sleep"), "{:?}", r.calls.borrow());
+}
+
+#[test]
+fn the_freed_start_slot_goes_to_fleet_priority_order_then_the_unlisted_fleet() {
+    let fleets: String = ["a", "b", "c"]
+        .map(|f| CONFIG.split("[limits]").next().unwrap().replace("sendmeter", f))
+        .concat();
+    let limits = CONFIG.split_once("[limits]").unwrap().1;
+    let limits = limits.replace("max_parallel_spawns = 0", "max_parallel_spawns = 1");
+    let cfg = format!("{fleets}[limits]\nfleet_priority = [\"b\", \"a\"]\n{limits}");
+    let c = ctx(&tmpdir("line-priority"), &cfg);
+    let sh = FakeShed::new();
+    sh.attach(&c);
+    for (age, f, n) in [(300, "c", 3), (200, "a", 1), (100, "b", 2)] {
+        assert_eq!(run(&c, &Fake::default(), &["queue", f, "add", &n.to_string()]).0, 0);
+        let a = serde_json::json!([{"issue": n, "step": "start", "outcome": "waiting", "code": "SPAWN_PENDING"}]);
+        let e = drover::events::Event::new(c.now - age, f, None, "drive-pass", serde_json::json!({"actions": a}));
+        drover::events::append(&c.state, &e).unwrap();
+    }
+    let r = fake(80);
+    let go = |f: &str, n: u64| {
+        let (code, out) = run(&c, &r, &["kick", f, &n.to_string(), "--why", "webhook", "--now"]);
+        assert_eq!(code, 0, "{out}");
+        let ev = read(&c.state).unwrap();
+        let p = ev
+            .iter()
+            .rfind(|e| e.kind == "drive-pass" && e.fleet == f && e.data["kick"] == n)
+            .unwrap();
+        let a = act(&serde_json::Value::Object(p.data.clone()), n);
+        (
+            a["code"].as_str().unwrap_or_default().to_string(),
+            a["why"].as_str().unwrap_or_default().to_string(),
+        )
+    };
+    let spawned = |f: &str, n: u64| read(&c.state).unwrap().iter().any(|e| e.is("spawn", f, n));
+    for (f, n) in [("c", 3), ("a", 1)] {
+        let (code, why) = go(f, n);
+        assert_eq!(code, "SPAWN_PENDING");
+        assert!(why.starts_with("waits its turn behind b #2 on "), "{why}");
+    }
+    go("b", 2);
+    assert!(spawned("b", 2) && !spawned("a", 1) && !spawned("c", 3));
+    let (_, why) = go("c", 3);
+    assert!(why.starts_with("waits its turn behind a #1 on "), "{why}");
+    go("a", 1);
+    assert!(spawned("a", 1) && !spawned("c", 3));
+    go("c", 3);
+    assert!(spawned("c", 3));
 }

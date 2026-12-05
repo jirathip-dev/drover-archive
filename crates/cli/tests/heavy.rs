@@ -142,6 +142,12 @@ fn refused(d: &Path) -> String {
 fn hold_runs_its_command_and_returns_its_exit_code() {
     let d = lane("");
     assert_eq!(hold(&d, "1", &["true"]).status().unwrap().code(), Some(0));
+    assert_eq!(tickets(&d), <[drover::heavy::Ticket; 0]>::default());
+}
+
+#[test]
+fn hold_returns_its_commands_failing_exit_code() {
+    let d = lane("");
     let seven = hold(&d, "1", &["sh", "-c", "exit 7"]).status().unwrap();
     assert_eq!(seven.code(), Some(7));
     assert_eq!(tickets(&d), <[drover::heavy::Ticket; 0]>::default());
@@ -164,6 +170,9 @@ fn hold_with_every_slot_taken_gives_up_with_75_and_the_reason() {
 #[test]
 fn hold_on_a_host_over_its_admission_limits_gives_up_with_75_and_the_reason() {
     let d = host_with("min_cpu_idle = 101.0\nmin_free_gb = 0.0\nmin_free_mem_gb = 0.0\n", "");
+    let sh = common::fake_shed::FakeShed::new();
+    let cfg = std::fs::read_to_string(d.join("fleet.toml")).unwrap();
+    std::fs::write(d.join("fleet.toml"), sh.config(&cfg)).unwrap();
     let why = refused(&d);
     assert!(why.contains("HOST_BUSY") && why.contains("cpu idle"), "{why}");
     assert_eq!(tickets(&d), <[drover::heavy::Ticket; 0]>::default());
@@ -221,4 +230,75 @@ fn text_in_a_here_doc_or_quotes_is_no_heavy_kind() {
     ] {
         assert_eq!(hook(&d, cmd), "", "{cmd}");
     }
+}
+
+#[test]
+fn a_call_that_already_runs_drover_heavy_or_hold_is_not_wrapped_again() {
+    let d = lane("");
+    let cfg = std::fs::read_to_string(d.join("fleet.toml")).unwrap();
+    let cfg = cfg.replace(
+        "test = [\"*test.sh*\"]",
+        "test = [\"*test.sh*\"]\nvitest = [\"*vitest*\"]",
+    );
+    std::fs::write(d.join("fleet.toml"), cfg).unwrap();
+    assert!(hook(&d, "vitest run").contains("updatedInput"));
+    for cmd in [
+        "drover heavy vitest --max 3 --wait 60 -- 'vitest run; tsc; eslint .'",
+        "/opt/bin/drover heavy cargo --max 3 --wait 60 -- cargo test -p x",
+        "drover hold --wait 5 -- cargo test -p x",
+    ] {
+        assert_eq!(hook(&d, cmd), "", "{cmd}");
+    }
+}
+
+#[test]
+fn drover_heavy_inside_a_held_slot_runs_at_once_and_takes_no_ticket() {
+    let d = lane("");
+    let exe = env!("CARGO_BIN_EXE_drover");
+    let inner = format!("'{exe}' heavy test --max 1 --wait 0 -- 'ls state/heavy | grep -c json > n'");
+    let out = in_lane(exe, &d)
+        .args(["heavy", "test", "--max", "1", "--wait", "1", "--", &inner])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let n = std::fs::read_to_string(d.join("n")).unwrap();
+    assert_eq!(n.trim(), "1", "only the outer slot's ticket");
+    assert_eq!(tickets(&d), <[drover::heavy::Ticket; 0]>::default());
+}
+
+fn queued(d: &Path, max: &str, job: &str) -> Job {
+    let n = tickets(d).len();
+    let child = in_lane(env!("CARGO_BIN_EXE_drover"), d)
+        .args([
+            "heavy",
+            "test",
+            "--max",
+            max,
+            "--wait",
+            "1",
+            "--",
+            &format!("sh test.sh {job}"),
+        ])
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let job = Job(Some(child));
+    until("its ticket", || tickets(d).len() > n);
+    job
+}
+
+#[test]
+fn a_waiter_under_its_own_lower_max_does_not_hold_a_slot_from_the_next() {
+    let d = lane("");
+    let mut kids: Vec<Job> = ["a", "b", "c", "e"].map(|j| queued(&d, "5", j)).into();
+    until("four running", || log(&d).lines().count() == 4);
+    kids.push(queued(&d, "3", "x"));
+    kids.push(queued(&d, "5", "y"));
+    until("y's start", || log(&d).contains("start y"));
+    assert!(!log(&d).contains("start x"), "{}", log(&d));
+    for j in ["a", "b", "c", "e", "x", "y"] {
+        go(&d, j);
+    }
+    finish(kids);
+    assert_eq!(log(&d).matches("end ").count(), 6);
 }

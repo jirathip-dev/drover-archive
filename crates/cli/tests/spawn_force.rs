@@ -9,10 +9,7 @@ fn forced(name: &str) -> drover::events::Event {
     std::fs::create_dir_all(&wt).unwrap();
     let r = Fake::default()
         .reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "4\n")
-        .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n")
+        .pressure("4\n")
         .reply(&format!("git -C {} rev-list", wt.display()), "0\n")
         .reply("git -C", "")
         .reply("gh issue view 12", r#"{"title":"t","body":"b"}"#);

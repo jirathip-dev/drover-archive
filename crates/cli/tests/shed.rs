@@ -853,7 +853,11 @@ fn the_lanes_tab_lists_a_running_shed_acp_lane_live() {
     let sc = c.clone();
     std::thread::spawn(move || drover::serve::serve_on(&sc, r, l, false));
     let mut s = std::net::TcpStream::connect(addr).unwrap();
-    write!(s, "GET /api/v1/lanes HTTP/1.1\r\nHost: {addr}\r\n\r\n").unwrap();
+    write!(
+        s,
+        "GET /api/v1/lanes HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
     let mut body = String::new();
     std::io::Read::read_to_string(&mut s, &mut body).unwrap();
     let v: Value = serde_json::from_str(body.split_once("\r\n\r\n").expect(&body).1).expect(&body);
@@ -993,11 +997,7 @@ fn acp_lane(name: &str) -> (drover::Ctx, FakeShed, Fake, PathBuf, PathBuf) {
     git(&wt, &["remote", "add", "origin", origin.to_str().unwrap()]);
     git(&wt, &["commit", "-q", "--allow-empty", "-m", "base"]);
     git(&wt, &["push", "-q", "origin", "issue-12"]);
-    let f = acp_fake(&["true"])
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n");
+    let f = acp_fake(&["true"]).pressure("1\n");
     let (code, out) = run(&c, &Push(b.cli(&f), wt.clone()), &["spawn", "sendmeter", "12", "impl"]);
     assert_eq!(code, 0, "{out}");
     (c, b, f, wt, origin)
@@ -1306,7 +1306,7 @@ fn board_get(c: &drover::Ctx, r: Fake, path: &str) -> Value {
     let sc = c.clone();
     std::thread::spawn(move || drover::serve::serve_on(&sc, r, l, false));
     let mut s = std::net::TcpStream::connect(addr).unwrap();
-    write!(s, "GET {path} HTTP/1.1\r\nHost: {addr}\r\n\r\n").unwrap();
+    write!(s, "GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n").unwrap();
     let mut body = String::new();
     std::io::Read::read_to_string(&mut s, &mut body).unwrap();
     serde_json::from_str(body.split_once("\r\n\r\n").expect(&body).1).expect(&body)
@@ -1808,15 +1808,6 @@ fn drive_at(c: &drover::Ctx, r: &dyn Runner, secs: u64) -> String {
     out
 }
 
-fn host(f: &mut Fake, prog: &str, stdout: &str) {
-    let o = drover::runner::Out {
-        code: 0,
-        stdout: stdout.into(),
-        stderr: String::new(),
-    };
-    f.replies.insert(0, (prog.into(), o));
-}
-
 #[test]
 fn a_silent_acp_lane_is_nudged_then_respawned_once_then_escalated() {
     let (c, b, f, wt, _) = acp_lane("acp-silent");
@@ -1856,11 +1847,7 @@ fn a_silent_design_lane_is_nudged() {
     let b = FakeShed::new();
     let cfg = acp_config(&b.sock, "claude") + "\n[fleet.sendmeter.role.design]\nharness = \"claude\"\n";
     let c = acp_ctx("acp-silent-design", &cfg);
-    let f = acp_fake(&["true"])
-        .reply("sysctl -n kern.memorystatus_vm_pressure_level", "1\n")
-        .reply("sysctl -n vm.loadavg", "{ 1.50 1.20 1.00 }\n")
-        .reply("sysctl -n hw.ncpu", "10\n")
-        .reply("vm_stat", "Pages free: 1.\nSwapouts:                     100.\n");
+    let f = acp_fake(&["true"]).pressure("1\n");
     let cli = b.cli(&f);
     assert_eq!(run(&c, &cli, &["queue", "sendmeter", "add", "12", "--design"]).0, 0);
     let (code, out) = run(&c, &cli, &["spawn", "sendmeter", "12", "design"]);
@@ -1888,20 +1875,13 @@ fn a_pending_tool_call_whose_process_died_is_silent() {
 
 #[test]
 fn a_silent_lanes_respawn_waits_under_host_busy_and_mem_low() {
-    for (name, prog, sample, spawns) in [
-        ("acp-busy", "iostat", iostat(5), 1),
-        (
-            "acp-memlow",
-            "vm_stat",
-            "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 100.\nPages inactive: 100.\n"
-                .to_string(),
-            1,
-        ),
-    ] {
-        let (c, b, mut f, wt, _) = acp_lane(name);
+    for (name, idle, free_mb, spawns) in [("acp-busy", 5.0, 32768, 1), ("acp-memlow", 100.0, 3, 1)] {
+        let (c, b, f, wt, _) = acp_lane(name);
         mid_turn(&b);
         session(&b, &[turn()]);
-        host(&mut f, prog, &sample);
+        let mut sample = common::fake_shed::load(idle);
+        sample["mem_free_mb"] = json!(free_mb);
+        b.lock().stats = sample;
         let cli = Push(b.cli(&f), wt.clone());
         drive_at(&c, &cli, 60);
         drive_at(&c, &cli, 60 + SILENT);
@@ -1938,7 +1918,7 @@ fn a_skipped_fix_round_spawn_shows_its_refusal_in_waiting() {
     let pr = json!({"number": 100, "state": "OPEN", "baseRefName": "staging", "headRefOid": head,
         "mergeable": "MERGEABLE", "statusCheckRollup": []});
     f = f.reply("gh pr view issue-12", &pr.to_string());
-    host(&mut f, "iostat", &iostat(5));
+    b.lock().stats = common::fake_shed::load(5.0);
     let cli = Push(b.cli(&f), wt.clone());
     drive_at(&c, &cli, 60);
     assert_eq!(logged(&c, "spawn").len(), 2, "the fix round (a new lane) waits");
