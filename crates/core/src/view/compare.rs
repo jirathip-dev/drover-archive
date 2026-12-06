@@ -142,17 +142,15 @@ pub(crate) fn drive(
         crate::events::working(&ctx.state)
     };
     let Ok(live) = live else { return ours };
-    let upto_seq = |e: &&Event| e.seq <= upto;
-    if live.iter().filter(upto_seq).map(|e| e.seq).eq(ev.iter().map(|e| e.seq)) {
+    if live.iter().any(|e| e.seq > upto) || live.iter().map(|e| e.seq).eq(ev.iter().map(|e| e.seq)) {
         return ours;
     }
-    let seen: Vec<Event> = live.iter().filter(upto_seq).cloned().collect();
     compare(ctx, cfg, ours, || {
         Ok(crate::waiting::scan(
             ctx,
             cfg,
             &replay,
-            &seen,
+            &live,
             agents,
             true,
             Some(fleet),
