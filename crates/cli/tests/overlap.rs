@@ -45,6 +45,10 @@ fn commit(seed: &Path, file: &str, text: &str, push: &str) -> String {
 const A: &str = "1\n2\n3\n4\n5\n";
 
 fn repos(name: &str) -> (PathBuf, PathBuf, drover::Ctx, Config) {
+    repos_with(name, "")
+}
+
+fn repos_with(name: &str, extra: &str) -> (PathBuf, PathBuf, drover::Ctx, Config) {
     let d = tmpdir(name);
     let (origin, seed, local) = (d.join("origin.git"), d.join("seed"), d.join("local"));
     git(&d, &["init", "-q", "--bare", "-b", "staging", origin.to_str().unwrap()]);
@@ -65,7 +69,7 @@ fn repos(name: &str) -> (PathBuf, PathBuf, drover::Ctx, Config) {
         commit(&seed, file, text, &format!("issue-{n}"));
     }
     git(&seed, &["checkout", "-q", "staging"]);
-    let config = CONFIG.replace("/tmp/does-not-matter/sendmeter", local.to_str().unwrap());
+    let config = CONFIG.replace("/tmp/does-not-matter/sendmeter", local.to_str().unwrap()) + extra;
     let c = ctx(&d, &config);
     (d, seed, c, Config::parse(&config).unwrap())
 }
@@ -757,4 +761,65 @@ fn a_second_pass_with_nothing_moved_starts_no_worktree() {
         .unwrap()
         .iter()
         .all(|e| e.kind != "auto-updated" && e.kind != "driven"));
+}
+
+const VERIFY: &str = "\n[fleet.sendmeter.role.verify]\nharness = \"claude\"\nprofile = \"fleet-verify\"\n";
+
+fn update_again(d: &Path, seed: &Path, file: &str) -> String {
+    commit(seed, file, "x\n", "staging");
+    if d.join("w").exists() {
+        std::fs::remove_dir_all(d.join("w")).unwrap();
+    }
+    merge_staging(d, None);
+    head(seed, "issue-3")
+}
+
+#[test]
+fn a_pure_update_over_a_head_verify_never_passed_is_refused_for_the_verify() {
+    let (d, seed, c, _) = repos_with("pu-unverified", VERIFY);
+    let _sh = FakeShed::attached(&c);
+    lane(&c, &seed, 3, true);
+    let m = update_again(&d, &seed, "c.txt");
+    let r = merger(3, &m);
+    let (code, out) = run(&c, &r, &["merge", "sendmeter", "3"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.contains("REFUSED STALE_VERDICT") && out.contains("no verify PASS"),
+        "{out}"
+    );
+    assert!(!r.0.called("gh pr merge"));
+}
+
+#[test]
+fn a_fail_at_an_updated_head_is_not_walked_past_to_an_older_pass() {
+    let (d, seed, c, _) = repos("pu-fail");
+    let _sh = FakeShed::attached(&c);
+    lane(&c, &seed, 3, true);
+    let m1 = update_again(&d, &seed, "c.txt");
+    let v = json!({"verdict": "FAIL", "sha": m1});
+    append(&c.state, &Event::new(40, "sendmeter", Some(3), "verdict", v)).unwrap();
+    let m2 = update_again(&d, &seed, "d.txt");
+    let r = merger(3, &m2);
+    let (code, out) = run(&c, &r, &["merge", "sendmeter", "3"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("REFUSED VERDICT_FAIL"), "{out}");
+    assert!(!r.0.called("gh pr merge"));
+}
+
+#[test]
+fn a_pure_update_over_a_head_every_stage_passed_merges_without_a_review() {
+    let (d, seed, c, _) = repos_with("pu-all-passed", VERIFY);
+    let _sh = FakeShed::attached(&c);
+    lane(&c, &seed, 3, true);
+    let x = head(&seed, "issue-3");
+    let v = json!({"sha": x, "stage": "verify"});
+    append(&c.state, &Event::new(25, "sendmeter", Some(3), "verify-skipped", v)).unwrap();
+    update_again(&d, &seed, "c.txt");
+    let m = update_again(&d, &seed, "d.txt");
+    let r = merger(3, &m);
+    let (code, out) = run(&c, &r, &["merge", "sendmeter", "3"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(r.0.called(&format!(
+        "gh pr merge 13 -R jirathip-dev/sendmeter --squash --delete-branch --match-head-commit {m}"
+    )));
 }

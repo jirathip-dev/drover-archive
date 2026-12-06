@@ -256,11 +256,7 @@ fn verdict(
     let st = issue_state(ctx, fleet, issue)?;
     let branch = branch_of(st.as_ref(), issue);
     let head = f.forge(ctx, r).branch_head(&branch)?;
-    let carried = || {
-        st.as_ref()
-            .is_some_and(|s| crate::overlap::carries(ctx, r, f, s, sha, &head))
-    };
-    if !head.eq_ignore_ascii_case(sha) && !carried() {
+    if !head.eq_ignore_ascii_case(sha) && !crate::overlap::carries(ctx, r, f, sha, &head) {
         return refused("STALE_SHA", format!("{branch} head is {head}, not {sha}"));
     }
     let head = sha.to_ascii_lowercase();
@@ -460,7 +456,10 @@ pub fn sync_label(
     if s.done() || pr["state"] != "OPEN" || head.is_empty() || pr["landing"] == "fast-first" {
         return Ok(());
     }
-    let carried = || s.verdicts.iter().any(|v| v.1 == "PASS") && crate::overlap::pure(ctx, r, f, s, head);
+    let carried = || {
+        let c = crate::overlap::carried(ctx, r, f, s, head);
+        !c.is_empty() && c.iter().all(|v| v.1 == "PASS")
+    };
     let ev = working(&ctx.state)?;
     let once = ev
         .iter()
@@ -1113,9 +1112,8 @@ pub(crate) fn eligible(
     let fast = pr.at("landing") == "fast-first";
     let h = pr.at("headRefOid").as_str().unwrap_or_default();
     let st = st.map(|mut s| {
-        if !h.is_empty() && !s.reviewed(h) && crate::overlap::pure(ctx, r, f, &s, h) {
-            s.verdicts
-                .extend(f.flow().checks().map(|c| (h.into(), "PASS".into(), c.name.clone())));
+        if !h.is_empty() && !s.reviewed(h) {
+            s.verdicts.extend(crate::overlap::carried(ctx, r, f, &s, h));
         }
         s
     });
