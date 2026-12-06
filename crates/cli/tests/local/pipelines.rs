@@ -946,7 +946,7 @@ fn a_runs_checkout_is_a_worktree_of_the_bare_repo_gone_after_and_after_a_crash()
     let (id, code, out) = started(&w, &r, "look");
     assert_eq!(code, 0, "{out}");
     let run0 = runs::get(&w.c, id).unwrap().unwrap();
-    let scratch = drover::pipelines::scratch(&w.c, &run0);
+    let scratch = drover::pipelines::checkout::scratch(&w.c, &run0);
     let name = scratch.file_name().unwrap().to_string_lossy().to_string();
     let log = std::fs::read_to_string(&runs::steps(&w.c, id).unwrap()[0].log_path).unwrap();
     assert!(log.contains("bare") && log.contains("detached"), "{log}");
@@ -967,7 +967,7 @@ fn a_runs_checkout_is_a_worktree_of_the_bare_repo_gone_after_and_after_a_crash()
     c.execute("UPDATE pipeline_runs SET pid = 999999 WHERE id = ?1", [id])
         .unwrap();
     let crashed = runs::get(&w.c, id).unwrap().unwrap();
-    let scratch = drover::pipelines::scratch(&w.c, &crashed);
+    let scratch = drover::pipelines::checkout::scratch(&w.c, &crashed);
     let at = scratch.to_string_lossy().to_string();
     g(&forge(&w), &["worktree", "add", "-q", "--detach", &at, &crashed.sha]);
     assert!(worktrees(&w).contains(&at));

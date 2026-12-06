@@ -8,6 +8,8 @@
 `mirror-release-failed` (a mirror with `release_api` could not publish a version tag's release: its `release_token` secret missing, or the url tried and the error's tail; once per tag and state, the push stands, the next pass retries). Pipelines (`.drover/pipelines/*.toml` at the integration head, steps on our hosts) alert:
 `pipeline-failed` (a run of a pipeline other than `check` failed: fleet, pipeline, step, sha, the log's tail),
 `pipeline-invalid` (a pipeline file did not load: file, line, error; once per error; the other pipelines still run),
-`pipeline-waiting` (an `approve` step waits for the owner's run card in the desk thread). Notifiers get one plain line, or raw event JSON with `format = "json"`. A fleet's own `[[fleet.<name>.notify]]` (same fields)
+`pipeline-waiting` (an `approve` step waits for the owner's run card in the desk thread),
+`checks-down` (#2453: a run held after `check_infra_tries` (3) infrastructure errors, once per place and episode until `checks-up`; an infra error is never a red check or a fix round),
+`check-error` (a `check` run that cannot run as written: told to the fleet's orchestrator once, then one pushed owner card until a check passes; the PR's check stays pending). Notifiers get one plain line, or raw event JSON with `format = "json"`. A fleet's own `[[fleet.<name>.notify]]` (same fields)
 replaces the global `[[notify]]` for its events; `notify_global = true` in `[fleet.<name>]` sends to both.
 Owner-only: `drover pause|resume <fleet>` (PAUSED), `drover drive`, `drover setup|tick`, `drover timer` (the 5-minute job; `timer install` an orchestrator's too), `drover doctor` (host check), `drover reclaim` (idle worktrees' build folders), `drover serve`, the phone page (its writes log `"via":"web"`), and `drover report [id]`, its bug reports.

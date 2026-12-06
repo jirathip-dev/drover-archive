@@ -173,6 +173,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "the window `respawn_max` counts failed starts in",
     ),
     (
+        "check_infra_tries",
+        "a check or pipeline run's infrastructure errors (its checkout gone or not its tree, no heavy slot, a first timeout) before it is held and `checks-down` sent; a held run is queued again on a new drover build, `forge rerun` or after `start_hold_hours`",
+    ),
+    (
         "start_hold_hours",
         "a quiet hold after a failed repaired start is retried this often, else on an issue edit, a new build or the host back",
     ),

@@ -90,6 +90,16 @@ A failed build or signing step never turns staging red: nothing is published, no
 `release-failed` (pushed) with the step and its log's tail (secrets masked). `self-update-waiting` names that step
 and its error, as it names the workflow's failed job today. `drover pipeline rerun <fleet> <id>` tries again.
 
+#2453: a step is red only with proof it ran in its run's own checkout: `pipelines::checkout` makes, verifies (`HEAD`'s
+tree is the run's tree) and removes it, and `pipelines::place` checks it before the command and after any result. A
+checkout that cannot be made (a stale lock first gets a fresh folder), one gone or changed under a step, no heavy
+slot, or a step's first timeout on its tree is an infra try: the run is queued again, with no failed step, no red
+check and no fix round. A second timeout of that step is red, `timed out twice`. After `[limits] check_infra_tries`
+(3) the run is `held` and `checks-down` is pushed once per place and episode (`checks-up` ends it); a held run is
+queued again on a new drover build, a rerun (`drover forge rerun`), or after `start_hold_hours`. A local check's
+`held` and `error` roll up as pending with their reason (`drover pr` names it), never as a failed check; `error`
+goes to the fleet's orchestrator once, then one pushed owner card (`check-error`).
+
 ### Secrets
 
 The sign step gets them as step secrets; the owner enters each with `drover secret request` (a masked card). They

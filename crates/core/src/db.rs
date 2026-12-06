@@ -233,22 +233,42 @@ fn upgrade(c: &mut Connection, state: &Path) -> Result<()> {
         tx.pragma_update(None, "user_version", 6)?;
         tx.commit()?;
     }
-    if version(c)? < 7 {
-        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        for (col, ty) in [
-            ("tree", "TEXT NOT NULL DEFAULT ''"),
-            ("spec_id", "TEXT NOT NULL DEFAULT ''"),
-            ("reused_from", "INTEGER"),
-        ] {
-            let q = "SELECT COUNT(*) FROM pragma_table_info('pipeline_runs') WHERE name = ?1";
-            if tx.query_row(q, [col], |r| r.get::<_, u64>(0))? == 0 {
-                tx.execute_batch(&format!("ALTER TABLE pipeline_runs ADD COLUMN {col} {ty}"))?;
-            }
-        }
-        tx.execute_batch("CREATE INDEX IF NOT EXISTS pipeline_runs_tree ON pipeline_runs (fleet, pipeline, tree)")?;
-        tx.pragma_update(None, "user_version", 7)?;
-        tx.commit()?;
+    add_columns(
+        c,
+        7,
+        &[
+            ("pipeline_runs", "tree", "TEXT NOT NULL DEFAULT ''"),
+            ("pipeline_runs", "spec_id", "TEXT NOT NULL DEFAULT ''"),
+            ("pipeline_runs", "reused_from", "INTEGER"),
+        ],
+        "CREATE INDEX IF NOT EXISTS pipeline_runs_tree ON pipeline_runs (fleet, pipeline, tree)",
+    )?;
+    add_columns(
+        c,
+        8,
+        &[
+            ("pipeline_runs", "infra", "INTEGER NOT NULL DEFAULT 0"),
+            ("pipeline_runs", "build", "TEXT NOT NULL DEFAULT ''"),
+            ("pipeline_steps", "timeouts", "INTEGER NOT NULL DEFAULT 0"),
+        ],
+        "",
+    )
+}
+
+fn add_columns(c: &mut Connection, to: u32, cols: &[(&str, &str, &str)], then: &str) -> Result<()> {
+    if c.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? >= to {
+        return Ok(());
     }
+    let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    for (table, col, ty) in cols {
+        let q = format!("SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = ?1");
+        if tx.query_row(&q, [col], |r| r.get::<_, u64>(0))? == 0 {
+            tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {ty}"))?;
+        }
+    }
+    tx.execute_batch(then)?;
+    tx.pragma_update(None, "user_version", to)?;
+    tx.commit()?;
     Ok(())
 }
 

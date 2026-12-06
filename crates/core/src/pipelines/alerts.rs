@@ -1,0 +1,72 @@
+use super::runs::{self, Filter, Run};
+use super::spec::CHECK;
+use crate::config::Config;
+use crate::events::{emit, working, Event};
+use crate::runner::Runner;
+use crate::Ctx;
+use anyhow::Result;
+use serde_json::json;
+
+fn down_now(ev: &[Event], place: &str) -> bool {
+    let mark = |e: &&Event| matches!(e.kind.as_str(), "checks-down" | "checks-up") && e.str("place") == Some(place);
+    ev.iter().rfind(mark).is_some_and(|e| e.kind == "checks-down")
+}
+
+/// Run `run` is held on `place`: `checks-down`, once per place and episode.
+pub fn down(ctx: &Ctx, cfg: &Config, place: &str, run: &Run, why: &str) -> Result<()> {
+    if down_now(&working(&ctx.state)?, place) {
+        return Ok(());
+    }
+    let reason = format!(
+        "checks down on {place}: {} held after infra tries ({why})",
+        super::label(run)
+    );
+    let d = json!({"place": place, "why": why, "runs": [run.id], "reason": reason});
+    emit(
+        &ctx.state,
+        cfg,
+        Event::new(ctx.now, &run.fleet, None, "checks-down", d).push(),
+    )
+}
+
+/// A part ran on `place` again: `checks-up` ends its `checks-down` episode.
+pub fn up(ctx: &Ctx, cfg: &Config, place: &str) -> Result<()> {
+    if !down_now(&working(&ctx.state)?, place) {
+        return Ok(());
+    }
+    let d = json!({"place": place});
+    emit(
+        &ctx.state,
+        cfg,
+        Event::new(ctx.now, "drover", None, "checks-up", d).passive(),
+    )
+}
+
+/// Check run `run` ended `error` (it cannot run as written): told to the fleet's orchestrator once, then one pushed owner card for the fleet until a check passes.
+pub fn error(ctx: &Ctx, cfg: &Config, r: &dyn Runner, run: &Run, why: &str) -> Result<()> {
+    let ev = working(&ctx.state)?;
+    let green = Filter {
+        state: Some("success"),
+        ..Filter::default()
+    };
+    let since = runs::last(ctx, &run.fleet, CHECK, &green)?
+        .and_then(|g| g.finished_at)
+        .unwrap_or(0);
+    let mine = |e: &&Event| e.kind == "check-error" && e.fleet == run.fleet && e.ts >= since;
+    let told: Vec<&Event> = ev.iter().filter(mine).collect();
+    if told.iter().any(|e| e.str("to") == Some("owner")) {
+        return Ok(());
+    }
+    let line = format!("{}: error ({why})", super::label(run));
+    let thread = crate::thread::route::route(cfg, &ev, &run.fleet).filter(|_| told.is_empty());
+    let to = if thread.is_some() { "orchestrator" } else { "owner" };
+    let d = json!({"to": to, "thread": thread, "run": run.id, "sha": run.sha, "why": why, "reason": line});
+    let e = Event::new(ctx.now, &run.fleet, None, "check-error", d);
+    match thread {
+        Some(t) => {
+            crate::thread::route::tell(ctx, cfg, r, t, &line);
+            emit(&ctx.state, cfg, e.passive())
+        }
+        None => emit(&ctx.state, cfg, e.push()),
+    }
+}

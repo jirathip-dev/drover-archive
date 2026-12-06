@@ -5,13 +5,13 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
-pub(crate) const ACTIVE: [&str; 3] = ["queued", "running", "waiting-approval"];
+pub(crate) const ACTIVE: [&str; 4] = ["queued", "running", "waiting-approval", "held"];
 
 const RUN: &str =
     "id, fleet, pipeline, trig, sha, at_ref, state, queued_at, started_at, finished_at, host, pid, attempt, \
-    resolved, why, tree, spec_id, reused_from";
+    resolved, why, tree, spec_id, reused_from, infra";
 const STEP: &str =
-    "run_id, idx, name, state, exit_code, log_path, kept_dir, started_at, finished_at, approved, card, spec";
+    "run_id, idx, name, state, exit_code, log_path, kept_dir, started_at, finished_at, approved, card, spec, timeouts";
 
 /// One run of a pipeline at a sha: its trigger, state, host and pid, attempt, whether resolved, and its last word.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -35,6 +35,7 @@ pub struct Run {
     pub tree: String,
     pub spec_id: String,
     pub reused_from: Option<u64>,
+    pub infra: u32,
 }
 
 /// One step of a run: its state, exit code, log, kept-files folder and, while it waits, its run card.
@@ -52,10 +53,11 @@ pub struct StepRun {
     pub approved: bool,
     pub card: Option<String>,
     pub spec: Step,
+    pub timeouts: u32,
 }
 
 impl Run {
-    /// Done: success, failure, error or cancelled.
+    /// Done: success, failure, error or cancelled; `held` waits like `queued`.
     pub fn finished(&self) -> bool {
         !ACTIVE.contains(&self.state.as_str())
     }
@@ -81,6 +83,7 @@ fn run_row(r: &rusqlite::Row) -> rusqlite::Result<Run> {
         tree: r.get(15)?,
         spec_id: r.get(16)?,
         reused_from: r.get(17)?,
+        infra: r.get(18)?,
     })
 }
 
@@ -101,6 +104,7 @@ fn step_row(r: &rusqlite::Row) -> rusqlite::Result<StepRun> {
         approved: r.get(9)?,
         card: r.get(10)?,
         spec,
+        timeouts: r.get(12)?,
     })
 }
 
@@ -283,7 +287,7 @@ pub fn resolve(ctx: &Ctx, (id, spec): (u64, &str), steps: &[(Step, PathBuf, Path
 /// End run `id` before any step ran (its pipeline is gone or its file invalid): `state`, `why`.
 pub fn end(ctx: &Ctx, id: u64, state: &str, why: &str) -> Result<bool> {
     let q = "UPDATE pipeline_runs SET state = ?2, why = ?3, finished_at = ?4, pid = 0 \
-        WHERE id = ?1 AND state IN ('queued', 'running', 'waiting-approval')";
+        WHERE id = ?1 AND state IN ('queued', 'running', 'waiting-approval', 'held')";
     let at = crate::now().max(ctx.now);
     db(ctx, |c| {
         let n = c.execute(q, params![id, state, why, at])?;
@@ -419,10 +423,62 @@ pub fn rerun(ctx: &Ctx, id: u64) -> Result<bool> {
     db(ctx, |c| {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let q = "UPDATE pipeline_runs SET state = 'queued', queued_at = ?2, started_at = NULL, finished_at = NULL, \
-            host = NULL, pid = 0, attempt = attempt + 1, resolved = 0, why = '', reused_from = NULL WHERE id = ?1";
+            host = NULL, pid = 0, attempt = attempt + 1, resolved = 0, why = '', reused_from = NULL, infra = 0 \
+            WHERE id = ?1";
         let n = tx.execute(q, params![id, ctx.now])?;
         tx.execute("DELETE FROM pipeline_steps WHERE run_id = ?1", [id])?;
         tx.commit()?;
         Ok(n == 1)
     })
+}
+
+/// Run `id`'s infra try `why` (pid `pid` on `host`): queued again, or `held` once it spent `tries`; its step goes back to queued. Some(held) when it was this run's.
+pub fn infra(ctx: &Ctx, run: &Run, (host, pid): (&str, u32), why: &str, tries: u64) -> Result<Option<bool>> {
+    let q = "UPDATE pipeline_runs SET infra = infra + 1, why = ?6, pid = 0, started_at = NULL, \
+        state = CASE WHEN infra + 1 >= ?5 THEN 'held' ELSE 'queued' END, \
+        finished_at = CASE WHEN infra + 1 >= ?5 THEN ?7 ELSE NULL END, build = ?8 \
+        WHERE id = ?1 AND state = 'running' AND host = ?2 AND pid = ?3 AND attempt = ?4";
+    db(ctx, |c| {
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let p = params![run.id, host, pid, run.attempt, tries.max(1), why, ctx.now, crate::SHA];
+        if tx.execute(q, p)? == 0 {
+            return Ok(None);
+        }
+        let q = "UPDATE pipeline_steps SET state = 'queued', started_at = NULL WHERE run_id = ?1 AND state = 'running'";
+        tx.execute(q, [run.id])?;
+        let held: String = tx.query_row("SELECT state FROM pipeline_runs WHERE id = ?1", [run.id], |r| r.get(0))?;
+        tx.commit()?;
+        Ok(Some(held == "held"))
+    })
+}
+
+/// Step `idx` of `run` ran past its budget once: the next time on this tree is red.
+pub fn timed_out(ctx: &Ctx, run: &Run, idx: u32) -> Result<()> {
+    let q = "UPDATE pipeline_steps SET timeouts = timeouts + 1 WHERE run_id = ?1 AND idx = ?2";
+    db(ctx, |c| Ok(c.execute(q, params![run.id, idx]).map(drop)?))
+}
+
+/// `fleet`'s held runs let go: each built by another drover than this one, or held `hold_secs`; queued again with fresh tries. Each with why.
+pub fn release(ctx: &Ctx, fleet: &str, hold_secs: u64) -> Result<Vec<(Run, &'static str)>> {
+    let mut out = vec![];
+    for run in in_state(ctx, fleet, "held")? {
+        let build: String = db(ctx, |c| {
+            Ok(c.query_row("SELECT build FROM pipeline_runs WHERE id = ?1", [run.id], |r| r.get(0))?)
+        })?;
+        let why = if build != crate::SHA {
+            "a new drover build"
+        } else if ctx.now >= run.finished_at.unwrap_or_default().saturating_add(hold_secs) {
+            "the hold is start_hold_hours old"
+        } else {
+            continue;
+        };
+        let q = "UPDATE pipeline_runs SET state = 'queued', infra = 0, finished_at = NULL, why = ?2 \
+            WHERE id = ?1 AND state = 'held'";
+        if db(ctx, |c| {
+            Ok(c.execute(q, params![run.id, format!("released: {why}")])? == 1)
+        })? {
+            out.push((run, why));
+        }
+    }
+    Ok(out)
 }
