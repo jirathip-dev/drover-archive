@@ -132,7 +132,7 @@ fn decided(r: &dyn Runner, f: &crate::config::Fleet) -> Result<Vec<String>> {
     show(".drover/arch.toml").map_or(Ok(vec![]), |t| crate::arch::decided(&t))
 }
 
-/// Log `hot-files` when the stored hot files less those arch.toml now marks decided differ from the last one.
+/// Log `hot-files` when the stored (uncovered) hot files less those arch.toml now marks decided differ from the last one.
 pub fn sync(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result<()> {
     let Ok(text) = std::fs::read_to_string(path(ctx, fleet)) else {
         return Ok(());
@@ -153,8 +153,8 @@ pub fn sync(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result<()> 
     Ok(())
 }
 
-/// The report `drover hotspots` prints and its issue's body.
-pub fn report(fleet: &str, w: &Window, hot: &[Hot]) -> String {
+/// The report `drover hotspots` prints and its issue's body; `covered` names each covering issue's files.
+pub fn report(fleet: &str, w: &Window, hot: &[Hot], covered: &BTreeMap<u64, Vec<String>>) -> String {
     let Window {
         merges,
         sweeps,
@@ -162,8 +162,13 @@ pub fn report(fleet: &str, w: &Window, hot: &[Hot]) -> String {
         decided,
     } = w;
     let mut s = format!(
-        "Hot files in {fleet}: {bar} or more of {merges} merged PRs (1 in {HOT_IN}, at least {HOT}) in the last {DAYS} days\n{sweeps} sweeps (over {SWEEP} files) not counted · {decided} decided files (frozen, generated or shared) not listed\n\n"
+        "Hot files in {fleet}: {bar} or more of {merges} merged PRs (1 in {HOT_IN}, at least {HOT}) in the last {DAYS} days\n{sweeps} sweeps (over {SWEEP} files) not counted · {decided} decided files (frozen, generated or shared) not listed\n"
     );
+    for (n, files) in covered {
+        let list: Vec<String> = files.iter().map(|f| format!("`{f}`")).collect();
+        s += &format!("covered by #{n}: {} files: {}\n", files.len(), list.join(", "));
+    }
+    s += "\n";
     if hot.is_empty() {
         return s + "none\n";
     }
@@ -174,15 +179,64 @@ pub fn report(fleet: &str, w: &Window, hot: &[Hot]) -> String {
     s
 }
 
+fn slices(events: &[crate::events::Event], fleet: &str, n: u64) -> Vec<u64> {
+    let mut s: Vec<u64> = (crate::queue::replay(events, fleet).into_iter())
+        .filter(|i| i.blockers.contains(&n))
+        .map(|i| i.issue)
+        .collect();
+    let epics = crate::epic::replay(events, fleet);
+    let kids: Vec<u64> = (epics.iter())
+        .filter(|(p, _)| **p == n || s.contains(p))
+        .flat_map(|(_, k)| k.iter().copied())
+        .collect();
+    s.extend(kids);
+    s
+}
+
+pub(crate) fn covering(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result<Vec<(u64, BTreeSet<String>)>> {
+    let repo = &cfg.fleet(fleet)?.repo;
+    let events = working(&ctx.state)?;
+    let open = |g: &str, n: u64| events.states.get(&(g.to_string(), n)).is_none_or(|s| !s.done());
+    let filed =
+        |e: &&crate::events::Event| e.kind == "job-filed" && e.str("title").is_some_and(|t| t.starts_with("hotspots:"));
+    let mut out = vec![];
+    for e in events.iter().filter(filed) {
+        let (g, Some(n)) = (e.fleet.as_str(), e.issue) else {
+            continue;
+        };
+        let Some(f) = cfg.fleet(g).ok().filter(|f| f.repo == *repo) else {
+            continue;
+        };
+        let approved = (events.iter()).any(|a| a.is("design-approved", g, n) && a.str("role") == Some("architect"));
+        if !approved || !(open(g, n) || slices(&events, g, n).into_iter().any(|s| open(g, s))) {
+            continue;
+        }
+        let body = f.tracker(ctx, r).view(&n.to_string(), "body")?;
+        let listed = (body.get("body").and_then(Value::as_str).unwrap_or_default().lines())
+            .filter_map(|l| Some(l.strip_prefix("| `")?.split_once('`')?.0.to_string()))
+            .collect();
+        out.push((n, listed));
+    }
+    Ok(out)
+}
+
 /// Where each run keeps `fleet`'s current hot files.
 pub fn path(ctx: &Ctx, fleet: &str) -> std::path::PathBuf {
     ctx.state.with_file_name(format!("hotspots-{fleet}.json"))
 }
 
-/// Report and store the hot files; true with any.
+/// Report and store the hot files no approved hotspots issue still covers; true with any.
 pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<bool> {
-    let (w, hot) = find(ctx, cfg, r, fleet)?;
+    let (w, all) = find(ctx, cfg, r, fleet)?;
+    let covers = covering(ctx, cfg, r, fleet)?;
+    let (mut hot, mut covered) = (vec![], BTreeMap::<u64, Vec<String>>::new());
+    for h in all {
+        match covers.iter().find(|(_, files)| files.contains(&h.file)) {
+            Some((n, _)) => covered.entry(*n).or_default().push(h.file),
+            None => hot.push(h),
+        }
+    }
     std::fs::write(path(ctx, fleet), serde_json::to_string_pretty(&hot)?)?;
-    write!(out, "{}", report(fleet, &w, &hot))?;
+    write!(out, "{}", report(fleet, &w, &hot, &covered))?;
     Ok(!hot.is_empty())
 }

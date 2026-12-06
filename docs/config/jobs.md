@@ -17,7 +17,7 @@ Three layers, merged key by key: the built-in entry in `roles/jobs/`, then `[job
 `[fleet.<n>.job.<name>]`. A missing `title`, `body` or `role`, a bad `every` or an unknown key is a load error.
 
 Built in, all on: `lesson` every 7d (files when `drover lesson digest <fleet> --min-fails 2` finds 2 review FAILs in the week), `triage` 1d, `deps` 30d, `hotspots`
-1d (files when `drover hotspots` finds a hot file), `advisory`
+1d (files when `drover hotspots` finds a hot file no approved hotspots issue still covers), `advisory`
 1d (files when the repo's audit fails). A fleet opts out with one line:
 
 ```toml
