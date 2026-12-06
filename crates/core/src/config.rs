@@ -1026,6 +1026,13 @@ impl Deny {
 /// `orchestrator_change_minutes`' default; the frozen board's `CHANGE` window follows it.
 pub const ORCHESTRATOR_CHANGE_MINUTES: u64 = 30;
 
+fn default_deny() -> Vec<Deny> {
+    toml::from_str::<toml::Table>(include_str!("../assets/deny_commands.toml"))
+        .ok()
+        .and_then(|mut t| t.remove("deny_commands")?.try_into().ok())
+        .unwrap_or_default()
+}
+
 impl Default for Limits {
     fn default() -> Self {
         Limits {
@@ -1061,10 +1068,7 @@ impl Default for Limits {
             done_close_minutes: 5,
             idle_merged_minutes: 15,
             transcript_days: 30,
-            deny_commands: toml::from_str::<toml::Table>(include_str!("../assets/deny_commands.toml"))
-                .ok()
-                .and_then(|mut t| t.remove("deny_commands")?.try_into().ok())
-                .unwrap_or_default(),
+            deny_commands: default_deny(),
             fast_secs: 60,
             slow_secs: 300,
             form_categories: ["trailer", "stale-baseline", "docs-fresh", "migration-redate", "infra"]
