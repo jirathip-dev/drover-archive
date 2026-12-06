@@ -1069,7 +1069,7 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
     if !orchestrator && r.first() == Some(&"pipeline") && matches!(r.get(1), Some(&("start" | "rerun" | "run"))) {
         return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner starts or reruns a pipeline".into());
     }
-    if !orchestrator && r.first() == Some(&"mirror") && r.get(1) == Some(&"push") {
+    if !orchestrator && r.first() == Some(&"mirror") && matches!(r.get(1), Some(&("push" | "step"))) {
         return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner pushes a fleet's mirrors".into());
     }
     if !orchestrator && r.first() == Some(&"job") && r.len() > 2 {

@@ -1,9 +1,9 @@
 use super::git::{self, GitError, Oid};
 use crate::config::{Config, Fleet, Mirror};
 use crate::events::{emit, working, Event, Json};
-use crate::runner::Runner;
+use crate::runner::{argv, Runner};
 use crate::Ctx;
-use anyhow::{anyhow, bail, Result};
+use anyhow::{bail, Result};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -34,51 +34,84 @@ enum MirrorCmd {
         about = "Orchestrator or owner: push the fleet's code to its mirrors (or one) now: fast-forward only, a diverged branch is skipped, a public mirror's leak check first"
     )]
     Push { fleet: String, mirror: Option<String> },
+    #[command(
+        about = "The mirror step tick and each merge start: push each mirror that is behind, under its own mirror-<fleet>.lock; never in a drive pass"
+    )]
+    Step { fleet: String },
 }
 
-thread_local!(static IN_PASS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-
-pub struct Pass(bool);
-
-impl Pass {
-    pub(crate) fn begin() -> Self {
-        Pass(IN_PASS.replace(true))
-    }
+fn lock(fleet: &str) -> String {
+    format!("mirror-{fleet}.lock")
 }
 
-impl Drop for Pass {
-    fn drop(&mut self) {
-        IN_PASS.set(self.0);
-    }
+fn again(ctx: &Ctx, fleet: &str) -> PathBuf {
+    ctx.state.with_file_name(format!("mirror-{fleet}.again"))
 }
 
-pub fn after_merge(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) {
-    if IN_PASS.get() || cfg.fleet(fleet).map_or(true, |f| f.mirror.is_empty()) {
+/// After a merge or on `tick`: `drover mirror step <fleet>` started detached, or marked to run again while one holds its lock.
+pub fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) {
+    if cfg.fleet(fleet).map_or(true, |f| f.mirror.is_empty()) {
         return;
     }
-    if let Err(e) = sync(ctx, cfg, r, out, (fleet, None, false)) {
-        writeln!(out, "{fleet} mirrors: {e:#}").ok();
+    if crate::drive::held(ctx, &lock(fleet)).is_some() {
+        std::fs::write(again(ctx, fleet), ctx.now.to_string()).ok();
+        writeln!(out, "{fleet} mirrors: a mirror step runs; marked to run again").ok();
+        return;
+    }
+    let log = ctx.state.with_file_name(format!("mirror-{fleet}.log"));
+    if let Err(e) = r.detach(&ctx.exe, &argv(&["mirror", "step", fleet]), &log) {
+        writeln!(out, "{fleet} mirrors: step not started: {e:#}").ok();
     }
 }
 
-pub fn pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<()> {
-    if cfg.fleet(fleet)?.mirror.is_empty() {
+/// `tick`'s mirrors: each fleet (not paused) with a mirror whose last push is not at our refs gets its step started.
+pub fn tick(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) {
+    for (name, f) in cfg.fleet.iter().filter(|(_, f)| !f.mirror.is_empty() && !f.paused) {
+        let Some(home) = Home::local(f) else { continue };
+        let at = stamp(&home.refs(r, f));
+        let rec = records(ctx, name);
+        let current = |m: &Mirror| {
+            let x = rec.at(&m.name);
+            (x.at("synced_at") == &at || x.at("held_at") == &at) && x.at("release_error").is_null()
+        };
+        if !f.mirror.iter().all(current) {
+            start(ctx, cfg, r, out, name);
+        }
+    }
+}
+
+/// `drover mirror step <fleet>`: each mirror that is behind pushed under `mirror-<fleet>.lock`, again while a merge marked it; a second step does nothing.
+pub fn step(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<()> {
+    let f = cfg.fleet(fleet)?;
+    if f.mirror.is_empty() {
         return Ok(());
     }
-    if let Err(e) = sync(ctx, cfg, r, out, (fleet, None, false)) {
-        writeln!(out, "{fleet} mirrors: {e:#}")?;
+    let l = r.limits();
+    let each = l.mirror_push_secs + 4 * l.mirror_call_secs;
+    let secs = each * u64::try_from(f.mirror.len() + 1).unwrap_or(u64::MAX);
+    loop {
+        let Some(held) = crate::drive::take(ctx, r, &lock(fleet), secs, fleet) else {
+            std::fs::write(again(ctx, fleet), ctx.now.to_string()).ok();
+            writeln!(
+                out,
+                "{fleet} mirrors: another step holds {}; nothing done (marked to run again)",
+                lock(fleet)
+            )?;
+            return Ok(());
+        };
+        std::fs::remove_file(again(ctx, fleet)).ok();
+        if let Err(e) = sync(ctx, cfg, r, out, (fleet, None, false)) {
+            writeln!(out, "{fleet} mirrors: {e:#}")?;
+        }
+        drop(held);
+        if !again(ctx, fleet).exists() {
+            return Ok(());
+        }
     }
-    Ok(())
 }
 
-fn budget(r: &dyn Runner) -> Option<Duration> {
-    let most = Duration::from_secs(r.limits().mirror_call_secs);
-    let spare = Duration::from_secs(r.limits().mirror_spare_secs);
-    match crate::clock::left() {
-        None => Some(most),
-        Some(l) if l > spare * 2 => Some(most.min(l.saturating_sub(spare))),
-        Some(_) => None,
-    }
+fn call(r: &dyn Runner) -> Duration {
+    Duration::from_secs(r.limits().mirror_call_secs)
 }
 
 struct Home {
@@ -87,22 +120,19 @@ struct Home {
 }
 
 impl Home {
+    fn local(f: &Fleet) -> Option<Self> {
+        let (dir, prefix) = f
+            .forge_dir()
+            .map_or_else(|| (f.local_path(), "refs/remotes/origin/"), |d| (d, "refs/heads/"));
+        dir.exists().then_some(Home { dir, prefix })
+    }
+
     fn of(ctx: &Ctx, r: &dyn Runner, f: &Fleet) -> Result<Option<Self>> {
-        if let Some(dir) = f.forge_dir() {
-            return Ok(dir.exists().then_some(Home {
-                dir,
-                prefix: "refs/heads/",
-            }));
+        let Some(home) = Self::local(f) else { return Ok(None) };
+        if home.prefix != "refs/heads/" {
+            crate::clone::fetch_branches(ctx, r, &home.dir)?;
         }
-        let dir = f.local_path();
-        if !dir.exists() {
-            return Ok(None);
-        }
-        crate::clone::fetch_branches(ctx, r, &dir)?;
-        Ok(Some(Home {
-            dir,
-            prefix: "refs/remotes/origin/",
-        }))
+        Ok(Some(home))
     }
 
     fn refs(&self, r: &dyn Runner, f: &Fleet) -> Vec<(String, Oid)> {
@@ -204,8 +234,7 @@ impl Creds {
 }
 
 fn heads(r: &dyn Runner, home: &Home, c: &Creds, url: &str) -> Result<BTreeMap<String, Oid>> {
-    let limit = budget(r).ok_or_else(|| anyhow!("no time left in the pass"))?;
-    match git::ls_remote(r, &home.dir, &c.env, url, limit) {
+    match git::ls_remote(r, &home.dir, &c.env, url, call(r)) {
         Ok(all) => Ok(all),
         Err(GitError::Failed { stderr_tail, .. }) => bail!("{stderr_tail}"),
         Err(e) => Err(e.into()),
@@ -246,21 +275,39 @@ fn records(ctx: &Ctx, fleet: &str) -> Value {
     crate::usage::load::<Value>(&record_path(ctx, fleet)).unwrap_or_else(|| json!({}))
 }
 
-fn record(ctx: &Ctx, fleet: &str, mirror: &str, o: &Outcome) {
+fn stamp(ours: &[(String, Oid)]) -> Value {
+    json!(ours
+        .iter()
+        .map(|(n, s)| format!("{n}={}", s.as_str()))
+        .collect::<Vec<_>>())
+}
+
+fn pushing(ctx: &Ctx, fleet: &str, mirror: &str) {
+    let mut all = records(ctx, fleet);
+    let mut m = all.at(mirror).clone();
+    m.put("pushing_at", json!(crate::now().max(ctx.now)));
+    all.put(mirror, m);
+    crate::gh::store(&record_path(ctx, fleet), &all).ok();
+}
+
+fn record(ctx: &Ctx, fleet: &str, mirror: &str, (o, at): (&Outcome, &Value)) {
     let mut all = records(ctx, fleet);
     let mut m = all.at(mirror).clone();
     let now = json!(crate::now().max(ctx.now));
+    m.put("pushing_at", Value::Null);
     match o {
-        Outcome::Pushed(_) => {
-            m.put("pushed_at", now);
-            m.put("error", Value::Null);
-            m.put("held_at", Value::Null);
-        }
-        Outcome::Same => {
+        Outcome::Pushed(_) | Outcome::Same => {
+            if matches!(o, Outcome::Pushed(_)) {
+                m.put("pushed_at", now);
+            }
+            m.put("synced_at", at.clone());
             m.put("error", Value::Null);
             m.put("held_at", Value::Null);
         }
         Outcome::Held(e) | Outcome::Failed(e) => {
+            if matches!(o, Outcome::Held(_)) {
+                m.put("held_at", at.clone());
+            }
             m.put("error", json!(e));
             m.put("error_at", now);
         }
@@ -326,8 +373,7 @@ fn sync(
         }
     }
     let ours = home.refs(r, f);
-    let at: Vec<String> = ours.iter().map(|(n, s)| format!("{n}={}", s.as_str())).collect();
-    let at = json!(at);
+    let at = stamp(&ours);
     let events = working(&ctx.state)?;
     for m in f.mirror.iter().filter(|m| only.is_none_or(|o| o == m.name)) {
         let was = records(ctx, fleet).at(&m.name).clone();
@@ -340,25 +386,11 @@ fn sync(
             )?;
             continue;
         }
-        if budget(r).is_none() {
-            writeln!(
-                out,
-                "{fleet} mirror {}: no time left in the pass; the next one pushes",
-                m.name
-            )?;
-            break;
-        }
         let mut tags = vec![];
+        pushing(ctx, fleet, &m.name);
         let o = one(ctx, cfg, r, out, (&home, f, m), (&ours, &events, &mut tags))
             .unwrap_or_else(|e| Outcome::Failed(crate::lanes::mask(&format!("{e:#}"))));
-        record(ctx, fleet, &m.name, &o);
-        if matches!(o, Outcome::Held(_)) {
-            let mut all = records(ctx, fleet);
-            let mut rec = all.at(&m.name).clone();
-            rec.put("held_at", at.clone());
-            all.put(&m.name, rec);
-            crate::gh::store(&record_path(ctx, fleet), &all).ok();
-        }
+        record(ctx, fleet, &m.name, (&o, &at));
         report(ctx, cfg, out, (fleet, &m.name), &events, &o)?;
         publish::releases(ctx, cfg, r, out, (f, m), (&tags, &events))?;
     }
@@ -438,7 +470,7 @@ fn one(
             return Ok(o);
         }
     }
-    let limit = budget(r).ok_or_else(|| anyhow!("no time left in the pass"))?;
+    let limit = Duration::from_secs(r.limits().mirror_push_secs);
     let o = git::push_refs(r, &home.dir, &creds.env, &m.url, &push, limit);
     drop(creds);
     match o {
@@ -504,7 +536,7 @@ fn lane_file(
     home: &Home,
     (push, known): (&[(&str, &str)], &[&str]),
 ) -> Result<Option<(String, String)>> {
-    let limit = budget(r).ok_or_else(|| anyhow!("no time left in the pass"))?;
+    let limit = call(r);
     let new: Vec<&str> = push.iter().map(|(_, s)| *s).collect();
     let own = |p: &str| crate::spawn::own_file(p).is_some();
     let hits = match git::added_by_commits(r, &home.dir, (&new, known), &own, limit) {
@@ -526,7 +558,7 @@ fn leak(
     let Some(check) = crate::hygiene::patterns(ctx, cfg, &f.name) else {
         return Ok(None);
     };
-    let limit = budget(r).ok_or_else(|| anyhow!("no time left in the pass"))?;
+    let limit = call(r);
     let new: Vec<&str> = push.iter().map(|(_, s)| *s).collect();
     let text = match git::patches(r, &home.dir, (&new, known), limit) {
         Ok(t) => t,
@@ -598,6 +630,7 @@ fn status(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, 
     };
     let ours = home.refs(r, f);
     let rec = records(ctx, fleet);
+    let running = crate::drive::held(ctx, &lock(fleet)).is_some();
     let mut all = vec![];
     for m in &f.mirror {
         let creds = Creds::new(ctx, fleet, m);
@@ -613,9 +646,16 @@ fn status(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, 
             Err(e) => (vec![], json!(crate::lanes::mask(&format!("{e:#}")))),
         };
         let r = rec.at(&m.name);
-        all.push(json!({"mirror": m.name, "url": m.url, "public": m.public, "refs": rows,
+        let since = if running {
+            r.at("pushing_at").clone()
+        } else {
+            Value::Null
+        };
+        all.push(
+            json!({"mirror": m.name, "url": m.url, "public": m.public, "refs": rows, "pushing_since": since,
             "unreachable": reach, "pushed_at": r.at("pushed_at"), "error": r.at("error"), "error_at": r.at("error_at"),
-            "release": r.at("release"), "release_error": r.at("release_error")}));
+            "release": r.at("release"), "release_error": r.at("release_error")}),
+        );
     }
     if as_json {
         writeln!(out, "{}", serde_json::to_string_pretty(&all)?)?;
@@ -637,6 +677,9 @@ fn print_status(out: &mut dyn Write, all: &[Value]) -> Result<()> {
             m.at("mirror").as_str().unwrap_or_default(),
             m.at("url").as_str().unwrap_or_default()
         )?;
+        if let Some(t) = m.at("pushing_since").as_u64() {
+            writeln!(out, "  pushing since {}Z", crate::spawn::iso(t))?;
+        }
         if let Some(e) = m.at("unreachable").as_str() {
             writeln!(out, "  unreachable: {e}")?;
         }
@@ -668,12 +711,18 @@ fn print_status(out: &mut dyn Write, all: &[Value]) -> Result<()> {
 pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args) -> Result<i32> {
     match a.cmd {
         MirrorCmd::Status { fleet, json } => status(ctx, cfg, r, out, (&fleet, json)),
+        MirrorCmd::Step { fleet } => step(ctx, cfg, r, out, &fleet).map(|()| 0),
         MirrorCmd::Push { fleet, mirror } => {
             if cfg.fleet(&fleet)?.mirror.is_empty() {
                 writeln!(out, "{fleet} has no mirrors ([[fleet.{fleet}.mirror]])")?;
                 return Ok(0);
             }
+            let secs = r.limits().mirror_push_secs + r.limits().mirror_call_secs;
+            let Some(held) = crate::drive::take(ctx, r, &lock(&fleet), secs, &fleet) else {
+                bail!("a mirror step holds {}: try again once it ends", lock(&fleet));
+            };
             sync(ctx, cfg, r, out, (&fleet, mirror.as_deref(), true))?;
+            drop(held);
             let rec = records(ctx, &fleet);
             let failed = cfg
                 .fleet(&fleet)?

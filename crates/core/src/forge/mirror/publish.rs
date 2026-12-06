@@ -1,4 +1,4 @@
-use super::{alert, budget, record_path, records};
+use super::{alert, call, record_path, records};
 use crate::backup::s3::enc;
 use crate::config::{Config, Fleet, Mirror};
 use crate::events::{emit, Event, Json};
@@ -46,14 +46,6 @@ pub(super) fn releases(
         package: fleet,
     };
     for (tag, files) in todo {
-        if budget(r).is_none() {
-            writeln!(
-                out,
-                "{fleet} mirror {}: no time left in the pass; the next one publishes",
-                m.name
-            )?;
-            break;
-        }
         let notes = notes(tag, &files);
         if let Some(p) = check.as_ref().and_then(|c| notes.lines().find_map(|l| c.find(l))) {
             let why = crate::hygiene::why(&format!("mirror {}", m.name), &format!("release {tag}'s notes"), &p);
@@ -201,7 +193,7 @@ struct Gitlab<'a> {
 impl Gitlab<'_> {
     fn call(&self, method: &str, path: &str, extra: &[String]) -> Result<(u16, String, String)> {
         let url = format!("{}/{path}", self.api);
-        let limit = budget(self.r).ok_or_else(|| anyhow!("{method} {url}: no time left in the pass"))?;
+        let limit = call(self.r);
         let mut a = argv(&["-sS", "-X", method, "-K", "-", "-w", "\n%{http_code}"]);
         a.extend_from_slice(extra);
         a.push(url.clone());

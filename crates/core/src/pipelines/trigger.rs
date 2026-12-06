@@ -131,8 +131,7 @@ pub fn pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet:
     start(ctx, cfg, r, out, f, &loaded)
 }
 
-/// After drover's merge: queue the `merge` and `tag` pipelines the new refs call for; never fails the merge.
-pub fn after_merge(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) {
+pub(crate) fn after_merge(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) {
     let Some((f, home)) = cfg.fleet(fleet).ok().and_then(|f| Some((f, super::home(f)?))) else {
         return;
     };

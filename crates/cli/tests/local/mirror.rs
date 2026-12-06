@@ -51,9 +51,30 @@ impl Runner for Git<'_> {
         }
         real("git", &env, &git, input)
     }
+    fn run_for(&self, prog: &str, args: &[String], input: &str, limit: std::time::Duration) -> anyhow::Result<Out> {
+        if args.iter().any(|a| a == "push") {
+            self.fake
+                .calls
+                .borrow_mut()
+                .push(format!("limit push {}", limit.as_secs()));
+        }
+        self.run_in(prog, args, input)
+    }
     fn sleep(&self, secs: u64) {
         self.fake.sleep(secs);
     }
+}
+
+fn fake() -> Fake {
+    Fake::default().reply("sh -c nohup", "4321\n")
+}
+
+const STEP: &str = "sh -c nohup '/opt/drover/bin/drover' mirror step sendmeter";
+
+fn mirror_calls(fake: &Fake) -> usize {
+    (fake.calls.borrow().iter())
+        .filter(|c| c.contains(" ls-remote ") || c.contains(" push --no-verify"))
+        .count()
 }
 
 fn at(dir: &Path, r: &str) -> Option<String> {
@@ -210,7 +231,7 @@ fn dump(w: &World) -> String {
 fn pass(w: &World, r: &dyn Runner) -> String {
     let cfg = Config::load(&w.c.config).unwrap();
     let mut out = Vec::new();
-    drover::forge::mirror::pass(&w.c, &cfg, r, &mut out, "sendmeter").unwrap();
+    drover::forge::mirror::step(&w.c, &cfg, r, &mut out, "sendmeter").unwrap();
     String::from_utf8(out).unwrap()
 }
 
@@ -223,12 +244,15 @@ fn pushes(fake: &Fake) -> usize {
 }
 
 #[test]
-fn a_merge_pushes_main_staging_and_tags_to_each_mirror_then_fast_forwards() {
+fn a_merge_starts_the_mirror_step_which_pushes_main_staging_and_tags_then_fast_forwards() {
     let w = world("mirror-merge", "", two);
-    let fake = Fake::default();
+    let fake = fake();
     let r = Git::new(&fake);
     let (n, _) = ready(&w, &r, ("meter.txt", "one\nTWO\nthree\n"));
-    let out = merge(&w, &r, n);
+    merge(&w, &r, n);
+    assert_eq!(fake.count(STEP), 1, "the merge starts the step detached");
+    assert_eq!(mirror_calls(&fake), 0, "the merge pushes nothing itself");
+    let out = pass(&w, &r);
     assert!(
         out.contains("sendmeter mirror a: pushed main, staging, refs/tags/v1"),
         "{out}"
@@ -242,6 +266,7 @@ fn a_merge_pushes_main_staging_and_tags_to_each_mirror_then_fast_forwards() {
     let first = at(&a, "staging").unwrap();
     let (n2, _) = ready(&w, &r, ("meter.txt", "one\nTWO\nTHREE\n"));
     merge(&w, &r, n2);
+    pass(&w, &r);
     let tip = at(&w.forge, "staging").unwrap();
     assert_ne!(tip, first);
     for m in [&a, &b] {
@@ -285,6 +310,7 @@ fn a_diverged_mirror_branch_is_left_alone_and_alerted_once() {
     let (n, _) = ready(&w, &r, ("meter.txt", "one\nTWO\nthree\n"));
     g(&w.forge, &["tag", "v2", "main"]);
     merge(&w, &r, n);
+    pass(&w, &r);
     let ours = at(&w.forge, "staging").unwrap();
     assert_eq!(at(&a, "staging").as_deref(), Some(theirs.as_str()), "never overwritten");
     assert_eq!(at(&a, "v2"), at(&w.forge, "v2"), "its other refs still pushed");
@@ -468,7 +494,7 @@ fn a_public_mirror_held_at_unchanged_commits_is_not_checked_again_each_pass() {
 }
 
 #[test]
-fn a_mirror_that_fails_never_fails_the_merge_and_the_next_pass_pushes() {
+fn a_mirror_that_fails_never_fails_the_merge_and_the_next_step_pushes() {
     let tail = |_: &Path, b: &Path| {
         let gone = b.with_file_name("later.git");
         mirror("a", &url(&gone), "") + &mirror("b", &url(b), "")
@@ -478,6 +504,7 @@ fn a_mirror_that_fails_never_fails_the_merge_and_the_next_pass_pushes() {
     let r = Git::new(&fake);
     let (n, _) = ready(&w, &r, ("meter.txt", "one\nTWO\nthree\n"));
     merge(&w, &r, n);
+    pass(&w, &r);
     let tip = at(&w.forge, "staging").unwrap();
     let pr = drover::events::read(&w.c.state).unwrap();
     assert!(pr.iter().any(|e| e.is("merged", "sendmeter", n)), "the merge stands");
@@ -491,7 +518,7 @@ fn a_mirror_that_fails_never_fails_the_merge_and_the_next_pass_pushes() {
 
     let later = w.d.join("later.git");
     bare(&later);
-    let (_, out) = run_only(&w.c, &r, &["drive", "sendmeter"]);
+    let out = pass(&w, &r);
     assert_eq!(at(&later, "staging").as_deref(), Some(tip.as_str()), "{out}");
     let a_pushes = |f: &Fake| {
         (f.calls.borrow().iter())
@@ -499,11 +526,148 @@ fn a_mirror_that_fails_never_fails_the_merge_and_the_next_pass_pushes() {
             .count()
     };
     let n = a_pushes(&fake);
-    run_only(&w.c, &r, &["drive", "sendmeter"]);
+    pass(&w, &r);
     assert_eq!(a_pushes(&fake), n, "a mirror up to date gets no push");
     let (_, out) = run(&w.c, &r, &["mirror", "status", "sendmeter", "--json"]);
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert!(v[0]["error"].is_null() && v[0]["pushed_at"].is_u64(), "{v}");
+}
+
+#[test]
+fn a_merge_never_waits_on_a_hung_mirror_push_and_marks_a_running_step_to_run_again() {
+    let w = world("mirror-merge-hung", "", two);
+    let fake = fake();
+    let hung: Hook = Box::new(|_, git: &[String]| {
+        let mirror = git.iter().any(|a| a == "ls-remote" || a == "push")
+            && git
+                .iter()
+                .any(|a| a.ends_with("mirror-a.git") || a.ends_with("mirror-b.git"));
+        mirror.then(|| Out {
+            code: 124,
+            stdout: String::new(),
+            stderr: "hung".into(),
+        })
+    });
+    let r = Git {
+        fake: &fake,
+        hook: Some(hung),
+    };
+    let (n, _) = ready(&w, &r, ("meter.txt", "one\nTWO\nthree\n"));
+    merge(&w, &r, n);
+    assert_eq!(mirror_calls(&fake), 0, "no mirror call in the merge");
+    assert_eq!(fake.count(STEP), 1, "the step is started detached");
+    let merged = drover::events::read(&w.c.state).unwrap();
+    assert!(merged.iter().any(|e| e.is("merged", "sendmeter", n)));
+
+    lease_as(&w.c, "mirror-sendmeter.lock", 4242, w.c.now, 3600);
+    let (n2, _) = ready(&w, &r, ("meter.txt", "one\nTWO\nTHREE\n"));
+    let out = merge(&w, &r, n2);
+    assert!(
+        out.contains("sendmeter mirrors: a mirror step runs; marked to run again"),
+        "{out}"
+    );
+    assert_eq!(fake.count(STEP), 1, "no second step while one runs: {out}");
+    assert!(w.c.state.with_file_name("mirror-sendmeter.again").exists());
+    assert_eq!(mirror_calls(&fake), 0);
+}
+
+#[test]
+fn a_second_mirror_step_does_nothing_while_one_holds_the_lock_and_the_holder_runs_again() {
+    let w = world("mirror-step-lock", "", two);
+    let fake = fake()
+        .reply("kill -0 4242", "")
+        .reply("ps -o etime= -p 4242", "00:01\n");
+    let r = Git::new(&fake);
+    lease_as(&w.c, "mirror-sendmeter.lock", 4242, w.c.now, 3600);
+    let (code, out) = run(&w.c, &r, &["mirror", "step", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("sendmeter mirrors: another step holds mirror-sendmeter.lock; nothing done"),
+        "{out}"
+    );
+    assert_eq!(mirror_calls(&fake), 0, "{out}");
+    assert!(w.c.state.with_file_name("mirror-sendmeter.again").exists());
+    let (code, out) = run(&w.c, &r, &["mirror", "push", "sendmeter"]);
+    assert_eq!(code, 1, "refused while the step runs: {out}");
+    assert_eq!(mirror_calls(&fake), 0, "{out}");
+
+    let db = rusqlite::Connection::open(w.c.state.with_file_name("state.db")).unwrap();
+    db.execute("DELETE FROM leases WHERE key = 'mirror-sendmeter.lock'", [])
+        .unwrap();
+    let out = pass(&w, &r);
+    assert_eq!(
+        out.matches("mirror a:").count(),
+        1,
+        "the mark is one more run, then none: {out}"
+    );
+    assert!(!w.c.state.with_file_name("mirror-sendmeter.again").exists());
+    assert_eq!(at(&w.d.join("mirror-a.git"), "staging"), at(&w.forge, "staging"));
+}
+
+#[test]
+fn the_tick_starts_the_mirror_step_only_while_a_mirror_is_behind() {
+    let w = world("mirror-tick", "", two);
+    let fake = fake();
+    let r = Git::new(&fake);
+    run_only(&w.c, &r, &["tick"]);
+    assert_eq!(fake.count(STEP), 1, "never pushed: behind");
+    assert_eq!(mirror_calls(&fake), 0, "the tick itself calls no mirror");
+    let (code, out) = run(&w.c, &r, &["mirror", "step", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("mirror a: pushed") && out.contains("mirror b: pushed"),
+        "{out}"
+    );
+    let drives = |f: &Fake| {
+        f.calls
+            .borrow()
+            .iter()
+            .filter(|c| c.contains("drive sendmeter"))
+            .count()
+    };
+    assert_eq!(drives(&fake), 0, "no drive pass involved");
+    run_only(&w.c, &r, &["tick"]);
+    assert_eq!(fake.count(STEP), 1, "current: no step");
+    let tip = push(&w, "staging", ("meter.txt", "one\n"), "next");
+    run_only(&w.c, &r, &["tick"]);
+    assert_eq!(fake.count(STEP), 2, "behind again");
+    pass(&w, &r);
+    assert_eq!(at(&w.d.join("mirror-b.git"), "staging").as_deref(), Some(tip.as_str()));
+}
+
+#[test]
+fn a_push_by_hand_gets_mirror_push_secs_and_status_shows_a_running_push() {
+    let w = world("mirror-push-secs", "", |a, _| mirror("a", &url(a), ""));
+    let cfg = std::fs::read_to_string(&w.c.config).unwrap();
+    std::fs::write(
+        &w.c.config,
+        cfg.replace("[limits]\n", "[limits]\nmirror_push_secs = 777\n"),
+    )
+    .unwrap();
+    let (code, out) = run(&w.c, &Git::new(&Fake::default()), &["config", "show"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("mirror_push_secs") && out.contains("777"), "{out}");
+    let fake = Fake::default();
+    let seen: &'static std::sync::Mutex<Vec<String>> = Box::leak(Box::default());
+    let c = w.c.clone();
+    let hook: Hook = Box::new(move |_, git: &[String]| {
+        if git.iter().any(|a| a == "push") {
+            let (_, out) = run_only(&c, &Git::new(&Fake::default()), &["mirror", "status", "sendmeter"]);
+            seen.lock().unwrap().push(out);
+        }
+        None
+    });
+    let r = Git {
+        fake: &fake,
+        hook: Some(hook),
+    };
+    let (code, out) = run(&w.c, &r, &["mirror", "push", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(fake.count("limit push 777"), 1, "{:?}", fake.calls.borrow());
+    let during = seen.lock().unwrap().join("\n");
+    assert!(during.contains("  pushing since "), "{during}");
+    let (_, after) = run(&w.c, &r, &["mirror", "status", "sendmeter"]);
+    assert!(!after.contains("pushing since"), "{after}");
 }
 
 const SECRET: &str = "s3cr3t-mirror-key-value";
@@ -706,8 +870,9 @@ fn a_fleet_with_no_mirrors_makes_no_mirror_call() {
     let gh = Fake::default();
     let cfg = Config::load(&c.config).unwrap();
     let mut out = Vec::new();
-    drover::forge::mirror::pass(&c, &cfg, &gh, &mut out, "sendmeter").unwrap();
-    drover::forge::mirror::after_merge(&c, &cfg, &gh, &mut out, "sendmeter");
+    drover::forge::mirror::step(&c, &cfg, &gh, &mut out, "sendmeter").unwrap();
+    drover::forge::mirror::start(&c, &cfg, &gh, &mut out, "sendmeter");
+    drover::forge::mirror::tick(&c, &cfg, &gh, &mut out);
     assert!(gh.calls.borrow().is_empty(), "{:?}", gh.calls.borrow());
     assert_eq!(out, b"");
     let (code, out) = run(&c, &gh, &["mirror", "status", "sendmeter"]);
@@ -980,4 +1145,62 @@ fn a_public_mirror_sends_no_release_whose_notes_hold_a_private_name() {
     assert_eq!(leak[0].str("tag"), Some("v4"));
     assert_eq!(leak[0].str("pattern"), Some("private-name #1"));
     assert!(!dump(&w).to_lowercase().contains("acmecorp"), "never the value");
+}
+
+struct Hung(Fake);
+
+impl Runner for Hung {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
+        self.0.run(prog, args)
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
+        self.0.run_in(prog, args, input)
+    }
+    fn run_for(&self, prog: &str, args: &[String], input: &str, limit: std::time::Duration) -> anyhow::Result<Out> {
+        if prog == "env" && args.iter().any(|a| a == "ls-remote" || a == "push") {
+            self.0
+                .calls
+                .borrow_mut()
+                .push(format!("mirror call {}", args.join(" ")));
+            return Ok(Out {
+                code: 124,
+                stdout: String::new(),
+                stderr: "hung".into(),
+            });
+        }
+        self.0.run_for(prog, args, input, limit)
+    }
+    fn sleep(&self, _: u64) {}
+}
+
+#[test]
+fn a_drive_pass_makes_no_mirror_call_and_starts_its_spawns_while_the_mirror_step_holds_its_lock() {
+    let d = tmpdir("mirror-drive");
+    let local = d.join("sendmeter");
+    std::fs::create_dir_all(&local).unwrap();
+    let cfg = CONFIG.replace("/tmp/does-not-matter/sendmeter", &local.to_string_lossy())
+        + "\n[[fleet.sendmeter.mirror]]\nname = \"gl\"\nurl = \"git@gitlab.example.invalid:o/r.git\"\n";
+    let c = ctx(&d, &cfg);
+    assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "1"]).0, 0);
+    let _sh = FakeShed::attached(&c);
+    lease_as(&c, "mirror-sendmeter.lock", 4242, c.now, 3600);
+    let r = Hung(
+        Fake::default()
+            .reply("which shed", "/opt/shed/bin/shed\n")
+            .pressure("1\n")
+            .reply("gh issue view", r#"{"title":"t","body":"b"}"#)
+            .reply("git -C", "")
+            .reply("sh -c nohup", "4321\n"),
+    );
+    let (code, out) = run_only(&c, &r, &["drive", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("sendmeter #1 start: \"sendmeter-impl-1\""),
+        "the due spawn is taken: {out}"
+    );
+    assert_eq!(r.0.count("mirror call"), 0, "no ls-remote, no push: {out}");
+    assert!(!out.contains("mirrors:") && !out.contains("mirror gl"), "{out}");
+    let pass = drover::events::read(&c.state).unwrap();
+    assert!(pass.iter().any(|e| e.is("spawn", "sendmeter", 1)), "{out}");
+    assert!(pass.iter().any(|e| e.kind == "drive-pass" && e.fleet == "sendmeter"));
 }

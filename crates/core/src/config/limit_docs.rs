@@ -455,9 +455,9 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ("backup_age_minutes", "one `age` encrypt or decrypt of a snapshot"),
     ("backup_restore_minutes", "one `litestream restore` of the state database"),
     ("backup_vacuum_secs", "the snapshot's `VACUUM INTO` waits this long on a busy state database"),
-    ("mirror_call_secs", "one git call of a mirror push, at most"),
+    ("mirror_call_secs", "one mirror `ls-remote`, leak check or release call, at most"),
     (
-        "mirror_spare_secs",
-        "a mirror call starts only with twice this left in the pass, and ends this long before the pass's deadline",
+        "mirror_push_secs",
+        "one `git push` to a mirror, at most (big enough for a first push of the whole history); the mirror step and `drover mirror push` run it, never a drive pass",
     ),
 ];

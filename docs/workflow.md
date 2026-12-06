@@ -65,7 +65,8 @@ flowchart TD
     j0["dev.drover.tick: drover tick"] --> t0
     j1["dev.drover.service: drover service --api 127.0.0.1:7779"] --> d0
     j2["dev.drover.housekeep: drover housekeep"] --> h0
-    t0["drive"]
+    t0["drive"] --> t1
+    t1["mirrors"]
     h0["check"] --> h1
     h1["clean"] --> h2
     h2["budget"] --> h3
@@ -86,6 +87,8 @@ flowchart TD
     j0 -.- k_slow_secs(["slow_secs = 300"])
     j1 -.- k_fast_secs(["fast_secs = 60"])
     j2 -.- k_fast_secs(["fast_secs = 60"])
+    t1 -.- k_mirror_push_secs(["mirror_push_secs = 1800"])
+    t1 -.- k_mirror_call_secs(["mirror_call_secs = 120"])
     h0 -.- k_stall_minutes(["stall_minutes = 30"])
     h0 -.- k_ask_default_minutes(["ask_default_minutes = 30"])
     h0 -.- k_ask_waiting_minutes(["ask_waiting_minutes = 30"])
@@ -188,8 +191,6 @@ flowchart TD
     other -.- k_backup_age_minutes(["backup_age_minutes = 10"])
     other -.- k_backup_restore_minutes(["backup_restore_minutes = 30"])
     other -.- k_backup_vacuum_secs(["backup_vacuum_secs = 30"])
-    other -.- k_mirror_call_secs(["mirror_call_secs = 120"])
-    other -.- k_mirror_spare_secs(["mirror_spare_secs = 15"])
 ```
 
 ## History baseline

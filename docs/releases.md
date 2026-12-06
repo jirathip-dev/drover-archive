@@ -163,7 +163,7 @@ is linked from the release. A release already holding every file is skipped (dro
 again); a partial one gets only its missing files, never a second release. The token reaches curl on stdin, never
 argv, and is never printed. A public mirror's leak check runs over the release notes (the tag, the file names and
 `SHA256SUMS`) before anything is sent (`mirror-leak`). A missing secret or a failed call is one
-`mirror-release-failed` per tag and state, with the url tried and the error's tail; the next pass retries.
+`mirror-release-failed` per tag and state, with the url tried and the error's tail; the next tick's mirror step retries.
 `drover mirror status` shows each mirror's latest published release or its error.
 
 ## Self-update

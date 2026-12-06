@@ -87,7 +87,7 @@ pub fn ended(
     if run.at_ref == "staging" {
         prune(ctx, cfg, r, out, f)?;
     }
-    crate::forge::mirror::after_merge(ctx, cfg, r, out, &run.fleet);
+    crate::forge::mirror::start(ctx, cfg, r, out, &run.fleet);
     Ok(())
 }
 
