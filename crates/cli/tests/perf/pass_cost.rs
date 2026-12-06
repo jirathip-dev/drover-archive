@@ -6,6 +6,8 @@ const LIVE: u64 = 3;
 const QUEUED: u64 = 60;
 const BLOCKED: usize = 20;
 const HISTORY: u64 = 50_000;
+const LANDED: u64 = 10_000;
+const LANDED_PER_FLEET: u64 = 300;
 const IDLE_PASS: f64 = 2.5;
 const BUSY_PASS: f64 = 6.0;
 const OTHERS: [&str; 11] = [
@@ -51,6 +53,22 @@ fn merged(fleets: &[&str], log: &mut Vec<String>) {
                 "clean",
                 json!({"worktree": format!("/wt/{f}-impl-{n}")}),
             ));
+        }
+    }
+}
+
+fn landed(c: &drover::Ctx, fleets: &[&str], log: &mut Vec<String>) {
+    let checks: Vec<_> = (0..20)
+        .map(|k| json!({"name": format!("gate-{k}"), "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "x".repeat(80)}))
+        .collect();
+    for &f in fleets {
+        for n in LANDED..LANDED + LANDED_PER_FLEET {
+            let t = NOW - 200_000 + n;
+            log.push(ev(t, f, Some(n), "queue", json!({"op": "add", "issues": [n]})));
+            log.push(ev(t + 1, f, Some(n), "merged", json!({"pr": n})));
+            let pr = json!({"number": n, "state": "MERGED", "headRefName": format!("issue-{n}"), "statusCheckRollup": checks});
+            let at = c.state.with_file_name(format!("cache/pr-{f}-{n}.json"));
+            std::fs::write(at, json!({"ts": NOW, "pr": pr}).to_string()).unwrap();
         }
     }
 }
@@ -127,6 +145,9 @@ fn fleet(busy: bool) -> (drover::Ctx, &'static FakeShed, Vec<String>) {
     }
     history(&fleets, busy, &mut log);
     std::fs::create_dir_all(c.state.parent().unwrap().join("cache")).unwrap();
+    if busy {
+        landed(&c, &fleets, &mut log);
+    }
     std::fs::write(&c.state, log.join("\n") + "\n").unwrap();
     (c, sh, log)
 }
@@ -220,6 +241,9 @@ fn real_pass_profile_loop() {
     let mut c = ctx(&tmpdir("perf-real"), &cfg);
     std::fs::create_dir_all(c.state.parent().unwrap().join("cache")).unwrap();
     std::fs::copy(src.join("state.db"), c.state.with_file_name("state.db")).unwrap();
+    for f in std::fs::read_dir(src.join("cache")).into_iter().flatten().flatten() {
+        std::fs::copy(f.path(), c.state.with_file_name("cache").join(f.file_name())).ok();
+    }
     c.now = drover::now();
     let sh = FakeShed::attached(&c);
     let fake = cold_fake();

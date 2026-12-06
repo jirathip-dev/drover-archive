@@ -480,17 +480,17 @@ pub fn starting(ctx: &crate::Ctx, events: &[Event], fleet: &str) -> Vec<u64> {
 }
 
 pub(crate) fn flying(ctx: &crate::Ctx, events: &[Event], st: &States, fleet: &str) -> Vec<u64> {
-    let pr = |n: u64| {
-        crate::gh::cached_pr(ctx, fleet, n)
-            .at("state")
-            .as_str()
-            .map(String::from)
-    };
-    let open = |s: &IssueState| pr(s.issue).as_deref() == Some("OPEN");
-    let landed = |s: &IssueState| matches!(pr(s.issue).as_deref(), Some("MERGED" | "CLOSED"));
     let parked = |s: &IssueState| matches!(s.state.as_str(), "queued" | "blocked" | "needs-human");
-    let held = |s: &IssueState| (in_flight(&s.state) || parked(s)) && open(s);
-    let flies = |s: &&IssueState| s.fleet == fleet && !landed(s) && (occupies(events, st, s) || held(s));
+    let flies = |s: &&IssueState| {
+        if s.fleet != fleet || !(in_flight(&s.state) || parked(s)) {
+            return false;
+        }
+        match crate::gh::cached_pr(ctx, fleet, s.issue).at("state").as_str() {
+            Some("MERGED" | "CLOSED") => false,
+            Some("OPEN") => true,
+            _ => occupies(events, st, s),
+        }
+    };
     st.values().filter(flies).map(|s| s.issue).collect()
 }
 

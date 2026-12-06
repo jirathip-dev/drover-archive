@@ -156,7 +156,10 @@ fn entered(ev: &[Event], fleet: &str, n: u64) -> u64 {
             && e.str("op") == Some("add")
             && e.data.get("issues").is_some_and(|v| queue::nums(v).contains(&n))
     };
-    let ts = ev.iter().rfind(add).map(|e| e.ts);
+    let ts = crate::events::of_kind(ev, &["queue"])
+        .into_iter()
+        .rfind(add)
+        .map(|e| e.ts);
     ts.filter(|&t| t > 0).unwrap_or(u64::MAX)
 }
 
