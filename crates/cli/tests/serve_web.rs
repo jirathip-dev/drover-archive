@@ -546,7 +546,7 @@ fn lanes_group_by_fleet_with_others() {
         "impl · local · running: cargo test (4m)"
     );
     assert_eq!(
-        find(&lanes, "lanes-dead").unwrap()["blocks"][0]["rows"][0]["id"],
+        find(&lanes, "lanes-stuck").unwrap_or_else(|| panic!("{lanes}"))["blocks"][0]["rows"][0]["id"],
         "l-sendmeter-rev-9-r1",
         "a log/pane mismatch is dead"
     );

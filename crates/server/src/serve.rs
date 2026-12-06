@@ -2173,18 +2173,18 @@ impl<'a> Server<'a> {
             return t;
         };
         let state = |l: &lanes::Lane| l.issue.zip(l.fleet.as_ref()).and_then(|(n, f)| st.get(&(f.clone(), n)));
-        let waits = self.waits(ctx, &cfg, &events, &all);
-        let groups = lanes::group(&all, |l| state(l).map_or(l.since, |s| s.last_ts.max(l.since)));
+        let mut waits = self.waits(ctx, &cfg, &events, &all);
+        let groups = lanes::group(ctx, &cfg, (&events, st), &all, &mut waits);
         let row = |l: &lanes::Lane| self.lane_row(ctx, &cfg, l, state(l), paired, &waits);
-        let repo = |(name, ls): (String, Vec<&lanes::Lane>)| LaneRepo {
+        let repo = |(name, ls): (String, Vec<lanes::Lane>)| LaneRepo {
             name,
-            lanes: ls.into_iter().map(row).collect(),
+            lanes: ls.iter().map(row).collect(),
         };
         t.sections = groups
             .into_iter()
             .map(|(sec, subs)| LaneSection {
-                name: sec.into(),
-                tone: tone(sec).into(),
+                name: sec.word().into(),
+                tone: sec.tone().into(),
                 repos: subs.into_iter().map(repo).collect(),
             })
             .collect();
@@ -2227,7 +2227,7 @@ impl<'a> Server<'a> {
             n: Some(n),
             t: None,
         });
-        let w = wait_of(l, waits);
+        let w = waits.iter().find(|w| w.lane == l.name && !l.state.busy()).cloned();
         let sup = s.and_then(|s| s.lane.as_ref()).filter(|x| **x != l.name && w.is_some());
         let (why, why_tone) = match (sup, &w) {
             (Some(x), _) => (Some(format!("superseded by {x}")), "m"),

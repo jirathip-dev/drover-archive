@@ -66,17 +66,6 @@ fn get(c: &drover::Ctx, r: &Fake, path: &str) -> Value {
     serde_json::from_str(res.split_once("\r\n\r\n").unwrap().1).unwrap()
 }
 
-fn find<'a>(v: &'a Value, id: &str) -> Option<&'a Value> {
-    if v.get("id").and_then(Value::as_str) == Some(id) {
-        return Some(v);
-    }
-    match v {
-        Value::Object(m) => m.values().find_map(|x| find(x, id)),
-        Value::Array(a) => a.iter().find_map(|x| find(x, id)),
-        _ => None,
-    }
-}
-
 fn landed(c: &drover::Ctx) -> usize {
     read(&c.state)
         .unwrap()
@@ -110,10 +99,10 @@ fn an_epic_of_three_shows_two_of_three_and_the_third_merge_closes_the_parent_onc
         "{w}"
     );
     let q = get(&c, &r, "/screens/queue");
-    let head = find(&q, "epic-sendmeter-24").unwrap_or_else(|| panic!("no epic head in {q}"));
+    let head = by_id(&q, "epic-sendmeter-24").unwrap_or_else(|| panic!("no epic head in {q}"));
     assert_eq!(head["badge"]["text"], "2/3 merged");
-    assert_eq!(find(&q, "ep-sendmeter-11").unwrap()["subtitle"], "merged · PR #31");
-    assert_eq!(find(&q, "epics-sendmeter").unwrap()["header"], "epics (1)");
+    assert_eq!(by_id(&q, "ep-sendmeter-11").unwrap()["subtitle"], "merged · PR #31");
+    assert_eq!(by_id(&q, "epics-sendmeter").unwrap()["header"], "epics (1)");
     let cards = get(&c, &r, "/api/v1/queue");
     assert_eq!(cards["fleets"][0]["epics"][0]["children"][0]["is"], "merged", "{cards}");
     assert_eq!(landed(&c), 0);
@@ -141,7 +130,7 @@ fn an_epic_of_three_shows_two_of_three_and_the_third_merge_closes_the_parent_onc
     assert_eq!(rows[0]["text"], "sendmeter #24 Payments API v2 landed: 3 issues");
     let st = fold(&read(&c.state).unwrap());
     assert_eq!(st[&("sendmeter".to_string(), 24)].state, "merged");
-    assert!(find(&get(&c, &r, "/screens/queue"), "epic-sendmeter-24").is_none());
+    assert!(by_id(&get(&c, &r, "/screens/queue"), "epic-sendmeter-24").is_none());
 
     run(&c, &r, &["drive", "sendmeter"]);
     assert_eq!(
@@ -197,7 +186,7 @@ fn a_dropped_child_shows_as_dropped_and_leaves_the_count() {
         "epic sendmeter #24 Payments API v2 · 1/2 merged · 1 not queued · 1 dropped · open #12 (#13 dropped)"
     );
     let q = get(&c, &r, "/screens/queue");
-    let x = find(&q, "ep-sendmeter-13").unwrap();
+    let x = by_id(&q, "ep-sendmeter-13").unwrap();
     assert_eq!(
         (&x["badge"]["text"], &x["subtitle"]),
         (&json!("dropped"), &json!("closed unmerged · not counted"))

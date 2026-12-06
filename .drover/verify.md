@@ -100,7 +100,7 @@ the demo a tap that opens one of these answers 404. Each one is noise, and a cri
   now]` and the issue rows. An issue row's sheet (`/screens/issue?repo=…&issue=…`) and `done today`
   (`/screens/queue/done?…`) are not in the demo.
 - Events (`#events`): the event feed in time sections, with the `[important]` chip (`/screens/events?…`, not in the demo).
-- Lanes (`#lanes`): the lanes grouped waiting, working, asleep, done, parked and dead. A row opens the lane sheet
+- Lanes (`#lanes`): the lanes grouped by what their issue is doing: working, gates, drive next, held, owner, stuck and idle pane. A row opens the lane sheet
   `#lanes/<agent>` (exported: `ls "$S/site/screens/lanes"`): its head card (`[stop]` `[kill]` `[clean]`) and the
   transcript with `[copy]`.
 - Threads (`#threads`): the thread list. `#threads/t1` through `t8` are the conversations and `#threads/archived` is

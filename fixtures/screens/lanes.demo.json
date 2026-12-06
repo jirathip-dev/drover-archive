@@ -30,36 +30,6 @@
     {
       "blocks": [
         {
-          "id": "lanes-list-blocked",
-          "rows": [
-            {
-              "figure": {
-                "act": "blocked",
-                "coat": "bay",
-                "grow": "blocked",
-                "issue": 44,
-                "state": "needs"
-              },
-              "id": "l-acme-web-impl-44",
-              "subtitle": "impl · local",
-              "tap": {
-                "sheet": "/screens/lanes/acme-web-impl-44"
-              },
-              "title": "acme-web #44",
-              "type": "row",
-              "value": "33m"
-            }
-          ],
-          "type": "list"
-        }
-      ],
-      "header": "waiting (1)",
-      "id": "lanes-blocked",
-      "type": "section"
-    },
-    {
-      "blocks": [
-        {
           "id": "lanes-list-working",
           "rows": [
             {
@@ -141,52 +111,7 @@
     {
       "blocks": [
         {
-          "id": "lanes-list-idle",
-          "rows": [
-            {
-              "figure": {
-                "act": "idle",
-                "coat": "wht",
-                "grow": "impl",
-                "issue": 8,
-                "state": "idle"
-              },
-              "id": "l-docs-impl-8",
-              "subtitle": "impl · local · pushed 0808080, waiting for drive (next pass ≤ 5 min) to spawn review",
-              "tap": {
-                "sheet": "/screens/lanes/docs-impl-8"
-              },
-              "title": "docs #8",
-              "type": "row",
-              "value": "103m"
-            },
-            {
-              "figure": {
-                "act": "idle",
-                "coat": "bay",
-                "state": "idle"
-              },
-              "id": "l-scratch",
-              "subtitle": "other · local",
-              "tap": {
-                "sheet": "/screens/lanes/scratch"
-              },
-              "title": "scratch",
-              "type": "row",
-              "value": ""
-            }
-          ],
-          "type": "list"
-        }
-      ],
-      "header": "asleep (2)",
-      "id": "lanes-idle",
-      "type": "section"
-    },
-    {
-      "blocks": [
-        {
-          "id": "lanes-list-done",
+          "id": "lanes-list-drive-next",
           "rows": [
             {
               "figure": {
@@ -226,15 +151,79 @@
           "type": "list"
         }
       ],
-      "header": "done (2)",
-      "id": "lanes-done",
+      "header": "drive next (2)",
+      "id": "lanes-drive-next",
       "type": "section"
     },
     {
       "blocks": [
         {
-          "id": "lanes-list-parked",
+          "id": "lanes-list-owner",
           "rows": [
+            {
+              "figure": {
+                "act": "blocked",
+                "coat": "bay",
+                "grow": "blocked",
+                "issue": 44,
+                "state": "needs"
+              },
+              "id": "l-acme-web-impl-44",
+              "subtitle": "impl · local · waiting on your answer (q3)",
+              "tap": {
+                "sheet": "/screens/lanes/acme-web-impl-44"
+              },
+              "title": "acme-web #44",
+              "type": "row",
+              "value": "6m"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "owner (1)",
+      "id": "lanes-owner",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "lanes-list-stuck",
+          "rows": [
+            {
+              "figure": {
+                "act": "blocked",
+                "coat": "blk",
+                "grow": "blocked",
+                "issue": 19,
+                "state": "fail"
+              },
+              "id": "l-acme-api-impl-19",
+              "subtitle": "impl · local · lane gone, no push: respawning impl",
+              "tap": {
+                "sheet": "/screens/lanes/acme-api-impl-19"
+              },
+              "title": "acme-api #19",
+              "type": "row",
+              "value": "2h"
+            },
+            {
+              "figure": {
+                "act": "idle",
+                "coat": "wht",
+                "grow": "impl",
+                "issue": 8,
+                "state": "idle"
+              },
+              "id": "l-docs-impl-8",
+              "subtitle": "impl · local · pushed 0808080, waiting for drive (next pass ≤ 5 min) to spawn review · nothing drives this (since 103m)",
+              "tap": {
+                "sheet": "/screens/lanes/docs-impl-8"
+              },
+              "title": "docs #8",
+              "type": "row",
+              "value": "103m"
+            },
             {
               "figure": {
                 "act": "idle",
@@ -244,7 +233,7 @@
                 "state": "idle"
               },
               "id": "l-docs-impl-7",
-              "subtitle": "impl · local · lane gone, no push: respawning impl",
+              "subtitle": "impl · local · lane gone, no push: respawning impl · nothing drives this (since 2h)",
               "tap": {
                 "sheet": "/screens/lanes/docs-impl-7"
               },
@@ -256,38 +245,36 @@
           "type": "list"
         }
       ],
-      "header": "parked (1)",
-      "id": "lanes-parked",
+      "header": "stuck (3)",
+      "id": "lanes-stuck",
       "type": "section"
     },
     {
       "blocks": [
         {
-          "id": "lanes-list-dead",
+          "id": "lanes-list-idle-pane",
           "rows": [
             {
               "figure": {
-                "act": "blocked",
-                "coat": "blk",
-                "grow": "blocked",
-                "issue": 19,
-                "state": "fail"
+                "act": "idle",
+                "coat": "bay",
+                "state": "idle"
               },
-              "id": "l-acme-api-impl-19",
-              "subtitle": "impl · local",
+              "id": "l-scratch",
+              "subtitle": "other · local",
               "tap": {
-                "sheet": "/screens/lanes/acme-api-impl-19"
+                "sheet": "/screens/lanes/scratch"
               },
-              "title": "acme-api #19",
+              "title": "scratch",
               "type": "row",
-              "value": "2h"
+              "value": ""
             }
           ],
           "type": "list"
         }
       ],
-      "header": "dead (1)",
-      "id": "lanes-dead",
+      "header": "idle pane (1)",
+      "id": "lanes-idle-pane",
       "type": "section"
     }
   ],

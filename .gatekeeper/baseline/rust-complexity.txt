@@ -221,7 +221,6 @@ crates/core/src/hotspots.rs: fn find: over 60 lines
 crates/core/src/jobs.rs: fn run: over 60 lines
 crates/core/src/land.rs: fn auto_update: over 60 lines
 crates/core/src/land.rs: fn watch: over 60 lines
-crates/core/src/lanes.rs: fn join: over 60 lines
 crates/core/src/lesson.rs: fn digest: over 60 lines
 crates/core/src/lib.rs: fn answer_with: over 60 lines
 crates/core/src/link/intake.rs: fn apply: over 60 lines

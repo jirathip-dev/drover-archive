@@ -89,14 +89,6 @@ fn lane_row(fleet: &str, l: &LaneRow) -> k::Block {
     row.figure(fig).block()
 }
 
-fn section_word(state: &str) -> &str {
-    match state {
-        "blocked" => "waiting",
-        "idle" => "asleep",
-        s => s,
-    }
-}
-
 const LIVE_ONLY: &str = "Live agents only: an issue past review, waiting on CI or a merge, shows on the Board.";
 
 fn lanes_screen(t: &LanesTab) -> k::Block {
@@ -109,11 +101,11 @@ fn lanes_screen(t: &LanesTab) -> k::Block {
                 .iter()
                 .flat_map(|r| r.lanes.iter().map(move |l| lane_row(&r.name, l)))
                 .collect();
-            let header = format!("{} ({})", section_word(&sec.name), rows.len());
+            let (header, id) = (format!("{} ({})", sec.name, rows.len()), sec.name.replace(' ', "-"));
             section(
-                &format!("lanes-{}", sec.name),
+                &format!("lanes-{id}"),
                 &header,
-                vec![rows_list(&format!("lanes-list-{}", sec.name), rows)],
+                vec![rows_list(&format!("lanes-list-{id}"), rows)],
             )
         })
         .collect();
@@ -191,6 +183,7 @@ impl Server<'_> {
         let (cfg, ev) = (Config::kept(ctx).ok()?, working(&ctx.state).ok()?);
         let list = self.recent_sessions(ctx.now, &cfg)?;
         let all = crate::snapshot::lanes(ctx, &cfg, (&ev, &ev.states), &list);
+        let all = crate::lanes::board(ctx, &cfg, (&ev, &ev.states), &all);
         let l = all.into_iter().find(|l| l.name == agent)?;
         let spawn = crate::events::last_spawn(&ev, agent);
         let at = l.issue.zip(l.fleet.as_ref());

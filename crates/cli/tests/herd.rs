@@ -231,13 +231,16 @@ fn a_shed_lane_reported_running_shows_running_with_its_note() {
                 .collect()
         })
     };
-    let running = section("running");
+    let running = section("working");
     let row = running
         .iter()
         .find(|l| l["name"] == "sendmeter-impl-12")
         .unwrap_or_else(|| panic!("{lanes}"));
     assert_eq!((&row["act"], &row["now"]["n"]), (&json!("impl"), &json!(note)), "{row}");
-    assert!(section("idle").iter().any(|l| l["name"] == "tangelo-impl-8"), "{lanes}");
+    assert!(
+        section("drive next").iter().any(|l| l["name"] == "tangelo-impl-8"),
+        "{lanes}"
+    );
 }
 
 #[test]

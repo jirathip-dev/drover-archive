@@ -1836,9 +1836,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                             continue;
                         };
                         let un = crate::waiting::undriven(&log, &s, f, &pr, &agents, ctx.now);
-                        let note = un.map_or(String::new(), |t| {
-                            format!(" · nothing drives this (since {})", crate::events::age(ctx.now - t))
-                        });
+                        let note = un.map_or(String::new(), |t| crate::waiting::undriven_note(ctx.now, t));
                         if let Some(w) = rows.iter_mut().find(|w| w.fleet == s.fleet && w.issue == s.issue) {
                             w.what += &note;
                             continue;

@@ -64,7 +64,7 @@ fn json_of(res: &str) -> serde_json::Value {
 }
 
 #[test]
-fn parity_49_lanes_group_by_state_then_repo_with_counts() {
+fn parity_49_lanes_group_by_what_their_issue_does_then_repo_with_counts() {
     let (c, r) = fixture("group");
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let lanes = json_of(&req(&s, "GET", "/api/v1/lanes", "", "", T));
@@ -84,9 +84,6 @@ fn parity_49_lanes_group_by_state_then_repo_with_counts() {
         }
     }
     let want = [
-        "blocked (1)",
-        "  sendmeter (1)",
-        "    sendmeter-rev-9-r1",
         "working (4)",
         "  sendmeter (1)",
         "    sendmeter-impl-12",
@@ -95,17 +92,19 @@ fn parity_49_lanes_group_by_state_then_repo_with_counts() {
         "    tangelo-impl-7",
         "  Others (1)",
         "    scratch",
-        "idle (2)",
+        "drive next (2)",
+        "  sendmeter (1)",
+        "    sendmeter-rev-9-r1",
         "  tangelo (1)",
         "    tangelo-impl-20",
-        "  Others (1)",
-        "    side-project",
-        "done (1)",
-        "  tangelo (1)",
-        "    tangelo-design-5",
-        "dead (1)",
+        "stuck (1)",
         "  sendmeter (1)",
         "    sendmeter-impl-14",
+        "idle pane (2)",
+        "  tangelo (1)",
+        "    tangelo-design-5",
+        "  Others (1)",
+        "    side-project",
     ];
     assert_eq!(got, want);
 }

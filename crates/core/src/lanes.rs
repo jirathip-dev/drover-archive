@@ -142,25 +142,7 @@ pub fn join(
         let Some((_, agent)) = s.active_lane().filter(|(_, a)| !seen.contains(*a)) else {
             continue;
         };
-        if let Some(e) = by_name(agent) {
-            let wt = view.and_then(|v| v.worktree(e)).filter(|w| w.dirty.is_none());
-            let head = wt.map(|w| w.head.as_ref().map_or("", |h| h.0.get(..7).unwrap_or(&h.0)).to_string());
-            let on = crate::events::held_on(events, s);
-            let state = match head {
-                _ if !on.is_empty() => LaneState::Held(on.clone()),
-                Some(_) => LaneState::Parked,
-                None => LaneState::Dead(ended(events, sessions, e).map(|x| x.cause)),
-            };
-            out.push(from_spawn(
-                e,
-                Lane {
-                    name: agent.into(),
-                    state,
-                    parked: head.filter(|_| on.is_empty()),
-                    ..Lane::default()
-                },
-            ));
-        }
+        out.extend(logged(view, events, sessions, s, agent));
     }
     for l in &mut out {
         let mark = |e: &&Event| matches!(e.kind.as_str(), "spawn" | "lane-closed" | "lane-kept-dirty");
@@ -170,6 +152,57 @@ pub fn join(
     }
     place(cfg, &mut out);
     out
+}
+
+fn logged(
+    view: Option<&crate::link::view::View>,
+    events: &[Event],
+    sessions: &Sessions,
+    s: &IssueState,
+    agent: &str,
+) -> Option<Lane> {
+    let e = crate::events::last_spawn(events, agent)?;
+    let wt = view.and_then(|v| v.worktree(e)).filter(|w| w.dirty.is_none());
+    let head = wt.map(|w| w.head.as_ref().map_or("", |h| h.0.get(..7).unwrap_or(&h.0)).to_string());
+    let on = crate::events::held_on(events, s);
+    let state = match head {
+        _ if !on.is_empty() => LaneState::Held(on.clone()),
+        Some(_) => LaneState::Parked,
+        None => LaneState::Dead(ended(events, sessions, e).map(|x| x.cause)),
+    };
+    Some(from_spawn(
+        e,
+        Lane {
+            name: agent.into(),
+            state,
+            parked: head.filter(|_| on.is_empty()),
+            ..Lane::default()
+        },
+    ))
+}
+
+fn open(s: &IssueState) -> bool {
+    !s.done() && !matches!(s.state.as_str(), "queued" | "parked")
+}
+
+/// `all`, then each open issue's main lane it lacks (a ready issue's closed impl pane), from the log: the Board's and Desk's lanes.
+pub fn board(ctx: &Ctx, cfg: &Config, (events, st): (&[Event], &States), all: &[Lane]) -> Vec<Lane> {
+    let view = crate::link::view::View::load(ctx, cfg).ok();
+    let sessions = Sessions::of(all.iter().filter_map(|l| l.session.clone()));
+    let lacks = |a: &&String| !all.iter().any(|l| l.name == **a);
+    let mine = st.values().filter(|s| cfg.fleet.contains_key(&s.fleet) && open(s));
+    let more = mine.filter_map(|s| {
+        logged(
+            view.as_ref(),
+            events,
+            &sessions,
+            s,
+            crate::waiting::main_lane(s).filter(lacks)?,
+        )
+    });
+    let mut more: Vec<Lane> = more.collect();
+    place(cfg, &mut more);
+    all.iter().cloned().chain(more).collect()
 }
 
 fn ended(events: &[Event], sessions: &Sessions, sp: &Event) -> Option<Exit> {
@@ -343,7 +376,7 @@ fn from_spawn(e: &Event, l: Lane) -> Lane {
     }
 }
 
-/// Section order on the page; any other state (unknown) counts as idle.
+/// A duplicate session's rank by state; any other state (unknown) counts as idle.
 pub const SECTIONS: &[&str] = &[
     "blocked",
     "waiting-approval",
@@ -361,24 +394,131 @@ const IDLE: usize = 6;
 /// The states the busy count counts.
 pub const BUSY: [&str; 2] = ["working", "running"];
 
-pub type Groups<'a> = Vec<(&'static str, Vec<(String, Vec<&'a Lane>)>)>;
+/// What a lane's issue is doing: the Board's and Desk's sections, in their order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Doing {
+    Working,
+    Gates,
+    DriveNext,
+    Held,
+    Owner,
+    Stuck,
+    IdlePane,
+}
 
-/// Non-empty [`SECTIONS`], each split by fleet (alphabetical, Others last), newest `changed` first.
-pub fn group(all: &[Lane], changed: impl Fn(&Lane) -> u64) -> Groups<'_> {
-    let section = |l: &Lane| SECTIONS.iter().position(|s| *s == l.state.word()).unwrap_or(IDLE);
-    let mut v: Vec<&Lane> = all.iter().collect();
-    v.sort_by_key(|l| {
-        (
-            section(l),
-            l.fleet.is_none(),
-            l.fleet.clone(),
-            std::cmp::Reverse(changed(l)),
-        )
-    });
+impl Doing {
+    /// The section's name on every surface.
+    pub fn word(self) -> &'static str {
+        match self {
+            Doing::Working => "working",
+            Doing::Gates => "gates",
+            Doing::DriveNext => "drive next",
+            Doing::Held => "held",
+            Doing::Owner => "owner",
+            Doing::Stuck => "stuck",
+            Doing::IdlePane => "idle pane",
+        }
+    }
+    /// Page tone: working green, owner and stuck red, gates and drive next amber, the rest dim.
+    pub fn tone(self) -> &'static str {
+        match self {
+            Doing::Working => "g",
+            Doing::Owner | Doing::Stuck => "r",
+            Doing::Gates | Doing::DriveNext => "a",
+            Doing::Held | Doing::IdlePane => "m",
+        }
+    }
+}
+
+fn doing(
+    ctx: &Ctx,
+    cfg: &Config,
+    (events, st): (&[Event], &States),
+    all: &[Lane],
+    waits: &mut [crate::waiting::Waiting],
+) -> BTreeMap<String, Doing> {
+    let log = crate::waiting::Log::new(events);
+    let agents: Vec<Session> = all.iter().filter_map(|l| l.session.clone()).collect();
+    let on = |l: &Lane, w: &mut [crate::waiting::Waiting]| doing_of(ctx, cfg, (&log, st), l, w, &agents);
+    all.iter()
+        .filter_map(|l| Some((l.name.clone(), on(l, waits)?)))
+        .collect()
+}
+
+fn doing_of(
+    ctx: &Ctx,
+    cfg: &Config,
+    (log, st): (&crate::waiting::Log, &States),
+    l: &Lane,
+    waits: &mut [crate::waiting::Waiting],
+    agents: &[Session],
+) -> Option<Doing> {
+    use crate::promise::On;
+    let pane = l.session.is_some();
+    if l.state.busy() {
+        return Some(Doing::Working);
+    }
+    let s = l.issue.zip(l.fleet.as_ref()).and_then(|(n, f)| st.get(&(f.clone(), n)));
+    let s = s.filter(|s| open(s) && crate::waiting::main_lane(s) == Some(&l.name));
+    let (Some(s), Some(fc)) = (s, l.fleet.as_ref().and_then(|f| cfg.fleet.get(f))) else {
+        return pane.then_some(Doing::IdlePane);
+    };
+    if fc.paused {
+        return Some(if pane { Doing::IdlePane } else { Doing::Held });
+    }
+    let w = (waits.iter_mut()).find(|w| w.lane == l.name && w.fleet == s.fleet && w.issue == s.issue);
+    if s.state == "needs-human" || l.state == LaneState::Owner || w.as_ref().is_some_and(|w| w.who == "owner") {
+        return Some(Doing::Owner);
+    }
+    let Some(w) = w else {
+        return Some(Doing::Stuck);
+    };
+    let pr = crate::gh::cached_pr(ctx, &s.fleet, s.issue);
+    let undriven = crate::waiting::undriven(log, s, fc, &pr, agents, ctx.now);
+    let active = s.active_lane().is_some_and(|a| a.1 == l.name);
+    let gone = active && matches!(l.state, LaneState::Dead(_)) && w.who != "drive";
+    let said = w.what.contains(crate::waiting::LANE_GONE) || w.what.starts_with(crate::promise::MISSED);
+    if let Some(t) = undriven {
+        w.what += &crate::waiting::undriven_note(ctx.now, t);
+    }
+    if undriven.is_some() || gone || said {
+        return Some(Doing::Stuck);
+    }
+    Some(match On::of(w, &l.role, |r| fc.flow().is_check(r)) {
+        On::Ask => Doing::Owner,
+        On::BlockedOn | On::Host => Doing::Held,
+        _ if matches!(l.state, LaneState::Held(_)) || crate::waiting::held_row(w) => Doing::Held,
+        On::Ci => Doing::Gates,
+        _ => Doing::DriveNext,
+    })
+}
+
+pub type Groups = Vec<(Doing, Vec<(String, Vec<Lane>)>)>;
+
+/// [`board`]'s lanes by what their issue is doing (in [`Doing`]'s order), from its state and waiting row (`drover waiting --flow`'s; one nothing drives gains that note), each split by fleet (alphabetical, Others last), newest change first; a lane with no pane that is no open issue's main lane is left out.
+pub fn group(
+    ctx: &Ctx,
+    cfg: &Config,
+    (events, st): (&[Event], &States),
+    all: &[Lane],
+    waits: &mut [crate::waiting::Waiting],
+) -> Groups {
+    let all = board(ctx, cfg, (events, st), all);
+    let doing = doing(ctx, cfg, (events, st), &all, waits);
+    let changed = |l: &Lane| {
+        let s = l.issue.zip(l.fleet.as_ref()).and_then(|(n, f)| st.get(&(f.clone(), n)));
+        s.map_or(l.since, |s| s.last_ts.max(l.since))
+    };
+    let mut v: Vec<(Doing, Lane)> = all
+        .into_iter()
+        .filter_map(|l| Some((*doing.get(&l.name)?, l)))
+        .collect();
+    v.sort_by_key(|(d, l)| (*d, l.fleet.is_none(), l.fleet.clone(), std::cmp::Reverse(changed(l))));
     let mut out: Groups = vec![];
-    for l in v {
-        let f = (l.fleet.as_deref()).map_or("Others", |f| if f == "all" { "all repos" } else { f });
-        let (s, f) = (SECTIONS.get(section(l)).copied().unwrap_or("idle"), f.to_string());
+    for (s, l) in v {
+        let f = (l.fleet.as_deref())
+            .map_or("Others", |f| if f == "all" { "all repos" } else { f })
+            .to_string();
         if out.last().is_none_or(|x| x.0 != s) {
             out.push((s, vec![]));
         }
