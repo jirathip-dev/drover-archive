@@ -1441,8 +1441,8 @@ fn the_queue_with_an_epic_draws_with_the_fixtures_block_keys_only() {
         "1/3 merged"
     );
     assert_eq!(find(&q, "epic-sendmeter-24")["badge"]["text"], "1/3 merged");
-    assert_eq!(find(&q, "ep-sendmeter-17")["indent"], 1);
-    let (_, folded) = req(&s, T, "GET", "/screens/queue?fold=sendmeter-24", "", "");
-    like(&folded, "queue", false);
-    assert_eq!(find(&folded, "epic-fold-sendmeter-24")["title"], "▸ 3 children of #24");
+    assert_eq!(find(&q, "epic-fold-sendmeter-24")["title"], "▸ 3 children of #24");
+    let (_, opened) = req(&s, T, "GET", "/screens/queue?fold=open-sendmeter-24", "", "");
+    like(&opened, "queue", false);
+    assert_eq!(find(&opened, "ep-sendmeter-17")["indent"], 1);
 }
