@@ -778,23 +778,8 @@ fn kill_skips_a_file_over_the_size_cap() {
 #[test]
 fn wip_prune_dry_run_lists_and_deletes_nothing() {
     let d = tmpdir("wip-prune");
-    let (origin, local) = (d.join("o.git"), d.join("local"));
-    let (o, l) = (
-        origin.to_string_lossy().into_owned(),
-        local.to_string_lossy().into_owned(),
-    );
-    let git = |a: &[&str]| {
-        let s = std::process::Command::new("git").args(a).output().unwrap();
-        assert!(s.status.success(), "{a:?}: {}", String::from_utf8_lossy(&s.stderr));
-        String::from_utf8(s.stdout).unwrap()
-    };
-    git(&["init", "-q", "--bare", &o]);
-    git(&["clone", "-q", &o, &l]);
-    for (k, v) in [("user.name", "t"), ("user.email", "t@t"), ("commit.gpgsign", "false")] {
-        git(&["-C", &l, "config", k, v]);
-    }
-    git(&["-C", &l, "commit", "-q", "--allow-empty", "-m", "init"]);
-    git(&["-C", &l, "push", "-q", "origin", "HEAD:refs/heads/staging"]);
+    let (local, o, l) = wip_repo(&d);
+    let git = sh_git;
     let wip = |name: &str, file: &str| {
         git(&["-C", &l, "checkout", "-q", "--detach", "origin/staging"]);
         std::fs::create_dir_all(local.join(file).parent().unwrap()).unwrap();
@@ -845,15 +830,56 @@ fn wip_prune_dry_run_lists_and_deletes_nothing() {
     assert_eq!(remote(), 2);
 }
 
-fn sh_git(a: &[&str]) -> String {
-    let s = std::process::Command::new("git").args(a).output().unwrap();
-    assert!(s.status.success(), "{a:?}: {}", String::from_utf8_lossy(&s.stderr));
-    String::from_utf8(s.stdout).unwrap()
+#[test]
+fn wip_prune_and_clean_yes_orphans_leave_the_design_branch() {
+    let d = tmpdir("wip-prune-design");
+    let (local, o, l) = wip_repo(&d);
+    sh_git(&["-C", &l, "checkout", "-q", "--orphan", "design"]);
+    std::fs::create_dir_all(local.join("12-meter")).unwrap();
+    std::fs::write(local.join("12-meter/1440.png"), "png").unwrap();
+    sh_git(&["-C", &l, "add", "12-meter"]);
+    sh_git(&["-C", &l, "commit", "-qm", "renders"]);
+    sh_git(&["-C", &l, "push", "-q", "origin", "design"]);
+    for name in [
+        "sendmeter-design-12-20261101-080100-ab12",
+        "sendmeter-design-12-20261102-080200-ab12",
+    ] {
+        sh_git(&[
+            "-C",
+            &l,
+            "push",
+            "-q",
+            "origin",
+            &format!("design:refs/heads/wip/{name}"),
+        ]);
+    }
+    sh_git(&["-C", &l, "checkout", "-q", "--detach", "origin/staging"]);
+    let tip = sh_git(&["-C", &l, "rev-parse", "design"]);
+    let c = ctx(&d, &CONFIG.replace("/tmp/does-not-matter/sendmeter", &l));
+    append(&c.state, &Event::new(T, "sendmeter", Some(12), "closed", json!({}))).unwrap();
+    let _sh = FakeShed::attached(&c);
+    let r = RealGit(Fake::default(), "");
+    let (code, out) = run(&c, &r, &["wip", "prune", "sendmeter"]);
+    assert!(
+        code == 0 && out.starts_with("#12 closed: 2 wip, 1 deleted, 1 kept\n"),
+        "{out}"
+    );
+    let (code, out) = run(&c, &r, &["clean", "--yes", "--orphans", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    let heads = sh_git(&["ls-remote", "--heads", &o, "design"]);
+    assert_eq!(
+        heads,
+        format!("{}\trefs/heads/design\n", tip.trim()),
+        "origin keeps design"
+    );
+    assert_eq!(
+        sh_git(&["-C", &l, "rev-parse", "design"]),
+        tip,
+        "the clone keeps design"
+    );
 }
 
-#[test]
-fn wip_prune_keeps_only_the_newest_of_a_closed_issue() {
-    let d = tmpdir("wip-prune-newest");
+fn wip_repo(d: &std::path::Path) -> (std::path::PathBuf, String, String) {
     let (origin, local) = (d.join("o.git"), d.join("local"));
     let (o, l) = (
         origin.to_string_lossy().into_owned(),
@@ -866,6 +892,19 @@ fn wip_prune_keeps_only_the_newest_of_a_closed_issue() {
     }
     sh_git(&["-C", &l, "commit", "-q", "--allow-empty", "-m", "init"]);
     sh_git(&["-C", &l, "push", "-q", "origin", "HEAD:refs/heads/staging"]);
+    (local, o, l)
+}
+
+fn sh_git(a: &[&str]) -> String {
+    let s = std::process::Command::new("git").args(a).output().unwrap();
+    assert!(s.status.success(), "{a:?}: {}", String::from_utf8_lossy(&s.stderr));
+    String::from_utf8(s.stdout).unwrap()
+}
+
+#[test]
+fn wip_prune_keeps_only_the_newest_of_a_closed_issue() {
+    let d = tmpdir("wip-prune-newest");
+    let (local, o, l) = wip_repo(&d);
     let wip = |name: &str| {
         sh_git(&["-C", &l, "checkout", "-q", "--detach", "origin/staging"]);
         std::fs::write(local.join("a.rs"), name).unwrap();

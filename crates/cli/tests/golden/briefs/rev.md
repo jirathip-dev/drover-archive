@@ -122,7 +122,9 @@ AC: it {works} \ `ok`
 - Review the diff `origin/staging...HEAD` against the issue's acceptance criteria.
 - The `## Amendments` in the issue spec are part of the spec. The issue's `## Spec (current)` is the spec; where an
   amendment contradicts the text above it, the latest amendment wins.
-- An approved design under `docs/design/` on the branch is part of the spec: an impl that deviates from it is a FAIL.
+- An approved design is part of the spec: an impl that deviates from it is a FAIL. Its renders live on the `design`
+  branch (the brief's `Mockups:` line names the folder and sha); a PR that adds renders (PNG or HTML/CSS/JS
+  mockups) under `docs/design/` is a blocking `[rules]` finding: only a design's `README.md` lands there (#2176).
 - Write `<TMP>/worktrees/api/rev-12-r1/verdict.md`: first line `PASS` or `FAIL`, then findings (`blocking`/`non-blocking`/`follow-up`, file:line).
 - Block only on the AC, its Amendments and the hard rules: `- blocking [<kind>] file:line: what`, the kind one of
   `ac`, `amendment`, `rules`, `parity`, `for-humans`, `trailer` or a form category (trailer, stale-baseline, docs-fresh, migration-redate, infra); `drover verdict`

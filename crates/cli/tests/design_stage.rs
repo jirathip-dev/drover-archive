@@ -6,6 +6,8 @@ use drover::serve::Server;
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Mutex;
+#[path = "design_stage/renders.rs"]
+mod renders;
 
 static ONE: Mutex<()> = Mutex::new(());
 const ADDR: &str = "127.0.0.1:7777";
@@ -361,18 +363,23 @@ fn repo(d: &Path) -> (drover::Ctx, std::path::PathBuf, FakeShed) {
     (c, w, sh)
 }
 
-#[test]
-fn reject_pushes_one_commit_back_to_the_exact_pre_design_tree_and_needs_a_human() {
-    let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let d = tmpdir("design-reject");
-    let (c, w, _sh) = repo(&d);
-    let origin = d.join("origin.git");
+fn designing(d: &Path) -> (drover::Ctx, std::path::PathBuf, FakeShed, RealGit) {
+    let (c, w, sh) = repo(d);
     assert_eq!(
         run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12", "--design"]).0,
         0
     );
     let r = RealGit(fake(&c, HEAD));
     drive(&c, &r);
+    (c, w, sh, r)
+}
+
+#[test]
+fn reject_pushes_one_commit_back_to_the_exact_pre_design_tree_and_needs_a_human() {
+    let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let d = tmpdir("design-reject");
+    let (c, w, _sh, r) = designing(&d);
+    let origin = d.join("origin.git");
     let pre = git(&w, &["rev-parse", "HEAD"]);
     assert_eq!(kinds(&c, "spawn")[0].str("sha"), Some(pre.as_str()));
     std::fs::create_dir_all(w.join("docs/design/meter")).unwrap();
@@ -393,9 +400,9 @@ fn reject_pushes_one_commit_back_to_the_exact_pre_design_tree_and_needs_a_human(
     let head = git(&w, &["rev-parse", "HEAD"]);
     assert_eq!(git(&w, &["diff", &pre, "HEAD"]), "", "the tree is the pre-design one");
     assert_eq!(
-        git(&w, &["rev-parse", "HEAD^"]),
+        git(&w, &["rev-parse", "HEAD^^"]),
         design,
-        "one commit on top of the design"
+        "one commit on top of the design and its renders' move"
     );
     assert_eq!(git(&origin, &["rev-parse", "issue-12"]), head, "pushed");
     let rej = &kinds(&c, "design-rejected")[0];
@@ -675,7 +682,7 @@ fn a_design_pushed_under_the_issues_named_path_raises_the_ask_and_one_elsewhere_
                 .map(|f| f["name"].as_str().unwrap())
                 .collect();
             got.sort_unstable();
-            assert_eq!(got, ["apple/design/x/Mac.png", "apple/design/x/iphone.png"]);
+            assert_eq!(got, ["12-x/Mac.png", "12-x/iphone.png"]);
         }
         assert!(
             waiting.contains("drover answer sendmeter q1 approve|revise|reject"),
@@ -737,13 +744,7 @@ fn a_design_brief_takes_the_repos_recipe_unless_the_issue_names_its_own_path() {
 #[test]
 fn a_recipe_with_a_clip_hands_off_the_images_and_the_clip() {
     let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (c, w, _sh) = repo(&tmpdir("design-clip"));
-    assert_eq!(
-        run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12", "--design"]).0,
-        0
-    );
-    let r = RealGit(fake(&c, HEAD));
-    drive(&c, &r);
+    let (c, w, _sh, r) = designing(&tmpdir("design-clip"));
     std::fs::create_dir_all(w.join(".drover")).unwrap();
     let game = "- medium: Godot scene\n- folder: game/design\n- sizes: 1920x1080\n- clip: yes\n";
     std::fs::write(w.join(".drover/design.md"), game).unwrap();
@@ -769,14 +770,7 @@ fn a_recipe_with_a_clip_hands_off_the_images_and_the_clip() {
             .map(|f| f["name"].as_str().unwrap())
             .collect();
         got.sort_unstable();
-        assert_eq!(
-            got,
-            [
-                "game/design/x/clip.mp4",
-                "game/design/x/play.png",
-                "game/design/x/title.png"
-            ]
-        );
+        assert_eq!(got, ["12-x/clip.mp4", "12-x/play.png", "12-x/title.png"]);
     }
 }
 
@@ -893,9 +887,10 @@ fn an_architect_ask_quotes_the_summary_and_links_the_adr_folder_at_the_sha_and_a
 }
 
 #[test]
-fn a_design_ask_links_the_design_folder_the_issue_names_at_the_sha() {
+fn a_design_ask_links_its_renders_folder_on_the_design_branch_at_the_pushed_sha() {
     let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (c, w, _sh) = repo(&tmpdir("design-link"));
+    let d = tmpdir("design-link");
+    let (c, w, _sh) = repo(&d);
     assert_eq!(
         run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12", "--design"]).0,
         0
@@ -917,7 +912,8 @@ fn a_design_ask_links_the_design_folder_the_issue_names_at_the_sha() {
     );
     drive(&c, &r);
     let ask = &kinds(&c, "needs-decision")[0];
-    let link = tree(&head, "apple/design/x");
+    assert_ne!(git(&w, &["rev-parse", "HEAD"]), head, "the renders left the branch");
+    let link = tree(&git(&d.join("origin.git"), &["rev-parse", "design"]), "12-x");
     assert_eq!(ask.str("link"), Some(link.as_str()));
     let q = ask.str("question").unwrap();
     assert!(
@@ -1401,6 +1397,11 @@ fn a_pushed_round_whose_worktree_git_does_not_answer_waits_for_its_ask_instead_o
         let (code, flow) = run(&c, &r, &["waiting", "sendmeter", "--flow"]);
         assert_eq!((code, asks.len()), (0, 1), "{role}: {flow}");
         let q = asks[0].str("question").unwrap();
+        let head = if role == "design" {
+            git(&w, &["rev-parse", "HEAD"])
+        } else {
+            head
+        };
         assert!(q.contains(&format!("{what} for #12 is ready ({head:.7})")), "{q}");
         assert_eq!((respawned(&c), state(&c, 12).as_str()), (0, "design-review"), "{flow}");
         assert!(flow.contains("owner") && !flow.contains("respawning"), "{flow}");

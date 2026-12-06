@@ -4,7 +4,7 @@ use drover::events::{append, Event};
 use serde_json::json;
 use std::path::Path;
 
-const DESIGN: &str = "\n[fleet.api.role.design]\nharness = \"claude\"\nprofile = \"fleet-design\"\n";
+const DESIGN: &str = "\n[fleet.api.role.design]\nharness = \"claude\"\nprofile = \"fleet-design\"\n\n[fleet.api.role.verify]\nharness = \"claude\"\nprofile = \"fleet-verify\"\n";
 
 fn fake() -> Fake {
     Fake::default()
@@ -35,6 +35,10 @@ fn brief(name: &str, issue: &str, role: &str, fail: bool, update: bool) -> Strin
         let data = json!({"verdict": "FAIL", "sha": "a".repeat(40), "body": body});
         append(&c.state, &Event::new(10, "api", Some(12), "verdict", data)).unwrap();
     }
+    if name.ends_with("-design") {
+        let data = json!({"role": "design", "design_folder": "12-meter", "design_sha": "b".repeat(40)});
+        append(&c.state, &Event::new(9, "api", Some(12), "design-approved", data)).unwrap();
+    }
     if name.ends_with("repro") {
         assert_eq!(run(&c, &fake(), &["queue", "api", "add", issue, "--repro"]).0, 0);
     }
@@ -50,6 +54,7 @@ fn brief(name: &str, issue: &str, role: &str, fail: bool, update: bool) -> Strin
     assert!(code == 0 || code == 4, "{name}: {code} {out}");
     let path = match role {
         "rev" => c.worktrees.join("api/rev-12-r1/.brief.md"),
+        "verify" => c.worktrees.join("api/verify-12-r1/.brief.md"),
         "design" => c.worktrees.join("api/design-12/.brief.md"),
         _ => c.worktrees.join("api/issue-12/.brief.md"),
     };
@@ -69,6 +74,9 @@ fn lane_briefs_match_staging() {
         ("design", "12", "design", false, false),
         ("impl-repro", "12", "impl", false, false),
         ("rev-repro", "12", "rev", false, false),
+        ("impl-design", "12", "impl", false, false),
+        ("rev-design", "12", "rev", false, false),
+        ("verify-design", "12", "verify", false, false),
     ];
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/briefs");
     for (name, issue, role, fail, update) in cases {

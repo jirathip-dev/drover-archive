@@ -196,6 +196,39 @@ fn delete_refspec_on_protected_branch_is_denied() {
 }
 
 #[test]
+fn only_design_and_architect_lanes_fast_forward_the_design_branch() {
+    for role in ["design", "architect"] {
+        for cmd in [
+            "git push origin HEAD:design",
+            "git push -q origin abc123:refs/heads/design",
+        ] {
+            assert_eq!(bash_as(role, cmd), None, "{role}: {cmd}");
+        }
+        for cmd in [
+            "git push -f origin HEAD:design",
+            "git push --force-with-lease origin HEAD:design",
+            "git push origin +HEAD:design",
+            "git push origin :design",
+            "git push origin --delete design",
+        ] {
+            let why = bash_as(role, cmd).unwrap_or_else(|| panic!("{role}: {cmd} allowed"));
+            assert!(why.contains("fast-forward pushes only"), "{role}: {why}");
+        }
+        for cmd in [
+            "git push origin HEAD:staging",
+            "git push origin main",
+            "git push origin HEAD:master",
+        ] {
+            assert!(bash_as(role, cmd).unwrap().contains("drover merge"), "{role}: {cmd}");
+        }
+    }
+    for role in ["impl", "rev"] {
+        let why = bash_as(role, "git push origin HEAD:design").unwrap();
+        assert!(why.contains("only a design or architect lane"), "{role}: {why}");
+    }
+}
+
+#[test]
 fn push_to_feature_branch_is_allowed() {
     assert_eq!(bash("git push origin issue-12-thing"), None);
     assert_eq!(bash("git push -u origin feature-x && git status"), None);

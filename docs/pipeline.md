@@ -72,7 +72,7 @@ next = { PASS = "gates", FAIL = "impl" }
 
 - **What it does:** a read-only lane (`roles/verify.md`) launches the app at the head, following the
   integration branch's `.drover/verify.md` (#958: a PR's own copy is under review, never its recipe), runs its Doctor, drives each acceptance criterion a user can see and records PASS or FAIL.
-  Any visual deviation from the approved `docs/design/<slug>/` PNGs is a FAIL. Its screenshots (1440 and 390 wide)
+  Any visual deviation from the approved mockups (the brief's `Mockups:` line: the issue's folder on the `design` branch at the approved sha, #2176) is a FAIL. Its screenshots (1440 and 390 wide)
   stay in its lane's folder, listed by path in `verdict.md`; the verdict event carries them, and the board's
   needs-you card shows them inline.
 - **Rounds:** a verify FAIL adds to rev's round count, never to a limit; verify is stuck on its own last 3 FAILs.

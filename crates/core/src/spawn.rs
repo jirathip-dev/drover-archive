@@ -456,6 +456,7 @@ fn brief(
         "design" => format!(
             include_str!("../roles/brief-design.md"),
             branch = branch,
+            issue = issue,
             integration = integration,
             medium = recipe.medium,
             paths = (recipe.folders.iter())
@@ -483,6 +484,7 @@ fn brief(
         "architect" => format!(
             include_str!("../roles/brief-architect.md"),
             branch = branch,
+            issue = issue,
             integration = integration
         ),
         _ if p.role == "triage" => format!(
@@ -1428,22 +1430,13 @@ fn start(
         let fix = last
             .filter(|e| p.family == "impl" && e.str("verdict") == Some("FAIL"))
             .and_then(|e| e.str("body"));
-        let adr = events
-            .iter()
-            .rfind(|e| e.is("design-approved", fleet, issue) && e.str("role") == Some("architect"))
-            .and_then(|e| e.str("adr"))
-            .filter(|_| p.family != "architect")
-            .map(|a| match p.family {
-                "rev" => format!("Architecture: the owner approved the ADR in `{a}/`; check the diff against it."),
-                _ => format!("Architecture: the owner approved the ADR in `{a}/` on this branch; build to it, and add any `.drover/arch.toml` lines it ends with in this PR."),
-            });
         let (rules, int_note) = integration_view(ctx, (r, &on), f, &p, (fleet, issue, o.update), &local)?;
         let decided = events
             .iter()
             .filter(|e| e.is("decision", fleet, issue))
             .map(plain)
             .chain(int_note)
-            .chain(adr)
+            .chain(crate::design::approved(&events, (fleet, issue), (&p.role, p.family)))
             .chain((p.family == "rev").then(|| crate::guard::brief(&events, (fleet, issue))).flatten())
             .chain(note.clone())
             .chain(history.brief())
