@@ -75,14 +75,14 @@ fn shed() -> &'static FakeShed {
 
 fn fixture() -> (drover::Ctx, Slow) {
     let base = CONFIG.replace("harness  =  \"claude\"", "harness = \"claude\"");
-    let cfg = format!("{base}\n[hosts.mini]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n");
+    let cfg = format!("{base}\n[hosts.host_a]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n");
     let c = ctx(&tmpdir("perf"), &cfg);
     let st = c.state.parent().unwrap();
     std::fs::create_dir_all(st).unwrap();
-    let seen = json!({"mini": {"home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
+    let seen = json!({"host_a": {"home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
                       "bazzite": {"home": "/home/me", "probed": NOW, "seen": NOW, "up": true}});
     std::fs::write(st.join("hosts.json"), seen.to_string()).unwrap();
-    let (mini, bazzite) = (shed(), shed());
+    let (host_a, bazzite) = (shed(), shed());
     for n in 1..=30u64 {
         let remote = n > 15;
         let wt = if remote {
@@ -100,7 +100,7 @@ fn fixture() -> (drover::Ctx, Slow) {
             (d["host"], d["machine"]) = (json!("bazzite"), json!("bazzite"));
         }
         append(&c.state, &Event::new(NOW - 900, "sendmeter", Some(n), "spawn", d)).unwrap();
-        let sh = if remote { bazzite } else { mini };
+        let sh = if remote { bazzite } else { host_a };
         sh.lane(&agent, "idle", &wt);
         sh.screen(&agent, "⏺ Working on it\n\n❯ \n");
     }
@@ -108,7 +108,7 @@ fn fixture() -> (drover::Ctx, Slow) {
         .reply("git -C", &format!("{} {}\n", "a".repeat(40), NOW - 600))
         .reply("ssh -oBatchMode=yes -oConnectTimeout=10 -oControlMaster=auto -oControlPath=/tmp/drover-ssh-%C -oControlPersist=10m bazzite -- 'sh' '-c' 'd=", "")
         .reply("ssh", &format!("{} {}\n", "a".repeat(40), NOW - 600));
-    (c, Slow(f, Mutex::default(), AtomicUsize::new(0), Some(mini), bazzite))
+    (c, Slow(f, Mutex::default(), AtomicUsize::new(0), Some(host_a), bazzite))
 }
 
 fn ms(t: Instant) -> u128 {
@@ -1262,7 +1262,7 @@ fn boats_in(queued: bool, fleets: &str, lanes: &[(String, u64)]) -> (drover::Ctx
     let local = shed();
     let c = ctx(
         &tmpdir("boats"),
-        &local.config(&format!("{base}{fleets}\n[hosts.mini]\n{hosts}")),
+        &local.config(&format!("{base}{fleets}\n[hosts.host_a]\n{hosts}")),
     );
     let add: Vec<String> = (31..=40).map(|n| n.to_string()).collect();
     let add: Vec<&str> = ["queue", "sendmeter", "add"]
@@ -1272,7 +1272,7 @@ fn boats_in(queued: bool, fleets: &str, lanes: &[(String, u64)]) -> (drover::Ctx
     if queued {
         assert_eq!(run(&c, &Fake::default(), &add).0, 0);
     }
-    let mut seen = json!({"mini": {"home": "/Users/me", "probed": NOW, "seen": NOW, "up": true}});
+    let mut seen = json!({"host_a": {"home": "/Users/me", "probed": NOW, "seen": NOW, "up": true}});
     let mut sheds = vec![];
     for b in 1..=4 {
         seen[format!("b{b}")] = json!({"home": "/home/me", "probed": NOW, "seen": NOW, "up": true});

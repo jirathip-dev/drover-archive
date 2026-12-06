@@ -79,8 +79,8 @@ fn set_inserts_missing_key_in_place() {
 fn set_finds_a_header_with_an_inline_comment_spaces_or_quotes() {
     use drover::config::set_in;
     for (head, find) in [
-        ("[hosts.mini]   # the main host: drover, board", "[hosts.mini]"),
-        ("[ hosts.mini ]", "[hosts.mini]"),
+        ("[hosts.host_a]   # the main host: drover, board", "[hosts.host_a]"),
+        ("[ hosts.host_a ]", "[hosts.host_a]"),
         ("[hosts.\"a#b\"]  # quoted", "[hosts.\"a#b\"]"),
     ] {
         let t = set_in(&format!("{head}\nenabled = true\n"), find, "enabled", "false").unwrap();

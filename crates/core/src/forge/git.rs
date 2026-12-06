@@ -707,6 +707,17 @@ pub(crate) fn patches(
     limited(r, "patches", dir, &a, limit)
 }
 
+pub(crate) fn file_at(r: &dyn Runner, dir: &Path, (rev, path): (&str, &str), limit: Duration) -> Option<String> {
+    limited(
+        r,
+        "file-at",
+        dir,
+        &["show", "--no-textconv", &format!("{rev}:{path}")],
+        limit,
+    )
+    .ok()
+}
+
 fn limited(r: &dyn Runner, op: &'static str, dir: &Path, a: &[&str], limit: Duration) -> Result<String, GitError> {
     let d = dir.to_string_lossy();
     let all = [&["-C", d.as_ref()][..], a].concat();

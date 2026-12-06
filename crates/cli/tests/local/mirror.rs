@@ -346,6 +346,39 @@ fn a_public_mirror_gets_nothing_holding_a_private_name_and_a_private_one_does() 
 }
 
 #[test]
+fn a_public_mirror_judges_the_tree_at_the_head_so_a_leak_removed_later_is_pushed() {
+    let w = world("mirror-leak-head", "\nprivate_names = [\"acmecorp\"]", |a, _| {
+        mirror("a", &url(a), "")
+    });
+    let fake = Fake::default();
+    let r = Git::new(&fake);
+    let a = w.d.join("mirror-a.git");
+    assert!(pass(&w, &r).contains("mirror a: pushed"));
+    let before = at(&a, "staging");
+    let added = push(
+        &w,
+        "staging",
+        ("meter.txt", "one\nfor acmecorp\n"),
+        "meter: plain subject",
+    );
+    let (code, out) = run(&w.c, &r, &["mirror", "push", "sendmeter"]);
+    assert_eq!(code, 1, "a head tree that still holds it is held: {out}");
+    assert_eq!(at(&a, "staging"), before, "the public mirror got nothing");
+    let leak = events(&w, "mirror-leak");
+    assert_eq!(leak.len(), 1, "{leak:?}");
+    assert_eq!(leak[0].str("commit"), Some(added.as_str()));
+    assert_eq!(leak[0].str("pattern"), Some("private-name #1"));
+    assert!(leak[0].str("reason").unwrap().contains("meter.txt:2"), "{leak:?}");
+
+    let tip = push(&w, "staging", ("meter.txt", "one\nfor everyone\n"), "meter: reword it");
+    let (code, out) = run(&w.c, &r, &["mirror", "push", "sendmeter"]);
+    assert_eq!(code, 0, "the leak is gone at the head: {out}");
+    assert_eq!(at(&a, "staging").as_deref(), Some(tip.as_str()));
+    assert_eq!(g(&a, &["rev-parse", "staging^"]), added, "history kept as it is");
+    assert_eq!(events(&w, "mirror-leak").len(), 1);
+}
+
+#[test]
 fn a_public_mirror_gets_no_commit_adding_a_lane_file_named_and_never_its_content() {
     let tail = |a: &Path, b: &Path| mirror("a", &url(a), "") + &mirror("b", &url(b), "public = false\n");
     let w = world("mirror-lane-file", "", tail);

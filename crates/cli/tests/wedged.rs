@@ -71,7 +71,7 @@ fn setup(name: &str) -> (drover::Ctx, FakeShed) {
 fn wedged() -> Wedged {
     Wedged(
         Fake::default()
-            .reply("hostname -s", "mini\n")
+            .reply("hostname -s", "host_a\n")
             .reply(
                 "herdr status",
                 "client:\n  version: 0.9.5\n\nserver:\n  status: running\n  version: 0.9.5\n",

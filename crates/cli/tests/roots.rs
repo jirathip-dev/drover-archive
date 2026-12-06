@@ -80,7 +80,7 @@ fn repo(label: &str) -> Repo {
     let cfg = CONFIG
         .replace("harness  =  \"claude\"", "harness = \"claude\"")
         .replace("/tmp/does-not-matter/sendmeter", &local.to_string_lossy())
-        + &format!("\n[hosts.mini]\n{roots}\n");
+        + &format!("\n[hosts.host_a]\n{roots}\n");
     let c = ctx(&d, &cfg);
     assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
     let sh = FakeShed::new();
@@ -112,7 +112,7 @@ fn working_on_nvme(r: &Repo) -> PathBuf {
     git(&r.local, &["worktree", "add", "-q", &wt.to_string_lossy(), "issue-12"]);
     std::fs::write(wt.join("wip.txt"), "half done\n").unwrap();
     let d = json!({"role": "impl", "agent": AGENT, "harness": "claude", "pane": "w1:p1", "workspace": "w1",
-                   "worktree": wt, "branch": "issue-12", "host": "mini", "root": r.nvme});
+                   "worktree": wt, "branch": "issue-12", "host": "host_a", "root": r.nvme});
     append(&r.c.state, &Event::new(10, "sendmeter", Some(12), "spawn", d)).unwrap();
     wt
 }
@@ -145,7 +145,7 @@ fn eject_saves_and_restarts_a_live_lane_on_the_next_root_then_reports_safe() {
     let r = repo("roots-eject");
     let old = working_on_nvme(&r);
     let f = fake(&r, old.parent().unwrap().parent().unwrap());
-    let (code, out) = run(&r.c, &Git(&f), &["hosts", "eject", "mini"]);
+    let (code, out) = run(&r.c, &Git(&f), &["hosts", "eject", "host_a"]);
     assert_eq!(code, 0, "{out} {:?}", f.calls.borrow());
     assert!(out.contains(&format!("safe to unplug {}", r.nvme.display())), "{out}");
     let saved = out.lines().find_map(|l| l.strip_prefix("saved "));
@@ -491,7 +491,7 @@ fn eject_of_a_hung_root_returns_at_once_skips_the_saves_and_restarts_on_the_next
     ));
     let f = fake(&r, &r.nvme);
     let t = std::time::Instant::now();
-    let (code, out) = run(&r.c, &Git(&f), &["hosts", "eject", "mini"]);
+    let (code, out) = run(&r.c, &Git(&f), &["hosts", "eject", "host_a"]);
     assert_time!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
     assert_eq!(code, 0, "{out} {:?}", f.calls.borrow());
     assert!(out.contains(&format!("not saved {}", old.display())), "{out}");

@@ -120,7 +120,7 @@
    "id": "fleet-herdsman",
    "tone": "accent",
    "title": "herdsman",
-   "subtitle": "read 2m ago · 7 lanes on mini",
+   "subtitle": "read 2m ago · 7 lanes on host_a",
    "badge": {
     "text": "driving",
     "tone": "ok"
@@ -180,7 +180,7 @@
            }
           }
          ],
-         "subtitle": "impl ▸ herdsman-impl-722 · mini"
+         "subtitle": "impl ▸ herdsman-impl-722 · host_a"
         },
         {
          "type": "row",
@@ -200,7 +200,7 @@
          "tap": {
           "sheet": "/screens/issue?repo=herdsman&issue=641"
          },
-         "subtitle": "impl ✓ · review 1 ✗ · fix 1 ▸ herdsman-impl-641 · mini"
+         "subtitle": "impl ✓ · review 1 ✗ · fix 1 ▸ herdsman-impl-641 · host_a"
         },
         {
          "type": "row",

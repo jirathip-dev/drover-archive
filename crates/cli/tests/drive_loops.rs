@@ -458,7 +458,7 @@ fn drovers_own_cpu_share_over_self_cpu_pct_on_average_alerts_self_cost_and_clear
     let hist = c.state.with_file_name("host-history.jsonl");
     let rows = |rows: &[(u64, f64)]| {
         let text: String = (rows.iter())
-            .map(|(ts, own)| format!("{{\"ts\":{ts},\"host\":\"mini\",\"lanes\":0,\"own_cpu\":{own}}}\n"))
+            .map(|(ts, own)| format!("{{\"ts\":{ts},\"host\":\"host_a\",\"lanes\":0,\"own_cpu\":{own}}}\n"))
             .collect();
         std::fs::write(&hist, text).unwrap();
     };
@@ -496,7 +496,7 @@ fn own_rows(c: &drover::Ctx, rows: &[(u64, f64, f64)]) {
     let text: String = (rows.iter())
         .map(|(ts, drive, serve)| {
             let own = drive + serve;
-            format!("{{\"ts\":{ts},\"host\":\"mini\",\"lanes\":0,\"own_cpu\":{own},\"own_procs\":{{\"drive\":{drive},\"serve\":{serve}}}}}\n")
+            format!("{{\"ts\":{ts},\"host\":\"host_a\",\"lanes\":0,\"own_cpu\":{own},\"own_procs\":{{\"drive\":{drive},\"serve\":{serve}}}}}\n")
         })
         .collect();
     std::fs::write(c.state.with_file_name("host-history.jsonl"), text).unwrap();

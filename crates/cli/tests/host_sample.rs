@@ -69,7 +69,7 @@ fn the_rate_comes_from_the_last_kept_count_with_none_on_the_first() {
     host::pace(&state, None, &mut next, 1_000_030);
     assert_eq!(next.swapout, Some(40.0), "600 in 30 s is 40 a 2 s window");
     let mut remote = host::sample(&c, &shed(900).on(&f));
-    host::pace(&state, Some("mini"), &mut remote, 1_000_060);
+    host::pace(&state, Some("host_a"), &mut remote, 1_000_060);
     assert_eq!(remote.swapout, None, "each host keeps its own count");
 }
 
@@ -139,11 +139,11 @@ fn admission_reads_idle_over_the_kept_window_not_the_burst_and_counts_only_drove
 
 #[test]
 fn a_remote_hosts_idle_is_its_last_link_frame_not_its_sheds_load() {
-    let conf = format!("{CONFIG}\n[hosts.mini]\nmachine = \"mini\"\n");
+    let conf = format!("{CONFIG}\n[hosts.host_a]\nmachine = \"host_a\"\n");
     let (c, f, sh) = (ctx(&tmpdir("host-framed"), &conf), Fake::default(), shed(100));
     sh.lock().stats["load_per_cpu"] = json!(0.99);
     let seen = drover::link::view::HostSeen {
-        host: "mini".into(),
+        host: "host_a".into(),
         sample: Some(drover::link::frame::Sample {
             cpu_idle: Some(37.0),
             ..Default::default()
@@ -151,7 +151,7 @@ fn a_remote_hosts_idle_is_its_last_link_frame_not_its_sheds_load() {
         ..Default::default()
     };
     drover::db::view_put(&c.state, &seen, None).unwrap();
-    let on = drover::hosts::On::new(&f, Some("mini"));
+    let on = drover::hosts::On::new(&f, Some("host_a"));
     assert_eq!(host::cpu_idle(Some(&c), &on), Some(37.0));
     let h = host::sample(&c, &sh.on(&on));
     assert_eq!(h.cpu_idle, Some(37.0), "the frame's ticks, never shed's load: {h:?}");

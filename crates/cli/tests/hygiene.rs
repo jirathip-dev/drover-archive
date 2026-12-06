@@ -533,6 +533,29 @@ fn check_with_no_list_fails_list_missing_and_reads_the_lanes_fleet_list_on_its_h
 }
 
 #[test]
+fn check_of_a_private_repo_with_a_public_mirror_refuses_a_leak_in_the_pr() {
+    let d = checkout("hygiene-check-mirror");
+    let mirrored = "\n[fleet.mirrored]\nrepo = \"o/mirrored\"\nlocal = \"/tmp/mirrored\"\nintegration = \"staging\"\n\
+                    public = false\n\n[[fleet.mirrored.mirror]]\nname = \"gl\"\nurl = \"git@example.com:o/m.git\"\n";
+    std::fs::write(d.join("none.toml"), fleets() + mirrored).unwrap();
+    let repo = d.join("repo");
+    std::fs::write(repo.join("b.md"), "set [hosts.bazzite] up\n").unwrap();
+    git(&repo, &["add", "b.md"]);
+    git(&repo, &["commit", "-qm", "add a host"]);
+    let (code, out) = check(&d, &[], &["mirrored", "--base", "main~1"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("REFUSED PUBLIC_LEAK: b.md:1 has a host, and mirror gl is public"),
+        "{out}"
+    );
+    assert!(!out.contains("bazzite"), "never the value: {out}");
+    git(&repo, &["rm", "-q", "b.md"]);
+    git(&repo, &["commit", "-qm", "drop it"]);
+    let (code, out) = check(&d, &[], &["mirrored", "--base", "main~2"]);
+    assert_eq!(code, 0, "the PR's tree holds it no more: {out}");
+}
+
+#[test]
 fn push_writes_the_list_as_the_repos_secret_on_stdin_and_never_prints_it() {
     let c = ctx(&tmpdir("hygiene-push-secret"), &fleets());
     let r = Fake::default().reply("gh secret set", "");

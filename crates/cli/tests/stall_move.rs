@@ -12,7 +12,7 @@ const IMPL: &str = "sendmeter-impl-12";
 
 fn config(extra: &str) -> String {
     let base = CONFIG.replace("harness  =  \"claude\"", "harness = \"claude\"");
-    format!("{base}\n[hosts.mini]\ntags = [\"fast\"]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n{extra}")
+    format!("{base}\n[hosts.host_a]\ntags = [\"fast\"]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n{extra}")
 }
 
 fn setup(name: &str, extra: &str, bazzite_up: bool, seen: u64) -> drover::Ctx {
@@ -20,7 +20,7 @@ fn setup(name: &str, extra: &str, bazzite_up: bool, seen: u64) -> drover::Ctx {
     let st = c.state.parent().unwrap();
     std::fs::create_dir_all(st).unwrap();
     let cache = json!({
-        "mini": {"tags": ["os:macos", "arch:arm64", "xcode"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
+        "host_a": {"tags": ["os:macos", "arch:arm64", "xcode"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
         "bazzite": {"tags": ["os:linux", "arch:x86_64", "docker"], "home": "/home/me", "probed": NOW,
                     "seen": NOW - seen, "up": bazzite_up, "idle": 97.0, "mem": 12.0, "disk": 200.0},
     });
@@ -30,11 +30,11 @@ fn setup(name: &str, extra: &str, bazzite_up: bool, seen: u64) -> drover::Ctx {
 
 thread_local!(static LOAD: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((100, 100)) });
 
-fn fake(mini: u32, remote: u32) -> Fake {
-    LOAD.with(|l| l.set((mini, remote)));
+fn fake(host_a: u32, remote: u32) -> Fake {
+    LOAD.with(|l| l.set((host_a, remote)));
     Fake::default()
         .reply("which shed", "/opt/shed/bin/shed\n")
-        .idle(mini)
+        .idle(host_a)
         .reply(
             &format!("{SSH}'/opt/drover/bin/drover' 'profiles' 'sync' '--profile'"),
             "",
@@ -62,13 +62,13 @@ fn remote_spawn(c: &drover::Ctx, ts: u64) {
 fn placed(c: &drover::Ctx, r: &Fake, issue: u64, role: &str, force: Option<&str>) -> Result<String, String> {
     let cfg = Config::load(&c.config).unwrap();
     let events = read(&c.state).unwrap();
-    let (mini, bazzite) = (FakeShed::new(), FakeShed::new());
+    let (host_a, bazzite) = (FakeShed::new(), FakeShed::new());
     common::framed(c, "bazzite", f64::from(LOAD.with(std::cell::Cell::get).1));
-    mini.lock().stats = common::fake_shed::load(f64::from(LOAD.with(std::cell::Cell::get).0));
+    host_a.lock().stats = common::fake_shed::load(f64::from(LOAD.with(std::cell::Cell::get).0));
     match place(
         c,
         &cfg,
-        &mini.on(&two(r, &bazzite)),
+        &host_a.on(&two(r, &bazzite)),
         &events,
         ("sendmeter", issue, role),
         (force, &|_| None),
@@ -106,7 +106,7 @@ fn a_busy_last_host_whose_worktree_holds_only_untracked_scratch_yields_to_a_free
         !drover::hosts::unsaved(&on, std::path::Path::new(WT)),
         "scratch never pins"
     );
-    assert_eq!(placed(&c, &scratch, 12, "impl", None).as_deref(), Ok("mini"));
+    assert_eq!(placed(&c, &scratch, 12, "impl", None).as_deref(), Ok("host_a"));
     let tracked = busy_wt(fake(70, 0), " M src/lib.rs\n?? body.md\n", "0\n");
     let e = placed(&c, &tracked, 12, "impl", None).unwrap_err();
     assert!(
@@ -133,10 +133,10 @@ fn load_wait(c: &drover::Ctx) {
 
 fn slo_pass(c: &drover::Ctx, r: &Fake) {
     let cfg = Config::load(&c.config).unwrap();
-    let (mini, bazzite) = (FakeShed::new(), FakeShed::new());
-    mini.lock().stats = common::fake_shed::load(f64::from(LOAD.with(std::cell::Cell::get).0));
+    let (host_a, bazzite) = (FakeShed::new(), FakeShed::new());
+    host_a.lock().stats = common::fake_shed::load(f64::from(LOAD.with(std::cell::Cell::get).0));
     let ssh = two(r, &bazzite);
-    let on = mini.on(&ssh);
+    let on = host_a.on(&ssh);
     look(c, &on);
     drover::slo::pass(c, &cfg, &on, &mut vec![], &["sendmeter"]).unwrap();
 }
@@ -191,7 +191,7 @@ fn a_fix_spawn_held_on_its_busy_pinned_host_past_the_stall_window_moves_with_its
         .into_iter()
         .rfind(|e| e.kind == "spawn")
         .unwrap();
-    assert_eq!(e.str("host"), Some("mini"));
+    assert_eq!(e.str("host"), Some("host_a"));
 }
 
 #[test]
@@ -201,7 +201,7 @@ fn a_load_wait_past_the_stall_window_with_no_free_host_is_a_stuck_card_never_the
     let busy = || busy_wt(fake(0, 0), "", "1\n");
     slo_pass(&c, &busy());
     let e = placed(&c, &busy(), 12, "impl", None).unwrap_err();
-    assert!(e.starts_with("HOST_BUSY: mini"), "never back on the busy host: {e}");
+    assert!(e.starts_with("HOST_BUSY: host_a"), "never back on the busy host: {e}");
     slo_pass(
         &drover::Ctx {
             now: NOW + 301,

@@ -10,7 +10,7 @@ const ADDR: &str = "127.0.0.1:7777";
 const SSH: &str = "ssh -oBatchMode=yes -oConnectTimeout=10 -oControlMaster=auto -oControlPath=/tmp/drover-ssh-%C -oControlPersist=10m bazzite -- ";
 
 fn two_hosts(name: &str) -> (drover::Ctx, FakeShed) {
-    let cfg = format!("{CONFIG}\n[hosts.mini]\ntags = [\"fast\"]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n");
+    let cfg = format!("{CONFIG}\n[hosts.host_a]\ntags = [\"fast\"]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n");
     let c = ctx(&tmpdir(name), &cfg);
     std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
     let sh = FakeShed::new();
@@ -63,7 +63,7 @@ fn rows_are_appended_per_host_per_step() {
     survey(&c, &cfg, &sh.on(&over), false);
     let rows = history(&c);
     let hosts: Vec<(&str, Option<f64>)> = rows.iter().map(|r| (r.host.as_str(), r.cpu_idle)).collect();
-    assert_eq!(hosts, [("mini", Some(40.0)), ("bazzite", Some(80.0))], "{rows:?}");
+    assert_eq!(hosts, [("host_a", Some(40.0)), ("bazzite", Some(80.0))], "{rows:?}");
     let disk: Vec<Option<f64>> = rows.iter().map(|r| r.disk_free_gb).collect();
     assert_eq!(disk, [Some(42.0), Some(0.5)]);
     assert!(rows.iter().all(|r| r.ts == NOW), "{rows:?}");
@@ -73,15 +73,15 @@ fn rows_are_appended_per_host_per_step() {
 fn rows_older_than_24h_are_dropped() {
     let (mut c, _sh) = two_hosts("history-drop");
     for (ts, h) in [
-        (NOW - 100_000, "mini"),
+        (NOW - 100_000, "host_a"),
         (NOW - 100_000, "bazzite"),
-        (NOW - 3_600, "mini"),
+        (NOW - 3_600, "host_a"),
     ] {
         c.now = ts;
         record(&c, &[row(ts, h, 1.0)], 2).unwrap();
     }
     c.now = NOW;
-    record(&c, &[row(NOW, "mini", 1.0)], 2).unwrap();
+    record(&c, &[row(NOW, "host_a", 1.0)], 2).unwrap();
     let ts: Vec<u64> = history(&c).iter().map(|r| r.ts).collect();
     assert_eq!(ts, [NOW - 3_600, NOW]);
 }
@@ -91,7 +91,7 @@ fn the_file_stays_under_the_size_bound() {
     let (mut c, _sh) = two_hosts("history-bound");
     for i in 0..1_500 {
         c.now = NOW + i * 60;
-        record(&c, &[row(c.now, "mini", 1.23), row(c.now, "bazzite", 0.45)], 2).unwrap();
+        record(&c, &[row(c.now, "host_a", 1.23), row(c.now, "bazzite", 0.45)], 2).unwrap();
     }
     let p = c.state.with_file_name("host-history.jsonl");
     let size = usize::try_from(std::fs::metadata(&p).unwrap().len()).unwrap();
@@ -110,7 +110,7 @@ fn one_host_keeps_24h_and_rewrites_rarely() {
     use std::os::unix::fs::MetadataExt;
     let (mut c, _sh) = two_hosts("history-one");
     let p = c.state.with_file_name("host-history.jsonl");
-    let (host, mut ino, mut rewrites) = ("a-rather-long-hostname-mini-01", 0, 0);
+    let (host, mut ino, mut rewrites) = ("a-rather-long-hostname-host_a-01", 0, 0);
     for i in 0..1_500 {
         c.now = NOW + i * 60;
         record(&c, &[row(c.now, host, 12.34)], 0).unwrap();
@@ -130,12 +130,12 @@ fn one_host_keeps_24h_and_rewrites_rarely() {
 fn downsampling_keeps_the_worst_per_bucket() {
     let rows: Vec<Row> = (0..60u64)
         .map(|i| {
-            let mut r = row(NOW - 3_600 + 60 + i * 60, "mini", if i == 17 { 9.0 } else { 60.0 });
+            let mut r = row(NOW - 3_600 + 60 + i * 60, "host_a", if i == 17 { 9.0 } else { 60.0 });
             r.disk_free_gb = Some(if i == 40 { 9.0 } else { 50.0 });
             r
         })
         .collect();
-    let idle = spark(&rows, "mini", "idle", (NOW, 3_600, 6));
+    let idle = spark(&rows, "host_a", "idle", (NOW, 3_600, 6));
     assert_eq!(
         idle[1],
         Some((9.0, NOW - 3_600 + 60 + 17 * 60)),
@@ -145,7 +145,7 @@ fn downsampling_keeps_the_worst_per_bucket() {
         .iter()
         .enumerate()
         .all(|(i, v)| i == 1 || (v.unwrap().0 - 60.0).abs() < f64::EPSILON));
-    let disk = spark(&rows, "mini", "disk", (NOW, 3_600, 6));
+    let disk = spark(&rows, "host_a", "disk", (NOW, 3_600, 6));
     assert_eq!(disk[4].unwrap().0, 9.0, "free space keeps the minimum");
     assert_eq!(spark(&rows, "bazzite", "idle", (NOW, 3_600, 6)), vec![None; 6]);
 }
@@ -156,14 +156,14 @@ fn the_host_api_has_a_card_per_host_with_its_24h_series() {
     let st = c.state.parent().unwrap();
     let seen = json!({"bazzite": {"tags": ["os:linux"], "seen": NOW - 1980, "up": false, "idle": 90.0, "disk": 300.0, "disk_total": 476.0}});
     std::fs::write(st.join("hosts.json"), seen.to_string()).unwrap();
-    record(&c, &[row(NOW - 30, "mini", 12.0), row(NOW - 30, "bazzite", 90.0)], 2).unwrap();
+    record(&c, &[row(NOW - 30, "host_a", 12.0), row(NOW - 30, "bazzite", 90.0)], 2).unwrap();
     let r = fake();
     let w = sh.on(&r);
     let s = Server::new(&c, &w, Some(ADDR.into()));
     let host: serde_json::Value = serde_json::from_str(&api(&s, ADDR, "", NOW, "host")).unwrap();
     let hosts = host["hosts"].as_array().unwrap();
     let names: Vec<&str> = hosts.iter().map(|h| h["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["mini", "bazzite"], "main first");
+    assert_eq!(names, ["host_a", "bazzite"], "main first");
     assert_eq!((&hosts[0]["main"], &hosts[1]["main"]), (&json!(true), &json!(false)));
     let key = |h: &serde_json::Value, k: &str| {
         h["rows"]
@@ -282,7 +282,7 @@ fn the_main_hosts_row_keeps_drovers_own_cpu_per_subcommand_in_percent_of_one_cor
     let r = fake().stat("top_cpu", top);
     let (code, out) = run(&c, &r, &["drive"]);
     assert_eq!(code, 0, "{out}");
-    let row = history(&c).into_iter().find(|r| r.host == "mini").unwrap();
+    let row = history(&c).into_iter().find(|r| r.host == "host_a").unwrap();
     assert_eq!(row.own_cpu, Some(140.0), "{row:?}");
     let each: Vec<(&str, f64)> = row.own_procs.iter().map(|(k, v)| (k.as_str(), *v)).collect();
     assert_eq!(each, [("cp", 30.0), ("drive", 80.0), ("serve", 30.0)]);

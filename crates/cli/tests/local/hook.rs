@@ -175,7 +175,7 @@ fn pushes_to_the_forges_main_staging_or_integration_are_refused_the_lanes_branch
     let d = tmpdir("local-hook-push");
     let cfg = local_config(&d);
     let path = forge(&d).to_string_lossy().into_owned();
-    let ssh = "ssh://mini/~/forge/sendmeter.git".to_string();
+    let ssh = "ssh://host_a/~/forge/sendmeter.git".to_string();
     for (name, url) in [("by-path", &path), ("by-ssh", &ssh)] {
         let wt = clone(&d, name, url);
         for cmd in [

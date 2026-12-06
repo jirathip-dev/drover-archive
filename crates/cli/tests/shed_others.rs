@@ -8,9 +8,9 @@ const ADDR: &str = "127.0.0.1:7777";
 const T: u64 = 1_000_000;
 const IPHONE: &str = "Mozilla/5.0 (iPhone) Safari/604.1";
 
-fn board(name: &str, mini: &FakeShed) -> drover::Ctx {
-    let hosts = "[hosts.mini]\n\n[hosts.air]\nmachine = \"air\"\n";
-    let c = ctx(&tmpdir(name), &mini.config(&format!("{CONFIG}\n{hosts}")));
+fn board(name: &str, host_a: &FakeShed) -> drover::Ctx {
+    let hosts = "[hosts.host_a]\n\n[hosts.air]\nmachine = \"air\"\n";
+    let c = ctx(&tmpdir(name), &host_a.config(&format!("{CONFIG}\n{hosts}")));
     let spawn = json!({"role": "impl", "agent": "sendmeter-impl-12", "harness": "claude"});
     append(&c.state, &Event::new(T - 500, "sendmeter", Some(12), "spawn", spawn)).unwrap();
     let conductor = json!({"agent": "conductor-t1", "thread": "t1"});
@@ -19,14 +19,14 @@ fn board(name: &str, mini: &FakeShed) -> drover::Ctx {
         &Event::new(T - 400, "sendmeter", None, "orchestrator-start", conductor),
     )
     .unwrap();
-    mini.lane("sendmeter-impl-12", "working", "/w/issue-12");
-    mini.add("conductor-t1", json!({}));
+    host_a.lane("sendmeter-impl-12", "working", "/w/issue-12");
+    host_a.add("conductor-t1", json!({}));
     c
 }
 
-fn chat(mini: &FakeShed, name: &str) {
-    mini.add(name, json!({"app": "cooee", "thread": "c9"}));
-    mini.set(name, |t| {
+fn chat(host_a: &FakeShed, name: &str) {
+    host_a.add(name, json!({"app": "cooee", "thread": "c9"}));
+    host_a.set(name, |t| {
         t["acp"] = json!("agent-acp");
         t["reported"] = json!({"state": "idle"});
         t["events"] = json!([
@@ -49,9 +49,9 @@ fn get(s: &Server, path: &str, cookie: &str, now: u64) -> (String, Value) {
 
 #[test]
 fn api_v1_shed_lists_each_hosts_other_sessions_not_the_lanes() {
-    let (mini, air) = (FakeShed::new(), FakeShed::new());
-    let c = board("shed-others", &mini);
-    chat(&mini, "cooee-chat-1");
+    let (host_a, air) = (FakeShed::new(), FakeShed::new());
+    let c = board("shed-others", &host_a);
+    chat(&host_a, "cooee-chat-1");
     air.add("notes", json!({}));
     air.set("notes", |t| t["reported"] = json!({"state": "working"}));
     air.screen("notes", "$ make\nbuilt ok\n\n");
@@ -60,7 +60,7 @@ fn api_v1_shed_lists_each_hosts_other_sessions_not_the_lanes() {
         f: &f,
         hosts: vec![("air", &air)],
     };
-    let r = drover::shed::With(&over, mini.shed());
+    let r = drover::shed::With(&over, host_a.shed());
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let cookie = pair(&s, &c, IPHONE, T);
     let (status, rows) = get(&s, "/api/v1/shed", &cookie, T);
@@ -68,7 +68,7 @@ fn api_v1_shed_lists_each_hosts_other_sessions_not_the_lanes() {
     assert_eq!(
         rows,
         json!([
-            {"name": "cooee-chat-1", "host": "mini", "runtime": "acp", "labels": {"app": "cooee", "thread": "c9"},
+            {"name": "cooee-chat-1", "host": "host_a", "runtime": "acp", "labels": {"app": "cooee", "thread": "c9"},
                 "state": "idle", "last": "The deploy finished.", "age": "0s"},
             {"name": "notes", "host": "air", "runtime": "shed", "labels": {}, "state": "working", "last": "built ok",
                 "age": "0s"}
@@ -76,10 +76,10 @@ fn api_v1_shed_lists_each_hosts_other_sessions_not_the_lanes() {
     );
     assert!(f.called("ssh") && f.calls.borrow().iter().any(|l| l.contains("air -- 'shed' 'connect'")));
     let lists = |sh: &FakeShed| sh.methods().iter().filter(|m| *m == "ls").count();
-    let (m, a) = (lists(&mini), lists(&air));
+    let (m, a) = (lists(&host_a), lists(&air));
     let (_, again) = get(&s, "/api/v1/shed", &cookie, T + 5);
     assert_eq!(
-        (lists(&mini), lists(&air)),
+        (lists(&host_a), lists(&air)),
         (m, a),
         "a refresh within 10 s lists no shed again"
     );
@@ -87,7 +87,7 @@ fn api_v1_shed_lists_each_hosts_other_sessions_not_the_lanes() {
     air.set("notes", |t| t["reported"] = json!({"state": "blocked"}));
     let (_, later) = get(&s, "/api/v1/shed", &cookie, T + 130);
     assert_eq!(
-        (lists(&mini), lists(&air)),
+        (lists(&host_a), lists(&air)),
         (m + 1, a + 1),
         "one list per host per refresh"
     );
@@ -99,12 +99,12 @@ fn api_v1_shed_lists_each_hosts_other_sessions_not_the_lanes() {
 
 #[test]
 fn a_host_whose_shed_fails_is_one_error_entry_and_stays_up() {
-    let mini = FakeShed::new();
-    let c = board("shed-fails", &mini);
-    chat(&mini, "cooee-chat-2");
+    let host_a = FakeShed::new();
+    let c = board("shed-fails", &host_a);
+    chat(&host_a, "cooee-chat-2");
     let f = Fake::default().once_err("ssh", 255, "ssh: connect to host air port 22: Operation timed out");
     let over = OverSsh { f: &f, hosts: vec![] };
-    let r = drover::shed::With(&over, mini.shed());
+    let r = drover::shed::With(&over, host_a.shed());
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let cookie = pair(&s, &c, IPHONE, T);
     let (status, rows) = get(&s, "/api/v1/shed", &cookie, T);
@@ -126,33 +126,33 @@ fn a_host_whose_shed_fails_is_one_error_entry_and_stays_up() {
 
 #[test]
 fn an_unpaired_request_gets_401() {
-    let mini = FakeShed::new();
-    let c = board("shed-unpaired", &mini);
-    chat(&mini, "cooee-chat-3");
+    let host_a = FakeShed::new();
+    let c = board("shed-unpaired", &host_a);
+    chat(&host_a, "cooee-chat-3");
     let f = Fake::default();
-    let r = mini.on(&f);
+    let r = host_a.on(&f);
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let (status, body) = get(&s, "/api/v1/shed", "", T);
     assert_eq!(status, "HTTP/1.1 401 Unauthorized");
     assert_eq!(body["code"], "UNPAIRED");
-    assert!(!mini.methods().contains(&"ls".to_string()), "nothing is read for it");
+    assert!(!host_a.methods().contains(&"ls".to_string()), "nothing is read for it");
     let (_, lanes) = get(&s, "/api/v1/lanes", "", T);
     assert_eq!(lanes["shed"], json!([]), "an unpaired Lanes tab has no shed rows");
 }
 
 #[test]
 fn the_lanes_screen_ends_with_the_other_in_shed_section() {
-    let mini = FakeShed::new();
-    let c = board("shed-tab", &mini);
-    chat(&mini, "cooee-chat-4");
-    mini.add("scratch-shell", json!({}));
-    mini.screen(
+    let host_a = FakeShed::new();
+    let c = board("shed-tab", &host_a);
+    chat(&host_a, "cooee-chat-4");
+    host_a.add("scratch-shell", json!({}));
+    host_a.screen(
         "scratch-shell",
         "~ $ cargo build --release 2>&1 | tail -1 && echo a very long last line that ellipsises",
     );
-    mini.set("scratch-shell", |t| t["reported"] = Value::Null);
+    host_a.set("scratch-shell", |t| t["reported"] = Value::Null);
     let f = Fake::default().once_err("ssh", 255, "air: unreachable");
-    let r = mini.on(&f);
+    let r = host_a.on(&f);
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let cookie = pair(&s, &c, IPHONE, T);
     let res = String::from_utf8_lossy(&s.respond(
@@ -168,9 +168,9 @@ fn the_lanes_screen_ends_with_the_other_in_shed_section() {
     let line = |r: &Value| format!("{} | {}", r["title"].as_str().unwrap(), r["subtitle"].as_str().unwrap());
     let lines: Vec<String> = rows.iter().map(line).collect();
     for want in [
-        "cooee-chat-4 | mini",
+        "cooee-chat-4 | host_a",
         "The deploy finished.",
-        "scratch-shell | mini · running",
+        "scratch-shell | host_a · running",
         "air | air · shed connect failed (255): air: unreachable",
     ] {
         assert!(lines.iter().any(|l| l.contains(want)), "{want}\n{lines:#?}");

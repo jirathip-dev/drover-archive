@@ -259,7 +259,7 @@ fn six_dead_markers_never_hold_a_new_spawn() {
 #[test]
 fn a_dead_passs_admit_lock_and_marker_never_refuse_the_next_spawn() {
     let (c, _sh) = fleet("kicks-dead-admit", 6, 1);
-    let keys: Vec<String> = ["local", "mini"].iter().map(|h| format!("admit-{h}.lock")).collect();
+    let keys: Vec<String> = ["local", "host_a"].iter().map(|h| format!("admit-{h}.lock")).collect();
     for k in &keys {
         lease_as(&c, k, 4242, drover::now() - 5, 60);
     }
@@ -317,7 +317,7 @@ fn a_kick_refused_disk_low_leaves_no_driven_ok() {
 
 #[test]
 fn a_full_hosts_pending_spawn_holds_no_slot_for_another_host() {
-    let hosts = "\n[hosts.mini]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n";
+    let hosts = "\n[hosts.host_a]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n";
     let (c, _sh) = fleet_with("kicks-full-host", 1, hosts, 2, &[]);
     let d = serde_json::json!({"role": "impl", "agent": "sendmeter-impl-1", "pane": "sendmeter-impl-1", "host": "bazzite",
         "machine": "bazzite", "worktree": "/home/me/worktrees/sendmeter/issue-1", "branch": "issue-1"});
@@ -543,7 +543,7 @@ fn every_start_refused_by_one_host_gate_for_30_min_alerts_once() {
     let (c, _sh) = fleet("kicks-604-alert", 6, 1);
     let pass = |ts| {
         let a = serde_json::json!([{"issue": 3, "step": "start", "outcome": "waiting", "code": "HOST_BUSY",
-            "why": "mini: memory pressure warn; retry later or pass --force"}]);
+            "why": "host_a: memory pressure warn; retry later or pass --force"}]);
         let e = drover::events::Event::new(ts, "sendmeter", None, "drive-pass", serde_json::json!({"actions": a}));
         drover::events::append(&c.state, &e).unwrap();
     };
@@ -559,7 +559,7 @@ fn every_start_refused_by_one_host_gate_for_30_min_alerts_once() {
     pass(c.now + 540);
     let (code, out) = run(&later, &Fake::default(), &["check"]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("host-busy mini: memory pressure warn"), "{out}");
+    assert!(out.contains("host-busy host_a: memory pressure warn"), "{out}");
     run(&later, &Fake::default(), &["check"]);
     assert_eq!(alerts(), 1, "once per episode");
 }
@@ -971,7 +971,7 @@ fn starting_on(c: &drover::Ctx) -> std::collections::BTreeMap<String, Vec<String
     by
 }
 
-const BOATS: &str = "\n[hosts.mini]\n\n[hosts.boat1]\nmachine = \"boat1\"\n\n[hosts.boat2]\nmachine = \"boat2\"\n";
+const BOATS: &str = "\n[hosts.host_a]\n\n[hosts.boat1]\nmachine = \"boat1\"\n\n[hosts.boat2]\nmachine = \"boat2\"\n";
 
 #[test]
 fn each_host_fills_its_own_start_slots_in_one_pass_and_each_fleet_gets_its_share() {
@@ -983,7 +983,7 @@ fn each_host_fills_its_own_start_slots_in_one_pass_and_each_fleet_gets_its_share
     assert_eq!(code, 0, "{out}");
     let on = starting_on(&c);
     let n = |h: &str| on.get(h).map_or(0, Vec::len);
-    assert_eq!((n("mini"), n("boat1"), n("boat2")), (2, 2, 2), "{on:?}\n{out}");
+    assert_eq!((n("host_a"), n("boat1"), n("boat2")), (2, 2, 2), "{on:?}\n{out}");
     let of = |f: &str| on.values().flatten().filter(|x| *x == f).count();
     assert_eq!(
         (of("alpha"), of("beta"), of("gamma")),
@@ -995,7 +995,7 @@ fn each_host_fills_its_own_start_slots_in_one_pass_and_each_fleet_gets_its_share
 
 #[test]
 fn a_shared_host_splits_its_start_slots_by_fleet_weight() {
-    let hosts = "\n[hosts.mini]\nstart_max = 0\n\n[hosts.boat1]\nmachine = \"boat1\"\nstart_max = 8\n";
+    let hosts = "\n[hosts.host_a]\nstart_max = 0\n\n[hosts.boat1]\nmachine = \"boat1\"\nstart_max = 8\n";
     let c = hosted(
         "kicks-1186-weight",
         &[("alpha", 2), ("beta", 1), ("gamma", 1)],
@@ -1011,7 +1011,7 @@ fn a_shared_host_splits_its_start_slots_by_fleet_weight() {
     let on = starting_on(&c);
     let n = |f: &str| on.get("boat1").map_or(0, |v| v.iter().filter(|x| *x == f).count());
     assert_eq!((n("alpha"), n("beta"), n("gamma")), (4, 2, 2), "{on:?}\n{out}");
-    assert!(!on.contains_key("mini"), "{on:?}");
+    assert!(!on.contains_key("host_a"), "{on:?}");
     assert!(out.contains("SPAWN_PENDING: boat1 "), "{out}");
 }
 
@@ -1036,7 +1036,7 @@ fn a_fast_pass_starts_a_queued_issue_once_a_slot_frees() {
 
 fn started_mark(c: &drover::Ctx, n: u64, release: &str) -> (drover::Ctx, Fake) {
     let e = serde_json::json!({"ts": 1, "fleet": "sendmeter", "issue": n, "type": "spawn", "role": "impl",
-        "pid": 4242, "host": "mini", "started": true});
+        "pid": 4242, "host": "host_a", "started": true});
     let key = format!("spawn-sendmeter-{n}.pending");
     let l = drover::db::take(&c.state, &key, c.now - 10, 300, &e.to_string(), &|_| true).unwrap();
     assert!(drover::db::renew(
@@ -1045,7 +1045,7 @@ fn started_mark(c: &drover::Ctx, n: u64, release: &str) -> (drover::Ctx, Fake) {
         &drover::db::Lease { pid: 4242, ..l.clone() }
     ));
     let cfg = std::fs::read_to_string(&c.config).unwrap();
-    let hosts = format!("\n[hosts.mini]\nstart_release = \"{release}\"\n");
+    let hosts = format!("\n[hosts.host_a]\nstart_release = \"{release}\"\n");
     std::fs::write(&c.config, cfg + &hosts).unwrap();
     let r = fake(80)
         .reply("kill -0 4242", "")
@@ -1127,7 +1127,7 @@ fn a_start_whose_spawn_ended_frees_its_slot_while_its_holder_lives() {
 
 #[test]
 fn one_fleets_stale_markers_never_hold_another_fleets_start() {
-    let hosts = "\n[hosts.mini]\nstart_max = 0\n\n[hosts.boat1]\nmachine = \"boat1\"\nstart_max = 2\n";
+    let hosts = "\n[hosts.host_a]\nstart_max = 0\n\n[hosts.boat1]\nmachine = \"boat1\"\nstart_max = 2\n";
     let c = hosted("kicks-1234-fleets", &[("alpha", 1), ("beta", 1)], 4, hosts);
     let sh = FakeShed::new();
     sh.attach(&c);
@@ -1439,14 +1439,15 @@ fn two_fleets_admit_their_spawns_on_different_hosts_at_once() {
         .map(pinned)
         .collect();
     let limits = limits.replace("max_parallel_spawns = 0", "max_parallel_spawns = 6");
-    let hosts = "\n[hosts.mini]\nstart_max = 0\n\n[hosts.boat1]\nmachine = \"boat1\"\nstart_max = 1\n\n[hosts.boat2]\nmachine = \"boat2\"\nstart_max = 1\n";
+    let hosts = "\n[hosts.host_a]\nstart_max = 0\n\n[hosts.boat1]\nmachine = \"boat1\"\nstart_max = 1\n\n[hosts.boat2]\nmachine = \"boat2\"\nstart_max = 1\n";
     let c = ctx(&tmpdir("kicks-1583-hosts"), &format!("{all}[limits]{limits}{hosts}"));
     for f in ["alpha", "beta"] {
         assert_eq!(run(&c, &Fake::default(), &["queue", f, "add", "1"]).0, 0);
     }
     let sh = FakeShed::new();
     sh.attach(&c);
-    let e = serde_json::json!({"ts": 1, "fleet": "alpha", "issue": 9, "type": "spawn", "role": "impl", "host": "mini"});
+    let e =
+        serde_json::json!({"ts": 1, "fleet": "alpha", "issue": 9, "type": "spawn", "role": "impl", "host": "host_a"});
     let l = drover::db::take(
         &c.state,
         "spawn-alpha-9.pending",

@@ -4,8 +4,8 @@
     {
       "sendmeter-impl-12": [
         "shed-acp",
-        "mini",
-        "mini"
+        "host_a",
+        "host_a"
       ],
       "sendmeter-rev-9": [
         "shed",
@@ -16,7 +16,7 @@
     {
       "sendmeter-impl-12": [
         "shed-acp",
-        "mini",
+        "host_a",
         ""
       ],
       "sendmeter-rev-9": [
@@ -28,8 +28,8 @@
     {
       "sendmeter-impl-12": [
         "shed-acp",
-        "mini",
-        "mini"
+        "host_a",
+        "host_a"
       ],
       "sendmeter-rev-9": [
         "shed",
@@ -40,7 +40,7 @@
     {
       "sendmeter-impl-12": [
         "shed-acp",
-        "mini",
+        "host_a",
         ""
       ],
       "sendmeter-rev-9": [

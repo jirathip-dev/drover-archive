@@ -2,9 +2,9 @@ use super::*;
 
 const HOME: &str = "\n[fleet.home]\nrepo = \"jirathip-dev/home\"\nlocal = \"/tmp/does-not-matter/home\"\n\
 integration = \"staging\"\ntracker = \"local\"\nissue_start = 2300\nforge = \"local\"\n\
-forge_path = \"~/forge/home.git\"\nforge_url = \"ssh://mini/~/forge/home.git\"\nlocal_check = \"./check.sh\"\n\n\
+forge_path = \"~/forge/home.git\"\nforge_url = \"ssh://host_a/~/forge/home.git\"\nlocal_check = \"./check.sh\"\n\n\
 [fleet.home.role.impl]\nharness = \"claude\"\n";
-const HOME_FORGE: &str = "ssh://mini/~/forge/home.git";
+const HOME_FORGE: &str = "ssh://host_a/~/forge/home.git";
 
 fn sick(c: &drover::Ctx, health: Vec<String>) {
     let mut all = cached(c);
@@ -91,11 +91,11 @@ fn a_local_fleet_whose_forge_cannot_be_reached_is_refused_naming_the_forge() {
     let r = healthy(fake(97, 97)).once_err(
         &format!("{SSH}{GIT} 'ls-remote' '{HOME_FORGE}'"),
         128,
-        "ssh: Could not resolve hostname mini\nfatal: Could not read from remote repository.\n",
+        "ssh: Could not resolve hostname host_a\nfatal: Could not read from remote repository.\n",
     );
     let rows = health_of(&c, &r, &[]);
     assert_eq!(rows.len(), 1, "{rows:?}");
-    let want = format!("✗ git home — can't reach {HOME_FORGE}: ssh: Could not resolve hostname mini → ");
+    let want = format!("✗ git home — can't reach {HOME_FORGE}: ssh: Could not resolve hostname host_a → ");
     assert!(rows[0].starts_with(&want), "{rows:?}");
     sick(&c, rows);
     let r = fake(40, 97);

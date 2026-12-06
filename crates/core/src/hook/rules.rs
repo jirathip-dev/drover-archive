@@ -271,16 +271,16 @@ mod tests {
 
     #[test]
     fn every_lane_lists_no_full_gate_by_default_and_a_host_may_drop_it() {
-        let cfg: Config = toml::from_str("[hosts.mini]\nallow_commands = [\"just gate\"]\n").unwrap();
+        let cfg: Config = toml::from_str("[hosts.host_a]\nallow_commands = [\"just gate\"]\n").unwrap();
         for profile in ["impl", "rev", "orchestrator"] {
             let rules = of(&cfg, "none", profile);
             let gate = rules.iter().find(|r| r.id == "NO_FULL_GATE").unwrap();
             assert!(gate.blocks.contains("gatekeeper"), "{}", gate.blocks);
             assert!(gate.blocks.contains("`cargo nextest run`"), "{}", gate.blocks);
         }
-        let mini = Rules::resolve(&cfg, "none", "impl", "mini");
-        assert!(!mini.deny.iter().any(|d| d.cmd() == "just gate"));
-        assert!(mini.deny.iter().any(|d| d.cmd() == "just check"));
+        let host_a = Rules::resolve(&cfg, "none", "impl", "host_a");
+        assert!(!host_a.deny.iter().any(|d| d.cmd() == "just gate"));
+        assert!(host_a.deny.iter().any(|d| d.cmd() == "just check"));
         let off: Config = toml::from_str("[limits]\ndeny_commands = []\n").unwrap();
         assert!(!of(&off, "none", "impl").iter().any(|r| r.id == "NO_FULL_GATE"));
     }

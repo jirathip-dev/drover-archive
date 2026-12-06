@@ -961,18 +961,18 @@ fn host_stress_is_refused_and_test_runs_allowed() {
 #[test]
 fn docker_is_denied_on_a_mac() {
     let run = |hosts: &str, host: &str, cmd: &str| {
-        let cfg = format!("{CONFIG}\n[hosts.mini]\n{hosts}");
+        let cfg = format!("{CONFIG}\n[hosts.host_a]\n{hosts}");
         let input = json!({"tool_name": "Bash", "cwd": "/", "tool_input": {"command": cmd}});
         let vars = [("DROVER_LANE", Some("sendmeter:7:impl")), ("DROVER_HOST", Some(host))];
         hook_cfg(&cfg, &vars, "impl", &input).0
     };
     let denied = |o: String| o.contains("NO_CONTAINERS") || o.contains("NO_COMMAND");
     for cmd in ["docker ps", "docker compose up -d db", "supabase start"] {
-        assert!(denied(run("", "mini", cmd)), "{cmd} denied on the Mac");
+        assert!(denied(run("", "host_a", cmd)), "{cmd} denied on the Mac");
         assert!(denied(run("", "", cmd)), "{cmd} denied with no host");
     }
     let add = "deny_commands_add = [\"terraform apply\"]";
-    assert!(denied(run(add, "mini", "terraform apply")));
+    assert!(denied(run(add, "host_a", "terraform apply")));
     let mac = "\n[hosts.mini2]\nallow_commands = [\"docker\"]";
     assert!(run(mac, "mini2", "docker ps").is_empty(), "a Mac may opt in");
 }
@@ -995,7 +995,7 @@ fn serve_approve_is_owner_only() {
 
 #[test]
 fn setup_is_owner_only() {
-    for cmd in ["drover setup mini claude", "~/.local/bin/drover setup --no-load"] {
+    for cmd in ["drover setup host_a claude", "~/.local/bin/drover setup --no-load"] {
         let input = json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": cmd}});
         let out = hook_in(Some("x:1:impl"), "impl", &input.clone());
         assert!(out.contains("REFUSED OWNER_ONLY"), "{cmd}: {out}");
@@ -1294,7 +1294,7 @@ fn capability_groups_gate_a_orchestrators_owner_verbs() {
     let on = [
         "drover clean tangelo --yes",
         "drover clean --orphans --yes",
-        "drover hosts off mini",
+        "drover hosts off host_a",
         "drover hosts refresh",
         "drover reclaim --apply",
     ];

@@ -10,7 +10,7 @@ const DROVER: &str = "[fleet.drover]\nrepo = \"jirathip-dev/herdsman\"\nlocal = 
 
 fn config(extra: &str) -> String {
     let base = CONFIG.replace("harness  =  \"claude\"", "harness = \"claude\"");
-    format!("{base}\n{DROVER}\n[hosts.mini]\ntags = [\"fast\"]\n{extra}")
+    format!("{base}\n{DROVER}\n[hosts.host_a]\ntags = [\"fast\"]\n{extra}")
 }
 
 fn setup(name: &str) -> drover::Ctx {
@@ -21,7 +21,7 @@ fn setup(name: &str) -> drover::Ctx {
     let st = c.state.parent().unwrap();
     std::fs::create_dir_all(st).unwrap();
     let cache = json!({
-        "mini": {"tags": ["os:macos", "arch:arm64", "xcode"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
+        "host_a": {"tags": ["os:macos", "arch:arm64", "xcode"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
     });
     std::fs::write(st.join("hosts.json"), cache.to_string()).unwrap();
     c
@@ -76,7 +76,7 @@ fn a_linux_only_release_leaves_the_mac_on_its_build() {
     let (code, out) = run(&c, &Disk(&f), &["self-update"]);
     assert_eq!(code, 1, "{out}");
     assert!(
-        out.contains("✗ mini: 1111111 not staged: no release asset for os:macos,arch:arm64"),
+        out.contains("✗ host_a: 1111111 not staged: no release asset for os:macos,arch:arm64"),
         "{out}"
     );
     assert!(
@@ -86,7 +86,7 @@ fn a_linux_only_release_leaves_the_mac_on_its_build() {
     assert!(!f.called(&format!("{} profiles sync", c.exe)));
     let failed = kinds(&c, "self-update-failed");
     assert_eq!(failed.len(), 1, "{failed:?}");
-    assert_eq!(failed[0].str("host"), Some("mini"));
+    assert_eq!(failed[0].str("host"), Some("host_a"));
 }
 
 #[test]
@@ -100,9 +100,9 @@ fn an_unsigned_mac_binary_at_the_release_sha_installs_the_signed_build_then_is_u
     let (code, out) = run(&c, &Disk(&unsigned()), &["self-update", "--dry-run"]);
     assert_eq!(code, 0, "{out}");
     assert!(!out.contains("up to date"), "{out}");
-    let mini = out.lines().find(|l| l.trim_start().starts_with("mini ")).unwrap();
+    let host_a = out.lines().find(|l| l.trim_start().starts_with("host_a ")).unwrap();
     assert!(
-        mini.contains("1111111 unsigned") && mini.ends_with("would stage, then swap, last"),
+        host_a.contains("1111111 unsigned") && host_a.ends_with("would stage, then swap, last"),
         "{out}"
     );
 

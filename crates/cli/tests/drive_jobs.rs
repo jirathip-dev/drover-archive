@@ -160,11 +160,11 @@ fn fixture() -> (drover::Ctx, Boats, PathBuf) {
     let c = ctx(
         &d,
         &sh.config(&format!(
-            "{base}\n[hosts.mini]\n\n[hosts.b1]\nmachine = \"b1\"\nstart_max = 0\n"
+            "{base}\n[hosts.host_a]\n\n[hosts.b1]\nmachine = \"b1\"\nstart_max = 0\n"
         )),
     );
     std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
-    let seen = json!({"mini": {"home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
+    let seen = json!({"host_a": {"home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
                       "b1": {"home": "/home/me", "probed": NOW, "seen": NOW, "up": true}});
     std::fs::write(c.state.parent().unwrap().join("hosts.json"), seen.to_string()).unwrap();
     assert_eq!(run_only(&c, &Fake::default(), &["queue", "sendmeter", "add", "2"]).0, 0);

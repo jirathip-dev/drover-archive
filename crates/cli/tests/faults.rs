@@ -207,7 +207,7 @@ fn head() -> String {
 }
 
 fn hosts(base: &str) -> String {
-    format!("{base}\n[hosts.mini]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n")
+    format!("{base}\n[hosts.host_a]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n")
 }
 
 fn review(name: &str) -> (drover::Ctx, String) {
@@ -216,7 +216,7 @@ fn review(name: &str) -> (drover::Ctx, String) {
     let st = c.state.parent().unwrap();
     std::fs::create_dir_all(st).unwrap();
     let cache = json!({
-        "mini": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
+        "host_a": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
         "bazzite": {"tags": ["os:linux"], "home": "/home/me", "probed": NOW, "seen": NOW, "up": true,
                     "load": 0.1, "mem": 12.0, "disk": 200.0},
     });
@@ -517,8 +517,8 @@ fn the_nightly_soak_logs_each_hosts_numbers_and_files_one_issue_per_missed_targe
 #[test]
 fn the_tick_starts_the_soak_once_a_night_without_waiting_on_it() {
     let d = tmpdir("fault-soak-tick");
-    let soak = "\n[fleet.sendmeter.soak]\nhosts = [\"mini\"]\nspawn_secs = 30\nverdict_minutes = 1\n";
-    let c = ctx(&d, &format!("{}{soak}\n[hosts.mini]\n", base()));
+    let soak = "\n[fleet.sendmeter.soak]\nhosts = [\"host_a\"]\nspawn_secs = 30\nverdict_minutes = 1\n";
+    let c = ctx(&d, &format!("{}{soak}\n[hosts.host_a]\n", base()));
     std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
     let cfg = drover::config::Config::load(&c.config).unwrap();
     let f = Fake::default().reply("sh -c nohup", "4242\n");

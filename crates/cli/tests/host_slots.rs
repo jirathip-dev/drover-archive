@@ -6,7 +6,7 @@ use serde_json::json;
 fn fleet(name: &str, host: &str, extra: &str, issues: &[&str], flags: &[&str]) -> (drover::Ctx, FakeShed) {
     let cfg = CONFIG
         .replace("max_parallel_spawns = 0", &format!("max_parallel_spawns = {extra}"))
-        .replace("[limits]", &format!("[hosts.mini]\n{host}\n\n[limits]"));
+        .replace("[limits]", &format!("[hosts.host_a]\n{host}\n\n[limits]"));
     let c = ctx(&tmpdir(name), &cfg);
     let add = [&["queue", "sendmeter", "add"][..], issues, flags].concat();
     assert!(issues.is_empty() || run(&c, &Fake::default(), &add).0 == 0);
@@ -69,13 +69,13 @@ fn over_max_working_a_start_waits_then_starts_when_a_lane_finishes() {
     let (c, sh) = fleet("slots-cap", "max_working = 2", "0", &["1", "2", "3"], &[]);
     let out = drive(&c, &sh);
     assert_eq!(spawned(&sh), ["sendmeter-impl-1", "sendmeter-impl-2"], "{out}");
-    assert!(out.contains("waiting for a slot: 2/2 working on mini"), "{out}");
+    assert!(out.contains("waiting for a slot: 2/2 working on host_a"), "{out}");
     assert_eq!((state(&c, 2), state(&c, 3)), ("impl".into(), "queued".into()));
     look(&c, &sh.on(&fake()));
     let (code, st) = run(&c, &fake(), &["status"]);
     assert_eq!(code, 0, "{st}");
-    assert!(st.contains("mini: working 2/2"), "{st}");
-    assert!(st.contains("waiting for a slot: 2/2 working on mini"), "{st}");
+    assert!(st.contains("host_a: working 2/2"), "{st}");
+    assert!(st.contains("waiting for a slot: 2/2 working on host_a"), "{st}");
 
     sh.set("sendmeter-impl-1", |t| t["reported"] = json!({"state": "idle"}));
     let out = drive(&c, &sh);
@@ -108,7 +108,7 @@ fn with_max_simulators_one_a_second_sim_lane_waits() {
     );
     let out = drive(&c, &sh);
     assert_eq!(spawned(&sh), ["sendmeter-impl-1"], "{out}");
-    assert!(out.contains("waiting for a slot: 1/1 simulators on mini"), "{out}");
+    assert!(out.contains("waiting for a slot: 1/1 simulators on host_a"), "{out}");
     sh.set("sendmeter-impl-1", |t| t["reported"] = json!({"state": "idle"}));
     drive(&c, &sh);
     assert_eq!(state(&c, 2), "queued");
@@ -265,7 +265,7 @@ fn acp_panes_between_turns_hold_no_slot_and_a_new_start_is_placed() {
     acp_lanes(&c, &sh, &[&ended[..], &["working"]].concat());
     let (code, st) = run(&c, &fake(), &["status"]);
     assert_eq!(code, 0, "{st}");
-    assert!(st.contains("mini: working 1/4"), "{st}");
+    assert!(st.contains("host_a: working 1/4"), "{st}");
     let out = drive(&c, &sh);
     assert!(!out.contains("waiting for a slot"), "{out}");
     assert!(spawned(&sh).contains(&"sendmeter-impl-20".to_string()), "{out}");
@@ -287,6 +287,6 @@ fn four_mid_turn_acp_panes_fill_the_host_whatever_idle_ones_sit_there() {
     ];
     acp_lanes(&c, &sh, &states);
     let out = drive(&c, &sh);
-    assert!(out.contains("waiting for a slot: 4/4 working on mini"), "{out}");
+    assert!(out.contains("waiting for a slot: 4/4 working on host_a"), "{out}");
     assert!(!spawned(&sh).contains(&"sendmeter-impl-20".to_string()), "{out}");
 }

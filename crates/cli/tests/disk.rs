@@ -171,7 +171,7 @@ fn a_missing_root_counts_zero() {
         gone.display(),
         d.join("worktrees").display()
     );
-    let cfg = format!("{CONFIG}worktree_budget_gb = 0.000001\n\n[hosts.mini]\n{roots}\n");
+    let cfg = format!("{CONFIG}worktree_budget_gb = 0.000001\n\n[hosts.host_a]\n{roots}\n");
     let c = ctx(&d, &cfg);
     let wt = lane(&c, 10, 7, "impl", "issue-7");
     build(&wt, "src", 4096);
@@ -528,7 +528,7 @@ fn two_hosts_saving_one_lane_in_the_same_second_get_two_branches() {
         ev(&c, 10, 48, "spawn", e);
         p
     };
-    let (mini, air) = (wt("mini", None), wt("air", Some("air")));
+    let (host_a, air) = (wt("host_a", None), wt("air", Some("air")));
     ev(
         &c,
         50,
@@ -554,7 +554,7 @@ fn two_hosts_saving_one_lane_in_the_same_second_get_two_branches() {
             "no name is a retry of another's (`<name>-<tag>` after a rejected push): {saved:?}"
         );
     }
-    assert!(!mini.exists() && !air.exists(), "both removed on this tick: {out}");
+    assert!(!host_a.exists() && !air.exists(), "both removed on this tick: {out}");
     assert!(
         air_shed.methods().iter().any(|m| m == "ls" || m == "script"),
         "the Air's lanes were looked at"

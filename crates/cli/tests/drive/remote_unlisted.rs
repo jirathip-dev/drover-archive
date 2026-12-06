@@ -4,7 +4,7 @@ fn remote_impl(name: &str) -> drover::Ctx {
     let c = setup(name);
     reconfig(
         &c,
-        &format!("{CONFIG}\n[hosts.mini]\n\n[hosts.boat1]\nmachine = \"boat1\"\n"),
+        &format!("{CONFIG}\n[hosts.host_a]\n\n[hosts.boat1]\nmachine = \"boat1\"\n"),
     );
     let wt = c.worktrees.join("sendmeter/issue-12");
     std::fs::create_dir_all(&wt).unwrap();

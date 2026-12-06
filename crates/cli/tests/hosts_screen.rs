@@ -8,7 +8,7 @@ const ADDR: &str = "127.0.0.1:7777";
 const NOW: u64 = 1_000_000;
 
 fn fleet(name: &str) -> (drover::Ctx, String) {
-    let hosts = "[hosts.mini]\n\n[hosts.cloud1]\nmachine = \"cloud1\"\n";
+    let hosts = "[hosts.host_a]\n\n[hosts.cloud1]\nmachine = \"cloud1\"\n";
     let c = ctx(&tmpdir(name), &format!("{CONFIG}\n{hosts}"));
     let wt = c.worktrees.join("sendmeter/issue-12");
     std::fs::create_dir_all(&wt).unwrap();
@@ -113,7 +113,7 @@ fn parity_75() {
         .map(|e| e.kind.clone())
         .collect();
     assert_eq!(kinds, ["host-off", "host-on"]);
-    assert_eq!(swipe(&v["ops"][0]["screen"], "mini")[0].0, "reap");
+    assert_eq!(swipe(&v["ops"][0]["screen"], "host_a")[0].0, "reap");
     let (status, v) = post(&s, &ck, "reap", &json!({}));
     assert_eq!(
         (status, &v["toast"]),

@@ -16,11 +16,11 @@ type Host = (Vec<Vec<String>>, usize);
 
 fn pass(no_script: bool) -> (Vec<String>, [Host; 2]) {
     let base = CONFIG.replace("harness  =  \"claude\"", "harness = \"claude\"");
-    let cfg = format!("{base}\n[hosts.mini]\n\n[hosts.ann]\nmachine = \"ann\"\n\n[hosts.bob]\nmachine = \"bob\"\n");
+    let cfg = format!("{base}\n[hosts.host_a]\n\n[hosts.ann]\nmachine = \"ann\"\n\n[hosts.bob]\nmachine = \"bob\"\n");
     let c = ctx(&tmpdir("shed-script"), &cfg);
     let st = c.state.parent().unwrap();
     std::fs::create_dir_all(st).unwrap();
-    let seen = json!({"mini": {"home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
+    let seen = json!({"host_a": {"home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
                       "ann": {"home": "/home/me", "probed": NOW, "seen": NOW, "up": true},
                       "bob": {"home": "/home/me", "probed": NOW, "seen": NOW, "up": true}});
     std::fs::write(st.join("hosts.json"), seen.to_string()).unwrap();

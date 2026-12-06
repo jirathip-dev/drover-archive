@@ -182,7 +182,7 @@ fn first_starts_refused_in_one_pass_are_admitted_in_queue_order() {
 fn a_refused_start_never_sleeps_and_the_pass_goes_on() {
     let (c, _sh) = fleet("line-no-sleep", 6, 2);
     fix_due(&c, 21);
-    for h in ["local", "mini"] {
+    for h in ["local", "host_a"] {
         lease_as(&c, &format!("admit-{h}.lock"), 4242, drover::now() - 5, 60);
     }
     let r = fake(80)

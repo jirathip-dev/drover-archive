@@ -248,7 +248,7 @@ fn an_unmatched_pane_is_only_alerted() {
     assert!(kinds(&c, "spawn").iter().all(|e| e.issue == Some(12)));
 }
 
-const HOSTS: &str = "\n[hosts.mini]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n";
+const HOSTS: &str = "\n[hosts.host_a]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n";
 
 #[test]
 fn a_remote_orphan_is_adopted_on_its_host() {

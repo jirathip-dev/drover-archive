@@ -27,7 +27,7 @@ const TOKEN: &str = concat!("sk", "-ant-oat01-AAAA-secret");
 
 fn config(extra: &str) -> String {
     let base = CONFIG.replace("harness  =  \"claude\"", "harness = \"claude\"");
-    format!("{base}\n[hosts.mini]\ntags = [\"fast\"]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n{extra}")
+    format!("{base}\n[hosts.host_a]\ntags = [\"fast\"]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n{extra}")
 }
 
 fn setup(name: &str, extra: &str, bazzite_up: bool, seen: u64) -> drover::Ctx {
@@ -35,7 +35,7 @@ fn setup(name: &str, extra: &str, bazzite_up: bool, seen: u64) -> drover::Ctx {
     let st = c.state.parent().unwrap();
     std::fs::create_dir_all(st).unwrap();
     let cache = json!({
-        "mini": {"tags": ["os:macos", "arch:arm64", "xcode"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
+        "host_a": {"tags": ["os:macos", "arch:arm64", "xcode"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
         "bazzite": {"tags": ["os:linux", "arch:x86_64", "docker"], "home": "/home/me", "probed": NOW,
                     "seen": NOW - seen, "up": bazzite_up, "idle": 97.0, "mem": 12.0, "disk": 200.0},
     });
@@ -46,11 +46,11 @@ fn setup(name: &str, extra: &str, bazzite_up: bool, seen: u64) -> drover::Ctx {
 thread_local!(static LOAD: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((100, 100)) });
 thread_local!(static TREE: std::cell::RefCell<Vec<serde_json::Value>> = const { std::cell::RefCell::new(vec![]) });
 
-fn fake(mini: u32, remote: u32) -> Fake {
-    LOAD.with(|l| l.set((mini, remote)));
+fn fake(main: u32, remote: u32) -> Fake {
+    LOAD.with(|l| l.set((main, remote)));
     Fake::default()
         .reply("which shed", "/opt/shed/bin/shed\n")
-        .idle(mini)
+        .idle(main)
         .reply(
             &format!("{SSH}'/opt/drover/bin/drover' 'profiles' 'sync' '--profile'"),
             "",
@@ -106,13 +106,13 @@ fn placed(c: &drover::Ctx, r: &Fake, issue: u64, role: &str, force: Option<&str>
 fn placed_in(c: &drover::Ctx, r: &Fake, lane: (&str, u64, &str), force: Option<&str>) -> Result<String, String> {
     let cfg = Config::load(&c.config).unwrap();
     let events = read(&c.state).unwrap();
-    let (mini, bazzite) = (FakeShed::new(), FakeShed::new());
+    let (main, bazzite) = (FakeShed::new(), FakeShed::new());
     common::framed(c, "bazzite", f64::from(LOAD.with(std::cell::Cell::get).1));
-    mini.lock().stats = common::fake_shed::load(f64::from(LOAD.with(std::cell::Cell::get).0));
-    mini.lock().stats["cpus"] = json!(4);
+    main.lock().stats = common::fake_shed::load(f64::from(LOAD.with(std::cell::Cell::get).0));
+    main.lock().stats["cpus"] = json!(4);
     let tree = TREE.with(|t| t.borrow().clone());
-    mini.lock().procs.insert("sendmeter-impl-9".into(), tree);
-    match place(c, &cfg, &mini.on(&two(r, &bazzite)), &events, lane, (force, &|_| None)) {
+    main.lock().procs.insert("sendmeter-impl-9".into(), tree);
+    match place(c, &cfg, &main.on(&two(r, &bazzite)), &events, lane, (force, &|_| None)) {
         Ok(p) => {
             let p = p.unwrap();
             p.refusal
@@ -137,7 +137,7 @@ fn tags_are_detected_cached_and_refreshed_hourly() {
     let (code, out) = run(&c, &r, &["hosts", "refresh"]);
     assert_eq!(code, 0, "{out}");
     assert!(
-        out.contains("mini · up · tags os:macos,arch:arm64,xcode,fast · cpu idle 70%"),
+        out.contains("host_a · up · tags os:macos,arch:arm64,xcode,fast · cpu idle 70%"),
         "{out}"
     );
     assert!(
@@ -163,7 +163,7 @@ fn needs_pick_the_host_whose_tags_cover_them_else_no_host() {
     let r = fake(97, 40);
     assert_eq!(
         placed(&c, &r, 12, "impl", None).as_deref(),
-        Ok("mini"),
+        Ok("host_a"),
         "least busy, no needs"
     );
     run(&c, &r, &["queue", "sendmeter", "add", "12", "--needs", "docker"]);
@@ -194,7 +194,7 @@ fn needs_pick_the_host_whose_tags_cover_them_else_no_host() {
 fn the_least_busy_host_wins() {
     let c = setup("hosts-busy", "", true, 0);
     assert_eq!(placed(&c, &fake(40, 94), 12, "impl", None).as_deref(), Ok("bazzite"));
-    assert_eq!(placed(&c, &fake(94, 40), 12, "impl", None).as_deref(), Ok("mini"));
+    assert_eq!(placed(&c, &fake(94, 40), 12, "impl", None).as_deref(), Ok("host_a"));
     assert_eq!(
         placed(&c, &fake(94, 40), 12, "impl", Some("bazzite")).as_deref(),
         Ok("bazzite")
@@ -207,7 +207,7 @@ fn admission_runs_per_host() {
     assert_eq!(placed(&c, &fake(10, 40), 12, "impl", None).as_deref(), Ok("bazzite"));
     let df = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda 9 8 1048576 90% /\n";
     let low = || fake(70, 97).reply(&format!("{SSH}'df' '-k' '/'"), df);
-    assert_eq!(placed(&c, &low(), 12, "impl", None).as_deref(), Ok("mini"));
+    assert_eq!(placed(&c, &low(), 12, "impl", None).as_deref(), Ok("host_a"));
     let e = placed(&c, &low(), 12, "impl", Some("bazzite")).unwrap_err();
     let nothing =
         "nothing for `drover clean --yes` there; `drover reclaim --apply` frees idle and finished lanes' build folders";
@@ -222,7 +222,7 @@ fn admission_runs_per_host() {
     assert_eq!(code, 3, "{out}");
     assert!(out.contains("DISK_LOW"), "{out}");
     let e = placed(&c, &fake(10, 0), 12, "impl", None).unwrap_err();
-    assert!(e.starts_with("HOST_BUSY: mini: cpu idle 10% < 15%"), "{e}");
+    assert!(e.starts_with("HOST_BUSY: host_a: cpu idle 10% < 15%"), "{e}");
 }
 
 #[test]
@@ -237,12 +237,12 @@ fn host_busy_names_the_lane_holding_the_cpu() {
     };
     let yes = (0..24).map(|i| proc(600 + i, 500, 500, "/usr/bin/yes"));
     TREE.with(|t| *t.borrow_mut() = std::iter::once(proc(500, 1, 0, "/bin/zsh")).chain(yes).collect());
-    let e = placed(&c, &fake(10, 0), 12, "impl", Some("mini")).unwrap_err();
-    assert!(e.starts_with("HOST_BUSY: mini: cpu idle 10% < 15%"), "{e}");
+    let e = placed(&c, &fake(10, 0), 12, "impl", Some("host_a")).unwrap_err();
+    assert!(e.starts_with("HOST_BUSY: host_a: cpu idle 10% < 15%"), "{e}");
     assert!(e.ends_with("; sendmeter-impl-9 holds 60% (24 × yes)"), "{e}");
     assert_eq!(
-        placed(&c, &fake(70, 0), 12, "impl", Some("mini")).as_deref(),
-        Ok("mini")
+        placed(&c, &fake(70, 0), 12, "impl", Some("host_a")).as_deref(),
+        Ok("host_a")
     );
 }
 
@@ -483,7 +483,7 @@ fn an_offline_host_never_pages_and_shows_grey() {
         .iter()
         .map(|h| h["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["mini", "bazzite"], "main first");
+    assert_eq!(names, ["host_a", "bazzite"], "main first");
     let g = &page["hosts"][1];
     assert_eq!(
         (&g["tone"], &g["words"]),
@@ -502,7 +502,7 @@ fn an_off_host_is_never_chosen_but_drains_its_lanes() {
     let r = fake(40, 97);
     assert_eq!(
         placed(&c, &r, 12, "impl", None).as_deref(),
-        Ok("mini"),
+        Ok("host_a"),
         "bazzite is idler but off"
     );
     run(&c, &r, &["queue", "sendmeter", "add", "14", "--needs", "docker"]);
@@ -537,8 +537,8 @@ fn after_hosts_off_the_issue_leaves_its_last_host() {
         "sticky while on"
     );
     assert_eq!(run(&c, &r, &["hosts", "off", "bazzite"]).0, 0);
-    assert_eq!(placed(&c, &r, 12, "impl", None).as_deref(), Ok("mini"));
-    assert_eq!(placed(&c, &r, 12, "rev", None).as_deref(), Ok("mini"));
+    assert_eq!(placed(&c, &r, 12, "impl", None).as_deref(), Ok("host_a"));
+    assert_eq!(placed(&c, &r, 12, "rev", None).as_deref(), Ok("host_a"));
 }
 
 #[test]
@@ -547,7 +547,7 @@ fn a_sticky_host_refusing_disk_low_yields_unless_its_worktree_has_unpushed_work(
     remote_spawn(&c, NOW - 60);
     let df = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda 9 8 1048576 90% /\n";
     let low = || fake(40, 97).reply(&format!("{SSH}'df' '-k' '/'"), df);
-    assert_eq!(placed(&c, &low(), 12, "impl", None).as_deref(), Ok("mini"));
+    assert_eq!(placed(&c, &low(), 12, "impl", None).as_deref(), Ok("host_a"));
     let kept = low()
         .reply(&format!("{SSH}'sh' '-c' 'test -e"), "")
         .reply(&format!("{SSH}{GIT} '-C' '{WT}' 'status'"), "")
@@ -573,7 +573,7 @@ fn a_signed_out_sticky_host_yields_unless_its_worktree_has_unpushed_work() {
         "signed-out",
         json!({"host": "bazzite", "machine": "bazzite", "reason": "signed out"}),
     );
-    assert_eq!(placed(&c, &fake(40, 97), 12, "rev", None).as_deref(), Ok("mini"));
+    assert_eq!(placed(&c, &fake(40, 97), 12, "rev", None).as_deref(), Ok("host_a"));
     let kept = fake(40, 97)
         .reply(&format!("{SSH}'sh' '-c' 'test -e"), "")
         .reply(&format!("{SSH}{GIT} '-C' '{WT}' 'status'"), "")
@@ -614,11 +614,11 @@ fn cli_and_board_toggles_both_log() {
         (&json!("bazzite"), &json!("off · not used for lanes"), &json!("on"))
     );
     assert_eq!(page["hosts"][0]["to"], json!(null), "the main host has no toggle");
-    let (code, out) = run(&c, &r, &["hosts", "off", "mini"]);
+    let (code, out) = run(&c, &r, &["hosts", "off", "host_a"]);
     assert!(code == 3 && out.contains("REFUSED MAIN_HOST"), "{out}");
     assert!(!std::fs::read_to_string(&c.config)
         .unwrap()
-        .contains("[hosts.mini]\ntags = [\"fast\"]\nenabled"));
+        .contains("[hosts.host_a]\ntags = [\"fast\"]\nenabled"));
     let mt = page["mtime"].as_str().unwrap();
     let body = format!("op=host&fleet=&host=bazzite&to=on&mtime={mt}");
     let post = |cookie: &str| {
@@ -752,7 +752,7 @@ fn an_unhealthy_host_takes_no_lanes_and_shows_red() {
     let r = fake(40, 97);
     assert_eq!(
         placed(&c, &r, 12, "impl", None).as_deref(),
-        Ok("mini"),
+        Ok("host_a"),
         "idle but unhealthy bazzite is skipped"
     );
     run(&c, &r, &["queue", "sendmeter", "add", "12", "--needs", "docker"]);
@@ -805,7 +805,7 @@ fn a_host_that_cannot_reach_a_repo_is_skipped_for_that_fleet_only() {
     write(rows.clone());
     assert_eq!(
         placed(&c, &r, 12, "impl", None).as_deref(),
-        Ok("mini"),
+        Ok("host_a"),
         "the next host takes the lane"
     );
     run(&c, &r, &["queue", "sendmeter", "add", "12", "--needs", "docker"]);
@@ -888,8 +888,8 @@ fn design_runs_on_the_main_host_only_and_a_role_pin_holds() {
     remote_spawn(&c, NOW - 900);
     let r = fake(70, 97);
     assert_eq!(placed(&c, &r, 12, "impl", None).as_deref(), Ok("bazzite"), "history");
-    assert_eq!(placed(&c, &r, 12, "design", None).as_deref(), Ok("mini"));
-    assert_eq!(placed(&c, &r, 13, "design", Some("mini")).as_deref(), Ok("mini"));
+    assert_eq!(placed(&c, &r, 12, "design", None).as_deref(), Ok("host_a"));
+    assert_eq!(placed(&c, &r, 13, "design", Some("host_a")).as_deref(), Ok("host_a"));
     let main_only = "REFUSED DESIGN_MAIN_ONLY: host bazzite: design lanes run on the main host only";
     assert_eq!(placed(&c, &r, 13, "design", Some("bazzite")).unwrap_err(), main_only);
     let text = std::fs::read_to_string(&c.config).unwrap().replace(
@@ -918,8 +918,8 @@ fn design_runs_on_the_main_host_only_and_a_role_pin_holds() {
         .unwrap()
         .replace("host = \"bazzite\"", "host = \"main\"");
     std::fs::write(&c.config, main).unwrap();
-    assert_eq!(placed(&c, &fake(40, 97), 13, "rev", None).as_deref(), Ok("mini"));
-    assert_eq!(placed(&c, &r, 13, "design", None).as_deref(), Ok("mini"));
+    assert_eq!(placed(&c, &fake(40, 97), 13, "rev", None).as_deref(), Ok("host_a"));
+    assert_eq!(placed(&c, &r, 13, "design", None).as_deref(), Ok("host_a"));
 }
 
 #[test]
@@ -1148,7 +1148,7 @@ fn a_supersede_onto_another_host_closes_the_old_lane_on_its_own() {
     assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
     remote_spawn(&c, NOW - 900);
     let (sh, bazzite, f) = (FakeShed::attached(&c), live_on(), live_fake().reply("git ", ""));
-    let args = ["spawn", "sendmeter", "12", "impl", "--supersede", "--host", "mini"];
+    let args = ["spawn", "sendmeter", "12", "impl", "--supersede", "--host", "host_a"];
     let (code, out) = run(&c, &acp(&f, &bazzite), &args);
     assert_eq!(code, 0, "{out} {:?}", f.calls.borrow());
     assert!(sh.has(IMPL), "the new lane runs here: {:?}", sh.methods());
@@ -1198,7 +1198,7 @@ fn a_lane_moved_off_its_last_host_starts_from_the_pushed_branch_and_its_wip() {
         .into_iter()
         .rfind(|e| e.kind == "spawn")
         .unwrap();
-    assert_eq!(e.str("host"), Some("mini"));
+    assert_eq!(e.str("host"), Some("host_a"));
     let brief = std::fs::read_to_string(std::path::Path::new(e.str("worktree").unwrap()).join(".brief.md")).unwrap();
     assert!(brief.contains("work is on `origin/wip/sendmeter-impl-12-"), "{brief}");
 }
@@ -1625,7 +1625,7 @@ fn a_lane_of_the_same_name_on_another_host_keeps_no_worktree_live() {
     std::fs::create_dir_all(&wt).unwrap();
     let w = wt.display().to_string();
     let d = json!({"role": "impl", "agent": IMPL, "pane": IMPL, "workspace": "", "worktree": w,
-                   "branch": "issue-12", "host": "mini"});
+                   "branch": "issue-12", "host": "host_a"});
     ev(&c, NOW - 900, 12, "spawn", d);
     ev(
         &c,
@@ -1661,7 +1661,7 @@ fn a_last_host_without_the_needs_tag_yields_unless_its_worktree_has_unpushed_wor
     run(&c, &r, &["queue", "sendmeter", "add", "12", "--needs", "xcode"]);
     assert_eq!(
         placed(&c, &r, 12, "impl", None).as_deref(),
-        Ok("mini"),
+        Ok("host_a"),
         "no xcode on bazzite"
     );
     let kept = fake(40, 97)
@@ -1670,9 +1670,9 @@ fn a_last_host_without_the_needs_tag_yields_unless_its_worktree_has_unpushed_wor
         .reply(&format!("{SSH}{GIT} '-C' '{WT}' 'rev-list'"), "2\n");
     let cfg = Config::load(&c.config).unwrap();
     let events = read(&c.state).unwrap();
-    let (mini, bazzite) = (FakeShed::new(), FakeShed::new());
+    let (main, bazzite) = (FakeShed::new(), FakeShed::new());
     let ssh = two(&kept, &bazzite);
-    let on = mini.on(&ssh);
+    let on = main.on(&ssh);
     let p = place(&c, &cfg, &on, &events, ("sendmeter", 12, "impl"), (None, &|_| None))
         .unwrap()
         .unwrap();

@@ -270,7 +270,7 @@ fn shared_cache_is_exported_into_the_lane() {
 fn each_lane_gets_its_own_cargo_target_under_its_root() {
     let other = "[fleet.other]\nrepo = \"jirathip-dev/other\"\nlocal = \"/tmp/x/other\"\nintegration = \"staging\"\n\n\
                  [fleet.other.role.impl]\nharness = \"claude\"\nprofile = \"fleet-impl\"\n\n";
-    let cfg = other.to_string() + CONFIG + "\n[hosts.mini]\nroot = \"/c\"\n";
+    let cfg = other.to_string() + CONFIG + "\n[hosts.host_a]\nroot = \"/c\"\n";
     let c = ctx(&tmpdir("spawn-shared-target"), &cfg);
     let _sh = on_shed(&c);
     let target = |fleet: &str, n: &str| {
@@ -295,7 +295,7 @@ fn each_lane_gets_its_own_cargo_target_under_its_root() {
 fn each_lane_gets_a_private_scratch_dir_under_its_roots_build_folder() {
     let c = ctx(
         &tmpdir("spawn-scratch"),
-        &(CONFIG.to_string() + "\n[hosts.mini]\nroot = \"/c\"\n"),
+        &(CONFIG.to_string() + "\n[hosts.host_a]\nroot = \"/c\"\n"),
     );
     let _sh = on_shed(&c);
     let scratch = |c: &drover::Ctx, role: &str| {
@@ -901,7 +901,7 @@ fn a_host_with_cache_size_gives_its_lanes_sccache_and_pnpms_store_under_its_root
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        caches("\n[hosts.mini]\nroot = \"/c\"\ncache_size = \"40G\"\n"),
+        caches("\n[hosts.host_a]\nroot = \"/c\"\ncache_size = \"40G\"\n"),
         [
             "RUSTC_WRAPPER='sccache'",
             "SCCACHE_CACHE_SIZE='40G'",
@@ -909,8 +909,9 @@ fn a_host_with_cache_size_gives_its_lanes_sccache_and_pnpms_store_under_its_root
             "npm_config_store_dir='/c/.cache/pnpm'"
         ]
     );
-    assert_eq!(caches("\n[hosts.mini]\nroot = \"/c\"\n"), Vec::<String>::new());
-    let two = "\n[hosts.a]\nroot = \"/a\"\ncache_size = \"10G\"\n\n[hosts.mini]\nroot = \"/c\"\ncache_size = \"40G\"\n";
+    assert_eq!(caches("\n[hosts.host_a]\nroot = \"/c\"\n"), Vec::<String>::new());
+    let two =
+        "\n[hosts.a]\nroot = \"/a\"\ncache_size = \"10G\"\n\n[hosts.host_a]\nroot = \"/c\"\ncache_size = \"40G\"\n";
     assert_eq!(
         caches(two),
         [

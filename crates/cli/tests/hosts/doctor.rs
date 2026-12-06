@@ -38,9 +38,9 @@ fn doctor_flags_each_host_without_just_on_the_done_checks_path() {
         out.contains("\n! just — missing on bazzite → install just on bazzite\n"),
         "{out}"
     );
-    assert!(!out.contains("missing on mini"), "{out}");
+    assert!(!out.contains("missing on host_a"), "{out}");
     let r = base().reply(&remote, "/usr/bin/just\n");
     let (_, out) = run(&c, &two(&r, &bazzite), &["doctor"]);
-    assert!(out.contains("\n! just — missing on mini → install just"), "{out}");
+    assert!(out.contains("\n! just — missing on host_a → install just"), "{out}");
     assert!(!out.contains("missing on bazzite"), "{out}");
 }

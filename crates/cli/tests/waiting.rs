@@ -689,7 +689,7 @@ fn a_promise_missed_after_the_disk_recovers_names_the_current_hold_not_disk_low_
         let d = json!({"step": "review", "cmd": "drover spawn sendmeter 42 rev", "result": format!("REFUSED {code}: {why}"), "code": code});
         ev(c, c.now, Some(42), "driven", d);
     };
-    refused(&c, "DISK_LOW", "mini: 0.1 GB free < 10 GB; retry later");
+    refused(&c, "DISK_LOW", "host_a: 0.1 GB free < 10 GB; retry later");
     drive(&c, &r);
     let ev42 = read(&c.state).unwrap().to_vec();
     let promised = ev42

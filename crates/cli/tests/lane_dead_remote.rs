@@ -16,12 +16,12 @@ fn spawned_ago(name: &str, limits: &str, ago: u64) -> (drover::Ctx, FakeShed) {
     let base = CONFIG
         .replace("harness  =  \"claude\"", "harness = \"claude\"")
         .replace("[limits]\n", &format!("[limits]\n{limits}"));
-    let toml = format!("{base}\n[hosts.mini]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n");
+    let toml = format!("{base}\n[hosts.host_a]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n");
     let c = ctx(&d, &toml);
     let st = c.state.parent().unwrap();
     std::fs::create_dir_all(st).unwrap();
     let cache = json!({
-        "mini": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
+        "host_a": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
         "bazzite": {"tags": ["os:linux"], "home": "/home/me", "probed": NOW, "seen": NOW, "up": true},
     });
     std::fs::write(st.join("hosts.json"), cache.to_string()).unwrap();

@@ -325,11 +325,11 @@ impl Sim {
     }
 }
 
-const AIR: &str = "\n[hosts.mini]\n\n[hosts.air]\nmachine = \"air\"\n";
+const AIR: &str = "\n[hosts.host_a]\n\n[hosts.air]\nmachine = \"air\"\n";
 
 fn hosts_seen(s: &Sim) {
     let cache = json!({
-        "mini": {"tags": ["os:macos"], "home": "/Users/me", "probed": T0, "seen": T0, "up": true},
+        "host_a": {"tags": ["os:macos"], "home": "/Users/me", "probed": T0, "seen": T0, "up": true},
         "air": {"tags": ["os:macos"], "home": "/Users/me", "probed": T0, "seen": T0, "up": true},
     });
     std::fs::write(s.c.state.with_file_name("hosts.json"), cache.to_string()).unwrap();
@@ -498,5 +498,5 @@ fn an_offline_hosts_lanes_restart_on_the_main_host_after_15_minutes() {
         moved[0].ts - down
     );
     let sp = s.events("spawn");
-    assert_eq!(sp.last().unwrap().str("host"), Some("mini"));
+    assert_eq!(sp.last().unwrap().str("host"), Some("host_a"));
 }

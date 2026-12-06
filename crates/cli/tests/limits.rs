@@ -35,12 +35,12 @@ fn remote_plan_beside(name: &str, limits: &str, other: Option<&Path>) -> String 
     let conf = CONFIG.replace("[limits]\n", &format!("[limits]\n{limits}"));
     let c = ctx(
         &tmpdir(name),
-        &format!("{conf}\n[hosts.mini]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n"),
+        &format!("{conf}\n[hosts.host_a]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n"),
     );
     let st = c.state.parent().unwrap();
     std::fs::create_dir_all(st).unwrap();
     let cache = json!({
-        "mini": {"tags": ["os:macos"], "home": "/Users/me", "probed": 1, "seen": 1_000_000, "up": true},
+        "host_a": {"tags": ["os:macos"], "home": "/Users/me", "probed": 1, "seen": 1_000_000, "up": true},
         "bazzite": {"tags": ["os:linux"], "home": "/home/me", "probed": 1, "seen": 1_000_000, "up": true,
                     "load": 0.1, "mem": 12.0, "disk": 200.0},
     });

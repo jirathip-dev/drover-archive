@@ -1040,7 +1040,7 @@ impl SlotLane {
             "integration = \"staging\"",
             "integration = \"staging\"\ndone_checks = [\"sh build.sh\"]",
         );
-        let cfg = cfg + "\n[fleet.sendmeter.heavy]\nbuild = [\"sh build.sh*\"]\n\n[hosts.mini]\nheavy_max = 1\n";
+        let cfg = cfg + "\n[fleet.sendmeter.heavy]\nbuild = [\"sh build.sh*\"]\n\n[hosts.host_a]\nheavy_max = 1\n";
         std::fs::write(&c.config, cfg).unwrap();
         let (log, go) = (repo.dir.join("order.log"), repo.dir.join("go"));
         std::fs::write(repo.wt.join("build.sh"), format!("echo check >> '{}'\n", log.display())).unwrap();
@@ -1106,7 +1106,7 @@ fn a_done_check_waiting_past_the_cap_for_a_heavy_slot_is_refused_naming_the_wait
     std::fs::write(&l.go, "").unwrap();
     assert_eq!((holder.join().unwrap(), ci.join().unwrap()), (0, 0));
     assert_eq!(code, 3, "{out}");
-    let why = "REFUSED DONE_CHECK: `sh build.sh` waited 10 min for a heavy slot on mini (1st of 2, held by ci:check-blocks), over `done_slot_wait_minutes` (10): nothing ran; retry `drover turn done`";
+    let why = "REFUSED DONE_CHECK: `sh build.sh` waited 10 min for a heavy slot on host_a (1st of 2, held by ci:check-blocks), over `done_slot_wait_minutes` (10): nothing ran; retry `drover turn done`";
     assert!(out.contains(why), "{out}");
     assert!(
         kinds(&l.c, "done-refused").is_empty(),

@@ -117,7 +117,7 @@ fn a_done_checks_slot_wait_is_said_on_joining_then_each_minute_and_ended_at_the_
     let say = |l: &str| said.lock().unwrap().push(l.to_string());
     let l = Limits::default();
     common::heavy::fast_clock_from(drover::clock::wall(), 10);
-    let queue = drover::gate_clock::Slots::new(slots.clone(), "mini", &l, &say);
+    let queue = drover::gate_clock::Slots::new(slots.clone(), "host_a", &l, &say);
     let timed = drover::gate_clock::Clocked::new(&Real, 30).with_slots(queue);
     let cmd = format!(
         "FLEET_STATE='{}' FLEET_CONFIG='{}' DROVER_HOME='{}' '{}' heavy build --max 1 --wait 30 --first -- 'echo ran'",
@@ -134,7 +134,7 @@ fn a_done_checks_slot_wait_is_said_on_joining_then_each_minute_and_ended_at_the_
     assert_eq!(o.code, 124, "{}{}", o.stdout, o.stderr);
     assert!(!o.stdout.contains("ran"), "the check never ran: {}", o.stdout);
     let said = said.lock().unwrap().clone();
-    let line = "waiting for a heavy slot on mini: 1st of 1, held by ci:check-blocks";
+    let line = "waiting for a heavy slot on host_a: 1st of 1, held by ci:check-blocks";
     assert!(said.iter().all(|s| s == line), "{said:?}");
     assert!(
         (9..=11).contains(&said.len()),
@@ -143,7 +143,7 @@ fn a_done_checks_slot_wait_is_said_on_joining_then_each_minute_and_ended_at_the_
     let why = timed.capped().expect("the cap ended the wait");
     assert_eq!(
         why,
-        "waited 10 min for a heavy slot on mini (1st of 1, held by ci:check-blocks), over `done_slot_wait_minutes` (10): nothing ran; retry `drover turn done`"
+        "waited 10 min for a heavy slot on host_a (1st of 1, held by ci:check-blocks), over `done_slot_wait_minutes` (10): nothing ran; retry `drover turn done`"
     );
     std::fs::remove_dir_all(&d).ok();
 }

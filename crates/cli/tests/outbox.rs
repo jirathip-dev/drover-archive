@@ -30,7 +30,7 @@ impl Runner for Air {
 #[test]
 fn a_remote_lane_only_queues_and_drive_drains_it_once() {
     let (md, ld) = (tmpdir("outbox-main"), tmpdir("outbox-lane"));
-    let hosts = format!("{CONFIG}\n[hosts.mini]\n\n[hosts.air]\nmachine = \"air\"\n");
+    let hosts = format!("{CONFIG}\n[hosts.host_a]\n\n[hosts.air]\nmachine = \"air\"\n");
     let (main, lane) = (ctx(&md, &hosts), ctx(&ld, CONFIG));
     let wt = ld.join("worktree");
     std::fs::create_dir_all(wt.join("src")).unwrap();
