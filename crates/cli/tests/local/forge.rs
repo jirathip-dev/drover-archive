@@ -180,14 +180,14 @@ fn config_needs_forge_path_and_forge_url_with_remote_hosts() {
     assert!(e.contains("needs forge_url"), "{e}");
     let url = remote.replacen(
         "issue_start = 2300",
-        "issue_start = 2300\nforge_url = \"ssh://mini/~/forge/sendmeter.git\"",
+        "issue_start = 2300\nforge_url = \"ssh://host_a/~/forge/sendmeter.git\"",
         1,
     );
     let cfg = load(&url).unwrap();
     let f = cfg.fleet("sendmeter").unwrap();
     assert_eq!(
         f.forge_origin(true).as_deref(),
-        Some("ssh://mini/~/forge/sendmeter.git")
+        Some("ssh://host_a/~/forge/sendmeter.git")
     );
     let no_start = with_path.replacen("issue_start = 2300\n", "", 1);
     assert!(load(&no_start).unwrap_err().contains("needs issue_start"));
@@ -596,7 +596,7 @@ fn a_conflict_beside_both_sides_touching_one_folder_is_not_mergeable() {
 
 const SSH: &str = "ssh -oBatchMode=yes -oConnectTimeout=10 -oControlMaster=auto -oControlPath=/tmp/drover-ssh-%C -oControlPersist=10m bazzite -- ";
 const GIT: &str = "'git' '--no-replace-objects'";
-const FORGE_URL: &str = "ssh://mini/~/forge/sendmeter.git";
+const FORGE_URL: &str = "ssh://host_a/~/forge/sendmeter.git";
 
 #[test]
 fn a_remote_host_lane_clones_and_pushes_through_forge_url() {
@@ -608,12 +608,12 @@ fn a_remote_host_lane_clones_and_pushes_through_forge_url() {
         &format!("\nforge_url = \"{FORGE_URL}\""),
     )
     .replace("harness  =  \"claude\"", "harness = \"claude\"");
-    let text = format!("{base}\n[hosts.mini]\ntags = [\"fast\"]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n");
+    let text = format!("{base}\n[hosts.host_a]\ntags = [\"fast\"]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n");
     let c = ctx(&d, &text);
     let st = c.state.parent().unwrap();
     std::fs::create_dir_all(st).unwrap();
     let cache = json!({
-        "mini": {"tags": ["os:macos"], "home": "/Users/me", "probed": c.now, "seen": c.now, "up": true},
+        "host_a": {"tags": ["os:macos"], "home": "/Users/me", "probed": c.now, "seen": c.now, "up": true},
         "bazzite": {"tags": ["os:linux", "docker"], "home": "/home/me", "probed": c.now, "seen": c.now, "up": true,
                     "idle": 97.0, "mem": 12.0, "disk": 200.0},
     });

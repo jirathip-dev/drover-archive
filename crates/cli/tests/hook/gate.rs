@@ -40,7 +40,25 @@ fn full_gate_runs_are_refused() {
         "npm test",
         "cargo nextest run",
         "cargo nextest run --all",
+        "./.gatekeeper/run pin 1.10.1 && ./.gatekeeper/run check",
+        "./.gatekeeper/run",
+        "./.gatekeeper/run baseline",
     ]);
+}
+
+#[test]
+fn gatekeeper_calls_that_run_no_gate_are_allowed() {
+    let ws = workspace(CONFIG);
+    for cmd in [
+        "./.gatekeeper/run pin 1.10.1",
+        "./.gatekeeper/run pin latest",
+        "./.gatekeeper/run pin --outdated",
+        "./.gatekeeper/run list --json",
+        "./.gatekeeper/run --help",
+        "bash .gatekeeper/run help",
+    ] {
+        assert_eq!(run(&ws, "", cmd), "", "{cmd} allowed");
+    }
 }
 
 #[test]
@@ -91,9 +109,9 @@ fn a_denial_is_logged_and_a_host_can_drop_the_rule() {
     let log = drover::events::jsonl(&ws.join("state/events.jsonl")).unwrap_or_default();
     assert!(log.contains("hook-denied") && log.contains("NO_FULL_GATE"), "{log}");
     let host = workspace(&format!(
-        "{CONFIG}\n[hosts.mini]\nallow_commands = [\"cargo test\", \"just check\"]"
+        "{CONFIG}\n[hosts.host_a]\nallow_commands = [\"cargo test\", \"just check\"]"
     ));
-    assert_eq!(run(&host, "mini", "cargo test --workspace"), "", "a host drops it");
-    assert_eq!(run(&host, "mini", "just check"), "", "a host drops it");
-    assert!(refused(&run(&host, "mini", "just gate")), "the rest stays");
+    assert_eq!(run(&host, "host_a", "cargo test --workspace"), "", "a host drops it");
+    assert_eq!(run(&host, "host_a", "just check"), "", "a host drops it");
+    assert!(refused(&run(&host, "host_a", "just gate")), "the rest stays");
 }

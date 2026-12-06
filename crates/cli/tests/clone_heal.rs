@@ -345,12 +345,12 @@ fn a_remote_hosts_clone_gets_the_same_heal() {
     let base = CONFIG.replace("harness  =  \"claude\"", "harness = \"claude\"");
     let c = ctx(
         &tmpdir("heal-remote"),
-        &format!("{base}\n[hosts.mini]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n"),
+        &format!("{base}\n[hosts.host_a]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n"),
     );
     let st = c.state.parent().unwrap();
     std::fs::create_dir_all(st).unwrap();
     let cache = json!({
-        "mini": {"tags": ["os:macos"], "home": "/Users/me", "probed": 1_000_000, "seen": 1_000_000, "up": true},
+        "host_a": {"tags": ["os:macos"], "home": "/Users/me", "probed": 1_000_000, "seen": 1_000_000, "up": true},
         "bazzite": {"tags": ["os:linux"], "home": "/home/me", "probed": 1_000_000, "seen": 1_000_000, "up": true,
                     "load": 0.1, "mem": 12.0, "disk": 200.0},
     });
@@ -441,12 +441,12 @@ fn a_remote_fetch_racing_another_on_staging_is_retried_and_the_spawn_starts() {
     let base = CONFIG.replace("harness  =  \"claude\"", "harness = \"claude\"");
     let c = ctx(
         &tmpdir("fetch-race-remote"),
-        &format!("{base}\n[hosts.mini]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n"),
+        &format!("{base}\n[hosts.host_a]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n"),
     );
     let st = c.state.parent().unwrap();
     std::fs::create_dir_all(st).unwrap();
     let cache = json!({
-        "mini": {"tags": ["os:macos"], "home": "/Users/me", "probed": 1_000_000, "seen": 1_000_000, "up": true},
+        "host_a": {"tags": ["os:macos"], "home": "/Users/me", "probed": 1_000_000, "seen": 1_000_000, "up": true},
         "bazzite": {"tags": ["os:linux"], "home": "/home/me", "probed": 1_000_000, "seen": 1_000_000, "up": true,
                     "load": 0.1, "mem": 12.0, "disk": 200.0},
     });

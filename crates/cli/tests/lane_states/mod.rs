@@ -336,7 +336,10 @@ fn a_busy_stretch_ending_stamps_its_shell_seconds() {
 #[test]
 fn a_relayed_copy_of_a_lanes_terminal_stamps_no_lane_state() {
     let ev = |seq: u64, name: &str| json!({"seq": seq, "name": name, "labels": lane_labels(), "event": "state", "state": "working"});
-    let relayed = ["air/mini/sendmeter-impl-12", "air/mini/air/mini/sendmeter-impl-12"];
+    let relayed = [
+        "air/host_a/sendmeter-impl-12",
+        "air/host_a/air/host_a/sendmeter-impl-12",
+    ];
     let b = FakeShed::start(
         shed::proto::VERSION,
         vec![ev(1, relayed[0]), ev(2, relayed[1]), ev(3, "sendmeter-impl-12")],

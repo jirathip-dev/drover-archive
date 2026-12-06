@@ -37,7 +37,10 @@ fn stats() -> Value {
 fn setup(name: &str, limits: &str) -> (drover::Ctx, FakeShed, Fake, String) {
     let heavy = "\n[fleet.sendmeter.heavy]\ncargo = [\"cargo test*\"]\nlint = [\"sh lint.sh*\"]\n";
     let conf = CONFIG.replace("[limits]\n", &format!("[limits]\n{limits}"));
-    let c = ctx(&tmpdir(name), &format!("{conf}{heavy}\n[hosts.mini]\nheavy_max = 2\n"));
+    let c = ctx(
+        &tmpdir(name),
+        &format!("{conf}{heavy}\n[hosts.host_a]\nheavy_max = 2\n"),
+    );
     let wt = c.worktrees.join("sendmeter/issue-12").to_string_lossy().into_owned();
     let sh = FakeShed::attached(&c);
     sh.lane("sendmeter-impl-12", "working", &wt);
@@ -168,7 +171,10 @@ fn history(c: &drover::Ctx, rows: &[(u64, f64)]) {
     let p = c.state.with_file_name("host-history.jsonl");
     let mut text = std::fs::read_to_string(&p).unwrap_or_default();
     for (ts, idle) in rows {
-        text += &format!("{}\n", json!({"ts": ts, "host": "mini", "cpu_idle": idle, "lanes": 1}));
+        text += &format!(
+            "{}\n",
+            json!({"ts": ts, "host": "host_a", "cpu_idle": idle, "lanes": 1})
+        );
     }
     std::fs::write(p, text).unwrap();
 }
@@ -213,7 +219,7 @@ fn ten_minutes_over_the_limit_alerts_once_with_the_top_five_and_again_after_load
         ]
     );
     let why = all[0]["reason"].as_str().unwrap();
-    assert!(why.starts_with("mini cpu idle 10% < 15% for 10m; top: 85% "), "{why}");
+    assert!(why.starts_with("host_a cpu idle 10% < 15% for 10m; top: 85% "), "{why}");
     for m in [1011, 1015] {
         history(&c, &minutes(m, m, 8.0));
         c.now = at(m);

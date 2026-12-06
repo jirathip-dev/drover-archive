@@ -48,7 +48,7 @@ impl Runner for Air<'_> {
 #[test]
 fn a_paused_fleets_live_remote_lane_still_gets_its_outbox_drained_and_its_answers() {
     let (md, ld) = (tmpdir("paused-main"), tmpdir("paused-lane"));
-    let hosts = format!("{CONFIG}\n[hosts.mini]\n\n[hosts.air]\nmachine = \"air\"\n");
+    let hosts = format!("{CONFIG}\n[hosts.host_a]\n\n[hosts.air]\nmachine = \"air\"\n");
     let (main, lane) = (ctx(&md, &hosts), ctx(&ld, CONFIG));
     let (here, air) = (FakeShed::new(), FakeShed::new());
     here.attach(&main);

@@ -143,11 +143,11 @@ impl Runner for Lag<'_> {
 #[test]
 fn a_drive_pass_reads_every_crashed_lanes_last_words_on_a_host_over_one_shed_connect() {
     let base = CONFIG.replace("harness  =  \"claude\"", "harness = \"claude\"");
-    let cfg = format!("{base}\n[hosts.mini]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n");
+    let cfg = format!("{base}\n[hosts.host_a]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n");
     let c = ctx(&tmpdir("shed-batch"), &cfg);
     let st = c.state.parent().unwrap();
     std::fs::create_dir_all(st).unwrap();
-    let seen = json!({"mini": {"home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
+    let seen = json!({"host_a": {"home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
                       "bazzite": {"home": "/home/me", "probed": NOW, "seen": NOW, "up": true}});
     std::fs::write(st.join("hosts.json"), seen.to_string()).unwrap();
     let bazzite = FakeShed::new();

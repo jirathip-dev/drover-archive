@@ -62,7 +62,7 @@ fn a_respawn_leaves_its_remote_host_under_min_free_gb() {
     remote_spawn(&c, NOW - 3600);
     let df = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda 9 8 4194304 90% /\n";
     let low = fake(70, 97).reply(&format!("{SSH}'df' '-k' '/'"), df);
-    assert_eq!(placed(&c, &low, 12, "impl", None).as_deref(), Ok("mini"));
+    assert_eq!(placed(&c, &low, 12, "impl", None).as_deref(), Ok("host_a"));
     let cache = c.state.parent().unwrap().join("hosts.json");
     let text = std::fs::read_to_string(&cache)
         .unwrap()

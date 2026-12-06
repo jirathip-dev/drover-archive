@@ -113,7 +113,7 @@ fn swap_refuses_on_sustained_median_with_pressure_not_one_spike() {
 
 #[test]
 fn a_hosts_own_swapout_rate_wins_over_limits() {
-    let own = format!("{CONFIG}\n[hosts.mini]\ntags = []\nswapout_rate = 6000.0\n");
+    let own = format!("{CONFIG}\n[hosts.host_a]\ntags = []\nswapout_rate = 6000.0\n");
     let (c, sh, r) = pressed(&own, "warn", "4000 5000 6000 3000", 5100, 3072);
     let (exit, out) = spawn(&c, &r, &[]);
     assert_eq!(exit, 0, "a median of 5000 is under the host's own 6000: {out}");
@@ -187,7 +187,7 @@ fn cpu_idle_by_shed_s_load_per_cpu_gates_admission() {
 
 #[test]
 fn a_hosts_own_cpu_and_memory_floor_wins_over_limits() {
-    let own = "\n[hosts.mini]\ntags = []\nmin_cpu_idle = 3.0\nmin_free_mem_gb = 0.5\n";
+    let own = "\n[hosts.host_a]\ntags = []\nmin_cpu_idle = 3.0\nmin_free_mem_gb = 0.5\n";
     let c = ctx(&tmpdir("host-own-floor"), &format!("{CONFIG}{own}"));
     let (sh, r) = shed_happy(&c);
     sh.lock().stats = host("normal", 100, 1024, 5.0);

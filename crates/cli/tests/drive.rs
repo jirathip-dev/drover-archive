@@ -2645,10 +2645,10 @@ fn an_unparked_issue_goes_back_to_its_state_and_the_next_pass_starts_it() {
         code == 3 && out.contains("REFUSED NOT_PARKED: #12 is needs-human, not parked"),
         "{out}"
     );
-    let park = ["park", "sendmeter", "12", "--why", "host mini is down"];
+    let park = ["park", "sendmeter", "12", "--why", "host host_a is down"];
     assert_eq!(run(&c, &Fake::default(), &park).0, 0);
     let (code, out) = run(&c, &Fake::default(), &["queue", "sendmeter", "ls"]);
-    assert!(code == 0 && out.contains("parked: host mini is down"), "{out}");
+    assert!(code == 0 && out.contains("parked: host host_a is down"), "{out}");
     let r = fake(NONE).reply("git -C", "");
     assert_eq!(drive(&c, &r).1, <[std::string::String; 0]>::default());
     assert!(started("").is_empty(), "a parked issue is skipped");
@@ -2658,7 +2658,7 @@ fn an_unparked_issue_goes_back_to_its_state_and_the_next_pass_starts_it() {
     let row = &page["fleets"][0]["rows"][0];
     assert_eq!(
         (&row["issue"], &row["state"], &row["notes"]),
-        (&json!(12), &json!("parked"), &json!(["parked: host mini is down"])),
+        (&json!(12), &json!("parked"), &json!(["parked: host host_a is down"])),
         "{row}"
     );
     let mtime = page["mtime"].as_str().unwrap().to_string();

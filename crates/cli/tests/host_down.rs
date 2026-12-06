@@ -77,12 +77,12 @@ fn setup(name: &str, extra: &str) -> (drover::Ctx, FakeShed) {
         .unwrap()
         .replace("# fleet config (test)", "")
         .replace("sendmeter", "cooee");
-    let toml = format!("{base}\n{other}\n[hosts.mini]\n\n[hosts.air]\nmachine = \"air\"\n{extra}");
+    let toml = format!("{base}\n{other}\n[hosts.host_a]\n\n[hosts.air]\nmachine = \"air\"\n{extra}");
     let c = ctx(&tmpdir(name), &toml);
     let st = c.state.parent().unwrap();
     std::fs::create_dir_all(st).unwrap();
     let cache = json!({
-        "mini": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
+        "host_a": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
         "air": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
     });
     std::fs::write(st.join("hosts.json"), cache.to_string()).unwrap();

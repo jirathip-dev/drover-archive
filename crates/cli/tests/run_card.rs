@@ -154,7 +154,7 @@ fn a_config_card_switches_a_group_on_only_at_the_owners_apply() {
     assert_eq!(code, 0, "{out}");
     assert_eq!(orchestrator_hook(&c, "drover pause sendmeter"), "");
     assert!(
-        orchestrator_hook(&c, "drover hosts off mini").contains("REFUSED GROUP_OFF"),
+        orchestrator_hook(&c, "drover hosts off host_a").contains("REFUSED GROUP_OFF"),
         "hosts is off now"
     );
     assert_eq!(orchestrator_hook(&c, "drover clean sendmeter --yes"), "");

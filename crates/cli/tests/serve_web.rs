@@ -564,7 +564,7 @@ fn one_lane_per_agent_name() {
     let lab = json!({"fleet": "sendmeter"});
     let agents = sessions(&json!([
         {"name": "sendmeter-impl-3061", "status": "working", "cwd": "/x", "labels": lab},
-        {"name": "sendmeter-impl-3061", "status": "idle", "cwd": "/x", "host": "mini", "labels": lab},
+        {"name": "sendmeter-impl-3061", "status": "idle", "cwd": "/x", "host": "host_a", "labels": lab},
     ]));
     let st = drover::events::fold(&events);
     let lanes = drover::lanes::join(&cfg, None, &events, &st, &agents);

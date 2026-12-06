@@ -19,12 +19,12 @@ fn boat1(prog: &str, args: &[String]) -> bool {
 
 fn setup(name: &str, extra: &str) -> (drover::Ctx, FakeShed) {
     let base = CONFIG.replace("harness  =  \"claude\"", "harness = \"claude\"");
-    let toml = format!("{base}\n[hosts.mini]\n\n[hosts.boat1]\nmachine = \"boat1\"\n{extra}");
+    let toml = format!("{base}\n[hosts.host_a]\n\n[hosts.boat1]\nmachine = \"boat1\"\n{extra}");
     let c = ctx(&tmpdir(name), &toml);
     let st = c.state.parent().unwrap();
     std::fs::create_dir_all(st).unwrap();
     let cache = json!({
-        "mini": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
+        "host_a": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
         "boat1": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
     });
     std::fs::write(st.join("hosts.json"), cache.to_string()).unwrap();

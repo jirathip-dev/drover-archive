@@ -44,13 +44,13 @@ fn a_done_lane_that_reported_working_past_the_stall_is_respawned_once_not_prompt
 
 fn asleep_rev(name: &str, spawned: u64) -> (drover::Ctx, PathBuf, String) {
     let c = setup(name);
-    reconfig(&c, &format!("{CONFIG}\n[hosts.mini]\n"));
+    reconfig(&c, &format!("{CONFIG}\n[hosts.host_a]\n"));
     lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
     let head = sha("6f832ae");
     let rev = c.worktrees.join("sendmeter/rev-12-r1");
     std::fs::create_dir_all(&rev).unwrap();
     let d = json!({"role": "rev", "agent": "sendmeter-rev-12-r1", "pane": "sendmeter-rev-12-r1", "workspace": "",
-        "runtime": "shed", "worktree": rev, "branch": "rev-12-r1", "sha": head, "host": "mini", "confirmed": true});
+        "runtime": "shed", "worktree": rev, "branch": "rev-12-r1", "sha": head, "host": "host_a", "confirmed": true});
     ev(&c, c.now - spawned, "spawn", d);
     (c, rev, head)
 }

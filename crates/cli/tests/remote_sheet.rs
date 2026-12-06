@@ -15,7 +15,7 @@ fn numbered(n: usize, at: &str) -> String {
 
 #[test]
 fn a_lane_sheet_opens_without_a_shed_call() {
-    let config = format!("{CONFIG}\n[hosts.mini]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n");
+    let config = format!("{CONFIG}\n[hosts.host_a]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n");
     let c = ctx(&tmpdir("remote-sheet"), &config);
     let d = json!({"role": "impl", "agent": IMPL, "harness": "claude", "pane": IMPL, "worktree": "/wt",
                    "branch": "issue-12", "host": "bazzite", "machine": "bazzite"});

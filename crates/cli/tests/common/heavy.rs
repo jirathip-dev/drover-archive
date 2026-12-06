@@ -20,7 +20,7 @@ pub fn host_with(limits: &str, host: &str) -> PathBuf {
     let d = tmpdir("heavy");
     let heavy = "\n[fleet.sendmeter.heavy]\nlint = [\"sh lint.sh*\"]\ntest = [\"*test.sh*\"]\n";
     let conf = CONFIG.replace("[limits]\n", &format!("[limits]\n{limits}"));
-    let cfg = format!("{conf}{heavy}\n[hosts.mini]\nheavy_max = 2\n{host}\n");
+    let cfg = format!("{conf}{heavy}\n[hosts.host_a]\nheavy_max = 2\n{host}\n");
     std::fs::write(d.join("fleet.toml"), cfg).unwrap();
     std::fs::write(d.join("lint.sh"), JOB).unwrap();
     std::fs::write(d.join("test.sh"), JOB).unwrap();
@@ -40,7 +40,7 @@ pub fn in_lane(prog: &str, d: &Path) -> Command {
     }
     c.current_dir(d)
         .env("DROVER_LANE", "sendmeter:24:impl")
-        .env("DROVER_HOST", "mini")
+        .env("DROVER_HOST", "host_a")
         .env("FLEET_CONFIG", d.join("fleet.toml"))
         .env("FLEET_STATE", d.join("state/events.jsonl"));
     c

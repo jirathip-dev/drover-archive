@@ -16,7 +16,7 @@ impl Runner for Live {
 }
 
 fn live_shaped() -> (drover::Ctx, Fake, &'static FakeShed) {
-    let cfg = format!("{CONFIG}\n[hosts.mini]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n");
+    let cfg = format!("{CONFIG}\n[hosts.host_a]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n");
     let c = ctx(&tmpdir("perf-live"), &cfg);
     let sh = shed();
     sh.attach(&c);

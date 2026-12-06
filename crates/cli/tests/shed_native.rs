@@ -168,7 +168,7 @@ fn a_shed_session_goes_running_idle_exited_on_every_surface() {
 
 #[test]
 fn a_session_no_spawn_names_is_an_orphan_and_an_unreachable_host_is_never_dead() {
-    let cfg = format!("{CONFIG}\n[hosts.mini]\n\n[hosts.box]\nmachine = \"box\"\n");
+    let cfg = format!("{CONFIG}\n[hosts.host_a]\n\n[hosts.box]\nmachine = \"box\"\n");
     let (c, sh) = setup("shed-orphan", &cfg);
     let sp =
         json!({"role": "impl", "agent": "sendmeter-impl-14", "harness": "claude", "host": "box", "machine": "box"});

@@ -19,6 +19,8 @@ their links; it changes nothing.
 `drover hygiene check [<fleet>] [--base <rev>] [--pr-body <file>]` is the gate (#1483): the tracked files, the commit
 messages since `--base` and the PR body against the names list, exit 1 on a hit, each printed `private-name #N at
 file:line`, never the name. The list is `$DROVER_PRIVATE_NAMES` (one name a line; CI passes its `private-names`
-secret), else the fleet's `private_names` (the argument, else the lane's fleet); a private fleet passes, and no list
-fails `list-missing`. It needs no fleet.toml. `drover hygiene push <fleet>` (owner only; an orchestrator posts a run
+secret), else the fleet's `private_names` (the argument, else the lane's fleet); a private fleet passes unless it has a `public` mirror, and no list
+fails `list-missing`. A fleet with a `public` mirror (its own repo private or not) also checks the lines the PR adds
+(`--base`, else `origin/<integration>`, to `HEAD`) and its commit messages against the full patterns, each hit
+printed `REFUSED PUBLIC_LEAK: <file:line> has a <pattern>, and mirror <name> is public`, before it can merge (#2400). It needs no fleet.toml. `drover hygiene push <fleet>` (owner only; an orchestrator posts a run
 card) writes the fleet's list as its public repo's `PRIVATE_NAMES` Actions secret and never prints it.

@@ -59,12 +59,12 @@ fn setup(name: &str) -> (drover::Ctx, FakeShed) {
     let base = CONFIG
         .replace("harness  =  \"claude\"", "harness = \"claude\"")
         .replace("[limits]\n", "[limits]\nssh_call_secs = 2\nssh_quick_secs = 2\n");
-    let toml = format!("{base}\n[hosts.mini]\n\n[hosts.boat1]\nmachine = \"boat1\"\n");
+    let toml = format!("{base}\n[hosts.host_a]\n\n[hosts.boat1]\nmachine = \"boat1\"\n");
     let c = ctx(&tmpdir(name), &toml);
     let st = c.state.parent().unwrap();
     std::fs::create_dir_all(st).unwrap();
     let cache = json!({
-        "mini": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
+        "host_a": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
         "boat1": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
     });
     std::fs::write(st.join("hosts.json"), cache.to_string()).unwrap();
@@ -255,13 +255,13 @@ fn a_hung_shed_connect_on_one_remote_host_costs_one_deadline_and_another_remote_
             .replace("harness  =  \"claude\"", "harness = \"claude\"")
             .replace("[limits]\n", "[limits]\nssh_call_secs = 2\nssh_quick_secs = 2\n");
         let toml = format!(
-            "{base}\n[hosts.mini]\n\n[hosts.boat1]\nmachine = \"boat1\"\n\n[hosts.boat2]\nmachine = \"boat2\"\n"
+            "{base}\n[hosts.host_a]\n\n[hosts.boat1]\nmachine = \"boat1\"\n\n[hosts.boat2]\nmachine = \"boat2\"\n"
         );
         let c = ctx(&tmpdir(name), &toml);
         let dir = c.state.parent().unwrap().to_path_buf();
         std::fs::create_dir_all(&dir).unwrap();
         let cache = json!({
-            "mini": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
+            "host_a": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
             "boat1": {"tags": ["os:linux", "docker"], "home": "/home/me", "probed": NOW, "seen": NOW, "up": true},
             "boat2": {"tags": ["os:linux", "docker"], "home": "/home/me", "probed": NOW, "seen": NOW, "up": true,
                       "load": 0.1, "mem": 12.0, "disk": 200.0},

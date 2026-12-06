@@ -23,11 +23,11 @@ fn row(name: &str, heard: u64, idle: f64) -> HostSeen {
 #[test]
 fn a_loaded_main_host_leaves_another_host_up() {
     let l = Limits::default();
-    let main = row("mini", NOW, 2.0);
+    let main = row("host_a", NOW, 2.0);
     let late = row("bazzite", NOW - 5 * 60, 90.0);
     let (v, why) = host(Some(&late), Some(&main), &l, NOW);
     assert_eq!(v, Host::Up, "{why}");
-    let idle = row("mini", NOW, 90.0);
+    let idle = row("host_a", NOW, 90.0);
     assert_eq!(
         host(Some(&late), Some(&idle), &l, NOW).0,
         Host::Offline,
@@ -39,7 +39,7 @@ fn a_loaded_main_host_leaves_another_host_up() {
 fn a_late_frame_from_a_loaded_host_is_loaded() {
     let l = Limits::default();
     let late = row("bazzite", NOW - 5 * 60, 4.0);
-    let (v, why) = host(Some(&late), Some(&row("mini", NOW, 90.0)), &l, NOW);
+    let (v, why) = host(Some(&late), Some(&row("host_a", NOW, 90.0)), &l, NOW);
     assert_eq!(v, Host::Loaded, "{why}");
     assert!(why.contains("cpu idle 4%") && why.contains("last frame 5m"), "{why}");
 }
@@ -48,7 +48,7 @@ fn a_late_frame_from_a_loaded_host_is_loaded() {
 fn no_frame_for_host_offline_minutes_is_offline_at_any_load() {
     let l = Limits::default();
     let gone = row("bazzite", NOW - l.host_offline_minutes * 60, 1.0);
-    let main = row("mini", NOW, 1.0);
+    let main = row("host_a", NOW, 1.0);
     let (v, why) = host(Some(&gone), Some(&main), &l, NOW);
     assert_eq!(v, Host::Offline, "{why}");
     let live = HostSeen {

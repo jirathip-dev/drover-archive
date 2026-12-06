@@ -163,7 +163,7 @@ fn facts(tx: &rusqlite::Transaction, issues: &[u64]) {
         ("land-paused", json!({"why": "red"})),
         ("runtime-down", json!({"runtime": "shed"})),
         ("root-eject", json!({"host": "local", "root": "/r"})),
-        ("host-off", json!({"host": "mini"})),
+        ("host-off", json!({"host": "host_a"})),
         ("usage-limit", json!({"host": "local", "account": "a"})),
         ("orchestrator-start", json!({"id": "o1", "thread": "t1"})),
         ("thread-new", json!({"thread": "t1", "title": "open thread"})),

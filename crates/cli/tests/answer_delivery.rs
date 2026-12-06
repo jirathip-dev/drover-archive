@@ -17,7 +17,7 @@ fn kinds(c: &drover::Ctx, kind: &str) -> Vec<Event> {
 }
 
 fn spawn(c: &drover::Ctx, extra: &Value) {
-    let mut d = json!({"role": "impl", "agent": LANE, "pane": LANE, "host": "mini"});
+    let mut d = json!({"role": "impl", "agent": LANE, "pane": LANE, "host": "host_a"});
     d.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
     append(&c.state, &Event::new(NOW - 60, "sendmeter", Some(36), "spawn", d)).unwrap();
 }
@@ -59,7 +59,7 @@ fn a_lane_ask_stores_its_agent_and_the_answer_is_typed_into_its_pane() {
     spawn(&c, &json!({}));
     lane_ask(&c);
     let a = &kinds(&c, "needs-decision")[0];
-    assert_eq!((a.str("agent"), a.str("host")), (Some(LANE), Some("mini")));
+    assert_eq!((a.str("agent"), a.str("host")), (Some(LANE), Some("host_a")));
     let (code, out) = run(
         &c,
         &Fake::default(),

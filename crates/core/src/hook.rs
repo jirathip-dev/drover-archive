@@ -259,7 +259,7 @@ fn full_gate(cmd: &str, cwd: &str, gates: &[Deny]) -> Option<String> {
                         && std::fs::read_to_string(at("Cargo.toml"))
                             .is_ok_and(|s| s.lines().any(|l| l.trim() == "[workspace]"))
             }
-            _ => true,
+            c => !crate::gatekeeper::runs_no_gate(c, &t),
         };
         if whole {
             return Some(d.reason());
@@ -494,7 +494,8 @@ fn bash(cmd: &str, cwd: &str, p: &Policy, cur_branch: &dyn Fn(&str) -> Option<St
         let writer = !drover
             && (w.iter().any(|w| WRITERS.contains(w))
                 || (w.iter().any(|w| *w == "sed" || *w == "perl") && w.iter().any(|w| w.starts_with("-i"))));
-        let paths = |w: &str| -> Vec<String> {
+        let script = edit_scripts(seg, &t);
+        let paths = |w: &str, script: bool| -> Vec<String> {
             (w.split(['=', '>']))
                 .flat_map(|w| match w.strip_prefix('-') {
                     Some(o) => o.char_indices().map(|(i, _)| &o[i..]).collect(),
@@ -502,7 +503,10 @@ fn bash(cmd: &str, cwd: &str, p: &Policy, cur_branch: &dyn Fn(&str) -> Option<St
                 })
                 .filter(|w| !w.is_empty() && !w.starts_with('-'))
                 .filter(|w| {
-                    writer || w.starts_with(['/', '~']) || w.starts_with("$HOME") || targets.iter().any(|t| t == w)
+                    (writer && !script)
+                        || w.starts_with(['/', '~'])
+                        || w.starts_with("$HOME")
+                        || targets.iter().any(|t| t == w)
                 })
                 .map(|w| resolve(w, &cwd))
                 .collect()
@@ -536,15 +540,36 @@ fn bash(cmd: &str, cwd: &str, p: &Policy, cur_branch: &dyn Fn(&str) -> Option<St
         } else {
             reader && !writer && targets.iter().all(|w| into_own(w))
         };
-        let written = |w: &&&str| !reads_only || w.starts_with('-');
-        let hit = (t.iter().filter(written).flat_map(|w| paths(w)))
-            .find_map(|f| p.paths.iter().find(|pp| f.starts_with(pp.as_str()) && !own(&f)))
-            .map(String::as_str);
-        let rest: Vec<&str> = (t.iter().filter(written).copied())
-            .filter(|w| !paths(w).iter().any(|f| own(f)))
+        let written = |w: &(usize, &&str)| !reads_only || w.1.starts_with('-');
+        let words = || {
+            t.iter()
+                .enumerate()
+                .filter(written)
+                .map(|(i, w)| (*w, script.contains(&i)))
+        };
+        let guarded = |f: &String| {
+            p.paths
+                .iter()
+                .map(String::as_str)
+                .find(|pp| f.starts_with(pp) && !own(f))
+        };
+        let hit = words().flat_map(|(w, s)| paths(w, s)).find_map(|f| guarded(&f));
+        let rest: Vec<&str> = words()
+            .filter(|(w, s)| !paths(w, *s).iter().any(|f| own(f)))
+            .map(|(w, _)| w)
             .collect();
         let seg_hit = protected_path(&rest.join(" "), p);
         if let Some(pp) = hit.or(seg_hit) {
+            let dests = copy_dests(seg, &t, &targets, reader && !writer);
+            let fs: Vec<String> = dests.iter().flat_map(|w| paths(w, false)).collect();
+            let out =
+                |o: &&str| !fs.is_empty() && fs.iter().all(|f| guarded(f).is_none() && !Path::new(f).starts_with(o));
+            if let Some(o) = p.own.as_deref().filter(out) {
+                return Some(format!(
+                    "REFUSED PROTECTED_PATH: copies of protected files ({pp}) go only into your own folder {o}; \
+                     copy there, edit the copy, then `drover config propose`"
+                ));
+            }
             if writer || !targets.is_empty() {
                 return Some(format!(
                     "REFUSED PROTECTED_PATH: writing under {pp} is blocked; use `drover set` / `drover profiles sync`"
@@ -553,6 +578,59 @@ fn bash(cmd: &str, cwd: &str, p: &Policy, cur_branch: &dyn Fn(&str) -> Option<St
         }
     }
     None
+}
+
+fn copy_dests(seg: &str, t: &[&str], targets: &[String], reader: bool) -> Vec<String> {
+    let cp = t.first() == Some(&"cp") && !t.iter().any(|w| w.starts_with("-t") || w.starts_with("--t"));
+    if !targets.is_empty() || !cp {
+        return if reader { targets.to_vec() } else { vec![] };
+    }
+    let last = commands(seg).into_iter().next().and_then(|c| c.1.into_iter().last());
+    last.map(|w| vec![w.text]).unwrap_or_default()
+}
+
+fn edit_scripts(seg: &str, t: &[&str]) -> Vec<usize> {
+    let ws = commands(seg).into_iter().next().map(|c| c.1).unwrap_or_default();
+    let Some((cmd, args)) = head(&ws) else { return vec![] };
+    let (sed, carriers, stops, long) = match word(&cmd.text) {
+        "sed" => (true, "ef", "il", ["--expression", "--file"]),
+        "perl" => (false, "eE", "iIMmxdDC", ["", ""]),
+        _ => return vec![],
+    };
+    let (mut words, mut positional, mut next) = (vec![], None, false);
+    for a in args.iter().map(|a| a.text.as_str()) {
+        if std::mem::take(&mut next) {
+            words.push(a);
+        } else if long.iter().any(|l| !l.is_empty() && a.starts_with(l)) {
+            next = !a.contains('=');
+            words.extend(Some(a).filter(|a| a.contains('=')));
+        } else if let Some(o) = a.strip_prefix('-').filter(|o| !o.is_empty() && !o.starts_with('-')) {
+            let mut cs = o.chars().skip_while(|c| !carriers.contains(*c) && !stops.contains(*c));
+            if cs.next().is_some_and(|c| carriers.contains(c)) {
+                next = cs.next().is_none();
+                words.extend((!next).then_some(a));
+            }
+        } else if !sed {
+            break;
+        } else if positional.is_none() {
+            positional = Some(a);
+        }
+    }
+    if words.is_empty() {
+        words.extend(positional);
+    }
+    let toks = words
+        .iter()
+        .flat_map(|w| w.split_whitespace())
+        .map(|w| w.replace(['"', '\''], ""));
+    let mut out = vec![];
+    for tok in toks.filter(|w| !w.is_empty()) {
+        let from = out.last().map_or(0, |i| i + 1);
+        if let Some(i) = t.iter().skip(from).position(|w| w.replace('\\', "") == tok) {
+            out.push(from + i);
+        }
+    }
+    out
 }
 
 /// A shell or `eval` whose inner text the guard cannot read: it never runs (#1481).

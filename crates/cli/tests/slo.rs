@@ -450,7 +450,7 @@ fn named_waits_never_restart_or_move_a_quiet_lane() {
             ev(c, 7, 3600, "turn-end", json!({"state": "working", "why": "long build"}));
         }),
         ("load-young", |c| {
-            let d = json!({"step": "respawn", "result": "REFUSED HOST_BUSY: mini: load", "code": "HOST_BUSY"});
+            let d = json!({"step": "respawn", "result": "REFUSED HOST_BUSY: host_a: load", "code": "HOST_BUSY"});
             ev(c, 7, 3600, "driven", d);
         }),
     ];

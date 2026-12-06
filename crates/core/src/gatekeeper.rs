@@ -97,6 +97,11 @@ pub fn wrapped(dir: &Path) -> bool {
     dir.join(WRAPPER).exists()
 }
 
+pub(crate) fn runs_no_gate(cmd: &str, words: &[&str]) -> bool {
+    let sub = words.iter().skip_while(|w| !w.ends_with(WRAPPER)).nth(1).copied();
+    cmd == WRAPPER && matches!(sub, Some("pin" | "list" | "help" | "--help" | "-h"))
+}
+
 fn list(timed: &dyn Runner, wt: &Path) -> Result<Value, String> {
     let sh = argv(&["-c", &format!("cd \"$0\" && {LIST}"), &wt.to_string_lossy()]);
     let limit = crate::gate_clock::backstop(timed.limits(), 0);

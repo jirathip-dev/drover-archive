@@ -13,7 +13,7 @@
               "figure": {
                 "load": "calm"
               },
-              "id": "h-mini",
+              "id": "h-host_a",
               "subtitle": {
                 "text": "main host · 2 leftovers"
               },
@@ -23,14 +23,14 @@
                   "confirm": {
                     "message": "They run in closed lanes' worktrees. TERM, then KILL.",
                     "ok": "Reap",
-                    "title": "Reap 2 leftover processes on mini?"
+                    "title": "Reap 2 leftover processes on host_a?"
                   },
                   "label": "Reap 2",
                   "tone": "bad",
                   "values": {}
                 }
               ],
-              "title": "mini",
+              "title": "host_a",
               "type": "row",
               "value": "0 lanes"
             },

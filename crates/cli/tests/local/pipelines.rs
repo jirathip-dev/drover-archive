@@ -756,9 +756,9 @@ fn step_4s_check_rows_carry_over() {
         "CREATE TABLE checks (fleet TEXT NOT NULL, head_sha TEXT NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL,
             queued_at INTEGER NOT NULL, started_at INTEGER, finished_at INTEGER, log_path TEXT NOT NULL, host TEXT,
             pid INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (fleet, head_sha, name));
-         INSERT INTO checks VALUES ('sendmeter', 'aaaaaaa1', 'gates', 'success', 10, 11, 12, '/s/checks/sendmeter-aaaaaaa1-gates.log', 'mini', 77);
-         INSERT INTO checks VALUES ('sendmeter', 'bbbbbbb2', 'gates', 'running', 20, 21, NULL, '/s/checks/sendmeter-bbbbbbb2-gates.log', 'mini', 78);
-         INSERT INTO checks VALUES ('sendmeter', 'ccccccc3', 'gates', 'failure', 30, 31, 32, '/s/checks/sendmeter-ccccccc3-gates.log', 'mini', 79);
+         INSERT INTO checks VALUES ('sendmeter', 'aaaaaaa1', 'gates', 'success', 10, 11, 12, '/s/checks/sendmeter-aaaaaaa1-gates.log', 'host_a', 77);
+         INSERT INTO checks VALUES ('sendmeter', 'bbbbbbb2', 'gates', 'running', 20, 21, NULL, '/s/checks/sendmeter-bbbbbbb2-gates.log', 'host_a', 78);
+         INSERT INTO checks VALUES ('sendmeter', 'ccccccc3', 'gates', 'failure', 30, 31, 32, '/s/checks/sendmeter-ccccccc3-gates.log', 'host_a', 79);
          PRAGMA user_version = 5;",
     )
     .unwrap();
@@ -887,7 +887,7 @@ fn with_air(w: &World) {
         &format!("forge = \"local\"\nforge_url = \"{}\"\n", forge.display()),
         1,
     );
-    let text = format!("{text}\n[hosts.mini]\ntags = []\n\n[hosts.air]\nmachine = \"air\"\ntags = [\"gpu\"]\n");
+    let text = format!("{text}\n[hosts.host_a]\ntags = []\n\n[hosts.air]\nmachine = \"air\"\ntags = [\"gpu\"]\n");
     std::fs::write(&w.c.config, text).unwrap();
 }
 

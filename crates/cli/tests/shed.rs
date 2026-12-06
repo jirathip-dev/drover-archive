@@ -1353,14 +1353,14 @@ fn wheres(c: &drover::Ctx, r: impl Fn() -> Fake) -> BTreeMap<String, (String, St
 fn every_lane_says_where_it_runs() {
     let b = FakeShed::new();
     b.add("sendmeter-impl-12", lane_labels());
-    let hosts = |air: bool| format!("\n[hosts.mini]\n\n[hosts.air]\nmachine = \"air\"\nenabled = {air}\n");
+    let hosts = |air: bool| format!("\n[hosts.host_a]\n\n[hosts.air]\nmachine = \"air\"\nenabled = {air}\n");
     let c = ctx(&tmpdir("where-lanes"), &(acp_config(&b.sock, "claude") + &hosts(true)));
     let ev =
         |n, d: Value| drover::events::append(&c.state, &Event::new(999_000, "sendmeter", Some(n), "spawn", d)).unwrap();
     ev(
         12,
         json!({"role": "impl", "agent": "sendmeter-impl-12", "harness": "claude", "runtime": "shed-acp",
-        "pane": "sendmeter-impl-12", "worktree": "/w/issue-12", "host": "mini"}),
+        "pane": "sendmeter-impl-12", "worktree": "/w/issue-12", "host": "host_a"}),
     );
     ev(
         9,
@@ -1385,7 +1385,7 @@ fn every_lane_says_where_it_runs() {
     let got = wheres(&c, both);
     assert_eq!(
         (&got[rev], &got[imp]),
-        (&t("shed", "air", "air"), &t("shed-acp", "mini", "mini"))
+        (&t("shed", "air", "air"), &t("shed-acp", "host_a", "host_a"))
     );
     shapes.push(json!(got));
     let q = board_get(&c, both(), "/api/v1/queue");
@@ -1405,7 +1405,7 @@ fn every_lane_says_where_it_runs() {
         })
         .collect();
     assert!(rows.contains(&(9, t("shed", "air", "air"))), "{rows:?}");
-    assert!(rows.contains(&(12, t("shed-acp", "mini", "mini"))), "{rows:?}");
+    assert!(rows.contains(&(12, t("shed-acp", "host_a", "host_a"))), "{rows:?}");
 
     std::fs::write(&c.config, acp_config(&b.sock, "claude") + &hosts(false)).unwrap();
     let got = wheres(&c, both);
@@ -1414,18 +1414,18 @@ fn every_lane_says_where_it_runs() {
 
     std::fs::write(&c.config, acp_config(&b.sock, "claude") + &hosts(true)).unwrap();
     let got = wheres(&c, shed_only);
-    assert_eq!(got[imp], t("shed-acp", "mini", "mini"));
+    assert_eq!(got[imp], t("shed-acp", "host_a", "host_a"));
     shapes.push(json!(got));
 
     std::fs::write(&c.config, acp_config(&b.sock, "claude") + &hosts(false)).unwrap();
     let got = wheres(&c, shed_only);
-    assert_eq!(got[imp], t("shed-acp", "mini", ""));
+    assert_eq!(got[imp], t("shed-acp", "host_a", ""));
     shapes.push(json!(got));
 
     std::fs::write(&c.config, acp_config(&b.sock, "claude") + &hosts(true)).unwrap();
     for cmd in ["status", "board", "waiting"] {
         let (code, out) = run(&c, &both(), &[cmd, "sendmeter"]);
-        assert!(code == 0 && out.contains("mini") && out.contains("air"), "{cmd}: {out}");
+        assert!(code == 0 && out.contains("host_a") && out.contains("air"), "{out}");
     }
 
     let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/api_v1/where.json");

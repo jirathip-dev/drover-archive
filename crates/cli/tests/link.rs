@@ -119,7 +119,7 @@ impl Runner for Boats {
         let watch = args.last().is_some_and(|a| a.ends_with("'hosts' 'watch'"));
         let h = match host_of(prog, args) {
             Some(h) if watch => h,
-            None if prog == EXE && args == ["hosts", "watch"] => "mini".into(),
+            None if prog == EXE && args == ["hosts", "watch"] => "host_a".into(),
             _ => anyhow::bail!("not a watcher: {prog} {args:?}"),
         };
         self.charge(&h);
@@ -145,7 +145,7 @@ struct Fleet {
 
 impl Drop for Fleet {
     fn drop(&mut self) {
-        for h in std::iter::once("mini").chain(BOATS) {
+        for h in std::iter::once("host_a").chain(BOATS) {
             self.r.refuse(h, true);
         }
         self.r
@@ -162,12 +162,12 @@ fn fleet(name: &str, limits: &str) -> Fleet {
     let one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let d = tmpdir(name);
     let mut sheds: BTreeMap<&'static str, &'static FakeShed> = BTreeMap::new();
-    for h in std::iter::once("mini").chain(BOATS) {
+    for h in std::iter::once("host_a").chain(BOATS) {
         sheds.insert(h, Box::leak(Box::new(FakeShed::new())));
     }
-    let mut cfg = sheds["mini"].config(&CONFIG.replace("harness  =  \"claude\"", "harness = \"claude\""));
+    let mut cfg = sheds["host_a"].config(&CONFIG.replace("harness  =  \"claude\"", "harness = \"claude\""));
     cfg = cfg.replace("[limits]\n", &format!("[limits]\n{limits}\n"));
-    cfg += "\n[hosts.mini]\n";
+    cfg += "\n[hosts.host_a]\n";
     for b in BOATS {
         cfg += &format!("\n[hosts.{b}]\nmachine = \"{b}\"\n");
     }
@@ -207,7 +207,7 @@ fn fleet(name: &str, limits: &str) -> Fleet {
 impl Fleet {
     fn link(&self, h: &'static str) {
         let (c, r) = (self.c.clone(), self.r);
-        let m = (h != "mini").then_some(h);
+        let m = (h != "host_a").then_some(h);
         std::thread::spawn(move || drover::link::run(&c, r, (h, m), clock));
     }
     fn links(&self) {
@@ -313,7 +313,7 @@ fn the_service_links_every_host_and_a_pass_on_live_links_calls_none() {
     let api = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let (c, r) = (f.c.clone(), f.r);
     std::thread::spawn(move || drover_service::run(c, r, clock, api));
-    let all = || std::iter::once(&"mini").chain(BOATS.iter()).all(|h| f.live(h));
+    let all = || std::iter::once(&"host_a").chain(BOATS.iter()).all(|h| f.live(h));
     until("the service's link to the main host and each boat is live", 10, all);
     let before = f.r.calls();
     let (code, out) = run(&f.now(), f.r, &["drive"]);

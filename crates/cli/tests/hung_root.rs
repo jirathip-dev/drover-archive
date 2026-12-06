@@ -24,13 +24,13 @@ fn setup(name: &str) -> Roots {
     let base = CONFIG
         .replace("harness  =  \"claude\"", "harness = \"claude\"")
         .replace("[limits]\n", "[limits]\ndisk_trust_secs = 0\n");
-    let c = ctx(&d, &format!("{base}\n[hosts.mini]\n{roots}\n"));
+    let c = ctx(&d, &format!("{base}\n[hosts.host_a]\n{roots}\n"));
     assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
     let sh = FakeShed::attached(&c);
     let wt = dead.join("sendmeter/issue-11");
     sh.lane("sendmeter-impl-11", "working", &wt.to_string_lossy());
     let d = json!({"role": "impl", "agent": "sendmeter-impl-11", "harness": "claude", "pane": "w8:p1",
-                   "workspace": "w8", "worktree": wt, "root": dead, "branch": "issue-11", "host": "mini"});
+                   "workspace": "w8", "worktree": wt, "root": dead, "branch": "issue-11", "host": "host_a"});
     append(&c.state, &Event::new(NOW - 600, "sendmeter", Some(11), "spawn", d)).unwrap();
     Roots { c, dead, good, sh }
 }
@@ -154,7 +154,7 @@ fn lane(c: &drover::Ctx, n: u64, root: &Path) -> PathBuf {
     let fifo = std::process::Command::new("mkfifo").arg(wt.join(".git")).status();
     assert!(fifo.unwrap().success(), "a .git whose open never returns");
     let d = json!({"role": "impl", "agent": format!("sendmeter-impl-{n}"), "harness": "claude", "pane": "w9:p1",
-                   "workspace": "w9", "worktree": wt, "root": root, "branch": format!("issue-{n}"), "host": "mini"});
+                   "workspace": "w9", "worktree": wt, "root": root, "branch": format!("issue-{n}"), "host": "host_a"});
     append(&c.state, &Event::new(NOW - 500, "sendmeter", Some(n), "spawn", d)).unwrap();
     append(
         &c.state,

@@ -21,12 +21,12 @@ fn setup(name: &str) -> (drover::Ctx, String) {
         .replace("stall_minutes = 30", "stall_minutes = 30\nssh_sessions = 64");
     let c = ctx(
         &tmpdir(name),
-        &format!("{base}\n[hosts.mini]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n"),
+        &format!("{base}\n[hosts.host_a]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n"),
     );
     let st = c.state.parent().unwrap();
     std::fs::create_dir_all(st).unwrap();
     let cache = json!({
-        "mini": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
+        "host_a": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
         "bazzite": {"tags": ["os:linux"], "home": "/home/me", "probed": NOW, "seen": NOW, "up": true,
                     "load": 0.1, "mem": 12.0, "disk": 200.0},
     });
@@ -267,7 +267,7 @@ fn with_an_admission_pending_a_ready_pr_merges_and_a_remote_verdict_is_recorded_
     );
     at("verdict", json!({"verdict": "PASS", "sha": ready, "body": "PASS"}));
     sh.lane("sendmeter-impl-5", "idle", &wt);
-    for k in ["admit-local.lock", "admit-mini.lock", "admit-bazzite.lock"] {
+    for k in ["admit-local.lock", "admit-host_a.lock", "admit-bazzite.lock"] {
         lease_as(&c, k, 4242, drover::now(), 600);
     }
     assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "7"]).0, 0);

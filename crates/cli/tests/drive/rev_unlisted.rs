@@ -5,7 +5,7 @@ fn a_remote_reviewer_missing_from_one_listing_a_minute_after_start_is_left_runni
     let c = setup("drive-rev-unlisted");
     reconfig(
         &c,
-        &format!("{CONFIG}\n[hosts.mini]\n\n[hosts.boat1]\nmachine = \"boat1\"\n"),
+        &format!("{CONFIG}\n[hosts.host_a]\n\n[hosts.boat1]\nmachine = \"boat1\"\n"),
     );
     lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
     let head = sha("b4e191c");

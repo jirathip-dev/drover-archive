@@ -274,7 +274,7 @@ fn every_screen_the_phone_reaches_draws_every_title_value_badge_and_label_at_40_
 fn a_block_or_screen_no_terminal_code_names_draws_its_text_and_an_unknown_type_never_panics() {
     let fresh = json!({"type": "screen", "id": "audit", "title": "Audit trail", "badge": {"text": "3 new", "tone": "warn"},
         "blocks": [{"type": "section", "id": "s1", "header": "this week", "footer": "kept 30 days", "blocks": [
-            {"type": "list", "id": "l1", "rows": [{"type": "row", "id": "a1", "title": "Key rotated on mini", "value": "2h",
+            {"type": "list", "id": "l1", "rows": [{"type": "row", "id": "a1", "title": "Key rotated on host_a", "value": "2h",
                 "badge": "ok", "subtitle": {"text": "by the owner", "tone": "mute"}, "swipe": [{"label": "undo", "action": "undo"}]}]},
             {"type": "button", "id": "b1", "label": "Export the trail", "action": "export"}]}]});
     draws_all(&fresh, "fresh");

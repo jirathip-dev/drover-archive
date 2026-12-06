@@ -401,7 +401,7 @@ fn bad_config() {
 fn load_per_cpu_warns_naming_min_cpu_idle_and_each_host_shows_its_own_floor() {
     let (c, _) = setup("doc-load", "claude");
     let text = std::fs::read_to_string(&c.config).unwrap();
-    let old = format!("{text}\n[limits]\nload_per_cpu = 5.0\n\n[hosts.mini]\nmin_cpu_idle = 50.0\n");
+    let old = format!("{text}\n[limits]\nload_per_cpu = 5.0\n\n[hosts.host_a]\nmin_cpu_idle = 50.0\n");
     std::fs::write(&c.config, &old).unwrap();
     let sh = common::fake_shed::FakeShed::new();
     sh.lock().stats = common::fake_shed::load(43.0);
@@ -411,16 +411,16 @@ fn load_per_cpu_warns_naming_min_cpu_idle_and_each_host_shows_its_own_floor() {
     assert!(out.lines().any(|l| l.starts_with(warn)), "{out}");
     assert!(
         out.lines()
-            .any(|l| l.starts_with("! limits mini — cpu idle 43% (min 50%) · mem")),
+            .any(|l| l.starts_with("! limits host_a — cpu idle 43% (min 50%) · mem")),
         "the host's own floor, not [limits]' 15: {out}"
     );
-    std::fs::write(&c.config, format!("{text}\n[hosts.mini]\n")).unwrap();
+    std::fs::write(&c.config, format!("{text}\n[hosts.host_a]\n")).unwrap();
     let (code, out) = run(&c, &sh.on(&good()), &["doctor"]);
     assert_eq!(code, 0, "{out}");
     assert!(!out.contains("load_per_cpu"), "{out}");
     assert!(
         out.lines()
-            .any(|l| l.starts_with("✓ limits mini — cpu idle 43% (min 15%) · mem")),
+            .any(|l| l.starts_with("✓ limits host_a — cpu idle 43% (min 15%) · mem")),
         "{out}"
     );
 }
@@ -713,7 +713,7 @@ fn the_worktrees_rows_check_each_configured_root_and_name_why_one_fails() {
     let (a, b) = (d.join("root-a"), d.join("root-b"));
     std::fs::create_dir_all(&a).unwrap();
     let text = std::fs::read_to_string(&c.config).unwrap();
-    let hosts = format!("\n[hosts.mini]\nroots = [\"{}\", \"{}\"]\n", a.display(), b.display());
+    let hosts = format!("\n[hosts.host_a]\nroots = [\"{}\", \"{}\"]\n", a.display(), b.display());
     std::fs::write(&c.config, text + &hosts).unwrap();
     let (_, out) = run(&c, &good(), &["doctor"]);
     let rows: Vec<&str> = out.lines().filter(|l| l.contains(" worktrees — ")).collect();

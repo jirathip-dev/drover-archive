@@ -113,12 +113,12 @@ fn a_review_spawn_in_a_narrow_clone_starts_from_the_pushed_issue_branch() {
 fn a_lane_moved_off_a_host_respawns_from_its_pushed_head_in_a_narrow_clone() {
     let r = repo(
         "narrow-move",
-        "\n[hosts.mini]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n",
+        "\n[hosts.host_a]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n",
     );
     let st = r.c.state.parent().unwrap();
     std::fs::create_dir_all(st).unwrap();
     let cache = json!({
-        "mini": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
+        "host_a": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
         "bazzite": {"tags": ["os:linux"], "home": "/home/me", "probed": NOW, "seen": NOW, "up": true},
     });
     std::fs::write(st.join("hosts.json"), cache.to_string()).unwrap();
@@ -134,7 +134,7 @@ fn a_lane_moved_off_a_host_respawns_from_its_pushed_head_in_a_narrow_clone() {
         f: &f,
         hosts: vec![("bazzite", &bazzite)],
     };
-    let args = ["spawn", "sendmeter", "12", "impl", "--host", "mini", "--supersede"];
+    let args = ["spawn", "sendmeter", "12", "impl", "--host", "host_a", "--supersede"];
     let (code, out) = run(&r.c, &Git(&o, &f, dirs(&r)), &args);
     assert_eq!(code, 0, "{out} {:#?}", f.calls.borrow());
     let wt = r.c.worktrees.join("sendmeter/issue-12");

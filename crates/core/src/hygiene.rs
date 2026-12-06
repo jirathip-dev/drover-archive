@@ -1,4 +1,4 @@
-use crate::config::Config;
+use crate::config::{Config, Mirror};
 use crate::events::Json;
 use crate::runner::{ok, Runner};
 use crate::Ctx;
@@ -510,23 +510,17 @@ pub fn check(
     let lane = crate::config::env("DROVER_LANE");
     let fleet = fleet.or_else(|| lane.as_deref()?.split(':').next());
     let own = cfg.as_ref().zip(fleet).and_then(|(c, n)| Some((c, n, c.fleet.get(n)?)));
-    if let Some((_, n, f)) = own.filter(|(c, n, _)| !public(ctx, Some(r), c, n)) {
+    let mirror = own.and_then(|(_, _, f)| f.mirror.iter().find(|m| m.public));
+    if let Some((_, n, f)) = own.filter(|(c, n, _)| mirror.is_none() && !public(ctx, Some(r), c, n)) {
         writeln!(out, "{} ({n}) is private: nothing to check", f.repo)?;
         return Ok(0);
     }
-    let list = |l: &str| {
-        l.lines()
-            .map(str::trim)
-            .filter(|n| !n.is_empty())
-            .map(String::from)
-            .collect::<Vec<_>>()
-    };
     let names = crate::config::env(NAMES_ENV)
         .map(|v| list(&v))
         .filter(|v| !v.is_empty())
         .or_else(|| own.map(|(_, _, f)| list(&f.private_names.join("\n"))))
         .unwrap_or_default();
-    if names.is_empty() {
+    if names.is_empty() && mirror.is_none() {
         writeln!(
             out,
             "list-missing: no private-names list for a public repo: set ${NAMES_ENV} (CI) or [fleet.<n>] private_names"
@@ -551,6 +545,7 @@ pub fn check(
         let text = std::fs::read_to_string(b).map_err(|e| anyhow::anyhow!("{}: {e}", b.display()))?;
         rows.extend((text.lines().zip(1..)).filter_map(|(l, n)| Some(format!("{} at PR body:{n}", find(l)?))));
     }
+    rows.extend(mirrored(ctx, r, own.zip(mirror), base)?);
     for row in &rows {
         writeln!(out, "{row}")?;
     }
@@ -561,6 +556,45 @@ pub fn check(
         names.len()
     )?;
     Ok(i32::from(!rows.is_empty()))
+}
+
+fn list(l: &str) -> Vec<String> {
+    l.lines()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+type Own<'a> = (&'a Config, &'a str, &'a crate::config::Fleet);
+
+fn mirrored(ctx: &Ctx, r: &dyn Runner, at: Option<(Own, &Mirror)>, base: Option<&str>) -> Result<Vec<String>> {
+    let Some(((cfg, name, f), m)) = at else {
+        return Ok(vec![]);
+    };
+    let Some(c) = patterns(ctx, cfg, name) else {
+        return Ok(vec![]);
+    };
+    let base = base.map_or_else(|| format!("origin/{}", f.integration), String::from);
+    let range = format!("{base}...HEAD");
+    let diff = ok(
+        r,
+        "git",
+        &["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", &range],
+    )?;
+    let log = ok(r, "git", &["log", &format!("{base}..HEAD")])?;
+    let repo = format!("mirror {}", m.name);
+    let all = hits(&log, |l| c.find(l)).into_iter().chain(hits(&diff, |l| c.find(l)));
+    Ok(all
+        .map(|(s, at, p)| {
+            let at = if at == "message" {
+                format!("commit {s:.7} message")
+            } else {
+                at
+            };
+            why(&repo, &at, &p)
+        })
+        .collect())
 }
 
 /// `drover hygiene push`: fleet `name`'s `private_names` as its public repo's [`NAMES_SECRET`], sent on stdin, never printed.

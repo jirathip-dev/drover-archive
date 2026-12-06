@@ -54,13 +54,13 @@ fn live_fleet() -> (drover::Ctx, Offline, &'static FakeShed) {
              [fleet.{f}.role.impl]\nharness = \"claude\"\n[fleet.{f}.role.rev]\nharness = \"claude\"\n"
         );
     }
-    cfg += "\n[hosts.mini]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n";
+    cfg += "\n[hosts.host_a]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n";
     let c = ctx(&tmpdir("perf-fleet"), &cfg);
     let sh = shed();
     sh.attach(&c);
     let st = c.state.parent().unwrap();
     std::fs::create_dir_all(st).unwrap();
-    let seen = json!({"mini": {"home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
+    let seen = json!({"host_a": {"home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
                       "bazzite": {"home": "/home/me", "probed": NOW - 7_200, "seen": NOW - 7_200, "up": false}});
     std::fs::write(st.join("hosts.json"), seen.to_string()).unwrap();
     let ev = |ts, f: &str, n: Option<u64>, kind, d| serde_json::to_string(&Event::new(ts, f, n, kind, d)).unwrap();

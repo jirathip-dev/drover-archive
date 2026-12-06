@@ -504,15 +504,53 @@ fn leak(
         Err(GitError::Failed { stderr_tail, .. }) => bail!("leak check: {stderr_tail}"),
         Err(e) => return Err(e.into()),
     };
-    let hit = crate::hygiene::hits(&text, |l| check.find(l)).into_iter().next();
-    Ok(hit.map(|(sha, at, p)| {
+    let mut files = BTreeMap::new();
+    for (sha, at, p) in crate::hygiene::hits(&text, |l| check.find(l)) {
+        if at != "message"
+            && !at_head(
+                &mut |rev, path| file_lines(r, home, &mut files, (rev, path), limit),
+                &new,
+                (&sha, &at),
+            )
+        {
+            continue;
+        }
         let at = if at == "message" || check.find(&at).is_none() {
             at
         } else {
             "a file".into()
         };
-        (sha, at, p)
-    }))
+        return Ok(Some((sha, at, p)));
+    }
+    Ok(None)
+}
+
+type Files = BTreeMap<(String, String), Option<String>>;
+
+fn file_lines(
+    r: &dyn Runner,
+    home: &Home,
+    files: &mut Files,
+    (rev, path): (&str, &str),
+    limit: Duration,
+) -> Vec<String> {
+    let key = (rev.to_string(), path.to_string());
+    let text = files
+        .entry(key)
+        .or_insert_with(|| git::file_at(r, &home.dir, (rev, path), limit));
+    text.as_deref()
+        .map_or_else(Vec::new, |t| t.lines().map(String::from).collect())
+}
+
+fn at_head(file: &mut dyn FnMut(&str, &str) -> Vec<String>, heads: &[&str], (sha, at): (&str, &str)) -> bool {
+    let Some((path, n)) = at.rsplit_once(':') else {
+        return false;
+    };
+    let n = n.parse::<usize>().unwrap_or_default().saturating_sub(1);
+    let Some(line) = file(sha, path).into_iter().nth(n) else {
+        return false;
+    };
+    heads.iter().any(|head| file(head, path).contains(&line))
 }
 
 fn row(r: &dyn Runner, home: &Home, (name, ours): (&str, &str), theirs: Option<&str>) -> Value {

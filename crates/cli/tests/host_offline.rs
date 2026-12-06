@@ -9,12 +9,12 @@ const WT: &str = "/home/me/.herdr/worktrees/sendmeter/issue-12";
 
 fn setup(name: &str) -> (drover::Ctx, FakeShed) {
     let base = CONFIG.replace("harness  =  \"claude\"", "harness = \"claude\"");
-    let toml = format!("{base}\n[hosts.mini]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n");
+    let toml = format!("{base}\n[hosts.host_a]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n");
     let c = ctx(&tmpdir(name), &toml);
     let st = c.state.parent().unwrap();
     std::fs::create_dir_all(st).unwrap();
     let cache = json!({
-        "mini": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
+        "host_a": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
         "bazzite": {"tags": ["os:linux"], "home": "/home/me", "probed": NOW, "seen": NOW, "up": true},
     });
     std::fs::write(st.join("hosts.json"), cache.to_string()).unwrap();
@@ -64,7 +64,7 @@ fn an_unreachable_host_refuses_only_its_own_spawns() {
     let (code, out) = run(&c, &r, &["spawn", "sendmeter", "13", "impl", "--host", "bazzite"]);
     assert_eq!(code, 3, "{out}");
     assert!(out.contains("REFUSED HOST_OFFLINE: bazzite: unreachable"), "{out}");
-    let (code, out) = run(&c, &r, &["spawn", "sendmeter", "14", "impl", "--host", "mini"]);
+    let (code, out) = run(&c, &r, &["spawn", "sendmeter", "14", "impl", "--host", "host_a"]);
     assert_eq!(code, 0, "{out} {:?}", r.calls.borrow());
     assert!(sh.has("sendmeter-impl-14"), "{:?}", sh.methods());
     remote_spawn(&c);
@@ -79,7 +79,7 @@ fn a_logged_lane_on_the_down_host_still_blocks_a_duplicate() {
     let (c, sh) = setup("offline-dup");
     remote_spawn(&c);
     let r = mini_only();
-    let (code, out) = run(&c, &r, &["spawn", "sendmeter", "12", "impl", "--host", "mini"]);
+    let (code, out) = run(&c, &r, &["spawn", "sendmeter", "12", "impl", "--host", "host_a"]);
     assert_eq!(code, 3, "{out}");
     assert!(out.contains("REFUSED LANE_LIVE: unfinished impl lane"), "{out}");
     assert!(sh.lock().terms.is_empty(), "{:?}", sh.methods());
@@ -132,7 +132,7 @@ fn a_pane_a_supersede_left_on_a_down_host_is_killed_once_it_is_back() {
     let (c, sh) = setup("offline-supersede");
     remote_spawn(&c);
     let r = mini_only();
-    let args = ["spawn", "sendmeter", "12", "impl", "--supersede", "--host", "mini"];
+    let args = ["spawn", "sendmeter", "12", "impl", "--supersede", "--host", "host_a"];
     let (code, out) = run(&c, &r, &args);
     assert_eq!(code, 0, "{out} {:?}", r.calls.borrow());
     let s = kinds(&c, "supersede").pop().unwrap();
@@ -178,7 +178,7 @@ fn kill_and_close_take_a_host_when_names_collide() {
         json!({"role": "impl", "agent": "sendmeter-impl-12"}),
     );
     let d = json!({"role": "impl", "agent": IMPL, "harness": "claude", "pane": IMPL, "workspace": "",
-                   "worktree": "/x", "branch": "issue-12", "host": "mini"});
+                   "worktree": "/x", "branch": "issue-12", "host": "host_a"});
     ev(&c, NOW - 400, "spawn", d);
     sh.lane(IMPL, "working", "/x");
     let (f, bazzite) = (Fake::default(), FakeShed::new());
@@ -195,7 +195,7 @@ fn kill_and_close_take_a_host_when_names_collide() {
     assert_eq!(bazzite.all("kill").len(), 2, "{:?}", bazzite.methods());
     assert!(!sh.called("kill", IMPL), "{:?}", sh.methods());
     assert_eq!(kinds(&c, "stale-pane-killed").len(), 1);
-    assert!(kinds(&c, "lane-killed").is_empty(), "mini's lane lives on");
+    assert!(kinds(&c, "lane-killed").is_empty(), "host_a's lane lives on");
     let (code, out) = run(&c, &r, &["kill", "sendmeter-impl-12", "--host", "bazzite", "--yes"]);
     assert_eq!(code, 3, "killed once: {out}");
     assert!(out.contains("NO_SUCH_AGENT"), "{out}");
@@ -246,7 +246,7 @@ fn a_host_offline_15_min_gets_its_lanes_restarted_on_the_main_host() {
     std::fs::write(&c.config, toml + &sink).unwrap();
     let hosts = |up: bool| {
         let cache = json!({
-            "mini": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
+            "host_a": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
             "bazzite": {"tags": ["os:linux"], "home": "/home/me", "probed": NOW, "seen": if up { NOW } else { NOW - 901 }, "up": up},
         });
         std::fs::write(st.join("hosts.json"), cache.to_string()).unwrap();
@@ -310,7 +310,7 @@ fn a_host_offline_15_min_gets_its_lanes_restarted_on_the_main_host() {
             .unwrap();
         assert_eq!(
             (sp.str("host"), sp.str("role")),
-            (Some("mini"), Some("impl")),
+            (Some("host_a"), Some("impl")),
             "#{n}: {out}"
         );
         assert!(sh.has(&format!("sendmeter-impl-{n}")), "{:?}", sh.methods());
@@ -797,7 +797,7 @@ fn hosts_refresh_prints_an_offline_hosts_probe_exit_code_and_stderr() {
 fn a_loaded_host_whose_frames_turned_late_keeps_its_lanes() {
     let (c, _sh) = setup("offline-loaded");
     let cache = json!({
-        "mini": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
+        "host_a": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
         "bazzite": {"tags": ["os:linux"], "home": "/home/me", "probed": NOW, "seen": NOW - 3600, "up": false},
     });
     std::fs::write(c.state.parent().unwrap().join("hosts.json"), cache.to_string()).unwrap();

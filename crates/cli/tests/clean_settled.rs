@@ -82,7 +82,7 @@ fn a_dry_run_over_2000_merged_lanes_works_only_the_100_not_settled_and_status_dr
 fn an_off_root_lane_is_settled_once_listed_under_its_orphan_root_and_removed_with_orphans() {
     let d = tmpdir("clean-orphan-root");
     let root = d.join("worktrees");
-    let toml = format!("{CONFIG}\n[hosts.mini]\nroots = [\"{}\"]\n", root.display());
+    let toml = format!("{CONFIG}\n[hosts.host_a]\nroots = [\"{}\"]\n", root.display());
     let c = ctx(&d, &toml);
     let sh = FakeShed::new();
     sh.attach(&c);
@@ -144,7 +144,7 @@ fn an_off_root_lane_is_settled_once_listed_under_its_orphan_root_and_removed_wit
 #[test]
 fn a_host_off_and_down_is_one_summary_line_and_no_ssh_call() {
     let d = tmpdir("clean-host-off");
-    let toml = format!("{CONFIG}\n[hosts.mini]\n\n[hosts.boat3]\nmachine = \"boat3\"\nenabled = false\n");
+    let toml = format!("{CONFIG}\n[hosts.host_a]\n\n[hosts.boat3]\nmachine = \"boat3\"\nenabled = false\n");
     let c = ctx(&d, &toml);
     let sh = FakeShed::new();
     sh.attach(&c);

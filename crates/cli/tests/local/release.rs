@@ -58,7 +58,7 @@ fn bin(d: &Path) -> PathBuf {
 struct Rel<'a> {
     fake: &'a Fake,
     bin: PathBuf,
-    mini: PathBuf,
+    host_a: PathBuf,
     argvs: Mutex<Vec<String>>,
     detached: Mutex<Vec<Vec<String>>>,
 }
@@ -68,7 +68,7 @@ impl<'a> Rel<'a> {
         Rel {
             fake,
             bin: d.join("bin"),
-            mini: d.to_path_buf(),
+            host_a: d.to_path_buf(),
             argvs: Mutex::default(),
             detached: Mutex::default(),
         }
@@ -86,7 +86,7 @@ impl<'a> Rel<'a> {
         piped(
             c.args(args)
                 .env("PATH", &self.bin)
-                .env("MINI_HOME", &self.mini)
+                .env("MINI_HOME", &self.host_a)
                 .env("GIT_TERMINAL_PROMPT", "0")
                 .env("GIT_CONFIG_NOSYSTEM", "1"),
             input,
@@ -156,7 +156,7 @@ fn world(name: &str, keys: &str, tail: &str) -> World {
         d.join("adm"),
     );
     seed(&d, (&origin, &local), &[("README", "drover\n")], true);
-    let tail = format!("{tail}\n[hosts.mini]\ntags = [\"mac\"]\n");
+    let tail = format!("{tail}\n[hosts.host_a]\ntags = [\"mac\"]\n");
     let mut c = ctx(&d.join("drover"), &config(&local, &forge, keys, &tail));
     c.now = drover::clock::wall();
     let stub = d.join("hold/drover");
@@ -355,7 +355,7 @@ fn a_merge_into_staging_publishes_its_release_and_both_hosts_self_update_from_it
         return;
     }
 
-    let (c, live) = live_host(&w, "mini");
+    let (c, live) = live_host(&w, "host_a");
     let hf = host_fake(&live);
     let hr = Rel::new(&hf, &w.d);
     let (code, out) = run(&c, &hr, &["self-update"]);
@@ -378,7 +378,7 @@ fn a_merge_into_staging_publishes_its_release_and_both_hosts_self_update_from_it
         &w.d,
         &["clone", "-q", &w.forge.to_string_lossy(), &air_local.to_string_lossy()],
     );
-    let keys = "forge_url = \"ssh://mini/~/forge/herdsman.git\"";
+    let keys = "forge_url = \"ssh://host_a/~/forge/herdsman.git\"";
     let text = config(&air_local, &air.join("forge/herdsman.git"), keys, "");
     let mut ac = ctx(&air.join("drover"), &text);
     ac.now = w.c.now;
@@ -395,8 +395,8 @@ fn a_merge_into_staging_publishes_its_release_and_both_hosts_self_update_from_it
     assert_eq!(says(&alive), format!("drover 0.1.0 ({sha})"));
     let ssh = std::fs::read_to_string(w.d.join("ssh.log")).unwrap();
     let at = format!("forge/releases/{FLEET}/{tag}");
-    assert!(ssh.contains(&format!("mini -- 'cat' '{at}/SHA256SUMS'")), "{ssh}");
-    assert!(ssh.contains(&format!("mini -- 'cat' '{at}/{ASSET}'")), "{ssh}");
+    assert!(ssh.contains(&format!("host_a -- 'cat' '{at}/SHA256SUMS'")), "{ssh}");
+    assert!(ssh.contains(&format!("host_a -- 'cat' '{at}/{ASSET}'")), "{ssh}");
     assert!(!air.join("forge").exists(), "nothing of the forge on the Air");
 }
 
@@ -426,7 +426,7 @@ fn a_failing_sign_step_publishes_nothing_and_self_update_waiting_names_it() {
     assert!(kinds(&w.c, "release-published").is_empty());
     no_secret_anywhere(&w, &r);
 
-    let (c, live) = live_host(&w, "mini");
+    let (c, live) = live_host(&w, "host_a");
     let hf = host_fake(&live);
     let hr = Rel::new(&hf, &w.d);
     let (code, out) = run(&c, &hr, &["self-update"]);
@@ -540,7 +540,7 @@ fn mirror_mode_builds_nothing_and_main_s_tag_reaches_the_mirror() {
     assert!(!w.d.join("forge/releases").exists(), "nothing published here");
     assert!(!r.calls().iter().any(|a| a.contains("dist/")), "nothing built");
 
-    let (c, live) = live_host(&w, "mini");
+    let (c, live) = live_host(&w, "host_a");
     let hf = host_fake(&live);
     let hr = Rel::new(&hf, &w.d);
     let (code, out) = run(&c, &hr, &["self-update"]);

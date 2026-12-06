@@ -7,7 +7,7 @@ const ADDR: &str = "127.0.0.1:7777";
 const T: u64 = 1_000_000;
 
 fn config() -> String {
-    format!("{CONFIG}\n[hosts.mini]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n\n[[setup]]\nname = \"claude B\"\ncmd = \"claude /login\"\nenv = {{CLAUDE_CONFIG_DIR = \"~/accounts/B\"}}\n")
+    format!("{CONFIG}\n[hosts.host_a]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n\n[[setup]]\nname = \"claude B\"\ncmd = \"claude /login\"\nenv = {{CLAUDE_CONFIG_DIR = \"~/accounts/B\"}}\n")
 }
 
 fn log(c: &drover::Ctx) -> String {
@@ -43,7 +43,7 @@ fn only_configured_names_run_and_a_remote_terminal_runs_there() {
         ["cd; CLAUDE_CONFIG_DIR=~/'accounts/B' claude /login; exit\r"]
     );
     assert!(here.methods().is_empty(), "nothing on this host: {:?}", here.methods());
-    assert!(run(&c, &r, &["setup", "mini", "gh"]).1.contains("drover-setup-gh"));
+    assert!(run(&c, &r, &["setup", "host_a", "gh"]).1.contains("drover-setup-gh"));
     assert_eq!(
         here.sent("drover-setup-gh"),
         ["cd; gh auth login; exit\r"],

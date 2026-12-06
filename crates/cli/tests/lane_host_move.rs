@@ -6,16 +6,16 @@ use serde_json::json;
 const LANE: &str = "sendmeter-impl-12";
 
 fn moved(name: &str, spawn_on_air: bool) -> (drover::Ctx, FakeShed, FakeShed) {
-    let (mini, air) = (FakeShed::new(), FakeShed::new());
-    let hosts = "[hosts.mini]\n\n[hosts.air]\nmachine = \"air\"\n";
-    let c = ctx(&tmpdir(name), &mini.config(&format!("{CONFIG}\n{hosts}")));
+    let (host_a, air) = (FakeShed::new(), FakeShed::new());
+    let hosts = "[hosts.host_a]\n\n[hosts.air]\nmachine = \"air\"\n";
+    let c = ctx(&tmpdir(name), &host_a.config(&format!("{CONFIG}\n{hosts}")));
     let mut d = json!({"role": "impl", "agent": LANE, "harness": "claude", "pane": LANE, "runtime": "shed"});
     if spawn_on_air {
         d["host"] = json!("air");
         d["machine"] = json!("air");
     }
     append(&c.state, &Event::new(c.now - 500, "sendmeter", Some(12), "spawn", d)).unwrap();
-    (c, mini, air)
+    (c, host_a, air)
 }
 
 fn crashed(sh: &FakeShed) {
@@ -26,13 +26,13 @@ fn crashed(sh: &FakeShed) {
     });
 }
 
-fn sweep(c: &drover::Ctx, mini: &FakeShed, air: &FakeShed, times: u64) {
+fn sweep(c: &drover::Ctx, host_a: &FakeShed, air: &FakeShed, times: u64) {
     let f = Fake::default();
     let over = OverSsh {
         f: &f,
         hosts: vec![("air", air)],
     };
-    let r = drover::shed::With(&over, mini.shed());
+    let r = drover::shed::With(&over, host_a.shed());
     for i in 0..times {
         let c = drover::Ctx {
             now: c.now + i * 60,
@@ -50,25 +50,25 @@ fn states(c: &drover::Ctx) -> Vec<Event> {
 
 #[test]
 fn an_exited_terminal_on_the_old_host_is_ignored_and_removed() {
-    let (c, mini, air) = moved("host-move-exited", true);
-    crashed(&mini);
+    let (c, host_a, air) = moved("host-move-exited", true);
+    crashed(&host_a);
     air.lane(LANE, "hibernated", "/w/issue-12");
-    sweep(&c, &mini, &air, 2);
+    sweep(&c, &host_a, &air, 2);
     let rows = states(&c);
     assert!(rows.iter().all(|e| e.str("state") != Some("gone")), "{rows:?}");
     assert!(rows.len() <= 1, "{rows:?}");
-    assert!(!mini.has(LANE), "the old host's exited terminal is removed");
+    assert!(!host_a.has(LANE), "the old host's exited terminal is removed");
     assert!(air.has(LANE), "the spawn host's running one stays");
 }
 
 #[test]
 fn a_running_terminal_on_the_old_host_is_never_removed() {
-    let (c, mini, air) = moved("host-move-running", true);
-    mini.lane(LANE, "working", "/w/issue-12");
+    let (c, host_a, air) = moved("host-move-running", true);
+    host_a.lane(LANE, "working", "/w/issue-12");
     air.lane(LANE, "hibernated", "/w/issue-12");
-    sweep(&c, &mini, &air, 2);
-    assert!(mini.has(LANE) && air.has(LANE));
-    assert!(!mini.methods().contains(&"rm".to_string()), "{:?}", mini.methods());
+    sweep(&c, &host_a, &air, 2);
+    assert!(host_a.has(LANE) && air.has(LANE));
+    assert!(!host_a.methods().contains(&"rm".to_string()), "{:?}", host_a.methods());
     let rows = states(&c);
     assert_eq!(
         rows.iter().map(|e| e.str("state")).collect::<Vec<_>>(),
@@ -79,8 +79,8 @@ fn a_running_terminal_on_the_old_host_is_never_removed() {
 
 #[test]
 fn the_old_hosts_exit_events_stamp_nothing() {
-    let (c, mini, _) = moved("host-move-stream", true);
-    mini.lock().events.push(json!({"seq": 1, "name": LANE,
+    let (c, host_a, _) = moved("host-move-stream", true);
+    host_a.lock().events.push(json!({"seq": 1, "name": LANE,
         "labels": {"fleet": "sendmeter", "issue": "12", "role": "impl", "harness": "claude"},
         "event": "exited", "code": 1}));
     let cfg = drover::config::Config::load(&c.config).unwrap();
@@ -90,9 +90,9 @@ fn the_old_hosts_exit_events_stamp_nothing() {
 
 #[test]
 fn the_spawn_hosts_exit_still_records_gone_with_its_cause() {
-    let (c, mini, air) = moved("host-move-same", false);
-    crashed(&mini);
-    sweep(&c, &mini, &air, 2);
+    let (c, host_a, air) = moved("host-move-same", false);
+    crashed(&host_a);
+    sweep(&c, &host_a, &air, 2);
     let rows = states(&c);
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(
@@ -103,5 +103,5 @@ fn the_spawn_hosts_exit_still_records_gone_with_its_cause() {
             Some("acp: the agent closed its stdout")
         )
     );
-    assert!(mini.has(LANE), "the spawn host's own exited terminal stays");
+    assert!(host_a.has(LANE), "the spawn host's own exited terminal stays");
 }

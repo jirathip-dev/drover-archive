@@ -1031,7 +1031,7 @@ fn a_failed_removal_never_suggests_a_clean_lane_that_refuses_the_lane() {
     std::fs::create_dir_all(root.join("sendmeter")).unwrap();
     let c = ctx(
         &d,
-        &format!("{CONFIG}\n[hosts.mini]\nroots = [\"{}\"]\n", root.display()),
+        &format!("{CONFIG}\n[hosts.host_a]\nroots = [\"{}\"]\n", root.display()),
     );
     let _sh = shed(&c, &[]);
     let wt = merged_lane(&c, 18, &d.join("old/sendmeter/issue-18"));
