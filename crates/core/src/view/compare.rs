@@ -101,13 +101,19 @@ fn differ(working: &Rows, live: &Rows) -> Vec<(String, u64, String, String)> {
         .collect()
 }
 
-/// Drive's scan, run again on the live view: today's rows, and one `view-disagree` per issue and pair of lines that differ; remove-by: 2026-12-13.
-pub fn compare(ctx: &Ctx, cfg: &Config, ours: Rows, live: impl FnOnce() -> Result<Rows>) -> Rows {
+/// Drive's scan, run again on the live view (`None`: nothing to compare) at most once a `view_compare_secs` a fleet: today's rows, and one `view-disagree` per issue and pair of lines that differ; remove-by: 2026-12-13.
+pub fn compare(ctx: &Ctx, cfg: &Config, fleet: &str, ours: Rows, live: impl FnOnce() -> Result<Option<Rows>>) -> Rows {
+    let (key, every) = (format!("view-compare-{fleet}"), cfg.limits.view_compare_secs);
+    if crate::timer::recent(ctx, &key, every) {
+        return ours;
+    }
     let theirs = {
         let _live = super::live();
         live()
     };
-    for (fleet, n, l, w) in theirs.map(|t| differ(&ours, &t)).unwrap_or_default() {
+    let Ok(Some(theirs)) = theirs else { return ours };
+    crate::timer::due(ctx, &key, every).ok();
+    for (fleet, n, l, w) in differ(&ours, &theirs) {
         let id = format!("view-disagree {fleet}#{n}: {l} | {w}");
         let ev = Event::new(
             ctx.now,
@@ -137,16 +143,12 @@ pub(crate) fn drive(
     let tape = Tape::record(seen);
     let ours = crate::waiting::scan(ctx, cfg, &tape, ev, agents, true, Some(fleet));
     let replay = tape.replay();
-    let live = {
-        let _live = super::live();
-        crate::events::working(&ctx.state)
-    };
-    let Ok(live) = live else { return ours };
-    if live.iter().any(|e| e.seq > upto) || live.iter().map(|e| e.seq).eq(ev.iter().map(|e| e.seq)) {
-        return ours;
-    }
-    compare(ctx, cfg, ours, || {
-        Ok(crate::waiting::scan(
+    compare(ctx, cfg, fleet, ours, || {
+        let live = crate::events::working(&ctx.state)?;
+        if live.iter().any(|e| e.seq > upto) || live.iter().map(|e| e.seq).eq(ev.iter().map(|e| e.seq)) {
+            return Ok(None);
+        }
+        Ok(Some(crate::waiting::scan(
             ctx,
             cfg,
             &replay,
@@ -154,7 +156,7 @@ pub(crate) fn drive(
             agents,
             true,
             Some(fleet),
-        ))
+        )))
     })
 }
 

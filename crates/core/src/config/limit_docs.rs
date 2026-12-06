@@ -217,6 +217,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "a fleet with an open issue, no new event, no PR or CI change and nothing due still gets a full pass after 75% to 100% of this, fixed by its name (a fleet with none waits for a change); `0`: every tick passes; at most `slow_secs` is used",
     ),
     (
+        "view_compare_secs",
+        "a fleet's drive pass checks its view against the live one (`view-disagree`) at most once in this many seconds; `0`: every pass",
+    ),
+    (
         "drive_concurrency",
         "at most this many fleets' scheduled drive passes run at once on a host; the rest wait up to `pass_max_secs` for one, then leave for the next tick (`0`: no cap)",
     ),

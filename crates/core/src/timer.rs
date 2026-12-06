@@ -728,13 +728,17 @@ pub fn services(ctx: &Ctx, cfg: &Config, r: &dyn Runner, board: Option<String>) 
 
 /// Whether `<state dir>/<key>.at` is `every` seconds old or missing; a due run stamps it now.
 pub fn due(ctx: &Ctx, key: &str, every: u64) -> Result<bool> {
-    let at = ctx.state.with_file_name(format!("{key}.at"));
-    let last = std::fs::read_to_string(&at)
-        .ok()
-        .and_then(|t| t.trim().parse::<u64>().ok());
-    if last.is_some_and(|t| ctx.now < t + every) {
+    if recent(ctx, key, every) {
         return Ok(false);
     }
-    std::fs::write(&at, ctx.now.to_string())?;
+    std::fs::write(ctx.state.with_file_name(format!("{key}.at")), ctx.now.to_string())?;
     Ok(true)
+}
+
+/// Whether `<state dir>/<key>.at` was stamped under `every` seconds ago; reads only.
+pub fn recent(ctx: &Ctx, key: &str, every: u64) -> bool {
+    let last = std::fs::read_to_string(ctx.state.with_file_name(format!("{key}.at")))
+        .ok()
+        .and_then(|t| t.trim().parse::<u64>().ok());
+    last.is_some_and(|t| ctx.now < t.saturating_add(every))
 }
