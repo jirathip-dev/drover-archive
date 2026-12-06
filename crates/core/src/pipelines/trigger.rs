@@ -102,6 +102,9 @@ pub fn pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet:
     schedule(ctx, (r, &home), out, f, &loaded)?;
     stale(ctx, (r, &home), out, fleet)?;
     approvals(ctx, out, fleet)?;
+    for (run, why) in runs::release(ctx, fleet, cfg.limits.start_hold_hours.saturating_mul(3600))? {
+        writeln!(out, "{}: held run queued again ({why})", super::label(&run))?;
+    }
     start(ctx, cfg, r, out, f, &loaded)
 }
 
@@ -243,7 +246,7 @@ fn stale(ctx: &Ctx, (r, home): (&dyn Runner, &Path), out: &mut dyn Write, fleet:
             pid => !crate::drive::alive(r, &pid.to_string(), age),
         };
         if gone && runs::requeue(ctx, c.id, (&host, c.pid))? {
-            super::drop_checkout(r, home, &super::scratch(ctx, &c));
+            super::checkout::drop_dead(ctx, r, home, &c);
             let why = match c.pid {
                 0 => format!("its run did not start in {START_SECS} s"),
                 p => format!("its run (pid {p}) is gone"),

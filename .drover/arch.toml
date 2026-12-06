@@ -495,3 +495,15 @@ paths = [
     "crates/server/src/**",
 ]
 reason = "#1940: a pass, a check and the server read the working set or the live view, never the whole live log"
+
+[[ban]]
+pattern = "worktree_add_detached"
+paths = ["crates/*/src/**"]
+except = ["crates/core/src/pipelines/checkout.rs", "crates/core/src/forge/git.rs"]
+reason = "#2444: a check's checkout is made, verified and removed by pipelines::checkout, by the run that owns it"
+
+[[ban]]
+pattern = "\"--shared\""
+paths = ["crates/*/src/**"]
+except = ["crates/core/src/pipelines/place.rs"]
+reason = "#2444: pipelines::place is the one door to a build machine; it maps runners' exit to an Outcome"

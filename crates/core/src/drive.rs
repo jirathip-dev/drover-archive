@@ -1890,11 +1890,12 @@ fn starts(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &
         let design = n.parse().ok().and_then(|n| queue::wants_design(&events, fleet, n));
         let f = cfg.fleet(fleet)?;
         let own = n.parse().ok().and_then(|n| crate::jobs::role(&events, fleet, n));
+        let review = again && n.parse().is_ok_and(|n| crate::pending::unreviewed(&events, fleet, n));
         let c = [
             "spawn",
             fleet,
             &n,
-            design.or(own).unwrap_or(f.flow().start()),
+            design.or(own).unwrap_or(if review { "rev" } else { f.flow().start() }),
             "--supersede",
         ];
         let code = match act(

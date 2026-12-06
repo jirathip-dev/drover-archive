@@ -76,6 +76,13 @@ fn drain(s: &mut TcpStream, ms: u64) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+fn status(s: &mut TcpStream) -> String {
+    s.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(&*s), &mut line).unwrap();
+    line
+}
+
 #[test]
 fn live_pushes_one_frag_per_changed_section() {
     let (c, addr, _sh) = live_server("live");
@@ -147,21 +154,20 @@ fn live_pushes_one_frag_per_changed_section() {
 fn live_caps_clients_and_checks_host() {
     let (_c, addr, _sh) = live_server("cap");
     let mut foreign = subscribe(addr, "evil.example");
-    assert!(drain(&mut foreign, 500).starts_with("HTTP/1.1 403 "));
+    assert!(status(&mut foreign).starts_with("HTTP/1.1 403 "));
     let mut held: Vec<TcpStream> = (0..8).map(|_| subscribe(addr, &addr.to_string())).collect();
     for s in &mut held {
-        assert!(drain(s, 300).starts_with("HTTP/1.1 200 OK"));
+        assert!(status(s).starts_with("HTTP/1.1 200 OK"));
     }
     let mut ninth = subscribe(addr, &addr.to_string());
     assert!(
-        drain(&mut ninth, 500).starts_with("HTTP/1.1 200 OK"),
+        status(&mut ninth).starts_with("HTTP/1.1 200 OK"),
         "#893: the 9th client closes the oldest"
     );
     drop(held);
-    std::thread::sleep(Duration::from_millis(1_500));
     let mut again = subscribe(addr, &addr.to_string());
     assert!(
-        drain(&mut again, 300).starts_with("HTTP/1.1 200 OK"),
+        status(&mut again).starts_with("HTTP/1.1 200 OK"),
         "closed clients free their slots"
     );
     let get = |path: &str| {

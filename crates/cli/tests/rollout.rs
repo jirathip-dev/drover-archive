@@ -436,3 +436,26 @@ fn an_open_rollout_older_than_the_tail_stays_in_waiting() {
         "a fresh process reads the working set: {text}"
     );
 }
+
+#[test]
+fn a_rollout_with_no_fleet_toml_lines_posts_no_card_and_closes() {
+    let bodies = [
+        "## For humans\nx\n\n## Rollout\nIn each caller's ci.yml:\n```yaml\npermissions:\n  contents: read\nconcurrency:\n  group: ci\n```\n\n## Tests\nok\n",
+        "## For humans\nx\n\n## Rollout\nFleets that need lines: none\n\nOptional, to turn hotspots off:\n```toml\n[fleet.sendmeter.job.hotspots]\nevery = \"off\"\n```\n",
+    ];
+    for (i, body) in bodies.iter().enumerate() {
+        let b = FakeShed::new();
+        let c = setup(&format!("rollout-nolines-{i}"), &b);
+        merge(&c, &b, body);
+        assert!(kinds(&c, "config-propose").is_empty(), "{body}");
+        assert!(cards(&c).is_empty(), "{body}");
+        let done = kinds(&c, "rollout-done");
+        assert_eq!(done.len(), 1, "{body}");
+        assert_eq!(
+            (done[0].issue, done[0].str("reason")),
+            (Some(12), Some("no fleet.toml lines"))
+        );
+        let (text, _) = waiting(&c);
+        assert!(!text.contains("rollout"), "{text}");
+    }
+}

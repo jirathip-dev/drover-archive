@@ -1,3 +1,5 @@
+use super::checkout::Checkout;
+use super::place::{self, Exit, Infra, Outcome};
 use super::runs::{self, Run, StepRun};
 use super::spec::{Step, CHECK};
 use crate::config::{Config, Fleet};
@@ -43,10 +45,9 @@ enum End {
     Done,
     Stopped(u32, &'static str, String),
     Again(String),
+    Infra(String, String),
     Waits(String),
 }
-
-struct Ran(&'static str, String, Option<i32>);
 
 /// Run `id` of `fleet` once: a run another process holds, or one already finished or waiting, is left alone.
 pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, id): (&str, u64)) -> Result<i32> {
@@ -79,28 +80,19 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
     }
     let steps = runs::steps(ctx, id)?;
     super::cache::trim(ctx, cfg, r, out, false).ok();
-    let scratch = super::scratch(ctx, &run);
-    super::sweep(ctx, r, &home, &run, &dead);
-    let checkout = git::worktree_add_detached(r, &home, &scratch, &run.sha).or_else(|_| {
-        super::drop_checkout(r, &home, &scratch);
-        git::worktree_add_detached(r, &home, &scratch, &run.sha)
-    });
-    let end = match checkout {
-        Err(e) => {
-            let why = format!("checkout of {:.7} failed: {e:#}", run.sha);
-            match steps.iter().find(|s| s.state == "queued") {
-                Some(s) => {
-                    write_log(s, &format!("# drover {}: error ({why})\n", what(&run, &s.name)))?;
-                    runs::step(ctx, &run, s.idx, "error", None)?;
-                    runs::skip_rest(ctx, &run, s.idx)?;
-                    End::Stopped(s.idx, "error", why)
-                }
-                None => End::Stopped(0, "error", why),
+    let end = match Checkout::make(ctx, r, &home, &run, &dead) {
+        Err(why) => {
+            if let Some(s) = steps.iter().find(|s| s.state == "queued") {
+                write_log(s, &format!("# drover {}: infra ({why})\n", what(&run, &s.name)))?;
             }
+            End::Infra(super::host_for(ctx, cfg, &[]).map_or(host.clone(), |h| h.0), why)
         }
-        Ok(()) => each(ctx, cfg, r, out, f, (&run, &steps), (&scratch, &home, &host, me))?,
+        Ok(co) => {
+            let end = each(ctx, cfg, r, out, f, (&run, &steps), (&co, &home, &host, me));
+            co.remove(r);
+            end?
+        }
     };
-    super::drop_checkout(r, &home, &scratch);
     super::cache::trim(ctx, cfg, r, out, false).ok();
     report(ctx, cfg, (r, out), &run, (&host, me), end)
 }
@@ -125,6 +117,18 @@ fn report(
             writeln!(out, "{label}: queued again ({why})")?;
             return Ok(0);
         }
+        End::Infra(place, why) => {
+            let tries = cfg.limits.check_infra_tries;
+            match runs::infra(ctx, run, (host, me), &why, tries)? {
+                Some(false) => writeln!(out, "{label}: queued again, an infra try ({why})")?,
+                Some(true) => {
+                    writeln!(out, "{label}: held after {tries} infra tries ({why})")?;
+                    super::alerts::down(ctx, cfg, &place, run, &why)?;
+                }
+                None => writeln!(out, "{label}: infra, not kept (its run was replaced)")?,
+            }
+            return Ok(0);
+        }
         End::Done => ("success", last_why(ctx, run), None),
         End::Stopped(idx, state, why) => (state, why, Some(idx)),
     };
@@ -135,6 +139,9 @@ fn report(
     let now = runs::steps(ctx, run.id)?;
     let step = at.and_then(|i| now.iter().find(|s| s.idx == i)).or_else(|| now.last());
     let log = step.map_or_else(String::new, |s| s.log_path.clone());
+    if state == "error" && run.pipeline == CHECK {
+        super::alerts::error(ctx, cfg, r, run, &why)?;
+    }
     if super::release::publishes(cfg, run) {
         super::release::ended(ctx, cfg, r, out, run, (state, &why))?;
     } else if state != "success" && run.pipeline != CHECK {
@@ -187,7 +194,7 @@ fn each(
     out: &mut dyn Write,
     f: &Fleet,
     (run, steps): (&Run, &[StepRun]),
-    (dir, home, host, me): (&Path, &Path, &str, u32),
+    (co, home, host, me): (&Checkout, &Path, &str, u32),
 ) -> Result<End> {
     for s in steps.iter().filter(|s| s.state == "queued") {
         if let Some(end) = no_secrets(ctx, r, f, home, (run, s))? {
@@ -210,51 +217,66 @@ fn each(
                 s.spec.needs.join(", ")
             )));
         };
-        if !complete(r, dir, &run.sha) {
-            return Ok(End::Again(gone(run, &s.name)));
-        }
-        if !runs::step(ctx, run, s.idx, "running", None)? {
-            return Ok(End::Stopped(s.idx, "error", "its run was replaced".into()));
-        }
-        let Ran(state, why, code) = exec(ctx, cfg, r, f, (run, s), (dir, &name, machine.as_deref()))?;
-        let (state, why) = if state != "success" && !complete(r, dir, &run.sha) {
-            let why = gone(run, &s.name);
-            append(
-                Path::new(&s.log_path),
-                &format!("# drover {}: error ({why})", what(run, &s.name)),
-            )?;
-            ("queued", why)
-        } else {
-            (state, why)
-        };
-        if state == "queued" {
-            runs::step(ctx, run, s.idx, "queued", None)?;
-            return Ok(End::Again(why));
-        }
-        runs::step(ctx, run, s.idx, state, code)?;
-        if state != "success" && s.spec.optional {
-            writeln!(
-                out,
-                "{}: optional step {} {state} ({why}); the run goes on",
-                super::label(run),
-                s.name
-            )?;
-            continue;
-        }
-        if state != "success" {
-            runs::skip_rest(ctx, run, s.idx)?;
-            return Ok(End::Stopped(s.idx, state, why));
+        if let Some(end) = step(ctx, cfg, r, out, f, (run, s), (co, name, machine.as_deref()))? {
+            return Ok(end);
         }
     }
     Ok(End::Done)
 }
 
-fn complete(r: &dyn Runner, dir: &Path, sha: &str) -> bool {
-    dir.join(".git").exists() && git::rev_parse(r, dir, "HEAD").is_ok_and(|h| h.as_str().eq_ignore_ascii_case(sha))
-}
-
-fn gone(run: &Run, step: &str) -> String {
-    format!("checkout of {:.7} gone under step {step}: run again", run.sha)
+fn step(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    f: &Fleet,
+    (run, s): (&Run, &StepRun),
+    (co, name, machine): (&Checkout, String, Option<&str>),
+) -> Result<Option<End>> {
+    if !runs::step(ctx, run, s.idx, "running", None)? {
+        return Ok(Some(End::Stopped(s.idx, "error", "its run was replaced".into())));
+    }
+    let at = (co.dir.as_path(), name.as_str(), machine);
+    let outcome = place::run(r, co, s.timeouts > 0, || exec(ctx, cfg, r, f, (run, s), at));
+    let (state, why, code) = match outcome {
+        Err(why) => ("error", why, None),
+        Ok(Outcome::Green(ran)) => ("success", ran.why().to_string(), Some(0)),
+        Ok(Outcome::Red(ran)) => ("failure", ran.why().to_string(), Some(ran.code())),
+        Ok(Outcome::Infra(i)) => {
+            if matches!(i, Infra::Timeout(_)) {
+                runs::timed_out(ctx, run, s.idx)?;
+            }
+            let why = format!("{} under step {}", i.why(), s.name);
+            append(
+                Path::new(&s.log_path),
+                &format!("# drover {}: infra ({why}): run again", what(run, &s.name)),
+            )?;
+            runs::step(ctx, run, s.idx, "queued", None)?;
+            return Ok(Some(End::Infra(name, why)));
+        }
+    };
+    append(
+        Path::new(&s.log_path),
+        &format!("# drover {}: {state} ({why})", what(run, &s.name)),
+    )?;
+    if state != "error" {
+        super::alerts::up(ctx, cfg, &name)?;
+    }
+    runs::step(ctx, run, s.idx, state, code)?;
+    if state != "success" && s.spec.optional {
+        writeln!(
+            out,
+            "{}: optional step {} {state} ({why}); the run goes on",
+            super::label(run),
+            s.name
+        )?;
+        return Ok(None);
+    }
+    if state != "success" {
+        runs::skip_rest(ctx, run, s.idx)?;
+        return Ok(Some(End::Stopped(s.idx, state, why)));
+    }
+    Ok(None)
 }
 
 fn no_secrets(ctx: &Ctx, r: &dyn Runner, f: &Fleet, home: &Path, (run, s): (&Run, &StepRun)) -> Result<Option<End>> {
@@ -278,7 +300,7 @@ fn exec(
     f: &Fleet,
     (run, s): (&Run, &StepRun),
     (dir, name, machine): (&Path, &str, Option<&str>),
-) -> Result<Ran> {
+) -> Result<Exit, String> {
     write_log(
         s,
         &format!(
@@ -287,16 +309,14 @@ fn exec(
             run.sha,
             names_set(&s.spec.run)
         ),
-    )?;
-    let ran = match machine {
+    )
+    .map_err(|e| format!("log: {e:#}"))?;
+    let exit = match machine {
         None => local(ctx, cfg, r, f, (run, s), dir),
         Some(m) => remote(ctx, cfg, r, f, (run, s), m),
     };
-    let Ran(state, why, _) = &ran;
-    let log = PathBuf::from(&s.log_path);
-    scrub(&log, &f.private_names);
-    append(&log, &format!("# drover {}: {state} ({why})", what(run, &s.name)))?;
-    Ok(ran)
+    scrub(Path::new(&s.log_path), &f.private_names);
+    exit
 }
 
 fn untrusted(r: &dyn Runner, f: &Fleet, home: &Path, run: &Run) -> Option<String> {
@@ -450,22 +470,24 @@ fn scrub(log: &Path, values: &[String]) {
     }
 }
 
-fn local(ctx: &Ctx, cfg: &Config, r: &dyn Runner, f: &Fleet, (run, s): (&Run, &StepRun), dir: &Path) -> Ran {
-    if let Some((state, why, code)) = crate::forge::checks::ci(ctx, cfg, r, f, (run, s), dir) {
+fn local(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    f: &Fleet,
+    (run, s): (&Run, &StepRun),
+    dir: &Path,
+) -> Result<Exit, String> {
+    if let Some(exit) = crate::forge::checks::ci(ctx, cfg, r, f, (run, s), dir) {
         keep(dir, &s.spec.keep, Path::new(&s.kept_dir));
-        return Ran(state, why, code);
+        return exit;
     }
-    let (text, values) = match secrets(ctx, &s.spec) {
-        Ok(x) => x,
-        Err(e) => return Ran("error", format!("{e:#}"), None),
-    };
+    let (text, values) = secrets(ctx, &s.spec).map_err(|e| format!("{e:#}"))?;
     let file = if text.is_empty() {
         None
     } else {
-        match secrets_file(ctx, run, &s.name, &text) {
-            Ok(p) => Some(p),
-            Err(e) => return Ran("error", format!("secrets file: {e:#}"), None),
-        }
+        let p = secrets_file(ctx, run, &s.name, &text).map_err(|e| format!("secrets file: {e:#}"))?;
+        Some(p)
     };
     let heavy = crate::heavy::Heavy::at(cfg, f, None);
     let wait = heavy.wait_minutes.to_string();
@@ -503,10 +525,10 @@ fn local(ctx: &Ctx, cfg: &Config, r: &dyn Runner, f: &Fleet, (run, s): (&Run, &S
     scrub(Path::new(&s.log_path), &values);
     keep(dir, &s.spec.keep, Path::new(&s.kept_dir));
     if let Some(bad) = holds_secret(Path::new(&s.kept_dir), &values) {
-        return Ran("error", bad, None);
+        return Err(bad);
     }
     let busy = format!("no heavy slot in {wait} min");
-    ended(o, limit, (s.spec.heavy, busy), None)
+    Ok(ended(o, limit, (s.spec.heavy, busy), None))
 }
 
 fn holds_secret(kept: &Path, values: &[String]) -> Option<String> {
@@ -569,20 +591,21 @@ fn keep(dir: &Path, globs: &[String], to: &Path) {
     }
 }
 
-fn remote(ctx: &Ctx, cfg: &Config, r: &dyn Runner, f: &Fleet, (run, s): (&Run, &StepRun), machine: &str) -> Ran {
-    let Some(url) = f.forge_url.clone() else {
-        return Ran("error", "another host clones from forge_url: set it".into(), None);
-    };
-    let (text, values) = match secrets(ctx, &s.spec) {
-        Ok(x) => x,
-        Err(e) => return Ran("error", format!("{e:#}"), None),
-    };
+fn remote(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    f: &Fleet,
+    (run, s): (&Run, &StepRun),
+    machine: &str,
+) -> Result<Exit, String> {
+    let url = (f.forge_url.clone()).ok_or_else(|| "another host clones from forge_url: set it".to_string())?;
+    let (text, values) = secrets(ctx, &s.spec).map_err(|e| format!("{e:#}"))?;
     let on = crate::hosts::On::new(r, Some(machine));
     let rel = format!(".drover/pipelines/{}-{}-{}.env", run.fleet, run.id, s.name);
     if !text.is_empty() {
-        if let Err(e) = on.write_private(Path::new(&rel), &text) {
-            return Ran("error", format!("secrets file on {machine}: {e:#}"), None);
-        }
+        on.write_private(Path::new(&rel), &text)
+            .map_err(|e| format!("secrets file on {machine}: {e:#}"))?;
     }
     let work = format!(".drover/pipelines/work/{}-{}-{}", run.fleet, run.id, s.name);
     let heavy = crate::heavy::Heavy::at(cfg, f, None);
@@ -619,25 +642,20 @@ fn remote(ctx: &Ctx, cfg: &Config, r: &dyn Runner, f: &Fleet, (run, s): (&Run, &
     }
     ok(&on, "sh", &["-c", git::away_drop(), "sh", &work, &run.fleet]).ok();
     if let Some(bad) = holds_secret(Path::new(&s.kept_dir), &values) {
-        return Ran("error", bad, None);
+        return Err(bad);
     }
     let busy = format!("no heavy slot on {machine}");
-    ended(o, limit, (s.spec.heavy, busy), Some(machine))
+    Ok(ended(o, limit, (s.spec.heavy, busy), Some(machine)))
 }
 
-fn ended(o: Result<Out>, limit: Duration, (heavy, busy): (bool, String), away: Option<&str>) -> Ran {
+fn ended(o: Result<Out>, limit: Duration, (heavy, busy): (bool, String), away: Option<&str>) -> Exit {
     match (o, away) {
-        (Ok(o), _) if o.code == 0 => Ran("success", "exit 0".into(), Some(0)),
-        (Ok(o), _) if o.code == 124 => Ran(
-            "error",
-            format!("timed out after {} min", limit.as_secs() / 60),
-            Some(124),
-        ),
-        (Ok(o), _) if o.code == NO_SLOT && heavy => Ran("queued", busy, None),
-        (Ok(o), Some(m)) if o.code == 255 => Ran("queued", format!("{m} did not answer"), None),
-        (Ok(o), _) => Ran("failure", format!("exit {}", o.code), Some(o.code)),
-        (Err(e), Some(m)) => Ran("error", format!("cannot reach {m}: {e:#}"), None),
-        (Err(e), None) => Ran("error", format!("cannot start: {e:#}"), None),
+        (Ok(o), _) if o.code == 124 => Exit::TimedOut(format!("timed out after {} min", limit.as_secs() / 60)),
+        (Ok(o), _) if o.code == NO_SLOT && heavy => Exit::NoSlot(busy),
+        (Ok(o), Some(m)) if o.code == 255 => Exit::NoStart(format!("{m} did not answer")),
+        (Ok(o), _) => Exit::Code(o.code, format!("exit {}", o.code)),
+        (Err(e), Some(m)) => Exit::NoStart(format!("cannot reach {m}: {e:#}")),
+        (Err(e), None) => Exit::NoStart(format!("cannot start: {e:#}")),
     }
 }
 

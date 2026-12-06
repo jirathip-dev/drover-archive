@@ -378,3 +378,87 @@ fn a_shared_file_is_decided_and_counted_in_the_header_not_listed() {
     );
     assert!(!out.contains("| `a.rs`") && out.contains("none"), "{out}");
 }
+
+fn covered_fixture(name: &str, approved: bool, listed: &[&str]) -> drover::Ctx {
+    let c = fixture(name);
+    let local = c.state.parent().unwrap().parent().unwrap().join("local");
+    for (k, n) in (0..5).zip(10..) {
+        pr(&local, NOW - 86400 + k, n, &["b.rs", "c.rs"]);
+    }
+    git(&local, NOW, &["update-ref", "refs/remotes/origin/staging", "HEAD"]);
+    let title = "hotspots: sendmeter week of 2023-11-06";
+    let role = if approved { "architect" } else { "design" };
+    for (days, issue, kind, data) in [
+        (7, Some(40), "job-filed", json!({"job": "hotspots", "title": title})),
+        (6, Some(40), "design-approved", json!({ "role": role })),
+        (6, None, "queue", json!({"op": "add", "issues": [41]})),
+        (6, None, "queue", json!({"op": "block", "issues": [41], "on": 40})),
+    ] {
+        ev(&c, "sendmeter", NOW - days * 86400, issue, kind, data);
+    }
+    let rows: String = listed.iter().map(|f| format!("| `{f}` | 5 | 0 | 0 |\n")).collect();
+    let body = json!({"body": format!("Hot files in sendmeter\n\n| file | merged PRs | conflict-predicted | update rounds |\n|---|---|---|---|\n{rows}")});
+    std::fs::write(c.state.with_file_name("body.json"), body.to_string()).unwrap();
+    c
+}
+
+fn hotspots_run(c: &drover::Ctx) -> (i32, String) {
+    let body = std::fs::read_to_string(c.state.with_file_name("body.json")).unwrap();
+    let tracker = RealGit(gh("[]").reply("gh issue view 40", &body));
+    run(c, &tracker, &["hotspots", "sendmeter"])
+}
+
+fn assert_all_listed((code, out): &(i32, String)) {
+    assert_eq!(*code, 1, "{out}");
+    assert!(!out.contains("covered by"), "{out}");
+    for f in ["a.rs", "b.rs", "c.rs"] {
+        assert!(out.contains(&format!("| `{f}` |")), "{f}: {out}");
+    }
+}
+
+#[test]
+fn an_approved_hotspots_issue_with_an_open_slice_covers_its_files_and_the_rest_still_exit_1() {
+    let c = covered_fixture("hotspots-covered", true, &["a.rs", "b.rs"]);
+    ev(&c, "sendmeter", NOW - 86400, Some(40), "closed", json!({}));
+    let (code, out) = hotspots_run(&c);
+    assert_eq!(code, 1, "an uncovered file exits 1: {out}");
+    assert!(out.contains("covered by #40: 2 files: `b.rs`, `a.rs`\n"), "{out}");
+    assert!(out.contains("| `c.rs` | 5 |"), "{out}");
+    assert!(!out.contains("| `a.rs`") && !out.contains("| `b.rs`"), "{out}");
+    let stored = std::fs::read_to_string(drover::hotspots::path(&c, "sendmeter")).unwrap();
+    let stored: Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(stored.as_array().unwrap().len(), 1, "sync sees only c.rs: {stored}");
+    assert_eq!(stored[0]["file"], "c.rs");
+}
+
+#[test]
+fn every_hot_file_covered_prints_no_table_exits_0_and_the_job_files_nothing() {
+    let c = covered_fixture("hotspots-all-covered", true, &["a.rs", "b.rs", "c.rs"]);
+    let (code, out) = hotspots_run(&c);
+    assert_eq!(code, 0, "{out}");
+    let line = "covered by #40: 3 files: `b.rs`, `a.rs`, `c.rs`\n";
+    assert!(out.contains(line), "{out}");
+    assert!(!out.contains("| file |") && out.contains("none"), "{out}");
+    let j = job_fixture("hotspots-all-covered-job");
+    let _sh = FakeShed::attached(&j);
+    let r = filer().once(&format!("{CHECK}sendmeter"), code, &out);
+    let (jc, jout) = run(&j, &r, &["housekeep", "--only", "jobs"]);
+    assert_eq!(jc, 0, "{jout}");
+    assert!(r.called(&format!("{CHECK}sendmeter")), "{jout}");
+    assert!(!r.called("gh issue create"), "{jout}");
+    assert!(!read(&j.state).unwrap().iter().any(|e| e.kind == "job-filed"), "{jout}");
+}
+
+#[test]
+fn once_the_covering_issue_and_every_slice_closed_its_files_are_listed_again() {
+    let c = covered_fixture("hotspots-uncovered", true, &["a.rs", "b.rs"]);
+    ev(&c, "sendmeter", NOW - 86400, Some(40), "closed", json!({}));
+    ev(&c, "sendmeter", NOW - 86400, Some(41), "closed", json!({}));
+    assert_all_listed(&hotspots_run(&c));
+}
+
+#[test]
+fn a_hotspots_issue_whose_architect_stage_was_not_approved_covers_nothing() {
+    let c = covered_fixture("hotspots-unapproved", false, &["a.rs", "b.rs"]);
+    assert_all_listed(&hotspots_run(&c));
+}

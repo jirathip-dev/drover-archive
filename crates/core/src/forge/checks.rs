@@ -3,6 +3,7 @@ use crate::events::Json;
 use crate::gate_clock::WAITS;
 use crate::gatekeeper::Planned;
 use crate::hygiene::NAMES_ENV;
+use crate::pipelines::place::Exit;
 use crate::pipelines::run::NO_SLOT;
 use crate::pipelines::runs::{self, Run, StepRun};
 use crate::pipelines::spec::{CHECK, GATES};
@@ -35,6 +36,7 @@ pub struct Check {
     pub host: Option<String>,
     pub pid: u32,
     pub reused_from: Option<u64>,
+    pub why: String,
 }
 
 fn time(t: u64) -> String {
@@ -43,14 +45,13 @@ fn time(t: u64) -> String {
 
 fn entry(name: &str, state: &str, (started, finished): (Option<u64>, Option<u64>), log: &str) -> Value {
     let status = match state {
-        "queued" | "waiting-approval" => "QUEUED",
+        "queued" | "waiting-approval" | "held" | "error" => "QUEUED",
         "running" => "IN_PROGRESS",
         _ => "COMPLETED",
     };
     let conclusion = match state {
         "success" | "reused" => "SUCCESS",
         "failure" => "FAILURE",
-        "error" => "TIMED_OUT",
         "skipped" => "SKIPPED",
         "cancelled" => "CANCELLED",
         _ => "",
@@ -114,6 +115,7 @@ pub(crate) fn of_run(ctx: &Ctx, run: &Run) -> Result<Check> {
         host: run.host.clone(),
         pid: run.pid,
         reused_from: run.reused_from,
+        why: run.why.clone(),
     })
 }
 
@@ -172,8 +174,6 @@ pub(crate) fn issue_at(ctx: &Ctx, r: &dyn Runner, f: &Fleet, sha: &str) -> Optio
     pr_at(ctx, r, f, sha)?.issue
 }
 
-pub(crate) type Ended = (&'static str, String, Option<i32>);
-
 fn note(log: &Path, line: &str) {
     let l = std::fs::File::options().create(true).append(true).open(log);
     l.and_then(|mut l| writeln!(l, "{line}")).ok();
@@ -186,16 +186,16 @@ fn plan(
     sha: &str,
     dir: &Path,
     log: &Path,
-) -> Result<(String, Vec<Planned>), Ended> {
+) -> Result<(String, Vec<Planned>), String> {
     let pr = pr_at(ctx, r, f, sha);
     let onto = pr.as_ref().map_or(f.integration.as_str(), |p| p.base.as_str());
     let home = f.forge_dir().unwrap_or_default();
     let base = super::git::merge_base(r, &home, sha, &format!("refs/heads/{onto}"))
-        .map_err(|e| ("error", format!("no merge base with {onto}: {e}"), None))?
+        .map_err(|e| format!("no merge base with {onto}: {e}"))?
         .into_string();
     let body = pr.as_ref().map_or("", |p| p.body.as_str());
-    crate::gatekeeper::write_body(dir, body).map_err(|e| ("error", format!("PR body: {e:#}"), None))?;
-    let gates = crate::gatekeeper::planned(r, dir).map_err(|e| ("error", e, None))?;
+    crate::gatekeeper::write_body(dir, body).map_err(|e| format!("PR body: {e:#}"))?;
+    let gates = crate::gatekeeper::planned(r, dir)?;
     let n = gates.len();
     note(
         log,
@@ -216,10 +216,10 @@ fn gate_sh(exe: &str, held: Option<u64>, id: &str, base: &str) -> String {
     )
 }
 
-fn missing(log: &Path) -> Ended {
+fn missing(log: &Path) -> String {
     let why = crate::gatekeeper::unwrapped();
     note(log, &format!("# {why}"));
-    ("error", why, None)
+    why
 }
 
 pub(crate) fn ci(
@@ -229,21 +229,21 @@ pub(crate) fn ci(
     f: &Fleet,
     (run, s): (&Run, &StepRun),
     dir: &Path,
-) -> Option<Ended> {
+) -> Option<Result<Exit, String>> {
     if run.pipeline != CHECK || s.spec.run != DEFAULT {
         return None;
     }
     let log = Path::new(&s.log_path);
     if !crate::gatekeeper::wrapped(dir) {
-        return Some(missing(log));
+        return Some(Err(missing(log)));
     }
     let (base, gates) = match plan(ctx, r, f, &run.sha, dir, log) {
         Ok(p) => p,
-        Err(e) => return Some(e),
+        Err(e) => return Some(Err(e)),
     };
     let wait = crate::heavy::Heavy::at(cfg, f, None).wait_minutes;
     let (names, waits) = (f.private_names.join("\n"), log.with_extension("waits"));
-    let mut failed: Vec<(String, i32)> = vec![];
+    let (mut failed, mut slow): (Vec<(String, i32)>, Vec<String>) = (vec![], vec![]);
     for g in &gates {
         let sh = gate_sh(&ctx.exe, s.spec.heavy.then_some(wait), &g.id, &base);
         let held = if s.spec.heavy { wait.saturating_mul(60) } else { 0 };
@@ -264,20 +264,23 @@ pub(crate) fn ci(
             Ok(o) if o.code == 0 => {}
             Ok(o) if o.code == 124 => {
                 note(log, &format!("# gate {}: killed at its {} s budget", g.id, g.budget));
-                failed.push((format!("{} killed at its {} s budget", g.id, g.budget), 124));
+                slow.push(format!("{} killed at its {} s budget", g.id, g.budget));
             }
             Ok(o) if o.code == NO_SLOT && s.spec.heavy => {
-                return Some(("queued", format!("no heavy slot in {wait} min for {}", g.id), None));
+                return Some(Ok(Exit::NoSlot(format!("no heavy slot in {wait} min for {}", g.id))));
             }
             Ok(o) => failed.push((format!("{} exit {}", g.id, o.code), o.code)),
-            Err(e) => return Some(("error", format!("{} cannot start: {e:#}", g.id), None)),
+            Err(e) => return Some(Ok(Exit::NoStart(format!("{} cannot start: {e:#}", g.id)))),
         }
     }
-    let Some(code) = failed.first().map(|f| f.1) else {
-        return Some(("success", "exit 0".into(), Some(0)));
-    };
-    let why: Vec<String> = failed.into_iter().map(|f| f.0).collect();
-    Some(("failure", format!("failed: {}", why.join(", ")), Some(code)))
+    let code = failed.first().map(|f| f.1);
+    let why: Vec<String> = failed.into_iter().map(|f| f.0).chain(slow.iter().cloned()).collect();
+    let why = format!("failed: {}", why.join(", "));
+    Some(Ok(match code {
+        Some(c) => Exit::Code(c, why),
+        None if !slow.is_empty() => Exit::TimedOut(why),
+        None => Exit::Code(0, "exit 0".into()),
+    }))
 }
 
 /// Drive's step for a local fleet: open a missing PR (`crate::forge::local::carry_over`), then run its pipelines, the check's among them.
@@ -320,9 +323,11 @@ pub fn lines(ctx: &Ctx, f: &Fleet, pr: &Value) -> Vec<String> {
     }
     match get(ctx, &f.name, head).ok().flatten() {
         Some(c) => {
-            let state = c
-                .reused_from
-                .map_or_else(|| c.state.clone(), |n| format!("success (reused run {n}, same tree)"));
+            let state = match (c.reused_from, c.state.as_str()) {
+                (Some(n), _) => format!("success (reused run {n}, same tree)"),
+                (None, "held" | "error") => format!("{} ({}): pending", c.state, c.why),
+                _ => c.state.clone(),
+            };
             vec![format!(
                 "check {} {state} at {:.7} · log {}",
                 c.name, c.head_sha, c.log_path

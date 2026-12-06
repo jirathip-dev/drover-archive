@@ -267,6 +267,10 @@ pub fn snapshot(ctx: &Ctx, cfg: &Config, ev: &[Event], live: &[Event], me: Optio
             cfg.limits.fleet_start_max
         },
         hosts: slots(cfg, live),
+        starting: (live.iter())
+            .filter(|p| p.data.get("started") != Some(&json!(true)))
+            .map(|p| p.fleet.clone())
+            .collect(),
         ..Snapshot::default()
     };
     let mut used = 0;
