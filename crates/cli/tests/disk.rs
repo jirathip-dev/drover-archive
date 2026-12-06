@@ -849,10 +849,47 @@ fn an_unpushed_minified_dist_bundle_is_saved_and_removed_not_kept_as_a_secret() 
     assert!(!wt.exists(), "{out}");
     assert!(git(&origin, &["branch", "--list", "wip/*"]).contains("wip/"), "{out}");
     assert!(
-        out.contains(&format!(
-            "keep {}: unsaved work has a secret (web/src/blocks.css:1",
-            src.display()
-        )),
-        "the same line in source is still a secret: {out}"
+        out.contains(&format!("saved {} to wip/", src.display())),
+        "a line over 2000 chars is minified, in source too: {out}"
     );
+}
+
+#[test]
+fn a_local_forge_fleet_prunes_wip_in_its_forge_never_on_origin() {
+    let forge = tmpdir("clean-local-forge").join("forge.git");
+    let f = forge.to_str().unwrap();
+    git(forge.parent().unwrap(), &["init", "-q", "--bare", f]);
+    let extra = format!("issue_start = 2300\nlocal_check = \"true\"\nforge = \"local\"\nforge_path = {forge:?}");
+    let (c, origin, local) = repo("clean-local-forge-repo", &extra);
+    let w = "HEAD:wip/sendmeter-impl-7-2026110";
+    let wips: [&str; 2] = [&format!("{w}1-120000"), &format!("{w}2-120000")];
+    git(&local, &[&["push", "-q", f, "HEAD:staging"][..], &wips].concat());
+    git(&local, &[&["push", "-q", "origin"][..], &wips].concat());
+    merged(&c, 7, "");
+    let (code, out) = run(&c, &GitHerdr(Fake::default()), &["wip", "prune", "sendmeter"]);
+    let pruned = code == 0 && out.contains("#7 merged: 2 wip, 1 deleted, 1 kept");
+    assert!(pruned, "{out}");
+    let wips = |at: &Path| git(at, &["branch", "--list", "wip/*"]).lines().count();
+    assert_eq!((wips(&forge), wips(&origin)), (1, 2), "{out}");
+}
+
+#[test]
+fn clean_clears_a_stale_index_lock_and_skips_a_minified_three_js() {
+    let (c, origin, local) = repo("clean-stale-lock", "");
+    let _sh = FakeShed::attached(&c);
+    let wt = worktree(&c, &local, 26, "impl");
+    let three = "/*! three.js */const REVISION=\"160\",k=\"gh".to_owned() + "p_abcdefghijklmnopqrstu1234\";";
+    put(&wt, "vendor/three.module.min.js", &three);
+    put(&wt, "vendor/theme.min.css", TOKEN);
+    merged(&c, 26, "");
+    let lock = local.join(".git/worktrees/impl-26/index.lock");
+    let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(NOW - 3600);
+    std::fs::File::create(&lock).unwrap().set_modified(t).unwrap();
+    let (lock, out) = (lock.canonicalize().unwrap(), clean_yes(&c));
+    let saved = out.contains(&format!("saved {} to wip/", wt.display())) && !wt.exists();
+    let pushed = git(&origin, &["branch", "--list", "wip/*"]).contains("wip/");
+    assert!(saved && pushed, "{out}");
+    let cleared = events(&c, "stale-lock-cleared");
+    let got = (cleared.len(), cleared[0].str("path"), &cleared[0].data["age_secs"]);
+    assert_eq!(got, (1, Some(lock.to_str().unwrap()), &json!(3600)));
 }

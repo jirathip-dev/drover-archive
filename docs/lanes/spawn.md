@@ -97,8 +97,10 @@ to `queued` (or `fix(n)`), a killed review to the state before it, both re-spawn
 #646: every wip snapshot (kill, supersede, clean's auto-save, a cloud stop) stages tracked changes and new source
 files only. It always skips `target*/`, `node_modules/` and `.lane-logs/` (whatever `.gitignore` says), #1367: an untracked
 `*.log` (lane scratch: it neither counts as dirty nor is refused `SECRET_IN_WIP`; it stays in the worktree), any file over
-5 MB, and the largest files once the snapshot passes 50 MB. The skipped files are listed on the kill output and in
+5 MB, and the largest files once the snapshot passes 50 MB. #2330: the secret scan skips minified files (`*.min.js`, `*.min.css`, or any added line over
+2000 chars), and `clean` clears a stale git lock first as a respawn does (#2065), logging `stale-lock-cleared`. The skipped files are listed on the kill output and in
 the wip commit message, never committed. `drover wip prune <fleet> --dry-run` lists origin's `wip/*` branches
+(#2330: a `forge = "local"` fleet's in its `forge_path` bare repo, never GitHub's)
 with the size each adds over the integration branch, its issue's state and whether it carries build output, after
 the counts per issue. Without `--dry-run` (the owner's, through a run card) it deletes on origin those of a merged or
 closed issue but the newest per issue and role (#779), and that one too if it carries build output; an open issue's

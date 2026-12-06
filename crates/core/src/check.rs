@@ -34,6 +34,7 @@ use idle::{busy, idle, Idle};
 pub use remove::remove;
 use sweep::{disabled, sweep_off};
 pub use sweep::{drop_scratch, sweep, Sweep};
+pub use wip::prune;
 pub(crate) use wip::prune_all;
 
 fn ready<'a>(ctx: &Ctx, r: &dyn Runner, cfg: &'a Config, s: &IssueState) -> Option<(&'a Fleet, Value)> {
@@ -1185,6 +1186,15 @@ fn save(
 ) -> Result<Option<String>> {
     let agent = e.str("agent").unwrap_or_default();
     let git = |a: &[&str]| ok(r, "git", &[&["-C", wt][..], a].concat());
+    let repo = cfg.fleet(&e.fleet).map(Fleet::local_path).unwrap_or_default();
+    for (path, age) in crate::stale_lock::clear(r, ctx.now, Path::new(wt), &repo)? {
+        let d = json!({"agent": agent, "path": path, "age_secs": age});
+        emit(
+            &ctx.state,
+            cfg,
+            Event::new(ctx.now, &e.fleet, e.issue, "stale-lock-cleared", d),
+        )?;
+    }
     let chk = crate::hygiene::of(ctx, Some(r.r), cfg, &e.fleet);
     let (w, sha) = match snapshot(
         r,
@@ -2253,94 +2263,19 @@ const UNPUSHED: [&str; 7] = [
     "--remotes",
 ];
 const FIXTURES: [&str; 2] = ["fixtures", "testdata"];
+const MINIFIED_LINE: usize = 2000;
+fn file_of(at: &str) -> &str {
+    at.rsplit_once(':').map_or(at, |a| a.0)
+}
+fn minified(file: &str) -> bool {
+    [".min.js", ".min.css"].iter().any(|x| file.ends_with(x))
+}
 fn unscanned(at: &str) -> bool {
-    let file = at.rsplit_once(':').map_or(at, |a| a.0);
+    let file = file_of(at);
     (file.split('/').rev().skip(1)).any(|c| c.starts_with("target") || BUILD_DIRS.contains(&c) || FIXTURES.contains(&c))
 }
 fn build(p: &str) -> bool {
     (p.split('/').rev().skip(1)).any(|c| c.starts_with("target") || NO_WIP[1..].contains(&c))
-}
-
-/// `wip prune`: origin's `wip/*` branches of `fleet`'s repo, each with the size it adds over the integration branch, its issue's state and whether it carries build output, after the counts per issue. Unless `dry`, deleted on origin (a branch delete: never a history rewrite or force-push): those of a merged or closed issue but its newest per role, and that one too if it carries build output. An open issue's are kept.
-pub fn prune(
-    ctx: &Ctx,
-    cfg: &Config,
-    r: &dyn Runner,
-    out: &mut dyn Write,
-    fleet: &str,
-    (dry, listed): (bool, bool),
-) -> Result<()> {
-    let (f, states) = (cfg.fleet(fleet)?, fold(&working(&ctx.state)?));
-    let dir = f.local_path().to_string_lossy().into_owned();
-    let git = |a: &[&str]| ok(r, "git", &[&["-C", &dir][..], a].concat());
-    crate::clone::fetch(ctx, r, &f.local_path(), &["-q", "--prune", "origin", crate::clone::ALL])?;
-    let integ = format!("origin/{}", f.integration);
-    let refs = git(&[
-        "for-each-ref",
-        "--format=%(refname:lstrip=3) %(objectname)",
-        "refs/remotes/origin/wip/",
-    ])?;
-    let (refs, mut walks): (Vec<(&str, &str)>, _) = (
-        refs.lines().filter_map(|l| l.split_once(' ')).collect(),
-        wip::Walks::load(ctx, fleet),
-    );
-    let of = |b: &str| {
-        let mut w = b.split_once(&format!("{fleet}-"))?.1.split('-');
-        let role = w.next()?.to_string();
-        Some((w.next()?.parse::<u64>().ok()?, role))
-    };
-    let stamp = |b: &str| {
-        let w: Vec<&str> = b.split('-').collect();
-        let digits = |s: &str, n| s.len() == n && s.bytes().all(|c| c.is_ascii_digit());
-        w.windows(2)
-            .find(|p| matches!(p, [a, b] if digits(a, 8) && digits(b, 6)))
-            .map(|p| p.join("-"))
-    };
-    let mut newest: BTreeMap<(u64, String), (Option<String>, &str)> = BTreeMap::new();
-    for &(b, _) in &refs {
-        if let Some(k) = of(b) {
-            let e = newest.entry(k).or_insert((None, b));
-            if (stamp(b), b) >= (e.0.clone(), e.1) {
-                *e = (stamp(b), b);
-            }
-        }
-    }
-    let mut rows = vec![];
-    let mut counts: BTreeMap<Option<u64>, (usize, usize)> = BTreeMap::new();
-    for &(b, tip) in &refs {
-        let (size, has) = walks.of(&git, tip, &integ)?;
-        let k = of(b);
-        let n = k.as_ref().map(|k| k.0);
-        let st = n.and_then(|n| states.get(&(fleet.to_string(), n)));
-        let last = k.and_then(|k| newest.get(&k)).is_some_and(|e| e.1 == b);
-        let go = (has || !last) && st.is_some_and(crate::events::IssueState::done);
-        if go && !dry {
-            git(&["push", "origin", "--delete", b])?;
-        }
-        let c = counts.entry(n).or_default();
-        (c.0, c.1) = (c.0 + 1, c.1 + usize::from(go));
-        rows.push((b, size, n, st, has, go));
-    }
-    walks.save(ctx)?;
-    let gone = if dry { "would delete" } else { "deleted" };
-    let (wips, dels) = counts.values().fold((0, 0), |a, c| (a.0 + c.0, a.1 + c.1));
-    if !listed {
-        writeln!(out, "{fleet}: {wips} wip branches, {dels} {gone}, {} kept", wips - dels)?;
-    }
-    for (n, (all, del)) in counts.iter().filter(|c| listed || c.1 .1 > 0) {
-        let st = n
-            .and_then(|n| states.get(&(fleet.to_string(), n)))
-            .map_or("?", |s| &s.state);
-        let issue = n.map_or("no issue".into(), |n| format!("#{n} {st}"));
-        writeln!(out, "{issue}: {all} wip, {del} {gone}, {} kept", all - del)?;
-    }
-    for (b, size, n, st, has, go) in rows.into_iter().filter(|r| listed || r.5) {
-        let what = if go { gone } else { "kept" };
-        let issue = n.map_or("no issue".into(), |n| format!("#{n} {}", st.map_or("?", |s| &s.state)));
-        let has = if has { " · build output" } else { "" };
-        writeln!(out, "{b} · {} MB · {issue}{has} · {what}", size >> 20)?;
-    }
-    Ok(())
 }
 
 fn snapshot(
@@ -2408,9 +2343,11 @@ fn snapshot(
             .filter(|h| !public(&h.1));
         Some((c, staged.chain(crate::hygiene::hits(&log, |l| c.find(l))).next()?))
     });
+    let wide = crate::hygiene::hits(&diff, |l| (l.len() > MINIFIED_LINE).then(String::new));
+    let wide: Vec<&str> = wide.iter().map(|h| file_of(&h.1)).collect();
     let hit = match crate::hygiene::hits(&diff, secret)
         .into_iter()
-        .find(|h| !unscanned(&h.1))
+        .find(|h| !unscanned(&h.1) && !minified(file_of(&h.1)) && !wide.contains(&file_of(&h.1)))
     {
         Some((_, at, m)) => Some(Snap::Secret(format!("{at}: {m}"))),
         None => leak.map(|(c, (_, at, p))| Snap::Leak(crate::hygiene::why(&c.repo, &at, &p))),
