@@ -62,7 +62,7 @@ impl Runner for Host<'_> {
                 stderr: String::from_utf8_lossy(&o.stderr).into(),
             });
         }
-        if prog == "tar" {
+        if prog == "tar" || (prog == "kill" && args.get(1).is_some_and(|a| a == "--")) {
             return real(prog, &[], args, input);
         }
         if prog != "git" {
@@ -1189,5 +1189,106 @@ fn build_caches_are_per_lockfile_and_never_shared_by_two_runs_at_once() {
     assert!(
         three.starts_with(&root) && three != one && !three.ends_with("-1"),
         "{three:?}"
+    );
+}
+
+fn three_merges(w: &World, r: &Host, (coalesce, step): (&str, &str)) -> Vec<String> {
+    pipeline(
+        w,
+        "rel",
+        &format!("on = [\"merge\"]\nbranch = \"staging\"\n{coalesce}[[step]]\nname = \"b\"\nrun = \"true\"\n{step}"),
+    );
+    pass(w, r);
+    for i in 0..3 {
+        commit_on(w, "staging", &[("n.txt", &i.to_string())]);
+        pass(w, r);
+    }
+    all(w, Some("rel")).into_iter().map(|r| r.state).collect()
+}
+
+#[test]
+fn three_merges_into_a_branch_end_as_one_run_at_the_newest_head_and_two_superseded() {
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    let w = world("pl-coalesce");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    pipeline(
+        &w,
+        "rel",
+        "on = [\"merge\"]\nbranch = \"staging\"\ncoalesce = \"running\"\n[[step]]\nname = \"b\"\nrun = \"true\"\n",
+    );
+    pass(&w, &r);
+    let one = commit_on(&w, "staging", &[("n.txt", "1")]);
+    pass(&w, &r);
+    let first = all(&w, Some("rel"));
+    assert_eq!((first.len(), first[0].state.as_str()), (1, "running"));
+    let mut group = Command::new("sleep").arg("60").process_group(0).spawn().unwrap();
+    let c = rusqlite::Connection::open(w.c.state.with_file_name("state.db")).unwrap();
+    c.execute(
+        "UPDATE pipeline_runs SET pid = ?2 WHERE id = ?1",
+        [first[0].id, u64::from(group.id())],
+    )
+    .unwrap();
+    let checkout = drover::pipelines::checkout::scratch(&w.c, &runs::get(&w.c, first[0].id).unwrap().unwrap());
+    std::fs::create_dir_all(&checkout).unwrap();
+    let two = commit_on(&w, "staging", &[("n.txt", "2")]);
+    pass(&w, &r);
+    assert_eq!(group.wait().unwrap().signal(), Some(15), "its process group ended");
+    assert!(!checkout.exists(), "its checkout removed");
+    let three = commit_on(&w, "staging", &[("n.txt", "3")]);
+    let out = pass(&w, &r);
+    let rel = all(&w, Some("rel"));
+    let got: Vec<_> = rel.iter().map(|r| (&*r.sha, &*r.at_ref, &*r.state)).collect();
+    let (s, on) = ("superseded", "running");
+    let want = [(&*three, "staging", on), (&*two, "staging", s), (&*one, "staging", s)];
+    assert_eq!(got, want, "{out}");
+    let ev = kinds(&w, "check-superseded");
+    let by: Vec<_> = ev.iter().map(|e| [&e.data["run"], &e.data["by"]]).collect();
+    let id = |i: usize| json!(rel[i].id);
+    assert_eq!(by, [[&id(2), &id(1)], [&id(1), &id(0)]]);
+    assert!(kinds(&w, "pipeline-failed").is_empty(), "superseded is no failure");
+    let (code, out) = run(&w.c, &r, &["pipeline", "run", "sendmeter", &rel[1].id.to_string()]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("not run (superseded)"), "{out}");
+}
+
+#[test]
+fn a_queued_coalesce_supersedes_only_the_queued_runs_and_none_runs_every_head() {
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let w = world("pl-every");
+    let states = three_merges(&w, &r, ("", ""));
+    assert_eq!(states, ["running"; 3], "no coalesce: every head runs");
+    assert!(kinds(&w, "check-superseded").is_empty());
+    let q = ("coalesce = \"queued\"\n", "");
+    let w = world("pl-queued");
+    assert_eq!(three_merges(&w, &r, q), ["running"; 3], "a running run is kept");
+    let w = world("pl-waits");
+    let states = three_merges(&w, &r, (q.0, "needs = [\"gpu\"]\n"));
+    assert_eq!(states, ["queued", "superseded", "superseded"], "the queued ones always");
+}
+
+#[test]
+fn a_new_push_to_a_pr_supersedes_the_running_check_of_its_old_head() {
+    let w = world("pl-push");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let old = opened(&w, &r, &[("check.sh", "#!/bin/sh\necho green\n")]);
+    pass(&w, &r);
+    let checks = all(&w, Some("check"));
+    let c = &checks[0];
+    assert_eq!((checks.len(), &*c.at_ref, &*c.state), (1, "issue-2300", "running"));
+    let new = amend(&w, "work again");
+    let out = pass(&w, &r);
+    let checks = all(&w, Some("check"));
+    let got: Vec<(&str, &str)> = checks.iter().map(|r| (r.sha.as_str(), r.state.as_str())).collect();
+    assert_eq!(got, [(new.as_str(), "running"), (old.as_str(), "superseded")], "{out}");
+    let rollup = checks::rollup(&w.c, "sendmeter", &old).unwrap();
+    assert_eq!(rollup[0]["conclusion"], json!("CANCELLED"), "{rollup:?}");
+    let ev = kinds(&w, "check-superseded");
+    let e = &ev[0].data;
+    assert_eq!(
+        (ev.len(), &e["line"], &e["sha"]),
+        (1, &json!("issue-2300"), &json!(old))
     );
 }

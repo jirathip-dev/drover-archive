@@ -36,12 +36,21 @@ impl On {
     }
 }
 
+/// Which older runs of its line a newer head supersedes: the queued ones, or the running one too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Coalesce {
+    Queued,
+    Running,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
     on: Vec<On>,
     every: Option<String>,
     branch: Option<Branches>,
+    coalesce: Option<Coalesce>,
     #[serde(default)]
     step: Vec<StepFile>,
 }
@@ -107,6 +116,8 @@ pub struct Spec {
     pub steps: Vec<Step>,
     /// Its file in the repo; None: the built-in `check`.
     pub file: Option<String>,
+    /// None: every head runs.
+    pub coalesce: Option<Coalesce>,
 }
 
 impl Spec {
@@ -307,6 +318,7 @@ pub fn parse(name: &str, path: &str, text: &str, f: &Fleet) -> Result<Spec, Inva
         branch,
         steps,
         file: Some(path.into()),
+        coalesce: file.coalesce,
     })
 }
 
@@ -330,6 +342,7 @@ pub fn builtin(f: &Fleet) -> Spec {
             optional: false,
         }],
         file: None,
+        coalesce: Some(Coalesce::Running),
     }
 }
 

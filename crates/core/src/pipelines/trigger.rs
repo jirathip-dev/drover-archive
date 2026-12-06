@@ -1,7 +1,7 @@
 use super::runs::{self, Run};
-use super::spec::{self, Loaded, On, CHECK};
+use super::spec::{self, Coalesce, Loaded, On, CHECK};
 use crate::config::{Config, Fleet};
-use crate::events::{emit, fold, working, Event};
+use crate::events::{append, emit, fold, working, Event};
 use crate::forge::git;
 use crate::runner::{argv, Runner};
 use crate::Ctx;
@@ -42,11 +42,32 @@ fn queue_on(
             reuse,
         };
         if let Some(id) = runs::queue(ctx, fleet, p, (on.word(), sha, at_ref), &key)? {
+            if let Some(c) = s.and_then(|s| s.coalesce) {
+                supersede(ctx, (r, home), id, c)?;
+            }
             let from = runs::get(ctx, id)?.and_then(|r| r.reused_from);
             queued.push(Queued(p.to_string(), id, from));
         }
     }
     Ok(queued)
+}
+
+fn supersede(ctx: &Ctx, (r, home): (&dyn Runner, Option<&Path>), by: u64, c: Coalesce) -> Result<()> {
+    let me = crate::db::host();
+    for old in runs::supersede(ctx, by, c == Coalesce::Running)? {
+        if old.state == "running" && old.pid != 0 && old.host.as_deref() == Some(&me) {
+            r.run("kill", &argv(&["-TERM", "--", &format!("-{}", old.pid)])).ok();
+        }
+        if let Some(h) = home {
+            super::checkout::drop_dead(ctx, r, h, &old);
+        }
+        let d = json!({"run": old.id, "by": by, "line": old.at_ref, "sha": old.sha, "pipeline": old.pipeline});
+        append(
+            &ctx.state,
+            &Event::new(ctx.now, &old.fleet, None, "check-superseded", d).passive(),
+        )?;
+    }
+    Ok(())
 }
 
 struct Queued(String, u64, Option<u64>);
@@ -79,7 +100,9 @@ pub fn done(
     };
     let home = super::home(f);
     let loaded = home.as_deref().map(|d| spec::load(r, f, d)).unwrap_or_default();
-    for q in queue_on(ctx, (r, home.as_deref()), (fleet, &loaded), On::Head, (h, ""))? {
+    let st = fold(&working(&ctx.state)?).remove(&(fleet.to_string(), n));
+    let branch = crate::gate::branch_of(st.as_ref(), n);
+    for q in queue_on(ctx, (r, home.as_deref()), (fleet, &loaded), On::Head, (h, &branch))? {
         match (&q, q.0 == CHECK) {
             (Queued(_, _, Some(from)), _) => writeln!(out, "{fleet}#{n} {}: reused green run {from}", q.0)?,
             (_, true) => writeln!(out, "queued {fleet}#{n} check {} at {h:.7}", spec::GATES)?,
@@ -151,7 +174,7 @@ fn heads(ctx: &Ctx, (r, home): (&dyn Runner, &Path), out: &mut dyn Write, f: &Fl
         let branch = crate::gate::branch_of(Some(&s), s.issue);
         let open = forge.for_branch(&branch)?.is_some_and(|p| p.state == "OPEN");
         if open && forge.head(&branch).as_deref() == Some(sha) {
-            for q in queue_on(ctx, (r, Some(home)), (&f.name, loaded), On::Head, (sha, ""))? {
+            for q in queue_on(ctx, (r, Some(home)), (&f.name, loaded), On::Head, (sha, &branch))? {
                 writeln!(out, "{}", queued_line(&f.name, Some(s.issue), &q, sha))?;
             }
         }

@@ -1,15 +1,17 @@
 # herdsman's release pipeline (slice 1 step 8, docs/releases.md "Local releases"). On a fleet with
-# release = "local", drover runs it on each merge into staging and main and publishes what its steps keep under
-# dist/ into the forge's releases folder (tags build-<sha7> on main, build-staging-<sha7> on staging). A failed
+# release = "local", drover runs it on each merge into main and publishes what its steps keep under dist/ into the
+# forge's releases folder (tags build-<sha7>). A newer merge supersedes the queued and the running run. A failed
 # required step publishes nothing (release-failed); the optional Linux step, with no host tagged linux, is skipped
 # and the release goes out macOS-only (release-partial).
 on = ["merge"]
-branch = ["staging", "main"]
+branch = ["main"]
+coalesce = "running"
 
 # The macOS build, in a heavy slot on a host tagged mac. It keeps nothing: an unsigned binary is never published.
 [[step]]
 name = "build-macos"
 needs = ["mac"]
+timeout = "90m"
 run = "cargo build --release --locked -p drover && mkdir -p dist && cp \"${CARGO_TARGET_DIR:-target}/release/drover\" dist/drover-aarch64-apple-darwin"
 
 # Sign and notarize it in place (same checkout, same host); only a binary that passed every check is kept.

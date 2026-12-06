@@ -65,11 +65,19 @@ After cutover drover builds, signs and serves its own releases from our hosts; n
 
 The repo's `.drover/pipelines/release.toml` (herdsman's is in this repo) is a Pipelines file like any other (read from
 the integration head, steps on our hosts, `drover pipeline show` for a run's logs). It runs `on = ["merge"]`,
-`branch = ["staging", "main"]`: each merge into staging or main queues one run at the new head. herdsman's steps:
+`branch = ["main"]` (owner, 2026-12-06: staging builds stop): each merge into main queues one run at the new head.
+
+`coalesce = "running"`: a newer head of the same branch supersedes the older runs of that line, the queued ones and
+the running one (its process group ended, its checkout removed). Any pipeline file may set `coalesce`: `"queued"`
+supersedes only the queued runs, `"running"` the running one too; unset, every head runs (a pipeline that deploys or
+writes a note per merge must not skip one). A head run's line is its PR's branch, so the built-in `check`
+(`"running"`) drops the check of a PR's old head on a new push. A superseded run ends `superseded` and logs
+`check-superseded` with the run that replaced it; it is no failure: no `pipeline-failed`, no `release-failed`.
+herdsman's steps:
 
 | step | host | what |
 |---|---|---|
-| `build-macos` | tagged `mac`, heavy slot | `cargo build --release --locked -p drover` in a detached worktree of the bare repo; the binary goes to `dist/drover-aarch64-apple-darwin`. It keeps nothing: an unsigned binary is never published. |
+| `build-macos` | tagged `mac`, heavy slot, `timeout = "90m"` | `cargo build --release --locked -p drover` in a detached worktree of the bare repo; the binary goes to `dist/drover-aarch64-apple-darwin`. It keeps nothing: an unsigned binary is never published. |
 | `sign-macos` | tagged `mac` | `scripts/release-sign.sh` on that file (sign, notarize, verify, as in the workflow above), with the five secrets below; keeps `dist/drover-aarch64-apple-darwin` only when every check passed. |
 | `build-linux` | tagged `linux` | `optional = true`. No host has that tag today, so the step is skipped and the release goes out macOS-only (`release-partial`, the #1288 rule reversed). No cross toolchain is added. |
 
@@ -82,8 +90,9 @@ When the run ends green, drover publishes every file a step kept under `dist/`:
   binaries (mode 755) and their `SHA256SUMS`, put in place by one rename, so a host never reads half a release;
 - the git tag in the bare repo, at the run's sha; the mirror push that follows (step 6) carries it.
 
-Tags are the same names as GitHub's: `build-<sha7>` for main (kept for good) and `build-staging-<sha7>` for staging.
-Each staging publish removes staging releases published more than 14 days ago, folder and tag (`release-pruned`).
+Tags are the same names as GitHub's: `build-<sha7>` for main (kept for good) and `build-staging-<sha7>` for staging
+(a pipeline whose `branch` names staging). Each staging publish removes staging releases published more than 14 days
+ago, folder and tag (`release-pruned`).
 A step marked `optional` that was skipped or failed is a `release-partial` note naming it; the rest still ships.
 
 A failed build or signing step never turns staging red: nothing is published, no tag is made, and drover logs

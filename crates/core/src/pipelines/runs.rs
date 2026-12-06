@@ -57,7 +57,7 @@ pub struct StepRun {
 }
 
 impl Run {
-    /// Done: success, failure, error or cancelled; `held` waits like `queued`.
+    /// Done: success, failure, error, cancelled or superseded; `held` waits like `queued`.
     pub fn finished(&self) -> bool {
         !ACTIVE.contains(&self.state.as_str())
     }
@@ -258,6 +258,34 @@ pub struct Key<'a> {
     pub tree: &'a str,
     pub spec: &'a str,
     pub reuse: bool,
+}
+
+/// Run `by` supersedes the older runs of its fleet, pipeline, trigger and line: the queued and held ones, the running and waiting ones too with `running`; them as they were.
+pub fn supersede(ctx: &Ctx, by: u64, running: bool) -> Result<Vec<Run>> {
+    let states = if running {
+        "'queued', 'held', 'running', 'waiting-approval'"
+    } else {
+        "'queued', 'held'"
+    };
+    let q = format!(
+        "SELECT {RUN} FROM pipeline_runs o WHERE o.id < ?1 AND o.state IN ({states}) AND EXISTS (SELECT 1 \
+        FROM pipeline_runs n WHERE n.id = ?1 AND n.at_ref <> '' AND n.fleet = o.fleet AND n.pipeline = o.pipeline \
+        AND n.trig = o.trig AND n.at_ref = o.at_ref AND n.sha <> o.sha) ORDER BY o.id"
+    );
+    let at = crate::now().max(ctx.now);
+    db(ctx, |c| {
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let old = many(&tx, &q, [by])?;
+        for o in &old {
+            let q = "UPDATE pipeline_runs SET state = 'superseded', why = ?2, finished_at = ?3, pid = 0 WHERE id = ?1";
+            tx.execute(q, params![o.id, format!("superseded by run {by}"), at])?;
+            let q = "UPDATE pipeline_steps SET state = 'skipped' WHERE run_id = ?1 \
+                AND state IN ('queued', 'waiting-approval', 'running')";
+            tx.execute(q, [o.id])?;
+        }
+        tx.commit()?;
+        Ok(old)
+    })
 }
 
 /// Give unresolved run `id` its steps, each with its log and kept-files folder; false when it has them already.

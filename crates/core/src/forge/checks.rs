@@ -53,7 +53,7 @@ fn entry(name: &str, state: &str, (started, finished): (Option<u64>, Option<u64>
         "success" | "reused" => "SUCCESS",
         "failure" => "FAILURE",
         "skipped" => "SKIPPED",
-        "cancelled" => "CANCELLED",
+        "cancelled" | "superseded" => "CANCELLED",
         _ => "",
     };
     let at = |t: Option<u64>| t.map_or(Value::Null, |t| json!(time(t)));
@@ -62,11 +62,11 @@ fn entry(name: &str, state: &str, (started, finished): (Option<u64>, Option<u64>
 }
 
 impl Check {
-    /// Done: success, failure, error or cancelled.
+    /// Done: success, failure, error, cancelled or superseded.
     pub fn finished(&self) -> bool {
         matches!(
             self.state.as_str(),
-            "success" | "reused" | "failure" | "error" | "cancelled"
+            "success" | "reused" | "failure" | "error" | "cancelled" | "superseded"
         )
     }
 
