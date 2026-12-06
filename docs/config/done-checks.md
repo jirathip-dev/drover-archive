@@ -25,3 +25,8 @@ every `hold_sample_secs`: its limit is `gate_check_minutes` × the mean load per
 `gate_check_max_minutes` (0, the default: 3 × `gate_check_minutes`). A check past its limit is killed (exit 124), and the
 refusal says which applied: `timed out after N min running (limit M min at load L/C; S min waiting for a slot not
 counted)`.
+
+#2456: a local fleet's check (`gates`) runs the same parts. Each `done_checks` entry is a part of the fast tier, then
+`local_check` is the full tier; with the gatekeeper's `local_check` each gate is its own part, its tier the selection
+above (fast, with `core/arch`) unless `done_checks` is set. A part that passed on a tree is not run again on that tree:
+see "Result rows" in `docs/releases.md`.

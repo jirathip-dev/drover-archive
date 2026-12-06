@@ -93,7 +93,6 @@ crates/cli/tests/local/dogfood.rs: fn a_local_fleet_takes_one_issue_from_queued_
 crates/cli/tests/local/dogfood.rs: fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh: over 60 lines
 crates/cli/tests/local/forge.rs: fn a_remote_host_lane_clones_and_pushes_through_forge_url: over 60 lines
 crates/cli/tests/local/mirror.rs: fn a_key_reaches_git_only_through_its_environment_and_a_0600_file_gone_after: over 60 lines
-crates/cli/tests/local/pipelines.rs: fn a_head_with_a_green_heads_tree_reuses_it_and_a_red_one_rerun_or_changed_file_runs: over 60 lines
 crates/cli/tests/local/pipelines.rs: fn an_approve_step_waits_for_the_owners_card: cognitive complexity over 25
 crates/cli/tests/local/pipelines.rs: fn an_approve_step_waits_for_the_owners_card: over 60 lines
 crates/cli/tests/local/release.rs: fn a_merge_into_staging_publishes_its_release_and_both_hosts_self_update_from_it: cognitive complexity over 25

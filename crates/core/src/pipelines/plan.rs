@@ -1,0 +1,120 @@
+use super::runs::Run;
+use super::spec::{Coalesce, On, Spec, Step, Tier, CHECK, GATES};
+use crate::config::Fleet;
+use crate::forge::git;
+use crate::runner::Runner;
+use std::path::Path;
+
+/// One command with a name: a pipeline step, a gatekeeper gate, a `done_checks` entry or `local_check`.
+pub type Part = Step;
+
+/// How a plan's parts run and are reused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    Chain,
+    Set,
+}
+
+impl Order {
+    /// Its word in a run row.
+    pub fn word(self) -> &'static str {
+        match self {
+            Order::Chain => "chain",
+            Order::Set => "set",
+        }
+    }
+}
+
+/// The parts a run has and how they run: a pipeline file's steps are a chain, the built-in check's parts a set.
+#[derive(Debug, Clone)]
+pub struct Plan {
+    pub name: String,
+    pub order: Order,
+    pub parts: Vec<Part>,
+    pub coalesce: Option<Coalesce>,
+}
+
+impl Plan {
+    /// Pipeline `s` as a plan.
+    pub fn of(s: &Spec) -> Plan {
+        Plan {
+            name: s.name.clone(),
+            order: if s.file.is_none() { Order::Set } else { Order::Chain },
+            parts: s.steps.clone(),
+            coalesce: s.coalesce,
+        }
+    }
+    /// Its parts are known before a checkout: no gatekeeper part that lists its gates in one.
+    pub fn known(&self) -> bool {
+        !self.parts.iter().any(lists_gates)
+    }
+}
+
+fn part(name: &str, run: &str, f: &Fleet, tier: Tier) -> Part {
+    Step {
+        name: name.into(),
+        run: run.into(),
+        needs: f.needs.clone(),
+        heavy: true,
+        secrets: vec![],
+        keep: vec![],
+        timeout: None,
+        approve: false,
+        optional: false,
+        tier,
+        reuse: true,
+        scoped: false,
+        on: f.check_on,
+    }
+}
+
+/// The built-in `check` on each head: each `done_checks` entry (fast), then `gates` running `local_check` (full).
+pub fn check(f: &Fleet) -> Spec {
+    let full = f.local_check.clone().unwrap_or_else(|| crate::gatekeeper::CHECK.into());
+    let fast = f.done_checks.iter().flatten().filter(|c| **c != full);
+    let mut steps: Vec<Part> = fast.map(|c| part(c, c, f, Tier::Fast)).collect();
+    steps.push(part(GATES, &full, f, Tier::Full));
+    Spec {
+        name: CHECK.into(),
+        on: vec![On::Head],
+        every: None,
+        branch: vec![],
+        steps,
+        file: None,
+        coalesce: Some(Coalesce::Running),
+    }
+}
+
+pub(crate) fn lists_gates(p: &Part) -> bool {
+    p.run == crate::gatekeeper::CHECK
+}
+
+/// The gates `full` stands for in checkout `dir` of `run`: one scoped part each, the merge base and fast tier from gatekeeper (none when `done_checks` picks the fast tier); and the base commit.
+pub fn gates(
+    r: &dyn Runner,
+    f: &Fleet,
+    (run, full): (&Run, &Part),
+    (dir, base): (&Path, &str),
+) -> Result<Vec<Part>, String> {
+    let home = f.forge_dir().unwrap_or_default();
+    let changed = git::changed_files(r, &home, &format!("{base}..{}", run.sha)).unwrap_or_default();
+    let paths: Vec<&str> = changed.iter().map(|c| c.path.as_str()).collect();
+    let planned = crate::gatekeeper::planned(r, dir, &paths)?;
+    let (picks, kinds) = (f.done_checks.is_none(), crate::heavy::Heavy::of(f, None));
+    let mut parts: Vec<Part> = planned
+        .into_iter()
+        .map(|p| {
+            let (g, tier) = (&p.gate, if picks && p.fast { Tier::Fast } else { Tier::Full });
+            Step {
+                timeout: (g.budget > 0).then_some(g.budget),
+                reuse: p.cache,
+                scoped: true,
+                heavy: full.heavy && g.kind(&kinds).is_some(),
+                keep: full.keep.clone(),
+                ..part(&g.id, &crate::gatekeeper::gate_line(&g.id), f, tier)
+            }
+        })
+        .collect();
+    parts.sort_by_key(|p| (p.tier, p.heavy));
+    Ok(parts)
+}

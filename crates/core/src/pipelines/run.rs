@@ -1,7 +1,7 @@
 use super::checkout::Checkout;
-use super::place::{self, Exit, Infra, Outcome, Via, Where};
+use super::place::{self, Exit, Infra, Outcome, Ran, Via, Where};
 use super::runs::{self, Run, StepRun};
-use super::spec::{Step, CHECK};
+use super::spec::{Step, Tier, CHECK};
 use crate::config::{Config, Fleet};
 use crate::events::{emit, working, Event};
 use crate::forge::git;
@@ -54,6 +54,10 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
         }
         run.resolved = true;
     }
+    if run.tree.is_empty() {
+        run.tree = super::tree(r, &home, &run.sha);
+        runs::set_tree(ctx, id, &run.tree)?;
+    }
     let steps = runs::steps(ctx, id)?;
     super::cache::trim(ctx, cfg, r, out, false).ok();
     let end = match Checkout::make(ctx, r, &home, &run, &dead) {
@@ -64,7 +68,11 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
             End::Infra(super::host_for(ctx, cfg, &[]).unwrap_or_else(|| host.clone()), why)
         }
         Ok(co) => {
-            let end = each(ctx, cfg, r, out, f, (&run, &steps), (&co, &home, &host, me));
+            let end = match expand(ctx, r, f, &mut run, steps, &co) {
+                Ok(Ok(steps)) => each(ctx, cfg, r, out, f, (&run, &steps), (&co, &home, &host, me)),
+                Ok(Err(end)) => Ok(end),
+                Err(e) => Err(e),
+            };
             co.remove(r);
             end?
         }
@@ -135,11 +143,53 @@ fn report(
 
 fn last_why(ctx: &Ctx, run: &Run) -> String {
     let all = runs::steps(ctx, run.id).unwrap_or_default();
-    all.iter()
-        .rev()
-        .find(|s| s.state != "skipped")
-        .and_then(|s| s.exit_code)
-        .map_or_else(|| "no step left".into(), |c| format!("exit {c}"))
+    match all.iter().rev().find(|s| s.state != "skipped") {
+        Some(s) if s.state == "reused" => format!("reused from run {}", s.reused_from.unwrap_or_default()),
+        Some(s) => s
+            .exit_code
+            .map_or_else(|| "no step left".into(), |c| format!("exit {c}")),
+        None => "no step left".into(),
+    }
+}
+
+fn expand(
+    ctx: &Ctx,
+    r: &dyn Runner,
+    f: &Fleet,
+    run: &mut Run,
+    steps: Vec<StepRun>,
+    co: &Checkout,
+) -> Result<Result<Vec<StepRun>, End>> {
+    let wide = |s: &&StepRun| s.state == "queued" && super::plan::lists_gates(&s.spec);
+    let Some(s) = steps.iter().find(wide).filter(|_| run.pipeline == CHECK) else {
+        return Ok(Ok(steps));
+    };
+    let planned = if crate::gatekeeper::wrapped(&co.dir) {
+        crate::forge::checks::expand(ctx, r, f, run, (s, &co.dir))
+    } else {
+        Err(crate::gatekeeper::unwrapped())
+    };
+    let (base, parts) = match planned {
+        Ok(p) => p,
+        Err(why) => {
+            write_log(s, &format!("# drover {}: error ({why})\n", what(run, &s.name)))?;
+            runs::step(ctx, run, s.idx, "error", None)?;
+            runs::skip_rest(ctx, run, s.idx)?;
+            return Ok(Err(End::Stopped(s.idx, "error", why)));
+        }
+    };
+    let parts: Vec<_> = parts
+        .into_iter()
+        .map(|p| {
+            let (log, kept) = super::paths(ctx, run, &p.name);
+            (p, log, kept)
+        })
+        .collect();
+    if !runs::expand(ctx, run, s.idx, &base, &parts)? {
+        return Ok(Err(End::Stopped(s.idx, "error", "its run was replaced".into())));
+    }
+    run.base = base;
+    Ok(Ok(runs::steps(ctx, run.id)?))
 }
 
 fn what(run: &Run, step: &str) -> String {
@@ -172,7 +222,23 @@ fn each(
     (run, steps): (&Run, &[StepRun]),
     (co, home, host, me): (&Checkout, &Path, &str, u32),
 ) -> Result<End> {
+    let set = run.ord == super::plan::Order::Set.word();
+    let base = base_tree(r, home, run);
+    if !set && reuse_chain(ctx, cfg, run, steps)? {
+        return Ok(End::Done);
+    }
+    let (mut red, mut whys) = failed(steps);
     for s in steps.iter().filter(|s| s.state == "queued") {
+        if let Some((idx, _)) = red.filter(|(_, t)| *t != s.spec.tier) {
+            runs::skip_rest(ctx, run, s.idx.saturating_sub(1))?;
+            return Ok(End::Stopped(idx, "failure", reds(&whys)));
+        }
+        if set {
+            if let Some(row) = super::row(ctx, cfg, (run, &base), &s.spec)? {
+                super::reuse(ctx, run, s, &row)?;
+                continue;
+            }
+        }
         if let Some(end) = no_secrets(ctx, r, f, home, (run, s))? {
             return Ok(end);
         }
@@ -180,24 +246,88 @@ fn each(
             return ask(ctx, cfg, out, run, s, (host, me));
         }
         let Some(name) = super::host_for(ctx, cfg, &s.spec.needs) else {
-            if s.spec.optional {
-                let why = format!("no host has {}", s.spec.needs.join(", "));
-                write_log(s, &format!("# drover {}: skipped ({why})\n", what(run, &s.name)))?;
-                runs::step(ctx, run, s.idx, "skipped", None)?;
-                writeln!(out, "{}: optional step {} skipped ({why})", super::label(run), s.name)?;
-                continue;
+            match no_host(ctx, out, run, s)? {
+                Some(end) => return Ok(end),
+                None => continue,
             }
-            return Ok(End::Again(format!(
-                "step {} waits for a host with {}",
-                s.name,
-                s.spec.needs.join(", ")
-            )));
         };
-        if let Some(end) = step(ctx, cfg, r, out, f, (run, s), (co, name))? {
-            return Ok(end);
+        match step(ctx, cfg, r, out, f, (run, s), (co, name, &base))? {
+            None => {}
+            Some(End::Stopped(i, "failure", why)) if set => {
+                red.get_or_insert((i, s.spec.tier));
+                whys.push((s.name.clone(), why));
+            }
+            Some(End::Stopped(i, state, why)) => {
+                runs::skip_rest(ctx, run, i)?;
+                return Ok(End::Stopped(i, state, why));
+            }
+            Some(end) => return Ok(end),
         }
     }
-    Ok(End::Done)
+    Ok(match red {
+        Some((idx, _)) => End::Stopped(idx, "failure", reds(&whys)),
+        None => End::Done,
+    })
+}
+
+fn base_tree(r: &dyn Runner, home: &Path, run: &Run) -> String {
+    if run.base.is_empty() {
+        return String::new();
+    }
+    super::tree(r, home, &run.base)
+}
+
+type Reds = (Option<(u32, Tier)>, Vec<(String, String)>);
+
+fn failed(steps: &[StepRun]) -> Reds {
+    let failed = |s: &&StepRun| s.state == "failure" && !s.spec.optional;
+    let red = steps.iter().find(failed).map(|s| (s.idx, s.spec.tier));
+    let whys = steps
+        .iter()
+        .filter(failed)
+        .map(|s| (s.name.clone(), format!("exit {}", s.exit_code.unwrap_or_default())))
+        .collect();
+    (red, whys)
+}
+
+fn no_host(ctx: &Ctx, out: &mut dyn Write, run: &Run, s: &StepRun) -> Result<Option<End>> {
+    let needs = s.spec.needs.join(", ");
+    if !s.spec.optional {
+        return Ok(Some(End::Again(format!(
+            "step {} waits for a host with {needs}",
+            s.name
+        ))));
+    }
+    let why = format!("no host has {needs}");
+    write_log(s, &format!("# drover {}: skipped ({why})\n", what(run, &s.name)))?;
+    runs::step(ctx, run, s.idx, "skipped", None)?;
+    writeln!(out, "{}: optional step {} skipped ({why})", super::label(run), s.name)?;
+    Ok(None)
+}
+
+fn reds(whys: &[(String, String)]) -> String {
+    if let [(_, why)] = whys {
+        return why.clone();
+    }
+    let all: Vec<String> = whys.iter().map(|(n, w)| format!("{n} {w}")).collect();
+    format!("failed: {}", all.join(", "))
+}
+
+fn reuse_chain(ctx: &Ctx, cfg: &Config, run: &Run, steps: &[StepRun]) -> Result<bool> {
+    if steps.is_empty() || steps.iter().any(|s| s.state != "queued") {
+        return Ok(false);
+    }
+    let mut rows = vec![];
+    for s in steps {
+        match super::row(ctx, cfg, (run, ""), &s.spec)? {
+            Some(row) => rows.push(row),
+            None => return Ok(false),
+        }
+    }
+    for (s, row) in steps.iter().zip(&rows) {
+        super::reuse(ctx, run, s, row)?;
+    }
+    Ok(true)
 }
 
 fn step(
@@ -207,14 +337,13 @@ fn step(
     out: &mut dyn Write,
     f: &Fleet,
     (run, s): (&Run, &StepRun),
-    (co, name): (&Checkout, String),
+    (co, name, base): (&Checkout, String, &str),
 ) -> Result<Option<End>> {
     if !runs::step(ctx, run, s.idx, "running", None)? {
         return Ok(Some(End::Stopped(s.idx, "error", "its run was replaced".into())));
     }
     let at = (co.dir.as_path(), name.as_str());
     let outcome = place::run(r, co, s.timeouts > 0, || exec(ctx, cfg, r, f, (run, s), at));
-    let tag = s.spec.on.map(crate::config::Platform::word);
     let (state, why, code) = match outcome {
         Err(why) => ("error", why, None),
         Ok(Outcome::Green(ran) | Outcome::Red(ran)) => {
@@ -222,24 +351,14 @@ fn step(
                 let what = format!("sent back by runners, run on the Mini ({why})");
                 super::alerts::down(ctx, cfg, t.word(), run, &what)?;
             }
-            let state = if ran.code() == 0 { "success" } else { "failure" };
+            let green = ran.code() == 0;
+            if green {
+                record(ctx, (run, s), base, &ran)?;
+            }
+            let state = if green { "success" } else { "failure" };
             (state, ran.why().to_string(), Some(ran.code()))
         }
-        Ok(Outcome::Infra(i)) => {
-            if matches!(i, Infra::Timeout(_)) {
-                runs::timed_out(ctx, run, s.idx)?;
-            }
-            let why = format!("{} under step {}", i.why(), s.name);
-            if let (Infra::Unmet(w), Some(t)) = (&i, tag) {
-                super::alerts::down(ctx, cfg, t, run, &format!("has a need no machine meets ({w})"))?;
-            }
-            append(
-                Path::new(&s.log_path),
-                &format!("# drover {}: infra ({why}): run again", what(run, &s.name)),
-            )?;
-            runs::step(ctx, run, s.idx, "queued", None)?;
-            return Ok(Some(End::Infra(tag.map_or(name, String::from), why)));
-        }
+        Ok(Outcome::Infra(i)) => return infra(ctx, cfg, (run, s), name, &i).map(Some),
     };
     append(
         Path::new(&s.log_path),
@@ -259,10 +378,41 @@ fn step(
         return Ok(None);
     }
     if state != "success" {
-        runs::skip_rest(ctx, run, s.idx)?;
         return Ok(Some(End::Stopped(s.idx, state, why)));
     }
     Ok(None)
+}
+
+fn record(ctx: &Ctx, (run, s): (&Run, &StepRun), base: &str, ran: &Ran) -> Result<()> {
+    if !s.spec.reusable() || matches!(ran.at(), Where::Fallback { .. }) {
+        return Ok(());
+    }
+    let part = s.spec.part();
+    let key = super::results::Key {
+        fleet: &run.fleet,
+        tree: &run.tree,
+        base: if s.spec.scoped { base } else { "" },
+        part: &part,
+        platform: s.spec.on.unwrap_or_else(crate::config::Platform::here),
+    };
+    super::results::record(ctx, &key, (run.id, s.idx), ran).map(drop)
+}
+
+fn infra(ctx: &Ctx, cfg: &Config, (run, s): (&Run, &StepRun), name: String, i: &Infra) -> Result<End> {
+    if matches!(i, Infra::Timeout(_)) {
+        runs::timed_out(ctx, run, s.idx)?;
+    }
+    let tag = s.spec.on.map(crate::config::Platform::word);
+    let why = format!("{} under step {}", i.why(), s.name);
+    if let (Infra::Unmet(w), Some(t)) = (i, tag) {
+        super::alerts::down(ctx, cfg, t, run, &format!("has a need no machine meets ({w})"))?;
+    }
+    append(
+        Path::new(&s.log_path),
+        &format!("# drover {}: infra ({why}): run again", what(run, &s.name)),
+    )?;
+    runs::step(ctx, run, s.idx, "queued", None)?;
+    Ok(End::Infra(tag.map_or(name, String::from), why))
 }
 
 fn no_secrets(ctx: &Ctx, r: &dyn Runner, f: &Fleet, home: &Path, (run, s): (&Run, &StepRun)) -> Result<Option<End>> {
@@ -467,7 +617,7 @@ fn local(
     (run, s): (&Run, &StepRun),
     dir: &Path,
 ) -> Result<(Exit, Where), String> {
-    if let Some(exit) = crate::forge::checks::ci(ctx, cfg, r, f, (run, s), dir) {
+    if let Some(exit) = crate::forge::checks::gate(ctx, cfg, r, f, (run, s), dir) {
         keep(dir, &s.spec.keep, Path::new(&s.kept_dir));
         return exit;
     }

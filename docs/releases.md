@@ -109,6 +109,19 @@ queued again on a new drover build, a rerun (`drover forge rerun`), or after `st
 `held` and `error` roll up as pending with their reason (`drover pr` names it), never as a failed check; `error`
 goes to the fleet's orchestrator once, then one pushed owner card (`check-error`).
 
+#2456: a check or pipeline run is parts, and a part that passed on a tree is a result row (`check_results`: fleet,
+tree, the merge base's tree for a gate, the part's sha256 of name and command, platform). The next ask at that tree
+reuses it: the step is `reused`, its log one line naming the run that passed it, and a run whose parts all have a row
+ends `success` as it is queued, with nothing started. Only a pass is a row: a red part, an infra try, a step with
+`secrets` or `approve`, a step with `reuse = false` and a gate gatekeeper lists as `cache = false` never are. The
+built-in check is a set (each `done_checks` entry, fast, then `local_check` or one part per gatekeeper gate; a red part
+ends its tier, the others in it still run); a pipeline file's steps are a chain, reused whole or not at all, so a
+release (its sign step holds secrets) builds again at a tree it built. A step may say `fast = true` (the fast tier)
+or `reuse = false`. A row older than `[limits] result_max_age_days` (14) is not reused and is deleted. A schedule's or
+a run card's run reuses nothing. `drover pr` and `drover pipeline show` print the tiers (`fast 4/4 · full 11/19 (3
+reused)`) and each part that is not green; `drover forge rerun` runs the parts with no row, `--all` forgets the tree's
+rows first. A part sent through runners is a row for its tag's platform; one the main host ran in its stead never is.
+
 #2454: with `[fleet.<n>] check_on` (or a step's `on`) a part runs through `runners run --tag <on>` on a build
 machine, and the main host runs it only when runners sends it back (`docs/config/check-on.md`): `75` at once, `64`,
 `78` and `79` with `checks-down` for the tag. Its log names the machine (`# ran on air`), or why the main host ran it

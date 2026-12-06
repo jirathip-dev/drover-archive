@@ -519,3 +519,9 @@ pattern = "\"--shared\""
 paths = ["crates/*/src/**"]
 except = ["crates/core/src/pipelines/place.rs"]
 reason = "#2444: pipelines::place is the one door to a build machine; it maps runners' exit to an Outcome"
+
+[[ban]]
+pattern = "check_results"
+paths = ["crates/*/src/**"]
+except = ["crates/core/src/pipelines/results.rs", "crates/core/src/db.rs"]
+reason = "#2444: only a Ran with exit 0 writes a result row, in pipelines::results"

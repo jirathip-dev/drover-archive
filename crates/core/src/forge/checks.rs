@@ -1,9 +1,9 @@
 use crate::config::{Config, Fleet};
 use crate::events::Json;
 use crate::gate_clock::WAITS;
-use crate::gatekeeper::Gate;
 use crate::hygiene::NAMES_ENV;
 use crate::pipelines::place::{self, Exit, Placed, Via, Where};
+use crate::pipelines::plan::Part;
 use crate::pipelines::run::NO_SLOT;
 use crate::pipelines::runs::{self, Run, StepRun};
 use crate::pipelines::spec::{CHECK, GATES};
@@ -35,7 +35,6 @@ pub struct Check {
     /// The host it runs (ran) on, and its run's pid there (0 until the run takes it).
     pub host: Option<String>,
     pub pid: u32,
-    pub reused_from: Option<u64>,
     pub why: String,
 }
 
@@ -66,7 +65,7 @@ impl Check {
     pub fn finished(&self) -> bool {
         matches!(
             self.state.as_str(),
-            "success" | "reused" | "failure" | "error" | "cancelled" | "superseded"
+            "success" | "failure" | "error" | "cancelled" | "superseded"
         )
     }
 
@@ -89,16 +88,21 @@ pub fn log_path(ctx: &Ctx, fleet: &str, sha: &str) -> PathBuf {
 }
 
 fn deciding(steps: &[StepRun]) -> Option<&StepRun> {
-    let open = |s: &&StepRun| !matches!(s.state.as_str(), "success" | "skipped" | "queued");
+    let open = |s: &&StepRun| !matches!(s.state.as_str(), "success" | "reused" | "skipped" | "queued");
     steps
         .iter()
         .find(open)
-        .or_else(|| steps.iter().rev().find(|s| s.state == "success"))
+        .or_else(|| {
+            steps
+                .iter()
+                .rev()
+                .find(|s| matches!(s.state.as_str(), "success" | "reused"))
+        })
         .or_else(|| steps.first())
 }
 
 pub(crate) fn of_run(ctx: &Ctx, run: &Run) -> Result<Check> {
-    let steps = runs::steps(ctx, run.reused_from.unwrap_or(run.id))?;
+    let steps = runs::steps(ctx, run.id)?;
     let log = deciding(&steps).map_or_else(
         || log_path(ctx, &run.fleet, &run.sha).to_string_lossy().into_owned(),
         |s| s.log_path.clone(),
@@ -114,7 +118,6 @@ pub(crate) fn of_run(ctx: &Ctx, run: &Run) -> Result<Check> {
         log_path: log,
         host: run.host.clone(),
         pid: run.pid,
-        reused_from: run.reused_from,
         why: run.why.clone(),
     })
 }
@@ -141,10 +144,7 @@ pub fn rollup(ctx: &Ctx, fleet: &str, sha: &str) -> Result<Vec<Value>> {
         return Ok(vec![]);
     };
     let mut all = vec![of_run(ctx, &run)?.rollup()];
-    for s in runs::steps(ctx, run.reused_from.unwrap_or(run.id))?
-        .iter()
-        .filter(|s| s.name != NAME)
-    {
+    for s in runs::steps(ctx, run.id)?.iter().filter(|s| s.name != NAME) {
         all.push(entry(&s.name, &s.state, (s.started_at, s.finished_at), &s.log_path));
     }
     Ok(all)
@@ -152,10 +152,12 @@ pub fn rollup(ctx: &Ctx, fleet: &str, sha: &str) -> Result<Vec<Value>> {
 
 /// Queue the check of `fleet` at `sha` once: false when the head has one already (once per head).
 pub fn queue(ctx: &Ctx, fleet: &str, sha: &str) -> Result<bool> {
-    Ok(runs::queue(ctx, fleet, CHECK, ("head", sha, ""), &runs::Key::default())?.is_some())
+    let set = crate::pipelines::plan::Order::Set.word();
+    let q = runs::queue(ctx, fleet, CHECK, ("head", sha, ""), ("", set))?;
+    Ok(matches!(q, runs::Queued::New(_)))
 }
 
-/// `rerun`: the check at `sha` queued again from its first step; queued when the head has none.
+/// `rerun`: the check at `sha` queued again from its first step (the parts with a result row reused); queued when the head has none.
 pub fn rerun(ctx: &Ctx, fleet: &str, sha: &str) -> Result<()> {
     match runs::at(ctx, fleet, CHECK, sha.trim())? {
         Some(r) => runs::rerun(ctx, r.id).map(|_| ()),
@@ -179,29 +181,21 @@ fn note(log: &Path, line: &str) {
     l.and_then(|mut l| writeln!(l, "{line}")).ok();
 }
 
-fn plan(
+pub(crate) fn expand(
     ctx: &Ctx,
     r: &dyn Runner,
     f: &Fleet,
-    sha: &str,
-    dir: &Path,
-    log: &Path,
-) -> Result<(String, Vec<Gate>), String> {
-    let pr = pr_at(ctx, r, f, sha);
+    run: &Run,
+    (full, dir): (&StepRun, &Path),
+) -> Result<(String, Vec<Part>), String> {
+    let pr = pr_at(ctx, r, f, &run.sha);
     let onto = pr.as_ref().map_or(f.integration.as_str(), |p| p.base.as_str());
     let home = f.forge_dir().unwrap_or_default();
-    let base = super::git::merge_base(r, &home, sha, &format!("refs/heads/{onto}"))
+    let base = super::git::merge_base(r, &home, &run.sha, &format!("refs/heads/{onto}"))
         .map_err(|e| format!("no merge base with {onto}: {e}"))?
         .into_string();
-    let body = pr.as_ref().map_or("", |p| p.body.as_str());
-    crate::gatekeeper::write_body(dir, body).map_err(|e| format!("PR body: {e:#}"))?;
-    let gates = crate::gatekeeper::planned(r, dir)?;
-    let n = gates.len();
-    note(
-        log,
-        &format!("# base {base} (merge base with {onto}) · {n} gates, each killed at its budget"),
-    );
-    Ok((base, gates))
+    let parts = crate::pipelines::plan::gates(r, f, (run, &full.spec), (dir, &base))?;
+    Ok((base, parts))
 }
 
 fn gate_sh(exe: &str, held: Option<u64>, line: String) -> String {
@@ -242,10 +236,6 @@ impl<'a> Leg<'a> {
         }
     }
 
-    fn in_slot(&self, g: &Gate) -> bool {
-        self.s.spec.heavy && g.kind(&self.heavy).is_some()
-    }
-
     fn placed(&self, cmd: &str, (budget, in_slot): (u64, bool), start: u64) -> Placed {
         let c = place::Runners {
             wait: self.runners_wait,
@@ -273,10 +263,10 @@ impl<'a> Leg<'a> {
         place::placed(self.s.spec.on, &self.status, &mut go)
     }
 
-    fn gate(&self, g: &Gate, cmd: &str, at: &mut Where) -> Result<(Result<Out>, bool), Exit> {
-        let (id, in_slot) = (g.id.as_str(), self.in_slot(g));
+    fn gate(&self, id: &str, cmd: &str, budget: u64, at: &mut Where) -> Result<(Result<Out>, bool), Exit> {
+        let in_slot = self.s.spec.heavy;
         let start = crate::now();
-        let (o, gone) = match self.placed(cmd, (g.budget, in_slot), start) {
+        let (o, gone) = match self.placed(cmd, (budget, in_slot), start) {
             Placed::Infra(e) => return Err(e),
             Placed::Done(o, w) => {
                 if let Some(line) = w.line() {
@@ -298,13 +288,7 @@ impl<'a> Leg<'a> {
     }
 }
 
-fn missing(log: &Path) -> String {
-    let why = crate::gatekeeper::unwrapped();
-    note(log, &format!("# {why}"));
-    why
-}
-
-pub(crate) fn ci(
+pub(crate) fn gate(
     ctx: &Ctx,
     cfg: &Config,
     r: &dyn Runner,
@@ -312,60 +296,39 @@ pub(crate) fn ci(
     (run, s): (&Run, &StepRun),
     dir: &Path,
 ) -> Option<Result<(Exit, Where), String>> {
-    if run.pipeline != CHECK || s.spec.run != DEFAULT {
+    if !s.spec.scoped {
         return None;
     }
     let log = Path::new(&s.log_path);
-    if !crate::gatekeeper::wrapped(dir) {
-        return Some(Err(missing(log)));
+    let body = pr_at(ctx, r, f, &run.sha).map(|p| p.body).unwrap_or_default();
+    if let Err(e) = crate::gatekeeper::write_body(dir, &body) {
+        return Some(Err(format!("PR body: {e:#}")));
     }
-    let (base, gates) = match plan(ctx, r, f, &run.sha, dir, log) {
-        Ok(p) => p,
-        Err(e) => return Some(Err(e)),
-    };
+    let (id, budget) = (s.name.as_str(), s.spec.timeout.unwrap_or_default());
+    note(log, &format!("# base {}", run.base));
     let leg = Leg::new(ctx, cfg, r, f, s, dir);
-    let mut gates = gates;
-    gates.sort_by_key(|g| leg.in_slot(g));
-    let (mut failed, mut slow): (Vec<(String, i32)>, Vec<String>) = (vec![], vec![]);
+    let cmd = format!(
+        "GATEKEEPER_HEAD={}; export GATEKEEPER_HEAD; {}",
+        run.sha,
+        crate::gatekeeper::ci_line(id, &run.base)
+    );
     let mut at = Where::Mini;
-    for g in &gates {
-        let cmd = format!(
-            "GATEKEEPER_HEAD={}; export GATEKEEPER_HEAD; {}",
-            run.sha,
-            crate::gatekeeper::ci_line(&g.id, &base)
-        );
-        let (o, gone) = match leg.gate(g, &cmd, &mut at) {
-            Ok(d) => d,
-            Err(e) => return Some(Ok((e, at))),
-        };
-        match o {
-            Ok(o) if o.code == 0 => {}
-            Ok(o) if o.code == 124 => {
-                note(log, &format!("# gate {}: killed at its {} s budget", g.id, g.budget));
-                slow.push(format!("{} killed at its {} s budget", g.id, g.budget));
-            }
-            Ok(o) if o.code == NO_SLOT && leg.in_slot(g) && !gone => {
-                return Some(Ok((
-                    Exit::NoSlot(format!("no heavy slot in {} min for {}", leg.heavy.wait_minutes, g.id)),
-                    at,
-                )));
-            }
-            Ok(o) => failed.push((format!("{} exit {}", g.id, o.code), o.code)),
-            Err(e) => return Some(Ok((Exit::NoStart(format!("{} cannot start: {e:#}", g.id)), at))),
+    let (o, gone) = match leg.gate(id, &cmd, budget, &mut at) {
+        Ok(d) => d,
+        Err(e) => return Some(Ok((e, at))),
+    };
+    let exit = match o {
+        Ok(o) if o.code == 124 => {
+            note(log, &format!("# gate {id}: killed at its {budget} s budget"));
+            Exit::TimedOut(format!("{id} killed at its {budget} s budget"))
         }
-    }
-    Some(Ok((verdict(failed, &slow), at)))
-}
-
-fn verdict(failed: Vec<(String, i32)>, slow: &[String]) -> Exit {
-    let code = failed.first().map(|f| f.1);
-    let why: Vec<String> = failed.into_iter().map(|f| f.0).chain(slow.iter().cloned()).collect();
-    let why = format!("failed: {}", why.join(", "));
-    match code {
-        Some(c) => Exit::Code(c, why),
-        None if !slow.is_empty() => Exit::TimedOut(why),
-        None => Exit::Code(0, "exit 0".into()),
-    }
+        Ok(o) if o.code == NO_SLOT && s.spec.heavy && !gone => {
+            Exit::NoSlot(format!("no heavy slot in {} min for {id}", leg.heavy.wait_minutes))
+        }
+        Ok(o) => Exit::Code(o.code, format!("exit {}", o.code)),
+        Err(e) => Exit::NoStart(format!("{id} cannot start: {e:#}")),
+    };
+    Some(Ok((exit, at)))
 }
 
 /// Drive's step for a local fleet: open a missing PR (`crate::forge::local::carry_over`), then run its pipelines, the check's among them.
@@ -400,27 +363,30 @@ pub fn tail(path: &str) -> Option<String> {
     Some(crate::lanes::mask(&tail.join("\n")))
 }
 
-/// `drover pr`'s lines for a local fleet's checks at `pr`'s head: state and log path (none on a GitHub fleet).
+/// `drover pr`'s lines for a local fleet's checks at `pr`'s head: state, tiers and log path, then each part that is not green (none on a GitHub fleet).
 pub fn lines(ctx: &Ctx, f: &Fleet, pr: &Value) -> Vec<String> {
     let head = pr.at("headRefOid").as_str().unwrap_or_default();
     if f.forge_dir().is_none() || pr.is_null() {
         return vec![];
     }
-    match get(ctx, &f.name, head).ok().flatten() {
-        Some(c) => {
-            let state = match (c.reused_from, c.state.as_str()) {
-                (Some(n), _) => format!("success (reused run {n}, same tree)"),
-                (None, "held" | "error") => format!("{} ({}): pending", c.state, c.why),
-                _ => c.state.clone(),
-            };
-            vec![format!(
-                "check {} {state} at {:.7} · log {}",
-                c.name, c.head_sha, c.log_path
-            )]
+    let Some(run) = runs::at(ctx, &f.name, CHECK, head).ok().flatten() else {
+        if head.is_empty() {
+            return vec![];
         }
-        None if !head.is_empty() => vec![format!(
+        return vec![format!(
             "check {NAME}: none at {head:.7} (queued after a passed turn done)"
-        )],
-        None => vec![],
-    }
+        )];
+    };
+    let Ok(c) = of_run(ctx, &run) else { return vec![] };
+    let state = match c.state.as_str() {
+        "held" | "error" => format!("{} ({}): pending", c.state, c.why),
+        _ => c.state.clone(),
+    };
+    let tiers = crate::pipelines::tiers(ctx, &run).unwrap_or_default();
+    let mut all = vec![format!(
+        "check {} {state} at {:.7}{tiers} · log {}",
+        c.name, c.head_sha, c.log_path
+    )];
+    all.extend(crate::pipelines::not_green(ctx, &run).unwrap_or_default());
+    all
 }

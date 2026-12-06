@@ -177,6 +177,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "a check or pipeline run's infrastructure errors (its checkout gone or not its tree, no heavy slot, a first timeout) before it is held and `checks-down` sent; a held run is queued again on a new drover build, `forge rerun` or after `start_hold_hours`",
     ),
     (
+        "result_max_age_days",
+        "a check part's passed result is reused on the same tree for this many days; an older one is deleted and the part runs again",
+    ),
+    (
         "runners_wait_minutes",
         "a part sent through runners (`check_on`, a step's `on`) waits this long for a build machine's slot before the main host runs it; the wait is off its budget",
     ),

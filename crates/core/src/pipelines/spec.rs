@@ -78,6 +78,9 @@ struct StepFile {
     approve: bool,
     #[serde(default)]
     optional: bool,
+    #[serde(default)]
+    fast: bool,
+    reuse: Option<bool>,
     on: Option<Platform>,
 }
 
@@ -105,9 +108,37 @@ pub struct Step {
     /// No host with its `needs`: skipped, not waited for; failed: the run goes on (a release ships without it).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub optional: bool,
+    /// Fast: in the tier a review waits for; else the full tier.
+    #[serde(default)]
+    pub tier: Tier,
+    /// False: never answered from a result row (a step with secrets or approve never is).
+    #[serde(default = "yes")]
+    pub reuse: bool,
+    /// A gatekeeper gate: drover passes it the merge base, and the base is in its result's key.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scoped: bool,
     /// The runners tag it runs on; None: the main host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<Platform>,
+}
+
+/// Which tier a part is in: the fast one a review waits for, or the full one CI runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tier {
+    Fast,
+    #[default]
+    Full,
+}
+
+impl Step {
+    /// Its part id: sha256 of its name and command.
+    pub fn part(&self) -> String {
+        crate::devices::sha256(format!("{}\n{}", self.name, self.run).as_bytes())
+    }
+    pub(crate) fn reusable(&self) -> bool {
+        self.reuse && self.secrets.is_empty() && !self.approve
+    }
 }
 
 /// A pipeline: its triggers, `every` (seconds, with `schedule`), the `branch` filter (merge, tag; empty: any) and its steps.
@@ -136,9 +167,6 @@ impl Spec {
     pub fn id(&self) -> String {
         let steps = serde_json::to_string(&self.steps).unwrap_or_default();
         crate::devices::sha256(format!("{}\n{steps}", self.name).as_bytes())
-    }
-    pub(crate) fn reusable(&self) -> bool {
-        self.steps.iter().all(|s| s.secrets.is_empty() && !s.approve)
     }
 }
 
@@ -217,13 +245,7 @@ fn branches(
     Ok(branch)
 }
 
-fn step(
-    s: StepFile,
-    steps: &[Step],
-    text: &str,
-    f: &Fleet,
-    bad: &impl Fn(usize, String) -> Invalid,
-) -> Result<Step, Invalid> {
+fn valid(s: &StepFile, steps: &[Step], text: &str, bad: &impl Fn(usize, String) -> Invalid) -> Result<(), Invalid> {
     let at = |nth| line_of(text, &format!("\"{}\"", s.name), nth);
     if !name_ok(&s.name) {
         return Err(bad(
@@ -263,6 +285,27 @@ fn step(
             ),
         ));
     }
+    if s.reuse == Some(true) && mini {
+        return Err(bad(
+            line_of(text, "reuse", 0),
+            format!(
+                "step `{}`: `reuse = true` beside `secrets` or `approve`: such a step is never reused",
+                s.name
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn step(
+    s: StepFile,
+    steps: &[Step],
+    text: &str,
+    f: &Fleet,
+    bad: &impl Fn(usize, String) -> Invalid,
+) -> Result<Step, Invalid> {
+    valid(&s, steps, text, bad)?;
+    let mini = !s.secrets.is_empty() || s.approve;
     let timeout = match &s.timeout {
         Some(t) => Some(secs(t).ok_or_else(|| {
             bad(
@@ -282,6 +325,9 @@ fn step(
         timeout,
         approve: s.approve,
         optional: s.optional,
+        tier: if s.fast { Tier::Fast } else { Tier::Full },
+        reuse: s.reuse.unwrap_or(true),
+        scoped: false,
         on: if mini { None } else { s.on.or(f.check_on) },
     })
 }
@@ -337,31 +383,6 @@ pub fn parse(name: &str, path: &str, text: &str, f: &Fleet) -> Result<Spec, Inva
     })
 }
 
-/// The built-in `check`: on each head, one heavy step `gates` running the fleet's `local_check`.
-pub fn builtin(f: &Fleet) -> Spec {
-    let run = f.local_check.clone().unwrap_or_else(|| crate::gatekeeper::CHECK.into());
-    Spec {
-        name: CHECK.into(),
-        on: vec![On::Head],
-        every: None,
-        branch: vec![],
-        steps: vec![Step {
-            name: GATES.into(),
-            run,
-            needs: f.needs.clone(),
-            heavy: true,
-            secrets: vec![],
-            keep: vec![],
-            timeout: None,
-            approve: false,
-            optional: false,
-            on: f.check_on,
-        }],
-        file: None,
-        coalesce: Some(Coalesce::Running),
-    }
-}
-
 /// Fleet `f`'s pipelines at its integration head in `home`, the built-in `check` when it has none, and invalid files.
 pub fn load(r: &dyn Runner, f: &Fleet, home: &Path) -> Loaded {
     let branch = format!("refs/heads/{}", f.integration);
@@ -393,7 +414,7 @@ pub fn load(r: &dyn Runner, f: &Fleet, home: &Path) -> Loaded {
         }
     }
     if !seen_check {
-        l.specs.insert(CHECK.into(), builtin(f));
+        l.specs.insert(CHECK.into(), super::plan::check(f));
     }
     l
 }

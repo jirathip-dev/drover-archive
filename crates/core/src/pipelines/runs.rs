@@ -9,9 +9,9 @@ pub(crate) const ACTIVE: [&str; 4] = ["queued", "running", "waiting-approval", "
 
 const RUN: &str =
     "id, fleet, pipeline, trig, sha, at_ref, state, queued_at, started_at, finished_at, host, pid, attempt, \
-    resolved, why, tree, spec_id, reused_from, infra";
+    resolved, why, tree, spec_id, infra, base, ord";
 const STEP: &str =
-    "run_id, idx, name, state, exit_code, log_path, kept_dir, started_at, finished_at, approved, card, spec, timeouts";
+    "run_id, idx, name, state, exit_code, log_path, kept_dir, started_at, finished_at, approved, card, spec, timeouts, reused_from";
 
 /// One run of a pipeline at a sha: its trigger, state, host and pid, attempt, whether resolved, and its last word.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -34,8 +34,11 @@ pub struct Run {
     pub why: String,
     pub tree: String,
     pub spec_id: String,
-    pub reused_from: Option<u64>,
     pub infra: u32,
+    /// The merge base its scoped parts ran against (empty: none).
+    pub base: String,
+    /// `chain` (a pipeline file: reused whole or not at all) or `set` (each part on its own).
+    pub ord: String,
 }
 
 /// One step of a run: its state, exit code, log, kept-files folder and, while it waits, its run card.
@@ -54,6 +57,8 @@ pub struct StepRun {
     pub card: Option<String>,
     pub spec: Step,
     pub timeouts: u32,
+    /// The run whose result row answered it, when it is `reused`.
+    pub reused_from: Option<u64>,
 }
 
 impl Run {
@@ -82,8 +87,9 @@ fn run_row(r: &rusqlite::Row) -> rusqlite::Result<Run> {
         why: r.get(14)?,
         tree: r.get(15)?,
         spec_id: r.get(16)?,
-        reused_from: r.get(17)?,
-        infra: r.get(18)?,
+        infra: r.get(17)?,
+        base: r.get(18)?,
+        ord: r.get(19)?,
     })
 }
 
@@ -105,6 +111,7 @@ fn step_row(r: &rusqlite::Row) -> rusqlite::Result<StepRun> {
         card: r.get(10)?,
         spec,
         timeouts: r.get(12)?,
+        reused_from: r.get(13)?,
     })
 }
 
@@ -202,62 +209,43 @@ pub fn kept(step: &StepRun) -> Vec<PathBuf> {
     all
 }
 
-/// Queue `pipeline` of `fleet` at `sha`: its id, or None when that head, ref or still-going run has one already.
+/// What `queue` did: a new run, or the one that head, ref or still-going run has already.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Queued {
+    New(u64),
+    Has(u64),
+}
+
+/// Queue `pipeline` of `fleet` at `sha`, its tree `tree` and order `ord`, once per head, ref or still-going run.
 pub fn queue(
     ctx: &Ctx,
     fleet: &str,
     pipeline: &str,
     (trigger, sha, at_ref): (&str, &str, &str),
-    key: &Key,
-) -> Result<Option<u64>> {
+    (tree, ord): (&str, &str),
+) -> Result<Queued> {
     let sha = sha.trim().to_lowercase();
     if sha.is_empty() {
         bail!("no sha to run {pipeline} at");
     }
     db(ctx, |c| {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let q = "SELECT COUNT(*) FROM pipeline_runs WHERE fleet = ?1 AND pipeline = ?2 AND sha = ?3 AND (\
+        let q = "SELECT id FROM pipeline_runs WHERE fleet = ?1 AND pipeline = ?2 AND sha = ?3 AND (\
             (?4 = 'head' AND trig = 'head') OR (?4 IN ('merge', 'tag') AND trig = ?4 AND at_ref = ?5) OR \
-            (?4 IN ('schedule', 'card') AND state IN ('queued', 'running', 'waiting-approval')))";
-        let n: u64 = tx.query_row(q, params![fleet, pipeline, sha, trigger, at_ref], |r| r.get(0))?;
-        if n > 0 {
-            return Ok(None);
+            (?4 IN ('schedule', 'card') AND state IN ('queued', 'running', 'waiting-approval'))) ORDER BY id DESC LIMIT 1";
+        let has: Option<u64> = tx
+            .query_row(q, params![fleet, pipeline, sha, trigger, at_ref], |r| r.get(0))
+            .optional()?;
+        if let Some(id) = has {
+            return Ok(Queued::Has(id));
         }
-        let green: Option<u64> = if key.reuse && !key.tree.is_empty() && !key.spec.is_empty() {
-            let q = "SELECT id FROM pipeline_runs WHERE fleet = ?1 AND pipeline = ?2 AND tree = ?3 AND spec_id = ?4 \
-                AND state = 'success' ORDER BY id DESC LIMIT 1";
-            tx.query_row(q, params![fleet, pipeline, key.tree, key.spec], |r| r.get(0))
-                .optional()?
-        } else {
-            None
-        };
-        if let Some(from) = green {
-            let why = format!("reused run {from}: same tree {:.7} and pipeline file", key.tree);
-            let q = "INSERT INTO pipeline_runs (fleet, pipeline, trig, sha, at_ref, state, queued_at, started_at, \
-                finished_at, resolved, why, tree, spec_id, reused_from) \
-                VALUES (?1, ?2, ?3, ?4, ?5, 'reused', ?6, ?6, ?6, 1, ?7, ?8, ?9, ?10)";
-            let p = params![fleet, pipeline, trigger, sha, at_ref, ctx.now, why, key.tree, key.spec, from];
-            tx.execute(q, p)?;
-        } else {
-            let q = "INSERT INTO pipeline_runs (fleet, pipeline, trig, sha, at_ref, state, queued_at, tree, spec_id) \
-                VALUES (?1, ?2, ?3, ?4, ?5, 'queued', ?6, ?7, ?8)";
-            tx.execute(
-                q,
-                params![fleet, pipeline, trigger, sha, at_ref, ctx.now, key.tree, key.spec],
-            )?;
-        }
+        let q = "INSERT INTO pipeline_runs (fleet, pipeline, trig, sha, at_ref, state, queued_at, tree, ord) \
+            VALUES (?1, ?2, ?3, ?4, ?5, 'queued', ?6, ?7, ?8)";
+        tx.execute(q, params![fleet, pipeline, trigger, sha, at_ref, ctx.now, tree, ord])?;
         let id = tx.last_insert_rowid();
         tx.commit()?;
-        Ok(Some(u64::try_from(id)?))
+        Ok(Queued::New(u64::try_from(id)?))
     })
-}
-
-/// A run's key beside its sha: its tree, its steps' id (`Spec::id`), and whether a green run of both may stand in.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Key<'a> {
-    pub tree: &'a str,
-    pub spec: &'a str,
-    pub reuse: bool,
 }
 
 /// Run `by` supersedes the older runs of its fleet, pipeline, trigger and line: the queued and held ones, the running and waiting ones too with `running`; them as they were.
@@ -289,12 +277,12 @@ pub fn supersede(ctx: &Ctx, by: u64, running: bool) -> Result<Vec<Run>> {
 }
 
 /// Give unresolved run `id` its steps, each with its log and kept-files folder; false when it has them already.
-pub fn resolve(ctx: &Ctx, (id, spec): (u64, &str), steps: &[(Step, PathBuf, PathBuf)]) -> Result<bool> {
+pub fn resolve(ctx: &Ctx, (id, spec, ord): (u64, &str, &str), steps: &[(Step, PathBuf, PathBuf)]) -> Result<bool> {
     db(ctx, |c| {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if tx.execute(
-            "UPDATE pipeline_runs SET resolved = 1, spec_id = ?2 WHERE id = ?1 AND resolved = 0",
-            params![id, spec],
+            "UPDATE pipeline_runs SET resolved = 1, spec_id = ?2, ord = ?3 WHERE id = ?1 AND resolved = 0",
+            params![id, spec, ord],
         )? == 0
         {
             return Ok(false);
@@ -324,6 +312,48 @@ pub fn end(ctx: &Ctx, id: u64, state: &str, why: &str) -> Result<bool> {
         c.execute(q, [id])?;
         Ok(n == 1)
     })
+}
+
+/// Step `idx` of `run` answered by run `from`'s result row: `reused`, nothing ran.
+pub fn reused(ctx: &Ctx, run: &Run, idx: u32, from: u64) -> Result<bool> {
+    let q = "UPDATE pipeline_steps SET state = 'reused', reused_from = ?3, exit_code = NULL, finished_at = ?4 \
+        WHERE run_id = ?1 AND idx = ?2 AND EXISTS (SELECT 1 FROM pipeline_runs WHERE id = ?1 AND attempt = ?5)";
+    db(ctx, |c| {
+        Ok(c.execute(q, params![run.id, idx, from, ctx.now, run.attempt])? == 1)
+    })
+}
+
+/// Step `idx` of `run` stands for the parts `parts` (a gatekeeper check's gates): it is replaced by them, the later steps after them; and the run's merge base is `base`.
+pub fn expand(ctx: &Ctx, run: &Run, idx: u32, base: &str, parts: &[(Step, PathBuf, PathBuf)]) -> Result<bool> {
+    let more = u32::try_from(parts.len())?.saturating_sub(1);
+    db(ctx, |c| {
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let q = "UPDATE pipeline_runs SET base = ?3 WHERE id = ?1 AND attempt = ?2";
+        if tx.execute(q, params![run.id, run.attempt, base])? == 0 {
+            return Ok(false);
+        }
+        tx.execute(
+            "DELETE FROM pipeline_steps WHERE run_id = ?1 AND idx = ?2",
+            params![run.id, idx],
+        )?;
+        let q = "UPDATE pipeline_steps SET idx = -idx WHERE run_id = ?1 AND idx > ?2";
+        tx.execute(q, params![run.id, idx])?;
+        let q = "UPDATE pipeline_steps SET idx = ?3 - idx WHERE run_id = ?1 AND idx < 0";
+        tx.execute(q, params![run.id, idx, more])?;
+        for (i, (s, log, kept)) in (idx..).zip(parts) {
+            let q = "INSERT INTO pipeline_steps (run_id, idx, name, state, log_path, kept_dir, spec) \
+                VALUES (?1, ?2, ?3, 'queued', ?4, ?5, ?6)";
+            let (log, kept) = (log.to_string_lossy(), kept.to_string_lossy());
+            tx.execute(q, params![run.id, i, s.name, log, kept, serde_json::to_string(s)?])?;
+        }
+        tx.commit()?;
+        Ok(true)
+    })
+}
+
+pub(crate) fn set_tree(ctx: &Ctx, id: u64, tree: &str) -> Result<()> {
+    let q = "UPDATE pipeline_runs SET tree = ?2 WHERE id = ?1 AND tree = ''";
+    db(ctx, |c| Ok(c.execute(q, params![id, tree]).map(drop)?))
 }
 
 /// Note `why` on run `id` (a wait's reason); true when it changed.
@@ -451,7 +481,7 @@ pub fn rerun(ctx: &Ctx, id: u64) -> Result<bool> {
     db(ctx, |c| {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let q = "UPDATE pipeline_runs SET state = 'queued', queued_at = ?2, started_at = NULL, finished_at = NULL, \
-            host = NULL, pid = 0, attempt = attempt + 1, resolved = 0, why = '', reused_from = NULL, infra = 0 \
+            host = NULL, pid = 0, attempt = attempt + 1, resolved = 0, why = '', base = '', infra = 0 \
             WHERE id = ?1";
         let n = tx.execute(q, params![id, ctx.now])?;
         tx.execute("DELETE FROM pipeline_steps WHERE run_id = ?1", [id])?;

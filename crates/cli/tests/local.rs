@@ -15,6 +15,8 @@ mod mirror;
 mod pipelines;
 #[path = "local/release.rs"]
 mod release;
+#[path = "local/results.rs"]
+mod results;
 #[path = "local/tracker.rs"]
 mod tracker;
 use common::{g, Fake};

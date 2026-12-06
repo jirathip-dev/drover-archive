@@ -834,15 +834,8 @@ fn a_run_at_an_unmerged_sha_or_from_a_head_never_gets_secrets() {
     assert!(!log.contains("got:") && !log.contains(value), "{log}");
 
     let staging = g(&w.adm, &["rev-parse", "origin/staging"]);
-    let forged = runs::queue(
-        &w.c,
-        "sendmeter",
-        "deploy",
-        ("head", &staging, ""),
-        &runs::Key::default(),
-    )
-    .unwrap()
-    .unwrap();
+    let q = runs::queue(&w.c, "sendmeter", "deploy", ("head", &staging, ""), ("", "chain")).unwrap();
+    let runs::Queued::New(forged) = q else { panic!("{q:?}") };
     let (code, out) = go(&w, &r, forged);
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("a `head` run runs the PR's own code"), "{out}");
@@ -919,8 +912,77 @@ fn check_at(w: &World, r: &Host, head: &str) -> (i32, String) {
     run(&w.c, r, &["forge", "check", "sendmeter", head])
 }
 
+fn shows_reused_and_a_rerun_runs(w: &World, r: &Host, same: &str, reused: u64, first: u64) {
+    let (code, out) = run(&w.c, r, &["pr", "sendmeter", "2300"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains(&format!("check gates success at {same:.7} · full 1/1 (1 reused) · log")),
+        "{out}"
+    );
+    let (code, out) = run(&w.c, r, &["pipeline", "show", "sendmeter", &reused.to_string()]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains(" success · 1 parts reused, nothing ran · full 1/1 (1 reused)"),
+        "{out}"
+    );
+    assert!(out.contains(&format!("step gates reused from run {first}")), "{out}");
+
+    assert_eq!(
+        run(&w.c, r, &["pipeline", "rerun", "sendmeter", &reused.to_string()]).0,
+        0
+    );
+    let starts = r.starts().len();
+    pass(w, r);
+    assert_eq!(r.starts().len(), starts + 1, "a rerun is a run");
+    let (code, out) = check_at(w, r, same);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains(&format!("success (reused from run {first})")),
+        "its part has a row: {out}"
+    );
+}
+
+fn a_red_tree_or_a_changed_command_runs(w: &World, r: &Host, green: &str) {
+    std::fs::write(w.work.join("check.sh"), "#!/bin/sh\necho red\nexit 1\n").unwrap();
+    g(&w.work, &["add", "-A"]);
+    let red = amend(w, "red");
+    pass(w, r);
+    assert_eq!(check_at(w, r, &red).0, 1);
+    let red_again = amend(w, "red, same tree");
+    let starts = r.starts().len();
+    let out = pass(w, r);
+    assert!(!out.contains("parts reused"), "{out}");
+    assert_eq!(
+        runs::at(&w.c, "sendmeter", "check", &red_again).unwrap().unwrap().state,
+        "running"
+    );
+    assert_eq!(
+        r.starts().len(),
+        starts + 2,
+        "a red tree runs again (check and gated): {out}"
+    );
+
+    pipeline(
+        w,
+        "check",
+        "on = [\"head\"]\n[[step]]\nname = \"gates\"\nrun = \"./check.sh && echo v2\"\n",
+    );
+    g(&w.work, &["reset", "-q", "--hard", green]);
+    let back = amend(w, "the green tree again, a new check.toml");
+    assert_eq!(
+        g(&w.work, &["rev-parse", "HEAD^{tree}"]),
+        g(&w.work, &["rev-parse", &format!("{green}^{{tree}}")])
+    );
+    let out = pass(w, r);
+    assert!(!out.contains("parts reused"), "a changed command is a new part: {out}");
+    assert_eq!(
+        runs::at(&w.c, "sendmeter", "check", &back).unwrap().unwrap().state,
+        "running"
+    );
+}
+
 #[test]
-fn a_head_with_a_green_heads_tree_reuses_it_and_a_red_one_rerun_or_changed_file_runs() {
+fn a_head_with_a_green_heads_tree_reuses_its_parts_and_a_red_one_rerun_or_changed_file_runs() {
     let w = world("pl-reuse");
     let fake = Fake::default();
     let r = Host::new(&fake);
@@ -946,86 +1008,119 @@ fn a_head_with_a_green_heads_tree_reuses_it_and_a_red_one_rerun_or_changed_file_
     assert_ne!(same, green);
     let out = pass(&w, &r);
     assert!(
-        out.contains("check gates at") && out.contains(&format!("reused green run {}", first.id)),
+        out.contains(&format!(
+            "check gates at {same:.7}: green, all 1 parts reused (same tree)"
+        )),
         "{out}"
     );
     let reused = runs::at(&w.c, "sendmeter", "check", &same).unwrap().unwrap();
     assert_eq!(
-        (reused.state.as_str(), reused.reused_from, reused.tree.as_str()),
-        ("reused", Some(first.id), first.tree.as_str())
+        (reused.state.as_str(), reused.tree.as_str()),
+        ("success", first.tree.as_str())
     );
     assert_ne!(reused.tree, "");
+    assert_eq!(steps(&w, reused.id), [("gates".to_string(), "reused".to_string())]);
+    assert_eq!(runs::steps(&w.c, reused.id).unwrap()[0].reused_from, Some(first.id));
     let gated = all(&w, Some("gated"));
-    assert_eq!(
-        (gated[0].sha.as_str(), gated[0].reused_from),
-        (same.as_str(), None),
-        "an approve step is never reused"
-    );
+    assert_eq!(gated[0].sha, same, "an approve step is never reused");
     assert_eq!(r.starts().len(), starts + 1, "only gated started: {out}");
     let rollup = checks::rollup(&w.c, "sendmeter", &same).unwrap();
     assert_eq!(
         (&rollup[0]["name"], &rollup[0]["conclusion"]),
         (&json!("gates"), &json!("SUCCESS"))
     );
-    let (code, out) = run(&w.c, &r, &["pr", "sendmeter", "2300"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(
-        out.contains(&format!("check gates success (reused run {}, same tree)", first.id)),
-        "{out}"
-    );
+    shows_reused_and_a_rerun_runs(&w, &r, &same, reused.id, first.id);
 
-    assert_eq!(
-        run(&w.c, &r, &["pipeline", "rerun", "sendmeter", &reused.id.to_string()]).0,
-        0
-    );
-    let starts = r.starts().len();
-    pass(&w, &r);
-    assert_eq!(r.starts().len(), starts + 1, "rerun always runs");
-    assert_eq!(
-        r.starts().last().unwrap(),
-        &["forge", "check", "sendmeter", same.as_str()]
-    );
-    assert_eq!(check_at(&w, &r, &same).0, 0);
-    assert_eq!(runs::get(&w.c, reused.id).unwrap().unwrap().reused_from, None);
+    a_red_tree_or_a_changed_command_runs(&w, &r, &green);
+}
 
-    std::fs::write(w.work.join("check.sh"), "#!/bin/sh\necho red\nexit 1\n").unwrap();
-    g(&w.work, &["add", "-A"]);
-    let red = amend(&w, "red");
-    pass(&w, &r);
-    assert_eq!(check_at(&w, &r, &red).0, 1);
-    let red_again = amend(&w, "red, same tree");
-    let starts = r.starts().len();
-    let out = pass(&w, &r);
-    assert!(!out.contains("reused green run"), "{out}");
-    assert_eq!(
-        runs::at(&w.c, "sendmeter", "check", &red_again).unwrap().unwrap().state,
-        "running"
+fn chain_pipelines(w: &World) -> (std::path::PathBuf, String) {
+    let seen = w.work.with_file_name("seen");
+    std::fs::create_dir_all(&seen).unwrap();
+    let step = |name: &str, more: &str| {
+        let s = seen.display();
+        format!("[[step]]\nname = \"{name}\"\nrun = \"echo x >> {s}/{name}\"\nheavy = false\n{more}")
+    };
+    let ship = format!(
+        "on = [\"tag\"]\n{}{}",
+        step("build", ""),
+        step("sign", "secrets = [\"SIGN_KEY\"]\n")
     );
-    assert_eq!(
-        r.starts().len(),
-        starts + 2,
-        "a red tree runs again (check and gated): {out}"
-    );
-
+    pipeline(w, "ship", &ship);
     pipeline(
-        &w,
-        "check",
-        "on = [\"head\"]\n[[step]]\nname = \"gates\"\nrun = \"./check.sh && echo v2\"\n",
+        w,
+        "notes",
+        &format!("on = [\"tag\"]\n{}", step("notes", "reuse = false\n")),
     );
-    g(&w.work, &["reset", "-q", "--hard", &green]);
-    let back = amend(&w, "the green tree again, a new check.toml");
-    assert_eq!(
-        g(&w.work, &["rev-parse", "HEAD^{tree}"]),
-        g(&w.work, &["rev-parse", &format!("{green}^{{tree}}")])
+    let at = pipeline(
+        w,
+        "docs",
+        &format!("on = [\"tag\"]\n{}{}", step("page", ""), step("index", "")),
     );
-    let out = pass(&w, &r);
-    assert!(!out.contains("reused green run"), "a changed pipeline file runs: {out}");
+    (seen, at)
+}
+
+fn tag_twice(w: &World, r: &Host, at: &str) {
+    for tag in ["v1", "v2"] {
+        g(&w.adm, &["tag", tag, at]);
+        g(&w.adm, &["push", "-q", "origin", tag]);
+        let out = pass(w, r);
+        for p in ["ship", "notes", "docs"] {
+            let last = all(w, Some(p))[0].clone();
+            assert_eq!(last.at_ref, tag, "{out}");
+            if last.state == "running" {
+                let (code, out) = run(&w.c, r, &["pipeline", "run", "sendmeter", &last.id.to_string()]);
+                assert_eq!(code, 0, "{out}");
+            }
+        }
+        if tag == "v2" {
+            let docs = all(w, Some("docs"))[0].id;
+            assert!(
+                out.contains(&format!(
+                    "pipeline docs run {docs} at {at:.7}: green, all 2 parts reused"
+                )),
+                "{out}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_chain_holding_a_step_with_secrets_or_reuse_false_runs_every_step_at_a_tree_it_already_built() {
+    let w = world("pl-chain-reuse");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    secret_file(&w.c, "SIGN_KEY", "k3y-v4lue-77", 0o600);
+    let (seen, at) = chain_pipelines(&w);
+    pass(&w, &r);
+    tag_twice(&w, &r, &at);
+    let times = |name: &str| std::fs::read_to_string(seen.join(name)).unwrap().lines().count();
     assert_eq!(
-        runs::at(&w.c, "sendmeter", "check", &back)
-            .unwrap()
-            .unwrap()
-            .reused_from,
-        None
+        [
+            times("build"),
+            times("sign"),
+            times("notes"),
+            times("page"),
+            times("index")
+        ],
+        [2, 2, 2, 1, 1],
+        "the chain with a secret step built again at a tree it built; reuse = false ran again"
+    );
+    let ship = all(&w, Some("ship"))[0].id;
+    assert_eq!(
+        steps(&w, ship),
+        [
+            ("build".to_string(), "success".to_string()),
+            ("sign".to_string(), "success".to_string())
+        ]
+    );
+    let docs = all(&w, Some("docs"))[0].id;
+    assert_eq!(
+        steps(&w, docs),
+        [
+            ("page".to_string(), "reused".to_string()),
+            ("index".to_string(), "reused".to_string())
+        ]
     );
 }
 

@@ -606,6 +606,14 @@ impl Platform {
             Platform::Linux => "linux",
         }
     }
+    /// This host's: a result's platform when it ran on the main host.
+    pub fn here() -> Platform {
+        if cfg!(target_os = "linux") {
+            Platform::Linux
+        } else {
+            Platform::Macos
+        }
+    }
 }
 
 /// `[fleet.<n>] flow`: until slice 5 only today's drive acts, so `on` logs as `shadow` does.
@@ -902,6 +910,7 @@ pub struct Limits {
     pub respawn_window_minutes: u64,
     pub start_hold_hours: u64,
     pub check_infra_tries: u64,
+    pub result_max_age_days: u64,
     pub runners_wait_minutes: u64,
     pub wait_max_hours: u64,
     pub respawn_per_pass: usize,
@@ -1078,6 +1087,7 @@ impl Default for Limits {
             respawn_window_minutes: 60,
             start_hold_hours: 24,
             check_infra_tries: 3,
+            result_max_age_days: 14,
             runners_wait_minutes: 5,
             wait_max_hours: 24,
             respawn_per_pass: 2,

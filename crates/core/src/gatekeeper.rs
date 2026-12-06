@@ -122,13 +122,34 @@ pub fn gates(timed: &dyn Runner, wt: &Path, changed: &[&str]) -> Result<Vec<Gate
     Ok(selected(&list(timed, wt)?, changed))
 }
 
-/// Every gate the full check in `dir` plans to run (decision `run`), in its order; Err names a list that failed.
-pub fn planned(r: &dyn Runner, dir: &Path) -> Result<Vec<Gate>, String> {
+/// A gate the repo's full check plans to run: the gate, whether it is in the fast tier and may be reused.
+pub struct Planned {
+    pub gate: Gate,
+    pub fast: bool,
+    pub cache: bool,
+}
+
+/// Every gate the full check in `dir` plans to run (decision `run`), in its order, fast ones the done selection for `changed` and `core/arch`; Err names a list that failed.
+pub fn planned(r: &dyn Runner, dir: &Path, changed: &[&str]) -> Result<Vec<Planned>, String> {
     let list = list(r, dir)?;
+    let fast: Vec<String> = selected(&list, changed).into_iter().map(|g| g.id).collect();
     let jobs = list.get("jobs").and_then(Value::as_array).into_iter().flatten();
     let entries = jobs.filter_map(|j| j.get("gates")?.as_array()).flatten();
     let run = entries.filter(|e| e.get("decision").and_then(Value::as_str) == Some("run"));
-    Ok(run.filter_map(|e| parsed(e.get("gate")?)).collect())
+    let planned = |e: &Value| {
+        let g = e.get("gate")?;
+        let gate = parsed(g)?;
+        Some(Planned {
+            fast: gate.id == ARCH || fast.contains(&gate.id),
+            cache: g.get("cache").and_then(Value::as_bool) != Some(false),
+            gate,
+        })
+    };
+    Ok(run.filter_map(planned).collect())
+}
+
+pub(crate) fn gate_line(id: &str) -> String {
+    format!("{CHECK} --gate '{id}'")
 }
 
 pub(crate) fn ci_line(id: &str, base: &str) -> String {
