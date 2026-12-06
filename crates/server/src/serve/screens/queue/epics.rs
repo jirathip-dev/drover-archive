@@ -2,7 +2,7 @@ use super::card::{picked, row, view};
 use crate::api::Lane;
 use crate::epic::{Epic, Member};
 use crate::serve::kit::{label, open, plain, sheet, titled, Kind};
-use crate::serve::screens::parts::{link, rows_list, section, since, state, Q};
+use crate::serve::screens::parts::{link, since, state, Q};
 use crate::serve::{Ctx, Event, QueueCard};
 use blocks as k;
 use blocks::{Figure, Tone};
@@ -52,27 +52,38 @@ fn kid(ctx: &Ctx, ev: &[Event], c: &QueueCard, lanes: &[Lane], x: &Member) -> k:
     v.indent(1).tap(sheet(format!("/screens/issue?repo={f}&issue={n}")))
 }
 
-pub(super) fn epics(ctx: &Ctx, ev: &[Event], c: &QueueCard, q: &Q, lanes: &[Lane]) -> Vec<k::Block> {
+pub(super) fn epics(ctx: &Ctx, ev: &[Event], c: &QueueCard, q: &Q, lanes: &[Lane]) -> Vec<(usize, Vec<k::Block>)> {
     let f = &c.name;
-    let mut rows = vec![];
-    for e in &c.epics {
-        rows.push(head(f, e).block());
-        let key = format!("{f}-{}", e.parent);
-        let folded = picked(q, "fold").contains(&key.as_str());
-        if !folded {
-            rows.extend(e.children.iter().map(|x| kid(ctx, ev, c, lanes, x).block()));
-        }
-        let title = if folded {
-            format!("▸ {} children of #{}", e.children.len(), e.parent)
-        } else {
-            format!("▾ fold #{}'s children", e.parent)
-        };
-        rows.push(link(&format!("epic-fold-{key}"), &title, open(view(q, "fold", &key))).block());
-    }
-    let list = rows_list(&format!("epics-list-{f}"), rows);
-    let header = format!("epics ({})", c.epics.len());
-    (!c.epics.is_empty())
-        .then(|| section(&format!("epics-{f}"), &header, vec![list]))
-        .into_iter()
-        .collect()
+    let queued: Vec<u64> = (c.rows.iter().filter(|r| r.state == "queued"))
+        .map(|r| r.issue)
+        .collect();
+    let place = |x: &Member| match x {
+        Member::Open { issue, .. } => (0, queued.iter().position(|n| n == issue).unwrap_or(usize::MAX)),
+        _ => (1, 0),
+    };
+    let mut out: Vec<(usize, Vec<k::Block>)> = (c.epics.iter())
+        .map(|e| {
+            let mut kids: Vec<&Member> = e.children.iter().collect();
+            kids.sort_by_key(|x| place(x));
+            let at = kids.first().map_or(usize::MAX, |x| match place(x) {
+                (0, p) => p,
+                _ => usize::MAX,
+            });
+            let mut rows = vec![head(f, e).block()];
+            let key = format!("{f}-{}", e.parent);
+            let folded = picked(q, "fold").contains(&key.as_str());
+            if !folded {
+                rows.extend(kids.iter().map(|x| kid(ctx, ev, c, lanes, x).block()));
+            }
+            let title = if folded {
+                format!("▸ {} children of #{}", e.children.len(), e.parent)
+            } else {
+                format!("▾ fold #{}'s children", e.parent)
+            };
+            rows.push(link(&format!("epic-fold-{key}"), &title, open(view(q, "fold", &key))).block());
+            (at, rows)
+        })
+        .collect();
+    out.sort_by_key(|g| g.0);
+    out
 }

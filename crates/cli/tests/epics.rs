@@ -102,7 +102,7 @@ fn an_epic_of_three_shows_two_of_three_and_the_third_merge_closes_the_parent_onc
     let head = by_id(&q, "epic-sendmeter-24").unwrap_or_else(|| panic!("no epic head in {q}"));
     assert_eq!(head["badge"]["text"], "2/3 merged");
     assert_eq!(by_id(&q, "ep-sendmeter-11").unwrap()["subtitle"], "merged · PR #31");
-    assert_eq!(by_id(&q, "epics-sendmeter").unwrap()["header"], "epics (1)");
+    assert!(by_id(by_id(&q, "queued-sendmeter").unwrap(), "epic-sendmeter-24").is_some());
     let cards = get(&c, &r, "/api/v1/queue");
     assert_eq!(cards["fleets"][0]["epics"][0]["children"][0]["is"], "merged", "{cards}");
     assert_eq!(landed(&c), 0);
@@ -222,6 +222,92 @@ fn epic_add_refuses_a_bad_parent_a_taken_child_and_an_epic_with_nothing_open() {
     assert_eq!(epics, 1, "only the first add is logged");
 }
 
+fn order(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::Object(m) => {
+            if let Some(id) = m.get("id").and_then(Value::as_str) {
+                if ["q-sendmeter-", "epic-sendmeter-", "ep-sendmeter-"]
+                    .iter()
+                    .any(|p| id.starts_with(p))
+                {
+                    out.push(id.to_string());
+                }
+            }
+            m.values().for_each(|x| order(x, out));
+        }
+        Value::Array(a) => a.iter().for_each(|x| order(x, out)),
+        _ => {}
+    }
+}
+
+fn shown(c: &drover::Ctx, r: &Fake) -> Vec<String> {
+    let mut out = vec![];
+    order(&get(c, r, "/screens/queue"), &mut out);
+    out
+}
+
+#[test]
+fn the_queue_screen_puts_each_epic_at_its_first_queued_childs_place_and_follows_a_queue_mv() {
+    let c = board("epic-order");
+    let r = fake();
+    for (p, kids) in [(24, json!([11, 13])), (25, json!([12]))] {
+        let d = json!({"op": "add", "parent": p, "issues": kids, "title": format!("Epic {p}")});
+        append(&c.state, &Event::new(5, "sendmeter", None, "epic", d)).unwrap();
+    }
+    for n in ["30", "13", "12", "11"] {
+        let (exit, out) = run(&c, &r, &["queue", "sendmeter", "add", n]);
+        assert_eq!(exit, 0, "{out}");
+    }
+    let ids = |v: &[&str]| v.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert_eq!(
+        shown(&c, &r),
+        ids(&[
+            "q-sendmeter-30",
+            "epic-sendmeter-24",
+            "ep-sendmeter-13",
+            "ep-sendmeter-11",
+            "epic-sendmeter-25",
+            "ep-sendmeter-12"
+        ])
+    );
+    let (exit, out) = run(&c, &r, &["queue", "sendmeter", "mv", "--top", "12"]);
+    assert_eq!(exit, 0, "{out}");
+    let (exit, out) = run(&c, &r, &["queue", "sendmeter", "mv", "--top", "11"]);
+    assert_eq!(exit, 0, "{out}");
+    assert_eq!(
+        shown(&c, &r),
+        ids(&[
+            "epic-sendmeter-24",
+            "ep-sendmeter-11",
+            "ep-sendmeter-13",
+            "epic-sendmeter-25",
+            "ep-sendmeter-12",
+            "q-sendmeter-30"
+        ])
+    );
+}
+
+#[test]
+fn an_epic_and_a_merged_child_with_no_timestamp_show_no_age() {
+    let c = board("epic-no-age");
+    let r = fake();
+    let d = json!({"op": "add", "parent": 24, "issues": [11, 13], "title": "Payments API v2"});
+    append(&c.state, &Event::new(0, "sendmeter", None, "epic", d)).unwrap();
+    append(
+        &c.state,
+        &Event::new(0, "sendmeter", Some(11), "merged", json!({"pr": 31})),
+    )
+    .unwrap();
+    let (exit, out) = run(&c, &r, &["queue", "sendmeter", "add", "13"]);
+    assert_eq!(exit, 0, "{out}");
+    let q = get(&c, &r, "/screens/queue");
+    let head = by_id(&q, "epic-sendmeter-24").unwrap_or_else(|| panic!("no epic head in {q}"));
+    assert_eq!(head["value"], "—", "{head}");
+    let kid = by_id(&q, "ep-sendmeter-11").unwrap_or_else(|| panic!("no merged child in {q}"));
+    assert_eq!(kid["subtitle"], "merged · PR #31", "{kid}");
+    assert_eq!(kid["value"], "—", "{kid}");
+}
+
 fn status_of(c: &drover::Ctx, r: &Fake, n: u64) -> String {
     let (_, out) = run(c, r, &["status", "sendmeter"]);
     let tag = format!("#{n} ");
@@ -233,7 +319,7 @@ fn status_of(c: &drover::Ctx, r: &Fake, n: u64) -> String {
 
 fn child_state(c: &drover::Ctx, r: &Fake, n: u64) -> (Value, Value, String) {
     let q = get(c, r, "/screens/queue");
-    let row = find(&q, &format!("ep-sendmeter-{n}")).unwrap_or_else(|| panic!("no #{n} in {q}"));
+    let row = by_id(&q, &format!("ep-sendmeter-{n}")).unwrap_or_else(|| panic!("no #{n} in {q}"));
     let cards = get(c, r, "/api/v1/queue");
     let kids = cards["fleets"][0]["epics"][0]["children"].as_array().unwrap().clone();
     let api = kids
@@ -278,12 +364,15 @@ fn an_issue_retitled_through_drover_shows_its_new_title_on_the_epic_rows() {
     let r = fake().reply("gh issue edit", "");
     assert_eq!(run(&c, &r, &["epic", "sendmeter", "24", "add", "11"]).0, 0);
     let q = get(&c, &r, "/screens/queue");
-    assert_eq!(find(&q, "ep-sendmeter-11").unwrap()["title"], "#11 Refunds endpoint");
+    assert_eq!(by_id(&q, "ep-sendmeter-11").unwrap()["title"], "#11 Refunds endpoint");
     for (n, t) in [("11", "Refunds endpoint v2"), ("24", "Payments API v3")] {
         let (exit, out) = run(&c, &r, &["issue", "edit", "sendmeter", n, "--title", t]);
         assert_eq!(exit, 0, "{out}");
     }
     let q = get(&c, &r, "/screens/queue");
-    assert_eq!(find(&q, "ep-sendmeter-11").unwrap()["title"], "#11 Refunds endpoint v2");
-    assert_eq!(find(&q, "epic-sendmeter-24").unwrap()["title"], "#24 Payments API v3");
+    assert_eq!(
+        by_id(&q, "ep-sendmeter-11").unwrap()["title"],
+        "#11 Refunds endpoint v2"
+    );
+    assert_eq!(by_id(&q, "epic-sendmeter-24").unwrap()["title"], "#24 Payments API v3");
 }

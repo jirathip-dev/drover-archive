@@ -27,6 +27,9 @@ pub(in crate::serve) fn ticking(t: u64, label: &str) -> Time {
 }
 
 pub(super) fn since(t: u64) -> Shown {
+    if t == 0 {
+        return Shown::Text("—".into());
+    }
     Shown::Time(Time {
         since: Some(iso(t)),
         ..Time::default()

@@ -1436,7 +1436,10 @@ fn the_queue_with_an_epic_draws_with_the_fixtures_block_keys_only() {
     let (status, q) = req(&s, T, "GET", "/screens/queue", "", "");
     assert_eq!(status, 200, "{q}");
     like(&q, "queue", false);
-    assert_eq!(find(&q, "epics-sendmeter")["header"], "epics (1)");
+    assert_eq!(
+        find(find(&q, "queued-sendmeter"), "epic-sendmeter-24")["badge"]["text"],
+        "1/3 merged"
+    );
     assert_eq!(find(&q, "epic-sendmeter-24")["badge"]["text"], "1/3 merged");
     assert_eq!(find(&q, "ep-sendmeter-17")["indent"], 1);
     let (_, folded) = req(&s, T, "GET", "/screens/queue?fold=sendmeter-24", "", "");
