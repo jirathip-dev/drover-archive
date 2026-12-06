@@ -380,3 +380,33 @@ fn drive_gives_the_one_start_slot_to_the_priority_fleet_with_no_in_flight_total(
     assert!(lease_on(&c, "spawn-b-2.pending").is_some(), "{out}");
     assert!(lease_on(&c, "spawn-a-1.pending").is_none() && lease_on(&c, "spawn-c-3.pending").is_none());
 }
+
+#[test]
+fn a_start_ranked_ahead_in_a_fleet_with_a_start_still_coming_up_never_holds_another_fleets_start() {
+    let fleets = ["a", "b"].map(fleet).concat();
+    let cfg = format!("{fleets}[limits]\nmax_parallel_spawns = 3\nstray_roots = []\nfleet_priority = [\"a\"]\n");
+    let c = common::ctx(&tmpdir("total-2440"), &cfg);
+    SHED.with(|s| s.attach(&c));
+    queue(&c, "a", "1");
+    queue(&c, "a", "2");
+    queue(&c, "b", "5");
+    let e = json!({"ts": 1, "fleet": "a", "issue": 1, "type": "spawn", "role": "impl", "first": true, "pid": 4242});
+    let l = drover::db::take(&c.state, "spawn-a-1.pending", c.now - 10, 300, &e.to_string(), &|_| {
+        true
+    })
+    .unwrap();
+    assert!(drover::db::renew(
+        &c.state,
+        &l,
+        &drover::db::Lease { pid: 4242, ..l.clone() }
+    ));
+    let r = fake()
+        .idle(80)
+        .reply("kill -0 4242", "")
+        .reply("ps -o etime= -p 4242", "  00:10\n");
+    let out = run(&c, &r, &["drive", "b"]).1;
+    assert!(!out.contains("b #5 start: REFUSED"), "{out}");
+    assert!(lease_on(&c, "spawn-b-5.pending").is_some(), "{out}");
+    assert!(lease_on(&c, "spawn-a-2.pending").is_none(), "{out}");
+    assert_eq!(state_of(&c, "a", 2), "queued");
+}

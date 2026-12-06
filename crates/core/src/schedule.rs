@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Why a candidate does not start now: a refusal code and its reason.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +43,7 @@ pub struct Host {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Snapshot {
     pub priority: Vec<String>,
+    pub starting: BTreeSet<String>,
     pub candidates: Vec<Candidate>,
     pub total_free: Option<usize>,
     pub flight_free: BTreeMap<String, usize>,
@@ -80,7 +81,31 @@ fn who(c: &Candidate) -> String {
 struct Free {
     total: usize,
     flight: BTreeMap<String, usize>,
-    hosts: Vec<Host>,
+}
+
+fn holds(s: &Snapshot, c: &Candidate, a: &Candidate) -> bool {
+    a.fleet == c.fleet || !s.starting.contains(&a.fleet)
+}
+
+fn hosts_for(s: &Snapshot, ahead: &[(Candidate, Decision)], c: &Candidate) -> Vec<Host> {
+    let mut hosts = s.hosts.clone();
+    for (a, on) in ahead
+        .iter()
+        .filter(|(a, _)| holds(s, c, a))
+        .filter_map(|(a, d)| match d {
+            Decision::Admit(on) => Some((a, on)),
+            _ => None,
+        })
+    {
+        if let Some(h) = hosts.iter_mut().find(|h| h.name == *on) {
+            h.free = h.free.saturating_sub(1);
+            h.first_free = h.first_free.saturating_sub(1);
+            if a.first {
+                *h.firsts.entry(a.fleet.clone()).or_default() += 1;
+            }
+        }
+    }
+    hosts
 }
 
 fn decide(s: &Snapshot, free: &mut Free, ahead: &[(Candidate, Decision)], c: &Candidate) -> Decision {
@@ -89,7 +114,7 @@ fn decide(s: &Snapshot, free: &mut Free, ahead: &[(Candidate, Decision)], c: &Ca
     }
     let admitted = |first: bool, on: Option<&str>| -> Vec<String> {
         let took = |d: &Decision| matches!(d, Decision::Admit(h) if on.is_none_or(|o| o == h));
-        let mine = |a: &Candidate| !first || a.first;
+        let mine = |a: &Candidate| (!first || a.first) && (on.is_none() || holds(s, c, a));
         (ahead.iter().filter(|(a, d)| mine(a) && took(d)))
             .map(|(a, _)| who(a))
             .collect()
@@ -100,30 +125,28 @@ fn decide(s: &Snapshot, free: &mut Free, ahead: &[(Candidate, Decision)], c: &Ca
     if c.first && free.total == 0 {
         return Decision::Wait(Refusal::new("IN_FLIGHT_CAP", admitted(true, None).join(", ")));
     }
-    let room = |h: &Host| h.free > 0 && (!c.first || h.first_free > 0);
-    let capped = |h: &Host| c.first && h.firsts.get(&c.fleet).copied().unwrap_or(0) >= s.fleet_start_max;
-    let Some(h) = free.hosts.iter_mut().find(|h| room(h) && !capped(h)) else {
-        if let Some(h) = free.hosts.iter().find(|h| room(h)) {
+    let hosts = hosts_for(s, ahead, c);
+    let room = |h: &&Host| h.free > 0 && (!c.first || h.first_free > 0);
+    let capped = |h: &&Host| c.first && h.firsts.get(&c.fleet).copied().unwrap_or(0) >= s.fleet_start_max;
+    let Some(h) = hosts.iter().find(|h| room(h) && !capped(h)) else {
+        if let Some(h) = hosts.iter().find(room) {
             let k = h.firsts.get(&c.fleet).copied().unwrap_or(0);
             let why = format!("{} {} {k}/{} first starts", h.name, c.fleet, s.fleet_start_max);
             return Decision::Held(Refusal::new("SPAWN_PENDING", why));
         }
-        let by = free.hosts.iter().find_map(|h| {
+        let by = hosts.iter().find_map(|h| {
             let a = admitted(false, Some(&h.name));
             a.first().map(|a| format!("waits its turn behind {a} on {}", h.name))
         });
         let full = || {
-            (free.hosts.iter())
+            (hosts.iter())
                 .map(|h| format!("{} {}/{} starting", h.name, h.max - h.free.min(h.max), h.max))
                 .collect::<Vec<_>>()
                 .join(", ")
         };
         return Decision::Wait(Refusal::new("SPAWN_PENDING", by.unwrap_or_else(full)));
     };
-    h.free -= 1;
-    h.first_free = h.first_free.saturating_sub(1);
     if c.first {
-        *h.firsts.entry(c.fleet.clone()).or_default() += 1;
         free.total = free.total.saturating_sub(1);
         if let Some(f) = free.flight.get_mut(&c.fleet) {
             *f -= 1;
@@ -139,7 +162,6 @@ pub fn plan(s: &Snapshot) -> Plan {
     let mut free = Free {
         total: s.total_free.unwrap_or(usize::MAX),
         flight: s.flight_free.clone(),
-        hosts: s.hosts.clone(),
     };
     let mut out: Vec<(Candidate, Decision)> = vec![];
     for c in order {
@@ -230,6 +252,7 @@ mod tests {
             flight_free: BTreeMap::new(),
             hosts,
             fleet_start_max: 2,
+            starting: BTreeSet::new(),
         }
     }
 
@@ -293,6 +316,26 @@ mod tests {
         assert_eq!(order, [("a", 2), ("a", 1), ("z", 9)]);
         assert!(p.admits("a", 2) && p.admits("a", 1));
         assert_eq!(why(&p, "z", 9), "SPAWN_PENDING waits its turn behind a #2 on local");
+    }
+
+    #[test]
+    fn a_fleet_with_a_start_still_coming_up_holds_no_slot_another_fleets_start_fits() {
+        let c = vec![first("a", 2, 1), round("a", 9, 1), first("b", 5, 50)];
+        let mut s = snap(c, vec![host(1, &[("a", 1)])], &["a"]);
+        s.starting.insert("a".into());
+        let p = plan(&s);
+        assert!(p.admits("b", 5), "{}", why(&p, "b", 5));
+        let order: Vec<_> = p.0.iter().map(|(c, _)| (c.fleet.as_str(), c.n)).collect();
+        assert_eq!(order, [("a", 9), ("a", 2), ("b", 5)]);
+        assert_eq!(why(&p, "a", 2), "SPAWN_PENDING waits its turn behind a #9 on local");
+        s.hosts = vec![host(2, &[("a", 2)])];
+        let p = plan(&s);
+        assert_eq!(why(&p, "a", 2), "SPAWN_PENDING local a 2/2 first starts");
+        assert!(p.admits("a", 9) && p.admits("b", 5), "{}", why(&p, "b", 5));
+        s.hosts = vec![host(1, &[("a", 1)])];
+        s.starting.clear();
+        let p = plan(&s);
+        assert_eq!(why(&p, "b", 5), "SPAWN_PENDING waits its turn behind a #9 on local");
     }
 
     #[test]
