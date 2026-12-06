@@ -1,11 +1,10 @@
 # herdsman's release pipeline (slice 1 step 8, docs/releases.md "Local releases"). On a fleet with
 # release = "local", drover runs it on each merge into main and publishes what its steps keep under dist/ into the
-# forge's releases folder (tags build-<sha7>). A newer merge supersedes the queued and the running run. A failed
-# required step publishes nothing (release-failed); the optional Linux step, with no host tagged linux, is skipped
-# and the release goes out macOS-only (release-partial).
+# forge's releases folder (tags build-<sha7>). A failed required step publishes
+# nothing (release-failed); the optional Linux step, with no host tagged linux, is skipped and the release goes out
+# macOS-only (release-partial).
 on = ["merge"]
 branch = ["main"]
-coalesce = "running"
 
 # The macOS build, in a heavy slot on a host tagged mac. It keeps nothing: an unsigned binary is never published.
 [[step]]
