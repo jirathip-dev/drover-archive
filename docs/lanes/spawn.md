@@ -23,7 +23,7 @@
   untracked file modified in 7 days. Sources, branches and worktree registrations stay. Sizes are logical: an
   APFS-cloned folder shares blocks, so freeing it may save less. #1215: it also sweeps each enabled remote host's
   finished lanes' build and scratch folders, a lane no longer running in shed included (never a live lane's); a verdict frees its reviewer's scratch folder.
-- `LANE_LIVE`: a live agent is in the worktree, or the log has an unfinished lane.
+- `LANE_LIVE`: a live agent is in the worktree, or the log has an unfinished lane whose terminal is still up. A logged lane whose terminal is gone from the host it started on is a failed start (#2228): the spawn replaces it, logs `supersede` and counts it in the start count, with no card.
 - `WORKTREE_DIRTY`: unpushed or uncommitted work from no known lane.
 - `SERIAL_BUSY`, `CAP`, `MCP_FORBIDDEN`, `MERGED`: see `drover help --agent`.
 

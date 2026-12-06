@@ -1,1 +1,1 @@
-- LANE_LIVE: spawn: a live agent is in the worktree, or the log has an unfinished lane for it; --supersede
+- LANE_LIVE: spawn: a live agent is in the worktree, or the log has an unfinished lane for it whose terminal is still up; --supersede. #2228: a logged lane whose terminal is gone from its host is a failed start: the spawn replaces it (a `supersede`), counts it, no card
