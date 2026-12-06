@@ -11,10 +11,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+type InLine<'a> = Box<dyn Fn(&dyn Runner) + Sync + 'a>;
+
 struct Host<'a> {
     fake: &'a Fake,
     hang: bool,
     probe: Option<&'static str>,
+    in_line: Option<InLine<'a>>,
     stops: Mutex<Vec<bool>>,
     detached: Mutex<Vec<Vec<String>>>,
     limits: Mutex<Vec<Duration>>,
@@ -29,6 +32,7 @@ impl<'a> Host<'a> {
             fake,
             hang: false,
             probe: None,
+            in_line: None,
             stops: Mutex::default(),
             detached: Mutex::default(),
             limits: Mutex::default(),
@@ -88,6 +92,19 @@ impl Runner for Host<'_> {
         limit: Duration,
         until: &drover::runner::Until,
     ) -> anyhow::Result<Out> {
+        if let Some(f) = self
+            .in_line
+            .as_ref()
+            .filter(|_| args.iter().any(|a| a.contains("--gate")))
+        {
+            let (t0, waits) = (NOW.get(), until.env.unwrap().1);
+            std::fs::write(waits, format!("w {t0} 1-1.json\n")).unwrap();
+            NOW.set(t0 + 40);
+            f(self);
+            std::fs::write(waits, format!("w {t0} 1-1.json\nr {} 1-1.json\n", t0 + 40)).unwrap();
+            self.stops.lock().unwrap().push((until.stop)());
+            return self.run_for(prog, args, input, limit);
+        }
         let Some(_) = self.probe.filter(|m| args.iter().any(|a| a.contains(m))) else {
             return self.run_for(prog, args, input, limit);
         };
@@ -874,6 +891,11 @@ fn the_gatekeeper_check_runs_each_gate_on_the_merge_base_with_body_and_names_kil
         "{log}"
     );
     assert!(log.contains("# gate local/hang: killed at its 7 s budget"), "{log}");
+    assert!(
+        log.contains("# gate core/pr-body: waited 0 s for a heavy slot"),
+        "{log}"
+    );
+    assert!(log.contains("# gate local/hang: waited 3 s for a heavy slot"), "{log}");
     assert!(!log.contains("local/off"), "{log}");
     assert!(!log.contains("acme-private"), "names never printed: {log}");
     let read = |f: &str| std::fs::read_to_string(seen.join(f)).unwrap();
@@ -932,6 +954,83 @@ fn a_check_setting_the_names_shows_them_as_set_in_its_header() {
         !log.contains("printf") && !log.contains("Acme"),
         "names never printed: {log}"
     );
+}
+
+#[test]
+fn a_gate_that_waits_in_line_while_drive_passes_then_passes_ends_the_check_success_in_one_run() {
+    let w = world("checks-slot-wait", "");
+    let seen = w.work.with_file_name("seen");
+    std::fs::create_dir_all(&seen).unwrap();
+    gatekeeper(&w, &seen);
+    let list = r#"{"jobs":[{"gates":[{"gate":{"id":"core/arch","budget":5},"decision":"run"}]}]}"#;
+    let script = format!("#!/bin/sh\ncase \"$1\" in\nlist) echo '{list}' ;;\ncheck) echo \"ok    $3\" ;;\nesac\n");
+    std::fs::write(w.work.join(".gatekeeper").join("run"), script).unwrap();
+    let mut run_at = w.c.clone();
+    run_at.now += 60;
+    let mut drive_at = w.c.clone();
+    drive_at.now += 70;
+    let cfg = Config::load(&w.c.config).unwrap();
+    let said = Mutex::new(String::new());
+    let me = std::process::id();
+    let fake = Fake::default()
+        .reply(&format!("kill -0 {me}"), "")
+        .reply(&format!("ps -o etime= -p {me}"), "00:10\n");
+    let mut r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo ok", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    pass(&w, &r);
+    assert_eq!(r.starts().len(), 1, "drive claimed it at its pass's start");
+
+    r.in_line = Some(Box::new(|r: &dyn Runner| {
+        let mut out = Vec::new();
+        checks::pass(&drive_at, &cfg, r, &mut out, "sendmeter").unwrap();
+        said.lock().unwrap().push_str(&String::from_utf8(out).unwrap());
+    }));
+    NOW.set(drover::clock::wall());
+    drover::sim::set(Some(drover::sim::Hooks {
+        now: Box::new(|| NOW.get()),
+        pid: std::process::id(),
+        point: Box::new(|_| {}),
+    }));
+    let (code, out) = run(&run_at, &r, &["forge", "check", "sendmeter", &head]);
+    drover::sim::set(None);
+    let said = said.lock().unwrap().clone();
+    assert_eq!(
+        r.starts().len(),
+        1,
+        "a run up 10 s is alive, never started twice: {said}"
+    );
+    assert!(!said.contains("queued again"), "{said}");
+    let c = row(&w, &head).unwrap();
+    let log = std::fs::read_to_string(&c.log_path).unwrap();
+    assert_eq!((code, c.state.as_str()), (0, "success"), "{out}\n{log}");
+    assert!(!log.contains("# gate core/arch: killed"), "{log}");
+    assert_eq!(
+        *r.stops.lock().unwrap(),
+        [false],
+        "40 s in line never counts against its 5 s budget"
+    );
+}
+
+#[test]
+fn a_gatekeeper_check_whose_checkout_has_no_wrapper_ends_error_and_runs_no_gate() {
+    let w = world("checks-no-wrapper", "");
+    let cfg = std::fs::read_to_string(&w.c.config).unwrap();
+    let default = format!("local_check = \"{}\"", checks::DEFAULT);
+    std::fs::write(&w.c.config, cfg.replacen("local_check = \"./check.sh\"", &default, 1)).unwrap();
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo ok", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    let (code, out) = ran(&w, &r, &head);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("cannot start: .gatekeeper/run missing"), "{out}");
+    let c = row(&w, &head).unwrap();
+    assert_eq!(c.state, "error");
+    let log = std::fs::read_to_string(&c.log_path).unwrap();
+    assert!(log.contains("# cannot start: .gatekeeper/run missing"), "{log}");
+    assert!(!log.contains("# gate "), "no gate ran: {log}");
+    assert!(r.limits.lock().unwrap().is_empty(), "no gate started");
 }
 
 #[test]

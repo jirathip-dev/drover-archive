@@ -326,7 +326,7 @@ pub fn requeue(ctx: &Ctx, id: u64, (host, pid): (&str, u32)) -> Result<bool> {
     })
 }
 
-/// The run's own claim on `id`: a queued run, or a running one on `host` whose process is gone.
+/// The run's own claim on `id`: a queued run, or a running one on `host` whose process is gone; it starts at `ctx.now`, this process's start.
 pub fn adopt(ctx: &Ctx, id: u64, (host, me): (&str, u32), dead: &dyn Fn(u32) -> bool) -> Result<Option<Run>> {
     db(ctx, |c| {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;

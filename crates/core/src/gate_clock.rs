@@ -80,22 +80,8 @@ impl Clock {
 
     /// Seconds running and seconds waiting for a slot by `now`, from the slot wait records `waits`.
     pub fn times(&self, now: u64, waits: &str) -> (f64, f64) {
-        let (mut open, mut waited) = (None, 0u64);
-        for l in waits.lines() {
-            let mut w = l.split_whitespace();
-            let (Some(k), Some(t)) = (w.next(), w.next().and_then(|t| t.parse::<u64>().ok())) else {
-                continue;
-            };
-            let t = t.clamp(self.start, now.max(self.start));
-            match k {
-                "w" if open.is_none() => open = Some(t),
-                "r" => waited += open.take().map_or(0, |o| t.saturating_sub(o)),
-                _ => {}
-            }
-        }
-        let elapsed = now.saturating_sub(self.start);
-        let waited = (waited + open.map_or(0, |o| now.saturating_sub(o))).min(elapsed);
-        (secs(elapsed - waited), secs(waited))
+        let (ran, waited) = split(self.start, now, waits);
+        (secs(ran), secs(waited))
     }
 
     /// The check has run past its limit by `now`.
@@ -116,10 +102,37 @@ impl Clock {
     }
 }
 
+fn split(start: u64, now: u64, waits: &str) -> (u64, u64) {
+    let (mut open, mut waited) = (None, 0u64);
+    for l in waits.lines() {
+        let mut w = l.split_whitespace();
+        let (Some(k), Some(t)) = (w.next(), w.next().and_then(|t| t.parse::<u64>().ok())) else {
+            continue;
+        };
+        let t = t.clamp(start, now.max(start));
+        match k {
+            "w" if open.is_none() => open = Some(t),
+            "r" => waited += open.take().map_or(0, |o| t.saturating_sub(o)),
+            _ => {}
+        }
+    }
+    let elapsed = now.saturating_sub(start);
+    let waited = (waited + open.map_or(0, |o| now.saturating_sub(o))).min(elapsed);
+    (elapsed - waited, waited)
+}
+
+fn split_now(start: u64, waits: &Path) -> (u64, u64) {
+    split(start, crate::now(), &std::fs::read_to_string(waits).unwrap_or_default())
+}
+
 /// A run started at `start` has run `budget` seconds by now, its slot waits recorded in `waits` not counted.
-pub fn spent(l: &Limits, start: u64, budget: u64, waits: &std::path::Path) -> bool {
-    let w = std::fs::read_to_string(waits).unwrap_or_default();
-    Clock::new(l, start).times(crate::now(), &w).0 >= secs(budget)
+pub fn spent(start: u64, budget: u64, waits: &Path) -> bool {
+    split_now(start, waits).0 >= budget
+}
+
+/// The seconds a run started at `start` has waited for a heavy slot by now, from its slot wait records `waits`.
+pub fn waited(start: u64, waits: &Path) -> u64 {
+    split_now(start, waits).1
 }
 
 pub(crate) fn local_load() -> Option<(f64, f64)> {
