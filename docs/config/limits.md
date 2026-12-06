@@ -56,7 +56,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `reap_keychain_readers` | `false` | kill those stuck Keychain readers too |
 | `respawn_max` | `3` | failed starts of an issue's role in the window before drive repairs its worktree and brief (RESPAWN_LOOP) |
 | `respawn_window_minutes` | `60` | the window `respawn_max` counts failed starts in |
-| `check_infra_tries` | `3` | a check or pipeline run's infrastructure errors (its checkout gone or not its tree, no heavy slot, a first timeout) before it is held and `checks-down` sent; a held run is queued again on a new drover build, `forge rerun` or after `start_hold_hours` |
+| `check_infra_tries` | `3` | a check or pipeline run's infrastructure errors (its checkout gone or not its tree, no heavy slot, a first timeout, a gate killed at its budget) before it is held and `checks-down` sent; a held run is queued again on a new drover build, `forge rerun` or after `start_hold_hours` |
 | `result_max_age_days` | `14` | a check part's passed result is reused on the same tree for this many days; an older one is deleted and the part runs again |
 | `runners_wait_minutes` | `5` | a part sent through runners (`check_on`, a step's `on`) waits this long for a build machine's slot before the main host runs it; the wait is off its budget |
 | `start_hold_hours` | `24` | a quiet hold after a failed repaired start is retried this often, else on an issue edit, a new build or the host back |

@@ -174,7 +174,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "check_infra_tries",
-        "a check or pipeline run's infrastructure errors (its checkout gone or not its tree, no heavy slot, a first timeout) before it is held and `checks-down` sent; a held run is queued again on a new drover build, `forge rerun` or after `start_hold_hours`",
+        "a check or pipeline run's infrastructure errors (its checkout gone or not its tree, no heavy slot, a first timeout, a gate killed at its budget) before it is held and `checks-down` sent; a held run is queued again on a new drover build, `forge rerun` or after `start_hold_hours`",
     ),
     (
         "result_max_age_days",

@@ -11,6 +11,7 @@ const GK_FILES: &str = "target/gatekeeper/files";
 pub enum Exit {
     Code(i32, String),
     TimedOut(String),
+    Budget(String),
     NoSlot(String),
     NoStart(String),
     Unmet(String),
@@ -229,7 +230,7 @@ pub enum Outcome {
     Infra(Infra),
 }
 
-/// Run a part in `co` by `cmd`, which says where it ran: the checkout verified before and after, a first timeout on the tree an infra try (`timed_out` says it had one). Err: it cannot run as written.
+/// Run a part in `co` by `cmd`, which says where it ran: the checkout verified before and after, a first timeout on the tree or any gate budget kill an infra try (`timed_out` says it had one). Err: it cannot run as written.
 pub fn run(
     r: &dyn Runner,
     co: &Checkout,
@@ -250,6 +251,7 @@ pub fn run(
         Exit::NoSlot(w) | Exit::NoStart(w) => return Ok(Outcome::Infra(Infra::NoMachine(w))),
         Exit::Unmet(w) => return Ok(Outcome::Infra(Infra::Unmet(w))),
         Exit::Lost(w) => return Ok(Outcome::Infra(Infra::Lost(w))),
+        Exit::Budget(w) => return Ok(Outcome::Infra(Infra::Timeout(w))),
         Exit::TimedOut(w) if !timed_out => return Ok(Outcome::Infra(Infra::Timeout(w))),
         Exit::TimedOut(w) => (124, format!("{w}: timed out twice")),
         Exit::Code(c, w) => (c, w),

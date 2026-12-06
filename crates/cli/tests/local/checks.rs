@@ -1132,12 +1132,26 @@ fn the_gatekeeper_check_runs_each_gate_on_the_merge_base_with_body_and_names_kil
     );
 
     let (code, out) = ran_on_now(&w, &r, &head);
-    assert_eq!(code, 1, "{out}");
+    assert_eq!(code, 0, "{out}");
     assert!(
-        out.contains("failure (local/hang killed at its 7 s budget: timed out twice)"),
+        out.contains("queued again, an infra try (local/hang killed at its 7 s budget under step local/hang)"),
+        "a second budget kill is an infra try too, never red: {out}"
+    );
+    assert_eq!(row(&w, &head).unwrap().state, "queued");
+
+    let (code, out) = ran_on_now(&w, &r, &head);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("held after 3 infra tries (local/hang killed at its 7 s budget under step local/hang)"),
         "{out}"
     );
-    assert_eq!(row(&w, &head).unwrap().state, "failure");
+    let run = runs::at(&w.c, "sendmeter", CHECK, &head).unwrap().unwrap();
+    assert_eq!(run.state, "held");
+    assert_eq!(events(&w, "checks-down").len(), 1);
+    let cfg = Config::load(&w.c.config).unwrap();
+    let pr = pr_json(&w, &r);
+    let rollup = drover::gh::required(&pr["statusCheckRollup"], &cfg.fleet["sendmeter"].required_checks);
+    assert_eq!(drover::gh::ci(&rollup), "pending", "no red, so no fix round: {rollup}");
 }
 
 #[test]

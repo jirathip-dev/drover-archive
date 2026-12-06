@@ -320,7 +320,7 @@ pub(crate) fn gate(
     let exit = match o {
         Ok(o) if o.code == 124 => {
             note(log, &format!("# gate {id}: killed at its {budget} s budget"));
-            Exit::TimedOut(format!("{id} killed at its {budget} s budget"))
+            Exit::Budget(format!("{id} killed at its {budget} s budget"))
         }
         Ok(o) if o.code == NO_SLOT && s.spec.heavy && !gone => {
             Exit::NoSlot(format!("no heavy slot in {} min for {id}", leg.heavy.wait_minutes))
