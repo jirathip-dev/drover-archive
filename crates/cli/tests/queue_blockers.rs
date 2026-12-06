@@ -92,3 +92,27 @@ fn an_old_single_blocker_log_replays_as_a_set_of_one() {
     q(&c, &["block", "12", "--on", "13"]);
     assert_eq!(blockers(&c, 12), json!([11, 13]));
 }
+
+#[test]
+fn a_block_with_one_bad_blocker_changes_nothing_logged_or_applied() {
+    let c = ctx(&tmpdir("bad-block"), CONFIG);
+    for d in [
+        json!({"op": "add", "issues": [11, 12, 13]}),
+        json!({"op": "block", "issues": [12], "on": [11, 12]}),
+        json!({"op": "block", "issues": [13], "on": [11, "shed#4", "nope"]}),
+    ] {
+        append(&c.state, &Event::new(10, "sendmeter", None, "queue", d)).unwrap();
+    }
+    assert_eq!(blockers(&c, 12), json!([]));
+    assert_eq!(blockers(&c, 13), json!([]));
+    let before = drover::queue::replay(&read(&c.state).unwrap(), "sendmeter");
+    let mut queue = before.clone();
+    let err = drover::queue::apply(&mut queue, &json!({"op": "block", "issues": [12], "on": [11, 13, 12]}));
+    assert_eq!(err.unwrap_err().to_string(), "#12 cannot block itself");
+    let err = drover::queue::apply(
+        &mut queue,
+        &json!({"op": "block", "issues": [13], "on": ["shed#4", "nope"]}),
+    );
+    assert!(err.is_err());
+    assert_eq!(queue, before);
+}

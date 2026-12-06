@@ -122,14 +122,11 @@ pub fn apply(q: &mut Vec<Item>, d: &Value) -> Result<()> {
                 return Ok(());
             }
             ensure!(!on.is_empty() || !ext.is_empty(), "block needs --on");
-            for b in ext {
+            for b in &ext {
                 let ok = b
                     .split_once('#')
                     .is_some_and(|(r, m)| !r.is_empty() && m.parse::<u64>().is_ok());
                 ensure!(ok, "`{b}` is no issue: `<n>`, `<fleet>#<n>` or `<owner/repo>#<n>`");
-                if let Some(it) = q.get_mut(i).filter(|it| !it.ext.contains(&b)) {
-                    it.ext.push(b);
-                }
             }
             for &b in &on {
                 ensure!(b != n, "#{b} cannot block itself");
@@ -138,7 +135,15 @@ pub fn apply(q: &mut Vec<Item>, d: &Value) -> Result<()> {
                     ensure!(x != n, "#{b} cannot block #{n}: #{b} already waits on #{n}");
                     path.extend(q.iter().filter(|i| i.issue == x).flat_map(|i| &i.blockers));
                 }
-                if let Some(it) = q.get_mut(i).filter(|it| !it.blockers.contains(&b)) {
+            }
+            let it = q.get_mut(i).ok_or_else(|| anyhow!("#{n} is not queued"))?;
+            for b in ext {
+                if !it.ext.contains(&b) {
+                    it.ext.push(b);
+                }
+            }
+            for b in on {
+                if !it.blockers.contains(&b) {
                     it.blockers.push(b);
                 }
             }
@@ -313,10 +318,7 @@ pub fn replay(events: &[Event], fleet: &str) -> Vec<Item> {
         .filter(|(n, _)| *n <= mine.len());
     let (done, mut q) = kept.cloned().unwrap_or_default();
     for e in mine.get(done..).unwrap_or_default() {
-        let mut next = q.clone();
-        if apply(&mut next, &Value::Object(e.data.clone())).is_ok() {
-            q = next;
-        }
+        apply(&mut q, &Value::Object(e.data.clone())).ok();
     }
     if let Some(m) = memo.as_mut() {
         m.insert(fleet.into(), (mine.len(), q.clone()));
