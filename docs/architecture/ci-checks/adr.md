@@ -104,6 +104,8 @@ one. The built-in `check` is `"running"`: an old head of a PR can never merge. d
 
 ### 5. A run owns its checkout, and red needs proof
 
+Changed (owner, 2026-12-06): a run holds its checkout, a slot kept and reused; `shared-build-cache/adr.md`.
+
 - `Checkout` is made for one run and attempt, verified, and removed by that run. A dead run's checkout is swept by
   pid. The merge's stack is the one checkout a caller makes itself; it owns it the same way.
 - `place::run` verifies the checkout is the run's tree before the command and again after any result. Only then
@@ -131,6 +133,8 @@ own timers on a local fleet, and `unstick-ci` goes there. A red part is the only
 pipeline file, a forbidden card) ends `error`, which goes to the orchestrator, then one owner card for the fleet.
 
 ### 7. Build output: one warm copy per repo and slot
+
+Changed (owner, 2026-12-06): the slot holds the checkout too, and lanes' builds are answered; `shared-build-cache/adr.md`.
 
 - Away, the warm `target/` and `node_modules/` are runners' `--shared` copy of the repo, one per machine slot.
 - On the Mini the fallback builds in `<cache>/<fleet>/slot-<n>`, `n` under the heavy slots. The per-pipeline,
