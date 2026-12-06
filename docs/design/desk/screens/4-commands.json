@@ -1,0 +1,89 @@
+{
+  "type": "modal",
+  "id": "commands",
+  "title": "⌘K",
+  "variant": "dialog",
+  "blocks": [
+    {
+      "type": "text",
+      "id": "k2",
+      "markdown": "**⚠ STAND-IN** · K2: opens over any view on ⌘K; typing reads this screen again with ?q=."
+    },
+    {
+      "type": "form",
+      "id": "q",
+      "action": "search",
+      "fields": [
+        {
+          "type": "text",
+          "name": "q",
+          "label": "Search",
+          "placeholder": "A view, an action or an issue",
+          "value": "chec"
+        }
+      ]
+    },
+    {
+      "type": "list",
+      "id": "found",
+      "empty": "Nothing matches.",
+      "rows": [
+        {
+          "type": "row",
+          "id": "c1",
+          "title": "#49 Checkout address form",
+          "subtitle": "acme-web · queued 2 of 5",
+          "badge": {
+            "text": "issue",
+            "tone": "info"
+          },
+          "tap": {
+            "sheet": "/screens/issues/acme-web/49"
+          }
+        },
+        {
+          "type": "row",
+          "id": "c2",
+          "title": "#40 Checkout v2",
+          "subtitle": "project · 5 of 8",
+          "badge": {
+            "text": "project",
+            "tone": "accent"
+          },
+          "tap": {
+            "sheet": "/screens/issues/acme-web/40"
+          }
+        },
+        {
+          "type": "row",
+          "id": "c3",
+          "title": "Pipeline: land mode and premerge checks",
+          "subtitle": "all · channel",
+          "badge": {
+            "text": "thread",
+            "tone": "mute"
+          },
+          "tap": {
+            "thread": "t3"
+          }
+        },
+        {
+          "type": "row",
+          "id": "c4",
+          "title": "Run check on acme-web",
+          "subtitle": "action",
+          "badge": {
+            "text": "action",
+            "tone": "warn"
+          },
+          "tap": {
+            "action": "rerun",
+            "values": {
+              "fleet": "acme-web"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

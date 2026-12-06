@@ -1,0 +1,294 @@
+{
+  "type": "screen",
+  "id": "run",
+  "title": "check · run 904",
+  "back": "#gates",
+  "actions": [
+    {
+      "label": "⌘K",
+      "icon": "search",
+      "tap": {
+        "sheet": "/screens/desk/commands"
+      }
+    },
+    {
+      "label": "Rerun",
+      "action": "pipeline-rerun",
+      "values": {
+        "fleet": "acme-web",
+        "run": 904
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "type": "sidebar",
+      "id": "side",
+      "label": "desk",
+      "brand": {
+        "label": "drover",
+        "href": "#needs",
+        "icon": "◈"
+      },
+      "groups": [
+        {
+          "links": [
+            {
+              "label": "Needs you",
+              "href": "#needs",
+              "icon": "!",
+              "badge": {
+                "count": 3,
+                "tone": "bad"
+              },
+              "current": false
+            },
+            {
+              "label": "In flight",
+              "href": "#inflight",
+              "icon": "▶",
+              "badge": {
+                "count": 9
+              },
+              "current": false
+            },
+            {
+              "label": "Queued",
+              "href": "#queued",
+              "icon": "≡",
+              "badge": {
+                "count": 6
+              },
+              "current": false
+            },
+            {
+              "label": "Done",
+              "href": "#done",
+              "icon": "✓",
+              "current": false
+            }
+          ]
+        },
+        {
+          "title": "Work",
+          "links": [
+            {
+              "label": "Backlog",
+              "href": "#queue",
+              "icon": "↕",
+              "current": false
+            },
+            {
+              "label": "Projects",
+              "href": "#projects",
+              "icon": "◆",
+              "current": false
+            },
+            {
+              "label": "Activity",
+              "href": "#events",
+              "icon": "≋",
+              "current": false
+            },
+            {
+              "label": "Lanes",
+              "href": "#lanes",
+              "icon": "⫶",
+              "badge": {
+                "count": 7
+              },
+              "current": false
+            },
+            {
+              "label": "Gates",
+              "href": "#gates",
+              "icon": "▣",
+              "badge": {
+                "count": 1,
+                "tone": "bad"
+              },
+              "current": true
+            }
+          ]
+        },
+        {
+          "title": "Channels",
+          "links": [
+            {
+              "label": "acme-api",
+              "icon": "#",
+              "open": true,
+              "badge": {
+                "count": 1,
+                "tone": "warn"
+              },
+              "children": [
+                {
+                  "label": "Rate limits for /v1/search",
+                  "href": "#threads/t4",
+                  "current": false
+                },
+                {
+                  "label": "OpenAPI spec",
+                  "href": "#threads/t2"
+                }
+              ]
+            },
+            {
+              "label": "acme-web",
+              "href": "#threads/t5",
+              "icon": "#",
+              "badge": {
+                "count": 1,
+                "tone": "warn"
+              }
+            },
+            {
+              "label": "all",
+              "href": "#threads/t1",
+              "icon": "#"
+            }
+          ]
+        }
+      ],
+      "footer": [
+        {
+          "label": "Fleets",
+          "href": "#fleets",
+          "icon": "⚑"
+        },
+        {
+          "label": "Hosts",
+          "href": "#hosts",
+          "icon": "▤"
+        },
+        {
+          "label": "Open /play",
+          "href": "/play",
+          "icon": "↗"
+        }
+      ]
+    },
+    {
+      "type": "text",
+      "id": "k5",
+      "markdown": "**⚠ STAND-IN** · K5 (blocks#640): on wide the sidebar opens labelled; at the pin it is this icon rail, labels on hover."
+    },
+    {
+      "type": "text",
+      "id": "split",
+      "markdown": "**⚠ STAND-IN** · K1: on wide this detail sits right of the Gates list, which stays in view; a phone pushes it, as here."
+    },
+    {
+      "type": "stat",
+      "id": "facts",
+      "items": [
+        {
+          "label": "sha",
+          "value": "9be01d2"
+        },
+        {
+          "label": "trigger",
+          "value": "integration push"
+        },
+        {
+          "label": "state",
+          "value": "failed",
+          "tone": "bad"
+        },
+        {
+          "label": "took",
+          "value": "4m 51s"
+        }
+      ]
+    },
+    {
+      "type": "list",
+      "id": "steps",
+      "rows": [
+        {
+          "type": "row",
+          "id": "s5",
+          "title": "rust/clippy",
+          "badge": {
+            "text": "pass",
+            "tone": "ok"
+          },
+          "value": "1m 40s"
+        },
+        {
+          "type": "row",
+          "id": "s6",
+          "title": "local/test-core",
+          "badge": {
+            "text": "pass",
+            "tone": "ok"
+          },
+          "value": "2m 02s"
+        },
+        {
+          "type": "row",
+          "id": "s7",
+          "title": "local/ui-390",
+          "badge": {
+            "text": "fail",
+            "tone": "bad"
+          },
+          "value": "38s",
+          "subtitle": {
+            "text": "exit 1 · settings sheet overflows at 390",
+            "tone": "bad"
+          }
+        },
+        {
+          "type": "row",
+          "id": "s8",
+          "title": "local/webkit-sheet",
+          "badge": {
+            "text": "skipped",
+            "tone": "mute"
+          },
+          "value": "–"
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "id": "tail",
+      "header": "local/ui-390 · log tail",
+      "blocks": [
+        {
+          "type": "text",
+          "id": "log",
+          "markdown": "```\nui-390: settings.spec: sheet width 412 > 390\n  at screens/settings.json · block 'panes'\n1 failed, 23 passed (38s)\n```"
+        }
+      ]
+    },
+    {
+      "type": "list",
+      "id": "kept",
+      "rows": [
+        {
+          "type": "row",
+          "id": "k1",
+          "title": "ui-390/settings.png",
+          "subtitle": "kept file",
+          "accessory": "chevron",
+          "tap": {
+            "sheet": "/screens/gates/acme-web/run/904/kept/7/settings.png"
+          }
+        },
+        {
+          "type": "row",
+          "id": "k2",
+          "title": "ui-390/report.json",
+          "subtitle": "kept file",
+          "accessory": "chevron",
+          "tap": {
+            "sheet": "/screens/gates/acme-web/run/904/kept/7/report.json"
+          }
+        }
+      ]
+    }
+  ]
+}
