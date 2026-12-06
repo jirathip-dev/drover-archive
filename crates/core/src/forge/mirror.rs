@@ -54,7 +54,7 @@ pub fn after_merge(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write,
     if IN_PASS.get() || cfg.fleet(fleet).map_or(true, |f| f.mirror.is_empty()) {
         return;
     }
-    if let Err(e) = sync(ctx, cfg, r, out, (fleet, None)) {
+    if let Err(e) = sync(ctx, cfg, r, out, (fleet, None, false)) {
         writeln!(out, "{fleet} mirrors: {e:#}").ok();
     }
 }
@@ -63,7 +63,7 @@ pub fn pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet:
     if cfg.fleet(fleet)?.mirror.is_empty() {
         return Ok(());
     }
-    if let Err(e) = sync(ctx, cfg, r, out, (fleet, None)) {
+    if let Err(e) = sync(ctx, cfg, r, out, (fleet, None, false)) {
         writeln!(out, "{fleet} mirrors: {e:#}")?;
     }
     Ok(())
@@ -252,9 +252,11 @@ fn record(ctx: &Ctx, fleet: &str, mirror: &str, o: &Outcome) {
         Outcome::Pushed(_) => {
             m.put("pushed_at", now);
             m.put("error", Value::Null);
+            m.put("held_at", Value::Null);
         }
         Outcome::Same => {
             m.put("error", Value::Null);
+            m.put("held_at", Value::Null);
         }
         Outcome::Held(e) | Outcome::Failed(e) => {
             m.put("error", json!(e));
@@ -297,7 +299,7 @@ fn sync(
     cfg: &Config,
     r: &dyn Runner,
     out: &mut dyn Write,
-    (fleet, only): (&str, Option<&str>),
+    (fleet, only, by_hand): (&str, Option<&str>, bool),
 ) -> Result<()> {
     let f = cfg.fleet(fleet)?;
     if let Some(m) = only.filter(|m| !f.mirror.iter().any(|x| x.name == *m)) {
@@ -322,8 +324,20 @@ fn sync(
         }
     }
     let ours = home.refs(r, f);
+    let at: Vec<String> = ours.iter().map(|(n, s)| format!("{n}={}", s.as_str())).collect();
+    let at = json!(at);
     let events = working(&ctx.state)?;
     for m in f.mirror.iter().filter(|m| only.is_none_or(|o| o == m.name)) {
+        let was = records(ctx, fleet).at(&m.name).clone();
+        if !by_hand && was.at("held_at") == &at {
+            let why = was.at("error").as_str().unwrap_or_default();
+            writeln!(
+                out,
+                "{fleet} mirror {}: still held at the same commits ({why}); not retried",
+                m.name
+            )?;
+            continue;
+        }
         if budget(r).is_none() {
             writeln!(
                 out,
@@ -335,6 +349,13 @@ fn sync(
         let o = one(ctx, cfg, r, out, (&home, f, m), (&ours, &events))
             .unwrap_or_else(|e| Outcome::Failed(crate::lanes::mask(&format!("{e:#}"))));
         record(ctx, fleet, &m.name, &o);
+        if matches!(o, Outcome::Held(_)) {
+            let mut all = records(ctx, fleet);
+            let mut rec = all.at(&m.name).clone();
+            rec.put("held_at", at.clone());
+            all.put(&m.name, rec);
+            crate::gh::store(&record_path(ctx, fleet), &all).ok();
+        }
         report(ctx, cfg, out, (fleet, &m.name), &events, &o)?;
     }
     Ok(())
@@ -637,7 +658,7 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
                 writeln!(out, "{fleet} has no mirrors ([[fleet.{fleet}.mirror]])")?;
                 return Ok(0);
             }
-            sync(ctx, cfg, r, out, (&fleet, mirror.as_deref()))?;
+            sync(ctx, cfg, r, out, (&fleet, mirror.as_deref(), true))?;
             let rec = records(ctx, &fleet);
             let failed = cfg
                 .fleet(&fleet)?

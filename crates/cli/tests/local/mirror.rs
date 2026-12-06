@@ -429,6 +429,41 @@ fn a_public_mirror_gets_no_commit_adding_a_lane_file_named_and_never_its_content
 }
 
 #[test]
+fn a_public_mirror_held_at_unchanged_commits_is_not_checked_again_each_pass() {
+    let tail = |a: &Path, _: &Path| mirror("a", &url(a), "");
+    let w = world("mirror-held-once", "\nprivate_names = [\"acmecorp\"]", tail);
+    let fake = Fake::default();
+    let r = Git::new(&fake);
+    let a = w.d.join("mirror-a.git");
+    assert!(pass(&w, &r).contains("mirror a: pushed"));
+    push(&w, "staging", ("meter.txt", "one\n"), "meter for the Acmecorp account");
+    let out = pass(&w, &r);
+    assert!(out.contains("PUBLIC_LEAK"), "{out}");
+    let calls = || fake.calls.borrow().iter().filter(|c| c.contains(&url(&a))).count();
+    let before = calls();
+    let out = pass(&w, &r);
+    assert!(out.contains("mirror a: still held at the same commits"), "{out}");
+    assert_eq!(
+        calls(),
+        before,
+        "no remote read or leak check at unchanged commits: {out}"
+    );
+    assert_eq!(events(&w, "mirror-leak").len(), 1);
+    let (code, out) = run(&w.c, &r, &["mirror", "push", "sendmeter"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("PUBLIC_LEAK"), "a push by hand checks again: {out}");
+    assert!(calls() > before, "{out}");
+    let before = calls();
+    let out = pass(&w, &r);
+    assert!(out.contains("mirror a: still held at the same commits"), "{out}");
+    assert_eq!(calls(), before, "{out}");
+    push(&w, "staging", ("meter.txt", "two\n"), "meter: plain");
+    let out = pass(&w, &r);
+    assert!(out.contains("PUBLIC_LEAK"), "a new commit is checked again: {out}");
+    assert!(calls() > before, "{out}");
+}
+
+#[test]
 fn a_mirror_that_fails_never_fails_the_merge_and_the_next_pass_pushes() {
     let tail = |_: &Path, b: &Path| {
         let gone = b.with_file_name("later.git");
