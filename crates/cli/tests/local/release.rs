@@ -596,3 +596,88 @@ fn release_mode_must_fit_the_forge() {
     let e = format!("{:#}", Config::load(&d.join("gh.toml")).err().unwrap());
     assert!(e.contains("release = \"local\" needs forge = \"local\""), "{e}");
 }
+
+const TAG_BUILD: &str = "mkdir -p dist && printf 'shed bin\\n' > dist/shed-aarch64-apple-darwin && \
+    printf 'abc  made-by-the-run\\n' > dist/SHA256SUMS && printf 'signed-by-the-run\\n' > dist/SHA256SUMS.sig";
+
+fn tag_run(w: &World, r: &Rel, tag: &str, build: &str) -> (u64, i32, String) {
+    let toml = format!(
+        "on = [\"tag\"]\n\n[[step]]\nname = \"build\"\nneeds = [\"mac\"]\nrun = {build:?}\n\
+         keep = [\"dist/shed-aarch64-apple-darwin\", \"dist/SHA256SUMS\", \"dist/SHA256SUMS.sig\"]\n"
+    );
+    let sha = commit_on(w, "staging", &[(".drover/pipelines/release-tag.toml", &toml)]);
+    pass(w, r);
+    g(&w.adm, &["tag", tag, &sha]);
+    g(&w.adm, &["push", "-q", "origin", tag]);
+    let out = pass(w, r);
+    assert!(out.contains(&format!("(tag {tag})")), "{out}");
+    let id = runs::list(&w.c, FLEET, Some("release-tag")).unwrap()[0].id;
+    let (code, out) = run(&w.c, r, &["pipeline", "run", FLEET, &id.to_string()]);
+    (id, code, out)
+}
+
+#[test]
+fn a_green_release_tag_run_on_a_version_tag_publishes_its_dist_under_that_tag() {
+    let d0 = tmpdir("rel-tag-gl");
+    let gitlab = d0.join("gitlab.git");
+    g(&d0, &["init", "-q", "--bare", &gitlab.to_string_lossy()]);
+    let keys = format!(
+        "\n[[fleet.{FLEET}.mirror]]\nname = \"gitlab\"\nurl = \"file://{}\"\n\
+         release_api = \"https://gitlab.example/api/v4/projects/7\"\nrelease_token = \"secret:GITLAB_TOKEN\"\n",
+        gitlab.display()
+    );
+    let w = world("rel-tag", &keys, "");
+    secret_file(&w.c, "GITLAB_TOKEN", "glpat-x", 0o600);
+    let fake = Fake::default()
+        .reply("curl -sS -X GET", "{}\n404")
+        .reply("curl", "{}\n201");
+    let r = Rel::new(&fake, &w.d);
+    let (id, code, out) = tag_run(&w, &r, "v0.1.0", TAG_BUILD);
+    assert_eq!(code, 0, "{out}");
+    let dir = releases(&w).join("v0.1.0");
+    let step = &runs::steps(&w.c, id).unwrap()[0];
+    let kept = Path::new(&step.kept_dir).join("dist");
+    for f in ["shed-aarch64-apple-darwin", "SHA256SUMS", "SHA256SUMS.sig"] {
+        assert_eq!(
+            std::fs::read(dir.join(f)).ok(),
+            Some(std::fs::read(kept.join(f)).unwrap()),
+            "{f}: {out}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap(),
+        "abc  made-by-the-run\n"
+    );
+    assert_eq!(kinds(&w.c, "release-published")[0].str("tag"), Some("v0.1.0"));
+    let (code, out) = run(&w.c, &r, &["mirror", "push", FLEET]);
+    assert_eq!(code, 0, "{out}");
+    let calls = r.calls();
+    let sig = "packages/generic/herdsman/v0.1.0/SHA256SUMS.sig";
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.starts_with("curl -sS -X PUT") && c.contains(sig)),
+        "the mirror publishes the tag's folder: {calls:?}"
+    );
+}
+
+#[test]
+fn a_release_tag_run_off_a_version_tag_or_red_publishes_nothing() {
+    let w = world("rel-tag-other", "", "");
+    let fake = Fake::default();
+    let r = Rel::new(&fake, &w.d);
+    let (_, code, out) = tag_run(&w, &r, "nightly-1", TAG_BUILD);
+    assert_eq!(code, 0, "{out}");
+    assert!(!releases(&w).join("nightly-1").exists(), "{out}");
+    assert!(kinds(&w.c, "release-published").is_empty());
+
+    let w = world("rel-tag-red", "", "");
+    let r = Rel::new(&fake, &w.d);
+    let (_, code, out) = tag_run(&w, &r, "v0.2.0", &format!("{TAG_BUILD} && exit 3"));
+    assert_eq!(code, 1, "{out}");
+    assert!(!releases(&w).join("v0.2.0").exists(), "{out}");
+    assert!(kinds(&w.c, "release-published").is_empty());
+    let failed = kinds(&w.c, "release-failed");
+    assert_eq!(failed.len(), 1, "{out}");
+    assert_eq!(failed[0].str("step"), Some("build"));
+}
