@@ -542,12 +542,31 @@ pub struct Mirror {
     /// The leak check (`PUBLIC_LEAK`'s patterns) runs on what is pushed unless `false`.
     #[serde(default = "yes")]
     pub public: bool,
+    /// A GitLab project's API url (`https://gitlab.com/api/v4/projects/<id>`): set, each `release_tags` tag gets its release there.
+    pub release_api: Option<String>,
+    /// `secret:<NAME>`: the API token `release_api` takes.
+    pub release_token: Option<String>,
+    /// The tags whose releases folder is published (a glob, default `v*`); `build-*` never.
+    #[serde(default = "version_tags")]
+    pub release_tags: String,
+}
+
+fn version_tags() -> String {
+    "v*".into()
 }
 
 impl Mirror {
     /// The secret `key` names.
     pub fn secret(&self) -> Option<&str> {
         self.key.as_deref().and_then(|k| k.strip_prefix("secret:"))
+    }
+
+    pub(crate) fn release_secret(&self) -> Option<&str> {
+        self.release_token.as_deref().and_then(|k| k.strip_prefix("secret:"))
+    }
+
+    pub(crate) fn publishes(&self, tag: &str) -> bool {
+        self.release_api.is_some() && !tag.starts_with("build-") && glob(self.release_tags.as_bytes(), tag.as_bytes())
     }
 }
 

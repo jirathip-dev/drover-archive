@@ -11,6 +11,8 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod publish;
+
 /// `drover mirror …`: a fleet's mirrors.
 #[derive(clap::Args)]
 pub struct Args {
@@ -346,7 +348,8 @@ fn sync(
             )?;
             break;
         }
-        let o = one(ctx, cfg, r, out, (&home, f, m), (&ours, &events))
+        let mut tags = vec![];
+        let o = one(ctx, cfg, r, out, (&home, f, m), (&ours, &events, &mut tags))
             .unwrap_or_else(|e| Outcome::Failed(crate::lanes::mask(&format!("{e:#}"))));
         record(ctx, fleet, &m.name, &o);
         if matches!(o, Outcome::Held(_)) {
@@ -357,6 +360,7 @@ fn sync(
             crate::gh::store(&record_path(ctx, fleet), &all).ok();
         }
         report(ctx, cfg, out, (fleet, &m.name), &events, &o)?;
+        publish::releases(ctx, cfg, r, out, (f, m), (&tags, &events))?;
     }
     Ok(())
 }
@@ -401,7 +405,7 @@ fn one(
     r: &dyn Runner,
     out: &mut dyn Write,
     (home, f, m): (&Home, &Fleet, &Mirror),
-    (ours, events): (&[(String, Oid)], &[Event]),
+    (ours, events, tags): (&[(String, Oid)], &[Event], &mut Vec<String>),
 ) -> Result<Outcome> {
     let fleet = f.name.as_str();
     let creds = Creds::new(ctx, fleet, m)?;
@@ -410,7 +414,7 @@ fn one(
     for (name, sha) in ours {
         let t = theirs.get(name).map(Oid::as_str);
         match standing(r, home, (name, sha.as_str()), t) {
-            Standing::Same => {}
+            Standing::Same => tags.extend(name.strip_prefix("refs/tags/").map(String::from)),
             Standing::Behind(_) => push.push((name.as_str(), sha.as_str())),
             Standing::Diverged if name.starts_with("refs/tags/") => {}
             Standing::Diverged => {
@@ -442,6 +446,10 @@ fn one(
         Err(GitError::Failed { stderr_tail, .. }) => return Ok(Outcome::Failed(stderr_tail)),
         Err(e) => return Err(e.into()),
     }
+    tags.extend(
+        push.iter()
+            .filter_map(|(n, _)| n.strip_prefix("refs/tags/").map(String::from)),
+    );
     let short = |n: &str| n.trim_start_matches("refs/heads/").to_string();
     Ok(Outcome::Pushed(push.iter().map(|(n, _)| short(n)).collect()))
 }
@@ -606,7 +614,8 @@ fn status(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, 
         };
         let r = rec.at(&m.name);
         all.push(json!({"mirror": m.name, "url": m.url, "public": m.public, "refs": rows,
-            "unreachable": reach, "pushed_at": r.at("pushed_at"), "error": r.at("error"), "error_at": r.at("error_at")}));
+            "unreachable": reach, "pushed_at": r.at("pushed_at"), "error": r.at("error"), "error_at": r.at("error_at"),
+            "release": r.at("release"), "release_error": r.at("release_error")}));
     }
     if as_json {
         writeln!(out, "{}", serde_json::to_string_pretty(&all)?)?;
@@ -644,6 +653,12 @@ fn print_status(out: &mut dyn Write, all: &[Value]) -> Result<()> {
         }
         if let Some(e) = m.at("error").as_str() {
             writeln!(out, "  last error: {e}")?;
+        }
+        if let Some(t) = m.at("release").as_str() {
+            writeln!(out, "  latest release {t}")?;
+        }
+        if let Some(e) = m.at("release_error").as_str() {
+            writeln!(out, "  release error: {e}")?;
         }
     }
     Ok(())

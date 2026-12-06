@@ -4,7 +4,8 @@
 `evidence-missing` (issue left open) if the evidence comment fails twice. Mirrors (`[[fleet.<n>.mirror]]`, pushed after each merge and on each drive pass while behind) alert once per state:
 `mirror-diverged` (a mirror branch not an ancestor of ours: never overwritten, its other branches still pushed),
 `mirror-leak` (a public mirror's new commit messages, or a line the new commits added that is still in a pushed head's tree, hit a `PUBLIC_LEAK` pattern: nothing pushed; the pattern and commit, never the value),
-`mirror-failed` (the mirror unreachable or the push refused: the error's tail; the merge stands, the next pass retries). Pipelines (`.drover/pipelines/*.toml` at the integration head, steps on our hosts) alert:
+`mirror-failed` (the mirror unreachable or the push refused: the error's tail; the merge stands, the next pass retries),
+`mirror-release-failed` (a mirror with `release_api` could not publish a version tag's release: its `release_token` secret missing, or the url tried and the error's tail; once per tag and state, the push stands, the next pass retries). Pipelines (`.drover/pipelines/*.toml` at the integration head, steps on our hosts) alert:
 `pipeline-failed` (a run of a pipeline other than `check` failed: fleet, pipeline, step, sha, the log's tail),
 `pipeline-invalid` (a pipeline file did not load: file, line, error; once per error; the other pipelines still run),
 `pipeline-waiting` (an `approve` step waits for the owner's run card in the desk thread). Notifiers get one plain line, or raw event JSON with `format = "json"`. A fleet's own `[[fleet.<name>.notify]]` (same fields)

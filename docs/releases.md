@@ -123,6 +123,30 @@ mirror's own pipeline builds, tests and deploys (Azure Pipelines for the client 
 release job, publishing to crates.io or npm with tokenless trusted publishing). A `release.toml` is not run on such a
 fleet, and `self-update` never reads a mirror-mode fleet. Production approvals stay in the mirror's own system.
 
+## Publishing a release to a mirror
+
+A mirror carries git refs only, unless it names a GitLab project's API: then each version tag that reaches it gets
+that project's release with every file of the tag's releases folder (`<forge_path's parent>/releases/<fleet>/<tag>/`:
+the binaries, `SHA256SUMS`, `SHA256SUMS.sig`), on the same drive pass and merge as the push.
+
+```toml
+[[fleet.shed.mirror]]
+name = "gitlab"
+url = "git@gitlab.com:owner/shed.git"
+key = "secret:GITLAB_DEPLOY_KEY"
+release_api = "https://gitlab.com/api/v4/projects/owner%2Fshed"
+release_token = "secret:GITLAB_RELEASE_TOKEN"
+# release_tags = "v*"   # the default; `build-*` tags are never published
+```
+
+Each file goes to the project's generic package registry (`<release_api>/packages/generic/<fleet>/<tag>/<file>`) and
+is linked from the release. A release already holding every file is skipped (drover records it and makes no call
+again); a partial one gets only its missing files, never a second release. The token reaches curl on stdin, never
+argv, and is never printed. A public mirror's leak check runs over the release notes (the tag, the file names and
+`SHA256SUMS`) before anything is sent (`mirror-leak`). A missing secret or a failed call is one
+`mirror-release-failed` per tag and state, with the url tried and the error's tail; the next pass retries.
+`drover mirror status` shows each mirror's latest published release or its error.
+
 ## Self-update
 
 `dev.drover.update` runs `drover self-update` every 5 minutes (`drover setup` or `timer install` writes it). It
