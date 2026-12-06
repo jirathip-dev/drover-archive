@@ -396,7 +396,8 @@ fn unchanged(dir: &Path, me: &str, seen: &[String]) -> bool {
     names(dir) == seen && seen.iter().take_while(|n| *n != me).all(|n| held(&n))
 }
 
-fn waiting(all: &[(String, Ticket)]) -> Vec<&(String, Ticket)> {
+/// The waiting commands of `all` in admission order: done checks (`first`) ahead of the rest.
+pub fn waiting(all: &[(String, Ticket)]) -> Vec<&(String, Ticket)> {
     let mut w: Vec<_> = all.iter().filter(|(_, t)| !t.running).collect();
     w.sort_by_key(|(_, t)| !t.first);
     w

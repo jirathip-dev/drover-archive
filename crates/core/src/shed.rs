@@ -398,6 +398,17 @@ pub fn stats(r: &dyn Runner, top: u32) -> Result<proto::MachineStats> {
     Ok(serde_json::from_value(call(r, &w, Method::MachineStats, json!(p))?)?)
 }
 
+/// `machine.stats` of `machine` (None: `r`'s own host) with its kept samples after `since` and its `top` busiest processes.
+pub fn history(r: &dyn Runner, machine: Option<&str>, since: u64, top: u32) -> Result<proto::MachineStats> {
+    let w = r.shed().context("no shed runtime")?.wire;
+    let p = proto::StatsParams {
+        since: Some(since),
+        top: Some(top),
+        machine: machine.map(String::from),
+    };
+    Ok(serde_json::from_value(call(r, &w, Method::MachineStats, json!(p))?)?)
+}
+
 /// Terminal `name`'s live process tree on `r`'s shed (`terminal.procs`), parents first.
 pub fn procs(r: &dyn Runner, name: &str) -> Result<Vec<proto::Proc>> {
     let w = r.shed().context("no shed runtime")?.wire;

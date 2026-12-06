@@ -673,6 +673,26 @@ pub fn skipped(
     Some((format!("skip {code}"), format!("{code} ({why}) · {ago} ago")))
 }
 
+/// Queued issue `n`'s held start as (code, `skipped`'s line): `RESPAWN_LOOP` for a quiet hold, `IN_FLIGHT_CAP`, or drive's refused start's code; None when nothing holds it.
+pub fn held_start(
+    events: &[Event],
+    st: &States,
+    cfg: &crate::config::Config,
+    fleet: &str,
+    (n, ctx): (u64, &crate::Ctx),
+) -> Option<(String, String)> {
+    let (board, why) = skipped(events, st, Some(cfg), fleet, (n, ctx), "")?;
+    let code = if crate::respawn::held(events, fleet, n).is_some() {
+        "RESPAWN_LOOP"
+    } else if board.starts_with("in-flight cap") {
+        "IN_FLIGHT_CAP"
+    } else {
+        let line = board.strip_prefix("line ").and_then(|b| b.split_once(' ')).map(|b| b.1);
+        board.strip_prefix("skip ").or(line)?
+    };
+    Some((code.into(), why))
+}
+
 /// A Backlog candidate: issue `n` has no slot in queue `q`, no open lane and is not parked.
 pub fn unheld(q: &[Item], st: &States, fleet: &str, n: u64) -> bool {
     let held = |s: &IssueState| s.active_lane().is_some() || s.state == "parked";

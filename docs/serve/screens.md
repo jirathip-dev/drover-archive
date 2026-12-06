@@ -38,6 +38,11 @@ removes both. The page's own Host check and a paired device work. Beside `/api/v
   action runs the board's `act` (the CLI verb, `confirm`ed), logged `act` with `device: cooee`;
   #1378: Kill and Clean run `act`'s dry run first and answer a sheet whose button's `confirm.message` is its line (what
   goes to `wip/`, or Clean's reasons); that button sends `confirm: "1"`; a refused dry run (UNSAFE_CLEAN) shows its line, no button;
+- #2516: `GET /screens/hosts` is the **Load** sheet: `/api/v1/load` drawn as an answer card (the one limit now; a
+  `stale` card past 2 min, "Reading the host…" before the first read), per-host `stat` tiles (load, CPU idle, memory,
+  heavy slots, disk; amber within 25 % of admission's floor, red under it) with the last hour as sparklines, or a `chart`
+  line with its "No history" state, then holders (red past its time limit; a lane's row opens the lane), waiters in line
+  order, held starts grouped by code, and CPU by owner as `steps` bars, above the rows below.
 - #2311: drover's own issue, PR and design sheets. One helper (`crates/core/src/links.rs`) decides where an issue, PR,
   checks or design link goes: a `github` tracker or forge keeps GitHub's page, a `local` one opens these sheets, and its
   text (digest, triage and brief lines) says `<fleet>#N`; no screen builds a GitHub url for a local fleet. The issue
@@ -53,7 +58,7 @@ removes both. The page's own Host check and a paired device work. Beside `/api/v
 - #1091: `GET /screens/hosts`, the page's Hosts sheet (a [⚙] row, not cooee's): one row per host, main first, then
   A→Z, with its kind, on/off and live lane count; a remote host's [Off]/[On] runs `host` (`host-off`/`host-on`) and
   the main host's [Reap N], shown while leftovers exist, runs `reap`, each confirmed; #1378: a fleet disk section shows
-  the worktree total (drive's last walk) against `worktree_budget_gb` and the orphan folders, [Remove N] running `orphans`. No gauges or charts (Beacon's).
+  the worktree total (drive's last walk) against `worktree_budget_gb` and the orphan folders, [Remove N] running `orphans`. 
   #1313: the leftover count is read off the request (the host sampler, `refresh`; never by a host action);
 - #1305: `GET /screens/scene` (and its `/stream`), the page's Scene (page-only; the header's `[scene]` swaps the whole
   page between the screens and Scene, kept per phone): one `scene` block with `weather`

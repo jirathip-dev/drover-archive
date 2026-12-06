@@ -412,7 +412,7 @@ pub struct Server<'a> {
     timing: Mutex<slo::Timing>,
     phone: Mutex<slo::Timing>,
     rss: std::sync::atomic::AtomicU64,
-    hosts_read: Mutex<usize>,
+    hosts_read: Mutex<screens::load::Read>,
     streams: Mutex<BTreeMap<String, usize>>,
     hub: hub::Hub,
     tails: tails::Tails,

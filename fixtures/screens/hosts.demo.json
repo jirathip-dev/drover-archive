@@ -3,6 +3,18 @@
     {
       "blocks": [
         {
+          "id": "answer",
+          "title": "Reading the host…",
+          "type": "card"
+        }
+      ],
+      "header": "now",
+      "id": "now",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
           "id": "hosts-list",
           "rows": [
             {
@@ -26,7 +38,7 @@
           "type": "list"
         }
       ],
-      "footer": "Tap a host for its buttons. Host history and charts live in Beacon.",
+      "footer": "Tap a host for its buttons.",
       "header": "hosts (1)",
       "id": "hosts-sec",
       "type": "section"
@@ -61,6 +73,6 @@
   ],
   "cancel": "Close",
   "id": "hosts",
-  "title": "Hosts",
+  "title": "Load",
   "type": "sheet"
 }

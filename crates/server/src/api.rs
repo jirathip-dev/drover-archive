@@ -67,6 +67,78 @@ pub struct HerdHost {
     pub gate: Option<String>,
 }
 
+/// API v1's `GET load` (#2516): what limits the fleet now, each host's load and heavy slots, and the held starts.
+pub struct Load {
+    /// When serve last read the hosts and slots; 0 before its first read.
+    pub at: u64,
+    pub answer: LoadAnswer,
+    pub hosts: Vec<LoadHost>,
+    pub held: Vec<LoadHeld>,
+    pub can_start: usize,
+}
+
+/// The one thing limiting the fleet now: `disk`, `busy`, `slots`, `held` or `none`, its line and tone.
+pub struct LoadAnswer {
+    pub code: String,
+    pub line: String,
+    pub tone: String,
+}
+
+/// One host: admission's numbers and floors, its heavy slots, who holds and waits, CPU by owner, the last hour.
+pub struct LoadHost {
+    pub name: String,
+    pub on: bool,
+    pub cpu_idle: Option<f64>,
+    pub cpu_floor: f64,
+    pub mem_free_gb: Option<f64>,
+    pub mem_floor_gb: f64,
+    pub disk_free_gb: Option<f64>,
+    pub disk_floor_gb: f64,
+    pub heavy_used: Option<usize>,
+    pub heavy_max: usize,
+    pub busy: Option<String>,
+    pub holders: Vec<LoadSlot>,
+    pub waiters: Vec<LoadSlot>,
+    pub cpu: Vec<LoadCpu>,
+    pub history: Vec<LoadSample>,
+}
+
+/// A heavy-slot holder or waiter: `ci-gate`, `done-check` or `lane-build`, its lane's agent, its place in line, past its limit.
+pub struct LoadSlot {
+    pub holder: String,
+    pub kind: String,
+    pub cmd: String,
+    pub since: u64,
+    pub place: Option<usize>,
+    pub agent: Option<String>,
+    pub late: bool,
+}
+
+/// A queued issue that could start but is held, with its code and `drover waiting`'s line.
+pub struct LoadHeld {
+    pub fleet: String,
+    pub issue: u64,
+    pub code: String,
+    pub why: String,
+    pub since: u64,
+}
+
+/// CPU in % of one core by owner (`drover`, `lanes · <fleet>`, `ci`, `other`); `procs` names other processes.
+pub struct LoadCpu {
+    pub owner: String,
+    pub cpu: f64,
+    pub procs: Vec<String>,
+}
+
+/// One minute of shed's `machine.stats` history.
+pub struct LoadSample {
+    pub at: u64,
+    pub load: f64,
+    pub cpu_busy: f64,
+    pub mem_free_gb: f64,
+    pub disk_free_gb: f64,
+}
+
 /// `/lane?agent=`: the sheet's chat. A lane with no pane sends no `said`, `notices`, `acts`, `pane` or `status`.
 pub struct Chat {
     pub said: Option<Vec<Value>>,

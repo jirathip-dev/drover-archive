@@ -97,6 +97,13 @@ fn client_read(ctx: &Ctx, head: &str, x: &str, f: &BTreeMap<String, String>) -> 
 }
 
 impl Server<'_> {
+    fn plain_read(&self, ctx: &Ctx, r: &str) -> Res {
+        match r {
+            "load" => out("200 OK", &self.load(ctx)),
+            _ => out("200 OK", &self.health(ctx)),
+        }
+    }
+
     pub(super) fn api(
         &self,
         ctx: &Ctx,
@@ -147,7 +154,7 @@ impl Server<'_> {
                 |e| reply("500 Internal Server Error", "ERROR", shown(&e)),
                 |s| out("200 OK", &s),
             ),
-            ("GET", Some("health")) => out("200 OK", &self.health(ctx)),
+            ("GET", Some(r @ ("health" | "load"))) => self.plain_read(ctx, r),
             ("GET", Some("config" | "shed")) if !paired => {
                 reply("401 Unauthorized", "UNPAIRED", "pair this device first")
             }

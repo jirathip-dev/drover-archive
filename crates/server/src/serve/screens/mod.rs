@@ -14,6 +14,7 @@ mod events;
 mod fleets;
 mod hosts;
 mod lanes;
+pub(super) mod load;
 pub(super) mod local;
 pub(super) mod pages;
 mod parts;
