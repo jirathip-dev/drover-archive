@@ -421,15 +421,19 @@ fn with_a_link_down_a_pass_polls_that_host_as_before() {
 }
 
 #[test]
-fn a_poll_of_a_linked_host_leaves_its_link_live() {
+fn a_look_at_a_linked_host_after_a_start_reads_its_link_and_never_polls_it() {
     let f = fleet("link-poll", "");
+    let cfg = drover::config::Config::load(&f.c.config).unwrap();
+    let polls = || f.r.calls().get("boat-1").copied().unwrap_or(0);
+    let before = polls();
+    drover::link::look_at(&f.now(), &cfg, f.r, Some("boat-1")).unwrap();
+    assert_eq!(polls(), before + 1, "a host with no live link is polled");
     f.links();
     until("every boat's link is live", 10, || BOATS.iter().all(|h| f.live(h)));
-    f.r.mute("boat-1", true);
-    let cfg = drover::config::Config::load(&f.c.config).unwrap();
+    let before = polls();
     drover::link::look_at(&f.now(), &cfg, f.r, Some("boat-1")).unwrap();
+    assert_eq!(polls(), before, "a live link already streams the new session");
     assert!(f.live("boat-1"), "{:?}", f.view().link("boat-1"));
-    f.r.mute("boat-1", false);
 }
 
 #[test]

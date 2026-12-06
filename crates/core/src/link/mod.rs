@@ -88,9 +88,10 @@ pub fn look(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, all: b
     poll(ctx, cfg, r, out, &|name, _| all && !v.live(name) || due.contains(&name))
 }
 
-/// The host at `m` polled now: after a lane starts there, so the view holds its session.
+/// The host at `m` polled now unless its link is live: after a lane starts there, so the view holds its session.
 pub fn look_at(ctx: &Ctx, cfg: &Config, r: &dyn Runner, m: Option<&str>) -> Result<view::View> {
-    poll(ctx, cfg, r, &mut std::io::sink(), &|_, x| x == m)
+    let v = view::View::load(ctx, cfg)?;
+    poll(ctx, cfg, r, &mut std::io::sink(), &|name, x| x == m && !v.live(name))
 }
 
 fn poll(
