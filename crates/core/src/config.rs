@@ -468,6 +468,10 @@ pub struct Fleet {
     pub ci_flaky_retries: Option<u32>,
     /// This fleet's `stall_restart_hours`; unset = `[limits]`'s.
     pub stall_restart_hours: Option<u64>,
+    /// This fleet's `gate_kill_factor`, `gate_kill_min_secs` and `gate_kill_max_secs`; unset = `[limits]`'s.
+    pub gate_kill_factor: Option<u64>,
+    pub gate_kill_min_secs: Option<u64>,
+    pub gate_kill_max_secs: Option<u64>,
     /// Replaces `[limits] deny_commands` (empty = off); `deny_commands_add` adds to whichever applies.
     pub deny_commands: Option<Vec<Deny>>,
     #[serde(default)]
@@ -943,6 +947,8 @@ pub struct Limits {
     pub notify_secs: u64,
     pub gate_check_minutes: u64,
     pub gate_check_max_minutes: u64,
+    #[serde(flatten)]
+    pub gate_kill: crate::gate_clock::GateKill,
     pub done_slot_wait_minutes: u64,
     pub done_slot_say_secs: u64,
     pub batch_settle_secs: u64,
@@ -1126,6 +1132,7 @@ impl Default for Limits {
             notify_secs: 15,
             gate_check_minutes: 30,
             gate_check_max_minutes: 0,
+            gate_kill: crate::gate_clock::GateKill::default(),
             done_slot_wait_minutes: 10,
             done_slot_say_secs: 60,
             batch_settle_secs: 30,
@@ -1189,7 +1196,7 @@ impl Default for Limits {
 mod forge;
 mod limit_docs;
 mod release;
-pub use limit_docs::LIMIT_DOCS;
+pub use limit_docs::{show, LIMIT_DOCS};
 pub use release::ReleaseKind;
 
 impl Limits {
@@ -1217,16 +1224,6 @@ impl Limits {
         }
         l
     }
-}
-
-/// `drover config show`: each `[limits]` key, its value and its doc line.
-pub fn show(cfg: &Config, out: &mut dyn std::io::Write) -> Result<()> {
-    let vals = toml::Table::try_from(&cfg.limits)?;
-    for (k, doc) in LIMIT_DOCS {
-        let v = vals.get(*k).map_or("unset".into(), toml::Value::to_string);
-        writeln!(out, "{k} = {v}  # {doc}")?;
-    }
-    Ok(())
 }
 
 /// `drover config show --md`: every `[limits]` key, its default and its doc line, as docs/config/limits.md.

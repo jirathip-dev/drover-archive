@@ -1,6 +1,6 @@
-use crate::config::{Config, Fleet};
+use crate::config::{Config, Fleet, Limits};
 use crate::events::Json;
-use crate::gate_clock::WAITS;
+use crate::gate_clock::{Clock, GateKill, Watch, WAITS};
 use crate::hygiene::NAMES_ENV;
 use crate::pipelines::place::{self, Exit, Placed, Via, Where};
 use crate::pipelines::plan::Part;
@@ -217,6 +217,8 @@ struct Leg<'a> {
     status: PathBuf,
     heavy: crate::heavy::Heavy,
     runners_wait: u64,
+    limits: Limits,
+    kill: GateKill,
 }
 
 impl<'a> Leg<'a> {
@@ -233,40 +235,56 @@ impl<'a> Leg<'a> {
             status: log.with_extension("status"),
             heavy: crate::heavy::Heavy::at(cfg, f, None),
             runners_wait: cfg.limits.runners_wait_minutes,
+            limits: cfg.limits.clone(),
+            kill: GateKill {
+                factor: f.gate_kill_factor.unwrap_or(cfg.limits.gate_kill.factor),
+                min_secs: f.gate_kill_min_secs.unwrap_or(cfg.limits.gate_kill.min_secs),
+                max_secs: f.gate_kill_max_secs.unwrap_or(cfg.limits.gate_kill.max_secs),
+            },
         }
     }
 
-    fn placed(&self, cmd: &str, (budget, in_slot): (u64, bool), start: u64) -> Placed {
+    fn placed(&self, cmd: &str, (budget, in_slot): (u64, bool), start: u64) -> (Placed, Option<Clock>) {
         let c = place::Runners {
             wait: self.runners_wait,
             dir: self.dir,
             keep: &[],
             status: &self.status,
         };
+        let mut seen = None;
         let mut go = |via: &Via| {
             let held = in_slot && via.held();
+            let away = matches!(via, Via::Away(_));
             let extra = match via {
                 Via::Away(_) => self.runners_wait.saturating_mul(60),
                 _ if held => self.heavy.wait_minutes.saturating_mul(60),
                 _ => 0,
             };
             let sh = gate_sh(self.exe, held.then_some(self.heavy.wait_minutes), via.line(cmd, &c));
-            let clock = budget.saturating_add(if held { 0 } else { extra });
+            let clock = Clock::gate(&self.limits, &self.kill, budget, start).after(if held { 0 } else { extra });
+            let load = || if away { None } else { crate::gate_clock::load_on(self.r) };
+            let w = Watch::on(clock, self.limits.hold_sample_secs, &load, Some(self.waits.clone()));
             let until = Until {
-                stop: &|| crate::gate_clock::spent(start, clock, &self.waits),
+                stop: &|| w.stop(),
                 env: Some((WAITS, &self.waits)),
             };
             let args = argv(&["-c", &sh, &self.dir.to_string_lossy(), &self.s.log_path]);
-            let limit = Duration::from_secs(budget.saturating_add(extra));
-            self.r.run_until("sh", &args, &self.names, limit, &until)
+            let cap = self.kill.cap_secs(&self.limits);
+            let limit = Duration::from_secs(cap.saturating_add(extra));
+            let o = self.r.run_until("sh", &args, &self.names, limit, &until);
+            seen = Some(w.clock());
+            o
         };
-        place::placed(self.s.spec.on, &self.status, &mut go)
+        let p = place::placed(self.s.spec.on, &self.status, &mut go);
+        (p, seen)
     }
 
-    fn gate(&self, id: &str, cmd: &str, budget: u64, at: &mut Where) -> Result<(Result<Out>, bool), Exit> {
+    fn gate(&self, id: &str, cmd: &str, budget: u64, at: &mut Where) -> Result<(Result<Out>, bool, String), Exit> {
         let in_slot = self.s.spec.heavy;
         let start = crate::now();
-        let (o, gone) = match self.placed(cmd, (budget, in_slot), start) {
+        let (placed, clock) = self.placed(cmd, (budget, in_slot), start);
+        let killed = clock.map_or_else(|| format!("its {budget} s budget"), |c| self.killed(&c, budget));
+        let (o, gone) = match placed {
             Placed::Infra(e) => return Err(e),
             Placed::Done(o, w) => {
                 if let Some(line) = w.line() {
@@ -284,7 +302,19 @@ impl<'a> Leg<'a> {
             note(self.log, &format!("# gate {id}: waited {n} s for a heavy slot"));
         }
         std::fs::remove_file(&self.waits).ok();
-        Ok((o, gone))
+        Ok((o, gone, killed))
+    }
+
+    fn killed(&self, c: &Clock, budget: u64) -> String {
+        let k = &self.kill;
+        let how = if budget.saturating_mul(k.factor) >= k.min_secs {
+            format!("budget {budget} × {}", k.factor)
+        } else {
+            format!("budget {budget}, at least {} s", k.min_secs)
+        };
+        let load = c.per_core().map_or_else(|| "unknown".into(), |p| format!("{p:.1}"));
+        let cap = if c.capped() { ", capped" } else { "" };
+        format!("{:.0} s ({how}, load {load}{cap})", c.limit())
     }
 }
 
@@ -313,14 +343,14 @@ pub(crate) fn gate(
         crate::gatekeeper::ci_line(id, &run.base)
     );
     let mut at = Where::Mini;
-    let (o, gone) = match leg.gate(id, &cmd, budget, &mut at) {
+    let (o, gone, killed) = match leg.gate(id, &cmd, budget, &mut at) {
         Ok(d) => d,
         Err(e) => return Some(Ok((e, at))),
     };
     let exit = match o {
         Ok(o) if o.code == 124 => {
-            note(log, &format!("# gate {id}: killed at its {budget} s budget"));
-            Exit::Budget(format!("{id} killed at its {budget} s budget"))
+            note(log, &format!("# gate {id}: killed at {killed}"));
+            Exit::Budget(format!("{id} killed at {killed}"))
         }
         Ok(o) if o.code == NO_SLOT && s.spec.heavy && !gone => {
             Exit::NoSlot(format!("no heavy slot in {} min for {id}", leg.heavy.wait_minutes))

@@ -1,7 +1,7 @@
 mod common;
 use common::tmpdir;
 use drover::config::Limits;
-use drover::gate_clock::{Clock, Watch, WAITS};
+use drover::gate_clock::{Clock, GateKill, Watch, WAITS};
 use drover::runner::{argv, Real, Runner, Until};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -146,4 +146,39 @@ fn a_done_checks_slot_wait_is_said_on_joining_then_each_minute_and_ended_at_the_
         "waited 10 min for a heavy slot on host_a (1st of 1, held by ci:check-blocks), over `done_slot_wait_minutes` (10): nothing ran; retry `drover turn done`"
     );
     std::fs::remove_dir_all(&d).ok();
+}
+
+#[test]
+fn a_gate_kill_limit_is_its_budget_times_the_factor_at_least_the_floor_grown_by_load_up_to_the_cap() {
+    let l = Limits::default();
+    let k = l.gate_kill;
+    assert_eq!((k.factor, k.min_secs, k.max_secs), (3, 30, 1800));
+    assert_eq!(Clock::gate(&l, &k, 1, 0).limit(), 30.0, "a 1 s gate is allowed 30 s");
+    let mut c = Clock::gate(&l, &k, 180, 0);
+    assert_eq!(c.limit(), 540.0);
+    c.sample(6.0, 12.0);
+    assert_eq!(c.limit(), 540.0, "load per core 0.5 never shrinks it");
+    assert!(!c.over(539, "") && c.over(540, ""));
+    c.sample(42.0, 12.0);
+    assert_eq!(c.limit(), 1080.0, "mean load 24/12 doubles it");
+    assert!(!c.capped());
+    c.sample(200.0, 12.0);
+    assert_eq!(c.limit(), 1800.0, "never past the cap");
+    assert!(c.capped());
+    let mut c = Clock::gate(&l, &k, 180, 0).after(60);
+    assert!(!c.over(599, "") && c.over(600, ""), "the runners wait on top");
+    c.sample(24.0, 12.0);
+    assert!(!c.over(1139, "") && c.over(1140, ""));
+}
+
+#[test]
+fn a_gate_kill_cap_of_zero_is_the_gate_check_cap() {
+    let l = Limits::default();
+    let k = GateKill {
+        max_secs: 0,
+        ..l.gate_kill
+    };
+    let mut c = Clock::gate(&l, &k, 180, 0);
+    c.sample(1200.0, 12.0);
+    assert_eq!(c.limit(), s(drover::gate_clock::cap_minutes(&l) * 60));
 }

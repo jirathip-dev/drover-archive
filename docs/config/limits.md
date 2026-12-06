@@ -91,6 +91,9 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `notify_secs` | `15` | a notifier command or web push send is killed after this long |
 | `gate_check_minutes` | `30` | a done, premerge or gate check (a build or test run) or a `drover hold` command running this long at load per core 1 or under is killed; time waiting for a heavy slot is not counted, and the limit grows with the load per core it runs at |
 | `gate_check_max_minutes` | `0` | the hard cap on that limit, however high the load (0 = 3 × `gate_check_minutes`) |
+| `gate_kill_factor` | `3` | a local check's gatekeeper gate is killed at its budget × this (at least `gate_kill_min_secs`), grown with the load per core it runs at like `gate_check_minutes`; time waiting for a heavy slot is not counted (a fleet may set its own) |
+| `gate_kill_min_secs` | `30` | the least a gate's kill limit is, however small its budget (a fleet may set its own) |
+| `gate_kill_max_secs` | `1800` | the hard cap on a gate's kill limit, however high the load (0 = the `gate_check_max_minutes` cap; a fleet may set its own) |
 | `done_slot_wait_minutes` | `10` | a `turn done` check waiting this long for a heavy slot ends, refused `DONE_CHECK` naming the host, the wait, its place in line and the holders; never counted toward the owner card (done checks are admitted ahead of every other waiting command) |
 | `done_slot_say_secs` | `60` | a `turn done` check waiting for a heavy slot prints its place in line and the holders on joining and this often after |
 | `batch_settle_secs` | `30` | how long a batch merge waits for GitHub to call the next PR mergeable after the one before it landed |

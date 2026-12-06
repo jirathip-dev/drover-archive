@@ -1080,7 +1080,10 @@ fn gate_log(w: &World, head: &str, base: &str) {
         )),
         "{body}"
     );
-    assert!(hang.contains("# gate local/hang: killed at its 7 s budget"), "{hang}");
+    assert!(
+        hang.contains("# gate local/hang: killed at 7 s (budget 7 × 1, load 0.5)"),
+        "{hang}"
+    );
     assert!(
         !body.contains("# gate core/pr-body: waited"),
         "a light gate takes no slot: {body}"
@@ -1091,29 +1094,45 @@ fn gate_log(w: &World, head: &str, base: &str) {
     );
 }
 
+fn killed_try(w: &World, r: &Host, head: &str, said: &str) {
+    let (code, out) = ran_on_now(w, r, head);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains(&format!(
+            "{said} (local/hang killed at 7 s (budget 7 × 1, load 0.5) under step local/hang)"
+        )),
+        "a budget kill is an infra try, never red: {out}"
+    );
+}
+
+fn held_never_red(w: &World, r: &Host, head: &str) {
+    let run = runs::at(&w.c, "sendmeter", CHECK, head).unwrap().unwrap();
+    assert_eq!(run.state, "held");
+    assert_eq!(events(w, "checks-down").len(), 1);
+    let cfg = Config::load(&w.c.config).unwrap();
+    let pr = pr_json(w, r);
+    let rollup = drover::gh::required(&pr["statusCheckRollup"], &cfg.fleet["sendmeter"].required_checks);
+    assert_eq!(drover::gh::ci(&rollup), "pending", "no red, so no fix round: {rollup}");
+}
+
 #[test]
-fn the_gatekeeper_check_runs_each_gate_on_the_merge_base_with_body_and_names_killed_at_its_budget() {
+fn the_gatekeeper_check_runs_each_gate_on_the_merge_base_with_body_and_names_killed_at_its_fleet_kill_limit() {
     let w = world(
         "checks-gk",
-        "\nprivate_names = [\"acme-private-one\", \"acme-private-two\"]",
+        "\nprivate_names = [\"acme-private-one\", \"acme-private-two\"]\ngate_kill_factor = 1\ngate_kill_min_secs = 0",
     );
     let seen = w.work.with_file_name("seen");
     std::fs::create_dir_all(&seen).unwrap();
     gatekeeper(&w, &seen);
     heavy_cargo(&w);
-    let fake = Fake::default();
+    let fake = Fake::default().reply("sh -c sysctl", "{ 6.00 5.00 4.00 }\n12\n");
     let mut r = Host::new(&fake);
     r.probe = Some("local/hang");
     let head = opened(&w, &r, ("echo ok", 0));
     let base = g(&w.work, &["rev-parse", "origin/staging"]);
     assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
     NOW.set(drover::clock::wall());
-    let (code, out) = ran_on_now(&w, &r, &head);
-    assert_eq!(code, 0, "{out}");
-    assert!(
-        out.contains("queued again, an infra try (local/hang killed at its 7 s budget under step local/hang)"),
-        "{out}"
-    );
+    killed_try(&w, &r, &head, "queued again, an infra try");
     assert_eq!(row(&w, &head).unwrap().state, "queued");
     gate_log(&w, &head, &base);
     let read = |f: &str| std::fs::read_to_string(seen.join(f)).unwrap();
@@ -1123,35 +1142,43 @@ fn the_gatekeeper_check_runs_each_gate_on_the_merge_base_with_body_and_names_kil
     assert_eq!(
         *r.stops.lock().unwrap(),
         [false, true, false, true],
-        "stopped at 7 s running, a 3 s slot wait not counted"
+        "the fleet's factor 1 and no floor win over [limits]: stopped at 7 s running, a 3 s slot wait not counted"
     );
     assert_eq!(
         r.limits.lock().unwrap().last(),
-        Some(&Duration::from_secs(7 + 30 * 60)),
-        "the budget plus the heavy slot wait"
+        Some(&Duration::from_hours(1)),
+        "the kill cap plus the heavy slot wait"
     );
-
-    let (code, out) = ran_on_now(&w, &r, &head);
-    assert_eq!(code, 0, "{out}");
-    assert!(
-        out.contains("queued again, an infra try (local/hang killed at its 7 s budget under step local/hang)"),
-        "a second budget kill is an infra try too, never red: {out}"
-    );
+    killed_try(&w, &r, &head, "queued again, an infra try");
     assert_eq!(row(&w, &head).unwrap().state, "queued");
+    killed_try(&w, &r, &head, "held after 3 infra tries");
+    held_never_red(&w, &r, &head);
+}
 
+#[test]
+fn a_gate_under_the_default_limits_runs_past_its_budget_to_the_30_s_floor() {
+    let w = world("checks-gk-floor", "");
+    let seen = w.work.with_file_name("seen");
+    std::fs::create_dir_all(&seen).unwrap();
+    gatekeeper(&w, &seen);
+    heavy_cargo(&w);
+    let fake = Fake::default();
+    let mut r = Host::new(&fake);
+    r.probe = Some("local/hang");
+    let head = opened(&w, &r, ("echo ok", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    NOW.set(drover::clock::wall());
     let (code, out) = ran_on_now(&w, &r, &head);
     assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        *r.stops.lock().unwrap(),
+        [false, false, false, false],
+        "a 7 s gate still runs at 10 s"
+    );
     assert!(
-        out.contains("held after 3 infra tries (local/hang killed at its 7 s budget under step local/hang)"),
+        out.contains("local/hang killed at 30 s (budget 7, at least 30 s, load unknown)"),
         "{out}"
     );
-    let run = runs::at(&w.c, "sendmeter", CHECK, &head).unwrap().unwrap();
-    assert_eq!(run.state, "held");
-    assert_eq!(events(&w, "checks-down").len(), 1);
-    let cfg = Config::load(&w.c.config).unwrap();
-    let pr = pr_json(&w, &r);
-    let rollup = drover::gh::required(&pr["statusCheckRollup"], &cfg.fleet["sendmeter"].required_checks);
-    assert_eq!(drover::gh::ci(&rollup), "pending", "no red, so no fix round: {rollup}");
 }
 
 #[test]
