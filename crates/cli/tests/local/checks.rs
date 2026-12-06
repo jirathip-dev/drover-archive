@@ -35,6 +35,15 @@ impl<'a> Host<'a> {
             during: Mutex::default(),
         }
     }
+    fn rerun_during(&self, c: &'a drover::Ctx, two: &'a Host<'_>, head: String) {
+        *self.during.lock().unwrap() = Some(Box::new(move || {
+            let (code, out) = run(c, two, &["forge", "rerun", "sendmeter", "2300"]);
+            assert_eq!(code, 0, "{out}");
+            let (code, out) = run(c, two, &["forge", "check", "sendmeter", &head]);
+            assert_eq!(code, 0, "{out}");
+            assert!(out.contains("success (exit 0)"), "{out}");
+        }));
+    }
     fn starts(&self) -> Vec<Vec<String>> {
         self.detached.lock().unwrap().clone()
     }
@@ -581,15 +590,8 @@ fn a_rerun_while_its_runner_works_never_removes_that_runners_checkout() {
     for d in [&orphan, &live] {
         std::fs::create_dir_all(w.c.state.with_file_name(d).join("src")).unwrap();
     }
-    let (c, h, two) = (&w.c, head.clone(), &second);
     let r = Host::new(&fake);
-    *r.during.lock().unwrap() = Some(Box::new(move || {
-        let (code, out) = run(c, two, &["forge", "rerun", "sendmeter", "2300"]);
-        assert_eq!(code, 0, "{out}");
-        let (code, out) = run(c, two, &["forge", "check", "sendmeter", &h]);
-        assert_eq!(code, 0, "{out}");
-        assert!(out.contains("success (exit 0)"), "{out}");
-    }));
+    r.rerun_during(&w.c, &second, head.clone());
     let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
     assert_eq!(code, 0, "{out}");
     assert!(
@@ -608,6 +610,52 @@ fn a_rerun_while_its_runner_works_never_removes_that_runners_checkout() {
         [live],
         "each runner removed its own and the dead runner's, never pid 777's"
     );
+}
+
+#[test]
+fn two_checks_of_one_head_at_once_each_run_in_their_own_complete_checkout() {
+    let w = world("checks-two-at-once", "");
+    let fake = Fake::default().reply("kill -0", "");
+    let second = Host::new(&fake);
+    let head = opened(&w, &second, ("git rev-parse HEAD; cat meter.txt", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    let id = runs::at(&w.c, "sendmeter", CHECK, &head).unwrap().unwrap().id;
+    let r = Host::new(&fake);
+    r.rerun_during(&w.c, &second, head.clone());
+    let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
+    assert_eq!(code, 0, "{out}");
+    let log = std::fs::read_to_string(row(&w, &head).unwrap().log_path).unwrap();
+    let lines: Vec<&str> = log.lines().collect();
+    let ins: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].starts_with("in ")).collect();
+    assert_eq!(ins.len(), 2, "both runners ran the step: {log}");
+    let pid = std::process::id();
+    for (i, attempt) in ins.iter().zip([1, 0]) {
+        let own = format!("check-sendmeter-{id}-{attempt}-{pid}");
+        assert!(lines[*i].ends_with(&own), "its own checkout {own}: {log}");
+        assert_eq!(lines[i + 1], head, "a checkout of its head: {log}");
+        assert_eq!(lines[i + 2], "one", "the head's files: {log}");
+    }
+}
+
+#[test]
+fn a_checkout_removed_under_its_step_is_run_again_never_a_failure() {
+    let w = world("checks-checkout-gone", "");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo gates ran", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    let id = runs::at(&w.c, "sendmeter", CHECK, &head).unwrap().unwrap().id;
+    let own = format!("check-sendmeter-{id}-0-{}", std::process::id());
+    let gone = w.c.state.with_file_name(&own);
+    *r.during.lock().unwrap() = Some(Box::new(move || std::fs::remove_dir_all(&gone).unwrap()));
+    let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("queued again"), "{out}");
+    assert_eq!(row(&w, &head).unwrap().state, "queued", "never a red check: {out}");
+
+    let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(row(&w, &head).unwrap().state, "success", "{out}");
 }
 
 #[test]
