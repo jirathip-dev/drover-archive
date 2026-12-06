@@ -232,3 +232,69 @@ fn epic_add_refuses_a_bad_parent_a_taken_child_and_an_epic_with_nothing_open() {
     let epics = read(&c.state).unwrap().iter().filter(|e| e.kind == "epic").count();
     assert_eq!(epics, 1, "only the first add is logged");
 }
+
+fn status_of(c: &drover::Ctx, r: &Fake, n: u64) -> String {
+    let (_, out) = run(c, r, &["status", "sendmeter"]);
+    let tag = format!("#{n} ");
+    out.lines()
+        .find(|l| l.contains(&tag))
+        .unwrap_or_else(|| panic!("no #{n} in {out}"))
+        .to_string()
+}
+
+fn child_state(c: &drover::Ctx, r: &Fake, n: u64) -> (Value, Value, String) {
+    let q = get(c, r, "/screens/queue");
+    let row = find(&q, &format!("ep-sendmeter-{n}")).unwrap_or_else(|| panic!("no #{n} in {q}"));
+    let cards = get(c, r, "/api/v1/queue");
+    let kids = cards["fleets"][0]["epics"][0]["children"].as_array().unwrap().clone();
+    let api = kids
+        .into_iter()
+        .find(|k| k["issue"] == n)
+        .unwrap_or_else(|| panic!("{cards}"));
+    (row["subtitle"].clone(), api["state"].clone(), status_of(c, r, n))
+}
+
+#[test]
+fn an_epic_child_taken_off_the_queue_shows_not_queued_and_queued_again_shows_queued() {
+    let c = board("epic-off-queue");
+    let r = fake();
+    assert_eq!(run(&c, &r, &["epic", "sendmeter", "24", "add", "11", "12"]).0, 0);
+    assert_eq!(run(&c, &r, &["queue", "sendmeter", "add", "12"]).0, 0);
+    append(
+        &c.state,
+        &Event::new(5, "sendmeter", Some(12), "design-approved", json!({})),
+    )
+    .unwrap();
+    assert!(status_of(&c, &r, 12).contains(" queued "), "{}", status_of(&c, &r, 12));
+
+    assert_eq!(run(&c, &r, &["queue", "sendmeter", "rm", "12"]).0, 0);
+    let (sub, api, status) = child_state(&c, &r, 12);
+    assert_eq!((sub, api), (json!("not queued"), json!("not queued")));
+    assert!(status.contains("not queued"), "{status}");
+    let (_, w) = run(&c, &r, &["waiting", "sendmeter"]);
+    assert!(w.contains("· 2 not queued ·"), "{w}");
+
+    assert_eq!(run(&c, &r, &["queue", "sendmeter", "add", "12"]).0, 0);
+    let (_, api, status) = child_state(&c, &r, 12);
+    assert_eq!(api, json!("queued"));
+    assert!(
+        status.contains(" queued ") && !status.contains("not queued"),
+        "{status}"
+    );
+}
+
+#[test]
+fn an_issue_retitled_through_drover_shows_its_new_title_on_the_epic_rows() {
+    let c = board("epic-retitle");
+    let r = fake().reply("gh issue edit", "");
+    assert_eq!(run(&c, &r, &["epic", "sendmeter", "24", "add", "11"]).0, 0);
+    let q = get(&c, &r, "/screens/queue");
+    assert_eq!(find(&q, "ep-sendmeter-11").unwrap()["title"], "#11 Refunds endpoint");
+    for (n, t) in [("11", "Refunds endpoint v2"), ("24", "Payments API v3")] {
+        let (exit, out) = run(&c, &r, &["issue", "edit", "sendmeter", n, "--title", t]);
+        assert_eq!(exit, 0, "{out}");
+    }
+    let q = get(&c, &r, "/screens/queue");
+    assert_eq!(find(&q, "ep-sendmeter-11").unwrap()["title"], "#11 Refunds endpoint v2");
+    assert_eq!(find(&q, "epic-sendmeter-24").unwrap()["title"], "#24 Payments API v3");
+}

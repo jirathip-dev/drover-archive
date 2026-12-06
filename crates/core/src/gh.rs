@@ -95,6 +95,26 @@ pub fn cached_title(ctx: &Ctx, fleet: &str, issue: u64) -> Option<String> {
     }
 }
 
+fn put_title(p: &Path, at: &str, title: &str) -> Result<()> {
+    let Some(mut v) = load::<Value>(p) else { return Ok(()) };
+    match v.pointer_mut(at) {
+        Some(t) if t.as_str() != Some(title) => {
+            *t = json!(title);
+            store(p, &v)
+        }
+        _ => Ok(()),
+    }
+}
+
+pub(crate) fn retitled(ctx: &Ctx, fleet: &str, issue: u64, title: &str) -> Result<()> {
+    put_title(&cache_path(ctx, "issue", fleet, issue), "/title", title)?;
+    put_title(
+        &cache_path(ctx, "backlog", fleet, 0),
+        &format!("/issues/{issue}/title"),
+        title,
+    )
+}
+
 fn amendment(c: &Value) -> Option<(String, String)> {
     let s = |k: &str| c.pointer(k).and_then(Value::as_str).unwrap_or_default().trim();
     let body = s("/body");
@@ -228,6 +248,9 @@ pub fn backlog(ctx: &Ctx, r: &dyn Runner, f: &Fleet, fleet: &str) -> Result<()> 
     for i in read {
         c.put("since", json!(c.at("since").as_str().max(i.at("updated").as_str())));
         let n = i.at("number").to_string();
+        if let (Some(k), Some(t)) = (i.at("number").as_u64(), i.at("title").as_str()) {
+            put_title(&cache_path(ctx, "issue", fleet, k), "/title", t)?;
+        }
         let m = c.get_mut("issues").and_then(Value::as_object_mut);
         let m = m.ok_or_else(|| anyhow::anyhow!("bad backlog cache"))?;
         m.remove(&n);

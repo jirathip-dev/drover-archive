@@ -243,8 +243,21 @@ pub(crate) fn is_parent(events: &[Event], st: &States, fleet: &str, n: u64) -> b
     opened(events, st, fleet).contains_key(&n)
 }
 
+fn in_queue(events: &[Event], fleet: &str, n: u64) -> bool {
+    crate::queue::replay(events, fleet).iter().any(|i| i.issue == n)
+}
+
+/// `s.shown()`, but `not queued` for a `queued` issue with no lane or PR that is off the queue now.
+pub fn shown(events: &[Event], s: &crate::events::IssueState) -> String {
+    let idle = s.state == "queued" && s.lane.is_none() && s.pr.is_none();
+    if idle && !in_queue(events, &s.fleet, s.issue) {
+        "not queued".into()
+    } else {
+        s.shown()
+    }
+}
+
 fn child(events: &[Event], st: &States, fleet: &str, n: u64) -> Member {
-    let queued = || crate::queue::replay(events, fleet).iter().any(|i| i.issue == n);
     match st.get(&(fleet.to_string(), n)) {
         Some(s) if s.state == "merged" => Member::Merged {
             issue: n,
@@ -254,12 +267,17 @@ fn child(events: &[Event], st: &States, fleet: &str, n: u64) -> Member {
         Some(s) if s.state == "closed" => Member::Dropped { issue: n, t: s.last_ts },
         Some(s) => Member::Open {
             issue: n,
-            state: s.shown(),
+            state: shown(events, s),
             t: s.last_ts,
         },
         None => Member::Open {
             issue: n,
-            state: if queued() { "queued" } else { "not queued" }.into(),
+            state: if in_queue(events, fleet, n) {
+                "queued"
+            } else {
+                "not queued"
+            }
+            .into(),
             t: 0,
         },
     }
@@ -278,8 +296,8 @@ pub fn open(ctx: &Ctx, events: &[Event], st: &States, fleet: &str) -> Vec<Epic> 
     let epic = |(p, kids): (u64, BTreeSet<u64>)| Epic {
         fleet: fleet.into(),
         parent: p,
-        title: title(p)
-            .or_else(|| crate::gh::cached_title(ctx, fleet, p))
+        title: crate::gh::cached_title(ctx, fleet, p)
+            .or_else(|| title(p))
             .unwrap_or_default(),
         since: first(p).next().map_or(0, |e| e.ts),
         children: kids.into_iter().map(|n| child(events, st, fleet, n)).collect(),

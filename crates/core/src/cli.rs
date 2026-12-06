@@ -1359,7 +1359,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                             Some(format!("on {}: {}", e.str("host")?, e.str("why")?))
                         })
                         .unwrap_or_else(|| "-".into());
-                    writeln!(out, "{:<pad$}{} {w}{}", status_line(s, ctx.now), host(s), root(s))?;
+                    writeln!(out, "{:<pad$}{} {w}{}", status_line(s, &events, ctx), host(s), root(s))?;
                 }
                 write!(out, "{serial}")?;
                 if let Some(c) = &cfg {
