@@ -1024,7 +1024,7 @@ fn a_pr_body_refusal_on_a_local_fleet_names_drover_pr_edit() {
 
 fn gatekeeper(w: &World, seen: &Path) {
     let list = r#"{"jobs":[{"gates":[{"gate":{"id":"core/pr-body","budget":2},"decision":"run"},
-        {"gate":{"id":"local/hang","budget":7},"decision":"run"},{"gate":{"id":"local/off","budget":1},"decision":{"off":"x"}}]}]}"#;
+        {"gate":{"id":"local/hang","budget":7,"steps":[{"run":"cargo build"}]},"decision":"run"},{"gate":{"id":"local/off","budget":1},"decision":{"off":"x"}}]}]}"#;
     let s = seen.display();
     let script = format!(
         "#!/bin/sh\ncase \"$1\" in\nlist) echo '{list}' ;;\ncheck) echo \"gatekeeper $* names $DROVER_PRIVATE_NAMES\"\n\
@@ -1041,6 +1041,12 @@ fn gatekeeper(w: &World, seen: &Path) {
     let default = format!("local_check = \"{}\"", checks::DEFAULT);
     let cfg = cfg.replacen("local_check = \"./check.sh\"", &default, 1);
     std::fs::write(&w.c.config, cfg).unwrap();
+}
+
+fn heavy_cargo(w: &World) {
+    let cfg = std::fs::read_to_string(&w.c.config).unwrap();
+    let heavy = "\n[fleet.sendmeter.heavy]\ncargo = [\"cargo build*\"]\n";
+    std::fs::write(&w.c.config, format!("{cfg}{heavy}")).unwrap();
 }
 
 fn ran_on_now(w: &World, r: &Host, head: &str) -> (i32, String) {
@@ -1067,8 +1073,8 @@ fn gate_log(log: &str, base: &str) {
     );
     assert!(log.contains("# gate local/hang: killed at its 7 s budget"), "{log}");
     assert!(
-        log.contains("# gate core/pr-body: waited 0 s for a heavy slot"),
-        "{log}"
+        !log.contains("# gate core/pr-body: waited"),
+        "a light gate takes no slot: {log}"
     );
     assert!(log.contains("# gate local/hang: waited 3 s for a heavy slot"), "{log}");
     assert!(!log.contains("local/off"), "{log}");
@@ -1084,6 +1090,7 @@ fn the_gatekeeper_check_runs_each_gate_on_the_merge_base_with_body_and_names_kil
     let seen = w.work.with_file_name("seen");
     std::fs::create_dir_all(&seen).unwrap();
     gatekeeper(&w, &seen);
+    heavy_cargo(&w);
     let fake = Fake::default();
     let mut r = Host::new(&fake);
     r.probe = Some("local/hang");
@@ -1172,7 +1179,8 @@ fn a_gate_that_waits_in_line_while_drive_passes_then_passes_ends_the_check_succe
     let seen = w.work.with_file_name("seen");
     std::fs::create_dir_all(&seen).unwrap();
     gatekeeper(&w, &seen);
-    let list = r#"{"jobs":[{"gates":[{"gate":{"id":"core/arch","budget":5},"decision":"run"}]}]}"#;
+    heavy_cargo(&w);
+    let list = r#"{"jobs":[{"gates":[{"gate":{"id":"core/arch","budget":5,"steps":[{"run":"cargo build"}]},"decision":"run"}]}]}"#;
     let script = format!("#!/bin/sh\ncase \"$1\" in\nlist) echo '{list}' ;;\ncheck) echo \"ok    $3\" ;;\nesac\n");
     std::fs::write(w.work.join(".gatekeeper").join("run"), script).unwrap();
     let mut run_at = w.c.clone();
@@ -1273,4 +1281,34 @@ fn a_local_fleet_pass_waiting_on_its_queued_check_names_the_ci_wait_not_the_labe
     let line = out.lines().find(|l| l.contains("2300")).unwrap_or_default();
     assert!(!out.contains("lacks label"), "{out}");
     assert!(line.contains("PASS · CI running 0/1"), "{out}");
+}
+
+#[test]
+fn with_every_heavy_slot_taken_a_light_gate_finishes_while_the_heavy_gate_waits_in_line() {
+    let w = world("checks-light", "");
+    let seen = w.work.with_file_name("seen");
+    std::fs::create_dir_all(&seen).unwrap();
+    gatekeeper(&w, &seen);
+    let list = r#"{"jobs":[{"gates":[
+        {"gate":{"id":"rust/clippy","budget":5,"setup":["rust"],"steps":[{"run":"cargo clippy --locked"}]},"decision":"run"},
+        {"gate":{"id":"core/pin","budget":1,"setup":[],"steps":[{"check":"pin"}]},"decision":"run"}]}]}"#;
+    let script = format!("#!/bin/sh\ncase \"$1\" in\nlist) echo '{list}' ;;\ncheck) echo \"ok    $3\" ;;\nesac\n");
+    std::fs::write(w.work.join(".gatekeeper").join("run"), script).unwrap();
+    let cfg = std::fs::read_to_string(&w.c.config).unwrap();
+    let heavy = "\n[fleet.sendmeter.heavy]\ncargo = [\"cargo clippy*\"]\n";
+    std::fs::write(&w.c.config, format!("{cfg}{heavy}")).unwrap();
+    std::fs::write(&w.c.exe, "#!/bin/sh\necho \"in line: $*\"\nexit 75\n").unwrap();
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo ok", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    let (code, out) = ran(&w, &r, &head);
+    assert_eq!(code, 0, "{out}");
+    let log = std::fs::read_to_string(row(&w, &head).unwrap().log_path).unwrap();
+    assert!(log.contains("ok    core/pin"), "the light gate ran with no slot: {log}");
+    assert!(!log.contains("ok    rust/clippy"), "the heavy gate never ran: {log}");
+    let waits: Vec<&str> = log.lines().filter(|l| l.starts_with("in line:")).collect();
+    assert_eq!(waits.len(), 1, "only the heavy gate waits in line: {log}");
+    assert!(waits[0].contains("rust/clippy"), "{log}");
+    assert!(out.contains("no heavy slot in 30 min for rust/clippy"), "{out}");
 }

@@ -1,7 +1,7 @@
 use crate::config::{Config, Fleet};
 use crate::events::Json;
 use crate::gate_clock::WAITS;
-use crate::gatekeeper::Planned;
+use crate::gatekeeper::Gate;
 use crate::hygiene::NAMES_ENV;
 use crate::pipelines::place::{self, Exit, Placed, Via, Where};
 use crate::pipelines::run::NO_SLOT;
@@ -186,7 +186,7 @@ fn plan(
     sha: &str,
     dir: &Path,
     log: &Path,
-) -> Result<(String, Vec<Planned>), String> {
+) -> Result<(String, Vec<Gate>), String> {
     let pr = pr_at(ctx, r, f, sha);
     let onto = pr.as_ref().map_or(f.integration.as_str(), |p| p.base.as_str());
     let home = f.forge_dir().unwrap_or_default();
@@ -221,7 +221,7 @@ struct Leg<'a> {
     names: String,
     waits: PathBuf,
     status: PathBuf,
-    wait: u64,
+    heavy: crate::heavy::Heavy,
     runners_wait: u64,
 }
 
@@ -237,12 +237,16 @@ impl<'a> Leg<'a> {
             names: f.private_names.join("\n"),
             waits: log.with_extension("waits"),
             status: log.with_extension("status"),
-            wait: crate::heavy::Heavy::at(cfg, f, None).wait_minutes,
+            heavy: crate::heavy::Heavy::at(cfg, f, None),
             runners_wait: cfg.limits.runners_wait_minutes,
         }
     }
 
-    fn placed(&self, cmd: &str, budget: u64, start: u64) -> Placed {
+    fn in_slot(&self, g: &Gate) -> bool {
+        self.s.spec.heavy && g.kind(&self.heavy).is_some()
+    }
+
+    fn placed(&self, cmd: &str, (budget, in_slot): (u64, bool), start: u64) -> Placed {
         let c = place::Runners {
             wait: self.runners_wait,
             dir: self.dir,
@@ -250,13 +254,13 @@ impl<'a> Leg<'a> {
             status: &self.status,
         };
         let mut go = |via: &Via| {
-            let held = self.s.spec.heavy && via.held();
+            let held = in_slot && via.held();
             let extra = match via {
                 Via::Away(_) => self.runners_wait.saturating_mul(60),
-                _ if held => self.wait.saturating_mul(60),
+                _ if held => self.heavy.wait_minutes.saturating_mul(60),
                 _ => 0,
             };
-            let sh = gate_sh(self.exe, held.then_some(self.wait), via.line(cmd, &c));
+            let sh = gate_sh(self.exe, held.then_some(self.heavy.wait_minutes), via.line(cmd, &c));
             let clock = budget.saturating_add(if held { 0 } else { extra });
             let until = Until {
                 stop: &|| crate::gate_clock::spent(start, clock, &self.waits),
@@ -269,9 +273,10 @@ impl<'a> Leg<'a> {
         place::placed(self.s.spec.on, &self.status, &mut go)
     }
 
-    fn gate(&self, id: &str, cmd: &str, budget: u64, at: &mut Where) -> Result<(Result<Out>, bool), Exit> {
+    fn gate(&self, g: &Gate, cmd: &str, at: &mut Where) -> Result<(Result<Out>, bool), Exit> {
+        let (id, in_slot) = (g.id.as_str(), self.in_slot(g));
         let start = crate::now();
-        let (o, gone) = match self.placed(cmd, budget, start) {
+        let (o, gone) = match self.placed(cmd, (g.budget, in_slot), start) {
             Placed::Infra(e) => return Err(e),
             Placed::Done(o, w) => {
                 if let Some(line) = w.line() {
@@ -284,7 +289,7 @@ impl<'a> Leg<'a> {
                 (o, gone)
             }
         };
-        if self.s.spec.heavy && !gone {
+        if in_slot && !gone {
             let n = crate::gate_clock::waited(start, &self.waits);
             note(self.log, &format!("# gate {id}: waited {n} s for a heavy slot"));
         }
@@ -319,6 +324,8 @@ pub(crate) fn ci(
         Err(e) => return Some(Err(e)),
     };
     let leg = Leg::new(ctx, cfg, r, f, s, dir);
+    let mut gates = gates;
+    gates.sort_by_key(|g| leg.in_slot(g));
     let (mut failed, mut slow): (Vec<(String, i32)>, Vec<String>) = (vec![], vec![]);
     let mut at = Where::Mini;
     for g in &gates {
@@ -327,7 +334,7 @@ pub(crate) fn ci(
             run.sha,
             crate::gatekeeper::ci_line(&g.id, &base)
         );
-        let (o, gone) = match leg.gate(&g.id, &cmd, g.budget, &mut at) {
+        let (o, gone) = match leg.gate(g, &cmd, &mut at) {
             Ok(d) => d,
             Err(e) => return Some(Ok((e, at))),
         };
@@ -337,9 +344,9 @@ pub(crate) fn ci(
                 note(log, &format!("# gate {}: killed at its {} s budget", g.id, g.budget));
                 slow.push(format!("{} killed at its {} s budget", g.id, g.budget));
             }
-            Ok(o) if o.code == NO_SLOT && s.spec.heavy && !gone => {
+            Ok(o) if o.code == NO_SLOT && leg.in_slot(g) && !gone => {
                 return Some(Ok((
-                    Exit::NoSlot(format!("no heavy slot in {} min for {}", leg.wait, g.id)),
+                    Exit::NoSlot(format!("no heavy slot in {} min for {}", leg.heavy.wait_minutes, g.id)),
                     at,
                 )));
             }
