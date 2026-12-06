@@ -6,10 +6,9 @@ use drover::forge::checks;
 use drover::pipelines::runs;
 use drover::runner::{Out, Runner};
 use serde_json::{json, Value};
-use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -18,7 +17,6 @@ struct Host<'a> {
     detached: Mutex<Vec<Vec<String>>>,
     secret_files: Mutex<Vec<(String, u32)>>,
     argvs: Mutex<Vec<String>>,
-    away: Option<PathBuf>,
 }
 
 impl<'a> Host<'a> {
@@ -28,13 +26,6 @@ impl<'a> Host<'a> {
             detached: Mutex::default(),
             secret_files: Mutex::default(),
             argvs: Mutex::default(),
-            away: None,
-        }
-    }
-    fn with_ssh(fake: &'a Fake, home: &Path) -> Self {
-        Host {
-            away: Some(home.to_path_buf()),
-            ..Host::new(fake)
         }
     }
     fn starts(&self) -> Vec<Vec<String>> {
@@ -48,21 +39,7 @@ impl Runner for Host<'_> {
     }
     fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
         self.argvs.lock().unwrap().push(format!("{prog} {}", args.join(" ")));
-        if let (Some(home), "ssh") = (&self.away, prog) {
-            let line = args.iter().skip_while(|a| *a != "--").nth(1).unwrap();
-            self.fake.calls.borrow_mut().push(format!("ssh {line}"));
-            let mut c = Command::new("sh");
-            let c = c.args(["-c", line]).env("HOME", home).stdin(Stdio::piped());
-            let mut c = c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-            c.stdin.take().unwrap().write_all(input.as_bytes())?;
-            let o = c.wait_with_output()?;
-            return Ok(Out {
-                code: o.status.code().unwrap_or(1),
-                stdout: String::from_utf8_lossy(&o.stdout).into(),
-                stderr: String::from_utf8_lossy(&o.stderr).into(),
-            });
-        }
-        if prog == "tar" || (prog == "kill" && args.get(1).is_some_and(|a| a == "--")) {
+        if prog == "kill" && args.get(1).is_some_and(|a| a == "--") {
             return real(prog, &[], args, input);
         }
         if prog != "git" {
@@ -879,54 +856,6 @@ fn a_run_at_an_unmerged_sha_or_from_a_head_never_gets_secrets() {
     assert_eq!(r.secret_files.lock().unwrap().len(), 1);
 }
 
-fn with_air(w: &World) {
-    let text = std::fs::read_to_string(&w.c.config).unwrap();
-    let forge = w.adm.parent().unwrap().join("forge/sendmeter.git");
-    let text = text.replacen(
-        "forge = \"local\"\n",
-        &format!("forge = \"local\"\nforge_url = \"{}\"\n", forge.display()),
-        1,
-    );
-    let text = format!("{text}\n[hosts.host_a]\ntags = []\n\n[hosts.air]\nmachine = \"air\"\ntags = [\"gpu\"]\n");
-    std::fs::write(&w.c.config, text).unwrap();
-}
-
-#[test]
-fn kept_files_of_a_step_on_another_host_come_back_and_show_lists_them() {
-    let w = world("pl-keep-away");
-    with_air(&w);
-    let away = w.adm.parent().unwrap().join("air-home");
-    std::fs::create_dir_all(&away).unwrap();
-    let fake = Fake::default();
-    let r = Host::with_ssh(&fake, &away);
-    let toml = "on = [\"card\"]\n[[step]]\nname = \"train\"\nheavy = false\nneeds = [\"gpu\"]\nkeep = [\"out/**\"]\n\
-        run = \"mkdir -p out/deep target/gatekeeper/files && echo model > out/deep/model.bin && echo x > other.txt \
-        && echo gk > target/gatekeeper/files/report.json && echo trained\"\n";
-    pipeline(&w, "train", toml);
-    let (id, code, out) = started(&w, &r, "train");
-    assert_eq!(code, 0, "{out}");
-    let calls = fake.calls.borrow().clone();
-    assert!(calls.iter().any(|c| c.starts_with("ssh ")), "{calls:?}");
-    let s = &runs::steps(&w.c, id).unwrap()[0];
-    let log = std::fs::read_to_string(&s.log_path).unwrap();
-    assert!(log.contains("trained") && !log.contains("# keep: not copied"), "{log}");
-    let kept = runs::kept(s);
-    let names: Vec<String> = kept
-        .iter()
-        .map(|p| p.strip_prefix(&s.kept_dir).unwrap().display().to_string())
-        .collect();
-    assert_eq!(names, ["out/deep/model.bin", "report.json"], "{kept:?}");
-    assert_eq!(std::fs::read_to_string(&kept[0]).unwrap(), "model\n");
-    let (code, out) = run(&w.c, &r, &["pipeline", "show", "sendmeter", &id.to_string()]);
-    assert_eq!(code, 0, "{out}");
-    assert!(out.contains(&format!("kept {}", kept[0].display())), "{out}");
-    let work = away.join(".drover/pipelines/work");
-    let left: Vec<_> = std::fs::read_dir(&work)
-        .map(|d| d.flatten().collect())
-        .unwrap_or_default();
-    assert!(left.is_empty(), "its checkout there is gone: {left:?}");
-}
-
 fn forge(w: &World) -> PathBuf {
     w.adm.parent().unwrap().join("forge/sendmeter.git")
 }
@@ -1101,32 +1030,23 @@ fn a_head_with_a_green_heads_tree_reuses_it_and_a_red_one_rerun_or_changed_file_
 }
 
 #[test]
-fn a_pipeline_run_trims_the_cache_to_its_budget_before_and_after() {
+fn a_pipeline_run_drops_the_old_per_pipeline_keys_and_keeps_its_own_slot() {
     let w = world("pl-cache-trim");
-    let conf = std::fs::read_to_string(&w.c.config).unwrap();
-    std::fs::write(
-        &w.c.config,
-        conf.replace("[limits]\n", "[limits]\npipeline_cache_gb = 0\n"),
-    )
-    .unwrap();
     let fake = Fake::default();
     let r = Host::new(&fake);
     let toml = "on = [\"card\"]\n[[step]]\nname = \"b\"\nheavy = false\nrun = 'echo built'\n";
     pipeline(&w, "build", toml);
-    let root = drover::pipelines::cache_root(&w.c).join("sendmeter/build");
-    let old = root.join("old");
+    let old = drover::pipelines::cache_root(&w.c).join("sendmeter/build/0123abcd");
     std::fs::create_dir_all(&old).unwrap();
     std::fs::write(old.join("blob"), "x").unwrap();
-    let at = std::time::SystemTime::UNIX_EPOCH + Duration::from_hours(250);
-    std::fs::File::open(old.join("blob")).unwrap().set_modified(at).unwrap();
-    std::fs::File::open(&old).unwrap().set_modified(at).unwrap();
     let (id, code, out) = started(&w, &r, "build");
     assert_eq!(code, 0, "{out}");
     let log = std::fs::read_to_string(&runs::steps(&w.c, id).unwrap()[0].log_path).unwrap();
     let mine = cache_of(&log);
-    assert!(!old.exists(), "the older key goes once the run's own is newest: {out}");
-    assert!(out.contains(&format!("trimmed {}", old.display())), "{out}");
-    assert!(mine.exists(), "the newest key, the run's own, stays: {out}");
+    assert_eq!(mine, drover::pipelines::cache_root(&w.c).join("sendmeter/slot-0"));
+    assert!(!old.parent().unwrap().exists(), "the old key goes: {out}");
+    assert!(out.contains("an old per-pipeline key"), "{out}");
+    assert!(mine.exists(), "its own slot stays: {out}");
 }
 
 fn cache_of(log: &str) -> PathBuf {
@@ -1135,61 +1055,41 @@ fn cache_of(log: &str) -> PathBuf {
 }
 
 #[test]
-fn build_caches_are_per_lockfile_and_never_shared_by_two_runs_at_once() {
+fn a_step_builds_in_the_lowest_free_slot_and_never_shares_one_with_a_running_step() {
     let w = world("pl-cache");
-    let fake = Fake::default();
+    let me = std::process::id();
+    let fake = Fake {
+        replies: vec![(format!("kill -0 {me}"), Out::default())],
+        ..Fake::default()
+    };
     let r = Host::new(&fake);
-    commit_on(&w, "staging", &[("Cargo.lock", "# lock v1\n")]);
     let toml = "on = [\"card\"]\n[[step]]\nname = \"b\"\nheavy = false\nrun = 'echo \"target=$CARGO_TARGET_DIR\"'\n";
     pipeline(&w, "build", toml);
     let log_of = |id: u64| std::fs::read_to_string(&runs::steps(&w.c, id).unwrap()[0].log_path).unwrap();
     let (id, code, out) = started(&w, &r, "build");
     assert_eq!(code, 0, "{out}");
     let one = cache_of(&log_of(id));
-    let sum = Command::new("shasum")
-        .args(["-a", "256"])
-        .arg(w.adm.join("Cargo.lock"))
-        .output()
-        .unwrap();
-    let sum = String::from_utf8_lossy(&sum.stdout)
-        .split_whitespace()
-        .next()
-        .unwrap()
-        .to_string();
-    let root = drover::pipelines::cache_root(&w.c).join("sendmeter/build");
-    assert_eq!(one, root.join(&sum), "{}", log_of(id));
+    let root = drover::pipelines::cache_root(&w.c).join("sendmeter");
+    assert_eq!(one, root.join("slot-0"), "{}", log_of(id));
     assert!(log_of(id).contains(&format!("target={}/target", one.display())));
     assert!(!one.with_extension("lock").exists(), "its lock is released at the end");
 
     let held = PathBuf::from(format!("{}.lock", one.display()));
     std::fs::create_dir_all(&held).unwrap();
-    std::fs::write(held.join("pid"), std::process::id().to_string()).unwrap();
-    let (id, code, out) = started(&w, &r, "build");
-    assert_eq!(code, 0, "{out}");
-    let two = cache_of(&log_of(id));
-    assert_eq!(two, root.join(format!("{sum}-1")), "a folder in use is never shared");
-    std::fs::remove_dir_all(&held).unwrap();
-
+    std::fs::write(held.join("pid"), me.to_string()).unwrap();
     let (id, code, out) = started(&w, &r, "build");
     assert_eq!(code, 0, "{out}");
     assert_eq!(
         cache_of(&log_of(id)),
-        one,
-        "the same lockfile reuses the folder once free"
+        root.join("slot-1"),
+        "a slot in use is never shared"
     );
+    std::fs::remove_dir_all(&held).unwrap();
 
     std::fs::create_dir_all(&held).unwrap();
     std::fs::write(held.join("pid"), "999999").unwrap();
     let (id, _, _) = started(&w, &r, "build");
     assert_eq!(cache_of(&log_of(id)), one, "a dead run's lock is taken over");
-
-    commit_on(&w, "staging", &[("Cargo.lock", "# lock v2\n")]);
-    let (id, _, _) = started(&w, &r, "build");
-    let three = cache_of(&log_of(id));
-    assert!(
-        three.starts_with(&root) && three != one && !three.ends_with("-1"),
-        "{three:?}"
-    );
 }
 
 fn three_merges(w: &World, r: &Host, (coalesce, step): (&str, &str)) -> Vec<String> {

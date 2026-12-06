@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+#[path = "checks_away.rs"]
+mod away;
+
 type InLine<'a> = Box<dyn Fn(&dyn Runner) + Sync + 'a>;
 
 struct Host<'a> {
@@ -23,6 +26,7 @@ struct Host<'a> {
     limits: Mutex<Vec<Duration>>,
     during: Mutex<Option<Box<dyn FnOnce() + Send + 'a>>>,
     fail_add: Mutex<u32>,
+    runners: Option<PathBuf>,
 }
 
 thread_local!(static NOW: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
@@ -39,6 +43,7 @@ impl<'a> Host<'a> {
             limits: Mutex::default(),
             during: Mutex::default(),
             fail_add: Mutex::default(),
+            runners: None,
         }
     }
     fn rerun_during(&self, c: &'a drover::Ctx, two: &'a Host<'_>, head: String) {
@@ -80,6 +85,12 @@ impl Runner for Host<'_> {
         if prog != "sh" {
             return self.run_in(prog, args, input);
         }
+        let stub = self.runners.as_ref().map(|p| format!("'{}'", p.display()));
+        let args: Vec<String> = args
+            .iter()
+            .map(|a| stub.as_ref().map_or_else(|| a.clone(), |p| a.replace("'runners'", p)))
+            .collect();
+        let args = args.as_slice();
         self.fake.calls.borrow_mut().push(format!("sh {}", args.join(" ")));
         if args.iter().any(|a| a.contains("# drover cache")) {
             if let Some(f) = self.during.lock().unwrap().take() {

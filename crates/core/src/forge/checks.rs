@@ -3,11 +3,11 @@ use crate::events::Json;
 use crate::gate_clock::WAITS;
 use crate::gatekeeper::Planned;
 use crate::hygiene::NAMES_ENV;
-use crate::pipelines::place::Exit;
+use crate::pipelines::place::{self, Exit, Placed, Via, Where};
 use crate::pipelines::run::NO_SLOT;
 use crate::pipelines::runs::{self, Run, StepRun};
 use crate::pipelines::spec::{CHECK, GATES};
-use crate::runner::{argv, Runner, Until};
+use crate::runner::{argv, Out, Runner, Until};
 use crate::Ctx;
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -204,16 +204,93 @@ fn plan(
     Ok((base, gates))
 }
 
-fn gate_sh(exe: &str, held: Option<u64>, id: &str, base: &str) -> String {
-    let line = crate::gatekeeper::ci_line(id, base);
+fn gate_sh(exe: &str, held: Option<u64>, line: String) -> String {
     let line = match held {
         Some(w) => crate::hosts::quote(exe, &argv(&["hold", "--wait", &w.to_string(), "--", "sh", "-c", &line])),
         None => line,
     };
-    format!(
-        "cd \"$0\" || exit 1\n{NAMES_ENV}=\"$(cat)\" GATEKEEPER_HEAD=\"$2\"; export {NAMES_ENV} GATEKEEPER_HEAD\n\
-         {line} >> \"$1\" 2>&1 < /dev/null"
-    )
+    format!("cd \"$0\" || exit 1\n{NAMES_ENV}=\"$(cat)\"; export {NAMES_ENV}\n{{ {line}\n}} >> \"$1\" 2>&1 < /dev/null")
+}
+
+struct Leg<'a> {
+    r: &'a dyn Runner,
+    exe: &'a str,
+    s: &'a StepRun,
+    dir: &'a Path,
+    log: &'a Path,
+    names: String,
+    waits: PathBuf,
+    status: PathBuf,
+    wait: u64,
+    runners_wait: u64,
+}
+
+impl<'a> Leg<'a> {
+    fn new(ctx: &'a Ctx, cfg: &Config, r: &'a dyn Runner, f: &Fleet, s: &'a StepRun, dir: &'a Path) -> Self {
+        let log = Path::new(&s.log_path);
+        Leg {
+            r,
+            exe: &ctx.exe,
+            s,
+            dir,
+            log,
+            names: f.private_names.join("\n"),
+            waits: log.with_extension("waits"),
+            status: log.with_extension("status"),
+            wait: crate::heavy::Heavy::at(cfg, f, None).wait_minutes,
+            runners_wait: cfg.limits.runners_wait_minutes,
+        }
+    }
+
+    fn placed(&self, cmd: &str, budget: u64, start: u64) -> Placed {
+        let c = place::Runners {
+            wait: self.runners_wait,
+            dir: self.dir,
+            keep: &[],
+            status: &self.status,
+        };
+        let mut go = |via: &Via| {
+            let held = self.s.spec.heavy && via.held();
+            let extra = match via {
+                Via::Away(_) => self.runners_wait.saturating_mul(60),
+                _ if held => self.wait.saturating_mul(60),
+                _ => 0,
+            };
+            let sh = gate_sh(self.exe, held.then_some(self.wait), via.line(cmd, &c));
+            let clock = budget.saturating_add(if held { 0 } else { extra });
+            let until = Until {
+                stop: &|| crate::gate_clock::spent(start, clock, &self.waits),
+                env: Some((WAITS, &self.waits)),
+            };
+            let args = argv(&["-c", &sh, &self.dir.to_string_lossy(), &self.s.log_path]);
+            let limit = Duration::from_secs(budget.saturating_add(extra));
+            self.r.run_until("sh", &args, &self.names, limit, &until)
+        };
+        place::placed(self.s.spec.on, &self.status, &mut go)
+    }
+
+    fn gate(&self, id: &str, cmd: &str, budget: u64, at: &mut Where) -> Result<(Result<Out>, bool), Exit> {
+        let start = crate::now();
+        let (o, gone) = match self.placed(cmd, budget, start) {
+            Placed::Infra(e) => return Err(e),
+            Placed::Done(o, w) => {
+                if let Some(line) = w.line() {
+                    note(self.log, &format!("# gate {id}: {}", line.trim_start_matches("# ")));
+                }
+                let gone = matches!(w, Where::Away(_));
+                if !matches!(at, Where::Fallback { .. }) {
+                    *at = w;
+                }
+                (o, gone)
+            }
+        };
+        if self.s.spec.heavy && !gone {
+            let n = crate::gate_clock::waited(start, &self.waits);
+            note(self.log, &format!("# gate {id}: waited {n} s for a heavy slot"));
+        }
+        std::fs::remove_file(&self.waits).ok();
+        Ok((o, gone))
+    }
 }
 
 fn missing(log: &Path) -> String {
@@ -229,7 +306,7 @@ pub(crate) fn ci(
     f: &Fleet,
     (run, s): (&Run, &StepRun),
     dir: &Path,
-) -> Option<Result<Exit, String>> {
+) -> Option<Result<(Exit, Where), String>> {
     if run.pipeline != CHECK || s.spec.run != DEFAULT {
         return None;
     }
@@ -241,46 +318,47 @@ pub(crate) fn ci(
         Ok(p) => p,
         Err(e) => return Some(Err(e)),
     };
-    let wait = crate::heavy::Heavy::at(cfg, f, None).wait_minutes;
-    let (names, waits) = (f.private_names.join("\n"), log.with_extension("waits"));
+    let leg = Leg::new(ctx, cfg, r, f, s, dir);
     let (mut failed, mut slow): (Vec<(String, i32)>, Vec<String>) = (vec![], vec![]);
+    let mut at = Where::Mini;
     for g in &gates {
-        let sh = gate_sh(&ctx.exe, s.spec.heavy.then_some(wait), &g.id, &base);
-        let held = if s.spec.heavy { wait.saturating_mul(60) } else { 0 };
-        let limit = Duration::from_secs(g.budget.saturating_add(held));
-        let start = crate::now();
-        let until = Until {
-            stop: &|| crate::gate_clock::spent(start, g.budget, &waits),
-            env: Some((WAITS, &waits)),
+        let cmd = format!(
+            "GATEKEEPER_HEAD={}; export GATEKEEPER_HEAD; {}",
+            run.sha,
+            crate::gatekeeper::ci_line(&g.id, &base)
+        );
+        let (o, gone) = match leg.gate(&g.id, &cmd, g.budget, &mut at) {
+            Ok(d) => d,
+            Err(e) => return Some(Ok((e, at))),
         };
-        let args = argv(&["-c", &sh, &dir.to_string_lossy(), &s.log_path, &run.sha]);
-        let o = r.run_until("sh", &args, &names, limit, &until);
-        if s.spec.heavy {
-            let n = crate::gate_clock::waited(start, &waits);
-            note(log, &format!("# gate {}: waited {n} s for a heavy slot", g.id));
-        }
-        std::fs::remove_file(&waits).ok();
         match o {
             Ok(o) if o.code == 0 => {}
             Ok(o) if o.code == 124 => {
                 note(log, &format!("# gate {}: killed at its {} s budget", g.id, g.budget));
                 slow.push(format!("{} killed at its {} s budget", g.id, g.budget));
             }
-            Ok(o) if o.code == NO_SLOT && s.spec.heavy => {
-                return Some(Ok(Exit::NoSlot(format!("no heavy slot in {wait} min for {}", g.id))));
+            Ok(o) if o.code == NO_SLOT && s.spec.heavy && !gone => {
+                return Some(Ok((
+                    Exit::NoSlot(format!("no heavy slot in {} min for {}", leg.wait, g.id)),
+                    at,
+                )));
             }
             Ok(o) => failed.push((format!("{} exit {}", g.id, o.code), o.code)),
-            Err(e) => return Some(Ok(Exit::NoStart(format!("{} cannot start: {e:#}", g.id)))),
+            Err(e) => return Some(Ok((Exit::NoStart(format!("{} cannot start: {e:#}", g.id)), at))),
         }
     }
+    Some(Ok((verdict(failed, &slow), at)))
+}
+
+fn verdict(failed: Vec<(String, i32)>, slow: &[String]) -> Exit {
     let code = failed.first().map(|f| f.1);
     let why: Vec<String> = failed.into_iter().map(|f| f.0).chain(slow.iter().cloned()).collect();
     let why = format!("failed: {}", why.join(", "));
-    Some(Ok(match code {
+    match code {
         Some(c) => Exit::Code(c, why),
         None if !slow.is_empty() => Exit::TimedOut(why),
         None => Exit::Code(0, "exit 0".into()),
-    }))
+    }
 }
 
 /// Drive's step for a local fleet: open a missing PR (`crate::forge::local::carry_over`), then run its pipelines, the check's among them.

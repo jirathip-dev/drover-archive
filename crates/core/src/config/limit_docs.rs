@@ -44,11 +44,11 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "pipeline_cache_gb",
-        "over this many GB of local-forge pipeline caches housekeeping (and `clean --yes`) trims the least recently used keys, `-N` copies first; each repo/pipeline keeps its newest key and a running step's key stays; drive's pipeline runs trim it too, before and after each run",
+        "over this many GB of local-forge pipeline caches (`<cache>/<fleet>/slot-<n>`, one per step running at once) housekeeping (and `clean --yes`) trims the least recently used slots; the old per-pipeline keys always go, each fleet keeps its newest slot and a running step's slot stays; drive's pipeline runs trim it too, before and after each run",
     ),
     (
         "pipeline_cache_idle_days",
-        "a pipeline cache key or copy unused this many days is removed whatever the cache's total, its repo/pipeline's newest included; a running step's key stays",
+        "a pipeline cache slot unused this many days is removed whatever the cache's total, its fleet's newest included; a running step's slot stays",
     ),
     (
         "pipeline_keep_runs",
@@ -175,6 +175,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     (
         "check_infra_tries",
         "a check or pipeline run's infrastructure errors (its checkout gone or not its tree, no heavy slot, a first timeout) before it is held and `checks-down` sent; a held run is queued again on a new drover build, `forge rerun` or after `start_hold_hours`",
+    ),
+    (
+        "runners_wait_minutes",
+        "a part sent through runners (`check_on`, a step's `on`) waits this long for a build machine's slot before the main host runs it; the wait is off its budget",
     ),
     (
         "start_hold_hours",

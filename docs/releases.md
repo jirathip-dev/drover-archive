@@ -82,7 +82,7 @@ herdsman's steps:
 | `build-linux` | tagged `linux` | `optional = true`. No host has that tag today, so the step is skipped and the release goes out macOS-only (`release-partial`, the #1288 rule reversed). No cross toolchain is added. |
 
 The two macOS steps share the run's checkout, so they run on the main host (a Mac). `needs` picks the main host
-first when its tags fit.
+only when its tags fit (no step runs on another drover host).
 
 When the run ends green, drover publishes every file a step kept under `dist/`:
 
@@ -108,6 +108,16 @@ check and no fix round. A second timeout of that step is red, `timed out twice`.
 queued again on a new drover build, a rerun (`drover forge rerun`), or after `start_hold_hours`. A local check's
 `held` and `error` roll up as pending with their reason (`drover pr` names it), never as a failed check; `error`
 goes to the fleet's orchestrator once, then one pushed owner card (`check-error`).
+
+#2454: with `[fleet.<n>] check_on` (or a step's `on`) a part runs through `runners run --tag <on>` on a build
+machine, and the main host runs it only when runners sends it back (`docs/config/check-on.md`): `75` at once, `64`,
+`78` and `79` with `checks-down` for the tag. Its log names the machine (`# ran on air`), or why the main host ran it
+(`# ran on the Mini: <why>`); its exit code, log and kept files land where a main-host run's do. A `65` (the tree's
+own `.runners/needs.toml` refused) is red; a `69` (a need no machine meets) is one `checks-down` card and an infra
+try; a `76` (lost) is an infra try. Away, a part holds no heavy slot of the main host; there it runs `runners run
+--local` in one. The ssh path to another drover host is gone: a step's `needs` pick the main host or wait (or skip,
+`optional`). On the main host a step builds in `<cache>/<fleet>/slot-<n>` (`DROVER_CACHE`, `CARGO_TARGET_DIR`), the
+lowest slot no running step holds; housekeeping drops the old per-pipeline lockfile keys.
 
 ### Secrets
 

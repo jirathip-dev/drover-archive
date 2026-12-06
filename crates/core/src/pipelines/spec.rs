@@ -1,4 +1,4 @@
-use crate::config::Fleet;
+use crate::config::{Fleet, Platform};
 use crate::forge::git;
 use crate::runner::Runner;
 use serde::{Deserialize, Serialize};
@@ -78,6 +78,7 @@ struct StepFile {
     approve: bool,
     #[serde(default)]
     optional: bool,
+    on: Option<Platform>,
 }
 
 fn yes() -> bool {
@@ -104,6 +105,9 @@ pub struct Step {
     /// No host with its `needs`: skipped, not waited for; failed: the run goes on (a release ships without it).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub optional: bool,
+    /// The runners tag it runs on; None: the main host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<Platform>,
 }
 
 /// A pipeline: its triggers, `every` (seconds, with `schedule`), the `branch` filter (merge, tag; empty: any) and its steps.
@@ -249,6 +253,16 @@ fn step(
             format!("step `{}`: an empty `needs` or `keep` entry", s.name),
         ));
     }
+    let mini = !s.secrets.is_empty() || s.approve;
+    if mini && s.on.is_some() {
+        return Err(bad(
+            at(0),
+            format!(
+                "step `{}`: `on` sends it through runners, and a step with `secrets` or `approve` runs on the main host",
+                s.name
+            ),
+        ));
+    }
     let timeout = match &s.timeout {
         Some(t) => Some(secs(t).ok_or_else(|| {
             bad(
@@ -268,6 +282,7 @@ fn step(
         timeout,
         approve: s.approve,
         optional: s.optional,
+        on: if mini { None } else { s.on.or(f.check_on) },
     })
 }
 
@@ -340,6 +355,7 @@ pub fn builtin(f: &Fleet) -> Spec {
             timeout: None,
             approve: false,
             optional: false,
+            on: f.check_on,
         }],
         file: None,
         coalesce: Some(Coalesce::Running),

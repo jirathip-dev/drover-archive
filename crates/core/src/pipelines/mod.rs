@@ -24,7 +24,7 @@ pub fn home(f: &Fleet) -> Option<PathBuf> {
     f.forge_dir().filter(|d| d.exists())
 }
 
-/// This host's build caches: `<cache>/<fleet>/<pipeline>/<lockfiles' sha256>`, one run at a time in each.
+/// This host's build caches: `<cache>/<fleet>/slot-<n>`, one step at a time in each.
 pub fn cache_root(ctx: &Ctx) -> PathBuf {
     ctx.state.with_file_name("pipelines").join("cache")
 }
@@ -65,26 +65,19 @@ pub fn label(run: &Run) -> String {
     }
 }
 
-pub(crate) fn host_for(ctx: &Ctx, cfg: &Config, needs: &[String]) -> Option<(String, Option<String>)> {
+pub(crate) fn host_for(ctx: &Ctx, cfg: &Config, needs: &[String]) -> Option<String> {
     let main = cfg.hosts.iter().find(|(_, h)| h.machine.is_none());
-    let main_name = main.map_or_else(|| "main".to_string(), |(n, _)| n.clone());
+    let name = main.map_or_else(|| "main".to_string(), |(n, _)| n.clone());
     if needs.is_empty() {
-        return Some((main_name, None));
+        return Some(name);
     }
     let seen = crate::hosts::cached(ctx);
-    if cfg.hosts.is_empty() {
-        let tags = seen.get("main").map(|s| s.tags.clone()).unwrap_or_default();
-        return needs.iter().all(|n| tags.contains(n)).then_some((main_name, None));
-    }
-    let mut hosts: Vec<_> = cfg.hosts.iter().filter(|(_, h)| h.enabled).collect();
-    hosts.sort_by_key(|(_, h)| h.machine.is_some());
-    hosts
-        .into_iter()
-        .find(|(n, h)| {
-            let tags = crate::hosts::tags(h, seen.get(n.as_str()));
-            needs.iter().all(|x| tags.contains(x))
-        })
-        .map(|(n, h)| (n.clone(), h.machine.clone()))
+    let tags = match main {
+        Some((n, h)) if h.enabled => crate::hosts::tags(h, seen.get(n.as_str())),
+        Some(_) => vec![],
+        None => seen.get("main").map(|s| s.tags.clone()).unwrap_or_default(),
+    };
+    needs.iter().all(|x| tags.contains(x)).then_some(name)
 }
 
 /// Give `run` its steps from `loaded` once; false when its pipeline has no valid file there (the run ends `error`).
