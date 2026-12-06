@@ -41,6 +41,22 @@ pub struct Waiting {
     pub promise: Option<crate::promise::Kind>,
 }
 
+thread_local! {
+    static ACTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) struct Acting(bool);
+
+pub(crate) fn acting() -> Acting {
+    Acting(ACTING.replace(true))
+}
+
+impl Drop for Acting {
+    fn drop(&mut self) {
+        ACTING.set(self.0);
+    }
+}
+
 type Who = &'static str;
 fn who<'de, D: Deserializer<'de>>(d: D) -> Result<Who, D::Error> {
     let w = String::deserialize(d)?;
@@ -1123,7 +1139,7 @@ pub fn scan_where(
             (w.who, w.what, w.next_cmd, w.promise) = ("none", format!("parked: fleet paused{pr}"), None, None);
         }
         let head = pr.at("headRefOid").as_str().unwrap_or_default();
-        if let Some(m) = crate::promise::missed(mine, &s, head, &w, ctx.now) {
+        if let Some(m) = crate::promise::missed(mine, &s, head, &w, ctx.now).filter(|_| !ACTING.get()) {
             w.what = m;
         }
         let s = IssueState {

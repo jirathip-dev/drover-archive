@@ -1209,7 +1209,7 @@ fn pass(
     if let Err(e) = crate::hotspots::sync(ctx, cfg, r, fleet) {
         writeln!(out, "{fleet} hotspots: {e:#}")?;
     }
-    let events = working(&ctx.state)?;
+    let (events, _acting) = (working(&ctx.state)?, waiting::acting());
     let mut waits = crate::view::drive(ctx, cfg, seen, (&events, &agents), fleet);
     pass::stash(ctx, cfg, fleet, &mut waits);
     let promised = crate::promise::pass(ctx, cfg, fleet, &events, &waits);
