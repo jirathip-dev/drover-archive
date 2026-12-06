@@ -32,6 +32,13 @@ fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
             s.on_row(ctx, q, |c, r| issue::issue_sheet(ctx, &ev, c, r))?
         }
         "/screens/verdict" => issue::verdict_sheet(&working(&ctx.state).ok()?, q)?,
+        p if p.starts_with("/screens/issues/") => {
+            let (f, n) = super::sheets::at(p, "/screens/issues/")?;
+            let (cfg, ev) = (Config::kept(ctx).ok()?, working(&ctx.state).ok()?);
+            let i = super::issue_data(ctx, cfg.fleet.get(f)?, n)?;
+            let q = Q::from([("repo".into(), f.into()), ("issue".into(), n.to_string())]);
+            super::sheets::issue_sheet(&i, s.on_row(ctx, &q, |c, r| issue::issue_sheet(ctx, &ev, c, r)))
+        }
         "/screens/backlog" => {
             let tab = s.queue_tab(ctx);
             backlog::backlog(ctx.now, tab.fleets.iter().find(|c| Some(&c.name) == q.get("repo"))?, q)?

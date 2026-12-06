@@ -1,7 +1,7 @@
 use super::area::{Answer, Area, Built, Call, Req};
 use super::parts::{ask_outcome, chip, figure, list, rows_list, section, since, Q};
 use super::{pages, Reply};
-use crate::serve::kit::{open, plain, sheet, thread, titled, url, Kind};
+use crate::serve::kit::{open, plain, sheet, thread, titled, Kind};
 use crate::serve::{form, working, BTreeMap, Config, Ctx, Event, Result, Server};
 use anyhow::Context;
 use blocks as k;
@@ -98,9 +98,7 @@ fn events_screen(ctx: &Ctx, q: &Q) -> k::Block {
     };
     let rows = window.into_iter().filter(keep).map(|e| ((e.seq, 0), e));
     let (shown, more) = pages::page("/screens/events", q, rows);
-    let repos: BTreeMap<String, String> = (cfg.iter().flat_map(|c| &c.fleet))
-        .map(|(f, fc)| (f.clone(), fc.repo.clone()))
-        .collect();
+    let repos: BTreeMap<&String, &crate::config::Fleet> = cfg.iter().flat_map(|c| &c.fleet).collect();
     let list = crate::serve::v1::feed(ctx, &shown, usize::MAX).list;
     let (mut rows, mut asks) = (vec![], None);
     for e in &list {
@@ -133,7 +131,7 @@ fn events_screen(ctx: &Ctx, q: &Q) -> k::Block {
         let repo = repos.get(&e.fleet);
         r.tap = match (s("agent").filter(|_| k == "lane").or(s("thread")), e.pr.zip(repo)) {
             (Some(t), _) => Some(thread(t)),
-            (_, Some((pr, repo))) => Some(url(format!("https://github.com/{repo}/pull/{pr}"))),
+            (_, Some((pr, fc))) => Some(super::tap(&crate::links::pr(fc, pr))),
             _ => None,
         };
         let log =

@@ -4,8 +4,23 @@
       "blocks": [
         {
           "id": "head-lines",
-          "markdown": "impl · done · local · 78m\n[docs #9](https://github.com/acme-example/docs/issues/9) · issue-9\nclaude · sonnet · high",
+          "markdown": "impl · done · local · 78m\ndocs #9 · issue-9\nclaude · sonnet · high",
           "type": "text"
+        },
+        {
+          "id": "head-links",
+          "rows": [
+            {
+              "id": "to-0",
+              "style": "link",
+              "tap": {
+                "url": "https://github.com/acme-example/docs/issues/9"
+              },
+              "title": "docs #9",
+              "type": "row"
+            }
+          ],
+          "type": "list"
         }
       ],
       "buttons": [

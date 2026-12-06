@@ -403,7 +403,12 @@ fn parity_50_the_lanes_screen_and_a_lanes_sheet_are_cooees_blocks() {
     assert_eq!(head["title"], "sendmeter-impl-12");
     assert_eq!(
         find(head, "head-lines")["markdown"],
-        "fix · working · local · 50m\n[sendmeter #12](https://github.com/jirathip-dev/sendmeter/issues/12)\nclaude"
+        "fix · working · local · 50m\nsendmeter #12\nclaude"
+    );
+    assert_eq!(
+        find(head, "to-0")["tap"],
+        json!({"url": "https://github.com/jirathip-dev/sendmeter/issues/12"}),
+        "a github fleet keeps its GitHub link"
     );
     let acts: Vec<&Value> = ["act-stop", "act-kill", "act-clean"]
         .iter()

@@ -1,7 +1,10 @@
 use super::card::moves;
+use crate::config::Fleet;
 use crate::events::Json;
+use crate::links::Link;
 use crate::serve::kit::{button, confirm, fields, label, plain, sheet, text, thread, titled, toned, url, Kind};
 use crate::serve::screens::parts::{ask_choice, chip, link, rows_list, section, since, Q};
+use crate::serve::screens::tap;
 use crate::serve::{Ctx, Event, QueueCard, QueueRow};
 use blocks as k;
 use k::{Label, Tone, Toned};
@@ -191,20 +194,26 @@ pub(super) fn issue_sheet(ctx: &Ctx, ev: &crate::events::Log, c: &QueueCard, r: 
         let change: Vec<k::Block> = change.into_iter().map(Kind::block).collect();
         blocks.push(section("decided", &format!("decided by default: {d}"), change));
     }
-    let gh = format!("https://github.com/{}", c.config.repo);
-    let to = |id: &str, t: String, u: String| link(id, &t, url(u));
-    let mut links = vec![to("issue", format!("issue #{n}"), format!("{gh}/issues/{n}"))];
+    let cfg = crate::serve::Config::kept(ctx).ok();
+    let fc = cfg.as_ref().and_then(|x| x.fleet.get(f));
+    let to = |id: &str, t: String, l: fn(&Fleet, u64) -> Link, n| fc.map(|fc| link(id, &t, tap(&l(fc, n))));
+    let mut links: Vec<k::Row> = to("issue", format!("issue #{n}"), crate::links::issue, n)
+        .into_iter()
+        .collect();
     let spec = crate::gh::cached_title(ctx, f, n);
     match (r.pr.pr, &r.pr.run) {
         (Some(p), _) => {
-            let mut pr = to("pr", format!("PR #{p}"), format!("{gh}/pull/{p}"));
+            let mut pr = to("pr", format!("PR #{p}"), crate::links::pr, p);
             let cached = crate::gh::cached_pr(ctx, f, n);
             if let Some(t) = cached.at("title").as_str().filter(|t| Some(*t) != spec.as_deref()) {
-                pr = pr.subtitle(plain(t));
+                pr = pr.map(|r| r.subtitle(plain(t)));
             }
-            links.extend([pr, to("checks", "checks".into(), format!("{gh}/pull/{p}/checks"))]);
+            links.extend(
+                pr.into_iter()
+                    .chain(to("checks", "checks".into(), crate::links::checks, p)),
+            );
         }
-        (None, Some(run)) => links.push(to("checks", "checks".into(), run.clone())),
+        (None, Some(run)) => links.push(link("checks", "checks", url(run.as_str()))),
         _ => {}
     }
     if r.live && !r.lane.is_empty() {

@@ -266,9 +266,9 @@ pub fn handoff(
             Err((count, lines)) => return back(ctx, r, out, (f, n), sp, (count, &lines)).map(|()| None),
         },
     };
-    let repo = &cfg.fleet(f)?.repo;
+    let fc = cfg.fleet(f)?;
     let branch = sp.str("branch").unwrap_or_default();
-    let moved = publish(r, wt, (n, branch, repo), head, (&dir, role))?;
+    let moved = publish(r, wt, (n, branch, fc), head, (&dir, role))?;
     let prior = ev
         .iter()
         .rev()
@@ -299,17 +299,23 @@ pub fn handoff(
         "Design"
     };
     let q = format!("{what} for #{n} is ready ({head:.7}): approve, revise (type a note) or reject?");
-    let link = renders.as_ref().map_or_else(
-        || format!("https://github.com/{repo}/tree/{head}/{dir}/"),
-        |(d, s)| format!("https://github.com/{repo}/tree/{s}/{d}/"),
-    );
+    let (at, sha) = match renders
+        .as_ref()
+        .filter(|_| fc.forge == crate::config::ForgeKind::Github)
+    {
+        Some((d, s)) => (d.as_str(), s.as_str()),
+        None => (dir.as_str(), head),
+    };
+    let link = crate::links::folder(fc, n, sha, at);
     let summary = summary(r, wt, head, &dir);
-    let q = summary.as_ref().map_or(q.clone(), |s| format!("{s}\n\n{link}\n\n{q}"));
+    let q = summary
+        .as_ref()
+        .map_or(q.clone(), |s| format!("{s}\n\n{}\n\n{q}", link.text()));
     let q = ui.as_ref().map_or(q.clone(), |u| {
         format!("`blocks check`: {}\n\n{q}", u.at("result").as_str().unwrap_or_default())
     });
     let d = json!({"question": q, "options": OPTIONS, "recommend": null, "kind": "owner", "design": true, "files": files,
-        "thread": thread, "role": role, "summary": summary, "link": link, "ui_check": ui});
+        "thread": thread, "role": role, "summary": summary, "link": link.target(), "ui_check": ui});
     let ask = Event::new(ctx.now, f, Some(n), "needs-decision", d);
     let once = crate::action::id(f, n, &format!("{role}-ask"), head);
     if !events::ask(&ctx.state, cfg, vec![review, ask], Some(&once))?.is_empty() {
@@ -328,7 +334,7 @@ struct Moved {
 fn publish(
     r: &dyn Runner,
     wt: &str,
-    (n, branch, repo): (u64, &str, &str),
+    (n, branch, fc): (u64, &str, &crate::config::Fleet),
     head: &str,
     (dir, role): (&str, &str),
 ) -> Result<Option<Moved>> {
@@ -358,12 +364,12 @@ fn publish(
     }
     let rm: Vec<&str> = entries.iter().map(|e| e.2.as_str()).collect();
     git(&[&["rm", "-q", "--"][..], &rm].concat())?;
-    let link = format!("https://github.com/{repo}/tree/{sha}/{folder}/");
+    let link = crate::links::folder(fc, n, &sha, &folder);
     let path = Path::new(wt).join(&readme);
     std::fs::create_dir_all(Path::new(wt).join(dir))?;
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     let own = text.split("## Renders\n").next().unwrap_or_default().trim_end();
-    std::fs::write(&path, format!("{own}\n\n## Renders\n\n{link}\n").trim_start())?;
+    std::fs::write(&path, format!("{own}\n\n## Renders\n\n{}\n", link.text()).trim_start())?;
     git(&["add", "--", &readme])?;
     let msg = format!("design: #{n}'s renders moved to `{BRANCH}` at {sha:.7}");
     git(&["commit", "-q", "-m", &msg])?;

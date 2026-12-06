@@ -558,7 +558,8 @@ fn labels(p: &Plan, f: &Fleet, round: u32) -> Vec<(&'static str, String)> {
         p.family
     }
     .to_string();
-    let url = format!("https://github.com/{}/issues/{issue}", f.repo);
+    let url = crate::links::issue(f, issue.parse().unwrap_or_default());
+    let url = url.target().to_string();
     vec![
         ("fleet", fleet.clone()),
         ("issue", issue.clone()),

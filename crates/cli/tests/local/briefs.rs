@@ -51,7 +51,7 @@ fn briefs(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn brief(role: &str, update: bool) -> String {
+fn brief(role: &str, update: bool) -> (String, String) {
     let d = tmpdir(&format!("local-brief-{role}"));
     let c = ctx(&d, &config(&d));
     let sh = FakeShed::new();
@@ -67,7 +67,8 @@ fn brief(role: &str, update: bool) -> String {
     let mut found = vec![];
     briefs(&c.worktrees, &mut found);
     assert_eq!(found.len(), 1, "{role}: {found:?} {out}");
-    std::fs::read_to_string(&found[0]).unwrap()
+    let runs = serde_json::Value::from(sh.all("run")).to_string();
+    (std::fs::read_to_string(&found[0]).unwrap(), runs)
 }
 
 fn gh_call(l: &str) -> bool {
@@ -86,9 +87,17 @@ fn every_roles_brief_on_a_local_fleet_runs_no_gh() {
     let mut cases: Vec<(&str, bool)> = ROLES.iter().map(|r| (*r, false)).collect();
     cases.push(("impl", true));
     for (role, update) in cases {
-        let b = brief(role, update);
+        let (b, runs) = brief(role, update);
         let calls: Vec<&str> = b.lines().filter(|l| gh_call(l)).collect();
         assert!(calls.is_empty(), "{role}: {calls:#?}");
+        assert!(
+            !b.contains("github.com") && !runs.contains("github.com"),
+            "{role}: {b}\n{runs}"
+        );
+        assert!(
+            runs.contains("\"/screens/issues/api/2300\""),
+            "{role}: the lane's link is drover's sheet: {runs}"
+        );
         assert!(!b.contains("<!--"), "{role}: a marker left: {b}");
         if role == "impl" {
             assert!(

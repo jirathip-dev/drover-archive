@@ -264,8 +264,8 @@ pub(crate) fn promote(
     let head = finding.rsplit_once(" (from ").map_or(finding, |x| x.0);
     let t: String = head.chars().take(120).collect();
     let body = format!(
-        "Promoted from the follow-up digest https://github.com/{}/issues/{} by triage:\n\n- {finding}\n",
-        f.repo, d.n
+        "Promoted from the follow-up digest {} by triage:\n\n- {finding}\n",
+        crate::links::issue(f, d.n).text()
     );
     let url = crate::hygiene::file(ctx, r, cfg, fleet, (&t, &body))?;
     let n: u64 = (url.trim().rsplit('/').next().and_then(|n| n.parse().ok())).context("gh issue create: no number")?;
@@ -335,7 +335,8 @@ fn close_folded(
     fold: &[(u64, String)],
 ) -> Result<()> {
     let f = cfg.fleet(fleet)?;
-    let url = format!("https://github.com/{}/issues/{}", f.repo, digest);
+    let url = crate::links::issue(f, digest);
+    let url = url.text();
     let events = working(&ctx.state)?;
     let queued: Vec<u64> = crate::queue::view(&events, &crate::events::fold(&events), fleet)
         .iter()

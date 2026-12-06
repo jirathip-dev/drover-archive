@@ -315,7 +315,11 @@ export type Lane = { name: string, fleet?: string | null, issue?: number | null,
  */
 note?: string | null, shown: string, tone: string, since: number, runtime: string, host: string, where: string, };
 
-export type Ask = { id: string, fleet: string, issue?: number | null, question: string, options: Array<string>, recommend?: number | null, ts: number, };
+export type Ask = { id: string, fleet: string, issue?: number | null, question: string, options: Array<string>, recommend?: number | null, ts: number, 
+/**
+ * The sheet a design or ADR review opens (its folder at the reviewed head), on a local forge.
+ */
+link?: string | null, };
 
 /**
  * A Host tab row: HOSTS' (`detail`: its state in words), SERVICES' and ALERTS' (push); `fix` clears a red or amber one.
@@ -466,7 +470,31 @@ export type Ev = { seq: number, ts: number, fleet: string, issue?: number | null
 /**
  * API v1's `issue/<fleet>/<n>`: its recorded verdicts, newest first; its latest why note.
  */
-export type IssueView = { fleet: string, issue: number, verdicts: Array<Verdict>, why?: WhyNote | null, pending?: PendingStart | null, };
+export type IssueView = { fleet: string, issue: number, verdicts: Array<Verdict>, why?: WhyNote | null, pending?: PendingStart | null, sheet?: IssueSheet | null, pr?: PrSheet | null, };
+
+/**
+ * A local tracker's issue: `body` its spec as written (markdown), its comments oldest first.
+ */
+export type IssueSheet = { fleet: string, issue: number, title: string, state: string, labels: Array<string>, body: string, comments: Array<IssueNote>, };
+
+export type IssueNote = { author: string, at: number, body: string, };
+
+/**
+ * A local forge's PR: `base` ← `head` at `sha`, the `gates` check at the head, the head's statuses, its commits.
+ */
+export type PrSheet = { fleet: string, pr: number, issue?: number | null, title: string, state: string, base: string, head: string, sha: string, body: string, checks: Array<PrCheck>, statuses: Array<PrStatus>, commits: Array<PrCommit>, };
+
+/**
+ * A check at the head: `secs` it ran, its log's last lines, `log` the full log's path and `files` its kept files' (`/check/<fleet>/<sha>/...`).
+ */
+export type PrCheck = { name: string, state: string, secs?: number | null, tail: string, log: string, files: Array<string>, };
+
+/**
+ * A status at the head (`drover/review`, `drover/verify`, `drover/override`); `verdict` the verdict.md it records.
+ */
+export type PrStatus = { context: string, state: string, text: string, verdict?: string | null, };
+
+export type PrCommit = { sha: string, subject: string, };
 
 /**
  * The issue's latest why note: the round head it is on, its round and its `Owner:` line.

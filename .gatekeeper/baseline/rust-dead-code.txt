@@ -151,7 +151,6 @@ crates/core/src/orchestrator.rs: pub fn is_id: no other crate names it
 crates/core/src/orchestrator.rs: pub fn is_role: no other crate names it
 crates/core/src/orchestrator.rs: pub fn name_of: no other crate names it
 crates/core/src/orchestrator.rs: pub fn new_with: no other crate names it
-crates/core/src/orchestrator.rs: pub fn retitle: no other crate names it
 crates/core/src/orchestrator.rs: pub fn silence: no other crate names it
 crates/core/src/orchestrator/chat.rs: pub fn seat: no other crate names it
 crates/core/src/outbox.rs: pub const ACKED: no other crate names it

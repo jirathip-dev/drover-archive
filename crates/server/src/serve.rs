@@ -1121,7 +1121,8 @@ impl<'a> Server<'a> {
             && (["/live", "/lane"].contains(&path)
                 || path.starts_with("/thread/")
                 || path.starts_with("/design/")
-                || path.starts_with("/shot/"))
+                || path.starts_with("/shot/")
+                || path.starts_with("/check/"))
             || method == "POST" && self.addr.is_some();
         let paired_op = form(body.trim())
             .get("op")
@@ -1183,15 +1184,8 @@ impl<'a> Server<'a> {
                 let sha = k.filter(|_| q.is_some()).and_then(|k| ev.get(..k)?.iter().rfind(|e| e.is("design-review", &f, n))?.str("sha"));
                 self.round_file(sha, at.as_deref(), "no such design file\n")
             }
-            ("GET", p) if p.starts_with("/shot/") => {
-                let mut it = p[6..].splitn(4, '/');
-                let (f, n, i, sha) = (it.next().unwrap_or_default(), it.next().unwrap_or_default(), it.next().unwrap_or_default(), it.next().filter(|s| !s.is_empty()));
-                let f = form(&format!("f={f}")).remove("f").unwrap_or_default();
-                let ev = |n| crate::events::issue(&ctx.state, (&f, n), &["spawn", "verdict"]).unwrap_or_default();
-                let shots = n.parse().map(|n| crate::verify::served(&ev(n), (f.as_str(), n), sha)).unwrap_or_default();
-                let at = i.parse().ok().and_then(|i: usize| shots.into_iter().nth(i));
-                self.round_file(sha, at.map(|(_, p)| p.display().to_string()).as_deref(), "no such screenshot\n")
-            }
+            ("GET", p) if p.starts_with("/shot/") => self.shot(ctx, &p[6..]),
+            ("GET", p) if p.starts_with("/check/") => disk_file(&ctx.limits(), screens::check_file(ctx, &p[7..]), ctype(p), "no such check file\n"),
             ("GET", "/sw.js") => ("200 OK", "text/javascript", text(&SW.replace("@V", &format!("{VER:08x}")))),
             ("GET", p) => {
                 let a = ASSETS.iter().find(|a| p == format!("/a/{VER:08x}/{}", a.0)).inspect(|_| cache = "public, max-age=31536000, immutable");

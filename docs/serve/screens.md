@@ -38,6 +38,18 @@ removes both. The page's own Host check and a paired device work. Beside `/api/v
   action runs the board's `act` (the CLI verb, `confirm`ed), logged `act` with `device: cooee`;
   #1378: Kill and Clean run `act`'s dry run first and answer a sheet whose button's `confirm.message` is its line (what
   goes to `wip/`, or Clean's reasons); that button sends `confirm: "1"`; a refused dry run (UNSAFE_CLEAN) shows its line, no button;
+- #2311: drover's own issue, PR and design sheets. One helper (`crates/core/src/links.rs`) decides where an issue, PR,
+  checks or design link goes: a `github` tracker or forge keeps GitHub's page, a `local` one opens these sheets, and its
+  text (digest, triage and brief lines) says `<fleet>#N`; no screen builds a GitHub url for a local fleet. The issue
+  sheet's `issue #N`, `PR #N` and `checks` links, the lane sheet's issue and PR rows (`head-links`) and an event's PR
+  tap use it. `GET /screens/issues/<fleet>/<n>`: the local tracker's issue: state, labels, the spec (its `<details>`
+  old text a folded card), comments, then the queue sheet's status, asks, lanes and history. `GET
+  /screens/prs/<fleet>/<n>`: the local forge's PR: state, base ← head and its sha, body, the `gates` check at the
+  head (state, duration, log tail; `/check/<fleet>/<sha>/log.txt` the full log, `/check/<fleet>/<sha>/<path>` a kept
+  file such as `ui-390/` screenshots, both for a paired device), the head's `drover/review`, `drover/verify` and
+  `drover/override` statuses with the verdict.md each records, and the commits. `GET
+  /screens/designs/<fleet>/<n>?sha=<sha>&dir=<folder>`, which a local forge's design or ADR review card opens: the
+  folder's README first, each other `.md` rendered, then the review's PNGs, read from the forge off the request;
 - #1091: `GET /screens/hosts`, the page's Hosts sheet (a [⚙] row, not cooee's): one row per host, main first, then
   A→Z, with its kind, on/off and live lane count; a remote host's [Off]/[On] runs `host` (`host-off`/`host-on`) and
   the main host's [Reap N], shown while leftovers exist, runs `reap`, each confirmed; #1378: a fleet disk section shows

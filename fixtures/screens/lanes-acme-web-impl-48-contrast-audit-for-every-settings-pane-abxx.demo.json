@@ -4,8 +4,23 @@
       "blocks": [
         {
           "id": "head-lines",
-          "markdown": "impl · working · local · 70s\n[acme-web #48](https://github.com/acme-example/acme-web/issues/48) · issue-48\nclaude · opus · xhigh",
+          "markdown": "impl · working · local · 70s\nacme-web #48 · issue-48\nclaude · opus · xhigh",
           "type": "text"
+        },
+        {
+          "id": "head-links",
+          "rows": [
+            {
+              "id": "to-0",
+              "style": "link",
+              "tap": {
+                "url": "https://github.com/acme-example/acme-web/issues/48"
+              },
+              "title": "acme-web #48",
+              "type": "row"
+            }
+          ],
+          "type": "list"
         }
       ],
       "buttons": [

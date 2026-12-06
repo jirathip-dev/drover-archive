@@ -589,6 +589,8 @@ pub struct Ask {
     pub options: Vec<String>,
     pub recommend: Option<u64>,
     pub ts: u64,
+    /// The sheet a design or ADR review opens (its folder at the reviewed head), on a local forge.
+    pub link: Option<String>,
 }
 
 /// A Host tab row: HOSTS' (`detail`: its state in words), SERVICES' and ALERTS' (push); `fix` clears a red or amber one.
@@ -949,6 +951,64 @@ pub struct IssueView {
     pub verdicts: Vec<Verdict>,
     pub why: Option<WhyNote>,
     pub pending: Option<PendingStart>,
+    pub sheet: Option<IssueSheet>,
+    pub pr: Option<PrSheet>,
+}
+
+/// A local tracker's issue: `body` its spec as written (markdown), its comments oldest first.
+pub struct IssueSheet {
+    pub fleet: String,
+    pub issue: u64,
+    pub title: String,
+    pub state: String,
+    pub labels: Vec<String>,
+    pub body: String,
+    pub comments: Vec<IssueNote>,
+}
+
+pub struct IssueNote {
+    pub author: String,
+    pub at: u64,
+    pub body: String,
+}
+
+/// A local forge's PR: `base` ← `head` at `sha`, the `gates` check at the head, the head's statuses, its commits.
+pub struct PrSheet {
+    pub fleet: String,
+    pub pr: u64,
+    pub issue: Option<u64>,
+    pub title: String,
+    pub state: String,
+    pub base: String,
+    pub head: String,
+    pub sha: String,
+    pub body: String,
+    pub checks: Vec<PrCheck>,
+    pub statuses: Vec<PrStatus>,
+    pub commits: Vec<PrCommit>,
+}
+
+/// A check at the head: `secs` it ran, its log's last lines, `log` the full log's path and `files` its kept files' (`/check/<fleet>/<sha>/...`).
+pub struct PrCheck {
+    pub name: String,
+    pub state: String,
+    pub secs: Option<u64>,
+    pub tail: String,
+    pub log: String,
+    pub files: Vec<String>,
+}
+
+/// A status at the head (`drover/review`, `drover/verify`, `drover/override`); `verdict` the verdict.md it records.
+pub struct PrStatus {
+    pub context: String,
+    pub state: String,
+    pub text: String,
+    pub verdict: Option<String>,
+}
+
+pub struct PrCommit {
+    pub sha: String,
+    pub subject: String,
 }
 
 /// The issue's latest why note: the round head it is on, its round and its `Owner:` line.

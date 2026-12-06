@@ -132,3 +132,40 @@ fn an_issue_with_no_pr_links_the_ticks_latest_run_or_nothing() {
         "{sheet}"
     );
 }
+
+#[test]
+fn one_helper_links_a_github_fleet_to_github_and_a_local_fleet_to_drovers_own_sheets() {
+    use drover::links::{checks, folder, issue, pr, Link};
+    let local = CONFIG.replacen(
+        "repo = \"jirathip-dev/sendmeter\"",
+        "repo = \"jirathip-dev/sendmeter\"\ntracker = \"local\"\nissue_start = 1\nforge = \"local\"\nlocal_check = \"true\"\nforge_path = \"/tmp/does-not-matter/forge.git\"",
+        1,
+    );
+    let load = |toml: &str, name: &str| {
+        let c = ctx(&tmpdir(name), toml);
+        drover::config::Config::load(&c.config).unwrap()
+    };
+    let (gh, lo) = (load(CONFIG, "links-gh"), load(&local, "links-local"));
+    let (gh, lo) = (gh.fleet("sendmeter").unwrap(), lo.fleet("sendmeter").unwrap());
+    let url = |rest: &str| Link::Url(format!("{GH}/{rest}"));
+    assert_eq!(issue(gh, 7), url("issues/7"));
+    assert_eq!(pr(gh, 8), url("pull/8"));
+    assert_eq!(checks(gh, 8), url("pull/8/checks"));
+    assert_eq!(folder(gh, 7, "abc", "docs/x/"), url("tree/abc/docs/x/"));
+    let sheet = |path: &str, label: &str| Link::Sheet {
+        path: path.into(),
+        label: label.into(),
+    };
+    assert_eq!(issue(lo, 7), sheet("/screens/issues/sendmeter/7", "sendmeter#7"));
+    assert_eq!(pr(lo, 8), sheet("/screens/prs/sendmeter/8", "sendmeter PR #8"));
+    assert_eq!(checks(lo, 8), pr(lo, 8));
+    assert_eq!(
+        folder(lo, 7, "abcdef12", "docs/x"),
+        sheet(
+            "/screens/designs/sendmeter/7?sha=abcdef12&dir=docs/x",
+            "`docs/x/` at abcdef1"
+        )
+    );
+    assert_eq!(drover::links::commit(lo, "abc"), "abc");
+    assert_eq!(drover::links::commit(gh, "abc"), format!("{GH}/commit/abc"));
+}

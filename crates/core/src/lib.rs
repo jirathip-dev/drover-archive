@@ -58,6 +58,7 @@ pub mod lanes;
 pub mod lesson;
 pub mod limit;
 pub mod link;
+pub mod links;
 pub mod orchestrator;
 pub mod orphan;
 pub mod outbox;

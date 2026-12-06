@@ -4,8 +4,23 @@
       "blocks": [
         {
           "id": "head-lines",
-          "markdown": "impl · working · local · 86m\n[acme-api #17](https://github.com/acme-example/acme-api/issues/17) · issue-17\nclaude",
+          "markdown": "impl · working · local · 86m\nacme-api #17 · issue-17\nclaude",
           "type": "text"
+        },
+        {
+          "id": "head-links",
+          "rows": [
+            {
+              "id": "to-0",
+              "style": "link",
+              "tap": {
+                "url": "https://github.com/acme-example/acme-api/issues/17"
+              },
+              "title": "acme-api #17",
+              "type": "row"
+            }
+          ],
+          "type": "list"
         }
       ],
       "buttons": [

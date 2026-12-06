@@ -1127,3 +1127,14 @@ pub fn piped(c: &mut std::process::Command, input: &str) -> anyhow::Result<Out> 
         stderr: String::from_utf8_lossy(&o.stderr).into(),
     })
 }
+
+pub fn by_id<'a>(v: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
+    if v["id"] == id {
+        return Some(v);
+    }
+    match v {
+        serde_json::Value::Array(a) => a.iter().find_map(|x| by_id(x, id)),
+        serde_json::Value::Object(m) => m.values().find_map(|x| by_id(x, id)),
+        _ => None,
+    }
+}
