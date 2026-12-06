@@ -26,6 +26,7 @@ use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod built;
 mod chat;
 mod conn;
 #[path = "cooee.rs"]
@@ -56,26 +57,26 @@ macro_rules! th {
 const ASSETS: &[(&str, &str, &[u8])] = &[
     ("board.js", "text/javascript", include_bytes!("../web/dist/board.js")),
     ("board.css", "text/css", include_bytes!("../web/dist/board.css")),
-    th!("swag/", "farm/sprites.svg", SVG),
-    th!("swag/", "farm/theme.json", JSON),
-    th!("swag/", "kitchen/sprites.svg", SVG),
-    th!("swag/", "kitchen/theme.json", JSON),
-    th!("swag/", "kitchen/scene.svg", SVG),
-    th!("swag/", "kitchen/icon-180.png", PNG),
-    th!("swag/", "kitchen/icon-192.png", PNG),
-    th!("swag/", "kitchen/icon-512.png", PNG),
-    th!("swag/", "garden/sprites.svg", SVG),
-    th!("swag/", "garden/theme.json", JSON),
-    th!("swag/", "garden/scene.svg", SVG),
-    th!("swag/", "garden/icon-180.png", PNG),
-    th!("swag/", "garden/icon-192.png", PNG),
-    th!("swag/", "garden/icon-512.png", PNG),
-    th!("swag/", "bush/sprites.svg", SVG),
-    th!("swag/", "bush/theme.json", JSON),
-    th!("swag/", "bush/scene.svg", SVG),
-    th!("swag/", "bush/icon-180.png", PNG),
-    th!("swag/", "bush/icon-192.png", PNG),
-    th!("swag/", "bush/icon-512.png", PNG),
+    th!("packs/", "farm/sprites.svg", SVG),
+    th!("packs/", "farm/theme.json", JSON),
+    th!("packs/", "kitchen/sprites.svg", SVG),
+    th!("packs/", "kitchen/theme.json", JSON),
+    th!("packs/", "kitchen/scene.svg", SVG),
+    th!("packs/", "kitchen/icon-180.png", PNG),
+    th!("packs/", "kitchen/icon-192.png", PNG),
+    th!("packs/", "kitchen/icon-512.png", PNG),
+    th!("packs/", "garden/sprites.svg", SVG),
+    th!("packs/", "garden/theme.json", JSON),
+    th!("packs/", "garden/scene.svg", SVG),
+    th!("packs/", "garden/icon-180.png", PNG),
+    th!("packs/", "garden/icon-192.png", PNG),
+    th!("packs/", "garden/icon-512.png", PNG),
+    th!("packs/", "bush/sprites.svg", SVG),
+    th!("packs/", "bush/theme.json", JSON),
+    th!("packs/", "bush/scene.svg", SVG),
+    th!("packs/", "bush/icon-180.png", PNG),
+    th!("packs/", "bush/icon-192.png", PNG),
+    th!("packs/", "bush/icon-512.png", PNG),
     th!("", "terminal/theme.json", JSON),
     th!("", "terminal/icon-180.png", PNG),
     th!("", "terminal/icon-192.png", PNG),
@@ -2993,11 +2994,8 @@ pub(crate) fn schemes(ctx: &Ctx) -> (BTreeMap<String, Scheme>, Vec<String>) {
             let n = p.file_stem()?.to_str()?.to_string();
             (p.extension()? == "json" && n.bytes().all(ok)).then(|| (n, std::fs::read(&p).unwrap_or_default()))
         });
-    let built = swag::schemes()
-        .iter()
-        .map(|(n, j)| ((*n).to_string(), j.as_bytes().to_vec()));
     let (mut all, mut refused) = (BTreeMap::new(), Vec::new());
-    for (n, j) in built.chain(own) {
+    for (n, j) in built::schemes().chain(own) {
         let misses = serde_json::from_slice::<Scheme>(&j)
             .map_err(|e| e.to_string())
             .and_then(|s| {

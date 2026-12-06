@@ -66,9 +66,9 @@ removes both. The page's own Host check and a paired device work. Beside `/api/v
   `line`), #1415 `load` (calm, busy or held: a `sign` theme's needle) and `repos`, each a fleet (then `others`) with its
   queued issues at the gate (`blocked_by`) and its lanes in bands (`working`, `idle`, `done`, `blocked/dead`) as rows
   with `figure` (`state`, `act`, `coat`), `tone`, `value` (age), `host` and `needs`. The page draws the old Herd
-  (#37, #71, #292): the ranch strip (the theme's `scene.svg`, the pinned swag pack, a `<config
-  dir>/themes/<name>/scene.svg` overriding it; farm, with none, gets the drawn ranch), the farm sprites from the pinned
-  swag pack, one page per repo ([‹] [›], the dots, ←/→, a wheel or a drag), the repo's needs-you cards from
+  (#37, #71, #292): the ranch strip (the theme's `scene.svg`, the built-in pack, a `<config
+  dir>/themes/<name>/scene.svg` overriding it; farm, with none, gets the drawn ranch), the farm sprites from the built-in
+  pack, one page per repo ([‹] [›], the dots, ←/→, a wheel or a drag), the repo's needs-you cards from
   `/screens/cards`, and `[A]`/`[☀]`/`[☾]` in the header (Auto: night before 07:00 and from 19:00, phone clock);
 - `GET /screens/<x>` answers from the hub (#1372, `serve/hub.rs`): each screen is built once per change for every
   reader, and only when a signal it depends on moved (the log, the snapshot, a background read, the config, the gh

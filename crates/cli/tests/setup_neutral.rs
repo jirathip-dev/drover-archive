@@ -2,9 +2,9 @@ use std::path::{Path, PathBuf};
 
 const WORDS: [&str; 4] = ["jirathip", "sendmeter", "claude-accounts", "tail8c3301"];
 
-const EXCEPTIONS: [(&str, &str, &str); 14] = [
+const EXCEPTIONS: [(&str, &str, &str); 11] = [
     (
-        "assets/swag/farm/sprites.svg",
+        "assets/packs/farm/sprites.svg",
         "(c) 2026 jirathip-dev, MIT",
         "MIT notice of the ported Corral horses",
     ),
@@ -12,16 +12,6 @@ const EXCEPTIONS: [(&str, &str, &str); 14] = [
         "docs/design/hosts-menu/themes/farm/sprites.svg",
         "(c) 2026 jirathip-dev, MIT",
         "#1091: the design's copy of the farm sprites, same MIT notice",
-    ),
-    (
-        "assets/swag/SOURCE",
-        "jirathip-dev/swag",
-        "#928: the shared theme repo the packs are pinned from",
-    ),
-    (
-        "docs/themes.md",
-        "[jirathip-dev/swag](https://github.com/jirathip-dev/swag)",
-        "#928: the shared theme repo the packs come from",
     ),
     (
         "docs/serve/page.md",
@@ -62,11 +52,6 @@ const EXCEPTIONS: [(&str, &str, &str); 14] = [
         "crates/core/src/design.rs",
         "jirathip-dev/blocks",
         "#1628: a pinned `blocks` dependency marks a Blocks repo",
-    ),
-    (
-        "crates/core/src/design.rs",
-        "jirathip-dev/swag",
-        "#1628: the pinned swag pack a Blocks design brief names",
     ),
     (
         "crates/core/src/orchestrator/brief.rs",

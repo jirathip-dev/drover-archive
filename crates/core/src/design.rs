@@ -44,31 +44,20 @@ pub struct Recipe {
     pub sizes: String,
     pub clip: bool,
     pub tools: Vec<String>,
-    pub blocks: Option<Blocks>,
-}
-
-/// A Blocks repo's design: the swag pack pin its manifest names, if any.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Blocks {
-    pub pack: Option<String>,
+    pub blocks: bool,
 }
 
 const MANIFESTS: [&str; 3] = ["Cargo.toml", "package.json", "Package.swift"];
 
-impl Blocks {
-    fn of(read: &dyn Fn(&str) -> Option<String>, named: Option<bool>) -> Option<Blocks> {
-        let manifests: Vec<String> = MANIFESTS.iter().filter_map(|m| read(m)).collect();
-        let dir = Path::new(crate::guard::CONFIG).parent().and_then(Path::to_str);
-        let pinned = manifests.iter().any(|m| m.contains("jirathip-dev/blocks"));
-        let found = || pinned || dir.and_then(read).is_some();
-        let pin = manifests
+fn uses_blocks(read: &dyn Fn(&str) -> Option<String>, named: Option<bool>) -> bool {
+    named.unwrap_or_else(|| {
+        let pinned = MANIFESTS
             .iter()
-            .flat_map(|m| m.lines())
-            .find(|l| l.contains("jirathip-dev/swag"));
-        named.unwrap_or_else(found).then(|| Blocks {
-            pack: pin.map(|l| l.trim().trim_end_matches(',').to_string()),
-        })
-    }
+            .filter_map(|m| read(m))
+            .any(|m| m.contains("jirathip-dev/blocks"));
+        let dir = Path::new(crate::guard::CONFIG).parent().and_then(Path::to_str);
+        pinned || dir.and_then(read).is_some()
+    })
 }
 
 impl Recipe {
@@ -81,7 +70,7 @@ impl Recipe {
             sizes: "1440 and 390 wide".into(),
             clip: false,
             tools: vec![],
-            blocks: None,
+            blocks: false,
         };
         if r.folders.len() > 1 {
             return r;
@@ -115,8 +104,8 @@ impl Recipe {
                 _ => {}
             }
         }
-        r.blocks = Blocks::of(read, named);
-        if r.blocks.is_some() {
+        r.blocks = uses_blocks(read, named);
+        if r.blocks {
             r.medium = "Blocks".into();
             r.render.get_or_insert_with(|| "blocks check --shot <fixture>".into());
         }
@@ -259,7 +248,7 @@ pub fn handoff(
         .filter(png)
         .map(|l| json!({"name": l, "path": Path::new(wt).join(l)}))
         .collect();
-    let ui = match rc.filter(|rc| rc.blocks.is_some()) {
+    let ui = match rc.filter(|rc| rc.blocks) {
         None => None,
         Some(_) => match crate::guard::run(ctx, cfg, r, (f, n), (&ev, sp), head)? {
             Ok(u) => Some(u),

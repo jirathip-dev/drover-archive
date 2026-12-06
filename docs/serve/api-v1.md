@@ -57,7 +57,7 @@ response). A response whose shape (keys, each value's JSON type) or a type whose
 changes fails CI until the fixtures are updated in the same PR (`BLESS=1 cargo test --test api_v1_contract`).
 
 `web/` is the page (#927), TypeScript with no framework: `npm run check` (`tsc --strict --noEmit`) and `npm run
-build` (esbuild: `dist/board.js` and `dist/board.css`; the themes stay in `assets/swag/` and `assets/terminal/`). The
+build` (esbuild: `dist/board.js` and `dist/board.css`; the themes stay in `assets/packs/` and `assets/terminal/`). The
 only dev dependencies are `typescript` and `esbuild`, at pinned versions. `web/dist` is committed and embedded in the
 binary (`/a/<hash>/board.js`), so `cargo install` needs no Node. CI's `web` job rebuilds it and fails on a diff, so
 run `npm run build` after a UI edit.

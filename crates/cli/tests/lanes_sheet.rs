@@ -530,7 +530,7 @@ fn vector_horses_keep_a_coat_per_name() {
     let all: Vec<String> = of.iter().map(|(n, _, _)| drover::serve::coat(n)).collect();
     let horses = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../assets/swag/farm/sprites.svg"
+        "/../../assets/packs/farm/sprites.svg"
     ))
     .unwrap();
     assert!(

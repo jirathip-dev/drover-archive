@@ -473,13 +473,11 @@ fn brief(
             } else {
                 ""
             },
-            blocks = recipe.blocks.as_ref().map_or(String::new(), |b| format!(
-                include_str!("../roles/brief-blocks.md"),
-                pack = b.pack.as_ref().map_or(
-                    "none found in Cargo.toml, package.json or Package.swift: name that under `Open questions:`".into(),
-                    |p| format!("`{p}`")
-                )
-            ))
+            blocks = if recipe.blocks {
+                include_str!("../roles/brief-blocks.md")
+            } else {
+                ""
+            }
         ),
         "architect" => format!(
             include_str!("../roles/brief-architect.md"),
