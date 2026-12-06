@@ -1011,7 +1011,7 @@ pub fn scan_where(
         let quiet = |t: &Event| done_working(ctx, cfg, mine, session, t);
         let parked = |t: &Event| t.str("state") == Some("blocked") || open_wait(mine, &s).is_some();
         let ended = ended.or(waiting_turn.filter(|t| idle && quiet(t)).map(|_| "done"));
-        if idle && crate::jobs::empty(cfg, mine, &s.fleet, s.issue).is_some() && settled() {
+        if idle && pr.at("state") != "OPEN" && crate::jobs::empty(cfg, mine, &s.fleet, s.issue).is_some() && settled() {
             let asked = mine
                 .iter()
                 .rfind(|e| e.kind == "lesson-prompted" && e.str("agent") == Some(built.as_str()));

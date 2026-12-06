@@ -2012,7 +2012,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     if cfg.fleet(f)?.family(role) != "impl" {
                         bail!("a {role} lane reports no turn: impl, fix and update lanes do");
                     }
-                    let done = state == "done" && !matches!(role, "triage" | "lesson");
+                    let done = state == "done";
                     let head = if done {
                         crate::done::turn(ctx, &cfg, r, (f, n), role)?
                     } else {

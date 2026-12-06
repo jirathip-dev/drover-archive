@@ -909,8 +909,8 @@ fn repair(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &
         let Some((at, &(ix, nh))) = mine.iter().enumerate().rfind(|(_, (_, e))| e.kind == "needs-human") else {
             continue;
         };
-        if let Some(line) =
-            crate::jobs::empty(cfg, &events, &s.fleet, s.issue).filter(|_| nh.str("code") == Some("LANE_ENDS"))
+        if let Some(line) = crate::jobs::closable(ctx, cfg, r, &events, (&s.fleet, s.issue))?
+            .filter(|_| nh.str("code") == Some("LANE_ENDS"))
         {
             crate::jobs::close(ctx, cfg, r, out, (&s.fleet, s.issue), line)?;
             continue;

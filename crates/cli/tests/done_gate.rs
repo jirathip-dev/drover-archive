@@ -1149,3 +1149,15 @@ fn a_done_check_goes_ahead_of_queued_ci_holds() {
         "the done check ran before the CI hold queued ahead of it"
     );
 }
+
+#[test]
+fn a_lesson_lane_with_an_open_pr_runs_the_done_gate_and_logs_its_head() {
+    let (repo, c, _sh, bin) = checked("done-lesson-pr", (0, 0));
+    drover::sim::env(vec![("DROVER_LANE".into(), "sendmeter:12:lesson".into())]);
+    let d = json!({"role": "lesson", "agent": "sendmeter-lesson-12", "worktree": repo.wt, "branch": "issue-12"});
+    append(&c.state, &Event::new(14, "sendmeter", Some(12), "spawn", d)).unwrap();
+    let f = fake(&repo.head);
+    let (code, out) = run(&c, &ui(Git::new(&f), &bin, false), &["turn", "done"]);
+    assert!(code == 0 && bin.join("ran.log").exists(), "{out}");
+    assert_eq!(kinds(&c, "turn-end")[0].str("sha"), Some(&*repo.head));
+}
