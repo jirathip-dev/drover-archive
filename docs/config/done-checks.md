@@ -30,3 +30,5 @@ counted)`.
 `local_check` is the full tier; with the gatekeeper's `local_check` each gate is its own part, its tier the selection
 above (fast, with `core/arch`) unless `done_checks` is set. A part that passed on a tree is not run again on that tree:
 see "Result rows" in `docs/releases.md`.
+#2528: the first red part ends the check: its parts not yet started are `skipped` (their log says `red: <gate>`) and
+give up their slot place, the check is red naming that gate; an infra error skips nothing and is tried again.

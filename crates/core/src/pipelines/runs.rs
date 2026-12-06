@@ -248,8 +248,8 @@ pub fn queue(
     })
 }
 
-/// Run `by` supersedes the older runs of its fleet, pipeline, trigger and line: the queued and held ones, the running and waiting ones too with `running`; them as they were.
-pub fn supersede(ctx: &Ctx, by: u64, running: bool) -> Result<Vec<Run>> {
+/// Run `by` supersedes the older runs of its fleet, pipeline, trigger and line: the queued and held ones, the running and waiting ones too with `running`; them as they were, each with the steps it skipped.
+pub fn supersede(ctx: &Ctx, by: u64, running: bool) -> Result<Vec<(Run, Vec<StepRun>)>> {
     let states = if running {
         "'queued', 'held', 'running', 'waiting-approval'"
     } else {
@@ -263,13 +263,22 @@ pub fn supersede(ctx: &Ctx, by: u64, running: bool) -> Result<Vec<Run>> {
     let at = crate::now().max(ctx.now);
     db(ctx, |c| {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let old = many(&tx, &q, [by])?;
-        for o in &old {
+        let mut old = vec![];
+        for o in many(&tx, &q, [by])? {
             let q = "UPDATE pipeline_runs SET state = 'superseded', why = ?2, finished_at = ?3, pid = 0 WHERE id = ?1";
             tx.execute(q, params![o.id, format!("superseded by run {by}"), at])?;
+            let q = format!(
+                "SELECT {STEP} FROM pipeline_steps WHERE run_id = ?1 \
+                AND state IN ('queued', 'waiting-approval', 'running') ORDER BY idx"
+            );
+            let skipped = tx
+                .prepare(&q)?
+                .query_map([o.id], step_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
             let q = "UPDATE pipeline_steps SET state = 'skipped' WHERE run_id = ?1 \
                 AND state IN ('queued', 'waiting-approval', 'running')";
             tx.execute(q, [o.id])?;
+            old.push((o, skipped));
         }
         tx.commit()?;
         Ok(old)

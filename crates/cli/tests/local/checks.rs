@@ -1367,3 +1367,80 @@ fn with_every_heavy_slot_taken_a_light_gate_finishes_while_the_heavy_gate_waits_
     assert!(waits[0].contains("rust/clippy"), "{log}");
     assert!(out.contains("no heavy slot in 30 min for rust/clippy"), "{out}");
 }
+
+fn three_gates(w: &World, seen: &Path) {
+    gatekeeper(w, seen);
+    let list = r#"{"jobs":[{"gates":[{"gate":{"id":"core/a","budget":5},"decision":"run"},
+        {"gate":{"id":"core/b","budget":5},"decision":"run"},{"gate":{"id":"core/c","budget":5},"decision":"run"}]}]}"#;
+    let s = seen.display();
+    let script = format!(
+        "#!/bin/sh\ncase \"$1\" in\nlist) echo '{list}' ;;\ncheck) echo \"$3\" >> {s}/ran\n\
+         [ \"$3\" = core/a ] && [ -e {s}/red ] && exit 1\necho \"ok    $3\" ;;\nesac\n"
+    );
+    std::fs::write(w.work.join(".gatekeeper").join("run"), script).unwrap();
+}
+
+fn states(w: &World, head: &str) -> (runs::Run, Vec<runs::StepRun>) {
+    let run = runs::at(&w.c, "sendmeter", CHECK, head).unwrap().unwrap();
+    let steps = runs::steps(&w.c, run.id).unwrap();
+    (run, steps)
+}
+
+#[test]
+fn a_red_gate_skips_the_runs_queued_gates_and_the_run_is_red_naming_it() {
+    let w = world("checks-red-skip", "");
+    let seen = w.work.with_file_name("seen");
+    std::fs::create_dir_all(&seen).unwrap();
+    three_gates(&w, &seen);
+    std::fs::write(seen.join("red"), "").unwrap();
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo ok", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    let (code, out) = ran(&w, &r, &head);
+    assert_eq!(code, 1, "{out}");
+    let ran = std::fs::read_to_string(seen.join("ran")).unwrap();
+    assert_eq!(ran, "core/a\n", "no queued gate starts after the red one");
+    let (at, steps) = states(&w, &head);
+    let got: Vec<(&str, &str)> = steps.iter().map(|s| (s.name.as_str(), s.state.as_str())).collect();
+    assert_eq!(
+        got,
+        [("core/a", "failure"), ("core/b", "skipped"), ("core/c", "skipped")]
+    );
+    for s in &steps[1..] {
+        let log = std::fs::read_to_string(&s.log_path).unwrap();
+        assert!(log.contains("skipped (red: core/a)"), "{log}");
+    }
+    assert_eq!(row(&w, &head).unwrap().state, "failure");
+    let pr = pr_json(&w, &r);
+    assert_eq!(pr["statusCheckRollup"][0]["conclusion"], "FAILURE");
+    let (code, out) = run(&w.c, &r, &["pipeline", "show", "sendmeter", &at.id.to_string()]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("red (core/a)"), "{out}");
+}
+
+#[test]
+fn an_infra_error_on_a_gate_skips_nothing() {
+    let w = world("checks-infra-skip", "");
+    let seen = w.work.with_file_name("seen");
+    std::fs::create_dir_all(&seen).unwrap();
+    three_gates(&w, &seen);
+    let fake = Fake::default();
+    let mut r = Host::new(&fake);
+    r.probe = Some("core/a");
+    let head = opened(&w, &r, ("echo ok", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    NOW.set(drover::clock::wall());
+    let (code, out) = ran_on_now(&w, &r, &head);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("queued again, an infra try"), "{out}");
+    let (_, steps) = states(&w, &head);
+    assert!(steps.iter().all(|s| s.state == "queued"), "{steps:?}");
+
+    r.probe = None;
+    let (code, out) = ran(&w, &r, &head);
+    assert_eq!(code, 0, "{out}");
+    let ran = std::fs::read_to_string(seen.join("ran")).unwrap();
+    assert_eq!(ran, "core/a\ncore/b\ncore/c\n", "every gate ran after the infra try");
+    assert_eq!(row(&w, &head).unwrap().state, "success");
+}

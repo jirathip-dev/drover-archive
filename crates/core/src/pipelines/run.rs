@@ -1,7 +1,7 @@
 use super::checkout::Checkout;
 use super::place::{self, Exit, Infra, Outcome, Ran, Via, Where};
 use super::runs::{self, Run, StepRun};
-use super::spec::{Step, Tier, CHECK};
+use super::spec::{Step, CHECK};
 use crate::config::{Config, Fleet};
 use crate::events::{emit, working, Event};
 use crate::forge::git;
@@ -227,12 +227,12 @@ fn each(
     if !set && reuse_chain(ctx, cfg, run, steps)? {
         return Ok(End::Done);
     }
-    let (mut red, mut whys) = failed(steps);
+    let (red, whys) = failed(steps);
+    if let Some((idx, gate)) = red {
+        skip(ctx, run, steps, 0, &format!("red: {gate}"))?;
+        return Ok(End::Stopped(idx, "failure", reds(&whys)));
+    }
     for s in steps.iter().filter(|s| s.state == "queued") {
-        if let Some((idx, _)) = red.filter(|(_, t)| *t != s.spec.tier) {
-            runs::skip_rest(ctx, run, s.idx.saturating_sub(1))?;
-            return Ok(End::Stopped(idx, "failure", reds(&whys)));
-        }
         if set {
             if let Some(row) = super::row(ctx, cfg, (run, &base), &s.spec)? {
                 super::reuse(ctx, run, s, &row)?;
@@ -254,8 +254,8 @@ fn each(
         match step(ctx, cfg, r, out, f, (run, s), (co, name, &base))? {
             None => {}
             Some(End::Stopped(i, "failure", why)) if set => {
-                red.get_or_insert((i, s.spec.tier));
-                whys.push((s.name.clone(), why));
+                skip(ctx, run, steps, i.saturating_add(1), &format!("red: {}", s.name))?;
+                return Ok(End::Stopped(i, "failure", why));
             }
             Some(End::Stopped(i, state, why)) => {
                 runs::skip_rest(ctx, run, i)?;
@@ -264,10 +264,23 @@ fn each(
             Some(end) => return Ok(end),
         }
     }
-    Ok(match red {
-        Some((idx, _)) => End::Stopped(idx, "failure", reds(&whys)),
-        None => End::Done,
-    })
+    Ok(End::Done)
+}
+
+fn skip(ctx: &Ctx, run: &Run, steps: &[StepRun], from: u32, why: &str) -> Result<()> {
+    for q in steps.iter().filter(|q| q.idx >= from && q.state == "queued") {
+        skipped(run, q, why)?;
+        runs::step(ctx, run, q.idx, "skipped", None)?;
+    }
+    Ok(())
+}
+
+pub(super) fn skipped(run: &Run, s: &StepRun, why: &str) -> Result<()> {
+    let log = Path::new(&s.log_path);
+    if let Some(d) = log.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    append(log, &format!("# drover {}: skipped ({why})", what(run, &s.name)))
 }
 
 fn base_tree(r: &dyn Runner, home: &Path, run: &Run) -> String {
@@ -277,11 +290,11 @@ fn base_tree(r: &dyn Runner, home: &Path, run: &Run) -> String {
     super::tree(r, home, &run.base)
 }
 
-type Reds = (Option<(u32, Tier)>, Vec<(String, String)>);
+type Reds = (Option<(u32, String)>, Vec<(String, String)>);
 
 fn failed(steps: &[StepRun]) -> Reds {
     let failed = |s: &&StepRun| s.state == "failure" && !s.spec.optional;
-    let red = steps.iter().find(failed).map(|s| (s.idx, s.spec.tier));
+    let red = steps.iter().find(failed).map(|s| (s.idx, s.name.clone()));
     let whys = steps
         .iter()
         .filter(failed)
@@ -299,8 +312,7 @@ fn no_host(ctx: &Ctx, out: &mut dyn Write, run: &Run, s: &StepRun) -> Result<Opt
         ))));
     }
     let why = format!("no host has {needs}");
-    write_log(s, &format!("# drover {}: skipped ({why})\n", what(run, &s.name)))?;
-    runs::step(ctx, run, s.idx, "skipped", None)?;
+    skip(ctx, run, std::slice::from_ref(s), s.idx, &why)?;
     writeln!(out, "{}: optional step {} skipped ({why})", super::label(run), s.name)?;
     Ok(None)
 }

@@ -1287,3 +1287,23 @@ fn a_new_push_to_a_pr_supersedes_the_running_check_of_its_old_head() {
         (1, &json!("issue-2300"), &json!(old))
     );
 }
+
+#[test]
+fn a_new_push_to_a_pr_skips_its_old_heads_queued_steps_as_superseded() {
+    let w = world("pl-push-queued");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let old = opened(&w, &r, &[("check.sh", "#!/bin/sh\necho green\n")]);
+    pass(&w, &r);
+    let first = all(&w, Some("check"))[0].id;
+    assert_eq!(steps(&w, first), [("gates".to_string(), "queued".to_string())]);
+    amend(&w, "work again");
+    let out = pass(&w, &r);
+    let checks = all(&w, Some("check"));
+    let was = checks.iter().find(|c| c.sha == old).unwrap();
+    assert_eq!(was.state, "superseded", "{out}");
+    assert_eq!(steps(&w, first), [("gates".to_string(), "skipped".to_string())]);
+    let s = &runs::steps(&w.c, first).unwrap()[0];
+    let log = std::fs::read_to_string(&s.log_path).unwrap();
+    assert!(log.contains("check gates: skipped (superseded)"), "{log}");
+}
