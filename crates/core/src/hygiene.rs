@@ -14,6 +14,7 @@ pub const NAMES_ENV: &str = "DROVER_PRIVATE_NAMES";
 /// The Actions secret `hygiene push` writes in a fleet's public repo.
 pub const NAMES_SECRET: &str = "PRIVATE_NAMES";
 const VISIBILITY_SECS: u64 = 86_400;
+const PLACEHOLDERS: [&str; 2] = ["user", "me"];
 
 /// A public fleet's patterns beyond the built-in home paths: its hosts, private names, session folders and the agent session ids it knows.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
@@ -40,16 +41,27 @@ impl Check {
     pub fn find(&self, text: &str) -> Option<String> {
         let low = text.to_lowercase();
         let name = |c: char| c.is_alphanumeric() || c == '_';
-        let under_but = |d: &str, but: Option<&str>| {
+        let me = crate::config::home()
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase());
+        let but: Vec<&str> = PLACEHOLDERS
+            .iter()
+            .copied()
+            .filter(|p| me.as_deref() != Some(p))
+            .collect();
+        let under_but = |d: &str, but: &[&str]| {
             (low.match_indices(&d.to_lowercase())).any(|(i, m)| {
                 low.get(i + m.len()..).is_some_and(|r| {
-                    r.starts_with(name) && but.and_then(|b| r.strip_prefix(b)).is_none_or(|t| t.starts_with(name))
+                    r.starts_with(name)
+                        && !but
+                            .iter()
+                            .any(|b| r.strip_prefix(b).is_some_and(|t| !t.starts_with(name)))
                 })
             })
         };
-        let under = |d: &str| under_but(d, None);
+        let under = |d: &str| under_but(d, &[]);
         let uuid = uuids(text).any(|u| self.session(&u));
-        let hit = if ["/users/", "/home/"].iter().any(|d| under_but(d, Some("user"))) {
+        let hit = if ["/users/", "/home/"].iter().any(|d| under_but(d, &but)) {
             "home-path".to_string()
         } else if self.dirs.iter().any(|d| under(d)) {
             "session-path".into()

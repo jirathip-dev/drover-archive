@@ -963,7 +963,7 @@ fn a_superseded_verify_lanes_scratch_with_a_home_path_is_never_pushed() {
         .join("sendmeter/verify-12-r1")
         .to_string_lossy()
         .into_owned();
-    let diff = "diff --git a/e2e-dir.txt b/e2e-dir.txt\n+++ b/e2e-dir.txt\n@@ -0,0 +1 @@\n+/Users/me/scratch/e2e\n";
+    let diff = "diff --git a/e2e-dir.txt b/e2e-dir.txt\n+++ b/e2e-dir.txt\n@@ -0,0 +1 @@\n+/Users/alice/scratch/e2e\n";
     let mine = Fake::default()
         .reply(&format!("git -C {wt} status --porcelain"), "?? e2e-dir.txt\n")
         .reply(&format!("git -C {wt} diff --cached --name-only"), "")
