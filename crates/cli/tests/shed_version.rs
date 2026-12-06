@@ -76,7 +76,7 @@ fn doctor_shows_the_local_shed_against_drovers_and_fails_on_another_protocol() {
     let want = format!(
         "✗ shed — SHED_VERSION: shed serve is 0.0.0 (unknown) protocol 0, drover needs shed protocol {MIN_PROTOCOL} or newer → {UPDATE}"
     );
-    assert!(out.lines().any(|l| l == want), "{out}");
+    assert!(out.lines().any(|l| l.starts_with(&want)), "{out}");
 }
 
 #[test]
@@ -89,8 +89,8 @@ fn doctor_gives_each_enabled_remote_host_a_shed_line_or_unreachable() {
                -oControlPersist=10m far -- ";
     let mut old = drover::shed::proto::Hello::ours();
     (old.version, old.build, old.protocol) = ("0.0.0".into(), String::new(), 0);
-    let hello = serde_json::json!(Response::ok(serde_json::json!(0), serde_json::json!(old)));
-    let ls = serde_json::json!(Response::ok(serde_json::json!(1), serde_json::json!([])));
+    let hello = serde_json::json!(Response::ok(serde_json::json!(1), serde_json::json!(old)));
+    let ls = serde_json::json!(Response::ok(serde_json::json!(2), serde_json::json!([])));
     let f = Fake::default()
         .reply(&format!("{ssh}'sh' '-c' 'uname"), "Linux\nx86_64\n/home/me\n")
         .reply("herdr --machine far agent list", NO_AGENTS)
@@ -99,10 +99,7 @@ fn doctor_gives_each_enabled_remote_host_a_shed_line_or_unreachable() {
             &format!("{hello}\n{ls}\n"),
         );
     let (_, out) = run(&c, &f, &["doctor"]);
-    let lines: Vec<_> = out
-        .lines()
-        .filter(|l| l.contains(" shed —") && !l.contains("PATH"))
-        .collect();
+    let lines: Vec<_> = out.lines().filter(|l| l.contains(" shed —")).collect();
     let far = format!(
         "✗ host far shed — SHED_VERSION: shed serve is 0.0.0 (unknown) protocol 0, drover needs shed protocol {MIN_PROTOCOL} or newer → "
     );
@@ -188,10 +185,10 @@ fn a_live_socket_beside_a_failed_shed_unit_shows_the_server_outside_its_service(
     let ssh = "ssh -oBatchMode=yes -oConnectTimeout=10 -oControlMaster=auto -oControlPath=/tmp/drover-ssh-%C \
                -oControlPersist=10m far -- ";
     let hello = serde_json::json!(Response::ok(
-        serde_json::json!(0),
+        serde_json::json!(1),
         serde_json::json!(drover::shed::proto::Hello::ours())
     ));
-    let ls = serde_json::json!(Response::ok(serde_json::json!(1), serde_json::json!([])));
+    let ls = serde_json::json!(Response::ok(serde_json::json!(2), serde_json::json!([])));
     let f = Fake::default()
         .reply(&format!("{ssh}'sh' '-c' 'uname"), "Linux\nx86_64\n/home/me\n")
         .reply(&format!("{ssh}'shed' 'connect'"), &format!("{hello}\n{ls}\n"))

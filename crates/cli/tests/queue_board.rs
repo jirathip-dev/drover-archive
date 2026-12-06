@@ -165,7 +165,6 @@ fn a_thread_ask_on_an_issue_is_answerable_from_its_queue_card() {
     let agents =
         json!([{"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo", "claude-agent-acp"]}]);
     let host = Fake::default()
-        .reply("shed help run", "--meta <JSON>")
         .reply("shed agents --json", &agents.to_string())
         .reply("shed", "");
     let cli = sh.cli(&host);
@@ -188,9 +187,9 @@ fn a_thread_ask_on_an_issue_is_answerable_from_its_queue_card() {
         (1, Some("after #10"), Some("owner"))
     );
     assert!(
-        sh.has("orchestrator-t6") && host.called("shed send orchestrator-t6"),
+        sh.has("orchestrator-t6") && !sh.sent("orchestrator-t6").is_empty(),
         "{:?}",
-        host.calls.borrow()
+        sh.methods()
     );
     let chat: Value = chat_all(&s, ADDR, &cookie, T);
     let t = (chat["threads"].as_array().unwrap().iter())

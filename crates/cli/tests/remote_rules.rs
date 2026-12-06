@@ -235,8 +235,7 @@ fn a_config_change_marks_a_live_remote_lane_rules_stale_until_respawned() {
     assert!(board.contains("rules stale"), "{board}");
     let (code, out) = run(&c, &r, &["spawn", "sendmeter", "12", "impl", "--supersede"]);
     assert_eq!(code, 0, "{out} {:?}", f.calls.borrow());
-    let start = format!("{SSH}'shed' 'run' '--acp'");
-    assert_eq!(f.count(&start), 2, "the lane restarted on bazzite's shed");
+    assert_eq!(bazzite.starts().len(), 2, "the lane restarted on bazzite's shed");
     let (_, board) = run(&c, &r, &["board", "sendmeter"]);
     assert!(!board.contains("rules stale"), "{board}");
 }
@@ -254,7 +253,7 @@ fn spawn_syncs_the_lanes_profile_on_a_host_with_no_fleet_toml() {
         0
     );
     let sync = format!("{SSH}'/opt/drover/bin/drover' 'profiles' 'sync' '--profile' 'fleet-impl' '--role' 'impl'");
-    let (at, start) = (r.index(&sync), r.index(&format!("{SSH}'shed' 'run' '--acp'")));
+    let (at, start) = (r.index(&sync), remote::start_index(&r, "bazzite"));
     assert!(at.is_some() && at < start, "{:?}", r.calls.borrow());
     let there = ctx(&tmpdir("remote-rules-profile-there"), "");
     std::fs::remove_file(&there.config).unwrap();

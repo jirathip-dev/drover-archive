@@ -1,4 +1,3 @@
-crates/core/src/access.rs: pub fn mcp_servers: no other crate names it
 crates/core/src/acp/probe.rs: pub fn retest: no other crate names it
 crates/core/src/acp/start.rs: pub fn acp_cmd: no other crate names it
 crates/core/src/action.rs: pub fn begin: no other crate names it
@@ -225,10 +224,8 @@ crates/core/src/spawn.rs: pub fn profiles_check: no other crate names it
 crates/core/src/spawn.rs: pub fn rules_file: no other crate names it
 crates/core/src/spawn.rs: pub fn scratch_log: no other crate names it
 crates/core/src/spawn.rs: pub fn secrets_file: no other crate names it
-crates/core/src/spawn.rs: pub fn shed_meta: no other crate names it
 crates/core/src/spawn.rs: pub fn sources_secrets: no other crate names it
 crates/core/src/spawn.rs: pub fn stray_hooks: no other crate names it
-crates/core/src/spawn.rs: pub fn write_acp_mcp: no other crate names it
 crates/core/src/stall.rs: pub const BUSY_CPU_PCT: no other crate names it
 crates/core/src/stall.rs: pub const STALE_CHECK_SECS: no other crate names it
 crates/core/src/stall.rs: pub const START_SECS: no other crate names it
@@ -238,7 +235,6 @@ crates/core/src/starts.rs: pub fn every_full: no other crate names it
 crates/core/src/starts.rs: pub fn held_now: no other crate names it
 crates/core/src/status.rs: pub const REVIEW: no other crate names it
 crates/core/src/term.rs: pub const CONFIRM_SECS: no other crate names it
-crates/core/src/term.rs: pub fn acp_argv: no other crate names it
 crates/core/src/term.rs: pub fn keys_argv: no other crate names it
 crates/core/src/term.rs: pub fn kick_acp: no other crate names it
 crates/core/src/term.rs: pub fn prompt_argv: no other crate names it

@@ -200,7 +200,6 @@ crates/core/src/design.rs: fn handoff: over 60 lines
 crates/core/src/diagram.rs: fn charts: over 60 lines
 crates/core/src/doctor.rs: fn checks: cognitive complexity over 25
 crates/core/src/doctor.rs: fn checks: over 60 lines
-crates/core/src/doctor.rs: fn shed_rows: over 60 lines
 crates/core/src/done.rs: fn check: over 60 lines
 crates/core/src/drive.rs: fn act: over 60 lines
 crates/core/src/drive.rs: fn admitted: over 60 lines

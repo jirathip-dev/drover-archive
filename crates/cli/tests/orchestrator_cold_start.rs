@@ -1,11 +1,9 @@
 mod common;
 use common::fake_shed::Cli;
 use common::*;
-use drover::runner::{Out, Runner};
 use drover::serve::Server;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 
 const ADDR: &str = "127.0.0.1:7777";
@@ -40,37 +38,7 @@ fn setup(name: &str, b: &FakeShed) -> drover::Ctx {
 fn acp() -> Fake {
     let agents =
         serde_json::json!([{"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo"]}]);
-    Fake::default()
-        .reply("shed help run", "--meta <JSON>")
-        .reply("shed agents --json", &agents.to_string())
-        .reply("shed run", "")
-        .reply("shed send", "")
-}
-
-struct Slow(Cli<'static>, AtomicBool, AtomicBool);
-impl Slow {
-    fn block(&self, prog: &str, args: &[String]) {
-        if prog == "shed" && args[0] == "run" {
-            self.1.store(true, SeqCst);
-            let t = Instant::now();
-            while !self.2.load(SeqCst) && t.elapsed() < Duration::from_secs(30) {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        }
-    }
-}
-impl Runner for Slow {
-    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
-        self.block(prog, args);
-        self.0.run(prog, args)
-    }
-    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
-        self.block(prog, args);
-        self.0.run_in(prog, args, input)
-    }
-    fn sleep(&self, secs: u64) {
-        self.0.sleep(secs);
-    }
+    Fake::default().reply("shed agents --json", &agents.to_string())
 }
 
 fn call(addr: SocketAddr, method: &str, path: &str, cookie: &str, body: &str) -> (u128, String) {
@@ -92,8 +60,13 @@ fn a_blocked_orchestrator_start_holds_no_request() {
     let sh: &'static FakeShed = Box::leak(Box::new(FakeShed::new()));
     let c = setup("cold-start", sh);
     let f: &'static Fake = Box::leak(Box::new(acp()));
-    let r = Slow(sh.cli(f), AtomicBool::new(false), AtomicBool::new(false));
-    let (c, r): (&'static drover::Ctx, &'static Slow) = (Box::leak(Box::new(c)), Box::leak(Box::new(r)));
+    {
+        let mut st = sh.lock();
+        (st.held, st.hold_run) = (Some("orchestrator-t1".into()), true);
+    }
+    let r = sh.cli(f);
+    let (c, r): (&'static drover::Ctx, &'static Cli) = (Box::leak(Box::new(c)), Box::leak(Box::new(r)));
+    let began = || !sh.lock().parked.is_empty();
     let pairing = Server::new(c, r, Some(ADDR.into()));
     let a = pair(&pairing, c, "Mozilla/5.0 (iPhone)", drover::now());
     let b = pair(&pairing, c, "Mozilla/5.0 (iPad)", drover::now());
@@ -112,10 +85,10 @@ fn a_blocked_orchestrator_start_holds_no_request() {
         )));
     });
     let t = Instant::now();
-    while !r.1.load(SeqCst) && t.elapsed() < Duration::from_secs(5) {
+    while !began() && t.elapsed() < Duration::from_secs(5) {
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(r.1.load(SeqCst), "the answer never started t1's orchestrator");
+    assert!(began(), "the answer never started t1's orchestrator");
 
     let (ms, res) = call(addr, "GET", "/", "", "");
     assert!(res.starts_with("HTTP/1.1 200"), "GET / during the start: {res:.300}");
@@ -134,7 +107,8 @@ fn a_blocked_orchestrator_start_holds_no_request() {
         "{res:.300}"
     );
     assert_time!(ms < 1000, "the answer took {ms} ms");
-    r.2.store(true, SeqCst);
+    sh.lock().held = None;
+    sh.moved.notify_all();
     let (t, mut last) = (Instant::now(), String::new());
     while t.elapsed() < Duration::from_secs(10) {
         std::thread::sleep(Duration::from_millis(300));
@@ -150,7 +124,8 @@ fn a_blocked_orchestrator_start_holds_no_request() {
 fn a_failed_background_start_shows_in_the_thread_its_message_kept() {
     let sh = FakeShed::new();
     let c = setup("cold-start-fail", &sh);
-    let f = acp().once_err("shed run", 1, TIMEOUT).once_err("shed run", 1, TIMEOUT);
+    sh.lock().run_errors.extend([TIMEOUT.to_string(), TIMEOUT.to_string()]);
+    let f = acp();
     let cli = sh.cli(&f);
     let r = sh.on(&cli);
     let s = Server::new(&c, &r, Some(ADDR.into()));
@@ -171,7 +146,7 @@ fn a_failed_background_start_shows_in_the_thread_its_message_kept() {
         "the message stays logged: {log}"
     );
     assert!(
-        log.contains(r#""text":"✗ not delivered: shed run --acp claude-acp"#) && log.contains(&format!("{TIMEOUT}\"")),
+        log.contains(r#""text":"✗ not delivered: "#) && log.contains(&format!("{TIMEOUT}\"")),
         "{log}"
     );
     assert_eq!(log.matches("✗ not delivered").count(), 1, "{log}");

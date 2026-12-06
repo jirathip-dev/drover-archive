@@ -192,10 +192,13 @@ fn reply(w: &mut World, me: usize, prog: &str, args: &[String]) -> Out {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     let o = match prog {
         "shed" => {
-            let brief = matches!(a[..], ["send", n, _] if w.model.panes.iter().any(|p| p.id == n && !p.closed && p.agent.is_none()));
+            let sent = match a[..] {
+                ["send", p] => serde_json::from_str::<Value>(p).ok().and_then(|p| p["name"].as_str().map(String::from)),
+                _ => None,
+            };
+            let brief = sent.filter(|n| w.model.panes.iter().any(|p| p.id == *n && !p.closed && p.agent.is_none()));
             let o = shed(w, &a);
-            if let (true, 0) = (brief, o.code) {
-                let pane = a[1].to_string();
+            if let (Some(pane), 0) = (brief, o.code) {
                 w.procs[me].starting = Some(pane.clone());
                 let agent = Some(pane.clone());
                 let starts = w.model.panes.iter().filter(|p| p.agent == agent).count();
@@ -273,31 +276,13 @@ fn shed(w: &mut World, a: &[&str]) -> Out {
         let (v, b) = (drover::shed::proto::VERSION, drover::shed::proto::BUILD);
         return ok(format!("shed {v} ({b})\n"));
     }
-    match a {
-        ["help", "run"] => return ok("--meta <JSON>"),
-        ["agents", "--json"] => {
-            return ok(json!([{"id": "claude-acp", "version": "0.101.0", "cmd": ["claude-acp"]}]).to_string())
-        }
-        ["run", "--acp", ..] => {
-            let at = |k: &str| a.iter().position(|x| *x == k).map_or("", |i| a[i + 1]);
-            let p = json!({"name": at("--name"), "cwd": at("--cwd")});
-            let o = shed(w, &["run", &p.to_string()]);
-            if let Some(t) = w.model.pane(at("--name")).filter(|_| o.code == 0) {
-                t.screen = "ACP session ready\n".into();
-            }
-            return o;
-        }
-        ["send", name, text] => return shed(w, &["send", &json!({"name": name, "text": text}).to_string()]),
-        ["cancel", name] if !name.starts_with('{') => return ok(""),
-        ["kill", name] if !name.starts_with('{') => return shed(w, &["kill", &json!({"name": name}).to_string()]),
-        _ => {}
-    }
     let [m, p] = a else { return unmodelled() };
     let p: Value = serde_json::from_str(p).unwrap_or_default();
     let name = p["name"].as_str().unwrap_or_default().to_string();
     let gone = || err(1, "NO_SUCH_TERMINAL");
     match *m {
         "account.ls" => ok(json!([{"provider": "claude", "name": "work", "state": "ready"}]).to_string()),
+        "agents" => ok(json!([{"id": "claude-acp", "version": "0.101.0", "cmd": ["claude-acp"]}]).to_string()),
         "script" => err(1, "METHOD_NOT_FOUND"),
         "machine.stats" => {
             let busy = if w.model.load >= 25 { 0.95 } else { 0.2 };
@@ -326,7 +311,11 @@ fn shed(w: &mut World, a: &[&str]) -> Out {
                 cwd,
                 agent: None,
                 status: "idle".into(),
-                screen: String::new(),
+                screen: if p["acp"].is_string() {
+                    "ACP session ready\n".into()
+                } else {
+                    String::new()
+                },
                 born: now,
                 closed: false,
                 script: None,
@@ -351,6 +340,13 @@ fn shed(w: &mut World, a: &[&str]) -> Out {
             None => gone(),
         },
         "rm" => ok("{}"),
+        "state" => match w.model.pane(&name) {
+            Some(t) => {
+                t.status = p["state"].as_str().unwrap_or_default().into();
+                ok(Model::terminal(t).to_string())
+            }
+            None => gone(),
+        },
         "wait" => match w.model.pane(&name) {
             Some(t) => {
                 let until: Vec<&str> = p["until"]

@@ -15,7 +15,6 @@ crates/cli/tests/chat_tab.rs: thread::sleep( #4
 crates/cli/tests/clean_settled.rs: Instant::now( #1
 crates/cli/tests/clone_heal.rs: SystemTime::now( #1
 crates/cli/tests/common/fake_shed.rs: thread::sleep( #1
-crates/cli/tests/common/fake_shed.rs: thread::sleep( #2
 crates/cli/tests/common/mod.rs: Instant::now( #1
 crates/cli/tests/common/mod.rs: Instant::now( #2
 crates/cli/tests/common/mod.rs: SystemTime::now( #1
@@ -121,10 +120,8 @@ crates/cli/tests/orchestrator_adopt.rs: thread::sleep( #1
 crates/cli/tests/orchestrator_cold_start.rs: Instant::now( #1
 crates/cli/tests/orchestrator_cold_start.rs: Instant::now( #2
 crates/cli/tests/orchestrator_cold_start.rs: Instant::now( #3
-crates/cli/tests/orchestrator_cold_start.rs: Instant::now( #4
 crates/cli/tests/orchestrator_cold_start.rs: thread::sleep( #1
 crates/cli/tests/orchestrator_cold_start.rs: thread::sleep( #2
-crates/cli/tests/orchestrator_cold_start.rs: thread::sleep( #3
 crates/cli/tests/overlap.rs: Instant::now( #1
 crates/cli/tests/overloaded.rs: Instant::now( #1
 crates/cli/tests/overloaded.rs: thread::sleep( #1
@@ -138,7 +135,6 @@ crates/cli/tests/readme.rs: thread::sleep( #1
 crates/cli/tests/reap.rs: Instant::now( #1
 crates/cli/tests/reap.rs: thread::sleep( #1
 crates/cli/tests/roots.rs: Instant::now( #1
-crates/cli/tests/roots.rs: thread::sleep( #1
 crates/cli/tests/run_card.rs: SystemTime::now( #1
 crates/cli/tests/runner_limits.rs: Instant::now( #1
 crates/cli/tests/runner_limits.rs: Instant::now( #2

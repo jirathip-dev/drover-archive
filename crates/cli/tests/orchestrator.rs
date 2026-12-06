@@ -46,17 +46,17 @@ fn acp_setup(name: &str, b: &FakeShed) -> drover::Ctx {
 
 fn acp(adapter: &[&str]) -> Fake {
     let agents = json!([{"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": adapter}]);
-    Fake::default()
-        .reply("shed help run", "--meta <JSON>")
-        .reply("shed agents --json", &agents.to_string())
-        .reply("shed run", "")
-        .reply("shed send", "")
+    Fake::default().reply("shed agents --json", &agents.to_string())
 }
 
-fn shed_calls(f: &Fake) -> Vec<String> {
-    let calls = f.calls.borrow();
-    let ours = |c: &&String| c.starts_with("shed run") || c.starts_with("shed send");
-    calls.iter().filter(ours).cloned().collect()
+fn shed_calls(b: &FakeShed, mark: usize) -> Vec<String> {
+    let st = b.lock();
+    let each = st.seen[mark..].iter().filter_map(|(m, p)| match m.as_str() {
+        "run" => Some(format!("run {} in {}", p["name"].as_str()?, p["cwd"].as_str()?)),
+        "send" => Some(format!("send {} {}", p["name"].as_str()?, p["text"].as_str()?)),
+        _ => None,
+    });
+    each.collect()
 }
 
 fn at(c: &drover::Ctx, now: u64) -> drover::Ctx {
@@ -77,6 +77,7 @@ fn a_thread_starts_sleeps_when_idle_and_restarts_with_its_history() {
     let b = FakeShed::new();
     let c = acp_setup("orchestrator-life", &b);
     let f = acp(&["env"]);
+    let mark = b.mark();
     let cli = b.cli(&f);
     let (code, out) = run(&c, &cli, &["thread", "say", "t1", "what should #12 cover?"]);
     assert_eq!(
@@ -86,16 +87,17 @@ fn a_thread_starts_sleeps_when_idle_and_restarts_with_its_history() {
         f.calls.borrow()
     );
     let dir = c.state.with_file_name("orchestrator").join("t1");
-    let calls = shed_calls(&f);
-    let head = format!(
-        "shed run --acp claude-acp --policy allow --name orchestrator-t1 --cwd {} ",
-        dir.display()
+    let calls = shed_calls(&b, mark);
+    let head = format!("run orchestrator-t1 in {}", dir.display());
+    assert_eq!(calls[0], head, "{calls:?}");
+    let start = b.started();
+    assert_eq!(
+        (&start["acp"], &start["policy"]),
+        (&json!("claude-acp"), &json!("allow")),
+        "{start}"
     );
-    assert!(calls[0].starts_with(&head), "{calls:?}");
-    assert!(
-        !calls[0].contains("taskpolicy") && !calls[0].contains("renice"),
-        "{calls:?}"
-    );
+    let cmd = start["cmd"].to_string();
+    assert!(!cmd.contains("taskpolicy") && !cmd.contains("renice"), "{cmd}");
     let st = &kinds(&c, "orchestrator-start")[0];
     assert_eq!(
         (st.str("runtime"), st.val("resumed").clone()),
@@ -104,7 +106,7 @@ fn a_thread_starts_sleeps_when_idle_and_restarts_with_its_history() {
     let thread = dir.join(".thread.md");
     let brief = std::fs::read_to_string(dir.join(".brief.md")).unwrap();
     let first = format!(
-        "shed send orchestrator-t1 {}\n\nThe thread so far is in {}, the last message new.\n\n[t1] owner: what should #12 cover?",
+        "send orchestrator-t1 {}\n\nThe thread so far is in {}, the last message new.\n\n[t1] owner: what should #12 cover?",
         brief.trim_end(),
         thread.display()
     );
@@ -143,7 +145,7 @@ fn a_thread_starts_sleeps_when_idle_and_restarts_with_its_history() {
         assert!(skill.contains(want), "{want}: {skill}");
     }
     assert!(!skill.contains("Grill before filing."), "{skill}");
-    let env = cli.out.borrow().concat();
+    let env = cli.out().concat();
     assert!(
         env.lines().any(|l| l == "DROVER_LANE=sendmeter:-:orchestrator"),
         "{env}"
@@ -157,9 +159,11 @@ fn a_thread_starts_sleeps_when_idle_and_restarts_with_its_history() {
     assert_eq!(code, 0, "{out}");
 
     let f = acp(&["echo"]);
+
+    let mark = b.mark();
     let c2 = at(&c, NOW + 60);
     assert_eq!(run(&c2, &b.cli(&f), &["thread", "say", "t1", "scope"]).0, 0);
-    assert_eq!(shed_calls(&f), ["shed send orchestrator-t1 [t1] owner: scope"]);
+    assert_eq!(shed_calls(&b, mark), ["send orchestrator-t1 [t1] owner: scope"]);
 
     let (code, out) = run(&at(&c, NOW + 60 + 29 * 60), &b.cli(&f), &["check"]);
     assert_eq!(code, 0, "{out}");
@@ -175,11 +179,13 @@ fn a_thread_starts_sleeps_when_idle_and_restarts_with_its_history() {
     assert_eq!(kinds(&c, "orchestrator-sleep")[0].str("why"), Some("idle"));
 
     let f = acp(&["echo"]);
+
+    let mark = b.mark();
     assert_eq!(
         run(&at(&c, NOW + 3600), &b.cli(&f), &["thread", "say", "t1", "tests first"]).0,
         0
     );
-    let calls = shed_calls(&f);
+    let calls = shed_calls(&b, mark);
     assert!(calls[0].starts_with(&head), "{calls:?}");
     assert!(calls[1].ends_with("[t1] owner: tests first"), "{calls:?}");
     let history = format!("The thread so far is in {}, the last message new.", thread.display());
@@ -269,9 +275,11 @@ fn a_thread_ask_shows_its_options_recommended_first_and_its_answer_goes_back_int
     );
 
     let f = acp(&["echo"]);
+
+    let mark = b.mark();
     let (code, out) = run(&c, &b.cli(&f), &["answer", "sendmeter", "q1", "1"]);
     assert_eq!((code, out.as_str()), (0, "sendmeter q1: small -> orchestrator-t1\n"));
-    assert_eq!(shed_calls(&f), ["shed send orchestrator-t1 DECISION q1: small"]);
+    assert_eq!(shed_calls(&b, mark), ["send orchestrator-t1 DECISION q1: small"]);
     let (_, show) = run(&c, &Fake::default(), &["thread", "show", "t1"]);
     assert!(
         show.ends_with(
@@ -319,17 +327,20 @@ fn a_rate_limited_orchestrator_tells_the_owner_and_gets_one_continue_at_its_rese
     });
     let reset = 11 * 86400 + 15 * 3600;
     let f = acp(&["echo"]).reply(&format!("date -r {reset} +%a %H:%M"), "Mon 15:00");
+    let mark = b.mark();
     let (code, out) = run(&at(&c, NOW + 60), &b.cli(&f), &["thread", "say", "t1", "scope?"]);
     assert_eq!(code, 0, "{out}");
-    assert_eq!(shed_calls(&f), ["shed send orchestrator-t1 [t1] owner: scope?"]);
+    assert_eq!(shed_calls(&b, mark), ["send orchestrator-t1 [t1] owner: scope?"]);
     assert_eq!(
         system_rows(&c),
         ["orchestrator out of usage until Mon 15:00; your message is kept"]
     );
 
     let f = acp(&["echo"]);
+
+    let mark = b.mark();
     assert_eq!(run(&at(&c, NOW + 60 + 11 * 60), &b.cli(&f), &["check"]).0, 0);
-    assert!(shed_calls(&f).is_empty(), "{:?}", shed_calls(&f));
+    assert!(shed_calls(&b, mark).is_empty(), "{:?}", shed_calls(&b, mark));
     assert_eq!(
         system_rows(&c)[1..],
         ["no reply yet: the orchestrator is rate-limited: You've hit your limit · resets 3pm (UTC)"]
@@ -337,13 +348,14 @@ fn a_rate_limited_orchestrator_tells_the_owner_and_gets_one_continue_at_its_rese
 
     for now in [reset, reset + 60] {
         let f = acp(&["echo"]);
+        let mark = b.mark();
         assert_eq!(run(&at(&c, now), &b.cli(&f), &["check"]).0, 0);
         let want: &[&str] = if now == reset {
-            &["shed send orchestrator-t1 continue"]
+            &["send orchestrator-t1 continue"]
         } else {
             &[]
         };
-        assert_eq!(shed_calls(&f), want);
+        assert_eq!(shed_calls(&b, mark), want);
     }
     assert!(kinds(&c, "orchestrator-sleep").is_empty());
     assert_eq!(system_rows(&c).len(), 2, "{:?}", system_rows(&c));
@@ -389,9 +401,10 @@ fn a_message_to_an_asleep_thread_whose_session_is_hibernated_resumes_it_with_no_
     b.set("orchestrator-t1", |t| t["reported"] = json!({"state": "hibernated"}));
     asleep(&c);
     let f = acp(&["echo"]);
+    let mark = b.mark();
     let (code, out) = run(&at(&c, NOW + 120), &b.cli(&f), &["thread", "say", "t1", "still there?"]);
     assert_eq!(code, 0, "{out}");
-    assert_eq!(shed_calls(&f), ["shed send orchestrator-t1 [t1] owner: still there?"]);
+    assert_eq!(shed_calls(&b, mark), ["send orchestrator-t1 [t1] owner: still there?"]);
     let starts = kinds(&c, "orchestrator-start");
     assert_eq!(starts.len(), 2);
     assert_eq!(*starts[1].val("resumed"), json!(true));
@@ -404,11 +417,13 @@ fn an_exited_same_name_session_is_replaced_and_the_replacement_is_logged() {
     assert_eq!(run(&c, &b.cli(&acp(&["env"])), &["thread", "say", "t1", "hello"]).0, 0);
     b.exit("orchestrator-t1");
     let f = acp(&["echo"]);
+    let mark = b.mark();
     let (code, out) = run(&at(&c, NOW + 120), &b.cli(&f), &["thread", "say", "t1", "again"]);
     assert_eq!(code, 0, "{out}");
     assert!(b.called("rm", "orchestrator-t1"), "{:?}", b.methods());
-    let calls = shed_calls(&f);
-    assert!(calls[0].starts_with("shed run --acp claude-acp"), "{calls:?}");
+    let calls = shed_calls(&b, mark);
+    assert!(calls[0].starts_with("run orchestrator-t1 in "), "{calls:?}");
+    assert_eq!(b.started()["acp"], "claude-acp");
     let starts = kinds(&c, "orchestrator-start");
     assert_eq!(starts[1].str("replaced"), Some("exited"));
 }

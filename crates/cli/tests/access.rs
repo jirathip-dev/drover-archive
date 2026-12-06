@@ -95,35 +95,41 @@ fn mcp_allowlist_is_the_only_mcp_and_prod_is_refused() {
     );
     assert_eq!(code, 0, "{out}");
     let p: Value = serde_json::from_str(&out).unwrap();
-    let start = &p["commands"][4];
+    let start = &p["shed"][0];
     assert_eq!(
-        (start[0].as_str(), start[1].as_str(), start[2].as_str()),
-        (Some("shed"), Some("run"), Some("--acp")),
+        (&start["call"], &start["params"]["acp"]),
+        (&serde_json::json!("run"), &serde_json::json!("claude-acp")),
         "{start}"
     );
-    let words: Vec<&str> = start.as_array().unwrap().iter().filter_map(Value::as_str).collect();
-    let file = c.worktrees.join("sendmeter/issue-12/.mcp.lane.json");
-    let at = words.iter().position(|w| *w == "--mcp").expect("no --mcp");
-    assert_eq!(words[at + 1], file.to_str().unwrap(), "{start}");
-    let meta = words[words.iter().position(|w| *w == "--meta").unwrap() + 1];
-    assert!(meta.contains("\"strictMcpConfig\":true"), "{meta}");
+    let names: Vec<&Value> = start["params"]["mcp_servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| &s["name"])
+        .collect();
+    assert_eq!(names, ["supabase-dev"], "{start}");
+    assert_eq!(
+        start["params"]["meta"]["claudeCode"]["options"]["strictMcpConfig"], true,
+        "{start}"
+    );
 
     assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
     spawn(&c, &sh, 12);
-    let lane: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let lane = &sh.started()["mcp_servers"];
     let names: Vec<&Value> = lane.as_array().unwrap().iter().map(|s| &s["name"]).collect();
     assert_eq!(names, ["supabase-dev"], "{lane}");
     assert_eq!(lane[0]["args"][0], "dev");
+    assert!(
+        !c.worktrees.join("sendmeter/issue-12/.mcp.lane.json").exists(),
+        "no MCP file"
+    );
 
     let d2 = tmpdir("mcp-none");
     let c2 = ctx(&d2, &config(&d2, ""));
     let sh2 = FakeShed::attached(&c2);
     assert_eq!(run(&c2, &Fake::default(), &["profiles", "sync"]).0, 0);
     spawn(&c2, &sh2, 12);
-    let lane: Value =
-        serde_json::from_str(&std::fs::read_to_string(c2.worktrees.join("sendmeter/issue-12/.mcp.lane.json")).unwrap())
-            .unwrap();
-    assert_eq!(lane, serde_json::json!([]));
+    assert!(sh2.started().get("mcp_servers").is_none(), "none: {}", sh2.started());
 
     for bad in ["supabase-prod", "Supabase-PROD-ro"] {
         let c = ctx(&d, &config(&d, &format!("mcp = [\"supabase-dev\", \"{bad}\"]")));

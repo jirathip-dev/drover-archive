@@ -3,8 +3,7 @@ use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 
-/// A lane's outbox in its worktree: drover's own file, never wip.
-pub const FILE: &str = ".drover/outbox.jsonl";
+pub(crate) const FILE: &str = ".drover/outbox.jsonl";
 /// How many outbox lines the main host has delivered: drover's own file, never wip.
 pub const ACKED: &str = ".drover/outbox.acked";
 
