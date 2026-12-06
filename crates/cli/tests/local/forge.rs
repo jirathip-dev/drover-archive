@@ -354,6 +354,24 @@ fn green(w: &World, head: &str) {
     assert_eq!(db.execute(q, [head]).unwrap(), 1);
 }
 
+fn squash_on_staging(w: &World, subject: &str) -> String {
+    g(&w.work, &["checkout", "-q", "-B", "staging", "origin/staging"]);
+    g(&w.work, &["merge", "-q", "--squash", "issue-2300"]);
+    g(&w.work, &["commit", "-qm", subject]);
+    g(&w.work, &["push", "-q", "origin", "staging"]);
+    g(&w.forge, &["rev-parse", "staging"])
+}
+
+fn assert_landed(w: &World, r: &dyn Runner, tip: &str) {
+    let pr = forge_of(w, r).get(2301).unwrap().unwrap();
+    assert_eq!((pr.state.as_str(), pr.merge_sha.as_deref()), ("MERGED", Some(tip)));
+    let issue = drover::tracker::local::LocalTracker::new(&w.c, "sendmeter", 2300)
+        .get(2300)
+        .unwrap()
+        .unwrap();
+    assert_eq!(issue.state, "CLOSED");
+}
+
 #[test]
 fn merge_lands_the_commit_in_integration_and_closes_the_issue() {
     let w = world("forge-merge", "staging");
@@ -382,16 +400,7 @@ fn merge_lands_the_commit_in_integration_and_closes_the_issue() {
     );
     assert!(out.contains(&format!("PR #2301 → `staging` @ `{tip}`")), "{out}");
 
-    let pr = forge_of(&w, &r).get(2301).unwrap().unwrap();
-    assert_eq!(
-        (pr.state.as_str(), pr.merge_sha.as_deref()),
-        ("MERGED", Some(tip.as_str()))
-    );
-    let issue = drover::tracker::local::LocalTracker::new(&w.c, "sendmeter", 2300)
-        .get(2300)
-        .unwrap()
-        .unwrap();
-    assert_eq!(issue.state, "CLOSED");
+    assert_landed(&w, &r, &tip);
     let ev = drover::events::read(&w.c.state).unwrap();
     let merged = ev.iter().find(|e| e.is("merged", "sendmeter", 2300)).unwrap();
     assert_eq!(merged.str("merge_sha"), Some(tip.as_str()));
@@ -488,11 +497,7 @@ fn a_merge_retried_after_its_push_finishes_without_a_second_commit() {
     let head = issue_pushed(&w, &r, ("meter.txt", "one\nTWO\nthree\n"));
     assert_eq!(open(&w, &r, "2300").0, 0);
     let before = g(&w.forge, &["rev-parse", "staging"]);
-    g(&w.work, &["checkout", "-q", "-B", "staging", "origin/staging"]);
-    g(&w.work, &["merge", "-q", "--squash", "issue-2300"]);
-    g(&w.work, &["commit", "-qm", "Meter it (#2301)"]);
-    g(&w.work, &["push", "-q", "origin", "staging"]);
-    let tip = g(&w.forge, &["rev-parse", "staging"]);
+    let tip = squash_on_staging(&w, "Meter it (#2301)");
     assert_eq!(g(&w.forge, &["rev-parse", "staging^"]), before);
     let tracker = drover::tracker::local::LocalTracker::new(&w.c, "sendmeter", 2300);
     let f = forge_of(&w, &r);
@@ -793,4 +798,90 @@ fn an_unset_merge_label_is_none_on_a_local_forge_so_waiting_names_no_label() {
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("PASS"), "{out}");
     assert!(!out.contains("label"), "{out}");
+}
+
+#[test]
+fn a_merge_intent_naming_a_pr_the_local_forge_never_had_does_not_fail_the_merge() {
+    let w = world("forge-precutover", "staging");
+    let fake = Fake::default();
+    let r = Git(&fake);
+    let head = issue_pushed(&w, &r, ("meter.txt", "one\nTWO\nthree\n"));
+    let tip = squash_on_staging(&w, "Meter it (#2300) (#536)");
+    assert_eq!(open(&w, &r, "2300").0, 0);
+    merge_ready(&w, &r, &head);
+    assert!(forge_of(&w, &r).get(536).unwrap().is_none());
+    let old = json!({"action_id": format!("sendmeter#2300:merge@{head}"), "step": "merge", "pr": "536",
+        "head": head, "fast": false, "host": "elsewhere", "pid": 1});
+    append(
+        &w.c.state,
+        &Event::new(w.c.now - 86_400, "sendmeter", Some(2300), "intent", old),
+    )
+    .unwrap();
+
+    let (code, out) = run(&w.c, &r, &["merge", "sendmeter", "2300"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("no pull requests found"), "{out}");
+    assert_eq!(g(&w.forge, &["rev-parse", "staging"]), tip, "no second commit");
+    assert_landed(&w, &r, &tip);
+    assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
+}
+
+struct SquashConflict<'a>(Git<'a>);
+
+impl Runner for SquashConflict<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
+        self.run_in(prog, args, "")
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
+        if prog == "git" && args.iter().any(|a| a == "--squash") {
+            self.0 .0.calls.borrow_mut().push(format!("git {}", args.join(" ")));
+            return Ok(Out {
+                code: 1,
+                stdout: "CONFLICT (content): Merge conflict in meter.txt\n".into(),
+                stderr: "Squash commit -- not updating HEAD\nAutomatic merge failed\n".into(),
+            });
+        }
+        self.0.run_in(prog, args, input)
+    }
+    fn sleep(&self, secs: u64) {
+        self.0.sleep(secs);
+    }
+}
+
+#[test]
+fn a_squash_conflict_in_merge_marks_the_pr_conflicting_and_drive_starts_the_update_round() {
+    let w = world("forge-squash-conflict", "staging");
+    let _shed = FakeShed::attached(&w.c);
+    let fake = Fake::default().pressure("1");
+    let head = issue_pushed(&w, &Git(&fake), ("meter.txt", "one\nTWO\nthree\n"));
+    assert_eq!(open(&w, &Git(&fake), "2300").0, 0);
+    merge_ready(&w, &Git(&fake), &head);
+    let r = SquashConflict(Git(&fake));
+    assert_eq!(
+        forge_of(&w, &r).pr_view("2301", "mergeable").unwrap()["mergeable"],
+        "MERGEABLE"
+    );
+    let before = g(&w.forge, &["rev-parse", "staging"]);
+
+    let n = drover::events::read(&w.c.state).unwrap().len();
+    let (_, out) = run_only(&w.c, &r, &["drive", "sendmeter"]);
+    assert_eq!(g(&w.forge, &["rev-parse", "staging"]), before, "never merged");
+    let pr = forge_of(&w, &r).get(2301).unwrap().unwrap();
+    assert_eq!(
+        (pr.state.as_str(), pr.mergeable.as_deref()),
+        ("OPEN", Some("CONFLICTING")),
+        "{out}"
+    );
+    let ev = drover::events::read(&w.c.state).unwrap().to_vec().split_off(n);
+    let step = |s: &str| {
+        ev.iter()
+            .find(|e| e.is("driven", "sendmeter", 2300) && e.str("step") == Some(s))
+    };
+    assert_eq!(
+        step("merge").and_then(|e| e.str("code")),
+        Some("NOT_MERGEABLE"),
+        "{out}"
+    );
+    assert!(step("conflict").is_some(), "{out}");
+    assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
 }

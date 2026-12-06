@@ -1054,6 +1054,12 @@ fn lane_files(
 pub const LANE_FILE: &str = "LANE_FILE";
 
 fn landed(ctx: &Ctx, r: &dyn Runner, f: &Fleet, num: &str) -> Result<bool> {
+    if f.forge_dir().is_some() {
+        let local = crate::forge::local::LocalForge::new(ctx, r, f);
+        if num.parse().ok().map(|n| local.get(n)).transpose()?.flatten().is_none() {
+            return Ok(false);
+        }
+    }
     Ok(f.forge(ctx, r).pr_view(num, "state")?.at("state") == "MERGED")
 }
 
