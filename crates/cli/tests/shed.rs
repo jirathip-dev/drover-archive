@@ -1561,7 +1561,7 @@ fn an_impl_round_moves_a_verify_lanes_worktree_without_snapshotting_its_home_pat
     let verify = "[fleet.sendmeter.role.verify]\nharness = \"claude\"\nprofile = \"fleet-verify\"\n";
     std::fs::write(&c.config, format!("{cfg}\n{verify}")).unwrap();
     assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
-    std::fs::write(old.join("transcript.txt"), "/home/me/e2e\n").unwrap();
+    std::fs::write(old.join("transcript.txt"), "/home/alice/e2e\n").unwrap();
     let sp = json!({"role": "verify", "agent": "sendmeter-verify-12-r1", "harness": "claude", "pane": "w3:p1",
         "workspace": "w3", "worktree": old, "branch": "issue-12"});
     let e = Event::new(c.now - 300, "sendmeter", Some(12), "spawn", sp);

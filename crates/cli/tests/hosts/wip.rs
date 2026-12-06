@@ -170,7 +170,7 @@ fn a_host_name_in_a_product_file_is_still_refused_public_leak() {
 
 #[test]
 fn an_impl_lanes_untracked_file_with_a_home_path_is_still_refused_public_leak() {
-    let (code, out, files, bazzite) = superseded("hosts-wip-home", Some(("e2e-dir.txt", "/home/me/e2e\n")));
+    let (code, out, files, bazzite) = superseded("hosts-wip-home", Some(("e2e-dir.txt", "/home/alice/e2e\n")));
     assert_eq!(code, 3, "{out}");
     assert!(
         out.contains("REFUSED PUBLIC_LEAK") && out.contains("e2e-dir.txt:1 has a home-path"),
@@ -183,7 +183,7 @@ fn an_impl_lanes_untracked_file_with_a_home_path_is_still_refused_public_leak() 
 #[test]
 fn a_new_verify_round_starts_though_the_last_verify_lanes_scratch_has_a_home_path() {
     let args = ["spawn", "sendmeter", "12", "verify", "--supersede"];
-    let scratch = Some(("transcript.txt", "/home/me/e2e\n"));
+    let scratch = Some(("transcript.txt", "/home/alice/e2e\n"));
     let (code, out, files, bazzite) = on_bazzite("hosts-wip-verify", ("verify", VERIFY_R1), scratch, &args);
     assert_eq!(code, 0, "{out}");
     assert!(!out.contains("PUBLIC_LEAK"), "{out}");
@@ -194,7 +194,7 @@ fn a_new_verify_round_starts_though_the_last_verify_lanes_scratch_has_a_home_pat
 #[test]
 fn killing_a_verify_lane_with_home_path_scratch_pushes_nothing() {
     let args = ["kill", VERIFY_R1, "--yes"];
-    let scratch = Some(("transcript.txt", "/home/me/e2e\n"));
+    let scratch = Some(("transcript.txt", "/home/alice/e2e\n"));
     let (code, out, files, bazzite) = on_bazzite("hosts-wip-kill-verify", ("verify", VERIFY_R1), scratch, &args);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains(&format!("killed {VERIFY_R1}\n")), "{out}");
@@ -205,7 +205,7 @@ fn killing_a_verify_lane_with_home_path_scratch_pushes_nothing() {
 #[test]
 fn killing_an_impl_lane_with_a_home_path_is_still_refused_public_leak() {
     let args = ["kill", IMPL, "--yes"];
-    let scratch = Some(("e2e-dir.txt", "/home/me/e2e\n"));
+    let scratch = Some(("e2e-dir.txt", "/home/alice/e2e\n"));
     let (code, out, files, bazzite) = on_bazzite("hosts-wip-kill-impl", ("impl", IMPL), scratch, &args);
     assert_eq!(code, 3, "{out}");
     assert!(
@@ -243,7 +243,7 @@ fn a_placeholder_home_in_new_text_is_pushed() {
 
 #[test]
 fn an_untracked_copy_of_an_integration_file_with_a_real_home_is_pushed() {
-    let f = ("e2e-dir.txt", "/home/me/e2e\n");
+    let f = ("e2e-dir.txt", "/home/alice/e2e\n");
     let args = ["spawn", "sendmeter", "12", "impl", "--supersede"];
     let (code, out, files, _) = on_integration("hosts-wip-public", ("impl", IMPL), (Some(f), Some(f)), &args);
     assert_eq!(code, 0, "{out}");
@@ -254,7 +254,7 @@ fn an_untracked_copy_of_an_integration_file_with_a_real_home_is_pushed() {
 #[test]
 fn an_integration_file_with_one_changed_real_home_line_is_still_refused_public_leak() {
     let public = ("e2e-dir.txt", "x\n/home/user/project\n");
-    let changed = ("e2e-dir.txt", "x\n/home/me/e2e\n");
+    let changed = ("e2e-dir.txt", "x\n/home/alice/e2e\n");
     let args = ["spawn", "sendmeter", "12", "impl", "--supersede"];
     let (code, out, files, bazzite) = on_integration(
         "hosts-wip-public-changed",

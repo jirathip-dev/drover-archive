@@ -82,6 +82,29 @@ fn a_lanes_gh_text_with_a_home_path_is_refused_by_pattern_never_by_value() {
 }
 
 #[test]
+fn a_placeholder_home_passes_but_a_real_or_the_running_users_home_is_a_hit() {
+    let d = dir("hygiene-placeholder");
+    let gh = |d: &Path, path: &str| bash(d, "open", &format!("gh issue create --title t --body 'see {path}/x'"));
+    for path in ["/home/me/project", "/home/user/project", "/Users/me/project"] {
+        let out = gh(&d, path);
+        assert!(!out.contains("PUBLIC_LEAK"), "{path}: {out}");
+    }
+    let out = gh(&d, "/home/alice/project");
+    assert!(
+        out.contains("REFUSED PUBLIC_LEAK") && out.contains("home-path"),
+        "{out}"
+    );
+    let own = d.join("me");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("fleet.toml"), fleets()).unwrap();
+    let out = gh(&own, "/home/me/project");
+    assert!(
+        out.contains("REFUSED PUBLIC_LEAK") && out.contains("home-path"),
+        "the running user's own home: {out}"
+    );
+}
+
+#[test]
 fn a_private_name_is_refused_by_its_list_index_and_hosts_by_kind() {
     let d = dir("hygiene-names");
     let out = bash(

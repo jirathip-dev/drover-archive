@@ -81,7 +81,10 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
     super::cache::trim(ctx, cfg, r, out, false).ok();
     let scratch = super::scratch(ctx, &run);
     super::sweep(ctx, r, &home, &run, &dead);
-    let checkout = git::worktree_add_detached(r, &home, &scratch, &run.sha);
+    let checkout = git::worktree_add_detached(r, &home, &scratch, &run.sha).or_else(|_| {
+        super::drop_checkout(r, &home, &scratch);
+        git::worktree_add_detached(r, &home, &scratch, &run.sha)
+    });
     let end = match checkout {
         Err(e) => {
             let why = format!("checkout of {:.7} failed: {e:#}", run.sha);
@@ -207,10 +210,23 @@ fn each(
                 s.spec.needs.join(", ")
             )));
         };
+        if !complete(r, dir, &run.sha) {
+            return Ok(End::Again(gone(run, &s.name)));
+        }
         if !runs::step(ctx, run, s.idx, "running", None)? {
             return Ok(End::Stopped(s.idx, "error", "its run was replaced".into()));
         }
         let Ran(state, why, code) = exec(ctx, cfg, r, f, (run, s), (dir, &name, machine.as_deref()))?;
+        let (state, why) = if state != "success" && !complete(r, dir, &run.sha) {
+            let why = gone(run, &s.name);
+            append(
+                Path::new(&s.log_path),
+                &format!("# drover {}: error ({why})", what(run, &s.name)),
+            )?;
+            ("queued", why)
+        } else {
+            (state, why)
+        };
         if state == "queued" {
             runs::step(ctx, run, s.idx, "queued", None)?;
             return Ok(End::Again(why));
@@ -231,6 +247,14 @@ fn each(
         }
     }
     Ok(End::Done)
+}
+
+fn complete(r: &dyn Runner, dir: &Path, sha: &str) -> bool {
+    dir.join(".git").exists() && git::rev_parse(r, dir, "HEAD").is_ok_and(|h| h.as_str().eq_ignore_ascii_case(sha))
+}
+
+fn gone(run: &Run, step: &str) -> String {
+    format!("checkout of {:.7} gone under step {step}: run again", run.sha)
 }
 
 fn no_secrets(ctx: &Ctx, r: &dyn Runner, f: &Fleet, home: &Path, (run, s): (&Run, &StepRun)) -> Result<Option<End>> {

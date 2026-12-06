@@ -216,6 +216,12 @@ fn gate_sh(exe: &str, held: Option<u64>, id: &str, base: &str) -> String {
     )
 }
 
+fn missing(log: &Path) -> Ended {
+    let why = crate::gatekeeper::unwrapped();
+    note(log, &format!("# {why}"));
+    ("error", why, None)
+}
+
 pub(crate) fn ci(
     ctx: &Ctx,
     cfg: &Config,
@@ -224,10 +230,13 @@ pub(crate) fn ci(
     (run, s): (&Run, &StepRun),
     dir: &Path,
 ) -> Option<Ended> {
-    if run.pipeline != CHECK || s.spec.run != DEFAULT || !crate::gatekeeper::wrapped(dir) {
+    if run.pipeline != CHECK || s.spec.run != DEFAULT {
         return None;
     }
     let log = Path::new(&s.log_path);
+    if !crate::gatekeeper::wrapped(dir) {
+        return Some(missing(log));
+    }
     let (base, gates) = match plan(ctx, r, f, &run.sha, dir, log) {
         Ok(p) => p,
         Err(e) => return Some(e),
@@ -239,13 +248,17 @@ pub(crate) fn ci(
         let sh = gate_sh(&ctx.exe, s.spec.heavy.then_some(wait), &g.id, &base);
         let held = if s.spec.heavy { wait.saturating_mul(60) } else { 0 };
         let limit = Duration::from_secs(g.budget.saturating_add(held));
-        let (start, l) = (crate::now(), r.limits());
+        let start = crate::now();
         let until = Until {
-            stop: &|| crate::gate_clock::spent(l, start, g.budget, &waits),
+            stop: &|| crate::gate_clock::spent(start, g.budget, &waits),
             env: Some((WAITS, &waits)),
         };
         let args = argv(&["-c", &sh, &dir.to_string_lossy(), &s.log_path, &run.sha]);
         let o = r.run_until("sh", &args, &names, limit, &until);
+        if s.spec.heavy {
+            let n = crate::gate_clock::waited(start, &waits);
+            note(log, &format!("# gate {}: waited {n} s for a heavy slot", g.id));
+        }
         std::fs::remove_file(&waits).ok();
         match o {
             Ok(o) if o.code == 0 => {}
