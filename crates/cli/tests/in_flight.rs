@@ -290,3 +290,32 @@ fn a_restart_of_an_issue_holding_no_slot_is_refused_at_a_full_cap_and_force_logs
     assert_eq!(o.len(), 1, "{out}");
     assert_eq!(o[0].str("code"), Some("IN_FLIGHT_CAP"));
 }
+
+#[test]
+fn an_extended_issue_with_an_open_pr_starts_its_review_at_a_full_cap() {
+    let c = setup("inflight-extend", "max_in_flight = 2", &["3", "2"]);
+    building(&c, 1..=2);
+    let sha = |p: &str| p.repeat(40);
+    ev(
+        &c,
+        2,
+        "verdict",
+        json!({"verdict": "FAIL", "sha": sha("1"), "body": "FAIL"}),
+    );
+    ev(&c, 2, "pushed", json!({"sha": sha("2"), "via": "pr"}));
+    ev(
+        &c,
+        2,
+        "needs-human",
+        json!({"code": "LANE_BLOCKED", "reason": "lane blocked"}),
+    );
+    open_pr(&c, 2);
+    let (code, out) = run(&c, &fake(NONE), &["extend", "sendmeter", "2"]);
+    assert_eq!(code, 0, "{out}");
+    let out = drive(&c, &fake(&working(&c, &[1])));
+    assert!(!out.contains("sendmeter #2 start: REFUSED"), "{out}");
+    assert!(out.contains("sendmeter #3 start: REFUSED IN_FLIGHT_CAP"), "{out}");
+    let spawns = logged(&c, "spawn");
+    let last = spawns.last().unwrap();
+    assert_eq!((last.issue, last.str("role")), (Some(2), Some("rev")), "{out}");
+}

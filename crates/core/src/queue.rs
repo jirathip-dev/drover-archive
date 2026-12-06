@@ -488,7 +488,7 @@ pub(crate) fn flying(ctx: &crate::Ctx, events: &[Event], st: &States, fleet: &st
         match crate::gh::cached_pr(ctx, fleet, s.issue).at("state").as_str() {
             Some("MERGED" | "CLOSED") => false,
             Some("OPEN") => true,
-            _ => occupies(events, st, s),
+            _ => occupies(events, st, s) || crate::pending::unreviewed(events, fleet, s.issue),
         }
     };
     st.values().filter(flies).map(|s| s.issue).collect()

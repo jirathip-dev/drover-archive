@@ -93,6 +93,12 @@ pub fn requeued(events: &[Event], fleet: &str, n: u64) -> bool {
     since(events, fleet, n).is_some()
 }
 
+pub(crate) fn unreviewed(events: &[Event], fleet: &str, n: u64) -> bool {
+    let all = crate::events::of_issue(events, fleet, n);
+    let head = all.iter().rfind(|e| e.kind == "pushed").and_then(|e| e.str("sha"));
+    head.is_some_and(|h| !all.iter().any(|e| e.kind == "verdict" && e.str("sha") == Some(h)))
+}
+
 /// Its Queue row: `extended · waiting: <gate>`, the fleet's pause or drive's last refused start; `extended · starting` before any.
 pub fn waits(events: &[Event], fleet: &str, n: u64, paused: bool) -> Option<String> {
     let rest = since(events, fleet, n)?;
