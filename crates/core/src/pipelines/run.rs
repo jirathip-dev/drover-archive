@@ -81,6 +81,29 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
     report(ctx, cfg, (r, out), &run, (&host, me), end)
 }
 
+pub(super) fn now(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    f: &Fleet,
+    run: &Run,
+    co: &Checkout,
+) -> Result<()> {
+    let (host, me) = (run.host.clone().unwrap_or_default(), run.pid);
+    let steps = runs::steps(ctx, run.id)?;
+    let (state, why) = match each(ctx, cfg, r, out, f, (run, &steps), (co, &co.dir, &host, me))? {
+        End::Done => ("success", last_why(ctx, run)),
+        End::Stopped(_, state, why) => (state, why),
+        End::Infra(place, why) => {
+            super::alerts::down(ctx, cfg, &place, run, &format!("an infra try ({why})"))?;
+            ("cancelled", format!("infra: {why}"))
+        }
+        End::Again(why) | End::Waits(why) => ("cancelled", why),
+    };
+    runs::finish(ctx, run, (&host, me), state, &why).map(drop)
+}
+
 fn report(
     ctx: &Ctx,
     cfg: &Config,
@@ -209,6 +232,9 @@ fn write_log(s: &StepRun, text: &str) -> Result<()> {
 }
 
 fn append(log: &Path, line: &str) -> Result<()> {
+    if let Some(d) = log.parent() {
+        std::fs::create_dir_all(d)?;
+    }
     let mut l = std::fs::File::options().create(true).append(true).open(log)?;
     Ok(writeln!(l, "{line}")?)
 }
@@ -276,11 +302,10 @@ fn skip(ctx: &Ctx, run: &Run, steps: &[StepRun], from: u32, why: &str) -> Result
 }
 
 pub(super) fn skipped(run: &Run, s: &StepRun, why: &str) -> Result<()> {
-    let log = Path::new(&s.log_path);
-    if let Some(d) = log.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    append(log, &format!("# drover {}: skipped ({why})", what(run, &s.name)))
+    append(
+        Path::new(&s.log_path),
+        &format!("# drover {}: skipped ({why})", what(run, &s.name)),
+    )
 }
 
 fn base_tree(r: &dyn Runner, home: &Path, run: &Run) -> String {

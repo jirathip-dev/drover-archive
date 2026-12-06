@@ -1,14 +1,17 @@
 use crate::config::{Check, Config, Fleet};
 use crate::drive::Lock;
-use crate::events::{emit, fold, working, Event, Json};
+use crate::events::{emit, fold, Event, Json};
 use crate::gate::{refuse, Refusal};
 use crate::overlap::git;
+use crate::pipelines::plan;
+use crate::pipelines::spec::On;
+use crate::pipelines::{Verdict, Want};
 use crate::runner::Runner;
 use crate::Ctx;
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A PR that passed every merge gate at `head`: what `gate::eligible` returns.
 #[derive(Clone)]
@@ -37,6 +40,53 @@ struct Stack {
 enum Checked {
     Green(Option<String>),
     Culprit { at: usize, check: Check, output: String },
+    Down(String),
+}
+
+pub(crate) enum Premerge {
+    Green,
+    Red(Check, String),
+    Down(String),
+}
+
+pub(crate) fn premerge(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    fleet: &str,
+    (dir, base): (&Path, &str),
+    (commit, tree): (&str, &str),
+) -> Result<Premerge> {
+    let f = cfg.fleet(fleet)?;
+    let plan = plan::premerge(f, || {
+        git(r, dir, &["diff", "--name-only", base, "HEAD"]).unwrap_or_default()
+    });
+    let w = Want {
+        fleet,
+        sha: commit,
+        tree,
+        trigger: On::Merge,
+        at_ref: &f.integration,
+        plan: &plan,
+    };
+    Ok(match crate::pipelines::run_now(ctx, cfg, r, out, &w, dir)? {
+        None | Some((_, Verdict::Green { .. })) => Premerge::Green,
+        Some((run, Verdict::Pending { .. })) => Premerge::Down(run.why),
+        Some((run, Verdict::Red(_))) => {
+            let (name, output) = crate::pipelines::reds(ctx, &run)?
+                .into_iter()
+                .next()
+                .unwrap_or_default();
+            let all = crate::gate::premerge_checks(f);
+            let c = all.into_iter().find(|c| c.name == name).unwrap_or(Check {
+                run: name.clone(),
+                name,
+                ..Check::default()
+            });
+            Premerge::Red(c, output)
+        }
+    })
 }
 
 fn serial(events: &[Event], f: &Fleet, fleet: &str, n: u64) -> Option<String> {
@@ -125,9 +175,10 @@ pub(crate) fn run(
         };
         let id = s.layers.last().map(|l| l.tree.clone()).unwrap_or_default();
         let t = crate::clock::instant();
-        let checked = check(ctx, cfg, r, (fleet, lock, &id), &s, &checks)?;
+        let checked = check(ctx, cfg, r, out, (fleet, lock, &id), &s)?;
         let secs = t.elapsed().as_secs();
         let (k, culprit, outcome) = match checked {
+            Checked::Down(why) => return Ok(Err(refuse("CHECKS_DOWN", format!("premerge at {id:.7}: {why}")))),
             Checked::Green(flaky) => {
                 crate::lesson::record(ctx, r, &s.wt, (fleet, s.layers.first().map_or(0, |l| l.member.issue)))?;
                 if tip()? != s.base {
@@ -239,46 +290,50 @@ fn check(
     ctx: &Ctx,
     cfg: &Config,
     r: &dyn Runner,
+    out: &mut dyn Write,
     (fleet, lock, id): (&str, &Lock, &str),
     s: &Stack,
-    checks: &[Check],
 ) -> Result<Checked> {
-    let (n, heavy, events) = (
-        s.layers.len(),
-        crate::heavy::Heavy::at(cfg, cfg.fleet(fleet)?, None),
-        working(&ctx.state)?,
-    );
-    let green = |t: &str| {
-        (events.iter()).any(|e| e.kind == "batch-checked" && e.str("tree") == Some(t) && e.val("green") == &json!(true))
-    };
-    let run = |k: usize| -> Result<Option<(Check, String)>> {
-        let Some(l) = s.layers.get(k.saturating_sub(1)).filter(|l| n < 2 || !green(&l.tree)) else {
-            return Ok(None);
+    let n = s.layers.len();
+    let mut run = |k: usize| -> Result<Premerge> {
+        let Some(l) = s.layers.get(k.saturating_sub(1)) else {
+            return Ok(Premerge::Green);
         };
         if n > 1 {
             git(r, &s.wt, &["reset", "-q", "--hard", &l.commit])?;
         }
         lock.renew(ctx, crate::gate_clock::lease_secs(cfg));
         let t = crate::clock::instant();
-        let fail = crate::gate::run_checks(r, (&heavy, &ctx.exe), &s.wt, &s.base, checks).map(|(c, o)| (c.clone(), o));
-        let name = fail.as_ref().map(|f| f.0.name.clone());
-        let d = json!({"batch": id, "tree": l.tree, "upto": k, "green": fail.is_none(), "secs": t.elapsed().as_secs(), "check": name});
+        let got = premerge(ctx, cfg, r, out, fleet, (&s.wt, &s.base), (&l.commit, &l.tree))?;
+        let (green, name) = match &got {
+            Premerge::Red(c, _) => (false, Some(c.name.clone())),
+            _ => (true, None),
+        };
+        let d = json!({"batch": id, "tree": l.tree, "upto": k, "green": green, "secs": t.elapsed().as_secs(), "check": name});
         log(ctx, cfg, (fleet, n), "batch-checked", d)?;
-        Ok(fail)
+        Ok(got)
     };
-    let Some(first) = run(n)? else {
-        return Ok(Checked::Green(None));
+    let first = match run(n)? {
+        Premerge::Green => return Ok(Checked::Green(None)),
+        Premerge::Down(why) => return Ok(Checked::Down(why)),
+        Premerge::Red(c, o) => (c, o),
     };
-    let red = if n < 2 { Some(first.clone()) } else { run(n)? };
-    let Some(mut red) = red else {
-        return Ok(Checked::Green(Some(first.0.name)));
+    let mut red = match if n < 2 {
+        Premerge::Red(first.0.clone(), first.1)
+    } else {
+        run(n)?
+    } {
+        Premerge::Green => return Ok(Checked::Green(Some(first.0.name))),
+        Premerge::Down(why) => return Ok(Checked::Down(why)),
+        Premerge::Red(c, o) => (c, o),
     };
     let (mut lo, mut hi) = (0, n);
     while hi - lo > 1 {
         let mid = lo + (hi - lo) / 2;
         match run(mid)? {
-            Some(f) => (hi, red) = (mid, f),
-            None => lo = mid,
+            Premerge::Red(c, o) => (hi, red) = (mid, (c, o)),
+            Premerge::Green => lo = mid,
+            Premerge::Down(why) => return Ok(Checked::Down(why)),
         }
     }
     Ok(Checked::Culprit {

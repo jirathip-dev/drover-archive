@@ -1815,12 +1815,9 @@ fn auto_update_rechecks_premerge_before_its_push() {
             json!({"verdict": "PASS", "sha": head, "body": "PASS"}),
         );
         let wt = c.state.with_file_name("update-sendmeter");
-        let check = format!(
-            "sh -c renice -n 19 -p $$ >/dev/null 2>&1; cd \"$0\" && make lint {}",
-            wt.display()
-        );
+        let check = format!("sh -c {STEP}");
         let push = format!("git -C {} push -q origin HEAD:issue-12", wt.display());
-        let r = fake(NONE)
+        let r = made_at(fake(NONE), &wt, (&sha("b2"), &sha("e3")))
             .once(&check, i32::from(fails), "lint: error: unused import\n")
             .once("git -C /tmp/does-not-matter/sendmeter merge-base --is-ancestor", 1, "")
             .reply("gh pr view issue-12", &pr(&head, "pending"))

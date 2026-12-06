@@ -248,6 +248,26 @@ pub fn queue(
     })
 }
 
+/// A run this process (`pid` on `host`) runs at once, outside the queue: it starts `running`, so no drive pass claims it.
+pub fn start(
+    ctx: &Ctx,
+    (fleet, pipeline): (&str, &str),
+    (trigger, sha, at_ref): (&str, &str, &str),
+    (tree, ord): (&str, &str),
+    (host, pid): (&str, u32),
+) -> Result<u64> {
+    let q = "INSERT INTO pipeline_runs (fleet, pipeline, trig, sha, at_ref, state, queued_at, started_at, host, pid, \
+        tree, ord) VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?6, ?7, ?8, ?9, ?10)";
+    let sha = sha.trim().to_lowercase();
+    db(ctx, |c| {
+        c.execute(
+            q,
+            params![fleet, pipeline, trigger, sha, at_ref, ctx.now, host, pid, tree, ord],
+        )?;
+        Ok(u64::try_from(c.last_insert_rowid())?)
+    })
+}
+
 /// Run `by` supersedes the older runs of its fleet, pipeline, trigger and line: the queued and held ones, the running and waiting ones too with `running`; them as they were, each with the steps it skipped.
 pub fn supersede(ctx: &Ctx, by: u64, running: bool) -> Result<Vec<(Run, Vec<StepRun>)>> {
     let states = if running {

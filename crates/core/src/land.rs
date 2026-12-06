@@ -409,7 +409,6 @@ pub fn auto_update(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write,
     let into = format!("origin/{}", f.integration);
     crate::clone::fetch_branches(ctx, r, &dir)?;
     let base = git(r, &dir, &["rev-parse", &into])?;
-    let heavy = crate::heavy::Heavy::at(cfg, f, None);
     let (p, mut seen) = (gh::cache_path(ctx, "update", fleet, 0), serde_json::Map::new());
     let old = crate::usage::load::<Value>(&p).unwrap_or_default();
     for (_, s) in prs {
@@ -433,13 +432,20 @@ pub fn auto_update(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write,
             crate::gate::scratch(r, &dir, &wt, &from)?;
             git(r, &wt, &["merge", "--no-edit", &into]).is_ok()
         };
-        let checks = if clean { crate::gate::premerge_checks(f) } else { vec![] };
-        let fail = crate::gate::run_checks(r, (&heavy, &ctx.exe), &wt, &into, &checks);
+        let got = if clean {
+            let o = git(r, &wt, &["rev-parse", "HEAD", "HEAD^{tree}"])?;
+            let (commit, tree) = o.split_once('\n').unwrap_or_default();
+            crate::batch::premerge(ctx, cfg, r, out, fleet, (&wt, &into), (commit.trim(), tree.trim()))?
+        } else {
+            crate::batch::Premerge::Green
+        };
         let res = if !clean {
             crate::drive::update_lane(ctx, cfg, r, out, &events, fleet, s.issue).map(drop)
-        } else if let Some((c, o)) = fail {
+        } else if let crate::batch::Premerge::Down(why) = got {
+            Ok(writeln!(out, "{fleet} #{n} not updated: premerge checks down ({why})")?)
+        } else if let crate::batch::Premerge::Red(c, o) = got {
             let at = format!("{from:.7} updated onto {into}");
-            let rf = crate::gate::premerge_failed(ctx, cfg, r, out, (fleet, s.issue), (&from, &at), (c, &o));
+            let rf = crate::gate::premerge_failed(ctx, cfg, r, out, (fleet, s.issue), (&from, &at), (&c, &o));
             rf.and_then(|rf| Ok(writeln!(out, "{fleet} #{n} {rf}")?))
         } else {
             git(r, &wt, &["rev-parse", "HEAD"]).and_then(|to| {

@@ -13,6 +13,8 @@ mod hook;
 mod mirror;
 #[path = "local/pipelines.rs"]
 mod pipelines;
+#[path = "local/premerge.rs"]
+mod premerge;
 #[path = "local/release.rs"]
 mod release;
 #[path = "local/results.rs"]

@@ -33,8 +33,9 @@ issue removed, retired keys' branches and items with no caller (`roles/prune.md`
 every = "30d"
 ```
 
-`integration` (#1785), off by default: `drover integration <fleet>` runs the fleet's `premerge` gate on the
-integration head, once per head. A red head files
+`integration` (#1785), off by default: `drover integration <fleet>` asks for the fleet's `premerge` parts on the
+integration head, once per head (#2458): a part that passed on that tree, as a merge's did, is reused, so the head a
+merge just made runs nothing. An infrastructure error checks the head again next time. A red head files
 `integration: <fleet> red at <sha>` with the failing tail and the PRs merged since the last green head; the next green
 head closes it. `drover waiting` and the board show the last check (sha, result, age). Hourly:
 

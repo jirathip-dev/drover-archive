@@ -168,7 +168,8 @@ fn fixture() -> (drover::Ctx, Boats, PathBuf) {
                       "b1": {"home": "/home/me", "probed": NOW, "seen": NOW, "up": true}});
     std::fs::write(c.state.parent().unwrap().join("hosts.json"), seen.to_string()).unwrap();
     assert_eq!(run_only(&c, &Fake::default(), &["queue", "sendmeter", "add", "2"]).0, 0);
-    let mut f = Fake::default()
+    let stack = c.state.with_file_name("premerge-sendmeter");
+    let mut f = made_at(Fake::default(), &stack, ("c1", &"e".repeat(40)))
         .reply("kill -0", "")
         .reply("ps -o etime=", "00:01\n")
         .pressure("1\n")

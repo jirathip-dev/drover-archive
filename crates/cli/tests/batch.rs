@@ -16,6 +16,16 @@ fn head(n: u64) -> String {
     format!("{n:0>40}")
 }
 
+fn tree(n: u64) -> String {
+    format!("{n:e>40}")
+}
+
+fn checked(b: &Batch, f: Fake, runs: &[u64]) -> Fake {
+    let verify = format!("git -C {} rev-parse --verify -q HEAD^{{tree}}", b.wt);
+    runs.iter()
+        .fold(f, |f, &n| f.once(&verify, 0, &tree(n)).once(&verify, 0, &tree(n)))
+}
+
 fn fleet(name: &str, extra: &str, ready: &[u64]) -> Batch {
     let d = tmpdir(name);
     let local = d.join("local");
@@ -33,7 +43,10 @@ fn fleet(name: &str, extra: &str, ready: &[u64]) -> Batch {
         let v = json!({"verdict": "PASS", "sha": head(n), "round": 1});
         append(&c.state, &Event::new(100 + ts, "sendmeter", Some(n), "verdict", v)).unwrap();
     }
-    let wt = d.join("state/premerge-sendmeter").to_string_lossy().to_string();
+    let wt = d.join("state/premerge-sendmeter");
+    std::fs::create_dir_all(&wt).unwrap();
+    std::fs::write(wt.join(".git"), "gitdir: x\n").unwrap();
+    let wt = wt.to_string_lossy().to_string();
     Batch { _d: d, c, local, wt }
 }
 
@@ -59,13 +72,13 @@ fn github(b: &Batch, ready: &[u64], tips: &[String]) -> Fake {
                 &json!({"mergeCommit": {"oid": format!("m{n}")}}).to_string(),
             )
             .reply(&format!("git -C {} merge --no-ff --no-edit {h}", b.wt), "")
-            .reply(&format!("git -C {} rev-parse m{n}^{{tree}}", b.local), &format!("t{n}"));
+            .reply(&format!("git -C {} rev-parse m{n}^{{tree}}", b.local), &tree(n));
     }
     for &n in ready {
         f = f.once(
             &format!("git -C {} rev-parse HEAD HEAD^{{tree}}", b.wt),
             0,
-            &format!("c{n}\nt{n}"),
+            &format!("c{n}\n{}", tree(n)),
         );
     }
     f.reply("gh issue", "").reply("git -C ", "")
@@ -127,7 +140,7 @@ fn state(c: &drover::Ctx, n: u64) -> String {
 fn a_green_batch_runs_the_gate_once_and_merges_each_pr_at_its_own_head() {
     let ready = [12, 15, 19];
     let b = fleet("batch-green", "batch_max = 4", &ready);
-    let r = github(&b, &ready, &tips(&ready, true)).reply("sh -c", "ok\n");
+    let r = checked(&b, github(&b, &ready, &tips(&ready, true)), &[19]).reply("sh -c", "ok\n");
     let (exit, out) = run(&b.c, &r, &["merge", "sendmeter", "12"]);
     assert_eq!(exit, 0, "{out}");
     assert_eq!(r.count("sh -c"), 1, "{:#?}", r.calls.borrow());
@@ -135,7 +148,7 @@ fn a_green_batch_runs_the_gate_once_and_merges_each_pr_at_its_own_head() {
     assert_eq!(merged(&b.c), [12, 15, 19]);
     let ev = read(&b.c.state).unwrap();
     let m: Vec<_> = ev.iter().filter(|e| e.kind == "merged").collect();
-    assert!(m.iter().all(|e| e.str("batch") == Some("t19")), "{m:?}");
+    assert!(m.iter().all(|e| e.str("batch") == Some(tree(19).as_str())), "{m:?}");
     assert!(m[0].val("premerge_secs").is_u64() && !m[1].data.contains_key("premerge_secs"));
     assert_eq!(landed(&b.c)["outcome"], "landed");
     assert_eq!(landed(&b.c)["landed"], json!([12, 15, 19]));
@@ -145,7 +158,7 @@ fn a_green_batch_runs_the_gate_once_and_merges_each_pr_at_its_own_head() {
 fn a_red_stack_green_on_its_retry_lands_whole_and_is_logged_flaky() {
     let ready = [12, 15, 19];
     let b = fleet("batch-flaky", "batch_max = 4", &ready);
-    let r = github(&b, &ready, &tips(&ready, true))
+    let r = checked(&b, github(&b, &ready, &tips(&ready, true)), &[19, 19])
         .once("sh -c", 1, "lint: error: timed out\n")
         .reply("sh -c", "ok\n");
     let (exit, out) = run(&b.c, &r, &["merge", "sendmeter", "12"]);
@@ -160,12 +173,16 @@ fn a_red_stack_green_on_its_retry_lands_whole_and_is_logged_flaky() {
 fn a_bisect_charges_the_one_culprit_among_eight_in_five_runs_and_lands_those_under_it() {
     let ready: Vec<u64> = (12..20).collect();
     let b = fleet("batch-bisect", "batch_max = 8", &ready);
-    let r = github(&b, &ready, &tips(&[12, 13, 14, 15, 16], false))
-        .once("sh -c", 1, "lint: error: unused import\n")
-        .once("sh -c", 1, "lint: error: unused import\n")
-        .once("sh -c", 0, "ok\n")
-        .once("sh -c", 1, "lint: error: unused import\n")
-        .once("sh -c", 0, "ok\n");
+    let r = checked(
+        &b,
+        github(&b, &ready, &tips(&[12, 13, 14, 15, 16], false)),
+        &[19, 19, 15, 17, 16],
+    )
+    .once("sh -c", 1, "lint: error: unused import\n")
+    .once("sh -c", 1, "lint: error: unused import\n")
+    .once("sh -c", 0, "ok\n")
+    .once("sh -c", 1, "lint: error: unused import\n")
+    .once("sh -c", 0, "ok\n");
     let (exit, out) = run(&b.c, &r, &["merge", "sendmeter", "12"]);
     assert_eq!(exit, 0, "{out}");
     assert_eq!(r.count("sh -c"), 5, "{:#?}", r.calls.borrow());
@@ -208,7 +225,7 @@ fn a_serial_pr_and_a_migration_pr_each_merge_alone() {
     )
     .unwrap();
     let files = format!("gh api repos/{REPO}/pulls/1919/files");
-    let r = github(&b, &ready, &[])
+    let r = checked(&b, github(&b, &ready, &[]), &[12, 15, 19])
         .reply(&files, "src/a.rs\n")
         .reply("sh -c", "ok\n");
     for n in [19, 12, 15] {
@@ -231,7 +248,7 @@ fn a_serial_pr_and_a_migration_pr_each_merge_alone() {
 fn a_rider_that_conflicts_is_left_ready_with_no_event() {
     let ready = [12, 15, 19];
     let b = fleet("batch-conflict", "batch_max = 4", &ready);
-    let r = github(&b, &[12, 19], &tips(&[12, 19], true))
+    let r = checked(&b, github(&b, &[12, 19], &tips(&[12, 19], true)), &[19])
         .once(&format!("git -C {} merge --no-ff --no-edit {}", b.wt, head(15)), 1, "CONFLICT")
         .reply(
             "gh pr view issue-15 ",
@@ -258,7 +275,7 @@ fn a_rider_that_conflicts_is_left_ready_with_no_event() {
 fn a_head_that_moved_stops_the_landing_and_the_rest_stay_ready() {
     let ready = [12, 15, 19];
     let b = fleet("batch-moved", "batch_max = 4", &ready);
-    let r = github(&b, &ready, &tips(&ready, true))
+    let r = checked(&b, github(&b, &ready, &tips(&ready, true)), &[19])
         .once(
             &format!("gh pr view 1915 -R {REPO} --json headRefOid,mergeable"),
             0,
@@ -280,7 +297,7 @@ fn a_head_that_moved_stops_the_landing_and_the_rest_stay_ready() {
 fn with_batch_max_unset_merge_logs_no_batch_event() {
     let ready = [12, 15];
     let b = fleet("batch-off", "", &ready);
-    let r = github(&b, &ready, &tips(&[12], true)).reply("sh -c", "ok\n");
+    let r = checked(&b, github(&b, &ready, &tips(&[12], true)), &[12]).reply("sh -c", "ok\n");
     let (exit, out) = run(&b.c, &r, &["merge", "sendmeter", "12"]);
     assert_eq!(exit, 0, "{out}");
     assert_eq!(merges(&r), [format!("1912 {}", head(12))]);

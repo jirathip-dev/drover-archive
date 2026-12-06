@@ -1,4 +1,4 @@
-crates/cli/tests/drive.rs 2838
+crates/cli/tests/drive.rs 2835
 crates/cli/tests/hosts.rs 1716
 crates/cli/tests/shed.rs 2329
 crates/core/src/check.rs 2381
