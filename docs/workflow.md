@@ -143,6 +143,7 @@ flowchart TD
     other -.- k_link_poll_millis(["link_poll_millis = 500"])
     other -.- k_link_sample_secs(["link_sample_secs = 30"])
     other -.- k_link_down_minutes(["link_down_minutes = 5"])
+    other -.- k_orphan_browser_minutes(["orphan_browser_minutes = 60"])
     other -.- k_db_busy_secs(["db_busy_secs = 60"])
     other -.- k_db_retry_millis(["db_retry_millis = 10"])
     other -.- k_notify_secs(["notify_secs = 15"])

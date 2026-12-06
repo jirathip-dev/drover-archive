@@ -72,17 +72,20 @@ pub fn reap(r: &dyn Runner, dir: &Path, trim: bool, spare: Option<&str>) -> (Vec
     (first.into_iter().map(|p| p.1).collect(), kb / 1024)
 }
 
-/// TERM the processes run from a binary inside `dirs` (a lane's test builds, a stray `drover serve`); their commands.
+pub(crate) fn names_dir(cmd: &str, dirs: &[std::path::PathBuf]) -> bool {
+    let deep = |d: &&std::path::PathBuf| d.is_absolute() && d.components().count() > 2;
+    let path = |w: &str| Path::new(w.split_once('=').map_or(w, |x| x.1)).to_path_buf();
+    cmd.split(' ')
+        .any(|w| dirs.iter().filter(deep).any(|d| path(w).starts_with(d)))
+}
+
+/// TERM the processes run from a binary inside `dirs` or naming a path inside them (a lane's test builds, a stray `drover serve`, a browser on its scratch profile); their commands.
 pub fn reap_built(r: &dyn Runner, dirs: &[std::path::PathBuf]) -> Vec<String> {
     let me = crate::runner::pid().to_string();
     let ps = stdout(r, "ps", &["-axo", "pid=,command="]).unwrap_or_default();
-    let deep = |d: &&std::path::PathBuf| d.is_absolute() && d.components().count() > 2;
     let built: Vec<(&str, &str)> = (ps.lines())
         .filter_map(|l| l.trim_start().split_once(' '))
-        .filter(|(pid, cmd)| {
-            let exe = Path::new(cmd.trim_start().split(' ').next().unwrap_or_default());
-            *pid != me && dirs.iter().filter(deep).any(|d| exe.starts_with(d))
-        })
+        .filter(|(pid, cmd)| *pid != me && names_dir(cmd.trim_start(), dirs))
         .collect();
     if !built.is_empty() {
         let pids = built.iter().map(|b| b.0.to_string());

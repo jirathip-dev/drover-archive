@@ -491,3 +491,66 @@ fn clean_stops_a_serve_run_from_the_lanes_build_folder_and_spares_another_lanes(
     let names = reaped[0].val("names").to_string();
     assert!(names.contains(".build/impl-12/debug/drover serve"), "{names}");
 }
+
+const ORPHAN_PS: &str = "ps -axo pid=,ppid=,etime=,%cpu=,command=";
+const SHELL: &str =
+    "/Users/me/Library/Caches/ms-playwright/chromium_headless_shell-1243/chrome-mac/chrome-headless-shell";
+
+#[test]
+fn check_kills_an_old_orphaned_headless_browser_and_spares_a_live_lanes() {
+    let d = tmpdir("reap-orphan");
+    let c = ctx(&d, CONFIG);
+    let sh = FakeShed::attached(&c);
+    let wt = c.worktrees.join("sendmeter").join("issue-16");
+    std::fs::create_dir_all(&wt).unwrap();
+    let wt = wt.to_string_lossy().into_owned();
+    let spawn = json!({"role": "verify", "agent": "verify-16", "worktree": wt, "pane": "verify-16", "runtime": "shed"});
+    append(&c.state, &Event::new(10, "sendmeter", Some(16), "spawn", spawn)).unwrap();
+    sh.lane("verify-16", "working", &wt);
+    let live = c.worktrees.join(".build/.scratch/verify-16/prof-1");
+    let ps = format!(
+        "4242     1 3-21:00:00 57.5 {SHELL} --headless --user-data-dir=/var/folders/T/test-hero-cta-tap-1\n\
+         4243     1   18:00:00 20.0 {SHELL} --headless --user-data-dir={}\n\
+         4244     1      05:00 30.0 {SHELL} --headless\n\
+         4245  4242 3-21:00:00 10.0 {SHELL} --type=renderer\n\
+         4246     1 2-00:00:00 50.0 /usr/bin/node server.js\n",
+        live.display()
+    );
+    let r = Fake::default()
+        .reply("lsof", "")
+        .reply(ORPHAN_PS, &ps)
+        .reply("kill", "");
+    let (code, out) = run(&c, &r, &["check"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        kills(&r),
+        ["kill -KILL 4242"],
+        "only the old orphaned root: the live lane's, a young one, a child and a non-browser stay"
+    );
+    let reaped: Vec<_> = read(&c.state)
+        .unwrap()
+        .to_vec()
+        .into_iter()
+        .filter(|e| e.kind == "orphan-browser-reaped")
+        .collect();
+    assert_eq!(reaped.len(), 1, "{out}");
+    assert_eq!(*reaped[0].val("count"), json!(1));
+    assert_eq!(*reaped[0].val("cpu"), json!(57.5));
+}
+
+#[test]
+fn a_lane_that_ends_takes_the_browsers_naming_its_scratch_folder_with_it() {
+    let (_d, c, mine, sibling, _sh) = setup("reap-profile");
+    let scratch = |agent: &str| c.worktrees.join(".build/.scratch").join(agent).join("prof-9");
+    let ps = format!(
+        "5151 {SHELL} --headless --user-data-dir={}\n5152 {SHELL} --headless --user-data-dir={}\n",
+        scratch("impl-12").display(),
+        scratch("impl-120").display()
+    );
+    for argv in [&["clean", "sendmeter", "--yes"][..], &["kill", "impl-12", "--yes"]] {
+        let r = fake(&lsof("/elsewhere", &sibling), &mine).reply("ps -axo pid=,command=", &ps);
+        let (code, out) = run(&c, &r, argv);
+        assert_eq!(code, 0, "{argv:?}: {out}");
+        assert_eq!(kills(&r), ["kill -TERM 5151"], "{argv:?}: another lane's browser stays");
+    }
+}

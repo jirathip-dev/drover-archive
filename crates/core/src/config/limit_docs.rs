@@ -263,6 +263,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ("link_poll_millis", "how often a watcher looks at each outbox, verdict.md and shed session for a change"),
     ("link_sample_secs", "a watcher sends a whole report this often, changed or not"),
     ("link_down_minutes", "a host with lanes whose link is not live this long alerts `link-down`"),
+    (
+        "orphan_browser_minutes",
+        "a headless browser root with parent pid 1 this old, naming no live lane's folder, is killed by `check` (`orphan-browser-reaped`)",
+    ),
     ("db_busy_secs", "the SQLite busy timeout"),
     (
         "db_retry_millis",

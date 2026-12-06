@@ -84,6 +84,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `link_poll_millis` | `500` | how often a watcher looks at each outbox, verdict.md and shed session for a change |
 | `link_sample_secs` | `30` | a watcher sends a whole report this often, changed or not |
 | `link_down_minutes` | `5` | a host with lanes whose link is not live this long alerts `link-down` |
+| `orphan_browser_minutes` | `60` | a headless browser root with parent pid 1 this old, naming no live lane's folder, is killed by `check` (`orphan-browser-reaped`) |
 | `db_busy_secs` | `60` | the SQLite busy timeout |
 | `db_retry_millis` | `10` | the pause between a new database's WAL switch retries |
 | `notify_secs` | `15` | a notifier command or web push send is killed after this long |

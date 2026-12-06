@@ -212,7 +212,9 @@ pub fn drop_scratch(r: &dyn Runner, sp: &Event, out: &mut dyn Write) -> Result<(
     let Some(b) = d.parent().map(|b| b.display().to_string()) else {
         return Ok(());
     };
-    match scratch(&On::of(r, Some(sp)), &b, &[agent.into()]) {
+    let on = On::of(r, Some(sp));
+    host::reap_built(&on, &crate::hosts::build_dirs(sp));
+    match scratch(&on, &b, &[agent.into()]) {
         Ok(gone) => gone.iter().try_for_each(|(n, bytes)| {
             writeln!(out, "scratch: removed {b}/{n} {:.2} GB (verdict recorded)", gb(*bytes))
         })?,

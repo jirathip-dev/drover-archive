@@ -164,6 +164,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
         }
     }
     crate::setup::reap(ctx, r, &events).and_then(|()| stranded::alert(ctx, cfg, out, &events))?;
+    crate::orphan::reap(ctx, cfg, r, out)?;
     for (k, w) in cfg.warnings() {
         let d = json!({"key": k, "reason": format!("{k} is {w}")});
         fire(ctx, cfg, out, &events, ("drover", None), "config-warning", d)?;
@@ -228,9 +229,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
     }
     let mut held = std::collections::BTreeSet::new();
     for s in fold(&events).values().filter(|s| !s.done()) {
-        let idle = ctx.now.saturating_sub(s.last_ts);
-        let mut hits = vec![];
-        let mut dead = vec![];
+        let (idle, mut hits, mut dead) = (ctx.now.saturating_sub(s.last_ts), vec![], vec![]);
         if let (Some(_), Some((role, lane))) = (&agents, s.active_lane()) {
             let spawned = last_spawn(&events, lane);
             let r = &On::of(r, spawned);
@@ -1944,6 +1943,7 @@ fn kill_as(
         None => None,
     };
     close_gone(ctx, &on, agent, e.str("pane").unwrap_or_default())?;
+    host::reap_built(&on, &crate::hosts::build_dirs(e));
     let d = json!({"agent": agent, "role": role, "pane": e.str("pane"), "host": e.str("host"), "wip": wip, "why": why});
     let kind = why.map_or(if stale { "stale-pane-killed" } else { "lane-killed" }, |_| {
         "lane-closed"

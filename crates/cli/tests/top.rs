@@ -366,3 +366,31 @@ fn doctor_ticks_lane_priority_for_utility_qos_lanes_and_leaves_the_acp_bridge_ou
     let (_, out) = run(&c, &f, &["top"]);
     assert!(!out.contains("[normal priority]"), "{out}");
 }
+
+#[test]
+fn top_lists_orphaned_headless_browsers_under_the_host_line_with_their_cpu() {
+    let (c, _sh, f, wt) = setup("top-orphans", "");
+    let shell = "/opt/pw/chromium_headless_shell-1243/chrome-headless-shell";
+    let ps = format!(
+        "4242     1 3-21:00:00 57.5 {shell} --headless --user-data-dir=/var/folders/T/test-hero-1\n\
+         4243     1   18:00:00 20.0 {shell} --headless --user-data-dir={wt}/prof\n\
+         4246     1 2-00:00:00 50.0 /usr/bin/node server.js\n"
+    );
+    let f = f.reply("ps -axo pid=,ppid=,etime=,%cpu=,command=", &ps);
+    let (code, out) = run(&c, &f, &["top"]);
+    assert_eq!(code, 0, "{out}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[0].starts_with("cpu idle"), "{out}");
+    assert_eq!(
+        lines[1], "  orphan 4242 58% 3d chrome-headless-shell (parent pid 1)",
+        "{out}"
+    );
+    assert!(
+        !out.contains("4243") && !out.contains("4246"),
+        "a live lane's browser and a non-browser: {out}"
+    );
+    let (_, out) = run(&c, &f, &["top", "--json"]);
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["orphans"][0]["pid"], "4242", "{v}");
+    assert_eq!(v["orphans"].as_array().unwrap().len(), 1, "{v}");
+}

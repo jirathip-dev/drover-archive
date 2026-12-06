@@ -59,6 +59,8 @@ pub struct Top {
     pub drover_cpu: f64,
     /// Every process's CPU %, summed: the host's busy CPU.
     pub busy_cpu: f64,
+    /// Headless browser roots whose parent is pid 1 and that no live lane names (`orphan`), any age.
+    pub orphans: Vec<crate::orphan::Orphan>,
     pub lanes: Vec<Lane>,
     /// `drover hold` jobs (holder `ci:<repo>`) running or waiting in the heavy line.
     pub holds: Vec<crate::heavy::Ticket>,
@@ -204,6 +206,7 @@ pub fn top(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<Top> {
         respawns_held: held.filter(|a| a["code"] == "RESPAWN_PACED").count(),
         drover_cpu: h.own_procs.values().sum(),
         busy_cpu: h.busy_cpu.unwrap_or(0.0),
+        orphans: crate::orphan::orphans(ctx, cfg, r, 0).unwrap_or_default(),
         lanes,
         holds: (line.iter())
             .filter(|(_, t)| t.lane.starts_with("ci:"))
@@ -231,6 +234,17 @@ pub fn print(t: &Top, out: &mut dyn Write) -> Result<()> {
         "{idle} (floor {}%) · heavy slots {}/{} · respawns held {} · drover {:.0}% of busy CPU ({:.0}% of {:.0}%)",
         t.limit, t.heavy_used, t.heavy_max, t.respawns_held, share, t.drover_cpu, t.busy_cpu
     )?;
+    for o in &t.orphans {
+        let exe = o.cmd.split(' ').next().unwrap_or_default();
+        let name = exe.rsplit('/').next().unwrap_or(exe);
+        writeln!(
+            out,
+            "  orphan {} {:.0}% {} {name} (parent pid 1)",
+            o.pid,
+            o.cpu,
+            age(o.secs)
+        )?;
+    }
     let budget = t.pipeline_cache_gb;
     match t.pipeline_cache {
         Some((gb, ago)) => writeln!(

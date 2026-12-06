@@ -59,6 +59,7 @@ pub mod lesson;
 pub mod limit;
 pub mod link;
 pub mod orchestrator;
+pub mod orphan;
 pub mod outbox;
 pub mod overlap;
 pub mod pending;
