@@ -203,7 +203,7 @@ pub fn of(all: &[proto::Account], agent: &str, a: &Account) -> Option<Hold> {
 
 /// `spawn` on the main host: the account its start runs on (`pick`); `ACP_UNGUARDED` for an account holding a setup, `LOGIN_NEEDED` while none can run it or its usage holds it.
 pub fn admit(ctx: &Ctx, cfg: &Config, r: &dyn Runner, agent: &str, a: &Account) -> Result<Account> {
-    let events = crate::events::read(&ctx.state)?;
+    let events = crate::events::since(&ctx.state, &["signed-out", "setup", "usage-allowed"], 0)?;
     let Some(all) = ls(cfg, r) else {
         return Ok(a.clone());
     };
