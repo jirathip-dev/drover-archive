@@ -41,7 +41,8 @@ pub const RULES: &[Rule] = &[
         who: Who::Deny,
         reason: "run targeted tests only, push and `drover turn done`; CI runs the full gate and a red CI comes back \
                  as a fix round",
-        blocks: "a gatekeeper gate run, `just check|gate`, `pnpm -r test`, `cargo test` and `cargo nextest run` with \
+        blocks: "a gatekeeper gate run (its `check`, a gate name or any other subcommand; its `pin`, `list` and \
+                 `help` pass), `just check|gate`, `pnpm -r test`, `cargo test` and `cargo nextest run` with \
                  `--workspace`/`--all` or unscoped at a workspace root, `npm test` at a pnpm workspace root",
     },
     Rule {

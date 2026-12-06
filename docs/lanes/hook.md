@@ -54,7 +54,8 @@ no-containers rule: `docker`, `docker-compose`, `podman`, `nerdctl`, `colima`, `
 `limactl`, `supabase start`, `supabase db start`, `DOCKER_HOST=…` and `open -a Docker|OrbStack`, each
 refused with `REFUSED NO_CONTAINERS: lanes never start containers (owner rule). Use the repo's
 non-container test path, or ask the orchestrator.` It also carries the full-gate rule (#2073,
-`REFUSED NO_FULL_GATE`): `.gatekeeper/run` (by path too), `just check|gate`, `pnpm -r test`, and
+`REFUSED NO_FULL_GATE`): `.gatekeeper/run check` or a gate name (by path too;
+`pin`, `list` and `help` run no gate and pass, any other subcommand is refused), `just check|gate`, `pnpm -r test`, and
 `cargo test`, `cargo nextest run` with `--workspace`/`--all` or, in a folder whose `Cargo.toml` has
 `[workspace]` (after any `cd`), with no `-p`/`--package`/`--test`/`--lib`/`--bin`, and `npm test` in a
 folder with `pnpm-workspace.yaml`; the message says to run targeted tests, push and `drover turn done`.

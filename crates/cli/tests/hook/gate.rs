@@ -40,7 +40,25 @@ fn full_gate_runs_are_refused() {
         "npm test",
         "cargo nextest run",
         "cargo nextest run --all",
+        "./.gatekeeper/run pin 1.10.1 && ./.gatekeeper/run check",
+        "./.gatekeeper/run",
+        "./.gatekeeper/run baseline",
     ]);
+}
+
+#[test]
+fn gatekeeper_calls_that_run_no_gate_are_allowed() {
+    let ws = workspace(CONFIG);
+    for cmd in [
+        "./.gatekeeper/run pin 1.10.1",
+        "./.gatekeeper/run pin latest",
+        "./.gatekeeper/run pin --outdated",
+        "./.gatekeeper/run list --json",
+        "./.gatekeeper/run --help",
+        "bash .gatekeeper/run help",
+    ] {
+        assert_eq!(run(&ws, "", cmd), "", "{cmd} allowed");
+    }
 }
 
 #[test]

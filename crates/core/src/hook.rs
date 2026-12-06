@@ -259,7 +259,7 @@ fn full_gate(cmd: &str, cwd: &str, gates: &[Deny]) -> Option<String> {
                         && std::fs::read_to_string(at("Cargo.toml"))
                             .is_ok_and(|s| s.lines().any(|l| l.trim() == "[workspace]"))
             }
-            _ => true,
+            c => !crate::gatekeeper::runs_no_gate(c, &t),
         };
         if whole {
             return Some(d.reason());

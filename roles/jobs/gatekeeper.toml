@@ -12,8 +12,9 @@ body = """
 In one PR:
 
 1. Run `./.gatekeeper/run pin latest` to move the pin (it takes the newest release, even one past {new}).
-2. Run `./.gatekeeper/run check`, working by the gatekeeper skill of the version now pinned.
+2. Working by the gatekeeper skill of the version now pinned, run the single gates the new version may turn red that
+   you can target (`./.gatekeeper/run list --json` names them); never the full check: the hook refuses it.
 3. A gate the new version turns red: fix its findings, or baseline them with gatekeeper's baseline mechanism and say
    which in the PR body.
-4. Land it green. Stuck: end the turn with `drover turn blocked --why "<what>"`."""
+4. Push and run `drover turn done`: CI runs the full check, and a red CI comes back as a fix round. Stuck: end the turn with `drover turn blocked --why "<what>"`."""
 role = "impl"
