@@ -1,4 +1,4 @@
-use super::{body_file, g, real, seed};
+use super::{body_file, exec, g, real, seed};
 use crate::common::*;
 use drover::config::Config;
 use drover::events::{append, Event};
@@ -695,9 +695,11 @@ fn a_key_reaches_git_only_through_its_environment_and_a_0600_file_gone_after() {
             assert_eq!(mode, 0o600, "{file}");
             assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{SECRET}\n"));
             assert!(ssh.contains("-o IdentitiesOnly=yes"), "{ssh}");
+            assert!(ssh.contains("-o BatchMode=yes -o ConnectTimeout=10"), "{ssh}");
             seen.lock().unwrap().push(file);
         }
         if let Some(helper) = var("GIT_ASKPASS") {
+            assert_eq!(var("GIT_TERMINAL_PROMPT").as_deref(), Some("0"));
             let user = Command::new(&helper)
                 .arg("Username for 'https://dev.example.invalid': ")
                 .output()
@@ -750,6 +752,69 @@ fn a_key_reaches_git_only_through_its_environment_and_a_0600_file_gone_after() {
     for v in [SECRET, "az-pat-value-9"] {
         assert!(!all.contains(v), "the secret is in no argv, event or line");
     }
+}
+
+#[test]
+fn a_keyless_ssh_mirror_never_prompts_and_a_password_one_fails_fast_while_the_others_push() {
+    let fakes = std::cell::RefCell::new(PathBuf::new());
+    let tail = |a: &Path, b: &Path| {
+        *fakes.borrow_mut() = a.with_file_name("ssh-log");
+        mirror("a", &format!("git@fake.invalid:{}", a.display()), "")
+            + &mirror("pw", "git@locked.invalid:o/r.git", "")
+            + &mirror("b", &url(b), "")
+    };
+    let w = world("mirror-batch", "", tail);
+    let (bin, log) = (w.d.join("fake-bin"), fakes.borrow().clone());
+    std::fs::create_dir_all(&bin).unwrap();
+    let ssh = format!(
+        "#!/bin/sh\necho \"$*\" >> '{}'\n\
+         case \"$*\" in *BatchMode=yes*) ;; *) echo 'fake ssh: a password prompt' >&2; exit 255 ;; esac\n\
+         case \"$*\" in *ConnectTimeout=*) ;; *) echo 'fake ssh: no connect timeout' >&2; exit 255 ;; esac\n\
+         case \"$*\" in *locked.invalid*) echo 'git@locked.invalid: Permission denied (publickey,password).' >&2; exit 255 ;; esac\n\
+         for a; do last=$a; done\nexec sh -c \"$last\"\n",
+        log.display()
+    );
+    std::fs::write(bin.join("ssh"), ssh).unwrap();
+    exec(&bin.join("ssh"));
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let fake = Fake::default();
+    let hook: Hook = Box::new(move |env: &[(String, String)], git: &[String]| {
+        let mut env = env.to_vec();
+        env.push(("PATH".into(), path.clone()));
+        Some(real("git", &env, git, "").unwrap())
+    });
+    let r = Git {
+        fake: &fake,
+        hook: Some(hook),
+    };
+    let (code, out) = run(&w.c, &r, &["mirror", "push", "sendmeter"]);
+    assert_eq!(code, 1, "the password mirror failed: {out}");
+    assert!(out.contains("Permission denied (publickey,password)"), "{out}");
+    let tip = at(&w.forge, "staging");
+    assert!(tip.is_some());
+    assert_eq!(at(&w.d.join("mirror-a.git"), "staging"), tip, "{out}");
+    assert_eq!(at(&w.d.join("mirror-b.git"), "staging"), tip, "{out}");
+    let calls = std::fs::read_to_string(&log).unwrap();
+    for op in ["git-upload-pack", "git-receive-pack"] {
+        let line = calls.lines().find(|l| l.contains(op) && l.contains("fake.invalid"));
+        let line = line.unwrap_or_else(|| panic!("no {op} over ssh: {calls}"));
+        assert!(
+            line.contains("BatchMode=yes") && line.contains("ConnectTimeout=10"),
+            "{line}"
+        );
+    }
+    let failed = events(&w, "mirror-failed");
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(failed[0].str("mirror"), Some("pw"));
+    let e = failed[0].str("error").unwrap();
+    assert!(e.contains("Permission denied (publickey,password)"), "{e}");
+
+    push(&w, "staging", ("meter.txt", "four\n"), "meter: four");
+    let out = pass(&w, &r);
+    let tip = at(&w.forge, "staging");
+    assert_eq!(at(&w.d.join("mirror-a.git"), "staging"), tip, "{out}");
+    assert_eq!(at(&w.d.join("mirror-b.git"), "staging"), tip, "{out}");
+    assert_eq!(events(&w, "mirror-failed").len(), 1, "once per state: {out}");
 }
 
 #[test]

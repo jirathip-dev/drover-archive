@@ -196,12 +196,18 @@ fn private(p: &Path, text: &str, mode: u32) -> Result<()> {
 }
 
 impl Creds {
-    fn new(ctx: &Ctx, fleet: &str, m: &Mirror) -> Result<Self> {
+    fn new(ctx: &Ctx, r: &dyn Runner, fleet: &str, m: &Mirror) -> Result<Self> {
+        let batch = format!("-o BatchMode=yes -o ConnectTimeout={}", r.limits().ssh_connect_secs);
         let mut c = Creds {
             env: vec!["GIT_TERMINAL_PROMPT=0".into()],
             files: vec![],
         };
-        let Some(name) = m.secret() else { return Ok(c) };
+        let Some(name) = m.secret() else {
+            if !https(&m.url) {
+                c.env.push(format!("GIT_SSH_COMMAND=ssh {batch}"));
+            }
+            return Ok(c);
+        };
         let path = crate::secret::path(ctx, name);
         let Some(value) = crate::secret::file(&path)? else {
             bail!(
@@ -225,9 +231,8 @@ impl Creds {
             private(&helper, &sh, 0o700)?;
             c.env.push(format!("GIT_ASKPASS={}", helper.display()));
         } else {
-            c.env.push(format!(
-                "GIT_SSH_COMMAND=ssh -i '{k}' -o IdentitiesOnly=yes -o BatchMode=yes"
-            ));
+            c.env
+                .push(format!("GIT_SSH_COMMAND=ssh -i '{k}' -o IdentitiesOnly=yes {batch}"));
         }
         Ok(c)
     }
@@ -440,7 +445,7 @@ fn one(
     (ours, events, tags): (&[(String, Oid)], &[Event], &mut Vec<String>),
 ) -> Result<Outcome> {
     let fleet = f.name.as_str();
-    let creds = Creds::new(ctx, fleet, m)?;
+    let creds = Creds::new(ctx, r, fleet, m)?;
     let theirs = heads(r, home, &creds, &m.url)?;
     let mut push = vec![];
     for (name, sha) in ours {
@@ -633,7 +638,7 @@ fn status(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, 
     let running = crate::drive::held(ctx, &lock(fleet)).is_some();
     let mut all = vec![];
     for m in &f.mirror {
-        let creds = Creds::new(ctx, fleet, m);
+        let creds = Creds::new(ctx, r, fleet, m);
         let theirs = creds.and_then(|c| heads(r, &home, &c, &m.url));
         let (rows, reach) = match &theirs {
             Ok(t) => (
