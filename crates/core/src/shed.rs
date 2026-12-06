@@ -3,23 +3,15 @@ use crate::{Config, Ctx, Event};
 use anyhow::{anyhow, ensure, Context, Result};
 use serde_json::{json, Value};
 use shed_client::proto::{EventsParams, Hello, Input, Method, Reported, SendParams, StateParams};
-use shed_client::Streamed;
-use std::os::unix::net::UnixStream;
+use shed_client::{Calls, Streamed};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub use shed_client::proto;
-
-/// shed's repo, beside drover's own: a new host's bootstrap installs its latest main once; shed updates itself after that.
-pub fn git() -> String {
-    env!("CARGO_PKG_REPOSITORY").replace("/herdsman", "/shed")
-}
-
-/// The oldest shed protocol drover accepts: any shed at or above it passes, whatever its build.
-pub const MIN_PROTOCOL: u32 = 5;
+pub use shed_client::{proto, MIN_PROTOCOL};
 
 /// The fix a `SHED_VERSION` refusal names: drover never installs shed.
-pub const UPDATE: &str = "update shed (it updates itself from its own releases and hands serve over)";
+pub const UPDATE: &str = "get shed with `cargo install shed-cli` or from its release page \
+(https://gitlab.com/guyjrt/shed/-/releases); it then updates itself and hands serve over";
 
 /// Where a host's shed server answers.
 #[derive(Clone, Debug, PartialEq)]
@@ -59,7 +51,7 @@ fn side(h: &Hello) -> String {
 
 fn checked(h: &Hello, m: Method) -> Result<()> {
     ensure!(
-        h.product == "shed" && h.protocol >= MIN_PROTOCOL,
+        h.product == "shed" && (shed_client::check_protocol(h.protocol).is_ok() || h.protocol > proto::PROTOCOL),
         "SHED_VERSION: shed serve is {}, drover needs shed protocol {MIN_PROTOCOL} or newer → {UPDATE} (refused `{}`)",
         side(h),
         m.name()
@@ -89,25 +81,26 @@ fn refused(m: Method) -> impl Fn(shed_client::Error) -> anyhow::Error {
     }
 }
 
-fn dial(r: &dyn Runner, p: &Path, qs: &[(Method, Value)], m: Method) -> Result<shed_client::Conn> {
+fn dial(r: &dyn Runner, p: &Path, qs: &[(Method, Value)], m: Method) -> Result<(shed_client::Shed, Hello)> {
     let waits: f64 = qs.iter().filter_map(|q| q.1.get("timeout")?.as_f64()).sum();
     let limit = Duration::from_secs(r.limits().shed_call_secs)
         .saturating_add(Duration::try_from_secs_f64(waits).unwrap_or_default());
-    let s = UnixStream::connect(p).with_context(|| format!("no shed server on {}", p.display()))?;
-    s.set_read_timeout(Some(limit))?;
-    s.set_write_timeout(Some(limit))?;
-    let c = shed_client::Conn::over(s).map_err(refused(m))?;
-    checked(c.server(), m)?;
-    Ok(c)
+    let s = shed_client::Shed::at(p).timeout(Some(limit));
+    let h = s.hello().map_err(refused(m))?;
+    checked(&h, m)?;
+    Ok((s, h))
 }
 
 fn exchange(r: &dyn Runner, w: &Wire, qs: &[(Method, Value)]) -> Result<(Hello, Vec<Result<Value>>)> {
     let first = qs.first().map_or(Method::Hello, |q| q.0);
     match w {
         Wire::Socket(p) => {
-            let mut c = dial(r, p, qs, first)?;
-            let each: Vec<_> = qs.iter().map(|(m, v)| c.call(*m, v).map_err(failed)).collect();
-            Ok((c.server().clone(), each))
+            let (s, h) = dial(r, p, qs, first)?;
+            let each = qs
+                .iter()
+                .map(|(m, v)| s.call_raw(*m, v.clone()).map_err(failed))
+                .collect();
+            Ok((h, each))
         }
         Wire::Connect => once(r, qs, first).map(|(h, each)| (h.unwrap_or_else(Hello::ours), each)),
     }
@@ -268,7 +261,7 @@ fn on_path(r: &dyn Runner) -> Option<Hello> {
 
 fn hello(r: &dyn Runner, w: &Wire, m: Method) -> Result<Hello> {
     match w {
-        Wire::Socket(p) => Ok(dial(r, p, &[], m)?.server().clone()),
+        Wire::Socket(p) => dial(r, p, &[], m).map(|x| x.1),
         Wire::Connect => once(r, &[(Method::Hello, json!(Hello::ours()))], m)?
             .0
             .context("shed: no hello"),

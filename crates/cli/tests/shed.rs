@@ -400,7 +400,7 @@ fn an_old_server_is_shed_version_naming_the_call_and_nothing_says_shed_old() {
 }
 
 #[test]
-fn doctor_prints_an_account_row_per_acp_agent_and_crosses_a_shed_under_protocol_5() {
+fn doctor_prints_an_account_row_per_acp_agent_and_crosses_a_shed_under_the_clients_minimum() {
     let b = FakeShed::new();
     let c = acp_ctx("acp-accounts", &acp_config(&b.sock, "claude"));
     let f = acp_fake(&["echo", "claude-agent-acp"]);
@@ -421,13 +421,15 @@ fn doctor_prints_an_account_row_per_acp_agent_and_crosses_a_shed_under_protocol_
     let (_, out) = run(&c, &f, &["doctor"]);
     let rows: Vec<&str> = out.lines().filter(|l| l.contains(" account")).collect();
     assert_eq!(rows, ["✓ account claude: work, personal"], "{out}");
-    b.lock().hello.as_mut().unwrap().protocol = 4;
+    b.lock().hello.as_mut().unwrap().protocol = shed::MIN_PROTOCOL - 1;
     let (code, out) = run(&c, &f, &["doctor"]);
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("✗ account — SHED_VERSION: shed serve is "), "{out}");
     assert!(
         out.contains(&format!(
-            "protocol 4, drover needs shed protocol 5 or newer → {}",
+            "protocol {}, drover needs shed protocol {} or newer → {}",
+            shed::MIN_PROTOCOL - 1,
+            shed::MIN_PROTOCOL,
             shed::UPDATE
         )),
         "{out}"

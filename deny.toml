@@ -24,7 +24,6 @@ skip = [{ crate = "syn@2.0.119", reason = "ts-rs-macros, and ratatui's strum and
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-git = [
-    "https://gitlab.com/guyjrt/shed",
     "https://github.com/jirathip-dev/blocks",
     "https://github.com/jirathip-dev/swag",
 ]

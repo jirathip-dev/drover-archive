@@ -105,7 +105,7 @@ cuts, 59,700 after the audit's verdicts, 57,600 with the retirements.
 | `shed_batch.rs` | 206 | leaves #1691; delete `impl` | 0 | What is left compares two private functions. |
 | `shed_native.rs` | 208 | keep; delete 1 `dup` | 186 | |
 | `shed_others.rs` | 182 | leaves #1691 (52); keep | 125 | |
-| `shed_pin.rs` | 129 | merge → `shed_version.rs`; delete 1 `dead` | 105 | |
+| `shed_floor.rs` (was `shed_pin.rs`) | 129 | merge → `shed_version.rs`; delete 1 `dead` | 105 | |
 | `shed_version.rs` | 208 | leaves #1691 (66); keep | 142 | |
 | `acp_listing/mod.rs` | 61 | keep | 61 | |
 | `adapter_death.rs` | 157 | merge → one respawn file | 120 | 95 helper lines repeat `respawn_pace.rs`. |
