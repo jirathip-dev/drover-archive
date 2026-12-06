@@ -23,11 +23,15 @@ enum ForgeCmd {
         about = "Run a local fleet's check (`local_check`, the `gates` row) at a PR head in a scratch checkout; drive starts it once per head"
     )]
     Check { fleet: String, sha: String },
-    #[command(about = "Drop the `gates` row at the issue's PR head (or a sha) and queue it again; drive runs it")]
+    #[command(
+        about = "Queue the check at the issue's PR head (or a sha) again: only the parts with no result row run; drive runs it"
+    )]
     Rerun {
         fleet: String,
         #[arg(help = "The issue (its PR's head), or a head sha")]
         at: String,
+        #[arg(long, help = "Forget the tree's result rows first: every part runs")]
+        all: bool,
     },
 }
 
@@ -87,7 +91,7 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
     match a.cmd {
         ForgeCmd::Init { fleet } => super::local::init(r, cfg.fleet(&fleet)?, out)?,
         ForgeCmd::Check { fleet, sha } => return super::checks::run(ctx, cfg, r, out, (&fleet, &sha)),
-        ForgeCmd::Rerun { fleet, at } => {
+        ForgeCmd::Rerun { fleet, at, all } => {
             let f = cfg.fleet(&fleet)?;
             if f.forge_dir().is_none() {
                 return refused(
@@ -103,6 +107,11 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
                 }
                 _ => at,
             };
+            if all {
+                let tree = crate::pipelines::home(f).map(|h| crate::pipelines::tree(r, &h, &sha));
+                let n = crate::pipelines::results::forget(ctx, &fleet, &tree.unwrap_or_default())?;
+                writeln!(out, "{fleet}: forgot {n} result rows of {sha:.7}'s tree")?;
+            }
             super::Forge::rerun(&forge, &sha, super::Rerun::All)?;
             crate::gh::stale(ctx, &fleet);
             writeln!(out, "{fleet} check {} queued again at {sha:.7}", super::checks::NAME)?;

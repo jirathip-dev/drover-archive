@@ -1,7 +1,8 @@
 use crate::common::*;
-use drover::events::{working, Event, IssueState};
+use drover::events::{working, Event, IssueState, REBUILDS};
 use drover::waiting::Waiting;
 use serde_json::json;
+use std::sync::atomic::Ordering::Relaxed;
 
 fn row(n: u64, what: &str) -> (IssueState, Waiting) {
     let s = IssueState {
@@ -54,16 +55,16 @@ fn a_difference_between_the_views_is_logged_once_and_todays_rows_are_kept() {
 }
 
 #[test]
-fn waiting_compare_prints_no_difference_on_a_log_both_views_read_alike() {
-    let c = ctx(&tmpdir("view-compare-cli"), CONFIG);
-    let ev = |n, kind: &str, d| Event::new(1000, "sendmeter", Some(n), kind, d);
-    drover::events::append(
-        &c.state,
-        &ev(1, "spawn", json!({"role": "impl", "agent": "sendmeter-impl-1"})),
-    )
-    .unwrap();
-    drover::events::append(&c.state, &ev(2, "merged", json!({}))).unwrap();
+fn a_drive_pass_compares_on_the_cached_live_log_never_a_copy_of_it() {
+    let c = ctx(&tmpdir("view-compare-drive"), CONFIG);
+    let ev = |ts, n, kind: &str, d| serde_json::to_string(&Event::new(ts, "sendmeter", n, kind, d)).unwrap();
+    let mut log = vec![ev(1, None, "queue", json!({"op": "add", "issues": [1]}))];
+    log.extend((0..=drover::view::TAIL).map(|i| ev(9 + i, None, "note", json!({}))));
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    std::fs::write(&c.state, log.join("\n") + "\n").unwrap();
+    let (before, sh) = (REBUILDS.load(Relaxed), FakeShed::attached(&c));
+    let (code, out) = run(&c, &sh.on(&Fake::default()), &["drive", "sendmeter"]);
+    assert_eq!((code, REBUILDS.load(Relaxed)), (0, before), "{out}");
     let (code, out) = run(&c, &Fake::default().reply("git", ""), &["waiting", "--compare"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(out.starts_with("0 rows differ of "), "{out}");
+    assert!(code == 0 && out.starts_with("0 rows differ of "), "{out}");
 }

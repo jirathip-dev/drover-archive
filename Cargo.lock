@@ -549,7 +549,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "shed-proto",
+ "shed-client",
  "toml",
  "ts-rs",
 ]
@@ -1402,9 +1402,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "shed-client"
+version = "0.1.0"
+source = "git+https://gitlab.com/guyjrt/shed?rev=fa0759d87d414d6baf946e2ba82b8c2678b89a61#fa0759d87d414d6baf946e2ba82b8c2678b89a61"
+dependencies = [
+ "serde",
+ "serde_json",
+ "shed-proto",
+ "thiserror",
+]
+
+[[package]]
 name = "shed-proto"
-version = "0.0.0"
-source = "git+https://github.com/jirathip-dev/shed?rev=20ec5257174b98571e282e2d7892186cc832d13a#20ec5257174b98571e282e2d7892186cc832d13a"
+version = "0.1.0"
+source = "git+https://gitlab.com/guyjrt/shed?rev=fa0759d87d414d6baf946e2ba82b8c2678b89a61#fa0759d87d414d6baf946e2ba82b8c2678b89a61"
 dependencies = [
  "serde",
  "serde_json",

@@ -328,3 +328,23 @@ fn a_verdict_at_the_head_is_recorded_in_one_pass_once_the_reviewers_turn_ended()
         .unwrap_or_else(|| panic!("{out}"));
     assert_eq!((v.str("verdict"), v.str("sha")), (Some("PASS"), Some(head.as_str())));
 }
+
+#[test]
+fn a_job_issue_with_an_open_pr_is_reviewed_at_its_done_head_never_prompted_or_closed() {
+    let head = sha("abc");
+    let done = (11, "turn-end", json!({"state": "done", "role": "lesson", "sha": head}));
+    let parked = (20, "needs-human", json!({"code": "LANE_ENDS"}));
+    let none = (1, "noop", json!({}));
+    for (live, (ts, kind, d)) in [(true, none.clone()), (true, done), (false, none), (false, parked)] {
+        let (c, r) = lesson(&format!("drive-lesson-pr-{live}-{kind}"), live);
+        let log = format!("git -C {} log", c.worktrees.join("sendmeter/issue-12").display());
+        let q = "git -C /tmp/does-not-matter/sendmeter rev-parse --verify --quiet rev-12-r1";
+        let r = r.reply("gh pr view issue-12", &pr(&head, "green")).once(q, 1, "");
+        let r = r.reply(&log, &format!("{head} 20"));
+        ev(&c, ts, kind, d);
+        let out = [0, 1801, 3602].map(|s| drive(&at(&c, s), &r).0).concat();
+        let bad = out.contains("job lane prompted") || out.contains("closed sendmeter#12");
+        assert!(!bad && !r.called("gh issue close") && state(&c) != "closed", "{out}");
+        assert_eq!(state(&c) == "review(1)", kind == "turn-end", "{out}");
+    }
+}

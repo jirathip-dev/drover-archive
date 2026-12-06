@@ -102,8 +102,8 @@ fn probe(status: &str, etag: &str) -> String {
 #[test]
 fn an_unchanged_fast_step_spends_only_304s_and_30_prs_need_one_query() {
     let c = ctx(&tmpdir("snap-etag"), CONFIG);
-    let sh = FakeShed::new();
-    sh.attach(&c);
+    common::fake_shed::agents(&json!([]));
+    let _sh = FakeShed::attached(&c);
     let ns: Vec<u64> = (1..=30).collect();
     for n in &ns {
         lane(&c, "sendmeter", *n);

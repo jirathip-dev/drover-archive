@@ -30,7 +30,7 @@ fn refused(c: &drover::Ctx, sh: &FakeShed, f: &Fake) -> String {
     let (code, out) = run(c, f, &["spawn", "sendmeter", "12", "impl"]);
     assert_eq!(code, 3, "{out}");
     assert!(out.contains("REFUSED SHED_VERSION: "), "{out}");
-    assert!(!f.called("shed run") && !sh.has("sendmeter-impl-12"), "{out}");
+    assert!(sh.starts().is_empty() && !sh.has("sendmeter-impl-12"), "{out}");
     assert!(kinds(c, "spawn").is_empty(), "{out}");
     assert!(!c.worktrees.join("sendmeter/issue-12").exists(), "{out}");
     out
@@ -46,12 +46,12 @@ fn shed_builds_9b88eb5_and_f026a4d_both_pass_spawn_and_doctor_whichever_runs_ser
         let (code, out) = run(&c, &f, &["spawn", "sendmeter", "12", "impl"]);
         assert!(!out.contains("SHED_VERSION"), "{serve}: {out}");
         assert_eq!(code, 0, "{serve}: {out}");
-        assert_eq!(f.count("shed run --acp claude-acp"), 1, "{serve}: {out}");
+        assert_eq!(sh.starts().len(), 1, "{serve}: {out}");
         assert!(sh.has("sendmeter-impl-12"), "{serve}: {out}");
         let (_, doctor) = run(&c, &f, &["doctor", "--config-only"]);
         let want = format!(
             "✓ shed — server {VERSION} ({serve}) protocol {PROTOCOL}, drover needs protocol {} or newer; \
-             shed on PATH {VERSION} ({path}) (serve hands over itself)",
+             shed on PATH at /opt/shed/bin/shed runs: shed {VERSION} ({path})",
             drover::shed::MIN_PROTOCOL
         );
         assert!(doctor.lines().any(|l| l == want), "{serve}: {doctor}");
@@ -106,7 +106,7 @@ fn five_lanes_whose_prompt_never_landed_stop_every_respawn_with_one_needs_human_
         );
         assert_eq!(code, 0, "{out}");
         assert!(kinds(&c, "respawn").is_empty(), "{out}");
-        assert!(!r.called("shed run"), "{out}");
+        assert!(sh.starts().is_empty(), "{out}");
     }
     let nh = kinds(&c, "needs-human");
     assert_eq!(nh.len(), 1, "{nh:?}");

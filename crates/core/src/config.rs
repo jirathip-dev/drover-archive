@@ -392,6 +392,8 @@ pub struct Fleet {
     /// Who builds its releases (`github`, `local`, `mirror`; unset: its forge's); `Fleet::release_mode`.
     pub release: Option<ReleaseKind>,
     pub local_check: Option<String>,
+    /// The runners tag its check and pipeline steps run on (`linux`, `macos`); unset: the main host.
+    pub check_on: Option<Platform>,
     pub local: String,
     pub integration: String,
     /// `[[fleet.<n>.serial]]` groups: globs only `max` issues at a time may touch (`SERIAL_BUSY`, `SERIAL_UNMARKED`).
@@ -586,6 +588,32 @@ pub enum ForgeKind {
     #[default]
     Github,
     Local,
+}
+
+/// A runners tag: where a part runs away from the main host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Platform {
+    Macos,
+    Linux,
+}
+
+impl Platform {
+    /// Its word: the runners tag.
+    pub fn word(self) -> &'static str {
+        match self {
+            Platform::Macos => "macos",
+            Platform::Linux => "linux",
+        }
+    }
+    /// This host's: a result's platform when it ran on the main host.
+    pub fn here() -> Platform {
+        if cfg!(target_os = "linux") {
+            Platform::Linux
+        } else {
+            Platform::Macos
+        }
+    }
 }
 
 /// `[fleet.<n>] flow`: until slice 5 only today's drive acts, so `on` logs as `shadow` does.
@@ -882,6 +910,8 @@ pub struct Limits {
     pub respawn_window_minutes: u64,
     pub start_hold_hours: u64,
     pub check_infra_tries: u64,
+    pub result_max_age_days: u64,
+    pub runners_wait_minutes: u64,
     pub wait_max_hours: u64,
     pub respawn_per_pass: usize,
     pub crash_wave_minutes: u64,
@@ -906,6 +936,7 @@ pub struct Limits {
     pub link_poll_millis: u64,
     pub link_sample_secs: u64,
     pub link_down_minutes: u64,
+    pub orphan_browser_minutes: u64,
     pub db_busy_secs: u64,
     pub db_retry_millis: u64,
     pub notify_secs: u64,
@@ -966,7 +997,7 @@ pub struct Limits {
     pub backup_restore_minutes: u64,
     pub backup_vacuum_secs: u64,
     pub mirror_call_secs: u64,
-    pub mirror_spare_secs: u64,
+    pub mirror_push_secs: u64,
 }
 
 /// A `deny_commands` entry: a command word or command + subcommand prefix, bare or `{ cmd, why }`.
@@ -1057,6 +1088,8 @@ impl Default for Limits {
             respawn_window_minutes: 60,
             start_hold_hours: 24,
             check_infra_tries: 3,
+            result_max_age_days: 14,
+            runners_wait_minutes: 5,
             wait_max_hours: 24,
             respawn_per_pass: 2,
             crash_wave_minutes: 5,
@@ -1081,6 +1114,7 @@ impl Default for Limits {
             link_poll_millis: 500,
             link_sample_secs: 30,
             link_down_minutes: 5,
+            orphan_browser_minutes: 60,
             db_busy_secs: 60,
             db_retry_millis: 10,
             notify_secs: 15,
@@ -1141,7 +1175,7 @@ impl Default for Limits {
             backup_restore_minutes: 30,
             backup_vacuum_secs: 30,
             mirror_call_secs: 120,
-            mirror_spare_secs: 15,
+            mirror_push_secs: 1800,
         }
     }
 }

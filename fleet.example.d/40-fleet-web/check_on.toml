@@ -1,0 +1,1 @@
+# check_on = "macos"   # #2454: a local forge's check and pipeline steps run through `runners run --tag macos` (the Air) instead of the main host, which runs a part only when runners sends it back (no free machine, a runners error); unset = the main host, as before

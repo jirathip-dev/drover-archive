@@ -489,6 +489,17 @@ impl<'a> LocalForge<'a> {
         }
     }
 
+    fn unclean(&self, p: &Pr, head: &str, e: &git::GitError) -> anyhow::Error {
+        let why = format!("PR #{} does not merge cleanly into {}: {e:#}", p.number, p.base);
+        if !matches!(e, git::GitError::Conflict { .. }) {
+            return anyhow!(why);
+        }
+        let at = self.head(&p.base).map(|tip| format!("{head}:{tip}"));
+        let conflicting = |x: &mut Pr| (x.mergeable, x.mergeable_at) = (Some("CONFLICTING".into()), at);
+        self.change(p.number, conflicting).ok();
+        crate::gate::refuse("NOT_MERGEABLE", why).into()
+    }
+
     fn merge_in(&self, scratch: &Path, p: &Pr, head: &str, flags: &Flags) -> Result<String> {
         let r = self.r;
         git::clone_branch(r, &self.dir, scratch, &p.base)?;
@@ -503,7 +514,7 @@ impl<'a> LocalForge<'a> {
             .subject
             .map_or_else(|| format!("{} (#{})", p.title, p.number), String::from);
         let msg = (subject.as_str(), flags.body.unwrap_or_default());
-        let unclean = |e: git::GitError| anyhow!("PR #{} does not merge cleanly into {}: {e:#}", p.number, p.base);
+        let unclean = |e: git::GitError| self.unclean(p, head, &e);
         if flags.squash {
             git::squash_merge(r, scratch, head).map_err(unclean)?;
             git::commit(r, scratch, id, msg)?;

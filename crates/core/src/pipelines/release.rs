@@ -12,15 +12,32 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub(crate) const PIPELINE: &str = "release";
+const TAG_PIPELINE: &str = "release-tag";
 pub(crate) const DIST: &str = "dist/";
 pub(crate) const STAGING_KEEP_SECS: u64 = 14 * 86_400;
 const TAIL_LINES: usize = 20;
 
 pub(crate) fn publishes(cfg: &Config, run: &Run) -> bool {
-    run.pipeline == PIPELINE
-        && cfg
-            .fleet(&run.fleet)
-            .is_ok_and(|f| f.release_mode() == ReleaseKind::Local)
+    let Ok(f) = cfg.fleet(&run.fleet) else {
+        return false;
+    };
+    match run.pipeline.as_str() {
+        PIPELINE => f.release_mode() == ReleaseKind::Local,
+        TAG_PIPELINE => run.trigger == "tag" && version_tag(&run.at_ref) && f.releases_dir().is_some(),
+        _ => false,
+    }
+}
+
+fn version_tag(tag: &str) -> bool {
+    let Some(v) = tag.strip_prefix('v') else {
+        return false;
+    };
+    let core = v.split(['-', '+']).next().unwrap_or_default();
+    let parts: Vec<&str> = core.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// The `release` pipeline is loaded only on a `release = "local"` fleet (a mirror fleet's mirror builds).
@@ -43,16 +60,20 @@ pub fn ended(
         let bad = |s: &&StepRun| !s.spec.optional && matches!(s.state.as_str(), "failure" | "error" | "cancelled");
         return failed(ctx, cfg, out, run, steps.iter().find(bad), why);
     }
-    if !matches!(run.at_ref.as_str(), "staging" | "main") {
+    let signed = run.pipeline == TAG_PIPELINE;
+    let tag = if signed {
+        run.at_ref.clone()
+    } else if matches!(run.at_ref.as_str(), "staging" | "main") {
+        crate::release::tag(&run.at_ref, &run.sha)
+    } else {
         writeln!(
             out,
             "{} release at {:.7}: not published: releases come from staging and main, not {}",
             run.fleet, run.sha, run.at_ref
         )?;
         return Ok(());
-    }
-    let tag = crate::release::tag(&run.at_ref, &run.sha);
-    let assets = match publish(r, f, run, &steps, &tag) {
+    };
+    let assets = match publish(r, f, run, &steps, (&tag, signed)) {
         Ok(a) => a,
         Err(e) => return failed(ctx, cfg, out, run, None, &format!("publish {tag}: {e:#}")),
     };
@@ -87,7 +108,7 @@ pub fn ended(
     if run.at_ref == "staging" {
         prune(ctx, cfg, r, out, f)?;
     }
-    crate::forge::mirror::after_merge(ctx, cfg, r, out, &run.fleet);
+    crate::forge::mirror::start(ctx, cfg, r, out, &run.fleet);
     Ok(())
 }
 
@@ -122,7 +143,7 @@ pub fn failure(events: &[Event], fleet: &str, sha: &str) -> Option<(String, Stri
     Some((e.str("step")?.to_string(), error))
 }
 
-fn assets(steps: &[StepRun]) -> BTreeMap<String, PathBuf> {
+fn assets(steps: &[StepRun], signed: bool) -> BTreeMap<String, PathBuf> {
     let mut all = BTreeMap::new();
     for s in steps.iter().filter(|s| s.state == "success") {
         let base = Path::new(&s.kept_dir);
@@ -131,7 +152,7 @@ fn assets(steps: &[StepRun]) -> BTreeMap<String, PathBuf> {
             let rel = rel.to_string_lossy();
             let name = rel
                 .strip_prefix(DIST)
-                .filter(|n| !n.is_empty() && !n.contains('/') && *n != SUMS);
+                .filter(|n| !n.is_empty() && !n.contains('/') && (signed || *n != SUMS));
             if let Some(n) = name {
                 all.insert(n.to_string(), p.clone());
             }
@@ -140,15 +161,23 @@ fn assets(steps: &[StepRun]) -> BTreeMap<String, PathBuf> {
     all
 }
 
-fn publish(r: &dyn Runner, f: &Fleet, run: &Run, steps: &[StepRun], tag: &str) -> Result<BTreeMap<String, PathBuf>> {
+fn publish(
+    r: &dyn Runner,
+    f: &Fleet,
+    run: &Run,
+    steps: &[StepRun],
+    (tag, signed): (&str, bool),
+) -> Result<BTreeMap<String, PathBuf>> {
     use std::os::unix::fs::PermissionsExt;
-    let assets = assets(steps);
+    let assets = assets(steps, signed);
     if assets.is_empty() {
         bail!("no step kept a file under {DIST}: nothing to publish");
     }
     let home = super::home(f).context("no bare repo")?;
     let root = f.releases_dir().context("no forge_path")?;
-    git::tag_create(r, &home, tag, &run.sha)?;
+    if !signed {
+        git::tag_create(r, &home, tag, &run.sha)?;
+    }
     std::fs::create_dir_all(&root)?;
     let part = root.join(format!(".{tag}.part"));
     std::fs::remove_dir_all(&part).ok();
@@ -161,7 +190,9 @@ fn publish(r: &dyn Runner, f: &Fleet, run: &Run, steps: &[StepRun], tag: &str) -
         std::fs::write(&to, &bytes)?;
         std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o755))?;
     }
-    std::fs::write(part.join(SUMS), sums)?;
+    if !assets.contains_key(SUMS) {
+        std::fs::write(part.join(SUMS), sums)?;
+    }
     let dst = root.join(tag);
     std::fs::remove_dir_all(&dst).ok();
     std::fs::rename(&part, &dst)?;

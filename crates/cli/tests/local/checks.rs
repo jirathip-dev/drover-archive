@@ -11,9 +11,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+#[path = "checks_away.rs"]
+mod away;
+
 type InLine<'a> = Box<dyn Fn(&dyn Runner) + Sync + 'a>;
 
-struct Host<'a> {
+pub(super) struct Host<'a> {
     fake: &'a Fake,
     hang: bool,
     probe: Option<&'static str>,
@@ -23,12 +26,13 @@ struct Host<'a> {
     limits: Mutex<Vec<Duration>>,
     during: Mutex<Option<Box<dyn FnOnce() + Send + 'a>>>,
     fail_add: Mutex<u32>,
+    runners: Option<PathBuf>,
 }
 
 thread_local!(static NOW: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
 
 impl<'a> Host<'a> {
-    fn new(fake: &'a Fake) -> Self {
+    pub(super) fn new(fake: &'a Fake) -> Self {
         Host {
             fake,
             hang: false,
@@ -39,6 +43,7 @@ impl<'a> Host<'a> {
             limits: Mutex::default(),
             during: Mutex::default(),
             fail_add: Mutex::default(),
+            runners: None,
         }
     }
     fn rerun_during(&self, c: &'a drover::Ctx, two: &'a Host<'_>, head: String) {
@@ -50,7 +55,7 @@ impl<'a> Host<'a> {
             assert!(out.contains("success (exit 0)"), "{out}");
         }));
     }
-    fn starts(&self) -> Vec<Vec<String>> {
+    pub(super) fn starts(&self) -> Vec<Vec<String>> {
         self.detached.lock().unwrap().clone()
     }
 }
@@ -80,6 +85,12 @@ impl Runner for Host<'_> {
         if prog != "sh" {
             return self.run_in(prog, args, input);
         }
+        let stub = self.runners.as_ref().map(|p| format!("'{}'", p.display()));
+        let args: Vec<String> = args
+            .iter()
+            .map(|a| stub.as_ref().map_or_else(|| a.clone(), |p| a.replace("'runners'", p)))
+            .collect();
+        let args = args.as_slice();
         self.fake.calls.borrow_mut().push(format!("sh {}", args.join(" ")));
         if args.iter().any(|a| a.contains("# drover cache")) {
             if let Some(f) = self.during.lock().unwrap().take() {
@@ -149,16 +160,16 @@ impl Runner for Host<'_> {
     }
 }
 
-struct World {
-    c: drover::Ctx,
+pub(super) struct World {
+    pub(super) c: drover::Ctx,
     forge: PathBuf,
-    work: PathBuf,
+    pub(super) work: PathBuf,
 }
 
 const HOLD: &str = "#!/bin/sh\n[ \"$1\" = hold ] || exit 99\nwhile [ \"$1\" != -- ]; do shift; done\nshift\n\
     echo \"held: $1 $2\"\nexec \"$@\"\n";
 
-fn world(name: &str, extra: &str) -> World {
+pub(super) fn world(name: &str, extra: &str) -> World {
     let d = tmpdir(name);
     let (origin, local, forge, work) = (
         d.join("origin"),
@@ -208,7 +219,7 @@ fn file(c: &drover::Ctx, name: &str, text: &str) -> String {
     p.to_string_lossy().into_owned()
 }
 
-fn opened(w: &World, r: &dyn Runner, check: (&str, i32)) -> String {
+pub(super) fn opened(w: &World, r: &dyn Runner, check: (&str, i32)) -> String {
     let b = file(&w.c, "spec.md", "Meter it.\n");
     let (code, out) = run(
         &w.c,
@@ -239,12 +250,12 @@ fn opened(w: &World, r: &dyn Runner, check: (&str, i32)) -> String {
     head
 }
 
-fn done_at(w: &World, head: &str) {
+pub(super) fn done_at(w: &World, head: &str) {
     let d = json!({"state": "done", "why": "", "role": "impl", "sha": head});
     append(&w.c.state, &Event::new(w.c.now, "sendmeter", Some(2300), "turn-end", d)).unwrap();
 }
 
-fn row(w: &World, head: &str) -> Option<Check> {
+pub(super) fn row(w: &World, head: &str) -> Option<Check> {
     checks::get(&w.c, "sendmeter", head).unwrap()
 }
 
@@ -255,7 +266,7 @@ fn all(w: &World) -> Vec<Check> {
         .collect()
 }
 
-fn pass(w: &World, r: &dyn Runner) -> String {
+pub(super) fn pass(w: &World, r: &dyn Runner) -> String {
     let cfg = Config::load(&w.c.config).unwrap();
     let mut out = Vec::new();
     checks::pass(&w.c, &cfg, r, &mut out, "sendmeter").unwrap();
@@ -273,7 +284,7 @@ fn db(w: &World, q: &str, head: &str) {
     assert_eq!(c.execute(q, [head]).unwrap(), 1, "{q}");
 }
 
-fn ran(w: &World, r: &Host, head: &str) -> (i32, String) {
+pub(super) fn ran(w: &World, r: &Host, head: &str) -> (i32, String) {
     let before = r.starts().len();
     let out = pass(w, r);
     let starts = r.starts();
@@ -786,9 +797,8 @@ fn three_infra_tries_hold_a_run_and_ten_held_runs_of_one_place_send_one_checks_d
     let mut ids = vec![];
     for i in 0..10 {
         let at = format!("refs/heads/r{i}");
-        let id = runs::queue(&w.c, "sendmeter", CHECK, ("merge", &head, &at), &runs::Key::default())
-            .unwrap()
-            .unwrap();
+        let q = runs::queue(&w.c, "sendmeter", CHECK, ("merge", &head, &at), ("", "set")).unwrap();
+        let runs::Queued::New(id) = q else { panic!("{q:?}") };
         for t in 1..=3 {
             let mut out = Vec::new();
             drover::pipelines::run::run(&w.c, &cfg, &r, &mut out, ("sendmeter", id)).unwrap();
@@ -1013,7 +1023,7 @@ fn a_pr_body_refusal_on_a_local_fleet_names_drover_pr_edit() {
 
 fn gatekeeper(w: &World, seen: &Path) {
     let list = r#"{"jobs":[{"gates":[{"gate":{"id":"core/pr-body","budget":2},"decision":"run"},
-        {"gate":{"id":"local/hang","budget":7},"decision":"run"},{"gate":{"id":"local/off","budget":1},"decision":{"off":"x"}}]}]}"#;
+        {"gate":{"id":"local/hang","budget":7,"steps":[{"run":"cargo build"}]},"decision":"run"},{"gate":{"id":"local/off","budget":1},"decision":{"off":"x"}}]}]}"#;
     let s = seen.display();
     let script = format!(
         "#!/bin/sh\ncase \"$1\" in\nlist) echo '{list}' ;;\ncheck) echo \"gatekeeper $* names $DROVER_PRIVATE_NAMES\"\n\
@@ -1032,6 +1042,12 @@ fn gatekeeper(w: &World, seen: &Path) {
     std::fs::write(&w.c.config, cfg).unwrap();
 }
 
+fn heavy_cargo(w: &World) {
+    let cfg = std::fs::read_to_string(&w.c.config).unwrap();
+    let heavy = "\n[fleet.sendmeter.heavy]\ncargo = [\"cargo build*\"]\n";
+    std::fs::write(&w.c.config, format!("{cfg}{heavy}")).unwrap();
+}
+
 fn ran_on_now(w: &World, r: &Host, head: &str) -> (i32, String) {
     drover::sim::set(Some(drover::sim::Hooks {
         now: Box::new(|| NOW.get()),
@@ -1043,25 +1059,36 @@ fn ran_on_now(w: &World, r: &Host, head: &str) -> (i32, String) {
     got
 }
 
-fn gate_log(log: &str, base: &str) {
-    assert!(
-        log.contains(&format!("# base {base} (merge base with staging) · 2 gates")),
-        "{log}"
+fn gate_log(w: &World, head: &str, base: &str) {
+    let run = runs::at(&w.c, "sendmeter", CHECK, head).unwrap().unwrap();
+    let all = runs::steps(&w.c, run.id).unwrap();
+    let names: Vec<&str> = all.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["core/pr-body", "local/hang"],
+        "a step per gate, never the off one"
     );
+    let read = |i: usize| std::fs::read_to_string(&all[i].log_path).unwrap();
+    let (body, hang) = (read(0), read(1));
+    for log in [&body, &hang] {
+        assert!(log.contains(&format!("# base {base}")), "{log}");
+        assert!(!log.contains("acme-private"), "names never printed: {log}");
+    }
     assert!(
-        log.contains(&format!(
+        body.contains(&format!(
             "gatekeeper check --gate core/pr-body --base {base} --pr-body target/gatekeeper/pr-body.md"
         )),
-        "{log}"
+        "{body}"
     );
-    assert!(log.contains("# gate local/hang: killed at its 7 s budget"), "{log}");
+    assert!(hang.contains("# gate local/hang: killed at its 7 s budget"), "{hang}");
     assert!(
-        log.contains("# gate core/pr-body: waited 0 s for a heavy slot"),
-        "{log}"
+        !body.contains("# gate core/pr-body: waited"),
+        "a light gate takes no slot: {body}"
     );
-    assert!(log.contains("# gate local/hang: waited 3 s for a heavy slot"), "{log}");
-    assert!(!log.contains("local/off"), "{log}");
-    assert!(!log.contains("acme-private"), "names never printed: {log}");
+    assert!(
+        hang.contains("# gate local/hang: waited 3 s for a heavy slot"),
+        "{hang}"
+    );
 }
 
 #[test]
@@ -1073,6 +1100,7 @@ fn the_gatekeeper_check_runs_each_gate_on_the_merge_base_with_body_and_names_kil
     let seen = w.work.with_file_name("seen");
     std::fs::create_dir_all(&seen).unwrap();
     gatekeeper(&w, &seen);
+    heavy_cargo(&w);
     let fake = Fake::default();
     let mut r = Host::new(&fake);
     r.probe = Some("local/hang");
@@ -1083,12 +1111,11 @@ fn the_gatekeeper_check_runs_each_gate_on_the_merge_base_with_body_and_names_kil
     let (code, out) = ran_on_now(&w, &r, &head);
     assert_eq!(code, 0, "{out}");
     assert!(
-        out.contains("queued again, an infra try (failed: local/hang killed at its 7 s budget under step gates)"),
+        out.contains("queued again, an infra try (local/hang killed at its 7 s budget under step local/hang)"),
         "{out}"
     );
-    let c = row(&w, &head).unwrap();
-    assert_eq!(c.state, "queued");
-    gate_log(&std::fs::read_to_string(&c.log_path).unwrap(), &base);
+    assert_eq!(row(&w, &head).unwrap().state, "queued");
+    gate_log(&w, &head, &base);
     let read = |f: &str| std::fs::read_to_string(seen.join(f)).unwrap();
     assert_eq!(read("names"), "acme-private-one\nacme-private-two");
     assert_eq!(read("body"), body(&head));
@@ -1107,7 +1134,7 @@ fn the_gatekeeper_check_runs_each_gate_on_the_merge_base_with_body_and_names_kil
     let (code, out) = ran_on_now(&w, &r, &head);
     assert_eq!(code, 1, "{out}");
     assert!(
-        out.contains("failure (failed: local/hang killed at its 7 s budget: timed out twice)"),
+        out.contains("failure (local/hang killed at its 7 s budget: timed out twice)"),
         "{out}"
     );
     assert_eq!(row(&w, &head).unwrap().state, "failure");
@@ -1161,7 +1188,8 @@ fn a_gate_that_waits_in_line_while_drive_passes_then_passes_ends_the_check_succe
     let seen = w.work.with_file_name("seen");
     std::fs::create_dir_all(&seen).unwrap();
     gatekeeper(&w, &seen);
-    let list = r#"{"jobs":[{"gates":[{"gate":{"id":"core/arch","budget":5},"decision":"run"}]}]}"#;
+    heavy_cargo(&w);
+    let list = r#"{"jobs":[{"gates":[{"gate":{"id":"core/arch","budget":5,"steps":[{"run":"cargo build"}]},"decision":"run"}]}]}"#;
     let script = format!("#!/bin/sh\ncase \"$1\" in\nlist) echo '{list}' ;;\ncheck) echo \"ok    $3\" ;;\nesac\n");
     std::fs::write(w.work.join(".gatekeeper").join("run"), script).unwrap();
     let mut run_at = w.c.clone();
@@ -1227,7 +1255,7 @@ fn a_gatekeeper_check_whose_checkout_has_no_wrapper_ends_error_and_runs_no_gate(
     let c = row(&w, &head).unwrap();
     assert_eq!(c.state, "error");
     let log = std::fs::read_to_string(&c.log_path).unwrap();
-    assert!(log.contains("# cannot start: .gatekeeper/run missing"), "{log}");
+    assert!(log.contains("error (cannot start: .gatekeeper/run missing)"), "{log}");
     assert!(!log.contains("# gate "), "no gate ran: {log}");
     assert!(r.limits.lock().unwrap().is_empty(), "no gate started");
 }
@@ -1262,4 +1290,39 @@ fn a_local_fleet_pass_waiting_on_its_queued_check_names_the_ci_wait_not_the_labe
     let line = out.lines().find(|l| l.contains("2300")).unwrap_or_default();
     assert!(!out.contains("lacks label"), "{out}");
     assert!(line.contains("PASS · CI running 0/1"), "{out}");
+}
+
+#[test]
+fn with_every_heavy_slot_taken_a_light_gate_finishes_while_the_heavy_gate_waits_in_line() {
+    let w = world("checks-light", "");
+    let seen = w.work.with_file_name("seen");
+    std::fs::create_dir_all(&seen).unwrap();
+    gatekeeper(&w, &seen);
+    let list = r#"{"jobs":[{"gates":[
+        {"gate":{"id":"rust/clippy","budget":5,"setup":["rust"],"steps":[{"run":"cargo clippy --locked"}]},"decision":"run"},
+        {"gate":{"id":"core/pin","budget":1,"setup":[],"steps":[{"check":"pin"}]},"decision":"run"}]}]}"#;
+    let script = format!("#!/bin/sh\ncase \"$1\" in\nlist) echo '{list}' ;;\ncheck) echo \"ok    $3\" ;;\nesac\n");
+    std::fs::write(w.work.join(".gatekeeper").join("run"), script).unwrap();
+    let cfg = std::fs::read_to_string(&w.c.config).unwrap();
+    let heavy = "\n[fleet.sendmeter.heavy]\ncargo = [\"cargo clippy*\"]\n";
+    std::fs::write(&w.c.config, format!("{cfg}{heavy}")).unwrap();
+    std::fs::write(&w.c.exe, "#!/bin/sh\necho \"in line: $*\"\nexit 75\n").unwrap();
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo ok", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    let (code, out) = ran(&w, &r, &head);
+    assert_eq!(code, 0, "{out}");
+    let run = runs::at(&w.c, "sendmeter", CHECK, &head).unwrap().unwrap();
+    let steps = runs::steps(&w.c, run.id).unwrap();
+    let names: Vec<&str> = steps.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["core/pin", "rust/clippy"], "the light gate runs first");
+    let read = |s: &runs::StepRun| std::fs::read_to_string(&s.log_path).unwrap();
+    let log: String = steps.iter().map(read).collect();
+    assert!(log.contains("ok    core/pin"), "the light gate ran with no slot: {log}");
+    assert!(!log.contains("ok    rust/clippy"), "the heavy gate never ran: {log}");
+    let waits: Vec<&str> = log.lines().filter(|l| l.starts_with("in line:")).collect();
+    assert_eq!(waits.len(), 1, "only the heavy gate waits in line: {log}");
+    assert!(waits[0].contains("rust/clippy"), "{log}");
+    assert!(out.contains("no heavy slot in 30 min for rust/clippy"), "{out}");
 }

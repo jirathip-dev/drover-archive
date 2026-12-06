@@ -79,7 +79,7 @@ impl Drop for Lock {
     }
 }
 
-fn take(ctx: &Ctx, r: &dyn Runner, key: &str, secs: u64, data: &str) -> Option<Lock> {
+pub(crate) fn take(ctx: &Ctx, r: &dyn Runner, key: &str, secs: u64, data: &str) -> Option<Lock> {
     let now = ctx.now;
     let dead = |l: &crate::db::Lease| gone(r, l, now);
     crate::db::take(&ctx.state, key, now, secs, data, &dead).map(|l| Lock(ctx.state.clone(), l))
@@ -768,7 +768,6 @@ fn one(
     let tally = remote::Tally(r, std::sync::Mutex::default());
     let r: &dyn Runner = &tally;
     ACTS.with_borrow_mut(BTreeMap::clear);
-    let _mirrors = KICK.get().is_none().then(crate::forge::mirror::Pass::begin);
     undriven::clear();
     ROOM.set((false, None));
     mark("closed issues");
@@ -794,10 +793,6 @@ fn one(
         name,
         "PR reads, gates, steps",
     );
-    if KICK.get().is_none() {
-        let mirrors = crate::forge::mirror::pass(ctx, cfg, r, out, name);
-        res = res.or(failed(mirrors, out, name, "PR reads, gates, steps"));
-    }
     laps.lap("PR reads, gates, steps");
     mark("spawns");
     res = res.or(failed(starts(ctx, cfg, r, out, name), out, name, "spawns"));
@@ -909,8 +904,8 @@ fn repair(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &
         let Some((at, &(ix, nh))) = mine.iter().enumerate().rfind(|(_, (_, e))| e.kind == "needs-human") else {
             continue;
         };
-        if let Some(line) =
-            crate::jobs::empty(cfg, &events, &s.fleet, s.issue).filter(|_| nh.str("code") == Some("LANE_ENDS"))
+        if let Some(line) = crate::jobs::closable(ctx, cfg, r, &events, (&s.fleet, s.issue))?
+            .filter(|_| nh.str("code") == Some("LANE_ENDS"))
         {
             crate::jobs::close(ctx, cfg, r, out, (&s.fleet, s.issue), line)?;
             continue;
@@ -1214,7 +1209,7 @@ fn pass(
     if let Err(e) = crate::hotspots::sync(ctx, cfg, r, fleet) {
         writeln!(out, "{fleet} hotspots: {e:#}")?;
     }
-    let events = working(&ctx.state)?;
+    let (events, _acting) = (working(&ctx.state)?, waiting::acting());
     let mut waits = crate::view::drive(ctx, cfg, seen, (&events, &agents), fleet);
     pass::stash(ctx, cfg, fleet, &mut waits);
     let promised = crate::promise::pass(ctx, cfg, fleet, &events, &waits);

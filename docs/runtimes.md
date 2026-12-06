@@ -25,13 +25,13 @@ reaches them.
 
 ## How drover talks to shed
 
-drover depends on `shed-proto`, shed's wire types crate (serde only, no I/O). It is a git dependency pinned to
-shed's rename merge commit `1f08d10`; shed has no release tag yet, so switch the pin to a tag once one exists. Each
-call is one connection to shed's Unix socket: a `hello` line (product and version must match exactly, else
-`SHED_VERSION`), then one JSON-RPC request line, then one answer line. There is no daemon and no async.
+drover depends on `shed-client`, shed's one client (its wire types are `shed_client::proto`), a git dependency
+pinned in the workspace `Cargo.toml`. Only `crate::shed` names it (an arch ban). A call is the client's handshake on
+shed's Unix socket (a server under drover's minimum protocol is `SHED_VERSION`), then the typed call. There is no
+daemon and no async.
 
-On another host (`[hosts.<name>]` with a `machine`, docs/hosts.md) the same lines go through
-`ssh <machine> shed connect --autostart`, one ssh call per request, over the host's shared ssh connection.
+On another host (`[hosts.<name>]` with a `machine`, docs/hosts.md) the client's one exchange (`hello` and the call)
+goes through `ssh <machine> shed connect --autostart`, one ssh call per request, over the host's shared ssh connection.
 
 drover speaks in pane words (`term.rs`); shed answers each with JSON shapes and error codes (`pane_not_found`,
 `timeout`):
@@ -109,10 +109,10 @@ kind = "shed-acp"
 A fleet's `[fleet.<n>.runtime]` decides where its new lanes start, over the global `[runtime]`. drover reaches
 shed (the agent list, drive's event intake) when either names it.
 
-drover uses shed's CLI for the two steps shed owns. `shed run --acp <id> --policy <acp_policy> --name … --cwd …
---label … -- <adapter>` builds the agent's bridge, and `shed send` frames each prompt. The kick waits for `ACP session
+An ACP lane starts with one `run` call (`acp`, `policy`, `name`, `cwd`, `labels`, the adapter as `cmd`): shed builds
+the agent's bridge, and the client frames each prompt (`state` working, then `send`). The kick waits for `ACP session
 ready`, sends the brief's text as the session's first prompt, and waits for `working`, `blocked` or `done`. Later
-prompts (a DECISION line, a nudge, a reply from the board) go through `shed send` too, because the terminal itself is
+prompts (a DECISION line, a nudge, a reply from the board) are framed the same way, because the terminal itself is
 an ACP one. No Enter is pressed after a prompt. Everything else (read, wait, kill, list) is the same socket call as
 above.
 
@@ -154,26 +154,26 @@ on that line is required. `drover config apply` runs `profiles sync` itself, so 
 doctor looks.
 
 **Orchestrators (#608).** A thread whose fleet (for an `all` thread, the fleet whose orchestrator role it runs on) is on
-`shed-acp` starts its orchestrator the same way: `shed run --acp <acp> --policy <acp_policy> --name orchestrator-<thread>
---cwd <state dir>/orchestrator/<thread>/` with the labels `fleet`, `issue=-`, `role=orchestrator`, `harness`,
+`shed-acp` starts its orchestrator the same way: one `run` call for `orchestrator-<thread>` in
+`<state dir>/orchestrator/<thread>/`, with the labels `fleet`, `issue=-`, `role=orchestrator`, `harness`,
 `source=drover`, `group=<repo>` and `thread=<thread>`, so cooee lists it. The brief, the kick and the message are its
-first prompt; every later line (an owner message, a `DECISION`, a handoff, a system line) goes in through `shed send`,
+first prompt; every later line (an owner message, a `DECISION`, a handoff, a system line) goes in through shed's client (`send`, the prompt framed),
 multi-line as it is. The guard is a lane's: `DROVER_LANE=<fleet>:-:orchestrator` and `DROVER_THREAD` reach the
 profile's hook, so owner-only verbs stay refused. An unguardable setup refuses `ACP_UNGUARDED`, posts the reason in the
 thread as a `system` line, and never falls back to a shed terminal. The idle sleep kills and removes the session, and a session
 shed no longer runs is asleep on the next `check`. shed's bridge loads no saved session yet (`session/load`), so the
 next message starts a fresh one pointed at `.thread.md`. A `shed` fleet's orchestrator is a shed terminal (#721).
 
-**shed on the timer's PATH (#600).** drive spawns with the timer jobs' PATH, not your shell's. `drover timer
-install` puts the folder of the `shed` your shell resolves on it, `drover doctor` checks `shed` and each ACP
-adapter's command there, and spawn refuses `SHED_MISSING` (with the PATH it searched) before anything is made.
+**shed's client (#1667).** drover talks to shed through `shed-client` only: a lane on this host over shed's socket,
+one on another host through `ssh … shed connect`. A start needs no `shed` on PATH while the server answers;
+`drover doctor` prints, per host, the server's build and whether a `shed` on PATH runs, naming the path it tried.
+A server under drover's protocol, or one that does not know a call, is `SHED_VERSION` naming the call.
 
-**Session options and MCP (#941).** An ACP lane's `shed run` carries its provider's session options as `--meta` and
-the role's `mcp` servers as `--mcp .mcp.lane.json` (ACP's list, empty when the role names none). claude's options load
+**Session options and MCP (#941).** An ACP lane starts with one `run` call that carries its provider's session
+options as `meta` and the role's `mcp` servers as `mcp_servers` (ACP's list, empty when the role names none; no file). claude's options load
 only the project's and local settings, take only that MCP list, and exclude `~/.claude/CLAUDE.md` by path (Claude Code
 reads it as a project file from any folder under `$HOME`), so the lane keeps the host's login and leaves the owner's
-global `CLAUDE.md`, plugins, skills and MCP servers out. A shed without `run --meta` (before shed#94) is a `✗` row in
-`drover doctor`, and spawn refuses its ACP lanes `SHED_OLD`.
+global `CLAUDE.md`, plugins, skills and MCP servers out.
 
 **Proof (2026-11-06, the mini).** shed 0.0.0 with claude-acp 0.101.0. A session in a scratch repo had drover's
 hook as its project settings' `PreToolUse` hook and `DROVER_LANE=drover:565:impl`. It was asked to run
@@ -188,8 +188,8 @@ adapter loads both the same way. The tests in `crates/cli/tests/shed.rs` cover s
    systemd unit). `shed connect --autostart` starts it on another host when needed. #1289: drover never installs or
    updates shed: shed updates itself from its own releases and hands its serve over itself. drover declares the
    oldest shed protocol it accepts (`shed::MIN_PROTOCOL`); spawn and `doctor` refuse `SHED_VERSION` only when serve's
-   protocol is under it (or newer than shed's own window still serves), naming both. A shed on PATH of another
-   build than serve is shown by `doctor` as info, never refused.
+   protocol is under it (or newer than shed's own window still serves), naming both and the call. `doctor` shows
+   each host's serve build and whether a `shed` on PATH runs (or the PATH it searched), as info, never refused.
 2. Set `[runtime] kind = "shed-acp"` in fleet.toml on the main host (and on another host's fleet.toml if its lane hooks
    should use a non-default socket; without one, the hook uses shed's default socket).
 3. Run `drover profiles sync` so the Claude profiles get the state hooks.

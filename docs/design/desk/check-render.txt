@@ -1,0 +1,407 @@
+screens/1-backlog.json
+  error  render/clipped-text      screen#queue/section#ranked/list#rank/row#q52
+         text is cut by its box with no ellipsis: the text needs 74 by 9 px in a 28 by 1 px box
+         fix: Let the text wrap, or shorten it.
+  error  render/clipped-text      screen#queue/section#ranked/list#rank/row#q52
+         text is cut by its box with no ellipsis: the text needs 95 by 9 px in a 28 by 1 px box
+         fix: Let the text wrap, or shorten it.
+  error  render/clipped-text      screen#queue/section#ranked/list#rank/row#q49
+         text is cut by its box with no ellipsis: the text needs 58 by 9 px in a 28 by 1 px box
+         fix: Let the text wrap, or shorten it.
+  error  render/clipped-text      screen#queue/section#ranked/list#rank/row#q49
+         text is cut by its box with no ellipsis: the text needs 74 by 9 px in a 28 by 1 px box
+         fix: Let the text wrap, or shorten it.
+  error  render/clipped-text      screen#queue/section#ranked/list#rank/row#q49
+         text is cut by its box with no ellipsis: the text needs 75 by 9 px in a 28 by 1 px box
+         fix: Let the text wrap, or shorten it.
+  error  render/clipped-text      screen#queue/section#ranked/list#rank/row#q49
+         text is cut by its box with no ellipsis: the text needs 95 by 9 px in a 28 by 1 px box
+         fix: Let the text wrap, or shorten it.
+  error  render/clipped-text      screen#queue/section#ranked/list#rank/row#q53
+         text is cut by its box with no ellipsis: the text needs 58 by 9 px in a 28 by 1 px box
+         fix: Let the text wrap, or shorten it.
+  error  render/clipped-text      screen#queue/section#ranked/list#rank/row#q53
+         text is cut by its box with no ellipsis: the text needs 74 by 9 px in a 28 by 1 px box
+         fix: Let the text wrap, or shorten it.
+  error  render/clipped-text      screen#queue/section#ranked/list#rank/row#q53
+         text is cut by its box with no ellipsis: the text needs 75 by 9 px in a 28 by 1 px box
+         fix: Let the text wrap, or shorten it.
+  error  render/clipped-text      screen#queue/section#ranked/list#rank/row#q53
+         text is cut by its box with no ellipsis: the text needs 95 by 9 px in a 28 by 1 px box
+         fix: Let the text wrap, or shorten it.
+  error  render/clipped-text      screen#queue/section#ranked/list#rank/row#q47
+         text is cut by its box with no ellipsis: the text needs 58 by 9 px in a 28 by 1 px box
+         fix: Let the text wrap, or shorten it.
+  error  render/clipped-text      screen#queue/section#ranked/list#rank/row#q47
+         text is cut by its box with no ellipsis: the text needs 74 by 9 px in a 28 by 1 px box
+         fix: Let the text wrap, or shorten it.
+  error  render/clipped-text      screen#queue/section#ranked/list#rank/row#q47
+         text is cut by its box with no ellipsis: the text needs 75 by 9 px in a 28 by 1 px box
+         fix: Let the text wrap, or shorten it.
+  error  render/clipped-text      screen#queue/section#ranked/list#rank/row#q47
+         text is cut by its box with no ellipsis: the text needs 95 by 9 px in a 28 by 1 px box
+         fix: Let the text wrap, or shorten it.
+  error  render/clipped-text      screen#queue/section#ranked/list#rank/row#q55
+         text is cut by its box with no ellipsis: the text needs 58 by 9 px in a 28 by 1 px box
+         fix: Let the text wrap, or shorten it.
+  error  render/clipped-text      screen#queue/section#ranked/list#rank/row#q55
+         text is cut by its box with no ellipsis: the text needs 75 by 9 px in a 28 by 1 px box
+         fix: Let the text wrap, or shorten it.
+  error  render/contrast          screen#queue/section#ranked/list#rank/row#q52
+         text under 4.5:1 against what is drawn behind it (3:1 from 24 px, or 18.66 px bold); text over an image is skipped and counted: 4.48:1 at 11 px
+         fix: Use a token pair the scheme gate passes: `--fg` on `--bg`, or a tone's own pair.
+  error  render/contrast          screen#queue/section#ranked/list#rank/row#q53
+         text under 4.5:1 against what is drawn behind it (3:1 from 24 px, or 18.66 px bold); text over an image is skipped and counted: 4.48:1 at 11 px
+         fix: Use a token pair the scheme gate passes: `--fg` on `--bg`, or a tone's own pair.
+  error  render/contrast          screen#queue/section#ranked/list#rank/row#q53
+         text under 4.5:1 against what is drawn behind it (3:1 from 24 px, or 18.66 px bold); text over an image is skipped and counted: 4.48:1 at 11 px
+         fix: Use a token pair the scheme gate passes: `--fg` on `--bg`, or a tone's own pair.
+  error  render/tap-target        screen#queue
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 33 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queue
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 65 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queue/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queue/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queue/chips#fleet
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 76 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queue/chips#fleet
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 70 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queue/chips#fleet
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 47 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queue/section#ranked/list#rank/row#q52
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 1 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queue/section#ranked/list#rank/row#q52
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 1 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queue/section#ranked/list#rank/row#q49
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 1 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queue/section#ranked/list#rank/row#q49
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 1 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queue/section#ranked/list#rank/row#q49
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 1 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queue/section#ranked/list#rank/row#q49
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 1 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queue/section#ranked/list#rank/row#q53
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 1 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queue/section#ranked/list#rank/row#q53
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 1 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queue/section#ranked/list#rank/row#q53
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 1 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queue/section#ranked/list#rank/row#q53
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 1 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queue/section#ranked/list#rank/row#q47
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 1 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queue/section#ranked/list#rank/row#q47
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 1 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queue/section#ranked/list#rank/row#q47
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 1 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queue/section#ranked/list#rank/row#q47
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 1 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queue/section#ranked/list#rank/row#q55
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 1 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queue/section#ranked/list#rank/row#q55
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 1 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+screens/1-issue.json
+  error  render/tap-target        screen#issue
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 33 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#issue
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 74 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#issue/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#issue/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+screens/2-activity.json
+  error  render/contrast          screen#events/section#today/list#feed/row#e3
+         text under 4.5:1 against what is drawn behind it (3:1 from 24 px, or 18.66 px bold); text over an image is skipped and counted: 4.48:1 at 11 px
+         fix: Use a token pair the scheme gate passes: `--fg` on `--bg`, or a tone's own pair.
+  error  render/contrast          screen#events/section#today/list#feed/row#e7
+         text under 4.5:1 against what is drawn behind it (3:1 from 24 px, or 18.66 px bold); text over an image is skipped and counted: 4.48:1 at 11 px
+         fix: Use a token pair the scheme gate passes: `--fg` on `--bg`, or a tone's own pair.
+  error  render/tap-target        screen#events
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 33 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#events/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#events/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#events/chips#steps
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#events/chips#steps
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 38 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#events/chips#steps
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 34 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#events/chips#steps
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#events/chips#steps
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 43 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#events/chips#steps
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 49 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#events/chips#steps
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 30 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#events/chips#steps
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 57 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#events/chips#steps
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 45 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+screens/2-pr.json
+  error  render/tap-target        screen#pr
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 33 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#pr/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#pr/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+screens/3-lane.json
+  error  render/overlap           screen#lane/message#m2/tool#t1
+         two sibling blocks cover each other: it covers tool#t2
+         fix: Remove the app rule that positions the block; let the layout place it.
+  error  render/tap-target        screen#lane
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 33 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#lane
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 35 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#lane/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#lane/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#lane/card#perm/choice#perm-pick
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 356 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#lane/card#perm/choice#perm-pick
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 356 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+screens/3-lanes.json
+  error  render/tap-target        screen#lanes
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 33 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#lanes/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#lanes/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+screens/4-commands.json
+  error  render/contrast          modal#commands/list#found/row#c4
+         text under 4.5:1 against what is drawn behind it (3:1 from 24 px, or 18.66 px bold); text over an image is skipped and counted: 4.48:1 at 11 px
+         fix: Use a token pair the scheme gate passes: `--fg` on `--bg`, or a tone's own pair.
+  error  render/tap-target        modal#commands
+         a control under 44 by 44 px; a link inside running text is exempt: the div is 390 by 22 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        modal#commands
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+screens/5-thread.json
+  error  render/contrast          screen#thread/row#who
+         text under 4.5:1 against what is drawn behind it (3:1 from 24 px, or 18.66 px bold); text over an image is skipped and counted: 4.15:1 at 11 px
+         fix: Use a token pair the scheme gate passes: `--fg` on `--bg`, or a tone's own pair.
+  error  render/overlap           screen#thread/section#said
+         two sibling blocks cover each other: it covers composer#say
+         fix: Remove the app rule that positions the block; let the layout place it.
+  error  render/tap-target        screen#thread
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 33 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#thread
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 51 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#thread/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#thread/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#thread/section#said/card#m-103/choice#q33
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 356 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#thread/section#said/card#m-103/choice#q33
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 356 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#thread/section#said/card#m-103/choice#q33
+         a control under 44 by 44 px; a link inside running text is exempt: the input is 307 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#thread/section#said/card#m-103/choice#q33
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 37 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#thread/section#said/card#run-r7/run#r7
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 55 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#thread/section#said/card#run-r7/run#r7
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 38 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#thread/composer#say
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#thread/composer#say
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 37 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#thread/composer#say
+         a control under 44 by 44 px; a link inside running text is exempt: the select is 181 by 23 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#thread/composer#say
+         a control under 44 by 44 px; a link inside running text is exempt: the select is 181 by 23 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+screens/6-gates.json
+  error  render/contrast          screen#gates/stat#now
+         text under 4.5:1 against what is drawn behind it (3:1 from 24 px, or 18.66 px bold); text over an image is skipped and counted: 4.48:1 at 13 px
+         fix: Use a token pair the scheme gate passes: `--fg` on `--bg`, or a tone's own pair.
+  error  render/contrast          screen#gates/section#head/list#head-runs/row#r899
+         text under 4.5:1 against what is drawn behind it (3:1 from 24 px, or 18.66 px bold); text over an image is skipped and counted: 4.48:1 at 11 px
+         fix: Use a token pair the scheme gate passes: `--fg` on `--bg`, or a tone's own pair.
+  error  render/contrast          screen#gates/section#watch/list#watch-rows/row#fl1
+         text under 4.5:1 against what is drawn behind it (3:1 from 24 px, or 18.66 px bold); text over an image is skipped and counted: 4.48:1 at 11 px
+         fix: Use a token pair the scheme gate passes: `--fg` on `--bg`, or a tone's own pair.
+  error  render/tap-target        screen#gates
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 33 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#gates/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#gates/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#gates/chips#fleet
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 66 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#gates/chips#fleet
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 61 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#gates/chips#fleet
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 37 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+screens/6-run.json
+  error  render/tap-target        screen#run
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 33 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#run
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 40 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#run/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#run/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#run/section#tail/text#log
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 38 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+screens/7-done.json
+  error  render/tap-target        screen#done
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 33 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#done/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#done/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#done/chips#fleets
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#done/chips#fleets
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 66 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#done/chips#fleets
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 61 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#done/chips#fleets
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 37 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+screens/7-inflight.json
+  error  render/contrast          screen#inflight/section#rows/list#issues/row#acme-api-21
+         text under 4.5:1 against what is drawn behind it (3:1 from 24 px, or 18.66 px bold); text over an image is skipped and counted: 4.48:1 at 11 px
+         fix: Use a token pair the scheme gate passes: `--fg` on `--bg`, or a tone's own pair.
+  error  render/contrast          screen#inflight/section#rows/list#issues/row#acme-api-21
+         text under 4.5:1 against what is drawn behind it (3:1 from 24 px, or 18.66 px bold); text over an image is skipped and counted: 4.48:1 at 11 px
+         fix: Use a token pair the scheme gate passes: `--fg` on `--bg`, or a tone's own pair.
+  error  render/tap-target        screen#inflight
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 33 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#inflight/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#inflight/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#inflight/chips#fleets
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#inflight/chips#fleets
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 66 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#inflight/chips#fleets
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 61 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#inflight/chips#fleets
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 37 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+screens/7-queued.json
+  error  render/contrast          screen#queued/section#rows/list#issues/row#acme-web-53
+         text under 4.5:1 against what is drawn behind it (3:1 from 24 px, or 18.66 px bold); text over an image is skipped and counted: 4.48:1 at 11 px
+         fix: Use a token pair the scheme gate passes: `--fg` on `--bg`, or a tone's own pair.
+  error  render/contrast          screen#queued/section#rows/list#issues/row#acme-web-53
+         text under 4.5:1 against what is drawn behind it (3:1 from 24 px, or 18.66 px bold); text over an image is skipped and counted: 4.48:1 at 11 px
+         fix: Use a token pair the scheme gate passes: `--fg` on `--bg`, or a tone's own pair.
+  error  render/tap-target        screen#queued
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 33 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queued/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queued/sidebar#side
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queued/chips#fleets
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 28 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queued/chips#fleets
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 66 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queued/chips#fleets
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 61 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+  error  render/tap-target        screen#queued/chips#fleets
+         a control under 44 by 44 px; a link inside running text is exempt: the button is 37 by 28 px
+         fix: Give the control at least 44 px each way: use the kind's own button, or drop the app rule that shrinks it.
+13 screens checked: 131 new errors, 0 known, 0 ignored, 0 warnings. FAIL

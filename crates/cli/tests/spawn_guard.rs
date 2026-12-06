@@ -40,7 +40,7 @@ fn assert_refused(c: &drover::Ctx, sh: &FakeShed, r: &Fake, extra: &[&str], code
         "nothing created: {:?}",
         r.calls.borrow()
     );
-    assert!(!r.called("shed run"), "{:?}", r.calls.borrow());
+    assert!(sh.all("run").is_empty(), "{:?}", sh.methods());
     assert!(sh.sent("sendmeter-impl-12").is_empty(), "{:?}", sh.methods());
     assert_eq!(read(&c.state).unwrap().len(), before, "nothing logged");
     out
@@ -318,41 +318,19 @@ fn supersede_kills_old_agent_then_spawns() {
     append(&c.state, &Event::new(10, "sendmeter", Some(12), "spawn", d0)).unwrap();
     let (sh, r) = shed_happy(&c);
     sh.lane("sendmeter-impl-12", "idle", &w);
-    let o = Order {
-        fake: r,
-        sh: &sh,
-        killed_first: Shared::new(None),
-    };
-    let (exit, out) = spawn(&c, &o, &["--supersede"]);
-    assert_eq!(exit, 0, "{out} {:?}", o.fake.calls.borrow());
+    let (exit, out) = spawn(&c, &r, &["--supersede"]);
+    assert_eq!(exit, 0, "{out} {:?}", r.calls.borrow());
     assert_eq!(sh.all("kill")[0]["name"], "sendmeter-impl-12", "old agent killed");
-    assert_eq!(
-        o.killed_first.get(),
-        Some(true),
-        "kill before start: {:?}",
-        sh.methods()
+    let m = sh.methods();
+    let at = |x: &str| m.iter().position(|y| y == x);
+    assert!(
+        at("kill").is_some() && at("kill") < at("run"),
+        "kill before start: {m:?}"
     );
     let ev = read(&c.state).unwrap();
     let s = ev.iter().find(|e| e.kind == "supersede").expect("supersede logged");
     assert_eq!(*s.val("killed"), json!(["sendmeter-impl-12"]));
     assert_eq!(ev.last().unwrap().kind, "spawn");
-}
-
-struct Order<'a> {
-    fake: Fake,
-    sh: &'a FakeShed,
-    killed_first: Shared<Option<bool>>,
-}
-
-impl Runner for Order<'_> {
-    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
-        if prog == "shed" && args.first().is_some_and(|a| a == "run") && self.killed_first.get().is_none() {
-            self.killed_first.set(Some(
-                self.sh.called("kill", IMPL) || self.fake.called("shed kill sendmeter-impl-12"),
-            ));
-        }
-        self.fake.run(prog, args)
-    }
 }
 
 #[test]
@@ -371,7 +349,7 @@ fn an_orch_spawn_is_refused_and_every_lane_takes_an_issue() {
     assert!(read(&c.state).unwrap_or_default().is_empty());
     assert_eq!(run(&c, &r, &["spawn", "sendmeter", "-", "impl"]).0, 1);
     assert_eq!(run(&c, &r, &["spawn", "sendmeter", "12", "boss"]).0, 1);
-    assert!(!r.called("shed run"), "{:?}", r.calls.borrow());
+    assert!(sh.all("run").is_empty(), "{:?}", sh.methods());
 }
 
 #[test]
@@ -474,7 +452,7 @@ fn named_orphan_in_worktree_is_adopted_not_lane_live() {
     sh.lane(IMPL, "working", wt(&c).to_str().unwrap());
     let (exit, out) = spawn(&c, &r, &[]);
     assert_eq!(exit, 0, "{out}");
-    assert!(!r.called("shed run"), "nothing started: {:?}", r.calls.borrow());
+    assert!(sh.all("run").is_empty(), "nothing started: {:?}", sh.methods());
     let ev = read(&c.state).unwrap();
     assert_eq!(ev.iter().filter(|e| e.kind == "spawn").count(), 1);
     assert_eq!((ev[0].str("pane"), ev[0].val("adopted")), (Some(IMPL), &json!(true)));

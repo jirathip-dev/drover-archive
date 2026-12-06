@@ -112,33 +112,46 @@ pub fn preview(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, events: &[E
     Ok(out)
 }
 
-/// `h` merges a passed head (or an earlier pure update of one) with integration and adds nothing: its first parent carries the PASS, its second is on integration, and its tree is the one `git merge-tree` makes of the two.
-pub fn pure(ctx: &Ctx, r: &dyn Runner, f: &Fleet, s: &IssueState, h: &str) -> bool {
-    let dir = f.local_path();
-    crate::clone::fetch_branches(ctx, r, &dir).is_ok() && pure_at(r, &dir, &format!("origin/{}", f.integration), s, h)
+/// Each check stage's nearest verdict to `h`, at `h` or across the pure updates (merges of integration that add nothing) it came from, carried to `h`.
+pub fn carried(ctx: &Ctx, r: &dyn Runner, f: &Fleet, s: &IssueState, h: &str) -> Vec<(String, String, String)> {
+    let (dir, into) = (f.local_path(), format!("origin/{}", f.integration));
+    let mut left: Vec<String> = f.flow().checks().map(|c| c.name.clone()).collect();
+    let (mut out, mut at, mut fetched) = (vec![], h.to_string(), false);
+    loop {
+        left.retain(|c| {
+            let v = (s.verdicts.iter()).rfind(|v| v.0.eq_ignore_ascii_case(&at) && v.2 == *c);
+            v.map(|v| out.push((h.into(), v.1.clone(), c.clone()))).is_none()
+        });
+        if left.is_empty() {
+            return out;
+        }
+        fetched = fetched || crate::clone::fetch_branches(ctx, r, &dir).is_ok();
+        match update_of(r, &dir, &into, &at).filter(|_| fetched) {
+            Some(a) => at = a,
+            None => return out,
+        }
+    }
 }
 
 /// `h` is a pure update of `x`, so a verdict at `x` (whatever it says) carries to `h`.
-pub fn carries(ctx: &Ctx, r: &dyn Runner, f: &Fleet, s: &IssueState, x: &str, h: &str) -> bool {
-    let mut s = s.clone();
-    s.verdicts.push((x.into(), "PASS".into(), String::new()));
-    pure(ctx, r, f, &s, h)
+pub fn carries(ctx: &Ctx, r: &dyn Runner, f: &Fleet, x: &str, h: &str) -> bool {
+    let (dir, into) = (f.local_path(), format!("origin/{}", f.integration));
+    let mut at = h.to_string();
+    crate::clone::fetch_branches(ctx, r, &dir).is_ok()
+        && std::iter::from_fn(|| {
+            at = update_of(r, &dir, &into, &at)?;
+            Some(at.clone())
+        })
+        .any(|a| a.eq_ignore_ascii_case(x))
 }
 
-fn pure_at(r: &dyn Runner, dir: &Path, into: &str, s: &IssueState, h: &str) -> bool {
-    let Ok(p) = git(r, dir, &["rev-list", "--parents", "-n1", h]) else {
-        return false;
-    };
+fn update_of(r: &dyn Runner, dir: &Path, into: &str, h: &str) -> Option<String> {
+    let p = git(r, dir, &["rev-list", "--parents", "-n1", h]).ok()?;
     let [_, a, b] = p.split(' ').collect::<Vec<_>>()[..] else {
-        return false;
+        return None;
     };
-    let pass = s
-        .verdicts
-        .iter()
-        .rfind(|v| v.0.eq_ignore_ascii_case(a))
-        .is_some_and(|v| v.1 == "PASS");
-    (pass || pure_at(r, dir, into, s, a))
-        && git(r, dir, &["merge-base", "--is-ancestor", b, into]).is_ok()
+    (git(r, dir, &["merge-base", "--is-ancestor", b, into]).is_ok()
         && git(r, dir, &["merge-tree", "--write-tree", a, b]).ok()
-            == git(r, dir, &["rev-parse", &format!("{h}^{{tree}}")]).ok()
+            == git(r, dir, &["rev-parse", &format!("{h}^{{tree}}")]).ok())
+    .then(|| a.to_string())
 }

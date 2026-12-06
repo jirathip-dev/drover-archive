@@ -23,7 +23,7 @@ pub const JOBS: [(&str, &[&str]); 3] = [
     (HOUSEKEEP, &["housekeep"]),
 ];
 /// The tick's steps in order (`tick.step` names the running one) and the `[limits]` keys that time them.
-pub const TICK_STEPS: [(&str, &[&str]); 1] = [("drive", &[])];
+pub const TICK_STEPS: [(&str, &[&str]); 2] = [("drive", &[]), ("mirrors", &["mirror_push_secs", "mirror_call_secs"])];
 /// Drover's own install every 5 min; `setup` and `timer` write it.
 pub const UPDATE: &str = "dev.drover.update";
 /// The old daily clean job, folded into housekeeping: `timer install` removes it.
@@ -394,11 +394,7 @@ fn skipped(ctx: &Ctx, cfg: &Config, pass: &crate::hosts::Pass) -> Result<()> {
 }
 
 pub fn tick(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write) -> Result<i32> {
-    let log = ctx.state.with_file_name("tick.log");
-    if log.metadata().is_ok_and(|m| m.len() > 1 << 20) {
-        let f = std::fs::OpenOptions::new().write(true).open(&log);
-        f.and_then(|f| f.set_len(0)).ok();
-    }
+    trim_log(ctx);
     let mark = ctx.state.with_file_name("tick.step");
     let (beat, since, t0) = (ctx.state.with_file_name("tick.beat"), ctx.now, crate::clock::instant());
     let at = beat.clone();
@@ -425,7 +421,10 @@ pub fn tick(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write) -> Result<i32> {
     pass.until = crate::clock::instant().checked_add(std::time::Duration::from_secs(budget));
     let res = loaded.as_ref().map_err(|e| anyhow::anyhow!("{e:#}")).and_then(|cfg| {
         pass.step("drive");
-        drive::start(ctx, cfg, &pass, out)
+        let res = drive::start(ctx, cfg, &pass, out);
+        pass.step("mirrors");
+        crate::forge::mirror::tick(ctx, cfg, &pass, out);
+        res
     });
     for m in pass.late() {
         writeln!(out, "tick: {m}: over budget; skipped for the rest of this pass")?;
@@ -448,11 +447,24 @@ pub fn tick(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write) -> Result<i32> {
         Ok(()) => {}
     }
     repair(ctx, &cfg, r, &events)?;
-    for (item, _, detail, fix) in services(ctx, &cfg, r, None).into_iter().filter(|s| s.1 == "r") {
-        let why = format!("{item}: {detail} → {fix}");
-        alert(ctx, &cfg, &events, "service-red", &item, &why)?;
-    }
+    services_red(ctx, &cfg, r, &events)?;
     Ok(0)
+}
+
+fn trim_log(ctx: &Ctx) {
+    let log = ctx.state.with_file_name("tick.log");
+    if log.metadata().is_ok_and(|m| m.len() > 1 << 20) {
+        let f = std::fs::OpenOptions::new().write(true).open(&log);
+        f.and_then(|f| f.set_len(0)).ok();
+    }
+}
+
+fn services_red(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event]) -> Result<()> {
+    for (item, _, detail, fix) in services(ctx, cfg, r, None).into_iter().filter(|s| s.1 == "r") {
+        let why = format!("{item}: {detail} → {fix}");
+        alert(ctx, cfg, events, "service-red", &item, &why)?;
+    }
+    Ok(())
 }
 
 /// The running tick's start, while its `tick.beat` is at most 2 tick intervals old; `None`: no tick runs, or it stalled (no heartbeat for over 2 intervals: stuck).

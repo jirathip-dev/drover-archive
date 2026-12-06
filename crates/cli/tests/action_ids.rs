@@ -80,7 +80,7 @@ fn two_passes_racing_the_same_spawn_start_it_once_and_the_other_skips() {
         b.contains("REFUSED IN_FLIGHT: skipped: sendmeter#12:spawn@impl@0 in flight"),
         "{b}"
     );
-    assert_eq!(r.count("shed run --acp"), 1, "{:?}", r.calls.borrow());
+    assert_eq!(sh.starts().len(), 1, "{:?}", sh.methods());
     assert!(sh.has("sendmeter-impl-12"), "{:?}", r.calls.borrow());
     assert_eq!(r.count("git -C /tmp/does-not-matter/sendmeter worktree add"), 1);
     assert_eq!(kinds(&c, "spawn").len(), 1);

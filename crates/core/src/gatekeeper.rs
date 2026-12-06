@@ -49,7 +49,7 @@ pub struct Pr<'a> {
 /// One gate of the repo's gatekeeper config that `turn done` runs.
 pub struct Gate {
     pub id: String,
-    budget: u64,
+    pub budget: u64,
     setup: Vec<String>,
     runs: Vec<String>,
 }
@@ -122,27 +122,34 @@ pub fn gates(timed: &dyn Runner, wt: &Path, changed: &[&str]) -> Result<Vec<Gate
     Ok(selected(&list(timed, wt)?, changed))
 }
 
-/// A gate the repo's full check plans to run: its id and its budget in seconds.
+/// A gate the repo's full check plans to run: the gate, whether it is in the fast tier and may be reused.
 pub struct Planned {
-    pub id: String,
-    pub budget: u64,
+    pub gate: Gate,
+    pub fast: bool,
+    pub cache: bool,
 }
 
-/// Every gate the full check in `dir` plans to run (decision `run`), in its order; Err names a list that failed.
-pub fn planned(r: &dyn Runner, dir: &Path) -> Result<Vec<Planned>, String> {
+/// Every gate the full check in `dir` plans to run (decision `run`), in its order, fast ones the done selection for `changed` and `core/arch`; Err names a list that failed.
+pub fn planned(r: &dyn Runner, dir: &Path, changed: &[&str]) -> Result<Vec<Planned>, String> {
     let list = list(r, dir)?;
+    let fast: Vec<String> = selected(&list, changed).into_iter().map(|g| g.id).collect();
     let jobs = list.get("jobs").and_then(Value::as_array).into_iter().flatten();
     let entries = jobs.filter_map(|j| j.get("gates")?.as_array()).flatten();
     let run = entries.filter(|e| e.get("decision").and_then(Value::as_str) == Some("run"));
-    let gate = |e: &Value| {
+    let planned = |e: &Value| {
         let g = e.get("gate")?;
-        let id = g.get("id")?.as_str()?.to_string();
+        let gate = parsed(g)?;
         Some(Planned {
-            id,
-            budget: g.get("budget").and_then(Value::as_u64).unwrap_or_default(),
+            fast: gate.id == ARCH || fast.contains(&gate.id),
+            cache: g.get("cache").and_then(Value::as_bool) != Some(false),
+            gate,
         })
     };
-    Ok(run.filter_map(gate).collect())
+    Ok(run.filter_map(planned).collect())
+}
+
+pub(crate) fn gate_line(id: &str) -> String {
+    format!("{CHECK} --gate '{id}'")
 }
 
 pub(crate) fn ci_line(id: &str, base: &str) -> String {
@@ -171,16 +178,24 @@ fn selected(list: &Value, changed: &[&str]) -> Vec<Gate> {
     gates
 }
 
-fn gate(g: &Value, changed: &[&str]) -> Option<Gate> {
-    let (id, leg) = (g.get("id")?.as_str()?, g.get("leg")?.as_str()?);
+fn parsed(g: &Value) -> Option<Gate> {
     let steps = g.get("steps").and_then(Value::as_array).into_iter().flatten();
-    let runs: Vec<String> = steps
-        .filter_map(|s| Some(s.get("run")?.as_str()?.to_string()))
-        .collect();
-    let own_leg = id.split_once('/').is_some_and(|(pack, _)| pack == leg);
+    Some(Gate {
+        id: g.get("id")?.as_str()?.to_string(),
+        budget: g.get("budget").and_then(Value::as_u64).unwrap_or_default(),
+        setup: strs(g.get("setup")),
+        runs: steps
+            .filter_map(|s| Some(s.get("run")?.as_str()?.to_string()))
+            .collect(),
+    })
+}
+
+fn gate(g: &Value, changed: &[&str]) -> Option<Gate> {
+    let (gate, leg) = (parsed(g)?, g.get("leg")?.as_str()?);
+    let own_leg = gate.id.split_once('/').is_some_and(|(pack, _)| pack == leg);
     let timed = g.get("timed").is_some_and(|t| !t.is_null());
-    let test = timed || runs.iter().any(|r| TEST_RUNNERS.iter().any(|t| r.contains(t)));
-    let (paths, setup) = (strs(g.get("paths")), strs(g.get("setup")));
+    let test = timed || gate.runs.iter().any(|r| TEST_RUNNERS.iter().any(|t| r.contains(t)));
+    let paths = strs(g.get("paths"));
     let hit = |ps: &[&str]| {
         changed
             .iter()
@@ -188,15 +203,9 @@ fn gate(g: &Value, changed: &[&str]) -> Option<Gate> {
     };
     let touched = if paths.is_empty() {
         let tool = |t: &String| TOOLCHAINS.iter().find(|(n, _)| n == t).is_none_or(|(_, ps)| hit(ps));
-        setup.is_empty() || setup.iter().any(tool)
+        gate.setup.is_empty() || gate.setup.iter().any(tool)
     } else {
         hit(&paths.iter().map(String::as_str).collect::<Vec<_>>())
     };
-    let budget = g.get("budget").and_then(Value::as_u64).unwrap_or_default();
-    (own_leg && !test && touched && id != ARCH).then(|| Gate {
-        id: id.to_string(),
-        budget,
-        setup,
-        runs,
-    })
+    (own_leg && !test && touched && gate.id != ARCH).then_some(gate)
 }

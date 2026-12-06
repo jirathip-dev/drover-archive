@@ -30,6 +30,11 @@ pub fn scope(ctx: &Ctx, r: &dyn Runner, cwd: Option<&str>, fleet: &str, n: Optio
 /// A repo's design recipe.
 pub const RECIPE: &str = ".drover/design.md";
 
+/// The never-merged, never-deleted branch holding every design's renders, a `<issue>-<slug>/` folder each.
+pub const BRANCH: &str = "design";
+
+const TRIES: usize = 5;
+
 /// What a design lane draws, where, how it renders and the host tags it needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recipe {
@@ -261,8 +266,21 @@ pub fn handoff(
             Err((count, lines)) => return back(ctx, r, out, (f, n), sp, (count, &lines)).map(|()| None),
         },
     };
+    let repo = &cfg.fleet(f)?.repo;
+    let branch = sp.str("branch").unwrap_or_default();
+    let moved = publish(r, wt, (n, branch, repo), head, (&dir, role))?;
+    let prior = ev
+        .iter()
+        .rev()
+        .filter(|e| e.is("design-review", f, n))
+        .find_map(|e| Some((e.str("design_folder")?.to_string(), e.str("design_sha")?.to_string())));
+    let renders = moved.as_ref().map(|m| (m.folder.clone(), m.sha.clone())).or(prior);
+    let (head, files) = moved
+        .as_ref()
+        .map_or((head, files), |m| (m.head.as_str(), m.files.clone()));
+    let (rf, rs) = renders.as_ref().map_or((None, None), |(d, s)| (Some(d), Some(s)));
     let d = json!({"sha": head, "pre": pre, "agent": sp.str("agent"), "files": files, "role": role, "adr": adr,
-        "ui_check": ui});
+        "ui_check": ui, "design_folder": rf, "design_sha": rs});
     let review = Event::new(ctx.now, f, Some(n), "design-review", d);
     let mark = |e: &&Event| {
         e.kind == "queue"
@@ -281,7 +299,10 @@ pub fn handoff(
         "Design"
     };
     let q = format!("{what} for #{n} is ready ({head:.7}): approve, revise (type a note) or reject?");
-    let link = format!("https://github.com/{}/tree/{head}/{dir}/", cfg.fleet(f)?.repo);
+    let link = renders.as_ref().map_or_else(
+        || format!("https://github.com/{repo}/tree/{head}/{dir}/"),
+        |(d, s)| format!("https://github.com/{repo}/tree/{s}/{d}/"),
+    );
     let summary = summary(r, wt, head, &dir);
     let q = summary.as_ref().map_or(q.clone(), |s| format!("{s}\n\n{link}\n\n{q}"));
     let q = ui.as_ref().map_or(q.clone(), |u| {
@@ -295,6 +316,146 @@ pub fn handoff(
         writeln!(out, "{f} #{n} design-review: {head:.7}")?;
     }
     Ok(None)
+}
+
+struct Moved {
+    folder: String,
+    sha: String,
+    head: String,
+    files: Vec<Value>,
+}
+
+fn publish(
+    r: &dyn Runner,
+    wt: &str,
+    (n, branch, repo): (u64, &str, &str),
+    head: &str,
+    (dir, role): (&str, &str),
+) -> Result<Option<Moved>> {
+    let git = |a: &[&str]| ok(r, "git", &[&["-C", wt], a].concat()).map(|o| o.trim().to_string());
+    let readme = format!("{dir}/README.md");
+    let entries = renders_at(&git, head, dir, &readme, role)?;
+    if entries.is_empty() {
+        return Ok(None);
+    }
+    let folder = format!("{n}-{}", dir.rsplit('/').next().unwrap_or(dir));
+    let rel = |p: &str| p.strip_prefix(dir).unwrap_or(p).trim_start_matches('/').to_string();
+    let infos: Vec<String> = (entries.iter())
+        .map(|(mode, blob, p)| format!("{mode},{blob},{folder}/{}", rel(p)))
+        .collect();
+    let sha = land(&git, &infos, &format!("design: renders of #{n} at {head:.7}"))?;
+    let kept = Path::new(&git(&["rev-parse", "--absolute-git-dir"])?)
+        .join("renders")
+        .join(&folder);
+    let mut files = vec![];
+    for (_, _, p) in &entries {
+        let to = kept.join(rel(p));
+        std::fs::create_dir_all(to.parent().unwrap_or(&kept))?;
+        std::fs::copy(Path::new(wt).join(p), &to).with_context(|| format!("keeping {p}"))?;
+        if image(p) {
+            files.push(json!({"name": format!("{folder}/{}", rel(p)), "path": to}));
+        }
+    }
+    let rm: Vec<&str> = entries.iter().map(|e| e.2.as_str()).collect();
+    git(&[&["rm", "-q", "--"][..], &rm].concat())?;
+    let link = format!("https://github.com/{repo}/tree/{sha}/{folder}/");
+    let path = Path::new(wt).join(&readme);
+    std::fs::create_dir_all(Path::new(wt).join(dir))?;
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let own = text.split("## Renders\n").next().unwrap_or_default().trim_end();
+    std::fs::write(&path, format!("{own}\n\n## Renders\n\n{link}\n").trim_start())?;
+    git(&["add", "--", &readme])?;
+    let msg = format!("design: #{n}'s renders moved to `{BRANCH}` at {sha:.7}");
+    git(&["commit", "-q", "-m", &msg])?;
+    git(&["push", "-q", "origin", &format!("HEAD:refs/heads/{branch}")])?;
+    let head = git(&["rev-parse", "HEAD"])?;
+    Ok(Some(Moved {
+        folder,
+        sha,
+        head,
+        files,
+    }))
+}
+
+type Git<'a> = dyn Fn(&[&str]) -> Result<String> + 'a;
+
+fn renders_at(git: &Git, head: &str, dir: &str, readme: &str, role: &str) -> Result<Vec<(String, String, String)>> {
+    let listed = git(&["ls-tree", "-r", head, "--", &format!("{dir}/")])?;
+    Ok((listed.lines())
+        .filter_map(|l| {
+            let (meta, path) = l.split_once('\t')?;
+            let mut m = meta.split_whitespace();
+            Some((m.next()?.to_string(), m.nth(1)?.to_string(), path.to_string()))
+        })
+        .filter(|e| e.2 != readme && (role != "architect" || image(&e.2)))
+        .collect())
+}
+
+fn land(git: &Git, infos: &[String], msg: &str) -> Result<String> {
+    let remote = format!("refs/remotes/origin/{BRANCH}");
+    for _ in 0..TRIES {
+        let base = git(&["rev-parse", "--verify", "-q", &remote])
+            .ok()
+            .filter(|b| !b.is_empty());
+        let c = commit(git, base.as_deref(), infos, msg)?;
+        if git(&["push", "-q", "origin", &format!("{c}:refs/heads/{BRANCH}")]).is_ok() {
+            return Ok(c);
+        }
+        git(&["fetch", "-q", "origin", &format!("+refs/heads/{BRANCH}:{remote}")])?;
+    }
+    anyhow::bail!("`{BRANCH}` moved on each of {TRIES} pushes")
+}
+
+fn commit(git: &Git, base: Option<&str>, infos: &[String], msg: &str) -> Result<String> {
+    let build = || -> Result<String> {
+        git(&base.map_or(["read-tree", "--empty"], |b| ["read-tree", b]))?;
+        let mut a = vec!["update-index", "--add"];
+        a.extend(infos.iter().flat_map(|i| ["--cacheinfo", i.as_str()]));
+        git(&a)?;
+        let tree = git(&["write-tree"])?;
+        let mut c = vec!["commit-tree", tree.as_str(), "-m", msg];
+        c.extend(base.iter().flat_map(|b| ["-p", *b]));
+        git(&c)
+    };
+    let made = build();
+    git(&["reset", "-q"])?;
+    made
+}
+
+fn image(p: &str) -> bool {
+    let p = p.to_ascii_lowercase();
+    [".png", ".gif", ".mp4", ".jpg", ".jpeg", ".svg", ".webp"]
+        .iter()
+        .any(|x| p.ends_with(x))
+}
+
+/// The approved ADR and mockups of `fleet` #`n` as brief lines for a lane of `role` in `family`.
+pub fn approved(ev: &[Event], (f, n): (&str, u64), (role, family): (&str, &str)) -> Vec<String> {
+    let last = |arch: bool| {
+        ev.iter()
+            .rfind(|e| e.is("design-approved", f, n) && (e.str("role") == Some("architect")) == arch)
+    };
+    let adr = last(true)
+        .and_then(|e| e.str("adr"))
+        .filter(|_| family != "architect")
+        .map(|a| match family {
+            "rev" => format!("Architecture: the owner approved the ADR in `{a}/`; check the diff against it."),
+            _ => format!("Architecture: the owner approved the ADR in `{a}/` on this branch; build to it, and add any `.drover/arch.toml` lines it ends with in this PR."),
+        });
+    let mockups = last(false)
+        .and_then(|e| Some((e.str("design_folder")?, e.str("design_sha")?)))
+        .filter(|_| !matches!(family, "design" | "architect"))
+        .map(|(folder, sha)| {
+            let at = format!(
+                "the owner-approved mockups in `{folder}/` on the `{BRANCH}` branch at `{sha}` (`git fetch origin {BRANCH}`, then `git show {sha}:{folder}/<file>`)"
+            );
+            match (role, family) {
+                ("verify", _) => format!("Mockups: compare the app against {at}."),
+                (_, "rev") => format!("Mockups: read {at} and check the diff against them."),
+                _ => format!("Mockups: build to {at}; never copy their renders into the tree."),
+            }
+        });
+    adr.into_iter().chain(mockups).collect()
 }
 
 fn back(
@@ -412,8 +573,10 @@ pub fn decide(ctx: &Ctx, cfg: &Config, r: &dyn Runner, ask: &Event, text: &str, 
         d.put("pre", json!(pre)).put("sha", json!(c));
     }
     d.put("id", ask.val("id").clone()).put("by", json!(by));
-    let adr = review.map_or(Value::Null, |e| e.val("adr").clone());
-    d.put("role", ask.val("role").clone()).put("adr", adr);
+    let of = |k| review.map_or(Value::Null, |e| e.val(k).clone());
+    d.put("role", ask.val("role").clone()).put("adr", of("adr"));
+    d.put("design_folder", of("design_folder"))
+        .put("design_sha", of("design_sha"));
     emit(&ctx.state, cfg, Event::new(ctx.now, f, Some(n), kind, d))?;
     let (action, role) = match kind {
         "design-approved" => ("approve", cfg.fleet(f)?.flow().start()),

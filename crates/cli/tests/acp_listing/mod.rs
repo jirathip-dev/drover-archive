@@ -5,12 +5,7 @@ pub(super) fn acp_fake(adapter: &[&str]) -> Fake {
 }
 
 fn acp_fake_listing(agents: &Value) -> Fake {
-    spawn_fake()
-        .reply("shed help run", "--meta <JSON>")
-        .reply("shed agents --json", &agents.to_string())
-        .reply("shed run", "")
-        .reply("shed send", "")
-        .reply("shed cancel", "")
+    spawn_fake().reply("shed agents --json", &agents.to_string())
 }
 
 #[test]
@@ -33,9 +28,12 @@ fn shed_129s_listing_resolves_the_adapter_under_installed_and_a_bare_record_is_n
         let f = acp_fake_listing(&agents);
         let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl"]);
         assert_eq!(code, 0, "{name}: {out}");
-        let calls = f.calls.borrow();
-        let start = calls.iter().find(|c| c.starts_with("shed run")).unwrap();
-        assert!(start.ends_with(" sh echo claude-agent-acp"), "{name}: {start}");
+        let cmd = &b.started()["cmd"];
+        assert_eq!(
+            cmd.as_array().unwrap()[3..],
+            [json!("sh"), json!("echo"), json!("claude-agent-acp")],
+            "{name}: {cmd}"
+        );
     }
 
     let b = FakeShed::new();
@@ -43,7 +41,7 @@ fn shed_129s_listing_resolves_the_adapter_under_installed_and_a_bare_record_is_n
     let f = acp_fake_listing(&record(Value::Null));
     let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl"]);
     assert_eq!(code, 1, "{out}");
-    assert!(!f.called("shed run"), "{:?}", f.calls.borrow());
+    assert!(b.starts().is_empty(), "{:?}", b.methods());
 
     let none = Fake::default().reply("shed agents --json", &record(Value::Null).to_string());
     let (_, out) = run(&c, &none, &["doctor"]);

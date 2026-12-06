@@ -12,16 +12,13 @@ fn down_now(ev: &[Event], place: &str) -> bool {
     ev.iter().rfind(mark).is_some_and(|e| e.kind == "checks-down")
 }
 
-/// Run `run` is held on `place`: `checks-down`, once per place and episode.
-pub fn down(ctx: &Ctx, cfg: &Config, place: &str, run: &Run, why: &str) -> Result<()> {
+/// `run` cannot run on `place` (`what`: held after its infra tries, or runners' answer): `checks-down`, once per place and episode.
+pub fn down(ctx: &Ctx, cfg: &Config, place: &str, run: &Run, what: &str) -> Result<()> {
     if down_now(&working(&ctx.state)?, place) {
         return Ok(());
     }
-    let reason = format!(
-        "checks down on {place}: {} held after infra tries ({why})",
-        super::label(run)
-    );
-    let d = json!({"place": place, "why": why, "runs": [run.id], "reason": reason});
+    let reason = format!("checks down on {place}: {} {what}", super::label(run));
+    let d = json!({"place": place, "why": what, "runs": [run.id], "reason": reason});
     emit(
         &ctx.state,
         cfg,

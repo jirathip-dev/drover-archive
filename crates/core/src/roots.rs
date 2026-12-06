@@ -210,9 +210,12 @@ pub fn hung_under<'a>(hung: &[&'a str], sp: Option<&Event>) -> Option<&'a str> {
 }
 
 fn inside(e: &Event, root: &Path) -> bool {
-    let wt = e.str("worktree").map(Path::new);
-    e.str("root")
-        .map_or(wt.is_some_and(|w| w.starts_with(root)), |r| Path::new(r) == root)
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    match (e.str("root").map(Path::new), e.str("worktree").map(Path::new)) {
+        (Some(r), _) => r == root || real(r) == real(root),
+        (None, Some(w)) => w.starts_with(root) || real(w).starts_with(real(root)),
+        (None, None) => false,
+    }
 }
 
 pub fn eject(

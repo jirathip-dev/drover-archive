@@ -1,0 +1,304 @@
+{
+  "type": "screen",
+  "id": "queued",
+  "title": "Queued",
+  "actions": [
+    {
+      "label": "⌘K",
+      "icon": "search",
+      "tap": {
+        "sheet": "/screens/desk/commands"
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "type": "sidebar",
+      "id": "side",
+      "label": "desk",
+      "brand": {
+        "label": "drover",
+        "href": "#needs",
+        "icon": "◈"
+      },
+      "groups": [
+        {
+          "links": [
+            {
+              "label": "Needs you",
+              "href": "#needs",
+              "icon": "!",
+              "badge": {
+                "count": 3,
+                "tone": "bad"
+              },
+              "current": false
+            },
+            {
+              "label": "In flight",
+              "href": "#inflight",
+              "icon": "▶",
+              "badge": {
+                "count": 9
+              },
+              "current": false
+            },
+            {
+              "label": "Queued",
+              "href": "#queued",
+              "icon": "≡",
+              "badge": {
+                "count": 6
+              },
+              "current": true
+            },
+            {
+              "label": "Done",
+              "href": "#done",
+              "icon": "✓",
+              "current": false
+            }
+          ]
+        },
+        {
+          "title": "Work",
+          "links": [
+            {
+              "label": "Backlog",
+              "href": "#queue",
+              "icon": "↕",
+              "current": false
+            },
+            {
+              "label": "Projects",
+              "href": "#projects",
+              "icon": "◆",
+              "current": false
+            },
+            {
+              "label": "Activity",
+              "href": "#events",
+              "icon": "≋",
+              "current": false
+            },
+            {
+              "label": "Lanes",
+              "href": "#lanes",
+              "icon": "⫶",
+              "badge": {
+                "count": 7
+              },
+              "current": false
+            },
+            {
+              "label": "Gates",
+              "href": "#gates",
+              "icon": "▣",
+              "badge": {
+                "count": 1,
+                "tone": "bad"
+              },
+              "current": false
+            }
+          ]
+        },
+        {
+          "title": "Channels",
+          "links": [
+            {
+              "label": "acme-api",
+              "icon": "#",
+              "open": true,
+              "badge": {
+                "count": 1,
+                "tone": "warn"
+              },
+              "children": [
+                {
+                  "label": "Rate limits for /v1/search",
+                  "href": "#threads/t4",
+                  "current": false
+                },
+                {
+                  "label": "OpenAPI spec",
+                  "href": "#threads/t2"
+                }
+              ]
+            },
+            {
+              "label": "acme-web",
+              "href": "#threads/t5",
+              "icon": "#",
+              "badge": {
+                "count": 1,
+                "tone": "warn"
+              }
+            },
+            {
+              "label": "all",
+              "href": "#threads/t1",
+              "icon": "#"
+            }
+          ]
+        }
+      ],
+      "footer": [
+        {
+          "label": "Fleets",
+          "href": "#fleets",
+          "icon": "⚑"
+        },
+        {
+          "label": "Hosts",
+          "href": "#hosts",
+          "icon": "▤"
+        },
+        {
+          "label": "Open /play",
+          "href": "/play",
+          "icon": "↗"
+        }
+      ]
+    },
+    {
+      "type": "text",
+      "id": "k5",
+      "markdown": "**⚠ STAND-IN** · K5 (blocks#640): on wide the sidebar opens labelled; at the pin it is this icon rail, labels on hover."
+    },
+    {
+      "type": "chips",
+      "id": "fleets",
+      "name": "fleet",
+      "action": "filter",
+      "multi": true,
+      "options": [
+        {
+          "label": "all",
+          "value": "all"
+        },
+        {
+          "label": "acme-web",
+          "value": "acme-web"
+        },
+        {
+          "label": "acme-api",
+          "value": "acme-api"
+        },
+        {
+          "label": "docs",
+          "value": "docs"
+        }
+      ],
+      "selected": [
+        "all"
+      ]
+    },
+    {
+      "type": "section",
+      "id": "rows",
+      "header": "queued (6) · in run order",
+      "blocks": [
+        {
+          "type": "list",
+          "id": "issues",
+          "empty": "Nothing queued.",
+          "rows": [
+            {
+              "type": "row",
+              "id": "acme-web-52",
+              "title": "acme-web#52 Dark mode tokens",
+              "subtitle": "next · design first",
+              "badge": {
+                "text": "queued",
+                "tone": "idle"
+              },
+              "value": "1d",
+              "accessory": "chevron",
+              "tap": {
+                "sheet": "/screens/issues/acme-web/52"
+              }
+            },
+            {
+              "type": "row",
+              "id": "acme-web-49",
+              "title": "acme-web#49 Checkout address form",
+              "subtitle": "2 of 5 · epic #40",
+              "badge": {
+                "text": "queued",
+                "tone": "idle"
+              },
+              "value": "2d",
+              "accessory": "chevron",
+              "tap": {
+                "sheet": "/screens/issues/acme-web/49"
+              }
+            },
+            {
+              "type": "row",
+              "id": "acme-api-52",
+              "title": "acme-api#52 Rate-limit /v1/search per key",
+              "subtitle": "after #21 · filed from Rate limits for /v1/search",
+              "badge": {
+                "text": "queued",
+                "tone": "idle"
+              },
+              "value": "38m",
+              "accessory": "chevron",
+              "tap": {
+                "sheet": "/screens/issues/acme-api/52"
+              }
+            },
+            {
+              "type": "row",
+              "id": "acme-web-53",
+              "title": "acme-web#53 Saved carts",
+              "subtitle": {
+                "text": "blocked by #49",
+                "tone": "warn"
+              },
+              "badge": {
+                "text": "blocked",
+                "tone": "warn"
+              },
+              "value": "2d",
+              "accessory": "chevron",
+              "tap": {
+                "sheet": "/screens/issues/acme-web/53"
+              }
+            },
+            {
+              "type": "row",
+              "id": "acme-web-47",
+              "title": "acme-web#47 Image CDN headers",
+              "subtitle": "serial · needs docker",
+              "badge": {
+                "text": "queued",
+                "tone": "idle"
+              },
+              "value": "3d",
+              "accessory": "chevron",
+              "tap": {
+                "sheet": "/screens/issues/acme-web/47"
+              }
+            },
+            {
+              "type": "row",
+              "id": "docs-9",
+              "title": "docs#9 Migration guide",
+              "subtitle": "1 of 2",
+              "badge": {
+                "text": "queued",
+                "tone": "idle"
+              },
+              "value": "5d",
+              "accessory": "chevron",
+              "tap": {
+                "sheet": "/screens/issues/docs/9"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

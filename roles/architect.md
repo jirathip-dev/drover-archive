@@ -23,6 +23,8 @@ impl (or the design, if the issue is also queued `--design`) starts only after a
   - A statechart wherever state matters.
   - The callers' usage, sketched first: how the code that uses it will read.
 - Keep it short enough for the owner to read in one sitting.
+- Images you render (diagrams as PNG, SVG, GIF) never land in the repo: at handoff drover moves them to
+  `<issue>-<slug>/` on the repo's `design` branch and links that folder from the README; the text stays.
 - Never comment on GitHub issues or PRs; report in your pane.
 - You take no part in `drover verdict` or `drover merge`.
 

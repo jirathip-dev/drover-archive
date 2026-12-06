@@ -27,6 +27,8 @@ pub struct Policy {
     pub scratch: Option<String>,
     /// A design lane: its edits land only under its issue's design paths.
     pub design: Option<Design>,
+    /// A design or architect lane: it may fast-forward the renders branch (`crate::design::BRANCH`).
+    pub renders: bool,
     /// A public fleet's text check (`PUBLIC_LEAK`); none for a private repo.
     pub hygiene: Option<crate::hygiene::Check>,
     /// The outside agent holding the orchestrator's thread (`callers::asked`): no group verb, no spawn.
@@ -161,6 +163,7 @@ pub fn policy(
         groups: rules.groups,
         scratch: crate::config::env("DROVER_SCRATCH_TARGET").filter(|s| !s.is_empty()),
         design: (lane.split(':').nth(2) == Some("design")).then(|| crate::design::scope(ctx, r, cwd, fleet, n)),
+        renders: matches!(lane.split(':').nth(2), Some("design" | "architect")),
         hygiene: rules.hygiene,
         held: None,
         local: Local {
@@ -1069,7 +1072,7 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
     if !orchestrator && r.first() == Some(&"pipeline") && matches!(r.get(1), Some(&("start" | "rerun" | "run"))) {
         return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner starts or reruns a pipeline".into());
     }
-    if !orchestrator && r.first() == Some(&"mirror") && r.get(1) == Some(&"push") {
+    if !orchestrator && r.first() == Some(&"mirror") && matches!(r.get(1), Some(&("push" | "step"))) {
         return Some("REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner pushes a fleet's mirrors".into());
     }
     if !orchestrator && r.first() == Some(&"job") && r.len() > 2 {
@@ -1217,11 +1220,13 @@ fn git_push(t: &[&str], cwd: &str, p: &Policy, cur_branch: &dyn Fn(&str) -> Opti
         ))
     };
     let mut pos = vec![];
+    let mut force = false;
     let mut j = i + 1;
     while let Some(&w) = t.get(j) {
         if w == "--all" || w == "--mirror" {
             return deny(w);
         }
+        force |= ["-f", "-d", "--force", "--delete"].contains(&w) || w.starts_with("--force-");
         if ["-o", "--push-option", "--repo", "--receive-pack", "--exec"].contains(&w) {
             j += 2;
             continue;
@@ -1232,14 +1237,17 @@ fn git_push(t: &[&str], cwd: &str, p: &Policy, cur_branch: &dyn Fn(&str) -> Opti
         j += 1;
     }
     let protected = |b: &str| {
+        let plus = b.starts_with('+') || b.starts_with(':');
         let b = b.trim_start_matches('+');
         let dst = b.rsplit(':').next().unwrap_or(b);
         let dst = dst.trim_start_matches("refs/heads/");
-        p.branches.iter().any(|x| x == dst).then(|| dst.to_string())
+        if dst == crate::design::BRANCH {
+            return renders(p.renders, force || plus);
+        }
+        p.branches.iter().any(|x| x == dst).then(|| deny(dst)).flatten()
     };
     if pos.len() <= 1 {
-        let head = cur_branch(&dir)?;
-        return protected(&head).and_then(|b| deny(&b));
+        return protected(&cur_branch(&dir)?);
     }
     for r in pos.iter().skip(1) {
         let name = if *r == "HEAD" {
@@ -1247,11 +1255,24 @@ fn git_push(t: &[&str], cwd: &str, p: &Policy, cur_branch: &dyn Fn(&str) -> Opti
         } else {
             r.to_string()
         };
-        if let Some(b) = protected(&name) {
-            return deny(&b);
+        if let Some(why) = protected(&name) {
+            return Some(why);
         }
     }
     None
+}
+
+fn renders(lane: bool, force: bool) -> Option<String> {
+    let b = crate::design::BRANCH;
+    match (lane, force) {
+        (false, _) => Some(format!(
+            "REFUSED PUSH_GATED: only a design or architect lane pushes to `{b}`"
+        )),
+        (true, true) => Some(format!(
+            "REFUSED PUSH_GATED: `{b}` takes fast-forward pushes only: fetch, rebase onto `origin/{b}` and push again"
+        )),
+        (true, false) => None,
+    }
 }
 
 /// The repo dir of a `git push` in a Bash call (for the co-author warning).

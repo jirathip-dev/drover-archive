@@ -307,9 +307,8 @@ mod pipeline_files {
 
     fn finished(c: &drover::Ctx, n: u32, state: &str, age: u64) -> (PathBuf, PathBuf) {
         let sha = format!("{n:040x}");
-        let id = runs::queue(c, "sendmeter", "desktop", ("card", &sha, ""), &runs::Key::default())
-            .unwrap()
-            .unwrap();
+        let q = runs::queue(c, "sendmeter", "desktop", ("card", &sha, ""), ("", "chain")).unwrap();
+        let runs::Queued::New(id) = q else { panic!("{q:?}") };
         let db = rusqlite::Connection::open(c.state.with_file_name("state.db")).unwrap();
         let q = "UPDATE pipeline_runs SET state = ?2, finished_at = ?3 WHERE id = ?1";
         let at = (state != "running").then(|| c.now - age);

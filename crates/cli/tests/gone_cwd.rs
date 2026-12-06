@@ -3,7 +3,6 @@ use common::*;
 use drover::runner::{Out, Runner};
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::Mutex;
 
 static CWD: Mutex<()> = Mutex::new(());
@@ -52,11 +51,7 @@ fn acp_fake(c: &drover::Ctx) -> Fake {
         .reply("gh issue view 12", r#"{"title":"Fix the meter","body":"AC: it works"}"#)
         .reply("git -C", "")
         .reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("shed help run", "--meta <JSON>")
         .reply("shed agents --json", &agents.to_string())
-        .reply("shed run", "")
-        .reply("shed send", "")
-        .reply("shed cancel", "")
 }
 
 fn gone(dir: &Path) -> PathBuf {
@@ -131,27 +126,6 @@ fn a_stop_hook_from_a_cleaned_worktree_kicks_from_a_directory_that_exists() {
 
 const GONE: &str = "shed: current directory: No such file or directory (os error 2)";
 
-struct Gone<'a>(&'a dyn Runner, AtomicU32, AtomicU32);
-
-impl Runner for Gone<'_> {
-    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
-        if prog == "shed" && args.first().is_some_and(|a| a == "run") {
-            self.2.fetch_add(1, SeqCst);
-            if self.1.try_update(SeqCst, SeqCst, |n| n.checked_sub(1)).is_ok() {
-                return Ok(Out {
-                    code: 1,
-                    stderr: GONE.into(),
-                    ..Out::default()
-                });
-            }
-        }
-        self.0.run(prog, args)
-    }
-    fn sleep(&self, secs: u64) {
-        self.0.sleep(secs);
-    }
-}
-
 fn kick(c: &drover::Ctx, r: &dyn Runner) {
     let (code, out) = run(c, r, &["kick", "sendmeter", "12", "--why", "stop", "--now"]);
     assert_eq!(code, 0, "{out}");
@@ -162,10 +136,10 @@ fn a_spawn_that_fails_on_a_gone_current_directory_is_retried_once_and_starts() {
     let b = FakeShed::new();
     let c = acp_ctx("gone-heal", &b.sock);
     let f = acp_fake(&c);
-    let cli = b.cli(&f);
-    let r = Gone(&cli, AtomicU32::new(1), AtomicU32::new(0));
+    b.lock().run_errors.push_back(GONE.into());
+    let r = b.cli(&f);
     kick(&c, &r);
-    assert_eq!(r.2.load(SeqCst), 2, "{:?}", f.calls.borrow());
+    assert_eq!(b.all("run").len(), 2, "{:?}", b.methods());
     assert_eq!(kinds(&c, "self-heal").len(), 1);
     assert!(started(&c), "{:?}", kinds(&c, "spawn-error"));
 }
@@ -175,10 +149,10 @@ fn a_gone_current_directory_never_counts_towards_fails_the_same_way() {
     let b = FakeShed::new();
     let c = acp_ctx("gone-stuck", &b.sock);
     let f = acp_fake(&c);
-    let cli = b.cli(&f);
-    let r = Gone(&cli, AtomicU32::new(2), AtomicU32::new(0));
+    b.lock().run_errors.extend([GONE.to_string(), GONE.to_string()]);
+    let r = b.cli(&f);
     kick(&c, &r);
-    assert_eq!(r.2.load(SeqCst), 2, "one retry: {:?}", f.calls.borrow());
+    assert_eq!(b.all("run").len(), 2, "one retry: {:?}", b.methods());
     assert_eq!(kinds(&c, "self-heal").len(), 1);
     let again = kinds(&c, "spawn-error").pop().expect("the retry's error is logged");
     drover::events::append(&c.state, &again).unwrap();

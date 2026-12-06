@@ -203,6 +203,7 @@ fn show(ctx: &Ctx, out: &mut dyn Write, fleet: &str, id: u64, json: bool) -> Res
             .map(|s| {
                 let kept: Vec<String> = runs::kept(s).iter().map(|p| p.display().to_string()).collect();
                 json!({"step": s.name, "state": s.state, "exit_code": s.exit_code, "log": s.log_path,
+                    "tier": s.spec.tier, "reused_from": s.reused_from,
                     "tail": runs::tail(s, SHOW_LINES), "kept": kept, "card": s.card, "secrets": s.spec.secrets,
                     "run": s.spec.run})
             })
@@ -214,20 +215,19 @@ fn show(ctx: &Ctx, out: &mut dyn Write, fleet: &str, id: u64, json: bool) -> Res
         )?;
         return Ok(0);
     }
-    writeln!(out, "{}", line(&run))?;
-    if let (true, Some(n)) = (steps.is_empty(), run.reused_from) {
-        writeln!(
-            out,
-            "  (nothing ran: run {n}'s green result stands, the same tree and pipeline file)"
-        )?;
-    } else if steps.is_empty() {
+    writeln!(out, "{}{}", line(&run), super::tiers(ctx, &run)?)?;
+    if steps.is_empty() {
         writeln!(
             out,
             "  (its steps are read from the integration head when drive claims it)"
         )?;
     }
     for s in &steps {
-        let code = s.exit_code.map_or_else(String::new, |c| format!(" exit {c}"));
+        let code = match (s.exit_code, s.reused_from) {
+            (_, Some(n)) => format!(" from run {n}"),
+            (Some(c), None) => format!(" exit {c}"),
+            (None, None) => String::new(),
+        };
         let card = s
             .card
             .as_deref()

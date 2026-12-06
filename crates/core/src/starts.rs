@@ -133,16 +133,7 @@ pub fn started(ctx: &Ctx, fleet: &str, n: u64) {
 pub fn stops(code: Option<&str>) -> bool {
     matches!(
         code,
-        Some(
-            "HOST_BUSY"
-                | "DISK_LOW"
-                | "DISK_BUDGET"
-                | "MEM_LOW"
-                | "LOGIN_NEEDED"
-                | "CAP"
-                | "IN_FLIGHT_CAP"
-                | "SHED_MISSING"
-        )
+        Some("HOST_BUSY" | "DISK_LOW" | "DISK_BUDGET" | "MEM_LOW" | "LOGIN_NEEDED" | "CAP" | "IN_FLIGHT_CAP")
     )
 }
 

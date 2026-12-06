@@ -40,7 +40,7 @@ pub struct Lane {
     pub waits: Vec<Wait>,
     /// Its heavy checks holding a slot on this host.
     pub held: Vec<Wait>,
-    /// An impl or rev lane, whose processes all belong at background priority.
+    /// An impl or rev lane, whose processes all belong at utility priority or lower.
     pub build: bool,
 }
 
@@ -59,6 +59,8 @@ pub struct Top {
     pub drover_cpu: f64,
     /// Every process's CPU %, summed: the host's busy CPU.
     pub busy_cpu: f64,
+    /// Headless browser roots whose parent is pid 1 and that no live lane names (`orphan`), any age.
+    pub orphans: Vec<crate::orphan::Orphan>,
     pub lanes: Vec<Lane>,
     /// `drover hold` jobs (holder `ci:<repo>`) running or waiting in the heavy line.
     pub holds: Vec<crate::heavy::Ticket>,
@@ -72,7 +74,8 @@ fn priorities(r: &dyn Runner) -> BTreeMap<String, bool> {
     let row = |l: &str| {
         let w: Vec<&str> = l.split_whitespace().collect();
         let (pri, nice): (i32, i32) = (w.get(1)?.parse().ok()?, w.get(2)?.parse().ok()?);
-        Some((w.first()?.to_string(), pri <= 4 || nice >= 10))
+        let utility = cfg!(target_os = "macos") && pri <= 20;
+        Some((w.first()?.to_string(), utility || nice >= 10))
     };
     out.lines().filter_map(row).collect()
 }
@@ -109,7 +112,7 @@ fn mine((cpu, read): &Read, heavy: &crate::heavy::Heavy, bg: &BTreeMap<String, b
                 kind: heavy.kind(bare.trim_end()).map(String::from),
                 cpu: *cpu,
                 secs: p.elapsed_s,
-                background: bg.get(&p.pid.to_string()).copied().unwrap_or(true),
+                background: bare.starts_with("shed acp-bridge") || bg.get(&p.pid.to_string()).copied().unwrap_or(true),
                 cmd: p.command.clone(),
             }
         })
@@ -169,7 +172,7 @@ pub fn busiest(r: &dyn Runner, n: u32) -> Result<Vec<String>> {
         .collect())
 }
 
-/// Each live build lane process not at background priority, as `(agent, pid)`, for doctor's `lane priority`.
+/// Each live build lane process above utility priority but its `shed acp-bridge`, as `(agent, pid)`, for doctor's `lane priority`.
 pub fn normal(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<Vec<(String, String)>> {
     let lanes = snapshot(ctx, cfg, r, &crate::session::live_on(r)?, None)?;
     let procs = (lanes.iter().filter(|l| l.build)).flat_map(|l| l.procs.iter().map(move |p| (l, p)));
@@ -203,6 +206,7 @@ pub fn top(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<Top> {
         respawns_held: held.filter(|a| a["code"] == "RESPAWN_PACED").count(),
         drover_cpu: h.own_procs.values().sum(),
         busy_cpu: h.busy_cpu.unwrap_or(0.0),
+        orphans: crate::orphan::orphans(ctx, cfg, r, 0).unwrap_or_default(),
         lanes,
         holds: (line.iter())
             .filter(|(_, t)| t.lane.starts_with("ci:"))
@@ -230,6 +234,17 @@ pub fn print(t: &Top, out: &mut dyn Write) -> Result<()> {
         "{idle} (floor {}%) · heavy slots {}/{} · respawns held {} · drover {:.0}% of busy CPU ({:.0}% of {:.0}%)",
         t.limit, t.heavy_used, t.heavy_max, t.respawns_held, share, t.drover_cpu, t.busy_cpu
     )?;
+    for o in &t.orphans {
+        let exe = o.cmd.split(' ').next().unwrap_or_default();
+        let name = exe.rsplit('/').next().unwrap_or(exe);
+        writeln!(
+            out,
+            "  orphan {} {:.0}% {} {name} (parent pid 1)",
+            o.pid,
+            o.cpu,
+            age(o.secs)
+        )?;
+    }
     let budget = t.pipeline_cache_gb;
     match t.pipeline_cache {
         Some((gb, ago)) => writeln!(

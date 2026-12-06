@@ -12,6 +12,13 @@ only after approve.
   #873: a repo in another medium sets it once in `.drover/design.md` (`medium:`, `folder:`, `render:`, `sizes:`,
   `clip: yes` for a short gif or mp4 beside the images, `tools:` host tags); the issue's own design path overrides it.
   The lane writes only under that folder, and a tool the main host lacks ends its turn `blocked` before it starts.
+- Renders (#2176): at handoff drover moves every file in the design folder but its `README.md` (an architect's
+  rendered images too) to `<issue>-<slug>/` on the repo's `design` branch: an orphan branch, never merged, never
+  deleted by `drover clean` or `wip prune`. A rejected push fetches, builds on the new tip and retries; never a force
+  push. One commit on the issue branch removes them and adds a `## Renders` link to that folder at the pushed sha, so
+  only the README lands. A revise or a superseded redo updates the same folder. The ask links it, approve records
+  its `design` sha, and the impl, rev and verify briefs name the folder and sha; rev blocks a PR that adds renders
+  under `docs/design/`. The lane hook lets only a design or architect lane push to `design`, fast-forward only.
 - `architect` (`[fleet.<n>.role.architect]`, `queue add N --architect`, `queue set N architect on|off`): in
   `docs/architecture/<slug>/` an ADR (question, options, decision, consequences), the data shapes as types or a
   schema, the module boundaries (which module may call which), a statechart where state matters and the callers'

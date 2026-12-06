@@ -4,6 +4,7 @@ use drover::events::{append, Event};
 use serde_json::{json, Value};
 
 const PS: &str = "ps -axo pid=,pri=,nice=";
+const BACKGROUND: &str = if cfg!(target_os = "macos") { "4 0" } else { "4 10" };
 const CARGO: &str = "/Users/me/.cargo/bin/cargo test --all";
 
 fn proc(pid: i32, parent: i32, pct: u64, secs: u64, cmd: &str, terminal: Option<&str>) -> Value {
@@ -61,7 +62,7 @@ fn setup(name: &str, limits: &str) -> (drover::Ctx, FakeShed, Fake, String) {
     sh.lock().stats = stats();
     let d = json!({"role": "impl", "agent": "sendmeter-impl-12", "worktree": wt});
     append(&c.state, &Event::new(10, "sendmeter", Some(12), "spawn", d)).unwrap();
-    let f = Fake::default().reply(PS, "101 4 0\n102 31 0\n103 31 0\n");
+    let f = Fake::default().reply(PS, &format!("101 {BACKGROUND}\n102 31 0\n103 31 0\n"));
     (c, sh, f, wt)
 }
 
@@ -157,10 +158,10 @@ fn doctor_crosses_lane_priority_for_a_build_lane_process_at_normal_priority_and_
         out.contains("✗ lane priority — 1 lane processes at normal priority (sendmeter-impl-12, 102)\n"),
         "{out}"
     );
-    let low = "101 4 0\n102 20 10\n";
+    let low = format!("101 {BACKGROUND}\n102 20 10\n");
     let mut f = f;
     f.replies.retain(|r| r.0 != PS);
-    let f = f.reply(PS, low);
+    let f = f.reply(PS, &low);
     let (_, out) = run(&c, &f, &["doctor"]);
     assert!(out.contains("✓ lane priority\n"), "{out}");
     let (_, out) = run(&c, &f, &["top"]);
@@ -345,4 +346,51 @@ fn top_shows_the_pipeline_cache_total_against_its_budget() {
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["pipeline_cache_gb"], json!(5.0), "{v}");
     assert!(v["pipeline_cache"][0].as_f64().unwrap() > 0.0, "{v}");
+}
+
+#[test]
+fn doctor_ticks_lane_priority_for_utility_qos_lanes_and_leaves_the_acp_bridge_out() {
+    let (c, sh, f, _) = setup("top-utility", "");
+    let bridge = proc(100, 50, 0, 300, "/opt/homebrew/bin/shed acp-bridge --agent x", None);
+    sh.lock().procs.get_mut("sendmeter-impl-12").unwrap().insert(0, bridge);
+    let utility = if cfg!(target_os = "macos") {
+        "102 20 0"
+    } else {
+        "102 9 10"
+    };
+    let mut f = f;
+    f.replies.retain(|r| r.0 != PS);
+    let f = f.reply(PS, &format!("100 31 0\n101 {BACKGROUND}\n{utility}\n"));
+    let (_, out) = run(&c, &f, &["doctor"]);
+    assert!(out.contains("✓ lane priority\n"), "{out}");
+    let (_, out) = run(&c, &f, &["top"]);
+    assert!(!out.contains("[normal priority]"), "{out}");
+}
+
+#[test]
+fn top_lists_orphaned_headless_browsers_under_the_host_line_with_their_cpu() {
+    let (c, _sh, f, wt) = setup("top-orphans", "");
+    let shell = "/opt/pw/chromium_headless_shell-1243/chrome-headless-shell";
+    let ps = format!(
+        "4242     1 3-21:00:00 57.5 {shell} --headless --user-data-dir=/var/folders/T/test-hero-1\n\
+         4243     1   18:00:00 20.0 {shell} --headless --user-data-dir={wt}/prof\n\
+         4246     1 2-00:00:00 50.0 /usr/bin/node server.js\n"
+    );
+    let f = f.reply("ps -axo pid=,ppid=,etime=,%cpu=,command=", &ps);
+    let (code, out) = run(&c, &f, &["top"]);
+    assert_eq!(code, 0, "{out}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[0].starts_with("cpu idle"), "{out}");
+    assert_eq!(
+        lines[1], "  orphan 4242 58% 3d chrome-headless-shell (parent pid 1)",
+        "{out}"
+    );
+    assert!(
+        !out.contains("4243") && !out.contains("4246"),
+        "a live lane's browser and a non-browser: {out}"
+    );
+    let (_, out) = run(&c, &f, &["top", "--json"]);
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["orphans"][0]["pid"], "4242", "{v}");
+    assert_eq!(v["orphans"].as_array().unwrap().len(), 1, "{v}");
 }

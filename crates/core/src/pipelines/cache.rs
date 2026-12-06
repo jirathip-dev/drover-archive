@@ -6,19 +6,20 @@ use anyhow::Result;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-const REPOS: &str = "repos";
+const SLOT: &str = "slot-";
 const DAY: u64 = 86_400;
 
 struct Key {
     idle: bool,
-    copy: bool,
+    old: bool,
     used: u64,
     path: PathBuf,
 }
 
 fn dirs(p: &Path) -> impl Iterator<Item = PathBuf> {
     let ls = std::fs::read_dir(p).into_iter().flatten().flatten();
-    ls.map(|e| e.path()).filter(|p| p.is_dir() && !p.is_symlink())
+    ls.map(|e| e.path())
+        .filter(|p| p.is_dir() && !p.is_symlink() && p.extension().is_none_or(|e| e != "lock"))
 }
 
 fn lock(key: &Path) -> PathBuf {
@@ -29,28 +30,25 @@ fn lock(key: &Path) -> PathBuf {
 
 fn keys(root: &Path, idle_since: u64) -> Vec<Key> {
     let mut out = vec![];
-    for pipeline in dirs(root).filter(|d| !d.ends_with(REPOS)).flat_map(|f| dirs(&f)) {
-        let mut group: Vec<Key> = dirs(&pipeline)
-            .filter(|p| p.extension().is_none_or(|e| e != "lock"))
+    for fleet in dirs(root) {
+        let mut group: Vec<Key> = dirs(&fleet)
             .map(|path| {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
-                let copy = name.rsplit_once('-').is_some_and(|(_, n)| n.parse::<u32>().is_ok());
+                let old = !name.starts_with(SLOT);
                 let used = mtime(&path);
                 Key {
                     idle: used < idle_since,
-                    copy,
+                    old,
                     used,
                     path,
                 }
             })
             .collect();
-        let newest = (group.iter().filter(|k| !k.copy).max_by_key(|k| k.used))
-            .or_else(|| group.iter().max_by_key(|k| k.used))
-            .map(|k| k.path.clone());
-        group.retain(|k| k.idle || Some(&k.path) != newest.as_ref());
+        let newest = (group.iter().filter(|k| !k.old).max_by_key(|k| k.used)).map(|k| k.path.clone());
+        group.retain(|k| k.idle || k.old || Some(&k.path) != newest.as_ref());
         out.extend(group);
     }
-    out.sort_by_key(|k| (!k.idle, !k.copy, k.used));
+    out.sort_by_key(|k| (!k.old, !k.idle, k.used));
     out
 }
 
@@ -58,6 +56,34 @@ fn held(r: &dyn Runner, l: &Path) -> bool {
     l.is_dir()
         && std::fs::read_to_string(l.join("pid"))
             .map_or(true, |p| p.trim().is_empty() || crate::drive::alive(r, p.trim(), 0))
+}
+
+fn busy(r: &dyn Runner, k: &Key) -> bool {
+    let inner = || {
+        let ls = std::fs::read_dir(&k.path).into_iter().flatten().flatten();
+        ls.map(|e| e.path())
+            .any(|p| p.extension().is_some_and(|e| e == "lock") && held(r, &p))
+    };
+    held(r, &lock(&k.path)) || (k.old && inner())
+}
+
+/// A build folder of `fleet`'s on this host, `<cache>/<fleet>/slot-<n>` with the lowest `n` no running step holds; held until `free`.
+pub fn slot(ctx: &Ctx, r: &dyn Runner, fleet: &str) -> Option<PathBuf> {
+    let base = super::cache_root(ctx).join(fleet);
+    std::fs::create_dir_all(&base).ok()?;
+    let mut n = 0_u32;
+    loop {
+        let p = base.join(format!("{SLOT}{n}"));
+        if take(r, &p) {
+            return std::fs::create_dir_all(&p).is_ok().then_some(p);
+        }
+        n = n.checked_add(1)?;
+    }
+}
+
+/// Let `slot` go: its step ended.
+pub fn free(slot: &Path) {
+    std::fs::remove_dir_all(lock(slot)).ok();
 }
 
 fn take(r: &dyn Runner, key: &Path) -> bool {
@@ -74,7 +100,7 @@ fn take(r: &dyn Runner, key: &Path) -> bool {
     ok
 }
 
-/// Trim this host's pipeline cache: keys unused `pipeline_cache_idle_days` first, then under `pipeline_cache_gb` `-N` copies and the least recently used keys; each repo/pipeline's newest key (unless idle) and a key a running step holds stay. Bytes freed, or that `dry` would free.
+/// Trim this host's pipeline cache: the old per-pipeline keys first, then slots unused `pipeline_cache_idle_days`, then under `pipeline_cache_gb` the least recently used slots; each fleet's newest slot (unless idle) and a slot a running step holds stay. Bytes freed, or that `dry` would free.
 pub fn trim(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, dry: bool) -> Result<u64> {
     let root = super::cache_root(ctx);
     if !root.is_dir() {
@@ -91,14 +117,10 @@ pub fn trim(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, dry: b
         gb(total)
     )?;
     for k in keys(&root, idle_since) {
-        if !k.idle && gb(total) <= budget {
+        if !k.old && !k.idle && gb(total) <= budget {
             break;
         }
-        let keep = if dry {
-            held(r, &lock(&k.path))
-        } else {
-            !take(r, &k.path)
-        };
+        let keep = if dry || k.old { busy(r, &k) } else { !take(r, &k.path) };
         if keep {
             writeln!(out, "pipeline cache: keep {}: held by a running step", k.path.display())?;
             continue;
@@ -109,9 +131,9 @@ pub fn trim(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, dry: b
             std::fs::remove_dir_all(lock(&k.path)).ok();
         }
         if gone {
-            let why = match (k.idle, k.copy) {
-                (true, _) => format!("unused {days} days"),
-                (_, true) => "a stale copy".to_string(),
+            let why = match (k.old, k.idle) {
+                (true, _) => "an old per-pipeline key".to_string(),
+                (_, true) => format!("unused {days} days"),
                 _ => "least recently used".to_string(),
             };
             let verb = if dry { "would trim" } else { "trimmed" };

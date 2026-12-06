@@ -198,31 +198,7 @@ fn open(state: &Path) -> Result<Connection> {
 fn upgrade(c: &mut Connection, state: &Path) -> Result<()> {
     let version = |c: &Connection| c.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0));
     if version(c)? < 5 {
-        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if version(&tx)? < 1 {
-            offload_all(&tx, state)?;
-        }
-        if version(&tx)? < 2 {
-            tx.execute_batch(&format!("DROP TABLE lanes; {SCHEMA}"))?;
-        }
-        let v = version(&tx)?;
-        let q = "SELECT COUNT(*) FROM pragma_table_info('lanes') WHERE name = 'fleet'";
-        if tx.query_row(q, [], |r| r.get::<_, u64>(0))? == 0 {
-            tx.execute_batch(LANE_COLUMNS)?;
-        }
-        if v < 5 {
-            tx.execute_batch(LANE_KEYS)?;
-        }
-        if v < 4 {
-            rebuild_in(&tx, state)?;
-        } else if v < 5 {
-            let q = "UPDATE lanes SET fleet = json_extract(json, '$.fleet'), issue = json_extract(json, '$.issue'), \
-                agent = json_extract(json, '$.agent')";
-            tx.execute_batch(q)?;
-            pulses_in(&tx)?;
-        }
-        tx.pragma_update(None, "user_version", 5)?;
-        tx.commit()?;
+        lanes_to_5(c, state)?;
     }
     if version(c)? < 6 {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -252,8 +228,54 @@ fn upgrade(c: &mut Connection, state: &Path) -> Result<()> {
             ("pipeline_steps", "timeouts", "INTEGER NOT NULL DEFAULT 0"),
         ],
         "",
+    )?;
+    add_columns(
+        c,
+        9,
+        &[
+            ("pipeline_runs", "base", "TEXT NOT NULL DEFAULT ''"),
+            ("pipeline_runs", "ord", "TEXT NOT NULL DEFAULT 'chain'"),
+            ("pipeline_steps", "reused_from", "INTEGER"),
+        ],
+        RESULTS,
     )
 }
+
+fn lanes_to_5(c: &mut Connection, state: &Path) -> Result<()> {
+    let version = |c: &Connection| c.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0));
+    let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if version(&tx)? < 1 {
+        offload_all(&tx, state)?;
+    }
+    if version(&tx)? < 2 {
+        tx.execute_batch(&format!("DROP TABLE lanes; {SCHEMA}"))?;
+    }
+    let v = version(&tx)?;
+    let q = "SELECT COUNT(*) FROM pragma_table_info('lanes') WHERE name = 'fleet'";
+    if tx.query_row(q, [], |r| r.get::<_, u64>(0))? == 0 {
+        tx.execute_batch(LANE_COLUMNS)?;
+    }
+    if v < 5 {
+        tx.execute_batch(LANE_KEYS)?;
+    }
+    if v < 4 {
+        rebuild_in(&tx, state)?;
+    } else if v < 5 {
+        let q = "UPDATE lanes SET fleet = json_extract(json, '$.fleet'), issue = json_extract(json, '$.issue'), \
+            agent = json_extract(json, '$.agent')";
+        tx.execute_batch(q)?;
+        pulses_in(&tx)?;
+    }
+    tx.pragma_update(None, "user_version", 5)?;
+    tx.commit()?;
+    Ok(())
+}
+
+const RESULTS: &str = "CREATE TABLE IF NOT EXISTS check_results (fleet TEXT NOT NULL, tree TEXT NOT NULL,
+    base TEXT NOT NULL DEFAULT '', part TEXT NOT NULL, platform TEXT NOT NULL, run_id INTEGER NOT NULL,
+    step_idx INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (fleet, tree, base, part, platform));
+UPDATE pipeline_runs SET state = 'success' WHERE state = 'reused';
+ALTER TABLE pipeline_runs DROP COLUMN reused_from;";
 
 fn add_columns(c: &mut Connection, to: u32, cols: &[(&str, &str, &str)], then: &str) -> Result<()> {
     if c.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? >= to {

@@ -15,32 +15,17 @@ fn red_ci_after_pass_is_a_fail_with_the_log_tail() {
         "verdict",
         json!({"verdict": "PASS", "sha": head, "body": "PASS"}),
     );
-    let r = fake(NONE)
-        .reply("gh pr view issue-12", &pr(&head, "red"))
-        .reply(
-            "gh run view 777 -R jirathip-dev/sendmeter --log-failed",
-            "test x ... FAILED\nGH_TOKEN=ghp_abcdef123456\nerror: 1 test failed\n",
-        )
-        .reply(
-            "gh api repos/jirathip-dev/sendmeter/branches/issue-12",
-            &format!("{head}\n"),
-        )
-        .reply("git -C", "");
+    let pr = fake(NONE).reply("gh pr view issue-12", &pr(&head, "red"));
+    let log = "test x ... FAILED\nGH_TOKEN=ghp_abcdef123456\nerror: 1 test failed\n";
+    let r = failed_log(pr, &head, log).reply("git -C", "");
     let (out, steps) = drive(&c, &r);
     assert_eq!(steps, ["ci-red", "fix"], "{out}");
     let all = read(&c.state).unwrap();
     let v = all.iter().rev().find(|e| e.kind == "verdict").unwrap();
     assert_eq!(v.str("verdict"), Some("FAIL"));
-    assert!(
-        v.str("body").unwrap().contains("error: 1 test failed"),
-        "{:?}",
-        v.str("body")
-    );
-    assert!(
-        !v.str("body").unwrap().contains("ghp_abcdef"),
-        "the log tail is masked: {:?}",
-        v.str("body")
-    );
+    let body = v.str("body").unwrap();
+    assert!(body.contains("error: 1 test failed"), "{body}");
+    assert!(!body.contains("ghp_abcdef"), "the log tail is masked: {body}");
     let st = &fold(&all)[&("sendmeter".to_string(), 12)];
     assert_eq!((st.state.as_str(), st.rounds), ("fix(1)", 1), "same head: no new round");
     assert!(!r.called("gh run rerun"), "ci_flaky_retries = 0 never re-runs");
@@ -109,18 +94,8 @@ fn a_failed_check_is_rerun_once_and_merges_when_the_rerun_is_green() {
 #[test]
 fn a_check_red_again_after_its_rerun_is_ci_red_naming_it_with_no_second_rerun() {
     let (c, head) = flaky("drive-flaky-red");
-    let r = fake(NONE)
-        .reply("gh pr view issue-12", &red(&head, "1970-01-12T13:50:00Z"))
-        .reply("gh run rerun", "")
-        .reply(
-            "gh run view 777 -R jirathip-dev/sendmeter --log-failed",
-            "error: 1 test failed\n",
-        )
-        .reply(
-            "gh api repos/jirathip-dev/sendmeter/branches/issue-12",
-            &format!("{head}\n"),
-        )
-        .reply("git -C", "");
+    let pr = fake(NONE).reply("gh pr view issue-12", &red(&head, "1970-01-12T13:50:00Z"));
+    let r = failed_log(pr.reply("gh run rerun", ""), &head, "error: 1 test failed\n").reply("git -C", "");
     let (out, steps) = drive(&at(&c, 400), &r);
     assert_eq!(steps.first().map(String::as_str), Some("ci-red"), "{out}");
     assert!(!r.called("gh run rerun"), "one re-run a head");
@@ -265,17 +240,7 @@ fn red_at_the_same_check_after_two_ci_red_fix_rounds_is_stuck() {
     for (i, p) in [0, 1, 2].into_iter().zip(["a1", "a2", "a3"]) {
         let (head, now) = (sha(p), at(&c, i * 120));
         done_at(&c, now.now, &head);
-        let red = view(&head, &[check("test", "red", 777)]);
-        let r = on(&wt, &head, &red)
-            .reply(
-                "gh run view 777 -R jirathip-dev/sendmeter --log-failed",
-                "test\tcargo\terror: 1 test failed\n",
-            )
-            .reply(
-                "gh api repos/jirathip-dev/sendmeter/branches/issue-12",
-                &format!("{head}\n"),
-            );
-        let (out, steps) = drive(&now, &r);
+        let (out, steps) = drive(&now, &red_on(&wt, &head));
         if i < 2 {
             assert_eq!(steps, ["ci-red", "fix"], "{out}");
             assert_eq!(state(&c), format!("fix({})", i + 1));
@@ -296,4 +261,44 @@ fn red_at_the_same_check_after_two_ci_red_fix_rounds_is_stuck() {
         started("sendmeter-rev-12").is_empty(),
         "a stuck red head is never reviewed"
     );
+}
+
+fn red_on(wt: &Path, head: &str) -> Fake {
+    let pr = on(wt, head, &view(head, &[check("test", "red", 777)]));
+    failed_log(pr, head, "test\tcargo\terror: 1 test failed\n")
+}
+
+fn failed_log(f: Fake, head: &str, log: &str) -> Fake {
+    f.reply("gh run view 777 -R jirathip-dev/sendmeter --log-failed", log)
+        .reply(
+            "gh api repos/jirathip-dev/sendmeter/branches/issue-12",
+            &format!("{head}\n"),
+        )
+}
+
+#[test]
+fn red_ci_after_turn_done_with_its_promise_missed_still_starts_the_fix_round_on_the_idle_lane() {
+    let c = setup("ci-red-missed");
+    let wt = lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
+    let fail = json!({"verdict": "FAIL", "sha": sha("a0"), "body": "FAIL\n\n- blocking [ac] x"});
+    ev(&c, 20, "verdict", fail);
+    let head = sha("abc");
+    done_at(&c, 30, &head);
+    assert_eq!(state(&c), "fix(1)");
+    let why = "CI red at abc0000: test, waiting for drive (next pass ≤ 5 min) to start a fix round";
+    let promise = json!({"kind": "next-pass", "reason": why, "deadline": 640, "state": "fix(1)", "head": head});
+    ev(&c, 40, "promise", promise);
+    let missed = json!({"kind": "next-pass", "promised": why, "age": 660, "why": "drive took no step"});
+    ev(&c, 700, "promise-missed", missed);
+    let r = red_on(&wt, &head);
+    assert!(waiting(&c, &r).contains("⚠ missed"), "the row shows the missed promise");
+    let (out, steps) = drive(&c, &r);
+    assert_eq!(steps, ["ci-red", "fix"], "{out}");
+    let shas: Vec<String> = read(&c.state)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == "ci-red-fix")
+        .filter_map(|e| e.str("sha").map(String::from))
+        .collect();
+    assert_eq!((state(&c), shas), ("fix(2)".to_string(), vec![head]), "{out}");
 }

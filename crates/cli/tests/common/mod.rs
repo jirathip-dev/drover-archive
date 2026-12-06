@@ -172,6 +172,9 @@ impl Fake {
         self.stat("load_per_cpu", serde_json::json!(1.0 - f64::from(idle) / 100.0))
     }
     pub fn reply(mut self, prefix: &str, stdout: &str) -> Self {
+        if prefix == "shed agents --json" {
+            fake_shed::agents(&serde_json::from_str(stdout).unwrap_or_default());
+        }
         self.replies.push((
             prefix.into(),
             Out {
@@ -418,9 +421,6 @@ impl Fake {
         }
         if line.starts_with("gh api graphql") {
             return Ok(open_prs(&mut onces, &self.replies));
-        }
-        if let Some(o) = (prog == "shed").then(|| fake_shed::acp_cli(args)).flatten() {
-            return Ok(o);
         }
         Ok(Out {
             code: 1,

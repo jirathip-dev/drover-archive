@@ -33,15 +33,15 @@ pub(super) fn run_hook(
         let w = r
             .shed()
             .map_or_else(|| crate::shed::Wire::Socket(crate::shed::default_socket()), |b| b.wire);
-        let report = shed_proto::Reported {
+        let report = crate::shed::proto::Reported {
             state: state.into(),
             ..Default::default()
         };
         if let Err(e) = crate::shed::call(
             r,
             &w,
-            shed_proto::Method::State,
-            json!(shed_proto::StateParams { name, report }),
+            crate::shed::proto::Method::State,
+            json!(crate::shed::proto::StateParams { name, report }),
         ) {
             crate::stderr!("drover hook: shed state: {e:#}");
         }

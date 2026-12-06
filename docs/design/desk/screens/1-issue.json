@@ -1,0 +1,280 @@
+{
+  "type": "screen",
+  "id": "issue",
+  "title": "#49 Checkout address form",
+  "back": "#queue",
+  "actions": [
+    {
+      "label": "⌘K",
+      "icon": "search",
+      "tap": {
+        "sheet": "/screens/desk/commands"
+      }
+    },
+    {
+      "label": "Open thread",
+      "tap": {
+        "thread": "t4"
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "type": "sidebar",
+      "id": "side",
+      "label": "desk",
+      "brand": {
+        "label": "drover",
+        "href": "#needs",
+        "icon": "◈"
+      },
+      "groups": [
+        {
+          "links": [
+            {
+              "label": "Needs you",
+              "href": "#needs",
+              "icon": "!",
+              "badge": {
+                "count": 3,
+                "tone": "bad"
+              },
+              "current": false
+            },
+            {
+              "label": "In flight",
+              "href": "#inflight",
+              "icon": "▶",
+              "badge": {
+                "count": 9
+              },
+              "current": false
+            },
+            {
+              "label": "Queued",
+              "href": "#queued",
+              "icon": "≡",
+              "badge": {
+                "count": 6
+              },
+              "current": false
+            },
+            {
+              "label": "Done",
+              "href": "#done",
+              "icon": "✓",
+              "current": false
+            }
+          ]
+        },
+        {
+          "title": "Work",
+          "links": [
+            {
+              "label": "Backlog",
+              "href": "#queue",
+              "icon": "↕",
+              "current": true
+            },
+            {
+              "label": "Projects",
+              "href": "#projects",
+              "icon": "◆",
+              "current": false
+            },
+            {
+              "label": "Activity",
+              "href": "#events",
+              "icon": "≋",
+              "current": false
+            },
+            {
+              "label": "Lanes",
+              "href": "#lanes",
+              "icon": "⫶",
+              "badge": {
+                "count": 7
+              },
+              "current": false
+            },
+            {
+              "label": "Gates",
+              "href": "#gates",
+              "icon": "▣",
+              "badge": {
+                "count": 1,
+                "tone": "bad"
+              },
+              "current": false
+            }
+          ]
+        },
+        {
+          "title": "Channels",
+          "links": [
+            {
+              "label": "acme-api",
+              "icon": "#",
+              "open": true,
+              "badge": {
+                "count": 1,
+                "tone": "warn"
+              },
+              "children": [
+                {
+                  "label": "Rate limits for /v1/search",
+                  "href": "#threads/t4",
+                  "current": false
+                },
+                {
+                  "label": "OpenAPI spec",
+                  "href": "#threads/t2"
+                }
+              ]
+            },
+            {
+              "label": "acme-web",
+              "href": "#threads/t5",
+              "icon": "#",
+              "badge": {
+                "count": 1,
+                "tone": "warn"
+              }
+            },
+            {
+              "label": "all",
+              "href": "#threads/t1",
+              "icon": "#"
+            }
+          ]
+        }
+      ],
+      "footer": [
+        {
+          "label": "Fleets",
+          "href": "#fleets",
+          "icon": "⚑"
+        },
+        {
+          "label": "Hosts",
+          "href": "#hosts",
+          "icon": "▤"
+        },
+        {
+          "label": "Open /play",
+          "href": "/play",
+          "icon": "↗"
+        }
+      ]
+    },
+    {
+      "type": "text",
+      "id": "k5",
+      "markdown": "**⚠ STAND-IN** · K5 (blocks#640): on wide the sidebar opens labelled; at the pin it is this icon rail, labels on hover."
+    },
+    {
+      "type": "text",
+      "id": "split",
+      "markdown": "**⚠ STAND-IN** · K1: on wide this detail sits right of the Backlog, which stays in view; a phone pushes it, as here."
+    },
+    {
+      "type": "stat",
+      "id": "facts",
+      "items": [
+        {
+          "label": "state",
+          "value": "queued",
+          "tone": "idle"
+        },
+        {
+          "label": "queue place",
+          "value": "2 of 5"
+        },
+        {
+          "label": "project",
+          "value": "#40 · 5 of 8"
+        },
+        {
+          "label": "rounds",
+          "value": "0"
+        }
+      ]
+    },
+    {
+      "type": "steps",
+      "id": "flow",
+      "current": "queued",
+      "steps": [
+        {
+          "id": "queued",
+          "label": "queued"
+        },
+        {
+          "id": "impl",
+          "label": "impl"
+        },
+        {
+          "id": "review",
+          "label": "review"
+        },
+        {
+          "id": "ready",
+          "label": "ready"
+        },
+        {
+          "id": "merged",
+          "label": "merged"
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "id": "spec",
+      "header": "spec (current)",
+      "blocks": [
+        {
+          "type": "text",
+          "id": "body",
+          "markdown": "One address form for checkout and the account page: postcode lookup, saved addresses first, errors under each field.\n\n**AC.** The form passes the 390 px gate; a saved address fills every field."
+        }
+      ]
+    },
+    {
+      "type": "list",
+      "id": "parts",
+      "rows": [
+        {
+          "type": "row",
+          "id": "amend",
+          "title": "Amendments",
+          "subtitle": "1 · 3 Dec, by owner",
+          "accessory": "chevron",
+          "tap": {
+            "sheet": "/screens/issues/acme-web/49?part=amendments"
+          }
+        },
+        {
+          "type": "row",
+          "id": "asks",
+          "title": "Asks",
+          "subtitle": "none open",
+          "value": "0",
+          "accessory": "chevron",
+          "tap": {
+            "sheet": "/screens/issues/acme-web/49?part=asks"
+          }
+        },
+        {
+          "type": "row",
+          "id": "blocks",
+          "title": "Blocks",
+          "subtitle": "#53 Saved carts waits on it",
+          "accessory": "chevron",
+          "tap": {
+            "sheet": "/screens/issues/acme-web/53"
+          }
+        }
+      ]
+    }
+  ]
+}

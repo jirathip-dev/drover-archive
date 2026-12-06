@@ -732,19 +732,3 @@ fn limited(r: &dyn Runner, op: &'static str, dir: &Path, a: &[&str], limit: Dura
     }
     Ok(o.stdout)
 }
-
-pub(crate) fn away_checkout() -> &'static str {
-    r#"r="$HOME/.drover/pipelines/cache"; b="$r/repos/$8.git"; d="$HOME/$7"; cb="$r/$8/$9"
-[ -d "$b" ] || git init -q --bare "$b" || exit 1
-git -C "$b" cat-file -e "$2^{commit}" 2>/dev/null || git -C "$b" fetch -q "$1" "+refs/heads/*:refs/heads/*" || true
-git -C "$b" cat-file -e "$2^{commit}" 2>/dev/null || git -C "$b" fetch -q "$1" "$2" || exit 1
-git -C "$b" worktree remove --force "$d" 2>/dev/null; rm -rf "$d"; git -C "$b" worktree prune
-mkdir -p "$(dirname "$d")" && git -C "$b" worktree add -q --detach "$d" "$2" && cd "$d" || exit 1
-"#
-}
-
-pub(crate) fn away_drop() -> &'static str {
-    r#"b="$HOME/.drover/pipelines/cache/repos/$2.git"; d="$HOME/$1"
-git -C "$b" worktree remove --force "$d" 2>/dev/null; rm -rf "$d"; git -C "$b" worktree prune 2>/dev/null; true
-"#
-}

@@ -19,8 +19,8 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `min_free_gb` | `10.0` | spawn refuses DISK_LOW under this many GB free on `/` |
 | `worktree_budget_gb` | `25.0` | over this many GB of worktrees drive frees build folders, then spawn refuses DISK_BUDGET |
 | `build_budget_gb` | `20.0` | over this many GB of lane build folders drive trims their unlocked profiles |
-| `pipeline_cache_gb` | `20.0` | over this many GB of local-forge pipeline caches housekeeping (and `clean --yes`) trims the least recently used keys, `-N` copies first; each repo/pipeline keeps its newest key and a running step's key stays; drive's pipeline runs trim it too, before and after each run |
-| `pipeline_cache_idle_days` | `7` | a pipeline cache key or copy unused this many days is removed whatever the cache's total, its repo/pipeline's newest included; a running step's key stays |
+| `pipeline_cache_gb` | `20.0` | over this many GB of local-forge pipeline caches (`<cache>/<fleet>/slot-<n>`, one per step running at once) housekeeping (and `clean --yes`) trims the least recently used slots; the old per-pipeline keys always go, each fleet keeps its newest slot and a running step's slot stays; drive's pipeline runs trim it too, before and after each run |
+| `pipeline_cache_idle_days` | `7` | a pipeline cache slot unused this many days is removed whatever the cache's total, its fleet's newest included; a running step's slot stays |
 | `pipeline_keep_runs` | `3` | housekeeping (and `clean --yes`) removes pipeline runs' kept files past each fleet/pipeline's newest this many finished runs; running and queued runs keep theirs, logs always stay |
 | `pipeline_failed_keep_days` | `7` | a failed pipeline run's kept files stay this many days whatever `pipeline_keep_runs` is |
 | `sweep_remote` | `true` | the scratch sweep runs on every enabled remote host too |
@@ -57,6 +57,8 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `respawn_max` | `3` | failed starts of an issue's role in the window before drive repairs its worktree and brief (RESPAWN_LOOP) |
 | `respawn_window_minutes` | `60` | the window `respawn_max` counts failed starts in |
 | `check_infra_tries` | `3` | a check or pipeline run's infrastructure errors (its checkout gone or not its tree, no heavy slot, a first timeout) before it is held and `checks-down` sent; a held run is queued again on a new drover build, `forge rerun` or after `start_hold_hours` |
+| `result_max_age_days` | `14` | a check part's passed result is reused on the same tree for this many days; an older one is deleted and the part runs again |
+| `runners_wait_minutes` | `5` | a part sent through runners (`check_on`, a step's `on`) waits this long for a build machine's slot before the main host runs it; the wait is off its budget |
 | `start_hold_hours` | `24` | a quiet hold after a failed repaired start is retried this often, else on an issue edit, a new build or the host back |
 | `wait_max_hours` | `24` | a lane's `turn waiting --on` whose target has not cleared this long becomes one owner card naming the target |
 | `respawn_per_pass` | `2` | respawns a drive pass starts, each through admission (a fleet may set its own) |
@@ -82,6 +84,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `link_poll_millis` | `500` | how often a watcher looks at each outbox, verdict.md and shed session for a change |
 | `link_sample_secs` | `30` | a watcher sends a whole report this often, changed or not |
 | `link_down_minutes` | `5` | a host with lanes whose link is not live this long alerts `link-down` |
+| `orphan_browser_minutes` | `60` | a headless browser root with parent pid 1 this old, naming no live lane's folder, is killed by `check` (`orphan-browser-reaped`) |
 | `db_busy_secs` | `60` | the SQLite busy timeout |
 | `db_retry_millis` | `10` | the pause between a new database's WAL switch retries |
 | `notify_secs` | `15` | a notifier command or web push send is killed after this long |
@@ -141,5 +144,5 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `backup_age_minutes` | `10` | one `age` encrypt or decrypt of a snapshot |
 | `backup_restore_minutes` | `30` | one `litestream restore` of the state database |
 | `backup_vacuum_secs` | `30` | the snapshot's `VACUUM INTO` waits this long on a busy state database |
-| `mirror_call_secs` | `120` | one git call of a mirror push, at most |
-| `mirror_spare_secs` | `15` | a mirror call starts only with twice this left in the pass, and ends this long before the pass's deadline |
+| `mirror_call_secs` | `120` | one mirror `ls-remote`, leak check or release call, at most |
+| `mirror_push_secs` | `1800` | one `git push` to a mirror, at most (big enough for a first push of the whole history); the mirror step and `drover mirror push` run it, never a drive pass |

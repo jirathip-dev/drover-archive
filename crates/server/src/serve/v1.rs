@@ -1233,7 +1233,7 @@ pub(super) fn acp_numbered(events: &[crate::shed::proto::Logged]) -> Vec<(u64, B
     for e in events {
         match &e.kind {
             E::Turn { prompt, .. } => out.push(Block::Prompt { text: prompt.clone() }),
-            E::Text { text } => match out.last_mut() {
+            E::Text { text, .. } => match out.last_mut() {
                 Some(Block::Reply { markdown }) => markdown.push_str(text),
                 _ => out.push(Block::Reply { markdown: text.clone() }),
             },
@@ -1267,7 +1267,7 @@ pub(super) fn acp_numbered(events: &[crate::shed::proto::Logged]) -> Vec<(u64, B
                     None => out.push(t),
                 }
             }
-            E::Plan { entries } => {
+            E::Plan { entries, .. } => {
                 let at = turn(&out);
                 let p = Block::Plan {
                     entries: entries.clone(),

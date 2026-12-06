@@ -131,8 +131,7 @@ fn login(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (provider, account): (&str, &s
     let p = crate::shed::proto::AccountLogin {
         provider: provider.into(),
         name: account.into(),
-        token: false,
-        remote: false,
+        ..Default::default()
     };
     let v = crate::shed::call(r, &w, crate::shed::proto::Method::AccountLogin, json!(p))?;
     let pane = serde_json::from_value::<crate::shed::proto::Login>(v)?.terminal;

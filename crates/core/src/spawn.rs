@@ -456,6 +456,7 @@ fn brief(
         "design" => format!(
             include_str!("../roles/brief-design.md"),
             branch = branch,
+            issue = issue,
             integration = integration,
             medium = recipe.medium,
             paths = (recipe.folders.iter())
@@ -483,6 +484,7 @@ fn brief(
         "architect" => format!(
             include_str!("../roles/brief-architect.md"),
             branch = branch,
+            issue = issue,
             integration = integration
         ),
         _ if p.role == "triage" => format!(
@@ -597,31 +599,18 @@ pub fn unguarded(ctx: &Ctx, (profile, family, h): (&str, &str, &str), id: &str) 
     }
 }
 
-/// What `shed_meta` lacking means, for doctor's row and spawn's refusal.
-pub const SHED_OLD: &str =
-    "this host's shed predates shed#94 (no `shed run --meta`): an ACP lane would load the owner's own setup";
-
-/// The host's shed takes `run --meta`.
-pub fn shed_meta(r: &dyn Runner) -> bool {
-    crate::shed::cli(r, &["help", "run"]).is_ok_and(|o| o.stdout.contains("--meta"))
-}
-
-/// An ACP lane's `--mcp` file: the role's servers as ACP's list (stdio, `http`, `sse`).
-pub fn write_acp_mcp(on: &crate::hosts::On, p: &Plan, acp: &term::Acp) -> Result<()> {
-    let Some(file) = &acp.mcp else { return Ok(()) };
+pub(crate) fn acp_mcp(p: &Plan) -> Vec<Value> {
     let pairs = |v: &Value| -> Vec<Value> {
         let kv = v.as_object().into_iter().flatten();
         kv.map(|(k, v)| json!({"name": k, "value": v})).collect()
     };
-    let list: Vec<Value> = p
-        .mcp
+    p.mcp
         .iter()
         .map(|(name, s)| match s["type"].as_str() {
             Some(t @ ("http" | "sse")) => json!({"type": t, "name": name, "url": s["url"], "headers": pairs(&s["headers"])}),
             _ => json!({"name": name, "command": s["command"], "args": s.get("args").unwrap_or(&json!([])), "env": pairs(&s["env"])}),
         })
-        .collect();
-    on.write(file, &serde_json::to_string_pretty(&list)?)
+        .collect()
 }
 
 fn no_webkit(ctx: &Ctx, cfg: &Config, ev: &[Event], (fleet, issue): (&str, u64), e: &anyhow::Error) {
@@ -697,13 +686,15 @@ fn plan_json(p: &Plan, on: &crate::hosts::On, (local, reopen): (&str, bool), rt:
         cmds.push(sent("git", worktree_add(local, p, false)));
         cmds.extend(track(local, &p.branch).map(|a| sent("git", a)));
     }
-    let run = bt.acp_argv(&p.agent, labels, &p.worktree.to_string_lossy(), acp);
-    cmds.push(sent("shed", run));
-    cmds.push(sent("shed", argv(&["send", &p.agent, "<the brief>"])));
+    let run = bt.acp_params(&p.agent, labels, &p.worktree.to_string_lossy(), acp);
+    let calls = json!([
+        {"call": "run", "machine": on.machine, "params": run},
+        {"call": "send", "machine": on.machine, "params": {"name": p.agent, "text": "<the brief>"}},
+    ]);
     json!({
         "agent": p.agent, "role": p.role, "harness": p.harness, "profile": p.profile, "machine": on.machine,
         "model": p.model, "effort": p.effort, "branch": p.branch, "base": p.base,
-        "worktree": p.worktree, "brief": p.brief, "kick": p.kick, "title": p.title, "port": p.port, "commands": cmds,
+        "worktree": p.worktree, "brief": p.brief, "kick": p.kick, "title": p.title, "port": p.port, "commands": cmds, "shed": calls,
     })
 }
 
@@ -1439,22 +1430,13 @@ fn start(
         let fix = last
             .filter(|e| p.family == "impl" && e.str("verdict") == Some("FAIL"))
             .and_then(|e| e.str("body"));
-        let adr = events
-            .iter()
-            .rfind(|e| e.is("design-approved", fleet, issue) && e.str("role") == Some("architect"))
-            .and_then(|e| e.str("adr"))
-            .filter(|_| p.family != "architect")
-            .map(|a| match p.family {
-                "rev" => format!("Architecture: the owner approved the ADR in `{a}/`; check the diff against it."),
-                _ => format!("Architecture: the owner approved the ADR in `{a}/` on this branch; build to it, and add any `.drover/arch.toml` lines it ends with in this PR."),
-            });
         let (rules, int_note) = integration_view(ctx, (r, &on), f, &p, (fleet, issue, o.update), &local)?;
         let decided = events
             .iter()
             .filter(|e| e.is("decision", fleet, issue))
             .map(plain)
             .chain(int_note)
-            .chain(adr)
+            .chain(crate::design::approved(&events, (fleet, issue), (&p.role, p.family)))
             .chain((p.family == "rev").then(|| crate::guard::brief(&events, (fleet, issue))).flatten())
             .chain(note.clone())
             .chain(history.brief())
@@ -1487,8 +1469,7 @@ fn start(
     if on.machine.is_none() {
         copy_included(&f.local_path(), &p.worktree)?;
     }
-    h.prepare(ctx, &on, &p)?;
-    write_acp_mcp(&on, &p, &acp)?;
+    bt.0.acp.is_none().then(|| h.prepare(ctx, &on, &p)).transpose()?;
     let _secrets = deliver(ctx, &on, &p)?;
     if p.sandbox.is_some() {
         let rules = serde_json::to_string_pretty(&crate::sandbox::settings(ctx, f, &p, on.machine.is_none()))?;

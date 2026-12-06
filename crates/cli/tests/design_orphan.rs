@@ -82,8 +82,7 @@ fn a_finished_design_lane_is_adopted_once_and_never_hides_the_fix_round() {
     let wt = c.worktrees.join("sendmeter/design-12");
     std::fs::create_dir_all(&wt).unwrap();
     sh.lane("sendmeter-design-12", "done", &wt.to_string_lossy());
-    let mut r = fake("4\n").reply("git -C", "");
-    r.replies.retain(|(p, _)| p != "which shed");
+    let r = fake("4\n").reply("git -C", "");
     for _ in 0..7 {
         for args in [&["drive"][..], &["check"], &["drive"]] {
             let (code, out) = run(&c, &r, args);
@@ -100,7 +99,7 @@ fn a_finished_design_lane_is_adopted_once_and_never_hides_the_fix_round() {
     assert!(kinds(&c, "needs-human").is_empty(), "{:?}", kinds(&c, "needs-human"));
     assert_eq!(state(&c, 12), "fix(1)");
     let w = waiting(&c, &r, 12);
-    let fix = "review FAIL, waiting for drive (next pass ≤ 5 min) to start fix round · held: SHED_MISSING";
+    let fix = "review FAIL, waiting for drive (next pass ≤ 5 min) to start fix round · held: HOST_BUSY";
     assert!(w["what"].as_str().is_some_and(|x| x.contains(fix)), "{w}");
     assert_eq!(
         w["next_cmd"].as_str(),

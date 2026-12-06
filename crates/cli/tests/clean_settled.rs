@@ -78,6 +78,26 @@ fn a_dry_run_over_2000_merged_lanes_works_only_the_100_not_settled_and_status_dr
     assert!(!status.contains("sendmeter #1900 "), "{status}");
 }
 
+fn seed(c: &drover::Ctx, old: &Path, alias: &Path) -> Vec<std::path::PathBuf> {
+    let (mut log, mut wts) = (String::new(), Vec::new());
+    let dirs = [old.to_path_buf(), alias.join("sendmeter")];
+    for n in 1..=5 {
+        let wt = dirs[usize::from(n > 3)].join(format!("issue-{n}"));
+        std::fs::create_dir_all(&wt).unwrap();
+        let mut data = lane(n, &wt, None);
+        if n == 5 {
+            data["root"] = alias.display().to_string().into();
+        }
+        log += &line(&Event::new(NOW - 900, "sendmeter", Some(n), "spawn", data));
+        if n <= 4 {
+            log += &line(&Event::new(NOW - 800, "sendmeter", Some(n), "merged", json!({"pr": n})));
+        }
+        wts.push(wt);
+    }
+    rewrite_log(&c.state, &log);
+    wts
+}
+
 #[test]
 fn an_off_root_lane_is_settled_once_listed_under_its_orphan_root_and_removed_with_orphans() {
     let d = tmpdir("clean-orphan-root");
@@ -87,23 +107,17 @@ fn an_off_root_lane_is_settled_once_listed_under_its_orphan_root_and_removed_wit
     let sh = FakeShed::new();
     sh.attach(&c);
     let old = d.join("herdr").join("sendmeter");
-    let mut log = String::new();
-    for n in 1..=3 {
-        let wt = old.join(format!("issue-{n}"));
-        std::fs::create_dir_all(&wt).unwrap();
-        log += &line(&Event::new(
-            NOW - 900,
-            "sendmeter",
-            Some(n),
-            "spawn",
-            lane(n, &wt, None),
-        ));
-        log += &line(&Event::new(NOW - 800, "sendmeter", Some(n), "merged", json!({"pr": n})));
-    }
-    rewrite_log(&c.state, &log);
+    let alias = d.join("herdsman");
+    std::fs::create_dir_all(&root).unwrap();
+    std::os::unix::fs::symlink(&root, &alias).unwrap();
+    let wts = seed(&c, &old, &alias);
     let shown = old.parent().unwrap().display().to_string();
     let line = format!("orphan root {shown}: 3 worktrees off-root;");
-    let r = pushed((1..=3).map(|n| old.join(format!("issue-{n}"))));
+    let r = pushed(wts[..4].iter().cloned());
+    let aliased = format!("orphan root {}", alias.display());
+    let (code, out) = run(&c, &r, &["clean"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains(&line) && !out.contains(&aliased), "{out}");
     let (code, out) = run(&c, &r, &["clean", "--yes"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains(&line), "{out}");
@@ -121,22 +135,18 @@ fn an_off_root_lane_is_settled_once_listed_under_its_orphan_root_and_removed_wit
     assert!(out.contains(&line), "still listed once: {out}");
     assert!(!out.contains("keep "), "a settled lane is not walked again: {out}");
     assert_eq!(settled(&c), 3, "marked once");
-    assert!(
-        !r.calls.borrow().iter().any(|l| l.contains(&shown)),
-        "{:?}",
-        r.calls.borrow()
-    );
+    assert!(!r.calls.borrow().iter().any(|l| l.contains(&shown)));
     let (code, out) = run(&c, &r, &["clean", "--orphans", "--yes"]);
     assert_eq!(code, 0, "{out}");
-    for n in 1..=3 {
-        let wt = old.join(format!("issue-{n}")).display().to_string();
+    for wt in &wts[..3] {
+        let wt = wt.display();
         assert!(
             r.called(&format!("git -C {wt} status")),
             "its wip check runs first: {out}"
         );
         assert!(out.contains(&format!("removed {wt} ")), "{out}");
     }
-    assert!(!out.contains("orphan root"), "{out}");
+    assert!(!out.contains("orphan root") && wts[4].is_dir(), "{out}");
     let (_, out) = run(&c, &Fake::default(), &["clean"]);
     assert!(!out.contains(&shown), "{out}");
 }

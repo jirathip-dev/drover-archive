@@ -44,11 +44,11 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "pipeline_cache_gb",
-        "over this many GB of local-forge pipeline caches housekeeping (and `clean --yes`) trims the least recently used keys, `-N` copies first; each repo/pipeline keeps its newest key and a running step's key stays; drive's pipeline runs trim it too, before and after each run",
+        "over this many GB of local-forge pipeline caches (`<cache>/<fleet>/slot-<n>`, one per step running at once) housekeeping (and `clean --yes`) trims the least recently used slots; the old per-pipeline keys always go, each fleet keeps its newest slot and a running step's slot stays; drive's pipeline runs trim it too, before and after each run",
     ),
     (
         "pipeline_cache_idle_days",
-        "a pipeline cache key or copy unused this many days is removed whatever the cache's total, its repo/pipeline's newest included; a running step's key stays",
+        "a pipeline cache slot unused this many days is removed whatever the cache's total, its fleet's newest included; a running step's slot stays",
     ),
     (
         "pipeline_keep_runs",
@@ -177,6 +177,14 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "a check or pipeline run's infrastructure errors (its checkout gone or not its tree, no heavy slot, a first timeout) before it is held and `checks-down` sent; a held run is queued again on a new drover build, `forge rerun` or after `start_hold_hours`",
     ),
     (
+        "result_max_age_days",
+        "a check part's passed result is reused on the same tree for this many days; an older one is deleted and the part runs again",
+    ),
+    (
+        "runners_wait_minutes",
+        "a part sent through runners (`check_on`, a step's `on`) waits this long for a build machine's slot before the main host runs it; the wait is off its budget",
+    ),
+    (
         "start_hold_hours",
         "a quiet hold after a failed repaired start is retried this often, else on an issue edit, a new build or the host back",
     ),
@@ -255,6 +263,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ("link_poll_millis", "how often a watcher looks at each outbox, verdict.md and shed session for a change"),
     ("link_sample_secs", "a watcher sends a whole report this often, changed or not"),
     ("link_down_minutes", "a host with lanes whose link is not live this long alerts `link-down`"),
+    (
+        "orphan_browser_minutes",
+        "a headless browser root with parent pid 1 this old, naming no live lane's folder, is killed by `check` (`orphan-browser-reaped`)",
+    ),
     ("db_busy_secs", "the SQLite busy timeout"),
     (
         "db_retry_millis",
@@ -455,9 +467,9 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ("backup_age_minutes", "one `age` encrypt or decrypt of a snapshot"),
     ("backup_restore_minutes", "one `litestream restore` of the state database"),
     ("backup_vacuum_secs", "the snapshot's `VACUUM INTO` waits this long on a busy state database"),
-    ("mirror_call_secs", "one git call of a mirror push, at most"),
+    ("mirror_call_secs", "one mirror `ls-remote`, leak check or release call, at most"),
     (
-        "mirror_spare_secs",
-        "a mirror call starts only with twice this left in the pass, and ends this long before the pass's deadline",
+        "mirror_push_secs",
+        "one `git push` to a mirror, at most (big enough for a first push of the whole history); the mirror step and `drover mirror push` run it, never a drive pass",
     ),
 ];

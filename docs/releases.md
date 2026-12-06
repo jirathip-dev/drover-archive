@@ -65,16 +65,24 @@ After cutover drover builds, signs and serves its own releases from our hosts; n
 
 The repo's `.drover/pipelines/release.toml` (herdsman's is in this repo) is a Pipelines file like any other (read from
 the integration head, steps on our hosts, `drover pipeline show` for a run's logs). It runs `on = ["merge"]`,
-`branch = ["staging", "main"]`: each merge into staging or main queues one run at the new head. herdsman's steps:
+`branch = ["main"]` (owner, 2026-12-06: staging builds stop): each merge into main queues one run at the new head.
+
+`coalesce = "running"`: a newer head of the same branch supersedes the older runs of that line, the queued ones and
+the running one (its process group ended, its checkout removed). Any pipeline file may set `coalesce`: `"queued"`
+supersedes only the queued runs, `"running"` the running one too; unset, every head runs (a pipeline that deploys or
+writes a note per merge must not skip one). A head run's line is its PR's branch, so the built-in `check`
+(`"running"`) drops the check of a PR's old head on a new push. A superseded run ends `superseded` and logs
+`check-superseded` with the run that replaced it; it is no failure: no `pipeline-failed`, no `release-failed`.
+herdsman's steps:
 
 | step | host | what |
 |---|---|---|
-| `build-macos` | tagged `mac`, heavy slot | `cargo build --release --locked -p drover` in a detached worktree of the bare repo; the binary goes to `dist/drover-aarch64-apple-darwin`. It keeps nothing: an unsigned binary is never published. |
+| `build-macos` | tagged `mac`, heavy slot, `timeout = "90m"` | `cargo build --release --locked -p drover` in a detached worktree of the bare repo; the binary goes to `dist/drover-aarch64-apple-darwin`. It keeps nothing: an unsigned binary is never published. |
 | `sign-macos` | tagged `mac` | `scripts/release-sign.sh` on that file (sign, notarize, verify, as in the workflow above), with the five secrets below; keeps `dist/drover-aarch64-apple-darwin` only when every check passed. |
 | `build-linux` | tagged `linux` | `optional = true`. No host has that tag today, so the step is skipped and the release goes out macOS-only (`release-partial`, the #1288 rule reversed). No cross toolchain is added. |
 
 The two macOS steps share the run's checkout, so they run on the main host (a Mac). `needs` picks the main host
-first when its tags fit.
+only when its tags fit (no step runs on another drover host).
 
 When the run ends green, drover publishes every file a step kept under `dist/`:
 
@@ -82,8 +90,9 @@ When the run ends green, drover publishes every file a step kept under `dist/`:
   binaries (mode 755) and their `SHA256SUMS`, put in place by one rename, so a host never reads half a release;
 - the git tag in the bare repo, at the run's sha; the mirror push that follows (step 6) carries it.
 
-Tags are the same names as GitHub's: `build-<sha7>` for main (kept for good) and `build-staging-<sha7>` for staging.
-Each staging publish removes staging releases published more than 14 days ago, folder and tag (`release-pruned`).
+Tags are the same names as GitHub's: `build-<sha7>` for main (kept for good) and `build-staging-<sha7>` for staging
+(a pipeline whose `branch` names staging). Each staging publish removes staging releases published more than 14 days
+ago, folder and tag (`release-pruned`).
 A step marked `optional` that was skipped or failed is a `release-partial` note naming it; the rest still ships.
 
 A failed build or signing step never turns staging red: nothing is published, no tag is made, and drover logs
@@ -99,6 +108,29 @@ check and no fix round. A second timeout of that step is red, `timed out twice`.
 queued again on a new drover build, a rerun (`drover forge rerun`), or after `start_hold_hours`. A local check's
 `held` and `error` roll up as pending with their reason (`drover pr` names it), never as a failed check; `error`
 goes to the fleet's orchestrator once, then one pushed owner card (`check-error`).
+
+#2456: a check or pipeline run is parts, and a part that passed on a tree is a result row (`check_results`: fleet,
+tree, the merge base's tree for a gate, the part's sha256 of name and command, platform). The next ask at that tree
+reuses it: the step is `reused`, its log one line naming the run that passed it, and a run whose parts all have a row
+ends `success` as it is queued, with nothing started. Only a pass is a row: a red part, an infra try, a step with
+`secrets` or `approve`, a step with `reuse = false` and a gate gatekeeper lists as `cache = false` never are. The
+built-in check is a set (each `done_checks` entry, fast, then `local_check` or one part per gatekeeper gate; a red part
+ends its tier, the others in it still run); a pipeline file's steps are a chain, reused whole or not at all, so a
+release (its sign step holds secrets) builds again at a tree it built. A step may say `fast = true` (the fast tier)
+or `reuse = false`. A row older than `[limits] result_max_age_days` (14) is not reused and is deleted. A schedule's or
+a run card's run reuses nothing. `drover pr` and `drover pipeline show` print the tiers (`fast 4/4 · full 11/19 (3
+reused)`) and each part that is not green; `drover forge rerun` runs the parts with no row, `--all` forgets the tree's
+rows first. A part sent through runners is a row for its tag's platform; one the main host ran in its stead never is.
+
+#2454: with `[fleet.<n>] check_on` (or a step's `on`) a part runs through `runners run --tag <on>` on a build
+machine, and the main host runs it only when runners sends it back (`docs/config/check-on.md`): `75` at once, `64`,
+`78` and `79` with `checks-down` for the tag. Its log names the machine (`# ran on air`), or why the main host ran it
+(`# ran on the Mini: <why>`); its exit code, log and kept files land where a main-host run's do. A `65` (the tree's
+own `.runners/needs.toml` refused) is red; a `69` (a need no machine meets) is one `checks-down` card and an infra
+try; a `76` (lost) is an infra try. Away, a part holds no heavy slot of the main host; there it runs `runners run
+--local` in one. The ssh path to another drover host is gone: a step's `needs` pick the main host or wait (or skip,
+`optional`). On the main host a step builds in `<cache>/<fleet>/slot-<n>` (`DROVER_CACHE`, `CARGO_TARGET_DIR`), the
+lowest slot no running step holds; housekeeping drops the old per-pipeline lockfile keys.
 
 ### Secrets
 
@@ -154,7 +186,7 @@ is linked from the release. A release already holding every file is skipped (dro
 again); a partial one gets only its missing files, never a second release. The token reaches curl on stdin, never
 argv, and is never printed. A public mirror's leak check runs over the release notes (the tag, the file names and
 `SHA256SUMS`) before anything is sent (`mirror-leak`). A missing secret or a failed call is one
-`mirror-release-failed` per tag and state, with the url tried and the error's tail; the next pass retries.
+`mirror-release-failed` per tag and state, with the url tried and the error's tail; the next tick's mirror step retries.
 `drover mirror status` shows each mirror's latest published release or its error.
 
 ## Self-update

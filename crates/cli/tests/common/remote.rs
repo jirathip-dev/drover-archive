@@ -2,7 +2,7 @@ use super::{Fake, FakeShed, OverSsh};
 use drover::runner::{Out, Runner};
 use serde_json::{json, Value};
 
-/// Runner `r` whose remote `hosts` pass a remote ACP lane's guard: what `r` leaves unscripted there is answered as a synced host with shed's `claude-acp` (the profile's hook, `shed agents|help|run|send|cancel|kill` on that host's server) and this host's shed lists them (`shed machine ls`).
+/// Runner `r` whose remote `hosts` pass a remote ACP lane's guard: what `r` leaves unscripted there is answered as a synced host with shed's `claude-acp` (the profile's hook; its shed calls reach that host's server through `OverSsh`) and this host's shed lists them (`shed machine ls`).
 pub struct Acp<'a, R> {
     pub r: R,
     pub hosts: Vec<(&'a str, &'a FakeShed)>,
@@ -26,42 +26,12 @@ impl<R: Runner> Acp<'_, R> {
         }
         let end = args.iter().position(|a| a == "--").filter(|_| prog == "ssh")?;
         let m = args.get(end.checked_sub(1)?)?;
-        let sh = self.hosts.iter().find(|(h, _)| m == h)?.1;
+        self.hosts.iter().find(|(h, _)| m == h)?;
         let w = words(args.last()?);
         let w: Vec<&str> = w.iter().map(String::as_str).collect();
         let stdout = match w[..] {
             ["cat", p] if p.ends_with("/settings.json") => settings(),
             [exe, "profiles", "sync", ..] if exe.ends_with("drover") => String::new(),
-            ["shed", "help", "run", ..] => "--meta <JSON>".into(),
-            ["shed", "agents", "--json"] => {
-                json!([{"id": "claude-acp", "version": "0.101.0", "cmd": ["claude-acp"]}]).to_string()
-            }
-            ["shed", "run", "--acp", ..] => {
-                let at = |k: &str| w.iter().position(|a| *a == k).map(|i| w[i + 1]).unwrap_or_default();
-                let labels: serde_json::Map<String, Value> = w
-                    .windows(2)
-                    .filter(|p| p[0] == "--label")
-                    .filter_map(|p| p[1].split_once('='))
-                    .map(|(k, v)| (k.to_string(), json!(v)))
-                    .collect();
-                let t = json!({"name": at("--name"), "labels": labels, "cwd": at("--cwd"), "cmd": ["shed"], "keep": false,
-                    "state": "running", "exit": null, "pid": 3, "acp": at("--acp")});
-                sh.lock().terms.insert(at("--name").into(), t);
-                String::new()
-            }
-            ["shed", "send", name, text] => {
-                sh.lock()
-                    .seen
-                    .push(("send".into(), json!({"name": name, "text": text})));
-                String::new()
-            }
-            ["shed", "cancel", _] => String::new(),
-            ["shed", "kill", name] => {
-                if let Some(t) = sh.lock().terms.get_mut(name) {
-                    t["state"] = json!("exited");
-                }
-                String::new()
-            }
             _ => return None,
         };
         Some(out(&stdout))
@@ -92,16 +62,34 @@ impl<R: Runner> Runner for Acp<'_, R> {
     }
 }
 
-/// The exports the last `shed run --acp` over ssh to `host` in `f`'s calls starts its lane with: its `sh -c` line up to the profile copy (`DROVER_*`, env, the secrets file sourced and removed).
+/// The exports the last ACP `run` call over ssh to `host` in `f`'s inputs starts its lane with: its `sh -c` line up to the profile copy (`DROVER_*`, env, the secrets file sourced and removed).
 pub fn start_line(f: &Fake, host: &str) -> Option<String> {
-    let calls = f.calls.borrow();
-    let c = calls
+    let inputs = f.inputs.borrow();
+    let to_host = inputs
         .iter()
-        .rfind(|c| c.contains(&format!(" {host} -- 'shed' 'run' '--acp'")))?;
-    let w = words(c.split_once(" -- ")?.1);
-    let i = w.iter().position(|x| x == "--")?;
-    let line = w.get(i + 3).filter(|_| w[i + 1] == "sh" && w[i + 2] == "-c")?;
+        .filter(|(l, _)| l.contains(&format!("{host} -- 'shed' 'connect'")));
+    let mut runs = to_host.flat_map(|(_, i)| i.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()));
+    let run = runs.rfind(|q| q["method"] == "run" && q["params"]["acp"].is_string())?;
+    let line = run["params"]["cmd"][2].as_str()?;
     Some(line.split(" && mkdir -p .claude").next()?.to_string())
+}
+
+/// Where in `f`'s calls the ssh exchange that carried the last ACP `run` to `host` is.
+pub fn start_index(f: &Fake, host: &str) -> Option<usize> {
+    let to_host = format!("{host} -- 'shed' 'connect'");
+    let inputs = f.inputs.borrow();
+    let mine = inputs.iter().filter(|(l, _)| l.contains(&to_host));
+    let k = mine
+        .collect::<Vec<_>>()
+        .iter()
+        .rposition(|(_, i)| i.contains("\"method\":\"run\""))?;
+    let calls = f.calls.borrow();
+    calls
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.contains(&to_host))
+        .nth(k)
+        .map(|x| x.0)
 }
 
 fn settings() -> String {

@@ -41,6 +41,22 @@ pub struct Waiting {
     pub promise: Option<crate::promise::Kind>,
 }
 
+thread_local! {
+    static ACTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) struct Acting(bool);
+
+pub(crate) fn acting() -> Acting {
+    Acting(ACTING.replace(true))
+}
+
+impl Drop for Acting {
+    fn drop(&mut self) {
+        ACTING.set(self.0);
+    }
+}
+
 type Who = &'static str;
 fn who<'de, D: Deserializer<'de>>(d: D) -> Result<Who, D::Error> {
     let w = String::deserialize(d)?;
@@ -960,7 +976,7 @@ pub fn scan_where(
                 && !pushed.is_empty()
                 && !x.eq_ignore_ascii_case(pushed)
                 && !mine.iter().any(updated)
-                && crate::overlap::carries(ctx, r, f, &s, x, pushed)
+                && crate::overlap::carries(ctx, r, f, x, pushed)
         });
         let ev = carry.map(|(x, _)| {
             let d = serde_json::json!({"from": x, "to": pushed});
@@ -1011,7 +1027,7 @@ pub fn scan_where(
         let quiet = |t: &Event| done_working(ctx, cfg, mine, session, t);
         let parked = |t: &Event| t.str("state") == Some("blocked") || open_wait(mine, &s).is_some();
         let ended = ended.or(waiting_turn.filter(|t| idle && quiet(t)).map(|_| "done"));
-        if idle && crate::jobs::empty(cfg, mine, &s.fleet, s.issue).is_some() && settled() {
+        if idle && pr.at("state") != "OPEN" && crate::jobs::empty(cfg, mine, &s.fleet, s.issue).is_some() && settled() {
             let asked = mine
                 .iter()
                 .rfind(|e| e.kind == "lesson-prompted" && e.str("agent") == Some(built.as_str()));
@@ -1123,7 +1139,7 @@ pub fn scan_where(
             (w.who, w.what, w.next_cmd, w.promise) = ("none", format!("parked: fleet paused{pr}"), None, None);
         }
         let head = pr.at("headRefOid").as_str().unwrap_or_default();
-        if let Some(m) = crate::promise::missed(mine, &s, head, &w, ctx.now) {
+        if let Some(m) = crate::promise::missed(mine, &s, head, &w, ctx.now).filter(|_| !ACTING.get()) {
             w.what = m;
         }
         let s = IssueState {

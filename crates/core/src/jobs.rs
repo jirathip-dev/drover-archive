@@ -196,6 +196,21 @@ pub fn empty<'a>(cfg: &'a Config, events: &[Event], fleet: &str, n: u64) -> Opti
     cfg.fleet.get(fleet)?.jobs.get(of(events, fleet, n)?)?.empty.as_deref()
 }
 
+pub(crate) fn closable<'a>(
+    ctx: &Ctx,
+    cfg: &'a Config,
+    r: &dyn Runner,
+    events: &[Event],
+    (fleet, n): (&str, u64),
+) -> Result<Option<&'a str>> {
+    let Some(line) = empty(cfg, events, fleet, n) else {
+        return Ok(None);
+    };
+    let branch = crate::gate::branch_of(crate::gate::issue_state(ctx, fleet, n)?.as_ref(), n);
+    let pr = crate::gh::pr(ctx, r, cfg.fleet(fleet)?, (fleet, n), &branch, ctx.now)?;
+    Ok((pr.at("state") != "OPEN").then_some(line))
+}
+
 /// The one prompt a job's lane gets when its turn ends with no push and no `done`.
 pub fn prompt(cfg: &Config, events: &[Event], (fleet, n): (&str, u64)) -> String {
     let line = empty(cfg, events, fleet, n).unwrap_or_default();

@@ -1,8 +1,8 @@
 use crate::runner::Runner;
+use crate::shed::proto::{EventKind, Logged, Method, ReadParams, ReadResult};
 use crate::Ctx;
 use anyhow::{Context, Result};
 use serde_json::json;
-use shed_proto::{EventKind, Logged, Method, ReadParams, ReadResult};
 use std::path::PathBuf;
 
 /// A session's own log as shed keeps it: an ACP session's events, a PTY session's text.
@@ -116,7 +116,7 @@ fn last_event(e: &EventKind) -> String {
     match e {
         EventKind::ToolCall { title, status, .. } => format!("tool call {} ({status})", one(title)),
         EventKind::Turn { prompt, .. } => format!("turn {}", one(prompt)),
-        EventKind::Text { text } => format!("text {}", one(text)),
+        EventKind::Text { text, .. } => format!("text {}", one(text)),
         EventKind::Reply { stop_reason, .. } => format!("reply ({stop_reason})"),
         k => serde_json::to_value(k)
             .ok()
