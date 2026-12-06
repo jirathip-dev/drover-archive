@@ -243,10 +243,14 @@ pub fn settle(ctx: &Ctx, cfg: &Config, r: &dyn Runner, id: &str, apply: bool) ->
     Ok(line)
 }
 
-/// A PR body's `## Rollout` section, when it carries fenced fleet.toml lines (`none`, or no fence, rolls out nothing).
-pub fn rollout(body: &str) -> Option<String> {
+enum RolloutLines {
+    Lines(String),
+    NoLines,
+}
+
+fn rollout(body: &str) -> Option<RolloutLines> {
     let mut fenced = false;
-    let lines: Vec<&str> = (body.lines())
+    let section: Vec<&str> = (body.lines())
         .skip_while(|l| !l.trim().eq_ignore_ascii_case("## Rollout"))
         .skip(1)
         .take_while(|l| {
@@ -254,8 +258,35 @@ pub fn rollout(body: &str) -> Option<String> {
             fenced || !l.starts_with("## ")
         })
         .collect();
-    let text = lines.join("\n").trim().to_string();
-    (text.contains("```") && !text.eq_ignore_ascii_case("none")).then_some(text)
+    if !section.iter().any(|l| l.trim_start().starts_with("```")) {
+        return None;
+    }
+    let (mut open, mut keep, mut none, mut out) = (false, true, false, vec![]);
+    for l in section {
+        let t = l.trim();
+        if let Some(tag) = t.strip_prefix("```") {
+            if !open {
+                keep = tag.trim().eq_ignore_ascii_case("toml");
+            }
+            open = !open;
+            if keep {
+                out.push(l);
+            }
+            keep |= !open;
+            continue;
+        }
+        let low = t.trim_end_matches('.').to_ascii_lowercase();
+        none |= !open && (low == "none" || low.ends_with(": none"));
+        if keep {
+            out.push(l);
+        }
+    }
+    let text = out.join("\n").trim().to_string();
+    Some(if none || !text.contains("```") {
+        RolloutLines::NoLines
+    } else {
+        RolloutLines::Lines(text)
+    })
 }
 
 /// The rollouts merged and neither applied by a config card nor dismissed: their `rollout-open`s, oldest first.
@@ -266,15 +297,23 @@ pub fn rollouts(events: &[Event]) -> Vec<&Event> {
         .collect()
 }
 
-/// After `fleet` #`n` merged with a `## Rollout` in `body`: logs `rollout-open` once and posts its config card, built from the fenced lines over the live fleet.toml (else naming why they do not apply, with no diff), to the thread that filed it (else the repo's newest).
+/// After `fleet` #`n` merged with a `## Rollout` in `body`: logs `rollout-open` once and posts its config card, built from its `toml` fenced lines over the live fleet.toml (else naming why they do not apply, with no diff), to the thread that filed it (else the repo's newest). With no `toml` lines it logs `rollout-done` instead.
 pub fn open_rollout(ctx: &Ctx, cfg: &Config, (fleet, n): (&str, u64), body: &str) -> Result<()> {
-    let Some(snippet) = rollout(body) else {
+    let Some(ro) = rollout(body) else {
         return Ok(());
     };
     let events = working(&ctx.state)?;
-    if events.iter().any(|e| e.is("rollout-open", fleet, n)) {
+    if (events.iter()).any(|e| e.is("rollout-open", fleet, n) || e.is("rollout-done", fleet, n)) {
         return Ok(());
     }
+    let RolloutLines::Lines(snippet) = ro else {
+        let d = json!({"reason": "no fleet.toml lines"});
+        return emit(
+            &ctx.state,
+            cfg,
+            Event::new(ctx.now, fleet, Some(n), "rollout-done", d).passive(),
+        );
+    };
     let filed = events.iter().rfind(|e| e.is("issue-filed", fleet, n));
     let filed = filed
         .and_then(|e| e.str("filed_in"))

@@ -42,8 +42,8 @@ You talk with the owner in one drover chat thread; your `.brief.md` names the th
   `drover config propose <thread> <copy> --base <that sha>` (`[orchestrator] allow` too; `CONFIG_MOVED`: fleet.toml
   changed since your copy, so copy it again and redo the edit): the owner gets its diff with [apply] [discard], and a `system` line tells you how it
   settled.
-- #1479: an issue that adds a fleet.toml key gets the AC "PR body has a `## Rollout` section with the exact lines"
-  (fenced, and which fleets they go in). Its merge posts the config card itself (#1781); a card naming why the
+- #1479: an issue that adds a fleet.toml key gets the AC "PR body has a `## Rollout` section with the exact lines in a `toml` fenced block"
+  (and which fleets they go in; other blocks are skipped, and a section with no `toml` block closes with no card). Its merge posts the config card itself (#1781); a card naming why the
   lines do not apply is yours to redo: `drover config propose <thread> <copy> --base <sha> --rollout <n>`. The owner's apply
   closes the rollout (`rollout-done`), or the owner dismisses it (`drover rollout dismiss <fleet> <n>`).
 - A secret the work needs (an API key): `drover secret request <thread> <NAME> --why "<what for>"`. The owner
