@@ -40,7 +40,7 @@ pub struct Lane {
     pub waits: Vec<Wait>,
     /// Its heavy checks holding a slot on this host.
     pub held: Vec<Wait>,
-    /// An impl or rev lane, whose processes all belong at background priority.
+    /// An impl or rev lane, whose processes all belong at utility priority or lower.
     pub build: bool,
 }
 
@@ -72,7 +72,8 @@ fn priorities(r: &dyn Runner) -> BTreeMap<String, bool> {
     let row = |l: &str| {
         let w: Vec<&str> = l.split_whitespace().collect();
         let (pri, nice): (i32, i32) = (w.get(1)?.parse().ok()?, w.get(2)?.parse().ok()?);
-        Some((w.first()?.to_string(), pri <= 4 || nice >= 10))
+        let utility = cfg!(target_os = "macos") && pri <= 20;
+        Some((w.first()?.to_string(), utility || nice >= 10))
     };
     out.lines().filter_map(row).collect()
 }
@@ -109,7 +110,7 @@ fn mine((cpu, read): &Read, heavy: &crate::heavy::Heavy, bg: &BTreeMap<String, b
                 kind: heavy.kind(bare.trim_end()).map(String::from),
                 cpu: *cpu,
                 secs: p.elapsed_s,
-                background: bg.get(&p.pid.to_string()).copied().unwrap_or(true),
+                background: bare.starts_with("shed acp-bridge") || bg.get(&p.pid.to_string()).copied().unwrap_or(true),
                 cmd: p.command.clone(),
             }
         })
@@ -169,7 +170,7 @@ pub fn busiest(r: &dyn Runner, n: u32) -> Result<Vec<String>> {
         .collect())
 }
 
-/// Each live build lane process not at background priority, as `(agent, pid)`, for doctor's `lane priority`.
+/// Each live build lane process above utility priority but its `shed acp-bridge`, as `(agent, pid)`, for doctor's `lane priority`.
 pub fn normal(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<Vec<(String, String)>> {
     let lanes = snapshot(ctx, cfg, r, &crate::session::live_on(r)?, None)?;
     let procs = (lanes.iter().filter(|l| l.build)).flat_map(|l| l.procs.iter().map(move |p| (l, p)));
