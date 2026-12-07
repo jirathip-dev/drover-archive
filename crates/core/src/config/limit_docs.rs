@@ -425,6 +425,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "serve re-samples this host's load in the background this often",
     ),
     (
+        "serve_rebuild_secs",
+        "a held screen whose only change is a background read, the board snapshot, a cache file or the clock is rebuilt at most this often; a new event rebuilds it at once",
+    ),
+    (
         "serve_heartbeat_secs",
         "`/live` pings this often; a stream whose last 2 pings are still unsent is dropped",
     ),

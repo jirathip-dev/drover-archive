@@ -124,6 +124,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `serve_shed_secs` | `5` | serve re-reads shed's lanes in the background this often |
 | `serve_remote_secs` | `10` | serve re-reads the remote hosts (ssh) in the background this often |
 | `serve_host_secs` | `10` | serve re-samples this host's load in the background this often |
+| `serve_rebuild_secs` | `5` | a held screen whose only change is a background read, the board snapshot, a cache file or the clock is rebuilt at most this often; a new event rebuilds it at once |
 | `serve_heartbeat_secs` | `15` | `/live` pings this often; a stream whose last 2 pings are still unsent is dropped |
 | `serve_handover_secs` | `300` | how long serve waits for a held port's serve to answer, hand over, or let go of the port (#1244), and a handover's successor to take over before it exits (#1930) |
 | `serve_stop_secs` | `10` | `check` waits this long for an extra serve on a port to exit after SIGTERM, then sends SIGKILL (#1980) |
