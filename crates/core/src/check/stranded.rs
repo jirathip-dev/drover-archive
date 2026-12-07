@@ -35,7 +35,38 @@ pub(super) fn alert(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, events: &[Even
         )?;
     }
     drive_stalled(ctx, cfg, out, events)?;
+    killed(ctx, cfg, out, events)?;
     spawn_stuck(ctx, cfg, out, events)
+}
+
+fn killed(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, events: &[Event]) -> Result<()> {
+    let stall = cfg.limits.stall_minutes * 60;
+    for s in (crate::events::fold(events).values()).filter(|s| crate::queue::in_flight(&s.state)) {
+        let mine = crate::events::of_issue(events, &s.fleet, s.issue);
+        let from = mine.iter().rposition(|e| e.kind == "spawn").unwrap_or_default();
+        let after = mine.get(from..).unwrap_or_default();
+        let Some(k) = (after.iter()).rfind(|e| e.kind == "lane-killed" && ctx.now >= e.ts + stall) else {
+            continue;
+        };
+        let spawn = |e: &&Event| e.kind == "driven" && e.str("cmd").is_some_and(|c| c.starts_with("drover spawn "));
+        let tried = after.iter().copied().rfind(spawn).and_then(|e| e.str("result"));
+        let why = format!(
+            "#{} {} killed {} ago, its restart not started: {}",
+            s.issue,
+            k.str("agent").unwrap_or("lane"),
+            age(ctx.now.saturating_sub(k.ts)),
+            tried.unwrap_or("no restart tried")
+        );
+        let d = json!({"key": format!("killed:{}", k.ts), "reason": why});
+        fire_event(
+            ctx,
+            cfg,
+            out,
+            events,
+            Event::new(ctx.now, &s.fleet, Some(s.issue), "stall", d),
+        )?;
+    }
+    Ok(())
 }
 
 fn drive_stalled(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, events: &[Event]) -> Result<()> {

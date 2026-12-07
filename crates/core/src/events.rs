@@ -1102,7 +1102,7 @@ pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
             "design-rejected" => (s.state, s.lane) = ("needs-human".into(), None),
             "repaired" | "unparked" => {
                 s.state = e.str("state").map_or(s.state.clone(), String::from);
-                if let Some(b) = s.build.take().filter(|_| s.state == "queued") {
+                if let Some(b) = s.build.take_if(|_| s.state == "queued") {
                     s.lanes.remove(&b);
                 }
             }
