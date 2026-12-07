@@ -522,3 +522,40 @@ fn a_settled_config_run_or_secret_card_leaves_the_cards_and_the_thread_at_once()
         "{out}"
     );
 }
+
+#[test]
+fn a_sent_message_shows_only_in_its_own_thread_while_sending_once_sent_and_once_failed() {
+    if no_webkit() {
+        return;
+    }
+    let t3 = json!({"thread": "t3", "title": "Other", "harness": "claude"});
+    let (c, o) = thread_t2("page-stray", "stray.mjs", &[], &[("thread-new", t3)]);
+    let out: Value =
+        serde_json::from_slice(&o.stdout).unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&o.stderr)));
+    assert!(out.get("error").is_none() && out["errors"] == json!([]), "{out}");
+    assert_eq!(out["sending"].as_array().map(Vec::len), Some(1), "{out}");
+    assert_eq!(out["sending"][0]["screen"], "thread-t2", "{out}");
+    for k in ["list", "other", "tab", "acked", "failedList", "failedOther"] {
+        assert_eq!(out[k], json!([]), "no you or pending bubble outside t2 at {k}: {out}");
+    }
+    assert_eq!(out["draft"], "", "t2's draft is not in t3's composer: {out}");
+    assert_eq!(out["status"], 200, "{out}");
+    assert_eq!(
+        (&out["back"]["shown"], &out["back"]["pending"]),
+        (&json!(1), &json!(0)),
+        "the sent message shows once in t2: {out}"
+    );
+    assert_eq!(
+        out["failed"],
+        json!([{"screen": "thread-t2", "retry": true}]),
+        "a failed send shows in its thread with a retry: {out}"
+    );
+    let log = read(&c.state).unwrap().to_vec();
+    assert!(
+        log.iter().any(|e| e.kind == "thread-msg"
+            && e.str("thread") == Some("t2")
+            && e.str("from") == Some("owner")
+            && e.str("text").is_some_and(|t| t.contains("one more round"))),
+        "{out}"
+    );
+}
