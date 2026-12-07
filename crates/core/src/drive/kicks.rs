@@ -21,6 +21,21 @@ pub(super) fn launched(why: &str) -> bool {
     matches!(why, "drive" | "plan")
 }
 
+pub(super) fn quiet(ctx: &Ctx, ev: &[Event], (fleet, n): (&str, u64), step: &str) -> Option<(&'static str, String)> {
+    let own = |e: &&Event| e.kind != "kick" && e.is_passive();
+    let mine = crate::events::issue_events(ev, fleet, n);
+    let last = mine.iter().rev().find(|e| !own(e))?;
+    let nothing = format!("{fleet}: nothing due");
+    let idle = last.kind == "kick" && last.str("why") == Some("drive") && last.str("result") == Some(&nothing);
+    if !idle || ctx.now >= last.ts + ctx.limits().stall_minutes * 60 {
+        return None;
+    }
+    let refused = (mine.iter().rev()).find(|e| e.kind == "driven" && e.str("step") == Some(step))?;
+    let code = crate::flow::table::code(refused.str("code")?)?.code.as_str();
+    let why = refused.str("result").unwrap_or_default();
+    (!crate::starts::room(code)).then(|| (code, why.split_once(": ").map_or(why, |p| p.1).to_string()))
+}
+
 fn runner(fleet: &str) -> String {
     format!("kicks-{fleet}.lock")
 }

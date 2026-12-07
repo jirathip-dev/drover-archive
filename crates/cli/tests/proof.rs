@@ -29,7 +29,7 @@ fn verdict(v: &str, body: &str) -> (i32, String, drover::Ctx) {
         "--file",
         &file.to_string_lossy(),
     ];
-    let (code, out) = run(&c, &r, &args);
+    let (code, out) = judged(&c, &r, &args);
     (code, out, c)
 }
 

@@ -143,7 +143,7 @@ fn assert_one_line(brief: &str) {
     for want in [
         "Conductor (default), a cooee chat (thread `$DROVER_THREAD`) on fleets sendmeter",
         "fleet for asks: sendmeter",
-        "merge overrides, park, spend, secrets, main and production stay the owner's",
+        "merge overrides, park, spend (a new paid service, account or plan, or a raised budget cap; CI VMs inside runners' cap are routine), secrets, main and production stay the owner's",
         "never print or send a secret",
         "Read the drover skill (`drover help --skill`) before any drover verb.",
     ] {

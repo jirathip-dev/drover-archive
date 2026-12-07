@@ -36,7 +36,6 @@ crates/core/src/config.rs: pub fn env_os: no other crate names it
 crates/core/src/config.rs: pub fn heavy_kinds: no other crate names it
 crates/core/src/config.rs: pub fn hygiene_default: no other crate names it
 crates/core/src/config.rs: pub fn in_flight_cap: no other crate names it
-crates/core/src/config.rs: pub fn repo_name: no other crate names it
 crates/core/src/config.rs: pub fn role_key: no other crate names it
 crates/core/src/config.rs: pub fn secret_like: no other crate names it
 crates/core/src/config.rs: pub fn set_value: no other crate names it
@@ -69,7 +68,6 @@ crates/core/src/events/push.rs: pub const LEGACY: no other crate names it
 crates/core/src/flow/escalate.rs: pub fn escalate: no other crate names it
 crates/core/src/gate.rs: pub const BLOCKING: no other crate names it
 crates/core/src/gate.rs: pub const NO_REVIEW_FIXES: no other crate names it
-crates/core/src/gate.rs: pub const VERDICT_REFUSALS: no other crate names it
 crates/core/src/gate.rs: pub fn branch_of: no other crate names it
 crates/core/src/gate.rs: pub fn issue_state: no other crate names it
 crates/core/src/gate.rs: pub fn merge_message: no other crate names it
@@ -113,7 +111,6 @@ crates/core/src/hosts.rs: pub fn disk_low: no other crate names it
 crates/core/src/hosts.rs: pub fn disk_low_now: no other crate names it
 crates/core/src/hosts.rs: pub fn down_for: no other crate names it
 crates/core/src/hosts.rs: pub fn evacuate: no other crate names it
-crates/core/src/hosts.rs: pub fn existing: no other crate names it
 crates/core/src/hosts.rs: pub fn held_since: no other crate names it
 crates/core/src/hosts.rs: pub fn held_slots: no other crate names it
 crates/core/src/hosts.rs: pub fn hold_alert: no other crate names it
@@ -154,7 +151,6 @@ crates/core/src/orchestrator.rs: pub fn silence: no other crate names it
 crates/core/src/orchestrator/chat.rs: pub fn seat: no other crate names it
 crates/core/src/outbox.rs: pub const ACKED: no other crate names it
 crates/core/src/pending.rs: pub const BACK_SECS: no other crate names it
-crates/core/src/pending.rs: pub const SOFT: no other crate names it
 crates/core/src/pending.rs: pub fn requeue_waiting: no other crate names it
 crates/core/src/pipeline.rs: pub fn is_check: no other crate names it
 crates/core/src/pipeline.rs: pub fn of_role: no other crate names it
@@ -192,7 +188,6 @@ crates/core/src/release.rs: pub fn stage_line: no other crate names it
 crates/core/src/release.rs: pub fn swap_line: no other crate names it
 crates/core/src/reroot.rs: pub fn on_root: no other crate names it
 crates/core/src/reroot.rs: pub fn rooted: no other crate names it
-crates/core/src/roots.rs: pub fn clone_warm_on: no other crate names it
 crates/core/src/roots.rs: pub fn hung_now: no other crate names it
 crates/core/src/roots.rs: pub fn hung_under: no other crate names it
 crates/core/src/runner.rs: pub fn not_found: no other crate names it
@@ -213,7 +208,6 @@ crates/core/src/slo.rs: pub fn start_healed: no other crate names it
 crates/core/src/spawn.rs: pub const SCRATCH: no other crate names it
 crates/core/src/spawn.rs: pub const SHOT_DIRS: no other crate names it
 crates/core/src/spawn.rs: pub const SPAWN_SECS: no other crate names it
-crates/core/src/spawn.rs: pub fn clone_warm: no other crate names it
 crates/core/src/spawn.rs: pub fn copy_included: no other crate names it
 crates/core/src/spawn.rs: pub fn dirty_past: no other crate names it
 crates/core/src/spawn.rs: pub fn judge_env: no other crate names it
@@ -228,7 +222,6 @@ crates/core/src/stall.rs: pub const BUSY_CPU_PCT: no other crate names it
 crates/core/src/stall.rs: pub const STALE_CHECK_SECS: no other crate names it
 crates/core/src/stall.rs: pub const START_SECS: no other crate names it
 crates/core/src/stall.rs: pub fn stale_check: no other crate names it
-crates/core/src/starts.rs: pub const ROOM: no other crate names it
 crates/core/src/starts.rs: pub fn every_full: no other crate names it
 crates/core/src/starts.rs: pub fn held_now: no other crate names it
 crates/core/src/status.rs: pub const REVIEW: no other crate names it

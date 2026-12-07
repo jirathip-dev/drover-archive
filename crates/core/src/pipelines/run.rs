@@ -1,7 +1,8 @@
-use super::checkout::Checkout;
+use super::checkout::{Checkout, Made, Start, Used};
 use super::place::{self, Exit, Infra, Outcome, Ran, Via, Where};
 use super::runs::{self, Run, StepRun};
 use super::spec::{Step, CHECK};
+use super::trust::{self, Seen};
 use crate::config::{Config, Fleet};
 use crate::events::{emit, working, Event};
 use crate::forge::git;
@@ -22,6 +23,7 @@ enum End {
     Stopped(u32, &'static str, String),
     Again(String),
     Infra(String, String),
+    Slot(String, String),
     Waits(String),
 }
 
@@ -45,40 +47,80 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
     if run.fleet != fleet {
         bail!("run {id} is {}'s, not {fleet}'s", run.fleet);
     }
-    if !run.resolved {
-        let loaded = super::spec::load(r, f, &home);
-        if !super::resolve(ctx, f, &loaded, &run)? {
-            let why = runs::get(ctx, id)?.map(|r| r.why).unwrap_or_default();
-            writeln!(out, "{}: error ({why})", super::label(&run))?;
-            return Ok(1);
-        }
-        run.resolved = true;
-    }
-    if run.tree.is_empty() {
-        run.tree = super::tree(r, &home, &run.sha);
-        runs::set_tree(ctx, id, &run.tree)?;
+    if !resolved(ctx, r, out, f, &home, &mut run)? {
+        return Ok(1);
     }
     let steps = runs::steps(ctx, id)?;
     super::cache::trim(ctx, cfg, r, out, false).ok();
-    let end = match Checkout::make(ctx, r, &home, &run, &dead) {
+    let max = f.check_slots.unwrap_or(cfg.limits.check_slots);
+    let made = match low_disk(cfg, r) {
+        Some(why) => Ok(Made::Wait(why)),
+        None => Checkout::make(ctx, r, &home, &run, (start(&run, &steps), max)),
+    };
+    let end = match made {
         Err(why) => {
             if let Some(s) = steps.iter().find(|s| s.state == "queued") {
                 write_log(s, &format!("# drover {}: infra ({why})\n", what(&run, &s.name)))?;
             }
             End::Infra(super::host_for(ctx, cfg, &[]).unwrap_or_else(|| host.clone()), why)
         }
-        Ok(co) => {
+        Ok(Made::Wait(why)) => End::Again(why),
+        Ok(Made::Held(co)) => {
             let end = match expand(ctx, r, f, &mut run, steps, &co) {
                 Ok(Ok(steps)) => each(ctx, cfg, r, out, f, (&run, &steps), (&co, &home, &host, me)),
                 Ok(Err(end)) => Ok(end),
                 Err(e) => Err(e),
             };
-            co.remove(r);
+            let used = match &end {
+                Ok(End::Slot(_, why)) => Used::Drop(why.clone()),
+                _ => Used::Keep,
+            };
+            co.release(ctx, r, &run, used);
             end?
         }
     };
     super::cache::trim(ctx, cfg, r, out, false).ok();
     report(ctx, cfg, (r, out), &run, (&host, me), end)
+}
+
+fn resolved(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, f: &Fleet, home: &Path, run: &mut Run) -> Result<bool> {
+    if !run.resolved {
+        let loaded = super::spec::load(r, f, home);
+        if !super::resolve(ctx, f, &loaded, run)? {
+            let why = runs::get(ctx, run.id)?.map(|r| r.why).unwrap_or_default();
+            writeln!(out, "{}: error ({why})", super::label(run))?;
+            return Ok(false);
+        }
+        run.resolved = true;
+    }
+    if run.tree.is_empty() {
+        run.tree = super::tree(r, home, &run.sha);
+        runs::set_tree(ctx, run.id, &run.tree)?;
+    }
+    Ok(true)
+}
+
+fn start(run: &Run, steps: &[StepRun]) -> Start {
+    let release = steps.iter().any(|s| !s.spec.secrets.is_empty() || s.spec.approve);
+    let here = steps.iter().any(|s| s.spec.heavy && s.spec.on.is_none());
+    match (release || !here, run.cold) {
+        (true, _) => Start::Alone { cold: release },
+        (false, true) => Start::Cold(
+            if run.infra > 0 {
+                "a suspect slot was dropped"
+            } else {
+                "a rerun"
+            }
+            .into(),
+        ),
+        (false, false) => Start::Warm,
+    }
+}
+
+fn low_disk(cfg: &Config, r: &dyn Runner) -> Option<String> {
+    let min = cfg.limits.min_free_gb;
+    let free = crate::host::free_gb(r).filter(|gb| *gb < min)?;
+    Some(format!("waits for disk: {free:.1} GB free on / < min_free_gb {min}"))
 }
 
 pub(super) fn now(
@@ -95,7 +137,7 @@ pub(super) fn now(
     let (state, why) = match each(ctx, cfg, r, out, f, (run, &steps), (co, &co.dir, &host, me))? {
         End::Done => ("success", last_why(ctx, run)),
         End::Stopped(_, state, why) => (state, why),
-        End::Infra(place, why) => {
+        End::Infra(place, why) | End::Slot(place, why) => {
             super::alerts::down(ctx, cfg, &place, run, &format!("an infra try ({why})"))?;
             ("cancelled", format!("infra: {why}"))
         }
@@ -113,6 +155,13 @@ fn report(
     end: End,
 ) -> Result<i32> {
     let label = super::label(run);
+    let end = match end {
+        End::Slot(place, why) => {
+            runs::set_cold(ctx, run.id)?;
+            End::Infra(place, why)
+        }
+        end => end,
+    };
     let (state, why, at) = match end {
         End::Waits(card) => {
             writeln!(out, "{label}: waits for the owner's run card {card}")?;
@@ -138,6 +187,7 @@ fn report(
         }
         End::Done => ("success", last_why(ctx, run), None),
         End::Stopped(idx, state, why) => (state, why, Some(idx)),
+        End::Slot(..) => return Ok(0),
     };
     if !runs::finish(ctx, run, (host, me), state, &why)? {
         writeln!(out, "{label}: {state}, not kept (its run was replaced)")?;
@@ -246,6 +296,23 @@ fn each(
     out: &mut dyn Write,
     f: &Fleet,
     (run, steps): (&Run, &[StepRun]),
+    at: (&Checkout, &Path, &str, u32),
+) -> Result<End> {
+    let mut seen = vec![];
+    let end = parts(ctx, cfg, r, out, f, (run, steps, &mut seen), at)?;
+    if matches!(end, End::Done | End::Stopped(_, "failure", _)) {
+        trust::head(ctx, cfg, r, run, &seen)?;
+    }
+    Ok(end)
+}
+
+fn parts(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    f: &Fleet,
+    (run, steps, seen): (&Run, &[StepRun], &mut Vec<Seen>),
     (co, home, host, me): (&Checkout, &Path, &str, u32),
 ) -> Result<End> {
     let set = run.ord == super::plan::Order::Set.word();
@@ -277,7 +344,7 @@ fn each(
                 None => continue,
             }
         };
-        match step(ctx, cfg, r, out, f, (run, s), (co, name, &base))? {
+        match step(ctx, cfg, r, out, f, (run, s, &mut *seen), (co, name, &base))? {
             None => {}
             Some(End::Stopped(i, "failure", why)) if set => {
                 skip(ctx, run, steps, i.saturating_add(1), &format!("red: {}", s.name))?;
@@ -373,14 +440,21 @@ fn step(
     r: &dyn Runner,
     out: &mut dyn Write,
     f: &Fleet,
-    (run, s): (&Run, &StepRun),
+    (run, s, seen): (&Run, &StepRun, &mut Vec<Seen>),
     (co, name, base): (&Checkout, String, &str),
 ) -> Result<Option<End>> {
     if !runs::step(ctx, run, s.idx, "running", None)? {
         return Ok(Some(End::Stopped(s.idx, "error", "its run was replaced".into())));
     }
-    let at = (co.dir.as_path(), name.as_str());
-    let outcome = place::run(r, co, s.timeouts > 0, || exec(ctx, cfg, r, f, (run, s), at));
+    let at = (co, name.as_str());
+    let part = |p: &StepRun, timed: bool, cfg: &Config| place::run(r, co, timed, || exec(ctx, cfg, r, f, (run, p), at));
+    let outcome = match decide(ctx, cfg, r, (run, s, seen), &part)? {
+        Ok(Outcome::Red(ran)) => match (ran.at(), co.suspect(Path::new(&s.log_path))) {
+            (Where::Mini | Where::Fallback { .. }, Some(sign)) => Ok(Outcome::Infra(Infra::Slot(sign))),
+            _ => Ok(Outcome::Red(ran)),
+        },
+        o => o,
+    };
     let (state, why, code) = match outcome {
         Err(why) => ("error", why, None),
         Ok(Outcome::Green(ran) | Outcome::Red(ran)) => {
@@ -395,7 +469,7 @@ fn step(
             let state = if green { "success" } else { "failure" };
             (state, ran.why().to_string(), Some(ran.code()))
         }
-        Ok(Outcome::Infra(i)) => return infra(ctx, cfg, (run, s), name, &i).map(Some),
+        Ok(Outcome::Infra(i)) => return infra(ctx, cfg, (run, s), (name, co), &i).map(Some),
     };
     append(
         Path::new(&s.log_path),
@@ -420,6 +494,50 @@ fn step(
     Ok(None)
 }
 
+type Part<'a> = dyn Fn(&StepRun, bool, &Config) -> Result<Outcome, String> + 'a;
+
+fn decide(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    (run, s, seen): (&Run, &StepRun, &mut Vec<Seen>),
+    part: &Part,
+) -> Result<Result<Outcome, String>> {
+    let (d, shadows) = trust::split(ctx, cfg, run, s)?;
+    let mut outcome = part(&d, s.timeouts > 0, cfg);
+    let away = match &outcome {
+        Ok(Outcome::Red(ran)) if trust::gated(run) => match ran.at() {
+            Where::Away(_, t) => Some(*t),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(tag) = away {
+        let tail = runs::tail(s, EVENT_LINES);
+        outcome = part(&trust::on(s, &[]), s.timeouts > 0, cfg);
+        if matches!(outcome, Ok(Outcome::Green(_))) {
+            trust::shadowed(ctx, cfg, r, run, (tag, &s.name, &tail))?;
+        }
+    }
+    let Ok(Outcome::Green(ran) | Outcome::Red(ran)) = &outcome else {
+        return Ok(outcome);
+    };
+    if shadows.is_empty() {
+        return Ok(outcome);
+    }
+    let green = ran.code() == 0;
+    let mut now = cfg.clone();
+    now.limits.hosts.runners_wait_minutes = 0;
+    for tag in shadows {
+        if let Ok(Outcome::Green(b) | Outcome::Red(b)) = part(&trust::beside(s, tag), false, &now) {
+            if matches!(b.at(), Where::Away(..)) {
+                seen.push((tag, (b.code() == 0) == green, s.name.clone()));
+            }
+        }
+    }
+    Ok(outcome)
+}
+
 fn record(ctx: &Ctx, (run, s): (&Run, &StepRun), base: &str, ran: &Ran) -> Result<()> {
     if !s.spec.reusable() || matches!(ran.at(), Where::Fallback { .. }) {
         return Ok(());
@@ -438,8 +556,14 @@ fn record(ctx: &Ctx, (run, s): (&Run, &StepRun), base: &str, ran: &Ran) -> Resul
     super::results::record(ctx, &key, (run.id, s.idx), ran).map(drop)
 }
 
-fn infra(ctx: &Ctx, cfg: &Config, (run, s): (&Run, &StepRun), name: String, i: &Infra) -> Result<End> {
-    if matches!(i, Infra::Timeout(_)) {
+fn infra(
+    ctx: &Ctx,
+    cfg: &Config,
+    (run, s): (&Run, &StepRun),
+    (name, co): (String, &Checkout),
+    i: &Infra,
+) -> Result<End> {
+    if matches!(i, Infra::Timeout(_)) && !co.first() {
         runs::timed_out(ctx, run, s.idx)?;
     }
     let tag = s.spec.place();
@@ -452,7 +576,11 @@ fn infra(ctx: &Ctx, cfg: &Config, (run, s): (&Run, &StepRun), name: String, i: &
         &format!("# drover {}: infra ({why}): run again", what(run, &s.name)),
     )?;
     runs::step(ctx, run, s.idx, "queued", None)?;
-    Ok(End::Infra(tag.unwrap_or(name), why))
+    let place = tag.unwrap_or(name);
+    if matches!(i, Infra::Slot(_)) {
+        return Ok(End::Slot(place, why));
+    }
+    Ok(End::Infra(place, why))
 }
 
 fn no_secrets(ctx: &Ctx, r: &dyn Runner, f: &Fleet, home: &Path, (run, s): (&Run, &StepRun)) -> Result<Option<End>> {
@@ -475,7 +603,7 @@ fn exec(
     r: &dyn Runner,
     f: &Fleet,
     (run, s): (&Run, &StepRun),
-    (dir, name): (&Path, &str),
+    (co, name): (&Checkout, &str),
 ) -> Result<(Exit, Where), String> {
     let name = s
         .spec
@@ -491,7 +619,10 @@ fn exec(
         ),
     )
     .map_err(|e| format!("log: {e:#}"))?;
-    let exit = local(ctx, cfg, r, f, (run, s), dir);
+    if let Some(note) = co.note() {
+        append(Path::new(&s.log_path), note).map_err(|e| format!("log: {e:#}"))?;
+    }
+    let exit = local(ctx, cfg, r, f, (run, s), co);
     if let Some(line) = exit.as_ref().ok().and_then(|e| e.1.line()) {
         append(Path::new(&s.log_path), &line).ok();
     }
@@ -655,9 +786,10 @@ fn local(
     r: &dyn Runner,
     f: &Fleet,
     (run, s): (&Run, &StepRun),
-    dir: &Path,
+    co: &Checkout,
 ) -> Result<(Exit, Where), String> {
-    if let Some(exit) = crate::forge::checks::gate(ctx, cfg, r, f, (run, s), dir) {
+    let dir = co.dir.as_path();
+    if let Some(exit) = crate::forge::checks::gate(ctx, cfg, r, f, (run, s), co) {
         keep(dir, &s.spec.keep, Path::new(&s.kept_dir));
         return exit;
     }
@@ -668,11 +800,7 @@ fn local(
         let p = secrets_file(ctx, run, &s.name, &text).map_err(|e| format!("secrets file: {e:#}"))?;
         Some(p)
     };
-    let slot = super::cache::slot(ctx, r, &run.fleet);
-    let placed = placed(ctx, cfg, r, f, s, (dir, file.as_deref(), slot.as_deref()));
-    if let Some(p) = &slot {
-        super::cache::free(p);
-    }
+    let placed = placed(ctx, cfg, r, f, s, (co, file.as_deref()));
     if let Some(p) = &file {
         std::fs::remove_file(p).ok();
     }
@@ -690,10 +818,11 @@ fn placed(
     r: &dyn Runner,
     f: &Fleet,
     s: &StepRun,
-    (dir, secret, slot): (&Path, Option<&Path>, Option<&Path>),
+    (co, secret): (&Checkout, Option<&Path>),
 ) -> (Exit, Where) {
+    let dir = co.dir.as_path();
     let wait = crate::heavy::Heavy::at(cfg, f, None).wait_minutes;
-    let away = cfg.limits.runners_wait_minutes;
+    let away = cfg.limits.hosts.runners_wait_minutes;
     let status = Path::new(&s.log_path).with_extension("status");
     let c = place::Runners {
         wait: away,
@@ -709,14 +838,7 @@ fn placed(
     let secret = secret.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let (d, log) = (dir.to_string_lossy(), s.log_path.as_str());
     let names = f.private_names.join("\n");
-    let q = |p: &Path| format!("'{}'", p.to_string_lossy().replace('\'', r"'\''"));
-    let warm = slot.map_or_else(String::new, |p| {
-        let (at, target) = (q(p), q(&p.join("target")));
-        format!("touch {at}; DROVER_CACHE={at}; CARGO_TARGET_DIR={target}; export DROVER_CACHE CARGO_TARGET_DIR\n")
-    });
-    let note = slot.map_or_else(String::new, |p| {
-        format!("echo \"# drover cache {}\" >> \"$1\"\n", p.display())
-    });
+    let caches = crate::roots::part_caches(ctx, cfg, f);
     let wait_of = |gone: bool| match (gone, s.spec.heavy) {
         (true, _) => away,
         (false, true) => wait,
@@ -725,11 +847,7 @@ fn placed(
     let held = |via: &Via| via.held() && s.spec.heavy;
     let mut go = |via: &Via| {
         let gone = !via.held();
-        let (cmd, note) = if gone {
-            (s.spec.run.clone(), "")
-        } else {
-            (format!("{warm}{}", s.spec.run), note.as_str())
-        };
+        let cmd = format!("{}{}", co.env(&caches, via.held()), s.spec.run);
         let inner = via.line(&cmd, &c);
         let line = if held(via) {
             let w = wait.to_string();
@@ -738,7 +856,7 @@ fn placed(
             crate::hosts::quote("sh", &argv(&["-c", &inner]))
         };
         let sh = format!(
-            "cd \"$0\" || exit 1\n{NAMES_ENV}=\"$(cat)\"; export {NAMES_ENV}\n{note}{src}{line} >> \"$1\" 2>&1 < /dev/null"
+            "cd \"$0\" || exit 1\n{NAMES_ENV}=\"$(cat)\"; export {NAMES_ENV}\n{src}{line} >> \"$1\" 2>&1 < /dev/null"
         );
         let limit = limit(cfg, &s.spec, wait_of(gone));
         r.run_for("sh", &argv(&["-c", &sh, d.as_ref(), log, &secret]), &names, limit)

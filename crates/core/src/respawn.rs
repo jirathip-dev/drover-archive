@@ -1,5 +1,6 @@
 use crate::config::Config;
 use crate::events::{age, append, emit, working, Event, Json};
+use crate::flow::episode::Count;
 use crate::gate::refused;
 use crate::hosts::On;
 use crate::runner::ok;
@@ -7,114 +8,11 @@ use crate::Ctx;
 use anyhow::Result;
 use serde_json::json;
 
-const HOST_WIDE: [&str; 10] = [
-    "HOST_OFFLINE",
-    "LOGIN_NEEDED",
-    "DISK_LOW",
-    "DISK_BUDGET",
-    "MEM_LOW",
-    "HOST_BUSY",
-    "SHED_VERSION",
-    "RUNTIME_DOWN",
-    "No space left on device",
-    crate::runner::DISK_HUNG,
-];
+const HOST_WIDE: [&str; 2] = ["No space left on device", crate::runner::DISK_HUNG];
 
 pub(crate) fn host_wide(error: &str) -> bool {
-    HOST_WIDE.iter().any(|w| error.contains(w)) || error.contains(crate::hosts::OFFLINE)
-}
-
-enum Loop<'a> {
-    Clear,
-    Repair(String),
-    Hold(&'a str),
-    Held(&'a Event),
-}
-
-struct Walk<'a> {
-    starts: Vec<(u64, Option<&'a str>)>,
-    mark: Option<(&'a Event, usize)>,
-    host: &'a str,
-}
-
-fn walk<'a>(events: &'a [Event], (fleet, issue, role): (&str, u64, &str)) -> Walk<'a> {
-    let (mut v, mut agent, mut host, mut logged) = (vec![], None, "local", false);
-    let mut mark: Option<(&Event, usize)> = None;
-    let mut down: Vec<&str> = vec![];
-    let fail = |v: &mut Vec<(u64, Option<&'a str>)>, why| {
-        if let Some(s) = v.last_mut().filter(|s| s.1.is_none()) {
-            s.1 = Some(why);
-        }
-    };
-    for e in events {
-        match e.kind.as_str() {
-            "runtime-down" => down.extend(e.str("host")),
-            "runtime-up" => down.retain(|h| e.str("host") != Some(h)),
-            _ => {}
-        }
-        if e.fleet != fleet || e.issue != Some(issue) {
-            continue;
-        }
-        let act = e.str("action_id").is_some_and(|a| a.contains(&format!("@{role}@")));
-        let mine = e.str("role") == Some(role) || e.str("role").is_none() && act;
-        let quiet = down.contains(&host);
-        match e.kind.as_str() {
-            "spawn" if mine => {
-                (agent, host, logged) = (e.str("agent"), crate::breaker::host(e), false);
-                let unlanded = e.data.get("confirmed") == Some(&json!(false)) && !down.contains(&host);
-                v.push((e.ts, unlanded.then_some("prompt never landed")));
-            }
-            "pushed" => (v, mark) = (vec![], None),
-            "turn-end" if mine => (v, mark) = (vec![], None),
-            "runtime-cleared" => (v, mark) = (vec![], mark.map(|m| (m.0, 0))),
-            "lane-dead"
-                if !quiet
-                    && e.val("wave").is_null()
-                    && agent.is_some_and(|a| e.str("key").is_some_and(|k| k.ends_with(&format!(":{a}")))) =>
-            {
-                fail(&mut v, "lane died");
-            }
-            "supersede"
-                if mine && agent.is_some_and(|a| e.val("killed").as_array().is_some_and(|k| k.contains(&json!(a)))) => {
-            }
-            "supersede" | "lane-killed" if mine => fail(&mut v, "killed"),
-            "repaired" if mine && e.val("failed_start") == &json!(true) => fail(&mut v, "never started"),
-            "spawn-error" if std::mem::take(&mut logged) => {}
-            "failed" | "spawn-error" if mine && crate::drive::failed_start(e) => {
-                logged = e.kind == "failed";
-                if !quiet && !e.str("error").is_some_and(host_wide) {
-                    v.push((e.ts, e.str("error")));
-                }
-            }
-            "start-repaired" | "start-held" | "start-released" if mine => mark = Some((e, v.len())),
-            _ => {}
-        }
-    }
-    Walk { starts: v, mark, host }
-}
-
-fn verdict<'a>(ctx: &Ctx, cfg: &Config, w: &Walk<'a>, role: &str) -> Loop<'a> {
-    let failed = |from: usize| (w.starts.get(from..).unwrap_or_default().iter()).filter_map(|s| s.1);
-    match w.mark {
-        Some((e, _)) if e.kind == "start-held" => return Loop::Held(e),
-        Some((_, i)) => return failed(i).next_back().map_or(Loop::Clear, Loop::Hold),
-        None => {}
-    }
-    let l = &cfg.limits;
-    let since = ctx.now.saturating_sub(l.respawn_window_minutes * 60);
-    let recent: Vec<String> = (w.starts.iter())
-        .filter(|s| s.0 >= since)
-        .filter_map(|s| Some(format!("{} ago: {}", age(ctx.now - s.0), s.1?)))
-        .collect();
-    if recent.len() < usize::try_from(l.respawn_max).unwrap_or(usize::MAX) {
-        return Loop::Clear;
-    }
-    Loop::Repair(format!(
-        "{} failed {role} starts within {} min ({})",
-        recent.len(),
-        l.respawn_window_minutes,
-        recent.join("; ")
-    ))
+    let codes = crate::flow::table::list("host-wide");
+    (codes.iter().chain(&HOST_WIDE)).any(|w| error.contains(w)) || error.contains(crate::hosts::OFFLINE)
 }
 
 /// `RESPAWN_LOOP`: `respawn_max` failed starts of `role` in the window (host-wide ones not counted) repair the lane first: stale git locks cleared, a `wip/` snapshot, its worktree removed for a fresh one, the cached issue dropped so the brief is rendered again; a start that fails after it holds the issue quietly, and only the owner's or an orchestrator's spawn releases a hold. True if it repaired.
@@ -125,20 +23,20 @@ pub fn guard(
     (events, local, p, o): (&[Event], &str, &crate::spawn::Plan, &crate::spawn::Opts),
     key: (&str, u64, &str),
 ) -> Result<bool> {
-    let w = walk(events, key);
-    let n = w.starts.iter().filter(|s| s.1.is_some()).count();
-    match verdict(ctx, cfg, &w, key.2) {
-        Loop::Clear => Ok(false),
-        Loop::Held(e) => match o
+    let w = crate::flow::episode::Starts::of(events, key);
+    let n = w.failed.len();
+    match w.count(&cfg.limits, ctx.now, key.2) {
+        Count::Clear => Ok(false),
+        Count::Held(e) => match o
             .by
             .as_deref()
             .filter(|b| *b == "owner" || b.starts_with("orchestrator-"))
         {
             Some(by) => release(ctx, key, by),
-            None => refused("RESPAWN_LOOP", line(&cfg.limits, ctx.now, e)),
+            None => refused("RESPAWN_LOOP", line(&cfg.limits, ctx.now, &e)),
         },
-        Loop::Hold(why) => hold((ctx, cfg, on.r), key, (n, why), w.host),
-        Loop::Repair(why) => repair(ctx, cfg, on, (local, p), key, (n, &why), w.host),
+        Count::Hold(why) => hold((ctx, cfg, on.r), key, (n, &why), &w.host),
+        Count::Repair(why) => repair(ctx, cfg, on, (local, p), key, (n, &why), &w.host),
     }
 }
 

@@ -3,23 +3,12 @@ use crate::Ctx;
 use anyhow::Result;
 use serde_json::json;
 
-/// Refusals that only mean "not yet": the action stays pending.
-pub const SOFT: [&str; 12] = [
-    "RESPAWN_LOOP",
-    "HOST_BUSY",
-    "HOST_FULL",
-    "MEM_LOW",
-    "CAP",
-    "IN_FLIGHT_CAP",
-    "LOGIN_NEEDED",
-    "SPAWN_PENDING",
-    "SERIAL_BUSY",
-    "PAUSED",
-    "RUNTIME_DOWN",
-    "HOST_OFFLINE",
-];
 const SKIP: [&str; 2] = ["IN_FLIGHT", "ALREADY_DONE"];
 const DISK: [&str; 2] = ["DISK_LOW", "DISK_BUDGET"];
+/// A refusal that only means "not yet": the action stays pending (the code files' `soft` list).
+pub fn soft(code: &str) -> bool {
+    crate::flow::table::listed("soft", code)
+}
 /// An extend migrated from the old pending start back to its queue place.
 pub const REQUEUED: &str = "extend-requeued";
 /// A pending action unstarted this long brings its card back.
@@ -41,7 +30,7 @@ pub struct Pending {
 impl Pending {
     /// Its card is back: a hard refusal, or (never an extend's, nor one waiting for host room) still not started after `BACK_SECS`.
     pub fn back(&self, now: u64) -> bool {
-        let room = |r: &str| r == LOAD || crate::starts::ROOM.contains(&r);
+        let room = |r: &str| r == LOAD || crate::starts::room(r);
         self.failed
             || self.action != "extend" && now >= self.since + BACK_SECS && !self.reason.as_deref().is_some_and(room)
     }
@@ -149,7 +138,7 @@ pub fn stalled(ctx: &Ctx, cfg: &crate::config::Config, fleet: &str) -> Result<()
         };
         let tried = (from.1.iter()).rfind(|e| e.kind == "driven" && e.str("step") == Some("start"));
         let code = tried.and_then(|e| e.str("code"));
-        let wait = code.is_some_and(|c| SOFT.contains(&c) || SKIP.contains(&c) || DISK.contains(&c));
+        let wait = code.is_some_and(|c| soft(c) || SKIP.contains(&c) || DISK.contains(&c));
         if !crate::clock::reached(ctx.now, from.0 + cfg.limits.stall_minutes * 60, "requeue") {
             continue;
         }
@@ -178,7 +167,7 @@ pub fn refused(ctx: &Ctx, (fleet, n): (&str, u64), code: &str, why: &str) -> Res
     let Some(p) = of(&ev, fleet, n).filter(|p| !p.failed) else {
         return Ok(false);
     };
-    let soft = SOFT.contains(&code) || crate::starts::ROOM.contains(&code);
+    let soft = soft(code) || crate::starts::room(code);
     let signals = why.split(" (top:").next().unwrap_or_default();
     let load = code == "HOST_BUSY"
         && signals.contains("cpu idle")
@@ -219,7 +208,7 @@ pub(crate) fn stuck(
     ];
     let carded = step == "start" || step == "respawn" && crate::drive::owner_refusal(code);
     let stale_check = step == "review" && code == "LANE_LIVE";
-    if carded || stale_check || waits.contains(&code) || SOFT.contains(&code) || crate::starts::stops(Some(code)) {
+    if carded || stale_check || waits.contains(&code) || soft(code) || crate::starts::stops(Some(code)) {
         return Ok(());
     }
     let mine = crate::events::of_issue(ev, fleet, n);

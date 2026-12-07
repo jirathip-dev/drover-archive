@@ -1,5 +1,4 @@
 use super::episode::{Episode, Level};
-use super::table::outcomes;
 use super::Step;
 use crate::config::Config;
 use crate::drive::Pass;
@@ -52,11 +51,11 @@ pub fn escalate(
     step: &Step,
     code: Option<&str>,
 ) -> Result<Level> {
-    let held = code.map(|c| outcomes().map(|o| o.class(c) == "held")).transpose()?;
-    if step.level <= ep.level || held == Some(true) {
+    let held = code.is_some_and(|c| super::table::class(c) == "held");
+    if step.level <= ep.level || held {
         return Ok(ep.level.clone());
     }
-    let (ctx, events) = (pass.ctx(), working(&pass.ctx().state)?);
+    let (_all, ctx, events) = (crate::view::whole(), pass.ctx(), working(&pass.ctx().state)?);
     let open = open_asks(&events);
     let mine = |e: &&&Event| e.fleet == s.fleet && e.issue == Some(s.issue);
     let (q, opts) = card(&events, s, ep, step, code);
@@ -203,9 +202,10 @@ mod tests {
             let step = Step {
                 row: row.into(),
                 owner: Owner::Drive,
-                act: None,
+                now: crate::flow::Now::Wait,
                 tries: 4,
-                deadline: None,
+                deadline: crate::flow::Deadline::Holder,
+                exit: crate::flow::Exit::Escalate(crate::flow::Rung::Owner),
                 expired: false,
                 level,
                 say: String::new(),
@@ -302,9 +302,10 @@ mod tests {
         let step = Step {
             row: other.into(),
             owner: Owner::Drive,
-            act: None,
+            now: crate::flow::Now::Wait,
             tries: 4,
-            deadline: None,
+            deadline: crate::flow::Deadline::Holder,
+            exit: crate::flow::Exit::Escalate(crate::flow::Rung::Owner),
             expired: false,
             level: owner(),
             say: String::new(),

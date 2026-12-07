@@ -378,3 +378,36 @@ fn a_restarted_serve_never_answers_304_to_a_tag_from_before() {
     assert_ne!(new, old, "a new boot never reuses a tag");
     assert_ne!(new.split('.').next(), old.split('.').next(), "{old} {new}");
 }
+
+#[test]
+fn a_held_screen_moved_only_by_cache_writes_rebuilds_once_and_an_event_at_once() {
+    let b = board("hub-settle");
+    let _held = [
+        open(&b, "/screens/cards", &b.cookies[0]),
+        open(&b, "/screens/cards", &b.cookies[1]),
+    ];
+    let builds = || key(&keys(&b), "/screens/cards")["builds"].as_u64().unwrap();
+    settled_early_in_a_clock_window(&b);
+    let before = builds();
+    let cache = b.c.state.with_file_name("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    for i in 0..12 {
+        std::fs::write(cache.join(format!("pr-other-{i}.json")), "{}").unwrap();
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let quiet = builds();
+    assert!(
+        quiet <= before + 1,
+        "3 s of cache writes rebuilt a held screen {} times, not at most once",
+        quiet - before
+    );
+    event(&b.c, 1);
+    let t = Instant::now();
+    while builds() == quiet {
+        assert!(
+            t.elapsed() < Duration::from_secs(3),
+            "a new event rebuilds the held screen within 3 s"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

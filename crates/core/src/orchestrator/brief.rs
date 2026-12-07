@@ -28,7 +28,7 @@ pub fn chat(seat: &Seat) -> String {
 
 fn line(at: &str, fleet: &str) -> String {
     format!(
-        "You are the drover orchestrator of {at}; fleet for asks: {fleet}. Hard nos: merge overrides, park, spend, secrets, main and production stay the owner's, and never print or send a secret. Read the drover skill (`drover help --skill`) before any drover verb.\n"
+        "You are the drover orchestrator of {at}; fleet for asks: {fleet}. Hard nos: merge overrides, park, spend (a new paid service, account or plan, or a raised budget cap; CI VMs inside runners' cap are routine), secrets, main and production stay the owner's, and never print or send a secret. Read the drover skill (`drover help --skill`) before any drover verb.\n"
     )
 }
 

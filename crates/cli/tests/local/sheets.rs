@@ -62,7 +62,7 @@ fn tap(v: &Value, id: &str) -> Value {
 
 fn issue_sheet_has_the_spec_folded_and_comments(s: &Server, ck: &str, now: u64) {
     let i = get(s, ck, "/screens/issues/sendmeter/2300", now);
-    assert_eq!(i["title"], "#2300 Meter it", "{i}");
+    assert_eq!(i["title"], "sendmeter#2300 Meter it", "{i}");
     let spec = by_id(&i, "spec-body").unwrap()["markdown"].as_str().unwrap();
     assert!(
         spec.starts_with("## Spec (current)") && spec.contains("hourly"),
@@ -79,6 +79,7 @@ fn issue_sheet_has_the_spec_folded_and_comments(s: &Server, ck: &str, now: u64) 
 fn pr_sheet_has_head_checks_verdicts_and_commits(s: &Server, ck: &str, head: &str, now: u64) {
     let p = get(s, ck, "/screens/prs/sendmeter/2301", now);
     let rows = |id: &str| by_id(&p, id).unwrap_or_else(|| panic!("{id}: {p}")).clone();
+    assert_eq!(p["title"], "sendmeter PR #2301 Meter it", "{p}");
     assert_eq!(rows("branches")["title"], "staging ← issue-2300");
     assert_eq!(rows("branches")["subtitle"], format!("head {}", &head[..7]));
     assert_eq!(rows("check-0")["title"], "gates");

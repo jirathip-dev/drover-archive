@@ -35,6 +35,9 @@ impl Sw {
         let out = std::io::BufReader::new(c.stdout.take().unwrap());
         Sw(c, out)
     }
+    fn nav(&mut self, url: &str) -> Vec<u8> {
+        self.get(&format!("navigate {url}"))
+    }
     fn get(&mut self, url: &str) -> Vec<u8> {
         writeln!(self.0.stdin.as_mut().unwrap(), "{url}").unwrap();
         let mut line = String::new();
@@ -144,6 +147,11 @@ fn a_revised_designs_card_shows_its_own_rounds_png_through_the_service_worker() 
     ev(c, "decision", json!({"id": "q1", "choice": "revise", "by": "owner"}));
     let r2_new = round(2, b"\x89PNG round 2");
     assert_eq!(sw.get(&r2_new), b"\x89PNG round 2", "the card: {r2_new}");
+    assert_eq!(
+        sw.nav(&r2_new),
+        b"\x89PNG round 2",
+        "a tap opens the render, not the board"
+    );
     let direct = |p: &str| {
         let p = if p.starts_with('/') {
             p.to_string()
@@ -188,4 +196,37 @@ fn a_later_verify_rounds_card_shows_its_own_screenshot_through_the_service_worke
     assert_eq!(sw.get(&r1), b"\x89PNG verify 1");
     let r2 = round(2, b"\x89PNG verify 2");
     assert_eq!(sw.get(&r2), b"\x89PNG verify 2", "{r2}");
+    assert_eq!(
+        sw.nav(&r2),
+        b"\x89PNG verify 2",
+        "a tap opens the screenshot, not the board"
+    );
+}
+
+#[test]
+fn a_tap_on_a_check_log_or_its_kept_file_opens_the_file_and_the_board_stays_the_board() {
+    let c: &'static drover::Ctx = Box::leak(Box::new(ctx(&tmpdir("sw-check-nav"), CONFIG)));
+    let sha = "a".repeat(40);
+    assert!(drover::forge::checks::queue(c, "sendmeter", &sha).unwrap());
+    let log = drover::forge::checks::get(c, "sendmeter", &sha)
+        .unwrap()
+        .unwrap()
+        .log_path;
+    std::fs::create_dir_all(Path::new(&log).parent().unwrap()).unwrap();
+    std::fs::write(&log, "gate fmt ok\n").unwrap();
+    let kept = Path::new(&log).with_extension("files").join("ui-390");
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::write(kept.join("home.png"), b"\x89PNG kept").unwrap();
+    let (_, addr) = serve(c);
+    let mut sw = Sw::new(&addr);
+    let board = sw.nav("");
+    assert!(String::from_utf8_lossy(&board).contains("<main></main>"), "the board");
+    let at = format!("check/sendmeter/{sha}");
+    assert_eq!(
+        sw.nav(&format!("{at}/log.txt")),
+        b"gate fmt ok\n",
+        "the log, not the board"
+    );
+    assert_eq!(sw.nav(&format!("{at}/ui-390/home.png")), b"\x89PNG kept");
+    assert_eq!(sw.nav("lane?agent=x"), board, "a restored fetch URL is the board (#67)");
 }

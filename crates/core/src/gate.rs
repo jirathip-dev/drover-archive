@@ -9,6 +9,9 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::path::Path;
 
+pub mod cmd;
+mod shape;
+
 #[derive(Debug)]
 pub struct Refusal {
     pub code: &'static str,
@@ -229,6 +232,129 @@ pub fn record(
     res
 }
 
+struct Fit<'a> {
+    pass: bool,
+    body: String,
+    stage: &'a str,
+    repro: Option<&'static str>,
+}
+
+fn fit<'a>(
+    ctx: &Ctx,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    f: &'a Fleet,
+    (fleet, issue): (&str, u64),
+    (evs, st): (&[Event], Option<&'a IssueState>),
+    (pass, body): (bool, String),
+    (branch, head): (&str, &str),
+) -> Result<Fit<'a>> {
+    let stage = match st {
+        Some(s) if s.state.starts_with("review") && s.check.is_some() => s.stage.as_str(),
+        _ => f.flow().gate(),
+    };
+    let prose = pass && stage != "verify" && crate::lesson::is_lesson(ctx, st, (fleet, issue)) && {
+        crate::lesson::prose_only(&pr_diff(ctx, r, f, branch, head)?)
+    };
+    let (pass, body) = if prose {
+        writeln!(out, "prose-only lesson PR: recorded as a FAIL")?;
+        (false, format!("FAIL\n\n{}\n\n{body}", crate::lesson::PROSE_ONLY))
+    } else {
+        (pass, body)
+    };
+    let repro = if pass && stage != "verify" && crate::queue::repro(evs, fleet, issue) {
+        let section = || f.forge(ctx, r).pr_body(branch).ok().and_then(|b| repro_section(&b));
+        Some(reproduced(&body, verify_role(f), section).or_else(|why| refused("NO_REPRO", why))?)
+    } else {
+        None
+    };
+    match crate::queue::playbook(evs, fleet, issue)
+        .filter(|_| pass && stage != "verify")
+        .as_deref()
+    {
+        Some("perf") => {
+            let first = f.forge(ctx, r).pr_first_commit(branch);
+            if !first.unwrap_or_default().to_ascii_lowercase().contains("baseline") {
+                return refused(
+                    "NO_BASELINE",
+                    "the PR's first commit records no baseline (`baseline:` command and numbers)",
+                );
+            }
+            if !body.lines().any(|l| block_key(l).starts_with("perf:")) {
+                return refused("NO_BASELINE", "no `Perf:` block: before/after by the same command, the improvement stated, the benchmark checklist");
+            }
+        }
+        Some("refactor") => {
+            if let Some(files) = tests_changed(&pr_diff(ctx, r, f, branch, head)?) {
+                return refused(
+                    "TESTS_CHANGED",
+                    format!("a `--refactor` PR edits tests beyond moves and renames: {files}"),
+                );
+            }
+        }
+        _ => {}
+    }
+    Ok(Fit {
+        pass,
+        body,
+        stage,
+        repro,
+    })
+}
+
+/// `drover verdict check`: the refusal `drover verdict` would give a draft verdict.md, with the shape it expects; logs nothing.
+pub fn lint(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (fleet, issue): (&str, u64),
+    file: &str,
+) -> Result<i32> {
+    let f = cfg.fleet(fleet)?;
+    let evs = working(&ctx.state)?;
+    let at = reviewer(&evs, (fleet, issue), file);
+    let body = crate::link::read(ctx, cfg, r, at, file).with_context(|| format!("cannot read verdict file {file}"))?;
+    anyhow::ensure!(!body.trim().is_empty(), "verdict file {file} is empty");
+    let first = body
+        .lines()
+        .map(|l| l.trim_start_matches(['#', '*', '_', ' ']))
+        .find(|l| !l.trim().is_empty());
+    let pass = first.is_some_and(|l| l.starts_with("PASS"));
+    let mut checked = || -> Result<()> {
+        if let Some((code, why)) = verdict_refusal(&body, f.form_categories.as_deref().unwrap_or_default(), pass) {
+            return refused(code, why);
+        }
+        let st = issue_state(ctx, fleet, issue)?;
+        let branch = branch_of(st.as_ref(), issue);
+        let head = f.forge(ctx, r).branch_head(&branch)?;
+        let (evs, st) = (&evs, st.as_ref());
+        fit(
+            ctx,
+            r,
+            out,
+            f,
+            (fleet, issue),
+            (evs, st),
+            (pass, body.clone()),
+            (&branch, &head),
+        )
+        .map(drop)
+    };
+    match checked().map_err(anyhow::Error::downcast::<Refusal>) {
+        Ok(()) => {
+            let v = if pass { "PASS" } else { "FAIL" };
+            writeln!(out, "ok: drover verdict would accept {file} as a {v}")?;
+            Ok(0)
+        }
+        Err(Ok(x)) => {
+            writeln!(out, "{}: {}\n\n{}", x.code, x.msg, shape::of(x.code))?;
+            Ok(1)
+        }
+        Err(Err(e)) => Err(e),
+    }
+}
+
 fn verdict(
     ctx: &Ctx,
     cfg: &Config,
@@ -261,54 +387,23 @@ fn verdict(
     }
     let head = sha.to_ascii_lowercase();
     let p = f.flow();
-    let stage = match st.as_ref() {
-        Some(s) if s.state.starts_with("review") && s.check.is_some() => s.stage.as_str(),
-        _ => p.gate(),
-    };
-    let lp = p.loop_of(stage);
-    let prose = pass && stage != "verify" && crate::lesson::is_lesson(ctx, st.as_ref(), (fleet, issue)) && {
-        crate::lesson::prose_only(&pr_diff(ctx, r, f, &branch, &head)?)
-    };
-    let (pass, body) = if prose {
-        writeln!(out, "prose-only lesson PR: recorded as a FAIL")?;
-        (false, format!("FAIL\n\n{}\n\n{body}", crate::lesson::PROSE_ONLY))
-    } else {
-        (pass, body)
-    };
+    let Fit {
+        pass,
+        body,
+        stage,
+        repro,
+    } = fit(
+        ctx,
+        r,
+        out,
+        f,
+        (fleet, issue),
+        (&evs, st.as_ref()),
+        (pass, body),
+        (&branch, &head),
+    )?;
     let v = if pass { "PASS" } else { "FAIL" };
-    let repro = if pass && stage != "verify" && crate::queue::repro(&evs, fleet, issue) {
-        let section = || f.forge(ctx, r).pr_body(&branch).ok().and_then(|b| repro_section(&b));
-        Some(reproduced(&body, verify_role(f), section).or_else(|why| refused("NO_REPRO", why))?)
-    } else {
-        None
-    };
-    match crate::queue::playbook(&evs, fleet, issue)
-        .filter(|_| pass && stage != "verify")
-        .as_deref()
-    {
-        Some("perf") => {
-            let first = f.forge(ctx, r).pr_first_commit(&branch);
-            if !first.unwrap_or_default().to_ascii_lowercase().contains("baseline") {
-                return refused(
-                    "NO_BASELINE",
-                    "the PR's first commit records no baseline (`baseline:` command and numbers)",
-                );
-            }
-            if !body.lines().any(|l| block_key(l).starts_with("perf:")) {
-                return refused("NO_BASELINE", "no `Perf:` block: before/after by the same command, the improvement stated, the benchmark checklist");
-            }
-        }
-        Some("refactor") => {
-            let diff = pr_diff(ctx, r, f, &branch, &head)?;
-            if let Some(files) = tests_changed(&diff) {
-                return refused(
-                    "TESTS_CHANGED",
-                    format!("a `--refactor` PR edits tests beyond moves and renames: {files}"),
-                );
-            }
-        }
-        _ => {}
-    }
+    let lp = p.loop_of(stage);
     let cnt = p.counts(lp);
     let (used, of) = (st.as_ref().map_or(0, |s| s.form), f.form_rounds.unwrap_or_default());
     let tagged = !pass && body.lines().next().is_some_and(|l| l.trim() == "FAIL (form-only)");

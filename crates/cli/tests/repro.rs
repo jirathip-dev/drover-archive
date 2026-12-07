@@ -41,7 +41,7 @@ fn verdict(c: &drover::Ctx, d: &std::path::Path, r: &Fake, v: &str, body: &str) 
     let file = d.join("verdict.md");
     std::fs::write(&file, body).unwrap();
     let f = file.to_string_lossy();
-    run(c, r, &["verdict", "sendmeter", "12", v, "--sha", &sha(), "--file", &f])
+    judged(c, r, &["verdict", "sendmeter", "12", v, "--sha", &sha(), "--file", &f])
 }
 
 fn fake(pr_body: &str) -> Fake {
@@ -363,4 +363,33 @@ fn a_later_run_pass_at_the_head_does_not_force_the_verify_stage() {
     let skip = kinds(&c, "verify-skipped");
     assert_eq!(skip.len(), 1, "{out}");
     assert!(!skip[0].str("reason").unwrap().contains("Repro: verify"), "{skip:?}");
+}
+
+#[test]
+fn verdict_check_shows_both_repro_shapes_and_its_run_example_passes() {
+    let (c, d) = setup("repro-check", CONFIG, true);
+    let file = d.join("verdict.md");
+    let f = file.to_string_lossy().to_string();
+    let check = |body: &str| {
+        std::fs::write(&file, body).unwrap();
+        run(&c, &fake(""), &["verdict", "check", "--file", &f, "sendmeter", "12"])
+    };
+    let (code, out) = check("PASS\n\nAll ACs hold.\n");
+    assert_eq!(code, 1, "{out}");
+    assert!(out.starts_with("NO_REPRO: no `Repro: run`"), "{out}");
+    for want in [
+        "    Repro: run\n    ```\n",
+        "    Base plus commit 1:\n",
+        "    Head:\n",
+        "    Repro: verify\n    > ",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+    let example: String = (out.lines().skip_while(|l| *l != "    Repro: run"))
+        .take_while(|l| !l.is_empty())
+        .map(|l| format!("{}\n", l.trim_start_matches("    ")))
+        .collect();
+    let (code, out) = check(&format!("PASS\n\nAll ACs hold.\n\n{example}"));
+    assert_eq!((code, out.starts_with("ok: ")), (0, true), "{example}: {out}");
+    assert!(verdicts(&c).is_empty());
 }

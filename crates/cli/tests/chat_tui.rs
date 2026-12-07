@@ -395,7 +395,7 @@ fn every_key_of_the_designs_list_does_what_the_list_says() {
     std::thread::scope(|s| {
         let mut app = App::new(s, &c, &cli, &door, &Open::Threads(None));
         let mut t = term(40, 18);
-        later(&mut t, &mut app, &clock);
+        until(&mut app, |a| shot(&mut term(40, 18), a).contains("✗ serve"));
         key(&mut app, KeyCode::Tab);
         assert!(later(&mut t, &mut app, &clock).contains("Queue · Events · Lanes"));
         key(&mut app, KeyCode::Tab);
@@ -439,7 +439,7 @@ fn every_key_of_the_designs_list_does_what_the_list_says() {
         key(&mut app, KeyCode::Char('d'));
         key(&mut app, KeyCode::Enter);
         until(&mut app, |a| {
-            !kinds(&c, "run-settled").is_empty() && !shot(&mut term(40, 18), a).contains("sending…")
+            !kinds(&c, "run-settled").is_empty() && shot(&mut term(40, 18), a).contains("› ▌message t1")
         });
         assert_eq!(kinds(&c, "run-settled")[0].val("approved"), &serde_json::json!(false));
         typed(&mut app, "q");

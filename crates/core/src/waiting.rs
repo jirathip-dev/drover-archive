@@ -18,8 +18,6 @@ pub struct Args {
     #[arg(help = "Each issue's flow state, condition and table row under its line")]
     #[arg(long)]
     pub flow: bool,
-    #[arg(long, hide = true)]
-    pub compare: bool,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields = nullable))]
@@ -1174,7 +1172,7 @@ pub fn scan_where(
             .rfind(|e| matches!(e.kind.as_str(), "driven" | "spawn"));
         tried
             .and_then(|e| e.str("code"))
-            .is_some_and(|c| ["SPAWN_PENDING", "HOST_FULL"].contains(&c) || HOST_WAIT.contains(&c))
+            .is_some_and(|c| ["SPAWN_PENDING", "HOST_FULL"].contains(&c) || host_wait(c))
     };
     let ahead = out
         .iter_mut()
@@ -1310,7 +1308,9 @@ pub(crate) fn undriven_note(now: u64, since: u64) -> String {
     format!(" · nothing drives this (since {})", age(now.saturating_sub(since)))
 }
 
-const HOST_WAIT: [&str; 5] = ["HOST_BUSY", "DISK_LOW", "DISK_BUDGET", "MEM_LOW", "LOGIN_NEEDED"];
+fn host_wait(code: &str) -> bool {
+    crate::flow::table::listed("host-wait", code)
+}
 pub const ORPHAN_SECS: u64 = 1800;
 
 /// Since when nothing has driven guarded issue `s`, once that is 30 min: no working lane, no drive action on it (a due step, or a refused one drive retries) and no named wait (an open ask, a hold, a paused fleet, CI after PASS).
@@ -1331,7 +1331,7 @@ pub fn undriven(log: &Log, s: &IssueState, f: &Fleet, pr: &Value, agents: &[Sess
         seen |= e.fleet == s.fleet;
         for a in e.data.get("actions").and_then(Value::as_array).into_iter().flatten() {
             let code = a["code"].as_str().unwrap_or_default();
-            let wait = HOST_WAIT.contains(&code) || code == "HOST_FULL" || code == "CAP" && e.fleet == s.fleet;
+            let wait = host_wait(code) || code == "HOST_FULL" || code == "CAP" && e.fleet == s.fleet;
             let old = a["words"].as_str().is_some_and(|w| w.contains(crate::drive::OLD));
             if e.fleet == s.fleet && a["issue"] == s.issue && !old || s.state == "queued" && wait {
                 since = since.max(e.ts);

@@ -797,9 +797,15 @@ fn fetch_only_reads_redirect_navigations_to_the_board() {
         "the board itself"
     );
     let sw = send("/sw.js", "");
-    assert!(sw.contains("e.request.mode === 'navigate' && u.pathname !== P && !u.pathname.startsWith(P + 'thread/')) return e.respondWith(caches.match(P).then(m => m || fetch(P)))"), "{sw}");
     assert!(
-        sw.contains("['api/', 'screens/', 'design/', 'shot/'].some(d => u.pathname.startsWith(P + d))")
+        sw.contains(
+            "e.request.mode === 'navigate' && fetched) return e.respondWith(caches.match(P).then(m => m || fetch(P)))"
+        ),
+        "{sw}"
+    );
+    assert!(
+        sw.contains("['api/', 'screens/'].some(d => u.pathname.startsWith(P + d))")
+            && sw.contains("['design/', 'shot/', 'check/'].some(d => u.pathname.startsWith(P + d))")
             && !sw.contains("frags")
     );
     let v = send("/", "");

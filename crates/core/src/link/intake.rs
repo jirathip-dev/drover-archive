@@ -46,6 +46,7 @@ fn run(
         .append(true)
         .open(ctx.state.with_file_name("outbox.lock"))?;
     lock.lock()?;
+    let _all = crate::view::whole();
     let events = working(&ctx.state)?;
     if ran(&events, lane, l.sent) {
         return Ok(());

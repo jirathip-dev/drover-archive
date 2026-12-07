@@ -36,7 +36,7 @@ names!(Action {
     TakeDefault = "take-default", ToOwner = "to-owner", Expire = "expire", CloseSuperseded = "close-superseded",
     RunCard = "run-card", KillRun = "kill-run", DeliverHandoff = "deliver-handoff",
     TellOrchestrator = "tell-orchestrator", Release = "release", EndPass = "end-pass", DropMarker = "drop-marker",
-    Clean = "clean", Reconcile = "reconcile",
+    Clean = "clean", Reconcile = "reconcile", AwaitTarget = "await-target", Repair = "repair",
 });
 
 /// A row's clock: a `[limits]` key, the subject's own timeout, or the owner's stop.
@@ -294,38 +294,175 @@ pub fn parse(files: &[(&str, &str)]) -> Result<Table> {
 /// The embedded table, loaded once.
 pub fn table() -> Result<&'static Table> {
     static T: OnceLock<Result<Table, String>> = OnceLock::new();
-    let rows: Vec<(&str, &str)> = FILES.iter().copied().filter(|f| f.0.contains('/')).collect();
+    let rows: Vec<(&str, &str)> = (FILES.iter().copied())
+        .filter(|f| f.0.contains('/') && !f.0.starts_with("code/"))
+        .collect();
     T.get_or_init(|| parse(&rows).map_err(|e| format!("{e:#}")))
         .as_ref()
         .map_err(|e| anyhow!("{e}"))
 }
 
-/// `crates/core/flow/outcomes.toml`: the refusal codes that queue, hold or end a row; any other code fails a try.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Outcomes {
-    pub queued: Vec<String>,
-    pub held: Vec<String>,
-    #[serde(rename = "final")]
-    pub ends: Vec<String>,
-}
+names!(
+    Releases { Slot = "slot", Host = "host", Lands = "lands", Owner = "owner", Target = "target", At = "at", Sweep = "sweep", Repair = "repair" }
+);
+names!(
+    Then { Retry = "retry", Ladder = "ladder", Owner = "owner" }
+);
 
-impl Outcomes {
-    /// `code`'s class: `queued`, `held`, `final` or `failed`.
-    pub fn class(&self, code: &str) -> &'static str {
-        let has = |v: &[String]| v.iter().any(|c| c == code);
-        [("queued", &self.queued), ("held", &self.held), ("final", &self.ends)]
-            .into_iter()
-            .find(|x| has(x.1))
-            .map_or("failed", |x| x.0)
+impl Releases {
+    pub(crate) fn held_by_holder(self) -> bool {
+        matches!(
+            self,
+            Releases::Slot | Releases::Host | Releases::Lands | Releases::Owner
+        )
     }
 }
 
-/// The embedded `outcomes.toml`, loaded once.
-pub fn outcomes() -> Result<&'static Outcomes> {
-    static O: OnceLock<Result<Outcomes, String>> = OnceLock::new();
-    let text = FILES.iter().find(|f| f.0 == "outcomes.toml").map_or("", |f| f.1);
-    O.get_or_init(|| toml::from_str(text).map_err(|e| format!("crates/core/flow/outcomes.toml: {e}")))
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CodeFile {
+    code: String,
+    #[serde(rename = "final", default)]
+    ends: bool,
+    release: Option<Releases>,
+    limit: Option<String>,
+    then: Option<Then>,
+    owner: Option<String>,
+    #[serde(default)]
+    lists: Vec<String>,
+    say: String,
+}
+
+/// A refusal code's limit: its holder's, or a `[limits]` key and what happens at it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Limit {
+    Holder,
+    Own(&'static str, Then),
+}
+
+/// What a refusal code means for a step: it ends the row, or holds it until a release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kind {
+    Final,
+    Hold {
+        release: Releases,
+        limit: Limit,
+        owner: Option<String>,
+    },
+}
+
+/// One `crates/core/flow/code/<code>.toml`: a hold with its release and limit, or a final refusal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Code {
+    pub code: String,
+    pub kind: Kind,
+    pub lists: Vec<String>,
+    pub say: String,
+}
+
+const LISTS: [&str; 5] = ["soft", "room", "stops", "host-wide", "host-wait"];
+
+fn limit_key(k: &str) -> Result<&'static str> {
+    LIMIT_DOCS
+        .iter()
+        .find(|d| d.0 == k)
+        .map(|d| d.0)
+        .ok_or_else(|| anyhow!("limit `{k}` is no [limits] key or `holder`"))
+}
+
+fn code_file(path: &str, text: &str) -> Result<Code> {
+    let f: CodeFile = toml::from_str(text)?;
+    let name = f.code.to_lowercase().replace('_', "-");
+    if path != format!("code/{name}.toml") {
+        bail!("code `{}` belongs in code/{name}.toml", f.code);
+    }
+    if let Some(l) = f.lists.iter().find(|l| !LISTS.contains(&l.as_str())) {
+        bail!("list `{l}` is none of {LISTS:?}");
+    }
+    let kind = match (f.ends, f.release, f.limit.as_deref(), f.then) {
+        (true, None, None, None) => Kind::Final,
+        (false, Some(r), Some("holder"), None) if r.held_by_holder() => Kind::Hold {
+            release: r,
+            limit: Limit::Holder,
+            owner: f.owner,
+        },
+        (false, Some(r), Some("holder"), _) if !r.held_by_holder() => {
+            bail!("`holder` on release `{}`: it has no holder", r.name())
+        }
+        (false, Some(r), Some(k), Some(t)) => Kind::Hold {
+            release: r,
+            limit: Limit::Own(limit_key(k)?, t),
+            owner: f.owner,
+        },
+        _ => bail!("neither `final = true` nor a hold with a release, a limit and (unless `holder`) a `then`"),
+    };
+    Ok(Code {
+        code: f.code,
+        kind,
+        lists: f.lists,
+        say: f.say,
+    })
+}
+
+/// Load the code files from `(path, text)` pairs, `path` being `code/<code>.toml`.
+pub fn parse_codes(files: &[(&str, &str)]) -> Result<Vec<Code>> {
+    let codes = files
+        .iter()
+        .map(|(p, t)| code_file(p, t).with_context(|| format!("crates/core/flow/{p}")));
+    codes.collect()
+}
+
+/// The embedded code files, loaded once.
+pub fn codes() -> Result<&'static [Code]> {
+    static C: OnceLock<Result<Vec<Code>, String>> = OnceLock::new();
+    let files: Vec<(&str, &str)> = FILES.iter().copied().filter(|f| f.0.starts_with("code/")).collect();
+    C.get_or_init(|| parse_codes(&files).map_err(|e| format!("{e:#}")))
         .as_ref()
+        .map(Vec::as_slice)
         .map_err(|e| anyhow!("{e}"))
+}
+
+/// `code`'s file, if it has one: a code with none is a failed try.
+pub fn code(code: &str) -> Option<&'static Code> {
+    codes().ok()?.iter().find(|c| c.code == code)
+}
+
+/// `code` is in today's drive's list `list` (`soft`, `room`, `stops`, `host-wide`, `host-wait`) until #2085 cuts over.
+pub fn listed(list: &str, code: &str) -> bool {
+    self::code(code).is_some_and(|c| c.lists.iter().any(|l| l == list))
+}
+
+/// The codes in today's drive's list `list`.
+pub fn list(list: &str) -> Vec<&'static str> {
+    let all = codes().unwrap_or_default().iter();
+    all.filter(|c| c.lists.iter().any(|l| l == list))
+        .map(|c| c.code.as_str())
+        .collect()
+}
+
+impl Code {
+    /// Today's drive's class of the code until #2085: `queued`, `held`, `final` or `failed`.
+    pub fn class(&self) -> &'static str {
+        match &self.kind {
+            Kind::Final
+            | Kind::Hold {
+                release: Releases::Sweep,
+                ..
+            } => "final",
+            Kind::Hold {
+                release: Releases::Slot | Releases::Host,
+                ..
+            } => "held",
+            Kind::Hold {
+                release: Releases::Repair,
+                ..
+            } => "failed",
+            Kind::Hold { .. } => "queued",
+        }
+    }
+}
+
+/// `code`'s class for today's drive: its file's, else `failed`.
+pub fn class(code: &str) -> &'static str {
+    self::code(code).map_or("failed", Code::class)
 }

@@ -11,7 +11,10 @@ Read-only: no edits, no commits, no pushes, no GitHub comments or reviews. Never
 - Trust CI for the full suite (#1939): confirm CI is green at the head with `drover pr`, and cite that
   green rollup and the head sha in a PASS. Never build or run the full suite or `./.gatekeeper/run check`
   yourself; run only the tests the PR adds or changes, by name or filter, plus the repro or perf runs
-  the brief's playbook asks for.
+  the brief's playbook asks for.<!--gh--><!--local--> Read the head's parts (each one's state and log) in `drover pr`, never
+  rerun them. A `Repro: run` or `Perf:` block's commands go through `drover forge run <fleet> <sha> -- <cmd>`
+  (#2460): its own checkout at that sha, never your worktree; it prints the exit code and the log's path, and the
+  same command at the same tree is answered from its row. Quote those logs.<!--/-->
 - Check correctness, edge cases, test quality (would each regression test go RED on the old
   code? run those new tests alone on the base to see), scope creep, leaked secrets, repo conventions.
 - Start any dev server on `$DROVER_PORT`, never a fixed port. Stop only what you started: record

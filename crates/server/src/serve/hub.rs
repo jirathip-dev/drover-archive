@@ -23,6 +23,7 @@ const CONFIG: u8 = 1 << 3;
 const CLOCK: u8 = 1 << 5;
 const ALL: u8 = 0b11_1111;
 const TAIL: u8 = 1 << 6;
+const PROMPT: u8 = LOG | CONFIG | TAIL;
 
 type Q = BTreeMap<String, String>;
 type Frame = (u64, u64, Arc<str>, Arc<str>);
@@ -154,7 +155,7 @@ impl Hub {
         self.kicked.1.notify_one();
     }
 
-    fn read(&self, s: &Server, ctx: &Ctx, k: &Key) -> Option<Snap> {
+    fn read(&self, s: &Server, ctx: &Ctx, k: &Key, settle: u64) -> Option<Snap> {
         if let Some(a) = k.path.strip_prefix("/screens/lanes/") {
             s.tails.watch(a, ctx.now);
         }
@@ -163,7 +164,12 @@ impl Hub {
         let old = loop {
             let e = m.entry(k.clone()).or_default();
             e.read_at = ctx.now;
-            if e.built && !e.seen.moved(now, k.deps()) {
+            let deps = if e.built_at.saturating_add(settle) > ctx.now {
+                k.deps() & PROMPT
+            } else {
+                k.deps()
+            };
+            if e.built && !e.seen.moved(now, deps) {
                 return e.json.clone().map(|j| (e.rev, e.tag.clone(), j));
             }
             if !e.building {
@@ -253,13 +259,14 @@ impl Hub {
                 .collect()
         };
         held.sort_by_key(|h| std::cmp::Reverse(h.0));
+        let settle = ctx.limits().serve_rebuild_secs;
         for (_, _, k) in held.iter().filter(|h| h.1) {
-            drop(self.read(s, &ctx, k));
+            drop(self.read(s, &ctx, k, settle));
         }
         !held.is_empty()
     }
 
-    /// The publisher: asleep while no stream holds a key, else a pass each second or at once on `kick`; a screen built this second waits for the next.
+    /// The publisher: asleep while no stream holds a key, else a pass each second or at once on `kick`; a screen built this second waits for the next, one moved only by a slow signal waits `serve_rebuild_secs`.
     pub fn publish(&self, s: &Server) {
         loop {
             let held = self.pass(s);
@@ -350,7 +357,7 @@ impl Server<'_> {
 
     pub(super) fn scene(&self, ctx: &Ctx) -> Option<Arc<str>> {
         let k = Key::new("/screens/scene", &Q::new(), false);
-        self.hub.read(self, ctx, &k).map(|(_, _, j)| j)
+        self.hub.read(self, ctx, &k, 0).map(|(_, _, j)| j)
     }
 
     pub(super) fn screen_get(
@@ -378,7 +385,7 @@ impl Server<'_> {
             let gone = || line("410 Gone", "the tail was read again: open the lane once more");
             return page.map_or_else(gone, |v| ("200 OK", JSON, v.to_string().into_bytes()));
         }
-        let Some((_, tag, json)) = self.hub.read(self, ctx, &Key::new(path, &form(query), paired)) else {
+        let Some((_, tag, json)) = self.hub.read(self, ctx, &Key::new(path, &form(query), paired), 0) else {
             return line("404 Not Found", "no such screen");
         };
         *extra += &format!("ETag: {tag}\r\n");
@@ -409,12 +416,12 @@ impl Server<'_> {
         let q = form(query);
         let mine = Arc::new(Queue::default());
         let first = (slot.is_some() && (plugin || self.allowed(self.ctx, head)))
-            .then(|| self.hub.read(self, &ctx(), &Key::new(base, &q, paired)))
+            .then(|| self.hub.read(self, &ctx(), &Key::new(base, &q, paired), 0))
             .flatten()
             .and_then(|(_, _, j)| {
                 let key = Key::new(base, &pages::window(q, &serde_json::from_str(&j).ok()?), paired);
                 self.hub.hold(&key, &mine);
-                Some((self.hub.read(self, &ctx(), &key)?, key))
+                Some((self.hub.read(self, &ctx(), &key, 0)?, key))
             });
         let Some(((mut have, tag, json), key)) = first else {
             let st = if slot.is_some() {
@@ -458,7 +465,8 @@ impl Server<'_> {
                         have = *rev;
                     }
                 }
-                if let Some((rev, tag, j)) = self.hub.read(self, &ctx(), &key).filter(|r| lag && r.0 != have) {
+                let caught_up = lag.then(|| self.hub.read(self, &ctx(), &key, 0)).flatten();
+                if let Some((rev, tag, j)) = caught_up.filter(|r| r.0 != have) {
                     seq += 1;
                     msg += &frame(seq, &tag, &whole(&j));
                     have = rev;

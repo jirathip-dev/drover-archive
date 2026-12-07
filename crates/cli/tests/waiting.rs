@@ -734,6 +734,9 @@ fn waiting_flow_prints_each_issues_state_condition_and_row_under_its_line() {
             .unwrap_or_else(|| panic!("#{n}: {out}"));
         let line = out[at..].lines().nth(1).unwrap_or_default().to_string();
         assert!(line.starts_with("  flow: "), "#{n}: {out}");
+        let end = [" · deadline ", " · exit ", " · hold "]
+            .map(|p| line.find(p).unwrap_or_else(|| panic!("#{n} {p}: {line}")));
+        assert!(end[0] < end[1] && end[1] < end[2], "#{n}: {line}");
         line
     };
     let l = flow(42);
@@ -751,6 +754,7 @@ fn waiting_flow_prints_each_issues_state_condition_and_row_under_its_line() {
     );
     assert!(l.contains("ask q3 open") && l.contains("no PR;"), "{l}");
     let l = flow(4);
+    assert!(l.contains(" · exit retry merge · hold none"), "{l}");
     assert!(l.contains("  flow: ready · lane none · host up · pr green · verdict PASS · ask none · turn none · issue/ready/merge ("), "{l}");
     let l = flow(6);
     assert!(

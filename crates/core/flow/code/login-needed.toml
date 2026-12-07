@@ -1,0 +1,5 @@
+code = "LOGIN_NEEDED"
+release = "host"
+limit = "holder"
+lists = ["soft", "stops", "host-wide", "host-wait"]
+say = "the host has no room for it: {why}"

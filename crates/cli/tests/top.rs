@@ -330,7 +330,7 @@ fn a_running_hold_shows_in_top_json_while_it_lasts() {
 #[test]
 fn top_shows_the_pipeline_cache_total_against_its_budget() {
     let (c, _sh, f, _) = setup("top-cache", "pipeline_cache_gb = 5\n");
-    let key = c.state.with_file_name("pipelines").join("cache/sendmeter/check/aaa");
+    let key = c.state.with_file_name("pipelines").join("cache/sendmeter/slot-0/co");
     std::fs::create_dir_all(&key).unwrap();
     std::fs::write(key.join("blob"), vec![7u8; 1024]).unwrap();
     let (code, out) = run(&c, &f, &["top"]);

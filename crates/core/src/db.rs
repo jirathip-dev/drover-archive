@@ -238,7 +238,8 @@ fn upgrade(c: &mut Connection, state: &Path) -> Result<()> {
             ("pipeline_steps", "reused_from", "INTEGER"),
         ],
         RESULTS,
-    )
+    )?;
+    add_columns(c, 10, &[("pipeline_runs", "cold", "INTEGER NOT NULL DEFAULT 0")], "")
 }
 
 fn lanes_to_5(c: &mut Connection, state: &Path) -> Result<()> {

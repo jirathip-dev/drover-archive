@@ -123,7 +123,6 @@ crates/cli/tests/readme.rs: fn quick_start_runs_as_written: over 60 lines
 crates/cli/tests/reap.rs: fn check_trims_a_done_lanes_children_but_not_its_agent: over 60 lines
 crates/cli/tests/remote_sheet.rs: fn a_lane_sheet_opens_without_a_shed_call: over 60 lines
 crates/cli/tests/remote_verdict.rs: fn with_an_admission_pending_a_ready_pr_merges_and_a_remote_verdict_is_recorded_in_the_same_pass: over 60 lines
-crates/cli/tests/roots.rs: fn a_new_lane_clones_its_fleets_warmest_build_on_its_root_and_gets_the_included_files: over 60 lines
 crates/cli/tests/run_card.rs: fn approve_runs_the_exact_command_once_and_posts_its_masked_output: over 60 lines
 crates/cli/tests/scene_device.rs: fn the_device_listener_serves_the_unpaired_scene_and_nothing_else: over 60 lines
 crates/cli/tests/scratch.rs: fn a_finished_lanes_build_folder_goes_at_once_even_with_its_session_open: over 60 lines

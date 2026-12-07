@@ -45,6 +45,12 @@ the Linux hosts still update; a failed Linux build publishes nothing. No release
 which names the release run's failed job and its first error annotation. Re-run the workflow run; the next pass
 installs.
 
+#2459: `drover pipeline stats <fleet> [--days N]` (default 7) gives, per pipeline, its runs to a verdict, the time from
+the push (the run queued) to its verdict (median and p90) and the wait before it started; per part, slowest first,
+its runs, the share reused from a result row, the median and p90 on the run clock, how long after the push it started
+and where it ran (the main host's name, or `runners <tag>`). A `turn done` that queues the head's check no longer
+waits for the next full drive pass to start it: the kick its turn end sends starts the fleet's queued runs.
+
 ### Secrets
 
 Set by the owner in the repo's `release` environment (branches main and staging); only the macOS job reads them:
@@ -123,6 +129,17 @@ a run card's run reuses nothing. `drover pr` and `drover pipeline show` print th
 reused)`) and each part that is not green; `drover forge rerun` runs the parts with no row, `--all` forgets the tree's
 rows first. A part sent through runners is a row for its tag's platform; one the main host ran in its stead never is.
 
+#2507: a gate part the main host runs passes gatekeeper `--results <state dir>/checks/results/<fleet>`, so CI keeps
+its own gate records and never takes the answers a lane's `check --gate` left in the host's; a lane's line names no
+folder, and a part sent through runners keeps that machine's default.
+
+#2460: a reviewer reads the head's parts in `drover pr` and never reruns them. A command it must run itself (a
+`Repro: run` or `Perf:` block's) goes through `drover forge run <fleet> <sha> -- <cmd>`: one part, `plan::adhoc`, run
+by Pipelines in its own checkout of `sha` through `pipelines::place`, never in the reviewer's worktree. It prints the
+exit code and the log's path, and exits with that code (`75` when it did not run to an end: an infra try, a hold, or
+another process running it). Its pass is a result row, so the same command at the same tree is answered from it; a
+red run is never kept and the next ask runs it again. The verdict quotes those logs.
+
 #2454: with `[fleet.<n>] check_on` (or a step's `on`) a part runs through `runners run --tag <on>` on a build
 machine, and the main host runs it only when runners sends it back (`docs/config/check-on.md`): `75` at once, `64`,
 `78` and `79` with `checks-down` for the tag. Its log names the machine (`# ran on air`), or why the main host ran it
@@ -130,8 +147,23 @@ machine, and the main host runs it only when runners sends it back (`docs/config
 own `.runners/needs.toml` refused) is red; a `69` (a need no machine meets) is one `checks-down` card and an infra
 try; a `76` (lost) is an infra try. Away, a part holds no heavy slot of the main host; there it runs `runners run
 --local` in one. The ssh path to another drover host is gone: a step's `needs` pick the main host or wait (or skip,
-`optional`). On the main host a step builds in `<cache>/<fleet>/slot-<n>` (`DROVER_CACHE`, `CARGO_TARGET_DIR`), the
-lowest slot no running step holds; housekeeping drops the old per-pipeline lockfile keys.
+`optional`).
+
+#2504: a run that builds on the main host (a `heavy` part not sent away) holds one slot from its first part to its
+last: `<cache>/<fleet>/slot-<n>/co`, a working copy of the forge with its build folder inside (`co/target`), no
+variable naming a build folder. It takes the free slot its line (the PR's branch) used last, else the one used most
+recently, else a new one while the fleet has fewer than `check_slots` (3); with none free, or under `min_free_gb`, the
+run stays `queued`, never an infra try. Git moves the slot to the run's tree (`checkout --force --detach`), then
+everything the last run left goes but cargo's profile folders. A new slot is cloned copy-on-write from the newest
+idle one, its sources then made newer than the clone. A step's log says it under its first line: `# drover slot <n>:
+warm from <line> at <sha>`, `new, cloned from slot <m>`, `new, empty` or `cold (<why>)`. A red part on a warm slot
+whose log has a cache sign (rustc's "can't find crate" family, an internal compiler error, an sccache error) is no
+red: the slot is deleted (`slot-dropped`) and the run queued again cold, an empty new slot with `RUSTC_WRAPPER` empty;
+red there is the tree's own. A timeout in a slot's first run never counts toward "timed out twice". `forge rerun` and
+`pipeline rerun` start cold. A run with a `secrets` or `approve` part (a release), with no `heavy` part, or whose parts
+all run away takes no slot: a checkout of its own, made and removed by the run; a release's builds with
+`RUSTC_WRAPPER` empty, from its sources alone. Housekeeping deletes an idle slot made over
+`pipeline_cache_max_age_days` (14) ago, and the old per-pipeline keys and build-folder slots (no `co/`).
 
 ### Secrets
 

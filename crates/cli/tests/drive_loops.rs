@@ -398,7 +398,7 @@ fn a_pass_ended_by_its_deadline_leaves_no_process_it_started_alive() {
 
 fn self_cost(c: &drover::Ctx) -> Vec<(String, String, String)> {
     let ev = read(&c.state).unwrap().to_vec().into_iter();
-    ev.filter(|e| e.kind.starts_with("self-cost"))
+    ev.filter(|e| e.kind.starts_with("self-cost") || e.kind.starts_with("drive-busy"))
         .map(|e| (e.kind.clone(), e.fleet.clone(), e.str("reason").unwrap().to_string()))
         .collect()
 }
@@ -409,7 +409,7 @@ fn log(c: &drover::Ctx, ts: u64, n: Option<u64>, kind: &str, why: &str) {
 }
 
 #[test]
-fn kicks_over_the_10_minute_limit_alert_self_cost_once_naming_the_top_kicked_issues_then_clear() {
+fn kicks_over_the_10_minute_limit_alert_drive_busy_once_naming_the_top_kicked_issues_then_clear() {
     let t = 1_000_000;
     let c = ctx(
         &tmpdir("self-cost-kicks"),
@@ -433,21 +433,21 @@ fn kicks_over_the_10_minute_limit_alert_self_cost_once_naming_the_top_kicked_iss
     let want = "sendmeter: 3 drive passes, 11 kicks in 10 min; top kicked: #15 ×6 (plan), #14 ×3 (drive), #12 ×1 (answer) (limit 6)";
     assert_eq!(
         self_cost(&c),
-        [("self-cost".into(), "sendmeter".into(), want.into())],
+        [("drive-busy".into(), "sendmeter".into(), want.into())],
         "{out}"
     );
     let e = read(&c.state)
         .unwrap()
         .to_vec()
         .into_iter()
-        .find(|e| e.kind == "self-cost")
+        .find(|e| e.kind == "drive-busy")
         .unwrap();
     assert!(e.is_push(), "it reaches the phone");
     assert_eq!(run(&at(&c, t + 300), &f, &["check"]).0, 0);
     assert_eq!(self_cost(&c).len(), 1, "the same state: no second alert");
     assert_eq!(run(&at(&c, t + 640), &f, &["check"]).0, 0);
     let kinds: Vec<String> = self_cost(&c).into_iter().map(|x| x.0).collect();
-    assert_eq!(kinds, ["self-cost", "self-cost-ok"], "the window fell back under");
+    assert_eq!(kinds, ["drive-busy", "drive-busy-ok"], "the window fell back under");
 }
 
 #[test]
@@ -605,6 +605,34 @@ fn back_under_clears_the_watchdog_alert_and_a_new_episode_files_again_once_the_i
         "a new episode after #77 closed files a new one"
     );
     assert_eq!(self_queue(&c).first(), Some(&78));
+}
+
+#[test]
+fn drovers_own_fleet_under_the_pass_limit_never_clears_the_cpu_alert_while_cpu_stays_over() {
+    let t = 1_000_000;
+    let own = "\n[fleet.drover]\nrepo = \"jirathip-dev/drover\"\nlocal = \"/tmp/does-not-matter/drover\"\nintegration = \"staging\"\n";
+    let c = ctx(&tmpdir("self-cost-own-fleet"), &format!("{CONFIG}{own}"));
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let f = watchdog_issue(77);
+    for (i, ts) in [t + 60, t + 300, t + 540].into_iter().enumerate() {
+        let d = serde_json::json!({"secs": 1.0, "cpu_secs": 1.0});
+        drover::events::append(&c.state, &Event::new(ts - 1, "drover", None, "drive-pass", d)).unwrap();
+        own_rows(&c, &[(t + 60, 90.0, 5.0), (ts, 80.0, 5.0)]);
+        check_at(&c, &f, ts);
+        assert_eq!(
+            watchdog_alerts(&c),
+            ["self-cost"],
+            "check {}: one alert, no clear",
+            i + 1
+        );
+    }
+    assert_eq!(f.count("gh issue create"), 1, "one issue for the episode");
+    let pushed = read(&c.state).unwrap().to_vec().into_iter();
+    assert_eq!(
+        pushed.filter(|e| e.kind == "self-cost" && e.is_push()).count(),
+        1,
+        "one push"
+    );
 }
 
 #[test]

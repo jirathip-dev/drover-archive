@@ -12,6 +12,9 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::time::Duration;
 
+#[path = "slots.rs"]
+mod slots;
+
 struct Host<'a> {
     fake: &'a Fake,
     detached: Mutex<Vec<Vec<String>>>,
@@ -78,6 +81,10 @@ const HOLD: &str = "#!/bin/sh\n[ \"$1\" = hold ] || exit 99\nwhile [ \"$1\" != -
     echo \"held: $1 $2\"\nexec \"$@\"\n";
 
 fn world(name: &str) -> World {
+    world_with(name, "")
+}
+
+fn world_with(name: &str, extra: &str) -> World {
     let d = tmpdir(name);
     let (origin, local, forge, work, adm) = (
         d.join("origin"),
@@ -92,7 +99,7 @@ fn world(name: &str) -> World {
         &[("meter.txt", "one\n"), ("check.sh", "#!/bin/sh\necho staging check\n")],
         true,
     );
-    let cfg = local_cfg(&forge, &local, "");
+    let cfg = local_cfg(&forge, &local, extra);
     let mut c = ctx(&d.join("drover"), &cfg);
     let stub = d.join("bin/drover");
     std::fs::create_dir_all(stub.parent().unwrap()).unwrap();
@@ -1124,69 +1131,6 @@ fn a_chain_holding_a_step_with_secrets_or_reuse_false_runs_every_step_at_a_tree_
     );
 }
 
-#[test]
-fn a_pipeline_run_drops_the_old_per_pipeline_keys_and_keeps_its_own_slot() {
-    let w = world("pl-cache-trim");
-    let fake = Fake::default();
-    let r = Host::new(&fake);
-    let toml = "on = [\"card\"]\n[[step]]\nname = \"b\"\nheavy = false\nrun = 'echo built'\n";
-    pipeline(&w, "build", toml);
-    let old = drover::pipelines::cache_root(&w.c).join("sendmeter/build/0123abcd");
-    std::fs::create_dir_all(&old).unwrap();
-    std::fs::write(old.join("blob"), "x").unwrap();
-    let (id, code, out) = started(&w, &r, "build");
-    assert_eq!(code, 0, "{out}");
-    let log = std::fs::read_to_string(&runs::steps(&w.c, id).unwrap()[0].log_path).unwrap();
-    let mine = cache_of(&log);
-    assert_eq!(mine, drover::pipelines::cache_root(&w.c).join("sendmeter/slot-0"));
-    assert!(!old.parent().unwrap().exists(), "the old key goes: {out}");
-    assert!(out.contains("an old per-pipeline key"), "{out}");
-    assert!(mine.exists(), "its own slot stays: {out}");
-}
-
-fn cache_of(log: &str) -> PathBuf {
-    let l = log.lines().find_map(|l| l.strip_prefix("# drover cache ")).unwrap();
-    PathBuf::from(l)
-}
-
-#[test]
-fn a_step_builds_in_the_lowest_free_slot_and_never_shares_one_with_a_running_step() {
-    let w = world("pl-cache");
-    let me = std::process::id();
-    let fake = Fake {
-        replies: vec![(format!("kill -0 {me}"), Out::default())],
-        ..Fake::default()
-    };
-    let r = Host::new(&fake);
-    let toml = "on = [\"card\"]\n[[step]]\nname = \"b\"\nheavy = false\nrun = 'echo \"target=$CARGO_TARGET_DIR\"'\n";
-    pipeline(&w, "build", toml);
-    let log_of = |id: u64| std::fs::read_to_string(&runs::steps(&w.c, id).unwrap()[0].log_path).unwrap();
-    let (id, code, out) = started(&w, &r, "build");
-    assert_eq!(code, 0, "{out}");
-    let one = cache_of(&log_of(id));
-    let root = drover::pipelines::cache_root(&w.c).join("sendmeter");
-    assert_eq!(one, root.join("slot-0"), "{}", log_of(id));
-    assert!(log_of(id).contains(&format!("target={}/target", one.display())));
-    assert!(!one.with_extension("lock").exists(), "its lock is released at the end");
-
-    let held = PathBuf::from(format!("{}.lock", one.display()));
-    std::fs::create_dir_all(&held).unwrap();
-    std::fs::write(held.join("pid"), me.to_string()).unwrap();
-    let (id, code, out) = started(&w, &r, "build");
-    assert_eq!(code, 0, "{out}");
-    assert_eq!(
-        cache_of(&log_of(id)),
-        root.join("slot-1"),
-        "a slot in use is never shared"
-    );
-    std::fs::remove_dir_all(&held).unwrap();
-
-    std::fs::create_dir_all(&held).unwrap();
-    std::fs::write(held.join("pid"), "999999").unwrap();
-    let (id, _, _) = started(&w, &r, "build");
-    assert_eq!(cache_of(&log_of(id)), one, "a dead run's lock is taken over");
-}
-
 fn three_merges(w: &World, r: &Host, (coalesce, step): (&str, &str)) -> Vec<String> {
     pipeline(
         w,
@@ -1306,4 +1250,41 @@ fn a_new_push_to_a_pr_skips_its_old_heads_queued_steps_as_superseded() {
     let s = &runs::steps(&w.c, first).unwrap()[0];
     let log = std::fs::read_to_string(&s.log_path).unwrap();
     assert!(log.contains("check gates: skipped (superseded)"), "{log}");
+}
+
+#[test]
+fn stats_give_push_to_verdict_and_each_parts_numbers_in_the_window() {
+    let w = world("pl-stats");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, &[("check.sh", "#!/bin/sh\necho all gates green\n")]);
+    pass(&w, &r);
+    let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
+    assert_eq!(code, 0, "{out}");
+    let id = all(&w, Some("check"))[0].id;
+    let c = rusqlite::Connection::open(w.c.state.with_file_name("state.db")).unwrap();
+    let t = w.c.now - 100;
+    let q = "UPDATE pipeline_runs SET queued_at = ?1, started_at = ?1 + 10, finished_at = ?1 + 80, host = 'mini' \
+        WHERE id = ?2";
+    c.execute(q, rusqlite::params![t, id]).unwrap();
+    let q = "UPDATE pipeline_steps SET started_at = ?1 + 20, finished_at = ?1 + 80 WHERE run_id = ?2";
+    c.execute(q, rusqlite::params![t, id]).unwrap();
+    let (code, out) = run(&w.c, &r, &["pipeline", "stats", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        out.lines().collect::<Vec<_>>(),
+        [
+            "check: 1 runs to a verdict · push to verdict median 80 s, p90 80 s · waited median 10 s",
+            "  gates: 1 runs · 0% reused · median 60 s, p90 60 s · started median 20 s after the push · on mini",
+        ],
+        "{out}"
+    );
+    let q = "UPDATE pipeline_runs SET queued_at = ?1 WHERE id = ?2";
+    c.execute(q, rusqlite::params![w.c.now - 8 * 86_400, id]).unwrap();
+    let (code, out) = run(&w.c, &r, &["pipeline", "stats", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out.trim(), "sendmeter: no pipeline runs in the last 7 days");
+    let (code, out) = run(&w.c, &r, &["pipeline", "stats", "sendmeter", "--days", "9"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.starts_with("check: 1 runs to a verdict"), "{out}");
 }

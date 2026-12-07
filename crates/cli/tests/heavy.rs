@@ -179,6 +179,24 @@ fn hold_on_a_host_over_its_admission_limits_gives_up_with_75_and_the_reason() {
 }
 
 #[test]
+fn hold_on_a_signed_out_host_gives_up_with_login_needed_until_host_on() {
+    let d = lane("");
+    let state = d.join("state/events.jsonl");
+    let log = |kind, data| {
+        let e = drover::events::Event::new(1, "drover", None, kind, data);
+        drover::events::append(&state, &e).unwrap();
+    };
+    log(
+        "signed-out",
+        serde_json::json!({"reason": "lane x is signed out on main"}),
+    );
+    let why = refused(&d);
+    assert!(why.contains("LOGIN_NEEDED: lane x is signed out on main"), "{why}");
+    log("host-on", serde_json::json!({}));
+    assert_eq!(hold(&d, "1", &["true"]).status().unwrap().code(), Some(0));
+}
+
+#[test]
 fn a_lanes_heavy_command_waits_behind_a_running_hold() {
     let d = lane("");
     let child = hold(&d, "1", &["sh", "test.sh", "h"]).process_group(0).spawn().unwrap();

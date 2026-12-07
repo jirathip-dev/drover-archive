@@ -21,3 +21,5 @@
   or `$TMPDIR`; it is deleted when your lane ends.
 - #1362: the PR body's head-sha anchor, `## For humans` and format are `drover turn done`'s gate, never findings:
   `drover verdict` refuses a blocker tagged `[why-note]`, `[pr-body]` or `[format]` (`PAPERWORK`).
+- Before `drover verdict`, run `drover verdict check --file {worktree}/verdict.md {fleet} {issue}`: it exits 1 with the
+  refusal `drover verdict` would give and the shape it expects. Fix the draft until it exits 0, then record it.

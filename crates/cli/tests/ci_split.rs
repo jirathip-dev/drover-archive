@@ -2,6 +2,8 @@ mod common;
 use common::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[path = "ci_split/webkit_local.rs"]
+mod webkit_local;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")

@@ -103,6 +103,44 @@ fn three_failed_starts_repair_the_lane_then_a_failed_try_is_a_quiet_hold() {
     assert!(kinds(&c, "needs-human").is_empty());
 }
 
+fn count(c: &drover::Ctx, mins: u64) -> String {
+    let ev = read(&c.state).unwrap().to_vec();
+    let starts = drover::flow::episode::Starts::of(&ev, ("sendmeter", 12, "impl"));
+    let now = c.now + mins * 60;
+    match starts.count(&drover::config::Limits::default(), now, "impl") {
+        drover::flow::episode::Count::Clear => "clear".into(),
+        drover::flow::episode::Count::Repair(_) => "repair".into(),
+        drover::flow::episode::Count::Hold(_) => "hold".into(),
+        drover::flow::episode::Count::Held(_) => "held".into(),
+    }
+}
+
+#[test]
+fn respawn_guard_and_the_flow_episode_give_the_same_start_count_on_the_same_log() {
+    let c = ctx(&tmpdir("respawn-one-count"), CONFIG);
+    let (_sh, r) = dying(&c);
+    assert_eq!(count(&c, 0), "clear");
+    assert_eq!(run(&c, &r, &["spawn", "sendmeter", "12", "impl"]).0, 4);
+    for m in [5, 10] {
+        assert_eq!(
+            count(&c, m),
+            "clear",
+            "under respawn_max: the guard starts with no repair"
+        );
+        assert_eq!(respawn(&c, &r, m).0, 4);
+        assert!(steps(&c).is_empty(), "no repair under respawn_max");
+    }
+    assert_eq!(count(&c, 15), "repair", "three failed starts: the count says repair");
+    respawn(&c, &r, 15);
+    assert_eq!(steps(&c), ["wip", "worktree", "brief"], "and the guard repaired");
+    assert_eq!(count(&c, 20), "hold", "a failure after the repair: the count says hold");
+    let (code, out) = respawn(&c, &r, 20);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("REFUSED RESPAWN_LOOP"), "and the guard held: {out}");
+    assert_eq!(count(&c, 25), "held");
+    assert_eq!(kinds(&c, "start-held").len(), 1);
+}
+
 #[test]
 fn a_repair_that_fixes_the_start_holds_nothing() {
     let c = ctx(&tmpdir("respawn-fixed"), CONFIG);

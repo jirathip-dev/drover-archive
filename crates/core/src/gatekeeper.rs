@@ -9,6 +9,7 @@ use std::path::Path;
 pub const CHECK: &str = "./.gatekeeper/run check";
 const WRAPPER: &str = ".gatekeeper/run";
 const LIST: &str = "./.gatekeeper/run list --json";
+const BODY_DIR: &str = "target/gatekeeper";
 const BODY: &str = "target/gatekeeper/pr-body.md";
 const ARCH: &str = "core/arch";
 const TEST_RUNNERS: [&str; 5] = ["cargo test", "cargo nextest", "vitest", "npm test", "pnpm test"];
@@ -152,16 +153,12 @@ pub(crate) fn gate_line(id: &str) -> String {
     format!("{CHECK} --gate '{id}'")
 }
 
-pub(crate) fn ci_line(id: &str, base: &str) -> String {
-    format!("{CHECK} --gate '{id}' --base '{base}' --pr-body {BODY}")
-}
-
-pub(crate) fn write_body(dir: &Path, body: &str) -> Result<()> {
-    let at = dir.join(BODY);
-    if let Some(p) = at.parent() {
-        std::fs::create_dir_all(p)?;
-    }
-    Ok(std::fs::write(at, body)?)
+pub(crate) fn ci_line(id: &str, base: &str, body: &str, results: Option<&Path>) -> String {
+    let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, body);
+    let results = results.map_or_else(String::new, |d| {
+        format!(" --results '{}'", d.to_string_lossy().replace('\'', "'\\''"))
+    });
+    format!("mkdir -p {BODY_DIR} && printf %s '{b64}' | base64 --decode > {BODY} && {CHECK} --gate '{id}' --base '{base}' --pr-body {BODY}{results}")
 }
 
 fn strs(v: Option<&Value>) -> Vec<String> {

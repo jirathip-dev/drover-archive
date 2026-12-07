@@ -109,6 +109,44 @@ pub(crate) fn lane_caches(
         .collect()
 }
 
+pub(crate) fn part_caches(ctx: &Ctx, cfg: &Config, f: &crate::config::Fleet) -> Vec<(String, String)> {
+    let root = local(ctx, cfg)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| ctx.worktrees.clone());
+    let own = |k: &String| f.shared_cache.get(k).or_else(|| f.env.get(k));
+    let pick = |(k, v): (String, String)| match own(&k) {
+        Some(o) if o.starts_with("secret:") => None,
+        Some(o) => Some((k, crate::config::expand(o).display().to_string())),
+        None => Some((k, v)),
+    };
+    cache_env(cfg, &root).into_iter().filter_map(pick).collect()
+}
+
+pub(crate) fn sccache_row(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Option<String> {
+    let size = this_host(cfg).and_then(|h| h.1.cache_size.clone())?;
+    let root = local(ctx, cfg).into_iter().next()?;
+    let want = root.join(CACHE).join("sccache");
+    let (dir, cap) = (
+        format!("SCCACHE_DIR={}", want.display()),
+        format!("SCCACHE_CACHE_SIZE={size}"),
+    );
+    let o = r
+        .run("env", &crate::runner::argv(&[&dir, &cap, "sccache", "--show-stats"]))
+        .ok()?;
+    let at = o
+        .stdout
+        .lines()
+        .find(|l| l.trim_start().starts_with("Cache location"))?;
+    let serves = at.split('"').nth(1)?;
+    (Path::new(serves) != want).then(|| {
+        format!(
+            "! sccache — the running server serves {serves}, cache_size names {} → sccache --stop-server (the next build starts it there)",
+            want.display()
+        )
+    })
+}
+
 pub(crate) fn cache_env(cfg: &Config, root: &Path) -> Vec<(String, String)> {
     let at = |n: &str| root.join(CACHE).join(n).display().to_string();
     let size = this_host(cfg).and_then(|h| h.1.cache_size.clone());
@@ -408,36 +446,4 @@ fn forget(local: &Path, wt: &Path, branch: &str) -> Result<()> {
         }
     }
     Ok(())
-}
-
-const WARM: &str = r#"b=$1 t=$2 f=$3
-[ -e "$t" ] && exit 0
-s=$(ls -td "$b/$f"-*/ 2>/dev/null | head -n 1)
-[ -n "$s" ] || exit 0
-s=${s%/} tmp="$b/.${t##*/}.clone"
-printf '%s\n' "$s"
-case $(uname -s) in Darwin) cp -cR "$s" "$tmp" ;; *) cp -R --reflink=always "$s" "$tmp" ;; esac && [ ! -e "$t" ] && mv "$tmp" "$t" && exit 0
-rm -rf "$tmp"
-exit 1"#;
-
-/// `spawn::clone_warm` on a remote host: lane build folder `t` cloned there, in one call, from the newest of its fleet's lanes' beside it; the `build-cloned` data, if any.
-pub fn clone_warm_on(on: &On, fleet: &str, t: &str) -> Option<serde_json::Value> {
-    on.machine?;
-    let (t, d) = (Path::new(t), t);
-    let b = t.parent().filter(|b| b.ends_with(BUILD))?.to_string_lossy();
-    let at = crate::clock::instant();
-    let (from, err) = match on.run("sh", &crate::runner::argv(&["-c", WARM, "sh", &b, d, fleet])) {
-        Ok(o) if o.code == 0 && o.stdout.trim().is_empty() => return None,
-        Ok(o) => (
-            o.stdout.lines().next().map(str::to_owned),
-            (o.code != 0).then_some(o.stderr),
-        ),
-        Err(e) => (None, Some(format!("{e:#}"))),
-    };
-    let errs: Vec<String> = err
-        .map(|e| e.trim().lines().take(5).collect::<Vec<_>>().join("\n"))
-        .into_iter()
-        .collect();
-    let dirs: Vec<&str> = errs.is_empty().then_some(d).into_iter().collect();
-    Some(json!({"dirs": dirs, "from": from, "secs": at.elapsed().as_secs(), "errors": errs}))
 }

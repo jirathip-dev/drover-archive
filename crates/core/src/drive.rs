@@ -666,18 +666,13 @@ fn start_pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, flee
 pub fn job(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: Option<&str>, due: bool) -> Result<()> {
     let Some(f) = fleet else { return start(ctx, cfg, r, out) };
     let end = deadline(ctx, cfg, f, None);
-    end.over(drive(
-        ctx,
-        cfg,
-        r,
-        out,
-        f,
-        if due { due::Run::IfDue } else { due::Run::Now },
-    ))
+    let asked = if due { due::Run::IfDue } else { due::Run::Now };
+    end.over(drive(ctx, cfg, r, out, f, asked))
 }
 
 /// Fleet `fleet`'s pass under `drive-<fleet>.lock` (a kick's: its issue alone, under the kick's lock); `Press` waits out a pass that holds it, `IfDue` skips a fleet with nothing changed or due.
 pub fn drive(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str, asked: due::Run) -> Result<()> {
+    let _live = crate::view::live();
     let _pass = cfg.fleet(fleet).map(|_| crate::session::look::open())?;
     std::fs::create_dir_all(state_dir(ctx))?;
     let run = match KICK
@@ -779,14 +774,12 @@ fn one(
     }
     laps.lap("closed issues");
     mark("PR reads, gates, steps");
-    if KICK.get().is_none() {
-        failed(
-            crate::forge::checks::pass(ctx, cfg, r, out, name),
-            out,
-            name,
-            "local checks",
-        );
-    }
+    let checks = if KICK.get().is_none() {
+        crate::forge::checks::pass(ctx, cfg, r, out, name)
+    } else {
+        crate::pipelines::trigger::start_queued(ctx, cfg, r, out, name)
+    };
+    failed(checks, out, name, "local checks");
     let mut res = failed(
         lanes(ctx, cfg, r, out, name).and_then(|l| l.map_or(Ok(()), |s| pass(ctx, cfg, (r, seen), out, name, &s))),
         out,
@@ -800,7 +793,8 @@ fn one(
         res = res.or(failed(undriven::cards(ctx, cfg, r, out, name), out, name, "spawns"));
     }
     laps.lap("spawns");
-    let acts = pass::shadow(ctx, cfg, out, name)?;
+    let retried = run.is_some_and(|x| x.why.word() == pass::DRIVE_ROW);
+    let acts = pass::shadow(ctx, cfg, out, name, retried)?;
     if KICK.get().is_none() {
         std::fs::write(state_dir(ctx).join(format!("drive-{name}.last")), ctx.now.to_string()).ok();
     }
@@ -1210,7 +1204,7 @@ fn pass(
         writeln!(out, "{fleet} hotspots: {e:#}")?;
     }
     let (events, _acting) = (working(&ctx.state)?, waiting::acting());
-    let mut waits = crate::view::drive(ctx, cfg, seen, (&events, &agents), fleet);
+    let mut waits = waiting::scan(ctx, cfg, seen, &events, &agents, true, Some(fleet));
     pass::stash(ctx, cfg, fleet, &mut waits);
     let promised = crate::promise::pass(ctx, cfg, fleet, &events, &waits);
     failed(promised, out, fleet, "promises");
@@ -1629,7 +1623,8 @@ fn repro_refused(
         .and_then(|e| e.str("pane"))
         .filter(|_| !told && agents.iter().any(|a| a.name == lane));
     let block = if code == "NO_REPRO" { "Repro" } else { "Perf" };
-    let text = format!("drover verdict refused your verdict.md: REFUSED {code}: {why}. Fix the {block} block.");
+    let file = args.get(7).unwrap_or(&"verdict.md");
+    let text = format!("drover verdict refused your verdict.md: REFUSED {code}: {why}. Fix the {block} block: run `drover verdict check --file {file} {fleet} {n}` until it exits 0, then `drover verdict` again.");
     let tell = |p| crate::term::reply(&on, lane, p, &text).is_ok() && crate::term::landed(&on, lane, p, &text);
     let prompted = pane.is_some_and(tell);
     let d = json!({"sha": args.get(5), "hash": hash, "agent": lane, "why": why, "prompted": prompted, "code": code});
@@ -1953,7 +1948,7 @@ type At<'a> = (&'a str, Option<u64>, &'a str);
 type Code = Option<&'static str>;
 
 fn act(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev: &[Event], at: At, c: &[&str]) -> Result<Code> {
-    let (fleet, issue, step) = at;
+    let (_all, (fleet, issue, step)) = (crate::view::whole(), at);
     let mut buf = vec![];
     let spawn = issue.filter(|_| c.first() == Some(&"spawn"));
     let kicks = spawn.is_some() && step != "conflict" && KICK.get().is_none() && cfg.limits.max_parallel_spawns > 0;
@@ -2048,7 +2043,7 @@ fn act(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev: &[Event
     if let Some((n, k)) = spawn.zip(code) {
         crate::pending::stuck(ctx, cfg, out, ev, (fleet, n, step), (k, why.unwrap_or_default()))?;
     }
-    let polled = |k: &&str| crate::flow::table::outcomes().map_or(true, |o| matches!(o.class(k), "held" | "failed"));
+    let polled = |k: &&str| matches!(crate::flow::table::class(k), "held" | "failed");
     if let Some(k) = code.filter(polled) {
         crate::clock::due(due_at.unwrap_or(ctx.now), k);
     }

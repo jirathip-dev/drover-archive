@@ -3,9 +3,10 @@ use common::*;
 use drover::config::Limits;
 use drover::events::{append, read, Event, IssueState};
 use drover::flow::episode::Level;
+use drover::flow::episode::Starts;
 use drover::flow::facts::{Ask, Host, Lane, Pr, Turn, Verdict};
-use drover::flow::table::{outcomes, table, Action, Owner};
-use drover::flow::{decide, Clock, Cond, Episode, Step};
+use drover::flow::table::{class, codes, list, table, Action, Kind, Owner};
+use drover::flow::{decide, Clock, Cond, Episode, Exit, Now, Release, Step};
 use serde_json::json;
 
 const NOW: u64 = 1_000_000;
@@ -50,7 +51,10 @@ fn the_acceptance_walk_of_usage_md_runs_against_decide() {
     let fresh = Episode::default();
     let now = at(NOW, NOW);
     let q = step("queued", BASE, &fresh, now);
-    assert_eq!((q.row.as_str(), q.act), ("issue/queued/start", Some(Action::Start)));
+    assert_eq!(
+        (q.row.as_str(), q.now.due()),
+        ("issue/queued/start", Some(Action::Start))
+    );
 
     let ended = Cond {
         lane: Lane::Done,
@@ -59,14 +63,20 @@ fn the_acceptance_walk_of_usage_md_runs_against_decide() {
     let quiet = at(NOW - l.stall_minutes * 60, NOW);
     let s = step("impl", ended, &fresh, quiet);
     assert_eq!(
-        (s.row.as_str(), s.act, s.expired),
+        (s.row.as_str(), s.now.due(), s.expired),
         ("issue/build/lane-ended", None, true)
     );
     let row = "issue/build/lane-ended";
-    assert_eq!(step("impl", ended, &tried(row, 1), quiet).act, Some(Action::Nudge));
-    assert_eq!(step("fix(1)", ended, &tried(row, 2), quiet).act, Some(Action::Respawn));
+    assert_eq!(
+        step("impl", ended, &tried(row, 1), quiet).now.due(),
+        Some(Action::Nudge)
+    );
+    assert_eq!(
+        step("fix(1)", ended, &tried(row, 2), quiet).now.due(),
+        Some(Action::Respawn)
+    );
     let out = step("impl", ended, &tried(row, 3), quiet);
-    assert_eq!((out.act, out.owner), (None, Owner::Orchestrator));
+    assert_eq!((out.now.due(), out.owner), (None, Owner::Orchestrator));
 
     let pushed = |pr| Cond {
         turn: Turn::Done,
@@ -75,21 +85,21 @@ fn the_acceptance_walk_of_usage_md_runs_against_decide() {
     };
     let s = step("impl", pushed(Pr::Green), &fresh, now);
     assert_eq!(
-        (s.row.as_str(), s.act),
+        (s.row.as_str(), s.now.due()),
         ("issue/build/pushed", Some(Action::SpawnCheck))
     );
     let s = step("fix(1)", pushed(Pr::Pending), &fresh, now);
-    assert_eq!((s.row.as_str(), s.act), ("issue/build/waiting-ci", None));
+    assert_eq!((s.row.as_str(), s.now.due()), ("issue/build/waiting-ci", None));
     let s = step("impl", pushed(Pr::Red), &fresh, now);
     assert_eq!(
-        (s.row.as_str(), s.act),
+        (s.row.as_str(), s.now.due()),
         ("issue/build/ci-red-fix", Some(Action::CiFail))
     );
     let row = "issue/build/ci-not-started";
     let s = step("impl", pushed(Pr::Open), &fresh, now);
-    assert_eq!((s.row.as_str(), s.act), (row, None));
+    assert_eq!((s.row.as_str(), s.now.due()), (row, None));
     assert_eq!(
-        step("impl", pushed(Pr::Open), &tried(row, 1), now).act,
+        step("impl", pushed(Pr::Open), &tried(row, 1), now).now.due(),
         Some(Action::SpawnCheck)
     );
 
@@ -100,16 +110,22 @@ fn the_acceptance_walk_of_usage_md_runs_against_decide() {
         ..BASE
     };
     let s = step("review(1)", written, &fresh, now);
-    assert_eq!((s.row.as_str(), s.act), ("issue/review/record", Some(Action::Record)));
+    assert_eq!(
+        (s.row.as_str(), s.now.due()),
+        ("issue/review/record", Some(Action::Record))
+    );
 
     let refused = Cond {
         verdict: Verdict::Refused,
         ..BASE
     };
     let row = "issue/review/refused";
-    assert_eq!(step("review(1)", refused, &fresh, now).act, Some(Action::TellCheck));
     assert_eq!(
-        step("review(1)", refused, &tried(row, 1), now).act,
+        step("review(1)", refused, &fresh, now).now.due(),
+        Some(Action::TellCheck)
+    );
+    assert_eq!(
+        step("review(1)", refused, &tried(row, 1), now).now.due(),
         Some(Action::RespawnCheck)
     );
     assert_eq!(
@@ -123,7 +139,10 @@ fn the_acceptance_walk_of_usage_md_runs_against_decide() {
         ..BASE
     };
     let s = step("ready", green, &fresh, now);
-    assert_eq!((s.row.as_str(), s.act), ("issue/ready/merge", Some(Action::Merge)));
+    assert_eq!(
+        (s.row.as_str(), s.now.due()),
+        ("issue/ready/merge", Some(Action::Merge))
+    );
 
     let offline = Cond {
         host: Host::Offline,
@@ -132,12 +151,12 @@ fn the_acceptance_walk_of_usage_md_runs_against_decide() {
     let silent = at(NOW, NOW - l.host_offline_minutes * 60);
     let s = step("review(2)", offline, &fresh, silent);
     assert_eq!(
-        (s.row.as_str(), s.act, s.expired),
+        (s.row.as_str(), s.now.due(), s.expired),
         ("issue/review/host-offline", None, true)
     );
     let row = "issue/review/host-offline";
     assert_eq!(
-        step("review(2)", offline, &tried(row, 1), silent).act,
+        step("review(2)", offline, &tried(row, 1), silent).now.due(),
         Some(Action::Move)
     );
 
@@ -149,16 +168,24 @@ fn the_acceptance_walk_of_usage_md_runs_against_decide() {
     let s = step("impl", loaded, &fresh, waited);
     assert_eq!((s.row.as_str(), s.expired), ("issue/build/working-loaded", true));
     let row = "issue/build/working-loaded";
-    assert_eq!(step("impl", loaded, &tried(row, 1), waited).act, Some(Action::Move));
+    assert_eq!(
+        step("impl", loaded, &tried(row, 1), waited).now.due(),
+        Some(Action::Move)
+    );
 
     let late_frame = at(NOW - l.silent_minutes * 60 - 60, NOW - 120);
     let s = step("impl", BASE, &fresh, late_frame);
-    assert_eq!((s.row.as_str(), s.act, s.expired), ("issue/build/working", None, false));
+    assert_eq!(
+        (s.row.as_str(), s.now.due(), s.expired),
+        ("issue/build/working", None, false)
+    );
 
     let s = step("impl", offline, &fresh, silent);
     assert_eq!((s.row.as_str(), s.expired), ("issue/build/host-offline", true));
     assert_eq!(
-        step("impl", offline, &tried("issue/build/host-offline", 1), silent).act,
+        step("impl", offline, &tried("issue/build/host-offline", 1), silent)
+            .now
+            .due(),
         Some(Action::Move)
     );
 
@@ -191,8 +218,7 @@ fn the_orchestrator_holds_a_row_for_escalate_minutes_then_the_owner_has_it() {
 }
 
 #[test]
-fn every_classed_refusal_code_is_a_known_code_in_one_class() {
-    let o = outcomes().unwrap();
+fn every_code_file_is_a_known_code_once() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let mut src = String::new();
     let mut dirs = vec![std::path::PathBuf::from(root).join("crates/core/src")];
@@ -206,7 +232,7 @@ fn every_classed_refusal_code_is_a_known_code_in_one_class() {
             }
         }
     }
-    let all: Vec<&String> = o.queued.iter().chain(&o.held).chain(&o.ends).collect();
+    let all: Vec<&str> = codes().unwrap().iter().map(|c| c.code.as_str()).collect();
     for c in &all {
         let doc = std::path::Path::new(root).join(format!("roles/usage/30-refusals/{c}.md"));
         assert!(
@@ -215,11 +241,212 @@ fn every_classed_refusal_code_is_a_known_code_in_one_class() {
         );
     }
     let mut once = all.clone();
-    once.sort();
+    once.sort_unstable();
     once.dedup();
-    assert_eq!(once.len(), all.len(), "a code in two classes");
-    let classes = ["SERIAL_BUSY", "HOST_BUSY", "STUCK", "EXIT", "NO_REPRO"].map(|c| o.class(c));
-    assert_eq!(classes, ["queued", "held", "final", "failed", "failed"]);
+    assert_eq!(once.len(), all.len(), "a code in two files");
+    let finals = codes().unwrap().iter().filter(|c| c.kind == Kind::Final).count();
+    assert_eq!(finals, 7);
+    let classes = [
+        "SERIAL_BUSY",
+        "HOST_BUSY",
+        "STUCK",
+        "LANE_LIVE",
+        "RESPAWN_LOOP",
+        "EXIT",
+        "NO_REPRO",
+    ]
+    .map(class);
+    assert_eq!(
+        classes,
+        ["queued", "held", "final", "final", "failed", "failed", "failed"]
+    );
+}
+
+#[test]
+fn todays_lists_read_the_code_files_unchanged() {
+    let sorted = |name: &str| {
+        let mut v = list(name);
+        v.sort_unstable();
+        v
+    };
+    assert_eq!(
+        sorted("soft"),
+        [
+            "CAP",
+            "HOST_BUSY",
+            "HOST_FULL",
+            "HOST_OFFLINE",
+            "IN_FLIGHT_CAP",
+            "LOGIN_NEEDED",
+            "MEM_LOW",
+            "PAUSED",
+            "RESPAWN_LOOP",
+            "RUNTIME_DOWN",
+            "SERIAL_BUSY",
+            "SPAWN_PENDING"
+        ]
+    );
+    assert_eq!(
+        sorted("room"),
+        ["DISK_LOW", "HOST_BUSY", "HOST_FULL", "MEM_LOW", "SPAWN_PENDING"]
+    );
+    assert_eq!(
+        sorted("stops"),
+        [
+            "CAP",
+            "DISK_BUDGET",
+            "DISK_LOW",
+            "HOST_BUSY",
+            "IN_FLIGHT_CAP",
+            "LOGIN_NEEDED",
+            "MEM_LOW"
+        ]
+    );
+    assert_eq!(
+        sorted("host-wide"),
+        [
+            "DISK_BUDGET",
+            "DISK_LOW",
+            "HOST_BUSY",
+            "HOST_OFFLINE",
+            "LOGIN_NEEDED",
+            "MEM_LOW",
+            "RUNTIME_DOWN",
+            "SHED_VERSION"
+        ]
+    );
+    assert_eq!(
+        sorted("host-wait"),
+        ["DISK_BUDGET", "DISK_LOW", "HOST_BUSY", "LOGIN_NEEDED", "MEM_LOW"]
+    );
+}
+
+#[derive(Debug)]
+enum End {
+    OwnerCard,
+    OwnerHeld,
+    Hold { named: bool, limited: bool },
+}
+
+fn worst(state: &str, c: Cond, row: &str) -> End {
+    let mut ep = Episode {
+        roles: ("impl".into(), "rev".into()),
+        starts: [
+            ("impl".to_string(), Starts::default()),
+            ("rev".to_string(), Starts::default()),
+        ]
+        .into(),
+        ..Episode::default()
+    };
+    let k = at(NOW, NOW);
+    for _ in 0..24 {
+        let s = step(state, c, &ep, k);
+        assert_eq!(s.row, row, "the condition stays on its row");
+        if s.level.name() == "owner" {
+            return End::OwnerCard;
+        }
+        if s.level > ep.level {
+            ep.level = s.level.clone();
+            ep.escalated = Some((row.into(), 0));
+            continue;
+        }
+        if let Now::Held(h) = &s.now {
+            return End::Hold {
+                named: !h.release.name().is_empty() && !h.code.is_empty(),
+                limited: h.limit.is_some(),
+            };
+        }
+        let role = |a: Action| {
+            if matches!(a, Action::SpawnCheck | Action::RespawnCheck) {
+                "rev"
+            } else {
+                "impl"
+            }
+        };
+        match (&s.now, &s.exit) {
+            (_, Exit::Hold(Release::Owner(_))) => return End::OwnerHeld,
+            (Now::Due(Action::Repair), Exit::Retry(a)) => {
+                let st = ep.starts.get_mut(role(*a)).unwrap();
+                st.repaired = Some(st.failed.len());
+            }
+            (Now::Wait, Exit::Retry(a)) if a.starts() && ep.starts[role(*a)].failed.is_empty() => {
+                *ep.tries.entry(row.into()).or_default() += 1;
+            }
+            (Now::Due(a), _) | (Now::Wait, Exit::Retry(a)) if a.starts() => {
+                ep.starts
+                    .get_mut(role(*a))
+                    .unwrap()
+                    .failed
+                    .push((NOW, "never landed".into()));
+            }
+            (_, Exit::Retry(_) | Exit::Escalate(_)) => {
+                *ep.tries.entry(row.into()).or_default() += 1;
+            }
+            (_, Exit::Hold(r)) => panic!("{row}: held until {} with nothing holding it", r.name()),
+        }
+    }
+    panic!("{row}: no end after 24 steps of the worst case")
+}
+
+#[test]
+fn every_step_ends() {
+    let t = table().unwrap();
+    let mut walked = 0;
+    for f in &t.flow("issue").unwrap().files {
+        for row in &f.rows {
+            let c = Cond::every()
+                .find(|c| f.row(c).is_some_and(|r| r.id == row.id))
+                .unwrap();
+            let end = worst(&f.states[0], c, &row.id);
+            assert!(
+                matches!(
+                    end,
+                    End::OwnerCard
+                        | End::OwnerHeld
+                        | End::Hold {
+                            named: true,
+                            limited: true
+                        }
+                ),
+                "{}: {end:?}",
+                row.id
+            );
+            walked += 1;
+        }
+    }
+    assert!(walked > 40, "{walked}");
+}
+
+#[test]
+fn a_start_that_keeps_failing_backs_off_repairs_then_holds_quietly() {
+    let l = Limits::default();
+    let mut ep = Episode {
+        roles: ("impl".into(), "rev".into()),
+        starts: [("impl".to_string(), Starts::default())].into(),
+        ..Episode::default()
+    };
+    let k = at(NOW, NOW);
+    assert_eq!(step("queued", BASE, &ep, k).now, Now::Due(Action::Start));
+    ep.starts
+        .get_mut("impl")
+        .unwrap()
+        .failed
+        .push((NOW - 1, "prompt never landed".into()));
+    let s = step("queued", BASE, &ep, k);
+    assert_eq!((s.now.clone(), s.exit.clone()), (Now::Wait, Exit::Retry(Action::Start)));
+    assert_eq!(s.deadline.at(), Some(NOW - 1 + l.fast_secs));
+    let st = ep.starts.get_mut("impl").unwrap();
+    st.failed.push((NOW - 1, "prompt never landed".into()));
+    st.failed.push((NOW - 1, "prompt never landed".into()));
+    assert_eq!(step("queued", BASE, &ep, k).now, Now::Due(Action::Repair));
+    let st = ep.starts.get_mut("impl").unwrap();
+    st.repaired = Some(3);
+    st.failed.push((NOW, "lane died".into()));
+    let s = step("queued", BASE, &ep, k);
+    let Now::Held(h) = &s.now else { panic!("{s:?}") };
+    assert_eq!((h.code.as_str(), &h.release), ("RESPAWN_LOOP", &Release::Repair));
+    assert_eq!(s.deadline.at(), Some(NOW + l.start_hold_hours * 3600));
+    assert_eq!((s.exit.clone(), s.owner), (Exit::Retry(Action::Start), Owner::Drive));
 }
 
 fn ready(name: &str, config: &str) -> (drover::Ctx, Fake, FakeShed) {
@@ -318,6 +545,17 @@ fn shadow_logs_the_tables_step_beside_todays_drive_and_changes_nothing_it_does()
 }
 
 #[test]
+fn a_late_logged_older_event_does_not_log_the_same_disagreement_again() {
+    let (c, r, _sh) = ready("flow-late", CONFIG);
+    drive(&c, &r);
+    let d = json!({"agent": "sendmeter-impl-12", "bytes": 1});
+    append(&c.state, &Event::new(5, "sendmeter", Some(12), "build-freed", d)).unwrap();
+    let (_, again) = drive(&c, &r);
+    let n = again.iter().filter(|e| e.kind == "flow-disagree").count();
+    assert_eq!(n, 1, "once per issue, row and episode: {again:?}");
+}
+
+#[test]
 fn a_deadline_passed_spends_a_shadow_try_and_three_reach_the_orchestrator() {
     let (c, r, _sh) = ready("flow-tries", CONFIG);
     drive(&c, &r);
@@ -368,4 +606,42 @@ fn the_report_counts_respawns_per_fleet_per_day() {
     let day = drover::lesson::ymd(c.now / 86400);
     let line = format!("respawns sendmeter {day} · 2 (1 lane gone or stalled, 1 live lane replaced)");
     assert!(out.contains(&line), "{out}");
+}
+
+#[test]
+fn the_board_logs_a_start_disagreement_where_the_start_count_holds_what_today_admits() {
+    let c = ctx(&tmpdir("flow-board"), CONFIG);
+    assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12"]).0, 0);
+    for ago in [30, 20, 10] {
+        let d = json!({"step": "spawn", "role": "impl", "error": "prompt never landed"});
+        append(
+            &c.state,
+            &Event::new(c.now - ago * 60, "sendmeter", Some(12), "spawn-error", d),
+        )
+        .unwrap();
+    }
+    let sh = FakeShed::new();
+    sh.attach(&c);
+    let r = Fake::default()
+        .reply("which shed", "/opt/shed/bin/shed\n")
+        .pressure("1\n")
+        .idle(90)
+        .reply("gh issue view", r#"{"title":"t","body":"b"}"#)
+        .reply("git -C", "");
+    let (code, out) = run(&c, &r, &["drive"]);
+    assert_eq!(code, 0, "{out}");
+    let ev = read(&c.state).unwrap().to_vec();
+    let start: Vec<&Event> = (ev.iter())
+        .filter(|e| e.kind == "flow-disagree" && e.str("kind") == Some("start"))
+        .collect();
+    assert_eq!(start.len(), 1, "{ev:?}");
+    assert_eq!(start[0].str("row"), Some("issue/queued/start"));
+    assert_eq!(
+        (
+            start[0].data["table"]["admit"].clone(),
+            start[0].data["drive"]["admit"].clone()
+        ),
+        (json!(false), json!(true))
+    );
+    assert!(start[0].is_passive());
 }

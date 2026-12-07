@@ -33,4 +33,22 @@ machine through runners instead of running them on the main host. A `[[step]]` m
 - A step with `secrets` or `approve` never leaves the main host: an `on` beside them is refused when the file loads.
   It ignores the fleet's `check_on`.
 
+## Shadow, trusted, shadowed (#2561)
+
+A host earns its place on real PR heads and never reddens a PR by itself:
+
+- A `check_on` tag not yet trusted for the fleet runs in shadow: each part of a head's `gates` check runs on the main
+  host, whose result is the PR's, then on the tag (`--wait 0`, its log `<part>.<tag>.log` beside the part's), whose
+  pass or fail is only compared. A busy tag, a runners error or an infra try compares nothing.
+- After `[limits] check_promote_heads` (default 10) PR heads where every compared part matched, the tag is trusted:
+  `check-host-trusted`, one line to the fleet's orchestrator thread. A head with one part that differs starts the count
+  again. `0` trusts every tag at once.
+- A trusted tag's red is never the PR's: the part runs again on the main host and that result counts. Green there,
+  the tag goes back to shadow (`check-host-shadowed` with the part and the log tail: a pushed alert and one thread line
+  per episode). No fix round, no stuck count.
+- A merge's `premerge` parts run only on trusted tags (else the main host), with the same rerun on a red; they are not
+  compared.
+- `drover pipeline ls <fleet>` prints each tag's standing: `check host macos: shadow 3/10 (shadowed for core/docs)`
+  or `check host macos: trusted`.
+
 Rollout for a fleet: `runners repo add`, the repo's `.runners/needs.toml` merged, `runners machine sync`, then the key.

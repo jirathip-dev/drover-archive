@@ -2,8 +2,8 @@
 // refresh replaces it on a 200; no copy yet: the network answer as is), the `a/@V/` assets precached at
 // install (immutable), other static files cache-first; the live /lane transcript, the /live stream, the JSON API
 // (#265, `api/…`), #927's screens and actions (`screens/…`, `action`: the page keeps its own last copy of each
-// screen), #969's round PNGs (`design/…`, `shot/…`) and `?…` reads are never cached. A navigation to any other URL (#67: iOS restoring a fetch
-// URL as the page) gets the page: the cached copy, else the network's; but a thread's file (`thread/…`, #406) is always the file.
+// screen), #969's round PNGs (`design/…`, `shot/…`), check logs and kept files (`check/…`) and `?…` reads are never cached. A navigation
+// to the page's own fetch URLs (`lane`, `live`, `action`, `api/…`, `screens/…`; #67: iOS restoring one as the page) gets the page: the cached copy, else the network's; any other is its own file (#2564).
 // Paths are under the registration's scope (`/` live, e.g. `/drover/` for the Pages demo); one cache per scope and
 // build (#241: a new build drops the old one, so `themes/…`, cache-first, never outlives an upgrade).
 const P = self.registration ? new URL(self.registration.scope).pathname : '/', C = 'drover-v6-@V:' + P;
@@ -13,8 +13,9 @@ self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Prom
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin) return;
-  if (e.request.mode === 'navigate' && u.pathname !== P && !u.pathname.startsWith(P + 'thread/')) return e.respondWith(caches.match(P).then(m => m || fetch(P)));
-  if ([P + 'lane', P + 'live', P + 'action'].includes(u.pathname) || ['api/', 'screens/', 'design/', 'shot/'].some(d => u.pathname.startsWith(P + d)) || u.search) return;
+  const fetched = [P + 'lane', P + 'live', P + 'action'].includes(u.pathname) || ['api/', 'screens/'].some(d => u.pathname.startsWith(P + d));
+  if (e.request.mode === 'navigate' && fetched) return e.respondWith(caches.match(P).then(m => m || fetch(P)));
+  if (fetched || ['design/', 'shot/', 'check/'].some(d => u.pathname.startsWith(P + d)) || u.search) return;
   if (u.pathname === P) {
     const net = fetch(e.request).then(r => {
       const copy = r.clone();

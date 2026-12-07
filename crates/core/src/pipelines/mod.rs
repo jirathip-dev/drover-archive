@@ -1,3 +1,4 @@
+pub mod adhoc;
 pub mod alerts;
 pub mod cache;
 pub mod checkout;
@@ -10,7 +11,9 @@ pub mod results;
 pub mod run;
 pub mod runs;
 pub mod spec;
+pub mod stats;
 pub mod trigger;
+pub mod trust;
 
 use crate::config::{Config, Fleet};
 use crate::forge::git;
@@ -27,7 +30,7 @@ pub fn home(f: &Fleet) -> Option<PathBuf> {
     f.forge_dir().filter(|d| d.exists())
 }
 
-/// This host's build caches: `<cache>/<fleet>/slot-<n>`, one step at a time in each.
+/// This host's check slots: `<cache>/<fleet>/slot-<n>`, a working copy each, one run at a time in each.
 pub fn cache_root(ctx: &Ctx) -> PathBuf {
     ctx.state.with_file_name("pipelines").join("cache")
 }
@@ -222,7 +225,7 @@ pub fn want(ctx: &Ctx, cfg: &Config, w: &Want) -> Result<Wanted> {
     Ok(Wanted::Green { run: id, reused })
 }
 
-fn give_parts(ctx: &Ctx, run: &Run, w: &Want) -> Result<bool> {
+pub(crate) fn give_parts(ctx: &Ctx, run: &Run, w: &Want) -> Result<bool> {
     let steps: Vec<_> = w
         .plan
         .parts

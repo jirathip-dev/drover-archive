@@ -1,0 +1,399 @@
+use super::{commit_on, go, kinds, pipeline, started, steps, world, world_with, Host, World};
+use crate::common::*;
+use drover::config::Config;
+use drover::pipelines::runs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const BUILD: &str = "on = [\"card\"]\n[[step]]\nname = \"b\"\nrun = \"sh step.sh\"\n";
+
+fn slot(w: &World, n: u32) -> PathBuf {
+    drover::pipelines::cache_root(&w.c).join(format!("sendmeter/slot-{n}"))
+}
+
+fn log(w: &World, id: u64, idx: usize) -> String {
+    std::fs::read_to_string(&runs::steps(&w.c, id).unwrap()[idx].log_path).unwrap()
+}
+
+fn hold(at: &Path, pid: u32) {
+    let l = PathBuf::from(format!("{}.lock", at.display()));
+    std::fs::create_dir_all(&l).unwrap();
+    std::fs::write(l.join("pid"), pid.to_string()).unwrap();
+}
+
+fn mtime(p: &Path) -> SystemTime {
+    std::fs::metadata(p).unwrap().modified().unwrap()
+}
+
+fn age(dir: &Path, at: SystemTime) {
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if e.file_name() == ".git" {
+            continue;
+        }
+        if p.is_dir() {
+            age(&p, at);
+        } else {
+            let f = std::fs::File::open(&p).unwrap();
+            f.set_times(std::fs::FileTimes::new().set_modified(at)).unwrap();
+        }
+    }
+}
+
+#[test]
+fn with_check_slots_2_two_runs_hold_two_slots_and_a_third_stays_queued_with_no_infra_try() {
+    let w = world_with("sl-max", "\ncheck_slots = 2");
+    let me = std::process::id();
+    let fake = Fake::default().reply(&format!("kill -0 {me}"), "");
+    let r = Host::new(&fake);
+    commit_on(&w, "staging", &[("step.sh", "pwd -P\n")]);
+    pipeline(&w, "build", BUILD);
+    let (one, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        log(&w, one, 0).contains("# drover slot 0: new, empty"),
+        "{}",
+        log(&w, one, 0)
+    );
+    hold(&slot(&w, 0), me);
+    let (two, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    assert!(log(&w, two, 0).contains("# drover slot 1: new"), "{}", log(&w, two, 0));
+    hold(&slot(&w, 1), me);
+
+    let (three, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("queued again (all 2 check slots of sendmeter are held)"),
+        "{out}"
+    );
+    let run = runs::get(&w.c, three).unwrap().unwrap();
+    assert_eq!(
+        (run.state.as_str(), run.infra),
+        ("queued", 0),
+        "a wait, never an infra try"
+    );
+    assert!(!slot(&w, 2).exists(), "never a third slot");
+
+    std::fs::remove_dir_all(format!("{}.lock", slot(&w, 1).display())).unwrap();
+    let (code, out) = go(&w, &r, three);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        log(&w, three, 0).contains("# drover slot 1: warm from"),
+        "{}",
+        log(&w, three, 0)
+    );
+}
+
+#[test]
+fn a_slot_moved_to_another_tree_rewrites_only_what_differs_and_keeps_only_cargos_profile_folders() {
+    let w = world("sl-move");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let left = "touch junk.txt; mkdir -p target/debug node_modules/x; \
+        touch target/report.txt target/debug/.cargo-lock target/debug/kept.bin node_modules/x/y\n";
+    commit_on(
+        &w,
+        "staging",
+        &[
+            ("Cargo.toml", "[package]\n"),
+            ("a.txt", "a\n"),
+            ("b.txt", "x\n"),
+            ("step.sh", left),
+        ],
+    );
+    pipeline(&w, "build", BUILD);
+    let (_, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    let co = slot(&w, 0).join("co");
+    assert!(co.join("junk.txt").exists() && co.join("target/report.txt").exists());
+    let then = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    age(&co, then);
+
+    commit_on(&w, "staging", &[("b.txt", "y\n"), ("step.sh", "true\n")]);
+    let (id, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        log(&w, id, 0).contains("# drover slot 0: warm from"),
+        "{}",
+        log(&w, id, 0)
+    );
+    for same in ["a.txt", "Cargo.toml"] {
+        assert_eq!(mtime(&co.join(same)), then, "{same} kept its time");
+    }
+    for moved in ["b.txt", "step.sh"] {
+        assert!(
+            mtime(&co.join(moved)) > then,
+            "{moved} differs: newer than the last use"
+        );
+    }
+    assert_eq!(std::fs::read_to_string(co.join("b.txt")).unwrap(), "y\n");
+    for gone in ["junk.txt", "target/report.txt", "node_modules"] {
+        assert!(!co.join(gone).exists(), "{gone} the last run left is gone");
+    }
+    for kept in ["target/debug/.cargo-lock", "target/debug/kept.bin"] {
+        assert!(co.join(kept).exists(), "{kept}: cargo's profile folder stays");
+    }
+}
+
+#[test]
+fn a_runs_second_step_reads_what_its_first_wrote_in_the_slot_it_holds_throughout() {
+    let w = world("sl-hold");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let toml = "on = [\"card\"]\n[[step]]\nname = \"one\"\nrun = 'pwd -P; echo made > made.txt'\n\
+        [[step]]\nname = \"two\"\nrun = 'pwd -P; cat made.txt; echo lock=$(cat ../../slot-0.lock/pid)'\n";
+    pipeline(&w, "build", toml);
+    let (id, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    let (one, two) = (log(&w, id, 0), log(&w, id, 1));
+    let at = |l: &str| l.lines().find(|l| l.ends_with("/co")).unwrap().to_string();
+    assert_eq!(at(&one), at(&two), "one working copy: {one}\n{two}");
+    assert!(two.contains("made\n"), "{two}");
+    assert!(
+        two.contains(&format!("lock={}\n", std::process::id())),
+        "the run's own lock held the slot between its steps: {two}"
+    );
+    assert!(
+        !PathBuf::from(format!("{}.lock", slot(&w, 0).display())).exists(),
+        "let go at the end"
+    );
+}
+
+#[test]
+fn a_cache_sign_in_a_red_warm_part_drops_the_slot_and_runs_again_cold_where_red_is_red() {
+    let w = world("sl-sign");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    commit_on(&w, "staging", &[("step.sh", "echo green\n")]);
+    pipeline(&w, "build", BUILD);
+    assert_eq!(started(&w, &r, "build").1, 0);
+    let bad = "echo 'error[E0786]: found invalid metadata files for crate `serde`'\nexit 101\n";
+    commit_on(&w, "staging", &[("step.sh", bad)]);
+
+    let (id, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("queued again, an infra try (error[E0786]"), "{out}");
+    let run = runs::get(&w.c, id).unwrap().unwrap();
+    assert_eq!((run.state.as_str(), run.infra, run.cold), ("queued", 1, true));
+    assert_eq!(
+        steps(&w, id),
+        [("b".to_string(), "queued".to_string())],
+        "no failure step"
+    );
+    assert!(!slot(&w, 0).exists(), "the slot is deleted");
+    let ev = kinds(&w, "slot-dropped");
+    assert_eq!(ev.len(), 1, "{ev:?}");
+    assert_eq!(
+        (&ev[0].data["slot"], &ev[0].data["run"]),
+        (&serde_json::json!("slot-0"), &serde_json::json!(id))
+    );
+    assert!(kinds(&w, "pipeline-failed").is_empty());
+
+    let (code, out) = go(&w, &r, id);
+    assert_eq!(code, 1, "{out}");
+    let l = log(&w, id, 0);
+    assert!(l.contains("# drover slot 0: cold (a suspect slot was dropped)"), "{l}");
+    assert_eq!(runs::get(&w.c, id).unwrap().unwrap().state, "failure", "{out}");
+    assert_eq!(steps(&w, id), [("b".to_string(), "failure".to_string())]);
+    assert_eq!(kinds(&w, "pipeline-failed").len(), 1);
+}
+
+#[test]
+fn a_rerun_starts_cold() {
+    let w = world("sl-rerun");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    commit_on(
+        &w,
+        "staging",
+        &[("step.sh", "echo \"wrapper=[${RUSTC_WRAPPER-unset}]\"\n")],
+    );
+    pipeline(&w, "build", BUILD);
+    let (id, code, _) = started(&w, &r, "build");
+    assert_eq!(code, 0);
+    assert!(log(&w, id, 0).contains("wrapper=[unset]"));
+    assert_eq!(run(&w.c, &r, &["pipeline", "rerun", "sendmeter", &id.to_string()]).0, 0);
+    let (code, out) = go(&w, &r, id);
+    assert_eq!(code, 0, "{out}");
+    let l = log(&w, id, 0);
+    assert!(
+        l.contains("# drover slot 0: cold (a rerun)") && l.contains("wrapper=[]"),
+        "{l}"
+    );
+}
+
+fn alone(w: &World, r: &Host, name: &str, toml: &str) -> String {
+    pipeline(w, name, toml);
+    let (id, code, out) = started(w, r, name);
+    assert_eq!(code, 0, "{out}");
+    let l = log(w, id, 0);
+    assert!(!l.contains("# drover slot"), "{l}");
+    let at = l
+        .lines()
+        .find(|l| l.starts_with("at="))
+        .unwrap()
+        .trim_start_matches("at=");
+    assert!(at.contains("pipeline-sendmeter-"), "a checkout of its own: {l}");
+    assert!(!Path::new(at).exists(), "removed by its run");
+    l
+}
+
+#[test]
+fn a_release_and_a_plan_with_no_heavy_part_hold_no_slot_and_remove_their_own_checkout() {
+    let w = world("sl-alone");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    secret_file(&w.c, "SIGN_KEY", "k3y-v4lue-77", 0o600);
+    let say = "run = 'echo \"at=$(pwd -P)\"; echo \"wrapper=[${RUSTC_WRAPPER-unset}]\"'\n";
+    let release = format!("on = [\"card\"]\n[[step]]\nname = \"sign\"\nsecrets = [\"SIGN_KEY\"]\n{say}");
+    let l = alone(&w, &r, "ship", &release);
+    assert!(l.contains("wrapper=[]"), "a release builds with no compiler cache: {l}");
+    let light = format!("on = [\"card\"]\n[[step]]\nname = \"look\"\nheavy = false\n{say}");
+    let l = alone(&w, &r, "look", &light);
+    assert!(l.contains("wrapper=[unset]"), "{l}");
+    let cache = drover::pipelines::cache_root(&w.c).join("sendmeter");
+    let slots: Vec<_> = std::fs::read_dir(&cache)
+        .map(|d| d.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default();
+    assert!(slots.is_empty(), "no slot: {slots:?}");
+}
+
+#[test]
+fn a_queued_run_does_not_start_under_min_free_gb() {
+    let w = world("sl-disk");
+    let df = "Filesystem 1024-blocks Used Available\n/dev/disk3 100000000 98951424 1048576\n";
+    let fake = Fake::default().reply("df -k /", df);
+    let r = Host::new(&fake);
+    commit_on(&w, "staging", &[("step.sh", "echo ran\n")]);
+    pipeline(&w, "build", BUILD);
+    let (id, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("queued again (waits for disk: 1.0 GB free on / < min_free_gb 10)"),
+        "{out}"
+    );
+    let run = runs::get(&w.c, id).unwrap().unwrap();
+    assert_eq!((run.state.as_str(), run.infra), ("queued", 0));
+    assert_eq!(steps(&w, id), [("b".to_string(), "queued".to_string())]);
+    assert!(!slot(&w, 0).exists(), "nothing written");
+}
+
+fn born_at_zero(dir: &Path) {
+    std::fs::create_dir_all(dir.join("co")).unwrap();
+    let m = serde_json::json!({"line": "staging", "tree": "", "sha": "", "run": 1, "born": 0, "used": 9_999_000});
+    std::fs::write(dir.join("slot.json"), m.to_string()).unwrap();
+}
+
+#[test]
+fn an_idle_slot_past_its_age_is_deleted_a_held_one_stays_and_a_build_folder_slot_goes_as_an_old_key() {
+    let mut w = world("sl-age");
+    w.c.now = 10_000_000;
+    let me = std::process::id();
+    let fake = Fake::default().reply(&format!("kill -0 {me}"), "");
+    let r = Host::new(&fake);
+    let (idle, held, old) = (slot(&w, 0), slot(&w, 1), slot(&w, 7));
+    born_at_zero(&idle);
+    born_at_zero(&held);
+    hold(&held, me);
+    std::fs::create_dir_all(old.join("target")).unwrap();
+    let cfg = Config::load(&w.c.config).unwrap();
+    let mut out = Vec::new();
+    drover::pipelines::cache::trim(&w.c, &cfg, &r, &mut out, false).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert!(!idle.exists(), "{out}");
+    assert!(out.contains("slot-0 (0.00 GB, made over 14 days ago)"), "{out}");
+    assert!(held.join("co").exists(), "a held slot stays: {out}");
+    assert!(!old.exists() && out.contains("an old per-pipeline key"), "{out}");
+    let ev = kinds(&w, "slot-dropped");
+    assert_eq!(ev.len(), 1, "{ev:?}");
+    assert_eq!(ev[0].data["why"], "made over 14 days ago");
+}
+
+const SAY_CACHES: &str = "for v in RUSTC_WRAPPER SCCACHE_DIR SCCACHE_CACHE_SIZE npm_config_store_dir; do \
+    eval \"echo $v=[\\${$v-unset}]\"; done\n";
+
+fn caches_seen(l: &str) -> Vec<&str> {
+    l.lines().filter(|l| l.contains("=[")).collect()
+}
+
+fn with_cache_size(w: &World) -> PathBuf {
+    let root = w.c.state.parent().unwrap().join("roots/a");
+    let hosts = format!("\n[hosts.mini]\nroot = \"{}\"\ncache_size = \"30G\"\n", root.display());
+    let text = std::fs::read_to_string(&w.c.config).unwrap() + &hosts;
+    std::fs::write(&w.c.config, text).unwrap();
+    root
+}
+
+#[test]
+fn with_cache_size_set_a_part_gets_the_hosts_compiler_cache_and_a_fleets_own_key_wins() {
+    let w = world_with("sl-cache", "\nenv = { npm_config_store_dir = \"/fleet/pnpm\" }");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    commit_on(&w, "staging", &[("step.sh", SAY_CACHES)]);
+    pipeline(&w, "build", BUILD);
+    let (id, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    let unset = [
+        "RUSTC_WRAPPER=[unset]",
+        "SCCACHE_DIR=[unset]",
+        "SCCACHE_CACHE_SIZE=[unset]",
+        "npm_config_store_dir=[unset]",
+    ];
+    assert_eq!(caches_seen(&log(&w, id, 0)), unset, "unset: nothing");
+
+    let root = with_cache_size(&w);
+    let (id, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    let sccache = format!("SCCACHE_DIR=[{}]", root.join(".cache/sccache").display());
+    assert_eq!(
+        caches_seen(&log(&w, id, 0)),
+        [
+            "RUSTC_WRAPPER=[sccache]",
+            sccache.as_str(),
+            "SCCACHE_CACHE_SIZE=[30G]",
+            "npm_config_store_dir=[/fleet/pnpm]"
+        ]
+    );
+
+    assert_eq!(run(&w.c, &r, &["pipeline", "rerun", "sendmeter", &id.to_string()]).0, 0);
+    let (code, out) = go(&w, &r, id);
+    assert_eq!(code, 0, "{out}");
+    let l = log(&w, id, 0);
+    assert!(l.contains("# drover slot 0: cold (a rerun)"), "{l}");
+    let cold = ["RUSTC_WRAPPER=[]", unset[1], unset[2], unset[3]];
+    assert_eq!(caches_seen(&l), cold, "a cold start: no compiler cache");
+}
+
+#[test]
+fn a_release_gets_none_of_the_compiler_cache_with_cache_size_set_or_not() {
+    let w = world("sl-cache-rel");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    secret_file(&w.c, "SIGN_KEY", "k3y-v4lue-77", 0o600);
+    commit_on(&w, "staging", &[("step.sh", SAY_CACHES)]);
+    let say = "run = \"sh step.sh\"\n";
+    let none = [
+        "RUSTC_WRAPPER=[]",
+        "SCCACHE_DIR=[unset]",
+        "SCCACHE_CACHE_SIZE=[unset]",
+        "npm_config_store_dir=[unset]",
+    ];
+    let signed = format!("on = [\"card\"]\n[[step]]\nname = \"sign\"\nsecrets = [\"SIGN_KEY\"]\n{say}");
+    let approved = format!(
+        "on = [\"card\"]\n[[step]]\nname = \"build\"\n{say}\n[[step]]\nname = \"ship\"\nrun = \"true\"\napprove = true\n"
+    );
+    for set in [false, true] {
+        if set {
+            with_cache_size(&w);
+        }
+        for (name, toml) in [("sign", &signed), ("ship", &approved)] {
+            let name = format!("{name}-{set}");
+            pipeline(&w, &name, toml);
+            let (id, code, out) = started(&w, &r, &name);
+            assert_eq!(code, 0, "{out}");
+            let l = log(&w, id, 0);
+            assert_eq!(caches_seen(&l), none, "{name}, cache_size set: {set}: {l}");
+        }
+    }
+}

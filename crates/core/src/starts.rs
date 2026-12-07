@@ -131,14 +131,13 @@ pub fn started(ctx: &Ctx, fleet: &str, n: u64) {
 
 /// A start refused with `code` holds back the fleet's other starts this pass.
 pub fn stops(code: Option<&str>) -> bool {
-    matches!(
-        code,
-        Some("HOST_BUSY" | "DISK_LOW" | "DISK_BUDGET" | "MEM_LOW" | "LOGIN_NEEDED" | "CAP" | "IN_FLIGHT_CAP")
-    )
+    code.is_some_and(|c| crate::flow::table::listed("stops", c))
 }
 
-/// Refusals that mean a host has no room now: such a start waits its turn in the line, with no card.
-pub const ROOM: [&str; 5] = ["HOST_BUSY", "MEM_LOW", "DISK_LOW", "HOST_FULL", "SPAWN_PENDING"];
+/// A refusal that means a host has no room now: such a start waits its turn in the line, with no card.
+pub fn room(code: &str) -> bool {
+    crate::flow::table::listed("room", code)
+}
 
 fn entered(ev: &[Event], fleet: &str, n: u64) -> u64 {
     let add = |e: &&Event| {
@@ -181,7 +180,7 @@ fn held(ctx: &Ctx, ev: &[Event], st: &States, (fleet, f): (&str, &crate::config:
     let last = tried(ev, st, (fleet, n), true).filter(|e| ctx.now < e.ts + 3600);
     let code = last
         .and_then(|e| e.str("code"))
-        .filter(|c| *c != "IN_FLIGHT_CAP" && !ROOM.contains(c))?;
+        .filter(|c| *c != "IN_FLIGHT_CAP" && !room(c))?;
     Some(Refusal::new(
         code,
         last.and_then(|e| e.str("result")).unwrap_or_default(),
@@ -193,7 +192,7 @@ fn rounds(ctx: &Ctx, cfg: &Config, ev: &[Event], st: &States, (fleet, weight): (
         s.fleet == fleet && (s.state == "impl" || ["fix", "review", "verify"].iter().any(|p| s.state.starts_with(p)))
     };
     let window = 3600 + cfg.limits.stall_minutes * 60;
-    let room = |e: &Event| e.str("code").is_some_and(|c| ROOM.contains(&c)) && ctx.now < e.ts + window;
+    let room = |e: &Event| e.str("code").is_some_and(room) && ctx.now < e.ts + window;
     let waiting = |s: &IssueState| tried(ev, st, (fleet, s.issue), false).filter(|e| room(e));
     let backoff = |n: u64| crate::drive::backoff(ctx, ev, fleet, n).map(|b| Refusal::new("SPAWN_BACKOFF", b.2));
     (st.values().filter(wants))

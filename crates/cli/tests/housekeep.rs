@@ -197,13 +197,20 @@ mod pipeline_cache {
 
     fn key(c: &drover::Ctx, group: &str, name: &str, age: u64) -> PathBuf {
         let dir = root(c).join(group).join(name);
-        let target = dir.join("target");
+        let target = dir.join("co/target");
         std::fs::create_dir_all(&target).unwrap();
         std::fs::write(target.join("blob"), vec![7u8; 100 * KB]).unwrap();
         let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000 - age);
-        for p in [target.join("blob"), target, dir.clone()] {
+        for p in [target.join("blob"), target, dir.join("co"), dir.clone()] {
             std::fs::File::open(&p).unwrap().set_modified(at).unwrap();
         }
+        dir
+    }
+
+    fn old(c: &drover::Ctx, group: &str, name: &str, age: u64) -> PathBuf {
+        let dir = key(c, group, name, age);
+        std::fs::rename(dir.join("co/target"), dir.join("target")).unwrap();
+        std::fs::remove_dir_all(dir.join("co")).unwrap();
         dir
     }
 
@@ -220,15 +227,18 @@ mod pipeline_cache {
     }
 
     #[test]
-    fn one_pass_brings_the_cache_under_budget_copies_first_and_keeps_each_newest_key() {
+    fn one_pass_brings_the_cache_under_budget_build_folder_slots_first_and_keeps_each_newest_slot() {
         let c = cache("cache-trim", "0.00035");
-        let new = key(&c, "sendmeter/check", "aaa", 10);
-        let mid = key(&c, "sendmeter/check", "bbb", 1_000);
-        let copy = key(&c, "sendmeter/check", "aaa-1", 500);
-        let old = key(&c, "sendmeter/check", "ccc", 2_000);
-        let solo = key(&c, "shed/release", "ddd", 9_000);
+        let new = key(&c, "sendmeter", "slot-0", 10);
+        let mid = key(&c, "sendmeter", "slot-1", 1_000);
+        let copy = old(&c, "sendmeter", "slot-2", 500);
+        let old = key(&c, "sendmeter", "slot-3", 2_000);
+        let solo = key(&c, "shed", "slot-0", 9_000);
         let out = housekeep(&c, &Fake::default());
-        assert!(!copy.exists(), "the -N copy goes first: {out}");
+        assert!(
+            !copy.exists(),
+            "a build-folder slot with no working copy goes first: {out}"
+        );
         assert!(!old.exists(), "then the least recently used key: {out}");
         assert!(mid.exists(), "the cache is under budget, so trimming stops: {out}");
         assert!(
@@ -243,15 +253,15 @@ mod pipeline_cache {
     #[test]
     fn a_key_a_running_step_holds_is_never_removed() {
         let c = cache("cache-held", "0");
-        let new = key(&c, "sendmeter/check", "aaa", 10);
-        let held = key(&c, "sendmeter/check", "bbb", 5_000);
-        let stale = key(&c, "sendmeter/check", "ccc", 4_000);
+        let new = key(&c, "sendmeter", "slot-0", 10);
+        let held = key(&c, "sendmeter", "slot-1", 5_000);
+        let stale = key(&c, "sendmeter", "slot-2", 4_000);
         hold(&held, "4242");
         hold(&stale, "4343");
         let r = Fake::default().reply("kill -0 4242", "");
         let out = housekeep(&c, &r);
         assert!(held.exists(), "a running step's key stays: {out}");
-        assert!(out.contains("held by a running step"), "{out}");
+        assert!(out.contains("held by a running run"), "{out}");
         assert!(!stale.exists(), "a key whose step died is trimmed: {out}");
         assert!(new.exists(), "{out}");
     }
@@ -263,11 +273,11 @@ mod pipeline_cache {
             now: 1_000_000_000,
             ..cache("cache-idle", "100")
         };
-        let fresh = key(&c, "sendmeter/check", "aaa", 10);
-        let idle = key(&c, "sendmeter/check", "bbb", 8 * day);
-        let solo = key(&c, "shed/release", "ccc", 8 * day);
-        let recent = key(&c, "blocks/check", "ddd", 6 * day);
-        let held = key(&c, "cooee/check", "eee", 9 * day);
+        let fresh = key(&c, "sendmeter", "slot-0", 10);
+        let idle = key(&c, "sendmeter", "slot-1", 8 * day);
+        let solo = key(&c, "shed", "slot-0", 8 * day);
+        let recent = key(&c, "blocks", "slot-0", 6 * day);
+        let held = key(&c, "cooee", "slot-0", 9 * day);
         hold(&held, "4242");
         let r = Fake::default().reply("kill -0 4242", "");
         let out = housekeep(&c, &r);
@@ -282,8 +292,8 @@ mod pipeline_cache {
     fn clean_previews_the_cache_and_yes_trims_it() {
         let c = cache("cache-clean", "0");
         let _sh = FakeShed::attached(&c);
-        let new = key(&c, "sendmeter/check", "aaa", 10);
-        let old = key(&c, "sendmeter/check", "bbb", 5_000);
+        let new = key(&c, "sendmeter", "slot-0", 10);
+        let old = key(&c, "sendmeter", "slot-1", 5_000);
         let (code, out) = run(&c, &Fake::default(), &["clean"]);
         assert_eq!(code, 0, "{out}");
         assert!(

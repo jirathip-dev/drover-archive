@@ -644,7 +644,7 @@ fn health(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, events: 
                 .then_some(why),
         ));
     }
-    now.extend(cost::over(ctx, cfg)?.into_iter().map(|(f, why)| (f, cost::KIND, why)));
+    now.extend(cost::over(ctx, cfg)?);
     for (fleet, kind, why) in now {
         let ok = format!("{kind}-ok");
         let last = (events.iter().rev())
@@ -653,7 +653,7 @@ fn health(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, events: 
             let reason = why.as_deref().map_or_else(|| format!("{kind} cleared"), String::from);
             let d = json!({"key": last.map_or(0, |e| e.ts), "reason": reason});
             let ev = Event::new(ctx.now, fleet, None, if why.is_some() { kind } else { &ok }, d);
-            let push = why.is_some() && kind == cost::KIND;
+            let push = why.is_some() && cost::PUSHED.contains(&kind);
             fire_event(ctx, cfg, out, events, if push { ev.push() } else { ev })?;
         }
     }

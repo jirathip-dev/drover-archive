@@ -112,6 +112,10 @@ fn every_roles_brief_on_a_local_fleet_runs_no_gh() {
                 b.contains("confirm the `gates` check is green at the head with `drover pr`"),
                 "{b}"
             );
+            assert!(
+                b.contains("block's commands go through `drover forge run <fleet> <sha> -- <cmd>`"),
+                "{b}"
+            );
         }
     }
 }

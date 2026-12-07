@@ -141,6 +141,8 @@ AC: it {works} \ `ok`
   or `$TMPDIR`; it is deleted when your lane ends.
 - #1362: the PR body's head-sha anchor, `## For humans` and format are `drover turn done`'s gate, never findings:
   `drover verdict` refuses a blocker tagged `[why-note]`, `[pr-body]` or `[format]` (`PAPERWORK`).
+- Before `drover verdict`, run `drover verdict check --file <TMP>/worktrees/api/rev-12-r1/verdict.md api 12`: it exits 1 with the
+  refusal `drover verdict` would give and the shape it expects. Fix the draft until it exits 0, then record it.
 - This issue is queued `--repro`: a PASS verdict.md carries one of these blocks, else `drover verdict` refuses it
   (`NO_REPRO`):
   - `Repro: run`, then the command for the repro test only fenced, its failing output fenced, run on the PR base
@@ -161,6 +163,10 @@ AC: it {works} \ `ok`
         ```
   - `Repro: verify`, only when the PR body has a `## Repro` section and the fleet has a verify role: quote its reason
     on a `>` line.
+  - `drover verdict check` names a wrong `Repro:` block with a filled-in example: fix the draft until it exits 0.
+- A ui test on a `webkit` host runs with the exact command its gate runs (the `run` line of its
+  `.gatekeeper/gates/*.toml`, e.g. `scripts/webkit.sh cargo test --locked --test page_drafts`): the wrapper installs
+  the pinned Playwright when missing, so the test runs, never skips.
 - Never invent output: a test that cannot run on this host (it skips here) is said so in verdict.md, not a PASS;
   drover refuses it `NO_REPRO`, and a refusal left uncorrected becomes the owner's card.
 - A repro test that passes on the base plus commit 1, or a fix that changes the test without a spec change, is a FAIL.

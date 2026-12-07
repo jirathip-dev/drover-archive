@@ -75,18 +75,7 @@ enum Cmd {
         pane: String,
     },
     #[command(about = "Record a review verdict pinned to the branch's exact head sha")]
-    Verdict {
-        fleet: String,
-        issue: u64,
-        #[arg(value_parser = ["PASS", "FAIL"])]
-        verdict: String,
-        #[arg(help = "Full 40-hex head sha that was reviewed")]
-        #[arg(long)]
-        sha: String,
-        #[arg(help = "The reviewer's verdict.md")]
-        #[arg(long)]
-        file: String,
-    },
+    Verdict(crate::gate::cmd::Args),
     #[command(
         about = "Merge the issue's PR into the integration branch if every gate passes; writes the one closing comment, closes the issue"
     )]
@@ -328,7 +317,7 @@ enum Cmd {
     )]
     Backup(crate::backup::Args),
     #[command(
-        about = "A fleet's pipelines (`.drover/pipelines/*.toml`, the built-in `check`): `pipeline ls|runs|show|start|rerun|approve <fleet> …`; steps on our hosts"
+        about = "A fleet's pipelines (`.drover/pipelines/*.toml`, the built-in `check`): `pipeline ls|runs|show|start|rerun|approve <fleet> …`; steps on the main host or a runner"
     )]
     Pipeline(crate::pipelines::cmd::Args),
     #[command(
@@ -405,7 +394,9 @@ enum Cmd {
         about = "#1785: the `integration` job's check, in a checkout of the integration head: the premerge gate once per head; green closes the job's open issue, red exits 1; #1762: `flaky`/`nightly`, gatekeeper's flaky list and red nightly gates as JSON lines"
     )]
     Integration(crate::integration::Args),
-    #[command(about = "#1648: the nightly soak on `[fleet.<n>.soak]` hosts; an issue per missed target")]
+    #[command(
+        about = "#1648: CI hosts only: the nightly soak on `[fleet.<n>.soak]` hosts; an issue per missed target"
+    )]
     Soak(crate::soak::Args),
     #[command(about = "Each `[hosts]` host: on/off, reachable, tags, load, memory, disk and lanes (docs/hosts.md)")]
     #[command(alias = "host")]
@@ -525,10 +516,10 @@ enum Cmd {
         only: Option<String>,
     },
     #[command(
-        about = "One supervised process: the board, kicks driven at once, the GitHub poll, API v1 for remote lanes (docs/service.md)"
+        about = "One supervised process: the board, kicks driven at once, the GitHub poll, API v1 (docs/service.md)"
     )]
     Service {
-        #[arg(help = "API v1 listen address (remote lanes reach it over the tailnet)")]
+        #[arg(help = "API v1 listen address")]
         #[arg(long, default_value = crate::timer::API)]
         api: String,
         #[arg(help = "Also serve the board here (the `serve` job's address)")]
@@ -536,7 +527,7 @@ enum Cmd {
         board: Option<String>,
     },
     #[command(
-        about = "Alert once per state on stall, lane-dead, ready-unmerged, ci-missing, ask-waiting, orphan-lane, outbox-stale; idempotent, safe from cron"
+        about = "Alert once per state on stall, lane-dead, ready-unmerged, ci-missing, ask-waiting, orphan-lane; idempotent, safe from cron"
     )]
     Check,
     #[command(
@@ -601,8 +592,7 @@ enum Cmd {
     )]
     Close {
         agent: String,
-        #[arg(help = "The agent on this `[hosts.<name>]` (when another host has one of the same name)")]
-        #[arg(long)]
+        #[arg(long, hide = true)]
         host: Option<String>,
     },
     #[command(
@@ -613,8 +603,7 @@ enum Cmd {
         #[arg(help = "Actually kill")]
         #[arg(long)]
         yes: bool,
-        #[arg(help = "Its lane on this `[hosts.<name>]` (a pane a supersede left there under the same name)")]
-        #[arg(long)]
+        #[arg(long, hide = true)]
         host: Option<String>,
     },
     #[command(about = "Manage per-role provider profiles")]
@@ -674,9 +663,7 @@ enum Cmd {
     },
     #[command(hide = true, about = "A provider's status line: the lane's fleet and issue")]
     Statusline,
-    #[command(
-        about = "#275: log a lane's own event (`hook-denied`, `coauthor-trailer`), forwarded from a lane on another host"
-    )]
+    #[command(about = "#275: log a lane's own event (`hook-denied`, `coauthor-trailer`)")]
     #[command(hide = true)]
     LaneEvent { kind: String, data: String },
     #[command(hide = true)]
@@ -1003,20 +990,18 @@ enum PushCmd {
 
 #[derive(Subcommand)]
 enum HostsCmd {
-    #[command(about = "Probe every host's tags again (else hourly, by `check`)")]
+    #[command(about = "Probe the main host's tags again (else hourly, by `check`)")]
     Refresh,
     #[command(hide = true, about = "#1309: this host's lanes as one frame for the main host")]
     Report,
     #[command(hide = true, about = "#1319: `report` kept open, a frame a change")]
     Watch,
-    #[command(about = "Let new lanes go to this host again; logs `host-on`")]
+    #[command(about = "Let new lanes start on the main host again; logs `host-on`")]
     On { name: String },
-    #[command(
-        about = "No new lanes on this host (its lanes finish there); only a hosts refresh contacts it; logs `host-off`"
-    )]
+    #[command(about = "No new lanes on the main host (its running lanes finish); logs `host-off`")]
     Off { name: String },
     #[command(
-        about = "Empty a root (default the host's first): new lanes skip it, its lanes are saved and restarted on the next root"
+        about = "Empty a root of the main host (default its first): new lanes skip it, its lanes are saved and restarted on the next root"
     )]
     Eject { name: String, root: Option<String> },
 }
@@ -1108,7 +1093,10 @@ pub fn usage_for(local: crate::forge::words::Local) -> String {
     let subs: Vec<_> = subs
         .flat_map(|c| {
             if c.has_subcommands() {
-                c.get_subcommands().filter(|c| !c.is_hide_set()).collect()
+                let own = (c.get_name() == "verdict").then_some(c);
+                own.into_iter()
+                    .chain(c.get_subcommands().filter(|c| !c.is_hide_set()))
+                    .collect()
             } else {
                 vec![c]
             }
@@ -1121,7 +1109,7 @@ pub fn usage_for(local: crate::forge::words::Local) -> String {
             .map(std::string::ToString::to_string)
             .unwrap_or_default();
         let usage = sub.render_usage().to_string().replace("Usage: ", "");
-        s += &format!("\n`{}`\n  {about}\n", usage.trim());
+        s += &format!("\n`{}`\n  {about}\n", usage.lines().next().unwrap_or_default().trim());
         for a in sub
             .get_arguments()
             .filter(|a| !a.is_hide_set() && a.get_long().is_some_and(|l| l != "help"))
@@ -1146,7 +1134,7 @@ pub fn main_with(args: Vec<String>, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Wri
         cli.cmd,
         Cmd::Ask { .. }
             | Cmd::Answer { .. }
-            | Cmd::Verdict { .. }
+            | Cmd::Verdict(crate::gate::cmd::Args { cmd: None, .. })
             | Cmd::Done { .. }
             | Cmd::Turn { .. }
             | Cmd::Pr { cmd: Some(_), .. }
@@ -1215,9 +1203,8 @@ pub(crate) fn foreign(args: &[String], lane: &str, events: &[Event], fleets: &[&
             issue: Some(issue),
             ..
         }) => (fleet, issue),
-        Ok(Cmd::Done { fleet, issue, .. } | Cmd::Verdict { fleet, issue, .. } | Cmd::Kick { fleet, issue, .. }) => {
-            (fleet, issue.to_string())
-        }
+        Ok(Cmd::Done { fleet, issue, .. } | Cmd::Kick { fleet, issue, .. }) => (fleet, issue.to_string()),
+        Ok(Cmd::Verdict(a)) => a.of(),
         Ok(Cmd::Pr { cmd: Some(c), .. }) => {
             let (f, n) = c.of();
             (f.to_string(), n.to_string())
@@ -1819,8 +1806,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 } => {
                     crate::drive::kicked(ctx, &cfg, r, out, (&fleet, issue, &why, now, id.as_deref()))?;
                 }
-                Cmd::Waiting(a) if a.compare => return crate::view::waiting(ctx, &cfg, r, out, a.fleet.as_deref()),
-                Cmd::Waiting(crate::waiting::Args { fleet, json, flow, .. }) => {
+                Cmd::Waiting(crate::waiting::Args { fleet, json, flow }) => {
                     let _live = crate::view::live();
                     let (events, agents) = (working(&ctx.state)?, crate::link::sessions(ctx, &cfg, r).running());
                     let (at, slots) = places(ctx, &cfg, r, &events);
@@ -1946,17 +1932,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 Cmd::Stop { agent } => check::stop(ctx, &cfg, r, out, &agent)?,
                 Cmd::Close { agent, host } => check::close(ctx, &cfg, r, out, &agent, host.as_deref())?,
                 Cmd::Kill { agent, yes, host } => check::kill(ctx, &cfg, r, out, (&agent, host.as_deref()), yes)?,
-                Cmd::Verdict {
-                    fleet,
-                    issue,
-                    verdict,
-                    sha,
-                    file,
-                } => {
-                    gate::record(ctx, &cfg, r, out, (&fleet, issue), verdict == "PASS", &sha, &file)?;
-                    let id = format!("{sha}-{verdict}");
-                    let _ = crate::drive::kick_once(ctx, r, (&fleet, issue), "verdict", Some(&id));
-                }
+                Cmd::Verdict(a) => return gate::cmd::cli(ctx, &cfg, r, out, a),
                 Cmd::Merge { fleet, issue } => gate::merge(ctx, &cfg, r, out, &fleet, issue)?,
                 Cmd::Extend {
                     fleet,

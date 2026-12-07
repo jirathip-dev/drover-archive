@@ -43,7 +43,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "swapout_rate",
         "pages swapped out per 2 s sample that count as swapping: spawn refuses HOST_BUSY at memory pressure warn only over it (critical always); `[hosts.<n>]` may set its own",
     ),
-    ("min_free_gb", "spawn refuses DISK_LOW under this many GB free on `/`"),
+    ("min_free_gb", "spawn refuses DISK_LOW under this many GB free on `/`, and a queued pipeline or check run waits"),
     (
         "worktree_budget_gb",
         "over this many GB of worktrees drive frees build folders, then spawn refuses DISK_BUDGET",
@@ -54,11 +54,19 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "pipeline_cache_gb",
-        "over this many GB of local-forge pipeline caches (`<cache>/<fleet>/slot-<n>`, one per step running at once) housekeeping (and `clean --yes`) trims the least recently used slots; the old per-pipeline keys always go, each fleet keeps its newest slot and a running step's slot stays; drive's pipeline runs trim it too, before and after each run",
+        "over this many GB of local-forge pipeline slots (`<cache>/<fleet>/slot-<n>`, a working copy with its build folder, one per run building at once) housekeeping (and `clean --yes`) trims the least recently used slots; the old per-pipeline keys and build-folder slots always go, each fleet keeps its newest slot and a running run's slot stays; drive's pipeline runs trim it too, before and after each run",
     ),
     (
         "pipeline_cache_idle_days",
-        "a pipeline cache slot unused this many days is removed whatever the cache's total, its fleet's newest included; a running step's slot stays",
+        "a pipeline cache slot unused this many days is removed whatever the cache's total, its fleet's newest included; a running run's slot stays",
+    ),
+    (
+        "pipeline_cache_max_age_days",
+        "a pipeline cache slot made longer ago than this many days is removed when idle, logged `slot-dropped`; the next run there starts from a clone or empty",
+    ),
+    (
+        "check_slots",
+        "a fleet's warm working copies for its local-forge check and pipeline runs on one host; a run building here beyond them waits in `queued`, never an infra try (a fleet may set its own)",
     ),
     (
         "pipeline_keep_runs",
@@ -195,6 +203,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "a part sent through runners (`check_on`, a step's `on`) waits this long for a build machine's slot before the main host runs it; the wait is off its budget",
     ),
     (
+        "check_promote_heads",
+        "a `check_on` host runs each PR head's check in shadow beside the main host until this many heads match it part for part, then its result decides; a red the main host's rerun turns green sends it back to shadow (0: trusted at once)",
+    ),
+    (
         "start_hold_hours",
         "a quiet hold after a failed repaired start is retried this often, else on an issue edit, a new build or the host back",
     ),
@@ -227,16 +239,12 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "a fleet with an open issue, no new event, no PR or CI change and nothing due still gets a full pass after 75% to 100% of this, fixed by its name (a fleet with none waits for a change); `0`: every tick passes; at most `slow_secs` is used",
     ),
     (
-        "view_compare_secs",
-        "a fleet's drive pass checks its view against the live one (`view-disagree`) at most once in this many seconds; `0`: every pass",
-    ),
-    (
         "drive_concurrency",
         "at most this many fleets' scheduled drive passes run at once on a host; the rest wait up to `pass_max_secs` for one, then leave for the next tick (`0`: no cap)",
     ),
     (
         "drive_passes_per_10m",
-        "a fleet with more drive passes or kicks than this in 10 min alerts `self-cost`, naming its most kicked issues",
+        "a fleet with more drive passes or kicks than this in 10 min alerts `drive-busy`, naming its most kicked issues",
     ),
     (
         "self_cpu_pct",
@@ -423,6 +431,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     (
         "serve_host_secs",
         "serve re-samples this host's load in the background this often",
+    ),
+    (
+        "serve_rebuild_secs",
+        "a held screen whose only change is a background read, the board snapshot, a cache file or the clock is rebuilt at most this often; a new event rebuilds it at once",
     ),
     (
         "serve_heartbeat_secs",

@@ -473,6 +473,7 @@ pub struct Fleet {
     pub gate_kill_factor: Option<u64>,
     pub gate_kill_min_secs: Option<u64>,
     pub gate_kill_max_secs: Option<u64>,
+    pub check_slots: Option<u32>,
     /// Replaces `[limits] deny_commands` (empty = off); `deny_commands_add` adds to whichever applies.
     pub deny_commands: Option<Vec<Deny>>,
     #[serde(default)]
@@ -852,6 +853,8 @@ pub struct Limits {
     pub build_budget_gb: f64,
     pub pipeline_cache_gb: f64,
     pub pipeline_cache_idle_days: u64,
+    pub pipeline_cache_max_age_days: u64,
+    pub check_slots: u32,
     pub pipeline_keep_runs: u32,
     pub pipeline_failed_keep_days: u64,
     pub sweep_remote: bool,
@@ -890,7 +893,8 @@ pub struct Limits {
     pub start_hold_hours: u64,
     pub check_infra_tries: u64,
     pub result_max_age_days: u64,
-    pub runners_wait_minutes: u64,
+    #[serde(flatten)]
+    pub hosts: crate::pipelines::trust::Hosts,
     pub wait_max_hours: u64,
     pub respawn_per_pass: usize,
     pub crash_wave_minutes: u64,
@@ -898,7 +902,6 @@ pub struct Limits {
     pub runtime_down_minutes: u64,
     pub pass_max_secs: u64,
     pub pass_idle_secs: u64,
-    pub view_compare_secs: u64,
     pub drive_concurrency: usize,
     pub drive_passes_per_10m: u64,
     pub self_cpu_pct: f64,
@@ -954,6 +957,7 @@ pub struct Limits {
     pub serve_shed_secs: u64,
     pub serve_remote_secs: u64,
     pub serve_host_secs: u64,
+    pub serve_rebuild_secs: u64,
     pub serve_heartbeat_secs: u64,
     pub serve_handover_secs: u64,
     pub serve_stop_secs: u64,
@@ -1008,6 +1012,12 @@ impl Deny {
 /// `orchestrator_change_minutes`' default; the frozen board's `CHANGE` window follows it.
 pub const ORCHESTRATOR_CHANGE_MINUTES: u64 = 30;
 
+fn default_forms() -> Vec<String> {
+    ["trailer", "stale-baseline", "docs-fresh", "migration-redate", "infra"]
+        .map(String::from)
+        .into()
+}
+
 fn default_deny() -> Vec<Deny> {
     toml::from_str::<toml::Table>(include_str!("../assets/deny_commands.toml"))
         .ok()
@@ -1035,6 +1045,8 @@ impl Default for Limits {
             build_budget_gb: 20.0,
             pipeline_cache_gb: 20.0,
             pipeline_cache_idle_days: 7,
+            pipeline_cache_max_age_days: 14,
+            check_slots: 3,
             pipeline_keep_runs: 3,
             pipeline_failed_keep_days: 7,
             sweep_remote: true,
@@ -1053,9 +1065,7 @@ impl Default for Limits {
             deny_commands: default_deny(),
             fast_secs: 60,
             slow_secs: 300,
-            form_categories: ["trailer", "stale-baseline", "docs-fresh", "migration-redate", "infra"]
-                .map(String::from)
-                .into(),
+            form_categories: default_forms(),
             form_rounds: 3,
             import_max_age_hours: 24,
             max_pushes_per_pass: 3,
@@ -1075,7 +1085,7 @@ impl Default for Limits {
             start_hold_hours: 24,
             check_infra_tries: 3,
             result_max_age_days: 14,
-            runners_wait_minutes: 5,
+            hosts: crate::pipelines::trust::Hosts::default(),
             wait_max_hours: 24,
             respawn_per_pass: 2,
             crash_wave_minutes: 5,
@@ -1083,7 +1093,6 @@ impl Default for Limits {
             runtime_down_minutes: 30,
             pass_max_secs: 60,
             pass_idle_secs: 300,
-            view_compare_secs: 600,
             drive_concurrency: 3,
             drive_passes_per_10m: 120,
             self_cpu_pct: 25.0,
@@ -1138,6 +1147,7 @@ impl Default for Limits {
             serve_shed_secs: 5,
             serve_remote_secs: 10,
             serve_host_secs: 10,
+            serve_rebuild_secs: 5,
             serve_heartbeat_secs: 15,
             serve_handover_secs: 300,
             serve_stop_secs: 10,
@@ -1398,13 +1408,7 @@ impl Config {
                 format!("{k} looks like a secret; keep keys in an env file (docs/providers.md)"),
             );
         }
-        let env = c.fleet.iter().flat_map(|(n, f)| f.env.values().map(move |v| (n, v)));
-        if let Some((n, v)) = env
-            .filter_map(|(n, v)| Some((n, v.strip_prefix("secret:")?)))
-            .find(|v| !crate::secret::name_ok(v.1))
-        {
-            bail!("fleet.{n}.env: secret:{v} is not a secret name (A-Z, 0-9, _)");
-        }
+        fleet_env(&c)?;
         if raw.get("limits").and_then(|l| l.get("max_agents")).is_some() {
             crate::stderr!("drover: [limits].max_agents is no longer used; ignoring it");
         }
@@ -1825,6 +1829,23 @@ const RETIRED: [(&str, &str); 11] = [
 ];
 const REMOTE: &str = "#2043: lane builds run on the host under heavy slots";
 const ACCOUNTS: &str = "#1576: accounts are shed's, a role or fleet names one with `account`";
+
+fn fleet_env(c: &Config) -> Result<()> {
+    for (n, f) in &c.fleet {
+        if let Some(v) = (f.env.values())
+            .filter_map(|v| v.strip_prefix("secret:"))
+            .find(|v| !crate::secret::name_ok(v))
+        {
+            bail!("fleet.{n}.env: secret:{v} is not a secret name (A-Z, 0-9, _)");
+        }
+        for (k, m) in [("env", &f.env), ("shared_cache", &f.shared_cache)] {
+            if m.contains_key("CARGO_TARGET_DIR") {
+                bail!("fleet.{n}.{k}.CARGO_TARGET_DIR: a build folder two checkouts share gives one the other's build (#2337); delete it");
+            }
+        }
+    }
+    Ok(())
+}
 
 fn retired(raw: &toml::Table, path: &str, at: &str) -> Option<String> {
     let (head, rest) = path.split_once('.').map_or((path, None), |(h, r)| (h, Some(r)));

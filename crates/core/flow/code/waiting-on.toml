@@ -1,0 +1,5 @@
+code = "WAITING_ON"
+release = "target"
+limit = "wait_max_hours"
+then = "owner"
+say = "waits on {why}"

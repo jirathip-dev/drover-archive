@@ -80,9 +80,9 @@ pub(super) fn back(
     kick: bool,
 ) -> Option<(&'static str, String, Option<u64>)> {
     if let Some(n) = spawn {
-        return retrying(ctx, ev, fleet, n)
-            .filter(|_| !kick)
-            .map(|w| ("SPAWN_BACKOFF", w, None));
+        let backoff = retrying(ctx, ev, fleet, n).map(|w| ("SPAWN_BACKOFF", w));
+        let quiet = || super::kicks::quiet(ctx, ev, (fleet, n), step);
+        return backoff.or_else(quiet).filter(|_| !kick).map(|(k, w)| (k, w, None));
     }
     let n = issue?;
     let last = crate::action::last(ev, fleet, n, step).filter(|e| e.kind == "failed")?;

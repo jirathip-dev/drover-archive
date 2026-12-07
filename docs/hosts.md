@@ -1,7 +1,7 @@
-# Hosts: lanes on more than one machine (#157)
+# Hosts: the main host, and CI machines (#157, #1691)
 
-One **main host** runs drover, the board (`drover serve`) and the event log. It starts lanes on any host over ssh
-(shed there through `shed connect`), picks the least-busy host that fits, and shows every host on the board. With no `[hosts]` in
-fleet.toml nothing changes: every lane runs on the main host, as before.
+Every lane runs on the **main host**: drover, the board (`drover serve`), the event log and every agent (owner,
+2026-11-24, `docs/architecture/main-host-only/`). Other machines run only CI parts, through runners (`check_on`,
+a pipeline step's `on`: `docs/config/check-on.md`); sections on lanes elsewhere describe code #1691 removes.
 
 Each section is a file in docs/hosts/.

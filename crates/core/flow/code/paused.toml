@@ -1,0 +1,6 @@
+code = "PAUSED"
+release = "owner"
+owner = "resume"
+limit = "holder"
+lists = ["soft"]
+say = "the fleet is paused"
