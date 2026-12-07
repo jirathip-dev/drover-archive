@@ -76,7 +76,7 @@ impl Waiting {
     }
     /// `idle · <what> (<age>)`
     pub fn label(&self, now: u64) -> String {
-        format!("idle · {} ({})", self.what, age(now.saturating_sub(self.since)))
+        format!("idle · {} ({})", self.what, crate::events::ago(now, self.since))
     }
     /// Page tone: owner red, drive amber past 5 min, an impl idle without pushing amber at once, the rest dim.
     pub fn tone(&self, now: u64) -> &'static str {

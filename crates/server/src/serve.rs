@@ -1686,16 +1686,16 @@ impl<'a> Server<'a> {
                 let ask = decided.filter(|_| rw).and_then(asked);
                 let open = (asks.iter().rfind(|e| e.fleet == *f && e.issue == Some(n)))
                     .map(|a| need_ask(now, cfg.limits.ask_default_minutes, events, a));
-                let up = s.is_some_and(|s| s.updating);
-                let mv = rw && !dead && k.is_some();
+                let (up, mv) = (s.is_some_and(|s| s.updating), rw && !dead && k.is_some());
+                let t = s.map_or(0, |s| s.last_ts).max(queue::queued_at(events, f, n));
                 rows.push((
                     rank,
                     QueueRow {
                         issue: n,
                         state: state.into(),
                         tone: tone(state).into(),
-                        age: ago(now, s.map_or(0, |s| s.last_ts)),
-                        t: s.map_or(now, |s| s.last_ts),
+                        age: ago(now, t),
+                        t,
                         act: act(if up { "update" } else { "" }, state).into(),
                         grow: stage(state, act(if up { "update" } else { "" }, state)).into(),
                         coat: if lane.is_empty() {

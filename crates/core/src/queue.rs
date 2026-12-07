@@ -191,6 +191,15 @@ pub fn nums(v: &Value) -> Vec<u64> {
     v.as_u64().into_iter().chain(all).collect()
 }
 
+/// When issue `n` last had a queue change (`queue add`, `block`, …) in `fleet`; 0 when it never had one.
+pub fn queued_at(events: &[Event], fleet: &str, n: u64) -> u64 {
+    let named = |e: &&&Event| e.fleet == fleet && nums(e.val("issues")).contains(&n);
+    crate::events::of_kind(events, &["queue"])
+        .iter()
+        .rfind(named)
+        .map_or(0, |e| e.ts)
+}
+
 /// A `block`'s `on` blockers in another fleet or repo (`fleet#n`, `owner/repo#n`).
 pub fn refs(v: &Value) -> Vec<String> {
     let all = v.as_array().into_iter().flatten();
@@ -772,11 +781,7 @@ pub fn board(
             .collect();
         let eff = s.and_then(|s| s.effort.as_deref()).unwrap_or("-");
         let (ts, ev) = s.map_or((0, ""), |s| (s.last_ts, s.last_event.as_str()));
-        let a = if ts == 0 {
-            "-".into()
-        } else {
-            age(now.saturating_sub(ts))
-        };
+        let a = crate::events::ago(now, ts);
         let warn = c.get(&n).and_then(|c| c.first()).map_or(String::new(), |(o, files)| {
             let o = if *o == 0 { "integration".into() } else { format!("#{o}") };
             let names: Vec<_> = files.iter().map(|p| p.rsplit('/').next().unwrap_or_default()).collect();

@@ -1905,7 +1905,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                             w.issue,
                             w.who,
                             w.what,
-                            crate::events::age(ctx.now.saturating_sub(w.since)),
+                            crate::events::ago(ctx.now, w.since),
                             w.next_cmd
                                 .as_deref()
                                 .or((w.who == "drive").then_some("?"))

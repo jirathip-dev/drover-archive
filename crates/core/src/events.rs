@@ -1330,6 +1330,15 @@ pub fn age(secs: u64) -> String {
     }
 }
 
+/// The age of timestamp `t` at `now`, or `-` for a missing (zero) one: never an age counted from the epoch.
+pub fn ago(now: u64, t: u64) -> String {
+    if t == 0 {
+        "-".into()
+    } else {
+        age(now.saturating_sub(t))
+    }
+}
+
 pub fn status_line(s: &IssueState, events: &[Event], ctx: &crate::Ctx) -> String {
     let lane = s.lane.as_deref().unwrap_or("-");
     format!(
@@ -1337,10 +1346,6 @@ pub fn status_line(s: &IssueState, events: &[Event], ctx: &crate::Ctx) -> String
         s.fleet,
         s.issue,
         crate::epic::shown(events, s),
-        if s.last_ts == 0 {
-            "-".into()
-        } else {
-            age(ctx.now.saturating_sub(s.last_ts))
-        }
+        ago(ctx.now, s.last_ts)
     )
 }
