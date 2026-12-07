@@ -24,6 +24,18 @@ pub fn of(
     }
     let catalog = crate::agents::Catalog::read(r)?;
     let (mut acp, agent) = acp_cmd(ctx, p, (id, guard, &catalog), remote)?;
+    let (own, h) = (guard == Guard::Judge, providers::get(&p.harness));
+    p.model = p
+        .model
+        .take()
+        .filter(|_| if own { agent.takes_model } else { h.takes_model() });
+    p.effort = (p.effort.take()).filter(|e| {
+        if own {
+            agent.efforts.contains(e)
+        } else {
+            h.efforts().contains(&e.as_str())
+        }
+    });
     let f = cfg.fleet(fleet)?;
     if guard == Guard::Judge {
         let own = f.role(role)?;

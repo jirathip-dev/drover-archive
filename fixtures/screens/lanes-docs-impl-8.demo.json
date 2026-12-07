@@ -4,7 +4,7 @@
       "blocks": [
         {
           "id": "head-lines",
-          "markdown": "impl · idle · local · 103m\ndocs #8 · PR #16 ✓ · issue-8\nclaude · sonnet · high",
+          "markdown": "impl · idle · local · 103m\ndocs #8 · PR #16 ✓ · issue-8",
           "type": "text"
         },
         {
@@ -71,6 +71,56 @@
       "id": "head",
       "title": "docs-impl-8",
       "type": "card"
+    },
+    {
+      "blocks": [
+        {
+          "id": "details-list",
+          "rows": [
+            {
+              "id": "d-agent",
+              "title": "agent",
+              "type": "row",
+              "value": "claude-acp"
+            },
+            {
+              "id": "d-harness",
+              "title": "harness",
+              "type": "row",
+              "value": "claude"
+            },
+            {
+              "id": "d-model",
+              "title": "model",
+              "type": "row",
+              "value": "sonnet"
+            },
+            {
+              "id": "d-effort",
+              "title": "effort",
+              "type": "row",
+              "value": "high"
+            },
+            {
+              "id": "d-profile",
+              "title": "profile",
+              "type": "row",
+              "value": "fleet-impl"
+            },
+            {
+              "id": "d-shed-account",
+              "title": "shed account",
+              "type": "row",
+              "value": "work"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "footer": "as spawned: a later fleet.toml change reaches only new lanes",
+      "header": "details",
+      "id": "details",
+      "type": "section"
     },
     {
       "blocks": [

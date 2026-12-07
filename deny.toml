@@ -5,10 +5,6 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
-ignore = [
-    { id = "RUSTSEC-2026-0649", reason = "shed-client 0.1.0 pins serde_json =1.0.154; drop once a shed-client release allows 1.0.157" },
-    { id = "RUSTSEC-2026-0650", reason = "shed-client 0.1.0 pins serde_json =1.0.154; drop once a shed-client release allows 1.0.157" },
-]
 
 [licenses]
 version = 2

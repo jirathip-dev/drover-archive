@@ -97,6 +97,48 @@ fn a_role_on_an_agent_drover_has_no_module_for_spawns_judged() {
 }
 
 #[test]
+fn the_spawn_records_what_the_lane_runs_on_and_no_effort_its_agent_does_not_take() {
+    let b = FakeShed::new();
+    ready(&b);
+    let cfg = judged_config(&b.sock).replace("[limits]\n", "[limits]\neffort = \"low\"\n");
+    let c = acp_ctx("acp-judged-runs-on", &cfg);
+    stamp(&c, "guarded");
+    let (code, out) = run(
+        &c,
+        &b.cli(&judged_fake(&["env"])),
+        &["spawn", "sendmeter", "12", "impl"],
+    );
+    assert_eq!(code, 0, "{out}");
+    let all = drover::events::read(&c.state).unwrap();
+    let sp = all.iter().rfind(|e| e.kind == "spawn").unwrap();
+    let runs_on = &sp.data["runs_on"];
+    assert_eq!(
+        (
+            &runs_on["agent"],
+            &runs_on["model"],
+            &runs_on["effort"],
+            &runs_on["profile"],
+            &runs_on["account"]
+        ),
+        (
+            &json!("fake-acp"),
+            &json!("opus"),
+            &json!(null),
+            &json!("fleet-impl"),
+            &json!("auto")
+        ),
+        "{runs_on}"
+    );
+    assert!(runs_on["harness"].is_null() && runs_on["host"].is_null(), "{runs_on}");
+    let labels = &b.started()["labels"];
+    assert_eq!(
+        (&labels["model"], &labels["effort"]),
+        (&json!("opus"), &json!(null)),
+        "{labels}"
+    );
+}
+
+#[test]
 fn a_judged_agent_with_a_bad_value_is_refused() {
     let b = FakeShed::new();
     ready(&b);

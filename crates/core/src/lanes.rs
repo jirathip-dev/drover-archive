@@ -41,6 +41,35 @@ pub struct Lane {
     pub runtime: String,
     /// Where it runs, as every surface shows it: its host while 2+ hosts are enabled (`air`, or empty).
     pub place: String,
+    /// What it runs on, as its spawn recorded it; None for a lane spawned before that record.
+    pub runs_on: Option<RunsOn>,
+}
+
+/// A lane's agent, harness, model, effort, profile, host and shed account at spawn; a field the lane did not get is None.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct RunsOn {
+    pub agent: Option<String>,
+    pub harness: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub profile: Option<String>,
+    pub host: Option<String>,
+    pub account: Option<String>,
+}
+
+impl RunsOn {
+    fn of(v: &Value) -> RunsOn {
+        let s = |k: &str| v.get(k).and_then(Value::as_str).map(String::from);
+        RunsOn {
+            agent: s("agent"),
+            harness: s("harness"),
+            model: s("model"),
+            effort: s("effort"),
+            profile: s("profile"),
+            host: s("host"),
+            account: s("account"),
+        }
+    }
 }
 
 /// A lane's state on every surface.
@@ -372,6 +401,7 @@ fn from_spawn(e: &Event, l: Lane) -> Lane {
         worktree: s("worktree"),
         root: s("root"),
         runtime: s("runtime").unwrap_or_else(|| "shed".into()),
+        runs_on: e.data.get("runs_on").filter(|v| v.is_object()).map(RunsOn::of),
         ..l
     }
 }

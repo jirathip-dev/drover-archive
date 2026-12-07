@@ -4,7 +4,7 @@
       "blocks": [
         {
           "id": "head-lines",
-          "markdown": "impl · working · local · 70s\nacme-web #48 · issue-48\nclaude · opus · xhigh",
+          "markdown": "impl · working · local · 70s\nacme-web #48 · issue-48",
           "type": "text"
         },
         {
@@ -62,6 +62,56 @@
       "id": "head",
       "title": "acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx",
       "type": "card"
+    },
+    {
+      "blocks": [
+        {
+          "id": "details-list",
+          "rows": [
+            {
+              "id": "d-agent",
+              "title": "agent",
+              "type": "row",
+              "value": "claude-acp"
+            },
+            {
+              "id": "d-harness",
+              "title": "harness",
+              "type": "row",
+              "value": "claude"
+            },
+            {
+              "id": "d-model",
+              "title": "model",
+              "type": "row",
+              "value": "opus"
+            },
+            {
+              "id": "d-effort",
+              "title": "effort",
+              "type": "row",
+              "value": "xhigh"
+            },
+            {
+              "id": "d-profile",
+              "title": "profile",
+              "type": "row",
+              "value": "fleet-impl"
+            },
+            {
+              "id": "d-shed-account",
+              "title": "shed account",
+              "type": "row",
+              "value": "work"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "footer": "as spawned: a later fleet.toml change reaches only new lanes",
+      "header": "details",
+      "id": "details",
+      "type": "section"
     },
     {
       "blocks": [

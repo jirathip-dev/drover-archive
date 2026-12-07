@@ -135,7 +135,11 @@ export type LaneRow = { name: string, role: string, state: string, act: string, 
 /**
  * Its issue is parked: the fleet its [unpark] posts to.
  */
-unpark?: string | null, runtime: string, host: string, where: string, };
+unpark?: string | null, runtime: string, host: string, where: string, 
+/**
+ * #2051: what it runs on, as its spawn recorded it; none for a lane spawned before.
+ */
+runs_on?: RunsOn | null, };
 
 /**
  * Lane `name`'s workspace root, and its worktree's uncommitted files and unpushed commits.
@@ -146,6 +150,11 @@ export type LaneUnsaved = { name: string, root?: string | null, dirty?: number |
  * A `now:` line: the spinner word `w`, the action `n`, the elapsed time `t`, the full text as `title`.
  */
 export type LaneNow = { title: string, w?: string | null, n?: string | null, t?: string | null, };
+
+/**
+ * A lane's agent (shed's agent id), harness, model, effort, profile, host and shed account at spawn; a field it did not get is absent.
+ */
+export type RunsOn = { agent?: string | null, harness?: string | null, model?: string | null, effort?: string | null, profile?: string | null, host?: string | null, account?: string | null, };
 
 /**
  * API v1's `shed` entry: a session no lane or conductor names, or (`error` alone) its host's shed failing.

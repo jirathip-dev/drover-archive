@@ -24,11 +24,11 @@ removes both. The page's own Host check and a paired device work. Beside `/api/v
   in place. An Events stream keeps the window it opened with (`to=<cursor>`): a delta adds rows on top or changes loaded
   ones, never drops one.
 - #926: `GET /screens/lanes`, the Lanes chip (#2324: its first line says it lists live agents only; an issue past review shows on the Board): #2312: each lane grouped by what its issue is doing, from the waiting rows `drover waiting --flow` reads: working (shed says its pane is busy), gates (its PR's checks run), drive next (drive's next step is due), held (a cap, a serial group, the host, a paused fleet's issue with no pane, a blocker or `turn waiting`), owner (an open ask or needs-human), stuck (nothing drives it, its lane gone, a missed promise) and idle pane (a pane of no in-flight issue, a paused fleet's or an issue's older lane); each in-flight issue's main lane shows once (its log-only lane when the pane is gone), so the counts add up to the in-flight issues plus the idle panes; each row with its figure
-  (`coat`, `state`), fleet and issue, role, host, now-line and age, and for a paired device the read-only `other in
+  (`coat`, `state`), fleet and issue, role, #2051 chips (`‹agent› ‹model› ‹effort› ‹host›`, as its spawn recorded them: a field the lane did not get, or a lane spawned before that record, has no chip; the host always shows; text in the subtitle until blocks rows carry tags, so the now-line after them is what truncates), now-line and age, and for a paired device the read-only `other in
   shed` section; a lane row (and a Queue row's live lane) opens `GET /screens/lanes/<agent>` (a paired device or the
   plugin token only), the lane sheet: #2131 a `head` card (the lane's name, Stop/Kill/Clean or Close pane for an Others agent, and
   up to 3 short lines: role · state · host · age; issue · PR with its check mark · branch · port, the issue and PR
-  linked; harness · model · effort; an empty part or line left out), then the transcript; no Send. #1373: the transcript comes from serve's lane tails
+  linked; harness · model · effort for a lane with no `runs_on` record; an empty part or line left out), #2051 a `details` section (agent, harness, model, effort, profile, host and shed account as spawned, a row per recorded field, for a lane its spawn recorded them for), then the transcript; no Send. #1373: the transcript comes from serve's lane tails
   (`serve/tails.rs`), never from shed on the request: one background feeder reads every lane's last 200 lines each 30 s,
   local and remote, and an open sheet's lane up to 5,000 lines once, then each second (a remote lane each
   `serve_remote_secs`) for 10 min. The sheet shows its last 200 lines (at most 32 KB) as blocks of 50 lines, each id

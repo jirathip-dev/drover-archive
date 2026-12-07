@@ -328,6 +328,19 @@ pub struct LaneRow {
     pub host: String,
     #[serde(rename = "where")]
     pub place: String,
+    /// #2051: what it runs on, as its spawn recorded it; none for a lane spawned before.
+    pub runs_on: Option<RunsOn>,
+}
+
+/// A lane's agent (shed's agent id), harness, model, effort, profile, host and shed account at spawn; a field it did not get is absent.
+pub struct RunsOn {
+    pub agent: Option<String>,
+    pub harness: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub profile: Option<String>,
+    pub host: Option<String>,
+    pub account: Option<String>,
 }
 
 /// A `now:` line: the spinner word `w`, the action `n`, the elapsed time `t`, the full text as `title`.

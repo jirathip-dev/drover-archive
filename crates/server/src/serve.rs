@@ -2031,11 +2031,7 @@ impl<'a> Server<'a> {
             ago: ago(ctx.now, since),
             why,
             why_tone: why_tone.into(),
-            activity: if busy.is_none() {
-                l.note().unwrap_or_default()
-            } else {
-                String::new()
-            },
+            activity: l.note().filter(|_| busy.is_none()).unwrap_or_default(),
             now: busy,
             gone: l.session.is_none(),
             thread: None,
@@ -2048,6 +2044,7 @@ impl<'a> Server<'a> {
             dead: l.state.word() == "dead",
             blocked: l.state.blocked().then(|| self.blocked(ctx, l, paired)),
             unpark: l.fleet.clone().filter(|_| s.is_some_and(|s| s.state == "parked")),
+            runs_on: l.runs_on.clone().map(Into::into),
         }
     }
 

@@ -575,6 +575,10 @@ fn labels(p: &Plan, f: &Fleet, round: u32) -> Vec<(&'static str, String)> {
         ("drover.role", role),
         ("drover.round", round.to_string()),
     ]
+    .into_iter()
+    .chain(p.model.clone().map(|m| ("model", m)))
+    .chain(p.effort.clone().map(|e| ("effort", e)))
+    .collect()
 }
 
 fn round(events: &[Event], fleet: &str, issue: u64, p: &Plan) -> u32 {
@@ -1108,7 +1112,6 @@ fn start(
         crate::shed::ready(&on, &bt.0.wire, o.dry_run)?;
     }
     let acp_id = bt.0.acp.clone().context(crate::config::NO_RUNTIME)?;
-    let labels = labels(&p, f, round(&working(&ctx.state)?, fleet, issue, &p));
     let offline = placed
         .as_ref()
         .and_then(|pl| pl.refusal.clone())
@@ -1125,6 +1128,7 @@ fn start(
     let remote = hm.filter(|_| on.machine.is_some());
     let at = (fleet, role, acp_id.as_str(), bt.0.policy.as_str());
     let (acp, agent, guard) = crate::acp::start::of(ctx, cfg, r, &mut p, at, (remote, o.dry_run))?;
+    let labels = labels(&p, f, round(&working(&ctx.state)?, fleet, issue, &p));
     let mut pj = plan_json(&p, &on, (&local, reopen), (&bt, &labels, &acp));
     if o.dry_run {
         pj.put("dry_run", json!(true));
@@ -1482,7 +1486,7 @@ fn start(
         });
         let res = (|| -> Result<bool> {
             let kicked = bt.kick_acp(r, &pane, &brief_text);
-            let mut d = lane_data(&p, &pane);
+            let mut d = lane_data(&p, &pane, &runs_on(&p, &agent.id, placed.as_ref()));
             d.put("runtime", json!("shed-acp"))
                 .put("at_ms", json!(at_ms))
                 .put("acp", json!(agent.id))
@@ -1764,8 +1768,14 @@ pub(crate) fn iso(t: u64) -> String {
     )
 }
 
-fn lane_data(p: &Plan, pane: &str) -> Value {
-    json!({"role": p.role, "stage": p.stage, "check": p.family == "rev", "harness": p.harness, "profile": p.profile, "model": p.model, "effort": p.effort, "agent": p.agent,
+fn runs_on(p: &Plan, agent: &str, placed: Option<&crate::hosts::Placed>) -> Value {
+    let account = p.account.as_ref().map(crate::config::Account::word);
+    json!({"agent": agent, "harness": Some(&p.harness).filter(|h| !h.is_empty()), "model": p.model, "effort": p.effort,
+        "profile": p.profile, "host": placed.map(|pl| &pl.name), "account": account})
+}
+
+fn lane_data(p: &Plan, pane: &str, runs_on: &Value) -> Value {
+    json!({"role": p.role, "runs_on": runs_on, "stage": p.stage, "check": p.family == "rev", "harness": p.harness, "profile": p.profile, "model": p.model, "effort": p.effort, "agent": p.agent,
         "pane": pane, "worktree": p.worktree, "branch": p.branch, "port": p.port, "qos": p.qos(),
         "account": p.account.as_ref().map(crate::config::Account::word)})
 }
@@ -1783,7 +1793,7 @@ pub fn adopt(
     crate::session::get(r, pane)?
         .filter(|s| s.running() && s.labels.contains_key("harness"))
         .with_context(|| format!("no harness running in pane {pane}"))?;
-    let mut d = lane_data(&p, pane);
+    let mut d = lane_data(&p, pane, &Value::Null);
     d.put("adopted", json!(true));
     extra.as_object().into_iter().flatten().for_each(|(k, v)| {
         d.put(k, v.clone());

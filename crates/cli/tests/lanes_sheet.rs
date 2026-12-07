@@ -748,3 +748,80 @@ fn the_lane_sheet_is_a_short_header_with_its_actions_then_the_transcript() {
     );
     assert_eq!(other["blocks"][1]["id"], "transcript", "{other}");
 }
+
+fn by_id<'a>(v: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
+    match v {
+        serde_json::Value::Object(m) if m.get("id") == Some(&json!(id)) => Some(v),
+        serde_json::Value::Object(m) => m.values().find_map(|x| by_id(x, id)),
+        serde_json::Value::Array(a) => a.iter().find_map(|x| by_id(x, id)),
+        _ => None,
+    }
+}
+
+#[test]
+fn lane_rows_carry_the_chips_their_spawn_recorded() {
+    let (c, r) = fixture("chips");
+    let full = json!({"agent": "fake-acp", "harness": "claude", "model": "m1", "effort": "high",
+        "profile": "fleet-impl", "host": "mini", "account": "work"});
+    for (agent, issue, runs_on) in [
+        ("sendmeter-impl-12", 12, full.clone()),
+        (
+            "tangelo-impl-7",
+            7,
+            json!({"agent": "fake-acp", "harness": "claude", "model": null, "effort": null}),
+        ),
+    ] {
+        let fleet = agent.split('-').next().unwrap();
+        let d = json!({"role": "impl", "agent": agent, "harness": "claude", "model": "m9", "effort": "low", "runs_on": runs_on});
+        append(&c.state, &Event::new(900_800, fleet, Some(issue), "spawn", d)).unwrap();
+    }
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let lanes = json_of(&req(&s, "GET", "/screens/lanes", "", "", T));
+    let sub = |id: &str| {
+        by_id(&lanes, id).unwrap_or_else(|| panic!("{lanes}"))["subtitle"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert!(
+        sub("l-sendmeter-impl-12").starts_with("impl · ‹fake› ‹m1› ‹high› ‹local›"),
+        "{lanes}"
+    );
+    assert!(sub("l-tangelo-impl-7").starts_with("impl · ‹fake› ‹local›"), "{lanes}");
+    let old = sub("l-sendmeter-rev-9-r1");
+    assert!(old.starts_with("rev · ‹local›") && !old.contains("codex"), "{old}");
+    let api = json_of(&req(&s, "GET", "/api/v1/lanes", "", "", T));
+    let row = by_name(&api, "sendmeter-impl-12");
+    assert_eq!(row["runs_on"], full, "{row}");
+    assert!(by_name(&api, "sendmeter-rev-9-r1")["runs_on"].is_null());
+    let cookie = paired(&s, &c);
+    let sheet = json_of(&req(&s, "GET", "/screens/lanes/sendmeter-impl-12", "", &cookie, T));
+    let rows: Vec<String> = by_id(&sheet, "details-list").unwrap_or_else(|| panic!("{sheet}"))["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| format!("{} {}", r["title"].as_str().unwrap(), r["value"].as_str().unwrap()))
+        .collect();
+    let want = [
+        "agent fake-acp",
+        "harness claude",
+        "model m1",
+        "effort high",
+        "profile fleet-impl",
+        "host mini",
+        "shed account work",
+    ];
+    assert_eq!(rows, want);
+    let old = json_of(&req(&s, "GET", "/screens/lanes/sendmeter-rev-9-r1", "", &cookie, T));
+    assert!(by_id(&old, "details").is_none(), "{old}");
+}
+
+fn by_name<'a>(v: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+    let all = v["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|s| s["repos"].as_array().unwrap());
+    let mut lanes = all.flat_map(|r| r["lanes"].as_array().unwrap());
+    lanes.find(|l| l["name"] == name).unwrap_or_else(|| panic!("{v}"))
+}

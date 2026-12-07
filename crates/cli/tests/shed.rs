@@ -271,7 +271,7 @@ fn a_shed_acp_fleet_starts_its_lane_as_an_acp_session_with_the_brief_as_its_firs
     let start = b.started();
     let labels = json!({"fleet": "sendmeter", "issue": "12", "role": "impl", "harness": "claude", "source": "drover",
         "group": "sendmeter", "item": "#12", "round": "0", "url": "https://github.com/jirathip-dev/sendmeter/issues/12",
-        "drover.fleet": "sendmeter", "drover.issue": "12", "drover.role": "impl", "drover.round": "0"});
+        "drover.fleet": "sendmeter", "drover.issue": "12", "drover.role": "impl", "drover.round": "0", "model": "opus"});
     assert_eq!(
         (&start["acp"], &start["name"], &start["cwd"], &start["labels"]),
         (&json!("claude-acp"), &json!("sendmeter-impl-12"), &json!(wt), &labels),
