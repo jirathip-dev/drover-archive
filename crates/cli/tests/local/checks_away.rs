@@ -538,6 +538,11 @@ fn a_gate_on_a_runners_machine_reads_the_same_pr_body_as_on_the_mini() {
     let gate = steps.iter().find(|s| s.name == "core/pr-body").unwrap();
     let log = std::fs::read_to_string(&gate.log_path).unwrap();
     assert!(log.contains("# ran on air"), "{log}");
+    assert!(log.contains("--pr-body target/gatekeeper/pr-body.md names"), "{log}");
+    assert!(
+        !log.contains("--results"),
+        "the Mini's records folder is not on the Air: {log}"
+    );
     assert_eq!(
         std::fs::read_to_string(seen.join("body")).unwrap_or_default(),
         body(&head),

@@ -1124,9 +1124,10 @@ fn gate_log(w: &World, head: &str, base: &str) {
     }
     assert!(
         body.contains(&format!(
-            "gatekeeper check --gate core/pr-body --base {base} --pr-body target/gatekeeper/pr-body.md"
+            "gatekeeper check --gate core/pr-body --base {base} --pr-body target/gatekeeper/pr-body.md --results {} names",
+            w.c.state.with_file_name("checks").join("results").join("sendmeter").display()
         )),
-        "{body}"
+        "a CI gate on this host keeps its records apart from the lanes': {body}"
     );
     assert!(
         hang.contains("# gate local/hang: killed at 7 s (budget 7 × 1, load 0.5)"),

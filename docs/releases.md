@@ -129,6 +129,10 @@ a run card's run reuses nothing. `drover pr` and `drover pipeline show` print th
 reused)`) and each part that is not green; `drover forge rerun` runs the parts with no row, `--all` forgets the tree's
 rows first. A part sent through runners is a row for its tag's platform; one the main host ran in its stead never is.
 
+#2507: a gate part the main host runs passes gatekeeper `--results <state dir>/checks/results/<fleet>`, so CI keeps
+its own gate records and never takes the answers a lane's `check --gate` left in the host's; a lane's line names no
+folder, and a part sent through runners keeps that machine's default.
+
 #2460: a reviewer reads the head's parts in `drover pr` and never reruns them. A command it must run itself (a
 `Repro: run` or `Perf:` block's) goes through `drover forge run <fleet> <sha> -- <cmd>`: one part, `plan::adhoc`, run
 by Pipelines in its own checkout of `sha` through `pipelines::place`, never in the reviewer's worktree. It prints the
