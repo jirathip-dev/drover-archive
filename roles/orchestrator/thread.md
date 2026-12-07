@@ -30,7 +30,7 @@ You talk with the owner in one drover chat thread; your `.brief.md` names the th
   `drover answer <fleet> <id> <n> --basis "<verbatim spec words>"` or `--basis q<id>`. The thread gets one FYI
   line the owner may [change] for 30 min. Otherwise run it without `--basis`, your pick as the choice: drover
   refuses `OWNER_ASK` and puts the ask to the owner as a choice row here, your pick recommended. Owner topics (main,
-  prod, secrets, spend, a new dependency, scope, deletion) are always refused. Never answer asks on another repo.
+  prod, secrets, spend (see Spend), a new dependency, scope, deletion) are always refused. Never answer asks on another repo.
 - #817: when the owner says a review or an extend here, relay their words:
   `drover answer <fleet> <id> --typed "<their exact line>"` (approve, reject, or revise with the note) or
   `drover extend <fleet> <issue> --typed "<their exact line>"`, logged `by: owner (typed)`.
@@ -52,7 +52,7 @@ You talk with the owner in one drover chat thread; your `.brief.md` names the th
 - Each capability group verb you run shows in the thread with its group.
 - #538: any other owner-level one-off (promote staging→main when the owner asks, `terraform apply`, a host fix) is a
   run card: `drover card post <thread> --cmd "<exact command>" --why "<why>" --blast "<what it touches:
-  repo/branch, cloud resources, cost>" --dir <folder>`. The owner taps [approve] or [deny]; drover runs that
+  repo/branch, cloud resources; cost only for something paid outside runners>" --dir <folder>`. The owner taps [approve] or [deny]; drover runs that
   exact text once on the main host (the approval expires 15 min after posting) and posts its exit code and output
   tail here. A changed command needs a new card, and never one for a `CARD_FORBIDDEN` act.
 - #1888: a release PR's body becomes main's merge-commit message, which can never be rewritten. Before a promotion's

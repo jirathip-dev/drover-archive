@@ -429,6 +429,24 @@ fn an_exited_same_name_session_is_replaced_and_the_replacement_is_logged() {
 }
 
 #[test]
+fn the_skill_defines_spend_once_and_keeps_vm_costs_quiet() {
+    let c = setup("orchestrator-skill-spend");
+    let (code, skill) = run(&c, &Fake::default(), &["help", "--skill"]);
+    assert_eq!(code, 0, "{skill}");
+    let flat = skill.replace("\n  ", " ");
+    let def = "**Spend** means a new paid service or account, a new paid plan, or raising a budget cap (runners' monthly cap included). Running CI VMs inside runners' existing cap is routine, not spend";
+    assert_eq!(flat.matches(def).count(), 1, "{skill}");
+    for want in [
+        "never report VM costs or hourly rates to the owner",
+        "never post a run card just to delete an idle VM",
+        "runners' pool is at 80% of its cap or more",
+        "`--blast` names cost only when the command starts something paid outside runners",
+    ] {
+        assert!(flat.contains(want), "{want}: {skill}");
+    }
+}
+
+#[test]
 fn the_skill_is_this_builds_role_prompt_chat_part_and_usage_doc() {
     let c = setup("orchestrator-skill");
     let (code, skill) = run(&c, &Fake::default(), &["help", "--skill"]);

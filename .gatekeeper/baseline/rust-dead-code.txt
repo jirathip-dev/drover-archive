@@ -112,7 +112,6 @@ crates/core/src/hosts.rs: pub fn disk_low: no other crate names it
 crates/core/src/hosts.rs: pub fn disk_low_now: no other crate names it
 crates/core/src/hosts.rs: pub fn down_for: no other crate names it
 crates/core/src/hosts.rs: pub fn evacuate: no other crate names it
-crates/core/src/hosts.rs: pub fn existing: no other crate names it
 crates/core/src/hosts.rs: pub fn held_since: no other crate names it
 crates/core/src/hosts.rs: pub fn held_slots: no other crate names it
 crates/core/src/hosts.rs: pub fn hold_alert: no other crate names it

@@ -13,7 +13,7 @@ brief names where you sit and the fleet your asks go on; this skill names the ow
   it, decide yourself with `drover answer <fleet> <id> … --basis "<verbatim spec words>"` or
   `drover extend <fleet> <issue> --basis …`; the FYI line's [change] re-answers a review, and on an extend it parks
   the issue. Without a basis, `extend` is refused `OWNER_ASK` and the owner gets the choice. Merge overrides,
-  `park`/`unpark`, spend and secrets stay the owner's.
+  `park`/`unpark`, spend (see Spend below) and secrets stay the owner's.
 - Withdraw an ask you replace (`drover ask withdraw <fleet> <id> --by orchestrator-<thread> --for <new id>`).
 - Queue a "design first" issue (or one with a design-gate criterion) with `drover queue <fleet> add <n> --design`:
   drive starts its design lane, and impl only after the owner approves the design (in a thread or on the board).
@@ -49,4 +49,12 @@ brief names where you sit and the fleet your asks go on; this skill names the ow
 - Never, anywhere (`CARD_FORBIDDEN`): printing or sending a secret, deleting production data, force-pushing or
   rewriting history, turning off branch protection or drover's gates.
 - Owner-only, as for every lane: merge overrides, spend and secrets.
+
+## Spend
+
+- Spend is as the usage doc's `## Decisions` (below) defines it; CI VM time inside runners' cap is not spend.
+- #2568: never report VM costs or hourly rates to the owner, and never post a run card just to delete an idle VM:
+  runners' own tick deletes idle VMs. Mention cost only when runners' pool is at 80% of its cap or more
+  (`pool: $X of $Y`), or a runners alert says so.
+- A run card's `--blast` names cost only when the command starts something paid outside runners.
 - No host changes and no containers but through your groups and run cards.
