@@ -4,15 +4,16 @@ const STUB: &str = r#"#!/bin/sh
 d="$(dirname "$0")"
 printf '%s\n' "$*" >> "$d/calls"
 printf 'names=%s\n' "$DROVER_PRIVATE_NAMES" >> "$d/env"
-st=""; dir=""; mode=away
+st=""; dir=""; mode=away; tag=""
 while [ "$1" != -- ]; do
-  case "$1" in --status) st="$2"; shift ;; --dir) dir="$2"; shift ;; --local) mode=local ;; esac
+  case "$1" in --status) st="$2"; shift ;; --dir) dir="$2"; shift ;; --tag) tag="$2"; shift ;; --local) mode=local ;; esac
   shift
 done
 shift
-read -r code outcome why < "$d/$mode"
+f="$d/$mode"; [ "$mode" = away ] && [ -f "$d/tag-$tag" ] && f="$d/tag-$tag"
+read -r code outcome why < "$f"
 if [ "$code" = ran ]; then
-  m=air; [ "$mode" = local ] && m=local
+  m=air; [ "$tag" = linux ] && m=boat; [ "$mode" = local ] && m=local
   cd "$dir" && "$@"; c=$?
   echo "outcome=ran machine=$m exit=$c" > "$st"
   exit $c
@@ -59,6 +60,32 @@ const AWAY: &str = "\ncheck_on = \"macos\"\nprivate_names = [\"acme-private-one\
 
 fn log_of(w: &World, head: &str) -> String {
     std::fs::read_to_string(row(w, head).unwrap().log_path).unwrap()
+}
+
+fn mini_after_75(w: &World, head: &str) {
+    let log = log_of(w, head);
+    assert!(
+        log.contains("held: sh -c"),
+        "the fallback takes a Mini heavy slot: {log}"
+    );
+    assert!(
+        log.contains("# ran on the Mini: runners not-run (exit 75): air has no free slot within --wait 5"),
+        "{log}"
+    );
+}
+
+fn one_card(w: &World, r: &Host) -> Vec<Event> {
+    let head = opened(w, r, ("echo all gates green", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    for t in 1..=2 {
+        let (code, out) = run(&w.c, r, &["forge", "check", "sendmeter", &head]);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("queued again, an infra try"), "{out}");
+        infra_only(w, r, &head, t);
+    }
+    let down = events(w, "checks-down");
+    assert_eq!(down.len(), 1, "one card, not one per try: {down:?}");
+    down
 }
 
 #[test]
@@ -142,15 +169,7 @@ fn a_75_runs_the_part_on_the_mini_in_a_heavy_slot_and_the_log_says_why() {
     assert_eq!(calls.len(), 2, "{calls:?}");
     assert!(calls[0].starts_with("run --tag macos "), "{}", calls[0]);
     assert!(calls[1].starts_with("run --local --shared "), "{}", calls[1]);
-    let log = log_of(&w, &head);
-    assert!(
-        log.contains("held: sh -c"),
-        "the fallback takes a Mini heavy slot: {log}"
-    );
-    assert!(
-        log.contains("# ran on the Mini: runners not-run (exit 75): air has no free slot within --wait 5"),
-        "{log}"
-    );
+    mini_after_75(&w, &head);
     assert!(events(&w, "checks-down").is_empty(), "a busy machine is no alert");
 }
 
@@ -175,16 +194,7 @@ fn a_69_is_one_owner_card_and_no_red_step() {
     let stub = Stub::new(&w, "69 needs local lacks service postgres@17", "ran");
     let fake = Fake::default();
     let r = stub.host(&fake);
-    let head = opened(&w, &r, ("echo all gates green", 0));
-    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
-    for t in 1..=2 {
-        let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
-        assert_eq!(code, 0, "{out}");
-        assert!(out.contains("queued again, an infra try"), "{out}");
-        infra_only(&w, &r, &head, t);
-    }
-    let down = events(&w, "checks-down");
-    assert_eq!(down.len(), 1, "one card, not one per try: {down:?}");
+    let down = one_card(&w, &r);
     assert_eq!(down[0].str("place"), Some("macos"));
     assert!(down[0].is_push(), "{down:?}");
     assert!(
@@ -261,4 +271,118 @@ fn a_step_with_secrets_or_approve_and_an_on_is_refused_at_load() {
         Some(drover::config::Platform::Macos),
         "check_on is the default"
     );
+}
+
+const BOTH: &str = "\ncheck_on = [\"macos\", \"linux\"]\nprivate_names = [\"acme-private-one\"]";
+
+fn both(name: &str, macos: &str, linux: &str) -> (World, Stub) {
+    let w = world(name, BOTH);
+    let stub = Stub::new(&w, "ran", "ran");
+    std::fs::write(stub.dir.join("tag-macos"), format!("{macos}\n")).unwrap();
+    std::fs::write(stub.dir.join("tag-linux"), format!("{linux}\n")).unwrap();
+    (w, stub)
+}
+
+fn green(w: &World, r: &Host) -> String {
+    let head = opened(w, r, ("echo all gates green", 0));
+    done_at(w, &head);
+    let (code, out) = ran(w, r, &head);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(row(w, &head).unwrap().state, "success");
+    head
+}
+
+fn green_on(w: &World, stub: &Stub) -> String {
+    let fake = Fake::default();
+    let r = stub.host(&fake);
+    green(w, &r)
+}
+
+fn waits(calls: &[String]) -> Vec<String> {
+    calls
+        .iter()
+        .map(|c| {
+            let a: Vec<&str> = c.split_whitespace().collect();
+            let at = |k: &str| a.iter().position(|x| *x == k).map_or("-", |i| a[i + 1]);
+            let tag = if a[1] == "--local" { "local" } else { at("--tag") };
+            format!("{tag} {}", at("--wait"))
+        })
+        .collect()
+}
+
+#[test]
+fn a_tag_list_loads_and_each_step_takes_it_unless_it_sets_its_own_on() {
+    use drover::config::Platform::{Linux, Macos};
+    let cfg = Config::load(&world("checks-away-list", BOTH).c.config).unwrap();
+    let f = &cfg.fleet["sendmeter"];
+    assert_eq!(f.check_on, vec![Macos, Linux]);
+    let file = "on = [\"merge\"]\n[[step]]\nname = \"build\"\nrun = \"./b.sh\"\n";
+    let s = drover::pipelines::spec::parse("release", "r.toml", file, f).unwrap();
+    assert_eq!(s.steps[0].tags(), vec![Macos, Linux]);
+    let own = format!("{file}on = \"linux\"\n");
+    let s = drover::pipelines::spec::parse("release", "r.toml", &own, f).unwrap();
+    assert_eq!(s.steps[0].tags(), vec![Linux], "a step's own `on` wins over the list");
+}
+
+#[test]
+fn the_first_tag_busy_runs_the_part_on_the_second_at_once() {
+    let (w, stub) = both("checks-away-busy-one", "75 not-run air has no free slot", "ran");
+    let head = green_on(&w, &stub);
+    assert_eq!(waits(&stub.calls()), ["macos 0", "linux 0"]);
+    let log = log_of(&w, &head);
+    assert!(log.contains("on runners macos, linux: ./check.sh"), "{log}");
+    assert!(log.contains("# ran on boat"), "{log}");
+    assert!(!log.contains("held:"), "{log}");
+}
+
+#[test]
+fn every_tag_busy_waits_on_the_first_then_runs_on_the_mini_saying_why() {
+    let (w, stub) = both(
+        "checks-away-busy-all",
+        "75 not-run air has no free slot within --wait 5",
+        "75 not-run boats are full",
+    );
+    let head = green_on(&w, &stub);
+    assert_eq!(waits(&stub.calls()), ["macos 0", "linux 0", "macos 5", "local 5"]);
+    mini_after_75(&w, &head);
+    assert!(events(&w, "checks-down").is_empty(), "busy machines are no alert");
+}
+
+#[test]
+fn a_69_on_one_tag_falls_through_to_the_next_with_no_card() {
+    let (w, stub) = both("checks-away-69-one", "69 needs air lacks service postgres@17", "ran");
+    let head = green_on(&w, &stub);
+    assert_eq!(waits(&stub.calls()), ["macos 0", "linux 5"]);
+    assert!(log_of(&w, &head).contains("# ran on boat"));
+    assert!(events(&w, "checks-down").is_empty());
+}
+
+#[test]
+fn a_65_on_one_tag_falls_through_and_on_every_tag_is_red() {
+    let (w, stub) = both("checks-away-65-one", "65 invalid .runners/needs.toml:3", "ran");
+    let fake = Fake::default();
+    let r = stub.host(&fake);
+    green(&w, &r);
+
+    std::fs::write(stub.dir.join("tag-linux"), "65 invalid .runners/needs.toml:3\n").unwrap();
+    let next = push(&w, ("echo second", 0));
+    done_at(&w, &next);
+    let (code, out) = ran(&w, &r, &next);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("failure (exit 65)"), "{out}");
+    assert_eq!(row(&w, &next).unwrap().state, "failure");
+}
+
+#[test]
+fn a_69_on_every_tag_is_one_owner_card_for_the_list() {
+    let (w, stub) = both(
+        "checks-away-69-all",
+        "69 needs air lacks postgres@17",
+        "69 needs boats lack xcode",
+    );
+    let fake = Fake::default();
+    let r = stub.host(&fake);
+    let down = one_card(&w, &r);
+    assert_eq!(down[0].str("place"), Some("macos, linux"));
+    assert!(down[0].str("why").unwrap().contains("boats lack xcode"), "{down:?}");
 }

@@ -489,7 +489,7 @@ pub fn scan(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, name: 
         &["-C", &dir, "log", "-p", &format!("origin/{}", f.integration)],
     )?;
     for (sha, at, p) in hits(&log, |l| c.find(l)) {
-        rows.push((p, format!("https://github.com/{}/commit/{sha} {at}", f.repo)));
+        rows.push((p, format!("{} {at}", crate::links::commit(f, &sha))));
     }
     rows.sort();
     for (p, link) in &rows {

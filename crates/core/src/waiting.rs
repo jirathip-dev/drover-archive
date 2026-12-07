@@ -119,11 +119,23 @@ pub const NO_PUSH: &str = ", no push: ";
 pub(crate) const WAITING_CI: &str = "waiting CI";
 pub(crate) const CI_RED: &str = "CI red at ";
 const HELD_UNTIL: &str = "held until ";
+const HELD: &str = "held: ";
+pub(crate) const LANE_GONE: &str = "lane gone";
 const BLOCKED_BY: &str = "blocked by ";
 
 /// A row that waits on a blocker or a hold outside drive's pass: no kick can move it.
 pub fn outside(w: &Waiting) -> bool {
     [HELD_UNTIL, BLOCKED_BY].iter().any(|p| w.what.starts_with(p))
+}
+
+pub(crate) fn held_row(w: &Waiting) -> bool {
+    outside(w) || w.what.starts_with(WAITING_ON) || w.what.contains(HELD)
+}
+
+pub(crate) fn main_lane(s: &IssueState) -> Option<&String> {
+    s.lane
+        .as_ref()
+        .or_else(|| s.build.as_ref().and_then(|b| s.lanes.get(b)).or(s.check_lane()))
 }
 
 /// A lesson lane ended without a push or `done`: drive prompts it once, then closes the issue.
@@ -869,14 +881,10 @@ pub fn scan_where(
     };
     let states: Vec<IssueState> = crate::events::with_states(events, mine);
     for s in states {
-        let Some(lane) = s.lane.clone().or_else(|| {
-            s.build
-                .as_ref()
-                .and_then(|b| s.lanes.get(b))
-                .or(s.check_lane())
-                .cloned()
-                .or(matches!(s.state.as_str(), "needs-human" | "design").then(String::new))
-        }) else {
+        let Some(lane) = main_lane(&s)
+            .cloned()
+            .or_else(|| matches!(s.state.as_str(), "needs-human" | "design").then(String::new))
+        else {
             continue;
         };
         let s = IssueState {
@@ -1052,9 +1060,9 @@ pub fn scan_where(
                 .and_then(|a| a.note.as_deref())
                 .map_or(String::new(), |n| format!(" ({n})"));
             let why = match (cause, ended) {
-                (Some(c), _) => format!("lane gone ({})", c.cause.word()),
+                (Some(c), _) => format!("{LANE_GONE} ({})", c.cause.word()),
                 (None, Some(st)) => format!("lane {st}{note}"),
-                _ => if gone { "lane gone" } else { "prompt never landed" }.into(),
+                _ => if gone { LANE_GONE } else { "prompt never landed" }.into(),
             };
             let resume = waiting_turn.is_none() && resumed(&why);
             (w.who, w.lane, w.promise) = ("drive", built, None);
@@ -1271,7 +1279,7 @@ pub fn held(events: &[Event], (f, n): (&str, u64), cmd: Option<&str>) -> Option<
     let why = e.str("result").unwrap_or_default();
     let why = why.split_once(": ").map_or(why, |p| p.1);
     Some(format!(
-        "held: {code} {}",
+        "{HELD}{code} {}",
         why.split("; retry later").next().unwrap_or(why)
     ))
 }
@@ -1296,6 +1304,10 @@ pub fn recovered(events: &[Event], lane: &str, now: u64) -> String {
             e.str("why").unwrap_or_default()
         )
     })
+}
+
+pub(crate) fn undriven_note(now: u64, since: u64) -> String {
+    format!(" · nothing drives this (since {})", age(now.saturating_sub(since)))
 }
 
 const HOST_WAIT: [&str; 5] = ["HOST_BUSY", "DISK_LOW", "DISK_BUDGET", "MEM_LOW", "LOGIN_NEEDED"];

@@ -111,7 +111,7 @@ fn admission_reads_idle_over_the_kept_window_not_the_burst_and_counts_only_drove
     sh.lock().stats["top_cpu"] = json!([
         p(20, 300, "/opt/drover/bin/drover turn done"),
         p(21, 100, "/opt/drover/bin/drover drive beacon --due"),
-        p(22, 100, "/opt/drover/bin/drover drive swag --due"),
+        p(22, 100, "/opt/drover/bin/drover drive quokka --due"),
         p(23, 60, "/opt/drover/bin/drover kick drover 12 --why drive --now"),
         p(24, 50, "/opt/drover/bin/drover housekeep"),
         p(25, 40, "/opt/drover/bin/drover serve"),

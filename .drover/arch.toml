@@ -525,3 +525,9 @@ pattern = "check_results"
 paths = ["crates/*/src/**"]
 except = ["crates/core/src/pipelines/results.rs", "crates/core/src/db.rs"]
 reason = "#2444: only a Ran with exit 0 writes a result row, in pipelines::results"
+
+[[ban]]
+pattern = "runs::start("
+paths = ["crates/*/src/**"]
+except = ["crates/core/src/pipelines/mod.rs"]
+reason = "#2458: a run outside the queue is pipelines::run_now's alone (a merge's premerge in its stack); any other run is queued and claimed"

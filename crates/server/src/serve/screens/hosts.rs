@@ -116,7 +116,7 @@ fn logins(ctx: &Ctx, cfg: &Config, r: &dyn crate::runner::Runner, ev: &[crate::e
 impl Server<'_> {
     fn hosts_sheet(&self, ctx: &Ctx) -> Option<Value> {
         let (cfg, ev) = (Config::kept(ctx).ok()?, working(&ctx.state).ok()?);
-        let left = *lock(&self.hosts_read);
+        let left = lock(&self.hosts_read).left;
         let (_, level) = weather(&crate::serve::herd_host(self.sample(), &cfg.limits));
         let rows: Vec<Value> = crate::hosts::cards(&cfg, &self.r)
             .into_iter()
@@ -140,17 +140,21 @@ impl Server<'_> {
                 row
             })
             .collect();
+        let load = self
+            .load_blocks(ctx)
+            .iter()
+            .map(crate::serve::kit::wire)
+            .collect::<Vec<_>>();
         let blocks = vec![
             json!({"type": "section", "id": "hosts-sec", "header": format!("hosts ({})", rows.len()),
-            "footer": "Tap a host for its buttons. Host history and charts live in Beacon.",
+            "footer": "Tap a host for its buttons.",
             "blocks": [{"type": "list", "id": "hosts-list", "rows": rows}]}),
             disk(ctx, &cfg),
         ];
-        let blocks = blocks
-            .into_iter()
+        let blocks = (load.into_iter().chain(blocks))
             .chain(logins(ctx, &cfg, &self.r, &ev))
             .collect::<Vec<_>>();
-        Some(json!({"type": "sheet", "id": "hosts", "title": "Hosts", "cancel": "Close", "blocks": blocks}))
+        Some(json!({"type": "sheet", "id": "hosts", "title": "Load", "cancel": "Close", "blocks": blocks}))
     }
 
     pub(crate) fn reread(&self, now: u64, hosts: bool) {
@@ -173,7 +177,7 @@ impl Server<'_> {
         let left = crate::session::live_on(&self.r).map_or(0, |a| {
             crate::check::leftovers(ctx, &cfg, &self.r, &a, false).map_or(0, |l| l.len())
         });
-        *lock(&self.hosts_read) = left;
+        *lock(&self.hosts_read) = self.read_load(ctx, &cfg, left);
     }
 
     fn host_op(&self, ctx: &Ctx, op: &str, v: &Value, by: &str) -> Result<Value> {

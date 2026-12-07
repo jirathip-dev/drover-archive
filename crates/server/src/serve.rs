@@ -26,6 +26,7 @@ use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod built;
 mod chat;
 mod conn;
 #[path = "cooee.rs"]
@@ -56,26 +57,26 @@ macro_rules! th {
 const ASSETS: &[(&str, &str, &[u8])] = &[
     ("board.js", "text/javascript", include_bytes!("../web/dist/board.js")),
     ("board.css", "text/css", include_bytes!("../web/dist/board.css")),
-    th!("swag/", "farm/sprites.svg", SVG),
-    th!("swag/", "farm/theme.json", JSON),
-    th!("swag/", "kitchen/sprites.svg", SVG),
-    th!("swag/", "kitchen/theme.json", JSON),
-    th!("swag/", "kitchen/scene.svg", SVG),
-    th!("swag/", "kitchen/icon-180.png", PNG),
-    th!("swag/", "kitchen/icon-192.png", PNG),
-    th!("swag/", "kitchen/icon-512.png", PNG),
-    th!("swag/", "garden/sprites.svg", SVG),
-    th!("swag/", "garden/theme.json", JSON),
-    th!("swag/", "garden/scene.svg", SVG),
-    th!("swag/", "garden/icon-180.png", PNG),
-    th!("swag/", "garden/icon-192.png", PNG),
-    th!("swag/", "garden/icon-512.png", PNG),
-    th!("swag/", "bush/sprites.svg", SVG),
-    th!("swag/", "bush/theme.json", JSON),
-    th!("swag/", "bush/scene.svg", SVG),
-    th!("swag/", "bush/icon-180.png", PNG),
-    th!("swag/", "bush/icon-192.png", PNG),
-    th!("swag/", "bush/icon-512.png", PNG),
+    th!("packs/", "farm/sprites.svg", SVG),
+    th!("packs/", "farm/theme.json", JSON),
+    th!("packs/", "kitchen/sprites.svg", SVG),
+    th!("packs/", "kitchen/theme.json", JSON),
+    th!("packs/", "kitchen/scene.svg", SVG),
+    th!("packs/", "kitchen/icon-180.png", PNG),
+    th!("packs/", "kitchen/icon-192.png", PNG),
+    th!("packs/", "kitchen/icon-512.png", PNG),
+    th!("packs/", "garden/sprites.svg", SVG),
+    th!("packs/", "garden/theme.json", JSON),
+    th!("packs/", "garden/scene.svg", SVG),
+    th!("packs/", "garden/icon-180.png", PNG),
+    th!("packs/", "garden/icon-192.png", PNG),
+    th!("packs/", "garden/icon-512.png", PNG),
+    th!("packs/", "bush/sprites.svg", SVG),
+    th!("packs/", "bush/theme.json", JSON),
+    th!("packs/", "bush/scene.svg", SVG),
+    th!("packs/", "bush/icon-180.png", PNG),
+    th!("packs/", "bush/icon-192.png", PNG),
+    th!("packs/", "bush/icon-512.png", PNG),
     th!("", "terminal/theme.json", JSON),
     th!("", "terminal/icon-180.png", PNG),
     th!("", "terminal/icon-192.png", PNG),
@@ -412,7 +413,7 @@ pub struct Server<'a> {
     timing: Mutex<slo::Timing>,
     phone: Mutex<slo::Timing>,
     rss: std::sync::atomic::AtomicU64,
-    hosts_read: Mutex<usize>,
+    hosts_read: Mutex<screens::load::Read>,
     streams: Mutex<BTreeMap<String, usize>>,
     hub: hub::Hub,
     tails: tails::Tails,
@@ -1121,7 +1122,8 @@ impl<'a> Server<'a> {
             && (["/live", "/lane"].contains(&path)
                 || path.starts_with("/thread/")
                 || path.starts_with("/design/")
-                || path.starts_with("/shot/"))
+                || path.starts_with("/shot/")
+                || path.starts_with("/check/"))
             || method == "POST" && self.addr.is_some();
         let paired_op = form(body.trim())
             .get("op")
@@ -1183,15 +1185,8 @@ impl<'a> Server<'a> {
                 let sha = k.filter(|_| q.is_some()).and_then(|k| ev.get(..k)?.iter().rfind(|e| e.is("design-review", &f, n))?.str("sha"));
                 self.round_file(sha, at.as_deref(), "no such design file\n")
             }
-            ("GET", p) if p.starts_with("/shot/") => {
-                let mut it = p[6..].splitn(4, '/');
-                let (f, n, i, sha) = (it.next().unwrap_or_default(), it.next().unwrap_or_default(), it.next().unwrap_or_default(), it.next().filter(|s| !s.is_empty()));
-                let f = form(&format!("f={f}")).remove("f").unwrap_or_default();
-                let ev = |n| crate::events::issue(&ctx.state, (&f, n), &["spawn", "verdict"]).unwrap_or_default();
-                let shots = n.parse().map(|n| crate::verify::served(&ev(n), (f.as_str(), n), sha)).unwrap_or_default();
-                let at = i.parse().ok().and_then(|i: usize| shots.into_iter().nth(i));
-                self.round_file(sha, at.map(|(_, p)| p.display().to_string()).as_deref(), "no such screenshot\n")
-            }
+            ("GET", p) if p.starts_with("/shot/") => self.shot(ctx, &p[6..]),
+            ("GET", p) if p.starts_with("/check/") => disk_file(&ctx.limits(), screens::check_file(ctx, &p[7..]), ctype(p), "no such check file\n"),
             ("GET", "/sw.js") => ("200 OK", "text/javascript", text(&SW.replace("@V", &format!("{VER:08x}")))),
             ("GET", p) => {
                 let a = ASSETS.iter().find(|a| p == format!("/a/{VER:08x}/{}", a.0)).inspect(|_| cache = "public, max-age=31536000, immutable");
@@ -2179,18 +2174,18 @@ impl<'a> Server<'a> {
             return t;
         };
         let state = |l: &lanes::Lane| l.issue.zip(l.fleet.as_ref()).and_then(|(n, f)| st.get(&(f.clone(), n)));
-        let waits = self.waits(ctx, &cfg, &events, &all);
-        let groups = lanes::group(&all, |l| state(l).map_or(l.since, |s| s.last_ts.max(l.since)));
+        let mut waits = self.waits(ctx, &cfg, &events, &all);
+        let groups = lanes::group(ctx, &cfg, (&events, st), &all, &mut waits);
         let row = |l: &lanes::Lane| self.lane_row(ctx, &cfg, l, state(l), paired, &waits);
-        let repo = |(name, ls): (String, Vec<&lanes::Lane>)| LaneRepo {
+        let repo = |(name, ls): (String, Vec<lanes::Lane>)| LaneRepo {
             name,
-            lanes: ls.into_iter().map(row).collect(),
+            lanes: ls.iter().map(row).collect(),
         };
         t.sections = groups
             .into_iter()
             .map(|(sec, subs)| LaneSection {
-                name: sec.into(),
-                tone: tone(sec).into(),
+                name: sec.word().into(),
+                tone: sec.tone().into(),
                 repos: subs.into_iter().map(repo).collect(),
             })
             .collect();
@@ -2233,7 +2228,7 @@ impl<'a> Server<'a> {
             n: Some(n),
             t: None,
         });
-        let w = wait_of(l, waits);
+        let w = waits.iter().find(|w| w.lane == l.name && !l.state.busy()).cloned();
         let sup = s.and_then(|s| s.lane.as_ref()).filter(|x| **x != l.name && w.is_some());
         let (why, why_tone) = match (sup, &w) {
             (Some(x), _) => (Some(format!("superseded by {x}")), "m"),
@@ -2999,11 +2994,8 @@ pub(crate) fn schemes(ctx: &Ctx) -> (BTreeMap<String, Scheme>, Vec<String>) {
             let n = p.file_stem()?.to_str()?.to_string();
             (p.extension()? == "json" && n.bytes().all(ok)).then(|| (n, std::fs::read(&p).unwrap_or_default()))
         });
-    let built = swag::schemes()
-        .iter()
-        .map(|(n, j)| ((*n).to_string(), j.as_bytes().to_vec()));
     let (mut all, mut refused) = (BTreeMap::new(), Vec::new());
-    for (n, j) in built.chain(own) {
+    for (n, j) in built::schemes().chain(own) {
         let misses = serde_json::from_slice::<Scheme>(&j)
             .map_err(|e| e.to_string())
             .and_then(|s| {

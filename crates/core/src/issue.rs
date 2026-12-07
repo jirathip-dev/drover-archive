@@ -155,6 +155,7 @@ fn edit(
         let title = one_line(&title, "--title")?;
         crate::hygiene::fields(ctx, r, cfg, fleet, "issue edit", &[("--title", &title)])?;
         t.retitle(issue, &title)?;
+        crate::gh::retitled(ctx, fleet, issue, &title)?;
     }
     if let Some(p) = body_file {
         crate::hygiene::amend(ctx, r, cfg, fleet, issue, &read(&p)?)?;

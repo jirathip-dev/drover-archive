@@ -55,6 +55,15 @@ impl Checkout {
         }
     }
 
+    /// A checkout its caller made at `dir` and owns, as the merge's stack: verified like a run's, never removed here.
+    pub fn kept(dir: &Path, tree: &str) -> Self {
+        Checkout {
+            dir: dir.to_path_buf(),
+            home: dir.to_path_buf(),
+            tree: tree.to_string(),
+        }
+    }
+
     /// The checkout is still there and `HEAD`'s tree is the run's tree.
     pub fn verify(&self, r: &dyn Runner) -> bool {
         self.dir.join(".git").exists()

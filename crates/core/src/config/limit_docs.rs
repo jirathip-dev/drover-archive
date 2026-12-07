@@ -1,3 +1,13 @@
+/// `drover config show`: each `[limits]` key, its value and its doc line.
+pub fn show(cfg: &super::Config, out: &mut dyn std::io::Write) -> anyhow::Result<()> {
+    let vals = toml::Table::try_from(&cfg.limits)?;
+    for (k, doc) in LIMIT_DOCS {
+        let v = vals.get(*k).map_or("unset".into(), toml::Value::to_string);
+        writeln!(out, "{k} = {v}  # {doc}")?;
+    }
+    Ok(())
+}
+
 /// Every `[limits]` key and what it sets, in docs/config/limits.md's order; `drover config show` prints them.
 pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ("stall_minutes", "a working lane with no event this long is stalled"),
@@ -174,7 +184,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "check_infra_tries",
-        "a check or pipeline run's infrastructure errors (its checkout gone or not its tree, no heavy slot, a first timeout) before it is held and `checks-down` sent; a held run is queued again on a new drover build, `forge rerun` or after `start_hold_hours`",
+        "a check or pipeline run's infrastructure errors (its checkout gone or not its tree, no heavy slot, a first timeout, a gate killed at its budget) before it is held and `checks-down` sent; a held run is queued again on a new drover build, `forge rerun` or after `start_hold_hours`",
     ),
     (
         "result_max_age_days",
@@ -215,6 +225,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     (
         "pass_idle_secs",
         "a fleet with an open issue, no new event, no PR or CI change and nothing due still gets a full pass after 75% to 100% of this, fixed by its name (a fleet with none waits for a change); `0`: every tick passes; at most `slow_secs` is used",
+    ),
+    (
+        "view_compare_secs",
+        "a fleet's drive pass checks its view against the live one (`view-disagree`) at most once in this many seconds; `0`: every pass",
     ),
     (
         "drive_concurrency",
@@ -283,6 +297,18 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     (
         "gate_check_max_minutes",
         "the hard cap on that limit, however high the load (0 = 3 × `gate_check_minutes`)",
+    ),
+    (
+        "gate_kill_factor",
+        "a local check's gatekeeper gate is killed at its budget × this (at least `gate_kill_min_secs`), grown with the load per core it runs at like `gate_check_minutes`; time waiting for a heavy slot is not counted (a fleet may set its own)",
+    ),
+    (
+        "gate_kill_min_secs",
+        "the least a gate's kill limit is, however small its budget (a fleet may set its own)",
+    ),
+    (
+        "gate_kill_max_secs",
+        "the hard cap on a gate's kill limit, however high the load (0 = the `gate_check_max_minutes` cap; a fleet may set its own)",
     ),
     (
         "done_slot_wait_minutes",

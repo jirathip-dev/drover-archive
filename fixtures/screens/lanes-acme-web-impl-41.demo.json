@@ -4,8 +4,32 @@
       "blocks": [
         {
           "id": "head-lines",
-          "markdown": "impl · working · local · 53m\n[acme-web #41](https://github.com/acme-example/acme-web/issues/41) · [PR #57 …](https://github.com/acme-example/acme-web/pull/57) · issue-41\nclaude · opus · xhigh",
+          "markdown": "impl · working · local · 53m\nacme-web #41 · PR #57 … · issue-41\nclaude · opus · xhigh",
           "type": "text"
+        },
+        {
+          "id": "head-links",
+          "rows": [
+            {
+              "id": "to-0",
+              "style": "link",
+              "tap": {
+                "url": "https://github.com/acme-example/acme-web/issues/41"
+              },
+              "title": "acme-web #41",
+              "type": "row"
+            },
+            {
+              "id": "to-1",
+              "style": "link",
+              "tap": {
+                "url": "https://github.com/acme-example/acme-web/pull/57"
+              },
+              "title": "PR #57 …",
+              "type": "row"
+            }
+          ],
+          "type": "list"
         }
       ],
       "buttons": [

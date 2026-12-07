@@ -4,13 +4,10 @@ A theme is one folder `themes/<name>/` that every tab of the phone page draws fr
 sprite on each Queue and Events row, a load scene on each Host group, the Herd, the moments, the icon. It is data
 only: `theme.json`, `sprites.svg`, and optionally `scene.svg` and its icons. No theme ships CSS or JS.
 
-Built in: `farm`, `kitchen`, `garden` and `bush`, the packs drover shares with cooee, and `terminal` (today's plain
-board, drover's own). The packs' art, build scripts and theme gate (contrast, required sprites) live in the shared repo
-[jirathip-dev/swag](https://github.com/jirathip-dev/swag): change a sprite there. Drover embeds its `legacy-board/`
-folder at the commit `assets/swag/SOURCE` pins, and (#1418) `bush`, written by `scripts/swag-bush.mjs` from the
-`design/bush/` art of the second commit it pins (cooee#22's design, swag#7), each file checked against
-`assets/swag/SHA256SUMS` by the themes test; `scripts/swag.sh <commit> <bush commit>` moves the pins (#928). Your own go in `<config dir>/themes/<name>/` next to fleet.toml; one
-named like a built-in wins, file by file.
+Built in: `farm`, `kitchen`, `garden` and `bush` (#1418), and `terminal` (today's plain board). Drover owns its copy
+of each pack's built files in `assets/packs/<name>/` (#2383; `assets/packs/SOURCE` names where they came from) and
+compiles them in: change a sprite there. Your own go in `<config dir>/themes/<name>/` next to fleet.toml; one named
+like a built-in wins, file by file.
 
 ## Picking one
 
@@ -79,7 +76,7 @@ no scene miniature, no moments, the load as text; its icon is a green `>_` on th
 ## Colour schemes (#244)
 
 A scheme is the board's colours: one JSON file of every colour token the tabs use, so nothing else changes. Built in
-(swag's crate, `swag::schemes()`, #1339): `github-dark` (the board before schemes, colour for colour), `solarized-dark`, `gruvbox`, `nord`,
+(`assets/schemes/`, compiled in; #1339, #2383): `github-dark` (the board before schemes, colour for colour), `solarized-dark`, `gruvbox`, `nord`,
 `dracula`, `paper` (light, for daylight), `farm` (night green and soil, wheat-gold controls, sky-blue links),
 `kitchen` (charcoal tile, copper controls, brass links, warm cream text), and #423's `garden-light` (linen, terracotta
 controls, sage-teal links) and `garden-dark` (moss and walnut, lamp-amber controls), and `farm-light` and `kitchen-light`. Your own go in

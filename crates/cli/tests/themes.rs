@@ -4,12 +4,12 @@ use drover::serve::{act, resolve, validate, Server};
 use serde_json::{json, Value};
 
 const ADDR: &str = "127.0.0.1:7777";
-const FARM: &str = include_str!("../../../assets/swag/farm/theme.json");
-const FARM_SPRITES: &str = include_str!("../../../assets/swag/farm/sprites.svg");
-const KITCHEN: &str = include_str!("../../../assets/swag/kitchen/theme.json");
-const KITCHEN_SCENE: &str = include_str!("../../../assets/swag/kitchen/scene.svg");
-const KITCHEN_SPRITES: &str = include_str!("../../../assets/swag/kitchen/sprites.svg");
-const KITCHEN_ICON: &[u8] = include_bytes!("../../../assets/swag/kitchen/icon-180.png");
+const FARM: &str = include_str!("../../../assets/packs/farm/theme.json");
+const FARM_SPRITES: &str = include_str!("../../../assets/packs/farm/sprites.svg");
+const KITCHEN: &str = include_str!("../../../assets/packs/kitchen/theme.json");
+const KITCHEN_SCENE: &str = include_str!("../../../assets/packs/kitchen/scene.svg");
+const KITCHEN_SPRITES: &str = include_str!("../../../assets/packs/kitchen/sprites.svg");
+const KITCHEN_ICON: &[u8] = include_bytes!("../../../assets/packs/kitchen/icon-180.png");
 const ICON: &[u8] = include_bytes!("../../../assets/icon-180.png");
 const TERMINAL_ICON: &[u8] = include_bytes!("../../../assets/terminal/icon-180.png");
 const ACTS: [&str; 7] = ["impl", "fix", "rev", "update", "idle", "done", "blocked"];
@@ -501,9 +501,9 @@ fn theme_words_are_the_themes_own_and_fall_back_to_plain() {
     );
 }
 
-const GARDEN: &str = include_str!("../../../assets/swag/garden/theme.json");
-const GARDEN_SPRITES: &str = include_str!("../../../assets/swag/garden/sprites.svg");
-const GARDEN_SCENE: &str = include_str!("../../../assets/swag/garden/scene.svg");
+const GARDEN: &str = include_str!("../../../assets/packs/garden/theme.json");
+const GARDEN_SPRITES: &str = include_str!("../../../assets/packs/garden/sprites.svg");
+const GARDEN_SCENE: &str = include_str!("../../../assets/packs/garden/scene.svg");
 
 #[test]
 fn garden_draws_every_stage_and_species_itself() {
@@ -558,7 +558,7 @@ fn garden_draws_every_stage_and_species_itself() {
     assert_eq!(body(&get(&c, &r, "/themes/garden/scene.svg")), GARDEN_SCENE);
     assert_eq!(
         bytes(&c, &r, "/themes/garden/icon-180.png"),
-        include_bytes!("../../../assets/swag/garden/icon-180.png")
+        include_bytes!("../../../assets/packs/garden/icon-180.png")
     );
     assert!(get(&c, &r, "/").contains("h.dataset.theme=m||\"garden\";"));
 }
@@ -617,25 +617,8 @@ fn stages_species_and_a_light_dark_scheme_are_checked() {
 }
 
 #[test]
-fn pinned_packs_load_and_a_custom_theme_overrides_them() {
-    use sha2::Digest;
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/swag");
-    let source = std::fs::read_to_string(dir.join("SOURCE")).unwrap();
-    let pins: Vec<&str> = source.lines().collect();
-    for (line, prefix) in pins.iter().zip([
-        "jirathip-dev/swag legacy-board at ",
-        "jirathip-dev/swag design/bush at ",
-    ]) {
-        let pin = line.strip_prefix(prefix).unwrap();
-        assert!(
-            pin.len() == 40 && pin.bytes().all(|b| b.is_ascii_hexdigit()),
-            "{source}"
-        );
-    }
-    assert_eq!(pins.len(), 2, "{source}");
-    let hex = |b: &[u8]| -> String { sha2::Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect() };
-    let sums = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
-    let pinned: Vec<(&str, &str)> = sums.lines().map(|l| l.split_once("  ").unwrap()).collect();
+fn built_in_packs_load_and_a_custom_theme_overrides_them() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/packs");
     let mut on_disk = vec![];
     for t in ["farm", "kitchen", "garden", "bush"] {
         for e in std::fs::read_dir(dir.join(t)).unwrap() {
@@ -643,15 +626,10 @@ fn pinned_packs_load_and_a_custom_theme_overrides_them() {
         }
     }
     on_disk.sort();
-    assert_eq!(
-        on_disk,
-        pinned.iter().map(|p| p.1).collect::<Vec<_>>(),
-        "every pack file is pinned"
-    );
+    assert_eq!(on_disk.len(), 20, "{on_disk:?}");
     let (c, r) = server(None, &[]);
-    for (sum, path) in &pinned {
+    for path in &on_disk {
         let file = std::fs::read(dir.join(path)).unwrap();
-        assert_eq!(&hex(&file), sum, "{path} is the pinned commit's");
         let served = bytes(&c, &r, &format!("/themes/{path}"));
         if path.ends_with("theme.json") {
             let own = validate(&file).unwrap();
@@ -661,7 +639,7 @@ fn pinned_packs_load_and_a_custom_theme_overrides_them() {
                 "{path}"
             );
         } else {
-            assert_eq!(&hex(&served), sum, "{path} served as pinned");
+            assert!(served == file, "{path} served as built in");
         }
     }
     let (c, r) = server(Some("garden"), &[("garden", "sprites.svg", "<g id=\"mine\"/>")]);
@@ -669,9 +647,9 @@ fn pinned_packs_load_and_a_custom_theme_overrides_them() {
     assert_eq!(body(&get(&c, &r, "/themes/garden/scene.svg")), GARDEN_SCENE);
 }
 
-const BUSH: &str = include_str!("../../../assets/swag/bush/theme.json");
-const BUSH_SPRITES: &str = include_str!("../../../assets/swag/bush/sprites.svg");
-const BUSH_SCENE: &str = include_str!("../../../assets/swag/bush/scene.svg");
+const BUSH: &str = include_str!("../../../assets/packs/bush/theme.json");
+const BUSH_SPRITES: &str = include_str!("../../../assets/packs/bush/sprites.svg");
+const BUSH_SCENE: &str = include_str!("../../../assets/packs/bush/scene.svg");
 
 #[test]
 fn bush_draws_every_role_its_sign_and_farms_ascii_widths() {
@@ -733,7 +711,7 @@ fn bush_draws_every_role_its_sign_and_farms_ascii_widths() {
     assert_eq!(body(&get(&c, &r, "/themes/bush/sprites.svg")), BUSH_SPRITES);
     assert_eq!(
         bytes(&c, &r, "/themes/bush/icon-180.png"),
-        include_bytes!("../../../assets/swag/bush/icon-180.png")
+        include_bytes!("../../../assets/packs/bush/icon-180.png")
     );
     assert_eq!(host_theme(&c, &r)["name"], "bush");
     assert!(get(&c, &r, "/").contains("h.dataset.theme=m||\"bush\";"));

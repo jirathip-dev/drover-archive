@@ -51,6 +51,6 @@ there is no npm package and so no second pin to keep in step.
 ## What /desk does not take from blocks
 
 - No app kind and no island: every /desk screen is made of core kinds.
-- No named scheme or art: the schemes come from swag as today (D1); the drawn themes stay /play's (D6, #1344).
+- No named scheme or art: the schemes are drover's built-in ones as today (D1); the drawn themes stay /play's (D6, #1344).
 - `/play` does not move to blocks' renderer here. That is the old D2 and D3 of blocks' migration plan, which /desk
   now replaces: once the owner retires /play, `web/src/main.ts`, `blocks.ts` and `board.css` are deleted, not migrated.

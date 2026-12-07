@@ -88,3 +88,103 @@ fn approve_and_build(c: &drover::Ctx, r: &RealGit, sh: &FakeShed, sha: &str) {
         "{b}"
     );
 }
+
+#[test]
+fn a_local_fleets_architect_card_opens_drovers_folder_sheet_readme_first_then_the_md_then_the_pngs() {
+    let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let d = tmpdir("architect-local");
+    let (c, w, _sh) = repo(&d);
+    let origin = d.join("origin.git");
+    let toml = std::fs::read_to_string(&c.config).unwrap().replacen(
+        "repo = \"jirathip-dev/sendmeter\"",
+        &format!(
+            "repo = \"jirathip-dev/sendmeter\"\nissue_start = 1\nforge = \"local\"\nlocal_check = \"true\"\nforge_path = \"{}\"",
+            origin.display()
+        ),
+        1,
+    );
+    std::fs::write(&c.config, format!("{toml}{ARCHITECT}")).unwrap();
+    synced(&c);
+    let q = run(
+        &c,
+        &Fake::default(),
+        &["queue", "sendmeter", "add", "12", "--architect"],
+    );
+    assert_eq!(q.0, 0, "{} {:?}", q.1, drover::config::Config::load(&c.config).err());
+    let r = RealGit(fake(&c, HEAD));
+    drive(&c, &r);
+    push(
+        &w,
+        &[
+            ("docs/architecture/meter/adr.md", "# ADR\n\nOne store.\n"),
+            (
+                "docs/architecture/meter/README.md",
+                "# Meter\n\n## Summary\n\nDecision: one store\n",
+            ),
+            ("docs/architecture/meter/flow.png", "png"),
+        ],
+    );
+    drive(&c, &r);
+    let tip = git(&origin, &["rev-parse", "issue-12"]);
+    let link = format!("/screens/designs/sendmeter/12?sha={tip}&dir=docs/architecture/meter");
+    let ask = &kinds(&c, "needs-decision")[0];
+    assert_eq!(ask.str("link"), Some(link.as_str()));
+    let readme = readme_shown(&origin, &tip);
+    for text in [json!(ask.data).to_string(), readme] {
+        assert!(!text.contains("github.com"), "{text}");
+    }
+    folder_sheet_reads_readme_first_then_md_then_pngs(&c, &r, &origin, &tip, &link);
+}
+
+fn folder_sheet_reads_readme_first_then_md_then_pngs(
+    c: &drover::Ctx,
+    r: &RealGit,
+    origin: &Path,
+    tip: &str,
+    link: &str,
+) {
+    let s = Server::new(c, r, Some(ADDR.into())).deferring();
+    let ck = pair(&s, c, "Mozilla/5.0 (iPhone)", c.now);
+    let get = |p: &str| {
+        let res = s.respond(&format!("GET {p} HTTP/1.1\r\nHost: {ADDR}\r\n{ck}\r\n"), c.now);
+        let res = String::from_utf8_lossy(&res).into_owned();
+        res.split_once("\r\n\r\n").unwrap().1.to_string()
+    };
+    let cards = get("/screens/cards");
+    assert!(!cards.contains("github.com"), "{cards}");
+    let cards: Value = serde_json::from_str(&cards).unwrap();
+    let open = by_id(&cards, "folder").unwrap_or_else(|| panic!("{cards}"));
+    assert_eq!(open["tap"], json!({"sheet": link}));
+    let first: Value = serde_json::from_str(&get(link)).unwrap();
+    assert!(by_id(&first, "md-none").is_some(), "git runs off the request: {first}");
+    for _ in 0..2 {
+        s.refresh(c.now);
+        get(link);
+    }
+    let sheet: Value = serde_json::from_str(&get(link)).unwrap();
+    let parts: Vec<(&Value, &Value)> = sheet["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| (&b["header"], &b["blocks"][0]["markdown"]))
+        .collect();
+    assert_eq!(
+        parts[..2],
+        [
+            (
+                &json!("docs/architecture/meter/README.md"),
+                &json!(readme_shown(origin, tip))
+            ),
+            (&json!("docs/architecture/meter/adr.md"), &json!("# ADR\n\nOne store."))
+        ],
+        "{sheet}"
+    );
+    let img = by_id(&sheet, "png-list").unwrap_or_else(|| panic!("{sheet}"));
+    assert_eq!(img["items"][0]["src"], "/design/sendmeter/12/0/q1");
+    assert_eq!(get("/design/sendmeter/12/0/q1"), "png");
+    assert!(!sheet.to_string().contains("github.com"), "{sheet}");
+}
+
+fn readme_shown(origin: &Path, tip: &str) -> String {
+    git(origin, &["show", &format!("{tip}:docs/architecture/meter/README.md")])
+}

@@ -97,6 +97,13 @@ fn client_read(ctx: &Ctx, head: &str, x: &str, f: &BTreeMap<String, String>) -> 
 }
 
 impl Server<'_> {
+    fn plain_read(&self, ctx: &Ctx, r: &str) -> Res {
+        match r {
+            "load" => out("200 OK", &self.load(ctx)),
+            _ => out("200 OK", &self.health(ctx)),
+        }
+    }
+
     pub(super) fn api(
         &self,
         ctx: &Ctx,
@@ -147,7 +154,7 @@ impl Server<'_> {
                 |e| reply("500 Internal Server Error", "ERROR", shown(&e)),
                 |s| out("200 OK", &s),
             ),
-            ("GET", Some("health")) => out("200 OK", &self.health(ctx)),
+            ("GET", Some(r @ ("health" | "load"))) => self.plain_read(ctx, r),
             ("GET", Some("config" | "shed")) if !paired => {
                 reply("401 Unauthorized", "UNPAIRED", "pair this device first")
             }
@@ -161,13 +168,7 @@ impl Server<'_> {
             ("GET", Some("config")) => crate::propose::view(ctx).map_or_else(|e| done(Err(e)), |v| out("200 OK", &v)),
             ("GET", Some("host")) => out("200 OK", &vendors(ctx, roots(ctx, self.host_tab(ctx)))),
             ("GET", Some("queue")) => out("200 OK", &marked(ctx, self.queue_tab(ctx))),
-            ("GET", Some(x)) if x.starts_with("issue/") => {
-                let (fleet, n) = x[6..].split_once('/').unwrap_or_default();
-                n.parse().map_or_else(
-                    |_| reply("404 Not Found", "NOT_FOUND", "issue/<fleet>/<n>"),
-                    |n| out("200 OK", &issue(ctx, fleet, n)),
-                )
-            }
+            ("GET", Some(x)) if x.starts_with("issue/") => self.issue_api(ctx, &x[6..]),
             ("GET", Some("lessons")) => out("200 OK", &lessons(ctx)),
             ("GET", Some(x)) if x.starts_with("lessons/") && x.ends_with("/digest") => {
                 let (fleet, days) = (
@@ -783,6 +784,25 @@ fn issue(ctx: &Ctx, fleet: &str, n: u64) -> IssueView {
         pending: (working(&ctx.state).ok())
             .and_then(|w| crate::pending::of(&w, fleet, n))
             .map(start),
+        sheet: None,
+        pr: None,
+    }
+}
+
+impl Server<'_> {
+    fn issue_api(&self, ctx: &Ctx, at: &str) -> Res {
+        let Some((fleet, n)) = at.split_once('/').and_then(|(f, n)| Some((f, n.parse().ok()?))) else {
+            return reply("404 Not Found", "NOT_FOUND", "issue/<fleet>/<n>");
+        };
+        let cfg = Config::kept(ctx).ok();
+        let fc = cfg.as_ref().and_then(|c| c.fleet.get(fleet));
+        let pr = gh::cached_pr(ctx, fleet, n).at("number").as_u64();
+        let view = IssueView {
+            sheet: fc.and_then(|f| super::screens::issue_data(ctx, f, n)),
+            pr: pr.and_then(|p| self.pr_sheet(ctx, fc?, p)),
+            ..issue(ctx, fleet, n)
+        };
+        out("200 OK", &view)
     }
 }
 
@@ -941,6 +961,7 @@ pub(super) fn ask(a: &Event) -> Ask {
         options: serde_json::from_value(a.val("options").clone()).unwrap_or_default(),
         recommend: a.val("recommend").as_u64(),
         ts: a.ts,
+        link: a.str("link").filter(|l| l.starts_with("/screens/")).map(Into::into),
     }
 }
 

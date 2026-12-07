@@ -53,12 +53,12 @@ pub trait Runner: Sync {
     }
     fn attached(&self, prog: &str, args: &[String]) -> Result<i32> {
         use std::os::unix::process::ExitStatusExt;
-        let st = here(&mut Command::new(prog)).args(args).status()?;
+        let st = here(prog).args(args).status()?;
         Ok(st.code().or(st.signal().map(|s| 128 + s)).unwrap_or(1))
     }
     fn attached_until(&self, prog: &str, args: &[String], limit: Duration, stop: &dyn Fn() -> bool) -> Result<i32> {
         use std::os::unix::process::{CommandExt, ExitStatusExt};
-        let start = || Ok(here(&mut Command::new(prog)).args(args).process_group(0).spawn()?);
+        let start = || Ok(here(prog).args(args).process_group(0).spawn()?);
         match settle_until(None, (limit, self.limits().poll_millis), stop, start)? {
             Ended::Exited(st) => Ok(st.code().or(st.signal().map(|s| 128 + s)).unwrap_or(1)),
             Ended::TimedOut | Ended::Busy => Ok(124),
@@ -150,11 +150,29 @@ pub fn inherited() -> Vec<std::net::TcpListener> {
     drover_sys::adopt_listeners(fds)
 }
 
-fn here(c: &mut Command) -> &mut Command {
+fn here(prog: &str) -> Command {
+    use std::os::unix::process::CommandExt;
+    let path = system_path();
+    let mut c = Command::new(resolve(prog, &path));
+    c.arg0(prog);
     if !std::env::current_dir().is_ok_and(|d| d.is_dir()) {
         c.current_dir("/");
     }
-    c.env("PATH", system_path())
+    c.env("PATH", path);
+    c
+}
+
+fn resolve(prog: &str, path: &std::ffi::OsStr) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    if prog.contains('/') {
+        return prog.into();
+    }
+    let runs = |p: &std::path::Path| {
+        p.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    let found = std::env::split_paths(path).map(|d| d.join(prog)).find(|p| runs(p));
+    found.unwrap_or_else(|| prog.into())
 }
 
 fn system_path() -> std::ffi::OsString {
@@ -320,9 +338,8 @@ impl Runner for Bounded {
 
 fn detach(exe: &str, args: &[String], log: &std::path::Path) -> Result<u32> {
     let log = std::fs::File::options().create(true).append(true).open(log)?;
-    let mut c = Command::new(exe);
-    here(&mut c)
-        .args(args)
+    let mut c = here(exe);
+    c.args(args)
         .stdin(std::process::Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log);
@@ -371,7 +388,7 @@ impl Drop for Fed {
 impl Real {
     fn pipe(prog: &str, args: &[String]) -> Result<Duplex> {
         use std::process::Stdio;
-        let mut c = here(&mut Command::new(prog))
+        let mut c = here(prog)
             .args(plain(prog, args))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -383,7 +400,7 @@ impl Real {
     fn stream(prog: &str, args: &[String], input: &str) -> Result<Box<dyn std::io::Read + Send>> {
         use std::io::Write;
         use std::process::Stdio;
-        let mut c = here(&mut Command::new(prog))
+        let mut c = here(prog)
             .args(plain(prog, args))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -434,7 +451,7 @@ fn within(l: &Limits, prog: &str, args: &[String], input: &[u8], limit: Duration
     let end = crate::clock::instant() + limit;
     let start = || {
         use std::os::unix::process::CommandExt;
-        let mut c = here(&mut Command::new(prog))
+        let mut c = here(prog)
             .args(args)
             .envs(until.env)
             .process_group(0)

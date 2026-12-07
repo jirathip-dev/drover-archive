@@ -190,9 +190,8 @@ pub(crate) fn log(ctx: &Ctx, fleet: &str, kind: &str, mut d: Value) -> Result<()
 
 pub(crate) fn link(r: &dyn Runner, f: &crate::config::Fleet, why: &str, evidence: &str) -> Result<String> {
     let e = evidence.trim();
-    let base = format!("https://github.com/{}", f.repo);
-    if let Some(n) = e.strip_prefix('#').filter(|n| n.parse::<u64>().is_ok()) {
-        return Ok(format!("{base}/issues/{n}"));
+    if let Some(n) = e.strip_prefix('#').and_then(|n| n.parse().ok()) {
+        return Ok(crate::links::issue(f, n).text().into());
     }
     if e.starts_with("https://") && !e.contains(char::is_whitespace) {
         return Ok(e.into());
@@ -205,7 +204,7 @@ pub(crate) fn link(r: &dyn Runner, f: &crate::config::Fleet, why: &str, evidence
     let on = format!("origin/{}", f.integration);
     let a = argv(&["-C", &local, "merge-base", "--is-ancestor", e, &on]);
     if r.run("git", &a).is_ok_and(|o| o.code == 0) {
-        Ok(format!("{base}/commit/{e}"))
+        Ok(crate::links::commit(f, e))
     } else {
         refused(
             "NOT_ON_INTEGRATION",

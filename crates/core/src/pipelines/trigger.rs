@@ -68,7 +68,10 @@ fn queue_on(
 
 fn supersede(ctx: &Ctx, (r, home): (&dyn Runner, Option<&Path>), by: u64, c: Coalesce) -> Result<()> {
     let me = crate::db::host();
-    for old in runs::supersede(ctx, by, c == Coalesce::Running)? {
+    for (old, skipped) in runs::supersede(ctx, by, c == Coalesce::Running)? {
+        for s in &skipped {
+            super::run::skipped(&old, s, "superseded")?;
+        }
         if old.state == "running" && old.pid != 0 && old.host.as_deref() == Some(&me) {
             r.run("kill", &argv(&["-TERM", "--", &format!("-{}", old.pid)])).ok();
         }

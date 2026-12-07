@@ -1,5 +1,5 @@
 use super::area::{Answer, Area, Built, Call, Req};
-use super::parts::{ask_choice, ask_outcome, card_of, cut, iso, option, recommended, rows_list, state, LINE, Q};
+use super::parts::{ask_choice, ask_outcome, card_of, cut, iso, link, option, recommended, rows_list, state, LINE, Q};
 use crate::serve::kit::{confirm, fields, plain, sheet, titled, Kind};
 use crate::serve::{working, Config, Ctx, Event, NeedAsk, NeedIssue, Result, Server};
 use anyhow::Context;
@@ -121,6 +121,17 @@ fn ask_card(now: u64, mins: u64, a: &NeedAsk) -> k::Card {
                 .id(format!("pngs-{}", q.id))
                 .block(),
         );
+    }
+    if let Some(l) = &q.link {
+        let what = if a.pngs.is_empty() {
+            "open the folder"
+        } else {
+            "open the design folder"
+        };
+        blocks.push(rows_list(
+            &format!("link-{}", q.id),
+            vec![link("folder", what, sheet(l.as_str())).block()],
+        ));
     }
     blocks.push(c.block());
     let kind = match (design, routine) {

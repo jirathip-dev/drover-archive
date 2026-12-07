@@ -1,4 +1,6 @@
 mod common;
+#[path = "hosts_screen/load.rs"]
+mod load;
 use common::*;
 use drover::events::{append, read, Event};
 use drover::serve::Server;
@@ -52,7 +54,13 @@ fn post(s: &Server, ck: &str, action: &str, values: &Value) -> (u16, Value) {
 }
 
 fn swipe(v: &Value, host: &str) -> Vec<(String, Value)> {
-    let rows = &v["blocks"][0]["blocks"][0]["rows"];
+    let sec = v["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["id"] == "hosts-sec")
+        .unwrap();
+    let rows = &sec["blocks"][0]["rows"];
     let row = rows.as_array().unwrap().iter().find(|r| r["title"] == host);
     let row = row.unwrap_or_else(|| panic!("no {host} row: {v}"));
     let all = row["swipe"].as_array().unwrap().iter();
@@ -82,7 +90,7 @@ fn the_hosts_sheet_lists_main_first_then_a_to_z_with_state_and_lanes() {
     );
     let page =
         String::from_utf8_lossy(&s.respond(&format!("GET / HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"), NOW)).into_owned();
-    assert!(page.contains(r#""label":"Hosts""#), "[⚙] lists Hosts: {page}");
+    assert!(page.contains(r#""label":"Load""#), "[⚙] lists Load: {page}");
 }
 
 #[test]

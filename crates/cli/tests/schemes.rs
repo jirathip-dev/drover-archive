@@ -4,7 +4,7 @@ use drover::serve::Server;
 use serde_json::{json, Value};
 
 const ADDR: &str = "127.0.0.1:7777";
-const SWAG: [&str; 14] = [
+const BUILT: [&str; 14] = [
     "bush-dark",
     "bush-light",
     "dracula",
@@ -72,10 +72,10 @@ fn sd(page: &str) -> Value {
 }
 
 #[test]
-fn every_swag_scheme_is_served_and_none_is_refused() {
+fn every_built_scheme_is_served_and_none_is_refused() {
     let (p, h) = served(None, &[]);
     let names: Vec<String> = sd(&p)["s"].as_object().unwrap().keys().cloned().collect();
-    assert_eq!(names, SWAG);
+    assert_eq!(names, BUILT);
     assert_eq!(h["schemes"], json!([]));
 }
 
@@ -113,11 +113,11 @@ fn an_owner_scheme_that_fails_the_gate_is_refused_on_load_with_the_reason_in_hea
     ];
     let (p, h) = served(None, &own);
     let names: Vec<String> = sd(&p)["s"].as_object().unwrap().keys().cloned().collect();
-    assert_eq!(names, SWAG, "no refused scheme is served");
+    assert_eq!(names, BUILT, "no refused scheme is served");
     assert_ne!(
         sd(&p)["s"]["nord"]["tokens"]["--fg"],
         json!("#5b2a2a"),
-        "a refused own nord keeps swag's"
+        "a refused own nord keeps the built one"
     );
     let why: Vec<&str> = h["schemes"]
         .as_array()
@@ -164,7 +164,7 @@ fn parity_11_a_user_scheme_is_served_and_overrides_a_built_in() {
     let names: Vec<&String> = s.as_object().unwrap().keys().collect();
     assert_eq!(
         names.len(),
-        SWAG.len() + 1,
+        BUILT.len() + 1,
         "{names:?}: a.b and notes.txt are not schemes"
     );
     let first = json!(&p[p.find("<style id=sch>").unwrap() + 14..p.find("</style>").unwrap()]);

@@ -23,7 +23,7 @@ removes both. The page's own Host check and a paired device work. Beside `/api/v
   issue number), no duplicate and no gap. The page fetches it when scrolled within a screen of the end and appends the rows
   in place. An Events stream keeps the window it opened with (`to=<cursor>`): a delta adds rows on top or changes loaded
   ones, never drops one.
-- #926: `GET /screens/lanes`, the Lanes chip (#2324: its first line says it lists live agents only; an issue past review shows on the Board): each live lane grouped waiting (blocked), working, asleep (idle), done, parked, dead, with its figure
+- #926: `GET /screens/lanes`, the Lanes chip (#2324: its first line says it lists live agents only; an issue past review shows on the Board): #2312: each lane grouped by what its issue is doing, from the waiting rows `drover waiting --flow` reads: working (shed says its pane is busy), gates (its PR's checks run), drive next (drive's next step is due), held (a cap, a serial group, the host, a paused fleet's issue with no pane, a blocker or `turn waiting`), owner (an open ask or needs-human), stuck (nothing drives it, its lane gone, a missed promise) and idle pane (a pane of no in-flight issue, a paused fleet's or an issue's older lane); each in-flight issue's main lane shows once (its log-only lane when the pane is gone), so the counts add up to the in-flight issues plus the idle panes; each row with its figure
   (`coat`, `state`), fleet and issue, role, host, now-line and age, and for a paired device the read-only `other in
   shed` section; a lane row (and a Queue row's live lane) opens `GET /screens/lanes/<agent>` (a paired device or the
   plugin token only), the lane sheet: #2131 a `head` card (the lane's name, Stop/Kill/Clean or Close pane for an Others agent, and
@@ -38,10 +38,27 @@ removes both. The page's own Host check and a paired device work. Beside `/api/v
   action runs the board's `act` (the CLI verb, `confirm`ed), logged `act` with `device: cooee`;
   #1378: Kill and Clean run `act`'s dry run first and answer a sheet whose button's `confirm.message` is its line (what
   goes to `wip/`, or Clean's reasons); that button sends `confirm: "1"`; a refused dry run (UNSAFE_CLEAN) shows its line, no button;
+- #2516: `GET /screens/hosts` is the **Load** sheet: `/api/v1/load` drawn as an answer card (the one limit now; a
+  `stale` card past 2 min, "Reading the host…" before the first read), per-host `stat` tiles (load, CPU idle, memory,
+  heavy slots, disk; amber within 25 % of admission's floor, red under it) with the last hour as sparklines, or a `chart`
+  line with its "No history" state, then holders (red past its time limit; a lane's row opens the lane), waiters in line
+  order, held starts grouped by code, and CPU by owner as `steps` bars, above the rows below.
+- #2311: drover's own issue, PR and design sheets. One helper (`crates/core/src/links.rs`) decides where an issue, PR,
+  checks or design link goes: a `github` tracker or forge keeps GitHub's page, a `local` one opens these sheets, and its
+  text (digest, triage and brief lines) says `<fleet>#N`; no screen builds a GitHub url for a local fleet. The issue
+  sheet's `issue #N`, `PR #N` and `checks` links, the lane sheet's issue and PR rows (`head-links`) and an event's PR
+  tap use it. `GET /screens/issues/<fleet>/<n>`: the local tracker's issue: state, labels, the spec (its `<details>`
+  old text a folded card), comments, then the queue sheet's status, asks, lanes and history. `GET
+  /screens/prs/<fleet>/<n>`: the local forge's PR: state, base ← head and its sha, body, the `gates` check at the
+  head (state, duration, log tail; `/check/<fleet>/<sha>/log.txt` the full log, `/check/<fleet>/<sha>/<path>` a kept
+  file such as `ui-390/` screenshots, both for a paired device), the head's `drover/review`, `drover/verify` and
+  `drover/override` statuses with the verdict.md each records, and the commits. `GET
+  /screens/designs/<fleet>/<n>?sha=<sha>&dir=<folder>`, which a local forge's design or ADR review card opens: the
+  folder's README first, each other `.md` rendered, then the review's PNGs, read from the forge off the request;
 - #1091: `GET /screens/hosts`, the page's Hosts sheet (a [⚙] row, not cooee's): one row per host, main first, then
   A→Z, with its kind, on/off and live lane count; a remote host's [Off]/[On] runs `host` (`host-off`/`host-on`) and
   the main host's [Reap N], shown while leftovers exist, runs `reap`, each confirmed; #1378: a fleet disk section shows
-  the worktree total (drive's last walk) against `worktree_budget_gb` and the orphan folders, [Remove N] running `orphans`. No gauges or charts (Beacon's).
+  the worktree total (drive's last walk) against `worktree_budget_gb` and the orphan folders, [Remove N] running `orphans`. 
   #1313: the leftover count is read off the request (the host sampler, `refresh`; never by a host action);
 - #1305: `GET /screens/scene` (and its `/stream`), the page's Scene (page-only; the header's `[scene]` swaps the whole
   page between the screens and Scene, kept per phone): one `scene` block with `weather`
@@ -49,9 +66,9 @@ removes both. The page's own Host check and a paired device work. Beside `/api/v
   `line`), #1415 `load` (calm, busy or held: a `sign` theme's needle) and `repos`, each a fleet (then `others`) with its
   queued issues at the gate (`blocked_by`) and its lanes in bands (`working`, `idle`, `done`, `blocked/dead`) as rows
   with `figure` (`state`, `act`, `coat`), `tone`, `value` (age), `host` and `needs`. The page draws the old Herd
-  (#37, #71, #292): the ranch strip (the theme's `scene.svg`, the pinned swag pack, a `<config
-  dir>/themes/<name>/scene.svg` overriding it; farm, with none, gets the drawn ranch), the farm sprites from the pinned
-  swag pack, one page per repo ([‹] [›], the dots, ←/→, a wheel or a drag), the repo's needs-you cards from
+  (#37, #71, #292): the ranch strip (the theme's `scene.svg`, the built-in pack, a `<config
+  dir>/themes/<name>/scene.svg` overriding it; farm, with none, gets the drawn ranch), the farm sprites from the built-in
+  pack, one page per repo ([‹] [›], the dots, ←/→, a wheel or a drag), the repo's needs-you cards from
   `/screens/cards`, and `[A]`/`[☀]`/`[☾]` in the header (Auto: night before 07:00 and from 19:00, phone clock);
 - `GET /screens/<x>` answers from the hub (#1372, `serve/hub.rs`): each screen is built once per change for every
   reader, and only when a signal it depends on moved (the log, the snapshot, a background read, the config, the gh

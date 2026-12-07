@@ -66,15 +66,12 @@ fn get(c: &drover::Ctx, r: &Fake, path: &str) -> Value {
     serde_json::from_str(res.split_once("\r\n\r\n").unwrap().1).unwrap()
 }
 
-fn find<'a>(v: &'a Value, id: &str) -> Option<&'a Value> {
-    if v.get("id").and_then(Value::as_str) == Some(id) {
-        return Some(v);
-    }
-    match v {
-        Value::Object(m) => m.values().find_map(|x| find(x, id)),
-        Value::Array(a) => a.iter().find_map(|x| find(x, id)),
-        _ => None,
-    }
+fn opened(c: &drover::Ctx, r: &Fake) -> Value {
+    get(
+        c,
+        r,
+        "/screens/queue?fold=open-sendmeter-24,done-sendmeter-24,open-sendmeter-25",
+    )
 }
 
 fn landed(c: &drover::Ctx) -> usize {
@@ -109,11 +106,11 @@ fn an_epic_of_three_shows_two_of_three_and_the_third_merge_closes_the_parent_onc
         w.contains("epic sendmeter #24 Payments API v2 · 2/3 merged · 1 queued · open #13"),
         "{w}"
     );
-    let q = get(&c, &r, "/screens/queue");
-    let head = find(&q, "epic-sendmeter-24").unwrap_or_else(|| panic!("no epic head in {q}"));
+    let q = opened(&c, &r);
+    let head = by_id(&q, "epic-sendmeter-24").unwrap_or_else(|| panic!("no epic head in {q}"));
     assert_eq!(head["badge"]["text"], "2/3 merged");
-    assert_eq!(find(&q, "ep-sendmeter-11").unwrap()["subtitle"], "merged · PR #31");
-    assert_eq!(find(&q, "epics-sendmeter").unwrap()["header"], "epics (1)");
+    assert_eq!(by_id(&q, "ep-sendmeter-11").unwrap()["subtitle"], "merged · PR #31");
+    assert!(by_id(by_id(&q, "queued-sendmeter").unwrap(), "epic-sendmeter-24").is_some());
     let cards = get(&c, &r, "/api/v1/queue");
     assert_eq!(cards["fleets"][0]["epics"][0]["children"][0]["is"], "merged", "{cards}");
     assert_eq!(landed(&c), 0);
@@ -141,7 +138,7 @@ fn an_epic_of_three_shows_two_of_three_and_the_third_merge_closes_the_parent_onc
     assert_eq!(rows[0]["text"], "sendmeter #24 Payments API v2 landed: 3 issues");
     let st = fold(&read(&c.state).unwrap());
     assert_eq!(st[&("sendmeter".to_string(), 24)].state, "merged");
-    assert!(find(&get(&c, &r, "/screens/queue"), "epic-sendmeter-24").is_none());
+    assert!(by_id(&get(&c, &r, "/screens/queue"), "epic-sendmeter-24").is_none());
 
     run(&c, &r, &["drive", "sendmeter"]);
     assert_eq!(
@@ -196,8 +193,8 @@ fn a_dropped_child_shows_as_dropped_and_leaves_the_count() {
         e.line(),
         "epic sendmeter #24 Payments API v2 · 1/2 merged · 1 not queued · 1 dropped · open #12 (#13 dropped)"
     );
-    let q = get(&c, &r, "/screens/queue");
-    let x = find(&q, "ep-sendmeter-13").unwrap();
+    let q = opened(&c, &r);
+    let x = by_id(&q, "ep-sendmeter-13").unwrap();
     assert_eq!(
         (&x["badge"]["text"], &x["subtitle"]),
         (&json!("dropped"), &json!("closed unmerged · not counted"))
@@ -231,4 +228,282 @@ fn epic_add_refuses_a_bad_parent_a_taken_child_and_an_epic_with_nothing_open() {
     assert!(exit == 3 && out.contains("REFUSED EPIC_DONE"), "{out}");
     let epics = read(&c.state).unwrap().iter().filter(|e| e.kind == "epic").count();
     assert_eq!(epics, 1, "only the first add is logged");
+}
+
+fn order(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::Object(m) => {
+            if let Some(id) = m.get("id").and_then(Value::as_str) {
+                if ["q-sendmeter-", "epic-sendmeter-", "ep-sendmeter-"]
+                    .iter()
+                    .any(|p| id.starts_with(p))
+                {
+                    out.push(id.to_string());
+                }
+            }
+            m.values().for_each(|x| order(x, out));
+        }
+        Value::Array(a) => a.iter().for_each(|x| order(x, out)),
+        _ => {}
+    }
+}
+
+fn shown(c: &drover::Ctx, r: &Fake) -> Vec<String> {
+    let mut out = vec![];
+    order(&opened(c, r), &mut out);
+    out
+}
+
+#[test]
+fn the_queue_screen_puts_each_epic_at_its_first_queued_childs_place_and_follows_a_queue_mv() {
+    let c = board("epic-order");
+    let r = fake();
+    for (p, kids) in [(24, json!([11, 13])), (25, json!([12]))] {
+        let d = json!({"op": "add", "parent": p, "issues": kids, "title": format!("Epic {p}")});
+        append(&c.state, &Event::new(5, "sendmeter", None, "epic", d)).unwrap();
+    }
+    for n in ["30", "13", "12", "11"] {
+        let (exit, out) = run(&c, &r, &["queue", "sendmeter", "add", n]);
+        assert_eq!(exit, 0, "{out}");
+    }
+    let ids = |v: &[&str]| v.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert_eq!(
+        shown(&c, &r),
+        ids(&[
+            "q-sendmeter-30",
+            "epic-sendmeter-24",
+            "ep-sendmeter-13",
+            "ep-sendmeter-11",
+            "epic-sendmeter-25",
+            "ep-sendmeter-12"
+        ])
+    );
+    let (exit, out) = run(&c, &r, &["queue", "sendmeter", "mv", "--top", "12"]);
+    assert_eq!(exit, 0, "{out}");
+    let (exit, out) = run(&c, &r, &["queue", "sendmeter", "mv", "--top", "11"]);
+    assert_eq!(exit, 0, "{out}");
+    assert_eq!(
+        shown(&c, &r),
+        ids(&[
+            "epic-sendmeter-24",
+            "ep-sendmeter-11",
+            "ep-sendmeter-13",
+            "epic-sendmeter-25",
+            "ep-sendmeter-12",
+            "q-sendmeter-30"
+        ])
+    );
+}
+
+#[test]
+fn an_epic_and_a_merged_child_with_no_timestamp_show_no_age() {
+    let c = board("epic-no-age");
+    let r = fake();
+    let d = json!({"op": "add", "parent": 24, "issues": [11, 13], "title": "Payments API v2"});
+    append(&c.state, &Event::new(0, "sendmeter", None, "epic", d)).unwrap();
+    append(
+        &c.state,
+        &Event::new(0, "sendmeter", Some(11), "merged", json!({"pr": 31})),
+    )
+    .unwrap();
+    let (exit, out) = run(&c, &r, &["queue", "sendmeter", "add", "13"]);
+    assert_eq!(exit, 0, "{out}");
+    let q = opened(&c, &r);
+    let head = by_id(&q, "epic-sendmeter-24").unwrap_or_else(|| panic!("no epic head in {q}"));
+    assert_eq!(head["value"], "—", "{head}");
+    let kid = by_id(&q, "ep-sendmeter-11").unwrap_or_else(|| panic!("no merged child in {q}"));
+    assert_eq!(kid["subtitle"], "merged · PR #31", "{kid}");
+    assert_eq!(kid["value"], "—", "{kid}");
+}
+
+fn status_of(c: &drover::Ctx, r: &Fake, n: u64) -> String {
+    let (_, out) = run(c, r, &["status", "sendmeter"]);
+    let tag = format!("#{n} ");
+    out.lines()
+        .find(|l| l.contains(&tag))
+        .unwrap_or_else(|| panic!("no #{n} in {out}"))
+        .to_string()
+}
+
+fn child_state(c: &drover::Ctx, r: &Fake, n: u64) -> (Value, Value, String) {
+    let q = opened(c, r);
+    let row = by_id(&q, &format!("ep-sendmeter-{n}")).unwrap_or_else(|| panic!("no #{n} in {q}"));
+    let cards = get(c, r, "/api/v1/queue");
+    let kids = cards["fleets"][0]["epics"][0]["children"].as_array().unwrap().clone();
+    let api = kids
+        .into_iter()
+        .find(|k| k["issue"] == n)
+        .unwrap_or_else(|| panic!("{cards}"));
+    (row["subtitle"].clone(), api["state"].clone(), status_of(c, r, n))
+}
+
+#[test]
+fn an_epic_child_taken_off_the_queue_shows_not_queued_and_queued_again_shows_queued() {
+    let c = board("epic-off-queue");
+    let r = fake();
+    assert_eq!(run(&c, &r, &["epic", "sendmeter", "24", "add", "11", "12"]).0, 0);
+    assert_eq!(run(&c, &r, &["queue", "sendmeter", "add", "12"]).0, 0);
+    append(
+        &c.state,
+        &Event::new(5, "sendmeter", Some(12), "design-approved", json!({})),
+    )
+    .unwrap();
+    assert!(status_of(&c, &r, 12).contains(" queued "), "{}", status_of(&c, &r, 12));
+
+    assert_eq!(run(&c, &r, &["queue", "sendmeter", "rm", "12"]).0, 0);
+    let (sub, api, status) = child_state(&c, &r, 12);
+    assert_eq!((sub, api), (json!("not queued"), json!("not queued")));
+    assert!(status.contains("not queued"), "{status}");
+    let (_, w) = run(&c, &r, &["waiting", "sendmeter"]);
+    assert!(w.contains("· 2 not queued ·"), "{w}");
+
+    assert_eq!(run(&c, &r, &["queue", "sendmeter", "add", "12"]).0, 0);
+    let (_, api, status) = child_state(&c, &r, 12);
+    assert_eq!(api, json!("queued"));
+    assert!(
+        status.contains(" queued ") && !status.contains("not queued"),
+        "{status}"
+    );
+}
+
+#[test]
+fn an_issue_retitled_through_drover_shows_its_new_title_on_the_epic_rows() {
+    let c = board("epic-retitle");
+    let r = fake().reply("gh issue edit", "");
+    assert_eq!(run(&c, &r, &["epic", "sendmeter", "24", "add", "11"]).0, 0);
+    let q = opened(&c, &r);
+    assert_eq!(by_id(&q, "ep-sendmeter-11").unwrap()["title"], "#11 Refunds endpoint");
+    for (n, t) in [("11", "Refunds endpoint v2"), ("24", "Payments API v3")] {
+        let (exit, out) = run(&c, &r, &["issue", "edit", "sendmeter", n, "--title", t]);
+        assert_eq!(exit, 0, "{out}");
+    }
+    let q = opened(&c, &r);
+    assert_eq!(
+        by_id(&q, "ep-sendmeter-11").unwrap()["title"],
+        "#11 Refunds endpoint v2"
+    );
+    assert_eq!(by_id(&q, "epic-sendmeter-24").unwrap()["title"], "#24 Payments API v3");
+}
+
+fn tap(v: &Value, id: &str) -> String {
+    let row = by_id(v, id).unwrap_or_else(|| panic!("no {id} in {v}"));
+    row["tap"]["open"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{row}"))
+        .to_string()
+}
+
+fn ids(v: &Value) -> Vec<String> {
+    let mut out = vec![];
+    order(v, &mut out);
+    out
+}
+
+fn epic(c: &drover::Ctx, p: u64, kids: &[u64]) {
+    let d = json!({"op": "add", "parent": p, "issues": kids, "title": format!("Epic {p}")});
+    append(&c.state, &Event::new(5, "sendmeter", None, "epic", d)).unwrap();
+}
+
+#[test]
+fn a_queued_only_epic_starts_folded_and_one_with_a_live_child_starts_open() {
+    let c = board("epic-fold-default");
+    let r = fake();
+    epic(&c, 24, &[11, 13]);
+    epic(&c, 25, &[12]);
+    for n in ["11", "13", "12"] {
+        assert_eq!(run(&c, &r, &["queue", "sendmeter", "add", n]).0, 0);
+    }
+    let spawn = json!({"role": "impl", "agent": "sendmeter-impl-12", "branch": "issue-12"});
+    append(&c.state, &Event::new(10, "sendmeter", Some(12), "spawn", spawn)).unwrap();
+    let q = get(&c, &r, "/screens/queue");
+    assert_eq!(
+        ids(&q),
+        [
+            "q-sendmeter-12",
+            "epic-sendmeter-24",
+            "epic-sendmeter-25",
+            "ep-sendmeter-12"
+        ],
+        "{q}"
+    );
+    let head = by_id(&q, "epic-sendmeter-24").unwrap();
+    assert_eq!(head["badge"]["text"], "0/2 merged");
+    assert_eq!(
+        by_id(&q, "epic-fold-sendmeter-24").unwrap()["title"],
+        "▸ 2 children of #24"
+    );
+    assert_eq!(
+        by_id(&q, "epic-fold-sendmeter-25").unwrap()["title"],
+        "▾ fold #25's children"
+    );
+}
+
+#[test]
+fn opening_an_epic_shows_its_children_folding_hides_them_and_the_choice_survives_a_refresh() {
+    let c = board("epic-fold-toggle");
+    let r = fake();
+    epic(&c, 24, &[11, 13]);
+    for n in ["11", "13"] {
+        assert_eq!(run(&c, &r, &["queue", "sendmeter", "add", n]).0, 0);
+    }
+    let q = get(&c, &r, "/screens/queue");
+    let open = tap(&q, "epic-sendmeter-24");
+    assert_eq!(open, tap(&q, "epic-fold-sendmeter-24"));
+    assert_eq!(open, "/screens/queue?fold=open-sendmeter-24");
+    let q = get(&c, &r, &open);
+    assert_eq!(ids(&q), ["epic-sendmeter-24", "ep-sendmeter-11", "ep-sendmeter-13"]);
+    assert_eq!(ids(&get(&c, &r, &open)), ids(&q), "a refresh keeps it open");
+    let fold = tap(&q, "epic-fold-sendmeter-24");
+    let q = get(&c, &r, &fold);
+    assert_eq!(ids(&q), ["epic-sendmeter-24"]);
+    assert_eq!(
+        ids(&get(&c, &r, &fold)),
+        ["epic-sendmeter-24"],
+        "a refresh keeps it folded"
+    );
+    assert_eq!(ids(&get(&c, &r, &tap(&q, "epic-sendmeter-24"))).len(), 3);
+}
+
+#[test]
+fn an_open_epic_hides_merged_children_behind_one_merged_line_that_lists_them() {
+    let c = board("epic-fold-merged");
+    let r = fake();
+    epic(&c, 24, &[11, 12, 13]);
+    assert_eq!(run(&c, &r, &["queue", "sendmeter", "add", "13"]).0, 0);
+    merge(&c, &r, 11);
+    merge(&c, &r, 12);
+    let q = get(&c, &r, "/screens/queue?fold=open-sendmeter-24");
+    assert_eq!(ids(&q), ["epic-sendmeter-24", "ep-sendmeter-13"], "{q}");
+    assert_eq!(by_id(&q, "epic-sendmeter-24").unwrap()["badge"]["text"], "2/3 merged");
+    assert_eq!(by_id(&q, "epic-done-sendmeter-24").unwrap()["title"], "✓ 2 merged");
+    let q = get(&c, &r, &tap(&q, "epic-done-sendmeter-24"));
+    assert_eq!(
+        ids(&q),
+        [
+            "epic-sendmeter-24",
+            "ep-sendmeter-13",
+            "ep-sendmeter-11",
+            "ep-sendmeter-12"
+        ]
+    );
+    assert_eq!(
+        ids(&get(&c, &r, &tap(&q, "epic-done-sendmeter-24"))),
+        ["epic-sendmeter-24", "ep-sendmeter-13"]
+    );
+}
+
+#[test]
+fn eleven_folded_epics_show_only_their_headers_and_the_loose_queue_rows() {
+    let c = board("epic-fold-eleven");
+    let r = fake();
+    for p in 0..11 {
+        epic(&c, 100 + p, &[200 + 2 * p, 201 + 2 * p]);
+    }
+    for n in (200..222).chain([30]) {
+        assert_eq!(run(&c, &r, &["queue", "sendmeter", "add", &n.to_string()]).0, 0);
+    }
+    let shown = ids(&get(&c, &r, "/screens/queue?more=sendmeter"));
+    let mut want: Vec<String> = (100..111).map(|p| format!("epic-sendmeter-{p}")).collect();
+    want.push("q-sendmeter-30".into());
+    assert_eq!(shown, want);
 }

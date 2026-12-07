@@ -885,3 +885,6 @@ fn a_squash_conflict_in_merge_marks_the_pr_conflicting_and_drive_starts_the_upda
     assert!(step("conflict").is_some(), "{out}");
     assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
 }
+
+#[path = "sheets.rs"]
+mod sheets;

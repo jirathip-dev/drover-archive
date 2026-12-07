@@ -392,8 +392,9 @@ pub struct Fleet {
     /// Who builds its releases (`github`, `local`, `mirror`; unset: its forge's); `Fleet::release_mode`.
     pub release: Option<ReleaseKind>,
     pub local_check: Option<String>,
-    /// The runners tag its check and pipeline steps run on (`linux`, `macos`); unset: the main host.
-    pub check_on: Option<Platform>,
+    /// The runners tags its check and pipeline steps run on, first free first (`"linux"`, `["macos", "linux"]`); empty: the main host.
+    #[serde(default, deserialize_with = "platform::list")]
+    pub check_on: Vec<Platform>,
     pub local: String,
     pub integration: String,
     /// `[[fleet.<n>.serial]]` groups: globs only `max` issues at a time may touch (`SERIAL_BUSY`, `SERIAL_UNMARKED`).
@@ -468,6 +469,10 @@ pub struct Fleet {
     pub ci_flaky_retries: Option<u32>,
     /// This fleet's `stall_restart_hours`; unset = `[limits]`'s.
     pub stall_restart_hours: Option<u64>,
+    /// This fleet's `gate_kill_factor`, `gate_kill_min_secs` and `gate_kill_max_secs`; unset = `[limits]`'s.
+    pub gate_kill_factor: Option<u64>,
+    pub gate_kill_min_secs: Option<u64>,
+    pub gate_kill_max_secs: Option<u64>,
     /// Replaces `[limits] deny_commands` (empty = off); `deny_commands_add` adds to whichever applies.
     pub deny_commands: Option<Vec<Deny>>,
     #[serde(default)]
@@ -588,32 +593,6 @@ pub enum ForgeKind {
     #[default]
     Github,
     Local,
-}
-
-/// A runners tag: where a part runs away from the main host.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Platform {
-    Macos,
-    Linux,
-}
-
-impl Platform {
-    /// Its word: the runners tag.
-    pub fn word(self) -> &'static str {
-        match self {
-            Platform::Macos => "macos",
-            Platform::Linux => "linux",
-        }
-    }
-    /// This host's: a result's platform when it ran on the main host.
-    pub fn here() -> Platform {
-        if cfg!(target_os = "linux") {
-            Platform::Linux
-        } else {
-            Platform::Macos
-        }
-    }
 }
 
 /// `[fleet.<n>] flow`: until slice 5 only today's drive acts, so `on` logs as `shadow` does.
@@ -919,6 +898,7 @@ pub struct Limits {
     pub runtime_down_minutes: u64,
     pub pass_max_secs: u64,
     pub pass_idle_secs: u64,
+    pub view_compare_secs: u64,
     pub drive_concurrency: usize,
     pub drive_passes_per_10m: u64,
     pub self_cpu_pct: f64,
@@ -942,6 +922,8 @@ pub struct Limits {
     pub notify_secs: u64,
     pub gate_check_minutes: u64,
     pub gate_check_max_minutes: u64,
+    #[serde(flatten)]
+    pub gate_kill: crate::gate_clock::GateKill,
     pub done_slot_wait_minutes: u64,
     pub done_slot_say_secs: u64,
     pub batch_settle_secs: u64,
@@ -1026,6 +1008,13 @@ impl Deny {
 /// `orchestrator_change_minutes`' default; the frozen board's `CHANGE` window follows it.
 pub const ORCHESTRATOR_CHANGE_MINUTES: u64 = 30;
 
+fn default_deny() -> Vec<Deny> {
+    toml::from_str::<toml::Table>(include_str!("../assets/deny_commands.toml"))
+        .ok()
+        .and_then(|mut t| t.remove("deny_commands")?.try_into().ok())
+        .unwrap_or_default()
+}
+
 impl Default for Limits {
     fn default() -> Self {
         Limits {
@@ -1061,10 +1050,7 @@ impl Default for Limits {
             done_close_minutes: 5,
             idle_merged_minutes: 15,
             transcript_days: 30,
-            deny_commands: toml::from_str::<toml::Table>(include_str!("../assets/deny_commands.toml"))
-                .ok()
-                .and_then(|mut t| t.remove("deny_commands")?.try_into().ok())
-                .unwrap_or_default(),
+            deny_commands: default_deny(),
             fast_secs: 60,
             slow_secs: 300,
             form_categories: ["trailer", "stale-baseline", "docs-fresh", "migration-redate", "infra"]
@@ -1097,6 +1083,7 @@ impl Default for Limits {
             runtime_down_minutes: 30,
             pass_max_secs: 60,
             pass_idle_secs: 300,
+            view_compare_secs: 600,
             drive_concurrency: 3,
             drive_passes_per_10m: 120,
             self_cpu_pct: 25.0,
@@ -1120,6 +1107,7 @@ impl Default for Limits {
             notify_secs: 15,
             gate_check_minutes: 30,
             gate_check_max_minutes: 0,
+            gate_kill: crate::gate_clock::GateKill::default(),
             done_slot_wait_minutes: 10,
             done_slot_say_secs: 60,
             batch_settle_secs: 30,
@@ -1182,8 +1170,10 @@ impl Default for Limits {
 
 mod forge;
 mod limit_docs;
+mod platform;
 mod release;
-pub use limit_docs::LIMIT_DOCS;
+pub use limit_docs::{show, LIMIT_DOCS};
+pub use platform::Platform;
 pub use release::ReleaseKind;
 
 impl Limits {
@@ -1211,16 +1201,6 @@ impl Limits {
         }
         l
     }
-}
-
-/// `drover config show`: each `[limits]` key, its value and its doc line.
-pub fn show(cfg: &Config, out: &mut dyn std::io::Write) -> Result<()> {
-    let vals = toml::Table::try_from(&cfg.limits)?;
-    for (k, doc) in LIMIT_DOCS {
-        let v = vals.get(*k).map_or("unset".into(), toml::Value::to_string);
-        writeln!(out, "{k} = {v}  # {doc}")?;
-    }
-    Ok(())
 }
 
 /// `drover config show --md`: every `[limits]` key, its default and its doc line, as docs/config/limits.md.

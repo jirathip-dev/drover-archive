@@ -62,11 +62,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time"
 toml = "0.8"
 # #375: TS bindings for the board (assets/types/), behind the `ts` feature only: never in the release build.
 ts-rs = { version = "12", features = ["serde-json-impl"] }
-# #298, #455, #1666, #1667: shed's one client (its wire types as `shed_client::proto`), pinned to shed main fa0759d on its public GitLab (owner q5386).
-shed-client = { git = "https://gitlab.com/guyjrt/shed", rev = "fa0759d87d414d6baf946e2ba82b8c2678b89a61" }
-# #1339: blocks' theme rules (Scheme, gate), #1342: its typed kinds and ops; swag's built-in schemes; each pinned to a staging commit.
-blocks = { git = "https://github.com/jirathip-dev/blocks", rev = "e823e0b1987b59059a77e56266d06749ba4d860d" }
-swag = { git = "https://github.com/jirathip-dev/swag", rev = "bf9a2c6b5cb837db1e844e4746fe166cbaa06b91" }
+# #298, #455, #1666, #1667, #2381: shed's one client from crates.io (its wire types as `shed_client::proto`).
+shed-client = "0.1"
+# #1339: blocks' theme rules (Scheme, gate), #1342: its typed kinds and ops; from crates.io (#2527).
+blocks = "2.2"
 drover-sys = { path = "crates/sys" }
 drover-core = { path = "crates/core" }
 drover-server = { path = "crates/server" }

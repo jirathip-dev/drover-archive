@@ -184,10 +184,12 @@ adapter loads both the same way. The tests in `crates/cli/tests/shed.rs` cover s
 
 ## Setup
 
-1. Install shed on every host that runs lanes, and start its server (`shed serve --detach`, or shed's launchd or
+1. Install shed on every host that runs lanes (`cargo install shed-cli`, or a build from shed's release page,
+   https://gitlab.com/guyjrt/shed/-/releases), and start its server (`shed serve --detach`, or shed's launchd or
    systemd unit). `shed connect --autostart` starts it on another host when needed. #1289: drover never installs or
-   updates shed: shed updates itself from its own releases and hands its serve over itself. drover declares the
-   oldest shed protocol it accepts (`shed::MIN_PROTOCOL`); spawn and `doctor` refuse `SHED_VERSION` only when serve's
+   updates shed: shed updates itself from its own releases and hands its serve over itself. drover talks to shed
+   only through the published `shed-client` crate, whose minimum protocol (`shed_client::MIN_PROTOCOL`) is drover's
+   floor; spawn and `doctor` refuse `SHED_VERSION` only when serve's
    protocol is under it (or newer than shed's own window still serves), naming both and the call. `doctor` shows
    each host's serve build and whether a `shed` on PATH runs (or the PATH it searched), as info, never refused.
 2. Set `[runtime] kind = "shed-acp"` in fleet.toml on the main host (and on another host's fleet.toml if its lane hooks

@@ -620,8 +620,16 @@ fn premerge_setup(name: &str, check: bool, extra: &str) -> (std::path::PathBuf, 
     (d, c, local, wt)
 }
 
+fn ran(r: &Fake, cmd: &str) -> bool {
+    let step = format!("sh -c {STEP}");
+    r.calls.borrow().iter().any(|c| c.starts_with(&step) && c.contains(cmd))
+}
+
+const TREE: &str = "abcdef0123456789abcdef0123456789abcdef01";
+
 fn premerge_fake(local: &str) -> Fake {
-    pr("staging", &green())
+    let wt = std::path::Path::new(local).with_file_name("state/premerge-sendmeter");
+    made_at(pr("staging", &green()), &wt, ("c1", TREE))
         .reply(&format!("git -C {local} rev-parse origin/staging"), "base1")
         .reply("git -C ", "")
         .reply("gh api repos/jirathip-dev/sendmeter/branches/issue-12", HEAD)
@@ -678,17 +686,29 @@ fn premerge_logs_the_shadow_lesson_checks() {
 fn premerge_rechecks_when_staging_moved() {
     let (_d, c, local, wt) = premerge_setup("pre-moved", true, "");
     let tip = format!("git -C {local} rev-parse origin/staging");
+    let (layer, verify, moved) = (
+        format!("git -C {wt} rev-parse HEAD HEAD^{{tree}}"),
+        format!("git -C {wt} rev-parse --verify -q HEAD^{{tree}}"),
+        "fedcba9876543210fedcba9876543210fedcba98",
+    );
     let r = premerge_fake(&local)
         .once(&tip, 0, "base1")
         .once(&tip, 0, "base2")
         .once(&tip, 0, "base2")
         .once(&tip, 0, "base2")
+        .once(&layer, 0, &format!("c1\n{TREE}"))
+        .once(&layer, 0, &format!("c2\n{moved}"))
+        .once(&verify, 0, TREE)
+        .once(&verify, 0, TREE)
+        .once(&verify, 0, moved)
+        .once(&verify, 0, moved)
         .reply("sh -c", "ok\n");
     let (exit, out) = run(&c, &r, &["merge", "sendmeter", "12"]);
     assert_eq!(exit, 0, "{out}");
     assert_eq!(r.count("sh -c"), 2, "{:#?}", r.calls.borrow());
-    assert!(r.called(&format!("git -C {local} worktree add -f --detach {wt} base2")));
-    assert!(r.index(&format!("git -C {local} worktree add -f --detach {wt} base2")) < r.index("gh pr merge"));
+    let rebuilt = format!("git -C {wt} reset -q --hard base2");
+    assert!(r.called(&rebuilt));
+    assert!(r.index(&rebuilt) < r.index("gh pr merge"));
 }
 
 #[test]
@@ -739,7 +759,11 @@ fn named_premerge_failure_refuses_with_its_code_and_a_fix_round() {
     assert_eq!(exit, 3, "{out}");
     let want = "REFUSED BACKDATED_MIGRATION: migration 20260101_x.sql is behind the dev ledger";
     assert!(out.contains(want), "{out}");
-    assert!(r.called("sh -c renice -n 19 -p $$ >/dev/null 2>&1; cd \"$0\" && node scripts/check-migrations.mjs --base origin/staging --ledger"));
+    assert!(
+        ran(&r, "node scripts/check-migrations.mjs --base origin/staging --ledger"),
+        "{:#?}",
+        r.calls.borrow()
+    );
     assert!(!r.called("gh pr merge"), "{:#?}", r.calls.borrow());
     let ev = read(&c.state).unwrap();
     let st = &fold(&ev)[&("sendmeter".to_string(), 12)];
@@ -772,7 +796,7 @@ fn list_form_premerge_still_runs_its_checks() {
         out.contains("REFUSED STAGING_WOULD_BREAK: make lint: lint: error: unused import"),
         "{out}"
     );
-    assert!(r.called("sh -c renice -n 19 -p $$ >/dev/null 2>&1; cd \"$0\" && make lint"));
+    assert!(ran(&r, "make lint"), "{:#?}", r.calls.borrow());
     assert!(!r.called(&format!("git -C {wt} diff")), "no `when`, no diff");
     assert!(!r.called("gh pr merge"));
     let p = read(&c.state)

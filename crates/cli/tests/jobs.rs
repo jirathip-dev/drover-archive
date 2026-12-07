@@ -349,7 +349,7 @@ fn only_an_orchestrator_or_the_owner_runs_a_job_by_hand_and_any_lane_lists() {
     assert_eq!(hook("sendmeter:-:orchestrator", "drover job sendmeter lesson"), "");
 }
 
-const GATE: &str = "sh -c renice -n 19 -p $$ >/dev/null 2>&1; cd \"$0\" && make lint";
+const GATE: &str = "sh -c cd \"$0\" || exit 1\n";
 const RED: &str = "sh -c cd \"$0\" && /opt/drover/bin/drover integration sendmeter";
 
 fn gated(name: &str) -> drover::Ctx {
@@ -362,8 +362,29 @@ fn gated(name: &str) -> drover::Ctx {
     ctx(&tmpdir(name), &cfg)
 }
 
-fn at(r: Fake, sha: &str) -> Fake {
-    r.once("git rev-parse HEAD", 0, &format!("{sha}\n"))
+fn top(c: &drover::Ctx) -> std::path::PathBuf {
+    let top = c.state.with_file_name("top");
+    std::fs::create_dir_all(&top).unwrap();
+    std::fs::write(top.join(".git"), "gitdir: x\n").unwrap();
+    top
+}
+
+fn at(r: Fake, c: &drover::Ctx, sha: &str) -> Fake {
+    let (cwd, top) = (std::env::current_dir().unwrap(), top(c));
+    let tree = format!("git -C {} rev-parse --verify -q", top.display());
+    r.once(
+        &format!("git -C {} rev-parse --show-toplevel", cwd.display()),
+        0,
+        &format!("{}\n", top.display()),
+    )
+    .once(
+        &format!("git -C {} rev-parse HEAD", top.display()),
+        0,
+        &format!("{sha}\n"),
+    )
+    .once(&tree, 0, sha)
+    .once(&tree, 0, sha)
+    .once(&tree, 0, sha)
 }
 
 fn check(c: &drover::Ctx, r: &Fake) -> (i32, String) {
@@ -375,13 +396,14 @@ fn a_red_integration_head_files_one_issue_naming_the_prs_since_green_and_a_green
     let c = gated("integration-red");
     let _sh = FakeShed::attached(&c);
     let (a, b, d) = ("a".repeat(40), "b".repeat(40), "d".repeat(40));
-    let r = at(fake().reply(GATE, "ok\n"), &a);
+    let r = at(fake().reply(GATE, "ok\n"), &c, &a);
     assert_eq!(check(&c, &r), (0, "aaaaaaa is green\n".into()));
 
+    let log = format!("git -C {} log --first-parent", top(&c).display());
     let r = fake()
         .once(GATE, 1, "lint: L1 in src/x.rs\n")
-        .reply("git log --first-parent", "fix x (#12)\nadd y (#13)\n");
-    let r = at(r, &b);
+        .once(&log, 0, "fix x (#12)\nadd y (#13)\n");
+    let r = at(r, &c, &b);
     let (code, red) = check(&c, &r);
     assert_eq!(code, 1, "{red}");
     assert!(
@@ -392,7 +414,7 @@ fn a_red_integration_head_files_one_issue_naming_the_prs_since_green_and_a_green
         red.contains("PRs merged since aaaaaaa, the last green head: #12, #13"),
         "{red}"
     );
-    assert!(r.called(&format!("git log --first-parent --format=%s {a}..HEAD")));
+    assert!(r.called(&format!("{log} --format=%s {a}..HEAD")));
 
     let short = format!("git -C {} rev-parse", c.state.with_file_name("job-sendmeter").display());
     let r = fake()
@@ -427,7 +449,7 @@ fn a_red_integration_head_files_one_issue_naming_the_prs_since_green_and_a_green
         "{out}"
     );
 
-    let r = at(fake().reply(GATE, "ok\n").reply("gh issue close", ""), &d);
+    let r = at(fake().reply(GATE, "ok\n").reply("gh issue close", ""), &c, &d);
     let (code, out) = check(&c, &r);
     assert_eq!(code, 0, "{out}");
     let close = r
@@ -448,7 +470,7 @@ fn the_same_integration_head_is_never_checked_twice_and_the_board_shows_its_last
     let c = gated("integration-once");
     let _sh = FakeShed::attached(&c);
     let sha = "e".repeat(40);
-    let r = at(at(fake().once(GATE, 1, "boom\n"), &sha), &sha);
+    let r = at(at(fake().once(GATE, 1, "boom\n"), &c, &sha), &c, &sha);
     assert_eq!(check(&c, &r).0, 1);
     let (code, out) = check(&c, &r);
     assert_eq!((code, out.as_str()), (0, "eeeeeee is checked already\n"));

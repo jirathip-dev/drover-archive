@@ -1,0 +1,1 @@
+- CHECKS_DOWN: merge (#2458): a premerge part could not run (its worktree gone or not its tree, no heavy slot, a first timeout): never red, no fix round; `checks-down` once per place, the next pass tries again

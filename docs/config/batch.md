@@ -13,9 +13,12 @@ batch_max = 4        # unset or 1: one PR at a time, today's rule
 - **Stack.** In the scratch worktree: integration's tip, then each head merged in order. A rider that conflicts is
   left out, still `ready`, with nothing logged; its own merge step later finds the conflict and gets its update
   round. The lead's conflict is today's `NOT_MERGEABLE`.
-- **Gate.** The fleet's `premerge` checks run once, on the top. Red on a stack of two or more: once more (green then is
-  `flaky`), then a binary search of the prefixes. The first red layer gets today's premerge FAIL and an uncounted fix
-  round; the layers under it land, those over it stay `ready`. A tree logged green is never run again.
+- **Gate.** The fleet's `premerge` checks run once, on the top, as one `premerge` run in the stack's own worktree
+  (#2458): a part already passed on that tree (a check run of an up-to-date PR's head, or an earlier stack) is reused
+  and not run. Red on a stack of two or more: once more (green then is `flaky`), then a binary search of the prefixes.
+  The first red layer gets today's premerge FAIL and an uncounted fix round; the layers under it land, those over it
+  stay `ready`. An infrastructure error (the worktree gone or not its tree, no heavy slot, a first timeout) is never
+  red: the merge is refused `CHECKS_DOWN`, `checks-down` is sent once for the place, and the next pass tries again.
 - **Landing.** Never a push of the stack: each PR lands by its own `gh pr merge --match-head-commit <reviewed head>`
   in stack order, with today's evidence and closing comment. Before each one after the first, integration's tip must be
   the merge before it and GitHub must call the PR mergeable within `batch_settle_secs`; after each, the tip's tree must

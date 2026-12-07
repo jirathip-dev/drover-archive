@@ -3,6 +3,170 @@
     {
       "blocks": [
         {
+          "badge": {
+            "text": "clear",
+            "tone": "ok"
+          },
+          "id": "answer",
+          "meta": {
+            "label": "read {} ago",
+            "since": "1970-01-12T13:46:40Z"
+          },
+          "title": "Nothing is limiting: 0 issues can start",
+          "tone": "ok",
+          "type": "card"
+        }
+      ],
+      "header": "now",
+      "id": "now",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "s-host_a",
+          "items": [
+            {
+              "label": "host",
+              "value": "host_a"
+            },
+            {
+              "label": "load",
+              "value": "—"
+            },
+            {
+              "label": "CPU idle",
+              "value": "—"
+            },
+            {
+              "label": "memory free",
+              "value": "—"
+            },
+            {
+              "label": "heavy slots",
+              "value": "0 / 3"
+            },
+            {
+              "label": "disk free",
+              "value": "—"
+            }
+          ],
+          "type": "stat"
+        },
+        {
+          "chart": "line",
+          "empty": "No history: shed kept no samples for host_a this hour",
+          "id": "hist-host_a",
+          "series": [],
+          "title": "host_a · last hour",
+          "type": "chart",
+          "x": []
+        },
+        {
+          "id": "s-cloud1",
+          "items": [
+            {
+              "label": "host",
+              "value": "cloud1"
+            },
+            {
+              "label": "load",
+              "value": "—"
+            },
+            {
+              "label": "CPU idle",
+              "value": "—"
+            },
+            {
+              "label": "memory free",
+              "value": "—"
+            },
+            {
+              "label": "heavy slots",
+              "value": "? / 3"
+            },
+            {
+              "label": "disk free",
+              "value": "—"
+            }
+          ],
+          "type": "stat"
+        },
+        {
+          "chart": "line",
+          "empty": "No history: shed kept no samples for cloud1 this hour",
+          "id": "hist-cloud1",
+          "series": [],
+          "title": "cloud1 · last hour",
+          "type": "chart",
+          "x": []
+        }
+      ],
+      "footer": "Amber and red at admission's thresholds. Each line is the last hour of shed's machine.stats.",
+      "header": "hosts now · line: the last hour",
+      "id": "tiles",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "holders-list",
+          "rows": [
+            {
+              "id": "holders-none",
+              "title": "No slot is in use.",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "footer": "A row opens its lane.",
+      "header": "holding a slot",
+      "id": "holders",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "waiters-list",
+          "rows": [
+            {
+              "id": "waiters-none",
+              "title": "No one is waiting.",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "footer": "In line order: done checks go first (#2384).",
+      "header": "waiting for a slot",
+      "id": "waiters",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "starts-list",
+          "rows": [
+            {
+              "id": "starts-none",
+              "title": "No start is held.",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "footer": "The same lines drover waiting prints.",
+      "header": "starts held",
+      "id": "starts",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
           "id": "hosts-list",
           "rows": [
             {
@@ -67,7 +231,7 @@
           "type": "list"
         }
       ],
-      "footer": "Tap a host for its buttons. Host history and charts live in Beacon.",
+      "footer": "Tap a host for its buttons.",
       "header": "hosts (2)",
       "id": "hosts-sec",
       "type": "section"
@@ -102,6 +266,6 @@
   ],
   "cancel": "Close",
   "id": "hosts",
-  "title": "Hosts",
+  "title": "Load",
   "type": "sheet"
 }

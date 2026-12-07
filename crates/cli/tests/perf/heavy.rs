@@ -1,6 +1,8 @@
 use crate::common::heavy::{finish, go, host_with, log, start, until, IDLE};
 use std::thread;
 use std::time::{Duration, Instant};
+#[path = "spawn.rs"]
+mod spawn;
 
 #[test]
 fn a_long_waiter_takes_a_freed_slot_within_a_second() {

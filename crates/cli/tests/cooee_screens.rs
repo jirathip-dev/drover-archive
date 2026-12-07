@@ -381,8 +381,8 @@ fn parity_50_the_lanes_screen_and_a_lanes_sheet_are_cooees_blocks() {
     assert!(row["figure"]["coat"].is_string(), "{row}");
     assert_eq!(row["tap"], json!({"sheet": "/screens/lanes/sendmeter-impl-12"}));
     assert_eq!(find(&v, "lanes-working")["header"], "working (1)");
-    assert_eq!(find(&v, "lanes-blocked")["header"], "waiting (1)");
-    assert_eq!(find(&v, "lanes-idle")["header"], "asleep (1)");
+    assert_eq!(find(&v, "lanes-owner")["header"], "owner (1)");
+    assert_eq!(find(&v, "lanes-idle-pane")["header"], "idle pane (1)");
 
     let sheet = "/screens/lanes/sendmeter-impl-12";
     assert_eq!(
@@ -403,7 +403,12 @@ fn parity_50_the_lanes_screen_and_a_lanes_sheet_are_cooees_blocks() {
     assert_eq!(head["title"], "sendmeter-impl-12");
     assert_eq!(
         find(head, "head-lines")["markdown"],
-        "fix · working · local · 50m\n[sendmeter #12](https://github.com/jirathip-dev/sendmeter/issues/12)\nclaude"
+        "fix · working · local · 50m\nsendmeter #12\nclaude"
+    );
+    assert_eq!(
+        find(head, "to-0")["tap"],
+        json!({"url": "https://github.com/jirathip-dev/sendmeter/issues/12"}),
+        "a github fleet keeps its GitHub link"
     );
     let acts: Vec<&Value> = ["act-stop", "act-kill", "act-clean"]
         .iter()
@@ -1431,10 +1436,13 @@ fn the_queue_with_an_epic_draws_with_the_fixtures_block_keys_only() {
     let (status, q) = req(&s, T, "GET", "/screens/queue", "", "");
     assert_eq!(status, 200, "{q}");
     like(&q, "queue", false);
-    assert_eq!(find(&q, "epics-sendmeter")["header"], "epics (1)");
+    assert_eq!(
+        find(find(&q, "queued-sendmeter"), "epic-sendmeter-24")["badge"]["text"],
+        "1/3 merged"
+    );
     assert_eq!(find(&q, "epic-sendmeter-24")["badge"]["text"], "1/3 merged");
-    assert_eq!(find(&q, "ep-sendmeter-17")["indent"], 1);
-    let (_, folded) = req(&s, T, "GET", "/screens/queue?fold=sendmeter-24", "", "");
-    like(&folded, "queue", false);
-    assert_eq!(find(&folded, "epic-fold-sendmeter-24")["title"], "▸ 3 children of #24");
+    assert_eq!(find(&q, "epic-fold-sendmeter-24")["title"], "▸ 3 children of #24");
+    let (_, opened) = req(&s, T, "GET", "/screens/queue?fold=open-sendmeter-24", "", "");
+    like(&opened, "queue", false);
+    assert_eq!(find(&opened, "ep-sendmeter-17")["indent"], 1);
 }

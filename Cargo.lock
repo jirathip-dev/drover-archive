@@ -155,8 +155,9 @@ dependencies = [
 
 [[package]]
 name = "blocks"
-version = "0.1.0"
-source = "git+https://github.com/jirathip-dev/blocks?rev=e823e0b1987b59059a77e56266d06749ba4d860d#e823e0b1987b59059a77e56266d06749ba4d860d"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0293a6987d0d3081c71add32fe1e45daa3f822798a2434a0ed6120dbe7d64ed0"
 dependencies = [
  "serde",
  "serde_json",
@@ -164,8 +165,9 @@ dependencies = [
 
 [[package]]
 name = "blocks-cli"
-version = "0.1.0"
-source = "git+https://github.com/jirathip-dev/blocks?rev=e823e0b1987b59059a77e56266d06749ba4d860d#e823e0b1987b59059a77e56266d06749ba4d860d"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "991e121cc084039dea1f67c37da70892d2827ff7458fe07ed98550ff4f38c939"
 dependencies = [
  "blocks",
  "serde",
@@ -566,7 +568,6 @@ dependencies = [
  "flate2",
  "serde",
  "serde_json",
- "swag",
  "tokio",
  "toml",
  "ts-rs",
@@ -1404,7 +1405,8 @@ dependencies = [
 [[package]]
 name = "shed-client"
 version = "0.1.0"
-source = "git+https://gitlab.com/guyjrt/shed?rev=fa0759d87d414d6baf946e2ba82b8c2678b89a61#fa0759d87d414d6baf946e2ba82b8c2678b89a61"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e19330acdf5d239d7784558f035b41653ea41685c95c6575ec5bc770f8cf722b"
 dependencies = [
  "serde",
  "serde_json",
@@ -1415,7 +1417,8 @@ dependencies = [
 [[package]]
 name = "shed-proto"
 version = "0.1.0"
-source = "git+https://gitlab.com/guyjrt/shed?rev=fa0759d87d414d6baf946e2ba82b8c2678b89a61#fa0759d87d414d6baf946e2ba82b8c2678b89a61"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2409d85b3a25a549b1566635735b7d89dea3beb9f453bd16c12bdfd46b2b1c0e"
 dependencies = [
  "serde",
  "serde_json",
@@ -1548,11 +1551,6 @@ name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
-
-[[package]]
-name = "swag"
-version = "0.1.0"
-source = "git+https://github.com/jirathip-dev/swag?rev=bf9a2c6b5cb837db1e844e4746fe166cbaa06b91#bf9a2c6b5cb837db1e844e4746fe166cbaa06b91"
 
 [[package]]
 name = "syn"

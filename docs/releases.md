@@ -72,7 +72,8 @@ the running one (its process group ended, its checkout removed). Any pipeline fi
 supersedes only the queued runs, `"running"` the running one too; unset, every head runs (a pipeline that deploys or
 writes a note per merge must not skip one). A head run's line is its PR's branch, so the built-in `check`
 (`"running"`) drops the check of a PR's old head on a new push. A superseded run ends `superseded` and logs
-`check-superseded` with the run that replaced it; it is no failure: no `pipeline-failed`, no `release-failed`.
+`check-superseded` with the run that replaced it; its steps not yet done are `skipped`, each log saying
+`superseded`. It is no failure: no `pipeline-failed`, no `release-failed`.
 herdsman's steps:
 
 | step | host | what |

@@ -120,6 +120,9 @@ pub struct Step {
     /// The runners tag it runs on; None: the main host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<Platform>,
+    /// The tags tried after `on`'s, in order, when it has no free machine or cannot meet the tree's needs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub then_on: Vec<Platform>,
 }
 
 /// Which tier a part is in: the fast one a review waits for, or the full one CI runs.
@@ -135,6 +138,15 @@ impl Step {
     /// Its part id: sha256 of its name and command.
     pub fn part(&self) -> String {
         crate::devices::sha256(format!("{}\n{}", self.name, self.run).as_bytes())
+    }
+    /// Every runners tag it may run on, in order; empty: the main host.
+    pub fn tags(&self) -> Vec<Platform> {
+        self.on.into_iter().chain(self.then_on.iter().copied()).collect()
+    }
+    /// Its tags as one place name (`macos, linux`); None: the main host.
+    pub fn place(&self) -> Option<String> {
+        let words: Vec<&str> = self.tags().into_iter().map(Platform::word).collect();
+        (!words.is_empty()).then(|| words.join(", "))
     }
     pub(crate) fn reusable(&self) -> bool {
         self.reuse && self.secrets.is_empty() && !self.approve
@@ -306,6 +318,11 @@ fn step(
 ) -> Result<Step, Invalid> {
     valid(&s, steps, text, bad)?;
     let mini = !s.secrets.is_empty() || s.approve;
+    let (on, then_on) = match s.on {
+        _ if mini => (None, vec![]),
+        Some(t) => (Some(t), vec![]),
+        None => split(&f.check_on),
+    };
     let timeout = match &s.timeout {
         Some(t) => Some(secs(t).ok_or_else(|| {
             bad(
@@ -328,8 +345,17 @@ fn step(
         tier: if s.fast { Tier::Fast } else { Tier::Full },
         reuse: s.reuse.unwrap_or(true),
         scoped: false,
-        on: if mini { None } else { s.on.or(f.check_on) },
+        on,
+        then_on,
     })
+}
+
+/// A tag list as a step's `on` and `then_on`.
+pub fn split(tags: &[Platform]) -> (Option<Platform>, Vec<Platform>) {
+    match tags.split_first() {
+        Some((first, rest)) => (Some(*first), rest.to_vec()),
+        None => (None, vec![]),
+    }
 }
 
 /// Pipeline `name`'s file `path` (`text`) for fleet `f` (a step's `needs` default to the fleet's).

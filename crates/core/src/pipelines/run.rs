@@ -1,7 +1,7 @@
 use super::checkout::Checkout;
 use super::place::{self, Exit, Infra, Outcome, Ran, Via, Where};
 use super::runs::{self, Run, StepRun};
-use super::spec::{Step, Tier, CHECK};
+use super::spec::{Step, CHECK};
 use crate::config::{Config, Fleet};
 use crate::events::{emit, working, Event};
 use crate::forge::git;
@@ -79,6 +79,29 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
     };
     super::cache::trim(ctx, cfg, r, out, false).ok();
     report(ctx, cfg, (r, out), &run, (&host, me), end)
+}
+
+pub(super) fn now(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    f: &Fleet,
+    run: &Run,
+    co: &Checkout,
+) -> Result<()> {
+    let (host, me) = (run.host.clone().unwrap_or_default(), run.pid);
+    let steps = runs::steps(ctx, run.id)?;
+    let (state, why) = match each(ctx, cfg, r, out, f, (run, &steps), (co, &co.dir, &host, me))? {
+        End::Done => ("success", last_why(ctx, run)),
+        End::Stopped(_, state, why) => (state, why),
+        End::Infra(place, why) => {
+            super::alerts::down(ctx, cfg, &place, run, &format!("an infra try ({why})"))?;
+            ("cancelled", format!("infra: {why}"))
+        }
+        End::Again(why) | End::Waits(why) => ("cancelled", why),
+    };
+    runs::finish(ctx, run, (&host, me), state, &why).map(drop)
 }
 
 fn report(
@@ -209,6 +232,9 @@ fn write_log(s: &StepRun, text: &str) -> Result<()> {
 }
 
 fn append(log: &Path, line: &str) -> Result<()> {
+    if let Some(d) = log.parent() {
+        std::fs::create_dir_all(d)?;
+    }
     let mut l = std::fs::File::options().create(true).append(true).open(log)?;
     Ok(writeln!(l, "{line}")?)
 }
@@ -227,12 +253,12 @@ fn each(
     if !set && reuse_chain(ctx, cfg, run, steps)? {
         return Ok(End::Done);
     }
-    let (mut red, mut whys) = failed(steps);
+    let (red, whys) = failed(steps);
+    if let Some((idx, gate)) = red {
+        skip(ctx, run, steps, 0, &format!("red: {gate}"))?;
+        return Ok(End::Stopped(idx, "failure", reds(&whys)));
+    }
     for s in steps.iter().filter(|s| s.state == "queued") {
-        if let Some((idx, _)) = red.filter(|(_, t)| *t != s.spec.tier) {
-            runs::skip_rest(ctx, run, s.idx.saturating_sub(1))?;
-            return Ok(End::Stopped(idx, "failure", reds(&whys)));
-        }
         if set {
             if let Some(row) = super::row(ctx, cfg, (run, &base), &s.spec)? {
                 super::reuse(ctx, run, s, &row)?;
@@ -254,8 +280,8 @@ fn each(
         match step(ctx, cfg, r, out, f, (run, s), (co, name, &base))? {
             None => {}
             Some(End::Stopped(i, "failure", why)) if set => {
-                red.get_or_insert((i, s.spec.tier));
-                whys.push((s.name.clone(), why));
+                skip(ctx, run, steps, i.saturating_add(1), &format!("red: {}", s.name))?;
+                return Ok(End::Stopped(i, "failure", why));
             }
             Some(End::Stopped(i, state, why)) => {
                 runs::skip_rest(ctx, run, i)?;
@@ -264,10 +290,22 @@ fn each(
             Some(end) => return Ok(end),
         }
     }
-    Ok(match red {
-        Some((idx, _)) => End::Stopped(idx, "failure", reds(&whys)),
-        None => End::Done,
-    })
+    Ok(End::Done)
+}
+
+fn skip(ctx: &Ctx, run: &Run, steps: &[StepRun], from: u32, why: &str) -> Result<()> {
+    for q in steps.iter().filter(|q| q.idx >= from && q.state == "queued") {
+        skipped(run, q, why)?;
+        runs::step(ctx, run, q.idx, "skipped", None)?;
+    }
+    Ok(())
+}
+
+pub(super) fn skipped(run: &Run, s: &StepRun, why: &str) -> Result<()> {
+    append(
+        Path::new(&s.log_path),
+        &format!("# drover {}: skipped ({why})", what(run, &s.name)),
+    )
 }
 
 fn base_tree(r: &dyn Runner, home: &Path, run: &Run) -> String {
@@ -277,11 +315,11 @@ fn base_tree(r: &dyn Runner, home: &Path, run: &Run) -> String {
     super::tree(r, home, &run.base)
 }
 
-type Reds = (Option<(u32, Tier)>, Vec<(String, String)>);
+type Reds = (Option<(u32, String)>, Vec<(String, String)>);
 
 fn failed(steps: &[StepRun]) -> Reds {
     let failed = |s: &&StepRun| s.state == "failure" && !s.spec.optional;
-    let red = steps.iter().find(failed).map(|s| (s.idx, s.spec.tier));
+    let red = steps.iter().find(failed).map(|s| (s.idx, s.name.clone()));
     let whys = steps
         .iter()
         .filter(failed)
@@ -299,8 +337,7 @@ fn no_host(ctx: &Ctx, out: &mut dyn Write, run: &Run, s: &StepRun) -> Result<Opt
         ))));
     }
     let why = format!("no host has {needs}");
-    write_log(s, &format!("# drover {}: skipped ({why})\n", what(run, &s.name)))?;
-    runs::step(ctx, run, s.idx, "skipped", None)?;
+    skip(ctx, run, std::slice::from_ref(s), s.idx, &why)?;
     writeln!(out, "{}: optional step {} skipped ({why})", super::label(run), s.name)?;
     Ok(None)
 }
@@ -393,7 +430,10 @@ fn record(ctx: &Ctx, (run, s): (&Run, &StepRun), base: &str, ran: &Ran) -> Resul
         tree: &run.tree,
         base: if s.spec.scoped { base } else { "" },
         part: &part,
-        platform: s.spec.on.unwrap_or_else(crate::config::Platform::here),
+        platform: match ran.at() {
+            Where::Away(_, t) => *t,
+            _ => crate::config::Platform::here(),
+        },
     };
     super::results::record(ctx, &key, (run.id, s.idx), ran).map(drop)
 }
@@ -402,9 +442,9 @@ fn infra(ctx: &Ctx, cfg: &Config, (run, s): (&Run, &StepRun), name: String, i: &
     if matches!(i, Infra::Timeout(_)) {
         runs::timed_out(ctx, run, s.idx)?;
     }
-    let tag = s.spec.on.map(crate::config::Platform::word);
+    let tag = s.spec.place();
     let why = format!("{} under step {}", i.why(), s.name);
-    if let (Infra::Unmet(w), Some(t)) = (i, tag) {
+    if let (Infra::Unmet(w), Some(t)) = (i, &tag) {
         super::alerts::down(ctx, cfg, t, run, &format!("has a need no machine meets ({w})"))?;
     }
     append(
@@ -412,7 +452,7 @@ fn infra(ctx: &Ctx, cfg: &Config, (run, s): (&Run, &StepRun), name: String, i: &
         &format!("# drover {}: infra ({why}): run again", what(run, &s.name)),
     )?;
     runs::step(ctx, run, s.idx, "queued", None)?;
-    Ok(End::Infra(tag.map_or(name, String::from), why))
+    Ok(End::Infra(tag.unwrap_or(name), why))
 }
 
 fn no_secrets(ctx: &Ctx, r: &dyn Runner, f: &Fleet, home: &Path, (run, s): (&Run, &StepRun)) -> Result<Option<End>> {
@@ -439,8 +479,8 @@ fn exec(
 ) -> Result<(Exit, Where), String> {
     let name = s
         .spec
-        .on
-        .map_or_else(|| name.to_string(), |t| format!("runners {}", t.word()));
+        .place()
+        .map_or_else(|| name.to_string(), |t| format!("runners {t}"));
     write_log(
         s,
         &format!(
@@ -684,7 +724,7 @@ fn placed(
     };
     let held = |via: &Via| via.held() && s.spec.heavy;
     let mut go = |via: &Via| {
-        let gone = matches!(via, Via::Away(_));
+        let gone = !via.held();
         let (cmd, note) = if gone {
             (s.spec.run.clone(), "")
         } else {
@@ -703,10 +743,10 @@ fn placed(
         let limit = limit(cfg, &s.spec, wait_of(gone));
         r.run_for("sh", &argv(&["-c", &sh, d.as_ref(), log, &secret]), &names, limit)
     };
-    match place::placed(s.spec.on, &status, &mut go) {
+    match place::placed(&s.spec.tags(), &status, &mut go) {
         place::Placed::Infra(e) => (e, Where::Mini),
         place::Placed::Done(o, at) => {
-            let gone = matches!(at, Where::Away(_));
+            let gone = matches!(at, Where::Away(..));
             let busy = format!("no heavy slot in {wait} min");
             let limit = limit(cfg, &s.spec, wait_of(gone));
             (ended(o, limit, (s.spec.heavy && !gone, busy)), at)

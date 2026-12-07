@@ -64,7 +64,7 @@ fn json_of(res: &str) -> serde_json::Value {
 }
 
 #[test]
-fn parity_49_lanes_group_by_state_then_repo_with_counts() {
+fn parity_49_lanes_group_by_what_their_issue_does_then_repo_with_counts() {
     let (c, r) = fixture("group");
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let lanes = json_of(&req(&s, "GET", "/api/v1/lanes", "", "", T));
@@ -84,9 +84,6 @@ fn parity_49_lanes_group_by_state_then_repo_with_counts() {
         }
     }
     let want = [
-        "blocked (1)",
-        "  sendmeter (1)",
-        "    sendmeter-rev-9-r1",
         "working (4)",
         "  sendmeter (1)",
         "    sendmeter-impl-12",
@@ -95,17 +92,19 @@ fn parity_49_lanes_group_by_state_then_repo_with_counts() {
         "    tangelo-impl-7",
         "  Others (1)",
         "    scratch",
-        "idle (2)",
+        "drive next (2)",
+        "  sendmeter (1)",
+        "    sendmeter-rev-9-r1",
         "  tangelo (1)",
         "    tangelo-impl-20",
-        "  Others (1)",
-        "    side-project",
-        "done (1)",
-        "  tangelo (1)",
-        "    tangelo-design-5",
-        "dead (1)",
+        "stuck (1)",
         "  sendmeter (1)",
         "    sendmeter-impl-14",
+        "idle pane (2)",
+        "  tangelo (1)",
+        "    tangelo-design-5",
+        "  Others (1)",
+        "    side-project",
     ];
     assert_eq!(got, want);
 }
@@ -531,7 +530,7 @@ fn vector_horses_keep_a_coat_per_name() {
     let all: Vec<String> = of.iter().map(|(n, _, _)| drover::serve::coat(n)).collect();
     let horses = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../assets/swag/farm/sprites.svg"
+        "/../../assets/packs/farm/sprites.svg"
     ))
     .unwrap();
     assert!(
@@ -680,6 +679,30 @@ fn a_stream_the_client_left_frees_its_slot_within_two_seconds() {
     }
 }
 
+fn head(agent: &str, lines: &str, acts: &[(&str, &str, Option<&str>)], targets: &[(&str, &str)]) -> serde_json::Value {
+    let buttons: Vec<_> = acts
+        .iter()
+        .map(|(a, label, ok)| {
+            let mut b = json!({"type": "button", "id": format!("act-{a}"), "label": label, "action": a,
+                "style": "destructive", "values": {"agent": agent}});
+            if let Some(ok) = ok {
+                b["confirm"] = json!({"title": format!("{label} {agent}?"), "ok": ok});
+            }
+            b
+        })
+        .collect();
+    let mut blocks = vec![json!({"type": "text", "id": "head-lines", "markdown": lines})];
+    if !targets.is_empty() {
+        let rows: Vec<_> = (targets.iter().enumerate())
+            .map(|(i, (title, url))| {
+                json!({"type": "row", "id": format!("to-{i}"), "title": title, "style": "link", "tap": {"url": url}})
+            })
+            .collect();
+        blocks.push(json!({"type": "list", "id": "head-links", "rows": rows}));
+    }
+    json!({"type": "card", "id": "head", "title": agent, "blocks": blocks, "buttons": buttons})
+}
+
 #[test]
 fn the_lane_sheet_is_a_short_header_with_its_actions_then_the_transcript() {
     let (c, r) = fixture("sheet-head");
@@ -698,34 +721,23 @@ fn the_lane_sheet_is_a_short_header_with_its_actions_then_the_transcript() {
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let cookie = paired(&s, &c);
     let sheet = |agent: &str| json_of(&req(&s, "GET", &format!("/screens/lanes/{agent}"), "", &cookie, T));
-    let head = |agent: &str, lines: &str, acts: &[(&str, &str, Option<&str>)]| {
-        let buttons: Vec<_> = acts
-            .iter()
-            .map(|(a, label, ok)| {
-                let mut b = json!({"type": "button", "id": format!("act-{a}"), "label": label, "action": a,
-                    "style": "destructive", "values": {"agent": agent}});
-                if let Some(ok) = ok {
-                    b["confirm"] = json!({"title": format!("{label} {agent}?"), "ok": ok});
-                }
-                b
-            })
-            .collect();
-        json!({"type": "card", "id": "head", "title": agent,
-            "blocks": [{"type": "text", "id": "head-lines", "markdown": lines}], "buttons": buttons})
-    };
     let lane = sheet("sendmeter-impl-12");
     let ids: Vec<&serde_json::Value> = lane["blocks"].as_array().unwrap().iter().map(|b| &b["id"]).collect();
     assert_eq!(ids, [&json!("head"), &json!("transcript")], "{lane}");
     let lines = "impl · working · local · 12m\n\
-        [sendmeter #12](https://github.com/jirathip-dev/sendmeter/issues/12) · \
-        [PR #31 ✓](https://github.com/jirathip-dev/sendmeter/pull/31) · issue-12 · :41983\n\
+        sendmeter #12 · PR #31 ✓ · issue-12 · :41983\n\
         claude · opus · high";
     let acts = [
         ("stop", "Stop", Some("Stop")),
         ("kill", "Kill", None),
         ("clean", "Clean", None),
     ];
-    assert_eq!(lane["blocks"][0], head("sendmeter-impl-12", lines, &acts), "{lane}");
+    let targets = [
+        ("sendmeter #12", "https://github.com/jirathip-dev/sendmeter/issues/12"),
+        ("PR #31 ✓", "https://github.com/jirathip-dev/sendmeter/pull/31"),
+    ];
+    let want = head("sendmeter-impl-12", lines, &acts, &targets);
+    assert_eq!(lane["blocks"][0], want, "{lane}");
     assert!(
         lane.get("done").is_none() && !lane.to_string().contains("\"form\""),
         "{lane}"
@@ -735,7 +747,7 @@ fn the_lane_sheet_is_a_short_header_with_its_actions_then_the_transcript() {
     let acts = [("close", "Close pane", Some("Close pane"))];
     assert_eq!(
         other["blocks"][0],
-        head("side-project", "other · idle · local\ncodex", &acts),
+        head("side-project", "other · idle · local\ncodex", &acts, &[]),
         "{other}"
     );
     assert_eq!(other["blocks"][1]["id"], "transcript", "{other}");

@@ -1,5 +1,6 @@
 use super::area::{Answer, Area, Built, Call, Req};
-use super::parts::{rows_list, section};
+use super::parts::{link, rows_list, section};
+use super::tap;
 use super::Reply;
 use crate::api::Block;
 use crate::serve::kit::{button, confirm, fields, plain, sheet, text, titled, typed, wire, Kind};
@@ -88,14 +89,6 @@ fn lane_row(fleet: &str, l: &LaneRow) -> k::Block {
     row.figure(fig).block()
 }
 
-fn section_word(state: &str) -> &str {
-    match state {
-        "blocked" => "waiting",
-        "idle" => "asleep",
-        s => s,
-    }
-}
-
 const LIVE_ONLY: &str = "Live agents only: an issue past review, waiting on CI or a merge, shows on the Board.";
 
 fn lanes_screen(t: &LanesTab) -> k::Block {
@@ -108,11 +101,11 @@ fn lanes_screen(t: &LanesTab) -> k::Block {
                 .iter()
                 .flat_map(|r| r.lanes.iter().map(move |l| lane_row(&r.name, l)))
                 .collect();
-            let header = format!("{} ({})", section_word(&sec.name), rows.len());
+            let (header, id) = (format!("{} ({})", sec.name, rows.len()), sec.name.replace(' ', "-"));
             section(
-                &format!("lanes-{}", sec.name),
+                &format!("lanes-{id}"),
                 &header,
-                vec![rows_list(&format!("lanes-list-{}", sec.name), rows)],
+                vec![rows_list(&format!("lanes-list-{id}"), rows)],
             )
         })
         .collect();
@@ -190,14 +183,18 @@ impl Server<'_> {
         let (cfg, ev) = (Config::kept(ctx).ok()?, working(&ctx.state).ok()?);
         let list = self.recent_sessions(ctx.now, &cfg)?;
         let all = crate::snapshot::lanes(ctx, &cfg, (&ev, &ev.states), &list);
+        let all = crate::lanes::board(ctx, &cfg, (&ev, &ev.states), &all);
         let l = all.into_iter().find(|l| l.name == agent)?;
         let spawn = crate::events::last_spawn(&ev, agent);
         let at = l.issue.zip(l.fleet.as_ref());
         let fc = at.and_then(|(_, f)| cfg.fleet.get(f));
         let pr = at.map(|(n, f)| crate::serve::pr_data(ctx, fc, f, n, ev.states.get(&(f.clone(), n))));
-        let link = |t: String, kind: &str, n: u64| match fc {
-            Some(c) => format!("[{t}](https://github.com/{}/{kind}/{n})", c.repo),
-            None => t,
+        let mut taps = vec![];
+        let mut linked = |t: String, l: Option<crate::links::Link>| {
+            if let Some(l) = l {
+                taps.push(link(&format!("to-{}", taps.len()), &t, tap(&l)).block());
+            }
+            t
         };
         let mark = |ci: Option<&str>| match ci {
             Some("green") => " ✓",
@@ -206,11 +203,18 @@ impl Server<'_> {
             None => "",
         };
         let age = (l.since > 0).then(|| crate::events::age(ctx.now.saturating_sub(l.since)));
-        let pr = pr.and_then(|p| Some(link(format!("PR #{}{}", p.pr?, mark(p.ci.as_deref())), "pull", p.pr?)));
+        let issue = at.map(|(n, f)| linked(format!("{f} #{n}"), fc.map(|c| crate::links::issue(c, n))));
+        let pr = pr.and_then(|p| {
+            let n = p.pr?;
+            Some(linked(
+                format!("PR #{n}{}", mark(p.ci.as_deref())),
+                fc.map(|c| crate::links::pr(c, n)),
+            ))
+        });
         let lines = [
             vec![Some(l.role.clone()), Some(l.state.word()), Some(l.at()), age],
             vec![
-                at.map(|(n, f)| link(format!("{f} #{n}"), "issues", n)),
+                issue,
                 pr,
                 spawn.and_then(|e| e.str("branch")).map(String::from),
                 l.port.clone(),
@@ -245,7 +249,11 @@ impl Server<'_> {
         let head = k::Card::new()
             .id("head")
             .title(agent)
-            .blocks(vec![text("head-lines", lines.join("\n"))])
+            .blocks(
+                std::iter::once(text("head-lines", lines.join("\n")))
+                    .chain((!taps.is_empty()).then(|| rows_list("head-links", taps)))
+                    .collect::<Vec<_>>(),
+            )
             .buttons(buttons);
         let said = self.tails.sheet(&l).into_iter().map(typed).collect();
         let blocks = vec![head.block(), section("transcript", "transcript", said)];

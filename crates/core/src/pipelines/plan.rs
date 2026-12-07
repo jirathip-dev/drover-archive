@@ -51,6 +51,7 @@ impl Plan {
 }
 
 fn part(name: &str, run: &str, f: &Fleet, tier: Tier) -> Part {
+    let (on, then_on) = super::spec::split(&f.check_on);
     Step {
         name: name.into(),
         run: run.into(),
@@ -64,7 +65,8 @@ fn part(name: &str, run: &str, f: &Fleet, tier: Tier) -> Part {
         tier,
         reuse: true,
         scoped: false,
-        on: f.check_on,
+        on,
+        then_on,
     }
 }
 
@@ -82,6 +84,33 @@ pub fn check(f: &Fleet) -> Spec {
         steps,
         file: None,
         coalesce: Some(Coalesce::Running),
+    }
+}
+
+const PREMERGE: &str = "premerge";
+
+/// The fleet's `premerge` entries whose `when` matches a path of `diff` (the tree's changed files, read only for a `when`), one full part each; it runs where it is asked.
+pub fn premerge(f: &Fleet, diff: impl FnOnce() -> String) -> Plan {
+    let all = crate::gate::premerge_checks(f);
+    let files = if all.iter().any(|c| !c.when.is_empty()) {
+        diff()
+    } else {
+        String::new()
+    };
+    let glob = |g: &String| files.lines().any(|p| crate::config::glob(g.as_bytes(), p.as_bytes()));
+    let parts = all
+        .into_iter()
+        .filter(|c| c.when.is_empty() || c.when.iter().any(&glob))
+        .map(|c| Step {
+            needs: vec![],
+            ..part(&c.name, &c.run, f, Tier::Full)
+        })
+        .collect();
+    Plan {
+        name: PREMERGE.into(),
+        order: Order::Set,
+        parts,
+        coalesce: None,
     }
 }
 

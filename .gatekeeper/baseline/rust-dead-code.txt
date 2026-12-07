@@ -36,7 +36,6 @@ crates/core/src/config.rs: pub fn env_os: no other crate names it
 crates/core/src/config.rs: pub fn heavy_kinds: no other crate names it
 crates/core/src/config.rs: pub fn hygiene_default: no other crate names it
 crates/core/src/config.rs: pub fn in_flight_cap: no other crate names it
-crates/core/src/config.rs: pub fn local_path: no other crate names it
 crates/core/src/config.rs: pub fn repo_name: no other crate names it
 crates/core/src/config.rs: pub fn role_key: no other crate names it
 crates/core/src/config.rs: pub fn secret_like: no other crate names it
@@ -151,7 +150,6 @@ crates/core/src/orchestrator.rs: pub fn is_id: no other crate names it
 crates/core/src/orchestrator.rs: pub fn is_role: no other crate names it
 crates/core/src/orchestrator.rs: pub fn name_of: no other crate names it
 crates/core/src/orchestrator.rs: pub fn new_with: no other crate names it
-crates/core/src/orchestrator.rs: pub fn retitle: no other crate names it
 crates/core/src/orchestrator.rs: pub fn silence: no other crate names it
 crates/core/src/orchestrator/chat.rs: pub fn seat: no other crate names it
 crates/core/src/outbox.rs: pub const ACKED: no other crate names it

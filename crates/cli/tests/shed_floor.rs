@@ -30,6 +30,7 @@ fn refused(c: &drover::Ctx, sh: &FakeShed, f: &Fake) -> String {
     let (code, out) = run(c, f, &["spawn", "sendmeter", "12", "impl"]);
     assert_eq!(code, 3, "{out}");
     assert!(out.contains("REFUSED SHED_VERSION: "), "{out}");
+    assert!(out.contains("`cargo install shed-cli`"), "{out}");
     assert!(sh.starts().is_empty() && !sh.has("sendmeter-impl-12"), "{out}");
     assert!(kinds(c, "spawn").is_empty(), "{out}");
     assert!(!c.worktrees.join("sendmeter/issue-12").exists(), "{out}");
@@ -37,9 +38,9 @@ fn refused(c: &drover::Ctx, sh: &FakeShed, f: &Fake) -> String {
 }
 
 #[test]
-fn shed_builds_9b88eb5_and_f026a4d_both_pass_spawn_and_doctor_whichever_runs_serve() {
+fn any_shed_build_at_a_protocol_shed_client_speaks_passes_spawn_and_doctor_whichever_runs_serve() {
     for (serve, path) in [("9b88eb5", "f026a4d"), ("f026a4d", "9b88eb5")] {
-        let c = ctx(&tmpdir("shedpin-range"), CONFIG);
+        let c = ctx(&tmpdir("shedfloor-range"), CONFIG);
         let sh = FakeShed::attached(&c);
         sh.lock().hello.as_mut().unwrap().build = serve.into();
         let f = fake(&format!("shed {VERSION} ({path})"));
@@ -59,8 +60,8 @@ fn shed_builds_9b88eb5_and_f026a4d_both_pass_spawn_and_doctor_whichever_runs_ser
 }
 
 #[test]
-fn a_serve_under_drovers_minimum_protocol_refuses_the_spawn_naming_both_protocols() {
-    let c = ctx(&tmpdir("shedpin-old"), CONFIG);
+fn a_serve_under_shed_clients_minimum_protocol_refuses_the_spawn_naming_both_protocols() {
+    let c = ctx(&tmpdir("shedfloor-old"), CONFIG);
     let sh = FakeShed::attached(&c);
     sh.lock().hello.as_mut().unwrap().protocol = drover::shed::MIN_PROTOCOL - 1;
     let out = refused(&c, &sh, &fake(&ours()));
@@ -75,7 +76,7 @@ fn a_serve_under_drovers_minimum_protocol_refuses_the_spawn_naming_both_protocol
 
 #[test]
 fn five_lanes_whose_prompt_never_landed_stop_every_respawn_with_one_needs_human_and_one_push() {
-    let d = tmpdir("shedpin-unlanded");
+    let d = tmpdir("shedfloor-unlanded");
     let pushes = d.join("pushes");
     let cfg = format!(
         "{CONFIG}\n[[notify]]\ncmd = \"cat >> '{}'\"\non = [\"needs-human\"]\n",
@@ -119,7 +120,7 @@ fn five_lanes_whose_prompt_never_landed_stop_every_respawn_with_one_needs_human_
 
 #[test]
 fn drover_has_no_shed_install_verb_and_runs_no_cargo() {
-    let c = ctx(&tmpdir("shedpin-noinstall"), CONFIG);
+    let c = ctx(&tmpdir("shedfloor-noinstall"), CONFIG);
     let f = fake(&ours()).reply("cargo install --git", "");
     let (code, out) = run(&c, &f, &["shed", "install", "--yes"]);
     assert_eq!(code, 2, "{out}");

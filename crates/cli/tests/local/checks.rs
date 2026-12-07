@@ -1080,7 +1080,10 @@ fn gate_log(w: &World, head: &str, base: &str) {
         )),
         "{body}"
     );
-    assert!(hang.contains("# gate local/hang: killed at its 7 s budget"), "{hang}");
+    assert!(
+        hang.contains("# gate local/hang: killed at 7 s (budget 7 × 1, load 0.5)"),
+        "{hang}"
+    );
     assert!(
         !body.contains("# gate core/pr-body: waited"),
         "a light gate takes no slot: {body}"
@@ -1091,29 +1094,45 @@ fn gate_log(w: &World, head: &str, base: &str) {
     );
 }
 
+fn killed_try(w: &World, r: &Host, head: &str, said: &str) {
+    let (code, out) = ran_on_now(w, r, head);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains(&format!(
+            "{said} (local/hang killed at 7 s (budget 7 × 1, load 0.5) under step local/hang)"
+        )),
+        "a budget kill is an infra try, never red: {out}"
+    );
+}
+
+fn held_never_red(w: &World, r: &Host, head: &str) {
+    let run = runs::at(&w.c, "sendmeter", CHECK, head).unwrap().unwrap();
+    assert_eq!(run.state, "held");
+    assert_eq!(events(w, "checks-down").len(), 1);
+    let cfg = Config::load(&w.c.config).unwrap();
+    let pr = pr_json(w, r);
+    let rollup = drover::gh::required(&pr["statusCheckRollup"], &cfg.fleet["sendmeter"].required_checks);
+    assert_eq!(drover::gh::ci(&rollup), "pending", "no red, so no fix round: {rollup}");
+}
+
 #[test]
-fn the_gatekeeper_check_runs_each_gate_on_the_merge_base_with_body_and_names_killed_at_its_budget() {
+fn the_gatekeeper_check_runs_each_gate_on_the_merge_base_with_body_and_names_killed_at_its_fleet_kill_limit() {
     let w = world(
         "checks-gk",
-        "\nprivate_names = [\"acme-private-one\", \"acme-private-two\"]",
+        "\nprivate_names = [\"acme-private-one\", \"acme-private-two\"]\ngate_kill_factor = 1\ngate_kill_min_secs = 0",
     );
     let seen = w.work.with_file_name("seen");
     std::fs::create_dir_all(&seen).unwrap();
     gatekeeper(&w, &seen);
     heavy_cargo(&w);
-    let fake = Fake::default();
+    let fake = Fake::default().reply("sh -c sysctl", "{ 6.00 5.00 4.00 }\n12\n");
     let mut r = Host::new(&fake);
     r.probe = Some("local/hang");
     let head = opened(&w, &r, ("echo ok", 0));
     let base = g(&w.work, &["rev-parse", "origin/staging"]);
     assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
     NOW.set(drover::clock::wall());
-    let (code, out) = ran_on_now(&w, &r, &head);
-    assert_eq!(code, 0, "{out}");
-    assert!(
-        out.contains("queued again, an infra try (local/hang killed at its 7 s budget under step local/hang)"),
-        "{out}"
-    );
+    killed_try(&w, &r, &head, "queued again, an infra try");
     assert_eq!(row(&w, &head).unwrap().state, "queued");
     gate_log(&w, &head, &base);
     let read = |f: &str| std::fs::read_to_string(seen.join(f)).unwrap();
@@ -1123,21 +1142,43 @@ fn the_gatekeeper_check_runs_each_gate_on_the_merge_base_with_body_and_names_kil
     assert_eq!(
         *r.stops.lock().unwrap(),
         [false, true, false, true],
-        "stopped at 7 s running, a 3 s slot wait not counted"
+        "the fleet's factor 1 and no floor win over [limits]: stopped at 7 s running, a 3 s slot wait not counted"
     );
     assert_eq!(
         r.limits.lock().unwrap().last(),
-        Some(&Duration::from_secs(7 + 30 * 60)),
-        "the budget plus the heavy slot wait"
+        Some(&Duration::from_hours(1)),
+        "the kill cap plus the heavy slot wait"
     );
+    killed_try(&w, &r, &head, "queued again, an infra try");
+    assert_eq!(row(&w, &head).unwrap().state, "queued");
+    killed_try(&w, &r, &head, "held after 3 infra tries");
+    held_never_red(&w, &r, &head);
+}
 
+#[test]
+fn a_gate_under_the_default_limits_runs_past_its_budget_to_the_30_s_floor() {
+    let w = world("checks-gk-floor", "");
+    let seen = w.work.with_file_name("seen");
+    std::fs::create_dir_all(&seen).unwrap();
+    gatekeeper(&w, &seen);
+    heavy_cargo(&w);
+    let fake = Fake::default();
+    let mut r = Host::new(&fake);
+    r.probe = Some("local/hang");
+    let head = opened(&w, &r, ("echo ok", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    NOW.set(drover::clock::wall());
     let (code, out) = ran_on_now(&w, &r, &head);
-    assert_eq!(code, 1, "{out}");
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        *r.stops.lock().unwrap(),
+        [false, false, false, false],
+        "a 7 s gate still runs at 10 s"
+    );
     assert!(
-        out.contains("failure (local/hang killed at its 7 s budget: timed out twice)"),
+        out.contains("local/hang killed at 30 s (budget 7, at least 30 s, load unknown)"),
         "{out}"
     );
-    assert_eq!(row(&w, &head).unwrap().state, "failure");
 }
 
 #[test]
@@ -1325,4 +1366,81 @@ fn with_every_heavy_slot_taken_a_light_gate_finishes_while_the_heavy_gate_waits_
     assert_eq!(waits.len(), 1, "only the heavy gate waits in line: {log}");
     assert!(waits[0].contains("rust/clippy"), "{log}");
     assert!(out.contains("no heavy slot in 30 min for rust/clippy"), "{out}");
+}
+
+fn three_gates(w: &World, seen: &Path) {
+    gatekeeper(w, seen);
+    let list = r#"{"jobs":[{"gates":[{"gate":{"id":"core/a","budget":5},"decision":"run"},
+        {"gate":{"id":"core/b","budget":5},"decision":"run"},{"gate":{"id":"core/c","budget":5},"decision":"run"}]}]}"#;
+    let s = seen.display();
+    let script = format!(
+        "#!/bin/sh\ncase \"$1\" in\nlist) echo '{list}' ;;\ncheck) echo \"$3\" >> {s}/ran\n\
+         [ \"$3\" = core/a ] && [ -e {s}/red ] && exit 1\necho \"ok    $3\" ;;\nesac\n"
+    );
+    std::fs::write(w.work.join(".gatekeeper").join("run"), script).unwrap();
+}
+
+fn states(w: &World, head: &str) -> (runs::Run, Vec<runs::StepRun>) {
+    let run = runs::at(&w.c, "sendmeter", CHECK, head).unwrap().unwrap();
+    let steps = runs::steps(&w.c, run.id).unwrap();
+    (run, steps)
+}
+
+#[test]
+fn a_red_gate_skips_the_runs_queued_gates_and_the_run_is_red_naming_it() {
+    let w = world("checks-red-skip", "");
+    let seen = w.work.with_file_name("seen");
+    std::fs::create_dir_all(&seen).unwrap();
+    three_gates(&w, &seen);
+    std::fs::write(seen.join("red"), "").unwrap();
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo ok", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    let (code, out) = ran(&w, &r, &head);
+    assert_eq!(code, 1, "{out}");
+    let ran = std::fs::read_to_string(seen.join("ran")).unwrap();
+    assert_eq!(ran, "core/a\n", "no queued gate starts after the red one");
+    let (at, steps) = states(&w, &head);
+    let got: Vec<(&str, &str)> = steps.iter().map(|s| (s.name.as_str(), s.state.as_str())).collect();
+    assert_eq!(
+        got,
+        [("core/a", "failure"), ("core/b", "skipped"), ("core/c", "skipped")]
+    );
+    for s in &steps[1..] {
+        let log = std::fs::read_to_string(&s.log_path).unwrap();
+        assert!(log.contains("skipped (red: core/a)"), "{log}");
+    }
+    assert_eq!(row(&w, &head).unwrap().state, "failure");
+    let pr = pr_json(&w, &r);
+    assert_eq!(pr["statusCheckRollup"][0]["conclusion"], "FAILURE");
+    let (code, out) = run(&w.c, &r, &["pipeline", "show", "sendmeter", &at.id.to_string()]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("red (core/a)"), "{out}");
+}
+
+#[test]
+fn an_infra_error_on_a_gate_skips_nothing() {
+    let w = world("checks-infra-skip", "");
+    let seen = w.work.with_file_name("seen");
+    std::fs::create_dir_all(&seen).unwrap();
+    three_gates(&w, &seen);
+    let fake = Fake::default();
+    let mut r = Host::new(&fake);
+    r.probe = Some("core/a");
+    let head = opened(&w, &r, ("echo ok", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    NOW.set(drover::clock::wall());
+    let (code, out) = ran_on_now(&w, &r, &head);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("queued again, an infra try"), "{out}");
+    let (_, steps) = states(&w, &head);
+    assert!(steps.iter().all(|s| s.state == "queued"), "{steps:?}");
+
+    r.probe = None;
+    let (code, out) = ran(&w, &r, &head);
+    assert_eq!(code, 0, "{out}");
+    let ran = std::fs::read_to_string(seen.join("ran")).unwrap();
+    assert_eq!(ran, "core/a\ncore/b\ncore/c\n", "every gate ran after the infra try");
+    assert_eq!(row(&w, &head).unwrap().state, "success");
 }

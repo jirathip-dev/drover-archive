@@ -9,7 +9,7 @@ Open questions: none.
 
 Each pair is one fixture in `screens/`, drawn by blocks' own renderer at drover's pin (`e823e0b`) through
 `blocks check --shot` at 390 × 844 and 1440 × 900. The look is blocks' default scheme as its harness draws it. On the
-page, drover's swag schemes apply as they do today (ADR part 9). Fleets, issues and lanes are the demo's (acme-…).
+page, drover's built-in schemes apply as they do today (ADR part 9). Fleets, issues and lanes are the demo's (acme-…).
 
 | image | decision it shows |
 |---|---|

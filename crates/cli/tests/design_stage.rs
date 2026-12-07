@@ -1168,8 +1168,7 @@ fn a_design_stage_left_with_no_lane_and_its_flag_off_shows_on_waiting() {
 }
 
 const BLOCKS_MANIFEST: &str =
-    "[dependencies]\nblocks = { git = \"https://github.com/jirathip-dev/blocks\", tag = \"v0.4.0\" }\n\
-swag = { git = \"https://github.com/jirathip-dev/swag\", rev = \"5e1f0c2\" },\n";
+    "[dependencies]\nblocks = { git = \"https://github.com/jirathip-dev/blocks\", tag = \"v0.4.0\" }\n";
 const BLOCKS_DIR: &str = "tree .blocks\n\nguard.json\n";
 
 fn blocks_brief(name: &str, files: &[(&str, &str)], body: &str) -> String {
@@ -1193,22 +1192,18 @@ fn blocks_brief(name: &str, files: &[(&str, &str)], body: &str) -> String {
 #[test]
 fn a_blocks_repo_by_its_folder_its_pinned_dependency_or_its_recipe_gets_a_blocks_design_brief() {
     let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let none = "none found in Cargo.toml, package.json or Package.swift";
-    let pin = "`swag = { git = \"https://github.com/jirathip-dev/swag\", rev = \"5e1f0c2\" }`";
-    for (name, files, pack) in [
-        ("design-blocks-dir", vec![(".blocks", BLOCKS_DIR)], none),
-        ("design-blocks-dep", vec![("Cargo.toml", BLOCKS_MANIFEST)], pin),
+    for (name, files) in [
+        ("design-blocks-dir", vec![(".blocks", BLOCKS_DIR)]),
+        ("design-blocks-dep", vec![("Cargo.toml", BLOCKS_MANIFEST)]),
         (
             "design-blocks-recipe",
             vec![(".drover/design.md", "- medium: blocks\n")],
-            none,
         ),
     ] {
         let b = blocks_brief(name, &files, "b");
         for want in [
             "- Medium: Blocks. You write only under `docs/design/`;",
-            &format!("- Images: run `blocks check --shot <fixture>` at 1440 and 390 wide.\n- Blocks: this repo uses Blocks, so draw every screen with Blocks' renderer on the pinned swag pack ({pack}"),
-            "no\n  hand-written CSS and no ad hoc tokens.",
+            "- Images: run `blocks check --shot <fixture>` at 1440 and 390 wide.\n- Blocks: this repo uses Blocks, so draw every screen with Blocks' renderer and its theme; no hand-written\n  CSS and no ad hoc tokens.",
             "listed in the README\n  under `Stand-ins:` and filed in jirathip-dev/blocks, one issue per missing piece",
             "- Run `blocks check` on the design screens before you hand off and put its result in the README;",
         ] {

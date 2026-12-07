@@ -1,6 +1,6 @@
 // Design-only (#1305): the old Herd (c34235855^ assets/herd.js: scene, clouds, night sky, tiles, cards, gate, bands and the
-// one-clock frame loop) drawn from fixture.json, the shape of the `/screens/scene` JSON. The art is swag's legacy-board farm
-// at the pinned commit (here read from the repo's vendored copy of that commit; impl fetches it and checks SHA256SUMS).
+// one-clock frame loop) drawn from fixture.json, the shape of the `/screens/scene` JSON. The art is drover's built-in farm
+// pack, read from assets/packs/farm/.
 // Query: old=1 (the old Herd chrome), light=auto|day|night, mode=scene|screens,
 // loading=1 (first paint), t=<s> (one frozen frame at that clock time, for the shots and the clip).
 const Q = new URLSearchParams(location.search), OLD = Q.has('old');
@@ -90,7 +90,7 @@ defs.innerHTML = '<defs><linearGradient id=hgr gradientUnits=userSpaceOnUse x1=0
   '<filter id=hmw x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation=6 /></filter></defs>';
 document.body.prepend(defs);
 
-const SWAG = '../../../assets/swag/farm/';
+const PACK = '../../../assets/packs/farm/';
 let TH = {};
 function sym(src, id, want) {
   const g = src.querySelector('#' + CSS.escape(want || ''))?.cloneNode(true);
@@ -178,7 +178,7 @@ function header() {
     `<button type=button aria-label=refresh><span>↻</span></button><button type=button aria-label=settings><span>⚙</span></button></header>`;
 }
 
-Promise.all([fetch(SWAG + 'sprites.svg').then(r => r.text()), fetch(SWAG + 'theme.json').then(r => r.json()), fetch('fixture.json').then(r => r.json())]).then(([sv, th, fx]) => {
+Promise.all([fetch(PACK + 'sprites.svg').then(r => r.text()), fetch(PACK + 'theme.json').then(r => r.json()), fetch('fixture.json').then(r => r.json())]).then(([sv, th, fx]) => {
   TH = th;
   const src = document.createElementNS(NS, 'svg');
   src.innerHTML = sv;

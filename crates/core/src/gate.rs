@@ -854,26 +854,6 @@ pub(crate) fn scratch(r: &dyn Runner, dir: &Path, wt: &Path, rev: &str) -> Resul
     git(r, dir, &["worktree", "add", "-f", "--detach", &wts, rev]).map(drop)
 }
 
-pub(crate) fn run_checks<'a>(
-    r: &dyn Runner,
-    (heavy, exe): (&crate::heavy::Heavy, &str),
-    wt: &Path,
-    base: &str,
-    cs: &'a [Check],
-) -> Option<(&'a Check, String)> {
-    let diff = || git(r, wt, &["diff", "--name-only", base, "HEAD"]).unwrap_or_default();
-    let files = cs.iter().any(|c| !c.when.is_empty()).then(diff).unwrap_or_default();
-    let glob = |g: &String| files.lines().any(|p| crate::config::glob(g.as_bytes(), p.as_bytes()));
-    let hit = |c: &&Check| c.when.is_empty() || c.when.iter().any(&glob);
-    cs.iter().filter(hit).find_map(|c| {
-        let sh = heavy.check(exe, &c.run, &wt.to_string_lossy());
-        let limit = crate::gate_clock::backstop(r.limits(), heavy.wait_minutes);
-        let o = crate::gate_clock::Clocked::new(r, heavy.wait_minutes).run_for("sh", &sh, "", limit);
-        let o = o.unwrap_or_default();
-        (o.code != 0).then(|| (c, format!("{}{}", o.stdout, o.stderr)))
-    })
-}
-
 pub(crate) fn premerge_failed(
     ctx: &Ctx,
     cfg: &Config,
@@ -951,7 +931,7 @@ pub fn merge(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     let (pr, res) = eligible(ctx, r, f, &events, (fleet, issue), st)?;
     let fail = |rf: Refusal| -> Result<()> {
         let pending = || gh::ci(&gh::required(pr.at("statusCheckRollup"), f.checks(&pr))) == "pending";
-        let quiet = ["STAGING_MOVED", "BEHIND"].contains(&rf.code)
+        let quiet = ["STAGING_MOVED", "BEHIND", "CHECKS_DOWN"].contains(&rf.code)
             || rf.code == "NO_PR" && lane
             || rf.code == "CI_NOT_GREEN" && pending();
         if !quiet {

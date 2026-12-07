@@ -379,3 +379,47 @@ fn a_local_tracker_answers_in_ghs_shapes() {
         "a change moves updatedAt within one second too"
     );
 }
+
+#[test]
+fn a_local_trackers_digest_promote_and_triage_close_name_its_issues_never_github() {
+    set_env("DROVER_LANE", "sendmeter:90:triage");
+    let c = ctx(&tmpdir("local-digest-links"), &local_config());
+    let _sh = FakeShed::attached(&c);
+    let body = "Dropped: 0\n\n- [ ] [correctness] src/a.rs:1: off by one (from #3 PR #4 at abc1234, 1970-01-10)\n";
+    let i = Issue {
+        title: "follow-ups: sendmeter".into(),
+        ..Issue::default()
+    };
+    put(&c, 2300, body, &[]);
+    local(&c).retitle(2300, &i.title).unwrap();
+    put(&c, 2302, "Fix the thing", &[]);
+    let r = Fake::default();
+    let (code, out) = run(&c, &r, &["triage", "promote", "sendmeter", "--line", "src/a.rs:1"]);
+    assert_eq!(code, 0, "{out}");
+    let filed = local(&c).get(2303).unwrap().unwrap();
+    assert!(
+        filed
+            .body
+            .starts_with("Promoted from the follow-up digest sendmeter#2300 by triage:"),
+        "{}",
+        filed.body
+    );
+    let close = [
+        "triage",
+        "close",
+        "sendmeter",
+        "2302",
+        "--why",
+        "duplicate",
+        "--evidence",
+        "#2303",
+    ];
+    let (code, out) = run(&c, &r, &close);
+    assert_eq!(code, 0, "{out}");
+    let note = &local(&c).comments(2302).unwrap()[0].body;
+    assert!(note.contains("sendmeter#2303"), "{note}");
+    for text in [filed.body, note.clone()] {
+        assert!(!text.contains("github.com"), "{text}");
+    }
+    std::env::remove_var("DROVER_LANE");
+}

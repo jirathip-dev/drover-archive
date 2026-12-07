@@ -231,31 +231,30 @@ fn a_shed_lane_reported_running_shows_running_with_its_note() {
                 .collect()
         })
     };
-    let running = section("running");
+    let running = section("working");
     let row = running
         .iter()
         .find(|l| l["name"] == "sendmeter-impl-12")
         .unwrap_or_else(|| panic!("{lanes}"));
     assert_eq!((&row["act"], &row["now"]["n"]), (&json!("impl"), &json!(note)), "{row}");
-    assert!(section("idle").iter().any(|l| l["name"] == "tangelo-impl-8"), "{lanes}");
+    assert!(
+        section("drive next").iter().any(|l| l["name"] == "tangelo-impl-8"),
+        "{lanes}"
+    );
 }
 
 #[test]
-fn the_scene_is_the_pinned_swag_packs_and_a_custom_theme_overrides_it() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/swag");
-    let sums = std::fs::read_to_string(root.join("SHA256SUMS")).unwrap();
-    let pin = std::fs::read_to_string(root.join("SOURCE")).unwrap();
-    assert!(
-        pin.starts_with("jirathip-dev/swag ") && pin.trim().rsplit(' ').next().unwrap().len() == 40,
-        "{pin}"
-    );
-    let (c, r) = fixture("swag");
+fn the_scene_is_the_built_in_packs_and_a_custom_theme_overrides_it() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/packs");
+    let (c, r) = fixture("packs");
     let raw = |p: &str| s_raw(&Server::new(&c, &r, Some(ADDR.into())), p);
     for f in ["kitchen/scene.svg", "garden/scene.svg", "farm/sprites.svg"] {
         let (head, body) = raw(&format!("/themes/{f}"));
         assert!(head.starts_with("HTTP/1.1 200 OK"), "{f}: {head}");
-        let sum = format!("{}  {f}", drover::devices::sha256(&body));
-        assert!(sums.lines().any(|l| l == sum), "{f} is not the pinned pack's: {sum}");
+        assert!(
+            body == std::fs::read(root.join(f)).unwrap(),
+            "{f} is not the built-in pack's"
+        );
     }
     assert!(
         raw("/themes/farm/scene.svg").0.starts_with("HTTP/1.1 404 "),

@@ -232,7 +232,7 @@ fn every_screen_the_phone_reaches_draws_every_title_value_badge_and_label_at_40_
     let door = Local::new(&c, &r);
     let places = Local::places();
     let labels: Vec<&str> = places.iter().map(|p| p.label.as_str()).collect();
-    assert!(labels.contains(&"Hosts") && labels.contains(&"Workflow"), "{labels:?}");
+    assert!(labels.contains(&"Load") && labels.contains(&"Workflow"), "{labels:?}");
     assert!(!labels.contains(&"Herd") && !labels.contains(&"Threads"), "{labels:?}");
     let mut paths: Vec<String> = places.iter().map(|p| p.path.clone()).collect();
     paths.push(Local::cards());
@@ -472,13 +472,13 @@ fn places_menu_sheets_tab_paging_and_quit_keys_do_what_the_design_lists() {
         key(app, KeyCode::Char('m'));
         let menu = screen(&mut t, app);
         assert!(
-            menu.contains("‹ Menu") && menu.contains("Hosts") && menu.contains("Workflow"),
+            menu.contains("‹ Menu") && menu.contains("Load") && menu.contains("Workflow"),
             "{menu}"
         );
         assert!(!menu.contains("Herd"), "Herd is absent, not dead: {menu}");
-        goto(&mut t, app, "Hosts");
+        goto(&mut t, app, "Load");
         key(app, KeyCode::Enter);
-        let hosts = until(&mut t, app, |s| s.contains("‹ Hosts"));
+        let hosts = until(&mut t, app, |s| s.contains("‹ Load"));
         assert!(!hosts.contains("How to set"), "{hosts}");
         key(app, KeyCode::Esc);
         assert!(screen(&mut t, app).contains("‹ Menu"));

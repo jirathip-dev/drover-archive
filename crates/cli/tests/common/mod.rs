@@ -218,6 +218,21 @@ impl Fake {
     }
 }
 
+/// How a pipeline step's script starts: its output goes to its log (`$1`), as the fake writes a reply's.
+pub const STEP: &str = "cd \"$0\" || exit 1\n";
+
+/// `wt` as the checkout a merge made at `commit`, its tree `tree`: a `.git` in it and git's answers there.
+pub fn made_at(f: Fake, wt: &Path, (commit, tree): (&str, &str)) -> Fake {
+    std::fs::create_dir_all(wt).unwrap();
+    std::fs::write(wt.join(".git"), "gitdir: x\n").unwrap();
+    let w = wt.display();
+    f.reply(
+        &format!("git -C {w} rev-parse HEAD HEAD^{{tree}}"),
+        &format!("{commit}\n{tree}"),
+    )
+    .reply(&format!("git -C {w} rev-parse --verify -q HEAD^{{tree}}"), tree)
+}
+
 /// Batch suffix: each remote read in the step's one ssh script ends with it.
 pub const BATCH: &str = " </dev/null 2>/dev/null; printf '\\036%s\\036' \"$?\"";
 
@@ -350,7 +365,14 @@ impl Runner for Fake {
                 ..Out::default()
             });
         }
-        self.run(prog, args)
+        let o = self.run(prog, args)?;
+        if let ("sh", [_, script, _, log, ..]) = (prog, args) {
+            if script.starts_with(STEP) {
+                let mut f = std::fs::File::options().create(true).append(true).open(log)?;
+                std::io::Write::write_all(&mut f, o.stdout.as_bytes())?;
+            }
+        }
+        Ok(o)
     }
 }
 
@@ -1126,4 +1148,15 @@ pub fn piped(c: &mut std::process::Command, input: &str) -> anyhow::Result<Out> 
         stdout: String::from_utf8_lossy(&o.stdout).into(),
         stderr: String::from_utf8_lossy(&o.stderr).into(),
     })
+}
+
+pub fn by_id<'a>(v: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
+    if v["id"] == id {
+        return Some(v);
+    }
+    match v {
+        serde_json::Value::Array(a) => a.iter().find_map(|x| by_id(x, id)),
+        serde_json::Value::Object(m) => m.values().find_map(|x| by_id(x, id)),
+        _ => None,
+    }
 }

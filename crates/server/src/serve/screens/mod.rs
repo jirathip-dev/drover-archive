@@ -14,17 +14,20 @@ mod events;
 mod fleets;
 mod hosts;
 mod lanes;
+pub(super) mod load;
 pub(super) mod local;
 pub(super) mod pages;
 mod parts;
 mod places;
 mod queue;
 mod scene;
+mod sheets;
 mod threads;
 
 pub(super) use lanes::said;
 pub(super) use parts::{iso, line, state, ticking, Res};
 pub use places::page_places;
+pub(super) use sheets::{check_file, issue_data, tap};
 
 const AREAS: &[Area] = &[
     queue::AREA,
@@ -35,6 +38,7 @@ const AREAS: &[Area] = &[
     fleets::AREA,
     hosts::AREA,
     threads::AREA,
+    sheets::AREA,
 ];
 
 #[derive(Default, serde::Serialize)]

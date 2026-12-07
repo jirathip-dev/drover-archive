@@ -17,6 +17,45 @@ export type HerdQueued = { issue: number, title?: string | null, blocked_by?: nu
 export type HerdHost = { load?: number | null, limit: number, pressure?: string | null, swapouts?: number | null, swap_limit: number, gate?: string | null, };
 
 /**
+ * API v1's `GET load` (#2516): what limits the fleet now, each host's load and heavy slots, and the held starts.
+ */
+export type Load = { 
+/**
+ * When serve last read the hosts and slots; 0 before its first read.
+ */
+at: number, answer: LoadAnswer, hosts: Array<LoadHost>, held: Array<LoadHeld>, can_start: number, };
+
+/**
+ * The one thing limiting the fleet now: `disk`, `busy`, `slots`, `held` or `none`, its line and tone.
+ */
+export type LoadAnswer = { code: string, line: string, tone: string, };
+
+/**
+ * One host: admission's numbers and floors, its heavy slots, who holds and waits, CPU by owner, the last hour.
+ */
+export type LoadHost = { name: string, on: boolean, cpu_idle?: number | null, cpu_floor: number, mem_free_gb?: number | null, mem_floor_gb: number, disk_free_gb?: number | null, disk_floor_gb: number, heavy_used?: number | null, heavy_max: number, busy?: string | null, holders: Array<LoadSlot>, waiters: Array<LoadSlot>, cpu: Array<LoadCpu>, history: Array<LoadSample>, };
+
+/**
+ * A heavy-slot holder or waiter: `ci-gate`, `done-check` or `lane-build`, its lane's agent, its place in line, past its limit.
+ */
+export type LoadSlot = { holder: string, kind: string, cmd: string, since: number, place?: number | null, agent?: string | null, late: boolean, };
+
+/**
+ * A queued issue that could start but is held, with its code and `drover waiting`'s line.
+ */
+export type LoadHeld = { fleet: string, issue: number, code: string, why: string, since: number, };
+
+/**
+ * CPU in % of one core by owner (`drover`, `lanes · <fleet>`, `ci`, `other`); `procs` names other processes.
+ */
+export type LoadCpu = { owner: string, cpu: number, procs: Array<string>, };
+
+/**
+ * One minute of shed's `machine.stats` history.
+ */
+export type LoadSample = { at: number, load: number, cpu_busy: number, mem_free_gb: number, disk_free_gb: number, };
+
+/**
  * `/lane?agent=`: the sheet's chat. A lane with no pane sends no `said`, `notices`, `acts`, `pane` or `status`.
  */
 export type Chat = { said?: Array<JsonValue> | null, older: boolean, notices: Array<Notice>, harness: string, acts: Array<string>, pane?: string | null, lines: Array<string>, live: number, status?: string | null, before: number, more: boolean, };
@@ -315,7 +354,11 @@ export type Lane = { name: string, fleet?: string | null, issue?: number | null,
  */
 note?: string | null, shown: string, tone: string, since: number, runtime: string, host: string, where: string, };
 
-export type Ask = { id: string, fleet: string, issue?: number | null, question: string, options: Array<string>, recommend?: number | null, ts: number, };
+export type Ask = { id: string, fleet: string, issue?: number | null, question: string, options: Array<string>, recommend?: number | null, ts: number, 
+/**
+ * The sheet a design or ADR review opens (its folder at the reviewed head), on a local forge.
+ */
+link?: string | null, };
 
 /**
  * A Host tab row: HOSTS' (`detail`: its state in words), SERVICES' and ALERTS' (push); `fix` clears a red or amber one.
@@ -466,7 +509,31 @@ export type Ev = { seq: number, ts: number, fleet: string, issue?: number | null
 /**
  * API v1's `issue/<fleet>/<n>`: its recorded verdicts, newest first; its latest why note.
  */
-export type IssueView = { fleet: string, issue: number, verdicts: Array<Verdict>, why?: WhyNote | null, pending?: PendingStart | null, };
+export type IssueView = { fleet: string, issue: number, verdicts: Array<Verdict>, why?: WhyNote | null, pending?: PendingStart | null, sheet?: IssueSheet | null, pr?: PrSheet | null, };
+
+/**
+ * A local tracker's issue: `body` its spec as written (markdown), its comments oldest first.
+ */
+export type IssueSheet = { fleet: string, issue: number, title: string, state: string, labels: Array<string>, body: string, comments: Array<IssueNote>, };
+
+export type IssueNote = { author: string, at: number, body: string, };
+
+/**
+ * A local forge's PR: `base` ← `head` at `sha`, the `gates` check at the head, the head's statuses, its commits.
+ */
+export type PrSheet = { fleet: string, pr: number, issue?: number | null, title: string, state: string, base: string, head: string, sha: string, body: string, checks: Array<PrCheck>, statuses: Array<PrStatus>, commits: Array<PrCommit>, };
+
+/**
+ * A check at the head: `secs` it ran, its log's last lines, `log` the full log's path and `files` its kept files' (`/check/<fleet>/<sha>/...`).
+ */
+export type PrCheck = { name: string, state: string, secs?: number | null, tail: string, log: string, files: Array<string>, };
+
+/**
+ * A status at the head (`drover/review`, `drover/verify`, `drover/override`); `verdict` the verdict.md it records.
+ */
+export type PrStatus = { context: string, state: string, text: string, verdict?: string | null, };
+
+export type PrCommit = { sha: string, subject: string, };
 
 /**
  * The issue's latest why note: the round head it is on, its round and its `Owner:` line.

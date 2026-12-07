@@ -16,7 +16,10 @@ macro_rules! kinds {
     };
 }
 
-kinds!(Screen, Section, List, Row, Card, Choice, Run, Button, Chips, Stat, Text, Images, Diagram, Composer, Scene);
+kinds!(
+    Screen, Section, List, Row, Card, Choice, Run, Button, Chips, Stat, Text, Images, Diagram, Composer, Scene, Steps,
+    Chart
+);
 
 impl Kind for k::Modal {
     fn block(self) -> k::Block {

@@ -6,6 +6,21 @@
           "id": "head-lines",
           "markdown": "fix · working · local\n[sendmeter #12](https://github.com/jirathip-dev/sendmeter/issues/12)\nclaude",
           "type": "text"
+        },
+        {
+          "id": "head-links",
+          "rows": [
+            {
+              "id": "to-0",
+              "style": "link",
+              "tap": {
+                "url": "https://github.com/jirathip-dev/sendmeter/issues/12"
+              },
+              "title": "sendmeter #12",
+              "type": "row"
+            }
+          ],
+          "type": "list"
         }
       ],
       "buttons": [

@@ -18,8 +18,8 @@ pub fn page_places() -> Value {
     ]);
     let hosts = fields([
         ("type", "menu-row".into()),
-        ("label", "Hosts".into()),
-        ("subtitle", "on/off and reap, per host".into()),
+        ("label", "Load".into()),
+        ("subtitle", "what limits the fleet: slots, held starts, hosts".into()),
         ("screen", "/screens/hosts".into()),
     ]);
     let mut all = places().as_array().cloned().unwrap_or_default();

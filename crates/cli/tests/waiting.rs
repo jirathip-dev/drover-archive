@@ -842,3 +842,96 @@ fn a_github_pr_with_no_pass_at_its_head_waiting_on_ci_never_says_it_lacks_the_la
     assert!(!w.what.contains("lacks label"), "{}", w.what);
     assert!(w.what.starts_with("waiting CI at 605297c"), "{}", w.what);
 }
+
+fn lane_groups_api_and_screen() -> (serde_json::Value, serde_json::Value) {
+    let (c, r) = fixture("lane-groups");
+    let t = NOW - 1500;
+    spawn(&c, t, 50, "impl", "sendmeter-impl-50");
+    ev(
+        &c,
+        t + 40,
+        Some(50),
+        "turn-end",
+        json!({"state": "waiting", "role": "impl", "on": "#7", "why": "needs #7"}),
+    );
+    spawn(&c, t, 51, "impl", "sendmeter-impl-51");
+    ev(&c, t + 40, Some(51), "needs-human", json!({"why": "stuck"}));
+    run(&c, &r, &["waiting"]);
+    let sh = FakeShed::new();
+    sh.attach(&c);
+    sh.lane("sendmeter-impl-11", "working", "/x");
+    for n in [
+        "sendmeter-impl-1",
+        "sendmeter-impl-8",
+        "sendmeter-impl-50",
+        "sendmeter-impl-51",
+    ] {
+        sh.lane(n, "idle", "/x");
+    }
+    sh.add("scratch", json!({"fleet": "-", "harness": "codex"}));
+    sh.set("scratch", |t| t["reported"] = json!({"state": "idle"}));
+    let r = sh.on(&r);
+    let s = Server::new(&c, &r, None);
+    let v = serde_json::from_str(&api(&s, "", "", NOW, "lanes")).unwrap();
+    let res = String::from_utf8_lossy(&s.respond("GET /screens/lanes HTTP/1.1\r\nHost: \r\n\r\n", NOW)).into_owned();
+    (
+        v,
+        serde_json::from_str(&res[res.find("\r\n\r\n").unwrap() + 4..]).unwrap(),
+    )
+}
+
+fn api_groups(v: &serde_json::Value) -> std::collections::BTreeMap<String, String> {
+    let mut group = std::collections::BTreeMap::new();
+    for sec in v["sections"].as_array().unwrap() {
+        for repo in sec["repos"].as_array().unwrap() {
+            for l in repo["lanes"].as_array().unwrap() {
+                let name = l["name"].as_str().unwrap().to_string();
+                let g = sec["name"].as_str().unwrap().to_string();
+                assert!(group.insert(name, g).is_none(), "{v}");
+            }
+        }
+    }
+    group
+}
+
+#[test]
+fn each_lane_groups_by_what_its_issue_does_on_the_api_and_the_lanes_screen() {
+    let (v, screen) = lane_groups_api_and_screen();
+    let group = api_groups(&v);
+    for (lane, want) in [
+        ("sendmeter-impl-11", "working"),
+        ("sendmeter-rev-5-r1", "gates"),
+        ("sendmeter-rev-4-r1", "drive next"),
+        ("sendmeter-rev-3-r1", "drive next"),
+        ("sendmeter-impl-50", "held"),
+        ("sendmeter-impl-1", "owner"),
+        ("sendmeter-impl-51", "owner"),
+        ("sendmeter-impl-10", "stuck"),
+        ("sendmeter-impl-8", "idle pane"),
+        ("scratch", "idle pane"),
+    ] {
+        assert_eq!(group.get(lane).map(String::as_str), Some(want), "{lane}: {group:?}");
+    }
+    let mut issues: Vec<&str> = group
+        .iter()
+        .filter(|(_, g)| *g != "idle pane")
+        .map(|(l, _)| l.rsplit('-').find(|p| p.parse::<u64>().is_ok()).unwrap())
+        .collect();
+    let n = issues.len();
+    issues.dedup();
+    assert_eq!(issues.len(), n, "one row per in-flight issue: {group:?}");
+    let gates = by_id(&screen, "lanes-gates").unwrap_or_else(|| panic!("{screen}"));
+    assert_eq!(gates["header"], "gates (1)", "{screen}");
+    let row = by_id(&screen, "l-sendmeter-rev-5-r1").unwrap();
+    assert_eq!(row["subtitle"], "rev · local · PASS · CI running 0/1", "{row}");
+    for id in [
+        "lanes-working",
+        "lanes-drive-next",
+        "lanes-held",
+        "lanes-owner",
+        "lanes-stuck",
+        "lanes-idle-pane",
+    ] {
+        assert!(by_id(&screen, id).is_some(), "{id}: {screen}");
+    }
+}

@@ -196,12 +196,18 @@ fn private(p: &Path, text: &str, mode: u32) -> Result<()> {
 }
 
 impl Creds {
-    fn new(ctx: &Ctx, fleet: &str, m: &Mirror) -> Result<Self> {
+    fn new(ctx: &Ctx, r: &dyn Runner, fleet: &str, m: &Mirror) -> Result<Self> {
+        let batch = format!("-o BatchMode=yes -o ConnectTimeout={}", r.limits().ssh_connect_secs);
         let mut c = Creds {
             env: vec!["GIT_TERMINAL_PROMPT=0".into()],
             files: vec![],
         };
-        let Some(name) = m.secret() else { return Ok(c) };
+        let Some(name) = m.secret() else {
+            if !https(&m.url) {
+                c.env.push(format!("GIT_SSH_COMMAND=ssh {batch}"));
+            }
+            return Ok(c);
+        };
         let path = crate::secret::path(ctx, name);
         let Some(value) = crate::secret::file(&path)? else {
             bail!(
@@ -225,9 +231,8 @@ impl Creds {
             private(&helper, &sh, 0o700)?;
             c.env.push(format!("GIT_ASKPASS={}", helper.display()));
         } else {
-            c.env.push(format!(
-                "GIT_SSH_COMMAND=ssh -i '{k}' -o IdentitiesOnly=yes -o BatchMode=yes"
-            ));
+            c.env
+                .push(format!("GIT_SSH_COMMAND=ssh -i '{k}' -o IdentitiesOnly=yes {batch}"));
         }
         Ok(c)
     }
@@ -295,22 +300,24 @@ fn record(ctx: &Ctx, fleet: &str, mirror: &str, (o, at): (&Outcome, &Value)) {
     let mut m = all.at(mirror).clone();
     let now = json!(crate::now().max(ctx.now));
     m.put("pushing_at", Value::Null);
-    match o {
-        Outcome::Pushed(_) | Outcome::Same => {
-            if matches!(o, Outcome::Pushed(_)) {
-                m.put("pushed_at", now);
-            }
-            m.put("synced_at", at.clone());
-            m.put("error", Value::Null);
-            m.put("held_at", Value::Null);
+    if matches!(o, Outcome::Pushed(..)) {
+        m.put("pushed_at", now.clone());
+    }
+    let error = match o {
+        Outcome::Held(e) | Outcome::Failed(e) => Some(e.clone()),
+        Outcome::Pushed(_, held) if !held.is_empty() => Some(held.join("; ")),
+        _ => None,
+    };
+    if let Some(e) = error {
+        if !matches!(o, Outcome::Failed(_)) {
+            m.put("held_at", at.clone());
         }
-        Outcome::Held(e) | Outcome::Failed(e) => {
-            if matches!(o, Outcome::Held(_)) {
-                m.put("held_at", at.clone());
-            }
-            m.put("error", json!(e));
-            m.put("error_at", now);
-        }
+        m.put("error", json!(e));
+        m.put("error_at", now);
+    } else {
+        m.put("synced_at", at.clone());
+        m.put("error", Value::Null);
+        m.put("held_at", Value::Null);
     }
     all.put(mirror, m);
     crate::gh::store(&record_path(ctx, fleet), &all).ok();
@@ -337,7 +344,7 @@ fn alert(
 }
 
 enum Outcome {
-    Pushed(Vec<String>),
+    Pushed(Vec<String>, Vec<String>),
     Same,
     Held(String),
     Failed(String),
@@ -418,9 +425,14 @@ fn report(
         }
         Outcome::Held(_) => {}
         Outcome::Same => writeln!(out, "{fleet} mirror {name}: nothing to push")?,
-        Outcome::Pushed(refs) => {
-            writeln!(out, "{fleet} mirror {name}: pushed {}", refs.join(", "))?;
-            let d = json!({"mirror": name, "refs": refs});
+        Outcome::Pushed(refs, held) => {
+            let also = if held.is_empty() {
+                String::new()
+            } else {
+                format!("; held {}", held.join("; "))
+            };
+            writeln!(out, "{fleet} mirror {name}: pushed {}{also}", refs.join(", "))?;
+            let d = json!({"mirror": name, "refs": refs, "held": held});
             emit(
                 &ctx.state,
                 cfg,
@@ -440,7 +452,7 @@ fn one(
     (ours, events, tags): (&[(String, Oid)], &[Event], &mut Vec<String>),
 ) -> Result<Outcome> {
     let fleet = f.name.as_str();
-    let creds = Creds::new(ctx, fleet, m)?;
+    let creds = Creds::new(ctx, r, fleet, m)?;
     let theirs = heads(r, home, &creds, &m.url)?;
     let mut push = vec![];
     for (name, sha) in ours {
@@ -464,10 +476,14 @@ fn one(
     if push.is_empty() {
         return Ok(Outcome::Same);
     }
+    let mut kept = vec![];
     if m.public {
         let known: Vec<&str> = theirs.values().map(Oid::as_str).filter(|t| home.has(r, t)).collect();
-        if let Some(o) = held(ctx, cfg, r, out, (home, f, m), (&push, &known), events)? {
-            return Ok(o);
+        kept = held(ctx, cfg, r, out, (home, f, m), (&push, &known), events)?;
+        push.retain(|(n, _)| !kept.iter().any(|(k, _)| k == n));
+        let why: Vec<String> = kept.iter().map(|(_, w)| w.clone()).collect();
+        if push.is_empty() {
+            return Ok(Outcome::Held(format!("{}: nothing pushed", why.join("; "))));
         }
     }
     let limit = Duration::from_secs(r.limits().mirror_push_secs);
@@ -483,7 +499,8 @@ fn one(
             .filter_map(|(n, _)| n.strip_prefix("refs/tags/").map(String::from)),
     );
     let short = |n: &str| n.trim_start_matches("refs/heads/").to_string();
-    Ok(Outcome::Pushed(push.iter().map(|(n, _)| short(n)).collect()))
+    let pushed = push.iter().map(|(n, _)| short(n)).collect();
+    Ok(Outcome::Pushed(pushed, kept.into_iter().map(|(_, w)| w).collect()))
 }
 
 fn held(
@@ -494,96 +511,118 @@ fn held(
     (home, f, m): (&Home, &Fleet, &Mirror),
     (push, known): (&[(&str, &str)], &[&str]),
     events: &[Event],
-) -> Result<Option<Outcome>> {
+) -> Result<Vec<(String, String)>> {
     let fleet = f.name.as_str();
-    if let Some((sha, path)) = lane_file(r, home, (push, known))? {
-        let why = format!(
-            "REFUSED {}: commit {sha:.7} adds lane file {path} ({LANE_FILE}), and mirror {} is public: nothing was \
-             sent; take it out of that branch's history by hand",
-            crate::hygiene::CODE,
-            m.name
+    let limit = call(r);
+    let new: Vec<&str> = push.iter().map(|(_, s)| *s).collect();
+    let mut hits = lane_files(r, home, (&new, known), limit)?;
+    hits.extend(leaks(ctx, cfg, r, home, f, (&new, known), limit)?);
+    let mut files = Files::new();
+    let mut kept = vec![];
+    for (name, head) in push {
+        let mut file = |rev: &str, path: &str| file_lines(r, home, &mut files, (rev, path), limit);
+        let Some(Hit {
+            sha, shown, pattern, ..
+        }) = hits.iter().find(|h| {
+            home.ancestor(r, &h.sha, head)
+                && (h.pattern == LANE_FILE || h.at == "message" || at_head(&mut file, head, (&h.sha, &h.at)))
+        })
+        else {
+            continue;
+        };
+        let short = name.strip_prefix("refs/tags/").map_or_else(
+            || name.trim_start_matches("refs/heads/").to_string(),
+            |t| format!("tag {t}"),
         );
-        let d = json!({"key": format!("{}:{sha}:{LANE_FILE}", m.name), "mirror": m.name, "commit": sha,
-            "pattern": LANE_FILE, "path": path, "reason": why});
+        let why = if pattern == LANE_FILE {
+            format!(
+                "REFUSED {}: {short} commit {sha:.7} adds lane file {shown} ({LANE_FILE}), and mirror {} is public: \
+                 {short} was not sent; take it out of that branch's history by hand",
+                crate::hygiene::CODE,
+                m.name
+            )
+        } else {
+            crate::hygiene::why(
+                &format!("mirror {}", m.name),
+                &format!("{short} commit {sha:.7} {shown}"),
+                pattern,
+            )
+        };
+        let mut d = json!({"key": format!("{}:{name}:{sha}:{pattern}", m.name), "mirror": m.name, "ref": name,
+            "commit": sha, "pattern": pattern, "reason": why});
+        if pattern == LANE_FILE {
+            d.put("path", json!(shown));
+        }
         alert(ctx, cfg, out, events, (fleet, "mirror-leak"), d)?;
         writeln!(out, "{fleet} mirror {}: {why}", m.name)?;
-        return Ok(Some(Outcome::Held(format!(
-            "{LANE_FILE} at commit {sha:.7}: nothing pushed"
-        ))));
+        kept.push((name.to_string(), format!("{short}: {pattern} at commit {sha:.7}")));
     }
-    if let Some((sha, at, pattern)) = leak(ctx, cfg, r, home, f, (push, known))? {
-        let why = crate::hygiene::why(
-            &format!("mirror {}", m.name),
-            &format!("commit {sha:.7} {at}"),
-            &pattern,
-        );
-        let d = json!({"key": format!("{}:{sha}:{pattern}", m.name), "mirror": m.name, "commit": sha,
-            "pattern": pattern, "reason": why});
-        alert(ctx, cfg, out, events, (fleet, "mirror-leak"), d)?;
-        writeln!(out, "{fleet} mirror {}: {why}", m.name)?;
-        return Ok(Some(Outcome::Held(format!(
-            "{pattern} at commit {sha:.7}: nothing pushed"
-        ))));
-    }
-    Ok(None)
+    Ok(kept)
 }
 
 /// The leak check's pattern for lane scratch (`spawn::own_files()`) in a pushed commit.
 pub const LANE_FILE: &str = "lane-file";
 
-fn lane_file(
-    r: &dyn Runner,
-    home: &Home,
-    (push, known): (&[(&str, &str)], &[&str]),
-) -> Result<Option<(String, String)>> {
-    let limit = call(r);
-    let new: Vec<&str> = push.iter().map(|(_, s)| *s).collect();
+struct Hit {
+    sha: String,
+    at: String,
+    shown: String,
+    pattern: String,
+}
+
+fn lane_files(r: &dyn Runner, home: &Home, (new, known): (&[&str], &[&str]), limit: Duration) -> Result<Vec<Hit>> {
     let own = |p: &str| crate::spawn::own_file(p).is_some();
-    let hits = match git::added_by_commits(r, &home.dir, (&new, known), &own, limit) {
+    let hits = match git::added_by_commits(r, &home.dir, (new, known), &own, limit) {
         Ok(h) => h,
         Err(GitError::Failed { stderr_tail, .. }) => bail!("leak check: {stderr_tail}"),
         Err(e) => return Err(e.into()),
     };
-    Ok(hits.into_iter().find_map(|t| Some((t.commit?.into_string(), t.path))))
+    Ok(hits
+        .into_iter()
+        .filter_map(|t| {
+            Some(Hit {
+                sha: t.commit?.into_string(),
+                at: t.path.clone(),
+                shown: t.path,
+                pattern: LANE_FILE.into(),
+            })
+        })
+        .collect())
 }
 
-fn leak(
+fn leaks(
     ctx: &Ctx,
     cfg: &Config,
     r: &dyn Runner,
     home: &Home,
     f: &Fleet,
-    (push, known): (&[(&str, &str)], &[&str]),
-) -> Result<Option<(String, String, String)>> {
+    (new, known): (&[&str], &[&str]),
+    limit: Duration,
+) -> Result<Vec<Hit>> {
     let Some(check) = crate::hygiene::patterns(ctx, cfg, &f.name) else {
-        return Ok(None);
+        return Ok(vec![]);
     };
-    let limit = call(r);
-    let new: Vec<&str> = push.iter().map(|(_, s)| *s).collect();
-    let text = match git::patches(r, &home.dir, (&new, known), limit) {
+    let text = match git::patches(r, &home.dir, (new, known), limit) {
         Ok(t) => t,
         Err(GitError::Failed { stderr_tail, .. }) => bail!("leak check: {stderr_tail}"),
         Err(e) => return Err(e.into()),
     };
-    let mut files = BTreeMap::new();
-    for (sha, at, p) in crate::hygiene::hits(&text, |l| check.find(l)) {
-        if at != "message"
-            && !at_head(
-                &mut |rev, path| file_lines(r, home, &mut files, (rev, path), limit),
-                &new,
-                (&sha, &at),
-            )
-        {
-            continue;
-        }
-        let at = if at == "message" || check.find(&at).is_none() {
-            at
-        } else {
-            "a file".into()
-        };
-        return Ok(Some((sha, at, p)));
-    }
-    Ok(None)
+    Ok(crate::hygiene::hits(&text, |l| check.find(l))
+        .into_iter()
+        .map(|(sha, at, pattern)| {
+            let shown = if at == "message" || check.find(&at).is_none() {
+                at.clone()
+            } else {
+                "a file".into()
+            };
+            Hit {
+                sha,
+                at,
+                shown,
+                pattern,
+            }
+        })
+        .collect())
 }
 
 type Files = BTreeMap<(String, String), Option<String>>;
@@ -603,7 +642,7 @@ fn file_lines(
         .map_or_else(Vec::new, |t| t.lines().map(String::from).collect())
 }
 
-fn at_head(file: &mut dyn FnMut(&str, &str) -> Vec<String>, heads: &[&str], (sha, at): (&str, &str)) -> bool {
+fn at_head(file: &mut dyn FnMut(&str, &str) -> Vec<String>, head: &str, (sha, at): (&str, &str)) -> bool {
     let Some((path, n)) = at.rsplit_once(':') else {
         return false;
     };
@@ -611,7 +650,7 @@ fn at_head(file: &mut dyn FnMut(&str, &str) -> Vec<String>, heads: &[&str], (sha
     let Some(line) = file(sha, path).into_iter().nth(n) else {
         return false;
     };
-    heads.iter().any(|head| file(head, path).contains(&line))
+    file(head, path).contains(&line)
 }
 
 fn row(r: &dyn Runner, home: &Home, (name, ours): (&str, &str), theirs: Option<&str>) -> Value {
@@ -633,7 +672,7 @@ fn status(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, 
     let running = crate::drive::held(ctx, &lock(fleet)).is_some();
     let mut all = vec![];
     for m in &f.mirror {
-        let creds = Creds::new(ctx, fleet, m);
+        let creds = Creds::new(ctx, r, fleet, m);
         let theirs = creds.and_then(|c| heads(r, &home, &c, &m.url));
         let (rows, reach) = match &theirs {
             Ok(t) => (

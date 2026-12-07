@@ -284,7 +284,6 @@ farrier-service = { git = "https://github.com/<owner>/farrier", rev = "<40 hex>"
 allow-git = [
     "https://github.com/<owner>/shed",
     "https://github.com/<owner>/blocks",
-    "https://github.com/<owner>/swag",
     "https://github.com/<owner>/farrier",
 ]
 ```

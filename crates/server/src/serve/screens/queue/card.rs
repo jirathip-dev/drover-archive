@@ -233,45 +233,47 @@ pub(super) fn fleet_card(
     let f = &c.name;
     let (queued, busy): (Vec<&QueueRow>, Vec<&QueueRow>) = c.rows.iter().partition(|r| r.state == "queued");
     let paused = c.paused.is_some();
-    let rows = |id: &str, ts: Vec<(&QueueRow, usize)>| -> (usize, Vec<k::Block>) {
-        let mut groups: Vec<Vec<k::Row>> = vec![];
-        let mut i = 0;
-        while let Some(&(r, d)) = ts.get(i) {
-            let k = queued.iter().position(|x| x.issue == r.issue);
-            let mut v = row(ctx, ev, paused, f, r, k, lanes.iter().find(|l| l.name == r.lane));
-            if d > 0 {
-                v = v.indent(u8::try_from(d.min(2)).unwrap_or(2));
+    let rows =
+        |id: &str, ts: Vec<(&QueueRow, usize)>, mut groups: Vec<(usize, Vec<k::Block>)>| -> (usize, Vec<k::Block>) {
+            let n = ts.len();
+            let mut i = 0;
+            while let Some(&(r, d)) = ts.get(i) {
+                let k = queued.iter().position(|x| x.issue == r.issue);
+                let mut v = row(ctx, ev, paused, f, r, k, lanes.iter().find(|l| l.name == r.lane));
+                if d > 0 {
+                    v = v.indent(u8::try_from(d.min(2)).unwrap_or(2));
+                }
+                let mut g = vec![v];
+                g.extend(lock_row(f, r));
+                let kids = ts.iter().skip(i + 1).take_while(|x| x.1 > d).count();
+                let key = format!("{f}-{}", r.issue);
+                let folded = d == 0 && picked(q, "fold").contains(&key.as_str());
+                if d == 0 && kids > 0 {
+                    let title = if folded {
+                        format!("▸ {kids} held behind #{}", r.issue)
+                    } else {
+                        format!("▾ fold #{}'s chain", r.issue)
+                    };
+                    g.push(link(&format!("chain-{key}"), &title, open(view(q, "fold", &key))));
+                }
+                groups.push((k.unwrap_or(usize::MAX), g.into_iter().map(Kind::block).collect()));
+                i += 1 + if folded { kids } else { 0 };
             }
-            let mut g = vec![v];
-            g.extend(lock_row(f, r));
-            let kids = ts.iter().skip(i + 1).take_while(|x| x.1 > d).count();
-            let key = format!("{f}-{}", r.issue);
-            let folded = d == 0 && picked(q, "fold").contains(&key.as_str());
-            if d == 0 && kids > 0 {
-                let title = if folded {
-                    format!("▸ {kids} held behind #{}", r.issue)
+            groups.sort_by_key(|g| g.0);
+            let total = groups.len();
+            let all = picked(q, "more").contains(&f.as_str());
+            let shown = groups.into_iter().take(if all { total } else { SHOWN });
+            let mut out: Vec<k::Block> = shown.flat_map(|g| g.1).collect();
+            if total > SHOWN {
+                let title = if all {
+                    "show fewer".into()
                 } else {
-                    format!("▾ fold #{}'s chain", r.issue)
+                    format!("+{} more", total - SHOWN)
                 };
-                g.push(link(&format!("chain-{key}"), &title, open(view(q, "fold", &key))));
+                out.push(link(&format!("more-{id}-{f}"), &title, open(view(q, "more", f))).block());
             }
-            groups.push(g);
-            i += 1 + if folded { kids } else { 0 };
-        }
-        let n = groups.len();
-        let all = picked(q, "more").contains(&f.as_str());
-        let shown = groups.into_iter().take(if all { n } else { SHOWN });
-        let mut out: Vec<k::Block> = shown.flatten().map(Kind::block).collect();
-        if n > SHOWN {
-            let title = if all {
-                "show fewer".into()
-            } else {
-                format!("+{} more", n - SHOWN)
-            };
-            out.push(link(&format!("more-{id}-{f}"), &title, open(view(q, "more", f))).block());
-        }
-        (ts.len(), out)
-    };
+            (n, out)
+        };
     let section = |id: &str, word: &str, (n, rs): (usize, Vec<k::Block>)| {
         let list = rows_list(&format!("{id}-list-{f}"), rs);
         k::Section::new(vec![list])
@@ -302,7 +304,7 @@ pub(super) fn fleet_card(
             .block(),
         );
     }
-    let busy = rows("inprogress", busy.into_iter().map(|r| (r, 0)).collect());
+    let busy = rows("inprogress", busy.into_iter().map(|r| (r, 0)).collect(), vec![]);
     let tone = if c.need > 0 { Tone::Warn } else { Tone::Accent };
     let subtitle = match (&c.paused, late) {
         (Some(p), _) => plain(p),
@@ -322,12 +324,16 @@ pub(super) fn fleet_card(
         )
         .block(),
     ];
-    let mut blocks = epics::epics(ctx, ev, c, q, lanes);
-    blocks.extend([
+    let kin: Vec<u64> = (c.epics.iter().flat_map(|e| &e.children))
+        .map(crate::epic::Member::issue)
+        .collect();
+    let loose: Vec<&QueueRow> = queued.iter().copied().filter(|r| !kin.contains(&r.issue)).collect();
+    let (_, listed) = rows("queued", tree(&loose), epics::epics(ctx, ev, c, q, lanes));
+    let blocks = vec![
         section("inprogress", "in progress", busy),
-        section("queued", "queued", rows("queued", tree(&queued))),
+        section("queued", "queued", (queued.len(), listed)),
         rows_list(&format!("done-{f}"), end),
-    ]);
+    ];
     let mut v = k::Card::new()
         .id(format!("fleet-{f}"))
         .tone(tone)

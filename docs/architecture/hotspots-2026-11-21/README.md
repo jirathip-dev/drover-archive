@@ -72,7 +72,7 @@ its own area's file (`screens.md`).
 
 ```toml
 # .gatekeeper/gates/webkit-herd.toml
-about = "the Herd in WebKit (#1092: a figure per lane, night, the next repo, the pinned swag scene)"
+about = "the Herd in WebKit (#1092: a figure per lane, night, the next repo, the built-in pack scene)"
 fix = "fix the WebKit test the log names"
 leg = "ui-webkit"
 paths = ["web/**", "assets/**", "crates/server/**", "crates/cli/tests/herd.rs"]

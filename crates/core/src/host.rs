@@ -183,7 +183,7 @@ pub struct Host {
     pub mem_total_gb: Option<f64>,
     /// Percent of the CPUs drover's own processes use.
     pub own_cpu: Option<f64>,
-    /// Drover's own processes by subcommand (`drive`, `serve`, …), each in percent of one core.
+    /// Drover's own processes by subcommand (`drive`, `serve`, …), each in percent of one core; never the sampling process.
     pub own_procs: BTreeMap<String, f64>,
     /// The 3 busiest processes no terminal holds and drover did not start, `name cpu%`.
     pub top: Vec<String>,
@@ -363,20 +363,22 @@ fn numbers(s: &crate::shed::proto::MachineStats) -> Host {
         .collect();
     let (own, other): (Vec<&Proc>, Vec<&Proc>) =
         (s.top_cpu.iter()).partition(|p| ours.contains(&p.pid) || name(&p.command) == "cp" && ours.contains(&p.ppid));
-    let mut own_procs = BTreeMap::<String, f64>::new();
+    let me = i32::try_from(crate::sim::pid()).ok();
+    let (mut own_procs, mut plane) = (BTreeMap::<String, f64>::new(), 0.0);
     for p in &own {
         let verb = if ours.contains(&p.pid) {
             p.command.split_whitespace().nth(1).unwrap_or("drover")
         } else {
             "cp"
         };
-        *own_procs.entry(verb.into()).or_default() += num(p.cpu_pct);
+        if PLANE.contains(&verb) {
+            plane += num(p.cpu_pct);
+        }
+        if Some(p.pid) != me {
+            *own_procs.entry(verb.into()).or_default() += num(p.cpu_pct);
+        }
     }
     let own_cpu = cpus.map(|c| own_procs.values().sum::<f64>() / c);
-    let plane = (own_procs.iter())
-        .filter(|(v, _)| PLANE.contains(&v.as_str()))
-        .map(|(_, c)| c)
-        .sum::<f64>();
     let free = (other.iter()).filter(|p| p.terminal.is_none());
     let mem = |p: &Proc| {
         let mb = format!("{}M", p.rss_mb);

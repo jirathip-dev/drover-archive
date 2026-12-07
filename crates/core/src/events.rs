@@ -1324,17 +1324,17 @@ pub fn age(secs: u64) -> String {
     }
 }
 
-pub fn status_line(s: &IssueState, now: u64) -> String {
+pub fn status_line(s: &IssueState, events: &[Event], ctx: &crate::Ctx) -> String {
     let lane = s.lane.as_deref().unwrap_or("-");
     format!(
         "{:<12} #{:<5} {:<12} {lane:<24} {}",
         s.fleet,
         s.issue,
-        s.shown(),
+        crate::epic::shown(events, s),
         if s.last_ts == 0 {
             "-".into()
         } else {
-            age(now.saturating_sub(s.last_ts))
+            age(ctx.now.saturating_sub(s.last_ts))
         }
     )
 }

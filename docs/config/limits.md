@@ -56,7 +56,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `reap_keychain_readers` | `false` | kill those stuck Keychain readers too |
 | `respawn_max` | `3` | failed starts of an issue's role in the window before drive repairs its worktree and brief (RESPAWN_LOOP) |
 | `respawn_window_minutes` | `60` | the window `respawn_max` counts failed starts in |
-| `check_infra_tries` | `3` | a check or pipeline run's infrastructure errors (its checkout gone or not its tree, no heavy slot, a first timeout) before it is held and `checks-down` sent; a held run is queued again on a new drover build, `forge rerun` or after `start_hold_hours` |
+| `check_infra_tries` | `3` | a check or pipeline run's infrastructure errors (its checkout gone or not its tree, no heavy slot, a first timeout, a gate killed at its budget) before it is held and `checks-down` sent; a held run is queued again on a new drover build, `forge rerun` or after `start_hold_hours` |
 | `result_max_age_days` | `14` | a check part's passed result is reused on the same tree for this many days; an older one is deleted and the part runs again |
 | `runners_wait_minutes` | `5` | a part sent through runners (`check_on`, a step's `on`) waits this long for a build machine's slot before the main host runs it; the wait is off its budget |
 | `start_hold_hours` | `24` | a quiet hold after a failed repaired start is retried this often, else on an issue edit, a new build or the host back |
@@ -67,6 +67,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `runtime_down_minutes` | `30` | the window `runtime_down_failures` counts in |
 | `pass_max_secs` | `60` | a fleet's pass ends itself here, `pass-slow` naming its step; a lock held past 2 × it logs `pass-stuck` and is taken over |
 | `pass_idle_secs` | `300` | a fleet with an open issue, no new event, no PR or CI change and nothing due still gets a full pass after 75% to 100% of this, fixed by its name (a fleet with none waits for a change); `0`: every tick passes; at most `slow_secs` is used |
+| `view_compare_secs` | `600` | a fleet's drive pass checks its view against the live one (`view-disagree`) at most once in this many seconds; `0`: every pass |
 | `drive_concurrency` | `3` | at most this many fleets' scheduled drive passes run at once on a host; the rest wait up to `pass_max_secs` for one, then leave for the next tick (`0`: no cap) |
 | `drive_passes_per_10m` | `120` | a fleet with more drive passes or kicks than this in 10 min alerts `self-cost`, naming its most kicked issues |
 | `self_cpu_pct` | `25.0` | drover's own processes over this percent of one core on average over 10 min alert `self-cost` and file one issue on top of drover's own fleet's queue per episode |
@@ -90,6 +91,9 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `notify_secs` | `15` | a notifier command or web push send is killed after this long |
 | `gate_check_minutes` | `30` | a done, premerge or gate check (a build or test run) or a `drover hold` command running this long at load per core 1 or under is killed; time waiting for a heavy slot is not counted, and the limit grows with the load per core it runs at |
 | `gate_check_max_minutes` | `0` | the hard cap on that limit, however high the load (0 = 3 × `gate_check_minutes`) |
+| `gate_kill_factor` | `3` | a local check's gatekeeper gate is killed at its budget × this (at least `gate_kill_min_secs`), grown with the load per core it runs at like `gate_check_minutes`; time waiting for a heavy slot is not counted (a fleet may set its own) |
+| `gate_kill_min_secs` | `30` | the least a gate's kill limit is, however small its budget (a fleet may set its own) |
+| `gate_kill_max_secs` | `1800` | the hard cap on a gate's kill limit, however high the load (0 = the `gate_check_max_minutes` cap; a fleet may set its own) |
 | `done_slot_wait_minutes` | `10` | a `turn done` check waiting this long for a heavy slot ends, refused `DONE_CHECK` naming the host, the wait, its place in line and the holders; never counted toward the owner card (done checks are admitted ahead of every other waiting command) |
 | `done_slot_say_secs` | `60` | a `turn done` check waiting for a heavy slot prints its place in line and the holders on joining and this often after |
 | `batch_settle_secs` | `30` | how long a batch merge waits for GitHub to call the next PR mergeable after the one before it landed |

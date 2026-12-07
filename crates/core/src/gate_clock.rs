@@ -20,6 +20,37 @@ pub fn cap_minutes(l: &Limits) -> u64 {
     cap.max(l.gate_check_minutes)
 }
 
+/// `[limits]`' gate kill keys (#2531): a gatekeeper gate's kill limit is `max(budget × factor, min_secs)` grown with the load, up to `max_secs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct GateKill {
+    #[serde(rename = "gate_kill_factor")]
+    pub factor: u64,
+    #[serde(rename = "gate_kill_min_secs")]
+    pub min_secs: u64,
+    #[serde(rename = "gate_kill_max_secs")]
+    pub max_secs: u64,
+}
+
+impl Default for GateKill {
+    fn default() -> Self {
+        GateKill {
+            factor: 3,
+            min_secs: 30,
+            max_secs: 1800,
+        }
+    }
+}
+
+impl GateKill {
+    pub(crate) fn cap_secs(&self, l: &Limits) -> u64 {
+        match self.max_secs {
+            0 => cap_minutes(l).saturating_mul(60),
+            s => s,
+        }
+    }
+}
+
 /// The longest a clocked check may take end to end: the cap running plus `wait_minutes` in a heavy slot's line.
 pub fn backstop(l: &Limits, wait_minutes: u64) -> Duration {
     Duration::from_secs(cap_minutes(l).saturating_add(wait_minutes).saturating_mul(60))
@@ -44,6 +75,7 @@ pub struct Clock {
     load: f64,
     cores: f64,
     samples: f64,
+    grace: f64,
 }
 
 impl Clock {
@@ -56,7 +88,35 @@ impl Clock {
             load: 0.0,
             cores: 0.0,
             samples: 0.0,
+            grace: 0.0,
         }
+    }
+
+    /// A gatekeeper gate's kill clock (#2531): `max(budget × gate_kill_factor, gate_kill_min_secs)` grown with the load, up to `gate_kill_max_secs` (0: the gate check cap).
+    pub fn gate(l: &Limits, k: &GateKill, budget: u64, start: u64) -> Clock {
+        Clock {
+            base: secs(budget.saturating_mul(k.factor).max(k.min_secs)),
+            cap: secs(k.cap_secs(l)),
+            ..Clock::new(l, start)
+        }
+    }
+
+    /// The same clock with `extra` seconds more before `over`, counted whatever the load.
+    #[must_use]
+    pub fn after(self, extra: u64) -> Clock {
+        Clock {
+            grace: secs(extra),
+            ..self
+        }
+    }
+
+    pub(crate) fn per_core(&self) -> Option<f64> {
+        self.mean().map(|(l, c)| l / c)
+    }
+
+    /// The limit is the cap.
+    pub fn capped(&self) -> bool {
+        self.limit() >= self.cap
     }
 
     /// One look at the host: its load average over `cores` CPUs.
@@ -86,7 +146,7 @@ impl Clock {
 
     /// The check has run past its limit by `now`.
     pub fn over(&self, now: u64, waits: &str) -> bool {
-        self.times(now, waits).0 >= self.limit()
+        self.times(now, waits).0 >= self.limit() + self.grace
     }
 
     /// The refusal's words: which limit applied and the wait not counted.
@@ -140,7 +200,7 @@ pub(crate) fn local_load() -> Option<(f64, f64)> {
     Some((drover_sys::load_avg()?, f64::from(u32::try_from(cores).ok()?)))
 }
 
-fn load_on(r: &dyn Runner) -> Option<(f64, f64)> {
+pub(crate) fn load_on(r: &dyn Runner) -> Option<(f64, f64)> {
     let o = r.run("sh", &argv(&["-c", LOAD])).ok().filter(|o| o.code == 0)?;
     let mut lines = o.stdout.lines();
     let load = lines.next()?.split_whitespace().find_map(|w| w.parse().ok())?;
@@ -160,14 +220,24 @@ pub struct Watch<'a> {
 impl<'a> Watch<'a> {
     /// A clock starting now under `l`, sampling `load`, reading slot waits from `waits`.
     pub fn new(l: &Limits, load: &'a dyn Fn() -> Option<(f64, f64)>, waits: Option<PathBuf>) -> Self {
+        Watch::on(Clock::new(l, crate::now()), l.hold_sample_secs, load, waits)
+    }
+
+    /// `clock` under watch, sampling `load` every `every` seconds.
+    pub fn on(clock: Clock, every: u64, load: &'a dyn Fn() -> Option<(f64, f64)>, waits: Option<PathBuf>) -> Self {
         Watch {
-            clock: RefCell::new(Clock::new(l, crate::now())),
+            clock: RefCell::new(clock),
             sampled: Cell::new(None),
             stopped: Cell::new(false),
-            every: l.hold_sample_secs,
+            every,
             load,
             waits,
         }
+    }
+
+    /// The clock as sampled so far.
+    pub fn clock(&self) -> Clock {
+        self.clock.borrow().clone()
     }
 
     fn waits(&self) -> String {

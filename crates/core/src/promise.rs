@@ -35,6 +35,7 @@ pub enum Say {
 
 /// The spawn-slot wait phrase; the board matches on it.
 pub const SLOT: &str = "waiting for a spawn slot";
+pub(crate) const MISSED: &str = "⚠ missed ";
 const CATCH_UP: &str = "catching up next pass (≤ 5 min)";
 
 impl Say {
@@ -315,7 +316,7 @@ pub fn missed(events: &[Event], s: &IssueState, head: &str, w: &Waiting, now: u6
         .filter(|e| e.fleet == s.fleet && e.issue == Some(s.issue))
         .collect();
     let why = why_now(&mine, &p, w);
-    Some(format!("⚠ missed {}: {why}", age(now.saturating_sub(p.made_at))))
+    Some(format!("{MISSED}{}: {why}", age(now.saturating_sub(p.made_at))))
 }
 
 #[cfg(test)]

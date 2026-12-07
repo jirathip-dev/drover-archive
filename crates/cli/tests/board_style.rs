@@ -77,7 +77,13 @@ fn parity_60_every_row_figure_carries_the_fields_its_art_needs_and_the_board_rea
     );
     assert!(l.iter().all(|(_, f)| f["coat"].is_string() && acts(f)), "{l:?}");
     let h = get("/screens/hosts");
-    let main = &h["blocks"][0]["blocks"][0]["rows"][0];
+    let sec = h["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["id"] == "hosts-sec")
+        .unwrap();
+    let main = &sec["blocks"][0]["rows"][0];
     assert!(
         ["calm", "busy", "held"].contains(&main["figure"]["load"].as_str().unwrap_or_default()),
         "{main}"

@@ -473,13 +473,11 @@ fn brief(
             } else {
                 ""
             },
-            blocks = recipe.blocks.as_ref().map_or(String::new(), |b| format!(
-                include_str!("../roles/brief-blocks.md"),
-                pack = b.pack.as_ref().map_or(
-                    "none found in Cargo.toml, package.json or Package.swift: name that under `Open questions:`".into(),
-                    |p| format!("`{p}`")
-                )
-            ))
+            blocks = if recipe.blocks {
+                include_str!("../roles/brief-blocks.md")
+            } else {
+                ""
+            }
         ),
         "architect" => format!(
             include_str!("../roles/brief-architect.md"),
@@ -558,7 +556,8 @@ fn labels(p: &Plan, f: &Fleet, round: u32) -> Vec<(&'static str, String)> {
         p.family
     }
     .to_string();
-    let url = format!("https://github.com/{}/issues/{issue}", f.repo);
+    let url = crate::links::issue(f, issue.parse().unwrap_or_default());
+    let url = url.target().to_string();
     vec![
         ("fleet", fleet.clone()),
         ("issue", issue.clone()),
@@ -1613,7 +1612,13 @@ pub(crate) fn lane_admit(
     let pending = crate::drive::pending(ctx, cfg, r);
     let st = crate::events::fold_into(lanes.clone(), &pending);
     let full = || crate::queue::flight_full(ctx, events, &lanes, f, (fleet, issue));
-    let events = &[events, &pending].concat();
+    let joined;
+    let events = if pending.is_empty() {
+        events
+    } else {
+        joined = [events, &pending].concat();
+        &joined
+    };
     let others: Vec<_> = st.values().filter(|s| s.fleet == fleet && s.issue != issue).collect();
     let building = |s: &str| s == "impl" || s.starts_with("fix");
     let pushed = crate::gh::cached_pr(ctx, fleet, issue).at("state") == "OPEN";

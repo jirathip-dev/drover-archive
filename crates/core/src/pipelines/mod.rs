@@ -155,14 +155,23 @@ pub fn row(ctx: &Ctx, cfg: &Config, (run, base): (&Run, &str), part: &plan::Part
         return Ok(None);
     }
     let id = part.part();
-    let key = results::Key {
-        fleet: &run.fleet,
-        tree: &run.tree,
-        base: if part.scoped { base } else { "" },
-        part: &id,
-        platform: part.on.unwrap_or_else(crate::config::Platform::here),
-    };
-    results::green(ctx, &key, cfg.limits.result_max_age_days)
+    let mut tags = part.tags();
+    if tags.is_empty() {
+        tags.push(crate::config::Platform::here());
+    }
+    for platform in tags {
+        let key = results::Key {
+            fleet: &run.fleet,
+            tree: &run.tree,
+            base: if part.scoped { base } else { "" },
+            part: &id,
+            platform,
+        };
+        if let Some(row) = results::green(ctx, &key, cfg.limits.result_max_age_days)? {
+            return Ok(Some(row));
+        }
+    }
+    Ok(None)
 }
 
 /// Mark step `s` of `run` answered by `row`: `reused`, its log one line naming the run it came from.
@@ -204,12 +213,22 @@ pub fn want(ctx: &Ctx, cfg: &Config, w: &Want) -> Result<Wanted> {
             None => return Ok(Wanted::Queued { run: id }),
         }
     }
+    give_parts(ctx, &run, w)?;
+    for (s, row) in runs::steps(ctx, id)?.iter().zip(&rows) {
+        reuse(ctx, &run, s, row)?;
+    }
+    let reused = rows.len();
+    runs::end(ctx, id, "success", &format!("{reused} parts reused, nothing ran"))?;
+    Ok(Wanted::Green { run: id, reused })
+}
+
+fn give_parts(ctx: &Ctx, run: &Run, w: &Want) -> Result<bool> {
     let steps: Vec<_> = w
         .plan
         .parts
         .iter()
         .map(|p| {
-            let (log, kept) = paths(ctx, &run, &p.name);
+            let (log, kept) = paths(ctx, run, &p.name);
             (p.clone(), log, kept)
         })
         .collect();
@@ -222,13 +241,53 @@ pub fn want(ctx: &Ctx, cfg: &Config, w: &Want) -> Result<Wanted> {
         file: None,
         coalesce: w.plan.coalesce,
     };
-    runs::resolve(ctx, (id, &spec.id(), w.plan.order.word()), &steps)?;
-    for (s, row) in runs::steps(ctx, id)?.iter().zip(&rows) {
-        reuse(ctx, &run, s, row)?;
+    runs::resolve(ctx, (run.id, &spec.id(), w.plan.order.word()), &steps)
+}
+
+pub(crate) fn run_now(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn std::io::Write,
+    w: &Want,
+    dir: &Path,
+) -> Result<Option<(Run, Verdict)>> {
+    if w.plan.parts.is_empty() {
+        return Ok(None);
     }
-    let reused = rows.len();
-    runs::end(ctx, id, "success", &format!("{reused} parts reused, nothing ran"))?;
-    Ok(Wanted::Green { run: id, reused })
+    let f = cfg.fleet(w.fleet)?;
+    let (host, me) = (crate::db::host(), crate::runner::pid());
+    let id = runs::start(
+        ctx,
+        (w.fleet, &w.plan.name),
+        (w.trigger.word(), w.sha, w.at_ref),
+        (w.tree, w.plan.order.word()),
+        (&host, me),
+    )?;
+    let gone = || anyhow::anyhow!("run {id} is gone");
+    let run = runs::get(ctx, id)?.ok_or_else(gone)?;
+    let co = checkout::Checkout::kept(dir, w.tree);
+    if let Err(e) = give_parts(ctx, &run, w).and_then(|_| run::now(ctx, cfg, r, out, f, &run, &co)) {
+        runs::finish(ctx, &run, (&host, me), "cancelled", &format!("{e:#}"))?;
+        return Err(e);
+    }
+    let run = runs::get(ctx, id)?.ok_or_else(gone)?;
+    let v = verdict(ctx, &run, None)?;
+    Ok(Some((run, v)))
+}
+
+pub(crate) fn reds(ctx: &Ctx, run: &Run) -> Result<Vec<(String, String)>> {
+    let steps = runs::steps(ctx, run.id)?;
+    let red = steps
+        .into_iter()
+        .filter(|s| matches!(s.state.as_str(), "failure" | "error"));
+    Ok(red
+        .map(|s| {
+            let log = std::fs::read_to_string(&s.log_path).unwrap_or_default();
+            let own: Vec<&str> = log.lines().filter(|l| !l.starts_with("# drover ")).collect();
+            (s.name, own.join("\n"))
+        })
+        .collect())
 }
 
 /// What is known now about `run`'s parts of `tier` (all of them: None): green, red (the parts' names) or still pending.
