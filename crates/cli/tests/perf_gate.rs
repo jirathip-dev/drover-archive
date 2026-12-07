@@ -8,24 +8,38 @@ use std::path::{Path, PathBuf};
 const NOW: u64 = 1_000_000;
 const EVENTS: u64 = 300_000;
 const LANES: u64 = 40;
+const IDLE_MS: f64 = 20.0;
+const IDLE_MB: f64 = 30.0;
+const BUSY_MS: f64 = 1050.0;
+const BUSY_MB: f64 = 300.0;
+const STATE_MS: f64 = 425.0;
+const STATE_MB: f64 = 210.0;
 const MERGED: u64 = 200;
 struct Case {
     name: &'static str,
     args: &'static [&'static str],
+    cpu_ms: f64,
+    rss_mb: f64,
 }
 
 const CASES: [Case; 3] = [
     Case {
         name: "idle pass",
         args: &["drive", "idle"],
+        cpu_ms: IDLE_MS,
+        rss_mb: IDLE_MB,
     },
     Case {
         name: "busy pass",
         args: &["drive", "sendmeter"],
+        cpu_ms: BUSY_MS,
+        rss_mb: BUSY_MB,
     },
     Case {
         name: "state read",
         args: &["status"],
+        cpu_ms: STATE_MS,
+        rss_mb: STATE_MB,
     },
 ];
 
@@ -212,10 +226,21 @@ fn sample_runs<'a>(root: &Path, exes: &'a [(&'a str, PathBuf)], repeats: usize) 
     runs
 }
 
-fn over(runs: &Runs, noise: f64) -> Vec<String> {
+fn over(runs: &Runs, cases: &[Case], noise: f64) -> Vec<String> {
     let mut over = vec![];
-    for case in CASES.map(|k| k.name) {
+    for k in cases {
+        let case = k.name;
         let (hc, hm) = &runs[&(case, "head")];
+        for (what, unit, budget, h) in [("CPU", "ms", k.cpu_ms, hc), ("peak RSS", "MB", k.rss_mb, hm)] {
+            let verdict = if min(h) >= budget { "OVER BUDGET" } else { "ok" };
+            report(&format!(
+                "- {case} {what}: head {:.0} {unit}, budget under {budget:.0} {unit}: {verdict}",
+                min(h)
+            ));
+            if min(h) >= budget {
+                over.push(format!("{case} {what} {:.0} >= budget {budget:.0} {unit}", min(h)));
+            }
+        }
         let Some((bc, bm)) = runs.get(&(case, "base")) else {
             report(&format!(
                 "- {case}: head {:.0} ms {hc:?}, {:.0} MB {hm:?} (no base)",
@@ -263,8 +288,22 @@ fn pr_gate() {
     report(&format!(
         "#2059 perf gate ({EVENTS} events, {repeats} runs each, noise floor {noise}%): best CPU ms and peak RSS MB"
     ));
-    let over = over(&runs, noise);
-    assert!(over.is_empty(), "worse than the base beyond noise: {over:?}");
+    let over = over(&runs, &CASES, noise);
+    assert!(
+        over.is_empty(),
+        "over budget or worse than the base beyond noise: {over:?}"
+    );
+}
+
+fn unbounded() -> Vec<Case> {
+    CASES
+        .iter()
+        .map(|k| Case {
+            cpu_ms: f64::INFINITY,
+            rss_mb: f64::INFINITY,
+            ..*k
+        })
+        .collect()
 }
 
 #[test]
@@ -277,11 +316,30 @@ fn a_head_worse_than_the_base_beyond_noise_fails_and_noise_alone_passes() {
         runs.insert((case, "base"), (base.to_vec(), vec![331.0; 5]));
         runs.insert((case, "head"), (same.to_vec(), vec![331.0; 5]));
     }
-    assert_eq!(over(&runs, 10.0), Vec::<String>::new());
+    let cases = unbounded();
+    assert_eq!(over(&runs, &cases, 10.0), Vec::<String>::new());
     runs.insert(("busy pass", "head"), (slower, vec![400.0; 5]));
     assert_eq!(
-        over(&runs, 10.0),
+        over(&runs, &cases, 10.0),
         ["busy pass CPU 1191 > 873 ms", "busy pass peak RSS 400 > 364 MB"]
     );
-    assert_eq!(over(&runs, 60.0), Vec::<String>::new());
+    assert_eq!(over(&runs, &cases, 60.0), Vec::<String>::new());
+}
+
+#[test]
+fn an_idle_pass_at_20_ms_fails_whatever_the_base_and_each_budget_holds_without_a_base() {
+    let mut runs = Runs::new();
+    for k in &CASES {
+        let under = (vec![k.cpu_ms - 1.0; 5], vec![k.rss_mb - 1.0; 5]);
+        runs.insert((k.name, "head"), under);
+        runs.insert((k.name, "base"), (vec![k.cpu_ms * 2.0; 5], vec![k.rss_mb * 2.0; 5]));
+    }
+    assert_eq!(over(&runs, &CASES, 10.0), Vec::<String>::new());
+    runs.insert(("idle pass", "head"), (vec![20.0, 21.0, 20.0], vec![1.0; 3]));
+    assert_eq!(over(&runs, &CASES, 10.0), ["idle pass CPU 20 >= budget 20 ms"]);
+    for k in &CASES {
+        runs.remove(&(k.name, "base"));
+        runs.insert((k.name, "head"), (vec![k.cpu_ms; 5], vec![k.rss_mb; 5]));
+    }
+    assert_eq!(over(&runs, &CASES, 10.0).len(), 6);
 }

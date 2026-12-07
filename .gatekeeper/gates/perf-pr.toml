@@ -1,5 +1,5 @@
-about = "perf ratchet on PRs touching drive or state code (#2059): an idle drive pass, a busy one and the state read on a 300,000-event log, each in its own process, CPU ms and peak RSS against the base built on the same runner and run interleaved with it; the numbers go to the job summary"
-fix = "make the case no slower or bigger than the base; a case over the limit names its runs in the log"
+about = "perf gate on PRs touching drive or state code: an idle drive pass, a busy one and the state read on a 300,000-event log, each in its own process; CPU ms and peak RSS under each case's hard budget (#2061: the idle pass under 20 ms CPU) and, as a ratchet (#2059), no worse than the base built on the same runner and run interleaved with it; the numbers go to the job summary"
+fix = "bring the case under its budget and no slower or bigger than the base; a case over either names its runs in the log"
 budget_secs = 240
 leg = "perf-pr"
 setup = ["rust"]
