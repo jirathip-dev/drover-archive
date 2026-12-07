@@ -22,6 +22,7 @@ mod pickup;
 mod remote;
 pub(crate) mod retry;
 mod slot;
+mod table;
 use retry::stuck_start;
 pub use retry::{backoff, retrying};
 pub(crate) use retry::{failed_start, failed_to_start, failures, same_run};
@@ -794,7 +795,7 @@ fn one(
     }
     laps.lap("spawns");
     let retried = run.is_some_and(|x| x.why.word() == pass::DRIVE_ROW);
-    let acts = pass::shadow(ctx, cfg, out, name, retried)?;
+    let acts = pass::shadow(ctx, cfg, (r, out), name, retried)?;
     if KICK.get().is_none() {
         std::fs::write(state_dir(ctx).join(format!("drive-{name}.last")), ctx.now.to_string()).ok();
     }
@@ -1213,7 +1214,7 @@ fn pass(
         waits = waiting::scan(ctx, cfg, seen, &working(&ctx.state)?, &agents, false, Some(fleet));
         waits.retain(|(s, _)| KICK.get().is_none_or(|k| k == s.issue));
     }
-    hold_unread(&mut waits, &unread);
+    pass::table(ctx, cfg, (r, seen), out, (fleet, &agents), (&mut waits, &unread))?;
     let conflicts = crate::overlap::preview(ctx, cfg, r, fleet, &events).unwrap_or_default();
     let rev = |w: &Waiting| {
         w.next_cmd
@@ -1649,14 +1650,7 @@ const REV_FIXES: [&str; 2] = ["NO_REPRO", "NO_BASELINE"];
 pub(crate) const OLD: &str = "is in the way: replacing it";
 
 pub(crate) fn owner_refusal(code: &str) -> bool {
-    let owner = [
-        "DESIGN_MAIN_ONLY",
-        "MCP_FORBIDDEN",
-        "ACP_UNGUARDED",
-        "ACCOUNT_ENV",
-        "SECRET_IN_WIP",
-    ];
-    owner.contains(&code)
+    crate::flow::table::listed("owner", code)
 }
 
 fn last_words(fleet: &str) -> String {
@@ -1866,7 +1860,8 @@ fn starts(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &
         |n: &String| acts(&|a| a["step"] == "start" && a["issue"].as_u64().is_some_and(|i| n == &i.to_string()));
     let stop = crate::starts::stops;
     let (mut res, mut go) = (Ok(()), !acts(&|a| a["step"] == "start" && stop(a["code"].as_str())));
-    let queued = (queue::startable(&events, fleet).into_iter()).filter(|n| one(n) && !tried(n));
+    let taken = |n: &String| n.parse().is_ok_and(table::taken);
+    let queued = (queue::startable(&events, fleet).into_iter()).filter(|n| one(n) && !tried(n) && !taken(n));
     let mut firsts = true;
     for n in queued {
         let again = n.parse().is_ok_and(|n| crate::pending::requeued(&events, fleet, n));
@@ -1877,17 +1872,8 @@ fn starts(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &
             continue;
         }
         let at = (fleet, n.parse().ok(), "start");
-        let design = n.parse().ok().and_then(|n| queue::wants_design(&events, fleet, n));
-        let f = cfg.fleet(fleet)?;
-        let own = n.parse().ok().and_then(|n| crate::jobs::role(&events, fleet, n));
-        let review = again && n.parse().is_ok_and(|n| crate::pending::unreviewed(&events, fleet, n));
-        let c = [
-            "spawn",
-            fleet,
-            &n,
-            design.or(own).unwrap_or(if review { "rev" } else { f.flow().start() }),
-            "--supersede",
-        ];
+        let (role, replaces) = table::first(&events, cfg, (fleet, n.parse().unwrap_or_default()))?;
+        let c = ["spawn", fleet, &n, &role, "--supersede"];
         let code = match act(
             ctx,
             cfg,
@@ -1895,7 +1881,7 @@ fn starts(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &
             out,
             &events,
             at,
-            c.get(..4 + usize::from(design.is_some() || again)).unwrap_or(&c[..]),
+            c.get(..4 + usize::from(replaces)).unwrap_or(&c[..]),
         ) {
             Ok(c) => c,
             Err(e) => {

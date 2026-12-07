@@ -1,0 +1,44 @@
+# The one list of refusal codes drive reads (#2085): the start path, the extend path, the respawn ladder and waiting.
+# soft: a start refused only "not yet": it stays pending and an extend waiting on it raises no card (#1997, #2042)
+soft = [
+    "CAP",
+    "HOST_BUSY",
+    "HOST_FULL",
+    "HOST_OFFLINE",
+    "IN_FLIGHT_CAP",
+    "LOGIN_NEEDED",
+    "MEM_LOW",
+    "PAUSED",
+    "RESPAWN_LOOP",
+    "RESPAWN_PACED",
+    "RUNTIME_DOWN",
+    "SERIAL_BUSY",
+    "SHED_VERSION",
+    "SPAWN_BACKOFF",
+    "SPAWN_PENDING",
+]
+# skip: the same step is done or in flight already: nothing to log
+skip = ["ALREADY_DONE", "IN_FLIGHT"]
+# disk: the host's disk is short: the start waits for drive to free room
+disk = ["DISK_BUDGET", "DISK_LOW"]
+# room: the start waits for host room: its card never comes back for it
+room = ["DISK_LOW", "HOST_BUSY", "HOST_FULL", "MEM_LOW", "SPAWN_PENDING"]
+# stops: one refused start stops the pass's other starts
+stops = ["CAP", "DISK_BUDGET", "DISK_LOW", "HOST_BUSY", "IN_FLIGHT_CAP", "LOGIN_NEEDED", "MEM_LOW"]
+# host-wide: the host's fault: never a failed start of the lane
+host-wide = [
+    "DISK_BUDGET",
+    "DISK_LOW",
+    "HOST_BUSY",
+    "HOST_OFFLINE",
+    "LOGIN_NEEDED",
+    "MEM_LOW",
+    "RUNTIME_DOWN",
+    "SHED_VERSION",
+]
+# host-wait: a start held by its host's room: the row says the host waits
+host-wait = ["DISK_BUDGET", "DISK_LOW", "HOST_BUSY", "LOGIN_NEEDED", "MEM_LOW"]
+# repeat: a refusal that repeats every pass by design and never becomes a stuck card
+repeat = ["EXIT", "ERROR", "STUCK"]
+# owner: a respawn refused for a reason only the owner can fix: a card at once
+owner = ["ACCOUNT_ENV", "ACP_UNGUARDED", "DESIGN_MAIN_ONLY", "MCP_FORBIDDEN", "SECRET_IN_WIP"]

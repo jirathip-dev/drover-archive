@@ -98,8 +98,18 @@ fn second(
     if f.paused {
         return Some(("PAUSED", "the fleet is paused".into(), Release::Owner("resume".into())));
     }
-    if !first {
-        return None;
+    let open = |b: &u64| st.get(&(s.fleet.clone(), *b)).is_none_or(|x| x.state != "merged");
+    let on: Vec<String> = crate::events::held_on(ev, s)
+        .iter()
+        .filter(|b| open(b))
+        .map(|n| format!("#{n}"))
+        .collect();
+    if !on.is_empty() {
+        return Some((
+            "BLOCKED_ON",
+            format!("held until {} merge", on.join(", ")),
+            Release::Lands(on),
+        ));
     }
     let item = crate::queue::view(ev, st, &s.fleet)
         .into_iter()
@@ -112,6 +122,9 @@ fn second(
             .chain(i.ext.iter().cloned())
             .collect();
         return Some(("BLOCKED_ON", crate::queue::labels(&i), Release::Lands(on)));
+    }
+    if !first {
+        return None;
     }
     let (g, h) = crate::queue::serial_full(ev, st, f, (&s.fleet, s.issue))?;
     let on = h.iter().map(|x| format!("#{}", x.issue)).collect();

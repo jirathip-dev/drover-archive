@@ -1,5 +1,4 @@
 code = "HOST_FULL"
 release = "host"
 limit = "holder"
-lists = ["soft", "room"]
 say = "the host has no room for it: {why}"

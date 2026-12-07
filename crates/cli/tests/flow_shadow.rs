@@ -1,4 +1,6 @@
 mod common;
+#[path = "flow_shadow/flow_on.rs"]
+mod flow_on;
 use common::*;
 use drover::config::Limits;
 use drover::events::{append, read, Event, IssueState};
@@ -263,7 +265,7 @@ fn every_code_file_is_a_known_code_once() {
 }
 
 #[test]
-fn todays_lists_read_the_code_files_unchanged() {
+fn drives_lists_are_outcomes_toml() {
     let sorted = |name: &str| {
         let mut v = list(name);
         v.sort_unstable();
@@ -281,11 +283,16 @@ fn todays_lists_read_the_code_files_unchanged() {
             "MEM_LOW",
             "PAUSED",
             "RESPAWN_LOOP",
+            "RESPAWN_PACED",
             "RUNTIME_DOWN",
             "SERIAL_BUSY",
+            "SHED_VERSION",
+            "SPAWN_BACKOFF",
             "SPAWN_PENDING"
         ]
     );
+    assert_eq!(sorted("skip"), ["ALREADY_DONE", "IN_FLIGHT"]);
+    assert_eq!(sorted("disk"), ["DISK_BUDGET", "DISK_LOW"]);
     assert_eq!(
         sorted("room"),
         ["DISK_LOW", "HOST_BUSY", "HOST_FULL", "MEM_LOW", "SPAWN_PENDING"]
@@ -492,6 +499,13 @@ fn ready(name: &str, config: &str) -> (drover::Ctx, Fake, FakeShed) {
 
 const SHADOW: [&str; 4] = ["row-entered", "row-tried", "row-escalated", "flow-disagree"];
 
+fn shadow_cfg() -> String {
+    CONFIG.replace(
+        "integration = \"staging\"   # never main",
+        "integration = \"staging\"\nflow = \"shadow\"",
+    )
+}
+
 fn drive(c: &drover::Ctx, r: &Fake) -> (Vec<String>, Vec<Event>) {
     let (code, out) = run(c, r, &["drive"]);
     assert_eq!(code, 0, "{out}");
@@ -510,7 +524,7 @@ fn shadow_logs_the_tables_step_beside_todays_drive_and_changes_nothing_it_does()
     let (today_legacy, none) = drive(&lc, &lr);
     assert!(none.is_empty(), "legacy logs no shadow event: {none:?}");
 
-    let (c, r, _sh) = ready("flow-shadow", CONFIG);
+    let (c, r, _sh) = ready("flow-shadow", &shadow_cfg());
     let (today, shadow) = drive(&c, &r);
     assert_eq!(today, today_legacy, "today's drive logged the same events");
     let dir = |r: &Fake, c: &drover::Ctx| {
@@ -546,7 +560,7 @@ fn shadow_logs_the_tables_step_beside_todays_drive_and_changes_nothing_it_does()
 
 #[test]
 fn a_late_logged_older_event_does_not_log_the_same_disagreement_again() {
-    let (c, r, _sh) = ready("flow-late", CONFIG);
+    let (c, r, _sh) = ready("flow-late", &shadow_cfg());
     drive(&c, &r);
     let d = json!({"agent": "sendmeter-impl-12", "bytes": 1});
     append(&c.state, &Event::new(5, "sendmeter", Some(12), "build-freed", d)).unwrap();
@@ -557,7 +571,7 @@ fn a_late_logged_older_event_does_not_log_the_same_disagreement_again() {
 
 #[test]
 fn a_deadline_passed_spends_a_shadow_try_and_three_reach_the_orchestrator() {
-    let (c, r, _sh) = ready("flow-tries", CONFIG);
+    let (c, r, _sh) = ready("flow-tries", &shadow_cfg());
     drive(&c, &r);
     let l = Limits::default();
     let mut c = c;
@@ -610,7 +624,7 @@ fn the_report_counts_respawns_per_fleet_per_day() {
 
 #[test]
 fn the_board_logs_a_start_disagreement_where_the_start_count_holds_what_today_admits() {
-    let c = ctx(&tmpdir("flow-board"), CONFIG);
+    let c = ctx(&tmpdir("flow-board"), &shadow_cfg());
     assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12"]).0, 0);
     for ago in [30, 20, 10] {
         let d = json!({"step": "spawn", "role": "impl", "error": "prompt never landed"});

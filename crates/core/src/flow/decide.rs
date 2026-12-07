@@ -308,7 +308,12 @@ pub fn decide(t: &Table, s: &IssueState, cond: &Cond, ep: &Episode, k: &Clock, l
     let tries = spent.saturating_add(1);
     let act = on_try(row, spent);
     let out = out(row, spent, act);
-    let level = level(row, ep, (k.now, l), out);
+    let held = row.timeout == Timeout::OwnerHeld;
+    let level = if held {
+        Level::Auto
+    } else {
+        level(row, ep, (k.now, l), out)
+    };
     let owner = match level {
         Level::Auto => row.owner,
         Level::Orchestrator { .. } => Owner::Orchestrator,

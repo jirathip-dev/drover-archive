@@ -1409,3 +1409,29 @@ fn a_pushed_round_whose_worktree_git_does_not_answer_waits_for_its_ask_instead_o
         assert!(respawned(&c) > 0, "{role}: nothing new over the reviewed head respawns");
     }
 }
+
+#[test]
+fn a_design_ask_whose_lane_is_superseded_closes_superseded_and_never_leaves_a_second_card() {
+    let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (mut c, _sh) = setup("design-ask-superseded", "");
+    assert_eq!(
+        run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12", "--design"]).0,
+        0
+    );
+    let r = fake(&c, HEAD);
+    drive(&c, &r);
+    drive(&c, &r);
+    assert_eq!(state(&c, 12), "design-review");
+    c.now += 1000;
+    let (code, out) = run(
+        &c,
+        &r,
+        &["spawn", "sendmeter", "12", "design", "--supersede", "--why", "redo"],
+    );
+    assert_eq!(code, 0, "{out}");
+    let (_, all) = run(&c, &r, &["asks", "sendmeter", "--all"]);
+    let row = all.lines().find(|l| l.contains("q1")).unwrap_or_default();
+    assert!(row.contains("closed: superseded"), "#1611: {all}");
+    let (_, open) = run(&c, &r, &["asks", "sendmeter"]);
+    assert!(!open.contains("q1"), "no owner card left for the old design: {open}");
+}

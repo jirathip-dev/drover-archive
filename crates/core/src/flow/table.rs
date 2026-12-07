@@ -328,8 +328,6 @@ struct CodeFile {
     limit: Option<String>,
     then: Option<Then>,
     owner: Option<String>,
-    #[serde(default)]
-    lists: Vec<String>,
     say: String,
 }
 
@@ -356,11 +354,20 @@ pub enum Kind {
 pub struct Code {
     pub code: String,
     pub kind: Kind,
-    pub lists: Vec<String>,
     pub say: String,
 }
 
-const LISTS: [&str; 5] = ["soft", "room", "stops", "host-wide", "host-wait"];
+const LISTS: [&str; 9] = [
+    "soft",
+    "skip",
+    "disk",
+    "room",
+    "stops",
+    "host-wide",
+    "host-wait",
+    "repeat",
+    "owner",
+];
 
 fn limit_key(k: &str) -> Result<&'static str> {
     LIMIT_DOCS
@@ -375,9 +382,6 @@ fn code_file(path: &str, text: &str) -> Result<Code> {
     let name = f.code.to_lowercase().replace('_', "-");
     if path != format!("code/{name}.toml") {
         bail!("code `{}` belongs in code/{name}.toml", f.code);
-    }
-    if let Some(l) = f.lists.iter().find(|l| !LISTS.contains(&l.as_str())) {
-        bail!("list `{l}` is none of {LISTS:?}");
     }
     let kind = match (f.ends, f.release, f.limit.as_deref(), f.then) {
         (true, None, None, None) => Kind::Final,
@@ -399,7 +403,6 @@ fn code_file(path: &str, text: &str) -> Result<Code> {
     Ok(Code {
         code: f.code,
         kind,
-        lists: f.lists,
         say: f.say,
     })
 }
@@ -427,17 +430,35 @@ pub fn code(code: &str) -> Option<&'static Code> {
     codes().ok()?.iter().find(|c| c.code == code)
 }
 
-/// `code` is in today's drive's list `list` (`soft`, `room`, `stops`, `host-wide`, `host-wait`) until #2085 cuts over.
-pub fn listed(list: &str, code: &str) -> bool {
-    self::code(code).is_some_and(|c| c.lists.iter().any(|l| l == list))
+pub(crate) fn parse_outcomes(text: &str) -> Result<BTreeMap<String, Vec<String>>> {
+    let lists: BTreeMap<String, Vec<String>> = toml::from_str(text).context("crates/core/flow/outcomes.toml")?;
+    if !lists
+        .keys()
+        .map(String::as_str)
+        .eq(LISTS.iter().copied().collect::<std::collections::BTreeSet<_>>())
+    {
+        bail!("outcomes.toml: the lists are exactly {LISTS:?}");
+    }
+    Ok(lists)
 }
 
-/// The codes in today's drive's list `list`.
+pub(crate) fn outcomes() -> Result<&'static BTreeMap<String, Vec<String>>> {
+    static O: OnceLock<Result<BTreeMap<String, Vec<String>>, String>> = OnceLock::new();
+    let text = FILES.iter().find(|f| f.0 == "outcomes.toml").map_or("", |f| f.1);
+    O.get_or_init(|| parse_outcomes(text).map_err(|e| format!("{e:#}")))
+        .as_ref()
+        .map_err(|e| anyhow!("{e}"))
+}
+
+/// `code` is in `outcomes.toml`'s list `list` (`soft`, `skip`, `disk`, `room`, `stops`, `host-wide`, `host-wait`, `repeat`, `owner`).
+pub fn listed(list: &str, code: &str) -> bool {
+    outcomes().is_ok_and(|o| o.get(list).is_some_and(|l| l.iter().any(|c| c == code)))
+}
+
+/// The codes in `outcomes.toml`'s list `list`.
 pub fn list(list: &str) -> Vec<&'static str> {
-    let all = codes().unwrap_or_default().iter();
-    all.filter(|c| c.lists.iter().any(|l| l == list))
-        .map(|c| c.code.as_str())
-        .collect()
+    let o = outcomes().ok().and_then(|o| o.get(list));
+    o.map(|l| l.iter().map(String::as_str).collect()).unwrap_or_default()
 }
 
 impl Code {

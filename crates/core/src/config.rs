@@ -529,7 +529,7 @@ pub struct Fleet {
     pub sandbox: Option<Sandbox>,
     /// lanes see history since this commit only (`drover baseline`); unset = all of it.
     pub baseline: Option<Baseline>,
-    /// `flow`: `shadow` (default) runs the flow table beside today's drive and only logs; `legacy` turns it off (#1649).
+    /// `flow`: `shadow` (default) runs today's drive with the table beside it, logging only; `on` drive acts on the flow table's rows; `legacy` today's drive alone (#1649, #2085).
     #[serde(default, rename = "flow")]
     pub engine: Engine,
     /// `[[fleet.<n>.mirror]]`: where drover pushes the fleet's code after a merge (fast-forward only, never forced).
@@ -596,7 +596,7 @@ pub enum ForgeKind {
     Local,
 }
 
-/// `[fleet.<n>] flow`: until slice 5 only today's drive acts, so `on` logs as `shadow` does.
+/// `[fleet.<n>] flow`: which drive acts on the fleet's issues.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Engine {

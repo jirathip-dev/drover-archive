@@ -1,0 +1,215 @@
+use super::episode::Episode;
+use super::table::Action;
+use super::Step;
+use crate::drive::Pass;
+use crate::events::{Event, IssueState};
+use anyhow::Result;
+
+/// What an action came back with: done, behind others, held by a host or slot, a spent try, or the end of its tries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    Queued(String),
+    Held(String),
+    Failed(String),
+    Final(String),
+}
+
+impl Outcome {
+    /// The outcome of refusal `code` (none: it happened), as `outcomes.toml` and the code files class it.
+    pub fn of(code: Option<&str>) -> Outcome {
+        let Some(c) = code else { return Outcome::Done };
+        match super::table::class(c) {
+            "queued" => Outcome::Queued(c.into()),
+            "held" => Outcome::Held(c.into()),
+            "final" => Outcome::Final(c.into()),
+            _ => Outcome::Failed(c.into()),
+        }
+    }
+
+    /// Its refusal code, if it has one.
+    pub fn code(&self) -> Option<&str> {
+        match self {
+            Outcome::Done => None,
+            Outcome::Queued(c) | Outcome::Held(c) | Outcome::Failed(c) | Outcome::Final(c) => Some(c),
+        }
+    }
+}
+
+/// One open issue the table drives this pass: its state, step, episode and lane.
+#[derive(Debug, Clone)]
+pub struct Item {
+    pub s: IssueState,
+    pub step: Step,
+    pub ep: Episode,
+}
+
+/// The effects drive lends `act`: each runs one of today's verbs or prompts and returns its refusal code.
+pub trait Effects {
+    fn run(&mut self, s: &IssueState, step: &str, args: &[&str]) -> Result<Option<&'static str>>;
+    fn tell(&mut self, s: &IssueState, lane: &str, text: &str) -> Result<Option<&'static str>>;
+    fn ci_fail(&mut self, s: &IssueState) -> Result<Option<&'static str>>;
+    fn unstick(&mut self, s: &IssueState) -> Result<Option<&'static str>>;
+    fn outside(&mut self, s: &IssueState) -> Result<Option<&'static str>>;
+    fn await_target(&mut self, s: &IssueState) -> Result<Option<&'static str>>;
+    fn start(&mut self, s: &IssueState) -> Result<Option<&'static str>>;
+    fn apply(&mut self, it: &Item) -> Result<Option<&'static str>>;
+}
+
+fn rank(a: Option<Action>) -> u8 {
+    match a {
+        Some(Action::Record | Action::RecordMerge | Action::Merge | Action::Reconcile) => 0,
+        Some(Action::Nudge | Action::TellCheck | Action::Deliver | Action::ContinueAtReset | Action::HandOff) => 1,
+        Some(a) if a.starts() => 3,
+        _ => 2,
+    }
+}
+
+/// The steps in the order drive acts on them: records and merges, then prompts, then the rest, then spawns; one issue's wait never holds another's action.
+pub fn order(mut items: Vec<Item>) -> Vec<Item> {
+    items.sort_by_key(|it| rank(it.step.now.due()));
+    items
+}
+
+fn lane(s: &IssueState, check: bool) -> Option<&str> {
+    let l = if check { s.check_lane() } else { s.lane.as_ref() };
+    l.map(String::as_str)
+}
+
+fn last<'a>(events: &'a [Event], s: &IssueState, kind: &str) -> Option<&'a Event> {
+    crate::events::of_issue(events, &s.fleet, s.issue)
+        .into_iter()
+        .rfind(|e| e.kind == kind)
+}
+
+fn record(events: &[Event], s: &IssueState) -> Option<Vec<String>> {
+    let seen = last(events, s, "verdict-seen")?;
+    let role = seen.str("lane")?.rsplit(':').next()?;
+    let sp = crate::events::last_spawn(events, s.lanes.get(role)?)?;
+    let file = format!("{}/verdict.md", sp.str("worktree")?);
+    let (v, head) = (seen.str("first")?, seen.str("head").or(sp.str("sha"))?);
+    let n = s.issue.to_string();
+    Some(
+        ["verdict", &s.fleet, &n, v, "--sha", head, "--file", &file]
+            .map(String::from)
+            .to_vec(),
+    )
+}
+
+fn refused(events: &[Event], s: &IssueState) -> String {
+    let e = last(events, s, "verdict-refused");
+    let at = |k| e.and_then(|e| e.str(k)).unwrap_or_default();
+    format!(
+        "drover verdict refused your verdict.md: REFUSED {}: {}. Fix it, check it with `drover verdict check`, then run `drover verdict` again.",
+        at("code"),
+        at("why")
+    )
+}
+
+fn nudge(step: &Step) -> String {
+    format!(
+        "drover: {}. Carry on, then end your turn with `drover turn done|blocked|waiting|need-input|working`.",
+        step.say
+    )
+}
+
+/// Runs `it`'s due action through `fx`, its effect being one of today's verbs: the only place a row's action becomes an effect.
+pub fn act(pass: &Pass, events: &[Event], it: &Item, fx: &mut dyn Effects) -> Result<Outcome> {
+    let Some(a) = it.step.now.due() else {
+        return Ok(Outcome::Done);
+    };
+    let code = match spawn(pass.fleet(), it, a) {
+        Some((step, args)) => run(fx, &it.s, step, &args)?,
+        None => effect(pass.fleet(), events, it, a, fx)?,
+    };
+    Ok(Outcome::of(code))
+}
+
+fn spawn(f: &str, it: &Item, a: Action) -> Option<(&'static str, Vec<String>)> {
+    let s = &it.s;
+    let (build, check) = (it.ep.roles.0.as_str(), it.ep.roles.1.as_str());
+    let own = (s.lanes.iter())
+        .find(|(_, l)| Some(*l) == s.lane.as_ref())
+        .map(|(r, _)| r.as_str());
+    let role = own.unwrap_or(if s.state.starts_with("review") { check } else { build });
+    let (step, r, tail): (&'static str, &str, &[&str]) = match a {
+        Action::SpawnBuild | Action::Repair => ("respawn", build, &[]),
+        Action::SpawnCheck | Action::NoChange => ("review", check, &[]),
+        Action::Respawn | Action::Move => ("respawn", role, &["--supersede"]),
+        Action::RespawnCheck => ("review", check, &["--supersede"]),
+        Action::Update => ("conflict", build, &["--supersede", "--update"]),
+        _ => return None,
+    };
+    let n = s.issue.to_string();
+    let args = [&["spawn", f, &n, r][..], tail].concat();
+    Some((step, args.into_iter().map(String::from).collect()))
+}
+
+fn effect(f: &str, events: &[Event], it: &Item, a: Action, fx: &mut dyn Effects) -> Result<Option<&'static str>> {
+    let s = &it.s;
+    Ok(match a {
+        Action::Start => fx.start(s)?,
+        Action::Nudge | Action::ContinueAtReset => match lane(s, s.state.starts_with("review")) {
+            Some(l) => fx.tell(s, l, &nudge(&it.step))?,
+            None => Some("NO_LANE"),
+        },
+        Action::TellCheck => match lane(s, true) {
+            Some(l) => fx.tell(s, l, &refused(events, s))?,
+            None => Some("NO_LANE"),
+        },
+        Action::Record => match record(events, s) {
+            Some(args) => run(fx, s, "verdict", &args)?,
+            None => Some("NO_VERDICT"),
+        },
+        Action::Reconcile if s.state == "design" => fx.start(s)?,
+        Action::Reconcile => match record(events, s) {
+            Some(args) => run(fx, s, "verdict", &args)?,
+            None => None,
+        },
+        Action::CiFail => fx.ci_fail(s)?,
+        Action::UnstickCi => fx.unstick(s)?,
+        Action::Merge => run(fx, s, "merge", &["merge".into(), f.into(), s.issue.to_string()])?,
+        Action::RecordMerge => fx.outside(s)?,
+        Action::AwaitTarget => fx.await_target(s)?,
+        Action::ApplyDecision => fx.apply(it)?,
+        _ => None,
+    })
+}
+
+fn run(fx: &mut dyn Effects, s: &IssueState, step: &str, args: &[String]) -> Result<Option<&'static str>> {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    fx.run(s, step, &args)
+}
+
+/// Applies the owner's or the thread's answer to issue `s`'s row card ([retry], [park], [one more round]); an answer to any other ask applied itself when it was given.
+pub fn apply(
+    pass: &Pass,
+    cfg: &crate::config::Config,
+    (r, out): (&dyn crate::runner::Runner, &mut dyn std::io::Write),
+    events: &[Event],
+    it: &Item,
+) -> Result<Option<&'static str>> {
+    let s = &it.s;
+    let Some(d) = last(events, s, "decision") else {
+        return Ok(None);
+    };
+    let id = d.str("id").unwrap_or_default();
+    let ask = crate::events::ask_event(events, "needs-decision", &s.fleet, id);
+    let Some(row) = ask.and_then(|a| a.str("row")) else {
+        return Ok(None);
+    };
+    let (choice, by) = (d.str("choice").unwrap_or_default(), d.str("by").unwrap_or("owner"));
+    let done = super::escalate::settle(pass, cfg, r, out, (s, &it.ep), (row, choice, by))?;
+    Ok((!done).then_some("NOT_APPLIED"))
+}
+
+pub(crate) fn raise(
+    pass: &Pass,
+    cfg: &crate::config::Config,
+    r: &dyn crate::runner::Runner,
+    (s, ep): (&IssueState, &Episode),
+    step: &Step,
+    code: Option<&str>,
+) -> Result<super::episode::Level> {
+    super::escalate::escalate(pass, cfg, r, (s, ep), step, code)
+}

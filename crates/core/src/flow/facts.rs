@@ -307,17 +307,19 @@ pub fn verdict(events: &[Event], s: &IssueState, head: Option<&str>) -> (Verdict
     };
     let stage = |e: &Event| e.str("stage").is_none_or(|x| x == s.stage);
     let mine = crate::events::of_issue(events, &s.fleet, s.issue);
-    let last = mine
-        .into_iter()
-        .rev()
+    let word = |e: &Event| match e.kind.as_str() {
+        "verdict" if stage(e) && e.str("verdict") == Some("PASS") => Some(Verdict::Pass),
+        "verdict" if stage(e) => Some(Verdict::Fail),
+        "verdict-refused" => Some(Verdict::Refused),
+        "verdict-seen" if matches!(e.str("first"), Some("PASS" | "FAIL")) => Some(Verdict::Written),
+        _ => None,
+    };
+    let words: Vec<(Verdict, &Event)> = (mine.into_iter().rev())
         .filter(|e| at(e))
-        .find_map(|e| match e.kind.as_str() {
-            "verdict" if stage(e) && e.str("verdict") == Some("PASS") => Some((Verdict::Pass, e)),
-            "verdict" if stage(e) => Some((Verdict::Fail, e)),
-            "verdict-refused" => Some((Verdict::Refused, e)),
-            "verdict-seen" if matches!(e.str("first"), Some("PASS" | "FAIL")) => Some((Verdict::Written, e)),
-            _ => None,
-        });
+        .filter_map(|e| Some((word(e)?, e)))
+        .collect();
+    let recorded = words.iter().find(|w| matches!(w.0, Verdict::Pass | Verdict::Fail));
+    let last = recorded.or(words.first()).copied();
     let short: String = head.chars().take(7).collect();
     last.map_or((Verdict::None, format!("nothing at {short}")), |(v, e)| {
         (

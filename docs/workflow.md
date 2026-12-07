@@ -20,8 +20,8 @@ stateDiagram-v2
     state "parked" as parked
     state "merged" as merged
     state "closed" as closed
-    queued --> design : start
-    queued --> impl : start
+    queued --> design : decided, start
+    queued --> impl : decided, start
     design --> design_review : ended
     design_review --> queued : decided
     design_review --> design : decided

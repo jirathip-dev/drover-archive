@@ -312,6 +312,7 @@ fn notify(state: &Path, cfg: &Config, ev: &Event) -> Result<()> {
     let push = match ev.kind.as_str() {
         _ if watched => "",
         "needs-decision" if ev.str("kind") == Some("routine") || ev.str("routed").is_some() => "",
+        "needs-human" if ev.str("row").is_none() && crate::flow::thread_first(cfg, &ev.fleet) => "",
         "decision" if ev.str("by") == Some("default") => "needs-decision",
         "ask-owner" => "needs-decision",
         "decision" if ev.str("by").is_some_and(|b| b.starts_with("orchestrator-")) => "",
@@ -864,7 +865,8 @@ pub(crate) fn closes(a: &Event, e: &Event, own: impl FnOnce() -> bool) -> Option
     let on = |k: &str| e.kind == k && a.issue.is_some() && e.issue == a.issue;
     let mine =
         a.issue.is_none() && matches!(e.kind.as_str(), "spawn" | "lane-killed") && e.str("agent") == a.str("agent");
-    let superseded = a.issue.is_some() && e.issue == a.issue && went_on(&e.kind) && a.data.get("extend").is_some();
+    let ended = a.data.get("extend").is_some() || crate::design::is_ask(a);
+    let superseded = a.issue.is_some() && e.issue == a.issue && went_on(&e.kind) && ended;
     let id = names(e, a);
     if e.fleet != a.fleet {
         None

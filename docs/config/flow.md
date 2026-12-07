@@ -1,14 +1,18 @@
-# fleet.toml: the flow table's shadow week (#1649, #1655)
+# fleet.toml: which drive acts, the flow table or today's (#1649, #2085)
 
-`[fleet.<n>] flow` picks how the flow table (`docs/flow.md`) runs beside today's drive. Until the cut-over (slice 5)
-only today's drive acts, asks and raises cards in every mode.
+`[fleet.<n>] flow` picks who decides each open issue's next step: the flow table (`docs/flow.md`) or today's drive.
 
 | Value | What it does |
 |---|---|
-| `"shadow"` (default) | after each pass or kick, under its lease, the table decides every open issue of the pass and logs passive events marked `"shadow": true`: `row-entered`, `row-tried` (a deadline passed, or today's drive ran the same action and it failed, classed by its code file in `crates/core/flow/code/`; a start's failure is the start count's, never a try), `row-held` (a hold began or changed: its code, release and limit) and `row-escalated` (the level the ladder would be at: three tries, then the orchestrator, after `escalate_minutes` the owner). Each difference with today's drive is one `flow-disagree`: `action` (owner or action in one pass), `escalation` (one side reached a person and the other did not, or both more than `act_minutes` apart or at another level) or `start` (the board's start plan, fed from the steps, admits what today's admission does not, or the other way), once per issue, row and episode |
-| `"on"` | logs as `"shadow"` until slice 5 builds the acting engine |
-| `"legacy"` | no shadow run |
+| `"on"` | each pass decides every open issue from its row. Where today's pass would take the same step, today's code runs it; where they differ, the row's action runs (`flow::act`), in order: records and merges, then prompts, then the rest, then starts. The pass logs `row-entered`, `row-tried` (a failed try, or the row's deadline passed), `row-held` and `row-escalated`. After three tries the issue's orchestrator thread gets one ask, then, after `escalate_minutes`, the owner one card with [retry] and [park]. A card today's paths raise (`needs-human` with no row) pages nobody: the `needs-human/no-card` row takes it to the thread first. `drover waiting` prints the row's line and `drover check` raises `stall`, `ready-unmerged` and `orphan-issue` only once the row's deadline passed |
+| `"shadow"` (default) | today's drive acts; after each pass the table decides every issue and logs the same events marked `"shadow": true`, and each difference with today's drive as one `flow-disagree`: `action` (owner or action in one pass), `escalation` (one side reached a person and the other did not, or both more than `act_minutes` apart or at another level) or `start` (the board's start plan admits what today's admission does not, or the other way), once per issue, row and episode |
+| `"legacy"` | today's drive alone, no table; goes with the old paths at slice 6 |
 
-`drover flow report [FLEET] [--days 7]` groups the disagreements by kind, row and today's step or `needs-human` code:
-count, first and last seen, the median lead or lag of the table's escalation, and three example issues; then, per fleet and day, its respawns: `respawn` events (a lane gone or stalled) and drive's `supersede` of a live lane. The shadow
-week's report goes into slice 5's issue, where every group gets a class (`row fixed` or `today's bug`).
+`crates/core/flow/outcomes.toml` is the one list of refusal codes both drives read: a start's soft, skipped or
+disk-short refusal waits with no card, an owner-only refusal cards at once, and a refusal that repeats by design never
+becomes a stuck card.
+
+`drover flow report [FLEET] [--days 7]` groups the shadow's disagreements by kind, row and today's step or
+`needs-human` code: count, first and last seen, the median lead or lag of the table's escalation, and three example
+issues; then, per fleet and day, its respawns: `respawn` events (a lane gone or stalled) and drive's `supersede` of a
+live lane.

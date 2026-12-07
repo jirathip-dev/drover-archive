@@ -2,5 +2,4 @@ code = "RESPAWN_LOOP"
 release = "repair"
 limit = "start_hold_hours"
 then = "retry"
-lists = ["soft"]
 say = "failed starts, held quietly: {why}"

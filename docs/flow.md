@@ -150,7 +150,7 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | id | ask | do | owner | timeout | then | esc | to | say |
 |---|---|---|---|---|---|---|---|---|
 | `ask-open` | open | wait | owner | `ask_waiting_minutes` | remind | owner |  | waiting on the owner's answer |
-| `decided` | answered | apply-decision | drive | `act_minutes` |  |  |  | apply the answer |
+| `decided` | answered | start | drive | `act_minutes` |  |  | design, impl | start the first lane: its answer is typed in once it runs |
 | `start` | none | start | drive | `act_minutes` |  |  | design, impl | start the first lane |
 
 ### `ready` (file `ready`) · reads pr, verdict, ask · in flight

@@ -1872,7 +1872,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                             promise: None,
                         });
                     }
-                    rows.retain(|w| fleet.as_ref().is_none_or(|f| *f == w.fleet));
+                    crate::flow::rows(ctx, &cfg, &mut rows, fleet.as_deref())?;
                     for w in &mut rows {
                         let paused = cfg.fleet.get(&w.fleet).is_some_and(|f| f.paused);
                         crate::drive::retry::extend_row(ctx, &events, w, paused);

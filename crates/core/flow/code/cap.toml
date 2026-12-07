@@ -1,5 +1,4 @@
 code = "CAP"
 release = "lands"
 limit = "holder"
-lists = ["soft", "stops"]
 say = "waits for the issues ahead to land: {why}"
