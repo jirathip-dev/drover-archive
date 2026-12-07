@@ -255,3 +255,60 @@ fn at_most_drive_concurrency_scheduled_passes_run_at_once() {
     assert_eq!(code, 0, "{out}");
     assert_eq!(t.ran("sendmeter"), "asked", "a typed pass takes no slot");
 }
+
+#[test]
+fn the_flow_tables_own_records_of_a_pass_start_no_next_pass() {
+    let c = ctx(&tmpdir("drive-due-shadow"), &format!("{CONFIG}{OTHER}"));
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let _sh = FakeShed::attached(&c);
+    let r = Repo {
+        f: Fake::default().reply("git -C", "").reply("sh -c nohup", "4321\n"),
+        check: Shared::new("IN_PROGRESS"),
+    };
+    let mut t = Tick { c, r: &r };
+    assert!(t.due(0, "sendmeter").0, "no record yet: a pass");
+    t.settle("sendmeter");
+    for kind in ["row-entered", "row-tried", "row-escalated", "flow-disagree"] {
+        let d = json!({"row": "issue/build/working", "shadow": true});
+        append(
+            &t.c.state,
+            &Event::new(t.c.now, "sendmeter", Some(12), kind, d).passive(),
+        )
+        .unwrap();
+        let (passed, out) = t.due(15, "sendmeter");
+        assert!(!passed, "a {kind} is no change: no pass: {out}");
+    }
+}
+
+#[test]
+fn a_drive_row_that_got_no_step_gets_one_more_pass_not_one_every_tick() {
+    let c = ctx(&tmpdir("drive-due-row"), &format!("{CONFIG}{OTHER}"));
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let _sh = FakeShed::attached(&c);
+    let r = Repo {
+        f: Fake::default()
+            .reply("git -C", "")
+            .reply("sh -c nohup", "4321\n")
+            .reply("kill -0 4242", ""),
+        check: Shared::new("IN_PROGRESS"),
+    };
+    let mut t = Tick { c, r: &r };
+    assert!(t.due(0, "sendmeter").0, "no record yet: a pass");
+    t.settle("sendmeter");
+    lease_as(&t.c, "drive-sendmeter-12.lock", 4242, t.c.now, 3600);
+    let d = json!({"role": "impl", "agent": "sendmeter-impl-12", "pane": "sendmeter-impl-12", "branch": "issue-12"});
+    append(&t.c.state, &Event::new(t.c.now, "sendmeter", Some(12), "spawn", d)).unwrap();
+    assert!(t.due(60, "sendmeter").0, "a new event: a pass");
+    assert!(t.due(60, "sendmeter").0, "the lane's end check came due: a pass");
+    assert_eq!(
+        t.record("sendmeter").wait,
+        "drive row",
+        "#12's step was skipped: its lock is held"
+    );
+    let (passed, out) = t.due(60, "sendmeter");
+    assert!(passed, "the drive row got no step: one more pass: {out}");
+    assert_eq!(t.ran("sendmeter"), "drive row");
+    assert_ne!(t.record("sendmeter").wait, "drive row", "{out}");
+    let (passed, out) = t.due(60, "sendmeter");
+    assert!(!passed, "still no step and nothing moved: no pass every tick: {out}");
+}

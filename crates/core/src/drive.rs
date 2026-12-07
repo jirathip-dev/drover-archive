@@ -793,7 +793,8 @@ fn one(
         res = res.or(failed(undriven::cards(ctx, cfg, r, out, name), out, name, "spawns"));
     }
     laps.lap("spawns");
-    let acts = pass::shadow(ctx, cfg, out, name)?;
+    let retried = run.is_some_and(|x| x.why.word() == pass::DRIVE_ROW);
+    let acts = pass::shadow(ctx, cfg, out, name, retried)?;
     if KICK.get().is_none() {
         std::fs::write(state_dir(ctx).join(format!("drive-{name}.last")), ctx.now.to_string()).ok();
     }

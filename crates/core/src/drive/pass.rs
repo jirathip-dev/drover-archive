@@ -12,6 +12,8 @@ thread_local! {
     static DRIVEN: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
 }
 
+pub(super) const DRIVE_ROW: &str = "drive row";
+
 pub(super) fn stash(ctx: &Ctx, cfg: &Config, fleet: &str, waits: &mut Vec<(IssueState, Waiting)>) {
     let kick = super::KICK.get();
     waits.retain(|(s, _)| kick.is_none_or(|k| k == s.issue));
@@ -25,10 +27,16 @@ pub(super) fn stash(ctx: &Ctx, cfg: &Config, fleet: &str, waits: &mut Vec<(Issue
     PLAN.set(Some(shadow::plan(ctx, cfg, fleet, kick, waits)));
 }
 
-pub(super) fn shadow(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, fleet: &str) -> Result<Vec<serde_json::Value>> {
+pub(super) fn shadow(
+    ctx: &Ctx,
+    cfg: &Config,
+    out: &mut dyn Write,
+    fleet: &str,
+    retried: bool,
+) -> Result<Vec<serde_json::Value>> {
     let acts = super::ACTS.with_borrow_mut(|m| m.remove(fleet)).unwrap_or_default();
-    if DRIVEN.take().iter().any(|n| !acts.iter().any(|a| a["issue"] == *n)) {
-        crate::clock::due(ctx.now, "drive row");
+    if DRIVEN.take().iter().any(|n| !acts.iter().any(|a| a["issue"] == *n)) && !retried {
+        crate::clock::due(ctx.now, DRIVE_ROW);
     }
     let Some(plan) = PLAN.take() else {
         return Ok(acts);

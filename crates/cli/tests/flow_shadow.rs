@@ -318,6 +318,17 @@ fn shadow_logs_the_tables_step_beside_todays_drive_and_changes_nothing_it_does()
 }
 
 #[test]
+fn a_late_logged_older_event_does_not_log_the_same_disagreement_again() {
+    let (c, r, _sh) = ready("flow-late", CONFIG);
+    drive(&c, &r);
+    let d = json!({"agent": "sendmeter-impl-12", "bytes": 1});
+    append(&c.state, &Event::new(5, "sendmeter", Some(12), "build-freed", d)).unwrap();
+    let (_, again) = drive(&c, &r);
+    let n = again.iter().filter(|e| e.kind == "flow-disagree").count();
+    assert_eq!(n, 1, "once per issue, row and episode: {again:?}");
+}
+
+#[test]
 fn a_deadline_passed_spends_a_shadow_try_and_three_reach_the_orchestrator() {
     let (c, r, _sh) = ready("flow-tries", CONFIG);
     drive(&c, &r);

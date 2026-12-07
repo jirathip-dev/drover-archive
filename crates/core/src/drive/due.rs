@@ -87,8 +87,17 @@ pub enum Due {
     Later(Record),
 }
 
-/// The kinds that only say a pass or a kick ran: never a change.
-pub const OWN: [&str; 4] = ["drive-pass", "kick", "kick-in-flight", "skip-missed"];
+/// The kinds that only say a pass or a kick ran, or what its flow table saw: never a change.
+pub const OWN: [&str; 8] = [
+    "drive-pass",
+    "kick",
+    "kick-in-flight",
+    "skip-missed",
+    "row-entered",
+    "row-tried",
+    "row-escalated",
+    "flow-disagree",
+];
 
 fn key(fleet: &str) -> String {
     format!("pass-{fleet}")

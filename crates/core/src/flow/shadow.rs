@@ -87,13 +87,8 @@ fn log(pass: &Pass, s: &IssueState, kind: &str, d: Value) -> Result<()> {
 }
 
 fn once(events: &[Event], (s, ep): (&IssueState, &Episode), kind: &str, row: &str) -> bool {
-    let mine = |e: &Event| e.is("flow-disagree", &s.fleet, s.issue) && e.str("row") == Some(row);
-    let began = |e: &&Event| e.ts >= ep.began;
-    !events
-        .iter()
-        .rev()
-        .take_while(began)
-        .any(|e| mine(e) && e.str("kind") == Some(kind))
+    let mine = |e: &&Event| e.kind == "flow-disagree" && e.str("row") == Some(row) && e.str("kind") == Some(kind);
+    !(crate::events::issue_events(events, &s.fleet, s.issue).iter()).any(|e| e.ts >= ep.began && mine(e))
 }
 
 /// One pass's sample as the table read it, beside today's `waiting` lines from the same moment.
