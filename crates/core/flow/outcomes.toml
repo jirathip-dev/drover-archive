@@ -8,6 +8,7 @@ soft = [
     "IN_FLIGHT_CAP",
     "LOGIN_NEEDED",
     "MEM_LOW",
+    "OVERLAP_HELD",
     "PAUSED",
     "RESPAWN_LOOP",
     "RESPAWN_PACED",

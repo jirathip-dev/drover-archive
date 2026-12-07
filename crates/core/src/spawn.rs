@@ -1605,6 +1605,9 @@ pub(crate) fn lane_admit(
         let why = format!("{}; retry after they merge", crate::queue::holds(&g, &h));
         return refused("SERIAL_BUSY", why);
     }
+    if role == "impl" && !pushed {
+        crate::overlap::admit(ctx, (cfg, r), events, &st, (fleet, issue))?;
+    }
     let fam = f.family(role);
     let (cap, n) = match fam {
         "impl" => (f.max_impl, others.iter().filter(|s| building(&s.state)).count()),

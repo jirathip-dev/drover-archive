@@ -585,6 +585,7 @@ pub fn next(events: &[Event], fleet: &str) -> (i32, String) {
     let free: Vec<Item> = view(events, &st, fleet)
         .into_iter()
         .filter(|i| state(&st, fleet, i.issue) == "queued" && crate::respawn::held(events, fleet, i.issue).is_none())
+        .filter(|i| crate::overlap::held(events, &st, fleet, i.issue).is_none())
         .collect();
     if let Some(n) = startable(events, fleet).into_iter().next() {
         return (0, n);
@@ -603,12 +604,22 @@ pub fn hashes(ns: &[u64]) -> String {
 /// Every unblocked queued issue with no lane and no quiet hold, in queue order: drive tries each, `next` is the first.
 pub fn startable(events: &[Event], fleet: &str) -> Vec<String> {
     let st = fold(events);
-    let held = |n: u64| crate::respawn::held(events, fleet, n).is_some();
+    let held = |n: u64| {
+        crate::respawn::held(events, fleet, n).is_some() || crate::overlap::held(events, &st, fleet, n).is_some()
+    };
     let free = |i: &Item| {
         state(&st, fleet, i.issue) == "queued" && i.blockers.is_empty() && i.ext.is_empty() && !held(i.issue)
     };
     let q = view(events, &st, fleet);
     q.into_iter().filter(free).map(|i| i.issue.to_string()).collect()
+}
+
+fn quiet(events: &[Event], st: &States, fleet: &str, (n, ctx): (u64, &crate::Ctx)) -> Option<(String, String)> {
+    if let Some(h) = crate::respawn::held(events, fleet, n) {
+        return Some(("failed start".into(), crate::respawn::line(&ctx.limits(), ctx.now, h)));
+    }
+    let h = crate::overlap::held(events, st, fleet, n)?;
+    Some(("skip OVERLAP_HELD".into(), crate::overlap::line(h)))
 }
 
 /// Drive's refused start of queued issue `n` in the last hour as (board, status) text, `skipped this pass` (first the in-flight cap's wait); not once older than its last state change, or (other codes) than a merge in its serial groups. `SERIAL_BUSY` shows the group's holders now, or its free slot.
@@ -623,8 +634,8 @@ pub fn skipped(
     let f = cfg.and_then(|c| c.fleet.get(fleet));
     let s = |e: &&Event| e.kind == "driven" && e.fleet == fleet && e.issue == Some(n) && e.str("step") == Some("start");
     let is = st.get(&(fleet.to_string(), n)).filter(|s| s.state == "queued")?;
-    if let Some(h) = crate::respawn::held(events, fleet, n) {
-        return Some(("failed start".into(), crate::respawn::line(&ctx.limits(), ctx.now, h)));
+    if let Some(q) = quiet(events, st, fleet, (n, ctx)) {
+        return Some(q);
     }
     let free = view(events, st, fleet)
         .iter()
@@ -718,7 +729,7 @@ pub(crate) fn park_why<'a>(events: &'a [Event], st: &States, fleet: &str, n: u64
     })?
 }
 
-/// A Queue row's park and quiet-hold notes: `parked: <why>`, `failed start ×N: <error> · held…`.
+/// A Queue row's park, quiet-hold and overlap-hold notes: `parked: <why>`, `failed start ×N: <error> · held…`, `held: #M touches <file>`.
 pub fn notes(
     l: &crate::config::Limits,
     events: &[Event],
@@ -728,7 +739,8 @@ pub fn notes(
 ) -> Vec<String> {
     let parked = park_why(events, st, fleet, n).map(|w| format!("parked: {w}"));
     let held = crate::respawn::held(events, fleet, n).map(|h| crate::respawn::line(l, now, h));
-    parked.into_iter().chain(held).collect()
+    let overlap = crate::overlap::held(events, st, fleet, n).map(crate::overlap::line);
+    parked.into_iter().chain(held).chain(overlap).collect()
 }
 
 pub fn ls_json(events: &[Event], st: &States, fleet: &str) -> Value {

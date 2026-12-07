@@ -302,6 +302,25 @@ fn every_code_file_is_a_known_code_once() {
     );
 }
 
+const SOFT: [&str; 16] = [
+    "CAP",
+    "HOST_BUSY",
+    "HOST_FULL",
+    "HOST_OFFLINE",
+    "IN_FLIGHT_CAP",
+    "LOGIN_NEEDED",
+    "MEM_LOW",
+    "OVERLAP_HELD",
+    "PAUSED",
+    "RESPAWN_LOOP",
+    "RESPAWN_PACED",
+    "RUNTIME_DOWN",
+    "SERIAL_BUSY",
+    "SHED_VERSION",
+    "SPAWN_BACKOFF",
+    "SPAWN_PENDING",
+];
+
 #[test]
 fn drives_lists_are_outcomes_toml() {
     let sorted = |name: &str| {
@@ -309,26 +328,7 @@ fn drives_lists_are_outcomes_toml() {
         v.sort_unstable();
         v
     };
-    assert_eq!(
-        sorted("soft"),
-        [
-            "CAP",
-            "HOST_BUSY",
-            "HOST_FULL",
-            "HOST_OFFLINE",
-            "IN_FLIGHT_CAP",
-            "LOGIN_NEEDED",
-            "MEM_LOW",
-            "PAUSED",
-            "RESPAWN_LOOP",
-            "RESPAWN_PACED",
-            "RUNTIME_DOWN",
-            "SERIAL_BUSY",
-            "SHED_VERSION",
-            "SPAWN_BACKOFF",
-            "SPAWN_PENDING"
-        ]
-    );
+    assert_eq!(sorted("soft"), SOFT);
     assert_eq!(sorted("skip"), ["ALREADY_DONE", "IN_FLIGHT"]);
     assert_eq!(sorted("disk"), ["DISK_BUDGET", "DISK_LOW"]);
     assert_eq!(
