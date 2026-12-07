@@ -348,11 +348,12 @@ pub fn plan(ctx: &Ctx, cfg: &Config, fleet: &str, issue: u64, role: &str) -> Res
             let head = format!("{fleet} · {role} #{issue}");
             let pre = st
                 .as_ref()
-                .is_none_or(|s| crate::events::DESIGN.contains(&s.state.as_str()));
-            let pre = pre
+                .is_none_or(|s| crate::events::DESIGN.contains(&s.state.as_str()))
                 && crate::queue::replay(&ev, fleet)
                     .iter()
-                    .any(|i| i.issue == issue && (i.design || i.architect));
+                    .any(|i| i.issue == issue && (i.design || i.architect))
+                || st.as_ref().is_some_and(|s| s.state == "needs-human")
+                    && crate::queue::wants_design(&ev, fleet, issue) == Some(role);
             (
                 format!("{fleet}-{role}-{issue}"),
                 if pre { impl_branch } else { format!("{role}-{issue}") },

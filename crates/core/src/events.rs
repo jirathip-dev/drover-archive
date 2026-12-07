@@ -1024,7 +1024,7 @@ pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
             if let (Some(r), Some(a)) = (e.str("role"), e.str("agent")) {
                 s.lanes.insert(r.into(), a.into());
             }
-            if !DESIGN.contains(&s.state.as_str())
+            if !(DESIGN.contains(&s.state.as_str()) || s.state == "needs-human")
                 || e.str("branch")
                     .is_none_or(|b| b.starts_with(&format!("{}-", e.str("role").unwrap_or_default())))
             {

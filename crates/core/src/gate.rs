@@ -1609,7 +1609,7 @@ pub fn park(
     Ok(writeln!(out, "#{n}: park")?)
 }
 
-/// `drover unpark` / a row's [unpark]: a parked issue goes back to the state it had before the needs-human that the park closed (or, parked from a failed extend's card, the state it was parked in); `unparked` stores it as `repaired` does. Its queue place is kept; out of the queue, it goes to the end.
+/// `drover unpark` / a row's [unpark]: a parked issue goes back to the state it had before the needs-human that the park closed (or, parked from a failed extend's card, the state it was parked in); a marked issue whose architect or design is not approved goes back to queued, for that stage; `unparked` stores it as `repaired` does. Its queue place is kept; out of the queue, it goes to the end.
 pub fn unpark(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, (fleet, n): (&str, u64), by: &str) -> Result<()> {
     let events = working(&ctx.state)?;
     let mine = |e: &&Event| e.fleet == fleet && e.issue == Some(n);
@@ -1637,6 +1637,9 @@ pub fn unpark(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, (fleet, n): (&str, u
         to = was(nh)
             .filter(|s| s != "needs-human")
             .unwrap_or_else(|| "queued".into());
+    }
+    if crate::queue::wants_design(&events, fleet, n).is_some() {
+        to = "queued".into();
     }
     emit(
         &ctx.state,

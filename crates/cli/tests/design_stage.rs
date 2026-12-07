@@ -6,6 +6,8 @@ use drover::serve::Server;
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Mutex;
+#[path = "design_stage/park.rs"]
+mod park;
 #[path = "design_stage/renders.rs"]
 mod renders;
 
