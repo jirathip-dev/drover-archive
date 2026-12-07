@@ -139,10 +139,16 @@ pub fn plan(ctx: &Ctx, cfg: &Config, fleet: &str, only: Option<u64>, waits: &[(I
     if cfg.fleet(fleet)?.engine == Engine::Legacy {
         return Ok(p);
     }
-    let (seen, events) = (Seen::load(ctx, cfg)?, crate::events::working(&ctx.state)?);
+    let events = crate::events::working(&ctx.state)?;
+    let open: Vec<_> = (fold(&events).into_values())
+        .filter(|s| s.fleet == fleet && !s.done() && only.is_none_or(|n| n == s.issue))
+        .collect();
+    if open.is_empty() {
+        return Ok(p);
+    }
+    let seen = Seen::load(ctx, cfg)?;
     p.board = super::board::load(ctx, cfg, &seen)?;
-    let open = fold(&events).into_values().filter(|s| s.fleet == fleet && !s.done());
-    for s in open.filter(|s| only.is_none_or(|n| n == s.issue)) {
+    for s in open {
         let ep = seen.episode(&s);
         let (c, clock) = (seen.cond(&s, &ep).0, seen.clock(&ep));
         if let Some(step) = p.board.step(fleet, s.issue).cloned() {

@@ -14,6 +14,19 @@ thread_local! {
 
 pub(super) const DRIVE_ROW: &str = "drive row";
 
+pub(super) fn look<'a>(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &'a dyn crate::runner::Runner,
+    out: &mut dyn Write,
+    fleet: &str,
+) -> crate::snapshot::Snap<'a> {
+    let kick = super::KICK.get().is_some();
+    crate::link::look(ctx, cfg, r, out, kick).map_or_else(|e| drop(writeln!(out, "look: {e:#}")), drop);
+    super::repair(ctx, cfg, r, out, fleet).unwrap_or_else(|e| drop(writeln!(out, "repair: {e:#}")));
+    crate::snapshot::take(ctx, cfg, r)
+}
+
 pub(super) fn stash(ctx: &Ctx, cfg: &Config, fleet: &str, waits: &mut Vec<(IssueState, Waiting)>) {
     let kick = super::KICK.get();
     waits.retain(|(s, _)| kick.is_none_or(|k| k == s.issue));

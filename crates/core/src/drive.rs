@@ -714,17 +714,15 @@ pub fn drive(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
         }
     };
     mark("look, repair");
-    UNHEARD.set(false);
-    crate::link::look(ctx, cfg, r, out, KICK.get().is_some()).map_or_else(|e| drop(writeln!(out, "look: {e:#}")), drop);
-    if let Err(e) = repair(ctx, cfg, r, out, fleet) {
-        writeln!(out, "repair: {e:#}")?;
-    }
-    let seen = crate::snapshot::take(ctx, cfg, r);
+    let quiet = KICK.get().is_none() && due::quiet(ctx, cfg, fleet);
+    UNHEARD.set(quiet);
+    let seen = (!quiet).then(|| pass::look(ctx, cfg, r, out, fleet));
     let grew = crate::db::last_seq(&ctx.state);
     let waits = crate::clock::waits();
-    let res = one(ctx, cfg, (r, &seen), out, (fleet, manual, run.as_ref()), &mark);
+    let snap: &dyn Runner = seen.as_ref().map_or(r, |s| s);
+    let res = one(ctx, cfg, (r, snap), out, (fleet, manual, run.as_ref(), quiet), &mark);
     drop(waits);
-    if crate::db::last_seq(&ctx.state) != grew {
+    if seen.is_some() && crate::db::last_seq(&ctx.state) != grew {
         crate::snapshot::take(ctx, cfg, r);
     }
     gh::FORCE.set(was.0);
@@ -757,7 +755,7 @@ fn one(
     cfg: &Config,
     (r, seen): (&dyn Runner, &dyn Runner),
     out: &mut dyn Write,
-    (name, manual, run): (&str, bool, Option<&due::Running>),
+    (name, manual, run, quiet): (&str, bool, Option<&due::Running>, bool),
     mark: &dyn Fn(&str),
 ) -> Result<()> {
     let mut laps = remote::Laps::new();
@@ -767,7 +765,7 @@ fn one(
     undriven::clear();
     ROOM.set((false, None));
     mark("closed issues");
-    if KICK.get().is_none() {
+    if KICK.get().is_none() && !quiet {
         let closed =
             working(&ctx.state).and_then(|ev| crate::check::closed_on_github((ctx, cfg, r, out), ev, Some(name)));
         let land = |_| crate::epic::settle(ctx, cfg, r, out, name);
@@ -789,7 +787,9 @@ fn one(
     );
     laps.lap("PR reads, gates, steps");
     mark("spawns");
-    res = res.or(failed(starts(ctx, cfg, r, out, name), out, name, "spawns"));
+    if !quiet {
+        res = res.or(failed(starts(ctx, cfg, r, out, name), out, name, "spawns"));
+    }
     if KICK.get().is_none() {
         res = res.or(failed(undriven::cards(ctx, cfg, r, out, name), out, name, "spawns"));
     }
