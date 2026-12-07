@@ -475,7 +475,7 @@ pub fn waiting_on(
     if let Some(l) = moved.and_then(|e| e.str("lost")).filter(|l| !l.is_empty()) {
         w.what += &format!(" · moved off a pulled root, lost {l}");
     }
-    w
+    crate::design::held_row(log, s).unwrap_or(w)
 }
 
 pub(crate) fn base_red<'a>(events: &'a [Event], s: &IssueState, pushed: &str) -> Option<&'a Event> {
@@ -902,10 +902,10 @@ pub fn scan_where(
     };
     let states: Vec<IssueState> = crate::events::with_states(events, mine);
     for s in states {
-        let Some(lane) = main_lane(&s)
-            .cloned()
-            .or_else(|| matches!(s.state.as_str(), "needs-human" | "design").then(String::new))
-        else {
+        let Some(lane) = main_lane(&s).cloned().or_else(|| {
+            (matches!(s.state.as_str(), "needs-human" | "design") || crate::design::impl_held(events, &s).is_some())
+                .then(String::new)
+        }) else {
             continue;
         };
         let s = IssueState {
@@ -964,9 +964,7 @@ pub fn scan_where(
         let sp = last_spawn(mine, &lane).filter(|_| !s.done());
         let spawn = s.check_lane().and_then(|l| last_spawn(mine, l));
         let pushed = pr.at("headRefOid").as_str().unwrap_or_default();
-        let seen = mine
-            .iter()
-            .any(|e| e.is("pushed", &s.fleet, s.issue) && e.str("sha") == Some(pushed));
+        let seen = (mine.iter()).any(|e| e.is("pushed", &s.fleet, s.issue) && e.str("sha") == Some(pushed));
         let need = match s.state.split('(').next() {
             Some("impl" | "fix") => pushed.is_empty() || !seen,
             Some("review") => spawn.and_then(|e| e.str("sha")).is_none(),
@@ -1044,7 +1042,7 @@ pub fn scan_where(
         let session = agents.iter().find(|a| a.name == built);
         let ended = session
             .and_then(crate::session::Session::status)
-            .filter(|_| s.state == "design")
+            .filter(|_| s.staged(events))
             .and_then(|st| match st {
                 crate::session::Status::Failed => Some("error"),
                 crate::session::Status::Asleep => Some("hibernated"),
@@ -1072,7 +1070,7 @@ pub fn scan_where(
             let limits = (cfg.limits.stall_minutes * 60, cfg.limits.wait_max_hours * 3600);
             (w.who, w.what) = turned(mine, t, &built, ctx.now, limits);
             (w.lane, w.since) = (built, t.ts);
-        } else if (idle && (gone || unconfirmed) || s.state == "design" && gone || ended.is_some()) && settled() {
+        } else if (idle && (gone || unconfirmed) || s.staged(events) && gone || ended.is_some()) && settled() {
             let (n, last) = respawns(mine, &s.fleet, s.issue);
             let stage = sp.and_then(|e| e.str("role")).filter(|_| s.state == "design");
             let role = stage.or(s.build.as_deref()).unwrap_or(f.flow().start());

@@ -64,7 +64,7 @@ impl Say {
                 if *n == 1 { "" } else { "s" }
             ),
             Say::Pass(r) => format!("drive's next pass{r}"),
-            Say::Starts(r) => format!("{r}; starts next pass"),
+            Say::Starts(r) => format!("{r} starts next pass"),
             Say::InFlightCap(n, cap) => format!("waits: in-flight cap {n}/{cap}"),
         }
     }

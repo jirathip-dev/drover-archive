@@ -43,7 +43,7 @@ impl Pending {
     pub fn line(&self, now: u64) -> Option<String> {
         let wait = age(now.saturating_sub(self.since));
         let why = (self.reason.clone()).unwrap_or_else(|| crate::promise::Say::Pass(String::new()).line());
-        (!self.failed).then(|| format!("starting, waiting for host: {why} · {wait}"))
+        (!self.failed && self.action != "approve").then(|| format!("starting, waiting for host: {why} · {wait}"))
     }
     /// A returned card's reason: the refusal and the wait.
     pub fn why(&self, now: u64) -> String {

@@ -8,11 +8,11 @@ crates/core/src/cli.rs 2257
 crates/core/src/cli.rs:dispatch 975
 crates/core/src/config.rs:parse 153
 crates/core/src/doctor.rs:checks 240
-crates/core/src/drive.rs 2070
+crates/core/src/drive.rs 2056
 crates/core/src/drive.rs:pass 361
 crates/core/src/pipeline.rs:validate 159
 crates/core/src/spawn.rs:start 479
-crates/core/src/waiting.rs:scan_where 332
+crates/core/src/waiting.rs:scan_where 330
 crates/core/src/waiting.rs:waits 294
 crates/server/src/serve.rs 3382
 crates/server/src/serve.rs:cards 224

@@ -656,7 +656,7 @@ pub fn skipped(
         let g = &gs.first()?.name;
         return Some((
             format!("{g} slot free"),
-            crate::promise::Say::Starts(format!("{g} slot free")).line(),
+            crate::promise::Say::Starts(format!("{g} slot free;")).line(),
         ));
     }
     let mine = |m: u64| {
