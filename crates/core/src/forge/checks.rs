@@ -244,7 +244,12 @@ impl<'a> Leg<'a> {
         }
     }
 
-    fn placed(&self, cmd: &str, (budget, in_slot): (u64, bool), start: u64) -> (Placed, Option<Clock>) {
+    fn placed(
+        &self,
+        cmd: &dyn Fn(bool) -> String,
+        (budget, in_slot): (u64, bool),
+        start: u64,
+    ) -> (Placed, Option<Clock>) {
         let c = place::Runners {
             wait: self.runners_wait,
             dir: self.dir,
@@ -260,7 +265,11 @@ impl<'a> Leg<'a> {
                 _ if held => self.heavy.wait_minutes.saturating_mul(60),
                 _ => 0,
             };
-            let sh = gate_sh(self.exe, held.then_some(self.heavy.wait_minutes), via.line(cmd, &c));
+            let sh = gate_sh(
+                self.exe,
+                held.then_some(self.heavy.wait_minutes),
+                via.line(&cmd(via.held()), &c),
+            );
             let clock = Clock::gate(&self.limits, &self.kill, budget, start).after(if held { 0 } else { extra });
             let load = || if away { None } else { crate::gate_clock::load_on(self.r) };
             let w = Watch::on(clock, self.limits.hold_sample_secs, &load, Some(self.waits.clone()));
@@ -279,7 +288,13 @@ impl<'a> Leg<'a> {
         (p, seen)
     }
 
-    fn gate(&self, id: &str, cmd: &str, budget: u64, at: &mut Where) -> Result<(Result<Out>, bool, String), Exit> {
+    fn gate(
+        &self,
+        id: &str,
+        cmd: &dyn Fn(bool) -> String,
+        budget: u64,
+        at: &mut Where,
+    ) -> Result<(Result<Out>, bool, String), Exit> {
         let in_slot = self.s.spec.heavy;
         let start = crate::now();
         let (placed, clock) = self.placed(cmd, (budget, in_slot), start);
@@ -335,12 +350,15 @@ pub(crate) fn gate(
     let (id, budget) = (s.name.as_str(), s.spec.timeout.unwrap_or_default());
     note(log, &format!("# base {}", run.base));
     let leg = Leg::new(ctx, cfg, r, f, s, dir);
-    let cmd = format!(
-        "{}GATEKEEPER_HEAD={}; export GATEKEEPER_HEAD; {}",
-        co.env(),
-        run.sha,
-        crate::gatekeeper::ci_line(id, &run.base, &body)
-    );
+    let caches = crate::roots::part_caches(ctx, cfg, f);
+    let line = crate::gatekeeper::ci_line(id, &run.base, &body);
+    let cmd = |here: bool| {
+        format!(
+            "{}GATEKEEPER_HEAD={}; export GATEKEEPER_HEAD; {line}",
+            co.env(&caches, here),
+            run.sha
+        )
+    };
     let mut at = Where::Mini;
     let (o, gone, killed) = match leg.gate(id, &cmd, budget, &mut at) {
         Ok(d) => d,

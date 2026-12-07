@@ -847,3 +847,36 @@ fn a_local_tracker_on_a_local_forge_needs_no_gh_on_the_main_host() {
     );
     assert!(!r.called("gh "), "{:?}", r.calls.borrow());
 }
+
+#[test]
+fn a_running_sccache_on_another_folder_than_cache_size_names_is_one_line_with_its_fix() {
+    let (c, d) = setup("doc-sccache", "claude");
+    let root = d.join("roots/a");
+    let hosts = format!("\n[hosts.mini]\nroot = \"{}\"\ncache_size = \"30G\"\n", root.display());
+    let text = std::fs::read_to_string(&c.config).unwrap() + &hosts;
+    std::fs::write(&c.config, text).unwrap();
+    let want = root.join(".cache/sccache");
+    let stats = |dir: &Path| {
+        format!(
+            "Compile requests 0\nCache location                  Local disk: \"{}\"\n",
+            dir.display()
+        )
+    };
+    let ask = format!(
+        "env SCCACHE_DIR={} SCCACHE_CACHE_SIZE=30G sccache --show-stats",
+        want.display()
+    );
+    let other = Path::new("/var/cache/elsewhere");
+    let (_, out) = run(&c, &good().reply(&ask, &stats(other)), &["doctor"]);
+    let l = line(&out, "sccache");
+    assert!(
+        l.starts_with('!') && l.contains("serves /var/cache/elsewhere") && l.contains(&want.display().to_string()),
+        "{out}"
+    );
+    assert!(
+        l.ends_with("→ sccache --stop-server (the next build starts it there)"),
+        "{out}"
+    );
+    let (_, out) = run(&c, &good().reply(&ask, &stats(&want)), &["doctor"]);
+    assert!(!out.contains(" sccache — "), "{out}");
+}

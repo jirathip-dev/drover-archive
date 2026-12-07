@@ -309,3 +309,91 @@ fn an_idle_slot_past_its_age_is_deleted_a_held_one_stays_and_a_build_folder_slot
     assert_eq!(ev.len(), 1, "{ev:?}");
     assert_eq!(ev[0].data["why"], "made over 14 days ago");
 }
+
+const SAY_CACHES: &str = "for v in RUSTC_WRAPPER SCCACHE_DIR SCCACHE_CACHE_SIZE npm_config_store_dir; do \
+    eval \"echo $v=[\\${$v-unset}]\"; done\n";
+
+fn caches_seen(l: &str) -> Vec<&str> {
+    l.lines().filter(|l| l.contains("=[")).collect()
+}
+
+fn with_cache_size(w: &World) -> PathBuf {
+    let root = w.c.state.parent().unwrap().join("roots/a");
+    let hosts = format!("\n[hosts.mini]\nroot = \"{}\"\ncache_size = \"30G\"\n", root.display());
+    let text = std::fs::read_to_string(&w.c.config).unwrap() + &hosts;
+    std::fs::write(&w.c.config, text).unwrap();
+    root
+}
+
+#[test]
+fn with_cache_size_set_a_part_gets_the_hosts_compiler_cache_and_a_fleets_own_key_wins() {
+    let w = world_with("sl-cache", "\nenv = { npm_config_store_dir = \"/fleet/pnpm\" }");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    commit_on(&w, "staging", &[("step.sh", SAY_CACHES)]);
+    pipeline(&w, "build", BUILD);
+    let (id, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    let unset = [
+        "RUSTC_WRAPPER=[unset]",
+        "SCCACHE_DIR=[unset]",
+        "SCCACHE_CACHE_SIZE=[unset]",
+        "npm_config_store_dir=[unset]",
+    ];
+    assert_eq!(caches_seen(&log(&w, id, 0)), unset, "unset: nothing");
+
+    let root = with_cache_size(&w);
+    let (id, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    let sccache = format!("SCCACHE_DIR=[{}]", root.join(".cache/sccache").display());
+    assert_eq!(
+        caches_seen(&log(&w, id, 0)),
+        [
+            "RUSTC_WRAPPER=[sccache]",
+            sccache.as_str(),
+            "SCCACHE_CACHE_SIZE=[30G]",
+            "npm_config_store_dir=[/fleet/pnpm]"
+        ]
+    );
+
+    assert_eq!(run(&w.c, &r, &["pipeline", "rerun", "sendmeter", &id.to_string()]).0, 0);
+    let (code, out) = go(&w, &r, id);
+    assert_eq!(code, 0, "{out}");
+    let l = log(&w, id, 0);
+    assert!(l.contains("# drover slot 0: cold (a rerun)"), "{l}");
+    let cold = ["RUSTC_WRAPPER=[]", unset[1], unset[2], unset[3]];
+    assert_eq!(caches_seen(&l), cold, "a cold start: no compiler cache");
+}
+
+#[test]
+fn a_release_gets_none_of_the_compiler_cache_with_cache_size_set_or_not() {
+    let w = world("sl-cache-rel");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    secret_file(&w.c, "SIGN_KEY", "k3y-v4lue-77", 0o600);
+    commit_on(&w, "staging", &[("step.sh", SAY_CACHES)]);
+    let say = "run = \"sh step.sh\"\n";
+    let none = [
+        "RUSTC_WRAPPER=[]",
+        "SCCACHE_DIR=[unset]",
+        "SCCACHE_CACHE_SIZE=[unset]",
+        "npm_config_store_dir=[unset]",
+    ];
+    let signed = format!("on = [\"card\"]\n[[step]]\nname = \"sign\"\nsecrets = [\"SIGN_KEY\"]\n{say}");
+    let approved = format!(
+        "on = [\"card\"]\n[[step]]\nname = \"build\"\n{say}\n[[step]]\nname = \"ship\"\nrun = \"true\"\napprove = true\n"
+    );
+    for set in [false, true] {
+        if set {
+            with_cache_size(&w);
+        }
+        for (name, toml) in [("sign", &signed), ("ship", &approved)] {
+            let name = format!("{name}-{set}");
+            pipeline(&w, &name, toml);
+            let (id, code, out) = started(&w, &r, &name);
+            assert_eq!(code, 0, "{out}");
+            let l = log(&w, id, 0);
+            assert_eq!(caches_seen(&l), none, "{name}, cache_size set: {set}: {l}");
+        }
+    }
+}

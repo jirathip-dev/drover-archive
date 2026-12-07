@@ -49,10 +49,13 @@ Under `min_free_gb` every non-working lane's goes, largest first; each removal i
 (`/tmp`, `$TMPDIR`) untouched a day, and with `--yes` removes them and each removed worktree's Claude temp dir. Node fleets: pnpm's store is
 already shared; for npm set `npm_config_cache`. #1641: `cache_size = "50G"` in this host's `[hosts.<name>]` entry
 gives each lane started here `RUSTC_WRAPPER=sccache`, `SCCACHE_DIR=<root>/.cache/sccache`,
-`SCCACHE_CACHE_SIZE=<cache_size>` and `npm_config_store_dir=<root>/.cache/pnpm`, so the host's lanes build each
-dependency once; a lane's own crates stay in its `.build/<agent>`. The host setup recipe installs sccache; unset, no
-lane gets them. The tools trim themselves: `reclaim`, `clean` and doctor print `shared cache <dir>: <GB> (kept)`
-and never delete it. A fleet's `env` or `shared_cache` key of the same name wins. `clone_build = ["target"]` (or `["node_modules"]`) APFS-clones (`cp -cR`) each listed
+`SCCACHE_CACHE_SIZE=<cache_size>` and `npm_config_store_dir=<root>/.cache/pnpm`, and (#2505) each CI part run on
+this host the same four at its first root, so the host's lanes and CI parts build each dependency once; a lane's own
+crates stay in its `.build/<agent>`, a part's in its working copy. A part sent to a build machine gets none; a cold
+start and a release (a chain with `secrets` or `approve`) get `RUSTC_WRAPPER` empty and none of the others. The host
+setup recipe installs sccache; unset, no lane or part gets them. The tools trim themselves: `reclaim`, `clean` and
+doctor print `shared cache <dir>: <GB> (kept)` and never delete it; doctor prints `! sccache` when the running server
+serves another folder, with the fix `sccache --stop-server`. A fleet's `env` or `shared_cache` key of the same name wins. `clone_build = ["target"]` (or `["node_modules"]`) APFS-clones (`cp -cR`) each listed
 folder of the local checkout into a new lane (never a reopened one) when its lockfile matches: `Cargo.lock`
 for `target`, `package-lock.json` and `pnpm-lock.yaml` for `node_modules`; other names are logged and skipped.
 It runs beside the kick once the lane has started, never over a folder the lane already has, and logs

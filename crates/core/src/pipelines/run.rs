@@ -838,7 +838,7 @@ fn placed(
     let secret = secret.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let (d, log) = (dir.to_string_lossy(), s.log_path.as_str());
     let names = f.private_names.join("\n");
-    let env = co.env();
+    let caches = crate::roots::part_caches(ctx, cfg, f);
     let wait_of = |gone: bool| match (gone, s.spec.heavy) {
         (true, _) => away,
         (false, true) => wait,
@@ -847,7 +847,7 @@ fn placed(
     let held = |via: &Via| via.held() && s.spec.heavy;
     let mut go = |via: &Via| {
         let gone = !via.held();
-        let cmd = format!("{env}{}", s.spec.run);
+        let cmd = format!("{}{}", co.env(&caches, via.held()), s.spec.run);
         let inner = via.line(&cmd, &c);
         let line = if held(via) {
             let w = wait.to_string();

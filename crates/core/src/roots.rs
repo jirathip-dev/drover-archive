@@ -109,6 +109,44 @@ pub(crate) fn lane_caches(
         .collect()
 }
 
+pub(crate) fn part_caches(ctx: &Ctx, cfg: &Config, f: &crate::config::Fleet) -> Vec<(String, String)> {
+    let root = local(ctx, cfg)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| ctx.worktrees.clone());
+    let own = |k: &String| f.shared_cache.get(k).or_else(|| f.env.get(k));
+    let pick = |(k, v): (String, String)| match own(&k) {
+        Some(o) if o.starts_with("secret:") => None,
+        Some(o) => Some((k, crate::config::expand(o).display().to_string())),
+        None => Some((k, v)),
+    };
+    cache_env(cfg, &root).into_iter().filter_map(pick).collect()
+}
+
+pub(crate) fn sccache_row(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Option<String> {
+    let size = this_host(cfg).and_then(|h| h.1.cache_size.clone())?;
+    let root = local(ctx, cfg).into_iter().next()?;
+    let want = root.join(CACHE).join("sccache");
+    let (dir, cap) = (
+        format!("SCCACHE_DIR={}", want.display()),
+        format!("SCCACHE_CACHE_SIZE={size}"),
+    );
+    let o = r
+        .run("env", &crate::runner::argv(&[&dir, &cap, "sccache", "--show-stats"]))
+        .ok()?;
+    let at = o
+        .stdout
+        .lines()
+        .find(|l| l.trim_start().starts_with("Cache location"))?;
+    let serves = at.split('"').nth(1)?;
+    (Path::new(serves) != want).then(|| {
+        format!(
+            "! sccache — the running server serves {serves}, cache_size names {} → sccache --stop-server (the next build starts it there)",
+            want.display()
+        )
+    })
+}
+
 pub(crate) fn cache_env(cfg: &Config, root: &Path) -> Vec<(String, String)> {
     let at = |n: &str| root.join(CACHE).join(n).display().to_string();
     let size = this_host(cfg).and_then(|h| h.1.cache_size.clone());

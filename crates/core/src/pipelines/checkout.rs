@@ -215,13 +215,14 @@ impl Checkout {
             && git::tree_of(r, &self.dir, "HEAD").is_ok_and(|t| t.as_str().eq_ignore_ascii_case(&self.tree))
     }
 
-    /// The shell lines that set its parts' environment: `RUSTC_WRAPPER` empty on a cold start and in a release; never a build folder.
-    pub fn env(&self) -> String {
+    /// The shell lines that set a part's environment: `RUSTC_WRAPPER` empty on a cold start and in a release, else on this host (`here`) the host's `caches`; never a build folder.
+    pub fn env(&self, caches: &[(String, String)], here: bool) -> String {
         if self.cold {
-            "RUSTC_WRAPPER=''; export RUSTC_WRAPPER\n".into()
-        } else {
-            String::new()
+            return "RUSTC_WRAPPER=''; export RUSTC_WRAPPER\n".into();
         }
+        let q = |v: &str| format!("'{}'", v.replace('\'', "'\\''"));
+        let set = caches.iter().filter(|_| here);
+        set.map(|(k, v)| format!("{k}={}; export {k}\n", q(v))).collect()
     }
 
     /// Its step log's line under the first: which slot and how warm.
