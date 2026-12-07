@@ -546,3 +546,22 @@ fn premerge_twice_in_one_fleet_reuses_its_worktree() {
     let list = git(&r.local, &["worktree", "list"]);
     assert_eq!(list.matches("premerge-sendmeter").count(), 1, "{list}");
 }
+
+#[test]
+fn doctor_flags_a_shallow_clone_and_its_unshallow_fetch_turns_the_row_green() {
+    let r = repos("heal-shallow");
+    let _sh = FakeShed::attached(&r.c);
+    commit(&r.d.join("seed"), "c.txt", "staging");
+    let url = format!("file://{}", r.d.join("origin.git").display());
+    git(&r.local, &["remote", "set-url", "origin", &url]);
+    assert!(clone_row(&r).starts_with('✓'), "{}", clone_row(&r));
+    git(&r.local, &["fetch", "-q", "--depth", "1", "origin", "staging"]);
+    assert_eq!(git(&r.local, &["rev-parse", "--is-shallow-repository"]), "true");
+    let line = clone_row(&r);
+    let dir = r.local.display();
+    assert!(line.starts_with('✗'), "{line}");
+    let fix = format!("git -C {dir} fetch --unshallow origin");
+    assert!(line.ends_with(&fix), "{line}");
+    git(&r.local, &["fetch", "-q", "--unshallow", "origin"]);
+    assert!(clone_row(&r).starts_with('✓'), "{}", clone_row(&r));
+}

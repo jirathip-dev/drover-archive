@@ -46,6 +46,13 @@ pub const RULES: &[Rule] = &[
                  `--workspace`/`--all` or unscoped at a workspace root, `npm test` at a pnpm workspace root",
     },
     Rule {
+        id: "SHALLOW_FETCH",
+        who: Who::All,
+        reason: "a lane's worktree shares its fleet clone's .git, so a shallow fetch cuts every lane's history",
+        blocks: "`git fetch`, `git pull` and `git clone` with `--depth`, `--shallow-since`, `--shallow-exclude` or \
+                 `--deepen`",
+    },
+    Rule {
         id: "MODE_SWITCH",
         who: Who::All,
         reason: "a lane keeps the permission mode it started in",

@@ -1460,3 +1460,27 @@ fn the_stop_hook_asks_for_the_turn_only_in_impl_lanes() {
         (&json!("block"), &json!(drover::hook::TURN_ASK))
     );
 }
+
+#[test]
+fn a_lanes_shallow_fetch_pull_or_clone_is_refused() {
+    for cmd in [
+        "git fetch --depth 1 origin",
+        "git fetch --depth=50 origin staging",
+        "git -C /w fetch --shallow-since=2024-01-01 origin",
+        "cd /w && git pull --shallow-exclude=v1 origin staging",
+        "git fetch --deepen=10",
+        "git clone --depth 1 https://example.com/r.git x",
+    ] {
+        let r = bash(cmd).unwrap_or_default();
+        assert!(r.contains("REFUSED SHALLOW_FETCH"), "{cmd}: {r}");
+    }
+    for cmd in [
+        "git fetch origin",
+        "git fetch --unshallow origin",
+        "git pull origin staging",
+        "git log --depth 1",
+        "git clone https://example.com/r.git x",
+    ] {
+        assert_eq!(bash(cmd), None, "{cmd}");
+    }
+}
