@@ -1074,12 +1074,19 @@ pub struct PrCheck {
     pub files: Vec<String>,
 }
 
-/// A status at the head (`drover/review`, `drover/verify`, `drover/override`); `verdict` the verdict.md it records.
+/// A status at the head (`drover/review`, `drover/verify`, `drover/override`); `verdict` the verdict.md it records, `shots` the files a verify verdict lists.
 pub struct PrStatus {
     pub context: String,
     pub state: String,
     pub text: String,
     pub verdict: Option<String>,
+    pub shots: Vec<PrShot>,
+}
+
+/// A file a verify verdict lists: `src` its `/shot/<fleet>/<n>/<i>/<sha>` while the file is still there.
+pub struct PrShot {
+    pub name: String,
+    pub src: Option<String>,
 }
 
 pub struct PrCommit {

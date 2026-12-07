@@ -533,9 +533,14 @@ export type PrSheet = { fleet: string, pr: number, issue?: number | null, title:
 export type PrCheck = { name: string, state: string, secs?: number | null, tail: string, log: string, files: Array<string>, };
 
 /**
- * A status at the head (`drover/review`, `drover/verify`, `drover/override`); `verdict` the verdict.md it records.
+ * A status at the head (`drover/review`, `drover/verify`, `drover/override`); `verdict` the verdict.md it records, `shots` the files a verify verdict lists.
  */
-export type PrStatus = { context: string, state: string, text: string, verdict?: string | null, };
+export type PrStatus = { context: string, state: string, text: string, verdict?: string | null, shots: Array<PrShot>, };
+
+/**
+ * A file a verify verdict lists: `src` its `/shot/<fleet>/<n>/<i>/<sha>` while the file is still there.
+ */
+export type PrShot = { name: string, src?: string | null, };
 
 export type PrCommit = { sha: string, subject: string, };
 

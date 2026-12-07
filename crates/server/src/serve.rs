@@ -542,8 +542,9 @@ impl Server<'_> {
             .zip(name)
             .map(|((s, d), n)| (s, d, n))
             .filter(|g| crate::runner::answers(&self.ctx.limits(), g.1));
-        let file = || disk_file(&self.ctx.limits(), p, PNG, missing);
-        git.and_then(show).map_or_else(file, |b| ("200 OK", PNG, b))
+        let ct = ctype(path.unwrap_or_default());
+        let file = || disk_file(&self.ctx.limits(), p, ct, missing);
+        git.and_then(show).map_or_else(file, |b| ("200 OK", ct, b))
     }
 }
 

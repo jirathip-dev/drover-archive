@@ -93,6 +93,10 @@ fn pr_sheet_has_head_checks_verdicts_and_commits(s: &Server, ck: &str, head: &st
     );
     assert_eq!(rows("status-0")["title"], "drover/review");
     assert_eq!(rows("status-0-verdict")["markdown"], "PASS\n\nevery AC met");
+    assert!(
+        by_id(&p, "status-0-shots").is_none() && by_id(&p, "status-0-files").is_none(),
+        "{p}"
+    );
     assert_eq!(rows("commit-0")["title"], "issue-2300: meter.txt");
     let file = raw(s, ck, &format!("{at}/ui-390/home.png"), now);
     assert!(
@@ -161,4 +165,88 @@ fn a_local_fleets_issue_pr_and_lane_links_open_drovers_own_sheets_never_github()
         let v = get(&s, &ck, p, w.c.now).to_string();
         assert!(!v.contains("github.com"), "{p}: {v}");
     }
+}
+
+fn verify(w: &World, r: &Git, head: &str, body: &str, files: &Value) {
+    let cfg = Config::load(&w.c.config).unwrap();
+    let v = json!({"verdict": "PASS", "stage": "verify", "sha": head, "round": 1, "body": body, "files": files});
+    drover::status::verdict(
+        &w.c,
+        &cfg,
+        r,
+        Event::new(w.c.now, "sendmeter", Some(2300), "verdict", v),
+    )
+    .unwrap();
+}
+
+fn shots_listed(w: &World, r: &Git, head: &str) {
+    let lane = w.c.worktrees.join("sendmeter-verify-2300");
+    std::fs::create_dir_all(lane.join("shots")).unwrap();
+    for (f, b) in [
+        ("home-1440.png", "png 1440"),
+        ("home-390.png", "png 390"),
+        ("console.log", "no errors"),
+    ] {
+        std::fs::write(lane.join("shots").join(f), b).unwrap();
+    }
+    let sp = json!({"role": "verify", "agent": "sendmeter-verify-2300", "worktree": lane});
+    append(&w.c.state, &Event::new(w.c.now, "sendmeter", Some(2300), "spawn", sp)).unwrap();
+    let body = "PASS\n\nshots/home-1440.png shots/home-390.png shots/console.log";
+    let lane_s = lane.to_string_lossy();
+    let files = drover::verify::shots(body, &lane.join("verdict.md"), Some(&lane_s));
+    assert_eq!(files.len(), 3, "{files:?}");
+    verify(w, r, head, body, &json!(files));
+    std::fs::remove_file(lane.join("shots/home-390.png")).unwrap();
+}
+
+#[test]
+fn the_pr_sheets_verify_row_shows_its_shots_as_images_its_evidence_as_links_and_a_gone_shot_as_text() {
+    let w = world("sheets-shots", "staging");
+    let fake = Fake::default();
+    let r = Git(&fake);
+    let head = seeded(&w, &r);
+    let s = Server::new(&w.c, &r, Some(HTTP.into())).deferring();
+    let ck = pair(&s, &w.c, "Mozilla/5.0 (iPhone)", w.c.now);
+    let sheet = || {
+        s.refresh(w.c.now);
+        get(&s, &ck, "/screens/prs/sendmeter/2301", w.c.now)
+    };
+
+    verify(&w, &r, &head, "PASS\n\nno shots", &json!([]));
+    let p = sheet();
+    assert_eq!(by_id(&p, "status-1").unwrap()["title"], "drover/verify", "{p}");
+    assert_eq!(by_id(&p, "status-1-verdict").unwrap()["markdown"], "PASS\n\nno shots");
+    assert!(
+        by_id(&p, "status-1-shots").is_none() && by_id(&p, "status-1-files").is_none(),
+        "{p}"
+    );
+
+    shots_listed(&w, &r, &head);
+    let p = sheet();
+    let at = |i: usize| format!("/shot/sendmeter/2300/{i}/{head}");
+    let imgs = &by_id(&p, "status-1-shots").unwrap_or_else(|| panic!("{p}"))["items"];
+    assert_eq!(
+        imgs,
+        &json!([{"src": at(0), "alt": "shots/home-1440.png", "caption": "shots/home-1440.png"}])
+    );
+    let rows = &by_id(&p, "status-1-files").unwrap_or_else(|| panic!("{p}"))["rows"];
+    assert_eq!(rows[0]["title"], "shots/home-390.png", "a gone shot is plain text: {p}");
+    assert!(rows[0]["tap"].is_null(), "{p}");
+    assert_eq!(rows[1]["title"], "shots/console.log");
+    assert_eq!(rows[1]["tap"]["url"], at(1));
+    let png = raw(&s, &ck, &at(0), w.c.now);
+    assert!(
+        png.starts_with("HTTP/1.1 200") && png.ends_with("\r\n\r\npng 1440"),
+        "{png}"
+    );
+    let log = raw(&s, &ck, &at(1), w.c.now);
+    assert!(
+        log.starts_with("HTTP/1.1 200") && log.ends_with("\r\n\r\nno errors"),
+        "{log}"
+    );
+    assert!(log.contains("text/plain"), "{log}");
+    assert!(
+        !p.to_string().contains("home-390.png\",\"caption"),
+        "never a broken image: {p}"
+    );
 }
