@@ -179,6 +179,34 @@ fn a_chore_past_its_budget_is_logged_and_skipped_and_the_rest_still_run() {
     );
 }
 
+#[test]
+fn the_disk_walks_run_once_per_disk_walk_minutes() {
+    let c = ctx(&tmpdir("housekeep-walk"), CONFIG);
+    let _sh = FakeShed::attached(&c);
+    let slot = c.state.with_file_name("pipelines").join("cache/sendmeter/slot-0/co");
+    std::fs::create_dir_all(&slot).unwrap();
+    let du = c.state.with_file_name("worktrees.du");
+    let walked = |c: &drover::Ctx| {
+        std::fs::remove_file(&du).ok();
+        let (code, budget) = run(c, &host(Fake::default()), &["housekeep", "--only", "budget"]);
+        assert_eq!(code, 0, "{budget}");
+        let (code, cache) = run(c, &host(Fake::default()), &["housekeep", "--only", "cache"]);
+        assert_eq!(code, 0, "{cache}");
+        (du.exists(), cache.contains("pipeline cache: "))
+    };
+    assert_eq!(walked(&c), (true, true), "the first run walks");
+    let soon = drover::Ctx {
+        now: c.now + 29 * 60,
+        ..c.clone()
+    };
+    assert_eq!(walked(&soon), (false, false), "29 min on, no walk");
+    let later = drover::Ctx {
+        now: c.now + 30 * 60,
+        ..c.clone()
+    };
+    assert_eq!(walked(&later), (true, true), "30 min on, a walk again");
+}
+
 mod pipeline_cache {
     use super::*;
     use std::path::{Path, PathBuf};

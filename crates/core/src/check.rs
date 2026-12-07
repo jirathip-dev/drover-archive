@@ -562,7 +562,6 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
     if let Some(a) = &agents {
         leftovers(ctx, cfg, r, a, true)?;
     }
-    stamp(ctx, &measure(ctx, cfg)).ok();
     Ok(())
 }
 

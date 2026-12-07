@@ -23,7 +23,7 @@ pub const CHORES: [(&str, &[&str]); 11] = [
         ],
     ),
     ("clean", &[]),
-    ("budget", &[]),
+    ("budget", &["disk_walk_minutes"]),
     ("hogs", &[]),
     ("backlog", &[]),
     ("trim", &[]),
@@ -34,6 +34,7 @@ pub const CHORES: [(&str, &[&str]); 11] = [
             "pipeline_cache_idle_days",
             "pipeline_keep_runs",
             "pipeline_failed_keep_days",
+            "disk_walk_minutes",
         ],
     ),
     ("jobs", &[]),
@@ -43,10 +44,22 @@ pub const CHORES: [(&str, &[&str]); 11] = [
 ];
 
 fn chore(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, name: &str) -> Result<()> {
+    let walk = || {
+        crate::timer::due(
+            ctx,
+            &format!("{name}-walk"),
+            cfg.limits.disk_walk_minutes.saturating_mul(60),
+        )
+    };
     match name {
         "check" => crate::check::check(ctx, cfg, r, out),
         "clean" => crate::check::scheduled(ctx, cfg, r, out),
+        "budget" if !walk()? => {
+            let on = crate::hosts::On::new(r, None);
+            crate::check::sweep(ctx, cfg, &on, "local", out, crate::check::Sweep::Tick).map(drop)
+        }
         "budget" => crate::check::budget(ctx, cfg, r, out),
+        "cache" if !walk()? => crate::pipelines::kept::prune(ctx, cfg, out, false).map(drop),
         "hogs" => crate::check::hogs(ctx, cfg, r, out),
         "backlog" => backlog(ctx, cfg, r, out),
         "trim" => crate::check::trim_hosts(ctx, cfg, r, out),

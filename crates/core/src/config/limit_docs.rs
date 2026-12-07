@@ -65,6 +65,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "a pipeline cache slot made longer ago than this many days is removed when idle, logged `slot-dropped`; the next run there starts from a clone or empty",
     ),
     (
+        "disk_walk_minutes",
+        "housekeeping walks the worktrees, the lane build folders and the pipeline cache to size them at most this often; between walks it only sweeps finished lanes' build folders and prunes kept run files",
+    ),
+    (
         "check_slots",
         "a fleet's warm working copies for its local-forge check and pipeline runs on one host; a run building here beyond them waits in `queued`, never an infra try (a fleet may set its own)",
     ),
@@ -435,10 +439,6 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     (
         "serve_rebuild_secs",
         "a held screen whose only change is a background read, the board snapshot, a cache file or the clock is rebuilt at most this often; a new event rebuilds it at once",
-    ),
-    (
-        "serve_heartbeat_secs",
-        "`/live` pings this often; a stream whose last 2 pings are still unsent is dropped",
     ),
     (
         "serve_handover_secs",

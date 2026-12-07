@@ -99,7 +99,7 @@ fn api_v1_reads_and_live_answer_within_200ms_with_the_db_write_locked_and_gh_slo
 
 #[test]
 fn eight_silent_live_streams_are_dropped_after_two_missed_heartbeats_and_a_ninth_connects() {
-    let (c, addr, _) = server("load-silent", &format!("{CONFIG}serve_heartbeat_secs = 1\n"));
+    let (c, addr, _) = server("load-silent", CONFIG);
     let fleet = "f".repeat(30_000);
     for n in 0..400 {
         append(&c.state, &Event::new(1_000_000 + n, &fleet, None, "note", json!({}))).unwrap();
