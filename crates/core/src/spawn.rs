@@ -981,8 +981,7 @@ pub struct Opts {
     /// Why a live lane still progressing inside `stall_minutes` is superseded (logged on the `supersede` event)
     #[arg(long, requires = "supersede")]
     pub why: Option<String>,
-    /// Run the lane on this `[hosts.<name>]` (default: the least-busy enabled host whose tags cover the needs)
-    #[arg(long)]
+    #[arg(long, hide = true)]
     pub host: Option<String>,
     /// Fix round that merges the integration branch into a conflicting or behind PR
     #[arg(long)]

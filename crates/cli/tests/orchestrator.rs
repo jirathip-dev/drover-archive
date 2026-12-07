@@ -429,6 +429,20 @@ fn an_exited_same_name_session_is_replaced_and_the_replacement_is_logged() {
 }
 
 #[test]
+fn the_skill_and_usage_doc_place_every_lane_on_the_main_host() {
+    let c = setup("orchestrator-main-host-only");
+    for flag in ["--skill", "--agent"] {
+        let (code, text) = run(&c, &Fake::default(), &["help", flag]);
+        assert_eq!(code, 0, "{text}");
+        let text = text.replace('\n', " ");
+        assert!(text.contains("Every lane runs on the main host"), "{flag}: {text}");
+        for gone in ["least-busy", "remote lane", "another host", "outbox-stale"] {
+            assert!(!text.contains(gone), "{flag} still says {gone:?}");
+        }
+    }
+}
+
+#[test]
 fn the_skill_defines_spend_once_and_keeps_vm_costs_quiet() {
     let c = setup("orchestrator-skill-spend");
     let (code, skill) = run(&c, &Fake::default(), &["help", "--skill"]);

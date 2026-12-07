@@ -328,7 +328,7 @@ enum Cmd {
     )]
     Backup(crate::backup::Args),
     #[command(
-        about = "A fleet's pipelines (`.drover/pipelines/*.toml`, the built-in `check`): `pipeline ls|runs|show|start|rerun|approve <fleet> …`; steps on our hosts"
+        about = "A fleet's pipelines (`.drover/pipelines/*.toml`, the built-in `check`): `pipeline ls|runs|show|start|rerun|approve <fleet> …`; steps on the main host or a runner"
     )]
     Pipeline(crate::pipelines::cmd::Args),
     #[command(
@@ -405,7 +405,9 @@ enum Cmd {
         about = "#1785: the `integration` job's check, in a checkout of the integration head: the premerge gate once per head; green closes the job's open issue, red exits 1; #1762: `flaky`/`nightly`, gatekeeper's flaky list and red nightly gates as JSON lines"
     )]
     Integration(crate::integration::Args),
-    #[command(about = "#1648: the nightly soak on `[fleet.<n>.soak]` hosts; an issue per missed target")]
+    #[command(
+        about = "#1648: CI hosts only: the nightly soak on `[fleet.<n>.soak]` hosts; an issue per missed target"
+    )]
     Soak(crate::soak::Args),
     #[command(about = "Each `[hosts]` host: on/off, reachable, tags, load, memory, disk and lanes (docs/hosts.md)")]
     #[command(alias = "host")]
@@ -525,10 +527,10 @@ enum Cmd {
         only: Option<String>,
     },
     #[command(
-        about = "One supervised process: the board, kicks driven at once, the GitHub poll, API v1 for remote lanes (docs/service.md)"
+        about = "One supervised process: the board, kicks driven at once, the GitHub poll, API v1 (docs/service.md)"
     )]
     Service {
-        #[arg(help = "API v1 listen address (remote lanes reach it over the tailnet)")]
+        #[arg(help = "API v1 listen address")]
         #[arg(long, default_value = crate::timer::API)]
         api: String,
         #[arg(help = "Also serve the board here (the `serve` job's address)")]
@@ -536,7 +538,7 @@ enum Cmd {
         board: Option<String>,
     },
     #[command(
-        about = "Alert once per state on stall, lane-dead, ready-unmerged, ci-missing, ask-waiting, orphan-lane, outbox-stale; idempotent, safe from cron"
+        about = "Alert once per state on stall, lane-dead, ready-unmerged, ci-missing, ask-waiting, orphan-lane; idempotent, safe from cron"
     )]
     Check,
     #[command(
@@ -601,8 +603,7 @@ enum Cmd {
     )]
     Close {
         agent: String,
-        #[arg(help = "The agent on this `[hosts.<name>]` (when another host has one of the same name)")]
-        #[arg(long)]
+        #[arg(long, hide = true)]
         host: Option<String>,
     },
     #[command(
@@ -613,8 +614,7 @@ enum Cmd {
         #[arg(help = "Actually kill")]
         #[arg(long)]
         yes: bool,
-        #[arg(help = "Its lane on this `[hosts.<name>]` (a pane a supersede left there under the same name)")]
-        #[arg(long)]
+        #[arg(long, hide = true)]
         host: Option<String>,
     },
     #[command(about = "Manage per-role provider profiles")]
@@ -674,9 +674,7 @@ enum Cmd {
     },
     #[command(hide = true, about = "A provider's status line: the lane's fleet and issue")]
     Statusline,
-    #[command(
-        about = "#275: log a lane's own event (`hook-denied`, `coauthor-trailer`), forwarded from a lane on another host"
-    )]
+    #[command(about = "#275: log a lane's own event (`hook-denied`, `coauthor-trailer`)")]
     #[command(hide = true)]
     LaneEvent { kind: String, data: String },
     #[command(hide = true)]
@@ -1003,20 +1001,18 @@ enum PushCmd {
 
 #[derive(Subcommand)]
 enum HostsCmd {
-    #[command(about = "Probe every host's tags again (else hourly, by `check`)")]
+    #[command(about = "Probe the main host's tags again (else hourly, by `check`)")]
     Refresh,
     #[command(hide = true, about = "#1309: this host's lanes as one frame for the main host")]
     Report,
     #[command(hide = true, about = "#1319: `report` kept open, a frame a change")]
     Watch,
-    #[command(about = "Let new lanes go to this host again; logs `host-on`")]
+    #[command(about = "Let new lanes start on the main host again; logs `host-on`")]
     On { name: String },
-    #[command(
-        about = "No new lanes on this host (its lanes finish there); only a hosts refresh contacts it; logs `host-off`"
-    )]
+    #[command(about = "No new lanes on the main host (its running lanes finish); logs `host-off`")]
     Off { name: String },
     #[command(
-        about = "Empty a root (default the host's first): new lanes skip it, its lanes are saved and restarted on the next root"
+        about = "Empty a root of the main host (default its first): new lanes skip it, its lanes are saved and restarted on the next root"
     )]
     Eject { name: String, root: Option<String> },
 }

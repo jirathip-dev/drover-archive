@@ -58,3 +58,5 @@ brief names where you sit and the fleet your asks go on; this skill names the ow
   (`pool: $X of $Y`), or a runners alert says so.
 - A run card's `--blast` names cost only when the command starts something paid outside runners.
 - No host changes and no containers but through your groups and run cards.
+- #1691: every lane runs on the main host; other machines run only CI parts, through runners (`check_on`, a
+  pipeline step's `on`). Never tell the owner of lanes on other hosts or of a host choice for a lane.
