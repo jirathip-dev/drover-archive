@@ -163,7 +163,7 @@ fn compaction_archives_old_done_issues_and_deletes_old_heartbeats() {
     }
     let (before, st) = (history(&p).unwrap(), states(&p).unwrap());
     let (code, out) = run(&c, &Fake::default(), &["archive-events"]);
-    assert_eq!((code, out.trim()), (0, "2 heartbeats deleted, 6 events archived"));
+    assert_eq!((code, out.trim()), (0, "1 heartbeats deleted, 7 events archived"));
     let kinds = |v: &[Event]| v.iter().map(|e| format!("{}{:?}", e.kind, e.issue)).collect::<Vec<_>>();
     let hot = kinds(&read(&p).unwrap());
     assert_eq!(
@@ -177,7 +177,7 @@ fn compaction_archives_old_done_issues_and_deletes_old_heartbeats() {
         ],
         "the hot events and the archived lanes' newest events (the lane fold)"
     );
-    let gone = |e: &&Event| !matches!(e.kind.as_str(), "drive-pass" | "kick");
+    let gone = |e: &&Event| e.kind != "drive-pass";
     let rows = |v: &[Event]| {
         v.iter()
             .map(|e| serde_json::to_value(e).unwrap())
@@ -205,9 +205,9 @@ fn compaction_archives_old_done_issues_and_deletes_old_heartbeats() {
 }
 
 #[test]
-fn a_merged_issue_is_archived_a_day_on_and_the_new_heartbeats_go_after_two() {
+fn a_merged_issue_is_archived_a_day_on_and_the_heartbeats_go_after_pulse_days() {
     let d = tmpdir("compact-day");
-    let mut c = ctx(&d, "");
+    let mut c = ctx(&d, "[limits]\npulse_days = 2\n");
     c.now = 100 * DAY;
     let p = c.state.clone();
     let spawn = |n: u64| json!({"role": "impl", "agent": format!("a-impl-{n}"), "branch": format!("issue-{n}")});
@@ -277,7 +277,7 @@ fn the_shared_read_follows_appends_and_compaction() {
     append(&p, &Event::new(now - 10, "a", Some(1), "stall", json!({}))).unwrap();
     same();
     assert_eq!(drover::events::shared(&p).unwrap().len(), first.len() + 1);
-    drover::db::compact(&p, now).unwrap();
+    drover::db::compact(&p, now, 7 * DAY).unwrap();
     assert!(read(&p).unwrap().len() < first.len(), "the compaction archived some");
     same();
     assert_eq!(
@@ -368,8 +368,59 @@ fn a_compaction_that_moves_nothing_keeps_the_shared_log() {
     write(&p, &log(5, 20_000, 1_000));
     let held = drover::events::shared(&p).unwrap();
     let key = drover::db::version(&p);
-    assert_eq!(drover::db::compact(&p, 1_001).unwrap(), (0, 0));
+    assert_eq!(drover::db::compact(&p, 1_001, 7 * DAY).unwrap(), (0, 0));
     let again = drover::events::shared(&p).unwrap();
     assert_eq!(drover::db::version(&p), key, "the version unchanged");
     assert!(std::sync::Arc::ptr_eq(&held, &again), "the held log not rebuilt");
+}
+
+#[test]
+fn one_tick_keeps_only_the_pulse_window_of_thirty_days_and_the_charts_keep_lane_states() {
+    let d = tmpdir("compact-pulses");
+    let mut c = ctx(&d, "");
+    c.now = 100 * DAY;
+    let p = c.state.clone();
+    let agent = json!({"agent": "a-impl-1", "role": "impl"});
+    append(&p, &Event::new(60 * DAY, "a", Some(1), "spawn", agent.clone())).unwrap();
+    let kinds = ["driven", "drive-pass", "kick", "lane-state", "intent", "push-sent"];
+    for day in (0..30).rev() {
+        let ts = c.now - day * DAY - 3_600;
+        for k in kinds {
+            let issue = (!matches!(k, "drive-pass" | "push-sent")).then_some(1);
+            let data = if k == "lane-state" {
+                json!({"agent": "a-impl-1", "state": "working"})
+            } else {
+                json!({"step": "start"})
+            };
+            append(&p, &Event::new(ts, "a", issue, k, data)).unwrap();
+        }
+    }
+    let (code, out) = run(&c, &Fake::default(), &["housekeep", "--only", "compact"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("compact: 115 heartbeats deleted, 23 events archived"),
+        "{out}"
+    );
+    let cut = c.now - 7 * DAY;
+    let hot = read(&p).unwrap();
+    for k in kinds {
+        let mine: Vec<_> = hot.iter().filter(|e| e.kind == k).collect();
+        assert_eq!(mine.len(), 7, "{k}: the 7 days of the window stay");
+        assert!(mine.iter().all(|e| e.ts >= cut), "{k}: none older than the window");
+    }
+    let db = rusqlite::Connection::open(drover::db::file(&p)).unwrap();
+    let stale: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM pulses WHERE seq NOT IN (SELECT seq FROM events WHERE ts >= ?1)",
+            [cut],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(stale, 0, "every pulse row points inside the window");
+    let states = history(&p)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "lane-state")
+        .count();
+    assert_eq!(states, 30, "the archive keeps the lane states `stats time` charts");
 }

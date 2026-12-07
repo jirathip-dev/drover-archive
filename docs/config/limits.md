@@ -39,6 +39,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `done_close_minutes` | `5` | a done lane handed off this long closes its session |
 | `idle_merged_minutes` | `15` | a merged or closed issue's idle lane has its pane closed after this long |
 | `transcript_days` | `30` | a lane's agent keeps its transcripts this many days |
+| `pulse_days` | `7` | housekeeping drops the heartbeats (drive passes, kicks, lane states, push receipts) older than this many days from state.db, lane states to the archive |
 | `deny_commands` | `assets/deny_commands.toml` | commands the lane hook refuses (default: containers) |
 | `fast_secs` | `60` | the fast job (`drive`) starts every fleet's pass every this many seconds |
 | `slow_secs` | `300` | the slow tick and the housekeeping job run every this many seconds; each housekeeping chore's budget |
@@ -89,8 +90,8 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `link_sample_secs` | `30` | a watcher sends a whole report this often, changed or not |
 | `link_down_minutes` | `5` | a host with lanes whose link is not live this long alerts `link-down` |
 | `orphan_browser_minutes` | `60` | a headless browser root with parent pid 1 this old, naming no live lane's folder, is killed by `check` (`orphan-browser-reaped`) |
-| `db_busy_secs` | `60` | the SQLite busy timeout |
-| `db_retry_millis` | `10` | the pause between a new database's WAL switch retries |
+| `db_busy_secs` | `60` | the SQLite busy timeout on state.db, in seconds |
+| `db_retry_millis` | `10` | the pause between a new state.db's WAL switch retries, in milliseconds |
 | `notify_secs` | `15` | a notifier command or web push send is killed after this long |
 | `gate_check_minutes` | `30` | a done, premerge or gate check (a build or test run) or a `drover hold` command running this long at load per core 1 or under is killed; time waiting for a heavy slot is not counted, and the limit grows with the load per core it runs at |
 | `gate_check_max_minutes` | `0` | the hard cap on that limit, however high the load (0 = 3 × `gate_check_minutes`) |

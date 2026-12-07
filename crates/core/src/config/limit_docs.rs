@@ -126,6 +126,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "a merged or closed issue's idle lane has its pane closed after this long",
     ),
     ("transcript_days", "a lane's agent keeps its transcripts this many days"),
+    (
+        "pulse_days",
+        "housekeeping drops the heartbeats (drive passes, kicks, lane states, push receipts) older than this many days from state.db, lane states to the archive",
+    ),
     ("deny_commands", "commands the lane hook refuses (default: containers)"),
     (
         "fast_secs",
@@ -293,10 +297,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "orphan_browser_minutes",
         "a headless browser root with parent pid 1 this old, naming no live lane's folder, is killed by `check` (`orphan-browser-reaped`)",
     ),
-    ("db_busy_secs", "the SQLite busy timeout"),
+    ("db_busy_secs", "the SQLite busy timeout on state.db, in seconds"),
     (
         "db_retry_millis",
-        "the pause between a new database's WAL switch retries",
+        "the pause between a new state.db's WAL switch retries, in milliseconds",
     ),
     (
         "notify_secs",

@@ -479,7 +479,7 @@ fn merged_lane_left(name: &str) -> (drover::Ctx, FakeShed) {
     ev(&c, 1, "spawn", rev);
     ev(&c, 1, "verdict", json!({"verdict": "PASS", "sha": sha("1a")}));
     ev(&c, 1, "merged", json!({"pr": "101"}));
-    drover::db::compact(&c.state, 1_000_000 + 14 * 86_400).unwrap();
+    drover::db::compact(&c.state, 1_000_000 + 14 * 86_400, 7 * 86_400).unwrap();
     (c, sh)
 }
 

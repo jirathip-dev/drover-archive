@@ -619,7 +619,7 @@ enum Cmd {
     },
     #[command(
         hide = true,
-        about = "Archive old events of done issues, delete old heartbeats (daily by tick)"
+        about = "Archive old events of done issues, drop heartbeats past [limits] pulse_days (daily by tick)"
     )]
     ArchiveEvents {
         #[arg(long, help = "Rebuild the issue, lane and ask tables from every event instead")]
@@ -1427,7 +1427,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
             }
             write!(out, "{}", boards.join("\n"))?;
         }
-        Cmd::ArchiveEvents { rebuild } => crate::db::archive_events(&ctx.state, ctx.now, rebuild, out)?,
+        Cmd::ArchiveEvents { rebuild } => crate::db::archive_events(ctx, rebuild, out)?,
         Cmd::Compact(o) => crate::reroot::cli(ctx, r, out, o)?,
         Cmd::Report { id } => crate::report::show(ctx, out, id.as_deref())?,
         Cmd::Asks {

@@ -39,7 +39,7 @@ pub const CHORES: [(&str, &[&str]); 11] = [
     ),
     ("jobs", &[]),
     ("soak", &[]),
-    ("compact", &[]),
+    ("compact", &["pulse_days"]),
     ("backup", &[]),
 ];
 
@@ -69,7 +69,7 @@ fn chore(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, name: &st
         "jobs" => crate::jobs::tick(ctx, cfg, r, out),
         "soak" => crate::soak::nightly(ctx, cfg, r),
         "backup" => crate::backup::chore(ctx, cfg, r, out),
-        _ => compact(ctx, out),
+        _ => compact(ctx, cfg, out),
     }
 }
 
@@ -81,11 +81,11 @@ fn backlog(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Resu
     Ok(())
 }
 
-fn compact(ctx: &Ctx, out: &mut dyn Write) -> Result<()> {
+fn compact(ctx: &Ctx, cfg: &Config, out: &mut dyn Write) -> Result<()> {
     if !crate::timer::due(ctx, "compact", 86_400)? {
         return Ok(());
     }
-    match crate::db::compact(&ctx.state, ctx.now) {
+    match crate::db::compact(&ctx.state, ctx.now, cfg.limits.db.pulse_days.saturating_mul(86_400)) {
         Ok((gone, moved)) => writeln!(out, "compact: {gone} heartbeats deleted, {moved} events archived")?,
         Err(e) => writeln!(out, "compact: {e:#}")?,
     }
