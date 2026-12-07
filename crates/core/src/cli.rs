@@ -133,7 +133,7 @@ enum Cmd {
         #[arg(long, required_if_eq_any([("state", "blocked"), ("state", "waiting")]))]
         why: Option<String>,
         #[arg(
-            help = "waiting's target: `#N`, `<fleet>#N`, `<owner/repo>#N` (merged or closed), `release:<owner/repo>@<version>` (the tag exists) or `ci` (a check run got a runner, or a newer push)"
+            help = "waiting's target: `#N`, `<fleet>#N`, `<owner/repo>#N` (merged or closed), `release:<owner/repo>@X` (the tag X or vX exists) or `ci` (a check run got a runner, or a newer push)"
         )]
         #[arg(long, required_if_eq("state", "waiting"))]
         on: Option<String>,

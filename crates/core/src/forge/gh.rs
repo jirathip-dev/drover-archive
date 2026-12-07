@@ -366,10 +366,6 @@ impl Forge for GhForge<'_> {
         ])
     }
 
-    fn release(&self, tag: &str) -> Result<Value> {
-        self.json(&["release", "view", tag, "-R", &self.repo, "--json", "tagName"])
-    }
-
     fn release_asset(&self, tag: &str, name: &str) -> Result<crate::release::Source> {
         Ok(crate::release::Source::Url(crate::release::github_url(
             &self.repo, tag, name,

@@ -762,11 +762,6 @@ impl Forge for LocalForge<'_> {
         super::releases::sums(self.r, folder, tag)
     }
 
-    fn release(&self, tag: &str) -> Result<Value> {
-        self.release_sums(tag)?;
-        Ok(json!({"tagName": tag}))
-    }
-
     fn release_asset(&self, tag: &str, name: &str) -> Result<crate::release::Source> {
         let folder = self.releases.as_ref().map_err(|e| anyhow!("{e}"))?;
         Ok(super::releases::source(self.r, folder, tag, name))
