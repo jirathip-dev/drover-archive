@@ -1,7 +1,7 @@
 use drover::events::STATES;
 use drover::flow::chart::{edges, markdown};
 use drover::flow::facts::Fact;
-use drover::flow::table::{parse, table, Timeout};
+use drover::flow::table::{parse, parse_codes, table, Kind, Limit, Releases, Then, Timeout};
 use drover::flow::Cond;
 
 const OUTSIDE: [(&str, &str, &str); 3] = [
@@ -26,7 +26,7 @@ fn base(state: &str) -> &str {
 fn every_state_and_condition_has_one_row_with_an_owner_and_a_timeout() {
     let t = table().unwrap();
     let conds: Vec<Cond> = Cond::every().collect();
-    assert_eq!(conds.len(), 16_800);
+    assert_eq!(conds.len(), 20_160);
     let mut held = vec![];
     for flow in &t.flows {
         let states: Vec<&String> = flow.files.iter().flat_map(|f| &f.states).collect();
@@ -142,4 +142,50 @@ fn docs_flow_md_is_the_table() {
         "docs/flow.md is stale: `just gen` (BLESS=1 cargo test -p drover --test flow_table)"
     );
     assert!(doc.contains("| `pushed` |"));
+}
+
+fn code_refused(path: &str, text: &str) -> String {
+    format!("{:#}", parse_codes(&[(path, text)]).unwrap_err())
+}
+
+#[test]
+fn a_code_file_is_final_or_a_hold_with_a_release_and_a_limit() {
+    let lane = "code = \"LANE_LIVE\"\nrelease = \"sweep\"\nlimit = \"start_minutes\"\nthen = \"ladder\"\nsay = \"x\"\n";
+    let got = parse_codes(&[("code/lane-live.toml", lane)]).unwrap();
+    assert_eq!(
+        got[0].kind,
+        Kind::Hold {
+            release: Releases::Sweep,
+            limit: Limit::Own("start_minutes", Then::Ladder),
+            owner: None
+        }
+    );
+    let slot = "code = \"SPAWN_PENDING\"\nrelease = \"slot\"\nlimit = \"holder\"\nsay = \"x\"\n";
+    assert!(parse_codes(&[("code/spawn-pending.toml", slot)]).is_ok());
+    let stuck = "code = \"STUCK\"\nfinal = true\nsay = \"x\"\n";
+    assert_eq!(parse_codes(&[("code/stuck.toml", stuck)]).unwrap()[0].kind, Kind::Final);
+    for own in ["at", "target", "sweep", "repair"] {
+        let text = lane
+            .replace("\"sweep\"", &format!("\"{own}\""))
+            .replace("\"start_minutes\"", "\"holder\"");
+        let why = code_refused("code/lane-live.toml", &text);
+        assert!(
+            why.contains("`holder` on release") && why.contains("lane-live.toml"),
+            "{own}: {why}"
+        );
+    }
+    let neither = "code = \"LANE_LIVE\"\nsay = \"x\"\n";
+    assert!(code_refused("code/lane-live.toml", neither).contains("neither `final = true` nor a hold"));
+    let no_limit = lane.replace("limit = \"start_minutes\"\n", "");
+    assert!(code_refused("code/lane-live.toml", &no_limit).contains("neither"));
+    let no_then = lane.replace("then = \"ladder\"\n", "");
+    assert!(code_refused("code/lane-live.toml", &no_then).contains("neither"));
+    let both = format!("{lane}final = true\n");
+    assert!(code_refused("code/lane-live.toml", &both).contains("neither"));
+    assert!(
+        code_refused("code/lane-live.toml", &lane.replace("start_minutes", "start_mins")).contains("no [limits] key")
+    );
+    assert!(code_refused("code/lane.toml", lane).contains("belongs in code/lane-live.toml"));
+    assert!(code_refused("code/lane-live.toml", &lane.replace("\"sweep\"", "\"later\"")).contains("later"));
+    assert!(drover::flow::table::codes().unwrap().len() > 20);
 }

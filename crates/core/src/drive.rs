@@ -2043,7 +2043,7 @@ fn act(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev: &[Event
     if let Some((n, k)) = spawn.zip(code) {
         crate::pending::stuck(ctx, cfg, out, ev, (fleet, n, step), (k, why.unwrap_or_default()))?;
     }
-    let polled = |k: &&str| crate::flow::table::outcomes().map_or(true, |o| matches!(o.class(k), "held" | "failed"));
+    let polled = |k: &&str| matches!(crate::flow::table::class(k), "held" | "failed");
     if let Some(k) = code.filter(polled) {
         crate::clock::due(due_at.unwrap_or(ctx.now), k);
     }

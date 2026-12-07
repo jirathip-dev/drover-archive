@@ -85,6 +85,7 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `ask-open` | | | | | open | | wait | owner | `ask_waiting_minutes` | remind | owner |  | waiting on the owner's answer |
 | `decided` | | | | | answered | | deliver | drive | `act_minutes` |  |  |  | apply the answer |
 | `reviewed-here` | | | | written, PASS, refused | none | | reconcile | drive | `act_minutes` |  | orch |  | a verdict at a build state: reconcile |
+| `waiting-on` | | | | | | waiting | await-target | lane | `wait_max_hours` |  | owner |  | the lane waits on a target that clears by itself: released when it clears |
 | `pushed` | | | green, conflicting | none | none | done | spawn-check | drive | `act_minutes` |  |  | review | pushed, CI green: review starts |
 | `waiting-ci` | | | pending | none | none | done | wait | drive | `ci_stuck_minutes` |  |  | review, fix | pushed, waiting CI at the head: review once green, a fix round once red |
 | `ci-not-started` | | | open | none | none | done | wait | drive | `ci_start_minutes` | spawn-check |  | review | pushed, no checks yet: review once ci_start_minutes pass |

@@ -41,8 +41,7 @@ pub struct Problem {
     pub line: usize,
 }
 
-/// The outcomes a stage of `kind` must map.
-pub fn outcomes(kind: &str) -> &'static [&'static str] {
+pub(crate) fn outcomes(kind: &str) -> &'static [&'static str] {
     match kind {
         "build" => &["push"],
         "check" => &["PASS", "FAIL"],

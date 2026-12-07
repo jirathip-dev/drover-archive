@@ -1,4 +1,6 @@
-use crate::events::{last_spawn, Event, IssueState};
+use crate::config::Limits;
+use crate::events::{age, last_spawn, Event, IssueState};
+use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
 const HEADS: [&str; 4] = ["turn-end", "verdict", "verdict-seen", "verdict-refused"];
@@ -45,6 +47,8 @@ pub struct Episode {
     pub level: Level,
     pub escalated: Option<(String, u64)>,
     pub answered: BTreeSet<String>,
+    pub roles: (String, String),
+    pub starts: BTreeMap<String, Starts>,
 }
 
 impl Episode {
@@ -98,5 +102,124 @@ impl Episode {
             }
         }
         ep
+    }
+}
+
+/// One role's start count (#1997), read from the log: its failed starts since the last push, turn end or cleared runtime, and the repair or hold that stands.
+#[derive(Debug, Clone, Default)]
+pub struct Starts {
+    pub failed: Vec<(u64, String)>,
+    pub repaired: Option<usize>,
+    pub held: Option<Event>,
+    pub host: String,
+}
+
+/// What the start count says before the next start.
+#[derive(Debug, Clone)]
+pub enum Count {
+    Clear,
+    Repair(String),
+    Hold(String),
+    Held(Event),
+}
+
+impl Starts {
+    /// `role`'s start count of `fleet` #`issue`: a host's fault never counts, nor a supersede of the live lane it replaced.
+    pub fn of(events: &[Event], (fleet, issue, role): (&str, u64, &str)) -> Starts {
+        let (mut v, mut agent, mut host, mut logged) = (vec![], None, "local", false);
+        let mut mark: Option<(&Event, usize)> = None;
+        let mut down: Vec<&str> = vec![];
+        let fail = |v: &mut Vec<(u64, Option<String>)>, why: &str| {
+            if let Some(s) = v.last_mut().filter(|s| s.1.is_none()) {
+                s.1 = Some(why.to_string());
+            }
+        };
+        for e in events {
+            match e.kind.as_str() {
+                "runtime-down" => down.extend(e.str("host")),
+                "runtime-up" => down.retain(|h| e.str("host") != Some(h)),
+                _ => {}
+            }
+            if e.fleet != fleet || e.issue != Some(issue) {
+                continue;
+            }
+            let act = e.str("action_id").is_some_and(|a| a.contains(&format!("@{role}@")));
+            let mine = e.str("role") == Some(role) || e.str("role").is_none() && act;
+            let quiet = down.contains(&host);
+            match e.kind.as_str() {
+                "spawn" if mine => {
+                    (agent, host, logged) = (e.str("agent"), crate::breaker::host(e), false);
+                    let unlanded = e.data.get("confirmed") == Some(&json!(false)) && !down.contains(&host);
+                    v.push((e.ts, unlanded.then(|| "prompt never landed".to_string())));
+                }
+                "pushed" => (v, mark) = (vec![], None),
+                "turn-end" if mine => (v, mark) = (vec![], None),
+                "runtime-cleared" => (v, mark) = (vec![], mark.map(|m| (m.0, 0))),
+                "lane-dead"
+                    if !quiet
+                        && e.val("wave").is_null()
+                        && agent.is_some_and(|a| e.str("key").is_some_and(|k| k.ends_with(&format!(":{a}")))) =>
+                {
+                    fail(&mut v, "lane died");
+                }
+                "supersede"
+                    if mine
+                        && agent.is_some_and(|a| e.val("killed").as_array().is_some_and(|k| k.contains(&json!(a)))) => {
+                }
+                "supersede" | "lane-killed" if mine => fail(&mut v, "killed"),
+                "repaired" if mine && e.val("failed_start") == &json!(true) => fail(&mut v, "never started"),
+                "spawn-error" if std::mem::take(&mut logged) => {}
+                "failed" | "spawn-error" if mine && crate::drive::failed_start(e) => {
+                    logged = e.kind == "failed";
+                    if !quiet && !e.str("error").is_some_and(crate::respawn::host_wide) {
+                        v.push((e.ts, e.str("error").map(String::from)));
+                    }
+                }
+                "start-repaired" | "start-held" | "start-released" if mine => mark = Some((e, v.len())),
+                _ => {}
+            }
+        }
+        let failed_before = |i: usize| v.iter().take(i).filter(|s| s.1.is_some()).count();
+        Starts {
+            repaired: mark.filter(|m| m.0.kind != "start-held").map(|m| failed_before(m.1)),
+            held: mark.filter(|m| m.0.kind == "start-held").map(|m| m.0.clone()),
+            failed: v.iter().filter_map(|s| Some((s.0, s.1.clone()?))).collect(),
+            host: host.to_string(),
+        }
+    }
+
+    /// The count's word at `now`: clear, repair at `respawn_max` failed starts in the window, hold a failure after the repair, or the standing hold.
+    pub fn count(&self, l: &Limits, now: u64, role: &str) -> Count {
+        if let Some(e) = &self.held {
+            return Count::Held(e.clone());
+        }
+        if let Some(k) = self.repaired {
+            return self
+                .failed
+                .get(k..)
+                .and_then(<[_]>::last)
+                .map_or(Count::Clear, |f| Count::Hold(f.1.clone()));
+        }
+        let since = now.saturating_sub(l.respawn_window_minutes * 60);
+        let recent: Vec<String> = (self.failed.iter())
+            .filter(|s| s.0 >= since)
+            .map(|s| format!("{} ago: {}", age(now.saturating_sub(s.0)), s.1))
+            .collect();
+        if recent.len() < usize::try_from(l.respawn_max).unwrap_or(usize::MAX) {
+            return Count::Clear;
+        }
+        Count::Repair(format!(
+            "{} failed {role} starts within {} min ({})",
+            recent.len(),
+            l.respawn_window_minutes,
+            recent.join("; ")
+        ))
+    }
+
+    pub(crate) fn next_at(&self, l: &Limits) -> Option<u64> {
+        let since = self.failed.get(self.repaired.unwrap_or(0)..).unwrap_or_default();
+        let last = since.last()?;
+        let shift = u32::try_from(since.len().saturating_sub(1)).unwrap_or(u32::MAX).min(16);
+        Some(last.0.saturating_add((l.fast_secs << shift).min(l.stall_minutes * 60)))
     }
 }

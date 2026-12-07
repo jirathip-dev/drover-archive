@@ -51,6 +51,15 @@ escalate = "orchestrator"
 say = "a verdict at a build state: reconcile"
 
 [[row]]
+id = "waiting-on"
+when = { lane = "*", host = "*", pr = "*", verdict = "*", ask = "*", turn = ["waiting"] }
+do = "await-target"
+owner = "lane"
+timeout = "wait_max_hours"
+escalate = "owner"
+say = "the lane waits on a target that clears by itself: released when it clears"
+
+[[row]]
 id = "pushed"
 when = { lane = "*", host = "*", pr = ["green", "conflicting"], verdict = ["none"], ask = ["none"], turn = ["done"] }
 do = "spawn-check"

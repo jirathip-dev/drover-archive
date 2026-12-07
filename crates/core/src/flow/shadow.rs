@@ -1,5 +1,6 @@
 use super::episode::{Episode, Level};
-use super::{decide, facts::Seen, table, Clock, Cond, Step};
+use super::table::Action;
+use super::{decide, facts::Seen, table, Board, Clock, Cond, Hold, Now, Step};
 use crate::config::{Config, Engine, Fleet};
 use crate::drive::Pass;
 use crate::events::{age, append, fold, Event, IssueState};
@@ -91,11 +92,12 @@ fn once(events: &[Event], (s, ep): (&IssueState, &Episode), kind: &str, row: &st
     !(crate::events::issue_events(events, &s.fleet, s.issue).iter()).any(|e| e.ts >= ep.began && mine(e))
 }
 
-/// One pass's sample as the table read it, beside today's `waiting` lines from the same moment.
+/// One pass's sample as the table read it, beside today's `waiting` lines and admission from the same moment.
 pub struct Plan {
     waits: Vec<(IssueState, Waiting)>,
     steps: Vec<(IssueState, Cond, Episode, Step)>,
     clocks: Vec<Clock>,
+    board: Board,
 }
 
 /// The table's step for each open issue of fleet `fleet` (a kick's `only`), decided where today's pass reads its `waits`, before it acts; none on `flow = "legacy"`.
@@ -104,16 +106,18 @@ pub fn plan(ctx: &Ctx, cfg: &Config, fleet: &str, only: Option<u64>, waits: &[(I
         waits: waits.to_vec(),
         steps: vec![],
         clocks: vec![],
+        board: Board::default(),
     };
     if cfg.fleet(fleet)?.engine == Engine::Legacy {
         return Ok(p);
     }
-    let (t, seen, events) = (table()?, Seen::load(ctx, cfg)?, crate::events::working(&ctx.state)?);
+    let (seen, events) = (Seen::load(ctx, cfg)?, crate::events::working(&ctx.state)?);
+    p.board = super::board::load(ctx, cfg, &seen)?;
     let open = fold(&events).into_values().filter(|s| s.fleet == fleet && !s.done());
     for s in open.filter(|s| only.is_none_or(|n| n == s.issue)) {
         let ep = seen.episode(&s);
         let (c, clock) = (seen.cond(&s, &ep).0, seen.clock(&ep));
-        if let Some(step) = decide(t, &s, &c, &ep, &clock, &cfg.limits) {
+        if let Some(step) = p.board.step(fleet, s.issue).cloned() {
             p.steps.push((s, c, ep, step));
             p.clocks.push(clock);
         }
@@ -129,17 +133,14 @@ pub fn run(pass: &Pass, cfg: &Config, plan: Plan, acts: &[Value]) -> Result<()> 
     for ((s, c, mut ep, step), clock) in plan.steps.into_iter().zip(plan.clocks) {
         let w = (plan.waits.iter()).find(|(x, w)| x.issue == s.issue && x.lane.as_ref() == Some(&w.lane));
         let (who, did, what) = today(f, &s, w.map(|x| &x.1));
-        let (due, cond) = (step.act.map_or("wait", |a| a.name()), c.to_string());
-        if ep.entered.as_ref().is_none_or(|e| e.0 != step.row) {
-            let d = json!({"row": step.row, "cond": cond, "deadline": step.deadline, "shadow": true});
-            log(pass, &s, "row-entered", d)?;
-            ep.entered = Some((step.row.clone(), ctx.now));
-        }
+        let (due, cond) = (step.now.due().map_or("wait", Action::name), c.to_string());
+        entered(pass, (&s, &mut ep), &step, &cond)?;
         let code = (acts.iter())
             .filter(|a| a["issue"] == s.issue && did == due)
             .find_map(|a| a["code"].as_str());
-        let class = code.map(|c| super::table::outcomes().map(|o| o.class(c))).transpose()?;
-        let spent = match class {
+        let starting = matches!(step.now, Now::Held(_)) || step.now.due().is_some_and(Action::starts);
+        let spent = match code.map(super::table::class) {
+            _ if starting => None,
             Some(c @ ("failed" | "final")) => Some((c, code.unwrap_or_default(), "today's drive")),
             _ if step.expired && ep.level == Level::Auto => Some(("failed", "TIMEOUT", "deadline passed")),
             _ => None,
@@ -151,35 +152,107 @@ pub fn run(pass: &Pass, cfg: &Config, plan: Plan, acts: &[Value]) -> Result<()> 
             *n = if outcome == "final" { 3 } else { n.saturating_add(1) };
             ep.last.insert(step.row.clone(), ctx.now);
         }
-        let now = decide(t, &s, &c, &ep, &clock, &cfg.limits).unwrap_or_else(|| step.clone());
+        let mut now = decide(t, &s, &c, &ep, &clock, &cfg.limits).unwrap_or_else(|| step.clone());
+        let why = (acts.iter().filter(|a| a["issue"] == s.issue))
+            .find_map(|a| a["why"].as_str())
+            .unwrap_or_default();
+        let hold = (step.now.hold().cloned())
+            .or_else(|| Hold::of(code?, why.into(), ctx.now, &cfg.limits, step.now.due()?))
+            .or_else(|| waiting_on(&events, &s, &step, &cfg.limits));
+        if let Some(h) = hold.filter(|_| now.row == step.row && now.now.due().is_some()) {
+            held(pass, (&s, &ep, &events), &now.row, &h)?;
+            now.held(h);
+        }
         if now.level > ep.level {
             let d = json!({"row": now.row, "level": now.level.name(), "shadow": true});
             log(pass, &s, "row-escalated", d)?;
             ep.escalated = Some((now.row.clone(), ctx.now));
             ep.level = now.level.clone();
         }
-        let (owner, due) = (now.owner.name(), now.act.map_or("wait", |a| a.name()));
+        let (owner, due) = (now.owner.name(), now.now.due().map_or("wait", Action::name));
         if (owner != who || due != did) && once(&events, (&s, &ep), "action", &now.row) {
             let d = json!({"kind": "action", "row": now.row, "cond": cond,
-                "table": {"action": due, "owner": owner, "try": now.tries, "deadline": now.deadline},
+                "table": {"action": due, "owner": owner, "try": now.tries, "deadline": now.deadline.at()},
                 "drive": {"step": did, "who": who, "what": what}});
             log(pass, &s, "flow-disagree", d)?;
         }
-        let card =
-            (events.iter().rev().take_while(|e| e.ts >= ep.began)).find(|e| e.is("needs-human", &s.fleet, s.issue));
-        let (mine, theirs) = (ep.escalated.as_ref().map(|e| e.1), card.map(|e| e.ts));
-        let late = |t: Option<u64>| t.is_some_and(|t| ctx.now >= t.saturating_add(act_secs));
-        let apart = (mine.zip(theirs)).is_some_and(|(a, b)| a.abs_diff(b) > act_secs || ep.level.name() != "owner");
-        let one_side = (mine.is_none() && late(theirs)) || (theirs.is_none() && late(mine));
-        let row = ep.escalated.as_ref().map_or(&now.row, |e| &e.0);
-        if (apart || one_side) && once(&events, (&s, &ep), "escalation", row) {
-            let d = json!({"kind": "escalation", "row": row, "cond": cond,
-                "table_at": mine, "table_level": ep.level.name(),
-                "drive_at": theirs, "drive_code": card.and_then(|e| e.str("code"))});
-            log(pass, &s, "flow-disagree", d)?;
-        }
+        escalation(pass, (&s, &ep, &events), &now.row, &cond, act_secs)?;
+        start(pass, &plan.board, (&s, &ep, &events), &now.row)?;
     }
     Ok(())
+}
+
+fn entered(pass: &Pass, (s, ep): (&IssueState, &mut Episode), step: &Step, cond: &str) -> Result<()> {
+    if ep.entered.as_ref().is_none_or(|e| e.0 != step.row) {
+        let d = json!({"row": step.row, "cond": cond, "deadline": step.deadline.at(), "shadow": true});
+        log(pass, s, "row-entered", d)?;
+        ep.entered = Some((step.row.clone(), pass.ctx().now));
+    }
+    Ok(())
+}
+
+fn escalation(
+    pass: &Pass,
+    (s, ep, events): (&IssueState, &Episode, &[Event]),
+    row: &str,
+    cond: &str,
+    act_secs: u64,
+) -> Result<()> {
+    let now = pass.ctx().now;
+    let card = (events.iter().rev().take_while(|e| e.ts >= ep.began)).find(|e| e.is("needs-human", &s.fleet, s.issue));
+    let (mine, theirs) = (ep.escalated.as_ref().map(|e| e.1), card.map(|e| e.ts));
+    let late = |t: Option<u64>| t.is_some_and(|t| now >= t.saturating_add(act_secs));
+    let apart = (mine.zip(theirs)).is_some_and(|(a, b)| a.abs_diff(b) > act_secs || ep.level.name() != "owner");
+    let one_side = (mine.is_none() && late(theirs)) || (theirs.is_none() && late(mine));
+    let row = ep.escalated.as_ref().map_or(row, |e| &e.0);
+    if (apart || one_side) && once(events, (s, ep), "escalation", row) {
+        let d = json!({"kind": "escalation", "row": row, "cond": cond,
+            "table_at": mine, "table_level": ep.level.name(),
+            "drive_at": theirs, "drive_code": card.and_then(|e| e.str("code"))});
+        log(pass, s, "flow-disagree", d)?;
+    }
+    Ok(())
+}
+
+fn waiting_on(events: &[Event], s: &IssueState, step: &Step, l: &crate::config::Limits) -> Option<Hold> {
+    let a = step.now.due().filter(|a| *a == Action::AwaitTarget)?;
+    let t = crate::waiting::open_wait(events, s)?;
+    let on = t.str("on").unwrap_or_default().to_string();
+    let h = Hold::of("WAITING_ON", on.clone(), t.ts, l, a)?;
+    Some(Hold {
+        release: super::Release::Target(on),
+        ..h
+    })
+}
+
+fn held(pass: &Pass, (s, ep, events): (&IssueState, &Episode, &[Event]), row: &str, h: &Hold) -> Result<()> {
+    let last = (crate::events::issue_events(events, &s.fleet, s.issue).into_iter().rev())
+        .take_while(|e| e.ts >= ep.began)
+        .find(|e| e.kind == "row-held");
+    let same = last.is_some_and(|e| e.str("code") == Some(&h.code) && e.str("release") == Some(h.release.name()));
+    if same {
+        return Ok(());
+    }
+    let limit = h.limit.as_ref().map(|l| json!({"at": l.0, "then": l.1.line()}));
+    let d =
+        json!({"row": row, "code": h.code, "release": h.release.name(), "limit": limit, "why": h.why, "shadow": true});
+    log(pass, s, "row-held", d)
+}
+
+fn start(pass: &Pass, board: &Board, (s, ep, events): (&IssueState, &Episode, &[Event]), row: &str) -> Result<()> {
+    let word = |p: &crate::schedule::Plan| match p.decision(&s.fleet, s.issue) {
+        Some(crate::schedule::Decision::Admit(h)) => json!({"admit": true, "host": h}),
+        Some(crate::schedule::Decision::Wait(r) | crate::schedule::Decision::Held(r)) => {
+            json!({"admit": false, "code": r.code, "why": r.why})
+        }
+        None => json!({"admit": false, "code": null}),
+    };
+    let (table, today) = (word(&board.plan), word(&board.today));
+    if table.get("admit") == today.get("admit") || !once(events, (s, ep), "start", row) {
+        return Ok(());
+    }
+    let d = json!({"kind": "start", "row": row, "table": table, "drive": today});
+    log(pass, s, "flow-disagree", d)
 }
 
 fn median(mut v: Vec<i64>) -> Option<i64> {

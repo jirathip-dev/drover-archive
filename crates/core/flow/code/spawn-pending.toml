@@ -1,0 +1,5 @@
+code = "SPAWN_PENDING"
+release = "slot"
+limit = "holder"
+lists = ["soft", "room"]
+say = "no start slot free: {why}"

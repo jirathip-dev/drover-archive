@@ -30,7 +30,7 @@ values!(Host { Up = "up", Loaded = "loaded", Draining = "draining", Offline = "o
 values!(Pr { None = "none", Merged = "merged", Closed = "closed", Conflicting = "conflicting", Red = "red", Pending = "pending", Green = "green", Open = "open" });
 values!(Verdict { None = "none", Written = "written", Pass = "PASS", Fail = "FAIL", Refused = "refused" });
 values!(Ask { None = "none", Open = "open", Answered = "answered" });
-values!(Turn { None = "none", Working = "working", Done = "done", Blocked = "blocked", NeedInput = "need-input" });
+values!(Turn { None = "none", Working = "working", Done = "done", Blocked = "blocked", NeedInput = "need-input", Waiting = "waiting" });
 
 /// One observed value of each fact: the condition a state's rows are matched against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,6 +110,7 @@ pub struct Seen<'a> {
     view: View,
     events: std::sync::Arc<crate::events::Log>,
     asks: Vec<Event>,
+    board: std::cell::OnceCell<super::Board>,
 }
 
 impl<'a> Seen<'a> {
@@ -123,12 +124,47 @@ impl<'a> Seen<'a> {
             view,
             events,
             asks,
+            board: std::cell::OnceCell::new(),
         })
     }
 
     /// Issue `s`'s episode, read from this sample's log.
     pub fn episode(&self, s: &IssueState) -> super::Episode {
-        super::Episode::of(&self.events, s)
+        let mut ep = super::Episode::of(&self.events, s);
+        let flow = self.cfg.fleet.get(&s.fleet).map(crate::config::Fleet::flow);
+        let build = flow.as_ref().map_or("impl", |f| f.start()).to_string();
+        let check = flow.as_ref().and_then(|f| {
+            f.role(&s.stage)
+                .filter(|r| f.is_check(r))
+                .or_else(|| f.checks().find_map(|c| c.role.as_deref()))
+        });
+        ep.roles = (build, check.unwrap_or("rev").to_string());
+        for role in [&ep.roles.0, &ep.roles.1] {
+            let count = super::episode::Starts::of(&self.events, (&s.fleet, s.issue, role));
+            ep.starts.insert(role.clone(), count);
+        }
+        ep
+    }
+
+    /// The limits this sample's steps are decided under.
+    pub fn limits(&self) -> &Limits {
+        &self.cfg.limits
+    }
+
+    /// Every open issue's step in this sample: decided, then planned (empty if the table does not load).
+    pub fn board(&self) -> &super::Board {
+        self.board
+            .get_or_init(|| super::board::load(self.ctx, self.cfg, self).unwrap_or_default())
+    }
+
+    /// The sample's time.
+    pub fn now(&self) -> u64 {
+        self.ctx.now
+    }
+
+    /// The log this sample read.
+    pub fn events(&self) -> &[Event] {
+        &self.events
     }
 
     /// Issue `s`'s condition in its episode `ep`, and each value's evidence.
@@ -320,6 +356,7 @@ pub fn turn(events: &[Event], s: &IssueState) -> (Turn, String) {
         Some("done") => Turn::Done,
         Some("blocked") => Turn::Blocked,
         Some("need-input") => Turn::NeedInput,
+        Some("waiting") => Turn::Waiting,
         _ => Turn::None,
     };
     (v, format!("turn {}", v.name()))

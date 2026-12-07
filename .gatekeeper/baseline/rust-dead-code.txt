@@ -151,7 +151,6 @@ crates/core/src/orchestrator.rs: pub fn silence: no other crate names it
 crates/core/src/orchestrator/chat.rs: pub fn seat: no other crate names it
 crates/core/src/outbox.rs: pub const ACKED: no other crate names it
 crates/core/src/pending.rs: pub const BACK_SECS: no other crate names it
-crates/core/src/pending.rs: pub const SOFT: no other crate names it
 crates/core/src/pending.rs: pub fn requeue_waiting: no other crate names it
 crates/core/src/pipeline.rs: pub fn is_check: no other crate names it
 crates/core/src/pipeline.rs: pub fn of_role: no other crate names it
@@ -225,7 +224,6 @@ crates/core/src/stall.rs: pub const BUSY_CPU_PCT: no other crate names it
 crates/core/src/stall.rs: pub const STALE_CHECK_SECS: no other crate names it
 crates/core/src/stall.rs: pub const START_SECS: no other crate names it
 crates/core/src/stall.rs: pub fn stale_check: no other crate names it
-crates/core/src/starts.rs: pub const ROOM: no other crate names it
 crates/core/src/starts.rs: pub fn every_full: no other crate names it
 crates/core/src/starts.rs: pub fn held_now: no other crate names it
 crates/core/src/status.rs: pub const REVIEW: no other crate names it

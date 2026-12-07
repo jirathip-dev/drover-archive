@@ -1,0 +1,5 @@
+code = "SHED_VERSION"
+release = "host"
+limit = "holder"
+lists = ["host-wide"]
+say = "the host has no room for it: {why}"

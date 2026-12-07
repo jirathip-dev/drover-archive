@@ -1,5 +1,5 @@
-use super::episode::{Episode, Level};
-use super::table::{Action, Escalate, Owner, Since, Table, Timeout};
+use super::episode::{Count, Episode, Level};
+use super::table::{Action, Escalate, Kind, Limit, Owner, Releases, Since, Table, Then, Timeout};
 use super::Cond;
 use crate::config::Limits;
 use crate::events::IssueState;
@@ -13,17 +13,209 @@ pub struct Clock {
     pub reset: Option<u64>,
 }
 
-/// What `decide` says for an issue: its row, the try it is on, the action due now, the deadline and who holds it.
+/// What is due now: drive's action, someone else's move, or the action held by something that clears by itself.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Now {
+    Due(Action),
+    Wait,
+    Held(Hold),
+}
+
+/// When the step ends: a time, or its hold's holder has the clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Deadline {
+    At(u64),
+    Holder,
+}
+
+/// Who a step is handed up to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rung {
+    Orchestrator,
+    Owner,
+}
+
+/// What happens at the deadline: the next try, handed up, or held until a named release.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Exit {
+    Retry(Action),
+    Escalate(Rung),
+    Hold(Release),
+}
+
+/// What ends a hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Release {
+    Slot,
+    Host,
+    Lands(Vec<String>),
+    Owner(String),
+    Target(String),
+    At(u64),
+    Sweep,
+    Repair,
+}
+
+/// Something that clears by itself stands in the way of the due action.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hold {
+    pub code: String,
+    pub release: Release,
+    pub since: u64,
+    pub limit: Option<(u64, Exit)>,
+    pub why: String,
+}
+
+/// An open issue's one current step: its row, whose move, what is due now, the deadline and what happens at it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Step {
     pub row: String,
     pub owner: Owner,
-    pub act: Option<Action>,
+    pub now: Now,
     pub tries: u8,
-    pub deadline: Option<u64>,
+    pub deadline: Deadline,
+    pub exit: Exit,
     pub expired: bool,
     pub level: Level,
     pub say: String,
+}
+
+impl Action {
+    /// The action starts a lane: its failures are the start count's, not the row's tries.
+    pub fn starts(self) -> bool {
+        matches!(
+            self,
+            Action::Start
+                | Action::SpawnBuild
+                | Action::SpawnCheck
+                | Action::Respawn
+                | Action::RespawnCheck
+                | Action::Move
+                | Action::Update
+        )
+    }
+}
+
+impl Release {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Release::Slot => "slot",
+            Release::Host => "host",
+            Release::Lands(_) => "lands",
+            Release::Owner(_) => "owner",
+            Release::Target(_) => "target",
+            Release::At(_) => "at",
+            Release::Sweep => "sweep",
+            Release::Repair => "repair",
+        }
+    }
+}
+
+impl Exit {
+    pub fn line(&self) -> String {
+        match self {
+            Exit::Retry(a) => format!("retry {}", a.name()),
+            Exit::Escalate(Rung::Orchestrator) => "escalate orchestrator".into(),
+            Exit::Escalate(Rung::Owner) => "escalate owner".into(),
+            Exit::Hold(r) => format!("hold until {}", r.name()),
+        }
+    }
+}
+
+impl Now {
+    /// The action due now, if drive runs one.
+    pub fn due(&self) -> Option<Action> {
+        match self {
+            Now::Due(a) => Some(*a),
+            _ => None,
+        }
+    }
+
+    /// The hold on the step, if it is held.
+    pub fn hold(&self) -> Option<&Hold> {
+        match self {
+            Now::Held(h) => Some(h),
+            _ => None,
+        }
+    }
+}
+
+impl Deadline {
+    /// The time, unless the holder has the clock.
+    pub fn at(self) -> Option<u64> {
+        match self {
+            Deadline::At(t) => Some(t),
+            Deadline::Holder => None,
+        }
+    }
+}
+
+impl Hold {
+    /// The hold refusal `code` stands for, from its code file: `retry` is the action its limit retries; none for a final or unknown code.
+    pub fn of(code: &str, why: String, since: u64, l: &Limits, retry: Action) -> Option<Hold> {
+        let Kind::Hold { release, limit, owner } = &super::table::code(code)?.kind else {
+            return None;
+        };
+        let limit = match limit {
+            Limit::Holder => None,
+            Limit::Own(k, then) => {
+                let exit = match then {
+                    Then::Retry => Exit::Retry(retry),
+                    Then::Ladder => Exit::Escalate(Rung::Orchestrator),
+                    Then::Owner => Exit::Escalate(Rung::Owner),
+                };
+                Some((since.saturating_add(secs(l, Timeout::Limit(k)).unwrap_or(0)), exit))
+            }
+        };
+        let release = match release {
+            Releases::Slot => Release::Slot,
+            Releases::Host => Release::Host,
+            Releases::Lands => Release::Lands(vec![]),
+            Releases::Owner => Release::Owner(owner.clone().unwrap_or_else(|| "answer".into())),
+            Releases::Target => Release::Target(String::new()),
+            Releases::At => Release::At(limit.as_ref().map_or(since, |x| x.0)),
+            Releases::Sweep => Release::Sweep,
+            Releases::Repair => Release::Repair,
+        };
+        Some(Hold {
+            code: code.into(),
+            release,
+            since,
+            limit,
+            why,
+        })
+    }
+
+    /// `CODE release, limit` as `drover waiting --flow` prints it.
+    pub fn line(&self, now: u64) -> String {
+        let limit = self.limit.as_ref().map_or("the holder's limit".into(), |(at, exit)| {
+            let left = crate::events::age(at.saturating_sub(now));
+            format!("limit in {left}, then {}", exit.line())
+        });
+        format!("{} until {}, {limit}", self.code, self.release.name())
+    }
+}
+
+impl Step {
+    /// ` · deadline … · exit … · hold …`, the step's end as `drover waiting --flow` prints it.
+    pub fn shown(&self, now: u64) -> String {
+        let deadline = match self.deadline {
+            Deadline::At(t) if t <= now => "passed".into(),
+            Deadline::At(t) => format!("in {}", crate::events::age(t.saturating_sub(now))),
+            Deadline::Holder => "the holder's".into(),
+        };
+        let hold = self.now.hold().map_or("none".into(), |h| h.line(now));
+        format!(" · deadline {deadline} · exit {} · hold {hold}", self.exit.line())
+    }
+
+    /// Puts the step on `hold`: its deadline and exit become the hold's own limit, or its holder's.
+    pub fn held(&mut self, hold: Hold) {
+        (self.deadline, self.exit) = hold.limit.as_ref().map_or_else(
+            || (Deadline::Holder, Exit::Hold(hold.release.clone())),
+            |(at, exit)| (Deadline::At(*at), exit.clone()),
+        );
+        self.now = Now::Held(hold);
+    }
 }
 
 fn secs(l: &Limits, t: Timeout) -> Option<u64> {
@@ -33,7 +225,71 @@ fn secs(l: &Limits, t: Timeout) -> Option<u64> {
     Some(v.saturating_mul(unit.map_or(1, |u| u.1)))
 }
 
-/// Issue `s`'s step under `cond`: the first matching row of its state's file, its try from `ep`, its deadline from `k`.
+fn on_try(row: &super::table::Row, spent: u8) -> Option<Action> {
+    match spent {
+        0 => Some(row.act),
+        1 | 2 => Some(
+            row.then
+                .get(usize::from(spent).saturating_sub(1))
+                .copied()
+                .unwrap_or(row.act),
+        ),
+        _ => None,
+    }
+}
+
+fn out(row: &super::table::Row, spent: u8, act: Option<Action>) -> bool {
+    let tried = spent >= 3 || act == Some(Action::RaiseCard) || (row.escalate != Escalate::Ladder && spent >= 1);
+    tried && !act.is_some_and(Action::starts)
+}
+
+fn rung(row: &super::table::Row, ep: &Episode) -> Rung {
+    if row.escalate == Escalate::Owner || ep.answered.contains(&row.id) {
+        Rung::Owner
+    } else {
+        Rung::Orchestrator
+    }
+}
+
+fn level(row: &super::table::Row, ep: &Episode, (now, l): (u64, &Limits), out: bool) -> Level {
+    let late = ep
+        .escalated
+        .as_ref()
+        .is_some_and(|e| now >= e.1.saturating_add(l.escalate_minutes * 60));
+    match &ep.level {
+        Level::Orchestrator { .. } if late => Level::Owner { card: String::new() },
+        _ if !out => ep.level.clone(),
+        _ if rung(row, ep) == Rung::Owner => Level::Owner { card: String::new() },
+        x => x.clone().max(Level::Orchestrator { ask: String::new() }),
+    }
+}
+
+fn ends(
+    (row, ep, l): (&super::table::Row, &Episode, &Limits),
+    level: &Level,
+    (act, tries, at): (Option<Action>, u8, Option<u64>),
+) -> (Deadline, Exit) {
+    match (level, row.timeout) {
+        (Level::Owner { .. }, _) => (Deadline::Holder, Exit::Hold(Release::Owner("answer".into()))),
+        (Level::Orchestrator { .. }, _) => (
+            ep.escalated.as_ref().map_or(Deadline::Holder, |e| {
+                Deadline::At(e.1.saturating_add(l.escalate_minutes * 60))
+            }),
+            Exit::Escalate(Rung::Owner),
+        ),
+        (_, Timeout::OwnerHeld) => (Deadline::Holder, Exit::Hold(Release::Owner("unpark".into()))),
+        _ => {
+            let next = act.filter(|a| a.starts()).or_else(|| on_try(row, tries));
+            let exit = match next {
+                Some(a) if !out(row, tries, Some(a)) => Exit::Retry(a),
+                _ => Exit::Escalate(rung(row, ep)),
+            };
+            (at.map_or(Deadline::Holder, Deadline::At), exit)
+        }
+    }
+}
+
+/// Issue `s`'s step under `cond`: the first matching row of its state's file, its try from `ep`, its deadline from `k` and what happens at it.
 pub fn decide(t: &Table, s: &IssueState, cond: &Cond, ep: &Episode, k: &Clock, l: &Limits) -> Option<Step> {
     let name = s.state.split(['(', '+']).next().unwrap_or_default();
     let file = (t.flow("issue")?.files.iter()).find(|f| f.states.iter().any(|n| n == name))?;
@@ -46,44 +302,63 @@ pub fn decide(t: &Table, s: &IssueState, cond: &Cond, ep: &Episode, k: &Clock, l
         Since::Reset => k.reset,
     };
     let since = from.unwrap_or(entered).max(ep.last.get(&row.id).copied().unwrap_or(0));
-    let deadline = secs(l, row.timeout).map(|t| since.saturating_add(t));
+    let at = secs(l, row.timeout).map(|t| since.saturating_add(t));
     let framed = |d: u64| row.since != Since::Heard || k.frame.is_some_and(|f| f >= d);
     let spent = ep.tries.get(&row.id).copied().unwrap_or(0);
     let tries = spent.saturating_add(1);
-    let act = match tries {
-        1 => Some(row.act),
-        2 | 3 => Some(
-            row.then
-                .get(usize::from(spent).saturating_sub(1))
-                .copied()
-                .unwrap_or(row.act),
-        ),
-        _ => None,
-    };
-    let out = spent >= 3 || act == Some(Action::RaiseCard) || (row.escalate != Escalate::Ladder && spent >= 1);
-    let late = ep
-        .escalated
-        .as_ref()
-        .is_some_and(|e| k.now >= e.1.saturating_add(l.escalate_minutes * 60));
-    let level = match &ep.level {
-        Level::Orchestrator { .. } if late => Level::Owner { card: String::new() },
-        _ if !out => ep.level.clone(),
-        _ if row.escalate == Escalate::Owner || ep.answered.contains(&row.id) => Level::Owner { card: String::new() },
-        x => x.clone().max(Level::Orchestrator { ask: String::new() }),
-    };
+    let act = on_try(row, spent);
+    let out = out(row, spent, act);
+    let level = level(row, ep, (k.now, l), out);
     let owner = match level {
         Level::Auto => row.owner,
         Level::Orchestrator { .. } => Owner::Orchestrator,
         Level::Owner { .. } => Owner::Owner,
     };
-    Some(Step {
+    let due = act.filter(|a| *a != Action::Wait && level == Level::Auto);
+    let (deadline, exit) = ends((row, ep, l), &level, (act, tries, at));
+    let mut step = Step {
         row: row.id.clone(),
         owner,
-        act: act.filter(|a| *a != Action::Wait && level == Level::Auto),
+        now: due.map_or(Now::Wait, Now::Due),
         tries,
         deadline,
-        expired: deadline.is_some_and(|d| k.now >= d && framed(d)),
+        expired: at.is_some_and(|d| k.now >= d && framed(d)),
+        exit,
         level,
         say: row.say.clone(),
-    })
+    };
+    if let Some(a) = due.filter(|a| a.starts()) {
+        starts(&mut step, ep, (k.now, l), a);
+    }
+    Some(step)
+}
+
+fn starts(step: &mut Step, ep: &Episode, (now, l): (u64, &Limits), a: Action) {
+    let check = matches!(a, Action::SpawnCheck | Action::RespawnCheck);
+    let role = if check { &ep.roles.1 } else { &ep.roles.0 };
+    let Some(count) = ep.starts.get(role) else {
+        return;
+    };
+    match count.count(l, now, role) {
+        Count::Held(e) => {
+            let why = e.str("error").unwrap_or_default().to_string();
+            if let Some(h) = Hold::of("RESPAWN_LOOP", why, e.ts, l, a) {
+                step.held(h);
+            }
+        }
+        Count::Hold(why) => {
+            if let Some(h) = Hold::of("RESPAWN_LOOP", why, now, l, a) {
+                step.held(h);
+            }
+        }
+        Count::Repair(_) => {
+            step.now = Now::Due(Action::Repair);
+            step.exit = Exit::Retry(a);
+        }
+        Count::Clear => {
+            if let Some(next) = count.next_at(l).filter(|t| *t > now) {
+                (step.now, step.deadline, step.exit) = (Now::Wait, Deadline::At(next), Exit::Retry(a));
+            }
+        }
+    }
 }

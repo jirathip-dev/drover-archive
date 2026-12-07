@@ -1,3 +1,4 @@
+pub mod board;
 pub mod chart;
 pub mod decide;
 pub mod episode;
@@ -6,7 +7,8 @@ pub mod facts;
 pub mod shadow;
 pub mod table;
 
-pub use decide::{decide, Clock, Step};
+pub use board::Board;
+pub use decide::{decide, Clock, Deadline, Exit, Hold, Now, Release, Rung, Step};
 pub use episode::Episode;
 pub use facts::Cond;
 pub use table::{table, Table};
@@ -22,5 +24,9 @@ pub fn line(seen: Option<&facts::Seen>, s: Option<&crate::events::IssueState>) -
         .flow("issue")
         .and_then(|f| f.files.iter().find(|x| x.states.iter().any(|n| n == name)));
     let row = file.and_then(|f| f.row(&cond)).map_or("no row", |r| r.id.as_str());
-    Ok(format!("\n  flow: {name} · {cond} · {row} ({})", why.join("; ")))
+    let step = seen.board().step(&s.fleet, s.issue);
+    let tail = step.map_or(" · deadline none · exit none · hold none".into(), |st| {
+        st.shown(seen.now())
+    });
+    Ok(format!("\n  flow: {name} · {cond} · {row} ({}){tail}", why.join("; ")))
 }
