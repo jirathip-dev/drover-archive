@@ -68,7 +68,6 @@ crates/core/src/events/push.rs: pub const LEGACY: no other crate names it
 crates/core/src/flow/escalate.rs: pub fn escalate: no other crate names it
 crates/core/src/gate.rs: pub const BLOCKING: no other crate names it
 crates/core/src/gate.rs: pub const NO_REVIEW_FIXES: no other crate names it
-crates/core/src/gate.rs: pub const VERDICT_REFUSALS: no other crate names it
 crates/core/src/gate.rs: pub fn branch_of: no other crate names it
 crates/core/src/gate.rs: pub fn issue_state: no other crate names it
 crates/core/src/gate.rs: pub fn merge_message: no other crate names it

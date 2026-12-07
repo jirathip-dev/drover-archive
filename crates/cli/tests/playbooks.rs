@@ -25,7 +25,7 @@ fn pass(c: &drover::Ctx, d: &std::path::Path, r: &Fake, body: &str) -> (i32, Str
     let file = d.join("verdict.md");
     std::fs::write(&file, format!("PASS\n\nAll ACs hold.\n\n{body}")).unwrap();
     let sha = "a".repeat(40);
-    let (code, out) = run(
+    let (code, out) = judged(
         c,
         r,
         &[
@@ -109,6 +109,7 @@ fn a_refactor_pass_over_githubs_diff_limit_reads_the_local_diff() {
     let fake = |diff: &str| {
         Fake::default()
             .reply(BRANCH, &sha)
+            .once_err(DIFF, 1, too_large)
             .once_err(DIFF, 1, too_large)
             .reply("git -C /tmp/does-not-matter/sendmeter fetch", "")
             .reply(local, diff)

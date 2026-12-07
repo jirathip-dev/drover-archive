@@ -75,18 +75,7 @@ enum Cmd {
         pane: String,
     },
     #[command(about = "Record a review verdict pinned to the branch's exact head sha")]
-    Verdict {
-        fleet: String,
-        issue: u64,
-        #[arg(value_parser = ["PASS", "FAIL"])]
-        verdict: String,
-        #[arg(help = "Full 40-hex head sha that was reviewed")]
-        #[arg(long)]
-        sha: String,
-        #[arg(help = "The reviewer's verdict.md")]
-        #[arg(long)]
-        file: String,
-    },
+    Verdict(crate::gate::cmd::Args),
     #[command(
         about = "Merge the issue's PR into the integration branch if every gate passes; writes the one closing comment, closes the issue"
     )]
@@ -1104,7 +1093,10 @@ pub fn usage_for(local: crate::forge::words::Local) -> String {
     let subs: Vec<_> = subs
         .flat_map(|c| {
             if c.has_subcommands() {
-                c.get_subcommands().filter(|c| !c.is_hide_set()).collect()
+                let own = (c.get_name() == "verdict").then_some(c);
+                own.into_iter()
+                    .chain(c.get_subcommands().filter(|c| !c.is_hide_set()))
+                    .collect()
             } else {
                 vec![c]
             }
@@ -1117,7 +1109,7 @@ pub fn usage_for(local: crate::forge::words::Local) -> String {
             .map(std::string::ToString::to_string)
             .unwrap_or_default();
         let usage = sub.render_usage().to_string().replace("Usage: ", "");
-        s += &format!("\n`{}`\n  {about}\n", usage.trim());
+        s += &format!("\n`{}`\n  {about}\n", usage.lines().next().unwrap_or_default().trim());
         for a in sub
             .get_arguments()
             .filter(|a| !a.is_hide_set() && a.get_long().is_some_and(|l| l != "help"))
@@ -1142,7 +1134,7 @@ pub fn main_with(args: Vec<String>, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Wri
         cli.cmd,
         Cmd::Ask { .. }
             | Cmd::Answer { .. }
-            | Cmd::Verdict { .. }
+            | Cmd::Verdict(crate::gate::cmd::Args { cmd: None, .. })
             | Cmd::Done { .. }
             | Cmd::Turn { .. }
             | Cmd::Pr { cmd: Some(_), .. }
@@ -1211,9 +1203,8 @@ pub(crate) fn foreign(args: &[String], lane: &str, events: &[Event], fleets: &[&
             issue: Some(issue),
             ..
         }) => (fleet, issue),
-        Ok(Cmd::Done { fleet, issue, .. } | Cmd::Verdict { fleet, issue, .. } | Cmd::Kick { fleet, issue, .. }) => {
-            (fleet, issue.to_string())
-        }
+        Ok(Cmd::Done { fleet, issue, .. } | Cmd::Kick { fleet, issue, .. }) => (fleet, issue.to_string()),
+        Ok(Cmd::Verdict(a)) => a.of(),
         Ok(Cmd::Pr { cmd: Some(c), .. }) => {
             let (f, n) = c.of();
             (f.to_string(), n.to_string())
@@ -1941,17 +1932,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 Cmd::Stop { agent } => check::stop(ctx, &cfg, r, out, &agent)?,
                 Cmd::Close { agent, host } => check::close(ctx, &cfg, r, out, &agent, host.as_deref())?,
                 Cmd::Kill { agent, yes, host } => check::kill(ctx, &cfg, r, out, (&agent, host.as_deref()), yes)?,
-                Cmd::Verdict {
-                    fleet,
-                    issue,
-                    verdict,
-                    sha,
-                    file,
-                } => {
-                    gate::record(ctx, &cfg, r, out, (&fleet, issue), verdict == "PASS", &sha, &file)?;
-                    let id = format!("{sha}-{verdict}");
-                    let _ = crate::drive::kick_once(ctx, r, (&fleet, issue), "verdict", Some(&id));
-                }
+                Cmd::Verdict(a) => return gate::cmd::cli(ctx, &cfg, r, out, a),
                 Cmd::Merge { fleet, issue } => gate::merge(ctx, &cfg, r, out, &fleet, issue)?,
                 Cmd::Extend {
                     fleet,

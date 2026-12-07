@@ -1623,7 +1623,8 @@ fn repro_refused(
         .and_then(|e| e.str("pane"))
         .filter(|_| !told && agents.iter().any(|a| a.name == lane));
     let block = if code == "NO_REPRO" { "Repro" } else { "Perf" };
-    let text = format!("drover verdict refused your verdict.md: REFUSED {code}: {why}. Fix the {block} block.");
+    let file = args.get(7).unwrap_or(&"verdict.md");
+    let text = format!("drover verdict refused your verdict.md: REFUSED {code}: {why}. Fix the {block} block: run `drover verdict check --file {file} {fleet} {n}` until it exits 0, then `drover verdict` again.");
     let tell = |p| crate::term::reply(&on, lane, p, &text).is_ok() && crate::term::landed(&on, lane, p, &text);
     let prompted = pane.is_some_and(tell);
     let d = json!({"sha": args.get(5), "hash": hash, "agent": lane, "why": why, "prompted": prompted, "code": code});

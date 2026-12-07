@@ -649,6 +649,28 @@ pub fn passes(ctx: &Ctx, r: &dyn Runner) -> (i32, String) {
     (code, out)
 }
 
+/// `drover verdict` `args` run after `drover verdict check` on the same file: the check logs nothing and gives the same refusal code (exit 1), or exit 0 where the verdict is recorded.
+pub fn judged(ctx: &Ctx, r: &dyn Runner, args: &[&str]) -> (i32, String) {
+    let at = |k: &str| args[args.iter().position(|a| *a == k).unwrap() + 1];
+    let logged = || drover::events::read(&ctx.state).map_or(0, |e| e.len());
+    let before = logged();
+    let (k, lint) = run_only(ctx, r, &["verdict", "check", "--file", at("--file"), args[1], args[2]]);
+    assert_eq!(logged(), before, "verdict check logged an event: {lint}");
+    let (code, out) = run(ctx, r, args);
+    let refused = drover::gate::VERDICT_REFUSALS
+        .iter()
+        .find(|c| out.contains(&format!("REFUSED {c}:")));
+    match (code, refused) {
+        (0, _) => assert_eq!(k, 0, "verdict recorded, check refused: {lint}"),
+        (3, Some(c)) => assert!(
+            k == 1 && lint.starts_with(&format!("{c}: ")),
+            "verdict {out}; check: {lint}"
+        ),
+        _ => {}
+    }
+    (code, out)
+}
+
 /// `args` run in this process, alone.
 pub fn run_only(ctx: &Ctx, r: &dyn Runner, args: &[&str]) -> (i32, String) {
     without_lane_env();

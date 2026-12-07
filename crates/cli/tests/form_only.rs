@@ -75,7 +75,7 @@ fn a_fail_blocking_on_the_done_gates_paperwork_is_refused_naming_it() {
             "--file",
             &file.to_string_lossy(),
         ];
-        let (code, out) = run(&c, &r, &args);
+        let (code, out) = judged(&c, &r, &args);
         assert_eq!(code, 3, "{tag}: {out}");
         assert!(
             out.contains("REFUSED PAPERWORK: `- blocking [")

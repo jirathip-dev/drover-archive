@@ -451,6 +451,8 @@ fn brief(
             include_str!("../roles/brief-rev.md"),
             integration = integration,
             worktree = p.worktree.display(),
+            fleet = p.lane.split(':').next().unwrap_or_default(),
+            issue = issue,
             form = f.form_categories.as_deref().unwrap_or_default().join(", ")
         ),
         "design" => format!(
