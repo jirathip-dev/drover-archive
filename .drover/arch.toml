@@ -527,6 +527,12 @@ except = ["crates/core/src/pipelines/results.rs", "crates/core/src/db.rs"]
 reason = "#2444: only a Ran with exit 0 writes a result row, in pipelines::results"
 
 [[ban]]
+pattern = "plan::adhoc"
+paths = ["crates/*/src/**"]
+except = ["crates/core/src/pipelines/adhoc.rs"]
+reason = "#2460: a reviewer's own run is made only by pipelines::adhoc (`drover forge run`), through the one door"
+
+[[ban]]
 pattern = "runs::start("
 paths = ["crates/*/src/**"]
 except = ["crates/core/src/pipelines/mod.rs"]

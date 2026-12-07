@@ -87,6 +87,18 @@ pub fn check(f: &Fleet) -> Spec {
     }
 }
 
+pub(crate) fn adhoc(f: &Fleet, cmd: &str) -> Plan {
+    let p = part(ADHOC, cmd, f, Tier::Full);
+    Plan {
+        name: format!("{ADHOC}-{:.12}", p.part()),
+        order: Order::Set,
+        parts: vec![p],
+        coalesce: None,
+    }
+}
+
+pub(crate) const ADHOC: &str = "run";
+
 const PREMERGE: &str = "premerge";
 
 /// The fleet's `premerge` entries whose `when` matches a path of `diff` (the tree's changed files, read only for a `when`), one full part each; it runs where it is asked.

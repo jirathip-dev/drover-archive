@@ -3,3 +3,7 @@
   numbers by that same command, the improvement stated, and the benchmark checklist: repeat runs (at least 3, the
   spread), noise (same machine, nothing else heavy running, warm-up run discarded).
 - An improvement inside the runs' noise is a FAIL.
+<!--gh--><!--local-->- Run the `Perf:` commands with `drover forge run <fleet> <sha> -- <cmd>`, at the base and at this head: each
+  in its own checkout, never your worktree; quote their logs. Put the repeat runs inside the one command: the same
+  command at the same tree is answered from its row.
+<!--/-->

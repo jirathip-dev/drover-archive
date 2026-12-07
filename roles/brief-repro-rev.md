@@ -1,8 +1,9 @@
 - This issue is queued `--repro`: a PASS verdict.md carries one of these blocks, else `drover verdict` refuses it
   (`NO_REPRO`):
   - `Repro: run`, then the command for the repro test only fenced, its failing output fenced, run on the PR base
-    plus the branch's commit 1 (checked out and built under `$DROVER_SCRATCH_TARGET`), then its passing output
-    fenced, at this head. The command may be fenced again before the head output. Either shape:
+    plus the branch's commit 1 (<!--gh-->checked out and built under `$DROVER_SCRATCH_TARGET`<!--local-->`drover forge run <fleet> <commit 1> -- <cmd>`<!--/-->), then its passing output
+    fenced, at this head<!--gh--><!--local--> (`drover forge run <fleet> <head> -- <cmd>`): each run has its own checkout,
+    never your worktree; quote its log<!--/-->. The command may be fenced again before the head output. Either shape:
 
         Repro: run
         ```

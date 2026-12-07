@@ -1,3 +1,4 @@
+pub mod adhoc;
 pub mod alerts;
 pub mod cache;
 pub mod checkout;
@@ -222,7 +223,7 @@ pub fn want(ctx: &Ctx, cfg: &Config, w: &Want) -> Result<Wanted> {
     Ok(Wanted::Green { run: id, reused })
 }
 
-fn give_parts(ctx: &Ctx, run: &Run, w: &Want) -> Result<bool> {
+pub(crate) fn give_parts(ctx: &Ctx, run: &Run, w: &Want) -> Result<bool> {
     let steps: Vec<_> = w
         .plan
         .parts

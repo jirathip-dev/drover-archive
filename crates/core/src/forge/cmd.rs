@@ -24,6 +24,15 @@ enum ForgeCmd {
     )]
     Check { fleet: String, sha: String },
     #[command(
+        about = "A reviewer's own command at a sha, in its own checkout through the check's door: prints its exit code and log; the same command at the same tree is answered from its result row"
+    )]
+    Run {
+        fleet: String,
+        sha: String,
+        #[arg(last = true, required = true, help = "The command, after `--`")]
+        cmd: Vec<String>,
+    },
+    #[command(
         about = "Queue the check at the issue's PR head (or a sha) again: only the parts with no result row run; drive runs it"
     )]
     Rerun {
@@ -91,6 +100,9 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
     match a.cmd {
         ForgeCmd::Init { fleet } => super::local::init(r, cfg.fleet(&fleet)?, out)?,
         ForgeCmd::Check { fleet, sha } => return super::checks::run(ctx, cfg, r, out, (&fleet, &sha)),
+        ForgeCmd::Run { fleet, sha, cmd } => {
+            return crate::pipelines::adhoc::run(ctx, cfg, r, out, (&fleet, &sha, &cmd.join(" ")));
+        }
         ForgeCmd::Rerun { fleet, at, all } => {
             let f = cfg.fleet(&fleet)?;
             if f.forge_dir().is_none() {

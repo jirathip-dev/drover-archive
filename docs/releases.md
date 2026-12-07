@@ -123,6 +123,13 @@ a run card's run reuses nothing. `drover pr` and `drover pipeline show` print th
 reused)`) and each part that is not green; `drover forge rerun` runs the parts with no row, `--all` forgets the tree's
 rows first. A part sent through runners is a row for its tag's platform; one the main host ran in its stead never is.
 
+#2460: a reviewer reads the head's parts in `drover pr` and never reruns them. A command it must run itself (a
+`Repro: run` or `Perf:` block's) goes through `drover forge run <fleet> <sha> -- <cmd>`: one part, `plan::adhoc`, run
+by Pipelines in its own checkout of `sha` through `pipelines::place`, never in the reviewer's worktree. It prints the
+exit code and the log's path, and exits with that code (`75` when it did not run to an end: an infra try, a hold, or
+another process running it). Its pass is a result row, so the same command at the same tree is answered from it; a
+red run is never kept and the next ask runs it again. The verdict quotes those logs.
+
 #2454: with `[fleet.<n>] check_on` (or a step's `on`) a part runs through `runners run --tag <on>` on a build
 machine, and the main host runs it only when runners sends it back (`docs/config/check-on.md`): `75` at once, `64`,
 `78` and `79` with `checks-down` for the tag. Its log names the machine (`# ran on air`), or why the main host ran it

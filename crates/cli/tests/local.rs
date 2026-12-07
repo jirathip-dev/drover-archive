@@ -7,6 +7,8 @@ mod common;
 mod dogfood;
 #[path = "local/forge.rs"]
 mod forge;
+#[path = "local/forge_run.rs"]
+mod forge_run;
 #[path = "local/hook.rs"]
 mod hook;
 #[path = "local/mirror.rs"]
