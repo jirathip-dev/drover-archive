@@ -622,6 +622,20 @@ fn a_green_pass_on_a_draft_or_unlabelled_pr_names_the_cause() {
 }
 
 #[test]
+fn a_fix_round_held_by_ci_on_a_merged_pr_is_no_pass_and_no_missing_pr() {
+    let (c, mut r) = fixture("waiting-2434-merged");
+    let out = drover::runner::Out {
+        code: 0,
+        stdout: pr(&sha("605297c"), "pending").replace("\"OPEN\"", "\"MERGED\""),
+        stderr: String::new(),
+    };
+    r.replies.insert(0, ("gh pr view issue-42 ".into(), out));
+    let w = waits(&c, &r, &[]).into_iter().find(|w| w.issue == 42).unwrap();
+    assert_eq!(w.who, "ci", "{w:?}");
+    assert!(!w.what.starts_with("PASS"), "{}", w.what);
+}
+
+#[test]
 fn a_pass_left_unmerged_for_three_passes_shows_the_missed_promise_with_the_real_reason() {
     let (mut c, r) = fixture("waiting-854-missed");
     let cfg = Config::load(&c.config).unwrap();

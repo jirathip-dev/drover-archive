@@ -1125,7 +1125,7 @@ pub fn scan_where(
         w.what = m.map_or(w.what, |m| format!("PASS · {m}"));
         if w.who == "ci" {
             let passed = crate::gate::passed(mine, &s, pushed, false);
-            w.what = unlabelled(&pr, f, &branch, passed).unwrap_or(w.what);
+            w.what = unlabelled(&pr, f, &branch, (passed, s.state == "ready")).unwrap_or(w.what);
         }
         if pr.at("isDraft") == true && w.what.starts_with("PASS") && !w.what.ends_with(DRAFT) {
             (w.what, w.promise) = (format!("PASS · {DRAFT}"), None);
@@ -1236,11 +1236,11 @@ fn orphaned(
     rows
 }
 
-fn unlabelled(pr: &Value, f: &Fleet, branch: &str, passed: bool) -> Option<String> {
-    if pr.at("state") != "OPEN" {
+fn unlabelled(pr: &Value, f: &Fleet, branch: &str, (passed, ready): (bool, bool)) -> Option<String> {
+    if ready && pr.at("number").is_null() {
         return Some(format!("PASS, no PR for branch {branch}"));
     }
-    let github = f.forge == ForgeKind::Github && passed;
+    let github = f.forge == ForgeKind::Github && passed && pr.at("state") == "OPEN";
     let label = f.merge_label.as_deref().filter(|l| github && !gh::has_label(pr, l))?;
     Some(format!("PASS, PR lacks label `{label}`, so the full CI has not run"))
 }
