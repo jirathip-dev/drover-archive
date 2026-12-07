@@ -148,7 +148,10 @@ pub fn join(
         };
         if let Some(e) = by_name(&a.name) {
             l = from_spawn(e, l);
-            if a.status() == Some(Status::Done) && owner(events, e) {
+            let parked = (e.issue)
+                .and_then(|n| st.get(&(e.fleet.clone(), n)))
+                .is_some_and(|s| s.state == "parked");
+            if a.status() == Some(Status::Done) && !parked && owner(events, e) {
                 l.state = LaneState::Owner;
             }
             if !seen.insert(a.name.clone()) {

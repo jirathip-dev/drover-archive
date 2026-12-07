@@ -1579,7 +1579,7 @@ pub fn held(ctx: &Ctx, fleet: &str, n: u64) -> Result<String> {
     Ok(state.into())
 }
 
-/// `park`: log `parked` (`why`, if any) and reap what the issue's closed lanes left.
+/// `park`: log `parked` (`why`, if any), end the issue's live lanes as `kill --yes` does (a failed snapshot keeps its pane and is named) and reap what its closed lanes left.
 pub fn park(
     ctx: &Ctx,
     cfg: &Config,
@@ -1595,6 +1595,15 @@ pub fn park(
     }
     crate::events::append(&ctx.state, &e)?;
     if let Ok(a) = crate::session::live_on(r) {
+        let lanes = issue_state(ctx, fleet, n)?.map(|s| s.lanes).unwrap_or_default();
+        for agent in lanes
+            .values()
+            .filter(|l| a.iter().any(|s| s.running() && s.name == **l))
+        {
+            if let Err(e) = check::kill(ctx, cfg, r, out, (agent, None), true) {
+                writeln!(out, "{agent}: pane kept: {e:#}")?;
+            }
+        }
         check::leftovers(ctx, cfg, r, &a, true)?;
     }
     Ok(writeln!(out, "#{n}: park")?)

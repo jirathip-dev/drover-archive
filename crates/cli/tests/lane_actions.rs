@@ -1088,3 +1088,77 @@ fn parity_59_kill_and_clean_confirm_with_their_dry_run() {
     assert_eq!(blocks.len(), 1, "a refused clean offers no confirm: {v}");
     assert_eq!(kinds(&c, "act"), 0);
 }
+
+fn parked_owner_lane(name: &str) -> (drover::Ctx, String, FakeShed) {
+    let (c, wt, sh) = lane(name);
+    sh.lane(LANE, "done", &wt);
+    let te = json!({"state": "blocked", "why": "parking is owner-only"});
+    append(&c.state, &Event::new(T - 30, "sendmeter", Some(12), "turn-end", te)).unwrap();
+    let nh = json!({"reason": "lane blocked"});
+    append(&c.state, &Event::new(T - 20, "sendmeter", Some(12), "needs-human", nh)).unwrap();
+    (c, wt, sh)
+}
+
+fn state_of(c: &drover::Ctx) -> String {
+    fold(&read(&c.state).unwrap())
+        .remove(&("sendmeter".into(), 12))
+        .unwrap()
+        .state
+}
+
+#[test]
+fn park_saves_a_live_lanes_work_then_closes_its_pane() {
+    let (c, wt, sh) = parked_owner_lane("park-kill");
+    let f = git(&wt, " M src/a.rs\n", "2\n", "+fn x() {}\n")
+        .once(&format!("git -C {wt} diff --cached --name-only"), 0, "")
+        .once(&format!("git -C {wt} diff --cached"), 0, "+fn x() {}\n");
+    let r = AtPush(f, &sh, Shared::default());
+    let (code, out) = run(&c, &r, &["park", "sendmeter", "12"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains(&format!("killed {LANE}: work pushed to wip/{LANE}-20261031-120000-")),
+        "{out}"
+    );
+    assert!(closed(&sh), "{:?}", sh.methods());
+    assert_eq!(*r.2.borrow(), [false], "pushed before the pane closed");
+    assert!(r
+        .0
+        .called(&format!("git -C {wt} push origin HEAD:refs/heads/wip/{LANE}-")));
+    assert_eq!(state_of(&c), "parked");
+    let (code, out) = run(&c, &r.0, &["unpark", "sendmeter", "12"]);
+    assert_eq!(code, 0, "{out}");
+    assert_ne!(state_of(&c), "parked", "{out}");
+}
+
+#[test]
+fn park_keeps_the_pane_when_the_snapshot_fails_and_never_shows_it_waiting_on_the_owner() {
+    let (c, wt, sh) = parked_owner_lane("park-snapfail");
+    let r = repo(&wt, "diff --cached");
+    std::fs::write(format!("{wt}/real.rs"), "fn x() {}\n").unwrap();
+    let before = status(&wt);
+    let (code, out) = run(&c, &r, &["park", "sendmeter", "12"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("SNAPSHOT_FAILED") && out.contains(LANE), "{out}");
+    assert!(!sh.called("kill", LANE) && sh.has(LANE), "{:?}", sh.methods());
+    assert_eq!(status(&wt), before);
+    assert_eq!(state_of(&c), "parked");
+    let f = Fake::default();
+    let r = sh.on(&f);
+    look(&c, &r);
+    let s = Server::new(&c, &r, None);
+    let lanes: serde_json::Value = serde_json::from_str(&api(&s, "", "", T, "lanes")).unwrap();
+    let secs = lanes["sections"].as_array().unwrap();
+    let (sec, lane) = secs
+        .iter()
+        .flat_map(|sec| {
+            let ls = sec["repos"].as_array().unwrap().iter();
+            ls.flat_map(|r| r["lanes"].as_array().unwrap().iter())
+                .map(move |l| (sec["name"].clone(), l.clone()))
+        })
+        .find(|(_, l)| l["name"] == LANE)
+        .expect("the kept pane is listed");
+    assert!(
+        sec != "owner" && lane["state"] != "waiting-owner" && lane["shown"] != "waiting-owner",
+        "{lanes}"
+    );
+}
