@@ -35,6 +35,14 @@ enum PipelineCmd {
         #[arg(long, help = "Machine-readable output")]
         json: bool,
     },
+    #[command(
+        about = "Per pipeline, push to verdict; per part, its runs, reused share, median and p90, the wait before it started and where it ran"
+    )]
+    Stats {
+        fleet: String,
+        #[arg(long, default_value_t = 7, help = "The window in days")]
+        days: u64,
+    },
     #[command(about = "A run's steps: state, exit code, log tail and kept files")]
     Show {
         fleet: String,
@@ -81,6 +89,10 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
                 writeln!(out, "{}", line(run))?;
             }
             Ok(0)
+        }
+        PipelineCmd::Stats { fleet, days } => {
+            cfg.fleet(&fleet)?;
+            super::stats::print(ctx, out, &fleet, days)
         }
         PipelineCmd::Show { fleet, run, json } => show(ctx, out, &fleet, run, json),
         PipelineCmd::Start { fleet, pipeline, sha } => {

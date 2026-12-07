@@ -1307,3 +1307,40 @@ fn a_new_push_to_a_pr_skips_its_old_heads_queued_steps_as_superseded() {
     let log = std::fs::read_to_string(&s.log_path).unwrap();
     assert!(log.contains("check gates: skipped (superseded)"), "{log}");
 }
+
+#[test]
+fn stats_give_push_to_verdict_and_each_parts_numbers_in_the_window() {
+    let w = world("pl-stats");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, &[("check.sh", "#!/bin/sh\necho all gates green\n")]);
+    pass(&w, &r);
+    let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
+    assert_eq!(code, 0, "{out}");
+    let id = all(&w, Some("check"))[0].id;
+    let c = rusqlite::Connection::open(w.c.state.with_file_name("state.db")).unwrap();
+    let t = w.c.now - 100;
+    let q = "UPDATE pipeline_runs SET queued_at = ?1, started_at = ?1 + 10, finished_at = ?1 + 80, host = 'mini' \
+        WHERE id = ?2";
+    c.execute(q, rusqlite::params![t, id]).unwrap();
+    let q = "UPDATE pipeline_steps SET started_at = ?1 + 20, finished_at = ?1 + 80 WHERE run_id = ?2";
+    c.execute(q, rusqlite::params![t, id]).unwrap();
+    let (code, out) = run(&w.c, &r, &["pipeline", "stats", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        out.lines().collect::<Vec<_>>(),
+        [
+            "check: 1 runs to a verdict · push to verdict median 80 s, p90 80 s · waited median 10 s",
+            "  gates: 1 runs · 0% reused · median 60 s, p90 60 s · started median 20 s after the push · on mini",
+        ],
+        "{out}"
+    );
+    let q = "UPDATE pipeline_runs SET queued_at = ?1 WHERE id = ?2";
+    c.execute(q, rusqlite::params![w.c.now - 8 * 86_400, id]).unwrap();
+    let (code, out) = run(&w.c, &r, &["pipeline", "stats", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out.trim(), "sendmeter: no pipeline runs in the last 7 days");
+    let (code, out) = run(&w.c, &r, &["pipeline", "stats", "sendmeter", "--days", "9"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.starts_with("check: 1 runs to a verdict"), "{out}");
+}

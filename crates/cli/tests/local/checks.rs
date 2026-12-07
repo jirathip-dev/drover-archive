@@ -986,6 +986,30 @@ fn a_drive_pass_starts_the_queued_check() {
 }
 
 #[test]
+fn the_turn_kick_starts_the_check_its_done_queued() {
+    let w = world("checks-kick", "");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo ok", 0));
+    set_env("DROVER_LANE", "sendmeter:2300:impl");
+    let (code, out) = run_only(&w.c, &r, &["turn", "done"]);
+    without_lane_env();
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(row(&w, &head).unwrap().state, "queued", "{out}");
+    let before = r.starts().len();
+    let (code, out) = run_only(&w.c, &r, &["kick", "sendmeter", "2300", "--why", "turn", "--now"]);
+    assert_eq!(code, 0, "{out}");
+    let starts = r.starts();
+    assert_eq!(
+        starts.get(before..).unwrap(),
+        [vec!["forge", "check", "sendmeter", head.as_str()]],
+        "{out}"
+    );
+    let c = row(&w, &head).unwrap();
+    assert_eq!(c.state, "running", "{out}");
+}
+
+#[test]
 fn the_gates_kept_files_land_beside_its_log() {
     let w = world("checks-kept", "");
     let fake = Fake::default();

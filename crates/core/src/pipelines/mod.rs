@@ -11,6 +11,7 @@ pub mod results;
 pub mod run;
 pub mod runs;
 pub mod spec;
+pub mod stats;
 pub mod trigger;
 
 use crate::config::{Config, Fleet};

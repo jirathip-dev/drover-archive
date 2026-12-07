@@ -45,6 +45,12 @@ the Linux hosts still update; a failed Linux build publishes nothing. No release
 which names the release run's failed job and its first error annotation. Re-run the workflow run; the next pass
 installs.
 
+#2459: `drover pipeline stats <fleet> [--days N]` (default 7) gives, per pipeline, its runs to a verdict, the time from
+the push (the run queued) to its verdict (median and p90) and the wait before it started; per part, slowest first,
+its runs, the share reused from a result row, the median and p90 on the run clock, how long after the push it started
+and where it ran (the main host's name, or `runners <tag>`). A `turn done` that queues the head's check no longer
+waits for the next full drive pass to start it: the kick its turn end sends starts the fleet's queued runs.
+
 ### Secrets
 
 Set by the owner in the repo's `release` environment (branches main and staging); only the macOS job reads them:

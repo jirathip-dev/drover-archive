@@ -779,14 +779,12 @@ fn one(
     }
     laps.lap("closed issues");
     mark("PR reads, gates, steps");
-    if KICK.get().is_none() {
-        failed(
-            crate::forge::checks::pass(ctx, cfg, r, out, name),
-            out,
-            name,
-            "local checks",
-        );
-    }
+    let checks = if KICK.get().is_none() {
+        crate::forge::checks::pass(ctx, cfg, r, out, name)
+    } else {
+        crate::pipelines::trigger::start_queued(ctx, cfg, r, out, name)
+    };
+    failed(checks, out, name, "local checks");
     let mut res = failed(
         lanes(ctx, cfg, r, out, name).and_then(|l| l.map_or(Ok(()), |s| pass(ctx, cfg, (r, seen), out, name, &s))),
         out,

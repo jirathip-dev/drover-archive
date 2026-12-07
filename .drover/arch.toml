@@ -527,6 +527,12 @@ except = ["crates/core/src/pipelines/results.rs", "crates/core/src/db.rs"]
 reason = "#2444: only a Ran with exit 0 writes a result row, in pipelines::results"
 
 [[ban]]
+pattern = "pipeline_steps"
+paths = ["crates/*/src/**"]
+except = ["crates/core/src/pipelines/runs.rs", "crates/core/src/pipelines/stats.rs", "crates/core/src/db.rs"]
+reason = "#2459: a step row is written by pipelines::runs and read for numbers only by pipelines::stats"
+
+[[ban]]
 pattern = "plan::adhoc"
 paths = ["crates/*/src/**"]
 except = ["crates/core/src/pipelines/adhoc.rs"]

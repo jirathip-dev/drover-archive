@@ -8,7 +8,7 @@ crates/core/src/cli.rs 2279
 crates/core/src/cli.rs:dispatch 988
 crates/core/src/config.rs:parse 159
 crates/core/src/doctor.rs:checks 240
-crates/core/src/drive.rs 2082
+crates/core/src/drive.rs 2075
 crates/core/src/drive.rs:pass 363
 crates/core/src/gate.rs:verdict 176
 crates/core/src/pipeline.rs:validate 159

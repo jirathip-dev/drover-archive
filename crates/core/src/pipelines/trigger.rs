@@ -129,6 +129,15 @@ pub fn done(
     Ok(())
 }
 
+pub(crate) fn start_queued(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<()> {
+    let f = cfg.fleet(fleet)?;
+    let Some(home) = super::home(f) else { return Ok(()) };
+    if runs::in_state(ctx, fleet, "queued")?.is_empty() {
+        return Ok(());
+    }
+    start(ctx, cfg, r, out, f, &spec::load(r, f, &home))
+}
+
 /// Drive's step for a local fleet: alert invalid files, queue runs, recover crashed and denied ones, start the queued.
 pub fn pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<()> {
     let f = cfg.fleet(fleet)?;
