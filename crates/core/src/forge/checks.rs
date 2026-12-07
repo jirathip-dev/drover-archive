@@ -331,16 +331,13 @@ pub(crate) fn gate(
     }
     let log = Path::new(&s.log_path);
     let body = pr_at(ctx, r, f, &run.sha).map(|p| p.body).unwrap_or_default();
-    if let Err(e) = crate::gatekeeper::write_body(dir, &body) {
-        return Some(Err(format!("PR body: {e:#}")));
-    }
     let (id, budget) = (s.name.as_str(), s.spec.timeout.unwrap_or_default());
     note(log, &format!("# base {}", run.base));
     let leg = Leg::new(ctx, cfg, r, f, s, dir);
     let cmd = format!(
         "GATEKEEPER_HEAD={}; export GATEKEEPER_HEAD; {}",
         run.sha,
-        crate::gatekeeper::ci_line(id, &run.base)
+        crate::gatekeeper::ci_line(id, &run.base, &body)
     );
     let mut at = Where::Mini;
     let (o, gone, killed) = match leg.gate(id, &cmd, budget, &mut at) {

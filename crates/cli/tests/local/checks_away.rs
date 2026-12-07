@@ -4,9 +4,9 @@ const STUB: &str = r#"#!/bin/sh
 d="$(dirname "$0")"
 printf '%s\n' "$*" >> "$d/calls"
 printf 'names=%s\n' "$DROVER_PRIVATE_NAMES" >> "$d/env"
-st=""; dir=""; mode=away; tag=""
+st=""; dir=""; mode=away; tag=""; outs=""
 while [ "$1" != -- ]; do
-  case "$1" in --status) st="$2"; shift ;; --dir) dir="$2"; shift ;; --tag) tag="$2"; shift ;; --local) mode=local ;; esac
+  case "$1" in --status) st="$2"; shift ;; --dir) dir="$2"; shift ;; --tag) tag="$2"; shift ;; --out) outs="$outs $2"; shift ;; --local) mode=local ;; esac
   shift
 done
 shift
@@ -14,7 +14,16 @@ f="$d/$mode"; [ "$mode" = away ] && [ -f "$d/tag-$tag" ] && f="$d/tag-$tag"
 read -r code outcome why < "$f"
 if [ "$code" = ran ]; then
   m=air; [ "$tag" = linux ] && m=boat; [ "$mode" = local ] && m=local
-  cd "$dir" && "$@"; c=$?
+  at="$dir"
+  if [ "$mode" = away ]; then
+    at="$d/remote"; rm -rf "$at"; mkdir -p "$at"; git -C "$dir" archive HEAD | tar -x -C "$at"
+  fi
+  (cd "$at" && "$@"); c=$?
+  if [ "$at" != "$dir" ]; then
+    for o in $outs; do
+      if [ -d "$at/$o" ]; then mkdir -p "$dir/$o"; cp -R "$at/$o/." "$dir/$o/"; fi
+    done
+  fi
   echo "outcome=ran machine=$m exit=$c" > "$st"
   exit $c
 fi
@@ -385,4 +394,29 @@ fn a_69_on_every_tag_is_one_owner_card_for_the_list() {
     let down = one_card(&w, &r);
     assert_eq!(down[0].str("place"), Some("macos, linux"));
     assert!(down[0].str("why").unwrap().contains("boats lack xcode"), "{down:?}");
+}
+
+#[test]
+fn a_gate_on_a_runners_machine_reads_the_same_pr_body_as_on_the_mini() {
+    let w = world("checks-away-body", AWAY);
+    let seen = w.work.with_file_name("seen");
+    std::fs::create_dir_all(&seen).unwrap();
+    gatekeeper(&w, &seen);
+    let stub = Stub::new(&w, "ran", "ran");
+    let fake = Fake::default();
+    let r = stub.host(&fake);
+    let head = opened(&w, &r, ("echo ok", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
+    assert_eq!(code, 0, "{out}");
+    let id = runs::at(&w.c, "sendmeter", CHECK, &head).unwrap().unwrap().id;
+    let steps = runs::steps(&w.c, id).unwrap();
+    let gate = steps.iter().find(|s| s.name == "core/pr-body").unwrap();
+    let log = std::fs::read_to_string(&gate.log_path).unwrap();
+    assert!(log.contains("# ran on air"), "{log}");
+    assert_eq!(
+        std::fs::read_to_string(seen.join("body")).unwrap_or_default(),
+        body(&head),
+        "the gate on the Air reads the PR's body: {log}"
+    );
 }
