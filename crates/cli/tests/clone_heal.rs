@@ -304,6 +304,34 @@ fn doctor_names_a_stale_commit_graph_and_its_fix_turns_the_row_green() {
 }
 
 #[test]
+fn doctor_names_the_split_replace_fix_for_a_stale_commit_graph_chain() {
+    let r = repos("heal-graph-split");
+    let _sh = FakeShed::attached(&r.c);
+    let tree = git(&r.local, &["rev-parse", "HEAD^{tree}"]);
+    let gone = git(&r.local, &["commit-tree", &tree, "-p", "HEAD", "-m", "gone"]);
+    git(&r.local, &["update-ref", "refs/heads/gone", &gone]);
+    git(&r.local, &["commit-graph", "write", "--reachable", "--split=no-merge"]);
+    let top = git(&r.local, &["commit-tree", &tree, "-p", &gone, "-m", "top"]);
+    git(&r.local, &["update-ref", "refs/heads/top", &top]);
+    git(&r.local, &["commit-graph", "write", "--reachable", "--split=no-merge"]);
+    let chain = r.local.join(".git/objects/info/commit-graphs/commit-graph-chain");
+    let layers = std::fs::read_to_string(&chain).unwrap();
+    assert!(layers.lines().count() > 1, "{layers}");
+    git(&r.local, &["update-ref", "-d", "refs/heads/top"]);
+    git(&r.local, &["update-ref", "-d", "refs/heads/gone"]);
+    loose(&r.local, &top);
+    loose(&r.local, &gone);
+    let line = clone_row(&r);
+    assert!(line.starts_with('✗'), "{line}");
+    assert!(line.contains("commit-graph"), "{line}");
+    let dir = r.local.display();
+    let fix = format!("git -C {dir} commit-graph write --reachable --split=replace");
+    assert!(line.ends_with(&fix), "{line}");
+    git(&r.local, &["commit-graph", "write", "--reachable", "--split=replace"]);
+    assert!(clone_row(&r).starts_with('✓'), "{}", clone_row(&r));
+}
+
+#[test]
 fn doctor_passes_a_clone_with_only_dangling_objects() {
     let r = repos("heal-dangling");
     let _sh = FakeShed::attached(&r.c);

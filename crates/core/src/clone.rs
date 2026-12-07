@@ -218,7 +218,9 @@ pub fn doctor(r: &dyn Runner, name: &str, dir: &Path) -> String {
         .or_else(|| real().next());
     let graph_only = git(r, dir, &["-c", "core.commitGraph=false", "fsck", "--connectivity-only"]).is_ok();
     let fix = if graph_only {
-        format!("git -C {shown} commit-graph write --reachable")
+        let chain = dir.join(".git/objects/info/commit-graphs/commit-graph-chain");
+        let split = if chain.is_file() { " --split=replace" } else { "" };
+        format!("git -C {shown} commit-graph write --reachable{split}")
     } else {
         let drops = broken_refs(r, dir).unwrap_or_default();
         let drops = drops.iter().map(|b| format!("git -C {shown} update-ref -d {b} && "));
