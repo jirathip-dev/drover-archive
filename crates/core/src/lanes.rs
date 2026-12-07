@@ -516,7 +516,7 @@ fn doing_of(
     }
     Some(match On::of(w, &l.role, |r| fc.flow().is_check(r)) {
         On::Ask => Doing::Owner,
-        On::BlockedOn | On::Host => Doing::Held,
+        On::BlockedOn | On::Host | On::BaseRed => Doing::Held,
         _ if matches!(l.state, LaneState::Held(_)) || crate::waiting::held_row(w) => Doing::Held,
         On::Ci => Doing::Gates,
         _ => Doing::DriveNext,

@@ -302,3 +302,86 @@ fn red_ci_after_turn_done_with_its_promise_missed_still_starts_the_fix_round_on_
         .collect();
     assert_eq!((state(&c), shas), ("fix(2)".to_string(), vec![head]), "{out}");
 }
+
+fn base_at(f: Fake, base: &str, ci: &str) -> Fake {
+    let runs = json!([check("test", ci, 900)]).to_string();
+    f.reply(
+        "gh api repos/jirathip-dev/sendmeter/branches/staging",
+        &format!("{base}\n"),
+    )
+    .reply(
+        &format!("gh api repos/jirathip-dev/sendmeter/commits/{base}/check-runs"),
+        &runs,
+    )
+}
+
+fn stuck_red(c: &drover::Ctx, wt: &Path) {
+    for (i, p) in [0, 1, 2].into_iter().zip(["a1", "a2", "a3"]) {
+        let (head, now) = (sha(p), at(c, i * 120));
+        done_at(c, now.now, &head);
+        let (out, steps) = drive(&now, &base_at(red_on(wt, &head), &sha("b1"), "green"));
+        let want: &[&str] = if i < 2 { &["ci-red", "fix"] } else { &["ci-red"] };
+        assert_eq!(steps, want, "{out}");
+    }
+}
+
+#[test]
+fn red_only_where_the_integration_head_is_red_too_is_base_red_never_a_fix_round_or_stuck() {
+    let c = setup("ci-base-red");
+    let wt = lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
+    for (i, p) in [0, 1, 2].into_iter().zip(["a1", "a2", "a3"]) {
+        let (head, now) = (sha(p), at(&c, i * 120));
+        done_at(&c, now.now, &head);
+        let r = base_at(red_on(&wt, &head), &sha("b1"), "red");
+        let (out, steps) = drive(&now, &r);
+        assert!(steps.is_empty(), "base red: no ci-red, no fix: {out}");
+        assert_eq!(state(&c), "impl");
+        let line = waiting(&now, &r);
+        assert!(line.contains(&format!("base red test at {head:.7}")), "{line}");
+        assert!(line.contains("waits on: base red"), "{line}");
+    }
+    let all = read(&c.state).unwrap();
+    for k in ["needs-human", "ci-red-fix", "verdict"] {
+        assert!(all.iter().all(|e| e.kind != k), "no {k}");
+    }
+    let held: Vec<&Event> = all.iter().filter(|e| e.kind == "base-red").collect();
+    assert_eq!(held.len(), 3, "one a head: {held:?}");
+    assert_eq!(held[2].data["parts"], json!(["test"]));
+    assert_eq!(held[2].str("base"), Some(sha("b1").as_str()));
+}
+
+#[test]
+fn red_at_a_check_green_on_the_integration_head_is_still_stuck_after_two_fix_rounds() {
+    let c = setup("ci-base-green");
+    let wt = lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
+    stuck_red(&c, &wt);
+    assert_eq!(state(&c), "needs-human");
+    let all = read(&c.state).unwrap();
+    let nh = all.iter().find(|e| e.kind == "needs-human").unwrap();
+    assert_eq!(nh.str("code"), Some("STUCK"));
+    assert!(all.iter().all(|e| e.kind != "base-red"));
+}
+
+#[test]
+fn a_stuck_card_whose_red_is_red_on_the_integration_head_too_is_cleared_next_pass() {
+    let c = setup("ci-base-clear");
+    let wt = lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
+    stuck_red(&c, &wt);
+    assert_eq!(state(&c), "needs-human");
+    let head = sha("a3");
+    let now = at(&c, 600);
+    let r = base_at(red_on(&wt, &head), &sha("b2"), "red");
+    let (out, steps) = drive(&now, &r);
+    assert!(steps.is_empty(), "no fix round: {out}");
+    assert_ne!(state(&c), "needs-human", "{out}");
+    let all = read(&c.state).unwrap();
+    let cleared = all.iter().find(|e| e.kind == "base-red-cleared").expect(&out);
+    assert_eq!(cleared.str("sha"), Some(head.as_str()));
+    assert_eq!(cleared.data["parts"], json!(["test"]));
+    assert_eq!(all.iter().filter(|e| e.kind == "needs-human").count(), 1);
+    let line = waiting(&now, &r);
+    assert!(line.contains(&format!("base red test at {head:.7}")), "{line}");
+    let (out, steps) = drive(&at(&c, 720), &r);
+    assert!(steps.is_empty(), "still no fix round: {out}");
+    assert_eq!(kinds(&c, "base-red-cleared").len(), 1, "once");
+}

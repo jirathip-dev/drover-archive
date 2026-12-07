@@ -116,6 +116,7 @@ pub fn fix_done<'a>(events: &'a [Event], f: &str, n: u64) -> Option<&'a Event> {
 pub const NO_PUSH: &str = ", no push: ";
 pub(crate) const WAITING_CI: &str = "waiting CI";
 pub(crate) const CI_RED: &str = "CI red at ";
+pub(crate) const BASE_RED: &str = "base red ";
 const HELD_UNTIL: &str = "held until ";
 const HELD: &str = "held: ";
 pub(crate) const LANE_GONE: &str = "lane gone";
@@ -468,7 +469,7 @@ pub fn waiting_on(
     fc: &Fleet,
     rev: Option<(&str, &str)>,
 ) -> Waiting {
-    let mut w = ci_hold(s, pr, fc, waits(log, events, s, head, pr, fc, rev));
+    let mut w = ci_hold(events, s, pr, fc, waits(log, events, s, head, pr, fc, rev));
     let mut since = events.iter().rev().take_while(|e| !e.is("pushed", &s.fleet, s.issue));
     let moved = since.find(|e| e.is("root-moved", &s.fleet, s.issue));
     if let Some(l) = moved.and_then(|e| e.str("lost")).filter(|l| !l.is_empty()) {
@@ -477,7 +478,12 @@ pub fn waiting_on(
     w
 }
 
-fn ci_hold(s: &IssueState, pr: &Value, fc: &Fleet, w: Waiting) -> Waiting {
+pub(crate) fn base_red<'a>(events: &'a [Event], s: &IssueState, pushed: &str) -> Option<&'a Event> {
+    let e = events.iter().rfind(|e| e.is("base-red", &s.fleet, s.issue))?;
+    (e.str("sha") == Some(pushed) && e.data.get("red") != Some(&Value::Bool(false))).then_some(e)
+}
+
+fn ci_hold(events: &[Event], s: &IssueState, pr: &Value, fc: &Fleet, w: Waiting) -> Waiting {
     let pushed = pr["headRefOid"].as_str().unwrap_or_default();
     let review = (w.next_cmd.as_deref())
         .and_then(|c| c.split(' ').nth(4))
@@ -485,6 +491,23 @@ fn ci_hold(s: &IssueState, pr: &Value, fc: &Fleet, w: Waiting) -> Waiting {
     let building = matches!(s.state.split('(').next(), Some("impl" | "fix"));
     let checks = gh::required(&pr["statusCheckRollup"], fc.checks(pr));
     let ci = gh::ci(&checks);
+    let open = (building || s.state == "ready") && ci == "failed";
+    if let Some(e) = base_red(events, s, pushed).filter(|_| open) {
+        let parts: Vec<&str> = (e.val("parts").as_array().into_iter().flatten())
+            .filter_map(Value::as_str)
+            .collect();
+        let (int, base) = (&fc.integration, e.str("base").unwrap_or_default());
+        return Waiting {
+            who: "ci",
+            next_cmd: None,
+            promise: None,
+            what: format!(
+                "{BASE_RED}{} at {pushed:.7}: red at {int} {base:.7} too · no fix round; checked again when {int} moves",
+                parts.join(", ")
+            ),
+            ..w
+        };
+    }
     let gated = building && review && !s.reviewed(pushed) && pr["mergeable"] != "CONFLICTING";
     if !gated || pr["ciMissing"] == true || ci == "green" {
         return w;

@@ -662,7 +662,10 @@ pub fn ends_asks(kind: &str) -> bool {
 
 /// An event kind that takes an issue out of needs-human, ending its extend ask.
 pub fn went_on(kind: &str) -> bool {
-    matches!(kind, "spawn" | "verdict" | "round-extended" | "unparked")
+    matches!(
+        kind,
+        "spawn" | "verdict" | "round-extended" | "unparked" | "base-red-cleared"
+    )
 }
 
 pub(crate) fn twin(e: &Event) -> Option<String> {
@@ -1104,6 +1107,7 @@ pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
                 }
             }
             "reverted" | "land-fix" => s.state = format!("fix({})", s.rounds),
+            "base-red-cleared" if s.state == "needs-human" => s.state = format!("fix({})", s.rounds),
             "round-extended" if s.state == "needs-human" && s.card() == "start lane" => s.state = "queued".into(),
             "round-extended" => {
                 let on = |k: &str| e.data.get(k) == Some(&Value::Bool(true));
@@ -1228,7 +1232,7 @@ pub const STATES: &[(&str, &[(&str, &str)])] = &[
         "needs-human",
         &[
             ("queued", "extend with no lane yet, start lane"),
-            ("fix(n)", "extend, one more round"),
+            ("fix(n)", "extend, one more round, or base-red-cleared: its STUCK CI red is red on the integration head too"),
             ("parked", "park"),
         ],
     ),

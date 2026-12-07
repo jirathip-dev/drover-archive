@@ -943,3 +943,19 @@ fn log_tail(log: &str, check: &str) -> String {
 
 const TAIL_LINES: usize = 40;
 const TAIL_CHARS: usize = 4000;
+
+pub(crate) fn base_red(ctx: &Ctx, r: &dyn Runner, f: &Fleet, pr: &Value) -> Option<(String, Vec<String>)> {
+    let names = |rollup: &Value| -> Vec<String> { reds(&required(rollup, &[])).into_iter().map(|c| c.name).collect() };
+    let mine = names(&pr["statusCheckRollup"]);
+    let forge = f.forge(ctx, r);
+    let base = forge
+        .branch_head(&f.integration)
+        .ok()
+        .filter(|b| !b.is_empty() && !mine.is_empty())?;
+    let theirs = names(&forge.checks(&base).ok()?);
+    if !mine.iter().all(|n| theirs.contains(n)) {
+        return None;
+    }
+    let parts: Vec<String> = mine.iter().filter(|n| !f.checks(pr).contains(n)).cloned().collect();
+    Some((base, if parts.is_empty() { mine } else { parts }))
+}

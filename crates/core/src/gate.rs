@@ -154,6 +154,8 @@ fn spot(l: &str) -> Option<(String, String)> {
     Some((t, at.to_string()))
 }
 
+pub(crate) const STUCK_CI: &str = "CI red at the same check";
+
 /// Why check `stage` is stuck (#1809): its last 3 verdicts, at 3 heads, are FAILs blocking on the same `[category] file` (2 fix rounds), red CI on the same check.
 pub fn stuck(events: &[Event], (fleet, n): (&str, u64), stage: &str) -> Option<String> {
     let mut last: Vec<&Event> = vec![];
@@ -176,7 +178,7 @@ pub fn stuck(events: &[Event], (fleet, n): (&str, u64), stage: &str) -> Option<S
     let same = sets.fold(first, |a, b| a.intersection(&b).cloned().collect());
     let (t, at) = same.into_iter().next()?;
     Some(if t == "ci" {
-        format!("CI red at the same check `{at}` for 2 fix rounds")
+        format!("{STUCK_CI} `{at}` for 2 fix rounds")
     } else {
         format!("the same blocking finding `[{t}] {at}` in 3 FAILs in a row (2 fix rounds)")
     })

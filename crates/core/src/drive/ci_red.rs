@@ -1,12 +1,66 @@
 use super::{act, state_dir};
 use crate::config::Config;
 use crate::events::{emit, working, Event, IssueState, Json};
+use crate::gate::STUCK_CI;
 use crate::runner::Runner;
 use crate::session::Session;
-use crate::{gh, waiting, Ctx};
+use crate::waiting::{self, Waiting};
+use crate::{gh, Ctx};
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::io::Write;
+
+pub(super) fn due(events: &[Event], (s, w): (&IssueState, &Waiting), cancel: bool) -> bool {
+    let card = || {
+        let nh = events.iter().rfind(|e| e.is("needs-human", &s.fleet, s.issue));
+        nh.is_some_and(|e| e.str("code") == Some("STUCK") && e.str("reason").is_some_and(|r| r.contains(STUCK_CI)))
+    };
+    w.who == "drive" && w.next_cmd.is_none() && w.what.starts_with(waiting::CI_RED)
+        || cancel && w.who == "ci" && s.state != "ready"
+        || w.what.starts_with(waiting::BASE_RED)
+        || s.state == "needs-human" && card()
+}
+
+fn base_red(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    events: &[Event],
+    s: &IssueState,
+    pr: &Value,
+) -> Result<bool> {
+    let (fleet, n, stuck) = (s.fleet.as_str(), s.issue, s.state == "needs-human");
+    let head = pr.at("headRefOid").as_str().unwrap_or_default();
+    let last = waiting::base_red(events, s, head);
+    let log = |kind: &str, d: Value| {
+        crate::events::append(&ctx.state, &Event::new(ctx.now, fleet, Some(n), kind, d).passive())
+    };
+    let Some((base, parts)) = gh::base_red(ctx, r, cfg.fleet(fleet)?, pr) else {
+        if last.is_some() {
+            writeln!(out, "{fleet} #{n} base red over at {head:.7}")?;
+            log("base-red", json!({"sha": head, "red": false}))?;
+        }
+        return Ok(stuck);
+    };
+    if last.and_then(|e| e.str("base")) != Some(base.as_str()) {
+        writeln!(
+            out,
+            "{fleet} #{n} base red at {head:.7}: {} red at {base:.7} too",
+            parts.join(", ")
+        )?;
+        log(
+            "base-red",
+            json!({"sha": head, "base": base, "parts": parts, "red": true}),
+        )?;
+    }
+    if stuck {
+        writeln!(out, "{fleet} #{n} needs-human cleared: base red {}", parts.join(", "))?;
+        let d = json!({"sha": head, "base": base, "parts": parts});
+        crate::events::append(&ctx.state, &Event::new(ctx.now, fleet, Some(n), "base-red-cleared", d))?;
+    }
+    Ok(true)
+}
 
 pub(super) fn ci_red(
     ctx: &Ctx,
@@ -18,7 +72,11 @@ pub(super) fn ci_red(
     (pr, gone, pushed): (&Value, Option<&str>, bool),
 ) -> Result<()> {
     let (fleet, n, f) = (s.fleet.as_str(), s.issue.to_string(), cfg.fleet(&s.fleet)?);
+    let pushed = pushed && s.state != "ready";
     let head = pr.at("headRefOid").as_str().unwrap_or_default();
+    if gone.is_none() && base_red(ctx, cfg, r, out, events, s, pr)? {
+        return Ok(());
+    }
     let file = state_dir(ctx).join(format!("ci-{fleet}-{n}.md"));
     let body = match gone {
         Some(m) => format!("FAIL\n\n{m} at {head}: no checks; fix the workflow.\n"),

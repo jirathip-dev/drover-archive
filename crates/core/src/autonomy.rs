@@ -170,7 +170,15 @@ fn waited(evs: &[&Event], ask: &HashMap<&str, Vec<&Event>>) -> u64 {
                 .find(|d| names(d, e) && owned(d))
                 .map(|d| d.ts),
             "needs-human" | "parked" => {
-                let back = ["round-extended", "unparked", "spawn", "decision", "merged", "closed"];
+                let back = [
+                    "round-extended",
+                    "base-red-cleared",
+                    "unparked",
+                    "spawn",
+                    "decision",
+                    "merged",
+                    "closed",
+                ];
                 (evs.iter().skip(i + 1))
                     .find(|x| back.contains(&x.kind.as_str()))
                     .map(|x| x.ts)
