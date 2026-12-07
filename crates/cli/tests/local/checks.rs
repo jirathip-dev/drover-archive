@@ -886,7 +886,11 @@ fn no_issue_goes_red_stuck_or_needs_human_from_a_held_or_error_run() {
     assert_eq!(errors.len(), 1, "one owner card for the fleet: {errors:?}");
     assert_eq!(errors[0].str("to"), Some("owner"));
 
-    let (_, out) = run_only(&w.c, &r, &["drive", "sendmeter"]);
+    no_fix_or_stuck(&w, &r);
+}
+
+fn no_fix_or_stuck(w: &World, r: &Host) {
+    let (_, out) = run_only(&w.c, r, &["drive", "sendmeter"]);
     let ev = read(&w.c.state).unwrap();
     let bad: Vec<&Event> = ev
         .iter()

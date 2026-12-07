@@ -187,18 +187,26 @@ fn ls(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str,
             "file": s.file.clone().unwrap_or_else(|| "built-in".into()),
             "last": last.as_ref().map(|l| json!({"run": l.id, "state": l.state, "sha": l.sha}))}));
     }
+    let hosts = f
+        .check_on
+        .iter()
+        .map(|t| super::trust::line(ctx, cfg, fleet, *t))
+        .collect::<Result<Vec<_>>>()?;
     let bad: Vec<Value> = loaded
         .invalid
         .iter()
         .map(|i| json!({"file": i.file, "line": i.line, "error": i.error}))
         .collect();
     if json {
-        let v = json!({"fleet": fleet, "at": loaded.at, "pipelines": rows, "invalid": bad});
+        let v = json!({"fleet": fleet, "at": loaded.at, "pipelines": rows, "check_hosts": hosts, "invalid": bad});
         writeln!(out, "{}", serde_json::to_string_pretty(&v)?)?;
         return Ok(0);
     }
     for p in &rows {
         writeln!(out, "{}", ls_line(p))?;
+    }
+    for h in &hosts {
+        writeln!(out, "{h}")?;
     }
     for i in &loaded.invalid {
         writeln!(out, "invalid {}:{}: {}", i.file, i.line, i.error)?;

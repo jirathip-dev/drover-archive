@@ -195,6 +195,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "a part sent through runners (`check_on`, a step's `on`) waits this long for a build machine's slot before the main host runs it; the wait is off its budget",
     ),
     (
+        "check_promote_heads",
+        "a `check_on` host runs each PR head's check in shadow beside the main host until this many heads match it part for part, then its result decides; a red the main host's rerun turns green sends it back to shadow (0: trusted at once)",
+    ),
+    (
         "start_hold_hours",
         "a quiet hold after a failed repaired start is retried this often, else on an issue edit, a new build or the host back",
     ),

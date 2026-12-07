@@ -2,6 +2,7 @@ use super::checkout::Checkout;
 use super::place::{self, Exit, Infra, Outcome, Ran, Via, Where};
 use super::runs::{self, Run, StepRun};
 use super::spec::{Step, CHECK};
+use super::trust::{self, Seen};
 use crate::config::{Config, Fleet};
 use crate::events::{emit, working, Event};
 use crate::forge::git;
@@ -246,6 +247,23 @@ fn each(
     out: &mut dyn Write,
     f: &Fleet,
     (run, steps): (&Run, &[StepRun]),
+    at: (&Checkout, &Path, &str, u32),
+) -> Result<End> {
+    let mut seen = vec![];
+    let end = parts(ctx, cfg, r, out, f, (run, steps, &mut seen), at)?;
+    if matches!(end, End::Done | End::Stopped(_, "failure", _)) {
+        trust::head(ctx, cfg, r, run, &seen)?;
+    }
+    Ok(end)
+}
+
+fn parts(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    f: &Fleet,
+    (run, steps, seen): (&Run, &[StepRun], &mut Vec<Seen>),
     (co, home, host, me): (&Checkout, &Path, &str, u32),
 ) -> Result<End> {
     let set = run.ord == super::plan::Order::Set.word();
@@ -277,7 +295,7 @@ fn each(
                 None => continue,
             }
         };
-        match step(ctx, cfg, r, out, f, (run, s), (co, name, &base))? {
+        match step(ctx, cfg, r, out, f, (run, s, &mut *seen), (co, name, &base))? {
             None => {}
             Some(End::Stopped(i, "failure", why)) if set => {
                 skip(ctx, run, steps, i.saturating_add(1), &format!("red: {}", s.name))?;
@@ -373,14 +391,15 @@ fn step(
     r: &dyn Runner,
     out: &mut dyn Write,
     f: &Fleet,
-    (run, s): (&Run, &StepRun),
+    (run, s, seen): (&Run, &StepRun, &mut Vec<Seen>),
     (co, name, base): (&Checkout, String, &str),
 ) -> Result<Option<End>> {
     if !runs::step(ctx, run, s.idx, "running", None)? {
         return Ok(Some(End::Stopped(s.idx, "error", "its run was replaced".into())));
     }
     let at = (co.dir.as_path(), name.as_str());
-    let outcome = place::run(r, co, s.timeouts > 0, || exec(ctx, cfg, r, f, (run, s), at));
+    let part = |p: &StepRun, timed: bool, cfg: &Config| place::run(r, co, timed, || exec(ctx, cfg, r, f, (run, p), at));
+    let outcome = decide(ctx, cfg, r, (run, s, seen), &part)?;
     let (state, why, code) = match outcome {
         Err(why) => ("error", why, None),
         Ok(Outcome::Green(ran) | Outcome::Red(ran)) => {
@@ -418,6 +437,50 @@ fn step(
         return Ok(Some(End::Stopped(s.idx, state, why)));
     }
     Ok(None)
+}
+
+type Part<'a> = dyn Fn(&StepRun, bool, &Config) -> Result<Outcome, String> + 'a;
+
+fn decide(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    (run, s, seen): (&Run, &StepRun, &mut Vec<Seen>),
+    part: &Part,
+) -> Result<Result<Outcome, String>> {
+    let (d, shadows) = trust::split(ctx, cfg, run, s)?;
+    let mut outcome = part(&d, s.timeouts > 0, cfg);
+    let away = match &outcome {
+        Ok(Outcome::Red(ran)) if trust::gated(run) => match ran.at() {
+            Where::Away(_, t) => Some(*t),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(tag) = away {
+        let tail = runs::tail(s, EVENT_LINES);
+        outcome = part(&trust::on(s, &[]), s.timeouts > 0, cfg);
+        if matches!(outcome, Ok(Outcome::Green(_))) {
+            trust::shadowed(ctx, cfg, r, run, (tag, &s.name, &tail))?;
+        }
+    }
+    let Ok(Outcome::Green(ran) | Outcome::Red(ran)) = &outcome else {
+        return Ok(outcome);
+    };
+    if shadows.is_empty() {
+        return Ok(outcome);
+    }
+    let green = ran.code() == 0;
+    let mut now = cfg.clone();
+    now.limits.hosts.runners_wait_minutes = 0;
+    for tag in shadows {
+        if let Ok(Outcome::Green(b) | Outcome::Red(b)) = part(&trust::beside(s, tag), false, &now) {
+            if matches!(b.at(), Where::Away(..)) {
+                seen.push((tag, (b.code() == 0) == green, s.name.clone()));
+            }
+        }
+    }
+    Ok(outcome)
 }
 
 fn record(ctx: &Ctx, (run, s): (&Run, &StepRun), base: &str, ran: &Ran) -> Result<()> {
@@ -693,7 +756,7 @@ fn placed(
     (dir, secret, slot): (&Path, Option<&Path>, Option<&Path>),
 ) -> (Exit, Where) {
     let wait = crate::heavy::Heavy::at(cfg, f, None).wait_minutes;
-    let away = cfg.limits.runners_wait_minutes;
+    let away = cfg.limits.hosts.runners_wait_minutes;
     let status = Path::new(&s.log_path).with_extension("status");
     let c = place::Runners {
         wait: away,

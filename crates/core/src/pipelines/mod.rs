@@ -13,6 +13,7 @@ pub mod runs;
 pub mod spec;
 pub mod stats;
 pub mod trigger;
+pub mod trust;
 
 use crate::config::{Config, Fleet};
 use crate::forge::git;

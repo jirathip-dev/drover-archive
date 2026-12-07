@@ -890,7 +890,8 @@ pub struct Limits {
     pub start_hold_hours: u64,
     pub check_infra_tries: u64,
     pub result_max_age_days: u64,
-    pub runners_wait_minutes: u64,
+    #[serde(flatten)]
+    pub hosts: crate::pipelines::trust::Hosts,
     pub wait_max_hours: u64,
     pub respawn_per_pass: usize,
     pub crash_wave_minutes: u64,
@@ -1074,7 +1075,7 @@ impl Default for Limits {
             start_hold_hours: 24,
             check_infra_tries: 3,
             result_max_age_days: 14,
-            runners_wait_minutes: 5,
+            hosts: crate::pipelines::trust::Hosts::default(),
             wait_max_hours: 24,
             respawn_per_pass: 2,
             crash_wave_minutes: 5,

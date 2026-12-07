@@ -99,7 +99,7 @@ pub(crate) fn adhoc(f: &Fleet, cmd: &str) -> Plan {
 
 pub(crate) const ADHOC: &str = "run";
 
-const PREMERGE: &str = "premerge";
+pub(crate) const PREMERGE: &str = "premerge";
 
 /// The fleet's `premerge` entries whose `when` matches a path of `diff` (the tree's changed files, read only for a `when`), one full part each; it runs where it is asked.
 pub fn premerge(f: &Fleet, diff: impl FnOnce() -> String) -> Plan {

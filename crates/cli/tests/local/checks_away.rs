@@ -18,7 +18,7 @@ if [ "$code" = ran ]; then
   if [ "$mode" = away ]; then
     at="$d/remote"; rm -rf "$at"; mkdir -p "$at"; git -C "$dir" archive HEAD | tar -x -C "$at"
   fi
-  (cd "$at" && "$@"); c=$?
+  (cd "$at" && RUNNERS_MACHINE=$m "$@"); c=$?
   if [ "$at" != "$dir" ]; then
     for o in $outs; do
       if [ -d "$at/$o" ]; then mkdir -p "$dir/$o"; cp -R "$at/$o/." "$dir/$o/"; fi
@@ -66,6 +66,12 @@ impl Stub {
 }
 
 const AWAY: &str = "\ncheck_on = \"macos\"\nprivate_names = [\"acme-private-one\"]";
+
+fn trusted(name: &str, extra: &str) -> World {
+    let w = world(name, extra);
+    promote_after(&w, 0);
+    w
+}
 
 fn log_of(w: &World, head: &str) -> String {
     std::fs::read_to_string(row(w, head).unwrap().log_path).unwrap()
@@ -116,7 +122,7 @@ fn the_key_unset_runs_the_check_on_the_mini_and_never_calls_runners() {
 
 #[test]
 fn the_key_set_sends_the_check_through_runners_on_its_tag_with_no_mini_slot_and_its_names_by_env_only() {
-    let w = world("checks-away-set", AWAY);
+    let w = trusted("checks-away-set", AWAY);
     let stub = Stub::new(&w, "ran", "ran");
     let fake = Fake::default();
     let r = stub.host(&fake);
@@ -165,7 +171,7 @@ fn the_key_set_sends_the_check_through_runners_on_its_tag_with_no_mini_slot_and_
 
 #[test]
 fn a_75_runs_the_part_on_the_mini_in_a_heavy_slot_and_the_log_says_why() {
-    let w = world("checks-away-75", AWAY);
+    let w = trusted("checks-away-75", AWAY);
     let stub = Stub::new(&w, "75 not-run air has no free slot within --wait 5", "ran");
     let fake = Fake::default();
     let r = stub.host(&fake);
@@ -183,23 +189,35 @@ fn a_75_runs_the_part_on_the_mini_in_a_heavy_slot_and_the_log_says_why() {
 }
 
 #[test]
-fn a_65_in_the_status_file_is_a_red_step() {
-    let w = world("checks-away-65", AWAY);
+fn a_65_in_the_status_file_is_the_hosts_red_and_the_minis_rerun_decides() {
+    let w = trusted("checks-away-65", AWAY);
     let stub = Stub::new(&w, "65 invalid .runners/needs.toml:3: unknown key 'ports'", "ran");
     let fake = Fake::default();
     let r = stub.host(&fake);
-    let head = opened(&w, &r, ("echo all gates green", 0));
+    let head = opened(&w, &r, ("exit 0", 0));
     done_at(&w, &head);
     let (code, out) = ran(&w, &r, &head);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(row(&w, &head).unwrap().state, "success");
+    assert_eq!(stub.calls().len(), 1, "never through runners --local");
+    assert!(log_of(&w, &head).contains("held: sh -c"));
+    assert_eq!(events(&w, "check-host-shadowed").len(), 1);
+
+    let red = push(&w, ("echo red", 1));
+    done_at(&w, &red);
+    let (code, out) = ran(&w, &r, &red);
     assert_eq!(code, 1, "{out}");
-    assert!(out.contains("failure (exit 65)"), "{out}");
-    assert_eq!(row(&w, &head).unwrap().state, "failure");
-    assert_eq!(stub.calls().len(), 1, "never sent to the Mini");
+    assert!(out.contains("failure (exit 1)"), "the Mini's red counts: {out}");
+    assert_eq!(
+        events(&w, "check-host-shadowed").len(),
+        1,
+        "a red the Mini shares shadows no host"
+    );
 }
 
 #[test]
 fn a_69_is_one_owner_card_and_no_red_step() {
-    let w = world("checks-away-69", AWAY);
+    let w = trusted("checks-away-69", AWAY);
     let stub = Stub::new(&w, "69 needs local lacks service postgres@17", "ran");
     let fake = Fake::default();
     let r = stub.host(&fake);
@@ -214,7 +232,7 @@ fn a_69_is_one_owner_card_and_no_red_step() {
 
 #[test]
 fn a_runners_error_runs_on_the_mini_with_one_checks_down_and_a_lost_run_is_an_infra_try() {
-    let w = world("checks-away-78", AWAY);
+    let w = trusted("checks-away-78", AWAY);
     let stub = Stub::new(&w, "78 config no machines file", "ran");
     let fake = Fake::default();
     let r = stub.host(&fake);
@@ -242,7 +260,7 @@ fn a_runners_error_runs_on_the_mini_with_one_checks_down_and_a_lost_run_is_an_in
 
 #[test]
 fn runners_missing_from_path_runs_the_part_on_the_mini() {
-    let w = world("checks-away-missing", AWAY);
+    let w = trusted("checks-away-missing", AWAY);
     let stub = Stub::new(&w, "ran", "ran");
     let fake = Fake::default();
     let mut r = stub.host(&fake);
@@ -285,7 +303,7 @@ fn a_step_with_secrets_or_approve_and_an_on_is_refused_at_load() {
 const BOTH: &str = "\ncheck_on = [\"macos\", \"linux\"]\nprivate_names = [\"acme-private-one\"]";
 
 fn both(name: &str, macos: &str, linux: &str) -> (World, Stub) {
-    let w = world(name, BOTH);
+    let w = trusted(name, BOTH);
     let stub = Stub::new(&w, "ran", "ran");
     std::fs::write(stub.dir.join("tag-macos"), format!("{macos}\n")).unwrap();
     std::fs::write(stub.dir.join("tag-linux"), format!("{linux}\n")).unwrap();
@@ -367,7 +385,7 @@ fn a_69_on_one_tag_falls_through_to_the_next_with_no_card() {
 }
 
 #[test]
-fn a_65_on_one_tag_falls_through_and_on_every_tag_is_red() {
+fn a_65_on_one_tag_falls_through_and_on_every_tag_the_mini_decides() {
     let (w, stub) = both("checks-away-65-one", "65 invalid .runners/needs.toml:3", "ran");
     let fake = Fake::default();
     let r = stub.host(&fake);
@@ -377,9 +395,11 @@ fn a_65_on_one_tag_falls_through_and_on_every_tag_is_red() {
     let next = push(&w, ("echo second", 0));
     done_at(&w, &next);
     let (code, out) = ran(&w, &r, &next);
-    assert_eq!(code, 1, "{out}");
-    assert!(out.contains("failure (exit 65)"), "{out}");
-    assert_eq!(row(&w, &next).unwrap().state, "failure");
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(row(&w, &next).unwrap().state, "success");
+    let shadowed = events(&w, "check-host-shadowed");
+    assert_eq!(shadowed.len(), 1, "{shadowed:?}");
+    assert_eq!(shadowed[0].str("tag"), Some("linux"));
 }
 
 #[test]
@@ -396,9 +416,113 @@ fn a_69_on_every_tag_is_one_owner_card_for_the_list() {
     assert!(down[0].str("why").unwrap().contains("boats lack xcode"), "{down:?}");
 }
 
+const PR_BODY_GAP: &str =
+    "[ \"$RUNNERS_MACHINE\" != air ] || { echo 'the PR body: No such file or directory'; exit 1; }";
+
+fn promote_after(w: &World, heads: u64) {
+    let cfg = std::fs::read_to_string(&w.c.config).unwrap();
+    let on = cfg.replacen("[limits]\n", &format!("[limits]\ncheck_promote_heads = {heads}\n"), 1);
+    std::fs::write(&w.c.config, on).unwrap();
+}
+
+fn host_line(w: &World, r: &Host) -> String {
+    let (code, out) = run(&w.c, r, &["pipeline", "ls", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    out.lines()
+        .find(|l| l.starts_with("check host macos"))
+        .unwrap_or_else(|| panic!("no check host line: {out}"))
+        .to_string()
+}
+
+fn no_fix_round(w: &World, r: &Host) {
+    let pr = pr_json(w, r);
+    let cfg = Config::load(&w.c.config).unwrap();
+    let f = cfg.fleet("sendmeter").unwrap();
+    let rollup = drover::gh::required(&pr["statusCheckRollup"], &f.required_checks);
+    assert_eq!(drover::gh::ci(&rollup), "green", "{pr}");
+    no_fix_or_stuck(w, r);
+}
+
+#[test]
+fn a_shadow_host_red_never_reddens_the_pr_and_the_mini_decides() {
+    let w = world("checks-away-shadow-red", AWAY);
+    let stub = Stub::new(&w, "ran", "ran");
+    let fake = Fake::default();
+    let r = stub.host(&fake);
+    let head = opened(&w, &r, (PR_BODY_GAP, 0));
+    done_at(&w, &head);
+    let (code, out) = ran(&w, &r, &head);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(row(&w, &head).unwrap().state, "success");
+    let log = log_of(&w, &head);
+    assert!(log.contains("held: sh -c"), "the Mini ran it as the PR's result: {log}");
+    assert_eq!(
+        stub.calls().len(),
+        1,
+        "the air ran it beside, in shadow: {:?}",
+        stub.calls()
+    );
+    assert!(events(&w, "check-host-trusted").is_empty());
+    assert!(events(&w, "check-host-shadowed").is_empty(), "never trusted: no alert");
+    assert_eq!(host_line(&w, &r), "check host macos: shadow 0/10 (missed gates)");
+    no_fix_round(&w, &r);
+}
+
+#[test]
+fn a_trusted_host_red_where_the_mini_is_green_leaves_the_pr_green_and_goes_back_to_shadow() {
+    let w = world("checks-away-shadowed", AWAY);
+    promote_after(&w, 2);
+    let stub = Stub::new(&w, "ran", "ran");
+    let fake = Fake::default();
+    let r = stub.host(&fake);
+    green(&w, &r);
+    assert_eq!(host_line(&w, &r), "check host macos: shadow 1/2");
+    assert!(events(&w, "check-host-trusted").is_empty());
+    let second = push(&w, ("echo second", 0));
+    done_at(&w, &second);
+    let (code, out) = ran(&w, &r, &second);
+    assert_eq!(code, 0, "{out}");
+    let trusted = events(&w, "check-host-trusted");
+    assert_eq!(trusted.len(), 1, "{trusted:?}");
+    assert_eq!(
+        (trusted[0].str("tag"), trusted[0].val("heads")),
+        (Some("macos"), &json!(2))
+    );
+    assert_eq!(host_line(&w, &r), "check host macos: trusted");
+
+    let calls = stub.calls().len();
+    let gap = push(&w, (PR_BODY_GAP, 0));
+    done_at(&w, &gap);
+    let (code, out) = ran(&w, &r, &gap);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(row(&w, &gap).unwrap().state, "success");
+    assert_eq!(
+        stub.calls().len(),
+        calls + 1,
+        "the air ran it first: {:?}",
+        stub.calls()
+    );
+    let log = log_of(&w, &gap);
+    assert!(log.contains("held: sh -c"), "the Mini's rerun decides: {log}");
+    let shadowed = events(&w, "check-host-shadowed");
+    assert_eq!(shadowed.len(), 1, "{shadowed:?}");
+    assert_eq!(shadowed[0].str("tag"), Some("macos"));
+    assert_eq!(shadowed[0].str("part"), Some("gates"));
+    assert!(shadowed[0].is_push(), "{shadowed:?}");
+    assert!(
+        shadowed[0]
+            .str("tail")
+            .unwrap()
+            .contains("the PR body: No such file or directory"),
+        "{shadowed:?}"
+    );
+    assert_eq!(host_line(&w, &r), "check host macos: shadow 0/2 (shadowed for gates)");
+    no_fix_round(&w, &r);
+}
+
 #[test]
 fn a_gate_on_a_runners_machine_reads_the_same_pr_body_as_on_the_mini() {
-    let w = world("checks-away-body", AWAY);
+    let w = trusted("checks-away-body", AWAY);
     let seen = w.work.with_file_name("seen");
     std::fs::create_dir_all(&seen).unwrap();
     gatekeeper(&w, &seen);

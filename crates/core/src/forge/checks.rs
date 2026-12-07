@@ -234,7 +234,7 @@ impl<'a> Leg<'a> {
             waits: log.with_extension("waits"),
             status: log.with_extension("status"),
             heavy: crate::heavy::Heavy::at(cfg, f, None),
-            runners_wait: cfg.limits.runners_wait_minutes,
+            runners_wait: cfg.limits.hosts.runners_wait_minutes,
             limits: cfg.limits.clone(),
             kill: GateKill {
                 factor: f.gate_kill_factor.unwrap_or(cfg.limits.gate_kill.factor),
