@@ -33,7 +33,7 @@ fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
     let cfg = Config::kept(ctx).ok()?;
     let fleet = |p| at(r.path, p).and_then(|(f, n)| Some((cfg.fleet.get(f)?, n)));
     let b = if let Some((f, n)) = fleet("/screens/prs/") {
-        pr_sheet(&s.pr_sheet(ctx, f, n)?)
+        pr_sheet(&s.pr_sheet(ctx, f, n)?, f.repo_name())
     } else if let Some((f, n)) = fleet("/screens/designs/") {
         s.folder_sheet(ctx, f, n, r.q.get("sha")?, r.q.get("dir")?)?
     } else {
@@ -93,7 +93,7 @@ fn markdown(id: &str, body: &str) -> Vec<k::Block> {
     out
 }
 
-pub(super) fn issue_sheet(i: &IssueSheet, row: Option<k::Block>) -> k::Block {
+pub(super) fn issue_sheet(i: &IssueSheet, repo: &str, row: Option<k::Block>) -> k::Block {
     let mut head = vec![titled("state", "state").badge(label(
         i.state.to_lowercase(),
         if i.state == "OPEN" { Tone::Ok } else { Tone::Mute },
@@ -115,7 +115,7 @@ pub(super) fn issue_sheet(i: &IssueSheet, row: Option<k::Block>) -> k::Block {
     if let Some(k::Block::Sheet(m)) = row {
         blocks.extend(m.blocks);
     }
-    k::Modal::new(format!("#{} {}", i.issue, i.title).trim_end(), blocks)
+    k::Modal::new(format!("{repo}#{} {}", i.issue, i.title).trim_end(), blocks)
         .id(format!("issues-{}-{}", i.fleet, i.issue))
         .cancel("Done")
         .block()
@@ -353,7 +353,7 @@ fn status_blocks(statuses: &[PrStatus]) -> Vec<k::Block> {
     b
 }
 
-pub(super) fn pr_sheet(p: &PrSheet) -> k::Block {
+pub(super) fn pr_sheet(p: &PrSheet, repo: &str) -> k::Block {
     let head = vec![
         titled("state", "state").badge(label(p.state.to_lowercase(), Tone::Mute)),
         titled("branches", format!("{} ← {}", p.base, p.head)).subtitle(plain(format!("head {:.7}", p.sha))),
@@ -375,7 +375,7 @@ pub(super) fn pr_sheet(p: &PrSheet) -> k::Block {
         let rows = p.commits.iter().enumerate().map(row).collect();
         blocks.push(section("commits", "commits", vec![rows_list("commit-list", rows)]));
     }
-    k::Modal::new(format!("PR #{} {}", p.pr, p.title).trim_end(), blocks)
+    k::Modal::new(format!("{repo} PR #{} {}", p.pr, p.title).trim_end(), blocks)
         .id(format!("prs-{}-{}", p.fleet, p.pr))
         .cancel("Done")
         .block()

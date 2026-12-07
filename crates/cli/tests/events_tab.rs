@@ -268,3 +268,32 @@ fn an_open_ask_row_opens_its_choice_recommended_first_and_an_answered_one_offers
     assert!(!closed.to_string().contains("\"choice\""), "{closed}");
     assert!(closed.to_string().contains("answered · full"), "{closed}");
 }
+
+#[test]
+fn each_row_names_its_repo_so_two_fleets_with_the_same_issue_number_read_apart() {
+    let two = CONFIG.replace(
+        "[limits]",
+        "[fleet.ui]\nrepo = \"jirathip-dev/blocks\"\nlocal = \"/tmp/does-not-matter/blocks\"\nmerge_label = \"off\"\nintegration = \"staging\"\n\n[limits]",
+    );
+    let c = ctx(&tmpdir("events-repos"), &two);
+    for (ago, fleet) in [(200, "sendmeter"), (100, "ui")] {
+        let d = json!({"pr": "8", "into": "staging"});
+        append(&c.state, &Event::new(NOW - ago, fleet, Some(7), "merged", d)).unwrap();
+    }
+    let f = Fake::default();
+    let s = Server::new(&c, &f, Some("127.0.0.1:7777".into()));
+    pair(&s, &c, "Mozilla/5.0 (iPhone)", NOW);
+    let (status, v) = screen(&s, "GET", "/screens/events?kind=merge", "", "");
+    assert_eq!(status, 200, "{v}");
+    let rows: Vec<Value> = (v["blocks"].as_array().unwrap().iter())
+        .filter(|b| b["id"].as_str().is_some_and(|i| i.starts_with("ev-")))
+        .flat_map(|g| g["blocks"][0]["rows"].as_array().unwrap().clone())
+        .collect();
+    let named: Vec<(&Value, &Value)> = rows.iter().map(|r| (&r["title"], &r["subtitle"])).collect();
+    let merged = json!("merged into staging · PR #8");
+    assert_eq!(
+        named,
+        vec![(&merged, &json!("blocks#7")), (&merged, &json!("sendmeter#7"))],
+        "{rows:?}"
+    );
+}

@@ -124,11 +124,15 @@ fn events_screen(ctx: &Ctx, q: &Q) -> k::Block {
         let mut r = titled(format!("e-{}", e.seq), e.text.as_str())
             .value(since(e.ts))
             .figure(fig);
-        if let Some(t) = e.issue.and_then(|n| crate::gh::cached_title(ctx, &e.fleet, n)) {
-            r = r.subtitle(plain(t));
+        let repo = repos.get(&e.fleet);
+        let named = e
+            .issue
+            .map(|n| format!("{}#{n}", repo.map_or(e.fleet.as_str(), |f| f.repo_name())));
+        if let Some(n) = &named {
+            let t = e.issue.and_then(|i| crate::gh::cached_title(ctx, &e.fleet, i));
+            r = r.subtitle(plain(t.map_or_else(|| n.clone(), |t| format!("{n} {t}"))));
         }
         let s = |k: &str| e.data.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
-        let repo = repos.get(&e.fleet);
         r.tap = match (s("agent").filter(|_| k == "lane").or(s("thread")), e.pr.zip(repo)) {
             (Some(t), _) => Some(thread(t)),
             (_, Some((pr, fc))) => Some(super::tap(&crate::links::pr(fc, pr))),
@@ -138,7 +142,13 @@ fn events_screen(ctx: &Ctx, q: &Q) -> k::Block {
             (e.kind == "needs-decision").then(|| asks.get_or_insert_with(|| working(&ctx.state).unwrap_or_default()));
         if let Some((log, i)) = log.and_then(|l| Some((&**l, l.binary_search_by_key(&e.seq, |x| x.seq).ok()?))) {
             match log.get(i).and_then(|x| ask_outcome(log, x)) {
-                Some(o) => r = r.subtitle(plain(o)),
+                Some(o) => {
+                    let o = match &named {
+                        Some(n) => format!("{n} · {o}"),
+                        None => o,
+                    };
+                    r = r.subtitle(plain(o));
+                }
                 None => r = r.tap(sheet(format!("/screens/ask?seq={}", e.seq))),
             }
         }
