@@ -143,8 +143,23 @@ machine, and the main host runs it only when runners sends it back (`docs/config
 own `.runners/needs.toml` refused) is red; a `69` (a need no machine meets) is one `checks-down` card and an infra
 try; a `76` (lost) is an infra try. Away, a part holds no heavy slot of the main host; there it runs `runners run
 --local` in one. The ssh path to another drover host is gone: a step's `needs` pick the main host or wait (or skip,
-`optional`). On the main host a step builds in `<cache>/<fleet>/slot-<n>` (`DROVER_CACHE`, `CARGO_TARGET_DIR`), the
-lowest slot no running step holds; housekeeping drops the old per-pipeline lockfile keys.
+`optional`).
+
+#2504: a run that builds on the main host (a `heavy` part not sent away) holds one slot from its first part to its
+last: `<cache>/<fleet>/slot-<n>/co`, a working copy of the forge with its build folder inside (`co/target`), no
+variable naming a build folder. It takes the free slot its line (the PR's branch) used last, else the one used most
+recently, else a new one while the fleet has fewer than `check_slots` (3); with none free, or under `min_free_gb`, the
+run stays `queued`, never an infra try. Git moves the slot to the run's tree (`checkout --force --detach`), then
+everything the last run left goes but cargo's profile folders. A new slot is cloned copy-on-write from the newest
+idle one, its sources then made newer than the clone. A step's log says it under its first line: `# drover slot <n>:
+warm from <line> at <sha>`, `new, cloned from slot <m>`, `new, empty` or `cold (<why>)`. A red part on a warm slot
+whose log has a cache sign (rustc's "can't find crate" family, an internal compiler error, an sccache error) is no
+red: the slot is deleted (`slot-dropped`) and the run queued again cold, an empty new slot with `RUSTC_WRAPPER` empty;
+red there is the tree's own. A timeout in a slot's first run never counts toward "timed out twice". `forge rerun` and
+`pipeline rerun` start cold. A run with a `secrets` or `approve` part (a release), with no `heavy` part, or whose parts
+all run away takes no slot: a checkout of its own, made and removed by the run; a release's builds with
+`RUSTC_WRAPPER` empty, from its sources alone. Housekeeping deletes an idle slot made over
+`pipeline_cache_max_age_days` (14) ago, and the old per-pipeline keys and build-folder slots (no `co/`).
 
 ### Secrets
 

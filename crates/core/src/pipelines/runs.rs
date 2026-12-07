@@ -9,7 +9,7 @@ pub(crate) const ACTIVE: [&str; 4] = ["queued", "running", "waiting-approval", "
 
 const RUN: &str =
     "id, fleet, pipeline, trig, sha, at_ref, state, queued_at, started_at, finished_at, host, pid, attempt, \
-    resolved, why, tree, spec_id, infra, base, ord";
+    resolved, why, tree, spec_id, infra, base, ord, cold";
 const STEP: &str =
     "run_id, idx, name, state, exit_code, log_path, kept_dir, started_at, finished_at, approved, card, spec, timeouts, reused_from";
 
@@ -39,6 +39,8 @@ pub struct Run {
     pub base: String,
     /// `chain` (a pipeline file: reused whole or not at all) or `set` (each part on its own).
     pub ord: String,
+    /// Its next start is cold: a rerun, or the retry after a suspect slot was dropped.
+    pub cold: bool,
 }
 
 /// One step of a run: its state, exit code, log, kept-files folder and, while it waits, its run card.
@@ -90,6 +92,7 @@ fn run_row(r: &rusqlite::Row) -> rusqlite::Result<Run> {
         infra: r.get(17)?,
         base: r.get(18)?,
         ord: r.get(19)?,
+        cold: r.get(20)?,
     })
 }
 
@@ -510,7 +513,7 @@ pub fn rerun(ctx: &Ctx, id: u64) -> Result<bool> {
     db(ctx, |c| {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let q = "UPDATE pipeline_runs SET state = 'queued', queued_at = ?2, started_at = NULL, finished_at = NULL, \
-            host = NULL, pid = 0, attempt = attempt + 1, resolved = 0, why = '', base = '', infra = 0 \
+            host = NULL, pid = 0, attempt = attempt + 1, resolved = 0, why = '', base = '', infra = 0, cold = 1 \
             WHERE id = ?1";
         let n = tx.execute(q, params![id, ctx.now])?;
         tx.execute("DELETE FROM pipeline_steps WHERE run_id = ?1", [id])?;
@@ -536,6 +539,13 @@ pub fn infra(ctx: &Ctx, run: &Run, (host, pid): (&str, u32), why: &str, tries: u
         let held: String = tx.query_row("SELECT state FROM pipeline_runs WHERE id = ?1", [run.id], |r| r.get(0))?;
         tx.commit()?;
         Ok(Some(held == "held"))
+    })
+}
+
+pub(crate) fn set_cold(ctx: &Ctx, id: u64) -> Result<()> {
+    db(ctx, |c| {
+        Ok(c.execute("UPDATE pipeline_runs SET cold = 1 WHERE id = ?1", [id])
+            .map(drop)?)
     })
 }
 

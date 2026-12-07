@@ -543,3 +543,20 @@ pattern = "runs::start("
 paths = ["crates/*/src/**"]
 except = ["crates/core/src/pipelines/mod.rs"]
 reason = "#2458: a run outside the queue is pipelines::run_now's alone (a merge's premerge in its stack); any other run is queued and claimed"
+
+[[ban]]
+pattern = "-cR"
+paths = ["crates/*/src/**"]
+except = ["crates/core/src/warm.rs", "crates/core/src/spawn.rs", "crates/core/src/roots.rs"]
+reason = "#2337: one function clones a build folder and then makes every source newer than it; any other clone can hand a checkout another tree's build (spawn.rs and roots.rs go with slice 3)"
+
+[[ban]]
+pattern = "CARGO_TARGET_DIR"
+paths = ["crates/core/src/pipelines/**", "crates/core/src/forge/**"]
+reason = "#2337: a CI part builds in its working copy's own target; a build folder apart from its checkout is read by the next checkout"
+
+[[ban]]
+pattern = "\"clean\""
+paths = ["crates/core/src/pipelines/**", "crates/core/src/forge/**", "crates/core/src/warm.rs", "crates/core/src/spawn.rs"]
+except = ["crates/core/src/pipelines/checkout.rs", "crates/core/src/forge/git.rs"]
+reason = "#2337: only pipelines::checkout moves a slot to a tree and removes what the last run left"

@@ -92,10 +92,8 @@ impl Runner for Host<'_> {
             .collect();
         let args = args.as_slice();
         self.fake.calls.borrow_mut().push(format!("sh {}", args.join(" ")));
-        if args.iter().any(|a| a.contains("# drover cache")) {
-            if let Some(f) = self.during.lock().unwrap().take() {
-                f();
-            }
+        if let Some(f) = self.during.lock().unwrap().take() {
+            f();
         }
         self.limits.lock().unwrap().push(limit);
         if self.hang {
@@ -338,7 +336,7 @@ fn a_passed_done_queues_one_check_for_its_head() {
 }
 
 #[test]
-fn drive_runs_the_check_in_a_scratch_checkout_once_and_stores_success() {
+fn drive_runs_the_check_in_a_slot_once_and_stores_success_and_the_next_push_finds_it_warm() {
     let w = world("checks-run", "");
     let fake = Fake::default();
     let r = Host::new(&fake);
@@ -361,19 +359,7 @@ fn drive_runs_the_check_in_a_scratch_checkout_once_and_stores_success() {
     assert_eq!(c.state, "success");
     assert_eq!(c.pid, std::process::id());
     assert!(c.finished_at.is_some());
-    let log = std::fs::read_to_string(&c.log_path).unwrap();
-    assert!(log.contains("held: sh -c"), "under drover hold: {log}");
-    assert!(log.contains("all gates green"), "{log}");
-    let at = log.lines().find(|l| l.starts_with("in ")).unwrap();
-    let id = runs::at(&w.c, "sendmeter", CHECK, &head).unwrap().unwrap().id;
-    let own = format!("check-sendmeter-{id}-0-{}", std::process::id());
-    assert!(at.contains(&own), "a scratch checkout: {at}");
-    let work = w.work.canonicalize().unwrap();
-    assert!(
-        !at.contains(&work.to_string_lossy().to_string()),
-        "never the lane's worktree: {at}"
-    );
-    assert!(!w.c.state.with_file_name(&own).exists(), "scratch removed");
+    ran_in_a_new_slot(&w, &c.log_path);
 
     let pr = pr_json(&w, &r);
     let run0 = &pr["statusCheckRollup"][0];
@@ -390,13 +376,40 @@ fn drive_runs_the_check_in_a_scratch_checkout_once_and_stores_success() {
     assert!(!checks::queue(&w.c, "sendmeter", &head).unwrap());
     assert_eq!(all(&w).len(), 1);
 
-    let next = push(&w, ("echo second", 0));
-    done_at(&w, &next);
-    let (code, out) = ran(&w, &r, &next);
-    assert_eq!(code, 0, "{out}");
-    assert_eq!(row(&w, &next).unwrap().state, "success");
-    assert_eq!(all(&w).len(), 2, "a new push is a new head, a new row");
+    second_push_finds_it_warm(&w, &r, &head);
     assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
+}
+
+fn ran_in_a_new_slot(w: &World, log_path: &str) {
+    let log = std::fs::read_to_string(log_path).unwrap();
+    assert!(log.contains("held: sh -c"), "under drover hold: {log}");
+    assert!(log.contains("all gates green"), "{log}");
+    let at = log.lines().find(|l| l.starts_with("in ")).unwrap();
+    assert!(at.ends_with("sendmeter/slot-0/co"), "a slot's working copy: {at}");
+    assert!(log.contains("# drover slot 0: new, empty"), "{log}");
+    let work = w.work.canonicalize().unwrap();
+    assert!(
+        !at.contains(&work.to_string_lossy().to_string()),
+        "never the lane's worktree: {at}"
+    );
+    let slot = drover::pipelines::cache_root(&w.c).join("sendmeter/slot-0");
+    assert!(slot.join("co/.git").exists(), "the slot stays for the next run");
+}
+
+fn second_push_finds_it_warm(w: &World, r: &Host, head: &str) {
+    let next = push(w, ("echo second", 0));
+    done_at(w, &next);
+    let (code, out) = ran(w, r, &next);
+    assert_eq!(code, 0, "{out}");
+    let c = row(w, &next).unwrap();
+    assert_eq!(c.state, "success");
+    let log = std::fs::read_to_string(&c.log_path).unwrap();
+    assert!(
+        log.contains(&format!("# drover slot 0: warm from issue-2300 at {head:.7}")),
+        "the PR's second push finds its own slot: {log}"
+    );
+    assert!(log.contains("second"), "{log}");
+    assert_eq!(all(w).len(), 2, "a new push is a new head, a new row");
 }
 
 #[test]
@@ -616,20 +629,12 @@ fn a_live_runner_adopted_late_in_a_slow_pass_is_never_taken_for_gone() {
 }
 
 #[test]
-fn a_rerun_while_its_runner_works_never_removes_that_runners_checkout() {
+fn a_rerun_while_its_runner_works_never_takes_that_runners_slot() {
     let w = world("checks-two-runners", "");
-    let fake = Fake::default().reply("kill -0 777", "");
+    let fake = Fake::default().reply("kill -0", "");
     let second = Host::new(&fake);
     let head = opened(&w, &second, ("echo gates ran", 0));
     assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
-    let id = runs::at(&w.c, "sendmeter", CHECK, &head).unwrap().unwrap().id;
-    let (orphan, live) = (
-        format!("check-sendmeter-{id}-0-999999"),
-        format!("check-sendmeter-{id}-0-777"),
-    );
-    for d in [&orphan, &live] {
-        std::fs::create_dir_all(w.c.state.with_file_name(d).join("src")).unwrap();
-    }
     let r = Host::new(&fake);
     r.rerun_during(&w.c, &second, head.clone());
     let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
@@ -639,27 +644,22 @@ fn a_rerun_while_its_runner_works_never_removes_that_runners_checkout() {
         "the first runner's checkout stood through the second's start and end: {out}"
     );
     assert_eq!(row(&w, &head).unwrap().state, "success");
-    let left: Vec<_> = std::fs::read_dir(w.c.state.parent().unwrap())
-        .unwrap()
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.starts_with("check-"))
-        .collect();
-    assert_eq!(
-        left,
-        [live],
-        "each runner removed its own and the dead runner's, never pid 777's"
+    let log = std::fs::read_to_string(row(&w, &head).unwrap().log_path).unwrap();
+    let ats: Vec<&str> = log.lines().filter(|l| l.starts_with("in ")).collect();
+    assert_eq!(ats.len(), 2, "{log}");
+    assert!(
+        ats[0].ends_with("slot-1/co") && ats[1].ends_with("slot-0/co"),
+        "the rerun took a slot of its own: {log}"
     );
 }
 
 #[test]
-fn two_checks_of_one_head_at_once_each_run_in_their_own_complete_checkout() {
+fn two_checks_of_one_head_at_once_each_run_in_their_own_complete_slot() {
     let w = world("checks-two-at-once", "");
     let fake = Fake::default().reply("kill -0", "");
     let second = Host::new(&fake);
     let head = opened(&w, &second, ("git rev-parse HEAD; cat meter.txt", 0));
     assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
-    let id = runs::at(&w.c, "sendmeter", CHECK, &head).unwrap().unwrap().id;
     let r = Host::new(&fake);
     r.rerun_during(&w.c, &second, head.clone());
     let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
@@ -668,10 +668,9 @@ fn two_checks_of_one_head_at_once_each_run_in_their_own_complete_checkout() {
     let lines: Vec<&str> = log.lines().collect();
     let ins: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].starts_with("in ")).collect();
     assert_eq!(ins.len(), 2, "both runners ran the step: {log}");
-    let pid = std::process::id();
-    for (i, attempt) in ins.iter().zip([1, 0]) {
-        let own = format!("check-sendmeter-{id}-{attempt}-{pid}");
-        assert!(lines[*i].ends_with(&own), "its own checkout {own}: {log}");
+    for (i, n) in ins.iter().zip([1, 0]) {
+        let own = format!("sendmeter/slot-{n}/co");
+        assert!(lines[*i].ends_with(&own), "its own slot {own}: {log}");
         assert_eq!(lines[i + 1], head, "a checkout of its head: {log}");
         assert_eq!(lines[i + 2], "one", "the head's files: {log}");
     }
@@ -684,9 +683,7 @@ fn a_checkout_removed_under_its_step_is_run_again_never_a_failure() {
     let r = Host::new(&fake);
     let head = opened(&w, &r, ("echo gates ran", 0));
     assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
-    let id = runs::at(&w.c, "sendmeter", CHECK, &head).unwrap().unwrap().id;
-    let own = format!("check-sendmeter-{id}-0-{}", std::process::id());
-    let gone = w.c.state.with_file_name(&own);
+    let gone = drover::pipelines::cache_root(&w.c).join("sendmeter/slot-0/co");
     *r.during.lock().unwrap() = Some(Box::new(move || std::fs::remove_dir_all(&gone).unwrap()));
     let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
     assert_eq!(code, 0, "{out}");
@@ -697,45 +694,6 @@ fn a_checkout_removed_under_its_step_is_run_again_never_a_failure() {
     let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
     assert_eq!(code, 0, "{out}");
     assert_eq!(row(&w, &head).unwrap().state, "success", "{out}");
-}
-
-#[test]
-fn a_check_past_its_limit_runs_again_and_a_second_timeout_is_red_timed_out_twice() {
-    let w = world("checks-timeout", "");
-    let fake = Fake::default();
-    let mut r = Host::new(&fake);
-    let head = opened(&w, &r, ("sleep 600", 0));
-    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
-    r.hang = true;
-    let (code, out) = ran(&w, &r, &head);
-    assert_eq!(code, 0, "{out}");
-    assert!(
-        out.contains("queued again, an infra try (timed out after 120 min under step gates)"),
-        "{out}"
-    );
-    infra_only(&w, &r, &head, 1);
-    let limits = r.limits.lock().unwrap().clone();
-    assert_eq!(
-        limits,
-        [Duration::from_hours(2)],
-        "gate_check cap + the heavy slot wait"
-    );
-
-    let (code, out) = ran(&w, &r, &head);
-    assert_eq!(code, 1, "{out}");
-    let c = row(&w, &head).unwrap();
-    assert_eq!(c.state, "failure");
-    assert!(std::fs::read_to_string(&c.log_path)
-        .unwrap()
-        .contains("failure (timed out after 120 min: timed out twice)"));
-    let pr = pr_json(&w, &r);
-    assert_eq!(pr["statusCheckRollup"][0]["conclusion"], "FAILURE");
-    let cfg = Config::load(&w.c.config).unwrap();
-    let f = cfg.fleet("sendmeter").unwrap();
-    assert_eq!(
-        drover::gh::ci(&drover::gh::required(&pr["statusCheckRollup"], &f.required_checks)),
-        "failed"
-    );
 }
 
 fn infra_only(w: &World, r: &Host, head: &str, tries: u32) {
@@ -750,6 +708,68 @@ fn infra_only(w: &World, r: &Host, head: &str, tries: u32) {
     assert_eq!(drover::gh::ci(&rollup), "pending", "{rollup}");
 }
 
+fn timed_out_twice(w: &World, r: &Host, head: &str) {
+    let (code, out) = ran(w, r, head);
+    assert_eq!(code, 1, "{out}");
+    let c = row(w, head).unwrap();
+    assert_eq!(c.state, "failure");
+    assert!(std::fs::read_to_string(&c.log_path)
+        .unwrap()
+        .contains("failure (timed out after 120 min: timed out twice)"));
+    let pr = pr_json(w, r);
+    assert_eq!(pr["statusCheckRollup"][0]["conclusion"], "FAILURE");
+    let cfg = Config::load(&w.c.config).unwrap();
+    let f = cfg.fleet("sendmeter").unwrap();
+    assert_eq!(
+        drover::gh::ci(&drover::gh::required(&pr["statusCheckRollup"], &f.required_checks)),
+        "failed"
+    );
+}
+
+fn timed_out_once(w: &World, r: &Host, head: &str, tries: u32) {
+    let (code, out) = ran(w, r, head);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("queued again, an infra try (timed out after 120 min under step gates)"),
+        "{out}"
+    );
+    infra_only(w, r, head, tries);
+}
+
+#[test]
+fn a_timeout_then_a_second_in_a_slots_first_run_is_not_timed_out_twice() {
+    let w = world("checks-timeout", "");
+    let fake = Fake::default();
+    let mut r = Host::new(&fake);
+    let head = opened(&w, &r, ("sleep 600", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    r.hang = true;
+    timed_out_once(&w, &r, &head, 1);
+    let limits = r.limits.lock().unwrap().clone();
+    assert_eq!(
+        limits,
+        [Duration::from_hours(2)],
+        "gate_check cap + the heavy slot wait"
+    );
+    timed_out_once(&w, &r, &head, 2);
+    timed_out_twice(&w, &r, &head);
+}
+
+#[test]
+fn a_timeout_then_a_second_in_an_older_slot_is_red_timed_out_twice() {
+    let w = world("checks-timeout-old", "");
+    let fake = Fake::default();
+    let mut r = Host::new(&fake);
+    let green = opened(&w, &r, ("echo green", 0));
+    assert!(checks::queue(&w.c, "sendmeter", &green).unwrap());
+    assert_eq!(ran(&w, &r, &green).0, 0);
+    let head = push(&w, ("sleep 600", 0));
+    done_at(&w, &head);
+    r.hang = true;
+    timed_out_once(&w, &r, &head, 1);
+    timed_out_twice(&w, &r, &head);
+}
+
 #[test]
 fn a_checkout_that_cannot_be_made_is_an_infra_try_and_a_stale_lock_takes_a_fresh_folder() {
     let w = world("checks-no-checkout", "");
@@ -761,7 +781,7 @@ fn a_checkout_that_cannot_be_made_is_an_infra_try_and_a_stale_lock_takes_a_fresh
     let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
     assert_eq!(code, 0, "{out}");
     assert!(
-        out.contains("queued again, an infra try (checkout of") && out.contains("index.lock': File exists"),
+        out.contains("queued again, an infra try (slot-0: checkout of") && out.contains("index.lock': File exists"),
         "{out}"
     );
     infra_only(&w, &r, &head, 1);

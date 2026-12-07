@@ -125,6 +125,7 @@ flowchart TD
     d3 -.- k_respawn_window_minutes(["respawn_window_minutes = 60"])
     other -.- k_cpu_window_minutes(["cpu_window_minutes = 5"])
     other -.- k_overload_minutes(["overload_minutes = 10"])
+    other -.- k_pipeline_cache_max_age_days(["pipeline_cache_max_age_days = 14"])
     other -.- k_thread_resend_minutes(["thread_resend_minutes = 5"])
     other -.- k_transcript_days(["transcript_days = 30"])
     other -.- k_result_max_age_days(["result_max_age_days = 14"])

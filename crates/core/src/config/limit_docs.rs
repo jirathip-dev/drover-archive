@@ -43,7 +43,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "swapout_rate",
         "pages swapped out per 2 s sample that count as swapping: spawn refuses HOST_BUSY at memory pressure warn only over it (critical always); `[hosts.<n>]` may set its own",
     ),
-    ("min_free_gb", "spawn refuses DISK_LOW under this many GB free on `/`"),
+    ("min_free_gb", "spawn refuses DISK_LOW under this many GB free on `/`, and a queued pipeline or check run waits"),
     (
         "worktree_budget_gb",
         "over this many GB of worktrees drive frees build folders, then spawn refuses DISK_BUDGET",
@@ -54,11 +54,19 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "pipeline_cache_gb",
-        "over this many GB of local-forge pipeline caches (`<cache>/<fleet>/slot-<n>`, one per step running at once) housekeeping (and `clean --yes`) trims the least recently used slots; the old per-pipeline keys always go, each fleet keeps its newest slot and a running step's slot stays; drive's pipeline runs trim it too, before and after each run",
+        "over this many GB of local-forge pipeline slots (`<cache>/<fleet>/slot-<n>`, a working copy with its build folder, one per run building at once) housekeeping (and `clean --yes`) trims the least recently used slots; the old per-pipeline keys and build-folder slots always go, each fleet keeps its newest slot and a running run's slot stays; drive's pipeline runs trim it too, before and after each run",
     ),
     (
         "pipeline_cache_idle_days",
-        "a pipeline cache slot unused this many days is removed whatever the cache's total, its fleet's newest included; a running step's slot stays",
+        "a pipeline cache slot unused this many days is removed whatever the cache's total, its fleet's newest included; a running run's slot stays",
+    ),
+    (
+        "pipeline_cache_max_age_days",
+        "a pipeline cache slot made longer ago than this many days is removed when idle, logged `slot-dropped`; the next run there starts from a clone or empty",
+    ),
+    (
+        "check_slots",
+        "a fleet's warm working copies for its local-forge check and pipeline runs on one host; a run building here beyond them waits in `queued`, never an infra try (a fleet may set its own)",
     ),
     (
         "pipeline_keep_runs",

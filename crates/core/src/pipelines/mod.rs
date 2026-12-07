@@ -30,7 +30,7 @@ pub fn home(f: &Fleet) -> Option<PathBuf> {
     f.forge_dir().filter(|d| d.exists())
 }
 
-/// This host's build caches: `<cache>/<fleet>/slot-<n>`, one step at a time in each.
+/// This host's check slots: `<cache>/<fleet>/slot-<n>`, a working copy each, one run at a time in each.
 pub fn cache_root(ctx: &Ctx) -> PathBuf {
     ctx.state.with_file_name("pipelines").join("cache")
 }

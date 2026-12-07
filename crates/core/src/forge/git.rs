@@ -531,6 +531,28 @@ pub(crate) fn worktree_remove(r: &dyn Runner, repo: &Path, at: &Path) -> Result<
     .map(drop)
 }
 
+pub(crate) fn checkout_detached(r: &dyn Runner, dir: &Path, sha: &str) -> Result<(), GitError> {
+    call_in(r, "refresh", dir, &["update-index", "-q", "--refresh"])?;
+    ok_in(r, "checkout", dir, &["checkout", "-q", "--force", "--detach", sha]).map(drop)
+}
+
+pub(crate) fn clean(r: &dyn Runner, dir: &Path, spare: &[String]) -> Result<(), GitError> {
+    let mut a = vec!["clean", "-q", "-ffdx"];
+    for p in spare {
+        a.extend(["-e", p.as_str()]);
+    }
+    ok_in(r, "clean", dir, &a).map(drop)
+}
+
+pub(crate) fn dirty(r: &dyn Runner, dir: &Path) -> bool {
+    ok_in(r, "dirty", dir, &["status", "--porcelain", "--untracked-files=no"]).map_or(true, |s| !s.trim().is_empty())
+}
+
+pub(crate) fn tracked(r: &dyn Runner, dir: &Path) -> Result<Vec<String>, GitError> {
+    let out = ok_in(r, "ls-files", dir, &["ls-files", "-z"])?;
+    Ok(out.split('\0').filter(|l| !l.is_empty()).map(String::from).collect())
+}
+
 pub(crate) fn worktree_prune(r: &dyn Runner, repo: &Path) -> Result<(), GitError> {
     ok_in(r, "worktree-prune", repo, &["worktree", "prune"]).map(drop)
 }

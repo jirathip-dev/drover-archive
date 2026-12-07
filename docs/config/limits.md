@@ -16,11 +16,13 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `cpu_window_minutes` | `5` | every CPU idle reading (admission, `hosts refresh`, `top`, doctor, serve, `check`) is the host's CPU ticks over this many minutes, from snapshots kept one a minute beside the state |
 | `overload_minutes` | `10` | CPU idle under `min_cpu_idle` this long alerts `host-overloaded` once, with the 5 busiest processes |
 | `swapout_rate` | `2000.0` | pages swapped out per 2 s sample that count as swapping: spawn refuses HOST_BUSY at memory pressure warn only over it (critical always); `[hosts.<n>]` may set its own |
-| `min_free_gb` | `10.0` | spawn refuses DISK_LOW under this many GB free on `/` |
+| `min_free_gb` | `10.0` | spawn refuses DISK_LOW under this many GB free on `/`, and a queued pipeline or check run waits |
 | `worktree_budget_gb` | `25.0` | over this many GB of worktrees drive frees build folders, then spawn refuses DISK_BUDGET |
 | `build_budget_gb` | `20.0` | over this many GB of lane build folders drive trims their unlocked profiles |
-| `pipeline_cache_gb` | `20.0` | over this many GB of local-forge pipeline caches (`<cache>/<fleet>/slot-<n>`, one per step running at once) housekeeping (and `clean --yes`) trims the least recently used slots; the old per-pipeline keys always go, each fleet keeps its newest slot and a running step's slot stays; drive's pipeline runs trim it too, before and after each run |
-| `pipeline_cache_idle_days` | `7` | a pipeline cache slot unused this many days is removed whatever the cache's total, its fleet's newest included; a running step's slot stays |
+| `pipeline_cache_gb` | `20.0` | over this many GB of local-forge pipeline slots (`<cache>/<fleet>/slot-<n>`, a working copy with its build folder, one per run building at once) housekeeping (and `clean --yes`) trims the least recently used slots; the old per-pipeline keys and build-folder slots always go, each fleet keeps its newest slot and a running run's slot stays; drive's pipeline runs trim it too, before and after each run |
+| `pipeline_cache_idle_days` | `7` | a pipeline cache slot unused this many days is removed whatever the cache's total, its fleet's newest included; a running run's slot stays |
+| `pipeline_cache_max_age_days` | `14` | a pipeline cache slot made longer ago than this many days is removed when idle, logged `slot-dropped`; the next run there starts from a clone or empty |
+| `check_slots` | `3` | a fleet's warm working copies for its local-forge check and pipeline runs on one host; a run building here beyond them waits in `queued`, never an infra try (a fleet may set its own) |
 | `pipeline_keep_runs` | `3` | housekeeping (and `clean --yes`) removes pipeline runs' kept files past each fleet/pipeline's newest this many finished runs; running and queued runs keep theirs, logs always stay |
 | `pipeline_failed_keep_days` | `7` | a failed pipeline run's kept files stay this many days whatever `pipeline_keep_runs` is |
 | `sweep_remote` | `true` | the scratch sweep runs on every enabled remote host too |

@@ -105,6 +105,7 @@ pub mod usage;
 pub mod verify;
 pub mod view;
 pub mod waiting;
+pub mod warm;
 pub mod webhook;
 pub mod webpush;
 pub mod why;

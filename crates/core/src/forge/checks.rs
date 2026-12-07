@@ -324,18 +324,20 @@ pub(crate) fn gate(
     r: &dyn Runner,
     f: &Fleet,
     (run, s): (&Run, &StepRun),
-    dir: &Path,
+    co: &crate::pipelines::checkout::Checkout,
 ) -> Option<Result<(Exit, Where), String>> {
     if !s.spec.scoped {
         return None;
     }
+    let dir = co.dir.as_path();
     let log = Path::new(&s.log_path);
     let body = pr_at(ctx, r, f, &run.sha).map(|p| p.body).unwrap_or_default();
     let (id, budget) = (s.name.as_str(), s.spec.timeout.unwrap_or_default());
     note(log, &format!("# base {}", run.base));
     let leg = Leg::new(ctx, cfg, r, f, s, dir);
     let cmd = format!(
-        "GATEKEEPER_HEAD={}; export GATEKEEPER_HEAD; {}",
+        "{}GATEKEEPER_HEAD={}; export GATEKEEPER_HEAD; {}",
+        co.env(),
         run.sha,
         crate::gatekeeper::ci_line(id, &run.base, &body)
     );

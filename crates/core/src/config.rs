@@ -473,6 +473,7 @@ pub struct Fleet {
     pub gate_kill_factor: Option<u64>,
     pub gate_kill_min_secs: Option<u64>,
     pub gate_kill_max_secs: Option<u64>,
+    pub check_slots: Option<u32>,
     /// Replaces `[limits] deny_commands` (empty = off); `deny_commands_add` adds to whichever applies.
     pub deny_commands: Option<Vec<Deny>>,
     #[serde(default)]
@@ -852,6 +853,8 @@ pub struct Limits {
     pub build_budget_gb: f64,
     pub pipeline_cache_gb: f64,
     pub pipeline_cache_idle_days: u64,
+    pub pipeline_cache_max_age_days: u64,
+    pub check_slots: u32,
     pub pipeline_keep_runs: u32,
     pub pipeline_failed_keep_days: u64,
     pub sweep_remote: bool,
@@ -1009,6 +1012,12 @@ impl Deny {
 /// `orchestrator_change_minutes`' default; the frozen board's `CHANGE` window follows it.
 pub const ORCHESTRATOR_CHANGE_MINUTES: u64 = 30;
 
+fn default_forms() -> Vec<String> {
+    ["trailer", "stale-baseline", "docs-fresh", "migration-redate", "infra"]
+        .map(String::from)
+        .into()
+}
+
 fn default_deny() -> Vec<Deny> {
     toml::from_str::<toml::Table>(include_str!("../assets/deny_commands.toml"))
         .ok()
@@ -1036,6 +1045,8 @@ impl Default for Limits {
             build_budget_gb: 20.0,
             pipeline_cache_gb: 20.0,
             pipeline_cache_idle_days: 7,
+            pipeline_cache_max_age_days: 14,
+            check_slots: 3,
             pipeline_keep_runs: 3,
             pipeline_failed_keep_days: 7,
             sweep_remote: true,
@@ -1054,9 +1065,7 @@ impl Default for Limits {
             deny_commands: default_deny(),
             fast_secs: 60,
             slow_secs: 300,
-            form_categories: ["trailer", "stale-baseline", "docs-fresh", "migration-redate", "infra"]
-                .map(String::from)
-                .into(),
+            form_categories: default_forms(),
             form_rounds: 3,
             import_max_age_hours: 24,
             max_pushes_per_pass: 3,

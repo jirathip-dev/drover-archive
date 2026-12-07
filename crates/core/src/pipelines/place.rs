@@ -244,13 +244,19 @@ pub enum Infra {
     Timeout(String),
     Unmet(String),
     Lost(String),
+    Slot(String),
 }
 
 impl Infra {
     /// The reason, as the run's line and log say it.
     pub fn why(&self) -> &str {
         match self {
-            Infra::Checkout(w) | Infra::NoMachine(w) | Infra::Timeout(w) | Infra::Unmet(w) | Infra::Lost(w) => w,
+            Infra::Checkout(w)
+            | Infra::NoMachine(w)
+            | Infra::Timeout(w)
+            | Infra::Unmet(w)
+            | Infra::Lost(w)
+            | Infra::Slot(w) => w,
         }
     }
 }
