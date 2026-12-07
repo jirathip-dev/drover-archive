@@ -304,6 +304,34 @@ fn doctor_names_a_stale_commit_graph_and_its_fix_turns_the_row_green() {
 }
 
 #[test]
+fn doctor_names_the_split_replace_fix_for_a_stale_commit_graph_chain() {
+    let r = repos("heal-graph-split");
+    let _sh = FakeShed::attached(&r.c);
+    let tree = git(&r.local, &["rev-parse", "HEAD^{tree}"]);
+    let gone = git(&r.local, &["commit-tree", &tree, "-p", "HEAD", "-m", "gone"]);
+    git(&r.local, &["update-ref", "refs/heads/gone", &gone]);
+    git(&r.local, &["commit-graph", "write", "--reachable", "--split=no-merge"]);
+    let top = git(&r.local, &["commit-tree", &tree, "-p", &gone, "-m", "top"]);
+    git(&r.local, &["update-ref", "refs/heads/top", &top]);
+    git(&r.local, &["commit-graph", "write", "--reachable", "--split=no-merge"]);
+    let chain = r.local.join(".git/objects/info/commit-graphs/commit-graph-chain");
+    let layers = std::fs::read_to_string(&chain).unwrap();
+    assert!(layers.lines().count() > 1, "{layers}");
+    git(&r.local, &["update-ref", "-d", "refs/heads/top"]);
+    git(&r.local, &["update-ref", "-d", "refs/heads/gone"]);
+    loose(&r.local, &top);
+    loose(&r.local, &gone);
+    let line = clone_row(&r);
+    assert!(line.starts_with('✗'), "{line}");
+    assert!(line.contains("commit-graph"), "{line}");
+    let dir = r.local.display();
+    let fix = format!("git -C {dir} commit-graph write --reachable --split=replace");
+    assert!(line.ends_with(&fix), "{line}");
+    git(&r.local, &["commit-graph", "write", "--reachable", "--split=replace"]);
+    assert!(clone_row(&r).starts_with('✓'), "{}", clone_row(&r));
+}
+
+#[test]
 fn doctor_passes_a_clone_with_only_dangling_objects() {
     let r = repos("heal-dangling");
     let _sh = FakeShed::attached(&r.c);
@@ -517,4 +545,23 @@ fn premerge_twice_in_one_fleet_reuses_its_worktree() {
     );
     let list = git(&r.local, &["worktree", "list"]);
     assert_eq!(list.matches("premerge-sendmeter").count(), 1, "{list}");
+}
+
+#[test]
+fn doctor_flags_a_shallow_clone_and_its_unshallow_fetch_turns_the_row_green() {
+    let r = repos("heal-shallow");
+    let _sh = FakeShed::attached(&r.c);
+    commit(&r.d.join("seed"), "c.txt", "staging");
+    let url = format!("file://{}", r.d.join("origin.git").display());
+    git(&r.local, &["remote", "set-url", "origin", &url]);
+    assert!(clone_row(&r).starts_with('✓'), "{}", clone_row(&r));
+    git(&r.local, &["fetch", "-q", "--depth", "1", "origin", "staging"]);
+    assert_eq!(git(&r.local, &["rev-parse", "--is-shallow-repository"]), "true");
+    let line = clone_row(&r);
+    let dir = r.local.display();
+    assert!(line.starts_with('✗'), "{line}");
+    let fix = format!("git -C {dir} fetch --unshallow origin");
+    assert!(line.ends_with(&fix), "{line}");
+    git(&r.local, &["fetch", "-q", "--unshallow", "origin"]);
+    assert!(clone_row(&r).starts_with('✓'), "{}", clone_row(&r));
 }

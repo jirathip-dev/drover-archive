@@ -197,7 +197,8 @@ impl<'a> Seen<'a> {
     pub fn clock(&self, ep: &super::Episode) -> super::Clock {
         let (ev, sp) = (&self.events[..], ep.spawn.as_ref());
         let agent = sp.and_then(|e| e.str("agent"));
-        let frame = sp.and_then(|e| self.view.at(e.str("machine")).map(|h| h.heard.unwrap_or(h.since)));
+        let read = |m: Option<&str>| self.view.failing(m).is_none().then(|| self.view.at(m)).flatten();
+        let frame = sp.and_then(|e| read(e.str("machine")).map(|h| h.heard.unwrap_or(h.since)));
         let picked =
             |a: &str| (crate::events::of_kind(ev, &["limit-picked"]).into_iter()).rfind(|e| e.str("agent") == Some(a));
         super::Clock {
@@ -221,7 +222,7 @@ pub fn lane(view: &View, sp: Option<&Event>) -> (Lane, String) {
     let s = match all.seen(name, sp.str("machine")) {
         Listed::Here(s) => s,
         Listed::Absent => return (Lane::Gone, format!("{name} not in its host's last frame")),
-        Listed::Unreachable => return (Lane::Running, format!("{name}: no frame from its host yet")),
+        Listed::Unreachable => return (Lane::Running, format!("{name}: no readable listing from its host")),
     };
     let v = match s.life {
         Life::Exited { .. } => Lane::Exited,
@@ -305,19 +306,22 @@ pub fn verdict(events: &[Event], s: &IssueState, head: Option<&str>) -> (Verdict
             .or_else(|| e.str("head"))
             .is_some_and(|h| h.eq_ignore_ascii_case(head))
     };
-    let stage = |e: &Event| e.str("stage").is_none_or(|x| x == s.stage);
+    let built = s.lane.is_some() && s.lane.as_ref() != s.check_lane();
+    let stage = |e: &Event| built || e.str("stage").is_none_or(|x| x == s.stage);
     let mine = crate::events::of_issue(events, &s.fleet, s.issue);
-    let last = mine
-        .into_iter()
-        .rev()
+    let word = |e: &Event| match e.kind.as_str() {
+        "verdict" if stage(e) && e.str("verdict") == Some("PASS") => Some(Verdict::Pass),
+        "verdict" if stage(e) => Some(Verdict::Fail),
+        "verdict-refused" => Some(Verdict::Refused),
+        "verdict-seen" if matches!(e.str("first"), Some("PASS" | "FAIL")) => Some(Verdict::Written),
+        _ => None,
+    };
+    let words: Vec<(Verdict, &Event)> = (mine.into_iter().rev())
         .filter(|e| at(e))
-        .find_map(|e| match e.kind.as_str() {
-            "verdict" if stage(e) && e.str("verdict") == Some("PASS") => Some((Verdict::Pass, e)),
-            "verdict" if stage(e) => Some((Verdict::Fail, e)),
-            "verdict-refused" => Some((Verdict::Refused, e)),
-            "verdict-seen" if matches!(e.str("first"), Some("PASS" | "FAIL")) => Some((Verdict::Written, e)),
-            _ => None,
-        });
+        .filter_map(|e| Some((word(e)?, e)))
+        .collect();
+    let recorded = words.iter().find(|w| matches!(w.0, Verdict::Pass | Verdict::Fail));
+    let last = recorded.or(words.first()).copied();
     let short: String = head.chars().take(7).collect();
     last.map_or((Verdict::None, format!("nothing at {short}")), |(v, e)| {
         (
@@ -348,10 +352,17 @@ pub fn ask(events: &[Event], open: &[Event], s: &IssueState) -> (Ask, String) {
     }
 }
 
-/// What the build lane last said with `drover turn` this round.
+pub(crate) fn unanswered<'a>(mine: &[&Event], t: &'a Event) -> Option<&'a Event> {
+    let answered = mine.iter().any(|e| e.kind == "decision" && e.seq > t.seq);
+    (t.str("state") != Some("need-input") || !answered).then_some(t)
+}
+
+/// What the build lane last said with `drover turn` since the last verdict; a later `drover done --no-change` is its turn done.
 pub fn turn(events: &[Event], s: &IssueState) -> (Turn, String) {
-    let t = crate::waiting::turn(events, s);
-    let v = match t.and_then(|e| e.str("state")) {
+    let round = (crate::events::of_issue(events, &s.fleet, s.issue).into_iter()).rfind(|e| e.kind == "verdict");
+    let t = crate::waiting::turn(events, s).filter(|t| round.is_none_or(|v| t.seq > v.seq));
+    let fixed = crate::waiting::fix_done(events, &s.fleet, s.issue).filter(|d| t.is_none_or(|t| d.seq > t.seq));
+    let v = match fixed.map_or(t.and_then(|e| e.str("state")), |_| Some("done")) {
         Some("working") => Turn::Working,
         Some("done") => Turn::Done,
         Some("blocked") => Turn::Blocked,

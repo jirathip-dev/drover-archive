@@ -170,8 +170,8 @@ lane terminal call, on shed) and `gh` (cached GitHub reads).
 ## API types
 
 Every JSON shape the page reads or posts has one definition, in Rust: `crates/server/src/api.rs` (the lane chat,
-`/live`'s `ev`, API v1's reads (#269: the needs cards, Lanes, threads), the `/send`, `/answer`, `/act` and `/setup` bodies) and the core rows the
-board shows (`Event` for events and asks, `IssueState`, `Waiting`, `HostSeen`, `HostRow`). `ts-rs`, behind the server's
+API v1's reads (#269: the needs cards, Lanes, threads), the `send`, `menu`, `act` and `setup` bodies) and the core rows the
+board shows (`Event` for events and asks, `IssueState`, `Waiting`, `HostSeen`, `HostRow`, a row's landed `epic` and the queue's `epics`). `ts-rs`, behind the server's
 `ts` feature (never in the release build; CI checks `cargo tree -e normal`), turns them into `assets/types/api.d.ts`:
 `just types` writes it (`cargo test -p drover-server --features ts export_bindings`). The types follow serde's JSON:
 u64 is `number`, `Option<T>` is `field?: T | null`, `rename` and `flatten` as serde does them. CI regenerates the file

@@ -1,10 +1,12 @@
-use crate::config::Config;
-use crate::events::{fold, working};
+use crate::config::{Config, Fleet};
+use crate::events::{emit, fold, working, Event};
 use crate::runner::{ok, Runner};
 use crate::Ctx;
 use anyhow::Result;
+use serde_json::json;
 use std::collections::BTreeMap;
 use std::io::Write;
+use std::path::PathBuf;
 
 pub(crate) fn prune_all(
     (ctx, cfg, r): (&Ctx, &Config, &dyn Runner),
@@ -78,7 +80,7 @@ impl Walks {
     }
 }
 
-/// `wip prune`: origin's (a `local` forge's: its bare repo's) `wip/*` branches of `fleet`'s repo, each with the size it adds over the integration branch, its issue's state and whether it carries build output, after the counts per issue. Unless `dry`, deleted on origin (a branch delete: never a history rewrite or force-push): those of a merged or closed issue but its newest per role, and that one too if it carries build output. An open issue's are kept.
+/// `wip prune`: origin's (a `local` forge's: its bare repo's) `wip/*` branches of `fleet`'s repo, each with the size it adds over the integration branch, its issue's state and whether it carries build output, after the counts per issue. Unless `dry`, those of a merged or closed issue are bundled per issue to `~/backups/branches/<fleet>/<n>.bundle`, then deleted on origin (a branch delete: never a history rewrite or force-push). An open issue's are kept.
 pub fn prune(
     ctx: &Ctx,
     cfg: &Config,
@@ -88,65 +90,30 @@ pub fn prune(
     (dry, listed): (bool, bool),
 ) -> Result<()> {
     let (f, states) = (cfg.fleet(fleet)?, fold(&working(&ctx.state)?));
-    let forge = f.forge_dir();
-    let dir = forge.clone().unwrap_or_else(|| f.local_path());
-    let dir = dir.to_string_lossy().into_owned();
-    let git = |a: &[&str]| ok(r, "git", &[&["-C", &dir][..], a].concat());
-    let (integ, wips, strip) = if forge.is_some() {
-        (f.integration.clone(), "refs/heads/wip/", 2)
-    } else {
-        crate::clone::fetch(ctx, r, &f.local_path(), &["-q", "--prune", "origin", crate::clone::ALL])?;
-        (format!("origin/{}", f.integration), "refs/remotes/origin/wip/", 3)
-    };
-    let refs = git(&[
-        "for-each-ref",
-        &format!("--format=%(refname:lstrip={strip}) %(objectname)"),
-        wips,
-    ])?;
-    let (refs, mut walks): (Vec<(&str, &str)>, _) = (
-        refs.lines().filter_map(|l| l.split_once(' ')).collect(),
-        Walks::load(ctx, fleet),
-    );
-    let of = |b: &str| {
-        let mut w = b.split_once(&format!("{fleet}-"))?.1.split('-');
-        let role = w.next()?.to_string();
-        Some((w.next()?.parse::<u64>().ok()?, role))
-    };
-    let stamp = |b: &str| {
-        let w: Vec<&str> = b.split('-').collect();
-        let digits = |s: &str, n| s.len() == n && s.bytes().all(|c| c.is_ascii_digit());
-        w.windows(2)
-            .find(|p| matches!(p, [a, b] if digits(a, 8) && digits(b, 6)))
-            .map(|p| p.join("-"))
-    };
-    let mut newest: BTreeMap<(u64, String), (Option<String>, &str)> = BTreeMap::new();
-    for &(b, _) in &refs {
-        if let Some(k) = of(b) {
-            let e = newest.entry(k).or_insert((None, b));
-            if (stamp(b), b) >= (e.0.clone(), e.1) {
-                *e = (stamp(b), b);
-            }
-        }
-    }
+    let o = Origin::of(ctx, f, r, &[crate::clone::ALL])?;
+    let git = |a: &[&str]| o.git(a);
+    let (refs, mut walks) = (o.refs(&["wip/"])?, Walks::load(ctx, fleet));
     let mut rows = vec![];
     let mut counts: BTreeMap<Option<u64>, (usize, usize)> = BTreeMap::new();
-    for &(b, tip) in &refs {
-        let (size, has) = walks.of(&git, tip, &integ)?;
-        let k = of(b);
-        let n = k.as_ref().map(|k| k.0);
+    let mut gone_by: BTreeMap<u64, Vec<(&str, &str)>> = BTreeMap::new();
+    for (b, tip) in &refs {
+        let (size, has) = walks.of(&git, tip, &o.integ)?;
+        let n = issue_of(fleet, b);
         let st = n.and_then(|n| states.get(&(fleet.to_string(), n)));
-        let last = k.and_then(|k| newest.get(&k)).is_some_and(|e| e.1 == b);
-        let go = (has || !last) && st.is_some_and(crate::events::IssueState::done);
-        if go && !dry && forge.is_some() {
-            git(&["update-ref", "-d", &format!("refs/heads/{b}"), tip])?;
-        } else if go && !dry {
-            git(&["push", "origin", "--delete", b])?;
+        let go = st.is_some_and(crate::events::IssueState::done);
+        if let Some(n) = n.filter(|_| go) {
+            gone_by.entry(n).or_default().push((b, tip));
         }
         let c = counts.entry(n).or_default();
         (c.0, c.1) = (c.0 + 1, c.1 + usize::from(go));
         rows.push((b, size, n, st, has, go));
     }
     walks.save(ctx)?;
+    if !dry {
+        for (n, refs) in &gone_by {
+            o.drop_issue(ctx, (fleet, *n), refs)?;
+        }
+    }
     let gone = if dry { "would delete" } else { "deleted" };
     let (wips, dels) = counts.values().fold((0, 0), |a, c| (a.0 + c.0, a.1 + c.1));
     if !listed {
@@ -166,4 +133,133 @@ pub fn prune(
         writeln!(out, "{b} · {} MB · {issue}{has} · {what}", size >> 20)?;
     }
     Ok(())
+}
+
+struct Origin<'a> {
+    r: &'a dyn Runner,
+    dir: String,
+    forge: bool,
+    integ: String,
+}
+
+impl Origin<'_> {
+    fn of<'a>(ctx: &Ctx, f: &Fleet, r: &'a dyn Runner, fetch: &[&str]) -> Result<Origin<'a>> {
+        let forge = f.forge_dir();
+        let dir = forge.clone().unwrap_or_else(|| f.local_path());
+        let integ = if forge.is_some() {
+            f.integration.clone()
+        } else {
+            crate::clone::fetch(ctx, r, &dir, &[&["-q", "--prune", "origin"][..], fetch].concat())?;
+            format!("origin/{}", f.integration)
+        };
+        let dir = dir.to_string_lossy().into_owned();
+        Ok(Origin {
+            r,
+            dir,
+            forge: forge.is_some(),
+            integ,
+        })
+    }
+
+    fn git(&self, a: &[&str]) -> Result<String> {
+        ok(self.r, "git", &[&["-C", &self.dir][..], a].concat())
+    }
+
+    fn full(&self, b: &str) -> String {
+        let root = if self.forge {
+            "refs/heads/"
+        } else {
+            "refs/remotes/origin/"
+        };
+        format!("{root}{b}")
+    }
+
+    fn refs(&self, names: &[&str]) -> Result<Vec<(String, String)>> {
+        let strip = if self.forge { 2 } else { 3 };
+        let fmt = format!("--format=%(refname:lstrip={strip}) %(objectname)");
+        let full: Vec<String> = names.iter().map(|b| self.full(b)).collect();
+        let full: Vec<&str> = full.iter().map(String::as_str).collect();
+        let out = self.git(&[&["for-each-ref", &fmt][..], &full].concat())?;
+        let refs = out.lines().filter_map(|l| l.split_once(' '));
+        Ok(refs.map(|(b, t)| (b.to_string(), t.to_string())).collect())
+    }
+
+    fn delete(&self, refs: &[(&str, &str)]) -> Result<()> {
+        if self.forge {
+            for (b, tip) in refs {
+                self.git(&["update-ref", "-d", &self.full(b), tip])?;
+            }
+            return Ok(());
+        }
+        let names: Vec<&str> = refs.iter().map(|x| x.0).collect();
+        self.git(&[&["push", "-q", "origin", "--delete"][..], &names].concat())
+            .map(drop)
+    }
+
+    fn bundle(&self, ctx: &Ctx, (fleet, n): (&str, u64), refs: &[(&str, &str)]) -> Result<PathBuf> {
+        let dir = ctx.home.join("backups/branches").join(fleet);
+        std::fs::create_dir_all(&dir)?;
+        let mut p = dir.join(format!("{n}.bundle"));
+        if p.exists() {
+            p = dir.join(format!("{n}-{}.bundle", ctx.now));
+        }
+        let full: Vec<String> = refs.iter().map(|x| self.full(x.0)).collect();
+        let full: Vec<&str> = full.iter().map(String::as_str).collect();
+        self.git(&[&["bundle", "create", "-q", &p.to_string_lossy()][..], &full].concat())?;
+        Ok(p)
+    }
+
+    fn drop_issue(&self, ctx: &Ctx, (fleet, n): (&str, u64), refs: &[(&str, &str)]) -> Result<PathBuf> {
+        let p = self.bundle(ctx, (fleet, n), refs)?;
+        self.delete(refs)?;
+        Ok(p)
+    }
+}
+
+fn issue_of(fleet: &str, b: &str) -> Option<u64> {
+    let rest = b.strip_prefix("wip/")?;
+    let n = (rest.strip_prefix(&format!("{fleet}-")))
+        .and_then(|r| Some(r.split_once('-')?.1))
+        .or_else(|| rest.strip_prefix("issue-"))?;
+    n.split('-').next()?.parse().ok()
+}
+
+pub(crate) fn sweep(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (fleet, n): (&str, u64),
+) -> Result<()> {
+    match swept(ctx, cfg, r, (fleet, n)) {
+        Ok(Some((refs, p))) => writeln!(out, "deleted {refs} branches of #{n}, bundled in {}", p.display())?,
+        Ok(None) => {}
+        Err(e) => {
+            writeln!(out, "branches of #{n} kept: {e:#}")?;
+            let d = json!({"error": format!("{e:#}")});
+            let ev = Event::new(ctx.now, fleet, Some(n), "branch-delete-failed", d).passive();
+            emit(&ctx.state, cfg, ev)?;
+        }
+    }
+    Ok(())
+}
+
+fn swept(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64)) -> Result<Option<(usize, PathBuf)>> {
+    let f = cfg.fleet(fleet)?;
+    let st = fold(&working(&ctx.state)?).remove(&(fleet.to_string(), n));
+    let branch = crate::gate::branch_of(st.as_ref(), n);
+    let own = !["main", "master", "staging", &f.integration].contains(&branch.as_str());
+    let spec = format!("+refs/heads/{branch}*:refs/remotes/origin/{branch}*");
+    let wips = "+refs/heads/wip/*:refs/remotes/origin/wip/*";
+    let o = Origin::of(ctx, f, r, &[&spec, wips])?;
+    let mut refs = o.refs(&["wip/"])?;
+    refs.retain(|(b, _)| issue_of(fleet, b) == Some(n));
+    if own {
+        refs.extend(o.refs(&[&branch])?);
+    }
+    if refs.is_empty() {
+        return Ok(None);
+    }
+    let refs: Vec<(&str, &str)> = refs.iter().map(|(b, t)| (b.as_str(), t.as_str())).collect();
+    Ok(Some((refs.len(), o.drop_issue(ctx, (fleet, n), &refs)?)))
 }

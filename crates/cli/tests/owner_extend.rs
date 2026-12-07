@@ -465,3 +465,38 @@ fn an_extend_waiting_on_admission_past_the_stall_threshold_raises_one_stall() {
         "one stall, no card"
     );
 }
+
+#[test]
+fn an_extend_whose_start_backs_off_past_the_stall_threshold_raises_no_card() {
+    let (mut c, _sh) = capped("extend-backoff-stall", None);
+    let d = json!({"step": "start", "cmd": "drover spawn sendmeter 12 impl --supersede",
+        "result": "REFUSED SPAWN_BACKOFF: starting · retry 1/3 in 24s", "code": "SPAWN_BACKOFF"});
+    ev(&c, c.now, "driven", d);
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    for _ in 0..2 {
+        c.now += 31 * 60;
+        drover::pending::stalled(&c, &cfg, "sendmeter").unwrap();
+    }
+    assert_eq!(
+        (kinds(&c, "stall"), kinds(&c, "needs-human")),
+        (1, 1),
+        "#2042: one quiet stall line, never a second card"
+    );
+}
+
+#[test]
+fn every_start_code_the_start_count_never_counts_waits_with_no_extend_card() {
+    use drover::flow::table::list;
+    for c in list("host-wide")
+        .into_iter()
+        .chain(["RESPAWN_LOOP", "SPAWN_BACKOFF", "SPAWN_PENDING", "RESPAWN_PACED"])
+    {
+        assert!(
+            drover::pending::quiet(c),
+            "{c}: a start #1997 holds or requeues must not card an extend"
+        );
+    }
+    for c in ["SECRET_IN_WIP", "ERROR", "EXIT"] {
+        assert!(!drover::pending::quiet(c), "{c} still needs the owner");
+    }
+}

@@ -1,5 +1,4 @@
 code = "RUNTIME_DOWN"
 release = "host"
 limit = "holder"
-lists = ["soft", "host-wide"]
 say = "the host has no room for it: {why}"

@@ -93,7 +93,7 @@ impl View {
     pub fn sessions(&self) -> Sessions {
         self.listed(true)
     }
-    /// Each host's sessions as its last frame listed them, however late; a host with no frame yet answers `Err`.
+    /// Each host's sessions as its last frame listed them, however late; a host with no frame yet, or whose shed could not list them, answers `Err`.
     pub fn last_word(&self) -> Sessions {
         self.listed(false)
     }
@@ -104,10 +104,8 @@ impl View {
     fn listed(&self, fresh: bool) -> Sessions {
         let one = |(name, m, row): &(String, Option<String>, Option<HostSeen>)| {
             let framed = || {
-                row.as_ref()
-                    .and_then(|h| h.heard)
-                    .map(drop)
-                    .ok_or_else(|| "no frame yet".into())
+                let h = (row.as_ref().filter(|h| h.heard.is_some())).ok_or_else(|| "no frame yet".to_string())?;
+                h.why.clone().filter(|w| w != super::NO_SERVICE).map_or(Ok(()), Err)
             };
             let got = if fresh { self.word(row.as_ref()) } else { framed() };
             let got = got.map(|()| {

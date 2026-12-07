@@ -432,6 +432,17 @@ fn notes(t: &[&str]) -> Option<String> {
     })
 }
 
+fn shallow_fetch(t: &[&str]) -> Option<String> {
+    let (i, _) = git_sub(t, ".")?;
+    let cut = ["--depth", "--shallow-since", "--shallow-exclude", "--deepen"];
+    let shallow = |w: &&str| cut.iter().any(|c| w.split('=').next() == Some(*c));
+    (matches!(t.get(i), Some(&("fetch" | "pull" | "clone"))) && t.iter().skip(i).any(shallow)).then(|| {
+        "REFUSED SHALLOW_FETCH: a lane's worktree shares its fleet clone's .git, so a shallow fetch cuts its \
+         history for every lane; fetch or clone without --depth, --shallow-since, --shallow-exclude or --deepen"
+            .into()
+    })
+}
+
 fn bash(cmd: &str, cwd: &str, p: &Policy, cur_branch: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let bare = dups(&unquote(cmd, true));
     let (gates, plain): (Vec<Deny>, Vec<Deny>) =
@@ -479,7 +490,7 @@ fn bash(cmd: &str, cwd: &str, p: &Policy, cur_branch: &dyn Fn(&str) -> Option<St
             .or_else(|| gh(&t))
             .or_else(|| git_push(&t, &cwd, p, cur_branch))
             .or_else(|| reviewer_git(&t, p))
-            .or_else(|| notes(&t))
+            .or_else(|| notes(&t).or_else(|| shallow_fetch(&t)))
             .or_else(|| target_dir(&t, p));
         if let Some(r) = found.or_else(|| design_spawn(&t, p)) {
             return Some(r);
@@ -1102,7 +1113,12 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
             "REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner runs `drover timer install` (#461)".into(),
         );
     }
-    if !orchestrator && !lane.is_empty() && r.first() == Some(&"backup") && r.get(1).is_some_and(|w| *w != "status") {
+    if !orchestrator
+        && !lane.is_empty()
+        && r.first() == Some(&"backup")
+        && r.get(1).is_some_and(|w| !["status", "help"].contains(w))
+        && !r.iter().any(|w| ["--help", "-h"].contains(w))
+    {
         return Some(
             "REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner runs `drover backup` (other than `status`)"
                 .into(),

@@ -762,11 +762,6 @@ impl Forge for LocalForge<'_> {
         super::releases::sums(self.r, folder, tag)
     }
 
-    fn release(&self, tag: &str) -> Result<Value> {
-        self.release_sums(tag)?;
-        Ok(json!({"tagName": tag}))
-    }
-
     fn release_asset(&self, tag: &str, name: &str) -> Result<crate::release::Source> {
         let folder = self.releases.as_ref().map_err(|e| anyhow!("{e}"))?;
         Ok(super::releases::source(self.r, folder, tag, name))
@@ -824,11 +819,10 @@ pub(crate) fn carry_over(
     };
     for s in crate::events::fold(&ev).values().filter(due) {
         let branch = crate::gate::branch_of(Some(s), s.issue);
-        let last = l.for_branch(&branch)?;
-        let Some(head) = l
-            .head(&branch)
-            .filter(|_| last.as_ref().is_none_or(|p| p.state == "CLOSED"))
-        else {
+        if l.for_branch(&branch)?.is_some() {
+            continue;
+        }
+        let Some(head) = l.head(&branch) else {
             continue;
         };
         let spec = crate::gh::spec(ctx, r, f, fleet, s.issue, false).unwrap_or_default();
@@ -836,16 +830,11 @@ pub(crate) fn carry_over(
             .get("title")
             .and_then(Value::as_str)
             .map_or_else(|| format!("#{}", s.issue), String::from);
-        let body = last
-            .map(|p| p.body)
-            .filter(|b| !b.trim().is_empty())
-            .unwrap_or_else(|| {
-                format!(
-                "Carried over to the local forge by drive at `{head}`.\n\nCloses #{}\n\n## For humans\n- this change's \
-                 pull request was opened again on the local forge\n",
-                s.issue
-            )
-            });
+        let body = format!(
+            "Carried over to the local forge by drive at `{head}`.\n\nCloses #{}\n\n## For humans\n- this change's \
+             pull request was opened again on the local forge\n",
+            s.issue
+        );
         let p = l.open(Some(s.issue), (&f.integration, &branch), (&title, &body))?;
         crate::gh::pr(ctx, r, f, (fleet, s.issue), &branch, ctx.now)?;
         writeln!(

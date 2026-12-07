@@ -1,5 +1,4 @@
 code = "DISK_LOW"
 release = "host"
 limit = "holder"
-lists = ["room", "stops", "host-wide", "host-wait"]
 say = "the host has no room for it: {why}"

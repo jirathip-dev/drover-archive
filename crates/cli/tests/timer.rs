@@ -520,7 +520,7 @@ fn slow_du_never_blocks_the_board() {
         assert_time!(t.elapsed().as_millis() < 500, "{path} took {:?}", t.elapsed());
         assert!(String::from_utf8_lossy(&res).starts_with("HTTP/1.1 200"), "{path}");
     }
-    assert_eq!(run(&c, &r, &["check"]).0, 0);
+    assert_eq!(run(&c, &r, &["housekeep", "--only", "budget"]).0, 0);
     let du = std::fs::read_to_string(c.state.with_file_name("worktrees.du")).unwrap();
     assert!(du.lines().next().unwrap().ends_with(&format!(" {}", c.now)), "{du}");
 }

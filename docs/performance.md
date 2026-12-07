@@ -12,7 +12,6 @@ probe on that runner proves the server, not a hand-built page, produced them.
 | first page `GET /` < 150 ms and < 40 KB | `serve_on`'s socket (warm) | same |
 | `/screens/lanes` < 100 ms, `status` < 300 ms | `serve_on`'s socket; the CLI | same |
 | first contentful paint in WebKit < 300 ms (warm) | `serve_on`'s socket, WebKit | `perf.rs` `the_first_paint_in_webkit_is_under_300ms` |
-| a steady-state `/live` change < 5 KB: the changed part's data only (#269: `needs`), no Lanes | `serve_on`'s `/live` stream and watcher; the board draws the same cards as from API v1 | `perf.rs` `a_steady_state_live_change_is_one_part_under_5kb` |
 | a chat opens with ≤ 64 KB: its last 10 turns (3.2 KB a turn) and the lines that fit in 32 KB; 10 turns more a scroll | `GET /lane` | `history.rs` `a_chat_opens_with_its_last_10_turns_within_64kb` |
 | 100 board requests on a 30,000-event store (20 lanes, a new event every 10th) < 2 s of CPU in release: a request reads only the events appended since the last (`events::shared`), the watcher renders only for a listening audience | `serve_on`'s socket | `perf.rs` `a_hundred_board_requests_on_a_30k_event_store_stay_under_the_cpu_budget` |
 | a fleet's pass over a 100,000-event log < 10 s with at most one full-log read: every read of the log after the first takes only the rows appended since (`events::shared`) (#825) | `drive <fleet>` | `perf/pass_budget.rs` `a_fast_pass_over_a_100k_event_log_reads_it_once_and_stays_under_its_bound` |

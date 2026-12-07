@@ -2,23 +2,13 @@
 // Sends in thread t2 with its POST held: the message's time to the DOM and its pending style; released, how often it shows once the stream confirms it.
 // Answers ask q1 with its POST held for 3 s while the cards' stream keeps sending the whole cards screen that still has it: the card's time to leave, whether it came back.
 // Both streams relay serve's own screen, read again on each reconnect (every 100 ms), so no test shares serve's stream slots.
-import { createRequire } from 'node:module';
+import { launch, phone, wait } from './webkit.mjs';
 
-const pw = createRequire(import.meta.url)('playwright');
 const [url, cookie] = process.argv.slice(2);
-const wait = ms => new Promise(r => setTimeout(r, ms));
 const out = { errors: [], reloads: 0 };
-const browser = await pw[process.env.DROVER_ENGINE ?? 'webkit'].launch();
+const browser = await launch();
 try {
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
-  const [name, value] = cookie.split(/=(.*)/);
-  await ctx.addCookies([{ name, value, url }]);
-  const page = await ctx.newPage();
-  page.on('pageerror', e => out.errors.push(e.message));
-  const until = async (fn, what, arg) => {
-    for (const t = Date.now(); Date.now() - t < 15000; await wait(50)) if (await page.evaluate(fn, arg).catch(() => false)) return;
-    throw new Error(`timed out: ${what}`);
-  };
+  const { page, until } = await phone(browser, url, cookie, out);
   let deltas = 0, posted = 0;
   const relay = (path, n) => page.route(`**/screens/${path}/stream`, async r => {
     const screen = await (await r.fetch({ url: url + 'screens/' + path })).json();

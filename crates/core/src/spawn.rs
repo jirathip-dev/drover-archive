@@ -348,11 +348,12 @@ pub fn plan(ctx: &Ctx, cfg: &Config, fleet: &str, issue: u64, role: &str) -> Res
             let head = format!("{fleet} · {role} #{issue}");
             let pre = st
                 .as_ref()
-                .is_none_or(|s| crate::events::DESIGN.contains(&s.state.as_str()));
-            let pre = pre
+                .is_none_or(|s| crate::events::DESIGN.contains(&s.state.as_str()))
                 && crate::queue::replay(&ev, fleet)
                     .iter()
-                    .any(|i| i.issue == issue && (i.design || i.architect));
+                    .any(|i| i.issue == issue && (i.design || i.architect))
+                || st.as_ref().is_some_and(|s| s.state == "needs-human")
+                    && crate::queue::wants_design(&ev, fleet, issue) == Some(role);
             (
                 format!("{fleet}-{role}-{issue}"),
                 if pre { impl_branch } else { format!("{role}-{issue}") },
@@ -523,7 +524,7 @@ fn brief(
     let contract = words.words(&(contract.trim_end().to_string() + "\n" + steps + play + swift));
     let head = "## Review findings to fix (latest FAIL verdict)";
     let fix = fix.map_or(String::new(), |v| format!("{head}\n\n{PUSHBACK}\n\n{v}\n\n"));
-    let RepoDocs(rules, recipes) = rules;
+    let RepoDocs(rules, recipes, skills) = rules;
     let rules = rules.as_deref().map_or(String::new(), |r| {
         format!("## Repo rules (.drover/rules.md)\n\n{}\n\n", r.trim_end())
     }) + &recipes.as_deref().map_or(String::new(), |r| {
@@ -531,7 +532,7 @@ fn brief(
     });
     let docs = docs.map_or(String::new(), |d| {
         format!("## Docs you may trust (.drover/docs.md)\n\nAny other doc is not current: don't read it, unless this brief names it.\n\n{}\n\n", d.trim_end())
-    });
+    }) + skills;
     let shared = include_str!("../rules/shared.md").trim_end();
     let rules = format!("## Shared rules (rules/shared.md)\n\n{shared}\n\n{rules}");
     format!(
@@ -575,6 +576,10 @@ fn labels(p: &Plan, f: &Fleet, round: u32) -> Vec<(&'static str, String)> {
         ("drover.role", role),
         ("drover.round", round.to_string()),
     ]
+    .into_iter()
+    .chain(p.model.clone().map(|m| ("model", m)))
+    .chain(p.effort.clone().map(|e| ("effort", e)))
+    .collect()
 }
 
 fn round(events: &[Event], fleet: &str, issue: u64, p: &Plan) -> u32 {
@@ -964,22 +969,23 @@ pub struct Opts {
     pub by: Option<String>,
 }
 
-struct RepoDocs(Option<String>, Option<String>);
+struct RepoDocs(Option<String>, Option<String>, String);
 
 fn integration_view(
     ctx: &Ctx,
     (r, on): (&dyn Runner, &crate::hosts::On),
     f: &crate::config::Fleet,
     p: &Plan,
-    (fleet, issue, update): (&str, u64, bool),
+    (fleet, issue, update, acp): (&str, u64, bool, &str),
     local: &str,
 ) -> Result<(RepoDocs, Option<String>)> {
+    let skills = repo::skills(on, &p.worktree, acp);
     let own = || on.read(&p.worktree.join(".drover/rules.md"));
     let int = &f.integration;
     if p.family != "rev" {
         let recipes = (p.family == "impl").then(|| on.read(&p.worktree.join(".drover/recipes.md")));
         return Ok((
-            RepoDocs(own(), recipes.flatten()),
+            RepoDocs(own(), recipes.flatten(), skills),
             update.then(|| format!(include_str!("../roles/brief-update.md"), int)),
         ));
     }
@@ -996,7 +1002,7 @@ fn integration_view(
         on.write(&p.worktree.join(".verify.md"), &v)?;
     }
     if crate::lesson::is_lesson(ctx, None, (fleet, issue)) {
-        return Ok((RepoDocs(own(), None), None));
+        return Ok((RepoDocs(own(), None, skills), None));
     }
     let wt = p.worktree.to_string_lossy();
     let diff = ok(
@@ -1018,7 +1024,7 @@ fn integration_view(
             names.join(", ")
         )
     });
-    Ok((RepoDocs(at_int("rules.md").or_else(own), None), changed))
+    Ok((RepoDocs(at_int("rules.md").or_else(own), None, skills), changed))
 }
 
 fn add_worktree(r: &dyn Runner, local: &str, p: &Plan, h: &crate::config::Hygiene) -> Result<()> {
@@ -1108,7 +1114,6 @@ fn start(
         crate::shed::ready(&on, &bt.0.wire, o.dry_run)?;
     }
     let acp_id = bt.0.acp.clone().context(crate::config::NO_RUNTIME)?;
-    let labels = labels(&p, f, round(&working(&ctx.state)?, fleet, issue, &p));
     let offline = placed
         .as_ref()
         .and_then(|pl| pl.refusal.clone())
@@ -1125,6 +1130,7 @@ fn start(
     let remote = hm.filter(|_| on.machine.is_some());
     let at = (fleet, role, acp_id.as_str(), bt.0.policy.as_str());
     let (acp, agent, guard) = crate::acp::start::of(ctx, cfg, r, &mut p, at, (remote, o.dry_run))?;
+    let labels = labels(&p, f, round(&working(&ctx.state)?, fleet, issue, &p));
     let mut pj = plan_json(&p, &on, (&local, reopen), (&bt, &labels, &acp));
     if o.dry_run {
         pj.put("dry_run", json!(true));
@@ -1402,7 +1408,7 @@ fn start(
         let fix = last
             .filter(|e| p.family == "impl" && e.str("verdict") == Some("FAIL"))
             .and_then(|e| e.str("body"));
-        let (rules, int_note) = integration_view(ctx, (r, &on), f, &p, (fleet, issue, o.update), &local)?;
+        let (rules, int_note) = integration_view(ctx, (r, &on), f, &p, (fleet, issue, o.update, &agent.id), &local)?;
         let decided = events
             .iter()
             .filter(|e| e.is("decision", fleet, issue))
@@ -1482,7 +1488,7 @@ fn start(
         });
         let res = (|| -> Result<bool> {
             let kicked = bt.kick_acp(r, &pane, &brief_text);
-            let mut d = lane_data(&p, &pane);
+            let mut d = lane_data(&p, &pane, &runs_on(&p, &agent.id, placed.as_ref()));
             d.put("runtime", json!("shed-acp"))
                 .put("at_ms", json!(at_ms))
                 .put("acp", json!(agent.id))
@@ -1598,6 +1604,9 @@ pub(crate) fn lane_admit(
     if let Some((g, h)) = busy.flatten() {
         let why = format!("{}; retry after they merge", crate::queue::holds(&g, &h));
         return refused("SERIAL_BUSY", why);
+    }
+    if role == "impl" && !pushed {
+        crate::overlap::admit(ctx, (cfg, r), events, &st, (fleet, issue))?;
     }
     let fam = f.family(role);
     let (cap, n) = match fam {
@@ -1764,8 +1773,14 @@ pub(crate) fn iso(t: u64) -> String {
     )
 }
 
-fn lane_data(p: &Plan, pane: &str) -> Value {
-    json!({"role": p.role, "stage": p.stage, "check": p.family == "rev", "harness": p.harness, "profile": p.profile, "model": p.model, "effort": p.effort, "agent": p.agent,
+fn runs_on(p: &Plan, agent: &str, placed: Option<&crate::hosts::Placed>) -> Value {
+    let account = p.account.as_ref().map(crate::config::Account::word);
+    json!({"agent": agent, "harness": Some(&p.harness).filter(|h| !h.is_empty()), "model": p.model, "effort": p.effort,
+        "profile": p.profile, "host": placed.map(|pl| &pl.name), "account": account})
+}
+
+fn lane_data(p: &Plan, pane: &str, runs_on: &Value) -> Value {
+    json!({"role": p.role, "runs_on": runs_on, "stage": p.stage, "check": p.family == "rev", "harness": p.harness, "profile": p.profile, "model": p.model, "effort": p.effort, "agent": p.agent,
         "pane": pane, "worktree": p.worktree, "branch": p.branch, "port": p.port, "qos": p.qos(),
         "account": p.account.as_ref().map(crate::config::Account::word)})
 }
@@ -1783,7 +1798,7 @@ pub fn adopt(
     crate::session::get(r, pane)?
         .filter(|s| s.running() && s.labels.contains_key("harness"))
         .with_context(|| format!("no harness running in pane {pane}"))?;
-    let mut d = lane_data(&p, pane);
+    let mut d = lane_data(&p, pane, &Value::Null);
     d.put("adopted", json!(true));
     extra.as_object().into_iter().flatten().for_each(|(k, v)| {
         d.put(k, v.clone());

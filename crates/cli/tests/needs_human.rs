@@ -181,14 +181,15 @@ fn herd_marks_the_issue_and_park_clears_the_card() {
     let body = format!("op=park&fleet=sendmeter&mtime={mt}&issue=12");
     let post = |extra: &str| {
         let req = format!(
-            "POST / HTTP/1.1\r\nHost: {ADDR}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
+            "POST /api/v1/park HTTP/1.1\r\nHost: {ADDR}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
             body.len()
         );
         String::from_utf8_lossy(&s.respond(&req, NOW)).into_owned()
     };
     assert!(post("").starts_with("HTTP/1.1 401"), "unpaired cannot park");
     let cookie = pair(&s, &c, "", NOW);
-    assert!(post(&cookie).starts_with("HTTP/1.1 303"));
+    let res = post(&cookie);
+    assert!(res.starts_with("HTTP/1.1 200"), "{res}");
     let st = &fold(&read(&c.state).unwrap())[&("sendmeter".to_string(), 12)];
     assert_eq!(st.state, "parked");
     assert!(card(&s, &cookie).is_none(), "parked: no card");
@@ -207,7 +208,7 @@ fn card_ops_need_needs_human_and_a_refused_extend_logs_nothing() {
     let post = |op: &str| {
         let body = format!("op={op}&fleet=sendmeter&mtime={mt}&issue=12");
         let req = format!(
-            "POST / HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}Content-Length: {}\r\n\r\n{body}",
+            "POST /api/v1/{op} HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}Content-Length: {}\r\n\r\n{body}",
             body.len()
         );
         String::from_utf8_lossy(&s.respond(&req, NOW)).into_owned()
@@ -221,13 +222,10 @@ fn card_ops_need_needs_human_and_a_refused_extend_logs_nothing() {
     };
 
     let res = post("extend");
-    assert!(
-        res.contains("msg=%2312%3A%20extend"),
-        "PAUSED only holds the start: {res}"
-    );
+    assert!(res.contains("#12: extend"), "PAUSED only holds the start: {res}");
     assert_eq!(drover::pending::of(&read(&c.state).unwrap(), "sendmeter", 12), None);
     assert_eq!(card(&s, &cookie), None, "the card leaves at the tap");
-    assert!(post("extend").contains("not%20needs"), "a second tap decides nothing");
+    assert!(post("extend").contains("not needs"), "a second tap decides nothing");
     assert_eq!(extended(), 1, "the decision is logged once");
     let st = &fold(&read(&c.state).unwrap())[&("sendmeter".to_string(), 12)];
     assert_eq!(st.state, "queued");
@@ -241,7 +239,7 @@ fn card_ops_need_needs_human_and_a_refused_extend_logs_nothing() {
     append(&c.state, &Event::new(40, "sendmeter", Some(12), "merged", json!({}))).unwrap();
     for op in ["park", "extend", "override"] {
         let res = post(op);
-        assert!(res.contains("not%20needs"), "{op}: {res}");
+        assert!(res.contains("not needs"), "{op}: {res}");
     }
     assert_eq!(
         fold(&read(&c.state).unwrap())[&("sendmeter".to_string(), 12)].state,

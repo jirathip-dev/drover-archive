@@ -507,3 +507,27 @@ fn eleven_folded_epics_show_only_their_headers_and_the_loose_queue_rows() {
     want.push("q-sendmeter-30".into());
     assert_eq!(shown, want);
 }
+
+#[test]
+fn a_queued_blocked_epic_child_with_no_lane_shows_its_queued_age_never_one_from_the_epoch() {
+    let mut c = board("epic-kid-age");
+    let r = fake();
+    c.now = 1_796_000_000;
+    let queued = c.now;
+    for n in ["11", "12"] {
+        assert_eq!(run(&c, &r, &["queue", "sendmeter", "add", n]).0, 0);
+    }
+    assert_eq!(run(&c, &r, &["queue", "sendmeter", "block", "--on", "11", "12"]).0, 0);
+    assert_eq!(run(&c, &r, &["epic", "sendmeter", "24", "add", "11", "12"]).0, 0);
+    append(&c.state, &Event::new(queued, "sendmeter", Some(12), "why", json!({}))).unwrap();
+    c.now += 3 * 86_400;
+    let q = opened(&c, &r);
+    let kid = by_id(&q, "ep-sendmeter-12").unwrap_or_else(|| panic!("no #12 in {q}"));
+    assert_eq!(kid["value"], json!({"since": "2026-11-30T00:53:20Z"}), "{kid}");
+    let epoch = format!("{}d", c.now / 86_400);
+    for verb in ["status", "waiting"] {
+        let (exit, out) = run(&c, &r, &[verb, "sendmeter"]);
+        assert_eq!(exit, 0, "{out}");
+        assert!(!out.contains(&epoch), "{verb} shows an epoch age: {out}");
+    }
+}

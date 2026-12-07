@@ -78,11 +78,6 @@ export type ApprovalChoice = { id: string, name: string, kind: string, };
 export type Block = { "k": "prompt", text: string, } | { "k": "reply", markdown: string, } | { "k": "tool", id: string, kind?: string | null, title_line: string, title: string, status: string, } | { "k": "plan", entries: Array<JsonValue>, } | { "k": "approval", tool: string, options: Array<ApprovalChoice>, answered?: string | null, } | { "k": "screen" };
 
 /**
- * `/live`'s `ev`: an event's seq, time and theme moment (`serve::moment`); its fleet and issue, for row moments.
- */
-export type Moment = { seq: number, ts: number, k?: string | null, f: string, n?: number | null, };
-
-/**
  * API v1's `needs`, the cards above every tab as this device sees them: the snapshot's time `snap` (0: none; the strip under the header shows its age once over 2 min), the open asks, each blocked lane's card, the `needs-human` issues, and `choosing` (`[chat·N]`). `rw`: the board takes forms (the answer boxes); `live`: and is no export; `paired`: the device may answer a lane or an issue; `pair`: the page offers Pair this phone.
  */
 export type NeedsTab = { now: number, rw: boolean, live: boolean, paired: boolean, pair: boolean, mtime: string, snap: number, choosing: number, asks: Array<NeedAsk>, blocked: Array<Blocked>, issues: Array<NeedIssue>, 
@@ -140,7 +135,11 @@ export type LaneRow = { name: string, role: string, state: string, act: string, 
 /**
  * Its issue is parked: the fleet its [unpark] posts to.
  */
-unpark?: string | null, runtime: string, host: string, where: string, };
+unpark?: string | null, runtime: string, host: string, where: string, 
+/**
+ * #2051: what it runs on, as its spawn recorded it; none for a lane spawned before.
+ */
+runs_on?: RunsOn | null, };
 
 /**
  * Lane `name`'s workspace root, and its worktree's uncommitted files and unpushed commits.
@@ -151,6 +150,11 @@ export type LaneUnsaved = { name: string, root?: string | null, dirty?: number |
  * A `now:` line: the spinner word `w`, the action `n`, the elapsed time `t`, the full text as `title`.
  */
 export type LaneNow = { title: string, w?: string | null, n?: string | null, t?: string | null, };
+
+/**
+ * A lane's agent (shed's agent id), harness, model, effort, profile, host and shed account at spawn; a field it did not get is absent.
+ */
+export type RunsOn = { agent?: string | null, harness?: string | null, model?: string | null, effort?: string | null, profile?: string | null, host?: string | null, account?: string | null, };
 
 /**
  * API v1's `shed` entry: a session no lane or conductor names, or (`error` alone) its host's shed failing.
@@ -529,9 +533,14 @@ export type PrSheet = { fleet: string, pr: number, issue?: number | null, title:
 export type PrCheck = { name: string, state: string, secs?: number | null, tail: string, log: string, files: Array<string>, };
 
 /**
- * A status at the head (`drover/review`, `drover/verify`, `drover/override`); `verdict` the verdict.md it records.
+ * A status at the head (`drover/review`, `drover/verify`, `drover/override`); `verdict` the verdict.md it records, `shots` the files a verify verdict lists.
  */
-export type PrStatus = { context: string, state: string, text: string, verdict?: string | null, };
+export type PrStatus = { context: string, state: string, text: string, verdict?: string | null, shots: Array<PrShot>, };
+
+/**
+ * A file a verify verdict lists: `src` its `/shot/<fleet>/<n>/<i>/<sha>` while the file is still there.
+ */
+export type PrShot = { name: string, src?: string | null, };
 
 export type PrCommit = { sha: string, subject: string, };
 

@@ -529,7 +529,7 @@ pub struct Fleet {
     pub sandbox: Option<Sandbox>,
     /// lanes see history since this commit only (`drover baseline`); unset = all of it.
     pub baseline: Option<Baseline>,
-    /// `flow`: `shadow` (default) runs the flow table beside today's drive and only logs; `legacy` turns it off (#1649).
+    /// `flow`: `shadow` (default) runs today's drive with the table beside it, logging only; `on` drive acts on the flow table's rows; `legacy` today's drive alone (#1649, #2085).
     #[serde(default, rename = "flow")]
     pub engine: Engine,
     /// `[[fleet.<n>.mirror]]`: where drover pushes the fleet's code after a merge (fast-forward only, never forced).
@@ -550,31 +550,12 @@ pub struct Mirror {
     /// The leak check (`PUBLIC_LEAK`'s patterns) runs on what is pushed unless `false`.
     #[serde(default = "yes")]
     pub public: bool,
-    /// A GitLab project's API url (`https://gitlab.com/api/v4/projects/<id>`): set, each `release_tags` tag gets its release there.
-    pub release_api: Option<String>,
-    /// `secret:<NAME>`: the API token `release_api` takes.
-    pub release_token: Option<String>,
-    /// The tags whose releases folder is published (a glob, default `v*`); `build-*` never.
-    #[serde(default = "version_tags")]
-    pub release_tags: String,
-}
-
-fn version_tags() -> String {
-    "v*".into()
 }
 
 impl Mirror {
     /// The secret `key` names.
     pub fn secret(&self) -> Option<&str> {
         self.key.as_deref().and_then(|k| k.strip_prefix("secret:"))
-    }
-
-    pub(crate) fn release_secret(&self) -> Option<&str> {
-        self.release_token.as_deref().and_then(|k| k.strip_prefix("secret:"))
-    }
-
-    pub(crate) fn publishes(&self, tag: &str) -> bool {
-        self.release_api.is_some() && !tag.starts_with("build-") && glob(self.release_tags.as_bytes(), tag.as_bytes())
     }
 }
 
@@ -596,7 +577,7 @@ pub enum ForgeKind {
     Local,
 }
 
-/// `[fleet.<n>] flow`: until slice 5 only today's drive acts, so `on` logs as `shadow` does.
+/// `[fleet.<n>] flow`: which drive acts on the fleet's issues.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Engine {
@@ -854,6 +835,7 @@ pub struct Limits {
     pub pipeline_cache_gb: f64,
     pub pipeline_cache_idle_days: u64,
     pub pipeline_cache_max_age_days: u64,
+    pub disk_walk_minutes: u64,
     pub check_slots: u32,
     pub pipeline_keep_runs: u32,
     pub pipeline_failed_keep_days: u64,
@@ -920,8 +902,8 @@ pub struct Limits {
     pub link_sample_secs: u64,
     pub link_down_minutes: u64,
     pub orphan_browser_minutes: u64,
-    pub db_busy_secs: u64,
-    pub db_retry_millis: u64,
+    #[serde(flatten)]
+    pub db: crate::db::Tuning,
     pub notify_secs: u64,
     pub gate_check_minutes: u64,
     pub gate_check_max_minutes: u64,
@@ -958,7 +940,6 @@ pub struct Limits {
     pub serve_remote_secs: u64,
     pub serve_host_secs: u64,
     pub serve_rebuild_secs: u64,
-    pub serve_heartbeat_secs: u64,
     pub serve_handover_secs: u64,
     pub serve_stop_secs: u64,
     pub serve_mem_mb: u64,
@@ -1046,6 +1027,7 @@ impl Default for Limits {
             pipeline_cache_gb: 20.0,
             pipeline_cache_idle_days: 7,
             pipeline_cache_max_age_days: 14,
+            disk_walk_minutes: 30,
             check_slots: 3,
             pipeline_keep_runs: 3,
             pipeline_failed_keep_days: 7,
@@ -1111,8 +1093,7 @@ impl Default for Limits {
             link_sample_secs: 30,
             link_down_minutes: 5,
             orphan_browser_minutes: 60,
-            db_busy_secs: 60,
-            db_retry_millis: 10,
+            db: crate::db::Tuning::default(),
             notify_secs: 15,
             gate_check_minutes: 30,
             gate_check_max_minutes: 0,
@@ -1148,7 +1129,6 @@ impl Default for Limits {
             serve_remote_secs: 10,
             serve_host_secs: 10,
             serve_rebuild_secs: 5,
-            serve_heartbeat_secs: 15,
             serve_handover_secs: 300,
             serve_stop_secs: 10,
             serve_mem_mb: 300,
@@ -1814,7 +1794,7 @@ fn allow_ok(raw: &toml::Table, c: &Config) -> Result<()> {
     Ok(())
 }
 
-const RETIRED: [(&str, &str); 11] = [
+const RETIRED: [(&str, &str); 14] = [
     ("accounts", ACCOUNTS),
     ("chat.account", ACCOUNTS),
     ("chat.accounts", ACCOUNTS),
@@ -1826,7 +1806,11 @@ const RETIRED: [(&str, &str); 11] = [
     ("fleet.*.role.conductor", "#780: it is role.orchestrator"),
     ("fleet.*.remote", REMOTE),
     ("fleet.*.remote_deny", REMOTE),
+    ("fleet.*.mirror.release_api", MIRROR_RELEASE),
+    ("fleet.*.mirror.release_token", MIRROR_RELEASE),
+    ("fleet.*.mirror.release_tags", MIRROR_RELEASE),
 ];
+const MIRROR_RELEASE: &str = "#2477: a v tag's release is made by the mirror's own CI from the forge's releases/<tag>/";
 const REMOTE: &str = "#2043: lane builds run on the host under heavy slots";
 const ACCOUNTS: &str = "#1576: accounts are shed's, a role or fleet names one with `account`";
 
@@ -1855,7 +1839,10 @@ fn retired(raw: &toml::Table, path: &str, at: &str) -> Option<String> {
             let at = if at.is_empty() { k.clone() } else { format!("{at}.{k}") };
             match rest {
                 None => Some(at),
-                Some(rest) => retired(v.as_table()?, rest, &at),
+                Some(rest) => match v {
+                    toml::Value::Array(a) => a.iter().find_map(|t| retired(t.as_table()?, rest, &at)),
+                    v => retired(v.as_table()?, rest, &at),
+                },
             }
         })
 }

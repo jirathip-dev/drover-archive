@@ -37,8 +37,13 @@ pub fn stamp(now: u64) -> String {
     format!("{ymd}-{:02}{:02}{:02}", s / 3600, s % 3600 / 60, s % 60)
 }
 
-pub(crate) fn sunday(now: u64) -> bool {
-    (now / 86_400 + 4).is_multiple_of(7)
+fn week(t: u64) -> u64 {
+    (t / 86_400 + 3) / 7
+}
+
+fn weekly_due(events: &[Event], now: u64) -> bool {
+    let weekly = |e: &&Event| e.kind == "backup-snapshot" && e.str("weekly").is_some();
+    events.iter().rev().find(weekly).is_none_or(|e| week(e.ts) != week(now))
 }
 
 fn private(p: &Path) -> Result<()> {
@@ -89,7 +94,7 @@ pub(crate) fn sha_file(p: &Path) -> Result<(String, u64)> {
 /// Opens copy `p` read-only: `PRAGMA integrity_check` must say ok; its events row count.
 pub fn integrity(p: &Path) -> Result<u64> {
     use rusqlite::OpenFlags;
-    let c = rusqlite::Connection::open_with_flags(p, OpenFlags::SQLITE_OPEN_READ_WRITE)
+    let c = rusqlite::Connection::open_with_flags(p, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .with_context(|| format!("opening {}", p.display()))?;
     let said: String = c.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
     if said != "ok" {
@@ -125,7 +130,7 @@ fn prune(bk: &s3::Bucket, prefix: &str, keep: usize) -> Result<Vec<String>> {
     Ok(old)
 }
 
-/// The nightly snapshot: `VACUUM INTO` a 0600 temp file, gzip, `age -r <recipient>`, upload to `snapshots/daily/` (Sundays `snapshots/weekly/` too), keep the newest `keep_daily` and `keep_weekly`; logs `backup-snapshot`.
+/// The nightly snapshot: `VACUUM INTO` a 0600 temp file, gzip, `age -r <recipient>`, upload to `snapshots/daily/` (the week's first, Monday to Sunday UTC, to `snapshots/weekly/` too unless `keep_weekly = 0`), keep the newest `keep_daily` and `keep_weekly`; logs `backup-snapshot`.
 pub fn snapshot(ctx: &Ctx, cfg: &Config, b: &Backup, r: &dyn Runner, k: &Keys) -> Result<String> {
     let dir = tmp_dir(ctx)?;
     let name = format!("state-{}.db", stamp(ctx.now));
@@ -149,7 +154,8 @@ pub fn snapshot(ctx: &Ctx, cfg: &Config, b: &Backup, r: &dyn Runner, k: &Keys) -
     let bk = bucket(r, b, k);
     let key = format!("{DAILY}{name}.gz.age");
     bk.put(&key, &enc, &sha)?;
-    let weekly = sunday(ctx.now).then(|| format!("{WEEKLY}{name}.gz.age"));
+    let due = b.keep_weekly > 0 && weekly_due(&crate::events::working(&ctx.state)?, ctx.now);
+    let weekly = due.then(|| format!("{WEEKLY}{name}.gz.age"));
     if let Some(w) = &weekly {
         bk.put(w, &enc, &sha)?;
     }
@@ -186,7 +192,19 @@ fn newest(bk: &s3::Bucket, prefixes: &[&str]) -> Result<Option<String>> {
     Ok(all.into_iter().max_by_key(name))
 }
 
-/// The weekly restore test: `litestream restore` to a temp file, `PRAGMA integrity_check`, its events count near the live one; the newest snapshot downloaded and its sha256 the logged one.
+fn fetched(bk: &s3::Bucket, events: &[Event], key: &str, got: &Path) -> Result<(String, u64)> {
+    let Some(want) = logged(events, key) else {
+        bail!("{key}: no backup-snapshot event logs its sha256");
+    };
+    bk.get(key, got)?;
+    let (sha, size) = sha_file(got)?;
+    if sha != want {
+        bail!("{key}: sha256 {sha}, logged {want}");
+    }
+    Ok((sha, size))
+}
+
+/// The weekly restore test: `litestream restore` to a temp file, `PRAGMA integrity_check`, its events count near the live one; the newest daily and weekly snapshots downloaded and their sha256 the logged ones.
 pub fn test(ctx: &Ctx, b: &Backup, r: &dyn Runner, k: &Keys, events: &[Event]) -> Result<Value> {
     let dir = tmp_dir(ctx)?;
     let (db, got) = (
@@ -223,15 +241,19 @@ pub fn test(ctx: &Ctx, b: &Backup, r: &dyn Runner, k: &Keys, events: &[Event]) -
     let Some(key) = newest(&bk, &[DAILY])? else {
         bail!("no snapshot under {DAILY}");
     };
-    let Some(want) = logged(events, &key) else {
-        bail!("{key}: no backup-snapshot event logs its sha256");
+    let (sha, size) = fetched(&bk, events, &key, &got)?;
+    let weekly = if b.keep_weekly == 0 {
+        json!("none: keep_weekly = 0")
+    } else {
+        let Some(w) = newest(&bk, &[WEEKLY])? else {
+            bail!("no snapshot under {WEEKLY}");
+        };
+        fetched(&bk, events, &w, &got)?;
+        json!(w)
     };
-    bk.get(&key, &got)?;
-    let (sha, size) = sha_file(&got)?;
-    if sha != want {
-        bail!("{key}: sha256 {sha}, logged {want}");
-    }
-    Ok(json!({"stream_rows": restored, "live_rows": now, "snapshot": key, "size": size, "sha256": sha}))
+    Ok(
+        json!({"stream_rows": restored, "live_rows": now, "snapshot": key, "size": size, "sha256": sha, "weekly": weekly}),
+    )
 }
 
 fn same(a: &Path, b: &Path) -> bool {

@@ -185,7 +185,7 @@ fn soak(name: &str, mode: &str, config: &str) -> Result<Vec<u64>, String> {
             let (addr, cookie, stop) = (addr.clone(), cookie.clone(), stop.clone());
             std::thread::spawn(move || {
                 let mut s = TcpStream::connect(&addr).unwrap();
-                s.write_all(format!("GET /live HTTP/1.1\r\nHost: {addr}\r\n{cookie}\r\n").as_bytes())
+                s.write_all(format!("GET /screens/queue/stream HTTP/1.1\r\nHost: {addr}\r\n{cookie}\r\n").as_bytes())
                     .unwrap();
                 s.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
                 let (mut b, mut got) = (vec![0u8; 65_536], 0);
@@ -225,7 +225,7 @@ fn soak(name: &str, mode: &str, config: &str) -> Result<Vec<u64>, String> {
     let streamed: Vec<usize> = streams.into_iter().map(|t| t.join().unwrap()).collect();
     assert!(
         streamed.iter().all(|n| *n > 0),
-        "a /live client heard nothing: {streamed:?}"
+        "a stream client heard nothing: {streamed:?}"
     );
     let q = samples.len() / 4;
     let (mid, end) = (median(&samples[q..2 * q]), median(&samples[3 * q..]));

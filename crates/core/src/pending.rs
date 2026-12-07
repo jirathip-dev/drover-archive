@@ -3,11 +3,16 @@ use crate::Ctx;
 use anyhow::Result;
 use serde_json::json;
 
-const SKIP: [&str; 2] = ["IN_FLIGHT", "ALREADY_DONE"];
-const DISK: [&str; 2] = ["DISK_LOW", "DISK_BUDGET"];
-/// A refusal that only means "not yet": the action stays pending (the code files' `soft` list).
+use crate::flow::table::listed;
+
+/// A refusal that only means "not yet": the action stays pending (`outcomes.toml`'s `soft`).
 pub fn soft(code: &str) -> bool {
-    crate::flow::table::listed("soft", code)
+    listed("soft", code)
+}
+
+/// A start refused `code` waits with no card: soft, done already or short of disk (`outcomes.toml`).
+pub fn quiet(code: &str) -> bool {
+    soft(code) || listed("skip", code) || listed("disk", code)
 }
 /// An extend migrated from the old pending start back to its queue place.
 pub const REQUEUED: &str = "extend-requeued";
@@ -38,7 +43,7 @@ impl Pending {
     pub fn line(&self, now: u64) -> Option<String> {
         let wait = age(now.saturating_sub(self.since));
         let why = (self.reason.clone()).unwrap_or_else(|| crate::promise::Say::Pass(String::new()).line());
-        (!self.failed).then(|| format!("starting, waiting for host: {why} · {wait}"))
+        (!self.failed && self.action != "approve").then(|| format!("starting, waiting for host: {why} · {wait}"))
     }
     /// A returned card's reason: the refusal and the wait.
     pub fn why(&self, now: u64) -> String {
@@ -138,7 +143,7 @@ pub fn stalled(ctx: &Ctx, cfg: &crate::config::Config, fleet: &str) -> Result<()
         };
         let tried = (from.1.iter()).rfind(|e| e.kind == "driven" && e.str("step") == Some("start"));
         let code = tried.and_then(|e| e.str("code"));
-        let wait = code.is_some_and(|c| soft(c) || SKIP.contains(&c) || DISK.contains(&c));
+        let wait = code.is_some_and(quiet);
         if !crate::clock::reached(ctx.now, from.0 + cfg.limits.stall_minutes * 60, "requeue") {
             continue;
         }
@@ -178,7 +183,7 @@ pub fn refused(ctx: &Ctx, (fleet, n): (&str, u64), code: &str, why: &str) -> Res
         () if soft => code.to_string(),
         () => format!("{code}: {why}"),
     };
-    if SKIP.contains(&code) || soft && p.reason.as_deref() == Some(&reason) {
+    if listed("skip", code) || soft && p.reason.as_deref() == Some(&reason) {
         return Ok(true);
     }
     let d = json!({"action": p.action, "role": p.role, "since": p.since, "after": p.after, "reason": reason,
@@ -195,20 +200,9 @@ pub(crate) fn stuck(
     (fleet, n, step): (&str, u64, &str),
     (code, why): (&str, &str),
 ) -> Result<()> {
-    let waits = [
-        "SPAWN_PENDING",
-        "SPAWN_BACKOFF",
-        "RESPAWN_PACED",
-        "HOST_FULL",
-        "IN_FLIGHT",
-        "ALREADY_DONE",
-        "EXIT",
-        "ERROR",
-        "STUCK",
-    ];
     let carded = step == "start" || step == "respawn" && crate::drive::owner_refusal(code);
     let stale_check = step == "review" && code == "LANE_LIVE";
-    if carded || stale_check || waits.contains(&code) || soft(code) || crate::starts::stops(Some(code)) {
+    if carded || stale_check || quiet(code) || listed("repeat", code) || crate::starts::stops(Some(code)) {
         return Ok(());
     }
     let mine = crate::events::of_issue(ev, fleet, n);

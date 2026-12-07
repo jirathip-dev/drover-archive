@@ -312,6 +312,7 @@ fn notify(state: &Path, cfg: &Config, ev: &Event) -> Result<()> {
     let push = match ev.kind.as_str() {
         _ if watched => "",
         "needs-decision" if ev.str("kind") == Some("routine") || ev.str("routed").is_some() => "",
+        "needs-human" if ev.str("row").is_none() && crate::flow::thread_first(cfg, &ev.fleet) => "",
         "decision" if ev.str("by") == Some("default") => "needs-decision",
         "ask-owner" => "needs-decision",
         "decision" if ev.str("by").is_some_and(|b| b.starts_with("orchestrator-")) => "",
@@ -661,7 +662,10 @@ pub fn ends_asks(kind: &str) -> bool {
 
 /// An event kind that takes an issue out of needs-human, ending its extend ask.
 pub fn went_on(kind: &str) -> bool {
-    matches!(kind, "spawn" | "verdict" | "round-extended" | "unparked")
+    matches!(
+        kind,
+        "spawn" | "verdict" | "round-extended" | "unparked" | "base-red-cleared"
+    )
 }
 
 pub(crate) fn twin(e: &Event) -> Option<String> {
@@ -864,7 +868,8 @@ pub(crate) fn closes(a: &Event, e: &Event, own: impl FnOnce() -> bool) -> Option
     let on = |k: &str| e.kind == k && a.issue.is_some() && e.issue == a.issue;
     let mine =
         a.issue.is_none() && matches!(e.kind.as_str(), "spawn" | "lane-killed") && e.str("agent") == a.str("agent");
-    let superseded = a.issue.is_some() && e.issue == a.issue && went_on(&e.kind) && a.data.get("extend").is_some();
+    let ended = a.data.get("extend").is_some() || crate::design::is_ask(a);
+    let superseded = a.issue.is_some() && e.issue == a.issue && went_on(&e.kind) && ended;
     let id = names(e, a);
     if e.fleet != a.fleet {
         None
@@ -1019,7 +1024,7 @@ pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
             if let (Some(r), Some(a)) = (e.str("role"), e.str("agent")) {
                 s.lanes.insert(r.into(), a.into());
             }
-            if !DESIGN.contains(&s.state.as_str())
+            if !(DESIGN.contains(&s.state.as_str()) || s.state == "needs-human")
                 || e.str("branch")
                     .is_none_or(|b| b.starts_with(&format!("{}-", e.str("role").unwrap_or_default())))
             {
@@ -1097,11 +1102,12 @@ pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
             "design-rejected" => (s.state, s.lane) = ("needs-human".into(), None),
             "repaired" | "unparked" => {
                 s.state = e.str("state").map_or(s.state.clone(), String::from);
-                if let Some(b) = s.build.take().filter(|_| s.state == "queued") {
+                if let Some(b) = s.build.take_if(|_| s.state == "queued") {
                     s.lanes.remove(&b);
                 }
             }
             "reverted" | "land-fix" => s.state = format!("fix({})", s.rounds),
+            "base-red-cleared" if s.state == "needs-human" => s.state = format!("fix({})", s.rounds),
             "round-extended" if s.state == "needs-human" && s.card() == "start lane" => s.state = "queued".into(),
             "round-extended" => {
                 let on = |k: &str| e.data.get(k) == Some(&Value::Bool(true));
@@ -1226,7 +1232,7 @@ pub const STATES: &[(&str, &[(&str, &str)])] = &[
         "needs-human",
         &[
             ("queued", "extend with no lane yet, start lane"),
-            ("fix(n)", "extend, one more round"),
+            ("fix(n)", "extend, one more round, or base-red-cleared: its STUCK CI red is red on the integration head too"),
             ("parked", "park"),
         ],
     ),
@@ -1324,6 +1330,15 @@ pub fn age(secs: u64) -> String {
     }
 }
 
+/// The age of timestamp `t` at `now`, or `-` for a missing (zero) one: never an age counted from the epoch.
+pub fn ago(now: u64, t: u64) -> String {
+    if t == 0 {
+        "-".into()
+    } else {
+        age(now.saturating_sub(t))
+    }
+}
+
 pub fn status_line(s: &IssueState, events: &[Event], ctx: &crate::Ctx) -> String {
     let lane = s.lane.as_deref().unwrap_or("-");
     format!(
@@ -1331,10 +1346,6 @@ pub fn status_line(s: &IssueState, events: &[Event], ctx: &crate::Ctx) -> String
         s.fleet,
         s.issue,
         crate::epic::shown(events, s),
-        if s.last_ts == 0 {
-            "-".into()
-        } else {
-            age(ctx.now.saturating_sub(s.last_ts))
-        }
+        ago(ctx.now, s.last_ts)
     )
 }

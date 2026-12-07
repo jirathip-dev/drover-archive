@@ -190,7 +190,6 @@ fn every_route_on_the_live_fleets_size_with_a_remote_host_offline() {
     let cookie = pair_on(addr, c);
     let ssh = || r.2.load(Relaxed);
     for p in [
-        "/live",
         "/screens/lanes/stream",
         "/screens/queue/stream",
         "/screens/threads/stream",

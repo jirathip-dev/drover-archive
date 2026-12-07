@@ -260,10 +260,13 @@ pub fn drives(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, out: &mut dy
     let Some(f) = cfg.fleet.get(fleet).filter(|f| !f.paused) else {
         return false;
     };
-    let Ok(events) = crate::events::working(&ctx.state) else {
+    let Ok(events) = crate::events::since(&ctx.state, &["compacted", "compact-undone"], 0) else {
         return true;
     };
-    on_root(r, events, (fleet, f)).map_err(|e| writeln!(out, "{e}")).is_ok()
+    let line = format!("origin/{}", f.integration);
+    (rooted(r, &events, (fleet, f), &f.local_path(), &line))
+        .map_err(|e| writeln!(out, "{e}"))
+        .is_ok()
 }
 
 /// PR head `head` stands on the root (fetched first): merge's door.

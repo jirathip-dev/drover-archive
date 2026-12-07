@@ -622,15 +622,11 @@ fn a_green_release_tag_run_on_a_version_tag_publishes_its_dist_under_that_tag() 
     let gitlab = d0.join("gitlab.git");
     g(&d0, &["init", "-q", "--bare", &gitlab.to_string_lossy()]);
     let keys = format!(
-        "\n[[fleet.{FLEET}.mirror]]\nname = \"gitlab\"\nurl = \"file://{}\"\n\
-         release_api = \"https://gitlab.example/api/v4/projects/7\"\nrelease_token = \"secret:GITLAB_TOKEN\"\n",
+        "\n[[fleet.{FLEET}.mirror]]\nname = \"gitlab\"\nurl = \"file://{}\"\n",
         gitlab.display()
     );
     let w = world("rel-tag", &keys, "");
-    secret_file(&w.c, "GITLAB_TOKEN", "glpat-x", 0o600);
-    let fake = Fake::default()
-        .reply("curl -sS -X GET", "{}\n404")
-        .reply("curl", "{}\n201");
+    let fake = Fake::default();
     let r = Rel::new(&fake, &w.d);
     let (id, code, out) = tag_run(&w, &r, "v0.1.0", TAG_BUILD);
     assert_eq!(code, 0, "{out}");
@@ -651,13 +647,19 @@ fn a_green_release_tag_run_on_a_version_tag_publishes_its_dist_under_that_tag() 
     assert_eq!(kinds(&w.c, "release-published")[0].str("tag"), Some("v0.1.0"));
     let (code, out) = run(&w.c, &r, &["mirror", "push", FLEET]);
     assert_eq!(code, 0, "{out}");
-    let calls = r.calls();
-    let sig = "packages/generic/herdsman/v0.1.0/SHA256SUMS.sig";
+    let tag = |d: &Path| {
+        let o = Command::new("git")
+            .args(["rev-parse", "v0.1.0^{commit}"])
+            .current_dir(d)
+            .output()
+            .unwrap();
+        String::from_utf8(o.stdout).unwrap()
+    };
+    assert_eq!(tag(&gitlab), tag(&w.forge), "the mirror gets the v tag: {out}");
     assert!(
-        calls
-            .iter()
-            .any(|c| c.starts_with("curl -sS -X PUT") && c.contains(sig)),
-        "the mirror publishes the tag's folder: {calls:?}"
+        r.calls().iter().all(|c| !c.starts_with("curl")),
+        "the mirror's own CI makes the release: {:?}",
+        r.calls()
     );
 }
 

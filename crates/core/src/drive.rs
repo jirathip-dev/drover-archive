@@ -22,6 +22,7 @@ mod pickup;
 mod remote;
 pub(crate) mod retry;
 mod slot;
+mod table;
 use retry::stuck_start;
 pub use retry::{backoff, retrying};
 pub(crate) use retry::{failed_start, failed_to_start, failures, same_run};
@@ -475,7 +476,7 @@ pub(crate) fn words(code: Option<&str>, step: &str, result: &str) -> String {
             Some((_, by)) => crate::promise::Say::SpawnSlot(Some(by.into())).line(),
             None => crate::promise::Say::SpawnSlot(None).line(),
         },
-        Some("SPAWN_BACKOFF" | "STEP_BACKOFF" | "HOST_FULL") => why.into(),
+        Some("SPAWN_BACKOFF" | "STEP_BACKOFF" | "HOST_FULL" | "IN_FLIGHT_CAP") => why.into(),
         Some("SERIAL_BUSY") => "another one-at-a-time issue is in flight".into(),
         Some("IN_FLIGHT" | "ALREADY_DONE") => "skipped: another pass is on it or did it".into(),
         Some("LANE_LIVE") if why.starts_with("stale pane") => why.into(),
@@ -713,17 +714,15 @@ pub fn drive(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
         }
     };
     mark("look, repair");
-    UNHEARD.set(false);
-    crate::link::look(ctx, cfg, r, out, KICK.get().is_some()).map_or_else(|e| drop(writeln!(out, "look: {e:#}")), drop);
-    if let Err(e) = repair(ctx, cfg, r, out, fleet) {
-        writeln!(out, "repair: {e:#}")?;
-    }
-    let seen = crate::snapshot::take(ctx, cfg, r);
+    let quiet = KICK.get().is_none() && due::quiet(ctx, cfg, fleet);
+    UNHEARD.set(quiet);
+    let seen = (!quiet).then(|| pass::look(ctx, cfg, r, out, fleet));
     let grew = crate::db::last_seq(&ctx.state);
     let waits = crate::clock::waits();
-    let res = one(ctx, cfg, (r, &seen), out, (fleet, manual, run.as_ref()), &mark);
+    let snap: &dyn Runner = seen.as_ref().map_or(r, |s| s);
+    let res = one(ctx, cfg, (r, snap), out, (fleet, manual, run.as_ref(), quiet), &mark);
     drop(waits);
-    if crate::db::last_seq(&ctx.state) != grew {
+    if seen.is_some() && crate::db::last_seq(&ctx.state) != grew {
         crate::snapshot::take(ctx, cfg, r);
     }
     gh::FORCE.set(was.0);
@@ -756,7 +755,7 @@ fn one(
     cfg: &Config,
     (r, seen): (&dyn Runner, &dyn Runner),
     out: &mut dyn Write,
-    (name, manual, run): (&str, bool, Option<&due::Running>),
+    (name, manual, run, quiet): (&str, bool, Option<&due::Running>, bool),
     mark: &dyn Fn(&str),
 ) -> Result<()> {
     let mut laps = remote::Laps::new();
@@ -766,7 +765,7 @@ fn one(
     undriven::clear();
     ROOM.set((false, None));
     mark("closed issues");
-    if KICK.get().is_none() {
+    if KICK.get().is_none() && !quiet {
         let closed =
             working(&ctx.state).and_then(|ev| crate::check::closed_on_github((ctx, cfg, r, out), ev, Some(name)));
         let land = |_| crate::epic::settle(ctx, cfg, r, out, name);
@@ -788,13 +787,15 @@ fn one(
     );
     laps.lap("PR reads, gates, steps");
     mark("spawns");
-    res = res.or(failed(starts(ctx, cfg, r, out, name), out, name, "spawns"));
+    if !quiet {
+        res = res.or(failed(starts(ctx, cfg, r, out, name), out, name, "spawns"));
+    }
     if KICK.get().is_none() {
         res = res.or(failed(undriven::cards(ctx, cfg, r, out, name), out, name, "spawns"));
     }
     laps.lap("spawns");
     let retried = run.is_some_and(|x| x.why.word() == pass::DRIVE_ROW);
-    let acts = pass::shadow(ctx, cfg, out, name, retried)?;
+    let acts = pass::shadow(ctx, cfg, (r, out), name, retried)?;
     if KICK.get().is_none() {
         std::fs::write(state_dir(ctx).join(format!("drive-{name}.last")), ctx.now.to_string()).ok();
     }
@@ -1211,9 +1212,9 @@ fn pass(
     failed(external(ctx, cfg, out, fleet), out, fleet, "outside changes");
     if handoff(ctx, cfg, r, out, fleet, (&events, &agents), &waits)? {
         waits = waiting::scan(ctx, cfg, seen, &working(&ctx.state)?, &agents, false, Some(fleet));
-        waits.retain(|(s, _)| KICK.get().is_none_or(|k| k == s.issue));
+        pass::stash(ctx, cfg, fleet, &mut waits);
     }
-    hold_unread(&mut waits, &unread);
+    pass::table(ctx, cfg, (r, seen), out, (fleet, &agents), (&mut waits, &unread))?;
     let conflicts = crate::overlap::preview(ctx, cfg, r, fleet, &events).unwrap_or_default();
     let rev = |w: &Waiting| {
         w.next_cmd
@@ -1314,9 +1315,7 @@ fn pass(
         {
             crate::jobs::close(ctx, cfg, r, out, (fleet, s.issue), line)?;
         } else if pickup::stuck(ctx, cfg, out, f, (&events, &agents), (s, w))? {
-        } else if w.who == "drive" && w.next_cmd.is_none() && w.what.starts_with(waiting::CI_RED)
-            || cancel && w.who == "ci" && s.state != "ready"
-        {
+        } else if ci_red::due(&events, (s, w), cancel) {
             ci_red::ci_red(ctx, cfg, (r, seen), out, (&events, &agents), s, (&pr, None, true))?;
         } else if w.who == "drive" {
             let gone = w.what.split_once(waiting::NO_PUSH);
@@ -1649,14 +1648,7 @@ const REV_FIXES: [&str; 2] = ["NO_REPRO", "NO_BASELINE"];
 pub(crate) const OLD: &str = "is in the way: replacing it";
 
 pub(crate) fn owner_refusal(code: &str) -> bool {
-    let owner = [
-        "DESIGN_MAIN_ONLY",
-        "MCP_FORBIDDEN",
-        "ACP_UNGUARDED",
-        "ACCOUNT_ENV",
-        "SECRET_IN_WIP",
-    ];
-    owner.contains(&code)
+    crate::flow::table::listed("owner", code)
 }
 
 fn last_words(fleet: &str) -> String {
@@ -1866,7 +1858,8 @@ fn starts(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &
         |n: &String| acts(&|a| a["step"] == "start" && a["issue"].as_u64().is_some_and(|i| n == &i.to_string()));
     let stop = crate::starts::stops;
     let (mut res, mut go) = (Ok(()), !acts(&|a| a["step"] == "start" && stop(a["code"].as_str())));
-    let queued = (queue::startable(&events, fleet).into_iter()).filter(|n| one(n) && !tried(n));
+    let taken = |n: &String| n.parse().is_ok_and(table::taken);
+    let queued = (queue::startable(&events, fleet).into_iter()).filter(|n| one(n) && !tried(n) && !taken(n));
     let mut firsts = true;
     for n in queued {
         let again = n.parse().is_ok_and(|n| crate::pending::requeued(&events, fleet, n));
@@ -1877,17 +1870,8 @@ fn starts(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &
             continue;
         }
         let at = (fleet, n.parse().ok(), "start");
-        let design = n.parse().ok().and_then(|n| queue::wants_design(&events, fleet, n));
-        let f = cfg.fleet(fleet)?;
-        let own = n.parse().ok().and_then(|n| crate::jobs::role(&events, fleet, n));
-        let review = again && n.parse().is_ok_and(|n| crate::pending::unreviewed(&events, fleet, n));
-        let c = [
-            "spawn",
-            fleet,
-            &n,
-            design.or(own).unwrap_or(if review { "rev" } else { f.flow().start() }),
-            "--supersede",
-        ];
+        let (role, replaces) = table::first(&events, cfg, (fleet, n.parse().unwrap_or_default()))?;
+        let c = ["spawn", fleet, &n, &role, "--supersede"];
         let code = match act(
             ctx,
             cfg,
@@ -1895,7 +1879,7 @@ fn starts(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &
             out,
             &events,
             at,
-            c.get(..4 + usize::from(design.is_some() || again)).unwrap_or(&c[..]),
+            c.get(..4 + usize::from(replaces)).unwrap_or(&c[..]),
         ) {
             Ok(c) => c,
             Err(e) => {

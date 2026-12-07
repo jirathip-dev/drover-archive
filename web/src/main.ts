@@ -30,7 +30,7 @@ const newer = (b: unknown) => {
 };
 const url = (p: string) => new URL(p.replace(/^[/]/, '') + (exported && /^\/screens\/[^?]*$/.test(p) ? '/index.html' : ''), R).href;
 
-type Pend = { id: string; text: string; n: number; st: 'sending' | 'sent' | 'failed'; a: Act };
+type Pend = { id: string; text: string; n: number; st: 'sending' | 'sent' | 'failed'; a: Act; was?: string };
 type View = { path: string; model: Blk | null; at: number; live: boolean; es?: EventSource; retry?: ReturnType<typeof setTimeout>; tries: number; root: HTMLElement; open: Set<string>; back: string[]; pend: Pend[] };
 const view = (path: string, root: HTMLElement): View => ({ path, model: null, at: 0, live: false, tries: 0, root, open: new Set(), back: [], pend: [] });
 const tabs = PL.flatMap(p => (p.type === 'header-strip' && p.screen ? [{ ...p, screen: p.screen, v: view(p.screen, el('section', 'tab')), a: el('a') }] : []));
@@ -93,7 +93,7 @@ function shown(v: View): Blk | null {
   gone.forEach(id => { if (find(m, id)) apply({ m }, [{ op: 'remove', id }]); });
   if (!m || isList(m) || !v.pend.length) return m;
   const all = JSON.stringify(m);
-  v.pend = v.pend.filter(p => p.st === 'failed' || hits(all, p.text) <= p.n);
+  v.pend = v.pend.filter(p => p.st === 'failed' || (p.st === 'sent' ? p.was === all : hits(all, p.text) <= p.n));
   const add = blks(m.blocks), t = add.findIndex(b => b.id === 'transcript'), at = add.findIndex(b => b.type === 'composer'), more = v.pend.map(bubble);
   if (t >= 0) return { ...m, blocks: add.map((b, i) => (i === t ? { ...b, blocks: [...blks(b.blocks), ...more] } : b)) };
   return { ...m, blocks: at < 0 ? [...add, ...more] : [...add.slice(0, at), ...more, ...add.slice(at)] };
@@ -299,17 +299,20 @@ function go(v: View, path: string, push = true, k?: Span) {
   if (s) spots.set(v.path, s);
   v.es?.close();
   v.es = undefined;
-  [v.path, v.model] = [path, null];
+  [v.path, v.model, v.pend] = [path, null, []];
   load(v, false, k);
   if (!push && v === cur.v) scrollTo(0, ys.get(path) ?? 0);
 }
 
 function show(t: Tab, path = t.v.path, s?: Span) {
-  if (cur !== t) close(cur.v);
+  if (cur !== t) {
+    close(cur.v);
+    cur.v.pend = [];
+  }
   if (lst) close(lst);
   if (path !== t.v.path) {
     close(t.v);
-    [t.v.path, t.v.model, t.v.back] = [path, null, path === t.screen ? [] : [t.screen]];
+    [t.v.path, t.v.model, t.v.back, t.v.pend] = [path, null, path === t.screen ? [] : [t.screen], []];
   }
   cur = t;
   put('tab', t.id ?? null);
@@ -464,7 +467,7 @@ async function act(a: Act, v: View, screen: string, b?: HTMLElement): Promise<bo
     const j = obj(await read(r, s, s.t0).catch(() => ({ line: `${r.status}` })));
     if (r.status === 401) return (unpaired(), fail());
     if (!r.ok) return (toast(String(j.line ?? r.status), true, retry), fail());
-    if (p) p.st = 'sent';
+    if (p) [p.st, p.was] = ['sent', JSON.stringify(v.model)];
     if (newer(r.headers.get('x-build'))) return true;
     const ops = blks(j.ops);
     const whole = ops.find(o => o.op === 'screen');

@@ -77,9 +77,9 @@ impl Server<'_> {
         let mut msg = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\r\n: rows\n\n"
             .to_string();
         let mut z = wire::Stream::new(head);
-        let mut ping = drover_core::clock::instant();
+        let mut ping = crate::clock::instant();
         loop {
-            let end = drover_core::clock::instant() + Duration::from_secs(10);
+            let end = crate::clock::instant() + Duration::from_secs(10);
             if !msg.is_empty() && !z.frame(&msg).is_ok_and(|b| sent(s, &b, end)) {
                 return Ok(());
             }
@@ -102,10 +102,10 @@ impl Server<'_> {
                 }
             }
             if msg.is_empty() && ping.elapsed() >= Duration::from_secs(5) {
-                (msg, ping) = (": ping\n\n".into(), drover_core::clock::instant());
+                (msg, ping) = (": ping\n\n".into(), crate::clock::instant());
             }
             if msg.is_empty() {
-                drover_core::clock::sleep(Duration::from_millis(500));
+                crate::clock::sleep(Duration::from_millis(500));
             }
         }
     }

@@ -57,7 +57,7 @@ integration = "staging"
 # done_checks = ["npm run format:check", "drover arch-check"]   # #1362: `turn done` runs these in the lane's worktree (gate_check_minutes each) before any review; unset = `drover arch-check` with .drover/arch.toml, `cargo fmt --check` with a Cargo.toml
 # env = { npm_config_cache = "~/.cache/drover/npm" }   # npm fleets: one shared cache (pnpm's store already is)
 # env = { PORT = "$DROVER_PORT" }   # each lane's own port (a hash of fleet/branch), for dev servers
-# flow = "shadow"   # #1649: the flow table runs beside drive and only logs (`drover flow report`); "legacy" turns it off
+# flow = "shadow"   # #1649: today's drive acts and the flow table runs beside it, logging only (`drover flow report`); "on" drive acts on the table's rows (#2085); "legacy" today's drive alone
 # hygiene = { merge = "merge", docs_trust = [] }   # #1101: this fleet's keys over [hygiene]'s (docs/config/hygiene.md); "off" opts a key out
 # issue_start = 2300   # with tracker = "local": new issues are numbered from here, above the repo's highest GitHub issue or PR, so #N never collides (required there)
 # max_impl = 2   # optional caps (CAP); unset = no cap, the host check protects the Mac

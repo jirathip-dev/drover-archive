@@ -28,7 +28,6 @@ macro_rules! each {
             LaneChat,
             ApprovalChoice,
             Block,
-            Moment,
             NeedsTab,
             NeedAsk,
             Blocked,
@@ -40,6 +39,7 @@ macro_rules! each {
             LaneRow,
             LaneUnsaved,
             LaneNow,
+            RunsOn,
             ShedRow,
             ChatTab,
             ChatRepo,
@@ -118,6 +118,7 @@ macro_rules! each {
             PrSheet,
             PrCheck,
             PrStatus,
+            PrShot,
             PrCommit,
             WhyNote,
             Verdict,
@@ -149,7 +150,7 @@ macro_rules! each {
             IssueState,
             Waiting,
             hosts::Seen,
-            drover_server::roots::Root,
+            drover_core::roots::Root,
             hosts::Row,
             Value
         )
@@ -278,13 +279,6 @@ fn serde_json_fits_the_types() {
         next_cmd: None,
         promise: None,
     };
-    let moment = Moment {
-        seq: 4,
-        ts: 5,
-        k: Some("merged".into()),
-        f: "api".into(),
-        n: Some(7),
-    };
     let marks = Marks {
         verify: Some("on".into()),
         repro: true,
@@ -326,7 +320,6 @@ fn serde_json_fits_the_types() {
         ("Lessons", json!(lessons)),
         ("HostRow", json!(row)),
         ("Waiting", json!(wait)),
-        ("Moment", json!(moment)),
     ]);
     let issue = json!({"number": 9, "title": "t", "state": "OPEN", "created": "2026-01-01T00:00:00Z",
         "updated": "2026-01-02T00:00:00Z", "labels": ["phone"], "ac": true, "pr": false});
@@ -349,7 +342,6 @@ fn serde_json_fits_the_types() {
         LoadSample,
         Chat,
         Notice,
-        Moment,
         NeedsTab,
         NeedAsk,
         Blocked,
@@ -361,6 +353,7 @@ fn serde_json_fits_the_types() {
         LaneRow,
         LaneUnsaved,
         LaneNow,
+        RunsOn,
         ChatTab,
         ChatRepo,
         Chip,
@@ -427,6 +420,7 @@ fn serde_json_fits_the_types() {
         PrSheet,
         PrCheck,
         PrStatus,
+        PrShot,
         PrCommit,
         WhyNote,
         Verdict,

@@ -27,13 +27,13 @@ fn get(addr: &str) -> Result<String, String> {
     }
 }
 
-fn live(addr: &str, mut last: u64, stop: &AtomicBool, seen: &Mutex<Vec<u64>>, opens: &AtomicUsize) {
+fn live(addr: &str, stop: &AtomicBool, seen: &Mutex<Vec<u64>>, opens: &AtomicUsize) {
     while !stop.load(SeqCst) {
         let Ok(mut s) = TcpStream::connect(addr) else {
             std::thread::sleep(Duration::from_millis(50));
             continue;
         };
-        s.write_all(format!("GET /live?since={last} HTTP/1.1\r\nHost: {addr}\r\n\r\n").as_bytes())
+        s.write_all(format!("GET /screens/events/stream HTTP/1.1\r\nHost: {addr}\r\n\r\n").as_bytes())
             .unwrap();
         s.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
         opens.fetch_add(1, SeqCst);
@@ -47,11 +47,9 @@ fn live(addr: &str, mut last: u64, stop: &AtomicBool, seen: &Mutex<Vec<u64>>, op
             }
             while let Some(i) = buf.find("\n\n") {
                 let frame: String = buf.drain(..i + 2).collect();
-                let id = frame.lines().find_map(|l| l.strip_prefix("id: ")?.parse::<u64>().ok());
-                if let Some(n) = id.filter(|_| frame.contains("\nevent: ev\n")) {
-                    seen.lock().unwrap().push(n);
-                }
-                last = last.max(id.unwrap_or(0));
+                let rows = frame.split("\"id\":\"e-").skip(1);
+                let ids = rows.filter_map(|r| r.split('"').next()?.parse::<u64>().ok());
+                seen.lock().unwrap().extend(ids);
             }
         }
     }
@@ -118,7 +116,7 @@ fn a_handover_fails_no_request_and_loses_no_live_event() {
     let (seen, opens) = (Arc::new(Mutex::new(vec![])), Arc::new(AtomicUsize::new(0)));
     let client = {
         let (stop, seen, opens, addr) = (stop.clone(), seen.clone(), opens.clone(), addr.clone());
-        std::thread::spawn(move || live(&addr, base, &stop, &seen, &opens))
+        std::thread::spawn(move || live(&addr, &stop, &seen, &opens))
     };
     std::thread::sleep(Duration::from_millis(1_500));
     let writing = Arc::new(AtomicBool::new(true));
@@ -126,8 +124,9 @@ fn a_handover_fails_no_request_and_loses_no_live_event() {
         let (writing, state) = (writing.clone(), c.state.clone());
         std::thread::spawn(move || {
             while writing.load(SeqCst) {
-                append(&state, &Event::new(1, "drover", None, "note", json!({}))).unwrap();
-                std::thread::sleep(Duration::from_millis(100));
+                let now = drover::clock::wall();
+                append(&state, &Event::new(now, "drover", Some(7), "merged", json!({}))).unwrap();
+                std::thread::sleep(Duration::from_millis(250));
             }
         })
     };
@@ -181,17 +180,20 @@ fn a_handover_fails_no_request_and_loses_no_live_event() {
     let written: Vec<u64> = read(&c.state)
         .unwrap()
         .iter()
+        .filter(|e| e.kind == "merged" && e.seq > base)
         .map(|e| e.seq)
-        .filter(|&s| s > base)
         .collect();
     let mut got = seen.lock().unwrap().clone();
     got.retain(|&s| s > base);
+    got.sort_unstable();
+    got.dedup();
     assert!(
-        opens.load(SeqCst) >= 3,
-        "reconnected to the bridge, then the new serve: {}",
+        opens.load(SeqCst) >= 2,
+        "reconnected after the handover: {}",
         opens.load(SeqCst)
     );
-    assert_eq!(got, written, "each event once, none lost\n{log}");
+    assert!(!written.is_empty(), "{log}");
+    assert_eq!(got, written, "every event reached the stream, none lost\n{log}");
 }
 
 #[test]

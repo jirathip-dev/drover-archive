@@ -493,3 +493,44 @@ fn a_pass_error_clears_on_the_next_successful_pass_once_kicks_and_10k_events_bur
         .collect();
     assert!(stuck.is_empty(), "{stuck:?}");
 }
+
+#[test]
+fn the_stuck_card_forces_only_a_row_whose_waiting_next_command_is_a_spawn() {
+    let (c, _sink, sh) = quiet("slo-no-force");
+    failing(&c, 7);
+    let d = json!({"role": "rev", "agent": "sendmeter-rev-8", "pane": "sendmeter-rev-8", "runtime": "shed", "worktree": "/x", "branch": "issue-8"});
+    ev(&c, 8, 0, "spawn", d);
+    for ts in [100, 400] {
+        let d = json!({"step": "review", "error": "no PR for branch issue-8", "head": null});
+        ev(&c, 8, ts, "spawn-error", d);
+    }
+    fast(&at(&c, 500), &sh);
+    let (code, out) = run(&at(&c, 500), &sh.on(&Fake::default()), &["waiting", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    let row8 = out
+        .lines()
+        .find(|l| l.contains("#8"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(!row8.contains("drover spawn"), "{out}");
+    let k = card(&c, &sh, NOW + 500).expect("one card");
+    let shown = k.to_string();
+    let labels: Vec<&str> = k["buttons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|b| b["label"].as_str())
+        .collect();
+    assert!(labels.contains(&"Force #7"), "{shown}");
+    assert!(!labels.contains(&"Force #8"), "{shown}");
+    let why = k["blocks"][0]["markdown"].as_str().unwrap();
+    let line8 = why
+        .lines()
+        .find(|l| l.contains("#8"))
+        .unwrap_or_else(|| panic!("{why}"));
+    assert!(line8.contains("nothing drives this: "), "{why}");
+    let line7 = why
+        .lines()
+        .find(|l| l.contains("respawn fails"))
+        .unwrap_or_else(|| panic!("{why}"));
+    assert!(!line7.contains("nothing drives this"), "{why}");
+}

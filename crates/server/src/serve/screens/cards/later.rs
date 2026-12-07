@@ -9,7 +9,7 @@ struct Line {
     key: String,
     fp: String,
     md: String,
-    issue: Option<u64>,
+    force: Option<u64>,
 }
 
 struct Owned {
@@ -60,7 +60,7 @@ fn stuck_card(at: &str, f: &str, rows: &[&Line]) -> Value {
     let mut buttons = vec![
         json!({"type": "button", "id": format!("{at}stuck-drive-{f}"), "label": "Drive now", "action": "drive-all"}),
     ];
-    buttons.extend(rows.iter().filter_map(|l| l.issue).map(|n| {
+    buttons.extend(rows.iter().filter_map(|l| l.force).map(|n| {
         json!({"type": "button", "id": format!("{at}stuck-force-{f}-{n}"), "label": format!("Force #{n}"), "action": "force", "values": {"fleet": f, "issue": n}})
     }));
     json!({"type": "card", "id": format!("{at}stuck-{f}"), "kind": "alert", "tone": "warn",
@@ -136,17 +136,18 @@ impl Server<'_> {
         out.extend(crate::slo::open_stuck(ev).into_iter().map(|(f, es)| {
             let rows: Vec<Line> = (es.iter())
                 .map(|e| {
-                    let md = crate::events::plain(e);
+                    let next = e.str("next");
+                    let force = e.issue.filter(|_| crate::slo::forceable(next));
+                    let mut md = crate::events::plain(e);
+                    if e.issue.is_some() && force.is_none() {
+                        md.push_str(&format!(" · nothing drives this: {}", e.str("what").unwrap_or("?")));
+                        md.extend(next.map(|c| format!(" → `{c}`")));
+                    }
                     let key = e
                         .issue
                         .map_or_else(|| e.str("key").unwrap_or_default().into(), |n| format!("#{n}"));
                     let fp = fingerprint(ctx, ev, &md, e.issue.map(|n| (f, n)));
-                    Line {
-                        key,
-                        fp,
-                        md,
-                        issue: e.issue,
-                    }
+                    Line { key, fp, md, force }
                 })
                 .collect();
             let fp = fingerprint(ctx, ev, &rows.iter().map(|l| l.fp.as_str()).collect::<String>(), None);

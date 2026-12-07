@@ -65,6 +65,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "a pipeline cache slot made longer ago than this many days is removed when idle, logged `slot-dropped`; the next run there starts from a clone or empty",
     ),
     (
+        "disk_walk_minutes",
+        "housekeeping walks the worktrees, the lane build folders and the pipeline cache to size them at most this often; between walks it only sweeps finished lanes' build folders and prunes kept run files",
+    ),
+    (
         "check_slots",
         "a fleet's warm working copies for its local-forge check and pipeline runs on one host; a run building here beyond them waits in `queued`, never an infra try (a fleet may set its own)",
     ),
@@ -122,6 +126,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "a merged or closed issue's idle lane has its pane closed after this long",
     ),
     ("transcript_days", "a lane's agent keeps its transcripts this many days"),
+    (
+        "pulse_days",
+        "housekeeping drops the heartbeats (drive passes, kicks, lane states, push receipts) older than this many days from state.db, lane states to the archive",
+    ),
     ("deny_commands", "commands the lane hook refuses (default: containers)"),
     (
         "fast_secs",
@@ -289,10 +297,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "orphan_browser_minutes",
         "a headless browser root with parent pid 1 this old, naming no live lane's folder, is killed by `check` (`orphan-browser-reaped`)",
     ),
-    ("db_busy_secs", "the SQLite busy timeout"),
+    ("db_busy_secs", "the SQLite busy timeout on state.db, in seconds"),
     (
         "db_retry_millis",
-        "the pause between a new database's WAL switch retries",
+        "the pause between a new state.db's WAL switch retries, in milliseconds",
     ),
     (
         "notify_secs",
@@ -437,10 +445,6 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "a held screen whose only change is a background read, the board snapshot, a cache file or the clock is rebuilt at most this often; a new event rebuilds it at once",
     ),
     (
-        "serve_heartbeat_secs",
-        "`/live` pings this often; a stream whose last 2 pings are still unsent is dropped",
-    ),
-    (
         "serve_handover_secs",
         "how long serve waits for a held port's serve to answer, hand over, or let go of the port (#1244), and a handover's successor to take over before it exits (#1930)",
     ),
@@ -505,7 +509,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ("backup_age_minutes", "one `age` encrypt or decrypt of a snapshot"),
     ("backup_restore_minutes", "one `litestream restore` of the state database"),
     ("backup_vacuum_secs", "the snapshot's `VACUUM INTO` waits this long on a busy state database"),
-    ("mirror_call_secs", "one mirror `ls-remote`, leak check or release call, at most"),
+    ("mirror_call_secs", "one mirror `ls-remote` or leak check, at most"),
     (
         "mirror_push_secs",
         "one `git push` to a mirror, at most (big enough for a first push of the whole history); the mirror step and `drover mirror push` run it, never a drive pass",

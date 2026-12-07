@@ -137,14 +137,14 @@ and restores the terminal. The lane hook refuses it (`OWNER_ONLY`).
 `cooee-plugin.toml`, which #2234 removes, has no Threads place), N the threads where a choice waits. It is a JSON screen
 like the others (`docs/design/threads-tab/`): `/screens/threads` (the list), `/screens/threads/<id>` (a thread, opened
 in the same tab, its cards place hidden) and `/screens/threads/new/<repo>`. Its taps post `/action` `thread-new`,
-`thread-say`, `thread-retry`, `thread-archive`, `thread-restore` (the `POST /thread` ops) and `answer`. #1088: a
+`thread-say`, `thread-retry`, `thread-archive`, `thread-restore` and `answer`. #1088: a
 thread tap or push opens `#threads/<id>` (back returns to the list), and its config, secret and run cards show in the
 thread. Files and queued messages come with #1086 and #1087.
 
 - **Archive (#405):** the thread's orchestrator stops (its pane closes; the folder, uploads and log stay) and the
   thread moves to the "archived" row, its own list loaded only when opened (#1622); `restore` brings it back and its next message resumes the same session. CLI:
   `drover thread archive|restore <thread>` (logged `thread-archive` / `thread-restore`). Nothing is deleted.
-- **Writes** are `POST /thread` (`op` = `new`, `say` with an optional base64 file of at most 10 MB, `answer`,
+- **Writes** are `/action` taps (`thread-<op>`, op = `new`, `say` with an optional base64 file of at most 10 MB, `answer`,
   `read`, `retry`; #407 `queue`, `unqueue`, `steer`, `stop`) from a paired device, 10 a minute. #403: `new` and `say`
   answer once the thread or message is logged; starting or resuming the orchestrator and typing the line run after
   the reply. A failed delivery is a red system line with `[retry]` (`retry` types the same line again, logging no copy).

@@ -177,10 +177,6 @@ fn a_gzipped_stream_message_decodes_whole_while_the_stream_stays_open() {
     );
     assert!(text.starts_with("id: ") && text.contains("\"op\":\"screen\""), "{text}");
     assert_time!(ms < 100, "{ms} ms after the head");
-    let (ms, head, text) = first_message(addr, "/live");
-    assert!(head.contains("Content-Encoding: gzip"), "{head}");
-    assert!(text.starts_with(": ping\n\n"), "{text}");
-    assert_time!(ms < 100, "{ms} ms after the head");
 }
 
 fn response(s: &mut TcpStream) -> String {

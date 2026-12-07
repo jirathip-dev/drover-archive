@@ -150,7 +150,7 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | id | ask | do | owner | timeout | then | esc | to | say |
 |---|---|---|---|---|---|---|---|---|
 | `ask-open` | open | wait | owner | `ask_waiting_minutes` | remind | owner |  | waiting on the owner's answer |
-| `decided` | answered | apply-decision | drive | `act_minutes` |  |  |  | apply the answer |
+| `decided` | answered | start | drive | `act_minutes` |  |  | design, impl | start the first lane: its answer is typed in once it runs |
 | `start` | none | start | drive | `act_minutes` |  |  | design, impl | start the first lane |
 
 ### `ready` (file `ready`) · reads pr, verdict, ask · in flight
@@ -180,13 +180,13 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `ask-open` | | | | | open | wait | owner | `ask_waiting_minutes` | remind | owner |  | waiting on the owner's answer |
 | `decided` | | | | | answered | deliver | drive | `act_minutes` |  |  |  | apply the answer |
 | `recorded-here` | | | | PASS, FAIL | none | reconcile | drive | `act_minutes` |  | orch |  | a recorded verdict at review: reconcile |
-| `refused` | | | | refused | none | tell-check | lane | `stall_minutes` | respawn-check |  |  | the verdict was refused: the check fixes it |
+| `refused` | | | | refused | none | record | drive | `stall_minutes` |  |  |  | the verdict was refused: the check fixes it |
 | `host-offline` | | offline | | none | none | wait | drive | `host_offline_minutes` · host heard | move |  |  | the check's host is offline |
 | `start` | none | up, loaded, draining | | none | none | spawn-check | drive | `act_minutes` |  |  |  | start the check lane |
 | `reviewing` | running | up, loaded, draining | | none | none | wait | lane | `check_quiet_minutes` · heard | respawn-check |  |  | the check is working |
 | `limited` | limited | up, loaded, draining | | none | none | continue-at-reset | drive | `stall_minutes` · reset | respawn-check |  |  | rate-limited: continue at the reset |
 | `no-verdict` | done, asleep | up, loaded, draining | | none | none | wait | lane | `start_minutes` · heard | tell-check, respawn-check |  |  | the check ended with no verdict |
-| `lost` | exited, gone | up, loaded, draining | | none | none | respawn-check | drive | `act_minutes` |  |  |  | the check is gone: respawn it |
+| `lost` | exited, gone | up, loaded, draining | | none | none | wait | drive | `stall_minutes` · heard | respawn-check |  |  | the check is gone: respawn it once it is quiet for stall_minutes |
 
 ## Flow `pass`
 

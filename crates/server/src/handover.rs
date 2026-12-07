@@ -45,7 +45,7 @@ impl Handover {
                 .unwrap_or_default()
                 .serve_handover_secs
                 .max(1),
-            born: drover_core::clock::instant(),
+            born: crate::clock::instant(),
             owns: AtomicBool::new(false),
         })
     }
@@ -76,15 +76,15 @@ impl Handover {
         match reply {
             Ok(r) if r == "ok" || heir.is_some() => {}
             Ok(r) if r.starts_with("error") => {
-                drover_core::stderr!("drover serve: {}: {r}; exiting", self.sock.display());
-                drover_core::runner::exit(0)
+                crate::stderr!("drover serve: {}: {r}; exiting", self.sock.display());
+                crate::runner::exit(0)
             }
             Err(e) if !self.inherited || matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {}
             Ok(_) if !self.inherited => {}
             r => {
                 let why = r.map_or_else(|e| e.to_string(), |r| format!("the predecessor said {r:?}"));
-                drover_core::stderr!("drover serve: the handover failed: {why}; this successor exits");
-                drover_core::runner::exit(1)
+                crate::stderr!("drover serve: the handover failed: {why}; this successor exits");
+                crate::runner::exit(1)
             }
         }
         if let Some(h) = heir {
@@ -96,7 +96,7 @@ impl Handover {
             Ok(l)
         });
         let l = bound
-            .map_err(|e| drover_core::stderr!("drover serve: no handover: {}: {e}", self.sock.display()))
+            .map_err(|e| crate::stderr!("drover serve: no handover: {}: {e}", self.sock.display()))
             .ok();
         self.owns.store(l.is_some(), SeqCst);
         l
@@ -105,7 +105,7 @@ impl Handover {
     fn check_in(&self) -> std::io::Result<String> {
         let mut c = UnixStream::connect(&self.sock)?;
         c.set_read_timeout(Some(Duration::from_secs(self.secs)))?;
-        writeln!(c, "ready {}", drover_core::runner::pid())?;
+        writeln!(c, "ready {}", crate::runner::pid())?;
         let mut reply = String::new();
         BufReader::new(c).read_line(&mut reply)?;
         Ok(reply.trim().to_string())
@@ -130,12 +130,12 @@ impl Handover {
             match verb {
                 "handover" if asked.is_none() && self.heir.get().is_none() => {
                     match crate::runner::hand_fds(&argv(), &self.fds(), true) {
-                        Ok(()) => asked = Some((c, drover_core::clock::instant())),
+                        Ok(()) => asked = Some((c, crate::clock::instant())),
                         Err(e) => drop(writeln!(c, "error: the bridge: {e:#}")),
                     }
                 }
                 "ready" if asked.is_some() || self.heir.get().is_some_and(|h| h == pid) => {
-                    let me = drover_core::runner::pid();
+                    let me = crate::runner::pid();
                     drop(if asked.is_some() {
                         writeln!(c, "ok {me}")
                     } else {
@@ -150,10 +150,10 @@ impl Handover {
                 "ready" => drop(writeln!(
                     c,
                     "error: pid {} serves here, with no handover to pid {pid}",
-                    drover_core::runner::pid()
+                    crate::runner::pid()
                 )),
                 "pid" if asked.is_some() || self.heir.get().is_some() => drop(writeln!(c, "busy")),
-                "pid" => drop(writeln!(c, "pid {}", drover_core::runner::pid())),
+                "pid" => drop(writeln!(c, "pid {}", crate::runner::pid())),
                 "handover" => drop(writeln!(c, "error: a handover is under way")),
                 _ => drop(writeln!(c, "error: unknown request {verb:?}")),
             }
@@ -164,15 +164,15 @@ impl Handover {
     pub fn watch_mem(&self, ctx: &Ctx, r: &dyn Runner) {
         while !self.owns.load(SeqCst) && !self.stopping() {
             if self.inherited && self.born.elapsed() >= Duration::from_secs(self.secs) {
-                drover_core::stderr!("drover serve: not taken over in {}s; this successor exits", self.secs);
-                drover_core::runner::exit(1)
+                crate::stderr!("drover serve: not taken over in {}s; this successor exits", self.secs);
+                crate::runner::exit(1)
             }
-            drover_core::clock::sleep(Duration::from_millis(100));
+            crate::clock::sleep(Duration::from_millis(100));
         }
-        let (pid, mut first, mut logged) = (drover_core::runner::pid().to_string(), None, false);
+        let (pid, mut first, mut logged) = (crate::runner::pid().to_string(), None, false);
         while !self.stopping() {
             let limits = Config::kept(ctx).map(|c| c.limits).unwrap_or_default();
-            drover_core::clock::sleep(Duration::from_secs(limits.serve_host_secs.max(1)));
+            crate::clock::sleep(Duration::from_secs(limits.serve_host_secs.max(1)));
             drover_sys::release_freed();
             let rss = crate::runner::ok(r, "ps", &["-o", "rss=", "-p", &pid]);
             let Some(mb) = rss.ok().and_then(|s| s.trim().parse::<u64>().ok()).map(|kb| kb >> 10) else {
@@ -195,7 +195,7 @@ impl Handover {
             }
             match crate::update::ask_handover(&self.sock, limits.serve_handover_secs) {
                 Ok(_) => return,
-                Err(e) => drover_core::stderr!("drover serve: no handover past {mb} MB: {e}"),
+                Err(e) => crate::stderr!("drover serve: no handover past {mb} MB: {e}"),
             }
         }
     }
@@ -210,27 +210,27 @@ impl Handover {
 
     fn halt(&self) {
         self.stop.store(true, SeqCst);
-        let t = drover_core::clock::instant();
+        let t = crate::clock::instant();
         while !self.done() && t.elapsed() < Duration::from_secs(10) {
             for (_, a) in &self.listeners {
                 drop(TcpStream::connect_timeout(a, Duration::from_millis(200)));
             }
-            drover_core::clock::sleep(Duration::from_millis(10));
+            crate::clock::sleep(Duration::from_millis(10));
         }
     }
 
     /// The loops stopped: wait until `idle` (requests, deliveries, board jobs), then exec in place or, a bridge, exit.
     pub fn finish(&self, idle: impl Fn() -> bool) -> ! {
-        let t = drover_core::clock::instant();
+        let t = crate::clock::instant();
         while !(idle() && self.done()) && t.elapsed() < Duration::from_secs(60) {
-            drover_core::clock::sleep(Duration::from_millis(10));
+            crate::clock::sleep(Duration::from_millis(10));
         }
         if self.exec.load(SeqCst) {
             if let Err(e) = crate::runner::hand_fds(&argv(), &self.fds(), false) {
-                drover_core::stderr!("drover serve: after the handover: {e:#}");
+                crate::stderr!("drover serve: after the handover: {e:#}");
             }
         }
-        drover_core::runner::exit(0)
+        crate::runner::exit(0)
     }
 }
 

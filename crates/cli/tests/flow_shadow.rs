@@ -1,4 +1,8 @@
 mod common;
+#[path = "flow_shadow/flow_on.rs"]
+mod flow_on;
+#[path = "flow_shadow/review_on.rs"]
+mod review_on;
 use common::*;
 use drover::config::Limits;
 use drover::events::{append, read, Event, IssueState};
@@ -120,13 +124,10 @@ fn the_acceptance_walk_of_usage_md_runs_against_decide() {
         ..BASE
     };
     let row = "issue/review/refused";
-    assert_eq!(
-        step("review(1)", refused, &fresh, now).now.due(),
-        Some(Action::TellCheck)
-    );
+    assert_eq!(step("review(1)", refused, &fresh, now).now.due(), Some(Action::Record));
     assert_eq!(
         step("review(1)", refused, &tried(row, 1), now).now.due(),
-        Some(Action::RespawnCheck)
+        Some(Action::Record)
     );
     assert_eq!(
         step("review(1)", refused, &tried(row, 3), now).owner,
@@ -152,7 +153,7 @@ fn the_acceptance_walk_of_usage_md_runs_against_decide() {
     let s = step("review(2)", offline, &fresh, silent);
     assert_eq!(
         (s.row.as_str(), s.now.due(), s.expired),
-        ("issue/review/host-offline", None, true)
+        ("issue/review/host-offline", Some(Action::Move), true)
     );
     let row = "issue/review/host-offline";
     assert_eq!(
@@ -218,6 +219,45 @@ fn the_orchestrator_holds_a_row_for_escalate_minutes_then_the_owner_has_it() {
 }
 
 #[test]
+fn a_lost_check_waits_stall_minutes_after_shed_last_spoke_of_it_then_respawns() {
+    let l = Limits::default();
+    let row = "issue/review/lost";
+    let lost = Cond {
+        lane: Lane::Exited,
+        pr: Pr::Green,
+        ..BASE
+    };
+    let fresh = Episode::default();
+    let s = step("review(1)", lost, &fresh, at(NOW - 900, NOW));
+    assert_eq!((s.row.as_str(), s.now.due(), s.expired), (row, None, false));
+    let s = step("review(1)", lost, &fresh, at(NOW - l.stall_minutes * 60, NOW));
+    assert_eq!(
+        (s.now.due(), s.expired, s.exit),
+        (None, true, Exit::Retry(Action::RespawnCheck))
+    );
+    let k = at(NOW - l.stall_minutes * 60, NOW);
+    assert_eq!(
+        step("review(1)", lost, &tried(row, 1), k).now.due(),
+        Some(Action::RespawnCheck)
+    );
+}
+
+#[test]
+fn a_working_lane_whose_host_listing_is_unreadable_never_reaches_its_deadline() {
+    let quiet = Clock {
+        frame: None,
+        ..at(NOW - 24 * 3600, NOW)
+    };
+    let s = step("impl", BASE, &Episode::default(), quiet);
+    assert_eq!(
+        (s.row.as_str(), s.now.due(), s.expired),
+        ("issue/build/working", None, false)
+    );
+    let read = step("impl", BASE, &Episode::default(), at(NOW - 24 * 3600, NOW));
+    assert!(read.expired, "{read:?}");
+}
+
+#[test]
 fn every_code_file_is_a_known_code_once() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let mut src = String::new();
@@ -262,30 +302,35 @@ fn every_code_file_is_a_known_code_once() {
     );
 }
 
+const SOFT: [&str; 16] = [
+    "CAP",
+    "HOST_BUSY",
+    "HOST_FULL",
+    "HOST_OFFLINE",
+    "IN_FLIGHT_CAP",
+    "LOGIN_NEEDED",
+    "MEM_LOW",
+    "OVERLAP_HELD",
+    "PAUSED",
+    "RESPAWN_LOOP",
+    "RESPAWN_PACED",
+    "RUNTIME_DOWN",
+    "SERIAL_BUSY",
+    "SHED_VERSION",
+    "SPAWN_BACKOFF",
+    "SPAWN_PENDING",
+];
+
 #[test]
-fn todays_lists_read_the_code_files_unchanged() {
+fn drives_lists_are_outcomes_toml() {
     let sorted = |name: &str| {
         let mut v = list(name);
         v.sort_unstable();
         v
     };
-    assert_eq!(
-        sorted("soft"),
-        [
-            "CAP",
-            "HOST_BUSY",
-            "HOST_FULL",
-            "HOST_OFFLINE",
-            "IN_FLIGHT_CAP",
-            "LOGIN_NEEDED",
-            "MEM_LOW",
-            "PAUSED",
-            "RESPAWN_LOOP",
-            "RUNTIME_DOWN",
-            "SERIAL_BUSY",
-            "SPAWN_PENDING"
-        ]
-    );
+    assert_eq!(sorted("soft"), SOFT);
+    assert_eq!(sorted("skip"), ["ALREADY_DONE", "IN_FLIGHT"]);
+    assert_eq!(sorted("disk"), ["DISK_BUDGET", "DISK_LOW"]);
     assert_eq!(
         sorted("room"),
         ["DISK_LOW", "HOST_BUSY", "HOST_FULL", "MEM_LOW", "SPAWN_PENDING"]
@@ -492,6 +537,13 @@ fn ready(name: &str, config: &str) -> (drover::Ctx, Fake, FakeShed) {
 
 const SHADOW: [&str; 4] = ["row-entered", "row-tried", "row-escalated", "flow-disagree"];
 
+fn shadow_cfg() -> String {
+    CONFIG.replace(
+        "integration = \"staging\"   # never main",
+        "integration = \"staging\"\nflow = \"shadow\"",
+    )
+}
+
 fn drive(c: &drover::Ctx, r: &Fake) -> (Vec<String>, Vec<Event>) {
     let (code, out) = run(c, r, &["drive"]);
     assert_eq!(code, 0, "{out}");
@@ -510,7 +562,7 @@ fn shadow_logs_the_tables_step_beside_todays_drive_and_changes_nothing_it_does()
     let (today_legacy, none) = drive(&lc, &lr);
     assert!(none.is_empty(), "legacy logs no shadow event: {none:?}");
 
-    let (c, r, _sh) = ready("flow-shadow", CONFIG);
+    let (c, r, _sh) = ready("flow-shadow", &shadow_cfg());
     let (today, shadow) = drive(&c, &r);
     assert_eq!(today, today_legacy, "today's drive logged the same events");
     let dir = |r: &Fake, c: &drover::Ctx| {
@@ -546,7 +598,7 @@ fn shadow_logs_the_tables_step_beside_todays_drive_and_changes_nothing_it_does()
 
 #[test]
 fn a_late_logged_older_event_does_not_log_the_same_disagreement_again() {
-    let (c, r, _sh) = ready("flow-late", CONFIG);
+    let (c, r, _sh) = ready("flow-late", &shadow_cfg());
     drive(&c, &r);
     let d = json!({"agent": "sendmeter-impl-12", "bytes": 1});
     append(&c.state, &Event::new(5, "sendmeter", Some(12), "build-freed", d)).unwrap();
@@ -557,7 +609,7 @@ fn a_late_logged_older_event_does_not_log_the_same_disagreement_again() {
 
 #[test]
 fn a_deadline_passed_spends_a_shadow_try_and_three_reach_the_orchestrator() {
-    let (c, r, _sh) = ready("flow-tries", CONFIG);
+    let (c, r, _sh) = ready("flow-tries", &shadow_cfg());
     drive(&c, &r);
     let l = Limits::default();
     let mut c = c;
@@ -610,7 +662,7 @@ fn the_report_counts_respawns_per_fleet_per_day() {
 
 #[test]
 fn the_board_logs_a_start_disagreement_where_the_start_count_holds_what_today_admits() {
-    let c = ctx(&tmpdir("flow-board"), CONFIG);
+    let c = ctx(&tmpdir("flow-board"), &shadow_cfg());
     assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12"]).0, 0);
     for ago in [30, 20, 10] {
         let d = json!({"step": "spawn", "role": "impl", "error": "prompt never landed"});
@@ -644,4 +696,41 @@ fn the_board_logs_a_start_disagreement_where_the_start_count_holds_what_today_ad
         (json!(false), json!(true))
     );
     assert!(start[0].is_passive());
+}
+
+#[test]
+fn a_need_input_turn_the_owner_answered_is_no_need_input_row() {
+    let c = ctx(&tmpdir("flow-need-input-answered"), CONFIG);
+    let ev = |ts, kind: &str, d| append(&c.state, &Event::new(ts, "sendmeter", Some(12), kind, d)).unwrap();
+    ev(10, "spawn", json!({"role": "impl", "agent": "sendmeter-impl-12"}));
+    ev(
+        20,
+        "ask",
+        json!({"id": "q1", "question": "which port?", "agent": "sendmeter-impl-12"}),
+    );
+    ev(
+        30,
+        "turn-end",
+        json!({"state": "need-input", "role": "impl", "agent": "sendmeter-impl-12"}),
+    );
+    let s = IssueState {
+        fleet: "sendmeter".into(),
+        issue: 12,
+        state: "impl".into(),
+        build: Some("impl".into()),
+        lanes: [("impl".to_string(), "sendmeter-impl-12".to_string())].into(),
+        ..IssueState::default()
+    };
+    let row = |c: &drover::Ctx| {
+        let events = read(&c.state).unwrap().to_vec();
+        let cond = Cond {
+            ask: drover::flow::facts::ask(&events, &[], &s).0,
+            turn: drover::flow::facts::turn(&events, &s).0,
+            ..BASE
+        };
+        step("impl", cond, &Episode::default(), at(NOW, NOW)).row
+    };
+    assert_eq!(row(&c), "issue/build/need-input");
+    ev(40, "decision", json!({"id": "q1", "by": "owner", "choice": "8080"}));
+    assert_ne!(row(&c), "issue/build/need-input");
 }

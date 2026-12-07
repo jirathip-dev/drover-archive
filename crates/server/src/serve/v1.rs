@@ -527,7 +527,9 @@ impl Server<'_> {
                 })
                 .collect(),
             pending: crate::pending::of(&events, f, i.issue).map(start),
-            status: (crate::pending::of(&events, f, i.issue).and_then(|p| p.line(ctx.now)))
+            status: (st.get(&(f.clone(), i.issue)))
+                .and_then(|s| crate::design::impl_held(&events, s))
+                .or_else(|| crate::pending::of(&events, f, i.issue).and_then(|p| p.line(ctx.now)))
                 .or_else(|| crate::pending::waits(&events, f, i.issue, cfg.fleet.get(f).is_some_and(|c| c.paused))),
         };
         let seen = crate::hosts::cached(ctx);
@@ -635,7 +637,6 @@ impl Server<'_> {
             rss_mb: self.rss.load(std::sync::atomic::Ordering::Relaxed),
             groups,
             busy,
-            clients: u64::try_from(lock(&self.clients).len()).unwrap_or(u64::MAX),
             queued: lock(&self.running).values().flatten().map(|_| 1).sum(),
             slow: slow.map(|(r, p95)| format!("{r} p95 {p95} ms, over 200 ms for 5 min")),
             phone,
@@ -663,7 +664,7 @@ impl Server<'_> {
 
     /// `/api/v1` p95 over `slo_api_p95_ms` for `slo_api_minutes`: one `slo-api`; held again, `slo-api-ok`.
     pub fn slo(&self, now: u64) {
-        let pid = drover_core::runner::pid().to_string();
+        let pid = crate::runner::pid().to_string();
         let kb = crate::runner::ok(&self.r, "ps", &["-o", "rss=", "-p", &pid]).map(|s| s.trim().parse::<u64>());
         self.rss.store(
             kb.ok().and_then(Result::ok).unwrap_or_default() / 1024,

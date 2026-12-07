@@ -69,11 +69,27 @@ fn lane_figure(name: &str, state: &str, act: &str) -> Figure {
     }
 }
 
+fn chips(l: &LaneRow) -> String {
+    let r = l.runs_on.as_ref();
+    let agent = r
+        .and_then(|r| r.agent.as_deref())
+        .map(|a| a.strip_suffix("-acp").unwrap_or(a));
+    let (model, effort) = (r.and_then(|r| r.model.as_deref()), r.and_then(|r| r.effort.as_deref()));
+    [agent, model, effort, Some(l.host.as_str())]
+        .into_iter()
+        .flatten()
+        .filter(|c| !c.is_empty())
+        .map(|c| format!("‹{c}›"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn lane_row(fleet: &str, l: &LaneRow) -> k::Block {
     let title = l.issue.map_or(l.name.clone(), |n| format!("{fleet} #{n}"));
     let now = l.now.as_ref().map(|n| n.title.clone());
     let now = now.or_else(|| l.why.clone()).unwrap_or_else(|| l.activity.clone());
-    let sub: Vec<&str> = [l.role.as_str(), l.host.as_str(), now.as_str()]
+    let chips = chips(l);
+    let sub: Vec<&str> = [l.role.as_str(), chips.as_str(), now.as_str()]
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect();
@@ -176,6 +192,41 @@ pub(in crate::serve) fn said(id: &str, b: &Block, lines: &[String]) -> Value {
     wire(&said)
 }
 
+fn details(r: &crate::lanes::RunsOn) -> k::Block {
+    let all = [
+        ("agent", &r.agent),
+        ("harness", &r.harness),
+        ("model", &r.model),
+        ("effort", &r.effort),
+        ("profile", &r.profile),
+        ("host", &r.host),
+        ("shed account", &r.account),
+    ];
+    let rows = (all.into_iter())
+        .filter_map(|(t, v)| Some((t, v.as_deref().filter(|v| !v.is_empty())?)))
+        .map(|(t, v)| titled(format!("d-{}", t.replace(' ', "-")), t).value(v).block())
+        .collect();
+    k::Section::new(vec![rows_list("details-list", rows)])
+        .id("details")
+        .header("details")
+        .footer("as spawned: a later fleet.toml change reaches only new lanes")
+        .block()
+}
+
+impl From<crate::lanes::RunsOn> for crate::api::RunsOn {
+    fn from(r: crate::lanes::RunsOn) -> Self {
+        crate::api::RunsOn {
+            agent: r.agent,
+            harness: r.harness,
+            model: r.model,
+            effort: r.effort,
+            profile: r.profile,
+            host: r.host,
+            account: r.account,
+        }
+    }
+}
+
 const DRY: [&str; 2] = ["kill", "clean"];
 
 impl Server<'_> {
@@ -219,7 +270,10 @@ impl Server<'_> {
                 spawn.and_then(|e| e.str("branch")).map(String::from),
                 l.port.clone(),
             ],
-            vec![Some(l.harness.clone()), l.model.clone(), l.effort.clone()],
+            match l.runs_on {
+                Some(_) => vec![],
+                None => vec![Some(l.harness.clone()), l.model.clone(), l.effort.clone()],
+            },
         ];
         let lines: Vec<String> = (lines.into_iter())
             .map(|p| {
@@ -256,7 +310,9 @@ impl Server<'_> {
             )
             .buttons(buttons);
         let said = self.tails.sheet(&l).into_iter().map(typed).collect();
-        let blocks = vec![head.block(), section("transcript", "transcript", said)];
+        let mut blocks = vec![head.block()];
+        blocks.extend(l.runs_on.as_ref().map(details));
+        blocks.push(section("transcript", "transcript", said));
         Some(
             k::Modal::new(agent, blocks)
                 .id(format!("lane-{agent}"))

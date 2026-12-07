@@ -117,7 +117,7 @@ One fake issue walked through its life against a fake shed and a fake GitHub, as
 | lane ends its turn, no `drover turn` | lane `done`, turn `none`, past `stall_minutes` | `build/lane-ended` | nudges; next expiry respawns; third goes to the thread |
 | `turn done` at a pushed head | turn `done`, pr `open`, verdict `none` | `build/pushed` | spawns rev |
 | rev writes verdict.md on a remote host | verdict `written` | `review/record` | records it from the view; a pending spawn elsewhere does not delay it |
-| the record is refused `NO_REPRO` | verdict `refused` | `review/refused` | re-prompts once, respawns once, then the thread |
+| the record is refused `NO_REPRO` | verdict `refused` | `review/refused` | records it again through today's repro path: the reviewer is told once, a card once `stall_minutes` pass |
 | PASS, CI green | verdict `PASS`, pr `green` | `ready/merge` | merges |
 | the host goes offline mid-review | host `offline` | `review/host-offline` | waits `host_offline_minutes` from the host's last frame, then reviews elsewhere |
 | a build lane's host is over its load limit and its frames turn late | host `loaded` | `build/working-loaded` | waits `host_wait_minutes` from the lane's last word, then moves it; `build/host-offline` is not the row |

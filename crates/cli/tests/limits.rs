@@ -87,7 +87,10 @@ fn config_show_lists_every_limit_and_md_prints_the_defaults_table() {
     );
     let (code, out) = run(&c, &Fake::default(), &["config", "show"]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("db_busy_secs = 7  # the SQLite busy timeout\n"), "{out}");
+    assert!(
+        out.contains("db_busy_secs = 7  # the SQLite busy timeout on state.db, in seconds\n"),
+        "{out}"
+    );
     let fields = toml::Table::try_from(drover::config::Limits::default()).unwrap();
     let shown: Vec<&str> = out.lines().filter_map(|l| l.split_once(" = ").map(|p| p.0)).collect();
     for k in fields.keys() {
@@ -106,7 +109,7 @@ fn config_show_lists_every_limit_and_md_prints_the_defaults_table() {
     }
     assert!(md.contains("| `deny_commands` | `assets/deny_commands.toml` |"), "{md}");
     assert!(
-        md.contains("| `db_busy_secs` | `60` | the SQLite busy timeout |"),
+        md.contains("| `db_busy_secs` | `60` | the SQLite busy timeout on state.db, in seconds |"),
         "{md}"
     );
 }

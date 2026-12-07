@@ -133,7 +133,7 @@ enum Cmd {
         #[arg(long, required_if_eq_any([("state", "blocked"), ("state", "waiting")]))]
         why: Option<String>,
         #[arg(
-            help = "waiting's target: `#N`, `<fleet>#N`, `<owner/repo>#N` (merged or closed), `release:<owner/repo>@<version>` (the tag exists) or `ci` (a check run got a runner, or a newer push)"
+            help = "waiting's target: `#N`, `<fleet>#N`, `<owner/repo>#N` (merged or closed), `release:<owner/repo>@X` (the tag X or vX exists) or `ci` (a check run got a runner, or a newer push)"
         )]
         #[arg(long, required_if_eq("state", "waiting"))]
         on: Option<String>,
@@ -195,7 +195,7 @@ enum Cmd {
     Answer {
         fleet: String,
         id: String,
-        #[arg(required_unless_present = "typed")]
+        #[arg(required_unless_present_any = ["typed", "note"])]
         choice: Option<String>,
         #[arg(help = "Who answered, as the board shows it (e.g. owner, alice)")]
         #[arg(long, default_value = "owner")]
@@ -208,7 +208,7 @@ enum Cmd {
         #[arg(help = "The owner's exact line in the ask's thread, after the ask: logged by: owner (typed)")]
         #[arg(long, value_name = "LINE")]
         typed: Option<String>,
-        #[arg(long, requires_all = ["typed", "choice"], help = "A typed choice's note; an approve's goes in Amendments")]
+        #[arg(long, help = "The choice's note; an approve's goes in Amendments")]
         note: Option<String>,
     },
     #[command(
@@ -619,7 +619,7 @@ enum Cmd {
     },
     #[command(
         hide = true,
-        about = "Archive old events of done issues, delete old heartbeats (daily by tick)"
+        about = "Archive old events of done issues, drop heartbeats past [limits] pulse_days (daily by tick)"
     )]
     ArchiveEvents {
         #[arg(long, help = "Rebuild the issue, lane and ask tables from every event instead")]
@@ -802,7 +802,7 @@ enum FleetCmd {
 #[derive(Subcommand)]
 enum WipCmd {
     #[command(
-        about = "Owner only (a run card): list origin's `wip/*` branches (size, issue state, build output); delete those of a merged or closed issue that carry build output"
+        about = "Owner only (a run card): list origin's `wip/*` branches (size, issue state, build output); bundle those of a merged or closed issue to ~/backups/branches, then delete them"
     )]
     Prune {
         fleet: String,
@@ -1427,7 +1427,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
             }
             write!(out, "{}", boards.join("\n"))?;
         }
-        Cmd::ArchiveEvents { rebuild } => crate::db::archive_events(&ctx.state, ctx.now, rebuild, out)?,
+        Cmd::ArchiveEvents { rebuild } => crate::db::archive_events(ctx, rebuild, out)?,
         Cmd::Compact(o) => crate::reroot::cli(ctx, r, out, o)?,
         Cmd::Report { id } => crate::report::show(ctx, out, id.as_deref())?,
         Cmd::Asks {
@@ -1642,13 +1642,12 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     fleet,
                     id,
                     choice,
-                    typed: Some(line),
+                    typed,
                     note,
                     ..
-                } => {
-                    let on = crate::config::env("DROVER_THREAD");
+                } if typed.is_some() || choice.is_none() => {
                     let how = (choice.as_deref(), note.as_deref());
-                    crate::answer_typed(ctx, &cfg, r, out, (&fleet, &id), (&line, on.as_deref()), how)?;
+                    crate::answer_typed(ctx, &cfg, r, out, (&fleet, &id), typed.as_deref(), how)?;
                 }
                 Cmd::Answer {
                     fleet,
@@ -1656,13 +1655,14 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     choice: Some(choice),
                     by,
                     basis,
+                    note,
                     ..
                 } => match crate::config::env("DROVER_THREAD").filter(|t| !t.is_empty()) {
                     Some(t) => {
-                        let how = (t.as_str(), basis.as_deref().unwrap_or_default());
+                        let how = (t.as_str(), basis.as_deref().unwrap_or_default(), note.as_deref());
                         crate::orchestrator_answer(ctx, &cfg, r, out, (&fleet, &id), &choice, how)?;
                     }
-                    None => crate::answer(ctx, &cfg, r, out, (&fleet, &id), &choice, (&by, None))?,
+                    None => crate::answer(ctx, &cfg, r, out, (&fleet, &id), &choice, (&by, None), note.as_deref())?,
                 },
                 Cmd::Amend(a) => crate::amend::cli(ctx, &cfg, r, out, &a)?,
                 Cmd::Check => check::check(ctx, &cfg, r, out)?,
@@ -1872,7 +1872,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                             promise: None,
                         });
                     }
-                    rows.retain(|w| fleet.as_ref().is_none_or(|f| *f == w.fleet));
+                    crate::flow::rows(ctx, &cfg, &mut rows, fleet.as_deref())?;
                     for w in &mut rows {
                         let paused = cfg.fleet.get(&w.fleet).is_some_and(|f| f.paused);
                         crate::drive::retry::extend_row(ctx, &events, w, paused);
@@ -1905,7 +1905,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                             w.issue,
                             w.who,
                             w.what,
-                            crate::events::age(ctx.now.saturating_sub(w.since)),
+                            crate::events::ago(ctx.now, w.since),
                             w.next_cmd
                                 .as_deref()
                                 .or((w.who == "drive").then_some("?"))

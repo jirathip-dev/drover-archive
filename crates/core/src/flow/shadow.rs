@@ -81,7 +81,14 @@ fn spawned(cmd: &[&str], what: &str, check: bool, queued: bool) -> &'static str 
     }
 }
 
-fn log(pass: &Pass, s: &IssueState, kind: &str, d: Value) -> Result<()> {
+thread_local! {
+    static LIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn log(pass: &Pass, s: &IssueState, kind: &str, mut d: Value) -> Result<()> {
+    if LIVE.get() {
+        d.as_object_mut().map(|o| o.remove("shadow"));
+    }
     let ctx = pass.ctx();
     let e = Event::new(ctx.now, &s.fleet, Some(s.issue), kind, d).passive();
     append(&ctx.state, &e)
@@ -100,6 +107,42 @@ pub struct Plan {
     board: Board,
 }
 
+impl Plan {
+    /// The planned steps whose action today's line `waits` does not take: the table acts on these under `flow = "on"`.
+    pub fn disagree(&self, f: &Fleet, waits: &[(IssueState, Waiting)]) -> Vec<super::act::Item> {
+        let mut items = vec![];
+        for (s, _, ep, step) in &self.steps {
+            let w = (waits.iter()).find(|(x, w)| x.issue == s.issue && x.lane.as_ref() == Some(&w.lane));
+            let did = today(f, s, w.map(|x| &x.1)).1;
+            if !same(&did, step.now.due().map_or("wait", Action::name)) {
+                let (s, ep, step) = (s.clone(), ep.clone(), step.clone());
+                items.push(super::act::Item { s, step, ep });
+            }
+        }
+        items
+    }
+}
+
+impl Plan {
+    fn fresh(mut self, events: &[Event], live: bool) -> Plan {
+        if live {
+            let states = fold(events);
+            let keep: Vec<bool> = (self.steps.iter())
+                .map(|(s, ..)| (states.get(&(s.fleet.clone(), s.issue))).is_some_and(|x| x.state == s.state))
+                .collect();
+            let (mut a, mut b) = (keep.iter(), keep.iter());
+            self.steps.retain(|_| a.next().copied().unwrap_or(true));
+            self.clocks.retain(|_| b.next().copied().unwrap_or(true));
+        }
+        self
+    }
+}
+
+fn same(today: &str, table: &str) -> bool {
+    let start = ["fix", "respawn", "spawn-build"];
+    today == table || start.contains(&today) && start.contains(&table) || (today, table) == ("spawn-check", "no-change")
+}
+
 /// The table's step for each open issue of fleet `fleet` (a kick's `only`), decided where today's pass reads its `waits`, before it acts; none on `flow = "legacy"`.
 pub fn plan(ctx: &Ctx, cfg: &Config, fleet: &str, only: Option<u64>, waits: &[(IssueState, Waiting)]) -> Result<Plan> {
     let mut p = Plan {
@@ -111,10 +154,16 @@ pub fn plan(ctx: &Ctx, cfg: &Config, fleet: &str, only: Option<u64>, waits: &[(I
     if cfg.fleet(fleet)?.engine == Engine::Legacy {
         return Ok(p);
     }
-    let (seen, events) = (Seen::load(ctx, cfg)?, crate::events::working(&ctx.state)?);
+    let events = crate::events::working(&ctx.state)?;
+    let open: Vec<_> = (fold(&events).into_values())
+        .filter(|s| s.fleet == fleet && !s.done() && only.is_none_or(|n| n == s.issue))
+        .collect();
+    if open.is_empty() {
+        return Ok(p);
+    }
+    let seen = Seen::load(ctx, cfg)?;
     p.board = super::board::load(ctx, cfg, &seen)?;
-    let open = fold(&events).into_values().filter(|s| s.fleet == fleet && !s.done());
-    for s in open.filter(|s| only.is_none_or(|n| n == s.issue)) {
+    for s in open {
         let ep = seen.episode(&s);
         let (c, clock) = (seen.cond(&s, &ep).0, seen.clock(&ep));
         if let Some(step) = p.board.step(fleet, s.issue).cloned() {
@@ -125,18 +174,25 @@ pub fn plan(ctx: &Ctx, cfg: &Config, fleet: &str, only: Option<u64>, waits: &[(I
     Ok(p)
 }
 
-/// After today's pass body, under its lease: logs each planned step's `row-*` (marked `shadow`) and each `flow-disagree` with today's drive; nothing acts, asks or cards. `acts`: today's pass's actions.
-pub fn run(pass: &Pass, cfg: &Config, plan: Plan, acts: &[Value]) -> Result<()> {
-    let (ctx, f) = (pass.ctx(), cfg.fleet(pass.fleet())?);
+/// After the pass body, under its lease: each planned step's `row-*` events and, in shadow, each `flow-disagree` with today's drive (`acts`: the pass's actions); `live` (`flow = "on"`): unmarked events, a try is any act of the issue, the ladder raises the thread's ask and the owner's card.
+pub fn run(
+    pass: &Pass,
+    cfg: &Config,
+    plan: Plan,
+    acts: &[Value],
+    live: Option<&dyn crate::runner::Runner>,
+) -> Result<()> {
+    let (ctx, f, act_secs) = (pass.ctx(), cfg.fleet(pass.fleet())?, cfg.limits.act_minutes * 60);
     let (t, events) = (table()?, crate::events::working(&ctx.state)?);
-    let act_secs = cfg.limits.act_minutes * 60;
+    LIVE.set(live.is_some());
+    let plan = plan.fresh(&events, live.is_some());
     for ((s, c, mut ep, step), clock) in plan.steps.into_iter().zip(plan.clocks) {
         let w = (plan.waits.iter()).find(|(x, w)| x.issue == s.issue && x.lane.as_ref() == Some(&w.lane));
         let (who, did, what) = today(f, &s, w.map(|x| &x.1));
         let (due, cond) = (step.now.due().map_or("wait", Action::name), c.to_string());
         entered(pass, (&s, &mut ep), &step, &cond)?;
         let code = (acts.iter())
-            .filter(|a| a["issue"] == s.issue && did == due)
+            .filter(|a| a["issue"] == s.issue && (did == due || live.is_some()))
             .find_map(|a| a["code"].as_str());
         let starting = matches!(step.now, Now::Held(_)) || step.now.due().is_some_and(Action::starts);
         let spent = match code.map(super::table::class) {
@@ -162,6 +218,10 @@ pub fn run(pass: &Pass, cfg: &Config, plan: Plan, acts: &[Value]) -> Result<()> 
         if let Some(h) = hold.filter(|_| now.row == step.row && now.now.due().is_some()) {
             held(pass, (&s, &ep, &events), &now.row, &h)?;
             now.held(h);
+        }
+        if let Some(r) = live {
+            super::act::raise(pass, cfg, r, (&s, &ep), &now, code)?;
+            continue;
         }
         if now.level > ep.level {
             let d = json!({"row": now.row, "level": now.level.name(), "shadow": true});

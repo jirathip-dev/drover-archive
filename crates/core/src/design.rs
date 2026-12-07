@@ -277,11 +277,13 @@ pub fn handoff(
             && (e.data.get("design").is_some() || e.data.get("architect").is_some())
             && e.val("issues").as_array().is_some_and(|a| a.contains(&json!(n)))
     };
+    let threads = crate::thread::Registry::read(&ev);
     let thread = ev
         .iter()
         .rfind(mark)
         .and_then(|e| e.str("design_thread"))
-        .filter(|t| !t.is_empty());
+        .filter(|t| !t.is_empty())
+        .or_else(|| threads.desk(f));
     let what = if role == "architect" {
         "Architecture (ADR)"
     } else {
@@ -611,4 +613,46 @@ pub fn tools(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (f, n, agent): (&str, u64,
     let d = json!({"code": "LANE_BLOCKED", "reason": format!("lane blocked: {why}"), "agent": agent});
     emit(&ctx.state, cfg, Event::new(ctx.now, f, Some(n), "needs-human", d))?;
     crate::gate::refused("MISSING_TOOL", why)
+}
+
+/// `s` with its architect and design stages approved and no impl started since: `design approved · impl waits on <CODE>: <detail>`, drive's last refused start since the approval.
+pub fn impl_held(all: &[Event], s: &IssueState) -> Option<String> {
+    if !matches!(s.state.as_str(), "queued" | "design") {
+        return None;
+    }
+    let mine = events::of_issue(all, &s.fleet, s.issue);
+    let at = mine.iter().rposition(|e| e.kind == "design-approved")?;
+    let since = mine.get(at..).unwrap_or_default();
+    let built = |e: &&Event| e.kind == "spawn" && !events::design(e);
+    if since.iter().any(built) || crate::queue::wants_design(all, &s.fleet, s.issue).is_some() {
+        return None;
+    }
+    let tried = |e: &&&Event| e.kind == "driven" && e.str("step") == Some("start") && e.str("code").is_some();
+    let Some(e) = since.iter().rfind(tried) else {
+        return Some(crate::promise::Say::Starts("design approved · impl".into()).line());
+    };
+    let code = e.str("code").unwrap_or_default();
+    let why = crate::drive::words(Some(code), "start", e.str("result").unwrap_or_default());
+    Some(format!("design approved · impl waits on {code}: {why}"))
+}
+
+pub(crate) fn held_row(log: &crate::waiting::Log, s: &IssueState) -> Option<crate::waiting::Waiting> {
+    let what = impl_held(log.all, s).filter(|_| log.blockers(&s.fleet, s.issue).is_empty())?;
+    Some(crate::waiting::Waiting {
+        fleet: s.fleet.clone(),
+        issue: s.issue,
+        lane: s.lane.clone().unwrap_or_default(),
+        who: "drive",
+        what,
+        since: s.last_ts,
+        next_cmd: None,
+        promise: None,
+    })
+}
+
+impl IssueState {
+    /// In its design or architect stage, not yet approved.
+    pub fn staged(&self, all: &[Event]) -> bool {
+        self.state == "design" && impl_held(all, self).is_none()
+    }
 }

@@ -125,14 +125,14 @@ fn lane_card_shows_its_port() {
 fn sheet_transcript_is_the_masked_pane_tail() {
     let (c, r) = fixture("tail");
     let s = Server::new(&c, &r, Some(ADDR.into()));
-    assert!(req(&s, "GET", "/lane?agent=sendmeter-impl-12", "", "", T).starts_with("HTTP/1.1 401 "));
-    let evil = "GET /lane?agent=sendmeter-impl-12 HTTP/1.1\r\nHost: evil.example\r\n\r\n";
+    assert!(req(&s, "GET", "/api/v1/lane/sendmeter-impl-12", "", "", T).starts_with("HTTP/1.1 401 "));
+    let evil = "GET /api/v1/lane/sendmeter-impl-12 HTTP/1.1\r\nHost: evil.example\r\n\r\n";
     assert!(String::from_utf8_lossy(&s.respond(evil, T)).starts_with("HTTP/1.1 403 "));
     let cookie = paired(&s, &c);
     let origin = format!("Origin: https://evil.example\r\n{cookie}");
-    assert!(req(&s, "GET", "/lane?agent=sendmeter-impl-12", "", &origin, T).starts_with("HTTP/1.1 403 "));
+    assert!(req(&s, "GET", "/api/v1/lane/sendmeter-impl-12", "", &origin, T).starts_with("HTTP/1.1 403 "));
     assert!(!r.1.called("read", "sendmeter-impl-12"));
-    let res = req(&s, "GET", "/lane?agent=sendmeter-impl-12", "", &cookie, T);
+    let res = req(&s, "GET", "/api/v1/lane/sendmeter-impl-12", "", &cookie, T);
     assert!(
         res.starts_with("HTTP/1.1 200 OK") && res.contains("application/json"),
         "{res}"
@@ -156,7 +156,7 @@ fn sheet_transcript_is_the_masked_pane_tail() {
         (&json!("sendmeter-impl-12"), &json!(true)),
         "shed's text"
     );
-    assert!(req(&s, "GET", "/lane?agent=nobody", "", &cookie, T).starts_with("HTTP/1.1 404 "));
+    assert!(req(&s, "GET", "/api/v1/lane/nobody", "", &cookie, T).starts_with("HTTP/1.1 404 "));
 }
 
 #[test]
@@ -165,7 +165,7 @@ fn parity_53_others_sheet_offers_only_close_pane() {
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let cookie = paired(&s, &c);
     let sheet = |agent: &str| {
-        let res = req(&s, "GET", &format!("/lane?agent={agent}"), "", &cookie, T);
+        let res = req(&s, "GET", &format!("/api/v1/lane/{agent}"), "", &cookie, T);
         serde_json::from_str::<serde_json::Value>(&res[res.find("\r\n\r\n").unwrap() + 4..]).unwrap()
     };
     let (other, lane) = (sheet("side-project"), sheet("sendmeter-impl-12"));
@@ -388,12 +388,8 @@ fn pairing_behind_a_proxy_and_retaps() {
         "{page}"
     );
     assert!(!req(&s3, "GET", "/?all=1", "", &cookie, T + 1).contains("pair separately"));
-    let (_, _, mine) = ask_pair(&s3, "10.0.0.3", T + 2);
+    ask_pair(&s3, "10.0.0.3", T + 2);
     assert_eq!(drover::devices::pending(&c3).len(), 1);
-    for k in [&cookie, &mine] {
-        assert!(req(&s3, "POST", "/pair/cancel", "", k, T + 3).starts_with("HTTP/1.1 200 OK"));
-    }
-    assert_eq!(drover::devices::pending(&c3).len(), 0);
     let res = req(
         &s3,
         "POST",
@@ -453,18 +449,18 @@ fn pairing_codes_devices_and_no_lane_send() {
     let hash = drover::devices::sha256(tok.as_bytes());
     let unpair = format!("op=unpair&fleet=&hash={hash}&mtime={mt}");
     assert!(
-        req(&s, "POST", "/", &unpair, "", T).starts_with("HTTP/1.1 401 "),
+        req(&s, "POST", "/api/v1/unpair", &unpair, "", T).starts_with("HTTP/1.1 401 "),
         "unpair needs a paired cookie"
     );
     let evil = format!(
-        "POST / HTTP/1.1\r\nHost: evil.example\r\n{cookie}Content-Length: {}\r\n\r\n{unpair}",
+        "POST /api/v1/unpair HTTP/1.1\r\nHost: evil.example\r\n{cookie}Content-Length: {}\r\n\r\n{unpair}",
         unpair.len()
     );
     assert!(String::from_utf8_lossy(&s.respond(&evil, T)).starts_with("HTTP/1.1 403 "));
     assert_eq!(drover::devices::load(&c).len(), 1);
-    let res = req(&s, "POST", "/", &unpair, &cookie, T);
+    let res = req(&s, "POST", "/api/v1/unpair", &unpair, &cookie, T);
     assert!(
-        res.starts_with("HTTP/1.1 303 ") && res.contains("device%20removed"),
+        res.starts_with("HTTP/1.1 200 ") && res.contains("device removed"),
         "{res}"
     );
     assert_eq!(drover::devices::load(&c), <[drover::devices::Device; 0]>::default());
@@ -751,4 +747,81 @@ fn the_lane_sheet_is_a_short_header_with_its_actions_then_the_transcript() {
         "{other}"
     );
     assert_eq!(other["blocks"][1]["id"], "transcript", "{other}");
+}
+
+fn by_id<'a>(v: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
+    match v {
+        serde_json::Value::Object(m) if m.get("id") == Some(&json!(id)) => Some(v),
+        serde_json::Value::Object(m) => m.values().find_map(|x| by_id(x, id)),
+        serde_json::Value::Array(a) => a.iter().find_map(|x| by_id(x, id)),
+        _ => None,
+    }
+}
+
+#[test]
+fn lane_rows_carry_the_chips_their_spawn_recorded() {
+    let (c, r) = fixture("chips");
+    let full = json!({"agent": "fake-acp", "harness": "claude", "model": "m1", "effort": "high",
+        "profile": "fleet-impl", "host": "mini", "account": "work"});
+    for (agent, issue, runs_on) in [
+        ("sendmeter-impl-12", 12, full.clone()),
+        (
+            "tangelo-impl-7",
+            7,
+            json!({"agent": "fake-acp", "harness": "claude", "model": null, "effort": null}),
+        ),
+    ] {
+        let fleet = agent.split('-').next().unwrap();
+        let d = json!({"role": "impl", "agent": agent, "harness": "claude", "model": "m9", "effort": "low", "runs_on": runs_on});
+        append(&c.state, &Event::new(900_800, fleet, Some(issue), "spawn", d)).unwrap();
+    }
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let lanes = json_of(&req(&s, "GET", "/screens/lanes", "", "", T));
+    let sub = |id: &str| {
+        by_id(&lanes, id).unwrap_or_else(|| panic!("{lanes}"))["subtitle"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert!(
+        sub("l-sendmeter-impl-12").starts_with("impl · ‹fake› ‹m1› ‹high› ‹local›"),
+        "{lanes}"
+    );
+    assert!(sub("l-tangelo-impl-7").starts_with("impl · ‹fake› ‹local›"), "{lanes}");
+    let old = sub("l-sendmeter-rev-9-r1");
+    assert!(old.starts_with("rev · ‹local›") && !old.contains("codex"), "{old}");
+    let api = json_of(&req(&s, "GET", "/api/v1/lanes", "", "", T));
+    let row = by_name(&api, "sendmeter-impl-12");
+    assert_eq!(row["runs_on"], full, "{row}");
+    assert!(by_name(&api, "sendmeter-rev-9-r1")["runs_on"].is_null());
+    let cookie = paired(&s, &c);
+    let sheet = json_of(&req(&s, "GET", "/screens/lanes/sendmeter-impl-12", "", &cookie, T));
+    let rows: Vec<String> = by_id(&sheet, "details-list").unwrap_or_else(|| panic!("{sheet}"))["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| format!("{} {}", r["title"].as_str().unwrap(), r["value"].as_str().unwrap()))
+        .collect();
+    let want = [
+        "agent fake-acp",
+        "harness claude",
+        "model m1",
+        "effort high",
+        "profile fleet-impl",
+        "host mini",
+        "shed account work",
+    ];
+    assert_eq!(rows, want);
+    let old = json_of(&req(&s, "GET", "/screens/lanes/sendmeter-rev-9-r1", "", &cookie, T));
+    assert!(by_id(&old, "details").is_none(), "{old}");
+}
+
+fn by_name<'a>(v: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+    let all = v["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|s| s["repos"].as_array().unwrap());
+    let mut lanes = all.flat_map(|r| r["lanes"].as_array().unwrap());
+    lanes.find(|l| l["name"] == name).unwrap_or_else(|| panic!("{v}"))
 }

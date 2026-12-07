@@ -200,14 +200,17 @@ fn log(ctx: &Ctx, dir: &Path, kind: &str, mut d: Value) {
     emit(&ctx.state, &cfg, if kind == "clone-broken" { e.push() } else { e }).ok();
 }
 
-/// `doctor`'s row for `name`'s clone: connectivity ok, or the first real fsck error (never a dangling line) and the commands that heal it.
+/// `doctor`'s row for `name`'s clone: shallow (and its unshallow fetch), connectivity ok, or the first real fsck error (never a dangling line) and the commands that heal it.
 pub fn doctor(r: &dyn Runner, name: &str, dir: &Path) -> String {
+    let shown = dir.display();
+    if git(r, dir, &["rev-parse", "--is-shallow-repository"]).is_ok_and(|o| o == "true") {
+        return format!("✗ clone {name} — {shown} is shallow → git -C {shown} fetch --unshallow origin");
+    }
     let o = r.run(
         "git",
         &crate::runner::argv(&["-C", &dir.to_string_lossy(), "fsck", "--connectivity-only"]),
     );
     let o = o.unwrap_or_default();
-    let shown = dir.display();
     if o.code == 0 {
         return format!("✓ clone {name} — {shown} connectivity ok");
     }
@@ -218,7 +221,9 @@ pub fn doctor(r: &dyn Runner, name: &str, dir: &Path) -> String {
         .or_else(|| real().next());
     let graph_only = git(r, dir, &["-c", "core.commitGraph=false", "fsck", "--connectivity-only"]).is_ok();
     let fix = if graph_only {
-        format!("git -C {shown} commit-graph write --reachable")
+        let chain = dir.join(".git/objects/info/commit-graphs/commit-graph-chain");
+        let split = if chain.is_file() { " --split=replace" } else { "" };
+        format!("git -C {shown} commit-graph write --reachable{split}")
     } else {
         let drops = broken_refs(r, dir).unwrap_or_default();
         let drops = drops.iter().map(|b| format!("git -C {shown} update-ref -d {b} && "));

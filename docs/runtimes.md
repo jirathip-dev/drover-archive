@@ -47,7 +47,7 @@ drover speaks in pane words (`term.rs`); shed answers each with JSON shapes and 
 | close a lane           | `kill`, then `rm` (so the next lane can use the name)   |
 | list lanes             | `ls`, keeping running terminals labelled `fleet`        |
 
-A lane's session is labelled `fleet`, `issue`, `role` and `harness`; its adapter starts through `sh -c` with the
+A lane's session is labelled `fleet`, `issue`, `role` and `harness`, and (#2051) `model` and `effort` when the lane gets them; its adapter starts through `sh -c` with the
 lane's exports, and its secrets are sourced from a file the start removes. So no token is ever in the session's
 command line, in `ps` or in shed's state file. The session ends when the adapter exits; shed then lists it `exited` with its code until
 drover removes it, and `drover check` alerts `lane-dead` with the cause (#1053), and for a crash the exit code or

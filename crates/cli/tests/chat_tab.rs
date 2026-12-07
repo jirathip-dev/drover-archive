@@ -21,6 +21,29 @@ fn body(res: &str) -> &str {
     &res[res.find("\r\n\r\n").unwrap() + 4..]
 }
 
+fn said(res: &str) -> (u16, String) {
+    let v: Value = serde_json::from_str(body(res)).unwrap_or_else(|_| panic!("{res}"));
+    let text = v["toast"].as_str().or_else(|| v["line"].as_str()).unwrap_or_default();
+    (res[9..12].parse().unwrap(), text.to_string())
+}
+
+fn action(op: &str, values: &Value) -> String {
+    let screen = values["thread"].as_str().map_or_else(
+        || format!("thread-new-{}", values["repo"].as_str().unwrap_or_default()),
+        |t| format!("thread-{t}"),
+    );
+    json!({"screen": screen, "block": "say", "action": format!("thread-{op}"), "values": values}).to_string()
+}
+
+fn act(s: &Server, op: &str, values: &Value, cookie: &str, now: u64) -> (u16, String) {
+    said(&req(s, "POST", "/action", &action(op, values), cookie, now))
+}
+
+fn answer(s: &Server, id: &str, values: &Value, cookie: &str, now: u64) -> (u16, String) {
+    let a = json!({"screen": "thread-t1", "block": id, "action": "answer", "values": values});
+    said(&req(s, "POST", "/action", &a.to_string(), cookie, now))
+}
+
 fn chat(s: &Server, cookie: &str, now: u64) -> Value {
     chat_all(s, ADDR, cookie, now)
 }
@@ -89,18 +112,14 @@ fn a_thread_starts_from_the_board_and_a_tapped_choice_types_its_decision_into_th
     let r = b.on(&cli);
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
-    let res = req(
+    let res = act(
         &s,
-        "POST",
-        "/thread",
-        "op=new&repo=sendmeter&text=Grill+%2312",
+        "new",
+        &json!({"repo": "sendmeter", "text": "Grill #12"}),
         &cookie,
         T,
     );
-    assert!(
-        res.starts_with("HTTP/1.1 200 OK") && body(&res) == "t1 started\n",
-        "{res}"
-    );
+    assert_eq!(res, (200, "t1 started".into()));
     assert_eq!(starts_t1(&b), 1, "{:?}", b.methods());
     assert!(b.has("orchestrator-t1"));
     assert!(
@@ -137,15 +156,8 @@ fn a_thread_starts_from_the_board_and_a_tapped_choice_types_its_decision_into_th
         (&json!("q1"), &json!(["small", "full"]), &json!(2), &json!(true)),
         "{page}"
     );
-    let res = req(
-        &s,
-        "POST",
-        "/thread",
-        "op=answer&fleet=sendmeter&id=q1&choice=1",
-        &cookie,
-        T + 10,
-    );
-    assert_eq!(body(&res), "answered q1\n", "{res}");
+    let res = answer(&s, "q1", &json!({"fleet": "sendmeter", "choice": "1"}), &cookie, T + 10);
+    assert_eq!(res, (200, "answered q1".into()));
     assert!(until(|| typed(&b, "DECISION q1: small")), "{:?}", f.calls.borrow());
     let page = chat(&s, &cookie, T + 20);
     let ask = msgs(&page, "t1").into_iter().find(|m| m["kind"] == "ask").unwrap();
@@ -156,15 +168,14 @@ fn a_thread_starts_from_the_board_and_a_tapped_choice_types_its_decision_into_th
     );
     let ask2 = ["ask", "sendmeter", "-", "How fast?", "--option", "a", "--thread", "t1"];
     assert_eq!(run(&c, &r, &ask2).1, "q2\n");
-    let res = req(
+    let res = answer(
         &s,
-        "POST",
-        "/thread",
-        "op=answer&fleet=sendmeter&id=q2&text=600+a+minute",
+        "q2",
+        &json!({"fleet": "sendmeter", "other": "600 a minute"}),
         &cookie,
         T + 30,
     );
-    assert_eq!(body(&res), "answered q2\n", "{res}");
+    assert_eq!(res, (200, "answered q2".into()));
     assert!(until(|| typed(&b, "DECISION q2: 600 a minute")));
     let page = chat(&s, &cookie, T + 40);
     let q2 = msgs(&page, "t1")
@@ -197,16 +208,8 @@ fn an_attached_image_reaches_the_conductor_and_its_reply_file_shows_inline() {
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
     let png: Vec<u8> = (0..40_000u32).map(|i| u8::try_from(i % 251).unwrap()).collect();
-    let data: String = url_enc(&B64.encode(&png));
-    let res = req(
-        &s,
-        "POST",
-        "/thread",
-        &format!("op=say&t=t1&text=see+this&name=IMG_1.PNG&data={data}"),
-        &cookie,
-        T,
-    );
-    assert!(res.starts_with("HTTP/1.1 200 OK"), "{res}");
+    let say = json!({"thread": "t1", "text": "see this", "name": "IMG_1.PNG", "data": B64.encode(&png)});
+    assert_eq!(act(&s, "say", &say, &cookie, T).0, 200);
     let saved = c
         .state
         .with_file_name("orchestrator")
@@ -304,10 +307,6 @@ fn a_reply_file_from_a_lane_worktree_is_copied_into_the_thread_folder() {
     }
 }
 
-fn url_enc(s: &str) -> String {
-    s.replace('+', "%2B").replace('/', "%2F").replace('=', "%3D")
-}
-
 #[test]
 fn a_device_that_is_not_paired_reads_the_thread_but_cannot_write() {
     let b = FakeShed::new();
@@ -335,12 +334,14 @@ fn a_device_that_is_not_paired_reads_the_thread_but_cannot_write() {
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let page = chat(&s, "", T);
     assert_eq!(page["rw"], json!(false), "an unpaired device reads, no forms: {page}");
-    for b in [
-        "op=say&t=t1&text=hi",
-        "op=answer&fleet=sendmeter&id=q1&choice=1",
-        "op=new&repo=sendmeter&title=x",
-    ] {
-        let res = req(&s, "POST", "/thread", b, "", T);
+    let tries = [
+        action("say", &json!({"thread": "t1", "text": "hi"})),
+        json!({"screen": "thread-t1", "block": "q1", "action": "answer", "values": {"fleet": "sendmeter", "choice": "1"}})
+            .to_string(),
+        action("new", &json!({"repo": "sendmeter", "text": "x"})),
+    ];
+    for b in tries {
+        let res = req(&s, "POST", "/action", &b, "", T);
         assert!(res.starts_with("HTTP/1.1 401"), "{b}: {res}");
     }
     assert!(
@@ -378,11 +379,14 @@ fn a_large_attachment_arrives_whole_over_the_socket() {
         drover::serve::serve_on(&c2, &b.cli(&f), l, false)
     });
     let png: Vec<u8> = (0..600_000u32).map(|i| u8::try_from(i % 253).unwrap()).collect();
-    let body = format!("op=say&t=t1&text=big&name=big.png&data={}", url_enc(&B64.encode(&png)));
+    let body = action(
+        "say",
+        &json!({"thread": "t1", "text": "big", "name": "big.png", "data": B64.encode(&png)}),
+    );
     let mut s = std::net::TcpStream::connect(addr).unwrap();
     write!(
         s,
-        "POST /thread HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n{cookie}Content-Length: {}\r\n\r\n{body}",
+        "POST /action HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n{cookie}Content-Length: {}\r\n\r\n{body}",
         body.len()
     )
     .unwrap();
@@ -428,7 +432,7 @@ const nav = async url => {{
   L.fetch({{ request: {{ url, method: 'GET', mode: 'navigate' }}, respondWith: r => {{ p = r; }}, waitUntil() {{}} }});
   return [p && await (await p).text(), ...log];
 }};
-(async () => console.log(JSON.stringify([await nav('http://h/thread/t1/IMG%5F1%2EPNG'), await nav('http://h/lane')])))();",
+(async () => console.log(JSON.stringify([await nav('http://h/thread/t1/IMG%5F1%2EPNG'), await nav('http://h/action')])))();",
         body(&sw)
     );
     let f = tmpdir("chat-sw-js").join("sw.js");
@@ -481,21 +485,18 @@ fn a_message_is_answered_once_logged_and_typed_into_the_conductor_after() {
         let f = acp();
         drover::serve::serve_on(&c2, &b.cli(&f), l, false)
     });
-    let body = "op=say&t=t1&text=a+long+message";
+    let body = action("say", &json!({"thread": "t1", "text": "a long message"}));
     let mut s = std::net::TcpStream::connect(addr).unwrap();
     write!(
         s,
-        "POST /thread HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n{cookie}Content-Length: {}\r\n\r\n{body}",
+        "POST /action HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n{cookie}Content-Length: {}\r\n\r\n{body}",
         body.len()
     )
     .unwrap();
     s.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
     let mut res = String::new();
     s.read_to_string(&mut res).unwrap();
-    assert!(
-        res.starts_with("HTTP/1.1 200 OK") && res.ends_with("\r\n\r\nsent\n"),
-        "{res}"
-    );
+    assert_eq!(said(&res), (200, "sent".into()));
     assert!(
         drover::events::jsonl(&c.state)
             .unwrap()
@@ -524,8 +525,8 @@ fn a_failed_delivery_shows_red_with_retry_and_retry_types_it_again() {
     let on = b.on(&down);
     let s = Server::new(&c, &on, Some(ADDR.into()));
     let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
-    let res = req(&s, "POST", "/thread", "op=say&t=t1&text=hello", &cookie, T);
-    assert_eq!(body(&res), "sent\n", "{res}");
+    let res = act(&s, "say", &json!({"thread": "t1", "text": "hello"}), &cookie, T);
+    assert_eq!(res, (200, "sent".into()));
     let page = chat(&s, &cookie, T + 5);
     let failed = msgs(&page, "t1")
         .into_iter()
@@ -535,13 +536,13 @@ fn a_failed_delivery_shows_red_with_retry_and_retry_types_it_again() {
         failed["text"].as_str().unwrap().starts_with("✗ not delivered: "),
         "{failed}"
     );
-    let n = failed["seq"].to_string();
+    let n = failed["seq"].clone();
     let f = acp();
     let cli = b.cli(&f);
     let r = b.on(&cli);
     let s = Server::new(&c, &r, Some(ADDR.into()));
-    let res = req(&s, "POST", "/thread", &format!("op=retry&t=t1&n={n}"), &cookie, T + 10);
-    assert_eq!(body(&res), "retrying\n", "{res}");
+    let res = act(&s, "retry", &json!({"thread": "t1", "msg": n}), &cookie, T + 10);
+    assert_eq!(res, (200, "retrying".into()));
     let hello = || {
         b.sent("orchestrator-t1")
             .iter()
@@ -562,8 +563,8 @@ fn a_failed_delivery_shows_red_with_retry_and_retry_types_it_again() {
     assert!(b.has("orchestrator-t1"));
     let log = drover::events::jsonl(&c.state).unwrap();
     assert_eq!(log.matches("\"from\":\"owner\",\"text\":\"hello\"").count(), 1, "{log}");
-    let res = req(&s, "POST", "/thread", "op=retry&t=t1&n=1", &cookie, T + 20);
-    assert!(body(&res).contains("nothing to retry"), "{res}");
+    let res = act(&s, "retry", &json!({"thread": "t1", "msg": 1}), &cookie, T + 20);
+    assert!(res.1.contains("nothing to retry"), "{res:?}");
     shows_working(&c, &b, &cookie);
 }
 
@@ -655,15 +656,8 @@ fn a_first_message_starts_the_thread_titled_by_its_first_line_and_thread_title_r
         "an empty thread is never logged: {}",
         log(&c)
     );
-    let res = req(
-        &s,
-        "POST",
-        "/thread",
-        "op=new&repo=sendmeter&text=Grill+me+on+%2312%0Athe+land+mode+part",
-        &cookie,
-        T,
-    );
-    assert_eq!(body(&res), "t1 started\n", "{res}");
+    let first = json!({"repo": "sendmeter", "text": "Grill me on #12\nthe land mode part"});
+    assert_eq!(act(&s, "new", &first, &cookie, T), (200, "t1 started".into()));
     let events = drover::events::read(&c.state).unwrap();
     let new = events.iter().find(|e| e.kind == "thread-new").unwrap();
     assert_eq!(new.str("title"), Some("Grill me on #12"));
@@ -709,15 +703,8 @@ fn a_first_message_starts_the_thread_titled_by_its_first_line_and_thread_title_r
         assert_ne!(run(&c, &r, &["thread", "title", "t1", bad]).0, 0, "{bad:?}");
     }
     let long = "word ".repeat(30);
-    let res = req(
-        &s,
-        "POST",
-        "/thread",
-        &format!("op=new&repo=sendmeter&text={}", long.replace(' ', "+")),
-        &cookie,
-        T + 9,
-    );
-    assert_eq!(body(&res), "t2 started\n", "{res}");
+    let res = act(&s, "new", &json!({"repo": "sendmeter", "text": long}), &cookie, T + 9);
+    assert_eq!(res, (200, "t2 started".into()));
     let t2 = drover::events::read(&c.state)
         .unwrap()
         .to_vec()
@@ -736,16 +723,8 @@ fn archive_stops_the_conductor_and_folds_the_thread_and_restore_resumes_it() {
     let r = b.on(&cli);
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
-    let png = url_enc(&B64.encode(b"\x89PNG one"));
-    let res = req(
-        &s,
-        "POST",
-        "/thread",
-        &format!("op=new&repo=sendmeter&text=hi&name=a.png&data={png}"),
-        &cookie,
-        T,
-    );
-    assert_eq!(body(&res), "t1 started\n", "{res}");
+    let new = json!({"repo": "sendmeter", "text": "hi", "name": "a.png", "data": B64.encode(b"\x89PNG one")});
+    assert_eq!(act(&s, "new", &new, &cookie, T), (200, "t1 started".into()));
     let dir = c.state.with_file_name("orchestrator").join("t1");
     let files = |d: &std::path::Path| {
         let mut v = vec![];
@@ -778,8 +757,8 @@ fn archive_stops_the_conductor_and_folds_the_thread_and_restore_resumes_it() {
             .map(|e| (e.str("runtime").unwrap().to_string(), e.val("resumed") == true))
             .collect::<Vec<_>>()
     };
-    let res = req(&s, "POST", "/thread", "op=archive&t=t1", &cookie, T + 10);
-    assert_eq!(body(&res), "t1 archived\n", "{res}");
+    let res = act(&s, "archive", &json!({"thread": "t1"}), &cookie, T + 10);
+    assert_eq!(res, (200, "t1 archived".into()));
     assert!(
         b.called("kill", "orchestrator-t1") && !b.has("orchestrator-t1"),
         "{:?}",
@@ -808,12 +787,18 @@ fn archive_stops_the_conductor_and_folds_the_thread_and_restore_resumes_it() {
         (&json!([]), &json!("t1")),
         "{page}"
     );
-    let res = req(&s, "POST", "/thread", "op=restore&t=t1", &cookie, T + 20);
-    assert_eq!(body(&res), "t1 restored\n", "{res}");
+    let res = act(&s, "restore", &json!({"thread": "t1"}), &cookie, T + 20);
+    assert_eq!(res, (200, "t1 restored".into()));
     let r = repo(&chat(&s, &cookie, T + 21));
     assert_eq!((&r["archived"], &r["rows"][0]["id"]), (&json!([]), &json!("t1")), "{r}");
-    let res = req(&s, "POST", "/thread", "op=say&t=t1&text=back+again", &cookie, T + 30);
-    assert_eq!(body(&res), "sent\n", "{res}");
+    let res = act(
+        &s,
+        "say",
+        &json!({"thread": "t1", "text": "back again"}),
+        &cookie,
+        T + 30,
+    );
+    assert_eq!(res, (200, "sent".into()));
     let st = starts(&c);
     assert_eq!(st.len(), 2, "{st:?}");
     assert_eq!(st[1], ("shed-acp".to_string(), false), "{st:?}");
@@ -873,20 +858,21 @@ fn a_message_with_three_images_delivers_all_three_and_eleven_are_refused() {
     let r = b.on(&cli);
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
-    let many = |n: usize| {
+    let many = |n: usize, mut v: Value| {
         let names: Vec<String> = (0..n).map(|i| format!("IMG_{i}.PNG")).collect();
-        let data: Vec<String> = (0..n).map(|i| url_enc(&B64.encode(format!("png {i}")))).collect();
-        format!("name={}&data={}", names.join("%2F"), data.join("%2C"))
+        let data: Vec<String> = (0..n).map(|i| B64.encode(format!("png {i}"))).collect();
+        v["name"] = json!(names.join("/"));
+        v["data"] = json!(data.join(","));
+        v
     };
-    let res = req(
+    let res = act(
         &s,
-        "POST",
-        "/thread",
-        &format!("op=new&repo=sendmeter&text=x&{}", many(11)),
+        "new",
+        &many(11, json!({"repo": "sendmeter", "text": "x"})),
         &cookie,
         T,
     );
-    assert!(body(&res).contains("at most 10 files a message"), "{res}");
+    assert!(res.1.contains("at most 10 files a message"), "{res:?}");
     assert!(!log(&c).contains("thread-new"), "no thread: {}", log(&c));
     assert_eq!(
         run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Look"]).1,
@@ -897,30 +883,16 @@ fn a_message_with_three_images_delivers_all_three_and_eleven_are_refused() {
         0,
         "its conductor is up"
     );
-    let res = req(
-        &s,
-        "POST",
-        "/thread",
-        &format!("op=say&t=t1&text=x&{}", many(11)),
-        &cookie,
-        T,
-    );
-    assert!(body(&res).contains("at most 10 files a message"), "{res}");
+    let res = act(&s, "say", &many(11, json!({"thread": "t1", "text": "x"})), &cookie, T);
+    assert!(res.1.contains("at most 10 files a message"), "{res:?}");
     let up = c.state.with_file_name("orchestrator").join("t1/uploads");
     assert_eq!(
         std::fs::read_dir(&up).map_or(0, std::iter::Iterator::count),
         0,
         "nothing saved"
     );
-    let res = req(
-        &s,
-        "POST",
-        "/thread",
-        &format!("op=say&t=t1&text=&{}", many(3)),
-        &cookie,
-        T + 1,
-    );
-    assert_eq!(body(&res), "sent\n", "{res}");
+    let res = act(&s, "say", &many(3, json!({"thread": "t1", "text": ""})), &cookie, T + 1);
+    assert_eq!(res, (200, "sent".into()));
     let saved: Vec<_> = (0..3).map(|i| up.join(format!("{}-IMG_{i}.PNG", T + 1))).collect();
     for (i, p) in saved.iter().enumerate() {
         assert_eq!(std::fs::read(p).unwrap(), format!("png {i}").as_bytes());
@@ -956,20 +928,18 @@ fn working(b: &FakeShed, on: bool) {
     b.set("orchestrator-t1", |t| t["reported"] = serde_json::json!({"state": st}));
 }
 
-fn post_to(addr: &std::net::SocketAddr, cookie: &str, body: &str) -> String {
+fn post_to(addr: &std::net::SocketAddr, cookie: &str, op: &str, values: &Value) -> String {
     use std::io::{Read, Write};
+    let body = action(op, values);
     let mut s = std::net::TcpStream::connect(addr).unwrap();
     let head = format!(
-        "POST /thread HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n{cookie}Content-Length: {}\r\n\r\n",
+        "POST /action HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n{cookie}Content-Length: {}\r\n\r\n",
         body.len()
     );
-    s.write_all((head + body).as_bytes()).unwrap();
+    s.write_all((head + &body).as_bytes()).unwrap();
     let mut res = String::new();
     s.read_to_string(&mut res).unwrap();
-    body_of(&res)
-}
-fn body_of(res: &str) -> String {
-    res[res.find("\r\n\r\n").unwrap() + 4..].into()
+    said(&res).1
 }
 
 fn queued_ids(c: &drover::Ctx) -> Vec<(u64, String)> {
@@ -1017,7 +987,10 @@ fn a_queued_message_waits_for_the_turn_to_end_and_steer_interrupts_and_sends_now
     std::thread::spawn(move || drover::serve::serve_on(&c2, r, l, false));
     let typed = |t: &str| typed(b, &format!("[t1] owner: {t}"));
     for t in ["one", "two", "three"] {
-        assert_eq!(post_to(&addr, &cookie, &format!("op=queue&t=t1&text={t}")), "queued\n");
+        assert_eq!(
+            post_to(&addr, &cookie, "queue", &json!({"thread": "t1", "text": t})),
+            "queued"
+        );
     }
     let mark = b.mark();
     let ids = queued_ids(&c);
@@ -1025,11 +998,11 @@ fn a_queued_message_waits_for_the_turn_to_end_and_steer_interrupts_and_sends_now
         ids.iter().map(|q| q.1.as_str()).collect::<Vec<_>>(),
         ["one", "two", "three"]
     );
-    let edit = format!("op=queue&t=t1&q={}&text=one+edited", ids[0].0);
-    assert_eq!(post_to(&addr, &cookie, &edit), "queued\n");
+    let edit = json!({"thread": "t1", "q": ids[0].0, "text": "one edited"});
+    assert_eq!(post_to(&addr, &cookie, "queue", &edit), "queued");
     assert_eq!(
-        post_to(&addr, &cookie, &format!("op=unqueue&t=t1&q={}", ids[2].0)),
-        "removed\n"
+        post_to(&addr, &cookie, "unqueue", &json!({"thread": "t1", "q": ids[2].0})),
+        "removed"
     );
     let read = || b.lock().seen[mark..].iter().any(|s| s.0 == "ls");
     assert!(soon(read), "a tick reads the sessions mid-turn");
@@ -1047,8 +1020,8 @@ fn a_queued_message_waits_for_the_turn_to_end_and_steer_interrupts_and_sends_now
     );
     working(b, false);
     assert_eq!(
-        post_to(&addr, &cookie, "op=unqueue&t=t1&q=1"),
-        "error: no such queued message\n"
+        post_to(&addr, &cookie, "unqueue", &json!({"thread": "t1", "q": 1})),
+        "error: no such queued message"
     );
     assert!(soon(|| typed("two")), "{:?}", b.sent("orchestrator-t1"));
     let calls = b.sent("orchestrator-t1");
@@ -1066,7 +1039,10 @@ fn a_queued_message_waits_for_the_turn_to_end_and_steer_interrupts_and_sends_now
     assert_eq!(thread(&page, "t1")["queued"], json!([]), "the queue is empty");
     working(b, true);
     assert_eq!(r.esc(), 0);
-    assert_eq!(post_to(&addr, &cookie, "op=steer&t=t1&text=stop+that"), "sent\n");
+    assert_eq!(
+        post_to(&addr, &cookie, "steer", &json!({"thread": "t1", "text": "stop that"})),
+        "sent"
+    );
     assert!(soon(|| typed("stop that")), "{:?}", b.sent("orchestrator-t1"));
     assert_eq!(
         r.esc_before("owner: stop that"),
@@ -1074,13 +1050,19 @@ fn a_queued_message_waits_for_the_turn_to_end_and_steer_interrupts_and_sends_now
         "Esc before the message: {:?}",
         b.methods()
     );
-    assert_eq!(post_to(&addr, &cookie, "op=queue&t=t1&text=four"), "queued\n");
+    assert_eq!(
+        post_to(&addr, &cookie, "queue", &json!({"thread": "t1", "text": "four"})),
+        "queued"
+    );
     let four = queued_ids(&c).last().unwrap().0;
-    assert_eq!(post_to(&addr, &cookie, &format!("op=steer&t=t1&q={four}")), "sent\n");
+    assert_eq!(
+        post_to(&addr, &cookie, "steer", &json!({"thread": "t1", "q": four})),
+        "sent"
+    );
     assert!(soon(|| typed("four")), "{:?}", b.sent("orchestrator-t1"));
     assert_eq!(r.esc(), 2);
     assert_eq!(log(&c).matches("\"why\":\"sent\"").count(), 3);
-    assert_eq!(post_to(&addr, &cookie, "op=stop&t=t1"), "stopping\n");
+    assert_eq!(post_to(&addr, &cookie, "stop", &json!({"thread": "t1"})), "stopping");
     assert_eq!(r.esc(), 3, "[stop] is Esc alone");
 }
 
@@ -1141,70 +1123,6 @@ fn a_finished_turns_commands_fold_and_the_live_turns_stay_open() {
     let i = shown("idle");
     assert_eq!(folds(&i), [json!([brief("1"), brief("2")]), json!([brief("3")])], "{i}");
     assert!(cmds(&i).is_empty() && thread(&i, "t1")["state"] != "working", "{i}");
-}
-
-#[test]
-fn a_stream_with_a_thread_open_stamps_its_watch_file() {
-    use std::io::{Read, Write};
-    let c = setup("chat-watch");
-    assert_eq!(
-        run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Look"]).1,
-        "t1\n"
-    );
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let cookie = pair(
-        &Server::new(&c, &Fake::default(), Some(ADDR.into())),
-        &c,
-        "Mozilla/5.0 (iPhone)",
-        now,
-    );
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = l.local_addr().unwrap();
-    let c2 = c.clone();
-    let b = leaked();
-    b.attach(&c);
-    std::thread::spawn(move || drover::serve::serve_on(&c2, &Fake::default(), l, false));
-    let open = |q: &str| {
-        let mut s = std::net::TcpStream::connect(addr).unwrap();
-        write!(s, "GET /live?tab=chat{q} HTTP/1.1\r\nHost: {addr}\r\n{cookie}\r\n").unwrap();
-        let mut b = [0u8; 64];
-        let _ = s.read(&mut b).unwrap();
-        s
-    };
-    let (w, x) = (
-        c.state.with_file_name("watch-t1.at"),
-        c.state.with_file_name("watch-t2.at"),
-    );
-    let _plain = open("");
-    let s = open("&thread=t1");
-    let at = || {
-        std::fs::read_to_string(&w)
-            .ok()
-            .and_then(|t| t.trim().parse::<u64>().ok())
-            .unwrap_or(0)
-    };
-    assert!(until(|| at() > 0), "no stamp");
-    let first = at();
-    assert!(first >= now, "{first} < {now}");
-    assert!(until(|| at() > first), "not stamped again");
-    let _bad = open("&thread=../t2");
-    drop(s);
-    std::thread::sleep(std::time::Duration::from_secs(3));
-    let last = at();
-    std::thread::sleep(std::time::Duration::from_secs(2));
-    assert_eq!(at(), last, "a closed stream stamps no more");
-    assert!(
-        !x.exists()
-            && std::fs::read_dir(c.state.parent().unwrap())
-                .unwrap()
-                .flatten()
-                .filter(|e| e.file_name().to_string_lossy().starts_with("watch-"))
-                .count()
-                == 1
-    );
 }
 
 #[test]
@@ -1300,18 +1218,16 @@ fn a_page_message_reaches_the_orchestrator_awake_or_asleep() {
     let on = b.on(&r);
     let s = Server::new(&c, &on, Some(ADDR.into()));
     let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
-    let say = |text: &str, now: u64| req(&s, "POST", "/thread", &format!("op=say&t=t1&text={text}"), &cookie, now);
+    let say = |text: &str, now: u64| act(&s, "say", &json!({"thread": "t1", "text": text}), &cookie, now);
     let last = || b.sent("orchestrator-t1").last().cloned().unwrap_or_default();
-    let res = say("still+there", T + 10);
-    assert!(res.starts_with("HTTP/1.1 200 OK"), "{res}");
+    assert_eq!(say("still there", T + 10).0, 200);
     assert!(
         until(|| last().ends_with("[t1] owner: still there")),
         "awake: {:?}",
         b.sent("orchestrator-t1")
     );
     b.remove("orchestrator-t1");
-    let res = say("wake+up", T + 20);
-    assert!(res.starts_with("HTTP/1.1 200 OK"), "{res}");
+    assert_eq!(say("wake up", T + 20).0, 200);
     assert!(
         until(|| last().ends_with("[t1] owner: wake up")),
         "asleep: {:?}",

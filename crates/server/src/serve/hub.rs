@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 use std::io::Write;
 use std::net::TcpStream;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -125,6 +125,7 @@ pub struct Hub {
     slots: (Mutex<()>, Mutex<()>),
     kicked: (Mutex<bool>, Condvar),
     epoch: String,
+    closed: AtomicBool,
 }
 
 fn wait<'m, T>(c: &Condvar, g: MutexGuard<'m, T>) -> MutexGuard<'m, T> {
@@ -138,15 +139,18 @@ impl Hub {
             built: Condvar::new(),
             slots: (Mutex::new(()), Mutex::new(())),
             kicked: (Mutex::new(false), Condvar::new()),
-            epoch: format!(
-                "{:08x}",
-                hash(&(drover_core::clock::instant(), crate::now())) & 0xffff_ffff
-            ),
+            epoch: format!("{:08x}", hash(&(crate::clock::instant(), crate::now())) & 0xffff_ffff),
+            closed: AtomicBool::new(false),
         }
     }
 
     fn tag(&self, json: &str) -> Arc<str> {
         format!("\"{}.{:016x}\"", self.epoch, hash(&json)).into()
+    }
+
+    /// A successor took over: each open stream ends, so its page reconnects to the new serve.
+    pub fn close(&self) {
+        self.closed.store(true, Relaxed);
     }
 
     /// Wake the publisher now: something was written.
@@ -440,17 +444,17 @@ impl Server<'_> {
         let mut msg = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\r\n"
             .to_string()
             + &frame(seq, &tag, &whole(&json));
-        let mut ping = drover_core::clock::instant();
+        let mut ping = crate::clock::instant();
         let mut z = wire::Stream::new(head);
         let mut missed = 0;
         'out: loop {
-            let end = drover_core::clock::instant() + Duration::from_secs(10);
+            let end = crate::clock::instant() + Duration::from_secs(10);
             if !z.frame(&msg).is_ok_and(|b| sent(s, &b, end)) {
                 break;
             }
             msg.clear();
             while msg.is_empty() {
-                if hung_up(s) {
+                if hung_up(s) || self.hub.closed.load(Relaxed) {
                     break 'out;
                 }
                 let (frames, mut lag) = mine.take(Duration::from_millis(500));
@@ -476,7 +480,7 @@ impl Server<'_> {
                     if missed >= 2 {
                         break 'out;
                     }
-                    (msg, ping) = (": ping\n\n".into(), drover_core::clock::instant());
+                    (msg, ping) = (": ping\n\n".into(), crate::clock::instant());
                 }
             }
         }

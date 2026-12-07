@@ -98,8 +98,18 @@ fn second(
     if f.paused {
         return Some(("PAUSED", "the fleet is paused".into(), Release::Owner("resume".into())));
     }
-    if !first {
-        return None;
+    let open = |b: &u64| st.get(&(s.fleet.clone(), *b)).is_none_or(|x| x.state != "merged");
+    let on: Vec<String> = crate::events::held_on(ev, s)
+        .iter()
+        .filter(|b| open(b))
+        .map(|n| format!("#{n}"))
+        .collect();
+    if !on.is_empty() {
+        return Some((
+            "BLOCKED_ON",
+            format!("held until {} merge", on.join(", ")),
+            Release::Lands(on),
+        ));
     }
     let item = crate::queue::view(ev, st, &s.fleet)
         .into_iter()
@@ -112,6 +122,9 @@ fn second(
             .chain(i.ext.iter().cloned())
             .collect();
         return Some(("BLOCKED_ON", crate::queue::labels(&i), Release::Lands(on)));
+    }
+    if !first {
+        return None;
     }
     let (g, h) = crate::queue::serial_full(ev, st, f, (&s.fleet, s.issue))?;
     let on = h.iter().map(|x| format!("#{}", x.issue)).collect();
@@ -140,10 +153,18 @@ pub fn load(ctx: &Ctx, cfg: &Config, seen: &Seen) -> Result<Board> {
             .count();
         let weight = cfg.fleet.get(&s.fleet).and_then(|f| f.weight).unwrap_or(1).max(1);
         let since = ep.entered.as_ref().filter(|e| e.0 == step.row).map_or(ctx.now, |e| e.1);
-        let held = second(cfg, (ev, &st), s, first).and_then(|(code, why, release)| {
-            let a = step.now.due()?;
-            Hold::of(code, why, ctx.now, l, a).map(|h| Hold { release, ..h })
+        let pr = crate::gh::cached_pr(ctx, &s.fleet, s.issue);
+        let at = pr.get("headRefOid").and_then(serde_json::Value::as_str);
+        let red = crate::waiting::base_red(ev, s, at.unwrap_or_default()).map(|e| {
+            let why = format!("red at {:.7} too", e.str("base").unwrap_or_default());
+            ("BASE_RED", why, Release::Lands(vec![]))
         });
+        let held = second(cfg, (ev, &st), s, first)
+            .or(red)
+            .and_then(|(code, why, release)| {
+                let a = step.now.due()?;
+                Hold::of(code, why, ctx.now, l, a).map(|h| Hold { release, ..h })
+            });
         entries.push(Entry {
             fleet: s.fleet.clone(),
             n: s.issue,

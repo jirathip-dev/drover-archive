@@ -1,10 +1,17 @@
 frozen = [
     "crates/core/src/events/passive.rs",
     "crates/core/src/events/push.rs",
+    "crates/core/src/waiting.rs",
+    "crates/core/src/stall.rs",
+    "crates/core/src/pending.rs",
+    "crates/core/src/promise.rs",
+    "crates/core/src/respawn.rs",
+    "crates/core/src/drive/undriven.rs",
     "docs/serve.md",
     "docs/lanes.md",
     "docs/hosts.md",
     "docs/config.md",
+    "crates/server/src/core_uses.rs",
 ]
 generated = [
     "assets/types/api.d.ts",
@@ -87,6 +94,12 @@ glob = "*.md"
 [comments]
 policy = "strict"
 except = ["assets/types/**", "web/dist/**"]
+
+[[ban]]
+pattern = "drover_core"
+paths = ["crates/server/src/**"]
+except = ["crates/server/src/core_uses.rs"]
+reason = "#1645: the page's server reaches drover through the API; core_uses.rs lists what is left and only shrinks"
 
 [[ban]]
 pattern = "ctx.now >="
@@ -175,8 +188,8 @@ reason = "#854: a waiting/next-step line is a typed promise: build it with crate
 [[ban]]
 pattern = "escalate::"
 paths = ["crates/*/src/**", "crates/*/tests/**"]
-except = ["crates/core/src/flow/escalate.rs"]
-reason = "#1656: flow::escalate is built but off until slice 5's cut-over; only flow::act calls it then"
+except = ["crates/core/src/flow/escalate.rs", "crates/core/src/flow/act.rs"]
+reason = "#1656, #2085: only flow::act raises a card through flow::escalate"
 
 [[ban]]
 pattern = "merging within"
@@ -566,3 +579,15 @@ pattern = "\"clean\""
 paths = ["crates/core/src/pipelines/**", "crates/core/src/forge/**", "crates/core/src/warm.rs", "crates/core/src/spawn.rs"]
 except = ["crates/core/src/pipelines/checkout.rs", "crates/core/src/forge/git.rs"]
 reason = "#2337: only pipelines::checkout moves a slot to a tree and removes what the last run left"
+
+[[ban]]
+pattern = "next_cmd.as_deref()"
+paths = ["crates/core/src/**"]
+except = ["crates/core/src/flow/shadow.rs", "crates/core/src/waiting.rs", "crates/core/src/promise.rs", "crates/core/src/lanes.rs", "crates/core/src/drive.rs", "crates/core/src/drive/**"]
+reason = "#1649: no decision reads a display line or a command string; the next action is a flow::Step"
+
+[[ban]]
+pattern = "what.starts_with("
+paths = ["crates/core/src/**"]
+except = ["crates/core/src/flow/shadow.rs", "crates/core/src/waiting.rs", "crates/core/src/promise.rs", "crates/core/src/lanes.rs", "crates/core/src/drive.rs", "crates/core/src/drive/**"]
+reason = "#1649: no decision reads a display line; add a row in crates/core/flow/"

@@ -117,12 +117,6 @@ impl<'a> Bucket<'a> {
         }
         Ok(all)
     }
-
-    /// The first page (up to 1,000) of objects under `prefix`, in key order; one request.
-    pub fn page(&self, prefix: &str) -> Result<Vec<Object>> {
-        let url = self.url(&format!("?list-type=2&prefix={}", enc(prefix)));
-        Ok(parse(&self.quick(&[], &url)?.stdout).0)
-    }
 }
 
 /// `text` with each value in `hide` (4 bytes or more) as `***`.
@@ -135,7 +129,7 @@ fn empty() -> String {
     crate::devices::sha256(b"")
 }
 
-pub(crate) fn enc(s: &str) -> String {
+fn enc(s: &str) -> String {
     let keep = |b: u8| b.is_ascii_alphanumeric() || b"-_.~".contains(&b);
     let each = |b: &u8| {
         if keep(*b) {

@@ -112,7 +112,7 @@ fn post(s: &Server, path: &str, body: &str, extra: &str) -> String {
 }
 
 #[test]
-fn parity_8_subscribe_needs_a_paired_device_and_unsubscribe_removes_it() {
+fn parity_8_subscribe_needs_a_paired_device() {
     let dir = tmpdir("wp-sub");
     let c = ctx(&dir, CONFIG);
     let r = OnShed::new(Fake::default());
@@ -155,13 +155,6 @@ fn parity_8_subscribe_needs_a_paired_device_and_unsubscribe_removes_it() {
         !page.contains("secret-endpoint") && !page.contains(AUTH),
         "endpoint and keys stay off the page"
     );
-    let body = format!("id={}", subs[0].id());
-    assert!(
-        post(&s, "/push/unsubscribe", &body, "").starts_with("HTTP/1.1 401"),
-        "unpaired cannot remove"
-    );
-    assert!(post(&s, "/push/unsubscribe", &body, &cookie).starts_with("HTTP/1.1 303"));
-    assert_eq!(webpush::load(&c.state), <[drover::webpush::Sub; 0]>::default());
 }
 
 fn fake_curl(dir: &Path) -> std::sync::MutexGuard<'static, ()> {

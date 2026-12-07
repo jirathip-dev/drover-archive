@@ -41,6 +41,35 @@ pub struct Lane {
     pub runtime: String,
     /// Where it runs, as every surface shows it: its host while 2+ hosts are enabled (`air`, or empty).
     pub place: String,
+    /// What it runs on, as its spawn recorded it; None for a lane spawned before that record.
+    pub runs_on: Option<RunsOn>,
+}
+
+/// A lane's agent, harness, model, effort, profile, host and shed account at spawn; a field the lane did not get is None.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct RunsOn {
+    pub agent: Option<String>,
+    pub harness: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub profile: Option<String>,
+    pub host: Option<String>,
+    pub account: Option<String>,
+}
+
+impl RunsOn {
+    fn of(v: &Value) -> RunsOn {
+        let s = |k: &str| v.get(k).and_then(Value::as_str).map(String::from);
+        RunsOn {
+            agent: s("agent"),
+            harness: s("harness"),
+            model: s("model"),
+            effort: s("effort"),
+            profile: s("profile"),
+            host: s("host"),
+            account: s("account"),
+        }
+    }
 }
 
 /// A lane's state on every surface.
@@ -119,7 +148,10 @@ pub fn join(
         };
         if let Some(e) = by_name(&a.name) {
             l = from_spawn(e, l);
-            if a.status() == Some(Status::Done) && owner(events, e) {
+            let parked = (e.issue)
+                .and_then(|n| st.get(&(e.fleet.clone(), n)))
+                .is_some_and(|s| s.state == "parked");
+            if a.status() == Some(Status::Done) && !parked && owner(events, e) {
                 l.state = LaneState::Owner;
             }
             if !seen.insert(a.name.clone()) {
@@ -372,6 +404,7 @@ fn from_spawn(e: &Event, l: Lane) -> Lane {
         worktree: s("worktree"),
         root: s("root"),
         runtime: s("runtime").unwrap_or_else(|| "shed".into()),
+        runs_on: e.data.get("runs_on").filter(|v| v.is_object()).map(RunsOn::of),
         ..l
     }
 }
@@ -486,7 +519,7 @@ fn doing_of(
     }
     Some(match On::of(w, &l.role, |r| fc.flow().is_check(r)) {
         On::Ask => Doing::Owner,
-        On::BlockedOn | On::Host => Doing::Held,
+        On::BlockedOn | On::Host | On::BaseRed => Doing::Held,
         _ if matches!(l.state, LaneState::Held(_)) || crate::waiting::held_row(w) => Doing::Held,
         On::Ci => Doing::Gates,
         _ => Doing::DriveNext,

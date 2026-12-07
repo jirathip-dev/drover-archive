@@ -134,7 +134,7 @@ fn the_host_api_counts_leftovers_and_reap_kills_them() {
     let mt = host["mtime"].as_str().unwrap();
     let body = format!("op=reap&fleet=&mtime={mt}");
     let unpaired = format!(
-        "POST / HTTP/1.1\r\nHost: {ADDR}\r\nContent-Length: {}\r\n\r\n{body}",
+        "POST /api/v1/reap HTTP/1.1\r\nHost: {ADDR}\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
     let res = String::from_utf8_lossy(&s.respond(&unpaired, 1_000_000)).into_owned();
@@ -142,11 +142,11 @@ fn the_host_api_counts_leftovers_and_reap_kills_them() {
     assert_eq!(kills(&r), <[std::string::String; 0]>::default());
     let cookie = pair(&s, &c, "", 1_000_000);
     let req = format!(
-        "POST / HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}Content-Length: {}\r\n\r\n{body}",
+        "POST /api/v1/reap HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}Content-Length: {}\r\n\r\n{body}",
         body.len()
     );
     let res = String::from_utf8_lossy(&s.respond(&req, 1_000_000)).into_owned();
-    assert!(res.contains("reaped%202") || res.contains("reaped 2"), "{res}");
+    assert!(res.contains("reaped 2"), "{res}");
     assert_eq!(kills(&r), ["kill -TERM 101 102", "kill -KILL 101 102"]);
     assert!(read(&c.state).unwrap().iter().any(|e| e.kind == "lane-reaped"));
 }

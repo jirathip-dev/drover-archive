@@ -97,6 +97,48 @@ fn a_role_on_an_agent_drover_has_no_module_for_spawns_judged() {
 }
 
 #[test]
+fn the_spawn_records_what_the_lane_runs_on_and_no_effort_its_agent_does_not_take() {
+    let b = FakeShed::new();
+    ready(&b);
+    let cfg = judged_config(&b.sock).replace("[limits]\n", "[limits]\neffort = \"low\"\n");
+    let c = acp_ctx("acp-judged-runs-on", &cfg);
+    stamp(&c, "guarded");
+    let (code, out) = run(
+        &c,
+        &b.cli(&judged_fake(&["env"])),
+        &["spawn", "sendmeter", "12", "impl"],
+    );
+    assert_eq!(code, 0, "{out}");
+    let all = drover::events::read(&c.state).unwrap();
+    let sp = all.iter().rfind(|e| e.kind == "spawn").unwrap();
+    let runs_on = &sp.data["runs_on"];
+    assert_eq!(
+        (
+            &runs_on["agent"],
+            &runs_on["model"],
+            &runs_on["effort"],
+            &runs_on["profile"],
+            &runs_on["account"]
+        ),
+        (
+            &json!("fake-acp"),
+            &json!("opus"),
+            &json!(null),
+            &json!("fleet-impl"),
+            &json!("auto")
+        ),
+        "{runs_on}"
+    );
+    assert!(runs_on["harness"].is_null() && runs_on["host"].is_null(), "{runs_on}");
+    let labels = &b.started()["labels"];
+    assert_eq!(
+        (&labels["model"], &labels["effort"]),
+        (&json!("opus"), &json!(null)),
+        "{labels}"
+    );
+}
+
+#[test]
 fn a_judged_agent_with_a_bad_value_is_refused() {
     let b = FakeShed::new();
     ready(&b);
@@ -351,5 +393,28 @@ fn the_test_run_reads_the_execute_keys_shed_lists_for_the_agent() {
     assert!(
         code == 3 && out.contains("REFUSED ACP_UNGUARDED") && out.contains("unreadable"),
         "no keys listed: today's list misses CommandLine: {out}"
+    );
+}
+
+#[test]
+fn a_lane_whose_agent_reads_no_agents_md_gets_it_in_its_brief_with_the_repo_skills() {
+    let b = FakeShed::new();
+    ready(&b);
+    let c = acp_ctx("acp-judged-agents-md", &judged_config(&b.sock));
+    stamp(&c, "guarded");
+    let wt = c.worktrees.join("sendmeter/issue-12");
+    std::fs::create_dir_all(wt.join(".agents/skills/ship-it")).unwrap();
+    std::fs::write(wt.join("AGENTS.md"), "Run just check before you push.\n").unwrap();
+    let skill = "---\nname: ship-it\ndescription: Cut a release.\n---\nThe steps.\n";
+    std::fs::write(wt.join(".agents/skills/ship-it/SKILL.md"), skill).unwrap();
+    let f = judged_fake(&["env"]).once(&format!("git -C {} rev-list --count", wt.display()), 0, "0\n");
+    let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl"]);
+    assert_eq!(code, 0, "{out}");
+    let brief = std::fs::read_to_string(wt.join(".brief.md")).unwrap();
+    assert!(
+        brief.contains("## Repo instructions (AGENTS.md)\n\nRun just check before you push.\n\n")
+            && brief.contains("- `ship-it`: Cut a release.")
+            && !brief.contains("The steps."),
+        "{brief}"
     );
 }

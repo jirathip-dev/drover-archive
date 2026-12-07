@@ -717,7 +717,9 @@ fn a_merge_with_no_premerge_entry_runs_no_check() {
     let r = premerge_fake(&local);
     let (exit, out) = run(&c, &r, &["merge", "sendmeter", "12"]);
     assert_eq!(exit, 0, "{out}");
-    assert!(!r.called("sh -c") && !r.called("git -C "), "{:#?}", r.calls.borrow());
+    let merged_at = r.index("gh pr merge").unwrap();
+    let premerge = r.calls.borrow()[..merged_at].iter().any(|c| c.starts_with("git -C "));
+    assert!(!r.called("sh -c") && !premerge, "{:#?}", r.calls.borrow());
     let ev = read(&c.state).unwrap();
     let m = ev.iter().find(|e| e.kind == "merged").unwrap();
     assert!(!m.data.contains_key("premerge_secs"));

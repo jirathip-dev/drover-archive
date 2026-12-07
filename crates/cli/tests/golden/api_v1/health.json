@@ -79,7 +79,6 @@
     "serve": {
       "at": 1000000,
       "busy": 0,
-      "clients": 0,
       "groups": [
         {
           "count": 7,
@@ -117,7 +116,6 @@
     "serve": {
       "at": "number",
       "busy": "number",
-      "clients": "number",
       "groups": [],
       "keys": [],
       "phone": [],

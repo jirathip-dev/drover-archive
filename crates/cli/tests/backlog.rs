@@ -31,7 +31,7 @@ fn queue(s: &Server, cookie: &str) -> Value {
 
 fn post(s: &Server, cookie: &str, body: &str) -> String {
     let req = format!(
-        "POST / HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}Content-Length: {}\r\n\r\n{body}",
+        "POST /api/v1/bqueue HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}Content-Length: {}\r\n\r\n{body}",
         body.len()
     );
     String::from_utf8_lossy(&s.respond(&req, NOW)).into_owned()
@@ -190,13 +190,23 @@ fn queue_n_follows_tick_order_and_marks_needs_check() {
     let r = Fake::default();
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let mt = mtime(&queue(&s, ""));
-    let body = format!("op=bqueue&fleet=sendmeter&mtime={mt}&issues=17%2C12%2C15");
-    assert!(post(&s, "", &body).starts_with("HTTP/1.1 401"), "unpaired cannot queue");
+    let body = format!("fleet=sendmeter&mtime={mt}&issues=17%2C12%2C15");
+    let res = post(&s, "", &body);
+    assert!(
+        res.starts_with("HTTP/1.1 401") && res.contains("\"code\":\"UNPAIRED\""),
+        "unpaired cannot queue: {res}"
+    );
     let cookie = pair(&s, &c, "", NOW);
     let res = post(&s, &cookie, &body);
+    let reply: Value = serde_json::from_str(&res[res.find("\r\n\r\n").unwrap() + 4..]).unwrap();
+    assert!(res.starts_with("HTTP/1.1 200"), "{res}");
     assert!(
-        res.contains("%2320%20%2317%20%2312%20%2315%20%28needs%2Dcheck%29"),
-        "{res}"
+        reply["ok"] == true
+            && reply["message"]
+                .as_str()
+                .unwrap()
+                .contains("#20 #17 #12 #15 (needs-check)"),
+        "{reply}"
     );
     let (_, out) = run(&c, &r, &["queue", "sendmeter", "ls", "--json"]);
     let ls: Value = serde_json::from_str(&out).unwrap();

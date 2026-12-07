@@ -1,6 +1,6 @@
 use super::area::{Area, Built, Req};
 use super::parts::{link, rows_list, section, since, Res};
-use crate::api::{IssueNote, IssueSheet, PrCheck, PrCommit, PrSheet, PrStatus};
+use crate::api::{IssueNote, IssueSheet, PrCheck, PrCommit, PrSheet, PrShot, PrStatus};
 use crate::config::{Fleet, TrackerKind};
 use crate::events::Json;
 use crate::forge::{checks, local::LocalForge};
@@ -128,18 +128,21 @@ impl Server<'_> {
         let p = forge.get(n).ok()??;
         let sha = p.head_sha.clone();
         let ev = p.issue.map_or_else(Vec::new, |i| {
-            crate::events::issue(&ctx.state, (&f.name, i), &["verdict"]).unwrap_or_default()
+            crate::events::issue(&ctx.state, (&f.name, i), &["spawn", "verdict"]).unwrap_or_default()
         });
         let verdict = |ctx_name: &str| {
             let stage = ctx_name.strip_prefix("drover/")?;
             let stage = if stage == "review" { "rev" } else { stage };
             let of = |e: &&Event| e.str("sha") == Some(sha.as_str()) && e.str("stage").unwrap_or("rev") == stage;
-            ev.iter().rfind(of)?.str("body").map(String::from)
+            ev.iter().filter(|e| e.kind == "verdict").rfind(of)
         };
+        let shots = |e: &Event| p.issue.map_or_else(Vec::new, |i| listed(&ev, (&f.name, i), &sha, e));
         let status = |s: serde_json::Value| {
             let c = s.at("context").as_str().unwrap_or_default().to_string();
+            let v = verdict(&c);
             PrStatus {
-                verdict: verdict(&c),
+                shots: v.map_or_else(Vec::new, shots),
+                verdict: v.and_then(|e| e.str("body")).map(String::from),
                 state: s.at("state").as_str().unwrap_or_default().to_lowercase(),
                 text: s.at("description").as_str().unwrap_or_default().into(),
                 context: c,
@@ -254,6 +257,23 @@ impl Server<'_> {
     }
 }
 
+fn listed(ev: &[Event], (fleet, n): (&str, u64), sha: &str, e: &Event) -> Vec<PrShot> {
+    let served = crate::verify::served(ev, (fleet, n), Some(sha));
+    let src = |name: &str| {
+        let i = served.iter().position(|(s, _)| s == name)?;
+        Some(format!("/shot/{fleet}/{n}/{i}/{sha}"))
+    };
+    let verify = e.str("stage") == Some("verify");
+    let names = e.val("files").as_array().filter(|_| verify).into_iter().flatten();
+    names
+        .filter_map(|v| v.at("name").as_str())
+        .map(|name| PrShot {
+            src: src(name),
+            name: name.into(),
+        })
+        .collect()
+}
+
 const LOG: &str = "log.txt";
 
 fn check(fleet: &str, c: checks::Check) -> PrCheck {
@@ -349,6 +369,38 @@ fn status_blocks(statuses: &[PrStatus]) -> Vec<k::Block> {
         if let Some(v) = &s.verdict {
             b.push(text(format!("status-{i}-verdict"), v.as_str()));
         }
+        b.extend(shot_blocks(i, &s.shots));
+    }
+    b
+}
+
+fn shot_blocks(i: usize, shots: &[PrShot]) -> Vec<k::Block> {
+    let (pngs, rest): (Vec<&PrShot>, Vec<&PrShot>) = shots.iter().partition(|s| s.src.is_some() && image(&s.name));
+    let mut b = vec![];
+    if !rest.is_empty() {
+        let row = |(j, s): (usize, &&PrShot)| {
+            let id = format!("status-{i}-f{j}");
+            s.src.as_deref().map_or_else(
+                || titled(id.as_str(), s.name.as_str()).subtitle(plain("gone")).block(),
+                |src| link(&id, &s.name, url(src)).block(),
+            )
+        };
+        b.push(rows_list(
+            &format!("status-{i}-files"),
+            rest.iter().enumerate().map(row).collect(),
+        ));
+    }
+    if !pngs.is_empty() {
+        let items: Vec<k::Image> = (pngs.iter())
+            .filter_map(|s| {
+                Some(k::Image {
+                    src: s.src.clone()?,
+                    alt: Some(s.name.clone()),
+                    caption: Some(s.name.clone()),
+                })
+            })
+            .collect();
+        b.push(k::Images::new(items).id(format!("status-{i}-shots")).block());
     }
     b
 }

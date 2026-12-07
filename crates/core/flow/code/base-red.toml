@@ -1,0 +1,4 @@
+code = "BASE_RED"
+release = "lands"
+limit = "holder"
+say = "CI is red on the integration head too: no fix round until it moves: {why}"

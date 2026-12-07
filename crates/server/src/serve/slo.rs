@@ -50,14 +50,13 @@ impl Timing {
         }
     }
 
-    /// The last minute's `/live` first bytes, `/api/v1` reads and writes, and its read 503s.
+    /// The last minute's `/api/v1` reads and writes, and its read 503s.
     pub fn minute(&self, now: u64) -> (Vec<RouteTime>, u64) {
         let from = (now + 1).saturating_sub(60);
         let mut m: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
         for (_, r, w, ms) in self.0.iter().filter(|s| s.0 >= from) {
             let g = match (w, r.as_str()) {
                 (true, _) => "writes",
-                (_, "/live") => "/live",
                 (_, r) if r.starts_with("/api/v1/") => "/api/v1 reads",
                 _ => continue,
             };

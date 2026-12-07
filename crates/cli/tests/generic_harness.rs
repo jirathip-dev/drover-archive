@@ -39,7 +39,7 @@ fn a_generic_lane_reads_its_pane_answers_by_reply_and_gets_its_own_memory_row() 
         let res = s.respond(&format!("GET {path} HTTP/1.1\r\nHost: {ADDR}\r\n{ck}\r\n"), T);
         String::from_utf8_lossy(&res).into_owned()
     };
-    let res = get(&format!("/lane?agent={LANE}"));
+    let res = get(&format!("/api/v1/lane/{LANE}"));
     let chat: serde_json::Value = serde_json::from_str(&res[res.find("\r\n\r\n").unwrap() + 4..]).expect(&res);
     assert_eq!(
         (&chat["harness"], &chat["said"]),
@@ -61,12 +61,14 @@ fn a_generic_lane_reads_its_pane_answers_by_reply_and_gets_its_own_memory_row() 
     );
     let body = format!("agent={LANE}&choice=1");
     let req = format!(
-        "POST /answer HTTP/1.1\r\nHost: {ADDR}\r\n{ck}Content-Length: {}\r\n\r\n{body}",
+        "POST /api/v1/menu HTTP/1.1\r\nHost: {ADDR}\r\n{ck}Content-Length: {}\r\n\r\n{body}",
         body.len()
     );
     let res = String::from_utf8_lossy(&s.respond(&req, T)).into_owned();
     assert!(
-        res.contains("REFUSED BAD_VALUE: no menu") && !sh.called("keys", LANE) && sh.sent(LANE).is_empty(),
+        res.contains("\"code\":\"BAD_VALUE\",\"message\":\"no menu")
+            && !sh.called("keys", LANE)
+            && sh.sent(LANE).is_empty(),
         "{res}"
     );
     let host: serde_json::Value = serde_json::from_str(&api(&s, ADDR, "", T, "host")).unwrap();

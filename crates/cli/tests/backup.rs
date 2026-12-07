@@ -65,6 +65,7 @@ struct Cloud {
     calls: Mutex<Vec<String>>,
     stdin: Mutex<Vec<String>>,
     fail: Mutex<Option<String>>,
+    ps: Mutex<String>,
 }
 
 impl Cloud {
@@ -192,7 +193,8 @@ impl Runner for Cloud {
             "age" if args[0] == "--version" => Ok(out(0, "v1.2.1\n")),
             "age" => Ok(Self::age(args)),
             "litestream" => Ok(out(0, "v0.5.19\n")),
-            "pkill" => Ok(out(1, "")),
+            "ps" => Ok(out(0, &self.ps.lock().unwrap())),
+            "kill" => Ok(out(0, "")),
             _ if lite => Ok(Self::litestream(args, input)),
             _ => self.fake.run_in(prog, args, input),
         }
@@ -362,18 +364,35 @@ fn stream_hands_the_keys_to_litestream_only_through_its_environment_and_restarts
         .filter(|l| l.starts_with("sh -c") && l.contains(" replicate -config "))
         .collect();
     assert_eq!(replicate.len(), 3, "{calls:?}");
-    assert_eq!(
-        calls
-            .iter()
-            .filter(|l| l.starts_with("pkill -f litestream replicate"))
-            .count(),
-        3
+    assert!(!calls.iter().any(|l| l.starts_with("pkill")), "{calls:?}");
+    let pid = drover::backup::pid_path(&c);
+    assert!(
+        replicate.iter().all(|l| l.contains(&*pid.to_string_lossy())),
+        "{calls:?}"
     );
+    assert_eq!(calls.iter().filter(|l| l.starts_with("kill")).count(), 0);
     let sleeps: Vec<_> = calls.iter().filter(|l| l.starts_with("sleep ")).collect();
     assert_eq!(sleeps, ["sleep 5", "sleep 10", "sleep 20"]);
     let log = std::fs::read_to_string(drover::backup::log(&c)).unwrap();
     assert_eq!(log.matches("replicating").count(), 3);
     no_secret_anywhere(&c, &r);
+
+    let yml = drover::backup::yml_path(&c);
+    let r = Cloud::new(c.now);
+    *r.ps.lock().unwrap() = format!("litestream replicate -config {}\n", yml.display());
+    std::fs::write(&pid, "4242\n").unwrap();
+    run(&c, &r, &["backup", "stream", "--runs", "2"]);
+    let kills: Vec<_> = r.calls().into_iter().filter(|l| l.starts_with("kill")).collect();
+    assert_eq!(kills, ["kill 4242"], "the held pid once, then its file is gone");
+    let r = Cloud::new(c.now);
+    *r.ps.lock().unwrap() = "/usr/bin/vim notes.txt\n".into();
+    std::fs::write(&pid, "4243\n").unwrap();
+    run(&c, &r, &["backup", "stream", "--runs", "1"]);
+    assert!(r.calls().iter().any(|l| l == "ps -p 4243 -o command="));
+    assert!(
+        !r.calls().iter().any(|l| l.starts_with("kill")),
+        "a reused pid is never killed"
+    );
 
     secret_file(&c, "R2_SSEC_KEY", "c2hvcnQ=", 0o600);
     let r = Cloud::new(c.now);
@@ -441,11 +460,103 @@ fn a_snapshot_is_compressed_encrypted_uploaded_and_kept_seven_daily_and_four_wee
     let c = Ctx { now: sun + 3600, ..c };
     run(&c, &r, &["housekeep", "--only", "backup"]);
     assert_eq!(kinds(&c, "backup-snapshot").len(), 1, "not again within 23 h");
-    let c = Ctx { now: sun + 86_400, ..c };
+    let late = epoch("2026-12-06T23:30:00Z");
+    let c = Ctx { now: late, ..c };
+    *r.at.lock().unwrap() = c.now;
+    assert_eq!(run(&c, &r, &["backup", "snapshot"]).0, 0);
+    assert!(kinds(&c, "backup-snapshot")[1].val("weekly").is_null());
+    assert_eq!(
+        r.keys("snapshots/weekly/").last().map(String::as_str),
+        Some("snapshots/weekly/state-20261206-030000.db.gz.age"),
+        "a second snapshot on the same Sunday adds no weekly"
+    );
+    let mon = epoch("2026-12-07T23:00:00Z");
+    let c = Ctx { now: mon, ..c };
     *r.at.lock().unwrap() = c.now;
     run(&c, &r, &["housekeep", "--only", "backup"]);
-    assert_eq!(kinds(&c, "backup-snapshot").len(), 2);
-    assert_eq!(r.keys("snapshots/weekly/").len(), 4, "a Monday adds no weekly");
+    assert_eq!(kinds(&c, "backup-snapshot").len(), 3);
+    let weekly = r.keys("snapshots/weekly/");
+    assert_eq!(weekly.len(), 4, "{weekly:?}");
+    assert_eq!(
+        weekly.last().map(String::as_str),
+        Some("snapshots/weekly/state-20261207-230000.db.gz.age"),
+        "the new week's first snapshot is its weekly"
+    );
+    let c = Ctx { now: mon + 86_400, ..c };
+    *r.at.lock().unwrap() = c.now;
+    run(&c, &r, &["housekeep", "--only", "backup"]);
+    assert_eq!(kinds(&c, "backup-snapshot").len(), 4);
+    assert_eq!(r.keys("snapshots/weekly/"), weekly, "one weekly a week");
+}
+
+#[test]
+fn keep_weekly_zero_takes_no_weekly_and_the_restore_test_says_so() {
+    let sun = epoch("2026-12-06T03:00:00Z");
+    let c = setup("backup-noweekly", sun);
+    std::fs::write(&c.config, config() + "keep_weekly = 0\n").unwrap();
+    let r = Cloud::new(sun);
+    r.put(
+        "snapshots/weekly/state-20261129-030000.db.gz.age",
+        b"old",
+        sun - 86_400 * 7,
+    );
+    run(&c, &r, &["backup", "install", "--no-load"]);
+    let (code, o) = run(&c, &r, &["backup", "snapshot"]);
+    assert_eq!(code, 0, "{o}");
+    assert_eq!(r.keys("snapshots/weekly/"), Vec::<String>::new());
+    assert!(kinds(&c, "backup-snapshot")[0].val("weekly").is_null());
+    let (code, o) = run(&c, &r, &["backup", "test"]);
+    assert_eq!(code, 0, "{o}");
+    let ok = &kinds(&c, "backup-restore-ok")[0];
+    assert_eq!(ok.str("weekly"), Some("none: keep_weekly = 0"));
+    let (_, o) = run(&c, &r, &["backup", "status"]);
+    assert!(o.contains("weekly (0 of 0):"), "{o}");
+}
+
+#[test]
+fn the_stream_check_pages_the_whole_listing_and_takes_the_newest_upload() {
+    let t = epoch("2026-11-04T12:00:00Z");
+    let c = setup("backup-pages", t);
+    let r = Cloud::new(t);
+    run(&c, &r, &["backup", "install", "--no-load"]);
+    run(&c, &r, &["backup", "snapshot"]);
+    let now = t + 3600;
+    for i in 1..=12u64 {
+        let at = if i == 12 { now - 60 } else { t - 86_400 + i };
+        r.put(&format!("stream/ltx/0/{i:016x}-{i:016x}.ltx"), b"ltx", at);
+    }
+    r.put("stream/ltx/1/0000000000000001-000000000000000b.ltx", b"ltx", t - 3600);
+    let c = Ctx { now, ..c };
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    let h = drover::backup::health(&c, cfg.backup.as_ref().unwrap(), &r, &read(&c.state).unwrap().to_vec());
+    assert!(h.stale.is_empty(), "{:?}", h.stale);
+    assert_eq!(h.upload, Some(now - 60));
+    let lists = r.calls().into_iter().filter(|l| l.contains("prefix=stream")).count();
+    assert_eq!(lists, 3, "13 objects, 5 a page");
+}
+
+#[test]
+fn integrity_opens_the_copy_read_only() {
+    let d = tmpdir("backup-ro");
+    let live = d.join("live.db");
+    let c = rusqlite::Connection::open(&live).unwrap();
+    c.execute_batch(
+        "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE events(x); INSERT INTO events VALUES (1), (2);",
+    )
+    .unwrap();
+    let copy = d.join("copy.db");
+    for s in ["", "-wal", "-shm"] {
+        std::fs::copy(format!("{}{s}", live.display()), format!("{}{s}", copy.display())).unwrap();
+    }
+    drop(c);
+    let before = sha(&std::fs::read(&copy).unwrap());
+    assert_eq!(drover::backup::snap::integrity(&copy).unwrap(), 2);
+    assert_eq!(
+        sha(&std::fs::read(&copy).unwrap()),
+        before,
+        "no checkpoint wrote the copy"
+    );
+    assert!(Path::new(&format!("{}-wal", copy.display())).exists());
 }
 
 #[test]
@@ -472,7 +583,8 @@ fn status_check_and_doctor_report_a_stale_backup_once_per_state() {
         "{o}"
     );
     assert!(
-        o.contains("weekly (0 of 4):") && o.contains("restore test: never"),
+        o.contains("weekly (1 of 4):\n  snapshots/weekly/state-20261104-120000.db.gz.age")
+            && o.contains("restore test: never"),
         "{o}"
     );
     assert!(
@@ -488,7 +600,7 @@ fn status_check_and_doctor_report_a_stale_backup_once_per_state() {
         rows.contains(&"✗ backup — stream quiet: last upload 11m ago → drover backup status".to_string()),
         "{rows:?}"
     );
-    assert!(rows.contains(&"✓ litestream — v0.5.19".to_string()) && rows.contains(&"✓ age — on PATH".to_string()));
+    assert!(rows.contains(&"✓ litestream — v0.5.19".to_string()) && rows.contains(&"✓ age — v1.2.1".to_string()));
     run(&c, &r, &["check"]);
     run(
         &Ctx {
@@ -534,7 +646,9 @@ fn status_check_and_doctor_report_a_stale_backup_once_per_state() {
         "{rows:?}"
     );
     assert!(
-        rows.contains(&"✗ age — missing → brew install age".to_string()),
+        rows.contains(
+            &"✗ age — missing → brew install age (v1.3.0 or later: github.com/FiloSottile/age/releases)".to_string()
+        ),
         "{rows:?}"
     );
     assert!(
@@ -548,6 +662,18 @@ fn status_check_and_doctor_report_a_stale_backup_once_per_state() {
             .any(|l| l.starts_with("✗ litestream — v0.5.3 is older than v0.5.19")),
         "{rows:?}"
     );
+
+    let pq = drover::config::Config::parse(&config().replace(RECIPIENT, "age1pq1qqqqtestpostquantumkey")).unwrap();
+    let rows = drover::backup::doctor(&lone, &pq, &Fake::default().reply("age --version", "v1.2.1\n"));
+    assert!(
+        rows.contains(
+            &"✗ age — v1.2.1 is older than v1.3.0, which the post-quantum age_recipient needs → brew install age (v1.3.0 or later: github.com/FiloSottile/age/releases)"
+                .to_string()
+        ),
+        "{rows:?}"
+    );
+    let rows = drover::backup::doctor(&lone, &pq, &Fake::default().reply("age --version", "v1.3.1\n"));
+    assert!(rows.contains(&"✓ age — v1.3.1".to_string()), "{rows:?}");
 }
 
 #[test]
@@ -608,6 +734,27 @@ fn the_restore_test_checks_the_stream_copy_and_the_snapshot_sha256() {
     assert_eq!(ok, [false, true], "the recovery pushes, a plain ok does not");
     assert_eq!(kinds(&c, "backup-snapshot").len(), 3);
     no_secret_anywhere(&c, &r);
+}
+
+#[test]
+fn the_restore_test_checks_the_newest_weekly_sha256_too() {
+    let t = epoch("2026-11-04T12:00:00Z");
+    let c = setup("backup-test-weekly", t);
+    let r = Cloud::new(t);
+    run(&c, &r, &["backup", "install", "--no-load"]);
+    run(&c, &r, &["backup", "snapshot"]);
+    let wk = "snapshots/weekly/state-20261104-120000.db.gz.age";
+    assert_eq!(run(&c, &r, &["backup", "test"]).0, 0);
+    assert_eq!(kinds(&c, "backup-restore-ok")[0].str("weekly"), Some(wk));
+    let good = r.object(wk);
+    r.put(wk, b"tampered", t);
+    let (code, o) = run(&c, &r, &["backup", "test"]);
+    assert_eq!(code, 1, "{o}");
+    let why = kinds(&c, "backup-restore-failed")[0].str("reason").unwrap().to_string();
+    assert!(why.starts_with(&format!("{wk}: sha256 ")), "{why}");
+    r.put(wk, &good, t);
+    assert_eq!(run(&c, &r, &["backup", "test"]).0, 0);
+    assert_eq!(kinds(&c, "backup-restore-ok").len(), 2);
 }
 
 #[test]
@@ -724,7 +871,15 @@ fn only_an_orchestrator_or_the_owner_runs_backup_other_than_status() {
             "{cmd}: {out}"
         );
     }
-    assert!(!run("sendmeter:12:impl", "drover backup status").contains("REFUSED"));
+    for cmd in [
+        "drover backup status",
+        "drover backup --help",
+        "drover backup -h",
+        "drover backup help",
+        "drover backup snapshot --help",
+    ] {
+        assert!(!run("sendmeter:12:impl", cmd).contains("REFUSED"), "{cmd}");
+    }
 }
 
 #[test]

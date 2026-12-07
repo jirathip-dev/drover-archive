@@ -5,10 +5,11 @@ drover keeps two off-site copies of state.db in one Cloudflare R2 bucket:
 - **Stream** (`stream/`): Litestream v0.5.19 or later replicates every write with a 1-minute sync. The objects are
   encrypted at rest with R2 SSE-C (`sse-customer-key`). `drover backup stream` supervises it as the
   `dev.drover.backup` job. Litestream is a separate binary and is never linked into drover.
-- **Snapshots** (`snapshots/daily/`, plus `snapshots/weekly/` on Sundays, UTC): the housekeeping job's `backup`
-  chore takes one nightly. Each is an online copy (`VACUUM INTO`), gzipped and encrypted with `age` to
-  `age_recipient`. The newest `keep_daily` (7) and `keep_weekly` (4) are kept. Only the age **public** key is on the
-  mini.
+- **Snapshots** (`snapshots/daily/`, plus `snapshots/weekly/`): the housekeeping job's `backup` chore takes one
+  nightly. Each is an online copy (`VACUUM INTO`), gzipped and encrypted with `age` to `age_recipient`. A week runs
+  Monday 00:00 to Sunday 24:00 UTC, the same clock as the snapshot names; the week's first snapshot is also its
+  weekly, so each week keeps exactly one. The newest `keep_daily` (7) and `keep_weekly` (4) are kept;
+  `keep_weekly = 0` takes no weekly and deletes the old ones. Only the age **public** key is on the mini.
 
 With no `[backup]` table nothing runs, and `drover doctor` says `backup — off`.
 
@@ -49,7 +50,7 @@ No secret value ever goes in argv, a written file, the job's plist, an event, a 
 5. Enter the three secrets on the mini. Use `drover secret request <thread> R2_SSEC_KEY --why …` (and the same for
    the other two), or write each file 0600 by hand.
 6. Install the tools: `brew install litestream age`. `drover doctor` reports Litestream missing or older than
-   v0.5.19, and age missing.
+   v0.5.19, and age missing, or older than v1.3.0 when `age_recipient` is a post-quantum `age1pq1…` key.
 7. Add `[backup]` to fleet.toml (a config card), then run `drover backup install`. It writes the Litestream config
    to `backup/litestream.yml` in drover's config folder and loads `dev.drover.backup`.
 8. Run `drover backup snapshot`, `drover backup test` and `drover backup status`.
@@ -60,20 +61,22 @@ No secret value ever goes in argv, a written file, the job's plist, an event, a 
   restore test and the kept snapshots.
 - `drover check` alerts `backup-stale` once when the backup goes stale. Stale means the stream has had no upload
   for 10 min while state.db was written, or there has been no snapshot in 26 h. It logs `backup-fresh` once the
-  backup recovers. `drover doctor` shows the same condition as an ✗. The stream check reads one listing page of
-  `stream/`, and curl gives up after 15 s (5 s to connect). If R2 does not answer, the stream is unknown, not
+  backup recovers. `drover doctor` shows the same condition as an ✗. The stream check pages through the whole listing
+  of `stream/` and takes the newest upload; each request gives up after 15 s (5 s to connect). If R2 does not answer, the stream is unknown, not
   stale: nothing is raised and an open `backup-stale` stays open. `drover backup status` shows "R2 unreachable".
 - The weekly restore test (from the housekeeping job, or `drover backup test`) does four things. It restores the
   stream to a temp file with `litestream restore` and runs `PRAGMA integrity_check` on it. It checks that the
-  copy's events row count is near the live one. It then downloads the newest daily snapshot and checks that its
-  sha256 is the one `backup-snapshot` logged. The test logs `backup-restore-ok` or `backup-restore-failed`.
+  copy's events row count is near the live one. It then downloads the newest daily and the newest weekly snapshot
+  and checks that each sha256 is the one `backup-snapshot` logged (with `keep_weekly = 0` it says there is no
+  weekly). Decrypting needs the age private key, which never lives on the host, so the test proves the bytes, not
+  the decryption. The test logs `backup-restore-ok` or `backup-restore-failed`.
 - Failures alert once per state. `backup-snapshot-failed` and `backup-restore-failed` are logged on every try,
   but pushed only when they start failing. The first success after that pushes `backup-snapshot-ok` or
   `backup-restore-ok`.
 
 To stop streaming, run `launchctl bootout gui/$(id -u)/dev.drover.backup`, then
-`pkill -f 'litestream replicate -config'`. Litestream runs in its own process group, so stopping the job alone
-does not stop it.
+`kill "$(cat ~/.local/state/drover/backup.pid)"`. Litestream runs in its own process group, so stopping the job alone
+does not stop it; the job writes its pid to `backup.pid` and stops that one before it starts another.
 
 ## Runbook: the mini's disk is dead
 

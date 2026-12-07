@@ -21,20 +21,20 @@ fn held(ctx: &Ctx, r: &dyn Runner, addr: &str, e: std::io::Error) -> Result<Opti
     let cfg = Config::kept(ctx).unwrap_or_default();
     let secs = cfg.limits.serve_handover_secs;
     let label = cfg.serve.launchd_label.as_deref().unwrap_or("dev.drover.serve");
-    if crate::timer::job_pid(ctx, r, label).ok().flatten() == Some(drover_core::runner::pid()) {
+    if crate::timer::job_pid(ctx, r, label).ok().flatten() == Some(crate::runner::pid()) {
         return take_over(r, addr, secs).map(Some);
     }
     let Some(sha) = crate::update::serving(addr, secs) else {
         return Err(e.into());
     };
     if sha == crate::SHA {
-        drover_core::stderr!("drover serve: {addr} already serves {sha:.7}");
+        crate::stderr!("drover serve: {addr} already serves {sha:.7}");
         return Ok(None);
     }
     let port = addr.rsplit_once(':').and_then(|(_, p)| p.parse().ok()).unwrap_or(0);
     let pid = crate::update::ask_handover(&crate::update::serve_sock(ctx, port), secs)
         .map_err(|h| anyhow::anyhow!("{e}; the serve there ({sha:.7}) did not hand over: {h:#}"))?;
-    drover_core::stderr!("drover serve: {addr} ran {sha:.7}; handed over (bridge pid {pid})");
+    crate::stderr!("drover serve: {addr} ran {sha:.7}; handed over (bridge pid {pid})");
     Ok(None)
 }
 
@@ -43,12 +43,12 @@ fn take_over(r: &dyn Runner, addr: &str, secs: u64) -> Result<TcpListener> {
     for p in &pids {
         crate::runner::ok(r, "kill", &[&p.to_string()]).ok();
     }
-    drover_core::stderr!("drover serve: {addr} was held by pid {pids:?}, not this job; stopped it");
-    let t = drover_core::clock::instant();
+    crate::stderr!("drover serve: {addr} was held by pid {pids:?}, not this job; stopped it");
+    let t = crate::clock::instant();
     loop {
         match TcpListener::bind(addr) {
             Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && t.elapsed() < Duration::from_secs(secs.max(1)) => {
-                drover_core::clock::sleep(Duration::from_millis(100));
+                crate::clock::sleep(Duration::from_millis(100));
             }
             res => return Ok(res?),
         }
@@ -73,7 +73,7 @@ fn first_listener(
     let secs = Config::kept(ctx).unwrap_or_default().limits.serve_handover_secs;
     let sock = crate::update::serve_sock(ctx, l.local_addr()?.port());
     if let Some(pid) = handover.then(|| crate::update::sock_owner(&sock, secs)).flatten() {
-        drover_core::stderr!("drover serve: pid {pid} serves {addr} with no handover under way; exiting");
+        crate::stderr!("drover serve: pid {pid} serves {addr} with no handover under way; exiting");
         return Ok(None);
     }
     Ok(Some(l))
@@ -87,7 +87,7 @@ pub fn board(ctx: &Ctx, r: &dyn Runner, addr: &str, read_only: bool, handover: b
         return Ok(());
     };
     let mode = if read_only { "read-only view" } else { "phone page" };
-    drover_core::stderr!("drover serve: {mode} on http://{}/", l.local_addr()?);
+    crate::stderr!("drover serve: {mode} on http://{}/", l.local_addr()?);
     let hooks = Config::kept(ctx).map(|c| c.serve.hooks_addr()).unwrap_or_default();
     let hooks = (!read_only && !hooks.is_empty()).then(|| {
         got.next()
@@ -110,10 +110,10 @@ pub fn board(ctx: &Ctx, r: &dyn Runner, addr: &str, read_only: bool, handover: b
     std::thread::scope(|sc| {
         match &hooks {
             Some(Ok(h)) => {
-                drover_core::stderr!("drover serve: webhooks on http://{}/hooks/github", h.local_addr()?);
+                crate::stderr!("drover serve: webhooks on http://{}/hooks/github", h.local_addr()?);
                 sc.spawn(move || listen(ctx, r, h, ho));
             }
-            Some(Err((a, e))) => drover_core::stderr!("drover serve: no webhooks: {a}: {e}"),
+            Some(Err((a, e))) => crate::stderr!("drover serve: no webhooks: {a}: {e}"),
             None => {}
         }
         if let Some(h) = ho {
@@ -121,11 +121,11 @@ pub fn board(ctx: &Ctx, r: &dyn Runner, addr: &str, read_only: bool, handover: b
         }
         let device = match device {
             Some(Ok(d)) => {
-                drover_core::stderr!("drover serve: scene device on http://{}/screens/scene", d.local_addr()?);
+                crate::stderr!("drover serve: scene device on http://{}/screens/scene", d.local_addr()?);
                 Some(d)
             }
             Some(Err((a, e))) => {
-                drover_core::stderr!("drover serve: no scene device: {a}: {e}");
+                crate::stderr!("drover serve: no scene device: {a}: {e}");
                 None
             }
             None => None,

@@ -35,7 +35,7 @@ pub use remove::remove;
 use sweep::{disabled, sweep_off};
 pub use sweep::{drop_scratch, sweep, Sweep};
 pub use wip::prune;
-pub(crate) use wip::prune_all;
+pub(crate) use wip::{prune_all, sweep as sweep_branches};
 
 fn ready<'a>(ctx: &Ctx, r: &dyn Runner, cfg: &'a Config, s: &IssueState) -> Option<(&'a Fleet, Value)> {
     let f = cfg.fleet(&s.fleet).ok().filter(|_| s.state == "ready")?;
@@ -359,7 +359,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
             let why = format!("#{} respawn refused: {}", s.issue, e.str("result").unwrap_or(code));
             hits.push(("respawn-refused", format!("{at}:{code}"), why));
         }
-        for (kind, key, reason) in hits {
+        for (kind, key, reason) in hits.into_iter().filter(|h| crate::flow::ruled(ctx, cfg, s, h.0)) {
             let mut d = json!({"key": key, "reason": reason});
             for (k, v) in dead.iter().filter(|_| kind == "lane-dead") {
                 d.put(k, v.clone());
@@ -370,7 +370,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
     if agents.is_some() {
         let all = sessions.running();
         let log = crate::waiting::Log::new(&events);
-        for s in crate::waiting::guarded(&events, cfg) {
+        for s in crate::flow::guarded(ctx, cfg, &events) {
             let (Some(f), pr) = (cfg.fleet.get(&s.fleet), gh::cached_pr(ctx, &s.fleet, s.issue)) else {
                 continue;
             };
@@ -562,7 +562,6 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
     if let Some(a) = &agents {
         leftovers(ctx, cfg, r, a, true)?;
     }
-    stamp(ctx, &measure(ctx, cfg)).ok();
     Ok(())
 }
 

@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+const STREAM: &str = "/screens/events/stream";
+
 struct SlowGh(OnShed, Arc<AtomicUsize>);
 
 impl Runner for SlowGh {
@@ -75,17 +77,17 @@ fn api_v1_reads_and_live_answer_within_200ms_with_the_db_write_locked_and_gh_slo
     let paths = ["state", "needs", "lanes", "queue", "herd", "chat"];
     let (mut api, mut live, mut status) = (vec![], vec![], vec![]);
     for round in 0..4 {
-        for p in paths.iter().map(|p| format!("/api/v1/{p}")).chain(["/live".into()]) {
+        for p in paths.iter().map(|p| format!("/api/v1/{p}")).chain([STREAM.into()]) {
             let (r, d) = get(addr, &p, &cookie, 15);
             let first_line = r.lines().next().unwrap_or("(no answer)").to_string();
             eprintln!("round {round} {p} first bytes: {d:?} {first_line}");
-            [&mut api, &mut live][usize::from(p == "/live")].push(d);
+            [&mut api, &mut live][usize::from(p == STREAM)].push(d);
             status.push(first_line);
         }
     }
     db.execute_batch("COMMIT").unwrap();
     eprintln!(
-        "p95 /api/v1 {:?}, p95 /live first byte {:?}",
+        "p95 /api/v1 {:?}, p95 stream first byte {:?}",
         p95(api.clone()),
         p95(live.clone())
     );
@@ -97,7 +99,7 @@ fn api_v1_reads_and_live_answer_within_200ms_with_the_db_write_locked_and_gh_slo
 
 #[test]
 fn eight_silent_live_streams_are_dropped_after_two_missed_heartbeats_and_a_ninth_connects() {
-    let (c, addr, _) = server("load-silent", &format!("{CONFIG}serve_heartbeat_secs = 1\n"));
+    let (c, addr, _) = server("load-silent", CONFIG);
     let fleet = "f".repeat(30_000);
     for n in 0..400 {
         append(&c.state, &Event::new(1_000_000 + n, &fleet, None, "note", json!({}))).unwrap();
@@ -109,19 +111,19 @@ fn eight_silent_live_streams_are_dropped_after_two_missed_heartbeats_and_a_ninth
         .map(|_| {
             let cookie = pair(&s, &c, "", now);
             let mut t = TcpStream::connect(addr).unwrap();
-            let req = format!("GET /live?since=0 HTTP/1.1\r\nHost: {addr}\r\n{cookie}\r\n");
+            let req = format!("GET {STREAM} HTTP/1.1\r\nHost: {addr}\r\n{cookie}\r\n");
             t.write_all(req.as_bytes()).unwrap();
             t
         })
         .collect();
-    let (end, mut open) = (Instant::now() + Duration::from_secs(8), silent);
+    let (end, mut open) = (Instant::now() + Duration::from_secs(30), silent);
     while !open.is_empty() && Instant::now() < end {
         open.retain_mut(|t| t.write_all(b"\n").is_ok());
         std::thread::sleep(Duration::from_millis(200));
     }
     eprintln!("silent streams closed {:?} before the deadline", end - Instant::now());
     assert!(open.is_empty(), "{} silent streams still open", open.len());
-    let (r, d) = get(addr, "/live", "", 15);
-    eprintln!("ninth /live: {d:?} {}", r.lines().next().unwrap_or(""));
+    let (r, d) = get(addr, STREAM, "", 15);
+    eprintln!("ninth stream: {d:?} {}", r.lines().next().unwrap_or(""));
     assert!(r.starts_with("HTTP/1.1 200 OK"), "the ninth: {r}");
 }

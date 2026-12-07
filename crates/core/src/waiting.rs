@@ -76,7 +76,7 @@ impl Waiting {
     }
     /// `idle · <what> (<age>)`
     pub fn label(&self, now: u64) -> String {
-        format!("idle · {} ({})", self.what, age(now.saturating_sub(self.since)))
+        format!("idle · {} ({})", self.what, crate::events::ago(now, self.since))
     }
     /// Page tone: owner red, drive amber past 5 min, an impl idle without pushing amber at once, the rest dim.
     pub fn tone(&self, now: u64) -> &'static str {
@@ -116,6 +116,7 @@ pub fn fix_done<'a>(events: &'a [Event], f: &str, n: u64) -> Option<&'a Event> {
 pub const NO_PUSH: &str = ", no push: ";
 pub(crate) const WAITING_CI: &str = "waiting CI";
 pub(crate) const CI_RED: &str = "CI red at ";
+pub(crate) const BASE_RED: &str = "base red ";
 const HELD_UNTIL: &str = "held until ";
 const HELD: &str = "held: ";
 pub(crate) const LANE_GONE: &str = "lane gone";
@@ -265,7 +266,7 @@ pub fn turn<'a>(events: &'a [Event], s: &IssueState) -> Option<&'a Event> {
     let extended = mine.iter().rfind(|e| e.kind == "round-extended");
     let at = extended.map_or(sp.ts, |e| e.ts.max(sp.ts));
     let role = |e: &&Event| e.kind == "turn-end" && e.str("role") == s.build.as_deref() && e.ts >= at;
-    mine.into_iter().rev().find(role)
+    crate::flow::facts::unanswered(&mine, mine.iter().copied().rfind(role)?)
 }
 
 fn pr_of(ctx: &Ctx, r: &dyn Runner, f: &Fleet, s: &IssueState, branch: &str, live: bool) -> Value {
@@ -468,16 +469,21 @@ pub fn waiting_on(
     fc: &Fleet,
     rev: Option<(&str, &str)>,
 ) -> Waiting {
-    let mut w = ci_hold(s, pr, fc, waits(log, events, s, head, pr, fc, rev));
+    let mut w = ci_hold(events, s, pr, fc, waits(log, events, s, head, pr, fc, rev));
     let mut since = events.iter().rev().take_while(|e| !e.is("pushed", &s.fleet, s.issue));
     let moved = since.find(|e| e.is("root-moved", &s.fleet, s.issue));
     if let Some(l) = moved.and_then(|e| e.str("lost")).filter(|l| !l.is_empty()) {
         w.what += &format!(" · moved off a pulled root, lost {l}");
     }
-    w
+    crate::design::held_row(log, s).unwrap_or(w)
 }
 
-fn ci_hold(s: &IssueState, pr: &Value, fc: &Fleet, w: Waiting) -> Waiting {
+pub(crate) fn base_red<'a>(events: &'a [Event], s: &IssueState, pushed: &str) -> Option<&'a Event> {
+    let e = events.iter().rfind(|e| e.is("base-red", &s.fleet, s.issue))?;
+    (e.str("sha") == Some(pushed) && e.data.get("red") != Some(&Value::Bool(false))).then_some(e)
+}
+
+fn ci_hold(events: &[Event], s: &IssueState, pr: &Value, fc: &Fleet, w: Waiting) -> Waiting {
     let pushed = pr["headRefOid"].as_str().unwrap_or_default();
     let review = (w.next_cmd.as_deref())
         .and_then(|c| c.split(' ').nth(4))
@@ -485,6 +491,23 @@ fn ci_hold(s: &IssueState, pr: &Value, fc: &Fleet, w: Waiting) -> Waiting {
     let building = matches!(s.state.split('(').next(), Some("impl" | "fix"));
     let checks = gh::required(&pr["statusCheckRollup"], fc.checks(pr));
     let ci = gh::ci(&checks);
+    let open = (building || s.state == "ready") && ci == "failed";
+    if let Some(e) = base_red(events, s, pushed).filter(|_| open) {
+        let parts: Vec<&str> = (e.val("parts").as_array().into_iter().flatten())
+            .filter_map(Value::as_str)
+            .collect();
+        let (int, base) = (&fc.integration, e.str("base").unwrap_or_default());
+        return Waiting {
+            who: "ci",
+            next_cmd: None,
+            promise: None,
+            what: format!(
+                "{BASE_RED}{} at {pushed:.7}: red at {int} {base:.7} too · no fix round; checked again when {int} moves",
+                parts.join(", ")
+            ),
+            ..w
+        };
+    }
     let gated = building && review && !s.reviewed(pushed) && pr["mergeable"] != "CONFLICTING";
     if !gated || pr["ciMissing"] == true || ci == "green" {
         return w;
@@ -879,10 +902,10 @@ pub fn scan_where(
     };
     let states: Vec<IssueState> = crate::events::with_states(events, mine);
     for s in states {
-        let Some(lane) = main_lane(&s)
-            .cloned()
-            .or_else(|| matches!(s.state.as_str(), "needs-human" | "design").then(String::new))
-        else {
+        let Some(lane) = main_lane(&s).cloned().or_else(|| {
+            (matches!(s.state.as_str(), "needs-human" | "design") || crate::design::impl_held(events, &s).is_some())
+                .then(String::new)
+        }) else {
             continue;
         };
         let s = IssueState {
@@ -941,9 +964,7 @@ pub fn scan_where(
         let sp = last_spawn(mine, &lane).filter(|_| !s.done());
         let spawn = s.check_lane().and_then(|l| last_spawn(mine, l));
         let pushed = pr.at("headRefOid").as_str().unwrap_or_default();
-        let seen = mine
-            .iter()
-            .any(|e| e.is("pushed", &s.fleet, s.issue) && e.str("sha") == Some(pushed));
+        let seen = (mine.iter()).any(|e| e.is("pushed", &s.fleet, s.issue) && e.str("sha") == Some(pushed));
         let need = match s.state.split('(').next() {
             Some("impl" | "fix") => pushed.is_empty() || !seen,
             Some("review") => spawn.and_then(|e| e.str("sha")).is_none(),
@@ -1021,7 +1042,7 @@ pub fn scan_where(
         let session = agents.iter().find(|a| a.name == built);
         let ended = session
             .and_then(crate::session::Session::status)
-            .filter(|_| s.state == "design")
+            .filter(|_| s.staged(events))
             .and_then(|st| match st {
                 crate::session::Status::Failed => Some("error"),
                 crate::session::Status::Asleep => Some("hibernated"),
@@ -1049,7 +1070,7 @@ pub fn scan_where(
             let limits = (cfg.limits.stall_minutes * 60, cfg.limits.wait_max_hours * 3600);
             (w.who, w.what) = turned(mine, t, &built, ctx.now, limits);
             (w.lane, w.since) = (built, t.ts);
-        } else if (idle && (gone || unconfirmed) || s.state == "design" && gone || ended.is_some()) && settled() {
+        } else if (idle && (gone || unconfirmed) || s.staged(events) && gone || ended.is_some()) && settled() {
             let (n, last) = respawns(mine, &s.fleet, s.issue);
             let stage = sp.and_then(|e| e.str("role")).filter(|_| s.state == "design");
             let role = stage.or(s.build.as_deref()).unwrap_or(f.flow().start());
@@ -1102,7 +1123,7 @@ pub fn scan_where(
         w.what = m.map_or(w.what, |m| format!("PASS · {m}"));
         if w.who == "ci" {
             let passed = crate::gate::passed(mine, &s, pushed, false);
-            w.what = unlabelled(&pr, f, &branch, passed).unwrap_or(w.what);
+            w.what = unlabelled(&pr, f, &branch, (passed, s.state == "ready")).unwrap_or(w.what);
         }
         if pr.at("isDraft") == true && w.what.starts_with("PASS") && !w.what.ends_with(DRAFT) {
             (w.what, w.promise) = (format!("PASS · {DRAFT}"), None);
@@ -1213,11 +1234,11 @@ fn orphaned(
     rows
 }
 
-fn unlabelled(pr: &Value, f: &Fleet, branch: &str, passed: bool) -> Option<String> {
-    if pr.at("state") != "OPEN" {
+fn unlabelled(pr: &Value, f: &Fleet, branch: &str, (passed, ready): (bool, bool)) -> Option<String> {
+    if ready && pr.at("number").is_null() {
         return Some(format!("PASS, no PR for branch {branch}"));
     }
-    let github = f.forge == ForgeKind::Github && passed;
+    let github = f.forge == ForgeKind::Github && passed && pr.at("state") == "OPEN";
     let label = f.merge_label.as_deref().filter(|l| github && !gh::has_label(pr, l))?;
     Some(format!("PASS, PR lacks label `{label}`, so the full CI has not run"))
 }

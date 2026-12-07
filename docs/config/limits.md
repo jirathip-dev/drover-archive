@@ -22,6 +22,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `pipeline_cache_gb` | `20.0` | over this many GB of local-forge pipeline slots (`<cache>/<fleet>/slot-<n>`, a working copy with its build folder, one per run building at once) housekeeping (and `clean --yes`) trims the least recently used slots; the old per-pipeline keys and build-folder slots always go, each fleet keeps its newest slot and a running run's slot stays; drive's pipeline runs trim it too, before and after each run |
 | `pipeline_cache_idle_days` | `7` | a pipeline cache slot unused this many days is removed whatever the cache's total, its fleet's newest included; a running run's slot stays |
 | `pipeline_cache_max_age_days` | `14` | a pipeline cache slot made longer ago than this many days is removed when idle, logged `slot-dropped`; the next run there starts from a clone or empty |
+| `disk_walk_minutes` | `30` | housekeeping walks the worktrees, the lane build folders and the pipeline cache to size them at most this often; between walks it only sweeps finished lanes' build folders and prunes kept run files |
 | `check_slots` | `3` | a fleet's warm working copies for its local-forge check and pipeline runs on one host; a run building here beyond them waits in `queued`, never an infra try (a fleet may set its own) |
 | `pipeline_keep_runs` | `3` | housekeeping (and `clean --yes`) removes pipeline runs' kept files past each fleet/pipeline's newest this many finished runs; running and queued runs keep theirs, logs always stay |
 | `pipeline_failed_keep_days` | `7` | a failed pipeline run's kept files stay this many days whatever `pipeline_keep_runs` is |
@@ -38,6 +39,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `done_close_minutes` | `5` | a done lane handed off this long closes its session |
 | `idle_merged_minutes` | `15` | a merged or closed issue's idle lane has its pane closed after this long |
 | `transcript_days` | `30` | a lane's agent keeps its transcripts this many days |
+| `pulse_days` | `7` | housekeeping drops the heartbeats (drive passes, kicks, lane states, push receipts) older than this many days from state.db, lane states to the archive |
 | `deny_commands` | `assets/deny_commands.toml` | commands the lane hook refuses (default: containers) |
 | `fast_secs` | `60` | the fast job (`drive`) starts every fleet's pass every this many seconds |
 | `slow_secs` | `300` | the slow tick and the housekeeping job run every this many seconds; each housekeeping chore's budget |
@@ -88,8 +90,8 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `link_sample_secs` | `30` | a watcher sends a whole report this often, changed or not |
 | `link_down_minutes` | `5` | a host with lanes whose link is not live this long alerts `link-down` |
 | `orphan_browser_minutes` | `60` | a headless browser root with parent pid 1 this old, naming no live lane's folder, is killed by `check` (`orphan-browser-reaped`) |
-| `db_busy_secs` | `60` | the SQLite busy timeout |
-| `db_retry_millis` | `10` | the pause between a new database's WAL switch retries |
+| `db_busy_secs` | `60` | the SQLite busy timeout on state.db, in seconds |
+| `db_retry_millis` | `10` | the pause between a new state.db's WAL switch retries, in milliseconds |
 | `notify_secs` | `15` | a notifier command or web push send is killed after this long |
 | `gate_check_minutes` | `30` | a done, premerge or gate check (a build or test run) or a `drover hold` command running this long at load per core 1 or under is killed; time waiting for a heavy slot is not counted, and the limit grows with the load per core it runs at |
 | `gate_check_max_minutes` | `0` | the hard cap on that limit, however high the load (0 = 3 × `gate_check_minutes`) |
@@ -127,7 +129,6 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `serve_remote_secs` | `10` | serve re-reads the remote hosts (ssh) in the background this often |
 | `serve_host_secs` | `10` | serve re-samples this host's load in the background this often |
 | `serve_rebuild_secs` | `5` | a held screen whose only change is a background read, the board snapshot, a cache file or the clock is rebuilt at most this often; a new event rebuilds it at once |
-| `serve_heartbeat_secs` | `15` | `/live` pings this often; a stream whose last 2 pings are still unsent is dropped |
 | `serve_handover_secs` | `300` | how long serve waits for a held port's serve to answer, hand over, or let go of the port (#1244), and a handover's successor to take over before it exits (#1930) |
 | `serve_stop_secs` | `10` | `check` waits this long for an extra serve on a port to exit after SIGTERM, then sends SIGKILL (#1980) |
 | `serve_mem_mb` | `300` | serve over this much RSS logs `serve-mem-high` once and hands over to a fresh copy of itself |
@@ -151,5 +152,5 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `backup_age_minutes` | `10` | one `age` encrypt or decrypt of a snapshot |
 | `backup_restore_minutes` | `30` | one `litestream restore` of the state database |
 | `backup_vacuum_secs` | `30` | the snapshot's `VACUUM INTO` waits this long on a busy state database |
-| `mirror_call_secs` | `120` | one mirror `ls-remote`, leak check or release call, at most |
+| `mirror_call_secs` | `120` | one mirror `ls-remote` or leak check, at most |
 | `mirror_push_secs` | `1800` | one `git push` to a mirror, at most (big enough for a first push of the whole history); the mirror step and `drover mirror push` run it, never a drive pass |

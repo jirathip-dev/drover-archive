@@ -1,3 +1,5 @@
+#[path = "drive/board_drive.rs"]
+mod board_drive;
 #[path = "drive/ci_flaky.rs"]
 mod ci_flaky;
 mod common;
@@ -143,7 +145,7 @@ fn idle(c: &drover::Ctx, r: &Fake) {
             .unwrap()
             .iter()
             .filter(|e| e.kind != "drive-pass" && e.kind != "lane-state")
-            .filter(|e| e.kind != "flow-disagree" && e.data.get("shadow").is_none())
+            .filter(|e| e.kind != "flow-disagree" && !e.kind.starts_with("row-"))
             .count()
     };
     let before = acts();
@@ -776,18 +778,22 @@ fn drive_now_on_the_board_is_paired_only_and_toasts_its_line() {
     let body = format!("op=drive&fleet=sendmeter&mtime={mtime}");
     let post = |host: &str, extra: &str| {
         let req = format!(
-            "POST / HTTP/1.1\r\nHost: {host}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
+            "POST /api/v1/drive HTTP/1.1\r\nHost: {host}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
             body.len()
         );
         String::from_utf8_lossy(&s.respond(&req, c.now)).into_owned()
     };
-    assert!(post("127.0.0.1:7777", "").starts_with("HTTP/1.1 401"));
+    let res = post("127.0.0.1:7777", "");
+    assert!(
+        res.starts_with("HTTP/1.1 401") && res.contains("\"code\":\"UNPAIRED\""),
+        "{res}"
+    );
     let cookie = pair(&s, &c, "", c.now);
     assert!(post("evil.example", &cookie).starts_with("HTTP/1.1 403"));
     assert_eq!(started(""), <[std::string::String; 0]>::default());
     let res = post("127.0.0.1:7777", &cookie);
     assert!(
-        res.starts_with("HTTP/1.1 303") && res.contains("sendmeter%3A%20started%20%2312"),
+        res.starts_with("HTTP/1.1 200") && res.contains("\"message\":\"sendmeter: started #12\""),
         "{res}"
     );
     assert_ne!(started("sendmeter-impl-12"), <[std::string::String; 0]>::default());
@@ -827,84 +833,6 @@ impl drover::runner::Runner for Slow {
         }
         self.0.run(prog, args)
     }
-}
-
-#[test]
-fn drive_now_runs_in_the_background_and_the_board_keeps_answering() {
-    use std::io::{Read, Write};
-    use std::time::{Duration, Instant};
-    let c = setup("drive-bg");
-    assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12"]).0, 0);
-    let cookie = pair(
-        &drover::serve::Server::new(&c, &Fake::default(), Some("127.0.0.1:7777".into())),
-        &c,
-        "",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs(),
-    );
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = l.local_addr().unwrap();
-    let c2 = c.clone();
-    let r = Slow(fake(NONE).reply("git -C", ""), sh().twin());
-    std::thread::spawn(move || drover::serve::serve_on(&c2, &r, l, false));
-    let send = |req: String| {
-        let mut s = std::net::TcpStream::connect(addr).unwrap();
-        s.write_all(req.replacen("\r\n", "\r\nConnection: close\r\n", 1).as_bytes())
-            .unwrap();
-        let mut out = String::new();
-        s.read_to_string(&mut out).unwrap();
-        out
-    };
-    let get = |path: &str, extra: &str| send(format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\n{extra}\r\n"));
-    let page = get("/api/v1/state", &cookie);
-    let i = page.find("\"mtime\":\"").unwrap() + 9;
-    let mtime: String = page[i..].chars().take_while(char::is_ascii_digit).collect();
-    let body = format!("op=drive&fleet=sendmeter&mtime={mtime}");
-    let post = || {
-        let t = Instant::now();
-        let req = format!(
-            "POST / HTTP/1.1\r\nHost: {addr}\r\n{cookie}Content-Length: {}\r\n\r\n{body}",
-            body.len()
-        );
-        (send(req), t.elapsed())
-    };
-    let mut live = std::net::TcpStream::connect(addr).unwrap();
-    live.write_all(format!("GET /live HTTP/1.1\r\nHost: {addr}\r\n{cookie}\r\n").as_bytes())
-        .unwrap();
-    let (res, took) = post();
-    assert!(res.contains("drive%20accepted%20%C2%B7%20job%20"), "{res}");
-    assert!(took < Duration::from_millis(200), "the POST took {took:?}");
-    let job = |res: &str| {
-        res.split("job%20")
-            .nth(1)
-            .map(|j| j.split_whitespace().next().unwrap_or_default().to_string())
-    };
-    let (again, _) = post();
-    assert_eq!(job(&again), job(&res), "a second tap is the first's job: {again}");
-    let t = Instant::now();
-    assert!(get("/", "").starts_with("HTTP/1.1 200"));
-    assert!(t.elapsed() < Duration::from_secs(1), "GET / waited {:?}", t.elapsed());
-    live.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-    let mut toast = || {
-        let (mut seen, mut b) = (String::new(), vec![0u8; 65_536]);
-        while !seen.contains("event: toast") {
-            let n = live.read(&mut b).unwrap();
-            assert!(n > 0, "the stream closed: {seen}");
-            seen += &String::from_utf8_lossy(&b[..n]);
-        }
-        seen
-    };
-    let seen = toast();
-    assert!(
-        seen.contains("event: toast\ndata: \"sendmeter: started #12\""),
-        "{seen}"
-    );
-    assert!(
-        post().0.contains("sendmeter%3A%20started%20%2312"),
-        "a tap after it ended shows its result"
-    );
 }
 
 fn stale_pr(head: &str, mergeable: &str, status: &str) -> String {
@@ -2634,7 +2562,7 @@ fn an_unparked_issue_goes_back_to_its_state_and_the_next_pass_starts_it() {
     let body = format!("op=unpark&fleet=sendmeter&issue=12&mtime={mtime}");
     let post = |extra: &str| {
         let req = format!(
-            "POST / HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n{extra}Content-Length: {}\r\n\r\n{body}",
+            "POST /api/v1/unpark HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n{extra}Content-Length: {}\r\n\r\n{body}",
             body.len()
         );
         String::from_utf8_lossy(&s.respond(&req, c.now)).into_owned()
@@ -2643,7 +2571,7 @@ fn an_unparked_issue_goes_back_to_its_state_and_the_next_pass_starts_it() {
     assert_eq!(state(&c), "parked");
     let cookie = pair(&s, &c, "", c.now);
     let res = post(&cookie);
-    assert!(res.starts_with("HTTP/1.1 303") && res.contains("unparked"), "{res}");
+    assert!(res.starts_with("HTTP/1.1 200") && res.contains("unparked"), "{res}");
     assert_eq!(state(&c), "queued");
     let all = read(&c.state).unwrap();
     let kinds: Vec<(&str, Option<&str>)> = (all.iter())

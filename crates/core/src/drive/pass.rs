@@ -14,6 +14,19 @@ thread_local! {
 
 pub(super) const DRIVE_ROW: &str = "drive row";
 
+pub(super) fn look<'a>(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &'a dyn crate::runner::Runner,
+    out: &mut dyn Write,
+    fleet: &str,
+) -> crate::snapshot::Snap<'a> {
+    let kick = super::KICK.get().is_some();
+    crate::link::look(ctx, cfg, r, out, kick).map_or_else(|e| drop(writeln!(out, "look: {e:#}")), drop);
+    super::repair(ctx, cfg, r, out, fleet).unwrap_or_else(|e| drop(writeln!(out, "repair: {e:#}")));
+    crate::snapshot::take(ctx, cfg, r)
+}
+
 pub(super) fn stash(ctx: &Ctx, cfg: &Config, fleet: &str, waits: &mut Vec<(IssueState, Waiting)>) {
     let kick = super::KICK.get();
     waits.retain(|(s, _)| kick.is_none_or(|k| k == s.issue));
@@ -27,10 +40,37 @@ pub(super) fn stash(ctx: &Ctx, cfg: &Config, fleet: &str, waits: &mut Vec<(Issue
     PLAN.set(Some(shadow::plan(ctx, cfg, fleet, kick, waits)));
 }
 
+pub(super) fn table(
+    ctx: &Ctx,
+    cfg: &Config,
+    (r, seen): (&dyn crate::runner::Runner, &dyn crate::runner::Runner),
+    out: &mut dyn Write,
+    (fleet, agents): (&str, &[crate::session::Session]),
+    (waits, unread): (
+        &mut Vec<(IssueState, Waiting)>,
+        &std::collections::BTreeMap<u64, String>,
+    ),
+) -> Result<()> {
+    super::hold_unread(waits, unread);
+    super::table::clear();
+    let Some(f) = cfg.fleet(fleet).ok().filter(|f| f.engine == crate::config::Engine::On) else {
+        return Ok(());
+    };
+    let mut items = PLAN.with_borrow(|p| match p {
+        Some(Ok(p)) => p.disagree(f, waits),
+        _ => vec![],
+    });
+    let events = crate::events::working(&ctx.state)?;
+    items.retain(|it| crate::jobs::role(&events, fleet, it.s.issue).is_none());
+    waits.retain(|(s, _)| !items.iter().any(|it| it.s.issue == s.issue));
+    super::table::take(&items);
+    super::table::act_all(ctx, cfg, (r, seen), out, (fleet, agents), items)
+}
+
 pub(super) fn shadow(
     ctx: &Ctx,
     cfg: &Config,
-    out: &mut dyn Write,
+    (r, out): (&dyn crate::runner::Runner, &mut dyn Write),
     fleet: &str,
     retried: bool,
 ) -> Result<Vec<serde_json::Value>> {
@@ -42,7 +82,8 @@ pub(super) fn shadow(
         return Ok(acts);
     };
     let pass = Pass::of(ctx, fleet, super::KICK.get());
-    if let Err(e) = plan.and_then(|p| shadow::run(&pass, cfg, p, &acts)) {
+    let live = cfg.fleet(fleet).is_ok_and(|f| f.engine == crate::config::Engine::On);
+    if let Err(e) = plan.and_then(|p| shadow::run(&pass, cfg, p, &acts, live.then_some(r))) {
         writeln!(out, "{fleet} shadow: {e:#}")?;
     }
     Ok(acts)
@@ -56,7 +97,7 @@ pub struct Pass<'a> {
 }
 
 impl<'a> Pass<'a> {
-    fn of(ctx: &'a Ctx, fleet: &'a str, kick: Option<u64>) -> Pass<'a> {
+    pub(super) fn of(ctx: &'a Ctx, fleet: &'a str, kick: Option<u64>) -> Pass<'a> {
         Pass { ctx, fleet, kick }
     }
     #[cfg(test)]

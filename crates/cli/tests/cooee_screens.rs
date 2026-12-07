@@ -1266,7 +1266,8 @@ fn top_of(cards: &Value) -> Vec<&str> {
 }
 
 fn stuck(c: &drover::Ctx, n: u64, reason: &str) {
-    let d = json!({"key": format!("error:sendmeter#{n}"), "reason": reason});
+    let next = format!("drover spawn sendmeter {n} impl");
+    let d = json!({"key": format!("error:sendmeter#{n}"), "reason": reason, "next": next});
     append(&c.state, &Event::new(T - 60, "sendmeter", Some(n), "stuck", d)).unwrap();
 }
 

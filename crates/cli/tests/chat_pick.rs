@@ -38,6 +38,14 @@ fn acp() -> Fake {
     Fake::default().reply("shed agents --json", &agents.to_string())
 }
 
+fn thread_op(s: &Server, op: &str, values: &Value, cookie: &str) -> String {
+    let screen = values["thread"]
+        .as_str()
+        .map_or_else(|| "thread-new-sendmeter".to_string(), |t| format!("thread-{t}"));
+    let a = json!({"screen": screen, "block": "say", "action": format!("thread-{op}"), "values": values});
+    req(s, "/action", &a.to_string(), cookie)
+}
+
 fn req(s: &Server, path: &str, body: &str, extra: &str) -> String {
     let r = format!(
         "POST {path} HTTP/1.1\r\nHost: {ADDR}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
@@ -138,13 +146,9 @@ fn thread_new_harness_is_recorded_and_its_conductor_starts_on_it() {
         chip["cur"].is_null() || chip["cur"] == "claude",
         "preset to the default: {page}"
     );
-    let res = req(
-        &s,
-        "/thread",
-        "op=new&repo=sendmeter&harness=claude&text=Board",
-        &cookie,
-    );
-    assert!(res.ends_with("t3 started\n"), "{res}");
+    let new = json!({"repo": "sendmeter", "harness": "claude", "text": "Board"});
+    let res = thread_op(&s, "new", &new, &cookie);
+    assert!(res.contains(r#""toast":"t3 started""#), "{res}");
     assert_eq!(kind(&c, "thread-new")[2].str("harness"), Some("claude"));
     let t3 = b.starts().into_iter().filter(|p| p["name"] == "orchestrator-t3");
     assert_eq!(
@@ -203,8 +207,8 @@ fn a_model_and_effort_pick_is_logged_shown_and_the_next_turn_restarts_on_it() {
     let r = b.on(&cli);
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
-    let res = req(&s, "/thread", "op=new&repo=sendmeter&text=Grill", &cookie);
-    assert!(res.ends_with("t1 started\n"), "{res}");
+    let res = thread_op(&s, "new", &json!({"repo": "sendmeter", "text": "Grill"}), &cookie);
+    assert!(res.contains(r#""toast":"t1 started""#), "{res}");
     let page = chat(&s, &cookie);
     let chips = &thread(&page, "t1")["chips"];
     assert_eq!(
@@ -213,10 +217,11 @@ fn a_model_and_effort_pick_is_logged_shown_and_the_next_turn_restarts_on_it() {
         "{page}"
     );
     assert!(chips[0]["cur"].is_null() || chips[0]["cur"] == "opus", "{page}");
-    let res = req(&s, "/thread", "op=model&t=t1&model=gpt-9", &cookie);
+    let res = thread_op(&s, "model", &json!({"thread": "t1", "model": "gpt-9"}), &cookie);
     assert!(res.contains("REFUSED BAD_VALUE"), "{res}");
-    let res = req(&s, "/thread", "op=model&t=t1&model=sonnet&effort=low", &cookie);
-    assert!(res.ends_with("picked\n"), "{res}");
+    let pick = json!({"thread": "t1", "model": "sonnet", "effort": "low"});
+    let res = thread_op(&s, "model", &pick, &cookie);
+    assert!(res.contains(r#""toast":"picked""#), "{res}");
     let pick = &kind(&c, "thread-model")[0];
     assert_eq!((pick.str("model"), pick.str("effort")), (Some("sonnet"), Some("low")));
     let page = chat(&s, &cookie);
@@ -235,21 +240,25 @@ fn a_model_and_effort_pick_is_logged_shown_and_the_next_turn_restarts_on_it() {
         show.ends_with("system: model sonnet · effort low from the next turn\n"),
         "{show}"
     );
+    the_next_turn_restarts_on_the_pick(&c, &b);
+}
+
+fn the_next_turn_restarts_on_the_pick(c: &drover::Ctx, b: &FakeShed) {
     let first = b.starts().len();
     let f2 = acp();
-    assert_eq!(run(&c, &b.cli(&f2), &["thread", "say", "t1", "next"]).0, 0);
+    assert_eq!(run(c, &b.cli(&f2), &["thread", "say", "t1", "next"]).0, 0);
     assert!(b.called("kill", "orchestrator-t1"), "{:?}", b.methods());
-    let sleep = kind(&c, "orchestrator-sleep");
+    let sleep = kind(c, "orchestrator-sleep");
     assert_eq!(sleep[0].str("why"), Some("model"));
-    let next = &kind(&c, "orchestrator-start")[1];
+    let next = &kind(c, "orchestrator-start")[1];
     assert_eq!((next.str("model"), next.str("effort")), (Some("sonnet"), Some("low")));
     assert_eq!(next.val("resumed").as_bool(), Some(false));
     let start = b.started()["cmd"].to_string();
     assert!(start.contains("ANTHROPIC_MODEL='sonnet'"), "{start}");
     assert_eq!((first, b.starts().len()), (1, 2));
     let f3 = acp();
-    assert_eq!(run(&c, &b.cli(&f3), &["thread", "say", "t1", "again"]).0, 0);
-    assert_eq!(kind(&c, "orchestrator-start").len(), 2);
+    assert_eq!(run(c, &b.cli(&f3), &["thread", "say", "t1", "again"]).0, 0);
+    assert_eq!(kind(c, "orchestrator-start").len(), 2);
     assert!(
         b.sent("orchestrator-t1")
             .last()
@@ -303,8 +312,8 @@ fn pick_fable(c: &drover::Ctx) {
     let r = Fake::default();
     let s = Server::new(c, &r, Some(ADDR.into()));
     let cookie = pair(&s, c, "Mozilla/5.0 (iPhone)", T);
-    let res = req(&s, "/thread", "op=model&t=t1&model=fable", &cookie);
-    assert!(res.ends_with("picked\n"), "{res}");
+    let res = thread_op(&s, "model", &json!({"thread": "t1", "model": "fable"}), &cookie);
+    assert!(res.contains(r#""toast":"picked""#), "{res}");
 }
 
 #[test]

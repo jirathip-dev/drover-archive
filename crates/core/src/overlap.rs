@@ -1,5 +1,5 @@
 use crate::config::{Config, Fleet};
-use crate::events::{emit, fold, Event, IssueState, Json};
+use crate::events::{emit, fold, Event, IssueState, Json, States};
 use crate::runner::{argv, ok, Runner};
 use crate::{gh, Ctx};
 use anyhow::Result;
@@ -154,4 +154,106 @@ fn update_of(r: &dyn Runner, dir: &Path, into: &str, h: &str) -> Option<String> 
         && git(r, dir, &["merge-tree", "--write-tree", a, b]).ok()
             == git(r, dir, &["rev-parse", &format!("{h}^{{tree}}")]).ok())
     .then(|| a.to_string())
+}
+
+/// `fleet` #`n`'s standing overlap hold: its last `overlap-held` with no release after it, while the issue it names is open.
+pub fn held<'a>(ev: &'a [Event], st: &States, fleet: &str, n: u64) -> Option<&'a Event> {
+    let kinds = |e: &&Event| matches!(e.kind.as_str(), "overlap-held" | "overlap-released");
+    let last = crate::events::of_issue(ev, fleet, n).into_iter().rfind(kinds)?;
+    let m = last.val("other").as_u64()?;
+    let open = st.get(&(fleet.to_string(), m)).is_none_or(|s| !s.done());
+    (last.kind == "overlap-held" && open).then_some(last)
+}
+
+/// An overlap hold's row: `held: #M touches <file>`.
+pub fn line(h: &Event) -> String {
+    format!(
+        "held: #{} touches {}",
+        h.val("other").as_u64().unwrap_or_default(),
+        h.str("file").unwrap_or("?")
+    )
+}
+
+fn likely(
+    ctx: &Ctx,
+    r: &dyn Runner,
+    f: &Fleet,
+    ev: &[Event],
+    s: Option<&IssueState>,
+    (n, hot): (u64, &[String]),
+) -> Vec<String> {
+    let spec = gh::spec(ctx, r, f, &f.name, n, false).ok();
+    let mut text = spec
+        .as_ref()
+        .map(|v| v.at("body").as_str().unwrap_or_default().to_string())
+        .unwrap_or_default();
+    let adr = |e: &&Event| e.is("design-approved", &f.name, n) && e.str("role") == Some("architect");
+    if let Some(a) = ev.iter().rfind(adr).and_then(|e| e.str("adr")) {
+        let at = format!("origin/{}", crate::gate::branch_of(s, n));
+        let mut args = vec!["grep", "-h", "-o", "-F"];
+        args.extend(hot.iter().flat_map(|h| ["-e", h.as_str()]));
+        args.extend([at.as_str(), "--", a]);
+        text += &git(r, &f.local_path(), &args).unwrap_or_default();
+    }
+    hot.iter().filter(|h| text.contains(h.as_str())).cloned().collect()
+}
+
+/// Before `fleet` #`n`'s first impl start: refuse `OVERLAP_HELD` (logged `overlap-held`) when a hot file its spec or ADR names is in a live lane's diff or names; the owner's or an orchestrator's spawn releases a hold instead (`overlap-released`).
+pub fn admit(
+    ctx: &Ctx,
+    (cfg, r): (&Config, &dyn Runner),
+    ev: &[Event],
+    st: &States,
+    (fleet, n): (&str, u64),
+) -> Result<()> {
+    let by = crate::orchestrator::actor();
+    if by == "owner" || by.starts_with("orchestrator-") {
+        if held(ev, st, fleet, n).is_some() {
+            let d = json!({"by": by, "why": format!("released by {by}")});
+            crate::events::append(&ctx.state, &Event::new(ctx.now, fleet, Some(n), "overlap-released", d))?;
+        }
+        return Ok(());
+    }
+    let spawned = |e: &Event| e.is("spawn", fleet, n) && e.str("role") == Some("impl");
+    let hot = crate::queue::hot_files(ev, fleet);
+    if hot.is_empty() || ev.iter().any(spawned) {
+        return Ok(());
+    }
+    let f = cfg.fleet(fleet)?;
+    let lanes = st
+        .values()
+        .filter(|s| s.fleet == fleet && s.issue != n && crate::queue::in_flight(&s.state));
+    let live: Vec<(u64, Vec<String>)> = lanes
+        .map(|s| {
+            let diff = crate::usage::load::<Value>(&gh::cache_path(ctx, "diff", fleet, s.issue)).unwrap_or_default();
+            let diff: Vec<String> = serde_json::from_value(diff.at("files").clone()).unwrap_or_default();
+            let mut files = likely(ctx, r, f, ev, Some(s), (s.issue, &hot));
+            files.extend(diff.into_iter().filter(|d| hot.contains(d)));
+            (s.issue, files)
+        })
+        .filter(|l| !l.1.is_empty())
+        .collect();
+    if live.is_empty() {
+        return Ok(());
+    }
+    let mine = likely(ctx, r, f, ev, st.get(&(fleet.to_string(), n)), (n, &hot));
+    let hit = live
+        .iter()
+        .find_map(|(m, files)| Some((*m, files.iter().find(|x| mine.contains(x))?)));
+    let Some((m, file)) = hit else {
+        return Ok(());
+    };
+    let e = Event::new(
+        ctx.now,
+        fleet,
+        Some(n),
+        "overlap-held",
+        json!({"other": m, "file": file}),
+    );
+    let why = line(&e);
+    crate::events::append(&ctx.state, &e)?;
+    crate::gate::refused(
+        "OVERLAP_HELD",
+        format!("{why}; it starts once #{m} lands, or the owner's spawn starts it now"),
+    )
 }

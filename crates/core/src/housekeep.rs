@@ -23,7 +23,7 @@ pub const CHORES: [(&str, &[&str]); 11] = [
         ],
     ),
     ("clean", &[]),
-    ("budget", &[]),
+    ("budget", &["disk_walk_minutes"]),
     ("hogs", &[]),
     ("backlog", &[]),
     ("trim", &[]),
@@ -34,19 +34,32 @@ pub const CHORES: [(&str, &[&str]); 11] = [
             "pipeline_cache_idle_days",
             "pipeline_keep_runs",
             "pipeline_failed_keep_days",
+            "disk_walk_minutes",
         ],
     ),
     ("jobs", &[]),
     ("soak", &[]),
-    ("compact", &[]),
+    ("compact", &["pulse_days"]),
     ("backup", &[]),
 ];
 
 fn chore(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, name: &str) -> Result<()> {
+    let walk = || {
+        crate::timer::due(
+            ctx,
+            &format!("{name}-walk"),
+            cfg.limits.disk_walk_minutes.saturating_mul(60),
+        )
+    };
     match name {
         "check" => crate::check::check(ctx, cfg, r, out),
         "clean" => crate::check::scheduled(ctx, cfg, r, out),
+        "budget" if !walk()? => {
+            let on = crate::hosts::On::new(r, None);
+            crate::check::sweep(ctx, cfg, &on, "local", out, crate::check::Sweep::Tick).map(drop)
+        }
         "budget" => crate::check::budget(ctx, cfg, r, out),
+        "cache" if !walk()? => crate::pipelines::kept::prune(ctx, cfg, out, false).map(drop),
         "hogs" => crate::check::hogs(ctx, cfg, r, out),
         "backlog" => backlog(ctx, cfg, r, out),
         "trim" => crate::check::trim_hosts(ctx, cfg, r, out),
@@ -56,7 +69,7 @@ fn chore(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, name: &st
         "jobs" => crate::jobs::tick(ctx, cfg, r, out),
         "soak" => crate::soak::nightly(ctx, cfg, r),
         "backup" => crate::backup::chore(ctx, cfg, r, out),
-        _ => compact(ctx, out),
+        _ => compact(ctx, cfg, out),
     }
 }
 
@@ -68,11 +81,11 @@ fn backlog(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Resu
     Ok(())
 }
 
-fn compact(ctx: &Ctx, out: &mut dyn Write) -> Result<()> {
+fn compact(ctx: &Ctx, cfg: &Config, out: &mut dyn Write) -> Result<()> {
     if !crate::timer::due(ctx, "compact", 86_400)? {
         return Ok(());
     }
-    match crate::db::compact(&ctx.state, ctx.now) {
+    match crate::db::compact(&ctx.state, ctx.now, cfg.limits.db.pulse_days.saturating_mul(86_400)) {
         Ok((gone, moved)) => writeln!(out, "compact: {gone} heartbeats deleted, {moved} events archived")?,
         Err(e) => writeln!(out, "compact: {e:#}")?,
     }

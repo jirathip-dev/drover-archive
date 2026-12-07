@@ -107,9 +107,13 @@ files only. It always skips `target*/`, `node_modules/` and `.lane-logs/` (whate
 the wip commit message, never committed. `drover wip prune <fleet> --dry-run` lists origin's `wip/*` branches
 (#2330: a `forge = "local"` fleet's in its `forge_path` bare repo, never GitHub's)
 with the size each adds over the integration branch, its issue's state and whether it carries build output, after
-the counts per issue. Without `--dry-run` (the owner's, through a run card) it deletes on origin those of a merged or
-closed issue but the newest per issue and role (#779), and that one too if it carries build output; an open issue's
-stay. `drover clean` lists the same, and deletes them with `--yes`: a branch delete, never a history rewrite or force-push. A drover-made clone (a lane's first
+the counts per issue. Without `--dry-run` (the owner's, through a run card) it deletes on origin every one of a merged or
+closed issue (#2358), after a `git bundle` of them per issue in `~/backups/branches/<fleet>/<n>.bundle`; an open issue's
+stay. `drover merge` and `drover triage` `close` do the same for their issue, its branch included (never main, staging or
+the integration branch); a failed delete logs `branch-delete-failed` and never fails them. `drover clean` lists the same, and deletes them with `--yes`: a branch delete, never a history rewrite or force-push. #2246: it also
+deletes each fleet clone's local branch named like a lane (`issue-N`, a check's `<role>-N-rK`, a stage's `<role>-N`, the issue's own branch) with no
+worktree whose issue is merged or closed, after a `--prune` fetch (a `forge = "local"` branch deleted at merge counts as gone); commits under no remote
+ref and no reviewed head go to `wip/` first; one line per clone, `--verbose` lists each branch. A drover-made clone (a lane's first
 use of a host) takes the integration branch only, and its later fetches skip `wip/*`. drover itself never comes from
 a clone: a host installs a signed release ([A manual install](../releases.md#a-manual-install)) and `self-update`
 keeps it current.
@@ -125,3 +129,8 @@ issue's lane, an orchestrator or any other agent in the folder stays `keep …: 
 
 Harness: `claude` runs Claude Code as an ACP session with the synced profile folder (#1726: the only one).
 `drover set <fleet> <role> --harness <name>` switches one role.
+
+#2571: every lane brief lists the repo's `.agents/skills/<name>/SKILL.md` skills under "Your skills", one line each
+(name and description, never a body), read with `shed skill read <name>`; a `SKILL.md` without front matter or over
+shed's limits is named there as skipped and never fails the spawn. No folder, or an empty one, adds nothing. A lane whose
+agent does not read the repo's `AGENTS.md` itself gets it in the brief under "Repo instructions".

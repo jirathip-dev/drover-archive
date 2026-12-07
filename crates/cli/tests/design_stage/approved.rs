@@ -1,0 +1,186 @@
+use crate::common::*;
+use drover::events::{append, fold, read, Event};
+use serde_json::{json, Value};
+
+const HELD: &str = "design approved · impl waits on IN_FLIGHT_CAP: 1 of 1 PRs in flight (#11)";
+const NEXT: &str = "design approved · impl starts next pass";
+
+fn ev(c: &drover::Ctx, ts: u64, kind: &str, d: Value) {
+    append(&c.state, &Event::new(ts, "sendmeter", Some(12), kind, d)).unwrap();
+}
+
+fn stage(c: &drover::Ctx, ts: u64, role: &str, id: &str) {
+    let agent = format!("sendmeter-{role}-12");
+    let d = json!({"role": role, "agent": agent, "pane": agent, "branch": "issue-12"});
+    ev(c, ts, "spawn", d);
+    ev(c, ts + 1, "design-review", json!({"role": role, "agent": agent}));
+    let ask = json!({"id": id, "question": "approve?", "options": ["approve", "revise", "reject"],
+        "kind": "owner", "design": true, "role": role, "agent": agent});
+    ev(c, ts + 2, "needs-decision", ask);
+    ev(
+        c,
+        ts + 3,
+        "decision",
+        json!({"id": id, "choice": "approve", "by": "owner"}),
+    );
+    ev(
+        c,
+        ts + 4,
+        "design-approved",
+        json!({"id": id, "role": role, "by": "owner"}),
+    );
+}
+
+fn approved(name: &str, flow: &str) -> (drover::Ctx, Fake, FakeShed) {
+    let cfg = CONFIG.replace(
+        "integration = \"staging\"   # never main",
+        &format!("integration = \"staging\"\nmax_in_flight = 1\nflow = \"{flow}\""),
+    );
+    let c = ctx(&tmpdir(name), &cfg);
+    let sh = FakeShed::attached(&c);
+    let q = |a: &[&str]| assert_eq!(run(&c, &Fake::default(), a).0, 0, "{a:?}");
+    q(&["queue", "sendmeter", "add", "11"]);
+    q(&["queue", "sendmeter", "add", "12", "--design", "--architect"]);
+    let d = json!({"role": "impl", "agent": "sendmeter-impl-11", "pane": "sendmeter-impl-11", "branch": "issue-11"});
+    append(&c.state, &Event::new(9, "sendmeter", Some(11), "spawn", d)).unwrap();
+    stage(&c, 10, "architect", "q1");
+    stage(&c, 20, "design", "q2");
+    let r = Fake::default()
+        .pressure("1")
+        .reply("which shed", "/opt/shed/bin/shed\n")
+        .reply("git -C", "");
+    (c, r, sh)
+}
+
+fn refused(c: &drover::Ctx, ts: u64) {
+    let d = json!({"step": "start", "cmd": "drover spawn sendmeter 12 impl",
+        "result": "REFUSED IN_FLIGHT_CAP: 1 of 1 PRs in flight (#11)", "code": "IN_FLIGHT_CAP"});
+    ev(c, ts, "driven", d);
+}
+
+fn row(out: &str) -> String {
+    out.lines()
+        .find(|l| l.starts_with("sendmeter #12 ") || l.split_whitespace().take(2).eq(["sendmeter", "#12"]))
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn lines(c: &drover::Ctx, r: &Fake) -> (String, String) {
+    let (code, waiting) = run(c, r, &["waiting", "sendmeter"]);
+    assert_eq!(code, 0, "{waiting}");
+    let (code, status) = run(c, r, &["status", "sendmeter"]);
+    assert_eq!(code, 0, "{status}");
+    (waiting, status)
+}
+
+fn never_the_stage(line: &str) {
+    for wrong in [
+        "waiting on your answer",
+        "lane idle without a pushed",
+        "--supersede",
+        "drover answer",
+    ] {
+        assert!(!line.contains(wrong), "#2083 {wrong:?}: {line}");
+    }
+}
+
+#[test]
+fn an_approved_design_held_on_its_impl_start_names_the_refusal_in_waiting_and_status() {
+    let (c, r, _sh) = approved("approved-held-2083", "shadow");
+    refused(&c, 30);
+    assert_eq!(
+        fold(&read(&c.state).unwrap())[&("sendmeter".to_string(), 12)].state,
+        "queued"
+    );
+    let (waiting, status) = lines(&c, &r);
+    assert!(row(&waiting).contains(HELD), "{waiting}");
+    assert!(row(&waiting).contains("drive"), "{waiting}");
+    assert!(row(&status).contains(HELD), "{status}");
+    never_the_stage(&row(&waiting));
+}
+
+#[test]
+fn an_architect_lane_respawned_after_approval_shows_the_impl_hold_never_the_stage() {
+    let (c, r, _sh) = approved("approved-respawn-2083", "shadow");
+    refused(&c, 30);
+    let d = json!({"role": "architect", "agent": "sendmeter-architect-12", "pane": "sendmeter-architect-12",
+        "branch": "issue-12"});
+    ev(&c, 31, "spawn", d);
+    assert_eq!(
+        fold(&read(&c.state).unwrap())[&("sendmeter".to_string(), 12)].state,
+        "design"
+    );
+    let (waiting, status) = lines(&c, &r);
+    assert!(row(&waiting).contains(HELD), "{waiting}");
+    assert!(row(&status).contains(HELD), "{status}");
+    never_the_stage(&row(&waiting));
+    never_the_stage(&row(&status));
+}
+
+#[test]
+fn an_approved_design_with_no_refusal_yet_starts_next_pass() {
+    let (c, r, _sh) = approved("approved-next-2083", "shadow");
+    let (waiting, status) = lines(&c, &r);
+    assert!(row(&waiting).contains(NEXT), "{waiting}");
+    assert!(row(&status).contains(NEXT), "{status}");
+    never_the_stage(&row(&waiting));
+}
+
+#[test]
+fn the_shadow_logs_no_empty_waiting_line_for_an_approved_design_held_on_impl() {
+    let (c, r, _sh) = approved("approved-shadow-2083", "shadow");
+    refused(&c, 30);
+    let (code, out) = run(&c, &r, &["drive", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    let empty = read(&c.state).unwrap().iter().any(|e| {
+        e.kind == "flow-disagree"
+            && e.issue == Some(12)
+            && e.val("drive")["what"]
+                .as_str()
+                .is_some_and(|w| w.starts_with("no waiting line"))
+    });
+    assert!(!empty, "#2083: {out}");
+}
+
+#[test]
+fn an_unapproved_design_stage_keeps_its_ask_and_idle_lines() {
+    let c = ctx(&tmpdir("approved-not-2083"), CONFIG);
+    let _sh = FakeShed::attached(&c);
+    assert_eq!(
+        run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12", "--design"]).0,
+        0
+    );
+    let d = json!({"role": "design", "agent": "sendmeter-design-12", "pane": "sendmeter-design-12",
+        "branch": "issue-12"});
+    ev(&c, 10, "spawn", d);
+    let r = Fake::default()
+        .pressure("1")
+        .reply("which shed", "/opt/shed/bin/shed\n")
+        .reply("git -C", "");
+    let (code, out) = run(&c, &r, &["waiting", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("design approved"), "{out}");
+    ev(&c, 11, "design-review", json!({"role": "design"}));
+    let ask = json!({"id": "q1", "question": "approve?", "options": ["approve", "revise", "reject"],
+        "kind": "owner", "design": true, "role": "design"});
+    ev(&c, 12, "needs-decision", ask);
+    let (code, out) = run(&c, &r, &["waiting", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(row(&out).contains("waiting on your answer (q1)"), "{out}");
+    assert!(!out.contains("design approved"), "{out}");
+}
+
+#[test]
+fn the_approvals_pending_start_line_gives_way_to_the_design_approved_line() {
+    let (c, r, _sh) = approved("approved-pending-2083", "shadow");
+    let d = json!({"action": "approve", "role": "impl", "since": 25, "after": null, "reason": null, "failed": false});
+    ev(&c, 25, "pending-action", d);
+    refused(&c, 30);
+    let d = json!({"action": "approve", "role": "impl", "since": 25, "after": null, "reason": "IN_FLIGHT_CAP",
+        "failed": false});
+    ev(&c, 30, "pending-action", d);
+    let (waiting, status) = lines(&c, &r);
+    assert!(row(&waiting).contains(HELD), "{waiting}");
+    assert!(row(&status).contains(HELD), "{status}");
+    assert!(!row(&waiting).contains("starting, waiting for host"), "{waiting}");
+}

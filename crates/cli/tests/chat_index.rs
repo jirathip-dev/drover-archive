@@ -65,9 +65,13 @@ fn a_quiet_tick_and_a_post_touch_only_new_events() {
 
     let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", NOW + 600);
     tick(NOW + 600);
-    for body in ["op=say&t=t1&text=hi", "op=new&repo=sendmeter&text=hello"] {
+    for (name, values) in [
+        ("thread-say", json!({"thread": "t1", "text": "hi"})),
+        ("thread-new", json!({"repo": "sendmeter", "text": "hello"})),
+    ] {
+        let body = json!({"screen": "threads", "block": "", "action": name, "values": values}).to_string();
         let req = format!(
-            "POST /thread HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}Content-Length: {}\r\n\r\n{body}",
+            "POST /action HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}Content-Length: {}\r\n\r\n{body}",
             body.len()
         );
         let mut res = String::new();

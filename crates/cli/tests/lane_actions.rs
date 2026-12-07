@@ -512,7 +512,7 @@ fn lane_pages_back_through_sheds_text() {
     let cookie = pair(&s, &c, "", T);
     let get = |q: &str| {
         let res = String::from_utf8_lossy(&s.respond(
-            &format!("GET /lane?agent={LANE}{q} HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}\r\n"),
+            &format!("GET /api/v1/lane/{LANE}?{q} HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}\r\n"),
             T,
         ))
         .into_owned();
@@ -551,7 +551,7 @@ fn a_gone_lane_reads_the_log_drover_archived_at_close() {
     let cookie = pair(&s, &c, "", T);
     let get = || {
         let res = String::from_utf8_lossy(&s.respond(
-            &format!("GET /lane?agent={LANE} HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}\r\n"),
+            &format!("GET /api/v1/lane/{LANE} HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}\r\n"),
             T,
         ))
         .into_owned();
@@ -807,16 +807,17 @@ fn wip_prune_dry_run_lists_and_deletes_nothing() {
     let (code, out) = run(&c, &r, &["wip", "prune", "sendmeter", "--dry-run"]);
     assert_eq!(code, 0, "{out}");
     let want = [
-        "#7 merged: 2 wip, 1 would delete, 1 kept",
+        "#7 merged: 2 wip, 2 would delete, 0 kept",
         "#8 ?: 1 wip, 0 would delete, 1 kept",
         "wip/sendmeter-impl-7-20261101-1200 · 2 MB · #7 merged · build output · would delete",
         "wip/sendmeter-impl-8-20261101-1200 · 2 MB · #8 ? · build output · kept",
-        "wip/sendmeter-rev-7-r2-20261101-1300 · 2 MB · #7 merged · kept",
+        "wip/sendmeter-rev-7-r2-20261101-1300 · 2 MB · #7 merged · would delete",
     ];
     assert_eq!(out.lines().collect::<Vec<_>>(), want);
     let remote = || git(&["ls-remote", "--heads", &o, "wip/*"]).lines().count();
     assert_eq!(remote(), 3, "a dry run deletes nothing");
     assert!(!r.0.called(&format!("git -C {l} push")));
+    assert!(!c.home.join("backups").exists(), "a dry run bundles nothing");
     r.0.calls.borrow_mut().clear();
     let (code, again) = run(&c, &r, &["wip", "prune", "sendmeter", "--dry-run"]);
     assert_eq!((code, again.lines().collect::<Vec<_>>()), (0, want.to_vec()));
@@ -827,7 +828,17 @@ fn wip_prune_dry_run_lists_and_deletes_nothing() {
         code == 0 && out.starts_with(&want[0].replace("would delete", "deleted")),
         "{out}"
     );
-    assert_eq!(remote(), 2);
+    assert_eq!(remote(), 1);
+    let bundle = c.home.join("backups/branches/sendmeter/7.bundle");
+    let heads = git(&["bundle", "list-heads", bundle.to_str().unwrap()]);
+    let heads: Vec<&str> = heads.lines().filter_map(|h| h.split(' ').nth(1)).collect();
+    assert_eq!(
+        heads,
+        [
+            "refs/remotes/origin/wip/sendmeter-impl-7-20261101-1200",
+            "refs/remotes/origin/wip/sendmeter-rev-7-r2-20261101-1300"
+        ]
+    );
 }
 
 #[test]
@@ -861,7 +872,7 @@ fn wip_prune_and_clean_yes_orphans_leave_the_design_branch() {
     let r = RealGit(Fake::default(), "");
     let (code, out) = run(&c, &r, &["wip", "prune", "sendmeter"]);
     assert!(
-        code == 0 && out.starts_with("#12 closed: 2 wip, 1 deleted, 1 kept\n"),
+        code == 0 && out.starts_with("#12 closed: 2 wip, 2 deleted, 0 kept\n"),
         "{out}"
     );
     let (code, out) = run(&c, &r, &["clean", "--yes", "--orphans", "sendmeter"]);
@@ -902,7 +913,7 @@ fn sh_git(a: &[&str]) -> String {
 }
 
 #[test]
-fn wip_prune_keeps_only_the_newest_of_a_closed_issue() {
+fn wip_prune_bundles_then_deletes_every_save_of_a_closed_issue() {
     let d = tmpdir("wip-prune-newest");
     let (local, o, l) = wip_repo(&d);
     let wip = |name: &str| {
@@ -934,7 +945,7 @@ fn wip_prune_keeps_only_the_newest_of_a_closed_issue() {
     assert_eq!(
         lines[..2],
         [
-            "#48 closed: 5 wip, 4 would delete, 1 kept",
+            "#48 closed: 5 wip, 5 would delete, 0 kept",
             "#49 impl: 2 wip, 0 would delete, 2 kept"
         ],
         "{out}"
@@ -942,19 +953,21 @@ fn wip_prune_keeps_only_the_newest_of_a_closed_issue() {
     assert_eq!(remote().lines().count(), 7, "a dry run deletes nothing");
     let (code, out) = run(&c, &r, &["clean", "sendmeter"]);
     assert!(
-        code == 0 && out.contains("#48 closed: 5 wip, 4 would delete, 1 kept\n"),
+        code == 0 && out.contains("#48 closed: 5 wip, 5 would delete, 0 kept\n"),
         "{code} {out}"
     );
     assert_eq!(remote().lines().count(), 7, "clean without --yes deletes nothing");
     let (code, out) = run(&c, &r, &["wip", "prune", "sendmeter"]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.starts_with("#48 closed: 5 wip, 4 deleted, 1 kept\n"), "{out}");
+    assert!(out.starts_with("#48 closed: 5 wip, 5 deleted, 0 kept\n"), "{out}");
+    let bundle = c.home.join("backups/branches/sendmeter/48.bundle");
+    let heads = sh_git(&["bundle", "list-heads", bundle.to_str().unwrap()]);
+    assert_eq!(heads.lines().count(), 5, "{heads}");
     let left = remote();
     let left: Vec<&str> = left.lines().filter_map(|l| l.split("refs/heads/").nth(1)).collect();
     assert_eq!(
         left,
         [
-            "wip/sendmeter-impl-48-20261105-080500-ab12",
             "wip/sendmeter-impl-49-20261101-080100-cd34",
             "wip/sendmeter-impl-49-20261102-080200-cd34"
         ]
@@ -1087,4 +1100,135 @@ fn parity_59_kill_and_clean_confirm_with_their_dry_run() {
     );
     assert_eq!(blocks.len(), 1, "a refused clean offers no confirm: {v}");
     assert_eq!(kinds(&c, "act"), 0);
+}
+
+fn parked_owner_lane(name: &str) -> (drover::Ctx, String, FakeShed) {
+    let (c, wt, sh) = lane(name);
+    sh.lane(LANE, "done", &wt);
+    let te = json!({"state": "blocked", "why": "parking is owner-only"});
+    append(&c.state, &Event::new(T - 30, "sendmeter", Some(12), "turn-end", te)).unwrap();
+    let nh = json!({"reason": "lane blocked"});
+    append(&c.state, &Event::new(T - 20, "sendmeter", Some(12), "needs-human", nh)).unwrap();
+    (c, wt, sh)
+}
+
+fn state_of(c: &drover::Ctx) -> String {
+    fold(&read(&c.state).unwrap())
+        .remove(&("sendmeter".into(), 12))
+        .unwrap()
+        .state
+}
+
+#[test]
+fn park_saves_a_live_lanes_work_then_closes_its_pane() {
+    let (c, wt, sh) = parked_owner_lane("park-kill");
+    let f = git(&wt, " M src/a.rs\n", "2\n", "+fn x() {}\n")
+        .once(&format!("git -C {wt} diff --cached --name-only"), 0, "")
+        .once(&format!("git -C {wt} diff --cached"), 0, "+fn x() {}\n");
+    let r = AtPush(f, &sh, Shared::default());
+    let (code, out) = run(&c, &r, &["park", "sendmeter", "12"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains(&format!("killed {LANE}: work pushed to wip/{LANE}-20261031-120000-")),
+        "{out}"
+    );
+    assert!(closed(&sh), "{:?}", sh.methods());
+    assert_eq!(*r.2.borrow(), [false], "pushed before the pane closed");
+    assert!(r
+        .0
+        .called(&format!("git -C {wt} push origin HEAD:refs/heads/wip/{LANE}-")));
+    assert_eq!(state_of(&c), "parked");
+    let (code, out) = run(&c, &r.0, &["unpark", "sendmeter", "12"]);
+    assert_eq!(code, 0, "{out}");
+    assert_ne!(state_of(&c), "parked", "{out}");
+}
+
+#[test]
+fn park_keeps_the_pane_when_the_snapshot_fails_and_never_shows_it_waiting_on_the_owner() {
+    let (c, wt, sh) = parked_owner_lane("park-snapfail");
+    let r = repo(&wt, "diff --cached");
+    std::fs::write(format!("{wt}/real.rs"), "fn x() {}\n").unwrap();
+    let before = status(&wt);
+    let (code, out) = run(&c, &r, &["park", "sendmeter", "12"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("SNAPSHOT_FAILED") && out.contains(LANE), "{out}");
+    assert!(!sh.called("kill", LANE) && sh.has(LANE), "{:?}", sh.methods());
+    assert_eq!(status(&wt), before);
+    assert_eq!(state_of(&c), "parked");
+    let f = Fake::default();
+    let r = sh.on(&f);
+    look(&c, &r);
+    let s = Server::new(&c, &r, None);
+    let lanes: serde_json::Value = serde_json::from_str(&api(&s, "", "", T, "lanes")).unwrap();
+    let secs = lanes["sections"].as_array().unwrap();
+    let (sec, lane) = secs
+        .iter()
+        .flat_map(|sec| {
+            let ls = sec["repos"].as_array().unwrap().iter();
+            ls.flat_map(|r| r["lanes"].as_array().unwrap().iter())
+                .map(move |l| (sec["name"].clone(), l.clone()))
+        })
+        .find(|(_, l)| l["name"] == LANE)
+        .expect("the kept pane is listed");
+    assert!(
+        sec != "owner" && lane["state"] != "waiting-owner" && lane["shown"] != "waiting-owner",
+        "{lanes}"
+    );
+}
+
+#[test]
+fn a_closed_issue_loses_its_branch_and_saves_to_one_bundle_an_open_ones_stay() {
+    let d = tmpdir("triage-sweep");
+    let (_, o, l) = wip_repo(&d);
+    for b in [
+        "issue-12",
+        "wip/sendmeter-impl-12-20261101-080100-ab12",
+        "wip/issue-12-20261102-080200",
+        "issue-13",
+        "wip/sendmeter-impl-13-20261101-080100-cd34",
+    ] {
+        sh_git(&["-C", &l, "push", "-q", "origin", &format!("HEAD:refs/heads/{b}")]);
+    }
+    let c = ctx(&d, &CONFIG.replace("/tmp/does-not-matter/sendmeter", &l));
+    let _sh = FakeShed::attached(&c);
+    let fake = Fake::default()
+        .reply("gh issue view 12 ", r#"{"title": "t", "body": "b", "labels": []}"#)
+        .reply("gh issue close", "")
+        .reply("gh issue list", "[]");
+    let r = RealGit(fake, "");
+    let verb = ["tri", "age"].concat();
+    let args = [
+        verb.as_str(),
+        "close",
+        "sendmeter",
+        "12",
+        "--why",
+        "done",
+        "--evidence",
+        "#4",
+    ];
+    let (code, out) = run(&c, &r, &args);
+    assert_eq!(code, 0, "{out}");
+    let bundle = c.home.join("backups/branches/sendmeter/12.bundle");
+    assert!(
+        out.contains(&format!("deleted 3 branches of #12, bundled in {}", bundle.display())),
+        "{out}"
+    );
+    let heads = sh_git(&["ls-remote", "--heads", &o]);
+    let heads: Vec<&str> = heads.lines().filter_map(|h| h.split("refs/heads/").nth(1)).collect();
+    assert_eq!(
+        heads,
+        ["issue-13", "staging", "wip/sendmeter-impl-13-20261101-080100-cd34"],
+        "an open issue's branch and saves stay, staging stays"
+    );
+    let bundled = sh_git(&["bundle", "list-heads", bundle.to_str().unwrap()]);
+    let bundled: Vec<&str> = bundled.lines().filter_map(|h| h.split(' ').nth(1)).collect();
+    assert_eq!(
+        bundled,
+        [
+            "refs/remotes/origin/wip/issue-12-20261102-080200",
+            "refs/remotes/origin/wip/sendmeter-impl-12-20261101-080100-ab12",
+            "refs/remotes/origin/issue-12"
+        ]
+    );
 }

@@ -479,7 +479,7 @@ fn merged_lane_left(name: &str) -> (drover::Ctx, FakeShed) {
     ev(&c, 1, "spawn", rev);
     ev(&c, 1, "verdict", json!({"verdict": "PASS", "sha": sha("1a")}));
     ev(&c, 1, "merged", json!({"pr": "101"}));
-    drover::db::compact(&c.state, 1_000_000 + 14 * 86_400).unwrap();
+    drover::db::compact(&c.state, 1_000_000 + 14 * 86_400, 7 * 86_400).unwrap();
     (c, sh)
 }
 
@@ -495,4 +495,67 @@ fn a_merged_issue_whose_last_lane_was_never_cleaned_holds_no_slot() {
     let (out, _) = drive(&c, &fake(&[]));
     assert!(!out.contains("SERIAL_BUSY"), "{out}");
     assert!(out.contains("sendmeter #2 start: \"sendmeter-impl-2\""), "{out}");
+}
+
+fn naming(c: &drover::Ctx, file: &str) -> Fake {
+    hot_files(c, &[HOT]);
+    lane(c, 9);
+    let body = json!({"title": "t", "body": format!("Change `{file}:12` so it holds.")});
+    let r = fake_on(
+        Fake::default().reply("gh issue view", &body.to_string()),
+        &[(9, &format!("{HOT}\n"))],
+    );
+    assert_eq!(run(c, &r, &["queue", "sendmeter", "add", "12"]).0, 0);
+    r
+}
+
+fn kinds(c: &drover::Ctx, n: u64, kind: &str) -> Vec<serde_json::Value> {
+    let all = read(&c.state).unwrap();
+    let mine = all.iter().filter(|e| e.kind == kind && e.issue == Some(n));
+    mine.map(|e| serde_json::Value::Object(e.data.clone())).collect()
+}
+
+#[test]
+fn a_queued_issue_naming_a_hot_file_a_live_lane_touches_waits_until_it_merges() {
+    let (c, _sh) = hot_ctx("sg-overlap-held");
+    let r = naming(&c, HOT);
+    let (out, _) = drive(&c, &r);
+    let held = kinds(&c, 12, "overlap-held");
+    assert_eq!(held, [json!({"other": 9, "file": HOT})], "{out}");
+    assert!(kinds(&c, 12, "spawn").is_empty(), "{out}");
+    let (code, next) = run(&c, &r, &["next", "sendmeter"]);
+    assert_ne!((code, next.trim()), (0, "12"));
+    let (_, status) = run(&c, &r, &["status", "sendmeter"]);
+    assert!(status.contains(&format!("held: #9 touches {HOT}")), "{status}");
+    drive(&c, &r);
+    assert_eq!(
+        kinds(&c, 12, "overlap-held").len(),
+        1,
+        "a held issue is not tried again"
+    );
+    ev(&c, 9, "merged", json!({"pr": 109, "merge_sha": sha("m9")}));
+    let (code, next) = run(&c, &r, &["next", "sendmeter"]);
+    assert_eq!((code, next.trim()), (0, "12"));
+}
+
+#[test]
+fn a_file_that_is_no_hotspot_never_holds() {
+    let (c, _sh) = hot_ctx("sg-overlap-cold");
+    let r = naming(&c, "crates/core/src/cold.rs");
+    let (out, _) = drive(&c, &r);
+    assert!(kinds(&c, 12, "overlap-held").is_empty(), "{out}");
+    assert_eq!(kinds(&c, 12, "spawn").len(), 1, "{out}");
+}
+
+#[test]
+fn the_owners_spawn_releases_an_overlap_hold_logged_with_by() {
+    let (c, _sh) = hot_ctx("sg-overlap-owner");
+    let r = naming(&c, HOT);
+    drive(&c, &r);
+    assert_eq!(kinds(&c, 12, "overlap-held").len(), 1);
+    let (_, out) = run(&c, &r, &["spawn", "sendmeter", "12", "impl", "--force"]);
+    let released = kinds(&c, 12, "overlap-released");
+    assert_eq!(released, [json!({"by": "owner", "why": "released by owner"})], "{out}");
+    let (ev, st) = (read(&c.state).unwrap(), fold(&read(&c.state).unwrap()));
+    assert!(drover::overlap::held(&ev, &st, "sendmeter", 12).is_none());
 }

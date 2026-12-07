@@ -453,7 +453,7 @@ fn orphans_are_removed_for_a_paired_device_only() {
     let body = format!("op=orphans&fleet=&mtime={mt}");
     let post = |extra: &str| {
         let req = format!(
-            "POST / HTTP/1.1\r\nHost: {ADDR}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
+            "POST /api/v1/orphans HTTP/1.1\r\nHost: {ADDR}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
             body.len()
         );
         String::from_utf8_lossy(&s.respond(&req, NOW)).into_owned()
@@ -464,7 +464,7 @@ fn orphans_are_removed_for_a_paired_device_only() {
     );
     let cookie = pair(&s, &c, "", NOW);
     let res = post(&cookie);
-    assert!(res.contains("removed%201%20orphan"), "{res}");
+    assert!(res.contains("removed 1 orphan"), "{res}");
     assert!(!old.exists() && host()["orphans"] == 0);
 }
 
@@ -867,10 +867,10 @@ fn a_local_forge_fleet_prunes_wip_in_its_forge_never_on_origin() {
     git(&local, &[&["push", "-q", "origin"][..], &wips].concat());
     merged(&c, 7, "");
     let (code, out) = run(&c, &GitHerdr(Fake::default()), &["wip", "prune", "sendmeter"]);
-    let pruned = code == 0 && out.contains("#7 merged: 2 wip, 1 deleted, 1 kept");
+    let pruned = code == 0 && out.contains("#7 merged: 2 wip, 2 deleted, 0 kept");
     assert!(pruned, "{out}");
     let wips = |at: &Path| git(at, &["branch", "--list", "wip/*"]).lines().count();
-    assert_eq!((wips(&forge), wips(&origin)), (1, 2), "{out}");
+    assert_eq!((wips(&forge), wips(&origin)), (0, 2), "{out}");
 }
 
 #[test]

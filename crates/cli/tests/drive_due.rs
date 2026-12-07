@@ -312,3 +312,89 @@ fn a_drive_row_that_got_no_step_gets_one_more_pass_not_one_every_tick() {
     let (passed, out) = t.due(60, "sendmeter");
     assert!(!passed, "still no step and nothing moved: no pass every tick: {out}");
 }
+
+fn copied(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        if e.file_type().unwrap().is_dir() {
+            copied(&e.path(), &to.join(e.file_name()));
+        } else {
+            std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
+        }
+    }
+}
+
+fn quiet_pass(other: &[(Option<u64>, &str, serde_json::Value)], lane: Option<&str>) -> (usize, bool) {
+    let root = tmpdir("drive-quiet");
+    let c = ctx(&root.join("warm"), &format!("{CONFIG}{OTHER}"));
+    let r = OnShed::new(Fake::default().reply("git -C", ""));
+    r.1.attach(&c);
+    let logged =
+        |f: &str, n: Option<u64>, kind: &str, d| serde_json::to_string(&Event::new(900_000, f, n, kind, d)).unwrap();
+    let mut log = vec![];
+    for n in 1..=3 {
+        let agent = format!("sendmeter-impl-{n}");
+        let d = json!({"role": "impl", "agent": agent, "pane": agent, "runtime": "shed", "worktree": format!("/wt/{agent}"), "branch": format!("issue-{n}")});
+        log.push(logged("sendmeter", Some(n), "spawn", d));
+        r.1.lane(&agent, "idle", &format!("/wt/{agent}"));
+    }
+    for i in 0..3_000 {
+        let d = json!({"step": "review", "code": "EXIT", "result": "exit 1: boom"});
+        log.push(logged("sendmeter", Some(1 + i % 3), "driven", d));
+    }
+    let agent = "otherfleet-impl-1";
+    let d = json!({"role": "impl", "agent": agent, "pane": agent, "runtime": "shed", "worktree": "/wt/o1", "branch": "issue-1"});
+    log.push(logged("otherfleet", Some(1), "spawn", d));
+    log.push(logged("otherfleet", Some(1), "merged", json!({"pr": 1})));
+    log.push(logged("otherfleet", Some(1), "clean", json!({"worktree": "/wt/o1"})));
+    log.extend(
+        other
+            .iter()
+            .map(|(n, kind, d)| logged("otherfleet", *n, kind, d.clone())),
+    );
+    if let Some(l) = lane {
+        r.1.lane(l, "idle", "/wt/o1");
+    }
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    std::fs::write(&c.state, log.join("\n") + "\n").unwrap();
+    let (code, out) = run_only(&c, &r, &["drive", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    copied(&root.join("warm"), &root.join("cold"));
+    let cold = ctx(&root.join("cold"), &format!("{CONFIG}{OTHER}"));
+    r.1.attach(&cold);
+    let r0 = drover::db::ROWS.load(std::sync::atomic::Ordering::Relaxed);
+    let (code, out) = run_only(&cold, &r, &["drive", "otherfleet"]);
+    let rows = drover::db::ROWS.load(std::sync::atomic::Ordering::Relaxed) - r0;
+    assert_eq!(code, 0, "{out}");
+    let passed = read(&cold.state)
+        .unwrap()
+        .iter()
+        .any(|e| e.kind == "drive-pass" && e.fleet == "otherfleet");
+    (rows, passed)
+}
+
+#[test]
+fn a_fleet_with_nothing_open_queued_or_running_gets_its_pass_without_reading_the_live_view() {
+    let (rows, passed) = quiet_pass(&[], None);
+    assert!(passed, "the pass is logged");
+    assert!(
+        rows < 100,
+        "#2584: nothing to step reads no live view: {rows} rows of a 3,000-event log"
+    );
+}
+
+#[test]
+fn a_queued_issue_an_open_epic_or_a_running_lane_makes_the_pass_read_the_live_view() {
+    let queued = [(None, "queue", json!({"op": "add", "issues": [7]}))];
+    let epic = [(None, "epic", json!({"op": "add", "parent": 9, "issues": [1]}))];
+    for (why, other, lane) in [
+        ("a queued issue", &queued[..], None),
+        ("an open epic", &epic[..], None),
+        ("a running lane", &[][..], Some("otherfleet-impl-1")),
+    ] {
+        let (rows, passed) = quiet_pass(other, lane);
+        assert!(passed, "{why}: the pass is logged");
+        assert!(rows > 3_000, "{why}: the full pass reads the live view: {rows} rows");
+    }
+}

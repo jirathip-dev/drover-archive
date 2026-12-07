@@ -63,8 +63,6 @@ crates/core/src/events.rs: pub fn issue_log: no other crate names it
 crates/core/src/events.rs: pub fn of_agent: no other crate names it
 crates/core/src/events.rs: pub fn status_line: no other crate names it
 crates/core/src/events.rs: pub fn with_states: no other crate names it
-crates/core/src/events/passive.rs: pub const LEGACY: no other crate names it
-crates/core/src/events/push.rs: pub const LEGACY: no other crate names it
 crates/core/src/flow/escalate.rs: pub fn escalate: no other crate names it
 crates/core/src/gate.rs: pub const BLOCKING: no other crate names it
 crates/core/src/gate.rs: pub const NO_REVIEW_FIXES: no other crate names it

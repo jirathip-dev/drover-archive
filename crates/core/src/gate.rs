@@ -154,6 +154,8 @@ fn spot(l: &str) -> Option<(String, String)> {
     Some((t, at.to_string()))
 }
 
+pub(crate) const STUCK_CI: &str = "CI red at the same check";
+
 /// Why check `stage` is stuck (#1809): its last 3 verdicts, at 3 heads, are FAILs blocking on the same `[category] file` (2 fix rounds), red CI on the same check.
 pub fn stuck(events: &[Event], (fleet, n): (&str, u64), stage: &str) -> Option<String> {
     let mut last: Vec<&Event> = vec![];
@@ -176,7 +178,7 @@ pub fn stuck(events: &[Event], (fleet, n): (&str, u64), stage: &str) -> Option<S
     let same = sets.fold(first, |a, b| a.intersection(&b).cloned().collect());
     let (t, at) = same.into_iter().next()?;
     Some(if t == "ci" {
-        format!("CI red at the same check `{at}` for 2 fix rounds")
+        format!("{STUCK_CI} `{at}` for 2 fix rounds")
     } else {
         format!("the same blocking finding `[{t}] {at}` in 3 FAILs in a row (2 fix rounds)")
     })
@@ -1379,6 +1381,7 @@ fn merged(
     if let Err(e) = crate::check::teardown(ctx, cfg, r, out, fleet, issue) {
         writeln!(out, "teardown: {e:#}")?;
     }
+    crate::check::sweep_branches(ctx, cfg, r, out, (fleet, issue))?;
     if let Err(e) = crate::epic::settle(ctx, cfg, r, out, fleet) {
         writeln!(out, "epics: {e:#}")?;
     }
@@ -1577,7 +1580,7 @@ pub fn held(ctx: &Ctx, fleet: &str, n: u64) -> Result<String> {
     Ok(state.into())
 }
 
-/// `park`: log `parked` (`why`, if any) and reap what the issue's closed lanes left.
+/// `park`: log `parked` (`why`, if any), end the issue's live lanes as `kill --yes` does (a failed snapshot keeps its pane and is named) and reap what its closed lanes left.
 pub fn park(
     ctx: &Ctx,
     cfg: &Config,
@@ -1593,12 +1596,21 @@ pub fn park(
     }
     crate::events::append(&ctx.state, &e)?;
     if let Ok(a) = crate::session::live_on(r) {
+        let lanes = issue_state(ctx, fleet, n)?.map(|s| s.lanes).unwrap_or_default();
+        for agent in lanes
+            .values()
+            .filter(|l| a.iter().any(|s| s.running() && s.name == **l))
+        {
+            if let Err(e) = check::kill(ctx, cfg, r, out, (agent, None), true) {
+                writeln!(out, "{agent}: pane kept: {e:#}")?;
+            }
+        }
         check::leftovers(ctx, cfg, r, &a, true)?;
     }
     Ok(writeln!(out, "#{n}: park")?)
 }
 
-/// `drover unpark` / a row's [unpark]: a parked issue goes back to the state it had before the needs-human that the park closed (or, parked from a failed extend's card, the state it was parked in); `unparked` stores it as `repaired` does. Its queue place is kept; out of the queue, it goes to the end.
+/// `drover unpark` / a row's [unpark]: a parked issue goes back to the state it had before the needs-human that the park closed (or, parked from a failed extend's card, the state it was parked in); a marked issue whose architect or design is not approved goes back to queued, for that stage; `unparked` stores it as `repaired` does. Its queue place is kept; out of the queue, it goes to the end.
 pub fn unpark(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, (fleet, n): (&str, u64), by: &str) -> Result<()> {
     let events = working(&ctx.state)?;
     let mine = |e: &&Event| e.fleet == fleet && e.issue == Some(n);
@@ -1626,6 +1638,9 @@ pub fn unpark(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, (fleet, n): (&str, u
         to = was(nh)
             .filter(|s| s != "needs-human")
             .unwrap_or_else(|| "queued".into());
+    }
+    if crate::queue::wants_design(&events, fleet, n).is_some() {
+        to = "queued".into();
     }
     emit(
         &ctx.state,

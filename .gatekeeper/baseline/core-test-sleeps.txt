@@ -7,11 +7,8 @@ crates/cli/tests/board_tui.rs: Instant::now( #1
 crates/cli/tests/chat_tab.rs: SystemTime::now( #1
 crates/cli/tests/chat_tab.rs: SystemTime::now( #2
 crates/cli/tests/chat_tab.rs: SystemTime::now( #3
-crates/cli/tests/chat_tab.rs: SystemTime::now( #4
 crates/cli/tests/chat_tab.rs: thread::sleep( #1
 crates/cli/tests/chat_tab.rs: thread::sleep( #2
-crates/cli/tests/chat_tab.rs: thread::sleep( #3
-crates/cli/tests/chat_tab.rs: thread::sleep( #4
 crates/cli/tests/clean_settled.rs: Instant::now( #1
 crates/cli/tests/clone_heal.rs: SystemTime::now( #1
 crates/cli/tests/common/fake_shed.rs: thread::sleep( #1
@@ -23,10 +20,10 @@ crates/cli/tests/common/mod.rs: thread::sleep( #2
 crates/cli/tests/config_card.rs: Instant::now( #1
 crates/cli/tests/config_card.rs: Instant::now( #2
 crates/cli/tests/config_card.rs: Instant::now( #3
-crates/cli/tests/drive.rs: Instant::now( #1
-crates/cli/tests/drive.rs: Instant::now( #2
-crates/cli/tests/drive.rs: SystemTime::now( #1
 crates/cli/tests/drive.rs: thread::sleep( #1
+crates/cli/tests/drive/board_drive.rs: Instant::now( #1
+crates/cli/tests/drive/board_drive.rs: Instant::now( #2
+crates/cli/tests/drive/board_drive.rs: SystemTime::now( #1
 crates/cli/tests/drive_kicks.rs: Instant::now( #1
 crates/cli/tests/drive_kicks.rs: Instant::now( #2
 crates/cli/tests/drive_kicks.rs: thread::sleep( #1
@@ -97,7 +94,6 @@ crates/cli/tests/host_deadline.rs: Instant::now( #3
 crates/cli/tests/host_deadline.rs: thread::sleep( #1
 crates/cli/tests/host_deadline.rs: thread::sleep( #2
 crates/cli/tests/host_deadline.rs: thread::sleep( #3
-crates/cli/tests/host_history.rs: thread::sleep( #1
 crates/cli/tests/host_offline.rs: Instant::now( #1
 crates/cli/tests/hung_read.rs: Instant::now( #1
 crates/cli/tests/hung_read.rs: Instant::now( #2

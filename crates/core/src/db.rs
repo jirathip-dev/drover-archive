@@ -159,19 +159,40 @@ fn with<T>(state: &Path, create: bool, empty: T, f: impl FnOnce(&mut Connection)
     r
 }
 
+/// `[limits]`' state.db keys: the busy timeout, the retry pause and the pulse window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct Tuning {
+    #[serde(rename = "db_busy_secs")]
+    pub busy_secs: u64,
+    #[serde(rename = "db_retry_millis")]
+    pub retry_millis: u64,
+    pub pulse_days: u64,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Tuning {
+            busy_secs: 60,
+            retry_millis: 10,
+            pulse_days: 7,
+        }
+    }
+}
+
 static TUNED: std::sync::Mutex<std::collections::BTreeMap<PathBuf, (u64, u64)>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// `state`'s database opens under `l`'s `db_busy_secs` and `db_retry_millis` (the defaults until a config tunes it).
 pub fn tune(state: &Path, l: &crate::config::Limits) {
     let mut t = TUNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    t.insert(state.to_path_buf(), (l.db_busy_secs, l.db_retry_millis));
+    t.insert(state.to_path_buf(), (l.db.busy_secs, l.db.retry_millis));
 }
 
 fn tuned(state: &Path) -> (u64, u64) {
     let t = TUNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let l = crate::config::Limits::fallback();
-    t.get(state).copied().unwrap_or((l.db_busy_secs, l.db_retry_millis))
+    t.get(state).copied().unwrap_or((l.db.busy_secs, l.db.retry_millis))
 }
 
 fn open(state: &Path) -> Result<Connection> {
@@ -696,20 +717,27 @@ pub fn asks(state: &Path, fleet: Option<&str>, all: bool) -> Result<Vec<(Event, 
     })
 }
 
-const HEARTBEAT_SECS: u64 = 2 * 86_400;
 const HOT_SECS: u64 = 86_400;
 
-pub fn compact(state: &Path, now: u64) -> Result<(usize, usize)> {
+/// Drops the pulses older than `pulse_secs` (lane states to the archive, the rest deleted), archives the done issues' events a day on, then vacuums.
+pub fn compact(state: &Path, now: u64, pulse_secs: u64) -> Result<(usize, usize)> {
     let dir = state.with_file_name("archive");
     std::fs::create_dir_all(&dir)?;
-    let done = "(fleet, issue) IN (SELECT fleet, issue FROM states WHERE done > 0 \
-        EXCEPT SELECT fleet, issue FROM events WHERE issue IS NOT NULL AND ts >= ?1)";
+    let old_pulse = now.saturating_sub(pulse_secs);
+    let done = format!(
+        "(fleet, issue) IN (SELECT fleet, issue FROM states WHERE done > 0 \
+        EXCEPT SELECT fleet, issue FROM events WHERE issue IS NOT NULL AND ts >= ?1) \
+        OR (type = 'lane-state' AND ts < {old_pulse})"
+    );
     let n = with(state, true, (0, 0), |c| {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let q = "DELETE FROM events WHERE type IN ('drive-pass', 'driven', 'kick', 'kick-in-flight', 'conflict-predicted', 'pass-slow') AND ts < ?1";
-        let gone = tx.execute(q, [now.saturating_sub(HEARTBEAT_SECS)])?;
+        let q = format!(
+            "DELETE FROM events WHERE type IN ({}, 'kick-in-flight') AND type != 'lane-state' AND ts < ?1",
+            view::sql_list(&view::PULSES)
+        );
+        let gone = tx.execute(&q, [old_pulse])?;
         let cut = now.saturating_sub(HOT_SECS);
-        let old = rows(&tx, done, cut)?;
+        let old = rows(&tx, &done, cut)?;
         let mut months = std::collections::BTreeMap::<String, String>::new();
         for e in &old {
             let m = crate::lesson::ymd(e.ts / 86_400)[..7].to_string();
@@ -777,12 +805,13 @@ pub fn append(state: &Path, ev: &Event) -> Result<()> {
 }
 
 /// The hidden `archive-events`: rebuild the tables (`rebuild`), else archive old events and heartbeats; says which in `out`.
-pub fn archive_events(state: &Path, now: u64, rebuild: bool, out: &mut dyn std::io::Write) -> Result<()> {
+pub fn archive_events(ctx: &crate::Ctx, rebuild: bool, out: &mut dyn std::io::Write) -> Result<()> {
     if rebuild {
-        self::rebuild(state)?;
+        self::rebuild(&ctx.state)?;
         return Ok(writeln!(out, "rebuilt the issue, lane and ask tables")?);
     }
-    let (gone, moved) = compact(state, now)?;
+    let keep = crate::config::Config::load(&ctx.config)?.limits.db.pulse_days;
+    let (gone, moved) = compact(&ctx.state, ctx.now, keep.saturating_mul(86_400))?;
     Ok(writeln!(out, "{gone} heartbeats deleted, {moved} events archived")?)
 }
 

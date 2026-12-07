@@ -147,28 +147,26 @@ fn a_proposal_reaches_a_thread_open_on_the_phone_live() {
     let c = setup("cfg-live");
     let (addr, _sh) = serve(&c);
     let mut s = TcpStream::connect(addr).unwrap();
-    s.write_all(format!("GET /live?tab=chat&thread=t1 HTTP/1.1\r\nHost: {addr}\r\n\r\n").as_bytes())
+    s.write_all(format!("GET /screens/threads/t1/stream HTTP/1.1\r\nHost: {addr}\r\n\r\n").as_bytes())
         .unwrap();
     s.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
-    let chat = |got: &str| {
-        let parts = got.split("event: chat\ndata: ").skip(1);
-        parts
-            .filter_map(|l| serde_json::from_str::<Value>(l.lines().next()?).ok())
-            .last()
-    };
+    let (t0, mut got) = (Instant::now(), String::new());
+    while !got.contains("\ndata: ") && t0.elapsed() < Duration::from_secs(5) {
+        got += &drain(&mut s, 250);
+    }
+    assert!(
+        got.starts_with("HTTP/1.1 200 OK") && got.contains("\ndata: ") && !got.contains("config proposal c1"),
+        "{got}"
+    );
     propose(&c);
     msgs(&c, T + 100, 0..40);
-    let (t0, mut got, mut n) = (Instant::now(), String::new(), 40);
-    while chat(&got).is_none() && t0.elapsed() < Duration::from_secs(5) {
+    while !got.contains("config proposal c1") && t0.elapsed() < Duration::from_secs(10) {
         got += &drain(&mut s, 250);
-        if chat(&got).is_none() {
-            msgs(&c, T + 100, n..n + 1);
-            n += 1;
-        }
     }
-    assert!(got.starts_with("HTTP/1.1 200 OK"), "{got}");
-    let j = chat(&got).unwrap_or_else(|| panic!("no chat data within 5 s: {got}"));
-    assert_eq!(j["threads"], json!([]), "the push carries the rows, not each thread");
+    assert!(
+        got.contains("config proposal c1"),
+        "no card within 10 s of the open: {got}"
+    );
     let mut o = TcpStream::connect(addr).unwrap();
     o.write_all(format!("GET /api/v1/chat?thread=t1 HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n").as_bytes())
         .unwrap();
@@ -183,9 +181,9 @@ fn a_proposal_reaches_a_thread_open_on_the_phone_live() {
         (Some("config"), Some("c1"), &json!(true)),
         "first, past the window: {t}"
     );
-    assert_eq!(msgs.last().unwrap()["text"], format!("m{}", n - 1), "{t}");
+    assert_eq!(msgs.last().unwrap()["text"], "m39", "{t}");
     assert_eq!(t["waiting"], json!(["c1"]), "{t}");
-    let repo = j["repos"]
+    let repo = opened["repos"]
         .as_array()
         .unwrap()
         .iter()

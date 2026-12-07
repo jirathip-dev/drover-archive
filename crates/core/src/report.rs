@@ -1,39 +1,12 @@
-use crate::config::Config;
-use crate::events::{emit, Event, Json};
+use crate::events::Json;
 use crate::Ctx;
 use anyhow::{ensure, Result};
-use base64::{engine::general_purpose::STANDARD, Engine};
-use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use serde_json::Value;
 use std::io::Write;
 use std::path::PathBuf;
 
 fn root(ctx: &Ctx) -> PathBuf {
     ctx.state.parent().unwrap_or(&ctx.state).join("reports")
-}
-
-/// Keep the posted bundle from `device` (`html`, `styles` and `ctx` JSON, `note`, `png` base64); the reply names its path.
-pub fn save(ctx: &Ctx, cfg: &Config, f: &BTreeMap<String, String>, device: &str) -> Result<String> {
-    let g = |k: &str| f.get(k).map_or("", String::as_str);
-    let png = STANDARD.decode(g("png").trim_start_matches("data:image/png;base64,"))?;
-    ensure!(png.starts_with(b"\x89PNG\r\n\x1a\n"), "the screenshot is not a PNG");
-    let note: String = g("note").lines().next().unwrap_or_default().chars().take(200).collect();
-    let parse = |k: &str| serde_json::from_str::<Value>(g(k)).unwrap_or(Value::Null);
-    std::fs::create_dir_all(root(ctx))?;
-    let id = (1..100)
-        .map(|n| format!("{}-{n}", ctx.now))
-        .find(|id| std::fs::create_dir(root(ctx).join(id)).is_ok());
-    let id = id.ok_or_else(|| anyhow::anyhow!("cannot make a report folder in {}", root(ctx).display()))?;
-    let at = root(ctx).join(&id);
-    let b = json!({"id": id, "ts": ctx.now, "device": device, "build": crate::VERSION, "note": note, "png": "shot.png",
-        "html": &g("html")[..g("html").floor_char_boundary(8192)], "styles": parse("styles"), "context": parse("ctx")});
-    std::fs::write(at.join("shot.png"), png)?;
-    std::fs::write(at.join("bundle.json"), serde_json::to_string_pretty(&b)? + "\n")?;
-    let path = at.join("bundle.json").display().to_string();
-    let fleet = cfg.fleet.keys().next().map_or("", String::as_str);
-    let d = json!({"id": id, "path": path, "device": device, "note": note, "reason": format!("{note} → {path}")});
-    emit(&ctx.state, cfg, Event::new(ctx.now, fleet, None, "report", d))?;
-    Ok(format!("report {id} sent: {path}"))
 }
 
 /// `drover report [ID]`: each report's id, note and bundle path, newest first; with an id, its bundle.

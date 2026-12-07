@@ -172,20 +172,92 @@ fn an_issue_closed_on_github_clears_the_wait_with_one_read_a_pass() {
     no_card(&c);
 }
 
+const TAGS: &str = "git ls-remote --tags";
+
+fn tags(names: &[&str]) -> String {
+    let sha = "a".repeat(40);
+    let refs = names
+        .iter()
+        .map(|n| format!("{sha}\trefs/tags/{n}\n{sha}\trefs/tags/{n}^{{}}\n"));
+    refs.collect()
+}
+
+fn no_gh(r: &Fake) {
+    assert!(!r.called("gh release"), "a tag read needs no gh");
+}
+
 #[test]
-fn a_release_tag_present_clears_the_wait() {
-    let (c, sh) = lane("wait-release");
-    let on = "release:jirathip-dev/gatekeeper@v0.9.1";
+fn a_v_tag_with_no_release_object_clears_a_release_wait() {
+    let (c, sh) = lane("wait-release-v");
+    let on = "release:jirathip-dev/farrier@0.1.0";
     wait(&c, &fake(&[]), on);
-    let missing = fake(&[]);
-    drive(&c, &missing);
-    assert!(missing.called("gh release view v0.9.1 -R jirathip-dev/gatekeeper"));
+    let early = tags(&["v0.0.9", "0.1.0-rc1", "v0.1.0-rc1", "10.1.0", "v10.1.0"]);
+    let before = fake(&[(TAGS, &early)]);
+    drive(&c, &before);
+    assert!(before.called(TAGS), "{:?}", sh.methods());
+    no_gh(&before);
     assert_eq!(told(&sh, on), 0);
-    let out = r#"{"tagName":"v0.9.1"}"#;
-    let released = fake(&[("gh release view v0.9.1 -R jirathip-dev/gatekeeper --json tagName", out)]);
-    drive(&at(&c, 60), &released);
+    let shipped = fake(&[(TAGS, &tags(&["v0.0.9", "v0.1.0"]))]);
+    let out = drive(&at(&c, 60), &shipped);
+    no_gh(&shipped);
+    assert!(out.contains(&format!("sendmeter #12 wait cleared: {on}")), "{out}");
     assert_eq!(told(&sh, on), 1, "{:?}", sh.methods());
     assert_eq!(kinds(&c, "wait-cleared")[0].str("on"), Some(on));
+    assert!(kinds(&c, "wait-check-failed").is_empty());
+    no_card(&c);
+}
+
+#[test]
+fn a_release_wait_clears_on_the_tag_with_or_without_its_v() {
+    let cases = [("v0.1.0", "0.1.0"), ("0.1.0", "0.1.0"), ("v0.9.1", "v0.9.1")];
+    for (i, (version, tag)) in cases.into_iter().enumerate() {
+        let (c, sh) = lane(&format!("wait-release-{i}"));
+        let on = format!("release:jirathip-dev/gatekeeper@{version}");
+        wait(&c, &fake(&[]), &on);
+        let r = fake(&[(TAGS, &tags(&[tag]))]);
+        drive(&c, &r);
+        no_gh(&r);
+        assert_eq!(told(&sh, &on), 1, "{on} on tag {tag}: {:?}", sh.methods());
+        assert_eq!(kinds(&c, "wait-cleared").len(), 1);
+    }
+}
+
+#[test]
+fn a_missing_tag_does_not_clear_a_release_wait() {
+    let (c, sh) = lane("wait-release-missing");
+    let on = "release:jirathip-dev/farrier@0.1.1";
+    wait(&c, &fake(&[]), on);
+    let r = fake(&[(TAGS, &tags(&["v0.1.0", "0.1.1-rc1", "10.1.1"]))]);
+    drive(&c, &r);
+    drive(&at(&c, 600), &r);
+    assert!(r.called(TAGS));
+    assert_eq!(told(&sh, on), 0);
+    assert!(kinds(&c, "wait-cleared").is_empty());
+    assert!(kinds(&c, "wait-check-failed").is_empty());
+    no_card(&c);
+}
+
+#[test]
+fn a_failed_tag_lookup_is_logged_once_per_target() {
+    let (c, sh) = lane("wait-release-failed");
+    let on = "release:jirathip-dev/farrier@0.1.0";
+    wait(&c, &fake(&[]), on);
+    let down = fake(&[]).once_err(TAGS, 128, "fatal: unable to access");
+    let out = drive(&c, &down);
+    assert!(down.called(TAGS));
+    assert!(out.contains(&format!("sendmeter #12 wait check failed: {on}")), "{out}");
+    let again = fake(&[]).once_err(TAGS, 128, "fatal: unable to access");
+    let out = drive(&at(&c, 60), &again);
+    assert!(again.called(TAGS));
+    assert!(!out.contains("wait check failed"), "{out}");
+    let failed = kinds(&c, "wait-check-failed");
+    assert_eq!(failed.len(), 1, "once per target");
+    assert_eq!(failed[0].str("on"), Some(on));
+    assert!(
+        failed[0].str("error").unwrap().contains("unable to access"),
+        "{failed:?}"
+    );
+    assert_eq!(told(&sh, on), 0);
     no_card(&c);
 }
 

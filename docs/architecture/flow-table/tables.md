@@ -113,7 +113,7 @@ files; it fails when it does not.
 | `ask-open` | | | | | open | wait | owner | `ask_waiting_minutes` | remind | owner | |
 | `decided` | | | | | answered | deliver | drive | `act_minutes` | | | |
 | `recorded-here` | | | | PASS, FAIL | none | reconcile | drive | `act_minutes` | | orch | |
-| `refused` | | | | refused | none | tell-check | lane | `stall_minutes` | respawn-check | | |
+| `refused` | | | | refused | none | record | drive | `stall_minutes` | | | |
 | `host-offline` | | offline | | none | none | wait | drive | `host_offline_minutes` · host heard | move | | |
 | `start` | none | up, loaded, draining | | none | none | spawn-check | drive | `act_minutes` | | | |
 | `reviewing` | running | up, loaded, draining | | none | none | wait | lane | `check_quiet_minutes` · heard | respawn-check | | |

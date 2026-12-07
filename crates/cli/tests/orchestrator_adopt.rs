@@ -33,13 +33,16 @@ fn acp() -> Fake {
 fn say(c: &drover::Ctx, r: &dyn drover::runner::Runner, text: &str) -> String {
     let s = Server::new(c, r, Some(ADDR.into()));
     let cookie = pair(&s, c, "Mozilla/5.0 (iPhone)", T);
-    let body = format!("op=say&t=t1&text={text}");
+    let values = serde_json::json!({"thread": "t1", "text": text});
+    let body = serde_json::json!({"screen": "threads/t1", "block": "", "action": "thread-say", "values": values});
+    let body = body.to_string();
     let req = format!(
-        "POST /thread HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}Content-Length: {}\r\n\r\n{body}",
+        "POST /action HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}Content-Length: {}\r\n\r\n{body}",
         body.len()
     );
     let res = String::from_utf8_lossy(&s.respond(&req, T)).into_owned();
-    assert!(res.ends_with("\r\n\r\nsent\n"), "{res}");
+    let v: serde_json::Value = serde_json::from_str(res.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(v["toast"], "sent", "{res}");
     drover::events::jsonl(&c.state).unwrap()
 }
 

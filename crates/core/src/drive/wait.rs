@@ -1,4 +1,4 @@
-use crate::config::Config;
+use crate::config::{Config, ForgeKind};
 use crate::events::{append, Event, IssueState, Json, States};
 use crate::runner::Runner;
 use crate::Ctx;
@@ -30,7 +30,37 @@ pub fn target(on: &str) -> Result<()> {
     )
 }
 
-fn cleared(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, st): (&str, &States), t: &Event, pr: &Value) -> bool {
+fn tagged(cfg: &Config, r: &dyn Runner, repo: &str, version: &str) -> Result<bool, String> {
+    let own = cfg.fleet.values().find(|f| f.repo == repo);
+    let url = match own {
+        Some(f) if f.forge == ForgeKind::Local => f.forge_origin(false),
+        _ => Some(format!("https://github.com/{repo}.git")),
+    };
+    let url = url.ok_or_else(|| format!("{repo}: no forge folder to read its tags from"))?;
+    let o = r
+        .run("git", &crate::runner::argv(&["ls-remote", "--tags", &url]))
+        .map_err(|e| format!("git ls-remote {url}: {e}"))?;
+    if o.code != 0 {
+        let why = o.stderr.lines().next().unwrap_or_default();
+        return Err(format!("git ls-remote {url}: exit {}: {why}", o.code));
+    }
+    let bare = |t: &str| t.strip_prefix('v').unwrap_or(t).to_string();
+    let want = bare(version);
+    let names = o
+        .stdout
+        .lines()
+        .filter_map(|l| l.split_once('\t')?.1.strip_prefix("refs/tags/"));
+    Ok(names.map(|t| t.trim_end_matches("^{}")).any(|t| bare(t) == want))
+}
+
+fn cleared(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    (fleet, st): (&str, &States),
+    t: &Event,
+    pr: &Value,
+) -> Result<bool, String> {
     let on = t.str("on").unwrap_or_default();
     if on == "ci" {
         let moved = t
@@ -41,26 +71,25 @@ fn cleared(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, st): (&str, &States)
         let ran = runs
             .map(|c| c.at("status").as_str())
             .any(|s| matches!(s, Some("IN_PROGRESS" | "COMPLETED")));
-        return moved || ran;
+        return Ok(moved || ran);
     }
-    if let Some((repo, tag)) = on.strip_prefix("release:").and_then(|x| x.split_once('@')) {
-        let v = crate::forge::for_repo(r, repo).release(tag);
-        return v.is_ok_and(|v| v.at("tagName") == tag);
+    if let Some((repo, version)) = on.strip_prefix("release:").and_then(|x| x.split_once('@')) {
+        return tagged(cfg, r, repo, version);
     }
     let Some((at, Ok(n))) = on.rsplit_once('#').map(|(a, n)| (a, n.parse::<u64>())) else {
-        return false;
+        return Ok(false);
     };
     let at = if at.is_empty() { fleet } else { at };
     let done = |s: &IssueState| matches!(s.state.as_str(), "merged" | "closed");
     if st.get(&(at.to_string(), n)).is_some_and(done) {
-        return true;
+        return Ok(true);
     }
     let t = cfg
         .fleet
         .get(at)
         .map_or_else(|| crate::tracker::for_repo(r, at), |f| f.tracker(ctx, r));
     let v = t.view(&n.to_string(), "state");
-    v.is_ok_and(|v| v.at("state") == "CLOSED")
+    Ok(v.is_ok_and(|v| v.at("state") == "CLOSED"))
 }
 
 pub(super) fn check(
@@ -78,15 +107,41 @@ pub(super) fn check(
     } else {
         on.into()
     };
-    if !*seen
-        .entry(key)
-        .or_insert_with(|| cleared(ctx, cfg, r, (&s.fleet, st), t, pr))
-    {
-        return Ok(());
+    if let Some(&hit) = seen.get(&key) {
+        if !hit {
+            return Ok(());
+        }
+    } else {
+        let hit = cleared(ctx, cfg, r, (&s.fleet, st), t, pr);
+        seen.insert(key, hit == Ok(true));
+        match hit {
+            Ok(true) => {}
+            Ok(false) => return Ok(()),
+            Err(error) => return failed(ctx, out, events, (s, lane, on), &error),
+        }
     }
     let sent = super::tell(ctx, r, events, lane, &format!("continue: {on} cleared")).unwrap_or(false);
     writeln!(out, "{} #{} wait cleared: {on}", s.fleet, s.issue)?;
     let d = json!({"agent": lane, "on": on, "sent": sent});
     let e = Event::new(ctx.now, &s.fleet, Some(s.issue), "wait-cleared", d).passive();
+    append(&ctx.state, &e)
+}
+
+fn failed(
+    ctx: &Ctx,
+    out: &mut dyn Write,
+    events: &[Event],
+    (s, lane, on): (&IssueState, &str, &str),
+    error: &str,
+) -> Result<()> {
+    let logged = events.iter().any(|e| {
+        e.kind == "wait-check-failed" && e.issue == Some(s.issue) && e.fleet == s.fleet && e.str("on") == Some(on)
+    });
+    if logged {
+        return Ok(());
+    }
+    writeln!(out, "{} #{} wait check failed: {on}: {error}", s.fleet, s.issue)?;
+    let d = json!({"agent": lane, "on": on, "error": error});
+    let e = Event::new(ctx.now, &s.fleet, Some(s.issue), "wait-check-failed", d).passive();
     append(&ctx.state, &e)
 }
