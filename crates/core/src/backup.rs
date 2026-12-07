@@ -19,6 +19,8 @@ pub(crate) const SNAPSHOT_SECS: u64 = 26 * 3600;
 const MAC: bool = cfg!(target_os = "macos");
 const HOUR: u64 = 3600;
 const SSEC_VAR: &str = "DROVER_BACKUP_SSE_C_KEY";
+const AGE_PQ: (u32, u32, u32) = (1, 3, 0);
+const INSTALL_AGE: &str = "brew install age (v1.3.0 or later: github.com/FiloSottile/age/releases)";
 const INSTALL_LITESTREAM: &str =
     "brew install litestream (v0.5.19 or later: github.com/benbjohnson/litestream/releases)";
 
@@ -146,16 +148,24 @@ fn write_yml(ctx: &Ctx, b: &Backup) -> Result<bool> {
     Ok(true)
 }
 
-/// `litestream <args>` with the keys in its environment only (on stdin to the shell that execs it); output to `log` when given, scrubbed of the keys.
-pub fn litestream(r: &dyn Runner, k: &Keys, args: &[&str], log: Option<&Path>, limit: Duration) -> Result<Out> {
+/// `litestream <args>` with the keys in its environment only (on stdin to the shell that execs it); with `held`, output to its log and litestream's pid to its pid file; scrubbed of the keys.
+pub fn litestream(
+    r: &dyn Runner,
+    k: &Keys,
+    args: &[&str],
+    held: Option<(&Path, &Path)>,
+    limit: Duration,
+) -> Result<Out> {
     let start = "eval \"$(cat)\" || exit 1\nunset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN\n";
-    let run = if log.is_some() {
-        "log=\"$1\"; shift; exec litestream \"$@\" >> \"$log\" 2>&1 < /dev/null"
+    let run = if held.is_some() {
+        "log=\"$1\"; pid=\"$2\"; shift 2; echo $$ > \"$pid\"; exec litestream \"$@\" >> \"$log\" 2>&1 < /dev/null"
     } else {
         "exec litestream \"$@\""
     };
     let mut a = argv(&["-c", &format!("{start}{run}"), "sh"]);
-    a.extend(log.map(|l| l.to_string_lossy().into_owned()));
+    if let Some((log, pid)) = held {
+        a.extend([log, pid].map(|p| p.to_string_lossy().into_owned()));
+    }
     a.extend(argv(args));
     let o = r.run_for("sh", &a, &k.env(), limit)?;
     let hide = k.hide();
@@ -185,6 +195,22 @@ fn job_files(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Vec<(PathBuf, String)> 
 /// `<state dir>/backup.log`: the stream job's and litestream's output.
 pub fn log(ctx: &Ctx) -> PathBuf {
     ctx.state.with_file_name("backup.log")
+}
+
+/// `<state dir>/backup.pid`: the pid of the `litestream replicate` the stream job started last.
+pub fn pid_path(ctx: &Ctx) -> PathBuf {
+    ctx.state.with_file_name("backup.pid")
+}
+
+fn stop_held(r: &dyn Runner, pid_file: &Path, yml: &str) {
+    let held = std::fs::read_to_string(pid_file).ok();
+    if let Some(pid) = held.as_deref().map(str::trim).filter(|p| p.parse::<u32>().is_ok()) {
+        let mine = format!("litestream replicate -config {yml}");
+        if ok(r, "ps", &["-p", pid, "-o", "command="]).is_ok_and(|c| c.contains(&mine)) {
+            r.run("kill", &argv(&[pid])).ok();
+        }
+    }
+    std::fs::remove_file(pid_file).ok();
 }
 
 fn install(ctx: &Ctx, cfg: &Config, b: &Backup, r: &dyn Runner, out: &mut dyn Write, load: bool) -> Result<i32> {
@@ -245,7 +271,7 @@ fn install(ctx: &Ctx, cfg: &Config, b: &Backup, r: &dyn Runner, out: &mut dyn Wr
 
 fn stream(ctx: &Ctx, b: &Backup, r: &dyn Runner, out: &mut dyn Write, runs: Option<u32>) -> Result<i32> {
     let (yml, db) = (yml_path(ctx), crate::db::file(&ctx.state));
-    let (yml_s, db_s, log) = (yml.to_string_lossy(), db.to_string_lossy(), log(ctx));
+    let (yml_s, db_s, log, pid) = (yml.to_string_lossy(), db.to_string_lossy(), log(ctx), pid_path(ctx));
     std::fs::create_dir_all(log.parent().unwrap_or(&log))?;
     let (mut wait, mut n) = (5, 0);
     while runs.is_none_or(|m| n < m) {
@@ -253,10 +279,9 @@ fn stream(ctx: &Ctx, b: &Backup, r: &dyn Runner, out: &mut dyn Write, runs: Opti
         let t0 = crate::clock::instant();
         let ran = keys(ctx, b).and_then(|k| {
             write_yml(ctx, b)?;
-            let old = format!("litestream replicate -config {yml_s}");
-            r.run("pkill", &argv(&["-f", &old])).ok();
+            stop_held(r, &pid, &yml_s);
             let args = ["replicate", "-config", &yml_s];
-            litestream(r, &k, &args, Some(&log), Duration::from_hours(720))
+            litestream(r, &k, &args, Some((&log, &pid)), Duration::from_hours(720))
         });
         let line = match ran {
             Ok(o) => format!("litestream exited {}", o.code),
@@ -291,7 +316,7 @@ fn wrote(ctx: &Ctx) -> Option<u64> {
 }
 
 fn uploaded(r: &dyn Runner, b: &Backup, k: &Keys) -> Result<Option<u64>> {
-    Ok(bucket(r, b, k).page("stream/")?.iter().map(|o| o.at).max())
+    Ok(bucket(r, b, k).list("stream/")?.iter().map(|o| o.at).max())
 }
 
 /// The backup's health: what is stale (empty when nothing), and why the stream is unknown when R2 did not answer.
@@ -464,10 +489,18 @@ pub fn doctor(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Vec<String> {
             o.trim()
         ),
     });
-    rows.push(if ok(r, "age", &["--version"]).is_ok() {
-        "✓ age — on PATH".into()
-    } else {
-        "✗ age — missing → brew install age".into()
+    let pq = b.age_recipient.starts_with("age1pq1");
+    let want = if pq { AGE_PQ } else { (0, 0, 0) };
+    rows.push(match ok(r, "age", &["--version"]).ok().map(|o| (version(&o), o)) {
+        None => format!("✗ age — missing → {INSTALL_AGE}"),
+        Some((Some(v), _)) if v >= want => format!("✓ age — v{}.{}.{}", v.0, v.1, v.2),
+        Some((_, o)) => format!(
+            "✗ age — {} is older than v{}.{}.{}, which the post-quantum age_recipient needs → {INSTALL_AGE}",
+            o.trim(),
+            AGE_PQ.0,
+            AGE_PQ.1,
+            AGE_PQ.2
+        ),
     });
     let events = working(&ctx.state).unwrap_or_default();
     let h = health(ctx, b, r, &events);

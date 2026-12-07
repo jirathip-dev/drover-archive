@@ -1102,7 +1102,12 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
             "REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner runs `drover timer install` (#461)".into(),
         );
     }
-    if !orchestrator && !lane.is_empty() && r.first() == Some(&"backup") && r.get(1).is_some_and(|w| *w != "status") {
+    if !orchestrator
+        && !lane.is_empty()
+        && r.first() == Some(&"backup")
+        && r.get(1).is_some_and(|w| !["status", "help"].contains(w))
+        && !r.iter().any(|w| ["--help", "-h"].contains(w))
+    {
         return Some(
             "REFUSED ORCHESTRATOR_ONLY: only an orchestrator or the owner runs `drover backup` (other than `status`)"
                 .into(),
