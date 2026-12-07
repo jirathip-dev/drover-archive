@@ -5,6 +5,7 @@ frozen = [
     "docs/lanes.md",
     "docs/hosts.md",
     "docs/config.md",
+    "crates/server/src/core_uses.rs",
 ]
 generated = [
     "assets/types/api.d.ts",
@@ -87,6 +88,12 @@ glob = "*.md"
 [comments]
 policy = "strict"
 except = ["assets/types/**", "web/dist/**"]
+
+[[ban]]
+pattern = "drover_core"
+paths = ["crates/server/src/**"]
+except = ["crates/server/src/core_uses.rs"]
+reason = "#1645: the page's server reaches drover through the API; core_uses.rs lists what is left and only shrinks"
 
 [[ban]]
 pattern = "ctx.now >="

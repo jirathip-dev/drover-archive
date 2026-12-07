@@ -31,8 +31,8 @@
   survey, no extra SSH). Rows past 24 h are dropped when it is rewritten (at most hourly), and it stays under
   about 180 KB a host. Each card row carries its 24 h series for a sparkline. Downsampling keeps the worst row of each bucket (the max; free space the
   min), so a peak is never hidden.
-- Watched sampling (#352): only while a `/live?tab=host` stream is open (it stamps `<state dir>/host-watch.at`;
-  seen in the last 2 min) does the main host's row also carry `procs`: the MB `ps` sees
+- Watched sampling (#352): only while `<state dir>/host-watch.at` was stamped in the last 2 min (its writer, `/live?tab=host`,
+  went with #1658, so nothing stamps it now) does the main host's row also carry `procs`: the MB `ps` sees
   in five fixed groups (lanes, CI/Colima, browsers, drover, other), never per PID. With nobody watching the fast
   step never walks the process table. The file is also capped at 1,600 rows a host on rewrite.
 - Each lane row shows its host name.

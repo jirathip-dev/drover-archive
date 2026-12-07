@@ -2,12 +2,15 @@ mod common;
 use common::fake_shed::Cli;
 use common::*;
 use drover::serve::Server;
+use serde_json::json;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
 const ADDR: &str = "127.0.0.1:7777";
 const TIMEOUT: &str = "timed out waiting for agent startup";
+const ANSWER: &str =
+    r#"{"screen":"thread-t1","block":"q1","action":"answer","values":{"fleet":"sendmeter","choice":"2"}}"#;
 fn setup(name: &str, b: &FakeShed) -> drover::Ctx {
     let cfg = format!(
         "{CONFIG}\n[fleet.sendmeter.role.orchestrator]\nharness = \"claude\"\nmodel = \"opus\"\n\n\
@@ -76,13 +79,7 @@ fn a_blocked_orchestrator_start_holds_no_request() {
 
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        drop(tx.send(call(
-            addr,
-            "POST",
-            "/thread",
-            &a,
-            "op=answer&fleet=sendmeter&id=q1&choice=2",
-        )));
+        drop(tx.send(call(addr, "POST", "/action", &a, ANSWER)));
     });
     let t = Instant::now();
     while !began() && t.elapsed() < Duration::from_secs(5) {
@@ -93,7 +90,8 @@ fn a_blocked_orchestrator_start_holds_no_request() {
     let (ms, res) = call(addr, "GET", "/", "", "");
     assert!(res.starts_with("HTTP/1.1 200"), "GET / during the start: {res:.300}");
     assert_time!(ms < 1000, "GET / took {ms} ms during the start");
-    let (ms, res) = call(addr, "POST", "/thread", &b, "op=say&t=t1&text=hi");
+    let say = json!({"screen": "thread-t1", "block": "say", "action": "thread-say", "values": {"thread": "t1", "text": "hi"}});
+    let (ms, res) = call(addr, "POST", "/action", &b, &say.to_string());
     assert!(
         res.starts_with("HTTP/1.1 200"),
         "device B's send during the start: {res:.300}"
@@ -130,14 +128,14 @@ fn a_failed_background_start_shows_in_the_thread_its_message_kept() {
     let r = sh.on(&cli);
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", 1_000_000);
-    let body = "op=answer&fleet=sendmeter&id=q1&choice=2";
+    let body = ANSWER;
     let req = format!(
-        "POST /thread HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}Content-Length: {}\r\n\r\n{body}",
+        "POST /action HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}Content-Length: {}\r\n\r\n{body}",
         body.len()
     );
     let res = String::from_utf8_lossy(&s.respond(&req, 1_000_000)).into_owned();
     assert!(
-        res.starts_with("HTTP/1.1 200") && res.ends_with("answered q1\n"),
+        res.starts_with("HTTP/1.1 200") && res.contains(r#""toast":"answered q1""#),
         "{res}"
     );
     let log = drover::events::jsonl(&c.state).unwrap();

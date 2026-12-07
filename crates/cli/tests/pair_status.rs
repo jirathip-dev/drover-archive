@@ -49,11 +49,11 @@ fn parity_r3_a_database_error_is_503_never_401_and_each_refusal_logs_one_line() 
     let cookie = pair(&s, &c, IPHONE, T);
     let token = cookie.trim().strip_prefix("Cookie: hd=").unwrap().to_string();
     let hash = devices::load(&c)[0].hash.clone();
-    let send = "POST /answer HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n";
-    assert!(req(&s, "GET", "/lane?agent=x", "", T).starts_with("HTTP/1.1 401 "));
-    assert!(req(&s, "GET", "/lane?agent=x", "Cookie: hd=feed\r\n", T).starts_with("HTTP/1.1 401 "));
+    let send = "POST /api/v1/menu HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n";
+    assert!(req(&s, "GET", "/api/v1/lane/x", "", T).starts_with("HTTP/1.1 401 "));
+    assert!(req(&s, "GET", "/api/v1/lane/x", "Cookie: hd=feed\r\n", T).starts_with("HTTP/1.1 401 "));
     let late = T + devices::YEAR + 1;
-    assert!(req(&s, "GET", "/lane?agent=x", &cookie, late).starts_with("HTTP/1.1 401 "));
+    assert!(req(&s, "GET", "/api/v1/lane/x", &cookie, late).starts_with("HTTP/1.1 401 "));
     let db = drover::db::file(&c.state);
     for x in ["", "-wal", "-shm"] {
         std::fs::remove_file(format!("{}{x}", db.display())).ok();
@@ -67,17 +67,16 @@ fn parity_r3_a_database_error_is_503_never_401_and_each_refusal_logs_one_line() 
         reply.starts_with("HTTP/1.1 503 ") && reply.contains("board busy"),
         "{reply}"
     );
-    for p in ["/lane?agent=x", "/pair/status", "/api/v1/lane/x", "/api/v1/needs"] {
+    for p in ["/pair/status", "/api/v1/lane/x", "/api/v1/needs"] {
         let res = req(&s, "GET", p, &cookie, T);
         assert!(res.starts_with("HTTP/1.1 503 "), "{p}: {res}");
     }
     let lines = logged(&c);
     let want = [
-        "401 GET /lane: no cookie",
-        "401 GET /lane: unknown token",
-        "401 GET /lane: expired",
-        "503 POST /answer: db error: is a directory",
-        "503 GET /lane: db error: is a directory",
+        "401 GET /api/v1/lane/x: no cookie",
+        "401 GET /api/v1/lane/x: unknown token",
+        "401 GET /api/v1/lane/x: expired",
+        "503 POST /api/v1/menu: db error: is a directory",
         "503 GET /pair/status: db error: is a directory",
         "503 GET /api/v1/lane/x: db error: is a directory",
         "503 GET /api/v1/needs: db error: is a directory",
@@ -88,9 +87,9 @@ fn parity_r3_a_database_error_is_503_never_401_and_each_refusal_logs_one_line() 
         assert!(l.ends_with(w) && [T, late].contains(&at), "{l} / {w}");
         assert!(!l.contains(&token) && !l.contains(&hash), "no token: {l}");
     }
-    assert_eq!(devices::denials(&c), (3, 5));
+    assert_eq!(devices::denials(&c), (3, 4));
     let (_, out) = run(&c, &Fake::default(), &["doctor"]);
-    assert!(out.contains("! board auth — 24 h: 3 × 401, 5 × 503 → see "), "{out}");
+    assert!(out.contains("! board auth — 24 h: 3 × 401, 4 × 503 → see "), "{out}");
     assert_eq!(
         devices::denials(&drover::Ctx {
             now: late + 86_400,

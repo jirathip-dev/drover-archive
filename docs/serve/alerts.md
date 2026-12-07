@@ -2,7 +2,7 @@
 
 `[⚙]`'s **enable alerts on this phone** shows only in the Home Screen app, to a paired device (iOS allows web push
 there alone). Tapping it asks for notification permission, subscribes with the server's VAPID
-public key and `POST /push/subscribe`s the subscription; that and `POST /push/unsubscribe` need the same Host/Origin check and a paired device (401
+public key and `POST /push/subscribe`s the subscription; that needs the same Host/Origin check and a paired device (401
 otherwise). Delivery goes Mac → Apple/Google push service → phone, outbound only; the page stays
 tailnet-only.
 

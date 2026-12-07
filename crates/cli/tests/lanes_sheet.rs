@@ -125,14 +125,14 @@ fn lane_card_shows_its_port() {
 fn sheet_transcript_is_the_masked_pane_tail() {
     let (c, r) = fixture("tail");
     let s = Server::new(&c, &r, Some(ADDR.into()));
-    assert!(req(&s, "GET", "/lane?agent=sendmeter-impl-12", "", "", T).starts_with("HTTP/1.1 401 "));
-    let evil = "GET /lane?agent=sendmeter-impl-12 HTTP/1.1\r\nHost: evil.example\r\n\r\n";
+    assert!(req(&s, "GET", "/api/v1/lane/sendmeter-impl-12", "", "", T).starts_with("HTTP/1.1 401 "));
+    let evil = "GET /api/v1/lane/sendmeter-impl-12 HTTP/1.1\r\nHost: evil.example\r\n\r\n";
     assert!(String::from_utf8_lossy(&s.respond(evil, T)).starts_with("HTTP/1.1 403 "));
     let cookie = paired(&s, &c);
     let origin = format!("Origin: https://evil.example\r\n{cookie}");
-    assert!(req(&s, "GET", "/lane?agent=sendmeter-impl-12", "", &origin, T).starts_with("HTTP/1.1 403 "));
+    assert!(req(&s, "GET", "/api/v1/lane/sendmeter-impl-12", "", &origin, T).starts_with("HTTP/1.1 403 "));
     assert!(!r.1.called("read", "sendmeter-impl-12"));
-    let res = req(&s, "GET", "/lane?agent=sendmeter-impl-12", "", &cookie, T);
+    let res = req(&s, "GET", "/api/v1/lane/sendmeter-impl-12", "", &cookie, T);
     assert!(
         res.starts_with("HTTP/1.1 200 OK") && res.contains("application/json"),
         "{res}"
@@ -156,7 +156,7 @@ fn sheet_transcript_is_the_masked_pane_tail() {
         (&json!("sendmeter-impl-12"), &json!(true)),
         "shed's text"
     );
-    assert!(req(&s, "GET", "/lane?agent=nobody", "", &cookie, T).starts_with("HTTP/1.1 404 "));
+    assert!(req(&s, "GET", "/api/v1/lane/nobody", "", &cookie, T).starts_with("HTTP/1.1 404 "));
 }
 
 #[test]
@@ -165,7 +165,7 @@ fn parity_53_others_sheet_offers_only_close_pane() {
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let cookie = paired(&s, &c);
     let sheet = |agent: &str| {
-        let res = req(&s, "GET", &format!("/lane?agent={agent}"), "", &cookie, T);
+        let res = req(&s, "GET", &format!("/api/v1/lane/{agent}"), "", &cookie, T);
         serde_json::from_str::<serde_json::Value>(&res[res.find("\r\n\r\n").unwrap() + 4..]).unwrap()
     };
     let (other, lane) = (sheet("side-project"), sheet("sendmeter-impl-12"));
@@ -388,12 +388,8 @@ fn pairing_behind_a_proxy_and_retaps() {
         "{page}"
     );
     assert!(!req(&s3, "GET", "/?all=1", "", &cookie, T + 1).contains("pair separately"));
-    let (_, _, mine) = ask_pair(&s3, "10.0.0.3", T + 2);
+    ask_pair(&s3, "10.0.0.3", T + 2);
     assert_eq!(drover::devices::pending(&c3).len(), 1);
-    for k in [&cookie, &mine] {
-        assert!(req(&s3, "POST", "/pair/cancel", "", k, T + 3).starts_with("HTTP/1.1 200 OK"));
-    }
-    assert_eq!(drover::devices::pending(&c3).len(), 0);
     let res = req(
         &s3,
         "POST",
@@ -453,18 +449,18 @@ fn pairing_codes_devices_and_no_lane_send() {
     let hash = drover::devices::sha256(tok.as_bytes());
     let unpair = format!("op=unpair&fleet=&hash={hash}&mtime={mt}");
     assert!(
-        req(&s, "POST", "/", &unpair, "", T).starts_with("HTTP/1.1 401 "),
+        req(&s, "POST", "/api/v1/unpair", &unpair, "", T).starts_with("HTTP/1.1 401 "),
         "unpair needs a paired cookie"
     );
     let evil = format!(
-        "POST / HTTP/1.1\r\nHost: evil.example\r\n{cookie}Content-Length: {}\r\n\r\n{unpair}",
+        "POST /api/v1/unpair HTTP/1.1\r\nHost: evil.example\r\n{cookie}Content-Length: {}\r\n\r\n{unpair}",
         unpair.len()
     );
     assert!(String::from_utf8_lossy(&s.respond(&evil, T)).starts_with("HTTP/1.1 403 "));
     assert_eq!(drover::devices::load(&c).len(), 1);
-    let res = req(&s, "POST", "/", &unpair, &cookie, T);
+    let res = req(&s, "POST", "/api/v1/unpair", &unpair, &cookie, T);
     assert!(
-        res.starts_with("HTTP/1.1 303 ") && res.contains("device%20removed"),
+        res.starts_with("HTTP/1.1 200 ") && res.contains("device removed"),
         "{res}"
     );
     assert_eq!(drover::devices::load(&c), <[drover::devices::Device; 0]>::default());

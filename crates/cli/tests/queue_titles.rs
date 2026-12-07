@@ -164,7 +164,7 @@ const go = async (path, mode) => {
   return p ? (await p).body : 'PASS';
 };
 (async () => {
-  const urls = ['/api/v1/needs', '/screens/queue', '/lane?agent=x', '/live', '/a/@V/nope.js'], out = [];
+  const urls = ['/api/v1/needs', '/screens/queue', '/action', '/api/v1/lane/x', '/a/@V/nope.js'], out = [];
   for (const u of urls) out.push(await go(u, 'navigate'));
   out.push(asked.join(' '));
   store.set('/', { body: 'cached-page' });

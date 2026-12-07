@@ -160,6 +160,11 @@ fn post(s: &Server, path: &str, body: &str, cookie: &str, now: u64) -> String {
     String::from_utf8_lossy(&s.respond(&r, now)).into_owned()
 }
 
+fn tap(s: &Server, screen: &str, block: &str, action: &str, values: &Value, cookie: &str, now: u64) -> String {
+    let a = json!({"screen": screen, "block": block, "action": action, "values": values});
+    post(s, "/action", &a.to_string(), cookie, now)
+}
+
 fn needs_and_ask(s: &Server, cookie: &str, now: u64) -> (Value, Value) {
     let needs: Value = serde_json::from_str(&api(s, ADDR, cookie, now, "needs")).unwrap();
     let chat: Value = chat_all(s, ADDR, cookie, now);
@@ -186,7 +191,9 @@ fn parity_69_the_board_card_and_the_thread_ask_are_one_answer_first_tap_wins() {
     let r = fake(&c, HEAD);
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", c.now);
-    assert!(post(&s, "/thread", "op=new&repo=sendmeter&text=Design+first", &cookie, c.now).contains("t1"));
+    let new = json!({"repo": "sendmeter", "text": "Design first"});
+    let res = tap(&s, "thread-new-sendmeter", "say", "thread-new", &new, &cookie, c.now);
+    assert!(res.contains("t1 started"), "{res}");
     set_env("DROVER_THREAD", "t1");
     let q = run(
         &c,
@@ -218,15 +225,9 @@ fn parity_69_the_board_card_and_the_thread_ask_are_one_answer_first_tap_wins() {
         res.starts_with("HTTP/1.1 200") && res.ends_with("\u{fffd}PNG wide"),
         "{res}"
     );
-    let mt = needs["mtime"].as_str().unwrap().to_string();
-    let res = post(
-        &s,
-        "/",
-        &format!("op=answer&fleet=sendmeter&id=q1&choice=1&mtime={mt}"),
-        &cookie,
-        c.now + 10,
-    );
-    assert!(res.starts_with("HTTP/1.1 303"), "{res}");
+    let one = json!({"fleet": "sendmeter", "choice": "1"});
+    let res = tap(&s, "cards", "q1", "answer", &one, &cookie, c.now + 10);
+    assert!(res.starts_with("HTTP/1.1 200"), "{res}");
     assert_eq!(kinds(&c, "design-approved")[0].str("by"), Some("owner"));
     let (needs, ask) = needs_and_ask(&s, &cookie, c.now + 15);
     assert_eq!(needs["asks"], json!([]), "{needs}");
@@ -249,22 +250,14 @@ fn parity_69_the_board_card_and_the_thread_ask_are_one_answer_first_tap_wins() {
     let r13 = Both(r13, &r);
     drive(&c, &r13);
     assert_eq!(kinds(&c, "needs-decision")[1].issue, Some(13));
-    let res = post(
-        &s,
-        "/thread",
-        "op=answer&fleet=sendmeter&id=q2&choice=1",
-        &cookie,
-        c.now + 20,
-    );
+    let res = tap(&s, "thread-t1", "q2", "answer", &one, &cookie, c.now + 20);
     assert!(res.contains("answered q2"), "{res}");
-    let res = post(
-        &s,
-        "/",
-        &format!("op=answer&fleet=sendmeter&id=q2&choice=3&mtime={mt}"),
-        &cookie,
-        c.now + 30,
+    let three = json!({"fleet": "sendmeter", "choice": "3"});
+    let res = tap(&s, "cards", "q2", "answer", &three, &cookie, c.now + 30);
+    assert!(
+        res.starts_with("HTTP/1.1 409") && res.contains("REFUSED ALREADY_ANSWERED"),
+        "{res}"
     );
-    assert!(res.contains("REFUSED%20ALREADY%5FANSWERED"), "{res}");
     assert_eq!(kinds(&c, "design-approved").len(), 2);
     assert!(kinds(&c, "design-rejected").is_empty());
 }

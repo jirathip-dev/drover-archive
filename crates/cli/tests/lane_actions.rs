@@ -512,7 +512,7 @@ fn lane_pages_back_through_sheds_text() {
     let cookie = pair(&s, &c, "", T);
     let get = |q: &str| {
         let res = String::from_utf8_lossy(&s.respond(
-            &format!("GET /lane?agent={LANE}{q} HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}\r\n"),
+            &format!("GET /api/v1/lane/{LANE}?{q} HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}\r\n"),
             T,
         ))
         .into_owned();
@@ -551,7 +551,7 @@ fn a_gone_lane_reads_the_log_drover_archived_at_close() {
     let cookie = pair(&s, &c, "", T);
     let get = || {
         let res = String::from_utf8_lossy(&s.respond(
-            &format!("GET /lane?agent={LANE} HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}\r\n"),
+            &format!("GET /api/v1/lane/{LANE} HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}\r\n"),
             T,
         ))
         .into_owned();

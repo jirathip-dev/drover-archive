@@ -241,7 +241,7 @@ fn the_needs_you_card_is_a_cards_screen_block_and_answer_needs_a_paired_device()
     assert_eq!(q["fleets"][0]["rows"][0]["state"], "⏸ waiting: decision");
     let body = "op=answer&fleet=sendmeter&id=q1&choice=2";
     let req = format!(
-        "POST / HTTP/1.1\r\nHost: 127.0.0.1:7777\r\nContent-Length: {}\r\n\r\n{body}",
+        "POST /api/v1/answer HTTP/1.1\r\nHost: 127.0.0.1:7777\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
     let res = String::from_utf8_lossy(&s.respond(&req, NOW)).into_owned();
@@ -322,7 +322,7 @@ fn an_ask_closes_when_its_issue_merges_or_is_cleaned_never_when_its_lane_goes() 
 
 fn post(s: &Server, body: &str, extra: &str) -> String {
     let req = format!(
-        "POST / HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n{extra}Content-Length: {}\r\n\r\n{body}",
+        "POST /api/v1/answer HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n{extra}Content-Length: {}\r\n\r\n{body}",
         body.len()
     );
     String::from_utf8_lossy(&s.respond(&req, NOW)).into_owned()
@@ -350,7 +350,7 @@ fn a_paired_device_answers_from_the_card_and_bad_text_is_refused() {
             &cookie,
         );
         assert!(
-            res.starts_with("HTTP/1.1 303") && res.contains("REFUSED%20BAD%5FVALUE"),
+            res.starts_with("HTTP/1.1 409") && res.contains("\"code\":\"BAD_VALUE\""),
             "{res}"
         );
     }
@@ -360,7 +360,7 @@ fn a_paired_device_answers_from_the_card_and_bad_text_is_refused() {
         &format!("op=answer&fleet=sendmeter&id=q1&choice=2&mtime={mtime}"),
         &cookie,
     );
-    assert!(res.starts_with("HTTP/1.1 303"), "{res}");
+    assert!(res.starts_with("HTTP/1.1 200"), "{res}");
     let dec = &kinds(&c, "decision")[0];
     assert_eq!(
         (dec.str("choice"), dec.str("by"), dec.str("via")),

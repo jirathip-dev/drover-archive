@@ -228,5 +228,9 @@ fn a_tap_on_a_check_log_or_its_kept_file_opens_the_file_and_the_board_stays_the_
         "the log, not the board"
     );
     assert_eq!(sw.nav(&format!("{at}/ui-390/home.png")), b"\x89PNG kept");
-    assert_eq!(sw.nav("lane?agent=x"), board, "a restored fetch URL is the board (#67)");
+    assert_eq!(
+        sw.nav("screens/lanes/x"),
+        board,
+        "a restored fetch URL is the board (#67)"
+    );
 }

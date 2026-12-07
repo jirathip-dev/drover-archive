@@ -119,7 +119,7 @@ impl Server<'_> {
             .and_then(|h| h.strip_prefix("Bearer "))
             .unwrap_or_default();
         [
-            drover_core::config::env("COOEE_PLUGIN_TOKEN").unwrap_or_default(),
+            crate::config::env("COOEE_PLUGIN_TOKEN").unwrap_or_default(),
             file.trim().into(),
         ]
         .iter()

@@ -19,6 +19,31 @@ fn body(res: &str) -> &str {
     &res[res.find("\r\n\r\n").unwrap() + 4..]
 }
 
+fn tap(s: &Server, block: &str, action: &str, values: &Value, cookie: &str, now: u64) -> String {
+    let a = json!({"screen": "thread-t1", "block": block, "action": action, "values": values});
+    req(s, "/action", &a.to_string(), cookie, now)
+}
+
+fn toast(res: &str) -> String {
+    let v: Value = serde_json::from_str(body(res)).unwrap_or_else(|_| panic!("{res}"));
+    v["toast"]
+        .as_str()
+        .or_else(|| v["line"].as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn config(s: &Server, id: &str, act: &str, cookie: &str, now: u64) -> String {
+    tap(
+        s,
+        &format!("config-{id}"),
+        "config-card",
+        &json!({"id": id, "act": act}),
+        cookie,
+        now,
+    )
+}
+
 fn chat(s: &Server, cookie: &str, now: u64) -> Value {
     chat_all(s, ADDR, cookie, now)
 }
@@ -165,15 +190,15 @@ fn a_config_proposal_is_applied_only_by_the_owners_tap_with_a_backup_and_a_docto
     );
     assert_eq!(thread(&page)["waiting"], json!(["c1"]), "{page}");
 
-    let res = req(&s, "/thread", "op=config&id=c1&act=apply", "", T);
+    let res = config(&s, "c1", "apply", "", T);
     assert!(res.starts_with("HTTP/1.1 401"), "{res}");
     assert_eq!(std::fs::read_to_string(&c.config).unwrap(), old);
     assert!(kinds(&c, "config-settled").is_empty());
 
-    let res = req(&s, "/thread", "op=config&id=c1&act=apply", &cookie, T + 10);
+    let res = config(&s, "c1", "apply", &cookie, T + 10);
     assert!(res.starts_with("HTTP/1.1 200"), "{res}");
     assert!(
-        body(&res).starts_with("config c1 applied by owner, backup kept, doctor "),
+        toast(&res).starts_with("config c1 applied by owner, backup kept, doctor "),
         "{res}"
     );
     assert_eq!(std::fs::read_to_string(&c.config).unwrap(), new);
@@ -208,7 +233,7 @@ fn a_config_proposal_is_applied_only_by_the_owners_tap_with_a_backup_and_a_docto
         "the orchestrator learns it: {:?}",
         sh.sent("orchestrator-t1")
     );
-    assert!(body(&req(&s, "/thread", "op=config&id=c1&act=discard", &cookie, T + 30)).contains("ALREADY_SETTLED"));
+    assert!(toast(&config(&s, "c1", "discard", &cookie, T + 30)).contains("ALREADY_SETTLED"));
 
     std::fs::write(&file, new.replace("stall_minutes = 30", "stall_minutes = 31")).unwrap();
     assert_eq!(
@@ -228,10 +253,10 @@ fn a_config_proposal_is_applied_only_by_the_owners_tap_with_a_backup_and_a_docto
         "c2\n"
     );
     std::fs::write(&c.config, new.clone() + "\n# hand edit\n").unwrap();
-    assert!(body(&req(&s, "/thread", "op=config&id=c2&act=apply", &cookie, T + 40)).contains("CONFIG_MOVED"));
+    assert!(toast(&config(&s, "c2", "apply", &cookie, T + 40)).contains("CONFIG_MOVED"));
     assert_eq!(
-        body(&req(&s, "/thread", "op=config&id=c2&act=discard", &cookie, T + 50)),
-        "config c2 discarded by owner\n"
+        toast(&config(&s, "c2", "discard", &cookie, T + 50)),
+        "config c2 discarded by owner"
     );
     assert!(std::fs::read_to_string(&c.config).unwrap().ends_with("# hand edit\n"));
 }
@@ -297,10 +322,10 @@ fn a_secret_goes_only_to_the_keychain_from_an_owner_device_and_a_secret_referenc
     let cli = sh.cli(&f);
     let r = sh.on(&cli);
     let s = Server::new(&c, &r, Some(ADDR.into()));
-    let form = format!("op=secret&t=t1&name=API_KEY&act=save&value={value}");
+    let form = json!({"thread": "t1", "name": "API_KEY", "act": "save", "text": value});
     let guest = chat(&s, "", T);
     assert_eq!(guest["rw"], json!(false), "an unpaired device gets no form: {guest}");
-    assert!(req(&s, "/thread", &form, "", T).starts_with("HTTP/1.1 401"));
+    assert!(tap(&s, "say", "secret-card", &form, "", T).starts_with("HTTP/1.1 401"));
     let file = c.config.with_file_name("secrets/API_KEY");
     assert!(!file.exists());
 
@@ -311,8 +336,8 @@ fn a_secret_goes_only_to_the_keychain_from_an_owner_device_and_a_secret_referenc
         (&json!(true), &json!("the search API")),
         "{page}"
     );
-    let res = req(&s, "/thread", &form, &cookie, T + 10);
-    assert_eq!(body(&res), "secret API_KEY set ✓ (by owner)\n", "{res}");
+    let res = tap(&s, "say", "secret-card", &form, &cookie, T + 10);
+    assert_eq!(toast(&res), "secret API_KEY set ✓ (by owner)", "{res}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), value);
     assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
     let calls = format!("{}\n{}", f.calls.borrow().join("\n"), json!(sh.all("run")));
@@ -329,7 +354,7 @@ fn a_secret_goes_only_to_the_keychain_from_an_owner_device_and_a_secret_referenc
         sh.started()["cmd"].to_string().contains("&& . '") && !f.inputs.borrow().iter().any(|i| i.1.contains(value))
     );
     assert!(
-        body(&req(&s, "/thread", &form, &cookie, T + 30)).contains("NO_SUCH_REQUEST"),
+        toast(&tap(&s, "say", "secret-card", &form, &cookie, T + 30)).contains("NO_SUCH_REQUEST"),
         "one value per request"
     );
     assert_eq!(run(&c, &Fake::default(), &["secret", "ls"]).1, "sendmeter API_KEY\n");
@@ -407,15 +432,10 @@ fn a_run_card_shows_as_its_own_row_with_approve_and_deny_and_then_its_outcome() 
         "{page}"
     );
 
-    let res = req(
-        &s,
-        "/thread",
-        &format!("op=card&id=r1&act=approve&sha={}", &sha[..12]),
-        &cookie,
-        T + 120,
-    );
+    let approve = json!({"choice": "approve", "sha": &sha[..12]});
+    let res = tap(&s, "r1", "run-card", &approve, &cookie, T + 120);
     assert!(
-        res.starts_with("HTTP/1.1 200") && body(&res).contains("run r1 approved by owner, running in /srv/app…"),
+        res.starts_with("HTTP/1.1 200") && toast(&res).contains("run r1 approved by owner, running in /srv/app…"),
         "{res}"
     );
     let ran = run(
@@ -427,7 +447,7 @@ fn a_run_card_shows_as_its_own_row_with_approve_and_deny_and_then_its_outcome() 
         &["card", "run", "r1"],
     );
     assert_eq!(ran.0, 0, "{ran:?}");
-    let res = req(&s, "/thread", "op=card&id=r2&act=deny", &cookie, T + 130);
+    let res = tap(&s, "r2", "run-card", &json!({"choice": "deny"}), &cookie, T + 130);
     assert!(res.starts_with("HTTP/1.1 200"), "{res}");
     let page = chat(&s, &cookie, T + 140);
     let (r1, r2) = (run_card(&page, "r1"), run_card(&page, "r2"));

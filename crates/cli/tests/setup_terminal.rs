@@ -77,14 +77,14 @@ fn the_board_starts_by_name_types_unlogged_and_shows_the_screen() {
         String::from_utf8_lossy(&s.respond(&req, T)).into_owned()
     };
     assert!(
-        post("/setup", "host=bazzite&name=gh", "").starts_with("HTTP/1.1 401"),
+        post("/api/v1/setup", "host=bazzite&name=gh", "").starts_with("HTTP/1.1 401"),
         "unpaired"
     );
     let cookie = pair(&s, &c, "", T);
-    assert!(post("/setup", "host=bazzite&name=claude+%2Flogin", &cookie).contains("REFUSED NO_SUCH_SETUP"));
-    let res = post("/setup", "host=bazzite&name=claude+B", &cookie);
+    assert!(post("/api/v1/setup", "host=bazzite&name=claude+%2Flogin", &cookie).contains("\"code\":\"NO_SUCH_SETUP\""));
+    let res = post("/api/v1/setup", "host=bazzite&name=claude+B", &cookie);
     assert!(
-        res.starts_with("HTTP/1.1 200") && res.ends_with("drover-setup-claude-B\n"),
+        res.starts_with("HTTP/1.1 200") && res.contains("drover-setup-claude-B"),
         "{res}"
     );
     there.screen("drover-setup-claude-B", screen);
@@ -104,7 +104,7 @@ fn the_board_starts_by_name_types_unlogged_and_shows_the_screen() {
     );
     assert!(!log(&c).contains("SECRET"), "typed input is never in the event log");
     let res = String::from_utf8_lossy(&s.respond(
-        &format!("GET /lane?setup=drover-setup-claude-B HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}\r\n"),
+        &format!("GET /api/v1/setup/drover-setup-claude-B HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}\r\n"),
         T + 5,
     ))
     .into_owned();

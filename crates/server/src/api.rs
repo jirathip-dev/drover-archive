@@ -173,15 +173,6 @@ pub struct ApprovalChoice {
     pub kind: String,
 }
 
-/// `/live`'s `ev`: an event's seq, time and theme moment (`serve::moment`); its fleet and issue, for row moments.
-pub struct Moment {
-    pub seq: u64,
-    pub ts: u64,
-    pub k: Option<String>,
-    pub f: String,
-    pub n: Option<u64>,
-}
-
 /// API v1's `needs`, the cards above every tab as this device sees them: the snapshot's time `snap` (0: none; the strip under the header shows its age once over 2 min), the open asks, each blocked lane's card, the `needs-human` issues, and `choosing` (`[chat·N]`). `rw`: the board takes forms (the answer boxes); `live`: and is no export; `paired`: the device may answer a lane or an issue; `pair`: the page offers Pair this phone.
 pub struct NeedsTab {
     pub now: u64,
@@ -498,10 +489,10 @@ pub struct Rows {
 /// A row as cooee reads it: the row, what every surface draws (`block`), a handoff row's item and a landed epic's `epic`.
 pub struct RowView {
     #[serde(flatten)]
-    pub row: drover_core::thread::Row,
+    pub row: crate::thread::Row,
     pub block: Value,
     pub handoff: Option<Handoff>,
-    pub epic: Option<drover_core::epic::Landed>,
+    pub epic: Option<crate::epic::Landed>,
 }
 
 /// API v1's `repo/<fleet>/threads`: the repo's conductor threads, newest-active first.
@@ -823,7 +814,7 @@ pub struct QueueCard {
     pub backlog: Option<Backlog>,
     pub config: ConfigSheet,
     pub marks: BTreeMap<String, Marks>,
-    pub epics: Vec<drover_core::epic::Epic>,
+    pub epics: Vec<crate::epic::Epic>,
 }
 
 /// A queued row's marks by its issue (`QueueCard.marks`): `design`, `verify` (`on`, `off`, none: by `ui_paths`), `repro`, its serial groups and `needs` tags, and the stage `note` its row shows (`verify(n)`, `verify skipped: …`).
@@ -1177,7 +1168,6 @@ pub struct ServeHealth {
     pub rss_mb: u64,
     pub groups: Vec<RouteTime>,
     pub busy: u64,
-    pub clients: u64,
     pub queued: u64,
     pub slow: Option<String>,
     /// The phone's last minute by kind (`tap`, `sheet`, `tab`, `send`, `answer`, `delta`; `<kind>/network|parse|render`).

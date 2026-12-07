@@ -320,56 +320,6 @@ fn the_first_paint_in_webkit_is_under_300ms() {
     assert_time!(warm < 300.0, "first contentful paint {warm:.0} ms (target < 300)");
 }
 
-#[test]
-fn a_steady_state_live_change_is_one_part_under_5kb() {
-    let (c, r) = fixture();
-    assert_eq!(run(&c, &r, &["drive"]).0, 0);
-    let ask = |id: String, q: String| json!({"id": id, "question": q, "options": ["yes", "no"], "recommend": null});
-    for i in 0..10 {
-        let d = ask(format!("s{i}"), format!("seed-{i}?"));
-        append(&c.state, &Event::new(NOW - 60, "sendmeter", None, "needs-decision", d)).unwrap();
-    }
-    let before = r.2.load(Relaxed);
-    let (c, r, addr) = serve(c, r);
-    let mut s = std::net::TcpStream::connect(addr).unwrap();
-    s.write_all(format!("GET /live HTTP/1.1\r\nHost: {addr}\r\n\r\n").as_bytes())
-        .unwrap();
-    s.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
-    drain(&mut s, 2_500);
-    let note = |i: u64| {
-        let d = ask(format!("q{i}"), format!("probe-{i}?"));
-        append(&c.state, &Event::new(NOW + i, "sendmeter", None, "needs-decision", d)).unwrap();
-    };
-    note(1);
-    let first = drain(&mut s, 2_500);
-    assert!(
-        first.contains("event: needs\n") && first.contains("probe-1"),
-        "the first change: {first}"
-    );
-    note(2);
-    let got = drain(&mut s, 2_500);
-    report(&format!(
-        "#351 perf: a steady-state /live change is {} bytes (target < 5 KB)",
-        got.len()
-    ));
-    assert!(r.2.load(Relaxed) > before, "serve_on never called the fixture's runner");
-    let parts: Vec<&str> = got
-        .split("\n\n")
-        .filter_map(|m| m.split_once("\nevent: ")?.1.split('\n').next())
-        .filter(|k| *k != "ev")
-        .collect();
-    assert_eq!(parts, ["needs"], "{got}");
-    assert!(
-        got.contains("probe-2") && !got.contains("sendmeter-impl-"),
-        "unchanged lanes stay home: {got}"
-    );
-    assert!(
-        got.len() < 5 * 1024,
-        "a steady-state /live change is {} bytes (target < 5 KB)",
-        got.len()
-    );
-}
-
 fn big() -> (drover::Ctx, Fake, &'static FakeShed) {
     big_with(200)
 }
@@ -659,21 +609,17 @@ fn pair_on(addr: std::net::SocketAddr, c: &drover::Ctx) -> String {
     cookie
 }
 
-fn op(addr: std::net::SocketAddr, cookie: &str, body: &str) -> String {
+fn op(addr: std::net::SocketAddr, cookie: &str, op: &str, body: &str) -> String {
     let v: serde_json::Value = serde_json::from_str(&api_body(&fetch(addr, "/api/v1/state").1)).unwrap();
     let mtime = v["mtime"].as_str().unwrap();
     let body = format!("{body}&mtime={mtime}");
-    let res = send(
+    send(
         addr,
         &format!(
-            "POST / HTTP/1.1\r\nHost: {addr}\r\n{cookie}Content-Length: {}\r\n\r\n{body}",
+            "POST /api/v1/{op} HTTP/1.1\r\nHost: {addr}\r\n{cookie}Content-Length: {}\r\n\r\n{body}",
             body.len()
         ),
-    );
-    res.lines()
-        .find_map(|l| l.strip_prefix("Location: "))
-        .unwrap_or(&res)
-        .to_string()
+    )
 }
 
 #[test]
@@ -732,8 +678,8 @@ fn the_state_read_stays_under_300ms_on_a_150k_event_log() {
             .collect()
     };
     assert!(asks(&fetch(addr, "/api/v1/state").1).contains(&"alpha-q1".to_string()));
-    let msg = op(addr, &cookie, "op=answer&fleet=alpha&id=alpha-q1&choice=yes");
-    assert!(msg.contains("answer%20accepted"), "{msg}");
+    let msg = op(addr, &cookie, "answer", "fleet=alpha&id=alpha-q1&choice=yes");
+    assert!(msg.contains("\"message\":\"answer accepted\""), "{msg}");
     let t0 = std::time::Instant::now();
     while asks(&fetch(addr, "/api/v1/state").1).contains(&"alpha-q1".to_string()) && t0.elapsed().as_secs() < 30 {
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -872,17 +818,17 @@ fn a_big_fold_holds_up_no_other_logs_read() {
     );
 }
 
-fn live_cpu(c: drover::Ctx, secs: u64, feed: impl Fn(&drover::Ctx, u64)) -> f64 {
+fn stream_cpu(c: drover::Ctx, secs: u64, feed: impl Fn(&drover::Ctx, u64)) -> f64 {
     let (c, _, addr) = serve(
         c,
         Slow(Fake::default(), Mutex::default(), AtomicUsize::new(0), None, shed()),
     );
     let cookie = pair_on(addr, c);
-    let mut streams: Vec<_> = ["", cookie.as_str()]
+    let mut streams: Vec<_> = ["/screens/lanes/stream", "/screens/queue/stream"]
         .iter()
-        .map(|h| {
+        .map(|p| {
             let mut s = std::net::TcpStream::connect(addr).unwrap();
-            s.write_all(format!("GET /live HTTP/1.1\r\nHost: {addr}\r\n{h}\r\n").as_bytes())
+            s.write_all(format!("GET {p} HTTP/1.1\r\nHost: {addr}\r\n{cookie}\r\n").as_bytes())
                 .unwrap();
             s.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
             s
@@ -924,9 +870,9 @@ fn serve_cpu_child() {
     let v: Vec<u64> = spec.split(',').map(|x| x.parse().unwrap()).collect();
     let c = huge_with(v[0], v[1]).0;
     let cpu = if v[2] == 0 {
-        live_cpu(c, 10, |_, _| {})
+        stream_cpu(c, 10, |_, _| {})
     } else {
-        live_cpu(c, 10, |c, i| {
+        stream_cpu(c, 10, |c, i| {
             let d =
                 json!({"role": "impl", "agent": format!("alpha-impl-{}", 1 + i % 40), "pane": "p", "runtime": "shed"});
             append(&c.state, &Event::new(NOW + i, "alpha", Some(1 + i % 40), "spawn", d)).unwrap();
@@ -978,7 +924,7 @@ fn idle_serve_on_the_live_log_with_its_trickle_replayed() {
     let trickle: Vec<Event> = all.iter().filter(|e| e.ts + secs > end).cloned().collect();
     let n = all.len();
     drop(all);
-    let cpu = live_cpu(c, secs, |c, i| {
+    let cpu = stream_cpu(c, secs, |c, i| {
         for e in trickle.iter().filter(|e| e.ts + secs - end == i) {
             append(&c.state, e).unwrap();
         }

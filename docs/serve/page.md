@@ -47,9 +47,9 @@ command line. Every remote host's reads (verdict files, `git` facts, its shed's 
 ssh call per host per step, a small script that prints each output and exit code; drover's ssh keeps one connection
 per host for 10 minutes (`ControlMaster=auto`, `ControlPersist=10m`, whatever `~/.ssh/config` says). Only what decides
 something is read: a verdict file only until its verdict is recorded, `git log` only for an impl/fix not seen pushed
-(or a review with no spawn sha), never a merged or closed lane. A request (`/screens/…`, `/api/v1/…`, `/live`) and
+(or a review with no spawn sha), never a merged or closed lane. A request (`/screens/…`, `/api/v1/…`) and
 `status`/`hosts` replay the snapshot: a remote read it lacks fails, it never runs on a request; only a lane's chat
-(`/lane`) reads that one session's log from shed live (#1053: `session::transcript`, or the copy kept at close). Every screen shows the snapshot's age (#977: `as of 3m ago`, `as of: not yet known` before the first; amber past 10 min), and `status` ends with it. With no snapshot saved (a new install), reads run live as before; the
+(`/api/v1/lane/<agent>`) reads that one session's log from shed live (#1053: `session::transcript`, or the copy kept at close). Every screen shows the snapshot's age (#977: `as of 3m ago`, `as of: not yet known` before the first; amber past 10 min), and `status` ends with it. With no snapshot saved (a new install), reads run live as before; the
 watcher pushes on each new snapshot instead of polling shed. `tests/perf.rs` is the gate (budgets: [performance.md](../performance.md)): 30 lanes on 2 hosts, +300 ms
 per remote call, at most one remote call per host per step, `GET /` < 150 ms (< 40 KB),
 `status` < 300 ms; a miss fails CI and the numbers go to the job summary.
@@ -63,7 +63,8 @@ at build time) `cache-control: public, max-age=31536000, immutable`, precached b
 the page stale-while-revalidate and never caches `screens/`, `action` or `api/`.
 
 A POST must name the bind address (or a `[serve].allowed_hosts` name, e.g. the `tailscale serve` `*.ts.net` host) in
-`Host`/`Origin`. `/live` (the old board's stream of API v1 parts) still answers until #746 removes it.
+`Host`/`Origin`. #1658 deleted `/live`, `/lane`, the form `POST /`, `/answer`, `/setup`, `POST /thread`, `/report`,
+`/pair/cancel` and `/push/unsubscribe`: no caller was left (#1645's ADR, slice S0).
 
 A device must be paired once (#59, docs/setup.md): the header's **[pair]** (shown to an unpaired browser on the live page) POSTs `/pair/request`, which shows a 6-digit code and sets
 an HttpOnly, Secure, SameSite=Strict `hd=` cookie with a random token for 10 minutes. The token pairs
@@ -78,7 +79,7 @@ command; there is no `drover://` link). Local doesn't mean trusted: lanes run on
 hook refuses `serve approve`, `serve unpair` and `serve devices --revoke` (`REFUSED OWNER_ONLY`). At most 4 requests
 are open, 2 per peer address (behind `tailscale serve`, a loopback peer, the `X-Forwarded-For` address or
 `Tailscale-User-Login`; trusted from loopback only), and a new code never repeats an open one. A re-tap of
-Pair replaces the browser's own open request, and the panel's `[cancel]` (`/pair/cancel`) drops it. Only the token's SHA-256 is kept, in `<state>/serve/devices.json`
+Pair replaces the browser's own open request. Only the token's SHA-256 is kept, in `<state>/serve/devices.json`
 (0600); `drover serve devices` lists them and `drover serve unpair` removes one. Approving a browser that pairs again
 (same device label but its hash suffix, same address) replaces its older row (#501).
 A 401 never latches the page unpaired (#501): it asks `GET /pair/status` (`{"paired": bool}`, no secrets) and only

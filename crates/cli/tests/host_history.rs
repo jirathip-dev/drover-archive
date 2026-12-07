@@ -218,25 +218,9 @@ fn no_process_table_walk_while_nobody_watches() {
 }
 
 #[test]
-fn sampling_resumes_once_the_host_tab_is_open() {
-    let (mut c, _sh) = two_hosts("history-watch");
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = l.local_addr().unwrap();
-    let c2 = c.clone();
-    std::thread::spawn(move || drover::serve::serve_on(&c2, &Fake::default(), l, false));
-    let live = |q: &str| {
-        use std::io::Write;
-        let mut s = std::net::TcpStream::connect(addr).unwrap();
-        write!(s, "GET /live{q} HTTP/1.1\r\nHost: {addr}\r\n\r\n").unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        s
-    };
-    let watch = c.state.with_file_name("host-watch.at");
-    let _queue = live("?tab=queue");
-    assert!(!watch.exists(), "another tab is not watching the host");
-    let _host = live("?tab=host");
-    let at: u64 = std::fs::read_to_string(&watch).unwrap().parse().unwrap();
-    c.now = at + 60;
+fn sampling_resumes_once_the_host_watch_stamp_is_fresh() {
+    let (c, _sh) = two_hosts("history-watch");
+    std::fs::write(c.state.with_file_name("host-watch.at"), (c.now - 60).to_string()).unwrap();
     let r = watched_fake(10);
     let (code, out) = run(&c, &r, &["drive"]);
     assert_eq!(code, 0, "{out}");

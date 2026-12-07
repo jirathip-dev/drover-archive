@@ -1,7 +1,7 @@
 use crate::api::{
     body, Backlog, BacklogIssue, Balance, Bar, Blocked, Cell, Chat, Conductor, ConfigSheet, Disk, DoneRow, Drive,
     DriveAct, FleetRow, Harness, Herd, HerdFleet, HerdHost, HerdLane, HerdQueued, HostCard, HostTab, LaneNow, LaneRepo,
-    LaneRow, LaneSection, LanesTab, Leftovers, Moment, NeedAsk, NeedIssue, NeedsTab, Notice, Paired, PrLine, QueueCard,
+    LaneRow, LaneSection, LanesTab, Leftovers, NeedAsk, NeedIssue, NeedsTab, Notice, Paired, PrLine, QueueCard,
     QueueLane, QueueRow, QueueTab, RoleRow, Row, Stage, Sub,
 };
 use crate::config::{Config, Limits, Role};
@@ -22,7 +22,7 @@ use std::io::ErrorKind::{TimedOut, WouldBlock};
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
-use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -132,7 +132,7 @@ fn busy(a: &Auth) -> bool {
 }
 fn sent(s: &mut TcpStream, mut b: &[u8], end: Instant) -> bool {
     while !b.is_empty() {
-        let left = end.saturating_duration_since(drover_core::clock::instant());
+        let left = end.saturating_duration_since(crate::clock::instant());
         match s.set_write_timeout(Some(left)).and_then(|()| s.write(b)) {
             Ok(n) if n > 0 => b = b.get(n..).unwrap_or_default(),
             _ => return false,
@@ -141,8 +141,6 @@ fn sent(s: &mut TcpStream, mut b: &[u8], end: Instant) -> bool {
     true
 }
 
-type Clients = Arc<Mutex<Vec<(Sender<String>, Option<String>, String)>>>;
-const PER_DEVICE: usize = 4;
 type Cache = Arc<Mutex<BTreeMap<String, (u64, Option<String>)>>>;
 const BUSY: &[u8] = b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n";
 const TOO_LARGE: &[u8] = b"HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nContent-Length: 33\r\n\r\n{\"line\":\"request body too large\"}";
@@ -201,7 +199,6 @@ pub fn serve_with(
             fresh: true,
             cache: s.cache.clone(),
             listed: s.listed.clone(),
-            clients: s.clients.clone(),
             kick: s.kick.clone(),
             host: s.host.clone(),
             ..Server::new(ctx, r, s.addr.clone())
@@ -217,24 +214,24 @@ pub fn serve_with(
             *lock(&h) = hs;
             s.read_hosts(crate::now());
             s.r.sampled(crate::now());
-            drover_core::clock::sleep(Duration::from_secs(limits().serve_host_secs.max(1)));
+            crate::clock::sleep(Duration::from_secs(limits().serve_host_secs.max(1)));
         });
         for src in fresh::Source::ALL {
             sc.spawn(move || loop {
                 s.r.refresh(src, src.every(&limits()), crate::now());
-                drover_core::clock::sleep(Duration::from_secs(1));
+                crate::clock::sleep(Duration::from_secs(1));
             });
         }
         sc.spawn(move || loop {
             s.slo(crate::now());
-            drover_core::clock::sleep(Duration::from_secs(60));
+            crate::clock::sleep(Duration::from_secs(60));
         });
         sc.spawn(move || s.hub.publish(s));
         sc.spawn(move || s.feed_tails());
         w.tick();
         sc.spawn(move || loop {
             w.tick();
-            drover_core::clock::sleep(Duration::from_secs(1));
+            crate::clock::sleep(Duration::from_secs(1));
         });
         sc.spawn(move || {
             for t in rx {
@@ -266,10 +263,8 @@ pub fn serve_with(
             || lock(&s.timing).busy(crate::now()),
             |idle| {
                 if let Some(h) = ho.filter(|h| h.stopping()) {
+                    s.hub.close();
                     h.left();
-                    lock(&s.clients)
-                        .drain(..)
-                        .for_each(|c| drop(c.0.send("retry: 250\n\n".into())));
                     h.finish(|| idle() && !lock(&s.tapped).busy());
                 }
             },
@@ -357,15 +352,10 @@ fn hash(s: &impl Hash) -> u64 {
 struct Watch {
     log: Option<(u64, Option<std::time::SystemTime>)>,
     agents: (u64, u64),
-    herd: (u64, u64),
-    frags: BTreeMap<(bool, &'static str), u64>,
-    host: u64,
-    queue: u64,
     driving: bool,
-    seen: Option<u64>,
 }
 
-/// The theme moment an event plays on the page (an `ev`'s `k` on `/live`): merged, fail or needs-you; `/live` is retired (#746, #1560), remove-by: 2026-12-15.
+/// The theme moment an event plays on the page (an `Ev`'s `k`): merged, fail or needs-you.
 pub fn moment(e: &Event) -> Option<&'static str> {
     match e.kind.as_str() {
         "merged" => Some("merged"),
@@ -373,20 +363,6 @@ pub fn moment(e: &Event) -> Option<&'static str> {
         "needs-human" | "needs-decision" | "keychain-locked" => Some("needs-you"),
         _ => None,
     }
-}
-
-fn sse(e: &Event) -> String {
-    format!(
-        "id: {}\nevent: ev\ndata: {}\n\n",
-        e.seq,
-        json!(Moment {
-            seq: e.seq,
-            ts: e.ts,
-            k: moment(e).map(Into::into),
-            f: e.fleet.clone(),
-            n: e.issue
-        })
-    )
 }
 
 pub struct Server<'a> {
@@ -399,7 +375,6 @@ pub struct Server<'a> {
     /// The background sampler's last host read (`serve_on`); a request only reads it.
     pub host: Arc<Mutex<Host>>,
     sent: Mutex<BTreeMap<String, Vec<u64>>>,
-    clients: Clients,
     kick: Arc<AtomicBool>,
     watch: Mutex<Watch>,
     jobs: Option<Sender<jobs::Tap>>,
@@ -431,10 +406,6 @@ enum Later {
 
 const JSON: &str = "application/json; charset=utf-8";
 const HTML: &str = "text/html; charset=utf-8";
-
-fn see(loc: &str) -> Vec<u8> {
-    format!("HTTP/1.1 303 See Other\r\nLocation: {loc}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes()
-}
 
 fn header<'h>(head: &'h str, name: &str) -> Option<&'h str> {
     head.lines().skip(1).find_map(|l| {
@@ -786,7 +757,6 @@ impl<'a> Server<'a> {
             fresh: false,
             host: Arc::default(),
             sent: Mutex::default(),
-            clients: Arc::default(),
             kick: Arc::default(),
             watch: Mutex::default(),
             jobs: None,
@@ -825,105 +795,8 @@ impl<'a> Server<'a> {
         }
         let peer = s.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default();
         let req = String::from_utf8_lossy(buf).replacen("\r\n", &format!("\r\nX-Peer: {peer}\r\n"), 1);
-        let (t0, target) = (
-            drover_core::clock::instant(),
-            req.split_whitespace().nth(1).unwrap_or_default(),
-        );
+        let target = req.split_whitespace().nth(1).unwrap_or_default();
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
-        let mut clients = lock(&self.clients);
-        clients.retain(|c| c.0.send(String::new()).is_ok());
-        let live = req.starts_with("GET ") && path == "/live" && self.allowed(self.ctx, &req);
-        let ctx = Ctx {
-            now: crate::now(),
-            ..self.ctx.clone()
-        };
-        let dev = live.then(|| devices::check(&ctx, header(&req, "cookie").unwrap_or_default()));
-        if let Some(dev) = dev.filter(|d| !busy(d)) {
-            let mut s = s.try_clone()?;
-            let beat = Duration::from_secs(
-                Config::kept(self.ctx)
-                    .map_or(15, |c| c.limits.serve_heartbeat_secs)
-                    .max(1),
-            );
-            s.set_read_timeout(Some(Duration::from_millis(1)))?;
-            let (tx, rx) = channel::<String>();
-            let hash = dev.ok().map(|d| d.hash);
-            let who = hash
-                .clone()
-                .unwrap_or_else(|| s.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default());
-            if let Some(i) = clients
-                .iter()
-                .position(|c| c.2 == who)
-                .filter(|_| clients.iter().filter(|c| c.2 == who).count() >= PER_DEVICE)
-            {
-                clients.remove(i);
-            }
-            clients.push((tx, hash, who));
-            let mut msg = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\r\n: ping\n\nevent: build\ndata: {VER:08x}\n\n"
-            );
-            let q = form(query);
-            let (host, st) = (q.get("tab").is_some_and(|t| t == "host"), self.ctx.state.clone());
-            let t = q
-                .get("thread")
-                .filter(|t| !t.is_empty() && t.chars().all(|c| c.is_ascii_alphanumeric()));
-            let watch = t.map(|t| st.with_file_name(format!("watch-{t}.at")));
-            let since = header(&req, "last-event-id").or(q.get("since").map(String::as_str));
-            let mut top = 0;
-            if let Some(n) = since.and_then(|n| n.parse::<u64>().ok()) {
-                let ev = working(&self.ctx.state).unwrap_or_default();
-                top = ev.last().map_or(n, |e| e.seq);
-                let after: Vec<_> = ev.iter().filter(|e| e.seq > n).collect();
-                msg += &match after.last() {
-                    Some(l) if after.len() > 500 => format!("id: {0}\nevent: refresh\ndata: {0}\n\n", l.seq),
-                    _ => after.into_iter().map(sse).collect(),
-                };
-            }
-            let ms = t0.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
-            lock(&self.timing).add(crate::now(), "/live", false, ms);
-            let mut z = wire::Stream::new(&req);
-            std::thread::spawn(move || {
-                let mut missed = 0;
-                while z
-                    .frame(&msg)
-                    .is_ok_and(|b| sent(&mut s, &b, drover_core::clock::instant() + 2 * beat))
-                {
-                    let _ = host.then(|| std::fs::write(st.with_file_name("host-watch.at"), crate::now().to_string()));
-                    let t = drover_core::clock::instant();
-                    msg = loop {
-                        let _ = watch.as_ref().map(|f| std::fs::write(f, crate::now().to_string()));
-                        match rx.recv_timeout(Duration::from_secs(1)) {
-                            Ok(m)
-                                if !m.is_empty()
-                                    && !m
-                                        .strip_prefix("id: ")
-                                        .and_then(|r| r.split_once("\nevent: ev\n"))
-                                        .is_some_and(|(id, _)| id.parse::<u64>().is_ok_and(|i| i <= top)) =>
-                            {
-                                break m
-                            }
-                            Err(RecvTimeoutError::Disconnected) => return,
-                            _ if s
-                                .peek(&mut [0])
-                                .map_or_else(|e| !matches!(e.kind(), WouldBlock | TimedOut), |n| n == 0) =>
-                            {
-                                return
-                            }
-                            _ if t.elapsed() >= beat => {
-                                missed = if drover_sys::unsent(&s) > 0 { missed + 1 } else { 0 };
-                                if missed >= 2 {
-                                    return;
-                                }
-                                break ": ping\n\n".into();
-                            }
-                            _ => {}
-                        }
-                    };
-                }
-            });
-            return Ok(false);
-        }
-        drop(clients);
         if req.starts_with("GET ") && path == "/api/v1/rows/stream" {
             return self.rows_stream(s, &req).map(|()| false);
         }
@@ -963,22 +836,12 @@ impl<'a> Server<'a> {
     fn tick(&self) {
         let mut w = lock(&self.watch);
         let now = crate::now();
-        let known: Vec<String> = devices::load(self.ctx).into_iter().map(|d| d.hash).collect();
-        lock(&self.clients).retain(|c| c.1.as_ref().is_none_or(|h| known.contains(h)));
         let log = Some((crate::db::last_seq(&self.ctx.state), None));
         let kicked = self.kick.swap(false, Relaxed);
         if kicked {
             self.purge();
         }
         let driving = crate::drive::running(self.ctx, "");
-        if log != w.log {
-            let ev = working(&self.ctx.state).unwrap_or_default();
-            let top = ev.last().map_or(0, |e| e.seq);
-            for e in ev.iter().filter(|e| e.seq > w.seen.unwrap_or(top)) {
-                lock(&self.clients).retain(|c| c.0.send(sse(e)).is_ok());
-            }
-            w.seen = Some(top);
-        }
         let mut changed = kicked || log != w.log || driving != w.driving;
         (w.log, w.driving) = (log, driving);
         let at = self.snapshot().0;
@@ -994,49 +857,9 @@ impl<'a> Server<'a> {
             now,
             ..self.ctx.clone()
         };
-        if (changed || now >= w.herd.0 + 10) && !lock(&self.clients).is_empty() {
-            let j = self.herd(at, None).map(|v| json!(v).to_string()).unwrap_or_default();
-            if w.herd.0 > 0 && hash(&j) != w.herd.1 && !j.is_empty() {
-                let msg = format!("id: {}\nevent: herd\ndata: {j}\n\n", w.seen.unwrap_or(0));
-                lock(&self.clients).retain(|c| c.0.send(msg.clone()).is_ok());
-            }
-            w.herd = (now, hash(&j));
-        }
         let agents = (changed && self.addr.is_some()).then(|| self.sessions(now)).flatten();
         for job in agents.map(|a| chat::flush(at, &a.running())).unwrap_or_default() {
             chat::deliver(at, &self.r, &job);
-        }
-        let heard = |p: bool| lock(&self.clients).iter().any(|c| c.1.is_some() == p);
-        let (anon, owner) = (heard(false), heard(true));
-        let unseen = |p: bool| !w.frags.keys().any(|k| k.0 == p);
-        changed |= (anon && unseen(false)) || (owner && unseen(true));
-        if !changed || !(anon || owner) {
-            return;
-        }
-        let mut h = self.host_tab(at);
-        h.now = 0;
-        let j = hash(&json!(h).to_string());
-        if ![0, j].contains(&std::mem::replace(&mut w.host, j)) {
-            h.now = now;
-            let msg = format!("id: {}\nevent: host\ndata: {}\n\n", w.seen.unwrap_or(0), json!(h));
-            lock(&self.clients).retain(|c| c.0.send(msg.clone()).is_ok());
-        }
-        let mut q = self.queue_tab(at);
-        q.now = 0;
-        let j = hash(&json!(q).to_string());
-        if ![0, j].contains(&std::mem::replace(&mut w.queue, j)) {
-            q.now = now;
-            let msg = format!("id: {}\nevent: queue\ndata: {}\n\n", w.seen.unwrap_or(0), json!(q));
-            lock(&self.clients).retain(|c| c.0.send(msg.clone()).is_ok());
-        }
-        for paired in [false, true].into_iter().filter(|p| if *p { owner } else { anon }) {
-            for (id, j) in self.parts(at, paired) {
-                let h = hash(&j.replace(&format!("\"now\":{now},"), ""));
-                if w.frags.insert((paired, id), h).is_some_and(|o| o != h) {
-                    let msg = format!("id: {}\nevent: {id}\ndata: {j}\n\n", w.seen.unwrap_or(0));
-                    lock(&self.clients).retain(|c| c.1.is_some() != paired || c.0.send(msg.clone()).is_ok());
-                }
-            }
         }
     }
 
@@ -1072,7 +895,7 @@ impl<'a> Server<'a> {
     }
 
     fn reply(&self, req: &str, now: u64) -> Vec<u8> {
-        let t = drover_core::clock::instant();
+        let t = crate::clock::instant();
         let res = if req.starts_with("GET ") {
             crate::runner::request(|| build(|| self.route(req, now)))
         } else {
@@ -1112,22 +935,12 @@ impl<'a> Server<'a> {
             )
         };
         let (mut extra, mut cache) = (String::new(), "no-store");
-        let nav = header(head, "sec-fetch-mode") == Some("navigate")
-            || header(head, "sec-fetch-dest") == Some("document")
-            || header(head, "accept").is_some_and(|a| a.starts_with("text/html"));
-        if method == "GET" && nav && path == "/lane" {
-            return see("/");
-        }
         let guarded = method == "GET"
-            && (["/live", "/lane"].contains(&path)
-                || path.starts_with("/thread/")
+            && (path.starts_with("/thread/")
                 || path.starts_with("/design/")
                 || path.starts_with("/shot/")
                 || path.starts_with("/check/"))
             || method == "POST" && self.addr.is_some();
-        let paired_op = form(body.trim())
-            .get("op")
-            .is_some_and(|o| PAIRED_OPS.contains(&o.as_str()));
         let loopback =
             header(head, "host").is_some_and(|h| ["127.0.0.1", "localhost", "[::1]"].iter().any(|l| names(l, h)));
         let a = OnceCell::new();
@@ -1152,15 +965,10 @@ impl<'a> Server<'a> {
             (_, p) if p.starts_with("/screens/") || p == "/action" => self.screens(ctx, head, (method, p), body, self.auth(ctx, head, &a)),
             ("POST", _) if self.addr.is_none() => ("405 Method Not Allowed", "text/plain", text("read-only: GET only\n")),
             _ if guarded && !self.allowed(ctx, head) => ("403 Forbidden", "text/plain", text("forbidden: foreign Host or Origin\n")),
-            ("GET", "/live" | "/pair/status") if busy(self.auth(ctx, head, &a)) => deny(""),
+            ("GET", "/pair/status") if busy(self.auth(ctx, head, &a)) => deny(""),
             ("GET", "/") => self.page(ctx, &form(query), dev().is_some())
                 .map_or_else(fail, |b| ("200 OK", HTML, b.into_bytes())),
-            ("GET", "/lane") if dev().is_none() => deny("pair this device to read transcripts\n"),
             ("GET", "/pair/status") => ("200 OK", JSON, json!({"paired": dev().is_some()}).to_string().into_bytes()),
-            ("GET", "/lane") => self.transcript(ctx, &form(query)).map_or(
-                ("404 Not Found", "text/plain", text("no such agent pane\n")),
-                |j| ("200 OK", JSON, j.into_bytes()),
-            ),
             ("GET", p) if p.starts_with("/themes/") => match p[8..].split_once('/').filter(|(n, f)| !n.is_empty() && THEME.contains(f)) {
                 Some((n, f)) => theme(ctx, n, f).0.map_or(("404 Not Found", "text/plain", text("not in this theme\n")), |b| {
                     ("200 OK", match (f.ends_with("json"), f.ends_with("png")) { (_, true) => PNG, (true, _) => JSON, _ => SVG }, b)
@@ -1192,11 +1000,6 @@ impl<'a> Server<'a> {
                 let a = ASSETS.iter().find(|a| p == format!("/a/{VER:08x}/{}", a.0)).inspect(|_| cache = "public, max-age=31536000, immutable");
                 a.or_else(|| FILES.iter().find(|f| p.strip_prefix('/') == Some(f.0)).inspect(|_| cache = "public, max-age=86400")).map_or(("404 Not Found", "text/plain", text("not found\n")), |f| ("200 OK", f.1, f.2.to_vec()))
             }
-            ("POST", "/") if paired_op && dev().is_none() => deny("only a paired device may unpair, answer or drive\n"),
-            ("POST", "/") => {
-                let msg = self.op(ctx, &form(body.trim())).unwrap_or_else(|e| shown(&e));
-                return see(&format!("/?msg={}", enc(&msg)));
-            }
             ("POST", "/pair/request") => match devices::cancel(ctx, header(head, "cookie").unwrap_or_default())
                 .and_then(|()| devices::request(ctx, &kind(head), client(head)))
             {
@@ -1210,30 +1013,17 @@ impl<'a> Server<'a> {
                 Ok(None) => ("429 Too Many Requests", "text/plain", text("4 pairing requests open (2 per address), or a code clash: approve one, tap Pair again or wait 10 min\n")),
                 Err(e) => fail(e),
             },
-            ("POST", "/pair/cancel") => match devices::cancel(ctx, header(head, "cookie").unwrap_or_default()) {
-                Ok(()) => ("200 OK", "text/plain", text("pairing request cancelled\n")),
-                Err(e) => fail(e),
-            },
             ("POST", "/pair/claim") => match dev() {
                 Some(d) => (extra = format!("Set-Cookie: {}; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict\r\n", header(head, "cookie").unwrap_or_default().split(';').map(str::trim).find(|c| c.starts_with("hd=")).unwrap_or_default()), ("200 OK", "text/plain", format!("paired as {}\n", d.label).into_bytes())).1,
                 None => ("403 Forbidden", "text/plain", text("not approved yet: `drover serve approve <code>` on the Mac\n")),
             },
-            ("POST", "/push/subscribe" | "/push/unsubscribe") if dev().is_none() => deny("pair this device first\n"),
+            ("POST", "/push/subscribe") if dev().is_none() => deny("pair this device first\n"),
             ("POST", "/push/subscribe") => {
                 let sub = Config::kept(ctx).ok().and_then(|c| c.webpush_sub().map(String::from));
                 match crate::webpush::subscribe((&ctx.state, &ctx.limits()), &form(body.trim()), &kind(head), now, sub.as_deref()) {
                     Ok(msg) => ("200 OK", "text/plain", format!("{msg}\n").into_bytes()),
                     Err(e) => ("400 Bad Request", "text/plain", format!("{}\n", shown(&e)).into_bytes()),
                 }
-            }
-            ("POST", "/push/unsubscribe") => {
-                let id = form(body.trim()).get("id").cloned().unwrap_or_default();
-                let msg = crate::webpush::remove(&ctx.state, &[id]).map_or_else(|e| shown(&e), |n| format!("{n} alert device removed"));
-                return see(&format!("/?msg={}", enc(&msg)));
-            }
-            ("POST", p @ ("/answer" | "/setup" | "/thread" | "/report")) => {
-                let (status, msg) = self.send(ctx, head, &form(body.trim()), p, &a);
-                (status, "text/plain", format!("{msg}\n").into_bytes())
             }
             ("POST", _) => ("404 Not Found", "text/plain", text("not found\n")),
             _ => ("405 Method Not Allowed", "text/plain", text("GET or POST only\n")),
@@ -1323,8 +1113,6 @@ impl<'a> Server<'a> {
             refused("BAD_VALUE", "no menu: shed reports none")
         } else if act {
             self.act(ctx, dev, &body(f))
-        } else if path == "/report" {
-            Config::kept(ctx).and_then(|c| crate::report::save(ctx, &c, f, &dev.label))
         } else {
             let s = body::<crate::api::Send>(f);
             crate::setup::send(ctx, &self.r, &s.setup, &s.text)
@@ -1543,15 +1331,6 @@ impl<'a> Server<'a> {
             }
             op => bail!("unknown op `{op}`"),
         })
-    }
-
-    fn parts(&self, ctx: &Ctx, paired: bool) -> [(&'static str, String); 3] {
-        let rw = paired && self.addr.is_some();
-        [
-            ("needs", json!(self.needs_tab(ctx, paired)).to_string()),
-            ("lanes", json!(self.lanes_tab(ctx, paired)).to_string()),
-            ("chat", json!(self.chat_tab(ctx, rw, &BTreeMap::new())).to_string()),
-        ]
     }
 
     fn page(&self, ctx: &Ctx, q: &BTreeMap<String, String>, paired: bool) -> Result<String> {

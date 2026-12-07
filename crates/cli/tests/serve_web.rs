@@ -35,30 +35,30 @@ fn mtime(s: &Server) -> String {
 }
 
 fn post(s: &Server, body: &str, extra: &str) -> String {
+    post_to(s, ADDR, body, extra)
+}
+
+fn post_to(s: &Server, host: &str, body: &str, extra: &str) -> String {
+    let op = body
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("op="))
+        .unwrap_or_default();
     let req = format!(
-        "POST / HTTP/1.1\r\nHost: {ADDR}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
+        "POST /api/v1/{op} HTTP/1.1\r\nHost: {host}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
         body.len()
     );
     String::from_utf8_lossy(&s.respond(&req, 1_000_000)).into_owned()
 }
 
-fn location(res: &str) -> String {
-    let l = res
-        .lines()
-        .find_map(|l| l.strip_prefix("Location: "))
-        .unwrap_or_default()
-        .as_bytes();
-    let (mut out, mut i) = (vec![], 0);
-    while i < l.len() {
-        if l[i] == b'%' {
-            out.push(u8::from_str_radix(std::str::from_utf8(&l[i + 1..i + 3]).unwrap(), 16).unwrap());
-            i += 3;
-        } else {
-            out.push(l[i]);
-            i += 1;
-        }
+fn said(res: &str) -> String {
+    let v: serde_json::Value =
+        serde_json::from_str(&res[res.find("\r\n\r\n").unwrap() + 4..]).unwrap_or_else(|_| panic!("{res}"));
+    let (code, msg) = (v["code"].as_str().unwrap(), v["message"].as_str().unwrap());
+    match code {
+        "OK" | "ACCEPTED" => msg.to_string(),
+        "ERROR" => format!("error: {msg}"),
+        c => format!("REFUSED {c}: {msg}"),
     }
-    String::from_utf8(out).unwrap()
 }
 
 fn last(c: &drover::Ctx) -> (serde_json::Value, Option<String>) {
@@ -108,8 +108,8 @@ fn parity_41_queue_buttons_move_like_queue_mv() {
             0
         );
         let res = post(&s, &format!("{body}&mtime={}", mtime(&s)), "");
-        assert!(res.starts_with("HTTP/1.1 303 See Other\r\n"), "{res}");
-        assert_eq!(location(&res), format!("/?msg={msg}"), "{res}");
+        assert!(res.starts_with("HTTP/1.1 200 OK\r\n"), "{res}");
+        assert_eq!(said(&res), msg, "{res}");
         assert!(msg.len() <= 60);
         assert_eq!(order(&cli), order(&web));
         assert_eq!(last(&cli), (last(&web).0, None));
@@ -122,7 +122,7 @@ fn parity_41_queue_buttons_move_like_queue_mv() {
         "",
     );
     assert!(
-        location(&res).starts_with("/?msg=error: #99 is not queued"),
+        said(&res).starts_with("error: #99 is not queued"),
         "an error is kept: {res}"
     );
     assert!(get(&s, "/").contains("</nav>"), "page still renders");
@@ -138,7 +138,7 @@ fn parity_42_pause_button_matches_cli_and_blocks_next_and_spawn() {
         (0, "sendmeter: paused\n".into())
     );
     let res = post(&s, &format!("op=pause&fleet=sendmeter&mtime={}", mtime(&s)), "");
-    assert_eq!(location(&res), "/?msg=sendmeter paused", "{res}");
+    assert_eq!(said(&res), "sendmeter paused", "{res}");
     let text = |c: &drover::Ctx| std::fs::read_to_string(&c.config).unwrap();
     assert_eq!(text(&cli), text(&web));
     assert!(
@@ -168,7 +168,7 @@ fn parity_42_pause_button_matches_cli_and_blocks_next_and_spawn() {
     }
     assert_eq!(run(&cli, &Fake::default(), &["resume", "sendmeter"]).0, 0);
     let res = post(&s, &format!("op=resume&fleet=sendmeter&mtime={}", mtime(&s)), "");
-    assert_eq!(location(&res), "/?msg=sendmeter resumed");
+    assert_eq!(said(&res), "sendmeter resumed");
     assert_eq!(text(&cli), text(&web));
     assert!(text(&web).contains("paused = false\n"));
     assert_eq!(
@@ -208,11 +208,7 @@ fn parity_81_role_dropdowns_set_like_drover_set() {
         ),
         "",
     );
-    assert_eq!(
-        location(&res),
-        "/?msg=sendmeter impl: model sonnet, effort high",
-        "{res}"
-    );
+    assert_eq!(said(&res), "sendmeter impl: model sonnet, effort high", "{res}");
     let text = |c: &drover::Ctx| std::fs::read_to_string(&c.config).unwrap();
     assert_eq!(text(&cli), text(&web));
     assert!(text(&web).contains("model = \"sonnet\"\neffort = \"high\"\n"));
@@ -237,7 +233,7 @@ fn parity_81_role_dropdowns_set_like_drover_set() {
         "",
     );
     assert!(
-        location(&res).starts_with("/?msg=REFUSED BAD_VALUE: model \"gpt\" is not in `models`"),
+        said(&res).starts_with("REFUSED BAD_VALUE: model \"gpt\" is not in `models`"),
         "{res}"
     );
     let res = post(
@@ -245,7 +241,7 @@ fn parity_81_role_dropdowns_set_like_drover_set() {
         &format!("op=set&fleet=sendmeter&role=impl&effort=max&mtime={}", mtime(&s)),
         "",
     );
-    assert!(location(&res).contains("effort \"max\" must be one of"), "{res}");
+    assert!(said(&res).contains("effort \"max\" must be one of"), "{res}");
     assert_eq!(text(&web), before, "no write");
     assert_eq!(
         run(&cli, &Fake::default(), &["set", "sendmeter", "impl", "--model", "gpt"]).0,
@@ -267,10 +263,7 @@ fn set_refuses_toml_injection_on_web_and_cli() {
             &format!("op=set&fleet=sendmeter&role=impl&{field}={evil}&mtime={}", mtime(&s)),
             "",
         );
-        assert!(
-            location(&res).starts_with(&format!("/?msg=REFUSED BAD_VALUE: {field} ")),
-            "{res}"
-        );
+        assert!(said(&res).starts_with(&format!("REFUSED BAD_VALUE: {field} ")), "{res}");
     }
     assert_eq!(text(&web), before, "fleet.toml byte-identical");
     assert_eq!(drover::events::jsonl(&web.state).unwrap(), log, "no event");
@@ -305,8 +298,8 @@ fn stale_mtime_refuses_without_writing() {
         "op=set&fleet=sendmeter&role=impl&model=sonnet",
     ] {
         let res = post(&s, body, "");
-        assert!(res.starts_with("HTTP/1.1 303 "), "{res}");
-        assert!(location(&res).starts_with("/?msg=REFUSED STALE: "), "{res}");
+        assert!(res.starts_with("HTTP/1.1 409 "), "{res}");
+        assert!(said(&res).starts_with("REFUSED STALE: "), "{res}");
     }
     assert_eq!(std::fs::read_to_string(&web.config).unwrap(), cfg);
     assert_eq!(drover::events::jsonl(&web.state).unwrap(), log);
@@ -327,23 +320,17 @@ fn foreign_host_or_origin_is_403_and_read_only_is_405() {
     ] {
         assert!(post(&s, &body, extra).starts_with("HTTP/1.1 403 "), "{extra}");
     }
-    let wrong = format!(
-        "POST / HTTP/1.1\r\nHost: evil.example\r\nContent-Length: {}\r\n\r\n{body}",
-        body.len()
-    );
-    assert!(String::from_utf8_lossy(&s.respond(&wrong, 1_000_000)).starts_with("HTTP/1.1 403 "));
+    assert!(post_to(&s, "evil.example", &body, "").starts_with("HTTP/1.1 403 "));
     assert_eq!(drover::events::jsonl(&web.state).unwrap(), log, "nothing written");
-    let ts = format!(
-        "POST / HTTP/1.1\r\nHost: mac.tail1.ts.net:7443\r\nOrigin: https://mac.tail1.ts.net:7443\r\nContent-Length: {}\r\n\r\n{body}",
-        body.len()
-    );
-    assert!(String::from_utf8_lossy(&s.respond(&ts, 1_000_000)).starts_with("HTTP/1.1 303 "));
+    let ts = "mac.tail1.ts.net:7443";
+    let origin = format!("Origin: https://{ts}\r\n");
+    assert!(post_to(&s, ts, &body, &origin).starts_with("HTTP/1.1 200 "));
     assert!(post(
         &s,
         &format!("op=resume&fleet=sendmeter&mtime={}", mtime(&s)),
         &format!("Origin: http://{ADDR}\r\n")
     )
-    .starts_with("HTTP/1.1 303 "));
+    .starts_with("HTTP/1.1 200 "));
     let ro = Server::new(&web, &r, None);
     assert!(post(&ro, &body, "").starts_with("HTTP/1.1 405 "));
     let page = get(&ro, "/");
@@ -775,23 +762,10 @@ fn fetch_only_reads_redirect_navigations_to_the_board() {
         assert!(j.is_object(), "{path}");
     }
     assert!(send("/frags", "").starts_with("HTTP/1.1 404"), "no HTML parts");
-    for path in ["/lane?agent=sendmeter-impl-12"] {
-        for nav in [
-            "Sec-Fetch-Mode: navigate\r\n",
-            "Sec-Fetch-Dest: document\r\n",
-            "Accept: text/html,application/xhtml+xml\r\n",
-        ] {
-            let res = send(path, nav);
-            assert!(
-                res.starts_with("HTTP/1.1 303 See Other\r\nLocation: /\r\n"),
-                "{path} {nav}: {res}"
-            );
-        }
-        assert!(
-            !send(path, "Sec-Fetch-Mode: cors\r\nAccept: */*\r\n").starts_with("HTTP/1.1 303"),
-            "{path}: fetch() is not redirected"
-        );
-    }
+    assert!(
+        send("/lane?agent=sendmeter-impl-12", "Sec-Fetch-Mode: navigate\r\n").starts_with("HTTP/1.1 404"),
+        "no /lane"
+    );
     assert!(
         send("/", "Sec-Fetch-Mode: navigate\r\n").starts_with("HTTP/1.1 200 OK"),
         "the board itself"

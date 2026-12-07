@@ -245,7 +245,7 @@ impl Server<'_> {
     pub(super) fn feed_tails(&self) {
         loop {
             self.feed(crate::now());
-            drover_core::clock::sleep(Duration::from_secs(1));
+            crate::clock::sleep(Duration::from_secs(1));
         }
     }
 

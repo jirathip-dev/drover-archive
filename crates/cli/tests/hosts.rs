@@ -620,7 +620,7 @@ fn cli_and_board_toggles_both_log() {
     let body = format!("op=host&fleet=&host=bazzite&to=on&mtime={mt}");
     let post = |cookie: &str| {
         let req = format!(
-            "POST / HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}Content-Length: {}\r\n\r\n{body}",
+            "POST /api/v1/host HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}Content-Length: {}\r\n\r\n{body}",
             body.len()
         );
         String::from_utf8_lossy(&s.respond(&req, NOW)).into_owned()
@@ -628,7 +628,7 @@ fn cli_and_board_toggles_both_log() {
     assert!(post("").starts_with("HTTP/1.1 401"), "unpaired");
     let cookie = pair(&s, &c, "", NOW);
     let res = post(&cookie);
-    assert!(res.contains("bazzite%20on") || res.contains("bazzite on"), "{res}");
+    assert!(res.contains("bazzite on"), "{res}");
     let e = last(&c);
     assert_eq!(
         (e.kind.as_str(), e.str("host"), e.str("by")),

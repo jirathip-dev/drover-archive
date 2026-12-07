@@ -453,7 +453,7 @@ fn orphans_are_removed_for_a_paired_device_only() {
     let body = format!("op=orphans&fleet=&mtime={mt}");
     let post = |extra: &str| {
         let req = format!(
-            "POST / HTTP/1.1\r\nHost: {ADDR}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
+            "POST /api/v1/orphans HTTP/1.1\r\nHost: {ADDR}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
             body.len()
         );
         String::from_utf8_lossy(&s.respond(&req, NOW)).into_owned()
@@ -464,7 +464,7 @@ fn orphans_are_removed_for_a_paired_device_only() {
     );
     let cookie = pair(&s, &c, "", NOW);
     let res = post(&cookie);
-    assert!(res.contains("removed%201%20orphan"), "{res}");
+    assert!(res.contains("removed 1 orphan"), "{res}");
     assert!(!old.exists() && host()["orphans"] == 0);
 }
 

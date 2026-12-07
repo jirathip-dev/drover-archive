@@ -170,7 +170,7 @@ fn parity_80_the_config_sheet_shows_every_group_and_its_pickers_post_through_set
     let mt = q["mtime"].as_str().unwrap();
     let post = |body: &str| {
         let req = format!(
-            "POST / HTTP/1.1\r\nHost: {ADDR}\r\nContent-Length: {}\r\n\r\n{body}",
+            "POST /api/v1/set HTTP/1.1\r\nHost: {ADDR}\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         );
         String::from_utf8_lossy(&s.respond(&req, T)).into_owned()
@@ -178,14 +178,11 @@ fn parity_80_the_config_sheet_shows_every_group_and_its_pickers_post_through_set
     let bad = post(&format!(
         "op=set&fleet=alpha&role=impl&harness=codex&model=opus&effort=high&mtime={mt}"
     ));
-    assert!(bad.contains("is%20not%20one%20of"), "{bad}");
+    assert!(bad.contains("is not one of"), "{bad}");
     let ok = post(&format!(
         "op=set&fleet=alpha&role=impl&harness=claude&model=sonnet&effort=high&mtime={mt}"
     ));
-    assert!(
-        ok.contains("Location: /?msg=alpha%20impl%3A%20harness%20claude"),
-        "{ok}"
-    );
+    assert!(ok.contains("\"message\":\"alpha impl: harness claude"), "{ok}");
     let text = std::fs::read_to_string(&c.config).unwrap();
     assert!(
         text.contains("[fleet.alpha.role.impl]\nharness = \"claude\"\nmodel = \"sonnet\"\neffort = \"high\"\n"),
