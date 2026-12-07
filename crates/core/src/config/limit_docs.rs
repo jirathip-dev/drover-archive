@@ -236,7 +236,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "drive_passes_per_10m",
-        "a fleet with more drive passes or kicks than this in 10 min alerts `self-cost`, naming its most kicked issues",
+        "a fleet with more drive passes or kicks than this in 10 min alerts `drive-busy`, naming its most kicked issues",
     ),
     (
         "self_cpu_pct",

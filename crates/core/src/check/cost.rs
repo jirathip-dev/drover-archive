@@ -7,7 +7,9 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::io::Write;
 
-pub(super) const KIND: &str = "self-cost";
+const KIND: &str = "self-cost";
+const BUSY: &str = "drive-busy";
+pub(super) const PUSHED: [&str; 2] = [KIND, BUSY];
 const JOB: &str = "self-cost";
 const WINDOW: u64 = 600;
 
@@ -75,15 +77,15 @@ fn cpu(ctx: &Ctx, from: u64) -> (Option<f64>, BTreeMap<String, f64>) {
     (avg, each)
 }
 
-pub(super) fn over<'a>(ctx: &Ctx, cfg: &'a Config) -> Result<Vec<(&'a str, Option<String>)>> {
+pub(super) fn over<'a>(ctx: &Ctx, cfg: &'a Config) -> Result<Vec<(&'a str, &'static str, Option<String>)>> {
     let from = ctx.now.saturating_sub(WINDOW);
     let events = crate::events::since(&ctx.state, &["drive-pass", "kick"], from)?;
     let all: Vec<Cost> = cfg.fleet.keys().map(|f| cost(f, &events)).collect();
     let max = cfg.limits.drive_passes_per_10m;
-    let mut out: Vec<(&str, Option<String>)> = (all.iter())
+    let mut out: Vec<(&str, &str, Option<String>)> = (all.iter())
         .map(|c| {
             let why = (c.passes > max || c.kicks > max).then(|| format!("{} (limit {max})", c.line()));
-            (c.fleet, why)
+            (c.fleet, BUSY, why)
         })
         .collect();
     let limit = cfg.limits.self_cpu_pct;
@@ -92,7 +94,7 @@ pub(super) fn over<'a>(ctx: &Ctx, cfg: &'a Config) -> Result<Vec<(&'a str, Optio
         let active = active.map_or(String::new(), |c| format!("; most active {}", c.line()));
         format!("drover's own processes averaged {a:.0}% of one core over 10 min (limit {limit}%){active}")
     });
-    out.push(("drover", why));
+    out.push(("drover", KIND, why));
     Ok(out)
 }
 
