@@ -666,18 +666,13 @@ fn start_pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, flee
 pub fn job(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: Option<&str>, due: bool) -> Result<()> {
     let Some(f) = fleet else { return start(ctx, cfg, r, out) };
     let end = deadline(ctx, cfg, f, None);
-    end.over(drive(
-        ctx,
-        cfg,
-        r,
-        out,
-        f,
-        if due { due::Run::IfDue } else { due::Run::Now },
-    ))
+    let asked = if due { due::Run::IfDue } else { due::Run::Now };
+    end.over(drive(ctx, cfg, r, out, f, asked))
 }
 
 /// Fleet `fleet`'s pass under `drive-<fleet>.lock` (a kick's: its issue alone, under the kick's lock); `Press` waits out a pass that holds it, `IfDue` skips a fleet with nothing changed or due.
 pub fn drive(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str, asked: due::Run) -> Result<()> {
+    let _live = crate::view::live();
     let _pass = cfg.fleet(fleet).map(|_| crate::session::look::open())?;
     std::fs::create_dir_all(state_dir(ctx))?;
     let run = match KICK
@@ -1208,7 +1203,7 @@ fn pass(
         writeln!(out, "{fleet} hotspots: {e:#}")?;
     }
     let (events, _acting) = (working(&ctx.state)?, waiting::acting());
-    let mut waits = crate::view::drive(ctx, cfg, seen, (&events, &agents), fleet);
+    let mut waits = waiting::scan(ctx, cfg, seen, &events, &agents, true, Some(fleet));
     pass::stash(ctx, cfg, fleet, &mut waits);
     let promised = crate::promise::pass(ctx, cfg, fleet, &events, &waits);
     failed(promised, out, fleet, "promises");
@@ -1951,7 +1946,7 @@ type At<'a> = (&'a str, Option<u64>, &'a str);
 type Code = Option<&'static str>;
 
 fn act(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev: &[Event], at: At, c: &[&str]) -> Result<Code> {
-    let (fleet, issue, step) = at;
+    let (_all, (fleet, issue, step)) = (crate::view::whole(), at);
     let mut buf = vec![];
     let spawn = issue.filter(|_| c.first() == Some(&"spawn"));
     let kicks = spawn.is_some() && step != "conflict" && KICK.get().is_none() && cfg.limits.max_parallel_spawns > 0;

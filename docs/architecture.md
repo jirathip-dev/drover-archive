@@ -38,10 +38,10 @@ every event of an issue not done, the non-heartbeat events of an issue in the ta
 messages of archived threads. The **live view** is the working set less two things: of the fleet-level history only
 the fact kinds (`view/facts.rs`: the queue, pauses, epics, roots, threads…), and of the done issues only those the
 caller shows; it adds the open asks. `status`, `waiting`, `board`, `next` and `queue ls` enter it with a guard at
-their top (`view::showing`, `view::live`); `view::whole()` keeps a thread on the working set. Drive's scan runs on
-both until its cut-over, acting on the working set's rows and logging one `view-disagree` per issue and pair of lines
-that differ (a log of at most 10,000 events skips it: both views hold every event there); `drover waiting
---compare` prints the same difference.
+their top (`view::showing`, `view::live`); `view::whole()` keeps a thread on the working set. A drive pass enters the
+live view at its top (#1962); the doors that carry an effect out of it read the working set: `act` (spawn, merge,
+verdict), an outbox line's lane verb (`link::intake`) and the routing of an ask or card to a thread
+(`flow::escalate`). A pass with nothing to do never reads the working set.
 
 **Retry-safe side effects (#509, `crates/core/src/action.rs`):** spawn, supersede and merge log an `intent` with a
 stable `action_id` (`<fleet>#<issue>:<step>@<key>`; key: the head sha for a merge, the role and the issue's last

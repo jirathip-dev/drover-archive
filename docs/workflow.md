@@ -133,7 +133,6 @@ flowchart TD
     other -.- k_wait_max_hours(["wait_max_hours = 24"])
     other -.- k_crash_wave_minutes(["crash_wave_minutes = 5"])
     other -.- k_runtime_down_minutes(["runtime_down_minutes = 30"])
-    other -.- k_view_compare_secs(["view_compare_secs = 600"])
     other -.- k_fetch_fresh_secs(["fetch_fresh_secs = 30"])
     other -.- k_ssh_connect_secs(["ssh_connect_secs = 10"])
     other -.- k_cpu_sample_secs(["cpu_sample_secs = 5"])

@@ -174,18 +174,8 @@ fn keyed_is_old(seed: u64) {
 }
 
 #[test]
-fn the_keyed_working_set_is_the_old_filters_set_on_seeded_log_0() {
-    keyed_is_old(0);
-}
-
-#[test]
-fn the_keyed_working_set_is_the_old_filters_set_on_seeded_log_1() {
-    keyed_is_old(1);
-}
-
-#[test]
-fn the_keyed_working_set_is_the_old_filters_set_on_seeded_log_2() {
-    keyed_is_old(2);
+fn the_keyed_working_set_is_the_old_filters_set_on_seeded_logs() {
+    (0..3).for_each(keyed_is_old);
 }
 
 #[test]

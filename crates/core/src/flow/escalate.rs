@@ -56,7 +56,7 @@ pub fn escalate(
     if step.level <= ep.level || held == Some(true) {
         return Ok(ep.level.clone());
     }
-    let (ctx, events) = (pass.ctx(), working(&pass.ctx().state)?);
+    let (_all, ctx, events) = (crate::view::whole(), pass.ctx(), working(&pass.ctx().state)?);
     let open = open_asks(&events);
     let mine = |e: &&&Event| e.fleet == s.fleet && e.issue == Some(s.issue);
     let (q, opts) = card(&events, s, ep, step, code);

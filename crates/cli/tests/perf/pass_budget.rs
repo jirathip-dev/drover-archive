@@ -6,8 +6,9 @@ use std::time::Instant;
 
 const EVENTS: u64 = 100_000;
 const ISSUES: u64 = 40;
+const REPORTS: u64 = 20_000;
 
-fn fixture() -> drover::Ctx {
+fn fixture(reports: u64) -> drover::Ctx {
     let mut c = ctx(&tmpdir("pass-budget"), CONFIG);
     append(&c.state, &Event::new(1, "sendmeter", None, "drive-pass", json!({}))).unwrap();
     let mut db = rusqlite::Connection::open(c.state.with_file_name("state.db")).unwrap();
@@ -24,25 +25,18 @@ fn fixture() -> drover::Ctx {
             "workspace": "", "worktree": wt, "branch": format!("issue-{n}")});
         add(Event::new(10 + n, "sendmeter", Some(n), "spawn", d));
     }
+    let ev = |ts, n, kind, d| Event::new(ts, "sendmeter", n, kind, d);
+    for i in 0..reports {
+        add(ev(60 + i / 1000, None, "alert", json!({"n": i})));
+    }
     for i in 0..EVENTS {
         let (ts, n) = (100 + i, i % ISSUES + 1);
+        let agent = format!("sendmeter-impl-{n}");
         add(match i % 4 {
-            0 => Event::new(
-                ts,
-                "sendmeter",
-                None,
-                "drive-pass",
-                json!({"by": "fast", "actions": []}),
-            ),
-            1 => Event::new(
-                ts,
-                "sendmeter",
-                Some(n),
-                "lane-state",
-                json!({"agent": format!("sendmeter-impl-{n}")}),
-            ),
-            2 => Event::new(ts, "sendmeter", None, "kick", json!({"n": i})),
-            _ => Event::new(ts, "sendmeter", Some(n), "driven", json!({"step": "review"})),
+            0 => ev(ts, None, "drive-pass", json!({"by": "fast", "actions": []})),
+            1 => ev(ts, Some(n), "lane-state", json!({"agent": agent})),
+            2 => ev(ts, None, "kick", json!({"n": i})),
+            _ => ev(ts, Some(n), "driven", json!({"step": "review"})),
         });
     }
     tx.commit().unwrap();
@@ -61,7 +55,7 @@ fn lanes() -> OnShed {
 
 #[test]
 fn a_fast_pass_over_a_100k_event_log_reads_it_once_and_stays_under_its_bound() {
-    let c = fixture();
+    let c = fixture(0);
     let f = lanes();
     let (r0, t0) = (drover::db::ROWS.load(Relaxed), Instant::now());
     let (code, out) = run(&c, &f, &["drive"]);
@@ -70,37 +64,22 @@ fn a_fast_pass_over_a_100k_event_log_reads_it_once_and_stays_under_its_bound() {
     let len = EVENTS + ISSUES + 1;
     assert!(
         rows < 2 * usize::try_from(len).unwrap(),
-        "the working set and, until drive's cut-over, the live view its scan is compared on (#1940): {rows} rows of a {len}-event log"
+        "the fast job's working set and the fleet pass's live view: {rows} rows of a {len}-event log"
     );
     crate::assert_time!(secs < 10.0, "a fast pass took {secs:.1}s");
 }
 
 #[test]
-#[ignore = "profiling run: DROVER_PROFILE_RUNS"]
-fn pass_profile_on_the_fixture_log() {
-    let runs: usize = std::env::var("DROVER_PROFILE_RUNS").map_or(3, |n| n.parse().unwrap());
-    for i in 0..runs {
-        let c = fixture();
-        let f = lanes();
-        let cpu = || {
-            let o = std::process::Command::new("ps")
-                .args(["-o", "cputime=", "-p", &std::process::id().to_string()])
-                .output()
-                .unwrap();
-            let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            t.split(':').fold(0.0, |a, p| a * 60.0 + p.parse::<f64>().unwrap())
-        };
-        let (r0, c0, t0) = (drover::db::ROWS.load(Relaxed), cpu(), Instant::now());
-        let (code, _) = run(&c, &f, &["drive"]);
-        let (wall, cpu, rows) = (
-            t0.elapsed().as_secs_f64(),
-            cpu() - c0,
-            drover::db::ROWS.load(Relaxed) - r0,
-        );
-        let len = EVENTS + ISSUES + 1;
-        println!(
-            "run {i}: exit {code} wall {wall:.2}s cpu {cpu:.2}s rows {rows} ({:.1} full-log reads)",
-            f64::from(u32::try_from(rows).unwrap()) / f64::from(u32::try_from(len).unwrap())
-        );
-    }
+fn a_fleet_pass_reads_the_live_view_and_never_the_working_set() {
+    let (c, f) = (fixture(REPORTS), lanes());
+    let r0 = drover::db::ROWS.load(Relaxed);
+    let (code, out) = run(&c, &f, &["drive", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    let (r1, _all) = (drover::db::ROWS.load(Relaxed), drover::view::whole());
+    drover::events::working(&c.state).unwrap();
+    let (pass, working) = (r1 - r0, drover::db::ROWS.load(Relaxed) - r1);
+    assert!(
+        pass < working,
+        "a pass with nothing to act on reads the live view alone (#1962): {pass} rows, the working set {working}"
+    );
 }

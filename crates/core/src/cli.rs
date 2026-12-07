@@ -1819,8 +1819,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 } => {
                     crate::drive::kicked(ctx, &cfg, r, out, (&fleet, issue, &why, now, id.as_deref()))?;
                 }
-                Cmd::Waiting(a) if a.compare => return crate::view::waiting(ctx, &cfg, r, out, a.fleet.as_deref()),
-                Cmd::Waiting(crate::waiting::Args { fleet, json, flow, .. }) => {
+                Cmd::Waiting(crate::waiting::Args { fleet, json, flow }) => {
                     let _live = crate::view::live();
                     let (events, agents) = (working(&ctx.state)?, crate::link::sessions(ctx, &cfg, r).running());
                     let (at, slots) = places(ctx, &cfg, r, &events);

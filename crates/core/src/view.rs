@@ -5,11 +5,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
-mod compare;
 mod facts;
-
-pub(crate) use compare::drive;
-pub use compare::{compare, waiting, Rows};
 
 /// Issues, by (fleet, issue).
 pub type Keys = BTreeSet<(String, u64)>;
@@ -43,7 +39,7 @@ impl Drop for Entered {
     }
 }
 
-/// The live view, no done issue shown: `waiting` and the compare of drive's scan.
+/// The live view, no done issue shown: `waiting` and a drive pass.
 pub fn live() -> Entered {
     showing(Keys::new())
 }

@@ -67,7 +67,6 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `runtime_down_minutes` | `30` | the window `runtime_down_failures` counts in |
 | `pass_max_secs` | `60` | a fleet's pass ends itself here, `pass-slow` naming its step; a lock held past 2 × it logs `pass-stuck` and is taken over |
 | `pass_idle_secs` | `300` | a fleet with an open issue, no new event, no PR or CI change and nothing due still gets a full pass after 75% to 100% of this, fixed by its name (a fleet with none waits for a change); `0`: every tick passes; at most `slow_secs` is used |
-| `view_compare_secs` | `600` | a fleet's drive pass checks its view against the live one (`view-disagree`) at most once in this many seconds; `0`: every pass |
 | `drive_concurrency` | `3` | at most this many fleets' scheduled drive passes run at once on a host; the rest wait up to `pass_max_secs` for one, then leave for the next tick (`0`: no cap) |
 | `drive_passes_per_10m` | `120` | a fleet with more drive passes or kicks than this in 10 min alerts `drive-busy`, naming its most kicked issues |
 | `self_cpu_pct` | `25.0` | drover's own processes over this percent of one core on average over 10 min alert `self-cost` and file one issue on top of drover's own fleet's queue per episode |
