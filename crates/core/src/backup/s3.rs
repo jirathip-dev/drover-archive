@@ -135,7 +135,7 @@ fn empty() -> String {
     crate::devices::sha256(b"")
 }
 
-pub(crate) fn enc(s: &str) -> String {
+fn enc(s: &str) -> String {
     let keep = |b: u8| b.is_ascii_alphanumeric() || b"-_.~".contains(&b);
     let each = |b: &u8| {
         if keep(*b) {

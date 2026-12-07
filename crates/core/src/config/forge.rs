@@ -89,19 +89,6 @@ fn mirrors_ok(name: &str, f: &Fleet) -> Result<()> {
                 bail!("{at}: key is `secret:<NAME>` (A-Z, 0-9, _), a secret the owner enters; never the key itself");
             }
         }
-        if let Some(api) = &m.release_api {
-            if !api.starts_with("https://") && !api.starts_with("http://") {
-                bail!("{at}: release_api is the project's http(s) API url (https://gitlab.com/api/v4/projects/<id>)");
-            }
-            if !m.release_secret().is_some_and(crate::secret::name_ok) {
-                bail!(
-                    "{at}: release_api needs release_token = \"secret:<NAME>\" (A-Z, 0-9, _), the API token's secret"
-                );
-            }
-        }
-        if m.release_tags.trim().is_empty() {
-            bail!("{at}: release_tags is empty; unset it for `v*`");
-        }
     }
     super::release::check(name, f)
 }

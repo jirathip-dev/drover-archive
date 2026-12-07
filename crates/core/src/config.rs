@@ -550,31 +550,12 @@ pub struct Mirror {
     /// The leak check (`PUBLIC_LEAK`'s patterns) runs on what is pushed unless `false`.
     #[serde(default = "yes")]
     pub public: bool,
-    /// A GitLab project's API url (`https://gitlab.com/api/v4/projects/<id>`): set, each `release_tags` tag gets its release there.
-    pub release_api: Option<String>,
-    /// `secret:<NAME>`: the API token `release_api` takes.
-    pub release_token: Option<String>,
-    /// The tags whose releases folder is published (a glob, default `v*`); `build-*` never.
-    #[serde(default = "version_tags")]
-    pub release_tags: String,
-}
-
-fn version_tags() -> String {
-    "v*".into()
 }
 
 impl Mirror {
     /// The secret `key` names.
     pub fn secret(&self) -> Option<&str> {
         self.key.as_deref().and_then(|k| k.strip_prefix("secret:"))
-    }
-
-    pub(crate) fn release_secret(&self) -> Option<&str> {
-        self.release_token.as_deref().and_then(|k| k.strip_prefix("secret:"))
-    }
-
-    pub(crate) fn publishes(&self, tag: &str) -> bool {
-        self.release_api.is_some() && !tag.starts_with("build-") && glob(self.release_tags.as_bytes(), tag.as_bytes())
     }
 }
 
@@ -1814,7 +1795,7 @@ fn allow_ok(raw: &toml::Table, c: &Config) -> Result<()> {
     Ok(())
 }
 
-const RETIRED: [(&str, &str); 11] = [
+const RETIRED: [(&str, &str); 14] = [
     ("accounts", ACCOUNTS),
     ("chat.account", ACCOUNTS),
     ("chat.accounts", ACCOUNTS),
@@ -1826,7 +1807,11 @@ const RETIRED: [(&str, &str); 11] = [
     ("fleet.*.role.conductor", "#780: it is role.orchestrator"),
     ("fleet.*.remote", REMOTE),
     ("fleet.*.remote_deny", REMOTE),
+    ("fleet.*.mirror.release_api", MIRROR_RELEASE),
+    ("fleet.*.mirror.release_token", MIRROR_RELEASE),
+    ("fleet.*.mirror.release_tags", MIRROR_RELEASE),
 ];
+const MIRROR_RELEASE: &str = "#2477: a v tag's release is made by the mirror's own CI from the forge's releases/<tag>/";
 const REMOTE: &str = "#2043: lane builds run on the host under heavy slots";
 const ACCOUNTS: &str = "#1576: accounts are shed's, a role or fleet names one with `account`";
 
@@ -1855,7 +1840,10 @@ fn retired(raw: &toml::Table, path: &str, at: &str) -> Option<String> {
             let at = if at.is_empty() { k.clone() } else { format!("{at}.{k}") };
             match rest {
                 None => Some(at),
-                Some(rest) => retired(v.as_table()?, rest, &at),
+                Some(rest) => match v {
+                    toml::Value::Array(a) => a.iter().find_map(|t| retired(t.as_table()?, rest, &at)),
+                    v => retired(v.as_table()?, rest, &at),
+                },
             }
         })
 }

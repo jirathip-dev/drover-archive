@@ -151,5 +151,5 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `backup_age_minutes` | `10` | one `age` encrypt or decrypt of a snapshot |
 | `backup_restore_minutes` | `30` | one `litestream restore` of the state database |
 | `backup_vacuum_secs` | `30` | the snapshot's `VACUUM INTO` waits this long on a busy state database |
-| `mirror_call_secs` | `120` | one mirror `ls-remote`, leak check or release call, at most |
+| `mirror_call_secs` | `120` | one mirror `ls-remote` or leak check, at most |
 | `mirror_push_secs` | `1800` | one `git push` to a mirror, at most (big enough for a first push of the whole history); the mirror step and `drover mirror push` run it, never a drive pass |
