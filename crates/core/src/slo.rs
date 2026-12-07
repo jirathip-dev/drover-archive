@@ -95,7 +95,7 @@ pub fn pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleets
             cfg,
             r,
             out,
-            &events,
+            (&events, &agents),
             eps.get(&b.key).map_or(&[][..], Vec::as_slice),
             b,
             &mut loud,
@@ -177,7 +177,7 @@ fn step(
     cfg: &Config,
     r: &dyn Runner,
     out: &mut dyn Write,
-    events: &[Event],
+    (events, agents): (&[Event], &[crate::session::Session]),
     ep: &[&Event],
     b: &Breach,
     loud: &mut BTreeSet<String>,
@@ -221,25 +221,37 @@ fn step(
     if tried.iter().any(|t| ctx.now < t.0 + cfg.limits.slow_secs) {
         return Ok(());
     }
+    let e = ev("stuck", stuck(ctx, cfg, r, (events, agents), b, tried));
+    if !quiet && loud.insert(b.fleet.clone()) {
+        emit(&ctx.state, cfg, e)
+    } else {
+        append(&ctx.state, &e)
+    }
+}
+
+fn stuck(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    (events, agents): (&[Event], &[crate::session::Session]),
+    b: &Breach,
+    tried: Vec<(u64, String)>,
+) -> Value {
+    if health(&b.key).is_some() {
+        return json!({"key": b.key, "reason": b.reason, "since": b.since});
+    }
     let tried: Vec<String> = tried.into_iter().map(|t| t.1).collect();
     let tried = if tried.is_empty() {
         "nothing (no known heal)".into()
     } else {
         tried.join(", ")
     };
-    let why = format!("{}; tried: {tried}", b.reason);
-    if quiet {
-        return append(
-            &ctx.state,
-            &ev("stuck", json!({"key": b.key, "reason": b.reason, "since": b.since})),
-        );
-    }
-    let e = ev("stuck", json!({"key": b.key, "reason": why}));
-    if loud.insert(b.fleet.clone()) {
-        emit(&ctx.state, cfg, e)
-    } else {
-        append(&ctx.state, &e)
-    }
+    let row = b.issue.and_then(|n| {
+        let rows = crate::waiting::scan(ctx, cfg, r, events, agents, false, Some(&b.fleet));
+        rows.into_iter().map(|(_, w)| w).find(|w| w.issue == n)
+    });
+    let (next, what) = row.map_or((None, None), |w| (w.next_cmd, Some(w.what)));
+    json!({"key": b.key, "reason": format!("{}; tried: {tried}", b.reason), "next": next, "what": what})
 }
 
 fn heal(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, h: &Heal) -> String {
@@ -543,6 +555,11 @@ fn errors(ctx: &Ctx, events: &[Event], fleet: &str) -> Vec<Breach> {
     out
 }
 
+/// Whether a `drover waiting` next command is one [force] can run: a `drover spawn`.
+pub fn forceable(next: Option<&str>) -> bool {
+    next.is_some_and(|c| c.starts_with("drover spawn "))
+}
+
 /// A stuck card's [force]: the issue's `drover waiting` next command, once, with `--force`.
 pub fn force(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, n): (&str, u64)) -> Result<String> {
     let events = crate::events::working(&ctx.state)?;
@@ -552,7 +569,7 @@ pub fn force(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (flee
         .into_iter()
         .find(|(s, _)| s.issue == n)
         .and_then(|(_, w)| w.next_cmd);
-    let Some(cmd) = next.filter(|c| c.starts_with("drover spawn ")) else {
+    let Some(cmd) = next.filter(|c| forceable(Some(c))) else {
         return crate::gate::refused("BAD_VALUE", format!("{fleet} #{n} has no spawn to force"));
     };
     let mut args: Vec<&str> = cmd.split_whitespace().skip(1).collect();
