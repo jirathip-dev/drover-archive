@@ -220,6 +220,45 @@ fn the_orchestrator_holds_a_row_for_escalate_minutes_then_the_owner_has_it() {
 }
 
 #[test]
+fn a_lost_check_waits_stall_minutes_after_shed_last_spoke_of_it_then_respawns() {
+    let l = Limits::default();
+    let row = "issue/review/lost";
+    let lost = Cond {
+        lane: Lane::Exited,
+        pr: Pr::Green,
+        ..BASE
+    };
+    let fresh = Episode::default();
+    let s = step("review(1)", lost, &fresh, at(NOW - 900, NOW));
+    assert_eq!((s.row.as_str(), s.now.due(), s.expired), (row, None, false));
+    let s = step("review(1)", lost, &fresh, at(NOW - l.stall_minutes * 60, NOW));
+    assert_eq!(
+        (s.now.due(), s.expired, s.exit),
+        (None, true, Exit::Retry(Action::RespawnCheck))
+    );
+    let k = at(NOW - l.stall_minutes * 60, NOW);
+    assert_eq!(
+        step("review(1)", lost, &tried(row, 1), k).now.due(),
+        Some(Action::RespawnCheck)
+    );
+}
+
+#[test]
+fn a_working_lane_whose_host_listing_is_unreadable_never_reaches_its_deadline() {
+    let quiet = Clock {
+        frame: None,
+        ..at(NOW - 24 * 3600, NOW)
+    };
+    let s = step("impl", BASE, &Episode::default(), quiet);
+    assert_eq!(
+        (s.row.as_str(), s.now.due(), s.expired),
+        ("issue/build/working", None, false)
+    );
+    let read = step("impl", BASE, &Episode::default(), at(NOW - 24 * 3600, NOW));
+    assert!(read.expired, "{read:?}");
+}
+
+#[test]
 fn every_code_file_is_a_known_code_once() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let mut src = String::new();

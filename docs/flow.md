@@ -186,7 +186,7 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `reviewing` | running | up, loaded, draining | | none | none | wait | lane | `check_quiet_minutes` · heard | respawn-check |  |  | the check is working |
 | `limited` | limited | up, loaded, draining | | none | none | continue-at-reset | drive | `stall_minutes` · reset | respawn-check |  |  | rate-limited: continue at the reset |
 | `no-verdict` | done, asleep | up, loaded, draining | | none | none | wait | lane | `start_minutes` · heard | tell-check, respawn-check |  |  | the check ended with no verdict |
-| `lost` | exited, gone | up, loaded, draining | | none | none | respawn-check | drive | `act_minutes` |  |  |  | the check is gone: respawn it |
+| `lost` | exited, gone | up, loaded, draining | | none | none | wait | drive | `stall_minutes` · heard | respawn-check |  |  | the check is gone: respawn it once it is quiet for stall_minutes |
 
 ## Flow `pass`
 

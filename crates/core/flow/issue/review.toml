@@ -119,7 +119,9 @@ say = "the check ended with no verdict"
 [[row]]
 id = "lost"
 when = { lane = ["exited", "gone"], host = ["up", "loaded", "draining"], pr = "*", verdict = ["none"], ask = ["none"] }
-do = "respawn-check"
+do = "wait"
+then = ["respawn-check"]
 owner = "drive"
-timeout = "act_minutes"
-say = "the check is gone: respawn it"
+timeout = "stall_minutes"
+since = "heard"
+say = "the check is gone: respawn it once it is quiet for stall_minutes"

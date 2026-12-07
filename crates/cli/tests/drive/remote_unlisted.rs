@@ -53,3 +53,25 @@ fn a_remote_impl_its_hosts_shed_lists_is_never_gone() {
     );
     assert!(!boat.called("close", "sendmeter-impl-12"), "{:?}", boat.methods());
 }
+
+#[test]
+fn under_flow_on_a_remote_impl_whose_host_listing_stays_unreadable_is_never_respawned() {
+    let c = remote_impl("drive-remote-unlisted-on");
+    let on = CONFIG.replace(
+        "integration = \"staging\"   # never main",
+        "integration = \"staging\"\nflow = \"on\"",
+    );
+    reconfig(
+        &c,
+        &format!("{on}\n[hosts.host_a]\n\n[hosts.boat1]\nmachine = \"boat1\"\n"),
+    );
+    let r = fake(NONE).reply("ssh ", "").reply("git -C", "");
+    for hour in 0..6 {
+        let (out, steps) = drive(&at(&c, hour * 3600), &r);
+        assert!(!steps.iter().any(|s| s == "respawn"), "hour {hour}: {steps:?} {out}");
+    }
+    let impl_lanes = started("sendmeter-impl-12");
+    assert!(impl_lanes.is_empty(), "{impl_lanes:?}");
+    let all = read(&c.state).unwrap();
+    assert!(!all.iter().any(|e| matches!(e.kind.as_str(), "respawn" | "supersede")));
+}

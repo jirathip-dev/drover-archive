@@ -197,7 +197,8 @@ impl<'a> Seen<'a> {
     pub fn clock(&self, ep: &super::Episode) -> super::Clock {
         let (ev, sp) = (&self.events[..], ep.spawn.as_ref());
         let agent = sp.and_then(|e| e.str("agent"));
-        let frame = sp.and_then(|e| self.view.at(e.str("machine")).map(|h| h.heard.unwrap_or(h.since)));
+        let read = |m: Option<&str>| self.view.failing(m).is_none().then(|| self.view.at(m)).flatten();
+        let frame = sp.and_then(|e| read(e.str("machine")).map(|h| h.heard.unwrap_or(h.since)));
         let picked =
             |a: &str| (crate::events::of_kind(ev, &["limit-picked"]).into_iter()).rfind(|e| e.str("agent") == Some(a));
         super::Clock {
@@ -221,7 +222,7 @@ pub fn lane(view: &View, sp: Option<&Event>) -> (Lane, String) {
     let s = match all.seen(name, sp.str("machine")) {
         Listed::Here(s) => s,
         Listed::Absent => return (Lane::Gone, format!("{name} not in its host's last frame")),
-        Listed::Unreachable => return (Lane::Running, format!("{name}: no frame from its host yet")),
+        Listed::Unreachable => return (Lane::Running, format!("{name}: no readable listing from its host")),
     };
     let v = match s.life {
         Life::Exited { .. } => Lane::Exited,
