@@ -28,13 +28,15 @@
 - `SERIAL_BUSY`, `CAP`, `MCP_FORBIDDEN`, `MERGED`: see `drover help --agent`.
 
 A fleet's `env` table is exported into every lane's shell. #630: every lane gets its own Cargo build folder,
-`CARGO_TARGET_DIR=<root>/.build/<agent>` under its workspace root (docs/hosts.md). At spawn it is cloned
-copy-on-write (`cp -c`, `--reflink=always`; a `build-cloned` event with `from`) from the newest build folder of the
-same fleet's lanes on that root, never across volumes, so a new lane skips a full rebuild and lanes never wait on
-each other's cargo lock. #1480: on a `[hosts]` machine the clone runs there, in one ssh call (`cp -cR` on macOS,
-`cp -R --reflink=always` elsewhere); with no sibling nothing is logged, and a filesystem without reflinks (ext4)
-skips with the error in `build-cloned.errors`, never a full copy. A fleet's own `CARGO_TARGET_DIR` in `env`
-or `shared_cache` (#361) replaces it. Over `[limits] build_budget_gb` (default 20), drive's pass removes the
+`CARGO_TARGET_DIR=<root>/.build/<agent>` under its workspace root (docs/hosts.md). #2506: at spawn it is cloned
+copy-on-write (`cp -c`, `--reflink=always`) by `warm::clone_into` from the fleet's newest idle CI slot's
+`co/target` (docs/pipeline.md), under the slot's lock and without rustc's `incremental` folders; then every tracked
+file of the worktree is made newer than the clone, so cargo rebuilds what the lane's tree changed. It logs
+`build-cloned {dirs, from, secs, errors}` with the slot as `from`. No idle slot (none yet, or each held by a run):
+nothing is cloned and the folder starts empty; a sibling lane's folder is never a source, and a lane on a `[hosts]`
+machine clones nothing. A filesystem without reflinks skips with the error in `build-cloned.errors`, never a full
+copy. A `CARGO_TARGET_DIR` in a fleet's `env` or `shared_cache` does not load: a build folder two checkouts share
+gives one the other's build (#2337). Over `[limits] build_budget_gb` (default 20), drive's pass removes the
 build folders' profiles (`<agent>/debug`, ...), oldest first, whose `.cargo-lock` no cargo holds, never one
 building nor a live lane's: on the main host
 (and in `reclaim`) directly, on each `[hosts]` machine over ssh in every tick (there `lsof` tells a building one and its shed the live ones), one `builds: <host>:` line each with its total and what it freed, or its error. A host short
@@ -55,7 +57,7 @@ crates stay in its `.build/<agent>`, a part's in its working copy. A part sent t
 start and a release (a chain with `secrets` or `approve`) get `RUSTC_WRAPPER` empty and none of the others. The host
 setup recipe installs sccache; unset, no lane or part gets them. The tools trim themselves: `reclaim`, `clean` and
 doctor print `shared cache <dir>: <GB> (kept)` and never delete it; doctor prints `! sccache` when the running server
-serves another folder, with the fix `sccache --stop-server`. A fleet's `env` or `shared_cache` key of the same name wins. `clone_build = ["target"]` (or `["node_modules"]`) APFS-clones (`cp -cR`) each listed
+serves another folder, with the fix `sccache --stop-server`. A fleet's `env` or `shared_cache` key of the same name wins. `clone_build = ["target"]` (or `["node_modules"]`) clones, by the same `warm::clone_into`, each listed
 folder of the local checkout into a new lane (never a reopened one) when its lockfile matches: `Cargo.lock`
 for `target`, `package-lock.json` and `pnpm-lock.yaml` for `node_modules`; other names are logged and skipped.
 It runs beside the kick once the lane has started, never over a folder the lane already has, and logs
@@ -68,8 +70,8 @@ one release.
 new env). Each of its lanes then also gets `DROVER_DERIVED_DATA=<root>/.build/<agent>/xcode` and
 `DROVER_SWIFT_SCRATCH=<root>/.build/<agent>/swiftpm`, and its brief tells it to build with
 `xcodebuild -derivedDataPath "$DROVER_DERIVED_DATA"` and `swift build --scratch-path "$DROVER_SWIFT_SCRATCH"`.
-Both sit in the lane's own build folder, so the spawn's copy-on-write clone of the newest sibling carries them warm
-(`build-cloned` lists them; no sibling, nothing is cloned), `build_budget_gb` trims them oldest first and the sweep
+Both sit in the lane's own build folder; the spawn clones the idle slot's `xcode` and `swiftpm` into them
+(`build-cloned` lists them; no idle slot, nothing is cloned), `build_budget_gb` trims them oldest first and the sweep
 removes them with the lane's. A folder is never trimmed while xcodebuild holds its build database
 (`Build/Intermediates.noindex/XCBuildData/build.db`) or SwiftPM its `.lock`; on a `[hosts]` machine `lsof` tells.
 The hook refuses a `-derivedDataPath` or `--scratch-path` outside `<root>/.build` (`REFUSED SCRATCH_TARGET`).

@@ -188,7 +188,6 @@ crates/core/src/release.rs: pub fn stage_line: no other crate names it
 crates/core/src/release.rs: pub fn swap_line: no other crate names it
 crates/core/src/reroot.rs: pub fn on_root: no other crate names it
 crates/core/src/reroot.rs: pub fn rooted: no other crate names it
-crates/core/src/roots.rs: pub fn clone_warm_on: no other crate names it
 crates/core/src/roots.rs: pub fn hung_now: no other crate names it
 crates/core/src/roots.rs: pub fn hung_under: no other crate names it
 crates/core/src/runner.rs: pub fn not_found: no other crate names it
@@ -209,7 +208,6 @@ crates/core/src/slo.rs: pub fn start_healed: no other crate names it
 crates/core/src/spawn.rs: pub const SCRATCH: no other crate names it
 crates/core/src/spawn.rs: pub const SHOT_DIRS: no other crate names it
 crates/core/src/spawn.rs: pub const SPAWN_SECS: no other crate names it
-crates/core/src/spawn.rs: pub fn clone_warm: no other crate names it
 crates/core/src/spawn.rs: pub fn copy_included: no other crate names it
 crates/core/src/spawn.rs: pub fn dirty_past: no other crate names it
 crates/core/src/spawn.rs: pub fn judge_env: no other crate names it

@@ -71,7 +71,7 @@ fn drop_named(dir: &Path, skip: &[&str], depth: u32) {
 
 fn newer(r: &dyn Runner, sources: &Path) -> Result<(), String> {
     let files = git::tracked(r, sources).map_err(|e| format!("the sources' files: {e}"))?;
-    let now = UNIX_EPOCH + Duration::from_secs(crate::clock::wall());
+    let now = UNIX_EPOCH + Duration::from_nanos(u64::try_from(crate::clock::nanos()).unwrap_or(u64::MAX));
     for f in files {
         let times = std::fs::FileTimes::new().set_modified(now).set_accessed(now);
         if let Ok(file) = std::fs::File::open(sources.join(&f)) {

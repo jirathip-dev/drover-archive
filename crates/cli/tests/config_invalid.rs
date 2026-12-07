@@ -84,3 +84,20 @@ fn an_invalid_config_shows_a_banner_and_alerts_once_until_it_is_fixed() {
     run(&c, &r, &["check"]);
     assert_eq!(alerts(&c, "config-ok"), 1);
 }
+
+#[test]
+fn a_cargo_target_dir_in_a_fleets_env_or_shared_cache_does_not_load_and_names_the_key() {
+    for k in ["env", "shared_cache"] {
+        let cfg = format!("{GOOD}{k} = {{ CARGO_TARGET_DIR = \"/c/target\" }}\n");
+        let c = ctx(&tmpdir(&format!("config-target-dir-{k}")), &cfg);
+        let (code, out) = run(&c, &Fake::default(), &["config", "show"]);
+        assert_ne!(code, 0, "{out}");
+        let e = format!("{:#}", drover::config::Config::load(&c.config).unwrap_err());
+        assert!(e.contains(&format!("fleet.acme.{k}.CARGO_TARGET_DIR")), "{e}");
+        let ok = ctx(
+            &tmpdir(&format!("config-other-{k}")),
+            &format!("{GOOD}{k} = {{ FOO = \"1\" }}\n"),
+        );
+        assert_eq!(run(&ok, &Fake::default(), &["config", "show"]).0, 0);
+    }
+}

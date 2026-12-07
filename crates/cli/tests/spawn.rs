@@ -219,7 +219,7 @@ fn fleet_env_is_exported_into_the_lane() {
     let d = tmpdir("spawn-env");
     let cfg = CONFIG.replace(
         "[fleet.sendmeter.role.impl]",
-        "[fleet.sendmeter.env]\nCARGO_TARGET_DIR = \"~/.cache/drover/target/sendmeter\"\nnpm_config_cache = \"/c/npm\"\n\n[fleet.sendmeter.role.impl]",
+        "[fleet.sendmeter.env]\nSCCACHE_DIR = \"~/.cache/sccache\"\nnpm_config_cache = \"/c/npm\"\n\n[fleet.sendmeter.role.impl]",
     );
     let c = ctx(&d, &cfg);
     let _sh = on_shed(&c);
@@ -232,7 +232,7 @@ fn fleet_env_is_exported_into_the_lane() {
                 "export".to_string(),
                 "DROVER_LANE='sendmeter:12:impl'".into(),
                 port12(),
-                format!("CARGO_TARGET_DIR='{home}/.cache/drover/target/sendmeter'"),
+                format!("SCCACHE_DIR='{home}/.cache/sccache'"),
                 "npm_config_cache='/c/npm'".into(),
             ],
             claude(&["ANTHROPIC_MODEL='opus'"]),
@@ -246,14 +246,14 @@ fn fleet_env_is_exported_into_the_lane() {
 fn shared_cache_is_exported_into_the_lane() {
     let cfg = CONFIG.replace(
         "[fleet.sendmeter.role.impl]",
-        "shared_cache = { CARGO_TARGET_DIR = \"/c/cache/sendmeter/target\" }\n\n[fleet.sendmeter.role.impl]",
+        "shared_cache = { SCCACHE_DIR = \"/c/cache/sccache\" }\n\n[fleet.sendmeter.role.impl]",
     );
     let c = ctx(&tmpdir("spawn-shared-cache"), &cfg);
     let _sh = on_shed(&c);
     assert_eq!(
         export(&plan(&c, &shed_fake(), "impl"))[3..],
         [
-            vec!["CARGO_TARGET_DIR='/c/cache/sendmeter/target'".to_string()],
+            vec!["SCCACHE_DIR='/c/cache/sccache'".to_string()],
             claude(&["ANTHROPIC_MODEL='opus'"]),
             low()
         ]
@@ -397,6 +397,21 @@ fn lockfiles_match_needs_an_identical_lockfile() {
     assert!(!m(), "differing lockfiles");
 }
 
+struct Cp<'a>(&'a Fake);
+
+impl drover::runner::Runner for Cp<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
+        let o = self.0.run(prog, args)?;
+        if prog == "cp" && o.code == 0 {
+            std::fs::create_dir_all(args.last().unwrap())?;
+        }
+        Ok(o)
+    }
+    fn sleep(&self, secs: u64) {
+        self.0.sleep(secs);
+    }
+}
+
 #[test]
 fn clone_build_clones_on_a_lockfile_match_and_logs_failures() {
     let d = tmpdir("clone-build");
@@ -406,8 +421,8 @@ fn clone_build_clones_on_a_lockfile_match_and_logs_failures() {
     std::fs::write(local.join("Cargo.lock"), "a").unwrap();
     std::fs::write(wt.join("Cargo.lock"), "b").unwrap();
     let dirs = ["target".to_string(), "node_modules".into()];
-    let clone = |r: &Fake| drover::spawn::clone_build(r, &dirs, &local, &wt);
-    let r = Fake::default().reply("cp ", "");
+    let clone = |r: &Fake| drover::spawn::clone_build(&Cp(r), &dirs, &local, &wt);
+    let r = Fake::default().reply("cp ", "").reply("git ", "");
     assert_eq!(clone(&r), None, "mismatch: no clone");
     assert!(!r.called("cp "));
     std::fs::write(wt.join("Cargo.lock"), "a").unwrap();
@@ -416,7 +431,7 @@ fn clone_build_clones_on_a_lockfile_match_and_logs_failures() {
     assert_eq!((d["dirs"].clone(), d["errors"].clone()), (json!(["target"]), json!([])));
     assert!(wt.join("target").is_dir() && !wt.join(".target.clone").exists());
     let calls = r.calls.borrow().clone();
-    assert_eq!(calls.len(), 1, "node_modules has no lockfile: {calls:?}");
+    assert_eq!(r.count("cp "), 1, "node_modules has no lockfile: {calls:?}");
     let (src, tmp) = (local.join("target"), wt.join(".target.clone"));
     assert!(calls[0].ends_with(&format!(" {} {}", src.display(), tmp.display())));
     let flag = if cfg!(target_os = "macos") {
@@ -430,7 +445,7 @@ fn clone_build_clones_on_a_lockfile_match_and_logs_failures() {
     let d = clone(&Fake::default()).unwrap();
     assert_eq!(d["dirs"], json!([]));
     assert!(d["errors"][0].as_str().unwrap().starts_with("target: "), "{d}");
-    let d = drover::spawn::clone_build(&r, &["targt".into()], &local, &wt).unwrap();
+    let d = drover::spawn::clone_build(&Cp(&r), &["targt".into()], &local, &wt).unwrap();
     assert_eq!(d["errors"], json!(["targt: not target or node_modules"]));
     assert_eq!(r.count("cp "), 1);
 }

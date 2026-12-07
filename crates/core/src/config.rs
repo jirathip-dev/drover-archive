@@ -1408,13 +1408,7 @@ impl Config {
                 format!("{k} looks like a secret; keep keys in an env file (docs/providers.md)"),
             );
         }
-        let env = c.fleet.iter().flat_map(|(n, f)| f.env.values().map(move |v| (n, v)));
-        if let Some((n, v)) = env
-            .filter_map(|(n, v)| Some((n, v.strip_prefix("secret:")?)))
-            .find(|v| !crate::secret::name_ok(v.1))
-        {
-            bail!("fleet.{n}.env: secret:{v} is not a secret name (A-Z, 0-9, _)");
-        }
+        fleet_env(&c)?;
         if raw.get("limits").and_then(|l| l.get("max_agents")).is_some() {
             crate::stderr!("drover: [limits].max_agents is no longer used; ignoring it");
         }
@@ -1835,6 +1829,23 @@ const RETIRED: [(&str, &str); 11] = [
 ];
 const REMOTE: &str = "#2043: lane builds run on the host under heavy slots";
 const ACCOUNTS: &str = "#1576: accounts are shed's, a role or fleet names one with `account`";
+
+fn fleet_env(c: &Config) -> Result<()> {
+    for (n, f) in &c.fleet {
+        if let Some(v) = (f.env.values())
+            .filter_map(|v| v.strip_prefix("secret:"))
+            .find(|v| !crate::secret::name_ok(v))
+        {
+            bail!("fleet.{n}.env: secret:{v} is not a secret name (A-Z, 0-9, _)");
+        }
+        for (k, m) in [("env", &f.env), ("shared_cache", &f.shared_cache)] {
+            if m.contains_key("CARGO_TARGET_DIR") {
+                bail!("fleet.{n}.{k}.CARGO_TARGET_DIR: a build folder two checkouts share gives one the other's build (#2337); delete it");
+            }
+        }
+    }
+    Ok(())
+}
 
 fn retired(raw: &toml::Table, path: &str, at: &str) -> Option<String> {
     let (head, rest) = path.split_once('.').map_or((path, None), |(h, r)| (h, Some(r)));

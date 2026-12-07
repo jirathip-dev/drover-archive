@@ -547,8 +547,8 @@ reason = "#2458: a run outside the queue is pipelines::run_now's alone (a merge'
 [[ban]]
 pattern = "-cR"
 paths = ["crates/*/src/**"]
-except = ["crates/core/src/warm.rs", "crates/core/src/spawn.rs", "crates/core/src/roots.rs"]
-reason = "#2337: one function clones a build folder and then makes every source newer than it; any other clone can hand a checkout another tree's build (spawn.rs and roots.rs go with slice 3)"
+except = ["crates/core/src/warm.rs"]
+reason = "#2337: one function clones a build folder and then makes every source newer than it; any other clone can hand a checkout another tree's build"
 
 [[ban]]
 pattern = "CARGO_TARGET_DIR"

@@ -774,10 +774,8 @@ pub fn lockfiles_match(locks: &[&str], local: &Path, wt: &Path) -> bool {
     locks.iter().any(|l| read(local, l).is_some()) && locks.iter().all(|l| read(local, l) == read(wt, l))
 }
 
-/// Clone each `clone_build` folder whose lockfile matches (`Cargo.lock` for `target`, the package ones for `node_modules`); the `build-cloned` data, if any. Never a full copy: macOS `cp -c` copies across volumes, so it clones within one; elsewhere `--reflink=always` fails instead. Never over a folder the lane's agent made: the clone lands beside it and renames in only while the name is free.
+/// Clone each `clone_build` folder whose lockfile matches (`Cargo.lock` for `target`, the package ones for `node_modules`) through `warm::clone_into`; the `build-cloned` data, if any. Never over a folder the lane's agent made.
 pub fn clone_build(r: &dyn Runner, dirs: &[String], local: &Path, wt: &Path) -> Option<Value> {
-    use std::os::unix::fs::MetadataExt;
-    let dev = |p: &Path| std::fs::metadata(p).map(|m| m.dev()).ok();
     let (t, mut done, mut errs) = (crate::clock::instant(), vec![], vec![]);
     for d in dirs {
         let locks: &[&str] = match d.as_str() {
@@ -788,30 +786,17 @@ pub fn clone_build(r: &dyn Runner, dirs: &[String], local: &Path, wt: &Path) -> 
                 continue;
             }
         };
-        let (src, dst, tmp) = (local.join(d), wt.join(d), wt.join(format!(".{d}.clone")));
+        let (src, dst) = (local.join(d), wt.join(d));
         if !src.is_dir() || dst.exists() || !lockfiles_match(locks, local, wt) {
             continue;
         }
-        let (s, t) = (src.to_string_lossy(), tmp.to_string_lossy());
-        let res = match cfg!(target_os = "macos") {
-            true if dev(local) != dev(wt) => Err(anyhow::anyhow!("another volume, no clone")),
-            true => ok(r, "cp", &["-cR", &s, &t]),
-            false => ok(r, "cp", &["-R", "--reflink=always", &s, &t]),
-        };
-        match res.and_then(|_| Ok(std::fs::rename(&tmp, &dst)?)) {
-            Ok(()) => done.push(d),
-            Err(e) => {
-                std::fs::remove_dir_all(&tmp).ok();
-                errs.push(format!("{d}: {}", first_lines(&e)));
-            }
+        match crate::warm::clone_into(r, &src, &dst, wt, &[]) {
+            Ok(_) => done.push(d),
+            Err(e) => errs.push(format!("{d}: {e}")),
         }
     }
     let secs = t.elapsed().as_secs();
     (!done.is_empty() || !errs.is_empty()).then(|| json!({"dirs": done, "secs": secs, "errors": errs}))
-}
-
-fn first_lines(e: &anyhow::Error) -> String {
-    format!("{e:#}").lines().take(5).collect::<Vec<_>>().join("\n")
 }
 
 fn reuse(p: &Plan, dirs: &[String], target: Option<&String>, agents: &[Session]) -> Option<Value> {
@@ -836,36 +821,23 @@ fn reuse(p: &Plan, dirs: &[String], target: Option<&String>, agents: &[Session])
     (!moved.is_empty()).then(|| json!({"dirs": moved, "from": prev}))
 }
 
-/// A new lane's build folder `t` (under its root's `.build`) cloned from the newest of its fleet's lanes' there: one volume, so copy-on-write, never a full copy. The `build-cloned` data, if any, its `swift` folders listed.
-pub fn clone_warm(r: &dyn Runner, fleet: &str, t: &Path, swift: bool) -> Option<Value> {
-    let b = t.parent().filter(|b| b.ends_with(crate::roots::BUILD) && !t.exists())?;
-    let mine = |e: &std::fs::DirEntry| {
-        let n = e.file_name().to_string_lossy().into_owned();
-        n.strip_prefix(fleet).is_some_and(|x| x.starts_with('-')) && e.path().is_dir()
-    };
-    let ls = std::fs::read_dir(b).ok()?.flatten().filter(mine);
-    let src = ls.map(|e| e.path()).max_by_key(|p| crate::check::mtime(p))?;
-    let tmp = b.join(format!(".{}.clone", t.file_name()?.to_string_lossy()));
+fn clone_slot(ctx: &Ctx, r: &dyn Runner, (fleet, swift): (&str, bool), t: &Path, wt: &Path) -> Option<Value> {
+    if t.exists() {
+        return None;
+    }
+    let slot = crate::pipelines::cache::lend(ctx, r, fleet, Path::new(""))?;
     let at = crate::clock::instant();
-    let (s, d) = (src.to_string_lossy(), tmp.to_string_lossy());
-    let args: &[&str] = if cfg!(target_os = "macos") {
-        &["-cR"]
-    } else {
-        &["-R", "--reflink=always"]
-    };
-    let res = ok(r, "cp", &[args, &[&s, &d]].concat());
-    let res = res.and_then(|_| Ok(std::fs::rename(&tmp, t)?));
-    let errs: Vec<String> = res.err().map(|e| first_lines(&e)).into_iter().collect();
-    std::fs::remove_dir_all(&tmp).ok();
-    let swift = SWIFT
-        .iter()
-        .filter(|_| swift)
-        .map(|(_, n)| t.join(n))
-        .filter(|d| d.is_dir());
-    let dirs: Vec<String> = (errs.is_empty().then(|| t.to_path_buf()).into_iter().chain(swift))
-        .map(|d| d.display().to_string())
-        .collect();
-    Some(json!({"dirs": dirs, "from": src, "secs": at.elapsed().as_secs(), "errors": errs}))
+    let swift = SWIFT.iter().filter(|_| swift).map(|(_, n)| (slot.join(n), t.join(n)));
+    let pairs = std::iter::once((slot.join(crate::pipelines::cache::CO).join("target"), t.to_path_buf())).chain(swift);
+    let (mut dirs, mut errs) = (vec![], vec![]);
+    for (from, to) in pairs.filter(|(from, _)| from.is_dir()) {
+        match crate::warm::clone_into(r, &from, &to, wt, &["incremental"]) {
+            Ok(_) => dirs.push(to.display().to_string()),
+            Err(e) => errs.push(e),
+        }
+    }
+    crate::pipelines::cache::free(&slot);
+    Some(json!({"dirs": dirs, "from": slot, "secs": at.elapsed().as_secs(), "errors": errs}))
 }
 
 /// The ignored files `.drover/worktree-include` lists (one path per line, `#` comments), copied from the main checkout into a new lane's worktree when missing there. Never secrets: those stay in `secret:` env.
@@ -1505,8 +1477,7 @@ fn start(
     }
     let (res, cloned) = std::thread::scope(|s| {
         let c = s.spawn(|| {
-            let warm = target.and_then(|t| clone_warm(r, fleet, Path::new(t), f.swift_build));
-            let warm = warm.or_else(|| crate::roots::clone_warm_on(&on, fleet, p.env.get("CARGO_TARGET_DIR")?));
+            let warm = target.and_then(|t| clone_slot(ctx, r, (fleet, f.swift_build), Path::new(t), &p.worktree));
             [clone_build(r, &dirs, &f.local_path(), &p.worktree), warm]
         });
         let res = (|| -> Result<bool> {

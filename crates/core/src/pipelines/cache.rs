@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 const SLOT: &str = "slot-";
 const DAY: u64 = 86_400;
-pub(super) const CO: &str = "co";
+pub(crate) const CO: &str = "co";
 const MARKER: &str = "slot.json";
 
 /// What a slot last held; `slot.json`. Read to choose a slot, never to decide what is rebuilt.
@@ -149,7 +149,7 @@ pub(super) fn take_slot(ctx: &Ctx, r: &dyn Runner, fleet: &str, line: &str, max:
     None
 }
 
-pub(super) fn lend(ctx: &Ctx, r: &dyn Runner, fleet: &str, not: &Path) -> Option<PathBuf> {
+pub(crate) fn lend(ctx: &Ctx, r: &dyn Runner, fleet: &str, not: &Path) -> Option<PathBuf> {
     let base = super::cache_root(ctx).join(fleet);
     let mut idle: Vec<(u64, PathBuf)> = slots(&base)
         .into_iter()

@@ -213,23 +213,64 @@ fn a_pulled_root_is_noted_once_and_its_lane_restarts_on_the_next_root_from_its_p
     assert_eq!(gone, 1);
 }
 
+fn slot(c: &drover::Ctx, n: u32) -> PathBuf {
+    let s = drover::pipelines::cache_root(c).join(format!("sendmeter/slot-{n}"));
+    let debug = s.join("co/target/debug");
+    std::fs::create_dir_all(debug.join("incremental/drover-1")).unwrap();
+    std::fs::write(debug.join("incremental/drover-1/dep"), "i").unwrap();
+    std::fs::write(debug.join("warm"), "w").unwrap();
+    s
+}
+
+fn sibling(b: &Path) {
+    std::fs::create_dir_all(b.join("sendmeter-rev-11-r1/release")).unwrap();
+    std::fs::write(b.join("sendmeter-rev-11-r1/release/theirs"), "t").unwrap();
+}
+
+fn files(d: &Path) -> Vec<PathBuf> {
+    let ls = std::fs::read_dir(d).unwrap().flatten().map(|e| e.path());
+    ls.flat_map(|p| if p.is_dir() { files(&p) } else { vec![p] }).collect()
+}
+
+fn mtime(p: &Path) -> std::time::SystemTime {
+    std::fs::metadata(p).unwrap().modified().unwrap()
+}
+
+fn cloned_from(r: &Repo, s: &Path, out: &str) {
+    let b = r.nvme.join(".build");
+    let mine = b.join(AGENT);
+    let wt = r.nvme.join("sendmeter/issue-12");
+    let ev = read(&r.c.state).unwrap();
+    let cl = ev.iter().find(|e| e.kind == "build-cloned").unwrap();
+    assert_eq!(cl.str("from"), Some(&*s.to_string_lossy()));
+    assert!(
+        !drover::pipelines::cache_root(&r.c)
+            .join("sendmeter/slot-0.lock")
+            .exists(),
+        "the slot is let go"
+    );
+    if reflinks(&b) {
+        assert!(mine.join("debug/warm").is_file(), "{out}");
+        assert!(!mine.join("debug/incremental").exists() && !mine.join("release").exists());
+        let newest = files(&mine).iter().map(|f| mtime(f)).max().unwrap();
+        let tracked = git(&wt, &["ls-files"]);
+        assert_ne!(tracked, "");
+        for f in tracked.lines() {
+            assert!(mtime(&wt.join(f)) > newest, "{f} is not newer than the clone");
+        }
+    } else {
+        assert!(!mine.exists(), "{out}");
+        let rel = cl.str("errors_ref").expect("the clone's error in cache/");
+        assert!(drover::events::path_in(&r.c.state, rel).is_file(), "{out}");
+    }
+}
+
 #[test]
-fn a_new_lane_clones_its_fleets_warmest_build_on_its_root_and_gets_the_included_files() {
+fn a_new_lane_clones_its_fleets_idle_slot_never_a_sibling_and_gets_the_included_files() {
     let r = repo("roots-warm");
     let b = r.nvme.join(".build");
-    let t0 = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
-    for (d, f, at) in [
-        ("sendmeter-impl-9", "old", 0),
-        ("sendmeter-rev-11-r1", "warm", 10),
-        ("other-impl-1", "theirs", 20),
-    ] {
-        std::fs::create_dir_all(b.join(d).join("release")).unwrap();
-        std::fs::write(b.join(d).join("release").join(f), f).unwrap();
-        for p in [b.join(d).join("release"), b.join(d)] {
-            let at = t0 + std::time::Duration::from_secs(at);
-            std::fs::File::open(p).unwrap().set_modified(at).unwrap();
-        }
-    }
+    sibling(&b);
+    let s = slot(&r.c, 0);
     std::fs::write(r.local.join(".drover-ignored.env"), "PORT=1\n").unwrap();
     std::fs::write(r.local.join(".git/info/exclude"), ".drover-ignored.env\n").unwrap();
     std::fs::create_dir_all(r.local.join(".drover")).unwrap();
@@ -241,18 +282,8 @@ fn a_new_lane_clones_its_fleets_warmest_build_on_its_root_and_gets_the_included_
     let f = spawnable();
     let (code, out) = run(&r.c, &Git(&f), &["spawn", "sendmeter", "12", "impl"]);
     assert_eq!(code, 0, "{out}");
-    let mine = b.join(AGENT).join("release");
-    let ev = read(&r.c.state).unwrap();
-    let cl = ev.iter().find(|e| e.kind == "build-cloned").unwrap();
-    assert_eq!(cl.str("from"), Some(&*b.join("sendmeter-rev-11-r1").to_string_lossy()));
-    if reflinks(&b) {
-        assert!(mine.join("warm").is_file(), "{out}");
-        assert!(!mine.join("old").exists() && !mine.join("theirs").exists());
-    } else {
-        assert!(!mine.join("warm").exists(), "{out}");
-        let rel = cl.str("errors_ref").expect("the clone's error in cache/");
-        assert!(drover::events::path_in(&r.c.state, rel).is_file(), "{out}");
-    }
+    let wt = r.nvme.join("sendmeter/issue-12");
+    cloned_from(&r, &s, &out);
     let target = format!("{}'", b.join(AGENT).display());
     let sent = started(&r.sh);
     assert!(
@@ -265,22 +296,26 @@ fn a_new_lane_clones_its_fleets_warmest_build_on_its_root_and_gets_the_included_
             .any(|c| c.contains("DROVER_DERIVED_DATA") || c.contains("SWIFT_SCRATCH")),
         "{sent:?}"
     );
-    let wt = r.nvme.join("sendmeter/issue-12");
     let brief = std::fs::read_to_string(wt.join(".brief.md")).unwrap();
     assert!(!brief.contains("derivedDataPath"), "{brief}");
     assert_eq!(
         std::fs::read_to_string(wt.join(".drover-ignored.env")).unwrap(),
         "PORT=1\n"
     );
+    unsaved_is_counted(&r, &f, &wt);
+}
+
+fn unsaved_is_counted(r: &Repo, f: &Fake, wt: &Path) {
     std::fs::write(wt.join("new.txt"), "x").unwrap();
     std::fs::write(wt.join("README"), "y\n").unwrap();
     let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
-    git(&wt, &[&id[..], &["commit", "-qam", "local"]].concat());
-    let (_, st) = run(&r.c, &Git(&f), &["status"]);
+    git(wt, &[&id[..], &["commit", "-qam", "local"]].concat());
+    let (_, st) = run(&r.c, &Git(f), &["status"]);
     assert!(st.contains(" · +1 ⇡1"), "{st}");
     let cfg = Config::load(&r.c.config).unwrap();
-    let a = drover::link::fresh(&r.c, &cfg, &r.sh.on(&Git(&f))).unwrap().sessions();
-    assert_eq!(a.live().next().map(|s| s.cwd.clone()), Some(wt.clone()), "{a:?}");
+    let a = drover::link::fresh(&r.c, &cfg, &r.sh.on(&Git(f))).unwrap().sessions();
+    assert_eq!(a.live().next().map(|s| s.cwd.clone()), Some(wt.to_path_buf()), "{a:?}");
+    let ev = read(&r.c.state).unwrap();
     let st = drover::events::states(&r.c.state).unwrap();
     let ls = drover::lanes::join(
         &cfg,
@@ -290,7 +325,7 @@ fn a_new_lane_clones_its_fleets_warmest_build_on_its_root_and_gets_the_included_
         &a,
     );
     let l = ls.iter().find(|l| l.name == AGENT).unwrap();
-    let u = l.unsaved(&Git(&f));
+    let u = l.unsaved(&Git(f));
     assert_eq!(
         (u, drover::spawn::unsaved_text(u).as_deref()),
         (Some((1, 1)), Some("+1 ⇡1"))
@@ -308,9 +343,9 @@ fn a_swift_fleets_lane_gets_its_own_xcode_and_swiftpm_folders_cloned_warm() {
     );
     std::fs::write(&r.c.config, cfg).unwrap();
     let b = r.nvme.join(".build");
-    let dd = b.join("sendmeter-rev-11-r1/xcode/Build");
-    std::fs::create_dir_all(&dd).unwrap();
-    std::fs::write(dd.join("warm"), "w").unwrap();
+    let s = slot(&r.c, 0);
+    std::fs::create_dir_all(s.join("xcode/Build")).unwrap();
+    std::fs::write(s.join("xcode/Build/warm"), "w").unwrap();
     let f = spawnable();
     let (code, out) = run(&r.c, &Git(&f), &["spawn", "sendmeter", "12", "impl"]);
     assert_eq!(code, 0, "{out}");
@@ -321,7 +356,7 @@ fn a_swift_fleets_lane_gets_its_own_xcode_and_swiftpm_folders_cloned_warm() {
     }
     let ev = read(&r.c.state).unwrap();
     let cl = ev.iter().find(|e| e.kind == "build-cloned").unwrap();
-    assert_eq!(cl.str("from"), Some(&*b.join("sendmeter-rev-11-r1").to_string_lossy()));
+    assert_eq!(cl.str("from"), Some(&*s.to_string_lossy()));
     let dirs: Vec<&str> = (cl.val("dirs").as_array().unwrap().iter())
         .filter_map(|d| d.as_str())
         .collect();
@@ -333,6 +368,27 @@ fn a_swift_fleets_lane_gets_its_own_xcode_and_swiftpm_folders_cloned_warm() {
     }
     let brief = std::fs::read_to_string(r.nvme.join("sendmeter/issue-12/.brief.md")).unwrap();
     assert!(brief.contains("-derivedDataPath \"$DROVER_DERIVED_DATA\""), "{brief}");
+}
+
+#[test]
+fn a_lane_whose_fleets_only_slot_is_held_starts_empty_beside_a_sibling_build() {
+    let r = repo("roots-held");
+    let b = r.nvme.join(".build");
+    sibling(&b);
+    let s = slot(&r.c, 0);
+    let lock = drover::pipelines::cache_root(&r.c).join("sendmeter/slot-0.lock");
+    std::fs::create_dir_all(&lock).unwrap();
+    let f = spawnable();
+    let (code, out) = run(&r.c, &Git(&f), &["spawn", "sendmeter", "12", "impl"]);
+    assert_eq!(code, 0, "{out}");
+    let ev = read(&r.c.state).unwrap();
+    assert!(ev.iter().all(|e| e.kind != "build-cloned"), "{out}");
+    assert!(ev.iter().any(|e| e.kind == "spawn"), "{out}");
+    assert!(!b.join(AGENT).exists(), "{out}");
+    assert!(
+        s.join("co/target/debug/warm").is_file() && lock.is_dir(),
+        "the held slot is left as it was"
+    );
 }
 
 #[test]
@@ -431,8 +487,7 @@ fn a_failed_restart_off_a_gone_root_is_retried_on_the_next_drive_pass() {
 fn a_second_rev_round_reuses_the_first_rounds_build_folder_and_only_the_first_clones() {
     let r = repo("roots-reuse");
     let b = r.nvme.join(".build");
-    std::fs::create_dir_all(b.join("sendmeter-impl-12/release")).unwrap();
-    std::fs::write(b.join("sendmeter-impl-12/release/warm"), "w").unwrap();
+    slot(&r.c, 0);
     git(&r.local, &["branch", "-q", "rev-12-r1", "origin/issue-12"]);
     git(&r.local, &["branch", "-q", "rev-12-r2", "origin/issue-12"]);
     let f = spawnable();
