@@ -1381,6 +1381,7 @@ fn merged(
     if let Err(e) = crate::check::teardown(ctx, cfg, r, out, fleet, issue) {
         writeln!(out, "teardown: {e:#}")?;
     }
+    crate::check::sweep_branches(ctx, cfg, r, out, (fleet, issue))?;
     if let Err(e) = crate::epic::settle(ctx, cfg, r, out, fleet) {
         writeln!(out, "epics: {e:#}")?;
     }

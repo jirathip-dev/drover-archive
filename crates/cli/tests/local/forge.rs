@@ -917,5 +917,84 @@ fn a_squash_conflict_in_merge_marks_the_pr_conflicting_and_drive_starts_the_upda
     assert!(gh_calls(&fake).is_empty(), "{:?}", gh_calls(&fake));
 }
 
+fn merged_keeping_branches(name: &str) -> (World, Fake, String) {
+    let w = world(name, "staging");
+    let cfg = std::fs::read_to_string(&w.c.config).unwrap();
+    std::fs::write(
+        &w.c.config,
+        cfg.replacen("forge = \"local\"", "forge = \"local\"\nmerge = \"merge\"", 1),
+    )
+    .unwrap();
+    let fake = Fake::default();
+    let head = issue_pushed(&w, &Git(&fake), ("meter.txt", "one\nTWO\nthree\n"));
+    for b in [
+        "wip/sendmeter-impl-2300-20261101-120000-ab12",
+        "wip/issue-2300-20261102-120000",
+        "wip/sendmeter-impl-2399-20261101-120000-cd34",
+        "issue-2399",
+    ] {
+        g(&w.work, &["push", "-q", "origin", &format!("HEAD:refs/heads/{b}")]);
+    }
+    assert_eq!(open(&w, &Git(&fake), "2300").0, 0);
+    merge_ready(&w, &Git(&fake), &head);
+    (w, fake, head)
+}
+
+fn forge_heads(w: &World) -> Vec<String> {
+    let heads = g(
+        &w.forge,
+        &["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads/"],
+    );
+    heads.lines().map(String::from).collect()
+}
+
+#[test]
+fn merge_bundles_then_deletes_the_issue_branch_and_its_saves_never_an_open_issues() {
+    let (w, fake, head) = merged_keeping_branches("forge-merge-sweep");
+    let (code, out) = run(&w.c, &Git(&fake), &["merge", "sendmeter", "2300"]);
+    assert_eq!(code, 0, "{out}");
+    let bundle = w.c.home.join("backups/branches/sendmeter/2300.bundle");
+    assert!(
+        out.contains(&format!("deleted 3 branches of #2300, bundled in {}", bundle.display())),
+        "{out}"
+    );
+    let heads = forge_heads(&w);
+    assert!(heads.iter().all(|h| !h.contains("2300")), "{heads:?}");
+    for kept in [
+        "staging",
+        "main",
+        "issue-2399",
+        "wip/sendmeter-impl-2399-20261101-120000-cd34",
+    ] {
+        assert!(heads.iter().any(|h| h == kept), "{kept} stays: {heads:?}");
+    }
+    let bundled = g(&w.forge, &["bundle", "list-heads", bundle.to_str().unwrap()]);
+    assert_eq!(
+        bundled,
+        format!(
+            "{head} refs/heads/wip/issue-2300-20261102-120000\n{head} refs/heads/wip/sendmeter-impl-2300-20261101-120000-ab12\n{head} refs/heads/issue-2300"
+        )
+    );
+    let ev = drover::events::read(&w.c.state).unwrap();
+    assert!(!ev.iter().any(|e| e.kind == "branch-delete-failed"));
+}
+
+#[test]
+fn a_failed_branch_delete_is_logged_and_never_fails_the_merge() {
+    let (w, fake, _) = merged_keeping_branches("forge-merge-sweep-fails");
+    std::fs::create_dir_all(&w.c.home).unwrap();
+    std::fs::write(w.c.home.join("backups"), "a file, not a folder").unwrap();
+    let (code, out) = run(&w.c, &Git(&fake), &["merge", "sendmeter", "2300"]);
+    assert!(code == 0 && out.contains("branches of #2300 kept: "), "{code} {out}");
+    assert!(
+        forge_heads(&w).iter().any(|h| h == "issue-2300"),
+        "nothing deleted unbundled"
+    );
+    let ev = drover::events::read(&w.c.state).unwrap();
+    let failed = ev.iter().find(|e| e.is("branch-delete-failed", "sendmeter", 2300));
+    assert!(failed.is_some_and(|e| e.str("error").is_some()), "{out}");
+    assert_landed(&w, &Git(&fake), &g(&w.forge, &["rev-parse", "staging"]));
+}
+
 #[path = "sheets.rs"]
 mod sheets;

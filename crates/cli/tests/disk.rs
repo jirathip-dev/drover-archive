@@ -867,10 +867,10 @@ fn a_local_forge_fleet_prunes_wip_in_its_forge_never_on_origin() {
     git(&local, &[&["push", "-q", "origin"][..], &wips].concat());
     merged(&c, 7, "");
     let (code, out) = run(&c, &GitHerdr(Fake::default()), &["wip", "prune", "sendmeter"]);
-    let pruned = code == 0 && out.contains("#7 merged: 2 wip, 1 deleted, 1 kept");
+    let pruned = code == 0 && out.contains("#7 merged: 2 wip, 2 deleted, 0 kept");
     assert!(pruned, "{out}");
     let wips = |at: &Path| git(at, &["branch", "--list", "wip/*"]).lines().count();
-    assert_eq!((wips(&forge), wips(&origin)), (1, 2), "{out}");
+    assert_eq!((wips(&forge), wips(&origin)), (0, 2), "{out}");
 }
 
 #[test]

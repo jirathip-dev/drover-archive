@@ -802,7 +802,7 @@ enum FleetCmd {
 #[derive(Subcommand)]
 enum WipCmd {
     #[command(
-        about = "Owner only (a run card): list origin's `wip/*` branches (size, issue state, build output); delete those of a merged or closed issue that carry build output"
+        about = "Owner only (a run card): list origin's `wip/*` branches (size, issue state, build output); bundle those of a merged or closed issue to ~/backups/branches, then delete them"
     )]
     Prune {
         fleet: String,

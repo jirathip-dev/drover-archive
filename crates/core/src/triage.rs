@@ -235,6 +235,7 @@ pub fn close(
         "triage-closed",
         json!({"target": n, "why": why, "evidence": url, "undo": undo, "dequeued": queued}),
     )?;
+    crate::check::sweep_branches(ctx, cfg, r, out, (fleet, n))?;
     Ok(writeln!(out, "closed {fleet}#{n}: {why}: {url}")?)
 }
 

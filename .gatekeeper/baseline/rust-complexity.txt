@@ -184,7 +184,6 @@ crates/core/src/check.rs: fn check: over 60 lines
 crates/core/src/check.rs: fn clean_all: cognitive complexity over 25
 crates/core/src/check.rs: fn clean_all: over 60 lines
 crates/core/src/check.rs: fn health: over 60 lines
-crates/core/src/check/wip.rs: fn prune: over 60 lines
 crates/core/src/cli.rs: fn dispatch: cognitive complexity over 25
 crates/core/src/cli.rs: fn dispatch: over 60 lines
 crates/core/src/cli/lane_hook.rs: fn run_hook: over 60 lines

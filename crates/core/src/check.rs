@@ -35,7 +35,7 @@ pub use remove::remove;
 use sweep::{disabled, sweep_off};
 pub use sweep::{drop_scratch, sweep, Sweep};
 pub use wip::prune;
-pub(crate) use wip::prune_all;
+pub(crate) use wip::{prune_all, sweep as sweep_branches};
 
 fn ready<'a>(ctx: &Ctx, r: &dyn Runner, cfg: &'a Config, s: &IssueState) -> Option<(&'a Fleet, Value)> {
     let f = cfg.fleet(&s.fleet).ok().filter(|_| s.state == "ready")?;
