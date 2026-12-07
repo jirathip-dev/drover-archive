@@ -59,3 +59,31 @@ pub(crate) fn clear_locks(
     }
     Ok(())
 }
+
+pub(super) fn skills(on: &crate::hosts::On, wt: &Path, acp: &str) -> String {
+    let folder = shed_skills::Folder::at(wt.join(shed_skills::REPO), shed_skills::Limit::CrossAgent);
+    let lines: Vec<String> = match folder.list() {
+        Ok(l) => (l.skills.iter())
+            .map(|s| format!("- `{}`: {}", s.name, s.description))
+            .chain((l.refused.iter()).map(|r| format!("- skipped `{}`: {}", strip(&r.path, wt), r.why)))
+            .collect(),
+        Err(e) => vec![format!("- skipped: {e}")],
+    };
+    let list = (!lines.is_empty()).then(|| {
+        format!(
+            "## Your skills ({})\n\nRead one before you use it: `shed skill read <name>`.\n\n{}\n\n",
+            shed_skills::REPO,
+            lines.join("\n")
+        )
+    });
+    let own = (!crate::providers::of(acp).reads_agents_md())
+        .then(|| on.read(&wt.join("AGENTS.md")))
+        .flatten()
+        .filter(|a| !a.trim().is_empty())
+        .map(|a| format!("## Repo instructions (AGENTS.md)\n\n{}\n\n", a.trim_end()));
+    own.unwrap_or_default() + &list.unwrap_or_default()
+}
+
+fn strip(path: &Path, wt: &Path) -> String {
+    path.strip_prefix(wt).unwrap_or(path).display().to_string()
+}

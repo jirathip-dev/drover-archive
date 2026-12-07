@@ -20,6 +20,7 @@ base64.workspace = true
 drover-sys.workspace = true
 flate2.workspace = true
 shed-client.workspace = true
+shed-skills.workspace = true
 clap.workspace = true
 hkdf.workspace = true
 p256.workspace = true

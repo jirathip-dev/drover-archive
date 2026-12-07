@@ -49,6 +49,24 @@ fn brief(name: &str, issue: &str, role: &str, fail: bool, update: bool) -> Strin
         std::fs::write(wt.join(".drover/recipes.md"), "### A new verb\n\n- Edit: cli.rs\n").unwrap();
         r = r.once(&format!("git -C {} status", wt.display()), 0, "");
     }
+    if name.ends_with("skills") {
+        let wt = c.worktrees.join("api/issue-12");
+        let skill = |n: &str, text: &str| {
+            std::fs::create_dir_all(wt.join(".agents/skills").join(n)).unwrap();
+            std::fs::write(wt.join(".agents/skills").join(n).join("SKILL.md"), text).unwrap();
+        };
+        skill(
+            "ship-it",
+            "---\nname: ship-it\ndescription: Cut a release.\n---\nSecret body steps.\n",
+        );
+        skill("broken", "no front matter here\n");
+        skill(
+            "wordy",
+            &format!("---\nname: wordy\ndescription: {}\n---\n", "x".repeat(1025)),
+        );
+        std::fs::write(wt.join("AGENTS.md"), "Run just check.\n").unwrap();
+        r = r.once(&format!("git -C {} status", wt.display()), 0, "");
+    }
     let args = ["spawn", "api", issue, role, "--update"];
     let (code, out) = run(&c, &r, &args[..4 + usize::from(update)]);
     assert!(code == 0 || code == 4, "{name}: {code} {out}");
@@ -150,4 +168,26 @@ fn only_a_repro_issues_briefs_carry_the_repro_steps() {
     ] {
         assert!(!b.contains("--repro") && !b.contains("Repro:"), "{b}");
     }
+}
+
+#[test]
+fn a_repo_with_skills_lists_each_by_name_and_names_the_bad_ones_skipped() {
+    let b = brief("impl-skills", "12", "impl", false, false);
+    assert!(
+        b.contains(
+            "## Your skills (.agents/skills)\n\nRead one before you use it: `shed skill read <name>`.\n\n\
+             - `ship-it`: Cut a release.\n\
+             - skipped `.agents/skills/broken/SKILL.md`: no front matter"
+        ) && b.contains("- skipped `.agents/skills/wordy/SKILL.md`: description is 1025 characters, at most 1024"),
+        "{b}"
+    );
+    assert!(
+        !b.contains("Secret body steps") && !b.contains("## Repo instructions"),
+        "{b}"
+    );
+    let none = brief("bare", "12", "impl", false, false);
+    assert!(
+        !none.contains("## Your skills") && !none.contains("## Repo instructions"),
+        "{none}"
+    );
 }

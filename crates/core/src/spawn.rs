@@ -523,7 +523,7 @@ fn brief(
     let contract = words.words(&(contract.trim_end().to_string() + "\n" + steps + play + swift));
     let head = "## Review findings to fix (latest FAIL verdict)";
     let fix = fix.map_or(String::new(), |v| format!("{head}\n\n{PUSHBACK}\n\n{v}\n\n"));
-    let RepoDocs(rules, recipes) = rules;
+    let RepoDocs(rules, recipes, skills) = rules;
     let rules = rules.as_deref().map_or(String::new(), |r| {
         format!("## Repo rules (.drover/rules.md)\n\n{}\n\n", r.trim_end())
     }) + &recipes.as_deref().map_or(String::new(), |r| {
@@ -531,7 +531,7 @@ fn brief(
     });
     let docs = docs.map_or(String::new(), |d| {
         format!("## Docs you may trust (.drover/docs.md)\n\nAny other doc is not current: don't read it, unless this brief names it.\n\n{}\n\n", d.trim_end())
-    });
+    }) + skills;
     let shared = include_str!("../rules/shared.md").trim_end();
     let rules = format!("## Shared rules (rules/shared.md)\n\n{shared}\n\n{rules}");
     format!(
@@ -968,22 +968,23 @@ pub struct Opts {
     pub by: Option<String>,
 }
 
-struct RepoDocs(Option<String>, Option<String>);
+struct RepoDocs(Option<String>, Option<String>, String);
 
 fn integration_view(
     ctx: &Ctx,
     (r, on): (&dyn Runner, &crate::hosts::On),
     f: &crate::config::Fleet,
     p: &Plan,
-    (fleet, issue, update): (&str, u64, bool),
+    (fleet, issue, update, acp): (&str, u64, bool, &str),
     local: &str,
 ) -> Result<(RepoDocs, Option<String>)> {
+    let skills = repo::skills(on, &p.worktree, acp);
     let own = || on.read(&p.worktree.join(".drover/rules.md"));
     let int = &f.integration;
     if p.family != "rev" {
         let recipes = (p.family == "impl").then(|| on.read(&p.worktree.join(".drover/recipes.md")));
         return Ok((
-            RepoDocs(own(), recipes.flatten()),
+            RepoDocs(own(), recipes.flatten(), skills),
             update.then(|| format!(include_str!("../roles/brief-update.md"), int)),
         ));
     }
@@ -1000,7 +1001,7 @@ fn integration_view(
         on.write(&p.worktree.join(".verify.md"), &v)?;
     }
     if crate::lesson::is_lesson(ctx, None, (fleet, issue)) {
-        return Ok((RepoDocs(own(), None), None));
+        return Ok((RepoDocs(own(), None, skills), None));
     }
     let wt = p.worktree.to_string_lossy();
     let diff = ok(
@@ -1022,7 +1023,7 @@ fn integration_view(
             names.join(", ")
         )
     });
-    Ok((RepoDocs(at_int("rules.md").or_else(own), None), changed))
+    Ok((RepoDocs(at_int("rules.md").or_else(own), None, skills), changed))
 }
 
 fn add_worktree(r: &dyn Runner, local: &str, p: &Plan, h: &crate::config::Hygiene) -> Result<()> {
@@ -1406,7 +1407,7 @@ fn start(
         let fix = last
             .filter(|e| p.family == "impl" && e.str("verdict") == Some("FAIL"))
             .and_then(|e| e.str("body"));
-        let (rules, int_note) = integration_view(ctx, (r, &on), f, &p, (fleet, issue, o.update), &local)?;
+        let (rules, int_note) = integration_view(ctx, (r, &on), f, &p, (fleet, issue, o.update, &agent.id), &local)?;
         let decided = events
             .iter()
             .filter(|e| e.is("decision", fleet, issue))
