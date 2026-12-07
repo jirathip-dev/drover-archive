@@ -824,6 +824,46 @@ fn staged(name: &str, flag: &str) -> (drover::Ctx, std::path::PathBuf, RealGit, 
     (c, w, r, sh)
 }
 
+#[test]
+fn a_job_filed_architect_ask_goes_into_the_desk_thread_and_a_typed_owner_line_there_relays_it() {
+    let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (c, w, _sh) = repo(&tmpdir("architect-desk"));
+    let toml = std::fs::read_to_string(&c.config).unwrap();
+    std::fs::write(&c.config, format!("{toml}{ARCHITECT}")).unwrap();
+    synced(&c);
+    for (kind, d) in [
+        ("thread-new", json!({"thread": "t1", "title": "Desk"})),
+        (
+            "thread-facts",
+            json!({"thread": "t1", "profile": "sendmeter", "desk": true}),
+        ),
+    ] {
+        drover::events::append(&c.state, &Event::new(c.now, "sendmeter", None, kind, d)).unwrap();
+    }
+    let q = run(
+        &c,
+        &Fake::default(),
+        &["queue", "sendmeter", "add", "12", "--architect"],
+    );
+    assert_eq!(q.0, 0, "{}", q.1);
+    let r = RealGit(fake(&c, HEAD));
+    drive(&c, &r);
+    push(&w, &[("docs/architecture/meter/README.md", "# Meter\n")]);
+    drive(&c, &r);
+    let ask = &kinds(&c, "needs-decision")[0];
+    assert_eq!((ask.issue, ask.str("thread")), (Some(12), Some("t1")));
+    let said = json!({"thread": "t1", "from": "owner", "text": "approve both"});
+    drover::events::append(&c.state, &Event::new(c.now + 1, "sendmeter", None, "thread-msg", said)).unwrap();
+    let (code, out) = run(
+        &c,
+        &r,
+        &["answer", "sendmeter", "q1", "approve", "--typed", "approve both"],
+    );
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(kinds(&c, "decision")[0].str("by"), Some("owner (typed)"));
+    assert_eq!(kinds(&c, "design-approved").len(), 1);
+}
+
 fn push(w: &Path, files: &[(&str, &str)]) -> String {
     for (f, text) in files {
         std::fs::create_dir_all(w.join(f).parent().unwrap()).unwrap();

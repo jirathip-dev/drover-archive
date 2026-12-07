@@ -555,9 +555,15 @@ pub fn answer_typed(
     r: &dyn runner::Runner,
     out: &mut dyn Write,
     (fleet, id): (&str, &str),
-    line: &str,
+    line: Option<&str>,
     (choice, note): (Option<&str>, Option<&str>),
 ) -> Result<()> {
+    let Some(line) = line.filter(|_| choice.is_some() || note.is_none()) else {
+        return gate::refused(
+            "BAD_VALUE",
+            "--note needs a choice: drover answer <fleet> <id> <choice> --note <text>",
+        );
+    };
     let events = working(&ctx.state)?;
     let is = |e: &&Event, k: &str| e.kind == k && e.fleet == fleet && e.str("id") == Some(id);
     let on = config::env("DROVER_THREAD");

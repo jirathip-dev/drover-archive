@@ -175,3 +175,18 @@ fn the_owners_own_approve_with_a_note_needs_no_typed_line_and_writes_the_note_un
         Some(format!("Draw the meter.\n\n## Amendments\n- **Amendment (1970-01-12)**: {note}\n").as_str())
     );
 }
+
+#[test]
+fn a_note_without_a_choice_is_refused_in_plain_words_typed_or_not() {
+    let line = "looks fine";
+    let c = design_ask("note-no-choice", line);
+    for args in [
+        &["answer", "sendmeter", "q1", "--note", "grey"][..],
+        &["answer", "sendmeter", "q1", "--typed", line, "--note", "grey"][..],
+    ] {
+        let (code, out) = run(&c, &Fake::default(), args);
+        assert_eq!(code, 3, "{out}");
+        assert!(out.contains("REFUSED BAD_VALUE: --note needs a choice"), "{out}");
+    }
+    assert!(kinds(&c, "decision").is_empty());
+}

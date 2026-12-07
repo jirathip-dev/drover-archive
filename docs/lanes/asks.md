@@ -25,7 +25,9 @@ someone made is final (`ALREADY_ANSWERED`).
 or `answer <fleet> <id> --typed "<line>"`, which an orchestrator runs with the owner's exact line from the ask's thread,
 logged `by: owner (typed)`; any other line is `NOT_TYPED`; #838: `answer <fleet> <id> <choice> --typed "<line>" --note
 "<note>"` names the owner's pick, the line is then evidence only, and an approve's note also goes under the issue's
-`## Amendments`; a typed answer is an `amend --basis`), `withdrawn → q<new>` (`drover ask withdraw`, by its own
+`## Amendments`; a typed answer is an `amend --basis`; #2604: the owner's own `answer <fleet> <id> <choice> --note
+"<note>"` needs no `--typed` (logged `by: owner`), `--note` with no choice is `BAD_VALUE`, and a design or architect
+ask with no thread of its own (a job's) is posted into the repo's desk thread, so its orchestrator can relay it), `withdrawn → q<new>` (`drover ask withdraw`, by its own
 thread's orchestrator), `delivered to t<n>` or `failed` (a handoff card), `expired`, `closed: merged`, `closed: lane
 gone`. `drover check` expires an ask open over `[limits] ask_expire_hours` (24) that nobody waits on: a thread ask
 with no lane, a handoff card, an ask whose lane is no live agent. A live lane's ask never expires; `ask-waiting`

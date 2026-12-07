@@ -195,7 +195,7 @@ enum Cmd {
     Answer {
         fleet: String,
         id: String,
-        #[arg(required_unless_present = "typed")]
+        #[arg(required_unless_present_any = ["typed", "note"])]
         choice: Option<String>,
         #[arg(help = "Who answered, as the board shows it (e.g. owner, alice)")]
         #[arg(long, default_value = "owner")]
@@ -208,7 +208,7 @@ enum Cmd {
         #[arg(help = "The owner's exact line in the ask's thread, after the ask: logged by: owner (typed)")]
         #[arg(long, value_name = "LINE")]
         typed: Option<String>,
-        #[arg(long, requires_all = ["choice"], help = "The choice's note; an approve's goes in Amendments")]
+        #[arg(long, help = "The choice's note; an approve's goes in Amendments")]
         note: Option<String>,
     },
     #[command(
@@ -1642,12 +1642,12 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     fleet,
                     id,
                     choice,
-                    typed: Some(line),
+                    typed,
                     note,
                     ..
-                } => {
+                } if typed.is_some() || choice.is_none() => {
                     let how = (choice.as_deref(), note.as_deref());
-                    crate::answer_typed(ctx, &cfg, r, out, (&fleet, &id), &line, how)?;
+                    crate::answer_typed(ctx, &cfg, r, out, (&fleet, &id), typed.as_deref(), how)?;
                 }
                 Cmd::Answer {
                     fleet,

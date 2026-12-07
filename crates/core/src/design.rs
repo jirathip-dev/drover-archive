@@ -277,11 +277,13 @@ pub fn handoff(
             && (e.data.get("design").is_some() || e.data.get("architect").is_some())
             && e.val("issues").as_array().is_some_and(|a| a.contains(&json!(n)))
     };
+    let threads = crate::thread::Registry::read(&ev);
     let thread = ev
         .iter()
         .rfind(mark)
         .and_then(|e| e.str("design_thread"))
-        .filter(|t| !t.is_empty());
+        .filter(|t| !t.is_empty())
+        .or_else(|| threads.desk(f));
     let what = if role == "architect" {
         "Architecture (ADR)"
     } else {
