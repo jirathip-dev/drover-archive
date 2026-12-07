@@ -392,8 +392,9 @@ pub struct Fleet {
     /// Who builds its releases (`github`, `local`, `mirror`; unset: its forge's); `Fleet::release_mode`.
     pub release: Option<ReleaseKind>,
     pub local_check: Option<String>,
-    /// The runners tag its check and pipeline steps run on (`linux`, `macos`); unset: the main host.
-    pub check_on: Option<Platform>,
+    /// The runners tags its check and pipeline steps run on, first free first (`"linux"`, `["macos", "linux"]`); empty: the main host.
+    #[serde(default, deserialize_with = "platform::list")]
+    pub check_on: Vec<Platform>,
     pub local: String,
     pub integration: String,
     /// `[[fleet.<n>.serial]]` groups: globs only `max` issues at a time may touch (`SERIAL_BUSY`, `SERIAL_UNMARKED`).
@@ -592,32 +593,6 @@ pub enum ForgeKind {
     #[default]
     Github,
     Local,
-}
-
-/// A runners tag: where a part runs away from the main host.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Platform {
-    Macos,
-    Linux,
-}
-
-impl Platform {
-    /// Its word: the runners tag.
-    pub fn word(self) -> &'static str {
-        match self {
-            Platform::Macos => "macos",
-            Platform::Linux => "linux",
-        }
-    }
-    /// This host's: a result's platform when it ran on the main host.
-    pub fn here() -> Platform {
-        if cfg!(target_os = "linux") {
-            Platform::Linux
-        } else {
-            Platform::Macos
-        }
-    }
 }
 
 /// `[fleet.<n>] flow`: until slice 5 only today's drive acts, so `on` logs as `shadow` does.
@@ -1195,8 +1170,10 @@ impl Default for Limits {
 
 mod forge;
 mod limit_docs;
+mod platform;
 mod release;
 pub use limit_docs::{show, LIMIT_DOCS};
+pub use platform::Platform;
 pub use release::ReleaseKind;
 
 impl Limits {

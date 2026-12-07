@@ -153,9 +153,9 @@ nothing else: `error` and `held` are pending with their reason in the line.
 
 | Where | Key | Default | Meaning |
 |---|---|---|---|
-| `[fleet.<n>]` | `check_on` | unset | the runners tag its parts run on (`"linux"`, `"macos"`); unset: the Mini |
+| `[fleet.<n>]` | `check_on` | unset | the runners tag its parts run on (`"linux"`, `"macos"`), or a list of them tried in order (`["macos", "linux"]`, #2523); unset: the Mini |
 | a pipeline file | `coalesce` | unset | `"queued"` or `"running"` (`adr.md` decision 3) |
-| a `[[step]]` | `on` | the fleet's `check_on` | a runners tag; refused at load beside `secrets` or `approve` |
+| a `[[step]]` | `on` | the fleet's `check_on` | one runners tag, winning over the fleet's list; refused at load beside `secrets` or `approve` |
 | | `fast` | `false` | the step is in the fast tier |
 | | `reuse` | `true` | `false`: never answered from a row |
 

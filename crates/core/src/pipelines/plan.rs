@@ -51,6 +51,7 @@ impl Plan {
 }
 
 fn part(name: &str, run: &str, f: &Fleet, tier: Tier) -> Part {
+    let (on, then_on) = super::spec::split(&f.check_on);
     Step {
         name: name.into(),
         run: run.into(),
@@ -64,7 +65,8 @@ fn part(name: &str, run: &str, f: &Fleet, tier: Tier) -> Part {
         tier,
         reuse: true,
         scoped: false,
-        on: f.check_on,
+        on,
+        then_on,
     }
 }
 

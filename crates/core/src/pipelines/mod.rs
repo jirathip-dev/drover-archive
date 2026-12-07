@@ -155,14 +155,23 @@ pub fn row(ctx: &Ctx, cfg: &Config, (run, base): (&Run, &str), part: &plan::Part
         return Ok(None);
     }
     let id = part.part();
-    let key = results::Key {
-        fleet: &run.fleet,
-        tree: &run.tree,
-        base: if part.scoped { base } else { "" },
-        part: &id,
-        platform: part.on.unwrap_or_else(crate::config::Platform::here),
-    };
-    results::green(ctx, &key, cfg.limits.result_max_age_days)
+    let mut tags = part.tags();
+    if tags.is_empty() {
+        tags.push(crate::config::Platform::here());
+    }
+    for platform in tags {
+        let key = results::Key {
+            fleet: &run.fleet,
+            tree: &run.tree,
+            base: if part.scoped { base } else { "" },
+            part: &id,
+            platform,
+        };
+        if let Some(row) = results::green(ctx, &key, cfg.limits.result_max_age_days)? {
+            return Ok(Some(row));
+        }
+    }
+    Ok(None)
 }
 
 /// Mark step `s` of `run` answered by `row`: `reused`, its log one line naming the run it came from.

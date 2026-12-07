@@ -4,6 +4,18 @@
 machine through runners instead of running them on the main host. A `[[step]]` may set its own `on = "macos"` or
 `"linux"`. Unset, every part runs on the main host, as before.
 
+`check_on` may also be a list, `check_on = ["macos", "linux"]` (#2523); a single string means a list of one.
+
+- Each part goes to the first listed tag with a free machine right now (`runners run --tag <tag> --wait 0`). When
+  none has one, it waits `runners_wait_minutes` on the first busy tag, then runs on the main host as below, its why
+  in the log. With one tag the part waits on it at once, as before.
+- A tag whose machines cannot meet the tree's needs (`65` or `69` in the status file) is skipped for that part and
+  the next tag is tried. Only when every listed tag answers so is it red (`65`) or one owner card (`69`,
+  `checks-down` for the place `macos, linux`).
+- A step's own `on` stays one tag and wins over the fleet's list; a step with `secrets` or `approve` stays on the
+  main host.
+- A green result is recorded under the tag the part ran on, and any listed tag's green result answers the part.
+
 - Each part (a gatekeeper gate, or a step's command) is one `runners run --tag <on> --shared --wait
   <runners_wait_minutes> --dir <checkout> --env DROVER_PRIVATE_NAMES --status <file> [--out <kept path>]... -- sh -c
   <command>`. The fleet's `private_names` go only through that one `--env`, never argv. Kept files come back by

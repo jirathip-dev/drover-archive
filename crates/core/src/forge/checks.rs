@@ -275,7 +275,7 @@ impl<'a> Leg<'a> {
             seen = Some(w.clock());
             o
         };
-        let p = place::placed(self.s.spec.on, &self.status, &mut go);
+        let p = place::placed(&self.s.spec.tags(), &self.status, &mut go);
         (p, seen)
     }
 
@@ -290,7 +290,7 @@ impl<'a> Leg<'a> {
                 if let Some(line) = w.line() {
                     note(self.log, &format!("# gate {id}: {}", line.trim_start_matches("# ")));
                 }
-                let gone = matches!(w, Where::Away(_));
+                let gone = matches!(w, Where::Away(..));
                 if !matches!(at, Where::Fallback { .. }) {
                     *at = w;
                 }

@@ -18,11 +18,11 @@ pub enum Exit {
     Lost(String),
 }
 
-/// Where a part ran: the main host as set, a runners machine, or the main host after runners sent it back (`down`: a runners error on that tag).
+/// Where a part ran: the main host as set, a runners machine on a tag, or the main host after runners sent it back (`down`: a runners error on that tag).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Where {
     Mini,
-    Away(String),
+    Away(String, Platform),
     Fallback { why: String, down: Option<Platform> },
 }
 
@@ -31,16 +31,17 @@ impl Where {
     pub fn line(&self) -> Option<String> {
         match self {
             Where::Mini => None,
-            Where::Away(m) => Some(format!("# ran on {m}")),
+            Where::Away(m, _) => Some(format!("# ran on {m}")),
             Where::Fallback { why, .. } => Some(format!("# ran on the Mini: {why}")),
         }
     }
 }
 
-/// How a part's command is wrapped: as set on the main host, through runners on a tag, or `runners run --local`.
+/// How a part's command is wrapped: as set on the main host, through runners on a tag (waiting for a machine, or only one free now), or `runners run --local`.
 pub enum Via {
     Mini,
     Away(Platform),
+    Now(Platform),
     Local,
 }
 
@@ -55,20 +56,21 @@ pub struct Runners<'a> {
 impl Via {
     /// It takes a heavy slot on the main host.
     pub fn held(&self) -> bool {
-        !matches!(self, Via::Away(_))
+        !matches!(self, Via::Away(_) | Via::Now(_))
     }
 
     /// `cmd` as the shell line that runs it here; the fleet's private names reach runners only by `--env`.
     pub fn line(&self, cmd: &str, c: &Runners) -> String {
-        let place = match self {
+        let (place, wait) = match self {
             Via::Mini => return cmd.to_string(),
-            Via::Away(t) => vec!["--tag".to_string(), t.word().into()],
-            Via::Local => vec!["--local".to_string()],
+            Via::Away(t) => (vec!["--tag".to_string(), t.word().into()], c.wait),
+            Via::Now(t) => (vec!["--tag".to_string(), t.word().into()], 0),
+            Via::Local => (vec!["--local".to_string()], c.wait),
         };
         let (dir, status) = (c.dir.to_string_lossy(), c.status.to_string_lossy());
         let mut a = vec!["run".to_string()];
         a.extend(place);
-        let wait = c.wait.to_string();
+        let wait = wait.to_string();
         let flags = [
             "--shared", "--wait", &wait, "--dir", &dir, "--env", NAMES_ENV, "--status", &status,
         ];
@@ -144,42 +146,72 @@ fn timed_out(o: &anyhow::Result<Out>) -> bool {
     o.as_ref().is_ok_and(|o| o.code == 124)
 }
 
-/// Run a part on `on`: through runners (its `--status` file read, never its exit), on the main host when runners sends it back; `go` runs one line. None: on the main host, as set.
-pub fn placed(on: Option<Platform>, status: &Path, go: &mut dyn FnMut(&Via) -> anyhow::Result<Out>) -> Placed {
-    let Some(tag) = on else {
-        return Placed::Done(go(&Via::Mini), Where::Mini);
-    };
+enum Try {
+    Placed(Placed),
+    Skip(Placed),
+    Busy(String),
+}
+
+fn back(why: String, down: Option<Platform>, status: &Path, go: &mut dyn FnMut(&Via) -> anyhow::Result<Out>) -> Placed {
+    let at = Where::Fallback { why, down };
     std::fs::remove_file(status).ok();
-    let o = go(&Via::Away(tag));
-    let back = |why: String, down: Option<Platform>, go: &mut dyn FnMut(&Via) -> anyhow::Result<Out>| {
-        let at = Where::Fallback { why, down };
-        std::fs::remove_file(status).ok();
-        let o = go(&Via::Local);
-        match read_status(status) {
-            Some(Status::Ran(_, code)) => Placed::Done(Ok(coded(o, code)), at),
-            None | Some(Status::Missing) => Placed::Done(o, at),
-            Some(_) if timed_out(&o) => Placed::Done(o, at),
-            Some(Status::Code(65, _)) => Placed::Done(Ok(coded(o, 65)), at),
-            Some(Status::Code(69, w)) => Placed::Infra(Exit::Unmet(w)),
-            Some(Status::Code(_, w)) => Placed::Infra(Exit::Lost(w)),
-        }
-    };
+    let o = go(&Via::Local);
     match read_status(status) {
-        Some(Status::Ran(m, code)) => Placed::Done(Ok(coded(o, code)), Where::Away(m)),
+        Some(Status::Ran(_, code)) => Placed::Done(Ok(coded(o, code)), at),
+        None | Some(Status::Missing) => Placed::Done(o, at),
+        Some(_) if timed_out(&o) => Placed::Done(o, at),
+        Some(Status::Code(65, _)) => Placed::Done(Ok(coded(o, 65)), at),
+        Some(Status::Code(69, w)) => Placed::Infra(Exit::Unmet(w)),
+        Some(Status::Code(_, w)) => Placed::Infra(Exit::Lost(w)),
+    }
+}
+
+fn away(via: &Via, tag: Platform, status: &Path, go: &mut dyn FnMut(&Via) -> anyhow::Result<Out>) -> Try {
+    std::fs::remove_file(status).ok();
+    let o = go(via);
+    let here = || Where::Away(format!("runners {}", tag.word()), tag);
+    match read_status(status) {
+        Some(Status::Ran(m, code)) => Try::Placed(Placed::Done(Ok(coded(o, code)), Where::Away(m, tag))),
         Some(Status::Missing) => {
             let why = format!("{RUNNERS} is not on PATH");
-            Placed::Done(go(&Via::Mini), Where::Fallback { why, down: None })
+            Try::Placed(Placed::Done(go(&Via::Mini), Where::Fallback { why, down: None }))
         }
-        _ if timed_out(&o) => Placed::Done(o, Where::Away(format!("runners {}", tag.word()))),
-        Some(Status::Code(65, _)) => Placed::Done(Ok(coded(o, 65)), Where::Away(format!("runners {}", tag.word()))),
-        Some(Status::Code(69, w)) => Placed::Infra(Exit::Unmet(w)),
-        Some(Status::Code(75, w)) => back(w, None, go),
-        Some(Status::Code(64 | 78 | 79, w)) => back(w, Some(tag), go),
-        Some(Status::Code(_, w)) => Placed::Infra(Exit::Lost(w)),
-        None => Placed::Infra(Exit::Lost(match o {
+        _ if timed_out(&o) => Try::Placed(Placed::Done(o, here())),
+        Some(Status::Code(65, _)) => Try::Skip(Placed::Done(Ok(coded(o, 65)), here())),
+        Some(Status::Code(69, w)) => Try::Skip(Placed::Infra(Exit::Unmet(w))),
+        Some(Status::Code(75, w)) => Try::Busy(w),
+        Some(Status::Code(64 | 78 | 79, w)) => Try::Placed(back(w, Some(tag), status, go)),
+        Some(Status::Code(_, w)) => Try::Placed(Placed::Infra(Exit::Lost(w))),
+        None => Try::Placed(Placed::Infra(Exit::Lost(match o {
             Ok(o) => format!("runners wrote no status (exit {})", o.code),
             Err(e) => format!("runners cannot start: {e:#}"),
-        })),
+        }))),
+    }
+}
+
+/// Run a part on the first of `tags` with a free machine now (its `--status` file read, never its exit), else wait on the first busy one; a tag that cannot meet the tree's needs is skipped; on the main host when runners sends it back. Empty: on the main host, as set.
+pub fn placed(tags: &[Platform], status: &Path, go: &mut dyn FnMut(&Via) -> anyhow::Result<Out>) -> Placed {
+    if tags.is_empty() {
+        return Placed::Done(go(&Via::Mini), Where::Mini);
+    }
+    let (mut busy, mut skipped) = (None, None);
+    for (i, &tag) in tags.iter().enumerate() {
+        let waits = i + 1 == tags.len() && busy.is_none();
+        let via = if waits { Via::Away(tag) } else { Via::Now(tag) };
+        match away(&via, tag, status, go) {
+            Try::Placed(p) => return p,
+            Try::Skip(p) => skipped = Some(p),
+            Try::Busy(w) if waits => return back(w, None, status, go),
+            Try::Busy(_) => busy = busy.or(Some(tag)),
+        }
+    }
+    match (busy, skipped) {
+        (Some(tag), _) => match away(&Via::Away(tag), tag, status, go) {
+            Try::Placed(p) | Try::Skip(p) => p,
+            Try::Busy(w) => back(w, None, status, go),
+        },
+        (None, Some(p)) => p,
+        (None, None) => Placed::Infra(Exit::Lost("no runners tag answered".into())),
     }
 }
 

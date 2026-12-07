@@ -430,7 +430,10 @@ fn record(ctx: &Ctx, (run, s): (&Run, &StepRun), base: &str, ran: &Ran) -> Resul
         tree: &run.tree,
         base: if s.spec.scoped { base } else { "" },
         part: &part,
-        platform: s.spec.on.unwrap_or_else(crate::config::Platform::here),
+        platform: match ran.at() {
+            Where::Away(_, t) => *t,
+            _ => crate::config::Platform::here(),
+        },
     };
     super::results::record(ctx, &key, (run.id, s.idx), ran).map(drop)
 }
@@ -439,9 +442,9 @@ fn infra(ctx: &Ctx, cfg: &Config, (run, s): (&Run, &StepRun), name: String, i: &
     if matches!(i, Infra::Timeout(_)) {
         runs::timed_out(ctx, run, s.idx)?;
     }
-    let tag = s.spec.on.map(crate::config::Platform::word);
+    let tag = s.spec.place();
     let why = format!("{} under step {}", i.why(), s.name);
-    if let (Infra::Unmet(w), Some(t)) = (i, tag) {
+    if let (Infra::Unmet(w), Some(t)) = (i, &tag) {
         super::alerts::down(ctx, cfg, t, run, &format!("has a need no machine meets ({w})"))?;
     }
     append(
@@ -449,7 +452,7 @@ fn infra(ctx: &Ctx, cfg: &Config, (run, s): (&Run, &StepRun), name: String, i: &
         &format!("# drover {}: infra ({why}): run again", what(run, &s.name)),
     )?;
     runs::step(ctx, run, s.idx, "queued", None)?;
-    Ok(End::Infra(tag.map_or(name, String::from), why))
+    Ok(End::Infra(tag.unwrap_or(name), why))
 }
 
 fn no_secrets(ctx: &Ctx, r: &dyn Runner, f: &Fleet, home: &Path, (run, s): (&Run, &StepRun)) -> Result<Option<End>> {
@@ -476,8 +479,8 @@ fn exec(
 ) -> Result<(Exit, Where), String> {
     let name = s
         .spec
-        .on
-        .map_or_else(|| name.to_string(), |t| format!("runners {}", t.word()));
+        .place()
+        .map_or_else(|| name.to_string(), |t| format!("runners {t}"));
     write_log(
         s,
         &format!(
@@ -721,7 +724,7 @@ fn placed(
     };
     let held = |via: &Via| via.held() && s.spec.heavy;
     let mut go = |via: &Via| {
-        let gone = matches!(via, Via::Away(_));
+        let gone = !via.held();
         let (cmd, note) = if gone {
             (s.spec.run.clone(), "")
         } else {
@@ -740,10 +743,10 @@ fn placed(
         let limit = limit(cfg, &s.spec, wait_of(gone));
         r.run_for("sh", &argv(&["-c", &sh, d.as_ref(), log, &secret]), &names, limit)
     };
-    match place::placed(s.spec.on, &status, &mut go) {
+    match place::placed(&s.spec.tags(), &status, &mut go) {
         place::Placed::Infra(e) => (e, Where::Mini),
         place::Placed::Done(o, at) => {
-            let gone = matches!(at, Where::Away(_));
+            let gone = matches!(at, Where::Away(..));
             let busy = format!("no heavy slot in {wait} min");
             let limit = limit(cfg, &s.spec, wait_of(gone));
             (ended(o, limit, (s.spec.heavy && !gone, busy)), at)
