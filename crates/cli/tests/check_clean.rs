@@ -352,6 +352,37 @@ fn clean_removes_only_merged_clean_idle_lanes() {
     assert!(cleaned.contains(&a) && cleaned.contains(&b));
 }
 
+fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let o = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "init.defaultBranch=main",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+fn cloned(d: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let (origin, local) = (d.join("origin.git"), d.join("local"));
+    git(d, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    git(d, &["clone", "-q", origin.to_str().unwrap(), local.to_str().unwrap()]);
+    git(&local, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    (origin, local)
+}
+
 struct RealGit(Fake);
 
 impl drover::runner::Runner for RealGit {
@@ -366,24 +397,7 @@ impl drover::runner::Runner for RealGit {
 #[test]
 fn clean_falls_back_to_git_dropping_only_fleets_own_files_and_keeps_going() {
     let d = tmpdir("clean-git");
-    let git = |dir: &std::path::Path, args: &[&str]| {
-        let o = std::process::Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            o.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&o.stderr)
-        );
-    };
-    let (origin, local) = (d.join("origin.git"), d.join("local"));
-    git(&d, &["init", "-q", "--bare", origin.to_str().unwrap()]);
-    git(&d, &["clone", "-q", origin.to_str().unwrap(), local.to_str().unwrap()]);
-    git(&local, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    let (origin, local) = cloned(&d);
     git(&local, &["push", "-q", "origin", "HEAD"]);
     let c = ctx(
         &d,
@@ -464,20 +478,6 @@ fn clean_falls_back_to_git_dropping_only_fleets_own_files_and_keeps_going() {
 #[test]
 fn clean_removes_merged_worktrees_holding_only_lane_artifacts_and_unlogged_rev_trees() {
     let d = tmpdir("clean-shots");
-    let git = |dir: &std::path::Path, args: &[&str]| {
-        let o = std::process::Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            o.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&o.stderr)
-        );
-    };
     let (origin, local) = (d.join("origin.git"), d.join("local"));
     git(&d, &["init", "-q", "--bare", origin.to_str().unwrap()]);
     git(&d, &["clone", "-q", origin.to_str().unwrap(), local.to_str().unwrap()]);
@@ -837,25 +837,7 @@ fn saved_as(out: &str, prefix: &str) -> String {
 #[test]
 fn clean_and_the_wip_snapshot_treat_spawns_claude_files_as_the_lanes_own() {
     let d = tmpdir("clean-claude-local");
-    let git = |dir: &std::path::Path, args: &[&str]| {
-        let o = std::process::Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            o.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&o.stderr)
-        );
-        String::from_utf8_lossy(&o.stdout).into_owned()
-    };
-    let (origin, local) = (d.join("origin.git"), d.join("local"));
-    git(&d, &["init", "-q", "--bare", origin.to_str().unwrap()]);
-    git(&d, &["clone", "-q", origin.to_str().unwrap(), local.to_str().unwrap()]);
-    git(&local, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    let (origin, local) = cloned(&d);
     git(&local, &["push", "-q", "origin", "HEAD"]);
     let c = ctx(
         &d,
@@ -1054,4 +1036,90 @@ fn a_failed_removal_never_suggests_a_clean_lane_that_refuses_the_lane() {
     let (code, again) = run(&c, &r, &args);
     assert!(!again.contains("UNSAFE_CLEAN"), "`{hint}` refuses the lane: {again}");
     assert_eq!(code, 0, "{again}");
+}
+
+fn done_lane_branches(d: &std::path::Path) -> (drover::Ctx, std::path::PathBuf, std::path::PathBuf, String) {
+    let (origin, local) = cloned(d);
+    git(&local, &["push", "-q", "origin", "HEAD"]);
+    let c = ctx(
+        d,
+        &CONFIG.replace("/tmp/does-not-matter/sendmeter", local.to_str().unwrap()),
+    );
+    let pushed_then_gone = |b: &str| {
+        git(&local, &["branch", b, "HEAD"]);
+        git(&local, &["checkout", "-q", b]);
+        git(&local, &["commit", "-q", "--allow-empty", "-m", b]);
+        git(&local, &["push", "-q", "-u", "origin", b]);
+        git(&local, &["checkout", "-q", "--detach"]);
+        git(&origin, &["update-ref", "-d", &format!("refs/heads/{b}")]);
+    };
+    for b in ["issue-12", "issue-13", "issue-14", "forge-local"] {
+        pushed_then_gone(b);
+    }
+    let head13 = git(&local, &["rev-parse", "issue-13"]).trim().to_string();
+    git(&local, &["branch", "rev-12-r1", "issue-12"]);
+    git(&local, &["checkout", "-q", "issue-13"]);
+    git(&local, &["commit", "-q", "--allow-empty", "-m", "never pushed"]);
+    let unpushed = git(&local, &["rev-parse", "HEAD"]).trim().to_string();
+    git(&local, &["checkout", "-q", "--detach"]);
+    let live = c.worktrees.join("sendmeter/issue-15");
+    git(
+        &local,
+        &["worktree", "add", "-q", "-b", "issue-15", live.to_str().unwrap()],
+    );
+    for issue in [12, 13, 14, 15] {
+        ev(
+            &c,
+            10,
+            issue,
+            "spawn",
+            json!({"role": "impl", "agent": format!("impl-{issue}")}),
+        );
+    }
+    let head12 = git(&local, &["rev-parse", "issue-12"]).trim().to_string();
+    for (issue, sha) in [(12, head12.as_str()), (13, head13.as_str())] {
+        ev(&c, 40, issue, "verdict", json!({"sha": sha, "verdict": "PASS"}));
+    }
+    for issue in [12, 13, 15] {
+        ev(
+            &c,
+            50,
+            issue,
+            "merged",
+            json!({"pr": "1", "merge_sha": "m", "into": "staging"}),
+        );
+    }
+    (c, origin, local, unpushed)
+}
+
+#[test]
+fn clean_deletes_done_lanes_branches_with_no_worktree_and_keeps_the_rest() {
+    let d = tmpdir("clean-branches");
+    let (c, origin, local, unpushed) = done_lane_branches(&d);
+    let _sh = shed(&c, &[]);
+    let r = || RealGit(Fake::default());
+    let branches = || git(&local, &["for-each-ref", "--format=%(refname:short)", "refs/heads/"]);
+    let all = branches();
+    let (code, dry) = run(&c, &r(), &["clean", "--verbose"]);
+    assert_eq!(code, 0, "{dry}");
+    assert!(
+        dry.contains("sendmeter: 3 lane branch(es) with no worktree of a merged or closed issue would delete, 0 kept"),
+        "{dry}"
+    );
+    assert!(dry.contains("branch issue-12 (#12): delete"), "{dry}");
+    assert!(
+        dry.contains("branch issue-13 (#13): would save 1 unpushed commit(s) to wip/, then delete"),
+        "{dry}"
+    );
+    assert_eq!(branches(), all, "a dry run deletes nothing");
+    let (code, out) = run(&c, &r(), &["clean", "--yes"]);
+    assert_eq!(code, 0, "{out}");
+    let left = branches();
+    let left: Vec<&str> = left.lines().collect();
+    assert_eq!(left, ["forge-local", "issue-14", "issue-15", "main"], "{out}");
+    let wip = saved_as(&out, "wip/sendmeter-issue-13-");
+    let wip = wip.trim_end_matches(',');
+    assert_eq!(git(&origin, &["rev-parse", wip]).trim(), unpushed, "{out}");
+    assert!(out.contains("sendmeter: 3 lane branch(es)"), "{out}");
+    assert_eq!(kinds(&c, "wip-saved"), 1);
 }

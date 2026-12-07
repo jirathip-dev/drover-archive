@@ -23,7 +23,6 @@ crates/cli/tests/chat_tab.rs: fn the_list_carries_open_rows_only_and_a_thread_co
 crates/cli/tests/chat_tui.rs: fn every_key_of_the_designs_list_does_what_the_list_says: over 60 lines
 crates/cli/tests/chat_tui.rs: fn it_wraps_and_never_cuts_at_40x18_splits_at_120x40_and_never_panics_on_a_tiny_or_resized_screen: over 60 lines
 crates/cli/tests/chat_tui.rs: fn keys_answer_the_open_ask_and_settle_a_card_and_an_expired_card_is_refused_as_the_cli_refuses_it: over 60 lines
-crates/cli/tests/check_clean.rs: fn clean_and_the_wip_snapshot_treat_spawns_claude_files_as_the_lanes_own: over 60 lines
 crates/cli/tests/check_clean.rs: fn clean_falls_back_to_git_dropping_only_fleets_own_files_and_keeps_going: over 60 lines
 crates/cli/tests/check_clean.rs: fn clean_reclaims_lanes_whose_issue_closed_outside_merge: over 60 lines
 crates/cli/tests/check_clean.rs: fn clean_removes_merged_worktrees_holding_only_lane_artifacts_and_unlogged_rev_trees: over 60 lines

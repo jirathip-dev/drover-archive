@@ -109,7 +109,10 @@ the wip commit message, never committed. `drover wip prune <fleet> --dry-run` li
 with the size each adds over the integration branch, its issue's state and whether it carries build output, after
 the counts per issue. Without `--dry-run` (the owner's, through a run card) it deletes on origin those of a merged or
 closed issue but the newest per issue and role (#779), and that one too if it carries build output; an open issue's
-stay. `drover clean` lists the same, and deletes them with `--yes`: a branch delete, never a history rewrite or force-push. A drover-made clone (a lane's first
+stay. `drover clean` lists the same, and deletes them with `--yes`: a branch delete, never a history rewrite or force-push. #2246: it also
+deletes each fleet clone's local branch named like a lane (`issue-N`, a check's `<role>-N-rK`, a stage's `<role>-N`, the issue's own branch) with no
+worktree whose issue is merged or closed, after a `--prune` fetch (a `forge = "local"` branch deleted at merge counts as gone); commits under no remote
+ref and no reviewed head go to `wip/` first; one line per clone, `--verbose` lists each branch. A drover-made clone (a lane's first
 use of a host) takes the integration branch only, and its later fetches skip `wip/*`. drover itself never comes from
 a clone: a host installs a signed release ([A manual install](../releases.md#a-manual-install)) and `self-update`
 keeps it current.
