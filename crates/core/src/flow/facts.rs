@@ -350,6 +350,11 @@ pub fn ask(events: &[Event], open: &[Event], s: &IssueState) -> (Ask, String) {
     }
 }
 
+pub(crate) fn unanswered<'a>(mine: &[&Event], t: &'a Event) -> Option<&'a Event> {
+    let answered = mine.iter().any(|e| e.kind == "decision" && e.seq > t.seq);
+    (t.str("state") != Some("need-input") || !answered).then_some(t)
+}
+
 /// What the build lane last said with `drover turn` this round.
 pub fn turn(events: &[Event], s: &IssueState) -> (Turn, String) {
     let t = crate::waiting::turn(events, s);

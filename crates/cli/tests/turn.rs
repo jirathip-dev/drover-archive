@@ -381,6 +381,31 @@ fn need_input_with_an_open_ask_waits_on_the_owner_unchanged() {
 }
 
 #[test]
+fn need_input_answered_is_never_nudged_for_an_ask() {
+    let (c, r, sh) = lane("turn-input-answered", true, None);
+    let (code, out) = run(&c, &r, &["ask", "sendmeter", "12", "which port for prod?"]);
+    assert_eq!(code, 0, "{out}");
+    turn(&c, &r, &["need-input", "--why", "which port"]);
+    drive(&c, &r);
+    let (code, out) = run(&at(&c, 60), &r, &["answer", "sendmeter", "q1", "8080"]);
+    assert_eq!(code, 0, "{out}");
+    let (out, _) = drive(&at(&c, 61), &r);
+    assert_eq!(kinds(&c, "answer-delivered").len(), 1, "{out}");
+    let nudged = kinds(&c, "turn-prompted");
+    assert!(
+        !nudged.iter().any(|e| e.str("state") == Some("need-input")),
+        "{out} {nudged:?}"
+    );
+    assert_eq!((typed(&sh, ASK), state(&c)), (0, "impl".into()));
+    let (w, st) = texts(&at(&c, 62), &r);
+    assert!(
+        !w.contains("no open ask") && !w.contains("waiting on your answer"),
+        "{w}"
+    );
+    assert!(!st.contains("waiting on your answer"), "{st}");
+}
+
+#[test]
 fn a_reported_lane_whose_pane_is_gone_takes_the_respawn_path() {
     let (c, r, sh) = lane("turn-gone", false, None);
     turn(&c, &r, &["working"]);

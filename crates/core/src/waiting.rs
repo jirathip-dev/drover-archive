@@ -266,7 +266,7 @@ pub fn turn<'a>(events: &'a [Event], s: &IssueState) -> Option<&'a Event> {
     let extended = mine.iter().rfind(|e| e.kind == "round-extended");
     let at = extended.map_or(sp.ts, |e| e.ts.max(sp.ts));
     let role = |e: &&Event| e.kind == "turn-end" && e.str("role") == s.build.as_deref() && e.ts >= at;
-    mine.into_iter().rev().find(role)
+    crate::flow::facts::unanswered(&mine, mine.iter().copied().rfind(role)?)
 }
 
 fn pr_of(ctx: &Ctx, r: &dyn Runner, f: &Fleet, s: &IssueState, branch: &str, live: bool) -> Value {

@@ -659,3 +659,40 @@ fn the_board_logs_a_start_disagreement_where_the_start_count_holds_what_today_ad
     );
     assert!(start[0].is_passive());
 }
+
+#[test]
+fn a_need_input_turn_the_owner_answered_is_no_need_input_row() {
+    let c = ctx(&tmpdir("flow-need-input-answered"), CONFIG);
+    let ev = |ts, kind: &str, d| append(&c.state, &Event::new(ts, "sendmeter", Some(12), kind, d)).unwrap();
+    ev(10, "spawn", json!({"role": "impl", "agent": "sendmeter-impl-12"}));
+    ev(
+        20,
+        "ask",
+        json!({"id": "q1", "question": "which port?", "agent": "sendmeter-impl-12"}),
+    );
+    ev(
+        30,
+        "turn-end",
+        json!({"state": "need-input", "role": "impl", "agent": "sendmeter-impl-12"}),
+    );
+    let s = IssueState {
+        fleet: "sendmeter".into(),
+        issue: 12,
+        state: "impl".into(),
+        build: Some("impl".into()),
+        lanes: [("impl".to_string(), "sendmeter-impl-12".to_string())].into(),
+        ..IssueState::default()
+    };
+    let row = |c: &drover::Ctx| {
+        let events = read(&c.state).unwrap().to_vec();
+        let cond = Cond {
+            ask: drover::flow::facts::ask(&events, &[], &s).0,
+            turn: drover::flow::facts::turn(&events, &s).0,
+            ..BASE
+        };
+        step("impl", cond, &Episode::default(), at(NOW, NOW)).row
+    };
+    assert_eq!(row(&c), "issue/build/need-input");
+    ev(40, "decision", json!({"id": "q1", "by": "owner", "choice": "8080"}));
+    assert_ne!(row(&c), "issue/build/need-input");
+}
