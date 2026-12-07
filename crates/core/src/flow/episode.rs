@@ -68,7 +68,13 @@ impl Episode {
             state: s.state.clone(),
             head,
             began,
-            spawn: s.active_lane().and_then(|l| last_spawn(events, l.1)).cloned(),
+            spawn: s
+                .active_lane()
+                .and_then(|l| last_spawn(events, l.1))
+                .filter(|sp| {
+                    s.state.starts_with("review") || !mine.iter().any(|e| e.kind == "verdict" && e.seq > sp.seq)
+                })
+                .cloned(),
             ..Episode::default()
         };
         for e in mine.iter().skip(at) {
@@ -152,7 +158,7 @@ impl Starts {
                     let unlanded = e.data.get("confirmed") == Some(&json!(false)) && !down.contains(&host);
                     v.push((e.ts, unlanded.then(|| "prompt never landed".to_string())));
                 }
-                "pushed" => (v, mark) = (vec![], None),
+                "pushed" | "verdict" => (v, mark) = (vec![], None),
                 "turn-end" if mine => (v, mark) = (vec![], None),
                 "runtime-cleared" => (v, mark) = (vec![], mark.map(|m| (m.0, 0))),
                 "lane-dead"

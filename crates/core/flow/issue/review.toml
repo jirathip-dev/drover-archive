@@ -62,9 +62,8 @@ say = "a recorded verdict at review: reconcile"
 [[row]]
 id = "refused"
 when = { lane = "*", host = "*", pr = "*", verdict = ["refused"], ask = ["none"] }
-do = "tell-check"
-then = ["respawn-check"]
-owner = "lane"
+do = "record"
+owner = "drive"
 timeout = "stall_minutes"
 say = "the verdict was refused: the check fixes it"
 

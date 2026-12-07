@@ -1,6 +1,8 @@
 mod common;
 #[path = "flow_shadow/flow_on.rs"]
 mod flow_on;
+#[path = "flow_shadow/review_on.rs"]
+mod review_on;
 use common::*;
 use drover::config::Limits;
 use drover::events::{append, read, Event, IssueState};
@@ -122,13 +124,10 @@ fn the_acceptance_walk_of_usage_md_runs_against_decide() {
         ..BASE
     };
     let row = "issue/review/refused";
-    assert_eq!(
-        step("review(1)", refused, &fresh, now).now.due(),
-        Some(Action::TellCheck)
-    );
+    assert_eq!(step("review(1)", refused, &fresh, now).now.due(), Some(Action::Record));
     assert_eq!(
         step("review(1)", refused, &tried(row, 1), now).now.due(),
-        Some(Action::RespawnCheck)
+        Some(Action::Record)
     );
     assert_eq!(
         step("review(1)", refused, &tried(row, 3), now).owner,
@@ -154,7 +153,7 @@ fn the_acceptance_walk_of_usage_md_runs_against_decide() {
     let s = step("review(2)", offline, &fresh, silent);
     assert_eq!(
         (s.row.as_str(), s.now.due(), s.expired),
-        ("issue/review/host-offline", None, true)
+        ("issue/review/host-offline", Some(Action::Move), true)
     );
     let row = "issue/review/host-offline";
     assert_eq!(

@@ -123,9 +123,24 @@ impl Plan {
     }
 }
 
+impl Plan {
+    fn fresh(mut self, events: &[Event], live: bool) -> Plan {
+        if live {
+            let states = fold(events);
+            let keep: Vec<bool> = (self.steps.iter())
+                .map(|(s, ..)| (states.get(&(s.fleet.clone(), s.issue))).is_some_and(|x| x.state == s.state))
+                .collect();
+            let (mut a, mut b) = (keep.iter(), keep.iter());
+            self.steps.retain(|_| a.next().copied().unwrap_or(true));
+            self.clocks.retain(|_| b.next().copied().unwrap_or(true));
+        }
+        self
+    }
+}
+
 fn same(today: &str, table: &str) -> bool {
     let start = ["fix", "respawn", "spawn-build"];
-    today == table || start.contains(&today) && start.contains(&table)
+    today == table || start.contains(&today) && start.contains(&table) || (today, table) == ("spawn-check", "no-change")
 }
 
 /// The table's step for each open issue of fleet `fleet` (a kick's `only`), decided where today's pass reads its `waits`, before it acts; none on `flow = "legacy"`.
@@ -167,10 +182,10 @@ pub fn run(
     acts: &[Value],
     live: Option<&dyn crate::runner::Runner>,
 ) -> Result<()> {
-    let (ctx, f) = (pass.ctx(), cfg.fleet(pass.fleet())?);
+    let (ctx, f, act_secs) = (pass.ctx(), cfg.fleet(pass.fleet())?, cfg.limits.act_minutes * 60);
     let (t, events) = (table()?, crate::events::working(&ctx.state)?);
-    let act_secs = cfg.limits.act_minutes * 60;
     LIVE.set(live.is_some());
+    let plan = plan.fresh(&events, live.is_some());
     for ((s, c, mut ep, step), clock) in plan.steps.into_iter().zip(plan.clocks) {
         let w = (plan.waits.iter()).find(|(x, w)| x.issue == s.issue && x.lane.as_ref() == Some(&w.lane));
         let (who, did, what) = today(f, &s, w.map(|x| &x.1));

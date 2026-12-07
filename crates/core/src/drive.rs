@@ -1212,7 +1212,7 @@ fn pass(
     failed(external(ctx, cfg, out, fleet), out, fleet, "outside changes");
     if handoff(ctx, cfg, r, out, fleet, (&events, &agents), &waits)? {
         waits = waiting::scan(ctx, cfg, seen, &working(&ctx.state)?, &agents, false, Some(fleet));
-        waits.retain(|(s, _)| KICK.get().is_none_or(|k| k == s.issue));
+        pass::stash(ctx, cfg, fleet, &mut waits);
     }
     pass::table(ctx, cfg, (r, seen), out, (fleet, &agents), (&mut waits, &unread))?;
     let conflicts = crate::overlap::preview(ctx, cfg, r, fleet, &events).unwrap_or_default();

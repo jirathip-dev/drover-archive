@@ -304,7 +304,13 @@ pub fn decide(t: &Table, s: &IssueState, cond: &Cond, ep: &Episode, k: &Clock, l
     let since = from.unwrap_or(entered).max(ep.last.get(&row.id).copied().unwrap_or(0));
     let at = secs(l, row.timeout).map(|t| since.saturating_add(t));
     let framed = |d: u64| row.since != Since::Heard || k.frame.is_some_and(|f| f >= d);
+    let expired = at.is_some_and(|d| k.now >= d && framed(d));
     let spent = ep.tries.get(&row.id).copied().unwrap_or(0);
+    let next = on_try(row, spent.saturating_add(1)).filter(|a| a.starts());
+    let spent = match on_try(row, spent) {
+        Some(Action::Wait) if expired && next.is_some() => spent.saturating_add(1),
+        _ => spent,
+    };
     let tries = spent.saturating_add(1);
     let act = on_try(row, spent);
     let out = out(row, spent, act);
@@ -327,7 +333,7 @@ pub fn decide(t: &Table, s: &IssueState, cond: &Cond, ep: &Episode, k: &Clock, l
         now: due.map_or(Now::Wait, Now::Due),
         tries,
         deadline,
-        expired: at.is_some_and(|d| k.now >= d && framed(d)),
+        expired,
         exit,
         level,
         say: row.say.clone(),

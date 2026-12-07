@@ -180,7 +180,7 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `ask-open` | | | | | open | wait | owner | `ask_waiting_minutes` | remind | owner |  | waiting on the owner's answer |
 | `decided` | | | | | answered | deliver | drive | `act_minutes` |  |  |  | apply the answer |
 | `recorded-here` | | | | PASS, FAIL | none | reconcile | drive | `act_minutes` |  | orch |  | a recorded verdict at review: reconcile |
-| `refused` | | | | refused | none | tell-check | lane | `stall_minutes` | respawn-check |  |  | the verdict was refused: the check fixes it |
+| `refused` | | | | refused | none | record | drive | `stall_minutes` |  |  |  | the verdict was refused: the check fixes it |
 | `host-offline` | | offline | | none | none | wait | drive | `host_offline_minutes` · host heard | move |  |  | the check's host is offline |
 | `start` | none | up, loaded, draining | | none | none | spawn-check | drive | `act_minutes` |  |  |  | start the check lane |
 | `reviewing` | running | up, loaded, draining | | none | none | wait | lane | `check_quiet_minutes` · heard | respawn-check |  |  | the check is working |
