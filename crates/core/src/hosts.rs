@@ -1007,7 +1007,8 @@ pub(crate) fn hold_limit(ctx: &Ctx, cfg: &Config, r: &dyn Runner, sp: &Event, no
 
 /// Admission on one host, in order `LOGIN_NEEDED`, `DISK_LOW`, `MEM_LOW`, `HOST_BUSY`: its sample and the first refusal.
 pub fn gate(ctx: &Ctx, cfg: &Config, on: &On) -> (Host, Option<(&'static str, String)>) {
-    if let Some(why) = login_hold(&working(&ctx.state).unwrap_or_default(), on.machine, ctx.now) {
+    let holds = crate::events::since(&ctx.state, &["host-on", "usage-limit", "signed-out"], 0);
+    if let Some(why) = login_hold(&holds.unwrap_or_default(), on.machine, ctx.now) {
         return (Host::default(), Some(("LOGIN_NEEDED", why.to_string())));
     }
     if let Some(why) = disk_low(ctx, cfg, on) {
@@ -1075,9 +1076,10 @@ pub fn build_dirs(sp: &Event) -> Vec<PathBuf> {
 
 /// The host under `min_free_gb`: its free GB and what `clean --yes` would free there, else `reclaim --apply`; a remote one's finished lanes swept first.
 pub fn disk_low(ctx: &Ctx, cfg: &Config, on: &On) -> Option<String> {
-    let (min, events) = (cfg.limits.min_free_gb, working(&ctx.state).unwrap_or_default());
+    let min = cfg.limits.min_free_gb;
     let low = || host::free_gb(on).filter(|g| *g < min);
     let mut gb = low()?;
+    let events = working(&ctx.state).unwrap_or_default();
     let live = crate::check::live_lanes(ctx, cfg, on).ok();
     let trim = |l| crate::check::trim_on(ctx, on, cfg, 0.0, l, &mut std::io::sink()).unwrap_or(0);
     if live.as_ref().is_some_and(|l| trim(l) > 0) {
