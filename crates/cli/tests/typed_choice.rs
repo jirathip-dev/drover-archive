@@ -150,3 +150,28 @@ fn a_typed_issue_approve_on_its_own_design_ask_approves_and_another_issue_number
     assert!(kinds(&c, "design-approved").is_empty(), "{line} approves no #213");
     assert_eq!(kinds(&c, "design-revise")[0].str("note"), Some(line));
 }
+
+#[test]
+fn the_owners_own_approve_with_a_note_needs_no_typed_line_and_writes_the_note_under_amendments() {
+    let c = ctx(&tmpdir("owner-note"), CONFIG);
+    let d = json!({"id": "q1", "question": "Design for #60 is ready: approve, revise or reject?",
+        "options": ["approve", "revise", "reject"], "recommend": null, "kind": "owner", "design": true, "role": "design"});
+    log(&c, NOW - 90, Some(60), "needs-decision", d);
+    let note = "keep the meter grey";
+    let r = Fake::default()
+        .reply("gh issue view 60", &json!({"body": "Draw the meter.\n"}).to_string())
+        .reply("gh issue edit 60", "");
+    let args = ["answer", "sendmeter", "q1", "approve", "--by", "owner", "--note", note];
+    let (code, out) = run(&c, &r, &args);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(kinds(&c, "design-approved").len(), 1);
+    let d = &kinds(&c, "decision")[0];
+    assert_eq!(
+        (d.str("choice"), d.str("by"), d.str("note")),
+        (Some("approve"), Some("owner"), Some(note))
+    );
+    assert_eq!(
+        edited(&r).as_deref(),
+        Some(format!("Draw the meter.\n\n## Amendments\n- **Amendment (1970-01-12)**: {note}\n").as_str())
+    );
+}

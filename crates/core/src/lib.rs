@@ -442,8 +442,11 @@ pub fn orchestrator_answer(
     out: &mut dyn Write,
     (fleet, id): (&str, &str),
     choice: &str,
-    (t, basis): (&str, &str),
+    (t, basis, note): (&str, &str, Option<&str>),
 ) -> Result<()> {
+    if note.is_some() {
+        return gate::refused("BAD_VALUE", "--note in a thread needs the owner's --typed line");
+    }
     let events = working(&ctx.state)?;
     let by = format!("orchestrator-{t}");
     let ask = the_ask(&events, (fleet, id), &|e| in_thread(e, &by))?;
@@ -540,7 +543,7 @@ pub fn orchestrator_extend(
             .context("ask not logged")?
     };
     let id = ask.str("id").unwrap_or_default();
-    orchestrator_answer(ctx, cfg, r, out, (fleet, id), "1", (t, basis.unwrap_or_default()))
+    orchestrator_answer(ctx, cfg, r, out, (fleet, id), "1", (t, basis.unwrap_or_default(), None))
 }
 
 pub(crate) const TYPED: &str = "owner (typed)";
@@ -552,12 +555,15 @@ pub fn answer_typed(
     r: &dyn runner::Runner,
     out: &mut dyn Write,
     (fleet, id): (&str, &str),
-    (line, on): (&str, Option<&str>),
+    line: &str,
     (choice, note): (Option<&str>, Option<&str>),
 ) -> Result<()> {
     let events = working(&ctx.state)?;
     let is = |e: &&Event, k: &str| e.kind == k && e.fleet == fleet && e.str("id") == Some(id);
-    let on = on.filter(|t| orchestrator::fleet_of(&events, t).ok() == Some(fleet));
+    let on = config::env("DROVER_THREAD");
+    let on = on
+        .as_deref()
+        .filter(|t| orchestrator::fleet_of(&events, t).ok() == Some(fleet));
     let asked: Vec<(&str, u64)> = (events.iter())
         .filter(|e| is(e, "needs-decision") || is(e, "ask-owner"))
         .flat_map(|e| {
@@ -593,9 +599,6 @@ pub fn answer_typed(
         return gate::refused("NOT_TYPED", why);
     }
     let choice = choice.unwrap_or(line);
-    if note.is_some_and(|n| n.trim().is_empty() || n.chars().any(char::is_control)) {
-        return gate::refused("BAD_VALUE", "a note is one line of text");
-    }
     let typed_in = |e: &Event| {
         let own = on.filter(|_| crate::design::is_ask(e));
         let routed = crate::thread::route::routed_to(&events, e);
@@ -603,13 +606,30 @@ pub fn answer_typed(
         said.iter().filter(t).any(|m| m.seq > e.seq)
     };
     let ask = the_ask(&events, (fleet, id), &typed_in)?;
+    answer_noted(ctx, cfg, r, out, ask, choice, (TYPED, None), note)
+}
+
+fn answer_noted(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn runner::Runner,
+    out: &mut dyn Write,
+    ask: &Event,
+    choice: &str,
+    (by, via): (&str, Option<&str>),
+    note: Option<&str>,
+) -> Result<()> {
+    if note.is_some_and(|n| n.trim().is_empty() || n.chars().any(char::is_control)) {
+        return gate::refused("BAD_VALUE", "a note is one line of text");
+    }
     let text = chosen(ask, choice);
     let revise = note.filter(|_| text == "revise").map(|n| format!("revise: {n}"));
     let said = revise.as_deref().unwrap_or(choice);
-    answer_with(ctx, cfg, r, out, ask, said, (TYPED, None), (None, note))?;
+    answer_with(ctx, cfg, r, out, ask, said, (by, via), (None, note))?;
     let n = ask.issue.filter(|_| text == "approve");
+    let id = ask.str("id").unwrap_or_default();
     n.zip(note).map_or(Ok(()), |(n, note)| {
-        amend::amend(ctx, cfg, r, out, (fleet, n), id, (note, None))
+        amend::amend(ctx, cfg, r, out, (&ask.fleet, n), id, (note, None))
     })
 }
 
@@ -648,7 +668,7 @@ pub fn withdraw(
     Ok(writeln!(out, "{fleet} {id}: withdrawn{to}")?)
 }
 
-/// `drover answer` (and the page's needs-you card, with `via`): log the decision, prompt the asking agent.
+/// `drover answer` (and the page's needs-you card, with `via`): log the decision with its `note`, prompt the asking agent.
 pub fn answer(
     ctx: &Ctx,
     cfg: &Config,
@@ -657,10 +677,11 @@ pub fn answer(
     (fleet, id): (&str, &str),
     choice: &str,
     (by, via): (&str, Option<&str>),
+    note: Option<&str>,
 ) -> Result<()> {
     let events = working(&ctx.state)?;
     let ask = the_ask(&events, (fleet, id), &|e| in_thread(e, by))?;
-    answer_with(ctx, cfg, r, out, ask, choice, (by, via), (None, None))
+    answer_noted(ctx, cfg, r, out, ask, choice, (by, via), note)
 }
 
 fn the_ask<'a>(events: &'a [Event], (fleet, id): (&str, &str), mine: &dyn Fn(&Event) -> bool) -> Result<&'a Event> {

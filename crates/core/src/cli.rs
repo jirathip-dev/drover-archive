@@ -208,7 +208,7 @@ enum Cmd {
         #[arg(help = "The owner's exact line in the ask's thread, after the ask: logged by: owner (typed)")]
         #[arg(long, value_name = "LINE")]
         typed: Option<String>,
-        #[arg(long, requires_all = ["typed", "choice"], help = "A typed choice's note; an approve's goes in Amendments")]
+        #[arg(long, requires_all = ["choice"], help = "The choice's note; an approve's goes in Amendments")]
         note: Option<String>,
     },
     #[command(
@@ -1646,9 +1646,8 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     note,
                     ..
                 } => {
-                    let on = crate::config::env("DROVER_THREAD");
                     let how = (choice.as_deref(), note.as_deref());
-                    crate::answer_typed(ctx, &cfg, r, out, (&fleet, &id), (&line, on.as_deref()), how)?;
+                    crate::answer_typed(ctx, &cfg, r, out, (&fleet, &id), &line, how)?;
                 }
                 Cmd::Answer {
                     fleet,
@@ -1656,13 +1655,14 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     choice: Some(choice),
                     by,
                     basis,
+                    note,
                     ..
                 } => match crate::config::env("DROVER_THREAD").filter(|t| !t.is_empty()) {
                     Some(t) => {
-                        let how = (t.as_str(), basis.as_deref().unwrap_or_default());
+                        let how = (t.as_str(), basis.as_deref().unwrap_or_default(), note.as_deref());
                         crate::orchestrator_answer(ctx, &cfg, r, out, (&fleet, &id), &choice, how)?;
                     }
-                    None => crate::answer(ctx, &cfg, r, out, (&fleet, &id), &choice, (&by, None))?,
+                    None => crate::answer(ctx, &cfg, r, out, (&fleet, &id), &choice, (&by, None), note.as_deref())?,
                 },
                 Cmd::Amend(a) => crate::amend::cli(ctx, &cfg, r, out, &a)?,
                 Cmd::Check => check::check(ctx, &cfg, r, out)?,

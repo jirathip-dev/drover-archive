@@ -289,7 +289,7 @@ impl<'s, 'e> Threads<'s, 'e> {
             let res = Config::load(&ctx.config).and_then(|cfg| match &act {
                 Act::Answer { fleet, ask, n, .. } => {
                     let how = ("owner", None);
-                    drover_core::answer(&ctx, &cfg, r, &mut Vec::new(), (fleet, ask), &n.to_string(), how)
+                    drover_core::answer(&ctx, &cfg, r, &mut Vec::new(), (fleet, ask), &n.to_string(), how, None)
                         .map(|()| format!("answered {ask}"))
                 }
                 Act::Card { card: c, approve } => {
