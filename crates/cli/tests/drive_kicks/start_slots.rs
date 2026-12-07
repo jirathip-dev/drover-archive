@@ -102,3 +102,43 @@ fn two_starts_of_one_fleet_run_at_once_on_a_host_and_a_third_waits() {
     let slot = third["words"].as_str().unwrap().starts_with("waiting for a spawn slot");
     assert!(third["code"] == "SPAWN_PENDING" && slot, "{d}");
 }
+
+#[test]
+fn a_start_whose_kick_met_the_same_refusal_unlogged_is_not_kicked_again_until_something_moves() {
+    let (c, sh) = fleets("kicks-2586-quiet", &["sendmeter"], 7, 1);
+    sh.lane(
+        "someone",
+        "working",
+        c.worktrees.join("sendmeter/issue-1/src").to_str().unwrap(),
+    );
+    for _ in 0..2 {
+        let r = fake(Fake::default());
+        assert_eq!(run(&c, &r, &["drive", "sendmeter"]).0, 0);
+        assert_eq!(launched(&r, 1), 1);
+        kick(&c, &fake(Fake::default()), 1);
+    }
+    let ev = read(&c.state).unwrap();
+    let last = ev.iter().rfind(|e| e.kind == "kick").unwrap();
+    assert_eq!(
+        last.str("result"),
+        Some("sendmeter: nothing due"),
+        "the repeat went unlogged"
+    );
+    for _ in 0..3 {
+        let r = fake(Fake::default());
+        let (code, out) = run(&c, &r, &["drive", "sendmeter"]);
+        assert!(
+            code == 0 && launched(&r, 1) == 0,
+            "a pass kicked a start its kick refused: {out}"
+        );
+        assert_eq!(act(&last_pass(&c), 1)["code"], "LANE_LIVE");
+    }
+    let stall = 30 * 60;
+    let later = drover::Ctx {
+        now: c.now + stall,
+        ..c.clone()
+    };
+    let r = fake(Fake::default());
+    assert_eq!(run(&later, &r, &["drive", "sendmeter"]).0, 0);
+    assert_eq!(launched(&r, 1), 1, "past stall_minutes the start is kicked again");
+}
