@@ -778,7 +778,7 @@ fn a_logged_lane_whose_terminal_is_gone_is_a_failed_start_not_lane_live() {
     assert_eq!(sup.len(), 3, "{sup:?}");
     assert!(
         sup.iter()
-            .all(|e| e.str("reason").unwrap().contains("unfinished impl lane")),
+            .all(|e| e.str("found").unwrap().contains("unfinished impl lane") && e.str("reason") == Some("no pane")),
         "{sup:?}"
     );
     assert_eq!(steps(&c), Vec::<String>::new());

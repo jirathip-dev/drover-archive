@@ -307,7 +307,7 @@ pub(crate) fn ungated(
     let quiet = told.map(|t| refused.last().map_or(t.ts, |e| e.ts.max(t.ts)));
     let stall = cfg.limits.stall_minutes * 60;
     let live: Vec<_> = agents.iter().filter(|a| a.name == lane).collect();
-    let progressed = || crate::spawn::progressed(ctx.now, stall, ev, &live, (fleet, n, lane)).is_some();
+    let progressed = || crate::spawn::progressed(ctx, stall, ev, &live, (fleet, n, lane)).is_some();
     if refused.len() >= 3 || quiet.is_some_and(|q| ctx.now >= q + stall) && !progressed() {
         writeln!(out, "{fleet} #{n} needs-human: {why}")?;
         let d = json!({"code": "DONE_REFUSED", "reason": why, "agent": lane, "sha": head});

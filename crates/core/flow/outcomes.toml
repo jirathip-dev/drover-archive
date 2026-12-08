@@ -6,6 +6,7 @@ soft = [
     "HOST_FULL",
     "HOST_OFFLINE",
     "IN_FLIGHT_CAP",
+    "LANE_PROGRESSING",
     "LOGIN_NEEDED",
     "MEM_LOW",
     "OVERLAP_HELD",

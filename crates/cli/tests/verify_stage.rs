@@ -804,9 +804,15 @@ fn replaced(c: &drover::Ctx) -> Vec<Event> {
 }
 
 #[test]
-fn a_verify_lane_pinned_to_a_head_the_pr_moved_past_is_superseded_at_the_current_head() {
+fn a_verify_lane_pinned_to_a_head_the_pr_moved_past_is_superseded_at_the_current_head_once_quiet() {
     let (c, r, sh, b) = verify_behind("verify-1998-moved", &sha("a"));
     let out = drive(&c, &r);
+    assert!(out.contains("REFUSED LANE_PROGRESSING"), "{out}");
+    assert!(
+        kinds(&c, "supersede").is_empty(),
+        "a busy verify lane is left alone: {out}"
+    );
+    let out = drive(&at(&c, c.now + 31 * 60), &r);
     let sup = kinds(&c, "supersede");
     assert_eq!(sup.len(), 1, "{out}");
     assert_eq!(sup[0].str("agent"), Some("sendmeter-verify-12-r1"));

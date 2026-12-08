@@ -593,6 +593,10 @@ fn progressing(name: &str, status: &str, at: u64) -> (drover::Ctx, FakeShed, Fak
         &Event::new(at, "sendmeter", Some(12), "pushed", json!({"sha": "abc"})),
     )
     .unwrap();
+    if status == "working" {
+        let d = json!({"agent": "sendmeter-impl-12", "state": status, "since": at});
+        append(&c.state, &Event::new(at, "sendmeter", None, "lane-state", d)).unwrap();
+    }
     let (sh, r) = shed_happy(&c);
     sh.lane("sendmeter-impl-12", status, &w);
     (c, sh, r)
@@ -600,7 +604,7 @@ fn progressing(name: &str, status: &str, at: u64) -> (drover::Ctx, FakeShed, Fak
 
 #[test]
 fn a_supersede_of_a_progressing_lane_is_refused_unless_it_says_why() {
-    for (status, at, age) in [("idle", 1_000_000 - 120, "2m"), ("working", 10, "0s")] {
+    for (status, at, age) in [("idle", 1_000_000 - 120, "2m"), ("working", 1_000_000 - 60, "0s")] {
         let (c, sh, r) = progressing("supersede-progressing", status, at);
         let out = assert_refused(&c, &sh, &r, &["--supersede"], "LANE_PROGRESSING");
         assert!(
@@ -639,18 +643,60 @@ fn a_dead_or_quiet_lane_supersedes_with_no_why() {
     assert!(sh.has("sendmeter-impl-12"), "{sh:?}", sh = sh.methods());
 }
 
-#[test]
-fn drives_own_respawn_of_a_progressing_lane_is_not_refused() {
-    let (c, sh, r) = progressing("supersede-internal", "working", 10);
+fn as_drive(c: &drover::Ctx, r: &Fake) -> (anyhow::Result<bool>, Vec<Event>) {
     let cfg = drover::config::Config::load(&c.config).unwrap();
     let o = drover::spawn::Opts {
         supersede: true,
+        by: Some("drive".into()),
         ..Default::default()
     };
-    let r = drover::shed::With(&r, cfg.shed().unwrap());
-    let mut out = Vec::new();
-    let res = drover::spawn::spawn(&c, &cfg, &r, &mut out, ("sendmeter", 12, "impl"), &o);
-    assert!(res.is_ok(), "{res:?} {}", String::from_utf8_lossy(&out));
-    assert!(read(&c.state).unwrap().iter().any(|e| e.kind == "supersede"));
-    assert!(sh.has("sendmeter-impl-12"));
+    let r = drover::shed::With(r, cfg.shed().unwrap());
+    let res = drover::spawn::spawn(c, &cfg, &r, &mut Vec::new(), ("sendmeter", 12, "impl"), &o);
+    let s = read(&c.state)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == "supersede")
+        .cloned()
+        .collect();
+    (res, s)
+}
+
+#[test]
+fn drives_own_respawn_of_a_progressing_lane_is_refused() {
+    for (status, at) in [("working", 1_000_000 - 60), ("idle", 1_000_000 - 120)] {
+        let (c, sh, r) = progressing("supersede-internal", status, at);
+        let (res, s) = as_drive(&c, &r);
+        let e = res.expect_err("refused").to_string();
+        assert!(e.contains("REFUSED LANE_PROGRESSING"), "{status}: {e}");
+        assert!(
+            s.is_empty() && sh.sent("sendmeter-impl-12").is_empty(),
+            "{status}: left alone"
+        );
+    }
+}
+
+#[test]
+fn drive_replaces_a_finished_quiet_or_hung_lane_and_logs_why() {
+    let cases = [
+        ("idle", 1_000_000 - 120, true, "lane finished its turn"),
+        ("idle", 1_000_000 - 31 * 60, false, "quiet 31m"),
+        ("working", 1_000_000 - 40 * 60, false, "quiet 40m"),
+    ];
+    for (status, at, turned, reason) in cases {
+        let (c, sh, r) = progressing("supersede-finished", status, at);
+        if turned {
+            let d = json!({"role": "impl", "state": "done", "sha": "abc"});
+            append(
+                &c.state,
+                &Event::new(1_000_000 - 100, "sendmeter", Some(12), "turn-end", d),
+            )
+            .unwrap();
+        }
+        let (res, s) = as_drive(&c, &r);
+        assert!(res.is_ok(), "{status} {reason}: {res:?}");
+        assert_eq!(s.len(), 1, "{reason}");
+        assert_eq!(s[0].str("reason"), Some(reason), "{:?}", s[0]);
+        assert_eq!(s[0].str("by"), Some("drive"));
+        assert!(sh.has("sendmeter-impl-12"), "the new lane started");
+    }
 }

@@ -47,6 +47,7 @@ pub(super) fn act(
         }
         Act::Respawn(role, why) => {
             let args = ["spawn", fleet, &n, &role, "--supersede"];
+            super::CAUSE.set(Some(why.to_string()));
             let code = super::act(ctx, cfg, r, out, events, (fleet, Some(issue), "respawn"), &args)?;
             if code.is_some() {
                 return Ok(());

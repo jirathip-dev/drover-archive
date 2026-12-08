@@ -302,12 +302,13 @@ fn every_code_file_is_a_known_code_once() {
     );
 }
 
-const SOFT: [&str; 16] = [
+const SOFT: [&str; 17] = [
     "CAP",
     "HOST_BUSY",
     "HOST_FULL",
     "HOST_OFFLINE",
     "IN_FLIGHT_CAP",
+    "LANE_PROGRESSING",
     "LOGIN_NEEDED",
     "MEM_LOW",
     "OVERLAP_HELD",

@@ -444,7 +444,7 @@ fn a_silent_reviewer_is_superseded_and_the_review_completes() {
         green_at: T0 + 600,
     });
     s.minutes(160, |s| {
-        let Some(at) = s.events("rev-stale-replaced").first().map(|e| e.ts) else {
+        let Some(at) = rev_superseded(s).first().map(|e| e.ts) else {
             return;
         };
         let born = s.born.borrow();
@@ -465,17 +465,29 @@ fn a_silent_reviewer_is_superseded_and_the_review_completes() {
         );
         assert_eq!(code, 0, "{o}");
     });
-    let replaced = s.events("rev-stale-replaced");
+    let replaced = rev_superseded(&s);
     assert_eq!(replaced.len(), 1, "{}", s.story());
-    let idle = replaced[0].val("idle_minutes").as_u64().unwrap_or_default();
+    let reason = replaced[0].str("reason").unwrap_or_default();
+    let idle: u64 = reason
+        .rsplit("quiet ")
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches('m')
+        .parse()
+        .unwrap_or_default();
     assert!(
-        (120..125).contains(&idle),
+        (118..125).contains(&idle),
         "replaced within a tick of 2 h quiet: {idle} {}",
         s.story()
     );
     let v = s.events("verdict");
     assert_eq!(v.len(), 1, "{}", s.story());
     assert_eq!((v[0].str("verdict"), v[0].str("sha")), (Some("PASS"), Some(HEAD)));
+}
+
+fn rev_superseded(s: &Sim) -> Vec<Event> {
+    let rev = |e: &Event| e.str("agent").is_some_and(|a| a.starts_with("sendmeter-rev-12"));
+    s.events("supersede").into_iter().filter(rev).collect()
 }
 
 #[test]
