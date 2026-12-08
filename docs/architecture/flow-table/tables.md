@@ -39,19 +39,23 @@ The rows below are the content of `crates/core/flow/*`. Slice 1 writes them as T
 back `Queued` behind blockers, a serial group, the in-flight cap or a pause, `Held` by a host, and `Final` for a
 stranded blocker.
 
-### `design` · reads lane, host, ask
+### `design` · reads lane, host, ask, turn
 
-| id | lane | host | ask | do | owner | timeout | then | esc | to |
-|---|---|---|---|---|---|---|---|---|---|
-| `ask-open` | | | open | wait | owner | `ask_waiting_minutes` | remind | owner | |
-| `decided` | | | answered | deliver | drive | `act_minutes` | | | |
-| `host-offline` | | offline | none | wait | drive | `host_offline_minutes` · host heard | move | | |
-| `no-lane` | none | up, loaded, draining | none | reconcile | drive | `act_minutes` | | orch | |
-| `working` | running | up, draining | none | wait | lane | `silent_minutes` · heard | nudge, respawn | | |
-| `working-loaded` | running | loaded | none | wait | lane | `host_wait_minutes` · heard | move | | |
-| `limited` | limited | up, loaded, draining | none | continue-at-reset | drive | `stall_minutes` · reset | respawn | | |
-| `ended` | done, asleep | up, loaded, draining | none | hand-off | drive | `act_minutes` | nudge, respawn | | design-review |
-| `lost` | exited, gone | up, loaded, draining | none | respawn | drive | `act_minutes` | | | |
+| id | lane | host | ask | turn | do | owner | timeout | then | esc | to |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `ask-open` | | | open | | wait | owner | `ask_waiting_minutes` | remind | owner | |
+| `decided` | | | answered | | deliver | drive | `act_minutes` | | | |
+| `host-offline` | | offline | none | | wait | drive | `host_offline_minutes` · host heard | move | | |
+| `no-lane` | none | up, loaded, draining | none | | wait | owner | `ask_waiting_minutes` | | owner | |
+| `working` | running | up, draining | none | | wait | lane | `silent_minutes` · heard | nudge, respawn | | |
+| `working-loaded` | running | loaded | none | | wait | lane | `host_wait_minutes` · heard | move | | |
+| `limited` | limited | up, loaded, draining | none | | continue-at-reset | drive | `stall_minutes` · reset | respawn | | |
+| `ended` | done, asleep | up, loaded, draining | none | done | hand-off | drive | `act_minutes` | nudge, respawn | | design-review |
+| `ended-no-push` | done, asleep | up, loaded, draining | none | not done | respawn | drive | `act_minutes` | | | |
+| `lost` | exited, gone | up, loaded, draining | none | | respawn | drive | `act_minutes` | | | |
+
+- `no-lane` is the owner's, as today: a design stage whose lane was killed waits for the owner to spawn its role.
+- An ended lane hands off only after its own `turn done`; one that ended without it is respawned, as today.
 
 - `working-loaded` is the row only while the lane's own host's last sample is over its limits. A quiet lane
   there is given `host_wait_minutes` from its last word, is not nudged, and is then moved. A lane that is still

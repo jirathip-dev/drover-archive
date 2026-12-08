@@ -643,10 +643,8 @@ fn a_design_pushed_under_the_issues_named_path_raises_the_ask_and_one_elsewhere_
         if name == "design-elsewhere" {
             assert_eq!(state(&c, 12), "design");
             assert!(asks.is_empty() && kinds(&c, "design-review").is_empty());
-            assert!(
-                waiting.contains("design lane idle without a pushed design"),
-                "{waiting}"
-            );
+            let today = "design lane idle without a pushed design";
+            assert!(waiting.contains(said(&c, today, "the lane is working")), "{waiting}");
             continue;
         }
         assert_eq!(state(&c, 12), "design-review");
@@ -1076,7 +1074,9 @@ fn a_design_stage_lane_that_errors_then_hibernates_without_a_push_is_respawned_b
         c.now += 300;
         let (code, w) = run(&c, &r, &["waiting", "sendmeter"]);
         assert_eq!(code, 0, "{w}");
-        assert!(w.contains(&format!("no push: respawning {role}")), "{w}");
+        let today = format!("no push: respawning {role}");
+        let row = "the design lane ended with no turn done: respawn it";
+        assert!(w.contains(said(&c, &today, row)), "{w}");
         assert!(
             w.contains(&format!("drover spawn sendmeter 12 {role} --supersede")),
             "{w}"

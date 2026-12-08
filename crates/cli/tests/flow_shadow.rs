@@ -3,6 +3,8 @@ mod cards_on;
 #[path = "flow_shadow/ci_on.rs"]
 mod ci_on;
 mod common;
+#[path = "flow_shadow/design_on.rs"]
+mod design_on;
 #[path = "flow_shadow/flow_on.rs"]
 mod flow_on;
 #[path = "flow_shadow/report_groups.rs"]

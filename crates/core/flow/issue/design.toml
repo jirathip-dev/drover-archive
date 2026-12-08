@@ -1,11 +1,11 @@
 flow = "issue"
 states = ["design"]
-reads = ["lane", "host", "ask"]
-ignores = ["pr", "verdict", "turn", "fast"]
+reads = ["lane", "host", "ask", "turn"]
+ignores = ["pr", "verdict", "fast"]
 
 [[row]]
 id = "ask-open"
-when = { lane = "*", host = "*", ask = ["open"] }
+when = { lane = "*", host = "*", ask = ["open"], turn = "*" }
 do = "wait"
 then = ["remind"]
 owner = "owner"
@@ -15,7 +15,7 @@ say = "waiting on the owner's answer"
 
 [[row]]
 id = "decided"
-when = { lane = "*", host = "*", ask = ["answered"] }
+when = { lane = "*", host = "*", ask = ["answered"], turn = "*" }
 do = "deliver"
 owner = "drive"
 timeout = "act_minutes"
@@ -23,7 +23,7 @@ say = "apply the answer"
 
 [[row]]
 id = "host-offline"
-when = { lane = "*", host = ["offline"], ask = ["none"] }
+when = { lane = "*", host = ["offline"], ask = ["none"], turn = "*" }
 do = "wait"
 then = ["move"]
 owner = "drive"
@@ -33,16 +33,16 @@ say = "the lane's host is offline"
 
 [[row]]
 id = "no-lane"
-when = { lane = ["none"], host = ["up", "loaded", "draining"], ask = ["none"] }
-do = "reconcile"
-owner = "drive"
-timeout = "act_minutes"
-escalate = "orchestrator"
-say = "no design lane: reconcile"
+when = { lane = ["none"], host = ["up", "loaded", "draining"], ask = ["none"], turn = "*" }
+do = "wait"
+owner = "owner"
+timeout = "ask_waiting_minutes"
+escalate = "owner"
+say = "no design lane: spawn its role"
 
 [[row]]
 id = "working"
-when = { lane = ["running"], host = ["up", "draining"], ask = ["none"] }
+when = { lane = ["running"], host = ["up", "draining"], ask = ["none"], turn = "*" }
 do = "wait"
 then = ["nudge", "respawn"]
 owner = "lane"
@@ -52,7 +52,7 @@ say = "the lane is working"
 
 [[row]]
 id = "working-loaded"
-when = { lane = ["running"], host = ["loaded"], ask = ["none"] }
+when = { lane = ["running"], host = ["loaded"], ask = ["none"], turn = "*" }
 do = "wait"
 then = ["move"]
 owner = "lane"
@@ -62,7 +62,7 @@ say = "the lane is working on a loaded host"
 
 [[row]]
 id = "limited"
-when = { lane = ["limited"], host = ["up", "loaded", "draining"], ask = ["none"] }
+when = { lane = ["limited"], host = ["up", "loaded", "draining"], ask = ["none"], turn = "*" }
 do = "continue-at-reset"
 then = ["respawn"]
 owner = "drive"
@@ -72,7 +72,7 @@ say = "rate-limited: continue at the reset"
 
 [[row]]
 id = "ended"
-when = { lane = ["done", "asleep"], host = ["up", "loaded", "draining"], ask = ["none"] }
+when = { lane = ["done", "asleep"], host = ["up", "loaded", "draining"], ask = ["none"], turn = ["done"] }
 do = "hand-off"
 then = ["nudge", "respawn"]
 owner = "drive"
@@ -81,8 +81,16 @@ to = ["design-review"]
 say = "the design lane ended: hand off for review"
 
 [[row]]
+id = "ended-no-push"
+when = { lane = ["done", "asleep"], host = ["up", "loaded", "draining"], ask = ["none"], turn = ["none", "working", "blocked", "need-input", "waiting"] }
+do = "respawn"
+owner = "drive"
+timeout = "act_minutes"
+say = "the design lane ended with no turn done: respawn it"
+
+[[row]]
 id = "lost"
-when = { lane = ["exited", "gone"], host = ["up", "loaded", "draining"], ask = ["none"] }
+when = { lane = ["exited", "gone"], host = ["up", "loaded", "draining"], ask = ["none"], turn = "*" }
 do = "respawn"
 owner = "drive"
 timeout = "act_minutes"

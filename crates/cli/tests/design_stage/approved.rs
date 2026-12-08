@@ -166,7 +166,8 @@ fn an_unapproved_design_stage_keeps_its_ask_and_idle_lines() {
     ev(&c, 12, "needs-decision", ask);
     let (code, out) = run(&c, &r, &["waiting", "sendmeter"]);
     assert_eq!(code, 0, "{out}");
-    assert!(row(&out).contains("waiting on your answer (q1)"), "{out}");
+    let line = said(&c, "waiting on your answer (q1)", "waiting on the owner's answer");
+    assert!(row(&out).contains(line), "{out}");
     assert!(!out.contains("design approved"), "{out}");
 }
 

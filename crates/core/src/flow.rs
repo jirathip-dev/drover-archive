@@ -69,7 +69,7 @@ impl Step {
     }
 }
 
-/// Under `flow = "on"` each waiting row takes its line from the issue's step (#2085): the row's text, its owner; a command only when drive's own next step is the one the row runs.
+/// Under `flow = "on"` each waiting row takes its line from the issue's step (#2085): the row's text, its owner; a command only when drive's own next step is the one the row runs, or the owner holds both.
 pub fn said(ctx: &crate::Ctx, cfg: &crate::config::Config, rows: &mut [crate::waiting::Waiting]) -> anyhow::Result<()> {
     if !rows.iter().any(|w| on(cfg, &w.fleet)) {
         return Ok(());
@@ -79,7 +79,7 @@ pub fn said(ctx: &crate::Ctx, cfg: &crate::config::Config, rows: &mut [crate::wa
         let Some(step) = seen.board().step(&w.fleet, w.issue) else {
             continue;
         };
-        if step.who() != w.who || step.now.due().is_none() {
+        if step.who() != w.who || step.now.due().is_none() && w.who != "owner" {
             w.next_cmd = None;
         }
         (w.who, w.what) = (step.who(), step.said());
