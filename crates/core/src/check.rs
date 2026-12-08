@@ -1136,7 +1136,7 @@ pub fn leftovers(
             .get(&(e.fleet.clone(), n))
             .and_then(IssueState::active_lane)
             .is_some_and(|l| Some(l.1) == agent);
-        if !seen.insert(wt) || active {
+        if !seen.insert(wt) || active || spawning(r, &events, wt) {
             continue;
         }
         let here = host::inside(&ps, Path::new(wt));
@@ -1149,6 +1149,19 @@ pub fn leftovers(
         found.extend(here);
     }
     Ok(found)
+}
+
+fn spawning(r: &dyn Runner, events: &[Event], wt: &str) -> bool {
+    let closed = |id: Option<&str>| {
+        (events.iter()).any(|e| matches!(e.kind.as_str(), "done" | "failed") && e.str("action_id") == id)
+    };
+    (events.iter()).any(|e| {
+        e.kind == "intent"
+            && matches!(e.str("step"), Some("spawn" | "supersede"))
+            && e.str("worktree") == Some(wt)
+            && !closed(e.str("action_id"))
+            && !crate::action::dead(r, e)
+    })
 }
 
 const BUILD_DIRS: &[&str] = &["target", "node_modules", ".next", "dist", ".cache"];
