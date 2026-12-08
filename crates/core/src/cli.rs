@@ -105,6 +105,9 @@ enum Cmd {
             help = "An orchestrator's: a verbatim quote of the issue's spec, or an answered decision id; the owner may [change] it"
         )]
         basis: Option<String>,
+        #[arg(help = "An orchestrator's, through review round 3: Owner Gate 1-4 all no, for this reason")]
+        #[arg(long, value_name = "RATIONALE", conflicts_with_all = ["basis", "typed"])]
+        gate: Option<String>,
     },
     #[command(
         about = "End a fix round with no new commit: drive reviews the same head again (a CI-only FAIL with green CI merges); with --dup, an impl lane closes its already-fixed issue"
@@ -177,9 +180,9 @@ enum Cmd {
         cmd: Option<AskCmd>,
         #[arg(required = true)]
         fleet: Option<String>,
-        #[arg(required = true)]
+        #[arg(required_unless_present = "escalate")]
         issue: Option<String>,
-        #[arg(required = true)]
+        #[arg(required_unless_present = "escalate")]
         question: Option<String>,
         #[arg(help = "One choice (at most 4)")]
         #[arg(long = "option", value_name = "TEXT")]
@@ -190,6 +193,12 @@ enum Cmd {
         #[arg(help = "Ask in this orchestrator thread: its options become choice rows, the answer goes back into it")]
         #[arg(long, value_name = "ID")]
         thread: Option<String>,
+        #[arg(help = "An orchestrator's: put the lane ask with this id to the owner as a card (needs --gate-yes)")]
+        #[arg(long, value_name = "ID", requires = "gate_yes")]
+        escalate: Option<String>,
+        #[arg(help = "The Owner Gate question (1-4) that answered yes")]
+        #[arg(long, value_name = "N", requires = "escalate")]
+        gate_yes: Option<usize>,
     },
     #[command(
         about = "Answer an open ask (option number or free text); prompts the asking agent `DECISION <id>: <text>`"
@@ -207,6 +216,9 @@ enum Cmd {
         )]
         #[arg(long, value_name = "QUOTE|ID")]
         basis: Option<String>,
+        #[arg(help = "An orchestrator's: Owner Gate 1-4 all no, for this reason (a PR `## Decisions` line)")]
+        #[arg(long, value_name = "RATIONALE", conflicts_with = "basis")]
+        gate: Option<String>,
         #[arg(help = "The owner's exact line in the ask's thread, after the ask: logged by: owner (typed)")]
         #[arg(long, value_name = "LINE")]
         typed: Option<String>,
@@ -1615,6 +1627,15 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     ..
                 } => crate::withdraw(ctx, &cfg, out, (&fleet, &id), &by, new.as_deref())?,
                 Cmd::Ask {
+                    fleet: Some(f),
+                    escalate: Some(id),
+                    gate_yes: Some(n),
+                    recommend,
+                    ..
+                } => {
+                    crate::owner_gate::escalate(ctx, &cfg, out, (&f, &id), (n, recommend))?;
+                }
+                Cmd::Ask {
                     fleet: Some(fleet),
                     issue: Some(issue),
                     question: Some(question),
@@ -1627,6 +1648,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     crate::ask(
                         ctx,
                         &cfg,
+                        r,
                         out,
                         (&fleet, at),
                         (&question, &options),
@@ -1651,15 +1673,12 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     choice: Some(choice),
                     by,
                     basis,
+                    gate: g,
                     note,
                     ..
-                } => match crate::config::env("DROVER_THREAD").filter(|t| !t.is_empty()) {
-                    Some(t) => {
-                        let how = (t.as_str(), basis.as_deref().unwrap_or_default(), note.as_deref());
-                        crate::orchestrator_answer(ctx, &cfg, r, out, (&fleet, &id), &choice, how)?;
-                    }
-                    None => crate::answer(ctx, &cfg, r, out, (&fleet, &id), &choice, (&by, None), note.as_deref())?,
-                },
+                } => {
+                    crate::owner_gate::answer(ctx, &cfg, r, out, (&fleet, &id, &choice), (&by, basis, g, note))?;
+                }
                 Cmd::Amend(a) => crate::amend::cli(ctx, &cfg, r, out, &a)?,
                 Cmd::Check => check::check(ctx, &cfg, r, out)?,
                 Cmd::Attach { repo, thread } => {
@@ -1937,19 +1956,10 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     no_spawn,
                     typed,
                     basis,
-                } => match crate::config::env("DROVER_THREAD").filter(|t| !t.is_empty()) {
-                    Some(t) => {
-                        let how = (typed.as_deref(), basis.as_deref());
-                        crate::orchestrator_extend(ctx, &cfg, r, out, (&fleet, issue), !no_spawn, &t, how)?;
-                    }
-                    None if typed.is_some() || basis.is_some() => {
-                        gate::refused(
-                            "BAD_VALUE",
-                            "--typed and --basis are an orchestrator's, run in its thread",
-                        )?;
-                    }
-                    None => gate::needs_human(ctx, &cfg, r, out, (&fleet, issue), "extend", (!no_spawn, &by, None))?,
-                },
+                    gate: g,
+                } => {
+                    crate::owner_gate::extend(ctx, &cfg, r, out, (&fleet, issue, !no_spawn), (&by, typed, basis, g))?;
+                }
                 Cmd::Done {
                     fleet,
                     issue,

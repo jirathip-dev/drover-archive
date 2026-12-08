@@ -341,3 +341,44 @@ fn a_typed_extend_on_a_working_lanes_open_extend_ask_grants_the_round_and_closes
     assert!(code == 3 && out.contains("REFUSED NOT_NEEDS_HUMAN"), "merged: {out}");
     assert_eq!(kinds(&c, "round-extended").len(), 1);
 }
+
+fn rounds(c: &drover::Ctx, n: u8) {
+    for i in 0..n {
+        let d = json!({"verdict": "FAIL", "sha": format!("{i}").repeat(40)});
+        log(c, NOW - 300 + u64::from(i), "sendmeter", Some(36), "verdict", d);
+    }
+}
+
+#[test]
+fn a_gate_extend_grants_one_round_through_r3_and_r4_stays_the_owners() {
+    let _env = env();
+    let (c, _sh) = setup("gate-extend-r3");
+    rounds(&c, 3);
+    needs_human(&c, NOW - 200);
+    let args = [
+        "extend",
+        "sendmeter",
+        "36",
+        "--no-spawn",
+        "--gate",
+        "a flaky gate, retried once",
+    ];
+    let (code, out) = by(&c, Some("t1"), NOW, &args);
+    assert_eq!(code, 0, "{out}");
+    let r = kinds(&c, "round-extended");
+    assert_eq!((r.len(), r[0].str("by")), (1, Some("orchestrator-t1 (gate)")));
+    assert!(kinds(&c, "ask-owner").is_empty(), "no owner card");
+
+    let (c, _sh) = setup("gate-extend-r4");
+    rounds(&c, 4);
+    needs_human(&c, NOW - 200);
+    let (code, out) = by(&c, Some("t1"), NOW, &args);
+    assert_eq!(
+        (code, out.as_str()),
+        (
+            3,
+            "REFUSED OWNER_ASK: #36 is at r4: one more round past r3 is the owner's; ask the owner\n"
+        )
+    );
+    assert!(kinds(&c, "round-extended").is_empty() && kinds(&c, "decision").is_empty());
+}

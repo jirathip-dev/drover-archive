@@ -64,6 +64,7 @@ pub mod orchestrator;
 pub mod orphan;
 pub mod outbox;
 pub mod overlap;
+pub mod owner_gate;
 pub mod pending;
 pub mod pipeline;
 pub mod pipelines;
@@ -380,10 +381,11 @@ fn owner_topic(text: &str) -> bool {
     text.contains('$') || words.any(|w| OWNER_WORDS.split_whitespace().any(|o| o == w))
 }
 
-/// `drover ask`: log a `needs-decision` for the asking lane (`DROVER_LANE`, else none), notify the owner, print its id; a lane's ask (not an orchestrator's) that names no owner topic is refused `IN_SCOPE`.
+/// `drover ask`: log a `needs-decision` for the asking lane (`DROVER_LANE`, else none), print its id; a lane's ask (not an orchestrator's) that names no owner topic is refused `IN_SCOPE`, one that does goes to its repo's orchestrator thread (else to the owner).
 pub fn ask(
     ctx: &Ctx,
     cfg: &Config,
+    r: &dyn Runner,
     out: &mut dyn Write,
     (fleet, issue): (&str, Option<u64>),
     (q, opts): (&str, &[String]),
@@ -427,14 +429,20 @@ pub fn ask(
     if let Some(t) = thread {
         d.put("thread", json!(t));
     }
-    let routed = crate::thread::route::first_hop(cfg, &events, (fleet, issue)).is_some();
-    if from_lane && issue.is_some() && routed && crate::flow::thread_first(cfg, fleet) {
+    let to = owner_gate::thread_for(cfg, &events, (fleet, issue)).filter(|_| from_lane);
+    if let Some(t) = &to {
+        d.put("routed", json!(t));
+    }
+    if from_lane && issue.is_some() && to.is_some() && crate::flow::thread_first(cfg, fleet) {
         d.put("ladder", json!(true));
     }
     let ev = Event::new(ctx.now, fleet, issue, "needs-decision", d);
     let ev = events::ask(&ctx.state, cfg, vec![ev], None)?
         .pop()
         .context("ask not logged")?;
+    if let Some(t) = &to {
+        owner_gate::reach(ctx, cfg, r, t, &ev)?;
+    }
     Ok(writeln!(out, "{}", ev.str("id").unwrap_or_default())?)
 }
 
@@ -449,7 +457,14 @@ fn chosen<'a>(ask: &'a Event, choice: &'a str) -> &'a str {
         .unwrap_or(choice)
 }
 
-/// `drover answer --basis`, run by thread `t`'s conductor: answered `by: conductor-<t>` only if the ask is a lane ask on its repo, names no owner topic, and `basis` quotes the issue's spec (3 words or more, verbatim) or names an answered decision; else `OWNER_ASK`, and a lane ask on its repo is put to the owner in the thread.
+/// What a conductor's answer rests on: a spec quote or answered decision id (`--basis`), or its Owner Gate rationale, every gate question no (`--gate`).
+#[derive(Clone, Copy)]
+pub enum Basis<'a> {
+    Quote(&'a str),
+    Gate(&'a str),
+}
+
+/// `drover answer --basis|--gate`, run by thread `t`'s conductor: a `--basis` answer (`by: conductor-<t>`) only if the ask is a lane ask on its repo, names no owner topic, and `basis` quotes the issue's spec (3 words or more, verbatim) or names an answered decision; a `--gate` one (`by: conductor-<t> (gate)`, its rationale a `## Decisions` line) unless it names spend, secrets, merge overrides, prod data or main; else `OWNER_ASK`, and a lane ask on its repo is put to the owner in the thread.
 pub fn orchestrator_answer(
     ctx: &Ctx,
     cfg: &Config,
@@ -457,7 +472,7 @@ pub fn orchestrator_answer(
     out: &mut dyn Write,
     (fleet, id): (&str, &str),
     choice: &str,
-    (t, basis, note): (&str, &str, Option<&str>),
+    (t, basis, note): (&str, Basis, Option<&str>),
 ) -> Result<()> {
     if note.is_some() {
         return gate::refused("BAD_VALUE", "--note in a thread needs the owner's --typed line");
@@ -473,6 +488,11 @@ pub fn orchestrator_answer(
         return gate::refused("OWNER_ASK", format!("{id} is no lane ask on {t}'s repo; ask the owner"));
     }
     let text = chosen(ask, choice);
+    let asked = format!("{} {text}", ask.str("question").unwrap_or_default());
+    let basis = match basis {
+        Basis::Gate(why) => return gated(ctx, cfg, r, out, (ask, choice, text), (t, why), &asked),
+        Basis::Quote(b) => b,
+    };
     let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     let quote = flat(basis.trim_matches(|c: char| c.is_whitespace() || "\"'>“”".contains(c)));
     let decided = |e: &Event| e.kind == "decision" && e.fleet == fleet && e.str("id") == Some(&quote);
@@ -486,7 +506,7 @@ pub fn orchestrator_answer(
     let held = callers::asked(&events, t).map(|a| format!("{a} wrote last in {t}"));
     let why = if let Some(h) = &held {
         h
-    } else if owner_topic(&format!("{} {text}", ask.str("question").unwrap_or_default())) {
+    } else if owner_topic(&asked) {
         "it names an owner topic"
     } else if ask.data.get("extend").is_some() && text == "park" {
         "parking is the owner's"
@@ -506,7 +526,44 @@ pub fn orchestrator_answer(
     answer_with(ctx, cfg, r, out, ask, choice, (&by, None), (Some(&quote), None))
 }
 
-/// `drover extend` by thread `t`'s orchestrator: the owner's `typed` line, else its extend ask answered on `basis`.
+fn gated(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (ask, choice, text): (&Event, &str, &str),
+    (t, rationale): (&str, &str),
+    asked: &str,
+) -> Result<()> {
+    let events = working(&ctx.state)?;
+    let rationale = rationale.split_whitespace().collect::<Vec<_>>().join(" ");
+    let held = callers::asked(&events, t).map(|a| format!("{a} wrote last in {t}"));
+    let owners = owner_gate::owners(asked).map(|o| format!("{o} stays the owner's, whatever the Owner Gate says"));
+    let why = if let Some(w) = held.or(owners) {
+        w
+    } else if crate::design::is_ask(ask) {
+        "a design or architect review is the owner's unless the spec settles it (--basis)".into()
+    } else if ask.data.get("extend").is_some() && text == "park" {
+        "parking is the owner's".into()
+    } else if rationale.is_empty() {
+        "--gate needs the rationale".into()
+    } else {
+        let by = format!("orchestrator-{t}{}", owner_gate::BY);
+        answer_with(ctx, cfg, r, out, ask, choice, (&by, None), (Some(&rationale), None))?;
+        if ask.data.get("extend").is_some() {
+            return Ok(());
+        }
+        let q = ask.str("question").unwrap_or_default();
+        let line = format!("{q} → {text}, because {rationale} (the orchestrator's Owner Gate: 1–4 no)");
+        return owner_gate::note(ctx, cfg, r, ask, &line);
+    };
+    let opts = ask.val("options").as_array().into_iter().flatten();
+    let rec = (opts.zip(1..)).find(|o| o.0 == text).map(|o| o.1);
+    crate::thread::route::to_owner(ctx, cfg, t, ask, rec, &why)?;
+    gate::refused("OWNER_ASK", format!("{why}; ask the owner"))
+}
+
+/// `drover extend` by thread `t`'s orchestrator: the owner's `typed` line, else its extend ask answered on `basis` (a `--gate` one only through review round 3).
 pub fn orchestrator_extend(
     ctx: &Ctx,
     cfg: &Config,
@@ -515,11 +572,17 @@ pub fn orchestrator_extend(
     (fleet, n): (&str, u64),
     spawn: bool,
     t: &str,
-    (typed, basis): (Option<&str>, Option<&str>),
+    (typed, basis): (Option<&str>, Option<Basis>),
 ) -> Result<()> {
     let events = working(&ctx.state)?;
     if orchestrator::fleet_of(&events, t)? != fleet {
         return gate::refused("OWNER_ASK", format!("#{n} is not on {t}'s repo; ask the owner"));
+    }
+    let round = gate::issue_state(ctx, fleet, n)?.map_or(0, |s| s.rounds);
+    if matches!(basis, Some(Basis::Gate(_))) && round > owner_gate::LAST_ROUND {
+        let last = owner_gate::LAST_ROUND;
+        let why = format!("#{n} is at r{round}: one more round past r{last} is the owner's");
+        return gate::refused("OWNER_ASK", format!("{why}; ask the owner"));
     }
     let open = |e: &&Event| e.is("needs-decision", fleet, n) && e.data.get("extend").is_some();
     let ask = events
@@ -558,7 +621,8 @@ pub fn orchestrator_extend(
             .context("ask not logged")?
     };
     let id = ask.str("id").unwrap_or_default();
-    orchestrator_answer(ctx, cfg, r, out, (fleet, id), "1", (t, basis.unwrap_or_default(), None))
+    let basis = basis.unwrap_or(Basis::Quote(""));
+    orchestrator_answer(ctx, cfg, r, out, (fleet, id), "1", (t, basis, None))
 }
 
 pub(crate) const TYPED: &str = "owner (typed)";
@@ -794,9 +858,14 @@ pub(crate) fn answer_with(
     if let Some(a) = ask.str("lane_hog").filter(|_| text == "kill its processes") {
         crate::check::unhog(ctx, r, out, a)?;
     }
-    if let (Some(b), Some(t)) = (basis, by.strip_prefix("orchestrator-")) {
+    if let (Some(b), Some(t)) = (basis, owner_gate::thread_of(by)) {
         let at = ask.issue.map_or(String::new(), |n| format!(" for #{n}"));
-        let text = format!("answered {id}{at}: {text}, because {b}");
+        let gated = if by.ends_with(owner_gate::BY) {
+            " (Owner Gate 1–4: no)"
+        } else {
+            ""
+        };
+        let text = format!("answered {id}{at}: {text}, because {b}{gated}");
         let d = json!({"thread": t, "from": "system", "text": text, "change": id});
         emit(&ctx.state, cfg, Event::new(ctx.now, fleet, None, "thread-msg", d))?;
     }

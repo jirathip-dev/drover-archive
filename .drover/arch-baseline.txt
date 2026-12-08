@@ -4,8 +4,8 @@ crates/cli/tests/shed.rs 2329
 crates/core/src/check.rs 2380
 crates/core/src/check.rs:check 461
 crates/core/src/check.rs:clean_all 247
-crates/core/src/cli.rs 2257
-crates/core/src/cli.rs:dispatch 975
+crates/core/src/cli.rs 2254
+crates/core/src/cli.rs:dispatch 962
 crates/core/src/config.rs:parse 153
 crates/core/src/doctor.rs:checks 240
 crates/core/src/drive.rs 2053

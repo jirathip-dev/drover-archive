@@ -4,8 +4,14 @@
 choices inside the issue's scope) and lists it in its PR body under `## Decisions`. `drover ask` is for owner topics
 only: scope or feature changes, spend, security or secret trade-offs, anything touching main or production, data
 deletion, a new dependency. A lane runs `drover ask <fleet> <issue> "<question>" --option … --recommend <n>` and waits
-for a `DECISION <id>: <text>` prompt; the ask goes straight to the owner as a card (the phone gets a push), never to
-an orchestrator thread.
+for a `DECISION <id>: <text>` prompt. #2684: the ask goes to its repo's orchestrator thread first (the issue's home
+thread, else the repo's ask thread, else its desk), with no owner card or push. The orchestrator runs the Owner Gate
+(UX, workflow or business rules; spend, security or prod data; an undecided architecture or schema contract; r3 or a
+dead end): all no, it answers `drover answer <fleet> <id> <n> --gate "<rationale>"`, logged
+`by: orchestrator-<thread> (gate)`, and the rationale lands as one line under the PR body's `## Decisions` (the
+issue's when no PR is open); any yes, `drover ask <fleet> --escalate <id> --gate-yes <1-4>` makes it the owner's card,
+naming that question. `--gate` is refused `OWNER_ASK` on spend, secrets, merge overrides, prod data and main, and
+`drover extend --gate` past review round 3. With no thread to route to, the ask goes to the owner as a card.
 
 - A lane's ask whose question and options use no owner word (`main`, `production`/`prod`, `secret`, `token`,
   `delete`, `spend`, `cost`, `$`, `dependency`, `scope`, or a plural or inflection such as `secrets`, `deleting`) is

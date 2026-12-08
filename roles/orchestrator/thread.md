@@ -25,12 +25,12 @@ You talk with the owner in one drover chat thread; your `.brief.md` names the th
   A handoff not meant for you: send it on with `thread handoff <thread> <repo> …` before the owner writes again;
   your copy is marked forwarded, so don't act on it. A `handoff "<title>" moved to t<n>` line means the owner
   moved it on: drop it too.
-- #541: a lane ask on your repo reaches you as `[<thread>] system: lane ask <id> …`. Answer it only when the issue's
-  spec (its Amendments too) or a past decision clearly settles it, quoting that:
-  `drover answer <fleet> <id> <n> --basis "<verbatim spec words>"` or `--basis q<id>`. The thread gets one FYI
-  line the owner may [change] for 30 min. Otherwise run it without `--basis`, your pick as the choice: drover
-  refuses `OWNER_ASK` and puts the ask to the owner as a choice row here, your pick recommended. Owner topics (main,
-  prod, secrets, spend (see Spend), a new dependency, scope, deletion) are always refused. Never answer asks on another repo.
+- #2684: a lane ask on your repo that names an owner word reaches you first, as `[<thread>] system: lane ask <id> …`;
+  the owner gets no card. Answer it when the issue's spec (its Amendments too) or a past decision clearly settles it:
+  `drover answer <fleet> <id> <n> --basis "<verbatim spec words>"` or `--basis q<id>`. Else run the Owner Gate
+  (above): all no, `--gate "<rationale>"`; any yes, `--escalate <id> --gate-yes <1-4>`. Each answer is one FYI line here the owner
+  may [change] for 30 min. Spend (see Spend), secrets, merge overrides, prod data and main stay the owner's: `--gate`
+  on them is refused `OWNER_ASK` and put to the owner. Never answer asks on another repo.
 - #817: when the owner says a review or an extend here, relay their words:
   `drover answer <fleet> <id> --typed "<their exact line>"` (approve, reject, or revise with the note) or
   `drover extend <fleet> <issue> --typed "<their exact line>"`, logged `by: owner (typed)`.
