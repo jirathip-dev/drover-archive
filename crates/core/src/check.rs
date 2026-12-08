@@ -264,7 +264,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
                 let hit = a.note.as_deref().filter(|_| a.limit_hit());
                 if let Some(d) = spawned
                     .zip(hit)
-                    .and_then(|(sp, n)| crate::hosts::limit_alert(ctx, r, &events, sp, n))
+                    .and_then(|(sp, n)| crate::hosts::limit_alert(ctx, r, &events, (sp, a.account.as_deref()), n))
                 {
                     if held.insert(d.at("key").to_string()) {
                         fire(ctx, cfg, out, &events, ("drover", None), "usage-limit", d)?;

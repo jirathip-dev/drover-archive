@@ -19,14 +19,14 @@ fn a_roles_account_rides_its_acp_start_and_the_fleets_covers_the_others() {
     let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl"]);
     assert_eq!(code, 0, "{out}");
     let start = shed_run(&b).unwrap();
-    assert_eq!(start["account"], "auto", "{start}");
+    assert_eq!(start["account"], "work", "auto resolves to the ready account: {start}");
     assert!(
         !start["cmd"].to_string().contains("unset CLAUDE_CODE_OAUTH_TOKEN"),
         "shed sets the account's login: {start}"
     );
     let ev = drover::events::read(&c.state).unwrap();
     let sp = ev.iter().rfind(|e| e.kind == "spawn").unwrap();
-    assert_eq!(sp.str("account"), Some("auto"));
+    assert_eq!(sp.str("account"), Some("work"));
     let cfg = drover::config::Config::load(&c.config).unwrap();
     let work = drover::config::Account::Named("work".into());
     assert_eq!(cfg.account("sendmeter", "rev"), work);
@@ -441,4 +441,117 @@ fn an_orchestrator_on_a_signed_out_account_resumes_on_a_ready_one() {
     let (code, out) = run(&later(&c, 180), &b.cli(&f), &["thread", "say", "t1", "and now?"]);
     assert_eq!(code, 0, "{out}");
     assert!(shed_run(&b).unwrap()["account"] == "jk", "{:?}", f.calls.borrow());
+}
+
+fn week(name: &str, pct: u32) -> Value {
+    let mut a = acct(name, "ready");
+    a["usage"] = json!({"windows": [{"id": "7d", "used_pct": pct, "resets_at": 1_500_000}], "read_at": 999_000});
+    a
+}
+
+#[test]
+fn auto_starts_on_the_ready_account_with_room_never_one_past_the_reserve() {
+    let b = FakeShed::new();
+    let mut guy = week("guyjrt", 99);
+    guy["preferred"] = json!(true);
+    b.lock().accounts = vec![guy, week("work", 100), week("jk", 4)];
+    let c = acp_ctx("auto-room", &acp_config(&b.sock, "claude"));
+    let f = acp_fake(&["echo", "claude-agent-acp"]);
+    let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(shed_run(&b).unwrap()["account"], "jk", "{out}");
+    let ev = drover::events::read(&c.state).unwrap();
+    assert_eq!(
+        ev.iter().rfind(|e| e.kind == "spawn").unwrap().str("account"),
+        Some("jk")
+    );
+}
+
+const WEEKLY: &str = "Internal error: You've hit your weekly limit · resets 8am (Asia/Bangkok)";
+
+fn limit_on(b: &FakeShed, account: &str) {
+    let mut st = b.lock();
+    let t = st.terms.get_mut("sendmeter-impl-12").unwrap();
+    t["account"] = json!(account);
+    t["reported"] = json!({"state": "error", "note": WEEKLY});
+}
+
+#[test]
+fn a_usage_limit_on_one_account_holds_that_account_and_new_lanes_start_on_another() {
+    let mut guy = acct("guyjrt", "ready");
+    guy["preferred"] = json!(true);
+    let (c, b, f, wt, _) = acp_lane_on("acct-limit", &[guy, acct("jk", "ready")]);
+    assert_eq!(logged(&c, "spawn")[0].str("account"), Some("guyjrt"));
+    limit_on(&b, "guyjrt");
+    let cli = Push(b.cli(&f), wt.clone());
+    look(&later(&c, 60), &b.on(&cli));
+    assert_eq!(run(&later(&c, 60), &cli, &["check"]).0, 0);
+    let hit = logged(&c, "usage-limit");
+    assert_eq!(hit.len(), 1, "{hit:?}");
+    assert_eq!(hit[0].str("account"), Some("claude/guyjrt"), "{hit:?}");
+    let why = hit[0].str("reason").unwrap();
+    assert!(
+        why.contains("claude account guyjrt") && !why.contains(" on main"),
+        "{why}"
+    );
+    let f13 = acp_fake(&["true"])
+        .reply("gh issue view 13", r#"{"title":"Next","body":"AC: it works"}"#)
+        .pressure("1\n");
+    let (code, out) = run(&later(&c, 120), &b.cli(&f13), &["spawn", "sendmeter", "13", "impl"]);
+    assert_eq!(code, 0, "the host stays open: {out}");
+    let start = b
+        .starts()
+        .into_iter()
+        .rfind(|p| p["name"] == "sendmeter-impl-13")
+        .unwrap();
+    assert_eq!(start["account"], "jk", "{start}");
+}
+
+#[test]
+fn a_lane_that_hit_its_accounts_limit_moves_to_one_with_room_with_its_work_saved() {
+    let mut guy = acct("guyjrt", "ready");
+    guy["preferred"] = json!(true);
+    let (c, b, f, wt, origin) = acp_lane_on("acct-limit-move", &[guy, acct("jk", "ready")]);
+    std::fs::write(wt.join("draft.rs"), "unsaved").unwrap();
+    limit_on(&b, "guyjrt");
+    let cli = Push(b.cli(&f), wt.clone());
+    let out = drive_at(&c, &cli, 60);
+    let moved = logged(&c, "lane-moved");
+    assert_eq!(moved.len(), 1, "{out}");
+    assert_eq!(moved[0].str("from"), Some("claude/guyjrt"));
+    assert_eq!(moved[0].str("to"), Some("claude/jk"));
+    let wip = logged(&c, "supersede")
+        .last()
+        .and_then(|e| e.str("wip").map(String::from));
+    let wip = wip.expect("unsaved work pushed to wip/ first");
+    assert!(!git(&origin, &["branch", "--list", &wip]).is_empty(), "{wip} pushed");
+    assert_eq!(b.starts().last().unwrap()["account"], "jk");
+}
+
+#[test]
+fn with_every_account_exhausted_the_hold_line_names_the_account_and_its_reset() {
+    let (c, b, f, wt, _) = acp_lane_on("acct-limit-all", &[acct("guyjrt", "ready")]);
+    limit_on(&b, "guyjrt");
+    let cli = Push(b.cli(&f), wt.clone());
+    let out = drive_at(&c, &cli, 60);
+    assert!(logged(&c, "lane-moved").is_empty(), "nowhere to go: {out}");
+    let f13 = acp_fake(&["true"])
+        .reply("gh issue view 13", r#"{"title":"Next","body":"AC: it works"}"#)
+        .pressure("1\n");
+    let (code, out) = run(&later(&c, 120), &b.cli(&f13), &["spawn", "sendmeter", "13", "impl"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.contains("REFUSED LOGIN_NEEDED: claude account guyjrt hit its usage limit until"),
+        "{out}"
+    );
+    assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "13"]).0, 0);
+    let cli13 = Push(b.cli(&f13), wt.clone());
+    let out = drive_at(&c, &cli13, 180);
+    let (_, w) = run(&later(&c, 180), &cli13, &["waiting", "sendmeter"]);
+    let line = w.lines().find(|l| l.contains("#13")).unwrap_or_default();
+    assert!(
+        line.contains("LOGIN_NEEDED (claude account guyjrt hit its usage limit until"),
+        "{line}\n{w}\n{out}"
+    );
+    assert!(!line.contains("on main"), "{line}");
 }

@@ -125,7 +125,7 @@ fn the_spawn_records_what_the_lane_runs_on_and_no_effort_its_agent_does_not_take
             &json!("opus"),
             &json!(null),
             &json!("fleet-impl"),
-            &json!("auto")
+            &json!("work")
         ),
         "{runs_on}"
     );

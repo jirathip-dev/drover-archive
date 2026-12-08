@@ -203,12 +203,18 @@ pub fn of(all: &[proto::Account], agent: &str, a: &Account) -> Option<Hold> {
 
 /// `spawn` on the main host: the account its start runs on (`pick`); `ACP_UNGUARDED` for an account holding a setup, `LOGIN_NEEDED` while none can run it or its usage holds it.
 pub fn admit(ctx: &Ctx, cfg: &Config, r: &dyn Runner, agent: &str, a: &Account) -> Result<Account> {
-    let events = crate::events::since(&ctx.state, &["signed-out", "setup", "usage-allowed"], 0)?;
+    let kinds = ["signed-out", "setup", "usage-allowed", "usage-limit", "host-on"];
+    let events = crate::events::since(&ctx.state, &kinds, 0)?;
     let Some(all) = ls(cfg, r) else {
         return Ok(a.clone());
     };
+    let all = limited(all, &events, ctx.now);
     let to = pick(&all, &events, agent, a).and_then(|to| {
         let all = marked(all.clone(), &events);
+        let to = match a {
+            Account::Auto => room(cfg, &all, agent, ctx.now, &events).unwrap_or(to),
+            Account::Named(_) => to,
+        };
         usage_hold(cfg, &all, (agent, &to), ctx.now, &events).map_or(Ok(to), Err)
     });
     match to {
@@ -224,6 +230,45 @@ pub fn admit(ctx: &Ctx, cfg: &Config, r: &dyn Runner, agent: &str, a: &Account) 
             ),
         ),
     }
+}
+
+fn room(cfg: &Config, all: &[proto::Account], agent: &str, now: u64, events: &[Event]) -> Option<Account> {
+    let allowed = allowed(events, now);
+    let ready = all
+        .iter()
+        .filter(|x| x.provider == agent && x.name != "default" && x.state == AccountState::Ready && x.setup.is_empty());
+    let open = ready.filter(|x| usage(x, cfg.limits.usage_reserve_pct, now, &allowed).is_none());
+    let used = |x: &proto::Account| windows(x, now).first().map_or(0, |w| w.used_pct);
+    let best = open.min_by_key(|x| (!x.preferred, used(x)));
+    best.map(|x| Account::Named(x.name.clone()))
+}
+
+fn limits(events: &[Event], now: u64) -> BTreeMap<String, u64> {
+    let since = crate::hosts::held_since(events, None);
+    let hits = events.iter().filter(|e| e.kind == "usage-limit" && e.ts >= since);
+    let each = hits.filter_map(|e| Some((e.str("account")?.to_string(), e.val("until").as_u64()?)));
+    each.filter(|(_, until)| *until > now).collect()
+}
+
+/// `all` with each login a lane hit the usage limit on (since the last `host-on`, until its reset) marked limited.
+pub fn limited(mut all: Vec<proto::Account>, events: &[Event], now: u64) -> Vec<proto::Account> {
+    let hit = limits(events, now);
+    for x in all.iter_mut().filter(|x| x.state == AccountState::Ready) {
+        if let Some(until) = hit.get(&login(x)) {
+            x.state = AccountState::Limited;
+            x.limited_until = Some(*until);
+        }
+    }
+    all
+}
+
+fn hit_on(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (agent, sp): (&str, &Event), a: &Session) -> Result<Option<String>> {
+    let Some(n) = a.account.as_deref().or(sp.str("account")).filter(|n| *n != "auto") else {
+        return Ok(None);
+    };
+    crate::hosts::hold_limit(ctx, cfg, r, (sp, Some(n)), a.note.as_deref().unwrap_or_default())?;
+    let at = format!("{agent}/{n}");
+    Ok(limits(&working(&ctx.state)?, ctx.now).contains_key(&at).then_some(at))
 }
 
 fn login(x: &proto::Account) -> String {
@@ -310,12 +355,15 @@ pub fn saw(
     Ok(Some(at))
 }
 
-/// Drive: each live lane showing the sign-in prompt on a shed account alerts that account (`saw`) and, while a ready account can take its role, is respawned there (its unsaved work saved to `wip/` first), logged `lane-moved` from and to; with none ready it waits.
+/// Drive: each live lane showing the sign-in prompt (alerted by `saw`) or its usage limit on a shed account, while a ready account with room can take its role, is respawned there (its unsaved work saved to `wip/` first), logged `lane-moved` from and to; with none it waits.
 pub fn moves(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<()> {
     let Some(all) = ls(cfg, r).filter(|_| r.shed().is_some()) else {
         return Ok(());
     };
-    for a in crate::session::live_on(r)?.iter().filter(|a| a.signed_out()) {
+    for a in crate::session::live_on(r)?
+        .iter()
+        .filter(|a| a.signed_out() || a.limit_hit())
+    {
         let events = working(&ctx.state)?;
         let active = |s: &crate::events::IssueState| {
             let l = s.active_lane().filter(|l| l.1 == a.name && !s.done())?;
@@ -323,18 +371,25 @@ pub fn moves(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
         };
         let lane = crate::events::with_states(&events, |st| st.values().find_map(active));
         let sp = last_spawn(&events, &a.name).filter(|sp| crate::hosts::on_account(sp));
-        let (Some((fleet, issue, role)), Some(harness)) = (lane, sp.and_then(|sp| sp.str("harness"))) else {
+        let (Some((fleet, issue, role)), Some((sp, harness))) =
+            (lane, sp.and_then(|sp| Some((sp, sp.str("harness")?))))
+        else {
             continue;
         };
-        let Some(from) = saw(ctx, cfg, &all, &events, harness, a)? else {
+        let (from, why) = if a.signed_out() {
+            (saw(ctx, cfg, &all, &events, harness, a)?, "signed out")
+        } else {
+            (hit_on(ctx, cfg, r, (harness, sp), a)?, "usage limit")
+        };
+        let Some(from) = from else {
             continue;
         };
-        if pick(&all, &working(&ctx.state)?, harness, &cfg.account(&fleet, &role)).is_err() {
+        if admit(ctx, cfg, r, harness, &cfg.account(&fleet, &role)).is_err() {
             continue;
         }
         let o = crate::spawn::Opts {
             supersede: true,
-            why: Some(format!("signed out on {from}: move to a ready account")),
+            why: Some(format!("{why} on {from}: move to a ready account")),
             ..Default::default()
         };
         if let Err(e) = crate::spawn::spawn(ctx, cfg, r, out, (&fleet, issue, &role), &o) {
@@ -345,7 +400,7 @@ pub fn moves(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
         let to = last_spawn(&now, &a.name)
             .and_then(|e| e.str("account"))
             .map(|n| format!("{harness}/{n}"));
-        let d = json!({"agent": a.name, "from": from, "to": to, "why": "signed out"});
+        let d = json!({"agent": a.name, "from": from, "to": to, "why": why});
         emit(
             &ctx.state,
             cfg,

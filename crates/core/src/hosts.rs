@@ -977,7 +977,13 @@ pub fn hold_alert(events: &[Event], sp: &Event, what: &str) -> Value {
     json!({"key": key, "agent": lane, "host": host, "machine": m, "reason": why})
 }
 
-pub(crate) fn limit_alert(ctx: &Ctx, r: &dyn Runner, events: &[Event], sp: &Event, note: &str) -> Option<Value> {
+pub(crate) fn limit_alert(
+    ctx: &Ctx,
+    r: &dyn Runner,
+    events: &[Event],
+    (sp, ran): (&Event, Option<&str>),
+    note: &str,
+) -> Option<Value> {
     let raised = |e: &Event| e.kind == "usage-limit" && e.ts >= sp.ts && e.str("agent") == sp.str("agent");
     if events.iter().any(raised) {
         return None;
@@ -986,20 +992,33 @@ pub(crate) fn limit_alert(ctx: &Ctx, r: &dyn Runner, events: &[Event], sp: &Even
     let mut d = hold_alert(events, sp, "");
     let host = d.at("host").as_str().unwrap_or("main").to_string();
     let when = crate::usage::date(r, until, "+%a %H:%M");
-    let why = format!(
-        "{} lane {} hit its usage limit on {host}; new lanes there wait until {when} or `drover hosts on {host}`",
-        sp.str("role").unwrap_or_default(),
-        sp.str("agent").unwrap_or_default()
-    );
+    let (role, lane) = (sp.str("role").unwrap_or_default(), sp.str("agent").unwrap_or_default());
+    let named = ran.or(sp.str("account")).filter(|n| *n != "auto");
+    let on = named.zip(sp.str("harness"));
+    let why = match on {
+        Some((n, h)) => format!(
+            "{role} lane {lane} hit the usage limit of {h} account {n}; new lanes on it wait until {when}, others start on a {h} account with room"
+        ),
+        None => format!("{role} lane {lane} hit its usage limit on {host}; new lanes there wait until {when} or `drover hosts on {host}`"),
+    };
     let key = format!("{}:{until}", d.at("key").as_str().unwrap_or_default());
     d.put("key", json!(key))
         .put("until", json!(until))
         .put("reason", json!(why));
+    if let Some((n, h)) = on {
+        d.put("account", json!(format!("{h}/{n}")));
+    }
     Some(d)
 }
 
-pub(crate) fn hold_limit(ctx: &Ctx, cfg: &Config, r: &dyn Runner, sp: &Event, note: &str) -> Result<()> {
-    match limit_alert(ctx, r, &working(&ctx.state)?, sp, note) {
+pub(crate) fn hold_limit(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    at: (&Event, Option<&str>),
+    note: &str,
+) -> Result<()> {
+    match limit_alert(ctx, r, &working(&ctx.state)?, at, note) {
         Some(d) => emit(&ctx.state, cfg, Event::new(ctx.now, "drover", None, "usage-limit", d)),
         None => Ok(()),
     }
