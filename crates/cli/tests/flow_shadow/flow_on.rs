@@ -285,7 +285,7 @@ fn decide_row(state: &str, c: drover::flow::Cond) -> drover::flow::Step {
 }
 
 fn cond() -> drover::flow::Cond {
-    use drover::flow::facts::{Ask, Host, Lane, Pr, Turn, Verdict};
+    use drover::flow::facts::{Ask, Fast, Host, Lane, Pr, Turn, Verdict};
     drover::flow::Cond {
         lane: Lane::None,
         host: Host::Up,
@@ -293,6 +293,7 @@ fn cond() -> drover::flow::Cond {
         verdict: Verdict::None,
         ask: Ask::None,
         turn: Turn::None,
+        fast: Fast::None,
     }
 }
 

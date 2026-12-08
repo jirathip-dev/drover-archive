@@ -103,7 +103,7 @@ fn fleet(name: &str, k: &Case) -> (drover::Ctx, FakeShed, Fake, Vec<std::fs::Fil
             &c,
             3,
             &json!({"lane": "sendmeter:12:impl", "kind": "cargo", "cmd": "cargo fmt --check", "since": c.now - 60,
-                   "running": false, "kind_max": null, "first": true}),
+                   "running": false, "kind_max": null}),
         ));
     }
     let ps = "1 0 /sbin/launchd\n300 299 /opt/drover/bin/drover hold --wait 30 -- sh gates.sh\n301 300 /usr/bin/cargo test -p web\n";
@@ -186,10 +186,10 @@ fn the_load_read_pins_its_json_shape_and_serves_holders_waiters_held_starts_and_
     assert_eq!(
         line,
         [
-            (json!(1), json!("done-check"), json!(c.now - 60)),
-            (json!(2), json!("ci-gate"), json!(c.now - 840))
+            (json!(1), json!("ci-gate"), json!(c.now - 840)),
+            (json!(2), json!("lane-build"), json!(c.now - 60))
         ],
-        "done checks first (#2384)"
+        "waiters in line order: no done check jumps it (#2457)"
     );
     assert_eq!(l["held"][0]["code"], "LOGIN_NEEDED", "{l}");
     assert_eq!(l["held"][0]["issue"], 20);

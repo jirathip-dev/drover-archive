@@ -24,13 +24,14 @@ macro_rules! values {
     };
 }
 
-values!(Fact { Lane = "lane", Host = "host", Pr = "pr", Verdict = "verdict", Ask = "ask", Turn = "turn" });
+values!(Fact { Lane = "lane", Host = "host", Pr = "pr", Verdict = "verdict", Ask = "ask", Turn = "turn", Fast = "fast" });
 values!(Lane { None = "none", Running = "running", Limited = "limited", Asleep = "asleep", Done = "done", Exited = "exited", Gone = "gone" });
 values!(Host { Up = "up", Loaded = "loaded", Draining = "draining", Offline = "offline" });
 values!(Pr { None = "none", Merged = "merged", Closed = "closed", Conflicting = "conflicting", Red = "red", Pending = "pending", Green = "green", Open = "open" });
 values!(Verdict { None = "none", Written = "written", Pass = "PASS", Fail = "FAIL", Refused = "refused" });
 values!(Ask { None = "none", Open = "open", Answered = "answered" });
 values!(Turn { None = "none", Working = "working", Done = "done", Blocked = "blocked", NeedInput = "need-input", Waiting = "waiting" });
+values!(Fast { None = "none", Pending = "pending", Green = "green" });
 
 /// One observed value of each fact: the condition a state's rows are matched against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +42,7 @@ pub struct Cond {
     pub verdict: Verdict,
     pub ask: Ask,
     pub turn: Turn,
+    pub fast: Fast,
 }
 
 impl Cond {
@@ -51,13 +53,16 @@ impl Cond {
                 Pr::ALL.iter().flat_map(move |&pr| {
                     Verdict::ALL.iter().flat_map(move |&verdict| {
                         Ask::ALL.iter().flat_map(move |&ask| {
-                            Turn::ALL.iter().map(move |&turn| Cond {
-                                lane,
-                                host,
-                                pr,
-                                verdict,
-                                ask,
-                                turn,
+                            Turn::ALL.iter().flat_map(move |&turn| {
+                                Fast::ALL.iter().map(move |&fast| Cond {
+                                    lane,
+                                    host,
+                                    pr,
+                                    verdict,
+                                    ask,
+                                    turn,
+                                    fast,
+                                })
                             })
                         })
                     })
@@ -75,6 +80,7 @@ impl Cond {
             Fact::Verdict => self.verdict.name(),
             Fact::Ask => self.ask.name(),
             Fact::Turn => self.turn.name(),
+            Fact::Fast => self.fast.name(),
         }
     }
 }
@@ -89,6 +95,7 @@ impl Fact {
             Fact::Verdict => Verdict::ALL.iter().map(|v| v.name()).collect(),
             Fact::Ask => Ask::ALL.iter().map(|v| v.name()).collect(),
             Fact::Turn => Turn::ALL.iter().map(|v| v.name()).collect(),
+            Fact::Fast => Fast::ALL.iter().map(|v| v.name()).collect(),
         }
     }
 }
@@ -182,6 +189,7 @@ impl<'a> Seen<'a> {
         let (verdict, v) = verdict(ev, s, json.at("headRefOid").as_str());
         let (ask, a) = ask(ev, &self.asks, s);
         let (turn, t) = turn(ev, s);
+        let (fast, fa) = fast(&json);
         let cond = Cond {
             lane,
             host,
@@ -189,8 +197,9 @@ impl<'a> Seen<'a> {
             verdict,
             ask,
             turn,
+            fast,
         };
-        (cond, vec![l, h, p, v, a, t])
+        (cond, vec![l, h, p, v, a, t, fa])
     }
 
     /// Issue episode `ep`'s clocks: when shed last spoke of its lane, its host's last frame, and the lane's limit reset.
@@ -294,6 +303,16 @@ pub fn pr(pr: &serde_json::Value, required: &[String]) -> (Pr, String) {
         v,
         format!("PR {} at {head}", pr.at("number")).replace("PR null at ", "no PR"),
     )
+}
+
+/// The head's fast tier, as the PR cache's rollup holds its parts: none, pending (a red part ends the run, so the PR reads red) or green.
+pub fn fast(pr: &serde_json::Value) -> (Fast, String) {
+    let v = match crate::gh::fast(pr.at("statusCheckRollup")) {
+        "none" => Fast::None,
+        "green" => Fast::Green,
+        _ => Fast::Pending,
+    };
+    (v, format!("fast tier {}", v.name()))
 }
 
 /// The check stage's word on `head`, from the log: `verdict-seen`, then `verdict` or `verdict-refused`.

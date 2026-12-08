@@ -59,7 +59,7 @@ non-container test path, or ask the orchestrator.` It also carries the full-gate
 `cargo test`, `cargo nextest run` with `--workspace`/`--all` or, in a folder whose `Cargo.toml` has
 `[workspace]` (after any `cd`), with no `-p`/`--package`/`--test`/`--lib`/`--bin`, and `npm test` in a
 folder with `pnpm-workspace.yaml`; the message says to run targeted tests, push and `drover turn done`.
-`turn done`'s checks and `drover hold` run outside the hook. `[fleet.<n>] deny_commands` replaces the list (`[]` turns
+The check a `turn done` asks for and `drover hold` run outside the hook. `[fleet.<n>] deny_commands` replaces the list (`[]` turns
 it off, noted on every config load), `deny_commands_add` extends whichever applies. The board's [config]
 sheet shows the active list. Each refusal is logged `hook-denied` (`rule` = the message) and shows on Events.
 

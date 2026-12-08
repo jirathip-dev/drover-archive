@@ -6,7 +6,7 @@ use crate::pipelines::place::{self, Exit, Placed, Via, Where};
 use crate::pipelines::plan::Part;
 use crate::pipelines::run::NO_SLOT;
 use crate::pipelines::runs::{self, Run, StepRun};
-use crate::pipelines::spec::{CHECK, GATES};
+use crate::pipelines::spec::{Tier, CHECK, GATES};
 use crate::runner::{argv, Out, Runner, Until};
 use crate::Ctx;
 use anyhow::Result;
@@ -145,7 +145,11 @@ pub fn rollup(ctx: &Ctx, fleet: &str, sha: &str) -> Result<Vec<Value>> {
     };
     let mut all = vec![of_run(ctx, &run)?.rollup()];
     for s in runs::steps(ctx, run.id)?.iter().filter(|s| s.name != NAME) {
-        all.push(entry(&s.name, &s.state, (s.started_at, s.finished_at), &s.log_path));
+        let mut e = entry(&s.name, &s.state, (s.started_at, s.finished_at), &s.log_path);
+        if s.spec.tier == Tier::Fast {
+            e.put("tier", json!("fast"));
+        }
+        all.push(e);
     }
     Ok(all)
 }

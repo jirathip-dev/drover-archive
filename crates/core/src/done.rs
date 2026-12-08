@@ -1,4 +1,4 @@
-use crate::config::{Config, Fleet};
+use crate::config::Config;
 use crate::events::{append, emit, fold, last_spawn, working, Event, Json};
 use crate::forge::git::GitError;
 use crate::hosts::On;
@@ -114,68 +114,6 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
         &legs,
     )
     .ok();
-    let pr = crate::gatekeeper::Pr {
-        head: &head,
-        body: text,
-    };
-    let heavy = crate::heavy::Heavy {
-        first: true,
-        ..match on.machine {
-            None => crate::heavy::Heavy::at(cfg, f, sp.str("host")),
-            Some(_) => crate::heavy::Heavy::default(),
-        }
-    };
-    let main_host = || {
-        cfg.hosts
-            .iter()
-            .find(|(_, h)| h.machine.is_none())
-            .map(|(n, _)| n.as_str())
-    };
-    let host = sp.str("host").or_else(main_host).unwrap_or("this host");
-    let say = |l: &str| crate::stderr!("{l}");
-    let slots = crate::gate_clock::Slots::new(ctx.state.with_file_name("heavy"), host, &cfg.limits, &say);
-    let timed = crate::gate_clock::Clocked::new(&on, heavy.wait_minutes).with_slots(slots);
-    let limit = crate::gate_clock::backstop(&cfg.limits, heavy.wait_minutes);
-    let kept = f.done_checks.is_none() && crate::gatekeeper::kept(&on, Path::new(wt));
-    let gates = if kept {
-        let base = format!("origin/{}...HEAD", f.integration);
-        let changed = git(&["diff", "--name-only", &base]).or_else(|e| crate::gate::refused(CODE, e))?;
-        match crate::gatekeeper::gates(&timed, Path::new(wt), &changed.lines().collect::<Vec<_>>()) {
-            Ok(g) => g,
-            Err(e) => return refuse(CODE, e),
-        }
-    } else {
-        vec![]
-    };
-    let wrap = |g: &crate::gatekeeper::Gate| {
-        g.kind(&heavy)
-            .map_or_else(|| g.command(), |k| heavy.wrap(&ctx.exe, k, &g.command()))
-    };
-    let full = |c: &String| (c == crate::gatekeeper::CHECK).then(crate::gatekeeper::full);
-    let light = checks(f, &on, Path::new(wt), kept).into_iter().map(|c| (full(&c), c));
-    for (gk, c) in light.chain(gates.iter().map(|g| (Some(wrap(g)), g.name()))) {
-        let o = match gk {
-            Some(cmd) => crate::gatekeeper::check(&on, &timed, Path::new(wt), &pr, &f.private_names, &cmd),
-            None => timed.run_for("sh", &heavy.check(&ctx.exe, &c, wt), "", limit),
-        };
-        let o = match o {
-            Ok(o) if o.code == 0 => continue,
-            Ok(o) => o,
-            Err(e) => return refuse(CODE, format!("`{c}` cannot start: {e:#}")),
-        };
-        let what = match o.code {
-            124 => match timed.capped() {
-                Some(why) => return crate::gate::refused(CODE, format!("`{c}` {why}")),
-                None => return refuse(CODE, format!("`{c}` {}", o.stderr.trim())),
-            },
-            126 | 127 => "cannot start".into(),
-            x => format!("failed (exit {x})"),
-        };
-        let all = crate::lanes::mask(&format!("{}{}", o.stdout, o.stderr));
-        let lines: Vec<&str> = all.lines().filter(|l| !l.trim().is_empty()).collect();
-        let tail = lines.get(lines.len().saturating_sub(10)..).unwrap_or_default();
-        return refuse(CODE, format!("`{c}` {what}:\n{}", tail.join("\n")));
-    }
     Ok(Some((head, None)))
 }
 
@@ -199,20 +137,6 @@ pub(crate) fn lane_files(r: &dyn Runner, dir: &Path, (base, head): (&str, &str))
         named.join(", "),
         paths.join(" ")
     )))
-}
-
-fn checks(f: &Fleet, on: &On, wt: &Path, kept: bool) -> Vec<String> {
-    if let Some(c) = &f.done_checks {
-        return c.clone();
-    }
-    let (arch, cargo) = (wt.join(".drover/arch.toml"), wt.join("Cargo.toml"));
-    let (arch, cargo) = (arch.to_string_lossy(), cargo.to_string_lossy());
-    let there = on.existing(&[&arch, &cargo]);
-    [(&arch, "drover arch-check"), (&cargo, "cargo fmt --check")]
-        .into_iter()
-        .filter(|(p, c)| there.contains(p.as_ref()) && !(kept && c.starts_with("cargo")))
-        .map(|(_, c)| c.to_string())
-        .collect()
 }
 
 /// `body` has `## For humans`, no "Generated with" line, and names `head`.

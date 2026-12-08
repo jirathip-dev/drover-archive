@@ -1,7 +1,7 @@
 flow = "issue"
 states = ["ready"]
 reads = ["pr", "verdict", "ask"]
-ignores = ["lane", "host", "turn"]
+ignores = ["lane", "host", "turn", "fast"]
 in_flight = true
 
 [[row]]

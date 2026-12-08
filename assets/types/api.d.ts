@@ -36,7 +36,7 @@ export type LoadAnswer = { code: string, line: string, tone: string, };
 export type LoadHost = { name: string, on: boolean, cpu_idle?: number | null, cpu_floor: number, mem_free_gb?: number | null, mem_floor_gb: number, disk_free_gb?: number | null, disk_floor_gb: number, heavy_used?: number | null, heavy_max: number, busy?: string | null, holders: Array<LoadSlot>, waiters: Array<LoadSlot>, cpu: Array<LoadCpu>, history: Array<LoadSample>, };
 
 /**
- * A heavy-slot holder or waiter: `ci-gate`, `done-check` or `lane-build`, its lane's agent, its place in line, past its limit.
+ * A heavy-slot holder or waiter: `ci-gate` or `lane-build`, its lane's agent, its place in line, past its limit.
  */
 export type LoadSlot = { holder: string, kind: string, cmd: string, since: number, place?: number | null, agent?: string | null, late: boolean, };
 

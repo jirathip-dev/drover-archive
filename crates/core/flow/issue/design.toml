@@ -1,7 +1,7 @@
 flow = "issue"
 states = ["design"]
 reads = ["lane", "host", "ask"]
-ignores = ["pr", "verdict", "turn"]
+ignores = ["pr", "verdict", "turn", "fast"]
 
 [[row]]
 id = "ask-open"

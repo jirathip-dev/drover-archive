@@ -591,3 +591,13 @@ pattern = "what.starts_with("
 paths = ["crates/core/src/**"]
 except = ["crates/core/src/flow/shadow.rs", "crates/core/src/waiting.rs", "crates/core/src/promise.rs", "crates/core/src/lanes.rs", "crates/core/src/drive.rs", "crates/core/src/drive/**"]
 reason = "#1649: no decision reads a display line; add a row in crates/core/flow/"
+
+[[ban]]
+pattern = "crate::heavy"
+paths = ["crates/core/src/done.rs"]
+reason = "#2457: turn done keeps its instant rules and asks pipelines::want for the head's run; it waits for no heavy slot"
+
+[[ban]]
+pattern = "crate::gatekeeper"
+paths = ["crates/core/src/done.rs"]
+reason = "#2457: turn done runs no gate; the head's check runs its fast tier"

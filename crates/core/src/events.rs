@@ -1170,7 +1170,7 @@ pub const STATES: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "review(n)",
-                "turn done passes its gate at the pushed head and CI there is green (or has no checks past ci_start_minutes), review spawned; waiting CI while it runs",
+                "turn done passes its gate at the pushed head and CI there is green, or its fast tier is (or has no checks past ci_start_minutes), review spawned; waiting CI while it runs",
             ),
             (
                 "fix(n)",
@@ -1196,7 +1196,7 @@ pub const STATES: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "review(n)",
-                "fix pushed and turn done passed, CI green at its head (or no checks past ci_start_minutes), next review round",
+                "fix pushed and turn done passed, CI or its fast tier green at its head (or no checks past ci_start_minutes), next review round",
             ),
             ("fix(n)", "CI red at the pushed head: ci-red-fix, the next fix round, no review"),
             (

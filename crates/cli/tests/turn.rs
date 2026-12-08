@@ -226,6 +226,62 @@ fn three_refused_dones_at_one_head_are_one_owner_card_with_the_refusal() {
     assert!(kinds(&c, "pushed").is_empty() && !respawned(&sh));
 }
 
+fn tiered(head: &str, (full, fast): (&str, &str)) -> String {
+    let part = |name: &str, st: &str| match st {
+        "green" => json!({"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": "SUCCESS"}),
+        "red" => json!({"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": "FAILURE"}),
+        "skipped" => json!({"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": "SKIPPED"}),
+        _ => json!({"__typename": "CheckRun", "name": name, "status": "IN_PROGRESS"}),
+    };
+    let mut arch = part("core/arch", fast);
+    arch["tier"] = json!("fast");
+    let body = format!("## For humans\n\nx\n\n## Evidence (head {head})");
+    let rollup = [
+        part("ci", full),
+        arch,
+        part("rust/test", if fast == "red" { "skipped" } else { "pending" }),
+    ];
+    json!({"number": 100, "state": "OPEN", "baseRefName": "staging", "headRefOid": head, "statusCheckRollup": rollup, "body": body})
+        .to_string()
+}
+
+#[test]
+fn the_review_starts_when_the_fast_tier_is_green_while_the_full_tier_still_runs() {
+    let head = sha("abc");
+    let pending = tiered(&head, ("pending", "pending"));
+    let (c, r, _sh) = lane_at("turn-fast-pending", true, Some(&pending), Some(&sha("def")));
+    turn(&c, &r, &["done"]);
+    let (out, steps) = drive(&c, &r);
+    assert!(steps.is_empty(), "the fast tier still runs: no review yet: {out}");
+    assert_eq!(state(&c), "impl");
+    let (w, _) = texts(&c, &r);
+    assert!(w.contains("waiting CI"), "{w}");
+
+    let green = tiered(&head, ("pending", "green"));
+    let (c, r, _sh) = lane_at("turn-fast-green", true, Some(&green), Some(&sha("def")));
+    turn(&c, &r, &["done"]);
+    let (out, steps) = drive(&c, &r);
+    assert_eq!(steps, ["review"], "{out}");
+    assert_eq!(state(&c), "review(1)");
+}
+
+#[test]
+fn a_red_fast_part_starts_no_review_and_the_lane_gets_the_fix_round() {
+    let head = sha("abc");
+    let red = tiered(&head, ("red", "red"));
+    let (c, r, _sh) = lane_at("turn-fast-red", true, Some(&red), Some(&sha("def")));
+    let r = r.reply(
+        "gh api repos/jirathip-dev/sendmeter/branches/issue-12",
+        &format!("{head}\n"),
+    );
+    turn(&c, &r, &["done"]);
+    let (out, steps) = drive(&c, &r);
+    assert!(!steps.iter().any(|s| s == "review"), "{out}");
+    assert!(kinds(&c, "spawn").iter().all(|e| e.str("role") != Some("rev")), "{out}");
+    assert_eq!(kinds(&c, "ci-red-fix").len(), 1, "{out}");
+    assert!(state(&c).starts_with("fix"), "{}: {out}", state(&c));
+}
+
 #[test]
 fn done_with_nothing_pushed_is_nudged_once_then_blocked() {
     let (c, r, sh) = lane("turn-done-empty", true, None);

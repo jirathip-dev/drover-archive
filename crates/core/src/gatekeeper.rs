@@ -1,6 +1,4 @@
-use crate::hosts::On;
-use crate::hygiene::NAMES_ENV;
-use crate::runner::{argv, Out, Runner};
+use crate::runner::{argv, Runner};
 use anyhow::Result;
 use serde_json::Value;
 use std::path::Path;
@@ -42,13 +40,7 @@ const TOOLCHAINS: [(&str, &[&str]); 2] = [
     ),
 ];
 
-/// The PR a done gate checks.
-pub struct Pr<'a> {
-    pub head: &'a str,
-    pub body: &'a str,
-}
-
-/// One gate of the repo's gatekeeper config that `turn done` runs.
+/// One gate of the repo's gatekeeper config.
 pub struct Gate {
     pub id: String,
     pub budget: u64,
@@ -58,14 +50,6 @@ pub struct Gate {
 }
 
 impl Gate {
-    /// The wrapper line that runs this gate alone.
-    pub fn name(&self) -> String {
-        format!("{CHECK} --gate {}", self.id)
-    }
-    /// The wrapper line `check` runs for this gate, the PR body file passed.
-    pub fn command(&self) -> String {
-        format!("{} --pr-body {BODY}", self.name())
-    }
     /// The heavy slot kind it runs in: the first one a run line matches, else the one its toolchain names (`cargo` for rust).
     pub fn kind<'h>(&self, heavy: &'h crate::heavy::Heavy) -> Option<&'h str> {
         let named = |t: &String| {
@@ -74,25 +58,6 @@ impl Gate {
         };
         (self.runs.iter().find_map(|r| heavy.kind(r))).or_else(|| self.setup.iter().find_map(named))
     }
-}
-
-/// The full wrapper line `check` runs, the PR body file passed.
-pub fn full() -> String {
-    format!("{CHECK} --pr-body {BODY}")
-}
-
-/// Write `pr`'s body into `wt` on `on`'s host and run wrapper line `cmd` once there, `names` on stdin as `DROVER_PRIVATE_NAMES`.
-pub fn check(on: &On, timed: &dyn Runner, wt: &Path, pr: &Pr, names: &[String], cmd: &str) -> Result<Out> {
-    on.write(&wt.join(BODY), pr.body)?;
-    let line = format!("cd \"$0\" && {NAMES_ENV}=\"$(cat)\" GATEKEEPER_HEAD=\"$1\" {cmd}");
-    let sh = argv(&["-c", &line, &wt.to_string_lossy(), pr.head]);
-    let limit = crate::gate_clock::backstop(timed.limits(), 0);
-    timed.run_for("sh", &sh, &names.join("\n"), limit)
-}
-
-/// Whether `wt` on `on`'s host has the gatekeeper wrapper.
-pub fn kept(on: &On, wt: &Path) -> bool {
-    on.exists(&wt.join(WRAPPER))
 }
 
 /// The local clone `dir` has the wrapper (a local forge's default check is then `CHECK`).
@@ -118,11 +83,6 @@ fn list(timed: &dyn Runner, wt: &Path) -> Result<Value, String> {
         Err(e) => return Err(format!("`{LIST}` cannot start: {e:#}")),
     };
     serde_json::from_str(&o.stdout).map_err(|e| format!("`{LIST}` printed no gate list: {e}"))
-}
-
-/// The gates the repo's gatekeeper in `wt` runs for a change to `changed`, cheapest first; Err names a list that failed.
-pub fn gates(timed: &dyn Runner, wt: &Path, changed: &[&str]) -> Result<Vec<Gate>, String> {
-    Ok(selected(&list(timed, wt)?, changed))
 }
 
 /// A gate the repo's full check plans to run: the gate, whether it is in the fast tier and may be reused.

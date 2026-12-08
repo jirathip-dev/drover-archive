@@ -8,7 +8,7 @@ use drover::config::Limits;
 use drover::events::{append, read, Event, IssueState};
 use drover::flow::episode::Level;
 use drover::flow::episode::Starts;
-use drover::flow::facts::{Ask, Host, Lane, Pr, Turn, Verdict};
+use drover::flow::facts::{Ask, Fast, Host, Lane, Pr, Turn, Verdict};
 use drover::flow::table::{class, codes, list, table, Action, Kind, Owner};
 use drover::flow::{decide, Clock, Cond, Episode, Exit, Now, Release, Step};
 use serde_json::json;
@@ -21,6 +21,7 @@ const BASE: Cond = Cond {
     verdict: Verdict::None,
     ask: Ask::None,
     turn: Turn::None,
+    fast: Fast::None,
 };
 
 fn tried(row: &str, n: u8) -> Episode {
@@ -94,6 +95,16 @@ fn the_acceptance_walk_of_usage_md_runs_against_decide() {
     );
     let s = step("fix(1)", pushed(Pr::Pending), &fresh, now);
     assert_eq!((s.row.as_str(), s.now.due()), ("issue/build/waiting-ci", None));
+    let fast = Cond {
+        fast: Fast::Green,
+        ..pushed(Pr::Pending)
+    };
+    let s = step("fix(1)", fast, &fresh, now);
+    assert_eq!(
+        (s.row.as_str(), s.now.due()),
+        ("issue/build/fast-green", Some(Action::SpawnCheck)),
+        "the review starts on the fast tier while the full tier runs"
+    );
     let s = step("impl", pushed(Pr::Red), &fresh, now);
     assert_eq!(
         (s.row.as_str(), s.now.due()),

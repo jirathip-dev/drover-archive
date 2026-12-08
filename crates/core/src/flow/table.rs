@@ -1,4 +1,4 @@
-use super::facts::{Ask, Cond, Fact, Host, Lane, Pr, Turn, Verdict};
+use super::facts::{Ask, Cond, Fact, Fast, Host, Lane, Pr, Turn, Verdict};
 use crate::config::LIMIT_DOCS;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
@@ -100,6 +100,7 @@ struct WhenFile {
     verdict: Option<Pick<Verdict>>,
     ask: Option<Pick<Ask>>,
     turn: Option<Pick<Turn>>,
+    fast: Option<Pick<Fast>>,
 }
 
 fn view<T: Copy>(p: Option<Pick<T>>, name: fn(T) -> &'static str) -> Option<Vec<&'static str>> {
@@ -122,6 +123,7 @@ impl From<WhenFile> for When {
             (Fact::Verdict, view(w.verdict, Verdict::name)),
             (Fact::Ask, view(w.ask, Ask::name)),
             (Fact::Turn, view(w.turn, Turn::name)),
+            (Fact::Fast, view(w.fast, Fast::name)),
         ];
         When(all.into_iter().filter_map(|(f, v)| Some((f, v?))).collect())
     }

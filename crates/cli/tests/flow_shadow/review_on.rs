@@ -1,7 +1,7 @@
 use crate::common::*;
 use drover::events::{append, fold, read, Event, IssueState};
 use drover::flow::episode::{Episode, Starts};
-use drover::flow::facts::{turn, verdict, Ask, Host, Lane, Pr, Turn, Verdict};
+use drover::flow::facts::{turn, verdict, Ask, Fast, Host, Lane, Pr, Turn, Verdict};
 use drover::flow::table::{class, Action};
 use drover::flow::{decide, table, Clock, Cond, Hold, Release};
 use serde_json::json;
@@ -151,6 +151,7 @@ fn cond() -> Cond {
         verdict: Verdict::None,
         ask: Ask::None,
         turn: Turn::None,
+        fast: Fast::None,
     }
 }
 

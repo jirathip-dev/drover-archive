@@ -496,6 +496,28 @@ pub fn not_green(rollup: &Value) -> Option<String> {
     Some(format!("check `{}` is {}", check_name(c), check_state(c)))
 }
 
+/// The head's fast tier from the rollup's parts marked `"tier": "fast"`: none, failed, green, else pending.
+pub fn fast(rollup: &Value) -> &'static str {
+    let fast = |c: &&Value| c["tier"] == "fast";
+    let st: Vec<_> = rollup
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(fast)
+        .map(check_state)
+        .collect();
+    match () {
+        () if st.is_empty() => "none",
+        () if st.contains(&"failed") => "failed",
+        () if st.iter().all(|s| *s == "green") => "green",
+        () => "pending",
+    }
+}
+
+pub(crate) fn starts_review(ci: &str, rollup: &Value) -> bool {
+    ci == "green" || ci == "pending" && fast(rollup) == "green"
+}
+
 /// The rollup: failed if any check failed, pending while any runs (or none reported yet).
 pub fn ci(rollup: &Value) -> &'static str {
     let st: Vec<_> = rollup.as_array().into_iter().flatten().map(check_state).collect();

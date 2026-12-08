@@ -909,8 +909,6 @@ pub struct Limits {
     pub gate_check_max_minutes: u64,
     #[serde(flatten)]
     pub gate_kill: crate::gate_clock::GateKill,
-    pub done_slot_wait_minutes: u64,
-    pub done_slot_say_secs: u64,
     pub batch_settle_secs: u64,
     pub shed_read_millis: u64,
     pub acp_judge_secs: u64,
@@ -1098,8 +1096,6 @@ impl Default for Limits {
             gate_check_minutes: 30,
             gate_check_max_minutes: 0,
             gate_kill: crate::gate_clock::GateKill::default(),
-            done_slot_wait_minutes: 10,
-            done_slot_say_secs: 60,
             batch_settle_secs: 30,
             shed_read_millis: 300,
             acp_judge_secs: 30,

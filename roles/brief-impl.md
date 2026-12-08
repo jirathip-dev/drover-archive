@@ -7,10 +7,10 @@
 - Logs and downloads (test, lint, CI output) go in your scratch folder `$DROVER_SCRATCH_TARGET`, never the
   worktree.
 - #1362: `drover turn done` is a hard gate, run in your worktree at the pushed head: it refuses `DONE_CHECK` while
-  `HEAD` is not the PR head ("push first") or a done check fails (the fleet's `done_checks`, else `drover arch-check`
-  and the repo's gatekeeper lint gates the diff touches, or `cargo fmt --check` without gatekeeper), and `PR_BODY` until the PR body names your pushed head sha, has
+  `HEAD` is not the PR head ("push first"), and `PR_BODY` until the PR body names your pushed head sha, has
   `## For humans` and no "Generated with" line (<!--gh-->`gh pr edit --body`<!--local-->`drover pr edit {fleet} {issue} --body-file <file>`<!--/--> first). A refusal ends nothing and starts no
-  review: fix what it names, push, then `drover turn done` again.
+  review: fix what it names, push, then `drover turn done` again. #2457: a passed `done` runs no check; the head's
+  check runs its fast tier (format, arch-check, lint) first, and a red fast part comes back as a fix round.
 - #2202: blocked on another issue, a release or CI starting? `drover turn waiting --on <#N|<fleet>#N|<owner/repo>#N|release:<owner/repo>@<version>|ci> --why "<text>"`:
   drive tells you `continue: <target> cleared` once it clears. `drover turn blocked` is only for what needs the owner.
 - Already fixed on `{integration}` or a duplicate of a merged issue: end with `drover done --no-change "<why>" --dup <#N|sha> <fleet> {issue}`

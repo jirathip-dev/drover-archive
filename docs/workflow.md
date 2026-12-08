@@ -28,7 +28,7 @@ stateDiagram-v2
     design_review --> needs_human : decided
     impl --> merged : merged-outside
     impl --> needs_human : pr-closed, ci-red-fix, lane-blocked
-    impl --> review : pushed, waiting-ci, ci-not-started, no-change
+    impl --> review : pushed, fast-green, waiting-ci, ci-not-started, no-change
     impl --> fix : waiting-ci, ci-red-fix
     impl --> ready : no-change
     review --> merged : merged-outside
@@ -37,7 +37,7 @@ stateDiagram-v2
     review --> fix : record
     fix --> merged : merged-outside
     fix --> needs_human : pr-closed, ci-red-fix, lane-blocked
-    fix --> review : pushed, waiting-ci, ci-not-started, no-change
+    fix --> review : pushed, fast-green, waiting-ci, ci-not-started, no-change
     fix --> fix : waiting-ci, ci-red-fix
     fix --> ready : no-change
     ready --> merged : merged-outside, merge
@@ -153,8 +153,6 @@ flowchart TD
     other -.- k_notify_secs(["notify_secs = 15"])
     other -.- k_gate_kill_min_secs(["gate_kill_min_secs = 30"])
     other -.- k_gate_kill_max_secs(["gate_kill_max_secs = 1800"])
-    other -.- k_done_slot_wait_minutes(["done_slot_wait_minutes = 10"])
-    other -.- k_done_slot_say_secs(["done_slot_say_secs = 60"])
     other -.- k_batch_settle_secs(["batch_settle_secs = 30"])
     other -.- k_shed_read_millis(["shed_read_millis = 300"])
     other -.- k_acp_judge_secs(["acp_judge_secs = 30"])
