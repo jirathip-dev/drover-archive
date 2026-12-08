@@ -208,14 +208,19 @@ fn assign(cfg: &Config, repo: &str, want: Option<&str>) -> Result<String> {
     }
 }
 
-/// `drover thread new <fleet|all> <title> [--harness <h>]`: its id. the thread keeps its harness (`harness`, else the default's) for good.
-pub fn new(ctx: &Ctx, cfg: &Config, repo: &str, title: &str, (harness, req): Opt2) -> Result<String> {
-    make(ctx, cfg, repo, title, (harness, None), req)
+/// The new-thread screen's start: its id; the thread's orchestrator runs on ACP agent `agent` (one shed lists, installed) for good, else the default's.
+pub fn new(ctx: &Ctx, cfg: &Config, r: &dyn Runner, repo: &str, title: &str, (agent, req): Opt2) -> Result<String> {
+    if let Some(a) = agent {
+        if let Err(e) = crate::agents::installed(&crate::agents::Catalog::read(r)?, a) {
+            return refused("BAD_VALUE", format!("{e:#}"));
+        }
+    }
+    make(ctx, cfg, repo, title, (None, None), (agent, req))
 }
 
 /// `new`, the thread talking to orchestrator `orch` (`assign`).
 pub fn new_with(ctx: &Ctx, cfg: &Config, repo: &str, title: &str, o: Opt2) -> Result<String> {
-    make(ctx, cfg, repo, title, o, None)
+    make(ctx, cfg, repo, title, o, (None, None))
 }
 
 /// The thread a `new` with request id `req` in `repo` made under `[limits] thread_resend_minutes` ago.
@@ -230,7 +235,7 @@ pub fn resent<'a>(ctx: &Ctx, cfg: &Config, events: &'a [Event], repo: &str, req:
         .filter(|_| !req.is_empty())
 }
 
-fn make(ctx: &Ctx, cfg: &Config, repo: &str, title: &str, (harness, orch): Opt2, req: Option<&str>) -> Result<String> {
+fn make(ctx: &Ctx, cfg: &Config, repo: &str, title: &str, (harness, orch): Opt2, (agent, req): Opt2) -> Result<String> {
     if repo != "all" {
         cfg.fleet(repo)?;
     }
@@ -250,6 +255,9 @@ fn make(ctx: &Ctx, cfg: &Config, repo: &str, title: &str, (harness, orch): Opt2,
     let mut d = json!({"thread": id, "title": title, "harness": h});
     if orch != DEFAULT {
         d.put("orchestrator", json!(orch));
+    }
+    if let Some(a) = agent {
+        d.put("acp", json!(a));
     }
     if let Some(r) = req.filter(|r| !r.is_empty()) {
         d.put("req", json!(r));
@@ -372,7 +380,7 @@ pub(crate) fn desk(ctx: &Ctx, cfg: &Config, events: &[Event], repo: &str) -> Res
     if let Some(d) = crate::thread::Registry::read(events).desk(repo) {
         return Ok(d.into());
     }
-    let id = new(ctx, cfg, repo, "Desk", (None, None))?;
+    let id = make(ctx, cfg, repo, "Desk", (None, None), (None, None))?;
     let d = json!({"thread": id, "profile": repo, "desk": true});
     emit(&ctx.state, cfg, Event::new(ctx.now, repo, None, "thread-facts", d))?;
     Ok(id)
@@ -623,11 +631,16 @@ pub fn deliver(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, line: &str) -
     if attached(&events, id).is_some() {
         return Ok(id.into());
     }
-    let cur = thread_role(cfg, &events, t)?.1;
-    let ms = harness_models(cfg, &cur.harness);
-    if let Some(m) = cur.model.filter(|m| !ms.is_empty() && !ms.contains(&m.as_str())) {
-        let text = format!("model {m} is not one of {ms:?}");
-        return log(ctx, cfg, t, "system", (&text, &[])).and_then(|()| refused("BAD_VALUE", text));
+    let picked = of(&events, id)
+        .rfind(|e| e.kind == "thread-model")
+        .and_then(|e| e.str("model"));
+    if let Some(m) = picked {
+        let o = offer(cfg, &crate::models::Seen::read(r), &events, t)?;
+        let bad = o.check(m).err().filter(|_| !o.models.is_empty());
+        if let Some(text) = bad.as_ref().and_then(|e| e.downcast_ref::<crate::gate::Refusal>()) {
+            let text = text.msg.clone();
+            return log(ctx, cfg, t, "system", (&text, &[])).and_then(|()| refused("BAD_VALUE", text));
+        }
     }
     let dir = dir(ctx, cfg, id);
     std::fs::create_dir_all(&dir)?;
@@ -790,13 +803,20 @@ fn on(r: &Role, h: Option<&str>) -> Role {
     }
 }
 
-/// Thread `t`'s conductor: the defaults, or the role on another harness it started with; then its last model/effort pick.
+/// Thread `t`'s conductor: the defaults, or the role on another harness or ACP agent it started with; then its last model/effort pick.
 pub fn thread_role<'a>(cfg: &'a Config, events: &[Event], t: &Event) -> Result<(&'a str, Role)> {
     let (fleet, d) = defaults(cfg, &t.fleet)?;
     let mut r = match t.str("harness") {
         Some(h) if h != d.harness => on(role(cfg, &t.fleet)?.1, Some(h)),
         _ => d,
     };
+    if let Some(a) = t
+        .str("acp")
+        .filter(|a| crate::models::agent(cfg, fleet, &r).as_deref() != Some(a))
+    {
+        r.agent = Some(a.into());
+        r.model = None;
+    }
     r.effort = r
         .effort
         .filter(|e| providers::get(&r.harness).efforts().contains(&e.as_str()));
@@ -808,34 +828,21 @@ pub fn thread_role<'a>(cfg: &'a Config, events: &[Event], t: &Event) -> Result<(
     Ok((fleet, r))
 }
 
-/// The models a thread on harness `h` can pick: those its roles on `h` (or `[chat]`, where a fleet's default conductor is on `h`) use, any fleet; none where `h`'s profile owns the model.
-pub fn harness_models<'a>(cfg: &'a Config, h: &str) -> Vec<&'a str> {
-    if !providers::get(h).takes_model() {
-        return vec![];
-    }
-    let roles = cfg
-        .fleet
-        .values()
-        .flat_map(|f| f.role.values())
-        .filter(|r| r.harness == h);
-    let chat = cfg.chat.model.as_deref().filter(|_| {
-        cfg.fleet
-            .keys()
-            .any(|n| defaults(cfg, n).is_ok_and(|d| d.1.harness == h))
-    });
-    let mut all: std::collections::BTreeSet<_> = roles.filter_map(|r| r.model.as_deref()).chain(chat).collect();
-    all.extend(cfg.models.iter().map(String::as_str));
-    all.into_iter().collect()
+/// The models thread `t`'s orchestrator can pick: what shed says its agent offers on its account.
+pub fn offer(cfg: &Config, seen: &crate::models::Seen, events: &[Event], t: &Event) -> Result<crate::models::Offer> {
+    let (fleet, r) = thread_role(cfg, events, t)?;
+    Ok(seen.for_role(cfg, fleet, "orchestrator", &r))
 }
 
 /// The composer chip's pick: thread `id`'s model and effort from its next turn (`deliver` resumes the conductor on them), logged `thread-model`, a system line in the thread.
-pub fn pick(ctx: &Ctx, cfg: &Config, id: &str, model: &str, effort: &str) -> Result<()> {
+pub fn pick(ctx: &Ctx, cfg: &Config, r: &dyn Runner, id: &str, (model, effort): (&str, &str)) -> Result<()> {
     let events = working(&ctx.state)?;
     let t = find(&events, id)?;
     let h = thread_role(cfg, &events, t)?.1.harness;
-    let ok = (model.is_empty() || harness_models(cfg, &h).contains(&model))
-        && (effort.is_empty() || providers::get(&h).efforts().contains(&effort));
-    if !ok || model.is_empty() && effort.is_empty() {
+    if !model.is_empty() {
+        offer(cfg, &crate::models::Seen::read(r), &events, t)?.check(model)?;
+    }
+    if !effort.is_empty() && !providers::get(&h).efforts().contains(&effort) || model.is_empty() && effort.is_empty() {
         return refused("BAD_VALUE", format!("{model} {effort}: not one of {h}'s choices"));
     }
     let mut d = json!({"thread": id});
@@ -848,23 +855,19 @@ pub fn pick(ctx: &Ctx, cfg: &Config, id: &str, model: &str, effort: &str) -> Res
     emit(&ctx.state, cfg, Event::new(ctx.now, &t.fleet, None, "thread-model", d))
 }
 
-/// The models a fleet's roles use, the [config] sheet's orchestrator model choices.
-pub fn models(f: &crate::config::Fleet) -> Vec<&str> {
-    let all: std::collections::BTreeSet<_> = f.role.values().filter_map(|r| r.model.as_deref()).collect();
-    all.into_iter().collect()
-}
-
 /// The [config] sheet's conductor choices (harness, model, effort) into `[fleet.<n>.role.conductor]` in place (a fleet on the default gets the table: its impl role's keys); refused `DOCTOR` if `doctor` with the new file shows a ✗ it did not before. The old file goes to `fleet.toml.bak` first.
 pub fn set(ctx: &Ctx, r: &dyn Runner, fleet: &str, wanted: &[(&str, String)]) -> Result<String> {
     let text = std::fs::read_to_string(&ctx.config)?;
     let cfg = Config::parse(&text)?;
     let cur = role(&cfg, fleet)?.1;
-    let models = models(cfg.fleet(fleet)?);
-    let bad = |(k, v): &&(&str, String)| {
-        *k == "model" && !models.contains(&v.as_str()) || v.chars().any(|c| c == '"' || c == '\\' || c.is_control())
-    };
+    let bad = |(_, v): &&(&str, String)| v.chars().any(|c| c == '"' || c == '\\' || c.is_control());
     if let Some((k, v)) = wanted.iter().find(bad) {
         return refused("BAD_VALUE", format!("orchestrator {k} {v:?}: not one of the choices"));
+    }
+    if let Some((_, m)) = wanted.iter().find(|w| w.0 == "model") {
+        crate::models::Seen::read(r)
+            .for_role(&cfg, fleet, "orchestrator", cur)
+            .check(m)?;
     }
     let mut new = text.clone();
     if cur.default {
@@ -893,9 +896,10 @@ pub fn set(ctx: &Ctx, r: &dyn Runner, fleet: &str, wanted: &[(&str, String)]) ->
 pub fn chat(ctx: &Ctx, r: &dyn Runner, wanted: &[(&str, String)]) -> Result<String> {
     let text = std::fs::read_to_string(&ctx.config)?;
     let cfg = Config::parse(&text)?;
-    let models: Vec<&str> = cfg.fleet.values().flat_map(models).collect();
+    let seen = crate::models::Seen::read(r);
+    let models: Vec<String> = cfg.fleet.keys().flat_map(|n| seen.fleet(&cfg, n)).collect();
     let bad = |(k, v): &&(&str, String)| {
-        *k == "model" && !models.contains(&v.as_str()) || v.chars().any(|c| c == '"' || c == '\\' || c.is_control())
+        *k == "model" && !models.contains(v) || v.chars().any(|c| c == '"' || c == '\\' || c.is_control())
     };
     if let Some((k, v)) = wanted.iter().find(bad) {
         return refused("BAD_VALUE", format!("chat {k} {v:?}: not one of the choices"));
@@ -1002,16 +1006,23 @@ fn start(
     p.env.insert("DROVER_ORCHESTRATOR".into(), id_of(t).into());
     let shed = cfg.shed_for(fleet).context(crate::config::NO_RUNTIME)?;
     let wire = r.shed().map_or(shed.wire.clone(), |w| w.wire);
+    let aid = (role.agent.clone().or_else(|| shed.acp.clone())).context(crate::config::NO_RUNTIME)?;
+    let catalog = crate::agents::Catalog::read(r)?;
+    let vendor = catalog
+        .get(&aid)
+        .map_or_else(|| p.harness.clone(), |a| a.vendor.clone());
     let all = crate::shed::accounts(r, &wire).ok();
     if let (Some(all), Some(a)) = (all, p.account.clone()) {
-        match crate::accounts::pick(&all, events, &p.harness, &a) {
+        match crate::accounts::pick(&all, events, &vendor, &a) {
             Ok(to) => p.account = Some(to),
             Err(h) => return on_hold(ctx, cfg, r, (t, events), &h, &a),
         }
     }
-    let aid = shed.acp.clone().context(crate::config::NO_RUNTIME)?;
-    let catalog = crate::agents::Catalog::read(r)?;
-    let acp = match crate::spawn::acp_cmd(ctx, &p, (&aid, crate::acp::Guard::Hooked, &catalog), None) {
+    let guard = crate::acp::guard(&shed.policy, &aid);
+    if guard != crate::acp::Guard::Hooked {
+        p.env.insert("DROVER_GUARD".into(), guard.word().into());
+    }
+    let acp = match crate::spawn::acp_cmd(ctx, &p, (&aid, guard, &catalog), None) {
         Ok((cmd, _)) => cmd,
         Err(e) => {
             if e.downcast_ref::<crate::gate::Refusal>().is_some() {
@@ -1040,7 +1051,11 @@ fn start(
         ("thread", id),
     ]
     .map(|(k, v)| (k, v.to_string()));
-    let b = term::Shed(crate::shed::Shed { wire, ..shed });
+    let b = term::Shed(crate::shed::Shed {
+        wire,
+        acp: Some(aid),
+        ..shed
+    });
     b.start(ctx, r, &agent, &labels, &dir.to_string_lossy(), &acp)?;
     let kick = format!("The thread so far is in {}, the last message new.", thread.display());
     let kicked = b.kick_acp(r, &agent, &format!("{}\n\n{kick}\n\n{line}", text.trim_end()))?;

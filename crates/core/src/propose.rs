@@ -541,9 +541,16 @@ pub struct ConfigCheck {
 }
 
 /// Every setting of fleet.toml, its raw text and hash.
-pub fn view(ctx: &Ctx) -> Result<ConfigView> {
+pub fn view(ctx: &Ctx, r: &dyn crate::runner::Runner) -> Result<ConfigView> {
     let text = std::fs::read_to_string(&ctx.config)?;
     let cfg = Config::parse(&text)?;
+    let seen = crate::models::Seen::read(r);
+    let mut models: Vec<String> = vec![];
+    for m in cfg.fleet.keys().flat_map(|n| seen.fleet(&cfg, n)) {
+        if !models.contains(&m) {
+            models.push(m);
+        }
+    }
     let docs: BTreeMap<&str, &str> = include_str!("../../../fleet.example.toml")
         .lines()
         .filter_map(|l| {
@@ -561,7 +568,7 @@ pub fn view(ctx: &Ctx) -> Result<ConfigView> {
         let allowed = match key {
             "harness" => crate::providers::lane_names().into_iter().map(String::from).collect(),
             "effort" => crate::providers::EFFORTS.iter().map(|e| (*e).into()).collect(),
-            "model" => cfg.models.clone(),
+            "model" => models.clone(),
             _ => vec![],
         };
         ConfigField {

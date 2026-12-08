@@ -431,14 +431,13 @@ fn parity_34_each_composer_op_reaches_its_thread_op_and_the_screen_shows_it() {
 }
 
 fn composer_in_webkit(name: &str, js: &str) -> Vec<f64> {
-    composer_in_webkit_with(name, "", js)
+    composer_in_webkit_with(name, None, js)
 }
 
-fn composer_in_webkit_with(name: &str, extra: &str, js: &str) -> Vec<f64> {
+fn composer_in_webkit_with(name: &str, models: Option<serde_json::Value>, js: &str) -> Vec<f64> {
     let c = recorded(name);
-    let old = std::fs::read_to_string(&c.config).unwrap();
-    std::fs::write(&c.config, format!("{old}{extra}")).unwrap();
     let sh = FakeShed::attached(&c);
+    sh.lock().models = models;
     let now = drover::now();
     let start = json!({"thread": "t3", "agent": "orchestrator-t3", "pane": "orchestrator-t3"});
     append(
@@ -567,12 +566,12 @@ const bar = await wait(() => Number(q('.row.sticky')?.textContent.includes('sonn
 const req = Number(sent.length === 1 && sent[0].action === 'thread-model' && sent[0].values.model === 'sonnet' && !q('.cmp .ddp'));
 return [one, low, Number(opts === 'opus,sonnet'), inside, open, bar, req];
 }})()");
-    let extra = "\n[fleet.sendmeter.role.lesson]\nharness = \"claude\"\nmodel = \"sonnet\"\n";
-    let v = composer_in_webkit_with("threads-webkit-picks", extra, &js);
+    let seen = json!([{"agent": "claude-acp", "account": "jk", "models": [["opus", "Opus"], ["sonnet", "Sonnet"]], "seen": 1, "age_secs": 60}]);
+    let v = composer_in_webkit_with("threads-webkit-picks", Some(seen), &js);
     assert_eq!(
         v,
         [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-        "two dropdowns in one row, no taller than the send row, the harness's models, the list above the chip inside 390, focused, the pick in the bar, one model post"
+        "two dropdowns in one row, no taller than the send row, shed's models for the agent, the list above the chip inside 390, focused, the pick in the bar, one model post"
     );
 }
 

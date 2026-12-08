@@ -1380,14 +1380,8 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 ("profile", profile),
                 ("effort", effort),
             ];
-            set(
-                ctx,
-                out,
-                &fleet,
-                &role,
-                wanted.into_iter().filter_map(|(k, v)| Some((k, v?))).collect(),
-                None,
-            )?;
+            let wanted = wanted.into_iter().filter_map(|(k, v)| Some((k, v?))).collect();
+            set(ctx, r, out, &fleet, &role, wanted, None)?;
         }
         Cmd::Pause { fleet } => pause(ctx, out, &fleet, true, None)?,
         Cmd::Resume { fleet } => pause(ctx, out, &fleet, false, None)?,

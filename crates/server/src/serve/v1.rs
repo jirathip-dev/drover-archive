@@ -10,6 +10,7 @@ use crate::api::{
     WhyNote,
 };
 use crate::events::{plain, Json};
+use crate::propose::view as settings;
 use anyhow::{bail, Context};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -165,7 +166,7 @@ impl Server<'_> {
                     Err(e) => reply("500 Internal Server Error", "ERROR", format!("{e:#}")),
                 }
             }
-            ("GET", Some("config")) => crate::propose::view(ctx).map_or_else(|e| done(Err(e)), |v| out("200 OK", &v)),
+            ("GET", Some("config")) => settings(ctx, &self.r).map_or_else(|e| done(Err(e)), |v| out("200 OK", &v)),
             ("GET", Some("host")) => out("200 OK", &vendors(ctx, roots(ctx, self.host_tab(ctx)))),
             ("GET", Some("queue")) => out("200 OK", &marked(ctx, self.queue_tab(ctx))),
             ("GET", Some(x)) if x.starts_with("issue/") => self.issue_api(ctx, &x[6..]),
@@ -230,7 +231,7 @@ impl Server<'_> {
                 |e| reply("500 Internal Server Error", "ERROR", shown(&e)),
                 |h| out("200 OK", &h),
             ),
-            ("GET", Some("roles")) => roles(ctx, f.get("fleet").map_or("", String::as_str)).map_or_else(
+            ("GET", Some("roles")) => roles(ctx, &self.r, f.get("fleet").map_or("", String::as_str)).map_or_else(
                 |e| reply("404 Not Found", "NOT_FOUND", format!("{e:#}")),
                 |r| out("200 OK", &r),
             ),
@@ -929,7 +930,7 @@ fn about(ctx: &Ctx, f: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     ])
 }
 
-fn roles(ctx: &Ctx, fleet: &str) -> Result<Roles> {
+fn roles(ctx: &Ctx, r: &dyn crate::runner::Runner, fleet: &str) -> Result<Roles> {
     let (cfg, events) = (Config::kept(ctx)?, working(&ctx.state)?);
     let fc = cfg.fleet(fleet)?;
     let c = &cfg.chat;
@@ -943,7 +944,13 @@ fn roles(ctx: &Ctx, fleet: &str) -> Result<Roles> {
     };
     Ok(Roles {
         fleet: fleet.into(),
-        config: super::config_sheet(ctx, &cfg, fleet, fc, &events.states),
+        config: super::config_sheet(
+            ctx,
+            (&cfg, &crate::shed::models::Seen::read(r)),
+            fleet,
+            fc,
+            &events.states,
+        ),
         chat: ChatDefaults {
             harness: c.harness.clone(),
             model: c.model.clone(),

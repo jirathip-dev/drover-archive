@@ -1,7 +1,8 @@
 mod common;
 use common::*;
-use drover::config::Config;
+use drover::config::{Account, Config};
 use drover::events::{append, read, Event};
+use drover::models::Source;
 use drover::serve::Server;
 use serde_json::{json, Value};
 
@@ -87,11 +88,6 @@ fn chat_defaults_come_from_the_chat_table_else_the_conductor_role() {
     assert_eq!(
         (r.harness.as_str(), r.model.as_deref(), r.effort.as_deref()),
         ("claude", Some("sonnet"), Some("low"))
-    );
-    let m = Config::parse(&config("[chat]\nmodel = \"haiku\"\n")).unwrap();
-    assert_eq!(
-        drover::orchestrator::harness_models(&m, "claude"),
-        ["haiku", "opus", "sonnet"]
     );
     let bad = Config::parse(&config("[chat]\nharness = \"codex\"\n")).unwrap_err();
     assert!(format!("{bad:#}").contains("chat.harness"), "{bad:#}");
@@ -202,6 +198,7 @@ fn the_thread_brief_is_one_line_and_the_skill_names_the_orchestrator_file() {
 fn a_model_and_effort_pick_is_logged_shown_and_the_next_turn_restarts_on_it() {
     let b = FakeShed::new();
     let c = acp_ctx("pick-model-acp", "", &b);
+    b.lock().models = Some(seen_models());
     let f = acp();
     let cli = b.cli(&f);
     let r = b.on(&cli);
@@ -213,12 +210,17 @@ fn a_model_and_effort_pick_is_logged_shown_and_the_next_turn_restarts_on_it() {
     let chips = &thread(&page, "t1")["chips"];
     assert_eq!(
         (&chips[0]["name"], &chips[0]["all"], &chips[1]["name"]),
-        (&json!("model"), &json!(["opus", "sonnet"]), &json!("effort")),
+        (&json!("model"), &json!(["sonnet", "opus", "haiku"]), &json!("effort")),
         "{page}"
     );
     assert!(chips[0]["cur"].is_null() || chips[0]["cur"] == "opus", "{page}");
     let res = thread_op(&s, "model", &json!({"thread": "t1", "model": "gpt-9"}), &cookie);
-    assert!(res.contains("REFUSED BAD_VALUE"), "{res}");
+    assert!(
+        res.contains("REFUSED BAD_VALUE") && res.contains("agent claude-acp") && res.contains("recorded 2m ago"),
+        "{res}"
+    );
+    let res = thread_op(&s, "model", &json!({"thread": "t1", "model": "fable"}), &cookie);
+    assert!(res.contains("REFUSED BAD_VALUE"), "the other account's list: {res}");
     let pick = json!({"thread": "t1", "model": "sonnet", "effort": "low"});
     let res = thread_op(&s, "model", &pick, &cookie);
     assert!(res.contains(r#""toast":"picked""#), "{res}");
@@ -316,17 +318,20 @@ fn pick_fable(c: &drover::Ctx) {
     assert!(res.contains(r#""toast":"picked""#), "{res}");
 }
 
+fn seen_models() -> Value {
+    json!([
+        {"agent": "claude-acp", "account": "work", "models": [["fable", "Fable"]], "seen": 1, "age_secs": 9000},
+        {"agent": "claude-acp", "account": "jk", "models": [["sonnet", "Sonnet"], ["opus", "Opus"], ["haiku", "Haiku"]], "seen": 2, "age_secs": 120},
+        {"agent": "antigravity-acp", "account": "work", "models": [["gemini-4-neon", "Neon"]], "seen": 3, "age_secs": 60}
+    ])
+}
+
 #[test]
-fn the_model_chip_offers_the_models_list_and_a_pick_from_it_is_taken() {
+fn with_shed_down_the_model_chip_offers_fleet_toml_models_and_a_pick_from_it_is_taken() {
     let m = Config::parse(&listed("\"opus\", \"fable\"")).unwrap();
-    assert_eq!(
-        drover::orchestrator::harness_models(&m, "claude"),
-        ["claude-opus-5-5", "fable", "opus"]
-    );
-    assert_eq!(
-        drover::orchestrator::harness_models(&m, "codex"),
-        <[&str; 0]>::default()
-    );
+    let o = drover::models::Seen::read(&Fake::default()).offer(&m, Some("claude-acp"), &Account::Auto);
+    assert_eq!(o.models, ["opus", "fable"]);
+    assert!(matches!(o.source, Source::Fleet(_)), "{o:?}");
     let c = ctx(&tmpdir("pick-listed"), &listed("\"opus\", \"fable\""));
     assert_eq!(run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Grill"]).0, 0);
     pick_fable(&c);
@@ -350,9 +355,61 @@ fn a_pick_dropped_from_the_models_list_is_refused_on_send_and_the_message_stays(
     let sys = system(&c);
     assert_eq!(sys.len(), 1, "{sys:?}");
     assert!(
-        sys[0].contains("model fable") && sys[0].contains("[\"claude-opus-5-5\", \"opus\"]"),
+        sys[0].contains("model \"fable\"") && sys[0].contains("`models` [\"opus\"] for agent claude-acp"),
         "{sys:?}"
     );
     let (_, show) = run(&c, &Fake::default(), &["thread", "show", "t1"]);
     assert!(show.contains("keep me"), "{show}");
+}
+
+fn screen(s: &Server, path: &str, cookie: &str) -> Value {
+    let r = format!("GET {path} HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}\r\n");
+    let res = String::from_utf8_lossy(&s.respond(&r, T)).into_owned();
+    serde_json::from_str(&res[res.find("\r\n\r\n").unwrap() + 4..]).unwrap_or_else(|_| panic!("{res}"))
+}
+
+#[test]
+fn the_new_thread_screen_lists_sheds_agents_and_a_thread_on_antigravity_runs_its_orchestrator_there() {
+    let b = FakeShed::new();
+    let c = acp_ctx("pick-agent", "", &b);
+    b.lock().models = Some(seen_models());
+    (b.lock().accounts).push(json!({"provider": "antigravity", "name": "work", "state": "ready"}));
+    let agents = json!([
+        {"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo"]},
+        {"id": "antigravity-acp", "version": "1.2.0", "cmd": ["echo", "antigravity"], "provider": {"agent": "antigravity"}},
+        {"id": "codex-acp", "provider": {"install": "npm i -g codex-acp"}}
+    ]);
+    let f = Fake::default().reply("shed agents --json", &agents.to_string());
+    let cli = b.cli(&f);
+    let r = b.on(&cli);
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    let new = screen(&s, "/screens/threads/new/sendmeter", &cookie).to_string();
+    assert!(
+        new.contains(r#""all":["claude-acp","antigravity-acp"],"cur":"claude-acp","name":"agent""#),
+        "installed agents only, the default picked: {new}"
+    );
+    let bad = json!({"repo": "sendmeter", "agent": "codex-acp", "text": "Nope"});
+    let res = thread_op(&s, "new", &bad, &cookie);
+    assert!(
+        res.contains("REFUSED BAD_VALUE") && res.contains("not installed"),
+        "{res}"
+    );
+    let pick = json!({"repo": "sendmeter", "agent": "antigravity-acp", "text": "Gemini please"});
+    let res = thread_op(&s, "new", &pick, &cookie);
+    assert!(res.contains(r#""toast":"t1 started""#), "{res}");
+    let run = b
+        .starts()
+        .into_iter()
+        .find(|p| p["name"] == "orchestrator-t1")
+        .unwrap_or_else(|| panic!("{:?} {:?}", system(&c), b.methods()));
+    assert_eq!(
+        (&run["acp"], &run["policy"]),
+        (&json!("antigravity-acp"), &json!("judge")),
+        "{run}"
+    );
+    assert!(run["cmd"].to_string().contains("\"antigravity\""), "{run}");
+    let page = chat(&s, &cookie);
+    let chips = &thread(&page, "t1")["chips"];
+    assert_eq!(chips[0]["all"], json!(["gemini-4-neon"]), "{page}");
 }

@@ -1262,7 +1262,7 @@ impl<'a> Server<'a> {
                     .map(|(k, v)| format!("{k} {v}"))
                     .collect::<Vec<_>>()
                     .join(", ");
-                crate::set(ctx, &mut out, fleet, g("role"), wanted, Some("web"))?;
+                crate::set(ctx, &self.r, &mut out, fleet, g("role"), wanted, Some("web"))?;
                 format!("{fleet} {}: {line}", g("role"))
             }
             "answer" => {
@@ -1596,7 +1596,7 @@ impl<'a> Server<'a> {
                 return d;
             }
         };
-        let (cfg, events, st) = (&cfg, &events, &events.states);
+        let (cfg, events, st, seen) = (&cfg, &events, &events.states, crate::shed::models::Seen::read(&self.r));
         let ls = self.lanes(now, cfg, events, st).unwrap_or_default();
         let gone = |s: &IssueState| {
             s.active_lane()
@@ -1767,7 +1767,7 @@ impl<'a> Server<'a> {
                 done: done.iter().map(done_row).collect(),
                 done_n: done.len(),
                 backlog,
-                config: config_sheet(ctx, cfg, f, fc, st),
+                config: config_sheet(ctx, (cfg, &seen), f, fc, st),
                 epics: crate::epic::open(ctx, events, st, f),
                 ..QueueCard::default()
             };
@@ -2923,7 +2923,13 @@ fn titles(ctx: &Ctx, fleet: &str, issue: u64) -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
-fn config_sheet(ctx: &Ctx, cfg: &Config, fleet: &str, fc: &crate::config::Fleet, st: &States) -> ConfigSheet {
+fn config_sheet(
+    ctx: &Ctx,
+    (cfg, seen): (&Config, &crate::shed::models::Seen),
+    fleet: &str,
+    fc: &crate::config::Fleet,
+    st: &States,
+) -> ConfigSheet {
     let path = ctx.config.display().to_string();
     let home = crate::config::home().display().to_string();
     let l = &cfg.limits;
@@ -2957,7 +2963,7 @@ fn config_sheet(ctx: &Ctx, cfg: &Config, fleet: &str, fc: &crate::config::Fleet,
         model: r.model.clone(),
         effort: r.effort.clone(),
         efforts: strs(crate::providers::get(&r.harness).efforts()),
-        models: strs(&crate::conductor::models(fc)),
+        models: seen.for_role(cfg, fleet, "orchestrator", r).models,
     });
     let harness = |h: &&str| Harness {
         name: (*h).into(),
@@ -2990,7 +2996,7 @@ fn config_sheet(ctx: &Ctx, cfg: &Config, fleet: &str, fc: &crate::config::Fleet,
         notify: notify(&fc.notify),
         global: notify(&cfg.notify),
         pipe: pipe(fleet, fc, st),
-        models: cfg.models.clone(),
+        models: seen.fleet(cfg, fleet),
         harnesses: crate::providers::lane_names().iter().map(harness).collect(),
         roles: fc.role.iter().filter(|r| r.0 != "conductor").map(role).collect(),
         conductor,

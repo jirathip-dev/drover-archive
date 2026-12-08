@@ -10,9 +10,9 @@ pub(super) const AREA: Area = Area {
     owner: &[],
 };
 
-fn screen(_: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
+fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
     Some(Built::Wire(match r.path {
-        "/screens/fleets" => sheet(&Config::kept(ctx).ok()?),
+        "/screens/fleets" => sheet(&Config::kept(ctx).ok()?, &crate::shed::models::Seen::read(&s.r)),
         "/screens/notify" => notify(&Config::kept(ctx).ok()?),
         _ => return None,
     }))
@@ -27,7 +27,7 @@ fn action(s: &Server<'_>, c: &Call<'_>) -> Option<Result<Answer>> {
 }
 
 fn remove(s: &Server<'_>, c: &Call<'_>) -> Result<String> {
-    let hash = crate::propose::view(c.ctx)?.hash;
+    let hash = crate::propose::view(c.ctx, &s.r)?.hash;
     let change = crate::propose::ConfigChange {
         hash,
         remove: Some(c.fleet()),
@@ -52,7 +52,7 @@ fn effort(cfg: &Config, r: &Role) -> String {
     r.effort_or(&cfg.limits).unwrap_or_default()
 }
 
-fn sheet(cfg: &Config) -> Value {
+fn sheet(cfg: &Config, seen: &crate::shed::models::Seen) -> Value {
     let mut blocks = vec![];
     for (f, fc) in &cfg.fleet {
         let mut fields = vec![
@@ -65,9 +65,10 @@ fn sheet(cfg: &Config) -> Value {
                 "rev" => "Review",
                 r => r,
             };
-            if !cfg.models.is_empty() {
+            let models = seen.for_role(cfg, f, role, r).models;
+            if !models.is_empty() {
                 let value = r.model.clone().unwrap_or_default();
-                fields.push(json!({"type": "picker", "name": format!("{f}.{role}"), "label": label, "value": value, "options": cfg.models}));
+                fields.push(json!({"type": "picker", "name": format!("{f}.{role}"), "label": label, "value": value, "options": models}));
             }
             let efforts = crate::providers::get(&r.harness).efforts();
             fields.push(
@@ -158,7 +159,7 @@ impl Server<'_> {
                     .collect();
                 if !wanted.is_empty() {
                     let line: Vec<String> = wanted.iter().map(|(k, x)| format!("{k} {x}")).collect();
-                    crate::set(ctx, &mut vec![], f, role, wanted, Some("cooee"))?;
+                    crate::set(ctx, &self.r, &mut vec![], f, role, wanted, Some("cooee"))?;
                     done.push(format!("{f} {role}: {}", line.join(", ")));
                 }
             }
@@ -174,7 +175,7 @@ impl Server<'_> {
         }
         if !set.is_empty() {
             let c = crate::propose::ConfigChange {
-                hash: crate::propose::view(ctx)?.hash,
+                hash: crate::propose::view(ctx, &self.r)?.hash,
                 set,
                 ..Default::default()
             };

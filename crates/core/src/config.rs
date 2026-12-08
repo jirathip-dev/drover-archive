@@ -15,7 +15,7 @@ pub struct Config {
     /// MCP server names no lane is given (`*` wildcards, case-insensitive).
     #[serde(default = "mcp_deny")]
     pub mcp_deny: Vec<String>,
-    /// The models `drover serve` offers per role (its model dropdown).
+    /// The model pickers' list only while shed is down or too old for `models.ls` (#2605); then a retired key, remove-by: 2027-01-15.
     pub models: Vec<String>,
     pub serve: Serve,
     pub providers: Providers,

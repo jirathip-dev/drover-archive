@@ -63,7 +63,7 @@ toml = "1"
 # #375: TS bindings for the board (assets/types/), behind the `ts` feature only: never in the release build.
 ts-rs = { version = "12", features = ["serde-json-impl"] }
 # #298, #455, #1666, #1667, #2381: shed's one client from crates.io (its wire types as `shed_client::proto`).
-shed-client = "0.2"
+shed-client = "0.2.1"
 # #2571: a repo's .agents/skills/ listed in lane briefs, read the way shed reads it.
 shed-skills = "0.2"
 # #1339: blocks' theme rules (Scheme, gate), #1342: its typed kinds and ops; from crates.io (#2527).

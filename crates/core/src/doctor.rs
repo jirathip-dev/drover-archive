@@ -173,6 +173,10 @@ fn config_rows(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) 
     rows.push(format!("✓ config — {}", ctx.config.display()));
     rows.extend(cfg.warnings().iter().map(|(k, w)| format!("! config — {k} is {w}")));
     rows.extend(cfg.shed().map(|b| crate::shed::line(r, &b.wire)));
+    rows.extend(
+        cfg.shed()
+            .and_then(|_| crate::models::doctor(cfg, &crate::models::Seen::read(r))),
+    );
     rows.extend(crate::hygiene::doctor(ctx, cfg, r));
     if cfg.fleet.values().any(|f| !f.check_on.is_empty()) {
         let line = "runners — on PATH for check_on → install runners; until then those checks run on the main host";

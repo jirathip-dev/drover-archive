@@ -2,6 +2,7 @@ mod acp_listing;
 mod common;
 mod judged;
 mod lane_states;
+mod models_shed;
 mod run_calls;
 mod shed_accounts;
 use acp_listing::acp_fake;
