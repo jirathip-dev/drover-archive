@@ -240,7 +240,7 @@ export const R: Record<string, (b: Blk, c: Ctx) => HTMLElement | null> = {
       const a = href(el('a'), new URL(String(i.src).replace(/^[/]/, ''), document.baseURI).href);
       a.onclick = e => {
         e.preventDefault();
-        const all = [...document.querySelectorAll<HTMLAnchorElement>('main .imgs a')];
+        const all = [...(a.closest('.card, main, #sheet') ?? s).querySelectorAll<HTMLAnchorElement>('.imgs a')];
         viewer(all.map(x => [x.href, x.querySelector('img')?.alt ?? '']), Math.max(0, all.indexOf(a)));
       };
       const im = el('img');
@@ -406,12 +406,25 @@ function composer(blk: Blk, c: Ctx): HTMLElement {
   return f;
 }
 
-/** The image viewer over the page: fitted; a double tap or a pinch zooms, a swipe goes to the next, [save]. */
+/** The image viewer over the page: fitted; a double tap or a pinch zooms around its point, a drag pans while zoomed, a swipe goes to the next, [save]. */
 export function viewer(list: [string, string][], at: number) {
   const v = el('div', 'iv'), im = el('img'), bar = el('div', 'bar'), save = el('a', '', '<span>save</span>');
   v.id = 'iv';
-  let z = 1, x0 = 0, d0 = 0, t0 = 0;
-  const zoom = (k: number) => { z = Math.min(4, Math.max(1, k)); im.style.transform = `scale(${z})`; v.classList.toggle('z', z > 1); };
+  let z = 1, px = 0, py = 0, x0 = 0, lx = 0, ly = 0, d0 = 0, t0 = 0;
+  const mid = () => [im.offsetLeft + im.offsetWidth / 2, im.offsetTop + im.offsetHeight / 2];
+  const fit = (p: number, c: number, s: number, view: number) => s * z > view ? Math.min(s * z / 2 - c, Math.max(view - c - s * z / 2, p)) : 0;
+  const pan = (x: number, y: number) => {
+    const [cx, cy] = mid();
+    px = fit(x, cx, im.offsetWidth, v.clientWidth);
+    py = fit(y, cy, im.offsetHeight, v.clientHeight);
+    im.style.transform = `translate(${px}px, ${py}px) scale(${z})`;
+  };
+  const zoom = (k: number, fx: number, fy: number) => {
+    const n = Math.min(4, Math.max(1, k)), r = n / z, [cx, cy] = mid();
+    z = n;
+    pan(fx - cx - r * (fx - cx - px), fy - cy - r * (fy - cy - py));
+  };
+  const flip = (x: number, y: number) => zoom(z > 1 ? 1 : 2.5, x, y);
   const to = (i: number) => {
     at = (i + list.length) % list.length;
     [im.src, im.alt] = list[at];
@@ -419,7 +432,7 @@ export function viewer(list: [string, string][], at: number) {
     save.download = list[at][1] || 'image';
     const n = bar.querySelector('.m');
     if (n) n.textContent = `${at + 1} / ${list.length}`;
-    zoom(1);
+    zoom(1, 0, 0);
   };
   const shut = () => { v.remove(); removeEventListener('keydown', key); };
   const key = (e: KeyboardEvent) => { if (e.key === 'Escape') shut(); else if (e.key === 'ArrowRight') to(at + 1); else if (e.key === 'ArrowLeft') to(at - 1); };
@@ -428,21 +441,24 @@ export function viewer(list: [string, string][], at: number) {
   prev.onclick = () => to(at - 1);
   next.onclick = () => to(at + 1);
   bar.append(prev, el('span', 'm'), next, save, close);
-  im.addEventListener('dblclick', () => zoom(z > 1 ? 1 : 2.5));
+  im.addEventListener('dblclick', e => flip(e.clientX, e.clientY));
   v.addEventListener('click', e => { if (e.target === v) shut(); });
   v.addEventListener('touchstart', e => {
     const [a, b] = [e.touches[0], e.touches[1]];
     if (b) d0 = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / z;
-    else if (Date.now() - t0 < 300) zoom(z > 1 ? 1 : 2.5);
-    [x0, t0] = [a.clientX, Date.now()];
+    else if (Date.now() - t0 < 300) flip(a.clientX, a.clientY);
+    [x0, lx, ly, t0] = [a.clientX, a.clientX, a.clientY, Date.now()];
   }, { passive: true });
   v.addEventListener('touchmove', e => {
     const [a, b] = [e.touches[0], e.touches[1]];
-    if (b && d0) zoom(Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / d0);
+    if (b && d0) zoom(Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / d0, (a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2);
+    else if (!b && z > 1) pan(px + a.clientX - lx, py + a.clientY - ly);
+    [lx, ly] = [a.clientX, a.clientY];
   }, { passive: true });
   v.addEventListener('touchend', e => {
-    const dx = e.changedTouches[0].clientX - x0;
-    if (!e.touches.length) d0 = 0;
+    const dx = e.changedTouches[0].clientX - x0, a = e.touches[0];
+    if (a) [lx, ly] = [a.clientX, a.clientY];
+    else d0 = 0;
     if (z === 1 && Math.abs(dx) > 50 && list.length > 1) to(at + (dx < 0 ? 1 : -1));
   }, { passive: true });
   v.append(im, bar);

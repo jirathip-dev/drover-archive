@@ -74,7 +74,7 @@ pub struct Row {
     pub say: String,
 }
 
-pub enum Owner    { Drive, Lane, Orchestrator, Owner }
+pub enum Owner    { Drive, Ci, Lane, Orchestrator, Owner } // Ci: the PR's checks have the move
 pub enum Timeout  { Limit(LimitKey), Subject, OwnerHeld } // a [limits] key · the subject's own (a run card's --timeout) · the owner's stop
 pub enum Since    { Entered, Heard, HostHeard, Reset } // row entered · the lane last heard · its host's last frame · shed's limit reset
 pub enum Escalate { Ladder, Orchestrator, Owner } // default · skip the retries · an owner topic: straight to the owner

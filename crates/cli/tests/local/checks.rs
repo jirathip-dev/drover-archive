@@ -13,6 +13,8 @@ use std::time::Duration;
 
 #[path = "checks_away.rs"]
 mod away;
+#[path = "checks_ci.rs"]
+mod ci;
 
 type InLine<'a> = Box<dyn Fn(&dyn Runner) + Sync + 'a>;
 

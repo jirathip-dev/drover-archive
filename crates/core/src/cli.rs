@@ -122,7 +122,9 @@ enum Cmd {
         )]
         dup: Option<String>,
     },
-    #[command(about = "An impl lane's end of turn, for its own issue; logs `turn-end` and drive acts on it at once")]
+    #[command(
+        about = "An impl, design or architect lane's end of turn, for its own issue; logs `turn-end` and drive acts on it at once (a design lane's `done` hands off its head)"
+    )]
     Turn {
         #[arg(
             help = "done (pushed, ready for review) | blocked (--why: needs the owner) | waiting (--on, --why: resumes itself) | need-input (`ask` first) | working (mid-task)"
@@ -1983,17 +1985,12 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     let (Some(f), Some(Ok(n)), Some(role)) = (it.next(), it.next().map(str::parse), it.next()) else {
                         bail!("`drover turn` is a lane's own verb: DROVER_LANE names no <fleet>:<issue>:<role>");
                     };
-                    if cfg.fleet(f)?.family(role) != "impl" {
-                        bail!("a {role} lane reports no turn: impl, fix and update lanes do");
-                    }
                     let done = state == "done";
-                    let head = if done {
-                        crate::done::turn(ctx, &cfg, r, (f, n), role)?
-                    } else {
-                        None
-                    };
-                    crate::pipelines::trigger::done(ctx, &cfg, r, out, (f, n), head.as_deref())?;
-                    let ui = done.then(|| crate::guard::turn(ctx, &cfg, r, out, (f, n), role));
+                    let (head, build) = crate::done::head(ctx, &cfg, r, (f, n, role), done)?;
+                    if build {
+                        crate::pipelines::trigger::done(ctx, &cfg, r, out, (f, n), head.as_deref())?;
+                    }
+                    let ui = (done && build).then(|| crate::guard::turn(ctx, &cfg, r, out, (f, n), role));
                     let ui = ui.transpose()?.flatten();
                     let mut d = json!({"state": state, "why": why, "role": role, "sha": head});
                     if let Some(u) = ui {

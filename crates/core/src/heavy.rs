@@ -16,8 +16,6 @@ pub struct Heavy {
     pub max: usize,
     pub kind_max: BTreeMap<String, usize>,
     pub wait_minutes: u64,
-    #[serde(default)]
-    pub first: bool,
 }
 
 pub(crate) const CARGO: &str =
@@ -235,7 +233,6 @@ impl Heavy {
             max: h.and_then(|h| h.heavy_max).unwrap_or(3),
             kind_max: h.map(|h| h.heavy_kind_max.clone()).unwrap_or_default(),
             wait_minutes: h.and_then(|h| h.heavy_wait_minutes).unwrap_or(WAIT_MINUTES),
-            first: false,
         }
     }
 
@@ -243,15 +240,6 @@ impl Heavy {
     pub fn at(cfg: &crate::config::Config, f: &crate::config::Fleet, host: Option<&str>) -> Heavy {
         let main = || cfg.hosts.values().find(|h| h.machine.is_none());
         Self::of(f, host.and_then(|n| cfg.hosts.get(n)).or_else(main))
-    }
-
-    /// `run` as a check's `sh -c` argv in `wt` at background priority, in a slot of the kind it matches.
-    pub fn check(&self, exe: &str, run: &str, wt: &str) -> Vec<String> {
-        let line = self
-            .kind(run)
-            .map_or_else(|| run.to_string(), |kind| self.wrap(exe, kind, run));
-        let sh = format!("renice -n 19 -p $$ >/dev/null 2>&1; cd \"$0\" && {line}");
-        crate::runner::argv(&["-c", &sh, wt])
     }
 
     /// The first kind with a pattern matching one of `cmd`'s commands (leading `VAR=value` words, quoted text, comments and here-doc bodies skipped).
@@ -282,9 +270,6 @@ impl Heavy {
         if let Some(m) = self.kind_max.get(kind) {
             a.extend(["--kind-max".into(), m.to_string()]);
         }
-        if self.first {
-            a.push("--first".into());
-        }
         a.extend(["--".into(), cmd.into()]);
         let q = |w: &String| format!("'{}'", w.replace('\'', r"'\''"));
         a.iter().map(q).collect::<Vec<_>>().join(" ")
@@ -301,8 +286,6 @@ pub struct Args {
     kind_max: Option<usize>,
     #[arg(long)]
     wait: u64,
-    #[arg(long)]
-    first: bool,
     #[arg(last = true)]
     cmd: String,
 }
@@ -320,8 +303,7 @@ impl Args {
         if crate::config::env(SLOT).is_some_and(|s| Path::new(&s) == dir) {
             return r.attached("bash", &["-c".into(), self.cmd]);
         }
-        let mut me = Ticket::new(who, self.kind, self.cmd, self.kind_max);
-        me.first = self.first;
+        let me = Ticket::new(who, self.kind, self.cmd, self.kind_max);
         let exec = |me: &Ticket| {
             got(me);
             r.attached("bash", &["-c".into(), me.cmd.clone()])
@@ -342,9 +324,6 @@ pub struct Ticket {
     pub kind_max: Option<usize>,
     #[serde(default)]
     pub max: Option<usize>,
-    /// A done check's: admitted ahead of every waiting command without it.
-    #[serde(default)]
-    pub first: bool,
 }
 
 impl Ticket {
@@ -359,7 +338,6 @@ impl Ticket {
             running: false,
             kind_max,
             max: None,
-            first: false,
         }
     }
 }
@@ -396,53 +374,9 @@ fn unchanged(dir: &Path, me: &str, seen: &[String]) -> bool {
     names(dir) == seen && seen.iter().take_while(|n| *n != me).all(|n| held(&n))
 }
 
-/// The waiting commands of `all` in admission order: done checks (`first`) ahead of the rest.
+/// The waiting commands of `all` in admission order.
 pub fn waiting(all: &[(String, Ticket)]) -> Vec<&(String, Ticket)> {
-    let mut w: Vec<_> = all.iter().filter(|(_, t)| !t.running).collect();
-    w.sort_by_key(|(_, t)| !t.first);
-    w
-}
-
-/// A waiting command's place in its host's line, in admission order, and the holders running.
-pub struct Place {
-    pub nth: usize,
-    pub of: usize,
-    pub holders: Vec<String>,
-}
-
-impl std::fmt::Display for Place {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        let th = match (self.nth % 100, self.nth % 10) {
-            (11..=13, _) => "th",
-            (_, 1) => "st",
-            (_, 2) => "nd",
-            (_, 3) => "rd",
-            _ => "th",
-        };
-        let held = if self.holders.is_empty() {
-            "none".into()
-        } else {
-            self.holders.join(", ")
-        };
-        write!(f, "{}{th} of {}, held by {held}", self.nth, self.of)
-    }
-}
-
-/// Where ticket file `me` waits in slot folder `dir`'s line; None once it runs or left.
-pub fn place(dir: &Path, me: &str) -> Option<Place> {
-    let all = line(dir);
-    let w = waiting(&all);
-    let at = w.iter().position(|(n, _)| n == me)?;
-    let holders = all
-        .iter()
-        .filter(|(_, t)| t.running)
-        .map(|(_, t)| t.lane.clone())
-        .collect();
-    Some(Place {
-        nth: at + 1,
-        of: w.len(),
-        holders,
-    })
+    all.iter().filter(|(_, t)| !t.running).collect()
 }
 
 fn admitted(dir: &Path, me: &str, max: usize) -> bool {

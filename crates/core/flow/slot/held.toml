@@ -1,7 +1,7 @@
 flow = "slot"
 states = ["held"]
 reads = []
-ignores = ["lane", "host", "pr", "verdict", "ask", "turn"]
+ignores = ["lane", "host", "pr", "verdict", "ask", "turn", "fast"]
 
 [[row]]
 id = "stale"

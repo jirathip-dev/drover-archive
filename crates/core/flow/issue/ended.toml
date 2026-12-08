@@ -1,7 +1,7 @@
 flow = "issue"
 states = ["merged", "closed"]
 reads = ["lane"]
-ignores = ["host", "pr", "verdict", "ask", "turn"]
+ignores = ["host", "pr", "verdict", "ask", "turn", "fast"]
 
 [[row]]
 id = "leftover"

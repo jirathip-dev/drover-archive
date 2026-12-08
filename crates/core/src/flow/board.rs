@@ -1,5 +1,6 @@
 use super::decide::{decide, Hold, Release, Step};
 use super::facts::Seen;
+use super::table::Action;
 use crate::config::{Config, Limits};
 use crate::events::IssueState;
 use crate::schedule::{Candidate, Decision, Plan, Snapshot};
@@ -61,11 +62,11 @@ impl Board {
 /// The board from `entries` and the hosts and caps of `snap`: each second-issue hold put on its step, then the plan's word on the rest; a step it does not admit comes back held, naming who has the slot.
 pub fn plan(mut entries: Vec<Entry>, snap: &Snapshot, (now, l): (u64, &Limits)) -> Board {
     for e in &mut entries {
-        if let Some(h) = e
-            .held
-            .clone()
-            .filter(|_| e.step.now.due().is_some_and(super::table::Action::starts))
-        {
+        let holds = |h: &Hold| {
+            let fix = |a: Action| a == Action::CiFail && h.code == super::BASE_RED;
+            e.step.now.due().is_some_and(|a| a.starts() || fix(a))
+        };
+        if let Some(h) = e.held.clone().filter(holds) {
             e.step.held(h);
         }
     }
@@ -157,7 +158,7 @@ pub fn load(ctx: &Ctx, cfg: &Config, seen: &Seen) -> Result<Board> {
         let at = pr.get("headRefOid").and_then(serde_json::Value::as_str);
         let red = crate::waiting::base_red(ev, s, at.unwrap_or_default()).map(|e| {
             let why = format!("red at {:.7} too", e.str("base").unwrap_or_default());
-            ("BASE_RED", why, Release::Lands(vec![]))
+            (super::BASE_RED, why, Release::Lands(vec![]))
         });
         let held = second(cfg, (ev, &st), s, first)
             .or(red)

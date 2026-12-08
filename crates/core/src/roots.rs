@@ -419,6 +419,7 @@ fn restart(
         }
         let o = crate::spawn::Opts {
             supersede: true,
+            why: Some("root ejected: restart on the next root".into()),
             ..Default::default()
         };
         if let Err(e) = crate::spawn::spawn(ctx, cfg, r, out, (&s.fleet, s.issue, role), &o) {

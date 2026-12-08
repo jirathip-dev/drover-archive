@@ -1,0 +1,15 @@
+every = "1h"
+check = "{drover} integration {fleet} sweep"
+title = "cleanup: {fleet} {date}"
+body = """
+The daily sweep of `{fleet}`'s `{integration}` head is red on the gates `.drover/tiers.toml` lists as `daily` (#2647).
+
+```
+{report}
+```
+
+1. Fix each finding above in the code. Never add a line to a baseline or raise a ceiling; once a finding is fixed, shrink its gate's baseline.
+2. One PR for all of them; its check runs the daily gates, so a red one comes back as a fix round.
+3. This issue closes by itself once a later sweep is clean."""
+role = "impl"
+queue = "top"

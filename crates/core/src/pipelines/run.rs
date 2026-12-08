@@ -201,7 +201,7 @@ fn report(
     }
     if super::release::publishes(cfg, run) {
         super::release::ended(ctx, cfg, r, out, run, (state, &why))?;
-    } else if state != "success" && run.pipeline != CHECK {
+    } else if state != "success" && ![CHECK, super::plan::DAILY].contains(&run.pipeline.as_str()) {
         let tail = step.map(|s| runs::tail(s, EVENT_LINES)).unwrap_or_default();
         let d = json!({"pipeline": run.pipeline, "step": step.map(|s| s.name.clone()), "sha": run.sha,
             "run": run.id, "state": state, "why": why, "tail": tail});
@@ -315,13 +315,14 @@ fn parts(
     (run, steps, seen): (&Run, &[StepRun], &mut Vec<Seen>),
     (co, home, host, me): (&Checkout, &Path, &str, u32),
 ) -> Result<End> {
-    let set = run.ord == super::plan::Order::Set.word();
+    let all = run.ord == super::plan::Order::All.word();
+    let set = all || run.ord == super::plan::Order::Set.word();
     let base = base_tree(r, home, run);
     if !set && reuse_chain(ctx, cfg, run, steps)? {
         return Ok(End::Done);
     }
     let (red, whys) = failed(steps);
-    if let Some((idx, gate)) = red {
+    if let Some((idx, gate)) = red.filter(|_| !all) {
         skip(ctx, run, steps, 0, &format!("red: {gate}"))?;
         return Ok(End::Stopped(idx, "failure", reds(&whys)));
     }
@@ -346,6 +347,7 @@ fn parts(
         };
         match step(ctx, cfg, r, out, f, (run, s, &mut *seen), (co, name, &base))? {
             None => {}
+            Some(End::Stopped(_, "failure", _)) if all => {}
             Some(End::Stopped(i, "failure", why)) if set => {
                 skip(ctx, run, steps, i.saturating_add(1), &format!("red: {}", s.name))?;
                 return Ok(End::Stopped(i, "failure", why));
@@ -357,7 +359,10 @@ fn parts(
             Some(end) => return Ok(end),
         }
     }
-    Ok(End::Done)
+    match failed(&runs::steps(ctx, run.id)?) {
+        (Some((idx, _)), whys) if all => Ok(End::Stopped(idx, "failure", reds(&whys))),
+        _ => Ok(End::Done),
+    }
 }
 
 fn skip(ctx: &Ctx, run: &Run, steps: &[StepRun], from: u32, why: &str) -> Result<()> {

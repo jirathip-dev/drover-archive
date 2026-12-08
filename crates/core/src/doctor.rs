@@ -356,7 +356,7 @@ fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
     row(rows, jam.0.len() <= cfg.limits.keychain_readers, '!', &line);
     let roles: Vec<_> = cfg.fleet.values().flat_map(|fleet| &fleet.role).collect();
     let harnesses: BTreeSet<_> = roles.iter().map(|role| role.1.harness.as_str()).collect();
-    for binary in harnesses {
+    for binary in harnesses.into_iter().filter(|b| !b.is_empty()) {
         let line = format!("harness — {binary} on PATH → install {binary}");
         row(rows, ok(r, "which", &[binary]).is_ok(), '✗', &line);
     }

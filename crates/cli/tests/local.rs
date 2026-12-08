@@ -5,6 +5,8 @@ mod checks;
 mod common;
 #[path = "local/dogfood.rs"]
 mod dogfood;
+#[path = "local/fast.rs"]
+mod fast;
 #[path = "local/forge.rs"]
 mod forge;
 #[path = "local/forge_run.rs"]

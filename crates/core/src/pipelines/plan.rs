@@ -13,6 +13,7 @@ pub type Part = Step;
 pub enum Order {
     Chain,
     Set,
+    All,
 }
 
 impl Order {
@@ -21,6 +22,7 @@ impl Order {
         match self {
             Order::Chain => "chain",
             Order::Set => "set",
+            Order::All => "all",
         }
     }
 }
@@ -101,6 +103,41 @@ pub(crate) const ADHOC: &str = "run";
 
 pub(crate) const PREMERGE: &str = "premerge";
 
+pub(crate) const DAILY: &str = "daily";
+
+pub(crate) const NIGHTLY: &str = "nightly";
+
+/// The sweep of the integration head: with gatekeeper, each daily gate of `tiers` unscoped, its nightly gates as CI and `local/coverage` when the tree has it; then each `[run]` command; every part runs.
+pub fn daily(f: &Fleet, tiers: &super::tier::Tiers, (gatekeeper, coverage): (bool, bool)) -> Plan {
+    let gates = tiers
+        .daily()
+        .iter()
+        .map(|g| (g.as_str(), crate::gatekeeper::id_line(g)));
+    let ci = [
+        (NIGHTLY, crate::gatekeeper::nightly_line()),
+        (
+            crate::gatekeeper::COVERAGE,
+            crate::gatekeeper::ci_id_line(crate::gatekeeper::COVERAGE),
+        ),
+    ];
+    let ci = ci.into_iter().filter(|(n, _)| coverage || *n == NIGHTLY);
+    let gates = gates.chain(ci).filter(|_| gatekeeper);
+    let runs = tiers.run().iter().map(|(n, c)| (n.as_str(), c.clone()));
+    let parts = gates
+        .chain(runs)
+        .map(|(name, run)| Step {
+            reuse: false,
+            ..part(name, &run, f, Tier::Daily)
+        })
+        .collect();
+    Plan {
+        name: DAILY.into(),
+        order: Order::All,
+        parts,
+        coalesce: None,
+    }
+}
+
 /// The fleet's `premerge` entries whose `when` matches a path of `diff` (the tree's changed files, read only for a `when`), one full part each; it runs where it is asked.
 pub fn premerge(f: &Fleet, diff: impl FnOnce() -> String) -> Plan {
     let all = crate::gate::premerge_checks(f);
@@ -152,7 +189,7 @@ pub fn gates(
                 scoped: true,
                 heavy: full.heavy && g.kind(&kinds).is_some(),
                 keep: full.keep.clone(),
-                ..part(&g.id, &crate::gatekeeper::gate_line(&g.id), f, tier)
+                ..part(&g.id, &crate::gatekeeper::gate_line(g), f, tier)
             }
         })
         .collect();

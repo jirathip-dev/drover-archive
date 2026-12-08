@@ -106,49 +106,6 @@ fn a_hanging_check_at_high_load_is_killed_at_the_cap() {
 }
 
 #[test]
-fn a_done_checks_slot_wait_is_said_on_joining_then_each_minute_and_ended_at_the_cap() {
-    let d = tmpdir("gate-clock-slot");
-    let (slots, go) = (d.join("heavy"), d.join("go"));
-    let holder = common::heavy::hold(&slots, "ci:check-blocks", common::heavy::held_until(&go));
-    common::heavy::until("the holder's slot", || {
-        drover::heavy::line(&slots).iter().any(|(_, t)| t.running)
-    });
-    let said = std::sync::Mutex::new(Vec::<String>::new());
-    let say = |l: &str| said.lock().unwrap().push(l.to_string());
-    let l = Limits::default();
-    common::heavy::fast_clock_from(drover::clock::wall(), 10);
-    let queue = drover::gate_clock::Slots::new(slots.clone(), "host_a", &l, &say);
-    let timed = drover::gate_clock::Clocked::new(&Real, 30).with_slots(queue);
-    let cmd = format!(
-        "FLEET_STATE='{}' FLEET_CONFIG='{}' DROVER_HOME='{}' '{}' heavy build --max 1 --wait 30 --first -- 'echo ran'",
-        d.join("events.jsonl").display(),
-        d.join("fleet.toml").display(),
-        d.display(),
-        env!("CARGO_BIN_EXE_drover")
-    );
-    let limit = std::time::Duration::from_secs(60);
-    let o = timed.run_for("sh", &argv(&["-c", &cmd]), "", limit).unwrap();
-    drover::sim::set(None);
-    std::fs::write(&go, "").unwrap();
-    assert_eq!(holder.join().unwrap(), 0);
-    assert_eq!(o.code, 124, "{}{}", o.stdout, o.stderr);
-    assert!(!o.stdout.contains("ran"), "the check never ran: {}", o.stdout);
-    let said = said.lock().unwrap().clone();
-    let line = "waiting for a heavy slot on host_a: 1st of 1, held by ci:check-blocks";
-    assert!(said.iter().all(|s| s == line), "{said:?}");
-    assert!(
-        (9..=11).contains(&said.len()),
-        "once on joining, then about once a minute for 10 min: {said:?}"
-    );
-    let why = timed.capped().expect("the cap ended the wait");
-    assert_eq!(
-        why,
-        "waited 10 min for a heavy slot on host_a (1st of 1, held by ci:check-blocks), over `done_slot_wait_minutes` (10): nothing ran; retry `drover turn done`"
-    );
-    std::fs::remove_dir_all(&d).ok();
-}
-
-#[test]
 fn a_gate_kill_limit_is_its_budget_times_the_factor_at_least_the_floor_grown_by_load_up_to_the_cap() {
     let l = Limits::default();
     let k = l.gate_kill;

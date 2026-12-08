@@ -22,16 +22,17 @@ pub enum Of {
     Gate,
     Flaky,
     Nightly,
+    Sweep,
 }
 
-/// `drover integration <fleet> [gate|flaky|nightly]`.
+/// `drover integration <fleet> [gate|flaky|nightly|sweep]`.
 #[derive(clap::Args)]
 pub struct Args {
     pub fleet: String,
     #[arg(
         value_enum,
         default_value = "gate",
-        help = "gate: the premerge gate; flaky: gatekeeper's flaky list; nightly: its red nightly gates"
+        help = "gate: the premerge gate; flaky: gatekeeper's flaky list; nightly: its red nightly gates; sweep: the daily gates of the repo's tiers file"
     )]
     pub of: Of,
 }
@@ -42,6 +43,7 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: &Arg
         Of::Gate => check(ctx, cfg, r, out, (&a.fleet, &std::env::current_dir()?)),
         Of::Flaky => crate::health::flaky(ctx, cfg, r, out, &a.fleet),
         Of::Nightly => crate::health::nightly(ctx, cfg, r, out, &a.fleet),
+        Of::Sweep => crate::sweep::check(ctx, cfg, r, out, &a.fleet),
     }
 }
 
@@ -89,19 +91,21 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (flee
     let lines: Vec<&str> = o.lines().filter(|l| !l.trim().is_empty()).collect();
     let tail = lines.get(lines.len().saturating_sub(30)..).unwrap_or_default();
     writeln!(out, "`{}` failed at {head:.7}:\n{}", c.name, tail.join("\n"))?;
-    let range = format!("{base}..HEAD");
-    let log = git(r, dir, &["log", "--first-parent", "--format=%s", &range]).unwrap_or_default();
-    let prs: Vec<&str> = (log.lines())
-        .filter_map(|s| s.strip_suffix(')')?.rsplit_once("(#").map(|p| p.1))
-        .collect();
     let since = green.map_or("at this head (no green head yet)".into(), |_| {
         format!("since {base:.7}, the last green head")
     });
-    let prs = if prs.is_empty() {
+    writeln!(out, "\nPRs merged {since}: {}", prs(r, dir, &format!("{base}..HEAD")))?;
+    Ok(1)
+}
+
+pub(crate) fn prs(r: &dyn Runner, dir: &Path, range: &str) -> String {
+    let log = git(r, dir, &["log", "--first-parent", "--format=%s", range]).unwrap_or_default();
+    let prs: Vec<&str> = (log.lines())
+        .filter_map(|s| s.strip_suffix(')')?.rsplit_once("(#").map(|p| p.1))
+        .collect();
+    if prs.is_empty() {
         "none named".into()
     } else {
         format!("#{}", prs.join(", #"))
-    };
-    writeln!(out, "\nPRs merged {since}: {prs}")?;
-    Ok(1)
+    }
 }

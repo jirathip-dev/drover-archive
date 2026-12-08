@@ -1,12 +1,12 @@
 flow = "issue"
 states = ["impl", "fix"]
-reads = ["lane", "host", "pr", "verdict", "ask", "turn"]
+reads = ["lane", "host", "pr", "verdict", "ask", "turn", "fast"]
 ignores = []
 in_flight = true
 
 [[row]]
 id = "merged-outside"
-when = { lane = "*", host = "*", pr = ["merged"], verdict = "*", ask = "*", turn = "*" }
+when = { lane = "*", host = "*", pr = ["merged"], verdict = "*", ask = "*", turn = "*", fast = "*" }
 do = "record-merge"
 owner = "drive"
 timeout = "act_minutes"
@@ -15,7 +15,7 @@ say = "merged outside drover: record it"
 
 [[row]]
 id = "pr-closed"
-when = { lane = "*", host = "*", pr = ["closed"], verdict = "*", ask = "*", turn = "*" }
+when = { lane = "*", host = "*", pr = ["closed"], verdict = "*", ask = "*", turn = "*", fast = "*" }
 do = "raise-card"
 owner = "drive"
 timeout = "act_minutes"
@@ -25,17 +25,16 @@ say = "PR closed outside drover: a card"
 
 [[row]]
 id = "ask-open"
-when = { lane = "*", host = "*", pr = "*", verdict = "*", ask = ["open"], turn = "*" }
-do = "wait"
-then = ["remind"]
-owner = "owner"
-timeout = "ask_waiting_minutes"
-escalate = "owner"
-say = "waiting on the owner's answer"
+when = { lane = "*", host = "*", pr = "*", verdict = "*", ask = ["open"], turn = "*", fast = "*" }
+do = "raise-card"
+owner = "drive"
+timeout = "act_minutes"
+escalate = "orchestrator"
+say = "an ask is open: the orchestrator thread first, then the owner"
 
 [[row]]
 id = "decided"
-when = { lane = "*", host = "*", pr = "*", verdict = "*", ask = ["answered"], turn = "*" }
+when = { lane = "*", host = "*", pr = "*", verdict = "*", ask = ["answered"], turn = "*", fast = "*" }
 do = "deliver"
 owner = "drive"
 timeout = "act_minutes"
@@ -43,7 +42,7 @@ say = "apply the answer"
 
 [[row]]
 id = "reviewed-here"
-when = { lane = "*", host = "*", pr = "*", verdict = ["written", "PASS", "refused"], ask = ["none"], turn = "*" }
+when = { lane = "*", host = "*", pr = "*", verdict = ["written", "PASS", "refused"], ask = ["none"], turn = "*", fast = "*" }
 do = "reconcile"
 owner = "drive"
 timeout = "act_minutes"
@@ -52,7 +51,7 @@ say = "a verdict at a build state: reconcile"
 
 [[row]]
 id = "waiting-on"
-when = { lane = "*", host = "*", pr = "*", verdict = "*", ask = "*", turn = ["waiting"] }
+when = { lane = "*", host = "*", pr = "*", verdict = "*", ask = "*", turn = ["waiting"], fast = "*" }
 do = "await-target"
 owner = "lane"
 timeout = "wait_max_hours"
@@ -61,7 +60,7 @@ say = "the lane waits on a target that clears by itself: released when it clears
 
 [[row]]
 id = "pushed"
-when = { lane = "*", host = "*", pr = ["green", "conflicting"], verdict = ["none"], ask = ["none"], turn = ["done"] }
+when = { lane = "*", host = "*", pr = ["green", "conflicting"], verdict = ["none"], ask = ["none"], turn = ["done"], fast = "*" }
 do = "spawn-check"
 owner = "drive"
 timeout = "act_minutes"
@@ -69,27 +68,36 @@ to = ["review"]
 say = "pushed, CI green: review starts"
 
 [[row]]
-id = "waiting-ci"
-when = { lane = "*", host = "*", pr = ["pending"], verdict = ["none"], ask = ["none"], turn = ["done"] }
-do = "wait"
+id = "fast-green"
+when = { lane = "*", host = "*", pr = ["pending"], verdict = ["none"], ask = ["none"], turn = ["done"], fast = ["green"] }
+do = "spawn-check"
 owner = "drive"
+timeout = "act_minutes"
+to = ["review"]
+say = "pushed, the fast tier green: review starts while the full tier runs"
+
+[[row]]
+id = "waiting-ci"
+when = { lane = "*", host = "*", pr = ["pending"], verdict = ["none"], ask = ["none"], turn = ["done"], fast = ["none", "pending"] }
+do = "wait"
+owner = "ci"
 timeout = "ci_stuck_minutes"
 to = ["review", "fix"]
 say = "pushed, waiting CI at the head: review once green, a fix round once red"
 
 [[row]]
 id = "ci-not-started"
-when = { lane = "*", host = "*", pr = ["open"], verdict = ["none"], ask = ["none"], turn = ["done"] }
+when = { lane = "*", host = "*", pr = ["open"], verdict = ["none"], ask = ["none"], turn = ["done"], fast = "*" }
 do = "wait"
 then = ["spawn-check"]
-owner = "drive"
+owner = "ci"
 timeout = "ci_start_minutes"
 to = ["review"]
 say = "pushed, no checks yet: review once ci_start_minutes pass"
 
 [[row]]
 id = "ci-red-fix"
-when = { lane = "*", host = "*", pr = ["red"], verdict = ["none"], ask = ["none"], turn = ["done"] }
+when = { lane = "*", host = "*", pr = ["red"], verdict = ["none"], ask = ["none"], turn = ["done"], fast = "*" }
 do = "ci-fail"
 owner = "drive"
 timeout = "act_minutes"
@@ -98,7 +106,7 @@ say = "pushed, CI red: a fix round with each failed check's log tail, no review"
 
 [[row]]
 id = "no-change"
-when = { lane = "*", host = "*", pr = "*", verdict = ["FAIL"], ask = ["none"], turn = ["done"] }
+when = { lane = "*", host = "*", pr = "*", verdict = ["FAIL"], ask = ["none"], turn = ["done"], fast = "*" }
 do = "no-change"
 owner = "drive"
 timeout = "act_minutes"
@@ -107,7 +115,7 @@ say = "done with no change: review the same head"
 
 [[row]]
 id = "lane-blocked"
-when = { lane = "*", host = "*", pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["blocked"] }
+when = { lane = "*", host = "*", pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["blocked"], fast = "*" }
 do = "raise-card"
 owner = "drive"
 timeout = "act_minutes"
@@ -117,7 +125,7 @@ say = "the lane is blocked: a card"
 
 [[row]]
 id = "host-offline"
-when = { lane = "*", host = ["offline"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = "*" }
+when = { lane = "*", host = ["offline"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = "*", fast = "*" }
 do = "wait"
 then = ["move"]
 owner = "drive"
@@ -127,7 +135,7 @@ say = "the lane's host is offline"
 
 [[row]]
 id = "done-no-pr"
-when = { lane = "*", host = ["up", "loaded", "draining"], pr = ["none"], verdict = ["none"], ask = ["none"], turn = ["done"] }
+when = { lane = "*", host = ["up", "loaded", "draining"], pr = ["none"], verdict = ["none"], ask = ["none"], turn = ["done"], fast = "*" }
 do = "nudge"
 owner = "lane"
 timeout = "stall_minutes"
@@ -135,7 +143,7 @@ say = "turn done with no PR: open one"
 
 [[row]]
 id = "need-input"
-when = { lane = "*", host = ["up", "loaded", "draining"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["need-input"] }
+when = { lane = "*", host = ["up", "loaded", "draining"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["need-input"], fast = "*" }
 do = "nudge"
 owner = "lane"
 timeout = "stall_minutes"
@@ -143,7 +151,7 @@ say = "the lane needs input with no ask: file one"
 
 [[row]]
 id = "round-start"
-when = { lane = ["none"], host = ["up", "loaded", "draining"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["none", "working"] }
+when = { lane = ["none"], host = ["up", "loaded", "draining"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["none", "working"], fast = "*" }
 do = "spawn-build"
 owner = "drive"
 timeout = "act_minutes"
@@ -151,7 +159,7 @@ say = "start this round's lane"
 
 [[row]]
 id = "working"
-when = { lane = ["running"], host = ["up", "draining"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["none", "working"] }
+when = { lane = ["running"], host = ["up", "draining"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["none", "working"], fast = "*" }
 do = "wait"
 then = ["nudge", "respawn"]
 owner = "lane"
@@ -161,7 +169,7 @@ say = "the lane is working"
 
 [[row]]
 id = "working-loaded"
-when = { lane = ["running"], host = ["loaded"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["none", "working"] }
+when = { lane = ["running"], host = ["loaded"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["none", "working"], fast = "*" }
 do = "wait"
 then = ["move"]
 owner = "lane"
@@ -171,7 +179,7 @@ say = "the lane is working on a loaded host"
 
 [[row]]
 id = "limited"
-when = { lane = ["limited"], host = ["up", "loaded", "draining"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["none", "working"] }
+when = { lane = ["limited"], host = ["up", "loaded", "draining"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["none", "working"], fast = "*" }
 do = "continue-at-reset"
 then = ["respawn"]
 owner = "drive"
@@ -181,7 +189,7 @@ say = "rate-limited: continue at the reset"
 
 [[row]]
 id = "lane-ended"
-when = { lane = ["done", "asleep"], host = ["up", "loaded", "draining"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["none", "working"] }
+when = { lane = ["done", "asleep"], host = ["up", "loaded", "draining"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["none", "working"], fast = "*" }
 do = "wait"
 then = ["nudge", "respawn"]
 owner = "lane"
@@ -191,7 +199,7 @@ say = "the lane ended its turn with no report"
 
 [[row]]
 id = "lane-lost"
-when = { lane = ["exited", "gone"], host = ["up", "loaded", "draining"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["none", "working"] }
+when = { lane = ["exited", "gone"], host = ["up", "loaded", "draining"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["none", "working"], fast = "*" }
 do = "respawn"
 owner = "drive"
 timeout = "act_minutes"

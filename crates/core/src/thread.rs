@@ -285,7 +285,7 @@ fn row<'a>(events: &'a [Event], reg: &Registry, e: &'a Event) -> Option<(&'a Eve
         _ => events::plain(e),
     };
     let rings = match e.kind.as_str() {
-        "needs-decision" => s("kind") != "routine" && e.str("routed").is_none(),
+        "needs-decision" => s("kind") != "routine" && e.str("routed").is_none() && e.val("ladder") != true,
         "decision" => s("by") == "default",
         "ask-owner" | "run-card" | "config-propose" | "secret-request" => true,
         _ => e.is_push() && e.str("via") != Some("client"),

@@ -22,6 +22,8 @@ mod pickup;
 mod remote;
 pub(crate) mod retry;
 mod slot;
+mod stale;
+pub use stale::cause;
 mod table;
 use retry::stuck_start;
 pub use retry::{backoff, retrying};
@@ -257,6 +259,7 @@ thread_local! {
     static SLOT: Cell<bool> = const { Cell::new(false) };
     static UNHEARD: Cell<bool> = const { Cell::new(false) };
     static FULL_ON: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
+    static CAUSE: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// A pass's own command runs (its `clean` leaves disabled hosts alone).
@@ -1008,6 +1011,7 @@ fn silent(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, agents: 
             stall::Silent::Respawn(role, why) => {
                 let num = n.to_string();
                 let args = ["spawn", fleet, &num, &role, "--supersede"];
+                CAUSE.set(Some(why.clone()));
                 if act(ctx, cfg, r, out, &ev, (fleet, Some(n), "respawn"), &args)?.is_none() {
                     let d = json!({"role": role, "agent": lane, "why": why});
                     append(&ctx.state, &Event::new(ctx.now, fleet, Some(n), "respawned-silent", d))?;
@@ -1031,6 +1035,7 @@ fn silent(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, agents: 
             continue;
         };
         let (n, step) = (s.issue.to_string(), (fleet, Some(s.issue), "review"));
+        CAUSE.set(Some(stale::why(stale)));
         if act(ctx, cfg, r, out, &ev, step, &["spawn", fleet, &n, role, "--supersede"])?.is_none() {
             stale_replaced(ctx, cfg, out, (fleet, s.issue), role, old, stale)?;
         }
@@ -1114,7 +1119,7 @@ fn design_handoffs<'a>(
     states: impl Iterator<Item = &'a IssueState>,
 ) -> Result<BTreeMap<u64, String>> {
     let mut unread = BTreeMap::new();
-    for s in states.filter(|s| s.state == "design") {
+    for s in states.filter(|s| matches!(s.state.as_str(), "design" | "design-review")) {
         if let Some(why) = crate::design::handoff(ctx, cfg, r, out, agents, s)? {
             writeln!(
                 out,
@@ -1385,25 +1390,14 @@ fn pass(
             if step == "fix" && fix::prompted(ctx, cfg, (r, out), (&events, &agents), (s, arg(3)))? {
                 continue;
             }
+            CAUSE.set(Some(w.what.clone()));
             let mut code = act(ctx, cfg, r, out, &events, (fleet, Some(s.issue), step), &args)?;
             if arg(0) == "spawn" && crate::starts::stops(code) {
                 spawns_held = spawns_held.or(code);
             }
             pickup::after(ctx, out, &events, (w, step), code)?;
-            let stale = (code == Some("LANE_LIVE") && step == "review")
-                .then(|| s.lanes.get(arg(3)))
-                .flatten()
-                .and_then(|l| {
-                    let at = (pr.at("headRefOid").as_str(), cfg.limits.stall_minutes * 60);
-                    Some((l, stall::stale_check(ctx, &events, &agents, (fleet, s.issue), l, at)?))
-                });
-            if code == Some("LANE_LIVE") && arg(0) == "spawn" && (last_words(fleet).contains(OLD) || stale.is_some()) {
-                let a = [&args[..], &["--supersede"]].concat();
-                code = act(ctx, cfg, r, out, &events, (fleet, Some(s.issue), step), &a)?;
-            }
-            if let Some((old, st)) = stale.filter(|_| code.is_none()) {
-                stale_replaced(ctx, cfg, out, (fleet, s.issue), arg(3), old, st)?;
-            }
+            let at = (s, w, &pr);
+            code = stale::retry(ctx, cfg, (r, out), (&events, &agents), at, (step, &args, code))?;
             if let Some(((hash, _), c)) = repro.zip(code.filter(|c| REV_FIXES.contains(c))) {
                 repro_refused(
                     ctx,
@@ -1552,6 +1546,7 @@ fn no_proof(
     let role = sp.and_then(|e| e.str("role")).unwrap_or("rev");
     let (num, why) = (n.to_string(), format!("verdict refused {code}: re-review"));
     let c = ["spawn", fleet, &num, role, "--supersede"];
+    CAUSE.set(Some(why.clone()));
     let code = act(ctx, cfg, r, out, ev, (fleet, Some(n), "review"), &c)?;
     if code.is_none() {
         let d = json!({"role": role, "agent": lane, "why": why});
@@ -1937,6 +1932,7 @@ fn act(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev: &[Event
     let spawn = issue.filter(|_| c.first() == Some(&"spawn"));
     let kicks = spawn.is_some() && step != "conflict" && KICK.get().is_none() && cfg.limits.max_parallel_spawns > 0;
     IN_ACT.set(!kicks);
+    CAUSE.set(Some(CAUSE.take().unwrap_or_else(|| step.into())));
     FULL_ON.with_borrow_mut(Vec::clear);
     let back = retry::back(ctx, ev, (fleet, issue, step), spawn, KICK.get().is_some());
     let due_at = back.as_ref().and_then(|b| b.2);
@@ -1976,6 +1972,7 @@ fn act(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev: &[Event
         },
     };
     IN_ACT.set(false);
+    CAUSE.take();
     let text = String::from_utf8_lossy(&buf);
     let (result, code) = match res {
         Ok(0) => (text.lines().next().unwrap_or("ok").to_string(), None),

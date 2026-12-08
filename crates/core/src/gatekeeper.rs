@@ -1,6 +1,4 @@
-use crate::hosts::On;
-use crate::hygiene::NAMES_ENV;
-use crate::runner::{argv, Out, Runner};
+use crate::runner::{argv, Runner};
 use anyhow::Result;
 use serde_json::Value;
 use std::path::Path;
@@ -12,6 +10,7 @@ const LIST: &str = "./.gatekeeper/run list --json";
 const BODY_DIR: &str = "target/gatekeeper";
 const BODY: &str = "target/gatekeeper/pr-body.md";
 const ARCH: &str = "core/arch";
+const CI_ENV: &str = "GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=self-hosted";
 const TEST_RUNNERS: [&str; 5] = ["cargo test", "cargo nextest", "vitest", "npm test", "pnpm test"];
 const TOOLCHAINS: [(&str, &[&str]); 2] = [
     (
@@ -41,29 +40,16 @@ const TOOLCHAINS: [(&str, &[&str]); 2] = [
     ),
 ];
 
-/// The PR a done gate checks.
-pub struct Pr<'a> {
-    pub head: &'a str,
-    pub body: &'a str,
-}
-
-/// One gate of the repo's gatekeeper config that `turn done` runs.
+/// One gate of the repo's gatekeeper config.
 pub struct Gate {
     pub id: String,
     pub budget: u64,
     setup: Vec<String>,
     runs: Vec<String>,
+    ci: bool,
 }
 
 impl Gate {
-    /// The wrapper line that runs this gate alone.
-    pub fn name(&self) -> String {
-        format!("{CHECK} --gate {}", self.id)
-    }
-    /// The wrapper line `check` runs for this gate, the PR body file passed.
-    pub fn command(&self) -> String {
-        format!("{} --pr-body {BODY}", self.name())
-    }
     /// The heavy slot kind it runs in: the first one a run line matches, else the one its toolchain names (`cargo` for rust).
     pub fn kind<'h>(&self, heavy: &'h crate::heavy::Heavy) -> Option<&'h str> {
         let named = |t: &String| {
@@ -74,28 +60,63 @@ impl Gate {
     }
 }
 
-/// The full wrapper line `check` runs, the PR body file passed.
-pub fn full() -> String {
-    format!("{CHECK} --pr-body {BODY}")
-}
-
-/// Write `pr`'s body into `wt` on `on`'s host and run wrapper line `cmd` once there, `names` on stdin as `DROVER_PRIVATE_NAMES`.
-pub fn check(on: &On, timed: &dyn Runner, wt: &Path, pr: &Pr, names: &[String], cmd: &str) -> Result<Out> {
-    on.write(&wt.join(BODY), pr.body)?;
-    let line = format!("cd \"$0\" && {NAMES_ENV}=\"$(cat)\" GATEKEEPER_HEAD=\"$1\" {cmd}");
-    let sh = argv(&["-c", &line, &wt.to_string_lossy(), pr.head]);
-    let limit = crate::gate_clock::backstop(timed.limits(), 0);
-    timed.run_for("sh", &sh, &names.join("\n"), limit)
-}
-
-/// Whether `wt` on `on`'s host has the gatekeeper wrapper.
-pub fn kept(on: &On, wt: &Path) -> bool {
-    on.exists(&wt.join(WRAPPER))
-}
-
 /// The local clone `dir` has the wrapper (a local forge's default check is then `CHECK`).
 pub fn wrapped(dir: &Path) -> bool {
     dir.join(WRAPPER).exists()
+}
+
+pub(crate) fn wrapped_at(r: &dyn Runner, home: &Path, sha: &str) -> bool {
+    crate::forge::git::has_path(r, home, sha, WRAPPER)
+}
+
+/// One line a red gate prints about the tree: `at` a `file:line` or `file` (empty when it names none), `what` the rest.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Finding {
+    pub gate: String,
+    pub at: String,
+    pub what: String,
+}
+
+impl std::fmt::Display for Finding {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        if self.at.is_empty() {
+            write!(f, "{}", self.what)
+        } else {
+            write!(f, "{}: {}", self.at, self.what)
+        }
+    }
+}
+
+const NOT_FINDINGS: [&str; 5] = ["selected:", "projects:", "$ ", "log:", "fix:"];
+
+fn block<'a>(gate: &'a str, log: &'a str) -> impl Iterator<Item = &'a str> {
+    let mut lines = log.lines();
+    let head = |l: &&str| l.strip_prefix("FAIL").and_then(|r| r.split_whitespace().next()) == Some(gate);
+    lines.find(head);
+    lines
+        .take_while(|l| l.starts_with(char::is_whitespace))
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+}
+
+/// The finding lines gate `gate` printed under its `FAIL` line in `log`, in its order.
+pub fn findings(gate: &str, log: &str) -> Vec<Finding> {
+    let listed = |l: &str| l.strip_suffix(" listed").is_some_and(|n| n.parse::<u64>().is_ok());
+    let found = block(gate, log).filter(|l| !listed(l) && !NOT_FINDINGS.iter().any(|p| l.starts_with(p)));
+    found
+        .map(|l| {
+            let (at, what) = l.split_once(": ").unwrap_or(("", l));
+            Finding {
+                gate: gate.into(),
+                at: at.into(),
+                what: what.into(),
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn fix<'a>(gate: &'a str, log: &'a str) -> Option<&'a str> {
+    block(gate, log).find(|l| l.starts_with("fix:"))
 }
 
 pub(crate) fn unwrapped() -> String {
@@ -118,11 +139,6 @@ fn list(timed: &dyn Runner, wt: &Path) -> Result<Value, String> {
     serde_json::from_str(&o.stdout).map_err(|e| format!("`{LIST}` printed no gate list: {e}"))
 }
 
-/// The gates the repo's gatekeeper in `wt` runs for a change to `changed`, cheapest first; Err names a list that failed.
-pub fn gates(timed: &dyn Runner, wt: &Path, changed: &[&str]) -> Result<Vec<Gate>, String> {
-    Ok(selected(&list(timed, wt)?, changed))
-}
-
 /// A gate the repo's full check plans to run: the gate, whether it is in the fast tier and may be reused.
 pub struct Planned {
     pub gate: Gate,
@@ -130,35 +146,58 @@ pub struct Planned {
     pub cache: bool,
 }
 
-/// Every gate the full check in `dir` plans to run (decision `run`), in its order, fast ones the done selection for `changed` and `core/arch`; Err names a list that failed.
+/// Every gate the full check in `dir` plans to run (decision `run`, or skipped on a lane as CI only), in its order, fast ones the done selection for `changed` and `core/arch`; Err names a list that failed.
 pub fn planned(r: &dyn Runner, dir: &Path, changed: &[&str]) -> Result<Vec<Planned>, String> {
     let list = list(r, dir)?;
     let fast: Vec<String> = selected(&list, changed).into_iter().map(|g| g.id).collect();
     let jobs = list.get("jobs").and_then(Value::as_array).into_iter().flatten();
     let entries = jobs.filter_map(|j| j.get("gates")?.as_array()).flatten();
-    let run = entries.filter(|e| e.get("decision").and_then(Value::as_str) == Some("run"));
     let planned = |e: &Value| {
+        let d = e.get("decision")?;
+        let ci = d.pointer("/skip/ci-only").is_some();
+        if !ci && d.as_str() != Some("run") {
+            return None;
+        }
         let g = e.get("gate")?;
-        let gate = parsed(g)?;
+        let gate = Gate { ci, ..parsed(g)? };
         Some(Planned {
             fast: gate.id == ARCH || fast.contains(&gate.id),
             cache: g.get("cache").and_then(Value::as_bool) != Some(false),
             gate,
         })
     };
-    Ok(run.filter_map(planned).collect())
+    Ok(entries.filter_map(planned).collect())
 }
 
-pub(crate) fn gate_line(id: &str) -> String {
+pub(crate) fn gate_line(g: &Gate) -> String {
+    let env = if g.ci { format!("{CI_ENV} ") } else { String::new() };
+    format!("{env}{}", id_line(&g.id))
+}
+
+pub(crate) fn id_line(id: &str) -> String {
     format!("{CHECK} --gate '{id}'")
 }
 
-pub(crate) fn ci_line(id: &str, base: &str, body: &str, results: Option<&Path>) -> String {
+pub(crate) const COVERAGE: &str = "local/coverage";
+
+pub(crate) fn covered_at(r: &dyn Runner, home: &Path, sha: &str) -> bool {
+    crate::forge::git::has_path(r, home, sha, ".gatekeeper/gates/coverage.toml")
+}
+
+pub(crate) fn ci_id_line(id: &str) -> String {
+    format!("{CI_ENV} {}", id_line(id))
+}
+
+pub(crate) fn nightly_line() -> String {
+    format!("{CI_ENV} {CHECK} --nightly --ci")
+}
+
+pub(crate) fn ci_line(gate: &str, base: &str, body: &str, results: Option<&Path>) -> String {
     let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, body);
     let results = results.map_or_else(String::new, |d| {
         format!(" --results '{}'", d.to_string_lossy().replace('\'', "'\\''"))
     });
-    format!("mkdir -p {BODY_DIR} && printf %s '{b64}' | base64 --decode > {BODY} && {CHECK} --gate '{id}' --base '{base}' --pr-body {BODY}{results}")
+    format!("mkdir -p {BODY_DIR} && printf %s '{b64}' | base64 --decode > {BODY} && {gate} --base '{base}' --pr-body {BODY}{results}")
 }
 
 fn strs(v: Option<&Value>) -> Vec<String> {
@@ -184,6 +223,7 @@ fn parsed(g: &Value) -> Option<Gate> {
         runs: steps
             .filter_map(|s| Some(s.get("run")?.as_str()?.to_string()))
             .collect(),
+        ci: false,
     })
 }
 

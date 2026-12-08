@@ -1,14 +1,22 @@
+#[path = "flow_shadow/cards_on.rs"]
+mod cards_on;
+#[path = "flow_shadow/ci_on.rs"]
+mod ci_on;
 mod common;
 #[path = "flow_shadow/flow_on.rs"]
 mod flow_on;
+#[path = "flow_shadow/report_groups.rs"]
+mod report_groups;
 #[path = "flow_shadow/review_on.rs"]
 mod review_on;
+#[path = "flow_shadow/update_on.rs"]
+mod update_on;
 use common::*;
 use drover::config::Limits;
 use drover::events::{append, read, Event, IssueState};
 use drover::flow::episode::Level;
 use drover::flow::episode::Starts;
-use drover::flow::facts::{Ask, Host, Lane, Pr, Turn, Verdict};
+use drover::flow::facts::{Ask, Fast, Host, Lane, Pr, Turn, Verdict};
 use drover::flow::table::{class, codes, list, table, Action, Kind, Owner};
 use drover::flow::{decide, Clock, Cond, Episode, Exit, Now, Release, Step};
 use serde_json::json;
@@ -21,6 +29,7 @@ const BASE: Cond = Cond {
     verdict: Verdict::None,
     ask: Ask::None,
     turn: Turn::None,
+    fast: Fast::None,
 };
 
 fn tried(row: &str, n: u8) -> Episode {
@@ -94,6 +103,16 @@ fn the_acceptance_walk_of_usage_md_runs_against_decide() {
     );
     let s = step("fix(1)", pushed(Pr::Pending), &fresh, now);
     assert_eq!((s.row.as_str(), s.now.due()), ("issue/build/waiting-ci", None));
+    let fast = Cond {
+        fast: Fast::Green,
+        ..pushed(Pr::Pending)
+    };
+    let s = step("fix(1)", fast, &fresh, now);
+    assert_eq!(
+        (s.row.as_str(), s.now.due()),
+        ("issue/build/fast-green", Some(Action::SpawnCheck)),
+        "the review starts on the fast tier while the full tier runs"
+    );
     let s = step("impl", pushed(Pr::Red), &fresh, now);
     assert_eq!(
         (s.row.as_str(), s.now.due()),
@@ -233,7 +252,7 @@ fn a_lost_check_waits_stall_minutes_after_shed_last_spoke_of_it_then_respawns() 
     let s = step("review(1)", lost, &fresh, at(NOW - l.stall_minutes * 60, NOW));
     assert_eq!(
         (s.now.due(), s.expired, s.exit),
-        (None, true, Exit::Retry(Action::RespawnCheck))
+        (Some(Action::RespawnCheck), true, Exit::Retry(Action::RespawnCheck))
     );
     let k = at(NOW - l.stall_minutes * 60, NOW);
     assert_eq!(
@@ -302,12 +321,13 @@ fn every_code_file_is_a_known_code_once() {
     );
 }
 
-const SOFT: [&str; 16] = [
+const SOFT: [&str; 17] = [
     "CAP",
     "HOST_BUSY",
     "HOST_FULL",
     "HOST_OFFLINE",
     "IN_FLIGHT_CAP",
+    "LANE_PROGRESSING",
     "LOGIN_NEEDED",
     "MEM_LOW",
     "OVERLAP_HELD",
@@ -580,7 +600,7 @@ fn shadow_logs_the_tables_step_beside_todays_drive_and_changes_nothing_it_does()
     let action: Vec<&Event> = shadow.iter().filter(|e| e.kind == "flow-disagree").collect();
     assert_eq!(action.len(), 1, "{shadow:?}");
     assert_eq!(action[0].str("kind"), Some("action"));
-    assert_eq!(action[0].data["table"]["owner"], "drive");
+    assert_eq!(action[0].data["table"]["owner"], "ci");
 
     let (_, again) = drive(&c, &r);
     let n = |v: &[Event], k: &str| v.iter().filter(|e| e.kind == k).count();

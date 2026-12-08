@@ -30,7 +30,7 @@ under `docs/architecture/`: design within it.
 - A `README.md` there that starts with a `## Summary` for the owner, in plain language, no code, at most 6 lines:
   `Decision:` what the design decides, `Screens:` the pages or screens drawn, `Open questions:` yours for the owner
   or `none`. The owner's ask quotes it, with a link to the folder. Below it, map each image to the decision it shows.
-- Renders never land in the repo: when you end your turn drover moves every file in your design folder but its
+- Renders never land in the repo: when you end your turn with `drover turn done` drover moves every file in your design folder but its
   `README.md` to `<issue>-<slug>/` on the repo's `design` branch, commits their removal on your branch and adds a
   `## Renders` link to that folder in the README. Name each render in the README by its file name. Revising a
   design whose renders were moved: bring back the files you change with

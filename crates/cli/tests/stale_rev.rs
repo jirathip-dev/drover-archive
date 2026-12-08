@@ -137,13 +137,25 @@ fn spawns(c: &drover::Ctx) -> Vec<Event> {
 }
 
 #[test]
-fn a_reviewer_pinned_to_a_head_the_pr_moved_past_is_superseded_at_the_current_head() {
+fn a_reviewer_pinned_to_a_head_the_pr_moved_past_is_superseded_at_the_current_head_once_quiet() {
     let old = "b".repeat(40);
     let (c, sh) = stuck("stale-rev-moved", Some(&old));
     let wt = c.worktrees.join("sendmeter/rev-12-r2");
-    let mut r = Fake::default().reply(&format!("git -C {} rev-parse HEAD", wt.display()), HEAD);
-    r.replies.extend(fake(&sh, QUIET).replies);
-    let out = drive(&at(&c, 1_000_000), &r);
+    let r = || {
+        let mut r = Fake::default().reply(&format!("git -C {} rev-parse HEAD", wt.display()), HEAD);
+        r.replies.extend(fake(&sh, QUIET).replies);
+        r
+    };
+    let t0 = 1_000_000;
+    let out = drive(&at(&c, t0), &r());
+    assert!(out.contains("REFUSED LANE_PROGRESSING"), "{out}");
+    let rev = |c: &drover::Ctx| -> Vec<Event> {
+        let all = kinds(c, "supersede");
+        all.into_iter().filter(|e| e.str("agent") == Some(REV)).collect()
+    };
+    assert!(rev(&c).is_empty(), "a busy reviewer is left alone: {out}");
+    assert_eq!(starts(&sh), 0, "{out}");
+    let out = drive(&at(&c, t0 + 31 * 60), &r());
     let st = kinds(&c, "rev-stale-replaced");
     assert_eq!(st.len(), 1, "{out}");
     assert_eq!(st[0].str("agent"), Some(REV));
@@ -152,4 +164,7 @@ fn a_reviewer_pinned_to_a_head_the_pr_moved_past_is_superseded_at_the_current_he
     assert_eq!(sp.len(), 3, "{out}");
     assert_eq!(sp.last().and_then(|e| e.str("sha")), Some(HEAD), "{out}");
     assert_eq!(starts(&sh), 1, "{out}");
+    let s = rev(&c);
+    assert_eq!(s.len(), 1, "{out}");
+    assert_eq!(s[0].str("reason"), Some("stale head bbbbbbb: quiet 31m"), "{s:?}");
 }

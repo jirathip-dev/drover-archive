@@ -103,7 +103,7 @@ pub struct LoadHost {
     pub history: Vec<LoadSample>,
 }
 
-/// A heavy-slot holder or waiter: `ci-gate`, `done-check` or `lane-build`, its lane's agent, its place in line, past its limit.
+/// A heavy-slot holder or waiter: `ci-gate` or `lane-build`, its lane's agent, its place in line, past its limit.
 pub struct LoadSlot {
     pub holder: String,
     pub kind: String,

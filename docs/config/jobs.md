@@ -44,6 +44,9 @@ head closes it. `drover waiting` and the board show the last check (sha, result,
 every = "1h"
 ```
 
+`cleanup` (#2647), hourly: the daily sweep of `.drover/tiers.toml`'s `daily` gates on the integration head; a red
+sweep files `cleanup: <fleet> <date>` on top of the queue, a clean one closes it ([tiers.md](tiers.md)).
+
 `gatekeeper` (#1890), daily: in a repo with `.gatekeeper/run`, its `pin --outdated` exits 1 with
 `pinned <old>, latest <new>` and files `gatekeeper: bump pin to <new>` for an `impl` lane (`pin latest`, then
 `check` with the pinned version's skill, fix or baseline new findings, land green). No `.gatekeeper/run` or a current

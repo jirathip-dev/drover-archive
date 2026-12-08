@@ -880,3 +880,23 @@ fn a_running_sccache_on_another_folder_than_cache_size_names_is_one_line_with_it
     let (_, out) = run(&c, &good().reply(&ask, &stats(&want)), &["doctor"]);
     assert!(!out.contains(" sccache — "), "{out}");
 }
+
+#[test]
+fn an_agent_only_role_adds_no_harness_row_and_a_missing_harness_stays_red() {
+    let (c, _) = setup("doc-agent", "claude");
+    let text = std::fs::read_to_string(&c.config).unwrap().replacen(
+        "[serve]",
+        "[fleet.demo.role.rev]\nagent = \"antigravity-acp\"\n\n[serve]",
+        1,
+    );
+    std::fs::write(&c.config, text).unwrap();
+    let r = good().once("which claude", 1, "");
+    let (code, out) = run(&c, &r, &["doctor"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.lines().any(|l| l == "✗ harness — claude on PATH → install claude"),
+        "{out}"
+    );
+    let rows: Vec<_> = out.lines().filter(|l| l.contains(" harness — ")).collect();
+    assert_eq!(rows.len(), 1, "{out}");
+}

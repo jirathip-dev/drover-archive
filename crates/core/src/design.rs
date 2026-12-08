@@ -168,7 +168,7 @@ fn pre<'a>(ev: &'a [Event], f: &str, n: u64, role: &str) -> Option<&'a str> {
         .find_map(|e| e.str("sha").filter(|s| !s.is_empty()))
 }
 
-/// A design lane that ended its turn (not working) on a head that carries its stage's files and was never handed off: `design-review`, then one ask that the board card and the conductor thread which queued it (if any) both answer; the git error when its worktree could not be read.
+/// A design lane whose `turn done` named its head, which carries its stage's files and was never handed off: `design-review`, then one ask (closing an older one) that the board card and the conductor thread which queued it (if any) both answer; the git error when its worktree could not be read.
 pub fn handoff(
     ctx: &Ctx,
     cfg: &Config,
@@ -181,15 +181,25 @@ pub fn handoff(
     let Some(sp) = s
         .lane
         .as_deref()
-        .filter(|_| s.state == "design")
+        .filter(|_| matches!(s.state.as_str(), "design" | "design-review"))
         .and_then(|l| last_spawn(&ev, l))
     else {
         return Ok(None);
     };
+    let (f, n) = (s.fleet.as_str(), s.issue);
+    let role = sp.str("role").unwrap_or("design");
+    let reviewed = ev.iter().rfind(|e| e.is("design-review", f, n)).map_or(0, |e| e.seq);
+    let done = |e: &&Event| {
+        e.is("turn-end", f, n)
+            && e.seq > sp.seq.max(reviewed)
+            && e.str("role") == Some(role)
+            && e.str("state") == Some("done")
+    };
+    let turned: Vec<&str> = ev.iter().filter(done).filter_map(|e| e.str("sha")).collect();
     let busy = agents
         .iter()
         .any(|a| sp.str("agent") == Some(a.name.as_str()) && a.busy());
-    let Some(wt) = sp.str("worktree").filter(|_| !busy) else {
+    let Some(wt) = sp.str("worktree").filter(|_| !busy && !turned.is_empty()) else {
         return Ok(None);
     };
     let log = match ok(r, "git", &["-C", wt, "log", "-1", "--format=%H"]) {
@@ -197,15 +207,10 @@ pub fn handoff(
         Err(e) => return Ok(Some(format!("{e:#}"))),
     };
     let head = log.trim();
-    let (f, n) = (s.fleet.as_str(), s.issue);
     let handed = ev
         .iter()
         .any(|e| e.is("design-review", f, n) && e.str("sha") == Some(head));
-    if head.is_empty() || crate::spawn::dirty(r, Path::new(wt)).is_some() {
-        return Ok(None);
-    }
-    let role = sp.str("role").unwrap_or("design");
-    if handed {
+    if head.is_empty() || handed || !turned.contains(&head) || crate::spawn::dirty(r, Path::new(wt)).is_some() {
         return Ok(None);
     }
     let pre = pre(&ev, f, n, role).unwrap_or(head);
@@ -237,17 +242,6 @@ pub fn handoff(
     };
     let dir = folder(first, &dirs);
     let adr = (role == "architect").then(|| dir.clone());
-    let png = |l: &&str| {
-        [".png", ".gif", ".mp4"]
-            .iter()
-            .any(|x| l.to_ascii_lowercase().ends_with(x))
-    };
-    let files: Vec<Value> = names
-        .iter()
-        .copied()
-        .filter(png)
-        .map(|l| json!({"name": l, "path": Path::new(wt).join(l)}))
-        .collect();
     let ui = match rc.filter(|rc| rc.blocks) {
         None => None,
         Some(_) => match crate::guard::run(ctx, cfg, r, (f, n), (&ev, sp), head)? {
@@ -264,9 +258,14 @@ pub fn handoff(
         .filter(|e| e.is("design-review", f, n))
         .find_map(|e| Some((e.str("design_folder")?.to_string(), e.str("design_sha")?.to_string())));
     let renders = moved.as_ref().map(|m| (m.folder.clone(), m.sha.clone())).or(prior);
-    let (head, files) = moved
-        .as_ref()
-        .map_or((head, files), |m| (m.head.as_str(), m.files.clone()));
+    let head = moved.as_ref().map_or(head, |m| m.head.as_str());
+    let files = match &renders {
+        Some((d, s)) => previews(r, wt, d, s)?,
+        None => (names.iter())
+            .filter(|l| image(l))
+            .map(|l| json!({"name": l, "path": Path::new(wt).join(l)}))
+            .collect(),
+    };
     let (rf, rs) = renders.as_ref().map_or((None, None), |(d, s)| (Some(d), Some(s)));
     let d = json!({"sha": head, "pre": pre, "agent": sp.str("agent"), "files": files, "role": role, "adr": adr,
         "ui_check": ui, "design_folder": rf, "design_sha": rs});
@@ -319,7 +318,38 @@ struct Moved {
     folder: String,
     sha: String,
     head: String,
-    files: Vec<Value>,
+}
+
+/// The head a design or architect lane's `turn done` hands off: its worktree's last commit.
+pub fn turned(ctx: &Ctx, r: &dyn Runner, (f, n): (&str, u64), role: &str) -> Result<Option<String>> {
+    let ev = working(&ctx.state)?;
+    let sp = ev.iter().rfind(|e| e.is("spawn", f, n) && e.str("role") == Some(role));
+    let Some(wt) = sp.and_then(|e| e.str("worktree")) else {
+        return Ok(None);
+    };
+    let head = ok(r, "git", &["-C", wt, "log", "-1", "--format=%H"])?;
+    Ok(Some(head.trim().to_string()).filter(|h| !h.is_empty()))
+}
+
+fn previews(r: &dyn Runner, wt: &str, folder: &str, sha: &str) -> Result<Vec<Value>> {
+    let git = |a: &[&str]| ok(r, "git", &[&["-C", wt], a].concat());
+    let gd = git(&["rev-parse", "--absolute-git-dir"])?;
+    let kept = Path::new(gd.trim()).join("renders");
+    std::fs::create_dir_all(&kept)?;
+    let at = kept.display().to_string();
+    let listed = git(&["ls-tree", "-r", "--name-only", sha, "--", &format!("{folder}/")])?;
+    let shown: Vec<&str> = listed.lines().filter(|p| image(p)).collect();
+    if !shown.is_empty() {
+        let tree = ["--git-dir", gd.trim(), "--work-tree", &at, "-C", &at];
+        ok(
+            r,
+            "git",
+            &[&tree[..], &["restore", "--source", sha, "--worktree", "--", folder]].concat(),
+        )?;
+    }
+    Ok((shown.into_iter())
+        .map(|p| json!({"name": p, "path": kept.join(p)}))
+        .collect())
 }
 
 fn publish(
@@ -341,18 +371,6 @@ fn publish(
         .map(|(mode, blob, p)| format!("{mode},{blob},{folder}/{}", rel(p)))
         .collect();
     let sha = land(&git, &infos, &format!("design: renders of #{n} at {head:.7}"))?;
-    let kept = Path::new(&git(&["rev-parse", "--absolute-git-dir"])?)
-        .join("renders")
-        .join(&folder);
-    let mut files = vec![];
-    for (_, _, p) in &entries {
-        let to = kept.join(rel(p));
-        std::fs::create_dir_all(to.parent().unwrap_or(&kept))?;
-        std::fs::copy(Path::new(wt).join(p), &to).with_context(|| format!("keeping {p}"))?;
-        if image(p) {
-            files.push(json!({"name": format!("{folder}/{}", rel(p)), "path": to}));
-        }
-    }
     let rm: Vec<&str> = entries.iter().map(|e| e.2.as_str()).collect();
     git(&[&["rm", "-q", "--"][..], &rm].concat())?;
     let link = crate::links::folder(fc, n, &sha, &folder);
@@ -366,12 +384,7 @@ fn publish(
     git(&["commit", "-q", "-m", &msg])?;
     git(&["push", "-q", "origin", &format!("HEAD:refs/heads/{branch}")])?;
     let head = git(&["rev-parse", "HEAD"])?;
-    Ok(Some(Moved {
-        folder,
-        sha,
-        head,
-        files,
-    }))
+    Ok(Some(Moved { folder, sha, head }))
 }
 
 type Git<'a> = dyn Fn(&[&str]) -> Result<String> + 'a;

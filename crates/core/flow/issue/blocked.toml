@@ -1,7 +1,7 @@
 flow = "issue"
 states = ["blocked"]
 reads = ["pr", "verdict"]
-ignores = ["lane", "host", "ask", "turn"]
+ignores = ["lane", "host", "ask", "turn", "fast"]
 
 [[row]]
 id = "merged-outside"
@@ -21,6 +21,24 @@ timeout = "act_minutes"
 escalate = "orchestrator"
 to = ["needs-human"]
 say = "PR closed outside drover: a card"
+
+[[row]]
+id = "merge"
+when = { pr = ["green"], verdict = ["PASS"] }
+do = "merge"
+owner = "drive"
+timeout = "gate_check_minutes"
+to = ["merged", "fix"]
+say = "PASS and CI green: merge"
+
+[[row]]
+id = "conflict"
+when = { pr = ["conflicting"], verdict = ["PASS"] }
+do = "update"
+owner = "drive"
+timeout = "act_minutes"
+to = ["fix", "needs-human"]
+say = "the PR conflicts with or is behind integration: update it"
 
 [[row]]
 id = "back"

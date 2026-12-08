@@ -311,8 +311,12 @@ fn notify(state: &Path, cfg: &Config, ev: &Event) -> Result<()> {
         .is_some_and(|a| a + 5 >= ev.ts);
     let push = match ev.kind.as_str() {
         _ if watched => "",
-        "needs-decision" if ev.str("kind") == Some("routine") || ev.str("routed").is_some() => "",
-        "needs-human" if ev.str("row").is_none() && crate::flow::thread_first(cfg, &ev.fleet) => "",
+        "needs-decision"
+            if ev.str("kind") == Some("routine") || ev.str("routed").is_some() || ev.val("ladder") == true =>
+        {
+            ""
+        }
+        "needs-human" if ev.str("row").is_none() && crate::flow::threaded(state, cfg, ev) => "",
         "decision" if ev.str("by") == Some("default") => "needs-decision",
         "ask-owner" => "needs-decision",
         "decision" if ev.str("by").is_some_and(|b| b.starts_with("orchestrator-")) => "",
@@ -660,11 +664,11 @@ pub fn ends_asks(kind: &str) -> bool {
         || went_on(kind)
 }
 
-/// An event kind that takes an issue out of needs-human, ending its extend ask.
+/// An event kind that takes an issue on: out of needs-human, ending its extend ask, or to a newer design ask.
 pub fn went_on(kind: &str) -> bool {
     matches!(
         kind,
-        "spawn" | "verdict" | "round-extended" | "unparked" | "base-red-cleared"
+        "spawn" | "verdict" | "round-extended" | "unparked" | "base-red-cleared" | "design-review"
     )
 }
 
@@ -1163,14 +1167,18 @@ pub const STATES: &[(&str, &[(&str, &str)])] = &[
     ("design", &[("design-review", "design pushed, the owner's ask")]),
     (
         "design-review",
-        &[("queued", "approve or revise"), ("needs-human", "reject")],
+        &[
+            ("queued", "approve or revise"),
+            ("needs-human", "reject"),
+            ("design-review", "the lane's turn done at a newer head: a new ask, the old one superseded"),
+        ],
     ),
     (
         "impl",
         &[
             (
                 "review(n)",
-                "turn done passes its gate at the pushed head and CI there is green (or has no checks past ci_start_minutes), review spawned; waiting CI while it runs",
+                "turn done passes its gate at the pushed head and CI there is green, or its fast tier is (or has no checks past ci_start_minutes), review spawned; waiting CI while it runs",
             ),
             (
                 "fix(n)",
@@ -1196,7 +1204,7 @@ pub const STATES: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "review(n)",
-                "fix pushed and turn done passed, CI green at its head (or no checks past ci_start_minutes), next review round",
+                "fix pushed and turn done passed, CI or its fast tier green at its head (or no checks past ci_start_minutes), next review round",
             ),
             ("fix(n)", "CI red at the pushed head: ci-red-fix, the next fix round, no review"),
             (

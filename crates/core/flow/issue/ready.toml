@@ -1,7 +1,7 @@
 flow = "issue"
 states = ["ready"]
 reads = ["pr", "verdict", "ask"]
-ignores = ["lane", "host", "turn"]
+ignores = ["lane", "host", "turn", "fast"]
 in_flight = true
 
 [[row]]
@@ -73,7 +73,7 @@ id = "ci-running"
 when = { pr = ["pending"], verdict = ["PASS"], ask = ["none"] }
 do = "wait"
 then = ["unstick-ci"]
-owner = "drive"
+owner = "ci"
 timeout = "ci_stuck_minutes"
 say = "CI is running"
 
@@ -82,7 +82,7 @@ id = "ci-not-started"
 when = { pr = ["open"], verdict = ["PASS"], ask = ["none"] }
 do = "wait"
 then = ["unstick-ci", "ci-fail"]
-owner = "drive"
+owner = "ci"
 timeout = "ci_start_minutes"
 say = "CI has not started"
 
@@ -102,7 +102,7 @@ do = "update"
 owner = "drive"
 timeout = "act_minutes"
 to = ["fix", "needs-human"]
-say = "the PR conflicts: update it"
+say = "the PR conflicts with or is behind integration: update it"
 
 [[row]]
 id = "no-pr"

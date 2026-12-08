@@ -126,7 +126,8 @@ ends its tier, the others in it still run); a pipeline file's steps are a chain,
 release (its sign step holds secrets) builds again at a tree it built. A step may say `fast = true` (the fast tier)
 or `reuse = false`. A row older than `[limits] result_max_age_days` (14) is not reused and is deleted. A schedule's or
 a run card's run reuses nothing. `drover pr` and `drover pipeline show` print the tiers (`fast 4/4 · full 11/19 (3
-reused)`) and each part that is not green; `drover forge rerun` runs the parts with no row, `--all` forgets the tree's
+reused)`) and each part that is not green; #2457: the rollup marks each fast part `"tier": "fast"`, and a PR's
+review starts once those are green while the full tier still runs; `drover forge rerun` runs the parts with no row, `--all` forgets the tree's
 rows first. A part sent through runners is a row for its tag's platform; one the main host ran in its stead never is.
 
 #2507: a gate part the main host runs passes gatekeeper `--results <state dir>/checks/results/<fleet>`, so CI keeps

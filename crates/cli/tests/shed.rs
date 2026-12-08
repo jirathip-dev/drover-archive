@@ -1767,17 +1767,30 @@ fn a_silent_acp_lane_is_nudged_then_respawned_once_then_escalated() {
     let (_, w) = run(&later(&c, 60 + SILENT + 60), &cli, &["waiting", "sendmeter"]);
     assert!(w.contains("nudged"), "waiting shows the nudge: {w}");
     let out = drive_at(&c, &cli, 60 + 2 * SILENT + 1);
+    assert!(
+        out.contains("REFUSED LANE_PROGRESSING"),
+        "heard inside stall_minutes: {out}"
+    );
+    assert!(logged(&c, "respawned-silent").is_empty(), "{out}");
+    let out = drive_at(&c, &cli, 60 + 3 * SILENT + 1);
     assert_eq!(logged(&c, "respawned-silent").len(), 1, "{out}");
+    let sup = logged(&c, "supersede");
+    assert_eq!(sup.len(), 1, "{out}");
+    assert_eq!(
+        sup[0].str("reason"),
+        Some("silent 20m after its nudge: quiet 30m"),
+        "{sup:?}"
+    );
     assert_eq!(logged(&c, "spawn").len(), 2, "{out}");
     assert!(logged(&c, "needs-human").is_empty());
     mid_turn(&b);
     session(&b, &[turn()]);
-    drive_at(&c, &cli, 60 + 2 * SILENT + 30);
-    let out = drive_at(&c, &cli, 60 + 3 * SILENT + 31);
+    drive_at(&c, &cli, 60 + 3 * SILENT + 30);
+    let out = drive_at(&c, &cli, 60 + 4 * SILENT + 31);
     let nh = logged(&c, "needs-human");
     assert_eq!(nh.len(), 1, "{out}");
     assert_eq!(nh[0].str("code"), Some("LANE_SILENT"));
-    drive_at(&c, &cli, 60 + 5 * SILENT);
+    drive_at(&c, &cli, 60 + 6 * SILENT);
     assert_eq!(logged(&c, "needs-human").len(), 1);
     assert_eq!(logged(&c, "spawn").len(), 2);
     assert_eq!(logged(&c, "respawned-silent").len(), 1);

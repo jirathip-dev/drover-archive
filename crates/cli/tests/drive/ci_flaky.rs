@@ -153,8 +153,13 @@ fn a_push_with_ci_pending_waits_for_ci_then_green_starts_rev() {
     assert!(started("sendmeter-rev-12").is_empty(), "no review while CI runs");
     assert_eq!(state(&c), "impl");
     let line = waiting(&c, &r);
+    let ci = "ci: pushed, waiting CI at the head: review once green, a fix round once red";
     assert!(
-        line.contains("waiting CI at abc0000: test · review when green, a fix round when red"),
+        line.contains(said(
+            &c,
+            "waiting CI at abc0000: test · review when green, a fix round when red",
+            ci
+        )),
         "{line}"
     );
     let (code, status) = run(&c, &r, &["status", "sendmeter"]);
@@ -178,7 +183,12 @@ fn a_push_with_no_checks_yet_waits_until_ci_start_minutes_then_starts_rev() {
     let none = view(&head, &[]);
     let (out, steps) = drive(&c, &on(&wt, &head, &none));
     assert!(steps.is_empty(), "{out}");
-    assert!(waiting(&c, &on(&wt, &head, &none)).contains("waiting CI at abc0000: no checks yet"));
+    let line = waiting(&c, &on(&wt, &head, &none));
+    let row = "ci: pushed, no checks yet: review once ci_start_minutes pass";
+    assert!(
+        line.contains(said(&c, "waiting CI at abc0000: no checks yet", row)),
+        "{line}"
+    );
     let later = at(&c, 600);
     let r = on(&wt, &head, &none).once(
         "git -C /tmp/does-not-matter/sendmeter rev-parse --verify --quiet rev-12-r1",
@@ -215,7 +225,9 @@ fn a_push_with_ci_red_starts_a_fix_round_with_each_failed_check_log_and_no_rev()
             "gh api repos/jirathip-dev/sendmeter/branches/issue-12",
             &format!("{head}\n"),
         );
-    assert!(waiting(&c, &r).contains("CI red at abc0000: lint, test"));
+    let line = waiting(&c, &r);
+    let row = "drive: pushed, CI red: a fix round with each failed check's log tail, no review";
+    assert!(line.contains(said(&c, "CI red at abc0000: lint, test", row)), "{line}");
     let (out, steps) = drive(&c, &r);
     assert_eq!(steps, ["ci-red", "fix"], "{out}");
     assert!(started("sendmeter-rev-12").is_empty(), "no review of a red head");
@@ -291,7 +303,12 @@ fn red_ci_after_turn_done_with_its_promise_missed_still_starts_the_fix_round_on_
     let missed = json!({"kind": "next-pass", "promised": why, "age": 660, "why": "drive took no step"});
     ev(&c, 700, "promise-missed", missed);
     let r = red_on(&wt, &head);
-    assert!(waiting(&c, &r).contains("⚠ missed"), "the row shows the missed promise");
+    let line = waiting(&c, &r);
+    let row = "drive: pushed, CI red: a fix round with each failed check's log tail, no review";
+    assert!(
+        line.contains(said(&c, "⚠ missed", row)),
+        "the row shows the missed promise: {line}"
+    );
     let (out, steps) = drive(&c, &r);
     assert_eq!(steps, ["ci-red", "fix"], "{out}");
     let shas: Vec<String> = read(&c.state)
@@ -337,7 +354,10 @@ fn red_only_where_the_integration_head_is_red_too_is_base_red_never_a_fix_round_
         assert!(steps.is_empty(), "base red: no ci-red, no fix: {out}");
         assert_eq!(state(&c), "impl");
         let line = waiting(&now, &r);
-        assert!(line.contains(&format!("base red test at {head:.7}")), "{line}");
+        let today = format!("ci: base red test at {head:.7}");
+        let row =
+            "ci: pushed, CI red: a fix round with each failed check's log tail, no review: BASE_RED red at b100000 too";
+        assert!(line.contains(said(&c, &today, row)), "{line}");
         assert!(line.contains("waits on: base red"), "{line}");
     }
     let all = read(&c.state).unwrap();
@@ -380,7 +400,10 @@ fn a_stuck_card_whose_red_is_red_on_the_integration_head_too_is_cleared_next_pas
     assert_eq!(cleared.data["parts"], json!(["test"]));
     assert_eq!(all.iter().filter(|e| e.kind == "needs-human").count(), 1);
     let line = waiting(&now, &r);
-    assert!(line.contains(&format!("base red test at {head:.7}")), "{line}");
+    let today = format!("ci: base red test at {head:.7}");
+    let row = "ci: start this round's lane: BASE_RED red at b200000 too";
+    assert!(line.contains(said(&c, &today, row)), "{line}");
+    assert!(line.contains("waits on: base red"), "{line}");
     let (out, steps) = drive(&at(&c, 720), &r);
     assert!(steps.is_empty(), "still no fix round: {out}");
     assert_eq!(kinds(&c, "base-red-cleared").len(), 1, "once");

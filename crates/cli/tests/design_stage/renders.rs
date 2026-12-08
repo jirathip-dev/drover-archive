@@ -16,6 +16,7 @@ fn a_handoff_moves_the_renders_onto_the_design_branch_past_another_lanes_push_an
             ("docs/design/meter/README.md", readme),
         ],
     );
+    turn_done(&c, &r, "design");
     drive(&c, &r);
     assert_eq!(state(&c, 12), "design-review");
     let sha = git(&origin, &["rev-parse", "design"]);
@@ -124,6 +125,7 @@ fn a_local_fleets_architect_card_opens_drovers_folder_sheet_readme_first_then_th
             ("docs/architecture/meter/flow.png", "png"),
         ],
     );
+    turn_done(&c, &r, "architect");
     drive(&c, &r);
     let tip = git(&origin, &["rev-parse", "issue-12"]);
     let link = format!("/screens/designs/sendmeter/12?sha={tip}&dir=docs/architecture/meter");

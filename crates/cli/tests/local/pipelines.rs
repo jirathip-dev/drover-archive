@@ -14,6 +14,8 @@ use std::time::Duration;
 
 #[path = "slots.rs"]
 mod slots;
+#[path = "sweep.rs"]
+mod sweep;
 
 struct Host<'a> {
     fake: &'a Fake,

@@ -6,7 +6,7 @@
 - A `README.md` beside them maps each image (by file name) to the decision it shows. At handoff drover moves every
   other file there to `{issue}-<slug>/` on the `design` branch and links it from the README: only the README lands.
   Keep it small (at most 3 pages or screens, one commit within 60 min) unless the issue asks for variants; push it
-  and end your turn.
+  and end your turn with `drover turn done`: drover hands off only a head your `turn done` named.
   The owner then approves, revises (a note in your next brief) or rejects it; impl continues on this branch.
 - Design lanes take no part in `drover verdict` or `drover merge`; a PR, if any, is the owner's call.
 - Report: what you produced and where.

@@ -2,7 +2,7 @@
 - Commit the architecture under `docs/architecture/<slug>/`: `adr.md` (question, options, decision, consequences),
   the data shapes, the module boundaries, a statechart where state matters, the callers' usage first. No product code.
   Rendered images there move to `{issue}-<slug>/` on the `design` branch at handoff; the text stays.
-  Push it and end your turn. The owner then approves, revises (a note in your next brief) or rejects it; the design
+  Push it and end your turn with `drover turn done`. The owner then approves, revises (a note in your next brief) or rejects it; the design
   (if queued) or impl continues on this branch.
 - Architect lanes take no part in `drover verdict` or `drover merge`.
 - Report: what you decided and where.

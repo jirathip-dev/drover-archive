@@ -12,6 +12,8 @@ mod approved;
 mod park;
 #[path = "design_stage/renders.rs"]
 mod renders;
+#[path = "design_stage/rounds.rs"]
+mod rounds;
 
 static ONE: Mutex<()> = Mutex::new(());
 const ADDR: &str = "127.0.0.1:7777";
@@ -49,6 +51,13 @@ fn drive(c: &drover::Ctx, r: &dyn Runner) -> String {
     let (code, out) = run(c, r, &["drive"]);
     assert_eq!(code, 0, "{out}");
     out
+}
+
+fn turn_done(c: &drover::Ctx, r: &dyn Runner, role: &str) {
+    set_env("DROVER_LANE", &format!("sendmeter:12:{role}"));
+    let (code, out) = run(c, r, &["turn", "done"]);
+    std::env::remove_var("DROVER_LANE");
+    assert_eq!(code, 0, "{out}");
 }
 
 fn state(c: &drover::Ctx, n: u64) -> String {
@@ -93,6 +102,7 @@ fn a_marked_issue_gets_design_until_approved_and_an_unmarked_one_goes_straight_t
     );
     assert!(r.called(&wt12), "{:?}", r.calls.borrow());
     assert_eq!((state(&c, 12).as_str(), state(&c, 13).as_str()), ("design", "impl"));
+    turn_done(&c, &r, "design");
     let out = drive(&c, &r);
     assert!(
         out.contains(&format!("sendmeter #12 design-review: {HEAD:.7}")),
@@ -145,6 +155,7 @@ fn a_design_lane_whose_only_untracked_file_is_its_claude_local_md_hands_off() {
     r.replies.insert(0, (format!("git -C {} status", wt(&c, 12)), st));
     drive(&c, &r);
     assert_eq!(state(&c, 12), "design");
+    turn_done(&c, &r, "design");
     let out = drive(&c, &r);
     assert!(
         out.contains(&format!("sendmeter #12 design-review: {HEAD:.7}")),
@@ -210,6 +221,7 @@ fn parity_69_the_board_card_and_the_thread_ask_are_one_answer_first_tap_wins() {
     std::fs::create_dir_all(&png).unwrap();
     std::fs::write(png.join("1440.png"), b"\x89PNG wide").unwrap();
     drive(&c, &r);
+    turn_done(&c, &r, "design");
     drive(&c, &r);
     let ask = &kinds(&c, "needs-decision")[0];
     assert_eq!((ask.issue, ask.str("thread")), (Some(12), Some("t1")));
@@ -252,6 +264,9 @@ fn parity_69_the_board_card_and_the_thread_ask_are_one_answer_first_tap_wins() {
         )
         .reply(&format!("git -C {w} rev-list"), "0\n");
     let r13 = Both(r13, &r);
+    set_env("DROVER_LANE", "sendmeter:13:design");
+    assert_eq!(run(&c, &r13, &["turn", "done"]).0, 0);
+    std::env::remove_var("DROVER_LANE");
     drive(&c, &r13);
     assert_eq!(kinds(&c, "needs-decision")[1].issue, Some(13));
     let res = tap(&s, "thread-t1", "q2", "answer", &one, &cookie, c.now + 20);
@@ -289,6 +304,7 @@ fn revise_redoes_the_design_with_the_note_in_its_brief_five_times_in_a_row() {
     for k in 1..=5 {
         let r = fake(&c, &k.to_string().repeat(40));
         drive(&c, &r);
+        turn_done(&c, &r, "design");
         drive(&c, &r);
         assert_eq!(state(&c, 12), "design-review", "round {k}");
         let note = format!("round {k}: make the meter blue");
@@ -389,6 +405,7 @@ fn reject_pushes_one_commit_back_to_the_exact_pre_design_tree_and_needs_a_human(
     git(&w, &["commit", "-qm", "design 2"]);
     git(&w, &["push", "-q", "origin", "issue-12"]);
     let design = git(&w, &["rev-parse", "HEAD"]);
+    turn_done(&c, &r, "design");
     drive(&c, &r);
     assert_eq!(state(&c, 12), "design-review");
     let (code, out) = run(&c, &r, &["answer", "sendmeter", "q1", "3"]);
@@ -489,6 +506,7 @@ fn design_and_architect_run_architect_then_design_then_impl_which_links_the_adr(
     assert!(started(&sh, "sendmeter-architect-12") && !started(&sh, "sendmeter-design-12"));
     assert!(brief(&c).contains("# ROLE: ARCHITECT") && brief(&c).contains("docs/architecture/<slug>/"));
     assert_eq!(state(&c, 12), "design");
+    turn_done(&c, &r, "architect");
     drive(&c, &r);
     assert_eq!(state(&c, 12), "design-review");
     let ask = &kinds(&c, "needs-decision")[0];
@@ -512,6 +530,7 @@ fn design_and_architect_run_architect_then_design_then_impl_which_links_the_adr(
     assert!(started(&sh, "sendmeter-design-12"), "the design comes next");
     assert_eq!((state(&c, 12).as_str(), spawned(&c, "impl")), ("design", 0));
     let r = fake(&c, &"e".repeat(40));
+    turn_done(&c, &r, "design");
     drive(&c, &r);
     assert_eq!(run(&c, &r, &["answer", "sendmeter", "q2", "approve"]).0, 0);
     drive(&c, &r);
@@ -540,6 +559,7 @@ fn architect_revise_reruns_it_with_the_note_and_reject_needs_a_human() {
     let base = fake(&c, HEAD);
     let r = Both(adr(&c, HEAD), &base);
     drive(&c, &r);
+    turn_done(&c, &r, "architect");
     drive(&c, &r);
     assert_eq!(state(&c, 12), "design-review");
     let note = "split the store from the sync";
@@ -551,54 +571,13 @@ fn architect_revise_reruns_it_with_the_note_and_reject_needs_a_human() {
     drive(&c, &r);
     assert!(brief(&c).contains("# ROLE: ARCHITECT") && brief(&c).contains(note));
     assert_eq!((state(&c, 12).as_str(), spawned(&c, "architect")), ("design", 2));
+    turn_done(&c, &r, "architect");
     drive(&c, &r);
     assert_eq!(run(&c, &r, &["answer", "sendmeter", "q2", "reject"]).0, 0);
     assert_eq!(kinds(&c, "design-rejected")[0].str("role"), Some("architect"));
     assert_eq!(state(&c, 12), "needs-human");
     drive(&c, &r);
     assert_eq!((spawned(&c, "architect"), spawned(&c, "impl")), (2, 0));
-}
-
-#[test]
-fn a_superseded_design_lane_over_a_pushed_design_hands_it_off_once() {
-    let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (mut c, sh) = setup("design-supersede", "");
-    assert_eq!(
-        run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12", "--design"]).0,
-        0
-    );
-    drive(&c, &fake(&c, HEAD));
-    sh.lane("sendmeter-design-12", "working", &wt(&c, 12));
-    drive(&c, &fake(&c, HEAD));
-    assert_eq!(state(&c, 12), "design");
-    c.now += 1000;
-    let r = fake(&c, HEAD);
-    let (code, out) = run(
-        &c,
-        &r,
-        &["spawn", "sendmeter", "12", "design", "--supersede", "--why", "redo"],
-    );
-    assert_eq!(code, 0, "{out}");
-    assert_eq!(spawned(&c, "design"), 2);
-    let out = drive(&c, &r);
-    assert!(
-        out.contains(&format!("sendmeter #12 design-review: {HEAD:.7}")),
-        "{out}"
-    );
-    assert_eq!(
-        (state(&c, 12).as_str(), kinds(&c, "needs-decision").len()),
-        ("design-review", 1)
-    );
-    drive(&c, &r);
-    assert_eq!(kinds(&c, "design-review").len(), 1);
-    assert_eq!(run(&c, &r, &["answer", "sendmeter", "q1", "make it blue"]).0, 0);
-    c.now += 1000;
-    drive(&c, &r);
-    drive(&c, &r);
-    assert_eq!(
-        (state(&c, 12).as_str(), kinds(&c, "design-review").len()),
-        ("design", 1)
-    );
 }
 
 #[test]
@@ -618,6 +597,7 @@ fn a_design_brief_takes_the_medium_and_path_the_issue_names() {
         b.contains("- Medium: SwiftUI. You write only under `docs/design/`, `apple/design/x/`;"),
         "{b}"
     );
+    turn_done(&c, &r, "design");
     drive(&c, &r);
     let w = wt(&c, 12);
     assert!(base.called(&format!(
@@ -656,6 +636,7 @@ fn a_design_pushed_under_the_issues_named_path_raises_the_ask_and_one_elsewhere_
         git(&w, &["add", "apple"]);
         git(&w, &["commit", "-qm", "design"]);
         git(&w, &["push", "-q", "origin", "issue-12"]);
+        turn_done(&c, &r, "design");
         drive(&c, &r);
         let (_, waiting) = run(&c, &r, &["waiting", "sendmeter"]);
         let asks = kinds(&c, "needs-decision");
@@ -756,6 +737,7 @@ fn a_recipe_with_a_clip_hands_off_the_images_and_the_clip() {
     git(&w, &["add", "."]);
     git(&w, &["commit", "-qm", "design"]);
     git(&w, &["push", "-q", "origin", "issue-12"]);
+    turn_done(&c, &r, "design");
     drive(&c, &r);
     assert_eq!(state(&c, 12), "design-review");
     for e in [&kinds(&c, "design-review")[0], &kinds(&c, "needs-decision")[0]] {
@@ -851,6 +833,7 @@ fn a_job_filed_architect_ask_goes_into_the_desk_thread_and_a_typed_owner_line_th
     let r = RealGit(fake(&c, HEAD));
     drive(&c, &r);
     push(&w, &[("docs/architecture/meter/README.md", "# Meter\n")]);
+    turn_done(&c, &r, "architect");
     drive(&c, &r);
     let ask = &kinds(&c, "needs-decision")[0];
     assert_eq!((ask.issue, ask.str("thread")), (Some(12), Some("t1")));
@@ -894,6 +877,7 @@ fn an_architect_ask_quotes_the_summary_and_links_the_adr_folder_at_the_sha_and_a
             ("docs/architecture/meter/adr.md", "# ADR\n\n## Decision\n\nnot this\n"),
         ],
     );
+    turn_done(&c, &r, "architect");
     drive(&c, &r);
     let link = tree(&head, "docs/architecture/meter");
     let q = format!(
@@ -914,6 +898,7 @@ fn an_architect_ask_quotes_the_summary_and_links_the_adr_folder_at_the_sha_and_a
     drive(&c, &r);
     let readme = readme.replace("synced nightly", "synced hourly");
     let head2 = push(&w, &[("docs/architecture/meter/README.md", &readme)]);
+    turn_done(&c, &r, "architect");
     drive(&c, &r);
     let ask = &kinds(&c, "needs-decision")[1];
     let q = ask.str("question").unwrap();
@@ -947,6 +932,7 @@ fn a_design_ask_links_its_renders_folder_on_the_design_branch_at_the_pushed_sha(
             ),
         ],
     );
+    turn_done(&c, &r, "design");
     drive(&c, &r);
     let ask = &kinds(&c, "needs-decision")[0];
     assert_ne!(git(&w, &["rev-parse", "HEAD"]), head, "the renders left the branch");
@@ -973,6 +959,7 @@ fn without_a_summary_the_ask_quotes_the_adrs_decision_and_without_either_it_read
     ] {
         let (c, w, r, _sh) = staged(name, "--architect");
         let head = push(&w, &[("docs/architecture/meter/adr.md", file)]);
+        turn_done(&c, &r, "architect");
         drive(&c, &r);
         let ask = &kinds(&c, "needs-decision")[0];
         let bare = format!("Architecture (ADR) for #12 is ready ({head:.7}): approve, revise (type a note) or reject?");
@@ -994,6 +981,7 @@ fn a_long_summary_is_cut_at_a_line_end_near_600_characters() {
     let lines: Vec<String> = (0..20).map(|i| format!("{i:02} {}", "x".repeat(46))).collect();
     let readme = format!("## Summary\n{}\n", lines.join("\n"));
     push(&w, &[("docs/architecture/meter/README.md", &readme)]);
+    turn_done(&c, &r, "architect");
     drive(&c, &r);
     let sum = kinds(&c, "needs-decision")[0].str("summary").unwrap().to_string();
     assert_eq!(sum, format!("{}\n…", lines[..12].join("\n")));
@@ -1137,6 +1125,7 @@ fn a_design_lane_that_pushed_its_artifact_and_asked_is_not_respawned() {
     let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (mut c, w, r, sh) = staged("architect-asked", "--architect");
     push(&w, &[("docs/architecture/meter/adr.md", "# ADR\n")]);
+    turn_done(&c, &r, "architect");
     drive(&c, &r);
     assert_eq!(
         (state(&c, 12).as_str(), kinds(&c, "needs-decision").len()),
@@ -1160,6 +1149,7 @@ fn a_stale_approve_after_a_revise_starts_no_impl_until_a_new_design_ask_is_appro
     );
     let r = fake(&c, HEAD);
     drive(&c, &r);
+    turn_done(&c, &r, "design");
     drive(&c, &r);
     assert_eq!(state(&c, 12), "design-review");
     let revise = json!({"id": "q1", "choice": "revise: redraw it", "by": "orchestrator-t1"});
@@ -1173,6 +1163,7 @@ fn a_stale_approve_after_a_revise_starts_no_impl_until_a_new_design_ask_is_appro
     assert!(!started(&sh, "sendmeter-impl-12"), "the stale approve started impl");
     assert_eq!((state(&c, 12).as_str(), spawned(&c, "design")), ("design", 2));
     let r2 = fake(&c, &"e".repeat(40));
+    turn_done(&c, &r2, "design");
     drive(&c, &r2);
     assert_eq!(state(&c, 12), "design-review");
     assert_eq!(run(&c, &r2, &["answer", "sendmeter", "q2", "approve"]).0, 0);
@@ -1318,6 +1309,7 @@ fn a_blocks_design_hands_off_with_its_blocks_check_and_new_findings_go_back_to_t
     let before = sh.sent(lane).len();
 
     let r = Both(guarded(&c, 1, &["lint/raw-colour"]), &base);
+    turn_done(&c, &r, "design");
     let out = drive(&c, &r);
     assert!(
         out.contains("sendmeter #12 design blocks check: 1 new finding(s), sent to"),
@@ -1361,6 +1353,7 @@ fn a_clean_blocks_check_hands_off_at_once_and_a_plain_html_design_runs_none() {
     let base = fake(&c, HEAD);
     let r = Both(guarded(&c, 0, &[]), &base);
     drive(&c, &r);
+    turn_done(&c, &r, "design");
     drive(&c, &r);
     assert_eq!(state(&c, 12), "design-review");
     assert_eq!(kinds(&c, "design-review")[0].val("ui_check")["result"], "clean");
@@ -1371,6 +1364,7 @@ fn a_clean_blocks_check_hands_off_at_once_and_a_plain_html_design_runs_none() {
     );
     let base = fake(&c, HEAD);
     drive(&c, &base);
+    turn_done(&c, &base, "design");
     drive(&c, &base);
     assert_eq!(state(&c, 12), "design-review");
     assert!(!base.called("sh -c o=$(mktemp)") && kinds(&c, "ui-check").is_empty());
@@ -1409,6 +1403,7 @@ fn a_pushed_round_whose_worktree_git_does_not_answer_waits_for_its_ask_instead_o
         let lane = kinds(&c, "spawn")[0].str("agent").unwrap().to_string();
         sh.set(&lane, |t| t["reported"] = json!({"state": "working"}));
         let head = push(&w, &[(file, "# round\n")]);
+        turn_done(&c, &r, role);
         sh.set(&lane, |t| t["reported"] = json!({"state": "done", "note": "end_turn"}));
         c.now += 300;
         drive(&c, &Hung(&r, w.display().to_string()));
@@ -1452,30 +1447,4 @@ fn a_pushed_round_whose_worktree_git_does_not_answer_waits_for_its_ask_instead_o
         );
         assert!(respawned(&c) > 0, "{role}: nothing new over the reviewed head respawns");
     }
-}
-
-#[test]
-fn a_design_ask_whose_lane_is_superseded_closes_superseded_and_never_leaves_a_second_card() {
-    let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (mut c, _sh) = setup("design-ask-superseded", "");
-    assert_eq!(
-        run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12", "--design"]).0,
-        0
-    );
-    let r = fake(&c, HEAD);
-    drive(&c, &r);
-    drive(&c, &r);
-    assert_eq!(state(&c, 12), "design-review");
-    c.now += 1000;
-    let (code, out) = run(
-        &c,
-        &r,
-        &["spawn", "sendmeter", "12", "design", "--supersede", "--why", "redo"],
-    );
-    assert_eq!(code, 0, "{out}");
-    let (_, all) = run(&c, &r, &["asks", "sendmeter", "--all"]);
-    let row = all.lines().find(|l| l.contains("q1")).unwrap_or_default();
-    assert!(row.contains("closed: superseded"), "#1611: {all}");
-    let (_, open) = run(&c, &r, &["asks", "sendmeter"]);
-    assert!(!open.contains("q1"), "no owner card left for the old design: {open}");
 }

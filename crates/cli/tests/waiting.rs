@@ -353,37 +353,43 @@ fn every_idle_lane_of_an_issue_gets_a_reason() {
 #[test]
 fn waiting_lists_every_open_item_with_its_next_command() {
     let (c, r) = fixture("waiting-cmd");
+    let _sh = FakeShed::attached(&c);
     let (code, out) = run(&c, &r, &["waiting", "sendmeter"]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("sendmeter #42 drive: pushed fix 605297c, waiting for drive (next pass ≤ 5 min) to spawn review (8m) → drover spawn sendmeter 42 rev"), "{out}");
-    assert!(
-        out.contains("sendmeter #1 owner: waiting on your answer (q3) (10m) · waits on: ask\n"),
-        "{out}"
-    );
-    assert!(
-        out.contains("sendmeter #5 ci: PASS · CI running 0/1 (24m) · waits on: CI\n"),
-        "{out}"
-    );
-    assert!(
-        out.contains("sendmeter #10 drive: lane gone, no push: respawning impl (25m) → drover spawn sendmeter 10 impl --supersede · waits on: agent (impl, none live)\n"),
-        "{out}"
-    );
+    for (today, row) in [
+        (
+            "sendmeter #42 drive: pushed fix 605297c, waiting for drive (next pass ≤ 5 min) to spawn review (8m) → drover spawn sendmeter 42 rev",
+            "sendmeter #42 drive: pushed, CI green: review starts (8m) → drover spawn sendmeter 42 rev",
+        ),
+        (
+            "sendmeter #1 owner: waiting on your answer (q3) (10m) · waits on: ask\n",
+            "sendmeter #1 owner: an ask is open: the orchestrator thread first, then the owner · with the orchestrator (10m) · waits on: ask\n",
+        ),
+        (
+            "sendmeter #5 ci: PASS · CI running 0/1 (24m) · waits on: CI\n",
+            "sendmeter #5 ci: CI is running (24m) · waits on: CI\n",
+        ),
+        (
+            "sendmeter #10 drive: lane gone, no push: respawning impl (25m) → drover spawn sendmeter 10 impl --supersede · waits on: agent (impl, none live)\n",
+            "sendmeter #10 drive: the lane is gone: respawn it (25m) → drover spawn sendmeter 10 impl --supersede · waits on: agent (impl, none live)\n",
+        ),
+        (
+            "sendmeter #12 drive: reviewer exited without a verdict: reviewing again",
+            "sendmeter #12 drive: the check is gone: respawn it once it is quiet for stall_minutes (39m) → drover spawn sendmeter 12 rev --supersede",
+        ),
+        (
+            "sendmeter #14 drive: verdict written, waiting for drive (next pass ≤ 5 min) to record it (24m) → ? · waits on: review\n",
+            "sendmeter #14 drive: the check is gone: respawn it once it is quiet for stall_minutes (24m) → ? · waits on: review\n",
+        ),
+    ] {
+        assert!(out.contains(said(&c, today, row)), "{out}");
+    }
     let (_, j) = run(&c, &r, &["waiting", "--json"]);
     let v: serde_json::Value = serde_json::from_str(&j).unwrap();
     assert_eq!(
         v.as_array().unwrap().len(),
         14,
         "#9 and #12's reviewers exited, #7, #10 and #11 gone, #5 and #13 listed too: {out}"
-    );
-    assert!(
-        out.contains("sendmeter #12 drive: reviewer exited without a verdict: reviewing again"),
-        "{out}"
-    );
-    assert!(
-        out.contains(
-            "sendmeter #14 drive: verdict written, waiting for drive (next pass ≤ 5 min) to record it (24m) → ? · waits on: review\n"
-        ),
-        "unclear verdict word: {out}"
     );
     let (_, st) = run(&c, &r, &["status", "sendmeter"]);
     assert!(
@@ -394,7 +400,7 @@ fn waiting_lists_every_open_item_with_its_next_command() {
         "{st}"
     );
     assert!(
-        !st.contains("orch") && !out.contains("orch"),
+        !st.contains("orch") && !out.replace("orchestrator", "").contains("orch"),
         "#155: no orch wording\n{st}{out}"
     );
 }
@@ -740,6 +746,7 @@ fn a_promise_missed_after_the_disk_recovers_names_the_current_hold_not_disk_low_
 #[test]
 fn waiting_flow_prints_each_issues_state_condition_and_row_under_its_line() {
     let (c, r) = fixture("waiting-flow");
+    let _sh = FakeShed::attached(&c);
     let (code, out) = run(&c, &r, &["waiting", "sendmeter", "--flow"]);
     assert_eq!(code, 0, "{out}");
     let flow = |n: u64| {
@@ -756,20 +763,20 @@ fn waiting_flow_prints_each_issues_state_condition_and_row_under_its_line() {
     let l = flow(42);
     assert!(l.contains("  flow: fix · lane gone · "), "{l}");
     assert!(
-        l.contains(" · pr green · verdict none · ask none · turn done · issue/build/pushed ("),
+        l.contains(" · pr green · verdict none · ask none · turn done · fast none · issue/build/pushed ("),
         "{l}"
     );
     assert!(l.contains("PR 100 at 605297c"), "{l}");
     let l = flow(1);
     assert!(
         l.contains("  flow: impl · ")
-            && l.contains(" · pr none · verdict none · ask open · turn none · issue/build/ask-open ("),
+            && l.contains(" · pr none · verdict none · ask open · turn none · fast none · issue/build/ask-open ("),
         "{l}"
     );
     assert!(l.contains("ask q3 open") && l.contains("no PR;"), "{l}");
     let l = flow(4);
     assert!(l.contains(" · exit retry merge · hold none"), "{l}");
-    assert!(l.contains("  flow: ready · lane none · host up · pr green · verdict PASS · ask none · turn none · issue/ready/merge ("), "{l}");
+    assert!(l.contains("  flow: ready · lane none · host up · pr green · verdict PASS · ask none · turn none · fast none · issue/ready/merge ("), "{l}");
     let l = flow(6);
     assert!(
         l.contains(" · verdict written · ") && l.contains("issue/review/record ("),
@@ -941,7 +948,7 @@ fn each_lane_groups_by_what_its_issue_does_on_the_api_and_the_lanes_screen() {
     let gates = by_id(&screen, "lanes-gates").unwrap_or_else(|| panic!("{screen}"));
     assert_eq!(gates["header"], "gates (1)", "{screen}");
     let row = by_id(&screen, "l-sendmeter-rev-5-r1").unwrap();
-    assert_eq!(row["subtitle"], "rev · local · PASS · CI running 0/1", "{row}");
+    assert_eq!(row["subtitle"], "rev · ‹local› · PASS · CI running 0/1", "{row}");
     for id in [
         "lanes-working",
         "lanes-drive-next",

@@ -103,7 +103,7 @@ impl On {
             "owner" => On::Ask,
             _ if crate::waiting::outside(w) => On::BlockedOn,
             _ if HOST_WORDS.iter().any(|h| w.what.contains(h)) => On::Host,
-            _ if w.what.starts_with(crate::waiting::BASE_RED) => On::BaseRed,
+            _ if w.what.starts_with(crate::waiting::BASE_RED) || w.what.contains(crate::flow::BASE_RED) => On::BaseRed,
             _ if w.who == "ci" || w.what.starts_with(crate::waiting::WAITING_CI) => On::Ci,
             _ if matches!(w.promise, Some(Kind::Merging | Kind::WaitingOn)) || next.starts_with("drover merge ") => {
                 On::Merge

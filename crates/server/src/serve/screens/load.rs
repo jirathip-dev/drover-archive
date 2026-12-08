@@ -55,10 +55,10 @@ fn agent_of(ev: &[Event], holder: &str) -> Option<String> {
 }
 
 fn slot(ev: &[Event], (_, t): &(String, Ticket), place: Option<usize>, cap: u64, now: u64) -> LoadSlot {
-    let kind = match () {
-        () if t.lane.starts_with("ci:") => "ci-gate",
-        () if t.first => "done-check",
-        () => "lane-build",
+    let kind = if t.lane.starts_with("ci:") {
+        "ci-gate"
+    } else {
+        "lane-build"
     };
     LoadSlot {
         holder: t.lane.clone(),
@@ -374,7 +374,6 @@ fn host_tiles(h: &LoadHost) -> Vec<k::Block> {
 fn kind_word(k: &str) -> &'static str {
     match k {
         "ci-gate" => "CI gate",
-        "done-check" => "done check",
         _ => "lane build",
     }
 }

@@ -16,7 +16,9 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+mod lane;
 mod repo;
+pub(crate) use lane::progressed;
 pub(crate) use repo::clear_locks;
 use repo::reopened;
 
@@ -920,28 +922,6 @@ pub fn dirty_past(r: &dyn Runner, wt: &Path, kept: Option<&str>) -> Option<Strin
     }
 }
 
-pub(crate) fn progressed(
-    now: u64,
-    stall: u64,
-    events: &[Event],
-    live: &[&Session],
-    (fleet, issue, agent): (&str, u64, &str),
-) -> Option<u64> {
-    let from = last_spawn(events, agent).map_or(0, |e| e.ts);
-    let mine = |e: &&Event| {
-        e.ts >= from
-            && (e.is("pushed", fleet, issue)
-                || e.is("turn-end", fleet, issue)
-                || e.kind == "lane-state" && e.str("agent") == Some(agent))
-    };
-    let at = if live.iter().any(|a| a.busy()) {
-        Some(now)
-    } else {
-        events.iter().rfind(mine).map(|e| e.ts)
-    };
-    at.map(|t| now.saturating_sub(t)).filter(|a| *a < stall)
-}
-
 /// `spawn`'s flags.
 #[derive(Default, clap::Args)]
 pub struct Opts {
@@ -1213,19 +1193,17 @@ fn start(
             format!("{msg}{}", if stale { "" } else { "; `--supersede` replaces it" }),
         );
     }
-    let asked = o.by.as_deref().is_some_and(|b| b != "drive") && o.why.is_none();
-    if let Some(age) = (asked && !stale && !ended && !live.is_empty())
-        .then(|| {
-            progressed(
-                ctx.now,
-                cfg.limits.stall_minutes * 60,
-                &events,
-                &live,
-                (fleet, issue, &p.agent),
-            )
-        })
-        .flatten()
-    {
+    let (finished, check) = (live.iter().all(over), f.family(role) == "rev");
+    let at = (stale, ended, o.why.clone());
+    let lane = lane::judge(
+        ctx,
+        cfg,
+        &events,
+        (&live, finished, check),
+        at,
+        (fleet, issue, &p.agent),
+    );
+    if let Some(age) = lane.progressing {
         let age = crate::events::age(age);
         return refused(
             "LANE_PROGRESSING",
@@ -1309,8 +1287,8 @@ fn start(
         if stale.is_none() && !hung {
             crate::check::reap(ctx, cfg, &old, was, (fleet, Some(issue)), owt)?;
         }
-        let why: Vec<&str> = dup.iter().map(|d| d.1.as_str()).collect();
-        let mut d = json!({"role": role, "agent": p.agent, "killed": killed, "reason": why.join("; "), "wip": wip, "why": o.why, "by": o.by});
+        let found: Vec<&str> = dup.iter().map(|d| d.1.as_str()).collect();
+        let mut d = json!({"role": role, "agent": p.agent, "killed": killed, "reason": lane.reason, "found": found.join("; "), "wip": wip, "why": o.why, "by": o.by});
         if let Some(e) = stale {
             d.put("stale_host", json!(e.str("host")))
                 .put("stale_pane", json!(e.str("pane")));

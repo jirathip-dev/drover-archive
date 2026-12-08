@@ -97,7 +97,7 @@ Source: GitHub, through the PR cache (`gh::cached_pr`). One value, the first tha
 | `none` | no PR for the branch |
 | `merged` **+** | merged, and drover did not log the merge |
 | `closed` **+** | closed unmerged |
-| `conflicting` | `mergeable = CONFLICTING` |
+| `conflicting` | `mergeable = CONFLICTING`, or `mergeStateStatus = BEHIND` where integration makes a ready PR catch up (`update_ready`) |
 | `red` | a required check failed at the head |
 | `pending` | a required check is queued or running at the head |
 | `green` | every required check passed at the head |

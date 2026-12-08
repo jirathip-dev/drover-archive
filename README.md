@@ -54,8 +54,8 @@ Shipped on `staging`. Each line names the PR (or file) that proves it.
 - The lane hook blocks merges, comments and protected pushes; reviewers are read-only (`hooks/`, #848).
 - Serial path groups (#306) and arch-check from `.drover/arch.toml` (#758, #772).
 - `--repro`, `--perf` and `--refactor` playbooks (#758); impl lanes end each turn with `drover turn` (#591).
-- `drover turn done` is a hard gate: no review until the PR body names the pushed head and format and arch-check
-  pass (#1362); `drover why` shows a line's commit, issue and the issue's asks and answers (#691).
+- `drover turn done` is a hard gate: no review until the PR body names the pushed head (#1362) and the head's
+  check passes its fast tier (format, arch-check, lint; #2457); `drover why` shows a line's commit, issue and the issue's asks and answers (#691).
 - A deterministic simulation of concurrent passes: `just sim` (#695, #697).
 
 **Roles**

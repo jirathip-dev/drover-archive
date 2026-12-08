@@ -1548,6 +1548,7 @@ pub fn evacuate(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) ->
             }
             let o = crate::spawn::Opts {
                 supersede: true,
+                why: Some(format!("host {name} unreachable: restart on the main host")),
                 host: Some("main".into()),
                 ..Default::default()
             };

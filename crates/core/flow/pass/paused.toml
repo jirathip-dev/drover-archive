@@ -1,7 +1,7 @@
 flow = "pass"
 states = ["paused"]
 reads = []
-ignores = ["lane", "host", "pr", "verdict", "ask", "turn"]
+ignores = ["lane", "host", "pr", "verdict", "ask", "turn", "fast"]
 
 [[row]]
 id = "paused"

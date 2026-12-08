@@ -23,12 +23,13 @@ stateDiagram-v2
     queued --> design : decided, start
     queued --> impl : decided, start
     design --> design_review : ended
+    design_review --> design_review : ask-open
     design_review --> queued : decided
     design_review --> design : decided
     design_review --> needs_human : decided
     impl --> merged : merged-outside
     impl --> needs_human : pr-closed, ci-red-fix, lane-blocked
-    impl --> review : pushed, waiting-ci, ci-not-started, no-change
+    impl --> review : pushed, fast-green, waiting-ci, ci-not-started, no-change
     impl --> fix : waiting-ci, ci-red-fix
     impl --> ready : no-change
     review --> merged : merged-outside
@@ -37,18 +38,18 @@ stateDiagram-v2
     review --> fix : record
     fix --> merged : merged-outside
     fix --> needs_human : pr-closed, ci-red-fix, lane-blocked
-    fix --> review : pushed, waiting-ci, ci-not-started, no-change
+    fix --> review : pushed, fast-green, waiting-ci, ci-not-started, no-change
     fix --> fix : waiting-ci, ci-red-fix
     fix --> ready : no-change
     ready --> merged : merged-outside, merge
     ready --> needs_human : pr-closed, ci-red, conflict
     ready --> review : next-check
     ready --> fix : merge, ci-red, conflict
-    blocked --> merged : merged-outside
-    blocked --> needs_human : pr-closed
+    blocked --> merged : merged-outside, merge
+    blocked --> needs_human : pr-closed, conflict
+    blocked --> fix : merge, conflict, back
     blocked --> ready : back
     blocked --> review : back
-    blocked --> fix : back
     needs_human --> queued : decided
     needs_human --> impl : decided
     needs_human --> fix : decided
@@ -132,6 +133,7 @@ flowchart TD
     other -.- k_thread_resend_minutes(["thread_resend_minutes = 5"])
     other -.- k_transcript_days(["transcript_days = 30"])
     other -.- k_result_max_age_days(["result_max_age_days = 14"])
+    other -.- k_sweep_hours(["sweep_hours = 24"])
     other -.- k_runners_wait_minutes(["runners_wait_minutes = 5"])
     other -.- k_start_hold_hours(["start_hold_hours = 24"])
     other -.- k_wait_max_hours(["wait_max_hours = 24"])
@@ -153,8 +155,6 @@ flowchart TD
     other -.- k_notify_secs(["notify_secs = 15"])
     other -.- k_gate_kill_min_secs(["gate_kill_min_secs = 30"])
     other -.- k_gate_kill_max_secs(["gate_kill_max_secs = 1800"])
-    other -.- k_done_slot_wait_minutes(["done_slot_wait_minutes = 10"])
-    other -.- k_done_slot_say_secs(["done_slot_say_secs = 60"])
     other -.- k_batch_settle_secs(["batch_settle_secs = 30"])
     other -.- k_shed_read_millis(["shed_read_millis = 300"])
     other -.- k_acp_judge_secs(["acp_judge_secs = 30"])

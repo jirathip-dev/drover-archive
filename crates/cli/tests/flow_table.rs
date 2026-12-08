@@ -26,7 +26,7 @@ fn base(state: &str) -> &str {
 fn every_state_and_condition_has_one_row_with_an_owner_and_a_timeout() {
     let t = table().unwrap();
     let conds: Vec<Cond> = Cond::every().collect();
-    assert_eq!(conds.len(), 20_160);
+    assert_eq!(conds.len(), 60_480);
     let mut held = vec![];
     for flow in &t.flows {
         let states: Vec<&String> = flow.files.iter().flat_map(|f| &f.states).collect();
@@ -58,7 +58,7 @@ fn every_state_and_condition_has_one_row_with_an_owner_and_a_timeout() {
         }
     }
     assert_eq!(held, ["issue/parked/parked", "pass/paused/paused"]);
-    assert_eq!(Fact::ALL.len(), 6);
+    assert_eq!(Fact::ALL.len(), 7);
 }
 
 #[test]
@@ -93,7 +93,7 @@ const ROW: &str = r#"
 flow = "card"
 states = ["posted"]
 reads = []
-ignores = ["lane", "host", "pr", "verdict", "ask", "turn"]
+ignores = ["lane", "host", "pr", "verdict", "ask", "turn", "fast"]
 
 [[row]]
 id = "waiting"

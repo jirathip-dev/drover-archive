@@ -203,6 +203,10 @@ fn concurrent_full_fast_and_kick_passes_over_one_finished_design_lane_post_one_a
     let (code, out) = run(&c, &fake, &["drive"]);
     assert_eq!(code, 0, "{out}");
     assert_eq!(kinds(&c, "spawn").len(), 1, "the design lane: {out}");
+    set_env("DROVER_LANE", "sendmeter:12:design");
+    let (code, out) = run(&c, &fake, &["turn", "done"]);
+    std::env::remove_var("DROVER_LANE");
+    assert_eq!(code, 0, "{out}");
     let r = Meet {
         fake,
         diff: format!("git -C {wt} log --format= --name-only"),
