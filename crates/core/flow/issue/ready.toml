@@ -102,7 +102,7 @@ do = "update"
 owner = "drive"
 timeout = "act_minutes"
 to = ["fix", "needs-human"]
-say = "the PR conflicts: update it"
+say = "the PR conflicts with or is behind integration: update it"
 
 [[row]]
 id = "no-pr"

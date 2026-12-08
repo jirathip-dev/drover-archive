@@ -179,13 +179,15 @@ impl<'a> Seen<'a> {
         let (ev, now, sp) = (&self.events[..], self.ctx.now, ep.spawn.as_ref());
         let m = sp.and_then(|e| e.str("machine"));
         let json = crate::gh::cached_pr(self.ctx, &s.fleet, s.issue);
-        let req = self.cfg.fleet.get(&s.fleet).map_or(&[][..], |f| f.checks(&json));
+        let f = self.cfg.fleet.get(&s.fleet);
+        let req = f.map_or(&[][..], |f| f.checks(&json));
+        let strict = f.is_some_and(|f| crate::gh::update_ready(self.ctx, None, f, &s.fleet));
         let (lane, l) = lane(&self.view, sp);
         let (host, h) = match sp {
             Some(_) => host(self.view.at(m), self.view.at(None), &self.cfg.limits, now),
             None => (Host::Up, "no lane".into()),
         };
-        let (pr, p) = pr(&json, req);
+        let (pr, p) = pr(&json, req, strict);
         let (verdict, v) = verdict(ev, s, json.at("headRefOid").as_str());
         let (ask, a) = ask(ev, &self.asks, s);
         let (turn, t) = turn(ev, s);
@@ -277,14 +279,15 @@ pub fn host(at: Option<&HostSeen>, main: Option<&HostSeen>, l: &Limits, now: u64
     }
 }
 
-/// The issue branch's PR, as the PR cache holds `pr`, its checks judged by `required`.
-pub fn pr(pr: &serde_json::Value, required: &[String]) -> (Pr, String) {
+/// The issue branch's PR, as the PR cache holds `pr`, its checks judged by `required`; behind integration counts as conflicting when `strict` makes it catch up.
+pub fn pr(pr: &serde_json::Value, required: &[String], strict: bool) -> (Pr, String) {
     let checks = crate::gh::required(pr.at("statusCheckRollup"), required);
     let v = match (pr.at("state").as_str(), pr.at("mergeable").as_str()) {
         (None, _) => Pr::None,
         (Some("MERGED"), _) => Pr::Merged,
         (Some("CLOSED"), _) => Pr::Closed,
         (_, Some("CONFLICTING")) => Pr::Conflicting,
+        _ if strict && pr.at("mergeStateStatus") == "BEHIND" => Pr::Conflicting,
         _ if checks.as_array().is_none_or(Vec::is_empty) => Pr::Open,
         _ => match crate::gh::ci(&checks) {
             "failed" => Pr::Red,

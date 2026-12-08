@@ -161,6 +161,7 @@ Old logs only. After cut-over no row leads here: a refused merge is a failed try
 |---|---|---|---|---|---|---|---|---|
 | `merged-outside` | merged | | record-merge | drive | `act_minutes` | | | merged |
 | `pr-closed` | closed | | raise-card | drive | `act_minutes` | | orch | needs-human |
+| `conflict` | conflicting | PASS | update | drive | `act_minutes` | | | fix, needs-human |
 | `back` | none, open, pending, red, green, conflicting | none, written, PASS, FAIL, refused | reconcile | drive | `act_minutes` | | | ready, review, fix |
 
 ### `needs-human` · reads ask

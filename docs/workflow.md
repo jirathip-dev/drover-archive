@@ -45,10 +45,10 @@ stateDiagram-v2
     ready --> review : next-check
     ready --> fix : merge, ci-red, conflict
     blocked --> merged : merged-outside
-    blocked --> needs_human : pr-closed
+    blocked --> needs_human : pr-closed, conflict
+    blocked --> fix : conflict, back
     blocked --> ready : back
     blocked --> review : back
-    blocked --> fix : back
     needs_human --> queued : decided
     needs_human --> impl : decided
     needs_human --> fix : decided

@@ -74,6 +74,7 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 |---|---|---|---|---|---|---|---|---|---|
 | `merged-outside` | merged | | record-merge | drive | `act_minutes` |  |  | merged | merged outside drover: record it |
 | `pr-closed` | closed | | raise-card | drive | `act_minutes` |  | orch | needs-human | PR closed outside drover: a card |
+| `conflict` | conflicting | PASS | update | drive | `act_minutes` |  |  | fix, needs-human | the PR conflicts with or is behind integration: update it |
 | `back` | none, open, pending, red, green, conflicting | none, written, PASS, FAIL, refused | reconcile | drive | `act_minutes` |  |  | ready, review, fix | an old blocked state: reconcile |
 
 ### `impl`, `fix` (file `build`) · reads lane, host, pr, verdict, ask, turn, fast · in flight
@@ -168,7 +169,7 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `ci-running` | pending | PASS | none | wait | drive | `ci_stuck_minutes` | unstick-ci |  |  | CI is running |
 | `ci-not-started` | open | PASS | none | wait | drive | `ci_start_minutes` | unstick-ci, ci-fail |  |  | CI has not started |
 | `ci-red` | red | PASS | none | ci-fail | drive | `act_minutes` |  |  | fix, needs-human | CI is red: a fix round |
-| `conflict` | conflicting | PASS | none | update | drive | `act_minutes` |  |  | fix, needs-human | the PR conflicts: update it |
+| `conflict` | conflicting | PASS | none | update | drive | `act_minutes` |  |  | fix, needs-human | the PR conflicts with or is behind integration: update it |
 | `no-pr` | none | PASS | none | reconcile | drive | `act_minutes` |  | orch |  | PASS with no PR: reconcile |
 
 ### `review` (file `review`) · reads lane, host, pr, verdict, ask · in flight

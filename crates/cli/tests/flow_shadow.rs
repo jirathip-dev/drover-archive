@@ -7,6 +7,8 @@ mod flow_on;
 mod report_groups;
 #[path = "flow_shadow/review_on.rs"]
 mod review_on;
+#[path = "flow_shadow/update_on.rs"]
+mod update_on;
 use common::*;
 use drover::config::Limits;
 use drover::events::{append, read, Event, IssueState};

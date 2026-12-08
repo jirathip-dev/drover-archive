@@ -23,6 +23,15 @@ to = ["needs-human"]
 say = "PR closed outside drover: a card"
 
 [[row]]
+id = "conflict"
+when = { pr = ["conflicting"], verdict = ["PASS"] }
+do = "update"
+owner = "drive"
+timeout = "act_minutes"
+to = ["fix", "needs-human"]
+say = "the PR conflicts with or is behind integration: update it"
+
+[[row]]
 id = "back"
 when = { pr = ["none", "open", "pending", "red", "green", "conflicting"], verdict = ["none", "written", "PASS", "FAIL", "refused"] }
 do = "reconcile"
