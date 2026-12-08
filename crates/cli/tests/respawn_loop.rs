@@ -32,6 +32,13 @@ fn respawn(c: &drover::Ctx, r: &Fake, mins: u64) -> (i32, String) {
     )
 }
 
+fn lane_respawn(c: &drover::Ctx, r: &Fake, mins: u64) -> (i32, String) {
+    set_env("DROVER_LANE", "sendmeter:12:impl");
+    let out = respawn(c, r, mins);
+    std::env::remove_var("DROVER_LANE");
+    out
+}
+
 fn wips(r: &Fake) -> usize {
     r.calls
         .borrow()
@@ -87,7 +94,7 @@ fn three_failed_starts_repair_the_lane_then_a_failed_try_is_a_quiet_hold() {
     let spawns = || kinds(&c, "spawn").len();
     assert_eq!(spawns(), 4, "the try after the repair");
     assert!(kinds(&c, "start-held").is_empty());
-    let (code, out) = respawn(&c, &r, 20);
+    let (code, out) = lane_respawn(&c, &r, 20);
     assert_eq!(code, 3, "{out}");
     assert!(
         out.contains("REFUSED RESPAWN_LOOP: failed start ×4: prompt never landed"),
@@ -134,7 +141,7 @@ fn respawn_guard_and_the_flow_episode_give_the_same_start_count_on_the_same_log(
     respawn(&c, &r, 15);
     assert_eq!(steps(&c), ["wip", "worktree", "brief"], "and the guard repaired");
     assert_eq!(count(&c, 20), "hold", "a failure after the repair: the count says hold");
-    let (code, out) = respawn(&c, &r, 20);
+    let (code, out) = lane_respawn(&c, &r, 20);
     assert_eq!(code, 3, "{out}");
     assert!(out.contains("REFUSED RESPAWN_LOOP"), "and the guard held: {out}");
     assert_eq!(count(&c, 25), "held");
@@ -218,7 +225,7 @@ fn held_worktree_at(c: drover::Ctx, r: Fake) -> (drover::Ctx, FakeShed, Fake) {
     }
     assert_eq!(run(&at(&c, 15), &r, &["spawn", "sendmeter", "12", "impl"]).0, 1);
     assert_eq!(steps(&c), ["wip", "worktree", "brief"]);
-    let (code, out) = run(&at(&c, 20), &r, &["spawn", "sendmeter", "12", "impl"]);
+    let (code, out) = lane_respawn(&c, &r, 20);
     assert!(
         code == 3 && out.contains("REFUSED RESPAWN_LOOP: failed start ×4"),
         "{out}"
@@ -323,7 +330,9 @@ fn a_held_issue_is_let_go_after_a_day_and_held_again_if_it_still_fails() {
     edit(&c, "2026-11-30T09:00:00Z");
     run(&at(&c, 21), &r, &["drive"]);
     assert_eq!(released(&c).len(), 1, "the first backlog read is a change");
+    set_env("DROVER_LANE", "sendmeter:12:impl");
     let (code, out) = run(&at(&c, 26), &r, &["spawn", "sendmeter", "12", "impl"]);
+    std::env::remove_var("DROVER_LANE");
     assert!(
         code == 3 && out.contains("failed start ×5"),
         "retried by drive, held again: {out}"
@@ -467,7 +476,7 @@ fn a_supersede_that_errors_logs_why_and_three_alike_repair_then_hold() {
     let (code, out) = respawn(&c, &r, 20);
     assert_eq!(code, 1, "repaired, the try still fails: {out}");
     assert_eq!(steps(&c), ["wip", "worktree", "brief"]);
-    let (code, out) = respawn(&c, &r, 25);
+    let (code, out) = lane_respawn(&c, &r, 25);
     assert_eq!(code, 3, "{out}");
     assert!(out.contains("REFUSED RESPAWN_LOOP: failed start ×4: "), "{out}");
     assert!(out.contains("gh issue view"), "the hold names the error: {out}");
@@ -790,4 +799,26 @@ fn a_logged_lane_whose_terminal_is_gone_is_a_failed_start_not_lane_live() {
         "counted: {rep:?}"
     );
     assert!(asks(&c).is_empty() && kinds(&c, "needs-human").is_empty(), "no card");
+}
+
+#[test]
+fn an_orchestrator_spawn_after_a_failed_repaired_start_releases_instead_of_holding() {
+    let c = ctx(&tmpdir("respawn-release-after-repair"), CONFIG);
+    let (_sh, r) = dying(&c);
+    assert_eq!(run(&c, &r, &["spawn", "sendmeter", "12", "impl"]).0, 4);
+    respawn(&c, &r, 5);
+    respawn(&c, &r, 10);
+    assert_eq!(respawn(&c, &r, 15).0, 4);
+    assert_eq!(steps(&c), ["wip", "worktree", "brief"]);
+    set_env("DROVER_LANE", "sendmeter:-:orchestrator");
+    set_env("DROVER_ORCHESTRATOR", "desk");
+    let (code, out) = respawn(&c, &r, 20);
+    std::env::remove_var("DROVER_LANE");
+    std::env::remove_var("DROVER_ORCHESTRATOR");
+    assert!(!out.contains("RESPAWN_LOOP"), "{code}: {out}");
+    assert!(kinds(&c, "start-held").is_empty(), "{:?}", kinds(&c, "start-held"));
+    let rel = released(&c);
+    assert_eq!(rel.len(), 1, "{code}: {out} {rel:?}");
+    assert_eq!(rel[0].str("by"), Some("orchestrator-desk"));
+    assert_eq!(kinds(&c, "spawn").len(), 5, "the orchestrator's try started");
 }
