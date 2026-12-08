@@ -353,7 +353,7 @@ pub(crate) fn gate(
     let caches = crate::roots::part_caches(ctx, cfg, f);
     let results = ctx.state.with_file_name("checks").join("results").join(&f.name);
     let cmd = |here: bool| {
-        let line = crate::gatekeeper::ci_line(id, &run.base, &body, here.then_some(results.as_path()));
+        let line = crate::gatekeeper::ci_line(&s.spec.run, &run.base, &body, here.then_some(results.as_path()));
         format!(
             "{}GATEKEEPER_HEAD={}; export GATEKEEPER_HEAD; {line}",
             co.env(&caches, here),

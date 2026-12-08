@@ -28,7 +28,9 @@ counted)`.
 
 #2456: a local fleet's check (`gates`) runs the same parts. Each `done_checks` entry is a part of the fast tier, then
 `local_check` is the full tier; with the gatekeeper's `local_check` each gate is its own part, its tier the selection
-above (fast, with `core/arch`) unless `done_checks` is set. A part that passed on a tree is not run again on that tree:
+above (fast, with `core/arch`) unless `done_checks` is set. #2490: a gate gatekeeper skips on a lane as CI only (the test
+shards, coverage) is a part too, run in CI mode (`GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=self-hosted`); the other gates
+run as a lane's, so they keep gatekeeper's result cache. A part that passed on a tree is not run again on that tree:
 see "Result rows" in `docs/releases.md`.
 #2528: the first red part ends the check: its parts not yet started are `skipped` (their log says `red: <gate>`) and
 give up their slot place, the check is red naming that gate; an infra error skips nothing and is tried again.

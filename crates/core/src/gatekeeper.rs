@@ -12,6 +12,7 @@ const LIST: &str = "./.gatekeeper/run list --json";
 const BODY_DIR: &str = "target/gatekeeper";
 const BODY: &str = "target/gatekeeper/pr-body.md";
 const ARCH: &str = "core/arch";
+const CI_ENV: &str = "GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=self-hosted";
 const TEST_RUNNERS: [&str; 5] = ["cargo test", "cargo nextest", "vitest", "npm test", "pnpm test"];
 const TOOLCHAINS: [(&str, &[&str]); 2] = [
     (
@@ -53,6 +54,7 @@ pub struct Gate {
     pub budget: u64,
     setup: Vec<String>,
     runs: Vec<String>,
+    ci: bool,
 }
 
 impl Gate {
@@ -130,35 +132,40 @@ pub struct Planned {
     pub cache: bool,
 }
 
-/// Every gate the full check in `dir` plans to run (decision `run`), in its order, fast ones the done selection for `changed` and `core/arch`; Err names a list that failed.
+/// Every gate the full check in `dir` plans to run (decision `run`, or skipped on a lane as CI only), in its order, fast ones the done selection for `changed` and `core/arch`; Err names a list that failed.
 pub fn planned(r: &dyn Runner, dir: &Path, changed: &[&str]) -> Result<Vec<Planned>, String> {
     let list = list(r, dir)?;
     let fast: Vec<String> = selected(&list, changed).into_iter().map(|g| g.id).collect();
     let jobs = list.get("jobs").and_then(Value::as_array).into_iter().flatten();
     let entries = jobs.filter_map(|j| j.get("gates")?.as_array()).flatten();
-    let run = entries.filter(|e| e.get("decision").and_then(Value::as_str) == Some("run"));
     let planned = |e: &Value| {
+        let d = e.get("decision")?;
+        let ci = d.pointer("/skip/ci-only").is_some();
+        if !ci && d.as_str() != Some("run") {
+            return None;
+        }
         let g = e.get("gate")?;
-        let gate = parsed(g)?;
+        let gate = Gate { ci, ..parsed(g)? };
         Some(Planned {
             fast: gate.id == ARCH || fast.contains(&gate.id),
             cache: g.get("cache").and_then(Value::as_bool) != Some(false),
             gate,
         })
     };
-    Ok(run.filter_map(planned).collect())
+    Ok(entries.filter_map(planned).collect())
 }
 
-pub(crate) fn gate_line(id: &str) -> String {
-    format!("{CHECK} --gate '{id}'")
+pub(crate) fn gate_line(g: &Gate) -> String {
+    let env = if g.ci { format!("{CI_ENV} ") } else { String::new() };
+    format!("{env}{CHECK} --gate '{}'", g.id)
 }
 
-pub(crate) fn ci_line(id: &str, base: &str, body: &str, results: Option<&Path>) -> String {
+pub(crate) fn ci_line(gate: &str, base: &str, body: &str, results: Option<&Path>) -> String {
     let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, body);
     let results = results.map_or_else(String::new, |d| {
         format!(" --results '{}'", d.to_string_lossy().replace('\'', "'\\''"))
     });
-    format!("mkdir -p {BODY_DIR} && printf %s '{b64}' | base64 --decode > {BODY} && {CHECK} --gate '{id}' --base '{base}' --pr-body {BODY}{results}")
+    format!("mkdir -p {BODY_DIR} && printf %s '{b64}' | base64 --decode > {BODY} && {gate} --base '{base}' --pr-body {BODY}{results}")
 }
 
 fn strs(v: Option<&Value>) -> Vec<String> {
@@ -184,6 +191,7 @@ fn parsed(g: &Value) -> Option<Gate> {
         runs: steps
             .filter_map(|s| Some(s.get("run")?.as_str()?.to_string()))
             .collect(),
+        ci: false,
     })
 }
 

@@ -152,7 +152,7 @@ pub fn gates(
                 scoped: true,
                 heavy: full.heavy && g.kind(&kinds).is_some(),
                 keep: full.keep.clone(),
-                ..part(&g.id, &crate::gatekeeper::gate_line(&g.id), f, tier)
+                ..part(&g.id, &crate::gatekeeper::gate_line(g), f, tier)
             }
         })
         .collect();
