@@ -908,7 +908,7 @@ fn msg_card(now: u64, id: &str, m: &Msg, paired: bool, h: Option<&Handoff>) -> k
     let (imgs, docs): (Vec<&FileRef>, Vec<&FileRef>) = m
         .files
         .iter()
-        .partition(|f| ["png", "jpg", "jpeg", "gif", "webp"].contains(&ext(&f.name).as_str()));
+        .partition(|f| ["png", "jpg", "jpeg", "gif", "webp", "html"].contains(&ext(&f.name).as_str()));
     let items: Vec<k::Image> = (imgs.iter())
         .map(|f| k::Image {
             src: src(f),

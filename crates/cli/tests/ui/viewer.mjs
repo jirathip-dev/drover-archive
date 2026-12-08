@@ -1,18 +1,14 @@
 // #2657: the image viewer in Playwright's WebKit at 390 px on a real serve: node viewer.mjs <url> <cookie name=value>.
 // Opens the design ask card q3, taps its second image, double taps it to zoom, drags it with one finger, then (past the double tap's 300 ms) drags it far right, a swipe's length.
 // Prints one JSON object: the viewer's counter and image after the tap, the image's box before and after each drag, the counter after the swipe.
-import { launch, phone } from './webkit.mjs';
+import { launch, openCard, phone } from './webkit.mjs';
 
 const [url, cookie] = process.argv.slice(2);
 const out = { errors: [] };
 const browser = await launch();
 try {
   const { page, until } = await phone(browser, url, cookie, out);
-  const card = '#cards .card[data-id="ask-q3"]';
-  await page.goto(url);
-  await until(s => !!document.querySelector(s), 'the design ask card', card);
-  await page.click(`${card} .fold .fl`);
-  await until(s => document.querySelectorAll(s).length === 2, 'the card images', `${card} .imgs a`);
+  const card = await openCard(page, until, url, 'ask-q3', '.imgs a');
   await page.click(`${card} .imgs a:nth-child(2)`);
   const shown = () => page.evaluate(() => {
     const v = document.getElementById('iv');

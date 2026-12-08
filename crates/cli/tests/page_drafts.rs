@@ -625,3 +625,148 @@ fn a_card_design_image_opens_the_viewer_and_a_drag_while_zoomed_pans_it_to_the_e
     );
     assert_eq!(out["after"]["n"], "2 / 2", "a drag while zoomed is no swipe: {out}");
 }
+
+const SANDBOX_PAGE: &str = r"<!doctype html><title>meter</title><body><p id=s>scripts: off</p><script>
+document.getElementById('s').textContent = 'scripts: on';
+addEventListener('securitypolicyviolation', e => { document.body.dataset.csp = e.violatedDirective; });
+try { parent.document.title = 'pwned'; document.body.dataset.parent = 'read'; } catch (e) { document.body.dataset.parent = e.name; }
+try { document.body.dataset.cookie = String(document.cookie.length); } catch (e) { document.body.dataset.cookie = e.name; }
+fetch('/api/v1/state').then(r => { document.body.dataset.api = 'reached ' + r.status; }, () => { document.body.dataset.api = 'blocked'; });
+</script>";
+
+#[test]
+fn a_design_card_tap_opens_the_live_page_sandboxed_the_switches_move_between_page_image_and_widths_and_a_thread_html_opens_alike(
+) {
+    if no_webkit() {
+        return;
+    }
+    let d = tmpdir("page-design-viewer");
+    let c = ctx(
+        &d,
+        &format!("{CONFIG}\n[fleet.sendmeter.role.orchestrator]\nharness = \"claude\"\nmodel = \"opus\"\n"),
+    );
+    let now = drover::now();
+    let sha = "c654394b2cf1ccd203c15386773250ee6253b27e";
+    design_and_thread_files(&c, &d, now, sha);
+    let (addr, ck) = served(&c, now);
+    let o = std::process::Command::new("node")
+        .arg(format!("{}/tests/ui/design_viewer.mjs", env!("CARGO_MANIFEST_DIR")))
+        .arg(format!("http://{addr}/"))
+        .arg(ck.trim().trim_start_matches("Cookie: "))
+        .output()
+        .unwrap();
+    let out: Value =
+        serde_json::from_slice(&o.stdout).unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&o.stderr)));
+    let sandboxed = |e: &Value| {
+        e.as_str()
+            .unwrap()
+            .starts_with("Service Worker is disabled because the context is sandboxed")
+    };
+    assert!(
+        out.get("error").is_none() && out["errors"].as_array().unwrap().iter().all(sandboxed),
+        "{out}"
+    );
+    html_mode_runs_the_page_sandboxed(&out, sha);
+    switches_move_between_widths_and_modes(&out);
+}
+
+fn design_and_thread_files(c: &drover::Ctx, d: &std::path::Path, now: u64, sha: &str) {
+    let store = d.join("renders/1122-meter").join(sha);
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::write(store.join("index.html"), SANDBOX_PAGE).unwrap();
+    let names = ["meter-390.png", "meter-1440.png"];
+    for n in names {
+        std::fs::write(store.join(n), PNG).unwrap();
+    }
+    let files: Vec<Value> = names
+        .iter()
+        .map(|n| json!({"name": format!("1122-meter/{n}"), "path": store.join(n)}))
+        .collect();
+    let review = json!({"sha": "d".repeat(40), "design_folder": "1122-meter", "design_sha": sha, "design_store": store,
+        "design_files": ["index.html", "meter-1440.png", "meter-390.png"], "files": files});
+    let q = json!({"id": "q3", "question": "Approve the design of #1122?", "options": ["approve", "revise", "reject"],
+        "design": true, "role": "design", "files": files, "design_folder": "1122-meter", "design_sha": sha});
+    append(
+        &c.state,
+        &Event::new(now - 700, "sendmeter", Some(1122), "design-review", review),
+    )
+    .unwrap();
+    append(
+        &c.state,
+        &Event::new(now - 600, "sendmeter", Some(1122), "needs-decision", q),
+    )
+    .unwrap();
+    let held = c.state.with_file_name("orchestrator").join("t2/held.html");
+    std::fs::create_dir_all(held.parent().unwrap()).unwrap();
+    std::fs::write(&held, SANDBOX_PAGE).unwrap();
+    let t = json!({"thread": "t2", "title": "Held starts", "harness": "claude"});
+    append(&c.state, &Event::new(now - 500, "sendmeter", None, "thread-new", t)).unwrap();
+    let m = json!({"thread": "t2", "from": "orchestrator", "text": "A sketch of the held-starts panel.",
+        "files": [{"name": "held.html", "path": held, "size": SANDBOX_PAGE.len()}]});
+    append(&c.state, &Event::new(now - 400, "sendmeter", None, "thread-msg", m)).unwrap();
+}
+
+fn html_mode_runs_the_page_sandboxed(out: &Value, sha: &str) {
+    let h = &out["html"];
+    assert_eq!(
+        h["on"],
+        json!(["html", "390"]),
+        "a tap on the 390 preview opens the page at 390: {out}"
+    );
+    assert_eq!(
+        h["frame"]["src"],
+        json!(format!("{sha}/index.html")),
+        "the page at the ask's sha: {out}"
+    );
+    assert_eq!(h["frame"]["sandbox"], "allow-scripts", "{out}");
+    assert_eq!(
+        h["meta"],
+        json!(format!("index.html · @ design {} · sandboxed", &sha[..7])),
+        "{out}"
+    );
+    assert_eq!(h["label"], "100%", "{out}");
+    assert_eq!(
+        out["page"],
+        json!({"said": "scripts: on", "parent": "SecurityError", "cookie": "SecurityError", "api": "blocked", "csp": "connect-src"}),
+        "the page's script runs, can't read the parent page or its cookies, and the CSP stops its /api/v1 fetch: {out}"
+    );
+    assert_eq!(out["parentSees"], false, "{out}");
+}
+
+fn switches_move_between_widths_and_modes(out: &Value) {
+    let h = &out["html"];
+    let w = &out["wide"];
+    assert_eq!(w["on"], json!(["html", "1440"]), "{out}");
+    assert_eq!(
+        (&w["frame"]["width"], &w["label"]),
+        (&json!(390), &json!("27% · pinch to zoom, drag to pan")),
+        "1440 is fitted to the 390 screen: {out}"
+    );
+    assert_eq!(
+        w["frame"]["top"], h["frame"]["top"],
+        "the fitted page opens at the top: {out}"
+    );
+    let i = &out["image"];
+    assert_eq!(
+        (&i["on"], &i["image"], &i["frame"]),
+        (&json!(["image", "1440"]), &json!("meter-1440.png"), &Value::Null),
+        "Image mode shows the PNG of the chosen width: {out}"
+    );
+    assert_eq!(
+        i["rows"]["close"], i["rows"]["switches"],
+        "[close] stays on the switches' row: {out}"
+    );
+    assert_eq!(
+        (&out["image390"]["on"], &out["image390"]["image"]),
+        (&json!(["image", "390"]), &json!("meter-390.png")),
+        "{out}"
+    );
+    assert_eq!(out["back"]["on"], json!(["html", "390"]), "{out}");
+    let t = &out["thread"];
+    assert_eq!(
+        (&t["on"], &t["frame"]["src"], &t["meta"]),
+        (&json!(["390"]), &json!("t2/held.html"), &json!("held.html · sandboxed")),
+        "a thread's .html file opens in the same viewer, HTML only: {out}"
+    );
+    assert_eq!(out["threadPage"], out["page"], "sandboxed alike: {out}");
+}
