@@ -65,6 +65,60 @@ pub fn wrapped(dir: &Path) -> bool {
     dir.join(WRAPPER).exists()
 }
 
+pub(crate) fn wrapped_at(r: &dyn Runner, home: &Path, sha: &str) -> bool {
+    crate::forge::git::has_path(r, home, sha, WRAPPER)
+}
+
+/// One line a red gate prints about the tree: `at` a `file:line` or `file` (empty when it names none), `what` the rest.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Finding {
+    pub gate: String,
+    pub at: String,
+    pub what: String,
+}
+
+impl std::fmt::Display for Finding {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        if self.at.is_empty() {
+            write!(f, "{}", self.what)
+        } else {
+            write!(f, "{}: {}", self.at, self.what)
+        }
+    }
+}
+
+const NOT_FINDINGS: [&str; 5] = ["selected:", "projects:", "$ ", "log:", "fix:"];
+
+fn block<'a>(gate: &'a str, log: &'a str) -> impl Iterator<Item = &'a str> {
+    let mut lines = log.lines();
+    let head = |l: &&str| l.strip_prefix("FAIL").and_then(|r| r.split_whitespace().next()) == Some(gate);
+    lines.find(head);
+    lines
+        .take_while(|l| l.starts_with(char::is_whitespace))
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+}
+
+/// The finding lines gate `gate` printed under its `FAIL` line in `log`, in its order.
+pub fn findings(gate: &str, log: &str) -> Vec<Finding> {
+    let listed = |l: &str| l.strip_suffix(" listed").is_some_and(|n| n.parse::<u64>().is_ok());
+    let found = block(gate, log).filter(|l| !listed(l) && !NOT_FINDINGS.iter().any(|p| l.starts_with(p)));
+    found
+        .map(|l| {
+            let (at, what) = l.split_once(": ").unwrap_or(("", l));
+            Finding {
+                gate: gate.into(),
+                at: at.into(),
+                what: what.into(),
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn fix<'a>(gate: &'a str, log: &'a str) -> Option<&'a str> {
+    block(gate, log).find(|l| l.starts_with("fix:"))
+}
+
 pub(crate) fn unwrapped() -> String {
     format!("cannot start: {WRAPPER} missing")
 }
@@ -117,7 +171,11 @@ pub fn planned(r: &dyn Runner, dir: &Path, changed: &[&str]) -> Result<Vec<Plann
 
 pub(crate) fn gate_line(g: &Gate) -> String {
     let env = if g.ci { format!("{CI_ENV} ") } else { String::new() };
-    format!("{env}{CHECK} --gate '{}'", g.id)
+    format!("{env}{}", id_line(&g.id))
+}
+
+pub(crate) fn id_line(id: &str) -> String {
+    format!("{CHECK} --gate '{id}'")
 }
 
 pub(crate) fn ci_line(gate: &str, base: &str, body: &str, results: Option<&Path>) -> String {

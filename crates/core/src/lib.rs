@@ -94,6 +94,7 @@ pub mod stale_lock;
 pub mod stall;
 pub mod starts;
 pub mod status;
+pub mod sweep;
 pub mod term;
 pub mod thread;
 pub mod timer;

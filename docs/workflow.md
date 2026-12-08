@@ -133,6 +133,7 @@ flowchart TD
     other -.- k_thread_resend_minutes(["thread_resend_minutes = 5"])
     other -.- k_transcript_days(["transcript_days = 30"])
     other -.- k_result_max_age_days(["result_max_age_days = 14"])
+    other -.- k_sweep_hours(["sweep_hours = 24"])
     other -.- k_runners_wait_minutes(["runners_wait_minutes = 5"])
     other -.- k_start_hold_hours(["start_hold_hours = 24"])
     other -.- k_wait_max_hours(["wait_max_hours = 24"])

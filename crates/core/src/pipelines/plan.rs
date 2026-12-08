@@ -13,6 +13,7 @@ pub type Part = Step;
 pub enum Order {
     Chain,
     Set,
+    All,
 }
 
 impl Order {
@@ -21,6 +22,7 @@ impl Order {
         match self {
             Order::Chain => "chain",
             Order::Set => "set",
+            Order::All => "all",
         }
     }
 }
@@ -100,6 +102,28 @@ pub(crate) fn adhoc(f: &Fleet, cmd: &str) -> Plan {
 pub(crate) const ADHOC: &str = "run";
 
 pub(crate) const PREMERGE: &str = "premerge";
+
+pub(crate) const DAILY: &str = "daily";
+
+/// The sweep of the integration head: each daily gate of `tiers` unscoped (when the repo has gatekeeper), then each `[run]` command; every part runs.
+pub fn daily(f: &Fleet, tiers: &super::tier::Tiers, gatekeeper: bool) -> Plan {
+    let gates = tiers.daily().iter().filter(|_| gatekeeper);
+    let gates = gates.map(|g| (g.as_str(), crate::gatekeeper::id_line(g)));
+    let runs = tiers.run().iter().map(|(n, c)| (n.as_str(), c.clone()));
+    let parts = gates
+        .chain(runs)
+        .map(|(name, run)| Step {
+            reuse: false,
+            ..part(name, &run, f, Tier::Daily)
+        })
+        .collect();
+    Plan {
+        name: DAILY.into(),
+        order: Order::All,
+        parts,
+        coalesce: None,
+    }
+}
 
 /// The fleet's `premerge` entries whose `when` matches a path of `diff` (the tree's changed files, read only for a `when`), one full part each; it runs where it is asked.
 pub fn premerge(f: &Fleet, diff: impl FnOnce() -> String) -> Plan {

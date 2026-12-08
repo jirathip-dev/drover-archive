@@ -593,6 +593,18 @@ except = ["crates/core/src/flow/shadow.rs", "crates/core/src/waiting.rs", "crate
 reason = "#1649: no decision reads a display line; add a row in crates/core/flow/"
 
 [[ban]]
+pattern = "tiers.toml"
+paths = ["crates/*/src/**"]
+except = ["crates/core/src/pipelines/tier.rs"]
+reason = "#2485: pipelines::tier is the one reader of a repo's tiers and the one place a hard rule is refused under daily"
+
+[[ban]]
+pattern = "sweep-checked"
+paths = ["crates/*/src/**"]
+except = ["crates/core/src/sweep.rs"]
+reason = "#2485: only sweep.rs records or reads a sweep's verdict; status, spawn admission and the job ask sweep::state"
+
+[[ban]]
 pattern = "crate::heavy"
 paths = ["crates/core/src/done.rs"]
 reason = "#2457: turn done keeps its instant rules and asks pipelines::want for the head's run; it waits for no heavy slot"

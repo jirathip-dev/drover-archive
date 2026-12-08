@@ -457,7 +457,7 @@ pub fn fleet_use(
     (!both.is_empty()).then(|| both.join(", "))
 }
 
-/// A `<fleet>: in flight 7/8, serial: …` line per fleet (or `only`) with a cap in use, and its `integration` check line: status and waiting.
+/// A `<fleet>: in flight 7/8, serial: …` line per fleet (or `only`) with a cap in use, and its `integration` check and sweep lines: status and waiting.
 pub fn fleets_use(
     ctx: &crate::Ctx,
     events: &[Event],
@@ -470,8 +470,9 @@ pub fn fleets_use(
         .filter(|f| only.is_none_or(|o| o == *f));
     let line = |st: &States, f: &String| {
         let checked = crate::integration::line(ctx.now, events, f).map(|l| format!("{f}: {l}\n"));
+        let swept = crate::sweep::line(ctx.now, events, st, f).map(|l| format!("{f}: {l}\n"));
         let used = fleet_use(ctx, events, st, f, cfg).map(|u| format!("{f}: {u}\n"));
-        Some(used.into_iter().chain(checked).collect::<String>()).filter(|s| !s.is_empty())
+        Some(used.into_iter().chain(checked).chain(swept).collect::<String>()).filter(|s| !s.is_empty())
     };
     let all = |st: &States| total(ctx, events, st, cfg?).map(|(v, cap)| format!("in flight {}/{cap}\n", v.len()));
     crate::events::with_states(events, |st| {
@@ -774,6 +775,7 @@ pub fn board(
     let serial = fleet_use(ctx, events, &st, fleet, cfg).map_or(String::new(), |s| format!(", {s}"));
     let mut lines = vec![format!("{fleet}: {} queued, {active} active{serial}", q.len())];
     lines.extend(crate::integration::line(now, events, fleet));
+    lines.extend(crate::sweep::line(now, events, &st, fleet));
     lines.extend(
         crate::epic::open(ctx, events, &st, fleet)
             .iter()

@@ -207,6 +207,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "a check part's passed result is reused on the same tree for this many days; an older one is deleted and the part runs again",
     ),
     (
+        "sweep_hours",
+        "the `cleanup` job asks for a sweep of the integration head's daily gates when the head moved and this long passed since the last sweep was asked",
+    ),
+    (
         "runners_wait_minutes",
         "a part sent through runners (`check_on`, a step's `on`) waits this long for a build machine's slot before the main host runs it; the wait is off its budget",
     ),

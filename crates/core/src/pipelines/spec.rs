@@ -125,13 +125,14 @@ pub struct Step {
     pub then_on: Vec<Platform>,
 }
 
-/// Which tier a part is in: the fast one a review waits for, or the full one CI runs.
+/// Which tier a part is in: the fast one a review waits for, the full one CI runs, or the daily sweep of the integration head.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Tier {
     Fast,
     #[default]
     Full,
+    Daily,
 }
 
 impl Step {

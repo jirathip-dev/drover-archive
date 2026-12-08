@@ -1,0 +1,34 @@
+# Gate tiers and the daily sweep (#2647)
+
+`.drover/tiers.toml` in a repo gives its gates a tier (ADR: the tiers page of #2485, over `docs/architecture/ci-checks/adr.md`). In this
+slice only the sweep reads it; every PR still runs the same gates.
+
+```toml
+daily = ["rust/complexity", "rust/dead-code"]   # the gates the daily sweep runs
+fast  = ["core/arch", "rust/fmt"]                # read in a later slice; a gate is never both
+
+[run]                                            # a repo's own daily commands, by name (no gatekeeper needed)
+knip = "pnpm knip"
+```
+
+The file does not load when `daily` names a hard rule: `core/arch`, `core/hygiene`, `core/rules`, `core/ratchet`,
+`core/pr-body`, or any gate `.drover/rules.md` names after `enforced by`. The error names the gate.
+
+The built-in `cleanup` job ([jobs.md](jobs.md)) runs `drover integration <fleet> sweep` hourly on a local fleet:
+
+- With no file at the integration head, it does nothing.
+- When the head moved since the last sweep and `[limits] sweep_hours` (24) passed since the last one was asked, it
+  asks for one run of the pipeline `daily` at the head: each daily gate on the whole tree (in a repo with
+  `.gatekeeper/run`), then each `[run]` command. Every part runs: a red one does not stop the others.
+- Once that run ends it is read once and logged `sweep-checked`. Clean: the open cleanup issue closes. Red: one
+  `cleanup: <fleet> <date>` issue goes on top of the queue for an `impl` lane, listing each finding line by gate and
+  the PRs merged since the last clean sweep. A red sweep while that issue is open files nothing.
+- A run that is held, cancelled or ends in error (an infrastructure fault) is never read: it files nothing, logs no
+  `sweep-checked`, and the next sweep is asked once `sweep_hours` passed.
+
+`drover status` and the board show the last sweep: `sweep <sha> clean|red: <gates> <age> ago · cleanup #N`.
+
+```toml
+[fleet.web.job.cleanup]
+every = "off"         # no sweep for this fleet
+```

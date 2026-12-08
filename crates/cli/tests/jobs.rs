@@ -30,6 +30,8 @@ every = "off"
 every = "off"
 [job.hotspots]
 every = "off"
+[job.cleanup]
+every = "off"
 "#;
 const CHECK: &str = "sh -c cd \"$0\" && audit-check sendmeter";
 const CREATED: &str = "https://github.com/jirathip-dev/sendmeter/issues/";
@@ -671,6 +673,57 @@ fn a_red_nightly_gate_files_one_soak_issue_on_top_and_never_a_second_while_open(
     tick(&c, NOW + HOUR, &r);
     assert!(
         r.called(NIGHTLY) && !r.called("gh issue create"),
+        "{:?}",
+        r.calls.borrow()
+    );
+}
+
+const SWEEP: &str = "sh -c cd \"$0\" && /opt/drover/bin/drover integration sendmeter sweep";
+const SWEPT: &str = "sweep run 7 at 77aa001: 1 of 2 daily parts red\n\
+    PRs merged since the last clean sweep (5c56b90): #12, #13\n\n\
+    rust/dead-code · fix: write pub(crate)\n\
+    - crates/core/src/x.rs: pub fn held_row: no other crate names it\nlogs: /state/pipelines/sendmeter/7\n";
+
+#[test]
+fn a_red_sweep_files_one_cleanup_issue_on_top_with_its_findings_and_never_a_second_while_open() {
+    let c = health("jobs-cleanup", "cleanup");
+    let _sh = FakeShed::attached(&c);
+    assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12"]).0, 0);
+    let r = fake()
+        .once(SWEEP, 1, SWEPT)
+        .reply("gh issue create", &format!("{CREATED}140\n"));
+    tick(&c, NOW, &r);
+    let created = filed(&r);
+    assert_eq!(created.len(), 1, "{created:?}");
+    assert!(
+        created[0].contains("--title cleanup: sendmeter 1970-01-12 --body"),
+        "{}",
+        created[0]
+    );
+    assert!(
+        created[0].contains("- crates/core/src/x.rs: pub fn held_row: no other crate names it")
+            && created[0].contains("PRs merged since the last clean sweep (5c56b90): #12, #13"),
+        "{}",
+        created[0]
+    );
+    let events = read(&c.state).unwrap();
+    let queue: Vec<u64> = drover::queue::replay(&events, "sendmeter")
+        .iter()
+        .map(|i| i.issue)
+        .collect();
+    assert_eq!(queue.first(), Some(&140), "on top: {queue:?}");
+    let spawn = events
+        .iter()
+        .find(|e| e.is("spawn", "sendmeter", 140))
+        .expect("its lane");
+    assert_eq!(spawn.str("role"), Some("impl"));
+
+    let r = fake()
+        .once(SWEEP, 1, SWEPT)
+        .reply("gh issue create", &format!("{CREATED}141\n"));
+    tick(&c, NOW + HOUR, &r);
+    assert!(
+        r.called(SWEEP) && !r.called("gh issue create"),
         "{:?}",
         r.calls.borrow()
     );
