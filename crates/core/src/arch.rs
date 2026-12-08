@@ -146,8 +146,7 @@ struct Size {
 }
 
 pub(crate) fn any(globs: &[String], p: &str) -> bool {
-    let m = |g: &str| glob(g.as_bytes(), p.as_bytes());
-    globs.iter().any(|g| m(g) || m(&g.replace("/**/", "/")))
+    globs.iter().any(|g| glob(g.as_bytes(), p.as_bytes()))
 }
 
 const SLASHES: [&str; 13] = [
@@ -194,6 +193,7 @@ pub fn check(
     walk(Path::new("."), &a.named(), &mut files);
     files.sort();
     let (mut bad, mut now, mut crossed) = (vec![], BTreeMap::<String, usize>::new(), BTreeSet::new());
+    let (today, mut due) = (crate::lesson::ymd(crate::clock::now() / 86_400), vec![]);
     for p in &files {
         let ext = Path::new(p).extension().and_then(|x| x.to_str()).unwrap_or_default();
         let rust = ext == "rs";
@@ -202,19 +202,20 @@ pub fn check(
         let on = |paths: &[String], not: &[String]| any(paths, p) && !any(not, p);
         let bans: Vec<&Ban> = a.ban.iter().filter(|b| on(&b.paths, &b.except)).collect();
         let rules: Vec<&Size> = a.size.iter().filter(|s| on(&s.paths, &s.exclude)).collect();
-        let Some(src) = (code || !bans.is_empty() || !rules.is_empty())
-            .then(|| std::fs::read_to_string(p).ok())
-            .flatten()
-        else {
+        let Ok(src) = std::fs::read_to_string(p) else {
             continue;
         };
+        due.extend(expired(p, &src, &today));
+        if !code && bans.is_empty() && rules.is_empty() {
+            continue;
+        }
         let lines: Vec<&str> = src.lines().collect();
         let own = a.layer.iter().find(|l| code && on(&l.paths, &l.exclude));
         for (i, l) in lines.iter().enumerate() {
-            let at = format!("{p}:{}", i + 1);
+            let at = i + 1;
             let comment = slashes && l.trim_start().starts_with("//");
             for b in bans.iter().filter(|b| b.hits(l) && (b.comments || !comment)) {
-                bad.push(format!("{at}: `{}` is banned here: {}", b.pattern, b.reason));
+                bad.push(format!("{p}:{at}: `{}` is banned here: {}", b.pattern, b.reason));
             }
             for (own, t) in own
                 .filter(|_| !comment)
@@ -227,7 +228,7 @@ pub fn check(
                     if !crossings.contains(key.as_str()) {
                         let (from, may) = (&own.name, &own.may_use);
                         bad.push(format!(
-                            "{at}: layer `{from}` uses `{}` ({t}); its may_use is {may:?}",
+                            "{p}:{at}: layer `{from}` uses `{}` ({t}); its may_use is {may:?}",
                             to.name
                         ));
                     }
@@ -255,7 +256,7 @@ pub fn check(
             }
         }
     }
-    bad.extend(expired(&files, &crate::lesson::ymd(crate::clock::now() / 86_400)));
+    bad.extend(due);
     bad.extend(frozen_adds(&a, &frozen, &diff));
     bad.extend(unsized_shared(&a, config));
     bad.extend(stale_generated(&a, r)?);
@@ -298,17 +299,12 @@ fn sizes(baseline: &str) -> BTreeMap<String, usize> {
     each.filter_map(|(k, n)| Some((k.into(), n.parse().ok()?))).collect()
 }
 
-fn expired(files: &[String], today: &str) -> Vec<String> {
-    let each = |f: &String| {
-        let src = std::fs::read_to_string(f).unwrap_or_default();
-        let hits = src.lines().enumerate().filter_map(|(i, l)| {
-            let d = l.split_once("remove-by: ")?.1.get(..10)?;
-            let due = d < today && d.bytes().all(|b| b == b'-' || b.is_ascii_digit());
-            due.then(|| format!("{f}:{}: past its remove-by date {d}: delete this code", i + 1))
-        });
-        hits.collect::<Vec<_>>()
-    };
-    files.iter().flat_map(each).collect()
+fn expired<'a>(f: &'a str, src: &'a str, today: &'a str) -> impl Iterator<Item = String> + 'a {
+    src.lines().enumerate().filter_map(move |(i, l)| {
+        let d = l.split_once("remove-by: ")?.1.get(..10)?;
+        let due = d < today && d.bytes().all(|b| b == b'-' || b.is_ascii_digit());
+        due.then(|| format!("{f}:{}: past its remove-by date {d}: delete this code", i + 1))
+    })
 }
 
 /// The globs `text`, an arch.toml, lists as frozen, generated or shared: decided, so never a hotspot.
