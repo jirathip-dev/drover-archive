@@ -151,8 +151,11 @@ pub fn pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet:
     schedule(ctx, (r, &home), out, f, &loaded)?;
     stale(ctx, (r, &home), out, fleet)?;
     approvals(ctx, out, fleet)?;
-    for (run, why) in runs::release(ctx, fleet, cfg.limits.start_hold_hours.saturating_mul(3600))? {
+    for (run, why) in runs::release(ctx, r, fleet, cfg.limits.start_hold_hours.saturating_mul(3600))? {
         writeln!(out, "{}: held run queued again ({why})", super::label(&run))?;
+    }
+    for run in runs::in_state(ctx, fleet, "held")? {
+        super::alerts::held(ctx, cfg, &run)?;
     }
     start(ctx, cfg, r, out, f, &loaded)
 }

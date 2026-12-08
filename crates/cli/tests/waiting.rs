@@ -989,3 +989,28 @@ fn each_lane_groups_by_what_its_issue_does_on_the_api_and_the_lanes_screen() {
         assert!(by_id(&screen, id).is_some(), "{id}: {screen}");
     }
 }
+
+#[test]
+fn a_ci_wait_on_a_running_check_is_driven_never_stuck() {
+    let (mut c, mut r) = fixture("waiting-2686-running");
+    let pass = json!({"by": "auto", "started": NOW - 1400, "ended": NOW - 1400, "actions": []});
+    ev(&c, NOW - 1400, None, "drive-pass", pass);
+    c.now = NOW + 7200;
+    let check = json!({"__typename": "CheckRun", "name": "ci", "status": "IN_PROGRESS"});
+    let body = json!({"number": 100, "state": "OPEN", "baseRefName": "staging",
+        "headRefOid": sha("605297c"), "statusCheckRollup": [check]});
+    let out = drover::runner::Out {
+        code: 0,
+        stdout: body.to_string(),
+        stderr: String::new(),
+    };
+    r.replies.insert(0, ("gh pr view issue-42 ".into(), out));
+    let (code, out) = run(&c, &r, &["waiting", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    let line = out
+        .lines()
+        .find(|l| l.starts_with("sendmeter #42 "))
+        .unwrap_or_default();
+    assert!(line.contains("waiting CI at 605297c"), "{out}");
+    assert!(!line.contains("nothing drives this"), "{out}");
+}

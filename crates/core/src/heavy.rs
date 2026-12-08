@@ -592,9 +592,3 @@ pub(crate) fn slot_note(checks: &[serde_json::Value]) -> String {
     let why = checks.iter().find_map(|c| c["waits"].as_str());
     why.map(|h| format!(" · {h}")).unwrap_or_default()
 }
-
-pub(crate) fn slotted(pr: &serde_json::Value) -> bool {
-    pr["statusCheckRollup"]
-        .as_array()
-        .is_some_and(|a| a.iter().any(|c| c["waits"].is_string()))
-}

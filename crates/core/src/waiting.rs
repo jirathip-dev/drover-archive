@@ -1334,7 +1334,7 @@ fn host_wait(code: &str) -> bool {
 }
 pub const ORPHAN_SECS: u64 = 1800;
 
-/// Since when nothing has driven guarded issue `s`, once that is 30 min: no working lane, no drive action on it (a due step, or a refused one drive retries) and no named wait (an open ask, a hold, a paused fleet, CI after PASS).
+/// Since when nothing has driven guarded issue `s`, once that is 30 min: no working lane, no drive action on it (a due step, or a refused one drive retries) and no named wait (an open ask, a hold, a paused fleet, CI after PASS, a running check).
 pub fn undriven(log: &Log, s: &IssueState, f: &Fleet, pr: &Value, agents: &[Session], now: u64) -> Option<u64> {
     let working = |l: &String| agents.iter().any(|a| a.name == *l && a.busy());
     let asked = |a: &&Event| {
@@ -1344,7 +1344,7 @@ pub fn undriven(log: &Log, s: &IssueState, f: &Fleet, pr: &Value, agents: &[Sess
     let ci = s.state == "ready" && label && gh::ci(&gh::required(&pr["statusCheckRollup"], f.checks(pr))) == "pending";
     let held = !crate::events::held_on(log.all, s).is_empty() || !log.blockers(&s.fleet, s.issue).is_empty();
     let held = held || self::held(log.all, (&s.fleet, s.issue), None).is_some() || open_wait(log.all, s).is_some();
-    if f.paused || ci || held || heavy::slotted(pr) || s.lanes.values().any(working) || log.asks.iter().any(asked) {
+    if f.paused || ci || held || gh::checking(pr) || s.lanes.values().any(working) || log.asks.iter().any(asked) {
         return None;
     }
     let (mut since, mut seen) = (s.last_ts, false);

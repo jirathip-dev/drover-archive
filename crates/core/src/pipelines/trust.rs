@@ -133,6 +133,7 @@ pub(super) fn beside(s: &StepRun, tag: Platform) -> StepRun {
     let log = Path::new(&s.log_path).with_extension(format!("{}.log", tag.word()));
     b.log_path = log.to_string_lossy().into_owned();
     b.kept_dir = format!("{}.{}", s.kept_dir, tag.word());
+    b.shadow = true;
     b
 }
 

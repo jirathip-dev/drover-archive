@@ -873,7 +873,7 @@ fn placed(
             limit,
         )
     };
-    let placed = place::placed(&s.spec.tags(), &status, &mut go);
+    let placed = place::placed(&s.spec.tags(), (!s.shadow, &status), &mut go);
     std::fs::remove_file(&waits).ok();
     match placed {
         place::Placed::Infra(e) => (e, Where::Mini),

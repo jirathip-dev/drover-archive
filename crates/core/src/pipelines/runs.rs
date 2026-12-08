@@ -61,6 +61,9 @@ pub struct StepRun {
     pub timeouts: u32,
     /// The run whose result row answered it, when it is `reused`.
     pub reused_from: Option<u64>,
+    /// A shadow leg beside the main one: never run on the main host.
+    #[serde(skip)]
+    pub shadow: bool,
 }
 
 impl Run {
@@ -115,6 +118,7 @@ fn step_row(r: &rusqlite::Row) -> rusqlite::Result<StepRun> {
         spec,
         timeouts: r.get(12)?,
         reused_from: r.get(13)?,
+        shadow: false,
     })
 }
 
@@ -555,17 +559,31 @@ pub fn timed_out(ctx: &Ctx, run: &Run, idx: u32) -> Result<()> {
     db(ctx, |c| Ok(c.execute(q, params![run.id, idx]).map(drop)?))
 }
 
-/// `fleet`'s held runs let go: each built by another drover than this one, or held `hold_secs`; queued again with fresh tries. Each with why.
-pub fn release(ctx: &Ctx, fleet: &str, hold_secs: u64) -> Result<Vec<(Run, &'static str)>> {
+/// The pid of the runners run whose folder lock refused held run `why` (`a run of … (pid N) is in progress`).
+pub fn holder(why: &str) -> Option<&str> {
+    let (head, _) = why.split_once(") is in progress")?;
+    head.rsplit_once("(pid ").map(|p| p.1)
+}
+
+/// `fleet`'s held runs let go: each built by another drover than this one, held `hold_secs`, or held on a runners lock whose holder is gone; queued again with fresh tries. Each with why.
+pub fn release(
+    ctx: &Ctx,
+    r: &dyn crate::runner::Runner,
+    fleet: &str,
+    hold_secs: u64,
+) -> Result<Vec<(Run, &'static str)>> {
     let mut out = vec![];
     for run in in_state(ctx, fleet, "held")? {
         let build: String = db(ctx, |c| {
             Ok(c.query_row("SELECT build FROM pipeline_runs WHERE id = ?1", [run.id], |r| r.get(0))?)
         })?;
+        let held = ctx.now.saturating_sub(run.finished_at.unwrap_or_default());
         let why = if build != crate::SHA {
             "a new drover build"
-        } else if ctx.now >= run.finished_at.unwrap_or_default().saturating_add(hold_secs) {
+        } else if held >= hold_secs {
             "the hold is start_hold_hours old"
+        } else if holder(&run.why).is_some_and(|p| !crate::drive::alive(r, p, held)) {
+            "its runners lock holder is gone"
         } else {
             continue;
         };

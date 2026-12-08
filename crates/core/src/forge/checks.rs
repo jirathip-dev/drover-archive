@@ -302,7 +302,7 @@ impl<'a> Leg<'a> {
             seen = Some(w.clock());
             o
         };
-        let p = place::placed(&self.s.spec.tags(), &self.status, &mut go);
+        let p = place::placed(&self.s.spec.tags(), (!self.s.shadow, &self.status), &mut go);
         (p, seen)
     }
 

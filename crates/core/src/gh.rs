@@ -998,3 +998,8 @@ pub(crate) fn base_red(ctx: &Ctx, r: &dyn Runner, f: &Fleet, pr: &Value) -> Opti
     let parts: Vec<String> = mine.iter().filter(|n| !f.checks(pr).contains(n)).cloned().collect();
     Some((base, if parts.is_empty() { mine } else { parts }))
 }
+
+pub(crate) fn checking(pr: &Value) -> bool {
+    let rollup = pr["statusCheckRollup"].as_array();
+    rollup.is_some_and(|a| a.iter().any(|c| c["status"] == "IN_PROGRESS" || c["waits"].is_string()))
+}
