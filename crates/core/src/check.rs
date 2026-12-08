@@ -23,6 +23,7 @@ use std::sync::Arc;
 mod cost;
 mod fire;
 mod idle;
+mod outside;
 mod remove;
 mod settle;
 mod stranded;
@@ -31,6 +32,7 @@ mod unset;
 mod wip;
 
 use idle::{busy, idle, Idle};
+pub(crate) use outside::closed_on_github;
 pub use remove::remove;
 use sweep::{disabled, sweep_off};
 pub use sweep::{drop_scratch, sweep, Sweep};
@@ -1751,45 +1753,6 @@ fn walk(p: &Path, seen: &mut Seen) -> u64 {
         }
         Err(_) => 0,
     }
-}
-
-pub(crate) fn closed_on_github(
-    (ctx, cfg, r, out): (&Ctx, &Config, &dyn Runner, &mut dyn Write),
-    ev: Arc<Log>,
-    only: Option<&str>,
-) -> Result<Arc<Log>> {
-    let st = fold(&ev);
-    let mut any = false;
-    for (name, f) in cfg.fleet.iter().filter(|(n, _)| only.is_none_or(|o| o == *n)) {
-        let state = |n: u64| st.get(&(name.clone(), n));
-        let mut open: Vec<u64> = (st.values().filter(|s| s.fleet == *name && !s.done()))
-            .map(|s| s.issue)
-            .collect();
-        open.extend((crate::queue::replay(&ev, name).iter().map(|i| i.issue)).filter(|n| state(*n).is_none()));
-        let watched: Vec<u64> = (crate::epic::watched(&ev, &st, name).into_iter())
-            .filter(|n| !open.contains(n))
-            .collect();
-        open.extend(watched);
-        open.retain(|n| gh::cached_pr(ctx, name, *n).at("state") != "MERGED");
-        let Ok(closed) = gh::closed(ctx, r, f, name, &open, ctx.now) else {
-            continue;
-        };
-        for (n, pr) in closed {
-            let (said, why) = if pr {
-                ("is a pull request, not an issue", "a pull request, not an issue")
-            } else {
-                ("closed on GitHub", "issue closed on GitHub")
-            };
-            writeln!(out, "{name} #{n} {said}")?;
-            let d = json!({"by": "external", "why": why});
-            emit(&ctx.state, cfg, Event::new(ctx.now, name, Some(n), "closed-other", d))?;
-            any = true;
-        }
-    }
-    if any {
-        return working(&ctx.state);
-    }
-    Ok(ev)
 }
 
 fn closed_in<'a>(

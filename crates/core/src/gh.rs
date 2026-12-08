@@ -311,30 +311,47 @@ pub fn cached_run(ctx: &Ctx, fleet: &str, issue: u64) -> Option<String> {
 
 /// Which of `issues` are closed on GitHub or pull requests (`true`): one aliased `gh api graphql`, fresh for 60 s.
 pub fn closed(ctx: &Ctx, r: &dyn Runner, f: &Fleet, fleet: &str, issues: &[u64], now: u64) -> Result<Vec<(u64, bool)>> {
+    let c = states(ctx, r, f, fleet, issues, now)?;
+    let gone = issues.iter().map(|n| (*n, has(&c, "prs", *n)));
+    Ok(gone.filter(|(n, pr)| *pr || has(&c, "closed", *n)).collect())
+}
+
+/// Which of `issues` are open issues in the tracker: the same read and cache as `closed`.
+pub fn open(ctx: &Ctx, r: &dyn Runner, f: &Fleet, fleet: &str, issues: &[u64], now: u64) -> Result<Vec<u64>> {
+    let c = states(ctx, r, f, fleet, issues, now)?;
+    Ok(issues.iter().copied().filter(|n| has(&c, "open", *n)).collect())
+}
+
+pub(crate) fn forget_closed(ctx: &Ctx, fleet: &str) {
+    std::fs::remove_file(cache_path(ctx, "closed", fleet, 0)).ok();
+}
+
+fn has(c: &Value, k: &str, n: u64) -> bool {
+    c.at(k).as_array().is_some_and(|a| a.contains(&json!(n)))
+}
+
+fn states(ctx: &Ctx, r: &dyn Runner, f: &Fleet, fleet: &str, issues: &[u64], now: u64) -> Result<Value> {
     if issues.is_empty() {
-        return Ok(vec![]);
+        return Ok(Value::Null);
     }
     let p = cache_path(ctx, "closed", fleet, 0);
-    let has = |c: &Value, k: &str, n: &u64| c.at(k).as_array().is_some_and(|a| a.contains(&json!(n)));
     let kept = |c: &Value| c.at("ts").as_u64().is_some_and(|t| now >= t && now - t < PR_TTL);
-    let cached = load::<Value>(&p).filter(|c| kept(c) && issues.iter().all(|n| has(c, "asked", n)));
-    let c = if let Some(c) = cached {
-        c
-    } else {
-        let v = f.tracker(ctx, r).closed(issues)?;
-        let repo = v.at("data").at("repository");
-        let at = |n: &&u64| repo.at(format!("i{n}"));
-        let prs: Vec<_> = issues
-            .iter()
-            .filter(|n| at(n).at("__typename") == "PullRequest")
-            .collect();
-        let shut: Vec<_> = issues.iter().filter(|n| at(n).at("state") == "CLOSED").collect();
-        let c = json!({"ts": now, "asked": issues, "closed": shut, "prs": prs});
-        store(&p, &c)?;
-        c
-    };
-    let gone = issues.iter().map(|n| (*n, has(&c, "prs", n)));
-    Ok(gone.filter(|(n, pr)| *pr || has(&c, "closed", n)).collect())
+    let cached = load::<Value>(&p).filter(|c| kept(c) && issues.iter().all(|n| has(c, "asked", *n)));
+    if let Some(c) = cached {
+        return Ok(c);
+    }
+    let v = f.tracker(ctx, r).closed(issues)?;
+    let repo = v.at("data").at("repository");
+    let at = |n: &&u64| repo.at(format!("i{n}"));
+    let typed = |n: &&u64, t: &str| at(n).at("__typename") == t;
+    let prs: Vec<_> = issues.iter().filter(|n| typed(n, "PullRequest")).collect();
+    let shut: Vec<_> = issues.iter().filter(|n| at(n).at("state") == "CLOSED").collect();
+    let open: Vec<_> = (issues.iter())
+        .filter(|n| typed(n, "Issue") && at(n).at("state") == "OPEN")
+        .collect();
+    let c = json!({"ts": now, "asked": issues, "closed": shut, "prs": prs, "open": open});
+    store(&p, &c)?;
+    Ok(c)
 }
 
 /// Files PR `num` changes at `head`, a rename's old name too, cached per head sha. the paginated files API (the diff stops at 300 files); at its 3,000 cap, the fetched checkout's `git diff <base>...<head>`.
