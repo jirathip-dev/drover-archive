@@ -6,6 +6,7 @@ use super::trust::{self, Seen};
 use crate::config::{Config, Fleet};
 use crate::events::{emit, working, Event};
 use crate::forge::git;
+use crate::gate_clock::WAITS;
 use crate::hygiene::NAMES_ENV;
 use crate::runner::{argv, Out, Runner};
 use crate::Ctx;
@@ -842,6 +843,7 @@ fn placed(
     };
     let secret = secret.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let (d, log) = (dir.to_string_lossy(), s.log_path.as_str());
+    let waits = Path::new(log).with_extension("waits").to_string_lossy().into_owned();
     let names = f.private_names.join("\n");
     let caches = crate::roots::part_caches(ctx, cfg, f);
     let wait_of = |gone: bool| match (gone, s.spec.heavy) {
@@ -861,12 +863,19 @@ fn placed(
             crate::hosts::quote("sh", &argv(&["-c", &inner]))
         };
         let sh = format!(
-            "cd \"$0\" || exit 1\n{NAMES_ENV}=\"$(cat)\"; export {NAMES_ENV}\n{src}{line} >> \"$1\" 2>&1 < /dev/null"
+            "cd \"$0\" || exit 1\n{NAMES_ENV}=\"$(cat)\"; export {NAMES_ENV}\n{WAITS}=\"$3\"; export {WAITS}\n{src}{line} >> \"$1\" 2>&1 < /dev/null"
         );
         let limit = limit(cfg, &s.spec, wait_of(gone));
-        r.run_for("sh", &argv(&["-c", &sh, d.as_ref(), log, &secret]), &names, limit)
+        r.run_for(
+            "sh",
+            &argv(&["-c", &sh, d.as_ref(), log, &secret, &waits]),
+            &names,
+            limit,
+        )
     };
-    match place::placed(&s.spec.tags(), &status, &mut go) {
+    let placed = place::placed(&s.spec.tags(), &status, &mut go);
+    std::fs::remove_file(&waits).ok();
+    match placed {
         place::Placed::Infra(e) => (e, Where::Mini),
         place::Placed::Done(o, at) => {
             let gone = matches!(at, Where::Away(..));

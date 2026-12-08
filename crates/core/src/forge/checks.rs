@@ -143,15 +143,29 @@ pub fn rollup(ctx: &Ctx, fleet: &str, sha: &str) -> Result<Vec<Value>> {
     let Some(run) = runs::at(ctx, fleet, CHECK, sha.trim())? else {
         return Ok(vec![]);
     };
-    let mut all = vec![of_run(ctx, &run)?.rollup()];
-    for s in runs::steps(ctx, run.id)?.iter().filter(|s| s.name != NAME) {
+    let steps = runs::steps(ctx, run.id)?;
+    let mut top = of_run(ctx, &run)?.rollup();
+    if let Some(why) = steps.iter().find_map(slot_wait) {
+        top.put("waits", json!(why));
+    }
+    let mut all = vec![top];
+    for s in steps.iter().filter(|s| s.name != NAME) {
         let mut e = entry(&s.name, &s.state, (s.started_at, s.finished_at), &s.log_path);
+        if let Some(why) = slot_wait(s) {
+            e.put("waits", json!(why));
+        }
         if s.spec.tier == Tier::Fast {
             e.put("tier", json!("fast"));
         }
         all.push(e);
     }
     Ok(all)
+}
+
+fn slot_wait(s: &StepRun) -> Option<String> {
+    let waits = Path::new(&s.log_path).with_extension("waits");
+    let why = (s.state == "running").then(|| crate::gate_clock::holding(&waits))??;
+    Some(format!("heavy slot: {why}"))
 }
 
 /// Queue the check of `fleet` at `sha` once: false when the head has one already (once per head).

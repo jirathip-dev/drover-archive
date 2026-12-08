@@ -4,7 +4,7 @@ use crate::promise::Say;
 pub use crate::promise::SLOT;
 use crate::runner::Runner;
 use crate::session::{Cause, Session};
-use crate::{gh, Ctx};
+use crate::{gh, heavy, Ctx};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -532,9 +532,9 @@ fn ci_hold(events: &[Event], s: &IssueState, pr: &Value, fc: &Fleet, w: Waiting)
     } else {
         let open = names(false);
         let open = if open.is_empty() {
-            "no checks yet".to_string()
+            "no checks yet".to_string() + &heavy::slot_note(all)
         } else {
-            open.join(", ")
+            open.join(", ") + &heavy::slot_note(all)
         };
         held.what = format!("{WAITING_CI} at {pushed:.7}: {open} · review when green, a fix round when red");
     }
@@ -1344,7 +1344,7 @@ pub fn undriven(log: &Log, s: &IssueState, f: &Fleet, pr: &Value, agents: &[Sess
     let ci = s.state == "ready" && label && gh::ci(&gh::required(&pr["statusCheckRollup"], f.checks(pr))) == "pending";
     let held = !crate::events::held_on(log.all, s).is_empty() || !log.blockers(&s.fleet, s.issue).is_empty();
     let held = held || self::held(log.all, (&s.fleet, s.issue), None).is_some() || open_wait(log.all, s).is_some();
-    if f.paused || ci || held || s.lanes.values().any(working) || log.asks.iter().any(asked) {
+    if f.paused || ci || held || heavy::slotted(pr) || s.lanes.values().any(working) || log.asks.iter().any(asked) {
         return None;
     }
     let (mut since, mut seen) = (s.last_ts, false);

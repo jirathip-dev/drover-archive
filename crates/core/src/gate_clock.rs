@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// The variable naming the file a check's `drover heavy` records its slot waits in: `w <since> <ticket>` on joining the line, `r <at> <ticket>` once it runs or gives up.
+/// The variable naming the file a check's `drover heavy` records its slot waits in: `w <since> <ticket>` on joining the line, `h <at> <ticket> <why>` while it is held back, `r <at> <ticket>` once it runs or gives up.
 pub const WAITS: &str = "DROVER_SLOT_WAITS";
 
 const LOAD: &str = "sysctl -n vm.loadavg hw.ncpu 2>/dev/null || { cut -d' ' -f1 /proc/loadavg; nproc; }";
@@ -186,6 +186,19 @@ fn split_now(start: u64, waits: &Path) -> (u64, u64) {
 /// A run started at `start` has run `budget` seconds by now, its slot waits recorded in `waits` not counted.
 pub fn spent(start: u64, budget: u64, waits: &Path) -> bool {
     split_now(start, waits).0 >= budget
+}
+
+/// Why the command whose slot waits `waits` records still waits for a heavy slot, once its line holds it back.
+pub fn holding(waits: &Path) -> Option<String> {
+    let mut why = None;
+    for l in std::fs::read_to_string(waits).unwrap_or_default().lines() {
+        match l.splitn(4, ' ').collect::<Vec<_>>().as_slice() {
+            ["w" | "r", ..] => why = None,
+            ["h", _, _, w] => why = Some((*w).to_string()),
+            _ => {}
+        }
+    }
+    why
 }
 
 /// The seconds a run started at `start` has waited for a heavy slot by now, from its slot wait records `waits`.

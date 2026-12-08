@@ -1033,6 +1033,10 @@ pub fn gate(ctx: &Ctx, cfg: &Config, on: &On) -> (Host, Option<(&'static str, St
     if let Some(why) = disk_low(ctx, cfg, on) {
         return (Host::default(), Some(("DISK_LOW", why)));
     }
+    load_gate(ctx, cfg, on)
+}
+
+pub(crate) fn load_gate(ctx: &Ctx, cfg: &Config, on: &On) -> (Host, Option<(&'static str, String)>) {
     let mut hs = host::sample(ctx, on);
     host::pace(&ctx.state, on.machine, &mut hs, ctx.now);
     if on.machine.is_none() {

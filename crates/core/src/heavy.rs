@@ -414,8 +414,11 @@ pub fn run(
 }
 
 fn waited(mark: char, name: &str) {
+    held(&format!("{mark} {} {name}\n", crate::now()));
+}
+
+fn held(line: &str) {
     if let Some(f) = crate::config::env(crate::gate_clock::WAITS) {
-        let line = format!("{mark} {} {name}\n", crate::now());
         let file = std::fs::OpenOptions::new().create(true).append(true).open(f);
         file.and_then(|mut f| f.write_all(line.as_bytes())).ok();
     }
@@ -440,6 +443,29 @@ fn join(dir: &Path, me: &Ticket) -> Result<(File, String, File)> {
     Ok((guard, name, mine))
 }
 
+fn held_back(
+    (dir, guard, name): (&Path, &File, &str),
+    max: usize,
+    busy: &dyn Fn() -> Option<String>,
+    said: &mut Option<String>,
+) -> Result<(bool, Option<String>)> {
+    guard.lock()?;
+    let free = admitted(dir, name, max);
+    guard.unlock()?;
+    let why = if free {
+        busy()
+    } else {
+        Some(format!("every heavy slot is taken ({max} on this host)"))
+    };
+    if why != *said {
+        if let Some(w) = &why {
+            held(&format!("h {} {name} {w}\n", crate::now()));
+        }
+        said.clone_from(&why);
+    }
+    Ok((free, why))
+}
+
 fn run_with(
     dir: &Path,
     mut me: Ticket,
@@ -458,6 +484,7 @@ fn run_with(
     let mut late = Some(late);
     let deadline = me.since + wait_minutes * 60;
     let mut seen: Option<Vec<String>> = None;
+    let mut said: Option<String> = None;
     loop {
         if (seen.as_ref()).is_some_and(|s| crate::now() < deadline && unchanged(dir, &name, s)) {
             idle = (idle * 2).min(slot_wait);
@@ -465,14 +492,7 @@ fn run_with(
             continue;
         }
         let listed = names(dir);
-        guard.lock()?;
-        let free = admitted(dir, &name, max);
-        guard.unlock()?;
-        let why = if free {
-            busy()
-        } else {
-            Some(format!("every heavy slot is taken ({max} on this host)"))
-        };
+        let (free, why) = held_back((dir, &guard, &name), max, busy, &mut said)?;
         let timed_out = crate::now() >= deadline;
         guard.lock()?;
         let go = why.is_none() && admitted(dir, &name, max);
@@ -511,7 +531,7 @@ fn run_with(
     code
 }
 
-/// `drover hold`: run `cmd` as holder `ci:<repo>` once the main host passes spawn admission and a heavy slot is free; 75 past `wait` minutes.
+/// `drover hold`: run `cmd` as holder `ci:<repo>` once the main host's load admits it and a heavy slot is free; 75 past `wait` minutes.
 pub fn hold(ctx: &crate::Ctx, r: &dyn crate::runner::Runner, wait: u64, cmd: &[String]) -> Result<i32> {
     let (prog, args) = cmd.split_first().context("hold: no command")?;
     let cfg = crate::config::Config::load(&ctx.config)?;
@@ -534,7 +554,7 @@ pub fn hold(ctx: &crate::Ctx, r: &dyn crate::runner::Runner, wait: u64, cmd: &[S
     let max = host.and_then(|h| h.heavy_max).unwrap_or(3);
     let on = crate::hosts::On::new(r, None);
     let busy = || {
-        crate::hosts::gate(ctx, &cfg, &on)
+        crate::hosts::load_gate(ctx, &cfg, &on)
             .1
             .map(|(code, why)| format!("{code}: {why}"))
     };
@@ -554,4 +574,27 @@ pub fn hold(ctx: &crate::Ctx, r: &dyn crate::runner::Runner, wait: u64, cmd: &[S
         Ok(code)
     };
     run_with(&dir, me, (max, wait), &busy, late, exec, r.limits())
+}
+
+const HEAVY_SLOT: &str = " · heavy slot: ";
+
+pub(crate) fn waits_on(what: &str, line: String) -> String {
+    let at = what
+        .starts_with(crate::waiting::WAITING_CI)
+        .then(|| what.find(HEAVY_SLOT));
+    let Some(h) = at.flatten().and_then(|at| what.get(at + " · ".len()..)) else {
+        return line;
+    };
+    format!("waits on: {}", h.split(" · ").next().unwrap_or(h))
+}
+
+pub(crate) fn slot_note(checks: &[serde_json::Value]) -> String {
+    let why = checks.iter().find_map(|c| c["waits"].as_str());
+    why.map(|h| format!(" · {h}")).unwrap_or_default()
+}
+
+pub(crate) fn slotted(pr: &serde_json::Value) -> bool {
+    pr["statusCheckRollup"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|c| c["waits"].is_string()))
 }

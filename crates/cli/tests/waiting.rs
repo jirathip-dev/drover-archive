@@ -868,6 +868,35 @@ fn a_github_pr_with_no_pass_at_its_head_waiting_on_ci_never_says_it_lacks_the_la
     assert!(w.what.starts_with("waiting CI at 605297c"), "{}", w.what);
 }
 
+#[test]
+fn a_ci_wait_whose_check_holds_back_for_a_heavy_slot_names_why() {
+    let (c, mut r) = fixture("waiting-2676-slot");
+    let why = "heavy slot: HOST_BUSY: cpu idle 3% (floor 10%)";
+    let check = json!({"__typename": "CheckRun", "name": "ci", "status": "IN_PROGRESS", "waits": why});
+    let body = json!({"number": 100, "state": "OPEN", "baseRefName": "staging",
+        "headRefOid": sha("605297c"), "statusCheckRollup": [check]});
+    let out = drover::runner::Out {
+        code: 0,
+        stdout: body.to_string(),
+        stderr: String::new(),
+    };
+    r.replies.insert(0, ("gh pr view issue-42 ".into(), out));
+    let w = waits(&c, &r, &[]).into_iter().find(|w| w.issue == 42).unwrap();
+    assert!(
+        w.what.starts_with("waiting CI at 605297c: ci · heavy slot: HOST_BUSY"),
+        "{}",
+        w.what
+    );
+    let (code, out) = run(&c, &r, &["waiting", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    let line = out
+        .lines()
+        .find(|l| l.starts_with("sendmeter #42 "))
+        .unwrap_or_default();
+    assert!(line.ends_with(&format!("waits on: {why}")), "{out}");
+    assert!(!line.contains("nothing drives this"), "{out}");
+}
+
 fn lane_groups_api_and_screen() -> (serde_json::Value, serde_json::Value) {
     let (c, r) = fixture("lane-groups");
     let t = NOW - 1500;
