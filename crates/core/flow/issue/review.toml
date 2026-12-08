@@ -35,12 +35,11 @@ say = "record the written verdict"
 [[row]]
 id = "ask-open"
 when = { lane = "*", host = "*", pr = "*", verdict = "*", ask = ["open"] }
-do = "wait"
-then = ["remind"]
-owner = "owner"
-timeout = "ask_waiting_minutes"
-escalate = "owner"
-say = "waiting on the owner's answer"
+do = "raise-card"
+owner = "drive"
+timeout = "act_minutes"
+escalate = "orchestrator"
+say = "an ask is open: the orchestrator thread first, then the owner"
 
 [[row]]
 id = "decided"

@@ -311,8 +311,12 @@ fn notify(state: &Path, cfg: &Config, ev: &Event) -> Result<()> {
         .is_some_and(|a| a + 5 >= ev.ts);
     let push = match ev.kind.as_str() {
         _ if watched => "",
-        "needs-decision" if ev.str("kind") == Some("routine") || ev.str("routed").is_some() => "",
-        "needs-human" if ev.str("row").is_none() && crate::flow::thread_first(cfg, &ev.fleet) => "",
+        "needs-decision"
+            if ev.str("kind") == Some("routine") || ev.str("routed").is_some() || ev.val("ladder") == true =>
+        {
+            ""
+        }
+        "needs-human" if ev.str("row").is_none() && crate::flow::threaded(state, cfg, ev) => "",
         "decision" if ev.str("by") == Some("default") => "needs-decision",
         "ask-owner" => "needs-decision",
         "decision" if ev.str("by").is_some_and(|b| b.starts_with("orchestrator-")) => "",

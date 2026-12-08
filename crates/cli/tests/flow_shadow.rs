@@ -1,6 +1,10 @@
+#[path = "flow_shadow/cards_on.rs"]
+mod cards_on;
 mod common;
 #[path = "flow_shadow/flow_on.rs"]
 mod flow_on;
+#[path = "flow_shadow/report_groups.rs"]
+mod report_groups;
 #[path = "flow_shadow/review_on.rs"]
 mod review_on;
 use common::*;
@@ -244,7 +248,7 @@ fn a_lost_check_waits_stall_minutes_after_shed_last_spoke_of_it_then_respawns() 
     let s = step("review(1)", lost, &fresh, at(NOW - l.stall_minutes * 60, NOW));
     assert_eq!(
         (s.now.due(), s.expired, s.exit),
-        (None, true, Exit::Retry(Action::RespawnCheck))
+        (Some(Action::RespawnCheck), true, Exit::Retry(Action::RespawnCheck))
     );
     let k = at(NOW - l.stall_minutes * 60, NOW);
     assert_eq!(

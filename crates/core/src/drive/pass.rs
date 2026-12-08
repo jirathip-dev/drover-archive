@@ -61,7 +61,12 @@ pub(super) fn table(
         _ => vec![],
     });
     let events = crate::events::working(&ctx.state)?;
-    items.retain(|it| crate::jobs::role(&events, fleet, it.s.issue).is_none());
+    let t = crate::flow::table()?;
+    let rows = || t.flows.iter().flat_map(|f| &f.files).flat_map(|f| &f.rows);
+    let card = |it: &crate::flow::act::Item| {
+        rows().any(|r| r.id == it.step.row && r.act == crate::flow::table::Action::RaiseCard)
+    };
+    items.retain(|it| crate::jobs::role(&events, fleet, it.s.issue).is_none() && !card(it));
     waits.retain(|(s, _)| !items.iter().any(|it| it.s.issue == s.issue));
     super::table::take(&items);
     super::table::act_all(ctx, cfg, (r, seen), out, (fleet, agents), items)

@@ -103,6 +103,12 @@ pub(crate) fn thread_first(cfg: &crate::config::Config, fleet: &str) -> bool {
     on(cfg, fleet)
 }
 
+pub(crate) fn threaded(state: &std::path::Path, cfg: &crate::config::Config, ev: &crate::events::Event) -> bool {
+    thread_first(cfg, &ev.fleet)
+        && crate::events::working(state)
+            .is_ok_and(|events| crate::thread::route::first_hop(cfg, &events, (&ev.fleet, ev.issue)).is_some())
+}
+
 pub(crate) fn ruled(ctx: &crate::Ctx, cfg: &crate::config::Config, s: &crate::events::IssueState, kind: &str) -> bool {
     !matches!(kind, "stall" | "ready-unmerged" | "orphan") || alert(ctx, cfg, s)
 }

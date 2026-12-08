@@ -207,26 +207,7 @@ fn an_approved_design_held_on_its_impl_start_shows_the_hold_never_the_answered_a
 
 #[test]
 fn a_card_goes_to_the_orchestrator_thread_first_then_to_the_owner_once() {
-    let mut c = ctx(&tmpdir("flow-on-card"), &config(false));
-    let sh = FakeShed::attached(&c);
-    let t = run(&c, &Fake::default(), &["thread", "new", "sendmeter", "meter"]);
-    assert!(t.0 == 0 && t.1.contains("t1"), "{}", t.1);
-    set_env("DROVER_THREAD", "t1");
-    let q = run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12"]);
-    std::env::remove_var("DROVER_THREAD");
-    assert_eq!(q.0, 0, "{}", q.1);
-    sh.add(
-        "orchestrator-t1",
-        json!({"fleet": "sendmeter", "role": "orchestrator", "thread": "t1"}),
-    );
-    let st = json!({"thread": "t1", "agent": "orchestrator-t1", "pane": "orchestrator-t1", "runtime": "shed-acp", "harness": "claude"});
-    append(
-        &c.state,
-        &Event::new(c.now, "sendmeter", None, "orchestrator-start", st),
-    )
-    .unwrap();
-    let d = json!({"role": "impl", "agent": "sendmeter-impl-12", "pane": "sendmeter-impl-12", "branch": "issue-12"});
-    ev(&c, 10, "spawn", d);
+    let (mut c, _sh) = crate::cards_on::threaded("flow-on-card", "on");
     ev(
         &c,
         11,

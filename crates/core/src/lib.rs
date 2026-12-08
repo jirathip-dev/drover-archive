@@ -416,6 +416,10 @@ pub fn ask(
     if let Some(t) = thread {
         d.put("thread", json!(t));
     }
+    let routed = crate::thread::route::first_hop(cfg, &events, (fleet, issue)).is_some();
+    if from_lane && issue.is_some() && routed && crate::flow::thread_first(cfg, fleet) {
+        d.put("ladder", json!(true));
+    }
     let ev = Event::new(ctx.now, fleet, issue, "needs-decision", d);
     let ev = events::ask(&ctx.state, cfg, vec![ev], None)?
         .pop()

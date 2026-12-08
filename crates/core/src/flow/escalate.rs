@@ -4,8 +4,7 @@ use crate::config::Config;
 use crate::drive::Pass;
 use crate::events::{append, emit, of_issue, open_asks, working, Event, IssueState};
 use crate::runner::Runner;
-use crate::thread::route::{home, lane_ask, route, to_owner};
-use crate::thread::Target;
+use crate::thread::route::{routed_to, to_owner};
 use anyhow::{Context, Result};
 use serde_json::json;
 use std::io::Write;
@@ -17,12 +16,14 @@ fn log(pass: &Pass, s: &IssueState, kind: &str, d: serde_json::Value) -> Result<
     append(&pass.ctx().state, &e)
 }
 
-fn thread(cfg: &Config, events: &[Event], s: &IssueState) -> Option<String> {
-    match home(events, &s.fleet, Some(s.issue)) {
-        Target::Thread { id } => Some(id),
-        Target::Desk { .. } => route(cfg, events, &s.fleet).map(String::from),
-        Target::Owner => None,
-    }
+fn raw<'a>(events: &'a [Event], s: &IssueState, ep: &Episode) -> Option<&'a Event> {
+    let mine = of_issue(events, &s.fleet, s.issue);
+    (mine.into_iter().rev().take_while(|e| e.ts >= ep.began))
+        .find(|e| e.kind == "needs-human" && e.str("row").is_none())
+}
+
+fn lane_ask(a: &Event) -> bool {
+    a.val("ladder").as_bool() == Some(true)
 }
 
 fn card(events: &[Event], s: &IssueState, ep: &Episode, step: &Step, code: Option<&str>) -> (String, Vec<String>) {
@@ -34,7 +35,10 @@ fn card(events: &[Event], s: &IssueState, ep: &Episode, step: &Step, code: Optio
             format!("try {} {}: {} {}", e.val("try"), at("action"), at("code"), at("why"))
         })
         .collect();
-    let last = lines.get(lines.len().saturating_sub(3)..).unwrap_or_default();
+    let mut last = lines.get(lines.len().saturating_sub(3)..).unwrap_or_default().to_vec();
+    if last.is_empty() {
+        last.extend(raw(events, s, ep).and_then(|e| e.str("reason")).map(String::from));
+    }
     let mut opts = vec!["retry".to_string(), "park".to_string()];
     if code.is_some_and(|c| LIMITS.contains(&c)) {
         opts.push("one more round".into());
@@ -56,11 +60,87 @@ pub fn escalate(
         return Ok(ep.level.clone());
     }
     let (_all, ctx, events) = (crate::view::whole(), pass.ctx(), working(&pass.ctx().state)?);
+    let code = code.or_else(|| raw(&events, s, ep).and_then(|e| e.str("code")));
+    let home = crate::thread::route::first_hop(cfg, &events, (&s.fleet, Some(s.issue)));
+    if home.is_none() && raw(&events, s, ep).is_some() {
+        log(
+            pass,
+            s,
+            "row-escalated",
+            json!({"row": step.row, "level": "owner", "ask": null, "thread": null}),
+        )?;
+        return Ok(Level::Owner { card: String::new() });
+    }
     let open = open_asks(&events);
     let mine = |e: &&&Event| e.fleet == s.fleet && e.issue == Some(s.issue);
+    if open
+        .iter()
+        .find(mine)
+        .is_some_and(|a| a.str("row").is_none() && !lane_ask(a))
+    {
+        return Ok(ep.level.clone());
+    }
     let (q, opts) = card(&events, s, ep, step, code);
-    let to = thread(cfg, &events, s).filter(|_| matches!(step.level, Level::Orchestrator { .. }));
-    let (ask, new) = match (&ep.level, open.iter().find(mine)) {
+    let to = home.filter(|_| matches!(step.level, Level::Orchestrator { .. }));
+    let (ask, new) = ask_of(
+        pass,
+        cfg,
+        (s, ep),
+        step,
+        open.iter().find(mine).copied(),
+        (&q, &opts, &to),
+    )?;
+    let fresh = working(&ctx.state)?;
+    let a = crate::events::ask_event(&fresh, "needs-decision", &s.fleet, &ask).context("card not logged")?;
+    let at = routed_to(&fresh, a).map(String::from).or(to);
+    let level = reach(pass, cfg, r, step, (a, new, &fresh), at.as_deref(), &ask)?;
+    if matches!(level, Level::Owner { .. }) {
+        owner_card(pass, cfg, (s, ep, &fresh), (a, at.as_deref()), (code, &q, &step.row))?;
+    }
+    let d = json!({"row": step.row, "level": level.name(), "ask": ask, "thread": at});
+    log(pass, s, "row-escalated", d)?;
+    Ok(level)
+}
+
+fn reach(
+    pass: &Pass,
+    cfg: &Config,
+    r: &dyn Runner,
+    step: &Step,
+    (a, new, fresh): (&Event, bool, &[Event]),
+    at: Option<&str>,
+    ask: &str,
+) -> Result<Level> {
+    let ctx = pass.ctx();
+    let ask = ask.to_string();
+    let reached = match (&step.level, at) {
+        (Level::Orchestrator { .. }, Some(_)) if !new && routed_to(fresh, a).is_some() => Ok(()),
+        (Level::Orchestrator { .. }, Some(t)) => crate::thread::route::lane_ask(ctx, cfg, r, t, a).map(drop),
+        (Level::Orchestrator { .. }, None) => Err(anyhow::anyhow!("no orchestrator thread")),
+        _ => Ok(()),
+    };
+    Ok(match reached {
+        Ok(()) if matches!(step.level, Level::Orchestrator { .. }) => Level::Orchestrator { ask },
+        Ok(()) => Level::Owner { card: ask },
+        Err(e) => {
+            if let Some(t) = at {
+                to_owner(ctx, cfg, t, a, Some(1), &format!("orchestrator not reached: {e:#}"))?;
+            }
+            Level::Owner { card: ask }
+        }
+    })
+}
+
+fn ask_of(
+    pass: &Pass,
+    cfg: &Config,
+    (s, ep): (&IssueState, &Episode),
+    step: &Step,
+    open: Option<&Event>,
+    (q, opts, to): (&str, &[String], &Option<String>),
+) -> Result<(String, bool)> {
+    let ctx = pass.ctx();
+    Ok(match (&ep.level, open) {
         (Level::Orchestrator { ask }, _) if !ask.is_empty() => (ask.clone(), false),
         (_, Some(a)) => (a.str("id").unwrap_or_default().to_string(), false),
         _ => {
@@ -69,48 +149,37 @@ pub fn escalate(
             let ev = Event::new(ctx.now, &s.fleet, Some(s.issue), "needs-decision", d);
             let key = format!("row:{}:{}:{}:{}", s.fleet, s.issue, step.row, ep.began);
             let ev = crate::events::ask(&ctx.state, cfg, vec![ev], Some(&key))?.pop();
-            (
-                ev.and_then(|e| e.str("id").map(String::from))
-                    .context("card not logged")?,
-                true,
-            )
+            let id = ev.and_then(|e| e.str("id").map(String::from));
+            (id.context("card not logged")?, true)
         }
-    };
-    let fresh = working(&ctx.state)?;
-    let a = crate::events::ask_event(&fresh, "needs-decision", &s.fleet, &ask).context("card not logged")?;
-    let at = a.str("routed").map(String::from).or(to);
-    let reached = match (&step.level, &at) {
-        (Level::Orchestrator { .. }, Some(_)) if !new => Ok(()),
-        (Level::Orchestrator { .. }, Some(t)) => lane_ask(ctx, cfg, r, t, a).map(drop),
-        (Level::Orchestrator { .. }, None) => Err(anyhow::anyhow!("no orchestrator thread")),
-        _ => Ok(()),
-    };
-    let level = match reached {
-        Ok(()) if matches!(step.level, Level::Orchestrator { .. }) => Level::Orchestrator { ask: ask.clone() },
-        Ok(()) => Level::Owner { card: ask.clone() },
-        Err(e) => {
-            if let Some(t) = &at {
-                to_owner(ctx, cfg, t, a, Some(1), &format!("orchestrator not reached: {e:#}"))?;
-            }
-            Level::Owner { card: ask.clone() }
-        }
-    };
-    let carded = (of_issue(&fresh, &s.fleet, s.issue).iter())
-        .any(|e| e.kind == "needs-human" && e.str("ask") == Some(ask.as_str()));
-    if matches!(level, Level::Owner { .. }) && !carded {
-        if let (Some(t), Level::Orchestrator { .. }) = (&at, &ep.level) {
-            to_owner(ctx, cfg, t, a, Some(1), "escalate_minutes passed")?;
-        }
-        let d = json!({"code": code.unwrap_or("ROW_ESCALATED"), "reason": q, "row": step.row, "ask": ask});
-        emit(
-            &ctx.state,
-            cfg,
-            Event::new(ctx.now, &s.fleet, Some(s.issue), "needs-human", d),
-        )?;
+    })
+}
+
+fn owner_card(
+    pass: &Pass,
+    cfg: &Config,
+    (s, ep, fresh): (&IssueState, &Episode, &[Event]),
+    (a, at): (&Event, Option<&str>),
+    (code, q, row): (Option<&str>, &str, &str),
+) -> Result<()> {
+    let (ctx, ask) = (pass.ctx(), a.str("id").unwrap_or_default());
+    let carded =
+        (of_issue(fresh, &s.fleet, s.issue).iter()).any(|e| e.kind == "needs-human" && e.str("ask") == Some(ask));
+    if carded {
+        return Ok(());
     }
-    let d = json!({"row": step.row, "level": level.name(), "ask": ask, "thread": at});
-    log(pass, s, "row-escalated", d)?;
-    Ok(level)
+    if let (Some(t), Level::Orchestrator { .. }) = (at, &ep.level) {
+        to_owner(ctx, cfg, t, a, (!lane_ask(a)).then_some(1), "escalate_minutes passed")?;
+    }
+    if lane_ask(a) {
+        return Ok(());
+    }
+    let d = json!({"code": code.unwrap_or("ROW_ESCALATED"), "reason": q, "row": row, "ask": ask});
+    emit(
+        &ctx.state,
+        cfg,
+        Event::new(ctx.now, &s.fleet, Some(s.issue), "needs-human", d),
+    )
 }
 
 /// The answer `choice` by `by` to issue `s`'s card on row `row`: [retry] zeroes the row's tries (an orchestrator's once per row and episode), [park] parks, [one more round] extends. Whether it applied.

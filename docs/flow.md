@@ -82,7 +82,7 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `merged-outside` | | | merged | | | | | record-merge | drive | `act_minutes` |  |  | merged | merged outside drover: record it |
 | `pr-closed` | | | closed | | | | | raise-card | drive | `act_minutes` |  | orch | needs-human | PR closed outside drover: a card |
-| `ask-open` | | | | | open | | | wait | owner | `ask_waiting_minutes` | remind | owner |  | waiting on the owner's answer |
+| `ask-open` | | | | | open | | | raise-card | drive | `act_minutes` |  | orch |  | an ask is open: the orchestrator thread first, then the owner |
 | `decided` | | | | | answered | | | deliver | drive | `act_minutes` |  |  |  | apply the answer |
 | `reviewed-here` | | | | written, PASS, refused | none | | | reconcile | drive | `act_minutes` |  | orch |  | a verdict at a build state: reconcile |
 | `waiting-on` | | | | | | waiting | | await-target | lane | `wait_max_hours` |  | owner |  | the lane waits on a target that clears by itself: released when it clears |
@@ -178,7 +178,7 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `merged-outside` | | | merged | | | record-merge | drive | `act_minutes` |  |  | merged | merged outside drover: record it |
 | `pr-closed` | | | closed | | | raise-card | drive | `act_minutes` |  | orch | needs-human | PR closed outside drover: a card |
 | `record` | | | none, open, pending, red, green, conflicting | written | | record | drive | `act_minutes` |  |  | ready, fix, needs-human | record the written verdict |
-| `ask-open` | | | | | open | wait | owner | `ask_waiting_minutes` | remind | owner |  | waiting on the owner's answer |
+| `ask-open` | | | | | open | raise-card | drive | `act_minutes` |  | orch |  | an ask is open: the orchestrator thread first, then the owner |
 | `decided` | | | | | answered | deliver | drive | `act_minutes` |  |  |  | apply the answer |
 | `recorded-here` | | | | PASS, FAIL | none | reconcile | drive | `act_minutes` |  | orch |  | a recorded verdict at review: reconcile |
 | `refused` | | | | refused | none | record | drive | `stall_minutes` |  |  |  | the verdict was refused: the check fixes it |

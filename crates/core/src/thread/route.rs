@@ -12,6 +12,14 @@ pub fn home(events: &[Event], fleet: &str, issue: Option<u64>) -> Target {
     Registry::read(events).home(fleet, issue)
 }
 
+pub(crate) fn first_hop(cfg: &Config, events: &[Event], (fleet, n): (&str, Option<u64>)) -> Option<String> {
+    match home(events, fleet, n) {
+        Target::Thread { id } => Some(id),
+        Target::Desk { .. } => route(cfg, events, fleet).map(String::from),
+        Target::Owner => None,
+    }
+}
+
 /// The thread a lane's ask on `fleet` goes to: `[fleet.<n>] ask_thread`, else the repo's most recently active one (neither archived); none without a conductor role. an attached cooee thread is one of them.
 pub fn route<'a>(cfg: &Config, events: &'a [Event], fleet: &str) -> Option<&'a str> {
     let own = role(cfg, fleet).is_ok();
