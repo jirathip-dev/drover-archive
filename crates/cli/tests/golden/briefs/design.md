@@ -32,7 +32,7 @@ under `docs/architecture/`: design within it.
 - A `README.md` there that starts with a `## Summary` for the owner, in plain language, no code, at most 6 lines:
   `Decision:` what the design decides, `Screens:` the pages or screens drawn, `Open questions:` yours for the owner
   or `none`. The owner's ask quotes it, with a link to the folder. Below it, map each image to the decision it shows.
-- Renders never land in the repo: when you end your turn drover moves every file in your design folder but its
+- Renders never land in the repo: when you end your turn with `drover turn done` drover moves every file in your design folder but its
   `README.md` to `<issue>-<slug>/` on the repo's `design` branch, commits their removal on your branch and adds a
   `## Renders` link to that folder in the README. Name each render in the README by its file name. Revising a
   design whose renders were moved: bring back the files you change with
@@ -82,7 +82,7 @@ AC: it {works} \ `ok`
 - A `README.md` beside them maps each image (by file name) to the decision it shows. At handoff drover moves every
   other file there to `12-<slug>/` on the `design` branch and links it from the README: only the README lands.
   Keep it small (at most 3 pages or screens, one commit within 60 min) unless the issue asks for variants; push it
-  and end your turn.
+  and end your turn with `drover turn done`: drover hands off only a head your `turn done` named.
   The owner then approves, revises (a note in your next brief) or rejects it; impl continues on this branch.
 - Design lanes take no part in `drover verdict` or `drover merge`; a PR, if any, is the owner's call.
 - Report: what you produced and where.

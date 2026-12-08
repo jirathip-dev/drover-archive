@@ -1119,7 +1119,7 @@ fn design_handoffs<'a>(
     states: impl Iterator<Item = &'a IssueState>,
 ) -> Result<BTreeMap<u64, String>> {
     let mut unread = BTreeMap::new();
-    for s in states.filter(|s| s.state == "design") {
+    for s in states.filter(|s| matches!(s.state.as_str(), "design" | "design-review")) {
         if let Some(why) = crate::design::handoff(ctx, cfg, r, out, agents, s)? {
             writeln!(
                 out,

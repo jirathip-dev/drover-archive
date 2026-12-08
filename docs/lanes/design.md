@@ -19,6 +19,10 @@ only after approve.
   only the README lands. A revise or a superseded redo updates the same folder. The ask links it, approve records
   its `design` sha, and the impl, rev and verify briefs name the folder and sha; rev blocks a PR that adds renders
   under `docs/design/`. The lane hook lets only a design or architect lane push to `design`, fast-forward only.
+- Handoff (#2662): drover hands off only a head the lane's own `drover turn done` named, never a wip snapshot. A
+  newer `turn done` while the ask is open files a new ask at that head and closes the old one `closed: superseded`.
+  The ask's previews are the images in its folder on `design` at its sha, so a round that adds no renders still
+  shows the folder's.
 - `architect` (`[fleet.<n>.role.architect]`, `queue add N --architect`, `queue set N architect on|off`): in
   `docs/architecture/<slug>/` an ADR (question, options, decision, consequences), the data shapes as types or a
   schema, the module boundaries (which module may call which), a statechart where state matters and the callers'

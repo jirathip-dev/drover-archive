@@ -23,6 +23,7 @@ stateDiagram-v2
     queued --> design : decided, start
     queued --> impl : decided, start
     design --> design_review : ended
+    design_review --> design_review : ask-open
     design_review --> queued : decided
     design_review --> design : decided
     design_review --> needs_human : decided

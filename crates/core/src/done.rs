@@ -16,6 +16,27 @@ const BODY_LEGS: [&str; 2] = ["pr-body", "evidence"];
 
 type Checked = Option<(String, Option<(&'static str, String)>)>;
 
+/// `drover turn`'s head and whether the lane builds: an impl lane's `done` passes `turn`, a design or architect lane's is its worktree head.
+pub fn head(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    (f, n, role): (&str, u64, &str),
+    done: bool,
+) -> Result<(Option<String>, bool)> {
+    let build = match cfg.fleet(f)?.family(role) {
+        "impl" => true,
+        "design" | "architect" => false,
+        _ => anyhow::bail!("a {role} lane reports no turn: impl, fix, update, design and architect lanes do"),
+    };
+    let head = match (done, build) {
+        (false, _) => None,
+        (true, true) => turn(ctx, cfg, r, (f, n), role)?,
+        (true, false) => crate::design::turned(ctx, r, (f, n), role)?,
+    };
+    Ok((head, build))
+}
+
 /// `turn done`'s hard gate for `role`'s lane: the head it passed at (None: no open PR with an unreviewed head); a refusal is logged `done-refused` (code, why, head) and returned as `REFUSED <code>`.
 pub fn turn(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role: &str) -> Result<Option<String>> {
     let Some((head, refused)) = check(ctx, cfg, r, (fleet, n), role)? else {

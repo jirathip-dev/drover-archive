@@ -11,6 +11,7 @@ then = ["remind"]
 owner = "owner"
 timeout = "ask_waiting_minutes"
 escalate = "owner"
+to = ["design-review"]
 say = "waiting on the owner's answer"
 
 [[row]]

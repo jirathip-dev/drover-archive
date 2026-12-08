@@ -664,11 +664,11 @@ pub fn ends_asks(kind: &str) -> bool {
         || went_on(kind)
 }
 
-/// An event kind that takes an issue out of needs-human, ending its extend ask.
+/// An event kind that takes an issue on: out of needs-human, ending its extend ask, or to a newer design ask.
 pub fn went_on(kind: &str) -> bool {
     matches!(
         kind,
-        "spawn" | "verdict" | "round-extended" | "unparked" | "base-red-cleared"
+        "spawn" | "verdict" | "round-extended" | "unparked" | "base-red-cleared" | "design-review"
     )
 }
 
@@ -1167,7 +1167,11 @@ pub const STATES: &[(&str, &[(&str, &str)])] = &[
     ("design", &[("design-review", "design pushed, the owner's ask")]),
     (
         "design-review",
-        &[("queued", "approve or revise"), ("needs-human", "reject")],
+        &[
+            ("queued", "approve or revise"),
+            ("needs-human", "reject"),
+            ("design-review", "the lane's turn done at a newer head: a new ask, the old one superseded"),
+        ],
     ),
     (
         "impl",
