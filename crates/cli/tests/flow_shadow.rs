@@ -1,5 +1,7 @@
 #[path = "flow_shadow/cards_on.rs"]
 mod cards_on;
+#[path = "flow_shadow/ci_on.rs"]
+mod ci_on;
 mod common;
 #[path = "flow_shadow/flow_on.rs"]
 mod flow_on;
@@ -598,7 +600,7 @@ fn shadow_logs_the_tables_step_beside_todays_drive_and_changes_nothing_it_does()
     let action: Vec<&Event> = shadow.iter().filter(|e| e.kind == "flow-disagree").collect();
     assert_eq!(action.len(), 1, "{shadow:?}");
     assert_eq!(action[0].str("kind"), Some("action"));
-    assert_eq!(action[0].data["table"]["owner"], "drive");
+    assert_eq!(action[0].data["table"]["owner"], "ci");
 
     let (_, again) = drive(&c, &r);
     let n = |v: &[Event], k: &str| v.iter().filter(|e| e.kind == k).count();

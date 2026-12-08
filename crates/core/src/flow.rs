@@ -32,6 +32,8 @@ pub fn line(seen: Option<&facts::Seen>, s: Option<&crate::events::IssueState>) -
     Ok(format!("\n  flow: {name} · {cond} · {row} ({}){tail}", why.join("; ")))
 }
 
+pub(crate) const BASE_RED: &str = "BASE_RED";
+
 fn on(cfg: &crate::config::Config, fleet: &str) -> bool {
     cfg.fleet
         .get(fleet)
@@ -54,7 +56,12 @@ impl Step {
 
     /// `Waiting.who` for the step's owner.
     pub fn who(&self) -> &'static str {
+        if self.now.hold().is_some_and(|h| h.code == BASE_RED) {
+            return "ci";
+        }
         match self.owner {
+            table::Owner::Ci if self.now.due().is_some() => "drive",
+            table::Owner::Ci => "ci",
             table::Owner::Drive => "drive",
             table::Owner::Lane => "none",
             table::Owner::Orchestrator | table::Owner::Owner => "owner",

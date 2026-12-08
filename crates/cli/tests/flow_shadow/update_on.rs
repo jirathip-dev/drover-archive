@@ -45,7 +45,7 @@ fn a_blocked_pass_whose_pr_conflicts_gets_its_update_round() {
     let s = step("blocked", pass(Pr::Green));
     assert_eq!(
         (s.row.as_str(), s.now.due()),
-        ("issue/blocked/back", Some(Action::Reconcile))
+        ("issue/blocked/merge", Some(Action::Merge))
     );
 }
 

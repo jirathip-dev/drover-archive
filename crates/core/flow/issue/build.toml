@@ -80,7 +80,7 @@ say = "pushed, the fast tier green: review starts while the full tier runs"
 id = "waiting-ci"
 when = { lane = "*", host = "*", pr = ["pending"], verdict = ["none"], ask = ["none"], turn = ["done"], fast = ["none", "pending"] }
 do = "wait"
-owner = "drive"
+owner = "ci"
 timeout = "ci_stuck_minutes"
 to = ["review", "fix"]
 say = "pushed, waiting CI at the head: review once green, a fix round once red"
@@ -90,7 +90,7 @@ id = "ci-not-started"
 when = { lane = "*", host = "*", pr = ["open"], verdict = ["none"], ask = ["none"], turn = ["done"], fast = "*" }
 do = "wait"
 then = ["spawn-check"]
-owner = "drive"
+owner = "ci"
 timeout = "ci_start_minutes"
 to = ["review"]
 say = "pushed, no checks yet: review once ci_start_minutes pass"

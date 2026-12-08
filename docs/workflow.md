@@ -45,9 +45,9 @@ stateDiagram-v2
     ready --> needs_human : pr-closed, ci-red, conflict
     ready --> review : next-check
     ready --> fix : merge, ci-red, conflict
-    blocked --> merged : merged-outside
+    blocked --> merged : merged-outside, merge
     blocked --> needs_human : pr-closed, conflict
-    blocked --> fix : conflict, back
+    blocked --> fix : merge, conflict, back
     blocked --> ready : back
     blocked --> review : back
     needs_human --> queued : decided

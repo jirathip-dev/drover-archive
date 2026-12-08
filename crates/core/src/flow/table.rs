@@ -24,7 +24,7 @@ macro_rules! names {
     };
 }
 
-names!(Owner { Drive = "drive", Lane = "lane", Orchestrator = "orchestrator", Owner = "owner" });
+names!(Owner { Drive = "drive", Ci = "ci", Lane = "lane", Orchestrator = "orchestrator", Owner = "owner" });
 names!(#[derive(Default)] Since { #[default] Entered = "entered", Heard = "heard", HostHeard = "host-heard", Reset = "reset" });
 names!(#[derive(Default)] Escalate { #[default] Ladder = "ladder", Orchestrator = "orchestrator", Owner = "owner" });
 names!(Action {

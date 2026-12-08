@@ -139,8 +139,8 @@ files; it fails when it does not.
 | `next-check` | none, open, pending, red, green, conflicting | none | none | spawn-check | drive | `act_minutes` | | | review |
 | `stray-verdict` | | written, FAIL, refused | none | reconcile | drive | `act_minutes` | | orch | |
 | `merge` | green | PASS | none | merge | drive | `gate_check_minutes` | | | merged, fix |
-| `ci-running` | pending | PASS | none | wait | drive | `ci_stuck_minutes` | unstick-ci | | |
-| `ci-not-started` | open | PASS | none | wait | drive | `ci_start_minutes` | unstick-ci, ci-fail | | |
+| `ci-running` | pending | PASS | none | wait | ci | `ci_stuck_minutes` | unstick-ci | | |
+| `ci-not-started` | open | PASS | none | wait | ci | `ci_start_minutes` | unstick-ci, ci-fail | | |
 | `ci-red` | red | PASS | none | ci-fail | drive | `act_minutes` | | | fix |
 | `conflict` | conflicting | PASS | none | update | drive | `act_minutes` | | | fix |
 | `no-pr` | none | PASS | none | reconcile | drive | `act_minutes` | | orch | |
@@ -161,6 +161,7 @@ Old logs only. After cut-over no row leads here: a refused merge is a failed try
 |---|---|---|---|---|---|---|---|---|
 | `merged-outside` | merged | | record-merge | drive | `act_minutes` | | | merged |
 | `pr-closed` | closed | | raise-card | drive | `act_minutes` | | orch | needs-human |
+| `merge` | green | PASS | merge | drive | `gate_check_minutes` | | | merged, fix |
 | `conflict` | conflicting | PASS | update | drive | `act_minutes` | | | fix, needs-human |
 | `back` | none, open, pending, red, green, conflicting | none, written, PASS, FAIL, refused | reconcile | drive | `act_minutes` | | | ready, review, fix |
 

@@ -73,7 +73,7 @@ id = "ci-running"
 when = { pr = ["pending"], verdict = ["PASS"], ask = ["none"] }
 do = "wait"
 then = ["unstick-ci"]
-owner = "drive"
+owner = "ci"
 timeout = "ci_stuck_minutes"
 say = "CI is running"
 
@@ -82,7 +82,7 @@ id = "ci-not-started"
 when = { pr = ["open"], verdict = ["PASS"], ask = ["none"] }
 do = "wait"
 then = ["unstick-ci", "ci-fail"]
-owner = "drive"
+owner = "ci"
 timeout = "ci_start_minutes"
 say = "CI has not started"
 

@@ -74,6 +74,7 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 |---|---|---|---|---|---|---|---|---|---|
 | `merged-outside` | merged | | record-merge | drive | `act_minutes` |  |  | merged | merged outside drover: record it |
 | `pr-closed` | closed | | raise-card | drive | `act_minutes` |  | orch | needs-human | PR closed outside drover: a card |
+| `merge` | green | PASS | merge | drive | `gate_check_minutes` |  |  | merged, fix | PASS and CI green: merge |
 | `conflict` | conflicting | PASS | update | drive | `act_minutes` |  |  | fix, needs-human | the PR conflicts with or is behind integration: update it |
 | `back` | none, open, pending, red, green, conflicting | none, written, PASS, FAIL, refused | reconcile | drive | `act_minutes` |  |  | ready, review, fix | an old blocked state: reconcile |
 
@@ -89,8 +90,8 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `waiting-on` | | | | | | waiting | | await-target | lane | `wait_max_hours` |  | owner |  | the lane waits on a target that clears by itself: released when it clears |
 | `pushed` | | | green, conflicting | none | none | done | | spawn-check | drive | `act_minutes` |  |  | review | pushed, CI green: review starts |
 | `fast-green` | | | pending | none | none | done | green | spawn-check | drive | `act_minutes` |  |  | review | pushed, the fast tier green: review starts while the full tier runs |
-| `waiting-ci` | | | pending | none | none | done | none, pending | wait | drive | `ci_stuck_minutes` |  |  | review, fix | pushed, waiting CI at the head: review once green, a fix round once red |
-| `ci-not-started` | | | open | none | none | done | | wait | drive | `ci_start_minutes` | spawn-check |  | review | pushed, no checks yet: review once ci_start_minutes pass |
+| `waiting-ci` | | | pending | none | none | done | none, pending | wait | ci | `ci_stuck_minutes` |  |  | review, fix | pushed, waiting CI at the head: review once green, a fix round once red |
+| `ci-not-started` | | | open | none | none | done | | wait | ci | `ci_start_minutes` | spawn-check |  | review | pushed, no checks yet: review once ci_start_minutes pass |
 | `ci-red-fix` | | | red | none | none | done | | ci-fail | drive | `act_minutes` |  |  | fix, needs-human | pushed, CI red: a fix round with each failed check's log tail, no review |
 | `no-change` | | | | FAIL | none | done | | no-change | drive | `act_minutes` |  |  | review, ready | done with no change: review the same head |
 | `lane-blocked` | | | | none, FAIL | none | blocked | | raise-card | drive | `act_minutes` |  | orch | needs-human | the lane is blocked: a card |
@@ -166,8 +167,8 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `next-check` | none, open, pending, red, green, conflicting | none | none | spawn-check | drive | `act_minutes` |  |  | review | start the next check |
 | `stray-verdict` | | written, FAIL, refused | none | reconcile | drive | `act_minutes` |  | orch |  | a stray verdict at ready: reconcile |
 | `merge` | green | PASS | none | merge | drive | `gate_check_minutes` |  |  | merged, fix | PASS and CI green: merge |
-| `ci-running` | pending | PASS | none | wait | drive | `ci_stuck_minutes` | unstick-ci |  |  | CI is running |
-| `ci-not-started` | open | PASS | none | wait | drive | `ci_start_minutes` | unstick-ci, ci-fail |  |  | CI has not started |
+| `ci-running` | pending | PASS | none | wait | ci | `ci_stuck_minutes` | unstick-ci |  |  | CI is running |
+| `ci-not-started` | open | PASS | none | wait | ci | `ci_start_minutes` | unstick-ci, ci-fail |  |  | CI has not started |
 | `ci-red` | red | PASS | none | ci-fail | drive | `act_minutes` |  |  | fix, needs-human | CI is red: a fix round |
 | `conflict` | conflicting | PASS | none | update | drive | `act_minutes` |  |  | fix, needs-human | the PR conflicts with or is behind integration: update it |
 | `no-pr` | none | PASS | none | reconcile | drive | `act_minutes` |  | orch |  | PASS with no PR: reconcile |
