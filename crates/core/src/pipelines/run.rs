@@ -56,7 +56,7 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
     let max = f.check_slots.unwrap_or(cfg.limits.check_slots);
     let made = match low_disk(cfg, r) {
         Some(why) => Ok(Made::Wait(why)),
-        None => Checkout::make(ctx, r, &home, &run, (start(&run, &steps), max)),
+        None => Checkout::make((ctx, cfg), r, &home, &run, (start(&run, &steps), max)),
     };
     let end = match made {
         Err(why) => {

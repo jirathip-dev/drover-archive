@@ -531,6 +531,11 @@ pub(crate) fn worktree_remove(r: &dyn Runner, repo: &Path, at: &Path) -> Result<
     .map(drop)
 }
 
+pub(crate) fn worktree_unlock(r: &dyn Runner, repo: &Path, at: &Path) -> Result<(), GitError> {
+    let d = at.to_string_lossy();
+    ok_in(r, "worktree-unlock", repo, &["worktree", "unlock", d.as_ref()]).map(drop)
+}
+
 pub(crate) fn checkout_detached(r: &dyn Runner, dir: &Path, sha: &str) -> Result<(), GitError> {
     call_in(r, "refresh", dir, &["update-index", "-q", "--refresh"])?;
     ok_in(r, "checkout", dir, &["checkout", "-q", "--force", "--detach", sha]).map(drop)

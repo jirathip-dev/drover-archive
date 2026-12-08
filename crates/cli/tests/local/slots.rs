@@ -397,3 +397,65 @@ fn a_release_gets_none_of_the_compiler_cache_with_cache_size_set_or_not() {
         }
     }
 }
+
+fn locked_and_gone(w: &World) -> PathBuf {
+    let forge = w.work.parent().unwrap().join("forge/sendmeter.git");
+    g(&forge, &["worktree", "lock", &slot(w, 0).join("co").to_string_lossy()]);
+    std::fs::remove_dir_all(slot(w, 0)).unwrap();
+    forge
+}
+
+#[test]
+fn a_slot_folder_gone_while_its_worktree_stays_locked_is_unlocked_pruned_and_checked_out_again() {
+    let w = world("sl-locked");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    commit_on(&w, "staging", &[("step.sh", "echo ran\n")]);
+    pipeline(&w, "build", BUILD);
+    assert_eq!(started(&w, &r, "build").1, 0);
+    locked_and_gone(&w);
+
+    let (id, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(runs::get(&w.c, id).unwrap().unwrap().state, "success", "{out}");
+    let l = log(&w, id, 0);
+    assert!(l.contains("# drover slot 0: new") && l.contains("ran\n"), "{l}");
+    let ev = kinds(&w, "slot-repaired");
+    assert_eq!(ev.len(), 1, "{ev:?}");
+    assert_eq!(ev[0].data["slot"], "slot-0");
+    assert!(
+        ev[0].data["why"].as_str().unwrap().contains("missing but locked"),
+        "{ev:?}"
+    );
+    assert!(kinds(&w, "checks-down").is_empty());
+}
+
+#[test]
+fn a_slot_still_failing_after_its_repair_is_an_alert_naming_the_slot_the_repo_and_gits_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = world("sl-locked-bad");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    commit_on(&w, "staging", &[("step.sh", "echo ran\n")]);
+    pipeline(&w, "build", BUILD);
+    assert_eq!(started(&w, &r, "build").1, 0);
+    let forge = locked_and_gone(&w);
+    let admin = forge.join("worktrees/co");
+    assert!(admin.join("locked").exists());
+    let mode = |m: u32| std::fs::set_permissions(&admin, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o555);
+
+    let (id, code, out) = started(&w, &r, "build");
+    mode(0o755);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("an infra try"), "{out}");
+    let ev = kinds(&w, "checks-down");
+    assert_eq!(ev.len(), 1, "{ev:?}");
+    assert!(ev[0].push, "{ev:?}");
+    assert_eq!(ev[0].data["place"], "sendmeter slot-0");
+    let reason = ev[0].data["reason"].as_str().unwrap();
+    for part in ["slot-0", &forge.to_string_lossy(), "missing but locked"] {
+        assert!(reason.contains(part), "{part}: {reason}");
+    }
+    assert_eq!(runs::get(&w.c, id).unwrap().unwrap().state, "queued");
+}
