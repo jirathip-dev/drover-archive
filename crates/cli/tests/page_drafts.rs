@@ -77,6 +77,20 @@ fn typed_text_focus_caret_and_scroll_survive_repaints_and_a_draft_survives_a_rel
     );
 }
 
+fn served(c: &drover::Ctx, now: u64) -> (std::net::SocketAddr, String) {
+    let ck = pair(
+        &Server::new(c, &Fake::default(), Some("127.0.0.1:7777".into())),
+        c,
+        "Mozilla/5.0 (iPhone)",
+        now,
+    );
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let c2 = c.clone();
+    std::thread::spawn(move || drover::serve::serve_on(&c2, &OnShed::new(Fake::default()), l, false));
+    (addr, ck)
+}
+
 fn thread_t2(name: &str, script: &str, args: &[&str], more: &[(&str, Value)]) -> (drover::Ctx, std::process::Output) {
     let c = ctx(
         &tmpdir(name),
@@ -101,16 +115,7 @@ fn thread_t2(name: &str, script: &str, args: &[&str], more: &[(&str, Value)]) ->
     for (kind, d) in more {
         ev(now - 600, kind, d.clone());
     }
-    let ck = pair(
-        &Server::new(&c, &Fake::default(), Some("127.0.0.1:7777".into())),
-        &c,
-        "Mozilla/5.0 (iPhone)",
-        now,
-    );
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = l.local_addr().unwrap();
-    let c2 = c.clone();
-    std::thread::spawn(move || drover::serve::serve_on(&c2, &OnShed::new(Fake::default()), l, false));
+    let (addr, ck) = served(&c, now);
     let mut node = std::process::Command::new("node")
         .arg(format!("{}/tests/ui/{script}", env!("CARGO_MANIFEST_DIR")))
         .arg(format!("http://{addr}/"))
@@ -558,4 +563,65 @@ fn a_sent_message_shows_only_in_its_own_thread_while_sending_once_sent_and_once_
             && e.str("text").is_some_and(|t| t.contains("one more round"))),
         "{out}"
     );
+}
+
+const PNG: [u8; 70] = [
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 1, 8, 2, 0, 0, 0, 123, 64, 232,
+    221, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 207, 0, 4, 255, 1, 7, 0, 1, 255, 226, 35, 158, 89, 0, 0, 0, 0,
+    73, 69, 78, 68, 174, 66, 96, 130,
+];
+
+#[test]
+fn a_card_design_image_opens_the_viewer_and_a_drag_while_zoomed_pans_it_to_the_edge() {
+    if no_webkit() {
+        return;
+    }
+    let d = tmpdir("page-viewer");
+    let c = ctx(&d, CONFIG);
+    let now = drover::now();
+    let files: Vec<Value> = ["1440.png", "390.png"]
+        .iter()
+        .map(|n| {
+            let p = d.join(n);
+            std::fs::write(&p, PNG).unwrap();
+            json!({"name": n, "path": p.to_string_lossy()})
+        })
+        .collect();
+    let q = json!({"id": "q3", "question": "Approve the design of #1122?", "options": ["approve", "revise", "reject"], "design": true, "role": "design", "files": files});
+    append(
+        &c.state,
+        &Event::new(now - 600, "sendmeter", Some(1122), "needs-decision", q),
+    )
+    .unwrap();
+    let (addr, ck) = served(&c, now);
+    let o = std::process::Command::new("node")
+        .arg(format!("{}/tests/ui/viewer.mjs", env!("CARGO_MANIFEST_DIR")))
+        .arg(format!("http://{addr}/"))
+        .arg(ck.trim().trim_start_matches("Cookie: "))
+        .output()
+        .unwrap();
+    let out: Value =
+        serde_json::from_slice(&o.stdout).unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&o.stderr)));
+    assert!(out.get("error").is_none() && out["errors"] == json!([]), "{out}");
+    assert_eq!(
+        out["opened"],
+        json!({"n": "2 / 2", "src": "1122/1/q3"}),
+        "a tap on the card's second image opens the viewer on it, both images in its list: {out}"
+    );
+    let x = |k: &str, e: &str| out[k][e].as_i64().unwrap();
+    assert!(
+        x("zoomed", "right") - x("zoomed", "left") > out["width"].as_i64().unwrap(),
+        "{out}"
+    );
+    assert_eq!(
+        x("dragged", "left"),
+        x("zoomed", "left") - 60,
+        "a one-finger drag while zoomed moves the image with the finger: {out}"
+    );
+    assert_eq!(
+        (x("edge", "left"), x("edge", "top")),
+        (0, x("dragged", "top")),
+        "a long drag stops at the image's left edge: {out}"
+    );
+    assert_eq!(out["after"]["n"], "2 / 2", "a drag while zoomed is no swipe: {out}");
 }
