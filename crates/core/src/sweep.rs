@@ -78,7 +78,8 @@ fn ask(
             return Ok(1);
         }
     };
-    let plan = plan::daily(f, &tiers, gatekeeper::wrapped_at(r, home, head));
+    let wrapped = gatekeeper::wrapped_at(r, home, head);
+    let plan = plan::daily(f, &tiers, (wrapped, gatekeeper::covered_at(r, home, head)));
     if plan.parts.is_empty() {
         writeln!(out, "{head:.7} has no daily part: nothing to sweep")?;
         return Ok(0);
@@ -133,7 +134,8 @@ fn ended(
     (fleet, home): (&str, &Path),
     (events, run): (&std::sync::Arc<crate::events::Log>, &Run),
 ) -> Result<i32> {
-    let steps = runs::steps(ctx, run.id)?;
+    let mut steps = runs::steps(ctx, run.id)?;
+    steps.retain(|s| s.name != plan::NIGHTLY);
     let red: Vec<(&StepRun, Vec<Finding>)> = (steps.iter().filter(|s| s.state == "failure"))
         .map(|s| (s, found(s)))
         .collect();

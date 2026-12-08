@@ -6,7 +6,7 @@ use serde_json::json;
 use std::path::Path;
 
 const HOUR: u64 = 3600;
-const GK: &str = "#!/bin/sh\nshift 2\ngate=\"$1\"\nf=\"red-$(echo \"$gate\" | tr / -)\"\n\
+const GK: &str = "#!/bin/sh\ncase \"$2\" in --nightly) gate=local/soak ;; *) gate=\"$3\" ;; esac\nf=\"red-$(echo \"$gate\" | tr / -)\"\n\
     [ -f \"$f\" ] || { echo \"ok    $gate\"; exit 0; }\n\
     printf 'FAIL  %s  0.7s /  60s\\n      selected: crates\\n      281 listed\\n      $ check unused-pub\\n' \"$gate\"\n\
     sed 's/^/      /' \"$f\"\n\
@@ -92,13 +92,14 @@ fn red_first(w: &World, r: &Host) -> String {
         ],
         "tiers (#10)",
     );
-    let id = asked(&w.c, r, &a, 2);
+    let id = asked(&w.c, r, &a, 3);
     swept(w, r, id, 1);
     assert_eq!(
         steps(w, id),
         [
             ("rust/dead-code".to_string(), "failure".to_string()),
-            ("rust/complexity".to_string(), "success".to_string())
+            ("rust/complexity".to_string(), "success".to_string()),
+            ("nightly".to_string(), "success".to_string())
         ],
         "a red part does not stop the sweep"
     );
@@ -153,7 +154,7 @@ fn a_clean_sweep_closes_the_cleanup_issue_and_the_next_red_names_the_prs_since()
     let b = land(&w, &[("meter.txt", Some("two\n"))], "meter two (#13)");
     let (code, out) = sweep(&at(&w, 1), &r);
     assert_eq!((code, out.contains("the next sweep is due in")), (0, true), "{out}");
-    let id = asked(&at(&w, 25), &r, &b, 2);
+    let id = asked(&at(&w, 25), &r, &b, 3);
     swept(&w, &r, id, 0);
     let (code, out) = sweep(&at(&w, 26), &r);
     assert_eq!(code, 0, "{out}");
@@ -171,7 +172,7 @@ fn a_clean_sweep_closes_the_cleanup_issue_and_the_next_red_names_the_prs_since()
     );
 
     let d = land(&w, &[("red-rust-dead-code", Some(DEAD))], "dead again (#14)");
-    let id = asked(&at(&w, 50), &r, &d, 2);
+    let id = asked(&at(&w, 50), &r, &d, 3);
     swept(&w, &r, id, 1);
     let (code, red) = sweep(&at(&w, 51), &r);
     assert_eq!(code, 1, "{red}");
@@ -184,6 +185,90 @@ fn a_clean_sweep_closes_the_cleanup_issue_and_the_next_red_names_the_prs_since()
     assert!(
         board.contains(&format!("sweep {d:.7} red: rust/dead-code 3h ago")),
         "{board}"
+    );
+}
+
+#[test]
+fn a_red_soak_in_a_sweep_files_a_soak_issue_and_no_cleanup_line() {
+    let w = world("sweep-soak");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let tiers = "daily = [\"rust/complexity\"]\n";
+    let rss = "serve RSS grew 40 MB in 10 min\n";
+    let head = land(
+        &w,
+        &[
+            (".gatekeeper/run", Some(GK)),
+            (".drover/tiers.toml", Some(tiers)),
+            ("red-local-soak", Some(rss)),
+        ],
+        "soak (#40)",
+    );
+    let id = asked(&w.c, &r, &head, 2);
+    swept(&w, &r, id, 1);
+    assert_eq!(
+        steps(&w, id),
+        [
+            ("rust/complexity".to_string(), "success".to_string()),
+            ("nightly".to_string(), "failure".to_string())
+        ]
+    );
+    let (code, out) = sweep(&w.c, &r);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.ends_with(&format!("sweep run {id} at {head:.7}: every daily part is green\n")) && !out.contains("soak"),
+        "a red nightly gate is no cleanup line: {out}"
+    );
+
+    let (code, out) = run(&w.c, &r, &["integration", "sendmeter", "nightly"]);
+    assert_eq!(code, 1, "{out}");
+    let items: Vec<serde_json::Value> = out.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(items.len(), 1, "{out}");
+    assert_eq!(items[0]["item"], "local/soak", "the job files `soak: local/soak`");
+    let report = items[0]["report"].as_str().unwrap();
+    assert!(
+        report.starts_with(&format!(
+            "The nightly part of sweep run {id} at {head:.7} ended failure:"
+        )) && report.contains("FAIL  local/soak"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_coverage_drop_in_a_sweep_is_a_cleanup_line() {
+    let w = world("sweep-coverage");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let tiers = "daily = [\"rust/complexity\"]\n";
+    let drop = "line coverage 81.2% is under staging's 82.0%\n";
+    let head = land(
+        &w,
+        &[
+            (".gatekeeper/run", Some(GK)),
+            (".gatekeeper/gates/coverage.toml", Some("run = \"true\"\n")),
+            (".drover/tiers.toml", Some(tiers)),
+            ("red-local-coverage", Some(drop)),
+        ],
+        "coverage (#41)",
+    );
+    let id = asked(&w.c, &r, &head, 3);
+    swept(&w, &r, id, 1);
+    assert_eq!(steps(&w, id)[2], ("local/coverage".to_string(), "failure".to_string()));
+    let (code, red) = sweep(&w.c, &r);
+    assert_eq!(code, 1, "{red}");
+    assert!(
+        red.starts_with(&format!("sweep run {id} at {head:.7}: 1 of 2 daily parts red\n"))
+            && red
+                .contains("\nlocal/coverage · fix: write pub(crate)\n- line coverage 81.2% is under staging's 82.0%\n"),
+        "{red}"
+    );
+    let (code, out) = run(&w.c, &r, &["integration", "sendmeter", "nightly"]);
+    assert_eq!(
+        (code, out),
+        (
+            0,
+            format!("the nightly part of sweep run {id} at {head:.7} is success\n")
+        )
     );
 }
 

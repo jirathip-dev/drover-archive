@@ -20,6 +20,11 @@ The built-in `cleanup` job ([jobs.md](jobs.md)) runs `drover integration <fleet>
 - When the head moved since the last sweep and `[limits] sweep_hours` (24) passed since the last one was asked, it
   asks for one run of the pipeline `daily` at the head: each daily gate on the whole tree (in a repo with
   `.gatekeeper/run`), then each `[run]` command. Every part runs: a red one does not stop the others.
+- In a repo with `.gatekeeper/run` the sweep also runs gatekeeper's nightly gates in CI mode (one part, `nightly`:
+  `--nightly --ci`) and, when the tree has `.gatekeeper/gates/coverage.toml`, `local/coverage` in CI mode (#2650).
+  A coverage drop is a cleanup finding like any daily gate's. The nightly part never is: on a local fleet the
+  `nightly` job's check (`drover integration <fleet> nightly`) reads the last ended sweep's nightly part and files
+  `soak: <gate>` per red gate, as it does from gatekeeper's scheduled run on a GitHub fleet.
 - Once that run ends it is read once and logged `sweep-checked`. Clean: the open cleanup issue closes. Red: one
   `cleanup: <fleet> <date>` issue goes on top of the queue for an `impl` lane, listing each finding line by gate and
   the PRs merged since the last clean sweep. A red sweep while that issue is open files nothing.

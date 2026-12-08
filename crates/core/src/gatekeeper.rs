@@ -178,6 +178,20 @@ pub(crate) fn id_line(id: &str) -> String {
     format!("{CHECK} --gate '{id}'")
 }
 
+pub(crate) const COVERAGE: &str = "local/coverage";
+
+pub(crate) fn covered_at(r: &dyn Runner, home: &Path, sha: &str) -> bool {
+    crate::forge::git::has_path(r, home, sha, ".gatekeeper/gates/coverage.toml")
+}
+
+pub(crate) fn ci_id_line(id: &str) -> String {
+    format!("{CI_ENV} {}", id_line(id))
+}
+
+pub(crate) fn nightly_line() -> String {
+    format!("{CI_ENV} {CHECK} --nightly --ci")
+}
+
 pub(crate) fn ci_line(gate: &str, base: &str, body: &str, results: Option<&Path>) -> String {
     let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, body);
     let results = results.map_or_else(String::new, |d| {

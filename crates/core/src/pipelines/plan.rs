@@ -105,10 +105,23 @@ pub(crate) const PREMERGE: &str = "premerge";
 
 pub(crate) const DAILY: &str = "daily";
 
-/// The sweep of the integration head: each daily gate of `tiers` unscoped (when the repo has gatekeeper), then each `[run]` command; every part runs.
-pub fn daily(f: &Fleet, tiers: &super::tier::Tiers, gatekeeper: bool) -> Plan {
-    let gates = tiers.daily().iter().filter(|_| gatekeeper);
-    let gates = gates.map(|g| (g.as_str(), crate::gatekeeper::id_line(g)));
+pub(crate) const NIGHTLY: &str = "nightly";
+
+/// The sweep of the integration head: with gatekeeper, each daily gate of `tiers` unscoped, its nightly gates as CI and `local/coverage` when the tree has it; then each `[run]` command; every part runs.
+pub fn daily(f: &Fleet, tiers: &super::tier::Tiers, (gatekeeper, coverage): (bool, bool)) -> Plan {
+    let gates = tiers
+        .daily()
+        .iter()
+        .map(|g| (g.as_str(), crate::gatekeeper::id_line(g)));
+    let ci = [
+        (NIGHTLY, crate::gatekeeper::nightly_line()),
+        (
+            crate::gatekeeper::COVERAGE,
+            crate::gatekeeper::ci_id_line(crate::gatekeeper::COVERAGE),
+        ),
+    ];
+    let ci = ci.into_iter().filter(|(n, _)| coverage || *n == NIGHTLY);
+    let gates = gates.chain(ci).filter(|_| gatekeeper);
     let runs = tiers.run().iter().map(|(n, c)| (n.as_str(), c.clone()));
     let parts = gates
         .chain(runs)

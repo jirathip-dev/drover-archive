@@ -93,9 +93,13 @@ pub fn flaky(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     Ok(i32::from(!seen.is_empty()))
 }
 
-/// `drover integration <fleet> nightly`, the `nightly` job's check: when gatekeeper's last scheduled run on the integration branch failed, each red gate as one JSON line; any: exit 1.
+/// `drover integration <fleet> nightly`, the `nightly` job's check: each red gate of the last nightly run on the integration branch (on a local fleet the last read sweep's nightly part, else gatekeeper's last scheduled run) as one JSON line; any: exit 1.
 pub fn nightly(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<i32> {
-    let forge = cfg.fleet(fleet)?.forge(ctx, r);
+    let f = cfg.fleet(fleet)?;
+    if crate::pipelines::home(f).is_some() {
+        return swept(ctx, out, fleet);
+    }
+    let forge = f.forge(ctx, r);
     let Some(run) = last_run(ctx, cfg, r, fleet, "schedule")? else {
         writeln!(out, "no scheduled run of a workflow on {GATES}")?;
         return Ok(0);
@@ -104,8 +108,44 @@ pub fn nightly(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fle
         writeln!(out, "the nightly run is {}: {}", run.conclusion, run.url)?;
         return Ok(0);
     }
-    let id = run.id.to_string();
-    let log = forge.run_log(&id).unwrap_or_default();
+    let log = forge.run_log(&run.id.to_string()).unwrap_or_default();
+    reds(
+        out,
+        &log,
+        &format!("The nightly run {} ended {}", run.url, run.conclusion),
+    )
+}
+
+fn swept(ctx: &Ctx, out: &mut dyn Write, fleet: &str) -> Result<i32> {
+    use crate::pipelines::{plan, runs};
+    let ended = runs::list(ctx, fleet, Some(plan::DAILY))?.into_iter();
+    let mut ended = ended.filter(|run| ["success", "failure"].contains(&run.state.as_str()));
+    let Some(run) = ended.next() else {
+        writeln!(out, "no ended sweep run on {fleet}")?;
+        return Ok(0);
+    };
+    let steps = runs::steps(ctx, run.id)?;
+    let Some(step) = steps.iter().find(|s| s.name == plan::NIGHTLY) else {
+        writeln!(out, "sweep run {} at {:.7} has no nightly part", run.id, run.sha)?;
+        return Ok(0);
+    };
+    if step.state != "failure" {
+        writeln!(
+            out,
+            "the nightly part of sweep run {} at {:.7} is {}",
+            run.id, run.sha, step.state
+        )?;
+        return Ok(0);
+    }
+    let log = std::fs::read_to_string(&step.log_path).unwrap_or_default();
+    let at = format!(
+        "The nightly part of sweep run {} at {:.7} ended failure",
+        run.id, run.sha
+    );
+    reds(out, &log, &at)
+}
+
+fn reds(out: &mut dyn Write, log: &str, at: &str) -> Result<i32> {
     let mut gates: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     for line in log.lines() {
         let words: Vec<&str> = line.split_whitespace().collect();
@@ -121,12 +161,7 @@ pub fn nightly(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fle
         gates.insert("the nightly run".into(), Vec::new());
     }
     for (gate, lines) in &gates {
-        let report = format!(
-            "The nightly run {} ended {}:\n\n```\n{}\n```",
-            run.url,
-            run.conclusion,
-            lines.join("\n")
-        );
+        let report = format!("{at}:\n\n```\n{}\n```", lines.join("\n"));
         item(out, gate, &report)?;
     }
     Ok(1)
