@@ -51,6 +51,8 @@ pub struct State {
     pub ran: Vec<String>,
     /// What `agents` answers (default: claude-acp on `claude-acp`).
     pub agents: Option<Value>,
+    /// What `models.ls` answers (none: an old build, where it is an unknown method).
+    pub models: Option<Value>,
     /// A prompt to a terminal with no reported state leaves it `working` (else its turn ends at once).
     pub prompts_work: bool,
     /// What `machine.stats` answers (null: an idle 10-CPU host; a string: that error).
@@ -590,6 +592,10 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
             .clone()
             .unwrap_or_else(|| json!([{"id": "claude-acp", "version": "0.101.0", "cmd": ["claude-acp"]}]))),
         "script" => script(p, st),
+        "models.ls" => st
+            .models
+            .clone()
+            .ok_or_else(|| RpcError::new(ErrorCode::MethodNotFound, m)),
         "ls" => Ok(json!(terms.values().collect::<Vec<_>>())),
         "events" => Ok(json!({})),
         "account.ls" => Ok(json!(st.accounts)),

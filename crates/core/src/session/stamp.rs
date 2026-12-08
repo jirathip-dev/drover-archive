@@ -111,7 +111,7 @@ fn gone(
     stamp(ctx, &events, (fleet, issue), agent, d)?;
     let hit = (exit.note.as_deref()).filter(|n| exit.cause == Cause::Limit && super::limit_text(n));
     if let Some((sp, note)) = last_spawn(&events, agent).zip(hit) {
-        crate::hosts::hold_limit(ctx, cfg, &crate::runner::Bounded(cfg.limits.clone()), sp, note)?;
+        crate::hosts::hold_limit(ctx, cfg, &crate::runner::Bounded(cfg.limits.clone()), (sp, None), note)?;
     } else if exit.cause == Cause::Limit {
         let events = crate::events::working(&ctx.state)?;
         if let Some(sp) = last_spawn(&events, agent).filter(|sp| !crate::hosts::on_account(sp)) {

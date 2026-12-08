@@ -33,7 +33,7 @@ episode's spawn and the PR head. The value comes from the one source.
 ### `lane`: the session of this round's spawn
 
 Source: shed, as the view holds it (`View::sessions().seen(name, machine)`). A session left over from an
-earlier round is not this round's lane.
+earlier round is not this round's lane. In `design` the round's lane is the design or architect lane.
 
 | Value | Means | From today's types |
 |---|---|---|
@@ -135,8 +135,8 @@ Source: the log (`events::open_asks`, `decision`, `undelivered`).
 
 ### `turn` **+**: what the build lane last said
 
-Source: the log's latest `turn-end` of this round's build lane (`waiting::turn`). A new spawn, a verdict or an
-extended round starts it at `none`.
+Source: the log's latest `turn-end` of this round's build lane (`waiting::turn`); in `design`, of the stage's
+own lane since its spawn. A new spawn, a verdict or an extended round starts it at `none`.
 
 | Value | Means |
 |---|---|

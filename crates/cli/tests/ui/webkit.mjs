@@ -17,3 +17,12 @@ export async function phone(browser, url, cookie, out) {
   };
   return { page, until };
 }
+
+export async function openCard(page, until, url, id, items) {
+  const card = `#cards .card[data-id="${id}"]`;
+  await page.goto(url);
+  await until(s => !!document.querySelector(s), 'the design ask card', card);
+  await page.click(`${card} .fold .fl`);
+  await until(s => document.querySelectorAll(s).length === 2, 'the card images', `${card} ${items}`);
+  return card;
+}

@@ -107,8 +107,13 @@ fn cards_show_the_folders_renders(c: &drover::Ctx, r: &RealGit) {
     };
     let cards: Value = serde_json::from_str(&get("/screens/cards")).unwrap();
     let pngs = by_id(&cards, "pngs-q2").unwrap_or_else(|| panic!("{cards}"));
-    assert_eq!(pngs["items"][0]["src"], "/design/sendmeter/12/0/q2");
-    assert_eq!(get("/design/sendmeter/12/0/q2"), "png");
+    let ask = kinds(c, "needs-decision").pop().unwrap();
+    let at = format!(
+        "/api/v1/design/sendmeter/12-meter/{}/1440.png",
+        ask.str("design_sha").unwrap()
+    );
+    assert_eq!(pngs["items"][0]["src"], json!(at));
+    assert_eq!(get(&at), "png");
 }
 
 #[test]

@@ -25,18 +25,15 @@ pub fn guard(
 ) -> Result<bool> {
     let w = crate::flow::episode::Starts::of(events, key);
     let n = w.failed.len();
-    match w.count(&cfg.limits, ctx.now, key.2) {
-        Count::Clear => Ok(false),
-        Count::Held(e) => match o
-            .by
-            .as_deref()
-            .filter(|b| *b == "owner" || b.starts_with("orchestrator-"))
-        {
-            Some(by) => release(ctx, key, by),
-            None => refused("RESPAWN_LOOP", line(&cfg.limits, ctx.now, &e)),
-        },
-        Count::Hold(why) => hold((ctx, cfg, on.r), key, (n, &why), &w.host),
-        Count::Repair(why) => repair(ctx, cfg, on, (local, p), key, (n, &why), &w.host),
+    let releaser =
+        o.by.as_deref()
+            .filter(|b| *b == "owner" || b.starts_with("orchestrator-"));
+    match (w.count(&cfg.limits, ctx.now, key.2), releaser) {
+        (Count::Clear, _) => Ok(false),
+        (Count::Held(_) | Count::Hold(_), Some(by)) => release(ctx, key, by),
+        (Count::Held(e), None) => refused("RESPAWN_LOOP", line(&cfg.limits, ctx.now, &e)),
+        (Count::Hold(why), None) => hold((ctx, cfg, on.r), key, (n, &why), &w.host),
+        (Count::Repair(why), _) => repair(ctx, cfg, on, (local, p), key, (n, &why), &w.host),
     }
 }
 

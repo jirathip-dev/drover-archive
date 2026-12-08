@@ -4,13 +4,18 @@ use drover::flow::facts::Fact;
 use drover::flow::table::{parse, parse_codes, table, Kind, Limit, Releases, Then, Timeout};
 use drover::flow::Cond;
 
-const OUTSIDE: [(&str, &str, &str); 3] = [
+const OUTSIDE: [(&str, &str, &str); 4] = [
     (
         "queued",
         "closed",
         "the issue closed on GitHub: the fold's own move, from any state",
     ),
     ("impl", "queued", "the owner's `kill`: the fold's own move"),
+    (
+        "closed",
+        "queued",
+        "the issue reopened in the tracker: the fold's own move",
+    ),
     (
         "ready",
         "blocked",

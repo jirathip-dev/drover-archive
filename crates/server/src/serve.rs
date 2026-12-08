@@ -31,6 +31,7 @@ mod chat;
 mod conn;
 #[path = "cooee.rs"]
 mod cooee;
+mod design;
 mod device;
 mod fresh;
 mod hub;
@@ -548,6 +549,20 @@ impl Server<'_> {
     }
 }
 
+fn denied(ctx: &Ctx, (status, body): (&str, &[u8]), a: Option<&Auth>, (method, path): (&str, &str)) {
+    if ["401", "503"].iter().any(|c| status.starts_with(c)) {
+        let why = match a {
+            Some(Err(w)) if status.starts_with("401") || w.starts_with("db error: ") => w.clone(),
+            _ => String::from_utf8_lossy(body)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_string(),
+        };
+        devices::denied(ctx, status.get(..3).unwrap_or_default(), method, path, &why);
+    }
+}
+
 fn ctype(name: &str) -> &'static str {
     match chat::ext(name).as_str() {
         "png" => PNG,
@@ -556,6 +571,10 @@ fn ctype(name: &str) -> &'static str {
         "webp" => "image/webp",
         "json" => JSON,
         "txt" | "md" | "log" => "text/plain; charset=utf-8",
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css",
+        "js" => "text/javascript",
+        "svg" => SVG,
         _ => "application/octet-stream",
     }
 }
@@ -631,6 +650,7 @@ fn need_ask(now: u64, mins: u64, ev: &[Event], a: &Event) -> NeedAsk {
         pngs: chat::files_of(a)
             .map(|f| f["name"].as_str().unwrap_or_default().into())
             .collect(),
+        design: design::base(a),
         thread: a.str("thread").map(Into::into),
         title: a.str("thread").map(|t| crate::conductor::title(ev, t).into()),
     }
@@ -960,6 +980,7 @@ impl<'a> Server<'a> {
             )
         };
         let (status, ctype, body) = match (method, path) {
+            ("GET", p) if p.starts_with("/api/v1/design/") => self.design_store(ctx, head, &p[15..], &mut extra),
             (_, p) if p.starts_with("/api/") => self.api(ctx, head, (method, p), query, body, self.auth(ctx, head, &a)),
             (_, p) if p.starts_with("/cooee/") => self.cooee(ctx, head, (method, p), body),
             ("GET", p) if p.starts_with("/screens/") => self.screen_get(ctx, head, p, query, self.auth(ctx, head, &a), &mut extra),
@@ -982,18 +1003,7 @@ impl<'a> Server<'a> {
                 let at = working(&ctx.state).ok().and_then(|ev| chat::file(ctx, &ev, t, &name, false));
                 disk_file(&ctx.limits(), at, ctype(&name), "no such file in the thread\n")
             }
-            ("GET", p) if p.starts_with("/design/") => {
-                let mut it = p[8..].splitn(4, '/');
-                let (f, n, i, q) = (it.next().unwrap_or_default(), it.next().unwrap_or_default(), it.next().unwrap_or_default(), it.next().filter(|s| !s.is_empty()));
-                let f = form(&format!("f={f}")).remove("f").unwrap_or_default();
-                let n = n.parse().unwrap_or(0);
-                let ask = |e: &Event| crate::design::is_ask(e) && e.fleet == f && e.issue == Some(n) && q.is_none_or(|q| e.str("id") == Some(q));
-                let ev = crate::events::issue(&ctx.state, (&f, n), &["needs-decision", "design-review"]).unwrap_or_default();
-                let k = ev.iter().rposition(ask);
-                let at = k.and_then(|k| chat::files_of(ev.get(k)?).nth(i.parse().ok()?)?.at("path").as_str().map(String::from));
-                let sha = k.filter(|_| q.is_some()).and_then(|k| ev.get(..k)?.iter().rfind(|e| e.is("design-review", &f, n))?.str("sha"));
-                self.round_file(sha, at.as_deref(), "no such design file\n")
-            }
+            ("GET", p) if p.starts_with("/design/") => self.design_round(ctx, &p[8..]),
             ("GET", p) if p.starts_with("/shot/") => self.shot(ctx, &p[6..]),
             ("GET", p) if p.starts_with("/check/") => disk_file(&ctx.limits(), screens::check_file(ctx, &p[7..]), ctype(p), "no such check file\n"),
             ("GET", "/sw.js") => ("200 OK", "text/javascript", text(&SW.replace("@V", &format!("{VER:08x}")))),
@@ -1029,20 +1039,11 @@ impl<'a> Server<'a> {
             ("POST", _) => ("404 Not Found", "text/plain", text("not found\n")),
             _ => ("405 Method Not Allowed", "text/plain", text("GET or POST only\n")),
         };
+        extra += &design::file_csp(head, (method, path), ctype, guarded);
         if a.get().is_some_and(Result::is_ok) {
             extra += "X-Paired: 1\r\n";
         }
-        if ["401", "503"].iter().any(|c| status.starts_with(c)) {
-            let why = match a.get() {
-                Some(Err(w)) if status.starts_with("401") || w.starts_with("db error: ") => w.clone(),
-                _ => String::from_utf8_lossy(&body)
-                    .lines()
-                    .next()
-                    .unwrap_or_default()
-                    .to_string(),
-            };
-            devices::denied(ctx, &status[..3], method, path, &why);
-        }
+        denied(ctx, (status, &body), a.get(), (method, path));
         let allow = if self.addr.is_some() { "GET, POST" } else { "GET" };
         let mut res = format!(
             "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nAllow: {allow}\r\nX-Build: {VER:08x}\r\n{extra}Cache-Control: {cache}\r\nConnection: close\r\n\r\n",
@@ -1261,7 +1262,7 @@ impl<'a> Server<'a> {
                     .map(|(k, v)| format!("{k} {v}"))
                     .collect::<Vec<_>>()
                     .join(", ");
-                crate::set(ctx, &mut out, fleet, g("role"), wanted, Some("web"))?;
+                crate::set(ctx, &self.r, &mut out, fleet, g("role"), wanted, Some("web"))?;
                 format!("{fleet} {}: {line}", g("role"))
             }
             "answer" => {
@@ -1595,7 +1596,7 @@ impl<'a> Server<'a> {
                 return d;
             }
         };
-        let (cfg, events, st) = (&cfg, &events, &events.states);
+        let (cfg, events, st, seen) = (&cfg, &events, &events.states, crate::shed::models::Seen::read(&self.r));
         let ls = self.lanes(now, cfg, events, st).unwrap_or_default();
         let gone = |s: &IssueState| {
             s.active_lane()
@@ -1766,7 +1767,7 @@ impl<'a> Server<'a> {
                 done: done.iter().map(done_row).collect(),
                 done_n: done.len(),
                 backlog,
-                config: config_sheet(ctx, cfg, f, fc, st),
+                config: config_sheet(ctx, (cfg, &seen), f, fc, st),
                 epics: crate::epic::open(ctx, events, st, f),
                 ..QueueCard::default()
             };
@@ -2922,7 +2923,13 @@ fn titles(ctx: &Ctx, fleet: &str, issue: u64) -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
-fn config_sheet(ctx: &Ctx, cfg: &Config, fleet: &str, fc: &crate::config::Fleet, st: &States) -> ConfigSheet {
+fn config_sheet(
+    ctx: &Ctx,
+    (cfg, seen): (&Config, &crate::shed::models::Seen),
+    fleet: &str,
+    fc: &crate::config::Fleet,
+    st: &States,
+) -> ConfigSheet {
     let path = ctx.config.display().to_string();
     let home = crate::config::home().display().to_string();
     let l = &cfg.limits;
@@ -2956,7 +2963,7 @@ fn config_sheet(ctx: &Ctx, cfg: &Config, fleet: &str, fc: &crate::config::Fleet,
         model: r.model.clone(),
         effort: r.effort.clone(),
         efforts: strs(crate::providers::get(&r.harness).efforts()),
-        models: strs(&crate::conductor::models(fc)),
+        models: seen.for_role(cfg, fleet, "orchestrator", r).models,
     });
     let harness = |h: &&str| Harness {
         name: (*h).into(),
@@ -2989,7 +2996,7 @@ fn config_sheet(ctx: &Ctx, cfg: &Config, fleet: &str, fc: &crate::config::Fleet,
         notify: notify(&fc.notify),
         global: notify(&cfg.notify),
         pipe: pipe(fleet, fc, st),
-        models: cfg.models.clone(),
+        models: seen.fleet(cfg, fleet),
         harnesses: crate::providers::lane_names().iter().map(harness).collect(),
         roles: fc.role.iter().filter(|r| r.0 != "conductor").map(role).collect(),
         conductor,

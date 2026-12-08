@@ -1021,7 +1021,8 @@ pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
             _ => {}
         }
         let back = matches!(e.kind.as_str(), "reverted" | "land-fix");
-        if e.is_passive() || s.state == "merged" && !back || s.state == "closed" && e.kind != "spawn" {
+        let open = matches!(e.kind.as_str(), "spawn" | "reopened");
+        if e.is_passive() || s.state == "merged" && !back || s.state == "closed" && !open {
             continue;
         }
         if design(e) {
@@ -1102,7 +1103,7 @@ pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
             "closed" | "blocked" | "needs-human" | "parked" => s.state.clone_from(&e.kind),
             "closed-other" | "closed-dup" => s.state = "closed".into(),
             "design-review" => s.state = "design-review".into(),
-            "design-approved" | "design-revise" => (s.state, s.lane) = ("queued".into(), None),
+            "design-approved" | "design-revise" | "reopened" => (s.state, s.lane) = ("queued".into(), None),
             "design-rejected" => (s.state, s.lane) = ("needs-human".into(), None),
             "repaired" | "unparked" => {
                 s.state = e.str("state").map_or(s.state.clone(), String::from);
@@ -1246,7 +1247,7 @@ pub const STATES: &[(&str, &[(&str, &str)])] = &[
     ),
     ("parked", &[("needs-human", "unpark, the state before it")]),
     ("merged", &[]),
-    ("closed", &[]),
+    ("closed", &[("queued", "reopened in the tracker")]),
 ];
 
 /// `state`'s `STATES` entry, matched on its name before any `(` or `+`.

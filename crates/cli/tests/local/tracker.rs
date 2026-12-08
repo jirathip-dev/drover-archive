@@ -423,3 +423,51 @@ fn a_local_trackers_digest_promote_and_triage_close_name_its_issues_never_github
     }
     std::env::remove_var("DROVER_LANE");
 }
+
+fn closed_other(c: &drover::Ctx, n: u64) {
+    let d = json!({"by": "external", "why": "issue closed on GitHub"});
+    append(&c.state, &Event::new(5, "sendmeter", Some(n), "closed-other", d)).unwrap();
+}
+
+fn reopens(c: &drover::Ctx) -> Vec<Option<String>> {
+    let ev = read(&c.state).unwrap();
+    ev.iter()
+        .filter(|e| e.is("reopened", "sendmeter", 2300))
+        .map(|e| e.str("by").map(String::from))
+        .collect()
+}
+
+#[test]
+fn a_closed_issue_reopened_in_the_local_tracker_is_queued_and_next_returns_it() {
+    let c = ctx(&tmpdir("local-reopen"), &local_config());
+    let r = Fake::default();
+    put(&c, 2300, "Fix it", &[]);
+    closed_other(&c, 2300);
+    assert_eq!(run(&c, &r, &["issue", "close", "sendmeter", "2300"]).0, 0);
+    assert_eq!(run(&c, &r, &["issue", "reopen", "sendmeter", "2300"]).0, 0);
+    assert_eq!(run(&c, &r, &["queue", "sendmeter", "add", "2300"]).0, 0);
+    assert_eq!(run(&c, &r, &["next", "sendmeter"]), (0, "2300\n".into()));
+    assert_eq!(reopens(&c).len(), 1);
+    assert!(reopens(&c)[0].is_some());
+    assert_eq!(
+        fold(&read(&c.state).unwrap())[&("sendmeter".into(), 2300)].state,
+        "queued"
+    );
+    assert!(run(&c, &r, &["queue", "sendmeter", "ls"]).1.contains("2300"));
+}
+
+#[test]
+fn check_logs_one_external_reopen_for_a_closed_issue_the_tracker_has_open() {
+    let mut c = ctx(&tmpdir("local-reopen-ext"), &local_config());
+    let r = Fake::default();
+    put(&c, 2300, "Fix it", &[]);
+    closed_other(&c, 2300);
+    assert_eq!(run(&c, &r, &["queue", "sendmeter", "add", "2300"]).0, 0);
+    assert_eq!(run(&c, &r, &["next", "sendmeter"]).0, 1, "closed: hidden");
+    run(&c, &r, &["check"]);
+    assert_eq!(reopens(&c), [Some("external".to_string())]);
+    c.now += 3600;
+    run(&c, &r, &["check"]);
+    assert_eq!(reopens(&c).len(), 1, "once per reopen");
+    assert_eq!(run(&c, &r, &["next", "sendmeter"]), (0, "2300\n".into()));
+}

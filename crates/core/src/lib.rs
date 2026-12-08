@@ -59,6 +59,7 @@ pub mod lesson;
 pub mod limit;
 pub mod link;
 pub mod links;
+pub mod models;
 pub mod orchestrator;
 pub mod orphan;
 pub mod outbox;
@@ -269,6 +270,7 @@ fn ask_to_queue(
 /// `drover set` (and the page's model/effort dropdowns, with `via`): `wanted` is (key, new value).
 pub fn set(
     ctx: &Ctx,
+    r: &dyn Runner,
     out: &mut dyn Write,
     fleet: &str,
     role: &str,
@@ -297,8 +299,16 @@ pub fn set(
     {
         return gate::refused("BAD_VALUE", format!("harness {h:?} is not one of {lanes:?}"));
     }
-    if let Some((_, m)) = wanted.iter().find(|(k, m)| *k == "model" && !cfg.models.contains(m)) {
-        return gate::refused("BAD_VALUE", format!("model {m:?} is not in `models` {:?}", cfg.models));
+    if let Some((_, m)) = wanted.iter().find(|(k, _)| *k == "model") {
+        let mut to = cur.clone();
+        for (k, v) in &wanted {
+            match *k {
+                "agent" => to.agent = Some(v.clone()),
+                "harness" => to.harness.clone_from(v),
+                _ => {}
+            }
+        }
+        models::Seen::read(r).for_role(&cfg, fleet, role, &to).check(m)?;
     }
     let mut new = text.clone();
     let mut changes = vec![];

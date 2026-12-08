@@ -19,10 +19,10 @@
       "chips": [
         {
           "all": [
-            "claude"
+            "claude-acp"
           ],
-          "cur": "claude",
-          "name": "harness"
+          "cur": "claude-acp",
+          "name": "agent"
         }
       ],
       "id": "say",

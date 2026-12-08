@@ -1,6 +1,6 @@
 # Copy to ~/.config/drover/fleet.toml (or point FLEET_CONFIG at it).
 
-models = ["opus", "sonnet", "claude-opus-5-5"]   # the model dropdown `drover serve` offers
+models = ["opus", "sonnet", "claude-opus-5-5"]   # the model pickers' list only while shed cannot answer models.ls; retired after the window (#2605)
 
 [serve]
 allowed_hosts = ["<mac>.<tailnet>.ts.net"]   # `tailscale serve` proxies the page over HTTPS

@@ -152,7 +152,15 @@ enum Try {
     Busy(String),
 }
 
-fn back(why: String, down: Option<Platform>, status: &Path, go: &mut dyn FnMut(&Via) -> anyhow::Result<Out>) -> Placed {
+fn back(
+    why: String,
+    down: Option<Platform>,
+    (mini, status): (bool, &Path),
+    go: &mut dyn FnMut(&Via) -> anyhow::Result<Out>,
+) -> Placed {
+    if !mini {
+        return Placed::Infra(Exit::Lost(format!("{why}: a shadow leg never runs on the Mini")));
+    }
     let at = Where::Fallback { why, down };
     std::fs::remove_file(status).ok();
     let o = go(&Via::Local);
@@ -166,21 +174,27 @@ fn back(why: String, down: Option<Platform>, status: &Path, go: &mut dyn FnMut(&
     }
 }
 
-fn away(via: &Via, tag: Platform, status: &Path, go: &mut dyn FnMut(&Via) -> anyhow::Result<Out>) -> Try {
+fn away(
+    via: &Via,
+    tag: Platform,
+    (mini, status): (bool, &Path),
+    go: &mut dyn FnMut(&Via) -> anyhow::Result<Out>,
+) -> Try {
     std::fs::remove_file(status).ok();
     let o = go(via);
     let here = || Where::Away(format!("runners {}", tag.word()), tag);
     match read_status(status) {
         Some(Status::Ran(m, code)) => Try::Placed(Placed::Done(Ok(coded(o, code)), Where::Away(m, tag))),
-        Some(Status::Missing) => {
+        Some(Status::Missing) if mini => {
             let why = format!("{RUNNERS} is not on PATH");
             Try::Placed(Placed::Done(go(&Via::Mini), Where::Fallback { why, down: None }))
         }
+        Some(Status::Missing) => Try::Placed(back(format!("{RUNNERS} is not on PATH"), None, (mini, status), go)),
         _ if timed_out(&o) => Try::Placed(Placed::Done(o, here())),
         Some(Status::Code(65, _)) => Try::Skip(Placed::Done(Ok(coded(o, 65)), here())),
         Some(Status::Code(69, w)) => Try::Skip(Placed::Infra(Exit::Unmet(w))),
         Some(Status::Code(75, w)) => Try::Busy(w),
-        Some(Status::Code(64 | 78 | 79, w)) => Try::Placed(back(w, Some(tag), status, go)),
+        Some(Status::Code(64 | 78 | 79, w)) => Try::Placed(back(w, Some(tag), (mini, status), go)),
         Some(Status::Code(_, w)) => Try::Placed(Placed::Infra(Exit::Lost(w))),
         None => Try::Placed(Placed::Infra(Exit::Lost(match o {
             Ok(o) => format!("runners wrote no status (exit {})", o.code),
@@ -189,8 +203,12 @@ fn away(via: &Via, tag: Platform, status: &Path, go: &mut dyn FnMut(&Via) -> any
     }
 }
 
-/// Run a part on the first of `tags` with a free machine now (its `--status` file read, never its exit), else wait on the first busy one; a tag that cannot meet the tree's needs is skipped; on the main host when runners sends it back. Empty: on the main host, as set.
-pub fn placed(tags: &[Platform], status: &Path, go: &mut dyn FnMut(&Via) -> anyhow::Result<Out>) -> Placed {
+/// Run a part on the first of `tags` with a free machine now (its `--status` file read, never its exit), else wait on the first busy one; a tag that cannot meet the tree's needs is skipped; on the main host when runners sends it back, unless `mini` is false (a shadow leg: the main leg ran it there). Empty: on the main host, as set.
+pub fn placed(
+    tags: &[Platform],
+    (mini, status): (bool, &Path),
+    go: &mut dyn FnMut(&Via) -> anyhow::Result<Out>,
+) -> Placed {
     if tags.is_empty() {
         return Placed::Done(go(&Via::Mini), Where::Mini);
     }
@@ -198,17 +216,17 @@ pub fn placed(tags: &[Platform], status: &Path, go: &mut dyn FnMut(&Via) -> anyh
     for (i, &tag) in tags.iter().enumerate() {
         let waits = i + 1 == tags.len() && busy.is_none();
         let via = if waits { Via::Away(tag) } else { Via::Now(tag) };
-        match away(&via, tag, status, go) {
+        match away(&via, tag, (mini, status), go) {
             Try::Placed(p) => return p,
             Try::Skip(p) => skipped = Some(p),
-            Try::Busy(w) if waits => return back(w, None, status, go),
+            Try::Busy(w) if waits => return back(w, None, (mini, status), go),
             Try::Busy(_) => busy = busy.or(Some(tag)),
         }
     }
     match (busy, skipped) {
-        (Some(tag), _) => match away(&Via::Away(tag), tag, status, go) {
+        (Some(tag), _) => match away(&Via::Away(tag), tag, (mini, status), go) {
             Try::Placed(p) | Try::Skip(p) => p,
-            Try::Busy(w) => back(w, None, status, go),
+            Try::Busy(w) => back(w, None, (mini, status), go),
         },
         (None, Some(p)) => p,
         (None, None) => Placed::Infra(Exit::Lost("no runners tag answered".into())),

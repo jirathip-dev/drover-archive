@@ -139,7 +139,13 @@ impl<'a> Seen<'a> {
     pub fn episode(&self, s: &IssueState) -> super::Episode {
         let mut ep = super::Episode::of(&self.events, s);
         let flow = self.cfg.fleet.get(&s.fleet).map(crate::config::Fleet::flow);
-        let build = flow.as_ref().map_or("impl", |f| f.start()).to_string();
+        let staged = matches!(s.state.as_str(), "queued" | "design")
+            .then(|| crate::queue::wants_design(&self.events, &s.fleet, s.issue))
+            .flatten();
+        let build = staged
+            .or(flow.as_ref().map(|f| f.start()))
+            .unwrap_or("impl")
+            .to_string();
         let check = flow.as_ref().and_then(|f| {
             f.role(&s.stage)
                 .filter(|r| f.is_check(r))
@@ -374,6 +380,14 @@ pub fn ask(events: &[Event], open: &[Event], s: &IssueState) -> (Ask, String) {
     }
 }
 
+fn staged<'a>(events: &'a [Event], s: &IssueState) -> Option<&'a Event> {
+    let (role, lane) = s.lanes.iter().find(|(_, l)| Some(*l) == s.lane.as_ref())?;
+    let sp = crate::events::last_spawn(events, lane)?;
+    let mine = crate::events::of_issue(events, &s.fleet, s.issue);
+    mine.into_iter()
+        .rfind(|e| e.kind == "turn-end" && e.str("role") == Some(role) && e.ts >= sp.ts)
+}
+
 pub(crate) fn unanswered<'a>(mine: &[&Event], t: &'a Event) -> Option<&'a Event> {
     let answered = mine.iter().any(|e| e.kind == "decision" && e.seq > t.seq);
     (t.str("state") != Some("need-input") || !answered).then_some(t)
@@ -382,7 +396,12 @@ pub(crate) fn unanswered<'a>(mine: &[&Event], t: &'a Event) -> Option<&'a Event>
 /// What the build lane last said with `drover turn` since the last verdict; a later `drover done --no-change` is its turn done.
 pub fn turn(events: &[Event], s: &IssueState) -> (Turn, String) {
     let round = (crate::events::of_issue(events, &s.fleet, s.issue).into_iter()).rfind(|e| e.kind == "verdict");
-    let t = crate::waiting::turn(events, s).filter(|t| round.is_none_or(|v| t.seq > v.seq));
+    let t = if s.state == "design" {
+        staged(events, s)
+    } else {
+        crate::waiting::turn(events, s)
+    };
+    let t = t.filter(|t| round.is_none_or(|v| t.seq > v.seq));
     let fixed = crate::waiting::fix_done(events, &s.fleet, s.issue).filter(|d| t.is_none_or(|t| d.seq > t.seq));
     let v = match fixed.map_or(t.and_then(|e| e.str("state")), |_| Some("done")) {
         Some("working") => Turn::Working,

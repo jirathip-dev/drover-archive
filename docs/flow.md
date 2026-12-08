@@ -113,19 +113,20 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `decided` | answered | apply-decision | drive | `act_minutes` |  |  | queued, design, needs-human | apply the answer |
 | `no-ask` | none | hand-off | drive | `act_minutes` |  |  |  | no review ask: raise it |
 
-### `design` (file `design`) · reads lane, host, ask
+### `design` (file `design`) · reads lane, host, ask, turn
 
-| id | lane | host | ask | do | owner | timeout | then | esc | to | say |
-|---|---|---|---|---|---|---|---|---|---|---|
-| `ask-open` | | | open | wait | owner | `ask_waiting_minutes` | remind | owner |  | waiting on the owner's answer |
-| `decided` | | | answered | deliver | drive | `act_minutes` |  |  |  | apply the answer |
-| `host-offline` | | offline | none | wait | drive | `host_offline_minutes` · host heard | move |  |  | the lane's host is offline |
-| `no-lane` | none | up, loaded, draining | none | reconcile | drive | `act_minutes` |  | orch |  | no design lane: reconcile |
-| `working` | running | up, draining | none | wait | lane | `silent_minutes` · heard | nudge, respawn |  |  | the lane is working |
-| `working-loaded` | running | loaded | none | wait | lane | `host_wait_minutes` · heard | move |  |  | the lane is working on a loaded host |
-| `limited` | limited | up, loaded, draining | none | continue-at-reset | drive | `stall_minutes` · reset | respawn |  |  | rate-limited: continue at the reset |
-| `ended` | done, asleep | up, loaded, draining | none | hand-off | drive | `act_minutes` | nudge, respawn |  | design-review | the design lane ended: hand off for review |
-| `lost` | exited, gone | up, loaded, draining | none | respawn | drive | `act_minutes` |  |  |  | the design lane is gone: respawn it |
+| id | lane | host | ask | turn | do | owner | timeout | then | esc | to | say |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `ask-open` | | | open | | wait | owner | `ask_waiting_minutes` | remind | owner |  | waiting on the owner's answer |
+| `decided` | | | answered | | deliver | drive | `act_minutes` |  |  |  | apply the answer |
+| `host-offline` | | offline | none | | wait | drive | `host_offline_minutes` · host heard | move |  |  | the lane's host is offline |
+| `no-lane` | none | up, loaded, draining | none | | wait | owner | `ask_waiting_minutes` |  | owner |  | no design lane: spawn its role |
+| `working` | running | up, draining | none | | wait | lane | `silent_minutes` · heard | nudge, respawn |  |  | the lane is working |
+| `working-loaded` | running | loaded | none | | wait | lane | `host_wait_minutes` · heard | move |  |  | the lane is working on a loaded host |
+| `limited` | limited | up, loaded, draining | none | | continue-at-reset | drive | `stall_minutes` · reset | respawn |  |  | rate-limited: continue at the reset |
+| `ended` | done, asleep | up, loaded, draining | none | done | hand-off | drive | `act_minutes` | nudge, respawn |  | design-review | the design lane ended: hand off for review |
+| `ended-no-push` | done, asleep | up, loaded, draining | none | none, working, blocked, need-input, waiting | respawn | drive | `act_minutes` |  |  |  | the design lane ended with no turn done: respawn it |
+| `lost` | exited, gone | up, loaded, draining | none | | respawn | drive | `act_minutes` |  |  |  | the design lane is gone: respawn it |
 
 ### `merged`, `closed` (file `ended`) · reads lane
 

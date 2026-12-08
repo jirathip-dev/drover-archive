@@ -287,7 +287,13 @@ pub fn older(ctx: &Ctx, events: &[Event], id: &str, q: &BTreeMap<String, String>
     Some(p)
 }
 
-fn thread(ctx: &Ctx, cfg: &Config, events: &[Event], t: &Event, (agents, at): (&[Session], u64)) -> ThreadView {
+fn thread(
+    ctx: &Ctx,
+    (cfg, r): (&Config, &dyn Runner),
+    events: &[Event],
+    t: &Event,
+    (agents, at): (&[Session], u64),
+) -> ThreadView {
     let id = t.str("thread").unwrap_or_default();
     let st = state(events, id, agents);
     let me = |e: &&Event| e.kind == "thread-msg" && e.str("from") == Some("owner");
@@ -312,7 +318,17 @@ fn thread(ctx: &Ctx, cfg: &Config, events: &[Event], t: &Event, (agents, at): (&
         waiting: waiting(ctx, events, id),
         since: (st == "working").then_some(turn.1),
         queued: queued(events, id).iter().map(q).collect(),
-        chips: role.map(|r| chips(cfg, r)).unwrap_or_default(),
+        chips: role
+            .map(|ro| {
+                chips(
+                    cfg,
+                    ro,
+                    &conductor::offer(cfg, &crate::shed::models::Seen::read(r), events, t)
+                        .map(|o| o.models)
+                        .unwrap_or_default(),
+                )
+            })
+            .unwrap_or_default(),
         page: page(ctx, cfg, events, t, (u64::MAX, at, 30), open),
     }
 }
@@ -325,8 +341,8 @@ fn chip(name: &str, cur: Option<&str>, all: &[&str]) -> Chip {
     }
 }
 
-fn chips(cfg: &Config, r: &crate::config::Role) -> Vec<Chip> {
-    let mut models = conductor::harness_models(cfg, &r.harness);
+fn chips(cfg: &Config, r: &crate::config::Role, offered: &[String]) -> Vec<Chip> {
+    let mut models: Vec<&str> = offered.iter().map(String::as_str).collect();
     if !models.is_empty() {
         models.extend(r.model.as_deref().filter(|m| !models.contains(m)));
     }
@@ -378,6 +394,7 @@ fn row(ctx: &Ctx, events: &[Event], t: &Event, agents: &[Session]) -> (u64, Thre
 
 pub fn tab(
     ctx: &Ctx,
+    r: &dyn Runner,
     cfg: Result<&Config, &str>,
     events: &[Event],
     agents: &[Session],
@@ -422,7 +439,7 @@ pub fn tab(
     }
     let open = q.get("thread").and_then(|id| conductor::find(events, id).ok());
     tab.threads = open
-        .map(|t| thread(ctx, cfg, events, t, (agents, u64::MAX)))
+        .map(|t| thread(ctx, (cfg, r), events, t, (agents, u64::MAX)))
         .into_iter()
         .collect();
     tab
@@ -439,6 +456,7 @@ impl super::Server<'_> {
             let cfg = cfg.map_err(|e| format!("{e:#}"));
             return wire(&tab(
                 ctx,
+                &self.r,
                 cfg.as_ref().map_err(String::as_str),
                 &events,
                 &agents,
@@ -462,6 +480,7 @@ impl super::Server<'_> {
                 key,
                 wire(&tab(
                     ctx,
+                    &self.r,
                     cfg.as_ref().map_err(String::as_str),
                     &events,
                     &agents,
@@ -527,9 +546,10 @@ pub fn post(
                 conductor::new(
                     ctx,
                     &cfg,
+                    r,
                     g("repo"),
                     &first(text),
-                    (Some(g("harness")).filter(|h| !h.is_empty()), Some(g("req"))),
+                    (Some(g("agent")).filter(|h| !h.is_empty()), Some(g("req"))),
                 )?
             } else {
                 conductor::find(&events, id)?;
@@ -581,7 +601,7 @@ pub fn post(
             Ok("removed".into())
         }
         "model" => {
-            conductor::pick(ctx, &cfg, id, g("model"), g("effort"))?;
+            conductor::pick(ctx, &cfg, r, id, (g("model"), g("effort")))?;
             Ok("picked".into())
         }
         "stop" => {
@@ -908,7 +928,7 @@ fn msg_card(now: u64, id: &str, m: &Msg, paired: bool, h: Option<&Handoff>) -> k
     let (imgs, docs): (Vec<&FileRef>, Vec<&FileRef>) = m
         .files
         .iter()
-        .partition(|f| ["png", "jpg", "jpeg", "gif", "webp"].contains(&ext(&f.name).as_str()));
+        .partition(|f| ["png", "jpg", "jpeg", "gif", "webp", "html"].contains(&ext(&f.name).as_str()));
     let items: Vec<k::Image> = (imgs.iter())
         .map(|f| k::Image {
             src: src(f),
@@ -1258,14 +1278,14 @@ fn msg_body(now: u64, id: &str, m: &Msg, paired: bool, h: Option<&Handoff>) -> k
 
 pub fn thread_screen(
     ctx: &Ctx,
-    cfg: &Config,
+    (cfg, r): (&Config, &dyn Runner),
     events: &[Event],
     agents: &[Session],
     id: &str,
     (before, paired): (u64, bool),
 ) -> Option<k::Block> {
     let t = conductor::find(events, id).ok()?;
-    let v = thread(ctx, cfg, events, t, (agents, before));
+    let v = thread(ctx, (cfg, r), events, t, (agents, before));
     let arch = v.page.archived;
     let act = or(arch, "restore", "archive");
     let (word, tone) = match v.state.as_str() {
@@ -1352,11 +1372,18 @@ pub fn thread_screen(
     )
 }
 
-/// A new thread in `repo` (`/screens/threads/new/<repo>`): its first message starts it.
-pub fn new_screen(cfg: &Config, repo: &str, now: u64) -> Option<k::Block> {
-    let role = conductor::defaults(cfg, repo).ok()?.1;
+/// A new thread in `repo` (`/screens/threads/new/<repo>`): its first message starts it, its orchestrator on the agent picked of those shed has installed.
+pub fn new_screen(cfg: &Config, r: &dyn Runner, repo: &str, now: u64) -> Option<k::Block> {
+    let (fleet, role) = conductor::defaults(cfg, repo).ok()?;
     let who = super::join(&[repo, role.harness.as_str(), role.model.as_deref().unwrap_or_default()]);
-    let chips = [chip("harness", Some(&role.harness), &crate::providers::lane_names())];
+    let cur = crate::shed::models::agent(cfg, fleet, &role);
+    let catalog = crate::shed::agents::Catalog::read(r).unwrap_or_default();
+    let mut agents: Vec<&str> = (catalog.0.iter())
+        .filter(|a| a.installed.is_some())
+        .map(|a| a.id.as_str())
+        .collect();
+    agents.extend(cur.as_deref().filter(|c| !agents.contains(c)));
+    let chips = [chip("agent", cur.as_deref(), &agents)];
     let c = composer(
         "start",
         "thread-new",
@@ -1399,11 +1426,11 @@ impl super::Server<'_> {
         match sub {
             "" => Some(list_screen(ctx, &cfg, &events, &agents)),
             "/archived" => Some(archived_screen(ctx, &events, &agents)),
-            s if s.starts_with("/new/") => new_screen(&cfg, &s[5..], ctx.now),
+            s if s.starts_with("/new/") => new_screen(&cfg, &self.r, &s[5..], ctx.now),
             s => {
                 let id = s.strip_prefix('/')?;
                 let before = before.and_then(|b| b.parse().ok()).unwrap_or(u64::MAX);
-                thread_screen(ctx, &cfg, &events, &agents, id, (before, paired))
+                thread_screen(ctx, (&cfg, &self.r), &events, &agents, id, (before, paired))
             }
         }
         .map(|b| wire(&b))

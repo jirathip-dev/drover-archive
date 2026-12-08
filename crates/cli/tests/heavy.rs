@@ -179,7 +179,29 @@ fn hold_on_a_host_over_its_admission_limits_gives_up_with_75_and_the_reason() {
 }
 
 #[test]
-fn hold_on_a_signed_out_host_gives_up_with_login_needed_until_host_on() {
+fn hold_held_back_records_why_in_its_slot_waits_file() {
+    let d = host_with("min_cpu_idle = 101.0\nmin_free_gb = 0.0\nmin_free_mem_gb = 0.0\n", "");
+    let sh = common::fake_shed::FakeShed::new();
+    let cfg = std::fs::read_to_string(d.join("fleet.toml")).unwrap();
+    std::fs::write(d.join("fleet.toml"), sh.config(&cfg)).unwrap();
+    let waits = d.join("gate.waits");
+    let out = hold(&d, "0", &["true"])
+        .env(drover::gate_clock::WAITS, &waits)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(75), "{out:?}");
+    let text = std::fs::read_to_string(&waits).unwrap();
+    let h = text.lines().find(|l| l.starts_with("h ")).unwrap_or_default();
+    assert!(h.contains("HOST_BUSY") && h.contains("cpu idle"), "{text}");
+    assert_eq!(
+        drover::gate_clock::holding(&waits),
+        None,
+        "given up: no longer held: {text}"
+    );
+}
+
+#[test]
+fn hold_runs_at_once_under_an_agents_usage_limit_or_sign_out() {
     let d = lane("");
     let state = d.join("state/events.jsonl");
     let log = |kind, data| {
@@ -187,13 +209,16 @@ fn hold_on_a_signed_out_host_gives_up_with_login_needed_until_host_on() {
         drover::events::append(&state, &e).unwrap();
     };
     log(
+        "usage-limit",
+        serde_json::json!({"reason": "impl lane x hit its usage limit on main", "until": u64::MAX}),
+    );
+    log(
         "signed-out",
         serde_json::json!({"reason": "lane x is signed out on main"}),
     );
-    let why = refused(&d);
-    assert!(why.contains("LOGIN_NEEDED: lane x is signed out on main"), "{why}");
-    log("host-on", serde_json::json!({}));
-    assert_eq!(hold(&d, "1", &["true"]).status().unwrap().code(), Some(0));
+    let out = hold(&d, "0", &["true"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(tickets(&d), <[drover::heavy::Ticket; 0]>::default());
 }
 
 #[test]

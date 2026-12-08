@@ -259,16 +259,18 @@ pub fn handoff(
         .find_map(|e| Some((e.str("design_folder")?.to_string(), e.str("design_sha")?.to_string())));
     let renders = moved.as_ref().map(|m| (m.folder.clone(), m.sha.clone())).or(prior);
     let head = moved.as_ref().map_or(head, |m| m.head.as_str());
-    let files = match &renders {
-        Some((d, s)) => previews(r, wt, d, s)?,
+    let shown = (renders.as_ref()).map(|(d, s)| previews(r, wt, d, s)).transpose()?;
+    let files = match &shown {
+        Some(p) => p.files.clone(),
         None => (names.iter())
             .filter(|l| image(l))
             .map(|l| json!({"name": l, "path": Path::new(wt).join(l)}))
             .collect(),
     };
     let (rf, rs) = renders.as_ref().map_or((None, None), |(d, s)| (Some(d), Some(s)));
+    let (store, kept) = shown.as_ref().map(|p| (&p.store, &p.kept)).unzip();
     let d = json!({"sha": head, "pre": pre, "agent": sp.str("agent"), "files": files, "role": role, "adr": adr,
-        "ui_check": ui, "design_folder": rf, "design_sha": rs});
+        "ui_check": ui, "design_folder": rf, "design_sha": rs, "design_store": store, "design_files": kept});
     let review = Event::new(ctx.now, f, Some(n), "design-review", d);
     let mark = |e: &&Event| {
         e.kind == "queue"
@@ -305,7 +307,7 @@ pub fn handoff(
         format!("`blocks check`: {}\n\n{q}", u.at("result").as_str().unwrap_or_default())
     });
     let d = json!({"question": q, "options": OPTIONS, "recommend": null, "kind": "owner", "design": true, "files": files,
-        "thread": thread, "role": role, "summary": summary, "link": link.target(), "ui_check": ui});
+        "thread": thread, "role": role, "summary": summary, "link": link.target(), "ui_check": ui, "design_folder": rf, "design_sha": rs});
     let ask = Event::new(ctx.now, f, Some(n), "needs-decision", d);
     let once = crate::action::id(f, n, &format!("{role}-ask"), head);
     if !events::ask(&ctx.state, cfg, vec![review, ask], Some(&once))?.is_empty() {
@@ -331,15 +333,20 @@ pub fn turned(ctx: &Ctx, r: &dyn Runner, (f, n): (&str, u64), role: &str) -> Res
     Ok(Some(head.trim().to_string()).filter(|h| !h.is_empty()))
 }
 
-fn previews(r: &dyn Runner, wt: &str, folder: &str, sha: &str) -> Result<Vec<Value>> {
+struct Previews {
+    files: Vec<Value>,
+    store: std::path::PathBuf,
+    kept: Vec<String>,
+}
+
+fn previews(r: &dyn Runner, wt: &str, folder: &str, sha: &str) -> Result<Previews> {
     let git = |a: &[&str]| ok(r, "git", &[&["-C", wt], a].concat());
     let gd = git(&["rev-parse", "--absolute-git-dir"])?;
-    let kept = Path::new(gd.trim()).join("renders");
+    let kept = Path::new(gd.trim()).join("renders").join(sha);
     std::fs::create_dir_all(&kept)?;
     let at = kept.display().to_string();
     let listed = git(&["ls-tree", "-r", "--name-only", sha, "--", &format!("{folder}/")])?;
-    let shown: Vec<&str> = listed.lines().filter(|p| image(p)).collect();
-    if !shown.is_empty() {
+    if listed.lines().next().is_some() {
         let tree = ["--git-dir", gd.trim(), "--work-tree", &at, "-C", &at];
         ok(
             r,
@@ -347,9 +354,14 @@ fn previews(r: &dyn Runner, wt: &str, folder: &str, sha: &str) -> Result<Vec<Val
             &[&tree[..], &["restore", "--source", sha, "--worktree", "--", folder]].concat(),
         )?;
     }
-    Ok((shown.into_iter())
-        .map(|p| json!({"name": p, "path": kept.join(p)}))
-        .collect())
+    let rel = |p: &str| p.strip_prefix(folder).map(|p| p.trim_start_matches('/').to_string());
+    Ok(Previews {
+        files: (listed.lines().filter(|p| image(p)))
+            .map(|p| json!({"name": p, "path": kept.join(p)}))
+            .collect(),
+        store: kept.join(folder),
+        kept: listed.lines().filter_map(rel).collect(),
+    })
 }
 
 fn publish(

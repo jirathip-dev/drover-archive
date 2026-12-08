@@ -68,9 +68,9 @@ impl Episode {
             state: s.state.clone(),
             head,
             began,
-            spawn: s
-                .active_lane()
-                .and_then(|l| last_spawn(events, l.1))
+            spawn: (s.active_lane().map(|l| l.1))
+                .or(s.lane.as_deref().filter(|_| s.state == "design"))
+                .and_then(|l| last_spawn(events, l))
                 .filter(|sp| {
                     s.state.starts_with("review") || !mine.iter().any(|e| e.kind == "verdict" && e.seq > sp.seq)
                 })

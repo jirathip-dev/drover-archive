@@ -52,7 +52,48 @@ fn a_handoff_moves_the_renders_onto_the_design_branch_past_another_lanes_push_an
         (review.str("sha"), review.str("design_sha")),
         (Some(tip.as_str()), Some(sha.as_str()))
     );
+    store_serves_the_folder_at_its_sha(&c, &r, &sha);
     approve_and_build(&c, &r, &sh, &sha);
+}
+
+fn store_serves_the_folder_at_its_sha(c: &drover::Ctx, r: &RealGit, sha: &str) {
+    let s = Server::new(c, r, Some(ADDR.into())).deferring();
+    let get = |p: &str| {
+        let res = s.respond(&format!("GET {p} HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"), c.now);
+        String::from_utf8_lossy(&res).into_owned()
+    };
+    let at = format!("/api/v1/design/sendmeter/12-meter/{sha}/");
+    let list = get(&at);
+    assert!(list.ends_with(r#"{"files":["1440.png","index.html"]}"#), "{list}");
+    let page = get(&format!("{at}index.html"));
+    assert!(
+        page.starts_with("HTTP/1.1 200") && page.ends_with("<p>meter</p>"),
+        "{page}"
+    );
+    assert!(page.contains("Content-Type: text/html"), "{page}");
+    let csp = format!("Content-Security-Policy: default-src {ADDR}{at} 'unsafe-inline' data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-scripts\r\n");
+    assert!(page.contains(&csp), "{page}");
+    for bad in ["..%2F..%2F..%2Fconfig.toml", "../README.md", "nope.html"] {
+        let res = get(&format!("{at}{bad}"));
+        assert!(res.starts_with("HTTP/1.1 404"), "{bad}: {res}");
+    }
+    let other = get(&format!("/api/v1/design/sendmeter/12-meter/{HEAD}/index.html"));
+    assert!(other.starts_with("HTTP/1.1 404"), "another sha: {other}");
+    let foreign = s.respond(
+        &format!("GET {at}index.html HTTP/1.1\r\nHost: evil.example\r\n\r\n"),
+        c.now,
+    );
+    assert!(foreign.starts_with(b"HTTP/1.1 403"), "a foreign Host");
+    let ck = pair(&s, c, "Mozilla/5.0 (iPhone)", c.now);
+    let cards = s.respond(
+        &format!("GET /screens/cards HTTP/1.1\r\nHost: {ADDR}\r\n{ck}\r\n"),
+        c.now,
+    );
+    let cards = String::from_utf8_lossy(&cards);
+    assert!(
+        cards.contains(&format!(r#""src":"{at}1440.png""#)),
+        "the card's preview is the store's file: {cards}"
+    );
 }
 
 fn another_lanes_push(d: &Path, origin: &Path) -> String {
@@ -182,8 +223,12 @@ fn folder_sheet_reads_readme_first_then_md_then_pngs(
         "{sheet}"
     );
     let img = by_id(&sheet, "png-list").unwrap_or_else(|| panic!("{sheet}"));
-    assert_eq!(img["items"][0]["src"], "/design/sendmeter/12/0/q1");
-    assert_eq!(get("/design/sendmeter/12/0/q1"), "png");
+    let at = format!(
+        "/api/v1/design/sendmeter/12-meter/{}/flow.png",
+        git(origin, &["rev-parse", "design"])
+    );
+    assert_eq!(img["items"][0]["src"], json!(at));
+    assert_eq!(get(&at), "png");
     assert!(!sheet.to_string().contains("github.com"), "{sheet}");
 }
 

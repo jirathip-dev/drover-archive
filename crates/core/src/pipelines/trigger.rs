@@ -151,8 +151,11 @@ pub fn pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet:
     schedule(ctx, (r, &home), out, f, &loaded)?;
     stale(ctx, (r, &home), out, fleet)?;
     approvals(ctx, out, fleet)?;
-    for (run, why) in runs::release(ctx, fleet, cfg.limits.start_hold_hours.saturating_mul(3600))? {
+    for (run, why) in runs::release(ctx, r, fleet, cfg.limits.start_hold_hours.saturating_mul(3600))? {
         writeln!(out, "{}: held run queued again ({why})", super::label(&run))?;
+    }
+    for run in runs::in_state(ctx, fleet, "held")? {
+        super::alerts::held(ctx, cfg, &run)?;
     }
     start(ctx, cfg, r, out, f, &loaded)
 }
@@ -300,25 +303,53 @@ fn schedule(ctx: &Ctx, (r, home): (&dyn Runner, &Path), out: &mut dyn Write, f: 
 
 fn stale(ctx: &Ctx, (r, home): (&dyn Runner, &Path), out: &mut dyn Write, fleet: &str) -> Result<()> {
     let host = crate::db::host();
+    let quiet = r.limits().stall_minutes.saturating_mul(60);
     for c in runs::in_state(ctx, fleet, "running")?
         .into_iter()
         .filter(|c| c.host.as_deref() == Some(&host))
     {
         let age = ctx.now.saturating_sub(c.started_at.unwrap_or_default());
-        let gone = match c.pid {
-            0 => age >= START_SECS,
-            pid => !crate::drive::alive(r, &pid.to_string(), age),
+        let (why, live) = match c.pid {
+            0 => (
+                (age >= START_SECS).then(|| format!("its run did not start in {START_SECS} s")),
+                false,
+            ),
+            p if !crate::drive::alive(r, &p.to_string(), age) => (Some(format!("its run (pid {p}) is gone")), false),
+            p => {
+                let idle = idle(ctx, r, &c, quiet);
+                (
+                    idle.then(|| format!("its step (pid {p}) ran no process for {} min", quiet / 60)),
+                    true,
+                )
+            }
         };
-        if gone && runs::requeue(ctx, c.id, (&host, c.pid))? {
+        let Some(why) = why else { continue };
+        if runs::requeue(ctx, c.id, (&host, c.pid))? {
+            if live {
+                r.run("kill", &argv(&["-TERM", &c.pid.to_string()])).ok();
+            }
             super::checkout::drop_dead(ctx, r, home, &c);
-            let why = match c.pid {
-                0 => format!("its run did not start in {START_SECS} s"),
-                p => format!("its run (pid {p}) is gone"),
-            };
             writeln!(out, "{} queued again: {why}", super::label(&c))?;
+            let d = json!({"run": c.id, "pipeline": c.pipeline, "sha": c.sha, "pid": c.pid, "why": why});
+            append(
+                &ctx.state,
+                &Event::new(ctx.now, &c.fleet, None, "run-requeued", d).passive(),
+            )?;
         }
     }
     Ok(())
+}
+
+fn idle(ctx: &Ctx, r: &dyn Runner, c: &Run, quiet: u64) -> bool {
+    let steps = runs::steps(ctx, c.id).unwrap_or_default();
+    let Some(s) = steps.iter().find(|s| s.state == "running") else {
+        return false;
+    };
+    let log = crate::check::mtime(Path::new(&s.log_path));
+    let last = [log, s.started_at.unwrap_or_default(), c.started_at.unwrap_or_default()];
+    let none = |o: crate::runner::Out| o.code == 1 && o.stdout.trim().is_empty() && o.stderr.is_empty();
+    ctx.now.saturating_sub(last.into_iter().max().unwrap_or_default()) >= quiet
+        && r.run("pgrep", &argv(&["-P", &c.pid.to_string()])).is_ok_and(none)
 }
 
 fn approvals(ctx: &Ctx, out: &mut dyn Write, fleet: &str) -> Result<()> {

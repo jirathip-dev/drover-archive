@@ -152,7 +152,7 @@ pub fn waits(
     let spawns = (w.next_cmd.as_deref())
         .and_then(|c| c.strip_prefix("drover spawn "))
         .and_then(|c| c.split(' ').nth(2));
-    let on = on.line(spawns.filter(|_| !live).unwrap_or(role), live);
+    let on = crate::heavy::waits_on(&w.what, on.line(spawns.filter(|_| !live).unwrap_or(role), live));
     Ok(format!(" · {on}{}", crate::flow::line(seen, state)?))
 }
 

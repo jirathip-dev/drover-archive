@@ -1,6 +1,6 @@
 use super::episode::Episode;
 use super::table::Action;
-use super::Step;
+use super::{Exit, Step};
 use crate::drive::Pass;
 use crate::events::{Event, IssueState};
 use anyhow::Result;
@@ -133,6 +133,9 @@ fn spawn(f: &str, it: &Item, a: Action) -> Option<(&'static str, Vec<String>)> {
         .map(|(r, _)| r.as_str());
     let role = own.unwrap_or(if s.state.starts_with("review") { check } else { build });
     let (step, r, tail): (&'static str, &str, &[&str]) = match a {
+        Action::Repair if matches!(it.step.exit, Exit::Retry(Action::Respawn | Action::Move)) => {
+            ("respawn", role, &["--supersede"])
+        }
         Action::SpawnBuild | Action::Repair => ("respawn", build, &[]),
         Action::SpawnCheck | Action::NoChange => ("review", check, &[]),
         Action::Respawn | Action::Move => ("respawn", role, &["--supersede"]),
@@ -161,7 +164,6 @@ fn effect(f: &str, events: &[Event], it: &Item, a: Action, fx: &mut dyn Effects)
             Some(args) => run(fx, s, "verdict", &args)?,
             None => Some("NO_VERDICT"),
         },
-        Action::Reconcile if s.state == "design" => fx.start(s)?,
         Action::Reconcile => match record(events, s) {
             Some(args) => run(fx, s, "verdict", &args)?,
             None => None,

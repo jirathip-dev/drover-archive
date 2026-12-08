@@ -1524,7 +1524,13 @@ fn errored(ctx: &Ctx, (cfg, r): (&Config, &dyn Runner), events: &[Event], live: 
     let ended = !live.is_empty() && live.iter().all(|a| a.status() == Some(Status::Failed));
     let held = live.iter().filter(|a| ended && a.limit_hit());
     for (sp, a) in held.filter_map(|a| Some((last_spawn(events, &a.name)?, a))) {
-        crate::hosts::hold_limit(ctx, cfg, r, sp, a.note.as_deref().unwrap_or_default())?;
+        crate::hosts::hold_limit(
+            ctx,
+            cfg,
+            r,
+            (sp, a.account.as_deref()),
+            a.note.as_deref().unwrap_or_default(),
+        )?;
     }
     Ok(ended)
 }

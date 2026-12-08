@@ -233,7 +233,7 @@ fn parity_81_role_dropdowns_set_like_drover_set() {
         "",
     );
     assert!(
-        said(&res).starts_with("REFUSED BAD_VALUE: model \"gpt\" is not in `models`"),
+        said(&res).starts_with("REFUSED BAD_VALUE: model \"gpt\" is not in fleet.toml's `models`"),
         "{res}"
     );
     let res = post(

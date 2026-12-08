@@ -26,6 +26,32 @@ pub fn down(ctx: &Ctx, cfg: &Config, place: &str, run: &Run, what: &str) -> Resu
     )
 }
 
+/// `run` still held `ci_start_minutes` after its hold: `check-held` naming the run, its part and what holds it, once per hold.
+pub fn held(ctx: &Ctx, cfg: &Config, run: &Run) -> Result<()> {
+    let since = run.finished_at.unwrap_or_default();
+    if ctx.now < since.saturating_add(cfg.limits.ci_start_minutes.saturating_mul(60)) {
+        return Ok(());
+    }
+    let ev = working(&ctx.state)?;
+    let told = |e: &Event| e.kind == "check-held" && e.val("run") == &json!(run.id) && e.val("since") == &json!(since);
+    if ev.iter().any(told) {
+        return Ok(());
+    }
+    let steps = runs::steps(ctx, run.id)?;
+    let part = steps
+        .iter()
+        .find(|s| s.state == "queued")
+        .map_or("", |s| s.name.as_str());
+    let holder = runs::holder(&run.why).map_or_else(|| run.why.clone(), |p| format!("pid {p}"));
+    let reason = format!("{} held on part {part} by {holder}", super::label(run));
+    let d = json!({"run": run.id, "sha": run.sha, "part": part, "holder": holder, "since": since, "reason": reason});
+    emit(
+        &ctx.state,
+        cfg,
+        Event::new(ctx.now, &run.fleet, None, "check-held", d).push(),
+    )
+}
+
 /// A part ran on `place` again: `checks-up` ends its `checks-down` episode.
 pub fn up(ctx: &Ctx, cfg: &Config, place: &str) -> Result<()> {
     if !down_now(&working(&ctx.state)?, place) {

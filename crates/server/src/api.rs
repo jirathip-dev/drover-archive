@@ -190,13 +190,14 @@ pub struct NeedsTab {
     pub config: Option<String>,
 }
 
-/// An open ask's card: `who` (fleet · #issue · agent · age), its `kind` line, the host it was imported `from`; a design's PNGs by name (`/design/<fleet>/<n>/<i>` serves the `i`th); the `thread` it was asked in, its `title`.
+/// An open ask's card: `who` (fleet · #issue · agent · age), its `kind` line, the host it was imported `from`; a design's PNGs by name (`/design/<fleet>/<n>/<i>` serves the `i`th) and its `design` store (`/api/v1/design/<fleet>/<folder>/<sha>/`); the `thread` it was asked in, its `title`.
 pub struct NeedAsk {
     pub ask: Ask,
     pub who: String,
     pub kind: String,
     pub from: Option<String>,
     pub pngs: Vec<String>,
+    pub design: Option<String>,
     pub thread: Option<String>,
     pub title: Option<String>,
 }

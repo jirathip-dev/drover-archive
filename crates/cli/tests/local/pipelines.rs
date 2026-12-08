@@ -629,20 +629,25 @@ fn an_approve_step_whose_command_no_card_may_run_ends_the_run() {
     assert_eq!(kinds(&w, "pipeline-failed").len(), 1);
 }
 
+fn claimed_lint(w: &World, r: &Host) -> u64 {
+    pipeline(
+        w,
+        "lint",
+        "on = [\"card\"]\n[[step]]\nname = \"l\"\nrun = \"echo linted\"\nheavy = false\n",
+    );
+    assert_eq!(run(&w.c, r, &["pipeline", "start", "sendmeter", "lint"]).0, 0);
+    let id = all(w, Some("lint"))[0].id;
+    pass(w, r);
+    assert_eq!(r.starts().len(), 1);
+    id
+}
+
 #[test]
 fn a_running_run_whose_process_is_gone_is_queued_again_and_a_finished_one_only_by_rerun() {
     let w = world("pl-crash");
     let fake = Fake::default();
     let r = Host::new(&fake);
-    pipeline(
-        &w,
-        "lint",
-        "on = [\"card\"]\n[[step]]\nname = \"l\"\nrun = \"echo linted\"\nheavy = false\n",
-    );
-    assert_eq!(run(&w.c, &r, &["pipeline", "start", "sendmeter", "lint"]).0, 0);
-    let id = all(&w, Some("lint"))[0].id;
-    pass(&w, &r);
-    assert_eq!(r.starts().len(), 1);
+    let id = claimed_lint(&w, &r);
     let c = rusqlite::Connection::open(w.c.state.with_file_name("state.db")).unwrap();
     assert_eq!(
         c.execute("UPDATE pipeline_runs SET pid = 999999 WHERE id = ?1", [id])
@@ -666,6 +671,48 @@ fn a_running_run_whose_process_is_gone_is_queued_again_and_a_finished_one_only_b
     assert_eq!(code, 0, "{out}");
     assert_eq!(runs::get(&w.c, id).unwrap().unwrap().state, "queued");
     assert_eq!(runs::get(&w.c, id).unwrap().unwrap().attempt, 1);
+}
+
+#[test]
+fn a_running_run_whose_step_ran_no_process_for_stall_minutes_is_stopped_queued_again_and_logged() {
+    let w = world("pl-idle");
+    let fake = Fake::default()
+        .reply("kill -0 4243", "")
+        .once("pgrep -P 4243", 0, "777\n")
+        .once("pgrep -P 4243", 1, "");
+    let r = Host::new(&fake);
+    let id = claimed_lint(&w, &r);
+    let old = w.c.now - 31 * 60;
+    let c = rusqlite::Connection::open(w.c.state.with_file_name("state.db")).unwrap();
+    let q = "UPDATE pipeline_runs SET pid = 4243, started_at = ?2 WHERE id = ?1";
+    assert_eq!(c.execute(q, rusqlite::params![id, old]).unwrap(), 1);
+    let q = "UPDATE pipeline_steps SET state = 'running', started_at = ?2 WHERE run_id = ?1";
+    c.execute(q, rusqlite::params![id, old]).unwrap();
+    let log = PathBuf::from(&runs::steps(&w.c, id).unwrap()[0].log_path);
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let f = std::fs::File::create(&log).unwrap();
+    let at = std::time::UNIX_EPOCH + Duration::from_secs(old);
+    f.set_times(std::fs::FileTimes::new().set_modified(at)).unwrap();
+
+    let out = pass(&w, &r);
+    assert!(
+        !out.contains("queued again"),
+        "a step with a live child keeps its run: {out}"
+    );
+    assert_eq!(runs::get(&w.c, id).unwrap().unwrap().state, "running");
+
+    let out = pass(&w, &r);
+    assert!(
+        out.contains("queued again: its step (pid 4243) ran no process for 30 min"),
+        "{out}"
+    );
+    let argvs = r.argvs.lock().unwrap().clone();
+    assert!(argvs.iter().any(|a| a == "kill -TERM 4243"), "{argvs:?}");
+    let ev = read(&w.c.state).unwrap();
+    let logged: Vec<_> = ev.iter().filter(|e| e.kind == "run-requeued").collect();
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert_eq!(logged[0].data["run"], json!(id));
+    assert_eq!(r.starts().len(), 2, "started again: {out}");
 }
 
 #[test]

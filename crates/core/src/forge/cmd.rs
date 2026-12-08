@@ -101,7 +101,7 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
         ForgeCmd::Init { fleet } => super::local::init(r, cfg.fleet(&fleet)?, out)?,
         ForgeCmd::Check { fleet, sha } => return super::checks::run(ctx, cfg, r, out, (&fleet, &sha)),
         ForgeCmd::Run { fleet, sha, cmd } => {
-            return crate::pipelines::adhoc::run(ctx, cfg, r, out, (&fleet, &sha, &cmd.join(" ")));
+            return crate::pipelines::adhoc::run(ctx, cfg, r, out, (&fleet, &sha, &cmd));
         }
         ForgeCmd::Rerun { fleet, at, all } => {
             let f = cfg.fleet(&fleet)?;

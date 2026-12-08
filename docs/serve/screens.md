@@ -9,10 +9,12 @@ removes both. The page's own Host check and a paired device work. Beside `/api/v
 - `GET /screens/queue` (`?repo=<fleet>`), `/screens/events` (`?kind=merge,verdict,lane,ask`, `imp` for the
   [important] chip: only events the feed marks `imp`; `?before=<unix time>`; #1378: rows in sections by time, `last
   hour`, `today`, `yesterday`, `earlier`, each `ev-<group>` with its list `ev-<group>-list`),
-  `/screens/fleets` (the Fleets sheet: per fleet, a model and an effort picker for every role it configures, efforts
-  from the role's harness; Save writes the role's model and effort, logged `set` via cooee; and its Hosts and
+  `/screens/fleets` (the Fleets sheet: per fleet, a model and an effort picker for every role it configures, #2605 models
+  as shed's `models.ls` lists them for the role's agent and account, in shed's order, efforts from the role's harness; Save writes the role's model and effort, logged `set` via cooee; and its Hosts and
   Notifications rows, `GET /screens/notify`: each `[[notify]]` and per-fleet notifier, its kind, target and events,
-  and the removed Telegram bridge as off) and `/screens/cards` (the open asks, design reviews, needs-human issues, run
+  and the removed Telegram bridge as off) #2605 `/screens/threads/new/<repo>` (the new-thread composer: an `agent` chip of
+  the ACP agents shed has installed, the thread's orchestrator starts on the one picked; a thread's model chip lists what
+  shed's `models.ls` has for its agent) and `/screens/cards` (the open asks, design reviews, needs-human issues, run
   cards and #1066 config proposals and secret requests as chat cards); #977: each full screen (not a sheet) shows the step's snapshot age, `as of 3m ago` (`as of: not yet known` before
   one; #1310: sent as `{since, label}`, the label's `{}` the age the client ticks, as are a thread's message ages and the threads list's), `warn` past 10 min, as a `snapshot` item of its `stat` block, else an `age` section's row; q1235: each ask card carries `fold`, its folded line (`#N · kind · question cut short · age`)
   and its `main` button (`{block, action, value, label}`, the recommended answer or one more round), which the app

@@ -112,7 +112,8 @@ fn ask_card(now: u64, mins: u64, a: &NeedAsk) -> k::Card {
     if !a.pngs.is_empty() {
         let n = q.issue.unwrap_or(0);
         let items = (0..).zip(&a.pngs).map(|(i, p)| k::Image {
-            src: format!("/design/{}/{n}/{i}/{}", q.fleet, q.id),
+            src: crate::serve::design::src(a.design.as_deref(), p)
+                .unwrap_or_else(|| format!("/design/{}/{n}/{i}/{}", q.fleet, q.id)),
             alt: Some(p.clone()),
             caption: None,
         });
@@ -181,6 +182,7 @@ fn ask_sheet(ctx: &Ctx, q: &Q) -> Option<k::Block> {
             pngs: crate::serve::chat::files_of(a)
                 .map(|f| f["name"].as_str().unwrap_or_default().into())
                 .collect(),
+            design: crate::serve::design::base(a),
             thread: None,
             title: None,
         };

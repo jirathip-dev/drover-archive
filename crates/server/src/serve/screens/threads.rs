@@ -49,7 +49,7 @@ fn action(s: &Server<'_>, c: &Call<'_>) -> Option<Result<Answer>> {
 fn post(s: &Server<'_>, c: &Call<'_>) -> Result<Answer> {
     let (ctx, n) = (c.ctx, c.name);
     let keys = [
-        "text", "repo", "name", "act", "data", "q", "harness", "model", "effort", "req",
+        "text", "repo", "name", "act", "data", "q", "agent", "model", "effort", "req",
     ];
     let mut f: Q = keys.into_iter().map(|k| (k.into(), c.s(k))).collect();
     f.extend([

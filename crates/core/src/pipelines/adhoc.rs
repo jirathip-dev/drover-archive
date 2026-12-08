@@ -16,8 +16,9 @@ pub fn run(
     cfg: &Config,
     r: &dyn Runner,
     out: &mut dyn Write,
-    (fleet, sha, cmd): (&str, &str, &str),
+    (fleet, sha, argv): (&str, &str, &[String]),
 ) -> Result<i32> {
+    let cmd = &line(argv);
     let f = cfg.fleet(fleet)?;
     let Some(home) = super::home(f) else {
         bail!("fleet {fleet} runs no check on our hosts (forge = \"github\", or no forge_path yet)");
@@ -55,6 +56,21 @@ pub fn run(
     }
     super::run::run(ctx, cfg, r, out, (fleet, id))?;
     report(ctx, out, id)
+}
+
+fn line(argv: &[String]) -> String {
+    if let [one] = argv {
+        return one.clone();
+    }
+    let plain = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:,@%+".contains(c));
+    let word = |w: &String| {
+        if plain(w) {
+            w.clone()
+        } else {
+            format!("'{}'", w.replace('\'', "'\\''"))
+        }
+    };
+    argv.iter().map(word).collect::<Vec<_>>().join(" ")
 }
 
 fn report(ctx: &Ctx, out: &mut dyn Write, id: u64) -> Result<i32> {

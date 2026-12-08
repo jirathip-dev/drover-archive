@@ -2,6 +2,7 @@ mod acp_listing;
 mod common;
 mod judged;
 mod lane_states;
+mod models_shed;
 mod run_calls;
 mod shed_accounts;
 use acp_listing::acp_fake;
@@ -277,7 +278,7 @@ fn a_shed_acp_fleet_starts_its_lane_as_an_acp_session_with_the_brief_as_its_firs
         (&json!("claude-acp"), &json!("sendmeter-impl-12"), &json!(wt), &labels),
         "{start}"
     );
-    assert_eq!((&start["policy"], &start["account"]), (&json!("allow"), &json!("auto")));
+    assert_eq!((&start["policy"], &start["account"]), (&json!("allow"), &json!("work")));
     assert_eq!(start["meta"], serde_json::from_str::<Value>(&META).unwrap());
     assert!(
         start.get("mcp_servers").is_none(),
@@ -562,7 +563,7 @@ fn an_acp_lane_with_no_account_starts_guarded_on_auto_and_keeps_sheds_token() {
     let run = b.started();
     assert_eq!(
         (&run["acp"], &run["account"]),
-        (&json!("claude-acp"), &json!("auto")),
+        (&json!("claude-acp"), &json!("work")),
         "{run}"
     );
     let start = run["cmd"].to_string();
@@ -970,8 +971,15 @@ impl Runner for Push<'_> {
 }
 
 fn acp_lane(name: &str) -> (drover::Ctx, FakeShed, Fake, PathBuf, PathBuf) {
+    acp_lane_on(name, &[])
+}
+
+fn acp_lane_on(name: &str, accounts: &[Value]) -> (drover::Ctx, FakeShed, Fake, PathBuf, PathBuf) {
     set_env("DROVER_LANE", "sendmeter:12:impl");
     let b = FakeShed::new();
+    if !accounts.is_empty() {
+        b.lock().accounts = accounts.to_vec();
+    }
     let cfg = acp_config(&b.sock, "claude");
     let c = acp_ctx(name, &cfg);
     let (wt, origin) = (c.worktrees.join("sendmeter/issue-12"), c.worktrees.join("origin.git"));

@@ -43,7 +43,7 @@ no jobs, else `CI missing`; once per head, and drive sends the lane a fix round 
 `usage-limit` / `signed-out` (#923). A limit banner counts only on the harness's own lines (the pane's last block,
 unless a `⏺` reply or tool call heads it; prompt lines never); a sign-in prompt is `signed-out`. Either alerts once,
 naming the lane, its host and the login command, and holds new lanes on that host (`LOGIN_NEEDED`) until the owner
-signs in there and turns the host back on ([accounts](../accounts.md)). It is idempotent and exits 0, so it can run from cron:
+signs in there and turns the host back on; a lane on a shed account holds only that account ([accounts](../accounts.md)). It is idempotent and exits 0, so it can run from cron:
 
 ```cron
 */5 * * * * drover check >/dev/null 2>>"$HOME/Library/Logs/drover-check.log"

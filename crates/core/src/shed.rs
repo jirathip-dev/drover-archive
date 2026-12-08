@@ -7,6 +7,7 @@ use shed_client::{Calls, Streamed};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+pub use crate::{agents, models};
 pub use shed_client::{proto, MIN_PROTOCOL};
 
 /// The fix a `SHED_VERSION` refusal names: drover never installs shed.
@@ -373,6 +374,13 @@ pub fn cancel(r: &dyn Runner, name: &str) -> Result<()> {
 /// The agents shed knows on `r`'s host (`agents`).
 pub fn agents(r: &dyn Runner) -> Result<Value> {
     call(r, &crate::session::list::wire(r)?, Method::Agents, json!({}))
+}
+
+/// The models each ACP agent last reported per account on `r`'s host (`models.ls`), in each agent's order.
+pub fn models(r: &dyn Runner) -> Result<Vec<proto::SeenModels>> {
+    let p = json!(proto::ModelsParams::default());
+    let all = call(r, &crate::session::list::wire(r)?, Method::ModelsLs, p)?;
+    Ok(serde_json::from_value(all)?)
 }
 
 /// End terminal `name`'s program (`kill`); shed keeps the terminal until `rm`.

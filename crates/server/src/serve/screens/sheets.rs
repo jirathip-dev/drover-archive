@@ -209,11 +209,12 @@ impl Server<'_> {
         }
         let ev = crate::events::issue(&ctx.state, (&f.name, n), &["needs-decision"]).unwrap_or_default();
         if let Some(a) = ev.iter().rfind(|e| crate::design::is_ask(e)) {
-            let id = a.str("id").unwrap_or_default();
+            let (id, base) = (a.str("id").unwrap_or_default(), crate::serve::design::base(a));
             let items: Vec<k::Image> = (0..)
                 .zip(crate::serve::chat::files_of(a))
                 .map(|(i, x)| k::Image {
-                    src: format!("/design/{}/{n}/{i}/{id}", f.name),
+                    src: crate::serve::design::src(base.as_deref(), x.at("name").as_str().unwrap_or_default())
+                        .unwrap_or_else(|| format!("/design/{}/{n}/{i}/{id}", f.name)),
                     alt: x.at("name").as_str().map(String::from),
                     caption: None,
                 })

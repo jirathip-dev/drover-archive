@@ -19,9 +19,11 @@ account = "auto"
 account = "personal"
 ```
 
-`auto` lets shed pick a signed-in named account and move a run at a limit; `default` (the CLI's own login) is used
+`auto` on a lane's start on the main host resolves to a ready named account with room (#2675): one under
+`[limits] usage_reserve_pct` and not held by a lane's usage limit, shed's preferred first, then the lowest used
+percent; never one past the reserve while another has room. `default` (the CLI's own login) is used
 only when named. A lane's or a thread's ACP start on the main host carries it (the `run` call's `account`), and its
-`spawn` or `orchestrator-start` event records it. A terminal (dsh) lane and a lane on another host carry none.
+`spawn` or `orchestrator-start` event records the account it resolved to. A terminal (dsh) lane and a lane on another host carry none.
 
 ## A signed-out or limited account holds its starts
 
@@ -48,6 +50,16 @@ sign-in, or shed lists it ready from a later check) names where its lanes go. Ea
 it. With no ready account left the lanes wait: no respawn, the alert says `its lanes wait`. An orchestrator on it
 sleeps (`why: signed out`) and its thread gets `<agent> account <name> is signed out; the next message resumes the
 orchestrator on <ready>`.
+
+## A lane's usage limit holds its account, not the host (#2675)
+
+A lane on a shed account that shows its usage limit raises one `usage-limit` alert carrying that `account`
+(`<agent>/<name>`, the one shed ran it on) and its reset: `<role> lane <lane> hit the usage limit of <agent> account
+<name>; new lanes on it wait until <reset>, …`. Until that reset (or the owner's `hosts on`) the account counts as
+limited: new starts go to another ready account with room, and the live lane is moved there like a signed-out one
+(`lane-moved` with `from`, `to` and `why: usage limit`, its unsaved work pushed to `wip/` first). Only when no ready
+account of that agent has room is the start refused `LOGIN_NEEDED`, its line naming the account and its reset
+(`claude account guyjrt hit its usage limit until Mon 08:00`). A lane off any shed account still holds the host (below).
 
 ## Usage windows hold new lanes (#1746)
 

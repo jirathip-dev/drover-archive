@@ -1,9 +1,12 @@
 use super::cache::{self, Marker, CO};
 use super::runs::Run;
 use super::spec::CHECK;
-use crate::forge::git;
+use crate::config::Config;
+use crate::events::{append, Event};
+use crate::forge::git::{self, GitError};
 use crate::runner::Runner;
 use crate::Ctx;
+use serde_json::json;
 use std::path::{Path, PathBuf};
 
 const CACHE_SIGNS: &[&str] = &[
@@ -69,7 +72,13 @@ fn prefix(run: &Run) -> String {
 
 impl Checkout {
     /// `run`'s working copy by `start`, verified: a slot under `max` per fleet, or its own. A slot whose move or proof fails is deleted and made anew once. Err: why it could not be made, an infra try.
-    pub fn make(ctx: &Ctx, r: &dyn Runner, home: &Path, run: &Run, (start, max): (Start, u32)) -> Result<Made, String> {
+    pub fn make(
+        (ctx, cfg): (&Ctx, &Config),
+        r: &dyn Runner,
+        home: &Path,
+        run: &Run,
+        (start, max): (Start, u32),
+    ) -> Result<Made, String> {
         let tree = super::tree(r, home, &run.sha);
         if tree.is_empty() {
             return Err(format!("no tree for {:.7} in the forge", run.sha));
@@ -92,7 +101,7 @@ impl Checkout {
                 cold: cold.is_some(),
                 note: None,
             };
-            match co.moved(ctx, r, run, (&t.dir, t.new), cold.as_deref()) {
+            match co.moved((ctx, cfg), r, run, (&t.dir, t.new), cold.as_deref()) {
                 Ok(slot) => {
                     co.slot = Some(slot);
                     return Ok(Made::Held(co));
@@ -109,7 +118,7 @@ impl Checkout {
 
     fn moved(
         &mut self,
-        ctx: &Ctx,
+        (ctx, cfg): (&Ctx, &Config),
         r: &dyn Runner,
         run: &Run,
         (dir, new): (&Path, bool),
@@ -130,8 +139,7 @@ impl Checkout {
         }
         let note = if fresh {
             git::worktree_prune(r, &self.home).ok();
-            git::worktree_add_detached(r, &self.home, &self.dir, &run.sha)
-                .map_err(|e| format!("{n}: checkout of {:.7} failed: {e:#}", run.sha))?;
+            self.added((ctx, cfg), r, run, &n)?;
             match cold {
                 Some(why) => format!("cold ({why})"),
                 None => self.cloned(ctx, r, run, dir),
@@ -139,12 +147,21 @@ impl Checkout {
         } else {
             self.moved_to(r, &run.sha).map_err(|e| format!("{n}: {e}"))?;
             let m = was.clone().unwrap_or_default();
-            format!("warm from {} at {:.7}", m.line, m.sha)
+            let who = if m.line.is_empty() {
+                format!("run {}", m.run)
+            } else {
+                m.line
+            };
+            format!("warm from {who} at {:.7}", m.sha)
         };
         if !self.verify(r) || git::dirty(r, &self.dir) {
             return Err(format!("{n}: checkout of {:.7} is not its tree", run.sha));
         }
-        self.note = Some(format!("# drover slot {}: {note}", n.trim_start_matches("slot-")));
+        self.note = Some(format!(
+            "# drover slot {}: {note}; runs at {:.7}",
+            n.trim_start_matches("slot-"),
+            run.sha
+        ));
         let born = if fresh {
             ctx.now
         } else {
@@ -157,6 +174,37 @@ impl Checkout {
             dir: dir.to_path_buf(),
             first: fresh,
             born,
+        })
+    }
+
+    fn added(&self, (ctx, cfg): (&Ctx, &Config), r: &dyn Runner, run: &Run, n: &str) -> Result<(), String> {
+        let add = || git::worktree_add_detached(r, &self.home, &self.dir, &run.sha);
+        let failed = |e: GitError| format!("{n}: checkout of {:.7} failed: {e:#}", run.sha);
+        let place = format!("{} {n}", run.fleet);
+        let stale = match add() {
+            Ok(()) => {
+                super::alerts::up(ctx, cfg, &place).ok();
+                return Ok(());
+            }
+            Err(e) if !self.dir.exists() && e.to_string().contains("missing but") => e,
+            Err(e) => return Err(failed(e)),
+        };
+        git::worktree_unlock(r, &self.home, &self.dir).ok();
+        git::worktree_prune(r, &self.home).ok();
+        let d = json!({"fleet": run.fleet, "slot": n, "repo": self.home, "run": run.id, "why": format!("{stale:#}")});
+        append(
+            &ctx.state,
+            &Event::new(ctx.now, &run.fleet, None, "slot-repaired", d).passive(),
+        )
+        .ok();
+        add().map_err(|e| {
+            let why = failed(e);
+            let what = format!(
+                "cannot check out in {} after an unlock and prune: {why}",
+                self.home.display()
+            );
+            super::alerts::down(ctx, cfg, &place, run, &what).ok();
+            why
         })
     }
 

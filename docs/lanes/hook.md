@@ -89,11 +89,14 @@ machines (#1708, #1747) are retired (#2043): a fleet.toml with a `[fleet.<n>.rem
 a `runners` group in `[orchestrator] allow` fails to load, naming the retired key; every heavy command runs here in a slot.
 
 A CI job on a self-hosted runner that shares the main host runs its step as `drover hold --wait <minutes> -- <cmd>`
-(#1492): it waits until the host passes spawn admission (`MEM_LOW`, `HOST_BUSY`, …) and a slot is free by the main
-host's `heavy_max`, holds that slot as kind `ci` and holder `ci:<repo>` (from `GITHUB_REPOSITORY`) while the command
+(#1492): it waits until the host's load admits it (`MEM_LOW`, `HOST_BUSY`; never `LOGIN_NEEDED`, a disk floor or a
+host turned off, which hold agent lanes only, #2676) and a slot is free by the main host's `heavy_max`, holds that slot as kind `ci` and holder `ci:<repo>` (from `GITHUB_REPOSITORY`) while the command
 runs, and exits with its code. Lanes' heavy commands wait behind it as behind each other; at the front of the line it
 samples admission every `[limits] hold_sample_secs` (default 10). Past the wait it never runs the command: it exits
-75 and names the reason on stderr. `drover top` lists it under `holds`.
+75 and names the reason on stderr. `drover top` lists it under `holds`. In a local check it records why it waits
+beside the step's log, so `drover waiting` says `waits on: heavy slot: <why>`; its exit 75 is an infra try
+(`check_infra_tries`, then `checks-down`). A running run whose step has had no process and no log line for
+`stall_minutes` is stopped, queued again and logged `run-requeued`, so it frees its check slot.
 
 `drover top` (#910; `--json` for the same data) shows what each live lane is really doing: every process in its
 shed terminal's tree (`terminal.procs`) with its CPU % (the CPU time it used between two reads `[limits]

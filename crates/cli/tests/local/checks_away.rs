@@ -549,3 +549,56 @@ fn a_gate_on_a_runners_machine_reads_the_same_pr_body_as_on_the_mini() {
         "the gate on the Air reads the PR's body: {log}"
     );
 }
+
+#[test]
+fn two_shadow_legs_sent_back_to_the_mini_run_the_part_there_once() {
+    let w = world("checks-away-both-back", BOTH);
+    let stub = Stub::new(&w, "78 config no machines file", "ran");
+    let head = green_on(&w, &stub);
+    let calls = stub.calls();
+    assert_eq!(waits(&calls), ["macos 0", "linux 0"], "{calls:?}");
+    let log = log_of(&w, &head);
+    assert_eq!(log.matches("held: sh -c").count(), 1, "{log}");
+}
+
+const LOCKED: &str = "75 not-run a run of /x/check-sendmeter-1-0-15251 (pid 51301) is in progress";
+
+#[test]
+fn a_run_held_on_a_busy_runners_lock_alerts_then_runs_again_once_its_holder_is_gone() {
+    let w = trusted("checks-away-lock", AWAY);
+    let stub = Stub::new(&w, "75 not-run air has no free slot within --wait 5", LOCKED);
+    let fake = Fake::default().reply("kill -0 51301", "");
+    let r = stub.host(&fake);
+    let head = opened(&w, &r, ("echo all gates green", 0));
+    done_at(&w, &head);
+    assert!(checks::queue(&w.c, "sendmeter", &head).unwrap());
+    for _ in 1..=3 {
+        let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
+        assert_eq!(code, 0, "{out}");
+    }
+    let id = runs::at(&w.c, "sendmeter", CHECK, &head).unwrap().unwrap().id;
+    assert_eq!(runs::get(&w.c, id).unwrap().unwrap().state, "held");
+    let out = pass(&w, &r);
+    assert!(!out.contains("held run queued again"), "its holder lives: {out}");
+    assert!(events(&w, "check-held").is_empty(), "not yet ci_start_minutes old");
+
+    let cfg = Config::load(&w.c.config).unwrap();
+    let mut later = w.c.clone();
+    later.now += cfg.limits.ci_start_minutes * 60 + 1;
+    for _ in 0..2 {
+        checks::pass(&later, &cfg, &r, &mut Vec::new(), "sendmeter").unwrap();
+    }
+    let alerts = events(&w, "check-held");
+    assert_eq!(alerts.len(), 1, "one alert per held run: {alerts:?}");
+    assert!(alerts[0].is_push(), "{alerts:?}");
+    assert_eq!(alerts[0].val("run"), &json!(id));
+    assert_eq!(alerts[0].str("part"), Some("gates"));
+    assert_eq!(alerts[0].str("holder"), Some("pid 51301"));
+
+    std::fs::write(stub.dir.join("local"), "ran\n").unwrap();
+    let gone = Fake::default();
+    let r = stub.host(&gone);
+    let (code, out) = ran(&w, &r, &head);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(row(&w, &head).unwrap().state, "success", "{out}");
+}
