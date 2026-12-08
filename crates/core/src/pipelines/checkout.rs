@@ -147,12 +147,21 @@ impl Checkout {
         } else {
             self.moved_to(r, &run.sha).map_err(|e| format!("{n}: {e}"))?;
             let m = was.clone().unwrap_or_default();
-            format!("warm from {} at {:.7}", m.line, m.sha)
+            let who = if m.line.is_empty() {
+                format!("run {}", m.run)
+            } else {
+                m.line
+            };
+            format!("warm from {who} at {:.7}", m.sha)
         };
         if !self.verify(r) || git::dirty(r, &self.dir) {
             return Err(format!("{n}: checkout of {:.7} is not its tree", run.sha));
         }
-        self.note = Some(format!("# drover slot {}: {note}", n.trim_start_matches("slot-")));
+        self.note = Some(format!(
+            "# drover slot {}: {note}; runs at {:.7}",
+            n.trim_start_matches("slot-"),
+            run.sha
+        ));
         let born = if fresh {
             ctx.now
         } else {
