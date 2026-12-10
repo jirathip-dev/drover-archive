@@ -65,5 +65,5 @@ Each is marked `⚠ STAND-IN` in its image and filed in blocks, one issue per mi
 ## How to draw them again
 
 `fixtures.mjs` writes `screens/*.json`, and `shoot.sh` draws each one with `blocks check --shot` and writes both check
-files. `BLOCKS_SHOT` must point at the pinned blocks checkout's `web/shot/cli.ts`, with playwright (WebKit), esbuild
+files. `BLOCKS_SHOT` must point at the pinned blocks checkout's web/shot/cli.ts, with playwright (WebKit), esbuild
 and react resolvable from it.

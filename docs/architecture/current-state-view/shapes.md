@@ -188,7 +188,7 @@ view-disagree   passive   fleet, issue   {"live": "<who · what · next>", "work
 
 Logged by `view::compare` at most once per issue and pair of lines.
 
-`drover waiting [fleet] --compare` (hidden, like `archive-events`): runs the scan on both views, prints each
+drover waiting [fleet] --compare (hidden, like `archive-events`): runs the scan on both views, prints each
 issue whose row differs with both rows, exits 1 if any does. It writes nothing. The PR body quotes its run on
 the owner's log.
 

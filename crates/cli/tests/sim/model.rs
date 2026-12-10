@@ -144,13 +144,15 @@ impl Model {
         json!({"name": p.id, "labels": {"fleet": FLEET, "harness": "claude"}, "cwd": p.cwd, "cmd": ["sh"],
             "keep": true, "state": "running", "exit": null, "pid": 7, "reported": reported})
     }
-    fn pr_json(&self, branch: &str, p: &Pr) -> Value {
-        let ci = self.ci.get(&p.head).copied().flatten();
-        let check = match ci {
+    fn check(&self, sha: &str) -> Value {
+        match self.ci.get(sha).copied().flatten() {
             None => json!({"__typename": "CheckRun", "name": "ci", "status": "IN_PROGRESS", "conclusion": ""}),
             Some(g) => json!({"__typename": "CheckRun", "name": "ci", "status": "COMPLETED",
                 "conclusion": if g { "SUCCESS" } else { "FAILURE" }}),
-        };
+        }
+    }
+    fn pr_json(&self, branch: &str, p: &Pr) -> Value {
+        let check = self.check(&p.head);
         let n = branch.trim_start_matches("issue-");
         let anchored = !n.parse().is_ok_and(|n: u64| self.unanchored.contains(&n));
         let at = if anchored {
@@ -427,6 +429,10 @@ fn gh(w: &mut World, a: &[&str]) -> Out {
         ["api", path, "--jq", _] if path.contains("/rules/branches/") => ok("true\n"),
         ["api", path, "--paginate", ..] if path.ends_with("/files") => ok(""),
         ["api", path, "--silent"] if path.contains("/contents/") => ok(""),
+        ["api", path, "--jq", _] if path.contains("/check-runs?") => {
+            let sha = path.split('/').rev().nth(1).unwrap_or_default();
+            ok(json!([m.check(sha)]).to_string())
+        }
         ["api", path, "--jq", ".commit.sha"] => {
             let b = path.rsplit('/').next().unwrap_or_default();
             match m.origin.get(b) {
@@ -520,6 +526,10 @@ fn git(w: &mut World, a: &[&str]) -> Out {
             Some(h) => ok(format!("{h}\n")),
             None => err(128, "fatal: not a git repository"),
         },
+        ["rev-parse", "HEAD", "HEAD^{tree}"] => match m.heads.get(dir) {
+            Some(h) => ok(format!("{h}\n{:040x}\n", 8)),
+            None => err(128, "fatal: not a git repository"),
+        },
         ["rev-parse", "--short=7", "HEAD"] => ok(m.heads.get(dir).map_or(String::new(), |h| format!("{h:.7}\n"))),
         ["rev-parse", "--verify", "--quiet", b] | ["rev-parse", b] => {
             match m.origin.get(b.trim_start_matches("origin/")) {
@@ -543,12 +553,20 @@ fn git(w: &mut World, a: &[&str]) -> Out {
             Some(h) => ok(format!("{h}\t{r}\n")),
             None => ok(""),
         },
-        ["for-each-ref", _, "refs/remotes/origin/wip/"] => ok(m
-            .origin
-            .iter()
-            .filter(|b| b.0.starts_with("wip/"))
-            .map(|(b, h)| format!("{b} {h}\n"))
-            .collect::<String>()),
+        ["for-each-ref", _, r] if r.starts_with("refs/remotes/origin/") => {
+            let p = &r["refs/remotes/origin/".len()..];
+            ok(m.origin
+                .iter()
+                .filter(|(b, _)| *b == p || p.ends_with('/') && b.starts_with(p))
+                .map(|(b, h)| format!("{b} {h}\n"))
+                .collect::<String>())
+        }
+        ["push", "-q", "origin", "--delete", names @ ..] => {
+            for b in names {
+                m.origin.remove(*b);
+            }
+            ok("")
+        }
         ["write-tree"] => ok(format!("{:040x}\n", 8)),
         ["push", "-q", "origin", to] if to.starts_with("HEAD:") && !to.contains("refs/") => {
             let (branch, Some(head)) = (&to[5..], m.heads.get(dir).cloned()) else {
@@ -583,7 +601,7 @@ fn git(w: &mut World, a: &[&str]) -> Out {
         }
         ["status", "--porcelain", ..]
         | ["fetch" | "rev-list" | "log" | "diff" | "branch" | "ls-files" | "add" | "ls-tree" | "commit" | "push"
-        | "stash" | "remote" | "config" | "replace", ..]
+        | "stash" | "remote" | "config" | "replace" | "bundle", ..]
         | ["reset", "-q", ..]
         | ["clean", "-fdq"]
         | ["worktree", "prune"]

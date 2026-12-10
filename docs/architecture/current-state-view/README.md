@@ -102,4 +102,4 @@ Code that is not listed in `adr.md` does not change at all: `events::working` ke
   10,000, `status`, `waiting`, `board`, `next` and `queue ls` print what they print from the working set, read
   under 30,000 rows and finish under 2 s. The same with the tail set to nothing.
 - **A real log has states no fixture has.** That is what the week of `view-disagree` in drive is for, and
-  `drover waiting --compare`, which the PR body quotes run against the owner's log.
+  drover waiting --compare, which the PR body quotes run against the owner's log.

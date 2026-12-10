@@ -1,0 +1,1 @@
+- MIXED_PLAYBOOK: triage bundle (#2715): the issues carry different `--design`, `--architect`, `--perf` or `--refactor` marks; bundle like with like, or `--force` (the owner's or an orchestrator's)

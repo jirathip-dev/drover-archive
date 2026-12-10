@@ -57,5 +57,5 @@ Each is marked `⚠ STAND-IN` in its image:
 ## How to draw them again
 
 `fixtures.mjs` writes `screens/*.json`. `shoot.sh` draws each one with `blocks check --shot` and at full height, and
-writes both check files. `BLOCKS_SHOT` must point at the pinned blocks checkout's `web/shot/cli.ts`, with playwright
+writes both check files. `BLOCKS_SHOT` must point at the pinned blocks checkout's web/shot/cli.ts, with playwright
 (WebKit), esbuild and react resolvable from it.

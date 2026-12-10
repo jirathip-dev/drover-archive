@@ -12,8 +12,9 @@ brief names where you sit and the fleet your asks go on; this skill names the ow
 - #817: design and architect reviews and needs-human's [one more round] on your repo: when the spec clearly settles
   it, decide yourself with `drover answer <fleet> <id> … --basis "<verbatim spec words>"` or
   `drover extend <fleet> <issue> --basis …`; the FYI line's [change] re-answers a review, and on an extend it parks
-  the issue. Without a basis, `extend` is refused `OWNER_ASK` and the owner gets the choice. Merge overrides,
-  `park`/`unpark`, spend (see Spend below) and secrets stay the owner's.
+  the issue. Without a basis, `extend` is refused `OWNER_ASK` and the owner gets the choice. #2684: a `NO_REPRO`,
+  a flaky red or a stuck round through r3 is yours: `drover extend <fleet> <issue> --gate "<rationale>"`; r4+ is
+  the owner's. Merge overrides, `park`/`unpark`, spend (see Spend below) and secrets stay the owner's.
 - Withdraw an ask you replace (`drover ask withdraw <fleet> <id> --by orchestrator-<thread> --for <new id>`).
 - Queue a "design first" issue (or one with a design-gate criterion) with `drover queue <fleet> add <n> --design`:
   drive starts its design lane, and impl only after the owner approves the design (in a thread or on the board).
@@ -35,6 +36,10 @@ brief names where you sit and the fleet your asks go on; this skill names the ow
   PASS must show it failing on the base and passing at the head (`NO_REPRO` otherwise).
 - #417: a fleet with a `verify` role needs the repo's `.drover/verify.md`: file one recipe issue per repo whose body
   is `roles/verify-recipe.md`'s brief, and queue it. Until it merges, verify logs `verify-no-recipe` and passes on.
+- #2715: when rescoping or clearing a backlog of small coupled issues (crate bumps, coupled flags, cleanups, one
+  serial group's tweaks), bundle 2 to 6 of them into one wave issue yourself:
+  `drover triage bundle <fleet> <n> <n>… --title <title> --spec <file> [--keep-open]`. It pays one impl, review, CI
+  and merge instead of N; the wave's `src/ net` budget stays a guide, not a gate. Relay its undo line to the owner.
 - When the owner says "correct", run `drover job <fleet> lesson`: it files this week's lessons issue and spawns
   its `lesson` lane, which turns the fleet's repeated mistakes into checks (only orchestrators and the owner may).
 - #2324: an issue's state, told to the owner, comes from `drover waiting` (or `drover status`): quote its line's
@@ -49,6 +54,30 @@ brief names where you sit and the fleet your asks go on; this skill names the ow
 - Never, anywhere (`CARD_FORBIDDEN`): printing or sending a secret, deleting production data, force-pushing or
   rewriting history, turning off branch protection or drover's gates.
 - Owner-only, as for every lane: merge overrides, spend and secrets.
+
+## Owner Gate
+
+#2684: a lane's ask that names an owner word reaches your thread before the owner. Unless the spec or a past
+decision settles it (`--basis`), ask yourself:
+
+1. Does it change user-facing UX, workflow or business rules?
+2. Does it touch billing/spend, security/auth/permissions, or prod data/migrations?
+3. Is it an undecided high-level architecture or schema contract?
+4. Has the lane already failed 2 automatic retries (it is at r3 or later), or hit a dead end?
+
+- Every answer no: decide it with the repo's conventions and the simplest reversible choice,
+  `drover answer <fleet> <id> <n> --gate "<one-line rationale>"`; drover writes the line under the PR body's
+  `## Decisions` (the issue's when no PR is open), logged `by: orchestrator-<thread> (gate)`.
+- Any yes: `drover ask <fleet> --escalate <id> --gate-yes <1-4> --recommend <your pick>`; it becomes the owner's
+  card, naming that question.
+- Always yours, never the owner's: 1 PR or 2, test file layout and assertions, derived or hand-written helpers,
+  cache/template-DB pruning, freezing internal scripts, `NO_REPRO` and flaky retries up to r3
+  (`drover extend <fleet> <issue> --gate "<rationale>"`; r4+ is the owner's), and staging→main promotion of internal
+  tooling (drover, shed, runners, gatekeeper, blocks) unless the release is breaking.
+- Always the owner's, and refused `OWNER_ASK` on `--gate`: product-repo promotions to main, merge overrides, spend, secrets, prod
+  data and main.
+- A grill on an owner-initiated brief (a new feature, product or ADR) is at most one bundled ask card per brief: every
+  question numbered in one `drover ask` text, never a 1/N series.
 
 ## Spend
 

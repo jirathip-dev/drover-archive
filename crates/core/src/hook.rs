@@ -1092,12 +1092,15 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
     let triage = lane.split(':').nth(2) == Some("triage");
     let acts = matches!(
         r.get(1),
-        Some(&("close" | "fold" | "label" | "docs" | "tick" | "dedupe" | "age" | "promote"))
+        Some(&("close" | "fold" | "label" | "docs" | "tick" | "dedupe" | "age" | "promote" | "bundle"))
     );
+    if !orchestrator && r.first() == Some(&"triage") && r.get(1) == Some(&"bundle") && r.contains(&"--force") {
+        return Some("REFUSED OWNER_ONLY: `triage bundle --force` is the owner's or an orchestrator's (#2715)".into());
+    }
     if !orchestrator && r.first() == Some(&"triage") && !(acts && triage) {
         return Some(
             "REFUSED ORCHESTRATOR_ONLY: only a triage lane, an orchestrator or the owner closes, folds, labels, files \
-             docs or works the follow-up digest; only an orchestrator or the owner gathers (#1100, #1992)"
+             docs, bundles or works the follow-up digest; only an orchestrator or the owner gathers (#1100, #1992, #2715)"
                 .into(),
         );
     }

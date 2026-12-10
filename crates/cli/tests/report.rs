@@ -1,6 +1,5 @@
 mod common;
 use common::*;
-use drover::events::read;
 use drover::serve::Server;
 use serde_json::{json, Value};
 
@@ -49,64 +48,35 @@ fn reports(c: &drover::Ctx) -> Vec<std::path::PathBuf> {
 }
 
 #[test]
-fn a_paired_report_is_kept_and_named_to_the_notifier() {
+fn the_board_report_route_is_gone_and_drover_report_reads_kept_bundles() {
     let (c, heard) = setup("report");
     let f = Fake::default();
     let s = Server::new(&c, &f, Some(ADDR.into()));
-    let html = format!("<div class=lanes>{}</div>", "é".repeat(5000));
     let body = format!(
-        "html={}&styles={}&ctx={}&note={}&png={}",
-        enc(&html),
-        enc(r#"{"color":"rgb(1, 2, 3)"}"#),
-        enc(r#"{"tab":"lanes","theme":"farm","live":42}"#),
-        enc("row overlaps the badge\nsecond line dropped"),
+        "note={}&png={}",
+        enc("row overlaps the badge"),
         enc(&format!("data:image/png;base64,{PNG}"))
     );
-    assert!(post(&s, &body, "").starts_with("HTTP/1.1 401 "));
-    assert!(reports(&c).is_empty() && !heard.exists());
     let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
-    let res = post(&s, &body.replace("iVBOR", "AAAA"), &cookie);
-    assert!(res.starts_with("HTTP/1.1 409 ") && reports(&c).is_empty(), "{res}");
-    let res = post(&s, &body, &cookie);
-    assert!(res.starts_with("HTTP/1.1 200 OK"), "{res}");
-    let dir = reports(&c).pop().unwrap();
-    let b: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("bundle.json")).unwrap()).unwrap();
-    assert!(res.contains(&dir.join("bundle.json").display().to_string()), "{res}");
-    assert_eq!(
-        b["html"].as_str().unwrap().len(),
-        8191,
-        "trimmed to 8 KB on a char boundary"
-    );
-    assert_eq!(
-        (
-            &b["styles"]["color"],
-            &b["context"]["tab"],
-            &b["context"]["live"],
-            &b["note"]
-        ),
-        (
-            &json!("rgb(1, 2, 3)"),
-            &json!("lanes"),
-            &json!(42),
-            &json!("row overlaps the badge")
-        )
-    );
-    assert_eq!(b["device"], json!(drover::devices::load(&c)[0].label));
-    assert!(b["build"].as_str().unwrap().contains('('), "names the build sha");
-    assert!(std::fs::read(dir.join("shot.png")).unwrap().starts_with(b"\x89PNG"));
-    let e = read(&c.state).unwrap().to_vec().pop().unwrap();
-    assert_eq!((e.kind.as_str(), e.fleet.as_str()), ("report", "sendmeter"));
+    for extra in ["", cookie.as_str()] {
+        let res = post(&s, &body, extra);
+        assert!(res.starts_with("HTTP/1.1 404 "), "{res}");
+    }
+    assert!(reports(&c).is_empty() && !heard.exists());
+    let id = format!("{T}-1");
+    let dir = c.state.parent().unwrap().join("reports").join(&id);
+    std::fs::create_dir_all(&dir).unwrap();
+    let b = json!({"id": id, "note": "row overlaps the badge", "context": {"tab": "lanes"}});
+    std::fs::write(dir.join("bundle.json"), serde_json::to_string_pretty(&b).unwrap()).unwrap();
     let path = dir.join("bundle.json").display().to_string();
-    assert!(
-        std::fs::read_to_string(&heard).unwrap().contains(&path),
-        "the notifier hears the path"
-    );
-    let id = b["id"].as_str().unwrap();
     let (code, out) = run(&c, &Fake::default(), &["report"]);
-    assert!(code == 0 && out.contains(id) && out.contains(&path), "{out}");
-    let (code, out) = run(&c, &Fake::default(), &["report", id]);
     assert!(
-        code == 0 && out.contains("row overlaps the badge") && out.contains("\"tab\": \"lanes\""),
+        code == 0 && out.contains(&id) && out.contains("row overlaps the badge") && out.contains(&path),
         "{out}"
     );
+    let (code, out) = run(&c, &Fake::default(), &["report", &id]);
+    let shown: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!((code, shown), (0, b));
+    let (code, _) = run(&c, &Fake::default(), &["report", "../x"]);
+    assert_ne!(code, 0);
 }

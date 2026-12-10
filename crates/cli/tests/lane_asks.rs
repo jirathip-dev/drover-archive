@@ -166,23 +166,204 @@ fn legacy_ask(c: &drover::Ctx, id: &str, q: &str) {
 }
 
 #[test]
-fn a_lane_ask_on_an_owner_topic_goes_straight_to_the_owner_never_to_a_thread() {
+fn a_lane_ask_on_an_owner_topic_goes_to_its_orchestrator_thread_not_the_owner() {
     let _env = env();
     let (c, sh) = setup("lane-ask-owner", "ask_thread = \"t1\"", &["Pinned", "Newer"]);
     assert_eq!(lane_ask(&c, &sh, "Add a new dependency for the sender?"), "q1");
     let a = &kinds(&c, "needs-decision")[0];
-    assert_eq!(
-        (a.str("routed"), a.str("thread"), a.val("recommend").clone()),
-        (None, None, json!(2))
+    assert_eq!((a.str("routed"), a.val("recommend").clone()), (Some("t1"), json!(2)));
+    let rows: Vec<Event> = kinds(&c, "thread-msg")
+        .into_iter()
+        .filter(|e| e.str("lane_ask") == Some("q1"))
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].str("thread"), Some("t1"), "{rows:?}");
+    let text = rows[0].str("text").unwrap();
+    assert!(
+        text.contains("Owner Gate") && text.contains("--gate") && text.contains("--escalate q1"),
+        "{text}"
     );
-    assert!(kinds(&c, "thread-msg").is_empty() && kinds(&c, "orchestrator-start").is_empty());
-    assert!(kinds(&c, "ask-owner").is_empty());
+    assert!(!kinds(&c, "orchestrator-start").is_empty(), "the orchestrator is woken");
+    assert!(kinds(&c, "ask-owner").is_empty(), "no owner card");
+    assert_eq!(pushes(&c), 0, "no push");
+}
+
+#[test]
+fn a_lane_ask_with_no_thread_to_go_to_is_the_owners_card() {
+    let _env = env();
+    let (c, sh) = setup("lane-ask-no-thread", "", &[]);
+    assert_eq!(lane_ask(&c, &sh, "Drop the old sender's deleted rows?"), "q1");
+    assert_eq!(kinds(&c, "needs-decision")[0].str("routed"), None);
     assert_eq!(pushes(&c), 1, "the owner's card pushes");
-    as_owner();
     assert_eq!(run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Later"]).0, 0);
-    assert!(kinds(&c, "thread-msg").is_empty(), "a new thread picks up no lane ask");
+    let (code, out) = orchestrator_answer(&c, &sh, "t1", "q1", "1", "Keep the old sender behind a flag");
+    assert_eq!(
+        (code, out.as_str()),
+        (3, "REFUSED OWNER_ASK: q1 was routed to no thread; ask the owner\n")
+    );
+    as_owner();
     let (code, out) = run(&c, &sh.cli(&host()), &["answer", "sendmeter", "q1", "2"]);
     assert_eq!((code, out.as_str()), (0, "sendmeter q1: no -> sendmeter-impl-36\n"));
+}
+
+fn gate(c: &drover::Ctx, sh: &FakeShed, f: &Fake, t: &str, args: &[&str]) -> (i32, String) {
+    as_orchestrator(t);
+    let got = run(c, &sh.cli(f), args);
+    as_owner();
+    got
+}
+
+const FORGE: &str = concat!("g", "h");
+
+fn open_pr(body: &str) -> Fake {
+    let view = format!("{FORGE} pr view issue-36 -R jirathip-dev/sendmeter --json");
+    host()
+        .reply(&format!("{view} state"), &json!({"state": "OPEN"}).to_string())
+        .reply(&format!("{view} body"), body)
+        .reply(&format!("{FORGE} pr edit"), "")
+}
+
+fn edited(f: &Fake, verb: &str) -> Vec<String> {
+    let verb = format!("{FORGE} {verb}");
+    let calls = f.calls.borrow();
+    calls.iter().filter(|l| l.starts_with(&verb)).cloned().collect()
+}
+
+#[test]
+fn a_gate_answer_reaches_the_lane_and_writes_one_decisions_line() {
+    let _env = env();
+    let (c, sh) = setup("lane-ask-gate", "", &["Run"]);
+    let why = "only the old sender's tests read it";
+    assert_eq!(lane_ask(&c, &sh, "Delete the stale fixture?"), "q1");
+    let f = host().reply(&format!("{FORGE} issue edit"), "");
+    let args = ["answer", "sendmeter", "q1", "1", "--gate", why];
+    let (code, out) = gate(&c, &sh, &f, "t1", &args);
+    assert_eq!((code, out.as_str()), (0, "sendmeter q1: yes -> sendmeter-impl-36\n"));
+    assert!(typed(&sh, "DECISION q1: yes"), "{:?}", sh.methods());
+    let d = &kinds(&c, "decision")[0];
+    assert_eq!(
+        (d.str("by"), d.str("basis")),
+        (Some("orchestrator-t1 (gate)"), Some(why))
+    );
+    let line = format!("- Delete the stale fixture? → yes, because {why} (the orchestrator's Owner Gate: 1–4 no)");
+    let issue = edited(&f, "issue edit 36");
+    assert_eq!(issue.len(), 1, "no PR open: the line goes in the issue");
+    assert!(issue[0].contains(&format!("## Decisions\n\n{line}")), "{issue:?}");
+    let fyi = kinds(&c, "thread-msg").pop().unwrap();
+    assert_eq!(
+        (fyi.str("thread"), fyi.str("change"), fyi.str("text")),
+        (
+            Some("t1"),
+            Some("q1"),
+            Some(&*format!(
+                "answered q1 for #36: yes, because {why} (Owner Gate 1–4: no)"
+            ))
+        )
+    );
+    assert!(change(&chat(&c, NOW + 60), "q1"), "the owner may [change] it");
+    assert_eq!(pushes(&c), 0, "a gated answer pushes nothing");
+
+    assert_eq!(lane_ask(&c, &sh, "Add a dev-dependency for the tests?"), "q2");
+    let body = "Split it.\n\n## Decisions\n\n- kept one PR\n\n## For humans\n\nNothing changes.";
+    let f = open_pr(body);
+    let args = ["answer", "sendmeter", "q2", "2", "--gate", "the tests need none"];
+    let (code, out) = gate(&c, &sh, &f, "t1", &args);
+    assert_eq!(code, 0, "{out}");
+    let pr = edited(&f, "pr edit issue-36");
+    assert_eq!(pr.len(), 1, "{:?}", f.calls.borrow());
+    let line = "- Add a dev-dependency for the tests? → no, because the tests need none (the orchestrator's Owner Gate: 1–4 no)";
+    let want = format!("## Decisions\n\n- kept one PR\n{line}\n\n## For humans");
+    assert!(pr[0].contains(&want), "{pr:?}");
+    assert_eq!(
+        edited(&f, "issue edit"),
+        Vec::<String>::new(),
+        "the PR got it, not the issue"
+    );
+}
+
+#[test]
+fn a_gate_answer_on_spend_secrets_overrides_prod_data_or_main_is_refused_and_put_to_the_owner() {
+    let _env = env();
+    let (c, sh) = setup("lane-ask-gate-owner", "", &["Run"]);
+    let asks = [
+        ("q1", "Raise the runners spend cap to finish it?", "spend"),
+        ("q2", "Rotate the secret first?", "secrets"),
+        ("q3", "Override the merge gate for it?", "merge overrides"),
+        ("q4", "Migrate the prod rows of the old sender?", "prod data"),
+        ("q5", "Promote staging to main now?", "main"),
+    ];
+    for (id, q, topic) in asks {
+        legacy_ask(&c, id, q);
+        let args = ["answer", "sendmeter", id, "1", "--gate", "it is reversible"];
+        let (code, out) = gate(&c, &sh, &host(), "t1", &args);
+        let want =
+            format!("REFUSED OWNER_ASK: {topic} stays the owner's, whatever the Owner Gate says; ask the owner\n");
+        assert_eq!((code, out.as_str()), (3, want.as_str()), "{q}");
+    }
+    assert!(kinds(&c, "decision").is_empty());
+    assert!(sh.sent(LANE).is_empty(), "nothing reaches the lane");
+    assert_eq!(kinds(&c, "ask-owner").len(), 5, "each is put to the owner");
+    assert_eq!(pushes(&c), 5);
+}
+
+#[test]
+fn an_escalated_lane_ask_is_the_owners_card_naming_the_gate_question() {
+    let _env = env();
+    let (c, sh) = setup("lane-ask-escalate", "", &["Run"]);
+    assert_eq!(lane_ask(&c, &sh, "Change the sender's retry scope for users?"), "q1");
+    assert_eq!(pushes(&c), 0);
+    let args = [
+        "ask",
+        "sendmeter",
+        "--escalate",
+        "q1",
+        "--gate-yes",
+        "1",
+        "--recommend",
+        "1",
+    ];
+    let (code, out) = gate(&c, &sh, &host(), "t1", &args);
+    let why = "Owner Gate 1 yes: it changes user-facing UX, workflow or business rules";
+    assert_eq!((code, out.trim()), (0, &*format!("sendmeter q1: to the owner ({why})")));
+    let up = kinds(&c, "ask-owner");
+    assert_eq!(up.len(), 1);
+    assert_eq!(
+        (up[0].str("thread"), up[0].str("why"), up[0].val("recommend").clone()),
+        (Some("t1"), Some(why), json!(1))
+    );
+    assert!(up[0].str("question").unwrap().contains(why));
+    assert_eq!(pushes(&c), 1, "the owner's card pushes");
+    let bad = ["ask", "sendmeter", "--escalate", "q1", "--gate-yes", "5"];
+    let (code, out) = gate(&c, &sh, &host(), "t1", &bad);
+    assert!(code == 3 && out.starts_with("REFUSED BAD_VALUE"), "{out}");
+    as_owner();
+    let (code, out) = run(&c, &sh.cli(&host()), &["answer", "sendmeter", "q1", "2"]);
+    assert_eq!((code, out.as_str()), (0, "sendmeter q1: no -> sendmeter-impl-36\n"));
+}
+
+#[test]
+fn an_orchestrator_ask_with_several_questions_is_one_card() {
+    let _env = env();
+    let (c, sh) = setup("orchestrator-grill", "", &["Run"]);
+    let q = "1. One screen or two? 2. Keep the old sender's flag? 3. Ship behind a beta label?";
+    let args = [
+        "ask",
+        "sendmeter",
+        "-",
+        q,
+        "--thread",
+        "t1",
+        "--option",
+        "as recommended",
+        "--option",
+        "talk",
+    ];
+    let (code, out) = gate(&c, &sh, &host(), "t1", &args);
+    assert_eq!(code, 0, "{out}");
+    let asks = kinds(&c, "needs-decision");
+    assert_eq!(asks.len(), 1);
+    assert_eq!(asks[0].str("question"), Some(q));
+    assert_eq!(pushes(&c), 1, "one card");
 }
 
 #[test]
@@ -342,16 +523,4 @@ fn the_owner_changes_a_orchestrator_answer_within_30_minutes_only() {
     let (code, out) = run(&at(&c, late), &sh.cli(&host()), &["answer", "sendmeter", "q2", "1"]);
     assert!(code == 3 && out.contains("REFUSED ALREADY_ANSWERED"), "{out}");
     assert_eq!(sh.sent(LANE), typed_before, "the refused answer reaches no lane");
-}
-
-#[test]
-fn an_answer_on_an_ask_routed_to_no_thread_says_so() {
-    let _env = env();
-    let (c, sh) = setup("lane-ask-unrouted", "", &["Run"]);
-    assert_eq!(lane_ask(&c, &sh, "Drop the old sender's deleted rows?"), "q1");
-    let (code, out) = orchestrator_answer(&c, &sh, "t1", "q1", "1", "Keep the old sender behind a flag");
-    assert_eq!(
-        (code, out.as_str()),
-        (3, "REFUSED OWNER_ASK: q1 was routed to no thread; ask the owner\n")
-    );
 }

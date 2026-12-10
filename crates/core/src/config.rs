@@ -426,6 +426,9 @@ pub struct Fleet {
     pub notify: Vec<Notify>,
     #[serde(default)]
     pub notify_global: bool,
+    /// Let the daily triage lane run `drover triage bundle` (#2715); off, only orchestrators and the owner bundle.
+    #[serde(default)]
+    pub auto_bundle: bool,
     /// `drover pause`: `next` offers nothing and impl/rev spawns refuse PAUSED.
     #[serde(default)]
     pub paused: bool,

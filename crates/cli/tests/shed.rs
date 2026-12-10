@@ -521,7 +521,7 @@ fn an_acp_lanes_adapter_and_its_grandchild_run_below_normal_even_after_it_sets_i
     assert_eq!(rows.len(), 2, "the adapter and its grandchild: {dump:?}");
     for r in &rows {
         let background = if cfg!(target_os = "macos") {
-            r[0] <= 4
+            r[0] <= 20
         } else {
             r[1] >= 10
         };

@@ -135,7 +135,7 @@ pub const RULES: &[Rule] = &[
         id: "OWNER_ONLY",
         who: Who::Lanes,
         reason: "some drover verbs are the owner's alone",
-        blocks: "`compact` but `--dry-run`, `spawn --force`, `limit`, a design spawn and the capability group \
+        blocks: "`compact` but `--dry-run`, `spawn --force`, `triage bundle --force`, `limit`, a design spawn and the capability group \
                  verbs (`set`, `pause`, `resume`, `hosts on|off|refresh`, `reclaim`, `clean --yes`)",
     },
     Rule {

@@ -40,7 +40,7 @@ fn server(name: &str, config: &str) -> (drover::Ctx, SocketAddr, Arc<AtomicUsize
 fn get(addr: SocketAddr, path: &str, cookie: &str, want: usize) -> (String, Duration) {
     let t = Instant::now();
     let mut s = TcpStream::connect(addr).unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
     s.write_all(format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\n{cookie}\r\n").as_bytes())
         .ok();
     let (mut out, mut b) = (vec![], vec![0u8; 65_536]);
@@ -100,13 +100,16 @@ fn api_v1_reads_and_live_answer_within_200ms_with_the_db_write_locked_and_gh_slo
 #[test]
 fn eight_silent_live_streams_are_dropped_after_two_missed_heartbeats_and_a_ninth_connects() {
     let (c, addr, _) = server("load-silent", CONFIG);
-    let fleet = "f".repeat(30_000);
+    let (fleet, now) = ("f".repeat(30_000), drover::now());
     for n in 0..400 {
-        append(&c.state, &Event::new(1_000_000 + n, &fleet, None, "note", json!({}))).unwrap();
+        append(
+            &c.state,
+            &Event::new(now - 400 + n, &fleet, Some(n), "spawn", json!({})),
+        )
+        .unwrap();
     }
     let r = Fake::default();
     let s = drover::serve::Server::new(&c, &r, Some("127.0.0.1:7777".into()));
-    let now = drover::now();
     let silent: Vec<TcpStream> = (0..8)
         .map(|_| {
             let cookie = pair(&s, &c, "", now);

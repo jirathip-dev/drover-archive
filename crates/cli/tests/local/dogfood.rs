@@ -12,11 +12,11 @@ use std::time::Duration;
 const FLEET: &str = "herdsman-local";
 const ISSUE: &str = "2300";
 
-const TOOLS: [&str; 52] = [
+const TOOLS: [&str; 53] = [
     "sh", "bash", "env", "cat", "mkdir", "rm", "rmdir", "ls", "cp", "mv", "ln", "sed", "grep", "tail", "head", "kill",
     "sleep", "dirname", "basename", "mktemp", "tr", "cut", "wc", "date", "uname", "test", "ps", "nohup", "shasum",
     "chmod", "touch", "find", "xargs", "sort", "uniq", "awk", "true", "false", "printf", "echo", "id", "hostname",
-    "tar", "gzip", "sysctl", "vm_stat", "df", "pwd", "readlink", "stat", "expr", "tee",
+    "tar", "gzip", "sysctl", "vm_stat", "df", "pwd", "readlink", "stat", "expr", "tee", "base64",
 ];
 
 fn which(prog: &str) -> Option<PathBuf> {
@@ -66,6 +66,9 @@ impl World {
             .env("GIT_AUTHOR_EMAIL", "t@t")
             .env("GIT_COMMITTER_NAME", "t")
             .env("GIT_COMMITTER_EMAIL", "t@t");
+        if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+            cmd.env("LLVM_PROFILE_FILE", profile);
+        }
     }
     fn trip(&self, what: &str) {
         let mut f = std::fs::OpenOptions::new()
@@ -110,7 +113,8 @@ impl<'a> Dog<'a> {
             .collect()
     }
     fn starts(&self) -> Vec<Vec<String>> {
-        self.detached.lock().unwrap().clone()
+        let d = self.detached.lock().unwrap();
+        d.iter().filter(|a| a[..2] != ["mirror", "step"]).cloned().collect()
     }
     fn gh(&self, prog: &str, args: &[String]) {
         let line = format!("{prog} {}", args.join(" "));
@@ -262,8 +266,8 @@ fn pass(w: &World, r: &Dog) -> String {
     eprintln!("--- pass (exit {code}) ---\n{out}--- runs: {ran:?}");
     for (a, _) in &ran {
         assert!(
-            a[..2] == ["forge", "check"] || a[..2] == ["pipeline", "run"],
-            "drive detaches only pipeline runs: {a:?}"
+            a[..2] == ["forge", "check"] || a[..2] == ["pipeline", "run"] || a[..2] == ["mirror", "step"],
+            "drive detaches only pipeline runs and the mirror step: {a:?}"
         );
     }
     out
@@ -424,20 +428,14 @@ fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh() {
     let change = ("printf 'one\\ntwo\\n' > meter.txt", "meter: count two");
     let (leaked, said) = rounds(&w, &wt, change, true, false);
     assert!(said.contains("REFUSED DONE_CHECK: "), "{said}");
-    assert!(
-        said.contains(&format!("`.mcp.lane.json` (commit {leaked:.7})")),
-        "{said}"
-    );
+    assert!(said.contains(&format!("`.brief.md` (commit {leaked:.7})")), "{said}");
     let fix = said
         .split("`git rm --cached ")
         .nth(1)
         .and_then(|t| t.split('`').next())
         .unwrap();
     let paths: Vec<&str> = fix.split_whitespace().collect();
-    assert!(
-        paths.contains(&".mcp.lane.json") && paths.contains(&".brief.md"),
-        "{said}"
-    );
+    assert!(paths == [".brief.md"], "{said}");
     let refused = kinds(&w, "done-refused");
     assert_eq!(refused.len(), 1);
     assert_eq!(refused[0].str("sha"), Some(leaked.as_str()));
@@ -452,7 +450,7 @@ fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh() {
     assert_eq!(g(&w.forge, &["rev-parse", "refs/heads/issue-2300"]), first);
     let pr_tree = g(&w.forge, &["ls-tree", "-r", "--name-only", &first]);
     assert!(!paths.iter().any(|p| pr_tree.lines().any(|l| l == *p)), "{pr_tree}");
-    assert!(wt.join(".mcp.lane.json").exists(), "the lane keeps its own copy");
+    assert!(wt.join(".brief.md").exists(), "the lane keeps its own copy");
     idle(&sh, &name);
 
     until(&w, &r, "gates at the first head", |w| {
@@ -575,7 +573,8 @@ fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh() {
     assert_eq!(heads, [first.as_str(), red.as_str(), last.as_str()], "one run per head");
 
     let trees = g(&w.forge, &["worktree", "list", "--porcelain"]);
-    assert_eq!(trees.matches("worktree ").count(), 1, "{trees}");
+    let slots = trees.matches("/pipelines/cache/herdsman-local/slot-").count();
+    assert_eq!(trees.matches("worktree ").count() - slots, 1, "{trees}");
     let (spawn_n, merge_n) = (kinds(&w, "spawn").len(), kinds(&w, "merged").len());
     pass(&w, &r);
     assert_eq!(kinds(&w, "spawn").len(), spawn_n);
@@ -596,6 +595,7 @@ fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh() {
     let scratch: Vec<_> = std::fs::read_dir(st)
         .unwrap()
         .flatten()
+        .filter(|e| e.path().is_dir())
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| n.starts_with("check-") || n.starts_with("pipeline-"))
         .collect();

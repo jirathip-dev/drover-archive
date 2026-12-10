@@ -2,7 +2,7 @@
 
 Decision: each lane row's second line reads `role · [agent] [model] [effort] [host] · activity`. The chips replace today's host word, never truncate, and are what the lane had at spawn. The activity text after them truncates. A field the provider owns has no chip, and an old lane shows only its host. The lane sheet gets a `details` list of all seven spawn fields.
 Screens: the Lanes tab (1440, 390); a lane's sheet with its details (1440, 390).
-Open questions: (1) An old lane keeps its host chip, because today's row already knows the host. Is that right, or should it show none? (2) The chips are drawn as `‹…›` text until blocks gets row tags (jirathip-dev/blocks#529). Should impl wait for that, or ship with the text chips?
+Open questions: (1) An old lane keeps its host chip, because today's row already knows the host. Is that right, or should it show none? (2) The chips are drawn as `‹…›` text until blocks gets row tags (blocks#529). Should impl wait for that, or ship with the text chips?
 
 ## Renders
 
@@ -39,7 +39,7 @@ the asleep rows show.
 
 - Row chips: a Blocks `row` has one `badge` and a plain `subtitle`, so it cannot draw several chips that never
   truncate. The images draw each chip as `‹text›` inside the subtitle, and the screen's first section, `stand-in`,
-  says so. Filed as jirathip-dev/blocks#529 (`tags` on a row, on the subtitle line, before the text that truncates).
+  says so. Filed as blocks#529 (`tags` on a row, on the subtitle line, before the text that truncates).
   At 390 the stand-in truncates the whole subtitle, but the chips come before the activity text, so they still show
   whole.
 

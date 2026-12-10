@@ -183,8 +183,9 @@ fn only_host_rs_reads_cpu_idle_and_nothing_derives_it_from_load() {
         hits,
         [
             "crates/core/src/config.rs: load_per_cpu",
-            "crates/core/src/runner.rs: drover_sys::cpu_ticks"
+            "crates/core/src/runner.rs: drover_sys::cpu_ticks",
+            "crates/server/src/serve/screens/load.rs: load_per_cpu"
         ],
-        "only the retired `load_per_cpu` key and the Runner's tick source; host::cpu_idle is the one reader"
+        "only the retired `load_per_cpu` key, the Runner's tick source and the Load screen's history of shed's samples; host::cpu_idle is the one reader"
     );
 }

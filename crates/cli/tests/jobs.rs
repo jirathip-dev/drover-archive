@@ -830,10 +830,10 @@ fn a_behind_pin_files_one_issue_per_version_and_a_lookup_error_files_nothing_but
     for want in [
         "pins gatekeeper 1.5.0",
         "pin latest",
-        "/run check`",
+        "never the full check",
         "gatekeeper skill of the version now pinned",
         "baseline them",
-        "Land it green",
+        "drover turn done",
     ] {
         assert!(made[0].contains(want), "{want}: {}", made[0]);
     }

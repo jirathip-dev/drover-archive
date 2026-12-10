@@ -106,6 +106,6 @@ Each keeps its number and its AC; its spec gains a link to this folder. #2224 (P
 ## The spec this follows
 
 The issue as amended on 2026-12-04, read with `drover issue show`. The lane's brief was cut before that amendment:
-it still names `docs/architecture/desk-v2/`, a working route `/play` for the new UI and an inbox with unread rules.
+it still names docs/architecture/desk-v2/, a working route `/play` for the new UI and an inbox with unread rules.
 This folder follows the amended issue: `docs/architecture/desk/`, the new UI at `/desk`, today's page at `/play`,
 Needs you in place of the inbox.

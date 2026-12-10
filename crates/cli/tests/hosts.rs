@@ -655,7 +655,7 @@ fn the_lanes_screen_and_the_herd_name_the_host() {
         .into_owned();
     let lanes: serde_json::Value = serde_json::from_str(res.split_once("\r\n\r\n").unwrap().1).unwrap();
     let row = lanes.to_string();
-    assert!(row.contains("\"subtitle\":\"impl · bazzite"), "{row}");
+    assert!(row.contains("\"subtitle\":\"impl · ‹bazzite›"), "{row}");
     let herd = api(&s, ADDR, "", NOW, "herd");
     assert!(herd.contains("\"host\":\"bazzite\""), "{herd}");
 }

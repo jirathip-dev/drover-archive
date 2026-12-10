@@ -122,11 +122,22 @@ fn docs_leak_no_ids_tokens_or_personal_paths() {
     }
 }
 
+struct ShortLink(PathBuf);
+
+impl Drop for ShortLink {
+    fn drop(&mut self) {
+        std::fs::remove_file(&self.0).ok();
+    }
+}
+
 #[test]
 fn quick_start_runs_as_written() {
     let text = quick_start();
     let block = text.split("```sh\n").nth(1).unwrap().split("```").next().unwrap();
     let home = common::tmpdir("readme-quick-start");
+    let short = ShortLink(PathBuf::from(format!("/tmp/hrq-{}", std::process::id())));
+    std::fs::remove_file(&short.0).ok();
+    std::os::unix::fs::symlink(&home, &short.0).unwrap();
     let bindir = Path::new(BIN).parent().unwrap();
     let server = common::FakeShed::new();
     for at in [home.join("Library/Caches/shed"), home.join("run")] {
@@ -141,7 +152,7 @@ fn quick_start_runs_as_written() {
     );
     let cmd = |prog: &str| {
         let mut c = Command::new(prog);
-        c.env("HOME", &home).env("DROVER_HOME", &home).env("PATH", &path);
+        c.env("HOME", &short.0).env("DROVER_HOME", &short.0).env("PATH", &path);
         c.env("XDG_RUNTIME_DIR", home.join("run"));
         for k in [
             "FLEET_CONFIG",

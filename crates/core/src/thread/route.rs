@@ -57,16 +57,16 @@ pub(crate) fn route_row(ctx: &Ctx, cfg: &Config, id: &str, a: &Event) -> Result<
         })
         .collect();
     let at = a.issue.map_or("the fleet".into(), |n| format!("#{n}"));
+    let (fleet, q) = (&a.fleet, s("id"));
     let text = format!(
-        "lane ask {} on {at} from {} ({}): {}{opts}. Answer it only if the issue spec or a past decision settles it: \
-         `drover answer {} {} <n> --basis \"<verbatim spec quote | q<id>>\"`; else run it without --basis and it \
-         goes to the owner.",
-        s("id"),
+        "lane ask {q} on {at} from {} ({}): {}{opts}. A spec quote or past decision settles it: \
+         `drover answer {fleet} {q} <n> --basis \"<verbatim spec quote | q<id>>\"`. Else run the Owner Gate (1 UX, \
+         workflow or business rules; 2 spend, security/auth or prod data; 3 an undecided architecture or schema \
+         contract; 4 r3 or later, or a dead end): all no, `drover answer {fleet} {q} <n> --gate \"<rationale>\"`; \
+         a yes, `drover ask {fleet} --escalate {q} --gate-yes <1-4> --recommend <n>` and it goes to the owner.",
         a.str("agent").unwrap_or("a lane"),
         s("kind"),
         s("question"),
-        a.fleet,
-        s("id")
     );
     let d = json!({"thread": id, "from": "system", "text": text, "lane_ask": a.str("id")});
     emit(&ctx.state, cfg, Event::new(ctx.now, &a.fleet, None, "thread-msg", d))?;

@@ -49,7 +49,7 @@ encodings**. The third is the decision's part 4.
    `scene` goes to `/play`. The lifeboat, `/screens`, `/action`, `/api/v1` and pairing do not move. The four old
    hash names keep their meaning on /desk, so bookmarks and push taps land right with no compat code
    (`shapes.md`, "Routes" and "The hash").
-2. **The shell is blocks'.** The /desk page is three lines that call `mount` with `assets/desk/layout.json`: the
+2. **The shell is blocks'.** The /desk page is three lines that call `mount` with assets/desk/layout.json: the
    sidebar a column, the picked list in the middle, a row's detail in a panel; on a phone four tabs, a drawer and a
    push. Its script and style are the crate's own files, served like `board.js`. drover's only code on that page is
    `device`, the pairing and alerts moved out of `main.ts` and shared with /play. The split, the hash routes and ⌘K
@@ -146,7 +146,7 @@ Thirteen slices would otherwise meet in six shared files. Each gets a layout the
 | `api.rs` | central list of types | a view's new types live in its own file, under the same derive; `assets/types/api.d.ts` is generated as now |
 | `manifest.rs` (`ACTIONS`, a fixed-length array) | central list | not touched: a view lists its own actions |
 | `web/src/main.ts` | shared | touched once (slice 6, lines move out to `device.ts`); no view touches `web/` at all |
-| the docs (`docs/serve/api-v1.md`, `screens.md`) | docs | one page per view in `docs/desk/`, under a one-line index `docs/desk.md`; the two old pages gain one pointer line, once |
+| the docs (`docs/serve/api-v1.md`, `screens.md`) | docs | one page per view in docs/desk/, under a one-line index docs/desk.md; the two old pages gain one pointer line, once |
 | the tests (`api_v1_contract.rs`, `contract_v1.rs`) | central lists | one test file per view with its own goldens and its own `scripts/test-shards.d/` file |
 
 `.drover/arch.toml`, added by slice 3 (the registry and the docs folder):

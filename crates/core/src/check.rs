@@ -166,7 +166,6 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
         }
     }
     crate::setup::reap(ctx, r, &events).and_then(|()| stranded::alert(ctx, cfg, out, &events))?;
-    crate::orphan::reap(ctx, cfg, r, out)?;
     for (k, w) in cfg.warnings() {
         let d = json!({"key": k, "reason": format!("{k} is {w}")});
         fire(ctx, cfg, out, &events, ("drover", None), "config-warning", d)?;
@@ -563,6 +562,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
     health(ctx, cfg, r, out, &events).and_then(|()| crate::update::stop_extra_serves(ctx, cfg, r))?;
     if let Some(a) = &agents {
         leftovers(ctx, cfg, r, a, true)?;
+        crate::orphan::reap(ctx, cfg, r, out)?;
     }
     Ok(())
 }
@@ -1647,7 +1647,7 @@ pub fn gb(bytes: u64) -> f64 {
     bytes as f64 / 1_073_741_824.0
 }
 
-/// The last walk's worktree total in GB (`check`'s or `budget`'s, both stamp `worktrees.du`) and when.
+/// The last walk's worktree total in GB (`budget`'s or a `recount`'s, both stamp `worktrees.du`) and when.
 pub fn worktree_du(ctx: &Ctx) -> Option<(f64, Option<u64>)> {
     let s = std::fs::read_to_string(ctx.state.with_file_name("worktrees.du")).ok()?;
     let mut n = s.lines().next()?.split_whitespace();

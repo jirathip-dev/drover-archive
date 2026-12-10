@@ -81,7 +81,7 @@ Two fillings: today's set, exactly, for every caller; a smaller one for the call
    report and is in the live view only while it is in the tail. The first list is in `shapes.md`.
 7. **The proof is equality with the working set.** For every caller that moves, the output from the live view
    equals the output from the working set: on a seeded log in CI, on the owner's log with a hidden
-   `drover waiting --compare`, and in drive for a week with a `view-disagree` event per difference.
+   drover waiting --compare, and in drive for a week with a `view-disagree` event per difference.
 8. **Reader scans that the bound test shows are fixed where they are.** `status`'s three whole-slice scans per
    row become one lookup in the issue's own index. The live view makes scans cheaper; it does not excuse them.
 
@@ -111,7 +111,7 @@ One PR, a commit each, every commit green.
 3. **The live view and the read-only commands.** `Scope::Live`, the guards, the fact list; the five commands
    enter it; `status`'s lookup; the three hog callers and serve's three one-issue reads. Tests: parity and
    the bound on a 120,000-event log (the issue's second AC line).
-4. **Drive's scan, compared.** `view::compare` in `pass()`, `view-disagree`, `drover waiting --compare`, a
+4. **Drive's scan, compared.** `view::compare` in `pass()`, `view-disagree`, drover waiting --compare, a
    `remove-by:` date two weeks after the PR opens.
 
 Then its own issue, once a week shows no `view-disagree`: **the cut-over.** A pass enters the live view at its

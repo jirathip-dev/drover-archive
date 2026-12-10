@@ -8,7 +8,7 @@
 | `GET /desk` | 404 | the new shell page: the layout and the schemes inlined, blocks' bundle as its script (slice 6) |
 | `GET /` | today's page | today's page until slice 13, then `302 Location: /desk` with the query kept (`no-store`); a query with `scene` goes to `/play` |
 | `GET /a/<ver>/blocks.js`, `blocks.css`, `import.js`, `scan.js` | | `blocks::web`'s four files, immutable like `board.js` (slice 6) |
-| `GET /a/<ver>/device.js` | | `web/dist/device.js` (slice 6) |
+| `GET /a/<ver>/device.js` | | web/dist/device.js (slice 6) |
 | `GET /stream`, `POST /stream/<sid>` | | the device stream, exactly as `screen-hub/shapes.md` has it (slice 2) |
 | `GET /screens/<x>`, `GET /screens/<x>/stream`, `POST /action` | as now | as now; /play keeps its per-screen streams |
 | `GET /api/v1/…`, `/api/v1/lifeboat`, `/pair/…`, `/push/…`, `/live`, `/thread/…`, `/shot/…`, `/design/…`, `/themes/…`, `POST /` | as now | as now |

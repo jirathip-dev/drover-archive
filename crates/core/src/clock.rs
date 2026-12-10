@@ -15,6 +15,13 @@ pub fn nanos() -> u128 {
     since_epoch().as_nanos()
 }
 
+pub(crate) fn now_ms() -> u64 {
+    crate::sim::now().map_or_else(
+        || u64::try_from(nanos() / 1_000_000).unwrap_or(u64::MAX),
+        |s| s.saturating_mul(1000),
+    )
+}
+
 fn since_epoch() -> Duration {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default()
 }

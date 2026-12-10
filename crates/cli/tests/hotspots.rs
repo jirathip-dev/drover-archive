@@ -158,7 +158,7 @@ fn gh(open: &str) -> Fake {
 
 const CHECK: &str = "sh -c cd \"$0\" && /opt/drover/bin/drover hotspots ";
 const HOT: &str = "Hot files in sendmeter: 5 or more of 5 merged PRs\n| `a.rs` | 5 | 2 | 2 |\n";
-const OFF: &str = "\n[job.lesson]\nevery = \"off\"\n[job.triage]\nevery = \"off\"\n[job.deps]\nevery = \"off\"\n[job.advisory]\nevery = \"off\"\n[job.flaky]\nevery = \"off\"\n[job.nightly]\nevery = \"off\"\n[job.gatekeeper]\nevery = \"off\"\n";
+const OFF: &str = "\n[job.lesson]\nevery = \"off\"\n[job.triage]\nevery = \"off\"\n[job.deps]\nevery = \"off\"\n[job.advisory]\nevery = \"off\"\n[job.flaky]\nevery = \"off\"\n[job.nightly]\nevery = \"off\"\n[job.gatekeeper]\nevery = \"off\"\n[job.cleanup]\nevery = \"off\"\n";
 
 fn job_fixture(name: &str) -> drover::Ctx {
     let c = ctx(&tmpdir(name), &format!("{CONFIG}{SECOND}{OFF}"));
