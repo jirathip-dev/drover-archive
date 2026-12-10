@@ -459,3 +459,16 @@ fn a_slot_still_failing_after_its_repair_is_an_alert_naming_the_slot_the_repo_an
     }
     assert_eq!(runs::get(&w.c, id).unwrap().unwrap().state, "queued");
 }
+
+#[test]
+fn a_pipeline_step_trusts_its_own_checkout_root_for_mise_keeping_the_envs_value() {
+    let w = world("sl-mise");
+    let fake = Fake::default();
+    let mut r = Host::new(&fake);
+    r.env = crate::mise::kept_mise();
+    commit_on(&w, "staging", &[("step.sh", crate::mise::SAY_MISE)]);
+    pipeline(&w, "build", BUILD);
+    let (id, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    crate::mise::mise_trusts_its_checkout(&log(&w, id, 0));
+}

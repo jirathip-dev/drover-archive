@@ -167,6 +167,11 @@ all run away takes no slot: a checkout of its own, made and removed by the run; 
 `RUSTC_WRAPPER` empty, from its sources alone. Housekeeping deletes an idle slot made over
 `pipeline_cache_max_age_days` (14) ago, and the old per-pipeline keys and build-folder slots (no `co/`).
 
+#2713: drover trusts its own checkouts for mise. Every part the main host runs (a check's, a pipeline step's, a
+`forge run`'s) gets `MISE_TRUSTED_CONFIG_PATHS` set to its checkout's parent (the slot folder, or the state root a
+checkout of its own sits in), ahead of any value the env already had; the user's mise config is never changed. A red
+part whose log carries mise's refusal (`... is not trusted`) is an infra try, never red and never a fix round.
+
 ### Secrets
 
 The sign step gets them as step secrets; the owner enters each with `drover secret request` (a masked card). They

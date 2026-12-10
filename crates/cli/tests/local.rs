@@ -15,6 +15,8 @@ mod forge_run;
 mod hook;
 #[path = "local/mirror.rs"]
 mod mirror;
+#[path = "local/mise.rs"]
+mod mise;
 #[path = "local/pipelines.rs"]
 mod pipelines;
 #[path = "local/premerge.rs"]

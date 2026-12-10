@@ -31,6 +31,7 @@ pub(super) struct Host<'a> {
     during: Mutex<Option<Box<dyn FnOnce() + Send + 'a>>>,
     fail_add: Mutex<u32>,
     runners: Option<PathBuf>,
+    pub(super) env: Vec<(String, String)>,
 }
 
 thread_local!(static NOW: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
@@ -48,6 +49,7 @@ impl<'a> Host<'a> {
             during: Mutex::default(),
             fail_add: Mutex::default(),
             runners: None,
+            env: vec![],
         }
     }
     fn rerun_during(&self, c: &'a drover::Ctx, two: &'a Host<'_>, head: String) {
@@ -107,7 +109,7 @@ impl Runner for Host<'_> {
                 ..Out::default()
             });
         }
-        real(prog, &[], args, input)
+        real(prog, &self.env, args, input)
     }
     fn run_until(
         &self,
@@ -1158,7 +1160,7 @@ fn killed_try(w: &World, r: &Host, head: &str, said: &str) {
     );
 }
 
-fn held_never_red(w: &World, r: &Host, head: &str) {
+pub(super) fn held_never_red(w: &World, r: &Host, head: &str) {
     let run = runs::at(&w.c, "sendmeter", CHECK, head).unwrap().unwrap();
     assert_eq!(run.state, "held");
     assert_eq!(events(w, "checks-down").len(), 1);

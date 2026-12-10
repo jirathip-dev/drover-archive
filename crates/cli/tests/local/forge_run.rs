@@ -156,3 +156,18 @@ fn a_forge_run_in_a_warm_slot_runs_its_argv_at_the_requested_sha_and_its_log_nam
     );
     assert!(!slot.contains("from  at"), "no empty name: {slot}");
 }
+
+#[test]
+fn a_forge_run_trusts_its_own_checkout_root_for_mise_keeping_the_envs_value() {
+    let w = world("forge-run-mise", "");
+    let fake = Fake::default();
+    let mut r = Host::new(&fake);
+    r.env = super::mise::kept_mise();
+    opened(&w, &r, ("true", 0));
+    let head = commit(&w, "a note", &[("note.txt", "one\n")]);
+    let say = super::mise::SAY_MISE;
+    let (code, out) = run(&w.c, &r, &["forge", "run", "sendmeter", &head, "--", "sh", "-c", say]);
+    let log = log_of(&out);
+    assert_eq!(code, 0, "{out}\n{log}");
+    super::mise::mise_trusts_its_checkout(&log);
+}
