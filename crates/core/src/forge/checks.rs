@@ -147,6 +147,8 @@ pub fn rollup(ctx: &Ctx, fleet: &str, sha: &str) -> Result<Vec<Value>> {
     let mut top = of_run(ctx, &run)?.rollup();
     if let Some(why) = steps.iter().find_map(slot_wait) {
         top.put("waits", json!(why));
+    } else if run.state == "held" {
+        top.put("waits", json!(format!("check held: {}", run.why)));
     }
     let mut all = vec![top];
     for s in steps.iter().filter(|s| s.name != NAME) {

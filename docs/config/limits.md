@@ -9,7 +9,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | --- | --- | --- |
 | `stall_minutes` | `30` | a working lane with no event this long is stalled |
 | `silent_minutes` | `10` | an ACP lane's open turn with no session event this long is cancelled and nudged |
-| `ci_start_minutes` | `10` | a PR head with no checks this long after its push alerts `ci-missing` |
+| `ci_start_minutes` | `10` | a PR head with no checks this long after its push alerts `ci-missing`; a check run held this long alerts `check-held`, or is queued again when a load-scaled kill held it |
 | `ci_stuck_minutes` | `30` | a ready PR's check still pending this long after its run completed is re-run once, then alerts `ci-stuck` |
 | `ci_flaky_retries` | `1` | re-runs of a failed check's jobs a head gets before its red counts, `ci-rerun` why failed (0 = off; a fleet may set its own) |
 | `min_cpu_idle` | `15.0` | spawn refuses HOST_BUSY under this percent of the CPUs idle, averaged over `cpu_window_minutes` with drover's own drive, kick, housekeep and serve counted idle; `[hosts.<n>]` may set its own |
@@ -60,7 +60,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `reap_keychain_readers` | `false` | kill those stuck Keychain readers too |
 | `respawn_max` | `3` | failed starts of an issue's role in the window before drive repairs its worktree and brief (RESPAWN_LOOP) |
 | `respawn_window_minutes` | `60` | the window `respawn_max` counts failed starts in |
-| `check_infra_tries` | `3` | a check or pipeline run's infrastructure errors (its checkout gone or not its tree, no heavy slot, a first timeout, a gate killed at its budget) before it is held and `checks-down` sent; a held run is queued again on a new drover build, `forge rerun` or after `start_hold_hours` |
+| `check_infra_tries` | `3` | a check or pipeline run's infrastructure errors (its checkout gone or not its tree, no heavy slot, a first timeout, a gate killed at its budget) before it is held and `checks-down` sent; a held run is queued again on a new drover build, `forge rerun`, after `start_hold_hours`, or after `ci_start_minutes` when a load-scaled kill held it |
 | `result_max_age_days` | `14` | a check part's passed result is reused on the same tree for this many days; an older one is deleted and the part runs again |
 | `sweep_hours` | `24` | the `cleanup` job asks for a sweep of the integration head's daily gates when the head moved and this long passed since the last sweep was asked |
 | `runners_wait_minutes` | `5` | a part sent through runners (`check_on`, a step's `on`) waits this long for a build machine's slot before the main host runs it; the wait is off its budget |

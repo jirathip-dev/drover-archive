@@ -565,12 +565,12 @@ pub fn holder(why: &str) -> Option<&str> {
     head.rsplit_once("(pid ").map(|p| p.1)
 }
 
-/// `fleet`'s held runs let go: each built by another drover than this one, held `hold_secs`, or held on a runners lock whose holder is gone; queued again with fresh tries. Each with why.
+/// `fleet`'s held runs let go: each built by another drover than this one, held `hold_secs`, held `kill_secs` on a gate killed at its load-scaled budget, or held on a runners lock whose holder is gone; queued again with fresh tries. Each with why.
 pub fn release(
     ctx: &Ctx,
     r: &dyn crate::runner::Runner,
     fleet: &str,
-    hold_secs: u64,
+    (hold_secs, kill_secs): (u64, u64),
 ) -> Result<Vec<(Run, &'static str)>> {
     let mut out = vec![];
     for run in in_state(ctx, fleet, "held")? {
@@ -582,6 +582,8 @@ pub fn release(
             "a new drover build"
         } else if held >= hold_secs {
             "the hold is start_hold_hours old"
+        } else if held >= kill_secs && run.why.contains(" killed at ") {
+            "a load kill held ci_start_minutes"
         } else if holder(&run.why).is_some_and(|p| !crate::drive::alive(r, p, held)) {
             "its runners lock holder is gone"
         } else {
