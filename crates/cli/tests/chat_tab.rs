@@ -1,5 +1,6 @@
+#[path = "chat_acp/mod.rs"]
 mod chat_acp;
-mod common;
+use crate::common;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use chat_acp::{shows_working, starts_t1, typed, Typing};
 use common::*;

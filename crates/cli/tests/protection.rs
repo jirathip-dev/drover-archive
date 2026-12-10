@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::*;
 
 const MAIN: &str = "gh api repos/jirathip-dev/sendmeter/branches/main/protection";

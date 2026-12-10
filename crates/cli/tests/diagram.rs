@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::*;
 use drover::config::{Limits, LIMIT_DOCS};
 use drover::events::{append, fold, Event, STATES};

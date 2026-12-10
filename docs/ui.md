@@ -41,7 +41,7 @@ Other lengths are sums of tokens (`calc(var(--hit) + var(--s2))`); radii, border
 
 ## Gates
 
-1. **Style lint** — `cargo test --test ui_tokens`: a sizing property (`font-size`, `font`,
+1. **Style lint** — `cargo test --test ui_webkit ui_tokens::`: a sizing property (`font-size`, `font`,
    `height`, `min-height`, `line-height`, `margin*`, `padding*`, `gap`, `top/left/right/bottom`,
    `inset`) with a px value outside the token block, a font size that is not a `--fs` token, a control
    `height` that is not `--ctl`, or an inline `style=` with px in the rendered page fails (`file:line value`).
@@ -65,7 +65,7 @@ Other lengths are sums of tokens (`calc(var(--hit) + var(--s2))`); radii, border
 
 Run both locally:
 ```sh
-cargo test --test ui_tokens
+cargo test --test ui_webkit ui_tokens::
 cargo build --release && DROVER_HOME=demo FLEET_CONFIG=demo/fleet.toml FLEET_STATE=demo/events.jsonl \
   ./target/release/drover serve --export site --demo && scripts/ui-audit.sh site ui-390
 ```

@@ -1,6 +1,6 @@
 #[path = "triage/bundle.rs"]
 mod bundle;
-mod common;
+use crate::common;
 use common::*;
 use drover::events::{append, fold, read, Event};
 use serde_json::{json, Value};

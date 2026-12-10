@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::*;
 use drover::runner::Out;
 use std::io::{ErrorKind, Read, Write};

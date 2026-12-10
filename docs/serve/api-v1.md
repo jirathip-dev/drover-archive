@@ -55,7 +55,7 @@ The types are defined once, in `crates/server/src/api.rs` beside the board's (#3
 drover's screens and its other clients is `crates/cli/tests/api_v1_contract.rs`: a fixture per route in
 `crates/cli/tests/golden/api_v1/` (the route, its Rust type, the type's schema generated from its default, and a recorded
 response). A response whose shape (keys, each value's JSON type) or a type whose schema
-changes fails CI until the fixtures are updated in the same PR (`BLESS=1 cargo test --test api_v1_contract`).
+changes fails CI until the fixtures are updated in the same PR (`BLESS=1 cargo test --test serve_web api_v1_contract::`).
 
 `web/` is the page (#927), TypeScript with no framework: `npm run check` (`tsc --strict --noEmit`) and `npm run
 build` (esbuild: `dist/board.js` and `dist/board.css`; the themes stay in `assets/packs/` and `assets/terminal/`). The

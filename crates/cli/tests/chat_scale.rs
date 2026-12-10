@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::*;
 use drover::orchestrator::SCANS;
 use drover::serve::Server;

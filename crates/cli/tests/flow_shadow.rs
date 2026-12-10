@@ -2,7 +2,7 @@
 mod cards_on;
 #[path = "flow_shadow/ci_on.rs"]
 mod ci_on;
-mod common;
+use crate::common;
 #[path = "flow_shadow/design_on.rs"]
 mod design_on;
 #[path = "flow_shadow/flow_on.rs"]

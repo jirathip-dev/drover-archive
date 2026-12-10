@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 #[test]
 fn a_time_bound_fails_only_on_a_ci_host() {

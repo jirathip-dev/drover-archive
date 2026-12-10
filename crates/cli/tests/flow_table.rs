@@ -144,7 +144,7 @@ fn docs_flow_md_is_the_table() {
     let on_disk = std::fs::read_to_string(path).unwrap_or_default();
     assert!(
         on_disk == doc,
-        "docs/flow.md is stale: `just gen` (BLESS=1 cargo test -p drover --test flow_table)"
+        "docs/flow.md is stale: `just gen` (BLESS=1 cargo test -p drover --test drive flow_table::)"
     );
     assert!(doc.contains("| `pushed` |"));
 }

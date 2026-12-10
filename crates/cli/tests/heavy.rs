@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::heavy::*;
 use serde_json::Value;
 use std::os::unix::process::CommandExt;

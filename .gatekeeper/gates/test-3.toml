@@ -1,4 +1,4 @@
-about = "the affected crates' debug suite (every crate on a push), shard 3 of 4 by scripts/test-shards.sh (#1162, #1548), each test within the [tests] budget with its own slow list (#1763), and no fleet-test-* temp dir left behind, pass or fail (#535); a quiet host's: CI runs it"
+about = "the affected crates' debug suite (every crate on a push), shard 3 of 4 by nextest --partition (#2707), each test within the [tests] budget with its own slow list (#1763), and no fleet-test-* temp dir left behind, pass or fail (#535); a quiet host's: CI runs it"
 fix = "fix the failing or slow test the log names; a test left over budget is a [tests] soak file's or made faster"
 budget_secs = 900
 leg = "test-3"
@@ -8,10 +8,8 @@ projects = ["**"]
 run = '''
 set -u
 export CARGO_PROFILE_DEV_DEBUG=line-tables-only
-targets=$(scripts/test-shards.sh 3 {projects}) || exit 2
-if [ -z "$targets" ]; then mkdir -p target/nextest/ci; echo '<testsuites tests="0"/>' > target/nextest/ci/junit.xml; echo "no test target of {projects} in shard 3"; exit 0; fi
 status=0
-{tool:cargo-nextest} nextest run --locked --no-fail-fast --profile ci {cargo-packages} $targets {only} || status=$?
+{tool:cargo-nextest} nextest run --locked --no-fail-fast --no-tests=pass --profile ci {cargo-packages} --partition hash:1/4 {only} || status=$?
 left=$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'fleet-test-*')
 if [ -n "$left" ]; then echo "test temp dirs left behind:"; echo "$left"; exit 1; fi
 exit "$status"

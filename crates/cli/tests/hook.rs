@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 #[path = "hook/design.rs"]
 mod design;
 #[path = "hook/gate.rs"]

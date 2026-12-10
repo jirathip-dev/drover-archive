@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::{tmpdir, CONFIG};
 use serde_json::json;
 use std::io::Write;

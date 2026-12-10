@@ -1,6 +1,6 @@
 #[path = "ci_stuck/cancelled.rs"]
 mod cancelled;
-mod common;
+use crate::common;
 use common::*;
 use drover::events::{append, fold, read, Event};
 use serde_json::json;

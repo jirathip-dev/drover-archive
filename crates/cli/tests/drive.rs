@@ -2,7 +2,7 @@
 mod board_drive;
 #[path = "drive/ci_flaky.rs"]
 mod ci_flaky;
-mod common;
+use crate::common;
 #[path = "drive/done_lanes.rs"]
 mod done_lanes;
 #[path = "drive/lane_live.rs"]

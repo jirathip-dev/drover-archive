@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 #[path = "drive_kicks/killed_rev.rs"]
 mod killed_rev;
 #[path = "drive_kicks/start_slots.rs"]

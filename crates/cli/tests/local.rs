@@ -2,7 +2,7 @@
 mod briefs;
 #[path = "local/checks.rs"]
 mod checks;
-mod common;
+use crate::common;
 #[path = "local/dogfood.rs"]
 mod dogfood;
 #[path = "local/fast.rs"]
