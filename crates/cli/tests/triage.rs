@@ -1,7 +1,18 @@
+#[path = "triage/bundle.rs"]
+mod bundle;
 mod common;
 use common::*;
 use drover::events::{append, fold, read, Event};
 use serde_json::{json, Value};
+
+static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+    let guard = ENV.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    without_lane_env();
+    std::env::remove_var("DROVER_LANE");
+    guard
+}
 
 const REPO: &str = "-R jirathip-dev/sendmeter";
 const LANE: &str = "sendmeter:90:triage";
@@ -60,6 +71,7 @@ fn fake() -> Fake {
 
 #[test]
 fn a_triage_lane_closes_done_and_queued_skips_live_work_flags_orphans_and_reports_each_undo() {
+    let _env = env_lock();
     set_env("DROVER_LANE", LANE);
     let c = ctx(&tmpdir("triage-run"), CONFIG);
     let sh = FakeShed::attached(&c);
@@ -192,6 +204,7 @@ fn a_triage_lane_closes_done_and_queued_skips_live_work_flags_orphans_and_report
 
 #[test]
 fn the_docs_pass_files_one_docs_issue_with_each_finding_and_none_when_clean() {
+    let _env = env_lock();
     set_env("DROVER_LANE", LANE);
     let c = ctx(&tmpdir("triage-docs"), CONFIG);
     let root = c.worktrees.join("repo");
@@ -260,6 +273,7 @@ fn hook(lane: &str, cmd: &str) -> String {
 
 #[test]
 fn a_triage_lane_changes_issues_only_through_its_verbs_and_never_code() {
+    let _env = env_lock();
     let acts = [
         "drover triage close tangelo 5 --why done --evidence abc1234",
         "drover triage fold tangelo 7 --spec spec.md",
@@ -269,6 +283,7 @@ fn a_triage_lane_changes_issues_only_through_its_verbs_and_never_code() {
         "drover triage dedupe tangelo --line src/a.rs:3 --dup src/a.rs:4",
         "drover triage age tangelo",
         "drover triage promote tangelo --line src/a.rs:3",
+        "drover triage bundle tangelo 5 6 --title w --spec spec.md",
     ];
     for cmd in acts {
         assert_eq!(hook("tangelo:90:triage", cmd), "", "{cmd}");
@@ -278,6 +293,11 @@ fn a_triage_lane_changes_issues_only_through_its_verbs_and_never_code() {
     }
     let gather = hook("tangelo:90:triage", "drover triage gather tangelo");
     assert!(gather.contains("REFUSED ORCHESTRATOR_ONLY"), "{gather}");
+    let force = hook(
+        "tangelo:90:triage",
+        "drover triage bundle tangelo 5 6 7 8 9 10 11 --title w --spec s.md --force",
+    );
+    assert!(force.contains("REFUSED OWNER_ONLY"), "{force}");
     for (cmd, why) in [
         ("gh issue close 5 -R o/tangelo", "REFUSED TRIAGE_VERBS"),
         ("gh issue edit 7 -R o/tangelo --body x", "REFUSED TRIAGE_VERBS"),
@@ -335,6 +355,7 @@ mod dup {
 
     #[test]
     fn every_bad_dup_ref_or_lane_is_refused_and_closes_nothing() {
+        let _env = env_lock();
         let (c, r) = queued("done-dup-refused");
 
         for (dup, code_, why) in [
@@ -371,6 +392,7 @@ mod dup {
 
     #[test]
     fn an_impl_lane_closes_its_already_fixed_issue_with_one_comment() {
+        let _env = env_lock();
         let (c, r) = queued("done-dup-closes");
         let (code, out) = done(&c, &r, "12", "the failing test passes on staging", "#5");
         assert_eq!(code, 0, "{out}");
@@ -402,4 +424,47 @@ mod dup {
         let (code, out) = done(&c, &r, "12", "fixed on staging", "abc1234");
         assert_eq!(code, 0, "a sha on integration is evidence too: {out}");
     }
+}
+
+#[test]
+fn a_triage_lane_bundles_only_with_auto_bundle_on() {
+    let _env = env_lock();
+    set_env("DROVER_LANE", LANE);
+    let c = ctx(&tmpdir("triage-bundle"), CONFIG);
+    let _sh = FakeShed::attached(&c);
+    let open = |t: &str| json!({"title": t, "body": "", "labels": [], "state": "OPEN"}).to_string();
+    let r = fake()
+        .reply("gh issue view 30 ", &open("Thirty"))
+        .reply("gh issue view 31 ", &open("Thirty-one"));
+    let spec = c.worktrees.join("wave.md");
+    std::fs::create_dir_all(&c.worktrees).unwrap();
+    std::fs::write(&spec, "Both at once.\n").unwrap();
+    let a = [
+        "triage",
+        "bundle",
+        "sendmeter",
+        "30",
+        "31",
+        "--title",
+        "Wave",
+        "--spec",
+        spec.to_str().unwrap(),
+    ];
+    let (exit, out) = run(&c, &r, &a);
+    assert!(
+        exit == 3 && out.contains("REFUSED TRIAGE_VERBS") && out.contains("auto_bundle"),
+        "{exit} {out}"
+    );
+    assert!(!r.called("gh issue create"));
+    let on = std::fs::read_to_string(&c.config).unwrap().replacen(
+        "integration = \"staging\"",
+        "integration = \"staging\"\nauto_bundle = true",
+        1,
+    );
+    std::fs::write(&c.config, on).unwrap();
+    let (exit, out) = run(&c, &r, &a);
+    assert_eq!(exit, 0, "{out}");
+    let events = read(&c.state).unwrap();
+    let e = events.iter().rfind(|e| e.kind == "triage-bundle").expect("logged");
+    assert_eq!((e.issue, e.str("lane")), (Some(90), Some(LANE)));
 }

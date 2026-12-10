@@ -3,6 +3,8 @@
     "fleet": "sendmeter",
     "issue": 12,
     "pending": null,
+    "pr": null,
+    "sheet": null,
     "verdicts": [],
     "why": null
   },
@@ -11,6 +13,8 @@
     "fleet": "string",
     "issue": "number",
     "pending": "null",
+    "pr": "null",
+    "sheet": "null",
     "verdicts": [],
     "why": "null"
   },

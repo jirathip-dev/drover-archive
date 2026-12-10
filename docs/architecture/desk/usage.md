@@ -5,7 +5,7 @@ work that does not exist yet, it is marked with its blocks issue (`blocks.md`: K
 
 ## The layout: one file says what /desk is (slice 6)
 
-`assets/desk/layout.json`, embedded in the binary, checked by `blocks::layout::check` against drover's contract in a
+assets/desk/layout.json, embedded in the binary, checked by `blocks::layout::check` against drover's contract in a
 test, and inlined into the shell page. The sidebar is a screen like any other; a node's `id` is its name in the hash.
 
 ```jsonc
@@ -51,14 +51,14 @@ The shell page (`GET /desk`) is built where today's is, in the page shell. Its s
 </script>
 ```
 
-`web/src/device.ts` is the pairing, push and service-worker code moved out of `main.ts`, which imports it back:
+web/src/device.ts is the pairing, push and service-worker code moved out of `main.ts`, which imports it back:
 /play behaves the same and `main.ts` gets shorter. In a static export the same page passes `sources: { drover:
 local({ screen: path => fetch(file(path)).then(r => r.json()), act: () => ({ toast: { title: "demo" } }) }) }`
 instead of `url`, so the demo and the verify recipe need no server.
 
 ## A view: one file, added to no list (slices 3 to 12)
 
-`crates/server/src/serve/screens/desk/views/activity.rs`. The registry `views.rs` beside the folder is written by
+crates/server/src/serve/screens/desk/views/activity.rs. The registry `views.rs` beside the folder is written by
 `just gen`; nobody edits it.
 
 ```rust
@@ -145,7 +145,7 @@ out when Backlog and Activity take over those two ids in the layout.
 
 ## A test: one log, both encodings, the real server (every view's slice)
 
-`crates/cli/tests/desk_activity.rs`, with its own line in a new `scripts/test-shards.d/` file.
+crates/cli/tests/desk_activity.rs, with its own line in a new `scripts/test-shards.d/` file.
 
 ```rust
 #[test]

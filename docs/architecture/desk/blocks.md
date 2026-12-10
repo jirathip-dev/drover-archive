@@ -45,7 +45,7 @@ issue once K1 is in.
 ## The pin
 
 Slice 6 moves drover's pin to the blocks commit that has K1. Before it moves, the lane reads the
-"For apps" notes of the releases in between, as `docs/consume.md` of blocks says. The pin stays one Cargo commit;
+"For apps" notes of the releases in between, as docs/consume.md of blocks says. The pin stays one Cargo commit;
 there is no npm package and so no second pin to keep in step.
 
 ## What /desk does not take from blocks

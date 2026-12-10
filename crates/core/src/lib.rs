@@ -16,6 +16,7 @@ pub mod backup;
 pub mod baseline;
 pub mod batch;
 pub mod breaker;
+pub mod bundle;
 pub mod callers;
 pub mod card;
 pub mod check;

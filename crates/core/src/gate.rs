@@ -1362,7 +1362,13 @@ fn merged(
         bail!("{reason}; issue #{issue} left open");
     }
     let mut missing = vec![];
-    for (n, moot) in named(body).into_iter().filter(|x| x.0 != issue) {
+    let mut also = named(body);
+    for n in crate::bundle::kept_open(&working(&ctx.state)?, fleet, issue) {
+        if !also.iter().any(|x| x.0 == n) {
+            also.push((n, false));
+        }
+    }
+    for (n, moot) in also.into_iter().filter(|x| x.0 != issue) {
         if let Some(w) = crate::triage::busy(ctx, cfg, r, (fleet, n)).unwrap_or(Some("could not be checked")) {
             writeln!(out, "skipped #{n}: it {w}")?;
             continue;

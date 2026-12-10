@@ -41,6 +41,30 @@ enum Verb {
         #[arg(long)]
         spec: std::path::PathBuf,
     },
+    #[command(
+        about = "Combine 2–6 related open issues into one wave issue: it takes their earliest queue place, marks, blockers and epic; they close as superseded (or with `--keep-open`, when it merges)"
+    )]
+    Bundle {
+        fleet: String,
+        #[arg(required = true, num_args = 2..)]
+        issues: Vec<u64>,
+        #[arg(long)]
+        title: String,
+        #[arg(help = "A file with the wave's spec; each bundled issue's title and body are appended under it")]
+        #[arg(long)]
+        spec: std::path::PathBuf,
+        #[arg(
+            help = "Leave the issues open, closing them when the wave merges (default: close them as superseded now)"
+        )]
+        #[arg(long, conflicts_with = "supersede")]
+        keep_open: bool,
+        #[arg(help = "Close the issues as superseded by the wave now (the default)")]
+        #[arg(long)]
+        supersede: bool,
+        #[arg(help = "The owner's or an orchestrator's: past 6 issues, or mixed playbook marks")]
+        #[arg(long)]
+        force: bool,
+    },
     #[command(about = "Add labels to an issue: `stale?` for one triage can't decide, or the fleet's own")]
     Label {
         fleet: String,
@@ -111,6 +135,25 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
             evidence,
         } => close(ctx, cfg, r, out, (&fleet, issue), (&why, &evidence))?,
         Verb::Fold { fleet, issue, spec } => fold_spec(ctx, cfg, r, out, (&fleet, issue), &spec)?,
+        Verb::Bundle {
+            fleet,
+            issues,
+            title,
+            spec,
+            keep_open,
+            supersede: _,
+            force,
+        } => {
+            let a = crate::bundle::Ask {
+                fleet: &fleet,
+                issues: &issues,
+                title: &title,
+                spec: &spec,
+                keep_open,
+                force,
+            };
+            crate::bundle::bundle(ctx, cfg, r, out, &a)?;
+        }
         Verb::Label { fleet, issue, labels } => label(ctx, cfg, r, out, (&fleet, issue), &labels)?,
         Verb::Docs { fleet, findings, root } => docs(ctx, cfg, r, out, &fleet, (&findings, &root))?,
         Verb::Tick {

@@ -36,6 +36,10 @@ brief names where you sit and the fleet your asks go on; this skill names the ow
   PASS must show it failing on the base and passing at the head (`NO_REPRO` otherwise).
 - #417: a fleet with a `verify` role needs the repo's `.drover/verify.md`: file one recipe issue per repo whose body
   is `roles/verify-recipe.md`'s brief, and queue it. Until it merges, verify logs `verify-no-recipe` and passes on.
+- #2715: when rescoping or clearing a backlog of small coupled issues (crate bumps, coupled flags, cleanups, one
+  serial group's tweaks), bundle 2 to 6 of them into one wave issue yourself:
+  `drover triage bundle <fleet> <n> <n>… --title <title> --spec <file> [--keep-open]`. It pays one impl, review, CI
+  and merge instead of N; the wave's `src/ net` budget stays a guide, not a gate. Relay its undo line to the owner.
 - When the owner says "correct", run `drover job <fleet> lesson`: it files this week's lessons issue and spawns
   its `lesson` lane, which turns the fleet's repeated mistakes into checks (only orchestrators and the owner may).
 - #2324: an issue's state, told to the owner, comes from `drover waiting` (or `drover status`): quote its line's

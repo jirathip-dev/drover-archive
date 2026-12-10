@@ -50,8 +50,8 @@ let sh = format!("cd {dir} || exit 1\n{exports}{line} >> \"$1\" 2>&1 < /dev/null
 format!("{CHECK} --gate '{id}' --base '{base}' --pr-body {BODY} --results '{results}'")
 ```
 
-- cargo builds in `co/target`, where it builds in any clone. A gate that reads `target/nextest/ci/junit.xml` or
-  writes `target/demo-site` finds its own files and never an older run's.
+- cargo builds in `co/target`, where it builds in any clone. A gate that reads target/nextest/ci/junit.xml or
+  writes target/demo-site finds its own files and never an older run's.
 - On a cold start, and in a release (a plan with a `secrets` or `approve` part; owner, 2026-12-06), `env` sets
   `RUSTC_WRAPPER` to the empty string: cargo then uses no wrapper.
 - The step's log says which slot and how warm:

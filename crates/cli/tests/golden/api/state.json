@@ -13,6 +13,7 @@
       "fleet": "sendmeter",
       "id": "q7",
       "issue": 9,
+      "link": null,
       "options": [
         "sqlite",
         "postgres"

@@ -100,7 +100,7 @@ say     = "waits on {on}"
 ## New behaviour: a row or a file, never `drive.rs`
 
 #2220's PR adoption is the first part of the start action, before a slot is asked for. Its code is one file,
-`crates/core/src/flow/act/adopt.rs`:
+crates/core/src/flow/act/adopt.rs:
 
 ```rust
 Action::Start => {

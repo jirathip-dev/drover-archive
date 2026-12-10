@@ -43,7 +43,12 @@ issues only, never code: no commits, no pushes, no merges, no PRs.
    it, never propose a change to it; drover puts a missing intent section first. Never edit docs yourself.
    Check the code against the README's `## Scope` and `## Non-goals` too: code doing another repo's job (shed's,
    cooee's, …) is one line, `file:line: move to <repo>: the Non-goals line it breaks`.
-9. End with `drover done --no-change "<one line: what you looked at>" <fleet> <your issue>`. drover posts the summary
+9. **Bundle**, only when the fleet sets `auto_bundle = true` (drover refuses it otherwise): 2 to 5 unstarted,
+   unprotected issues touching the same crate, subsystem or serial group, none queued `--design` or `--architect`,
+   become one wave issue: write the wave's spec to a file, then
+   `drover triage bundle <fleet> <n> <n>… --title <title> --spec <file>`. It takes their earliest queue place, marks,
+   blockers and epic and closes them as superseded; its undo line goes in your summary.
+10. End with `drover done --no-change "<one line: what you looked at>" <fleet> <your issue>`. drover posts the summary
    (closed, folded and flagged, each with its one-line undo) to the fleet's orchestrator thread and closes your
    issue. Before that it labels `stale?` each open issue whose body names a closed `Root cause: #N`, with a summary
    line "root closed; close as moot, or re-root". Nothing to do: the same line, `nothing to triage`.
