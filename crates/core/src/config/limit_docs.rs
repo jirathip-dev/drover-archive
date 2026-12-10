@@ -211,6 +211,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "the `cleanup` job asks for a sweep of the integration head's daily gates when the head moved and this long passed since the last sweep was asked",
     ),
     (
+        "sweep_red_max",
+        "red sweeps one open cleanup issue may stay open through before every other queued issue's first start is held `SWEEP_RED` and one alert sent; the hold ends when it merges or closes (0: never held)",
+    ),
+    (
         "runners_wait_minutes",
         "a part sent through runners (`check_on`, a step's `on`) waits this long for a build machine's slot before the main host runs it; the wait is off its budget",
     ),

@@ -18,6 +18,7 @@ soft = [
     "SHED_VERSION",
     "SPAWN_BACKOFF",
     "SPAWN_PENDING",
+    "SWEEP_RED",
 ]
 # skip: the same step is done or in flight already: nothing to log
 skip = ["ALREADY_DONE", "IN_FLIGHT"]

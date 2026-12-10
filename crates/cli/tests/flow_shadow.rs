@@ -323,7 +323,7 @@ fn every_code_file_is_a_known_code_once() {
     );
 }
 
-const SOFT: [&str; 17] = [
+const SOFT: [&str; 18] = [
     "CAP",
     "HOST_BUSY",
     "HOST_FULL",
@@ -341,6 +341,7 @@ const SOFT: [&str; 17] = [
     "SHED_VERSION",
     "SPAWN_BACKOFF",
     "SPAWN_PENDING",
+    "SWEEP_RED",
 ];
 
 #[test]

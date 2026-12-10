@@ -606,7 +606,9 @@ pub fn hashes(ns: &[u64]) -> String {
 pub fn startable(events: &[Event], fleet: &str) -> Vec<String> {
     let st = fold(events);
     let held = |n: u64| {
-        crate::respawn::held(events, fleet, n).is_some() || crate::overlap::held(events, &st, fleet, n).is_some()
+        crate::respawn::held(events, fleet, n).is_some()
+            || crate::overlap::held(events, &st, fleet, n).is_some()
+            || crate::sweep::holds(events, &st, fleet, n).is_some()
     };
     let free = |i: &Item| {
         state(&st, fleet, i.issue) == "queued" && i.blockers.is_empty() && i.ext.is_empty() && !held(i.issue)
@@ -615,9 +617,24 @@ pub fn startable(events: &[Event], fleet: &str) -> Vec<String> {
     q.into_iter().filter(free).map(|i| i.issue.to_string()).collect()
 }
 
+/// The queued issues of `fleet` a `SWEEP_RED` hold keeps from their first start, in queue order.
+pub fn sweep_held(events: &[Event], fleet: &str) -> Vec<u64> {
+    let st = fold(events);
+    let held = |n: &u64| state(&st, fleet, *n) == "queued" && crate::sweep::holds(events, &st, fleet, *n).is_some();
+    view(events, &st, fleet)
+        .into_iter()
+        .map(|i| i.issue)
+        .filter(held)
+        .collect()
+}
+
 fn quiet(events: &[Event], st: &States, fleet: &str, (n, ctx): (u64, &crate::Ctx)) -> Option<(String, String)> {
     if let Some(h) = crate::respawn::held(events, fleet, n) {
         return Some(("failed start".into(), crate::respawn::line(&ctx.limits(), ctx.now, h)));
+    }
+    if let Some(h) = crate::sweep::holds(events, st, fleet, n) {
+        let say = crate::promise::Say::SweepRed(crate::sweep::hold_line(h)).line();
+        return Some(("skip SWEEP_RED".into(), say));
     }
     let h = crate::overlap::held(events, st, fleet, n)?;
     Some(("skip OVERLAP_HELD".into(), crate::overlap::line(h)))
@@ -634,10 +651,10 @@ pub fn skipped(
 ) -> Option<(String, String)> {
     let f = cfg.and_then(|c| c.fleet.get(fleet));
     let s = |e: &&Event| e.kind == "driven" && e.fleet == fleet && e.issue == Some(n) && e.str("step") == Some("start");
-    let is = st.get(&(fleet.to_string(), n)).filter(|s| s.state == "queued")?;
-    if let Some(q) = quiet(events, st, fleet, (n, ctx)) {
+    if let Some(q) = quiet(events, st, fleet, (n, ctx)).filter(|_| state(st, fleet, n) == "queued") {
         return Some(q);
     }
+    let is = st.get(&(fleet.to_string(), n)).filter(|s| s.state == "queued")?;
     let free = view(events, st, fleet)
         .iter()
         .any(|i| i.issue == n && labels(i).is_empty());

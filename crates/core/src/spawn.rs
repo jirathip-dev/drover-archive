@@ -1591,6 +1591,7 @@ pub(crate) fn lane_admit(
     }
     if role == "impl" && !pushed {
         crate::overlap::admit(ctx, (cfg, r), events, &st, (fleet, issue))?;
+        crate::sweep::admit(ctx, cfg, events, &st, (fleet, issue), force)?;
     }
     let fam = f.family(role);
     let (cap, n) = match fam {

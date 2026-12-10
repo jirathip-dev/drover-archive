@@ -31,6 +31,18 @@ The built-in `cleanup` job ([jobs.md](jobs.md)) runs `drover integration <fleet>
 - A run that is held, cancelled or ends in error (an infrastructure fault) is never read: it files nothing, logs no
   `sweep-checked`, and the next sweep is asked once `sweep_hours` passed.
 
+## The ratchet (#2648)
+
+- Each red `sweep-checked` names the open cleanup issue and counts `sweeps`: the red sweeps that issue has stayed
+  open through (the sweep that filed it is not one).
+- When that count reaches `[limits] sweep_red_max` (3), one `sweep-red` alert goes out and the fleet holds new work:
+  every other queued issue's first start is refused `SWEEP_RED`, `drover next` skips it and `drover waiting` says
+  `waits for the cleanup to land: #N open through 3 red sweeps (<gates>)`. The cleanup issue itself still starts,
+  PRs in flight still merge, and the owner's or an orchestrator's `spawn --force` starts one (logged `override`).
+- The hold ends when the cleanup issue merges or closes. Its merge asks for a sweep of the new head at once, not
+  after `sweep_hours`.
+- `sweep_red_max = 0` never holds.
+
 `drover status` and the board show the last sweep: `sweep <sha> clean|red: <gates> <age> ago · cleanup #N`.
 
 ```toml

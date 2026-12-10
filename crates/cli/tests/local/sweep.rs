@@ -361,3 +361,173 @@ fn a_hard_rule_under_daily_does_not_load_and_names_the_gate() {
         "drover's own tiers file loads; with no gatekeeper its gates are not run"
     );
 }
+
+fn issue(w: &World, r: &Host, title: &str) -> u64 {
+    let spec = w.c.worktrees.join("spec.md");
+    std::fs::create_dir_all(&w.c.worktrees).unwrap();
+    std::fs::write(&spec, "do it\n").unwrap();
+    let args = ["issue", "new", "sendmeter", "--title", title, "--body-file"];
+    let (code, out) = run(&w.c, r, &[&args[..], &[spec.to_str().unwrap()]].concat());
+    assert_eq!(code, 0, "{out}");
+    out.split('#')
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+fn pr(w: &World, r: &Host, title: &str, files: &[(&str, Option<&str>)]) -> (u64, String) {
+    let n = issue(w, r, title);
+    let branch = format!("issue-{n}");
+    g(&w.work, &["fetch", "-q", "origin"]);
+    g(&w.work, &["checkout", "-q", "-B", &branch, "origin/staging"]);
+    for (p, text) in files {
+        match text {
+            Some(t) => std::fs::write(w.work.join(p), t).unwrap(),
+            None => std::fs::remove_file(w.work.join(p)).unwrap(),
+        }
+    }
+    g(&w.work, &["add", "-A"]);
+    g(&w.work, &["commit", "-qm", title]);
+    g(&w.work, &["push", "-q", "origin", &branch]);
+    let head = g(&w.work, &["rev-parse", "HEAD"]);
+    let body = w.c.worktrees.join("pr.md");
+    std::fs::write(
+        &body,
+        format!("Closes #{n}\n\n## For humans\n\n- done\n\n## Evidence (head {head})\n"),
+    )
+    .unwrap();
+    let args = [
+        "pr",
+        "open",
+        "sendmeter",
+        &n.to_string(),
+        "--title",
+        title,
+        "--body-file",
+    ];
+    let (code, out) = run(&w.c, r, &[&args[..], &[body.to_str().unwrap()]].concat());
+    assert_eq!(code, 0, "{out}");
+    let spawn = json!({"role": "impl", "agent": format!("sendmeter-impl-{n}"), "pane": format!("sendmeter-impl-{n}"),
+        "worktree": w.work, "branch": branch});
+    append(&w.c.state, &Event::new(10, "sendmeter", Some(n), "spawn", spawn)).unwrap();
+    (n, head)
+}
+
+fn merge(c: &drover::Ctx, r: &Host, (n, head): (u64, &str)) -> String {
+    let d = json!({"state": "done", "why": "", "role": "impl", "sha": head});
+    append(&c.state, &Event::new(c.now, "sendmeter", Some(n), "turn-end", d)).unwrap();
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    drover::forge::checks::pass(c, &cfg, r, &mut Vec::new(), "sendmeter").unwrap();
+    let (code, out) = run(c, r, &["forge", "check", "sendmeter", head]);
+    assert_eq!(code, 0, "{out}");
+    let v = json!({"verdict": "PASS", "sha": head, "round": 1});
+    drover::status::verdict(c, &cfg, r, Event::new(c.now, "sendmeter", Some(n), "verdict", v)).unwrap();
+    let (code, out) = run(c, r, &["merge", "sendmeter", &n.to_string()]);
+    assert_eq!(code, 0, "{out}");
+    out
+}
+
+fn red_again(w: &World, r: &Host, k: u64) -> String {
+    let head = land(
+        w,
+        &[(&format!("a{k}.txt"), Some("a\n"))],
+        &format!("a{k} (#{})", 40 + k),
+    );
+    let id = asked(&at(w, 25 * k), r, &head, 3);
+    swept(w, r, id, 1);
+    let (code, out) = sweep(&at(w, 25 * k + 1), r);
+    assert_eq!(code, 1, "{out}");
+    head
+}
+
+fn next(w: &World, r: &Host) -> (i32, String) {
+    run(&w.c, r, &["next", "sendmeter"])
+}
+
+#[test]
+fn a_cleanup_open_through_3_red_sweeps_holds_other_first_starts_until_it_merges_and_its_merge_asks_a_sweep() {
+    let w = world("sweep-ratchet");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    red_first(&w, &r);
+    let fix = pr(&w, &r, "cleanup: sendmeter", &[("red-rust-dead-code", None)]);
+    let d = json!({"job": "cleanup", "title": "cleanup: sendmeter", "role": "impl"});
+    append(
+        &w.c.state,
+        &Event::new(w.c.now, "sendmeter", Some(fix.0), "job-filed", d),
+    )
+    .unwrap();
+    let flight = pr(&w, &r, "Meter it", &[("meter.txt", Some("metered\n"))]);
+    let queued = issue(&w, &r, "Queued");
+    assert_eq!(run(&w.c, &r, &["queue", "sendmeter", "add", &queued.to_string()]).0, 0);
+
+    red_again(&w, &r, 1);
+    red_again(&w, &r, 2);
+    assert!(kinds(&w, "sweep-red").is_empty());
+    assert_eq!(next(&w, &r), (0, format!("{queued}\n")));
+    red_again(&w, &r, 3);
+    let sent = kinds(&w, "sweep-red");
+    assert_eq!(sent.len(), 1);
+    assert_eq!((sent[0].issue, sent[0].val("sweeps").as_u64()), (Some(fix.0), Some(3)));
+    let sweeps: Vec<_> = kinds(&w, "sweep-checked")
+        .iter()
+        .map(|e| e.val("sweeps").as_u64())
+        .collect();
+    assert_eq!(sweeps, [Some(0), Some(1), Some(2), Some(3)]);
+    red_again(&w, &r, 4);
+    assert_eq!(kinds(&w, "sweep-red").len(), 1, "one alert per cleanup issue");
+
+    assert_ne!(next(&w, &r).1, format!("{queued}\n"));
+    let held = format!("#{} open through 3 red sweeps (rust/dead-code)", fix.0);
+    let (_, waiting) = run(&w.c, &r, &["waiting", "sendmeter"]);
+    assert!(
+        waiting.contains(&format!("waits for the cleanup to land: {held}")),
+        "{waiting}"
+    );
+
+    let c = at(&w, 200);
+    merge(&c, &r, (flight.0, &flight.1));
+    assert_ne!(
+        next(&w, &r).1,
+        format!("{queued}\n"),
+        "a PR in flight merges; the hold stays"
+    );
+    assert!(runs::list(&w.c, "sendmeter", Some("daily")).unwrap().len() == 5);
+
+    let out = merge(&c, &r, (fix.0, &fix.1));
+    assert_eq!(next(&w, &r), (0, format!("{queued}\n")), "{out}");
+    let daily = runs::list(&w.c, "sendmeter", Some("daily")).unwrap();
+    assert_eq!(daily.len(), 6, "a sweep is asked in the cleanup's merge: {out}");
+    let head = g(&w.adm, &["ls-remote", "origin", "refs/heads/staging"]);
+    assert!(head.starts_with(&daily[0].sha), "{head} {out}");
+    assert!(
+        out.contains(&format!("sweep run {} asked at {:.7}", daily[0].id, daily[0].sha)),
+        "{out}"
+    );
+}
+
+#[test]
+fn sweep_red_max_0_never_holds() {
+    let w = world("sweep-ratchet-off");
+    let cfg = std::fs::read_to_string(&w.c.config).unwrap();
+    std::fs::write(
+        &w.c.config,
+        cfg.replacen("[limits]\n", "[limits]\nsweep_red_max = 0\n", 1),
+    )
+    .unwrap();
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    red_first(&w, &r);
+    cleanup_issue(&w, &r);
+    let queued = issue(&w, &r, "Queued");
+    assert_eq!(run(&w.c, &r, &["queue", "sendmeter", "add", &queued.to_string()]).0, 0);
+    for k in 1..=4 {
+        red_again(&w, &r, k);
+    }
+    assert!(kinds(&w, "sweep-red").is_empty());
+    assert_eq!(next(&w, &r), (0, format!("{queued}\n")));
+}

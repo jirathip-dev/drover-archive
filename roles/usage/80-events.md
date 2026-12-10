@@ -9,6 +9,7 @@
 `pipeline-invalid` (a pipeline file did not load: file, line, error; once per error; the other pipelines still run),
 `pipeline-waiting` (an `approve` step waits for the owner's run card in the desk thread),
 `check-host-shadowed` (#2561: a trusted `check_on` host red on a part the main host's rerun turned green goes back to shadow, never the PR's red; once per episode, with the part and the log tail; `check-host-trusted` when `check_promote_heads` heads matched),
+`sweep-red` (#2648: a cleanup issue open through `sweep_red_max` (3) red sweeps, once per cleanup issue: every other queued issue's first start is held `SWEEP_RED` until it merges or closes),
 `checks-down` (#2453: a run held after `check_infra_tries` (3) infrastructure errors, or (#2687) a slot whose checkout still fails after drover unlocked and pruned its missing worktree (`slot-repaired`), named with its repo and git's error, once per fleet, place and episode until `checks-up`; an infra error is never a red check or a fix round),
 `check-held` (#2686: a run still held `ci_start_minutes` (10) after its hold, naming the run, the part and its holder, once per hold; a run held on a busy runners lock runs again once that lock's holder is gone),
 `check-error` (a `check` run that cannot run as written: told to the fleet's orchestrator once, then one pushed owner card until a check passes; the PR's check stays pending). Notifiers get one plain line, or raw event JSON with `format = "json"`. A fleet's own `[[fleet.<name>.notify]]` (same fields)

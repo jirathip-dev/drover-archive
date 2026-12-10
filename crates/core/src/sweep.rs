@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::events::{append, working, Event, States};
+use crate::events::{append, emit, working, Event, States};
 use crate::forge::git;
 use crate::gatekeeper::{self, Finding};
 use crate::pipelines::runs::{self, Run, StepRun};
@@ -13,6 +13,7 @@ use std::io::Write;
 use std::path::Path;
 
 const KIND: &str = "sweep-checked";
+const RED: &str = "sweep-red";
 const JOB: &str = "cleanup";
 const TAIL: usize = 20;
 
@@ -26,6 +27,19 @@ fn green(e: &Event) -> bool {
 
 /// `drover integration <fleet> sweep`, the `cleanup` job's check: reads an ended sweep run once (clean closes the open cleanup issue; red prints each finding and the PRs merged since the last clean sweep and exits 1), else asks for one at a moved integration head once `sweep_hours` passed.
 pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<i32> {
+    look(ctx, cfg, (r, out), fleet, false)
+}
+
+/// After `fleet` #`n` merged: a cleanup issue's merge asks for a sweep of the new head at once, not after `sweep_hours`.
+pub fn landed(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, n): (&str, u64)) -> Result<()> {
+    let filed = |e: &Event| e.is("job-filed", fleet, n) && e.str("job") == Some(JOB);
+    if working(&ctx.state)?.iter().any(filed) {
+        look(ctx, cfg, (r, out), fleet, true)?;
+    }
+    Ok(())
+}
+
+fn look(ctx: &Ctx, cfg: &Config, (r, out): (&dyn Runner, &mut dyn Write), fleet: &str, now: bool) -> Result<i32> {
     let f = cfg.fleet(fleet)?;
     let Some(home) = pipelines::home(f) else {
         writeln!(out, "{fleet} runs no pipeline on our hosts: nothing to sweep")?;
@@ -39,7 +53,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
             return Ok(0);
         }
         let read = checks(&events, fleet).any(|e| e.val("run").as_u64() == Some(run.id));
-        if !read && ["success", "failure"].contains(&run.state.as_str()) {
+        if !now && !read && ["success", "failure"].contains(&run.state.as_str()) {
             return ended(ctx, cfg, (r, out), (fleet, &home), (&events, run));
         }
     }
@@ -52,7 +66,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
         run.queued_at
             .saturating_add(cfg.limits.sweep_hours.saturating_mul(3600))
     });
-    if ctx.now < next {
+    if !now && ctx.now < next {
         let wait = crate::events::age(next.saturating_sub(ctx.now));
         writeln!(out, "the next sweep is due in {wait} (sweep_hours)")?;
         return Ok(0);
@@ -144,8 +158,19 @@ fn ended(
     let gates: Vec<_> = (red.iter())
         .map(|(s, f)| json!({"gate": s.name, "findings": f.iter().map(ToString::to_string).collect::<Vec<_>>()}))
         .collect();
-    let d = json!({"run": run.id, "sha": run.sha, "green": red.is_empty(), "red": gates, "since": clean, "prs": prs});
-    append(&ctx.state, &Event::new(ctx.now, fleet, None, KIND, d).passive())?;
+    let issue = crate::jobs::open(events, fleet, JOB, None).filter(|_| !red.is_empty());
+    let sweeps = issue.map_or(0, |n| 1 + checks(events, fleet).filter(|e| e.issue == Some(n)).count());
+    let d = json!({"run": run.id, "sha": run.sha, "green": red.is_empty(), "red": gates, "sweeps": sweeps, "since": clean, "prs": prs});
+    append(&ctx.state, &Event::new(ctx.now, fleet, issue, KIND, d).passive())?;
+    let max = usize::try_from(cfg.limits.sweep_red_max).unwrap_or(usize::MAX);
+    let sent = |n: u64| events.iter().any(|e| e.is(RED, fleet, n));
+    if let Some(n) = issue.filter(|&n| max > 0 && sweeps >= max && !sent(n)) {
+        let names: Vec<&str> = red.iter().map(|(s, _)| s.name.as_str()).collect();
+        let mut e = Event::new(ctx.now, fleet, Some(n), RED, json!({"gates": names, "sweeps": sweeps}));
+        let reason = format!("{}: every other queued issue's first start is held", hold_line(&e));
+        e.data.insert("reason".into(), json!(reason));
+        emit(&ctx.state, cfg, e.push())?;
+    }
     let at = format!("sweep run {} at {:.7}", run.id, run.sha);
     if red.is_empty() {
         if let Some(n) = crate::jobs::open(events, fleet, JOB, None) {
@@ -190,4 +215,53 @@ pub fn line(now: u64, events: &[Event], st: &States, fleet: &str) -> Option<Stri
         .rfind(|n| st.get(&(fleet.to_string(), *n)).is_none_or(|s| !s.done()));
     let issue = open.map_or_else(String::new, |n| format!(" · cleanup #{n}"));
     Some(format!("sweep {:.7} {result} {age} ago{issue}", e.str("sha")?))
+}
+
+/// Fleet `fleet`'s standing `SWEEP_RED` hold: its last `sweep-red`, while the cleanup issue it names is open.
+pub fn held<'a>(events: &'a [Event], st: &States, fleet: &str) -> Option<&'a Event> {
+    let e = events.iter().rfind(|e| e.kind == RED && e.fleet == fleet)?;
+    let n = e.issue?;
+    st.get(&(fleet.to_string(), n)).is_none_or(|s| !s.done()).then_some(e)
+}
+
+/// The hold over `fleet` #`n`'s first impl start: none for the cleanup issue itself or an issue an impl lane started before.
+pub fn holds<'a>(events: &'a [Event], st: &States, fleet: &str, n: u64) -> Option<&'a Event> {
+    let started = |e: &Event| e.is("spawn", fleet, n) && e.str("role") == Some("impl");
+    held(events, st, fleet).filter(|h| h.issue != Some(n) && !events.iter().any(started))
+}
+
+/// A `sweep-red` hold's line: `#N open through K red sweeps (gate, gate)`.
+pub fn hold_line(h: &Event) -> String {
+    let gates = h.val("gates").as_array().into_iter().flatten();
+    let names: Vec<&str> = gates.filter_map(serde_json::Value::as_str).collect();
+    format!(
+        "#{} open through {} red sweeps ({})",
+        h.issue.unwrap_or_default(),
+        h.val("sweeps").as_u64().unwrap_or_default(),
+        names.join(", ")
+    )
+}
+
+/// Before `fleet` #`n`'s first impl start: refuse `SWEEP_RED` while the cleanup issue holds new starts; `--force` starts it, logged `override`.
+pub fn admit(
+    ctx: &Ctx,
+    cfg: &Config,
+    events: &[Event],
+    st: &States,
+    (fleet, n): (&str, u64),
+    force: bool,
+) -> Result<()> {
+    let Some(h) = holds(events, st, fleet, n) else {
+        return Ok(());
+    };
+    let why = hold_line(h);
+    if !force {
+        return crate::gate::refused(
+            "SWEEP_RED",
+            format!("{why}; it starts once the cleanup lands, or pass --force"),
+        );
+    }
+    let by = crate::orchestrator::acting().map_or_else(|| "owner".into(), |id| format!("orchestrator-{id}"));
+    let d = json!({"code": "SWEEP_RED", "reason": why, "role": "impl", "by": by});
+    emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "override", d))
 }

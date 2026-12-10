@@ -410,3 +410,32 @@ fn a_start_ranked_ahead_in_a_fleet_with_a_start_still_coming_up_never_holds_anot
     assert!(lease_on(&c, "spawn-a-2.pending").is_none(), "{out}");
     assert_eq!(state_of(&c, "a", 2), "queued");
 }
+
+#[test]
+fn a_sweep_red_hold_skips_other_first_starts_in_drive_and_force_starts_one_logged() {
+    let c = setup("sweep-red-force", "");
+    queue(&c, "a", "1");
+    queue(&c, "a", "5");
+    let d = json!({"gates": ["rust/dead-code"], "sweeps": 3});
+    ev(&c, "a", 1, "sweep-red", d);
+    let out = run(&c, &fake(), &["drive"]).1;
+    assert_eq!(
+        (state_of(&c, "a", 1), state_of(&c, "a", 5)),
+        ("impl".into(), "queued".into()),
+        "the cleanup issue starts, the other waits: {out}"
+    );
+    let (code, out) = run(&c, &fake(), &["spawn", "a", "5", "impl"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.contains("REFUSED SWEEP_RED: #1 open through 3 red sweeps (rust/dead-code)"),
+        "{out}"
+    );
+    let (code, out) = run(&c, &fake(), &["spawn", "a", "5", "impl", "--force"]);
+    assert_eq!((code, state_of(&c, "a", 5)), (0, "impl".into()), "{out}");
+    let all = read(&c.state).unwrap();
+    let o: Vec<_> = all.iter().filter(|e| e.kind == "override").collect();
+    assert_eq!(
+        (o.len(), o[0].str("code"), o[0].str("by")),
+        (1, Some("SWEEP_RED"), Some("owner"))
+    );
+}

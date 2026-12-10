@@ -605,6 +605,12 @@ except = ["crates/core/src/sweep.rs"]
 reason = "#2485: only sweep.rs records or reads a sweep's verdict; status, spawn admission and the job ask sweep::state"
 
 [[ban]]
+pattern = "sweep-red"
+paths = ["crates/*/src/**"]
+except = ["crates/core/src/sweep.rs"]
+reason = "#2648: only sweep.rs sends or reads the ratchet's hold; spawn, the queue and waiting ask sweep::held"
+
+[[ban]]
 pattern = "crate::heavy"
 paths = ["crates/core/src/done.rs"]
 reason = "#2457: turn done keeps its instant rules and asks pipelines::want for the head's run; it waits for no heavy slot"
