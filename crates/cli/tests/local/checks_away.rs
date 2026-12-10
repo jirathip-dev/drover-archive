@@ -651,7 +651,7 @@ fn release_sign_refuses_non_macho_and_prints_notary_log_on_invalid() {
 
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/release-sign.sh");
     let dir = std::env::temp_dir().join(format!("drover-release-sign-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::remove_dir_all(&dir).ok();
     std::fs::create_dir_all(&dir).unwrap();
 
     let bad = dir.join("drover-aarch64-apple-darwin");
@@ -698,7 +698,7 @@ exit 0"#,
         .env("ASC_API_ISSUER_ID", "iss")
         .output()
         .unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::remove_dir_all(&dir).ok();
     assert!(!out.status.success(), "Invalid notarization must exit non-zero");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
