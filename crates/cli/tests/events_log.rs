@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::tmpdir;
 use drover::events::{append, fold, read, Event};
 use serde_json::json;
@@ -45,7 +45,7 @@ fn kill9_mid_append_never_corrupts() {
     for round in 0..3 {
         let start = read(&p).unwrap().len();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "kill9_child_writer", "--nocapture"])
+            .args(["--exact", "events_log::kill9_child_writer", "--nocapture"])
             .env("FLEET_KILL_CHILD", &p)
             .stdout(std::process::Stdio::null())
             .spawn()
@@ -77,7 +77,7 @@ fn read_child() {
 
 fn read_stderr(p: &std::path::Path) -> (String, String) {
     let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "read_child", "--nocapture", "--test-threads=1"])
+        .args(["--exact", "events_log::read_child", "--nocapture", "--test-threads=1"])
         .env("FLEET_READ_CHILD", p)
         .output()
         .unwrap();
@@ -123,7 +123,7 @@ fn seq_is_monotonic_across_concurrent_writers() {
     let ws: Vec<_> = (0..16)
         .map(|w| {
             std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "writer_child", "--nocapture"])
+                .args(["--exact", "events_log::writer_child", "--nocapture"])
                 .env("FLEET_WRITER_LOG", &p)
                 .env("FLEET_WRITER_N", w.to_string())
                 .stdout(std::process::Stdio::null())

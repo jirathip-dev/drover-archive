@@ -207,7 +207,7 @@ fn an_approved_design_held_on_its_impl_start_shows_the_hold_never_the_answered_a
 
 #[test]
 fn a_card_goes_to_the_orchestrator_thread_first_then_to_the_owner_once() {
-    let (mut c, _sh) = crate::cards_on::threaded("flow-on-card", "on");
+    let (mut c, _sh) = super::cards_on::threaded("flow-on-card", "on");
     ev(
         &c,
         11,

@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use drover::config::Config;
 use drover::events::{fold, Event};
 use drover::gate::gate;

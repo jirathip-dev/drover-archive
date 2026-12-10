@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use common::*;
 use drover::events::{append, read, Event};

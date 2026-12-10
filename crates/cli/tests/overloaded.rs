@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::*;
 use drover::config::Limits;
 use drover::runner::{argv, hung, Bounded, Runner};

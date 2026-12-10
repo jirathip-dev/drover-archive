@@ -1,9 +1,15 @@
+#[path = "acp_listing/mod.rs"]
 mod acp_listing;
-mod common;
+use crate::common;
+#[path = "judged/mod.rs"]
 mod judged;
+#[path = "lane_states/mod.rs"]
 mod lane_states;
+#[path = "models_shed/mod.rs"]
 mod models_shed;
+#[path = "run_calls/mod.rs"]
 mod run_calls;
+#[path = "shed_accounts/mod.rs"]
 mod shed_accounts;
 use acp_listing::acp_fake;
 use common::*;

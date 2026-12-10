@@ -111,8 +111,9 @@ tree is the run's tree) and removes it, and `pipelines::place` checks it before 
 checkout that cannot be made (a stale lock first gets a fresh folder), one gone or changed under a step, no heavy
 slot, or a step's first timeout on its tree is an infra try: the run is queued again, with no failed step, no red
 check and no fix round. A second timeout of that step is red, `timed out twice`. After `[limits] check_infra_tries`
-(3) the run is `held` and `checks-down` is pushed once per place and episode (`checks-up` ends it); a held run is
-queued again on a new drover build, a rerun (`drover forge rerun`), or after `start_hold_hours`. A local check's
+(3) the run is `held` and `checks-down` is pushed once per fleet, place and episode (`checks-up` ends it); a held run is
+queued again on a new drover build, a rerun (`drover forge rerun`), after `start_hold_hours`, or, held on a gate
+killed at its load-scaled budget, after `ci_start_minutes`; `drover waiting` names the hold. A local check's
 `held` and `error` roll up as pending with their reason (`drover pr` names it), never as a failed check; `error`
 goes to the fleet's orchestrator once, then one pushed owner card (`check-error`).
 
@@ -165,6 +166,11 @@ red there is the tree's own. A timeout in a slot's first run never counts toward
 all run away takes no slot: a checkout of its own, made and removed by the run; a release's builds with
 `RUSTC_WRAPPER` empty, from its sources alone. Housekeeping deletes an idle slot made over
 `pipeline_cache_max_age_days` (14) ago, and the old per-pipeline keys and build-folder slots (no `co/`).
+
+#2713: drover trusts its own checkouts for mise. Every part the main host runs (a check's, a pipeline step's, a
+`forge run`'s) gets `MISE_TRUSTED_CONFIG_PATHS` set to its checkout's parent (the slot folder, or the state root a
+checkout of its own sits in), ahead of any value the env already had; the user's mise config is never changed. A red
+part whose log carries mise's refusal (`... is not trusted`) is an infra try, never red and never a fix round.
 
 ### Secrets
 

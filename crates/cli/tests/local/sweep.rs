@@ -26,7 +26,7 @@ fn land(w: &World, files: &[(&str, Option<&str>)], msg: &str) -> String {
         std::fs::create_dir_all(at.parent().unwrap()).unwrap();
         std::fs::write(&at, text).unwrap();
         if p.starts_with(".gatekeeper/") || Path::new(p).extension().is_some_and(|e| e == "sh") {
-            crate::exec(&at);
+            super::exec(&at);
         }
     }
     g(&w.adm, &["add", "-A"]);

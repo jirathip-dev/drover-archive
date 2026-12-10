@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::{ctx, run, tmpdir, Fake, CONFIG};
 use drover::events::{append, closed, lanes, last_spawn, read, working, Event};
 use serde_json::json;

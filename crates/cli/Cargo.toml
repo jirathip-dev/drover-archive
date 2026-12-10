@@ -7,6 +7,7 @@ license.workspace = true
 publish.workspace = true
 # The tests compare against the sha core embeds (`DROVER_SHA`); the same script sets it here.
 build = "../core/build.rs"
+autotests = false
 
 [dependencies]
 drover-core.workspace = true
@@ -32,3 +33,73 @@ toml.workspace = true
 
 [lints]
 workspace = true
+
+# #2707: 10 domain integration test binaries (plus 7 soak/perf binaries excluded by [profile.ci]).
+
+[[test]]
+name = "asks_threads"
+path = "tests/suite_asks_threads.rs"
+
+[[test]]
+name = "config_cli"
+path = "tests/suite_config_cli.rs"
+
+[[test]]
+name = "drive"
+path = "tests/suite_drive.rs"
+
+[[test]]
+name = "hosts_shed"
+path = "tests/suite_hosts_shed.rs"
+
+[[test]]
+name = "merge_review"
+path = "tests/suite_merge_review.rs"
+
+[[test]]
+name = "pipelines_forge"
+path = "tests/suite_pipelines_forge.rs"
+
+[[test]]
+name = "queue_jobs"
+path = "tests/suite_queue_jobs.rs"
+
+[[test]]
+name = "serve_web"
+path = "tests/suite_serve_web.rs"
+
+[[test]]
+name = "ui_webkit"
+path = "tests/suite_ui_webkit.rs"
+
+[[test]]
+name = "sim"
+path = "tests/sim/main.rs"
+
+[[test]]
+name = "handover_soak"
+path = "tests/handover_soak.rs"
+
+[[test]]
+name = "live"
+path = "tests/live.rs"
+
+[[test]]
+name = "perf"
+path = "tests/perf.rs"
+
+[[test]]
+name = "perf_gate"
+path = "tests/perf_gate.rs"
+
+[[test]]
+name = "phone_timings"
+path = "tests/phone_timings.rs"
+
+[[test]]
+name = "screen_hub"
+path = "tests/screen_hub.rs"
+
+[[test]]
+name = "soak"
+path = "tests/soak.rs"

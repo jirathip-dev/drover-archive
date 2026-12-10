@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::*;
 use drover::events::{append, closed, read, Event};
 use drover::runner::{Out, Runner};

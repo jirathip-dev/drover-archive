@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::*;
 use drover::drive::due::Record;
 use drover::events::{append, read, Event};

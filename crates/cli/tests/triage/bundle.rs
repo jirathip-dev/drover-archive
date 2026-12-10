@@ -88,7 +88,7 @@ fn seed_three(c: &drover::Ctx, r: &Fake) {
 
 #[test]
 fn a_three_issue_bundle_takes_the_earliest_place_marks_blockers_and_epic_and_closes_its_sources() {
-    let _env = crate::env_lock();
+    let _env = super::env_lock();
     let c = ctx(&tmpdir("bundle-local"), &local_config());
     let _sh = FakeShed::attached(&c);
     let r = Fake::default();
@@ -180,7 +180,7 @@ fn queue_epic_and_event(c: &drover::Ctx, undo: &str) {
 
 #[test]
 fn keep_open_leaves_the_sources_open_off_the_queue_for_the_wave_to_close() {
-    let _env = crate::env_lock();
+    let _env = super::env_lock();
     let c = ctx(&tmpdir("bundle-keep"), &local_config());
     let _sh = FakeShed::attached(&c);
     let r = Fake::default();
@@ -253,7 +253,7 @@ fn gh_fake() -> Fake {
 
 #[test]
 fn every_refusal_changes_nothing_and_a_github_bundle_closes_its_sources_as_superseded() {
-    let _env = crate::env_lock();
+    let _env = super::env_lock();
     let c = ctx(&tmpdir("bundle-gh"), CONFIG);
     let sh = FakeShed::attached(&c);
     let r = gh_fake();

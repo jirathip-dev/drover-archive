@@ -2,7 +2,7 @@
 mod briefs;
 #[path = "local/checks.rs"]
 mod checks;
-mod common;
+use crate::common;
 #[path = "local/dogfood.rs"]
 mod dogfood;
 #[path = "local/fast.rs"]
@@ -15,6 +15,8 @@ mod forge_run;
 mod hook;
 #[path = "local/mirror.rs"]
 mod mirror;
+#[path = "local/mise.rs"]
+mod mise;
 #[path = "local/pipelines.rs"]
 mod pipelines;
 #[path = "local/premerge.rs"]

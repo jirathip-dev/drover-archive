@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::{ctx, tmpdir, Fake, CONFIG};
 use drover::config::{Account, Config};
 use drover::events::{append, fold, read, states, working, Event};

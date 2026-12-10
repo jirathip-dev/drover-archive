@@ -16,4 +16,4 @@ path = "junit.xml"
 
 # #2720: the coverage run is the ci set minus tests that pass in the test gates but fail only under coverage's load; #2727 un-skips them.
 [profile.coverage]
-default-filter = 'not (binary(perf) | binary(soak) | binary(screen_hub) | binary(phone_timings) | binary(handover_soak) | binary(live)) & not (binary(state_write) & test(=parity_r18_concurrent_device_updates_all_land_without_a_write_failure)) & not (binary(handover) & test(=a_serve_started_by_a_handover_hands_over_again_past_its_memory_limit)) & not (binary(timer) & test(=slow_du_never_blocks_the_board))'
+default-filter = 'not (binary(perf) | binary(soak) | binary(screen_hub) | binary(phone_timings) | binary(handover_soak) | binary(live)) & not (binary(queue_jobs) & test(=state_write::parity_r18_concurrent_device_updates_all_land_without_a_write_failure)) & not (binary(serve_web) & test(=handover::a_serve_started_by_a_handover_hands_over_again_past_its_memory_limit)) & not (binary(drive) & test(=timer::slow_du_never_blocks_the_board))'

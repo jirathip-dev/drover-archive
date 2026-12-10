@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::g as git;
 use common::*;
 use drover::events::{append, fold, read, Event};

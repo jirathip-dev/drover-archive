@@ -17,7 +17,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "ci_start_minutes",
-        "a PR head with no checks this long after its push alerts `ci-missing`",
+        "a PR head with no checks this long after its push alerts `ci-missing`; a check run held this long alerts `check-held`, or is queued again when a load-scaled kill held it",
     ),
     (
         "ci_stuck_minutes",
@@ -200,7 +200,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "check_infra_tries",
-        "a check or pipeline run's infrastructure errors (its checkout gone or not its tree, no heavy slot, a first timeout, a gate killed at its budget) before it is held and `checks-down` sent; a held run is queued again on a new drover build, `forge rerun` or after `start_hold_hours`",
+        "a check or pipeline run's infrastructure errors (its checkout gone or not its tree, no heavy slot, a first timeout, a gate killed at its budget) before it is held and `checks-down` sent; a held run is queued again on a new drover build, `forge rerun`, after `start_hold_hours`, or after `ci_start_minutes` when a load-scaled kill held it",
     ),
     (
         "result_max_age_days",

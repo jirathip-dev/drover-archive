@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -128,4 +128,45 @@ fn crate_roots_after_the_shard_keep_only_their_test_targets_and_every_root_keeps
         shards(&d, &["1"]).1,
         "--test corecheck --test quick --test slow --lib --bins "
     );
+}
+
+#[test]
+fn every_cli_test_file_is_wired_into_a_test_binary() {
+    let cli = root().join("crates/cli");
+    let tests = cli.join("tests");
+    let cargo = std::fs::read_to_string(cli.join("Cargo.toml")).unwrap();
+    let mut wired = std::collections::BTreeSet::new();
+    for line in cargo.lines() {
+        if let Some(rest) = line.trim().strip_prefix("path = \"tests/") {
+            if let Some(p) = rest.strip_suffix('"') {
+                wired.insert(p.to_string());
+            }
+        }
+    }
+    let is_rs = |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("rs"));
+    for e in std::fs::read_dir(&tests).unwrap() {
+        let p = e.unwrap().path();
+        let name = p.file_name().unwrap().to_string_lossy().into_owned();
+        if name.starts_with("suite_") && is_rs(&p) {
+            let text = std::fs::read_to_string(&p).unwrap();
+            for line in text.lines() {
+                if let Some(rest) = line.trim().strip_prefix("#[path = \"") {
+                    if let Some(target) = rest.strip_suffix("\"]") {
+                        wired.insert(target.to_string());
+                    }
+                }
+            }
+        }
+    }
+    let mut missing = Vec::new();
+    for e in std::fs::read_dir(&tests).unwrap() {
+        let p = e.unwrap().path();
+        let name = p.file_name().unwrap().to_string_lossy().into_owned();
+        if p.is_file() && is_rs(&p) && !wired.contains(&name) {
+            missing.push(name);
+        } else if p.is_dir() && p.join("main.rs").exists() && !wired.contains(&format!("{name}/main.rs")) {
+            missing.push(format!("{name}/main.rs"));
+        }
+    }
+    assert!(missing.is_empty(), "unwired crates/cli/tests files: {missing:?}");
 }

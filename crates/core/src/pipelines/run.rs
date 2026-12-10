@@ -457,7 +457,8 @@ fn step(
     let outcome = match decide(ctx, cfg, r, (run, s, seen), &part)? {
         Ok(Outcome::Red(ran)) => match (ran.at(), co.suspect(Path::new(&s.log_path))) {
             (Where::Mini | Where::Fallback { .. }, Some(sign)) => Ok(Outcome::Infra(Infra::Slot(sign))),
-            _ => Ok(Outcome::Red(ran)),
+            _ => Ok(Checkout::mise_refused(Path::new(&s.log_path))
+                .map_or(Outcome::Red(ran), |l| Outcome::Infra(Infra::Checkout(l)))),
         },
         o => o,
     };

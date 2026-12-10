@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::{ctx, run, tmpdir, Fake};
 use drover::events::{append, closed_row, fold, history, read, states, Event, States};
 use serde_json::{json, Value};

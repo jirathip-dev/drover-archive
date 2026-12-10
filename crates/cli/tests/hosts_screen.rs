@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 #[path = "hosts_screen/load.rs"]
 mod load;
 use common::*;

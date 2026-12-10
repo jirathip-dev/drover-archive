@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::*;
 use drover::db;
 use drover::events::{fold, history, jsonl, read, Event};

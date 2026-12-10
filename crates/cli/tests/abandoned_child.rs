@@ -1,5 +1,3 @@
-mod common;
-
 use drover::runner::{settle, Ended, Proc};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::Arc;

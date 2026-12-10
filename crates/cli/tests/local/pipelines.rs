@@ -22,6 +22,7 @@ struct Host<'a> {
     detached: Mutex<Vec<Vec<String>>>,
     secret_files: Mutex<Vec<(String, u32)>>,
     argvs: Mutex<Vec<String>>,
+    env: Vec<(String, String)>,
 }
 
 impl<'a> Host<'a> {
@@ -31,6 +32,7 @@ impl<'a> Host<'a> {
             detached: Mutex::default(),
             secret_files: Mutex::default(),
             argvs: Mutex::default(),
+            env: vec![],
         }
     }
     fn starts(&self) -> Vec<Vec<String>> {
@@ -62,7 +64,7 @@ impl Runner for Host<'_> {
             let mode = std::fs::metadata(p).map_or(0, |m| m.permissions().mode() & 0o777);
             self.secret_files.lock().unwrap().push((p.clone(), mode));
         }
-        real(prog, &[], args, input)
+        real(prog, &self.env, args, input)
     }
     fn detach(&self, _exe: &str, args: &[String], _log: &Path) -> anyhow::Result<u32> {
         self.detached.lock().unwrap().push(args.to_vec());

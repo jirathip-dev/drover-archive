@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::tmpdir;
 use drover::events::Event;
 use std::io::Write;

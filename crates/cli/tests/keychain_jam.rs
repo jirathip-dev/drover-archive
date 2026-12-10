@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::*;
 
 const PS: &str = "ps -axo pid=,ppid=,etime=,command=";

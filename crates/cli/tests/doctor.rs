@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::*;
 use drover::runner::{Out, Real, Runner};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -779,7 +779,7 @@ fn doctor_shows_every_local_checkout_true_after_a_timeout_marked_the_home_disk()
         let o = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "doctor_shows_every_local_checkout_true_after_a_timeout_marked_the_home_disk",
+                "doctor::doctor_shows_every_local_checkout_true_after_a_timeout_marked_the_home_disk",
             ])
             .env("HOME", &home)
             .env("DOCTOR_HOME_DISK_DIR", &d)

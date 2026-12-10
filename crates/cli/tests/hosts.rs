@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 #[path = "hosts/doctor.rs"]
 mod doctor;
 #[path = "hosts/local_forge.rs"]
@@ -1023,7 +1023,10 @@ fn a_lanes_outbox_env_never_reaches_the_remote_lane_test() {
     std::fs::create_dir_all(ob.parent().unwrap()).unwrap();
     std::fs::write(&ob, "").unwrap();
     let o = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "a_remote_lane_knows_the_main_host_and_answers_reach_it"])
+        .args([
+            "--exact",
+            "hosts::a_remote_lane_knows_the_main_host_and_answers_reach_it",
+        ])
         .current_dir(&wt)
         .env("DROVER_OUTBOX", &ob)
         .env("DROVER_LANE", "drover:1131:impl")

@@ -7,14 +7,16 @@ use crate::Ctx;
 use anyhow::Result;
 use serde_json::json;
 
-fn down_now(ev: &[Event], place: &str) -> bool {
-    let mark = |e: &&Event| matches!(e.kind.as_str(), "checks-down" | "checks-up") && e.str("place") == Some(place);
+fn down_now(ev: &[Event], place: &str, fleet: Option<&str>) -> bool {
+    let of = |e: &Event| fleet.is_none_or(|f| e.fleet == f);
+    let mark =
+        |e: &&Event| e.str("place") == Some(place) && (e.kind == "checks-up" || e.kind == "checks-down" && of(e));
     ev.iter().rfind(mark).is_some_and(|e| e.kind == "checks-down")
 }
 
-/// `run` cannot run on `place` (`what`: held after its infra tries, or runners' answer): `checks-down`, once per place and episode.
+/// `run` cannot run on `place` (`what`: held after its infra tries, or runners' answer): `checks-down`, once per fleet, place and episode.
 pub fn down(ctx: &Ctx, cfg: &Config, place: &str, run: &Run, what: &str) -> Result<()> {
-    if down_now(&working(&ctx.state)?, place) {
+    if down_now(&working(&ctx.state)?, place, Some(&run.fleet)) {
         return Ok(());
     }
     let reason = format!("checks down on {place}: {} {what}", super::label(run));
@@ -54,7 +56,7 @@ pub fn held(ctx: &Ctx, cfg: &Config, run: &Run) -> Result<()> {
 
 /// A part ran on `place` again: `checks-up` ends its `checks-down` episode.
 pub fn up(ctx: &Ctx, cfg: &Config, place: &str) -> Result<()> {
-    if !down_now(&working(&ctx.state)?, place) {
+    if !down_now(&working(&ctx.state)?, place, None) {
         return Ok(());
     }
     let d = json!({"place": place});

@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 use common::*;
 use drover::serve::Server;
 use serde_json::json;

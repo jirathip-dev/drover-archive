@@ -167,6 +167,10 @@ pub const SAVED: &[(&str, &str)] = &[
 pub const KEPT: &[(&str, &str)] = &[
     ("spawn_sha", "a verify verdict's lane start, compared before merge only"),
     (
+        "design_sha",
+        "a commit on the never-merged `design` branch, which compact does not rewrite",
+    ),
+    (
         "red_sha",
         "a land's red integration tip, read only while that land runs",
     ),

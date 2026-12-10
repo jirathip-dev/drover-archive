@@ -4,4 +4,4 @@ budget_secs = 600
 leg = "ui"
 setup = ["rust", "node"]
 paths = ["crates/**", "web/**", "assets/**", "demo/**", "fixtures/**", "templates/**", "scripts/**", "Cargo.toml", "Cargo.lock", "package.json", "rust-toolchain.toml"]
-run = "scripts/chrome.sh cargo test --locked --test verify_browser"
+run = "scripts/chrome.sh cargo test --locked --test ui_webkit verify_browser::"

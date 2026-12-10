@@ -28,11 +28,6 @@ fn headless(cmd: &str) -> bool {
 
 /// This host's headless browser roots up `min_secs` or longer whose parent is pid 1 and whose command names no live lane's folder.
 pub fn orphans(ctx: &Ctx, cfg: &Config, r: &dyn Runner, min_secs: u64) -> Result<Vec<Orphan>> {
-    let live = crate::check::live_lanes(ctx, cfg, r)?;
-    let spare: Vec<PathBuf> = (crate::hosts::lane_dirs(&working(&ctx.state)?, None).into_iter())
-        .filter(|(_, agent)| live.contains(agent))
-        .map(|(d, _)| d)
-        .collect();
     let ps = ok(r, "ps", &["-axo", "pid=,ppid=,etime=,%cpu=,command="]).unwrap_or_default();
     let row = |l: &str| {
         let w: Vec<&str> = l.split_whitespace().collect();
@@ -43,10 +38,21 @@ pub fn orphans(ctx: &Ctx, cfg: &Config, r: &dyn Runner, min_secs: u64) -> Result
             secs: crate::host::etime_secs(up),
             cmd: w.get(4..)?.join(" "),
         };
-        (*parent == "1" && o.secs >= min_secs && headless(&o.cmd) && !crate::host::names_dir(&o.cmd, &spare))
-            .then_some(o)
+        (*parent == "1" && o.secs >= min_secs && headless(&o.cmd)).then_some(o)
     };
-    Ok(ps.lines().filter_map(row).collect())
+    let found: Vec<Orphan> = ps.lines().filter_map(row).collect();
+    if found.is_empty() {
+        return Ok(found);
+    }
+    let live = crate::check::live_lanes(ctx, cfg, r)?;
+    let spare: Vec<PathBuf> = (crate::hosts::lane_dirs(&working(&ctx.state)?, None).into_iter())
+        .filter(|(_, agent)| live.contains(agent))
+        .map(|(d, _)| d)
+        .collect();
+    Ok(found
+        .into_iter()
+        .filter(|o| !crate::host::names_dir(&o.cmd, &spare))
+        .collect())
 }
 
 /// `check`: kill the orphans up `orphan_browser_minutes`, logging one `orphan-browser-reaped` with their count, CPU % and pids.
