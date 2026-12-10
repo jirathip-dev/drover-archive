@@ -55,12 +55,6 @@ fn starts(c: &drover::Ctx) -> Vec<Event> {
     all.filter(|e| e.kind == "orchestrator-start").collect()
 }
 
-fn start_line(r: &Fake) -> String {
-    let calls = r.calls.borrow();
-    let start = calls.iter().find(|c| c.starts_with("shed run --acp claude-acp"));
-    start.cloned().unwrap_or_default()
-}
-
 #[test]
 fn a_fleet_without_a_orchestrator_role_starts_one_on_its_impl_role_from_the_board() {
     let b = FakeShed::new();
@@ -77,7 +71,8 @@ fn a_fleet_without_a_orchestrator_role_starts_one_on_its_impl_role_from_the_boar
     let st = &starts(&c)[0];
     assert_eq!((st.str("harness"), st.str("model")), (Some("claude"), Some("opus")));
     let lane = profile.join("settings.json");
-    assert!(start_line(&f).contains(&*lane.to_string_lossy()), "{}", start_line(&f));
+    let started = b.started().to_string();
+    assert!(started.contains(&*lane.to_string_lossy()), "{started}");
     let (code, out) = run(&c, &Fake::default(), &["thread", "reply", "t1", "Scope first."]);
     assert_eq!(code, 0, "{out}");
     let (_, show) = run(&c, &Fake::default(), &["thread", "show", "t1"]);

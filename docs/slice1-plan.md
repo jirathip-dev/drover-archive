@@ -79,7 +79,7 @@ goes through a trait method. A test fails the build on any `"gh"` string outside
   owner's run card.
 - Moves out of GitHub Actions into repo pipelines: gates.yml, release.yml, testflight.yml,
   supabase-deploy.yml; the flaky and nightly jobs read Pipelines' own run records instead of Actions artifacts.
-- Owner decision (grill 5/5): agent-review-release.yml (sendmeter and the client app repo) is retired: drover's rev
+- Owner decision (grill 5/5): agent-review-release.yml (in the client app repos) is retired: drover's rev
   lanes already review. herdsman's sim.yml becomes a nightly pipeline in a heavy slot (baseline metrics.json in
   Pipelines' artifacts; a failing seed files an issue as today). pages.yml becomes a pipeline that builds the
   demo site, runs the leak gate on our host, then publishes to a per-repo target: `git-branch` (pushes the

@@ -156,7 +156,7 @@ const on = {}, store = new Map(), asked = [];
 globalThis.self = { addEventListener: (k, f) => on[k] = f, skipWaiting: () => {} };
 globalThis.location = { origin: 'http://h' };
 globalThis.caches = { open: async () => ({ put: async (k, v) => store.set(k, v), addAll: async () => {} }), match: async k => store.get(k) };
-globalThis.fetch = async u => (asked.push(String(u)), { ok: true, status: 200, body: 'net:' + u, clone() { return this; } });
+globalThis.fetch = async r => { const u = r.url || String(r); asked.push(u); return { ok: true, status: 200, body: 'net:' + u, clone() { return this; } }; };
 ";
     let run = r"
 const go = async (path, mode) => {
@@ -176,7 +176,7 @@ const go = async (path, mode) => {
     let d = tmpdir("sw-nav");
     std::fs::write(d.join("t.js"), format!("{harness}\n{sw}\n{run}")).unwrap();
     let o = std::process::Command::new("node").arg(d.join("t.js")).output().unwrap();
-    let want = r#"["net:/","net:/","net:/","net:/","net:/","/ / / / /","cached-page","cached-page","cached-page","cached-page","cached-page","PASS","PASS","PASS","PASS"]"#;
+    let want = r#"["net:/","net:/","net:/","net:/","net:http://h/a/@V/nope.js","/ / / / http://h/a/@V/nope.js","cached-page","cached-page","cached-page","cached-page","net:http://h/a/@V/nope.js","PASS","PASS","PASS","PASS"]"#;
     assert_eq!(
         String::from_utf8_lossy(&o.stdout).trim(),
         want,

@@ -530,7 +530,7 @@ fn lanes_group_by_fleet_with_others() {
     assert_eq!(find(&lanes, "lanes-working").unwrap()["header"], "working (2)");
     assert_eq!(
         find(&lanes, "l-sendmeter-impl-12").unwrap()["subtitle"],
-        "impl · local · running: cargo test (4m)"
+        "impl · ‹local› · running: cargo test (4m)"
     );
     assert_eq!(
         find(&lanes, "lanes-stuck").unwrap_or_else(|| panic!("{lanes}"))["blocks"][0]["rows"][0]["id"],

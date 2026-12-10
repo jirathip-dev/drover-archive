@@ -144,6 +144,11 @@ fn integration_moved_catches_up_and_lands_on_the_fast_checks_again() {
     let r = Fake::default()
         .once(&format!("git -C {DIR} rev-parse origin/issue-12"), 0, HEAD)
         .once(&format!("git -C {DIR} merge-base --is-ancestor"), 1, "")
+        .once(
+            &format!("git -C {} rev-parse HEAD HEAD^{{tree}}", wt.display()),
+            0,
+            &format!("{NEW}\nt4ee"),
+        )
         .once(&format!("git -C {} rev-parse HEAD", wt.display()), 0, NEW)
         .reply("gh api repos/jirathip-dev/sendmeter/pulls/34/files", "src/a.rs\n")
         .reply("git", "");

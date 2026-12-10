@@ -86,10 +86,23 @@ fn dial(r: &dyn Runner, p: &Path, qs: &[(Method, Value)], m: Method) -> Result<(
     let waits: f64 = qs.iter().filter_map(|q| q.1.get("timeout")?.as_f64()).sum();
     let limit = Duration::from_secs(r.limits().shed_call_secs)
         .saturating_add(Duration::try_from_secs_f64(waits).unwrap_or_default());
-    let s = shed_client::Shed::at(p).timeout(Some(limit));
-    let h = s.hello().map_err(refused(m))?;
+    let h = greet(p, limit).map_err(refused(m))?;
     checked(&h, m)?;
-    Ok((s, h))
+    Ok((shed_client::Shed::at(p).timeout(Some(limit)), h))
+}
+
+fn greet(p: &Path, limit: Duration) -> Result<Hello, shed_client::Error> {
+    let at = |source| shed_client::Error::Io {
+        socket: p.to_owned(),
+        source,
+    };
+    let stream = std::os::unix::net::UnixStream::connect(p).map_err(at)?;
+    stream.set_read_timeout(Some(limit)).map_err(at)?;
+    match shed_client::Conn::over(stream) {
+        Ok(c) => Ok(c.server().clone()),
+        Err(shed_client::Error::Io { source, .. }) => Err(at(source)),
+        Err(e) => Err(e),
+    }
 }
 
 fn exchange(r: &dyn Runner, w: &Wire, qs: &[(Method, Value)]) -> Result<(Hello, Vec<Result<Value>>)> {

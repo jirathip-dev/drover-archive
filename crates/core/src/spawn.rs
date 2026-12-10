@@ -1447,7 +1447,7 @@ fn start(
     event("spawn-started", d)?;
     pj = plan_json(&p, &on, (&local, reopen), (&bt, &labels, &acp));
     pj.put("history", json!(history.line(&p.branch)));
-    let at_ms = u64::try_from(crate::clock::nanos() / 1_000_000).unwrap_or(u64::MAX);
+    let at_ms = crate::clock::now_ms();
     crate::slo::start_healed(ctx, (fleet, issue), || bt.start(ctx, r, &pane, &labels, &wt, &acp))?;
     crate::starts::started(ctx, fleet, issue);
     let mut dirs: Vec<String> = f.clone_build.clone();

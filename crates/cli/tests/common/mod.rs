@@ -533,7 +533,7 @@ fn reap_at_exit(d: &Path) {
     writeln!(reaper.stdin.as_mut().unwrap(), "{}", d.display()).unwrap();
 }
 
-const LANE_ENV: [&str; 9] = [
+const LANE_ENV: [&str; 12] = [
     "DROVER_LANE",
     "DROVER_HOST",
     "DROVER_OUTBOX",
@@ -543,9 +543,12 @@ const LANE_ENV: [&str; 9] = [
     "DROVER_SCRATCH_TARGET",
     "DROVER_PORT",
     "GATEKEEPER_HEAD",
+    "RUSTC_WRAPPER",
+    "GITHUB_ACTIONS",
+    "RUNNER_ENVIRONMENT",
 ];
 
-/// The env a lane exports, cleared once so a test run on a lane never sees it.
+/// The env a lane or the coverage run exports, cleared once so a test never sees it.
 pub fn without_lane_env() {
     static CLEARED: std::sync::Once = std::sync::Once::new();
     CLEARED.call_once(|| LANE_ENV.iter().for_each(|k| std::env::remove_var(k)));

@@ -13,6 +13,7 @@ The first `:root` block of `web/src/board.css` (the page's CSS, #927) is the onl
 | `--fs-meta` | 11px | secondary text: ages, reasons, captions |
 | `--fs-input` | 16px | inputs, textareas, selects (iOS zooms below 16 px) |
 | `--fs-code` | 32px | the pairing code's digits (#59) |
+| `--fs-icon` | 26px | a file card's type glyph (#2667) |
 | `--ctl` | 28px | the visible height of every control |
 | `--hit` | 44px | the minimum tap area |
 | `--s1` … `--s4` | 4 / 8 / 12 / 16px | margins, paddings, gaps, offsets |
