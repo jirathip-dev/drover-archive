@@ -1,0 +1,7 @@
+about = "PR WebKit smoke gate (#2708): keyboard focus/caret (#1310), real url links (#1085) and parity rows (#1094: R25 sheet close, R5 loader strip)"
+fix = "fix the page or the flow the test names; a timing budget is raised only in its own issue"
+budget_secs = 600
+leg = "ui-webkit"
+setup = ["rust", "node"]
+paths = ["web/**", "assets/**", "crates/server/**", "crates/cli/tests/support/webview.mjs", "scripts/webkit.sh", "crates/cli/tests/keyboard_webkit.rs", "crates/cli/tests/ui/keyboard.mjs", "crates/cli/tests/url_links.rs", "crates/cli/tests/parity_webkit.rs"]
+run = "scripts/webkit.sh {tool:cargo-nextest} nextest run --locked --no-fail-fast --test-threads 2 --test ui_webkit -E 'test(/^keyboard_webkit::/) | test(/^url_links::/) | test(/^parity_webkit::/)'"

@@ -1,3 +1,7 @@
 fast  = ["core/arch", "rust/fmt", "rust/clippy", "core/test-sleeps"]
-daily = ["rust/complexity", "rust/dead-code", "rust/build-shape", "core/duplication", "core/surface",
-         "core/test-health", "ts/complexity", "ts/knip", "local/assets", "local/web-lines"]
+daily = [
+    "rust/complexity", "rust/dead-code", "rust/build-shape", "core/duplication", "core/surface",
+    "core/test-health", "ts/complexity", "ts/knip", "local/assets", "local/web-lines",
+    "local/webkit-drafts", "local/webkit-herd", "local/webkit-issue-sheet", "local/webkit-parity-red",
+    "local/webkit-screen-pages", "local/webkit-thread-open", "local/webkit-threads",
+]

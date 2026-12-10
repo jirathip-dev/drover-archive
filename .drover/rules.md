@@ -13,7 +13,7 @@
 - don't break .drover/arch.toml's layers, bans, size baselines (a baselined file or fn you touch lowers its entry), frozen or generated files (docs/workflow.md, web/dist and the brief goldens from `just gen`), leave code past its `remove-by:` date, or leave a doc stale; trips: a file over its size baseline, a line added to a frozen file, an edit to a role, brief, the flow table or web/src without just gen, a remove-by date, behaviour a doc describes (enforced by: core/arch and local/gen)
 - don't write a waiting or next-step line outside crate::promise::Say; trips: a waiting or next-step line in a status, card or brief (enforced by: core/arch, #854 bans)
 - don't fail an active lesson check; trips: any change while a lesson check is active (enforced by: core/rules)
-- don't break the board at 390 px, its WebKit sheet close or first paint; trips: any edit under web/src, assets/ or the page shell (enforced by: the local/ui-* and local/webkit-* gates)
+- don't break the board at 390 px, its WebKit sheet close or first paint; trips: any edit under web/src, assets/ or the page shell (enforced by: the local/ui-* and local/webkit-smoke gates)
 - don't open a PR whose body names no tested head sha or lacks `## For humans`; trips: every PR body (enforced by: core/pr-body, `drover turn done` PR_BODY)
 - don't stress the shared host from a lane: no `yes`, `stress` or busy loops, no N parallel copies; cap the run or reproduce under load in CI; trips: a local run of a heavy test, a loop in a shell command (enforced by: hook HOST_STRESS)
 - don't call git, gh, ssh or a db write on serve's request path; trips: a serve route handler or anything it calls (enforced by: the request-path guard test, crates/cli/tests/serve_health.rs)
