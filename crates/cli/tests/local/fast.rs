@@ -2,7 +2,7 @@ use super::checks::{done_at, opened, ran, world, Host, World};
 use super::g;
 use crate::common::*;
 use drover::pipelines::runs;
-use drover::pipelines::spec::CHECK;
+use drover::pipelines::spec::{Tier, CHECK};
 use serde_json::Value;
 use std::path::Path;
 
@@ -154,9 +154,7 @@ fn a_pr_check_drops_daily_gates_and_coverage_and_uses_tiers_fast() {
     assert_eq!(code, 0, "red daily gate does not block normal PR: {out}");
     let check = runs::at(&w.c, "sendmeter", CHECK, &head).unwrap().unwrap();
     let steps = runs::steps(&w.c, check.id).unwrap();
-    let got: Vec<(&str, drover::pipelines::spec::Tier)> =
-        steps.iter().map(|s| (s.name.as_str(), s.spec.tier)).collect();
-    use drover::pipelines::spec::Tier;
+    let got: Vec<(&str, Tier)> = steps.iter().map(|s| (s.name.as_str(), s.spec.tier)).collect();
     assert_eq!(
         got,
         [

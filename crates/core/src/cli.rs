@@ -1831,7 +1831,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                         .map(|x| x.1)
                         .collect();
                     let (log, st) = (crate::waiting::Log::new(&events), crate::events::fold(&events));
-                    for s in crate::waiting::listed(&events, &cfg) {
+                    for s in crate::queue::waiting_listed(&events, &cfg) {
                         let (Some(f), pr) = (cfg.fleet.get(&s.fleet), crate::gh::cached_pr(ctx, &s.fleet, s.issue))
                         else {
                             continue;

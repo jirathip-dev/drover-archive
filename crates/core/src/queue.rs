@@ -628,13 +628,31 @@ pub fn sweep_held(events: &[Event], fleet: &str) -> Vec<u64> {
         .collect()
 }
 
+/// `drover waiting`'s queued and active rows: `waiting::guarded`'s, then each queued issue a `SWEEP_RED` hold keeps back.
+pub fn waiting_listed(events: &[Event], cfg: &crate::config::Config) -> Vec<crate::events::IssueState> {
+    let mut out = crate::waiting::guarded(events, cfg);
+    for f in cfg.fleet.keys() {
+        for n in sweep_held(events, f) {
+            if !out.iter().any(|g| g.fleet == *f && g.issue == n) {
+                let s = fold(events).remove(&(f.clone(), n));
+                out.push(s.unwrap_or_else(|| crate::events::IssueState {
+                    fleet: f.clone(),
+                    issue: n,
+                    state: "queued".into(),
+                    ..Default::default()
+                }));
+            }
+        }
+    }
+    out
+}
+
 fn quiet(events: &[Event], st: &States, fleet: &str, (n, ctx): (u64, &crate::Ctx)) -> Option<(String, String)> {
     if let Some(h) = crate::respawn::held(events, fleet, n) {
         return Some(("failed start".into(), crate::respawn::line(&ctx.limits(), ctx.now, h)));
     }
     if let Some(h) = crate::sweep::holds(events, st, fleet, n) {
-        let say = crate::promise::Say::SweepRed(crate::sweep::hold_line(h)).line();
-        return Some(("skip SWEEP_RED".into(), say));
+        return Some(("skip SWEEP_RED".into(), crate::sweep::wait_line(h)));
     }
     let h = crate::overlap::held(events, st, fleet, n)?;
     Some(("skip OVERLAP_HELD".into(), crate::overlap::line(h)))

@@ -57,9 +57,8 @@ impl Tiers {
         }
         match &self.fast {
             Some(fast) if fast.iter().any(|g| g == id) => Tier::Fast,
-            Some(_) => Tier::Pr,
             None if gatekeeper_fast => Tier::Fast,
-            None => Tier::Pr,
+            Some(_) | None => Tier::Pr,
         }
     }
 }

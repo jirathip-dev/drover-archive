@@ -496,14 +496,14 @@ fn a_cleanup_open_through_3_red_sweeps_holds_other_first_starts_until_it_merges_
         format!("{queued}\n"),
         "a PR in flight merges; the hold stays"
     );
-    assert!(runs::list(&w.c, "sendmeter", Some("daily")).unwrap().len() == 5);
+    assert_eq!(runs::list(&w.c, "sendmeter", Some("daily")).unwrap().len(), 5);
 
     let out = merge(&c, &r, (fix.0, &fix.1));
     assert_eq!(next(&w, &r), (0, format!("{queued}\n")), "{out}");
     let daily = runs::list(&w.c, "sendmeter", Some("daily")).unwrap();
     assert_eq!(daily.len(), 6, "a sweep is asked in the cleanup's merge: {out}");
-    let head = g(&w.adm, &["ls-remote", "origin", "refs/heads/staging"]);
-    assert!(head.starts_with(&daily[0].sha), "{head} {out}");
+    let tip = g(&w.adm, &["ls-remote", "origin", "refs/heads/staging"]);
+    assert!(tip.starts_with(&daily[0].sha), "{tip} {out}");
     assert!(
         out.contains(&format!("sweep run {} asked at {:.7}", daily[0].id, daily[0].sha)),
         "{out}"

@@ -1255,25 +1255,6 @@ fn notes(now: u64, cfg: &Config, ev: &[Event], (s, sp): (&IssueState, Option<&Ev
     format!("{ladder}{}", if stale { " · rules stale" } else { "" })
 }
 
-/// `drover waiting`'s queued and active rows: `guarded`'s, then each queued issue a `SWEEP_RED` hold keeps back.
-pub fn listed(events: &[Event], cfg: &Config) -> Vec<IssueState> {
-    let mut out = guarded(events, cfg);
-    for f in cfg.fleet.keys() {
-        for n in crate::queue::sweep_held(events, f) {
-            if !out.iter().any(|g| g.fleet == *f && g.issue == n) {
-                let s = fold(events).remove(&(f.clone(), n));
-                out.push(s.unwrap_or_else(|| IssueState {
-                    fleet: f.clone(),
-                    issue: n,
-                    state: "queued".into(),
-                    ..Default::default()
-                }));
-            }
-        }
-    }
-    out
-}
-
 /// The issues `check` guards: impl, fix, review or ready, and each fleet's next startable queued one.
 pub fn guarded(events: &[Event], cfg: &Config) -> Vec<IssueState> {
     let st = fold(events);
