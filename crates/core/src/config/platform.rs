@@ -38,4 +38,11 @@ impl Platform {
             Platform::Macos
         }
     }
+    /// Every tag in `needs` is one this runners platform provides.
+    pub fn meets(self, needs: &[String]) -> bool {
+        needs.iter().all(|t| match self {
+            Platform::Macos => matches!(t.as_str(), "mac" | "macos" | "os:macos"),
+            Platform::Linux => matches!(t.as_str(), "linux" | "os:linux"),
+        })
+    }
 }

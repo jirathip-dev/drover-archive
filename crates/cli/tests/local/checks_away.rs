@@ -602,3 +602,108 @@ fn a_run_held_on_a_busy_runners_lock_alerts_then_runs_again_once_its_holder_is_g
     assert_eq!(code, 0, "{out}");
     assert_eq!(row(&w, &head).unwrap().state, "success", "{out}");
 }
+
+#[test]
+fn a_step_with_needs_mac_never_plans_the_linux_runner_when_check_on_has_both() {
+    use drover::config::Platform::{Linux, Macos};
+    let cfg = Config::load(&world("checks-away-needs-both", BOTH).c.config).unwrap();
+    let f = &cfg.fleet["sendmeter"];
+    assert_eq!(f.check_on, vec![Macos, Linux]);
+    let file = "\
+on = [\"merge\"]
+[[step]]
+name = \"build-macos\"
+needs = [\"mac\"]
+run = \"./build.sh\"
+[[step]]
+name = \"build-linux\"
+needs = [\"linux\"]
+run = \"./build.sh\"
+[[step]]
+name = \"main-only\"
+needs = [\"main\"]
+run = \"./main.sh\"
+";
+    let s = drover::pipelines::spec::parse("release", "release.toml", file, f).unwrap();
+    assert_eq!(
+        s.steps[0].tags(),
+        vec![Macos],
+        "needs = [mac] must never plan the linux runner"
+    );
+    assert_eq!(s.steps[1].tags(), vec![Linux]);
+    assert_eq!(s.steps[2].tags(), vec![], "unmatched needs runs on the main host");
+
+    let linux_only = "\ncheck_on = [\"linux\"]\nprivate_names = [\"acme-private-one\"]";
+    let cfg_l = Config::load(&world("checks-away-needs-linux", linux_only).c.config).unwrap();
+    let fl = &cfg_l.fleet["sendmeter"];
+    let s = drover::pipelines::spec::parse("release", "release.toml", file, fl).unwrap();
+    assert_eq!(
+        s.steps[0].tags(),
+        vec![],
+        "with only a linux runner, needs = [mac] stays on the main host"
+    );
+}
+
+#[test]
+fn release_sign_refuses_non_macho_and_prints_notary_log_on_invalid() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/release-sign.sh");
+    let dir = std::env::temp_dir().join(format!("drover-release-sign-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let bad = dir.join("drover-aarch64-apple-darwin");
+    std::fs::write(&bad, "not a mach-o binary\n").unwrap();
+    let out = Command::new("sh").arg(&script).arg(&bad).output().unwrap();
+    assert!(!out.status.success(), "non-Mach-O must exit non-zero");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("expected a Mach-O binary"), "{err}");
+    assert!(err.contains("text"), "stderr should name the file type: {err}");
+
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let stub = |name: &str, body: &str| {
+        let p = bin.join(name);
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    stub("file", "echo 'Mach-O 64-bit executable arm64'");
+    stub("lipo", "echo 'arm64'");
+    stub("security", "exit 0");
+    stub("codesign", "exit 0");
+    stub("ditto", "exit 0");
+    stub(
+        "xcrun",
+        r#"if [ "$1" = "notarytool" ] && [ "$2" = "submit" ]; then
+  echo '{"id":"fake-sub-123","status":"Invalid"}'
+  exit 0
+fi
+if [ "$1" = "notarytool" ] && [ "$2" = "log" ]; then
+  echo "NOTARY_LOG_FOR_$3: binary is not signed"
+  exit 0
+fi
+exit 0"#,
+    );
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    let out = Command::new("sh")
+        .arg(&script)
+        .arg(&bad)
+        .env("PATH", path)
+        .env("MACOS_CERT_P12", "ZHVtbXk=")
+        .env("MACOS_CERT_PASSWORD", "pw")
+        .env("ASC_API_KEY_P8", "ZHVtbXk=")
+        .env("ASC_API_KEY_ID", "kid")
+        .env("ASC_API_ISSUER_ID", "iss")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!out.status.success(), "Invalid notarization must exit non-zero");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("NOTARY_LOG_FOR_fake-sub-123"),
+        "expected notarytool log output on stderr, got: {err}"
+    );
+    assert!(err.contains("notarization not accepted"), "{err}");
+}

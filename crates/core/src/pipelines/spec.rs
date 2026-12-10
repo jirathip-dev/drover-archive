@@ -322,7 +322,13 @@ fn step(
     let (on, then_on) = match s.on {
         _ if mini => (None, vec![]),
         Some(t) => (Some(t), vec![]),
-        None => split(&f.check_on),
+        None => match s.needs.as_deref() {
+            Some(needs) => {
+                let tags: Vec<Platform> = f.check_on.iter().copied().filter(|p| p.meets(needs)).collect();
+                split(&tags)
+            }
+            None => split(&f.check_on),
+        },
     };
     let timeout = match &s.timeout {
         Some(t) => Some(secs(t).ok_or_else(|| {
