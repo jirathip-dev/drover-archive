@@ -84,8 +84,8 @@ herdsman's steps:
 
 | step | host | what |
 |---|---|---|
-| `build-macos` | tagged `mac`, heavy slot, `timeout = "90m"` | `cargo build --release --locked -p drover` in a detached worktree of the bare repo; the binary goes to `dist/drover-aarch64-apple-darwin`. It keeps nothing: an unsigned binary is never published. |
-| `sign-macos` | tagged `mac` | `scripts/release-sign.sh` on that file (sign, notarize, verify, as in the workflow above), with the five secrets below; keeps `dist/drover-aarch64-apple-darwin` only when every check passed. |
+| `build-macos` | tagged `mac`, heavy slot, `timeout = "90m"` | `cargo build --release --locked -p drover` in a detached worktree of the bare repo; the binary goes to dist/drover-aarch64-apple-darwin. It keeps nothing: an unsigned binary is never published. |
+| `sign-macos` | tagged `mac` | `scripts/release-sign.sh` on that file (sign, notarize, verify, as in the workflow above), with the five secrets below; keeps dist/drover-aarch64-apple-darwin only when every check passed. |
 | `build-linux` | tagged `linux` | `optional = true`. No host has that tag today, so the step is skipped and the release goes out macOS-only (`release-partial`, the #1288 rule reversed). No cross toolchain is added. |
 
 The two macOS steps share the run's checkout, so they run on the main host (a Mac). `needs` picks the main host
