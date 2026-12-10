@@ -17,8 +17,7 @@ const HARD: [&str; 5] = [
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
-    #[serde(default)]
-    fast: Vec<String>,
+    fast: Option<Vec<String>>,
     #[serde(default)]
     daily: Vec<String>,
     #[serde(default)]
@@ -28,11 +27,16 @@ struct File {
 /// `.drover/tiers.toml` at one commit, built by `load` only, which refuses a hard rule under `daily`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tiers {
+    fast: Option<Vec<String>>,
     daily: Vec<String>,
     run: BTreeMap<String, String>,
 }
 
 impl Tiers {
+    /// The gates that make up the fast tier, when the file names them; None uses gatekeeper's done selection.
+    pub fn fast(&self) -> Option<&[String]> {
+        self.fast.as_deref()
+    }
     /// The gates the daily sweep runs and no PR needs.
     pub fn daily(&self) -> &[String] {
         &self.daily
@@ -41,6 +45,28 @@ impl Tiers {
     pub fn run(&self) -> &BTreeMap<String, String> {
         &self.run
     }
+    /// True when `id` is listed under `daily`.
+    pub fn is_daily(&self, id: &str) -> bool {
+        self.daily.iter().any(|g| g == id)
+    }
+    /// The tier of gate `id`, falling back to `gatekeeper_fast` when `fast` is unset.
+    pub fn of(&self, id: &str, gatekeeper_fast: bool) -> super::spec::Tier {
+        use super::spec::Tier;
+        if self.is_daily(id) {
+            return Tier::Daily;
+        }
+        match &self.fast {
+            Some(fast) if fast.iter().any(|g| g == id) => Tier::Fast,
+            Some(_) => Tier::Pr,
+            None if gatekeeper_fast => Tier::Fast,
+            None => Tier::Pr,
+        }
+    }
+}
+
+/// Instant rule for `turn done`: `.drover/tiers.toml` at `sha` in `dir` loads and puts no hard rule under `daily`.
+pub fn lint(r: &dyn Runner, dir: &Path, sha: &str) -> Result<(), String> {
+    load(r, dir, sha).map(|_| ())
 }
 
 /// The tiers file at `sha` in `home`: None when the commit has none; Err says why it does not load, naming the gate a hard rule puts under `daily`.
@@ -63,10 +89,13 @@ pub fn load(r: &dyn Runner, home: &Path, sha: &str) -> Result<Option<Tiers>, Str
             HARD.join(", ")
         ));
     }
-    if let Some(g) = f.daily.iter().find(|g| f.fast.contains(g)) {
-        return Err(format!("{FILE} at {sha:.7}: {g} is both fast and daily"));
+    if let Some(fast) = &f.fast {
+        if let Some(g) = f.daily.iter().find(|g| fast.contains(g)) {
+            return Err(format!("{FILE} at {sha:.7}: {g} is both fast and daily"));
+        }
     }
     Ok(Some(Tiers {
+        fast: f.fast,
         daily: f.daily,
         run: f.run,
     }))

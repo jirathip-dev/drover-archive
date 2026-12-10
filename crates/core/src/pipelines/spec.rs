@@ -125,13 +125,14 @@ pub struct Step {
     pub then_on: Vec<Platform>,
 }
 
-/// Which tier a part is in: the fast one a review waits for, the full one CI runs, or the daily sweep of the integration head.
+/// Which tier a part is in: the fast one a review waits for, the PR one CI runs, or the daily sweep of the integration head.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Tier {
     Fast,
     #[default]
-    Full,
+    #[serde(alias = "full")]
+    Pr,
     Daily,
 }
 
@@ -349,7 +350,7 @@ fn step(
         timeout,
         approve: s.approve,
         optional: s.optional,
-        tier: if s.fast { Tier::Fast } else { Tier::Full },
+        tier: if s.fast { Tier::Fast } else { Tier::Pr },
         reuse: s.reuse.unwrap_or(true),
         scoped: false,
         on,

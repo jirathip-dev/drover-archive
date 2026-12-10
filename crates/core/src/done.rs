@@ -102,6 +102,9 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
             return crate::gate::refused(CODE, why);
         }
     }
+    if let Err(why) = crate::pipelines::tier::lint(&on, Path::new(wt), &head) {
+        return refuse(CODE, format!("{why}, then `drover turn done` again"));
+    }
     let failed = std::cell::RefCell::new(None);
     let read = |a: &[&str]| git(a).map_err(|e| failed.replace(Some(e))).ok();
     let subject = |c: &str| read(&["log", "-1", "--format=%s", c]);

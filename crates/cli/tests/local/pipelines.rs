@@ -974,13 +974,13 @@ fn shows_reused_and_a_rerun_runs(w: &World, r: &Host, same: &str, reused: u64, f
     let (code, out) = run(&w.c, r, &["pr", "sendmeter", "2300"]);
     assert_eq!(code, 0, "{out}");
     assert!(
-        out.contains(&format!("check gates success at {same:.7} · full 1/1 (1 reused) · log")),
+        out.contains(&format!("check gates success at {same:.7} · pr 1/1 (1 reused) · log")),
         "{out}"
     );
     let (code, out) = run(&w.c, r, &["pipeline", "show", "sendmeter", &reused.to_string()]);
     assert_eq!(code, 0, "{out}");
     assert!(
-        out.contains(" success · 1 parts reused, nothing ran · full 1/1 (1 reused)"),
+        out.contains(" success · 1 parts reused, nothing ran · pr 1/1 (1 reused)"),
         "{out}"
     );
     assert!(out.contains(&format!("step gates reused from run {first}")), "{out}");

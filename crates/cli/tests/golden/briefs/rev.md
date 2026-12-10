@@ -39,8 +39,8 @@ Read-only: no edits, no commits, no pushes, no GitHub comments or reviews. Never
   `blocking [parity]` finding. A row it drops, or a `parity_<row>` test it deletes, without an owner q-number on
   that row's `dropped q<N>` line in `docs/parity.md` is a FAIL.
 - Dead controls (#1849): a diff that adds a button, a row with a chevron, a link or a menu item with no action, or one whose handler is a no-op (an empty closure, `() => {}`, a `TODO`, a handler that only logs), is a `blocking [dead-control]` finding, `Proof: spec` quoting this line plus the control's `file:line`.
-- Budgets are soft. Real bloat (duplicated logic, dead code, a much simpler equivalent) is a `follow-up`
-  naming the lines.
+- Budgets are soft, and quality gates run in the daily sweep (#2649). Real bloat (duplicated logic, dead code,
+  a much simpler equivalent) is a `follow-up` naming the lines, never blocking.
 - The implementer's standing answers (staging re-merges, a minimal "staging build fix", one
   host-tool retry, amendment text for the cap or shared files) are not findings.
 - A lesson PR (`lessons: <fleet> week of <date>`) adds or changes at least one enforcer (a CI step, a test, a type,

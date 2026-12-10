@@ -1,18 +1,21 @@
-# Gate tiers and the daily sweep (#2647)
+# Gate tiers and the daily sweep (#2647, #2648, #2649)
 
-`.drover/tiers.toml` in a repo gives its gates a tier (ADR: the tiers page of #2485, over `docs/architecture/ci-checks/adr.md`). In this
-slice only the sweep reads it; every PR still runs the same gates.
+`.drover/tiers.toml` in a repo gives its gates a tier (ADR: the tiers page of #2485, over `docs/architecture/ci-checks/adr.md`).
+A PR check reads `.drover/tiers.toml` at the merge base (#2649): gates under `daily` (and `local/coverage`) drop out of
+the PR check and run in the daily sweep; `fast` names the fast tier (when unset, gatekeeper's done selection picks it).
+A cleanup issue's PR keeps the daily gates so it proves the sweep's findings are gone.
 
 ```toml
 daily = ["rust/complexity", "rust/dead-code"]   # the gates the daily sweep runs
-fast  = ["core/arch", "rust/fmt"]                # read in a later slice; a gate is never both
+fast  = ["core/arch", "rust/fmt"]                # the PR check's fast tier; a gate is never both
 
 [run]                                            # a repo's own daily commands, by name (no gatekeeper needed)
 knip = "pnpm knip"
 ```
 
 The file does not load when `daily` names a hard rule: `core/arch`, `core/hygiene`, `core/rules`, `core/ratchet`,
-`core/pr-body`, or any gate `.drover/rules.md` names after `enforced by`. The error names the gate.
+`core/pr-body`, or any gate `.drover/rules.md` names after `enforced by`. The error names the gate, and `drover turn done`
+refuses a PR head whose `.drover/tiers.toml` does not load (`DONE_CHECK`).
 
 The built-in `cleanup` job ([jobs.md](jobs.md)) runs `drover integration <fleet> sweep` hourly on a local fleet:
 

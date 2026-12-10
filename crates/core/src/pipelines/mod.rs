@@ -326,7 +326,7 @@ pub fn verdict(ctx: &Ctx, run: &Run, tier: Option<Tier>) -> Result<Verdict> {
 pub(crate) fn tiers(ctx: &Ctx, run: &Run) -> Result<String> {
     let steps = runs::steps(ctx, run.id)?;
     let mut line = String::new();
-    for (t, word) in [(Tier::Fast, "fast"), (Tier::Full, "full"), (Tier::Daily, "daily")] {
+    for (t, word) in [(Tier::Fast, "fast"), (Tier::Pr, "pr"), (Tier::Daily, "daily")] {
         let of = steps.iter().filter(|s| s.spec.tier == t).count();
         if of == 0 {
             continue;

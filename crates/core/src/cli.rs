@@ -2057,7 +2057,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     } else {
                         let summary = gh::summary(&pr, &branch, &cfg.fleet(&fleet)?.required_checks);
                         writeln!(out, "{summary}")?;
-                        for l in crate::forge::checks::lines(ctx, cfg.fleet(&fleet)?, &pr) {
+                        for l in crate::forge::checks::lines(ctx, r, cfg.fleet(&fleet)?, &pr) {
                             writeln!(out, "{l}")?;
                         }
                     }

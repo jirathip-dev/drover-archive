@@ -95,3 +95,21 @@ pub fn error(ctx: &Ctx, cfg: &Config, r: &dyn Runner, run: &Run, why: &str) -> R
         None => emit(&ctx.state, cfg, e.push()),
     }
 }
+
+/// A config file (such as `.drover/tiers.toml`) did not load at `at`: emit one `pipeline-invalid` alert per key.
+pub fn invalid_file(ctx: &Ctx, cfg: &Config, fleet: &str, (file, at, error): (&str, &str, &str)) -> Result<()> {
+    let key = format!("{file}:1: {error}");
+    let ev = working(&ctx.state)?;
+    if ev
+        .iter()
+        .any(|e| e.kind == "pipeline-invalid" && e.fleet == fleet && e.str("key") == Some(&key))
+    {
+        return Ok(());
+    }
+    let d = json!({"file": file, "line": 1, "error": error, "at": at, "key": key});
+    emit(
+        &ctx.state,
+        cfg,
+        Event::new(ctx.now, fleet, None, "pipeline-invalid", d).push().passive(),
+    )
+}

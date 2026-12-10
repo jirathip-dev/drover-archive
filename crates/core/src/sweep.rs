@@ -30,10 +30,16 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     look(ctx, cfg, (r, out), fleet, false)
 }
 
+/// True when `fleet` #`n` was filed by the `cleanup` job.
+pub fn is_cleanup(events: &[Event], fleet: &str, n: u64) -> bool {
+    events
+        .iter()
+        .any(|e| e.is("job-filed", fleet, n) && e.str("job") == Some(JOB))
+}
+
 /// After `fleet` #`n` merged: a cleanup issue's merge asks for a sweep of the new head at once, not after `sweep_hours`.
 pub fn landed(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, n): (&str, u64)) -> Result<()> {
-    let filed = |e: &Event| e.is("job-filed", fleet, n) && e.str("job") == Some(JOB);
-    if working(&ctx.state)?.iter().any(filed) {
+    if is_cleanup(&working(&ctx.state)?, fleet, n) {
         look(ctx, cfg, (r, out), fleet, true)?;
     }
     Ok(())

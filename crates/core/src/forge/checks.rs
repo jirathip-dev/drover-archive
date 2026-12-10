@@ -203,6 +203,7 @@ fn note(log: &Path, line: &str) {
 
 pub(crate) fn expand(
     ctx: &Ctx,
+    cfg: &Config,
     r: &dyn Runner,
     f: &Fleet,
     run: &Run,
@@ -214,7 +215,18 @@ pub(crate) fn expand(
     let base = super::git::merge_base(r, &home, &run.sha, &format!("refs/heads/{onto}"))
         .map_err(|e| format!("no merge base with {onto}: {e}"))?
         .into_string();
-    let parts = crate::pipelines::plan::gates(r, f, (run, &full.spec), (dir, &base))?;
+    let tiers = match crate::pipelines::tier::load(r, &home, &base) {
+        Ok(t) => t,
+        Err(why) => {
+            crate::pipelines::alerts::invalid_file(ctx, cfg, &f.name, (crate::pipelines::tier::FILE, &base, &why)).ok();
+            None
+        }
+    };
+    let keep_daily = pr
+        .as_ref()
+        .and_then(|p| p.issue)
+        .is_some_and(|n| crate::events::working(&ctx.state).is_ok_and(|ev| crate::sweep::is_cleanup(&ev, &f.name, n)));
+    let parts = crate::pipelines::plan::gates(r, f, (run, &full.spec), (dir, &base), (tiers.as_ref(), keep_daily))?;
     Ok((base, parts))
 }
 
@@ -432,9 +444,12 @@ pub fn tail(path: &str) -> Option<String> {
 }
 
 /// `drover pr`'s lines for a local fleet's checks at `pr`'s head: state, tiers and log path, then each part that is not green (none on a GitHub fleet).
-pub fn lines(ctx: &Ctx, f: &Fleet, pr: &Value) -> Vec<String> {
+pub fn lines(ctx: &Ctx, r: &dyn Runner, f: &Fleet, pr: &Value) -> Vec<String> {
     let head = pr.at("headRefOid").as_str().unwrap_or_default();
-    if f.forge_dir().is_none() || pr.is_null() {
+    let Some(home) = f.forge_dir() else {
+        return vec![];
+    };
+    if pr.is_null() {
         return vec![];
     }
     let Some(run) = runs::at(ctx, &f.name, CHECK, head).ok().flatten() else {
@@ -451,10 +466,31 @@ pub fn lines(ctx: &Ctx, f: &Fleet, pr: &Value) -> Vec<String> {
         _ => c.state.clone(),
     };
     let tiers = crate::pipelines::tiers(ctx, &run).unwrap_or_default();
+    let sweep = daily_note(ctx, r, (f, &home), &run);
     let mut all = vec![format!(
-        "check {} {state} at {:.7}{tiers} · log {}",
+        "check {} {state} at {:.7}{tiers}{sweep} · log {}",
         c.name, c.head_sha, c.log_path
     )];
     all.extend(crate::pipelines::not_green(ctx, &run).unwrap_or_default());
     all
+}
+
+fn daily_note(ctx: &Ctx, r: &dyn Runner, (f, home): (&Fleet, &Path), run: &Run) -> String {
+    if run.base.is_empty() {
+        return String::new();
+    }
+    let cleanup = issue_at(ctx, r, f, &run.sha)
+        .is_some_and(|n| crate::events::working(&ctx.state).is_ok_and(|ev| crate::sweep::is_cleanup(&ev, &f.name, n)));
+    if cleanup {
+        return String::new();
+    }
+    let Ok(Some(t)) = crate::pipelines::tier::load(r, home, &run.base) else {
+        return String::new();
+    };
+    let n = t.daily().len();
+    if n == 0 {
+        return String::new();
+    }
+    let word = if n == 1 { "gate is" } else { "gates are" };
+    format!(" · {n} daily {word} the sweep's")
 }

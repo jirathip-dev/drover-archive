@@ -72,12 +72,12 @@ fn part(name: &str, run: &str, f: &Fleet, tier: Tier) -> Part {
     }
 }
 
-/// The built-in `check` on each head: each `done_checks` entry (fast), then `gates` running `local_check` (full).
+/// The built-in `check` on each head: each `done_checks` entry (fast), then `gates` running `local_check` (pr).
 pub fn check(f: &Fleet) -> Spec {
     let full = f.local_check.clone().unwrap_or_else(|| crate::gatekeeper::CHECK.into());
     let fast = f.done_checks.iter().flatten().filter(|c| **c != full);
     let mut steps: Vec<Part> = fast.map(|c| part(c, c, f, Tier::Fast)).collect();
-    steps.push(part(GATES, &full, f, Tier::Full));
+    steps.push(part(GATES, &full, f, Tier::Pr));
     Spec {
         name: CHECK.into(),
         on: vec![On::Head],
@@ -90,7 +90,7 @@ pub fn check(f: &Fleet) -> Spec {
 }
 
 pub(crate) fn adhoc(f: &Fleet, cmd: &str) -> Plan {
-    let p = part(ADHOC, cmd, f, Tier::Full);
+    let p = part(ADHOC, cmd, f, Tier::Pr);
     Plan {
         name: format!("{ADHOC}-{:.12}", p.part()),
         order: Order::Set,
@@ -113,6 +113,7 @@ pub fn daily(f: &Fleet, tiers: &super::tier::Tiers, (gatekeeper, coverage): (boo
         .daily()
         .iter()
         .map(|g| (g.as_str(), crate::gatekeeper::id_line(g)));
+    let has_cov = tiers.is_daily(crate::gatekeeper::COVERAGE);
     let ci = [
         (NIGHTLY, crate::gatekeeper::nightly_line()),
         (
@@ -120,7 +121,7 @@ pub fn daily(f: &Fleet, tiers: &super::tier::Tiers, (gatekeeper, coverage): (boo
             crate::gatekeeper::ci_id_line(crate::gatekeeper::COVERAGE),
         ),
     ];
-    let ci = ci.into_iter().filter(|(n, _)| coverage || *n == NIGHTLY);
+    let ci = ci.into_iter().filter(|(n, _)| (coverage && !has_cov) || *n == NIGHTLY);
     let gates = gates.chain(ci).filter(|_| gatekeeper);
     let runs = tiers.run().iter().map(|(n, c)| (n.as_str(), c.clone()));
     let parts = gates
@@ -138,7 +139,7 @@ pub fn daily(f: &Fleet, tiers: &super::tier::Tiers, (gatekeeper, coverage): (boo
     }
 }
 
-/// The fleet's `premerge` entries whose `when` matches a path of `diff` (the tree's changed files, read only for a `when`), one full part each; it runs where it is asked.
+/// The fleet's `premerge` entries whose `when` matches a path of `diff` (the tree's changed files, read only for a `when`), one PR part each; it runs where it is asked.
 pub fn premerge(f: &Fleet, diff: impl FnOnce() -> String) -> Plan {
     let all = crate::gate::premerge_checks(f);
     let files = if all.iter().any(|c| !c.when.is_empty()) {
@@ -152,7 +153,7 @@ pub fn premerge(f: &Fleet, diff: impl FnOnce() -> String) -> Plan {
         .filter(|c| c.when.is_empty() || c.when.iter().any(&glob))
         .map(|c| Step {
             needs: vec![],
-            ..part(&c.name, &c.run, f, Tier::Full)
+            ..part(&c.name, &c.run, f, Tier::Pr)
         })
         .collect();
     Plan {
@@ -167,12 +168,13 @@ pub(crate) fn lists_gates(p: &Part) -> bool {
     p.run == crate::gatekeeper::CHECK
 }
 
-/// The gates `full` stands for in checkout `dir` of `run`: one scoped part each, the merge base and fast tier from gatekeeper (none when `done_checks` picks the fast tier); and the base commit.
+/// The gates `full` stands for in checkout `dir` of `run`: one scoped part each, dropping `tiers`'s daily gates (and `local/coverage`) unless `keep_daily`, fast tier from `tiers` or gatekeeper (none when `done_checks` picks it).
 pub fn gates(
     r: &dyn Runner,
     f: &Fleet,
     (run, full): (&Run, &Part),
     (dir, base): (&Path, &str),
+    (tiers, keep_daily): (Option<&super::tier::Tiers>, bool),
 ) -> Result<Vec<Part>, String> {
     let home = f.forge_dir().unwrap_or_default();
     let changed = git::changed_files(r, &home, &format!("{base}..{}", run.sha)).unwrap_or_default();
@@ -181,16 +183,32 @@ pub fn gates(
     let (picks, kinds) = (f.done_checks.is_none(), crate::heavy::Heavy::of(f, None));
     let mut parts: Vec<Part> = planned
         .into_iter()
-        .map(|p| {
-            let (g, tier) = (&p.gate, if picks && p.fast { Tier::Fast } else { Tier::Full });
-            Step {
+        .filter_map(|p| {
+            let g = &p.gate;
+            let daily = tiers.is_some_and(|t| t.is_daily(&g.id) || g.id == crate::gatekeeper::COVERAGE);
+            if daily && !keep_daily {
+                return None;
+            }
+            let tier = if !picks {
+                Tier::Pr
+            } else if let Some(t) = tiers {
+                match t.of(&g.id, p.fast) {
+                    Tier::Daily => Tier::Pr,
+                    other => other,
+                }
+            } else if p.fast {
+                Tier::Fast
+            } else {
+                Tier::Pr
+            };
+            Some(Step {
                 timeout: (g.budget > 0).then_some(g.budget),
                 reuse: p.cache,
                 scoped: true,
                 heavy: full.heavy && g.kind(&kinds).is_some(),
                 keep: full.keep.clone(),
                 ..part(&g.id, &crate::gatekeeper::gate_line(g), f, tier)
-            }
+            })
         })
         .collect();
     parts.sort_by_key(|p| (p.tier, p.heavy));

@@ -84,7 +84,7 @@ fn a_run_retried_after_an_infra_try_runs_only_the_parts_with_no_row() {
     let (code, out) = run(&w.c, &r, &["pr", "sendmeter", "2300"]);
     assert_eq!(code, 0, "{out}");
     assert!(
-        out.contains(&format!("check gates success at {head:.7} · fast 1/1 · full 1/1 · log")),
+        out.contains(&format!("check gates success at {head:.7} · fast 1/1 · pr 1/1 · log")),
         "{out}"
     );
 
@@ -106,7 +106,7 @@ fn a_run_retried_after_an_infra_try_runs_only_the_parts_with_no_row() {
     assert_eq!((times(&seen, "fast"), times(&seen, "full")), (1, 2));
     let (code, out) = run(&w.c, &r, &["pr", "sendmeter", "2300"]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("· fast 1/1 · full 1/1 (2 reused) · log"), "{out}");
+    assert!(out.contains("· fast 1/1 · pr 1/1 (2 reused) · log"), "{out}");
     let log = std::fs::read_to_string(row(&w, &next).unwrap().log_path).unwrap();
     let first = runs::at(&w.c, "sendmeter", CHECK, &head).unwrap().unwrap().id;
     assert!(
@@ -139,7 +139,7 @@ fn a_red_part_is_never_a_row_and_the_next_ask_at_its_tree_runs_it_again_and_only
     assert_eq!(rows(&w), 1);
     let (code, out) = run(&w.c, &r, &["pr", "sendmeter", "2300"]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("· fast 1/1 · full red (gates) (1 reused) · log"), "{out}");
+    assert!(out.contains("· fast 1/1 · pr red (gates) (1 reused) · log"), "{out}");
     assert!(
         out.contains("\n  gates failure exit 1 · log "),
         "the part that is not green: {out}"

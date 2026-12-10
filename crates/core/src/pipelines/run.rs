@@ -67,7 +67,7 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
         }
         Ok(Made::Wait(why)) => End::Again(why),
         Ok(Made::Held(co)) => {
-            let end = match expand(ctx, r, f, &mut run, steps, &co) {
+            let end = match expand(ctx, cfg, r, f, &mut run, steps, &co) {
                 Ok(Ok(steps)) => each(ctx, cfg, r, out, f, (&run, &steps), (&co, &home, &host, me)),
                 Ok(Err(end)) => Ok(end),
                 Err(e) => Err(e),
@@ -228,6 +228,7 @@ fn last_why(ctx: &Ctx, run: &Run) -> String {
 
 fn expand(
     ctx: &Ctx,
+    cfg: &Config,
     r: &dyn Runner,
     f: &Fleet,
     run: &mut Run,
@@ -239,7 +240,7 @@ fn expand(
         return Ok(Ok(steps));
     };
     let planned = if crate::gatekeeper::wrapped(&co.dir) {
-        crate::forge::checks::expand(ctx, r, f, run, (s, &co.dir))
+        crate::forge::checks::expand(ctx, cfg, r, f, run, (s, &co.dir))
     } else {
         Err(crate::gatekeeper::unwrapped())
     };
