@@ -611,6 +611,7 @@ fn git(w: &mut World, a: &[&str]) -> Out {
         ["merge-base", "--is-ancestor", ..] => err(1, ""),
         ["merge-tree", ..] => ok(format!("{:040x}\n", 7)),
         ["show", _] => err(128, "fatal: path does not exist"),
+        ["cat-file", "-e", p] if p.contains(':') => err(1, ""),
         ["worktree", "add", .., path, rev] => {
             std::fs::create_dir_all(std::path::Path::new(path).join(".git")).ok();
             let head = m.origin.get(rev.trim_start_matches("origin/")).cloned();
