@@ -1,5 +1,5 @@
 import { type Act, type Ctx, el, kids, morph, render, sent, values } from './blocks';
-import * as device from './device';
+import * as device from '../desk/device';
 import { apply, type Blk, blks, find, isBlk, isList, obj } from './ops';
 import { S, scene, sceneOn } from './scene';
 import { R, STYLES, colours, esc, get, moments, nodes, put, schemes, style, theme, themes } from './theme';

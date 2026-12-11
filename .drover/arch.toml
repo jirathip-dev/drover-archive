@@ -98,7 +98,7 @@ except = ["assets/types/**", "web/dist/**"]
 
 [[ban]]
 pattern = "./blocks"
-paths = ["web/src/device.ts"]
+paths = ["web/desk/device.ts"]
 reason = "#2349: /desk draws through the pinned blocks bundle only; drover's renderer is /play's"
 
 [[ban]]

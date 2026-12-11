@@ -4,7 +4,7 @@
   "type": "module",
   "description": "#265: the TypeScript board; `npm run build` writes dist/ (committed, embedded in the binary)",
   "scripts": {
-    "build": "esbuild src/main.ts --bundle --minify --format=esm --target=es2020 --outfile=dist/board.js && esbuild src/device.ts --bundle --minify --format=esm --target=es2020 --outfile=dist/device.js && esbuild src/board.css --bundle --minify --outfile=dist/board.css",
+    "build": "esbuild src/main.ts --bundle --minify --format=esm --target=es2020 --outfile=dist/board.js && esbuild desk/device.ts --bundle --minify --format=esm --target=es2020 --outfile=dist/device.js && esbuild src/board.css --bundle --minify --outfile=dist/board.css",
     "check": "tsc --noEmit"
   },
   "devDependencies": {
