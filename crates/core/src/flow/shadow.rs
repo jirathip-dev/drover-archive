@@ -186,6 +186,7 @@ pub fn run(
     let (t, events) = (table()?, crate::events::working(&ctx.state)?);
     LIVE.set(live.is_some());
     let plan = plan.fresh(&events, live.is_some());
+    let kicked = crate::drive::job::kicked(pass.fleet());
     for ((s, c, mut ep, step), clock) in plan.steps.into_iter().zip(plan.clocks) {
         let w = (plan.waits.iter()).find(|(x, w)| x.issue == s.issue && x.lane.as_ref() == Some(&w.lane));
         let (who, did, what) = today(f, &s, w.map(|x| &x.1));
@@ -209,6 +210,7 @@ pub fn run(
             ep.last.insert(step.row.clone(), ctx.now);
         }
         let mut now = decide(t, &s, &c, &ep, &clock, &cfg.limits).unwrap_or_else(|| step.clone());
+        ran(pass, (&s, &mut ep), &mut now, acts)?;
         let why = (acts.iter().filter(|a| a["issue"] == s.issue))
             .find_map(|a| a["why"].as_str())
             .unwrap_or_default();
@@ -220,7 +222,9 @@ pub fn run(
             now.held(h);
         }
         if let Some(r) = live {
-            super::act::raise(pass, cfg, r, (&s, &ep), &now, code)?;
+            if !kicked.contains(&s.issue) {
+                super::act::raise(pass, cfg, r, (&s, &ep), &now, code)?;
+            }
             continue;
         }
         if now.level > ep.level {
@@ -239,6 +243,22 @@ pub fn run(
         escalation(pass, (&s, &ep, &events), &now.row, &cond, act_secs)?;
         start(pass, &plan.board, (&s, &ep, &events), &now.row)?;
     }
+    Ok(())
+}
+
+fn ran(pass: &Pass, (s, ep): (&IssueState, &mut Episode), now: &mut Step, acts: &[Value]) -> Result<()> {
+    let Some(a) = now.now.due().filter(|a| !a.starts()) else {
+        return Ok(());
+    };
+    let did = |x: &&Value| x["issue"] == s.issue && x["step"] == a.name() && x["outcome"] == "ok";
+    if !acts.iter().any(|x| did(&x)) {
+        return Ok(());
+    }
+    let d = json!({"row": now.row, "try": now.tries, "action": a.name(), "outcome": "done", "shadow": true});
+    log(pass, s, "row-tried", d)?;
+    ep.ran.insert(now.row.clone(), now.tries);
+    ep.last.insert(now.row.clone(), pass.ctx().now);
+    now.now = Now::Wait;
     Ok(())
 }
 

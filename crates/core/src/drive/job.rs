@@ -8,6 +8,18 @@ use anyhow::Result;
 use serde_json::json;
 use std::io::Write;
 
+thread_local! {
+    static KICKED: std::cell::RefCell<std::collections::BTreeSet<(String, u64)>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+}
+
+pub(crate) fn kicked(fleet: &str) -> std::collections::BTreeSet<u64> {
+    KICKED.with_borrow_mut(|k| {
+        let mine = k.iter().filter(|x| x.0 == fleet).map(|x| x.1).collect();
+        k.retain(|x| x.0 != fleet);
+        mine
+    })
+}
+
 pub(super) fn planned(
     ctx: &Ctx,
     cfg: &Config,
@@ -21,8 +33,12 @@ pub(super) fn planned(
     if KICK.get().is_some() || cfg.limits.max_parallel_spawns == 0 || w.who != "drive" || spawn {
         return Ok(false);
     }
+    if crate::waiting::outside(w) {
+        return Ok(true);
+    }
+    KICKED.with_borrow_mut(|k| k.insert((fleet.to_string(), n)));
     let pending = super::held(ctx, &format!("kick-{fleet}-{n}.lock")).is_some();
-    if pending || crate::waiting::outside(w) || idle(ctx, cfg, events, (fleet, n)) {
+    if pending || idle(ctx, cfg, events, (fleet, n)) {
         return Ok(true);
     }
     let pid = super::kick(ctx, r, fleet, n, "plan");

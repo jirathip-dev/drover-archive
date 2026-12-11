@@ -140,7 +140,7 @@ pub(crate) fn main_lane(s: &IssueState) -> Option<&String> {
 /// A lesson lane ended without a push or `done`: drive prompts it once, then closes the issue.
 pub const LESSON_PROMPT: &str = "job lane ended without a push: prompting it once";
 pub const LESSON_CLOSE: &str = "job lane ended without a push: closing its issue";
-const RESPAWN_SECS: u64 = 1800;
+pub(crate) const RESPAWN_SECS: u64 = 1800;
 const DRAFT: &str = "PR is a draft";
 /// A build lane's typed turn end, as drive acts on it (`turn`): nudged once, prompted to go on, or blocked.
 pub const TURN_NUDGE: &str = "reported done, nothing new pushed: nudging it once";

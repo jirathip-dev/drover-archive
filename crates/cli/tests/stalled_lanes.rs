@@ -175,10 +175,8 @@ fn parity_r15_a_lane_shed_never_heard_from_after_the_start_window_is_retried_onc
     let out = drive(&at(&c, t0 + start + 1), &r);
     let rs = kinds(&c, "respawn");
     assert_eq!(rs.len(), 1, "{out}");
-    assert_eq!(
-        (rs[0].str("role"), rs[0].str("why")),
-        (Some("impl"), Some("failed start"))
-    );
+    let why = said(&c, "failed start", "the lane is gone: respawn it");
+    assert_eq!((rs[0].str("role"), rs[0].str("why")), (Some("impl"), Some(why)));
     assert!(
         sh.sent("sendmeter-impl-12").iter().any(|t| t.starts_with("# Brief")),
         "{out}"

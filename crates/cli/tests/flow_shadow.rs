@@ -9,6 +9,8 @@ mod design_on;
 mod flow_on;
 #[path = "flow_shadow/report_groups.rs"]
 mod report_groups;
+#[path = "flow_shadow/respawn_on.rs"]
+mod respawn_on;
 #[path = "flow_shadow/review_on.rs"]
 mod review_on;
 #[path = "flow_shadow/update_on.rs"]

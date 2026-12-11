@@ -188,8 +188,18 @@ since = "reset"
 say = "rate-limited: continue at the reset"
 
 [[row]]
+id = "lane-ended-working"
+when = { lane = ["done", "asleep"], host = ["up", "loaded", "draining"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["working"], fast = "*" }
+do = "wait"
+then = ["respawn"]
+owner = "lane"
+timeout = "stall_minutes"
+since = "heard"
+say = "the lane ended its turn still reporting working: respawn it once it is quiet for stall_minutes"
+
+[[row]]
 id = "lane-ended"
-when = { lane = ["done", "asleep"], host = ["up", "loaded", "draining"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["none", "working"], fast = "*" }
+when = { lane = ["done", "asleep"], host = ["up", "loaded", "draining"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["none"], fast = "*" }
 do = "wait"
 then = ["nudge", "respawn"]
 owner = "lane"

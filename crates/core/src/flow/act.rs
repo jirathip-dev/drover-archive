@@ -136,6 +136,7 @@ fn spawn(f: &str, it: &Item, a: Action) -> Option<(&'static str, Vec<String>)> {
         Action::Repair if matches!(it.step.exit, Exit::Retry(Action::Respawn | Action::Move)) => {
             ("respawn", role, &["--supersede"])
         }
+        Action::Repair if matches!(it.step.exit, Exit::Retry(Action::Start)) => return None,
         Action::SpawnBuild | Action::Repair => ("respawn", build, &[]),
         Action::SpawnCheck | Action::NoChange => ("review", check, &[]),
         Action::Respawn | Action::Move => ("respawn", role, &["--supersede"]),
@@ -151,7 +152,7 @@ fn spawn(f: &str, it: &Item, a: Action) -> Option<(&'static str, Vec<String>)> {
 fn effect(f: &str, events: &[Event], it: &Item, a: Action, fx: &mut dyn Effects) -> Result<Option<&'static str>> {
     let s = &it.s;
     Ok(match a {
-        Action::Start => fx.start(s)?,
+        Action::Start | Action::Repair => fx.start(s)?,
         Action::Nudge | Action::ContinueAtReset => match lane(s, s.state.starts_with("review")) {
             Some(l) => fx.tell(s, l, &nudge(&it.step))?,
             None => Some("NO_LANE"),

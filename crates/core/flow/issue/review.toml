@@ -108,9 +108,9 @@ say = "rate-limited: continue at the reset"
 id = "no-verdict"
 when = { lane = ["done", "asleep"], host = ["up", "loaded", "draining"], pr = "*", verdict = ["none"], ask = ["none"] }
 do = "wait"
-then = ["tell-check", "respawn-check"]
+then = ["nudge", "respawn-check"]
 owner = "lane"
-timeout = "start_minutes"
+timeout = "stall_minutes"
 since = "heard"
 say = "the check ended with no verdict"
 

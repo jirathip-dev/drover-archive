@@ -48,6 +48,7 @@ struct Fx<'a> {
     events: &'a [Event],
     agents: &'a [Session],
     pass: &'a super::Pass<'a>,
+    say: &'a str,
 }
 
 impl Fx<'_> {
@@ -60,7 +61,18 @@ impl Fx<'_> {
 impl Effects for Fx<'_> {
     fn run(&mut self, s: &IssueState, step: &str, args: &[&str]) -> Result<Option<&'static str>> {
         let at = (s.fleet.as_str(), Some(s.issue), step);
-        super::act(self.ctx, self.cfg, self.r, self.out, self.events, at, args)
+        let respawn = step == "respawn" && args.contains(&"--supersede");
+        if respawn {
+            super::CAUSE.set(Some(self.say.into()));
+        }
+        let code = super::act(self.ctx, self.cfg, self.r, self.out, self.events, at, args)?;
+        if let Some(lane) = s.lane.as_deref().filter(|_| respawn && code.is_none()) {
+            let on = crate::breaker::blame(self.events, lane);
+            let d = json!({"role": args.get(3), "agent": lane, "why": self.say, "failed_on": on});
+            let e = Event::new(self.ctx.now, &s.fleet, Some(s.issue), "respawn", d);
+            crate::events::append(&self.ctx.state, &e)?;
+        }
+        Ok(code)
     }
 
     fn tell(&mut self, s: &IssueState, lane: &str, text: &str) -> Result<Option<&'static str>> {
@@ -156,6 +168,7 @@ pub(super) fn act_all(
             events: &events,
             agents,
             pass: &pass,
+            say: &it.step.say,
         };
         act(&pass, &events, &it, &mut fx)?;
     }

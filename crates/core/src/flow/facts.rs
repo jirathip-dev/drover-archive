@@ -152,6 +152,7 @@ impl<'a> Seen<'a> {
                 .or_else(|| f.checks().find_map(|c| c.role.as_deref()))
         });
         ep.roles = (build, check.unwrap_or("rev").to_string());
+        ep.respawns = crate::waiting::respawns(&self.events, &s.fleet, s.issue);
         for role in [&ep.roles.0, &ep.roles.1] {
             let count = super::episode::Starts::of(&self.events, (&s.fleet, s.issue, role));
             ep.starts.insert(role.clone(), count);
@@ -188,7 +189,7 @@ impl<'a> Seen<'a> {
         let f = self.cfg.fleet.get(&s.fleet);
         let req = f.map_or(&[][..], |f| f.checks(&json));
         let strict = f.is_some_and(|f| crate::gh::update_ready(self.ctx, None, f, &s.fleet));
-        let (lane, l) = lane(&self.view, sp);
+        let (lane, l) = lane(&self.view, sp, now);
         let (host, h) = match sp {
             Some(_) => host(self.view.at(m), self.view.at(None), &self.cfg.limits, now),
             None => (Host::Up, "no lane".into()),
@@ -232,8 +233,8 @@ impl<'a> Seen<'a> {
     }
 }
 
-/// This round's lane, as its host's last frame listed the session of `sp`.
-pub fn lane(view: &View, sp: Option<&Event>) -> (Lane, String) {
+/// This round's lane at `now`, as its host's last frame listed the session of `sp`.
+pub fn lane(view: &View, sp: Option<&Event>, now: u64) -> (Lane, String) {
     let Some(sp) = sp else {
         return (Lane::None, "no spawn this round".into());
     };
@@ -251,6 +252,13 @@ pub fn lane(view: &View, sp: Option<&Event>) -> (Lane, String) {
         Life::Running(Status::Done | Status::Idle | Status::Failed) => Lane::Done,
         Life::Running(_) => Lane::Running,
     };
+    let silent = s.life == Life::Running(Status::Unreported) && now >= sp.ts.saturating_add(crate::stall::START_SECS);
+    if silent {
+        return (Lane::Exited, format!("{name} unreported past its start window"));
+    }
+    if v == Lane::Done && sp.data.get("confirmed") == Some(&serde_json::Value::Bool(false)) {
+        return (Lane::Exited, format!("{name} {:?}, its prompt never landed", s.life));
+    }
     (v, format!("{name} {:?}", s.life))
 }
 
@@ -332,9 +340,14 @@ pub fn verdict(events: &[Event], s: &IssueState, head: Option<&str>) -> (Verdict
     let Some(head) = head else {
         return (Verdict::None, "no PR head".into());
     };
+    let pinned = |e: &Event| {
+        let role = e.str("lane")?.rsplit(':').next()?;
+        crate::events::last_spawn(events, s.lanes.get(role)?)?.str("sha")
+    };
     let at = |e: &Event| {
         e.str("sha")
             .or_else(|| e.str("head"))
+            .or_else(|| pinned(e).filter(|_| e.kind == "verdict-seen"))
             .is_some_and(|h| h.eq_ignore_ascii_case(head))
     };
     let built = s.lane.is_some() && s.lane.as_ref() != s.check_lane();

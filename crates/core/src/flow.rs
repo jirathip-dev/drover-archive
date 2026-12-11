@@ -72,13 +72,16 @@ impl Step {
     }
 }
 
-/// Under `flow = "on"` each waiting row takes its line from the issue's step (#2085): the row's text, its owner; a command only when drive's own next step is the one the row runs, or the owner holds both.
+/// Under `flow = "on"` each waiting row but a job lane's (drive runs those as today) takes its line from the issue's step (#2085): the row's text, its owner; a command only when drive's own next step is the one the row runs, or the owner holds both.
 pub fn said(ctx: &crate::Ctx, cfg: &crate::config::Config, rows: &mut [crate::waiting::Waiting]) -> anyhow::Result<()> {
     if !rows.iter().any(|w| on(cfg, &w.fleet)) {
         return Ok(());
     }
     let seen = facts::Seen::load(ctx, cfg)?;
     for w in rows.iter_mut().filter(|w| on(cfg, &w.fleet)) {
+        if crate::jobs::role(seen.events(), &w.fleet, w.issue).is_some() {
+            continue;
+        }
         let Some(step) = seen.board().step(&w.fleet, w.issue) else {
             continue;
         };

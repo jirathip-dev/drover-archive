@@ -89,7 +89,7 @@ const CASES: [(&str, &str, &str, Option<Action>); 10] = [
     (
         "impl",
         "lane done · host up · pr pending · verdict none · ask none · turn working",
-        "issue/build/lane-ended",
+        "issue/build/lane-ended-working",
         None,
     ),
     (

@@ -1644,32 +1644,6 @@ fn auto_update_rechecks_premerge_before_its_push() {
 }
 
 #[test]
-fn an_exited_reviewer_without_a_verdict_gets_a_new_review_round() {
-    let c = setup("drive-rev-lost");
-    lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
-    let head = sha("b4e191c");
-    let rev = c.worktrees.join("sendmeter/rev-12-r1");
-    std::fs::create_dir_all(&rev).unwrap();
-    let d = json!({"role": "rev", "agent": "sendmeter-rev-12-r1", "pane": "sendmeter-rev-12-r1", "workspace": "", "runtime": "shed",
-        "worktree": rev, "branch": "rev-12-r1", "sha": head});
-    ev(&c, 20, "spawn", d);
-    let r = fake(NONE)
-        .reply("gh pr view issue-12", &pr(&head, "green"))
-        .reply("git -C", "");
-    let (_, out) = run(&c, &r, &["waiting", "sendmeter"]);
-    assert!(
-        out.contains("reviewer exited without a verdict: reviewing again"),
-        "{out}"
-    );
-    assert!(!out.contains("head moved"), "{out}");
-    let (out, steps) = drive(&c, &r);
-    assert_eq!(steps, ["review"], "{out}");
-    assert!(!started("sendmeter-rev-12-r1").is_empty(), "{out}");
-    let all = read(&c.state).unwrap();
-    assert!(all.iter().any(|e| e.kind == "lane-lost"), "{out}");
-}
-
-#[test]
 fn blocked_with_an_open_pr_takes_the_next_step_and_without_one_logs_no_action() {
     for (name, mergeable, step) in [
         ("drive-blocked-conflict", "CONFLICTING", "conflict"),
@@ -1976,9 +1950,10 @@ fn the_363_sequence_replayed_respawns_impl_once_per_30_min() {
     assert_eq!(state(&c), "fix(1)");
     let (code, out) = run(&c, &r, &["waiting", "sendmeter"]);
     assert_eq!(code, 0, "{out}");
+    let today = "#12 drive: lane gone, no push: respawning impl";
+    let line = said(&c, today, "#12 drive: the lane is gone");
     assert!(
-        out.contains("#12 drive: lane gone, no push: respawning impl")
-            && out.contains("→ drover spawn sendmeter 12 impl --supersede"),
+        out.contains(line) && out.contains("→ drover spawn sendmeter 12 impl --supersede"),
         "{out}"
     );
     let (_, st) = run(&c, &r, &["status", "sendmeter"]);

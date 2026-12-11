@@ -373,7 +373,8 @@ pub fn decide(t: &Table, s: &IssueState, cond: &Cond, ep: &Episode, k: &Clock, l
         Level::Orchestrator { .. } => Owner::Orchestrator,
         Level::Owner { .. } => Owner::Owner,
     };
-    let due = act.filter(|a| *a != Action::Wait && level == Level::Auto);
+    let ran = ep.ran.get(&row.id) == Some(&tries);
+    let due = act.filter(|a| *a != Action::Wait && level == Level::Auto && !ran);
     let (deadline, exit) = ends((row, ep, l), &level, (act, tries, at));
     let mut step = Step {
         row: row.id.clone(),
@@ -393,6 +394,16 @@ pub fn decide(t: &Table, s: &IssueState, cond: &Cond, ep: &Episode, k: &Clock, l
 }
 
 fn starts(step: &mut Step, ep: &Episode, (now, l): (u64, &Limits), a: Action) {
+    let (respawns, last) = if a == Action::Respawn { ep.respawns } else { (0, 0) };
+    if respawns >= 2 {
+        step.now = Now::Due(Action::RaiseCard);
+        return;
+    }
+    let again = last.saturating_add(crate::waiting::RESPAWN_SECS);
+    if last > 0 && now < again {
+        (step.now, step.deadline, step.exit) = (Now::Wait, Deadline::At(again), Exit::Retry(a));
+        return;
+    }
     let check = matches!(a, Action::SpawnCheck | Action::RespawnCheck);
     let role = if check { &ep.roles.1 } else { &ep.roles.0 };
     let Some(count) = ep.starts.get(role) else {
@@ -400,8 +411,7 @@ fn starts(step: &mut Step, ep: &Episode, (now, l): (u64, &Limits), a: Action) {
     };
     match count.count(l, now, role) {
         Count::Held(e) => {
-            let why = e.str("error").unwrap_or_default().to_string();
-            if let Some(h) = Hold::of("RESPAWN_LOOP", why, e.ts, l, a) {
+            if let Some(h) = Hold::of("RESPAWN_LOOP", crate::respawn::line(l, now, &e), e.ts, l, a) {
                 step.held(h);
             }
         }

@@ -29,6 +29,7 @@ pub(super) fn look<'a>(
 
 pub(super) fn stash(ctx: &Ctx, cfg: &Config, fleet: &str, waits: &mut Vec<(IssueState, Waiting)>) {
     let kick = super::KICK.get();
+    drop(super::job::kicked(fleet));
     waits.retain(|(s, _)| kick.is_none_or(|k| k == s.issue));
     DRIVEN.set(
         waits
@@ -63,8 +64,9 @@ pub(super) fn table(
     let events = crate::events::working(&ctx.state)?;
     let t = crate::flow::table()?;
     let rows = || t.flows.iter().flat_map(|f| &f.files).flat_map(|f| &f.rows);
+    let raise = crate::flow::table::Action::RaiseCard;
     let card = |it: &crate::flow::act::Item| {
-        rows().any(|r| r.id == it.step.row && r.act == crate::flow::table::Action::RaiseCard)
+        it.step.now.due() == Some(raise) || rows().any(|r| r.id == it.step.row && r.act == raise)
     };
     items.retain(|it| crate::jobs::role(&events, fleet, it.s.issue).is_none() && !card(it));
     waits.retain(|(s, _)| !items.iter().any(|it| it.s.issue == s.issue));

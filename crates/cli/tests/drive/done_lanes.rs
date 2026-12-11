@@ -112,9 +112,9 @@ fn build_ladder(name: &str, fix: bool) {
         assert_eq!(state(&c), "fix(1)");
     }
     let at_ = wt.display().to_string();
-    let live = [("sendmeter-impl-12", "done", at_.as_str())];
+    let panes = [("sendmeter-impl-12", "done", at_.as_str())];
     let r = || {
-        let r = fake(&live).reply("git -C", "");
+        let r = fake(&panes).reply("git -C", "");
         if fix {
             r.reply("gh pr view issue-12", &pr(&head, "green"))
         } else {
@@ -131,8 +131,9 @@ fn build_ladder(name: &str, fix: bool) {
     assert_eq!(typed("sendmeter-impl-12", "drover: you are quiet"), 1, "{out}");
     assert!(kinds(&c, "respawn").is_empty(), "{out}");
     let w = waiting(&at(&c, 60), &r());
+    let line = "idle without pushing (check the pane) · nudged 2/2 · respawn next 29m";
     assert!(
-        w.contains("idle without pushing (check the pane) · nudged 2/2 · respawn next 29m"),
+        w.contains(said(&c, line, "the lane ended its turn with no report")),
         "{w}"
     );
     assert!(!w.contains("nothing drives this"), "{w}");
@@ -150,7 +151,8 @@ fn build_ladder(name: &str, fix: bool) {
     assert_eq!(sp.last().unwrap().str("worktree"), Some(at_.as_str()), "same worktree");
     assert!(kinds(&c, "needs-human").is_empty(), "no card on the first respawn");
     let w = waiting(&at(&c, STALL + 120), &r());
-    assert!(w.contains("respawned 60s ago after its nudge"), "{w}");
+    let line = said(&c, "respawned 60s ago after its nudge", "the lane is working");
+    assert!(w.contains(line), "{w}");
     drive(&at(&c, STALL + 120), &r());
     assert!(
         kinds(&c, "needs-human").is_empty(),
@@ -198,10 +200,8 @@ fn a_quiet_reviewer_with_no_verdict_is_nudged_then_respawned_at_the_head_then_ca
     assert_eq!(sh().sent("sendmeter-rev-12-r1").len(), 1, "{out}");
     assert_eq!(respawns(&c), 0, "{out}");
     let w = waiting(&at(&c, 60), &r);
-    assert!(
-        w.contains("rev idle without a verdict (check the pane) · nudged 1/1 · respawn next 29m"),
-        "{w}"
-    );
+    let line = "rev idle without a verdict (check the pane) · nudged 1/1 · respawn next 29m";
+    assert!(w.contains(said(&c, line, "the check ended with no verdict")), "{w}");
     let (again, _) = drive(&at(&c, 60), &r);
     assert_eq!(kinds(&c, "stall-nudged").len(), 1, "{again}");
     assert_eq!(respawns(&c), 0, "{again}");
@@ -347,4 +347,49 @@ fn a_job_issue_with_an_open_pr_is_reviewed_at_its_done_head_never_prompted_or_cl
         assert!(!bad && !r.called("gh issue close") && state(&c) != "closed", "{out}");
         assert_eq!(state(&c) == "review(1)", kind == "turn-end", "{out}");
     }
+}
+
+#[test]
+fn flow_on_a_lesson_lane_ending_without_a_push_keeps_todays_line_and_is_prompted() {
+    let (c, r) = lesson("drive-lesson-ended-on", true);
+    let cfg = std::fs::read_to_string(&c.config).unwrap();
+    let on = cfg.replace(
+        "integration = \"staging\"   # never main",
+        "integration = \"staging\"\nflow = \"on\"",
+    );
+    std::fs::write(&c.config, on).unwrap();
+    let (_, out) = run(&c, &r, &["waiting", "sendmeter"]);
+    assert!(
+        out.contains("#12 drive: job lane ended without a push: prompting it once"),
+        "{out}"
+    );
+    let (out, _) = drive(&c, &r);
+    assert!(out.contains("sendmeter #12 job lane prompted: sent"), "{out}");
+}
+
+#[test]
+fn an_exited_reviewer_without_a_verdict_gets_a_new_review_round() {
+    let c = setup("drive-rev-lost");
+    lane(&c, 10, "impl", "sendmeter-impl-12", "issue-12");
+    let head = sha("b4e191c");
+    let rev = c.worktrees.join("sendmeter/rev-12-r1");
+    std::fs::create_dir_all(&rev).unwrap();
+    let d = json!({"role": "rev", "agent": "sendmeter-rev-12-r1", "pane": "sendmeter-rev-12-r1", "workspace": "", "runtime": "shed",
+        "worktree": rev, "branch": "rev-12-r1", "sha": head});
+    ev(&c, 20, "spawn", d);
+    let r = fake(NONE)
+        .reply("gh pr view issue-12", &pr(&head, "green"))
+        .reply("git -C", "");
+    let (_, out) = run(&c, &r, &["waiting", "sendmeter"]);
+    let row = "the check is gone: respawn it once it is quiet for stall_minutes";
+    assert!(
+        out.contains(said(&c, "reviewer exited without a verdict: reviewing again", row)),
+        "{out}"
+    );
+    assert!(!out.contains("head moved"), "{out}");
+    let (out, steps) = drive(&c, &r);
+    assert_eq!(steps, ["review"], "{out}");
+    assert!(!started("sendmeter-rev-12-r1").is_empty(), "{out}");
+    let all = read(&c.state).unwrap();
+    assert!(all.iter().any(|e| e.kind == "lane-lost"), "{out}");
 }

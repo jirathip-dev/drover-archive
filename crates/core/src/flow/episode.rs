@@ -43,12 +43,14 @@ pub struct Episode {
     pub spawn: Option<Event>,
     pub tries: BTreeMap<String, u8>,
     pub last: BTreeMap<String, u64>,
+    pub ran: BTreeMap<String, u8>,
     pub entered: Option<(String, u64)>,
     pub level: Level,
     pub escalated: Option<(String, u64)>,
     pub answered: BTreeSet<String>,
     pub roles: (String, String),
     pub starts: BTreeMap<String, Starts>,
+    pub respawns: (usize, u64),
 }
 
 impl Episode {
@@ -85,6 +87,10 @@ impl Episode {
                     match e.str("outcome") {
                         Some("failed") => *n += 1,
                         Some("final") => *n = 3,
+                        Some("done") => {
+                            let t = e.val("try").as_u64().and_then(|t| u8::try_from(t).ok());
+                            ep.ran.extend(t.map(|t| (row.clone(), t)));
+                        }
                         _ => {}
                     }
                     ep.last.insert(row, e.ts);
