@@ -1,0 +1,92 @@
+[
+  {
+    "rule": "lint/nesting",
+    "at": "screen#queue/card#fleet-acme-api/section#inprogress-acme-api",
+    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+  },
+  {
+    "rule": "lint/nesting",
+    "at": "screen#queue/card#fleet-acme-api/section#queued-acme-api",
+    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+  },
+  {
+    "rule": "lint/nesting",
+    "at": "screen#queue/card#fleet-acme-web/section#inprogress-acme-web",
+    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+  },
+  {
+    "rule": "lint/nesting",
+    "at": "screen#queue/card#fleet-acme-web/section#queued-acme-web",
+    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+  },
+  {
+    "rule": "lint/nesting",
+    "at": "screen#queue/card#fleet-acme-ios/section#inprogress-acme-ios",
+    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+  },
+  {
+    "rule": "lint/nesting",
+    "at": "screen#queue/card#fleet-acme-ios/section#queued-acme-ios",
+    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+  },
+  {
+    "rule": "lint/nesting",
+    "at": "screen#queue/card#fleet-docs/section#inprogress-docs",
+    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+  },
+  {
+    "rule": "lint/nesting",
+    "at": "screen#queue/card#fleet-docs/section#queued-docs",
+    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#queue/chips#repo",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#queue/card#fleet-acme-api",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#queue/card#fleet-acme-api/section#inprogress-acme-api/list#inprogress-list-acme-api/row#q-acme-api-15",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#queue/card#fleet-acme-api/section#inprogress-acme-api/list#inprogress-list-acme-api/row#q-acme-api-17",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#queue/card#fleet-acme-web",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#queue/card#fleet-acme-web/section#inprogress-acme-web/list#inprogress-list-acme-web/row#q-acme-web-44",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#queue/card#fleet-acme-web/section#inprogress-acme-web/list#inprogress-list-acme-web/row#q-acme-web-38",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#queue/card#fleet-acme-web/section#inprogress-acme-web/list#inprogress-list-acme-web/row#q-acme-web-41",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#queue/card#fleet-acme-web/section#inprogress-acme-web/list#inprogress-list-acme-web/row#q-acme-web-48",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#queue/card#fleet-acme-ios",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  }
+]

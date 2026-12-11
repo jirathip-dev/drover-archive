@@ -1,0 +1,40 @@
+{
+  "blocks": [
+    {
+      "blocks": [
+        {
+          "id": "age-list",
+          "rows": [
+            {
+              "id": "age-row",
+              "subtitle": {
+                "text": "as of: not yet known",
+                "tone": "warn"
+              },
+              "title": "Snapshot",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "snapshot",
+      "id": "age",
+      "type": "section"
+    },
+    {
+      "id": "error",
+      "markdown": "the lane list failed",
+      "type": "text"
+    },
+    {
+      "id": "live-only",
+      "markdown": "Live agents only: an issue past review, waiting on CI or a merge, shows on the Board.",
+      "type": "text"
+    }
+  ],
+  "id": "lanes",
+  "stream": "/screens/lanes/stream",
+  "title": "Lanes",
+  "type": "screen"
+}

@@ -1,0 +1,6 @@
+about = "#2813: `just guard`, blocks check on the screen fixtures (/desk's included) with core kinds only (.blocks/guard.json)"
+fix = "draw the screen with core blocks kinds; rerun BLESS=1 cargo test -p drover --test serve_web screen_fixtures, then just guard"
+budget_secs = 120
+setup = ["rust"]
+paths = ["fixtures/screens/**", ".blocks/**", "tools/blocks/**", "Cargo.lock", "justfile"]
+run = "just guard"

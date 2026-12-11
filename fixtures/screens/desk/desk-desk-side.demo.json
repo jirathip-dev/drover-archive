@@ -1,0 +1,94 @@
+{
+  "blocks": [
+    {
+      "blocks": [
+        {
+          "id": "age-list",
+          "rows": [
+            {
+              "id": "age-row",
+              "subtitle": {
+                "text": "as of: not yet known",
+                "tone": "warn"
+              },
+              "title": "Snapshot",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "snapshot",
+      "id": "age",
+      "type": "section"
+    },
+    {
+      "footer": [
+        {
+          "href": "#fleets",
+          "label": "Fleets"
+        },
+        {
+          "href": "#hosts",
+          "label": "Load"
+        },
+        {
+          "href": "#notify",
+          "label": "Notifications"
+        }
+      ],
+      "groups": [
+        {
+          "links": [
+            {
+              "badge": {
+                "count": 5,
+                "tone": "bad"
+              },
+              "href": "#needs",
+              "label": "Needs you"
+            },
+            {
+              "badge": {
+                "count": 8
+              },
+              "href": "#queue",
+              "label": "Queue"
+            },
+            {
+              "badge": {
+                "count": 10
+              },
+              "href": "#lanes",
+              "label": "Lanes"
+            },
+            {
+              "href": "#events",
+              "label": "Events"
+            },
+            {
+              "href": "#scene",
+              "label": "Scene"
+            }
+          ]
+        },
+        {
+          "links": [
+            {
+              "href": "#threads",
+              "label": "Threads"
+            }
+          ],
+          "title": "Channels"
+        }
+      ],
+      "id": "side-nav",
+      "label": "drover",
+      "pinned": true,
+      "type": "nav"
+    }
+  ],
+  "id": "side",
+  "title": "drover",
+  "type": "screen"
+}

@@ -1,0 +1,168 @@
+{
+  "blocks": [
+    {
+      "blocks": [
+        {
+          "id": "age-list",
+          "rows": [
+            {
+              "id": "age-row",
+              "subtitle": {
+                "text": "as of: not yet known",
+                "tone": "warn"
+              },
+              "title": "Snapshot",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "snapshot",
+      "id": "age",
+      "type": "section"
+    },
+    {
+      "id": "ranch",
+      "load": "calm",
+      "repos": [
+        {
+          "blocks": [
+            {
+              "header": "queued",
+              "id": "h-acme-api-queued",
+              "rows": [
+                {
+                  "blocked_by": null,
+                  "figure": {
+                    "state": "queued"
+                  },
+                  "id": "h-acme-api-q21",
+                  "subtitle": "Rate-limit the public search endpoint",
+                  "title": "#21"
+                },
+                {
+                  "blocked_by": null,
+                  "figure": {
+                    "state": "needs"
+                  },
+                  "id": "h-acme-api-q22",
+                  "subtitle": "needs you",
+                  "title": "#22"
+                }
+              ],
+              "type": "section"
+            }
+          ],
+          "color": "g",
+          "id": "acme-api",
+          "subtitle": "2 queued",
+          "title": "acme-api"
+        },
+        {
+          "blocks": [],
+          "color": "l",
+          "id": "acme-ios",
+          "subtitle": "",
+          "title": "acme-ios"
+        },
+        {
+          "blocks": [
+            {
+              "header": "queued",
+              "id": "h-acme-web-queued",
+              "rows": [
+                {
+                  "blocked_by": null,
+                  "figure": {
+                    "state": "queued"
+                  },
+                  "id": "h-acme-web-q45",
+                  "subtitle": "Image lazy-loading on the product grid",
+                  "title": "#45"
+                },
+                {
+                  "blocked_by": null,
+                  "figure": {
+                    "state": "queued"
+                  },
+                  "id": "h-acme-web-q46",
+                  "subtitle": "Locale switcher in the header",
+                  "title": "#46"
+                },
+                {
+                  "blocked_by": 46,
+                  "figure": {
+                    "state": "queued"
+                  },
+                  "id": "h-acme-web-q47",
+                  "subtitle": "blocked by #46",
+                  "title": "#47"
+                },
+                {
+                  "blocked_by": 47,
+                  "figure": {
+                    "state": "queued"
+                  },
+                  "id": "h-acme-web-q49",
+                  "subtitle": "blocked by #47",
+                  "title": "#49"
+                },
+                {
+                  "blocked_by": 49,
+                  "figure": {
+                    "state": "queued"
+                  },
+                  "id": "h-acme-web-q50",
+                  "subtitle": "blocked by #49",
+                  "title": "#50"
+                }
+              ],
+              "type": "section"
+            }
+          ],
+          "color": "c",
+          "id": "acme-web",
+          "subtitle": "5 queued",
+          "title": "acme-web"
+        },
+        {
+          "blocks": [
+            {
+              "header": "queued",
+              "id": "h-docs-queued",
+              "rows": [
+                {
+                  "blocked_by": null,
+                  "figure": {
+                    "state": "queued"
+                  },
+                  "id": "h-docs-q10",
+                  "subtitle": "Search across all versions",
+                  "title": "#10"
+                }
+              ],
+              "type": "section"
+            }
+          ],
+          "color": "l",
+          "id": "docs",
+          "subtitle": "1 queued",
+          "title": "docs"
+        }
+      ],
+      "type": "scene",
+      "weather": {
+        "fog": 0,
+        "line": "cpu ? busy · mem ? · swap ?",
+        "sky": "clear",
+        "storm": false,
+        "wind": 0.0
+      }
+    }
+  ],
+  "id": "scene",
+  "stream": "/screens/scene/stream",
+  "title": "Scene",
+  "type": "screen"
+}

@@ -106,6 +106,71 @@ paths = ["web/src/**"]
 reason = "#2349: today's page does not load the blocks bundle; /desk's page shell does"
 
 [[ban]]
+pattern = "blocks.ts"
+paths = ["crates/server/src/desk.rs", "crates/api/src/serve/screens/desk.rs", "web/desk/device.ts"]
+reason = "#2813: /desk draws through the blocks bundle's mount only, never /play's renderer"
+
+[[ban]]
+pattern = "./main"
+paths = ["crates/server/src/desk.rs", "crates/api/src/serve/screens/desk.rs", "web/desk/device.ts"]
+reason = "#2813: /desk loads nothing of /play's page"
+
+[[ban]]
+pattern = "../src/"
+paths = ["web/desk/device.ts"]
+reason = "#2813: /desk's entry imports nothing of /play's web/src"
+
+[[ban]]
+pattern = "main.ts"
+paths = ["crates/server/src/desk.rs", "crates/api/src/serve/screens/desk.rs", "web/desk/device.ts"]
+reason = "#2813: /desk loads nothing of /play's page"
+
+[[ban]]
+pattern = "board.css"
+paths = ["crates/server/src/desk.rs", "crates/api/src/serve/screens/desk.rs", "web/desk/device.ts"]
+reason = "#2813: /desk wears blocks' look only, never /play's sheet"
+
+[[ban]]
+pattern = "board.js"
+paths = ["crates/server/src/desk.rs", "crates/api/src/serve/screens/desk.rs", "web/desk/device.ts"]
+reason = "#2813: /desk loads nothing of /play's bundle"
+
+[[ban]]
+pattern = "<style"
+paths = ["crates/server/src/desk.rs", "crates/api/src/serve/screens/desk.rs", "web/desk/device.ts"]
+reason = "#2813: /desk writes no CSS of its own"
+
+[[ban]]
+pattern = "style="
+paths = ["crates/server/src/desk.rs", "crates/api/src/serve/screens/desk.rs", "web/desk/device.ts"]
+reason = "#2813: /desk writes no CSS of its own"
+
+[[ban]]
+pattern = "css:"
+paths = ["crates/server/src/desk.rs", "crates/api/src/serve/screens/desk.rs", "web/desk/device.ts"]
+reason = "#2813: /desk adds no stylesheet to mount"
+
+[[ban]]
+pattern = "apps:"
+paths = ["crates/server/src/desk.rs", "crates/api/src/serve/screens/desk.rs", "web/desk/device.ts"]
+reason = "#2813: /desk registers no custom kind with mount"
+
+[[ban]]
+pattern = "island"
+paths = ["crates/server/src/desk.rs", "crates/api/src/serve/screens/desk.rs", "web/desk/device.ts"]
+reason = "#2813: /desk draws core kinds only: no island"
+
+[[ban]]
+pattern = "createElement"
+paths = ["crates/server/src/desk.rs", "crates/api/src/serve/screens/desk.rs", "web/desk/device.ts"]
+reason = "#2813: /desk draws no DOM of its own"
+
+[[ban]]
+pattern = "classList"
+paths = ["crates/server/src/desk.rs", "crates/api/src/serve/screens/desk.rs", "web/desk/device.ts"]
+reason = "#2813: /desk draws no DOM of its own"
+
+[[ban]]
 pattern = "drover_core"
 paths = ["crates/server/src/**"]
 except = ["crates/server/src/core_uses.rs"]

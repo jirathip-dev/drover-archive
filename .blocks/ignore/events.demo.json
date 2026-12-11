@@ -1,0 +1,177 @@
+[
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-103",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-48",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-42",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-39",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-34",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-33",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-32",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-31",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-30",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-85",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-47",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-46",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-45",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-44",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-29",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-27",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-23",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-22",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-20",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-18",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-16",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-14",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-13",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-12",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-11",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-10",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-9",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-8",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-7",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-6",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-5",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-yesterday/list#ev-yesterday-list/row#e-4",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-yesterday/list#ev-yesterday-list/row#e-3",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-yesterday/list#ev-yesterday-list/row#e-2",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#events/section#ev-yesterday/list#ev-yesterday-list/row#e-1",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  }
+]

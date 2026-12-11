@@ -1,1 +1,1 @@
-{ "screens": ["fixtures/screens"], "kinds": [] }
+{ "screens": ["fixtures/screens", "fixtures/screens/desk"], "kinds": [] }

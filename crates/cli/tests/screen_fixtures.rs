@@ -18,6 +18,29 @@ const SHEETS: [&str; 8] = [
     "/screens/drive-health",
 ];
 
+const DESK: &str = "desk";
+
+fn desk_views() -> Vec<String> {
+    let layout: Value = serde_json::from_str(include_str!("../../../assets/desk/layout.json")).unwrap();
+    let mut out = vec![];
+    let mut todo = vec![&layout];
+    while let Some(v) = todo.pop() {
+        match v {
+            Value::Object(m) => {
+                if m.get("type").and_then(Value::as_str) == Some("screen") {
+                    out.push(m["path"].as_str().unwrap().to_string());
+                }
+                todo.extend(m.values());
+            }
+            Value::Array(a) => todo.extend(a),
+            _ => {}
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 fn demo_ctx(d: &Path) -> Ctx {
     let demo = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../demo"));
     let mut dirs = vec![demo.clone()];
@@ -86,10 +109,46 @@ fn built() -> BTreeMap<String, String> {
         assert!(head.starts_with("HTTP/1.1 200"), "{path}: {res}");
         out.insert(path.to_string(), serde_json::from_str(body).unwrap());
     }
-    out.into_iter()
+    let mut files: BTreeMap<String, String> = out
+        .into_iter()
         .filter(|(_, v)| matches!(v["type"].as_str(), Some("screen" | "sheet")))
         .map(|(p, v)| (name(&p), serde_json::to_string_pretty(&v).unwrap() + "\n"))
-        .collect()
+        .collect();
+    for path in desk_views() {
+        let res = String::from_utf8_lossy(&s.respond(&format!("GET {path} HTTP/1.1\r\nHost: demo\r\n\r\n"), now))
+            .into_owned();
+        let (head, body) = res.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 200"), "/desk view {path}: {res}");
+        let v = match serde_json::from_str(body).unwrap() {
+            Value::Array(blocks) => {
+                serde_json::json!({ "type": "screen", "id": path.trim_start_matches("/screens/").replace('/', "-"), "title": path, "blocks": blocks })
+            }
+            v => v,
+        };
+        assert!(
+            matches!(v["type"].as_str(), Some("screen" | "sheet")),
+            "/desk view {path} is no screen: {body}"
+        );
+        files.insert(
+            format!("{DESK}/{DESK}-{}", name(&path)),
+            serde_json::to_string_pretty(&v).unwrap() + "\n",
+        );
+    }
+    files
+}
+
+fn fixtures(dir: &Path) -> BTreeMap<String, String> {
+    let mut have = BTreeMap::new();
+    for sub in ["", DESK] {
+        for e in std::fs::read_dir(dir.join(sub)).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_file() {
+                let f = p.strip_prefix(dir).unwrap().to_string_lossy().into_owned();
+                have.insert(f, std::fs::read_to_string(&p).unwrap());
+            }
+        }
+    }
+    have
 }
 
 #[test]
@@ -98,17 +157,12 @@ fn every_served_screen_has_a_fixture_its_builder_writes_today() {
     let want = built();
     if std::env::var_os("BLESS").is_some() {
         std::fs::remove_dir_all(&dir).ok();
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(dir.join(DESK)).unwrap();
         for (f, body) in &want {
             std::fs::write(dir.join(f), body).unwrap();
         }
     }
-    let mut have = BTreeMap::new();
-    for e in std::fs::read_dir(&dir).unwrap() {
-        let p = e.unwrap().path();
-        let f = p.file_name().unwrap().to_string_lossy().into_owned();
-        have.insert(f, std::fs::read_to_string(&p).unwrap());
-    }
+    let have = fixtures(&dir);
     let names = |m: &BTreeMap<String, String>| m.keys().cloned().collect::<Vec<_>>();
     assert_eq!(names(&have), names(&want), "fixtures/screens: rerun with BLESS=1");
     for (f, body) in &want {
@@ -139,5 +193,69 @@ fn every_served_screen_has_a_fixture_its_builder_writes_today() {
             "no fixture for /screens/{s}: {:?}",
             names(&want)
         );
+    }
+}
+
+#[test]
+fn every_desk_view_has_a_fixture_on_core_kinds_only() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let guard: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(".blocks/guard.json")).unwrap()).unwrap();
+    assert!(
+        guard["screens"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s == "fixtures/screens/desk"),
+        ".blocks/guard.json checks no /desk fixture: {guard}"
+    );
+    let kinds: Vec<&str> = guard["kinds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| k.as_str().unwrap())
+        .collect();
+    assert!(
+        kinds.is_empty(),
+        "/desk draws core kinds only, the guard allows {kinds:?}"
+    );
+    let have = fixtures(&dir.join("fixtures/screens"));
+    let errors = |v: &Value| {
+        blocks::guard::lint(&blocks::Built::new(v.clone()), &kinds)
+            .into_iter()
+            .filter(|s| blocks::guard::rule(&s.rule).is_some_and(|r| r.severity == blocks::guard::Severity::Error))
+            .map(|s| s.rule)
+            .collect::<Vec<_>>()
+    };
+    let hatches = |v: &Value| blocks::guard::hatches(&blocks::Built::new(v.clone()), &kinds);
+    let foreign = |v: &Value| {
+        blocks::Built::new(v.clone())
+            .check(&kinds)
+            .into_iter()
+            .filter(|f| matches!(f, blocks::Fault::Unknown { .. }))
+            .count()
+    };
+    for view in desk_views() {
+        let f = format!("{DESK}/{DESK}-{}", name(&view));
+        let body = have
+            .get(&f)
+            .unwrap_or_else(|| panic!("/desk view {view} has no fixture {f}: rerun with BLESS=1"));
+        let v: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(foreign(&v), 0, "{f}: /desk draws core kinds only");
+        assert_eq!(hatches(&v), vec![], "{f}: /desk draws no island, web view or app kind");
+        let with = |block: Value| {
+            let mut v = v.clone();
+            v["blocks"].as_array_mut().unwrap().push(block);
+            v
+        };
+        let custom = with(serde_json::json!({ "type": "desk-own", "id": "own" }));
+        assert_eq!(foreign(&custom), 1, "{f}: a custom kind passed as core");
+        assert!(
+            errors(&custom).len() > errors(&v).len(),
+            "{f}: a custom kind passed the guard"
+        );
+        let island = with(serde_json::json!({
+            "type": "island", "id": "own", "name": "own", "src": "own.js", "size": { "h": 100 }
+        }));
+        assert!(!hatches(&island).is_empty(), "{f}: an island passed the guard");
     }
 }

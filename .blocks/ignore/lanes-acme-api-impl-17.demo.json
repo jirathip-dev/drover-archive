@@ -8,5 +8,35 @@
     "rule": "lint/destructive-unconfirmed",
     "at": "sheet#lane-acme-api-impl-17/card#head/button#act-kill",
     "reason": "Kill and Clean ask for no confirm on purpose: the tap runs a dry run whose sheet holds the confirm (#2131)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "sheet#lane-acme-api-impl-17",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "sheet#lane-acme-api-impl-17/card#head",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "sheet#lane-acme-api-impl-17/card#head/text#head-lines",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "sheet#lane-acme-api-impl-17/card#head/list#head-links/row#to-0",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "sheet#lane-acme-api-impl-17/card#head/button#act-stop",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "sheet#lane-acme-api-impl-17/section#transcript/text#t1-1",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   }
 ]

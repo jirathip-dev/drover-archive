@@ -1,0 +1,78 @@
+{
+  "blocks": [
+    {
+      "blocks": [
+        {
+          "id": "answer",
+          "title": "Reading the host…",
+          "type": "card"
+        }
+      ],
+      "header": "now",
+      "id": "now",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "hosts-list",
+          "rows": [
+            {
+              "badge": {
+                "text": "on",
+                "tone": "ok"
+              },
+              "figure": {
+                "load": "calm"
+              },
+              "id": "h-this host",
+              "subtitle": {
+                "text": "main host"
+              },
+              "swipe": [],
+              "title": "this host",
+              "type": "row",
+              "value": "10 lanes"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "footer": "Tap a host for its buttons.",
+      "header": "hosts (1)",
+      "id": "hosts-sec",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "disk-list",
+          "rows": [
+            {
+              "id": "disk-worktrees",
+              "title": "worktrees",
+              "type": "row",
+              "value": "3.0 / 25 GB"
+            },
+            {
+              "id": "disk-orphans",
+              "subtitle": "under the worktree root, no fleet's",
+              "title": "orphan folders",
+              "type": "row",
+              "value": "0"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "footer": "The worktree total is drive's last walk.",
+      "header": "fleet disk",
+      "id": "disk-sec",
+      "type": "section"
+    }
+  ],
+  "cancel": "Close",
+  "id": "hosts",
+  "title": "Load",
+  "type": "sheet"
+}

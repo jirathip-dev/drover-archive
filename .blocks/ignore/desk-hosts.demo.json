@@ -1,0 +1,7 @@
+[
+  {
+    "rule": "lint/nesting",
+    "at": "sheet#hosts/section#now/card#answer",
+    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+  }
+]

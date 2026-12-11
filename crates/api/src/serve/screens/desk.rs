@@ -73,7 +73,7 @@ fn side(ctx: &Ctx) -> k::Block {
             ..k::NavLink::default()
         })
         .collect();
-    let nav = k::Nav::new("drover", groups).id("side").footer(footer).pinned(true);
+    let nav = k::Nav::new("drover", groups).id("side-nav").footer(footer).pinned(true);
     k::Screen::new()
         .id("side")
         .title("drover")

@@ -1,0 +1,26 @@
+{
+  "blocks": [
+    {
+      "blocks": [
+        {
+          "id": "nf-global-list",
+          "rows": [
+            {
+              "id": "nf-global-none",
+              "title": "no notifiers",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "[[notify]]",
+      "id": "nf-global",
+      "type": "section"
+    }
+  ],
+  "cancel": "Done",
+  "id": "notify",
+  "title": "Notifications",
+  "type": "sheet"
+}
