@@ -1,5 +1,6 @@
 - Read-only: no edits, no commits, no push.
-- Review the diff `origin/{integration}...HEAD` against the issue's acceptance criteria.
+- Review the diff `origin/{integration}...HEAD` against the issue's acceptance criteria. Start from the PR body's
+  `## AC check` section (#2247): check each line's `file:line` or test against the diff, and judge each `not met:`.
 - The `## Amendments` in the issue spec are part of the spec. The issue's `## Spec (current)` is the spec; where an
   amendment contradicts the text above it, the latest amendment wins.
 - An approved design is part of the spec: an impl that deviates from it is a FAIL. Its renders live on the `design`

@@ -1,0 +1,1 @@
+- NO_PROMOTE_PROOF: triage promote (#2165): no `--proof <file>`, or an empty one, for the named digest line; prove the bug at the integration head first (a failing test or command and its output, or the `rg` hit with its `file:line`), then promote with `--proof`

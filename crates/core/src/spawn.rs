@@ -1073,7 +1073,7 @@ fn start(
     if o.update && f.family(role) != "impl" {
         return refused("BAD_VALUE", "--update is an impl fix round");
     }
-    let mut p = plan(ctx, cfg, fleet, issue, role)?;
+    let mut p = crate::pr_adopt::planned(ctx, cfg, r, (fleet, issue, role), o.dry_run)?;
     let ev = crate::reroot::on_root(r, working(&ctx.state)?, (fleet, f))?;
     let host = o.host.clone().or_else(|| crate::starts::admitted(ctx, fleet, issue));
     let placed = crate::hosts::place(ctx, cfg, r, &ev, (fleet, issue, role), (host.as_deref(), &|_| None))
@@ -1335,7 +1335,7 @@ fn start(
         crate::design::tools(ctx, cfg, r, (fleet, issue, &p.agent), &recipe)?;
         let spec = refspec(&p.branch);
         let pushed = || crate::clone::fetch(ctx, r, Path::new(&local), &["origin", &spec]).is_ok();
-        if moved.is_some() && p.family != "rev" && pushed() {
+        if (moved.is_some() && p.family != "rev" || crate::pr_adopt::on_origin(ctx, f, base, &p)) && pushed() {
             p.base = format!("origin/{}", p.branch);
         }
         let make = || -> Result<()> {

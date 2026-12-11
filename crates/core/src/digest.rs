@@ -6,6 +6,7 @@ use crate::Ctx;
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::io::Write;
+use std::path::Path;
 
 const MAX_AGE_DAYS: u64 = 30;
 const PROMOTE_CAP: usize = 2;
@@ -151,12 +152,27 @@ pub(crate) fn tick(
     out: &mut dyn Write,
     fleet: &str,
     (text, why, evidence): (&str, &str, Option<&str>),
+    proof: Option<&Path>,
 ) -> Result<()> {
     let mut d = open(ctx, cfg, r, fleet)?;
     let i = d.pick(text)?;
-    let note = match (why, evidence) {
-        ("fixed", Some(e)) => format!("fixed: {}", crate::triage::link(r, cfg.fleet(fleet)?, "done", e)?),
-        ("fixed", None) => return refused("BAD_VALUE", "`--why fixed` needs `--evidence <#N|sha>`"),
+    let proven = match proof_text(proof)? {
+        Some(p) => Some((integration_head(r, cfg, fleet)?, p)),
+        None if proof.is_some() => {
+            return refused(
+                "BAD_VALUE",
+                format!("--proof {} is empty", proof.unwrap_or(Path::new("")).display()),
+            )
+        }
+        None => None,
+    };
+    let note = match (why, evidence, &proven) {
+        ("fixed", Some(e), _) => format!("fixed: {}", crate::triage::link(r, cfg.fleet(fleet)?, "done", e)?),
+        ("fixed", None, _) => return refused("BAD_VALUE", "`--why fixed` needs `--evidence <#N|sha>`"),
+        (_, _, Some((sha, p))) => {
+            let p: Vec<&str> = p.split_whitespace().collect();
+            format!("gone at integration {sha:.7}, proof: {}", p.join(" "))
+        }
         _ => "gone: the file or code no longer exists".into(),
     };
     d.tick(i, &note);
@@ -166,7 +182,7 @@ pub(crate) fn tick(
         ctx,
         fleet,
         "triage-ticked",
-        json!({"digest": d.n, "line": text, "why": why, "undo": undo}),
+        json!({"digest": d.n, "line": text, "why": why, "proof": proven.map(|p| p.1), "undo": undo}),
     )?;
     Ok(writeln!(out, "ticked {fleet}#{} `{text}`: {note}", d.n)?)
 }
@@ -228,13 +244,28 @@ pub(crate) fn age(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, 
     )?)
 }
 
+fn integration_head(r: &dyn Runner, cfg: &Config, fleet: &str) -> Result<String> {
+    let f = cfg.fleet(fleet)?;
+    let local = f.local_path().to_string_lossy().into_owned();
+    let at = format!("origin/{}", f.integration);
+    let sha = crate::runner::ok(r, "git", &crate::runner::argv(&["-C", &local, "rev-parse", &at]))
+        .with_context(|| format!("read {at} in {local}"))?;
+    Ok(sha.trim().to_string())
+}
+
+fn proof_text(proof: Option<&Path>) -> Result<Option<String>> {
+    let Some(p) = proof else { return Ok(None) };
+    let text = std::fs::read_to_string(p).with_context(|| format!("read {}", p.display()))?;
+    Ok(Some(text.trim().to_string()).filter(|t| !t.is_empty()))
+}
+
 pub(crate) fn promote(
     ctx: &Ctx,
     cfg: &Config,
     r: &dyn Runner,
     out: &mut dyn Write,
     fleet: &str,
-    text: &str,
+    (text, proof, by): (&str, Option<&Path>, &str),
 ) -> Result<()> {
     let mut d = open(ctx, cfg, r, fleet)?;
     let i = d.pick(text)?;
@@ -249,6 +280,15 @@ pub(crate) fn promote(
             ),
         );
     }
+    let Some(proof) = proof_text(proof)? else {
+        return refused(
+            "NO_PROMOTE_PROOF",
+            format!(
+                "`{text}`: prove the bug still holds at the integration head first: `--proof <file>` with a failing test or command and its output, or the `rg` hit with its `file:line`"
+            ),
+        );
+    };
+    let sha = integration_head(r, cfg, fleet)?;
     let today = ctx.now / 86400;
     let promoted = (working(&ctx.state)?.iter())
         .filter(|e| e.fleet == fleet && e.kind == "triage-promoted" && e.ts / 86400 == today)
@@ -264,21 +304,24 @@ pub(crate) fn promote(
     let head = finding.rsplit_once(" (from ").map_or(finding, |x| x.0);
     let t: String = head.chars().take(120).collect();
     let body = format!(
-        "Promoted from the follow-up digest {} by triage:\n\n- {finding}\n",
+        "Promoted from the follow-up digest {} by triage:\n\n- {finding}\n\n## Proof (integration {sha:.7})\n\nProven by {by}:\n\n{proof}\n",
         crate::links::issue(f, d.n).text()
     );
     let url = crate::hygiene::file(ctx, r, cfg, fleet, (&t, &body))?;
     let n: u64 = (url.trim().rsplit('/').next().and_then(|n| n.parse().ok())).context("gh issue create: no number")?;
     d.tick(i, &format!("promoted: #{n}"));
     save(ctx, cfg, r, fleet, &d)?;
-    let op = crate::queue::op("add", &[n], false, None, None, None);
+    let mut op = crate::queue::op("add", &[n], false, None, None, None);
+    if by == "test" {
+        op.put("repro", json!(true));
+    }
     writeln!(out, "{}", crate::queue_change(ctx, cfg, fleet, op, Some("triage"))?)?;
     let undo = format!("gh issue close {n} -R {}", f.repo);
     crate::triage::log(
         ctx,
         fleet,
         "triage-promoted",
-        json!({"digest": d.n, "target": n, "line": text, "undo": undo}),
+        json!({"digest": d.n, "target": n, "line": text, "proof": by, "sha": sha, "undo": undo}),
     )?;
     Ok(writeln!(out, "promoted {fleet}#{n} from #{}: {t}", d.n)?)
 }

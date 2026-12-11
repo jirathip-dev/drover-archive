@@ -925,6 +925,9 @@ enum QueueCmd {
         #[arg(help = "Add them to the epic under this parent issue too (`drover epic … add`)")]
         #[arg(long, value_name = "PARENT")]
         epic: Option<u64>,
+        #[arg(help = "#2220: hand it this open PR (one that does not link it): its lanes carry on the PR's branch")]
+        #[arg(long, value_name = "PR")]
+        from_pr: Option<String>,
     },
     #[command(about = "Move a queued issue")]
     #[command(group(clap::ArgGroup::new("to").required(true).args(["top", "before", "after"])))]
@@ -943,11 +946,11 @@ enum QueueCmd {
     #[command(about = "Drop an issue from the queue")]
     Rm { issue: u64 },
     #[command(
-        about = "Replace a queued issue's `needs` host tags, serial groups, design, architect, verify or repro mark or playbook (`queue set 12 needs docker,gpu`; `design on|off`; `playbook refactor|perf|off`)"
+        about = "Replace a queued issue's `needs` host tags, serial groups, design, architect, verify or repro mark, playbook or adopted PR (`queue set 12 needs docker,gpu`; `design on|off`; `playbook refactor|perf|off`; `from-pr <pr|off>`)"
     )]
     Set {
         issue: u64,
-        #[arg(value_parser = ["needs", "serial", "design", "architect", "verify", "repro", "playbook"])]
+        #[arg(value_parser = ["needs", "serial", "design", "architect", "verify", "repro", "playbook", "from-pr"])]
         key: String,
         #[arg(value_delimiter = ',')]
         tags: Vec<String>,
@@ -2085,8 +2088,10 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                             perf,
                             refactor,
                             epic,
+                            from_pr,
                         } => {
                             crate::epic::queueable(ctx, &fleet, &issues, epic)?;
+                            crate::pr_adopt::queued(ctx, &cfg, r, out, (&fleet, &issues), from_pr.as_deref())?;
                             link = epic.map(|p| (p, issues.clone()));
                             let g =
                                 serial.map(|g| g.parse().map(|n| issues.insert(0, n)).map_or(g, |()| String::new()));
@@ -2123,6 +2128,9 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                                 d.put("playbook", json!(if perf { "perf" } else { "refactor" }));
                             }
                             d
+                        }
+                        QueueCmd::Set { issue, key, tags } if key == "from-pr" => {
+                            return crate::pr_adopt::set(ctx, &cfg, r, out, (&fleet, issue), &tags).map(|()| 0);
                         }
                         QueueCmd::Set { issue, key, tags } => {
                             anyhow::ensure!(

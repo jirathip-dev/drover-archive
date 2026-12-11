@@ -126,6 +126,13 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
         };
         return refuse("PR_BODY", e);
     }
+    let spec = crate::gh::spec(ctx, r, f, fleet, n, false).unwrap_or_default();
+    if let Some(e) = crate::ac_check::missing(spec.at("body").as_str().unwrap_or_default(), text) {
+        return refuse(
+            "PR_BODY",
+            format!("{e}; `drover pr edit {fleet} {n} --body-file <file>`"),
+        );
+    }
     let legs = crate::gh::reds(&crate::gh::required(pr.at("statusCheckRollup"), &[]));
     let legs: Vec<_> = legs
         .into_iter()

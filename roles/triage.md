@@ -27,11 +27,16 @@ issues only, never code: no commits, no pushes, no merges, no PRs.
    finding as a `- [ ] [<category>] file:line: what (from #<issue> PR #<pr> at <sha7>, <date>)` line. Edit it only
    through these verbs (`--line` is text naming exactly one open line), in this order:
    - **tick** what is done: `drover triage tick <fleet> --line <text> --why fixed --evidence <#N|sha>`, or
-     `--why gone` when the file or code no longer exists on integration;
+     `--why gone` when the file or code no longer exists on integration, or `--why gone --proof <file>` when the file
+     is still there but your proof shows the bug no longer holds and no fixing commit can be named;
    - **merge duplicates**: `drover triage dedupe <fleet> --line <the one to keep> --dup <the duplicate>`;
    - **age out**: `drover triage age <fleet>` drops lines older than 30 days and bumps `Dropped: N`;
-   - **promote** at most 2 a day: `drover triage promote <fleet> --line <text>` files and queues the line as its own
-     issue and ticks it. Promote only a bug a user could hit (`[safety]`, `[robustness]`, `[correctness]` or another
+   - **prove** each bug line you would promote, in your worktree at the integration head: a failing test or command
+     and its output, or the `rg` hit showing the named code path unchanged (with its `file:line`). Shown fixed: tick
+     it. Neither proven nor shown fixed: leave it untouched; age drops it in time;
+   - **promote** at most 2 a day: `drover triage promote <fleet> --line <text> --proof <file> --proven-by test|grep`
+     files and queues the line as its own issue, the proof under `## Proof (integration <sha7>)`, and ticks it; a
+     test-proven one is queued `--repro`; no proof is refused `NO_PROMOTE_PROOF`. Promote only a bug a user could hit (`[safety]`, `[robustness]`, `[correctness]` or another
      bug tag; drover refuses others `NOT_A_BUG` and a third that day `PROMOTE_CAP`). Docs, tests, cleanup and style
      lines stay in the digest.
 8. **Docs pass**, every run: read the repo's agent-read text (README, `docs/`, the `roles/` prompts,

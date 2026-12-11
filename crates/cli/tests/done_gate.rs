@@ -410,7 +410,9 @@ fn turn_done_at_a_pushed_head_returns_at_once_and_starts_no_check_in_the_worktre
     assert!(r.limits.lock().unwrap().is_empty(), "no shell ran");
     let calls = f.calls.borrow().clone();
     let wt = repo.wt.to_string_lossy().into_owned();
-    let reads = |c: &&String| c.starts_with("git ") || c.starts_with(concat!("g", "h pr view"));
+    let reads = |c: &&String| {
+        c.starts_with("git ") || c.starts_with(concat!("g", "h pr view")) || c.starts_with(concat!("g", "h issue view"))
+    };
     let other: Vec<&String> = calls.iter().filter(|c| !reads(c)).collect();
     assert!(
         other.iter().all(|c| !c.contains(&wt)),
@@ -634,4 +636,66 @@ fn a_lesson_lane_with_an_open_pr_passes_the_done_gate_and_logs_its_head() {
     let (code, out) = run(&c, &ui(Git::new(&f), &bin, false), &["turn", "done"]);
     assert!(code == 0 && !bin.join("ran.log").exists(), "{out}");
     assert_eq!(kinds(&c, "turn-end")[0].str("sha"), Some(&*repo.head));
+}
+
+const AC_SPEC: &str = "## Spec (current)\n\nMeter the sends.\n\n## Acceptance criteria\n\
+- [ ] The meter counts each retry once.\n- [ ] A send over 1 MB is refused.\n\n## Amendments\n\
+- **Amendment (2026-12-01)**: A zero-byte send counts too.\n\n\
+<details><summary>Earlier text, folded by amend 2026-12-01</summary>\n\n## AC\n- [ ] Retries count twice.\n\n</details>\n";
+
+fn ac_fake(head: &str, body: &str, spec: &str) -> Fake {
+    let pr = json!({"number": 100, "state": "OPEN", "headRefOid": head, "body": body});
+    Fake::default().reply("gh pr view issue-12", &pr.to_string()).reply(
+        "gh issue view 12",
+        &json!({"title": "Meter sends", "body": spec}).to_string(),
+    )
+}
+
+#[test]
+fn turn_done_needs_an_ac_check_naming_every_ac_line_with_its_evidence() {
+    let at = repo("done-ac-check");
+    let (c, _sh) = lane(&at);
+    let head = &at.head;
+    let retry = "- \"The meter counts each retry once.\": `crates/meter/src/send.rs:41`";
+    let big = "- \"A send over 1 MB is refused.\": not met: the limit is in #13";
+    let zero = "- \"A zero-byte send counts too.\": meter::tests::zero_byte_counts";
+    let with = |lines: &[&str]| {
+        format!(
+            "{}\n\n## AC check\n\n{}\n\n## Decisions\n\nx",
+            body(head),
+            lines.join("\n")
+        )
+    };
+    for (b, why) in [
+        (body(head), "no `## AC check` section"),
+        (
+            with(&[retry, zero]),
+            "does not quote AC line `A send over 1 MB is refused.`",
+        ),
+        (
+            with(&[retry, "- \"A send over 1 MB is refused.\": done", zero]),
+            "line for `A send over 1 MB is refused.` names no",
+        ),
+        (with(&[retry, big]), "A zero-byte send counts too."),
+    ] {
+        let (out, e) = refused(&c, &Git::new(&ac_fake(head, &b, AC_SPEC)), "PR_BODY");
+        assert!(out.contains(why), "{why}: {out}");
+        assert!(e.str("why").unwrap().contains(why), "{why}");
+    }
+    let (code, out) = run(
+        &c,
+        &Git::new(&ac_fake(head, &with(&[retry, big, zero]), AC_SPEC)),
+        &["turn", "done"],
+    );
+    assert_eq!(code, 0, "every AC line quoted, `not met:` included: {out}");
+    assert_eq!(kinds(&c, "turn-end").pop().unwrap().str("sha"), Some(head.as_str()));
+
+    let plain = repo("done-ac-none");
+    let (c, _sh) = lane(&plain);
+    let (code, out) = run(
+        &c,
+        &Git::new(&ac_fake(&plain.head, &body(&plain.head), SPEC)),
+        &["turn", "done"],
+    );
+    assert_eq!(code, 0, "an issue with no AC section needs no `## AC check`: {out}");
 }

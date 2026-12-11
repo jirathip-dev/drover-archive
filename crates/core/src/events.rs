@@ -1074,6 +1074,7 @@ pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
                     (false, n) => format!("fix({n}{}){u}", s.form_mark()),
                 };
             }
+            "pr-adopted" => s.branch = e.str("branch").map(String::from),
             "verdict" => {
                 let sha = e.str("sha").unwrap_or_default();
                 let form = e.data.get("form_only") == Some(&Value::Bool(true));

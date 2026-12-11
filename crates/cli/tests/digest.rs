@@ -4,6 +4,7 @@ use drover::events::{append, fold, read, Event};
 use serde_json::json;
 
 const SEARCH: &str = "gh issue list -R jirathip-dev/sendmeter --state open --search \"follow-ups: sendmeter\" in:title";
+const HEAD: &str = "git -C /tmp/does-not-matter/sendmeter rev-parse origin/staging";
 const ISSUES: &str = "https://github.com/jirathip-dev/sendmeter/issues";
 
 fn digest(body: &str) -> String {
@@ -40,8 +41,18 @@ fn promote_files_and_queues_only_bug_lines_and_at_most_two_a_day() {
         .once("gh issue create", 0, &format!("{ISSUES}/101\n"))
         .once("gh issue create", 0, &format!("{ISSUES}/102\n"))
         .once("gh issue create", 0, &format!("{ISSUES}/103\n"))
-        .reply("gh issue edit", "");
-    let promote = |c: &drover::Ctx, line: &str| run(c, &r, &["triage", "promote", "sendmeter", "--line", line]);
+        .reply("gh issue edit", "")
+        .reply(HEAD, "0123456789abcdef\n");
+    let proof = at(&c, "proof.md");
+    std::fs::write(&proof, "rg -n 'len - 1' src/a.rs\nsrc/a.rs:1: let last = v[len - 1];\n").unwrap();
+    let proof = proof.to_str().unwrap().to_string();
+    let promote = |c: &drover::Ctx, line: &str| {
+        run(
+            c,
+            &r,
+            &["triage", "promote", "sendmeter", "--line", line, "--proof", &proof],
+        )
+    };
 
     let (code, out) = promote(&c, "README.md");
     assert_eq!(code, 3, "{out}");
@@ -53,7 +64,8 @@ fn promote_files_and_queues_only_bug_lines_and_at_most_two_a_day() {
     let finding = "[correctness] src/a.rs:1: off by one (from #3 PR #4 at abc1234, 1970-01-10)";
     assert!(r.called(&format!(
         "gh issue create -R jirathip-dev/sendmeter --title [correctness] src/a.rs:1: off by one --body Promoted from \
-the follow-up digest {ISSUES}/77 by triage:\n\n- {finding}\n"
+the follow-up digest {ISSUES}/77 by triage:\n\n- {finding}\n\n## Proof (integration 0123456)\n\nProven by grep:\n\n\
+rg -n 'len - 1' src/a.rs\nsrc/a.rs:1: let last = v[len - 1];\n"
     )));
     let e = edits(&r);
     assert!(
@@ -202,4 +214,100 @@ fn gather_folds_each_open_follow_up_issue_once_and_leaves_protected_ones() {
     assert_eq!(edits(&r).len(), 1, "a second run edits nothing");
     assert_eq!(r.count("gh issue close"), 1);
     assert_eq!(r.count("gh issue create"), 1);
+}
+
+fn repro_marks(c: &drover::Ctx) -> Vec<(u64, bool)> {
+    let all = read(&c.state).unwrap();
+    drover::queue::view(&all, &fold(&all), "sendmeter")
+        .iter()
+        .map(|i| (i.issue, i.repro))
+        .collect()
+}
+
+#[test]
+fn promote_needs_a_proof_and_a_test_proven_line_is_queued_repro() {
+    let c = ctx(&tmpdir("digest-proof"), CONFIG);
+    let body = "Dropped: 0\n\n\
+- [ ] [correctness] src/a.rs:1: off by one (from #3 PR #4 at abc1234, 1970-01-10)\n\
+- [ ] [crash] src/b.rs:5: panics on empty (from #5 PR #6 at def5678, 1970-01-11)\n";
+    let r = Fake::default()
+        .reply(SEARCH, &digest(body))
+        .once("gh issue create", 0, &format!("{ISSUES}/101\n"))
+        .once("gh issue create", 0, &format!("{ISSUES}/102\n"))
+        .reply("gh issue edit", "")
+        .reply(HEAD, "fedcba9876543210\n");
+    let promote = |args: &[&str]| run(&c, &r, &[&["triage", "promote", "sendmeter"][..], args].concat());
+
+    let (code, out) = promote(&["--line", "src/a.rs:1"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.contains("REFUSED NO_PROMOTE_PROOF") && out.contains("src/a.rs:1"),
+        "{out}"
+    );
+    let empty = at(&c, "empty.md");
+    std::fs::write(&empty, "  \n").unwrap();
+    let (code, out) = promote(&["--line", "src/a.rs:1", "--proof", empty.to_str().unwrap()]);
+    assert!(code == 3 && out.contains("REFUSED NO_PROMOTE_PROOF"), "{out}");
+    assert!(
+        !r.called("gh issue create") && edits(&r).is_empty(),
+        "{:?}",
+        r.calls.borrow()
+    );
+
+    let test = at(&c, "test.md");
+    std::fs::write(&test, "cargo test -p a off_by_one\nthread panicked: left 3 right 4\n").unwrap();
+    let t = test.to_str().unwrap();
+    let (code, out) = promote(&["--line", "src/a.rs:1", "--proof", t, "--proven-by", "test"]);
+    assert_eq!(code, 0, "{out}");
+    let create = (r.calls.borrow().iter())
+        .find(|l| l.starts_with("gh issue create"))
+        .cloned()
+        .unwrap();
+    let want = "## Proof (integration fedcba9)\n\nProven by test:\n\n\
+cargo test -p a off_by_one\nthread panicked: left 3 right 4\n";
+    assert!(create.contains(want), "{create}");
+    let grep = at(&c, "grep.md");
+    std::fs::write(&grep, "rg -n unwrap src/b.rs\nsrc/b.rs:5: v.first().unwrap()\n").unwrap();
+    let g = grep.to_str().unwrap();
+    let (code, out) = promote(&["--line", "src/b.rs", "--proof", g, "--proven-by", "grep"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(repro_marks(&c), vec![(101, true), (102, false)]);
+}
+
+#[test]
+fn tick_gone_takes_a_proof_for_a_line_whose_file_still_exists() {
+    let c = ctx(&tmpdir("digest-gone-proof"), CONFIG);
+    let line = "[bug] src/new.rs:2: wrong sum (from #5 PR #6 at def5678, 1970-03-20)";
+    let r = Fake::default()
+        .reply(SEARCH, &digest(&format!("Dropped: 0\n\n- [ ] {line}\n")))
+        .reply("gh issue edit", "")
+        .reply(HEAD, "fedcba9876543210\n");
+    let proof = at(&c, "gone.md");
+    std::fs::write(&proof, "cargo test -p a sums\ntest sums ... ok\n").unwrap();
+    let p = proof.to_str().unwrap();
+    let args = [
+        "triage",
+        "tick",
+        "sendmeter",
+        "--line",
+        "wrong sum",
+        "--why",
+        "gone",
+        "--proof",
+        p,
+    ];
+    let (code, out) = run(&c, &r, &args);
+    assert_eq!(code, 0, "{out}");
+    let e = edits(&r);
+    let want = format!("- [x] {line} — gone at integration fedcba9, proof: cargo test -p a sums test sums ... ok\n");
+    assert!(e[0].contains(&want), "{}", e[0]);
+    let all = read(&c.state).unwrap();
+    let ticked = all.iter().find(|e| e.kind == "triage-ticked").unwrap();
+    assert_eq!(ticked.data["proof"], "cargo test -p a sums\ntest sums ... ok");
+}
+
+fn at(c: &drover::Ctx, name: &str) -> std::path::PathBuf {
+    let p = c.state.with_file_name(name);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    p
 }

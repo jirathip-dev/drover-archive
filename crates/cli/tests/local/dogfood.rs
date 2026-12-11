@@ -340,7 +340,7 @@ fn rounds(w: &World, wt: &Path, (change, msg): (&str, &str), open: bool, done: b
     };
     let script = format!(
         "{change}\ngit add -A\ngit commit -qm '{msg}'\ngit push -q origin HEAD\nh=$(git rev-parse HEAD)\n\
-         printf 'Closes #2300\\n\\n## For humans\\n\\n- the meter counts two\\n\\n## Evidence (head %s)\\n' \"$h\" > ../pr-2300.md\n\
+         printf 'Closes #2300\\n\\n## For humans\\n\\n- the meter counts two\\n\\n## AC check\\n\\n- meter.txt counts two: meter.txt:2\\n\\n## Evidence (head %s)\\n' \"$h\" > ../pr-2300.md\n\
          drover pr {verb} --body-file ../pr-2300.md\n{end}\n"
     );
     let out = lane(w, &format!("{FLEET}:{ISSUE}:impl"), wt, &script);
@@ -622,5 +622,153 @@ fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh() {
         let gh: Vec<&str> = text.lines().filter(|l| gh_word(l)).collect();
         assert!(gh.is_empty(), "{}: {gh:?}", log.display());
     }
+    assert!(w.tripped().is_empty(), "{}", w.tripped());
+}
+
+fn begin(w: &World, r: &Dog) {
+    says(w, r, &["profiles", "sync"]);
+    says(w, r, &["forge", "init", FLEET]);
+    let spec = file(
+        w,
+        "spec.md",
+        "Meter every send.\n\n## Acceptance criteria\n- meter.txt counts two\n",
+    );
+    says(
+        w,
+        r,
+        &["issue", "new", FLEET, "--title", "Meter it", "--body-file", &spec],
+    );
+}
+
+fn hand_pr(w: &World, r: &Dog, (branch, base): (&str, &str), body: &str) -> (u64, String) {
+    let hand = w.d.join(format!("hand-{}", branch.replace('/', "-")));
+    g(
+        &w.d,
+        &["clone", "-q", &w.forge.to_string_lossy(), &hand.to_string_lossy()],
+    );
+    g(&hand, &["checkout", "-qb", branch, &format!("origin/{base}")]);
+    std::fs::write(hand.join("meter.txt"), "one\ntwo\n").unwrap();
+    g(&hand, &["commit", "-qam", "meter: count two, by hand"]);
+    g(&hand, &["push", "-q", "origin", branch]);
+    let cfg = drover::config::Config::load(&w.c.config).unwrap();
+    let forge = drover::forge::local::LocalForge::new(&w.c, r, cfg.fleet(FLEET).unwrap());
+    let pr = forge.open(None, (base, branch), ("Meter by hand", body)).unwrap();
+    (pr.number, g(&hand, &["rev-parse", "HEAD"]))
+}
+
+const EXCLUDE: &str = "echo .brief.md >> \"$(git rev-parse --git-path info/exclude)\"\n";
+
+fn on_top(w: &World, branch: &str, (head, parent): (&str, &str)) {
+    assert_eq!(g(&w.forge, &["rev-parse", &format!("refs/heads/{branch}")]), head);
+    assert_eq!(
+        g(&w.forge, &["rev-parse", &format!("{head}^")]),
+        parent,
+        "a fast-forward on the PR's branch"
+    );
+}
+
+#[test]
+fn a_hand_made_pr_that_closes_the_issue_is_adopted_reviewed_and_fixed_on_its_branch() {
+    let w = world();
+    let fake = Fake::default().reply("which shed", "/opt/shed/bin/shed\n");
+    let r = Dog::new(&w, &fake);
+    let sh = FakeShed::attached(&w.c);
+    begin(&w, &r);
+    let (pr, hand) = hand_pr(&w, &r, ("hand/meter", "staging"), "Meter by hand.\n\nCloses #2300\n");
+    says(&w, &r, &["queue", FLEET, "add", ISSUE]);
+
+    until(&w, &r, "impl spawn", |w| spawns(w, "impl").len() == 1);
+    let a = kinds(&w, "pr-adopted");
+    assert_eq!(
+        (a[0].str("branch"), a[0].str("how")),
+        (Some("hand/meter"), Some("closes in body"))
+    );
+    assert_eq!(a[0].data["pr"], pr);
+    let imp = spawns(&w, "impl");
+    let (name, wt) = (imp[0].str("agent").unwrap().to_string(), worktree(&imp[0]));
+    assert_eq!(imp[0].str("branch"), Some("hand/meter"));
+    assert_eq!(g(&wt, &["rev-parse", "HEAD"]), hand, "the lane starts at the PR's head");
+
+    let change = format!("{EXCLUDE}printf 'one\\ntwo\\ntotal\\n' > meter.txt");
+    let first = round(&w, &wt, (&change, "meter: a total"), false);
+    on_top(&w, "hand/meter", (&first, &hand));
+    idle(&sh, &name);
+    until(&w, &r, "rev spawn", |w| spawns(w, "rev").len() == 1);
+    let rev = spawns(&w, "rev");
+    assert_eq!(
+        g(&worktree(&rev[0]), &["rev-parse", "HEAD"]),
+        first,
+        "the review reads the PR's head"
+    );
+    review(&w, &rev[0], "FAIL");
+    idle(&sh, rev[0].str("agent").unwrap());
+
+    sh.remove(&name);
+    let local = w.d.join("drover");
+    g(&local, &["worktree", "remove", "--force", &wt.to_string_lossy()]);
+    g(&local, &["branch", "-D", "hand/meter"]);
+    until(&w, &r, "a fix lane", |w| spawns(w, "impl").len() == 2);
+    assert_eq!(verdicts(&w), [("FAIL".to_string(), first.clone())]);
+    let fix = &spawns(&w, "impl")[1];
+    assert_eq!(fix.str("branch"), Some("hand/meter"));
+    let wt = worktree(fix);
+    assert_eq!(
+        g(&wt, &["rev-parse", "HEAD"]),
+        first,
+        "the fix lane starts at the PR's head"
+    );
+    lane(
+        &w,
+        &format!("{FLEET}:{ISSUE}:impl"),
+        &wt,
+        "echo 'total 2' >> meter.txt\ngit commit -qam 'meter: total 2'\ngit push -q\n",
+    );
+    on_top(&w, "hand/meter", (&g(&wt, &["rev-parse", "HEAD"]), &first));
+    assert!(w.tripped().is_empty(), "{}", w.tripped());
+}
+
+#[test]
+fn an_unlinked_pr_queued_from_pr_is_reviewed_on_its_branch() {
+    let w = world();
+    let fake = Fake::default().reply("which shed", "/opt/shed/bin/shed\n");
+    let r = Dog::new(&w, &fake);
+    let sh = FakeShed::attached(&w.c);
+    begin(&w, &r);
+    let (pr, hand) = hand_pr(&w, &r, ("hand/unlinked", "staging"), "Meter by hand.\n");
+    let (to_main, _) = hand_pr(&w, &r, ("hand/main", "main"), "Meter on main.\n");
+    let (code, out) = run(
+        &w.now(),
+        &r,
+        &["queue", FLEET, "add", ISSUE, "--from-pr", &to_main.to_string()],
+    );
+    assert!(code == 3 && out.contains("REFUSED BASE_MISMATCH"), "{out}");
+    assert!(
+        !says(&w, &r, &["queue", FLEET, "ls"]).contains(ISSUE),
+        "a refused adopt queues nothing"
+    );
+
+    says(&w, &r, &["queue", FLEET, "add", ISSUE, "--from-pr", &pr.to_string()]);
+    let a = kinds(&w, "pr-adopted");
+    assert_eq!(
+        (a[0].str("branch"), a[0].str("how")),
+        (Some("hand/unlinked"), Some("from-pr"))
+    );
+    let view = says(&w, &r, &["pr", FLEET, ISSUE]);
+    assert!(
+        view.contains(&format!("head {hand:.7}")),
+        "drover pr reads the adopted PR: {view}"
+    );
+
+    until(&w, &r, "impl spawn", |w| spawns(w, "impl").len() == 1);
+    let imp = spawns(&w, "impl");
+    let wt = worktree(&imp[0]);
+    assert_eq!(imp[0].str("branch"), Some("hand/unlinked"));
+    assert_eq!(g(&wt, &["rev-parse", "HEAD"]), hand);
+    let change = format!("{EXCLUDE}printf 'one\\ntwo\\ntotal\\n' > meter.txt");
+    let first = round(&w, &wt, (&change, "meter: a total"), false);
+    on_top(&w, "hand/unlinked", (&first, &hand));
+    idle(&sh, imp[0].str("agent").unwrap());
+    until(&w, &r, "rev spawn", |w| spawns(w, "rev").len() == 1);
+    assert_eq!(g(&worktree(&spawns(&w, "rev")[0]), &["rev-parse", "HEAD"]), first);
     assert!(w.tripped().is_empty(), "{}", w.tripped());
 }

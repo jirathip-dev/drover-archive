@@ -97,6 +97,11 @@ enum Verb {
         #[arg(help = "`#N` or a commit sha on the integration branch (`fixed` needs it)")]
         #[arg(long)]
         evidence: Option<String>,
+        #[arg(
+            help = "`gone` only: a file proving the line no longer holds at the integration head, the file still there"
+        )]
+        #[arg(long)]
+        proof: Option<std::path::PathBuf>,
     },
     #[command(about = "Merge a duplicate follow-up digest line into another")]
     Dedupe {
@@ -111,13 +116,21 @@ enum Verb {
     #[command(about = "Drop follow-up digest lines older than 30 days, bumping its `Dropped: N` count")]
     Age { fleet: String },
     #[command(
-        about = "File and queue one follow-up digest line as its own issue: only a safety, robustness or correctness bug, at most 2 a fleet a day"
+        about = "File and queue one follow-up digest line as its own issue, proven at the integration head: only a safety, robustness or correctness bug, at most 2 a fleet a day"
     )]
     Promote {
         fleet: String,
         #[arg(help = "Text naming exactly one open line of the digest")]
         #[arg(long)]
         line: String,
+        #[arg(
+            help = "A file proving the bug at the integration head: a failing test or command and its output, or the `rg` hit with its `file:line` (`NO_PROMOTE_PROOF` without)"
+        )]
+        #[arg(long)]
+        proof: Option<std::path::PathBuf>,
+        #[arg(help = "How the proof shows it: `test` (queued `--repro`) or `grep`")]
+        #[arg(long, value_parser = ["test", "grep"], default_value = "grep")]
+        proven_by: String,
     },
     #[command(
         about = "Fold every open `follow-up #N:` issue into the follow-up digest (an orchestrator or the owner, once; protected ones are listed and left)"
@@ -161,10 +174,24 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
             line,
             why,
             evidence,
-        } => crate::digest::tick(ctx, cfg, r, out, &fleet, (&line, &why, evidence.as_deref()))?,
+            proof,
+        } => crate::digest::tick(
+            ctx,
+            cfg,
+            r,
+            out,
+            &fleet,
+            (&line, &why, evidence.as_deref()),
+            proof.as_deref(),
+        )?,
         Verb::Dedupe { fleet, line, dup } => crate::digest::dedupe(ctx, cfg, r, out, &fleet, (&line, &dup))?,
         Verb::Age { fleet } => crate::digest::age(ctx, cfg, r, out, &fleet)?,
-        Verb::Promote { fleet, line } => crate::digest::promote(ctx, cfg, r, out, &fleet, &line)?,
+        Verb::Promote {
+            fleet,
+            line,
+            proof,
+            proven_by,
+        } => crate::digest::promote(ctx, cfg, r, out, &fleet, (&line, proof.as_deref(), &proven_by))?,
         Verb::Gather { fleet } => crate::digest::gather(ctx, cfg, r, out, &fleet)?,
     }
     Ok(0)

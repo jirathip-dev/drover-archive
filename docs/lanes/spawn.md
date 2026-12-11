@@ -134,3 +134,16 @@ Harness: `claude` runs Claude Code as an ACP session with the synced profile fol
 (name and description, never a body), read with `shed skill read <name>`; a `SKILL.md` without front matter or over
 shed's limits is named there as skipped and never fails the spawn. No folder, or an empty one, adds nothing. A lane whose
 agent does not read the repo's `AGENTS.md` itself gets it in the brief under "Repo instructions".
+
+## An existing PR (#2220)
+
+An issue carries on an open PR it did not open itself. At its first impl start, drover lists the open PRs from the
+fleet's repo (never a fork) into the integration branch that link the issue (`Closes`, `Fixes` or `Resolves #N` in
+the body, or GitHub's linked PRs; a local forge's PRs by their body). One PR by the repo owner or an agent or bot is
+adopted at once: its head branch becomes the issue's branch, logged `pr-adopted` with how it was found. One by anyone
+else, or two or more, is one owner card ([adopt] [ignore], or one [adopt #N] each) and the start is refused
+`ADOPT_ASKED` until it is answered; [ignore] starts the issue on `issue-<n>`. A PR that does not link the issue is
+handed over with `drover queue <fleet> add <n> --from-pr <pr>` (`queue set <n> from-pr <pr|off>` changes or drops it);
+both refuse a PR into another base (`BASE_MISMATCH`) or from a fork. Every lookup of the issue's PR (gate, `drover pr`,
+`wait`, merge, verdict, board, waiting) reads the recorded branch, `issue-<n>` otherwise, and an impl, fix or update
+worktree starts at `origin/<branch>` whenever the branch is on the forge, so the lane's pushes fast-forward the PR.

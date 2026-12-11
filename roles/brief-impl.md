@@ -11,6 +11,9 @@
   `## For humans` and no "Generated with" line (<!--gh-->`gh pr edit --body`<!--local-->`drover pr edit {fleet} {issue} --body-file <file>`<!--/--> first). A refusal ends nothing and starts no
   review: fix what it names, push, then `drover turn done` again. #2457: a passed `done` runs no check; the head's
   check runs its fast tier (format, arch-check, lint) first, and a red fast part comes back as a fix round.
+- #2247: when the issue has AC lines, the PR body needs a `## AC check` section, written from the diff, not from
+  memory: one line per AC line of the current spec and each `## Amendments` line, quoted, then the `file:line` or
+  test that meets it, or `not met: <why>`. `turn done` refuses `PR_BODY` naming a line it misses.
 - #2202: blocked on another issue, a release or CI starting? `drover turn waiting --on <#N|<fleet>#N|<owner/repo>#N|release:<owner/repo>@<version>|ci> --why "<text>"`:
   drive tells you `continue: <target> cleared` once it clears. `drover turn blocked` is only for what needs the owner.
 - Already fixed on `{integration}` or a duplicate of a merged issue: end with `drover done --no-change "<why>" --dup <#N|sha> <fleet> {issue}`

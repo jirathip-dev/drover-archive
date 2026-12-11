@@ -3,6 +3,7 @@ macro_rules! stderr {
     ($($t:tt)*) => { $crate::write_stderr(format_args!("{}\n", format_args!($($t)*))) };
 }
 
+pub mod ac_check;
 pub mod access;
 pub mod accounts;
 pub mod acp;
@@ -70,6 +71,7 @@ pub mod owner_gate;
 pub mod pending;
 pub mod pipeline;
 pub mod pipelines;
+pub mod pr_adopt;
 pub mod promise;
 pub mod propose;
 pub mod protection;
@@ -873,6 +875,7 @@ pub(crate) fn answer_with(
     if let Some(a) = ask.str("lane_hog").filter(|_| text == "kill its processes") {
         crate::check::unhog(ctx, r, out, a)?;
     }
+    pr_adopt::answered(ctx, ask, text, by)?;
     if let (Some(b), Some(t)) = (basis, owner_gate::thread_of(by)) {
         let at = ask.issue.map_or(String::new(), |n| format!(" for #{n}"));
         let gated = if by.ends_with(owner_gate::BY) {
