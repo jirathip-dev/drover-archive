@@ -715,13 +715,14 @@ fn owner_line(id: &str, from: &str, text: &str) -> String {
 pub fn deliver(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, line: &Line) -> Result<String> {
     let id = t.str("thread").unwrap_or_default();
     let events = working(&ctx.state)?;
-    let (fleet, role) = thread_role(cfg, &events, t)?;
-    if let Some(m) = role.model.as_deref() {
-        let o = offered(cfg, &crate::models::Seen::read(r), fleet, &role);
-        let bad = o.check(m).err().filter(|_| !o.models.is_empty());
-        if let Some(text) = bad.as_ref().and_then(|e| e.downcast_ref::<crate::gate::Refusal>()) {
-            let text = text.msg.clone();
-            return log(ctx, cfg, t, "system", (&text, &[])).and_then(|()| refused("BAD_VALUE", text));
+    if let (.., Some((old, to))) = runnable(cfg, r, &events, t)? {
+        let last = of(&events, id).rfind(|e| e.kind == "thread-model");
+        if last.and_then(|e| e.str("dropped")) != Some(old.as_str()) {
+            let mut d = json!({"thread": id, "dropped": old});
+            if let Some(m) = to {
+                d.put("to", json!(m));
+            }
+            emit(&ctx.state, cfg, Event::new(ctx.now, &t.fleet, None, "thread-model", d))?;
         }
     }
     let dir = dir(ctx, cfg, id);
@@ -764,7 +765,11 @@ fn once(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, line: &Line) -> Resu
     }
     let agents: Vec<Session> = found.into_iter().collect();
     let begun = of(&events, id).rfind(|e| e.kind == "orchestrator-start");
-    let picked = begun.is_some_and(|s| of(&events, id).any(|e| e.kind == "thread-model" && e.seq > s.seq));
+    let model = runnable(cfg, r, &events, t)?.1.model;
+    let picked = begun.is_some_and(|s| {
+        s.data.get("model").is_some_and(|m| m.as_str() != model.as_deref())
+            || of(&events, id).any(|e| e.kind == "thread-model" && e.seq > s.seq)
+    });
     if last.is_some_and(|l| l.kind != "orchestrator-start") && !agents.is_empty() && !picked {
         let mut was = begun.map(|s| s.data.clone()).unwrap_or_default();
         was.remove("replaced");
@@ -904,6 +909,29 @@ fn on(r: &Role, h: Option<&str>) -> Role {
 
 /// Thread `t`'s conductor: the defaults, or the role on another harness or ACP agent it started with or was switched to; then its model and effort picks since.
 pub fn thread_role<'a>(cfg: &'a Config, events: &[Event], t: &Event) -> Result<(&'a str, Role)> {
+    resolve(cfg, events, t).map(|(fleet, r, _)| (fleet, r))
+}
+
+type Dropped = (String, Option<String>);
+
+fn runnable<'a>(
+    cfg: &'a Config,
+    r: &dyn Runner,
+    events: &[Event],
+    t: &Event,
+) -> Result<(&'a str, Role, Option<Dropped>)> {
+    let (fleet, mut role, base) = resolve(cfg, events, t)?;
+    let o = offered(cfg, &crate::models::Seen::read(r), fleet, &role);
+    let ok = |m: &String| o.models.is_empty() || o.models.contains(m);
+    let Some(old) = role.model.take_if(|m| !ok(m)) else {
+        return Ok((fleet, role, None));
+    };
+    role.model = base.filter(ok);
+    let to = role.model.clone();
+    Ok((fleet, role, Some((old, to))))
+}
+
+fn resolve<'a>(cfg: &'a Config, events: &[Event], t: &Event) -> Result<(&'a str, Role, Option<String>)> {
     let (fleet, d) = defaults(cfg, &t.fleet)?;
     let r = match t.str("harness") {
         Some(h) if h != d.harness && providers::lane_names().contains(&h) => on(role(cfg, &t.fleet)?.1, Some(h)),
@@ -919,14 +947,18 @@ pub fn thread_role<'a>(cfg: &'a Config, events: &[Event], t: &Event) -> Result<(
     r.effort = r
         .effort
         .filter(|e| providers::get(&r.harness).efforts().contains(&e.as_str()));
+    let base = r.model.clone();
     if switch.is_none() {
         r.model = t.str("model").map(String::from).or(r.model);
     }
     for p in picks.into_iter().skip(switch.unwrap_or_default()) {
-        r.model = p.str("model").map(String::from).or(r.model);
+        r.model = match p.str("dropped") {
+            Some(_) => base.clone(),
+            None => p.str("model").map(String::from).or(r.model),
+        };
         r.effort = p.str("effort").map(String::from).or(r.effort);
     }
-    Ok((fleet, r))
+    Ok((fleet, r, base))
 }
 
 fn on_agent(cfg: &Config, fleet: &str, mut r: Role, a: Option<&str>) -> Role {
@@ -1121,9 +1153,8 @@ fn start(
     line: &Line,
 ) -> Result<String> {
     let id = t.str("thread").unwrap_or_default();
-    let (fleet, base) = thread_role(cfg, events, t)?;
+    let (fleet, role, _) = runnable(cfg, r, events, t)?;
     let f = cfg.fleet(fleet)?;
-    let role = base;
     let h = providers::get(&role.harness);
     let dir = dir(ctx, cfg, id);
     let brief = dir.join(".brief.md");
@@ -1299,6 +1330,10 @@ pub fn items(events: &[Event], id: &str) -> Vec<Value> {
 
 /// A pick's system line: `model sonnet · effort high from the next turn`.
 pub fn picked(e: &Event) -> String {
+    if let Some(old) = e.str("dropped") {
+        let to = e.str("to").unwrap_or("the agent's default");
+        return format!("model {old} is no longer offered: model {to} from the next turn");
+    }
     let kv = ["agent", "model", "effort"].map(|k| e.str(k).map(|v| format!("{k} {v}")));
     format!(
         "{} from the next turn",

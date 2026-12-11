@@ -338,28 +338,72 @@ fn with_shed_down_the_model_chip_offers_fleet_toml_models_and_a_pick_from_it_is_
     assert_eq!(kind(&c, "thread-model")[0].str("model"), Some("fable"));
 }
 
+fn jk_offers(b: &FakeShed, models: &[&str]) {
+    let models: Vec<Value> = models.iter().map(|m| json!([m, m])).collect();
+    b.lock().models =
+        Some(json!([{"agent": "claude-acp", "account": "jk", "models": models, "seen": 2, "age_secs": 120}]));
+}
+
 #[test]
-fn a_pick_dropped_from_the_models_list_is_refused_on_send_and_the_message_stays() {
+fn a_thread_with_no_pick_saves_no_model_and_follows_the_orchestrator_roles_model() {
     let b = FakeShed::new();
-    let listed = |models: &str| with_models(&acp_config("", &b), models);
-    let mut c = ctx(&tmpdir("pick-dropped"), &listed("\"opus\", \"fable\""));
-    c.exe = crate::common::drover_bin().into();
-    assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
-    assert_eq!(run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Grill"]).0, 0);
-    pick_fable(&c);
-    std::fs::write(&c.config, listed("\"opus\"")).unwrap();
+    let c = acp_ctx("pick-follows-role", "", &b);
+    jk_offers(&b, &["sonnet", "opus"]);
     let f = acp();
-    let (code, out) = run(&c, &b.cli(&f), &["thread", "say", "t1", "keep me"]);
-    assert!(code == 3 && out.contains("REFUSED BAD_VALUE"), "{out}");
-    assert!(b.starts().is_empty(), "{:?}", b.methods());
-    let sys = system(&c);
-    assert_eq!(sys.len(), 1, "{sys:?}");
-    assert!(
-        sys[0].contains("model \"fable\"") && sys[0].contains("`models` [\"opus\"] for agent claude-acp"),
-        "{sys:?}"
+    assert_eq!(run(&c, &b.cli(&f), &["thread", "new", "sendmeter", "Grill"]).0, 0);
+    assert_eq!(kind(&c, "thread-new")[0].str("model"), None);
+    assert_eq!(
+        run(&c, &b.cli(&f), &["thread", "say", "t1", "hi"]).0,
+        0,
+        "{:?}",
+        system(&c)
     );
+    assert_eq!(kind(&c, "orchestrator-start")[0].str("model"), Some("opus"));
+    let moved = acp_config("", &b).replace("model = \"opus\"", "model = \"sonnet\"");
+    std::fs::write(&c.config, moved).unwrap();
+    let f2 = acp();
+    assert_eq!(
+        run(&c, &b.cli(&f2), &["thread", "say", "t1", "next"]).0,
+        0,
+        "{:?}",
+        system(&c)
+    );
+    let starts = kind(&c, "orchestrator-start");
+    assert_eq!(starts.last().and_then(|s| s.str("model")), Some("sonnet"), "{starts:?}");
+    let start = b.started()["cmd"].to_string();
+    assert!(start.contains("ANTHROPIC_MODEL='sonnet'"), "{start}");
+}
+
+#[test]
+fn a_pick_shed_no_longer_lists_is_delivered_on_the_role_model_with_one_system_line() {
+    let b = FakeShed::new();
+    let c = acp_ctx("pick-dropped", "", &b);
+    jk_offers(&b, &["opus", "fable"]);
+    let f = acp();
+    let cli = b.cli(&f);
+    let r = b.on(&cli);
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    assert_eq!(run(&c, &cli, &["thread", "new", "sendmeter", "Grill"]).0, 0);
+    let res = thread_op(&s, "model", &json!({"thread": "t1", "model": "fable"}), &cookie);
+    assert!(res.contains(r#""toast":"picked""#), "{res}");
+    jk_offers(&b, &["opus", "sonnet"]);
+    let f2 = acp();
+    let (code, out) = run(&c, &b.cli(&f2), &["thread", "say", "t1", "keep me"]);
+    assert_eq!(code, 0, "{out} {:?}", system(&c));
+    assert_eq!(kind(&c, "orchestrator-start")[0].str("model"), Some("opus"));
+    let start = b.started()["cmd"].to_string();
+    assert!(start.contains("ANTHROPIC_MODEL='opus'"), "{start}");
+    assert!(b.sent("orchestrator-t1").iter().any(|t| t.contains("keep me")) || start.contains("keep me"));
+    let f3 = acp();
+    assert_eq!(run(&c, &b.cli(&f3), &["thread", "say", "t1", "again"]).0, 0);
     let (_, show) = run(&c, &Fake::default(), &["thread", "show", "t1"]);
-    assert!(show.contains("keep me"), "{show}");
+    let lines: Vec<&str> = show
+        .lines()
+        .filter(|l| l.starts_with("system:") && l.contains("fable") && l.contains("opus"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{show}");
+    assert!(!show.contains("not delivered"), "{show}");
 }
 
 fn screen(s: &Server, path: &str, cookie: &str) -> Value {
@@ -601,7 +645,7 @@ fn the_new_thread_screen_lists_the_picked_agents_models_and_a_thread_switched_to
 }
 
 #[test]
-fn a_gemini_model_on_a_claude_thread_is_refused_with_a_thread_line_and_the_thread_keeps_its_model() {
+fn a_gemini_model_on_a_claude_thread_is_refused_as_a_pick_and_never_run_by_claude() {
     let b = FakeShed::new();
     let c = acp_ctx("pick-claude-gemini", AGY_ROLE, &b);
     let f = two_agents(&b);
@@ -628,8 +672,16 @@ fn a_gemini_model_on_a_claude_thread_is_refused_with_a_thread_line_and_the_threa
         acp_config(&format!("{AGY_ROLE}\n[chat]\nmodel = \"gemini-4-neon\"\n"), &b),
     )
     .unwrap();
-    let before = b.starts().len();
     let (code, out) = run(&c, &cli, &["thread", "say", "t1", "on claude"]);
-    assert!(code == 3 && out.contains("agent claude-acp"), "{out}");
-    assert_eq!(b.starts().len(), before, "Claude is never asked for a Gemini model");
+    assert_eq!(code, 0, "{out}");
+    let start = started_t(&b, &c, "t1")["cmd"].to_string();
+    assert!(
+        !start.contains("MODEL='gemini"),
+        "Claude is never asked for a Gemini model: {start}"
+    );
+    let (_, show) = run(&c, &Fake::default(), &["thread", "show", "t1"]);
+    assert!(
+        show.contains("system: model gemini-4-neon is no longer offered: model the agent's default"),
+        "{show}"
+    );
 }

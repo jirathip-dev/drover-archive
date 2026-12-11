@@ -228,6 +228,33 @@ fn delivery_failure_falls_back_to_owner_card() {
 }
 
 #[test]
+fn a_desk_whose_saved_model_shed_no_longer_lists_still_gets_the_routed_ask() {
+    let _env = env();
+    let (c, sh) = setup("desk-route-dropped-model", "");
+    assert_eq!(lane_ask(&c, &sh, "sendmeter", 36, "Drop old scope rows?"), "q1");
+    assert_eq!(kinds(&c, "needs-decision")[0].str("routed"), Some("t1"));
+    let pick = json!({"thread": "t1", "model": "claude-opus-5-5"});
+    append(&c.state, &Event::new(NOW, "sendmeter", None, "thread-model", pick)).unwrap();
+    let opus =
+        json!([{"agent": "claude-acp", "account": "jk", "models": [["opus", "Opus"]], "seen": 2, "age_secs": 60}]);
+    sh.lock().models = Some(opus);
+    assert_eq!(
+        lane_ask(&c, &sh, "sendmeter", 36, "Add a new dependency for metrics?"),
+        "q2"
+    );
+    let q2 = kinds(&c, "needs-decision").pop().unwrap();
+    assert_eq!(q2.str("routed"), Some("t1"));
+    assert!(kinds(&c, "ask-owner").is_empty(), "{:?}", kinds(&c, "ask-owner"));
+    assert_eq!(pushes(&c), 0, "no owner card");
+    let sys: Vec<String> = kinds(&c, "thread-msg")
+        .iter()
+        .filter(|e| e.str("from") == Some("system"))
+        .filter_map(|e| e.str("text").map(String::from))
+        .collect();
+    assert!(!sys.iter().any(|t| t.contains("not delivered")), "{sys:?}");
+}
+
+#[test]
 fn routed_ask_timeout_promotes_once_after_30_min_and_answered_never_promotes() {
     let _env = env();
     let (c, sh) = setup("desk-route-ask-timeout", "");

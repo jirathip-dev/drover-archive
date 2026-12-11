@@ -55,12 +55,15 @@ and restores the terminal. The lane hook refuses it (`OWNER_ONLY`).
   that agent does not offer, is refused `BAD_VALUE` naming the agent, and no thread is made. A thread's own `agent` chip
   switches it (logged `thread-model` with `agent`; the model goes back to the agent's default). A thread on an agent its
   orchestrator role does not run takes the shed account a fleet role on that agent pins (e.g. `account = "work-syn"`),
-  else shed's pick. A model pick the thread's agent does not offer is refused with a system line, and a send whose model
-  (picked, or from `[chat]`/the role) the agent does not offer is refused the same way, never sent to the agent.
+  else shed's pick. A model pick the thread's agent does not offer is refused with a system line.
+- **Thread model (#2834):** a thread saves a model only when the owner picks one (`--model` or a model chip); else it
+  follows its orchestrator role's (or `[chat]`'s) model, read at each start, so a fleet.toml change restarts its
+  conductor on the new model at the next message. A send whose model shed no longer lists for the agent is still
+  delivered: on the role's model (else the agent's default), logged once as `thread-model` (`dropped`, `to`) with one
+  system line naming both models; the old pick is dropped.
 - **Model list (#860):** the model chip also offers fleet.toml's top-level `models = [...]`; add a model there (via
-  `drover config propose`) and the chip offers it. A send on a pick no longer offered is refused `BAD_VALUE` with a
-  system line naming the model and the list (the message stays); a model the CLI rejects at start is one system line
-  with its error, not retried.
+  `drover config propose`) and the chip offers it. A send on a pick no longer offered falls back as above; a model the
+  CLI rejects at start is one system line with its error, not retried.
 - **No worktree:** it runs in `<state dir>/orchestrator/<thread>/` (or `<[orchestrator] dir>/<thread>/`) in its own shed terminal (an ACP session on a `shed-acp` fleet), as agent
   `orchestrator-<thread>`, with `DROVER_LANE=<fleet>:-:orchestrator` (so the lane hook guards it) and
   `DROVER_THREAD=<thread>`.
