@@ -419,10 +419,15 @@ fn publish(
     }
     let folder = renders_folder(n, dir);
     let rel = |p: &str| p.strip_prefix(dir).unwrap_or(p).trim_start_matches('/').to_string();
-    let infos: Vec<String> = (entries.iter())
-        .map(|(mode, blob, p)| format!("{mode},{blob},{folder}/{}", rel(p)))
+    let moved: Vec<Entry> = (entries.iter())
+        .map(|(mode, blob, p)| (mode.clone(), blob.clone(), format!("{folder}/{}", rel(p))))
         .collect();
-    let sha = land(&git, &infos, &format!("design: renders of #{n} at {head:.7}"))?;
+    let sha = land(
+        r,
+        wt,
+        (&folder, &moved),
+        &format!("design: renders of #{n} at {head:.7}"),
+    )?;
     let rm: Vec<&str> = entries.iter().map(|e| e.2.as_str()).collect();
     git(&[&["rm", "-q", "--"][..], &rm].concat())?;
     let link = crate::links::folder(fc, n, &sha, &folder);
@@ -442,7 +447,12 @@ fn publish(
 type Git<'a> = dyn Fn(&[&str]) -> Result<String> + 'a;
 
 fn renders_folder(n: u64, dir: &str) -> String {
-    format!("{n}-{}", dir.rsplit('/').next().unwrap_or(dir))
+    let slug = dir.rsplit('/').next().unwrap_or(dir);
+    if slug.starts_with(&format!("{n}-")) {
+        slug.to_string()
+    } else {
+        format!("{n}-{slug}")
+    }
 }
 
 fn moved_subject(n: u64) -> String {
@@ -536,7 +546,7 @@ pub fn pushed(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (f, n): (&str, u64), role
     Ok(st.is_ok_and(|st| !st.names.is_empty()))
 }
 
-fn renders_at(git: &Git, head: &str, dir: &str, readme: &str, role: &str) -> Result<Vec<(String, String, String)>> {
+fn renders_at(git: &Git, head: &str, dir: &str, readme: &str, role: &str) -> Result<Vec<Entry>> {
     let listed = git(&["ls-tree", "-r", head, "--", &format!("{dir}/")])?;
     Ok((listed.lines())
         .filter_map(|l| {
@@ -548,22 +558,53 @@ fn renders_at(git: &Git, head: &str, dir: &str, readme: &str, role: &str) -> Res
         .collect())
 }
 
-fn land(git: &Git, infos: &[String], msg: &str) -> Result<String> {
+type Entry = (String, String, String);
+
+fn land(r: &dyn Runner, wt: &str, (folder, moved): (&str, &[Entry]), msg: &str) -> Result<String> {
+    let git = |a: &[&str]| ok(r, "git", &[&["-C", wt], a].concat()).map(|o| o.trim().to_string());
     let remote = format!("refs/remotes/origin/{BRANCH}");
+    let mut why = String::new();
     for _ in 0..TRIES {
         let base = git(&["rev-parse", "--verify", "-q", &remote])
             .ok()
             .filter(|b| !b.is_empty());
-        let c = commit(git, base.as_deref(), infos, msg)?;
+        let c = commit(r, wt, base.as_deref(), moved, msg)?;
+        if let Some(lost) = lost(&git, &c, folder, moved)? {
+            why = format!("renders commit {c:.7} lacks {lost}");
+            continue;
+        }
         if git(&["push", "-q", "origin", &format!("{c}:refs/heads/{BRANCH}")]).is_ok() {
             return Ok(c);
         }
+        why = format!("`{BRANCH}` moved on the push");
         git(&["fetch", "-q", "origin", &format!("+refs/heads/{BRANCH}:{remote}")])?;
     }
-    anyhow::bail!("`{BRANCH}` moved on each of {TRIES} pushes")
+    anyhow::bail!("{folder}/ not landed on `{BRANCH}` in {TRIES} tries, renders kept on the issue branch: {why}")
 }
 
-fn commit(git: &Git, base: Option<&str>, infos: &[String], msg: &str) -> Result<String> {
+fn lost(git: &Git, c: &str, folder: &str, moved: &[Entry]) -> Result<Option<String>> {
+    let listed = git(&["ls-tree", "-r", "-z", c, "--", &format!("{folder}/")])?;
+    let has: std::collections::HashSet<&str> = listed.split('\0').collect();
+    Ok((moved.iter())
+        .find(|(mode, blob, p)| !has.contains(format!("{mode} blob {blob}\t{p}").as_str()))
+        .map(|e| e.2.clone()))
+}
+
+fn commit(r: &dyn Runner, wt: &str, base: Option<&str>, moved: &[Entry], msg: &str) -> Result<String> {
+    let gd = ok(r, "git", &["-C", wt, "rev-parse", "--absolute-git-dir"])?;
+    let index = Path::new(gd.trim()).join("drover-renders.index");
+    let env = format!("GIT_INDEX_FILE={}", index.display());
+    let git = |a: &[&str]| {
+        ok(
+            r,
+            "env",
+            &[&[env.as_str(), "GIT_NO_REPLACE_OBJECTS=1", "git", "-C", wt], a].concat(),
+        )
+        .map(|o| o.trim().to_string())
+    };
+    let infos: Vec<String> = (moved.iter())
+        .map(|(mode, blob, p)| format!("{mode},{blob},{p}"))
+        .collect();
     let build = || -> Result<String> {
         git(&base.map_or(["read-tree", "--empty"], |b| ["read-tree", b]))?;
         let mut a = vec!["update-index", "--add"];
@@ -575,7 +616,7 @@ fn commit(git: &Git, base: Option<&str>, infos: &[String], msg: &str) -> Result<
         git(&c)
     };
     let made = build();
-    git(&["reset", "-q"])?;
+    std::fs::remove_file(&index).ok();
     made
 }
 

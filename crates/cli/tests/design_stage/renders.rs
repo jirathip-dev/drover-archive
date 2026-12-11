@@ -325,3 +325,101 @@ fn a_design_handoff_that_keeps_timing_out_raises_one_alert_past_escalate_minutes
         "{waits}"
     );
 }
+
+struct EmptyTree<'a>(&'a dyn Runner, std::sync::atomic::AtomicUsize);
+impl Runner for EmptyTree<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
+        let writes = args.iter().any(|a| a == "write-tree");
+        let left = |k: usize| k.checked_sub(1);
+        if !writes || self.1.try_update(SeqCst, SeqCst, left).is_err() {
+            return self.0.run(prog, args);
+        }
+        let wt = args.iter().skip_while(|a| *a != "-C").nth(1).unwrap();
+        let o = std::process::Command::new("git")
+            .args([
+                "-C",
+                wt,
+                "rev-parse",
+                "-q",
+                "--verify",
+                "refs/remotes/origin/design^{tree}",
+            ])
+            .output()
+            .unwrap();
+        let tree = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        let tree = if tree.is_empty() { EMPTY.to_string() } else { tree };
+        Ok(Out {
+            code: 0,
+            stdout: format!("{tree}\n"),
+            stderr: String::new(),
+        })
+    }
+    fn sleep(&self, _: u64) {}
+}
+
+use std::sync::atomic::Ordering::SeqCst;
+const EMPTY: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+#[test]
+fn a_renders_commit_that_adds_nothing_is_never_pushed_and_the_issue_branch_keeps_its_renders_until_one_does() {
+    let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let d = tmpdir("design-empty-renders");
+    let (mut c, w, sh, r) = designing(&d);
+    let origin = d.join("origin.git");
+    let lane = kinds(&c, "spawn")[0].str("agent").unwrap().to_string();
+    let head = push(
+        &w,
+        &[
+            ("docs/design/meter/1440.png", "png"),
+            ("docs/design/meter/README.md", "## Summary\nDecision: a dial\n"),
+        ],
+    );
+    turn_done(&c, &r, "design");
+    sh.set(&lane, |t| t["reported"] = json!({"state": "done", "note": "end_turn"}));
+    c.now += 300;
+    let (code, out) = run(&c, &EmptyTree(&r, usize::MAX.into()), &["drive"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("hand-off failed") && out.contains("12-meter/1440.png"),
+        "{out}"
+    );
+    assert_eq!(git(&origin, &["rev-parse", "issue-12"]), head, "{out}");
+    assert_eq!(git(&w, &["rev-parse", "HEAD"]), head, "{out}");
+    let design = std::process::Command::new("git")
+        .args(["-C", origin.to_str().unwrap(), "rev-parse", "-q", "--verify", "design"])
+        .output()
+        .unwrap();
+    assert!(!design.status.success(), "no renders commit pushed: {out}");
+    assert!(kinds(&c, "needs-decision").is_empty(), "{out}");
+    assert_eq!(state(&c, 12), "design");
+    c.now += 300;
+    let out = drive(&c, &EmptyTree(&r, 1.into()));
+    assert_eq!(state(&c, 12), "design-review", "{out}");
+    assert_eq!(
+        git(&origin, &["ls-tree", "-r", "--name-only", "design"]),
+        "12-meter/1440.png"
+    );
+    assert_eq!(
+        git(&origin, &["ls-tree", "-r", "--name-only", "issue-12", "--", "docs"]),
+        "docs/design/meter/README.md"
+    );
+    assert_eq!(kinds(&c, "needs-decision").len(), 1);
+}
+
+#[test]
+fn a_slug_that_already_starts_with_the_issue_number_is_not_prefixed_again() {
+    let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let d = tmpdir("design-renders-slug");
+    let (c, w, _sh, r) = designing(&d);
+    let origin = d.join("origin.git");
+    push(&w, &[("docs/design/12-meter/1440.png", "png")]);
+    turn_done(&c, &r, "design");
+    drive(&c, &r);
+    assert_eq!(state(&c, 12), "design-review");
+    assert_eq!(
+        git(&origin, &["ls-tree", "-r", "--name-only", "design"]),
+        "12-meter/1440.png"
+    );
+    let review = &kinds(&c, "design-review")[0];
+    assert_eq!(review.str("design_folder"), Some("12-meter"));
+}

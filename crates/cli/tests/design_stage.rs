@@ -331,6 +331,9 @@ impl Runner for RealGit {
                 .env("GIT_TERMINAL_PROMPT", "0");
             return common::piped(&mut c, "");
         }
+        if prog == "env" && args.iter().any(|a| a == "git") {
+            return common::piped(std::process::Command::new("env").args(args), "");
+        }
         self.0.run(prog, args)
     }
     fn sleep(&self, _: u64) {}
