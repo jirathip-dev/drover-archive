@@ -461,7 +461,7 @@ fn room(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Option<(&'static str, String
 }
 
 pub(crate) fn pending(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Vec<Event> {
-    let live = starting(ctx, cfg, r).into_iter();
+    let live = starting(ctx, cfg, r).into_iter().filter(|l| !kicks::own(ctx, l));
     live.filter_map(|l| serde_json::from_str(&l.data).ok()).collect()
 }
 

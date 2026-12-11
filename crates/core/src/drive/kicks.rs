@@ -17,6 +17,14 @@ pub(super) fn in_flight(ctx: &Ctx, out: &mut dyn Write, (fleet, n): (&str, u64),
     )?)
 }
 
+pub(super) fn own(ctx: &Ctx, l: &crate::db::Lease) -> bool {
+    let ev = serde_json::from_str::<Event>(&l.data)
+        .ok()
+        .filter(|e| e.issue.is_some() && e.issue == super::KICK.get());
+    ev.and_then(|e| super::own_marker(ctx, &e.fleet, e.issue?))
+        .is_some_and(|m| m.key == l.key)
+}
+
 pub(super) fn launched(why: &str) -> bool {
     matches!(why, "drive" | "plan")
 }

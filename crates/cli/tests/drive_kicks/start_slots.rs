@@ -142,3 +142,33 @@ fn a_start_whose_kick_met_the_same_refusal_unlogged_is_not_kicked_again_until_so
     assert_eq!(run(&later, &r, &["drive", "sendmeter"]).0, 0);
     assert_eq!(launched(&r, 1), 1, "past stall_minutes the start is kicked again");
 }
+
+#[test]
+fn a_gone_lanes_respawn_kick_starts_it_instead_of_finding_nothing_due_each_pass() {
+    let (c, sh) = fleets("kicks-2802-gone", &["sendmeter"], 7, 1);
+    let wt = c.worktrees.join("sendmeter/issue-1");
+    std::fs::create_dir_all(&wt).unwrap();
+    let lane = "sendmeter-impl-1";
+    let d = serde_json::json!({"role": "impl", "agent": lane, "pane": lane, "worktree": wt, "branch": "issue-1"});
+    let spawned = drover::events::Event::new(c.now - 900, "sendmeter", Some(1), "spawn", d);
+    drover::events::append(&c.state, &spawned).unwrap();
+    let d = serde_json::json!({"step": "respawn", "cmd": "drover spawn sendmeter 1 impl --supersede",
+        "result": "REFUSED SPAWN_PENDING: another pass is admitting a spawn on local", "code": "SPAWN_PENDING"});
+    let refused = drover::events::Event::new(c.now - 60, "sendmeter", Some(1), "driven", d);
+    drover::events::append(&c.state, &refused).unwrap();
+    let r = fake(Fake::default());
+    assert_eq!(run(&c, &r, &["drive", "sendmeter"]).0, 0);
+    assert_eq!(launched(&r, 1), 1, "the pass hands the respawn to a kick");
+    kick(&c, &fake(Fake::default()), 1);
+    let ev = read(&c.state).unwrap();
+    let last = ev.iter().rfind(|e| e.kind == "kick").unwrap();
+    assert_ne!(last.str("result"), Some("sendmeter: nothing due"), "{:?}", last.data);
+    assert!(!sh.briefed().is_empty(), "the kick started the lane");
+    let next = drover::Ctx {
+        now: c.now + 10,
+        ..c.clone()
+    };
+    let r = fake(Fake::default());
+    assert_eq!(run(&next, &r, &["drive", "sendmeter"]).0, 0);
+    assert_eq!(launched(&r, 1), 0, "no second kick for a lane the kick started");
+}
