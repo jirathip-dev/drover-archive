@@ -800,8 +800,8 @@ fn one(
         res = res.or(dt.and_then(|x| failed(x, out, name, "desk timeouts")));
     }
     laps.lap("spawns");
-    let retried = run.is_some_and(|x| x.why.word() == pass::DRIVE_ROW);
-    let acts = pass::shadow(ctx, cfg, (r, out), name, retried)?;
+    let seen = run.map_or(&[][..], |x| &x.missed);
+    let (acts, missed) = pass::shadow(ctx, cfg, (r, out), name, seen)?;
     if KICK.get().is_none() {
         std::fs::write(state_dir(ctx).join(format!("drive-{name}.last")), ctx.now.to_string()).ok();
     }
@@ -815,7 +815,7 @@ fn one(
         let d = json!({"by": by, "started": ctx.now, "ended": end, "at": at, "actions": acts, "kick": KICK.get(), "remote": tally.json(), "ran": ran, "idle": idle});
         append(&ctx.state, &Event::new(ctx.now, name, None, "drive-pass", laps.with(d))).ok();
     }
-    due::finish(ctx, cfg, r, (name, run), &acts)?;
+    due::finish(ctx, cfg, r, (name, run), (&acts, missed))?;
     res.map_or(Ok(()), Err)
 }
 

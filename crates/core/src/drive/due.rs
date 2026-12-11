@@ -48,6 +48,9 @@ pub struct Record {
     pub due: u64,
     /// What `due` waits for: a time check's name (`stall`), a refusal's code (`HOST_BUSY`) or `idle`.
     pub wait: String,
+    /// The drive rows this pass left without a step: a later pass retries only a row not in here.
+    #[serde(default)]
+    pub missed: Vec<u64>,
 }
 
 /// Why a pass runs.
@@ -80,6 +83,8 @@ pub struct Running {
     pub why: Why,
     /// Seconds since the last finished pass began.
     pub idle: Option<u64>,
+    /// The last pass's `missed`.
+    pub missed: Vec<u64>,
 }
 
 pub enum Due {
@@ -133,6 +138,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, asked: Run) -
     let now = inputs(ctx, cfg, (asked == Run::IfDue).then_some(r), fleet);
     let rec = crate::db::get::<Record>(&ctx.state, &key(fleet)).map(|(_, rec)| rec);
     let idle = rec.as_ref().map(|rec| ctx.now.saturating_sub(rec.started));
+    let missed = rec.as_ref().map(|rec| rec.missed.clone()).unwrap_or_default();
     let why = match rec {
         _ if asked != Run::IfDue || cfg.limits.pass_idle_secs == 0 => Why::Asked,
         None => Why::First,
@@ -145,7 +151,12 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, asked: Run) -
             None => return Due::Later(rec),
         },
     };
-    Due::Now(Running { inputs: now, why, idle })
+    Due::Now(Running {
+        inputs: now,
+        why,
+        idle,
+        missed,
+    })
 }
 
 fn open(ctx: &Ctx, fleet: &str) -> bool {
@@ -212,7 +223,7 @@ pub fn save(
     cfg: &Config,
     r: &dyn Runner,
     (fleet, run): (&str, &Running),
-    horizon: Option<(u64, String)>,
+    (horizon, missed): (Option<(u64, String)>, Vec<u64>),
 ) -> Result<()> {
     let idle = ctx.now + idle_secs(cfg, fleet);
     let (due, wait) = horizon.filter(|h| h.0 < idle).unwrap_or_else(|| (idle, "idle".into()));
@@ -225,6 +236,7 @@ pub fn save(
         started: ctx.now,
         due,
         wait,
+        missed,
     };
     crate::db::put(&ctx.state, &key(fleet), ctx.now, &rec)
 }
@@ -240,7 +252,7 @@ pub fn finish(
     cfg: &Config,
     r: &dyn Runner,
     (fleet, run): (&str, Option<&Running>),
-    acts: &[Value],
+    (acts, missed): (&[Value], Vec<u64>),
 ) -> Result<()> {
     let Some(run) = run else { return Ok(()) };
     if matches!(&run.why, Why::Wait(w) if w == "idle") {
@@ -250,5 +262,5 @@ pub fn finish(
             crate::events::append(&ctx.state, &e)?;
         }
     }
-    save(ctx, cfg, r, (fleet, run), crate::clock::horizon())
+    save(ctx, cfg, r, (fleet, run), (crate::clock::horizon(), missed))
 }

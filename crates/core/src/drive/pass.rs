@@ -12,7 +12,7 @@ thread_local! {
     static DRIVEN: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
 }
 
-pub(super) const DRIVE_ROW: &str = "drive row";
+const DRIVE_ROW: &str = "drive row";
 
 pub(super) fn look<'a>(
     ctx: &Ctx,
@@ -77,21 +77,24 @@ pub(super) fn shadow(
     cfg: &Config,
     (r, out): (&dyn crate::runner::Runner, &mut dyn Write),
     fleet: &str,
-    retried: bool,
-) -> Result<Vec<serde_json::Value>> {
+    seen: &[u64],
+) -> Result<(Vec<serde_json::Value>, Vec<u64>)> {
     let acts = super::ACTS.with_borrow_mut(|m| m.remove(fleet)).unwrap_or_default();
-    if DRIVEN.take().iter().any(|n| !acts.iter().any(|a| a["issue"] == *n)) && !retried {
+    let missed: Vec<u64> = (DRIVEN.take().into_iter())
+        .filter(|n| !acts.iter().any(|a| a["issue"] == *n))
+        .collect();
+    if missed.iter().any(|n| !seen.contains(n)) {
         crate::clock::due(ctx.now, DRIVE_ROW);
     }
     let Some(plan) = PLAN.take() else {
-        return Ok(acts);
+        return Ok((acts, missed));
     };
     let pass = Pass::of(ctx, fleet, super::KICK.get());
     let live = cfg.fleet(fleet).is_ok_and(|f| f.engine == crate::config::Engine::On);
     if let Err(e) = plan.and_then(|p| shadow::run(&pass, cfg, p, &acts, live.then_some(r))) {
         writeln!(out, "{fleet} shadow: {e:#}")?;
     }
-    Ok(acts)
+    Ok((acts, missed))
 }
 
 /// A held pass or kick lease; only `drive` builds one, so only a pass or kick writes the flow table's events.

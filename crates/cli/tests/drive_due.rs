@@ -313,6 +313,48 @@ fn a_drive_row_that_got_no_step_gets_one_more_pass_not_one_every_tick() {
     assert!(!passed, "still no step and nothing moved: no pass every tick: {out}");
 }
 
+#[test]
+fn a_drive_row_still_without_a_step_gets_no_retry_after_each_new_event() {
+    let c = ctx(&tmpdir("drive-due-row-again"), &format!("{CONFIG}{OTHER}"));
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let _sh = FakeShed::attached(&c);
+    let r = Repo {
+        f: Fake::default()
+            .reply("git -C", "")
+            .reply("sh -c nohup", "4321\n")
+            .reply("kill -0 4242", ""),
+        check: Shared::new("IN_PROGRESS"),
+    };
+    let mut t = Tick { c, r: &r };
+    assert!(t.due(0, "sendmeter").0, "no record yet: a pass");
+    t.settle("sendmeter");
+    lease_as(&t.c, "drive-sendmeter-12.lock", 4242, t.c.now, 3600);
+    let d = json!({"role": "impl", "agent": "sendmeter-impl-12", "pane": "sendmeter-impl-12", "branch": "issue-12"});
+    append(&t.c.state, &Event::new(t.c.now, "sendmeter", Some(12), "spawn", d)).unwrap();
+    assert!(t.due(60, "sendmeter").0, "a new event: a pass");
+    assert!(t.due(60, "sendmeter").0, "the lane's end check came due: a pass");
+    assert!(t.due(60, "sendmeter").0, "the drive row got no step: one more pass");
+    assert_eq!(t.ran("sendmeter"), "drive row");
+    assert_eq!(t.record("sendmeter").missed, vec![12], "#12's step is still skipped");
+    for _ in 0..3 {
+        let d = json!({"agent": "sendmeter-impl-12", "bytes": 1});
+        append(
+            &t.c.state,
+            &Event::new(t.c.now, "sendmeter", Some(12), "build-freed", d),
+        )
+        .unwrap();
+        let (passed, out) = t.due(15, "sendmeter");
+        assert!(passed, "a new event: a pass: {out}");
+        assert_eq!(t.ran("sendmeter"), "event");
+        assert_ne!(t.record("sendmeter").wait, "drive row", "{out}");
+        let (passed, out) = t.due(15, "sendmeter");
+        assert!(
+            !passed,
+            "#12 was retried already: no drive row pass after each event: {out}"
+        );
+    }
+}
+
 fn copied(from: &std::path::Path, to: &std::path::Path) {
     std::fs::create_dir_all(to).unwrap();
     for e in std::fs::read_dir(from).unwrap() {
