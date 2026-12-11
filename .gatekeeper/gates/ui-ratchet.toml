@@ -1,0 +1,34 @@
+about = "strict monotonic ratchet-to-zero on legacy web/src files and zero custom Block kinds"
+fix = "build new UI on /desk using core Blocks; never add legacy web/src files or custom Block kinds; when deleting a legacy web/src file, remove it from .blocks/legacy-web-ui.txt to lock in the reduction"
+budget_secs = 30
+paths = ["web/src/**", ".blocks/**", ".gatekeeper/gates/ui-ratchet.toml"]
+run = '''
+python3 - << "EOF"
+import json, sys
+from pathlib import Path
+
+allowed = set(l.strip() for l in Path(".blocks/legacy-web-ui.txt").read_text().splitlines() if l.strip())
+actual = set(
+    str(p) for p in Path("web/src").rglob("*")
+    if p.is_file() and p.suffix in (".css", ".ts", ".js")
+) if Path("web/src").exists() else set()
+kinds = json.loads(Path(".blocks/guard.json").read_text()).get("kinds", [])
+
+added = sorted(actual - allowed)
+removed = sorted(allowed - actual)
+print(f"legacy web/src files: {len(actual)} (ratchet allowlist: {len(allowed)}), custom kinds: {len(kinds)}")
+ok = True
+if kinds:
+    print(f"FAIL: .blocks/guard.json kinds must remain empty, got {kinds}", file=sys.stderr)
+    ok = False
+if added:
+    print("FAIL: new legacy web/src files are banned:", file=sys.stderr)
+    for x in added: print(f"  + {x}", file=sys.stderr)
+    ok = False
+if removed:
+    print("FAIL: legacy web/src files were removed - delete them from .blocks/legacy-web-ui.txt to lock in the win:", file=sys.stderr)
+    for x in removed: print(f"  - {x}", file=sys.stderr)
+    ok = False
+sys.exit(0 if ok else 1)
+EOF
+'''
