@@ -71,7 +71,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (flee
     let green = checks(&events, fleet).rfind(|e| e.val("green").as_bool() == Some(true));
     let base = green.and_then(|e| e.str("sha")).unwrap_or("HEAD^").to_string();
     let tree = crate::pipelines::tree(r, dir, &head);
-    let fail = match crate::batch::premerge(ctx, cfg, r, out, fleet, (dir, &base), (&head, &tree))? {
+    let fail = match crate::batch::premerge(ctx, cfg, r, out, fleet, (dir, &base), (&head, &tree, None))? {
         Premerge::Green => None,
         Premerge::Red(c, o) => Some((c, o)),
         Premerge::Down(why) => {

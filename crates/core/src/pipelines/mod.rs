@@ -254,23 +254,27 @@ pub(crate) fn run_now(
     r: &dyn Runner,
     out: &mut dyn std::io::Write,
     w: &Want,
-    dir: &Path,
+    (dir, onto): (&Path, Option<(&str, &str)>),
 ) -> Result<Option<(Run, Verdict)>> {
     if w.plan.parts.is_empty() {
         return Ok(None);
     }
     let f = cfg.fleet(w.fleet)?;
     let (host, me) = (crate::db::host(), crate::runner::pid());
+    let (base, head) = onto.unwrap_or_default();
+    if onto.is_some() {
+        git::point_branch(r, dir, &f.integration, base).ok();
+    }
     let id = runs::start(
         ctx,
         (w.fleet, &w.plan.name),
         (w.trigger.word(), w.sha, w.at_ref),
-        (w.tree, w.plan.order.word()),
+        (w.tree, w.plan.order.word(), base),
         (&host, me),
     )?;
     let gone = || anyhow::anyhow!("run {id} is gone");
     let run = runs::get(ctx, id)?.ok_or_else(gone)?;
-    let co = checkout::Checkout::kept(dir, w.tree);
+    let co = checkout::Checkout::kept(dir, w.tree, head);
     if let Err(e) = give_parts(ctx, &run, w).and_then(|_| run::now(ctx, cfg, r, out, f, &run, &co)) {
         runs::finish(ctx, &run, (&host, me), "cancelled", &format!("{e:#}"))?;
         return Err(e);

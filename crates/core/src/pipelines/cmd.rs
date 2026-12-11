@@ -236,6 +236,9 @@ fn show(ctx: &Ctx, out: &mut dyn Write, fleet: &str, id: u64, json: bool) -> Res
         return Ok(0);
     }
     writeln!(out, "{}{}", line(&run), super::tiers(ctx, &run)?)?;
+    if !run.base.is_empty() {
+        writeln!(out, "  base {}", run.base)?;
+    }
     if steps.is_empty() {
         writeln!(
             out,

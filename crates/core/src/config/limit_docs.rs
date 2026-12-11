@@ -340,7 +340,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "gate_check_max_minutes",
-        "the hard cap on that limit, however high the load (0 = 3 × `gate_check_minutes`)",
+        "the hard cap on that limit, however high the load (0 = 3 × `gate_check_minutes`); a job's check (`drover integration` among them) is killed past it",
     ),
     (
         "gate_kill_factor",

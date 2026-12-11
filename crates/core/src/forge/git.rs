@@ -520,6 +520,20 @@ pub(crate) fn worktree_add_detached(r: &dyn Runner, repo: &Path, at: &Path, sha:
     ok_in(r, "worktree-add", repo, &a).map(drop)
 }
 
+pub(crate) fn origin_refs(r: &dyn Runner, repo: &Path) -> Result<(), GitError> {
+    let a = ["fetch", "-q", "--prune", ".", "+refs/heads/*:refs/remotes/origin/*"];
+    ok_in(r, "origin-refs", repo, &a).map(drop)
+}
+
+pub(crate) fn point_branch(r: &dyn Runner, dir: &Path, branch: &str, sha: &str) -> Result<(), GitError> {
+    let (head, origin) = (format!("refs/heads/{branch}"), format!("refs/remotes/origin/{branch}"));
+    ok_in(r, "point-origin", dir, &["update-ref", &origin, sha])?;
+    if is_ancestor(r, dir, &head, sha).unwrap_or(true) {
+        ok_in(r, "point-branch", dir, &["update-ref", &head, sha])?;
+    }
+    Ok(())
+}
+
 pub(crate) fn worktree_remove(r: &dyn Runner, repo: &Path, at: &Path) -> Result<(), GitError> {
     let d = at.to_string_lossy();
     ok_in(

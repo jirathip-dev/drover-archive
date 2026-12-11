@@ -301,16 +301,16 @@ pub fn start(
     ctx: &Ctx,
     (fleet, pipeline): (&str, &str),
     (trigger, sha, at_ref): (&str, &str, &str),
-    (tree, ord): (&str, &str),
+    (tree, ord, base): (&str, &str, &str),
     (host, pid): (&str, u32),
 ) -> Result<u64> {
     let q = "INSERT INTO pipeline_runs (fleet, pipeline, trig, sha, at_ref, state, queued_at, started_at, host, pid, \
-        tree, ord) VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?6, ?7, ?8, ?9, ?10)";
+        tree, ord, base) VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?6, ?7, ?8, ?9, ?10, ?11)";
     let sha = sha.trim().to_lowercase();
     db(ctx, |c| {
         c.execute(
             q,
-            params![fleet, pipeline, trigger, sha, at_ref, ctx.now, host, pid, tree, ord],
+            params![fleet, pipeline, trigger, sha, at_ref, ctx.now, host, pid, tree, ord, base],
         )?;
         Ok(u64::try_from(c.last_insert_rowid())?)
     })

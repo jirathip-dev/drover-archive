@@ -1,4 +1,4 @@
-use super::{commit_on, go, kinds, pipeline, started, steps, world, world_with, Host, World};
+use super::{commit_on, g, go, kinds, pipeline, started, steps, world, world_with, Host, World};
 use crate::common::*;
 use drover::config::Config;
 use drover::pipelines::runs;
@@ -471,4 +471,33 @@ fn a_pipeline_step_trusts_its_own_checkout_root_for_mise_keeping_the_envs_value(
     let (id, code, out) = started(&w, &r, "build");
     assert_eq!(code, 0, "{out}");
     crate::local::mise::mise_trusts_its_checkout(&log(&w, id, 0));
+}
+
+#[test]
+fn a_slot_checkout_resolves_origin_of_each_forge_branch_at_that_branch() {
+    let w = world_with("sl-origin", "");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    commit_on(
+        &w,
+        "staging",
+        &[(
+            "step.sh",
+            "git rev-parse 'origin/staging^{commit}' 'origin/main^{commit}'\n",
+        )],
+    );
+    pipeline(&w, "build", BUILD);
+    let (id, code, out) = started(&w, &r, "build");
+    assert_eq!(code, 0, "{out}");
+    let text = log(&w, id, 0);
+    assert_eq!(steps(&w, id), [("b".to_string(), "success".to_string())], "{text}");
+    for b in ["staging", "main"] {
+        let forge = Config::load(&w.c.config)
+            .unwrap()
+            .fleet("sendmeter")
+            .unwrap()
+            .forge_dir();
+        let sha = g(&forge.unwrap(), &["rev-parse", &format!("refs/heads/{b}")]);
+        assert!(text.contains(&sha), "origin/{b} is {sha}: {text}");
+    }
 }

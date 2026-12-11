@@ -931,7 +931,7 @@ fn placed(
     let held = |via: &Via| via.held() && s.spec.heavy;
     let mut go = |via: &Via| {
         let gone = !via.held();
-        let cmd = format!("{}{flaky}{}", co.env(&caches, via.held()), s.spec.run);
+        let cmd = format!("{}{flaky}{}", co.env(run, &caches, via.held()), s.spec.run);
         let inner = via.line(&cmd, &c);
         let line = if held(via) {
             let w = wait.to_string();

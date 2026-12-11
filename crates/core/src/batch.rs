@@ -56,7 +56,7 @@ pub(crate) fn premerge(
     out: &mut dyn Write,
     fleet: &str,
     (dir, base): (&Path, &str),
-    (commit, tree): (&str, &str),
+    (commit, tree, head): (&str, &str, Option<&str>),
 ) -> Result<Premerge> {
     let f = cfg.fleet(fleet)?;
     let plan = plan::premerge(f, || {
@@ -70,7 +70,8 @@ pub(crate) fn premerge(
         at_ref: &f.integration,
         plan: &plan,
     };
-    Ok(match crate::pipelines::run_now(ctx, cfg, r, out, &w, dir)? {
+    let onto = head.map(|h| (base, h));
+    Ok(match crate::pipelines::run_now(ctx, cfg, r, out, &w, (dir, onto))? {
         None | Some((_, Verdict::Green { .. })) => Premerge::Green,
         Some((run, Verdict::Pending { .. })) => Premerge::Down(run.why),
         Some((run, Verdict::Red(_))) => {
@@ -304,7 +305,15 @@ fn check(
         }
         lock.renew(ctx, crate::gate_clock::lease_secs(cfg));
         let t = crate::clock::instant();
-        let got = premerge(ctx, cfg, r, out, fleet, (&s.wt, &s.base), (&l.commit, &l.tree))?;
+        let got = premerge(
+            ctx,
+            cfg,
+            r,
+            out,
+            fleet,
+            (&s.wt, &s.base),
+            (&l.commit, &l.tree, Some(&l.member.head)),
+        )?;
         let (green, name) = match &got {
             Premerge::Red(c, _) => (false, Some(c.name.clone())),
             _ => (true, None),

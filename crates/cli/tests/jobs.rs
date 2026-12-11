@@ -747,6 +747,15 @@ impl drover::runner::Runner for Gk<'_> {
     fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<drover::runner::Out> {
         self.0.run_in(prog, args, input)
     }
+    fn run_for(
+        &self,
+        prog: &str,
+        args: &[String],
+        _input: &str,
+        _limit: std::time::Duration,
+    ) -> anyhow::Result<drover::runner::Out> {
+        self.run(prog, args)
+    }
     fn sleep(&self, secs: u64) {
         self.0.sleep(secs);
     }
@@ -863,4 +872,17 @@ fn a_behind_pin_files_one_issue_per_version_and_a_lookup_error_files_nothing_but
     let made = created(&r);
     assert_eq!(made.len(), 1, "{made:?}");
     assert!(made[0].contains("--title gatekeeper: bump pin to 1.7.0"), "{}", made[0]);
+}
+
+#[test]
+fn a_job_check_past_its_limit_files_nothing_and_its_failure_names_the_limits_key() {
+    let c = ctx(&tmpdir("jobs-timeout"), &config(""));
+    let _sh = FakeShed::attached(&c);
+    let r = fake().once(CHECK, 124, "half a gate\n");
+    tick(&c, NOW, &r);
+    assert!(!r.called("gh issue create"), "a check that timed out files nothing");
+    let events = read(&c.state).unwrap();
+    let failed = events.iter().find(|e| e.kind == "job-failed").expect("job-failed");
+    let why = failed.str("why").unwrap_or_default();
+    assert!(why.contains("gate_check_max_minutes (90 min)"), "{failed:?}");
 }

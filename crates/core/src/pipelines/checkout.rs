@@ -22,6 +22,8 @@ const CACHE_SIGNS: &[&str] = &[
 ];
 
 const MISE: &str = "MISE_TRUSTED_CONFIG_PATHS";
+const BASE: &str = "DROVER_BASE_SHA";
+const HEAD: &str = "DROVER_HEAD_SHA";
 
 const KEPT: &[&str] = &[".rustc_info.json", "CACHEDIR.TAG"];
 const CARGO_LOCK: &str = ".cargo-lock";
@@ -56,6 +58,7 @@ pub struct Checkout {
     pub dir: PathBuf,
     home: PathBuf,
     tree: String,
+    head: String,
     slot: Option<Slot>,
     cold: bool,
     note: Option<String>,
@@ -85,6 +88,7 @@ impl Checkout {
         if tree.is_empty() {
             return Err(format!("no tree for {:.7} in the forge", run.sha));
         }
+        git::origin_refs(r, home).map_err(|e| format!("origin refs failed: {e:#}"))?;
         let cold = match start {
             Start::Alone { cold } => return alone(ctx, r, home, run, (tree, cold)).map(Made::Held),
             Start::Warm => None,
@@ -99,6 +103,7 @@ impl Checkout {
                 dir: t.dir.join(CO),
                 home: home.to_path_buf(),
                 tree: tree.clone(),
+                head: String::new(),
                 slot: None,
                 cold: cold.is_some(),
                 note: None,
@@ -247,12 +252,13 @@ impl Checkout {
         Ok(())
     }
 
-    /// A checkout its caller made at `dir` and owns, as the merge's stack: verified like a run's, never removed here.
-    pub fn kept(dir: &Path, tree: &str) -> Self {
+    /// A checkout its caller made at `dir` and owns, as the merge's stack for PR head `head`: verified like a run's, never removed here.
+    pub fn kept(dir: &Path, tree: &str, head: &str) -> Self {
         Checkout {
             dir: dir.to_path_buf(),
             home: dir.to_path_buf(),
             tree: tree.to_string(),
+            head: head.to_string(),
             slot: None,
             cold: false,
             note: None,
@@ -265,14 +271,20 @@ impl Checkout {
             && git::tree_of(r, &self.dir, "HEAD").is_ok_and(|t| t.as_str().eq_ignore_ascii_case(&self.tree))
     }
 
-    /// The shell lines that set a part's environment: on this host `MISE_TRUSTED_CONFIG_PATHS` led by its checkout's root, the value it had kept; `RUSTC_WRAPPER` empty on a cold start and in a release, else on this host (`here`) the host's `caches`; never a build folder.
-    pub fn env(&self, caches: &[(String, String)], here: bool) -> String {
+    /// The shell lines that set `run`'s part's environment: `DROVER_BASE_SHA` (its base, else empty) and `DROVER_HEAD_SHA` (the PR head, else its sha); on this host `MISE_TRUSTED_CONFIG_PATHS` led by its checkout's root, the value it had kept; `RUSTC_WRAPPER` empty on a cold start and in a release, else on this host (`here`) the host's `caches`; never a build folder.
+    pub fn env(&self, run: &Run, caches: &[(String, String)], here: bool) -> String {
         let q = |v: &str| format!("'{}'", v.replace('\'', "'\\''"));
         let root = self.dir.parent().unwrap_or(&self.dir).to_string_lossy();
+        let head = if self.head.is_empty() { &run.sha } else { &self.head };
+        let shas = format!(
+            "{BASE}={}; export {BASE}; {HEAD}={}; export {HEAD}; ",
+            q(&run.base),
+            q(head)
+        );
         let mise = if here {
-            format!("{MISE}={}\"${{{MISE}:+:${MISE}}}\"; export {MISE}; ", q(&root))
+            shas + &format!("{MISE}={}\"${{{MISE}:+:${MISE}}}\"; export {MISE}; ", q(&root))
         } else {
-            String::new()
+            shas
         };
         if self.cold {
             return mise + "RUSTC_WRAPPER=''; export RUSTC_WRAPPER\n";
@@ -363,6 +375,7 @@ fn alone(ctx: &Ctx, r: &dyn Runner, home: &Path, run: &Run, (tree, cold): (Strin
         dir,
         home: home.to_path_buf(),
         tree,
+        head: String::new(),
         slot: None,
         cold,
         note: None,

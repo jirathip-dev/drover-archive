@@ -177,6 +177,16 @@ part whose log carries mise's refusal (`... is not trusted`) is an infra try, ne
 has under `min_free_gb` free, is an infra try too; the run is queued again and waits for disk before it starts, and
 that wait shows in `drover pr` and `drover waiting`. No infra part leaves a result row, so `forge rerun` runs it again.
 
+#2738: the refs a step's checkout has. A slot (or a run's own checkout) is a worktree of the forge's bare repo: its
+`refs/heads/<b>` are the forge's own, and before each run drover writes `refs/remotes/origin/<b>` for every branch the
+forge has (removing those of deleted branches), so `origin/<b>` and `<b>` name the same commit. A merge's `premerge`
+runs in its stack's worktree of the fleet clone: before its parts run, `<integration>` and `origin/<integration>`
+point at the exact integration sha the merge commit is built on, a warm worktree from an older run included (the
+clone's own `<integration>` branch only moves forward, so a commit of yours on it is never dropped). Every part gets
+`DROVER_BASE_SHA` (that sha for a premerge, the merge base a gatekeeper check split on, else empty: a plain push run
+has none) and `DROVER_HEAD_SHA` (the PR head; with no PR, the sha the run checks out). A premerge run records its base:
+`drover pipeline show` prints it as `base <sha>`.
+
 ### Secrets
 
 The sign step gets them as step secrets; the owner enters each with `drover secret request` (a masked card). They

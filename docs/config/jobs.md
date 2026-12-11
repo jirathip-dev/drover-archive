@@ -37,7 +37,9 @@ every = "30d"
 integration head, once per head (#2458): a part that passed on that tree, as a merge's did, is reused, so the head a
 merge just made runs nothing. An infrastructure error checks the head again next time. A red head files
 `integration: <fleet> red at <sha>` with the failing tail and the PRs merged since the last green head; the next green
-head closes it. `drover waiting` and the board show the last check (sha, result, age). Hourly:
+head closes it. `drover waiting` and the board show the last check (sha, result, age). A job's check may run as long
+as a full premerge gate: `[limits] gate_check_max_minutes` (0: 3 × `gate_check_minutes`); past it the run fails as
+`job-failed` naming that key, and files nothing. Hourly:
 
 ```toml
 [fleet.web.job.integration]

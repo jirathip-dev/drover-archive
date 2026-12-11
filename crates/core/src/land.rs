@@ -435,7 +435,15 @@ pub fn auto_update(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write,
         let got = if clean {
             let o = git(r, &wt, &["rev-parse", "HEAD", "HEAD^{tree}"])?;
             let (commit, tree) = o.split_once('\n').unwrap_or_default();
-            crate::batch::premerge(ctx, cfg, r, out, fleet, (&wt, &into), (commit.trim(), tree.trim()))?
+            crate::batch::premerge(
+                ctx,
+                cfg,
+                r,
+                out,
+                fleet,
+                (&wt, &base),
+                (commit.trim(), tree.trim(), Some(&from)),
+            )?
         } else {
             crate::batch::Premerge::Green
         };

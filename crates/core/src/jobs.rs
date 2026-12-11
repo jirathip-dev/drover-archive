@@ -336,7 +336,15 @@ pub fn run(
                 .to_string();
         }
         let sh = format!("cd \"$0\" && {}", fill(cmd, &vars, ctx.now));
-        let o = r.run("sh", &argv(&["-c", &sh, &d]))?;
+        let min = crate::gate_clock::cap_minutes(&cfg.limits);
+        let limit = std::time::Duration::from_secs(min.saturating_mul(60));
+        let o = r.run_for("sh", &argv(&["-c", &sh, &d]), "", limit)?;
+        if o.code == 124 {
+            bail!(
+                "its check ran past [limits] gate_check_max_minutes ({min} min): {}",
+                o.stderr.trim()
+            );
+        }
         let text = format!("{}{}", o.stdout, o.stderr).replace(&d, ".");
         let skip = text.lines().count().saturating_sub(200);
         report = text.lines().skip(skip).collect::<Vec<_>>().join("\n");

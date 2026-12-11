@@ -405,7 +405,7 @@ pub(crate) fn gate(
         let line = crate::gatekeeper::ci_line(&s.spec.run, &run.base, &body, here.then_some(results.as_path()));
         format!(
             "{}{flaky}GATEKEEPER_HEAD={}; export GATEKEEPER_HEAD; {line}",
-            co.env(&caches, here),
+            co.env(run, &caches, here),
             run.sha
         )
     };

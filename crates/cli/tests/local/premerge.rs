@@ -174,3 +174,46 @@ fn an_infra_error_during_premerge_refuses_checks_down_with_no_premerge_failed_an
     assert_ne!(staging(&w), before);
     assert_eq!(kinds(&w, "checks-up"), 1);
 }
+
+#[test]
+fn a_premerge_step_on_a_warm_checkout_sees_the_tip_it_merges_onto_as_its_branch_and_base_sha() {
+    let w = premerge("premerge-base", false);
+    let seen = script(
+        &w,
+        "pre.sh",
+        "echo \"$(git rev-parse staging) $(git rev-parse 'origin/staging^{commit}') ${DROVER_BASE_SHA:-none}\" >> {seen}/pre",
+    );
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let head = opened(&w, &r, ("echo ok", 0));
+    green_and_passed(&w, &r, &head);
+    let old = staging(&w);
+    let warm = w.c.state.with_file_name("premerge-sendmeter");
+    g(
+        &fleet(&w).local_path(),
+        &["worktree", "add", "-q", "--detach", &warm.to_string_lossy(), &old],
+    );
+    g(&w.work, &["checkout", "-q", "-B", "other", "origin/staging"]);
+    std::fs::write(w.work.join("other.txt"), "other\n").unwrap();
+    g(&w.work, &["add", "other.txt"]);
+    g(&w.work, &["commit", "-qm", "other"]);
+    g(&w.work, &["push", "-q", "origin", "HEAD:staging"]);
+
+    let (code, out) = run(&w.c, &r, &["merge", "sendmeter", "2300"]);
+    assert_eq!(code, 0, "{out}");
+    let forge = fleet(&w).forge_dir().unwrap();
+    let onto = g(&forge, &["rev-parse", &format!("{}^1", staging(&w))]);
+    assert_ne!(onto, old, "staging moved past the warm checkout");
+    let printed = std::fs::read_to_string(seen.join("pre")).unwrap();
+    assert_eq!(
+        printed.trim(),
+        format!("{onto} {onto} {onto}"),
+        "branch, origin and DROVER_BASE_SHA"
+    );
+
+    let all = runs::list(&w.c, "sendmeter", Some("premerge")).unwrap();
+    assert_eq!(all[0].base, onto, "the premerge run records its base");
+    let (code, out) = run(&w.c, &r, &["pipeline", "show", "sendmeter", &all[0].id.to_string()]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains(&format!("base {onto}")), "{out}");
+}
