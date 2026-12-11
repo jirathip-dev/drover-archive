@@ -50,9 +50,21 @@ fn item(out: &mut dyn Write, item: &str, report: &str) -> Result<()> {
     )?)
 }
 
-/// `drover integration <fleet> flaky`, the `flaky` job's check: each test gatekeeper's last push run on the integration branch lists in `flaky.json`, one JSON line with its entry file; any: exit 1.
+/// `drover integration <fleet> flaky`, the `flaky` job's check: each flaky test recorded on a local fleet or gatekeeper's last push run on the integration branch, one JSON line each; any: exit 1.
 pub fn flaky(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<i32> {
-    let forge = cfg.fleet(fleet)?.forge(ctx, r);
+    let f = cfg.fleet(fleet)?;
+    if crate::pipelines::home(f).is_some() {
+        let seen = crate::flaky::local_list(ctx, fleet)?;
+        if seen.is_empty() {
+            writeln!(out, "no flaky test in {fleet}")?;
+            return Ok(0);
+        }
+        for (test, report) in &seen {
+            item(out, test, report)?;
+        }
+        return Ok(1);
+    }
+    let forge = f.forge(ctx, r);
     let Some(run) = last_run(ctx, cfg, r, fleet, "push")? else {
         writeln!(out, "no push run of a workflow on {GATES}")?;
         return Ok(0);

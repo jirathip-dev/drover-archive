@@ -167,7 +167,23 @@ fn spot(l: &str) -> Option<(String, String)> {
 
 pub(crate) const STUCK_CI: &str = "CI red at the same check";
 
-/// Why check `stage` is stuck (#1809): its last 3 verdicts, at 3 heads, are FAILs blocking on the same `[category] file` (2 fix rounds), red CI on the same check.
+fn blocker_spots(ls: &[&str]) -> Vec<(String, String, Option<String>)> {
+    let Some((t, at)) = ls.first().and_then(|l| spot(l)) else {
+        return vec![];
+    };
+    if t == "ci" {
+        let tests = crate::flaky::failed_tests(&ls.join("\n"));
+        if !tests.is_empty() {
+            return tests
+                .into_iter()
+                .map(|test| (t.clone(), at.clone(), Some(test)))
+                .collect();
+        }
+    }
+    vec![(t, at, None)]
+}
+
+/// Why check `stage` is stuck (#1809): its last 3 verdicts, at 3 heads, are FAILs blocking on the same `[category] file` (2 fix rounds), red CI on the same check (and same failing test name when named).
 pub fn stuck(events: &[Event], (fleet, n): (&str, u64), stage: &str) -> Option<String> {
     let mut last: Vec<&Event> = vec![];
     for e in events
@@ -177,17 +193,17 @@ pub fn stuck(events: &[Event], (fleet, n): (&str, u64), stage: &str) -> Option<S
         last.retain(|x| x.str("sha") != e.str("sha"));
         last.push(e);
     }
-    let spots = |e: &&Event| -> std::collections::BTreeSet<(String, String)> {
+    let spots = |e: &&Event| -> std::collections::BTreeSet<(String, String, Option<String>)> {
         let fail = e.str("verdict") == Some("FAIL");
         let blockers = findings(e.str("body").unwrap_or_default())
             .into_iter()
             .filter(|f| fail && f.0);
-        blockers.filter_map(|f| spot(f.1.first()?)).collect()
+        blockers.flat_map(|f| blocker_spots(&f.1)).collect()
     };
     let mut sets = last.get(last.len().checked_sub(3)?..)?.iter().map(spots);
     let first = sets.next()?;
     let same = sets.fold(first, |a, b| a.intersection(&b).cloned().collect());
-    let (t, at) = same.into_iter().next()?;
+    let (t, at, _) = same.into_iter().next()?;
     Some(if t == "ci" {
         format!("{STUCK_CI} `{at}` for 2 fix rounds")
     } else {
@@ -1353,6 +1369,7 @@ fn merged(
         d.put("batch", json!(b));
     }
     emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(issue), "merged", d))?;
+    crate::flaky::unquarantine_issue(ctx, out, fleet, issue)?;
     let body = mc.at("body").as_str().unwrap_or_default();
     crate::propose::open_rollout(ctx, cfg, (fleet, issue), body)?;
     crate::chore::promote(ctx, cfg, fleet)?;
@@ -1407,7 +1424,12 @@ fn merged(
         };
         let text = format!("{word} by PR #{num} (#{issue}) → `{}` @ `{merge_sha}`", f.integration);
         match close_with(ctx, cfg, r, (fleet, n), &text, at, reason)? {
-            Ok(()) => writeln!(out, "closed #{n}: {reason}")?,
+            Ok(()) => {
+                writeln!(out, "closed #{n}: {reason}")?;
+                if !moot {
+                    crate::flaky::unquarantine_issue(ctx, out, fleet, n)?;
+                }
+            }
             Err(e) => missing.push(format!("#{n}: {e}")),
         }
     }

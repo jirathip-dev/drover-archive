@@ -940,7 +940,10 @@ pub fn findings(ctx: &Ctx, r: &dyn Runner, f: &Fleet, pr: &Value, head: &str, tw
     let mut body = format!("FAIL\n\nCI is red at {head}: {what}.\n\n");
     for c in &reds {
         if let Some(path) = &c.log {
-            let tail = crate::forge::checks::tail(path).filter(|t| !t.trim().is_empty());
+            let full = std::fs::read_to_string(path).unwrap_or_default();
+            let tail = crate::forge::checks::tail(path)
+                .map(|t| crate::flaky::with_failures(&full, t))
+                .filter(|t| !t.trim().is_empty());
             body += &format!(
                 "- blocking [ci] {}: red at {head:.7}\n  Proof: run\n  ```\n  tail -n {} {path}\n  ```\n```\n{}\n```\n",
                 c.name,
@@ -969,12 +972,15 @@ fn log_tail(log: &str, check: &str) -> String {
     let job = format!("{check}\t");
     let own: Vec<&str> = log.lines().filter(|l| l.starts_with(&job)).collect();
     let lines = if own.is_empty() { log.lines().collect() } else { own };
+    let scoped = lines.join("\n");
     let tail = lines
         .get(lines.len().saturating_sub(TAIL_LINES)..)
         .unwrap_or_default()
         .join("\n");
     let cut = tail.char_indices().rev().nth(TAIL_CHARS).map_or(0, |(i, _)| i);
-    match crate::lanes::mask(tail.get(cut..).unwrap_or_default()) {
+    let masked = crate::lanes::mask(tail.get(cut..).unwrap_or_default());
+    let out = crate::flaky::with_failures(&scoped, masked);
+    match out {
         t if t.trim().is_empty() => "(no failed log)".to_string(),
         t => t,
     }

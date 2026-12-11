@@ -64,6 +64,9 @@ pub struct StepRun {
     /// A shadow leg beside the main one: never run on the main host.
     #[serde(skip)]
     pub shadow: bool,
+    /// Failing test names to rerun alone on a flaky retry (empty on the first run).
+    #[serde(skip)]
+    pub only_tests: Vec<String>,
 }
 
 impl Run {
@@ -119,6 +122,7 @@ fn step_row(r: &rusqlite::Row) -> rusqlite::Result<StepRun> {
         timeouts: r.get(12)?,
         reused_from: r.get(13)?,
         shadow: false,
+        only_tests: vec![],
     })
 }
 

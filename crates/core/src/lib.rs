@@ -36,6 +36,7 @@ pub mod done;
 pub mod drive;
 pub mod epic;
 pub mod events;
+pub mod flaky;
 pub mod flow;
 pub mod forge;
 pub mod gate;

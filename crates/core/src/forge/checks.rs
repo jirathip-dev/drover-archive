@@ -150,6 +150,12 @@ pub fn rollup(ctx: &Ctx, fleet: &str, sha: &str) -> Result<Vec<Value>> {
     } else if run.state == "held" {
         top.put("waits", json!(format!("check held: {}", run.why)));
     }
+    if let Ok(q) = crate::flaky::quarantined(ctx, fleet) {
+        if !q.is_empty() {
+            let items: Vec<Value> = q.iter().map(|x| json!({"test": x.test, "issue": x.issue})).collect();
+            top.put("quarantined", json!(items));
+        }
+    }
     let mut all = vec![top];
     for s in steps.iter().filter(|s| s.name != NAME) {
         let mut e = entry(&s.name, &s.state, (s.started_at, s.finished_at), &s.log_path);
@@ -384,10 +390,19 @@ pub(crate) fn gate(
     let leg = Leg::new(ctx, cfg, r, f, s, dir);
     let caches = crate::roots::part_caches(ctx, cfg, f);
     let results = ctx.state.with_file_name("checks").join("results").join(&f.name);
+    let skipped = if s.only_tests.is_empty() {
+        crate::flaky::skipped_for(ctx, r, f, &run.sha)
+    } else {
+        vec![]
+    };
+    if let Some(line) = crate::flaky::skip_line(&skipped) {
+        note(log, &line);
+    }
+    let flaky = crate::flaky::env_prefix(&s.only_tests, &skipped);
     let cmd = |here: bool| {
         let line = crate::gatekeeper::ci_line(&s.spec.run, &run.base, &body, here.then_some(results.as_path()));
         format!(
-            "{}GATEKEEPER_HEAD={}; export GATEKEEPER_HEAD; {line}",
+            "{}{flaky}GATEKEEPER_HEAD={}; export GATEKEEPER_HEAD; {line}",
             co.env(&caches, here),
             run.sha
         )
@@ -467,8 +482,9 @@ pub fn lines(ctx: &Ctx, r: &dyn Runner, f: &Fleet, pr: &Value) -> Vec<String> {
     };
     let tiers = crate::pipelines::tiers(ctx, &run).unwrap_or_default();
     let sweep = daily_note(ctx, r, (f, &home), &run);
+    let quar = crate::flaky::quarantine_note(ctx, &f.name);
     let mut all = vec![format!(
-        "check {} {state} at {:.7}{tiers}{sweep} · log {}",
+        "check {} {state} at {:.7}{tiers}{sweep}{quar} · log {}",
         c.name, c.head_sha, c.log_path
     )];
     all.extend(crate::pipelines::not_green(ctx, &run).unwrap_or_default());
