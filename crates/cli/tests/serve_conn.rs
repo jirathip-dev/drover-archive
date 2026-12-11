@@ -134,16 +134,17 @@ fn the_65th_request_waits_until_one_of_64_busy_handlers_is_freed() {
 
 #[test]
 fn a_client_that_sends_half_a_request_is_dropped_after_5s() {
+    drover::serve::tune_timings(Some(200), None);
     let addr = board();
     let mut s = half(addr);
-    s.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+    s.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
     let t = Instant::now();
     let closed = loop {
         match s.read(&mut [0u8; 1]) {
             Ok(0) => break t.elapsed(),
             Err(e) if e.kind() == ErrorKind::ConnectionReset => break t.elapsed(),
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-                assert!(t.elapsed() < Duration::from_secs(9), "still open after 9 s");
+                assert!(t.elapsed() < Duration::from_secs(2), "still open after 2 s");
                 if s.write_all(b"X-Slow: 1\r\n").is_err() {
                     break t.elapsed();
                 }
@@ -151,7 +152,7 @@ fn a_client_that_sends_half_a_request_is_dropped_after_5s() {
             other => panic!("{other:?}"),
         }
     };
-    assert!(closed >= Duration::from_millis(4_500), "{closed:?}");
+    assert!(closed >= Duration::from_millis(150), "{closed:?}");
     let res = get(addr, "/screens/lanes");
     assert!(res.starts_with("HTTP/1.1 200"), "{res}");
 }

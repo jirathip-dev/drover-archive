@@ -1,7 +1,19 @@
 about = "the page in Chrome on the real server (#927: answer, run cards, pause/resume, stop, Fleets, offline)"
 fix = "fix the page or the flow the test names"
-budget_secs = 600
+budget_secs = 300
+when = "nightly"
 leg = "ui"
 setup = ["rust", "node"]
-paths = ["crates/**", "web/**", "assets/**", "demo/**", "fixtures/**", "templates/**", "scripts/**", "Cargo.toml", "Cargo.lock", "package.json", "rust-toolchain.toml"]
-run = "scripts/chrome.sh cargo test --locked --test ui_webkit page::"
+paths = [
+    "crates/server/**",
+    "web/**",
+    "assets/**",
+    "demo/**",
+    "fixtures/**",
+    "templates/**",
+    "scripts/chrome.sh",
+    "crates/cli/tests/page.rs",
+    "crates/cli/tests/suite_ui_webkit.rs",
+    "crates/cli/tests/ui/**",
+]
+run = "scripts/chrome.sh {tool:cargo-nextest} nextest run --locked --test ui_webkit -E 'test(/^page::/)'"

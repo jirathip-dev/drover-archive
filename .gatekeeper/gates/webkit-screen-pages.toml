@@ -2,6 +2,7 @@ about = "Events in pages of 100 (#1316, hard gate: scrolling to the end appends 
 fix = "fix the page or the flow the test names; a timing budget is raised only in its own issue"
 budget_secs = 600
 leg = "ui-webkit"
+when = "nightly"
 setup = ["rust", "node"]
 paths = ["web/**", "assets/**", "crates/server/**", "crates/cli/tests/support/webview.mjs", "scripts/webkit.sh", "crates/cli/tests/screen_pages.rs", "crates/cli/tests/ui/pages.mjs", "crates/cli/tests/common/large.rs"]
 run = "scripts/webkit.sh cargo test --locked --test serve_web screen_pages::scrolling_the_events_tab -- --nocapture"

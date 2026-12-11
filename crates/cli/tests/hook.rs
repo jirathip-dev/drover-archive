@@ -809,9 +809,28 @@ fn ai_coauthor_trailer_is_spotted() {
 const NO_CONTAINERS: &str = "drover: REFUSED NO_CONTAINERS: lanes never start containers (owner rule). Use the \
                              repo's non-container test path, or ask the orchestrator.";
 
+fn impl_bash_checker(name: &str) -> impl Fn(&str) -> Option<String> {
+    let d = tmpdir(name);
+    let c = common::ctx_lite(&d, &config());
+    let (pol, _) = drover::hook::policy(&c, &common::Fake::default(), "sendmeter:24:impl", false, None).unwrap();
+    move |cmd: &str| {
+        let input = shapes("Bash", &json!({"command": cmd}))[0].clone();
+        drover::hook::decide(&drover::hook::call(&input), &pol, &|_, _| None).map(|r| format!("drover: {r}"))
+    }
+}
+
+fn wrapped_forms(c: &str) -> Vec<String> {
+    let list = "{}\nbash -c '{}'\nsh -c \"cd /x && {}\"\nenv FOO=1 {}\nsudo {}\n/usr/local/bin/{}\n\
+        cat x | {} | tee y\ncargo test; {}\necho $({})\nsudo -u root {}\nsudo -n {}\nenv -u X {}\n\
+        nice -n 5 {}\ntimeout 5 {}\nif true; then {}; fi\n{ {}; }\neval \"{}\"\n\\{}";
+    list.lines().map(|t| t.replace("{}", c)).collect()
+}
+
 #[test]
 fn container_commands_are_denied_as_command_words() {
-    for c in [
+    assert_eq!(bash("docker ps").as_deref(), Some(NO_CONTAINERS));
+    let check = impl_bash_checker("hook-containers");
+    let bases = [
         "docker ps",
         "docker-compose up -d",
         "podman run x",
@@ -822,28 +841,10 @@ fn container_commands_are_denied_as_command_words() {
         "limactl list",
         "supabase start",
         "supabase db start",
-    ] {
-        for cmd in [
-            c.to_string(),
-            format!("bash -c '{c}'"),
-            format!("sh -c \"cd /x && {c}\""),
-            format!("env FOO=1 {c}"),
-            format!("sudo {c}"),
-            format!("/usr/local/bin/{c}"),
-            format!("cat x | {c} | tee y"),
-            format!("cargo test; {c}"),
-            format!("echo $({c})"),
-            format!("sudo -u root {c}"),
-            format!("sudo -n {c}"),
-            format!("env -u X {c}"),
-            format!("nice -n 5 {c}"),
-            format!("timeout 5 {c}"),
-            format!("if true; then {c}; fi"),
-            format!("{{ {c}; }}"),
-            format!("eval \"{c}\""),
-            format!("\\{c}"),
-        ] {
-            assert_eq!(bash(&cmd).as_deref(), Some(NO_CONTAINERS), "{cmd}");
+    ];
+    for c in bases {
+        for cmd in wrapped_forms(c) {
+            assert_eq!(check(&cmd).as_deref(), Some(NO_CONTAINERS), "{cmd}");
         }
     }
     for cmd in [
@@ -855,7 +856,7 @@ fn container_commands_are_denied_as_command_words() {
         "export DOCKER_HOST=tcp://h:2375",
         "supabase --debug start",
     ] {
-        assert_eq!(bash(cmd).as_deref(), Some(NO_CONTAINERS), "{cmd}");
+        assert_eq!(check(cmd).as_deref(), Some(NO_CONTAINERS), "{cmd}");
     }
     for cmd in [
         "supabase migration new x",
@@ -866,7 +867,7 @@ fn container_commands_are_denied_as_command_words() {
         "open -a Safari",
         "orbit run",
     ] {
-        assert_eq!(bash(cmd), None, "{cmd} allowed");
+        assert_eq!(check(cmd), None, "{cmd} allowed");
     }
 }
 

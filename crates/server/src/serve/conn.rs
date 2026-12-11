@@ -7,9 +7,19 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Handle;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
 const CONNS: usize = 256;
 const HANDLERS: usize = 64;
-const READ: Duration = Duration::from_secs(5);
+static READ_MS: AtomicU64 = AtomicU64::new(5_000);
+
+fn read_timeout() -> Duration {
+    Duration::from_millis(READ_MS.load(Relaxed))
+}
+
+pub(crate) fn set_read_timeout_ms(ms: u64) {
+    READ_MS.store(ms.max(1), Relaxed);
+}
 
 #[derive(Clone)]
 struct Pool {
@@ -55,7 +65,8 @@ impl Job {
 }
 
 async fn read(p: Pool, mut s: TcpStream, mut rest: Vec<u8>, conn: OwnedSemaphorePermit) {
-    let Ok(Ok((req, over))) = tokio::time::timeout(READ, wire::request(&mut s, &mut rest)).await else {
+    let limit = read_timeout();
+    let Ok(Ok((req, over))) = tokio::time::timeout(limit, wire::request(&mut s, &mut rest)).await else {
         return;
     };
     if req.is_empty() {
@@ -66,7 +77,7 @@ async fn read(p: Pool, mut s: TcpStream, mut rest: Vec<u8>, conn: OwnedSemaphore
     };
     let Ok(s) = s.into_std() else { return };
     if s.set_nonblocking(false)
-        .and_then(|()| s.set_read_timeout(Some(READ)))
+        .and_then(|()| s.set_read_timeout(Some(limit)))
         .is_ok()
     {
         let jobs = p.jobs.clone();

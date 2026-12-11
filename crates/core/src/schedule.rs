@@ -63,11 +63,34 @@ pub enum Decision {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Plan(pub Vec<(Candidate, Decision)>);
 
+pub(crate) fn rank_key(
+    tier: usize,
+    first: bool,
+    turn: usize,
+    weight: usize,
+    since: u64,
+    n: u64,
+) -> (usize, bool, usize, u64, u64) {
+    let turn = if first { turn / weight.max(1) } else { 0 };
+    (tier, first, turn, since, n)
+}
+
+pub(crate) fn host_can_admit(
+    free: usize,
+    first_free: usize,
+    fleet_firsts: usize,
+    fleet_start_max: usize,
+    first: bool,
+) -> (bool, bool) {
+    let room = free > 0 && (!first || first_free > 0);
+    let capped = first && fleet_firsts >= fleet_start_max;
+    (room, capped)
+}
+
 /// The total order: `fleet_priority` tier, rounds before first starts, the fleet's turn by weight, the oldest, then names.
 pub fn rank(priority: &[String], c: &Candidate) -> (usize, bool, usize, u64, String, u64) {
-    let tier = tier(priority, &c.fleet);
-    let turn = if c.first { c.turn / c.weight.max(1) } else { 0 };
-    (tier, c.first, turn, c.since, c.fleet.clone(), c.n)
+    let (tier, first, turn, since, n) = rank_key(tier(priority, &c.fleet), c.first, c.turn, c.weight, c.since, c.n);
+    (tier, first, turn, since, c.fleet.clone(), n)
 }
 
 pub(crate) fn tier(priority: &[String], fleet: &str) -> usize {
@@ -126,9 +149,15 @@ fn decide(s: &Snapshot, free: &mut Free, ahead: &[(Candidate, Decision)], c: &Ca
         return Decision::Wait(Refusal::new("IN_FLIGHT_CAP", admitted(true, None).join(", ")));
     }
     let hosts = hosts_for(s, ahead, c);
-    let room = |h: &&Host| h.free > 0 && (!c.first || h.first_free > 0);
-    let capped = |h: &&Host| c.first && h.firsts.get(&c.fleet).copied().unwrap_or(0) >= s.fleet_start_max;
-    let Some(h) = hosts.iter().find(|h| room(h) && !capped(h)) else {
+    let check = |h: &Host| {
+        let firsts = h.firsts.get(&c.fleet).copied().unwrap_or(0);
+        host_can_admit(h.free, h.first_free, firsts, s.fleet_start_max, c.first)
+    };
+    let room = |h: &&Host| check(h).0;
+    let Some(h) = hosts.iter().find(|h| {
+        let (has_room, capped) = check(h);
+        has_room && !capped
+    }) else {
         if let Some(h) = hosts.iter().find(room) {
             let k = h.firsts.get(&c.fleet).copied().unwrap_or(0);
             let why = format!("{} {} {k}/{} first starts", h.name, c.fleet, s.fleet_start_max);

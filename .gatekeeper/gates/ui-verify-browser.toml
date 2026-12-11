@@ -1,7 +1,19 @@
 about = "the verify lane's browser evidence in Chrome (#731: console error, 500, known noise, design diff)"
 fix = "fix the evidence step the test names"
-budget_secs = 600
+budget_secs = 300
+when = "nightly"
 leg = "ui"
 setup = ["rust", "node"]
-paths = ["crates/**", "web/**", "assets/**", "demo/**", "fixtures/**", "templates/**", "scripts/**", "Cargo.toml", "Cargo.lock", "package.json", "rust-toolchain.toml"]
-run = "scripts/chrome.sh cargo test --locked --test ui_webkit verify_browser::"
+paths = [
+    "crates/server/**",
+    "web/**",
+    "assets/**",
+    "demo/**",
+    "fixtures/**",
+    "templates/**",
+    "scripts/chrome.sh",
+    "scripts/verify-browser.mjs",
+    "crates/cli/tests/verify_browser.rs",
+    "crates/cli/tests/suite_ui_webkit.rs",
+]
+run = "scripts/chrome.sh {tool:cargo-nextest} nextest run --locked --test ui_webkit -E 'test(/^verify_browser::/)'"

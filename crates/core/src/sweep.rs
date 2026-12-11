@@ -30,8 +30,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     look(ctx, cfg, (r, out), fleet, false)
 }
 
-/// True when `fleet` #`n` was filed by the `cleanup` job.
-pub fn is_cleanup(events: &[Event], fleet: &str, n: u64) -> bool {
+pub(crate) fn is_cleanup(events: &[Event], fleet: &str, n: u64) -> bool {
     events
         .iter()
         .any(|e| e.is("job-filed", fleet, n) && e.str("job") == Some(JOB))
@@ -47,6 +46,17 @@ pub fn landed(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fle
 
 fn look(ctx: &Ctx, cfg: &Config, (r, out): (&dyn Runner, &mut dyn Write), fleet: &str, now: bool) -> Result<i32> {
     let f = cfg.fleet(fleet)?;
+    if !f.local_nightly {
+        writeln!(
+            out,
+            "{fleet} runs nightly off-host (local_nightly = false): nothing to sweep"
+        )?;
+        return Ok(0);
+    }
+    if cfg.limits.sweep_hours == 0 {
+        writeln!(out, "local daily sweep is off (sweep_hours = 0): nothing to sweep")?;
+        return Ok(0);
+    }
     let Some(home) = pipelines::home(f) else {
         writeln!(out, "{fleet} runs no pipeline on our hosts: nothing to sweep")?;
         return Ok(0);
@@ -236,8 +246,7 @@ pub fn holds<'a>(events: &'a [Event], st: &States, fleet: &str, n: u64) -> Optio
     held(events, st, fleet).filter(|h| h.issue != Some(n) && !events.iter().any(started))
 }
 
-/// A `sweep-red` hold's line: `#N open through K red sweeps (gate, gate)`.
-pub fn hold_line(h: &Event) -> String {
+pub(crate) fn hold_line(h: &Event) -> String {
     let gates = h.val("gates").as_array().into_iter().flatten();
     let names: Vec<&str> = gates.filter_map(serde_json::Value::as_str).collect();
     format!(
@@ -248,8 +257,7 @@ pub fn hold_line(h: &Event) -> String {
     )
 }
 
-/// `drover waiting`'s line for a queued issue held by `sweep-red`.
-pub fn wait_line(h: &Event) -> String {
+pub(crate) fn wait_line(h: &Event) -> String {
     format!("waits for the cleanup to land: {}", hold_line(h))
 }
 
@@ -275,4 +283,60 @@ pub fn admit(
     let by = crate::orchestrator::acting().map_or_else(|| "owner".into(), |id| format!("orchestrator-{id}"));
     let d = json!({"code": "SWEEP_RED", "reason": why, "role": "impl", "by": by});
     emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "override", d))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runner::Out;
+
+    struct NoRun;
+    impl Runner for NoRun {
+        fn run(&self, prog: &str, args: &[String]) -> Result<Out> {
+            anyhow::bail!("unexpected command: {prog} {}", args.join(" "));
+        }
+    }
+
+    fn cfg_of(toml: &str) -> Config {
+        let mut cfg: Config = toml::from_str(toml).unwrap();
+        for (name, f) in &mut cfg.fleet {
+            f.name = name.clone();
+        }
+        cfg
+    }
+
+    fn dummy_ctx() -> Ctx {
+        Ctx {
+            config: std::path::PathBuf::from("/nonexistent/fleet.toml"),
+            state: std::path::PathBuf::from("/nonexistent/events.jsonl"),
+            worktrees: std::path::PathBuf::from("/nonexistent/worktrees"),
+            exe: "/nonexistent/drover".into(),
+            now: 1_000_000,
+            home: std::path::PathBuf::from("/nonexistent/home"),
+        }
+    }
+
+    #[test]
+    fn local_nightly_false_disables_local_daily_sweep() {
+        let cfg = cfg_of(
+            "[fleet.app]\nrepo = \"o/app\"\nlocal = \"/tmp/app\"\nintegration = \"staging\"\nforge = \"local\"\nforge_path = \"/tmp/app.git\"\nlocal_nightly = false\n",
+        );
+        let mut out = Vec::new();
+        let code = check(&dummy_ctx(), &cfg, &NoRun, &mut out, "app").unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(code, 0);
+        assert!(text.contains("local_nightly = false"), "{text}");
+    }
+
+    #[test]
+    fn sweep_hours_zero_disables_local_daily_sweep() {
+        let cfg = cfg_of(
+            "[fleet.app]\nrepo = \"o/app\"\nlocal = \"/tmp/app\"\nintegration = \"staging\"\nforge = \"local\"\nforge_path = \"/tmp/app.git\"\n[limits]\nsweep_hours = 0\n",
+        );
+        let mut out = Vec::new();
+        let code = check(&dummy_ctx(), &cfg, &NoRun, &mut out, "app").unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(code, 0);
+        assert!(text.contains("sweep_hours = 0"), "{text}");
+    }
 }

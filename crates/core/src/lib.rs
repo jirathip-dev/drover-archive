@@ -83,6 +83,8 @@ pub mod roots;
 pub mod runner;
 pub mod sandbox;
 pub mod schedule;
+#[cfg(kani)]
+mod schedule_laws;
 pub mod secret;
 pub mod service;
 pub mod session;

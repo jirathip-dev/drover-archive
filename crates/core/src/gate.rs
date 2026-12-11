@@ -10,7 +10,7 @@ use std::io::Write;
 use std::path::Path;
 
 pub mod cmd;
-mod shape;
+pub(crate) mod shape;
 
 #[derive(Debug)]
 pub struct Refusal {
@@ -64,10 +64,21 @@ pub fn unfit(body: &str, form: &[String]) -> Option<(&'static str, String)> {
         .or_else(|| Some(("NO_PROOF", no_proof(body)?)))
 }
 
-fn verdict_refusal(body: &str, form: &[String], pass: bool) -> Option<(&'static str, String)> {
-    unfit(body, form)
+pub(crate) fn decide_verdict_refusal(
+    pass: bool,
+    unfit_code: Option<&'static str>,
+    has_reflow: bool,
+) -> Option<&'static str> {
+    unfit_code
         .filter(|_| !pass)
-        .or_else(|| Some(("PAPERWORK", reflow(body)?)))
+        .or_else(|| has_reflow.then_some("PAPERWORK"))
+}
+
+fn verdict_refusal(body: &str, form: &[String], pass: bool) -> Option<(&'static str, String)> {
+    let unfit_hit = (!pass).then(|| unfit(body, form)).flatten();
+    let reflow_hit = unfit_hit.is_none().then(|| reflow(body)).flatten();
+    let code = decide_verdict_refusal(pass, unfit_hit.as_ref().map(|(c, _)| *c), reflow_hit.is_some())?;
+    unfit_hit.or_else(|| reflow_hit.map(|msg| (code, msg)))
 }
 
 /// The kinds a finding may block on (#1809): an AC or Amendments miss, a hard rule, red CI, a dead control (#1849); any other finding is a `follow-up`.

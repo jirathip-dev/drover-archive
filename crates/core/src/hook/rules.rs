@@ -192,18 +192,33 @@ pub struct Shown {
     pub blocks: String,
 }
 
+pub(crate) fn binds_who(w: Who, [orchestrator, reviewer, design, triage, local]: [bool; 5]) -> bool {
+    match w {
+        Who::All | Who::Deny => true,
+        Who::Orchestrator => orchestrator,
+        Who::Lanes => !orchestrator,
+        Who::Reviewer => reviewer,
+        Who::Design => design,
+        Who::Triage => triage,
+        Who::Local => local,
+    }
+}
+
 /// The rules the hook enforces on a `profile` lane of `fleet` (fleet.toml's defaults for an unknown one): the table's, then `deny_commands` and `mcp_deny` with their values.
 pub fn of(cfg: &Config, fleet: &str, profile: &str) -> Vec<Shown> {
     let rules = Rules::resolve(cfg, fleet, profile, "");
     let orchestrator = crate::orchestrator::is_role(profile);
-    let binds = |w: Who| match w {
-        Who::All | Who::Deny => true,
-        Who::Orchestrator => orchestrator,
-        Who::Lanes => !orchestrator,
-        Who::Reviewer => rules.reviewer,
-        Who::Design => profile == "design",
-        Who::Triage => profile == "triage",
-        Who::Local => rules.local_forge || rules.local_tracker,
+    let binds = |w: Who| {
+        binds_who(
+            w,
+            [
+                orchestrator,
+                rules.reviewer,
+                profile == "design",
+                profile == "triage",
+                rules.local_forge || rules.local_tracker,
+            ],
+        )
     };
     let mut out: Vec<Shown> = vec![];
     let mut add =

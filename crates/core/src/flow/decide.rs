@@ -225,42 +225,90 @@ fn secs(l: &Limits, t: Timeout) -> Option<u64> {
     Some(v.saturating_mul(unit.map_or(1, |u| u.1)))
 }
 
-fn on_try(row: &super::table::Row, spent: u8) -> Option<Action> {
+pub(crate) fn on_try(act: Action, then: &[Action], spent: u8) -> Option<Action> {
     match spent {
-        0 => Some(row.act),
-        1 | 2 => Some(
-            row.then
-                .get(usize::from(spent).saturating_sub(1))
-                .copied()
-                .unwrap_or(row.act),
-        ),
+        0 => Some(act),
+        1 | 2 => Some(then.get(usize::from(spent).saturating_sub(1)).copied().unwrap_or(act)),
         _ => None,
     }
 }
 
-fn out(row: &super::table::Row, spent: u8, act: Option<Action>) -> bool {
-    let tried = spent >= 3 || act == Some(Action::RaiseCard) || (row.escalate != Escalate::Ladder && spent >= 1);
+pub(crate) fn is_out(escalate: Escalate, spent: u8, act: Option<Action>) -> bool {
+    let tried = spent >= 3 || act == Some(Action::RaiseCard) || (escalate != Escalate::Ladder && spent >= 1);
     tried && !act.is_some_and(Action::starts)
 }
 
-fn rung(row: &super::table::Row, ep: &Episode) -> Rung {
-    if row.escalate == Escalate::Owner || ep.answered.contains(&row.id) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum LevelKind {
+    Auto,
+    Orchestrator,
+    Owner,
+}
+
+impl LevelKind {
+    pub(crate) fn of(level: &Level) -> Self {
+        match level {
+            Level::Auto => Self::Auto,
+            Level::Orchestrator { .. } => Self::Orchestrator,
+            Level::Owner { .. } => Self::Owner,
+        }
+    }
+}
+
+pub(crate) fn next_rung(escalate: Escalate, answered: bool) -> Rung {
+    if escalate == Escalate::Owner || answered {
         Rung::Owner
     } else {
         Rung::Orchestrator
     }
 }
 
-fn level(row: &super::table::Row, ep: &Episode, (now, l): (u64, &Limits), out: bool) -> Level {
-    let late = ep
-        .escalated
-        .as_ref()
-        .is_some_and(|e| now >= e.1.saturating_add(l.escalate_minutes * 60));
-    match &ep.level {
-        Level::Orchestrator { .. } if late => Level::Owner { card: String::new() },
-        _ if !out => ep.level.clone(),
-        _ if rung(row, ep) == Rung::Owner => Level::Owner { card: String::new() },
-        x => x.clone().max(Level::Orchestrator { ask: String::new() }),
+pub(crate) fn next_level(
+    current: LevelKind,
+    escalate: Escalate,
+    answered: bool,
+    escalated_at: Option<u64>,
+    (now, escalate_minutes): (u64, u64),
+    exhausted: bool,
+) -> LevelKind {
+    let late = escalated_at.is_some_and(|at| now >= at.saturating_add(escalate_minutes.saturating_mul(60)));
+    match current {
+        LevelKind::Orchestrator if late => LevelKind::Owner,
+        _ if !exhausted => current,
+        _ if next_rung(escalate, answered) == Rung::Owner => LevelKind::Owner,
+        x => x.max(LevelKind::Orchestrator),
+    }
+}
+
+fn row_on_try(row: &super::table::Row, spent: u8) -> Option<Action> {
+    on_try(row.act, &row.then, spent)
+}
+
+fn out(row: &super::table::Row, spent: u8, act: Option<Action>) -> bool {
+    is_out(row.escalate, spent, act)
+}
+
+fn rung(row: &super::table::Row, ep: &Episode) -> Rung {
+    next_rung(row.escalate, ep.answered.contains(&row.id))
+}
+
+fn level(row: &super::table::Row, ep: &Episode, (now, l): (u64, &Limits), exhausted: bool) -> Level {
+    let current = LevelKind::of(&ep.level);
+    let next = next_level(
+        current,
+        row.escalate,
+        ep.answered.contains(&row.id),
+        ep.escalated.as_ref().map(|e| e.1),
+        (now, l.escalate_minutes),
+        exhausted,
+    );
+    if next == current {
+        return ep.level.clone();
+    }
+    match next {
+        LevelKind::Auto => Level::Auto,
+        LevelKind::Orchestrator => Level::Orchestrator { ask: String::new() },
+        LevelKind::Owner => Level::Owner { card: String::new() },
     }
 }
 
@@ -273,13 +321,13 @@ fn ends(
         (Level::Owner { .. }, _) => (Deadline::Holder, Exit::Hold(Release::Owner("answer".into()))),
         (Level::Orchestrator { .. }, _) => (
             ep.escalated.as_ref().map_or(Deadline::Holder, |e| {
-                Deadline::At(e.1.saturating_add(l.escalate_minutes * 60))
+                Deadline::At(e.1.saturating_add(l.escalate_minutes.saturating_mul(60)))
             }),
             Exit::Escalate(Rung::Owner),
         ),
         (_, Timeout::OwnerHeld) => (Deadline::Holder, Exit::Hold(Release::Owner("unpark".into()))),
         _ => {
-            let next = act.filter(|a| a.starts()).or_else(|| on_try(row, tries));
+            let next = act.filter(|a| a.starts()).or_else(|| row_on_try(row, tries));
             let exit = match next {
                 Some(a) if !out(row, tries, Some(a)) => Exit::Retry(a),
                 _ => Exit::Escalate(rung(row, ep)),
@@ -306,13 +354,13 @@ pub fn decide(t: &Table, s: &IssueState, cond: &Cond, ep: &Episode, k: &Clock, l
     let framed = |d: u64| row.since != Since::Heard || k.frame.is_some_and(|f| f >= d);
     let expired = at.is_some_and(|d| k.now >= d && framed(d));
     let spent = ep.tries.get(&row.id).copied().unwrap_or(0);
-    let next = on_try(row, spent.saturating_add(1)).filter(|a| a.starts());
-    let spent = match on_try(row, spent) {
+    let next = row_on_try(row, spent.saturating_add(1)).filter(|a| a.starts());
+    let spent = match row_on_try(row, spent) {
         Some(Action::Wait) if expired && next.is_some() => spent.saturating_add(1),
         _ => spent,
     };
     let tries = spent.saturating_add(1);
-    let act = on_try(row, spent);
+    let act = row_on_try(row, spent);
     let out = out(row, spent, act);
     let held = row.timeout == Timeout::OwnerHeld;
     let level = if held {

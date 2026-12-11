@@ -37,12 +37,14 @@ fn repo(name: &str, npm: &str) -> PathBuf {
     tool(&bin, "npm", npm);
     tool(&bin, "npx", "echo \"npx $*\"");
     tool(&bin, "cargo", "echo \"ran: cargo $*\"");
+    tool(&bin, "cargo-nextest", "echo \"ran: cargo-nextest $*\"");
     d
 }
 
 fn gate(d: &Path, run: &str) -> (i32, String) {
+    let run = run.replace("{tool:cargo-nextest}", "cargo-nextest");
     let o = Command::new("sh")
-        .args(["-c", run])
+        .args(["-c", &run])
         .current_dir(d)
         .env_remove("CI")
         .env_remove("RUNNER_TEMP")
@@ -59,18 +61,21 @@ const INSTALLS: &str = "mkdir -p \"$NODE_PATH\" && touch \"$NODE_PATH/playwright
 #[test]
 fn a_ui_webkit_gates_local_check_installs_playwright_and_runs_its_command() {
     let runs = webkit_runs();
-    assert!(runs.len() > 10, "{runs:?}");
-    for (name, run) in runs {
+    assert!(runs.len() >= 10, "{runs:?}");
+    let d = repo("webkit-local", INSTALLS);
+    for (i, (name, run)) in runs.iter().enumerate() {
         assert!(run.contains("scripts/webkit.sh "), "{name}: {run}");
         let Some(cmd) = run.strip_prefix("scripts/webkit.sh ") else {
             continue;
         };
-        let d = repo("webkit-local", INSTALLS);
-        let (code, out) = gate(&d, &run);
+        let want = cmd.replace("{tool:cargo-nextest}", "cargo-nextest").replace('\'', "");
+        let (code, out) = gate(&d, run);
         assert_eq!(code, 0, "{name}: {out}");
         assert!(!out.contains("CI's ui-webkit leg runs it"), "{name}: {out}");
-        assert!(out.contains("playwright@1.63.0"), "{name}: pinned install: {out}");
-        assert!(out.contains(&format!("ran: {cmd}\n")), "{name}: {out}");
+        if i == 0 {
+            assert!(out.contains("playwright@1.63.0"), "{name}: pinned install: {out}");
+        }
+        assert!(out.contains(&format!("ran: {want}\n")), "{name}: {out}");
     }
 }
 

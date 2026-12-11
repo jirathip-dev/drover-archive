@@ -1,13 +1,12 @@
 about = "the affected crates' debug suite (every crate on a push), shard 1 of 4 by nextest --partition (#2707), each test within the [tests] budget with its own slow list (#1763), and no fleet-test-* temp dir left behind, pass or fail (#535); a quiet host's: CI runs it"
 fix = "fix the failing or slow test the log names; a test left over budget is a [tests] soak file's or made faster"
-budget_secs = 900
+budget_secs = 600
 leg = "test-1"
 setup = ["rust", "node"]
 needs = ["quiet-host"]
 projects = ["**"]
 run = '''
 set -u
-export CARGO_PROFILE_DEV_DEBUG=line-tables-only
 tmp=$(mktemp -d /tmp/drover-test.XXXXXX) || exit 1
 cleanup() { chmod -R u+rwx -- "${tmp:?}" 2>/dev/null || true; rm -rf -- "${tmp:?}"; }
 trap cleanup EXIT INT TERM

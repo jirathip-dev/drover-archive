@@ -107,7 +107,7 @@ pub(crate) const DAILY: &str = "daily";
 
 pub(crate) const NIGHTLY: &str = "nightly";
 
-/// The sweep of the integration head: with gatekeeper, each daily gate of `tiers` unscoped, its nightly gates as CI and `local/coverage` when the tree has it; then each `[run]` command; every part runs.
+/// The sweep of the integration head: with gatekeeper, each daily gate of `tiers` unscoped, its nightly gates as CI and `local/coverage` when `f.local_nightly` is true and the tree has it; then each `[run]` command; every part runs.
 pub fn daily(f: &Fleet, tiers: &super::tier::Tiers, (gatekeeper, coverage): (bool, bool)) -> Plan {
     let gates = tiers
         .daily()
@@ -121,7 +121,9 @@ pub fn daily(f: &Fleet, tiers: &super::tier::Tiers, (gatekeeper, coverage): (boo
             crate::gatekeeper::ci_id_line(crate::gatekeeper::COVERAGE),
         ),
     ];
-    let ci = ci.into_iter().filter(|(n, _)| (coverage && !has_cov) || *n == NIGHTLY);
+    let ci = ci
+        .into_iter()
+        .filter(|(n, _)| f.local_nightly && ((coverage && !has_cov) || *n == NIGHTLY));
     let gates = gates.chain(ci).filter(|_| gatekeeper);
     let runs = tiers.run().iter().map(|(n, c)| (n.as_str(), c.clone()));
     let parts = gates
@@ -213,4 +215,35 @@ pub fn gates(
         .collect();
     parts.sort_by_key(|p| (p.tier, p.heavy));
     Ok(parts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    use crate::pipelines::tier::Tiers;
+
+    fn fleet_cfg(extra: &str) -> Fleet {
+        let raw = format!("[fleet.app]\nrepo = \"o/app\"\nlocal = \"/tmp/app\"\nintegration = \"staging\"\n{extra}\n");
+        let cfg: Config = toml::from_str(&raw).unwrap();
+        cfg.fleet.get("app").unwrap().clone()
+    }
+
+    #[test]
+    fn daily_plan_includes_nightly_and_coverage_by_default() {
+        let f = fleet_cfg("");
+        assert!(f.local_nightly);
+        let plan = daily(&f, &Tiers::for_test(&["rust/complexity"]), (true, true));
+        let names: Vec<&str> = plan.parts.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["rust/complexity", "nightly", "local/coverage"]);
+    }
+
+    #[test]
+    fn daily_plan_skips_nightly_and_coverage_when_local_nightly_is_false() {
+        let f = fleet_cfg("local_nightly = false");
+        assert!(!f.local_nightly);
+        let plan = daily(&f, &Tiers::for_test(&["rust/complexity"]), (true, true));
+        let names: Vec<&str> = plan.parts.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["rust/complexity"]);
+    }
 }

@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 
 pub mod rules;
 
+#[cfg(kani)]
+mod laws;
+
 pub struct Policy {
     pub branches: Vec<String>,
     /// Absolute path prefixes that agents may not modify.

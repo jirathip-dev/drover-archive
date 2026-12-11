@@ -2,6 +2,7 @@ about = "a Queue row opens its issue sheet, [lane] the transcript, back the shee
 fix = "fix the page or the flow the test names; a timing budget is raised only in its own issue"
 budget_secs = 600
 leg = "ui-webkit"
+when = "nightly"
 setup = ["rust", "node"]
 paths = ["web/**", "assets/**", "crates/server/**", "crates/cli/tests/support/webview.mjs", "scripts/webkit.sh", "crates/cli/tests/issue_sheet_webkit.rs"]
 run = "scripts/webkit.sh cargo test --locked --test ui_webkit issue_sheet_webkit::"

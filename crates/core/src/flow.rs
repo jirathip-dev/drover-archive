@@ -8,6 +8,9 @@ pub mod facts;
 pub mod shadow;
 pub mod table;
 
+#[cfg(kani)]
+mod laws;
+
 pub use board::Board;
 pub use decide::{decide, Clock, Deadline, Exit, Hold, Now, Release, Rung, Step};
 pub use episode::Episode;

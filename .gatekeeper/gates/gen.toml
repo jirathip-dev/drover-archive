@@ -1,10 +1,22 @@
-about = "in CI, every generated file (.drover/arch.toml `generated`) is what scripts/gen.sh writes; on a lane's host core/arch runs it"
+about = "every generated file (.drover/arch.toml `generated`) matches what scripts/gen.sh writes"
 fix = "run just gen and commit what it writes; never hand-edit a generated file"
-budget_secs = 600
+budget_secs = 300
 setup = ["rust", "node"]
+paths = [
+    "crates/**",
+    "web/**",
+    "roles/**",
+    "fleet.example.d/**",
+    "fleet.example.toml",
+    "assets/types/**",
+    "scripts/gen.sh",
+    "scripts/web-install.sh",
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+]
 run = '''
-if [ "${GATEKEEPER_HOST:-}" != ci ]; then echo "CI's local leg runs it"; exit 0; fi
 set -eu
-bash scripts/gen.sh
+NEXTEST={tool:cargo-nextest} bash scripts/gen.sh
 if [ -n "$(git status --porcelain)" ]; then git status --short; git diff --stat; echo "a generated file differs from what scripts/gen.sh writes"; exit 1; fi
 '''

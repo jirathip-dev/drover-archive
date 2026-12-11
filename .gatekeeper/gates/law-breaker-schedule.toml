@@ -1,0 +1,15 @@
+about = "Kani proof: breaker backoff/window bounds and scheduler rank/admission invariants"
+fix = "fix the violated breaker/schedule invariant in crates/core/src/ or update the law with a Law: trailer"
+run = "{tool:kani} kani -p drover-core --harness schedule_laws:: -Z concrete-playback --concrete-playback=print"
+paths = [
+  "crates/core/src/breaker.rs",
+  "crates/core/src/schedule.rs",
+  "crates/core/src/schedule_laws.rs",
+  "Cargo.toml",
+  "Cargo.lock",
+]
+setup = ["rust"]
+budget_secs = 240
+
+[law]
+holds = ["crates/core/src/schedule_laws.rs"]

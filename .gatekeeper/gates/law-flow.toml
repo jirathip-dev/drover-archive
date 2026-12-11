@@ -1,0 +1,17 @@
+about = "Kani proof: flow state-transition totality and monotonic bounded escalation"
+fix = "fix the violated flow invariant in crates/core/src/flow/ or update the law with a Law: trailer"
+run = "{tool:kani} kani -p drover-core --exact --harness flow::laws::flow_state_transition_laws -Z concrete-playback --concrete-playback=print"
+paths = [
+  "crates/core/src/flow.rs",
+  "crates/core/src/flow/decide.rs",
+  "crates/core/src/flow/episode.rs",
+  "crates/core/src/flow/table.rs",
+  "crates/core/src/flow/laws.rs",
+  "Cargo.toml",
+  "Cargo.lock",
+]
+setup = ["rust"]
+budget_secs = 240
+
+[law]
+holds = ["crates/core/src/flow/laws.rs"]

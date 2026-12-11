@@ -2,15 +2,12 @@ about = "line coverage of the debug suite by cargo-llvm-cov is not under the int
 fix = "cover the lines the change added, or delete the dead code; a deliberate drop is a ci/tests/coverage.d file on an owner decision"
 budget_secs = 2400
 leg = "coverage"
+when = "nightly"
 setup = ["rust", "node"]
 needs = ["coverage"]
 run = '''
 set -eu
 [ "$(ulimit -n)" = unlimited ] || [ "$(ulimit -n)" -ge 4096 ] || ulimit -n 4096 || ulimit -n "$(ulimit -Hn)" || true
-export CARGO_PROFILE_DEV_DEBUG=line-tables-only
 PATH="$(dirname {tool:cargo-nextest}):$PATH" {tool:cargo-llvm-cov} llvm-cov nextest --workspace --locked --no-fail-fast --profile coverage --json --summary-only --output-path target/coverage.json
+python3 -c 'import json; d=json.load(open("target/coverage.json"))["data"][0]["totals"]["lines"]; print(f"line coverage: {d[\"percent\"]:.2f}% ({d[\"covered\"]}/{d[\"count\"]})")'
 '''
-
-[coverage]
-tool = "llvm-cov"
-summary = "target/coverage.json"

@@ -34,6 +34,23 @@ impl Wave {
     }
 }
 
+pub(crate) fn backoff_secs(fast_secs: u64, stall_minutes: u64, attempts: usize) -> u64 {
+    if attempts == 0 {
+        return 0;
+    }
+    let cap = stall_minutes.saturating_mul(60);
+    let shift = u32::try_from(attempts.saturating_sub(1)).unwrap_or(63).min(63);
+    fast_secs.saturating_mul(1u64 << shift).min(cap)
+}
+
+pub(crate) fn window_since(now: u64, minutes: u64, floor: u64) -> u64 {
+    floor.max(now.saturating_sub(minutes.saturating_mul(60)))
+}
+
+pub(crate) fn in_wave(start: u64, ts: u64, minutes: u64) -> bool {
+    ts >= start && ts <= start.saturating_add(minutes.saturating_mul(60))
+}
+
 /// Every host's crash waves among the lanes whose latest stamp is an adapter crash.
 pub fn waves(cfg: &Config, ev: &[Event]) -> Vec<Wave> {
     let crash = crate::session::Cause::Crash.word();
@@ -48,10 +65,12 @@ pub fn waves(cfg: &Config, ev: &[Event]) -> Vec<Wave> {
         })
         .collect();
     dead.sort_by_key(|d| (d.0, d.1));
-    let window = cfg.limits.crash_wave_minutes * 60;
     let mut out: Vec<Wave> = vec![];
     for (h, ts, agent, said) in dead {
-        match out.last_mut().filter(|w| w.host == h && ts <= w.at + window) {
+        match out
+            .last_mut()
+            .filter(|w| w.host == h && in_wave(w.at, ts, cfg.limits.crash_wave_minutes))
+        {
             Some(w) => w.agents.push(agent.into()),
             None => out.push(Wave {
                 host: h.into(),
@@ -146,9 +165,7 @@ pub fn failed(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, fleet: &str, lane: &
     if up.is_some_and(|u| sp.ts < u.ts) {
         return Ok(false);
     }
-    let since = up
-        .map_or(0, |e| e.ts)
-        .max(ctx.now.saturating_sub(l.runtime_down_minutes * 60));
+    let since = window_since(ctx.now, l.runtime_down_minutes, up.map_or(0, |e| e.ts));
     let count = 1 + ev.iter().filter(|e| e.ts >= since && failure_on(e, h)).count();
     if u64::try_from(count).unwrap_or(u64::MAX) < l.runtime_down_failures {
         return Ok(false);
@@ -180,7 +197,7 @@ pub fn probe(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
             continue;
         }
         writeln!(out, "runtime up on {h}: canary passed")?;
-        let since = e.ts.saturating_sub(cfg.limits.runtime_down_minutes * 60);
+        let since = window_since(e.ts, cfg.limits.runtime_down_minutes, 0);
         let mut held: Vec<(&str, u64)> = (ev.iter())
             .filter(|f| f.ts >= since && f.kind == "respawn" && f.str("failed_on") == Some(h))
             .filter_map(|f| Some((f.fleet.as_str(), f.issue?)))
@@ -212,7 +229,11 @@ pub fn unlanded(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fl
         return Ok(true);
     }
     let l = &cfg.limits;
-    let since = (trip.map_or(0, |t| t.1.ts + 1)).max(ctx.now.saturating_sub(l.runtime_down_minutes * 60));
+    let since = window_since(
+        ctx.now,
+        l.runtime_down_minutes,
+        trip.map_or(0, |t| t.1.ts.saturating_add(1)),
+    );
     let mut lanes: Vec<&str> = (ev.iter().filter(|e| e.ts >= since && unconfirmed(e)))
         .filter_map(|e| e.str("agent"))
         .collect();

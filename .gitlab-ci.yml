@@ -1,0 +1,89 @@
+# Nightly heavy gates on GitLab SaaS shared Linux runners (staging schedule or manual web trigger).
+# PR gates run fast directly on Mini; coverage, release perf/soak, and the full browser matrix run here nightly.
+
+stages:
+  - nightly
+
+variables:
+  CARGO_HOME: "$CI_PROJECT_DIR/.cache/cargo"
+  XDG_CACHE_HOME: "$CI_PROJECT_DIR/.cache/xdg"
+  CARGO_TERM_COLOR: always
+
+.nightly-base:
+  stage: nightly
+  image: node:24-bookworm
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "staging"'
+    - if: '$CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "staging"'
+  cache:
+    key: "nightly-$CI_JOB_NAME-$CI_COMMIT_REF_SLUG"
+    paths:
+      - .cache/cargo/bin
+      - .cache/cargo/registry/index
+      - .cache/cargo/registry/cache
+      - .cache/cargo/git/db
+      - .cache/xdg/gatekeeper
+      - web/node_modules
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends build-essential pkg-config libssl-dev ca-certificates curl git python3
+    - |
+      if ! command -v rustup >/dev/null 2>&1; then
+        curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+      fi
+    - export PATH="$CARGO_HOME/bin:$HOME/.cargo/bin:$PATH"
+    - rustup toolchain install
+    - rustc --version && cargo --version && node --version
+
+nightly-coverage:
+  extends: .nightly-base
+  timeout: 2h
+  script:
+    - rustup component add llvm-tools-preview
+    - ./.gatekeeper/run check --ci --nightly --leg coverage
+  artifacts:
+    when: always
+    expire_in: 14 days
+    paths:
+      - target/coverage.json
+      - target/gatekeeper/
+
+nightly-perf:
+  extends: .nightly-base
+  timeout: 2h
+  variables:
+    GIT_DEPTH: 0
+  script:
+    - ./.gatekeeper/run check --ci --nightly --leg perf-pr
+    - ./.gatekeeper/run check --ci --nightly --gate local/perf
+  artifacts:
+    when: always
+    expire_in: 14 days
+    paths:
+      - target/gatekeeper/
+
+nightly-soak:
+  extends: .nightly-base
+  timeout: 2h
+  script:
+    - ./.gatekeeper/run check --ci --nightly --leg release-hub
+    - ./.gatekeeper/run check --ci --nightly --gate local/handover-soak
+    - ./.gatekeeper/run check --ci --nightly --gate local/live-soak
+  artifacts:
+    when: always
+    expire_in: 14 days
+    paths:
+      - target/gatekeeper/
+
+nightly-browser:
+  extends: .nightly-base
+  timeout: 2h
+  script:
+    - apt-get install -y -qq --no-install-recommends libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2 libpango-1.0-0 libcairo2
+    - ./.gatekeeper/run check --ci --nightly --leg ui
+    - ./.gatekeeper/run check --ci --nightly --leg ui-webkit
+  artifacts:
+    when: always
+    expire_in: 14 days
+    paths:
+      - ui-390/
+      - target/gatekeeper/

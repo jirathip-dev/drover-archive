@@ -8,6 +8,11 @@ fn main() {
             drover_core::runner::exit(124);
         })
         .ok();
+    let parse_ms = |k| drover::config::env(k).and_then(|v| v.parse::<u64>().ok());
+    drover::serve::tune_timings(
+        parse_ms("DROVER_SERVE_READ_TIMEOUT_MS"),
+        parse_ms("DROVER_SERVE_HEARTBEAT_MS"),
+    );
     let ctx = drover::Ctx::from_env();
     let code = drover::main_with(
         std::env::args().collect(),

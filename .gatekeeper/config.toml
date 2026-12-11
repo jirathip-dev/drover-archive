@@ -14,14 +14,11 @@ watch_skip_heads = ["release/*"]
 
 [ts]
 projects = ["web"]
-install = "npm --prefix web ci --no-audit --no-fund"
+install = "sh scripts/web-install.sh"
 
 [off]
 "rust/test" = "#2093: local/test-1..4 run the whole suite on nextest in four shards with their own slow lists; one 300 s run would only repeat them"
 "rust/doctest" = "#2093: no doc comment in crates/ holds a code block (one /// line per item, .drover/rules.md); the run would build the workspace to test nothing"
-
-[budgets]
-"core/arch" = 600
 
 [legs.coverage]
 platform = "linux"
@@ -61,6 +58,6 @@ soak = ["crates/cli/tests/perf.rs", "crates/cli/tests/perf/**", "crates/cli/test
 unsafe_crates = ["drover-sys"]
 
 [pin]
-version = "1.10.1"
-aarch64-apple-darwin = "64726e38cf1a352a356dfb903704a12804114355d027ccc1fee7345b91f250a1"
-x86_64-unknown-linux-gnu = "7113cda6fa7a3943b11d80997b19a567a878abb96f8bfaf2263e9f8f7b91d408"
+version = "1.12.0"
+aarch64-apple-darwin = "2cc3ca108bf69892dbb4417e5574b353c1a69d26fb998183dfb0e1d9029711d9"
+x86_64-unknown-linux-gnu = "f34ec2a02ce7a9541914b611b88f5ce108983aa44bf92a0c10ae14c81dc07722"

@@ -225,7 +225,9 @@ impl Starts {
     pub(crate) fn next_at(&self, l: &Limits) -> Option<u64> {
         let since = self.failed.get(self.repaired.unwrap_or(0)..).unwrap_or_default();
         let last = since.last()?;
-        let shift = u32::try_from(since.len().saturating_sub(1)).unwrap_or(u32::MAX).min(16);
-        Some(last.0.saturating_add((l.fast_secs << shift).min(l.stall_minutes * 60)))
+        Some(
+            last.0
+                .saturating_add(crate::breaker::backoff_secs(l.fast_secs, l.stall_minutes, since.len())),
+        )
     }
 }

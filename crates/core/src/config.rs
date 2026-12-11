@@ -392,6 +392,9 @@ pub struct Fleet {
     /// Who builds its releases (`github`, `local`, `mirror`; unset: its forge's); `Fleet::release_mode`.
     pub release: Option<ReleaseKind>,
     pub local_check: Option<String>,
+    /// Run daily sweeps and nightly/coverage gates locally on the main host (default `true`); `false` when external CI (GitLab or Azure DevOps) runs nightly.
+    #[serde(default = "yes")]
+    pub local_nightly: bool,
     /// The runners tags its check and pipeline steps run on, first free first (`"linux"`, `["macos", "linux"]`); empty: the main host.
     #[serde(default, deserialize_with = "platform::list")]
     pub check_on: Vec<Platform>,

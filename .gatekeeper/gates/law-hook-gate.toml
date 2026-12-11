@@ -1,0 +1,17 @@
+about = "Kani proof: hook guard/deny partition and gate verdict refusal invariants"
+fix = "fix the violated hook/gate invariant in crates/core/src/ or update the law with a Law: trailer"
+run = "{tool:kani} kani -p drover-core --harness hook::laws:: -Z concrete-playback --concrete-playback=print"
+paths = [
+  "crates/core/src/hook.rs",
+  "crates/core/src/hook/rules.rs",
+  "crates/core/src/hook/laws.rs",
+  "crates/core/src/gate.rs",
+  "crates/core/src/gate/shape.rs",
+  "Cargo.toml",
+  "Cargo.lock",
+]
+setup = ["rust"]
+budget_secs = 240
+
+[law]
+holds = ["crates/core/src/hook/laws.rs"]

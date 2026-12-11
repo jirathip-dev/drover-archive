@@ -99,6 +99,7 @@ fn api_v1_reads_and_live_answer_within_200ms_with_the_db_write_locked_and_gh_slo
 
 #[test]
 fn eight_silent_live_streams_are_dropped_after_two_missed_heartbeats_and_a_ninth_connects() {
+    drover::serve::tune_timings(None, Some(100));
     let (c, addr, _) = server("load-silent", CONFIG);
     let (fleet, now) = ("f".repeat(30_000), drover::now());
     for n in 0..400 {
@@ -122,7 +123,7 @@ fn eight_silent_live_streams_are_dropped_after_two_missed_heartbeats_and_a_ninth
     let (end, mut open) = (Instant::now() + Duration::from_secs(30), silent);
     while !open.is_empty() && Instant::now() < end {
         open.retain_mut(|t| t.write_all(b"\n").is_ok());
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(25));
     }
     eprintln!("silent streams closed {:?} before the deadline", end - Instant::now());
     assert!(open.is_empty(), "{} silent streams still open", open.len());

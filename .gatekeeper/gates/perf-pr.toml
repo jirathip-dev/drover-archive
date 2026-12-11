@@ -2,6 +2,7 @@ about = "perf gate on PRs touching drive or state code: an idle drive pass, a bu
 fix = "bring the case under its budget and no slower or bigger than the base; a case over either names its runs in the log"
 budget_secs = 240
 leg = "perf-pr"
+when = "nightly"
 setup = ["rust"]
 needs = ["quiet-host"]
 paths = [

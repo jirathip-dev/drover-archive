@@ -2,6 +2,7 @@ about = "typed text, focus, caret and scroll survive repaints; per-thread drafts
 fix = "fix the page or the flow the test names; a timing budget is raised only in its own issue"
 budget_secs = 600
 leg = "ui-webkit"
+when = "nightly"
 setup = ["rust", "node"]
 paths = ["web/**", "assets/**", "crates/server/**", "crates/cli/tests/support/webview.mjs", "scripts/webkit.sh", "crates/cli/tests/page_drafts.rs", "crates/cli/tests/ui/build.mjs", "crates/cli/tests/ui/drafts.mjs", "crates/cli/tests/ui/repaint.mjs", "crates/cli/tests/ui/compose.mjs", "crates/cli/tests/ui/answered.mjs", "crates/cli/tests/ui/optimistic.mjs", "crates/cli/tests/ui/settled.mjs", "crates/cli/tests/ui/revive.mjs", "crates/cli/tests/ui/stray.mjs", "crates/cli/tests/ui/viewer.mjs", "crates/cli/tests/ui/design_viewer.mjs", "crates/cli/tests/ui/webkit.mjs"]
 run = "scripts/webkit.sh cargo test --locked --test ui_webkit page_drafts::"

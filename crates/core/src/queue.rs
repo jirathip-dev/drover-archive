@@ -617,8 +617,7 @@ pub fn startable(events: &[Event], fleet: &str) -> Vec<String> {
     q.into_iter().filter(free).map(|i| i.issue.to_string()).collect()
 }
 
-/// The queued issues of `fleet` a `SWEEP_RED` hold keeps from their first start, in queue order.
-pub fn sweep_held(events: &[Event], fleet: &str) -> Vec<u64> {
+pub(crate) fn sweep_held(events: &[Event], fleet: &str) -> Vec<u64> {
     let st = fold(events);
     let held = |n: &u64| state(&st, fleet, *n) == "queued" && crate::sweep::holds(events, &st, fleet, *n).is_some();
     view(events, &st, fleet)
@@ -628,8 +627,7 @@ pub fn sweep_held(events: &[Event], fleet: &str) -> Vec<u64> {
         .collect()
 }
 
-/// `drover waiting`'s queued and active rows: `waiting::guarded`'s, then each queued issue a `SWEEP_RED` hold keeps back.
-pub fn waiting_listed(events: &[Event], cfg: &crate::config::Config) -> Vec<crate::events::IssueState> {
+pub(crate) fn waiting_listed(events: &[Event], cfg: &crate::config::Config) -> Vec<crate::events::IssueState> {
     let mut out = crate::waiting::guarded(events, cfg);
     for f in cfg.fleet.keys() {
         for n in sweep_held(events, f) {

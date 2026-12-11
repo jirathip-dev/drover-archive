@@ -45,6 +45,22 @@ mod tails;
 mod v1;
 mod wire;
 
+static HEARTBEAT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(5_000);
+
+pub(crate) fn heartbeat() -> Duration {
+    Duration::from_millis(HEARTBEAT_MS.load(Relaxed))
+}
+
+/// Override the HTTP request read timeout and/or SSE heartbeat interval in milliseconds.
+pub fn tune_timings(read_timeout_ms: Option<u64>, heartbeat_ms: Option<u64>) {
+    if let Some(ms) = read_timeout_ms {
+        conn::set_read_timeout_ms(ms);
+    }
+    if let Some(ms) = heartbeat_ms {
+        HEARTBEAT_MS.store(ms.max(1), Relaxed);
+    }
+}
+
 const SW: &str = include_str!("../assets/sw.js");
 macro_rules! th {
     ($d:literal, $f:literal, $t:expr) => {

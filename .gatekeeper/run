@@ -27,7 +27,11 @@ dir=${XDG_CACHE_HOME:-$HOME/.cache}/gatekeeper/bin/$sum
 bin=$dir/gatekeeper
 if [ ! -f "$bin" ]; then
     mkdir -p "$dir"
-    curl -sSfL -o "$bin.part" "https://github.com/jirathip-dev/gatekeeper/releases/download/v$version/gatekeeper-$target"
+    case $version in
+        0.* | 1.[0-9].* | 1.10.*) project=gatekeeper-releases ;;
+        *) project=gatekeeper ;;
+    esac
+    curl -sSfL -o "$bin.part" "https://gitlab.com/api/v4/projects/guyjrt%2F$project/packages/generic/gatekeeper/$version/gatekeeper-$target"
     [ "$(sha "$bin.part")" = "$sum" ] || { rm -f "$bin.part"; refuse "gatekeeper $version: sha256 differs from [pin]: refused"; }
     chmod +x "$bin.part"
     mv "$bin.part" "$bin"

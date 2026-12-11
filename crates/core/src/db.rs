@@ -84,6 +84,9 @@ WHERE c.state NOT IN ('queued', 'running');
 DROP TABLE checks;";
 
 pub fn file(state: &Path) -> PathBuf {
+    if let Some(id) = MEM.with_borrow(|m| m.as_ref().map(|x| x.0)) {
+        return PathBuf::from(format!(":memory:{id}"));
+    }
     SCRATCH
         .with_borrow(Clone::clone)
         .unwrap_or_else(|| state.with_file_name("state.db"))
@@ -91,6 +94,32 @@ pub fn file(state: &Path) -> PathBuf {
 
 thread_local! {
     static SCRATCH: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    static MEM: RefCell<Option<(u64, Connection)>> = const { RefCell::new(None) };
+}
+
+/// Until dropped, this thread's database is an isolated `:memory:` SQLite connection with zero disk I/O.
+pub struct Memory(u64);
+
+impl Memory {
+    pub fn start() -> Result<Memory> {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut c = Connection::open_in_memory()?;
+        c.execute_batch(SCHEMA)?;
+        upgrade(&mut c, Path::new(":memory:"))?;
+        MEM.set(Some((id, c)));
+        Ok(Memory(id))
+    }
+}
+
+impl Drop for Memory {
+    fn drop(&mut self) {
+        MEM.with_borrow_mut(|m| {
+            if m.as_ref().is_some_and(|x| x.0 == self.0) {
+                *m = None;
+            }
+        });
+    }
 }
 
 /// Until dropped, this thread's database is a new temporary one; the files beside the log are imported into it once and left where they are.
@@ -123,6 +152,11 @@ fn pool() -> std::sync::MutexGuard<'static, Vec<(PathBuf, u64, Connection)>> {
 }
 
 fn with<T>(state: &Path, create: bool, empty: T, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
+    if let Some(mut entry) = MEM.with_borrow_mut(Option::take) {
+        let r = f(&mut entry.1);
+        MEM.set(Some(entry));
+        return r;
+    }
     let (p, (logs, lists)) = (file(state), legacy(state));
     let ino = |p: &Path| std::fs::metadata(p).map(|m| m.ino()).ok();
     let old = !logs.is_empty() || lists.iter().any(|p| p.exists());
@@ -224,12 +258,14 @@ fn upgrade(c: &mut Connection, state: &Path) -> Result<()> {
     }
     if version(c)? < 6 {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let q = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'checks'";
-        if tx.query_row(q, [], |r| r.get::<_, u64>(0))? == 1 {
-            tx.execute_batch(CHECKS_TO_RUNS)?;
+        if version(&tx)? < 6 {
+            let q = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'checks'";
+            if tx.query_row(q, [], |r| r.get::<_, u64>(0))? == 1 {
+                tx.execute_batch(CHECKS_TO_RUNS)?;
+            }
+            tx.pragma_update(None, "user_version", 6)?;
+            tx.commit()?;
         }
-        tx.pragma_update(None, "user_version", 6)?;
-        tx.commit()?;
     }
     add_columns(
         c,
@@ -267,6 +303,9 @@ fn upgrade(c: &mut Connection, state: &Path) -> Result<()> {
 fn lanes_to_5(c: &mut Connection, state: &Path) -> Result<()> {
     let version = |c: &Connection| c.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0));
     let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if version(&tx)? >= 5 {
+        return Ok(());
+    }
     if version(&tx)? < 1 {
         offload_all(&tx, state)?;
     }
@@ -305,6 +344,9 @@ fn add_columns(c: &mut Connection, to: u32, cols: &[(&str, &str, &str)], then: &
         return Ok(());
     }
     let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if tx.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? >= to {
+        return Ok(());
+    }
     for (table, col, ty) in cols {
         let q = format!("SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = ?1");
         if tx.query_row(&q, [col], |r| r.get::<_, u64>(0))? == 0 {
@@ -1081,6 +1123,9 @@ pub fn stamp(state: &Path, key: &str) -> Option<u64> {
 
 /// The database file's inode and its last compaction's stamp: a change makes `events::shared` read afresh.
 pub fn version(state: &Path) -> (Option<u64>, Option<u64>) {
+    if let Some(id) = MEM.with_borrow(|m| m.as_ref().map(|x| x.0)) {
+        return (Some(id), stamp(state, "archived"));
+    }
     let ino = std::fs::metadata(file(state)).map(|m| m.ino()).ok();
     (ino, ino.and_then(|_| stamp(state, "archived")))
 }
@@ -1360,4 +1405,27 @@ pub fn migrate(state: &Path, out: &mut dyn std::io::Write) -> Result<()> {
         file(state).display()
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_guard_isolates_events_without_touching_disk() {
+        let fake = Path::new("/nonexistent-drover-mem-test/events.jsonl");
+        {
+            let _m = Memory::start().unwrap();
+            assert!(file(fake).to_string_lossy().starts_with(":memory:"));
+            let ev = events::Event::new(1, "f", Some(1), "queued", json!({}));
+            append(fake, &ev).unwrap();
+            let got = events::read(fake).unwrap();
+            assert_eq!(got.len(), 1);
+            assert_eq!(got[0].seq, 1);
+            assert_eq!(got[0].kind, "queued");
+        }
+        assert!(!fake.exists());
+        let _m2 = Memory::start().unwrap();
+        assert!(events::read(fake).unwrap().is_empty());
+    }
 }

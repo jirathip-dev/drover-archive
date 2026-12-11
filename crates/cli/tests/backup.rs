@@ -220,7 +220,13 @@ impl Runner for Hang {
         if prog == "curl" {
             let line = format!("curl {} limit={}s", args.join(" "), limit.as_secs());
             self.0.calls.lock().unwrap().push(line);
-            return drover::runner::Real.run_for(prog, args, input, limit);
+            let mut fast = args.to_vec();
+            for i in 0..fast.len().saturating_sub(1) {
+                if matches!(fast[i].as_str(), "--max-time" | "--connect-timeout") {
+                    fast[i + 1] = "0.3".into();
+                }
+            }
+            return drover::runner::Real.run_for(prog, &fast, input, limit);
         }
         self.0.run_in(prog, args, input)
     }

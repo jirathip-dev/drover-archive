@@ -1,4 +1,4 @@
-use crate::common::{tmpdir, CONFIG};
+use crate::common::{ctx_lite, tmpdir, Fake, CONFIG};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -47,6 +47,19 @@ fn hook(config: &str, d: &Path, cwd: &Path, role: &str, cmd: &str) -> Option<Str
     (h["permissionDecision"] == "deny").then(|| h["permissionDecisionReason"].as_str().unwrap_or_default().into())
 }
 
+fn policy_for(config: &str, d: &Path, role: &str) -> drover::hook::Policy {
+    let c = ctx_lite(d, config);
+    drover::hook::policy(&c, &Fake::default(), &format!("sendmeter:24:{role}"), false, None)
+        .unwrap()
+        .0
+}
+
+fn decide_bash(p: &drover::hook::Policy, cwd: &Path, cmd: &str) -> Option<String> {
+    let input = json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": cwd,
+        "tool_input": {"command": cmd}});
+    drover::hook::decide(&drover::hook::call(&input), p, &|_, _| None)
+}
+
 const GH: [&str; 12] = [
     "gh pr create --title x --body-file b.md",
     "gh pr edit 5 --body-file b.md",
@@ -79,10 +92,11 @@ fn a_local_fleets_lane_is_refused_every_gh_form_and_told_the_drover_verb() {
     let d = tmpdir("local-hook-gh");
     let cfg = local_config(&d);
     for role in ["impl", "rev", "triage"] {
+        let p = policy_for(&cfg, &d, role);
         for g in GH {
             for w in WRAPPED {
                 let cmd = w.replace('X', g);
-                let why = hook(&cfg, &d, &d, role, &cmd).unwrap_or_else(|| panic!("{role}: {cmd} allowed"));
+                let why = decide_bash(&p, &d, &cmd).unwrap_or_else(|| panic!("{role}: {cmd} allowed"));
                 assert!(why.contains("REFUSED LOCAL_FORGE"), "{role}: {cmd}: {why}");
             }
         }
@@ -98,6 +112,7 @@ fn a_local_fleets_lane_is_refused_every_gh_form_and_told_the_drover_verb() {
     ] {
         assert!(why.contains(verb), "{verb}: {why}");
     }
+    let p = policy_for(&cfg, &d, "impl");
     for ok in [
         "drover pr open sendmeter 24 --title x --body-file b.md",
         "drover pr edit sendmeter 24 --body-file b.md",
@@ -105,7 +120,7 @@ fn a_local_fleets_lane_is_refused_every_gh_form_and_told_the_drover_verb() {
         "git log --oneline -5",
         "grep -rn gh src/",
     ] {
-        assert_eq!(hook(&cfg, &d, &d, "impl", ok), None, "{ok}");
+        assert_eq!(decide_bash(&p, &d, ok), None, "{ok}");
     }
 }
 
@@ -129,10 +144,11 @@ fn a_local_tracker_alone_refuses_gh_issue_but_leaves_githubs_prs() {
 #[test]
 fn a_github_fleets_hook_is_as_before() {
     let d = tmpdir("local-hook-github");
+    let p = policy_for(CONFIG, &d, "impl");
     for g in GH {
         for w in WRAPPED {
             let cmd = w.replace('X', g);
-            assert_eq!(hook(CONFIG, &d, &d, "impl", &cmd), None, "{cmd}");
+            assert_eq!(decide_bash(&p, &d, &cmd), None, "{cmd}");
         }
     }
     let why = hook(CONFIG, &d, &d, "impl", "gh pr merge 5").unwrap();

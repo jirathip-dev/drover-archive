@@ -506,10 +506,38 @@ pub const NO_AGENTS: &str = r#"{"result":{"agents":[]}}"#;
 
 struct Made(std::cell::RefCell<Vec<PathBuf>>);
 
+fn make_writable(p: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(meta) = std::fs::symlink_metadata(p) {
+        if meta.file_type().is_symlink() {
+            return;
+        }
+        let mode = meta.permissions().mode();
+        let want = if meta.is_dir() { mode | 0o700 } else { mode | 0o600 };
+        if want != mode {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(want)).ok();
+        }
+        if meta.is_dir() {
+            if let Ok(rd) = std::fs::read_dir(p) {
+                for entry in rd.flatten() {
+                    make_writable(&entry.path());
+                }
+            }
+        }
+    }
+}
+
+fn remove_tree(d: &Path) {
+    if std::fs::remove_dir_all(d).is_err() {
+        make_writable(d);
+        std::fs::remove_dir_all(d).ok();
+    }
+}
+
 impl Drop for Made {
     fn drop(&mut self) {
         for d in self.0.borrow().iter() {
-            std::fs::remove_dir_all(d).ok();
+            remove_tree(d);
         }
     }
 }
@@ -520,7 +548,7 @@ fn reap_at_exit(d: &Path) {
     use std::io::Write;
     static REAPER: std::sync::OnceLock<std::sync::Mutex<std::process::Child>> = std::sync::OnceLock::new();
     let reaper = REAPER.get_or_init(|| {
-        let script = r#"while IFS= read -r d; do set -- "$@" "$d"; done; [ $# -eq 0 ] || { chmod -R u+rwx -- "$@" 2>/dev/null; rm -rf -- "$@"; }"#;
+        let script = r#"while IFS= read -r d; do [ -e "$d" ] && set -- "$@" "$d"; done; [ $# -eq 0 ] || { chmod -R u+rwx -- "$@" 2>/dev/null; rm -rf -- "$@"; }"#;
         let child = std::process::Command::new("sh")
             .args(["-c", script, "reaper"])
             .stdin(std::process::Stdio::piped())
@@ -568,7 +596,7 @@ pub fn tmpdir(name: &str) -> PathBuf {
         std::process::id(),
         N.fetch_add(1, Ordering::SeqCst)
     ));
-    std::fs::remove_dir_all(&d).ok();
+    remove_tree(&d);
     reap_at_exit(&d);
     std::fs::create_dir_all(&d).unwrap();
     MADE.with(|m| m.0.borrow_mut().push(d.clone()));
@@ -585,19 +613,31 @@ pub fn secret_file(c: &Ctx, name: &str, value: &str, mode: u32) -> PathBuf {
     p
 }
 
-pub fn ctx(dir: &Path, config: &str) -> Ctx {
+/// Fast context without `profiles_sync()` for tests that do not spawn ACP lanes.
+pub fn ctx_lite(dir: &Path, config: &str) -> Ctx {
     without_lane_env();
     let cfgdir = dir.join("config");
     std::fs::create_dir_all(&cfgdir).unwrap();
     std::fs::write(cfgdir.join("fleet.toml"), config).unwrap();
-    let c = Ctx {
+    Ctx {
         config: cfgdir.join("fleet.toml"),
         state: dir.join("state/events.jsonl"),
         worktrees: dir.join("worktrees"),
         exe: "/opt/drover/bin/drover".into(),
         now: 1_000_000,
         home: dir.join("home"),
-    };
+    }
+}
+
+/// Zero-DB-disk context backed by `:memory:` SQLite, with no `reap_at_exit` or `profiles_sync()`.
+pub fn mem_ctx(name: &str, config: &str) -> (drover::db::Memory, Ctx) {
+    let mem = drover::db::Memory::start().unwrap();
+    let c = ctx_lite(&tmpdir(name), config);
+    (mem, c)
+}
+
+pub fn ctx(dir: &Path, config: &str) -> Ctx {
+    let c = ctx_lite(dir, config);
     synced(&c);
     c
 }

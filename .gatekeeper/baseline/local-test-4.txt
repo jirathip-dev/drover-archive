@@ -2,8 +2,6 @@ over budget: drover-server serve::tails::tests::the_tails_stay_under_their_bound
 over budget: drover::asks_threads chat_index::a_quiet_tick_and_a_post_touch_only_new_events
 over budget: drover::drive respawn_pace::fifteen_gone_lanes_wait_out_a_busy_host_then_come_back_paced_by_respawn_per_pass
 over budget: drover::hosts_shed faults::a_spawn_behind_a_hung_shed_link_fails_within_its_bound_instead_of_waiting_forever
-over budget: drover::hosts_shed hook::container_commands_are_denied_as_command_words
-over budget: drover::hosts_shed hook_wrapped::guard_rules_see_inside_compound_and_wrapped_forms
 over budget: drover::hosts_shed link::a_hundred_lines_across_three_cut_streams_run_once_each
 over budget: drover::hosts_shed link::an_hour_of_4_boats_and_40_lanes_at_700ms_a_call_acts_within_5s_p95_and_no_pass_reads_a_boat
 over budget: drover::hosts_shed shed::a_silent_lanes_respawn_waits_under_host_busy_and_mem_low
@@ -11,7 +9,6 @@ over budget: drover::merge_review design_stage::a_design_pushed_under_the_issues
 over budget: drover::merge_review design_stage::a_pushed_round_whose_worktree_git_does_not_answer_waits_for_its_ask_instead_of_a_respawn
 over budget: drover::merge_review design_stage::without_a_summary_the_ask_quotes_the_adrs_decision_and_without_either_it_reads_as_before
 over budget: drover::queue_jobs compaction::the_tables_match_the_events_and_a_rebuild_gives_identical_rows
-over budget: drover::serve_web serve_conn::a_client_that_sends_half_a_request_is_dropped_after_5s
 over budget: drover::serve_web serve_load::eight_silent_live_streams_are_dropped_after_two_missed_heartbeats_and_a_ninth_connects
 over budget: drover::serve_web serve_workers::two_hundred_reads_are_all_answered_while_four_writes_run
 over budget: drover::serve_web stream_quiet::unrelated_events_send_no_stream_data_and_a_thread_read_reaches_only_the_threads_list

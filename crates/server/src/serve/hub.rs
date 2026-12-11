@@ -448,7 +448,7 @@ impl Server<'_> {
         let mut z = wire::Stream::new(head);
         let mut missed = 0;
         'out: loop {
-            let end = crate::clock::instant() + Duration::from_secs(10);
+            let end = crate::clock::instant() + super::heartbeat().saturating_mul(2);
             if !z.frame(&msg).is_ok_and(|b| sent(s, &b, end)) {
                 break;
             }
@@ -457,7 +457,8 @@ impl Server<'_> {
                 if hung_up(s) || self.hub.closed.load(Relaxed) {
                     break 'out;
                 }
-                let (frames, mut lag) = mine.take(Duration::from_millis(500));
+                let beat = super::heartbeat();
+                let (frames, mut lag) = mine.take(beat.min(Duration::from_millis(500)));
                 for (from, rev, ops, tag) in &frames {
                     if *rev <= have {
                         continue;
@@ -475,7 +476,7 @@ impl Server<'_> {
                     msg += &frame(seq, &tag, &whole(&j));
                     have = rev;
                 }
-                if msg.is_empty() && ping.elapsed() >= Duration::from_secs(5) {
+                if msg.is_empty() && ping.elapsed() >= beat {
                     missed = if drover_sys::unsent(s) > 0 { missed + 1 } else { 0 };
                     if missed >= 2 {
                         break 'out;

@@ -96,8 +96,7 @@ pub fn error(ctx: &Ctx, cfg: &Config, r: &dyn Runner, run: &Run, why: &str) -> R
     }
 }
 
-/// A config file (such as `.drover/tiers.toml`) did not load at `at`: emit one `pipeline-invalid` alert per key.
-pub fn invalid_file(ctx: &Ctx, cfg: &Config, fleet: &str, (file, at, error): (&str, &str, &str)) -> Result<()> {
+pub(crate) fn invalid_file(ctx: &Ctx, cfg: &Config, fleet: &str, (file, at, error): (&str, &str, &str)) -> Result<()> {
     let key = format!("{file}:1: {error}");
     let ev = working(&ctx.state)?;
     if ev

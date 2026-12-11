@@ -79,7 +79,7 @@ impl Server<'_> {
         let mut z = wire::Stream::new(head);
         let mut ping = crate::clock::instant();
         loop {
-            let end = crate::clock::instant() + Duration::from_secs(10);
+            let end = crate::clock::instant() + super::heartbeat().saturating_mul(2);
             if !msg.is_empty() && !z.frame(&msg).is_ok_and(|b| sent(s, &b, end)) {
                 return Ok(());
             }
@@ -101,7 +101,7 @@ impl Server<'_> {
                     at = at.max(id);
                 }
             }
-            if msg.is_empty() && ping.elapsed() >= Duration::from_secs(5) {
+            if msg.is_empty() && ping.elapsed() >= super::heartbeat() {
                 (msg, ping) = (": ping\n\n".into(), crate::clock::instant());
             }
             if msg.is_empty() {

@@ -49,6 +49,12 @@ The built-in `cleanup` job ([jobs.md](jobs.md)) runs `drover integration <fleet>
 `drover status` and the board show the last sweep: `sweep <sha> clean|red: <gates> <age> ago · cleanup #N`.
 
 ```toml
+[fleet.web]
+local_nightly = false # external CI (GitLab SaaS / Azure DevOps) runs nightly & coverage
+
+[limits]
+sweep_hours = 0       # disable local daily sweeps globally
+
 [fleet.web.job.cleanup]
 every = "off"         # no sweep for this fleet
 ```

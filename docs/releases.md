@@ -18,7 +18,8 @@ merges), as are `local` and `mirror` on a GitHub forge and `mirror` without a `[
 
 ## The release workflow (`release = "github"`)
 
-`.github/workflows/release.yml` runs after the `ci` workflow ends green on a push to main or staging (`workflow_run`).
+For fleets still on `release = "github"`, the repo's GitHub release workflow runs after its `ci` workflow ends green on
+a push to main or staging (`workflow_run`). (Herdsman itself uses `release = "local"` via `.drover/pipelines/release.toml`.)
 It builds `aarch64-apple-darwin` (macOS runner) and `x86_64-unknown-linux-gnu` (the oldest hosted Ubuntu, for a low
 glibc floor), then publishes one GitHub release:
 

@@ -2,9 +2,9 @@ about = "the board's esbuild bundle builds (#1147: local/gen and core/arch hold 
 fix = "fix the build error esbuild names in web/src"
 budget_secs = 120
 setup = ["node"]
-paths = ["web/**"]
+paths = ["web/**", "scripts/web-install.sh"]
 run = '''
 set -eu
-npm --prefix web ci --no-audit --no-fund
+sh scripts/web-install.sh
 npm --prefix web run build
 '''

@@ -45,8 +45,7 @@ impl Tiers {
     pub fn run(&self) -> &BTreeMap<String, String> {
         &self.run
     }
-    /// True when `id` is listed under `daily`.
-    pub fn is_daily(&self, id: &str) -> bool {
+    pub(crate) fn is_daily(&self, id: &str) -> bool {
         self.daily.iter().any(|g| g == id)
     }
     /// The tier of gate `id`, falling back to `gatekeeper_fast` when `fast` is unset.
@@ -59,6 +58,15 @@ impl Tiers {
             Some(fast) if fast.iter().any(|g| g == id) => Tier::Fast,
             None if gatekeeper_fast => Tier::Fast,
             Some(_) | None => Tier::Pr,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(daily: &[&str]) -> Self {
+        Self {
+            fast: None,
+            daily: daily.iter().map(|s| (*s).to_string()).collect(),
+            run: BTreeMap::new(),
         }
     }
 }
