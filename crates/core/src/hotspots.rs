@@ -31,8 +31,14 @@ pub struct Hot {
     pub updates: usize,
 }
 
-/// `fleet`'s hot files from its integration branch's merges and every same-repo fleet's log, most-touched first.
-pub fn find(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result<(Window, Vec<Hot>)> {
+/// `fleet`'s hot files from its integration branch's merges after each file's `ruled` time and every same-repo fleet's log, most-touched first.
+pub fn find(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    fleet: &str,
+    ruled: &dyn Fn(&str) -> Option<u64>,
+) -> Result<(Window, Vec<Hot>)> {
     let f = cfg.fleet(fleet)?;
     let since = ctx.now.saturating_sub(DAYS * 86400);
     let (local, range) = (
@@ -49,11 +55,18 @@ pub fn find(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result<(Win
         "--name-only",
     ];
     let since_at = format!("--since=@{since}");
-    let log = ok(r, "git", &[&args[..], &[since_at.as_str(), "--format=%x00%H"]].concat())?;
-    let mut counted = Vec::<(String, Vec<String>)>::new();
+    let log = ok(
+        r,
+        "git",
+        &[&args[..], &[since_at.as_str(), "--format=%x00%H %ct"]].concat(),
+    )?;
+    let mut counted = Vec::<((String, u64), Vec<String>)>::new();
     for l in log.lines().filter(|l| !l.is_empty()) {
         match (l.strip_prefix('\0'), counted.last_mut()) {
-            (Some(h), _) => counted.push((h.to_string(), vec![])),
+            (Some(h), _) => {
+                let (h, at) = h.split_once(' ').unwrap_or((h, "0"));
+                counted.push(((h.to_string(), at.parse()?), vec![]));
+            }
             (None, Some(m)) => m.1.push(l.to_string()),
             (None, None) => {}
         }
@@ -61,7 +74,7 @@ pub fn find(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result<(Win
     let all = counted.len();
     counted.retain(|m| m.1.len() <= SWEEP);
     let bar = HOT.max(counted.len() / HOT_IN);
-    let mut touched = BTreeMap::<String, Vec<String>>::new();
+    let mut touched = BTreeMap::<String, Vec<(String, u64)>>::new();
     for (sha, files) in &counted {
         for file in files {
             touched.entry(file.clone()).or_default().push(sha.clone());
@@ -70,7 +83,10 @@ pub fn find(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result<(Win
     let decided = decided(r, f)?;
     let tip = ok(r, "git", &["-C", &local, "ls-tree", "-r", "--name-only", &range])?;
     let tip: BTreeSet<&str> = tip.lines().collect();
-    touched.retain(|f, s| tip.contains(f.as_str()) && s.len() >= bar);
+    touched.retain(|f, s| {
+        s.retain(|(_, at)| ruled(f).is_none_or(|r| *at > r));
+        tip.contains(f.as_str()) && s.len() >= bar
+    });
     let before = touched.len();
     touched.retain(|f, _| !crate::arch::any(&decided, f));
     let window = Window {
@@ -85,7 +101,7 @@ pub fn find(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result<(Win
     );
     let same = |e: &&crate::events::Event| cfg.fleet(&e.fleet).is_ok_and(|g| g.repo == f.repo);
     let shas = crate::reroot::Shas::of(&events);
-    let updates = |sha: &String| {
+    let updates = |(sha, _): &(String, u64)| {
         let merged = events
             .iter()
             .filter(same)
@@ -193,7 +209,14 @@ fn slices(events: &[crate::events::Event], fleet: &str, n: u64) -> Vec<u64> {
     s
 }
 
-pub(crate) fn covering(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result<Vec<(u64, BTreeSet<String>)>> {
+struct Ruling {
+    issue: u64,
+    at: u64,
+    covers: bool,
+    files: BTreeSet<String>,
+}
+
+fn rulings(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result<Vec<Ruling>> {
     let repo = &cfg.fleet(fleet)?.repo;
     let events = working(&ctx.state)?;
     let open = |g: &str, n: u64| events.states.get(&(g.to_string(), n)).is_none_or(|s| !s.done());
@@ -207,15 +230,25 @@ pub(crate) fn covering(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> 
         let Some(f) = cfg.fleet(g).ok().filter(|f| f.repo == *repo) else {
             continue;
         };
-        let approved = (events.iter()).any(|a| a.is("design-approved", g, n) && a.str("role") == Some("architect"));
-        if !approved || !(open(g, n) || slices(&events, g, n).into_iter().any(|s| open(g, s))) {
+        let approved = (events.iter())
+            .filter(|a| a.is("design-approved", g, n) && a.str("role") == Some("architect"))
+            .map(|a| a.ts)
+            .max();
+        let merged = (events.iter()).filter(|a| a.is("merged", g, n)).map(|a| a.ts).max();
+        let Some(at) = approved.max(merged) else {
             continue;
-        }
+        };
+        let covers = approved.is_some() && (open(g, n) || slices(&events, g, n).into_iter().any(|s| open(g, s)));
         let body = f.tracker(ctx, r).view(&n.to_string(), "body")?;
         let listed = (body.get("body").and_then(Value::as_str).unwrap_or_default().lines())
             .filter_map(|l| Some(l.strip_prefix("| `")?.split_once('`')?.0.to_string()))
             .collect();
-        out.push((n, listed));
+        out.push(Ruling {
+            issue: n,
+            at,
+            covers,
+            files: listed,
+        });
     }
     Ok(out)
 }
@@ -225,14 +258,19 @@ pub fn path(ctx: &Ctx, fleet: &str) -> std::path::PathBuf {
     ctx.state.with_file_name(format!("hotspots-{fleet}.json"))
 }
 
-/// Report and store the hot files no approved hotspots issue still covers; true with any.
+/// Report and store the hot files no approved hotspots issue still covers, counting merges after each file's last ruling; true with any.
 pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<bool> {
-    let (w, all) = find(ctx, cfg, r, fleet)?;
-    let covers = covering(ctx, cfg, r, fleet)?;
+    let rulings = rulings(ctx, cfg, r, fleet)?;
+    let cover = |file: &str| rulings.iter().find(|x| x.covers && x.files.contains(file));
+    let ruled = |file: &str| match cover(file) {
+        Some(_) => None,
+        None => (rulings.iter()).filter(|x| x.files.contains(file)).map(|x| x.at).max(),
+    };
+    let (w, all) = find(ctx, cfg, r, fleet, &ruled)?;
     let (mut hot, mut covered) = (vec![], BTreeMap::<u64, Vec<String>>::new());
     for h in all {
-        match covers.iter().find(|(_, files)| files.contains(&h.file)) {
-            Some((n, _)) => covered.entry(*n).or_default().push(h.file),
+        match cover(&h.file) {
+            Some(x) => covered.entry(x.issue).or_default().push(h.file),
             None => hot.push(h),
         }
     }

@@ -64,7 +64,7 @@ Shipped on `staging`. Each line names the PR (or file) that proves it.
 - design (UI mockups) and architect (ADR) run before impl, owner-approved (#448, #760).
 - lesson: a weekly lane turns repeated review findings into checks, shadow first (#449, #586, #756).
 - hotspots: a daily job files the hot files for an architect lane; files an approved hotspots ADR still covers
-  are skipped until its slices land (#889, #2365).
+  are skipped until its slices land, then count only merges after their last ruling (#889, #2365, #2371).
 
 **Lane runtime**
 - shed terminals or shed-acp ACP sessions, set in `[runtime]` (#390, #480, #590, #721); lane state from shed's events (#585); see [runtimes](docs/runtimes.md).

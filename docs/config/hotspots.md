@@ -8,7 +8,11 @@ same repo). A file no longer at the integration tip, or one `.drover/arch.toml` 
 left out. So is a file an approved hotspots issue still covers (#2365): an issue of the same repo titled `hotspots:`
 whose architect stage was approved, whose report table lists the file, and which is still open or has an open slice (an
 issue blocked on it, a child of an epic under it or under such a slice). The header prints one
-`covered by #N: <k> files: ...` line per covering issue; once it and every slice have closed, its files count again.
+`covered by #N: <k> files: ...` line per covering issue; once it and every slice have closed, its files count again,
+but only merges after their last ruling (#2371). A file's last ruling is the latest approval of the architect stage,
+or merge of the own PR, of a same-repo `hotspots:` issue whose report table lists it; an uncovered file counts only
+merged PRs in the window after that time (no ruling: every one in the window), so one that falls under the bar only
+for this rule is not listed and does not set the exit code.
 It keeps the uncovered list in the state folder as `hotspots-<fleet>.json` (the hot files serial groups and
 conflict prediction read) and exits 1 with any uncovered hot file; every hot file covered exits 0, so the job files nothing. It is the check of the built-in `hotspots` job
 ([jobs.md](jobs.md)): `drover tick` runs it daily and, with any hot file, files `hotspots: <fleet> week of <monday>`

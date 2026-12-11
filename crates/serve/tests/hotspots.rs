@@ -450,11 +450,48 @@ fn every_hot_file_covered_prints_no_table_exits_0_and_the_job_files_nothing() {
 }
 
 #[test]
-fn once_the_covering_issue_and_every_slice_closed_its_files_are_listed_again() {
+fn once_the_covering_issue_and_every_slice_closed_only_merges_after_its_ruling_count() {
     let c = covered_fixture("hotspots-uncovered", true, &["a.rs", "b.rs"]);
     ev(&c, "sendmeter", NOW - 86400, Some(40), "closed", json!({}));
     ev(&c, "sendmeter", NOW - 86400, Some(41), "closed", json!({}));
-    assert_all_listed(&hotspots_run(&c));
+    let (code, out) = hotspots_run(&c);
+    assert_eq!(code, 1, "{out}");
+    assert!(!out.contains("covered by") && !out.contains("| `a.rs`"), "{out}");
+    assert!(
+        out.contains("| `b.rs` | 5 |") && out.contains("| `c.rs` | 5 |"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_ruled_file_counts_only_merges_after_its_ruling_and_is_listed_again_at_the_bar() {
+    let c = covered_fixture("hotspots-ruled", true, &["a.rs"]);
+    ev(&c, "sendmeter", NOW - 86400, Some(40), "closed", json!({}));
+    ev(&c, "sendmeter", NOW - 86400, Some(41), "closed", json!({}));
+    let local = c.state.parent().unwrap().parent().unwrap().join("local");
+    let more = |k: usize| {
+        pr(&local, NOW - HOUR + u64::try_from(k).unwrap(), k, &["a.rs"]);
+        git(&local, NOW, &["update-ref", "refs/remotes/origin/staging", "HEAD"]);
+    };
+    more(20);
+    let (code, out) = hotspots_run(&c);
+    assert!(!out.contains("| `a.rs`"), "6 merged, 4 before the ruling: {out}");
+    assert_eq!(code, 1, "b.rs and c.rs are still hot: {out}");
+    for k in 21..=23 {
+        more(k);
+    }
+    let (code, out) = hotspots_run(&c);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("| `a.rs` | 5 |"), "5 merged after the ruling: {out}");
+}
+
+#[test]
+fn the_merge_of_a_hotspots_issues_own_pr_is_a_ruling() {
+    let c = covered_fixture("hotspots-ruled-merge", false, &["a.rs"]);
+    ev(&c, "sendmeter", NOW - 6 * 86400 + 1, Some(40), "merged", json!({}));
+    let (code, out) = hotspots_run(&c);
+    assert_eq!(code, 1, "{out}");
+    assert!(!out.contains("covered by") && !out.contains("| `a.rs`"), "{out}");
 }
 
 #[test]
