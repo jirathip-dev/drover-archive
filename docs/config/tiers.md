@@ -65,4 +65,49 @@ Heavy fleets split verification and delivery into three tiers so the main host s
 
 1. **PR checks (main host, minutes).** `.gatekeeper/gates/` PR gates stay within `core/pr-speed` budgets: formatting, lint, types, architecture/law proofs, diff-scoped unit tests (`[select]` / `[scope]`), and at most one smoke browser test.
 2. **Cloud nightly (GitLab SaaS / Azure DevOps, off-hours).** Heavy gates marked `when = "nightly"` (full test matrices, `llvm-cov` coverage, soak/sim, perf benchmarks, multi-browser UI audits) run on scheduled cloud runners against the integration branch (`staging`) with `local_nightly = false` on `[fleet.<n>]`. Failures feed back via one deduplicated standing issue per fleet (with suspect PRs since the last green nightly, auto-closed on green), Desk triage on first red / infra flake, and the `sweep_red_max` ratchet only once a green baseline exists.
-3. **Promotion and release (`.drover/pipelines/`).** Packaging, signing, publishing, and deploy pipelines live strictly in `.drover/pipelines/`, never inside code-verification gates. Production promotions (`staging` -> `main`) should gate on the latest cloud nightly being green (for example a `promotion.toml` `nightly-green` step) rather than fast-forwarding a red `staging` branch blindly.
+3. **Promotion and release (`.drover/pipelines/`).** Packaging, signing, publishing, and deploy pipelines live strictly in `.drover/pipelines/`, never inside code-verification gates. Production promotions (`staging` -> `main`) should gate on the latest cloud nightly being green (for example a `promotion.toml` `nightly-green` step or a `pre-receive` promotion guard with an audited force-override option) rather than fast-forwarding a red `staging` branch blindly.
+
+### End-to-end issue flow (`design` -> `impl` -> `gates` / `rev` -> `staging` -> nightly -> `main`)
+
+See also the auto-generated state diagram in [workflow.md](../workflow.md) and exact row rules in [flow.md](../flow.md).
+
+```text
+queued
+  ├─(if design needed)─▶ design ──▶ design-review (owner approves) ──▶ queued
+  │
+  ▼
+impl (codes, opens/updates PR, calls `drover turn done`)
+  │
+  ▼
+PR gates (`./.gatekeeper/run check` on main host — PR tier only, path-scoped)
+  ├─ fast tier green (while full PR gates still pending) ──┐
+  ├─ all PR gates green ───────────────────────────────────┤
+  │                                                        ▼
+  ├─ PR gates red ──▶ fix (skips rev, gets log tail)    review (`rev` lane)
+  │                    ▲                                  ├─ FAIL ──▶ fix ──▶ PR gates ──▶ review
+  │                    │                                  └─ PASS ──▶ ready
+  │                    │                                                │
+  │                    └────────(if full PR gates went red/conflict)────┤
+  │                                                                     ▼
+  │                                                        (PASS + full PR gates green)
+  │                                                                merge ──▶ staging
+  │
+  ═(decoupled from per-issue loop)═══════════════════════════════════════════════════════════
+                                                                        │
+                                                           Cloud Nightly on staging
+                                                           (`local_nightly = false`)
+                                                           GitLab / Azure / GitHub CI
+                                                           (`--ci --nightly` heavy gates)
+                                                                        │
+                                                           Promote staging ──▶ main
+                                                           (guarded on green nightly;
+                                                            audited owner force override)
+```
+
+Key properties of this shape:
+
+- **Fast PR loop:** PR gates run only `when = "pr"` checks (formatting, lint, types, fast unit/property tests, path-scoped Kani `[law]` proofs). Heavy coverage, soak, perf, and full browser matrices never block a PR.
+- **Overlapped `gates` and `rev`:** Once the fast tier passes (`fast-green`), `rev` starts immediately in parallel while remaining PR gates finish (after a CI-only `FAIL`, review waits for full PR CI). `ready` merges only when both `rev = PASS` and full PR gates are green.
+- **No wasted review turns on red CI:** If PR gates go red before `rev` starts, the lane loops directly to `fix` with the failing check's log tail.
+- **Guarded production promotion:** `staging` absorbs fast merges all day, cloud nightly verifies the full heavy suite overnight, and `staging` -> `main` blocks unless nightly is green (with an audited owner override for emergencies).
+
