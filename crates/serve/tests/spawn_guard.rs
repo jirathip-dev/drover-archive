@@ -432,7 +432,7 @@ fn parity_r11_kick_failure_after_start_still_logs_unconfirmed_spawn() {
     let d = tmpdir("kick-fails");
     let c = ctx(&d, CONFIG);
     let (sh, r) = shed_happy(&c);
-    sh.wait_ends(IMPL, "timeout");
+    sh.lock().phase_last = Some("spawned".into());
     let (exit, out) = spawn(&c, &r, &[]);
     assert_eq!(exit, 4, "{out}");
     assert!(sh.has(IMPL), "the started lane is kept");
@@ -480,7 +480,7 @@ fn supersede_closes_old_pane_after_confirm_unless_working() {
         if working {
             assert!(close.is_none() && !closed && sh.has("old-pane"), "{seen:?}");
         } else {
-            let confirmed = seen.iter().rposition(|s| s.0 == "wait" && s.1["name"] == IMPL).unwrap();
+            let confirmed = seen.iter().rposition(|s| s.0 == "send" && s.1["name"] == IMPL).unwrap();
             assert!(
                 close.expect("old pane closed") > confirmed,
                 "after the new lane is confirmed"

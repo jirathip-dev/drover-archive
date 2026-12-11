@@ -262,8 +262,7 @@ fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
     config_rows(ctx, cfg, r, rows);
     let line = crate::drive::spawns_line(ctx, cfg, r, &crate::events::working(&ctx.state).unwrap_or_default());
     row(rows, !line.contains(" · stale"), '!', &line);
-    let (n401, n503) = crate::devices::denials(ctx);
-    let log = ctx.state.with_file_name("serve.log");
+    let ((n401, n503), log) = (crate::devices::denials(ctx), ctx.state.with_file_name("serve.log"));
     let line = format!("board auth — 24 h: {n401} × 401, {n503} × 503 → see {}", log.display());
     row(rows, n503 == 0, '!', &line);
     worktree_rows(ctx, cfg, rows);
@@ -487,9 +486,9 @@ fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
         let ok = format!("✓ host {name} — git, {gh}{logins}drover {}, shed", crate::VERSION);
         let at = |w: &String| w.replacen(' ', &format!(" host {name} "), 1);
         let shed = on.shed().filter(|_| !bad.iter().any(|w| w.contains(" shed")));
-        rows.extend(bad.iter().map(at));
-        rows.extend(bad.is_empty().then_some(ok));
-        rows.extend(shed.map(|b| at(&crate::shed::line(&on, &b.wire))));
+        rows.extend(bad.iter().map(at).chain(bad.is_empty().then_some(ok)));
+        rows.extend(shed.iter().map(|b| at(&crate::shed::line(&on, &b.wire))));
+        rows.extend(shed.iter().flat_map(|b| crate::shed::doctor_rows(&on, &b.wire, name)));
         rows.extend(login_token(&on, Some(name)));
         rows.push(crate::hosts::sshd_row(&on, name));
         let conf = crate::hosts::rehome(vec![ctx.config.display().to_string()], Some(&home)).remove(0);
@@ -685,14 +684,8 @@ fn shed_rows(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
             format!("shed agent {id} — {cmd} not on the timer's PATH → install {cmd} in a folder on it ({path})");
         row(rows, found, '✗', &line);
     }
-    let acp = cfg.fleet.iter().filter(|(n, _)| cfg.shed_for(n).is_some());
-    let roles = acp.flat_map(|(_, f)| f.role.values().map(|role| role.harness.as_str()));
-    let agents: BTreeSet<String> = (roles.chain(cfg.chat.harness.as_deref()))
-        .filter(|h| crate::providers::get(h).acp().is_some())
-        .map(str::to_string)
-        .collect();
-    if let Some(s) = cfg.shed().filter(|_| !agents.is_empty()) {
-        rows.extend(crate::shed::account_rows(r, &s.wire, &agents));
+    if let (Some(s), Some((host, _))) = (cfg.shed(), crate::link::hosts(cfg).first()) {
+        rows.extend(crate::shed::doctor_rows(r, &s.wire, host));
     }
     if let Ok(n) = crate::top::normal(ctx, cfg, r) {
         rows.push(n.first().map_or_else(

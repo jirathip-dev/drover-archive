@@ -202,7 +202,7 @@ fn a_lane_spawns_on_shed() {
         cmd[2].starts_with("export DROVER_LANE='sendmeter:12:impl'") && cmd[3..] == ["sh", "claude-acp"],
         "{cmd:?}"
     );
-    assert_eq!(b.last("wait")["until"], json!(["working", "blocked", "done"]));
+    assert!(b.all("wait").is_empty(), "confirmed by shed's start phases, no wait");
     let brief = std::fs::read_to_string(wt.join(".brief.md")).unwrap();
     assert_eq!(b.sent("sendmeter-impl-12"), [brief], "the brief is the one prompt");
     let ev = drover::events::read(&c.state)
@@ -302,7 +302,7 @@ fn a_shed_acp_fleet_starts_its_lane_as_an_acp_session_with_the_brief_as_its_firs
     assert_eq!(b.sent("sendmeter-impl-12"), [brief], "the brief is the one prompt");
     let m = b.methods();
     assert_eq!(m.iter().filter(|m| *m == "rm").count(), 1, "{m:?}");
-    assert_eq!(b.last("wait")["until"], json!(["working", "blocked", "done"]));
+    assert!(b.all("wait").is_empty(), "confirmed by shed's start phases, no wait");
     let ev = drover::events::read(&c.state).unwrap();
     let sp = ev.iter().rfind(|e| e.kind == "spawn").unwrap();
     assert_eq!(
@@ -401,38 +401,39 @@ fn an_old_server_is_shed_version_naming_the_call_and_nothing_says_shed_old() {
 }
 
 #[test]
-fn doctor_prints_an_account_row_per_acp_agent_and_crosses_a_shed_under_the_clients_minimum() {
+fn doctor_prints_sheds_own_checks_under_the_host_and_a_failed_one_fails_it() {
     let b = FakeShed::new();
-    let c = acp_ctx("acp-accounts", &acp_config(&b.sock, "claude"));
+    let c = acp_ctx("acp-shed-doctor", &acp_config(&b.sock, "claude"));
     let f = acp_fake(&["echo", "claude-agent-acp"]);
-    b.lock().accounts = vec![];
-    let (_, out) = run(&c, &f, &["doctor"]);
-    assert!(
-        out.contains("✗ account claude: no signed-in named account → shed account add claude <name>"),
+    b.lock().doctor = json!([
+        {"check": "socket", "status": "ok", "detail": "/run/user/1000/shed/shed.sock"},
+        {"check": "account", "status": "fail", "detail": "claude/work signed out; fix: shed account login claude work"},
+    ]);
+    let (code, out) = run(&c, &f, &["doctor"]);
+    assert_eq!(code, 1, "{out}");
+    let rows: Vec<&str> = out.lines().filter(|l| l.contains(" shed local")).collect();
+    assert_eq!(
+        rows,
+        [
+            "✓ shed local: socket — /run/user/1000/shed/shed.sock",
+            "✗ shed local: account — claude/work signed out; fix: shed account login claude work",
+        ],
         "{out}"
     );
-    let acct = |name: &str, state: &str| json!({"provider": "claude", "name": name, "state": state});
-    b.lock().accounts = vec![
-        acct("default", "ready"),
-        acct("work", "ready"),
-        acct("spare", "signed-out"),
-        acct("personal", "limited"),
-        json!({"provider": "codex", "name": "x", "state": "ready"}),
-    ];
-    let (_, out) = run(&c, &f, &["doctor"]);
-    let rows: Vec<&str> = out.lines().filter(|l| l.contains(" account")).collect();
-    assert_eq!(rows, ["✓ account claude: work, personal"], "{out}");
+    assert!(
+        !out.contains("✗ account claude"),
+        "drover's own account probe is gone: {out}"
+    );
+    b.lock().doctor = json!("the doctor is out");
+    let (code, out) = run(&c, &f, &["doctor"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("✗ shed local — doctor: IO: the doctor is out"), "{out}");
+    b.lock().doctor = Value::Null;
     b.lock().hello.as_mut().unwrap().protocol = shed::MIN_PROTOCOL - 1;
     let (code, out) = run(&c, &f, &["doctor"]);
     assert_eq!(code, 1, "{out}");
-    assert!(out.contains("✗ account — SHED_VERSION: shed serve is "), "{out}");
     assert!(
-        out.contains(&format!(
-            "protocol {}, drover needs shed protocol {} or newer → {}",
-            shed::MIN_PROTOCOL - 1,
-            shed::MIN_PROTOCOL,
-            shed::UPDATE
-        )),
+        out.contains("✗ shed local — doctor: SHED_VERSION: shed serve is "),
         "{out}"
     );
 }

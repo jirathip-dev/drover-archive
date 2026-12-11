@@ -9,5 +9,7 @@ impl Service {
             let me = self.clone();
             std::thread::spawn(move || drover_core::link::run(&me.ctx, me.r, (&name, m.as_deref()), me.clock));
         }
+        let me = self.clone();
+        std::thread::spawn(move || drover_core::changes::run(&me.ctx, me.r, me.clock));
     }
 }

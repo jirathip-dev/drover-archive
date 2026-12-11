@@ -131,16 +131,10 @@ impl Server<'_> {
                 |s| out("200 OK", &s),
             ),
             ("GET", Some(r @ ("health" | "load"))) => self.plain_read(ctx, r),
-            ("GET", Some("config" | "shed")) if !paired => {
+            ("GET", Some("config" | "shed" | "spend")) if !paired => {
                 reply("401 Unauthorized", "UNPAIRED", "pair this device first")
             }
-            ("GET", Some("shed")) => {
-                let (cfg, ev) = (Config::kept(ctx), working(&ctx.state));
-                match cfg.and_then(|c| Ok((c, ev?))) {
-                    Ok((c, ev)) => out("200 OK", &self.shed_rows(ctx, &c, &ev)),
-                    Err(e) => reply("500 Internal Server Error", "ERROR", format!("{e:#}")),
-                }
-            }
+            ("GET", Some(x @ ("shed" | "spend"))) => self.shed_read(ctx, x, &f),
             ("GET", Some("config")) => settings(ctx, &self.r).map_or_else(|e| done(Err(e)), |v| out("200 OK", &v)),
             ("GET", Some("host")) => out("200 OK", &roots(ctx, self.host_tab(ctx))),
             ("GET", Some("queue")) => out("200 OK", &marked(ctx, self.queue_tab(ctx))),
@@ -981,6 +975,24 @@ fn roots(ctx: &Ctx, mut tab: crate::api::HostTab) -> crate::api::HostTab {
         }
     }
     tab
+}
+
+fn spend(s: &crate::spend::Spend) -> crate::api::Spend {
+    serde_json::from_value(json!(s)).unwrap_or_default()
+}
+
+impl Server<'_> {
+    fn shed_read(&self, ctx: &Ctx, x: &str, f: &BTreeMap<String, String>) -> Res {
+        let (cfg, ev) = (Config::kept(ctx), working(&ctx.state));
+        match cfg.and_then(|c| Ok((c, ev?))) {
+            Ok((c, ev)) if x == "shed" => out("200 OK", &self.shed_rows(ctx, &c, &ev)),
+            Ok((c, _)) => {
+                let days = f.get("days").and_then(|d| d.parse().ok()).unwrap_or(7);
+                out("200 OK", &spend(&crate::spend::read(ctx, &c, &self.r, (days, false))))
+            }
+            Err(e) => reply("500 Internal Server Error", "ERROR", format!("{e:#}")),
+        }
+    }
 }
 
 impl Server<'_> {

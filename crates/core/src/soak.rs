@@ -66,7 +66,9 @@ fn lane(cfg: &Config, r: &dyn Runner, fleet: &str, host: &str, t: &Soak) -> Took
     }
     took.spawn = Some(ms(start));
     let task = format!("Run `mkdir -p {DIR} && echo PASS > {file}` in a shell, then stop.");
-    let kicked = sh.kick_acp(&on, &name, &task).unwrap_or(false);
+    let kicked = sh
+        .kick_acp(&on, &name, (&task, &[]), crate::clock::now_ms())
+        .is_ok_and(|s| s.prompted());
     let up = crate::clock::instant();
     for _ in (0..=2 * t.verdict_minutes * 60).filter(|_| kicked) {
         if on.read(Path::new(&file)).is_some_and(|v| v.trim() == "PASS") {

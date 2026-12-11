@@ -159,9 +159,12 @@ fn usage_hold(
     })
 }
 
-/// What shed's `account.ls` lists on the main host; none when it does not answer, so nothing is held on it.
-pub fn ls(cfg: &Config, r: &dyn Runner) -> Option<Vec<proto::Account>> {
+/// The main host's shed accounts: as its live `changes` stream left them (`crate::changes::known`), else read once from `account.ls`; none when it does not answer, so nothing is held on it.
+pub fn ls(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Option<Vec<proto::Account>> {
     let w = r.shed().or_else(|| cfg.shed())?.wire;
+    if let Some(k) = crate::changes::known(ctx) {
+        return Some(k.accounts);
+    }
     crate::shed::accounts(r, &w).ok()
 }
 
@@ -205,7 +208,7 @@ pub fn of(all: &[proto::Account], agent: &str, a: &Account) -> Option<Hold> {
 pub fn admit(ctx: &Ctx, cfg: &Config, r: &dyn Runner, agent: &str, a: &Account) -> Result<Account> {
     let kinds = ["signed-out", "setup", "usage-allowed", "usage-limit", "host-on"];
     let events = crate::events::since(&ctx.state, &kinds, 0)?;
-    let Some(all) = ls(cfg, r) else {
+    let Some(all) = ls(ctx, cfg, r) else {
         return Ok(a.clone());
     };
     let all = limited(all, &events, ctx.now);
@@ -357,7 +360,7 @@ pub fn saw(
 
 /// Drive: each live lane showing the sign-in prompt (alerted by `saw`) or its usage limit on a shed account, while a ready account with room can take its role, is respawned there (its unsaved work saved to `wip/` first), logged `lane-moved` from and to; with none it waits.
 pub fn moves(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<()> {
-    let Some(all) = ls(cfg, r).filter(|_| r.shed().is_some()) else {
+    let Some(all) = ls(ctx, cfg, r).filter(|_| r.shed().is_some()) else {
         return Ok(());
     };
     for a in crate::session::live_on(r)?
@@ -428,7 +431,7 @@ fn used(cfg: &Config) -> BTreeSet<(String, Account)> {
 
 /// The owner's allow of paid extra usage on login `account` (`agent/name`) until its fullest window resets: logged `usage-allowed` by `by`, its line back.
 pub fn allow(ctx: &Ctx, cfg: &Config, r: &dyn Runner, account: &str, by: &str) -> Result<String> {
-    let all = ls(cfg, r).unwrap_or_default();
+    let all = ls(ctx, cfg, r).unwrap_or_default();
     let x = all.iter().find(|x| format!("{}/{}", x.provider, x.name) == account);
     let Some(x) = x.filter(|x| extra(x)) else {
         return refused("NOT_EXTRA", format!("{account} draws no paid extra usage now"));
@@ -445,8 +448,9 @@ pub fn allow(ctx: &Ctx, cfg: &Config, r: &dyn Runner, account: &str, by: &str) -
 }
 
 /// `check`'s alerts: one `signed-out` or `usage-limit` per account and episode (until a sign-in, or a limit's end), with the [sign in] it offers, and one pushed `extra-usage` per login and window.
-pub fn alerts(cfg: &Config, r: &dyn Runner, events: &[Event], now: u64) -> Vec<Event> {
-    let Some(all) = ls(cfg, r).map(|all| marked(all, events)) else {
+pub fn alerts(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event]) -> Vec<Event> {
+    let now = ctx.now;
+    let Some(all) = ls(ctx, cfg, r).map(|all| marked(all, events)) else {
         return vec![];
     };
     let agents: BTreeSet<String> = used(cfg).into_iter().map(|(h, _)| h).collect();

@@ -94,7 +94,7 @@ pub fn lane_ask(ctx: &Ctx, cfg: &Config, r: &dyn Runner, id: &str, a: &Event) ->
     let events = working(&ctx.state)?;
     let t = find(&events, id)?.clone();
     let text = route_row(ctx, cfg, id, a)?;
-    deliver(ctx, cfg, r, &t, &format!("[{id}] system: {text}"))
+    deliver(ctx, cfg, r, &t, &format!("[{id}] system: {text}").as_str().into())
 }
 
 pub(crate) fn route_row(ctx: &Ctx, cfg: &Config, id: &str, a: &Event) -> Result<String> {
@@ -149,7 +149,7 @@ pub fn needs_human(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, issue: 
         let fresh = working(&ctx.state)?;
         let te = find(&fresh, &t)?.clone();
         let text = needs_human_row(ctx, cfg, &t, (fleet, issue, round), &data)?;
-        if let Err(e) = deliver(ctx, cfg, r, &te, &format!("[{t}] system: {text}")) {
+        if let Err(e) = deliver(ctx, cfg, r, &te, &format!("[{t}] system: {text}").as_str().into()) {
             let why = format!("orchestrator not reached: {e:#}");
             promote_needs_human(ctx, cfg, &t, (fleet, issue), "unreachable", &why, false)?;
         }

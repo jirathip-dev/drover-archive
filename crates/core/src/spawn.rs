@@ -1480,7 +1480,7 @@ fn start(
             [clone_build(r, &dirs, &f.local_path(), &p.worktree), warm]
         });
         let res = (|| -> Result<bool> {
-            let kicked = bt.kick_acp(r, &pane, &brief_text);
+            let kicked = bt.kick_acp(r, &pane, (&brief_text, &[]), at_ms);
             let mut d = lane_data(&p, &pane, &runs_on(&p, &agent.id, placed.as_ref()));
             d.put("runtime", json!("shed-acp"))
                 .put("at_ms", json!(at_ms))
@@ -1488,10 +1488,8 @@ fn start(
                 .put("guard", json!(guard.word()))
                 .put("version", json!(agent.installed.as_ref().map(|i| &i.version)))
                 .put("keys", json!(agent.keys));
-            let confirmed = kicked.as_ref().is_ok_and(|c| *c);
-            d.put("confirmed", json!(confirmed))
-                .put("error", json!(kicked.as_ref().err().map(|e| format!("{e:#}"))))
-                .put("by", json!(o.by));
+            let (confirmed, phase) = crate::shed::Started::record(&kicked, &mut d);
+            d.put("by", json!(o.by));
             d.put("update", json!(o.update)).put("handover", json!(note));
             if let Some(pl) = &placed {
                 d.put("host", json!(pl.name))
@@ -1521,6 +1519,7 @@ fn start(
             crate::link::look_at(ctx, cfg, r, placed.as_ref().and_then(|pl| pl.machine.as_deref())).ok();
             kicked?;
             pj.put("pane", json!(pane)).put("confirmed", json!(confirmed));
+            pj.put("phase", json!(phase));
             print_plan(out, &pj, o.json, placed.as_ref())?;
             Ok(confirmed)
         })();
@@ -1951,7 +1950,11 @@ fn print_plan(out: &mut dyn Write, pj: &Value, as_json: bool, placed: Option<&cr
             writeln!(out, "{h}")?;
         }
         if pj.get("confirmed") == Some(&json!(false)) {
-            writeln!(out, "WARNING: prompt not confirmed landed; check the pane")?;
+            let phase = pj["phase"].as_str().unwrap_or("none");
+            writeln!(
+                out,
+                "WARNING: prompt not confirmed: shed's last start phase was `{phase}`, no `prompted`"
+            )?;
         }
     }
     Ok(())

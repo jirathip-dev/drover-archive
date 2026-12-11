@@ -376,6 +376,13 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    #[command(about = "#2378: spend per account and per agent per day, from shed's daily cost rollups on each host")]
+    Spend {
+        #[arg(long, default_value_t = 7, help = "The days to show, today included")]
+        days: u64,
+        #[arg(long, help = "Machine-readable output")]
+        json: bool,
+    },
     #[command(about = "#1492: a CI job's command in a heavy slot once the host passes spawn admission")]
     Hold {
         #[arg(long, help = "Minutes to wait, then exit 75 with the reason")]
@@ -1392,6 +1399,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
             writeln!(out, "{line}")?;
             return Ok(code);
         }
+        Cmd::Spend { days, json } => crate::spend::show(ctx, &Config::load(&ctx.config)?, r, (days, json), out)?,
         Cmd::Top { json } => {
             let t = crate::top::top(ctx, &Config::load(&ctx.config)?, r)?;
             if json {
@@ -1683,8 +1691,6 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                         let load =
                             |p: &PathBuf| Ok((name(p), std::fs::read(p).with_context(|| p.display().to_string())?));
                         let files = file.iter().map(load).collect::<Result<Vec<_>>>()?;
-                        crate::orchestrator::find(&working(&ctx.state)?, &id)?;
-                        let files = crate::orchestrator::upload(ctx, &cfg, &id, &files)?;
                         let agent = crate::orchestrator::say(ctx, &cfg, r, (&id, &text, &files), (&by, false))?;
                         writeln!(out, "{id}: -> {agent}")?;
                     }

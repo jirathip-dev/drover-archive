@@ -5,7 +5,7 @@ use crate::api::{
     Answered, ChatRepo, ChatTab, Chip, FileRef, Handoff, Link, Msg, QueuedMsg, RunCard, ThreadPage, ThreadRow,
     ThreadView,
 };
-use crate::conductor::{self, of};
+use crate::conductor::{self, of, Line};
 use crate::config::Config;
 use crate::events::{ask_event, closed, Event};
 use crate::runner::Runner;
@@ -520,12 +520,7 @@ pub fn file(ctx: &Ctx, events: &[Event], id: &str, name: &str, demo: bool) -> Op
     conductor::inside(ctx, &Config::kept(ctx).ok()?, id, p)
 }
 
-pub fn post(
-    ctx: &Ctx,
-    r: &dyn Runner,
-    f: &BTreeMap<String, String>,
-    later: &mut Vec<(Event, String)>,
-) -> Result<String> {
+pub fn post(ctx: &Ctx, r: &dyn Runner, f: &BTreeMap<String, String>, later: &mut Vec<(Event, Line)>) -> Result<String> {
     let cfg = Config::kept(ctx)?;
     let events = crate::events::working(&ctx.state)?;
     let g = |k: &str| f.get(k).map_or("", String::as_str);
@@ -566,7 +561,7 @@ pub fn post(
                 conductor::find(&events, id)?;
                 id.to_string()
             };
-            let mut files = conductor::upload(ctx, &cfg, &id, &files)?;
+            let mut kept = vec![];
             let q = g("q").parse::<u64>().ok();
             let old = q
                 .and_then(|q| queued(&events, &id).remove(&q))
@@ -574,6 +569,7 @@ pub fn post(
             let mut text = text.to_string();
             if g("op") == "queue" {
                 conductor::text_ok(&text)?;
+                let files = conductor::upload(r, &events, &id, &files)?;
                 let mut d = fields([
                     ("thread", id.as_str().into()),
                     ("text", text.into()),
@@ -594,12 +590,17 @@ pub fn post(
                 if q.is_some() {
                     let o = old?;
                     text = o.str("text").unwrap_or_default().into();
-                    files = qfiles(o);
+                    kept = qfiles(o);
                     unqueue(ctx, o, "sent")?;
                 }
                 stop(r, &events, &id);
             }
-            later.push(conductor::post(ctx, &cfg, (&id, &text, &files), ("owner", false))?);
+            later.push(conductor::post_with(
+                ctx,
+                &cfg,
+                (&id, &text, &files, &kept),
+                ("owner", false),
+            )?);
             Ok(if new { format!("{id} started") } else { "sent".into() })
         }
         "unqueue" => {
@@ -627,7 +628,7 @@ pub fn post(
         "retry" => {
             let e = of(&events, id).find(|e| e.seq.to_string() == g("n"));
             let line = e.and_then(|e| e.str("line")).context("nothing to retry")?;
-            later.push((conductor::find(&events, id)?.clone(), line.into()));
+            later.push((conductor::find(&events, id)?.clone(), Line::from(line)));
             Ok("retrying".into())
         }
         "secret" => crate::secret::settle(ctx, &cfg, r, (id, g("name")), (g("act") == "save").then(|| g("value"))),
@@ -658,7 +659,7 @@ fn stop(r: &dyn Runner, events: &[Event], id: &str) {
     }
 }
 
-pub fn flush(ctx: &Ctx, agents: &[Session]) -> Vec<(Event, String)> {
+pub fn flush(ctx: &Ctx, agents: &[Session]) -> Vec<(Event, Line)> {
     let (Ok(cfg), Ok(events)) = (Config::kept(ctx), crate::events::working(&ctx.state)) else {
         return vec![];
     };
@@ -672,10 +673,10 @@ pub fn flush(ctx: &Ctx, agents: &[Session]) -> Vec<(Event, String)> {
             let files = qfiles(e);
             let sent = unqueue(ctx, e, "sent");
             let p = sent.and_then(|()| {
-                conductor::post(
+                conductor::post_with(
                     ctx,
                     &cfg,
-                    (id, e.str("text").unwrap_or_default(), &files),
+                    (id, e.str("text").unwrap_or_default(), &[], &files),
                     ("owner", false),
                 )
             });
@@ -685,7 +686,7 @@ pub fn flush(ctx: &Ctx, agents: &[Session]) -> Vec<(Event, String)> {
     out
 }
 
-pub fn deliver(ctx: &Ctx, r: &dyn Runner, (t, line): &(Event, String)) {
+pub fn deliver(ctx: &Ctx, r: &dyn Runner, (t, line): &(Event, Line)) {
     let Ok(cfg) = Config::kept(ctx) else { return };
     if let Err(e) = conductor::deliver(ctx, &cfg, r, t, line) {
         let text = format!("✗ not delivered: {e:#}");
@@ -693,7 +694,7 @@ pub fn deliver(ctx: &Ctx, r: &dyn Runner, (t, line): &(Event, String)) {
             ("thread", wire(&t.str("thread"))),
             ("from", "system".into()),
             ("text", text.into()),
-            ("line", line.as_str().into()),
+            ("line", line.text.as_str().into()),
         ]);
         drop(crate::events::emit(
             &ctx.state,

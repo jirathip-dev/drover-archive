@@ -1,0 +1,1 @@
+- ATTACHMENT: thread say / card send (#2153): shed refused a file the message carries (over its upload cap, the session gone), named with shed's reason; nothing is logged or typed (a board message gets a `✗ not delivered` row): send a smaller file, or wake the thread again

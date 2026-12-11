@@ -58,16 +58,17 @@ pub fn send_to_desk(
             format!("no orchestrator role configured for {} or all", payload.fleet),
         );
     };
-    let files = if payload.images.is_empty() {
-        vec![]
-    } else {
-        orchestrator::upload(ctx, cfg, &t, &payload.images)?
-    };
     let message = match note.map(str::trim).filter(|n| !n.is_empty()) {
         Some(n) => format!("{n}\n\n{}", payload.text),
         None => payload.text,
     };
-    orchestrator::say_card(ctx, cfg, r, (&t, &message, &files), (&payload.canonical_id, via))?;
+    orchestrator::say_card(
+        ctx,
+        cfg,
+        r,
+        (&t, &message, &payload.images),
+        (&payload.canonical_id, via),
+    )?;
     let d = json!({
         "card": payload.canonical_id,
         "thread": t,

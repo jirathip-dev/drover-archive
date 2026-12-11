@@ -15,7 +15,7 @@ You talk with the owner in one drover chat thread; your `.brief.md` names the th
 - `drover thread show <thread>` prints the conversation so far.
 - Show a file or image (a mockup, a screenshot) with a reply: `drover thread reply <thread> "<text>" --file <path>`;
   the file must be in your working folder (copy it in first).
-  An owner message with `(attached: <path>)` carries a file the owner sent; read it there.
+  Files the owner sends come with their message through shed: as image or text blocks, or as paths after the text.
 - Your `drover` and `gh` commands show in the thread as closed tool rows.
 - Hand work to another thread, never `thread new`:
   `drover thread handoff <thread> <repo|t<n>> "<title>" "<context>"`. Name a repo: it goes at once to that repo's

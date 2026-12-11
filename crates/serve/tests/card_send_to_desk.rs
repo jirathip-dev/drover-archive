@@ -242,12 +242,9 @@ fn tapping_send_to_desk_starts_desk_uploads_images_marks_sent_refuses_duplicate_
     );
     let files = m.val("files").as_array().expect("attached verify screenshot");
     assert_eq!(files.len(), 1, "{files:?}");
-    let uploaded = std::path::Path::new(files[0]["path"].as_str().unwrap());
-    assert_eq!(
-        std::fs::read(uploaded).unwrap(),
-        PNG,
-        "real PNG uploaded to desk thread"
-    );
+    assert!(files[0]["path"].is_null(), "drover keeps no copy: {files:?}");
+    let uploads: Vec<Vec<u8>> = sh.lock().uploads.values().cloned().collect();
+    assert_eq!(uploads, [PNG.to_vec()], "real PNG uploaded to the desk through shed");
     assert!(!kinds(&c, "orchestrator-start").is_empty(), "desk orchestrator woken");
     let sent_ev = kinds(&c, "card-sent-to-desk");
     assert_eq!(sent_ev.len(), 1);
@@ -306,7 +303,11 @@ fn tapping_send_to_desk_starts_desk_uploads_images_marks_sent_refuses_duplicate_
     assert!(q7_msg.str("text").unwrap().contains("Approve the new card layout?"));
     let q7_files = q7_msg.val("files").as_array().expect("design png attached");
     assert_eq!(q7_files.len(), 1);
-    assert_eq!(std::fs::read(q7_files[0]["path"].as_str().unwrap()).unwrap(), PNG);
+    assert!(q7_files[0]["path"].is_null(), "drover keeps no copy: {q7_files:?}");
+    assert!(
+        sh.lock().uploads.len() >= 2,
+        "the design png went through shed's upload too"
+    );
 }
 
 #[test]

@@ -315,7 +315,10 @@ pub fn archive(ctx: &Ctx, cfg: &Config, r: &dyn Runner, id: &str, on: bool) -> R
     )
 }
 
-pub fn files_ok(files: &[(String, Vec<u8>)]) -> Result<()> {
+/// An owner's file: its name and bytes.
+pub type File = (String, Vec<u8>);
+
+pub fn files_ok(files: &[File]) -> Result<()> {
     if files.len() > 10 {
         return refused("BAD_VALUE", "at most 10 files a message");
     }
@@ -328,24 +331,57 @@ pub fn files_ok(files: &[(String, Vec<u8>)]) -> Result<()> {
     Ok(())
 }
 
-/// A message's files (name, bytes) into thread `id`'s `uploads/`, as the thread logs them: at most 10, each named and at most 10 MB (checked before any is written); a name repeated in the message gets its place in front.
-pub fn upload(ctx: &Ctx, cfg: &Config, id: &str, files: &[(String, Vec<u8>)]) -> Result<Vec<Value>> {
+/// A line for a thread's orchestrator and the files it carries: each sent through shed's `upload` to its session, then named by handle with the line.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Line {
+    pub text: String,
+    pub files: Vec<File>,
+    pub handles: Vec<String>,
+}
+
+impl From<&str> for Line {
+    fn from(text: &str) -> Self {
+        Self {
+            text: text.into(),
+            ..Self::default()
+        }
+    }
+}
+
+/// The files a message carries as the thread lists them: each name and size.
+pub fn listed(files: &[File]) -> Vec<Value> {
+    files
+        .iter()
+        .map(|(name, b)| json!({"name": name, "size": b.len()}))
+        .collect()
+}
+
+/// `files` uploaded now to thread `id`'s running orchestrator, for a queued message: as the thread lists them, with each one's shed handle.
+pub fn upload(r: &dyn Runner, events: &[Event], id: &str, files: &[File]) -> Result<Vec<Value>> {
     files_ok(files)?;
-    let dir = dir(ctx, cfg, id).join("uploads");
-    std::fs::create_dir_all(&dir)?;
-    let mut seen = std::collections::BTreeSet::new();
-    let mut out = vec![];
-    for (i, (name, bytes)) in files.iter().enumerate() {
-        let name = if seen.insert(name) {
-            name.clone()
-        } else {
-            format!("{}-{name}", i + 1)
-        };
-        let path = dir.join(format!("{}-{name}", ctx.now));
-        std::fs::write(&path, bytes)?;
-        out.push(json!({"name": name, "path": path, "size": bytes.len()}));
+    let last = of(events, id).rfind(|e| e.kind.starts_with("orchestrator-"));
+    let agent = last.and_then(|s| s.str("agent")).unwrap_or_default();
+    let line = Line {
+        files: files.to_vec(),
+        ..Line::default()
+    };
+    let handles = uploaded(r, agent, &line)?;
+    let mut out = listed(files);
+    for (f, h) in out.iter_mut().zip(handles) {
+        f.put("handle", json!(h));
     }
     Ok(out)
+}
+
+fn uploaded(r: &dyn Runner, agent: &str, line: &Line) -> Result<Vec<String>> {
+    let mut handles = line.handles.clone();
+    for (name, bytes) in &line.files {
+        match crate::shed::upload(r, agent, name, bytes) {
+            Ok(h) => handles.push(h),
+            Err(e) => return refused("ATTACHMENT", format!("shed refused {name}: {e:#}")),
+        }
+    }
+    Ok(handles)
 }
 
 /// `thread handoff`: to thread `to`, or to repo `to`'s (or `all`'s) desk thread, at once, linked; wakes its orchestrator as `from`.
@@ -565,33 +601,56 @@ pub fn say(
     ctx: &Ctx,
     cfg: &Config,
     r: &dyn Runner,
-    (id, text, files): (&str, &str, &[Value]),
+    (id, text, files): (&str, &str, &[File]),
     (from, raw): (&str, bool),
 ) -> Result<String> {
-    let job = post(ctx, cfg, (id, text, files), (from, raw))?;
-    deliver_or_defer(ctx, cfg, r, id, job)
+    if files.is_empty() || LATER.with_borrow(Option::is_some) {
+        let job = post(ctx, cfg, (id, text, files), (from, raw))?;
+        return deliver_or_defer(ctx, cfg, r, id, job);
+    }
+    files_ok(files)?;
+    text_ok(text)?;
+    let t = find(&working(&ctx.state)?, id)?.clone();
+    let line = Line {
+        text: if raw { text.into() } else { owner_line(id, from, text) },
+        files: files.to_vec(),
+        handles: vec![],
+    };
+    let agent = deliver(ctx, cfg, r, &t, &line)?;
+    log(ctx, cfg, &t, from, (text, &listed(files)))?;
+    Ok(agent)
 }
 
 pub(crate) fn say_card(
     ctx: &Ctx,
     cfg: &Config,
     r: &dyn Runner,
-    (id, text, files): (&str, &str, &[Value]),
+    (id, text, files): (&str, &str, &[File]),
     (card, via): (&str, &str),
 ) -> Result<String> {
     text_ok(text)?;
+    files_ok(files)?;
     let t = find(&working(&ctx.state)?, id)?.clone();
     let mut d =
         json!({"thread": t.str("thread"), "from": "owner", "by": "owner", "via": via, "card": card, "text": text});
     if !files.is_empty() {
-        d.put("files", json!(files));
+        d.put("files", json!(listed(files)));
     }
+    let line = Line {
+        text: owner_line(id, "owner", text),
+        files: files.to_vec(),
+        handles: vec![],
+    };
+    if files.is_empty() || LATER.with_borrow(Option::is_some) {
+        emit(&ctx.state, cfg, Event::new(ctx.now, &t.fleet, None, "thread-msg", d))?;
+        return deliver_or_defer(ctx, cfg, r, id, (t, line));
+    }
+    let agent = deliver(ctx, cfg, r, &t, &line)?;
     emit(&ctx.state, cfg, Event::new(ctx.now, &t.fleet, None, "thread-msg", d))?;
-    let line = owner_line(id, "owner", text, files);
-    deliver_or_defer(ctx, cfg, r, id, (t, line))
+    Ok(agent)
 }
 
-fn deliver_or_defer(ctx: &Ctx, cfg: &Config, r: &dyn Runner, id: &str, job: (Event, String)) -> Result<String> {
+fn deliver_or_defer(ctx: &Ctx, cfg: &Config, r: &dyn Runner, id: &str, job: (Event, Line)) -> Result<String> {
     let Some((t, line)) = LATER.with_borrow_mut(|l| match l {
         Some(l) => {
             l.push(job);
@@ -605,11 +664,11 @@ fn deliver_or_defer(ctx: &Ctx, cfg: &Config, r: &dyn Runner, id: &str, job: (Eve
 }
 
 thread_local! {
-    static LATER: std::cell::RefCell<Option<Vec<(Event, String)>>> = const { std::cell::RefCell::new(None) };
+    static LATER: std::cell::RefCell<Option<Vec<(Event, Line)>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// `f` with every `say` in it logging only (a board request never waits on a conductor start); the deliveries it left, for the caller to type in once its reply is out.
-pub fn deferred<T>(f: impl FnOnce() -> T) -> (T, Vec<(Event, String)>) {
+pub fn deferred<T>(f: impl FnOnce() -> T) -> (T, Vec<(Event, Line)>) {
     LATER.set(Some(vec![]));
     let out = f();
     (out, LATER.take().unwrap_or_default())
@@ -619,28 +678,41 @@ pub fn deferred<T>(f: impl FnOnce() -> T) -> (T, Vec<(Event, String)>) {
 pub fn post(
     ctx: &Ctx,
     cfg: &Config,
-    (id, text, files): (&str, &str, &[Value]),
+    (id, text, files): (&str, &str, &[File]),
     (from, raw): (&str, bool),
-) -> Result<(Event, String)> {
+) -> Result<(Event, Line)> {
+    post_with(ctx, cfg, (id, text, files, &[]), (from, raw))
+}
+
+/// `post` of a message whose files are already in shed (`upload`): `queued`, each as the thread lists it with its handle.
+pub fn post_with(
+    ctx: &Ctx,
+    cfg: &Config,
+    (id, text, files, queued): (&str, &str, &[File], &[Value]),
+    (from, raw): (&str, bool),
+) -> Result<(Event, Line)> {
     text_ok(text)?;
+    files_ok(files)?;
     let t = find(&working(&ctx.state)?, id)?.clone();
-    log(ctx, cfg, &t, from, (text, files))?;
-    let line = if raw {
-        text.into()
-    } else {
-        owner_line(id, from, text, files)
+    let shown = [listed(files), queued.to_vec()].concat();
+    log(ctx, cfg, &t, from, (text, &shown))?;
+    let line = Line {
+        text: if raw { text.into() } else { owner_line(id, from, text) },
+        files: files.to_vec(),
+        handles: queued
+            .iter()
+            .filter_map(|f| f["handle"].as_str().map(String::from))
+            .collect(),
     };
     Ok((t, line))
 }
 
-fn owner_line(id: &str, from: &str, text: &str, files: &[Value]) -> String {
-    let path = |f: &Value| format!(" (attached: {})", f["path"].as_str().unwrap_or_default());
-    let paths: String = files.iter().map(path).collect();
-    format!("[{id}] {from}: {text}{paths}")
+fn owner_line(id: &str, from: &str, text: &str) -> String {
+    format!("[{id}] {from}: {text}")
 }
 
 /// `say`'s second half: type `line` into thread `t`'s orchestrator, starting or resuming it first.
-pub fn deliver(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, line: &str) -> Result<String> {
+pub fn deliver(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, line: &Line) -> Result<String> {
     let id = t.str("thread").unwrap_or_default();
     let events = working(&ctx.state)?;
     let (fleet, role) = thread_role(cfg, &events, t)?;
@@ -674,7 +746,7 @@ pub fn deliver(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, line: &str) -
 
 const START_SECS: u64 = 120;
 
-fn once(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, line: &str) -> Result<String> {
+fn once(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, line: &Line) -> Result<String> {
     let id = t.str("thread").unwrap_or_default();
     let events = working(&ctx.state)?;
     let last = of(&events, id).rfind(|e| e.kind.starts_with("orchestrator-"));
@@ -723,7 +795,8 @@ fn once(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, line: &str) -> Resul
         return start(ctx, cfg, r, (t, None), &working(&ctx.state)?, line);
     };
     let agent = s.str("agent").unwrap_or_default();
-    crate::shed::prompt(r, agent, line)?;
+    let files = uploaded(r, agent, line)?;
+    crate::shed::prompt_with(r, agent, &line.text, &files)?;
     held(ctx, cfg, r, t, &events, agents.first())?;
     Ok(agent.into())
 }
@@ -1045,7 +1118,7 @@ fn start(
     r: &dyn Runner,
     (t, replaced): (&Event, Option<&str>),
     events: &[Event],
-    line: &str,
+    line: &Line,
 ) -> Result<String> {
     let id = t.str("thread").unwrap_or_default();
     let (fleet, base) = thread_role(cfg, events, t)?;
@@ -1142,12 +1215,15 @@ fn start(
         acp: Some(aid),
         ..shed
     });
+    let at_ms = crate::clock::now_ms();
     b.start(ctx, r, &agent, &labels, &dir.to_string_lossy(), &acp)?;
     let kick = format!("The thread so far is in {}, the last message new.", thread.display());
-    let kicked = b.kick_acp(r, &agent, &format!("{}\n\n{kick}\n\n{line}", text.trim_end()))?;
+    let files = uploaded(r, &agent, line)?;
+    let text = format!("{}\n\n{kick}\n\n{}", text.trim_end(), line.text);
+    let kicked = b.kick_acp(r, &agent, (&text, &files), at_ms)?;
     let mut d = json!({"thread": id, "agent": agent, "pane": agent, "runtime": "shed-acp", "harness": p.harness,
         "model": p.model, "effort": p.effort, "resumed": false,
-        "confirmed": kicked, "account": p.account.as_ref().map(crate::config::Account::word)});
+        "confirmed": kicked.prompted(), "phase": kicked.word(), "first_token_ms": kicked.first_token, "account": p.account.as_ref().map(crate::config::Account::word)});
     if let Some(was) = replaced {
         d.put("replaced", json!(was));
     }
@@ -1367,7 +1443,7 @@ pub fn sleep_idle(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], age
             continue;
         };
         let a = a.as_ref();
-        let ls = all.get_or_init(|| crate::accounts::ls(cfg, r));
+        let ls = all.get_or_init(|| crate::accounts::ls(ctx, cfg, r));
         if let (Some(a), Some((h, acct)), Some(ls)) = (a, account(s), ls.as_deref()) {
             let seen = crate::accounts::saw(ctx, cfg, ls, events, &h, a)?.is_some();
             let events = working(&ctx.state)?;
@@ -1572,7 +1648,7 @@ pub fn silence(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], agents
         let Some((harness, acct)) = account(h) else {
             return false;
         };
-        let all = all.get_or_init(|| crate::accounts::ls(cfg, r));
+        let all = all.get_or_init(|| crate::accounts::ls(ctx, cfg, r));
         all.as_deref()
             .is_some_and(|all| crate::accounts::pick(all, events, &harness, &acct).is_ok())
     };
@@ -1589,13 +1665,13 @@ pub fn silence(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], agents
             let files = kept
                 .and_then(|m| m.val("files").as_array().cloned())
                 .unwrap_or_default();
-            let line = kept.map_or(crate::limit::CONTINUE.into(), |m| {
-                owner_line(
-                    id,
-                    m.str("from").unwrap_or_default(),
-                    m.str("text").unwrap_or_default(),
-                    &files,
-                )
+            let line = kept.map_or(Line::from(crate::limit::CONTINUE), |m| Line {
+                text: owner_line(id, m.str("from").unwrap_or_default(), m.str("text").unwrap_or_default()),
+                files: vec![],
+                handles: files
+                    .iter()
+                    .filter_map(|f| f["handle"].as_str().map(String::from))
+                    .collect(),
             });
             let sent = deliver(ctx, cfg, r, t, &line).is_ok();
             if sent && kept.is_some() {

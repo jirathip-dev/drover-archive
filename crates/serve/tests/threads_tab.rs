@@ -353,8 +353,8 @@ fn parity_34_each_composer_op_reaches_its_thread_op_and_the_screen_shows_it() {
         .map(|i| i["src"].as_str().unwrap())
         .collect();
     assert_eq!(imgs, ["/thread/t3/a.png", "/thread/t3/b.png"], "{mine}");
-    let (status, png) = req(&s, "GET", imgs[1], "", "");
-    assert_eq!((status, png.as_str()), (200, "png2"));
+    s.deliver();
+    assert_eq!(r.1.lock().uploads["2-b.png"], b"png2", "sent through shed's upload");
 
     assert_eq!(
         post("thread-queue", json!({"thread": "t3", "text": "after this"})),
@@ -924,11 +924,18 @@ fn a_composer_send_with_a_photo_over_32_kb_reaches_the_say_op_over_the_socket_an
         ),
     );
     assert!(res.starts_with("HTTP/1.1 200"), "{res}");
-    let got = http(
-        addr,
-        &format!("GET /thread/t2/shot.png HTTP/1.1\r\nHost: {addr}\r\n{ck}Connection: close\r\n\r\n"),
+    let msg = read(&c.state)
+        .unwrap()
+        .iter()
+        .rfind(|e| e.kind == "thread-msg")
+        .unwrap()
+        .data
+        .clone();
+    assert_eq!(
+        msg["files"],
+        json!([{"name": "shot.png", "size": 60_000}]),
+        "the whole photo: {msg:?}"
     );
-    assert_eq!(got.split_once("\r\n\r\n").unwrap().1.len(), 60_000, "{}", &got[..200]);
 
     let mut s = std::net::TcpStream::connect(addr.as_str()).unwrap();
     let head = format!(

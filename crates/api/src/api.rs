@@ -1117,6 +1117,28 @@ pub struct LessonRun {
     pub state: String,
 }
 
+/// API v1's `GET spend?days=N` (#2378): shed's daily cost rollups per account and per agent from `from` to `to`, an agent's lanes beside it; each host's row count, or why its shed has none.
+pub struct Spend {
+    pub from: String,
+    pub to: String,
+    pub hosts: Vec<SpendHost>,
+    pub accounts: Vec<SpendRow>,
+    pub agents: Vec<SpendRow>,
+}
+
+pub struct SpendHost {
+    pub host: String,
+    pub rows: u64,
+    pub error: Option<String>,
+}
+
+pub struct SpendRow {
+    pub day: String,
+    pub name: String,
+    pub cost: String,
+    pub lanes: Vec<String>,
+}
+
 /// `lessons/<fleet>/digest?days=N`: `drover lesson digest`'s text.
 pub struct Digest {
     pub fleet: String,

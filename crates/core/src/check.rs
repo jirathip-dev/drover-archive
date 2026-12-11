@@ -129,20 +129,17 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
             }
         }
     }
-    for e in crate::accounts::alerts(cfg, r, &events, ctx.now) {
+    for e in crate::accounts::alerts(ctx, cfg, r, &events) {
         fire_event(ctx, cfg, out, &events, e)?;
     }
     let (stall, remote) = (cfg.limits.stall_minutes * 60, crate::hosts::survey(ctx, cfg, r, false));
     crate::session::stamp::observe(ctx, cfg, r, &sessions)?;
     let events = working(&ctx.state)?;
-    for (name, a) in &remote {
-        if cfg.hosts.get(name).is_none_or(|h| h.machine.is_none()) {
-            continue;
-        }
+    for (name, off) in crate::changes::offline(ctx, cfg, &remote) {
         let was = |e: &&Event| e.str("host") == Some(name) && matches!(e.kind.as_str(), "host-offline" | "host-online");
         let last = events.iter().rev().find(was);
-        if a.is_none() != last.is_some_and(|e| e.kind == "host-offline") {
-            let kind = if a.is_none() { "host-offline" } else { "host-online" };
+        if off != last.is_some_and(|e| e.kind == "host-offline") {
+            let kind = if off { "host-offline" } else { "host-online" };
             let lanes = crate::hosts::lanes_on(cfg, &events, name);
             let why = format!("{name} {}; lanes: {}", &kind[5..], lanes.join(", "));
             let d = json!({"key": last.map_or(0, |e| e.ts), "host": name, "reason": why});

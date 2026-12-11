@@ -89,7 +89,7 @@ fn disk(ctx: &Ctx, cfg: &Config) -> Value {
 }
 
 fn logins(ctx: &Ctx, cfg: &Config, r: &dyn crate::runner::Runner, ev: &[crate::events::Event]) -> Option<Value> {
-    let all = crate::accounts::ls(cfg, r)?;
+    let all = crate::accounts::ls(ctx, cfg, r)?;
     let open = crate::accounts::allowed(ev, ctx.now);
     let rows: Vec<Value> = (all.iter().filter(|x| x.name != "default"))
         .filter_map(|x| {
@@ -111,6 +111,37 @@ fn logins(ctx: &Ctx, cfg: &Config, r: &dyn crate::runner::Runner, ev: &[crate::e
         json!({"type": "section", "id": "logins-sec", "header": "logins", "footer": "Usage as shed last read it. Over the reserve, new lanes on a login wait.",
             "blocks": [{"type": "list", "id": "logins-list", "rows": rows}]})
     })
+}
+
+fn spend(ctx: &Ctx, cfg: &Config, r: &dyn crate::runner::Runner) -> Value {
+    let s = crate::spend::read(ctx, cfg, r, (7, false));
+    let row = |kind: &str, x: &crate::spend::Row| {
+        let mut row = json!({"type": "row", "id": format!("spend-{kind}-{}-{}", x.day, x.name), "title": x.name,
+            "subtitle": {"text": x.day}, "value": x.cost});
+        if !x.lanes.is_empty() {
+            row.put(
+                "subtitle",
+                json!({"text": format!("{} · {}", x.day, x.lanes.join(", "))}),
+            );
+        }
+        row
+    };
+    let gone = (s.hosts.iter()).filter_map(|h| {
+        let e = h.error.as_ref()?;
+        Some(
+            json!({"type": "row", "id": format!("spend-host-{}", h.host), "title": h.host,
+            "subtitle": {"text": e, "tone": "warn"}, "value": "no rollups"}),
+        )
+    });
+    let rows: Vec<Value> = (s.accounts.iter().map(|x| row("account", x)))
+        .chain(s.agents.iter().map(|x| row("agent", x)))
+        .chain(gone)
+        .collect();
+    let none = json!({"type": "row", "id": "spend-none", "title": "No spend in shed's rollups for these days."});
+    let rows = if rows.is_empty() { vec![none] } else { rows };
+    json!({"type": "section", "id": "spend-sec", "header": format!("spend {} to {}", s.from, s.to),
+        "footer": "Per account, then per agent, as shed's daily rollups give it.",
+        "blocks": [{"type": "list", "id": "spend-list", "rows": rows}]})
 }
 
 impl Server<'_> {
@@ -153,6 +184,7 @@ impl Server<'_> {
         ];
         let blocks = (load.into_iter().chain(blocks))
             .chain(logins(ctx, &cfg, &self.r, &ev))
+            .chain(std::iter::once(spend(ctx, &cfg, &self.r)))
             .collect::<Vec<_>>();
         Some(json!({"type": "sheet", "id": "hosts", "title": "Load", "cancel": "Close", "blocks": blocks}))
     }

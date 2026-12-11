@@ -71,7 +71,7 @@
         "act": "idle",
         "coat": "",
         "data": {
-          "device": "iPhone 5d30"
+          "device": "iPhone 6da2"
         },
         "fleet": "drover",
         "glyph": "·",
@@ -139,9 +139,11 @@
           "agent": "orchestrator-t1",
           "confirmed": true,
           "effort": null,
+          "first_token_ms": 1797026453008,
           "harness": "claude",
           "model": "opus",
           "pane": "orchestrator-t1",
+          "phase": "first_token",
           "resumed": false,
           "runtime": "shed-acp",
           "thread": "t1"
@@ -168,7 +170,7 @@
           "machine": null,
           "name": "claude/work",
           "pane": "login-claude-work",
-          "via": "web iPhone 5d30"
+          "via": "web iPhone 6da2"
         },
         "fleet": "",
         "glyph": "·",

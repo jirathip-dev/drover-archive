@@ -211,24 +211,22 @@ fn an_attached_image_reaches_the_conductor_and_its_reply_file_shows_inline() {
     let png: Vec<u8> = (0..40_000u32).map(|i| u8::try_from(i % 251).unwrap()).collect();
     let say = json!({"thread": "t1", "text": "see this", "name": "IMG_1.PNG", "data": B64.encode(&png)});
     assert_eq!(act(&s, "say", &say, &cookie, T).0, 200);
-    let saved = c
-        .state
-        .with_file_name("orchestrator")
-        .join("t1/uploads")
-        .join(format!("{T}-IMG_1.PNG"));
-    assert_eq!(std::fs::read(&saved).unwrap(), png, "in the conductor's folder");
     assert!(
-        until(|| typed(&b, &format!("[t1] owner: see this (attached: {})", saved.display()))),
-        "the conductor gets its path: {:?}",
-        f.calls.borrow()
+        until(|| typed(&b, "[t1] owner: see this")),
+        "the line, no path: {:?}",
+        b.sent("orchestrator-t1")
     );
-    let got = s.respond(
-        &format!("GET /thread/t1/IMG%5F1%2EPNG HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"),
-        T,
+    let send = b
+        .all("send")
+        .into_iter()
+        .rfind(|p| p["name"] == "orchestrator-t1")
+        .unwrap();
+    assert_eq!(send["attachments"], json!(["1-IMG_1.PNG"]), "{send}");
+    assert_eq!(b.lock().uploads["1-IMG_1.PNG"], png, "in shed, through its upload");
+    assert!(
+        !c.state.with_file_name("orchestrator").join("t1/uploads").exists(),
+        "drover keeps no copy"
     );
-    let at = got.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
-    assert!(String::from_utf8_lossy(&got[..at]).contains("Content-Type: image/png"));
-    assert_eq!(&got[at..], &png[..]);
 
     let folder = c.state.with_file_name("orchestrator").join("t1");
     let mock = folder.join("mockup-390.png");
@@ -394,15 +392,13 @@ fn a_large_attachment_arrives_whole_over_the_socket() {
     let mut res = String::new();
     s.read_to_string(&mut res).unwrap();
     assert!(res.starts_with("HTTP/1.1 200 OK"), "{res}");
-    let up = c.state.with_file_name("orchestrator").join("t1/uploads");
-    let saved = std::fs::read_dir(&up).unwrap().next().unwrap().unwrap().path();
-    assert_eq!(std::fs::read(saved).unwrap(), png);
     let big = || {
         b.sent("orchestrator-t1")
             .iter()
             .any(|t| t.starts_with("[t1] owner: big"))
     };
     assert!(until(big), "{:?}", b.sent("orchestrator-t1"));
+    assert_eq!(b.lock().uploads["1-big.png"], png, "whole in shed");
 }
 
 #[test]
@@ -747,9 +743,10 @@ fn archive_stops_the_conductor_and_folds_the_thread_and_restore_resumes_it() {
         v
     };
     let before = files(&dir);
-    assert!(
-        before.iter().any(|f| f.ends_with(format!("uploads/{T}-a.png"))),
-        "{before:?}"
+    assert_eq!(
+        b.lock().uploads["1-a.png"],
+        b"\x89PNG one",
+        "sent to the new session through shed"
     );
     let starts = |c: &drover::Ctx| {
         let s: Vec<_> = drover::events::read(&c.state)
@@ -890,24 +887,18 @@ fn a_message_with_three_images_delivers_all_three_and_eleven_are_refused() {
     );
     let res = act(&s, "say", &many(11, json!({"thread": "t1", "text": "x"})), &cookie, T);
     assert!(res.1.contains("at most 10 files a message"), "{res:?}");
-    let up = c.state.with_file_name("orchestrator").join("t1/uploads");
-    assert_eq!(
-        std::fs::read_dir(&up).map_or(0, std::iter::Iterator::count),
-        0,
-        "nothing saved"
-    );
+    assert!(b.lock().uploads.is_empty(), "nothing uploaded");
     let res = act(&s, "say", &many(3, json!({"thread": "t1", "text": ""})), &cookie, T + 1);
     assert_eq!(res, (200, "sent".into()));
-    let saved: Vec<_> = (0..3).map(|i| up.join(format!("{}-IMG_{i}.PNG", T + 1))).collect();
-    for (i, p) in saved.iter().enumerate() {
-        assert_eq!(std::fs::read(p).unwrap(), format!("png {i}").as_bytes());
-    }
-    let att: String = saved.iter().map(|p| format!(" (attached: {})", p.display())).collect();
     assert!(
-        until(|| typed(&b, &format!("[t1] owner: IMG_0.PNG, IMG_1.PNG, IMG_2.PNG{att}"))),
+        until(|| typed(&b, "[t1] owner: IMG_0.PNG, IMG_1.PNG, IMG_2.PNG")),
         "{:?}",
         b.sent("orchestrator-t1")
     );
+    let up = b.lock().uploads.clone();
+    for i in 0..3 {
+        assert_eq!(up[&format!("{}-IMG_{i}.PNG", i + 1)], format!("png {i}").as_bytes());
+    }
     let got = files(&chat(&s, &cookie, T + 2), "t1");
     for i in 0..3 {
         assert!(got.contains(&format!("IMG_{i}.PNG")), "{got:?}");
@@ -917,14 +908,15 @@ fn a_message_with_three_images_delivers_all_three_and_eleven_are_refused() {
     let a = a.to_str().unwrap();
     let (code, out) = run(&c, &cli, &["thread", "say", "t1", "two", "--file", a, "--file", a]);
     assert_eq!(code, 0, "{out}");
-    assert!(
-        b.sent("orchestrator-t1")
-            .iter()
-            .any(|l| l.contains("owner: two (attached: ")
-                && l.contains("-a.png) (attached: ")
-                && l.contains("-2-a.png)")),
-        "{:?}",
-        b.sent("orchestrator-t1")
+    let send = b
+        .all("send")
+        .into_iter()
+        .rfind(|p| p["name"] == "orchestrator-t1")
+        .unwrap();
+    assert_eq!(
+        (&send["text"], &send["attachments"]),
+        (&json!("[t1] owner: two"), &json!(["4-a.png", "5-a.png"])),
+        "{send}"
     );
 }
 
@@ -1239,4 +1231,54 @@ fn a_page_message_reaches_the_orchestrator_awake_or_asleep() {
         b.sent("orchestrator-t1")
     );
     assert!(b.has("orchestrator-t1"), "{:?}", b.methods());
+}
+
+#[test]
+fn a_file_over_sheds_cap_is_refused_with_its_reason_and_a_pty_orchestrator_gets_handles_not_paths() {
+    let b = FakeShed::new();
+    let c = acp_setup("chat-cap", &b);
+    assert_eq!(
+        run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Look"]).1,
+        "t1\n"
+    );
+    let f = acp();
+    let cli = b.cli(&f);
+    assert_eq!(
+        run(&c, &cli, &["thread", "say", "t1", "hi"]).0,
+        0,
+        "its conductor is up"
+    );
+    b.set("orchestrator-t1", |t| t["acp"] = Value::Null);
+    let shot = c.state.with_file_name("shot.png");
+    std::fs::write(&shot, b"\x89PNG 8b").unwrap();
+    let shot = shot.to_str().unwrap();
+    b.lock().upload_max = Some(4);
+    let (code, out) = run(&c, &cli, &["thread", "say", "t1", "look", "--file", shot]);
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.contains("REFUSED ATTACHMENT") && out.contains("over the upload cap of 4 bytes"),
+        "{out}"
+    );
+    assert!(!log(&c).contains("\"look\""), "no say logged: {}", log(&c));
+    assert!(!typed(&b, "[t1] owner: look"), "nothing typed");
+    b.lock().upload_max = None;
+    let (code, out) = run(&c, &cli, &["thread", "say", "t1", "look", "--file", shot]);
+    assert_eq!(code, 0, "{out}");
+    let send = b
+        .all("send")
+        .into_iter()
+        .rfind(|p| p["name"] == "orchestrator-t1")
+        .unwrap();
+    assert_eq!(
+        (&send["text"], &send["attachments"]),
+        (&json!("[t1] owner: look"), &json!(["1-shot.png"])),
+        "shed puts the path after the text: {send}"
+    );
+    assert_eq!(b.lock().uploads["1-shot.png"], b"\x89PNG 8b");
+    let msg = drover::events::read(&c.state).unwrap();
+    let msg = msg
+        .iter()
+        .rfind(|e| e.kind == "thread-msg" && e.str("text") == Some("look"))
+        .unwrap();
+    assert_eq!(msg.val("files"), &json!([{"name": "shot.png", "size": 7}]));
 }

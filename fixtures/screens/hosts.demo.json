@@ -69,6 +69,30 @@
       "header": "fleet disk",
       "id": "disk-sec",
       "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "spend-list",
+          "rows": [
+            {
+              "id": "spend-host-local",
+              "subtitle": {
+                "text": "no rollups: NO_SUCH_TERMINAL: shed account.usage ",
+                "tone": "warn"
+              },
+              "title": "local",
+              "type": "row",
+              "value": "no rollups"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "footer": "Per account, then per agent, as shed's daily rollups give it.",
+      "header": "spend 2026-10-25 to 2026-10-31",
+      "id": "spend-sec",
+      "type": "section"
     }
   ],
   "cancel": "Close",

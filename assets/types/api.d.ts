@@ -557,6 +557,15 @@ export type LessonFleet = { fleet: string, lessons: string, last?: LessonRun | n
 export type LessonRun = { issue: number, ts: number, state: string, };
 
 /**
+ * API v1's `GET spend?days=N` (#2378): shed's daily cost rollups per account and per agent from `from` to `to`, an agent's lanes beside it; each host's row count, or why its shed has none.
+ */
+export type Spend = { from: string, to: string, hosts: Array<SpendHost>, accounts: Array<SpendRow>, agents: Array<SpendRow>, };
+
+export type SpendHost = { host: string, rows: number, error?: string | null, };
+
+export type SpendRow = { day: string, name: string, cost: string, lanes: Array<string>, };
+
+/**
  * `lessons/<fleet>/digest?days=N`: `drover lesson digest`'s text.
  */
 export type Digest = { fleet: string, days: number, text: string, };

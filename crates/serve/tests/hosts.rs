@@ -282,7 +282,7 @@ fn a_remote_lane_runs_every_command_on_its_host() {
     assert_eq!(code, 0, "{out} {:?}", r.calls.borrow());
     let calls = r.calls.borrow();
     assert!(bazzite.has(IMPL) && !sh.has(IMPL), "{:?}", sh.methods());
-    for m in ["send", "wait"] {
+    for m in ["send", "read"] {
         assert!(bazzite.called(m, IMPL), "{m}: {:?}", bazzite.methods());
         assert!(!sh.called(m, IMPL), "{m} here: {:?}", sh.methods());
     }

@@ -276,7 +276,7 @@ pub struct Server<'a> {
     writes: AtomicUsize,
     export: Option<bool>,
     snap: Mutex<(Option<u64>, Arc<Snapshot>)>,
-    later: Mutex<Vec<(Ctx, Later)>>,
+    later: Mutex<Vec<(Ctx, Event, crate::conductor::Line)>>,
     chat: Mutex<[(serde_json::Value, serde_json::Value); 2]>,
     timing: Mutex<slo::Timing>,
     phone: Mutex<slo::Timing>,
@@ -292,10 +292,6 @@ fn hung_up(s: &TcpStream) -> bool {
     s.set_read_timeout(Some(Duration::from_millis(1))).is_ok()
         && s.peek(&mut [0; 1])
             .map_or_else(|e| !matches!(e.kind(), WouldBlock | TimedOut), |n| n == 0)
-}
-
-enum Later {
-    Thread(Event, String),
 }
 
 const JSON: &str = "application/json; charset=utf-8";
@@ -714,17 +710,15 @@ impl<'a> Server<'a> {
         self.hub.close();
     }
 
-    pub(crate) fn later(&self, ctx: &Ctx, jobs: impl IntoIterator<Item = (Event, String)>) {
-        lock(&self.later).extend(jobs.into_iter().map(|(e, l)| (ctx.clone(), Later::Thread(e, l))));
+    pub(crate) fn later(&self, ctx: &Ctx, jobs: impl IntoIterator<Item = (Event, crate::conductor::Line)>) {
+        lock(&self.later).extend(jobs.into_iter().map(|(e, l)| (ctx.clone(), e, l)));
     }
 
     /// Run the deliveries the answers sent so far left waiting.
     pub fn deliver(&self) {
         let jobs = std::mem::take(&mut *lock(&self.later));
-        for (c, job) in jobs {
-            match job {
-                Later::Thread(e, l) => chat::deliver(&c, &self.r, &(e, l)),
-            }
+        for (c, e, l) in jobs {
+            chat::deliver(&c, &self.r, &(e, l));
             self.kick.store(true, Relaxed);
         }
     }

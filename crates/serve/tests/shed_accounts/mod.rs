@@ -553,3 +553,39 @@ fn with_every_account_exhausted_the_hold_line_names_the_account_and_its_reset() 
     );
     assert!(!line.contains("on main"), "{line}");
 }
+
+fn now() -> u64 {
+    1_000_000
+}
+
+#[test]
+fn an_account_going_limited_and_back_comes_from_sheds_changes_stream_with_no_poll() {
+    use drover::shed::proto::AccountState::{Limited, Ready};
+    let b = FakeShed::new();
+    let c = acp_ctx("acp-shed-changes", &acp_config(&b.sock, "claude"));
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    let f = Fake::default();
+    b.lock().accounts = vec![json!({"provider": "claude", "name": "work", "state": "ready"})];
+    b.lock().changes = vec![
+        json!({"kind": "account_state", "provider": "claude", "name": "work", "state": "limited"}),
+        json!({"kind": "account_state", "provider": "claude", "name": "work", "state": "ready"}),
+    ];
+    let reads = |m: &str| b.lock().seen.iter().filter(|(x, _)| x == m).count();
+    let work = drover::config::Account::Named("work".into());
+    let mut seen = vec![];
+    drover::changes::follow(&c, &f, &Wire::Socket(b.sock.clone()), now, &mut |_| {
+        let before = reads("account.ls");
+        let state = drover::accounts::ls(&c, &cfg, &f).unwrap()[0].state;
+        let admit = drover::accounts::admit(&c, &cfg, &f, "claude", &work).map_err(|e| format!("{e:#}"));
+        assert_eq!(reads("account.ls"), before, "the stream's state is read, not shed");
+        seen.push((state, admit.err().is_some_and(|e| e.contains("LOGIN_NEEDED"))));
+    })
+    .unwrap();
+    assert_eq!(seen, [(Ready, false), (Limited, true), (Ready, false)]);
+    assert_eq!(reads("changes"), 1);
+    assert_eq!(reads("machine.links"), 1, "read once on subscribe");
+    assert!(drover::changes::known(&c).is_none(), "a dropped stream is not trusted");
+    b.lock().accounts = vec![json!({"provider": "claude", "name": "work", "state": "limited"})];
+    let state = drover::accounts::ls(&c, &cfg, &f).unwrap()[0].state;
+    assert_eq!(state, Limited, "with no live stream: shed read once");
+}

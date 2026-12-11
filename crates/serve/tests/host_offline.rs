@@ -127,6 +127,40 @@ fn its_lanes_show_host_offline_alert_once_and_recover() {
     assert_eq!(kinds(&c, "host-offline").len(), 2);
 }
 
+fn now() -> u64 {
+    NOW
+}
+
+#[test]
+fn a_link_going_down_and_up_on_sheds_changes_stream_is_host_offline_then_online() {
+    let (c, sh) = setup("offline-changes");
+    remote_spawn(&c);
+    sh.lock().links = json!({"bazzite": {"state": "up", "since": 1}});
+    sh.lock().changes = vec![
+        json!({"kind": "link_state", "machine": "bazzite", "state": "down"}),
+        json!({"kind": "link_state", "machine": "bazzite", "state": "up"}),
+    ];
+    let (f, bazzite) = (mini_only(), FakeShed::new());
+    bazzite.lane(IMPL, "working", WT);
+    let up = with_bazzite(&f, &bazzite);
+    let mut seen = vec![];
+    let w = drover::shed::Wire::Socket(sh.sock.clone());
+    drover::changes::follow(&c, &up, &w, now, &mut |_| {
+        assert_eq!(run(&c, &up, &["check"]).0, 0);
+        seen.push((kinds(&c, "host-offline").len(), kinds(&c, "host-online").len()));
+    })
+    .unwrap();
+    assert_eq!(
+        seen,
+        [(0, 0), (1, 0), (1, 1)],
+        "the host answers ssh throughout: the stream drives it"
+    );
+    assert!(kinds(&c, "host-offline")[0]
+        .str("reason")
+        .unwrap()
+        .contains("sendmeter-impl-12"));
+}
+
 #[test]
 fn a_pane_a_supersede_left_on_a_down_host_is_killed_once_it_is_back() {
     let (c, sh) = setup("offline-supersede");

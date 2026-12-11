@@ -126,8 +126,10 @@ and restores the terminal. The lane hook refuses it (`OWNER_ONLY`).
   images inline, any other file as a row. Only a file in the thread's orchestrator folder is taken (anything else is
   refused: copy it in first), and the board serves only those. Files the owner attaches on the board (#405: several, up to 10 a message,
   each at most 10 MB; picked at once or added with `[+]`, waiting above the box as thumbnails with `[×]`) or with
-  `drover thread say <thread> "<text>" --file <path>` (repeatable) are saved in the orchestrator's folder under
-  `uploads/` and each path is typed in with the message (`(attached: <path>)`), so the orchestrator can read them.
+  `drover thread say <thread> "<text>" --file <path>` (repeatable) go to the orchestrator's session through shed's
+  `upload` RPC (#2153), never into drover's own folder: shed sends each with the message as the agent takes it (an ACP
+  image, audio or text block, else a file link; a PTY session gets the paths after the text). The thread lists each
+  file's name and size. A file over shed's cap is refused `ATTACHMENT` with shed's reason: `thread say` logs and types nothing, a board message gets a `✗ not delivered` row.
 - **Handoff (#413):** `drover thread handoff <from> <repo|thread> <title> <text>` goes at once to a thread
   (`t6`) or, for a repo (or `all`), to its desk thread (#1610: no ask; the first handoff starts it, titled `Desk`, logged
   `thread-facts` `{desk: true}`); `<title>` is the handoff row's subject. [move] (`POST handoff-move`) re-delivers it. It logs

@@ -1,14 +1,15 @@
+use crate::events::Json;
 use crate::runner::{argv, Out, Runner};
 use crate::{Config, Ctx, Event};
 use anyhow::{anyhow, ensure, Context, Result};
 use serde_json::{json, Value};
 use shed_client::proto::{EventsParams, Hello, Input, Method, Reported, SendParams, StateParams};
-use shed_client::{Calls, Streamed};
+use shed_client::Calls;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub use crate::{agents, models};
-pub use shed_client::{proto, MIN_PROTOCOL};
+pub use shed_client::{proto, Streamed, MIN_PROTOCOL};
 
 /// The fix a `SHED_VERSION` refusal names: drover never installs shed.
 pub const UPDATE: &str = "get shed with `cargo install shed-cli` or from its release page \
@@ -178,11 +179,6 @@ pub fn line(r: &dyn Runner, w: &Wire) -> String {
         Ok((h, old))
     });
     match theirs {
-        Ok(_) if unit(r).is_some_and(|a| a != "active") => {
-            "✗ shed — server outside its service (shed.service not active) \
-→ stop that shed serve, then systemctl --user reset-failed shed.service && systemctl --user start shed.service"
-                .into()
-        }
         Ok((h, old)) => {
             let old = if old {
                 "; no `script` (an old build): each pass reads it with separate calls"
@@ -237,29 +233,24 @@ pub fn accounts(r: &dyn Runner, w: &Wire) -> Result<Vec<proto::Account>> {
     Ok(serde_json::from_value(call(r, w, Method::AccountLs, ls)?)?)
 }
 
-/// Doctor's account rows from `account.ls` on `w`: per agent, its signed-in named accounts or `✗` with the `shed account add` line.
-pub fn account_rows(r: &dyn Runner, w: &Wire, agents: &std::collections::BTreeSet<String>) -> Vec<String> {
-    let all = match accounts(r, w) {
-        Ok(all) => all,
-        Err(e) if format!("{e:#}").starts_with("SHED_VERSION") => return vec![format!("✗ account — {e:#}")],
-        Err(e) => return vec![format!("! account — account.ls: {e:#}")],
-    };
-    let signed = |a: &&proto::Account| {
-        a.name != "default" && matches!(a.state, proto::AccountState::Ready | proto::AccountState::Limited)
-    };
-    agents
-        .iter()
-        .map(|id| {
-            let names: Vec<&str> = (all.iter().filter(|a| a.provider == *id).filter(signed))
-                .map(|a| a.name.as_str())
-                .collect();
-            if names.is_empty() {
-                format!("✗ account {id}: no signed-in named account → shed account add {id} <name>")
-            } else {
-                format!("✓ account {id}: {}", names.join(", "))
-            }
-        })
-        .collect()
+/// Doctor's rows of shed's own checks on host `host` (`doctor` on `w`): one per check under the host, `✓`, `!` or `✗` with its detail; one `✗` naming the host when its shed does not answer.
+pub fn doctor_rows(r: &dyn Runner, w: &Wire, host: &str) -> Vec<String> {
+    let got = call(r, w, Method::Doctor, json!(proto::DoctorParams::default()))
+        .and_then(|v| Ok(serde_json::from_value::<Vec<proto::DoctorCheck>>(v)?));
+    match got {
+        Ok(checks) => checks
+            .iter()
+            .map(|c| {
+                let mark = match c.status {
+                    proto::CheckStatus::Ok => '✓',
+                    proto::CheckStatus::Warn => '!',
+                    proto::CheckStatus::Fail => '✗',
+                };
+                format!("{mark} shed {host}: {} — {}", c.check, c.detail)
+            })
+            .collect(),
+        Err(e) => vec![format!("✗ shed {host} — doctor: {e:#}")],
+    }
 }
 
 fn on_path(r: &dyn Runner) -> Option<Hello> {
@@ -358,6 +349,30 @@ fn framed(name: &str, input: &Input) -> Value {
 
 /// Start a turn of ACP terminal `name` with `text`: its state `working`, then the framed prompt, on one connection.
 pub fn prompt(r: &dyn Runner, name: &str, text: &str) -> Result<()> {
+    prompt_with(r, name, text, &[])
+}
+
+/// File `file` saved for terminal `name`'s prompts through shed's `upload`, a chunk a call: its handle, or shed's refusal (over its cap, the terminal gone).
+pub fn upload(r: &dyn Runner, name: &str, file: &str, bytes: &[u8]) -> Result<String> {
+    let w = &crate::session::list::wire(r)?;
+    let mut at: Option<proto::Upload> = None;
+    for chunk in bytes.chunks(UPLOAD_CHUNK).chain(bytes.is_empty().then_some(&[][..])) {
+        let p = proto::UploadParams {
+            name: name.into(),
+            file: at.is_none().then(|| file.into()),
+            handle: at.as_ref().map(|u| u.handle.clone()),
+            offset: at.as_ref().map_or(0, |u| u.size),
+            data: chunk.to_vec(),
+        };
+        at = Some(serde_json::from_value(call(r, w, Method::Upload, json!(p))?)?);
+    }
+    Ok(at.map(|u| u.handle).unwrap_or_default())
+}
+
+const UPLOAD_CHUNK: usize = 1 << 20;
+
+/// `prompt` with the files `upload` saved for `name`, by handle: shed sends each as the agent takes it.
+pub fn prompt_with(r: &dyn Runner, name: &str, text: &str, attachments: &[String]) -> Result<()> {
     let w = &crate::session::list::wire(r)?;
     let working = StateParams {
         name: name.into(),
@@ -368,7 +383,13 @@ pub fn prompt(r: &dyn Runner, name: &str, text: &str) -> Result<()> {
     };
     let qs = [
         (Method::State, json!(working)),
-        (Method::Send, framed(name, &Input::Prompt(text.into()))),
+        (Method::Send, {
+            let mut send = framed(name, &Input::Prompt(text.into()));
+            if !attachments.is_empty() {
+                send.put("attachments", json!(attachments));
+            }
+            send
+        }),
     ];
     calls(r, w, &qs)?.into_iter().try_for_each(|got| got.map(drop))
 }
@@ -544,6 +565,116 @@ pub fn follow(
         }
     }
     Ok(())
+}
+
+/// What shed reported of a terminal's start: its last start phase and when its `first_token` came (ms since the epoch).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Started {
+    pub last: Option<proto::Phase>,
+    pub first_token: Option<u64>,
+}
+
+impl Started {
+    /// Whether shed delivered the prompt: `prompted` or a later phase.
+    pub fn prompted(&self) -> bool {
+        matches!(self.last, Some(proto::Phase::Prompted | proto::Phase::FirstToken))
+    }
+    /// The last phase as shed names it, `none` before any.
+    pub fn word(&self) -> &'static str {
+        match self.last {
+            None => "none",
+            Some(proto::Phase::Spawned) => "spawned",
+            Some(proto::Phase::Ready) => "ready",
+            Some(proto::Phase::Prompted) => "prompted",
+            Some(proto::Phase::FirstToken) => "first_token",
+        }
+    }
+    /// Puts a start's `confirmed`, `phase`, `first_token_ms` and `error` on a spawn event; gives back the first two.
+    pub fn record(kicked: &Result<Self>, d: &mut Value) -> (bool, Option<&'static str>) {
+        let k = kicked.as_ref().ok();
+        let (confirmed, phase) = (k.is_some_and(Self::prompted), k.map(Self::word));
+        d.put("confirmed", json!(confirmed))
+            .put("phase", json!(phase))
+            .put("first_token_ms", json!(k.and_then(|k| k.first_token)))
+            .put("error", json!(kicked.as_ref().err().map(|e| format!("{e:#}"))));
+        (confirmed, phase)
+    }
+}
+
+impl Started {
+    fn take(&mut self, kind: &proto::EventKind, from_ms: u64) -> bool {
+        if let proto::EventKind::Phase { phase, at_ms } = kind {
+            if *at_ms >= from_ms {
+                self.last = Some(*phase);
+                if *phase == proto::Phase::FirstToken {
+                    self.first_token = Some(*at_ms);
+                }
+            }
+        }
+        self.first_token.is_some()
+    }
+}
+
+/// Terminal `name`'s start phases stamped at or after `from_ms`: on this host's server from `events` until `first_token`, the stream's end or `limit`; over `shed connect`, its transcript read once.
+pub fn phases(r: &dyn Runner, w: &Wire, name: &str, from_ms: u64, limit: Duration) -> Result<Started> {
+    let mut got = Started::default();
+    let Wire::Socket(p) = w else {
+        let q = proto::ReadParams {
+            name: name.into(),
+            events: true,
+            ..proto::ReadParams::default()
+        };
+        let read: proto::ReadResult = serde_json::from_value(call(r, w, Method::Read, json!(q))?)?;
+        for e in &read.events {
+            if got.take(&e.kind, from_ms) {
+                break;
+            }
+        }
+        return Ok(got);
+    };
+    let conn = shed_client::Shed::at(p)
+        .timeout(Some(limit))
+        .connect()
+        .map_err(refused(Method::Events))?;
+    checked(conn.server(), Method::Events)?;
+    let all = EventsParams {
+        since: Some(0),
+        ..Default::default()
+    };
+    let stream = conn.stream::<_, proto::Event>(Method::Events, &all).map_err(failed)?;
+    let end = crate::clock::instant() + limit;
+    for item in stream.tick(limit) {
+        let done = match &item {
+            Streamed::Item(e) => e.name == name && got.take(&e.kind, from_ms),
+            Streamed::Quiet => true,
+            _ => false,
+        };
+        if done || crate::clock::instant() >= end {
+            break;
+        }
+    }
+    Ok(got)
+}
+
+/// shed's `changes` stream on this host's server: accounts and links as they change, a `Quiet` after each `beat` with none.
+pub fn changes(w: &Wire, beat: Duration) -> Result<shed_client::Stream<proto::Change>> {
+    let Wire::Socket(p) = w else {
+        anyhow::bail!("shed changes: this host's server only");
+    };
+    let conn = shed_client::Shed::at(p)
+        .timeout(Some(beat))
+        .connect()
+        .map_err(refused(Method::Changes))?;
+    checked(conn.server(), Method::Changes)?;
+    let stream = conn
+        .stream::<_, proto::Change>(Method::Changes, &json!({}))
+        .map_err(failed)?;
+    Ok(stream.tick(beat))
+}
+
+/// Each machine's held link on `w`'s server (`machine.links`).
+pub fn links(r: &dyn Runner, w: &Wire) -> Result<std::collections::BTreeMap<String, proto::Link>> {
+    Ok(serde_json::from_value(call(r, w, Method::MachineLinks, json!({}))?)?)
 }
 
 /// The last shed `seq` taken in (`shed.seq` beside the log).

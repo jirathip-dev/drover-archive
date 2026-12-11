@@ -200,6 +200,7 @@ fn every_route_keeps_its_fixtures_shape() {
         ("roles", "/api/v1/roles?fleet=sendmeter", Roles),
         ("issue/<fleet>/<n>", "/api/v1/issue/sendmeter/12", IssueView),
         ("lessons", "/api/v1/lessons", Lessons),
+        ("spend", "/api/v1/spend?days=7", Spend),
         (
             "lessons/<fleet>/digest",
             "/api/v1/lessons/sendmeter/digest?days=7",

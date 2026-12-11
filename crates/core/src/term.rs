@@ -96,21 +96,17 @@ impl Shed {
         };
         Ok(self.call(r, Method::Wait, ready)?.at("outcome") == "matched")
     }
-    /// The ACP lane's kick: once its session is ready, the prompt (framed by shed's client), confirmed by its state.
-    pub fn kick_acp(&self, r: &dyn Runner, name: &str, text: &str) -> Result<bool> {
-        if !self.ready(r, name, 60.0)? {
-            return Ok(false);
-        }
-        shed::prompt(r, name, text)?;
-        let up = WaitParams {
-            children: None,
-            kind: None,
-            name: name.into(),
-            until: argv(&["working", "blocked", "done"]),
-            output: None,
-            timeout: Some(20.0),
-        };
-        Ok(self.call(r, Method::Wait, up)?.at("outcome") == "matched")
+    /// The ACP lane's kick: the prompt (framed by shed's client), confirmed by shed's `prompted` start phase at or after `from_ms`.
+    pub fn kick_acp(
+        &self,
+        r: &dyn Runner,
+        name: &str,
+        (text, files): (&str, &[String]),
+        from_ms: u64,
+    ) -> Result<shed::Started> {
+        shed::prompt_with(r, name, text, files)?;
+        let limit = std::time::Duration::from_secs(r.limits().acp_start_minutes.saturating_mul(60));
+        shed::phases(r, &self.0.wire, name, from_ms, limit)
     }
 }
 

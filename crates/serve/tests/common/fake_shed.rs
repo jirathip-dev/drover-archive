@@ -69,6 +69,20 @@ pub struct State {
     pub ticks: (u64, u64),
     /// Its `FakeShed` was dropped: no host's ticks follow it.
     pub gone: bool,
+    /// What `doctor` answers (null: no checks; a string: that error).
+    pub doctor: Value,
+    /// The daily cost rollups `account.usage` answers (null: an old build, where it is an unknown method).
+    pub usage: Value,
+    /// The changes a `changes` stream sends after its answer, then it ends.
+    pub changes: Vec<Value>,
+    /// What `machine.links` answers (null: `{}`).
+    pub links: Value,
+    /// The files `upload` saved, by handle (`<n>-<file>`), as shed keeps them in each terminal's own folder.
+    pub uploads: BTreeMap<String, Vec<u8>>,
+    /// `$SHED_UPLOAD_MAX`: a file past it is `LIMIT` and deleted (none: no cap).
+    pub upload_max: Option<u64>,
+    /// The last start phase a prompt to an ACP terminal gets (none: all four, `spawned` to `first_token`).
+    pub phase_last: Option<String>,
 }
 
 type Sheds = (Option<Value>, Vec<Arc<Mutex<State>>>);
@@ -472,6 +486,13 @@ fn conn(c: UnixStream, st: &Mutex<State>, moved: &Condvar) {
         }
         drop(moved.wait_while(s, held).unwrap());
         writeln!(w, "{}", answer(st, &q)).unwrap();
+        if q.method == "changes" {
+            let all = st.lock().unwrap().changes.clone();
+            for c in &all {
+                drop(writeln!(w, "{c}"));
+            }
+            return;
+        }
         if q.method == "events" {
             let since = q.params["since"].as_u64().unwrap_or(0);
             let new: Vec<Value> = st.lock().unwrap().events.clone();
@@ -552,6 +573,41 @@ fn machine(m: &str, name: &str, st: &mut State) -> Option<Result<Value, RpcError
     }
 }
 
+fn phases(t: &mut Value, events: &mut Vec<Value>, last: Option<&str>) {
+    let at_ms = u64::try_from(drover::clock::nanos() / 1_000_000).unwrap();
+    for phase in ["spawned", "ready", "prompted", "first_token"] {
+        let seq = events.iter().filter_map(|e| e["seq"].as_u64()).max().unwrap_or(0) + 1;
+        let e = json!({"seq": seq, "name": t["name"], "labels": {}, "event": "phase", "phase": phase, "at_ms": at_ms});
+        events.push(e.clone());
+        t["events"] = json!([t["events"].as_array().cloned().unwrap_or_default(), vec![e]].concat());
+        if last == Some(phase) {
+            break;
+        }
+    }
+}
+
+fn upload(p: &Value, uploads: &mut BTreeMap<String, Vec<u8>>, max: Option<u64>) -> Result<Value, RpcError> {
+    let handle = match (p["file"].as_str(), p["handle"].as_str()) {
+        (Some(f), _) => format!("{}-{f}", uploads.len() + 1),
+        (None, Some(h)) if uploads.get(h).map(|b| u64::try_from(b.len()).unwrap()) == p["offset"].as_u64() => {
+            h.to_string()
+        }
+        _ => return Err(RpcError::new(ErrorCode::InvalidParams, "no such upload at that offset")),
+    };
+    let data: Vec<u8> = serde_json::from_value(p["data"].clone()).unwrap();
+    let kept = uploads.entry(handle.clone()).or_default();
+    kept.extend(data);
+    let size = u64::try_from(kept.len()).unwrap();
+    if max.is_some_and(|m| size > m) {
+        uploads.remove(&handle);
+        return Err(RpcError::new(
+            ErrorCode::Limit,
+            format!("{handle}: over the upload cap of {} bytes", max.unwrap()),
+        ));
+    }
+    Ok(json!({"handle": handle, "size": size}))
+}
+
 fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
     if st.missing.iter().any(|x| x == m) {
         return Err(RpcError::new(ErrorCode::MethodNotFound, m));
@@ -577,13 +633,27 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
             .clone()
             .ok_or_else(|| RpcError::new(ErrorCode::MethodNotFound, m)),
         "ls" => Ok(json!(terms.values().collect::<Vec<_>>())),
-        "events" => Ok(json!({})),
+        "events" | "changes" => Ok(json!({})),
         "account.ls" => Ok(json!(st.accounts)),
+        "machine.links" if st.links.is_null() => Ok(json!({})),
+        "machine.links" => Ok(st.links.clone()),
+        "account.usage" if st.usage.is_null() => Err(RpcError::new(ErrorCode::MethodNotFound, m)),
+        "account.usage" => Ok(st.usage.clone()),
+        "doctor" => match &st.doctor {
+            Value::String(e) => Err(RpcError::new(ErrorCode::Io, e)),
+            Value::Null => Ok(json!([])),
+            v => Ok(v.clone()),
+        },
         "account.login" => Ok(login(p, terms)),
         _ if !terms.contains_key(&name) => Err(gone()),
         "get" => Ok(terms[&name].clone()),
+        "upload" => upload(p, &mut st.uploads, st.upload_max),
         "read" if p["events"] == true => Ok(history(p, &terms[&name])),
         "send" if p["text"].as_str().is_some_and(|t| t.starts_with("\x1e{\"prompt\"")) => {
+            if terms[&name]["acp"].is_string() {
+                let t = terms.get_mut(&name).unwrap();
+                phases(t, &mut st.events, st.phase_last.as_deref());
+            }
             let t = terms.get_mut(&name).unwrap();
             let was = t.as_object_mut().unwrap().remove("was");
             if let Some(was) = was.filter(|w| !st.prompts_work || !w.is_null()) {

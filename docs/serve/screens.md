@@ -59,7 +59,9 @@ drover only through the CLI or the MCP door. The page's own Host check and a pai
 - #1091: `GET /screens/hosts`, the page's Hosts sheet (a [⚙] row, not cooee's): one row per host, main first, then
   A→Z, with its kind, on/off and live lane count; a remote host's [Off]/[On] runs `host` (`host-off`/`host-on`) and
   the main host's [Reap N], shown while leftovers exist, runs `reap`, each confirmed; #1378: a fleet disk section shows
-  the worktree total (drive's last walk) against `worktree_budget_gb` and the orphan folders, [Remove N] running `orphans`. 
+  the worktree total (drive's last walk) against `worktree_budget_gb` and the orphan folders, [Remove N] running `orphans`;
+  #2378: a spend section lists the last 7 days per account, then per agent (its lanes that day beside it), from the
+  main host's shed daily cost rollups (`GET /api/v1/spend`; `drover spend` reads every host); a shed with none says so. 
   #1313: the leftover count is read off the request (the host sampler, `refresh`; never by a host action);
 - #1305: `GET /screens/scene` (and its `/stream`), the page's Scene (page-only; the header's `[scene]` swaps the whole
   page between the screens and Scene, kept per phone): one `scene` block with `weather`

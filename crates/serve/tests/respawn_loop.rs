@@ -5,7 +5,7 @@ use serde_json::json;
 
 fn dying(c: &drover::Ctx) -> (FakeShed, Fake) {
     let sh = FakeShed::attached(c);
-    sh.wait_ends("sendmeter-impl-12", "timeout");
+    sh.lock().phase_last = Some("ready".into());
     let wt = c.worktrees.join("sendmeter/issue-12");
     std::fs::create_dir_all(&wt).unwrap();
     let f = Fake::default()

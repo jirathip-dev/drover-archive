@@ -16,6 +16,9 @@
     },
     {
       "action": "thread-new",
+      "acts": {
+        "model": "thread-pick"
+      },
       "chips": [
         {
           "all": [
@@ -23,6 +26,11 @@
           ],
           "cur": "claude-acp",
           "name": "agent"
+        },
+        {
+          "all": [],
+          "cur": "opus",
+          "name": "model"
         }
       ],
       "id": "say",

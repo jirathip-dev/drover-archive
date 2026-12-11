@@ -648,15 +648,27 @@ fn real_claude_spawn_writes_brief_and_logs_event() {
         .rfind(|e| e.kind == "spawn")
         .unwrap();
     assert_eq!(ev.val("port"), lane_port(None, "sendmeter/issue-12", &[]));
-    assert_eq!(ev.val("confirmed"), true);
+    assert_eq!(
+        (ev.val("confirmed"), ev.val("phase")),
+        (&json!(true), &json!("first_token"))
+    );
+    assert!(ev
+        .val("first_token_ms")
+        .as_u64()
+        .is_some_and(|ms| ms >= ev.val("at_ms").as_u64().unwrap()));
+    assert!(
+        !sh.methods().contains(&"wait".to_string()),
+        "no pane read: {:?}",
+        sh.methods()
+    );
 }
 
 #[test]
-fn an_acp_session_never_ready_gets_no_prompt_and_exits_4() {
+fn an_acp_start_shed_never_reports_prompted_exits_4_naming_its_last_phase() {
     let d = tmpdir("spawn-unconfirmed");
     let c = ctx(&d, CONFIG);
     let sh = on_shed(&c);
-    sh.wait_ends(LANE, "timeout");
+    sh.lock().phase_last = Some("ready".into());
     let wt = c.worktrees.join("sendmeter/issue-12");
     std::fs::create_dir_all(&wt).unwrap();
     let r = shed_fake()
@@ -666,9 +678,13 @@ fn an_acp_session_never_ready_gets_no_prompt_and_exits_4() {
     let (code, out) = run(&c, &r, &["spawn", "sendmeter", "12", "impl"]);
     assert_eq!(code, 4, "{out}");
     assert!(sh.has(LANE), "{out}");
-    assert_eq!(sh.sent(LANE), Vec::<String>::new());
+    assert!(out.contains("shed's last start phase was `ready`"), "{out}");
     let ev = read(&c.state).unwrap();
-    assert_eq!(ev.last().unwrap().val("confirmed"), false);
+    let sp = ev.iter().rfind(|e| e.kind == "spawn").unwrap();
+    assert_eq!(
+        (sp.val("confirmed"), sp.val("phase"), sp.val("first_token_ms")),
+        (&json!(false), &json!("ready"), &Value::Null)
+    );
 }
 
 #[test]

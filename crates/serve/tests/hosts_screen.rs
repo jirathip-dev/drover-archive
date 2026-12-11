@@ -177,3 +177,85 @@ fn the_hosts_sheet_shows_each_logins_usage_and_its_extra_usage_flag_whose_allow_
     assert_eq!(rows[0]["badge"]["text"], "extra usage allowed", "{rows:?}");
     assert!(rows[0].get("swipe").is_none(), "{rows:?}");
 }
+
+#[test]
+fn spend_per_account_and_agent_comes_from_sheds_rollups_with_the_lanes_and_a_host_with_none_says_so() {
+    let c = ctx(&tmpdir("hosts-spend"), CONFIG);
+    let sh = FakeShed::attached(&c);
+    let day = "1970-01-12";
+    let row = |account: &str, agent: &str, cost: Value| {
+        json!({"day": day, "provider": "claude", "account": account, "agent": agent,
+            "tokens": {"input": 1, "cache_read": 0, "cache_write": 0, "output": 1}, "cost": cost})
+    };
+    let usd = |a: f64| json!({"amount": a, "currency": "USD"});
+    sh.lock().usage = json!([
+        row("work", "claude-acp", usd(1.0)),
+        row("work", "codex-acp", usd(0.5)),
+        row("home", "claude-acp", usd(2.0)),
+        row("home", "gemini-acp", usd(0.25)),
+    ]);
+    let lane = json!({"role": "impl", "agent": "sendmeter-impl-12", "acp": "claude-acp"});
+    append(&c.state, &Event::new(NOW - 60, "sendmeter", Some(12), "spawn", lane)).unwrap();
+    let (code, out) = run(&c, &Fake::default(), &["spend", "--json"]);
+    assert_eq!(code, 0, "{out}");
+    let v: Value = serde_json::from_str(&out).unwrap();
+    let sums = |k: &str| -> Vec<(String, String, Value)> {
+        let rows = v[k].as_array().unwrap().iter();
+        rows.map(|r| {
+            (
+                r["name"].as_str().unwrap().into(),
+                r["cost"].as_str().unwrap().into(),
+                r["lanes"].clone(),
+            )
+        })
+        .collect()
+    };
+    assert_eq!(
+        sums("accounts"),
+        [
+            ("claude/home".into(), "2.25 USD".into(), json!([])),
+            ("claude/work".into(), "1.50 USD".into(), json!([]))
+        ]
+    );
+    assert_eq!(
+        sums("agents"),
+        [
+            ("claude-acp".into(), "3.00 USD".into(), json!(["sendmeter#12 impl"])),
+            ("codex-acp".into(), "0.50 USD".into(), json!([])),
+            ("gemini-acp".into(), "0.25 USD".into(), json!([]))
+        ]
+    );
+    assert_eq!(sh.last("account.usage"), json!({"from": "1970-01-06", "to": day}));
+    let f = Fake::default();
+    let s = Server::new(&c, &f, Some(ADDR.into()));
+    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", NOW);
+    let api: Value = serde_json::from_str(&api(&s, ADDR, &ck, NOW, "spend?days=7")).unwrap();
+    assert_eq!(
+        (&api["accounts"], &api["agents"]),
+        (&v["accounts"], &v["agents"]),
+        "{api}"
+    );
+    let (_, sheet) = get(&s, "/screens/hosts");
+    let sec = sheet["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["id"] == "spend-sec")
+        .unwrap();
+    let rows = sec["blocks"][0]["rows"].as_array().unwrap();
+    let lane = rows
+        .iter()
+        .find(|r| r["id"] == format!("spend-agent-{day}-claude-acp"))
+        .unwrap();
+    assert_eq!(
+        (&lane["value"], &lane["subtitle"]["text"]),
+        (&json!("3.00 USD"), &json!(format!("{day} · sendmeter#12 impl")))
+    );
+    sh.lock().usage = Value::Null;
+    let (code, out) = run(&c, &Fake::default(), &["spend"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("host local: no rollups: ") && out.contains("by account"),
+        "{out}"
+    );
+}

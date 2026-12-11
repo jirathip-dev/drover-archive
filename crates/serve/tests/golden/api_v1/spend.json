@@ -1,0 +1,24 @@
+{
+  "response": {
+    "accounts": [],
+    "agents": [],
+    "from": "1970-01-06",
+    "hosts": [
+      {
+        "error": "no rollups: SHED_VERSION: this client speaks shed protocol 3 to 7; the server is 0.2.2 (unknown) protocol 1 to 7; it does not know account.usage; update shed there (shed updates itself from its own releases: `shed self-update`, docs/self-update.md)",
+        "host": "local",
+        "rows": 0
+      }
+    ],
+    "to": "1970-01-12"
+  },
+  "route": "GET /api/v1/spend",
+  "schema": {
+    "accounts": [],
+    "agents": [],
+    "from": "string",
+    "hosts": [],
+    "to": "string"
+  },
+  "type": "Spend"
+}

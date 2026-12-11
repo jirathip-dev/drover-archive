@@ -25,7 +25,7 @@ enum Shed {
 struct Wait {
     text: String,
     t: Event,
-    line: String,
+    line: orchestrator::Line,
     tries: u8,
 }
 
