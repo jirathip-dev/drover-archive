@@ -78,7 +78,7 @@ fn disk(ctx: &Ctx, cfg: &Config) -> Value {
             wt.put("value", json!(format!("not measured yet / {budget:.0} GB")));
         }
     }
-    let n = crate::check::orphan_dirs(ctx, cfg).len();
+    let n = crate::hosts::orphan_dirs(ctx, cfg).len();
     let mut orphans = json!({"type": "row", "id": "disk-orphans", "title": "orphan folders", "subtitle": "under the worktree root, no fleet's", "value": n.to_string()});
     if n > 0 {
         orphans.put("swipe", json!([{"label": format!("Remove {n}"), "tone": "bad", "action": "orphans", "values": {},

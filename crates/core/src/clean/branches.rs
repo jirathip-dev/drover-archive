@@ -93,7 +93,7 @@ fn clone(
     Ok(())
 }
 
-fn lane_issue(f: &Fleet, b: &str) -> Option<u64> {
+pub(super) fn lane_issue(f: &Fleet, b: &str) -> Option<u64> {
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
     let (base, round) = match b.rsplit_once("-r") {
         Some((a, k)) if digits(k) => (a, true),

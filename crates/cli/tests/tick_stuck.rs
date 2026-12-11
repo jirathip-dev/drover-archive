@@ -448,7 +448,10 @@ fn housekeepings_clean_never_probes_worktrees_on_a_host_gone_from_hosts_and_sums
     let to_vm1: Vec<_> = calls.iter().filter(|l| l.contains("vm1")).collect();
     assert!(to_vm1.is_empty(), "{to_vm1:?}");
     assert_eq!(out.matches("vm1").count(), 1, "{out}");
-    assert!(out.contains("vm1: 50 worktrees, host not configured"), "{out}");
+    assert!(
+        out.contains("vm1: dropped 50 worktree records of merged or closed issues, host not configured"),
+        "{out}"
+    );
 }
 
 fn stalled_reason(name: &str, prep: &dyn Fn(&drover::Ctx)) -> String {
@@ -508,4 +511,40 @@ fn drive_stalled_under_a_held_lock_with_no_step_file_says_no_error_logged() {
         why,
         "sendmeter: no drive pass finished for 34m with work due; no error logged: see drive.log"
     );
+}
+
+#[test]
+fn clean_yes_drops_done_issues_records_on_a_host_gone_from_hosts_and_stops_listing_them() {
+    let (c, _sh) = setup("stuck-gone-drop", "");
+    for i in 100..104 {
+        let wt = format!("/Users/me/.local/share/drover/work/sendmeter/issue-{i}");
+        let d = json!({"role": "impl", "agent": format!("sendmeter-impl-{i}"), "worktree": wt,
+                       "branch": format!("issue-{i}"), "host": "vm1", "machine": "vm1"});
+        append(&c.state, &Event::new(NOW - 900, "sendmeter", Some(i), "spawn", d)).unwrap();
+        if i < 103 {
+            append(
+                &c.state,
+                &Event::new(NOW - 800, "sendmeter", Some(i), "merged", json!({})),
+            )
+            .unwrap();
+        }
+    }
+    let r = local();
+    let (code, dry) = run(&c, &r, &["clean"]);
+    assert_eq!(code, 0, "{dry}");
+    assert!(dry.contains("vm1: 4 worktrees, host not configured"), "{dry}");
+    let (code, done) = run(&c, &r, &["clean", "--yes"]);
+    assert_eq!(code, 0, "{done}");
+    assert!(
+        done.contains("vm1: dropped 3 worktree records of merged or closed issues, host not configured"),
+        "{done}"
+    );
+    assert!(
+        done.contains("vm1: 1 worktrees, host not configured"),
+        "the open issue's record stays: {done}"
+    );
+    let (code, again) = run(&c, &r, &["clean"]);
+    assert_eq!(code, 0, "{again}");
+    assert!(again.contains("vm1: 1 worktrees, host not configured"), "{again}");
+    assert!(!again.contains("dropped"), "{again}");
 }

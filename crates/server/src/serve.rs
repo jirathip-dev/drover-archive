@@ -2103,7 +2103,7 @@ impl<'a> Server<'a> {
                 budget,
                 ago: at.flatten().map(|at| ago(ctx.now, at)),
             });
-            d.orphans = crate::check::orphan_dirs(ctx, c).len();
+            d.orphans = crate::hosts::orphan_dirs(ctx, c).len();
         }
         let left = cfg.zip(crate::session::live_on(r).ok()).map_or(vec![], |(c, a)| {
             crate::check::leftovers(ctx, c, r, &a, false).unwrap_or_default()

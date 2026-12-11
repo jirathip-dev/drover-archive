@@ -10,6 +10,7 @@ use crate::Ctx;
 use anyhow::{Context, Result};
 use frame::{Frame, Watch};
 use std::io::Write;
+use std::path::Path;
 
 /// Why a host's link is down while every report arrives: nothing holds a link open yet (#1309 step 2).
 pub const NO_SERVICE: &str = "no service";
@@ -27,13 +28,20 @@ pub fn hosts(cfg: &Config) -> Vec<(String, Option<String>)> {
 
 fn watch(ctx: &Ctx, cfg: &Config, events: &[Event], (name, m): (&str, Option<&str>)) -> Watch {
     let live = fold(events).into_values().filter(|s| !s.done());
-    let spawns = live
-        .flat_map(|s| s.lanes.into_values())
-        .filter_map(|a| last_spawn(events, &a));
+    let spawns = live.flat_map(|s| {
+        let lanes = s.lanes.into_values().filter_map(|a| last_spawn(events, &a));
+        lanes.filter(move |sp| sp.str("worktree").is_some_and(|w| s.worktrees.contains(w)))
+    });
     let hung = crate::roots::hung_now(events);
+    let roots = if m.is_none() {
+        crate::roots::local(ctx, cfg)
+    } else {
+        vec![]
+    };
     let mut worktrees: Vec<String> = spawns
         .filter(|sp| sp.str("machine") == m && crate::roots::hung_under(&hung, Some(sp)).is_none())
         .filter_map(|sp| sp.str("worktree").map(String::from))
+        .filter(|w| !crate::roots::alias(&roots, Path::new(w)))
         .collect();
     worktrees.sort_unstable();
     worktrees.dedup();

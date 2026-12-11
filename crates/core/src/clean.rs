@@ -6,6 +6,7 @@ use anyhow::Result;
 use std::io::Write;
 
 mod branches;
+pub mod folders;
 
 /// `drover clean`'s host-wide part after the lanes: orphan folders, the pipeline cache and runs' kept files, strays, secrets files, remote orphans, `wip/` branches and done lanes' local branches.
 pub fn host(

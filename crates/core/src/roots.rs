@@ -247,6 +247,19 @@ pub fn hung_under<'a>(hung: &[&'a str], sp: Option<&Event>) -> Option<&'a str> {
     hung.iter().copied().find(|r| inside(sp, Path::new(r)))
 }
 
+/// Whether `wt` reaches one of `roots` only through a symlink (the legacy `herdsman` path), never as written.
+pub fn alias(roots: &[PathBuf], wt: &Path) -> bool {
+    let w = real(wt);
+    !roots.iter().any(|r| wt.starts_with(r)) && roots.iter().any(|r| w.starts_with(real(r)))
+}
+
+/// `p` with symlinks resolved through its nearest existing ancestor, so a gone folder still resolves.
+pub fn real(p: &Path) -> PathBuf {
+    (p.ancestors())
+        .find_map(|a| Some(std::fs::canonicalize(a).ok()?.join(p.strip_prefix(a).ok()?)))
+        .unwrap_or_else(|| p.to_path_buf())
+}
+
 fn inside(e: &Event, root: &Path) -> bool {
     let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     match (e.str("root").map(Path::new), e.str("worktree").map(Path::new)) {

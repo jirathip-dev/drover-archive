@@ -855,23 +855,7 @@ pub fn clean_all(
     let mut closed = BTreeMap::new();
     let mut idle: BTreeMap<String, u64> = crate::db::get(&ctx.state, IDLE).map(|v| v.1).unwrap_or_default();
     let mut fresh = std::collections::BTreeSet::new();
-    let revs: Vec<Event> = (cfg.fleet.iter().filter(|(n, _)| fleet.is_none_or(|f| f == n.as_str())))
-        .flat_map(|(name, f)| {
-            let dirs = (crate::runner::answers(&cfg.limits, &ctx.worktrees))
-                .then(|| std::fs::read_dir(ctx.worktrees.join(f.repo_name())))
-                .into_iter()
-                .flatten()
-                .flatten()
-                .flatten();
-            dirs.filter_map(move |d| {
-                let dir = d.file_name().into_string().ok()?;
-                let (n, k) = dir.strip_prefix("rev-")?.split_once("-r")?;
-                let (n, _) = (n.parse::<u64>().ok()?, k.parse::<u64>().ok()?);
-                let d = json!({"agent": format!("{name}-{dir}"), "worktree": d.path()});
-                Some(Event::new(ctx.now, name, Some(n), "spawn", d))
-            })
-        })
-        .collect();
+    let revs = crate::clean::folders::unlogged(ctx, cfg, &events, fleet);
     let spawns = (lanes(&events).into_iter().rev())
         .filter(|e| matches!(e.kind.as_str(), "spawn" | "spawn-started") && fleet.is_none_or(|f| f == e.fleet))
         .chain(&revs)
@@ -879,7 +863,7 @@ pub fn clean_all(
         .filter(|e| e.issue.is_some_and(|n| issue.is_none_or(|i| i == n)))
         .filter(|e| lane.is_none_or(|a| e.str("agent") == Some(a)))
         .filter(|e| settled.fresh(e));
-    let spawns = unset::unconfigured(cfg, out, &events, lane, spawns)?;
+    let spawns = unset::unconfigured((ctx, cfg, &states), out, (&events, lane, yes), spawns)?;
     let held = |e: &Event| {
         let away = e.str("host").filter(|_| e.str("machine").is_some());
         let held = match away.filter(|h| cfg.hosts.get(*h).is_some_and(|c| !c.enabled)) {
@@ -896,14 +880,21 @@ pub fn clean_all(
         };
         let (on, held) = (On::of(r, Some(e)), held(e));
         let away = e.str("host").filter(|_| on.machine.is_some());
-        if seen.contains(wt) || settled.gone((ctx, cfg, &states), e, (held.is_none(), &there), yes && lane.is_none())? {
+        let key = (
+            on.machine,
+            on.machine
+                .map_or_else(|| crate::roots::real(Path::new(wt)), |_| wt.into()),
+        );
+        if seen.contains(&key)
+            || settled.gone((ctx, cfg, &states), e, (held.is_none(), &there), yes && lane.is_none())?
+        {
             continue;
         }
         let unsafe_lane =
             |why: &str| crate::gate::refused("UNSAFE_CLEAN", format!("{}: {why}", lane.unwrap_or_default()));
         let why = if states.get(&(e.fleet.clone(), n)).is_some_and(|s| s.state == "merged") {
             "merged"
-        } else if closed_in((ctx, cfg, r, out), &states, &mut closed, &e.fleet).contains(&n) {
+        } else if closed_in((ctx, cfg, r, out), &states, (&mut closed, &revs), &e.fleet).contains(&n) {
             "issue closed"
         } else if lane.is_some() {
             let p = Some(gh::cached_pr(ctx, &e.fleet, n))
@@ -915,7 +906,7 @@ pub fn clean_all(
         } else {
             continue;
         };
-        seen.insert(wt);
+        seen.insert(key);
         let pane = e.str("pane").unwrap_or_default();
         let shown = away.map_or(wt.into(), |h| format!("{h}:{wt}"));
         if let Some(why) = held {
@@ -1047,7 +1038,9 @@ pub fn clean_all(
         };
         let why = if states.get(&(fl.clone(), n)).is_some_and(|s| s.state == "merged") {
             "merged"
-        } else if cfg.fleet.contains_key(fl) && closed_in((ctx, cfg, r, out), &states, &mut closed, fl).contains(&n) {
+        } else if cfg.fleet.contains_key(fl)
+            && closed_in((ctx, cfg, r, out), &states, (&mut closed, &revs), fl).contains(&n)
+        {
             "issue closed"
         } else {
             continue;
@@ -1677,23 +1670,9 @@ pub fn worktree_gb(ctx: &Ctx) -> Option<f64> {
     worktree_du(ctx).map(|d| d.0)
 }
 
-/// Folders under the worktree root that no configured fleet's repo owns.
-pub fn orphan_dirs(ctx: &Ctx, cfg: &Config) -> Vec<std::path::PathBuf> {
-    let ours: Vec<&str> = cfg.fleet.values().map(crate::config::Fleet::repo_name).collect();
-    let all = std::fs::read_dir(&ctx.worktrees).into_iter().flatten().flatten();
-    all.map(|d| d.path())
-        .filter(|p| {
-            p.is_dir()
-                && !p
-                    .file_name()
-                    .is_some_and(|n| n.as_encoded_bytes().first() == Some(&b'.') || ours.iter().any(|o| n == *o))
-        })
-        .collect()
-}
-
 /// `orphan <path> <size>` per orphan folder; removed only with `remove`. The count.
 pub fn orphans(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, remove: bool) -> Result<usize> {
-    let found = orphan_dirs(ctx, cfg);
+    let found = crate::clean::folders::orphans(ctx, cfg);
     for p in &found {
         if remove {
             std::fs::remove_dir_all(p).with_context(|| format!("removing {}", p.display()))?;
@@ -1790,12 +1769,18 @@ fn walk(p: &Path, seen: &mut Seen) -> u64 {
 fn closed_in<'a>(
     (ctx, cfg, r, out): (&Ctx, &Config, &dyn Runner, &mut dyn Write),
     states: &BTreeMap<(String, u64), crate::events::IssueState>,
-    memo: &'a mut BTreeMap<String, Vec<u64>>,
+    (memo, found): (&'a mut BTreeMap<String, Vec<u64>>, &[Event]),
     fleet: &str,
 ) -> &'a Vec<u64> {
     memo.entry(fleet.to_string()).or_insert_with(|| {
         let mine = states.values().filter(|s| s.fleet == fleet && s.state != "merged");
-        let ids: Vec<u64> = mine.map(|s| s.issue).collect();
+        let unseen = (found.iter().filter(|e| e.fleet == fleet)).filter_map(|e| e.issue);
+        let mut ids: Vec<u64> = mine
+            .map(|s| s.issue)
+            .chain(unseen.filter(|n| !states.contains_key(&(fleet.into(), *n))))
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
         let f = cfg.fleet(fleet);
         f.and_then(|f| gh::closed(ctx, r, f, fleet, &ids, ctx.now)).map_or_else(
             |e| {
