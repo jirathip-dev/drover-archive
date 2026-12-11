@@ -142,7 +142,7 @@ fn a_held_drive_lock_does_not_delay_a_kick() {
 }
 
 #[test]
-fn the_hook_matches_a_successful_push_and_a_stop_only() {
+fn the_hook_kicks_at_a_stop_only_never_at_a_push() {
     let push = |resp: serde_json::Value| {
         let i = json!({"hook_event_name": "PostToolUse", "tool_name": "Bash", "cwd": "/w",
             "tool_input": {"command": "git push -u origin issue-24"}, "tool_response": resp});
@@ -150,7 +150,7 @@ fn the_hook_matches_a_successful_push_and_a_stop_only() {
     };
     let ok =
         json!({"stdout": "", "stderr": "To github.com:x/y.git\n   a..b  issue-24 -> issue-24", "interrupted": false});
-    assert_eq!(push(ok), Some("push"));
+    assert_eq!(push(ok), None, "the lane's `drover turn` kicks it");
     let rejected = json!({"stderr": " ! [rejected]  issue-24 -> issue-24 (fetch first)\nerror: failed to push"});
     assert_eq!(push(rejected), None);
     assert_eq!(push(json!({"stderr": "fatal: unable to access"})), None);
@@ -202,6 +202,35 @@ fn the_hook_kicks_its_lanes_issue_once_per_turn_and_is_inert_outside_lanes() {
         log.display()
     );
     assert_eq!(calls[0], want);
+}
+
+#[test]
+fn turn_working_kicks_nothing_and_any_other_turn_end_kicks_its_issue() {
+    let c = ctx(&tmpdir("kick-turn"), CONFIG);
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    std::env::remove_var("DROVER_OUTBOX");
+    set_env("DROVER_LANE", "sendmeter:24:impl");
+    let turn = |args: &[&str]| {
+        let r = Fake::default();
+        let (code, out) = run(&c, &r, args);
+        assert_eq!(code, 0, "{out}");
+        let calls = r.calls.borrow();
+        calls
+            .iter()
+            .filter(|c| c.contains(" kick sendmeter 24 --why turn --now"))
+            .count()
+    };
+    let working = turn(&["turn", "working"]);
+    let blocked = turn(&["turn", "blocked", "--why", "the owner's key"]);
+    std::env::remove_var("DROVER_LANE");
+    assert_eq!((working, blocked), (0, 1));
+    let ends: Vec<_> = read(&c.state)
+        .unwrap()
+        .to_vec()
+        .into_iter()
+        .filter(|e| e.kind == "turn-end")
+        .collect();
+    assert_eq!(ends.len(), 2, "both turns are logged");
 }
 
 #[test]

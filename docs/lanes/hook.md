@@ -29,9 +29,9 @@ path, no `DROVER_LANE` or a fleet.toml that does not load is denied `HOOK_FAILED
 
 ### Kicks (#304)
 
-The same hook runs on Claude `PostToolUse` (Bash) and `Stop`: a
-`git push` that went through, or a finished turn, runs `drover kick <fleet> <issue> --why push|stop`.
-So do `drover ask`, `verdict` and `answer`, and the board's answer, override, extend, park and queue
+The same hook runs on Claude `Stop`: a finished turn with no `drover turn` since its prompt runs
+`drover kick <fleet> <issue> --why stop` (#2829: a push kicks nothing, its `drover turn` does).
+So do `drover ask`, `verdict` and `answer`, `drover turn` (but `turn working`, which waits on the lane), and the board's answer, override, extend, park and queue
 moves. A kick returns at once: it joins its fleet's kick queue, and only a fleet with no kick running starts
 one `kick --now` (output in `<state>/kick.log`; #1749: at most one per fleet). That process drives each queued
 issue's due steps alone (and starts the fleet's queued pipeline runs, a `turn done`'s check among them, #2459), logs `kick` for each, then waits 10 s for more before it ends: a kick in that time, or one

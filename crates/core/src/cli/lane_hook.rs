@@ -48,12 +48,11 @@ pub(super) fn run_hook(
     }
     let mark = hook::turn_mark(&ctx.state, &lane);
     let turned = || std::fs::read_to_string(&mark).is_ok_and(|m| m == "turn");
-    if let Some(why) = hook::kick_why(&input).filter(|w| *w != "stop" || !turned()) {
+    if let Some(why) = hook::kick_why(&input).filter(|_| !turned()) {
         let lane = crate::config::env("DROVER_LANE").unwrap_or_default();
         let mut it = lane.split(':');
         if let (Some(f), Some(n)) = (it.next(), it.next().and_then(|n| n.parse().ok())) {
-            let id = input.at("tool_use_id").as_str().filter(|_| why == "push");
-            crate::drive::kick_once(ctx, r, (f, n), why, id);
+            crate::drive::kick_once(ctx, r, (f, n), why, None);
         }
     }
     let builds = || hook::lane_rules(ctx, &lane).is_ok_and(|r| r.builds);

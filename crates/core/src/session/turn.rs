@@ -14,7 +14,6 @@ pub fn on(ctx: &Ctx, cfg: &Config, r: &dyn Runner, sp: &Event, e: &crate::shed::
         return Ok(());
     };
     let lane = format!("{}:{issue}:{role}", sp.fleet);
-    let at = (sp.fleet.as_str(), issue);
     let name = e.name.as_str();
     match &e.kind {
         EventKind::Turn { .. } => {
@@ -76,15 +75,6 @@ pub fn on(ctx: &Ctx, cfg: &Config, r: &dyn Runner, sp: &Event, e: &crate::shed::
                 })?;
                 if let Some(rule) = audit::replay(ctx, r, sp, &ran) {
                     return unguarded(ctx, cfg, r, sp, (name, title, &rule));
-                }
-            }
-            let cwd = sp.str("worktree").unwrap_or(".");
-            if let Some(crate::hook::Call::Shell { cmd, cwd }) = ran
-                .call(cwd, &crate::acp::call::Keys::of(sp.data.get("keys")))
-                .filter(|_| kind.as_deref() == Some("execute"))
-            {
-                if crate::hook::push_dir(&json!({"tool_input": {"command": cmd}, "cwd": cwd})).is_some() {
-                    crate::drive::kick_once(ctx, r, at, "push", Some(id));
                 }
             }
         }

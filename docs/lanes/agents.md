@@ -33,8 +33,7 @@ tests again. A test run gives up after `acp_probe_seconds`.
 - a judge's deny (`approved`, `by: judge`): its reason is kept for the turn;
 - at the turn's end (`reply`): the turn's new refusals go to the lane as one prompt that starts "drover refused N call(s)",
   each reason once per lane; else an impl lane that ran no `drover turn` gets the turn line once; then drive is
-  kicked (`stop`);
-- a completed `git push` call kicks drive (`push`);
+  kicked (`stop`) unless the lane ran `drover turn`, which kicked it already;
 - an `execute`, `edit`, `delete` or `move` call that ran with no permission request is counted (`acp-unasked` at the
   turn's end) and replayed on the rules; one a rule refuses logs `lane-unguarded`, stamps the agent `unguarded` and
   stops the lane (`drover kill --yes`: unpushed work goes to `wip/`).

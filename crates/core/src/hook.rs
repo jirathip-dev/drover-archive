@@ -1357,24 +1357,10 @@ pub fn ai_coauthor(log: &str) -> Option<&str> {
     })
 }
 
-/// A post-tool or stop hook's kick reason: `push` for a `git push` that went through (no `rejected`, `fatal:` or `error:` in its output), `stop` at a turn's end; `None` for anything else (a pre-tool guard call).
+/// A stop hook's kick reason: `stop` at a turn's end; `None` for any other call (a push waits for the lane's `drover turn`).
 pub fn kick_why(input: &Value) -> Option<&'static str> {
     let ev = input["hook_event_name"].as_str()?;
-    match dialects().find(|d| d.post == ev || d.stop == ev)? {
-        d if d.stop == ev => Some("stop"),
-        _ if push_dir(input).is_some() => {
-            let res = input["tool_response"].to_string() + &input["result"].to_string();
-            let failed = [
-                "rejected",
-                "fatal:",
-                "error:",
-                "\"interrupted\":true",
-                "\"is_error\":true",
-            ];
-            (!failed.iter().any(|f| res.contains(f))).then_some("push")
-        }
-        _ => None,
-    }
+    dialects().any(|d| d.stop == ev).then_some("stop")
 }
 
 /// The state a hook call reports to shed: `done` at a turn's end, `blocked` while the harness waits on a person, else `working`.

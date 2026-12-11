@@ -1948,7 +1948,9 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     if state == "need-input" {
                         writeln!(out, "ask the question with `drover ask {f} {n} …` if you have not")?;
                     }
-                    kick(f, n, "turn");
+                    if state != "working" {
+                        kick(f, n, "turn");
+                    }
                 }
                 Cmd::Why { at, json } => crate::why::show(ctx, &cfg, r, out, &at, json)?,
                 Cmd::Lesson(LessonCmd::Digest { fleet, days, min_fails }) => {
