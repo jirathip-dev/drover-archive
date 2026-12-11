@@ -1,0 +1,127 @@
+{
+  "blocks": [
+    {
+      "blocks": [
+        {
+          "id": "age-list",
+          "rows": [
+            {
+              "id": "age-row",
+              "subtitle": {
+                "text": "as of: not yet known",
+                "tone": "warn"
+              },
+              "title": "Snapshot",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "snapshot",
+      "id": "age",
+      "type": "section"
+    },
+    {
+      "id": "issue-list",
+      "rows": [
+        {
+          "badge": {
+            "text": "merged",
+            "tone": "ok"
+          },
+          "id": "i-docs-6",
+          "menu": [
+            {
+              "label": "issue #6",
+              "tap": {
+                "url": "https://github.com/acme-example/docs/issues/6"
+              }
+            }
+          ],
+          "tap": {
+            "sheet": "/screens/desk/commit/docs/0707070707070707070707070707070707070707"
+          },
+          "title": "docs#6 Fix broken links in the quickstart",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T05:04:48Z"
+          }
+        },
+        {
+          "badge": {
+            "text": "merged",
+            "tone": "ok"
+          },
+          "id": "i-acme-web-39",
+          "menu": [
+            {
+              "label": "issue #39",
+              "tap": {
+                "url": "https://github.com/acme-example/acme-web/issues/39"
+              }
+            }
+          ],
+          "tap": {
+            "sheet": "/screens/desk/commit/acme-web/2828282828282828282828282828282828282828"
+          },
+          "title": "acme-web#39 Footer links open in the same tab",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T02:51:28Z"
+          }
+        },
+        {
+          "badge": {
+            "text": "merged",
+            "tone": "ok"
+          },
+          "id": "i-acme-api-12",
+          "menu": [
+            {
+              "label": "issue #12",
+              "tap": {
+                "url": "https://github.com/acme-example/acme-api/issues/12"
+              }
+            }
+          ],
+          "tap": {
+            "sheet": "/screens/desk/commit/acme-api/0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"
+          },
+          "title": "acme-api#12 Health endpoint reports the DB pool",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T01:11:28Z"
+          }
+        },
+        {
+          "badge": {
+            "text": "merged",
+            "tone": "ok"
+          },
+          "id": "i-acme-web-36",
+          "menu": [
+            {
+              "label": "issue #36",
+              "tap": {
+                "url": "https://github.com/acme-example/acme-web/issues/36"
+              }
+            }
+          ],
+          "tap": {
+            "sheet": "/screens/desk/commit/acme-web/2525252525252525252525252525252525252525"
+          },
+          "title": "acme-web#36 Checkout: keep the cart across sign-…",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T00:04:48Z"
+          }
+        }
+      ],
+      "type": "list"
+    }
+  ],
+  "id": "issues-done",
+  "title": "Done",
+  "type": "screen"
+}

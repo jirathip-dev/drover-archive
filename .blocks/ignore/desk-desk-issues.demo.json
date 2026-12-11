@@ -1,0 +1,42 @@
+[
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#issues-flight/list#issue-list/row#i-acme-web-48",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#issues-flight/list#issue-list/row#i-acme-web-44",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#issues-flight/list#issue-list/row#i-acme-web-38",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#issues-flight/list#issue-list/row#i-acme-web-41",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#issues-flight/list#issue-list/row#i-acme-api-15",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#issues-flight/list#issue-list/row#i-acme-api-17",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#issues-flight/list#issue-list/row#i-acme-api-19",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/placeholder",
+    "at": "screen#issues-flight/list#issue-list/row#i-acme-api-22",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  }
+]

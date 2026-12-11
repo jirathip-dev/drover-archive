@@ -100,6 +100,7 @@ Today's reads stay as they are and both UIs use them: `state`, `health`, `queue`
 |---|---|---|
 | `GET issue/<fleet>/<n>` | grown: the issue itself, beside today's verdicts | 3 |
 | `GET pr/<fleet>/<n>` | new | 3; `files` in 10 |
+| `GET commit/<fleet>/<sha>` | new (#2742) | 10 |
 | `GET lanes` | grown: `groups` | 4 |
 | `GET gates`, `GET gates/<fleet>/<run>`, `GET gates/<fleet>/<run>/kept/<step>/<file>` | new | 5 |
 | `GET issues?view=&fleet=&q=&after=` | new | 7 |
@@ -121,6 +122,7 @@ pub struct IssueView {
     pub pr: Option<PrLine>,            // today's type
     pub asks: Vec<AskLine>,            // open and answered, newest first
     pub epic: Option<u64>,
+    pub wave: Option<WaveLink>,        // #2751: beside `epic`, a separate tag
     pub tracker: String,               // `local` or `github`: which link the one helper builds
 }
 pub struct Spec { pub current: String, pub amendments: Vec<String>, pub earlier: Option<String> }   // markdown; `earlier` stays folded
@@ -140,8 +142,18 @@ pub struct Pr {
 pub struct Check { pub name: String, pub state: String, pub secs: Option<u64>, pub run: Option<u64>, pub tail: String }
 pub struct Status { pub context: String, pub state: String, pub text: String }                     // `text`: verdict.md
 pub struct Commit { pub sha: String, pub subject: String, pub ts: u64 }
-pub struct FileDiff { pub file: String, pub status: String, pub adds: u32, pub dels: u32, pub trimmed: bool, pub hunks: Vec<Hunk> }
-pub struct Hunk { pub at: String, pub lines: Vec<String> }
+pub struct FileDiff {
+    pub file: String, pub from: Option<String>, pub status: String, pub adds: u32, pub dels: u32,
+    pub trimmed: Option<String>,       // lockfile, generated (`*.snap`, `*.d.ts`), too-big (blocks' cap): no hunks
+    pub hunks: Vec<DiffHunk>,
+}
+pub struct DiffHunk { pub at: String, pub old: Option<u32>, pub new: Option<u32>, pub lines: Vec<String> }
+
+/// `commit/<fleet>/<sha>` (#2742): a commit against its first parent, read once by sha like a PR head's diff.
+pub struct CommitView { pub fleet: String, pub sha: String, pub subject: String, pub files: Option<Vec<FileDiff>> }
+
+/// #2751: `Of` a wave (`triage bundle`) and its sources; `In` an issue bundled into `wave`, `open` while the wave is.
+pub enum WaveLink { Of { sources: Vec<u64> }, In { wave: u64, open: bool } }   // JSON: {"is": "of"|"in", ...}
 
 /// `lanes`, grown (#2312): the same lanes, grouped by what their issue is doing.
 pub struct LaneGroup { pub id: String, pub rows: Vec<FlowRow> }       // working, gates, next, held, owner, stuck, idle
@@ -182,6 +194,8 @@ pub struct IssueRow {
     pub view: String,                  // which saved view holds it
     pub waiting: String,
     pub lane: Option<String>, pub pr: PrLine, pub epic: Option<u64>, pub t: u64,
+    pub wave: Option<WaveLink>,        // #2751: beside `epic`, each its own tag and link
+    pub sha: Option<String>,           // a merged row's merge commit: its row opens the commit sheet
 }
 
 /// `events`, grown: `now`, `more` and `steps` on the answer; on each `Ev`:
@@ -246,5 +260,6 @@ terminal may run them, the manifest's list (the cooee plugin's, which #2234 remo
 - an issue's spec and comments: the local tracker's rows in `state.db` (a read), a GitHub fleet's cached spec;
 - a PR's commits and diff: read once per head sha by the background reader that feeds lane tails today, kept under
   the state folder by sha (a head never changes). Until it is there `files` is none and the screen says so; the
-  stream brings it;
+  stream brings it; a single or merge commit's diff (`commit/<fleet>/<sha>`, `/screens/desk/commit/<fleet>/<sha>`)
+  is read and kept by sha the same way (#2742);
 - a run's log tail and kept files: the files `pipeline show` reads, by path.

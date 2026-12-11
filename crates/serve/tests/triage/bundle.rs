@@ -346,3 +346,134 @@ fn a_queued_epic_parent_refuses_before_the_wave_is_filed_or_the_queue_moves() {
     assert_eq!(order, [2300, 2301, 2302]);
     assert_eq!(read(&c.state).unwrap().len(), before, "no event logged");
 }
+
+fn screen(c: &drover::Ctx, r: &Fake, path: &str) -> Value {
+    let s = drover_serve::Server::new(c, r, Some("127.0.0.1:7777".into()));
+    let res = s.respond(&format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n\r\n"), c.now);
+    let res = String::from_utf8_lossy(&res).into_owned();
+    assert!(res.starts_with("HTTP/1.1 200"), "{path}: {res}");
+    serde_json::from_str(res.split_once("\r\n\r\n").unwrap().1).unwrap()
+}
+
+fn line_of(out: &str, n: u64) -> &str {
+    let at = format!("#{n} ");
+    out.lines()
+        .find(|l| l.contains(&at))
+        .unwrap_or_else(|| panic!("#{n}: {out}"))
+}
+
+fn waved(c: &drover::Ctx, r: &Fake) {
+    for n in 2300..=2303 {
+        put(c, n);
+    }
+    ok(c, r, &["epic", "sendmeter", "2303", "add", "2300", "2301", "2302"]);
+    ok(c, r, &["queue", "sendmeter", "add", "2300", "2301", "2302"]);
+    let sp = spec(c);
+    let bundle = [
+        "triage",
+        "bundle",
+        "sendmeter",
+        "2300",
+        "2301",
+        "--keep-open",
+        "--title",
+        "Two",
+        "--spec",
+        &sp,
+    ];
+    assert!(ok(c, r, &bundle).contains("into sendmeter#2304"));
+    let spawn = json!({"role": "impl", "agent": "sendmeter-impl-2304", "branch": "issue-2304"});
+    append(&c.state, &Event::new(c.now, "sendmeter", Some(2304), "spawn", spawn)).unwrap();
+}
+
+#[test]
+fn a_wave_reads_its_sources_from_the_bundle_event_alone_and_every_surface_tags_it_beside_its_epic() {
+    let _env = super::env_lock();
+    let c = ctx(&tmpdir("bundle-tags"), &local_config());
+    let _sh = FakeShed::attached(&c);
+    let r = Fake::default();
+    waved(&c, &r);
+    let before = r.calls.borrow().len();
+    let events = read(&c.state).unwrap();
+    let st = fold(&events);
+    assert_eq!(drover::bundle::sources_of(&events, "sendmeter", 2304), [2300, 2301]);
+    assert_eq!(drover::bundle::wave_of(&events, "sendmeter", 2300), Some(2304));
+    assert_eq!(drover::bundle::wave_of(&events, "sendmeter", 2302), None);
+    let tags = |n| drover::bundle::tags(&events, &events, &st, ("sendmeter", n));
+    assert_eq!(
+        tags(2304),
+        ["epic #2303", "wave of #2300 #2301"],
+        "two tags, epic first"
+    );
+    assert_eq!(tags(2300), ["in wave #2304"]);
+    assert_eq!(tags(2302), ["epic #2303"]);
+
+    let ls = ok(&c, &r, &["queue", "sendmeter", "ls"]);
+    assert!(
+        line_of(&ls, 2304).ends_with("  epic #2303  wave of #2300 #2301"),
+        "{ls}"
+    );
+    let status = ok(&c, &r, &["status", "sendmeter"]);
+    assert!(
+        line_of(&status, 2304).ends_with(" · epic #2303 · wave of #2300 #2301"),
+        "{status}"
+    );
+    let calls = r.calls.borrow().clone();
+    let tracker: Vec<&String> = calls[before..].iter().filter(|c| c.starts_with("gh ")).collect();
+    assert!(tracker.is_empty(), "no tracker call: {tracker:?}");
+    let waiting = ok(&c, &r, &["waiting", "sendmeter"]);
+    assert!(
+        waiting.contains("sendmeter #2304 [epic #2303] [wave of #2300 #2301] "),
+        "{waiting}"
+    );
+}
+
+#[test]
+fn the_api_board_and_desk_rows_carry_the_wave_beside_the_epic_and_link_both() {
+    let _env = super::env_lock();
+    let c = ctx(&tmpdir("bundle-api"), &local_config());
+    let _sh = FakeShed::attached(&c);
+    let r = Fake::default();
+    waved(&c, &r);
+
+    let w = screen(&c, &r, "/api/v1/issue/sendmeter/2304");
+    assert_eq!(w["epic"], 2303, "{w}");
+    assert_eq!(w["wave"], json!({"is": "of", "sources": [2300, 2301]}));
+    let src = screen(&c, &r, "/api/v1/issue/sendmeter/2300");
+    assert_eq!(src["wave"], json!({"is": "in", "wave": 2304, "open": true}));
+    assert_eq!(src["epic"], Value::Null, "the bundle moved the epic onto the wave");
+    let q = screen(&c, &r, "/api/v1/queue");
+    let rows = q["fleets"][0]["rows"].as_array().unwrap();
+    let row = rows
+        .iter()
+        .find(|x| x["issue"] == 2304)
+        .unwrap_or_else(|| panic!("{q}"));
+    assert_eq!(
+        (row["epic"].clone(), row["wave"]["is"].clone()),
+        (json!(2303), json!("of"))
+    );
+
+    let board = screen(&c, &r, "/screens/queue?repo=sendmeter");
+    let sub = &by_id(&board, "q-sendmeter-2304").unwrap()["subtitle"];
+    assert!(sub.to_string().contains("epic #2303 · wave of #2300 #2301"), "{sub}");
+
+    let sheet = screen(&c, &r, "/screens/issues/sendmeter/2304");
+    let tag = |id: &str| by_id(&sheet, id).unwrap_or_else(|| panic!("{id}: {sheet}")).clone();
+    assert_eq!(tag("tag-0")["title"], "epic #2303");
+    assert_eq!(tag("tag-0")["tap"], json!({"sheet": "/screens/issues/sendmeter/2303"}));
+    assert_eq!(tag("tag-1")["title"], "wave of #2300 #2301: #2300");
+    assert_eq!(tag("tag-2")["tap"], json!({"sheet": "/screens/issues/sendmeter/2301"}));
+
+    let desk = screen(&c, &r, "/screens/desk/issues?view=flight");
+    let row = by_id(&desk, "i-sendmeter-2304").unwrap_or_else(|| panic!("{desk}"));
+    assert!(
+        row["subtitle"].to_string().contains("epic #2303 · wave of #2300 #2301"),
+        "{row}"
+    );
+    let menu: Vec<&Value> = row["menu"].as_array().unwrap().iter().map(|a| &a["label"]).collect();
+    assert_eq!(
+        menu,
+        ["epic #2303", "wave of #2300 #2301: #2300", "wave of #2300 #2301: #2301"]
+    );
+    assert_eq!(row["tap"], json!({"sheet": "/screens/issues/sendmeter/2304"}));
+}

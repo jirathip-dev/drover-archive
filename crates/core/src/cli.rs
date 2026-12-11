@@ -1334,6 +1334,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     "{:<12} {:<6} {:<12} {:<24} {:<5}{} WAITING",
                     "FLEET", "ISSUE", "STATE", "LANE", "AGE", head
                 )?;
+                let bundles = crate::bundle::read(&ctx.state);
                 for s in rows {
                     let paused = cfg
                         .as_ref()
@@ -1352,7 +1353,16 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                             Some(format!("on {}: {}", e.str("host")?, e.str("why")?))
                         })
                         .unwrap_or_else(|| "-".into());
-                    writeln!(out, "{:<pad$}{} {w}{}", status_line(s, &events, ctx), host(s), root(s))?;
+                    let tags: String = (crate::bundle::tags(&events, &bundles, &all, (&s.fleet, s.issue)).iter())
+                        .map(|t| format!(" · {t}"))
+                        .collect();
+                    writeln!(
+                        out,
+                        "{:<pad$}{} {w}{}{tags}",
+                        status_line(s, &events, ctx),
+                        host(s),
+                        root(s)
+                    )?;
                 }
                 write!(out, "{serial}")?;
                 if let Some(c) = &cfg {
@@ -1479,52 +1489,12 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
         } => {
             let fleet = crate::rename::current(&ctx.state, &fleet);
             let (_live, events) = crate::view::open(&ctx.state)?;
-            let rows = queue::ls_json(&events, &events.states, &fleet);
+            let rows = queue::ls_json(&events, &crate::bundle::read(&ctx.state), &fleet);
             if json {
                 writeln!(out, "{}", serde_json::to_string_pretty(&rows)?)?;
             }
-            for r in rows.as_array().into_iter().flatten().filter(|_| !json) {
-                let i = queue::Item {
-                    blockers: serde_json::from_value(r["blocked_by"].clone())?,
-                    ext: serde_json::from_value(r["blocked_ext"].clone())?,
-                    ..queue::Item::default()
-                };
-                let mut on = String::new();
-                if !i.ext.is_empty() || !i.blockers.is_empty() {
-                    on = format!("  blocked by {}", queue::labels(&i));
-                }
-                if r["serial"] == true {
-                    on += "  serial";
-                }
-                if r["design"] == true {
-                    on += "  design";
-                }
-                if r["architect"] == true {
-                    on += "  architect";
-                }
-                if r["repro"] == true {
-                    on += "  repro";
-                }
-                if let Some(p) = r["playbook"].as_str() {
-                    on += &format!("  {p}");
-                }
-                if let Some(v) = r["verify"].as_bool() {
-                    on += if v { "  verify on" } else { "  verify off" };
-                }
-                if r["needs"].as_array().is_some_and(|n| !n.is_empty()) {
-                    on += &format!("  needs {}", r["needs"].to_string().replace(['[', ']', '"'], ""));
-                }
-                if let Some(w) = r["why"].as_str() {
-                    on += &format!("  parked: {w}");
-                }
-                let n = |k: &str| r[k].as_u64().unwrap_or_default();
-                writeln!(
-                    out,
-                    "{:>2} #{:<5} {}{on}",
-                    n("pos"),
-                    n("issue"),
-                    r["state"].as_str().unwrap_or_default()
-                )?;
+            if !json {
+                queue::ls_text(&rows, out)?;
             }
         }
         Cmd::Doctor { json, config_only } => return crate::doctor::doctor(ctx, r, out, json, config_only),
@@ -1845,17 +1815,20 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                         }
                     }
                     let seen = flow.then(|| crate::flow::facts::Seen::load(ctx, &cfg)).transpose()?;
+                    let bundles = crate::bundle::read(&ctx.state);
                     for w in rows.iter().filter(|_| !json) {
                         let place = at
                             .get(&w.lane)
                             .filter(|p| !p.is_empty())
                             .map_or(String::new(), |p| format!(" · {p}"));
                         let flow = crate::promise::waits(w, (&cfg, &st, &agents), seen.as_ref())?;
+                        let tags = crate::bundle::tags(&events, &bundles, &st, (&w.fleet, w.issue));
                         writeln!(
                             out,
-                            "{} #{} {}: {} ({}{place}){}{flow}",
+                            "{} #{}{} {}: {} ({}{place}){}{flow}",
                             w.fleet,
                             w.issue,
+                            tags.iter().map(|t| format!(" [{t}]")).collect::<String>(),
                             w.who,
                             w.what,
                             crate::events::ago(ctx.now, w.since),

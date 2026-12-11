@@ -93,7 +93,7 @@ fn markdown(id: &str, body: &str) -> Vec<k::Block> {
     out
 }
 
-pub(super) fn issue_sheet(i: &IssueSheet, repo: &str, row: Option<k::Block>) -> k::Block {
+pub(super) fn issue_sheet(i: &IssueSheet, repo: &str, row: Option<k::Block>, tags: Vec<k::Act>) -> k::Block {
     let mut head = vec![titled("state", "state").badge(label(
         i.state.to_lowercase(),
         if i.state == "OPEN" { Tone::Ok } else { Tone::Mute },
@@ -101,6 +101,13 @@ pub(super) fn issue_sheet(i: &IssueSheet, repo: &str, row: Option<k::Block>) -> 
     if !i.labels.is_empty() {
         head.push(titled("labels", "labels").subtitle(plain(i.labels.join(", "))));
     }
+    let tag = |(j, a): (usize, k::Act)| {
+        a.tap.map_or_else(
+            || titled(format!("tag-{j}"), a.label.as_str()),
+            |t| link(&format!("tag-{j}"), &a.label, t),
+        )
+    };
+    head.extend(tags.into_iter().enumerate().map(tag));
     let mut blocks = vec![rows_list("issue-head", head.into_iter().map(Kind::block).collect())];
     blocks.push(section("spec", "spec", markdown("spec-body", &i.body)));
     if !i.comments.is_empty() {
@@ -151,6 +158,7 @@ impl Server<'_> {
         let range = format!("{}..{sha}", p.base);
         let commits = crate::forge::git::commits(&self.r, &dir, &range).unwrap_or_default();
         Some(PrSheet {
+            files: crate::serve::diff::pr(ctx, &self.r, f, &p.base, &sha),
             fleet: f.name.clone(),
             pr: n,
             issue: p.issue,
@@ -406,6 +414,10 @@ fn shot_blocks(i: usize, shots: &[PrShot]) -> Vec<k::Block> {
     b
 }
 
+pub(super) fn commit_path(fleet: &str, sha: &str) -> String {
+    format!("/screens/desk/commit/{fleet}/{sha}")
+}
+
 pub(super) fn pr_sheet(p: &PrSheet, repo: &str) -> k::Block {
     let head = vec![
         titled("state", "state").badge(label(p.state.to_lowercase(), Tone::Mute)),
@@ -423,11 +435,17 @@ pub(super) fn pr_sheet(p: &PrSheet, repo: &str) -> k::Block {
         let row = |(i, c): (usize, &PrCommit)| {
             titled(format!("commit-{i}"), c.subject.as_str())
                 .value(format!("{:.7}", c.sha))
+                .tap(sheet(commit_path(&p.fleet, &c.sha)))
                 .block()
         };
         let rows = p.commits.iter().enumerate().map(row).collect();
         blocks.push(section("commits", "commits", vec![rows_list("commit-list", rows)]));
     }
+    blocks.push(section(
+        "files",
+        "files",
+        crate::serve::diff::blocks(p.files.as_deref()),
+    ));
     k::Modal::new(format!("{repo} PR #{} {}", p.pr, p.title).trim_end(), blocks)
         .id(format!("prs-{}-{}", p.fleet, p.pr))
         .cancel("Done")

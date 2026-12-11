@@ -444,7 +444,7 @@ export type Drive = { tone: string, line: string, meta: Array<string>, pass: boo
  */
 export type DriveAct = { who: string, words: string, code: string, };
 
-export type QueueRow = { issue: number, state: string, tone: string, age: string, t: number, act: string, grow: string, coat: string, queued: boolean, check: boolean, groups: Array<string>, blocked_by?: number | null, title?: string | null, stage: Array<Stage>, lane: string, live: boolean, pr: PrLine, dead: boolean, notes: Array<string>, decided?: string | null, ask?: Ask | null, open?: NeedAsk | null, mv: boolean, up?: number | null, down?: number | null, lanes: Array<QueueLane>, runtime: string, host: string, where: string, };
+export type QueueRow = { issue: number, state: string, tone: string, age: string, t: number, act: string, grow: string, coat: string, queued: boolean, check: boolean, groups: Array<string>, blocked_by?: number | null, title?: string | null, stage: Array<Stage>, lane: string, live: boolean, pr: PrLine, dead: boolean, notes: Array<string>, decided?: string | null, ask?: Ask | null, open?: NeedAsk | null, mv: boolean, up?: number | null, down?: number | null, lanes: Array<QueueLane>, runtime: string, host: string, where: string, epic?: number | null, wave?: WaveLink | null, };
 
 /**
  * A pipeline chip: its kind's glyph `g` and class `k`, `at` before (`-1`), on (`0`) or after (`1`) where the issue is, a check's PASS at the PR head `ok`.
@@ -498,7 +498,7 @@ export type Ev = { seq: number, ts: number, fleet: string, issue?: number | null
 /**
  * API v1's `issue/<fleet>/<n>`: its recorded verdicts, newest first; its latest why note.
  */
-export type IssueView = { fleet: string, issue: number, verdicts: Array<Verdict>, why?: WhyNote | null, pending?: PendingStart | null, sheet?: IssueSheet | null, pr?: PrSheet | null, };
+export type IssueView = { fleet: string, issue: number, verdicts: Array<Verdict>, why?: WhyNote | null, pending?: PendingStart | null, sheet?: IssueSheet | null, pr?: PrSheet | null, epic?: number | null, wave?: WaveLink | null, };
 
 /**
  * A local tracker's issue: `body` its spec as written (markdown), its comments oldest first.
@@ -510,7 +510,7 @@ export type IssueNote = { author: string, at: number, body: string, };
 /**
  * A local forge's PR: `base` ← `head` at `sha`, the `gates` check at the head, the head's statuses, its commits.
  */
-export type PrSheet = { fleet: string, pr: number, issue?: number | null, title: string, state: string, base: string, head: string, sha: string, body: string, checks: Array<PrCheck>, statuses: Array<PrStatus>, commits: Array<PrCommit>, };
+export type PrSheet = { fleet: string, pr: number, issue?: number | null, title: string, state: string, base: string, head: string, sha: string, body: string, checks: Array<PrCheck>, statuses: Array<PrStatus>, commits: Array<PrCommit>, files?: Array<FileDiff> | null, };
 
 /**
  * A check at the head: `secs` it ran, its log's last lines, `log` the full log's path and `files` its kept files' (`/check/<fleet>/<sha>/...`).
@@ -528,6 +528,36 @@ export type PrStatus = { context: string, state: string, text: string, verdict?:
 export type PrShot = { name: string, src?: string | null, };
 
 export type PrCommit = { sha: string, subject: string, };
+
+/**
+ * One file of a diff: `trimmed` (lockfile, generated, too-big) folds it to one row with no hunks.
+ */
+export type FileDiff = { file: string, from?: string | null, status: string, adds: number, dels: number, trimmed?: string | null, hunks: Array<DiffHunk>, };
+
+/**
+ * A hunk: its `@@` line, its lines, and the old and new line numbers it starts at.
+ */
+export type DiffHunk = { at: string, old?: number | null, new?: number | null, lines: Array<string>, };
+
+/**
+ * API v1's `commit/<fleet>/<sha>`: a commit's subject and its diff against its first parent; `files` none until read.
+ */
+export type CommitView = { fleet: string, sha: string, subject: string, files?: Array<FileDiff> | null, };
+
+/**
+ * API v1's `issues?view=&fleet=&q=&after=`: the saved view's rows, a page at a time (`more` the next page's query), and each view's count.
+ */
+export type Issues = { now: number, view: string, counts: { [key in string]: number }, rows: Array<IssueRow>, more?: string | null, };
+
+/**
+ * An issue as a saved view lists it: `view` the one that holds it, `sha` a merged one's merge commit.
+ */
+export type IssueRow = { fleet: string, issue: number, title: string, state: string, tone: string, view: string, waiting: string, lane?: string | null, pr: PrLine, epic?: number | null, wave?: WaveLink | null, sha?: string | null, t: number, };
+
+/**
+ * An issue's wave (#2751): `Of` the wave its sources were bundled into, `In` a source bundled into `wave`, still `open`.
+ */
+export type WaveLink = { "is": "of", sources: Array<number>, } | { "is": "in", wave: number, open: boolean, };
 
 /**
  * The issue's latest why note: the round head it is on, its round and its `Owner:` line.

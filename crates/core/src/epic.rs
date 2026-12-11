@@ -232,7 +232,7 @@ fn opened(events: &[Event], st: &States, fleet: &str) -> Members {
     m
 }
 
-pub(crate) fn parent_of(events: &[Event], st: &States, fleet: &str, n: u64) -> Option<u64> {
+pub fn parent_of(events: &[Event], st: &States, fleet: &str, n: u64) -> Option<u64> {
     opened(events, st, fleet)
         .into_iter()
         .find(|(_, s)| s.contains(&n))

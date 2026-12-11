@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 
 mod chat;
 mod design;
+mod diff;
 mod fresh;
 mod hub;
 mod jobs;
@@ -1275,7 +1276,7 @@ impl<'a> Server<'a> {
             false => "",
         };
         let asks = crate::events::open_asks(events);
-        let waits = self.waits(ctx, cfg, events, &ls);
+        let (waits, bundles) = (self.waits(ctx, cfg, events, &ls), crate::bundle::read(&ctx.state));
         for (f, fc) in &cfg.fleet {
             let q = queue::view(events, st, f);
             let mine: Vec<&IssueState> = st.values().filter(|s| s.fleet == *f).collect();
@@ -1364,11 +1365,7 @@ impl<'a> Server<'a> {
                         t,
                         act: act(if up { "update" } else { "" }, state).into(),
                         grow: stage(state, act(if up { "update" } else { "" }, state)).into(),
-                        coat: if lane.is_empty() {
-                            String::new()
-                        } else {
-                            coat(lane).replace("--", "--r")
-                        },
+                        coat: row_coat(lane),
                         queued: k.is_some(),
                         check: k.and_then(|k| q.get(k)).is_some_and(|x| x.check),
                         groups: queue::groups(&q, events, fc, f, n)
@@ -1393,6 +1390,8 @@ impl<'a> Server<'a> {
                         runtime: on.map(|l| l.runtime.clone()).unwrap_or_default(),
                         host: on.map(lanes::Lane::at).unwrap_or_default(),
                         place: on.map(|l| l.place.clone()).unwrap_or_default(),
+                        epic: crate::epic::parent_of(events, st, f, n),
+                        wave: crate::bundle::link(&bundles, st, f, n),
                     },
                 ));
             }
@@ -2259,6 +2258,14 @@ pub fn export(
         std::fs::write(dir.join(name), body)?;
     }
     Ok(())
+}
+
+fn row_coat(lane: &str) -> String {
+    if lane.is_empty() {
+        String::new()
+    } else {
+        coat(lane).replace("--", "--r")
+    }
 }
 
 fn pr_data(ctx: &Ctx, fc: Option<&crate::config::Fleet>, fleet: &str, issue: u64, s: Option<&IssueState>) -> PrLine {

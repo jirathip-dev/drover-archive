@@ -1,0 +1,143 @@
+{
+  "blocks": [
+    {
+      "blocks": [
+        {
+          "id": "age-list",
+          "rows": [
+            {
+              "id": "age-row",
+              "subtitle": {
+                "text": "as of: not yet known",
+                "tone": "warn"
+              },
+              "title": "Snapshot",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "snapshot",
+      "id": "age",
+      "type": "section"
+    },
+    {
+      "id": "issue-list",
+      "rows": [
+        {
+          "badge": {
+            "text": "queued",
+            "tone": "warn"
+          },
+          "id": "i-acme-web-45",
+          "tap": {
+            "url": "https://github.com/acme-example/acme-web/issues/45"
+          },
+          "title": "acme-web#45 Image lazy-loading on the product gr…",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T06:52:08Z"
+          }
+        },
+        {
+          "badge": {
+            "text": "queued",
+            "tone": "warn"
+          },
+          "id": "i-docs-10",
+          "tap": {
+            "url": "https://github.com/acme-example/docs/issues/10"
+          },
+          "title": "docs#10 Search across all versions",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T06:52:08Z"
+          }
+        },
+        {
+          "badge": {
+            "text": "queued",
+            "tone": "warn"
+          },
+          "id": "i-acme-api-21",
+          "tap": {
+            "url": "https://github.com/acme-example/acme-api/issues/21"
+          },
+          "title": "acme-api#21 Rate-limit the public search endpoin…",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T06:50:10Z"
+          }
+        },
+        {
+          "badge": {
+            "text": "queued",
+            "tone": "warn"
+          },
+          "id": "i-acme-web-46",
+          "tap": {
+            "url": "https://github.com/acme-example/acme-web/issues/46"
+          },
+          "title": "acme-web#46 Locale switcher in the header",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T06:53:00Z"
+          }
+        },
+        {
+          "badge": {
+            "text": "queued",
+            "tone": "warn"
+          },
+          "id": "i-acme-web-47",
+          "subtitle": "held until #46",
+          "tap": {
+            "url": "https://github.com/acme-example/acme-web/issues/47"
+          },
+          "title": "acme-web#47 Translate the checkout flow",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T06:52:08Z"
+          }
+        },
+        {
+          "badge": {
+            "text": "queued",
+            "tone": "warn"
+          },
+          "id": "i-acme-web-49",
+          "subtitle": "held until #47",
+          "tap": {
+            "url": "https://github.com/acme-example/acme-web/issues/49"
+          },
+          "title": "acme-web#49 หน้าตั้งค่า: แสดงชื่อทีมภาษาไทยให้คร…",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T06:53:30Z"
+          }
+        },
+        {
+          "badge": {
+            "text": "queued",
+            "tone": "warn"
+          },
+          "id": "i-acme-web-50",
+          "subtitle": "held until #49",
+          "tap": {
+            "url": "https://github.com/acme-example/acme-web/issues/50"
+          },
+          "title": "acme-web#50 Settings: keep the team switcher in …",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T06:53:30Z"
+          }
+        }
+      ],
+      "type": "list"
+    }
+  ],
+  "id": "issues-queued",
+  "title": "Queued",
+  "type": "screen"
+}

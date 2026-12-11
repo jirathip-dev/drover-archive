@@ -866,6 +866,8 @@ pub struct QueueRow {
     pub host: String,
     #[serde(rename = "where")]
     pub place: String,
+    pub epic: Option<u64>,
+    pub wave: Option<crate::bundle::WaveLink>,
 }
 
 /// A pipeline chip: its kind's glyph `g` and class `k`, `at` before (`-1`), on (`0`) or after (`1`) where the issue is, a check's PASS at the PR head `ok`.
@@ -1008,6 +1010,8 @@ pub struct IssueView {
     pub pending: Option<PendingStart>,
     pub sheet: Option<IssueSheet>,
     pub pr: Option<PrSheet>,
+    pub epic: Option<u64>,
+    pub wave: Option<crate::bundle::WaveLink>,
 }
 
 /// A local tracker's issue: `body` its spec as written (markdown), its comments oldest first.
@@ -1041,6 +1045,60 @@ pub struct PrSheet {
     pub checks: Vec<PrCheck>,
     pub statuses: Vec<PrStatus>,
     pub commits: Vec<PrCommit>,
+    pub files: Option<Vec<FileDiff>>,
+}
+
+/// One file of a diff: `trimmed` (lockfile, generated, too-big) folds it to one row with no hunks.
+pub struct FileDiff {
+    pub file: String,
+    pub from: Option<String>,
+    pub status: String,
+    pub adds: u32,
+    pub dels: u32,
+    pub trimmed: Option<String>,
+    pub hunks: Vec<DiffHunk>,
+}
+
+/// A hunk: its `@@` line, its lines, and the old and new line numbers it starts at.
+pub struct DiffHunk {
+    pub at: String,
+    pub old: Option<u32>,
+    pub new: Option<u32>,
+    pub lines: Vec<String>,
+}
+
+/// API v1's `commit/<fleet>/<sha>`: a commit's subject and its diff against its first parent; `files` none until read.
+pub struct CommitView {
+    pub fleet: String,
+    pub sha: String,
+    pub subject: String,
+    pub files: Option<Vec<FileDiff>>,
+}
+
+/// API v1's `issues?view=&fleet=&q=&after=`: the saved view's rows, a page at a time (`more` the next page's query), and each view's count.
+pub struct Issues {
+    pub now: u64,
+    pub view: String,
+    pub counts: BTreeMap<String, usize>,
+    pub rows: Vec<IssueRow>,
+    pub more: Option<String>,
+}
+
+/// An issue as a saved view lists it: `view` the one that holds it, `sha` a merged one's merge commit.
+pub struct IssueRow {
+    pub fleet: String,
+    pub issue: u64,
+    pub title: String,
+    pub state: String,
+    pub tone: String,
+    pub view: String,
+    pub waiting: String,
+    pub lane: Option<String>,
+    pub pr: PrLine,
+    pub epic: Option<u64>,
+    pub wave: Option<crate::bundle::WaveLink>,
+    pub sha: Option<String>,
+    pub t: u64,
 }
 
 /// A check at the head: `secs` it ran, its log's last lines, `log` the full log's path and `files` its kept files' (`/check/<fleet>/<sha>/...`).

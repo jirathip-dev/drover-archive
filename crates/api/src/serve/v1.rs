@@ -138,7 +138,7 @@ impl Server<'_> {
             ("GET", Some("config")) => settings(ctx, &self.r).map_or_else(|e| done(Err(e)), |v| out("200 OK", &v)),
             ("GET", Some("host")) => out("200 OK", &roots(ctx, self.host_tab(ctx))),
             ("GET", Some("queue")) => out("200 OK", &marked(ctx, self.queue_tab(ctx))),
-            ("GET", Some(x)) if x.starts_with("issue/") => self.issue_api(ctx, &x[6..]),
+            ("GET", Some(x)) if DESK.iter().any(|d| x.starts_with(d)) => self.desk_api(ctx, x, &f),
             ("GET", Some("lessons")) => out("200 OK", &lessons(ctx)),
             ("GET", Some(x)) if x.starts_with("lessons/") && x.ends_with("/digest") => {
                 let (fleet, days) = (
@@ -211,14 +211,13 @@ impl Server<'_> {
                     &events(ctx, n("since").unwrap_or(0), n("until").unwrap_or(u64::MAX), 500),
                 )
             }
-            ("GET", Some(x)) if x.starts_with("job/") && !paired => {
+            ("GET", Some(x)) if (lane.is_some() || x.starts_with("job/")) && !paired => {
                 reply("401 Unauthorized", "UNPAIRED", "pair this device first")
             }
             ("GET", Some(x)) if x.starts_with("job/") => self.job(&x[4..]).map_or_else(
                 || reply("404 Not Found", "NOT_FOUND", "no such job"),
                 |j| out("200 OK", &j),
             ),
-            ("GET", _) if lane.is_some() && !paired => reply("401 Unauthorized", "UNPAIRED", "pair this device first"),
             ("GET", _) if lane.is_some() => {
                 let q = form(&format!("{query}&agent={}", lane.unwrap_or_default()));
                 let t = self.transcript(ctx, &q);
@@ -731,10 +730,41 @@ fn issue(ctx: &Ctx, fleet: &str, n: u64) -> IssueView {
             .map(start),
         sheet: None,
         pr: None,
+        epic: None,
+        wave: None,
     }
 }
 
+const DESK: [&str; 4] = ["issue/", "pr/", "commit/", "issues"];
+
+fn at_fleet<'a>(cfg: Option<&'a Config>, at: &'a str) -> Option<(&'a crate::config::Fleet, &'a str)> {
+    let (f, rest) = at.split_once('/')?;
+    Some((cfg?.fleet.get(f)?, rest))
+}
+
 impl Server<'_> {
+    fn desk_api(&self, ctx: &Ctx, x: &str, f: &BTreeMap<String, String>) -> Res {
+        let cfg = Config::kept(ctx).ok();
+        let fleet = |at| at_fleet(cfg.as_ref(), at);
+        let found = if x == "issues" {
+            serde_json::to_value(super::screens::issues(ctx, f)).ok()
+        } else if let Some(at) = x.strip_prefix("issue/") {
+            return self.issue_api(ctx, at);
+        } else if let Some((fc, n)) = x.strip_prefix("pr/").and_then(fleet) {
+            (n.parse().ok())
+                .and_then(|n| self.pr_sheet(ctx, fc, n))
+                .and_then(|p| serde_json::to_value(p).ok())
+        } else {
+            let at = x.strip_prefix("commit/").and_then(fleet);
+            at.and_then(|(fc, sha)| super::diff::commit(ctx, &self.r, fc, sha))
+                .and_then(|c| serde_json::to_value(c).ok())
+        };
+        found.map_or_else(
+            || reply("404 Not Found", "NOT_FOUND", format!("no {x}")),
+            |v| out("200 OK", &v),
+        )
+    }
+
     fn issue_api(&self, ctx: &Ctx, at: &str) -> Res {
         let Some((fleet, n)) = at.split_once('/').and_then(|(f, n)| Some((f, n.parse().ok()?))) else {
             return reply("404 Not Found", "NOT_FOUND", "issue/<fleet>/<n>");
@@ -742,9 +772,12 @@ impl Server<'_> {
         let cfg = Config::kept(ctx).ok();
         let fc = cfg.as_ref().and_then(|c| c.fleet.get(fleet));
         let pr = gh::cached_pr(ctx, fleet, n).at("number").as_u64();
+        let log = working(&ctx.state).unwrap_or_default();
         let view = IssueView {
             sheet: fc.and_then(|f| super::screens::issue_data(ctx, f, n)),
             pr: pr.and_then(|p| self.pr_sheet(ctx, fc?, p)),
+            epic: crate::epic::parent_of(&log, &log.states, fleet, n),
+            wave: crate::bundle::link(&crate::bundle::read(&ctx.state), &log.states, fleet, n),
             ..issue(ctx, fleet, n)
         };
         out("200 OK", &view)

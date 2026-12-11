@@ -13,6 +13,7 @@
         { "type": "screen", "id": "needs", "label": "Needs you", "source": "drover", "path": "/screens/cards", "place": "panel" },
         { "type": "screen", "id": "queue", "label": "Queue", "source": "drover", "path": "/screens/queue", "place": "panel" },
         { "type": "screen", "id": "lanes", "label": "Lanes", "source": "drover", "path": "/screens/lanes", "place": "panel" },
+        { "type": "screen", "id": "issues", "label": "Issues", "source": "drover", "path": "/screens/desk/issues", "place": "panel" },
         { "type": "screen", "id": "threads", "label": "Threads", "source": "drover", "path": "/screens/threads", "place": "panel" },
         { "type": "screen", "id": "events", "label": "Events", "source": "drover", "path": "/screens/events", "place": "panel" },
         { "type": "screen", "id": "scene", "label": "Scene", "source": "drover", "path": "/screens/scene", "place": "panel" },

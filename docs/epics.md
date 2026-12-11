@@ -23,3 +23,9 @@ drover epic acme 24 rm 13                 # unlink (it stays queued)
   an `epic` extra; the last child's own merge push is sent too.
 - An epic whose children are all dropped stays open for the owner to close. A parent closed by hand ends the epic
   with nothing said. `queue block <n> --on <parent>` waits for the whole epic.
+- #2751: a wave is not an epic. A wave is one issue built in one PR that replaces 2 to 6 source issues (`triage
+  bundle`); its sources are read from the `triage-bundle` events alone (`bundle::sources_of`, `bundle::wave_of`, no
+  tracker call). Every issue line and row shows the two as separate tags, epic first: `epic #P`, then `wave of #a #b`
+  on a wave or `in wave #W` on a source. `drover status` and `queue ls` end the issue's line with them (`queue ls` after its `blocked by` blockers), `drover
+  waiting` puts them after its `#N` in brackets, the Queue rows and /desk's saved views show them first in the
+  subtitle, and `/api/v1`'s `queue` rows, `issue/<fleet>/<n>` and `issues` rows carry `epic` and `wave`.

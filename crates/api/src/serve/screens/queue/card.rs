@@ -104,10 +104,18 @@ pub(super) fn row(
         ("issue", r.issue.into()),
         ("agent", r.lane.clone().into()),
     ]);
+    let tags = r.epic.map(|p| format!("epic #{p}")).into_iter();
+    let tags: Vec<String> = tags.chain(r.wave.as_ref().map(crate::bundle::WaveLink::tag)).collect();
+    let with = |s: String| {
+        tags.iter()
+            .cloned()
+            .chain([s].into_iter().filter(|s| !s.is_empty()))
+            .collect::<Vec<_>>()
+    };
     if let Some(b) = r.blocked_by {
-        v = v.subtitle(toned(format!("held until #{b}"), Tone::Bad));
-    } else if !sub.is_empty() {
-        v = v.subtitle(plain(cut(&sub, LINE)));
+        v = v.subtitle(toned(with(format!("held until #{b}")).join(" · "), Tone::Bad));
+    } else if !sub.is_empty() || !tags.is_empty() {
+        v = v.subtitle(plain(cut(&with(sub).join(" · "), LINE)));
     }
     if k.is_none() {
         v = v.value(since(r.t));

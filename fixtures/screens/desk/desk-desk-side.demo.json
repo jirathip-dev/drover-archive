@@ -75,6 +75,32 @@
         {
           "links": [
             {
+              "badge": {
+                "count": 11
+              },
+              "href": "#issues",
+              "label": "In flight"
+            },
+            {
+              "badge": {
+                "count": 7
+              },
+              "href": "#issues?view=queued",
+              "label": "Queued"
+            },
+            {
+              "badge": {
+                "count": 4
+              },
+              "href": "#issues?view=done",
+              "label": "Done"
+            }
+          ],
+          "title": "Issues"
+        },
+        {
+          "links": [
+            {
               "href": "#threads",
               "label": "Threads"
             }

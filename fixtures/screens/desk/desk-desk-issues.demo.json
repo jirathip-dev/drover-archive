@@ -1,0 +1,200 @@
+{
+  "blocks": [
+    {
+      "blocks": [
+        {
+          "id": "age-list",
+          "rows": [
+            {
+              "id": "age-row",
+              "subtitle": {
+                "text": "as of: not yet known",
+                "tone": "warn"
+              },
+              "title": "Snapshot",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "snapshot",
+      "id": "age",
+      "type": "section"
+    },
+    {
+      "id": "issue-list",
+      "rows": [
+        {
+          "badge": {
+            "text": "impl",
+            "tone": "warn"
+          },
+          "id": "i-acme-web-48",
+          "tap": {
+            "url": "https://github.com/acme-example/acme-web/issues/48"
+          },
+          "title": "acme-web#48 Settings: every pane passes a WCAG A…",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T06:53:20Z"
+          }
+        },
+        {
+          "badge": {
+            "text": "impl",
+            "tone": "warn"
+          },
+          "id": "i-acme-web-44",
+          "tap": {
+            "url": "https://github.com/acme-example/acme-web/issues/44"
+          },
+          "title": "acme-web#44 Mobile e2e suite on every PR",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T06:48:30Z"
+          }
+        },
+        {
+          "badge": {
+            "text": "review(2)",
+            "tone": "warn"
+          },
+          "id": "i-acme-web-38",
+          "tap": {
+            "url": "https://github.com/acme-example/acme-web/issues/38"
+          },
+          "title": "acme-web#38 Search page: debounce the query box",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T06:11:28Z"
+          }
+        },
+        {
+          "badge": {
+            "text": "impl",
+            "tone": "warn"
+          },
+          "id": "i-acme-web-41",
+          "tap": {
+            "url": "https://github.com/acme-example/acme-web/issues/41"
+          },
+          "title": "acme-web#41 Dark-mode toggle persists across rel…",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T06:01:28Z"
+          }
+        },
+        {
+          "badge": {
+            "text": "review(1)",
+            "tone": "warn"
+          },
+          "id": "i-acme-api-15",
+          "tap": {
+            "url": "https://github.com/acme-example/acme-api/issues/15"
+          },
+          "title": "acme-api#15 Cursor pagination for /v1/orders",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T05:44:48Z"
+          }
+        },
+        {
+          "badge": {
+            "text": "impl",
+            "tone": "warn"
+          },
+          "id": "i-docs-9",
+          "tap": {
+            "url": "https://github.com/acme-example/docs/issues/9"
+          },
+          "title": "docs#9 Add a changelog page",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T05:36:28Z"
+          }
+        },
+        {
+          "badge": {
+            "text": "impl",
+            "tone": "warn"
+          },
+          "id": "i-acme-api-17",
+          "tap": {
+            "url": "https://github.com/acme-example/acme-api/issues/17"
+          },
+          "title": "acme-api#17 Idempotency keys on POST /v1/payment…",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T05:28:08Z"
+          }
+        },
+        {
+          "badge": {
+            "text": "impl",
+            "tone": "warn"
+          },
+          "id": "i-docs-8",
+          "tap": {
+            "url": "https://github.com/acme-example/docs/issues/8"
+          },
+          "title": "docs#8 Document the orders pagination cursor",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T05:11:28Z"
+          }
+        },
+        {
+          "badge": {
+            "text": "impl",
+            "tone": "warn"
+          },
+          "id": "i-acme-api-19",
+          "tap": {
+            "url": "https://github.com/acme-example/acme-api/issues/19"
+          },
+          "title": "acme-api#19 Webhook retries with backoff",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T04:21:28Z"
+          }
+        },
+        {
+          "badge": {
+            "text": "impl",
+            "tone": "warn"
+          },
+          "id": "i-docs-7",
+          "tap": {
+            "url": "https://github.com/acme-example/docs/issues/7"
+          },
+          "title": "docs#7 Changelog page for the v2 API",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T03:56:40Z"
+          }
+        },
+        {
+          "badge": {
+            "text": "needs-human",
+            "tone": "bad"
+          },
+          "id": "i-acme-api-22",
+          "tap": {
+            "url": "https://github.com/acme-example/acme-api/issues/22"
+          },
+          "title": "acme-api#22 OpenAPI spec served at /v1/openapi.j…",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T05:55:00Z"
+          }
+        }
+      ],
+      "type": "list"
+    }
+  ],
+  "id": "issues-flight",
+  "title": "In flight",
+  "type": "screen"
+}

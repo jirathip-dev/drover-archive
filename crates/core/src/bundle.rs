@@ -263,3 +263,66 @@ pub fn kept_open(events: &[Event], fleet: &str, w: u64) -> Vec<u64> {
         .flat_map(|e| crate::queue::nums(e.val("sources")))
         .collect()
 }
+
+/// An issue's wave (#2751): `Of` the wave its sources were bundled into, `In` a source bundled into `wave`, still `open`.
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "is", rename_all = "kebab-case")]
+pub enum WaveLink {
+    Of { sources: Vec<u64> },
+    In { wave: u64, open: bool },
+}
+
+fn bundles<'a>(events: &'a [Event], fleet: &'a str) -> impl Iterator<Item = &'a Event> {
+    (crate::events::of_kind(events, &["triage-bundle"]).into_iter()).filter(move |e| e.fleet == fleet)
+}
+
+/// The wave `n` was bundled into, by the `triage-bundle` events.
+pub fn wave_of(events: &[Event], fleet: &str, n: u64) -> Option<u64> {
+    let has = |e: &&Event| crate::queue::nums(e.val("sources")).contains(&n);
+    bundles(events, fleet).filter(has).last()?.val("wave").as_u64()
+}
+
+/// The issues bundled into wave `w`, in the order bundled.
+pub fn sources_of(events: &[Event], fleet: &str, w: u64) -> Vec<u64> {
+    let mut out: Vec<u64> = (bundles(events, fleet).filter(|e| e.val("wave").as_u64() == Some(w)))
+        .flat_map(|e| crate::queue::nums(e.val("sources")))
+        .collect();
+    let mut seen = std::collections::BTreeSet::new();
+    out.retain(|n| seen.insert(*n));
+    out
+}
+
+/// `n`'s wave link: a wave's sources, else the wave it is in (open while its issue is not done).
+pub fn link(events: &[Event], st: &States, fleet: &str, n: u64) -> Option<WaveLink> {
+    let sources = sources_of(events, fleet, n);
+    if !sources.is_empty() {
+        return Some(WaveLink::Of { sources });
+    }
+    let wave = wave_of(events, fleet, n)?;
+    let open = !st.get(&(fleet.to_string(), wave)).is_some_and(IssueState::done);
+    Some(WaveLink::In { wave, open })
+}
+
+impl WaveLink {
+    /// Its tag: `wave of #a #b` or `in wave #w`.
+    pub fn tag(&self) -> String {
+        match self {
+            WaveLink::Of { sources } => format!("wave of {}", crate::queue::hashes(sources).replace(',', "")),
+            WaveLink::In { wave, .. } => format!("in wave #{wave}"),
+        }
+    }
+}
+
+/// Every `triage-bundle` event, read by kind: the bundles a live view may not hold.
+pub fn read(state: &std::path::Path) -> Vec<Event> {
+    crate::events::since(state, &["triage-bundle"], 0).unwrap_or_default()
+}
+
+/// `n`'s tags, epic first: `epic #p`, then its wave's (`bundles` the `triage-bundle` events); two tags, never one drawn as the other.
+pub fn tags(events: &[Event], bundles: &[Event], st: &States, (fleet, n): (&str, u64)) -> Vec<String> {
+    let epic = crate::epic::parent_of(events, st, fleet, n).map(|p| format!("epic #{p}"));
+    epic.into_iter()
+        .chain(link(bundles, st, fleet, n).map(|w| w.tag()))
+        .collect()
+}

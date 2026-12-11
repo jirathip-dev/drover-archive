@@ -250,3 +250,122 @@ fn the_pr_sheets_verify_row_shows_its_shots_as_images_its_evidence_as_links_and_
         "never a broken image: {p}"
     );
 }
+
+fn diffed(w: &World, r: &Git) -> String {
+    issue_pushed(w, r, ("meter.txt", "one\nTWO\nthree\n"));
+    push(w, "issue-2300", ("Cargo.lock", "[[package]]\nname = \"a\"\n"));
+    push(w, "issue-2300", ("api.d.ts", "export type A = 1;\n"));
+    let big: String = (0..1001).map(|i| format!("line {i}\n")).collect();
+    let head = push(w, "issue-2300", ("big.txt", &big));
+    assert_eq!(open(w, r, "2300").0, 0);
+    head
+}
+
+fn files(v: &Value) -> Vec<(String, Value, Value)> {
+    let f = v["files"].as_array().unwrap_or_else(|| panic!("{v}"));
+    f.iter()
+        .map(|x| {
+            (
+                x["file"].as_str().unwrap().into(),
+                x["trimmed"].clone(),
+                x["hunks"].as_array().map(Vec::len).into(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_pr_detail_reads_its_diff_once_per_head_off_the_request_path_and_folds_lock_generated_and_huge_files() {
+    let w = world("sheets-diff", "staging");
+    let fake = Fake::default();
+    let r = Git(&fake);
+    let head = diffed(&w, &r);
+    let s = Server::new(&w.c, &r, Some(HTTP.into())).deferring();
+    let ck = pair(&s, &w.c, "Mozilla/5.0 (iPhone)", w.c.now);
+    let gits = || fake.calls.borrow().iter().filter(|c| c.starts_with("git ")).count();
+    s.refresh(w.c.now);
+    let before = gits();
+    let cold = get(&s, &ck, "/api/v1/pr/sendmeter/2301", w.c.now);
+    assert_eq!(cold["sha"], head.as_str(), "{cold}");
+    assert!(cold["files"].is_null(), "none before the head is read: {cold}");
+    let sheet = get(&s, &ck, "/screens/prs/sendmeter/2301", w.c.now);
+    let none = by_id(&sheet, "diff-none").unwrap_or_else(|| panic!("{sheet}"));
+    assert!(none["markdown"].as_str().unwrap().contains("not read yet"), "{none}");
+    assert_eq!(gits(), before, "no git on a request");
+
+    s.refresh(w.c.now);
+    let warm = get(&s, &ck, "/api/v1/pr/sendmeter/2301", w.c.now);
+    assert_eq!(
+        files(&warm),
+        [
+            ("Cargo.lock".into(), json!("lockfile"), json!(0)),
+            ("api.d.ts".into(), json!("generated"), json!(0)),
+            ("big.txt".into(), json!("too-big"), json!(0)),
+            ("meter.txt".into(), Value::Null, json!(1)),
+        ]
+    );
+    assert_eq!(
+        (warm["files"][3]["adds"].clone(), warm["files"][3]["dels"].clone()),
+        (json!(1), json!(1))
+    );
+    let sheet = get(&s, &ck, "/screens/prs/sendmeter/2301", w.c.now);
+    let d = |i: usize| {
+        by_id(&sheet, &format!("diff-{i}"))
+            .unwrap_or_else(|| panic!("diff-{i}: {sheet}"))
+            .clone()
+    };
+    assert_eq!(
+        (d(0)["type"].clone(), d(0)["trimmed"].clone()),
+        (json!("diff"), json!("lockfile"))
+    );
+    assert_eq!(d(3)["file"], "meter.txt");
+    assert_eq!(d(3)["hunks"][0]["lines"], json!([" one", "-two", "+TWO", " three"]));
+    assert_eq!(d(3)["folded"], false);
+    let kept =
+        w.c.state
+            .with_file_name("diffs")
+            .join(format!("sendmeter/pr-{head}.json"));
+    assert!(kept.is_file(), "kept by sha: {}", kept.display());
+
+    let again = Server::new(&w.c, &r, Some(HTTP.into())).deferring();
+    let ck = pair(&again, &w.c, "Mozilla/5.0 (iPhone)", w.c.now);
+    let before = gits();
+    let read = get(&again, &ck, "/api/v1/pr/sendmeter/2301", w.c.now);
+    assert_eq!(
+        read["files"], warm["files"],
+        "read once: a new server serves the kept diff"
+    );
+    assert_eq!(gits(), before);
+}
+
+#[test]
+fn a_pr_commit_opens_its_own_diff_sheet_read_once_by_sha() {
+    let w = world("sheets-commit", "staging");
+    let fake = Fake::default();
+    let r = Git(&fake);
+    let head = diffed(&w, &r);
+    let s = Server::new(&w.c, &r, Some(HTTP.into())).deferring();
+    let ck = pair(&s, &w.c, "Mozilla/5.0 (iPhone)", w.c.now);
+    get(&s, &ck, "/screens/prs/sendmeter/2301", w.c.now);
+    s.refresh(w.c.now);
+    let pr = get(&s, &ck, "/screens/prs/sendmeter/2301", w.c.now);
+    let path = format!("/screens/desk/commit/sendmeter/{head}");
+    assert_eq!(tap(&pr, "commit-3"), json!({"sheet": path}), "{pr}");
+    let api = format!("/api/v1/commit/sendmeter/{head}");
+    assert!(get(&s, &ck, &api, w.c.now)["files"].is_null());
+    s.refresh(w.c.now);
+    let c = get(&s, &ck, &api, w.c.now);
+    assert_eq!(c["subject"], "issue-2300: big.txt", "{c}");
+    assert_eq!(files(&c), [("big.txt".into(), json!("too-big"), json!(0))]);
+    let sheet = get(&s, &ck, &path, w.c.now);
+    assert_eq!(by_id(&sheet, "commit").unwrap()["subtitle"], "issue-2300: big.txt");
+    assert_eq!(by_id(&sheet, "diff-0").unwrap()["file"], "big.txt");
+    assert!(w
+        .c
+        .state
+        .with_file_name("diffs")
+        .join(format!("sendmeter/{head}.json"))
+        .is_file());
+    let bad = raw(&s, &ck, "/api/v1/commit/sendmeter/--output=x", w.c.now);
+    assert!(bad.starts_with("HTTP/1.1 404"), "{bad}");
+}

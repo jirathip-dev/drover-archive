@@ -4,8 +4,8 @@ crates/serve/tests/shed.rs 2285
 crates/core/src/check.rs 2357
 crates/core/src/check.rs:check 433
 crates/core/src/check.rs:clean_all 240
-crates/core/src/cli.rs 2238
-crates/core/src/cli.rs:dispatch 935
+crates/core/src/cli.rs 2170
+crates/core/src/cli.rs:dispatch 886
 crates/core/src/config.rs:parse 153
 crates/core/src/doctor.rs:checks 239
 crates/core/src/drive.rs 2018
@@ -14,9 +14,9 @@ crates/core/src/pipeline.rs:validate 159
 crates/core/src/spawn.rs:start 474
 crates/core/src/waiting.rs:scan_where 324
 crates/core/src/waiting.rs:waits 288
-crates/api/src/serve.rs 2580
+crates/api/src/serve.rs 2533
 crates/api/src/serve.rs:cards 224
-crates/api/src/serve.rs:queue_tab 241
+crates/api/src/serve.rs:queue_tab 237
 crates/server/src/theme.rs:validate 151
-crates/api/src/serve/v1.rs:api 227
+crates/api/src/serve/v1.rs:api 194
 web/src/blocks.ts:composer 119

@@ -36,6 +36,10 @@ fn desk_views() -> Vec<String> {
             _ => {}
         }
     }
+    out.extend([
+        "/screens/desk/issues?view=queued".into(),
+        "/screens/desk/issues?view=done".into(),
+    ]);
     out.sort();
     out.dedup();
     out

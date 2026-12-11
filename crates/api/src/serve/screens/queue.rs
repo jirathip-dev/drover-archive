@@ -39,7 +39,9 @@ fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
             let i = super::issue_data(ctx, fc, n)?;
             let q = Q::from([("repo".into(), f.into()), ("issue".into(), n.to_string())]);
             let row = s.on_row(ctx, &q, |c, r| issue::issue_sheet(ctx, &ev, c, r));
-            super::sheets::issue_sheet(&i, fc.repo_name(), row)
+            let wave = crate::bundle::link(&crate::bundle::read(&ctx.state), &ev.states, f, n);
+            let tags = super::desk::tag_acts(&cfg, f, crate::epic::parent_of(&ev, &ev.states, f, n), wave.as_ref());
+            super::sheets::issue_sheet(&i, fc.repo_name(), row, tags)
         }
         "/screens/backlog" => {
             let tab = s.queue_tab(ctx);

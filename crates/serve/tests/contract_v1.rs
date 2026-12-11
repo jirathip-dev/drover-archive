@@ -89,7 +89,7 @@ fn compare(want: &BTreeSet<String>, got: &BTreeSet<String>) -> (Vec<String>, Vec
     )
 }
 
-fn check(name: &str, sample: &Value, fails: &mut Vec<String>) {
+pub(crate) fn check(name: &str, sample: &Value, fails: &mut Vec<String>) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/contract/v1");
     let file = dir.join(format!("{name}.keys"));
     let want: BTreeSet<String> = std::fs::read_to_string(&file)

@@ -777,9 +777,61 @@ pub fn notes(
     parked.into_iter().chain(held).chain(overlap).collect()
 }
 
-pub fn ls_json(events: &[Event], st: &States, fleet: &str) -> Value {
-    let row = |(k, i): (usize, &Item)| json!({"pos": k + 1, "issue": i.issue, "state": state(st, fleet, i.issue), "blocked_by": i.blockers, "blocked_ext": i.ext, "serial": !i.serial.is_empty(), "needs": i.needs, "design": i.design, "architect": i.architect, "verify": i.verify, "repro": i.repro, "playbook": i.playbook, "why": park_why(events, st, fleet, i.issue)});
+pub fn ls_json(events: &crate::events::Log, bundles: &[Event], fleet: &str) -> Value {
+    let st = &events.states;
+    let row = |(k, i): (usize, &Item)| json!({"pos": k + 1, "issue": i.issue, "state": state(st, fleet, i.issue), "blocked_by": i.blockers, "blocked_ext": i.ext, "serial": !i.serial.is_empty(), "needs": i.needs, "design": i.design, "architect": i.architect, "verify": i.verify, "repro": i.repro, "playbook": i.playbook, "why": park_why(events, st, fleet, i.issue), "tags": crate::bundle::tags(events, bundles, st, (fleet, i.issue))});
     Value::Array(view(events, st, fleet).iter().enumerate().map(row).collect())
+}
+
+/// `queue ls`'s lines: each row's place, issue, state, marks and its epic and wave tags.
+pub fn ls_text(rows: &Value, out: &mut dyn std::io::Write) -> anyhow::Result<()> {
+    for r in rows.as_array().into_iter().flatten() {
+        let i = Item {
+            blockers: serde_json::from_value(r["blocked_by"].clone())?,
+            ext: serde_json::from_value(r["blocked_ext"].clone())?,
+            ..Item::default()
+        };
+        let mut on = String::new();
+        if !i.ext.is_empty() || !i.blockers.is_empty() {
+            on = format!("  blocked by {}", labels(&i));
+        }
+        if r["serial"] == true {
+            on += "  serial";
+        }
+        if r["design"] == true {
+            on += "  design";
+        }
+        if r["architect"] == true {
+            on += "  architect";
+        }
+        if r["repro"] == true {
+            on += "  repro";
+        }
+        if let Some(p) = r["playbook"].as_str() {
+            on += &format!("  {p}");
+        }
+        if let Some(v) = r["verify"].as_bool() {
+            on += if v { "  verify on" } else { "  verify off" };
+        }
+        if r["needs"].as_array().is_some_and(|n| !n.is_empty()) {
+            on += &format!("  needs {}", r["needs"].to_string().replace(['[', ']', '"'], ""));
+        }
+        if let Some(w) = r["why"].as_str() {
+            on += &format!("  parked: {w}");
+        }
+        for t in r["tags"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            on += &format!("  {t}");
+        }
+        let n = |k: &str| r[k].as_u64().unwrap_or_default();
+        writeln!(
+            out,
+            "{:>2} #{:<5} {}{on}",
+            n("pos"),
+            n("issue"),
+            r["state"].as_str().unwrap_or_default()
+        )?;
+    }
+    Ok(())
 }
 
 pub const WIDTH: usize = 60;

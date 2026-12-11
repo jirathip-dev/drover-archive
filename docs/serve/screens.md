@@ -56,6 +56,17 @@ drover only through the CLI or the MCP door. The page's own Host check and a pai
   `drover/override` statuses with the verdict.md each records, and the commits. `GET
   /screens/designs/<fleet>/<n>?sha=<sha>&dir=<folder>`, which a local forge's design or ADR review card opens: the
   folder's README first, each other `.md` rendered, then the review's PNGs, read from the forge off the request;
+- #2742: the PR sheet ends with its `files`: one blocks `diff` per file of the PR's diff at its head, read once per
+  head by the background reader and kept under the state folder by sha (until then a line says it is not read yet);
+  lock files, `*.snap` and `*.d.ts` come `trimmed` (`lockfile`, `generated`) and a file over blocks' too-big cap
+  `too-big`, each one row with no hunks. A commit row opens `GET /screens/desk/commit/<fleet>/<sha>`: the commit's
+  subject and its diff against its first parent (a merge's: what it brought), read and kept the same way;
+- #2494: `GET /screens/desk/issues?view=flight|queued|done`, /desk's saved views drawn from `GET /api/v1/issues` alone:
+  a row per issue (its state badge, its tags and waiting line, its age) that opens its issue (a merged one its merge
+  commit, its issue in the row's menu), and a `more` row past 50; the /desk sidebar links them with their counts;
+- #2751: an issue's tags: `epic #P` for an epic's child, `wave of #a #b` for a wave (`triage bundle`) and
+  `in wave #W` for an issue bundled into one, two separate tags. The Queue rows (board, phone, terminal) and /desk's
+  rows show them first in the subtitle; the issue sheet lists each as a link (a wave's: one per source);
 - #1091: `GET /screens/hosts`, the page's Hosts sheet (a [⚙] row, not cooee's): one row per host, main first, then
   A→Z, with its kind, on/off and live lane count; a remote host's [Off]/[On] runs `host` (`host-off`/`host-on`) and
   the main host's [Reap N], shown while leftovers exist, runs `reap`, each confirmed; #1378: a fleet disk section shows
