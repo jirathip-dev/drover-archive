@@ -25,6 +25,8 @@ mod release;
 mod results;
 #[path = "local/tracker.rs"]
 mod tracker;
+#[path = "local/vanished.rs"]
+mod vanished;
 use common::{g, Fake};
 use drover::runner::Out;
 use std::os::unix::fs::PermissionsExt;

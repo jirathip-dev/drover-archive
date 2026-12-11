@@ -303,9 +303,15 @@ impl Checkout {
         Some(line.trim().to_string())
     }
 
-    pub(crate) fn mise_refused(log: &Path) -> Option<String> {
+    pub(crate) fn host_refused(log: &Path) -> Option<String> {
         let text = std::fs::read_to_string(log).ok()?;
-        let line = text.lines().find(|l| l.contains("mise") && l.contains("not trusted"))?;
+        let mise = |l: &&str| l.contains("mise") && l.contains("not trusted");
+        let never = |l: &&str| l.contains("could not execute process") && l.contains("(never executed)");
+        let line = text.lines().find(mise).or_else(|| {
+            text.contains("(os error 2)")
+                .then(|| text.lines().find(never))
+                .flatten()
+        })?;
         Some(line.trim().to_string())
     }
 
