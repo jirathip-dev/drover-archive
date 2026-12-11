@@ -144,17 +144,13 @@ fn an_unpaired_request_gets_401() {
 }
 
 #[test]
-fn the_lanes_screen_ends_with_the_other_in_shed_section() {
+fn the_lanes_screen_lists_drover_lanes_only() {
     let host_a = FakeShed::new();
     let c = board("shed-tab", &host_a);
     chat(&host_a, "cooee-chat-4");
     host_a.add("scratch-shell", json!({}));
-    let said = "cargo build --release 2>&1 | tail -1 && echo a very long last line that ellipsises";
-    host_a.set("scratch-shell", |t| {
-        t["events"] = json!([{"seq": 1, "event": "reply", "text": said, "stop_reason": "end_turn"}]);
-    });
-    host_a.set("scratch-shell", |t| t["reported"] = Value::Null);
-    let f = Fake::default().once_err("ssh", 255, "air: unreachable");
+    host_a.set("scratch-shell", |t| t["reported"] = json!({"state": "working"}));
+    let f = Fake::default();
     let r = host_a.on(&f);
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let cookie = pair(&s, &c, IPHONE, T);
@@ -163,23 +159,24 @@ fn the_lanes_screen_ends_with_the_other_in_shed_section() {
         T,
     ))
     .into_owned();
-    let v: Value = serde_json::from_str(res.split_once("\r\n\r\n").unwrap().1).expect(&res);
-    let last = v["blocks"].as_array().unwrap().last().unwrap().clone();
-    let rows = last["blocks"][0]["rows"].as_array().unwrap().clone();
-    assert_eq!(last["id"], "others", "the screen's last part: {v}");
-    assert_eq!(last["header"], format!("other in shed ({})", rows.len()));
-    let line = |r: &Value| format!("{} | {}", r["title"].as_str().unwrap(), r["subtitle"].as_str().unwrap());
-    let lines: Vec<String> = rows.iter().map(line).collect();
-    for want in [
-        "cooee-chat-4 | host_a",
-        "The deploy finished.",
-        "scratch-shell | host_a · running",
-        "air | air · shed connect failed (255): air: unreachable",
+    let body = res.split_once("\r\n\r\n").unwrap().1;
+    let v: Value = serde_json::from_str(body).expect(&res);
+    assert!(body.contains("l-sendmeter-impl-12"), "the lane shows: {v}");
+    for gone in [
+        "other in shed",
+        "\"others\"",
+        "cooee-chat-4",
+        "scratch-shell",
+        "conductor-t1",
     ] {
-        assert!(lines.iter().any(|l| l.contains(want)), "{want}\n{lines:#?}");
+        assert!(!body.contains(gone), "{gone} is not on the Lanes screen: {v}");
     }
-    assert!(
-        rows.iter().all(|r| r.get("tap").is_none() && r.get("swipe").is_none()),
-        "{last}"
-    );
+    let (_, rows) = get(&s, "/api/v1/shed", &cookie, T);
+    let names: Vec<&str> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["name"].as_str())
+        .collect();
+    assert_eq!(names, ["cooee-chat-4", "scratch-shell"], "the API's shed rows stay");
 }

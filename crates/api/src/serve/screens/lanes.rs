@@ -129,25 +129,6 @@ fn lanes_screen(t: &LanesTab) -> k::Block {
     if let Some(e) = t.error.as_deref().or(t.failed.then_some("the lane list failed")) {
         blocks.insert(0, text("error", e));
     }
-    let others: Vec<k::Block> = t
-        .shed
-        .iter()
-        .enumerate()
-        .map(|(i, o)| {
-            let name = o.name.clone().unwrap_or_else(|| o.host.clone());
-            let what = [Some(&o.host), o.state.as_ref(), o.last.as_ref(), o.error.as_ref()];
-            let sub: Vec<&str> = what.into_iter().flatten().map(String::as_str).collect();
-            titled(format!("o-{i}"), name)
-                .figure(state(Tone::Idle))
-                .subtitle(plain(sub.join(" · ")))
-                .value(o.age.clone().unwrap_or_default())
-                .block()
-        })
-        .collect();
-    if !others.is_empty() {
-        let header = format!("other in shed ({})", others.len());
-        blocks.push(section("others", &header, vec![rows_list("others-list", others)]));
-    }
     k::Screen::new()
         .id("lanes")
         .title("Lanes")
