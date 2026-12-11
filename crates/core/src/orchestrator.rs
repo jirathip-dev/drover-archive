@@ -814,6 +814,22 @@ pub fn role<'a>(cfg: &'a Config, repo: &str) -> Result<(&'a str, &'a Role)> {
     }
 }
 
+/// A fleet's default orchestrator: its impl role on `lane-orchestrator`, never its MCP, account or an ACP agent no lane harness runs.
+pub fn of_impl(r: &Role) -> Role {
+    let mut o = Role {
+        profile: Some("lane-orchestrator".into()),
+        account: None,
+        mcp: vec![],
+        default: true,
+        ..r.clone()
+    };
+    if r.agent.as_deref().is_some_and(|a| providers::of_agent(a).is_none()) {
+        let first = providers::lane_names().first().copied().unwrap_or_default();
+        (o.harness, o.agent, o.model, o.effort) = (first.into(), None, None, None);
+    }
+    o
+}
+
 /// A new thread's conductor: the role, with `[chat]`'s harness (another harness drops the role's model), model and effort over it.
 pub fn defaults<'a>(cfg: &'a Config, repo: &str) -> Result<(&'a str, Role)> {
     let (fleet, base) = role(cfg, repo)?;
@@ -839,7 +855,7 @@ fn on(r: &Role, h: Option<&str>) -> Role {
 pub fn thread_role<'a>(cfg: &'a Config, events: &[Event], t: &Event) -> Result<(&'a str, Role)> {
     let (fleet, d) = defaults(cfg, &t.fleet)?;
     let mut r = match t.str("harness") {
-        Some(h) if h != d.harness => on(role(cfg, &t.fleet)?.1, Some(h)),
+        Some(h) if h != d.harness && providers::lane_names().contains(&h) => on(role(cfg, &t.fleet)?.1, Some(h)),
         _ => d,
     };
     if let Some(a) = t
@@ -1339,14 +1355,22 @@ pub fn sleep_idle(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], age
         if a.is_some() && pending(events, id).is_some() {
             continue;
         }
-        let gone = a.is_none();
-        if !gone && (!quiet || a.is_some_and(Session::busy)) {
+        let dead = a.is_none_or(|a| !a.running() || (a.status() == Some(Status::Failed) && !a.limit_hit()));
+        if dead && !replied(events, id, s.seq) {
+            stopped(ctx, cfg, r, t, a)?;
+        }
+        if !dead && (!quiet || a.is_some_and(Session::busy)) {
             continue;
         }
         if a.is_some() {
             close(ctx, r, s)?;
         }
-        let d = json!({"thread": id, "agent": s.str("agent"), "why": if a.is_some() { "idle" } else { "gone" }});
+        let why = match (a, dead) {
+            (None, _) => "gone",
+            (Some(_), true) => "exited",
+            (Some(_), false) => "idle",
+        };
+        let d = json!({"thread": id, "agent": s.str("agent"), "why": why});
         emit(
             &ctx.state,
             cfg,
@@ -1354,6 +1378,24 @@ pub fn sleep_idle(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], age
         )?;
     }
     Ok(())
+}
+
+fn replied(events: &[Event], id: &str, since: u64) -> bool {
+    of(events, id).any(|e| e.seq > since && e.kind == "thread-msg" && e.str("from") == Some("orchestrator"))
+}
+
+fn stopped(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, a: Option<&Session>) -> Result<()> {
+    let said = a.and_then(|a| {
+        let w = r.shed()?.wire;
+        crate::session::transcript::last_words(r, &w, &[&a.name])
+            .pop()
+            .flatten()
+    });
+    let why = said
+        .or_else(|| a.and_then(|a| a.note.clone()))
+        .unwrap_or_else(|| "its session is gone".into());
+    let text = format!("the orchestrator stopped before its first reply: {why}");
+    log(ctx, cfg, t, "system", (&text, &[]))
 }
 
 /// Shed moved thread `id`'s orchestrator to account `now` (`why` `limit` or `owner`): one row, `<was> hit its limit; now on <now>` or `switched to <now>`; none at its `start`.

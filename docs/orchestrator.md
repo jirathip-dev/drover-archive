@@ -29,7 +29,7 @@ and restores the terminal. The lane hook refuses it (`OWNER_ONLY`).
 
 - **Role `orchestrator`, any harness:** `[fleet.<n>.role.orchestrator]` takes the usual role keys (`harness`, `model`,
   `effort`, `mcp`). An `all` thread uses the first fleet that defines one. Without
-  one (#401), a fleet's orchestrator is its `impl` role on profile `lane-orchestrator` (which `profiles sync` writes); only a fleet with neither refuses `NO_ORCHESTRATOR`.
+  one (#401), a fleet's orchestrator is its `impl` role on profile `lane-orchestrator` (which `profiles sync` writes), without its `account` or `mcp` and, when impl runs an ACP agent no lane harness runs, on the default harness (#2768); only a fleet with neither refuses `NO_ORCHESTRATOR`.
   `drover spawn … orchestrator` refuses `BAD_VALUE`.
 - **[config] → Orchestrator** shows the role in effect (`default: impl` or `set`) with tappable harness, model (the
   models the fleet's roles use) and effort choices. A tap from a paired device writes `[fleet.<n>.role.orchestrator]` in
@@ -86,7 +86,8 @@ and restores the terminal. The lane hook refuses it (`OWNER_ONLY`).
   `orchestrator-…`, `from: conductor` and `by: conductor-<thread>`. New writes use the new names only.
 
 - **Sleep and resume:** `check` closes an awake orchestrator whose thread has been quiet for 30 min and that is not
-  working (`orchestrator-sleep`). The next message starts it again with the same session id. Claude Code is started
+  working (`orchestrator-sleep`). One that exited or failed is closed at once (`why: exited`); before its first reply
+  the thread also gets one `system:` line with its last screen words (#2768). The next message starts it again with the same session id. Claude Code is started
   with `--session-id <uuid>` and resumed with `--resume <uuid>`, so the full conversation carries over. A harness
   that can't resume gets the thread so far in its kick instead.
 

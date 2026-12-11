@@ -799,7 +799,7 @@ pub struct Role {
     pub host: Option<String>,
     /// The shed account its ACP runs use: a name or `auto`; unset is the fleet's.
     pub account: Option<String>,
-    /// The default orchestrator `Config::parse` adds for a fleet without one: its impl role on `lane-orchestrator`.
+    /// The default orchestrator `Config::parse` adds for a fleet without one: its impl role on `lane-orchestrator` (`orchestrator::of_impl`).
     #[serde(skip)]
     pub default: bool,
 }
@@ -1470,13 +1470,7 @@ impl Config {
             f.name.clone_from(name);
             forge::check(name, f, c.hosts.values().any(|h| h.enabled && h.machine.is_some()))?;
             if let Some(r) = f.role.get("impl").filter(|_| !f.role.contains_key("orchestrator")) {
-                let r = Role {
-                    profile: Some("lane-orchestrator".into()),
-                    account: None,
-                    default: true,
-                    ..r.clone()
-                };
-                f.role.insert("orchestrator".into(), r);
+                f.role.insert("orchestrator".into(), crate::orchestrator::of_impl(r));
             }
             if !f.serial_paths.is_empty() {
                 if !f.serial.is_empty() {

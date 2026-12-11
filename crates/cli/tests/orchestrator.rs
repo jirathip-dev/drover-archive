@@ -490,3 +490,63 @@ fn the_skill_is_this_builds_role_prompt_chat_part_and_usage_doc() {
         assert!(skill.replace('\n', " ").contains(want), "{want}");
     }
 }
+
+#[test]
+fn a_fleet_with_no_orchestrator_role_starts_it_on_the_default_harness_without_the_lane_mcp() {
+    let b = FakeShed::new();
+    let d = tmpdir("orchestrator-not-lane-agent");
+    let repo = d.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let mcp = json!({"mcpServers": {"supabase-dev": {"command": "true"}}});
+    std::fs::write(repo.join(".mcp.json"), mcp.to_string()).unwrap();
+    let lane = CONFIG
+        .replace("/tmp/does-not-matter/sendmeter", &repo.display().to_string())
+        .replace(
+            "harness  =  \"claude\"    # toggled in tests",
+            "agent = \"antigravity-acp\"\nmcp = [\"supabase-dev\"]",
+        );
+    let cfg = format!(
+        "{lane}\n[fleet.sendmeter.runtime]\nkind = \"shed-acp\"\nsocket = \"{}\"\n",
+        b.sock.display()
+    );
+    let mut c = ctx(&d, &cfg);
+    c.exe = env!("CARGO_BIN_EXE_drover").into();
+    let (code, out) = run(&c, &Fake::default(), &["profiles", "sync"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Grill #12"]).1,
+        "t1\n"
+    );
+    let (code, out) = run(&c, &b.cli(&acp(&["env"])), &["thread", "say", "t1", "hello"]);
+    assert_eq!(code, 0, "{out}");
+    let started = b.started();
+    assert_eq!(started["acp"], "claude-acp", "{started}");
+    assert_eq!(started["labels"]["harness"], "claude", "{started}");
+    let start = &kinds(&c, "orchestrator-start")[0];
+    assert_eq!(start.str("harness"), Some("claude"));
+    let dir = std::path::PathBuf::from(started["cwd"].as_str().unwrap());
+    assert!(
+        !dir.join(".mcp.lane.json").exists(),
+        "the orchestrator got the lane's MCP"
+    );
+}
+
+#[test]
+fn an_orchestrator_that_exits_before_its_first_reply_says_why_once_and_is_not_awake() {
+    let b = FakeShed::new();
+    let c = acp_setup("orchestrator-died-at-start", &b);
+    assert_eq!(run(&c, &b.cli(&acp(&["env"])), &["thread", "say", "t1", "hello"]).0, 0);
+    let err = "MCP server 'supabase-dev' failed to initialize: Unauthorized";
+    b.screen("orchestrator-t1", &format!("starting\n{err}\n"));
+    b.exit("orchestrator-t1");
+    for now in [NOW + 60, NOW + 120] {
+        assert_eq!(run(&at(&c, now), &b.cli(&acp(&["echo"])), &["check"]).0, 0);
+    }
+    let rows = system_rows(&c);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].contains(err), "{rows:?}");
+    assert_eq!(kinds(&c, "orchestrator-sleep")[0].str("why"), Some("exited"));
+    let (code, ls) = run(&c, &Fake::default(), &["thread", "ls"]);
+    assert_eq!(code, 0, "{ls}");
+    assert!(!ls.contains("awake"), "{ls}");
+}
