@@ -25,6 +25,8 @@ mod chat_scale;
 mod chat_tab;
 #[path = "chat_tui.rs"]
 mod chat_tui;
+#[path = "desk_routing.rs"]
+mod desk_routing;
 #[path = "extend_ask.rs"]
 mod extend_ask;
 #[path = "fleet_cards.rs"]

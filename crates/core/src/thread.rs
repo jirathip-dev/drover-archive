@@ -256,8 +256,9 @@ fn row<'a>(events: &'a [Event], reg: &Registry, e: &'a Event) -> Option<(&'a Eve
             RowKind::Said
         }
         _ if e.kind != "thread-msg" && e.is_push() => {
-            let stuck = e.kind == "needs-human" && e.str("code") == Some("STUCK");
-            to = if !stuck && (e.issue.is_some() || e.data.contains_key("thread")) {
+            let owner = e.kind == "needs-human-owner"
+                || (e.kind == "needs-human" && e.str("code") == Some("STUCK") && e.str("routed").is_none());
+            to = if !owner && (e.issue.is_some() || e.data.contains_key("thread")) {
                 to
             } else {
                 Target::Owner
@@ -286,8 +287,9 @@ fn row<'a>(events: &'a [Event], reg: &Registry, e: &'a Event) -> Option<(&'a Eve
     };
     let rings = match e.kind.as_str() {
         "needs-decision" => s("kind") != "routine" && e.str("routed").is_none() && e.val("ladder") != true,
+        "needs-human" => e.str("routed").is_none() && e.str("via") != Some("client"),
+        "needs-human-owner" | "ask-owner" | "run-card" | "config-propose" | "secret-request" => true,
         "decision" => s("by") == "default",
-        "ask-owner" | "run-card" | "config-propose" | "secret-request" => true,
         _ => e.is_push() && e.str("via") != Some("client"),
     };
     let push = rings.then(|| Push {

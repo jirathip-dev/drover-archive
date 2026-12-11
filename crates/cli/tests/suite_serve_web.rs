@@ -19,6 +19,8 @@ mod board_fresh;
 mod board_style;
 #[path = "board_tui.rs"]
 mod board_tui;
+#[path = "card_send_to_desk.rs"]
+mod card_send_to_desk;
 #[path = "contract_v1.rs"]
 mod contract_v1;
 #[path = "cooee_profiles.rs"]

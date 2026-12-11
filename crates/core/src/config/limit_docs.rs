@@ -488,7 +488,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ("act_minutes", "a flow row drive owns must have acted within this long (#1649)"),
     (
         "escalate_minutes",
-        "a flow row's card stays with the orchestrator thread this long before the owner gets it (#1649)",
+        "a routed lane ask, routed needs-human card or flow row stays with the orchestrator thread this long before the owner gets it",
     ),
     ("start_minutes", "a flow row's check lane that ended with no verdict gets this long (#1649)"),
     ("check_quiet_minutes", "a flow row's quiet check lane gets this long (#1649)"),
@@ -513,5 +513,9 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     (
         "mirror_push_secs",
         "one `git push` to a mirror, at most (big enough for a first push of the whole history); the mirror step and `drover mirror push` run it, never a drive pass",
+    ),
+    (
+        "desk_triage_cap",
+        "orchestrator extensions on one issue before the next needs-human card goes straight to the owner (0 = off)",
     ),
 ];

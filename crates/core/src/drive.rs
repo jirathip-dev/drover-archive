@@ -640,6 +640,7 @@ pub fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
     }
     crate::check::stale(ctx, cfg, r, out).unwrap_or_else(|e| crate::stderr!("drover: stale panes: {e:#}"));
     crate::check::dedup(ctx, cfg, r, out).unwrap_or_else(|e| crate::stderr!("drover: lane-dup: {e:#}"));
+    crate::thread::route::escalate_timeouts(ctx, cfg, out, None).unwrap_or_else(|e| drop(writeln!(out, "desk: {e:#}")));
     crate::slo::pass(ctx, cfg, r, out, &fleets).unwrap_or_else(|e| drop(writeln!(out, "slo: {e:#}")));
     if !fleets.is_empty() && r.shed().is_none() {
         anyhow::bail!(crate::config::NO_RUNTIME);
@@ -795,6 +796,8 @@ fn one(
     }
     if KICK.get().is_none() {
         res = res.or(failed(undriven::cards(ctx, cfg, r, out, name), out, name, "spawns"));
+        let dt = (!quiet).then(|| crate::thread::route::escalate_timeouts(ctx, cfg, out, Some(name)));
+        res = res.or(dt.and_then(|x| failed(x, out, name, "desk timeouts")));
     }
     laps.lap("spawns");
     let retried = run.is_some_and(|x| x.why.word() == pass::DRIVE_ROW);
@@ -1319,7 +1322,7 @@ fn pass(
             .filter(|_| w.who == "drive" && w.what == waiting::LESSON_CLOSE)
         {
             crate::jobs::close(ctx, cfg, r, out, (fleet, s.issue), line)?;
-        } else if pickup::stuck(ctx, cfg, out, f, (&events, &agents), (s, w))? {
+        } else if pickup::stuck(ctx, cfg, r, out, f, (&events, &agents), (s, w))? {
         } else if ci_red::due(&events, (s, w), cancel) {
             ci_red::ci_red(ctx, cfg, (r, seen), out, (&events, &agents), s, (&pr, None, true))?;
         } else if w.who == "drive" {
@@ -1336,13 +1339,8 @@ fn pass(
             if gone.is_some() && w.next_cmd.is_none() {
                 let why = "lane keeps ending without a push";
                 writeln!(out, "{fleet} #{n} needs-human: {why}")?;
-                let on = crate::breaker::blame(&events, &w.lane);
-                let d = json!({"code": "LANE_ENDS", "reason": why, "agent": w.lane, "failed_on": on});
-                emit(
-                    &ctx.state,
-                    cfg,
-                    Event::new(ctx.now, fleet, Some(s.issue), "needs-human", d),
-                )?;
+                let d = json!({"code": "LANE_ENDS", "reason": why, "agent": w.lane, "failed_on": crate::breaker::blame(&events, &w.lane)});
+                crate::thread::route::needs_human(ctx, cfg, r, fleet, s.issue, d)?;
             }
             if gone.is_some_and(|g| !g.1.starts_with("respawning")) {
                 continue;

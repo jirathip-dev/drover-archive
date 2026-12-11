@@ -29,6 +29,7 @@ const V1_PAIRED: &[&str] = &[
     "config-edit",
     "timings",
     "handoff-move",
+    "card-send",
     "send",
 ];
 

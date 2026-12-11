@@ -402,10 +402,11 @@ pub fn ask(
         );
     }
     let lane = crate::config::env("DROVER_LANE").unwrap_or_default();
-    let from_lane = lane
-        .rsplit(':')
-        .next()
-        .is_some_and(|r| !r.is_empty() && !orchestrator::is_role(r));
+    let from_lane = thread.is_none()
+        && lane
+            .rsplit(':')
+            .next()
+            .is_some_and(|r| !r.is_empty() && !orchestrator::is_role(r));
     if from_lane && !owner_topic(&format!("{q} {}", opts.join(" "))) {
         return gate::refused(
             "IN_SCOPE",
@@ -432,7 +433,11 @@ pub fn ask(
     if let Some(t) = thread {
         d.put("thread", json!(t));
     }
-    let to = owner_gate::thread_for(cfg, &events, (fleet, issue)).filter(|_| from_lane);
+    let to = if from_lane {
+        crate::thread::route::resolve(ctx, cfg, fleet, issue)?
+    } else {
+        None
+    };
     if let Some(t) = &to {
         d.put("routed", json!(t));
     }
@@ -487,7 +492,7 @@ pub fn orchestrator_answer(
     if !mine && ask.data.get("extend").is_none() {
         return gate::refused("OWNER_ASK", format!("{id} was routed to no thread; ask the owner"));
     }
-    if orchestrator::fleet_of(&events, t)? != ask.fleet {
+    if !orchestrator::covers_fleet(&events, t, &ask.fleet)? {
         return gate::refused("OWNER_ASK", format!("{id} is no lane ask on {t}'s repo; ask the owner"));
     }
     let text = chosen(ask, choice);
@@ -578,13 +583,19 @@ pub fn orchestrator_extend(
     (typed, basis): (Option<&str>, Option<Basis>),
 ) -> Result<()> {
     let events = working(&ctx.state)?;
-    if orchestrator::fleet_of(&events, t)? != fleet {
+    if !orchestrator::covers_fleet(&events, t, fleet)? {
         return gate::refused("OWNER_ASK", format!("#{n} is not on {t}'s repo; ask the owner"));
     }
     let round = gate::issue_state(ctx, fleet, n)?.map_or(0, |s| s.rounds);
     if matches!(basis, Some(Basis::Gate(_))) && round > owner_gate::LAST_ROUND {
         let last = owner_gate::LAST_ROUND;
         let why = format!("#{n} is at r{round}: one more round past r{last} is the owner's");
+        return gate::refused("OWNER_ASK", format!("{why}; ask the owner"));
+    }
+    let cap = cfg.limits.desk_triage_cap;
+    if typed.is_none() && cap > 0 && crate::thread::route::triage_count(&events, fleet, n) >= cap {
+        let why = format!("#{n} reached the desk triage cap ({cap} orchestrator extensions)");
+        crate::thread::route::promote_needs_human(ctx, cfg, t, (fleet, n), "triage-cap", &why, false)?;
         return gate::refused("OWNER_ASK", format!("{why}; ask the owner"));
     }
     let open = |e: &&Event| e.is("needs-decision", fleet, n) && e.data.get("extend").is_some();
@@ -651,7 +662,7 @@ pub fn answer_typed(
     let on = config::env("DROVER_THREAD");
     let on = on
         .as_deref()
-        .filter(|t| orchestrator::fleet_of(&events, t).ok() == Some(fleet));
+        .filter(|t| orchestrator::covers_fleet(&events, t, fleet).unwrap_or(false));
     let asked: Vec<(&str, u64)> = (events.iter())
         .filter(|e| is(e, "needs-decision") || is(e, "ask-owner"))
         .flat_map(|e| {

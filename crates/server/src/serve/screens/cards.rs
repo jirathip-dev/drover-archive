@@ -50,6 +50,19 @@ fn action(s: &Server<'_>, c: &Call<'_>) -> Option<Result<Answer>> {
             .form_op(ctx, "config", &[("id", c.s("id")), ("act", c.s("act"))])
             .map(|t| Answer::said(t).gone(card_of(block))),
         "later" => s.hide_card(ctx, c.who.by(), c.values).map(Answer::Whole),
+        "send-to-desk" => {
+            let via = match c.who {
+                super::area::Who::Device(_) => "web",
+                super::area::Who::Plugin => "cooee",
+                super::area::Who::Local => "tui",
+            };
+            s.form_op(
+                ctx,
+                "card-send",
+                &[("card", c.s("card")), ("note", c.s("note")), ("via", via.into())],
+            )
+            .map(Answer::said)
+        }
         _ => return None,
     })
 }
@@ -318,4 +331,41 @@ fn run_cards(now: u64, ev: &[Event]) -> Vec<k::Block> {
             .block()
     })
     .collect()
+}
+
+pub(in crate::serve) fn asked_here(ev: &[Event], a: &Event) -> bool {
+    crate::thread::route::at_owner(ev, a)
+        && (a.str("thread").is_none() || a.issue.is_some() || crate::design::is_ask(a))
+}
+
+pub(in crate::serve) fn pending(events: &[Event], s: &crate::events::IssueState) -> Option<bool> {
+    match s.last_event.as_str() {
+        "round-extended" if crate::waiting::unspawned(events, s) => Some(true),
+        _ if s.last_event == "extend-failed" => Some(false),
+        _ if s.state == "needs-human" => {
+            let nh = events.iter().rfind(|e| e.is("needs-human", &s.fleet, s.issue));
+            nh.is_none_or(|e| crate::thread::route::nh_at_owner(events, e))
+                .then_some(false)
+        }
+        _ => None,
+    }
+}
+
+pub(in crate::serve) fn needs_human_why(events: &[Event], f: &str, n: u64) -> String {
+    let why = events
+        .iter()
+        .rev()
+        .find(|e| ["needs-human", "extend-failed"].iter().any(|k| e.is(k, f, n)));
+    let promoted = why.and_then(|nh| {
+        events
+            .iter()
+            .rev()
+            .find(|e| e.seq > nh.seq && e.is("needs-human-owner", f, n))
+            .and_then(|e| e.str("why"))
+    });
+    let base = why.and_then(|e| e.str("reason")).unwrap_or("gate");
+    match promoted.filter(|p| !p.is_empty()) {
+        Some(p) => format!("{base} · {p}"),
+        None => base.into(),
+    }
 }

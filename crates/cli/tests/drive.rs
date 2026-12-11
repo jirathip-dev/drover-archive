@@ -1962,12 +1962,8 @@ fn ended(name: &str) -> (drover::Ctx, Fake) {
     let d = json!({"role": "impl", "agent": "sendmeter-impl-12", "pane": "sendmeter-impl-12", "runtime": "shed",
         "worktree": wt, "branch": "issue-12", "confirmed": false});
     ev(&c, 32, "spawn", d);
-    ev(
-        &c,
-        40,
-        "lane-closed",
-        json!({"agent": "sendmeter-impl-12", "reason": "done", "key": "k"}),
-    );
+    let lc = json!({"agent": "sendmeter-impl-12", "reason": "done", "key": "k"});
+    ev(&c, 40, "lane-closed", lc);
     let r = fake(NONE)
         .reply("gh pr view issue-12", &pr(&head, "green"))
         .reply("git -C", "");
@@ -2011,14 +2007,15 @@ fn two_respawns_without_a_push_go_to_needs_human() {
     ends();
     assert_eq!(drive(&at(1801), &r).1, ["respawn"]);
     ends();
+    let why = "lane keeps ending without a push";
     let (code, out) = run(&at(3602), &r, &["drive"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(out.contains("needs-human: lane keeps ending without a push"), "{out}");
-    assert_eq!(state(&c), "needs-human");
-    assert_eq!(kinds(&c, "respawn").len(), 2);
+    assert!(code == 0 && out.contains(why), "{code}: {out}");
+    assert_eq!((state(&c).as_str(), kinds(&c, "respawn").len()), ("needs-human", 2));
     let nh = &kinds(&c, "needs-human")[0];
-    assert_eq!(nh.str("reason"), Some("lane keeps ending without a push"));
-    idle(&at(7200), &r);
+    assert_eq!((nh.str("reason"), nh.str("routed")), (Some(why), Some("t1")));
+    assert_eq!(drive(&at(7200), &r).0, "sendmeter #12: desk timeout → owner\n");
+    assert_eq!(kinds(&c, "needs-human-owner").len(), 1);
+    idle(&at(7260), &r);
     assert_eq!(kinds(&c, "needs-human").len(), 1, "it never loops");
 }
 

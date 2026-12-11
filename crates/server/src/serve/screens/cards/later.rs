@@ -68,11 +68,28 @@ fn stuck_card(at: &str, f: &str, rows: &[&Line]) -> Value {
         "buttons": buttons})
 }
 
-fn with_later(mut card: Value, group: bool) -> Value {
+fn with_later(now: u64, ev: &[Event], mut card: Value, group: bool) -> Value {
     let id = card.at("id").as_str().unwrap_or_default().to_string();
-    let mut add = vec![
+    let mut add = vec![];
+    if let Some((t, ts, false)) = crate::card::sent_state(ev, &id) {
+        let label = format!("sent to desk {t} · {}", crate::events::age(now.saturating_sub(ts)));
+        add.push(json!({"type": "button", "id": format!("{id}-desk-link"), "label": label, "tap": {"thread": t}}));
+    } else {
+        let form = json!({
+            "type": "form",
+            "id": format!("{id}-desk"),
+            "fields": [{"type": "text", "name": "note", "label": "", "value": "", "placeholder": "note for desk (optional)…"}],
+            "submit": {"label": "send to desk", "action": "send-to-desk", "values": {"card": id}},
+        });
+        if let Some(b) = card.get_mut("blocks").and_then(Value::as_array_mut) {
+            b.push(form);
+        } else {
+            card.put("blocks", Value::Array(vec![form]));
+        }
+    }
+    add.push(
         json!({"type": "button", "id": format!("{id}-later"), "label": "later", "action": "later", "values": {"card": id}}),
-    ];
+    );
     if group {
         add.push(json!({"type": "button", "id": format!("{id}-later-all"), "label": "later all", "action": "later", "values": {"card": id, "all": true}}));
     }
@@ -101,9 +118,9 @@ impl Server<'_> {
                     if !gone.is_empty() {
                         later.push(stuck_card("later-", f, &gone));
                     }
-                    shown.push(with_later(stuck_card("", f, &kept), true));
+                    shown.push(with_later(ctx.now, &ev, stuck_card("", f, &kept), true));
                 }
-                None => shown.push(with_later(o.card, false)),
+                None => shown.push(with_later(ctx.now, &ev, o.card, false)),
             }
         }
         if !later.is_empty() {

@@ -141,7 +141,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `self_update_wait_minutes` | `45` | a head with no release build this long alerts `self-update-waiting` |
 | `self_update_stage_secs` | `300` | one host's download and gate of a release build |
 | `act_minutes` | `10` | a flow row drive owns must have acted within this long (#1649) |
-| `escalate_minutes` | `30` | a flow row's card stays with the orchestrator thread this long before the owner gets it (#1649) |
+| `escalate_minutes` | `30` | a routed lane ask, routed needs-human card or flow row stays with the orchestrator thread this long before the owner gets it |
 | `start_minutes` | `10` | a flow row's check lane that ended with no verdict gets this long (#1649) |
 | `check_quiet_minutes` | `120` | a flow row's quiet check lane gets this long (#1649) |
 | `host_wait_minutes` | `30` | a flow row's loaded host, or one refusing every start, gets this long (#1649) |
@@ -154,3 +154,4 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `backup_vacuum_secs` | `30` | the snapshot's `VACUUM INTO` waits this long on a busy state database |
 | `mirror_call_secs` | `120` | one mirror `ls-remote` or leak check, at most |
 | `mirror_push_secs` | `1800` | one `git push` to a mirror, at most (big enough for a first push of the whole history); the mirror step and `drover mirror push` run it, never a drive pass |
+| `desk_triage_cap` | `2` | orchestrator extensions on one issue before the next needs-human card goes straight to the owner (0 = off) |

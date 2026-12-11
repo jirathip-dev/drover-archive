@@ -494,33 +494,8 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
             fire(ctx, cfg, out, &events, (&e.fleet, Some(n)), "lane-closed", d)?;
         }
     }
-    let routine = |a: &&&Event| a.str("kind") == Some("routine");
-    let due = |a: &&&Event| ctx.now.saturating_sub(a.ts) >= cfg.limits.ask_default_minutes * 60;
-    for a in open.iter().filter(routine).filter(due) {
-        let rec = a.val("recommend").to_string();
-        crate::answer_with(ctx, cfg, r, out, a, &rec, ("default", None), (None, None))?;
-    }
-    let waiting = |a: &&&Event| {
-        !routine(a) && a.str("from").is_none() && ctx.now.saturating_sub(a.ts) > cfg.limits.ask_waiting_minutes * 60
-    };
-    for a in open.iter().filter(waiting) {
-        let why = format!(
-            "{} unanswered for {}: {}",
-            a.str("id").unwrap_or("?"),
-            age(ctx.now.saturating_sub(a.ts)),
-            a.str("question").unwrap_or("?")
-        );
-        let day = ctx.now.saturating_sub(a.ts) / 86_400;
-        let key = a.str("id").map(|id| {
-            if day > 0 {
-                format!("{id}@{day}d")
-            } else {
-                id.to_string()
-            }
-        });
-        let d = json!({"key": key, "reason": why});
-        fire(ctx, cfg, out, &events, (&a.fleet, a.issue), "ask-waiting", d)?;
-    }
+    check_asks(ctx, cfg, r, out)?;
+    let events = working(&ctx.state)?;
     if let (sent, held @ 1..) = PUSHES.replace((0, 0)) {
         let d = json!({"key": ctx.now, "reason": format!("{} questions waiting — open the board", sent + held)});
         fire(ctx, cfg, out, &events, ("drover", None), "ask-waiting", d)?;
@@ -563,6 +538,50 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
     if let Some(a) = &agents {
         leftovers(ctx, cfg, r, a, true)?;
         crate::orphan::reap(ctx, cfg, r, out)?;
+    }
+    Ok(())
+}
+
+fn check_asks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<()> {
+    crate::thread::route::escalate_timeouts(ctx, cfg, out, None)?;
+    let events = working(&ctx.state)?;
+    let open = open_asks(&events);
+    let routine = |a: &&&Event| a.str("kind") == Some("routine");
+    let due = |a: &&&Event| ctx.now.saturating_sub(a.ts) >= cfg.limits.ask_default_minutes * 60;
+    for a in open.iter().filter(routine).filter(due) {
+        let rec = a.val("recommend").to_string();
+        crate::answer_with(ctx, cfg, r, out, a, &rec, ("default", None), (None, None))?;
+    }
+    let waiting = |a: &&&Event| {
+        !routine(a)
+            && a.str("from").is_none()
+            && crate::thread::route::at_owner(&events, a)
+            && ctx.now.saturating_sub(a.ts) > cfg.limits.ask_waiting_minutes * 60
+    };
+    for a in open.iter().filter(waiting) {
+        let why = format!(
+            "{} unanswered for {}: {}",
+            a.str("id").unwrap_or("?"),
+            age(ctx.now.saturating_sub(a.ts)),
+            a.str("question").unwrap_or("?")
+        );
+        let day = ctx.now.saturating_sub(a.ts) / 86_400;
+        let key = a.str("id").map(|id| {
+            if day > 0 {
+                format!("{id}@{day}d")
+            } else {
+                id.to_string()
+            }
+        });
+        fire(
+            ctx,
+            cfg,
+            out,
+            &events,
+            (&a.fleet, a.issue),
+            "ask-waiting",
+            json!({"key": key, "reason": why}),
+        )?;
     }
     Ok(())
 }

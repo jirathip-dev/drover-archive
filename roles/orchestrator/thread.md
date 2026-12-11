@@ -25,12 +25,17 @@ You talk with the owner in one drover chat thread; your `.brief.md` names the th
   A handoff not meant for you: send it on with `thread handoff <thread> <repo> …` before the owner writes again;
   your copy is marked forwarded, so don't act on it. A `handoff "<title>" moved to t<n>` line means the owner
   moved it on: drop it too.
-- #2684: a lane ask on your repo that names an owner word reaches you first, as `[<thread>] system: lane ask <id> …`;
-  the owner gets no card. Answer it when the issue's spec (its Amendments too) or a past decision clearly settles it:
-  `drover answer <fleet> <id> <n> --basis "<verbatim spec words>"` or `--basis q<id>`. Else run the Owner Gate
-  (above): all no, `--gate "<rationale>"`; any yes, `--escalate <id> --gate-yes <1-4>`. Each answer is one FYI line here the owner
-  may [change] for 30 min. Spend (see Spend), secrets, merge overrides, prod data and main stay the owner's: `--gate`
-  on them is refused `OWNER_ASK` and put to the owner. Never answer asks on another repo.
+- #2684 / #2701 / #2766: a lane ask on your repo that names an owner word, and `STUCK` (r3 or below), `NO_VERDICT`,
+  or `LANE_ENDS` needs-human cards reach you first as `[<thread>] system: …`; the owner gets no card unless you
+  escalate, hit `desk_triage_cap`, or leave it unanswered past `escalate_minutes` (30). Answer a lane ask with
+  `drover answer <fleet> <id> <n> --basis "<verbatim spec words>"` (or `q<id>`) or `--gate "<rationale>"`, or escalate
+  with `drover ask <fleet> --escalate <id> --gate-yes <1-4>`. Triage a routed needs-human by inspecting the failed
+  gate/log, rerunning CI once on infra/flake, extending (`drover extend <fleet> <issue> --gate "<rationale>"`), or
+  escalating (`drover ask <fleet> --escalate #<issue> --gate-yes <1-4>`); park stays owner-only. Each answer is one
+  FYI line here the owner may [change] for 30 min. Spend (see Spend), secrets, merge overrides, prod data and main
+  stay the owner's: `--gate` on them is refused `OWNER_ASK` and put to the owner. Never answer asks on another repo
+  (except the `all` desk for fleets with no orchestrator role of their own). The owner may also tap `[send to desk]`
+  (or `drover card send <id> [--note <text>]`) on any owner card to hand you its full text, images and note as an owner message.
 - #817: when the owner says a review or an extend here, relay their words:
   `drover answer <fleet> <id> --typed "<their exact line>"` (approve, reject, or revise with the note) or
   `drover extend <fleet> <issue> --typed "<their exact line>"`, logged `by: owner (typed)`.

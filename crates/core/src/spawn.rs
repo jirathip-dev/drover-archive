@@ -1215,9 +1215,7 @@ fn start(
 
     lane_admit(ctx, (cfg, r), &events, (fleet, issue, role), o.force)?;
     let reopen = !crate::respawn::guard(ctx, cfg, &on, (&events, &local, &p, o), (fleet, issue, role))? && reopen;
-    if o.update {
-        update_guard(ctx, cfg, &events, (fleet, issue))?;
-    }
+    update_guard(ctx, cfg, r, &events, (fleet, issue), o.update)?;
 
     let refusal = match &placed {
         Some(pl) => pl.refusal.clone(),
@@ -1628,7 +1626,17 @@ pub(crate) fn lane_admit(
     emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(issue), "override", d))
 }
 
-fn update_guard(ctx: &Ctx, cfg: &Config, events: &[Event], (fleet, issue): (&str, u64)) -> Result<()> {
+fn update_guard(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    events: &[Event],
+    (fleet, issue): (&str, u64),
+    update: bool,
+) -> Result<()> {
+    if !update {
+        return Ok(());
+    }
     let (mut run, mut updating, mut extended) = (0, false, false);
     for e in crate::events::of_issue(events, fleet, issue) {
         match e.kind.as_str() {
@@ -1655,11 +1663,7 @@ fn update_guard(ctx: &Ctx, cfg: &Config, events: &[Event], (fleet, issue): (&str
         .find(|e| turn.contains(&e.kind.as_str()));
     if held.is_none_or(|e| e.kind == "spawn") {
         let d = json!({"code": "STUCK", "update": true, "reason": format!("stuck: {why}")});
-        emit(
-            &ctx.state,
-            cfg,
-            Event::new(ctx.now, fleet, Some(issue), "needs-human", d),
-        )?;
+        crate::thread::route::needs_human(ctx, cfg, r, fleet, issue, d)?;
     }
     refused("STUCK", why)
 }

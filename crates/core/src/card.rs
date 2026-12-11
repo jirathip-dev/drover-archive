@@ -7,6 +7,36 @@ use crate::{orchestrator, Ctx};
 use anyhow::Result;
 use serde_json::json;
 
+mod send;
+pub use send::{send_to_desk, sent_state};
+
+pub(crate) fn run_cmd(ctx: &Ctx, cfg: &Config, r: &dyn Runner, cmd: crate::cli::CardCmd) -> Result<String> {
+    use crate::cli::CardCmd;
+    match cmd {
+        CardCmd::Post {
+            thread,
+            command,
+            why,
+            blast,
+            dir,
+            timeout,
+        } => {
+            let c = Card {
+                cmd: &command,
+                why: &why,
+                blast: &blast,
+                dir: &dir,
+                timeout,
+            };
+            post(ctx, cfg, &thread, &c)
+        }
+        CardCmd::Approve { id, sha } => settle(ctx, cfg, r, &id, true, sha.as_deref()),
+        CardCmd::Deny { id } => settle(ctx, cfg, r, &id, false, None),
+        CardCmd::Send { id, note } => Ok(send_to_desk(ctx, cfg, r, &id, note.as_deref(), "cli")?.1),
+        CardCmd::Run { id } => run(ctx, cfg, r, &id),
+    }
+}
+
 /// An approval's window: 15 min from the card's post.
 pub const TTL: u64 = 900;
 

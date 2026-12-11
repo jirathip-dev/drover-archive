@@ -44,12 +44,6 @@ pub(crate) fn thread_of(by: &str) -> Option<&str> {
     by.strip_prefix("orchestrator-").map(|t| t.trim_end_matches(BY))
 }
 
-pub(crate) fn thread_for(cfg: &Config, events: &[Event], (fleet, issue): (&str, Option<u64>)) -> Option<String> {
-    let drover = |t: &String| crate::orchestrator::attached(events, t).is_none();
-    let desk = || crate::thread::Registry::read(events).desk(fleet).map(String::from);
-    (route::first_hop(cfg, events, (fleet, issue)).filter(drover)).or_else(|| desk().filter(drover))
-}
-
 /// Lane ask `a` typed into thread `t`'s orchestrator; one it cannot reach puts the ask to the owner there.
 pub fn reach(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &str, a: &Event) -> Result<()> {
     if let Err(e) = route::lane_ask(ctx, cfg, r, t, a) {
@@ -106,7 +100,7 @@ pub fn extend(
     }
 }
 
-/// `drover ask <fleet> --escalate <id> --gate-yes <n>`: the thread's orchestrator puts lane ask `id` to the owner as a card naming gate question `n`, `rec` recommended.
+/// `drover ask <fleet> --escalate <id|#n> --gate-yes <n>`: the thread's orchestrator puts routed lane ask `id` or needs-human `#n` to the owner naming gate question `n`.
 pub fn escalate(
     ctx: &Ctx,
     cfg: &Config,
@@ -122,6 +116,25 @@ pub fn escalate(
         return gate::refused("BAD_VALUE", "--gate-yes names an Owner Gate question, 1 to 4");
     };
     let events = working(&ctx.state)?;
+    let why = format!("Owner Gate {n} yes: {gate_q}");
+    if let Ok(issue) = id.trim_start_matches('#').parse::<u64>() {
+        let Some(nh) = events.iter().rfind(|e| e.is("needs-human", fleet, issue)) else {
+            return gate::refused("BAD_VALUE", format!("#{issue} has no needs-human routed to {t}"));
+        };
+        if nh.str("routed") != Some(t) {
+            return gate::refused("BAD_VALUE", format!("#{issue} is no needs-human routed to {t}"));
+        }
+        let st = events::fold(&events).remove(&(fleet.into(), issue));
+        if st.as_ref().is_none_or(|s| s.state != "needs-human") {
+            return gate::refused("ALREADY_ANSWERED", format!("#{issue} is no longer needs-human"));
+        }
+        if route::nh_at_owner(&events, nh) {
+            return gate::refused("ALREADY_ANSWERED", format!("#{issue} is already at the owner"));
+        }
+        let by = format!("orchestrator-{t}");
+        route::promote_needs_human(ctx, cfg, t, (fleet, issue), &by, &why, false)?;
+        return Ok(writeln!(out, "{fleet} #{issue}: to the owner ({why})")?);
+    }
     let is = |e: &&Event| e.kind == "needs-decision" && e.fleet == fleet && e.str("id") == Some(id);
     let mine = |e: &&Event| route::routed_to(&events, e) == Some(t);
     let Some(ask) = events.iter().filter(is).find(mine) else {
@@ -134,7 +147,6 @@ pub fn escalate(
     if rec.is_some_and(|r| r == 0 || r > opts) {
         return gate::refused("BAD_VALUE", "--recommend names one of the ask's options");
     }
-    let why = format!("Owner Gate {n} yes: {gate_q}");
     let mut card = ask.clone();
     let q = ask.str("question").unwrap_or_default();
     card.data.insert("question".into(), json!(format!("{q} ({why})")));

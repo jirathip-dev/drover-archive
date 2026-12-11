@@ -53,7 +53,7 @@ fn ended(j: &Job) -> bool {
 
 pub(super) fn ready(ctx: &Ctx, f: &BTreeMap<String, String>) -> Result<()> {
     let g = |k: &str| f.get(k).map_or("", String::as_str);
-    if !["card", "config", "handoff-move"].contains(&g("op")) && g("mtime") != mtime(ctx) {
+    if !["card", "card-send", "config", "handoff-move"].contains(&g("op")) && g("mtime") != mtime(ctx) {
         return refused(
             "STALE",
             "fleet.toml changed since the page was rendered; reload and retry",
@@ -124,6 +124,12 @@ impl Server<'_> {
                 let sha = Some(g("sha")).filter(|s| act == "approve" && !s.is_empty());
                 let via = f.get("via").map(String::as_str);
                 crate::card::settle_via(ctx, &Config::kept(ctx)?, &self.r, id, act == "approve", sha, via)
+            }
+            "card-send" => {
+                let card = Some(g("card")).filter(|c| !c.is_empty()).unwrap_or(id);
+                let note = Some(g("note")).filter(|n| !n.is_empty());
+                let via = Some(g("via")).filter(|v| !v.is_empty()).unwrap_or("api");
+                crate::card::send_to_desk(ctx, &Config::kept(ctx)?, &self.r, card, note, via).map(|(_, line)| line)
             }
             "config" => crate::propose::settle(ctx, &Config::kept(ctx)?, &self.r, id, act == "apply"),
             "handoff-move" => {

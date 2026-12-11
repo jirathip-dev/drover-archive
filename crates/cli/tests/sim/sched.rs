@@ -281,9 +281,9 @@ impl Sim {
                         ev.issue.unwrap_or(0),
                         ev.ts
                     ));
-                    if ev.kind == "spawn" {
+                    if matches!(ev.kind.as_str(), "spawn" | "orchestrator-start") {
                         w.procs[me].starting = None;
-                        let (a, p) = (ev.str("agent"), ev.str("pane"));
+                        let (a, p) = (ev.str("agent"), ev.str("pane").or_else(|| ev.str("agent")));
                         w.spawned
                             .insert((a.unwrap_or_default().into(), p.unwrap_or_default().into()));
                     }

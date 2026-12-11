@@ -216,7 +216,9 @@ pub fn send((log, l): (&Path, &crate::config::Limits), sub: &str, ev: &Event, on
         "queue"
     };
     let mut url = ev.issue.map_or(String::new(), |n| format!("?issue={n}")) + "#" + tab;
-    let n = ev.issue.filter(|_| ev.kind == "needs-human");
+    let n = ev
+        .issue
+        .filter(|_| matches!(ev.kind.as_str(), "needs-human" | "needs-human-owner"));
     let kinds = ["thread-msg", "needs-decision", "ask-owner"];
     let thread = ev.str("thread").filter(|_| kinds.contains(&ev.kind.as_str()));
     let why = ev.str("reason").unwrap_or("?");
@@ -246,7 +248,9 @@ pub fn send((log, l): (&Path, &crate::config::Limits), sub: &str, ev: &Event, on
     let (wk, said) = match (ev.kind.as_str(), ev.issue) {
         ("merged", Some(n)) => ("merged", format!("#{n} merged")),
         ("epic-landed", Some(n)) => ("merged", format!("#{n} landed")),
-        ("needs-human" | "needs-decision", Some(n)) => ("needs", format!("{} #{n} needs you", ev.fleet)),
+        ("needs-human" | "needs-human-owner" | "needs-decision", Some(n)) => {
+            ("needs", format!("{} #{n} needs you", ev.fleet))
+        }
         _ => ("", String::new()),
     };
     let pay = |t: &str| serde_json::json!({"title": t, "body": body.trim(), "url": format!("/{url}")}).to_string();

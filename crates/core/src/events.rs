@@ -316,7 +316,12 @@ fn notify(state: &Path, cfg: &Config, ev: &Event) -> Result<()> {
         {
             ""
         }
-        "needs-human" if ev.str("row").is_none() && crate::flow::threaded(state, cfg, ev) => "",
+        "needs-human"
+            if ev.str("routed").is_some() || (ev.str("row").is_none() && crate::flow::threaded(state, cfg, ev)) =>
+        {
+            ""
+        }
+        "needs-human-owner" => "needs-human",
         "decision" if ev.str("by") == Some("default") => "needs-decision",
         "ask-owner" => "needs-decision",
         "decision" if ev.str("by").is_some_and(|b| b.starts_with("orchestrator-")) => "",
@@ -413,6 +418,8 @@ pub fn plain(ev: &Event) -> String {
                 .collect();
             format!("{who} queue {} {}", s("op"), n.join(" "))
         }
+        "needs-human-owner" => format!("{who} needs-human: {} ({})", s("reason"), s("why")),
+        "card-sent-to-desk" => format!("{who} card {} sent to desk {}", s("card"), s("thread")),
         k => match ev.str("reason") {
             Some(r) => format!("{who} {k}: {r}"),
             None => format!("{who} {k}"),

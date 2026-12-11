@@ -71,6 +71,12 @@ pub fn fleet_of<'a>(events: &'a [Event], id: &str) -> Result<&'a str> {
     Ok(&attached(events, id).map_or_else(|| find(events, id), Ok)?.fleet)
 }
 
+/// Whether thread `id` covers `fleet` (same fleet, or the `all` desk).
+pub fn covers_fleet(events: &[Event], id: &str, fleet: &str) -> Result<bool> {
+    let f = fleet_of(events, id)?;
+    Ok(f == fleet || f == "all")
+}
+
 fn hold(ctx: &Ctx, cfg: &Config, fleet: &str, id: &str, mut extra: Value) -> Result<Event> {
     let ok = |c: char| c.is_ascii_alphanumeric() || "-_.:".contains(c);
     if id.is_empty() || id.len() > 128 || !id.chars().all(ok) {
@@ -377,7 +383,10 @@ pub fn handoff(ctx: &Ctx, cfg: &Config, r: &dyn Runner, [from, to, title, text]:
 }
 
 pub(crate) fn desk(ctx: &Ctx, cfg: &Config, events: &[Event], repo: &str) -> Result<String> {
-    if let Some(d) = crate::thread::Registry::read(events).desk(repo) {
+    if let Some(d) = crate::thread::Registry::read(events)
+        .desk(repo)
+        .filter(|d| attached(events, d).is_none())
+    {
         return Ok(d.into());
     }
     let id = make(ctx, cfg, repo, "Desk", (None, None), (None, None))?;
@@ -577,6 +586,29 @@ pub fn say(
     (from, raw): (&str, bool),
 ) -> Result<String> {
     let job = post(ctx, cfg, (id, text, files), (from, raw))?;
+    deliver_or_defer(ctx, cfg, r, id, job)
+}
+
+pub(crate) fn say_card(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    (id, text, files): (&str, &str, &[Value]),
+    (card, via): (&str, &str),
+) -> Result<String> {
+    text_ok(text)?;
+    let t = find(&working(&ctx.state)?, id)?.clone();
+    let mut d =
+        json!({"thread": t.str("thread"), "from": "owner", "by": "owner", "via": via, "card": card, "text": text});
+    if !files.is_empty() {
+        d.put("files", json!(files));
+    }
+    emit(&ctx.state, cfg, Event::new(ctx.now, &t.fleet, None, "thread-msg", d))?;
+    let line = owner_line(id, "owner", text, files);
+    deliver_or_defer(ctx, cfg, r, id, (t, line))
+}
+
+fn deliver_or_defer(ctx: &Ctx, cfg: &Config, r: &dyn Runner, id: &str, job: (Event, String)) -> Result<String> {
     let Some((t, line)) = LATER.with_borrow_mut(|l| match l {
         Some(l) => {
             l.push(job);

@@ -150,13 +150,19 @@ fn an_attached_cooee_thread_is_the_repos_orchestrator_until_detached() {
         .into_iter()
         .rfind(|e| e.kind == "needs-decision")
         .unwrap();
-    assert_eq!(q.str("routed"), None, "a lane ask goes to the owner: {:?}", q.data);
-    assert!(
-        !b.methods().iter().any(|m| m == "send"),
-        "{:?} {:?}",
-        r.calls.borrow(),
-        b.methods()
+    assert_eq!(
+        q.str("routed"),
+        Some("t1"),
+        "a lane ask goes to the repo desk: {:?}",
+        q.data
     );
+    let starts: Vec<String> = read(&c.state)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == "orchestrator-start")
+        .filter_map(|e| e.str("thread").map(String::from))
+        .collect();
+    assert_eq!(starts, ["t1"], "attached chat starts no session");
 
     assert_eq!(post("orchestrator-detach", attach.clone())["ok"], true);
     assert!(ask(&c, &r, Some(COOEE)).1.contains("REFUSED NO_SUCH_THREAD"));
@@ -184,7 +190,7 @@ fn bearer() -> String {
 }
 
 #[test]
-fn a_lane_ask_to_an_attached_chat_starts_no_session_and_goes_to_the_owner() {
+fn a_lane_ask_ignores_an_attached_chat_and_routes_to_the_repos_desk() {
     let (c, b, r) = chat("attach-lane-ask");
     let on = b.on(&r);
     let s = Server::new(&c, &on, Some("127.0.0.1:7777".into()));
@@ -199,12 +205,6 @@ fn a_lane_ask_to_an_attached_chat_starts_no_session_and_goes_to_the_owner() {
     let (code, out) = ask(&c, &r, None);
     std::env::remove_var("DROVER_LANE");
     assert_eq!((code, out.as_str()), (0, "q1\n"));
-    assert!(
-        !b.methods().iter().any(|m| m == "run" || m == "send"),
-        "{:?} {:?}",
-        r.calls.borrow(),
-        b.methods()
-    );
     let rows = call(&s, &bearer(), ("GET", &format!("/api/v1/thread/{COOEE}/rows")), "");
     let rows = rows["rows"].as_array().unwrap();
     assert!(!rows.iter().any(|r| r["kind"] == "system"), "no routing row: {rows:?}");
@@ -214,7 +214,14 @@ fn a_lane_ask_to_an_attached_chat_starts_no_session_and_goes_to_the_owner() {
         .into_iter()
         .rfind(|e| e.kind == "needs-decision")
         .unwrap();
-    assert_eq!((q.str("routed"), q.str("thread")), (None, None), "{:?}", q.data);
+    assert_eq!((q.str("routed"), q.str("thread")), (Some("t1"), None), "{:?}", q.data);
+    let started: Vec<String> = read(&c.state)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == "orchestrator-start")
+        .filter_map(|e| e.str("thread").map(String::from))
+        .collect();
+    assert_eq!(started, ["t1"], "desk starts, attached chat does not");
 }
 
 #[test]

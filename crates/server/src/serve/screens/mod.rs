@@ -24,6 +24,7 @@ mod scene;
 mod sheets;
 mod threads;
 
+pub(super) use cards::{asked_here, needs_human_why, pending};
 pub(super) use lanes::said;
 pub(super) use parts::{iso, line, state, ticking, Res};
 pub use places::page_places;

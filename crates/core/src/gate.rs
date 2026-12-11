@@ -458,11 +458,7 @@ fn verdict(
         |e: &Event| e.is("needs-human", fleet, issue) && e.str("code") == Some("STUCK") && e.str("sha") == Some(&head);
     if let Some(why) = stuck(&evs, (fleet, issue), stage).filter(|_| !pass && !evs.iter().any(told)) {
         let d = json!({"code": "STUCK", "reason": format!("stuck: {why}"), "sha": head, "findings": body});
-        emit(
-            &ctx.state,
-            cfg,
-            Event::new(ctx.now, fleet, Some(issue), "needs-human", d),
-        )?;
+        crate::thread::route::needs_human(ctx, cfg, r, fleet, issue, d)?;
         writeln!(out, "stuck → needs-human: {why}")?;
     }
     if pass && f.merge_label.is_some() {

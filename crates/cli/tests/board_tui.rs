@@ -461,7 +461,7 @@ fn backlog_search_types_in_place_ticks_flip_locally_and_done_queues_them() {
 fn places_menu_sheets_tab_paging_and_quit_keys_do_what_the_design_lists() {
     let (c, r) = recorded("board-keys");
     board(&c, &r, |app, _| {
-        let mut t = term(60, 30);
+        let mut t = term(60, 36);
         key(app, KeyCode::Char('l'));
         until(&mut t, app, |s| s.lines().any(|l| l.trim() == "Events"));
         key(app, KeyCode::Right);

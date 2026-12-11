@@ -148,8 +148,8 @@ fn a_remote_lane_only_queues_and_drive_drains_it_once() {
     let (_, board) = run(&main, &r, &["board", "sendmeter"]);
     let row = board.lines().find(|l| l.contains("#12")).unwrap_or_default();
     assert!(
-        row.trim_end().ends_with("needs-"),
-        "the ask is #12's last event: {board}"
+        row.trim_end().ends_with("ask-ow"),
+        "the ask (promoted to owner on unreachable desk) is #12's last event: {board}"
     );
     let (_, asked) = run(&main, &r, &["asks", "sendmeter"]);
     assert!(

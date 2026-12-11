@@ -217,7 +217,7 @@ fn past_form_rounds_they_count_and_the_same_form_blocker_gets_stuck() {
 }
 
 #[test]
-fn the_stuck_card_on_an_issue_queued_from_a_thread_lands_with_the_owner() {
+fn the_r4_stuck_card_on_an_issue_queued_from_a_thread_lands_with_the_owner() {
     let (c, d) = fixture("form-stuck-owner", "");
     let ev = |ts, n: Option<u64>, kind: &str, d: serde_json::Value| {
         append(&c.state, &Event::new(ts, "sendmeter", n, kind, d)).unwrap();
@@ -230,6 +230,10 @@ fn the_stuck_card_on_an_issue_queued_from_a_thread_lands_with_the_owner() {
         "needs-human",
         json!({"code": "RESPAWN_LOOP", "reason": "x"}),
     );
+    let prior = "FAIL\n\n- blocking [ac] src/z.rs:1: earlier issue\n";
+    let d1 = json!({"role": "rev", "agent": "sendmeter-rev-12", "branch": "issue-12"});
+    ev(8, Some(12), "spawn", d1);
+    verdict(&c, &d, '0', &format!("{prior}{SPEC}"));
     let blocker = "FAIL\n\n- blocking [ac] src/a.rs:3: AC 1 missing\n";
     for (ts, sha) in [(10, 'a'), (20, 'b'), (30, 'c')] {
         let d2 = json!({"role": "rev", "agent": "sendmeter-rev-12", "branch": "issue-12"});

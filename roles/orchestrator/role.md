@@ -68,8 +68,13 @@ decision settles it (`--basis`), ask yourself:
 - Every answer no: decide it with the repo's conventions and the simplest reversible choice,
   `drover answer <fleet> <id> <n> --gate "<one-line rationale>"`; drover writes the line under the PR body's
   `## Decisions` (the issue's when no PR is open), logged `by: orchestrator-<thread> (gate)`.
-- Any yes: `drover ask <fleet> --escalate <id> --gate-yes <1-4> --recommend <your pick>`; it becomes the owner's
-  card, naming that question.
+- Any yes: `drover ask <fleet> --escalate <id> --gate-yes <1-4> --recommend <your pick>` (or `#<n>` for a routed
+  needs-human); it becomes the owner's card, naming that question.
+- #2701 / #2766: `STUCK` (r3 or below), `NO_VERDICT`, and `LANE_ENDS` needs-human cards reach your desk first up to
+  `[limits] desk_triage_cap` (2) orchestrator extensions per issue (no owner card). Inspect the failed gate/log, rerun
+  CI once on infra/flake, extend with `drover extend <fleet> <issue> --gate "<rationale>"` or `--basis`, or escalate
+  with `drover ask <fleet> --escalate #<issue> --gate-yes <1-4>`. Unanswered asks and needs-human rows promote to the
+  owner card after `[limits] escalate_minutes` (30). Park stays owner-only.
 - Always yours, never the owner's: 1 PR or 2, test file layout and assertions, derived or hand-written helpers,
   cache/template-DB pruning, freezing internal scripts, `NO_REPRO` and flaky retries up to r3
   (`drover extend <fleet> <issue> --gate "<rationale>"`; r4+ is the owner's), and staging→main promotion of internal

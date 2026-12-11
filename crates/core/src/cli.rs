@@ -843,7 +843,7 @@ enum SecretCmd {
 }
 
 #[derive(Subcommand)]
-enum CardCmd {
+pub(crate) enum CardCmd {
     #[command(
         about = "Post a run card in a thread: the exact command, why, what it touches and its folder; CARD_FORBIDDEN for a hard no"
     )]
@@ -876,6 +876,16 @@ enum CardCmd {
     },
     #[command(about = "Owner only: deny a card; nothing runs")]
     Deny { id: String },
+    #[command(about = "Send an open owner card to its repo's desk thread, waking its orchestrator")]
+    Send {
+        #[arg(
+            help = "Card id (e.g. nhc-<fleet>-<n>, <fleet>#<n>, ask-q<n>, q<n>, run-r<n>, r<n>, stuck-<fleet>, slo-<seq>, config-invalid)"
+        )]
+        id: String,
+        #[arg(help = "Optional one-line note sent as the message's first line")]
+        #[arg(long)]
+        note: Option<String>,
+    },
     #[command(hide = true)]
     Run { id: String },
 }
@@ -1771,31 +1781,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     SecretCmd::Ls => crate::secret::ls(ctx, out)?,
                     SecretCmd::Rm { fleet, name } => crate::secret::rm(ctx, &cfg, &fleet, &name)?,
                 },
-                Cmd::Card { cmd } => {
-                    let line = match cmd {
-                        CardCmd::Post {
-                            thread,
-                            command,
-                            why,
-                            blast,
-                            dir,
-                            timeout,
-                        } => {
-                            let c = crate::card::Card {
-                                cmd: &command,
-                                why: &why,
-                                blast: &blast,
-                                dir: &dir,
-                                timeout,
-                            };
-                            crate::card::post(ctx, &cfg, &thread, &c)?
-                        }
-                        CardCmd::Approve { id, sha } => crate::card::settle(ctx, &cfg, r, &id, true, sha.as_deref())?,
-                        CardCmd::Deny { id } => crate::card::settle(ctx, &cfg, r, &id, false, None)?,
-                        CardCmd::Run { id } => crate::card::run(ctx, &cfg, r, &id)?,
-                    };
-                    writeln!(out, "{line}")?;
-                }
+                Cmd::Card { cmd } => writeln!(out, "{}", crate::card::run_cmd(ctx, &cfg, r, cmd)?)?,
                 Cmd::Hosts { cmd } => match cmd {
                     None | Some(HostsCmd::Report | HostsCmd::Watch) => crate::hosts::list(ctx, &cfg, r, out, false)?,
                     Some(HostsCmd::Refresh) => crate::hosts::list(ctx, &cfg, r, out, true)?,

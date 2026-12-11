@@ -263,7 +263,7 @@ export const R: Record<string, (b: Blk, c: Ctx) => HTMLElement | null> = {
     const go = btn(s.label), word = go.firstElementChild ?? go;
     const send = () => {
       const v = values(f);
-      if (!String(v.text ?? '').trim()) return;
+      if ('text' in v && !String(v.text ?? '').trim()) return;
       word.textContent = 'sending…';
       c.act({ action: s.action, block: b.id, values: { ...obj(s.values), ...v } }, go).then(ok => ok && sent(f)).finally(() => { word.textContent = String(s.label ?? ''); });
     };

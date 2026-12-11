@@ -1,5 +1,5 @@
 use crate::config::{Config, Fleet};
-use crate::events::{append, emit, Event, IssueState, Json};
+use crate::events::{append, Event, IssueState, Json};
 use crate::runner::Runner;
 use crate::session::{Session, Status};
 use crate::waiting::{self, Waiting};
@@ -89,6 +89,7 @@ fn no_verdict(ev: &[Event], lane: &str) -> String {
 pub(super) fn stuck(
     ctx: &Ctx,
     cfg: &Config,
+    r: &dyn Runner,
     out: &mut dyn Write,
     f: &Fleet,
     (ev, agents): (&[Event], &[Session]),
@@ -97,11 +98,7 @@ pub(super) fn stuck(
     if w.who == "drive" && w.what.starts_with(waiting::NO_VERDICT_AGAIN) {
         writeln!(out, "{} #{} needs-human: {}", s.fleet, s.issue, w.what)?;
         let d = json!({"code": "NO_VERDICT", "reason": w.what, "agent": w.lane});
-        emit(
-            &ctx.state,
-            cfg,
-            Event::new(ctx.now, &s.fleet, Some(s.issue), "needs-human", d),
-        )?;
+        crate::thread::route::needs_human(ctx, cfg, r, &s.fleet, s.issue, d)?;
         return Ok(true);
     }
     if !unread(ctx, f, ev, agents, (s, w)) {

@@ -971,6 +971,7 @@ pub struct Limits {
     pub backup_vacuum_secs: u64,
     pub mirror_call_secs: u64,
     pub mirror_push_secs: u64,
+    pub desk_triage_cap: u32,
 }
 
 /// A `deny_commands` entry: a command word or command + subcommand prefix, bare or `{ cmd, why }`.
@@ -1160,6 +1161,7 @@ impl Default for Limits {
             backup_vacuum_secs: 30,
             mirror_call_secs: 120,
             mirror_push_secs: 1800,
+            desk_triage_cap: 2,
         }
     }
 }

@@ -189,21 +189,27 @@ fn a_lane_ask_on_an_owner_topic_goes_to_its_orchestrator_thread_not_the_owner() 
 }
 
 #[test]
-fn a_lane_ask_with_no_thread_to_go_to_is_the_owners_card() {
+fn a_lane_ask_with_no_thread_creates_the_repos_desk_and_routes_there() {
     let _env = env();
     let (c, sh) = setup("lane-ask-no-thread", "", &[]);
     assert_eq!(lane_ask(&c, &sh, "Drop the old sender's deleted rows?"), "q1");
-    assert_eq!(kinds(&c, "needs-decision")[0].str("routed"), None);
-    assert_eq!(pushes(&c), 1, "the owner's card pushes");
-    assert_eq!(run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Later"]).0, 0);
-    let (code, out) = orchestrator_answer(&c, &sh, "t1", "q1", "1", "Keep the old sender behind a flag");
+    assert_eq!(kinds(&c, "needs-decision")[0].str("routed"), Some("t1"));
+    assert_eq!(pushes(&c), 0, "routed to the created desk, no owner card");
+    let facts = kinds(&c, "thread-facts");
+    assert_eq!(facts.len(), 1);
     assert_eq!(
-        (code, out.as_str()),
-        (3, "REFUSED OWNER_ASK: q1 was routed to no thread; ask the owner\n")
+        (facts[0].str("thread"), facts[0].val("desk").as_bool()),
+        (Some("t1"), Some(true))
     );
-    as_owner();
-    let (code, out) = run(&c, &sh.cli(&host()), &["answer", "sendmeter", "q1", "2"]);
-    assert_eq!((code, out.as_str()), (0, "sendmeter q1: no -> sendmeter-impl-36\n"));
+    let f = host().reply(&format!("{FORGE} issue edit"), "");
+    let (code, out) = gate(
+        &c,
+        &sh,
+        &f,
+        "t1",
+        &["answer", "sendmeter", "q1", "1", "--gate", "only old test rows"],
+    );
+    assert_eq!((code, out.as_str()), (0, "sendmeter q1: yes -> sendmeter-impl-36\n"));
 }
 
 fn gate(c: &drover::Ctx, sh: &FakeShed, f: &Fake, t: &str, args: &[&str]) -> (i32, String) {

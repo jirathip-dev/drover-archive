@@ -214,6 +214,10 @@ newest still attached), else as an owner card (an alert on the repo's cards, pus
   min of the post (`EXPIRED`). drover runs it with `sh` in the folder under the timeout, then posts `run r1
   approved by owner, ran in <dir>: exit <code>` and the output's last 20 lines (secrets masked) to the thread.
   Events: `run-card`, `run-settled` (`by: owner`, id, sha, approved), `run-done` (code, tail).
+- **Send to desk:** `drover card send <id> [--note <text>]` (or the **[send to desk]** button on any owner card)
+  posts the card's full text and images — including a run card's `cmd`, `blast` and `dir` — to its repo's desk thread
+  (starting one on first use) as an owner message and wakes the desk orchestrator; logs `card-sent-to-desk` and
+  refuses a duplicate tap while unanswered (`ALREADY_SENT`).
 - **Hard nos** (`CARD_FORBIDDEN`, at posting and, from an orchestrator's own shell, in the hook): printing or sending a
   secret's value, deleting production data, force-pushing or rewriting history, turning off branch protection or
   drover's gates. It is a pattern guard over the command's words, best effort like `deny_commands`.

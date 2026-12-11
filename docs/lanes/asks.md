@@ -4,14 +4,18 @@
 choices inside the issue's scope) and lists it in its PR body under `## Decisions`. `drover ask` is for owner topics
 only: scope or feature changes, spend, security or secret trade-offs, anything touching main or production, data
 deletion, a new dependency. A lane runs `drover ask <fleet> <issue> "<question>" --option … --recommend <n>` and waits
-for a `DECISION <id>: <text>` prompt. #2684: the ask goes to its repo's orchestrator thread first (the issue's home
-thread, else the repo's ask thread, else its desk), with no owner card or push. The orchestrator runs the Owner Gate
-(UX, workflow or business rules; spend, security or prod data; an undecided architecture or schema contract; r3 or a
-dead end): all no, it answers `drover answer <fleet> <id> <n> --gate "<rationale>"`, logged
+for a `DECISION <id>: <text>` prompt. #2684 / #2701: the ask always reaches a repo desk thread first: the issue's
+filing/queuing thread, else the repo's most recent live drover thread, else its repo desk (created if absent or if the
+old desk is archived; attached cooee chats are never routing targets), else the `all` desk when the fleet has no
+orchestrator role of its own. The owner gets no card or push while the desk holds it. The orchestrator runs the Owner
+Gate (UX, workflow or business rules; spend, security or prod data; an undecided architecture or schema contract; r3 or
+a dead end): all no, it answers `drover answer <fleet> <id> <n> --gate "<rationale>"`, logged
 `by: orchestrator-<thread> (gate)`, and the rationale lands as one line under the PR body's `## Decisions` (the
 issue's when no PR is open); any yes, `drover ask <fleet> --escalate <id> --gate-yes <1-4>` makes it the owner's card,
 naming that question. `--gate` is refused `OWNER_ASK` on spend, secrets, merge overrides, prod data and main, and
-`drover extend --gate` past review round 3. With no thread to route to, the ask goes to the owner as a card.
+`drover extend --gate` past review round 3. The owner card is only the fail-safe when the orchestrator cannot be
+started or when a routed ask stays unanswered past `[limits] escalate_minutes` (30), promoted once with `by: timeout`
+and one line in the thread.
 
 - A lane's ask whose question and options use no owner word (`main`, `production`/`prod`, `secret`, `token`,
   `delete`, `spend`, `cost`, `$`, `dependency`, `scope`, or a plural or inflection such as `secrets`, `deleting`) is
@@ -20,8 +24,12 @@ naming that question. `--gate` is refused `OWNER_ASK` on spend, secrets, merge o
 - There is no `--kind` any more: `--kind routine` is an unknown option. A routine ask filed before #1813 and still
   open defaults once as it did: after `[limits] ask_default_minutes` (30) `drover check` takes its recommendation,
   `by: "default"`, and the lane gets `DECISION <id>: <option> (default after 30 min, nobody replied)`.
-- The #1809 stuck card (the same blocking finding through 2 fix rounds, or CI red on the same check twice) goes to
-  the owner as a card, never into a thread.
+- #2701 / #2766: `STUCK` (at r3 or below), `NO_VERDICT`, and `LANE_ENDS` needs-human cards route to the repo desk first
+  on the same path, with no owner card or push, up to `[limits] desk_triage_cap` (2) orchestrator extensions per issue.
+  The desk inspects the failed gate/log, reruns CI once on infra/flake, extends (`drover extend --gate`/`--basis`), or
+  escalates (`drover ask <fleet> --escalate #<n> --gate-yes <1-4>`). `STUCK` at r4+, an Owner Gate escalation, the
+  triage cap, a failed desk start, or `[limits] escalate_minutes` (30) unanswered promote it to the owner card once.
+  Park stays owner-only: the desk row offers no park and the owner's card keeps `[park]`.
 
 A defaulted decision shows on its issue row as `decided by default: <option>` with **[change]**: answering again (also
 `drover answer`) logs a new `decision` and prompts the lane, or the next lane's brief carries it. A decision

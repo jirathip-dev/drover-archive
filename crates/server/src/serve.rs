@@ -1473,7 +1473,7 @@ impl<'a> Server<'a> {
         let mins = cfg.map_or(Limits::default().ask_default_minutes, |c| c.limits.ask_default_minutes);
         let asks = crate::events::open_asks(ev)
             .into_iter()
-            .filter(|a| asked_here(a))
+            .filter(|a| screens::asked_here(ev, a))
             .map(|a| need_ask(ctx.now, mins, ev, a));
         NeedsTab {
             now: ctx.now,
@@ -1497,10 +1497,6 @@ impl<'a> Server<'a> {
         let card = |s: &IssueState, pending: bool| {
             let (f, n) = (&s.fleet, s.issue);
             let (pr, fc) = (gh::cached_pr(ctx, f, n), cfg.and_then(|c| c.fleet.get(f)));
-            let why = events
-                .iter()
-                .rev()
-                .find(|e| ["needs-human", "extend-failed"].iter().any(|k| e.is(k, f, n)));
             let m = pr.at("mergeable").as_str().unwrap_or("?");
             let pass = s.verdicts.last().filter(|v| v.1 == "PASS").map(|v| v.0.clone());
             NeedIssue {
@@ -1509,7 +1505,7 @@ impl<'a> Server<'a> {
                 pending,
                 who: format!("{f} · #{n} · {}", age(ctx.now.saturating_sub(s.last_ts))),
                 title: gh::cached_title(ctx, f, n).unwrap_or_default(),
-                why: why.and_then(|e| e.str("reason")).unwrap_or("gate").into(),
+                why: screens::needs_human_why(events, f, n),
                 stale: pass
                     .as_ref()
                     .is_some_and(|sha| pr.at("headRefOid").as_str() != Some(sha.as_str())),
@@ -1531,7 +1527,7 @@ impl<'a> Server<'a> {
             }
         };
         st.values()
-            .filter_map(|s| pending(events, s).map(|p| card(s, p)))
+            .filter_map(|s| screens::pending(events, s).map(|p| card(s, p)))
             .collect()
     }
 
@@ -1539,8 +1535,16 @@ impl<'a> Server<'a> {
         let cfg = Config::kept(ctx).ok();
         let all = cfg.and_then(|c| self.lanes(ctx.now, &c, events, &events.states));
         let blocked = all.map_or(0, |l| l.iter().filter(|l| l.state.word() == "blocked").count());
-        let asks = crate::events::open_asks(events).into_iter().filter(|a| asked_here(a));
-        blocked + asks.count() + events.states.values().filter(|s| pending(events, s).is_some()).count()
+        let asks = crate::events::open_asks(events)
+            .into_iter()
+            .filter(|a| screens::asked_here(events, a));
+        blocked
+            + asks.count()
+            + events
+                .states
+                .values()
+                .filter(|s| screens::pending(events, s).is_some())
+                .count()
     }
 
     fn blocked(&self, ctx: &Ctx, l: &lanes::Lane, paired: bool) -> Blocked {
@@ -3168,16 +3172,4 @@ fn pipe(fleet: &str, fc: &crate::config::Fleet, st: &States) -> serde_json::Valu
     json!({"fleet": fleet, "into": fc.integration, "builtin": p.builtin, "stages": stages, "bad": bad,
         "checks": checks, "required": fc.required_checks, "queued": count(&|s| s.state == "queued"),
         "parked": count(&|s| s.state == "needs-human")})
-}
-
-fn asked_here(a: &Event) -> bool {
-    a.str("thread").is_none() || a.issue.is_some() || crate::design::is_ask(a)
-}
-
-fn pending(events: &[Event], s: &IssueState) -> Option<bool> {
-    match s.last_event.as_str() {
-        "round-extended" if crate::waiting::unspawned(events, s) => Some(true),
-        _ if s.state == "needs-human" || s.last_event == "extend-failed" => Some(false),
-        _ => None,
-    }
 }

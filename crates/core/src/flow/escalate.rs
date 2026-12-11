@@ -61,8 +61,12 @@ pub fn escalate(
     }
     let (_all, ctx, events) = (crate::view::whole(), pass.ctx(), working(&pass.ctx().state)?);
     let code = code.or_else(|| raw(&events, s, ep).and_then(|e| e.str("code")));
+    let raw_nh = raw(&events, s, ep);
+    if raw_nh.is_some_and(|e| e.str("routed").is_some()) {
+        return Ok(ep.level.clone());
+    }
     let home = crate::thread::route::first_hop(cfg, &events, (&s.fleet, Some(s.issue)));
-    if home.is_none() && raw(&events, s, ep).is_some() {
+    if home.is_none() && raw_nh.is_some() {
         log(
             pass,
             s,
@@ -222,6 +226,40 @@ mod tests {
         s: IssueState,
     }
 
+    struct Stub;
+
+    impl Runner for Stub {
+        fn run(&self, _prog: &str, _args: &[String]) -> Result<crate::runner::Out> {
+            Ok(crate::runner::Out::default())
+        }
+        fn run_in(&self, _prog: &str, _args: &[String], input: &str) -> Result<crate::runner::Out> {
+            let mut out = String::new();
+            for line in input.lines() {
+                let req: serde_json::Value = serde_json::from_str(line).unwrap();
+                let result = match req["method"].as_str().unwrap_or_default() {
+                    "hello" => json!(crate::shed::ours()),
+                    "get" => {
+                        json!({"name": "orchestrator-t1", "cwd": "/x/f", "cmd": ["sh"], "keep": true, "state": "running", "exit": null, "pid": 7, "reported": {"state": "idle"}, "labels": {}})
+                    }
+                    _ => json!({"ok": true}),
+                };
+                out += &format!("{}\n", json!({"jsonrpc": "2.0", "id": req["id"], "result": result}));
+            }
+            Ok(crate::runner::Out {
+                code: 0,
+                stdout: out,
+                stderr: String::new(),
+            })
+        }
+        fn shed(&self) -> Option<crate::shed::Shed> {
+            Some(crate::shed::Shed {
+                wire: crate::shed::Wire::Connect,
+                acp: None,
+                policy: String::new(),
+            })
+        }
+    }
+
     impl Fx {
         fn new(name: &str, thread: bool) -> Fx {
             let dir = std::env::temp_dir().join(format!("drover-escalate-{name}-{}", crate::runner::pid()));
@@ -241,14 +279,23 @@ mod tests {
                 state: "impl".into(),
                 ..IssueState::default()
             };
-            let fx = Fx {
-                dir,
-                ctx,
-                cfg: Config::default(),
-                s,
+            let cfg = if thread {
+                Config::parse(
+                    "[fleet.f]\nrepo = \"o/f\"\nlocal = \"/x/f\"\nintegration = \"staging\"\n\
+                     [fleet.f.role.orchestrator]\nharness = \"fake\"\n",
+                )
+                .unwrap()
+            } else {
+                Config::default()
             };
+            let fx = Fx { dir, ctx, cfg, s };
             if thread {
-                fx.add(None, "orchestrator-attached", json!({"thread": "t1"}));
+                fx.add(None, "thread-new", json!({"thread": "t1", "name": "desk"}));
+                fx.add(
+                    None,
+                    "orchestrator-start",
+                    json!({"thread": "t1", "agent": "orchestrator-t1"}),
+                );
                 fx.add(None, "queue", json!({"op": "add", "issues": [7], "thread": "t1"}));
             }
             fx.add(Some(7), "spawn", json!({"role": "impl"}));
@@ -280,7 +327,7 @@ mod tests {
                 say: String::new(),
             };
             let pass = Pass::test(&self.ctx, "f");
-            escalate(&pass, &self.cfg, &Real, (&self.s, &self.ep()), &step, code).unwrap()
+            escalate(&pass, &self.cfg, &Stub, (&self.s, &self.ep()), &step, code).unwrap()
         }
 
         fn count(&self, kind: &str) -> usize {
