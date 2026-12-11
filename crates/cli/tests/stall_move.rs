@@ -219,3 +219,140 @@ fn a_load_wait_past_the_stall_window_with_no_free_host_is_a_stuck_card_never_the
     let mine = mine.unwrap_or_else(|| panic!("a stuck card for #12: {stuck:?}"));
     assert!(mine.str("reason").unwrap().contains("bazzite"), "{mine:?}");
 }
+
+#[test]
+fn a_stall_move_from_the_only_host_still_places_there() {
+    let cfg_text = format!(
+        "{}\n[hosts.mini]\ntags = [\"dev\"]\n",
+        CONFIG.replace(
+            "integration = \"staging\"   # never main",
+            "integration = \"staging\"\nneeds = [\"dev\"]",
+        )
+    );
+    let c = ctx(&tmpdir("hosts-stall-move-only-2776"), &cfg_text);
+    let st = c.state.parent().unwrap();
+    std::fs::create_dir_all(st).unwrap();
+    let cache = json!({
+        "mini": {"tags": ["os:macos", "arch:arm64"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
+    });
+    std::fs::write(st.join("hosts.json"), cache.to_string()).unwrap();
+    ev(
+        &c,
+        NOW - 3 * 3600,
+        12,
+        "spawn",
+        json!({"role": "impl", "agent": IMPL, "harness": "claude", "pane": IMPL, "workspace": "",
+               "worktree": "/tmp/does-not-matter/wt", "branch": "issue-12", "host": "mini"}),
+    );
+    ev(
+        &c,
+        NOW - 3600,
+        12,
+        "stall-move",
+        json!({"role": "impl", "step": "impl@0", "from": "mini", "reason": "#12 impl waited 2h+ on mini's load (HOST_BUSY)", "by": "drover"}),
+    );
+    let sh = FakeShed::attached(&c);
+    let r = Fake::default().reply("which shed", "/opt/shed/bin/shed\n").idle(80);
+    for args in [
+        &["spawn", "sendmeter", "12", "impl", "--dry-run", "--json"][..],
+        &["spawn", "sendmeter", "12", "impl", "--update", "--dry-run", "--json"][..],
+    ] {
+        let (code, out) = run(&c, &r, args);
+        assert_eq!(code, 0, "{args:?}: {out}");
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["host"], "mini", "{args:?}: {out}");
+    }
+    let cfg = Config::load(&c.config).unwrap();
+    let events = read(&c.state).unwrap();
+    sh.lock().stats = common::fake_shed::load(0.0);
+    let busy = Fake::default().idle(0);
+    let p = place(
+        &c,
+        &cfg,
+        &sh.on(&busy),
+        &events,
+        ("sendmeter", 12, "impl"),
+        (None, &|_| None),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(p.name, "mini");
+    let (code, why) = p.refusal.expect("HOST_BUSY still applies on the only host");
+    assert_eq!(code, "HOST_BUSY", "{why}");
+    sh.lock().stats = common::fake_shed::load(80.0);
+    let full = place(
+        &c,
+        &cfg,
+        &sh.on(&r),
+        &events,
+        ("sendmeter", 12, "impl"),
+        (None, &|h| Some(("HOST_FULL", format!("waiting for a slot on {h}")))),
+    )
+    .map(|p| p.map(|p| p.name))
+    .unwrap_err();
+    assert!(format!("{full:#}").contains("HOST_FULL"), "{full:#}");
+}
+
+#[test]
+fn a_stall_move_avoids_a_host_only_when_another_enabled_fitting_host_exists() {
+    let main = setup("hosts-stall-move-main-2776", "", true, 0);
+    ev(
+        &main,
+        NOW - 3 * 3600,
+        12,
+        "spawn",
+        json!({"role": "impl", "agent": IMPL, "harness": "claude", "pane": IMPL, "workspace": "",
+               "worktree": "/tmp/does-not-matter/wt", "branch": "issue-12", "host": "host_a"}),
+    );
+    ev(
+        &main,
+        NOW - 3600,
+        12,
+        "stall-move",
+        json!({"role": "impl", "step": "impl@0", "from": "host_a", "reason": "#12 impl waited 2h+ on host_a's load (HOST_BUSY)", "by": "drover"}),
+    );
+    assert_eq!(placed(&main, &fake(80, 80), 12, "impl", None).as_deref(), Ok("host_a"));
+
+    let only_fit = setup("hosts-stall-move-only-fit-2776", "", true, 0);
+    assert_eq!(
+        run(
+            &only_fit,
+            &Fake::default(),
+            &["queue", "sendmeter", "add", "12", "--needs", "docker"]
+        )
+        .0,
+        0
+    );
+    remote_spawn(&only_fit, NOW - 3 * 3600);
+    ev(
+        &only_fit,
+        NOW - 3600,
+        12,
+        "stall-move",
+        json!({"role": "impl", "step": "impl@0", "from": "bazzite", "reason": "#12 impl waited 2h+ on bazzite's load (HOST_BUSY)", "by": "drover"}),
+    );
+    assert_eq!(
+        placed(&only_fit, &fake(80, 80), 12, "impl", None).as_deref(),
+        Ok("bazzite")
+    );
+    let busy = placed(&only_fit, &fake(80, 0), 12, "impl", None).unwrap_err();
+    assert!(busy.starts_with("HOST_BUSY: bazzite"), "{busy}");
+
+    let only_enabled = setup("hosts-stall-move-only-enabled-2776", "", true, 0);
+    let text = std::fs::read_to_string(&only_enabled.config)
+        .unwrap()
+        .replace("tags = [\"fast\"]", "tags = [\"fast\"]\nenabled = false");
+    std::fs::write(&only_enabled.config, text).unwrap();
+    remote_spawn(&only_enabled, NOW - 3 * 3600);
+    ev(
+        &only_enabled,
+        NOW - 3600,
+        12,
+        "stall-move",
+        json!({"role": "impl", "step": "impl@0", "from": "bazzite", "reason": "#12 impl waited 2h+ on bazzite's load (HOST_BUSY)", "by": "drover"}),
+    );
+    assert_eq!(
+        placed(&only_enabled, &fake(80, 80), 12, "impl", None).as_deref(),
+        Ok("bazzite")
+    );
+}

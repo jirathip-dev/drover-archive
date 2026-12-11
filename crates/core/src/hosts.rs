@@ -1390,7 +1390,7 @@ pub fn link_line(exe: &str) -> String {
     )
 }
 
-/// The host a new lane runs on (None without `[hosts]`): `--host`, else the host of the issue's last lane while it is enabled, up, admitting and its tags cover the needs, or its worktree there has tracked changes or unpushed commits, else the least-busy enabled host whose tags cover the needs; never one a `stall-move` since its last spawn left.
+/// The host a new lane runs on (None without `[hosts]`): `--host`, else the host of the issue's last lane while it is enabled, up, admitting and its tags cover the needs, or its worktree there has tracked changes or unpushed commits, else the least-busy enabled host whose tags cover the needs; avoiding one a `stall-move` since its last spawn left while another enabled fitting host exists.
 pub fn place(
     ctx: &Ctx,
     cfg: &Config,
@@ -1446,8 +1446,11 @@ pub fn place(
     needs.extend(repro.os);
     let seen = cached(ctx);
     let fit = |n: &str, h: &HostCfg| needs.iter().all(|t| tags(h, seen.get(n)).contains(t));
-    let left = left(events, fleet, issue);
-    if let Some(e) = last.filter(|e| left != Some(e.str("host").unwrap_or("local"))) {
+    let enabled_fit: Vec<_> = (cfg.hosts.iter()).filter(|(n, h)| h.enabled && fit(n, h)).collect();
+    let avoid = left(events, fleet, issue).filter(|&l| {
+        cfg.hosts.get(l).is_none_or(|h| h.machine.is_some()) && enabled_fit.iter().any(|(n, _)| n.as_str() != l)
+    });
+    if let Some(e) = last.filter(|e| avoid != Some(e.str("host").unwrap_or("local"))) {
         let was = (e.str("host").unwrap_or("local"), e.str("machine"));
         let mut p = at(ctx, cfg, f, r, was, pre);
         let code = p.refusal.as_ref().map(|x| x.0);
@@ -1474,11 +1477,13 @@ pub fn place(
             };
         }
     }
-    let fits: Vec<_> = (cfg.hosts.iter())
-        .filter(|(n, h)| fit(n, h) && left != Some(n.as_str()))
+    let fits: Vec<_> = enabled_fit
+        .iter()
+        .copied()
+        .filter(|(n, _)| avoid != Some(n.as_str()))
         .collect();
     let (mut full, mut open) = (vec![], vec![]);
-    for h in fits.iter().filter(|h| h.1.enabled) {
+    for h in fits {
         match skip(h.0) {
             Some(why) => full.push(why),
             None => open.push(h),
@@ -1492,17 +1497,24 @@ pub fn place(
     }
     let mut on: Vec<Placed> = each(open, |(n, h)| at(ctx, cfg, f, r, (n, h.machine.as_deref()), pre));
     if on.is_empty() {
-        let has = if needs.is_empty() {
-            "enabled host".into()
-        } else {
-            format!("host with {}", needs.join(", "))
-        };
-        return refused("NO_HOST", format!("no {has}"));
+        let avoided = avoid.filter(|&h| enabled_fit.iter().any(|(n, _)| n.as_str() == h));
+        return refused("NO_HOST", no_host(&needs, avoided));
     }
     on.sort_by(|a, b| a.rank.partial_cmp(&b.rank).unwrap_or(Equal));
     let mut p = on.remove(0);
     p.why = webkit;
     Ok(Some(p))
+}
+
+fn no_host(needs: &[String], avoided: Option<&str>) -> String {
+    if let Some(h) = avoided {
+        return format!("stall-moved from {h}, no other host fits");
+    }
+    if needs.is_empty() {
+        "no enabled host".into()
+    } else {
+        format!("no host with {}", needs.join(", "))
+    }
 }
 
 /// Does worktree `wt` on its host hold changes to tracked files or unpushed commits (unreadable: no)? Untracked files never pin a lane.
@@ -1883,4 +1895,19 @@ pub fn chart(rows: &[Row], h: &str, k: &str, now: u64) -> String {
         + &ranges(rows, (h, k, now, true), &|(_, ts)| {
             (now.saturating_sub(ts) / 60).to_string()
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::no_host;
+
+    #[test]
+    fn no_host_names_stall_move_instead_of_missing_tag() {
+        assert_eq!(
+            no_host(&["dev".into()], Some("mini")),
+            "stall-moved from mini, no other host fits"
+        );
+        assert_eq!(no_host(&["dev".into()], None), "no host with dev");
+        assert_eq!(no_host(&[], None), "no enabled host");
+    }
 }
