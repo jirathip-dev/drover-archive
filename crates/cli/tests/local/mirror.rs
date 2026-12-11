@@ -409,6 +409,36 @@ fn a_public_mirror_judges_the_tree_at_the_head_so_a_leak_removed_later_is_pushed
 }
 
 #[test]
+fn a_public_mirror_holds_a_leak_renamed_to_a_new_path_in_the_range() {
+    let w = world("mirror-leak-moved", "\nprivate_names = [\"acmecorp\"]", |a, _| {
+        mirror("a", &url(a), "")
+    });
+    let fake = Fake::default();
+    let r = Git::new(&fake);
+    let a = w.d.join("mirror-a.git");
+    assert!(pass(&w, &r).contains("mirror a: pushed"));
+    let before = at(&a, "staging");
+    let added = push(
+        &w,
+        "staging",
+        ("meter.txt", "one\nfor acmecorp\n"),
+        "meter: plain subject",
+    );
+    std::fs::create_dir_all(w.work.join("moved")).unwrap();
+    g(&w.work, &["mv", "meter.txt", "moved/gauge.txt"]);
+    g(&w.work, &["commit", "-qm", "meter: move it"]);
+    g(&w.work, &["push", "-q", "origin", "staging"]);
+    let (code, out) = run(&w.c, &r, &["mirror", "push", "sendmeter"]);
+    assert_eq!(code, 1, "the line lives on under its new path: {out}");
+    assert_eq!(at(&a, "staging"), before, "the public mirror got nothing");
+    let leak = events(&w, "mirror-leak");
+    assert_eq!(leak.len(), 1, "{leak:?}");
+    assert_eq!(leak[0].str("commit"), Some(added.as_str()));
+    let all = format!("{out}{}", dump(&w));
+    assert!(!all.to_lowercase().contains("acmecorp"), "never the value");
+}
+
+#[test]
 fn a_public_mirror_holds_only_the_tag_whose_tree_still_has_the_line_and_pushes_staging() {
     let w = world("mirror-leak-tag", "\nprivate_names = [\"acmecorp\"]", |a, _| {
         mirror("a", &url(a), "")

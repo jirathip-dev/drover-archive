@@ -759,6 +759,10 @@ pub(crate) fn file_at(r: &dyn Runner, dir: &Path, (rev, path): (&str, &str), lim
     .ok()
 }
 
+pub(crate) fn tree_has_line(r: &dyn Runner, dir: &Path, (rev, line): (&str, &str), limit: Duration) -> bool {
+    limited(r, "tree-has-line", dir, &["grep", "-q", "-F", "-e", line, rev], limit).is_ok()
+}
+
 fn limited(r: &dyn Runner, op: &'static str, dir: &Path, a: &[&str], limit: Duration) -> Result<String, GitError> {
     let d = dir.to_string_lossy();
     let all = [&["-C", d.as_ref()][..], a].concat();

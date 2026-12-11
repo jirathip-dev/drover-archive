@@ -513,11 +513,12 @@ fn held(
     let mut kept = vec![];
     for (name, head) in push {
         let mut file = |rev: &str, path: &str| file_lines(r, home, &mut files, (rev, path), limit);
+        let has = |rev: &str, line: &str| git::tree_has_line(r, &home.dir, (rev, line), limit);
         let Some(Hit {
             sha, shown, pattern, ..
         }) = hits.iter().find(|h| {
             home.ancestor(r, &h.sha, head)
-                && (h.pattern == LANE_FILE || h.at == "message" || at_head(&mut file, head, (&h.sha, &h.at)))
+                && (h.pattern == LANE_FILE || h.at == "message" || at_head(&mut file, &has, head, (&h.sha, &h.at)))
         })
         else {
             continue;
@@ -634,7 +635,12 @@ fn file_lines(
         .map_or_else(Vec::new, |t| t.lines().map(String::from).collect())
 }
 
-fn at_head(file: &mut dyn FnMut(&str, &str) -> Vec<String>, head: &str, (sha, at): (&str, &str)) -> bool {
+fn at_head(
+    file: &mut dyn FnMut(&str, &str) -> Vec<String>,
+    has: &dyn Fn(&str, &str) -> bool,
+    head: &str,
+    (sha, at): (&str, &str),
+) -> bool {
     let Some((path, n)) = at.rsplit_once(':') else {
         return false;
     };
@@ -642,7 +648,7 @@ fn at_head(file: &mut dyn FnMut(&str, &str) -> Vec<String>, head: &str, (sha, at
     let Some(line) = file(sha, path).into_iter().nth(n) else {
         return false;
     };
-    file(head, path).contains(&line)
+    has(head, &line)
 }
 
 fn row(r: &dyn Runner, home: &Home, (name, ours): (&str, &str), theirs: Option<&str>) -> Value {
