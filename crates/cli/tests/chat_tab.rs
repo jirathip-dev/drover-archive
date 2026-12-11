@@ -451,7 +451,11 @@ const nav = async url => {{
         ]),
         "the file, never the page"
     );
-    assert_eq!(got[1], serde_json::json!(["body of /", "cache /", "net /"]), "the page");
+    assert_eq!(
+        got[1],
+        serde_json::json!(["body of /play", "cache /play", "net /play"]),
+        "the page, at /play"
+    );
 }
 
 #[test]

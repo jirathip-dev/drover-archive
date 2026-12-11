@@ -27,6 +27,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod built;
+use built::{ASSETS, FILES, PNG, SVG, VER};
 mod chat;
 mod conn;
 #[path = "cooee.rs"]
@@ -40,6 +41,8 @@ mod kit;
 mod rows;
 mod screens;
 pub use screens::local::{Done, Local, Place};
+mod desk;
+mod devstream;
 mod slo;
 mod tails;
 mod v1;
@@ -62,86 +65,6 @@ pub fn tune_timings(read_timeout_ms: Option<u64>, heartbeat_ms: Option<u64>, pol
 }
 
 const SW: &str = include_str!("../assets/sw.js");
-macro_rules! th {
-    ($d:literal, $f:literal, $t:expr) => {
-        (
-            concat!("themes/", $f),
-            $t,
-            include_bytes!(concat!("../assets/", $d, $f)),
-        )
-    };
-}
-const ASSETS: &[(&str, &str, &[u8])] = &[
-    ("board.js", "text/javascript", include_bytes!("../web/dist/board.js")),
-    ("board.css", "text/css", include_bytes!("../web/dist/board.css")),
-    th!("packs/", "farm/sprites.svg", SVG),
-    th!("packs/", "farm/theme.json", JSON),
-    th!("packs/", "kitchen/sprites.svg", SVG),
-    th!("packs/", "kitchen/theme.json", JSON),
-    th!("packs/", "kitchen/scene.svg", SVG),
-    th!("packs/", "kitchen/icon-180.png", PNG),
-    th!("packs/", "kitchen/icon-192.png", PNG),
-    th!("packs/", "kitchen/icon-512.png", PNG),
-    th!("packs/", "garden/sprites.svg", SVG),
-    th!("packs/", "garden/theme.json", JSON),
-    th!("packs/", "garden/scene.svg", SVG),
-    th!("packs/", "garden/icon-180.png", PNG),
-    th!("packs/", "garden/icon-192.png", PNG),
-    th!("packs/", "garden/icon-512.png", PNG),
-    th!("packs/", "bush/sprites.svg", SVG),
-    th!("packs/", "bush/theme.json", JSON),
-    th!("packs/", "bush/scene.svg", SVG),
-    th!("packs/", "bush/icon-180.png", PNG),
-    th!("packs/", "bush/icon-192.png", PNG),
-    th!("packs/", "bush/icon-512.png", PNG),
-    th!("", "terminal/theme.json", JSON),
-    th!("", "terminal/icon-180.png", PNG),
-    th!("", "terminal/icon-192.png", PNG),
-    th!("", "terminal/icon-512.png", PNG),
-];
-const PNG: &str = "image/png";
-const SVG: &str = "image/svg+xml";
-const I180: &[u8] = include_bytes!("../assets/icon-180.png");
-const I192: &[u8] = include_bytes!("../assets/icon-192.png");
-const FILES: &[(&str, &str, &[u8])] = &[
-    (
-        "manifest.webmanifest",
-        "application/manifest+json",
-        include_bytes!("../assets/manifest.webmanifest"),
-    ),
-    ("icon-180.png", "image/png", I180),
-    ("icon-192.png", "image/png", I192),
-    ("icon-512.png", "image/png", include_bytes!("../assets/icon-512.png")),
-    ("apple-touch-icon.png", "image/png", I180),
-    ("apple-touch-icon-precomposed.png", "image/png", I180),
-    ("favicon.ico", "image/png", I192),
-];
-#[expect(
-    long_running_const_eval,
-    clippy::indexing_slicing,
-    reason = "assets outgrow rustc's const-eval step budget"
-)]
-const VER: u32 = {
-    let (mut h, mut k, mut i) = (0x811c_9dc5u32, 0, 0);
-    while k < ASSETS.len() + FILES.len() {
-        let b = if k < ASSETS.len() {
-            ASSETS[k].2
-        } else {
-            FILES[k - ASSETS.len()].2
-        };
-        while i < b.len() {
-            let w = if i + 4 <= b.len() {
-                u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
-            } else {
-                u32::from_le_bytes([b[i], 0, 0, 0])
-            };
-            h = (h ^ w).wrapping_mul(0x0100_0193);
-            i += if i + 4 <= b.len() { 4 } else { 1 };
-        }
-        (k, i) = (k + 1, 0);
-    }
-    h
-};
 
 type Auth = std::result::Result<devices::Device, String>;
 fn busy(a: &Auth) -> bool {
@@ -407,6 +330,7 @@ pub struct Server<'a> {
     rss: std::sync::atomic::AtomicU64,
     hosts_read: Mutex<screens::load::Read>,
     streams: Mutex<BTreeMap<String, usize>>,
+    devs: devstream::Devs,
     hub: hub::Hub,
     tails: tails::Tails,
 }
@@ -810,6 +734,7 @@ impl<'a> Server<'a> {
             rss: std::sync::atomic::AtomicU64::default(),
             hosts_read: Mutex::default(),
             streams: Mutex::default(),
+            devs: devstream::Devs::default(),
             hub: hub::Hub::new(),
             tails: tails::Tails::default(),
         }
@@ -837,6 +762,9 @@ impl<'a> Server<'a> {
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         if req.starts_with("GET ") && path == "/api/v1/rows/stream" {
             return self.rows_stream(s, &req).map(|()| false);
+        }
+        if req.starts_with("GET ") && path == "/stream" {
+            return self.device_stream(s, &req).map(|()| false);
         }
         if req.starts_with("GET ") && path.starts_with("/screens/") && path.ends_with("/stream") {
             return self.stream(s, &req, path, query).map(|()| false);
@@ -1002,11 +930,13 @@ impl<'a> Server<'a> {
             (_, p) if p.starts_with("/cooee/") => self.cooee(ctx, head, (method, p), body),
             ("GET", p) if p.starts_with("/screens/") => self.screen_get(ctx, head, p, query, self.auth(ctx, head, &a), &mut extra),
             (_, p) if p.starts_with("/screens/") || p == "/action" => self.screens(ctx, head, (method, p), body, self.auth(ctx, head, &a)),
+            ("POST", p) if p.starts_with("/stream/") => self.stream_sync(ctx, head, &p[8..], body),
             ("POST", _) if self.addr.is_none() => ("405 Method Not Allowed", "text/plain", text("read-only: GET only\n")),
             _ if guarded && !self.allowed(ctx, head) => ("403 Forbidden", "text/plain", text("forbidden: foreign Host or Origin\n")),
             ("GET", "/pair/status") if busy(self.auth(ctx, head, &a)) => deny(""),
-            ("GET", "/") => self.page(ctx, &form(query), dev().is_some())
+            ("GET", p @ ("/" | "/play")) => self.page(ctx, &form(query), dev().is_some(), p)
                 .map_or_else(fail, |b| ("200 OK", HTML, b.into_bytes())),
+            ("GET", "/desk") => ("200 OK", HTML, desk::page("/").into_bytes()),
             ("GET", "/pair/status") => ("200 OK", JSON, json!({"paired": dev().is_some()}).to_string().into_bytes()),
             ("GET", p) if p.starts_with("/themes/") => match p[8..].split_once('/').filter(|(n, f)| !n.is_empty() && THEME.contains(f)) {
                 Some((n, f)) => theme(ctx, n, f).0.map_or(("404 Not Found", "text/plain", text("not in this theme\n")), |b| {
@@ -1025,7 +955,7 @@ impl<'a> Server<'a> {
             ("GET", p) if p.starts_with("/check/") => disk_file(&ctx.limits(), screens::check_file(ctx, &p[7..]), ctype(p), "no such check file\n"),
             ("GET", "/sw.js") => ("200 OK", "text/javascript", text(&SW.replace("@V", &format!("{VER:08x}")))),
             ("GET", p) => {
-                let a = ASSETS.iter().find(|a| p == format!("/a/{VER:08x}/{}", a.0)).inspect(|_| cache = "public, max-age=31536000, immutable");
+                let a = ASSETS.iter().chain(desk::WEB).find(|a| p == format!("/a/{VER:08x}/{}", a.0)).inspect(|_| cache = "public, max-age=31536000, immutable");
                 a.or_else(|| FILES.iter().find(|f| p.strip_prefix('/') == Some(f.0)).inspect(|_| cache = "public, max-age=86400")).map_or(("404 Not Found", "text/plain", text("not found\n")), |f| ("200 OK", f.1, f.2.to_vec()))
             }
             ("POST", "/pair/request") => match devices::cancel(ctx, header(head, "cookie").unwrap_or_default())
@@ -1353,7 +1283,7 @@ impl<'a> Server<'a> {
         })
     }
 
-    fn page(&self, ctx: &Ctx, q: &BTreeMap<String, String>, paired: bool) -> Result<String> {
+    fn page(&self, ctx: &Ctx, q: &BTreeMap<String, String>, paired: bool, at: &str) -> Result<String> {
         let msg = q.get("msg").map_or(String::new(), |m| {
             let bad = m.starts_with("REFUSED") || m.starts_with("error");
             format!("<p class=\"msg {}\">{}</p>", if bad { "r" } else { "g" }, esc(m))
@@ -1382,16 +1312,8 @@ impl<'a> Server<'a> {
         let name = active(ctx);
         let th = serde_json::to_string(&name)?.replace('<', "\\u003c");
         let names = BUILT.iter().copied().chain([name.as_str()]).collect::<BTreeSet<_>>();
-        let def: BTreeMap<_, serde_json::Value> = names
-            .iter()
-            .map(|n| (*n, theme(ctx, n, "theme.json").0.unwrap_or_default()))
-            .map(|(n, j)| {
-                (
-                    n,
-                    serde_json::from_slice(&j).map_or(json!(null), |t: serde_json::Value| t.at("scheme").clone()),
-                )
-            })
-            .collect();
+        let clean = json!({"light": "clean-light", "dark": "clean-dark"});
+        let def: BTreeMap<_, serde_json::Value> = names.iter().map(|n| (*n, clean.clone())).collect();
         let all = schemes(ctx).0;
         let block = |want: &serde_json::Value| {
             let s = want
@@ -1424,9 +1346,9 @@ impl<'a> Server<'a> {
         let sd = json!({"t": def, "s": all}).to_string().replace('<', "\\u003c");
         let pl = screens::page_places().to_string().replace('<', "\\u003c");
         let home = if root.is_empty() {
-            ""
+            String::new()
         } else {
-            ";if(location.pathname!=='/')history.replaceState(null,'','/'+location.search+location.hash)"
+            format!(";if(location.pathname!=='{at}')history.replaceState(null,'','{at}'+location.search+location.hash)")
         };
         let badge = if demo {
             "<span class=tag id=demo>demo</span>"
@@ -2867,7 +2789,7 @@ pub fn export(ctx: &Ctx, r: &dyn Runner, dir: &std::path::Path, demo: bool) -> R
         ..Server::new(ctx, r, demo.then(|| "demo".into()))
     };
     s.feed(ctx.now);
-    let page = s.page(ctx, &BTreeMap::new(), demo)?;
+    let page = s.page(ctx, &BTreeMap::new(), demo, "/")?;
     let sw = SW.replace("@V", &format!("{VER:08x}"));
     let v = format!("a/{VER:08x}/");
     let page = if demo {
@@ -2880,6 +2802,7 @@ pub fn export(ctx: &Ctx, r: &dyn Runner, dir: &std::path::Path, demo: bool) -> R
     };
     let mut files = vec![
         ("index.html".to_string(), page.into_bytes()),
+        ("desk/index.html".into(), desk::page("../").into_bytes()),
         ("sw.js".into(), sw.into_bytes()),
     ];
     files.extend(s.screen_files(ctx, demo));
@@ -2887,7 +2810,7 @@ pub fn export(ctx: &Ctx, r: &dyn Runner, dir: &std::path::Path, demo: bool) -> R
         .iter()
         .map(|(n, b)| (n.clone(), b.as_slice()))
         .chain(FILES.iter().map(|f| (f.0.to_string(), f.2)))
-        .chain(ASSETS.iter().map(|a| (v.clone() + a.0, a.2)))
+        .chain(ASSETS.iter().chain(desk::WEB).map(|a| (v.clone() + a.0, a.2)))
     {
         std::fs::create_dir_all(dir.join(&name).with_file_name(""))?;
         std::fs::write(dir.join(name), body)?;

@@ -1,7 +1,7 @@
 use super::card::picked;
 use crate::serve::kit::{plain, sheet, titled, Kind};
 use crate::serve::screens::pages;
-use crate::serve::screens::parts::{chip, Q};
+use crate::serve::screens::parts::{chip, chips, chips_block, Q};
 use crate::serve::QueueCard;
 use blocks as k;
 
@@ -68,14 +68,14 @@ pub(super) fn backlog(now: u64, c: &QueueCard, q: &Q) -> Option<k::Block> {
     }
     let (picks, more) = pages::page("/screens/backlog", q, is);
     let fields: Vec<k::Field> = std::iter::once(search).chain(picks).collect();
-    let opts: Vec<k::ChipOption> = FILTERS.iter().map(|(v, l)| chip(v, *l)).collect();
+    let opts: Vec<k::ChoiceOption> = FILTERS.iter().map(|(v, l)| chip(v, *l)).collect();
     let read = format!(
         "read {} ago · Drive now reads it again; ticked ones queue as needs-check",
         b.ago
     );
     let mut form = k::Form::new(fields).id(format!("bl-{f}"));
     form.next = more;
-    let chips = k::Chips::new(format!("{f}.on"), opts)
+    let on = chips(format!("{f}.on"), opts)
         .id("on")
         .multi(true)
         .selected(on.iter().map(|s| (*s).to_string()).collect::<Vec<_>>())
@@ -91,7 +91,7 @@ pub(super) fn backlog(now: u64, c: &QueueCard, q: &Q) -> Option<k::Block> {
     };
     let title = format!("{f} backlog · {} open", b.issues.len());
     Some(
-        k::Modal::new(title, vec![chips.block(), issues.block()])
+        k::Modal::new(title, vec![chips_block(on), issues.block()])
             .id(format!("backlog-{f}"))
             .cancel("Cancel")
             .done(done)

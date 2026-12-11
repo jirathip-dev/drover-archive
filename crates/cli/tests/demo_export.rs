@@ -217,3 +217,25 @@ fn a_broken_demo_screen_fails_blocks_check() {
     assert!(got.contains(&"screens/fleets Twice".to_string()), "{got:?}");
     assert_ne!(got, KNOWN);
 }
+
+#[test]
+fn an_export_writes_the_desk_shell_beside_todays_page() {
+    let (site, _) = export();
+    let desk = std::fs::read_to_string(site.join("desk/index.html")).unwrap();
+    let v = desk.split("../a/").nth(1).unwrap().split('/').next().unwrap();
+    assert!(
+        desk.contains(&format!("import{{mount}}from\"../a/{v}/blocks.js\"")),
+        "{desk}"
+    );
+    for f in [
+        "blocks.js",
+        "blocks.css",
+        "device.js",
+        "import.js",
+        "scan.js",
+        "InterVariable.woff2",
+    ] {
+        assert!(site.join(format!("a/{v}/{f}")).is_file(), "a/{v}/{f}");
+    }
+    assert!(site.join("index.html").is_file(), "today's page stays at the root");
+}

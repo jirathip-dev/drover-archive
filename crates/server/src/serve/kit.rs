@@ -16,10 +16,13 @@ macro_rules! kinds {
     };
 }
 
-kinds!(
-    Screen, Section, List, Row, Card, Choice, Run, Button, Chips, Stat, Text, Images, Diagram, Composer, Scene, Steps,
-    Chart
-);
+kinds!(Screen, Section, List, Row, Card, Choice, Run, Button, Stat, Text, Images, Diagram, Composer, Scene, Steps, Nav);
+
+impl Kind for k::Named {
+    fn block(self) -> k::Block {
+        k::Block::Chart(Box::new(k::Chart::Named(self)))
+    }
+}
 
 impl Kind for k::Modal {
     fn block(self) -> k::Block {

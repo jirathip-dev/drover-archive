@@ -1,4 +1,5 @@
 import { type Act, type Ctx, el, kids, morph, render, sent, values } from './blocks';
+import * as device from './device';
 import { apply, type Blk, blks, find, isBlk, isList, obj } from './ops';
 import { S, scene, sceneOn } from './scene';
 import { R, STYLES, colours, esc, get, moments, nodes, put, schemes, style, theme, themes } from './theme';
@@ -500,15 +501,13 @@ async function act(a: Act, v: View, screen: string, b?: HTMLElement): Promise<bo
 
 let pairing = false;
 async function unpaired() {
-  const r = await fetch(url('pair/status'), { cache: 'no-store' }).catch(() => null);
-  const j: unknown = r && r.ok ? await r.json().catch(() => null) : null;
-  if (isBlk(j) && !j.paired) {
+  if (await device.unpaired(url)) {
     B.dataset.pair = '1';
     toast('pair this phone first', true);
   }
 }
 async function pair() {
-  const r = await fetch(url('pair/request'), { method: 'POST' }).catch(() => null);
+  const r = await device.request(url);
   const s = r ? (await r.text()).trim() : 'error: no answer', [code, hint, line] = s.split('\n'), p = $('#pairp');
   p.hidden = false;
   p.className = `pairp msg ${r && r.ok ? 'a' : 'r'}`;
@@ -517,7 +516,7 @@ async function pair() {
 }
 setInterval(async () => {
   if (!pairing) return;
-  const r = await fetch(url('pair/claim'), { method: 'POST' }).catch(() => null);
+  const r = await device.claim(url);
   if (!r || !r.ok) return;
   pairing = false;
   delete B.dataset.pair;
@@ -525,7 +524,7 @@ setInterval(async () => {
   toast((await r.text()).trim());
   reload();
 }, 2000);
-if (!ro && !demo) fetch(url('pair/claim'), { method: 'POST' }).catch(() => null);
+if (!ro && !demo) device.claim(url);
 
 function settings() {
   const b = $('#sheet .sh'), body: HTMLElement[] = [];
@@ -556,10 +555,7 @@ function settings() {
 }
 async function alerts() {
   try {
-    if ((await Notification.requestPermission()) !== 'granted') throw new Error('notifications are off for this app');
-    const key = Uint8Array.from(atob((B.dataset.key ?? '').replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-    const s = (await (await navigator.serviceWorker.ready).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })).toJSON();
-    const r = await fetch(url('push/subscribe'), { method: 'POST', body: new URLSearchParams({ endpoint: s.endpoint ?? '', p256dh: s.keys?.p256dh ?? '', auth: s.keys?.auth ?? '' }) });
+    const r = await device.alerts(url, B.dataset.key ?? '');
     if (r.status === 401) return unpaired();
     toast((await r.text()).trim(), !r.ok);
   } catch (e) {
@@ -702,4 +698,4 @@ show(cur, at?.[1]);
 if (get('scene') === '1' || new URLSearchParams(location.search).get('scene') === '1') sceneMode(true);
 const report = (leaving = false) => flush(body => void fetch(url('api/v1/timings'), { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: true }).catch(() => {}), leaving);
 if (!demo && !ro && !exported) { setInterval(report, 5_000); addEventListener('pagehide', () => report(true)); }
-if ('serviceWorker' in navigator && !demo) navigator.serviceWorker.register(url('sw.js')).catch(() => {});
+if (!demo) device.worker(url);

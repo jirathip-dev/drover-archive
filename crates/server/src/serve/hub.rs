@@ -31,8 +31,8 @@ const TAIL: u8 = 1 << 6;
 const PROMPT: u8 = LOG | CONFIG | TAIL;
 
 type Q = BTreeMap<String, String>;
-type Frame = (u64, u64, Arc<str>, Arc<str>);
-type Snap = (u64, Arc<str>, Arc<str>);
+pub(super) type Frame = (u64, u64, Arc<str>, Arc<str>, Arc<str>);
+pub(super) type Snap = (u64, Arc<str>, Arc<str>);
 
 /// One screen as every client of its kind sees it: its path, its query without empty values, paired or not.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -43,7 +43,7 @@ pub struct Key {
 }
 
 impl Key {
-    fn new(path: &str, q: &Q, paired: bool) -> Key {
+    pub(super) fn new(path: &str, q: &Q, paired: bool) -> Key {
         let mut q = q.clone();
         q.retain(|_, v| !v.is_empty());
         Key {
@@ -53,7 +53,7 @@ impl Key {
         }
     }
 
-    fn wire(&self) -> String {
+    pub(super) fn wire(&self) -> String {
         let q: Vec<String> = self.q.iter().map(|(k, v)| format!("{k}={v}")).collect();
         [self.path.clone(), q.join("&")].join(if q.is_empty() { "" } else { "?" })
     }
@@ -102,6 +102,10 @@ pub struct Queue {
 }
 
 impl Queue {
+    pub(super) fn wake(&self) {
+        self.wake.notify_one();
+    }
+
     fn push(&self, f: Frame) {
         let mut o = lock(&self.out);
         if o.0.len() >= FRAMES || o.1 + f.2.len() + f.3.len() > FRAME_BYTES {
@@ -113,7 +117,7 @@ impl Queue {
         self.wake.notify_one();
     }
 
-    fn take(&self, wait: Duration) -> (VecDeque<Frame>, bool) {
+    pub(super) fn take(&self, wait: Duration) -> (VecDeque<Frame>, bool) {
         let o = lock(&self.out);
         let mut o = (self.wake.wait_timeout_while(o, wait, |o| o.0.is_empty() && !o.2))
             .unwrap_or_else(PoisonError::into_inner)
@@ -164,7 +168,7 @@ impl Hub {
         self.kicked.1.notify_one();
     }
 
-    fn read(&self, s: &Server, ctx: &Ctx, k: &Key, settle: u64) -> Option<Snap> {
+    pub(super) fn read(&self, s: &Server, ctx: &Ctx, k: &Key, settle: u64) -> Option<Snap> {
         if let Some(a) = k.path.strip_prefix("/screens/lanes/") {
             s.tails.watch(a, ctx.now);
         }
@@ -220,7 +224,13 @@ impl Hub {
             e.rev += 1;
         }
         if let Some(d) = delta {
-            let f: Frame = (e.rev - 1, e.rev, Value::Array(d).to_string().into(), tag.clone());
+            let f: Frame = (
+                e.rev - 1,
+                e.rev,
+                Value::Array(d).to_string().into(),
+                tag.clone(),
+                k.wire().into(),
+            );
             e.holders.retain(|h| h.upgrade().map(|q| q.push(f.clone())).is_some());
         }
         e.json.clone_from(&text);
@@ -246,11 +256,26 @@ impl Hub {
         }
     }
 
-    fn hold(&self, k: &Key, q: &Arc<Queue>) {
+    pub(super) fn hold(&self, k: &Key, q: &Arc<Queue>) {
         let mut m = lock(&self.keys);
         m.entry(k.clone()).or_default().holders.push(Arc::downgrade(q));
         drop(m);
         self.kick();
+    }
+
+    pub(super) fn release(&self, k: &Key, q: &Arc<Queue>) {
+        let mut m = lock(&self.keys);
+        if let Some(e) = m.get_mut(k) {
+            e.holders.retain(|h| !std::ptr::eq(h.as_ptr(), Arc::as_ptr(q)));
+        }
+    }
+
+    pub(super) fn epoch(&self) -> &str {
+        &self.epoch
+    }
+
+    pub(super) fn closed(&self) -> bool {
+        self.closed.load(Relaxed)
     }
 
     fn pass(&self, s: &Server) -> bool {
@@ -464,7 +489,7 @@ impl Server<'_> {
                 }
                 let beat = super::heartbeat();
                 let (frames, mut lag) = mine.take(beat.min(Duration::from_millis(500)));
-                for (from, rev, ops, tag) in &frames {
+                for (from, rev, ops, tag, _) in &frames {
                     if *rev <= have {
                         continue;
                     }

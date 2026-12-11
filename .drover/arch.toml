@@ -17,6 +17,7 @@ generated = [
     "assets/types/api.d.ts",
     "web/dist/board.js",
     "web/dist/board.css",
+    "web/dist/device.js",
     "docs/workflow.md",
     "crates/cli/tests/golden/briefs/design.md",
     "crates/cli/tests/golden/briefs/impl.md",
@@ -94,6 +95,16 @@ glob = "*.md"
 [comments]
 policy = "strict"
 except = ["assets/types/**", "web/dist/**"]
+
+[[ban]]
+pattern = "./blocks"
+paths = ["web/src/device.ts"]
+reason = "#2349: /desk draws through the pinned blocks bundle only; drover's renderer is /play's"
+
+[[ban]]
+pattern = "blocks.js"
+paths = ["web/src/**"]
+reason = "#2349: today's page does not load the blocks bundle; /desk's page shell does"
 
 [[ban]]
 pattern = "drover_core"

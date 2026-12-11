@@ -3,9 +3,11 @@ macro_rules! scheme {
         ($n, include_str!(concat!("../../assets/schemes/", $n, ".json")))
     };
 }
-const SCHEMES: [(&str, &str); 14] = [
+const SCHEMES: [(&str, &str); 16] = [
     scheme!("bush-dark"),
     scheme!("bush-light"),
+    scheme!("clean-dark"),
+    scheme!("clean-light"),
     scheme!("dracula"),
     scheme!("farm"),
     scheme!("farm-light"),
@@ -23,3 +25,103 @@ const SCHEMES: [(&str, &str); 14] = [
 pub(super) fn schemes() -> impl Iterator<Item = (String, Vec<u8>)> {
     SCHEMES.iter().map(|(n, j)| ((*n).to_string(), j.as_bytes().to_vec()))
 }
+
+pub(super) fn clean() -> serde_json::Value {
+    let read = |j: &str| serde_json::from_str::<serde_json::Value>(j).unwrap_or_default();
+    serde_json::json!({
+        "light": read(include_str!("../../assets/schemes/clean-light.json")),
+        "dark": read(include_str!("../../assets/schemes/clean-dark.json")),
+        "style": read(include_str!("../../assets/desk/style.json")),
+    })
+}
+
+macro_rules! th {
+    ($d:literal, $f:literal, $t:expr) => {
+        (
+            concat!("themes/", $f),
+            $t,
+            include_bytes!(concat!("../../assets/", $d, $f)),
+        )
+    };
+}
+pub(super) const ASSETS: &[(&str, &str, &[u8])] = &[
+    ("board.js", "text/javascript", include_bytes!("../../web/dist/board.js")),
+    ("board.css", "text/css", include_bytes!("../../web/dist/board.css")),
+    (
+        "device.js",
+        "text/javascript",
+        include_bytes!("../../web/dist/device.js"),
+    ),
+    th!("packs/", "farm/sprites.svg", SVG),
+    th!("packs/", "farm/theme.json", super::JSON),
+    th!("packs/", "kitchen/sprites.svg", SVG),
+    th!("packs/", "kitchen/theme.json", super::JSON),
+    th!("packs/", "kitchen/scene.svg", SVG),
+    th!("packs/", "kitchen/icon-180.png", PNG),
+    th!("packs/", "kitchen/icon-192.png", PNG),
+    th!("packs/", "kitchen/icon-512.png", PNG),
+    th!("packs/", "garden/sprites.svg", SVG),
+    th!("packs/", "garden/theme.json", super::JSON),
+    th!("packs/", "garden/scene.svg", SVG),
+    th!("packs/", "garden/icon-180.png", PNG),
+    th!("packs/", "garden/icon-192.png", PNG),
+    th!("packs/", "garden/icon-512.png", PNG),
+    th!("packs/", "bush/sprites.svg", SVG),
+    th!("packs/", "bush/theme.json", super::JSON),
+    th!("packs/", "bush/scene.svg", SVG),
+    th!("packs/", "bush/icon-180.png", PNG),
+    th!("packs/", "bush/icon-192.png", PNG),
+    th!("packs/", "bush/icon-512.png", PNG),
+    th!("", "terminal/theme.json", super::JSON),
+    th!("", "terminal/icon-180.png", PNG),
+    th!("", "terminal/icon-192.png", PNG),
+    th!("", "terminal/icon-512.png", PNG),
+];
+pub(super) const PNG: &str = "image/png";
+pub(super) const SVG: &str = "image/svg+xml";
+const I180: &[u8] = include_bytes!("../../assets/icon-180.png");
+const I192: &[u8] = include_bytes!("../../assets/icon-192.png");
+pub(super) const FILES: &[(&str, &str, &[u8])] = &[
+    (
+        "manifest.webmanifest",
+        "application/manifest+json",
+        include_bytes!("../../assets/manifest.webmanifest"),
+    ),
+    ("icon-180.png", "image/png", I180),
+    ("icon-192.png", "image/png", I192),
+    ("icon-512.png", "image/png", include_bytes!("../../assets/icon-512.png")),
+    ("apple-touch-icon.png", "image/png", I180),
+    ("apple-touch-icon-precomposed.png", "image/png", I180),
+    ("favicon.ico", "image/png", I192),
+];
+#[expect(
+    long_running_const_eval,
+    clippy::indexing_slicing,
+    reason = "assets outgrow rustc's const-eval step budget"
+)]
+pub(super) const VER: u32 = {
+    let (mut h, mut k, mut i) = (0x811c_9dc5u32, 0, 0);
+    while k < ASSETS.len() + FILES.len() {
+        let b = if k < ASSETS.len() {
+            ASSETS[k].2
+        } else {
+            FILES[k - ASSETS.len()].2
+        };
+        while i < b.len() {
+            let w = if i + 4 <= b.len() {
+                u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
+            } else {
+                u32::from_le_bytes([b[i], 0, 0, 0])
+            };
+            h = (h ^ w).wrapping_mul(0x0100_0193);
+            i += if i + 4 <= b.len() { 4 } else { 1 };
+        }
+        (k, i) = (k + 1, 0);
+    }
+    while k < ASSETS.len() + FILES.len() + super::desk::WEB.len() {
+        let n = super::desk::WEB[k - ASSETS.len() - FILES.len()].2.len().to_le_bytes();
+        h = (h ^ u32::from_le_bytes([n[0], n[1], n[2], n[3]])).wrapping_mul(0x0100_0193);
+        k += 1;
+    }
+    h
+};

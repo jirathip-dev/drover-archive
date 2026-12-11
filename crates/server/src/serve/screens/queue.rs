@@ -1,5 +1,5 @@
 use super::area::{Answer, Area, Built, Call, Req};
-use super::parts::{chip, list, tile, Q};
+use super::parts::{chip, chips, chips_block, list, tile, Q};
 use super::Reply;
 use crate::api::Lane;
 use crate::events::Json;
@@ -277,11 +277,15 @@ impl Server<'_> {
         opts.extend(tab.fleets.iter().map(|f| chip(&f.name, dot(f))));
         let mut shown: Vec<&QueueCard> = tab.fleets.iter().filter(|f| sel.is_none_or(|s| f.name == s)).collect();
         shown.sort_by_key(|c| c.need == 0);
-        let chips = k::Chips::new("repo", opts)
+        let repos = chips("repo", opts)
             .id("repo")
             .selected(vec![sel.unwrap_or("all").to_string()])
             .action("filter");
-        let mut blocks = vec![chips.block(), stats(ctx, &ev, &ev.states, sel, &lanes), counts(&shown)];
+        let mut blocks = vec![
+            chips_block(repos),
+            stats(ctx, &ev, &ev.states, sel, &lanes),
+            counts(&shown),
+        ];
         if let Some(e) = &tab.error {
             blocks.push(text("error", e.as_str()));
         }

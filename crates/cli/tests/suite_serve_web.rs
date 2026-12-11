@@ -31,6 +31,12 @@ mod cooee_screens;
 mod cooee_token;
 #[path = "demo_export.rs"]
 mod demo_export;
+#[path = "desk_play.rs"]
+mod desk_play;
+#[path = "desk_shell.rs"]
+mod desk_shell;
+#[path = "desk_stream.rs"]
+mod desk_stream;
 #[path = "events_tab.rs"]
 mod events_tab;
 #[path = "form_only.rs"]

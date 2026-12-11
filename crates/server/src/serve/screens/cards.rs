@@ -251,7 +251,12 @@ fn needs_card(i: &NeedIssue, ev: &crate::events::Log) -> k::Block {
         blocks.push(k::Images::new(items).id(format!("shots-{f}-{n}")).block());
     }
     if !i.pending {
-        blocks.push(k::Choice::new("needs-human", opts).id(format!("nh-{f}-{n}")).block());
+        blocks.push(
+            k::Choice::new(opts)
+                .action("needs-human")
+                .id(format!("nh-{f}-{n}"))
+                .block(),
+        );
     }
     let age = i.who.rsplit(" · ").next().unwrap_or_default();
     let main = (!i.pending).then(|| k::FoldMain {

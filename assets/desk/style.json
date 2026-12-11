@@ -1,0 +1,33 @@
+{
+  "format": 2,
+  "type": "inter",
+  "space": 0.75,
+  "radius": 1.0,
+  "motion": 1,
+  "easing": "standard",
+  "figures": "tabular",
+  "surface": "solid",
+  "fills": "tint",
+  "marks": "symbols",
+  "sections": "quiet",
+  "labels": {
+    "button": {
+      "case": "as-is"
+    },
+    "screen": {
+      "case": "as-is"
+    },
+    "title": {
+      "case": "as-is"
+    },
+    "chip": {
+      "case": "as-is"
+    }
+  },
+  "buttons": "filled",
+  "page": "plain",
+  "current": "fill",
+  "frames": "fill",
+  "corners": "nested",
+  "sizes": "readable"
+}

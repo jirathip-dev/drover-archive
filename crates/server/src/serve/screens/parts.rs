@@ -78,11 +78,20 @@ pub(super) fn cut(s: &str, n: usize) -> String {
     c
 }
 
-pub(super) fn chip(value: &str, label: impl Into<String>) -> k::ChipOption {
-    k::ChipOption {
+pub(super) fn chip(value: &str, label: impl Into<String>) -> k::ChoiceOption {
+    k::ChoiceOption {
         value: value.into(),
         label: label.into(),
+        ..k::ChoiceOption::default()
     }
+}
+
+pub(super) fn chips(name: impl Into<String>, opts: Vec<k::ChoiceOption>) -> k::Choice {
+    k::Choice::new(opts).name(name)
+}
+
+pub(super) fn chips_block(c: k::Choice) -> k::Block {
+    k::Block::Chips(Box::new(c))
 }
 
 pub(super) fn section(id: &str, header: &str, blocks: Vec<k::Block>) -> k::Block {
@@ -130,7 +139,7 @@ pub(super) fn ask_choice(q: &crate::api::Ask) -> k::Choice {
     let rec = recommended(q);
     let (first, rest): (Vec<&String>, Vec<&String>) = q.options.iter().partition(|o| Some(*o) == rec);
     let opts: Vec<k::ChoiceOption> = (first.into_iter().chain(rest)).map(|o| option(o, o)).collect();
-    let mut c = k::Choice::new("answer", opts).id(q.id.as_str());
+    let mut c = k::Choice::new(opts).action("answer").id(q.id.as_str());
     if let Some(r) = rec {
         c = c.recommended(r.as_str());
     }

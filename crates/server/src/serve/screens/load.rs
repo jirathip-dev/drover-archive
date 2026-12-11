@@ -360,7 +360,7 @@ fn host_tiles(h: &LoadHost) -> Vec<k::Block> {
     let mut out = vec![k::Stat::new().id(format!("s-{}", h.name)).items(items).block()];
     if h.history.len() < 2 {
         let why = format!("No history: shed kept no samples for {} this hour", h.name);
-        let c = k::Chart::new(
+        let c = k::Named::new(
             format!("{} · last hour", h.name),
             k::ChartKind::Line,
             Vec::<String>::new(),

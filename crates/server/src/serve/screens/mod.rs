@@ -10,6 +10,7 @@ use serde_json::Value;
 
 mod area;
 mod cards;
+mod desk;
 mod events;
 mod fleets;
 mod hosts;
@@ -40,6 +41,7 @@ const AREAS: &[Area] = &[
     hosts::AREA,
     threads::AREA,
     sheets::AREA,
+    desk::AREA,
 ];
 
 #[derive(Default, serde::Serialize)]

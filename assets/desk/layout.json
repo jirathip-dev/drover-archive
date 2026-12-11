@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "root": {
+    "type": "nav",
+    "id": "root",
+    "place": "inline",
+    "config": { "home": "needs", "thread": "threads" },
+    "slots": {
+      "side": [
+        { "type": "screen", "id": "side", "source": "drover", "path": "/screens/desk/side", "place": { "compact": "menu", "wide": "column" } }
+      ],
+      "main": [
+        { "type": "screen", "id": "needs", "label": "Needs you", "source": "drover", "path": "/screens/cards", "place": "panel" },
+        { "type": "screen", "id": "queue", "label": "Queue", "source": "drover", "path": "/screens/queue", "place": "panel" },
+        { "type": "screen", "id": "lanes", "label": "Lanes", "source": "drover", "path": "/screens/lanes", "place": "panel" },
+        { "type": "screen", "id": "threads", "label": "Threads", "source": "drover", "path": "/screens/threads", "place": "panel" },
+        { "type": "screen", "id": "events", "label": "Events", "source": "drover", "path": "/screens/events", "place": "panel" },
+        { "type": "screen", "id": "scene", "label": "Scene", "source": "drover", "path": "/screens/scene", "place": "panel" },
+        { "type": "screen", "id": "fleets", "label": "Fleets", "source": "drover", "path": "/screens/fleets", "place": "panel" },
+        { "type": "screen", "id": "hosts", "label": "Load", "source": "drover", "path": "/screens/hosts", "place": "panel" },
+        { "type": "screen", "id": "notify", "label": "Notifications", "source": "drover", "path": "/screens/notify", "place": "panel" }
+      ],
+      "detail": [
+        { "type": "screen", "id": "detail", "source": "drover", "path": "/screens/cards", "place": { "compact": "push", "wide": "panel" } }
+      ]
+    }
+  }
+}

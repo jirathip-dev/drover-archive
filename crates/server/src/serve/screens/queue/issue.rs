@@ -3,7 +3,7 @@ use crate::config::Fleet;
 use crate::events::Json;
 use crate::links::Link;
 use crate::serve::kit::{button, confirm, fields, label, plain, sheet, text, thread, titled, toned, url, Kind};
-use crate::serve::screens::parts::{ask_choice, chip, link, rows_list, section, since, Q};
+use crate::serve::screens::parts::{ask_choice, chip, chips, chips_block, link, rows_list, section, since, Q};
 use crate::serve::screens::tap;
 use crate::serve::{Ctx, Event, QueueCard, QueueRow};
 use blocks as k;
@@ -159,9 +159,9 @@ pub(super) fn issue_sheet(ctx: &Ctx, ev: &crate::events::Log, c: &QueueCard, r: 
     let mut status = vec![];
     if !r.stage.is_empty() {
         let label = |s: &crate::serve::Stage| format!("{} {}{}", s.g, s.name, if s.ok { " ✓" } else { "" });
-        let opts: Vec<k::ChipOption> = r.stage.iter().map(|s| chip(&s.name, label(s))).collect();
+        let opts: Vec<k::ChoiceOption> = r.stage.iter().map(|s| chip(&s.name, label(s))).collect();
         let lit: Vec<String> = r.stage.iter().filter(|s| s.at == 0).map(|s| s.name.clone()).collect();
-        status.push(k::Chips::new("stage", opts).id("stage").selected(lit).block());
+        status.push(chips_block(chips("stage", opts).id("stage").selected(lit)));
     }
     let mut now = titled("now", r.state.as_str()).value(since(r.t));
     let held = r.blocked_by.map(|b| format!("held until #{b}"));

@@ -427,7 +427,7 @@ fn page_reads_only_cached_pr_data_and_serves_pwa_assets() {
     assert!(get(&s, "/manifest.webmanifest").contains("\"display\": \"standalone\""));
     assert!(
         page.contains("rel=manifest href=/manifest.webmanifest")
-            && std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/src/main.ts"))
+            && std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/src/device.ts"))
                 .unwrap()
                 .contains("serviceWorker.register(url('sw.js'))")
     );
@@ -773,7 +773,7 @@ fn fetch_only_reads_redirect_navigations_to_the_board() {
     let sw = send("/sw.js", "");
     assert!(
         sw.contains(
-            "e.request.mode === 'navigate' && fetched) return e.respondWith(caches.match(P).then(m => m || fetch(P)))"
+            "e.request.mode === 'navigate' && fetched) return e.respondWith(caches.match(P + 'play').then(m => m || fetch(P + 'play')))"
         ),
         "{sw}"
     );

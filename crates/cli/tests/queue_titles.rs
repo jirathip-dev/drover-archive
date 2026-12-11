@@ -134,7 +134,7 @@ const page = (status, body) => async () => ({ ok: status === 200, status, body, 
     let o = std::process::Command::new("node").arg(d.join("t.js")).output().unwrap();
     assert_eq!(
         String::from_utf8_lossy(&o.stdout).trim(),
-        r#"[502,0,"DOWN",200,"v1",200,"v1",200,"v2",4]"#,
+        r#"[502,0,"DOWN",200,"v1",200,"v1",200,"v2",7]"#,
         "{}",
         String::from_utf8_lossy(&o.stderr)
     );
@@ -167,7 +167,7 @@ const go = async (path, mode) => {
   const urls = ['/api/v1/needs', '/screens/queue', '/action', '/api/v1/lane/x', '/a/@V/nope.js'], out = [];
   for (const u of urls) out.push(await go(u, 'navigate'));
   out.push(asked.join(' '));
-  store.set('/', { body: 'cached-page' });
+  store.set('/play', { body: 'cached-page' });
   for (const u of urls) out.push(await go(u, 'navigate'));
   for (const u of urls.slice(0, 4)) out.push(await go(u, 'cors'));
   console.log(JSON.stringify(out));
@@ -176,7 +176,7 @@ const go = async (path, mode) => {
     let d = tmpdir("sw-nav");
     std::fs::write(d.join("t.js"), format!("{harness}\n{sw}\n{run}")).unwrap();
     let o = std::process::Command::new("node").arg(d.join("t.js")).output().unwrap();
-    let want = r#"["net:/","net:/","net:/","net:/","net:http://h/a/@V/nope.js","/ / / / http://h/a/@V/nope.js","cached-page","cached-page","cached-page","cached-page","net:http://h/a/@V/nope.js","PASS","PASS","PASS","PASS"]"#;
+    let want = r#"["net:/play","net:/play","net:/play","net:/play","net:http://h/a/@V/nope.js","/play /play /play /play http://h/a/@V/nope.js","cached-page","cached-page","cached-page","cached-page","net:http://h/a/@V/nope.js","PASS","PASS","PASS","PASS"]"#;
     assert_eq!(
         String::from_utf8_lossy(&o.stdout).trim(),
         want,

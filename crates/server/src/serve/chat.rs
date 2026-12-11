@@ -1060,7 +1060,8 @@ fn ask_body(now: u64, key: &str, id: &str, m: &Msg, h: Option<&Handoff>, age: k:
             placeholder: Some("other: type an answer".into()),
             r#for: None,
         };
-        let mut ch = k::Choice::new("answer", options(a))
+        let mut ch = k::Choice::new(options(a))
+            .action("answer")
             .id(a.id.as_str())
             .values(fields([("thread", id.into())]))
             .other(other);
@@ -1249,7 +1250,8 @@ fn msg_body(now: u64, id: &str, m: &Msg, paired: bool, h: Option<&Handoff>) -> k
         "note" if m.open && m.ask.is_some() => {
             let Some(a) = &m.ask else { return sys(&m.text) };
             let mins = crate::CHANGE / 60;
-            let ch = k::Choice::new("answer", options(a))
+            let ch = k::Choice::new(options(a))
+                .action("answer")
                 .id(a.id.as_str())
                 .values(fields([("thread", id.into()), ("fleet", a.fleet.as_str().into())]));
             card("ask")

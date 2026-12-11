@@ -173,7 +173,12 @@ fn the_picker_default_is_serve_theme_and_lists_your_own() {
     let (c, r) = server(Some("space"), &[("space", "theme.json", "{}")]);
     let page = get(&c, &r, "/?all=1");
     assert!(page.contains("h.dataset.theme=m||\"space\";"));
-    assert!(page.contains("\"kitchen\":\"kitchen\",\"space\":") && page.contains(",\"terminal\":\"github-dark\"}"));
+    let clean = r#"{"dark":"clean-dark","light":"clean-light"}"#;
+    assert!(
+        page.contains(&format!("\"kitchen\":{clean},\"space\":{clean}"))
+            && page.contains(&format!(",\"terminal\":{clean}}}")),
+        "#2517: every theme's default colours are blocks' clean pair"
+    );
     let (c, r) = server(Some("</script>"), &[]);
     assert!(get(&c, &r, "/?all=1").contains("h.dataset.theme=m||\"\\u003c/script>\";"));
 }

@@ -68,7 +68,7 @@ shed-client = "0.2.1"
 # #2571: a repo's .agents/skills/ listed in lane briefs, read the way shed reads it.
 shed-skills = "0.2"
 # #1339: blocks' theme rules (Scheme, gate), #1342: its typed kinds and ops; from crates.io (#2527).
-blocks = "2.2"
+blocks = "3.1.1"
 drover-sys = { path = "crates/sys" }
 drover-core = { path = "crates/core" }
 drover-server = { path = "crates/server" }

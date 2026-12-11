@@ -1,5 +1,5 @@
 use super::area::{Answer, Area, Built, Call, Req};
-use super::parts::{ask_outcome, chip, figure, list, rows_list, section, since, Q};
+use super::parts::{ask_outcome, chip, chips, chips_block, figure, list, rows_list, section, since, Q};
 use super::{pages, Reply};
 use crate::serve::kit::{open, plain, sheet, thread, titled, Kind};
 use crate::serve::{form, working, BTreeMap, Config, Ctx, Event, Result, Server};
@@ -171,12 +171,12 @@ fn events_screen(ctx: &Ctx, q: &Q) -> k::Block {
     } else {
         String::new()
     };
-    let chips = k::Chips::new("kind", opts)
+    let kinds = chips("kind", opts)
         .id("kind")
         .multi(true)
         .selected(sel.iter().map(|s| (*s).to_string()).collect::<Vec<_>>())
         .action("filter");
-    let mut blocks = vec![chips.block()];
+    let mut blocks = vec![chips_block(kinds)];
     blocks.extend(groups(ctx.now, q, rows, more));
     let older = titled("older", "earlier days")
         .style(k::RowStyle::Link)
