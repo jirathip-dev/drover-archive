@@ -165,10 +165,11 @@ fn the_hook_matches_a_successful_push_and_a_stop_only() {
 }
 
 #[test]
-fn the_hook_kicks_its_lanes_issue_and_is_inert_outside_lanes() {
+fn the_hook_kicks_its_lanes_issue_once_per_turn_and_is_inert_outside_lanes() {
     let c = ctx(&tmpdir("kick-hook"), CONFIG);
     std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
-    std::fs::write(drover::hook::turn_mark(&c.state, "sendmeter:24:impl"), "turn").unwrap();
+    let mark = drover::hook::turn_mark(&c.state, "sendmeter:24:impl");
+    std::fs::write(&mark, "asked").unwrap();
     let hook = |r: &Fake| {
         let stop = json!({"hook_event_name": "Stop", "session_id": "s"}).to_string();
         let argv = ["drover", "hook", "--role", "impl"].map(String::from).to_vec();
@@ -184,7 +185,15 @@ fn the_hook_kicks_its_lanes_issue_and_is_inert_outside_lanes() {
     set_env("DROVER_LANE", "sendmeter:24:impl");
     let r = Fake::default();
     hook(&r);
+    std::fs::write(&mark, "turn").unwrap();
+    let turned = Fake::default();
+    hook(&turned);
     std::env::remove_var("DROVER_LANE");
+    assert!(
+        turned.calls.borrow().is_empty(),
+        "`drover turn` kicked it: {:?}",
+        turned.calls.borrow()
+    );
     let calls = r.calls.borrow();
     assert_eq!(calls.len(), 1, "{calls:?}");
     let log = c.state.with_file_name("kick.log");
