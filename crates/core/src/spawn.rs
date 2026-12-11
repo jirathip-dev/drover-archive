@@ -598,8 +598,16 @@ pub fn unguarded(ctx: &Ctx, (profile, family, h): (&str, &str, &str), id: &str) 
         .unwrap_or_default();
     let pre = settings.at("hooks").at("PreToolUse").as_array().into_iter().flatten();
     let mut hooks = pre.flat_map(|m| m.at("hooks").as_array().into_iter().flatten());
+    let had = if h.is_empty() {
+        "no harness".into()
+    } else {
+        format!("harness {h}")
+    };
     if providers::get(h).acp() != Some(id) {
-        format!("ACP agent {id} runs no {h} hook")
+        providers::of_agent(id).map_or_else(
+            || format!("ACP agent {id} runs no drover hook; set the role's agent to one drover's hook guards"),
+            |w| format!("ACP agent {id} needs drover's {w} hook but the role has {had}; set harness = \"{w}\" on it"),
+        )
     } else if !hooks.any(|h| h["command"].as_str().is_some_and(|c| providers::guards(ctx, c, family))) {
         format!("profile {profile} has no drover PreToolUse hook; run `drover profiles sync`")
     } else {

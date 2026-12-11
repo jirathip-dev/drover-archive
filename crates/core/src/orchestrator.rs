@@ -865,6 +865,9 @@ pub fn thread_role<'a>(cfg: &'a Config, events: &[Event], t: &Event) -> Result<(
         r.agent = Some(a.into());
         r.model = None;
     }
+    if let Some(h) = crate::models::agent(cfg, fleet, &r).and_then(|a| providers::of_agent(&a)) {
+        r.harness = h.into();
+    }
     r.effort = r
         .effort
         .filter(|e| providers::get(&r.harness).efforts().contains(&e.as_str()));

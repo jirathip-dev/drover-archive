@@ -413,3 +413,51 @@ fn the_new_thread_screen_lists_sheds_agents_and_a_thread_on_antigravity_runs_its
     let chips = &thread(&page, "t1")["chips"];
     assert_eq!(chips[0]["all"], json!(["gemini-4-neon"]), "{page}");
 }
+
+#[test]
+fn a_claude_acp_thread_on_a_fleet_whose_orchestrator_role_runs_a_judged_agent_starts_hooked() {
+    let b = FakeShed::new();
+    let role = "[fleet.sendmeter.role.orchestrator]\nagent = \"antigravity-acp\"\nmodel = \"gemini-4-neon\"\n";
+    let cfg = format!(
+        "{CONFIG}\n{role}\n[fleet.sendmeter.runtime]\nkind = \"shed-acp\"\nsocket = \"{}\"\n",
+        b.sock.display()
+    );
+    let mut c = ctx(&tmpdir("pick-t427"), &cfg);
+    c.exe = env!("CARGO_BIN_EXE_drover").into();
+    assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
+    (b.lock().accounts).push(json!({"provider": "antigravity", "name": "work", "state": "ready"}));
+    let agents = json!([
+        {"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo"]},
+        {"id": "antigravity-acp", "version": "1.2.0", "cmd": ["echo", "antigravity"], "provider": {"agent": "antigravity"}}
+    ]);
+    let f = Fake::default().reply("shed agents --json", &agents.to_string());
+    let cli = b.cli(&f);
+    let r = b.on(&cli);
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    let pick = json!({"repo": "sendmeter", "agent": "claude-acp", "text": "pick up t423"});
+    let res = thread_op(&s, "new", &pick, &cookie);
+    assert!(res.contains(r#""toast":"t1 started""#), "{res} {:?}", system(&c));
+    let run = b
+        .starts()
+        .into_iter()
+        .find(|p| p["name"] == "orchestrator-t1")
+        .unwrap_or_else(|| panic!("{:?} {:?}", system(&c), b.methods()));
+    assert_eq!(
+        (&run["acp"], &run["policy"]),
+        (&json!("claude-acp"), &json!("allow")),
+        "{run}"
+    );
+    let st = &kind(&c, "orchestrator-start")[0];
+    assert_eq!(st.str("harness"), Some("claude"), "{st:?}");
+}
+
+#[test]
+fn an_unguarded_acp_refusal_names_the_agent_its_hook_and_the_fix_never_a_blank_harness() {
+    let c = ctx(&tmpdir("pick-unguarded-why"), CONFIG);
+    let why = drover::spawn::unguarded(&c, ("fleet-impl", "orchestrator", ""), "claude-acp");
+    assert_eq!(
+        why,
+        "ACP agent claude-acp needs drover's claude hook but the role has no harness; set harness = \"claude\" on it"
+    );
+}
