@@ -411,7 +411,7 @@ fn the_new_thread_screen_lists_sheds_agents_and_a_thread_on_antigravity_runs_its
     assert!(run["cmd"].to_string().contains("\"antigravity\""), "{run}");
     let page = chat(&s, &cookie);
     let chips = &thread(&page, "t1")["chips"];
-    assert_eq!(chips[0]["all"], json!(["gemini-4-neon"]), "{page}");
+    assert_eq!(chips[1]["all"], json!(["gemini-4-neon"]), "{page}");
 }
 
 #[test]
@@ -460,4 +460,176 @@ fn an_unguarded_acp_refusal_names_the_agent_its_hook_and_the_fix_never_a_blank_h
         why,
         "ACP agent claude-acp needs drover's claude hook but the role has no harness; set harness = \"claude\" on it"
     );
+}
+
+const AGY_ROLE: &str = "[fleet.sendmeter.role.design]\nharness = \"claude\"\nprofile = \"fleet-design\"\nagent = \"antigravity-acp\"\naccount = \"work-syn\"\n";
+
+fn two_agents(b: &FakeShed) -> Fake {
+    b.lock().models = Some(seen_models());
+    for n in ["work", "work-syn"] {
+        (b.lock().accounts).push(json!({"provider": "antigravity", "name": n, "state": "ready"}));
+    }
+    let agents = json!([
+        {"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo"]},
+        {"id": "antigravity-acp", "version": "1.2.0", "cmd": ["echo", "antigravity"], "provider": {"agent": "antigravity"}}
+    ]);
+    Fake::default().reply("shed agents --json", &agents.to_string())
+}
+
+fn started_t(b: &FakeShed, c: &drover::Ctx, id: &str) -> Value {
+    let name = format!("orchestrator-{id}");
+    (b.starts().into_iter())
+        .rfind(|p| p["name"] == name.as_str())
+        .unwrap_or_else(|| panic!("{:?} {:?}", system(c), b.methods()))
+}
+
+#[test]
+fn thread_new_on_an_agent_and_model_starts_its_first_turn_there_on_the_agents_pinned_account() {
+    let b = FakeShed::new();
+    let c = acp_ctx("pick-new-agent-model", AGY_ROLE, &b);
+    let f = two_agents(&b);
+    let cli = b.cli(&f);
+    let args = [
+        "thread",
+        "new",
+        "sendmeter",
+        "Gem",
+        "--agent",
+        "antigravity-acp",
+        "--model",
+        "gemini-4-neon",
+    ];
+    let (code, out) = run(&c, &cli, &args);
+    assert_eq!((code, out.as_str()), (0, "t1\n"));
+    let new = &kind(&c, "thread-new")[0];
+    assert_eq!(
+        (new.str("acp"), new.str("model")),
+        (Some("antigravity-acp"), Some("gemini-4-neon"))
+    );
+    assert_eq!(run(&c, &cli, &["thread", "say", "t1", "hi"]).0, 0, "{:?}", system(&c));
+    let st = &kind(&c, "orchestrator-start")[0];
+    assert_eq!(
+        (st.str("model"), st.str("account")),
+        (Some("gemini-4-neon"), Some("work-syn"))
+    );
+    let run = started_t(&b, &c, "t1");
+    assert_eq!(
+        (&run["acp"], &run["account"]),
+        (&json!("antigravity-acp"), &json!("work-syn")),
+        "{run}"
+    );
+}
+
+#[test]
+fn thread_new_with_a_model_its_agent_does_not_offer_is_refused_naming_the_agent_and_makes_no_thread() {
+    let b = FakeShed::new();
+    let c = acp_ctx("pick-new-bad-model", "", &b);
+    let f = two_agents(&b);
+    let args = [
+        "thread",
+        "new",
+        "sendmeter",
+        "X",
+        "--agent",
+        "claude-acp",
+        "--model",
+        "gemini-4-neon-high",
+    ];
+    let (code, out) = run(&c, &b.cli(&f), &args);
+    assert!(
+        code == 3 && out.contains("REFUSED BAD_VALUE") && out.contains("agent claude-acp"),
+        "{out}"
+    );
+    assert!(kind(&c, "thread-new").is_empty());
+}
+
+#[test]
+fn the_new_thread_screen_lists_the_picked_agents_models_and_a_thread_switched_to_antigravity_runs_on_its_account() {
+    let b = FakeShed::new();
+    let c = acp_ctx("pick-new-screen-model", AGY_ROLE, &b);
+    let f = two_agents(&b);
+    let cli = b.cli(&f);
+    let r = b.on(&cli);
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    let new = screen(&s, "/screens/threads/new/sendmeter", &cookie).to_string();
+    assert!(
+        new.contains(r#""all":["sonnet","opus","haiku"],"cur":"opus","name":"model""#),
+        "the default agent's models: {new}"
+    );
+    let pick = json!({"repo": "sendmeter", "agent": "antigravity-acp", "req": "r1"});
+    let a = json!({"screen": "thread-new-sendmeter", "block": "say", "action": "thread-pick", "values": pick});
+    let res = req(&s, "/action", &a.to_string(), &cookie);
+    assert!(
+        res.contains(r#""all":["gemini-4-neon"],"cur":null,"name":"model""#)
+            && res.contains(r#""all":["claude-acp","antigravity-acp"],"cur":"antigravity-acp","name":"agent""#),
+        "only antigravity's models once it is picked: {res}"
+    );
+    let res = thread_op(
+        &s,
+        "new",
+        &json!({"repo": "sendmeter", "text": "Claude first"}),
+        &cookie,
+    );
+    assert!(res.contains(r#""toast":"t1 started""#), "{res}");
+    let res = thread_op(
+        &s,
+        "model",
+        &json!({"thread": "t1", "agent": "antigravity-acp"}),
+        &cookie,
+    );
+    assert!(res.contains(r#""toast":"picked""#), "{res}");
+    let page = chat(&s, &cookie);
+    let chips = &thread(&page, "t1")["chips"];
+    assert_eq!(
+        (&chips[0]["name"], &chips[0]["cur"], &chips[1]["all"]),
+        (&json!("agent"), &json!("antigravity-acp"), &json!(["gemini-4-neon"])),
+        "{page}"
+    );
+    assert_eq!(
+        run(&c, &cli, &["thread", "say", "t1", "now on gemini"]).0,
+        0,
+        "{:?}",
+        system(&c)
+    );
+    let run = started_t(&b, &c, "t1");
+    assert_eq!(
+        (&run["acp"], &run["account"]),
+        (&json!("antigravity-acp"), &json!("work-syn")),
+        "{run}"
+    );
+}
+
+#[test]
+fn a_gemini_model_on_a_claude_thread_is_refused_with_a_thread_line_and_the_thread_keeps_its_model() {
+    let b = FakeShed::new();
+    let c = acp_ctx("pick-claude-gemini", AGY_ROLE, &b);
+    let f = two_agents(&b);
+    let cli = b.cli(&f);
+    let r = b.on(&cli);
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    let res = thread_op(&s, "new", &json!({"repo": "sendmeter", "text": "Claude"}), &cookie);
+    assert!(res.contains(r#""toast":"t1 started""#), "{res}");
+    let res = thread_op(&s, "model", &json!({"thread": "t1", "model": "gemini-4-neon"}), &cookie);
+    assert!(
+        res.contains("REFUSED BAD_VALUE") && res.contains("agent claude-acp"),
+        "{res}"
+    );
+    assert!(kind(&c, "thread-model").is_empty());
+    let sys = system(&c);
+    assert!(
+        sys.iter()
+            .any(|l| l.contains("gemini-4-neon") && l.contains("agent claude-acp")),
+        "{sys:?}"
+    );
+    std::fs::write(
+        &c.config,
+        acp_config(&format!("{AGY_ROLE}\n[chat]\nmodel = \"gemini-4-neon\"\n"), &b),
+    )
+    .unwrap();
+    let before = b.starts().len();
+    let (code, out) = run(&c, &cli, &["thread", "say", "t1", "on claude"]);
+    assert!(code == 3 && out.contains("agent claude-acp"), "{out}");
+    assert_eq!(b.starts().len(), before, "Claude is never asked for a Gemini model");
 }

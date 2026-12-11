@@ -6,8 +6,9 @@ use crate::serve::{Ctx, Result, Server};
 use anyhow::Context;
 use std::sync::atomic::Ordering::Relaxed;
 
-const THREAD_ACTIONS: [&str; 11] = [
+const THREAD_ACTIONS: [&str; 12] = [
     "thread-new",
+    "thread-pick",
     "thread-say",
     "thread-retry",
     "thread-archive",
@@ -41,9 +42,25 @@ fn action(s: &Server<'_>, c: &Call<'_>) -> Option<Result<Answer>> {
             crate::gate::refused("NOT_PERMITTED", "a secret is entered on a paired device only")
         }
         "secret-card" => post(s, c).map(|a| a.gone(card_of(c.block))),
+        "thread-pick" => picked(s, c),
         n if THREAD_ACTIONS.contains(&n) => post(s, c),
         _ => return None,
     })
+}
+
+fn picked(s: &Server<'_>, c: &Call<'_>) -> Result<Answer> {
+    let cfg = crate::config::Config::kept(c.ctx)?;
+    let (agent, model, req) = (c.s("agent"), c.s("model"), c.s("req"));
+    let some = |v: &str| Some(v.to_string()).filter(|v| !v.is_empty());
+    let (agent, model, req) = (some(&agent), some(&model), some(&req));
+    let picks = crate::conductor::Picks {
+        agent: agent.as_deref(),
+        model: model.as_deref(),
+        req: req.as_deref(),
+        ..crate::conductor::Picks::default()
+    };
+    let b = crate::serve::chat::new_screen(&cfg, &s.r, &c.s("repo"), c.ctx.now, picks).context("no such repo")?;
+    Ok(Answer::Whole(Reply::screen(crate::serve::kit::wire(&b), None)))
 }
 
 fn post(s: &Server<'_>, c: &Call<'_>) -> Result<Answer> {

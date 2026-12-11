@@ -713,16 +713,7 @@ enum ThreadCmd {
     #[command(
         about = "Start a thread for a fleet's repo (or `all`); prints its id. An orchestrator uses `thread handoff`"
     )]
-    New {
-        repo: String,
-        title: String,
-        #[arg(help = "Its orchestrator's harness for good (default `[chat]`'s, else the orchestrator role's)")]
-        #[arg(long)]
-        harness: Option<String>,
-        #[arg(help = "The `[orchestrator.<id>]` it talks to (default: the first whose fleets cover the repo)")]
-        #[arg(long)]
-        orchestrator: Option<String>,
-    },
+    New(crate::orchestrator::NewThread),
     #[command(
         about = "An orchestrator hands off to thread <to>, or to a repo's (or `all`'s) desk thread, at once with no tap; linked both ways, <text> wakes its orchestrator as from <from>"
     )]
@@ -1715,17 +1706,11 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     }
                 }
                 Cmd::Thread { cmd } => match cmd {
-                    ThreadCmd::New { .. } if crate::config::env("DROVER_THREAD").is_some_and(|t| !t.is_empty()) => {
+                    ThreadCmd::New(_) if crate::config::env("DROVER_THREAD").is_some_and(|t| !t.is_empty()) => {
                         gate::refused("USE_HANDOFF", "an orchestrator starts threads with `thread handoff`")?;
                     }
-                    ThreadCmd::New {
-                        repo,
-                        title,
-                        harness,
-                        orchestrator,
-                    } => {
-                        let o = (harness.as_deref(), orchestrator.as_deref());
-                        let id = crate::orchestrator::new_with(ctx, &cfg, &repo, &title, o)?;
+                    ThreadCmd::New(n) => {
+                        let id = crate::orchestrator::new(ctx, &cfg, r, &n.repo, &n.title, n.picks())?;
                         writeln!(out, "{id}")?;
                     }
                     ThreadCmd::Handoff { from, to, title, text } => {

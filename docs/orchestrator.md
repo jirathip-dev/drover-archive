@@ -49,6 +49,14 @@ and restores the terminal. The lane hook refuses it (`OWNER_ONLY`).
   harness chip; a thread from before #404 has the default). Its composer's model and effort chips offer the models
   that roles (or `[chat]`) on its harness use and the harness's efforts. A pick logs `thread-model`, shows `model sonnet · effort low from the next turn`, and the
   next message resumes the orchestrator's session on it. The header reads `repo · harness · model`.
+- **Agent and model at start (#2759):** `drover thread new <repo> <title> --agent <id> --model <m>` (beside `--harness` and `--orchestrator`; or the new-thread
+  screen's `agent` and `model` chips; picking an agent redraws the model chip with that agent's list) starts the first
+  turn on that ACP agent and model, recorded on `thread-new` (`acp`, `model`). An agent shed has not installed, or a model
+  that agent does not offer, is refused `BAD_VALUE` naming the agent, and no thread is made. A thread's own `agent` chip
+  switches it (logged `thread-model` with `agent`; the model goes back to the agent's default). A thread on an agent its
+  orchestrator role does not run takes the shed account a fleet role on that agent pins (e.g. `account = "work-syn"`),
+  else shed's pick. A model pick the thread's agent does not offer is refused with a system line, and a send whose model
+  (picked, or from `[chat]`/the role) the agent does not offer is refused the same way, never sent to the agent.
 - **Model list (#860):** the model chip also offers fleet.toml's top-level `models = [...]`; add a model there (via
   `drover config propose`) and the chip offers it. A send on a pick no longer offered is refused `BAD_VALUE` with a
   system line naming the model and the list (the message stays); a model the CLI rejects at start is one system line

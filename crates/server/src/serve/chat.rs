@@ -318,16 +318,8 @@ fn thread(
         waiting: waiting(ctx, events, id),
         since: (st == "working").then_some(turn.1),
         queued: queued(events, id).iter().map(q).collect(),
-        chips: role
-            .map(|ro| {
-                chips(
-                    cfg,
-                    ro,
-                    &conductor::offer(cfg, &crate::shed::models::Seen::read(r), events, t)
-                        .map(|o| o.models)
-                        .unwrap_or_default(),
-                )
-            })
+        chips: conductor::thread_role(cfg, events, t)
+            .map(|(fleet, ro)| chips(cfg, r, fleet, &ro))
             .unwrap_or_default(),
         page: page(ctx, cfg, events, t, (u64::MAX, at, 30), open),
     }
@@ -341,19 +333,41 @@ fn chip(name: &str, cur: Option<&str>, all: &[&str]) -> Chip {
     }
 }
 
-fn chips(cfg: &Config, r: &crate::config::Role, offered: &[String]) -> Vec<Chip> {
+fn chips(cfg: &Config, r: &dyn Runner, fleet: &str, ro: &crate::config::Role) -> Vec<Chip> {
+    let offered = conductor::offered(cfg, &crate::shed::models::Seen::read(r), fleet, ro).models;
     let mut models: Vec<&str> = offered.iter().map(String::as_str).collect();
     if !models.is_empty() {
-        models.extend(r.model.as_deref().filter(|m| !models.contains(m)));
+        models.extend(ro.model.as_deref().filter(|m| !models.contains(m)));
     }
-    let effort = r.effort_or(&cfg.limits);
+    let agent = crate::shed::models::agent(cfg, fleet, ro);
+    let agents = installed(r, agent.as_deref());
+    let effort = ro.effort_or(&cfg.limits);
     let all = [
-        chip("model", r.model.as_deref(), &models),
-        chip("effort", effort.as_deref(), crate::providers::get(&r.harness).efforts()),
+        chip("agent", agent.as_deref(), &strs(&agents)),
+        chip("model", ro.model.as_deref(), &models),
+        chip(
+            "effort",
+            effort.as_deref(),
+            crate::providers::get(&ro.harness).efforts(),
+        ),
     ];
     all.into_iter()
         .filter(|c| c.all.len() > 1 || c.cur.is_none() && !c.all.is_empty())
         .collect()
+}
+
+fn strs(v: &[String]) -> Vec<&str> {
+    v.iter().map(String::as_str).collect()
+}
+
+fn installed(r: &dyn Runner, cur: Option<&str>) -> Vec<String> {
+    let catalog = crate::shed::agents::Catalog::read(r).unwrap_or_default();
+    let mut all: Vec<String> = (catalog.0.into_iter())
+        .filter(|a| a.installed.is_some())
+        .map(|a| a.id)
+        .collect();
+    all.extend(cur.map(String::from).filter(|c| !all.contains(c)));
+    all
 }
 
 fn waiting(ctx: &Ctx, events: &[Event], id: &str) -> Vec<String> {
@@ -543,14 +557,13 @@ pub fn post(
                 conductor::role(&cfg, g("repo"))?;
                 conductor::text_ok(text)?;
                 conductor::files_ok(&files)?;
-                conductor::new(
-                    ctx,
-                    &cfg,
-                    r,
-                    g("repo"),
-                    &first(text),
-                    (Some(g("agent")).filter(|h| !h.is_empty()), Some(g("req"))),
-                )?
+                let p = conductor::Picks {
+                    agent: Some(g("agent")),
+                    model: Some(g("model")),
+                    req: Some(g("req")),
+                    ..conductor::Picks::default()
+                };
+                conductor::new(ctx, &cfg, r, g("repo"), &first(text), p)?
             } else {
                 conductor::find(&events, id)?;
                 id.to_string()
@@ -601,7 +614,7 @@ pub fn post(
             Ok("removed".into())
         }
         "model" => {
-            conductor::pick(ctx, &cfg, r, id, (g("model"), g("effort")))?;
+            conductor::pick(ctx, &cfg, r, id, (g("agent"), g("model"), g("effort")))?;
             Ok("picked".into())
         }
         "stop" => {
@@ -1372,24 +1385,34 @@ pub fn thread_screen(
     )
 }
 
-/// A new thread in `repo` (`/screens/threads/new/<repo>`): its first message starts it, its orchestrator on the agent picked of those shed has installed.
-pub fn new_screen(cfg: &Config, r: &dyn Runner, repo: &str, now: u64) -> Option<k::Block> {
-    let (fleet, role) = conductor::defaults(cfg, repo).ok()?;
+/// A new thread in `repo` (`/screens/threads/new/<repo>`): its first message starts it, its orchestrator on the agent picked of those shed has installed and a model that agent offers; a pick redraws it (`thread-pick`) with `picks`.
+pub fn new_screen(cfg: &Config, r: &dyn Runner, repo: &str, now: u64, picks: conductor::Picks) -> Option<k::Block> {
+    let (fleet, mut role) = conductor::new_role(cfg, repo, picks).ok()?;
+    let offered = conductor::offered(cfg, &crate::shed::models::Seen::read(r), fleet, &role).models;
+    role.model = role.model.filter(|m| offered.is_empty() || offered.contains(m));
     let who = super::join(&[repo, role.harness.as_str(), role.model.as_deref().unwrap_or_default()]);
     let cur = crate::shed::models::agent(cfg, fleet, &role);
-    let catalog = crate::shed::agents::Catalog::read(r).unwrap_or_default();
-    let mut agents: Vec<&str> = (catalog.0.iter())
-        .filter(|a| a.installed.is_some())
-        .map(|a| a.id.as_str())
-        .collect();
-    agents.extend(cur.as_deref().filter(|c| !agents.contains(c)));
-    let chips = [chip("agent", cur.as_deref(), &agents)];
-    let c = composer(
-        "start",
-        "thread-new",
-        fields([("repo", repo.into()), ("req", format!("{repo}-{now}").into())]),
-    )
-    .chips(composer_chips(&chips));
+    let agents = installed(r, cur.as_deref());
+    let chips = [
+        chip("agent", cur.as_deref(), &strs(&agents)),
+        chip("model", role.model.as_deref(), &strs(&offered)),
+    ];
+    let mut values = vec![
+        ("repo", repo.to_string()),
+        ("req", picks.req.map_or_else(|| format!("{repo}-{now}"), String::from)),
+    ];
+    values.extend(picks.agent.map(|a| ("agent", a.to_string())));
+    values.extend(
+        role.model
+            .clone()
+            .filter(|_| picks.model.is_some())
+            .map(|m| ("model", m)),
+    );
+    let values = values.into_iter().map(|(k, v)| (k.to_string(), v.into())).collect();
+    let pick = BTreeMap::from([("model".to_string(), "thread-pick".to_string())]);
+    let c = composer("start", "thread-new", values)
+        .acts(pick)
+        .chips(composer_chips(&chips));
     let hint = "Your first message starts the thread and its orchestrator, and titles it with its first line. Nothing is logged until you send.";
     let who = kit::titled("who", who)
         .figure(screens::state(k::Tone::Idle))
@@ -1426,7 +1449,7 @@ impl super::Server<'_> {
         match sub {
             "" => Some(list_screen(ctx, &cfg, &events, &agents)),
             "/archived" => Some(archived_screen(ctx, &events, &agents)),
-            s if s.starts_with("/new/") => new_screen(&cfg, &self.r, &s[5..], ctx.now),
+            s if s.starts_with("/new/") => new_screen(&cfg, &self.r, &s[5..], ctx.now, conductor::Picks::default()),
             s => {
                 let id = s.strip_prefix('/')?;
                 let before = before.and_then(|b| b.parse().ok()).unwrap_or(u64::MAX);
