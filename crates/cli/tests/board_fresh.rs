@@ -84,7 +84,10 @@ fn every_screen_shows_the_snapshot_age_amber_past_10_min_and_reads_run_in_the_ba
 struct Slow(Fake, AtomicU64);
 impl Runner for Slow {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
-        std::thread::sleep(std::time::Duration::from_millis(self.1.load(Relaxed)));
+        let ms = self.1.swap(0, Relaxed);
+        if ms > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
         self.0.run(prog, args)
     }
     fn sleep(&self, _: u64) {}
@@ -101,7 +104,7 @@ fn a_slow_api_for_10_minutes_alerts_once_and_never_after_it_recovers() {
     let c = ctx(&dir, &cfg);
     std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
     let _sh = FakeShed::attached(&c);
-    let r = Slow(Fake::default(), AtomicU64::new(40));
+    let r = Slow(Fake::default(), AtomicU64::new(0));
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let pushes = || std::fs::read_to_string(&sink).unwrap_or_default();
     let card = |now| {
@@ -109,6 +112,7 @@ fn a_slow_api_for_10_minutes_alerts_once_and_never_after_it_recovers() {
         v.as_array().unwrap().iter().find(|c| c["kind"] == "alert").cloned()
     };
     for m in 0..9 {
+        r.1.store(40, Relaxed);
         get(&s, NOW + 60 * m, "/api/v1/state");
         s.slo(NOW + 60 * m);
         assert_eq!(pushes(), "", "minute {}: under 10 min is no alert", m + 1);
@@ -132,6 +136,7 @@ fn a_slow_api_for_10_minutes_alerts_once_and_never_after_it_recovers() {
             .any(|r| r["route"] == "/api/v1/health"),
         "{h}"
     );
+    r.1.store(40, Relaxed);
     get(&s, NOW + 540, "/api/v1/state");
     s.slo(NOW + 540);
     s.slo(NOW + 570);
@@ -145,7 +150,6 @@ fn a_slow_api_for_10_minutes_alerts_once_and_never_after_it_recovers() {
     assert_eq!(alerts[0].str("route"), Some("/api/v1/state"));
     let shown = card(NOW + 570).expect("the slo card").to_string();
     assert!(shown.contains("/api/v1/state p95 "), "{shown}");
-    r.1.store(0, Relaxed);
     for m in 10..13 {
         get(&s, NOW + 60 * m, "/api/v1/state");
         s.slo(NOW + 60 * m);

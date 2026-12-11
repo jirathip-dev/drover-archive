@@ -1,7 +1,7 @@
 use crate::common;
 use common::*;
 use drover::events::{fold, read, Event};
-use drover::runner::{Out, Real, Runner};
+use drover::runner::{Out, Runner};
 use drover::serve::Server;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -324,7 +324,10 @@ struct RealGit(Fake);
 impl Runner for RealGit {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
         if prog == "git" {
-            return Real.run(prog, args);
+            let mut c = std::process::Command::new("git");
+            c.args(drover::runner::plain(prog, args))
+                .env("GIT_TERMINAL_PROMPT", "0");
+            return common::piped(&mut c, "");
         }
         self.0.run(prog, args)
     }
@@ -350,8 +353,11 @@ fn repo(d: &Path) -> (drover::Ctx, std::path::PathBuf, FakeShed) {
     let (origin, local) = (d.join("origin.git"), d.join("local"));
     git(d, &["init", "-q", "--bare", "-b", "staging", origin.to_str().unwrap()]);
     git(d, &["clone", "-q", origin.to_str().unwrap(), local.to_str().unwrap()]);
-    git(&local, &["config", "user.email", "t@example.com"]);
-    git(&local, &["config", "user.name", "t"]);
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(local.join(".git/config"))
+        .and_then(|mut f| std::io::Write::write_all(&mut f, b"[user]\n\tname = t\n\temail = t@example.com\n"))
+        .unwrap();
     std::fs::write(local.join("app.rs"), "fn main() {}\n").unwrap();
     git(&local, &["add", "."]);
     git(&local, &["commit", "-qm", "base"]);

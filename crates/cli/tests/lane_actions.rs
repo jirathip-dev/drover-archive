@@ -915,20 +915,28 @@ fn sh_git(a: &[&str]) -> String {
 #[test]
 fn wip_prune_bundles_then_deletes_every_save_of_a_closed_issue() {
     let d = tmpdir("wip-prune-newest");
-    let (local, o, l) = wip_repo(&d);
-    let wip = |name: &str| {
-        sh_git(&["-C", &l, "checkout", "-q", "--detach", "origin/staging"]);
-        std::fs::write(local.join("a.rs"), name).unwrap();
-        sh_git(&["-C", &l, "add", "a.rs"]);
-        sh_git(&["-C", &l, "commit", "-qm", "wip"]);
-        sh_git(&["-C", &l, "push", "-q", "origin", &format!("HEAD:refs/heads/wip/{name}")]);
-    };
+    let (_local, o, l) = wip_repo(&d);
+    let mut stream = String::new();
     for t in ["0801", "0802", "0803", "0804", "0805"] {
-        wip(&format!("sendmeter-impl-48-2026110{}-{t}00-ab12", &t[3..]));
+        let name = format!("sendmeter-impl-48-2026110{}-{t}00-ab12", &t[3..]);
+        stream.push_str(&format!(
+            "commit refs/heads/wip/{name}\ncommitter t <t@t> 1700000000 +0000\ndata 3\nwip\nfrom refs/heads/staging\nM 100644 inline a.rs\ndata {}\n{name}\n",
+            name.len()
+        ));
     }
     for t in ["0801", "0802"] {
-        wip(&format!("sendmeter-impl-49-2026110{}-{t}00-cd34", &t[3..]));
+        let name = format!("sendmeter-impl-49-2026110{}-{t}00-cd34", &t[3..]);
+        stream.push_str(&format!(
+            "commit refs/heads/wip/{name}\ncommitter t <t@t> 1700000000 +0000\ndata 3\nwip\nfrom refs/heads/staging\nM 100644 inline a.rs\ndata {}\n{name}\n",
+            name.len()
+        ));
     }
+    let o_res = common::piped(
+        std::process::Command::new("git").args(["-C", &o, "fast-import", "--quiet"]),
+        &stream,
+    )
+    .unwrap();
+    assert_eq!(o_res.code, 0, "{}", o_res.stderr);
     let c = ctx(&d, &CONFIG.replace("/tmp/does-not-matter/sendmeter", &l));
     append(&c.state, &Event::new(T, "sendmeter", Some(48), "closed", json!({}))).unwrap();
     append(

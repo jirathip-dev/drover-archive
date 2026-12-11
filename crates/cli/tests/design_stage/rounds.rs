@@ -87,7 +87,7 @@ fn a_turn_done_after_an_open_ask_replaces_it_and_shows_the_design_folders_render
 }
 
 fn cards_show_the_folders_renders(c: &drover::Ctx, r: &RealGit) {
-    let s = Server::new(c, r, Some(ADDR.into()));
+    let s = Server::new(c, r, Some(ADDR.into())).deferring();
     let ck = pair(&s, c, "Mozilla/5.0 (iPhone)", c.now);
     let needs: Value = serde_json::from_str(&api(&s, ADDR, &ck, c.now + 5, "needs")).unwrap();
     let card = &needs["asks"][0];

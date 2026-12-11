@@ -527,22 +527,34 @@ fn ui<'a>(git: Git<'a>, bin: &Path, hang: bool) -> Ui<'a> {
 
 #[test]
 fn a_clean_ui_check_ends_the_turn_with_its_result() {
+    let (repo, c, _sh, bin) = ui_lane("ui-clean", Some((0, outcome(&[], 0))));
+    let base_cfg = std::fs::read_to_string(&c.config).unwrap();
+    let expected = format!("guard staging {}", repo.wt.canonicalize().unwrap().display());
     for (name, known) in [("ui-clean", 0), ("ui-baseline", 3)] {
-        let (repo, c, _sh, bin) = ui_lane(name, Some((0, outcome(&[], known))));
+        let sub = repo.dir.join(name);
+        let run_c = ctx(&sub, &base_cfg);
+        let sh = FakeShed::new();
+        sh.attach(&run_c);
+        let ev =
+            |ts, kind: &str, d: Value| append(&run_c.state, &Event::new(ts, "sendmeter", Some(12), kind, d)).unwrap();
+        ev(
+            10,
+            "spawn",
+            json!({"role": "impl", "agent": "sendmeter-impl-12", "pane": "sendmeter-impl-12", "worktree": repo.wt, "branch": "issue-12"}),
+        );
+        std::fs::remove_file(repo.dir.join("just.log")).ok();
+        just(&repo, 0, &outcome(&[], known));
         let f = ui_fake(&repo.head, "web/board.html\n");
         let r = ui(Git::new(&f), &bin, false);
-        let (code, out) = run(&c, &r, &["turn", "done"]);
+        let (code, out) = run(&run_c, &r, &["turn", "done"]);
         assert_eq!(code, 0, "{out}");
         let ran = std::fs::read_to_string(repo.dir.join("just.log")).unwrap();
-        assert_eq!(
-            ran.trim(),
-            format!("guard staging {}", repo.wt.canonicalize().unwrap().display())
-        );
+        assert_eq!(ran.trim(), expected);
         assert_eq!(*r.limits.lock().unwrap(), [std::time::Duration::from_secs(180)]);
-        let t = kinds(&c, "turn-end").pop().unwrap();
+        let t = kinds(&run_c, "turn-end").pop().unwrap();
         assert_eq!(t.val("ui_check")["result"], "clean", "{name}");
         assert_eq!(t.val("ui_check")["known"], known, "{name}");
-        assert_eq!(kinds(&c, "ui-check").len(), 1);
+        assert_eq!(kinds(&run_c, "ui-check").len(), 1);
     }
 }
 

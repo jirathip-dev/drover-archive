@@ -1,13 +1,19 @@
-use super::{exec, g};
 use crate::common::*;
 use drover::events::{read, Event};
 use drover::runner::{Out, Runner};
 use serde_json::{json, Value};
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
+
+fn exec(p: &Path) {
+    let mut m = std::fs::metadata(p).unwrap().permissions();
+    m.set_mode(0o755);
+    std::fs::set_permissions(p, m).unwrap();
+}
 
 const FLEET: &str = "herdsman-local";
 const ISSUE: &str = "2300";
@@ -66,6 +72,9 @@ impl World {
             .env("GIT_AUTHOR_EMAIL", "t@t")
             .env("GIT_COMMITTER_NAME", "t")
             .env("GIT_COMMITTER_EMAIL", "t@t");
+        if let Some(cfg) = std::env::var_os("GIT_CONFIG_GLOBAL") {
+            cmd.env("GIT_CONFIG_GLOBAL", cfg);
+        }
         if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
             cmd.env("LLVM_PROFILE_FILE", profile);
         }

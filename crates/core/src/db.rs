@@ -210,6 +210,7 @@ fn open(state: &Path) -> Result<Connection> {
         crate::clock::sleep(std::time::Duration::from_millis(retry));
     }
     anyhow::ensure!(mode(&c)? == "wal", "{} is not in WAL mode", file(state).display());
+    c.pragma_update(None, "synchronous", "NORMAL")?;
     c.execute_batch(SCHEMA)?;
     let mut c = c;
     upgrade(&mut c, state)?;

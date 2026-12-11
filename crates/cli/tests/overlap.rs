@@ -2,7 +2,7 @@ use crate::common;
 use common::*;
 use drover::config::Config;
 use drover::events::{append, fold, read, Event};
-use drover::runner::{Out, Real, Runner};
+use drover::runner::{Out, Runner};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
@@ -12,7 +12,10 @@ impl Runner for Mixed {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
         if prog == "git" {
             self.0.calls.borrow_mut().push(format!("git {}", args.join(" ")));
-            return Real.run(prog, args);
+            let mut c = std::process::Command::new("git");
+            c.args(drover::runner::plain(prog, args))
+                .env("GIT_TERMINAL_PROMPT", "0");
+            return common::piped(&mut c, "");
         }
         self.0.run(prog, args)
     }
@@ -21,7 +24,7 @@ impl Runner for Mixed {
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let o = std::process::Command::new("git")
-        .arg("-C")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-C"])
         .arg(dir)
         .args(args)
         .output()
@@ -53,30 +56,38 @@ fn repos_with(name: &str, extra: &str) -> (PathBuf, PathBuf, drover::Ctx, Config
     let (origin, seed, local) = (d.join("origin.git"), d.join("seed"), d.join("local"));
     git(&d, &["init", "-q", "--bare", "-b", "staging", origin.to_str().unwrap()]);
     git(&d, &["clone", "-q", origin.to_str().unwrap(), seed.to_str().unwrap()]);
-    git(&d, &["clone", "-q", origin.to_str().unwrap(), local.to_str().unwrap()]);
-    for dir in [&seed, &local] {
-        git(dir, &["config", "user.email", "t@example.com"]);
-        git(dir, &["config", "user.name", "t"]);
-    }
     git(&seed, &["checkout", "-qb", "staging"]);
-    commit(&seed, "a.txt", A, "staging");
+    std::fs::write(seed.join("a.txt"), A).unwrap();
+    git(&seed, &["add", "."]);
+    git(&seed, &["commit", "-qm", "a.txt"]);
     for (n, file, text) in [
         (1, "a.txt", "one\n2\n3\n4\n5\n"),
         (2, "a.txt", "uno\n2\n3\n4\n5\n"),
         (3, "b.txt", "b\n"),
     ] {
         git(&seed, &["checkout", "-q", "-B", &format!("issue-{n}"), "staging"]);
-        commit(&seed, file, text, &format!("issue-{n}"));
+        std::fs::write(seed.join(file), text).unwrap();
+        git(&seed, &["add", "."]);
+        git(&seed, &["commit", "-qm", file]);
     }
+    git(
+        &seed,
+        &["push", "-q", "origin", "staging", "issue-1", "issue-2", "issue-3"],
+    );
     git(&seed, &["checkout", "-q", "staging"]);
+    git(&d, &["clone", "-q", origin.to_str().unwrap(), local.to_str().unwrap()]);
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(local.join(".git/config"))
+        .and_then(|mut f| std::io::Write::write_all(&mut f, b"[user]\n\tname = t\n\temail = t@example.com\n"))
+        .unwrap();
     let config = CONFIG.replace("/tmp/does-not-matter/sendmeter", local.to_str().unwrap()) + extra;
     let c = ctx(&d, &config);
     (d, seed, c, Config::parse(&config).unwrap())
 }
 
 fn head(seed: &Path, branch: &str) -> String {
-    git(seed, &["fetch", "-q", "origin"]);
-    git(seed, &["rev-parse", &format!("origin/{branch}")])
+    git(&seed.with_file_name("origin.git"), &["rev-parse", branch])
 }
 
 fn lane(c: &drover::Ctx, seed: &Path, n: u64, pass: bool) {
@@ -153,48 +164,16 @@ fn clean_auto_update_keeps_the_pass_and_spawns_no_lane() {
 }
 
 fn merge_staging(d: &Path, extra: Option<&str>) {
-    let w = d.join("w");
-    git(
-        d,
-        &[
-            "clone",
-            "-q",
-            "-b",
-            "issue-3",
-            d.join("origin.git").to_str().unwrap(),
-            w.to_str().unwrap(),
-        ],
-    );
-    git(
-        &w,
-        &[
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@example.com",
-            "merge",
-            "-q",
-            "--no-commit",
-            "origin/staging",
-        ],
-    );
+    let w = d.join("seed");
+    git(&w, &["checkout", "-q", "issue-3"]);
+    git(&w, &["merge", "-q", "--no-commit", "staging"]);
     if let Some(text) = extra {
         std::fs::write(w.join("b.txt"), text).unwrap();
     }
     git(&w, &["add", "."]);
-    git(
-        &w,
-        &[
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@example.com",
-            "commit",
-            "-qm",
-            "merge",
-        ],
-    );
+    git(&w, &["commit", "-qm", "merge"]);
     git(&w, &["push", "-q", "origin", "HEAD:issue-3"]);
+    git(&w, &["checkout", "-q", "staging"]);
 }
 
 #[test]
@@ -634,7 +613,6 @@ fn a_pure_merge_head_keeps_the_label_and_a_new_change_loses_it() {
         .0
         .called("gh pr edit 13 -R jirathip-dev/sendmeter --add-label merge-ready"));
     commit(&seed, "d.txt", "d\n", "staging");
-    std::fs::remove_dir_all(d.join("w")).unwrap();
     merge_staging(&d, Some("sneaky\n"));
     let h = head(&seed, "issue-3");
     drover::gate::sync_label(&c, &cfg, &r, &mut vec![], &st(), &pr3(&h, &["merge-ready"])).unwrap();

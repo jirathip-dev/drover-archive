@@ -3,8 +3,6 @@ mod briefs;
 #[path = "local/checks.rs"]
 mod checks;
 use crate::common;
-#[path = "local/dogfood.rs"]
-mod dogfood;
 #[path = "local/fast.rs"]
 mod fast;
 #[path = "local/forge.rs"]

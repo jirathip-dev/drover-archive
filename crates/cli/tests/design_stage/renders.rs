@@ -96,20 +96,18 @@ fn store_serves_the_folder_at_its_sha(c: &drover::Ctx, r: &RealGit, sha: &str) {
     );
 }
 
-fn another_lanes_push(d: &Path, origin: &Path) -> String {
-    let other = d.join("other");
-    git(d, &["clone", "-q", origin.to_str().unwrap(), other.to_str().unwrap()]);
-    git(&other, &["checkout", "-q", "--orphan", "design"]);
-    git(&other, &["rm", "-rqf", "."]);
-    std::fs::create_dir_all(other.join("13-dial")).unwrap();
-    std::fs::write(other.join("13-dial/1440.png"), "dial").unwrap();
-    git(&other, &["add", "."]);
-    git(
-        &other,
-        &["-c", "user.name=o", "-c", "user.email=o@o", "commit", "-qm", "13"],
-    );
-    git(&other, &["push", "-q", "origin", "design"]);
-    git(&other, &["rev-parse", "HEAD"])
+fn another_lanes_push(_d: &Path, origin: &Path) -> String {
+    let stream = "commit refs/heads/design\ncommitter o <o@o> 1700000000 +0000\ndata 2\n13\nM 100644 inline 13-dial/1440.png\ndata 4\ndial\n";
+    let o = common::piped(
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(origin)
+            .args(["fast-import", "--quiet"]),
+        stream,
+    )
+    .unwrap();
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    git(origin, &["rev-parse", "design"])
 }
 
 fn approve_and_build(c: &drover::Ctx, r: &RealGit, sh: &FakeShed, sha: &str) {

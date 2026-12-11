@@ -1,4 +1,4 @@
-about = "serve's /live stream and host sampler end to end, nightly (#1575): its real-time tests wait fixed windows to prove nothing else arrives, so they leave the 2 s pull request budget"
+about = "serve's /live stream, host sampler, and local fleet dogfood end to end, nightly (#1575, #2778): these real-time and multi-round CLI tests exceed the 2 s pull request budget"
 fix = "fix the stream or sampler behaviour the failing live.rs test names"
 budget_secs = 600
 leg = "release"

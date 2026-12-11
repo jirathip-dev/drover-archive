@@ -8,10 +8,20 @@ projects = ["**"]
 run = '''
 set -u
 export CARGO_PROFILE_DEV_DEBUG=line-tables-only
+tmp=$(mktemp -d /tmp/drover-test.XXXXXX) || exit 1
+cleanup() { chmod -R u+rwx -- "${tmp:?}" 2>/dev/null || true; rm -rf -- "${tmp:?}"; }
+trap cleanup EXIT INT TERM
+export TMPDIR="$tmp"
+printf '[core]\n\tfsync = none\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n' > "$tmp/gitconfig"
+export GIT_CONFIG_NOSYSTEM=1
+export GIT_CONFIG_GLOBAL="$tmp/gitconfig"
 status=0
-{tool:cargo-nextest} nextest run --locked --no-fail-fast --no-tests=pass --profile ci {cargo-packages} --partition hash:2/4 {only} || status=$?
-left=$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'fleet-test-*')
-if [ -n "$left" ]; then echo "test temp dirs left behind:"; echo "$left"; exit 1; fi
+set -- {only}
+jobs=""
+if [ "$#" -gt 0 ]; then jobs="-j 1"; fi
+{tool:cargo-nextest} nextest run --locked --no-fail-fast --no-tests=pass --profile ci {cargo-packages} --partition hash:2/4 $jobs "$@" || status=$?
+left=$(find "$tmp" -maxdepth 1 -name 'fleet-test-*')
+if [ -n "$left" ]; then echo "test temp dirs left behind:"; echo "$left"; status=1; fi
 exit "$status"
 '''
 

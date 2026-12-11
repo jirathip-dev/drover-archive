@@ -1,4 +1,6 @@
 mod common;
+#[path = "local/dogfood.rs"]
+mod dogfood;
 use common::*;
 use drover::events::{append, Event};
 use drover::serve::Server;
