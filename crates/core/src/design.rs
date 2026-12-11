@@ -259,8 +259,7 @@ pub fn handoff(
     let shown = (renders.as_ref()).map(|(d, s)| previews(r, wt, d, s)).transpose()?;
     let files = match &shown {
         Some(p) => p.files.clone(),
-        None => (names.iter())
-            .filter(|l| image(l))
+        None => (shown_first(names.iter().map(String::as_str), &dir).into_iter())
             .map(|l| json!({"name": l, "path": Path::new(wt).join(l)}))
             .collect(),
     };
@@ -396,7 +395,7 @@ fn previews(r: &dyn Runner, wt: &str, folder: &str, sha: &str) -> Result<Preview
     }
     let rel = |p: &str| p.strip_prefix(folder).map(|p| p.trim_start_matches('/').to_string());
     Ok(Previews {
-        files: (listed.lines().filter(|p| image(p)))
+        files: (shown_first(listed.lines(), folder).into_iter())
             .map(|p| json!({"name": p, "path": kept.join(p)}))
             .collect(),
         store: kept.join(folder),
@@ -554,7 +553,7 @@ fn renders_at(git: &Git, head: &str, dir: &str, readme: &str, role: &str) -> Res
             let mut m = meta.split_whitespace();
             Some((m.next()?.to_string(), m.nth(1)?.to_string(), path.to_string()))
         })
-        .filter(|e| e.2 != readme && (role != "architect" || image(&e.2)))
+        .filter(|e| e.2 != readme && !hidden(&e.2, dir) && (role != "architect" || image(&e.2)))
         .collect())
 }
 
@@ -625,6 +624,17 @@ fn image(p: &str) -> bool {
     [".png", ".gif", ".mp4", ".jpg", ".jpeg", ".svg", ".webp"]
         .iter()
         .any(|x| p.ends_with(x))
+}
+
+fn hidden(p: &str, dir: &str) -> bool {
+    let rel = p.strip_prefix(dir).unwrap_or(p);
+    rel.split('/').any(|c| c.starts_with('.'))
+}
+
+fn shown_first<'a>(paths: impl Iterator<Item = &'a str>, dir: &str) -> Vec<&'a str> {
+    let mut out: Vec<&str> = paths.filter(|p| image(p) && !hidden(p, dir)).collect();
+    out.sort_by_key(|p| (!p.to_ascii_lowercase().ends_with(".png"), *p));
+    out
 }
 
 /// The approved ADR and mockups of `fleet` #`n` as brief lines for a lane of `role` in `family`.

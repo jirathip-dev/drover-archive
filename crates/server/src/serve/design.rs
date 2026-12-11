@@ -14,6 +14,12 @@ pub(in crate::serve) fn src(base: Option<&str>, name: &str) -> Option<String> {
     Some(format!("{}{}", base?, name.split_once('/')?.1))
 }
 
+fn plain(rel: &str) -> bool {
+    std::path::Path::new(rel)
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
 pub(super) fn csp(head: &str, dir: &str) -> String {
     let at = format!("{}{dir}/", header(head, "host").unwrap_or_default());
     format!("Content-Security-Policy: default-src {at} 'unsafe-inline' data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-scripts\r\nX-Content-Type-Options: nosniff\r\n")
@@ -63,7 +69,7 @@ impl Server<'_> {
             .collect();
         match rel.map(dec).filter(|r| !r.is_empty()) {
             None => ("200 OK", JSON, json!({ "files": files }).to_string().into_bytes()),
-            Some(r) if files.contains(&r.as_str()) => {
+            Some(r) if plain(&r) => {
                 *extra += &csp(head, &format!("/api/v1/design/{rf}/{rd}/{sha}"));
                 let store = std::path::Path::new(e.str("design_store").unwrap_or_default());
                 disk_file(&ctx.limits(), Some(store.join(&r)), ctype(&r), "no such design file\n")

@@ -27,7 +27,7 @@ fn or<'a>(c: bool, a: &'a str, b: &'a str) -> &'a str {
 
 /// The files a message carries.
 pub fn files_of(e: &Event) -> impl Iterator<Item = &Value> {
-    e.data.get("files").and_then(Value::as_array).into_iter().flatten()
+    (e.data.get("files").and_then(Value::as_array).into_iter().flatten()).filter(|f| f.is_object())
 }
 
 /// A file name's extension, lower case.
