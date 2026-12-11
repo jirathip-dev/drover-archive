@@ -308,3 +308,41 @@ fn every_refusal_changes_nothing_and_a_github_bundle_closes_its_sources_as_super
     let order: Vec<u64> = queue(&c).iter().map(|i| i.issue).collect();
     assert_eq!(order, [90, 11, 12, 13]);
 }
+
+#[test]
+fn a_queued_epic_parent_refuses_before_the_wave_is_filed_or_the_queue_moves() {
+    let _env = super::env_lock();
+    let c = ctx(&tmpdir("bundle-parent"), &local_config());
+    let _sh = FakeShed::attached(&c);
+    let r = Fake::default();
+    for n in 2300..=2302 {
+        put(&c, n);
+    }
+    ok(&c, &r, &["epic", "sendmeter", "2302", "add", "2300", "2301"]);
+    ok(&c, &r, &["queue", "sendmeter", "add", "2300", "2301"]);
+    let d = json!({"op": "add", "issues": [2302]});
+    append(&c.state, &Event::new(10, "sendmeter", None, "queue", d)).unwrap();
+    let sp = spec(&c);
+    let before = read(&c.state).unwrap().len();
+
+    let bundle = [
+        "triage",
+        "bundle",
+        "sendmeter",
+        "2300",
+        "2301",
+        "--title",
+        "Wave",
+        "--spec",
+        &sp,
+    ];
+    let (exit, out) = run(&c, &r, &bundle);
+    assert!(
+        exit == 3 && out.contains("REFUSED EPIC_PARENT") && out.contains("sendmeter#2302"),
+        "{exit} {out}"
+    );
+    assert!(local(&c).get(2303).unwrap().is_none(), "no wave filed");
+    let order: Vec<u64> = queue(&c).iter().map(|i| i.issue).collect();
+    assert_eq!(order, [2300, 2301, 2302]);
+    assert_eq!(read(&c.state).unwrap().len(), before, "no event logged");
+}

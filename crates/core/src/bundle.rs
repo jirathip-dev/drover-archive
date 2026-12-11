@@ -76,7 +76,11 @@ fn sources(ctx: &Ctx, cfg: &Config, r: &dyn Runner, a: &Ask) -> Result<(Vec<Sour
                    pass --force";
         return refused("MIXED_PLAYBOOK", why);
     }
-    Ok((out, one_epic(&events, &st, fleet, &ns)?))
+    let epic = one_epic(&events, &st, fleet, &ns)?;
+    if let Some(e) = epic {
+        crate::epic::check(&events, &st, fleet, e, &crate::epic::Op::Add { issues: vec![] })?;
+    }
+    Ok((out, epic))
 }
 
 fn distinct(a: &Ask) -> Result<Vec<u64>> {
