@@ -1131,6 +1131,43 @@ pub struct PrCommit {
     pub subject: String,
 }
 
+/// API v1's `GET designs`: per fleet, its `design` branch's head and the folders on it, newest issue first.
+pub struct Designs {
+    pub fleets: Vec<DesignFleet>,
+}
+
+pub struct DesignFleet {
+    pub fleet: String,
+    pub sha: Option<String>,
+    pub folders: Vec<DesignFolder>,
+}
+
+/// A folder on `design`: `<issue>-<slug>`, or `unknown-<slug>` with no `issue`; `state` the issue's (`approved` once a design ask approved this folder), `renders` its files but `.md`.
+pub struct DesignFolder {
+    pub folder: String,
+    pub issue: Option<u64>,
+    pub title: String,
+    pub state: String,
+    pub renders: u64,
+}
+
+/// API v1's `GET designs/<fleet>/<folder>`: its files at the approved sha, else at `design`'s head with `approved` false.
+pub struct DesignRenders {
+    pub fleet: String,
+    pub folder: String,
+    pub issue: Option<u64>,
+    pub sha: String,
+    pub approved: bool,
+    pub files: Vec<DesignFile>,
+}
+
+/// A file of a design folder: `src` serves it from `design` at the sha, sandboxed; `kind` is `image`, `page` (HTML) or `file`.
+pub struct DesignFile {
+    pub path: String,
+    pub src: String,
+    pub kind: String,
+}
+
 /// The issue's latest why note: the round head it is on, its round and its `Owner:` line.
 pub struct WhyNote {
     pub sha: String,

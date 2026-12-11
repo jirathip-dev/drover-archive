@@ -32,3 +32,7 @@ Every difference is where the JSON differs from what the old tabs drew, or where
 
 Row sprites and lane avatars are the same theme symbols at the same sizes (24 px rows, 48 × 40 avatars), crisp
 (the audit's smoothed-pixel check passes).
+
+## Renders
+
+`unknown-screens-page/` on the `design` branch at `78835e15fd48796cb8e71f45c9b374cc4f52308f` (#2178): `git show 78835e15f:unknown-screens-page/<file>`, or drover's Designs screen at `/screens/designs/drover/0?sha=78835e15fd48796cb8e71f45c9b374cc4f52308f&dir=unknown-screens-page`.

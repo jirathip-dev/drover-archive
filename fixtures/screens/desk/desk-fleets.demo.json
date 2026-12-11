@@ -314,6 +314,16 @@
           },
           "title": "Notifications",
           "type": "row"
+        },
+        {
+          "accessory": "chevron",
+          "id": "menu-designs",
+          "subtitle": "each issue's renders on the design branch",
+          "tap": {
+            "open": "/screens/designs"
+          },
+          "title": "Designs",
+          "type": "row"
         }
       ],
       "type": "list"

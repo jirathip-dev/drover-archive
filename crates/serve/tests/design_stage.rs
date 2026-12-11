@@ -8,6 +8,8 @@ use std::path::Path;
 use std::sync::Mutex;
 #[path = "design_stage/approved.rs"]
 mod approved;
+#[path = "design_stage/designs.rs"]
+mod designs;
 #[path = "design_stage/held.rs"]
 mod held;
 #[path = "design_stage/park.rs"]
@@ -945,8 +947,14 @@ fn a_design_ask_links_its_renders_folder_on_the_design_branch_at_the_pushed_sha(
     drive(&c, &r);
     let ask = &kinds(&c, "needs-decision")[0];
     assert_ne!(git(&w, &["rev-parse", "HEAD"]), head, "the renders left the branch");
-    let link = tree(&git(&d.join("origin.git"), &["rev-parse", "design"]), "12-x");
-    assert_eq!(ask.str("link"), Some(link.as_str()));
+    let sha = git(&d.join("origin.git"), &["rev-parse", "design"]);
+    let link = tree(&sha, "12-x");
+    let detail = format!("/screens/designs/sendmeter/12?sha={sha}&dir=12-x");
+    assert_eq!(
+        ask.str("link"),
+        Some(detail.as_str()),
+        "the ask opens the Designs detail"
+    );
     let q = ask.str("question").unwrap();
     assert!(
         q.starts_with(&format!("{sum}\n\n{link}\n\nDesign for #12 is ready")),

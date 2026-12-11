@@ -2,16 +2,11 @@ use std::path::{Path, PathBuf};
 
 const WORDS: [&str; 4] = ["jirathip", "sendmeter", "claude-accounts", "tail8c3301"];
 
-const EXCEPTIONS: [(&str, &str, &str); 11] = [
+const EXCEPTIONS: [(&str, &str, &str); 10] = [
     (
         "assets/packs/farm/sprites.svg",
         "(c) 2026 jirathip-dev, MIT",
         "MIT notice of the ported Corral horses",
-    ),
-    (
-        "docs/design/hosts-menu/themes/farm/sprites.svg",
-        "(c) 2026 jirathip-dev, MIT",
-        "#1091: the design's copy of the farm sprites, same MIT notice",
     ),
     (
         "docs/serve/page.md",

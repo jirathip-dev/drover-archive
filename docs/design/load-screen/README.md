@@ -9,9 +9,7 @@ Open questions: none. Calls I made that you can change: the sidebar badge counts
 
 ## Renders
 
-The images, the `screens/` fixtures, `fixtures.mjs`, `shoot.sh` and the two check files are not in this folder (#2176:
-only the README lands). They are at commit `71c29b400` (`git show 71c29b400:docs/design/load-screen/<file>`), the
-approved revision (q5450).
+`2516-load-screen/` on the `design` branch at `78835e15fd48796cb8e71f45c9b374cc4f52308f` (#2178): `git show 78835e15f:2516-load-screen/<file>`, or drover's Designs screen at `/screens/designs/drover/2516?sha=78835e15fd48796cb8e71f45c9b374cc4f52308f&dir=2516-load-screen`. They are the approved revision (q5450).
 
 Each screen is one fixture in `screens/`, drawn by blocks' own renderer at drover's pin (`e823e0b`). `<n>-390.png` and
 `<n>-1440.png` come from `blocks check --shot` (the viewport, 390 × 844 and 1440 × 900). `<n>-390-full.png` and

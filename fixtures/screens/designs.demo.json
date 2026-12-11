@@ -1,0 +1,34 @@
+{
+  "blocks": [
+    {
+      "blocks": [
+        {
+          "id": "age-list",
+          "rows": [
+            {
+              "id": "age-row",
+              "subtitle": {
+                "text": "as of: not yet known",
+                "tone": "warn"
+              },
+              "title": "Snapshot",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "snapshot",
+      "id": "age",
+      "type": "section"
+    },
+    {
+      "id": "designs-none",
+      "markdown": "No folder on a `design` branch read yet.",
+      "type": "text"
+    }
+  ],
+  "id": "designs",
+  "title": "Designs",
+  "type": "screen"
+}

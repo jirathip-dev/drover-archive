@@ -92,7 +92,7 @@ fn an_owner_scheme_that_fails_the_gate_is_refused_on_load_with_the_reason_in_hea
     let mut dim = ok.clone();
     dim["color-scheme"] = json!("dim");
     let refused = std::fs::read_to_string(format!(
-        "{}/../../docs/design/schemes/refused/solarized-canonical.json",
+        "{}/tests/golden/schemes/solarized-canonical.json",
         env!("CARGO_MANIFEST_DIR")
     ))
     .unwrap();

@@ -35,7 +35,12 @@ fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
     let b = if let Some((f, n)) = fleet("/screens/prs/") {
         pr_sheet(&s.pr_sheet(ctx, f, n)?, f.repo_name())
     } else if let Some((f, n)) = fleet("/screens/designs/") {
-        s.folder_sheet(ctx, f, n, r.q.get("sha")?, r.q.get("dir")?)?
+        let (sha, dir) = (r.q.get("sha").map(String::as_str), r.q.get("dir")?);
+        if super::designs::is_folder(dir) {
+            s.design_sheet(ctx, f, sha, dir)?
+        } else {
+            s.folder_sheet(ctx, f, n, sha?, dir)?
+        }
     } else {
         return None;
     };
@@ -71,7 +76,7 @@ fn closed<'a>(s: &'a str, tag: &str) -> Option<(&'a str, &'a str)> {
     })
 }
 
-fn markdown(id: &str, body: &str) -> Vec<k::Block> {
+pub(super) fn markdown(id: &str, body: &str) -> Vec<k::Block> {
     let Some((before, rest)) = body.split_once("<details>") else {
         return vec![text(id, body.trim())];
     };

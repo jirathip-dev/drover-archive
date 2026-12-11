@@ -6,9 +6,7 @@ Open questions: (1) An old lane keeps its host chip, because today's row already
 
 ## Renders
 
-Only this README lands. The renders and the mockup page are kept in this branch's history at commit `d0594dd`:
-`git show d0594dd:docs/design/lane-chips/<image>.png` (`lanes-*`, `sheet-*` for the design, `built-*` for the built
-screen).
+`2051-lane-chips/` on the `design` branch at `78835e15fd48796cb8e71f45c9b374cc4f52308f` (#2178): `git show 78835e15f:2051-lane-chips/<file>`, or drover's Designs screen at `/screens/designs/drover/2051?sha=78835e15fd48796cb8e71f45c9b374cc4f52308f&dir=2051-lane-chips`.
 
 ## What each image shows
 

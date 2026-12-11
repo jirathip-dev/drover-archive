@@ -396,18 +396,7 @@ impl Server<'_> {
     ) -> (&'static str, &'static str, Vec<u8>) {
         let p = path.map(std::path::Path::new);
         let show = |(sha, dir, name): (&str, &std::path::Path, &std::ffi::OsStr)| {
-            let args = crate::runner::argv(&["-C", &dir.to_string_lossy(), "cat-file", "--batch"]);
-            let spec = format!("{sha}:./{}\n", name.to_string_lossy());
-            let mut b = vec![];
-            std::io::Read::read_to_end(&mut self.r.r.stream("git", &args, &spec).ok()?, &mut b).ok()?;
-            let (head, body) = b.split_at(b.iter().position(|&c| c == b'\n')? + 1);
-            let size = String::from_utf8_lossy(head)
-                .trim_end()
-                .rsplit(' ')
-                .next()?
-                .parse()
-                .ok()?;
-            body.get(..size).map(<[u8]>::to_vec)
+            self.blob(dir, &format!("{sha}:./{}", name.to_string_lossy()))
         };
         let (dir, name) = (
             p.and_then(std::path::Path::parent),

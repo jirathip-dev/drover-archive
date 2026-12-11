@@ -35,6 +35,17 @@ pub(super) fn file_csp(head: &str, (method, path): (&str, &str), ctype: &str, fi
 }
 
 impl Server<'_> {
+    pub(super) fn blob(&self, dir: &std::path::Path, spec: &str) -> Option<Vec<u8>> {
+        let args = crate::runner::argv(&["-C", &dir.to_string_lossy(), "cat-file", "--batch"]);
+        let mut b = vec![];
+        std::io::Read::read_to_end(&mut self.r.r.stream("git", &args, &format!("{spec}\n")).ok()?, &mut b).ok()?;
+        let (head, body) = b.split_at(b.iter().position(|&c| c == b'\n')? + 1);
+        let head = String::from_utf8_lossy(head);
+        let mut w = head.split_whitespace();
+        let size = (w.nth(1)? == "blob").then(|| w.next()?.parse().ok())??;
+        body.get(..size).map(<[u8]>::to_vec)
+    }
+
     pub(super) fn design_store(&self, ctx: &Ctx, head: &str, at: &str, extra: &mut String) -> Res {
         let miss = ("404 Not Found", "text/plain", b"no such design file\n".to_vec());
         if !self.allowed(ctx, head) {
@@ -53,17 +64,36 @@ impl Server<'_> {
             it.next(),
         );
         let (f, folder) = (dec(rf), dec(rd));
-        let n = folder.split_once('-').and_then(|(n, _)| n.parse().ok());
-        let Some(n) = n.filter(|_| !sha.is_empty()) else {
+        if sha.is_empty() {
             return miss;
-        };
-        let ev = crate::events::issue(&ctx.state, (&f, n), &["design-review"]).unwrap_or_default();
+        }
+        let n = folder.split_once('-').and_then(|(n, _)| n.parse().ok());
+        let ev = n.map_or_else(Vec::new, |n| {
+            crate::events::issue(&ctx.state, (&f, n), &["design-review"]).unwrap_or_default()
+        });
         let kept = ev.iter().rev().find(|e| {
             e.str("design_folder") == Some(folder.as_str())
                 && e.str("design_sha") == Some(sha)
                 && e.str("design_store").is_some()
         });
-        let Some(e) = kept else { return miss };
+        let Some(e) = kept else {
+            let rel = rel
+                .map(dec)
+                .filter(|r| plain(r) && super::screens::is_design_folder(&folder));
+            let hex = sha.chars().all(|c| c.is_ascii_hexdigit());
+            let cfg = crate::config::Config::kept(ctx).ok();
+            let repo = cfg
+                .as_ref()
+                .and_then(|c| c.fleet.get(&f))
+                .map(crate::config::Fleet::local_path);
+            let Some(b) = (repo.zip(rel.as_ref()).filter(|_| hex))
+                .and_then(|(repo, r)| self.blob(&repo, &format!("{sha}:{folder}/{r}")))
+            else {
+                return miss;
+            };
+            *extra += &csp(head, &format!("/api/v1/design/{rf}/{rd}/{sha}"));
+            return ("200 OK", ctype(rel.as_deref().unwrap_or_default()), b);
+        };
         let files: Vec<&str> = (e.val("design_files").as_array().into_iter().flatten())
             .filter_map(|v| v.as_str())
             .collect();

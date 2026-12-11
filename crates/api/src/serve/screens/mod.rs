@@ -9,6 +9,7 @@ use serde_json::Value;
 
 mod area;
 mod cards;
+mod designs;
 mod desk;
 mod events;
 mod fleets;
@@ -25,6 +26,7 @@ mod sheets;
 mod threads;
 
 pub(super) use cards::{asked_here, needs_human_why, pending};
+pub(super) use designs::is_folder as is_design_folder;
 pub(super) use desk::issues;
 pub(super) use lanes::said;
 pub(super) use parts::{iso, line, state, ticking, Res};
@@ -73,6 +75,7 @@ const AREAS: &[Area] = &[
     threads::AREA,
     sheets::AREA,
     desk::AREA,
+    designs::AREA,
 ];
 
 #[derive(Default, serde::Serialize)]

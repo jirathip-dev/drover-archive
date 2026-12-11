@@ -67,3 +67,7 @@ config and secret cards.
 | `new-390.png` | `[+ thread]` in acme-web: the repo row, the hint, the composer with `[start]` |
 | `list-1440.png` | the list at desktop width, same blocks |
 | `thread-1440.png` | the thread at desktop width, centred at 760 px instead of the old side-by-side (open question 1) |
+
+## Renders
+
+`unknown-threads-tab/` on the `design` branch at `78835e15fd48796cb8e71f45c9b374cc4f52308f` (#2178): `git show 78835e15f:unknown-threads-tab/<file>`, or drover's Designs screen at `/screens/designs/drover/0?sha=78835e15fd48796cb8e71f45c9b374cc4f52308f&dir=unknown-threads-tab`.

@@ -33,3 +33,7 @@ Open questions: none
 ## Files
 
 `index.html` (query: `light`, `mode=screens`, `old=1`, `loading=1`, `t=<s>` for a frozen frame), `scene.js` (design-only port of the old `herd.js` drawing and its frame loop), `scene.css` (the old `herd.css` plus the header toggle and light button), `fixture.json`, and `shoot.sh`. Running `docs/design/scene-mode/shoot.sh` renders every PNG and the clip, using Playwright's chrome-headless-shell plus `gif.mjs`, a no-dependency PNG→GIF encoder. The mockup reads the farm art from `assets/packs/farm/`, drover's own copy.
+
+## Renders
+
+`1305-scene-mode/` on the `design` branch at `78835e15fd48796cb8e71f45c9b374cc4f52308f` (#2178): `git show 78835e15f:1305-scene-mode/<file>`, or drover's Designs screen at `/screens/designs/drover/1305?sha=78835e15fd48796cb8e71f45c9b374cc4f52308f&dir=1305-scene-mode`.

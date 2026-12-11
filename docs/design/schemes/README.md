@@ -184,3 +184,7 @@ Status colours stay green, amber and red in every scheme: the hue order never ch
 8. **The tightest margins:** farm's amber↔red is ΔE 20.4 (#242's values; the threshold is 20) and gruvbox's
    accent↔green is 19.7 (threshold 10, so it passes easily). Solarized's red is 3.11:1 on its card, against a minimum
    of 3. These pass, but a later tweak could tip them. Fine as they are?
+
+## Renders
+
+`unknown-schemes/` on the `design` branch at `78835e15fd48796cb8e71f45c9b374cc4f52308f` (#2178): `git show 78835e15f:unknown-schemes/<file>`, or drover's Designs screen at `/screens/designs/drover/0?sha=78835e15fd48796cb8e71f45c9b374cc4f52308f&dir=unknown-schemes`.

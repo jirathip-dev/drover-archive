@@ -56,6 +56,14 @@ drover only through the CLI or the MCP door. The page's own Host check and a pai
   `drover/override` statuses with the verdict.md each records, and the commits. `GET
   /screens/designs/<fleet>/<n>?sha=<sha>&dir=<folder>`, which a local forge's design or ADR review card opens: the
   folder's README first, each other `.md` rendered, then the review's PNGs, read from the forge off the request;
+- #2177: `GET /screens/designs` (the Fleets sheet's **Designs** row) lists, per fleet, the folders on its `design` branch
+  (`<issue>-<slug>`, else `unknown-<slug>`), newest issue first: issue, title, state (`approved` once a design ask
+  approved that folder; `merged` wins) and render count. A row opens `/screens/designs/<fleet>/<n>?dir=<folder>`: the
+  folder at its approved sha, else at `design`'s head marked *Not approved*; its README (the folder's `.md`, else
+  `docs/design/<slug>/README.md` on the integration branch), its images, and each HTML mockup as a link that opens it
+  rendered from `/api/v1/design/<fleet>/<folder>/<sha>/<file>` under the sandbox CSP (no scripts reach the API or the
+  page's session). A design ask's `link` opens this detail. Data: `GET /api/v1/designs` and
+  `GET /api/v1/designs/<fleet>/<folder>[?sha=]`; git listings are the board's background reads.
 - #2742: the PR sheet ends with its `files`: one blocks `diff` per file of the PR's diff at its head, read once per
   head by the background reader and kept under the state folder by sha (until then a line says it is not read yet);
   lock files, `*.snap` and `*.d.ts` come `trimmed` (`lockfile`, `generated`) and a file over blocks' too-big cap

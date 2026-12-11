@@ -83,7 +83,8 @@ fn sheet(cfg: &Config, seen: &crate::shed::models::Seen) -> Value {
     let notify = format!("{n} notifier{}", if n == 1 { "" } else { "s" });
     blocks.push(json!({"type": "list", "id": "menu-list", "rows": [
         {"type": "row", "id": "menu-hosts", "title": "Hosts", "subtitle": "on/off, reap, disk and orphans", "accessory": "chevron", "tap": {"sheet": "/screens/hosts"}},
-        {"type": "row", "id": "menu-notify", "title": "Notifications", "subtitle": notify, "accessory": "chevron", "tap": {"sheet": "/screens/notify"}}]}));
+        {"type": "row", "id": "menu-notify", "title": "Notifications", "subtitle": notify, "accessory": "chevron", "tap": {"sheet": "/screens/notify"}},
+        {"type": "row", "id": "menu-designs", "title": "Designs", "subtitle": "each issue's renders on the design branch", "accessory": "chevron", "tap": {"open": "/screens/designs"}}]}));
     for f in cfg.fleet.keys() {
         let confirm = json!({"title": format!("Remove {f}?"), "message": "Only its config section; its queue, lanes and log stay on disk.", "ok": "Remove"});
         blocks.push(

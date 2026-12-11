@@ -735,7 +735,7 @@ fn issue(ctx: &Ctx, fleet: &str, n: u64) -> IssueView {
     }
 }
 
-const DESK: [&str; 4] = ["issue/", "pr/", "commit/", "issues"];
+const DESK: [&str; 5] = ["issue/", "pr/", "commit/", "issues", "designs"];
 
 fn at_fleet<'a>(cfg: Option<&'a Config>, at: &'a str) -> Option<(&'a crate::config::Fleet, &'a str)> {
     let (f, rest) = at.split_once('/')?;
@@ -748,6 +748,11 @@ impl Server<'_> {
         let fleet = |at| at_fleet(cfg.as_ref(), at);
         let found = if x == "issues" {
             serde_json::to_value(super::screens::issues(ctx, f)).ok()
+        } else if x == "designs" {
+            serde_json::to_value(self.designs(ctx)).ok()
+        } else if let Some((fc, folder)) = x.strip_prefix("designs/").and_then(fleet) {
+            (self.design_renders(ctx, fc, folder, f.get("sha").map(String::as_str)))
+                .and_then(|r| serde_json::to_value(r.0).ok())
         } else if let Some(at) = x.strip_prefix("issue/") {
             return self.issue_api(ctx, at);
         } else if let Some((fc, n)) = x.strip_prefix("pr/").and_then(fleet) {

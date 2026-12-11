@@ -530,6 +530,28 @@ export type PrShot = { name: string, src?: string | null, };
 export type PrCommit = { sha: string, subject: string, };
 
 /**
+ * API v1's `GET designs`: per fleet, its `design` branch's head and the folders on it, newest issue first.
+ */
+export type Designs = { fleets: Array<DesignFleet>, };
+
+export type DesignFleet = { fleet: string, sha?: string | null, folders: Array<DesignFolder>, };
+
+/**
+ * A folder on `design`: `<issue>-<slug>`, or `unknown-<slug>` with no `issue`; `state` the issue's (`approved` once a design ask approved this folder), `renders` its files but `.md`.
+ */
+export type DesignFolder = { folder: string, issue?: number | null, title: string, state: string, renders: number, };
+
+/**
+ * API v1's `GET designs/<fleet>/<folder>`: its files at the approved sha, else at `design`'s head with `approved` false.
+ */
+export type DesignRenders = { fleet: string, folder: string, issue?: number | null, sha: string, approved: boolean, files: Array<DesignFile>, };
+
+/**
+ * A file of a design folder: `src` serves it from `design` at the sha, sandboxed; `kind` is `image`, `page` (HTML) or `file`.
+ */
+export type DesignFile = { path: string, src: string, kind: string, };
+
+/**
  * One file of a diff: `trimmed` (lockfile, generated, too-big) folds it to one row with no hunks.
  */
 export type FileDiff = { file: string, from?: string | null, status: string, adds: number, dels: number, trimmed?: string | null, hunks: Array<DiffHunk>, };

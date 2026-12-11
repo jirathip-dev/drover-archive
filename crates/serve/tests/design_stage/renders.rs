@@ -39,7 +39,8 @@ fn a_handoff_moves_the_renders_onto_the_design_branch_past_another_lanes_push_an
     let landed = git(&origin, &["show", "issue-12:docs/design/meter/README.md"]);
     assert_eq!(landed, format!("{}\n\n## Renders\n\n{link}", readme.trim_end()));
     let ask = &kinds(&c, "needs-decision")[0];
-    assert_eq!(ask.str("link"), Some(link.as_str()));
+    let detail = format!("/screens/designs/sendmeter/12?sha={sha}&dir=12-meter");
+    assert_eq!(ask.str("link"), Some(detail.as_str()));
     assert!(ask
         .str("question")
         .unwrap()

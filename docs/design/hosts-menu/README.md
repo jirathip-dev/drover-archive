@@ -44,3 +44,7 @@ changes are needed.
 2. **No [off] on main.** `host` refuses `to=off` for the main host (`MAIN_HOST: edit fleet.toml by hand`).
    **Recommend: no button**, rather than a button that always refuses. If main is ever held by a sign-in, `on`
    still works through the same op; it would show as `[on]` then.
+
+## Renders
+
+`1091-hosts-menu/` on the `design` branch at `78835e15fd48796cb8e71f45c9b374cc4f52308f` (#2178): `git show 78835e15f:1091-hosts-menu/<file>`, or drover's Designs screen at `/screens/designs/drover/1091?sha=78835e15fd48796cb8e71f45c9b374cc4f52308f&dir=1091-hosts-menu`.

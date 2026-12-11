@@ -64,3 +64,7 @@ empty. Ctrl keys come from the terminal app's Ctrl key (Blink, Termius).
 
 With text in the box, `1`–`9`, `a`, `d`, `q`, `j`, `k` and `?` only type. At 120 columns, Enter on the list moves the
 focus to the chat on its right, and Esc or ⌫ moves it back to the list. The panel that is not focused is grey.
+
+## Renders
+
+`1352-drover-chat/` on the `design` branch at `78835e15fd48796cb8e71f45c9b374cc4f52308f` (#2178): `git show 78835e15f:1352-drover-chat/<file>`, or drover's Designs screen at `/screens/designs/drover/1352?sha=78835e15fd48796cb8e71f45c9b374cc4f52308f&dir=1352-drover-chat`.

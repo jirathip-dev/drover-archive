@@ -107,3 +107,7 @@ ellipsis. Colours are the existing tokens (`--fg`, `--mute`, `--r`, `--a`, `--p`
 7. **Main host name with no `[hosts]`.** The card title is the `[hosts]` entry without `machine`. With no `[hosts]` at
    all, use `hostname -s`. **Recommend: `hostname -s`.**
 8. **1440:** the cards sit side by side in #162's 56ch auto-fit grid (3 across). This is not in the issue; keep it?
+
+## Renders
+
+`unknown-hosts-history/` on the `design` branch at `78835e15fd48796cb8e71f45c9b374cc4f52308f` (#2178): `git show 78835e15f:unknown-hosts-history/<file>`, or drover's Designs screen at `/screens/designs/drover/0?sha=78835e15fd48796cb8e71f45c9b374cc4f52308f&dir=unknown-hosts-history`.

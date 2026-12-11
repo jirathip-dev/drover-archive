@@ -83,7 +83,7 @@ controls, sage-teal links) and `garden-dark` (moss and walnut, lamp-amber contro
 `<config dir>/schemes/<name>.json` (letters, digits and `-`); one named like a built-in wins. serve parses each scheme
 as `blocks::theme::Scheme` and runs blocks' contrast gate on load: one that fails is not served (a built-in of that
 name stays) and `GET /api/v1/health`'s `schemes` names it with why. The Herd scene
-(herd.css) is theme art and keeps its own colours. Contact sheet and values: `docs/design/schemes/`.
+(herd.css) is theme art and keeps its own colours. Contact sheet and values: `unknown-schemes/` on the `design` branch (`docs/design/schemes/README.md` links it).
 
 ```json
 { "label": "Nord", "color-scheme": "dark", "tokens": { "--bg": "#2e3440", "--card": "#3b4252", … } }

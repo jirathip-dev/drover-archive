@@ -67,3 +67,7 @@ Each is marked `⚠ STAND-IN` in its image and filed in blocks, one issue per mi
 `fixtures.mjs` writes `screens/*.json`, and `shoot.sh` draws each one with `blocks check --shot` and writes both check
 files. `BLOCKS_SHOT` must point at the pinned blocks checkout's web/shot/cli.ts, with playwright (WebKit), esbuild
 and react resolvable from it.
+
+## Renders
+
+`2349-desk/` on the `design` branch at `78835e15fd48796cb8e71f45c9b374cc4f52308f` (#2178): `git show 78835e15f:2349-desk/<file>`, or drover's Designs screen at `/screens/designs/drover/2349?sha=78835e15fd48796cb8e71f45c9b374cc4f52308f&dir=2349-desk`.

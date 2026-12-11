@@ -131,3 +131,7 @@ control 28 px with a ≥ 44 px tap, and every block header 28 px visible with a 
    **Recommend: (a) now, (b) if the gaps are frequent in use.**
 6. **The 1440 layout.** The sheet is full-width there today, so prose lines run about 180 characters. Cap the
    chat at about 100ch on wide screens, or leave it as is (not in the issue)?
+
+## Renders
+
+`unknown-chat-blocks/` on the `design` branch at `78835e15fd48796cb8e71f45c9b374cc4f52308f` (#2178): `git show 78835e15f:unknown-chat-blocks/<file>`, or drover's Designs screen at `/screens/designs/drover/0?sha=78835e15fd48796cb8e71f45c9b374cc4f52308f&dir=unknown-chat-blocks`.

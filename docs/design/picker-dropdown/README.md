@@ -25,3 +25,7 @@ Open questions: none. Two calls I made that you can change: there is no dimmed b
 ## Files
 
 `composer.html` and `form.html` link the real `web/src/board.css`, then `tokens.css` and `dd.css`. To redo the shots: `sh docs/design/picker-dropdown/shoot.sh` (Playwright's chrome-headless-shell; you can pass a path to another one).
+
+## Renders
+
+`1297-picker-dropdown/` on the `design` branch at `78835e15fd48796cb8e71f45c9b374cc4f52308f` (#2178): `git show 78835e15f:1297-picker-dropdown/<file>`, or drover's Designs screen at `/screens/designs/drover/1297?sha=78835e15fd48796cb8e71f45c9b374cc4f52308f&dir=1297-picker-dropdown`.

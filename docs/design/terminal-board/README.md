@@ -64,3 +64,7 @@ app's Ctrl key (Blink, Termius). Threads keeps #1352's keys.
 | refused | Enter, Esc or ⌫ | close the refusal |
 
 While the cursor is in a field, `q`, `m`, `j`, `k`, `h`, `l`, `?` and the digits only type.
+
+## Renders
+
+`1354-terminal-board/` on the `design` branch at `78835e15fd48796cb8e71f45c9b374cc4f52308f` (#2178): `git show 78835e15f:1354-terminal-board/<file>`, or drover's Designs screen at `/screens/designs/drover/1354?sha=78835e15fd48796cb8e71f45c9b374cc4f52308f&dir=1354-terminal-board`.

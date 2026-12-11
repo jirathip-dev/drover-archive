@@ -295,6 +295,8 @@ pub fn handoff(
         None => (dir.as_str(), head),
     };
     let link = crate::links::folder(fc, n, sha, at);
+    let detail = (renders.as_ref().filter(|_| role != "architect"))
+        .map(|(d, s)| format!("/screens/designs/{f}/{n}?sha={s}&dir={d}"));
     let summary = summary(r, wt, head, &dir);
     let q = summary
         .as_ref()
@@ -303,7 +305,7 @@ pub fn handoff(
         format!("`blocks check`: {}\n\n{q}", u.at("result").as_str().unwrap_or_default())
     });
     let d = json!({"question": q, "options": OPTIONS, "recommend": null, "kind": "owner", "design": true, "files": files,
-        "thread": thread, "role": role, "summary": summary, "link": link.target(), "ui_check": ui, "design_folder": rf, "design_sha": rs});
+        "thread": thread, "role": role, "summary": summary, "link": detail.as_deref().unwrap_or(link.target()), "ui_check": ui, "design_folder": rf, "design_sha": rs});
     let ask = Event::new(ctx.now, f, Some(n), "needs-decision", d);
     let once = crate::action::id(f, n, &format!("{role}-ask"), head);
     if !events::ask(&ctx.state, cfg, vec![review, ask], Some(&once))?.is_empty() {
