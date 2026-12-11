@@ -23,6 +23,10 @@ only after approve.
   newer `turn done` while the ask is open files a new ask at that head and closes the old one `closed: superseded`.
   The ask's previews are the images in its folder on `design` at its sha, so a round that adds no renders still
   shows the folder's.
+- Hand-off retry (#2783): a `turn done` at the lane's pushed head is a finished turn. A hand-off that fails or times
+  out is retried each pass (one left half-way, its renders commit made, resumes from that commit); the lane is never
+  respawned and no card is filed, and `drover waiting` shows `waits on: design hand-off`. Still failing
+  `escalate_minutes` after the `turn done`, it raises one `handoff-failed` alert naming the error.
 - `architect` (`[fleet.<n>.role.architect]`, `queue add N --architect`, `queue set N architect on|off`): in
   `docs/architecture/<slug>/` an ADR (question, options, decision, consequences), the data shapes as types or a
   schema, the module boundaries (which module may call which), a statechart where state matters and the callers'

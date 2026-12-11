@@ -233,3 +233,95 @@ fn folder_sheet_reads_readme_first_then_md_then_pngs(
 fn readme_shown(origin: &Path, tip: &str) -> String {
     git(origin, &["show", &format!("{tip}:docs/architecture/meter/README.md")])
 }
+
+struct TimesOut<'a>(&'a dyn Runner, std::sync::atomic::AtomicBool, bool);
+impl Runner for TimesOut<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
+        let lands = args.iter().any(|a| a == "HEAD:refs/heads/issue-12");
+        if prog == "git" && lands && (self.2 || !self.1.swap(true, std::sync::atomic::Ordering::SeqCst)) {
+            return Ok(Out {
+                code: 124,
+                stdout: String::new(),
+                stderr: "deadline passed".into(),
+            });
+        }
+        self.0.run(prog, args)
+    }
+    fn sleep(&self, _: u64) {}
+}
+
+#[test]
+fn a_pushed_design_turn_whose_handoff_times_out_is_handed_off_on_a_later_pass_with_no_respawn() {
+    let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let d = tmpdir("design-handoff-timeout");
+    let (mut c, w, sh, r) = designing(&d);
+    let origin = d.join("origin.git");
+    let lane = kinds(&c, "spawn")[0].str("agent").unwrap().to_string();
+    let head = push(
+        &w,
+        &[
+            ("docs/design/meter/1440.png", "png"),
+            ("docs/design/meter/README.md", "## Summary\nDecision: a dial\n"),
+        ],
+    );
+    assert_eq!(git(&origin, &["rev-parse", "issue-12"]), head);
+    turn_done(&c, &r, "design");
+    sh.set(&lane, |t| t["reported"] = json!({"state": "done", "note": "end_turn"}));
+    c.now += 300;
+    run(
+        &c,
+        &TimesOut(&r, std::sync::atomic::AtomicBool::new(false), false),
+        &["drive"],
+    );
+    let (code, waits) = run(&c, &r, &["waiting", "sendmeter"]);
+    assert_eq!(code, 0, "{waits}");
+    assert!(waits.contains("waits on: design hand-off"), "{waits}");
+    c.now += 300;
+    drive(&c, &r);
+    let (_, waits) = run(&c, &r, &["waiting", "sendmeter"]);
+    assert_eq!(state(&c, 12), "design-review", "{waits}");
+    let asks = kinds(&c, "needs-decision");
+    assert_eq!(asks.len(), 1, "{waits}");
+    assert!(asks[0].str("question").unwrap().contains("Design for #12 is ready"));
+    let tip = git(&origin, &["rev-parse", "issue-12"]);
+    assert_eq!(git(&w, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(
+        git(&origin, &["ls-tree", "-r", "--name-only", "design"]),
+        "12-meter/1440.png"
+    );
+    assert_eq!(kinds(&c, "design-review")[0].str("sha"), Some(tip.as_str()));
+    assert_eq!(spawned(&c, "design"), 1, "{waits}");
+    assert!(
+        kinds(&c, "respawn").is_empty() && kinds(&c, "needs-human").is_empty(),
+        "{waits}"
+    );
+}
+
+#[test]
+fn a_design_handoff_that_keeps_timing_out_raises_one_alert_past_escalate_minutes_and_no_card() {
+    let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let d = tmpdir("design-handoff-stuck");
+    let (mut c, w, sh, r) = designing(&d);
+    let lane = kinds(&c, "spawn")[0].str("agent").unwrap().to_string();
+    push(&w, &[("docs/design/meter/1440.png", "png")]);
+    turn_done(&c, &r, "design");
+    sh.set(&lane, |t| t["reported"] = json!({"state": "done", "note": "end_turn"}));
+    let stuck = TimesOut(&r, std::sync::atomic::AtomicBool::new(false), true);
+    for _ in 0..8 {
+        c.now += 600;
+        run(&c, &stuck, &["drive"]);
+    }
+    let (_, waits) = run(&c, &r, &["waiting", "sendmeter"]);
+    let alerts = kinds(&c, "handoff-failed");
+    assert_eq!(alerts.len(), 1, "{waits}");
+    assert!(
+        alerts[0].str("error").unwrap().contains("deadline passed"),
+        "{alerts:?}"
+    );
+    assert!(waits.contains("waits on: design hand-off"), "{waits}");
+    assert_eq!(spawned(&c, "design"), 1, "{waits}");
+    assert!(
+        kinds(&c, "respawn").is_empty() && kinds(&c, "needs-human").is_empty(),
+        "{waits}"
+    );
+}

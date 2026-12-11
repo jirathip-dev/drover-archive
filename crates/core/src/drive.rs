@@ -11,6 +11,7 @@ use std::path::Path;
 
 mod ci_red;
 mod deadline;
+pub(crate) mod design;
 mod fix;
 pub(crate) mod job;
 pub use deadline::{Late, PAST_DEADLINE};
@@ -1112,37 +1113,6 @@ fn turn_prompt(what: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-fn design_handoffs<'a>(
-    ctx: &Ctx,
-    cfg: &Config,
-    r: &dyn Runner,
-    out: &mut dyn Write,
-    agents: &[Session],
-    states: impl Iterator<Item = &'a IssueState>,
-) -> Result<BTreeMap<u64, String>> {
-    let mut unread = BTreeMap::new();
-    for s in states.filter(|s| matches!(s.state.as_str(), "design" | "design-review")) {
-        if let Some(why) = crate::design::handoff(ctx, cfg, r, out, agents, s)? {
-            writeln!(
-                out,
-                "{} #{} design-review: worktree unread, held: {why}",
-                s.fleet, s.issue
-            )?;
-            unread.insert(s.issue, why);
-        }
-    }
-    Ok(unread)
-}
-
-fn hold_unread(waits: &mut [(IssueState, Waiting)], unread: &BTreeMap<u64, String>) {
-    for (_, w) in waits.iter_mut().filter(|(s, _)| s.state == "design") {
-        if let Some(why) = unread.get(&w.issue) {
-            (w.who, w.next_cmd, w.promise) = ("none", None, None);
-            w.what = format!("design round unread, no respawn this pass: {why}");
-        }
-    }
-}
-
 fn pass(
     ctx: &Ctx,
     cfg: &Config,
@@ -1200,11 +1170,9 @@ fn pass(
         };
         let d = json!({"agent": lane, "on": on, "respawn": !live});
         let e = Event::new(ctx.now, fleet, Some(s.issue), "released", d);
-        if woke {
-            emit(&ctx.state, cfg, e)?;
-        }
+        woke.then(|| emit(&ctx.state, cfg, e)).transpose()?;
     }
-    let unread = design_handoffs(ctx, cfg, r, out, &agents, st.values().filter(|s| s.fleet == fleet))?;
+    let unread = design::handoffs(ctx, cfg, r, out, &agents, st.values().filter(|s| s.fleet == fleet))?;
     crate::stall::refused(ctx, cfg, r, out, &working(&ctx.state)?, fleet)?;
     crate::respawn::pass(ctx, cfg, r, fleet)?;
     silent(ctx, cfg, r, out, &agents, fleet)?;

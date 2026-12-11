@@ -210,48 +210,43 @@ pub fn handoff(
     let handed = ev
         .iter()
         .any(|e| e.is("design-review", f, n) && e.str("sha") == Some(head));
-    if head.is_empty() || handed || !turned.contains(&head) || crate::spawn::dirty(r, Path::new(wt)).is_some() {
+    let git = |a: &[&str]| ok(r, "git", &[&["-C", wt], a].concat()).map(|o| o.trim().to_string());
+    let resumed = (!turned.contains(&head))
+        .then(|| moved_at(&git, n, head, &turned))
+        .flatten();
+    let at = resumed.as_ref().map_or(head, |(p, _)| p.as_str());
+    let ours = resumed.as_ref().map(|_| head);
+    if head.is_empty() || handed || !turned.contains(&at) || crate::spawn::dirty_past(r, Path::new(wt), ours).is_some()
+    {
         return Ok(None);
     }
-    let pre = pre(&ev, f, n, role).unwrap_or(head);
-    let rc = (role != "architect").then(|| {
-        let spec = crate::gh::cached_spec(ctx, f, n).unwrap_or_default();
-        Recipe::at(r, wt, head, spec.at("body").as_str().unwrap_or_default())
-    });
-    let dirs = rc
-        .as_ref()
-        .map_or_else(|| vec!["docs/architecture".to_string()], |rc| rc.folders.clone());
-    let (range, int) = (
-        format!("{pre}..{head}"),
-        format!("^origin/{}", cfg.fleet(f)?.integration),
-    );
-    let mut args = vec!["-C", wt, "log", "--format=", "--name-only", &range, &int, "--"];
-    args.extend(dirs.iter().map(String::as_str));
-    let log = match ok(r, "git", &args) {
-        Ok(l) => l,
-        Err(e) => return Ok(Some(format!("{e:#}"))),
+    let st = match stage_files(ctx, cfg, r, &ev, (f, n, role), wt, (at, head))? {
+        Ok(st) => st,
+        Err(e) => return Ok(Some(e)),
     };
-    let mut names: Vec<&str> = vec![];
-    for l in log.lines().filter(|l| !l.is_empty()) {
-        if !names.contains(&l) {
-            names.push(l);
-        }
-    }
-    let Some(&first) = names.first() else {
+    let Some(first) = st.names.first() else {
         return Ok(None);
     };
+    let (rc, dirs, pre, names) = (st.rc, st.dirs, st.pre, &st.names);
     let dir = folder(first, &dirs);
     let adr = (role == "architect").then(|| dir.clone());
     let ui = match rc.filter(|rc| rc.blocks) {
         None => None,
-        Some(_) => match crate::guard::run(ctx, cfg, r, (f, n), (&ev, sp), head)? {
+        Some(_) => match crate::guard::run(ctx, cfg, r, (f, n), (&ev, sp), at)? {
             Ok(u) => Some(u),
             Err((count, lines)) => return back(ctx, r, out, (f, n), sp, (count, &lines)).map(|()| None),
         },
     };
     let fc = cfg.fleet(f)?;
     let branch = sp.str("branch").unwrap_or_default();
-    let moved = publish(r, wt, (n, branch, fc), head, (&dir, role))?;
+    let moved = match resumed {
+        Some((_, ref sha)) => {
+            git(&["push", "-q", "origin", &format!("HEAD:refs/heads/{branch}")])?;
+            let (folder, sha, head) = (renders_folder(n, &dir), sha.clone(), head.to_string());
+            Some(Moved { folder, sha, head })
+        }
+        None => publish(r, wt, (n, branch, fc), head, (&dir, role))?,
+    };
     let prior = ev
         .iter()
         .rev()
@@ -316,6 +311,49 @@ pub fn handoff(
     Ok(None)
 }
 
+struct Stage {
+    rc: Option<Recipe>,
+    dirs: Vec<String>,
+    pre: String,
+    names: Vec<String>,
+}
+
+fn stage_files(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    ev: &[Event],
+    (f, n, role): (&str, u64, &str),
+    wt: &str,
+    (at, head): (&str, &str),
+) -> Result<std::result::Result<Stage, String>> {
+    let pre = pre(ev, f, n, role).unwrap_or(at).to_string();
+    let rc = (role != "architect").then(|| {
+        let spec = crate::gh::cached_spec(ctx, f, n).unwrap_or_default();
+        Recipe::at(r, wt, at, spec.at("body").as_str().unwrap_or_default())
+    });
+    let dirs = rc
+        .as_ref()
+        .map_or_else(|| vec!["docs/architecture".to_string()], |rc| rc.folders.clone());
+    let (range, int) = (
+        format!("{pre}..{head}"),
+        format!("^origin/{}", cfg.fleet(f)?.integration),
+    );
+    let mut args = vec!["-C", wt, "log", "--format=", "--name-only", &range, &int, "--"];
+    args.extend(dirs.iter().map(String::as_str));
+    let log = match ok(r, "git", &args) {
+        Ok(l) => l,
+        Err(e) => return Ok(Err(format!("{e:#}"))),
+    };
+    let mut names: Vec<String> = vec![];
+    for l in log.lines().filter(|l| !l.is_empty()) {
+        if !names.iter().any(|x| x == l) {
+            names.push(l.to_string());
+        }
+    }
+    Ok(Ok(Stage { rc, dirs, pre, names }))
+}
+
 struct Moved {
     folder: String,
     sha: String,
@@ -377,7 +415,7 @@ fn publish(
     if entries.is_empty() {
         return Ok(None);
     }
-    let folder = format!("{n}-{}", dir.rsplit('/').next().unwrap_or(dir));
+    let folder = renders_folder(n, dir);
     let rel = |p: &str| p.strip_prefix(dir).unwrap_or(p).trim_start_matches('/').to_string();
     let infos: Vec<String> = (entries.iter())
         .map(|(mode, blob, p)| format!("{mode},{blob},{folder}/{}", rel(p)))
@@ -392,7 +430,7 @@ fn publish(
     let own = text.split("## Renders\n").next().unwrap_or_default().trim_end();
     std::fs::write(&path, format!("{own}\n\n## Renders\n\n{}\n", link.text()).trim_start())?;
     git(&["add", "--", &readme])?;
-    let msg = format!("design: #{n}'s renders moved to `{BRANCH}` at {sha:.7}");
+    let msg = format!("{}{sha:.7}", moved_subject(n));
     git(&["commit", "-q", "-m", &msg])?;
     git(&["push", "-q", "origin", &format!("HEAD:refs/heads/{branch}")])?;
     let head = git(&["rev-parse", "HEAD"])?;
@@ -400,6 +438,72 @@ fn publish(
 }
 
 type Git<'a> = dyn Fn(&[&str]) -> Result<String> + 'a;
+
+fn renders_folder(n: u64, dir: &str) -> String {
+    format!("{n}-{}", dir.rsplit('/').next().unwrap_or(dir))
+}
+
+fn moved_subject(n: u64) -> String {
+    format!("design: #{n}'s renders moved to `{BRANCH}` at ")
+}
+
+fn moved_at(git: &Git, n: u64, head: &str, turned: &[&str]) -> Option<(String, String)> {
+    let said = git(&["log", "-1", "--format=%P %s", head]).ok()?;
+    let (parent, subject) = said.split_once(' ')?;
+    let short = subject.strip_prefix(&moved_subject(n))?;
+    let sha = git(&["rev-parse", "--verify", "-q", &format!("{short}^{{commit}}")]).ok()?;
+    turned.contains(&parent).then(|| (parent.to_string(), sha))
+}
+
+/// The pushed `turn done` of `s`'s design or architect lane that no `design-review` handed off yet: drive's hand-off is due, never a respawn.
+pub fn pending<'a>(ev: &'a [Event], s: &IssueState) -> Option<&'a Event> {
+    let sp = s
+        .lane
+        .as_deref()
+        .filter(|_| s.state == "design")
+        .and_then(|l| last_spawn(ev, l))?;
+    let (f, n) = (s.fleet.as_str(), s.issue);
+    let t = ev
+        .iter()
+        .rfind(|e| e.is("turn-end", f, n) && e.seq > sp.seq && e.str("role") == sp.str("role"))?;
+    let handed = ev.iter().any(|e| e.is("design-review", f, n) && e.seq > t.seq);
+    let pushed = t.data.get("pushed") == Some(&Value::Bool(true));
+    (t.str("state") == Some("done") && pushed && !handed).then_some(t)
+}
+
+/// A design or architect lane's pushed `turn done` that drive hands off: no agent waits on it.
+pub const HANDOFF: &str = "design hand-off";
+
+/// A `drover waiting` row of `s` from its who, what, since and next command.
+pub type Row<'a> = dyn Fn(&'static str, &str, u64, Option<String>) -> crate::waiting::Waiting + 'a;
+
+/// A `drover <verb> <fleet> <issue><tail>` next command of a row.
+pub type Cmd<'a> = dyn Fn(&str, &str) -> Option<String> + 'a;
+
+/// A row builder and its next command, as `drover waiting` passes them.
+pub type Rows<'a> = (&'a Row<'a>, &'a Cmd<'a>);
+
+/// The design-stage row of `s` while drive hands off its pending `turn done`: no agent and no spawn.
+pub fn stage(all: &[Event], s: &IssueState, w: &Row) -> Option<crate::waiting::Waiting> {
+    let sha = pending(all, s)?.str("sha").unwrap_or_default();
+    Some(w("drive", &format!("{HANDOFF} of {sha:.7}"), s.last_ts, None))
+}
+
+/// Whether `head`, `role`'s `turn done` head, is its branch's head on origin as its worktree last pushed it and carries its stage's files: a finished turn drive hands off.
+pub fn pushed(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (f, n): (&str, u64), role: &str, head: &str) -> Result<bool> {
+    let ev = working(&ctx.state)?;
+    let sp = ev.iter().rfind(|e| e.is("spawn", f, n) && e.str("role") == Some(role));
+    let (Some(wt), Some(b)) = (sp.and_then(|e| e.str("worktree")), sp.and_then(|e| e.str("branch"))) else {
+        return Ok(false);
+    };
+    let tracked = format!("refs/remotes/origin/{b}");
+    let at = ok(r, "git", &["-C", wt, "rev-parse", "--verify", "-q", &tracked]);
+    if !at.is_ok_and(|a| a.trim() == head) {
+        return Ok(false);
+    }
+    let st = stage_files(ctx, cfg, r, &ev, (f, n, role), wt, (head, head))?;
+    Ok(st.is_ok_and(|st| !st.names.is_empty()))
+}
 
 fn renders_at(git: &Git, head: &str, dir: &str, readme: &str, role: &str) -> Result<Vec<(String, String, String)>> {
     let listed = git(&["ls-tree", "-r", head, "--", &format!("{dir}/")])?;
@@ -676,8 +780,8 @@ pub(crate) fn held_row(log: &crate::waiting::Log, s: &IssueState) -> Option<crat
 }
 
 impl IssueState {
-    /// In its design or architect stage, not yet approved.
+    /// In its design or architect stage, not yet approved, with no pushed `turn done` waiting on drive's hand-off.
     pub fn staged(&self, all: &[Event]) -> bool {
-        self.state == "design" && impl_held(all, self).is_none()
+        self.state == "design" && impl_held(all, self).is_none() && pending(all, self).is_none()
     }
 }

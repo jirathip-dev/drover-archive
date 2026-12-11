@@ -1976,14 +1976,13 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                         bail!("`drover turn` is a lane's own verb: DROVER_LANE names no <fleet>:<issue>:<role>");
                     };
                     let done = state == "done";
-                    let (head, build) = crate::done::head(ctx, &cfg, r, (f, n, role), done)?;
+                    let (head, build, pushed) = crate::done::head(ctx, &cfg, r, (f, n, role), done)?;
                     if build {
                         crate::pipelines::trigger::done(ctx, &cfg, r, out, (f, n), head.as_deref())?;
                     }
+                    let mut d = json!({"state": state, "why": why, "role": role, "sha": head, "pushed": pushed});
                     let ui = (done && build).then(|| crate::guard::turn(ctx, &cfg, r, out, (f, n), role));
-                    let ui = ui.transpose()?.flatten();
-                    let mut d = json!({"state": state, "why": why, "role": role, "sha": head});
-                    if let Some(u) = ui {
+                    if let Some(u) = ui.transpose()?.flatten() {
                         d.put("ui_check", u);
                     }
                     if let Some(on) = on.filter(|_| state == "waiting") {

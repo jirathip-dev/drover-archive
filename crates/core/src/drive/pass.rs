@@ -51,7 +51,7 @@ pub(super) fn table(
         &std::collections::BTreeMap<u64, String>,
     ),
 ) -> Result<()> {
-    super::hold_unread(waits, unread);
+    super::design::hold(waits, unread);
     super::table::clear();
     let Some(f) = cfg.fleet(fleet).ok().filter(|f| f.engine == crate::config::Engine::On) else {
         return Ok(());

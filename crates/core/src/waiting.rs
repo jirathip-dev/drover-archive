@@ -837,8 +837,7 @@ fn waits(
         "impl" | "fix" if failed_start(events, s) => w("owner", "failed start (no event back)", s.last_ts, None),
         "impl" | "fix" => w("none", "idle without pushing (check the pane)", s.last_ts, None),
         "design" => {
-            let (who, what, tail) = design_stage(log.all, s, p.start());
-            w(who, &what, s.last_ts, cmd("spawn", &tail))
+            crate::design::stage(log.all, s, &w).unwrap_or_else(|| design_stage(log.all, s, p.start(), (&w, &cmd)))
         }
         "needs-human" => {
             let what = format!("needs-human: your card's [{}]", s.card());
@@ -848,11 +847,11 @@ fn waits(
     }
 }
 
-fn design_stage(all: &[Event], s: &IssueState, start: &str) -> (&'static str, String, String) {
+fn design_stage(all: &[Event], s: &IssueState, start: &str, (w, cmd): crate::design::Rows) -> Waiting {
     if s.lane.as_deref().unwrap_or_default().is_empty() {
         let role = crate::queue::wants_design(all, &s.fleet, s.issue).unwrap_or(start);
         let what = format!("design stage with no lane and no open ask: spawn {role}");
-        return ("owner", what, format!(" {role}"));
+        return w("owner", &what, s.last_ts, cmd("spawn", &format!(" {role}")));
     }
     let role = if s.lanes.get("architect") == s.lane.as_ref() {
         "architect"
@@ -860,7 +859,7 @@ fn design_stage(all: &[Event], s: &IssueState, start: &str) -> (&'static str, St
         "design"
     };
     let what = format!("{role} lane idle without a pushed {role} (check the pane)");
-    ("none", what, format!(" {role} --supersede"))
+    w("none", &what, s.last_ts, cmd("spawn", &format!(" {role} --supersede")))
 }
 
 pub fn scan(
