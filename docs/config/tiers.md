@@ -58,3 +58,11 @@ sweep_hours = 0       # disable local daily sweeps globally
 [fleet.web.job.cleanup]
 every = "off"         # no sweep for this fleet
 ```
+
+## Three-tier CI split (PR, cloud nightly, promotion)
+
+Heavy fleets split verification and delivery into three tiers so the main host stays fast for PR checks and agent lanes:
+
+1. **PR checks (main host, minutes).** `.gatekeeper/gates/` PR gates stay within `core/pr-speed` budgets: formatting, lint, types, architecture/law proofs, diff-scoped unit tests (`[select]` / `[scope]`), and at most one smoke browser test.
+2. **Cloud nightly (GitLab SaaS / Azure DevOps, off-hours).** Heavy gates marked `when = "nightly"` (full test matrices, `llvm-cov` coverage, soak/sim, perf benchmarks, multi-browser UI audits) run on scheduled cloud runners against the integration branch (`staging`) with `local_nightly = false` on `[fleet.<n>]`. Failures feed back via one deduplicated standing issue per fleet (with suspect PRs since the last green nightly, auto-closed on green), Desk triage on first red / infra flake, and the `sweep_red_max` ratchet only once a green baseline exists.
+3. **Promotion and release (`.drover/pipelines/`).** Packaging, signing, publishing, and deploy pipelines live strictly in `.drover/pipelines/`, never inside code-verification gates. Production promotions (`staging` -> `main`) should gate on the latest cloud nightly being green (for example a `promotion.toml` `nightly-green` step) rather than fast-forwarding a red `staging` branch blindly.
