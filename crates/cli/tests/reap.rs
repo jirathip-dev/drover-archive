@@ -556,6 +556,32 @@ fn a_lane_that_ends_takes_the_browsers_naming_its_scratch_folder_with_it() {
 }
 
 #[test]
+fn leftovers_never_probe_open_spawns_for_a_worktree_nothing_runs_in() {
+    let d = tmpdir("reap-idle-wt");
+    let c = ctx(&d, CONFIG);
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    let wt = c.worktrees.join("sendmeter").join("issue-12");
+    std::fs::create_dir_all(&wt).unwrap();
+    let wt = wt.to_string_lossy().into_owned();
+    let ev = |kind: &str, d| append(&c.state, &Event::new(10, "sendmeter", Some(12), kind, d)).unwrap();
+    ev(
+        "spawn",
+        json!({"role": "impl", "agent": "impl-12", "worktree": wt, "pane": "impl-12", "runtime": "shed"}),
+    );
+    ev("extend-requeued", json!({}));
+    ev(
+        "intent",
+        json!({"role": "impl", "agent": "impl-12", "worktree": wt, "action_id": "sendmeter#12:spawn@impl@777", "step": "spawn", "pid": 777, "host": drover::db::host()}),
+    );
+    let r = Fake::default()
+        .reply("lsof", "p101\ncnode\nfcwd\nn/elsewhere\n")
+        .reply("kill", "");
+    let found = drover::check::leftovers(&c, &cfg, &r, &[], true).unwrap();
+    assert!(found.is_empty(), "{found:?}");
+    assert!(!r.called("kill"), "{:?}", r.calls.borrow());
+}
+
+#[test]
 fn leftovers_spare_a_worktree_an_open_spawn_is_checking_out() {
     let d = tmpdir("reap-spawning");
     let c = ctx(&d, CONFIG);

@@ -1155,11 +1155,11 @@ pub fn leftovers(
             .get(&(e.fleet.clone(), n))
             .and_then(IssueState::active_lane)
             .is_some_and(|l| Some(l.1) == agent);
-        if !seen.insert(wt) || active || spawning(r, &events, wt) {
+        let here = host::inside(&ps, Path::new(wt));
+        if !seen.insert(wt) || active || here.is_empty() || spawning(r, &events, wt) {
             continue;
         }
-        let here = host::inside(&ps, Path::new(wt));
-        if here.is_empty() || agents.iter().any(|a| a.in_dir(agent.unwrap_or("\0"), Path::new(wt))) {
+        if agents.iter().any(|a| a.in_dir(agent.unwrap_or("\0"), Path::new(wt))) {
             continue;
         }
         if yes {
