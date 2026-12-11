@@ -52,6 +52,10 @@ struct File {
     branch: Option<Branches>,
     coalesce: Option<Coalesce>,
     #[serde(default)]
+    paths: Vec<String>,
+    #[serde(default)]
+    paths_ignore: Vec<String>,
+    #[serde(default)]
     step: Vec<StepFile>,
 }
 
@@ -82,6 +86,31 @@ struct StepFile {
     fast: bool,
     reuse: Option<bool>,
     on: Option<Platform>,
+    #[serde(default)]
+    paths: Vec<String>,
+    #[serde(default)]
+    paths_ignore: Vec<String>,
+}
+
+/// Which files concern a pipeline or step: those `paths` match (empty: any) and no `paths_ignore` glob does.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Paths {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths_ignore: Vec<String>,
+}
+
+impl Paths {
+    /// No filter: every file concerns it.
+    pub fn is_empty(&self) -> bool {
+        self.paths.is_empty() && self.paths_ignore.is_empty()
+    }
+    /// File `path` concerns it.
+    pub fn wants(&self, path: &str) -> bool {
+        let hit = |g: &String| crate::config::glob(g.as_bytes(), path.as_bytes());
+        (self.paths.is_empty() || self.paths.iter().any(hit)) && !self.paths_ignore.iter().any(hit)
+    }
 }
 
 fn yes() -> bool {
@@ -123,6 +152,9 @@ pub struct Step {
     /// The tags tried after `on`'s, in order, when it has no free machine or cannot meet the tree's needs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub then_on: Vec<Platform>,
+    /// Its `paths` filter: none of a trigger's changed files concerns it, it is skipped; its result is keyed by the files it concerns.
+    #[serde(flatten)]
+    pub filter: Paths,
 }
 
 /// Which tier a part is in: the fast one a review waits for, the PR one CI runs, or the daily sweep of the integration head.
@@ -167,6 +199,8 @@ pub struct Spec {
     pub file: Option<String>,
     /// None: every head runs.
     pub coalesce: Option<Coalesce>,
+    /// A head, merge or tag none of whose changed files it concerns runs nothing (`skipped (paths)`).
+    pub filter: Paths,
 }
 
 impl Spec {
@@ -355,7 +389,36 @@ fn step(
         scoped: false,
         on,
         then_on,
+        filter: paths(s.paths, s.paths_ignore, text, bad)?,
     })
+}
+
+fn bad_glob(g: &str) -> Option<&'static str> {
+    if g.trim().is_empty() {
+        return Some("is empty");
+    }
+    if g.starts_with('/') || g.starts_with("./") || g.split('/').any(|s| s == "..") {
+        return Some("is not relative to the repo's root");
+    }
+    g.contains(['[', ']', '{', '}', '\\', '!'])
+        .then_some("uses a pattern only `*`, `**` and `?` stand for")
+}
+
+fn paths(
+    paths: Vec<String>,
+    paths_ignore: Vec<String>,
+    text: &str,
+    bad: &impl Fn(usize, String) -> Invalid,
+) -> Result<Paths, Invalid> {
+    for g in paths.iter().chain(&paths_ignore) {
+        if let Some(why) = bad_glob(g) {
+            return Err(bad(
+                line_of(text, &format!("\"{g}\""), 0),
+                format!("path glob {g:?} {why}"),
+            ));
+        }
+    }
+    Ok(Paths { paths, paths_ignore })
 }
 
 /// A tag list as a step's `on` and `then_on`.
@@ -387,6 +450,13 @@ pub fn parse(name: &str, path: &str, text: &str, f: &Fleet) -> Result<Spec, Inva
     }
     let every = every(&file, text, &bad)?;
     let branch = branches(file.branch, &file.on, text, &bad)?;
+    let filter = paths(file.paths, file.paths_ignore, text, &bad)?;
+    if name == CHECK && !filter.is_empty() {
+        return Err(bad(
+            line_of(text, "paths", 0),
+            "`check` is a PR's CI and runs at every head: put `paths` on its steps".into(),
+        ));
+    }
     if file.step.is_empty() {
         return Err(bad(1, "no [[step]]".into()));
     }
@@ -414,6 +484,7 @@ pub fn parse(name: &str, path: &str, text: &str, f: &Fleet) -> Result<Spec, Inva
         steps,
         file: Some(path.into()),
         coalesce: file.coalesce,
+        filter,
     })
 }
 

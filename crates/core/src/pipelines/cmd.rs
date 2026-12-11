@@ -133,6 +133,12 @@ fn line(run: &Run) -> String {
     } else {
         format!(" {}", run.at_ref)
     };
+    if run.state == "skipped" {
+        return format!(
+            "run {} {} {} at {:.7}{at} skipped ({})",
+            run.id, run.pipeline, run.trigger, run.sha, run.why
+        );
+    }
     format!(
         "run {} {} {} at {:.7}{at} {}{why}",
         run.id, run.pipeline, run.trigger, run.sha, run.state
@@ -151,10 +157,14 @@ fn ls_line(p: &Value) -> String {
     let last = if last.is_null() {
         "never run".to_string()
     } else {
+        let state = last.at("state").as_str().unwrap_or_default();
+        let why = match last.at("why").as_str() {
+            Some(w) if state == "skipped" => format!(" ({w})"),
+            _ => String::new(),
+        };
         format!(
-            "last run {} {} at {:.7}",
+            "last run {} {state}{why} at {:.7}",
             last.at("run"),
-            last.at("state").as_str().unwrap_or_default(),
             last.at("sha").as_str().unwrap_or_default()
         )
     };
@@ -185,7 +195,7 @@ fn ls(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str,
         rows.push(json!({"pipeline": s.name, "on": on, "every": s.every, "branch": branch,
             "steps": s.steps.iter().map(|x| x.name.clone()).collect::<Vec<_>>(),
             "file": s.file.clone().unwrap_or_else(|| "built-in".into()),
-            "last": last.as_ref().map(|l| json!({"run": l.id, "state": l.state, "sha": l.sha}))}));
+            "last": last.as_ref().map(|l| json!({"run": l.id, "state": l.state, "sha": l.sha, "why": l.why}))}));
     }
     let hosts = f
         .check_on

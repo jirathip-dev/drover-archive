@@ -321,7 +321,8 @@ fn parts(
     let all = run.ord == super::plan::Order::All.word();
     let set = all || run.ord == super::plan::Order::Set.word();
     let base = base_tree(r, home, run);
-    if !set && reuse_chain(ctx, cfg, run, steps)? {
+    let blobs = super::filter::blobs(r, home, run, steps);
+    if !set && reuse_chain(ctx, cfg, run, steps, blobs.as_deref())? {
         return Ok(End::Done);
     }
     let (red, whys) = failed(steps);
@@ -329,12 +330,23 @@ fn parts(
         skip(ctx, run, steps, 0, &format!("red: {gate}"))?;
         return Ok(End::Stopped(idx, "failure", reds(&whys)));
     }
+    let changed = Some(run.base.as_str())
+        .filter(|b| !b.is_empty() && super::reuses(&run.trigger))
+        .and_then(|b| super::filter::changed(r, home, b, &run.sha));
     for s in steps.iter().filter(|s| s.state == "queued") {
-        if set {
-            if let Some(row) = super::row(ctx, cfg, (run, &base), &s.spec)? {
+        let tree = super::filter::tree(run, &s.spec, blobs.as_deref());
+        if set || !s.spec.filter.is_empty() {
+            if let Some(row) = super::row(ctx, cfg, (run, &base, &tree), &s.spec)? {
                 super::reuse(ctx, run, s, &row)?;
                 continue;
             }
+        }
+        if changed
+            .as_deref()
+            .is_some_and(|c| super::filter::misses(&s.spec.filter, c))
+        {
+            skip(ctx, run, std::slice::from_ref(s), s.idx, "paths")?;
+            continue;
         }
         if let Some(end) = no_secrets(ctx, r, f, home, (run, s))? {
             return Ok(end);
@@ -348,7 +360,7 @@ fn parts(
                 None => continue,
             }
         };
-        match step(ctx, cfg, r, out, f, (run, s, &mut *seen), (co, name, &base))? {
+        match step(ctx, cfg, r, out, f, (run, s, &mut *seen), (co, name, (&base, &tree)))? {
             None => {}
             Some(End::Stopped(_, "failure", _)) if all => {}
             Some(End::Stopped(i, "failure", why)) if set => {
@@ -425,13 +437,20 @@ fn reds(whys: &[(String, String)]) -> String {
     format!("failed: {}", all.join(", "))
 }
 
-fn reuse_chain(ctx: &Ctx, cfg: &Config, run: &Run, steps: &[StepRun]) -> Result<bool> {
+fn reuse_chain(
+    ctx: &Ctx,
+    cfg: &Config,
+    run: &Run,
+    steps: &[StepRun],
+    blobs: Option<&[(String, String)]>,
+) -> Result<bool> {
     if steps.is_empty() || steps.iter().any(|s| s.state != "queued") {
         return Ok(false);
     }
     let mut rows = vec![];
     for s in steps {
-        match super::row(ctx, cfg, (run, ""), &s.spec)? {
+        let tree = super::filter::tree(run, &s.spec, blobs);
+        match super::row(ctx, cfg, (run, "", &tree), &s.spec)? {
             Some(row) => rows.push(row),
             None => return Ok(false),
         }
@@ -449,7 +468,7 @@ fn step(
     out: &mut dyn Write,
     f: &Fleet,
     (run, s, seen): (&Run, &StepRun, &mut Vec<Seen>),
-    (co, name, base): (&Checkout, String, &str),
+    (co, name, (base, tree)): (&Checkout, String, (&str, &str)),
 ) -> Result<Option<End>> {
     if !runs::step(ctx, run, s.idx, "running", None)? {
         return Ok(Some(End::Stopped(s.idx, "error", "its run was replaced".into())));
@@ -475,7 +494,7 @@ fn step(
             }
             let green = ran.code() == 0;
             if green {
-                record(ctx, (run, s), base, &ran)?;
+                record(ctx, (run, s), (base, tree), &ran)?;
             }
             let state = if green { "success" } else { "failure" };
             (state, ran.why().to_string(), Some(ran.code()))
@@ -607,14 +626,14 @@ fn decide(
     Ok(outcome)
 }
 
-fn record(ctx: &Ctx, (run, s): (&Run, &StepRun), base: &str, ran: &Ran) -> Result<()> {
+fn record(ctx: &Ctx, (run, s): (&Run, &StepRun), (base, tree): (&str, &str), ran: &Ran) -> Result<()> {
     if !s.spec.reusable() || matches!(ran.at(), Where::Fallback { .. }) {
         return Ok(());
     }
     let part = s.spec.part();
     let key = super::results::Key {
         fleet: &run.fleet,
-        tree: &run.tree,
+        tree,
         base: if s.spec.scoped { base } else { "" },
         part: &part,
         platform: match ran.at() {

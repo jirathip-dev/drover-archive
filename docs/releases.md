@@ -132,6 +132,35 @@ reused)`) and each part that is not green; #2457: the rollup marks each fast par
 review starts once those are green while the full tier still runs; `drover forge rerun` runs the parts with no row, `--all` forgets the tree's
 rows first. A part sent through runners is a row for its tag's platform; one the main host ran in its stead never is.
 
+#2685: a pipeline file and each of its steps may say `paths = ["glob", …]` and `paths_ignore = ["glob", …]` (`**`
+any path, `*` anything but `/`, `?` one char; relative to the repo's root). A file concerns them when a `paths` glob
+matches it (no `paths`: any file) and no `paths_ignore` glob does. The changed files are counted from a head's merge
+base with the integration branch, or from the pipeline's last run that ran on a merge's or tag's line (else the
+branch's head before the merge). A head, merge or tag none of whose changed files concerns the pipeline records a run
+`skipped (paths)` (`pipeline runs`, `pipeline ls`): no step runs and no alert fires. A step none of whose changed files
+concerns it is `skipped (paths)`, its log says so, and the run's state comes from its other steps. A step with a
+filter is a result row keyed by its inputs (the sha256 of the files it concerns at the run's sha, with its command),
+not the whole tree: a green row for the same inputs reuses it even inside a chain, and `pipeline stats` counts it as
+reused. A `schedule` or `card` run ignores every filter and runs in full. A bad glob is `pipeline-invalid`, and the
+`check` file takes `paths` only on its steps (it is a PR's CI). For example, Rust and web legs that skip each other's
+merges:
+
+```toml
+on = ["merge"]
+paths = ["crates/**", "web/**", "Cargo.*"]
+paths_ignore = ["**/*.md"]
+
+[[step]]
+name = "clippy"
+run = "cargo clippy --workspace"
+paths = ["crates/**", "Cargo.*"]
+
+[[step]]
+name = "web"
+run = "pnpm -C web test"
+paths = ["web/**"]
+```
+
 #2507: a gate part the main host runs passes gatekeeper `--results <state dir>/checks/results/<fleet>`, so CI keeps
 its own gate records and never takes the answers a lane's `check --gate` left in the host's; a lane's line names no
 folder, and a part sent through runners keeps that machine's default.

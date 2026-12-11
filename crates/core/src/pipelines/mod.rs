@@ -3,6 +3,7 @@ pub mod alerts;
 pub mod cache;
 pub mod checkout;
 pub mod cmd;
+pub mod filter;
 pub mod kept;
 pub mod place;
 pub mod plan;
@@ -153,8 +154,13 @@ pub fn reuses(trigger: &str) -> bool {
     !matches!(trigger, "schedule" | "card")
 }
 
-/// The result row that answers `part` of `run` (merge base `base`'s tree for a scoped part), if one may.
-pub fn row(ctx: &Ctx, cfg: &Config, (run, base): (&Run, &str), part: &plan::Part) -> Result<Option<results::Row>> {
+/// The result row that answers `part` of `run` at key tree `tree` (merge base `base`'s tree for a scoped part), if one may.
+pub fn row(
+    ctx: &Ctx,
+    cfg: &Config,
+    (run, base, tree): (&Run, &str, &str),
+    part: &plan::Part,
+) -> Result<Option<results::Row>> {
     if !part.reusable() || !reuses(&run.trigger) {
         return Ok(None);
     }
@@ -166,7 +172,7 @@ pub fn row(ctx: &Ctx, cfg: &Config, (run, base): (&Run, &str), part: &plan::Part
     for platform in tags {
         let key = results::Key {
             fleet: &run.fleet,
-            tree: &run.tree,
+            tree,
             base: if part.scoped { base } else { "" },
             part: &id,
             platform,
@@ -212,7 +218,7 @@ pub fn want(ctx: &Ctx, cfg: &Config, w: &Want) -> Result<Wanted> {
     }
     let mut rows = vec![];
     for p in &w.plan.parts {
-        match row(ctx, cfg, (&run, ""), p)? {
+        match row(ctx, cfg, (&run, "", &run.tree), p)? {
             Some(r) => rows.push(r),
             None => return Ok(Wanted::Queued { run: id }),
         }
@@ -244,6 +250,7 @@ pub(crate) fn give_parts(ctx: &Ctx, run: &Run, w: &Want) -> Result<bool> {
         steps: w.plan.parts.clone(),
         file: None,
         coalesce: w.plan.coalesce,
+        filter: spec::Paths::default(),
     };
     runs::resolve(ctx, (run.id, &spec.id(), w.plan.order.word()), &steps)
 }

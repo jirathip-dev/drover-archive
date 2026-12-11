@@ -21,7 +21,7 @@ fn queue_on(
     (r, home): (&dyn Runner, Option<&Path>),
     (fleet, loaded): (&str, &Loaded),
     on: On,
-    (sha, at_ref): (&str, &str),
+    (sha, at_ref, prev): (&str, &str, Option<&str>),
 ) -> Result<Vec<Queued>> {
     let mut names: Vec<&str> = loaded
         .specs
@@ -35,7 +35,17 @@ fn queue_on(
     }
     let tree = home.map(|h| super::tree(r, h, sha)).unwrap_or_default();
     let mut queued = vec![];
+    let f = cfg.fleet(fleet)?;
     for p in names {
+        let (base, miss) = by_paths(ctx, (r, home), f, loaded.specs.get(p), (on, sha, at_ref, prev))?;
+        if miss {
+            let ord = loaded.specs.get(p).map_or(Order::Chain, |s| Plan::of(s).order);
+            if let runs::Queued::New(id) = runs::queue(ctx, fleet, p, (on.word(), sha, at_ref), (&tree, ord.word()))? {
+                runs::end(ctx, id, "skipped", "paths")?;
+                queued.push(Queued(p.to_string(), id, Got::Skipped));
+            }
+            continue;
+        }
         let plan = loaded.specs.get(p).map_or_else(
             || Plan {
                 name: p.to_string(),
@@ -55,15 +65,34 @@ fn queue_on(
         };
         let fresh = match super::want(ctx, cfg, &w)? {
             Wanted::Joined { .. } => continue,
-            Wanted::Queued { run } => Queued(p.to_string(), run, None),
-            Wanted::Green { run, reused } => Queued(p.to_string(), run, Some(reused)),
+            Wanted::Queued { run } => Queued(p.to_string(), run, Got::Queued),
+            Wanted::Green { run, reused } => Queued(p.to_string(), run, Got::Green(reused)),
         };
+        if let (Some(b), Got::Queued) = (&base, &fresh.2) {
+            runs::set_base(ctx, fresh.1, b)?;
+        }
         if let Some(c) = plan.coalesce {
             supersede(ctx, (r, home), fresh.1, c)?;
         }
         queued.push(fresh);
     }
     Ok(queued)
+}
+
+fn by_paths(
+    ctx: &Ctx,
+    (r, home): (&dyn Runner, Option<&Path>),
+    f: &Fleet,
+    spec: Option<&spec::Spec>,
+    (on, sha, at_ref, prev): (On, &str, &str, Option<&str>),
+) -> Result<(Option<String>, bool)> {
+    let (Some(s), Some(h)) = (spec, home) else {
+        return Ok((None, false));
+    };
+    let base = super::filter::base(ctx, (r, h), f, s, (on, sha, at_ref, prev))?;
+    let changed = base.as_deref().and_then(|b| super::filter::changed(r, h, b, sha));
+    let miss = changed.is_some_and(|c| super::filter::misses(&s.filter, &c));
+    Ok((base, miss))
 }
 
 fn supersede(ctx: &Ctx, (r, home): (&dyn Runner, Option<&Path>), by: u64, c: Coalesce) -> Result<()> {
@@ -87,7 +116,13 @@ fn supersede(ctx: &Ctx, (r, home): (&dyn Runner, Option<&Path>), by: u64, c: Coa
     Ok(())
 }
 
-struct Queued(String, u64, Option<usize>);
+enum Got {
+    Queued,
+    Green(usize),
+    Skipped,
+}
+
+struct Queued(String, u64, Got);
 
 fn queued_line(fleet: &str, issue: Option<u64>, Queued(p, id, reused): &Queued, sha: &str) -> String {
     let n = issue.map_or_else(String::new, |n| format!(" #{n}"));
@@ -97,8 +132,9 @@ fn queued_line(fleet: &str, issue: Option<u64>, Queued(p, id, reused): &Queued, 
         format!("pipeline {p} run {id}")
     };
     match reused {
-        Some(k) => format!("{fleet}{n} {what} at {sha:.7}: green, all {k} parts reused (same tree)"),
-        None => format!("{fleet}{n} {what} queued at {sha:.7}"),
+        Got::Green(k) => format!("{fleet}{n} {what} at {sha:.7}: green, all {k} parts reused (same tree)"),
+        Got::Queued => format!("{fleet}{n} {what} queued at {sha:.7}"),
+        Got::Skipped => format!("{fleet}{n} {what} at {sha:.7}: skipped (paths)"),
     }
 }
 
@@ -119,9 +155,17 @@ pub fn done(
     let loaded = home.as_deref().map(|d| spec::load(r, f, d)).unwrap_or_default();
     let st = fold(&working(&ctx.state)?).remove(&(fleet.to_string(), n));
     let branch = crate::gate::branch_of(st.as_ref(), n);
-    for q in queue_on(ctx, cfg, (r, home.as_deref()), (fleet, &loaded), On::Head, (h, &branch))? {
+    for q in queue_on(
+        ctx,
+        cfg,
+        (r, home.as_deref()),
+        (fleet, &loaded),
+        On::Head,
+        (h, &branch, None),
+    )? {
         match (&q, q.0 == CHECK) {
-            (Queued(_, _, Some(k)), _) => writeln!(out, "{fleet}#{n} {}: green, all {k} parts reused", q.0)?,
+            (Queued(_, _, Got::Green(k)), _) => writeln!(out, "{fleet}#{n} {}: green, all {k} parts reused", q.0)?,
+            (Queued(_, _, Got::Skipped), _) => writeln!(out, "{fleet}#{n} {}: skipped (paths)", q.0)?,
             (_, true) => writeln!(out, "queued {fleet}#{n} check {} at {h:.7}", spec::GATES)?,
             _ => writeln!(out, "queued {fleet}#{n} pipeline {} run {} at {h:.7}", q.0, q.1)?,
         }
@@ -210,7 +254,14 @@ fn heads(
         let branch = crate::gate::branch_of(Some(&s), s.issue);
         let open = forge.for_branch(&branch)?.is_some_and(|p| p.state == "OPEN");
         if open && forge.head(&branch).as_deref() == Some(sha) {
-            for q in queue_on(ctx, cfg, (r, Some(home)), (&f.name, loaded), On::Head, (sha, &branch))? {
+            for q in queue_on(
+                ctx,
+                cfg,
+                (r, Some(home)),
+                (&f.name, loaded),
+                On::Head,
+                (sha, &branch, None),
+            )? {
                 writeln!(out, "{}", queued_line(&f.name, Some(s.issue), &q, sha))?;
             }
         }
@@ -258,7 +309,8 @@ fn refs(
             }
             let mut l = loaded.clone();
             l.specs.retain(|_, s| !s.branch.is_empty() || watched.contains(&b));
-            for q in queue_on(ctx, cfg, (r, Some(home)), (&f.name, &l), On::Merge, (sha, b))? {
+            let prev = before.get(name).map(String::as_str);
+            for q in queue_on(ctx, cfg, (r, Some(home)), (&f.name, &l), On::Merge, (sha, b, prev))? {
                 writeln!(out, "{} (merge into {b})", queued_line(&f.name, None, &q, sha))?;
             }
         } else if let Some(t) = name.strip_prefix("refs/tags/") {
@@ -266,7 +318,7 @@ fn refs(
             let mut l = loaded.clone();
             l.specs
                 .retain(|_, s| s.branch.is_empty() || s.branch.iter().any(|b| on(&format!("refs/heads/{b}"))));
-            for q in queue_on(ctx, cfg, (r, Some(home)), (&f.name, &l), On::Tag, (sha, t))? {
+            for q in queue_on(ctx, cfg, (r, Some(home)), (&f.name, &l), On::Tag, (sha, t, None))? {
                 writeln!(out, "{} (tag {t})", queued_line(&f.name, None, &q, sha))?;
             }
         }
@@ -295,7 +347,7 @@ fn schedule(ctx: &Ctx, (r, home): (&dyn Runner, &Path), out: &mut dyn Write, f: 
             (&tree, ord),
         )?;
         if let runs::Queued::New(id) = q {
-            let q = Queued(s.name.clone(), id, None);
+            let q = Queued(s.name.clone(), id, Got::Queued);
             writeln!(out, "{}", queued_line(&f.name, None, &q, &loaded.at))?;
         }
     }

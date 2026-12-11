@@ -644,6 +644,15 @@ pub(crate) fn list_files(r: &dyn Runner, dir: &Path, at: &str, prefix: &str) -> 
     Ok(out.lines().map(|l| l.trim().to_string()).collect())
 }
 
+pub(crate) fn blobs(r: &dyn Runner, dir: &Path, at: &str) -> Result<Vec<(String, String)>, GitError> {
+    let out = ok_in(r, "blobs", dir, &["ls-tree", "-r", "--full-tree", at])?;
+    Ok(out
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(id, path)| (id.to_string(), path.to_string()))
+        .collect())
+}
+
 pub(crate) fn show_file(r: &dyn Runner, dir: &Path, at: &str, path: &str) -> Result<String, GitError> {
     ok_in(r, "show-file", dir, &["show", &format!("{at}:{path}")])
 }

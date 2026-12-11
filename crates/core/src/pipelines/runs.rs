@@ -428,6 +428,11 @@ pub fn expand(ctx: &Ctx, run: &Run, idx: u32, base: &str, parts: &[(Step, PathBu
     })
 }
 
+pub(crate) fn set_base(ctx: &Ctx, id: u64, base: &str) -> Result<()> {
+    let q = "UPDATE pipeline_runs SET base = ?2 WHERE id = ?1";
+    db(ctx, |c| Ok(c.execute(q, params![id, base]).map(drop)?))
+}
+
 pub(crate) fn set_tree(ctx: &Ctx, id: u64, tree: &str) -> Result<()> {
     let q = "UPDATE pipeline_runs SET tree = ?2 WHERE id = ?1 AND tree = ''";
     db(ctx, |c| Ok(c.execute(q, params![id, tree]).map(drop)?))

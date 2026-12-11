@@ -12,6 +12,8 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::time::Duration;
 
+#[path = "paths.rs"]
+mod paths;
 #[path = "slots.rs"]
 mod slots;
 #[path = "sweep.rs"]

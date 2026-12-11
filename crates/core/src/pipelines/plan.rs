@@ -69,6 +69,7 @@ fn part(name: &str, run: &str, f: &Fleet, tier: Tier) -> Part {
         scoped: false,
         on,
         then_on,
+        filter: super::spec::Paths::default(),
     }
 }
 
@@ -86,6 +87,7 @@ pub fn check(f: &Fleet) -> Spec {
         steps,
         file: None,
         coalesce: Some(Coalesce::Running),
+        filter: super::spec::Paths::default(),
     }
 }
 
