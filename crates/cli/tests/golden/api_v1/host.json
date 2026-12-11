@@ -4,8 +4,8 @@
     "devices": [
       {
         "created": 1000000,
-        "hash": "b57fd9ff073550d0829a0d7e7edba496e36cac61a36760f7659bad7c8d86f006",
-        "label": "iPhone b57f",
+        "hash": "5d307ac88c45a51dc560600e74cd2a1db8c3a8edbcce1541db800f043eab6d6f",
+        "label": "iPhone 5d30",
         "used": 1000000
       }
     ],
@@ -150,21 +150,15 @@
             "x": ""
           }
         ],
-        "setups": [
-          "claude B",
-          "claude",
-          "gh",
-          "codex"
-        ],
         "to": "off",
         "tone": "m",
         "words": "offline · last seen never"
       }
     ],
-    "key": "BMHbOF8TM3cJDrnPCT5hYdiRIPM8Bk_KRh3VZjII0zQsmQR3iEJPgh6dvlsOmFe61Pkksq7nv2xe9wMg5W6IVvU",
+    "key": "BP-AbxF11Qq-P_oG7rA5rH508qplJCDQGGO3GE0VXN29Wm3dVya7OYpVvgmtfSvi38UeGEOoI3kQacwfHv98_W0",
     "leftovers": null,
     "live": true,
-    "mtime": "1794801054570310696",
+    "mtime": "1797005535095556325",
     "notify": [],
     "now": 1000000,
     "orphans": 0,
@@ -207,18 +201,6 @@
       "fix": "",
       "name": "farm",
       "tone": "g"
-    },
-    "vendors": {
-      "setups": [
-        {
-          "name": "claude",
-          "vendor": "anthropic"
-        },
-        {
-          "name": "codex",
-          "vendor": "openai"
-        }
-      ]
     }
   },
   "route": "GET /api/v1/host",
@@ -250,9 +232,6 @@
       "fix": "string",
       "name": "string",
       "tone": "string"
-    },
-    "vendors": {
-      "setups": []
     }
   },
   "type": "HostTab"

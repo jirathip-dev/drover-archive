@@ -492,7 +492,7 @@ enum Cmd {
         base: String,
     },
     #[command(
-        about = "Write and load the tick and board jobs, tailscale serve, profiles sync, then doctor (its exit code); safe to rerun. `setup <host> <name>` (#303): run that configured login in a shed terminal on the host instead"
+        about = "Write and load the tick and board jobs, tailscale serve, profiles sync, then doctor (its exit code); safe to rerun. `setup <host> <provider>/<account>`: sign that shed account in instead (`account.login`)"
     )]
     Setup {
         #[arg(requires = "name")]
@@ -595,16 +595,8 @@ enum Cmd {
         #[arg(long, help = "Remove without asking")]
         apply: bool,
     },
-    #[command(about = "Send Esc to an agent's pane (it pauses); logs `stop`")]
+    #[command(about = "Cancel an agent's ACP turn (`shed cancel`; it pauses); logs `stop`")]
     Stop { agent: String },
-    #[command(
-        about = "Close the terminal of a shed agent that is not a drover lane (IS_LANE for lanes); files and worktrees stay"
-    )]
-    Close {
-        agent: String,
-        #[arg(long, hide = true)]
-        host: Option<String>,
-    },
     #[command(
         about = "Close an agent's pane, pushing unpushed or dirty work to `wip/<agent>-<stamp>` first; the worktree stays. Dry run unless --yes"
     )]
@@ -1539,7 +1531,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
             let Some((h, n)) = host.zip(name) else {
                 return crate::timer::setup(ctx, r, out, !no_load);
             };
-            let pane = crate::setup::start(ctx, &Config::load(&ctx.config)?, r, &h, &n, "cli")?;
+            let pane = crate::setup::start(ctx, &Config::load(&ctx.config)?, r, &n, "cli")?;
             writeln!(
                 out,
                 "{n} on {h}: shed terminal {pane}; it closes when the login exits or in 10 min"
@@ -1892,7 +1884,6 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 }
                 Cmd::Reclaim { apply } => check::reclaim(ctx, &cfg, r, out, stdin, apply)?,
                 Cmd::Stop { agent } => check::stop(ctx, &cfg, r, out, &agent)?,
-                Cmd::Close { agent, host } => check::close(ctx, &cfg, r, out, &agent, host.as_deref())?,
                 Cmd::Kill { agent, yes, host } => check::kill(ctx, &cfg, r, out, (&agent, host.as_deref()), yes)?,
                 Cmd::Verdict(a) => return gate::cmd::cli(ctx, &cfg, r, out, a),
                 Cmd::Merge { fleet, issue } => gate::merge(ctx, &cfg, r, out, &fleet, issue)?,

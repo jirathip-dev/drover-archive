@@ -2,7 +2,7 @@
   "response": {
     "code": "OK",
     "job": null,
-    "message": "t2 started",
+    "message": "t3 started",
     "ok": true
   },
   "route": "POST /api/v1/chat-about",

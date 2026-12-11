@@ -36,7 +36,6 @@ fn lanes_newest_first_and_a_gone_lane_has_no_link() {
     sh.attach(&c);
     for (n, status) in [("impl-3-u1", "working"), ("rev-3-r3", "done")] {
         sh.lane(n, status, "/x");
-        sh.screen(n, "");
     }
     let f = Fake::default();
     let r = sh.on(&f);

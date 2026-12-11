@@ -1,8 +1,8 @@
 {
   "response": {
-    "code": "PAUSED",
+    "code": "NOT_FOUND",
     "job": null,
-    "message": "sendmeter is paused (`drover resume sendmeter`)",
+    "message": "use a thread",
     "ok": false
   },
   "route": "POST /api/v1/send",

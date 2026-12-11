@@ -286,7 +286,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
                 if let Some((url, line)) = wt.and_then(|wt| amendment(ctx, r, cfg, s, wt)) {
                     let key = format!("{lane}:{url}");
                     let seen = events.iter().any(|e| e.str("key") == Some(&key));
-                    if !seen && term::tell(ctx, r, lane, &a.name, &line).is_ok() {
+                    if !seen && term::tell(ctx, r, lane, &line).is_ok() {
                         hits.push(("amended", key, line));
                     }
                 }
@@ -1813,7 +1813,7 @@ fn spawned<'a>(events: &'a [Event], agent: &str, host: Option<&str>) -> Result<&
     }
 }
 
-/// `drover stop`: Esc to the agent's pane (it pauses), or a thread's orchestrator ended; logs `stop`.
+/// `drover stop`: the lane's ACP turn cancelled (`shed cancel`), or a thread's orchestrator ended; logs `stop`.
 pub fn stop(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, agent: &str) -> Result<()> {
     let events = working(&ctx.state)?;
     let thread = agent.strip_prefix("orchestrator-").unwrap_or(agent);
@@ -1824,42 +1824,13 @@ pub fn stop(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, agent:
         }
         e => e?,
     };
-    term::keys(&On::of(r, Some(e)), e.str("pane").unwrap_or_default(), "Escape")?;
+    crate::shed::cancel(&On::of(r, Some(e)), agent)?;
     emit(
         &ctx.state,
         cfg,
         Event::new(ctx.now, &e.fleet, e.issue, "stop", json!({"agent": agent})),
     )?;
-    Ok(writeln!(out, "sent Esc to {agent}")?)
-}
-
-pub fn close(
-    ctx: &Ctx,
-    cfg: &Config,
-    r: &dyn Runner,
-    out: &mut dyn Write,
-    agent: &str,
-    host: Option<&str>,
-) -> Result<()> {
-    if let Some(h) = host.filter(|h| !cfg.hosts.contains_key(*h)) {
-        return crate::gate::refused("BAD_VALUE", format!("--host {h}: no [hosts.{h}]"));
-    }
-    let on = On::new(r, host.and_then(|h| cfg.hosts.get(h)?.machine.as_deref()));
-    let (events, agents) = (working(&ctx.state)?, crate::session::live_on(&on)?);
-    let a = agents.iter().find(|a| a.name == agent);
-    let name = a.map_or(agent, |a| a.name.as_str());
-    let here = |e: &Event| host.is_none_or(|h| e.str("host") == Some(h));
-    if last_spawn(&events, agent)
-        .or(last_spawn(&events, name))
-        .is_some_and(here)
-    {
-        return crate::gate::refused("IS_LANE", format!("`{name}` is a lane: use stop, kill or clean"));
-    }
-    let pane = a.map(|a| a.name.as_str()).context("no such agent")?;
-    term::close(ctx, &on, pane)?;
-    let ev = Event::new(ctx.now, "", None, "closed-other", json!({"agent": name}));
-    emit(&ctx.state, cfg, ev)?;
-    Ok(writeln!(out, "closed {name}'s pane; its worktree and files stay")?)
+    Ok(writeln!(out, "cancelled {agent}'s turn")?)
 }
 
 /// `drover kill`: the dry-run line (what is lost); with `yes`, unpushed or dirty work goes to `wip/<agent>-<stamp>` first (refused `SECRET_IN_WIP`, naming `file:line`, on a real secret), then the pane closes. The worktree is kept. `host` kills the agent's newest lane there; one an other host's lane superseded logs `stale-pane-killed`.

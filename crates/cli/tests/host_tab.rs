@@ -78,27 +78,3 @@ fn the_host_api_shows_each_root_with_its_state_and_free_space() {
         "{v}"
     );
 }
-
-#[test]
-fn the_host_api_gives_each_provider_login_its_vendor_and_no_account() {
-    let c = ctx(&tmpdir("host-vendors"), CONFIG);
-    let sh = FakeShed::attached(&c);
-    let r = Fake::default();
-    let w = sh.on(&r);
-    let s = Server::new(&c, &w, Some(ADDR.into()));
-    let res =
-        String::from_utf8(s.respond(&format!("GET /api/v1/host HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"), 1_000_000)).unwrap();
-    let v: serde_json::Value = serde_json::from_str(&res[res.find("\r\n\r\n").unwrap() + 4..]).unwrap();
-    let setups = v["hosts"][0]["setups"].as_array().unwrap();
-    assert!(
-        setups.contains(&"claude".into()) && setups.contains(&"gh".into()),
-        "{v}"
-    );
-    assert_eq!(
-        v["vendors"],
-        serde_json::json!({
-            "setups": [{"name": "claude", "vendor": "anthropic"}],
-        }),
-        "gh is no provider's login: {v}"
-    );
-}

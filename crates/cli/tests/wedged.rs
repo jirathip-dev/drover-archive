@@ -64,7 +64,6 @@ fn setup(name: &str) -> (drover::Ctx, FakeShed) {
     drover::events::append(&c.state, &ev).unwrap();
     let sh = FakeShed::attached(&c);
     sh.lane(IMPL, "idle", "/x");
-    sh.screen(IMPL, "Claude usage limit reached.");
     (c, sh)
 }
 

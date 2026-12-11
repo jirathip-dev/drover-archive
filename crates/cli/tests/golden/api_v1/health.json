@@ -6,45 +6,66 @@
     "routes": [
       {
         "count": 1,
-        "max": 7,
-        "p50": 7,
-        "p95": 7,
-        "route": "/api/v1/host"
-      },
-      {
-        "count": 2,
-        "max": 3,
-        "p50": 0,
-        "p95": 3,
-        "route": "/pair"
-      },
-      {
-        "count": 1,
-        "max": 2,
-        "p50": 2,
-        "p95": 2,
+        "max": 59,
+        "p50": 59,
+        "p95": 59,
         "route": "/api/v1/chat-about"
       },
       {
         "count": 1,
-        "max": 2,
-        "p50": 2,
-        "p95": 2,
+        "max": 59,
+        "p50": 59,
+        "p95": 59,
         "route": "/api/v1/needs"
       },
       {
         "count": 1,
-        "max": 1,
-        "p50": 1,
-        "p95": 1,
+        "max": 36,
+        "p50": 36,
+        "p95": 36,
         "route": "/api/v1/lanes"
       },
       {
         "count": 1,
-        "max": 1,
-        "p50": 1,
-        "p95": 1,
+        "max": 34,
+        "p50": 34,
+        "p95": 34,
         "route": "/api/v1/queue"
+      },
+      {
+        "count": 1,
+        "max": 29,
+        "p50": 29,
+        "p95": 29,
+        "route": "/api/v1/host"
+      },
+      {
+        "count": 2,
+        "max": 19,
+        "p50": 5,
+        "p95": 19,
+        "route": "/pair"
+      },
+      {
+        "count": 1,
+        "max": 17,
+        "p50": 17,
+        "p95": 17,
+        "route": "/api/v1/state"
+      },
+      {
+        "count": 1,
+        "max": 11,
+        "p50": 11,
+        "p95": 11,
+        "route": "/api/v1/events"
+      },
+      {
+        "count": 1,
+        "max": 2,
+        "p50": 2,
+        "p95": 2,
+        "route": "/api/v1/shed"
       },
       {
         "count": 1,
@@ -52,27 +73,6 @@
         "p50": 1,
         "p95": 1,
         "route": "/api/v1/setup"
-      },
-      {
-        "count": 1,
-        "max": 1,
-        "p50": 1,
-        "p95": 1,
-        "route": "/api/v1/state"
-      },
-      {
-        "count": 1,
-        "max": 0,
-        "p50": 0,
-        "p95": 0,
-        "route": "/api/v1/events"
-      },
-      {
-        "count": 1,
-        "max": 0,
-        "p50": 0,
-        "p95": 0,
-        "route": "/api/v1/shed"
       }
     ],
     "schemes": [],
@@ -82,16 +82,16 @@
       "groups": [
         {
           "count": 7,
-          "max": 7,
-          "p50": 1,
-          "p95": 7,
+          "max": 59,
+          "p50": 29,
+          "p95": 59,
           "route": "/api/v1 reads"
         },
         {
           "count": 4,
-          "max": 3,
-          "p50": 1,
-          "p95": 3,
+          "max": 59,
+          "p50": 5,
+          "p95": 59,
           "route": "writes"
         }
       ],
@@ -100,7 +100,7 @@
       "phone_slow": null,
       "queued": 0,
       "rss_mb": 0,
-      "sha": "c0b79c4d0c41158942efb0bb8588abed7b10b357",
+      "sha": "cfb2ed168599af8116028246f78d88bf0f67b095",
       "slow": null,
       "started": 1000000
     },

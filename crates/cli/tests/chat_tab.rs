@@ -1043,16 +1043,16 @@ fn a_queued_message_waits_for_the_turn_to_end_and_steer_interrupts_and_sends_now
     let page = chat(&Server::new(&c, &on, Some(ADDR.into())), &cookie, now);
     assert_eq!(thread(&page, "t1")["queued"], json!([]), "the queue is empty");
     working(b, true);
-    assert_eq!(r.esc(), 0);
+    assert_eq!(r.cancels(), 0);
     assert_eq!(
         post_to(&addr, &cookie, "steer", &json!({"thread": "t1", "text": "stop that"})),
         "sent"
     );
     assert!(soon(|| typed("stop that")), "{:?}", b.sent("orchestrator-t1"));
     assert_eq!(
-        r.esc_before("owner: stop that"),
+        r.cancels_before("owner: stop that"),
         Some(1),
-        "Esc before the message: {:?}",
+        "cancelled before the message: {:?}",
         b.methods()
     );
     assert_eq!(
@@ -1065,10 +1065,10 @@ fn a_queued_message_waits_for_the_turn_to_end_and_steer_interrupts_and_sends_now
         "sent"
     );
     assert!(soon(|| typed("four")), "{:?}", b.sent("orchestrator-t1"));
-    assert_eq!(r.esc(), 2);
+    assert_eq!(r.cancels(), 2);
     assert_eq!(log(&c).matches("\"why\":\"sent\"").count(), 3);
     assert_eq!(post_to(&addr, &cookie, "stop", &json!({"thread": "t1"})), "stopping");
-    assert_eq!(r.esc(), 3, "[stop] is Esc alone");
+    assert_eq!(r.cancels(), 3, "[stop] is a cancel alone");
 }
 
 #[test]

@@ -5,7 +5,7 @@ drover runs Claude Code lanes (Anthropic). It can also show a DeepSeek key's bal
 **No secrets in fleet.toml, ever.** fleet.toml holds only the *names* of env variables. drover
 checks every fleet.toml value on load. A value shaped like a token fails with `SECRET_IN_CONFIG`
 (exit 3), and the refusal names the key, never the value. Token-shaped means a known key prefix
-(`sk-`, GitHub and Slack token prefixes: the ones the page masks in pane text), a JWT, or a run of 32+ letters and
+(`sk-`, GitHub and Slack token prefixes: the ones the page masks in a transcript), a JWT, or a run of 32+ letters and
 digits with no `.`/`/`/`-`/`_` in it. Env-var names (`CLAUDE_CODE_OAUTH_TOKEN_ACCOUNT_A1_PERSONAL`),
 paths and model ids pass.
 
@@ -29,7 +29,8 @@ worktree root, on every host), so an ACP lane that sources it starts
 `--no-hibernate` (#1311: shed's wake would run the start again and die on the missing file). A secret never reaches argv, the pane's
 scrollback, the event log or a file left behind.
 
-**Usage limits.** `drover check` reads each lane's pane. A usage-limit banner or a sign-in prompt raises one
+**Usage limits.** `drover check` reads each lane's reported state: shed's `rate-limited`, or `error` with an `auth:`
+note (a sign-in). Either raises one
 `usage-limit` or `signed-out` alert and holds new lanes on that host until the owner signs in and runs
 `drover hosts on <host>` ([accounts](accounts.md)). Claude lanes run `drover statusline` as their status line; it prints
 the lane's fleet and issue.

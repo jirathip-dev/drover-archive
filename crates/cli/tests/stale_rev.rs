@@ -51,9 +51,8 @@ fn stuck(name: &str, pin: Option<&str>) -> (drover::Ctx, FakeShed) {
     (c, sh)
 }
 
-fn fake(sh: &FakeShed, screen: &str) -> Fake {
+fn fake(sh: &FakeShed) -> Fake {
     sh.lane(REV, "working", "/w/rev-12-r2");
-    sh.screen(REV, screen);
     let pr = json!({"number": 100, "state": "OPEN", "baseRefName": "staging", "headRefOid": HEAD,
         "mergeable": "MERGEABLE", "statusCheckRollup": []});
     Fake::default()
@@ -74,20 +73,18 @@ fn drive(c: &drover::Ctx, r: &Fake) -> String {
     out
 }
 
-const QUIET: &str = "Reading crates/core/src/drive.rs\n> ";
-
 #[test]
 fn a_live_reviewer_quiet_two_hours_without_a_verdict_is_replaced_in_the_same_round() {
     let (c, sh) = stuck("stale-rev", None);
     let t0 = 1_000_000;
-    let r = fake(&sh, QUIET);
+    let r = fake(&sh);
     let out = drive(&at(&c, t0), &r);
     assert!(kinds(&c, "rev-stale-replaced").is_empty(), "{out}");
     assert_eq!(starts(&sh), 0, "{out}");
-    let r = fake(&sh, QUIET);
+    let r = fake(&sh);
     let out = drive(&at(&c, t0 + 119 * 60), &r);
     assert!(kinds(&c, "rev-stale-replaced").is_empty(), "{out}");
-    let r = fake(&sh, QUIET);
+    let r = fake(&sh);
     let out = drive(&at(&c, t0 + 121 * 60), &r);
     let st = kinds(&c, "rev-stale-replaced");
     assert_eq!(st.len(), 1, "{out}");
@@ -104,15 +101,15 @@ fn a_live_reviewer_quiet_two_hours_without_a_verdict_is_replaced_in_the_same_rou
 fn a_reviewer_whose_shed_status_changed_is_not_replaced() {
     let (c, sh) = stuck("stale-rev-busy", None);
     let t0 = 1_000_000;
-    drive(&at(&c, t0), &fake(&sh, QUIET));
-    let r = fake(&sh, QUIET);
+    drive(&at(&c, t0), &fake(&sh));
+    let r = fake(&sh);
     sh.set(REV, |t| t["reported"] = json!({"state": "blocked"}));
     drive(&at(&c, t0 + 100 * 60), &r);
-    drive(&at(&c, t0 + 101 * 60), &fake(&sh, QUIET));
-    let out = drive(&at(&c, t0 + 121 * 60), &fake(&sh, QUIET));
+    drive(&at(&c, t0 + 101 * 60), &fake(&sh));
+    let out = drive(&at(&c, t0 + 121 * 60), &fake(&sh));
     assert!(kinds(&c, "rev-stale-replaced").is_empty(), "{out}");
     assert_eq!(starts(&sh), 0, "{out}");
-    let out = drive(&at(&c, t0 + 200 * 60), &fake(&sh, QUIET));
+    let out = drive(&at(&c, t0 + 200 * 60), &fake(&sh));
     assert!(kinds(&c, "rev-stale-replaced").is_empty(), "{out}");
 }
 
@@ -120,10 +117,10 @@ fn a_reviewer_whose_shed_status_changed_is_not_replaced() {
 fn a_reviewer_mid_tool_call_is_not_replaced() {
     let (c, sh) = stuck("stale-rev-tool", None);
     let t0 = 1_000_000;
-    drive(&at(&c, t0), &fake(&sh, QUIET));
+    drive(&at(&c, t0), &fake(&sh));
     let open = json!({"sendmeter-rev-12-r2": {"turn": true, "tools": {"t7": "cargo test"}}});
     std::fs::write(c.state.with_file_name("shed-out.json"), open.to_string()).unwrap();
-    let r = fake(&sh, QUIET);
+    let r = fake(&sh);
     let out = drive(&at(&c, t0 + 121 * 60), &r);
     assert!(kinds(&c, "rev-stale-replaced").is_empty(), "{out}");
     assert_eq!(starts(&sh), 0, "{out}");
@@ -143,7 +140,7 @@ fn a_reviewer_pinned_to_a_head_the_pr_moved_past_is_superseded_at_the_current_he
     let wt = c.worktrees.join("sendmeter/rev-12-r2");
     let r = || {
         let mut r = Fake::default().reply(&format!("git -C {} rev-parse HEAD", wt.display()), HEAD);
-        r.replies.extend(fake(&sh, QUIET).replies);
+        r.replies.extend(fake(&sh).replies);
         r
     };
     let t0 = 1_000_000;

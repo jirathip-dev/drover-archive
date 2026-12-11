@@ -122,9 +122,8 @@ pub(super) fn check(
     }
     let text = format!("continue: {on} cleared");
     let sp = crate::events::last_spawn(events, lane);
-    let pane = sp.and_then(|e| e.str("pane")).unwrap_or_default();
     let typed = super::tell(ctx, r, events, lane, &text) == Some(true);
-    if !(typed && crate::term::landed(&crate::hosts::On::of(r, sp), lane, pane, &text)) {
+    if !(typed && crate::term::landed(&crate::hosts::On::of(r, sp), lane, &text)) {
         writeln!(
             out,
             "{} #{} wait cleared: {on}: prompt not landed yet",

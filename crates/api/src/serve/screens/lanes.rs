@@ -28,7 +28,7 @@ fn action(s: &Server<'_>, c: &Call<'_>) -> Option<Result<Answer>> {
     let agent = c.s("agent");
     Some(match c.name {
         "kill" | "clean" if c.s("confirm") != "1" => Ok(Answer::Whole(wire(&s.dry_run(c.ctx, c.name, &agent)))),
-        "kill" | "clean" | "close" => act(s, c).map(Answer::closing),
+        "kill" | "clean" => act(s, c).map(Answer::closing),
         "stop" => act(s, c).map(Answer::said),
         _ => return None,
     })
@@ -156,7 +156,7 @@ fn lanes_screen(t: &LanesTab) -> k::Block {
         .block()
 }
 
-pub(in crate::serve) fn said(id: &str, b: &Block, lines: &[String]) -> Value {
+pub(in crate::serve) fn said(id: &str, b: &Block) -> Value {
     let text = |m: String| text(id, m);
     let said = match b {
         Block::Prompt { text: t } => text(format!("**›** {t}")),
@@ -187,7 +187,6 @@ pub(in crate::serve) fn said(id: &str, b: &Block, lines: &[String]) -> Value {
             "**asks:** {tool} · {}",
             answered.as_deref().unwrap_or("waiting")
         )),
-        Block::Screen => text(format!("```\n{}\n```", lines.join("\n"))),
     };
     wire(&said)
 }
@@ -286,11 +285,7 @@ impl Server<'_> {
             .filter(|s| !s.is_empty())
             .collect();
         let values = fields([("agent", agent.into())]);
-        let acts: &[(&str, &str)] = if l.role == "other" {
-            &[("close", "Close pane")]
-        } else {
-            &[("stop", "Stop"), ("kill", "Kill"), ("clean", "Clean")]
-        };
+        let acts = [("stop", "Stop"), ("kill", "Kill"), ("clean", "Clean")];
         let buttons: Vec<k::Block> = (acts.iter())
             .map(|(a, label)| {
                 let mut b = button(format!("act-{a}"), *label, a, values.clone()).style(k::ButtonStyle::Destructive);

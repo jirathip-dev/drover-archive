@@ -134,11 +134,7 @@ fn orchestrator_answer(c: &drover::Ctx, sh: &FakeShed, t: &str, id: &str, n: &st
 }
 
 fn typed(sh: &FakeShed, text: &str) -> bool {
-    let enter = sh
-        .all("keys")
-        .iter()
-        .any(|p| p["name"] == LANE && p["keys"] == json!(["Enter"]));
-    sh.sent(LANE).iter().any(|t| t == text) && enter
+    sh.sent(LANE).iter().any(|t| t == text) && sh.all("keys").is_empty()
 }
 
 fn chat(c: &drover::Ctx, now: u64) -> Vec<serde_json::Value> {

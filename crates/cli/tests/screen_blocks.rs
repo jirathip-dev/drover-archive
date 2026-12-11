@@ -386,8 +386,10 @@ fn a_queue_row_is_one_short_title_line_without_the_pr_title() {
 #[test]
 fn parity_50_the_lanes_screen_and_a_lanes_sheet_are_fixture_blocks() {
     let (c, r) = recorded("screens-lanes");
-    r.1.lane("sendmeter-impl-20", "idle", "/x");
     r.1.lane("sendmeter-impl-5", "blocked", "/x");
+    r.1.set("sendmeter-impl-12", |t| {
+        t["events"] = json!([{"seq": 1, "event": "turn", "prompt": "fix the test"}]);
+    });
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let (status, v) = req(&s, T, "GET", "/screens/lanes", "", "");
     assert_eq!(status, 200, "{v}");
@@ -403,7 +405,6 @@ fn parity_50_the_lanes_screen_and_a_lanes_sheet_are_fixture_blocks() {
     assert_eq!(row["tap"], json!({"sheet": "/screens/lanes/sendmeter-impl-12"}));
     assert_eq!(find(&v, "lanes-working")["header"], "working (1)");
     assert_eq!(find(&v, "lanes-owner")["header"], "owner (1)");
-    assert_eq!(find(&v, "lanes-idle-pane")["header"], "idle pane (1)");
 
     let sheet = "/screens/lanes/sendmeter-impl-12";
     assert_eq!(
@@ -636,11 +637,12 @@ fn the_queue_stream_updates_rows_in_place_and_the_strip_count() {
         json!({"role": "rev", "agent": "sendmeter-rev-12-r2", "harness": "claude"}),
     );
     let (seq, ops) = next(&mut r);
-    assert_eq!(
-        (seq, &ops[0]["op"], &ops[0]["id"]),
-        (2, &json!("merge"), &json!("q-sendmeter-12"))
-    );
-    assert_eq!(ops[0]["fields"]["badge"]["text"], "▲ [◆ rev · r2] ◫", "{ops:?}");
+    let row = ops
+        .iter()
+        .find(|o| o["id"] == "q-sendmeter-12")
+        .unwrap_or_else(|| panic!("{ops:?}"));
+    assert_eq!((seq, &row["op"]), (2, &json!("merge")));
+    assert_eq!(row["fields"]["badge"]["text"], "▲ [◆ rev · r2] ◫", "{ops:?}");
     apply(&mut screen, &ops);
 
     ev(5, "merged", json!({"pr": 42, "into": "staging"}));

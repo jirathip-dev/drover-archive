@@ -109,7 +109,7 @@ fn a_paused_fleets_live_remote_lane_still_gets_its_outbox_drained_and_its_answer
     let f = Fake::default();
     run(&main, &Air::new(&f, &air), &["drive"]);
     assert_eq!(air.sent("sendmeter-impl-12"), ["DECISION q1: a"], "{:?}", air.methods());
-    assert_eq!(air.last("keys")["keys"], json!(["Enter"]));
+    assert!(air.all("keys").is_empty(), "a framed prompt presses no key");
     assert!(
         !here.called("send", "sendmeter-impl-12"),
         "nothing typed on this host's shed"

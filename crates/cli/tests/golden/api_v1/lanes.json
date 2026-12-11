@@ -3,7 +3,7 @@
     "error": null,
     "failed": false,
     "live": true,
-    "mtime": "1796887047195359088",
+    "mtime": "1797005535095556325",
     "now": 1000000,
     "pair": true,
     "paired": true,
@@ -42,7 +42,7 @@
                 "repo": "jirathip-dev/sendmeter",
                 "role": "impl",
                 "runs_on": null,
-                "runtime": "shed",
+                "runtime": "shed-acp",
                 "shown": "working",
                 "state": "working",
                 "thread": null,
@@ -73,7 +73,6 @@
                   "menu": null,
                   "name": "sendmeter-rev-9-r1",
                   "push": true,
-                  "tail": "│ ❯ 1. Yes                                 │\n│   2. Yes, and don't ask again for cargo  │\n│      commands in /p/sendmeter            │\n│   3. No, and tell Claude what to do      │\n│      differently (esc)                   │\n╰──────────────────────────────────────────╯",
                   "who": "sendmeter · #9 · sendmeter-rev-9-r1"
                 },
                 "coat": "--c:#96685a;--d:#77524a;--m:#4a342c;--b:transparent",
@@ -98,7 +97,7 @@
                 "repo": "jirathip-dev/sendmeter",
                 "role": "rev",
                 "runs_on": null,
-                "runtime": "shed",
+                "runtime": "shed-acp",
                 "shown": "blocked",
                 "state": "blocked",
                 "thread": null,
@@ -115,17 +114,7 @@
         "tone": "a"
       }
     ],
-    "shed": [
-      {
-        "age": "0s",
-        "host": "bazzite",
-        "labels": {},
-        "last": "Paste code here >",
-        "name": "drover-setup-claude-B",
-        "runtime": "shed",
-        "state": "running"
-      }
-    ],
+    "shed": [],
     "unsaved": [
       {
         "dirty": null,

@@ -139,14 +139,13 @@ pub struct LoadSample {
     pub disk_free_gb: f64,
 }
 
-/// `/lane?agent=`: the sheet's chat. A lane with no pane sends no `said`, `notices`, `acts`, `pane` or `status`.
+/// `/lane?agent=`: the sheet's chat. A lane with no pane sends no `said`, `notices`, `acts` or `status`.
 pub struct Chat {
     pub said: Option<Vec<Value>>,
     pub older: bool,
     pub notices: Vec<Notice>,
     pub harness: String,
     pub acts: Vec<String>,
-    pub pane: Option<String>,
     pub lines: Vec<String>,
     pub live: usize,
     pub status: Option<String>,
@@ -159,7 +158,7 @@ pub struct Notice {
     pub text: String,
 }
 
-/// API v1's `lane/<agent>`: the sheet's chat plus `blocks`, its transcript as blocks: an ACP lane's from shed's events (no `lines`; `before` is the oldest event's `seq`, the next page's `before`), else one `screen` block (the screen is `lines`).
+/// API v1's `lane/<agent>`: the sheet's chat plus `blocks`, its transcript as blocks from shed's ACP events (no `lines`; `before` is the oldest event's `seq`, the next page's `before`).
 pub struct LaneChat {
     #[serde(flatten)]
     pub chat: Chat,
@@ -202,14 +201,13 @@ pub struct NeedAsk {
     pub title: Option<String>,
 }
 
-/// A blocked lane's card (`who`: fleet · #issue · lane; `push` 0 while a countdown runs): unpaired, its `activity`; else a harness `menu`, or the pane's last lines (`tail`).
+/// A blocked lane's card (`who`: fleet · #issue · lane; `push` 0 while a countdown runs): unpaired, its `activity`; else a harness `menu`.
 pub struct Blocked {
     pub name: String,
     pub who: String,
     pub push: bool,
     pub activity: Option<String>,
     pub menu: Option<Menu>,
-    pub tail: Option<String>,
 }
 
 /// A harness menu: its title, reason and command, the `countdown` (s) before it auto-denies, the masked question and options, `h` the hash of the menu the card shows (`POST /answer`).
@@ -556,12 +554,6 @@ pub struct BacklogIssue {
     pub pr: bool,
 }
 
-/// `POST /send`: `text` typed into the setup pane `setup`.
-pub struct Send {
-    pub setup: String,
-    pub text: String,
-}
-
 /// `POST /answer`: menu option `choice` of the menu hashed `h`.
 pub struct Answer {
     pub agent: String,
@@ -569,16 +561,15 @@ pub struct Answer {
     pub h: String,
 }
 
-/// `POST /act`: stop | kill | clean | close; `confirm` `1` does what a dry run showed.
+/// `POST /act`: stop | kill | clean; `confirm` `1` does what a dry run showed.
 pub struct Act {
     pub agent: String,
     pub op: String,
     pub confirm: String,
 }
 
-/// `POST /setup`: start the setup pane `name` on `host`.
+/// `POST /setup`: sign shed account `name` (`<provider>/<account>`) in.
 pub struct Setup {
-    pub host: String,
     pub name: String,
 }
 
@@ -698,18 +689,6 @@ pub struct HostTab {
     pub subs: Vec<Sub>,
     pub devices: Vec<Paired>,
     pub notify: Vec<Notifier>,
-    pub vendors: Vendors,
-}
-
-/// The provider vendor of each [sign in ▾] login that is a provider's.
-pub struct Vendors {
-    pub setups: Vec<Vendor>,
-}
-
-/// A login's `name` and its provider's `vendor`.
-pub struct Vendor {
-    pub name: String,
-    pub vendor: String,
 }
 
 /// A global `[[notify]]` in words (System → Notifications): `web push` or `command`, and its events.
@@ -718,7 +697,7 @@ pub struct Notifier {
     pub on: String,
 }
 
-/// A host's card: its dot and state `words` in `tone`, the lanes' 24 h series `n`, its rows, `to` the [off]/[on] its head offers (with the `lanes` running on it), and the logins its [sign in ▾] lists.
+/// A host's card: its dot and state `words` in `tone`, the lanes' 24 h series `n`, its rows, and `to` the [off]/[on] its head offers (with the `lanes` running on it).
 pub struct HostCard {
     pub name: String,
     pub main: bool,
@@ -729,7 +708,6 @@ pub struct HostCard {
     pub rows: Vec<Cell>,
     pub to: Option<String>,
     pub lanes: usize,
-    pub setups: Vec<String>,
 }
 
 /// A host card's row, status `t`: a gauge's `bar` then its value `b` (bold, in `bt`), `text`, the limit `of` and muted `notes`. `key`: a metric with history: its 24 h sparkline `s` (memory: pressure's `p`), its limit `l` and, in an export, its chart `x` inline.
@@ -1146,13 +1124,6 @@ pub struct Digest {
     pub text: String,
 }
 
-/// API v1's `setup/<pane>` (the old board's `/lane?setup=`): the setup pane's masked `lines` and every `https://` URL in it (a wrapped one joined), or `closed`.
-pub struct SetupScreen {
-    pub lines: Vec<String>,
-    pub urls: Vec<String>,
-    pub closed: bool,
-}
-
 /// API v1's `roles?fleet=`: the fleet's [config] sheet (its roles, pickers and conductor) and `[chat]`'s new-thread defaults (`POST chat` writes them).
 pub struct Roles {
     pub fleet: String,
@@ -1281,7 +1252,6 @@ pub enum Block {
         options: Vec<ApprovalChoice>,
         answered: Option<String>,
     },
-    Screen,
 }
 
 /// A form body (`application/x-www-form-urlencoded`, decoded) as one of the action bodies above.

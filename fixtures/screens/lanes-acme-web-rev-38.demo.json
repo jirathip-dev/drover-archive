@@ -114,7 +114,12 @@
       "blocks": [
         {
           "id": "t1-1",
-          "markdown": "```\nReview #38 (round 2): search page debounce\n┊ 💻 git diff staging...issue-38 --stat\n┊   src/search/Box.tsx | 18 +++++++++++-------\n┊ 💻 pnpm test search\n┊   ✓ 9 passed\nRound 1 asked for a 250 ms debounce and a cancelled in-flight request; both are in.\nChecking the e2e failure from round 1 next.\n```",
+          "markdown": "**›** Review #38 (round 2): search page debounce",
+          "type": "text"
+        },
+        {
+          "id": "t1-2",
+          "markdown": "┊ 💻 git diff staging...issue-38 --stat\n┊   src/search/Box.tsx | 18 +++++++++++-------\n┊ 💻 pnpm test search\n┊   ✓ 9 passed\nRound 1 asked for a 250 ms debounce and a cancelled in-flight request; both are in.\nChecking the e2e failure from round 1 next.",
           "type": "text"
         }
       ],

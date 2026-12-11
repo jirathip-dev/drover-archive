@@ -37,7 +37,7 @@ fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
 
 fn action(s: &Server<'_>, c: &Call<'_>) -> Option<Result<Answer>> {
     Some(match c.name {
-        "thread-signin" => crate::setup::start(c.ctx, c.cfg, &s.r, &c.s("host"), &c.s("name"), "web").map(Answer::said),
+        "thread-signin" => crate::setup::start(c.ctx, c.cfg, &s.r, &c.s("name"), "web").map(Answer::said),
         "secret-card" if matches!(c.who, Who::Local) && c.values.at("act") == "save" => {
             crate::gate::refused("NOT_PERMITTED", "a secret is entered on a paired device only")
         }

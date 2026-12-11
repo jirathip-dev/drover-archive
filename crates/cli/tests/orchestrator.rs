@@ -532,7 +532,9 @@ fn an_orchestrator_that_exits_before_its_first_reply_says_why_once_and_is_not_aw
     let c = acp_setup("orchestrator-died-at-start", &b);
     assert_eq!(run(&c, &b.cli(&acp(&["env"])), &["thread", "say", "t1", "hello"]).0, 0);
     let err = "MCP server 'supabase-dev' failed to initialize: Unauthorized";
-    b.screen("orchestrator-t1", &format!("starting\n{err}\n"));
+    b.set("orchestrator-t1", |t| {
+        t["events"] = json!([{"seq": 1, "event": "text", "text": err}]);
+    });
     b.exit("orchestrator-t1");
     for now in [NOW + 60, NOW + 120] {
         assert_eq!(run(&at(&c, now), &b.cli(&acp(&["echo"])), &["check"]).0, 0);

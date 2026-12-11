@@ -301,10 +301,6 @@ impl FakeShed {
     pub fn set(&self, name: &str, f: impl FnOnce(&mut Value)) {
         f(self.lock().terms.get_mut(name).expect("no such terminal"));
     }
-    /// Terminal `name`'s screen, as `read` answers it (default `screen of <name>`).
-    pub fn screen(&self, name: &str, text: &str) {
-        self.set(name, |t| t["text"] = json!(text));
-    }
     /// Terminal `name` ended normally: `exited`, code 0, its last report `done` (`ls` and `get` still list it).
     pub fn exit(&self, name: &str) {
         self.set(name, |t| {
@@ -410,25 +406,9 @@ fn script(p: &Value, st: &mut State) -> Result<Value, RpcError> {
 }
 
 fn last_words(t: &Value, st: &mut State) -> (u64, Value) {
-    let name = &t["name"];
-    let mut calls = 1;
-    let screen = handle("read", &json!({"name": name, "lines": 5000}), st).ok();
-    let acp = (!t["acp"].is_null()).then(|| {
-        calls += 1;
-        handle("read", &json!({"name": name, "events": true, "n": 20}), st).ok()
-    });
-    let text = screen.map(|s| {
-        let lines: Vec<&str> = s["text"]
-            .as_str()
-            .unwrap()
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .collect();
-        lines[lines.len().saturating_sub(3)..].join("\n")
-    });
+    let acp = handle("read", &json!({"name": t["name"], "events": true, "n": 20}), st).ok();
     let quiet = ["usage", "session", "resources"];
-    let event = acp.flatten().and_then(|a| {
+    let event = acp.and_then(|a| {
         let mut said = a["events"]
             .as_array()
             .unwrap()
@@ -436,7 +416,7 @@ fn last_words(t: &Value, st: &mut State) -> (u64, Value) {
             .filter(|e| !quiet.contains(&e["event"].as_str().unwrap_or_default()));
         said.next_back().cloned()
     });
-    (calls, json!({"text": text, "event": event}))
+    (1, json!({"event": event}))
 }
 
 fn kept_fields(t: &Value) -> Value {
@@ -479,7 +459,7 @@ fn conn(c: UnixStream, st: &Mutex<State>, moved: &Condvar) {
             _ => {}
         }
         let q: Request = serde_json::from_str(&line).unwrap();
-        let writes = matches!(q.method.as_str(), "send" | "keys" | "kill");
+        let writes = matches!(q.method.as_str(), "send" | "kill");
         let held = |s: &mut State| {
             (writes || q.method == "run" && s.hold_run)
                 && s.held.is_some()
@@ -586,7 +566,7 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
     let gone = || RpcError::new(ErrorCode::NoSuchTerminal, &name);
     let terms = &mut st.terms;
     match m {
-        "run" => run(name, p, st),
+        "run" if p["acp"].is_string() => run(name, p, st),
         "agents" => Ok(st
             .agents
             .clone()
@@ -602,11 +582,7 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
         "account.login" => Ok(login(p, terms)),
         _ if !terms.contains_key(&name) => Err(gone()),
         "get" => Ok(terms[&name].clone()),
-        "read" if p["events"] == true && terms[&name]["acp"].is_string() => Ok(history(p, &terms[&name])),
-        "read" => Ok(json!({
-            "text": terms[&name]["text"].as_str().map_or(format!("screen of {name}"), String::from),
-            "cursor": {"seq": 0, "screen": 0},
-        })),
+        "read" if p["events"] == true => Ok(history(p, &terms[&name])),
         "send" if p["text"].as_str().is_some_and(|t| t.starts_with("\x1e{\"prompt\"")) => {
             let t = terms.get_mut(&name).unwrap();
             let was = t.as_object_mut().unwrap().remove("was");
@@ -615,7 +591,7 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
             }
             Ok(json!({}))
         }
-        "send" | "keys" => Ok(json!({})),
+        "send" => Ok(json!({})),
         "wait" => {
             let outcome = st.waits.get(&name).map_or("matched", String::as_str);
             Ok(json!({"outcome": outcome, "terminal": terms[&name]}))

@@ -69,11 +69,9 @@ fn a_signed_out_account_holds_its_starts_with_one_alert_whose_sign_in_is_account
     assert_eq!(alerts[0].str("signin"), Some("claude/work"));
 
     let cfg = drover::config::Config::load(&c.config).unwrap();
-    let pane = drover::setup::start(&c, &cfg, &b.on(&Fake::default()), "main", "claude/work", "web").unwrap();
+    let pane = drover::setup::start(&c, &cfg, &b.on(&Fake::default()), "claude/work", "web").unwrap();
     assert_eq!(b.last("account.login"), json!({"provider": "claude", "name": "work"}));
     assert_eq!(pane, "login-claude-work");
-    let screen = drover::setup::screen(&c, &b.on(&Fake::default()), &pane).unwrap();
-    assert_eq!(screen["closed"], json!(false), "{screen}");
 
     b.lock().accounts = vec![acct("work", "ready")];
     let f = acp_fake(&["echo", "claude-agent-acp"]);

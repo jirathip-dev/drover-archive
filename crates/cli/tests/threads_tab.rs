@@ -321,10 +321,10 @@ fn parity_34_each_composer_op_reaches_its_thread_op_and_the_screen_shows_it() {
         serde_json::from_str::<Value>(&body).unwrap()["toast"].clone()
     };
     let say = || find(&get(&s, "/screens/threads/t3", &ck), "say").clone();
-    let esc = || {
-        r.1.all("keys")
+    let cancels = || {
+        r.1.all("send")
             .iter()
-            .filter(|k| k["name"] == "orchestrator-t3")
+            .filter(|k| k["name"] == "orchestrator-t3" && k["cancel"] == true)
             .count()
     };
     let log = || read(&c.state).unwrap().to_vec();
@@ -366,11 +366,11 @@ fn parity_34_each_composer_op_reaches_its_thread_op_and_the_screen_shows_it() {
         json!({"thread": "t3", "text": "after this, edited", "q": q}),
     );
     assert_eq!(say()["queued"], json!([{"q": q, "text": "after this, edited"}]));
-    let before = esc();
+    let before = cancels();
     assert_eq!(post("thread-steer", json!({"thread": "t3", "q": q})), "sent");
     assert!(
-        say()["queued"] == json!([]) && esc() > before,
-        "steered: the queue empties, the turn gets Esc"
+        say()["queued"] == json!([]) && cancels() > before,
+        "steered: the queue empties, the turn is cancelled"
     );
     let sent = log()
         .into_iter()
@@ -387,9 +387,9 @@ fn parity_34_each_composer_op_reaches_its_thread_op_and_the_screen_shows_it() {
     let gone = log().into_iter().rfind(|e| e.kind == "thread-unqueue").unwrap();
     assert_eq!(gone.str("why"), Some("removed"));
 
-    let before = esc();
+    let before = cancels();
     assert_eq!(post("thread-stop", json!({"thread": "t3"})), "stopping");
-    assert_eq!(esc(), before + 1);
+    assert_eq!(cancels(), before + 1);
 
     assert_eq!(
         post("thread-model", json!({"thread": "t3", "effort": "high"})),
@@ -766,7 +766,7 @@ fn cards(name: &str) -> drover::Ctx {
     );
     let say = |d: Value| ev(T - 30, "thread-msg", d);
     say(json!({"thread": "t4", "from": "system", "text": "answered q9 for you: yes", "change": "q9"}));
-    say(json!({"thread": "t4", "from": "system", "text": "claude is signed out: sign in", "signin": "claude"}));
+    say(json!({"thread": "t4", "from": "system", "text": "claude is signed out: sign in", "signin": "claude/work"}));
     ev(
         T - 20,
         "thread-handoff",
@@ -885,8 +885,8 @@ fn parity_32_the_owner_settles_each_card_from_inside_its_thread() {
 
     post(&tap(find(&t, "m-25-sign-in")));
     assert!(
-        logged("setup").is_some_and(|e| e.str("name") == Some("claude")),
-        "a sign-in terminal starts"
+        logged("setup").is_some_and(|e| e.str("name") == Some("claude/work")),
+        "the shed account signs in"
     );
 
     let t = get(&s, "/screens/threads/t4", &ck);

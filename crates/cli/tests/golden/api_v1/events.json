@@ -71,7 +71,7 @@
         "act": "idle",
         "coat": "",
         "data": {
-          "device": "iPhone e142"
+          "device": "iPhone 5d30"
         },
         "fleet": "drover",
         "glyph": "·",
@@ -164,11 +164,11 @@
         "act": "idle",
         "coat": "",
         "data": {
-          "host": "bazzite",
-          "machine": "bazzite",
-          "name": "claude B",
-          "pane": "drover-setup-claude-B",
-          "via": "web iPhone e142"
+          "host": "main",
+          "machine": null,
+          "name": "claude/work",
+          "pane": "login-claude-work",
+          "via": "web iPhone 5d30"
         },
         "fleet": "",
         "glyph": "·",

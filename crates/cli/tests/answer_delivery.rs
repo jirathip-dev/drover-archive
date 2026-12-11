@@ -47,9 +47,9 @@ fn shed(c: &drover::Ctx) -> FakeShed {
 
 fn typed(sh: &FakeShed, pane: &str, text: &str) -> bool {
     let seen = sh.lock().seen.clone();
-    let send = (seen.iter()).position(|(m, p)| m == "send" && p["name"] == LANE && p["text"] == text);
-    let enter = (seen.iter()).rposition(|(m, p)| m == "keys" && p["name"] == pane && p["keys"] == json!(["Enter"]));
-    matches!((send, enter), (Some(s), Some(e)) if s < e)
+    let working = (seen.iter()).position(|(m, p)| m == "state" && p["name"] == pane);
+    let send = (seen.iter()).rposition(|(m, p)| m == "send" && p["name"] == pane && p["text"] == text);
+    matches!((working, send), (Some(w), Some(s)) if w < s) && seen.iter().all(|(m, _)| m != "keys")
 }
 
 #[test]

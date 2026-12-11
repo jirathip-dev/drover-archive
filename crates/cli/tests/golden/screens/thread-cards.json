@@ -215,7 +215,7 @@
           "type": "button",
           "values": {
             "host": "local",
-            "name": "claude",
+            "name": "claude/work",
             "thread": "t4"
           }
         }

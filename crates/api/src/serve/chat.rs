@@ -654,7 +654,7 @@ fn stop(r: &dyn Runner, events: &[Event], id: &str) {
         .filter(|e| e.kind == "orchestrator-start")
         .and_then(|e| e.str("pane"))
     {
-        drop(crate::term::keys(r, p, "Escape"));
+        drop(crate::shed::cancel(r, p));
     }
 }
 

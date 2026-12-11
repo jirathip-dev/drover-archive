@@ -36,9 +36,9 @@ fn hog(name: &str, idle: u32) -> (drover::Ctx, Fake, FakeShed) {
     (c, r, sh)
 }
 
-fn escapes(sh: &FakeShed) -> Vec<serde_json::Value> {
-    let esc = |p: &serde_json::Value| p["name"] == LANE && p["keys"][0] == "esc";
-    sh.all("keys").into_iter().filter(esc).collect()
+fn cancels(sh: &FakeShed) -> Vec<serde_json::Value> {
+    let cancel = |p: &serde_json::Value| p["name"] == LANE && p["cancel"] == true;
+    sh.all("send").into_iter().filter(cancel).collect()
 }
 
 fn pass(c: &drover::Ctx, r: &Fake, secs: u64) {
@@ -57,7 +57,7 @@ fn a_busy_lane_on_a_host_under_its_load_limit_is_left_alone() {
         pass(&c, &r, p * 300);
     }
     assert!(kinds(&c, "lane-hog").is_empty());
-    assert_eq!(escapes(&sh), <[serde_json::Value; 0]>::default());
+    assert_eq!(cancels(&sh), <[serde_json::Value; 0]>::default());
 }
 
 #[test]
@@ -83,7 +83,7 @@ fn a_lane_over_half_the_cpu_three_passes_running_is_paused_once_and_killed_only_
         "{why}"
     );
     assert_eq!(kinds(&c, "stop").len(), 1, "one stop");
-    assert_eq!(escapes(&sh).len(), 1, "Esc sent once");
+    assert_eq!(cancels(&sh).len(), 1, "its turn cancelled once");
     assert!(
         !r.called("kill") && !sh.called("kill", LANE),
         "nothing killed before the owner's tap"

@@ -143,7 +143,6 @@ fn child(case: &str, dir: &Path) {
     for n in 1..=LANES {
         let agent = format!("sendmeter-impl-{n}");
         r.1.lane(&agent, "idle", &format!("/wt/{agent}"));
-        r.1.screen(&agent, "⏺ Working on it\n\n❯ \n");
     }
     let cases: Vec<_> = CASES.iter().filter(|k| case == "prep" || k.name == case).collect();
     let t0 = cpu_ms();

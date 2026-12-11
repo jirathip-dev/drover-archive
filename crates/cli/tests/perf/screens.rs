@@ -63,7 +63,6 @@ fn live_shaped() -> (drover::Ctx, Fake, &'static FakeShed) {
         }
         if n <= 10 {
             sh.lane(&agent, "idle", &format!("/wt/{agent}"));
-            sh.screen(&agent, "⏺ Working on it\n\n❯ \n");
         }
     }
     for i in 0..3_000 - u64::try_from(log.len()).unwrap() {

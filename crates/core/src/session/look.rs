@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-/// The one read-only program a host runs a pass: its terminals with only the fields drover reads, and each exited lane's last screen lines and last ACP event.
+/// The one read-only program a host runs a pass: its terminals with only the fields drover reads, and each exited lane's last ACP event.
 pub const PROGRAM: &str = r"
 const quiet = ['usage', 'session', 'resources']
 const kept = (t) => ({
@@ -16,23 +16,18 @@ const kept = (t) => ({
   exit: t.exit, pid: t.pid, reported: t.reported, resources: t.resources, acp: t.acp, account: t.account,
 })
 const last = async (t) => {
-  const [screen, acp] = await Promise.all([
-    shed.read({name: t.name, lines: 5000}).catch(() => null),
-    t.acp == null ? Promise.resolve(null) : shed.read({name: t.name, events: true, n: 20}).catch(() => null),
-  ])
-  const lines = screen == null ? [] : screen.text.split('\n').map((l) => l.trim()).filter((l) => l !== '')
+  const acp = await shed.read({name: t.name, events: true, n: 20}).catch(() => null)
   const said = acp == null ? [] : acp.events.filter((e) => !quiet.includes(e.event))
-  return [t.name, {text: screen == null ? null : lines.slice(-3).join('\n'), event: said.at(-1) ?? null}]
+  return [t.name, {event: said.at(-1) ?? null}]
 }
 const terms = await shed.ls({})
 const gone = terms.filter((t) => t.state === 'exited' && t.labels.fleet != null)
 return {terms: terms.map(kept), words: Object.fromEntries(await Promise.all(gone.map(last)))}
 ";
 
-/// An exited lane's last words as its host trimmed them: its screen's last lines and its last ACP event.
+/// An exited lane's last words as its host trimmed them: its last ACP event.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Said {
-    pub text: Option<String>,
     pub event: Option<Logged>,
 }
 

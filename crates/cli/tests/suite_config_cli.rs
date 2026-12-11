@@ -51,8 +51,6 @@ mod schemes;
 mod self_update;
 #[path = "setup_neutral.rs"]
 mod setup_neutral;
-#[path = "setup_terminal.rs"]
-mod setup_terminal;
 #[path = "tangelo.rs"]
 mod tangelo;
 #[path = "tmpdir.rs"]

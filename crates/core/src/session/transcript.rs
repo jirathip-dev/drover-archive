@@ -5,18 +5,12 @@ use anyhow::{Context, Result};
 use serde_json::json;
 use std::path::PathBuf;
 
-/// A session's own log as shed keeps it: an ACP session's events, a PTY session's text.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Transcript {
-    Events(Vec<Logged>),
-    Screen(String),
-}
+/// A session's own log as shed keeps it: its ACP events.
+pub type Transcript = Vec<Logged>;
 
-const LINES: usize = 5000;
-
-fn file(ctx: &Ctx, agent: &str, ext: &str) -> Option<PathBuf> {
+fn file(ctx: &Ctx, agent: &str) -> Option<PathBuf> {
     let plain = !agent.starts_with('.') && agent.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
-    plain.then(|| ctx.state.with_file_name("transcripts").join(format!("{agent}.{ext}")))
+    plain.then(|| ctx.state.with_file_name("transcripts").join(format!("{agent}.jsonl")))
 }
 
 /// Session `name`'s log from shed on `r` (events `before` that seq, the last `n`); None when shed has no such session.
@@ -27,81 +21,68 @@ pub fn read(r: &dyn Runner, name: &str, before: Option<u64>, n: Option<usize>) -
     }
 }
 
-/// Session `s`'s log from shed on `r`, as `read` reads it (a screen's last `n` lines, at most 5,000).
+/// Session `s`'s ACP events from shed on `r`, as `read` reads them.
 pub fn of(r: &dyn Runner, s: &super::Session, before: Option<u64>, n: Option<usize>) -> Result<Transcript> {
-    let name = &s.name;
     let w = r.shed().context("no shed runtime")?.wire;
-    let p = ReadParams {
-        name: name.clone(),
-        lines: (!s.acp).then(|| n.map_or(LINES, |n| n.min(LINES))),
-        history: !s.acp,
-        events: s.acp,
-        before: before.filter(|_| s.acp),
-        n: n.filter(|_| s.acp),
+    let got: ReadResult = serde_json::from_value(crate::shed::call(
+        r,
+        &w,
+        Method::Read,
+        json!(events(&s.name, before, n)),
+    )?)?;
+    Ok(got.events)
+}
+
+fn events(name: &str, before: Option<u64>, n: Option<usize>) -> ReadParams {
+    ReadParams {
+        name: name.into(),
+        lines: None,
+        history: false,
+        events: true,
+        before,
+        n,
         since: None,
-    };
-    let got: ReadResult = serde_json::from_value(crate::shed::call(r, &w, Method::Read, json!(p))?)?;
-    Ok(if s.acp {
-        Transcript::Events(got.events)
-    } else {
-        Transcript::Screen(got.text)
-    })
+    }
 }
 
 /// Lane `agent`'s log: live from shed, else the copy `archive` kept; ACP events `before` that seq, the last `n`.
 pub fn page(r: &dyn Runner, ctx: &Ctx, agent: &str, before: Option<u64>, n: usize) -> Option<Transcript> {
-    match read(r, agent, before, Some(n)) {
-        Ok(Some(t)) => Some(t),
-        _ => match archived(ctx, agent)? {
-            Transcript::Events(ev) => {
-                let mut ev: Vec<Logged> = ev.into_iter().filter(|e| before.is_none_or(|b| e.seq < b)).collect();
-                Some(Transcript::Events(ev.split_off(ev.len().saturating_sub(n))))
-            }
-            t @ Transcript::Screen(_) => Some(t),
-        },
+    if let Ok(Some(t)) = read(r, agent, before, Some(n)) {
+        return Some(t);
     }
+    let mut ev: Vec<Logged> = (archived(ctx, agent)?.into_iter())
+        .filter(|e| before.is_none_or(|b| e.seq < b))
+        .collect();
+    Some(ev.split_off(ev.len().saturating_sub(n)))
 }
 
 /// Copy session `name`'s log to the state dir (mode 0600) before drover removes it from shed.
 pub fn archive(r: &dyn Runner, ctx: &Ctx, name: &str) -> Result<()> {
-    let (Some(t), Some(dir)) = (read(r, name, None, None)?, file(ctx, name, "txt")) else {
+    let (Some(ev), Some(path)) = (read(r, name, None, None)?, file(ctx, name)) else {
         return Ok(());
     };
-    std::fs::create_dir_all(dir.parent().context("no transcripts dir")?)?;
-    let (ext, body) = match &t {
-        Transcript::Events(ev) => ("jsonl", ev.iter().map(|e| json!(e).to_string() + "\n").collect()),
-        Transcript::Screen(text) => ("txt", text.clone()),
-    };
-    let path = file(ctx, name, ext).context("no transcript file")?;
+    std::fs::create_dir_all(path.parent().context("no transcripts dir")?)?;
+    let body: String = ev.iter().map(|e| json!(e).to_string() + "\n").collect();
     crate::devices::write0600(&path, body.as_bytes())?;
     Ok(())
 }
 
 /// The copy `archive` kept of lane `agent`'s log.
 pub fn archived(ctx: &Ctx, agent: &str) -> Option<Transcript> {
-    if let Some(t) = file(ctx, agent, "jsonl").and_then(|f| std::fs::read_to_string(f).ok()) {
-        let ev = t.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
-        return Some(Transcript::Events(ev));
-    }
-    let t = std::fs::read_to_string(file(ctx, agent, "txt")?).ok()?;
-    Some(Transcript::Screen(t))
+    let t = std::fs::read_to_string(file(ctx, agent)?).ok()?;
+    Some(t.lines().filter_map(|l| serde_json::from_str(l).ok()).collect())
 }
 
 /// Whether drover keeps a copy of lane `agent`'s log.
 pub fn kept(ctx: &Ctx, agent: &str) -> bool {
-    ["jsonl", "txt"]
-        .iter()
-        .any(|x| file(ctx, agent, x).is_some_and(|f| f.is_file()))
+    file(ctx, agent).is_some_and(|f| f.is_file())
 }
 
 /// Drop the copy of lane `agent`'s log (its worktree went).
 pub fn forget(ctx: &Ctx, agent: &str) {
-    for x in ["jsonl", "txt"] {
-        let _ = file(ctx, agent, x).map(std::fs::remove_file);
-    }
+    let _ = file(ctx, agent).map(std::fs::remove_file);
 }
 
-const LAST_LINES: usize = 3;
 const LAST_EVENTS: usize = 20;
 
 fn last_event(e: &EventKind) -> String {
@@ -125,84 +106,43 @@ fn last_event(e: &EventKind) -> String {
     }
 }
 
-/// Sessions `names`' last words on wire `w`, masked: each one's screen's last lines (where the bridge echoes the adapter's stderr) and its last ACP event; the pass's look has them, else one connection reads them.
+/// Sessions `names`' last words on wire `w`, masked: each one's last ACP event; the pass's look has them, else one connection reads them.
 pub fn last_words(r: &dyn Runner, w: &crate::shed::Wire, names: &[&str]) -> Vec<Option<String>> {
     let look = super::look::cached(r, w).and_then(Result::ok);
     let kept = look.as_ref().and_then(|l| l.words.as_ref());
     if let Some(kept) = kept.filter(|k| names.iter().all(|n| k.contains_key(*n))) {
-        let one = |n: &&str| kept.get(*n).and_then(|s| words(s.text.as_deref(), s.event.as_ref()));
+        let one = |n: &&str| kept.get(*n).and_then(|s| words(s.event.as_ref()));
         return names.iter().map(one).collect();
     }
-    let reads = |name: &&str| {
-        let p = ReadParams {
-            name: (*name).into(),
-            lines: Some(LINES),
-            history: false,
-            events: false,
-            before: None,
-            n: None,
-            since: None,
-        };
-        let acp = ReadParams {
-            lines: None,
-            events: true,
-            n: Some(LAST_EVENTS),
-            ..p.clone()
-        };
-        [(Method::Read, json!(p)), (Method::Read, json!(acp))]
-    };
-    let qs: Vec<_> = names.iter().flat_map(reads).collect();
+    let qs: Vec<_> = (names.iter())
+        .map(|n| (Method::Read, json!(events(n, None, Some(LAST_EVENTS)))))
+        .collect();
     let got = crate::shed::calls(r, w, &qs).unwrap_or_default().into_iter();
-    let mut got = got.map(|g| serde_json::from_value::<ReadResult>(g.ok()?).ok());
     let said = |e: &&Logged| {
         !matches!(
             e.kind,
             EventKind::Usage(_) | EventKind::Session(_) | EventKind::Resources(_)
         )
     };
-    names
-        .iter()
-        .map(|_| {
-            let (screen, acp) = (got.next().flatten(), got.next().flatten());
-            let last = acp.as_ref().and_then(|g| g.events.iter().rfind(said));
-            words(screen.as_ref().map(|g| g.text.as_str()), last)
-        })
+    let read = got.map(|g| serde_json::from_value::<ReadResult>(g.ok()?).ok());
+    read.map(|g| words(g.as_ref().and_then(|g| g.events.iter().rfind(said))))
+        .chain(std::iter::repeat(None))
+        .take(names.len())
         .collect()
 }
 
-fn words(screen: Option<&str>, last: Option<&Logged>) -> Option<String> {
-    let screen = screen.map(|text| {
-        let mut lines: Vec<&str> = text
-            .lines()
-            .rev()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .take(LAST_LINES)
-            .collect();
-        lines.reverse();
-        lines.join(" | ")
-    });
-    let last = last.map(|e| last_event(&e.kind));
-    let parts: Vec<String> = [
-        screen.filter(|s| !s.is_empty()).map(|s| format!("last output: {s}")),
-        last.filter(|s| !s.is_empty()).map(|s| format!("last ACP: {s}")),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    (!parts.is_empty()).then(|| crate::lanes::mask(&parts.join("; ")))
+fn words(last: Option<&Logged>) -> Option<String> {
+    let last = last.map(|e| last_event(&e.kind)).filter(|s| !s.is_empty())?;
+    Some(crate::lanes::mask(&format!("last output: {last}")))
 }
 
-/// A transcript's last reply line (ACP) or last text line (PTY), trimmed.
+/// A transcript's last reply line, trimmed.
 pub fn last_line(t: &Transcript) -> String {
     let reply = |e: &Logged| match &e.kind {
         EventKind::Reply { text, .. } => Some(text.clone()),
         _ => None,
     };
-    let text = match t {
-        Transcript::Events(ev) => ev.iter().rev().find_map(reply).unwrap_or_default(),
-        Transcript::Screen(s) => s.clone(),
-    };
+    let text = t.iter().rev().find_map(reply).unwrap_or_default();
     text.lines()
         .rev()
         .map(str::trim)
@@ -214,12 +154,9 @@ pub fn last_line(t: &Transcript) -> String {
 /// An ACP log's prompts, final replies and commands run (shell tool titles), masked: the next lane's handover.
 pub fn said(t: &Transcript) -> [Vec<String>; 3] {
     let mut out: [Vec<String>; 3] = Default::default();
-    let Transcript::Events(ev) = t else {
-        return out;
-    };
     let one = |s: &str| crate::lanes::mask(&s.split_whitespace().collect::<Vec<_>>().join(" "));
     let mut ids = std::collections::BTreeSet::new();
-    for e in ev {
+    for e in t {
         match &e.kind {
             EventKind::Turn { prompt, .. } => out[0].push(one(prompt)),
             EventKind::Reply { text, .. } if !text.trim().is_empty() => out[1].push(one(text)),

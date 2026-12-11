@@ -35,7 +35,15 @@
         "supabase db start",
         "DOCKER_HOST=",
         "open -a Docker",
-        "open -a OrbStack"
+        "open -a OrbStack",
+        ".gatekeeper/run",
+        "just check",
+        "just gate",
+        "cargo test",
+        "cargo nextest run",
+        "pnpm -r test",
+        "pnpm --recursive test",
+        "npm test"
       ],
       "effort": null,
       "env": [],

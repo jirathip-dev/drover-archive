@@ -23,22 +23,22 @@ pub fn shows_working(c: &drover::Ctx, b: &FakeShed, cookie: &str) {
 
 pub struct Typing<'a>(pub common::fake_shed::Cli<'a>, pub &'a FakeShed);
 impl Typing<'_> {
-    pub fn esc(&self) -> usize {
-        let keys = self.1.all("keys");
-        keys.iter()
-            .filter(|k| k["name"] == "orchestrator-t1" && k["keys"] == serde_json::json!(["esc"]))
+    pub fn cancels(&self) -> usize {
+        let sent = self.1.all("send");
+        sent.iter()
+            .filter(|k| k["name"] == "orchestrator-t1" && k["cancel"] == true)
             .count()
     }
 }
 impl Typing<'_> {
-    pub fn esc_before(&self, text: &str) -> Option<usize> {
+    pub fn cancels_before(&self, text: &str) -> Option<usize> {
         let st = self.1.lock();
         let t1 = st.seen.iter().filter(|(_, p)| p["name"] == "orchestrator-t1");
-        let mut esc = 0;
+        let mut cancels = 0;
         for (m, p) in t1 {
             match m.as_str() {
-                "keys" if p["keys"] == serde_json::json!(["esc"]) => esc += 1,
-                "send" if p["text"].as_str().is_some_and(|t| t.ends_with(text)) => return Some(esc),
+                "send" if p["cancel"] == true => cancels += 1,
+                "send" if p["text"].as_str().is_some_and(|t| t.ends_with(text)) => return Some(cancels),
                 _ => {}
             }
         }

@@ -423,7 +423,6 @@ fn idle_lanes_render_their_reason() {
     sh.attach(&c);
     for n in names {
         sh.lane(n, "idle", "/x");
-        sh.screen(n, "");
     }
     let r = sh.on(&r);
     let s = Server::new(&c, &r, None);
@@ -546,7 +545,6 @@ fn a_long_reason_stays_whole_and_only_on_its_lane() {
     sh.attach(&c);
     for n in ["tangelo-rev-2859-r2", "tangelo-impl-2859"] {
         sh.lane(n, "idle", "/x");
-        sh.screen(n, "");
     }
     let f = Fake::default();
     let r = sh.on(&f);
@@ -922,8 +920,6 @@ fn lane_groups_api_and_screen() -> (serde_json::Value, serde_json::Value) {
     ] {
         sh.lane(n, "idle", "/x");
     }
-    sh.add("scratch", json!({"fleet": "-", "harness": "codex"}));
-    sh.set("scratch", |t| t["reported"] = json!({"state": "idle"}));
     let r = sh.on(&r);
     let s = Server::new(&c, &r, None);
     let v = serde_json::from_str(&api(&s, "", "", NOW, "lanes")).unwrap();
@@ -962,7 +958,6 @@ fn each_lane_groups_by_what_its_issue_does_on_the_api_and_the_lanes_screen() {
         ("sendmeter-impl-51", "owner"),
         ("sendmeter-impl-10", "stuck"),
         ("sendmeter-impl-8", "idle pane"),
-        ("scratch", "idle pane"),
     ] {
         assert_eq!(group.get(lane).map(String::as_str), Some(want), "{lane}: {group:?}");
     }

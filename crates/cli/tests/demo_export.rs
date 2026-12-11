@@ -78,7 +78,7 @@ fn demo_export_writes_the_file_set_without_running_anything() {
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
     sheets.sort();
-    assert_eq!(sheets.len(), 11, "{sheets:?}");
+    assert_eq!(sheets.len(), 10, "{sheets:?}");
     for l in &sheets {
         let j = screen(&site, &format!("screens/lanes/{l}"));
         assert_eq!(j["type"], "sheet", "{l}: {j}");

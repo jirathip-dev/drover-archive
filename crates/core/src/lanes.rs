@@ -14,7 +14,7 @@ pub struct Lane {
     /// Agent name: the shed session's name.
     pub name: String,
     pub issue: Option<u64>,
-    /// impl | rev | design, or `other` when drover did not spawn it.
+    /// impl | rev | design.
     pub role: String,
     pub harness: String,
     pub model: Option<String>,
@@ -37,7 +37,7 @@ pub struct Lane {
     pub worktree: Option<String>,
     /// Its workspace root, from the spawn.
     pub root: Option<String>,
-    /// The runtime it was spawned in (`shed` | `shed-acp`), from its spawn: never the config's now.
+    /// The runtime it runs in: `shed-acp`.
     pub runtime: String,
     /// Where it runs, as every surface shows it: its host while 2+ hosts are enabled (`air`, or empty).
     pub place: String,
@@ -145,36 +145,30 @@ pub fn join(
     let starts = crate::events::of_kind(events, &["orchestrator-start"]).into_iter();
     let orchestrators: BTreeSet<&str> = starts.filter_map(|e| e.str("agent")).collect();
     for a in sessions.live().filter(|a| !orchestrators.contains(a.name.as_str())) {
-        let mut l = Lane {
+        let Some(e) = by_name(&a.name) else { continue };
+        let l = Lane {
             name: a.name.clone(),
             state: LaneState::Live(a.status().unwrap_or(Status::Unreported)),
             host: a.host.clone(),
             machine: a.machine.clone(),
-            runtime: if a.acp { "shed-acp" } else { "shed" }.into(),
             session: Some(a.clone()),
             ..Lane::default()
         };
-        if let Some(e) = by_name(&a.name) {
-            l = from_spawn(e, l);
-            let parked = (e.issue)
-                .and_then(|n| st.get(&(e.fleet.clone(), n)))
-                .is_some_and(|s| s.state == "parked");
-            if a.status() == Some(Status::Done) && !parked && owner(events, e) {
-                l.state = LaneState::Owner;
-            }
-            if !seen.insert(a.name.clone()) {
-                let rank = |s: &LaneState| SECTIONS.iter().position(|x| *x == s.word()).unwrap_or(IDLE);
-                if let Some(o) = out.iter_mut().find(|o: &&mut Lane| o.name == a.name) {
-                    if rank(&l.state) < rank(&o.state) {
-                        *o = l;
-                    }
+        let mut l = from_spawn(e, l);
+        let parked = (e.issue)
+            .and_then(|n| st.get(&(e.fleet.clone(), n)))
+            .is_some_and(|s| s.state == "parked");
+        if a.status() == Some(Status::Done) && !parked && owner(events, e) {
+            l.state = LaneState::Owner;
+        }
+        if !seen.insert(a.name.clone()) {
+            let rank = |s: &LaneState| SECTIONS.iter().position(|x| *x == s.word()).unwrap_or(IDLE);
+            if let Some(o) = out.iter_mut().find(|o: &&mut Lane| o.name == a.name) {
+                if rank(&l.state) < rank(&o.state) {
+                    *o = l;
                 }
-                continue;
             }
-        } else {
-            l.fleet = a.labels.get("fleet").filter(|f| cfg.fleet.contains_key(*f)).cloned();
-            l.role = "other".into();
-            l.harness = a.labels.get("harness").map_or("shell", String::as_str).into();
+            continue;
         }
         out.push(l);
     }
@@ -416,7 +410,7 @@ fn from_spawn(e: &Event, l: Lane) -> Lane {
         machine: s("machine").or(l.machine),
         worktree: s("worktree"),
         root: s("root"),
-        runtime: s("runtime").unwrap_or_else(|| "shed".into()),
+        runtime: "shed-acp".into(),
         runs_on: e.data.get("runs_on").filter(|v| v.is_object()).map(RunsOn::of),
         ..l
     }
@@ -678,16 +672,6 @@ fn word(w: &str) -> (String, bool) {
     (w.into(), false)
 }
 
-/// The text's last `n` non-empty lines, masked.
-pub fn tail(screen: &str, n: usize) -> Vec<String> {
-    let lines: Vec<&str> = screen.lines().filter(|l| !l.trim().is_empty()).collect();
-    lines
-        .iter()
-        .skip(lines.len().saturating_sub(n))
-        .map(|l| mask(l.trim_end()))
-        .collect()
-}
-
 /// Each enabled host's shed sessions that are no lane or conductor, or `{host, error}` for a host whose shed fails.
 pub fn others(cfg: &Config, r: &dyn Runner, events: &[Event]) -> Vec<Value> {
     let ours = crate::events::of_kind(events, &["spawn", "orchestrator-start"]).into_iter();
@@ -706,7 +690,7 @@ pub fn others(cfg: &Config, r: &dyn Runner, events: &[Event]) -> Vec<Value> {
                     None => "exited",
                 };
                 let last = crate::session::transcript::read(&on, &t.name, None, Some(50)).ok().flatten();
-                json!({"name": t.name, "host": host, "runtime": if t.acp { "acp" } else { "shed" },
+                json!({"name": t.name, "host": host, "runtime": "shed-acp",
                     "labels": t.labels, "state": state, "last": last.as_ref().map(crate::session::transcript::last_line).unwrap_or_default()})
             })),
             Err(e) => out.push(json!({"host": host, "error": format!("{e:#}")})),

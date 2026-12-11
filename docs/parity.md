@@ -69,7 +69,7 @@ rows; each of them names it. A UI PR's body carries a `## Parity` section naming
 | 50 | Lane row: name and age, waiting reason, one-line "now:" | parity_50 | kept |
 | 51 | Parked, dead and host-offline states with plain reasons | — | open |
 | 52 | Conductor sessions listed as lanes; tap opens thread | — | open |
-| 53 | Non-drover agents get only [close pane] | parity_53 | kept |
+| 53 | Non-drover agents get only [close pane] | parity_53 | dropped q2352 |
 | 54 | iOS-style bottom sheet: drag, 3 snap heights, flick, no flash | parity_r25 | open |
 | 55 | Transcript as role blocks; rolling log; load more | — | open |
 | 56 | Summary view with a full-conversation toggle | — | open |
@@ -113,7 +113,7 @@ rows; each of them names it. A UI PR's body carries a `## Parity` section naming
 | R4 | iOS keyboard: composer gap, page jump, thread loses its place (#443) | parity_r4 | kept |
 | R5 | A full-screen loader hides the page on slow loads | parity_r5 | kept |
 | R6 | Requests do quadratic work over the whole event log | parity_r6 | kept |
-| R7 | Per-request live I/O (ssh, pane reads) on page loads | parity_r7 | kept |
+| R7 | Per-request live I/O (ssh, shed reads) on page loads | parity_r7 | kept |
 | R8 | A broad `pkill`/`killall` from one agent kills every agent | parity_r8 | kept |
 | R9 | Superseding an agent logs its close after the new start | parity_r9 | kept |
 | R10 | An ask made during startup is hidden | — | open |

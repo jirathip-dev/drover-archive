@@ -105,7 +105,6 @@ fn live(f: &str, sh: &FakeShed, log: &mut Vec<String>) {
         log.push(ev(t, f, Some(n), "spawn", spawn(f, n)));
         log.push(ev(t + 1, f, Some(n), "pushed", json!({"sha": "a".repeat(40)})));
         sh.lane(&agent, "idle", &format!("/wt/{agent}"));
-        sh.screen(&agent, "⏺ Working on it\n\n❯ \n");
     }
 }
 

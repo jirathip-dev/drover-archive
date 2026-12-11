@@ -936,7 +936,7 @@ fn answer_lane<'a>(events: &'a [Event], ask: &Event) -> Option<&'a Event> {
     own.filter(open).or_else(|| events.iter().rfind(on_issue)).filter(open)
 }
 
-/// Type the answer `msg` into its lane, Enter; log `answer-delivered`, or (`first`: it must land) `-undelivered`.
+/// Prompt its lane with the answer `msg`; log `answer-delivered`, or (`first`: it must land) `-undelivered`.
 pub fn deliver(ctx: &Ctx, cfg: &Config, r: &dyn Runner, ask: &Event, msg: &str, first: bool) -> Result<Option<String>> {
     let events = working(&ctx.state)?;
     let sp = answer_lane(&events, ask);
@@ -948,15 +948,11 @@ pub fn deliver(ctx: &Ctx, cfg: &Config, r: &dyn Runner, ask: &Event, msg: &str, 
     let dir = std::path::Path::new(wt.unwrap_or_default());
     let live = all.iter().find(|a| a.in_dir("", dir) && a.name == agent);
     let pane = sp.and_then(|e| e.str("pane")).or_else(|| Some(live?.name.as_str()));
-    let typed = |p| {
-        term::awake(ctx, on, agent)
-            .and_then(|()| term::prompt(on, agent, msg))
-            .and_then(|_| term::keys(on, p, "Enter"))
-    };
-    let why = match pane.map(|p| (p, typed(p))) {
+    let typed = || term::tell(ctx, on, agent, msg);
+    let why = match pane.map(|_| typed()) {
         None => "no open lane for this ask".into(),
-        Some((_, Err(e))) => format!("{e:#}"),
-        Some((p, Ok(_))) if first && !term::landed(on, agent, p, msg) => "the agent did not pick it up".into(),
+        Some(Err(e)) => format!("{e:#}"),
+        Some(Ok(())) if first && !term::landed(on, agent, msg) => "the agent did not pick it up".into(),
         Some(_) => String::new(),
     };
     let kind = match (why.is_empty(), live) {

@@ -940,14 +940,11 @@ impl<'a> Server<'a> {
             res
         } else if path == "/setup" {
             let (via, s) = (format!("web {}", dev.label), body::<crate::api::Setup>(f));
-            Config::kept(ctx).and_then(|c| crate::setup::start(ctx, &c, &self.r, &s.host, &s.name, &via))
+            Config::kept(ctx).and_then(|c| crate::setup::start(ctx, &c, &self.r, &s.name, &via))
         } else if pick {
             refused("BAD_VALUE", "no menu: shed reports none")
-        } else if act {
-            self.act(ctx, dev, &body(f))
         } else {
-            let s = body::<crate::api::Send>(f);
-            crate::setup::send(ctx, &self.r, &s.setup, &s.text)
+            self.act(ctx, dev, &body(f))
         };
         if pick || act || path == "/thread" {
             self.purge();
@@ -960,7 +957,7 @@ impl<'a> Server<'a> {
         let (mut out, cfg) = (vec![], Config::kept(ctx)?);
         let (agent, yes, op) = (f.agent.as_str(), f.confirm == "1", f.op.as_str());
         let sp = crate::events::last_spawn(&working(&ctx.state)?, agent).map(|e| (e.fleet.clone(), e.issue));
-        let Some((fleet, issue)) = sp.or_else(|| (op == "close").then(|| (String::new(), None))) else {
+        let Some((fleet, issue)) = sp else {
             return refused("NO_SUCH_AGENT", format!("no lane `{agent}` in the log"));
         };
         match op {
@@ -975,8 +972,7 @@ impl<'a> Server<'a> {
                 (None, Some(agent), false, false, false),
                 yes,
             )?),
-            "close" => crate::check::close(ctx, &cfg, &self.r, &mut out, agent, None)?,
-            op => return refused("BAD_VALUE", format!("op is stop, kill, clean or close, not `{op}`")),
+            op => return refused("BAD_VALUE", format!("op is stop, kill or clean, not `{op}`")),
         }
         if yes || op == "stop" {
             let d = serde_json::json!({"via": "web", "agent": agent, "device": dev.label, "op": op});
@@ -986,43 +982,14 @@ impl<'a> Server<'a> {
     }
 
     fn transcript(&self, ctx: &Ctx, q: &BTreeMap<String, String>) -> Option<String> {
-        if let Some(p) = q.get("setup") {
-            return crate::setup::screen(ctx, &self.r, p).ok().map(|j| j.to_string());
-        }
-        let n = |k: &str, d: usize| q.get(k).and_then(|v| v.parse().ok()).unwrap_or(d);
-        let (lines, before) = (n("lines", 200).min(200), n("before", 0));
         let (cfg, events) = (Config::kept(ctx).ok()?, working(&ctx.state).ok()?);
         let agent = q.get("agent")?;
         let ls = self.lanes(ctx.now, &cfg, &events, &events.states)?;
-        let l = ls.into_iter().find(|l| &l.name == agent);
-        let sp = crate::events::last_spawn(&events, agent);
-        if l.is_none() && sp.is_none() {
-            return None;
-        }
-        let on = crate::hosts::On::of(&self.r, sp);
-        let live = l.as_ref().and_then(|l| l.session.as_ref());
-        let t = match live {
-            Some(s) => crate::session::transcript::of(&on, s, None, s.acp.then_some(1)).ok(),
-            None => crate::session::transcript::page(&on, ctx, agent, None, 1),
-        };
-        if t.is_none() && l.as_ref().is_none_or(|l| l.session.is_none()) {
-            return None;
-        }
-        let text = match t {
-            Some(crate::session::transcript::Transcript::Screen(t)) => t,
-            _ => String::new(),
-        };
-        let all: Vec<String> = text.lines().map(lanes::mask).collect();
-        let end = all.len().saturating_sub(before);
-        let page = tails::window(all.get(..end).unwrap_or_default(), lines, 32);
-        let Some(l) = l.filter(|l| l.session.is_some()) else {
-            return serde_json::to_string(&Chat {
-                lines: page.to_vec(),
-                before: before + page.len(),
-                more: end > page.len(),
-                ..Chat::default()
-            })
-            .ok();
+        let l = ls.into_iter().find(|l| &l.name == agent && l.session.is_some());
+        let Some(l) = l else {
+            let sp = crate::events::last_spawn(&events, agent)?;
+            crate::session::transcript::page(&crate::hosts::On::of(&self.r, Some(sp)), ctx, agent, None, 1)?;
+            return serde_json::to_string(&Chat::default()).ok();
         };
         let note = |e: &&Event| {
             let t = match e.kind.as_str() {
@@ -1038,23 +1005,17 @@ impl<'a> Server<'a> {
             })
         };
         let notices: Vec<_> = events.iter().filter_map(|e| note(&e)).collect();
-        let acts: &[&str] = if l.role == "other" {
-            &["close"]
-        } else {
-            &["stop", "kill", "clean"]
-        };
         serde_json::to_string(&Chat {
             said: None,
             older: false,
             notices,
             harness: l.harness.clone(),
-            acts: acts.iter().map(|&a| a.into()).collect(),
-            pane: l.pane().filter(|_| l.role == "other").map(String::from),
-            lines: page.to_vec(),
+            acts: ["stop", "kill", "clean"].map(String::from).to_vec(),
+            lines: vec![],
             live: 0,
             status: l.note(),
-            before: before + page.len(),
-            more: end > page.len(),
+            before: 0,
+            more: false,
         })
         .ok()
     }
@@ -1187,7 +1148,7 @@ impl<'a> Server<'a> {
             choosing: chat::choosing(ev),
             asks: asks.collect(),
             blocked: (all.iter().filter(|l| l.state.word() == "blocked"))
-                .map(|l| self.blocked(ctx, l, paired))
+                .map(|l| Self::blocked(l, paired))
                 .collect(),
             issues: Self::needs_human(ctx, cfg, ev, st),
             config: Config::loaded(ctx).err().map(|e| format!("{:#}", e.0)),
@@ -1248,22 +1209,13 @@ impl<'a> Server<'a> {
                 .count()
     }
 
-    fn blocked(&self, ctx: &Ctx, l: &lanes::Lane, paired: bool) -> Blocked {
-        let memo = self.cached(ctx.now, 2);
-        let on = l.on(&memo);
-        let text = l.session.as_ref().filter(|_| paired).and_then(|s| {
-            match crate::session::transcript::of(&on, s, None, s.acp.then_some(1)).ok()? {
-                crate::session::transcript::Transcript::Screen(t) => Some(t),
-                crate::session::transcript::Transcript::Events(_) => None,
-            }
-        });
+    fn blocked(l: &lanes::Lane, paired: bool) -> Blocked {
         let issue = l.issue.map_or(String::new(), |n| format!("#{n}"));
         Blocked {
             name: l.name.clone(),
             who: join(&[l.fleet.as_deref().unwrap_or_default(), &issue, &l.name]),
             push: true,
             activity: l.note().filter(|_| !paired),
-            tail: text.map(|t| lanes::tail(&t, 6).join("\n")),
             menu: None,
         }
     }
@@ -1677,7 +1629,7 @@ impl<'a> Server<'a> {
         let state = |l: &lanes::Lane| l.issue.zip(l.fleet.as_ref()).and_then(|(n, f)| st.get(&(f.clone(), n)));
         let mut waits = self.waits(ctx, &cfg, &events, &all);
         let groups = lanes::group(ctx, &cfg, (&events, st), &all, &mut waits);
-        let row = |l: &lanes::Lane| self.lane_row(ctx, &cfg, l, state(l), paired, &waits);
+        let row = |l: &lanes::Lane| Self::lane_row(ctx, &cfg, l, state(l), paired, &waits);
         let repo = |(name, ls): (String, Vec<lanes::Lane>)| LaneRepo {
             name,
             lanes: ls.iter().map(row).collect(),
@@ -1694,7 +1646,6 @@ impl<'a> Server<'a> {
     }
 
     fn lane_row(
-        &self,
         ctx: &Ctx,
         cfg: &Config,
         l: &lanes::Lane,
@@ -1764,7 +1715,7 @@ impl<'a> Server<'a> {
             pr: l.issue.zip(l.fleet.as_ref()).map(|(n, f)| pr_data(ctx, fc, f, n, s)),
             repo: fc.map(|c| c.repo.clone()),
             dead: l.state.word() == "dead",
-            blocked: l.state.blocked().then(|| self.blocked(ctx, l, paired)),
+            blocked: l.state.blocked().then(|| Self::blocked(l, paired)),
             unpark: l.fleet.clone().filter(|_| s.is_some_and(|s| s.state == "parked")),
             runs_on: l.runs_on.clone().map(Into::into),
         }
@@ -2139,7 +2090,6 @@ impl<'a> Server<'a> {
                     .filter(|_| !(main && on))
                     .map(|_| if on { "off" } else { "on" }.into()),
                 lanes: lanes.len(),
-                setups: crate::setup::all(cfg).into_iter().map(|(s, _)| s).collect(),
                 name,
             });
         }

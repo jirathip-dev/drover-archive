@@ -168,7 +168,7 @@ fn a_pane_a_supersede_left_on_a_down_host_is_killed_once_it_is_back() {
 }
 
 #[test]
-fn kill_and_close_take_a_host_when_names_collide() {
+fn kill_takes_a_host_when_names_collide() {
     let (c, sh) = setup("offline-kill");
     remote_spawn(&c);
     ev(
@@ -184,15 +184,9 @@ fn kill_and_close_take_a_host_when_names_collide() {
     let (f, bazzite) = (Fake::default(), FakeShed::new());
     bazzite.lane(IMPL, "idle", WT);
     let r = with_bazzite(&f, &bazzite);
-    let (code, out) = run(&c, &r, &["close", "sendmeter-impl-12"]);
-    assert_eq!(code, 3, "{out}");
-    assert!(out.contains("IS_LANE"), "{out}");
-    let (code, out) = run(&c, &r, &["close", "sendmeter-impl-12", "--host", "bazzite"]);
-    assert_eq!(code, 0, "{out}");
-    assert_eq!(bazzite.all("kill").len(), 1, "{:?}", bazzite.methods());
     let (code, out) = run(&c, &r, &["kill", "sendmeter-impl-12", "--host", "bazzite", "--yes"]);
     assert_eq!(code, 0, "{out}");
-    assert_eq!(bazzite.all("kill").len(), 2, "{:?}", bazzite.methods());
+    assert_eq!(bazzite.all("kill").len(), 1, "{:?}", bazzite.methods());
     assert!(!sh.called("kill", IMPL), "{:?}", sh.methods());
     assert_eq!(kinds(&c, "stale-pane-killed").len(), 1);
     assert!(kinds(&c, "lane-killed").is_empty(), "host_a's lane lives on");

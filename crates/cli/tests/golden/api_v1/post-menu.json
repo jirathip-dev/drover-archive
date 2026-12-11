@@ -2,7 +2,7 @@
   "response": {
     "code": "BAD_VALUE",
     "job": null,
-    "message": "no menu: shed reports none; answer with the reply box",
+    "message": "no menu: shed reports none",
     "ok": false
   },
   "route": "POST /api/v1/menu",

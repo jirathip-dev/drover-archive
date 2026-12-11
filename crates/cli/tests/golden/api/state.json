@@ -55,7 +55,7 @@
       "name": "sendmeter-impl-12",
       "note": null,
       "role": "impl",
-      "runtime": "shed",
+      "runtime": "shed-acp",
       "shown": "working",
       "since": 900100,
       "state": "working",

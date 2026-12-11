@@ -1,36 +1,10 @@
-use crate::events::{append, working, Event};
+use crate::events::{append, Event};
 use crate::runner::{ok, Runner};
 use crate::{config::Config, gate::refused, hosts::On, term, Ctx};
 use anyhow::{Context, Result};
-use serde_json::{json, Value};
+use serde_json::json;
 
 pub const TIMEOUT: u64 = 600;
-const GH_TOKEN: &str =
-    "printf 'Fine-grained GitHub token: '; read -rs T; printf %s \"$T\" | gh auth login --with-token";
-
-/// Every setup name a host card offers with its shell line (`[[setup]]` env first), config before built-ins.
-pub fn all(cfg: &Config) -> Vec<(String, String)> {
-    let q = |v: &str| v.replace('\'', "'\\''");
-    let env = |(k, x): (&String, &String)| match x.strip_prefix("~/") {
-        Some(rest) => format!("{k}=~/'{}' ", q(rest)),
-        None => format!("{k}='{}' ", q(x)),
-    };
-    let mut v: Vec<_> = cfg
-        .setup
-        .iter()
-        .map(|s| (s.name.clone(), s.env.iter().map(env).collect::<String>() + &s.cmd))
-        .collect();
-    let login = |h: crate::providers::Entry| Some((h.name, h.login()?));
-    let logins = crate::providers::lanes()
-        .filter_map(login)
-        .chain([(crate::forge::gh::CLI, "gh auth login")]);
-    for (n, c) in logins {
-        if !v.iter().any(|x| x.0 == n) {
-            v.push((n.into(), c.into()));
-        }
-    }
-    v
-}
 
 /// Write fleet `name`'s missing hygiene into its local clone (`[comments]`, `[docs]`, the first baseline); a row for each write.
 pub fn hygiene(ctx: &Ctx, cfg: &Config, r: &dyn Runner, name: &str) -> Vec<String> {
@@ -91,39 +65,16 @@ pub fn hygiene(ctx: &Ctx, cfg: &Config, r: &dyn Runner, name: &str) -> Vec<Strin
     rows
 }
 
-/// The vendor of each setup in `all` that is a provider's login, by its name.
-pub fn vendors(cfg: &Config) -> Vec<(String, String)> {
-    let of = |(n, _): (String, String)| Some((n.clone(), crate::providers::get(&n).vendor()?.into()));
-    all(cfg).into_iter().filter_map(of).collect()
-}
-
-/// Start setup `name` on `host` in a new shed terminal there; logs `setup` (no command line, no input); its name.
-pub fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, host: &str, name: &str, via: &str) -> Result<String> {
-    let boot = ("gh-token".to_string(), GH_TOKEN.to_string());
-    let found = all(cfg).into_iter().chain([boot]).find(|s| s.0 == name);
+/// Sign shed account `name` (`<provider>/<account>`) in with `account.login`; logs `setup` (no input); its terminal.
+pub fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, name: &str, via: &str) -> Result<String> {
     let word = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c));
-    let acct = name.split_once('/').filter(|(p, a)| word(p) && word(a));
-    if let (None, Some((provider, account))) = (&found, acct) {
-        return login(ctx, cfg, r, (provider, account), via);
+    match name.split_once('/').filter(|(p, a)| word(p) && word(a)) {
+        Some(acct) => login(ctx, cfg, r, acct, via),
+        None => refused(
+            "NO_SUCH_SETUP",
+            format!("no setup `{name}`: name a shed account, <provider>/<account>"),
+        ),
     }
-    let Some((_, line)) = found else {
-        return refused("NO_SUCH_SETUP", format!("no setup `{name}`"));
-    };
-    let h = cfg.hosts.get(host);
-    if h.is_none() && !cfg.hosts.is_empty() {
-        return refused("NO_SUCH_HOST", format!("no [hosts.{host}]"));
-    }
-    let on = On::new(r, h.and_then(|h| h.machine.as_deref()));
-    let b = on.shed().context("no shed runtime")?;
-    let pane = &format!(
-        "drover-setup-{}",
-        name.replace(|c: char| !c.is_ascii_alphanumeric(), "-")
-    );
-    term::Shed(crate::shed::Shed { acp: None, ..b }).start(ctx, &on, pane, &[], "/tmp", &term::Acp::default())?;
-    term::ok(&on, &term::run_argv(pane, &[&format!("cd; {line}; exit")]))?;
-    let d = json!({"host": host, "name": name, "pane": pane, "machine": on.machine, "via": via});
-    append(&ctx.state, &Event::new(ctx.now, "", None, "setup", d))?;
-    Ok(pane.into())
 }
 
 fn login(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (provider, account): (&str, &str), via: &str) -> Result<String> {
@@ -164,46 +115,4 @@ pub fn reap(ctx: &Ctx, r: &dyn Runner, events: &[Event]) -> Result<()> {
         }
     }
     Ok(())
-}
-
-/// The sheet's read of setup `pane`: its masked screen and every `https://` URL (a wrapped one joined), or closed.
-pub fn screen(ctx: &Ctx, r: &dyn Runner, pane: &str) -> Result<Value> {
-    let (events, shut) = (working(&ctx.state)?, json!({"closed": true, "lines": []}));
-    let Some(e) = open(&events, pane) else { return Ok(shut) };
-    let live = ctx.now < e.ts + TIMEOUT;
-    let o = term::exec(&On::of(r, Some(e)), &term::read_argv(pane))?;
-    if !live || term::failed_with(&o, "pane_not_found") {
-        return close(ctx, r, e, if live { "exited" } else { "timeout" }).map(|()| shut);
-    }
-    anyhow::ensure!(o.code == 0, "could not read the sign-in pane; retrying");
-    let s = o.stdout;
-    let ls: Vec<&str> = s.lines().map(str::trim_end).collect();
-    let mut urls = vec![];
-    for (i, l) in ls.iter().enumerate().filter(|(_, l)| l.contains("https://")) {
-        let u = l[l.find("https://").unwrap_or(0)..]
-            .split(' ')
-            .next()
-            .unwrap_or_default();
-        let more = ls
-            .iter()
-            .skip(i + 1)
-            .take_while(|n| l.ends_with(u) && !n.is_empty() && !n.trim().contains(' '));
-        urls.push(more.fold(u.to_string(), |u, n| u + n.trim()));
-    }
-    let lines: Vec<_> = ls.iter().map(|l| crate::lanes::mask(l)).collect();
-    Ok(json!({"lines": lines, "urls": urls, "closed": false}))
-}
-
-/// The sheet's reply into setup `pane`: its text (keys and text only: no control characters), then Enter; never logged.
-pub fn send(ctx: &Ctx, r: &dyn Runner, pane: &str, text: &str) -> Result<String> {
-    let events = working(&ctx.state)?;
-    let on = On::of(r, Some(open(&events, pane).context("that sign-in has closed")?));
-    if text.chars().any(char::is_control) || text.chars().count() > 2000 {
-        return refused("BAD_VALUE", "up to 2000 chars, no control characters");
-    }
-    if !text.is_empty() {
-        let sent = term::ok(&on, &term::send_text_argv(pane, text));
-        sent.map_err(|_| anyhow::anyhow!("could not type into the sign-in pane"))?;
-    }
-    term::keys(&on, pane, "Enter").map(|_| "sent".into())
 }

@@ -6,8 +6,7 @@ use crate::api::{
 };
 use crate::api::{Handoff, HandoffChoice, HandoffFrom, LastLine, RepoThread, RepoThreads};
 use crate::api::{
-    Lessons, Marks, NeedsTab, PendingStart, QueueTab, Queued, Reply, Repro, Roles, Row, SetupScreen, State, Verdict,
-    WhyNote,
+    Lessons, Marks, NeedsTab, PendingStart, QueueTab, Queued, Reply, Repro, Roles, Row, State, Verdict, WhyNote,
 };
 use crate::events::{plain, Json};
 use crate::propose::view as settings;
@@ -29,16 +28,7 @@ const V1_PAIRED: &[&str] = &[
     "send",
 ];
 
-const PATHS: [(&str, &str); 4] = [
-    ("send", "/send"),
-    ("menu", "/answer"),
-    ("act", "/act"),
-    ("setup", "/setup"),
-];
-
-fn lane_send(body: &str) -> bool {
-    !fields(body).contains_key("setup")
-}
+const PATHS: [(&str, &str); 3] = [("menu", "/answer"), ("act", "/act"), ("setup", "/setup")];
 
 const PHONE: &[&str] = &["tap", "sheet", "tab", "send", "answer", "delta"];
 const PHONE_P95_MS: u64 = 150;
@@ -109,7 +99,6 @@ impl Server<'_> {
     ) -> Res {
         let f = form(query);
         let (paired, lane) = (auth.is_ok(), p.strip_prefix("/api/v1/lane/"));
-        let setup = p.strip_prefix("/api/v1/setup/").filter(|_| method == "GET");
         let paired_op = |op: &str| PAIRED_OPS.contains(&op) || LANE_OPS.contains(&op) || V1_PAIRED.contains(&op);
         match (method, p.strip_prefix("/api/v1/")) {
             ("POST", _) if self.addr.is_none() => reply("405 Method Not Allowed", "READ_ONLY", "GET only"),
@@ -118,9 +107,7 @@ impl Server<'_> {
             _ if !self.allowed(ctx, head) => reply("403 Forbidden", "FORBIDDEN", "foreign Host or Origin"),
             (_, Some(x))
                 if busy(auth)
-                    && (lane.or(setup).is_some()
-                        || ["needs", "lanes", "chat", "shed"].contains(&x)
-                        || paired_op(x)) =>
+                    && (lane.is_some() || ["needs", "lanes", "chat", "shed"].contains(&x) || paired_op(x)) =>
             {
                 reply("503 Service Unavailable", "BUSY", "board busy, retrying")
             }
@@ -152,7 +139,7 @@ impl Server<'_> {
                 }
             }
             ("GET", Some("config")) => settings(ctx, &self.r).map_or_else(|e| done(Err(e)), |v| out("200 OK", &v)),
-            ("GET", Some("host")) => out("200 OK", &vendors(ctx, roots(ctx, self.host_tab(ctx)))),
+            ("GET", Some("host")) => out("200 OK", &roots(ctx, self.host_tab(ctx))),
             ("GET", Some("queue")) => out("200 OK", &marked(ctx, self.queue_tab(ctx))),
             ("GET", Some(x)) if x.starts_with("issue/") => self.issue_api(ctx, &x[6..]),
             ("GET", Some("lessons")) => out("200 OK", &lessons(ctx)),
@@ -234,16 +221,10 @@ impl Server<'_> {
                 || reply("404 Not Found", "NOT_FOUND", "no such job"),
                 |j| out("200 OK", &j),
             ),
-            ("GET", _) if lane.or(setup).is_some() && !paired => {
-                reply("401 Unauthorized", "UNPAIRED", "pair this device first")
-            }
-            ("GET", _) if setup.is_some() => crate::setup::screen(ctx, &self.r, setup.unwrap_or_default()).map_or_else(
-                |e| reply("404 Not Found", "NOT_FOUND", format!("{e:#}")),
-                |j| out("200 OK", &serde_json::from_value::<SetupScreen>(j).unwrap_or_default()),
-            ),
+            ("GET", _) if lane.is_some() && !paired => reply("401 Unauthorized", "UNPAIRED", "pair this device first"),
             ("GET", _) if lane.is_some() => {
                 let q = form(&format!("{query}&agent={}", lane.unwrap_or_default()));
-                let t = self.transcript(ctx, &q).filter(|_| !q.contains_key("setup"));
+                let t = self.transcript(ctx, &q);
                 let t = t.and_then(|t| serde_json::from_str::<Chat>(&t).ok());
                 t.map_or_else(
                     || reply("404 Not Found", "NOT_FOUND", "no such agent pane"),
@@ -253,8 +234,8 @@ impl Server<'_> {
             ("POST", Some(op)) if paired_op(op) && !paired => {
                 reply("401 Unauthorized", "UNPAIRED", "pair this device first")
             }
-            ("POST", Some("send")) if lane_send(body) => reply("404 Not Found", "NOT_FOUND", "use a thread"),
-            ("POST", Some(op @ ("send" | "menu" | "act" | "setup" | "chat-about"))) => {
+            ("POST", Some("send")) => reply("404 Not Found", "NOT_FOUND", "use a thread"),
+            ("POST", Some(op @ ("menu" | "act" | "setup" | "chat-about"))) => {
                 let mut f = fields(body);
                 if op == "chat-about" {
                     f = about(ctx, &f);
@@ -393,16 +374,10 @@ impl Server<'_> {
             let on = crate::hosts::On::of(&self.r, crate::events::last_spawn(&ev, agent));
             let n = num("n").or_else(|| num("lines")).unwrap_or(200).min(200);
             let seq = q.get("before").and_then(|v| v.parse::<u64>().ok()).filter(|&s| s > 0);
-            match crate::session::transcript::page(&on, ctx, agent, seq, n)? {
-                crate::session::transcript::Transcript::Events(ev) => Some(ev),
-                crate::session::transcript::Transcript::Screen(_) => None,
-            }
+            crate::session::transcript::page(&on, ctx, agent, seq, n)
         };
         let Some(ev) = self.export.is_none().then(acp).flatten() else {
-            return LaneChat {
-                chat,
-                blocks: vec![Block::Screen],
-            };
+            return LaneChat { chat, blocks: vec![] };
         };
         let first = ev.first().map_or(0, |e| e.seq);
         let chat = Chat {
@@ -1003,13 +978,6 @@ fn roots(ctx: &Ctx, mut tab: crate::api::HostTab) -> crate::api::HostTab {
     tab
 }
 
-fn vendors(ctx: &Ctx, mut tab: crate::api::HostTab) -> crate::api::HostTab {
-    let row = |(name, vendor)| crate::api::Vendor { name, vendor };
-    let setups = Config::kept(ctx).map(|c| crate::setup::vendors(&c)).unwrap_or_default();
-    tab.vendors.setups = setups.into_iter().map(row).collect();
-    tab
-}
-
 impl Server<'_> {
     fn unsaved(&self, ctx: &Ctx, mut tab: crate::api::LanesTab) -> crate::api::LanesTab {
         let events = working(&ctx.state).unwrap_or_default();
@@ -1301,7 +1269,7 @@ pub(super) fn acp_numbered(events: &[crate::shed::proto::Logged]) -> Vec<(u64, B
                     title_line.push('…');
                 }
             }
-            _ => {}
+            Block::Plan { .. } => {}
         }
     }
     at.into_iter().zip(out).collect()

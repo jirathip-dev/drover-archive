@@ -50,27 +50,25 @@ fn lane(cfg: &Config, r: &dyn Runner, fleet: &str, host: &str, t: &Soak) -> Took
         verdict: None,
         stuck: true,
     };
-    let Some(wire) = on.shed().map(|s| s.wire) else {
+    let Some(sh) = on.shed().map(crate::term::Shed) else {
         return took;
     };
-    let call = |m, p: Value| crate::shed::call(&on, &wire, m, p);
+    let call = |m, p: Value| crate::shed::call(&on, &sh.0.wire, m, p);
     let target = || json!(Target { name: name.clone() });
     call(Method::Kill, target()).ok();
     call(Method::Rm, target()).ok();
     on.remove(Path::new(&file)).ok();
-    let mut p = crate::term::Shed::run_params(&name, &[("fleet", fleet.into()), ("role", "soak".into())], "/");
-    let script = format!(
-        "mkdir -p {DIR} && echo PASS > {file} && exec sleep {}",
-        2 * t.verdict_minutes * 60
-    );
-    p.cmd = argv(&["sh", "-c", &script]);
+    let labels = [("fleet", fleet.into()), ("role", "soak".into())];
+    let p = sh.acp_params(&name, &labels, "/", &crate::term::Acp::default());
     let start = crate::clock::instant();
     if call(Method::Run, json!(p)).is_err() {
         return took;
     }
     took.spawn = Some(ms(start));
+    let task = format!("Run `mkdir -p {DIR} && echo PASS > {file}` in a shell, then stop.");
+    let kicked = sh.kick_acp(&on, &name, &task).unwrap_or(false);
     let up = crate::clock::instant();
-    for _ in 0..=2 * t.verdict_minutes * 60 {
+    for _ in (0..=2 * t.verdict_minutes * 60).filter(|_| kicked) {
         if on.read(Path::new(&file)).is_some_and(|v| v.trim() == "PASS") {
             took.verdict = Some(ms(up));
             break;

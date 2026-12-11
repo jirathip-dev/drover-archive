@@ -971,13 +971,12 @@ impl Runner for Shell<'_> {
 pub const IMPL: &str = "sendmeter-impl-12";
 pub const REV: &str = "sendmeter-rev-9-r1";
 const V1_WS: &str = r#"{"result": {"root_pane": {"pane_id": "w9:p1"}}}"#;
-pub const V1_PERMISSION: &str = "╭──────────────────────────────────────────╮\n│ Bash command                             │\n│   cargo test --all                       │\n│ Do you want to proceed?                  │\n│ ❯ 1. Yes                                 │\n│   2. Yes, and don't ask again for cargo  │\n│      commands in /p/sendmeter            │\n│   3. No, and tell Claude what to do      │\n│      differently (esc)                   │\n╰──────────────────────────────────────────╯\n";
 
 /// Herdr's one saved machine profile for bazzite (`herdr machine list --json`).
 pub const BAZZITE: &str = r#"[{"id": "b1", "label": "bazzite"}]"#;
 
 pub fn v1_board_on(name: &str, f: Fake) -> (drover::Ctx, OnShed) {
-    let cfg = format!("models = [\"opus\", \"sonnet\"]\n{CONFIG}\n[hosts.bazzite]\nmachine = \"bazzite\"\n\n[[setup]]\nname = \"claude B\"\ncmd = \"claude /login\"\n");
+    let cfg = format!("models = [\"opus\", \"sonnet\"]\n{CONFIG}\n[hosts.bazzite]\nmachine = \"bazzite\"\n");
     let c = ctx(&tmpdir(name), &cfg);
     let r = OnShed::new(f.reply("gh issue close", ""));
     r.1.attach(&c);
@@ -989,7 +988,6 @@ pub fn v1_board_on(name: &str, f: Fake) -> (drover::Ctx, OnShed) {
         )
         .unwrap();
         r.1.lane(agent, state, "/x");
-        r.1.screen(agent, V1_PERMISSION);
     }
     (c, r)
 }

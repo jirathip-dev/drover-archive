@@ -32,7 +32,6 @@ fn fixture(name: &str) -> (drover::Ctx, OnShed) {
     spawn("tangelo", 8, 900_500, "impl", "tangelo-impl-8");
     spawn("tangelo", 5, 900_600, "design", "tangelo-design-5");
     spawn("tangelo", 20, 900_700, "impl", "tangelo-impl-20");
-    let screen = "⏺ Read(src/serve.rs)\n  ⎿ Read 120 lines\n> fix the test\n⏺ Bash(cargo test)\n  ⎿ ok\n";
     let r = OnShed::new(Fake::default());
     for (n, st) in [
         ("sendmeter-impl-12", "working"),
@@ -43,7 +42,7 @@ fn fixture(name: &str) -> (drover::Ctx, OnShed) {
         ("tangelo-impl-20", "unknown"),
     ] {
         r.1.lane(n, st, "/x");
-        r.1.screen(n, screen);
+        r.1.set(n, |t| t["events"] = said());
     }
     for (n, harness, st, cwd) in [
         ("side-project", "codex", "idle", "/home/me/side"),
@@ -54,9 +53,22 @@ fn fixture(name: &str) -> (drover::Ctx, OnShed) {
             t["cwd"] = json!(cwd);
             t["reported"] = json!({"state": st});
         });
-        r.1.screen(n, screen);
     }
     (c, r)
+}
+
+fn said() -> serde_json::Value {
+    json!([
+        {"seq": 1, "event": "turn", "prompt": "fix the test"},
+        {"seq": 2, "event": "tool_call", "id": "c1", "title": "Bash(cargo test)", "status": "completed"}
+    ])
+}
+
+fn tall(r: &OnShed, n: usize) {
+    let said: Vec<_> = (1..=n)
+        .map(|i| json!({"seq": i, "event": "tool_call", "id": format!("c{i}"), "title": format!("line {i} sk-ant-oat01-secret"), "status": "completed"}))
+        .collect();
+    r.1.set("sendmeter-impl-12", |t| t["events"] = json!(said));
 }
 
 fn json_of(res: &str) -> serde_json::Value {
@@ -84,14 +96,12 @@ fn parity_49_lanes_group_by_what_their_issue_does_then_repo_with_counts() {
         }
     }
     let want = [
-        "working (4)",
+        "working (3)",
         "  sendmeter (1)",
         "    sendmeter-impl-12",
         "  tangelo (2)",
         "    tangelo-impl-8",
         "    tangelo-impl-7",
-        "  Others (1)",
-        "    scratch",
         "drive next (2)",
         "  sendmeter (1)",
         "    sendmeter-rev-9-r1",
@@ -100,11 +110,9 @@ fn parity_49_lanes_group_by_what_their_issue_does_then_repo_with_counts() {
         "stuck (1)",
         "  sendmeter (1)",
         "    sendmeter-impl-14",
-        "idle pane (2)",
+        "idle pane (1)",
         "  tangelo (1)",
         "    tangelo-design-5",
-        "  Others (1)",
-        "    side-project",
     ];
     assert_eq!(got, want);
 }
@@ -122,7 +130,7 @@ fn lane_card_shows_its_port() {
 }
 
 #[test]
-fn sheet_transcript_is_the_masked_pane_tail() {
+fn sheet_transcript_is_the_lanes_acp_log() {
     let (c, r) = fixture("tail");
     let s = Server::new(&c, &r, Some(ADDR.into()));
     assert!(req(&s, "GET", "/api/v1/lane/sendmeter-impl-12", "", "", T).starts_with("HTTP/1.1 401 "));
@@ -139,56 +147,32 @@ fn sheet_transcript_is_the_masked_pane_tail() {
     );
     let v: serde_json::Value = serde_json::from_str(&res[res.find("\r\n\r\n").unwrap() + 4..]).unwrap();
     assert_eq!(v["harness"], "claude");
-    let lines = json!([
-        "⏺ Read(src/serve.rs)",
-        "  ⎿ Read 120 lines",
-        "> fix the test",
-        "⏺ Bash(cargo test)",
-        "  ⎿ ok"
-    ]);
+    let kinds: Vec<&serde_json::Value> = v["blocks"].as_array().unwrap().iter().map(|b| &b["k"]).collect();
+    assert_eq!(kinds, [&json!("prompt"), &json!("tool")], "{v}");
     assert_eq!(
         (&v["lines"], &v["live"], &v["before"], &v["more"]),
-        (&lines, &json!(0), &json!(5), &json!(false))
+        (&json!([]), &json!(0), &json!(1), &json!(false))
     );
     let read = r.1.last("read");
     assert_eq!(
-        (&read["name"], &read["history"]),
+        (&read["name"], &read["events"]),
         (&json!("sendmeter-impl-12"), &json!(true)),
-        "shed's text"
+        "shed's ACP log"
     );
     assert!(req(&s, "GET", "/api/v1/lane/nobody", "", &cookie, T).starts_with("HTTP/1.1 404 "));
 }
 
 #[test]
-fn parity_53_others_sheet_offers_only_close_pane() {
+fn a_shed_session_drover_did_not_spawn_is_no_lane_and_a_lane_has_no_close() {
     let (c, r) = fixture("others");
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let cookie = paired(&s, &c);
-    let sheet = |agent: &str| {
-        let res = req(&s, "GET", &format!("/api/v1/lane/{agent}"), "", &cookie, T);
-        serde_json::from_str::<serde_json::Value>(&res[res.find("\r\n\r\n").unwrap() + 4..]).unwrap()
-    };
-    let (other, lane) = (sheet("side-project"), sheet("sendmeter-impl-12"));
-    assert_eq!(
-        (&other["acts"], &other["pane"]),
-        (&json!(["close"]), &json!("side-project"))
-    );
-    assert_eq!(
-        (&lane["acts"], &lane["pane"]),
-        (&json!(["stop", "kill", "clean"]), &json!(null))
-    );
-    let res = req(
-        &s,
-        "POST",
-        "/api/v1/act",
-        "agent=side-project&op=close&confirm=1",
-        &cookie,
-        T,
-    );
-    assert!(
-        res.starts_with("HTTP/1.1 200 OK") && r.1.called("kill", "side-project") && !r.1.has("side-project"),
-        "{res}"
-    );
+    let sheet = |agent: &str| req(&s, "GET", &format!("/api/v1/lane/{agent}"), "", &cookie, T);
+    assert!(sheet("side-project").starts_with("HTTP/1.1 404 "));
+    let res = sheet("sendmeter-impl-12");
+    let lane: serde_json::Value = serde_json::from_str(&res[res.find("\r\n\r\n").unwrap() + 4..]).unwrap();
+    assert_eq!(lane["acts"], json!(["stop", "kill", "clean"]));
+    assert!(lane.get("pane").is_none(), "{lane}");
     let res = req(
         &s,
         "POST",
@@ -198,7 +182,7 @@ fn parity_53_others_sheet_offers_only_close_pane() {
         T,
     );
     assert!(
-        res.contains("\"code\":\"IS_LANE\"") && !r.1.called("kill", "sendmeter-impl-12"),
+        res.contains("\"code\":\"BAD_VALUE\"") && !r.1.called("kill", "sendmeter-impl-12"),
         "{res}"
     );
 }
@@ -552,10 +536,9 @@ fn vector_horses_keep_a_coat_per_name() {
 }
 
 #[test]
-fn older_pages_back_200_lines_out_of_the_kept_tail() {
+fn older_pages_back_200_events_out_of_the_kept_tail() {
     let (c, r) = fixture("older");
-    let tall: String = (1..=450).map(|i| format!("line {i} sk-ant-oat01-secret\n")).collect();
-    r.1.screen("sendmeter-impl-12", &tall);
+    tall(&r, 450);
     let s = Server::new(&c, &r, Some(ADDR.into())).deferring();
     let cookie = paired(&s, &c);
     req(&s, "GET", "/screens/lanes", "", &cookie, T);
@@ -601,10 +584,10 @@ fn older_pages_back_200_lines_out_of_the_kept_tail() {
     assert_eq!(page["more"], true);
     let page = json_of(&older(&format!("{gen}-51")));
     assert!(
-        page["blocks"].to_string().contains("line 1 ") && page["blocks"].as_array().unwrap().len() == 1,
+        page["blocks"][0].to_string().contains("line 1 ") && page["blocks"].as_array().unwrap().len() == 50,
         "{page}"
     );
-    assert_eq!(page["more"], false, "no line before the first: {page}");
+    assert_eq!(page["more"], false, "no event before the first: {page}");
     assert_eq!(r.1.methods().len(), before, "no shed call");
     assert!(older("t99-51").starts_with("HTTP/1.1 410 "), "another gen");
     let builds = |now: u64| {
@@ -621,8 +604,8 @@ fn older_pages_back_200_lines_out_of_the_kept_tail() {
     };
     let one = builds(T + 1);
     s.refresh(T + 2);
-    assert_eq!(builds(T + 2), one, "no new line, no build");
-    r.1.screen("sendmeter-impl-12", &(tall + "line 451\n"));
+    assert_eq!(builds(T + 2), one, "no new event, no build");
+    tall(&r, 451);
     s.refresh(T + 3);
     assert_eq!(builds(T + 3), one + 1, "one build per change");
     assert!(req(
@@ -739,14 +722,11 @@ fn the_lane_sheet_is_a_short_header_with_its_actions_then_the_transcript() {
         "{lane}"
     );
 
-    let other = sheet("side-project");
-    let acts = [("close", "Close pane", Some("Close pane"))];
     assert_eq!(
-        other["blocks"][0],
-        head("side-project", "other · idle · local\ncodex", &acts, &[]),
-        "{other}"
+        sheet("side-project")["line"],
+        "no such screen",
+        "a shed session drover did not spawn has no sheet"
     );
-    assert_eq!(other["blocks"][1]["id"], "transcript", "{other}");
 }
 
 fn by_id<'a>(v: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {

@@ -91,9 +91,7 @@ values expand it: `[fleet.web.env] PORT = "$DROVER_PORT"`. `scripts/ui-audit.sh`
 spawn writes those rules (worktree, build and its own temp writable; `~` read-denied but toolchains, its repo and the agent's own
 folders; the secrets folder denied; network through srt's proxy to an allowlist). Profile, proofs and numbers: docs/spikes/lane-sandbox.md.
 
-`drover close <agent>` closes the terminal of a shed agent that is not a drover lane (by name or pane id),
-never touching files or worktrees, and logs a passive `closed-other`; a logged lane is refused `IS_LANE`
-(use stop, kill or clean). `drover stop <agent>` sends Esc (logs `stop`). `drover kill <agent>` prints what is lost
+`drover stop <agent>` cancels the lane's ACP turn with `shed cancel` (logs `stop`). `drover kill <agent>` prints what is lost
 (state, unpushed commits, dirty files, open PR); with `--yes` it commits dirty files as `wip: kill
 snapshot`, pushes the branch to `wip/<agent>-<yyyymmdd-hhmm>` (never main/staging, never force;
 refused `SECRET_IN_WIP` when the diff has a secret-looking value), closes the pane and logs

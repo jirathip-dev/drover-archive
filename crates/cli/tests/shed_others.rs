@@ -54,7 +54,10 @@ fn api_v1_shed_lists_each_hosts_other_sessions_not_the_lanes() {
     chat(&host_a, "cooee-chat-1");
     air.add("notes", json!({}));
     air.set("notes", |t| t["reported"] = json!({"state": "working"}));
-    air.screen("notes", "$ make\nbuilt ok\n\n");
+    air.set(
+        "notes",
+        |t| t["events"] = json!([{"seq": 1, "event": "reply", "text": "built ok\n", "stop_reason": "end_turn"}]),
+    );
     let f = Fake::default();
     let over = OverSsh {
         f: &f,
@@ -68,9 +71,9 @@ fn api_v1_shed_lists_each_hosts_other_sessions_not_the_lanes() {
     assert_eq!(
         rows,
         json!([
-            {"name": "cooee-chat-1", "host": "host_a", "runtime": "acp", "labels": {"app": "cooee", "thread": "c9"},
+            {"name": "cooee-chat-1", "host": "host_a", "runtime": "shed-acp", "labels": {"app": "cooee", "thread": "c9"},
                 "state": "idle", "last": "The deploy finished.", "age": "0s"},
-            {"name": "notes", "host": "air", "runtime": "shed", "labels": {}, "state": "working", "last": "built ok",
+            {"name": "notes", "host": "air", "runtime": "shed-acp", "labels": {}, "state": "working", "last": "built ok",
                 "age": "0s"}
         ])
     );
@@ -146,10 +149,10 @@ fn the_lanes_screen_ends_with_the_other_in_shed_section() {
     let c = board("shed-tab", &host_a);
     chat(&host_a, "cooee-chat-4");
     host_a.add("scratch-shell", json!({}));
-    host_a.screen(
-        "scratch-shell",
-        "~ $ cargo build --release 2>&1 | tail -1 && echo a very long last line that ellipsises",
-    );
+    let said = "cargo build --release 2>&1 | tail -1 && echo a very long last line that ellipsises";
+    host_a.set("scratch-shell", |t| {
+        t["events"] = json!([{"seq": 1, "event": "reply", "text": said, "stop_reason": "end_turn"}]);
+    });
     host_a.set("scratch-shell", |t| t["reported"] = Value::Null);
     let f = Fake::default().once_err("ssh", 255, "air: unreachable");
     let r = host_a.on(&f);

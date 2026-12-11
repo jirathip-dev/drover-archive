@@ -69,12 +69,11 @@ fn logged(name: &str) -> drover::Ctx {
     c
 }
 
-const SCREEN: &str = "⏺ Bash(cargo test)\n  ⎿ ok\n";
-
 fn fixture(name: &str) -> (drover::Ctx, OnShed) {
     let r = OnShed::new(Fake::default());
     r.1.lane("sendmeter-impl-12", "working", "/x");
-    r.1.screen("sendmeter-impl-12", SCREEN);
+    let said = json!([{"seq": 1, "event": "tool_call", "id": "c1", "title": "Bash", "status": "completed"}]);
+    r.1.set("sendmeter-impl-12", |t| t["events"] = said);
     (logged(name), r)
 }
 

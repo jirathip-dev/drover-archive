@@ -11,7 +11,6 @@ use std::time::Duration;
 const SHOWN: u64 = 200;
 const CHUNK: u64 = 50;
 const DEEP: usize = 5000;
-const HEAD: usize = 3;
 const WATCHED_BYTES: usize = 512 << 10;
 const ALL_BYTES: usize = 16 << 20;
 const WATCH_SECS: u64 = 600;
@@ -31,7 +30,6 @@ struct Tail {
     gen: u32,
     lines: VecDeque<(u64, String)>,
     bytes: usize,
-    acp: bool,
     more: bool,
     deep: bool,
     watched_at: u64,
@@ -57,34 +55,10 @@ impl Tail {
         (self.lines, self.more) = (lines, more);
     }
 
-    fn screen(&mut self, new: Vec<String>, asked: usize) -> bool {
-        let (h, len) = (new.len().min(HEAD), self.lines.len());
-        let head = |p: &usize| self.lines.iter().skip(*p).take(h).map(|l| &l.1).eq(new.iter().take(h));
-        let at = (len.saturating_sub(new.len())..=len.saturating_sub(h)).find(head);
-        match at.filter(|_| !self.acp && h > 0) {
-            Some(p) if self.lines.iter().skip(p).map(|l| &l.1).eq(new.iter()) => false,
-            Some(p) => {
-                let first = self.lines.get(p).map_or(1, |l| l.0);
-                self.lines.truncate(p);
-                self.lines.extend((first..).zip(new));
-                self.bytes = self.lines.iter().map(|l| l.1.len()).sum();
-                true
-            }
-            None if new.is_empty() => false,
-            None => {
-                self.acp = false;
-                let more = new.len() >= asked;
-                self.replace((1..).zip(new).collect(), more);
-                true
-            }
-        }
-    }
-
     fn events(&mut self, new: &[Logged]) -> bool {
         let line = |e: &Logged| (e.seq, json!(e).to_string());
         let (front, back) = (self.lines.front().map(|l| l.0), self.lines.back().map(|l| l.0));
-        if !self.acp || back.is_none() {
-            self.acp = true;
+        if back.is_none() {
             self.replace(new.iter().map(line).collect(), new.first().is_some_and(|e| e.seq > 1));
             return !new.is_empty();
         }
@@ -121,21 +95,9 @@ impl Tail {
     fn blocks(&self, from: u64, to: u64) -> Vec<Value> {
         let lines = self.lines.iter().filter(|l| (from..to).contains(&l.0));
         let id = |n: u64| format!("t{}-{n}", self.gen);
-        if self.acp {
-            let ev: Vec<Logged> = lines.filter_map(|l| serde_json::from_str(&l.1).ok()).collect();
-            let said = |(n, b): &(u64, Block)| super::screens::said(&id(*n), b, &[]);
-            return super::v1::acp_numbered(&ev).iter().map(said).collect();
-        }
-        let mut out: Vec<(u64, Vec<String>)> = vec![];
-        let chunk = |n: u64| n.saturating_sub(1) / CHUNK;
-        for (n, s) in lines {
-            match out.last_mut() {
-                Some(c) if chunk(c.0) == chunk(*n) => c.1.push(s.clone()),
-                _ => out.push((*n, vec![s.clone()])),
-            }
-        }
-        let said = |(n, l): &(u64, Vec<String>)| super::screens::said(&id(*n), &Block::Screen, l);
-        out.iter().map(said).collect()
+        let ev: Vec<Logged> = lines.filter_map(|l| serde_json::from_str(&l.1).ok()).collect();
+        let said = |(n, b): &(u64, Block)| super::screens::said(&id(*n), b);
+        super::v1::acp_numbered(&ev).iter().map(said).collect()
     }
 }
 
@@ -198,27 +160,7 @@ impl Tails {
         let t = m.entry(agent.into()).or_default();
         t.read_at = now;
         t.deep |= asked == DEEP && got.is_some();
-        let changed = match got {
-            Some(Transcript::Screen(text)) => {
-                let budget = if t.watched(now) { WATCHED_BYTES } else { usize::MAX };
-                let mut size = 0;
-                let fits = |l: &&str| {
-                    size += l.len();
-                    size <= budget || size == l.len()
-                };
-                let mut lines: Vec<String> = text
-                    .lines()
-                    .rev()
-                    .take(asked)
-                    .take_while(fits)
-                    .map(lanes::mask)
-                    .collect();
-                lines.reverse();
-                t.screen(lines, if size > budget { 0 } else { asked })
-            }
-            Some(Transcript::Events(ev)) => t.events(ev.get(ev.len().saturating_sub(asked)..).unwrap_or_default()),
-            None => false,
-        };
+        let changed = got.is_some_and(|ev| t.events(ev.get(ev.len().saturating_sub(asked)..).unwrap_or_default()));
         if changed {
             t.ver = self.changes.fetch_add(1, Relaxed) + 1;
         }
@@ -293,18 +235,22 @@ impl Server<'_> {
 mod tests {
     use super::*;
 
+    fn said(n: u64, text: &str) -> Logged {
+        serde_json::from_value(json!({"seq": n, "event": "turn", "prompt": text})).unwrap()
+    }
+
     #[test]
     fn the_tails_stay_under_their_bound() {
         let (tails, now) = (Tails::default(), 1_000_000);
         let line = "abc def ".repeat(1536);
-        let screen: String = (0..5000).map(|i| format!("{i} {line}\n")).collect();
+        let log: Vec<Logged> = (1..=5000).map(|i| said(i, &format!("{i} {line}"))).collect();
         for i in 0..10 {
             let agent = format!("lane-{i}");
             if i < 3 {
                 tails.watch(&agent, now);
             }
             let asked = if i < 3 { DEEP } else { 200 };
-            tails.put(&agent, Some(Transcript::Screen(screen.clone())), asked, now);
+            tails.put(&agent, Some(log.clone()), asked, now);
         }
         let m = lock(&tails.lanes);
         let total: usize = m.values().map(|t| t.bytes).sum();
@@ -315,31 +261,39 @@ mod tests {
                 .map(|t| t.lines.iter().map(|l| l.1.len()).sum::<usize>())
                 .sum::<usize>()
         );
-        let lines = |i: usize| m[&format!("lane-{i}")].lines.len();
+        let one = json!(log[4999]).to_string().len();
         for i in 0..3 {
-            assert_eq!(lines(i), WATCHED_BYTES / (line.len() + 5), "watched lanes keep 512 KB");
+            let b = m[&format!("lane-{i}")].bytes;
+            assert!(
+                b <= WATCHED_BYTES && b + one > WATCHED_BYTES,
+                "watched lanes keep 512 KB: {b}"
+            );
         }
+        let lines = |i: usize| m[&format!("lane-{i}")].lines.len();
         assert!(
             (3..10).all(|i| lines(i) <= 200),
-            "unwatched lanes keep 200 lines at most"
+            "unwatched lanes keep 200 events at most"
         );
         assert!((3..10).any(|i| lines(i) < 200), "unwatched lanes shrink first");
-        assert!(m.values().all(|t| t.more), "the oldest lines went");
+        assert!(m.values().all(|t| t.more), "the oldest events went");
     }
 
     #[test]
-    fn a_sheet_of_long_lines_keeps_32_kb_from_a_block_boundary() {
+    fn a_sheet_of_long_events_keeps_32_kb_from_a_block_boundary() {
         let (tails, now) = (Tails::default(), 1_000_000);
-        let screen: String = (1..=300).map(|i| format!("{i} {}\n", "ab ".repeat(100))).collect();
+        let log: Vec<Logged> = (1..=300)
+            .map(|i| said(i, &format!("{i} {}", "ab ".repeat(100))))
+            .collect();
         tails.watch("lane", now);
-        tails.put("lane", Some(Transcript::Screen(screen)), DEEP, now);
+        tails.put("lane", Some(log), DEEP, now);
         let l = lanes::Lane {
             name: "lane".into(),
             ..lanes::Lane::default()
         };
         let sheet = tails.sheet(&l);
-        let ids: Vec<&str> = sheet.iter().map(|b| b["id"].as_str().unwrap()).collect();
-        assert_eq!(ids, ["t1-201", "t1-251"], "{sheet:?}");
+        let first = sheet.first().and_then(|b| b["id"].as_str()).unwrap();
+        assert_eq!(first, "t1-251", "{sheet:?}");
+        assert_eq!(sheet.last().and_then(|b| b["id"].as_str()), Some("t1-300"), "{sheet:?}");
         assert!(json!(sheet).to_string().len() <= 32 << 10);
     }
 }

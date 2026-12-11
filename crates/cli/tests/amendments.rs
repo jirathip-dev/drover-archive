@@ -80,7 +80,7 @@ fn new_amendment_prompts_the_open_lane_exactly_once() {
     let line = "AMENDMENT on #12 (https://github.com/c/1): run `drover brief sendmeter 12` and apply it";
     assert!(out.contains(line), "{out}");
     assert_eq!(sh.sent(LANE), [line]);
-    assert_eq!(sh.last("keys"), json!({"name": LANE, "keys": ["Enter"]}));
+    assert!(sh.all("keys").is_empty(), "a framed prompt presses no key");
     assert_eq!(run(&c, &r, &["check"]), (0, String::new()), "never twice");
     assert_eq!(sh.sent(LANE).len(), 1);
     let evs = read(&c.state).unwrap();

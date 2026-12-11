@@ -79,9 +79,9 @@ fn act_stops_a_lane_dry_runs_a_kill_and_refuses_unknowns() {
     let (status, code, msg) = post(&s, "act", &json!({"agent": IMPL, "op": "stop"}), &ck);
     assert_eq!(
         (status, code.as_str(), msg.as_str()),
-        (200, "OK", "sent Esc to sendmeter-impl-12")
+        (200, "OK", "cancelled sendmeter-impl-12's turn")
     );
-    assert_eq!(r.1.all("keys"), [json!({"name": IMPL, "keys": ["esc"]})]);
+    assert!(r.1.cancelled(IMPL) && r.1.all("keys").is_empty());
     assert_eq!(kinds(&c, "act").pop().unwrap().str("op"), Some("stop"));
     assert_eq!(
         post(&s, "act", &json!({"agent": "nobody", "op": "stop"}), &ck).1,
@@ -116,42 +116,30 @@ impl drover::runner::Runner for Bazzite {
 }
 
 #[test]
-fn setup_starts_a_configured_terminal_and_reads_its_screen() {
+fn setup_signs_a_shed_account_in_and_types_into_no_terminal() {
     let (c, r) = v1_board_on("v1-setup", Fake::default());
     let r = Bazzite(r, FakeShed::new());
     let s = Server::new(&c, &r, Some(ADDR.into()));
-    let start = json!({"host": "bazzite", "name": "claude B"});
-    let pane = "drover-setup-claude-B";
-    let screen_of = format!("/api/v1/setup/{pane}");
+    let start = json!({"name": "claude/work"});
+    let pane = "login-claude-work";
     assert_eq!(post(&s, "setup", &start.clone(), "").1, "UNPAIRED");
-    assert_eq!(req(&s, "GET", &screen_of, "", "").1["code"], "UNPAIRED");
     assert!(r.1.methods().is_empty(), "nothing started unpaired");
     let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
-    let (_, code, _) = post(&s, "setup", &json!({"host": "bazzite", "name": "rm -rf ~"}), &ck);
+    let (_, code, _) = post(&s, "setup", &json!({"name": "gh"}), &ck);
     assert_eq!(code, "NO_SUCH_SETUP");
     assert_eq!(post(&s, "setup", &start, &ck), (200, "OK".into(), pane.into()));
-    assert!(
-        r.1.called("run", pane) && r.0 .1.all("run").is_empty(),
-        "on bazzite, never here"
-    );
-    r.1.screen(pane, "Paste code here >\n");
-    let (status, screen) = req(&s, "GET", &screen_of, "", &ck);
+    assert!(r.0 .1.called("account.login", "work") && r.1.methods().is_empty());
     assert_eq!(
-        (status.as_str(), &screen["lines"][0]),
-        ("200 OK", &json!("Paste code here >"))
+        req(&s, "GET", &format!("/api/v1/setup/{pane}"), "", &ck).1["code"],
+        "NOT_FOUND"
     );
     let typed = json!({"setup": pane, "text": "sk-SECRET-4242"});
-    assert_eq!(post(&s, "send", &typed, &ck).1, "OK");
-    assert!(
-        r.1.sent(pane).iter().any(|t| t == "sk-SECRET-4242"),
-        "{:?}",
-        r.1.sent(pane)
-    );
-    assert!(!drover::events::jsonl(&c.state).unwrap().contains("SECRET"));
-    let codes: Vec<String> = (0..8).map(|_| post(&s, "send", &typed, &ck).1).collect();
+    assert_eq!(post(&s, "send", &typed, &ck).1, "NOT_FOUND");
+    assert!(r.0 .1.sent(pane).is_empty() && !drover::events::jsonl(&c.state).unwrap().contains("SECRET"));
+    let codes: Vec<String> = (0..9).map(|_| post(&s, "setup", &start, &ck).1).collect();
     assert_eq!(
         codes,
-        [&["OK"; 7][..], &["RATE_LIMIT"]].concat(),
+        [&["OK"; 8][..], &["RATE_LIMIT"]].concat(),
         "10 a minute per device"
     );
 }

@@ -1165,7 +1165,7 @@ fn pass(
         let n = s.issue.to_string();
         let c = ["spawn", fleet, &n, role, "--supersede"];
         let woke = match pane {
-            Some(p) => crate::term::tell(ctx, &crate::hosts::On::of(r, sp), lane, p, &text).is_ok(),
+            Some(_) => crate::term::tell(ctx, &crate::hosts::On::of(r, sp), lane, &text).is_ok(),
             None => act(ctx, cfg, r, out, &ev, (fleet, None, "respawn"), &c)?.is_none(),
         };
         let d = json!({"agent": lane, "on": on, "respawn": !live});
@@ -1491,7 +1491,7 @@ fn no_proof(
             _ => "Drop those findings",
         };
         let text = format!("drover verdict refused your verdict.md: REFUSED {code}: {why}. {fix}.");
-        let tell = |p| crate::term::reply(&on, lane, p, &text).is_ok() && crate::term::landed(&on, lane, p, &text);
+        let tell = |_| crate::term::prompt(&on, lane, &text).is_ok() && crate::term::landed(&on, lane, &text);
         let prompted = open.filter(|_| !told).is_some_and(tell);
         let d = json!({"sha": args.get(5), "hash": hash, "agent": lane, "prompted": prompted});
         emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "proof-refused", d))?;
@@ -1584,7 +1584,7 @@ fn repro_refused(
     let block = if code == "NO_REPRO" { "Repro" } else { "Perf" };
     let file = args.get(7).unwrap_or(&"verdict.md");
     let text = format!("drover verdict refused your verdict.md: REFUSED {code}: {why}. Fix the {block} block: run `drover verdict check --file {file} {fleet} {n}` until it exits 0, then `drover verdict` again.");
-    let tell = |p| crate::term::reply(&on, lane, p, &text).is_ok() && crate::term::landed(&on, lane, p, &text);
+    let tell = |_| crate::term::prompt(&on, lane, &text).is_ok() && crate::term::landed(&on, lane, &text);
     let prompted = pane.is_some_and(tell);
     let d = json!({"sha": args.get(5), "hash": hash, "agent": lane, "why": why, "prompted": prompted, "code": code});
     emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "repro-refused", d))?;
@@ -1597,10 +1597,9 @@ fn repro_refused(
 
 pub(crate) fn tell(ctx: &Ctx, r: &dyn Runner, events: &[Event], lane: &str, text: &str) -> Option<bool> {
     let sp = crate::events::last_spawn(events, lane);
-    let pane = sp.and_then(|e| e.str("pane")).unwrap_or_default();
     let on = crate::hosts::On::of(r, sp);
     crate::term::awake(ctx, &on, lane).ok()?;
-    Some(crate::term::reply(&on, lane, pane, text).is_ok())
+    Some(crate::term::prompt(&on, lane, text).is_ok())
 }
 
 const REV_FIXES: [&str; 2] = ["NO_REPRO", "NO_BASELINE"];

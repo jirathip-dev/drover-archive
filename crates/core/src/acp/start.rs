@@ -77,7 +77,7 @@ pub fn acp_cmd(
     }
     let agent = crate::agents::installed(catalog, id)?;
     let cmd = agent.installed.clone().map(|i| i.cmd).unwrap_or_default();
-    let mut words = home(p.lane_cmd("").get(3..).unwrap_or_default().to_vec());
+    let mut words = home(p.lane_cmd());
     let at = words.iter().position(|w| w.starts_with("&&")).unwrap_or(words.len());
     let q = |v: &str| format!("'{}'", v.replace('\'', r"'\''"));
     let dir = PathBuf::from(home(vec![dir.display().to_string()]).remove(0));

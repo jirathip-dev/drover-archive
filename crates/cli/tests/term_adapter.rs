@@ -41,7 +41,7 @@ fn lines(files: &[PathBuf], hit: impl Fn(&Path, &str) -> bool) -> Vec<String> {
 
 #[test]
 fn only_term_rs_builds_pane_words() {
-    let heads = ["[\"pane\", \"", "[\"agent\", \""];
+    let heads = ["[\"pane\", \"", "[\"agent\", \"prompt\"", "[\"agent\", \"wait\""];
     let bad = lines(&src_files(), |f, l| {
         !f.ends_with("src/term.rs") && heads.iter().any(|h| l.contains(h))
     });
@@ -60,4 +60,19 @@ fn no_src_line_names_herdr_but_its_load_error() {
         l.to_lowercase().contains("herdr") && !mine
     });
     assert!(bad.is_empty(), "herdr named in src:\n{}", bad.join("\n"));
+}
+
+#[test]
+fn no_drover_code_calls_sheds_terminal_read_keys_or_plain_run() {
+    let plain = [
+        "Method::Keys",
+        "KeysParams",
+        "history: true",
+        "shed.read({name: t.name, lines",
+        "\"send-keys\"",
+        "\"pane\", \"run\"",
+        "\"pane\", \"read\"",
+    ];
+    let bad = lines(&src_files(), |_, l| plain.iter().any(|w| l.contains(w)));
+    assert!(bad.is_empty(), "a terminal read, key or plain run:\n{}", bad.join("\n"));
 }

@@ -25,9 +25,6 @@ fn pass(no_script: bool) -> (Vec<String>, [Host; 2]) {
                       "bob": {"home": "/home/me", "probed": NOW, "seen": NOW, "up": true}});
     std::fs::write(st.join("hosts.json"), seen.to_string()).unwrap();
     let (ann, bob) = (FakeShed::new(), FakeShed::new());
-    let page: String = (1..=200)
-        .map(|i| format!("build line {i} of the lane's work\n"))
-        .collect();
     for n in 16..22u64 {
         let (host, b) = if n < 19 { ("ann", &ann) } else { ("bob", &bob) };
         let wt = format!("/home/me/.herdr/worktrees/sendmeter/issue-{n}");
@@ -36,7 +33,8 @@ fn pass(no_script: bool) -> (Vec<String>, [Host; 2]) {
                        "worktree": wt, "branch": format!("issue-{n}"), "host": host, "machine": host});
         append(&c.state, &Event::new(NOW - 900, "sendmeter", Some(n), "spawn", d)).unwrap();
         b.lane(&agent, "idle", &wt);
-        b.screen(&agent, &format!("{page}⏺ Working on #{n}\n\n❯ \n"));
+        let said = json!([{"seq": 1, "event": "text", "text": format!("Working on #{n}")}]);
+        b.set(&agent, |t| t["events"] = said);
         if crashed(n) {
             b.set(&agent, |t| {
                 (t["state"], t["exit"], t["reported"]) = (json!("exited"), json!(1), json!({"state": "working"}));
@@ -96,7 +94,7 @@ fn a_drive_pass_reads_each_host_with_one_script_and_decides_as_separate_calls_di
     let gone: Vec<&String> = new.iter().filter(|e| e.contains("\"gone\"")).collect();
     assert_eq!(gone.len(), 2, "{new:?}");
     for (e, n) in gone.iter().zip([16, 19]) {
-        let said = format!("Some(\"last output: build line 200 of the lane's work | ⏺ Working on #{n} | ❯\")");
+        let said = format!("Some(\"last output: text Working on #{n}\")");
         assert!(e.ends_with(&said), "{e}");
     }
     eprintln!(

@@ -82,7 +82,7 @@ fn a_prompt_to_a_lane_behind_a_hung_shed_link_fails_within_its_bound() {
         let f = Fake::default();
         let with = drover::shed::With(&f, b);
         let r = drover::runner::Configured::of(&c, &with, &cfg);
-        drover::term::reply(&r, IMPL, IMPL, "go on").map_err(|e| format!("{e:#}"))
+        drover::term::prompt(&r, IMPL, "go on").map_err(|e| format!("{e:#}"))
     });
     assert!(err.unwrap_err().contains("no answer"));
     assert_eq!(sh.sent(IMPL), Vec::<String>::new());

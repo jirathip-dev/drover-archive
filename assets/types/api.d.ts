@@ -56,16 +56,16 @@ export type LoadCpu = { owner: string, cpu: number, procs: Array<string>, };
 export type LoadSample = { at: number, load: number, cpu_busy: number, mem_free_gb: number, disk_free_gb: number, };
 
 /**
- * `/lane?agent=`: the sheet's chat. A lane with no pane sends no `said`, `notices`, `acts`, `pane` or `status`.
+ * `/lane?agent=`: the sheet's chat. A lane with no pane sends no `said`, `notices`, `acts` or `status`.
  */
-export type Chat = { said?: Array<JsonValue> | null, older: boolean, notices: Array<Notice>, harness: string, acts: Array<string>, pane?: string | null, lines: Array<string>, live: number, status?: string | null, before: number, more: boolean, };
+export type Chat = { said?: Array<JsonValue> | null, older: boolean, notices: Array<Notice>, harness: string, acts: Array<string>, lines: Array<string>, live: number, status?: string | null, before: number, more: boolean, };
 
 export type Notice = { at: number, text: string, };
 
 /**
- * API v1's `lane/<agent>`: the sheet's chat plus `blocks`, its transcript as blocks: an ACP lane's from shed's events (no `lines`; `before` is the oldest event's `seq`, the next page's `before`), else one `screen` block (the screen is `lines`).
+ * API v1's `lane/<agent>`: the sheet's chat plus `blocks`, its transcript as blocks from shed's ACP events (no `lines`; `before` is the oldest event's `seq`, the next page's `before`).
  */
-export type LaneChat = { blocks: Array<Block>, said?: Array<JsonValue> | null, older: boolean, notices: Array<Notice>, harness: string, acts: Array<string>, pane?: string | null, lines: Array<string>, live: number, status?: string | null, before: number, more: boolean, };
+export type LaneChat = { blocks: Array<Block>, said?: Array<JsonValue> | null, older: boolean, notices: Array<Notice>, harness: string, acts: Array<string>, lines: Array<string>, live: number, status?: string | null, before: number, more: boolean, };
 
 /**
  * One of an approval's options, as ACP sent it (`allow_once`, `reject_once`, …).
@@ -75,7 +75,7 @@ export type ApprovalChoice = { id: string, name: string, kind: string, };
 /**
  * One block of a lane's transcript, tagged `k`, built from ACP's own fields only (never an agent's wording): a prompt, a reply's markdown (its text chunks joined), a tool call (its updates folded into one; `title_line`, the title's first line, cut), the plan, an approval (`answered`: the option taken); a PTY lane's screen is one `screen`, its `lines`.
  */
-export type Block = { "k": "prompt", text: string, } | { "k": "reply", markdown: string, } | { "k": "tool", id: string, kind?: string | null, title_line: string, title: string, status: string, } | { "k": "plan", entries: Array<JsonValue>, } | { "k": "approval", tool: string, options: Array<ApprovalChoice>, answered?: string | null, } | { "k": "screen" };
+export type Block = { "k": "prompt", text: string, } | { "k": "reply", markdown: string, } | { "k": "tool", id: string, kind?: string | null, title_line: string, title: string, status: string, } | { "k": "plan", entries: Array<JsonValue>, } | { "k": "approval", tool: string, options: Array<ApprovalChoice>, answered?: string | null, };
 
 /**
  * API v1's `needs`, the cards above every tab as this device sees them: the snapshot's time `snap` (0: none; the strip under the header shows its age once over 2 min), the open asks, each blocked lane's card, the `needs-human` issues, and `choosing` (`[chat·N]`). `rw`: the board takes forms (the answer boxes); `live`: and is no export; `paired`: the device may answer a lane or an issue; `pair`: the page offers Pair this phone.
@@ -92,9 +92,9 @@ config?: string | null, };
 export type NeedAsk = { ask: Ask, who: string, kind: string, from?: string | null, pngs: Array<string>, design?: string | null, thread?: string | null, title?: string | null, };
 
 /**
- * A blocked lane's card (`who`: fleet · #issue · lane; `push` 0 while a countdown runs): unpaired, its `activity`; else a harness `menu`, or the pane's last lines (`tail`).
+ * A blocked lane's card (`who`: fleet · #issue · lane; `push` 0 while a countdown runs): unpaired, its `activity`; else a harness `menu`.
  */
-export type Blocked = { name: string, who: string, push: boolean, activity?: string | null, menu?: Menu | null, tail?: string | null, };
+export type Blocked = { name: string, who: string, push: boolean, activity?: string | null, menu?: Menu | null, };
 
 /**
  * A harness menu: its title, reason and command, the `countdown` (s) before it auto-denies, the masked question and options, `h` the hash of the menu the card shows (`POST /answer`).
@@ -298,24 +298,19 @@ export type RunCard = { id: string, cmd: string, why: string, blast: string, hos
 export type BacklogIssue = { number: number, title: string, state: string, created: string, updated: string, labels: Array<string>, ac: boolean, pr: boolean, };
 
 /**
- * `POST /send`: `text` typed into the setup pane `setup`.
- */
-export type Send = { setup: string, text: string, };
-
-/**
  * `POST /answer`: menu option `choice` of the menu hashed `h`.
  */
 export type Answer = { agent: string, choice: string, h: string, };
 
 /**
- * `POST /act`: stop | kill | clean | close; `confirm` `1` does what a dry run showed.
+ * `POST /act`: stop | kill | clean; `confirm` `1` does what a dry run showed.
  */
 export type Act = { agent: string, op: string, confirm: string, };
 
 /**
- * `POST /setup`: start the setup pane `name` on `host`.
+ * `POST /setup`: sign shed account `name` (`<provider>/<account>`) in.
  */
-export type Setup = { host: string, name: string, };
+export type Setup = { name: string, };
 
 /**
  * API v1's `state`, the board in one read: the newest event's `seq`, the step's snapshot age (none saved: null) and the `mtime` a POST sends back (STALE when fleet.toml changed since). the server's clock `now` and UTC offset `tz` (s), the Events tab's time groups.
@@ -372,12 +367,12 @@ export type Row = { name: string, tone: string, detail: string, fix: string, };
 /**
  * SERVICES (`services`, `theme`: `detail` its error, `deepseek`), FLEETS and ALERTS (`push`, and on a live
  */
-export type HostTab = { now: number, rw: boolean, live: boolean, mtime: string, hosts: Array<HostCard>, disk?: Disk | null, orphans: number, leftovers?: Leftovers | null, spawns?: Row | null, services: Array<Row>, theme: Row, deepseek?: Balance | null, fleets: Array<FleetRow>, push: Row, key: string, subs: Array<Sub>, devices: Array<Paired>, notify: Array<Notifier>, vendors: Vendors, };
+export type HostTab = { now: number, rw: boolean, live: boolean, mtime: string, hosts: Array<HostCard>, disk?: Disk | null, orphans: number, leftovers?: Leftovers | null, spawns?: Row | null, services: Array<Row>, theme: Row, deepseek?: Balance | null, fleets: Array<FleetRow>, push: Row, key: string, subs: Array<Sub>, devices: Array<Paired>, notify: Array<Notifier>, };
 
 /**
- * A host's card: its dot and state `words` in `tone`, the lanes' 24 h series `n`, its rows, `to` the [off]/[on] its head offers (with the `lanes` running on it), and the logins its [sign in ▾] lists.
+ * A host's card: its dot and state `words` in `tone`, the lanes' 24 h series `n`, its rows, and `to` the [off]/[on] its head offers (with the `lanes` running on it).
  */
-export type HostCard = { name: string, main: boolean, dot: string, tone: string, words: string, n: string, rows: Array<Cell>, to?: string | null, lanes: number, setups: Array<string>, };
+export type HostCard = { name: string, main: boolean, dot: string, tone: string, words: string, n: string, rows: Array<Cell>, to?: string | null, lanes: number, };
 
 /**
  * A host card's row, status `t`: a gauge's `bar` then its value `b` (bold, in `bt`), `text`, the limit `of` and muted `notes`. `key`: a metric with history: its 24 h sparkline `s` (memory: pressure's `p`), its limit `l` and, in an export, its chart `x` inline.
@@ -423,16 +418,6 @@ export type Paired = { hash: string, label: string, created: number, used: numbe
  * A global `[[notify]]` in words (System → Notifications): `web push` or `command`, and its events.
  */
 export type Notifier = { kind: string, on: string, };
-
-/**
- * The provider vendor of each [sign in ▾] login that is a provider's.
- */
-export type Vendors = { setups: Array<Vendor>, };
-
-/**
- * A login's `name` and its provider's `vendor`.
- */
-export type Vendor = { name: string, vendor: string, };
 
 /**
  * API v1's `queue`, the Queue tab at `now`: a card per fleet, the ones needing you first (`error`: fleet.toml unread). `rw`: the board takes forms; `live`: and is no export (an export's forms are inert); `mtime` they send back.
@@ -575,11 +560,6 @@ export type LessonRun = { issue: number, ts: number, state: string, };
  * `lessons/<fleet>/digest?days=N`: `drover lesson digest`'s text.
  */
 export type Digest = { fleet: string, days: number, text: string, };
-
-/**
- * API v1's `setup/<pane>` (the old board's `/lane?setup=`): the setup pane's masked `lines` and every `https://` URL in it (a wrapped one joined), or `closed`.
- */
-export type SetupScreen = { lines: Array<string>, urls: Array<string>, closed: boolean, };
 
 /**
  * API v1's `roles?fleet=`: the fleet's [config] sheet (its roles, pickers and conductor) and `[chat]`'s new-thread defaults (`POST chat` writes them).

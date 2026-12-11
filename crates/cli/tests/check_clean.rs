@@ -697,10 +697,10 @@ fn clean_reclaims_lanes_whose_issue_closed_outside_merge() {
         "no GitHub writes"
     );
 
-    let log = |a: &str| c.state.with_file_name("transcripts").join(format!("{a}.txt"));
+    let log = |a: &str| c.state.with_file_name("transcripts").join(format!("{a}.jsonl"));
     std::fs::create_dir_all(log("impl-21").parent().unwrap()).unwrap();
     for a in ["impl-21", "impl-22"] {
-        std::fs::write(log(a), "⏺ hi\n").unwrap();
+        std::fs::write(log(a), "{\"seq\": 1, \"event\": \"turn\", \"prompt\": \"hi\"}\n").unwrap();
     }
     let r1 = r();
     let (code, out) = run(&c, &r1, &["clean", "--yes"]);

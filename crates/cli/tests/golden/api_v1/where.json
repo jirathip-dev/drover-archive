@@ -8,7 +8,7 @@
         "host_a"
       ],
       "sendmeter-rev-9": [
-        "shed",
+        "shed-acp",
         "air",
         "air"
       ]
@@ -20,7 +20,7 @@
         ""
       ],
       "sendmeter-rev-9": [
-        "shed",
+        "shed-acp",
         "air",
         ""
       ]
@@ -32,7 +32,7 @@
         "host_a"
       ],
       "sendmeter-rev-9": [
-        "shed",
+        "shed-acp",
         "air",
         "air"
       ]
@@ -44,7 +44,7 @@
         ""
       ],
       "sendmeter-rev-9": [
-        "shed",
+        "shed-acp",
         "air",
         ""
       ]

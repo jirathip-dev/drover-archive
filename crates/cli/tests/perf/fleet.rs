@@ -84,7 +84,6 @@ fn live_fleet() -> (drover::Ctx, Offline, &'static FakeShed) {
                 (d["host"], d["machine"]) = (json!("bazzite"), json!("bazzite"));
             } else if running {
                 sh.lane(&agent, "idle", &wt);
-                sh.screen(&agent, "⏺ Working on it\n\n❯ \n");
             }
             log.push(ev(t, &f, Some(n), "spawn", d));
             log.push(ev(t + 1, &f, Some(n), "pushed", json!({"sha": "a".repeat(40)})));

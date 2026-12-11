@@ -44,10 +44,6 @@ fn dying_adapter(name: &str) -> (drover::Ctx, FakeShed) {
         {"seq": 2, "event": "tool_call", "id": "t1", "title": "cargo test", "status": "in_progress"}
     ]);
     sh.set(LANE, |t| (t["acp"], t["events"]) = (json!("claude-acp"), said));
-    sh.screen(
-        LANE,
-        "> Read .brief.md\n[tool] cargo test (in_progress)\nnode:internal/process: uncaught\nError: socket hang up\n\n",
-    );
     sh.set(LANE, |t| (t["state"], t["exit"]) = (json!("exited"), json!(137)));
     (c, sh)
 }
@@ -57,7 +53,7 @@ fn card(e: &Event) -> String {
 }
 
 #[test]
-fn an_adapter_killed_by_a_signal_names_the_signal_its_last_stderr_line_and_acp_message() {
+fn an_adapter_killed_by_a_signal_names_the_signal_and_its_last_acp_event_as_its_last_output() {
     let (c, _sh) = dying_adapter("adapter-signal");
     let (code, out) = run(&at(&c, T), &Fake::default(), &["check"]);
     assert_eq!(code, 0, "{out}");
@@ -65,11 +61,10 @@ fn an_adapter_killed_by_a_signal_names_the_signal_its_last_stderr_line_and_acp_m
     assert_eq!(dead.len(), 1, "{out}");
     let why = dead[0].str("reason").unwrap();
     assert!(why.contains("adapter crash, signal 9"), "{why}");
-    assert!(why.contains("Error: socket hang up"), "{why}");
-    assert!(why.contains("cargo test (in_progress)"), "{why}");
+    assert!(why.contains("last output: tool call cargo test (in_progress)"), "{why}");
     let shown = card(&dead[0]);
     assert!(
-        shown.contains("signal 9") && shown.contains("Error: socket hang up"),
+        shown.contains("signal 9") && shown.contains("last output: tool call cargo test"),
         "{shown}"
     );
 }
@@ -90,7 +85,7 @@ fn an_exit_heard_on_shed_events_carries_the_same_last_words() {
     let dead = logged(&c, "lane-dead");
     let why = dead[0].str("reason").unwrap();
     assert!(
-        why.contains("signal 9") && why.contains("Error: socket hang up"),
+        why.contains("signal 9") && why.contains("last output: tool call cargo test (in_progress)"),
         "{why}"
     );
 }

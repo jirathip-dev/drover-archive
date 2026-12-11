@@ -30,7 +30,6 @@ pub fn large(name: &str) -> (drover::Ctx, FakeShed) {
             let d = json!({"role": "impl", "agent": agent, "pane": agent, "worktree": wt, "branch": format!("issue-{n}"), "runtime": "shed"});
             ev(t + 20, Some(n), "spawn", d);
             sh.lane(&agent, "working", &wt);
-            sh.screen(&agent, "⏺ Working on it\n\n❯ \n");
         }
     }
     ev(

@@ -168,8 +168,7 @@ fn every_route_keeps_its_fixtures_shape() {
     post("chat-about", json!({"fleet": "sendmeter", "issue": 30}));
     let ev = drover::events::read(&c.state).unwrap();
     let t = ev.iter().rev().find_map(|e| e.str("thread")).unwrap().to_string();
-    post("setup", json!({"host": "bazzite", "name": "claude B"}));
-    r.1.screen("drover-setup-claude-B", "Paste code here >\n");
+    post("setup", json!({"name": "claude/work"}));
     let mut fails = vec![];
     let get = |p: &str| call(&s, &c, ("GET", p), "", &ck);
     macro_rules! gets {
@@ -199,7 +198,6 @@ fn every_route_keeps_its_fixtures_shape() {
         ("lane/<agent>", format!("/api/v1/lane/{IMPL}"), LaneChat),
         ("herd", "/api/v1/herd", Herd),
         ("roles", "/api/v1/roles?fleet=sendmeter", Roles),
-        ("setup/<pane>", "/api/v1/setup/drover-setup-claude-B", SetupScreen),
         ("issue/<fleet>/<n>", "/api/v1/issue/sendmeter/12", IssueView),
         ("lessons", "/api/v1/lessons", Lessons),
         (

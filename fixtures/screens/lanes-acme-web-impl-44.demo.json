@@ -67,7 +67,12 @@
       "blocks": [
         {
           "id": "t1-1",
-          "markdown": "```\n❯ Implement #44: run the mobile e2e suite on every PR\n⏺ Adding a mobile project to the Playwright config.\n⏺ Update(playwright.config.ts)\n  ⎿ Updated playwright.config.ts with 4 additions\n⏺ Running the suite once locally before wiring CI.\n⏺ Bash(pnpm e2e --project=mobile)\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again for pnpm e2e commands\n   3. No, and tell Claude what to do differently\n```",
+          "markdown": "**›** Implement #44: run the mobile e2e suite on every PR",
+          "type": "text"
+        },
+        {
+          "id": "t1-2",
+          "markdown": "⏺ Adding a mobile project to the Playwright config.\n⏺ Update(playwright.config.ts)\n  ⎿ Updated playwright.config.ts with 4 additions\n⏺ Running the suite once locally before wiring CI.\n⏺ Bash(pnpm e2e --project=mobile)\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again for pnpm e2e commands\n   3. No, and tell Claude what to do differently",
           "type": "text"
         }
       ],

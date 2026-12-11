@@ -172,9 +172,9 @@ impl Plan {
     }
 
     /// Exports `DROVER_LANE`, `DROVER_PORT` and the fleet's `env`; sources the secrets `deliver` wrote.
-    pub fn lane_cmd(&self, pane: &str) -> Vec<String> {
+    pub fn lane_cmd(&self) -> Vec<String> {
         let (lane, port) = (format!("DROVER_LANE='{}'", self.lane), self.port.to_string());
-        let mut c = term::run_argv(pane, &["export", &lane, &format!("DROVER_PORT={port}")]);
+        let mut c = argv(&["export", &lane, &format!("DROVER_PORT={port}")]);
         let v = |v: &str| expand(v).display().to_string().replace("$DROVER_PORT", &port);
         let plain = self.env.iter().filter(|(_, x)| !x.starts_with("secret:"));
         c.extend(plain.map(|(k, x)| format!("{k}='{}'", v(x))));

@@ -102,7 +102,6 @@ fn fixture() -> (drover::Ctx, Slow) {
         append(&c.state, &Event::new(NOW - 900, "sendmeter", Some(n), "spawn", d)).unwrap();
         let sh = if remote { bazzite } else { host_a };
         sh.lane(&agent, "idle", &wt);
-        sh.screen(&agent, "⏺ Working on it\n\n❯ \n");
     }
     let f = Fake::default()
         .reply("git -C", &format!("{} {}\n", "a".repeat(40), NOW - 600))
@@ -350,7 +349,6 @@ fn big_with(lanes: u64) -> (drover::Ctx, Fake, &'static FakeShed) {
             json!({"verdict": "FAIL", "sha": "a".repeat(40)}),
         ));
         sh.lane(&agent, "idle", &format!("/wt/{agent}"));
-        sh.screen(&agent, "⏺ Working on it\n\n❯ \n");
     }
     for i in 0..30_000 - u64::try_from(log.len()).unwrap() {
         log.push(ev(
@@ -557,7 +555,6 @@ fn huge_with(total: u64, old: u64) -> (drover::Ctx, Fake) {
                 json!({"verdict": "FAIL", "sha": "a".repeat(40)}),
             ));
             sh.lane(&agent, "idle", &format!("/wt/{agent}"));
-            sh.screen(&agent, "⏺ Working on it\n\n❯ \n");
         }
     }
     for i in 0..total - u64::try_from(log.len()).unwrap() {
@@ -1419,7 +1416,10 @@ fn idle_serve_child() {
     for i in 0..60 * rate.max(1) {
         if i % rate.max(1) == 0 {
             for a in (0..200).map(agent) {
-                sh.screen(&a, &format!("{a} {i} ⏺ Working on it\n").repeat(300));
+                let said: Vec<_> = (1..=300)
+                    .map(|n| json!({"seq": n, "event": "text", "text": format!("{a} {i}")}))
+                    .collect();
+                sh.set(&a, |t| t["events"] = json!(said));
             }
         }
         if rate > 0 {

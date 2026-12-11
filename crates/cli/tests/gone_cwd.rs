@@ -102,7 +102,7 @@ fn a_stop_hook_from_a_cleaned_worktree_kicks_from_a_directory_that_exists() {
     std::fs::write(&exe, format!("#!/bin/sh\n{here}\n")).unwrap();
     std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     c.exe = exe.display().to_string();
-    std::fs::write(drover::hook::turn_mark(&c.state, "sendmeter:24:rev"), "turn").unwrap();
+    std::fs::write(drover::hook::turn_mark(&c.state, "sendmeter:24:rev"), "prompt").unwrap();
     gone(&c.worktrees.join("sendmeter"));
     set_env("DROVER_LANE", "sendmeter:24:rev");
     let stop = json!({"hook_event_name": "Stop", "session_id": "s"}).to_string();

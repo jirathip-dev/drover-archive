@@ -82,12 +82,13 @@ fn kill_pushes_wip_then_closes_and_logs() {
         .once(&format!("git -C {wt} diff --cached --name-only"), 0, "")
         .once(&format!("git -C {wt} diff --cached"), 0, "+fn x() {}\n");
     let r = AtPush(f, &sh, Shared::default());
-    sh.screen(LANE, "⏺ hi\n");
+    let said = serde_json::json!([{"seq": 1, "event": "reply", "text": "hi", "stop_reason": "end_turn"}]);
+    sh.set(LANE, |t| t["events"] = said.clone());
     let (code, out) = run(&c, &r, &["kill", LANE, "--yes"]);
     assert_eq!(code, 0, "{out}");
     assert_eq!(
-        drover::session::transcript::archived(&c, LANE),
-        Some(drover::session::transcript::Transcript::Screen("⏺ hi\n".into())),
+        drover::session::transcript::archived(&c, LANE).map(|t| serde_json::to_value(t).unwrap()),
+        Some(said),
         "the kill keeps shed's log for the next lane's handover"
     );
     let (r, at_push) = (&r.0, &r.2);
@@ -379,36 +380,16 @@ fn kill_restores_the_index_when_the_snapshot_fails() {
 }
 
 #[test]
-fn stop_sends_escape() {
+fn stop_cancels_the_lanes_acp_turn() {
     let (c, wt, sh) = lane("stop");
-    sh.lane(LANE, "idle", &wt);
+    sh.lane(LANE, "working", &wt);
     let r = git(&wt, "", "0\n", "");
     let (code, out) = run(&c, &r, &["stop", LANE]);
-    assert_eq!((code, out.as_str()), (0, "sent Esc to sendmeter-impl-12\n"));
-    assert_eq!(sh.last("keys"), json!({"name": LANE, "keys": ["esc"]}));
+    assert_eq!((code, out.as_str()), (0, "cancelled sendmeter-impl-12's turn\n"));
+    assert!(sh.cancelled(LANE), "{:?}", sh.methods());
     assert_eq!(kinds(&c, "stop"), 1);
     let (code, out) = run(&c, &r, &["stop", "nobody"]);
     assert!(code == 3 && out.starts_with("REFUSED NO_SUCH_AGENT"), "{out}");
-}
-
-#[test]
-fn close_shuts_an_others_pane_and_refuses_lanes() {
-    let (c, _, sh) = lane("close");
-    sh.lane(LANE, "idle", "/x");
-    sh.lane("tui-test", "idle", "/tmp");
-    let r = Fake::default();
-    let (code, out) = run(&c, &r, &["close", "tui-test"]);
-    assert_eq!(
-        (code, out.as_str()),
-        (0, "closed tui-test's pane; its worktree and files stay\n")
-    );
-    assert!(sh.called("kill", "tui-test") && !sh.has("tui-test") && !r.called("git"));
-    let e = read(&c.state).unwrap().to_vec().pop().unwrap();
-    assert_eq!((e.kind.as_str(), e.str("agent")), ("closed-other", Some("tui-test")));
-    let (code, out) = run(&c, &r, &["close", LANE]);
-    assert!(code == 3 && out.starts_with("REFUSED IS_LANE"), "{out}");
-    assert!(!sh.called("kill", LANE) && sh.has(LANE));
-    assert_eq!(kinds(&c, "closed-other"), 1);
 }
 
 #[test]
@@ -469,7 +450,7 @@ fn act_needs_a_paired_cookie_and_logs_via_web() {
         "Origin: https://evil.example\r\n"
     )
     .starts_with("HTTP/1.1 403 "));
-    assert!(sh.all("keys").is_empty(), "{:?}", sh.methods());
+    assert!(!sh.cancelled(LANE), "{:?}", sh.methods());
     let cookie = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
     let res = req(
         &s,
@@ -478,10 +459,10 @@ fn act_needs_a_paired_cookie_and_logs_via_web() {
         &cookie,
     );
     assert!(
-        res.starts_with("HTTP/1.1 200 OK") && res.contains("sent Esc to sendmeter-impl-12"),
+        res.starts_with("HTTP/1.1 200 OK") && res.contains("cancelled sendmeter-impl-12's turn"),
         "{res}"
     );
-    assert_eq!(sh.last("keys"), json!({"name": LANE, "keys": ["esc"]}));
+    assert!(sh.cancelled(LANE), "{:?}", sh.methods());
     let e = read(&c.state).unwrap().to_vec().pop().unwrap();
     let label = drover::devices::load(&c)[0].label.clone();
     assert_eq!(
@@ -502,47 +483,6 @@ fn act_needs_a_paired_cookie_and_logs_via_web() {
 }
 
 #[test]
-fn lane_pages_back_through_sheds_text() {
-    let (c, _, sh) = lane("more");
-    sh.lane(LANE, "working", "/x");
-    sh.screen(LANE, &(0..450).map(|i| format!("  out {i}\n")).collect::<String>());
-    let f = Fake::default();
-    let r = sh.on(&f);
-    let s = Server::new(&c, &r, Some(ADDR.into()));
-    let cookie = pair(&s, &c, "", T);
-    let get = |q: &str| {
-        let res = String::from_utf8_lossy(&s.respond(
-            &format!("GET /api/v1/lane/{LANE}?{q} HTTP/1.1\r\nHost: {ADDR}\r\n{cookie}\r\n"),
-            T,
-        ))
-        .into_owned();
-        serde_json::from_str::<serde_json::Value>(&res[res.find("\r\n\r\n").unwrap() + 4..]).unwrap()
-    };
-    let first = get("&lines=500");
-    let lines = first["lines"].as_array().unwrap();
-    assert_eq!(
-        (lines.len(), &first["before"], &first["more"], &lines[199]),
-        (200, &json!(200), &json!(true), &json!("  out 449")),
-        "the cap stays at 200"
-    );
-    let older = get("&lines=200&before=200");
-    assert_eq!(
-        (&older["before"], &older["more"], &older["lines"][0]),
-        (&json!(400), &json!(true), &json!("  out 50"))
-    );
-    let oldest = get("&before=400");
-    assert_eq!(
-        (&oldest["before"], &oldest["more"], &oldest["lines"][0]),
-        (&json!(450), &json!(false), &json!("  out 0"))
-    );
-    assert!(
-        sh.all("read").iter().any(|p| p["name"] == LANE && p["history"] == true),
-        "{:?}",
-        sh.all("read")
-    );
-}
-
-#[test]
 fn a_gone_lane_reads_the_log_drover_archived_at_close() {
     let (c, _, sh) = lane("gone-transcript");
     let f = Fake::default();
@@ -559,15 +499,24 @@ fn a_gone_lane_reads_the_log_drover_archived_at_close() {
     };
     assert!(get().starts_with("HTTP/1.1 404"), "{}", get());
     sh.lane(LANE, "done", "/x");
-    sh.screen(LANE, &(0..250).map(|i| format!("  out {i}\n")).collect::<String>());
+    let said: Vec<_> = (1..=250)
+        .map(|n| json!({"seq": n, "event": "tool_call", "id": format!("c{n}"), "title": format!("out {n}"), "status": "completed"}))
+        .collect();
+    sh.set(LANE, |t| t["events"] = json!(said));
     drover::term::close(&c, &r, LANE).unwrap();
     assert!(!sh.has(LANE));
     let res = get();
     let j: serde_json::Value = serde_json::from_str(&res[res.find("\r\n\r\n").unwrap() + 4..]).unwrap();
-    let lines = j["lines"].as_array().unwrap();
+    let blocks = j["blocks"].as_array().unwrap();
     assert_eq!(
-        (lines.len(), &lines[0], &lines[199], &j["live"], &j["more"]),
-        (200, &json!("  out 50"), &json!("  out 249"), &json!(0), &json!(true))
+        (
+            blocks.len(),
+            &blocks[0]["title"],
+            &blocks[199]["title"],
+            &j["before"],
+            &j["more"]
+        ),
+        (200, &json!("out 51"), &json!("out 250"), &json!(51), &json!(true))
     );
 }
 
@@ -1032,7 +981,7 @@ fn parity_59_the_lanes_sheets_stop_and_kill_run_the_verbs_and_log_via_the_screen
 
     let (status, v) = post(button("act-stop"));
     assert_eq!(status, "200", "{v}");
-    assert_eq!(sh.last("keys"), json!({"name": LANE, "keys": ["esc"]}));
+    assert!(sh.cancelled(LANE), "{:?}", sh.methods());
     assert_eq!(kinds(&c, "stop"), 1);
     let e = last_act();
     assert_eq!((e.str("op"), e.str("agent")), (Some("stop"), Some(LANE)));

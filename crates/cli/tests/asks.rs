@@ -39,14 +39,14 @@ fn shed(c: &drover::Ctx) -> FakeShed {
 
 fn typed(sh: &FakeShed, text: &str) -> bool {
     let seen = sh.lock().seen.clone();
-    let send = (seen.iter()).position(|(m, p)| m == "send" && p["name"] == LANE && p["text"] == text);
-    let enter = (seen.iter()).rposition(|(m, p)| m == "keys" && p["name"] == LANE && p["keys"] == json!(["Enter"]));
-    matches!((send, enter), (Some(s), Some(e)) if s < e)
+    let working = (seen.iter()).position(|(m, p)| m == "state" && p["name"] == LANE);
+    let send = (seen.iter()).rposition(|(m, p)| m == "send" && p["name"] == LANE && p["text"] == text);
+    matches!((working, send), (Some(w), Some(s)) if w < s) && seen.iter().all(|(m, _)| m != "keys")
 }
 
 fn calls(sh: &FakeShed) -> (usize, usize, usize) {
     let n = |m: &str| sh.all(m).iter().filter(|p| p["name"] == LANE).count();
-    (n("send"), n("keys"), n("wait"))
+    (n("send"), n("state"), n("wait"))
 }
 
 fn from_lane(c: &drover::Ctx) {

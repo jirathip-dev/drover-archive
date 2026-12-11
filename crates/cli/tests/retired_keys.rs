@@ -64,6 +64,10 @@ fn a_retired_key_fails_to_load_naming_it() {
             format!("{IMPL}\n[runtime]\nkind = \"berth\"\n"),
             "runtime \"berth\" (terminal lanes) is retired",
         ),
+        (
+            format!("{IMPL}\n[[setup]]\nname = \"gh\"\ncmd = \"gh auth login\"\n"),
+            "setup is retired (#2352: shed has no plain terminals; sign in with `shed account login",
+        ),
     ];
     for (tail, want) in cases {
         let c = ctx(&tmpdir("retired"), &format!("{FLEET}{tail}"));

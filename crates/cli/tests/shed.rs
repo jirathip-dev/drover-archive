@@ -38,17 +38,9 @@ fn every_adapter_call_is_a_shed_request() {
     let f = Fake::default();
     let r = shed::With(&f, b.shed());
     let lane = "sendmeter-impl-12";
-    assert_eq!(
-        term::ok(&r, &term::read_argv(lane)).unwrap(),
-        "screen of sendmeter-impl-12"
-    );
-    assert_eq!(b.last("read"), json!({"name": lane, "history": false}));
-    term::keys(&r, lane, "Escape").unwrap();
-    assert_eq!(b.last("keys"), json!({"name": lane, "keys": ["esc"]}));
-    term::reply(&r, lane, lane, "go on").unwrap();
-    assert_eq!(b.last("send"), json!({"name": lane, "text": "go on"}));
-    assert_eq!(b.last("keys"), json!({"name": lane, "keys": ["Enter"]}));
-    assert!(term::landed(&r, lane, lane, "x"));
+    term::prompt(&r, lane, "go on").unwrap();
+    assert_eq!(b.sent(lane), ["go on"]);
+    assert!(term::landed(&r, lane, "x"));
     assert_eq!(
         b.last("wait"),
         json!({"name": lane, "until": ["working", "blocked"], "timeout": 20.0})
@@ -58,8 +50,6 @@ fn every_adapter_call_is_a_shed_request() {
         (s.labels["harness"].as_str(), s.name.as_str(), s.running()),
         ("claude", lane, true)
     );
-    term::ok(&r, &term::run_argv(lane, &["exec", "'top'"])).unwrap();
-    assert_eq!(b.last("send"), json!({"name": lane, "text": "exec 'top'\r"}));
     let a = drover::session::live_on(&r).unwrap();
     assert_eq!(a.len(), 1, "{a:?}");
     assert_eq!(
@@ -74,9 +64,15 @@ fn every_adapter_call_is_a_shed_request() {
         <[drover::session::Session; 0]>::default()
     );
     term::close(&c, &r, lane).unwrap();
-    let o = term::exec(&r, &term::read_argv(lane)).unwrap();
+    let o = term::exec(&r, &term::prompt_argv(lane, "x")).unwrap();
     assert!(term::failed_with(&o, "pane_not_found"), "{o:?}");
-    assert!(term::ok(&r, &term::read_argv("w1:p1")).is_err());
+    let o = term::exec(&r, &drover::runner::argv(&["pane", "send-keys", lane, "Escape"])).unwrap();
+    assert!(term::failed_with(&o, "unsupported"), "{o:?}");
+    assert!(
+        !b.methods().iter().any(|m| m == "keys") && b.all("read").iter().all(|p| p["events"] == true),
+        "{:?}",
+        b.methods()
+    );
     assert!(f.calls.borrow().is_empty(), "{:?}", f.calls.borrow());
 }
 
@@ -122,14 +118,12 @@ fn a_shed_protocol_under_drovers_minimum_is_refused_naming_both_and_a_newer_one_
 fn another_host_is_reached_through_shed_connect_over_ssh() {
     let b = FakeShed::new();
     let hello = json!(Response::ok(json!(1), json!(shed::proto::Hello::ours())));
-    let read = json!(Response::ok(json!(2), json!({"text": "remote screen"})));
-    let f = Fake::default().reply("ssh", &format!("{hello}\n{read}\n"));
+    let wait = json!(Response::ok(json!(2), json!({"outcome": "matched"})));
+    let f = Fake::default().reply("ssh", &format!("{hello}\n{wait}\n"));
     let base = shed::With(&f, b.shed());
     let on = On::new(&base, Some("box"));
-    assert_eq!(
-        term::ok(&on, &term::read_argv("sendmeter-impl-12")).unwrap(),
-        "remote screen"
-    );
+    let o = term::exec(&on, &term::wait_working_argv("sendmeter-impl-12", "20000")).unwrap();
+    assert_eq!(o.code, 0, "{o:?}");
     let calls = f.calls.borrow();
     assert!(
         calls
@@ -1326,7 +1320,7 @@ fn every_lane_says_where_it_runs() {
     let got = wheres(&c, both);
     assert_eq!(
         (&got[rev], &got[imp]),
-        (&t("shed", "air", "air"), &t("shed-acp", "host_a", "host_a"))
+        (&t("shed-acp", "air", "air"), &t("shed-acp", "host_a", "host_a"))
     );
     shapes.push(json!(got));
     let q = board_get(&c, both(), "/api/v1/queue");
@@ -1345,7 +1339,7 @@ fn every_lane_says_where_it_runs() {
             )
         })
         .collect();
-    assert!(rows.contains(&(9, t("shed", "air", "air"))), "{rows:?}");
+    assert!(rows.contains(&(9, t("shed-acp", "air", "air"))), "{rows:?}");
     assert!(rows.contains(&(12, t("shed-acp", "host_a", "host_a"))), "{rows:?}");
 
     std::fs::write(&c.config, acp_config(&b.sock, "claude") + &hosts(false)).unwrap();
@@ -1699,15 +1693,6 @@ fn an_acp_transcript_pages_by_event_seq() {
     assert_eq!(kinds, [r#""tool" "completed""#, r#""tool" "failed""#], "{v}");
     assert_eq!((v["before"].as_u64(), &v["more"]), (Some(9), &json!(true)), "{v}");
     assert_eq!(b.last("read")["before"], 13);
-}
-
-#[test]
-fn a_pty_lane_still_returns_its_screen() {
-    let b = FakeShed::new();
-    b.add("sendmeter-impl-12", lane_labels());
-    let v = lane_json(&b, "sendmeter-impl-12", "");
-    assert_eq!(v["lines"], json!(["screen of sendmeter-impl-12"]), "{v}");
-    assert_eq!(v["blocks"], json!([{"k": "screen"}]), "{v}");
 }
 
 fn session(b: &FakeShed, kinds: &[Value]) {

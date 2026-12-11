@@ -7,12 +7,24 @@
         "awake": true,
         "id": "t1",
         "last": {
-          "line": "conductor: Hand off \"Facets\" to which sendmeter thread? Nothing is delivered until you tap one.",
+          "line": "you: Let's talk about #30",
           "ts": 1000000
         },
         "newest": true,
         "title": "Let's talk about #30",
-        "unread": true
+        "unread": false
+      },
+      {
+        "archived": false,
+        "awake": true,
+        "id": "t2",
+        "last": {
+          "line": "conductor: handoff to Desk · t2: add facets",
+          "ts": 1000000
+        },
+        "newest": false,
+        "title": "Desk",
+        "unread": false
       }
     ]
   },

@@ -37,7 +37,9 @@ orchestrator thread gets one row: for a limit, `<agent> account <name> hit its u
 message is kept. New threads will fail too until then.`; for a sign-out or a missing account, the hold line and
 `your message is kept`, a card whose [sign in] starts shed's `account.login` in the sign-in sheet. The kept message
 is sent once, by itself, on the first `check` where an account is ready (or at the reset), with one row `your kept
-message is sent`. When shed moves a live orchestrator to another
+message is sent`. #2352: sign-in is shed's `account.login` only: the retired `[[setup]]` table (its `cmd` and
+`env`) fails to load with one retired-key error, and a host card's sign-in list (`setups`, each login's `vendor`) and
+the setup pane's screen (`urls`) are gone. When shed moves a live orchestrator to another
 account, its thread shows `<was> hit its limit; now on <now>` (or `switched to <now>`).
 
 ## A signed-out account's lanes move to a ready one (#2114)
@@ -78,7 +80,7 @@ when: new lanes may start on that login until its fullest window resets. Not all
 
 ## A lane on another host: a usage limit or a sign-out holds the host
 
-A lane there (or a terminal lane) that shows its CLI's usage-limit banner or a sign-in prompt raises one alert
+A lane there whose shed reports it `rate-limited`, or `error` with an `auth:` note (a sign-in), raises one alert
 (`usage-limit` or `signed-out`) naming the lane, the host and the login command. Drive then starts no new lane on
 that host (spawn refuses `LOGIN_NEEDED`) until the owner signs in there and turns the host back on.
 

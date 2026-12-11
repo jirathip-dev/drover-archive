@@ -63,7 +63,8 @@ fn fixture_at(name: &str, pressure: &str, idle: u32) -> (drover::Ctx, OnShed) {
         ("tangelo-impl-8", "done"),
     ] {
         r.1.lane(n, st, "/x");
-        r.1.screen(n, SCREEN);
+        let said = json!([{"seq": 1, "event": "tool_call", "id": "c1", "title": SCREEN, "status": "completed"}]);
+        r.1.set(n, |t| t["events"] = said);
     }
     r.1.add("side-project", json!({"fleet": "-", "harness": "codex"}));
     r.1.set("side-project", |t| {

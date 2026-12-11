@@ -8,7 +8,6 @@ use serde_json::json;
 const ADDR: &str = "127.0.0.1:7777";
 const T: u64 = 1_000_000;
 const LANE: &str = "sendmeter-impl-12";
-const MENU: &str = "⏺ Bash(cargo test)\nWhich database should the meter use?\n❯ 1. SQLite\n  2. Postgres\n";
 
 #[test]
 fn the_generic_harness_has_every_fallback() {
@@ -18,7 +17,7 @@ fn the_generic_harness_has_every_fallback() {
 }
 
 #[test]
-fn a_generic_lane_reads_its_pane_answers_by_reply_and_gets_its_own_memory_row() {
+fn a_generic_lane_answers_by_reply_and_gets_its_own_memory_row() {
     let d = tmpdir("generic-harness");
     let c = ctx(&d, CONFIG);
     let wt = d.join("wt").to_string_lossy().into_owned();
@@ -29,7 +28,6 @@ fn a_generic_lane_reads_its_pane_answers_by_reply_and_gets_its_own_memory_row() 
     sh.attach(&c);
     sh.lane(LANE, "blocked", &wt);
     sh.set(LANE, |t| t["labels"]["harness"] = json!("gemini"));
-    sh.screen(LANE, MENU);
     sh.holds(LANE, 1024);
     let r = Fake::default();
     let r = sh.on(&r);
@@ -46,19 +44,9 @@ fn a_generic_lane_reads_its_pane_answers_by_reply_and_gets_its_own_memory_row() 
         (&json!("gemini"), &json!(null)),
         "{chat}"
     );
-    assert!(
-        chat["lines"].as_array().unwrap().iter().any(|l| l == "  2. Postgres"),
-        "{chat}"
-    );
     let needs: serde_json::Value = serde_json::from_str(&api(&s, ADDR, &ck, T, "needs")).unwrap();
     let card = &needs["blocked"][0];
-    assert!(
-        card["tail"]
-            .as_str()
-            .is_some_and(|t| t.contains("Which database should the meter use?"))
-            && card["menu"].is_null(),
-        "{needs}"
-    );
+    assert!(card["name"] == LANE && card["menu"].is_null(), "{needs}");
     let body = format!("agent={LANE}&choice=1");
     let req = format!(
         "POST /api/v1/menu HTTP/1.1\r\nHost: {ADDR}\r\n{ck}Content-Length: {}\r\n\r\n{body}",
@@ -66,9 +54,7 @@ fn a_generic_lane_reads_its_pane_answers_by_reply_and_gets_its_own_memory_row() 
     );
     let res = String::from_utf8_lossy(&s.respond(&req, T)).into_owned();
     assert!(
-        res.contains("\"code\":\"BAD_VALUE\",\"message\":\"no menu")
-            && !sh.called("keys", LANE)
-            && sh.sent(LANE).is_empty(),
+        res.contains("\"code\":\"BAD_VALUE\",\"message\":\"no menu") && sh.sent(LANE).is_empty(),
         "{res}"
     );
     let host: serde_json::Value = serde_json::from_str(&api(&s, ADDR, "", T, "host")).unwrap();

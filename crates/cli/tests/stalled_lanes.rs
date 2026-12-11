@@ -58,11 +58,10 @@ fn fake() -> Fake {
         .reply("which shed", "/opt/shed/bin/shed\n")
 }
 
-fn shed_on(c: &drover::Ctx, name: &str, status: &str, cwd: &str, screen: &str) -> FakeShed {
+fn shed_on(c: &drover::Ctx, name: &str, status: &str, cwd: &str) -> FakeShed {
     let sh = FakeShed::new();
     sh.attach(c);
     sh.lane(name, status, cwd);
-    sh.screen(name, screen);
     if status.is_empty() {
         sh.set(name, |t| t["reported"] = serde_json::Value::Null);
     }
@@ -105,8 +104,7 @@ fn verify_lane(name: &str, t: u64) -> (drover::Ctx, String) {
 fn a_verify_lane_that_ends_without_a_verdict_is_respawned_once_then_needs_a_human() {
     let t0 = 1_000_000 - 60;
     let (c, head) = verify_lane("stall-verify", t0);
-    let screen = "Opened the app at 1440 wide\nSaved shot-1440.png\n> ";
-    let sh = shed_on(&c, "sendmeter-verify-12-r1", "done", "/w/verify-12-r1", screen);
+    let sh = shed_on(&c, "sendmeter-verify-12-r1", "done", "/w/verify-12-r1");
     let note = |sh: &FakeShed| {
         sh.set("sendmeter-verify-12-r1", |t| {
             t["reported"]["note"] = json!("Saved shot-1440.png");
@@ -167,7 +165,7 @@ fn parity_r15_a_lane_shed_never_heard_from_after_the_start_window_is_retried_onc
     let d = json!({"role": "impl", "agent": "sendmeter-impl-12", "pane": "sendmeter-impl-12", "workspace": "", "runtime": "shed", "worktree": wt,
         "branch": "issue-12", "confirmed": true});
     ev(&c, t0, "spawn", d);
-    let sh = shed_on(&c, "sendmeter-impl-12", "", &wt.to_string_lossy(), "\n  \n");
+    let sh = shed_on(&c, "sendmeter-impl-12", "", &wt.to_string_lossy());
     let r = fake();
     drive(&c, &r);
     assert!(kinds(&c, "respawn").is_empty(), "inside the start window");
@@ -222,8 +220,7 @@ fn repeated_hook_refusals_end_the_lane_with_an_escalation_that_carries_the_refus
     let cause = "fleet `gone` is not in fleet.toml";
     let refused = json!({"cause": cause, "lane": "sendmeter:12:impl"});
     ev(&c, t0 + 30, "hook-failed-closed", refused.clone());
-    let screen = "Bash(git status)\n  REFUSED HOOK_FAILED_CLOSED\n> ";
-    let sh = shed_on(&c, "sendmeter-impl-12", "idle", &wt.to_string_lossy(), screen);
+    let sh = shed_on(&c, "sendmeter-impl-12", "idle", &wt.to_string_lossy());
     let r = fake();
     drive(&c, &r);
     assert!(kinds(&c, "needs-human").is_empty(), "one refusal is no loop yet");

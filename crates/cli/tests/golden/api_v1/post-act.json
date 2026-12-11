@@ -2,7 +2,7 @@
   "response": {
     "code": "BAD_VALUE",
     "job": null,
-    "message": "op is stop, kill, clean or close, not ``",
+    "message": "op is stop, kill or clean, not ``",
     "ok": false
   },
   "route": "POST /api/v1/act",

@@ -435,7 +435,6 @@ fn a_silent_reviewer_is_superseded_and_the_review_completes() {
     let d = json!({"role": "impl", "agent": "sendmeter-impl-12", "branch": "issue-12", "pane": "sendmeter-impl-12"});
     s.log("spawn", d);
     s.sh.lane("sendmeter-impl-12", "idle", "/w/sendmeter-impl-12");
-    s.sh.screen("sendmeter-impl-12", "pushed\n> ");
     s.log("pushed", json!({"sha": HEAD}));
     *s.w.pr.borrow_mut() = Some(Pr {
         head: HEAD,

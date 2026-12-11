@@ -368,38 +368,6 @@
           "id": "docs",
           "subtitle": "1 queued·2 idle·1 done",
           "title": "docs"
-        },
-        {
-          "blocks": [
-            {
-              "header": "idle",
-              "id": "h-others-idle",
-              "rows": [
-                {
-                  "figure": {
-                    "act": "idle",
-                    "coat": "--c:#3b3b44;--d:#2a2a31;--m:#17161a;--b:transparent",
-                    "state": "idle"
-                  },
-                  "host": null,
-                  "id": "h-scratch",
-                  "needs": null,
-                  "subtitle": "idle",
-                  "tap": {
-                    "sheet": "/screens/lanes/scratch"
-                  },
-                  "title": "scratch",
-                  "tone": "a",
-                  "value": ""
-                }
-              ],
-              "type": "section"
-            }
-          ],
-          "color": "",
-          "id": "others",
-          "subtitle": "1 idle",
-          "title": "others"
         }
       ],
       "type": "scene",

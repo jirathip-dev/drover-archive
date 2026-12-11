@@ -39,11 +39,10 @@ drover speaks in pane words (`term.rs`); shed answers each with JSON shapes and 
 | drover does            | shed                                                   |
 | ---------------------- | ------------------------------------------------------- |
 | start a lane           | `git worktree add`, `run` (name = the lane's agent)    |
-| read the screen        | `read` (`history` + `lines` for the recent window)      |
-| type a prompt          | `send` + `keys enter`                                   |
-| press a key            | `keys` (`Escape` becomes `esc`)                         |
+| read a lane's log      | `read` (`events`: its ACP events)                       |
+| prompt the agent       | `state` working, then a framed `send`                   |
+| stop a turn            | `cancel` (`drover stop`)                                |
 | wait for the agent     | `wait --until` (reported states)                        |
-| wait for screen output | `wait --output`                                         |
 | close a lane           | `kill`, then `rm` (so the next lane can use the name)   |
 | list lanes             | `ls`, keeping running terminals labelled `fleet`        |
 
@@ -51,7 +50,7 @@ A lane's session is labelled `fleet`, `issue`, `role` and `harness`, and (#2051)
 lane's exports, and its secrets are sourced from a file the start removes. So no token is ever in the session's
 command line, in `ps` or in shed's state file. The session ends when the adapter exits; shed then lists it `exited` with its code until
 drover removes it, and `drover check` alerts `lane-dead` with the cause (#1053), and for a crash the exit code or
-signal (shed's 128 + N), the terminal's last three lines (the adapter's stderr) and the last ACP event (#1311).
+signal (shed's 128 + N) and its last output: the last ACP event in its log (#1311, #2352).
 
 `drover spawn --dry-run` shows the shed requests it would send (`shed <method> <params>`).
 
@@ -78,9 +77,8 @@ is the usage limit; `error`
 with an `auth:` note is a sign-out. A lane is stalled when shed has said a quiet status for `stall_minutes` (since
 drover's `lane-state` stamp) and the lane logged no turn-end; dead when shed lists it exited, or no more on a host
 that answered, and drover did not close it; an orphan when no spawn names a session drover labelled. No screen is
-read for any of these. A lane's transcript is shed's own log (`read`: its events for ACP, its text for a
-terminal), copied to `transcripts/<agent>.jsonl` (or `.txt`) when drover removes the session; the next lane's
-handover reads that copy.
+read for any of these. A lane's transcript is shed's own log (`read`: its ACP events), copied to
+`transcripts/<agent>.jsonl` when drover removes the session; the next lane's handover reads that copy.
 
 ## drive and shed events
 

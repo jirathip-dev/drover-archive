@@ -137,11 +137,12 @@ fn a_passing_canary_closes_the_breaker_and_the_held_lanes_respawn_paced_by_admis
         .find(|p| p["name"] == "drover-canary")
         .unwrap();
     assert_eq!(
-        canary["cmd"],
-        json!(["sh", "-c", "echo drover-canary-$((6*7))"]),
-        "{out}"
+        (&canary["acp"], &canary["cmd"]),
+        (&json!("claude-acp"), &json!([])),
+        "an ACP session of the runtime's agent: {out}"
     );
-    assert_eq!(sh.last("wait")["output"], "drover-canary-42");
+    assert_eq!(sh.last("wait")["output"], "ACP session ready");
+    assert!(!sh.has("drover-canary"), "the canary is removed: {out}");
     let up = kinds(&c, "runtime-up");
     assert_eq!(up.len(), 1, "{out}");
     assert_eq!(up[0].str("host"), Some("local"));

@@ -248,34 +248,6 @@
       "header": "stuck (3)",
       "id": "lanes-stuck",
       "type": "section"
-    },
-    {
-      "blocks": [
-        {
-          "id": "lanes-list-idle-pane",
-          "rows": [
-            {
-              "figure": {
-                "act": "idle",
-                "coat": "bay",
-                "state": "idle"
-              },
-              "id": "l-scratch",
-              "subtitle": "other · ‹local›",
-              "tap": {
-                "sheet": "/screens/lanes/scratch"
-              },
-              "title": "scratch",
-              "type": "row",
-              "value": ""
-            }
-          ],
-          "type": "list"
-        }
-      ],
-      "header": "idle pane (1)",
-      "id": "lanes-idle-pane",
-      "type": "section"
     }
   ],
   "id": "lanes",

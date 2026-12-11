@@ -65,17 +65,9 @@ mod tests {
     }
 
     #[test]
-    fn setup_offers_its_login_with_its_vendor() {
-        let all = crate::setup::all(&config("fake").unwrap());
-        assert!(all.contains(&("fake".into(), "fake login".into())), "{all:?}");
-        let v = crate::setup::vendors(&config("fake").unwrap());
-        assert!(v.contains(&("fake".into(), "fake".into())) && !v.iter().any(|x| x.0 == crate::forge::gh::CLI), "{v:?}");
-    }
-
-    #[test]
     fn a_lane_launches_with_its_env() {
         let p = plan();
-        let shell = p.lane_cmd("w1:p1").join(" ");
+        let shell = p.lane_cmd().join(" ");
         assert!(shell.contains("FAKE_QUIET=1"), "{shell}");
     }
 }

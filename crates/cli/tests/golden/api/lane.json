@@ -4,17 +4,19 @@
     "kill",
     "clean"
   ],
-  "before": 2,
+  "before": 1,
   "blocks": [
     {
-      "k": "screen"
+      "id": "c1",
+      "k": "tool",
+      "kind": null,
+      "status": "completed",
+      "title": "Bash",
+      "title_line": "Bash"
     }
   ],
   "harness": "claude",
-  "lines": [
-    "⏺ Bash(cargo test)",
-    "  ⎿ ok"
-  ],
+  "lines": [],
   "live": 0,
   "more": false,
   "notices": [
@@ -28,7 +30,6 @@
     }
   ],
   "older": false,
-  "pane": null,
   "said": null,
   "status": null
 }

@@ -67,7 +67,12 @@
       "blocks": [
         {
           "id": "t1-1",
-          "markdown": "```\n❯ Implement #9: add a changelog page\n⏺ Write(content/changelog.md)\n  ⎿ Wrote 31 lines to content/changelog.md\n⏺ Done: the changelog page builds and is linked from the sidebar.\n```",
+          "markdown": "**›** Implement #9: add a changelog page",
+          "type": "text"
+        },
+        {
+          "id": "t1-2",
+          "markdown": "⏺ Write(content/changelog.md)\n  ⎿ Wrote 31 lines to content/changelog.md\n⏺ Done: the changelog page builds and is linked from the sidebar.",
           "type": "text"
         }
       ],

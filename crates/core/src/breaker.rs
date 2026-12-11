@@ -8,10 +8,6 @@ use anyhow::Result;
 use serde_json::{json, Value};
 use std::io::Write;
 
-/// The line a canary types; its output, not the echoed line, holds `CANARY_OUT`.
-pub const CANARY: &str = "echo drover-canary-$((6*7))";
-pub const CANARY_OUT: &str = "drover-canary-42";
-
 /// The host spawn `sp`'s lane runs on (`local` without `[hosts]`).
 pub fn host(sp: &Event) -> &str {
     sp.str("host").unwrap_or("local")

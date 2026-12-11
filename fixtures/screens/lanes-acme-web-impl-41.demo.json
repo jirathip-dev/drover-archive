@@ -126,7 +126,12 @@
       "blocks": [
         {
           "id": "t1-1",
-          "markdown": "```\n❯ Implement #41: dark-mode toggle persists across reloads\n⏺ I'll read the settings store first.\n⏺ Read(src/settings/store.ts)\n  ⎿ Read 84 lines\n⏺ The theme is hard-coded on load; I'll read it from storage instead.\n⏺ Update(src/settings/store.ts)\n  ⎿ Updated src/settings/store.ts with 3 additions and 1 removal\n     10   export function initialTheme(): Theme {\n     11 -   return 'light';\n     11 +   const saved = localStorage.getItem('theme');\n     12 +   if (saved === 'dark' || saved === 'light') return saved;\n     13 +   return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';\n     14   }\n⏺ Bash(pnpm test settings)\n  ⎿ ✓ settings/store.test.ts (6 tests) 41ms\n    Test Files 1 passed (1)\n⏺ Tests pass. Adding a test for the saved value, then pushing.\n```",
+          "markdown": "**›** Implement #41: dark-mode toggle persists across reloads",
+          "type": "text"
+        },
+        {
+          "id": "t1-2",
+          "markdown": "⏺ I'll read the settings store first.\n⏺ Read(src/settings/store.ts)\n  ⎿ Read 84 lines\n⏺ The theme is hard-coded on load; I'll read it from storage instead.\n⏺ Update(src/settings/store.ts)\n  ⎿ Updated src/settings/store.ts with 3 additions and 1 removal\n     10   export function initialTheme(): Theme {\n     11 -   return 'light';\n     11 +   const saved = localStorage.getItem('theme');\n     12 +   if (saved === 'dark' || saved === 'light') return saved;\n     13 +   return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';\n     14   }\n⏺ Bash(pnpm test settings)\n  ⎿ ✓ settings/store.test.ts (6 tests) 41ms\n    Test Files 1 passed (1)\n⏺ Tests pass. Adding a test for the saved value, then pushing.",
           "type": "text"
         }
       ],

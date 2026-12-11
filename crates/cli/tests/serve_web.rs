@@ -435,7 +435,7 @@ fn page_reads_only_cached_pr_data_and_serves_pwa_assets() {
 }
 
 #[test]
-fn lanes_group_by_fleet_with_others() {
+fn lanes_group_by_fleet_and_skip_sessions_drover_did_not_spawn() {
     let d = tmpdir("lanes");
     let two = format!("{CONFIG}\n[fleet.tangelo]\nrepo = \"o/tangelo-apps\"\nlocal = \"/p/tangelo-apps\"\nintegration = \"staging\"\n");
     let c = ctx(&d, &two);
@@ -492,8 +492,6 @@ fn lanes_group_by_fleet_with_others() {
         [
             (Some("sendmeter"), "sendmeter-impl-12", "impl", "working".into(), false),
             (Some("tangelo"), "tangelo-design-5", "design", "done".into(), false),
-            (Some("tangelo"), "w3", "other", "working".into(), false),
-            (None, "side-project", "other", "idle".into(), false),
             (
                 Some("tangelo"),
                 "tangelo-impl-7",
@@ -527,7 +525,7 @@ fn lanes_group_by_fleet_with_others() {
     let f = Fake::default();
     let r = sh.on(&f);
     let lanes = screen(&Server::new(&c, &r, Some(ADDR.into())), "/screens/lanes");
-    assert_eq!(find(&lanes, "lanes-working").unwrap()["header"], "working (2)");
+    assert_eq!(find(&lanes, "lanes-working").unwrap()["header"], "working (1)");
     assert_eq!(
         find(&lanes, "l-sendmeter-impl-12").unwrap()["subtitle"],
         "impl · ‹local› · running: cargo test (4m)"
@@ -564,7 +562,7 @@ fn one_lane_per_agent_name() {
 
 #[test]
 fn secrets_in_shown_text_are_masked() {
-    use drover::lanes::{mask, tail};
+    use drover::lanes::mask;
     let secrets = [
         (
             concat!("export ANTHROPIC_API_KEY=sk", "-ant-api03-abcdefghijklmnop"),
@@ -603,10 +601,6 @@ fn secrets_in_shown_text_are_masked() {
     for (raw, want) in secrets {
         assert_eq!(mask(raw), want, "{raw}");
     }
-    let lines: String = (1..=14).map(|i| format!("line {i}\n\n")).collect::<String>()
-        + concat!("gh", "p_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\n");
-    let t = tail(&lines, 10);
-    assert_eq!((t.len(), t[0].as_str(), t[9].as_str()), (10, "line 6", "ghp_•••"));
 }
 
 #[test]

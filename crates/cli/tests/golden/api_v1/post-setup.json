@@ -2,7 +2,7 @@
   "response": {
     "code": "NO_SUCH_SETUP",
     "job": null,
-    "message": "no setup ``",
+    "message": "no setup ``: name a shed account, <provider>/<account>",
     "ok": false
   },
   "route": "POST /api/v1/setup",

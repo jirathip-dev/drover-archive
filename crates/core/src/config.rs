@@ -21,8 +21,6 @@ pub struct Config {
     pub providers: Providers,
     /// `[hosts.<name>]` lanes may run on (docs/hosts.md); none = this host only, as before.
     pub hosts: BTreeMap<String, HostCfg>,
-    /// `[[setup]]` logins a host card's [sign in] runs (`crate::setup`).
-    pub setup: Vec<SetupCfg>,
     pub runtime: Option<Runtime>,
     /// `[orchestrator]`: the orchestrator profile, plain markdown in a repo the owner picks.
     pub orchestrator: OrchestratorCfg,
@@ -234,14 +232,6 @@ impl Runtime {
             policy: self.acp_policy.clone().unwrap_or_else(|| "allow".into()),
         }
     }
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct SetupCfg {
-    pub name: String,
-    pub cmd: String,
-    #[serde(default)]
-    pub env: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1803,7 +1793,7 @@ fn allow_ok(raw: &toml::Table, c: &Config) -> Result<()> {
     Ok(())
 }
 
-const RETIRED: [(&str, &str); 14] = [
+const RETIRED: [(&str, &str); 15] = [
     ("accounts", ACCOUNTS),
     ("chat.account", ACCOUNTS),
     ("chat.accounts", ACCOUNTS),
@@ -1818,6 +1808,10 @@ const RETIRED: [(&str, &str); 14] = [
     ("fleet.*.mirror.release_api", MIRROR_RELEASE),
     ("fleet.*.mirror.release_token", MIRROR_RELEASE),
     ("fleet.*.mirror.release_tags", MIRROR_RELEASE),
+    (
+        "setup",
+        "#2352: shed has no plain terminals; sign in with `shed account login <provider> <account>`",
+    ),
 ];
 const MIRROR_RELEASE: &str = "#2477: a v tag's release is made by the mirror's own CI from the forge's releases/<tag>/";
 const REMOTE: &str = "#2043: lane builds run on the host under heavy slots";

@@ -24,7 +24,9 @@ fn connects(f: &Fake, method: &str) -> usize {
 fn host() -> (FakeShed, Fake) {
     let b = FakeShed::new();
     b.lane(LANE, "working", "/w/issue-12");
-    b.screen(LANE, "remote screen\n");
+    b.set(LANE, |t| {
+        t["events"] = json!([{"seq": 1, "event": "text", "text": "remote said"}]);
+    });
     (b, Fake::default())
 }
 
@@ -32,7 +34,7 @@ fn independent() -> Vec<(Method, Value)> {
     vec![
         (Method::Ls, json!({})),
         (Method::Get, json!({"name": LANE})),
-        (Method::Read, json!({"name": LANE, "lines": 5})),
+        (Method::Read, json!({"name": LANE, "events": true, "n": 5})),
     ]
 }
 
@@ -63,7 +65,7 @@ fn independent_calls_to_another_host_share_one_shed_connect_and_answer_as_single
     assert!(calls[0].ends_with("box -- 'shed' 'connect'"), "{calls:?}");
     let batch: Vec<Value> = batch.into_iter().map(Result::unwrap).collect();
     assert_eq!(batch, single);
-    assert_eq!(batch[2]["text"], json!("remote screen\n"));
+    assert_eq!(batch[2]["events"][0]["text"], json!("remote said"));
     assert!(local.methods().is_empty(), "nothing went to this host's server");
 }
 
@@ -94,7 +96,7 @@ fn one_failed_request_in_a_batch_fails_only_that_call() {
     let qs = [
         (Method::Get, json!({"name": LANE})),
         (Method::Get, json!({"name": "nowhere"})),
-        (Method::Read, json!({"name": LANE, "lines": 5})),
+        (Method::Read, json!({"name": LANE, "events": true, "n": 5})),
     ];
     let alone = shed::call(&on, &Wire::Connect, Method::Get, json!({"name": "nowhere"})).unwrap_err();
     assert!(format!("{alone:#}").starts_with("NO_SUCH_TERMINAL"), "{alone:#}");
@@ -103,7 +105,7 @@ fn one_failed_request_in_a_batch_fails_only_that_call() {
         assert_eq!(got.len(), 3);
         assert_eq!(got[0].as_ref().unwrap()["name"], json!(LANE));
         assert_eq!(format!("{:#}", got[1].as_ref().unwrap_err()), format!("{alone:#}"));
-        assert_eq!(got[2].as_ref().unwrap()["text"], json!("remote screen\n"));
+        assert_eq!(got[2].as_ref().unwrap()["events"][0]["text"], json!("remote said"));
     }
 }
 
@@ -159,7 +161,8 @@ fn a_drive_pass_reads_every_crashed_lanes_last_words_on_a_host_over_one_shed_con
                        "worktree": wt, "branch": format!("issue-{n}"), "host": "bazzite", "machine": "bazzite"});
         append(&c.state, &Event::new(NOW - 900, "sendmeter", Some(n), "spawn", d)).unwrap();
         bazzite.lane(&agent, "idle", &wt);
-        bazzite.screen(&agent, &format!("⏺ Working on #{n}\n\n❯ \n"));
+        let said = json!([{"seq": 1, "event": "text", "text": format!("Working on #{n}")}]);
+        bazzite.set(&agent, |t| t["events"] = said);
     }
     for a in &crashed {
         bazzite.set(a, |t| {
@@ -198,7 +201,7 @@ fn a_drive_pass_reads_every_crashed_lanes_last_words_on_a_host_over_one_shed_con
         let n = a.trim_start_matches("sendmeter-impl-");
         assert_eq!(
             gone.str("said"),
-            Some(format!("last output: ⏺ Working on #{n} | ❯").as_str()),
+            Some(format!("last output: text Working on #{n}").as_str()),
             "{a}"
         );
     }

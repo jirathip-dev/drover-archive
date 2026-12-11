@@ -1,7 +1,7 @@
 use crate::events::Json;
 use crate::runner::{argv, Out, Runner};
 use crate::shed;
-use crate::shed::proto::{KeysParams, Method, ReadParams, RunParams, SendParams, Target, WaitParams};
+use crate::shed::proto::{Method, RunParams, SendParams, Target, WaitParams};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
@@ -33,31 +33,7 @@ impl Shed {
     fn call(&self, r: &dyn Runner, m: Method, params: impl serde::Serialize) -> Result<Value> {
         shed::call(r, &self.0.wire, m, json!(params))
     }
-    /// `run` params for lane `name` in `cwd`: a kept terminal of the user's login shell, which `typed` lines then drive.
-    pub fn run_params(name: &str, labels: &[(&str, String)], cwd: &str) -> RunParams {
-        let labels = labels.iter().map(|(k, v)| ((*k).to_string(), v.clone())).collect();
-        let cmd = argv(&["sh", "-c", "exec \"${SHELL:-sh}\" -l"]);
-        RunParams {
-            name: Some(name.into()),
-            labels,
-            cwd: cwd.into(),
-            keep: true,
-            idle_after: None,
-            cmd,
-            acp: None,
-            resume: None,
-            mcp_servers: vec![],
-            no_hibernate: false,
-            policy: None,
-            meta: None,
-            machine: None,
-            parent: None,
-            rows: None,
-            cols: None,
-            ..RunParams::default()
-        }
-    }
-    /// Start lane `name` (`run_params`), or with `[runtime] acp` that ACP agent (`acp_params`: shed makes its bridge), in one `run` call. A terminal of that name an earlier lane left exited is removed first.
+    /// Start ACP lane `name` (`acp_params`: shed makes its bridge) in one `run` call. A terminal of that name an earlier lane left exited is removed first.
     pub fn start(
         &self,
         ctx: &crate::Ctx,
@@ -71,34 +47,19 @@ impl Shed {
             crate::session::transcript::archive(r, ctx, name)?;
             self.rm(r, name)?;
         }
-        let p = match self.0.acp {
-            None => Self::run_params(name, labels, cwd),
-            Some(_) => self.acp_params(name, labels, cwd, acp),
-        };
-        shed::run(r, &self.0.wire, &p)
+        shed::run(r, &self.0.wire, &self.acp_params(name, labels, cwd, acp))
     }
     /// Remove session `name`.
     pub fn rm(&self, r: &dyn Runner, name: &str) -> Result<()> {
         self.call(r, Method::Rm, Target { name: name.into() }).map(drop)
     }
-    /// A throwaway terminal running the breaker's canary shows its output: shed starts sessions again.
+    /// A throwaway ACP session of the runtime's agent comes up ready: shed starts sessions again.
     pub fn canary(&self, r: &dyn Runner) -> bool {
         let name = "drover-canary";
         self.rm(r, name).ok();
-        let mut p = Self::run_params(name, &[], "/");
-        p.cmd = argv(&["sh", "-c", crate::breaker::CANARY]);
-        let wait = WaitParams {
-            children: None,
-            kind: None,
-            name: name.into(),
-            until: vec![],
-            output: Some(crate::breaker::CANARY_OUT.into()),
-            timeout: Some(20.0),
-        };
-        let ok = self.call(r, Method::Run, p).is_ok()
-            && self
-                .call(r, Method::Wait, wait)
-                .is_ok_and(|v| v.at("outcome") == "matched");
+        let p = self.acp_params(name, &[], "/", &Acp::default());
+        let ok = shed::run(r, &self.0.wire, &p).and_then(|()| self.ready(r, name, 20.0));
+        let ok = ok.unwrap_or(false);
         self.rm(r, name).ok();
         ok
     }
@@ -106,6 +67,9 @@ impl Shed {
         let word = if acp.judge.is_some() { "judge" } else { &self.0.policy };
         let j = acp.judge.clone().unwrap_or_default();
         RunParams {
+            name: Some(name.into()),
+            labels: labels.iter().map(|(k, v)| ((*k).to_string(), v.clone())).collect(),
+            cwd: cwd.into(),
             cmd: acp.cmd.clone(),
             acp: self.0.acp.clone(),
             policy: Some(serde_json::from_value(json!(word)).unwrap_or_default()),
@@ -118,21 +82,23 @@ impl Shed {
             meta: acp.meta.as_ref().and_then(|m| m.as_object().cloned()),
             no_hibernate: acp.awake,
             account: acp.account.as_ref().map(|a| a.word().to_string()),
-            keep: false,
-            ..Self::run_params(name, labels, cwd)
+            ..RunParams::default()
         }
     }
-    /// The ACP lane's kick: once its session is ready, the prompt (framed by shed's client), confirmed by its state.
-    pub fn kick_acp(&self, r: &dyn Runner, name: &str, text: &str) -> Result<bool> {
+    fn ready(&self, r: &dyn Runner, name: &str, secs: f64) -> Result<bool> {
         let ready = WaitParams {
             children: None,
             kind: None,
             name: name.into(),
             until: vec![],
             output: Some("ACP session ready".into()),
-            timeout: Some(60.0),
+            timeout: Some(secs),
         };
-        if self.call(r, Method::Wait, ready)?.at("outcome") != "matched" {
+        Ok(self.call(r, Method::Wait, ready)?.at("outcome") == "matched")
+    }
+    /// The ACP lane's kick: once its session is ready, the prompt (framed by shed's client), confirmed by its state.
+    pub fn kick_acp(&self, r: &dyn Runner, name: &str, text: &str) -> Result<bool> {
+        if !self.ready(r, name, 60.0)? {
             return Ok(false);
         }
         shed::prompt(r, name, text)?;
@@ -155,44 +121,11 @@ fn request(a: &[String]) -> Option<(Method, Value)> {
         .and_then(|ms| ms.parse::<f64>().ok())
         .map(|ms| ms / 1000.0);
     Some(match w[..] {
-        ["pane", "read", t, ..] => {
-            let lines = flag("--lines").and_then(|n| n.parse().ok());
-            (
-                Method::Read,
-                json!(ReadParams {
-                    name: t.into(),
-                    lines,
-                    history: lines.is_some(),
-                    events: false,
-                    before: None,
-                    n: None,
-                    since: None,
-                }),
-            )
-        }
-        ["pane", "send-keys", t, k] => {
-            let k = if k == "Escape" { "esc" } else { k };
-            (
-                Method::Keys,
-                json!(KeysParams {
-                    name: t.into(),
-                    keys: vec![k.into()]
-                }),
-            )
-        }
-        ["agent", "prompt", t, text] | ["pane", "send-text", t, text] => (
+        ["agent", "prompt", t, text] => (
             Method::Send,
             json!(SendParams {
                 name: t.into(),
                 text: text.into(),
-                ..Default::default()
-            }),
-        ),
-        ["pane", "run", t, ref line @ ..] => (
-            Method::Send,
-            json!(SendParams {
-                name: t.into(),
-                text: line.join(" ") + "\r",
                 ..Default::default()
             }),
         ),
@@ -237,25 +170,8 @@ impl Shed {
             return Ok(failed("unsupported", &format!("shed runs no `{}`", a.join(" "))));
         };
         let name = params.at("name").as_str().unwrap_or_default().to_string();
-        let acp = match matches!(m, Method::Send | Method::Keys).then(|| crate::session::get(r, &name)) {
-            Some(Err(e)) if timed_out(&e) => return Ok(failed("timeout", &format!("{e:#}"))),
-            Some(got) => got.is_ok_and(|s| s.is_some_and(|s| s.acp)),
-            None => false,
-        };
         let got = match m {
-            Method::Send if acp => {
-                shed::prompt(r, &name, params.at("text").as_str().unwrap_or_default()).map(|()| json!({}))
-            }
-            Method::Keys
-                if acp
-                    && params
-                        .at("keys")
-                        .at(0)
-                        .as_str()
-                        .is_some_and(|k| k.eq_ignore_ascii_case("enter")) =>
-            {
-                Ok(json!({}))
-            }
+            Method::Send => shed::prompt(r, &name, params.at("text").as_str().unwrap_or_default()).map(|()| json!({})),
             Method::Kill => self.call(r, m, &params).and_then(|_| self.call(r, Method::Rm, &params)),
             _ => self.call(r, m, &params),
         };
@@ -268,7 +184,6 @@ impl Shed {
             Err(e) => return Ok(failed("shed", &format!("{e:#}"))),
         };
         let stdout = match m {
-            Method::Read => v.at("text").as_str().unwrap_or_default().to_string(),
             Method::Wait if v.at("outcome") != "matched" => {
                 let code = if v.at("outcome") == "timeout" {
                     "timeout"
@@ -307,41 +222,13 @@ pub fn ok(r: &dyn Runner, a: &[String]) -> Result<String> {
     Ok(o.stdout)
 }
 
-pub fn read_argv(pane: &str) -> Vec<String> {
-    argv(&["pane", "read", pane, "--source", "visible"])
-}
-
-pub fn keys_argv(pane: &str, key: &str) -> Vec<String> {
-    argv(&["pane", "send-keys", pane, key])
-}
-
-/// Send one key (`Enter`, `Escape`, a menu digit) to the pane.
-pub fn keys(r: &dyn Runner, pane: &str, key: &str) -> Result<String> {
-    ok(r, &keys_argv(pane, key))
-}
-
 pub fn prompt_argv(agent: &str, text: &str) -> Vec<String> {
     argv(&["agent", "prompt", agent, text])
 }
 
-/// Type `text` into the agent's prompt (no Enter).
+/// Start a turn of the agent with `text`.
 pub fn prompt(r: &dyn Runner, agent: &str, text: &str) -> Result<String> {
     ok(r, &prompt_argv(agent, text))
-}
-
-pub fn send_text_argv(pane: &str, text: &str) -> Vec<String> {
-    argv(&["pane", "send-text", pane, text])
-}
-
-/// The page's reply: the text (`agent prompt`), then Enter.
-pub fn reply(r: &dyn Runner, agent: &str, pane: &str, text: &str) -> Result<()> {
-    for a in [prompt_argv(agent, text), keys_argv(pane, "Enter")] {
-        let o = exec(r, &a)?;
-        if o.code != 0 {
-            bail!("{}: {}", a.get(..2).unwrap_or_default().join(" "), o.stderr.trim());
-        }
-    }
-    Ok(())
 }
 
 /// Err `HOST_BUSY` (the prompt held to a later pass) while shed has `agent` asleep and the host has no room to wake it.
@@ -358,16 +245,16 @@ pub fn awake(ctx: &crate::Ctx, r: &dyn Runner, agent: &str) -> Result<()> {
     }
 }
 
-/// `reply` once `awake` lets drover's prompt through.
-pub fn tell(ctx: &crate::Ctx, r: &dyn Runner, agent: &str, pane: &str, text: &str) -> Result<()> {
+/// `prompt` once `awake` lets drover's prompt through.
+pub fn tell(ctx: &crate::Ctx, r: &dyn Runner, agent: &str, text: &str) -> Result<()> {
     awake(ctx, r, agent)?;
-    reply(r, agent, pane, text)
+    prompt(r, agent, text).map(drop)
 }
 
 /// Whether a prompt the caller just entered moved the agent off idle within 20 s, typing it once more if not.
-pub fn landed(r: &dyn Runner, agent: &str, pane: &str, text: &str) -> bool {
+pub fn landed(r: &dyn Runner, agent: &str, text: &str) -> bool {
     let up = || exec(r, &wait_working_argv(agent, "20000")).is_ok_and(|o| o.code == 0);
-    up() || (reply(r, agent, pane, text).is_ok() && up())
+    up() || (prompt(r, agent, text).is_ok() && up())
 }
 
 /// Close the session, its log archived first (`session::transcript::archive`); one already gone is closed.
@@ -440,11 +327,6 @@ pub fn message(o: &Out) -> String {
 
 /// How long a lane's startup is waited for.
 pub const CONFIRM_SECS: u64 = 120;
-
-/// `pane run <pane> <words…>`: type a line into the pane's shell.
-pub fn run_argv(pane: &str, words: &[&str]) -> Vec<String> {
-    argv(&[&["pane", "run", pane][..], words].concat())
-}
 
 /// `agent wait` until the kick shows as working or blocked.
 pub fn wait_working_argv(agent: &str, ms: &str) -> Vec<String> {

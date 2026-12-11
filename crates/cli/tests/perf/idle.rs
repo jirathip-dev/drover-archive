@@ -44,7 +44,6 @@ fn largest(sh: &FakeShed, lanes: u64) -> Vec<String> {
         log.push(ev(t, Some(n), "spawn", d));
         log.push(ev(t + 1, Some(n), "pushed", json!({"sha": "a".repeat(40)})));
         sh.lane(&agent, "idle", &format!("/wt/{agent}"));
-        sh.screen(&agent, "⏺ Working on it\n\n❯ \n");
     }
     for i in 0..10_000 - u64::try_from(log.len()).unwrap() {
         log.push(ev(

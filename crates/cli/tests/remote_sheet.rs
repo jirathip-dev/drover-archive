@@ -9,8 +9,11 @@ const NOW: u64 = 1_000_000;
 const IMPL: &str = "sendmeter-impl-12";
 const HERE: &str = "sendmeter-impl-14";
 
-fn numbered(n: usize, at: &str) -> String {
-    (1..=n).map(|i| format!("line {i} {at}\n")).collect()
+fn numbered(sh: &FakeShed, agent: &str, n: usize, at: &str) {
+    let said: Vec<Value> = (1..=n)
+        .map(|i| json!({"seq": i, "event": "tool_call", "id": format!("c{i}"), "title": format!("line {i} {at}"), "status": "completed"}))
+        .collect();
+    sh.set(agent, |t| t["events"] = json!(said));
 }
 
 #[test]
@@ -25,9 +28,9 @@ fn a_lane_sheet_opens_without_a_shed_call() {
     append(&c.state, &Event::new(NOW - 50, "sendmeter", Some(14), "spawn", d)).unwrap();
     let (sh, bazzite, f) = (FakeShed::attached(&c), FakeShed::new(), Fake::default());
     sh.lane(HERE, "working", "/wt14");
-    sh.screen(HERE, &numbered(300, "here"));
+    numbered(&sh, HERE, 300, "here");
     bazzite.lane(IMPL, "working", "/wt");
-    bazzite.screen(IMPL, &numbered(300, "on bazzite"));
+    numbered(&bazzite, IMPL, 300, "on bazzite");
     let r = OverSsh {
         f: &f,
         hosts: vec![("bazzite", &bazzite)],
@@ -62,7 +65,7 @@ fn a_lane_sheet_opens_without_a_shed_call() {
             t.contains(&format!("line 300 {at}")) && t.contains(&format!("line 101 {at}")),
             "{t}"
         );
-        assert!(!t.contains(&format!("line 100 {at}")), "the last 200 lines: {t}");
+        assert!(!t.contains(&format!("line 100 {at}")), "the last 200 events: {t}");
     }
 
     s.refresh(NOW + 1);
@@ -71,11 +74,11 @@ fn a_lane_sheet_opens_without_a_shed_call() {
     let gen = here[0].split('-').next().unwrap().to_string();
     assert_eq!(
         here,
-        ["101", "151", "201", "251"].map(|n| format!("{gen}-{n}")),
-        "a block a 50-line run, its id its first line"
+        (101..=300).map(|n| format!("{gen}-{n}")).collect::<Vec<_>>(),
+        "a block an event, its id its seq"
     );
-    sh.screen(HERE, &numbered(301, "here"));
-    bazzite.screen(IMPL, &numbered(301, "on bazzite"));
+    numbered(&sh, HERE, 301, "here");
+    numbered(&bazzite, IMPL, 301, "on bazzite");
     s.refresh(NOW + 22);
     let (here2, there2) = (transcript(HERE, NOW + 22), transcript(IMPL, NOW + 22));
     assert_eq!(ids(&here2), [&here[..], &[format!("{gen}-301")]].concat(), "ids keep");

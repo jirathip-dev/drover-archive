@@ -163,7 +163,7 @@ lane terminal call, on shed) and `gh` (cached GitHub reads).
 | `drive`, `timer` | one pass of the loop; the jobs that run it (`setup`, `timer`, `tick`) and the Services rows |
 | `spawn`, `providers/*` | `spawn`, `adopt`, `profiles sync`; one file per provider behind one trait, listed by one `registry!` line ([providers](providers.md)) |
 | `gate` | `verdict` and `merge` |
-| `check` | `check` alerts, `clean`, `stop`, `kill`, `close`, the worktree budget |
+| `check` | `check` alerts, `clean`, `stop`, `kill`, the worktree budget |
 | `waiting` | what an idle lane waits on (`waiting`) |
 | `host`, `hosts` | host-load admission and live agents; multi-host placement ([hosts.md](hosts.md)) |
 | `access`, `usage` | a lane's MCP servers; the DeepSeek balance and the lanes' status line |
