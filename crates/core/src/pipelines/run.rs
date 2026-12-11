@@ -18,6 +18,7 @@ use std::time::Duration;
 
 pub(crate) const NO_SLOT: i32 = 75;
 pub(crate) const EVENT_LINES: usize = 20;
+pub(crate) const DISK_WAIT: &str = "waits for disk";
 
 enum End {
     Done,
@@ -121,7 +122,7 @@ fn start(run: &Run, steps: &[StepRun]) -> Start {
 fn low_disk(cfg: &Config, r: &dyn Runner) -> Option<String> {
     let min = cfg.limits.min_free_gb;
     let free = crate::host::free_gb(r).filter(|gb| *gb < min)?;
-    Some(format!("waits for disk: {free:.1} GB free on / < min_free_gb {min}"))
+    Some(format!("{DISK_WAIT}: {free:.1} GB free on / < min_free_gb {min}"))
 }
 
 pub(super) fn now(
@@ -458,7 +459,7 @@ fn step(
     let outcome = match decide(ctx, cfg, r, (run, s, seen), &part)? {
         Ok(Outcome::Red(ran)) => match (ran.at(), co.suspect(Path::new(&s.log_path))) {
             (Where::Mini | Where::Fallback { .. }, Some(sign)) => Ok(Outcome::Infra(Infra::Slot(sign))),
-            _ => match Checkout::host_refused(Path::new(&s.log_path)) {
+            _ => match Checkout::host_refused(Path::new(&s.log_path)).or_else(|| low_disk(cfg, r)) {
                 Some(l) => Ok(Outcome::Infra(Infra::Checkout(l))),
                 None => flaky_rerun(ctx, cfg, r, out, f, (run, s, ran), &part)?,
             },

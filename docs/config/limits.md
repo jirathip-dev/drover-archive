@@ -16,7 +16,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `cpu_window_minutes` | `5` | every CPU idle reading (admission, `hosts refresh`, `top`, doctor, serve, `check`) is the host's CPU ticks over this many minutes, from snapshots kept one a minute beside the state |
 | `overload_minutes` | `10` | CPU idle under `min_cpu_idle` this long alerts `host-overloaded` once, with the 5 busiest processes |
 | `swapout_rate` | `2000.0` | pages swapped out per 2 s sample that count as swapping: spawn refuses HOST_BUSY at memory pressure warn only over it (critical always); `[hosts.<n>]` may set its own |
-| `min_free_gb` | `10.0` | spawn refuses DISK_LOW under this many GB free on `/`, and a queued pipeline or check run waits |
+| `min_free_gb` | `10.0` | spawn refuses DISK_LOW under this many GB free on `/`, a queued pipeline or check run waits (named in `drover pr` and `waiting`), and a red part ending under it is an infra try |
 | `worktree_budget_gb` | `25.0` | over this many GB of worktrees drive frees build folders, then spawn refuses DISK_BUDGET |
 | `build_budget_gb` | `20.0` | over this many GB of lane build folders drive trims their unlocked profiles |
 | `pipeline_cache_gb` | `20.0` | over this many GB of local-forge pipeline slots (`<cache>/<fleet>/slot-<n>`, a working copy with its build folder, one per run building at once) housekeeping (and `clean --yes`) trims the least recently used slots; the old per-pipeline keys and build-folder slots always go, each fleet keeps its newest slot and a running run's slot stays; drive's pipeline runs trim it too, before and after each run |

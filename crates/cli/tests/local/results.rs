@@ -155,6 +155,40 @@ fn a_red_part_is_never_a_row_and_the_next_ask_at_its_tree_runs_it_again_and_only
 }
 
 #[test]
+fn a_rerun_after_an_out_of_disk_part_runs_that_part_again_and_reuses_the_green_ones() {
+    let w = world("results-enospc", "");
+    let seen = parts(&w, "");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let say = format!(
+        "echo full >> {s}/full; [ -f {s}/mark ] || {{ touch {s}/mark; \
+        echo 'failed to write query cache: No space left on device (os error 28)'; exit 101; }}",
+        s = seen.display()
+    );
+    let head = opened(&w, &r, (&say, 0));
+    done_at(&w, &head);
+    let (code, out) = ran(&w, &r, &head);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("queued again, an infra try"), "{out}");
+    assert_eq!(
+        states(&w, &head),
+        [pair("./fast.sh", "success"), pair("gates", "queued")]
+    );
+    assert_eq!(rows(&w), 1, "the infra part is no row");
+
+    let (code, out) = run(&w.c, &r, &["forge", "rerun", "sendmeter", "2300"]);
+    assert_eq!(code, 0, "{out}");
+    let (code, out) = run(&w.c, &r, &["forge", "check", "sendmeter", &head]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("success (exit 0)"), "{out}");
+    assert_eq!(
+        states(&w, &head),
+        [pair("./fast.sh", "reused"), pair("gates", "success")]
+    );
+    assert_eq!((times(&seen, "fast"), times(&seen, "full")), (1, 2));
+}
+
+#[test]
 fn a_row_older_than_result_max_age_days_is_not_reused() {
     let w = world("results-age", "");
     let seen = parts(&w, "result_max_age_days = 2\n");

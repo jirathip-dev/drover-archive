@@ -43,7 +43,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "swapout_rate",
         "pages swapped out per 2 s sample that count as swapping: spawn refuses HOST_BUSY at memory pressure warn only over it (critical always); `[hosts.<n>]` may set its own",
     ),
-    ("min_free_gb", "spawn refuses DISK_LOW under this many GB free on `/`, and a queued pipeline or check run waits"),
+    ("min_free_gb", "spawn refuses DISK_LOW under this many GB free on `/`, a queued pipeline or check run waits (named in `drover pr` and `waiting`), and a red part ending under it is an infra try"),
     (
         "worktree_budget_gb",
         "over this many GB of worktrees drive frees build folders, then spawn refuses DISK_BUDGET",

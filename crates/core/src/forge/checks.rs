@@ -149,6 +149,8 @@ pub fn rollup(ctx: &Ctx, fleet: &str, sha: &str) -> Result<Vec<Value>> {
         top.put("waits", json!(why));
     } else if run.state == "held" {
         top.put("waits", json!(format!("check held: {}", run.why)));
+    } else if run.state == "queued" && run.why.starts_with(crate::pipelines::run::DISK_WAIT) {
+        top.put("waits", json!(run.why));
     }
     if let Ok(q) = crate::flaky::quarantined(ctx, fleet) {
         if !q.is_empty() {

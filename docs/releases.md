@@ -173,6 +173,10 @@ all run away takes no slot: a checkout of its own, made and removed by the run; 
 checkout of its own sits in), ahead of any value the env already had; the user's mise config is never changed. A red
 part whose log carries mise's refusal (`... is not trusted`) is an infra try, never red and never a fix round.
 
+#2725: a red part whose log says the disk is full (`No space left on device`, `os error 28`), or that ends while `/`
+has under `min_free_gb` free, is an infra try too; the run is queued again and waits for disk before it starts, and
+that wait shows in `drover pr` and `drover waiting`. No infra part leaves a result row, so `forge rerun` runs it again.
+
 ### Secrets
 
 The sign step gets them as step secrets; the owner enters each with `drover secret request` (a masked card). They
