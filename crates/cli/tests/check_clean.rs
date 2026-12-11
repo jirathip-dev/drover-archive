@@ -826,6 +826,32 @@ fn verdict_closes_the_reviewer_lane_unless_dirty_or_working() {
 }
 
 #[test]
+fn ci_missing_fires_for_a_moved_head_no_event_names_after_the_grace() {
+    let d = tmpdir("ci-missing-moved");
+    let mut c = ctx(&d, CONFIG);
+    let _sh = shed(&c, &[]);
+    spawn_ev(&c, NOW - 7200, 12, LANE);
+    ev(
+        &c,
+        NOW - 3600,
+        12,
+        "verdict",
+        json!({"verdict": "PASS", "sha": "2222222"}),
+    );
+    let pr = json!({"number": 34, "state": "OPEN", "baseRefName": "staging", "headRefOid": HEAD,
+        "statusCheckRollup": [], "updatedAt": "1970-01-12T13:46:40Z"});
+    let r = Fake::default().reply("gh pr view issue-12", &pr.to_string());
+    assert_eq!(check(&c, &r), "", "inside the 10 min grace");
+    c.now = NOW + 600;
+    let out = check(&c, &r);
+    assert!(
+        out.contains("sendmeter #12 ci-missing: CI missing (no checks 10m after push)"),
+        "{out}"
+    );
+    assert_eq!(kinds(&c, "ci-missing"), 1);
+}
+
+#[test]
 fn du_counts_blocks_used_not_apparent_size() {
     let d = tmpdir("du-blocks");
     std::fs::File::create(d.join("sparse"))

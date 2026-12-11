@@ -735,12 +735,7 @@ fn waits(
             said(what, s.last_ts, cmd("merge", ""))
         }
         "ready" => {
-            let all = checks.as_array().map(Vec::as_slice).unwrap_or_default();
-            let n = all.iter().filter(|c| gh::check_state(c) == "green").count();
-            let what = match all.iter().find(|c| gh::check_state(c) == "failed") {
-                Some(c) => format!("PASS · CI red: {}", gh::check_name(c)),
-                None => format!("PASS · CI running {n}/{}", all.len()),
-            };
+            let what = crate::drive::wait::ci_line(checks.as_array().map(Vec::as_slice).unwrap_or_default(), pushed);
             w("ci", &what, s.last_ts, None)
         }
         "stale" => w(
@@ -917,8 +912,7 @@ pub fn scan_where(
         if live && !matches!(s.state.as_str(), "merged" | "closed") && gh::cached_pr(ctx, &s.fleet, s.issue).is_null() {
             gh::run(ctx, r, f, (&s.fleet, s.issue), &branch, ctx.now);
         }
-        let mine = crate::events::issue_log(events, &s.fleet, s.issue);
-        let mine: &[Event] = &mine;
+        let mine: &[Event] = &crate::events::issue_log(events, &s.fleet, s.issue);
         let sp = last_spawn(mine, &lane);
         if let Some(root) = crate::roots::hung_under(&hung, sp).filter(|_| !s.done()) {
             let w = Waiting {
@@ -1118,7 +1112,7 @@ pub fn scan_where(
         }
         w.what += &(notes(ctx.now, cfg, mine, (&s, lane_sp), &w) + &crate::drive::red::note(ctx.now, log.all, &w));
         let gone = || gh::missing(ctx, live.then_some(r), cfg, (&s.fleet, s.issue), mine, &pr);
-        let m = w.what.starts_with("PASS · CI running").then(gone).flatten();
+        let m = crate::drive::wait::ci_starting(&w.what).then(gone).flatten();
         w.what = m.map_or(w.what, |m| format!("PASS · {m}"));
         if w.who == "ci" {
             let passed = crate::gate::passed(mine, &s, pushed, false);

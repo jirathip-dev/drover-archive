@@ -1,4 +1,4 @@
-crates/cli/tests/drive.rs 2538
+crates/cli/tests/drive.rs 2534
 crates/cli/tests/hosts.rs 1713
 crates/cli/tests/shed.rs 2287
 crates/core/src/check.rs 2360
@@ -12,8 +12,8 @@ crates/core/src/drive.rs 2018
 crates/core/src/drive.rs:pass 343
 crates/core/src/pipeline.rs:validate 159
 crates/core/src/spawn.rs:start 475
-crates/core/src/waiting.rs:scan_where 325
-crates/core/src/waiting.rs:waits 293
+crates/core/src/waiting.rs:scan_where 324
+crates/core/src/waiting.rs:waits 288
 crates/server/src/serve.rs 3097
 crates/server/src/serve.rs:cards 224
 crates/server/src/serve.rs:queue_tab 241

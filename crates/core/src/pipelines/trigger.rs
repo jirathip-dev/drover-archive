@@ -253,16 +253,17 @@ fn heads(
         };
         let branch = crate::gate::branch_of(Some(&s), s.issue);
         let open = forge.for_branch(&branch)?.is_some_and(|p| p.state == "OPEN");
-        if open && forge.head(&branch).as_deref() == Some(sha) {
+        let head = forge.head(&branch).filter(|h| open && (h == sha || s.state == "ready"));
+        if let Some(head) = head {
             for q in queue_on(
                 ctx,
                 cfg,
                 (r, Some(home)),
                 (&f.name, loaded),
                 On::Head,
-                (sha, &branch, None),
+                (&head, &branch, None),
             )? {
-                writeln!(out, "{}", queued_line(&f.name, Some(s.issue), &q, sha))?;
+                writeln!(out, "{}", queued_line(&f.name, Some(s.issue), &q, &head))?;
             }
         }
     }

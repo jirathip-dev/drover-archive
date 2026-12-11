@@ -156,3 +156,18 @@ fn failed(
     let e = Event::new(ctx.now, &s.fleet, Some(s.issue), "wait-check-failed", d).passive();
     append(&ctx.state, &e)
 }
+
+const NO_CHECK: &str = "PASS · no check yet at ";
+
+pub(crate) fn ci_line(all: &[Value], pushed: &str) -> String {
+    let n = all.iter().filter(|c| crate::gh::check_state(c) == "green").count();
+    match all.iter().find(|c| crate::gh::check_state(c) == "failed") {
+        Some(c) => format!("PASS · CI red: {}", crate::gh::check_name(c)),
+        None if all.iter().all(|c| crate::gh::check_state(c) == "missing") => format!("{NO_CHECK}{pushed:.7}"),
+        None => format!("PASS · CI running {n}/{}", all.len()),
+    }
+}
+
+pub(crate) fn ci_starting(what: &str) -> bool {
+    what.starts_with("PASS · CI running") || what.starts_with(NO_CHECK)
+}

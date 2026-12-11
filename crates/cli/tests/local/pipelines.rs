@@ -1341,3 +1341,30 @@ fn stats_give_push_to_verdict_and_each_parts_numbers_in_the_window() {
     assert_eq!(code, 0, "{out}");
     assert!(out.starts_with("check: 1 runs to a verdict"), "{out}");
 }
+
+#[test]
+fn a_ready_issue_whose_head_moved_with_no_turn_end_gets_its_check_queued_by_drive() {
+    let w = world("pl-ready-moved");
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let old = opened(&w, &r, &[("check.sh", "#!/bin/sh\necho green\n")]);
+    pass(&w, &r);
+    let v = json!({"verdict": "PASS", "sha": old, "round": 1});
+    append(&w.c.state, &Event::new(w.c.now, "sendmeter", Some(2300), "verdict", v)).unwrap();
+    let head = commit_on(&w, "issue-2300", &[("merged.txt", "from staging\n")]);
+    assert_eq!(checks::rollup(&w.c, "sendmeter", &head).unwrap(), Vec::<Value>::new());
+    let (code, out) = run(&w.c, &r, &["waiting", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    let line = out.lines().find(|l| l.contains("2300")).unwrap_or_default();
+    assert!(line.contains(&format!("PASS · no check yet at {head:.7}")), "{out}");
+    assert!(!line.contains("CI running"), "{out}");
+    let out = pass(&w, &r);
+    assert!(
+        out.contains(&format!("sendmeter #2300 check gates queued at {head:.7}")),
+        "{out}"
+    );
+    assert_eq!(
+        r.starts().last().unwrap(),
+        &["forge", "check", "sendmeter", head.as_str()]
+    );
+}

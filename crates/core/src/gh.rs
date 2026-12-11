@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 pub const PR_FIELDS: &str =
-    "number,title,state,baseRefName,headRefOid,mergeable,mergeStateStatus,statusCheckRollup,labels,mergedAt,mergeCommit,isDraft";
+    "number,title,state,baseRefName,headRefOid,mergeable,mergeStateStatus,statusCheckRollup,labels,mergedAt,mergeCommit,isDraft,updatedAt";
 pub const PR_TTL: u64 = 60;
 const SPEC_FIELDS: &str = "title,body,updatedAt,comments,url";
 
@@ -667,6 +667,7 @@ pub fn unstarted(now: u64, g: u64, (fleet, issue): (&str, u64), e: &[Event], pr:
         .into_iter()
         .filter(named)
         .map(|e| e.ts)
+        .chain(pr["updatedAt"].as_str().and_then(crate::usage::epoch))
         .min();
     since.is_some_and(|t| {
         required(&pr["statusCheckRollup"], &[])

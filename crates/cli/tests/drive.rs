@@ -1779,11 +1779,7 @@ fn no_checks_after_the_grace_is_ci_missing_not_running() {
     };
     let empty = Fake::default().reply("gh pr view issue-12", &view(json!([])));
     drover::gh::pr(&c, &empty, f, ("sendmeter", 12), "issue-12", c.now).unwrap();
-    assert_eq!(
-        card(&c).what,
-        "PASS · CI running 0/0",
-        "5 min after the PASS: still starting"
-    );
+    assert_eq!(card(&c).what, format!("PASS · no check yet at {head:.7}"));
     let mut later = c.clone();
     later.now = c.now + 300;
     drover::gh::pr(&c, &empty, f, ("sendmeter", 12), "issue-12", later.now).unwrap();
