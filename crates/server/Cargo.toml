@@ -1,6 +1,6 @@
 [package]
 name = "drover-server"
-description = "`drover serve`'s page server: the shell, its files and pairing; drover's views through the API's door (#1645)"
+description = "the page's server: the shell, its files and pairing; drover's views through the API's door, with no core link (#1645)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,17 +11,8 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
-base64.workspace = true
 blocks.workspace = true
-drover-core.workspace = true
-drover-sys.workspace = true
 flate2.workspace = true
-serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tokio.workspace = true
-toml.workspace = true
-ts-rs = { workspace = true, optional = true }
-
-[features]
-# #375: `just types` (assets/types/); off in the release build.
-ts = ["dep:ts-rs", "drover-core/ts"]

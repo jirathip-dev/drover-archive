@@ -36,7 +36,7 @@
   },
   {
     "rule": "lint/placeholder",
-    "at": "sheet#lane-acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx/section#transcript/text#t1-1",
+    "at": "sheet#lane-acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx/section#transcript/text#t1-2",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   }
 ]

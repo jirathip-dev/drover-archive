@@ -433,7 +433,7 @@ impl Server<'_> {
             now: crate::now(),
             ..self.ctx.clone()
         };
-        let dev = crate::devices::check(self.ctx, header(head, "cookie").unwrap_or_default());
+        let dev = crate::devices::check(self.ctx, header(head, "drover-device").unwrap_or_default());
         let paired = dev.is_ok();
         let who = match dev {
             Ok(d) => d.hash,

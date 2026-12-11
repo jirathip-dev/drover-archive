@@ -45,5 +45,5 @@ A serve asks for its own memory-cap handover only once it owns the control socke
 | `serve-503` | any read answered 503 in the last minute |
 | `drive-slow` | a fleet's last pass over `pass_max_secs` (60 s); names the fleet, its slowest step (spawns, PR reads) and each host's remote-call count and seconds |
 
-CI's gates are `crates/cli/tests/serve_health.rs`: the request-path guard (every read answers with the db write-locked,
+CI's gates are `crates/serve/tests/serve_health.rs`: the request-path guard (every read answers with the db write-locked,
 and none calls git, gh or ssh) and the bench (each route group's p95 within 50 ms on the fixture state).

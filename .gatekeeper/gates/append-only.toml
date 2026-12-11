@@ -1,7 +1,7 @@
 about = "no line of an append-only file (the /api/v1 contract keys) is removed or retyped"
 fix = "add a key instead: a breaking change is /api/v2"
 budget_secs = 15
-paths = ["crates/cli/tests/golden/contract/**", ".drover/append-only.toml", "scripts/append-only-check.sh"]
+paths = ["crates/serve/tests/golden/contract/**", ".drover/append-only.toml", "scripts/append-only-check.sh"]
 run = '''
 set -- {--base}
 sh scripts/append-only-check.sh "${2:-HEAD^1}"

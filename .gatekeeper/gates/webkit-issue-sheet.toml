@@ -4,5 +4,5 @@ budget_secs = 600
 leg = "ui-webkit"
 when = "nightly"
 setup = ["rust", "node"]
-paths = ["web/**", "assets/**", "crates/server/**", "crates/cli/tests/support/webview.mjs", "scripts/webkit.sh", "crates/cli/tests/issue_sheet_webkit.rs"]
+paths = ["web/**", "assets/**", "crates/server/**", "crates/serve/tests/support/webview.mjs", "scripts/webkit.sh", "crates/serve/tests/issue_sheet_webkit.rs"]
 run = "scripts/webkit.sh cargo test --locked --test ui_webkit issue_sheet_webkit::"

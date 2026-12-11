@@ -47,10 +47,10 @@ const SVG: &str = "image/svg+xml";
 pub struct Page {
     /// The page's build (the page server's `assets::build`).
     pub build: u32,
-    /// Whether a theme loads, else why not (the page server's `theme::check`).
-    pub theme: fn(&Ctx, &str) -> std::result::Result<(), String>,
-    /// The colour schemes refused, each with why (the page server's `theme::refused`).
-    pub schemes: fn(&Ctx) -> Vec<String>,
+    /// Whether a theme loads from the config folder, else why not (the page server's `theme::check`).
+    pub theme: fn(&std::path::Path, &str) -> std::result::Result<(), String>,
+    /// The config folder's colour schemes refused, each with why (the page server's `theme::refused`).
+    pub schemes: fn(&std::path::Path) -> Vec<String>,
 }
 
 static PAGE: std::sync::OnceLock<Page> = std::sync::OnceLock::new();
@@ -903,7 +903,7 @@ impl<'a> Server<'a> {
 
     #[expect(clippy::unused_self, reason = "a method so every route reads `self.auth(..)` alike")]
     fn auth<'c>(&self, ctx: &Ctx, head: &str, a: &'c OnceCell<Auth>) -> &'c Auth {
-        a.get_or_init(|| devices::check(ctx, header(head, "cookie").unwrap_or_default()))
+        a.get_or_init(|| devices::check(ctx, header(head, "drover-device").unwrap_or_default()))
     }
 
     fn send(
@@ -1785,8 +1785,8 @@ impl<'a> Server<'a> {
             fix,
         };
         d.services = rows.into_iter().filter(svc).map(row).collect();
-        let name = active(ctx);
-        let err = PAGE.get().and_then(|p| (p.theme)(ctx, &name).err());
+        let (name, dir) = (active(ctx), ctx.config.with_file_name(""));
+        let err = PAGE.get().and_then(|p| (p.theme)(&dir, &name).err());
         d.theme = Row {
             tone: if err.is_some() { "a" } else { "g" }.into(),
             detail: err.unwrap_or_default(),

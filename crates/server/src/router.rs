@@ -1,16 +1,106 @@
 use crate::assets::{ASSETS, FILES, HTML, JSON, PNG, SVG, SW, VER};
-use crate::config::Config;
+use crate::json::Json;
 use crate::theme::{theme, THEME};
-use crate::{desk, devices, Ctx, Edge};
-use serde_json::json;
+use crate::{desk, Edge, Engine};
+use serde_json::{json, Value};
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
+use std::path::Path;
 
-type Auth = Result<devices::Device, String>;
 type Res = (&'static str, &'static str, Vec<u8>);
 
-fn busy(a: &Auth) -> bool {
-    a.as_ref().is_err_and(|w| w.starts_with("db error: "))
+pub(crate) struct Facts<'e> {
+    engine: &'e dyn Engine,
+    head: String,
+    hello: OnceCell<Value>,
+    device: OnceCell<(String, Value)>,
+}
+
+impl<'e> Facts<'e> {
+    pub(crate) fn ask(engine: &'e dyn Engine, req: &str) -> Self {
+        let req = crate::relay::viewer(req);
+        let head = req.split("\r\n\r\n").next().unwrap_or_default();
+        let head = head.split("\r\n").skip(1).filter(|l| {
+            let n = l.split(':').next().unwrap_or_default().trim();
+            !n.eq_ignore_ascii_case("content-length")
+        });
+        Facts {
+            engine,
+            head: head.map(|l| format!("{l}\r\n")).collect(),
+            hello: OnceCell::new(),
+            device: OnceCell::new(),
+        }
+    }
+
+    fn call(&self, method: &str, route: &str, body: &str) -> (String, Vec<u8>) {
+        let req = format!(
+            "{method} /api/v1/{route} HTTP/1.1\r\n{}Content-Length: {}\r\n\r\n{body}",
+            self.head,
+            body.len()
+        );
+        let res = self.engine.ask(&req);
+        let at = res.windows(4).position(|w| w == b"\r\n\r\n").unwrap_or(res.len());
+        let first = res
+            .get(..at)
+            .unwrap_or_default()
+            .split(|b| *b == b'\r')
+            .next()
+            .unwrap_or_default();
+        let status = String::from_utf8_lossy(first.get(9..).unwrap_or_default()).into_owned();
+        (status, res.get(at + 4..).unwrap_or_default().to_vec())
+    }
+
+    fn json(&self, method: &str, route: &str, body: &str) -> (String, Value) {
+        let (status, b) = self.call(method, route, body);
+        (status, serde_json::from_slice(&b).unwrap_or_default())
+    }
+
+    fn hello(&self) -> &Value {
+        self.hello.get_or_init(|| self.json("GET", "hello", "").1)
+    }
+
+    fn serve(&self, k: &str) -> &Value {
+        self.hello().at("serve").at(k)
+    }
+
+    pub(crate) fn hosts(&self, k: &str) -> Vec<String> {
+        let all = self.serve(k).as_array().into_iter().flatten();
+        all.filter_map(Value::as_str).map(String::from).collect()
+    }
+
+    pub(crate) fn theme(&self) -> String {
+        self.serve("theme").as_str().unwrap_or("farm").into()
+    }
+
+    fn device(&self) -> &(String, Value) {
+        self.device.get_or_init(|| self.json("GET", "device", ""))
+    }
+
+    pub(crate) fn busy(&self) -> bool {
+        self.device().0.starts_with("503")
+    }
+
+    pub(crate) fn paired(&self) -> bool {
+        self.device().1.at("paired").as_bool().unwrap_or(false)
+    }
+
+    pub(crate) fn others(&self) -> bool {
+        self.device().1.at("others").as_bool().unwrap_or(false)
+    }
+
+    pub(crate) fn layout(&self) -> String {
+        let (status, b) = self.call("GET", "layout", "");
+        let places = String::from_utf8_lossy(&b).into_owned();
+        if status.starts_with("200") {
+            places
+        } else {
+            "[]".into()
+        }
+    }
+
+    pub(crate) fn key(&self) -> Option<String> {
+        self.json("GET", "push/key", "").1.at("key").as_str().map(String::from)
+    }
 }
 
 type File = (&'static str, &'static str, &'static [u8]);
@@ -40,9 +130,9 @@ fn mine(method: &str, path: &str) -> bool {
     }
 }
 
-impl Edge<'_> {
+impl Edge {
     /// The answer to a request the page's server owns (the shell, its files, themes, pairing, push); none: relay it.
-    pub fn own(&self, req: &str, now: u64) -> Option<Vec<u8>> {
+    pub fn own(&self, engine: &dyn Engine, req: &str, now: u64) -> Option<Vec<u8>> {
         let (head, body) = req.split_once("\r\n\r\n").unwrap_or((req, ""));
         let mut w = head.split_whitespace();
         let (method, target) = (w.next().unwrap_or_default(), w.next().unwrap_or_default());
@@ -50,18 +140,12 @@ impl Edge<'_> {
         if !mine(method, path) {
             return None;
         }
-        let ctx = &Ctx {
-            now,
-            ..self.ctx.clone()
-        };
-        let a = OnceCell::new();
-        let auth = || a.get_or_init(|| devices::check(ctx, header(head, "cookie").unwrap_or_default()));
-        let (status, ctype, body, extra, cache) = self.arm(ctx, (head, body), (method, path, query), &auth);
+        let facts = Facts::ask(engine, req);
+        let (status, ctype, body, extra, cache) = self.arm(&facts, (head, body), (method, path, query), now);
         let mut extra = extra;
-        if a.get().is_some_and(Result::is_ok) {
+        if facts.device.get().is_some() && facts.paired() {
             extra += "X-Paired: 1\r\n";
         }
-        denied(ctx, (status, &body), a.get(), (method, path));
         let allow = if self.addr.is_some() { "GET, POST" } else { "GET" };
         let mut res = format!(
             "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nAllow: {allow}\r\nX-Build: {VER:08x}\r\n{extra}Cache-Control: {cache}\r\nConnection: close\r\n\r\n",
@@ -72,84 +156,110 @@ impl Edge<'_> {
         Some(res)
     }
 
-    fn arm<'c>(
+    fn arm(
         &self,
-        ctx: &Ctx,
+        facts: &Facts<'_>,
         (head, body): (&str, &str),
         (method, path, query): (&str, &str, &str),
-        auth: &dyn Fn() -> &'c Auth,
-    ) -> (&'static str, &'static str, Vec<u8>, String, &'static str) {
+        now: u64,
+    ) -> (String, &'static str, Vec<u8>, String, &'static str) {
         let text = |s: &str| s.as_bytes().to_vec();
         let fail = |e: anyhow::Error| {
             (
-                "500 Internal Server Error",
+                "500 Internal Server Error".to_string(),
                 "text/plain",
                 format!("{e:#}\n").into_bytes(),
             )
         };
+        let res = |(s, c, b): Res| (s.to_string(), c, b);
         let mut extra = String::new();
-        let dev = || auth().as_ref().ok();
-        let deny = |msg: &str| -> Res {
-            if busy(auth()) {
-                ("503 Service Unavailable", "text/plain", text("board busy, retrying\n"))
-            } else {
-                ("401 Unauthorized", "text/plain", text(msg))
+        let (status, ctype, out) = match (method, path) {
+            ("POST", _) if self.addr.is_none() => {
+                res(("405 Method Not Allowed", "text/plain", text("read-only: GET only\n")))
             }
-        };
-        let loopback =
-            header(head, "host").is_some_and(|h| ["127.0.0.1", "localhost", "[::1]"].iter().any(|l| names(l, h)));
-        let (status, ctype, out): Res = match (method, path) {
-            ("POST", _) if self.addr.is_none() => ("405 Method Not Allowed", "text/plain", text("read-only: GET only\n")),
-            ("POST", _) if !self.allowed(ctx, head) => ("403 Forbidden", "text/plain", text("forbidden: foreign Host or Origin\n")),
-            ("GET", "/pair/status") if busy(auth()) => deny(""),
+            ("POST", _) if !self.allowed(facts, head) => res((
+                "403 Forbidden",
+                "text/plain",
+                text("forbidden: foreign Host or Origin\n"),
+            )),
+            ("GET", "/pair/status") if facts.busy() => {
+                res(("503 Service Unavailable", "text/plain", text("board busy, retrying\n")))
+            }
             ("GET", p @ ("/" | "/play")) => self
-                .page(ctx, &form(query), dev().is_some(), p)
-                .map_or_else(fail, |b| ("200 OK", HTML, b.into_bytes())),
-            ("GET", "/desk") => ("200 OK", HTML, desk::page("/").into_bytes()),
-            ("GET", "/pair/status") => ("200 OK", JSON, json!({"paired": dev().is_some()}).to_string().into_bytes()),
-            ("GET", p) if p.starts_with("/themes/") => themed(ctx, p),
-            ("GET", "/sw.js") => ("200 OK", "text/javascript", text(&SW.replace("@V", &format!("{VER:08x}")))),
+                .page(facts, &form(query), facts.paired(), p, now)
+                .map_or_else(fail, |b| ("200 OK".into(), HTML, b.into_bytes())),
+            ("GET", "/desk") => res(("200 OK", HTML, desk::page("/").into_bytes())),
+            ("GET", "/pair/status") => res((
+                "200 OK",
+                JSON,
+                json!({"paired": facts.paired()}).to_string().into_bytes(),
+            )),
+            ("GET", p) if p.starts_with("/themes/") => res(themed(&self.config_dir, p)),
+            ("GET", "/sw.js") => res((
+                "200 OK",
+                "text/javascript",
+                text(&SW.replace("@V", &format!("{VER:08x}"))),
+            )),
             ("GET", p) => match asset(p) {
-                Some((f, cache)) => return ("200 OK", f.1, f.2.to_vec(), extra, cache),
-                None => ("404 Not Found", "text/plain", text("not found\n")),
+                Some((f, cache)) => return ("200 OK".into(), f.1, f.2.to_vec(), extra, cache),
+                None => res(("404 Not Found", "text/plain", text("not found\n"))),
             },
-            ("POST", "/pair/request") => match devices::cancel(ctx, header(head, "cookie").unwrap_or_default())
-                .and_then(|()| devices::request(ctx, &kind(head), client(head)))
-            {
-                Ok(Some((code, t))) => {
-                    extra = format!("Set-Cookie: hd={t}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Strict\r\n");
-                    let hint = Config::kept(ctx).ok().and_then(|c| c.serve.approve_hint).unwrap_or_default();
-                    let host = loopback && client(head).parse::<std::net::IpAddr>().is_ok_and(|p| p.is_loopback());
-                    let line = if host { format!("drover serve approve {code}\n") } else { String::new() };
-                    ("200 OK", "text/plain", format!("{code}\n{}\n{line}", hint.replace("{code}", &code)).into_bytes())
-                }
-                Ok(None) => ("429 Too Many Requests", "text/plain", text("4 pairing requests open (2 per address), or a code clash: approve one, tap Pair again or wait 10 min\n")),
-                Err(e) => fail(e),
-            },
-            ("POST", "/pair/claim") => match dev() {
-                Some(d) => {
-                    let hd = header(head, "cookie").unwrap_or_default().split(';').map(str::trim).find(|c| c.starts_with("hd=")).unwrap_or_default();
-                    extra = format!("Set-Cookie: {hd}; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict\r\n");
-                    ("200 OK", "text/plain", format!("paired as {}\n", d.label).into_bytes())
-                }
-                None => ("403 Forbidden", "text/plain", text("not approved yet: `drover serve approve <code>` on the Mac\n")),
-            },
-            ("POST", "/push/subscribe") if dev().is_none() => deny("pair this device first\n"),
-            ("POST", "/push/subscribe") => {
-                let sub = Config::kept(ctx).ok().and_then(|c| c.webpush_sub().map(String::from));
-                match crate::webpush::subscribe((&ctx.state, &ctx.limits()), &form(body.trim()), &kind(head), ctx.now, sub.as_deref()) {
-                    Ok(msg) => ("200 OK", "text/plain", format!("{msg}\n").into_bytes()),
-                    Err(e) => ("400 Bad Request", "text/plain", format!("error: {e:#}\n").into_bytes()),
+            ("POST", "/pair/request") => {
+                let (status, raw) = facts.call("POST", "pair/request", "");
+                let b: Value = serde_json::from_slice(&raw).unwrap_or_default();
+                let got = |k: &str| b.at(k).as_str().unwrap_or_default().to_string();
+                if status.starts_with("200") {
+                    let max = b.at("max_age").as_u64().unwrap_or(600);
+                    extra = format!(
+                        "Set-Cookie: hd={}; Path=/; Max-Age={max}; HttpOnly; Secure; SameSite=Strict\r\n",
+                        got("token")
+                    );
+                    let body = format!("{}\n{}", got("code"), got("hint"));
+                    (status, "text/plain", body.into_bytes())
+                } else {
+                    (status, "text/plain", raw)
                 }
             }
-            _ => ("404 Not Found", "text/plain", text("not found\n")),
+            ("POST", "/pair/claim") => {
+                let (status, b) = facts.json("POST", "pair/claim", "");
+                match b.at("paired").as_bool() {
+                    Some(true) => {
+                        let hd = header(head, "cookie")
+                            .unwrap_or_default()
+                            .split(';')
+                            .map(str::trim)
+                            .find(|c| c.starts_with("hd="))
+                            .unwrap_or_default();
+                        let max = b.at("max_age").as_u64().unwrap_or_default();
+                        extra =
+                            format!("Set-Cookie: {hd}; Path=/; Max-Age={max}; HttpOnly; Secure; SameSite=Strict\r\n");
+                        let label = b.at("label").as_str().unwrap_or_default();
+                        (
+                            "200 OK".into(),
+                            "text/plain",
+                            format!("paired as {label}\n").into_bytes(),
+                        )
+                    }
+                    Some(false) => res((
+                        "403 Forbidden",
+                        "text/plain",
+                        text("not approved yet: `drover serve approve <code>` on the Mac\n"),
+                    )),
+                    None => (status, "text/plain", serde_json::to_vec(&b).unwrap_or_default()),
+                }
+            }
+            ("POST", "/push/subscribe") => {
+                let (status, b) = facts.call("POST", "push/subscribe", body);
+                (status, "text/plain", b)
+            }
+            _ => res(("404 Not Found", "text/plain", text("not found\n"))),
         };
         (status, ctype, out, extra, "no-store")
     }
 
-    fn allowed(&self, ctx: &Ctx, head: &str) -> bool {
+    fn allowed(&self, facts: &Facts<'_>, head: &str) -> bool {
         let mut hosts = vec![self.addr.clone().unwrap_or_default()];
-        hosts.extend(Config::kept(ctx).map(|c| c.serve.allowed_hosts).unwrap_or_default());
+        hosts.extend(facts.hosts("allowed_hosts"));
         let host = header(head, "host").unwrap_or_default();
         let origin =
             header(head, "origin").map(|o| o.strip_prefix("https://").or(o.strip_prefix("http://")).unwrap_or("\0"));
@@ -157,7 +267,7 @@ impl Edge<'_> {
     }
 }
 
-fn themed(ctx: &Ctx, p: &str) -> Res {
+fn themed(dir: &Path, p: &str) -> Res {
     let file = p
         .strip_prefix("/themes/")
         .and_then(|p| p.split_once('/'))
@@ -170,37 +280,11 @@ fn themed(ctx: &Ctx, p: &str) -> Res {
         (true, _) => JSON,
         _ => SVG,
     };
-    theme(ctx, n, f)
+    theme(dir, n, f)
         .0
         .map_or(("404 Not Found", "text/plain", b"not in this theme\n".to_vec()), |b| {
             ("200 OK", ctype, b)
         })
-}
-
-fn denied(ctx: &Ctx, (status, body): (&str, &[u8]), a: Option<&Auth>, (method, path): (&str, &str)) {
-    if ["401", "503"].iter().any(|c| status.starts_with(c)) {
-        let why = match a {
-            Some(Err(w)) if status.starts_with("401") || w.starts_with("db error: ") => w.clone(),
-            _ => String::from_utf8_lossy(body)
-                .lines()
-                .next()
-                .unwrap_or_default()
-                .to_string(),
-        };
-        devices::denied(ctx, status.get(..3).unwrap_or_default(), method, path, &why);
-    }
-}
-
-fn kind(head: &str) -> String {
-    let ua = header(head, "user-agent").unwrap_or_default();
-    let k = |l: &[&'static str], d| l.iter().copied().find(|k| ua.contains(k)).unwrap_or(d);
-    format!(
-        "{} {}",
-        k(&["iPhone", "iPad", "Android", "Mac", "Windows", "Linux"], "device"),
-        k(&["Firefox", "Edg", "Chrome", "Safari"], "")
-    )
-    .trim_end()
-    .into()
 }
 
 pub(crate) fn header<'h>(head: &'h str, name: &str) -> Option<&'h str> {
@@ -215,21 +299,6 @@ pub(crate) fn names(name: &str, v: &str) -> bool {
     v == name
         || v.rsplit_once(':')
             .is_some_and(|(n, p)| n == name && p.chars().all(|c| c.is_ascii_digit()))
-}
-
-fn client(head: &str) -> &str {
-    let peer = header(head, "x-peer").unwrap_or_default();
-    let fwd = header(head, "x-forwarded-for")
-        .and_then(|f| f.rsplit(',').next())
-        .map(str::trim);
-    let fwd = fwd
-        .or_else(|| header(head, "tailscale-user-login"))
-        .filter(|f| !f.is_empty());
-    peer.parse::<std::net::IpAddr>()
-        .is_ok_and(|p| p.is_loopback())
-        .then_some(fwd)
-        .flatten()
-        .unwrap_or(peer)
 }
 
 fn form(s: &str) -> BTreeMap<String, String> {

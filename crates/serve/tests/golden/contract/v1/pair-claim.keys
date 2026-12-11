@@ -1,0 +1,4 @@
+label: string
+max_age: number
+others: boolean
+paired: boolean

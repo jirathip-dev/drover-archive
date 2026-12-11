@@ -1,6 +1,6 @@
 # Faults and the nightly soak (#1648)
 
-**Fault harness.** `crates/cli/tests/faults.rs` runs spawn, prompts, remote verdict pickup and the outbox drain over a
+**Fault harness.** `crates/serve/tests/faults.rs` runs spawn, prompts, remote verdict pickup and the outbox drain over a
 fake link that injects a hung shed server, latency, dropped connections, a vanished host, and over ssh an address
 change, a host-key change, a vanished host and a hung call. Each test has an explicit time bound. It runs in the
 required `test` check, so every change touching multi-host paths must pass it. A call to this host's shed server

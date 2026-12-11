@@ -17,7 +17,7 @@ const NO_REPRO: &str = r"A PASS on a `--repro` issue carries one of these blocks
 
     Repro: run
     ```
-    cargo test -p drover --test meter meter_total
+    cargo test -p drover-serve --test meter meter_total
     ```
     Base plus commit 1:
     ```
@@ -41,7 +41,7 @@ const NO_PROOF: &str = r"Each blocking finding has a `Proof:` block right under 
     - blocking [ac] crates/core/src/gate.rs:212: a refused verdict logs no event
       Proof: run
       ```
-      cargo test -p drover --test proof refused_verdict_logs
+      cargo test -p drover-serve --test proof refused_verdict_logs
       ```
       ```
       test result: FAILED. 0 passed; 1 failed
@@ -76,8 +76,8 @@ const PAPERWORK: &str = r"The PR body's sha anchor, `## For humans` and formatti
 const TESTS_CHANGED: &str = r"A `--refactor` PR keeps its tests: their diff is empty or moves and renames only. A PR that edits them is a FAIL, not a PASS:
 
     FAIL
-    - blocking [ac] crates/cli/tests/meter.rs:40: a `--refactor` PR edits a test's assertion
+    - blocking [ac] crates/serve/tests/meter.rs:40: a `--refactor` PR edits a test's assertion
       Proof: spec
       > Behaviour unchanged: tests only moved or renamed
-      crates/cli/tests/meter.rs:40
+      crates/serve/tests/meter.rs:40
 ";

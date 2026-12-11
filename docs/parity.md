@@ -3,8 +3,8 @@
 Every row of the #553 parity list (rows 1–90 and the reliability rows R1–R27, whose tests are `parity_r<n>`), the test that guards it on the drover
 page and its status. CI's parity step (`scripts/parity-check.sh`) reads this table:
 
-- `kept`: the page has it and its test, `parity_<row>` (a Rust test in `crates/cli/tests`, a WebKit one in
-  `crates/cli/tests/parity_webkit.rs`, or a check in `scripts/ui-audit.sh` / `assets/ui-audit.js`), must exist;
+- `kept`: the page has it and its test, `parity_<row>` (a Rust test in `crates/serve/tests`, a WebKit one in
+  `crates/serve/tests/parity_webkit.rs`, or a check in `scripts/ui-audit.sh` / `assets/ui-audit.js`), must exist;
 - `page-only`: as `kept`, for a block cooee does not draw;
 - `cooee`: the row lives in cooee, not on the page;
 - `open #N`: the page lacks it; #N brings it back with its test (a WebKit one may already sit there, `#[ignore]`d,

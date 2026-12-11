@@ -12,8 +12,8 @@ paths = [
     "fixtures/**",
     "templates/**",
     "scripts/chrome.sh",
-    "crates/cli/tests/page.rs",
-    "crates/cli/tests/suite_ui_webkit.rs",
-    "crates/cli/tests/ui/**",
+    "crates/serve/tests/page.rs",
+    "crates/serve/tests/suite_ui_webkit.rs",
+    "crates/serve/tests/ui/**",
 ]
 run = "scripts/chrome.sh {tool:cargo-nextest} nextest run --locked --test ui_webkit -E 'test(/^page::/)'"

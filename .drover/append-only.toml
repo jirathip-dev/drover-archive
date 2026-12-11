@@ -1,1 +1,1 @@
-append_only = ["crates/cli/tests/golden/contract/v1/*.keys"]
+append_only = ["crates/serve/tests/golden/contract/v1/*.keys"]

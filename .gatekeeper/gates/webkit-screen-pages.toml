@@ -4,5 +4,5 @@ budget_secs = 600
 leg = "ui-webkit"
 when = "nightly"
 setup = ["rust", "node"]
-paths = ["web/**", "assets/**", "crates/server/**", "crates/cli/tests/support/webview.mjs", "scripts/webkit.sh", "crates/cli/tests/screen_pages.rs", "crates/cli/tests/ui/pages.mjs", "crates/cli/tests/common/large.rs"]
+paths = ["web/**", "assets/**", "crates/server/**", "crates/serve/tests/support/webview.mjs", "scripts/webkit.sh", "crates/serve/tests/screen_pages.rs", "crates/serve/tests/ui/pages.mjs", "crates/serve/tests/common/large.rs"]
 run = "scripts/webkit.sh cargo test --locked --test serve_web screen_pages::scrolling_the_events_tab -- --nocapture"

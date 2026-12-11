@@ -240,11 +240,21 @@ fn install(
         }
         let limit = std::time::Duration::from_secs(cfg.limits.self_update_stage_secs);
         if !m.staged(head) {
-            let staged = rel.asset(f.forge(ctx, r).as_ref(), &m.tags);
+            let forge = f.forge(ctx, r);
+            let serve = serve_beside(&m.exe);
             let gate = m.on.exists(Path::new(&m.conf));
-            match staged.and_then(|a| crate::release::stage(&m.on, &m.exe, rel, &a, gate, limit)) {
+            let staged = rel
+                .asset(forge.as_ref(), "drover", &m.tags)
+                .and_then(|a| crate::release::stage(&m.on, &m.exe, rel, &a, gate, limit))
+                .and_then(|()| rel.asset(forge.as_ref(), "drover-serve", &m.tags))
+                .and_then(|a| crate::release::stage(&m.on, &serve, rel, &a, false, limit));
+            match staged {
                 Ok(()) => m.builds.staged = Some(head.into()),
-                Err(u) => m.failed = Some(u),
+                Err(u) => {
+                    m.on.run("rm", &crate::runner::argv(&["-f", &format!("{}.new", m.exe)]))
+                        .ok();
+                    m.failed = Some(u);
+                }
             }
         }
     }
@@ -374,8 +384,11 @@ fn swap(
     m: &Member,
 ) -> Result<i32> {
     let what = t.what();
-    let new = PathBuf::from(format!("{}.new", t.live.display()));
-    std::fs::rename(&new, &t.live).with_context(|| format!("swap into {}", t.live.display()))?;
+    let serve = PathBuf::from(serve_beside(&t.live.to_string_lossy()));
+    for live in [&serve, &t.live] {
+        let new = PathBuf::from(format!("{}.new", live.display()));
+        std::fs::rename(&new, live).with_context(|| format!("swap into {}", live.display()))?;
+    }
     let d = json!({"sha": head, "branch": t.branch, "target": t.word(), "hosts": [m.name]});
     emit(&ctx.state, cfg, Event::new(ctx.now, "drover", None, "self-updated", d))?;
     let then = match t.kind {
@@ -475,13 +488,26 @@ pub fn sock_owner(sock: &Path, secs: u64) -> Option<u32> {
     line.trim().strip_prefix("pid ")?.parse().ok()
 }
 
+fn serve_beside(exe: &str) -> String {
+    Path::new(exe)
+        .with_file_name("drover-serve")
+        .to_string_lossy()
+        .into_owned()
+}
+
 fn serve_port(exe: &str, args: &[&str]) -> Option<u16> {
     let ours = |a: &str| {
         let name = Path::new(a).file_name().and_then(|n| n.to_str()).unwrap_or(a);
         name.starts_with("drover") || Path::new(exe).file_name().and_then(|n| n.to_str()) == Some(name)
     };
-    let at = args.windows(2).position(|p| matches!(p, [d, "serve"] if ours(d)))?;
-    let rest = args.get(at + 2..)?;
+    let bin = |a: &str| Path::new(a).file_name().and_then(|n| n.to_str()) == Some("drover-serve");
+    let at = args.iter().position(|a| bin(a)).map(|i| i + 1);
+    let at = at.or_else(|| {
+        args.windows(2)
+            .position(|p| matches!(p, [d, "serve"] if ours(d)))
+            .map(|i| i + 2)
+    })?;
+    let rest = args.get(at..)?;
     if rest.first().is_some_and(|a| !a.starts_with('-')) || rest.contains(&"--export") {
         return None;
     }
@@ -619,6 +645,9 @@ mod tests {
         assert_eq!(port("/b/drv serve --addr 0.0.0.0:7787"), Some(7787));
         assert_eq!(port("drover serve --addr=127.0.0.1:9"), Some(9));
         assert_eq!(port("drover serve devices"), None);
+        assert_eq!(port("/b/drover-serve --addr 0.0.0.0:7787"), Some(7787));
+        assert_eq!(port("/b/drover-serve --read-only"), Some(7777));
+        assert_eq!(port("/b/drover-serve approve 123456"), None);
         assert_eq!(port("drover serve --export /x"), None);
         assert_eq!(port("vim serve --addr 1:2"), None);
         assert_eq!(port("drover check"), None);

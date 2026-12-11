@@ -1,7 +1,3 @@
-use crate::config::Config;
-use crate::events::{append, Event};
-use crate::runner::Runner;
-use crate::Ctx;
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::os::fd::{AsRawFd, RawFd};
@@ -11,40 +7,53 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+/// What the launcher hands the handover: the control socket, the wait, this process and its one writer.
+pub struct Host {
+    /// The control socket (`serve-<port>.sock` in the state folder).
+    pub sock: PathBuf,
+    /// `[limits] serve_handover_secs`.
+    pub secs: u64,
+    /// This process's pid.
+    pub pid: u32,
+    /// The CLI's one writer; the edge prints nothing itself.
+    pub log: fn(&str),
+    /// End this process with a code.
+    pub exit: fn(i32) -> !,
+    /// Start this build again on the listeners kept open (`bridge`: as the bridge), or exec into it.
+    pub successor: fn(&[RawFd], bool) -> anyhow::Result<()>,
+}
+
 /// One serve's side of the socket handover (docs/setup.md): its listeners, control socket and drain state.
 pub struct Handover {
-    sock: PathBuf,
+    host: Host,
     listeners: Vec<(RawFd, SocketAddr)>,
     inherited: bool,
     stop: AtomicBool,
     left: AtomicUsize,
     exec: AtomicBool,
     heir: OnceLock<String>,
-    secs: u64,
     born: Instant,
     owns: AtomicBool,
 }
 
 impl Handover {
     /// The board listener first, then the webhook one; `inherited`: a predecessor passed them down.
-    pub fn new(ctx: &Ctx, ls: &[&TcpListener], inherited: bool) -> std::io::Result<Handover> {
+    pub fn new(host: Host, ls: &[&TcpListener], inherited: bool) -> std::io::Result<Handover> {
         let listeners = ls
             .iter()
             .map(|l| Ok((l.as_raw_fd(), l.local_addr()?)))
             .collect::<std::io::Result<Vec<_>>>()?;
         Ok(Handover {
-            sock: crate::update::serve_sock(ctx, listeners.first().map_or(0, |l| l.1.port())),
+            host: Host {
+                secs: host.secs.max(1),
+                ..host
+            },
             listeners,
             inherited,
             stop: AtomicBool::new(false),
             left: AtomicUsize::new(0),
             exec: AtomicBool::new(false),
             heir: OnceLock::new(),
-            secs: Config::kept(ctx)
-                .map(|c| c.limits)
-                .unwrap_or_default()
-                .serve_handover_secs
-                .max(1),
             born: crate::clock::instant(),
             owns: AtomicBool::new(false),
         })
@@ -76,36 +85,38 @@ impl Handover {
         match reply {
             Ok(r) if r == "ok" || heir.is_some() => {}
             Ok(r) if r.starts_with("error") => {
-                crate::stderr!("drover serve: {}: {r}; exiting", self.sock.display());
-                crate::runner::exit(0)
+                (self.host.log)(&format!("drover serve: {}: {r}; exiting", self.host.sock.display()));
+                (self.host.exit)(0)
             }
             Err(e) if !self.inherited || matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {}
             Ok(_) if !self.inherited => {}
             r => {
                 let why = r.map_or_else(|e| e.to_string(), |r| format!("the predecessor said {r:?}"));
-                crate::stderr!("drover serve: the handover failed: {why}; this successor exits");
-                crate::runner::exit(1)
+                (self.host.log)(&format!(
+                    "drover serve: the handover failed: {why}; this successor exits"
+                ));
+                (self.host.exit)(1)
             }
         }
         if let Some(h) = heir {
             self.heir.set(h).ok();
         }
-        std::fs::remove_file(&self.sock).ok();
-        let bound = UnixListener::bind(&self.sock).and_then(|l| {
-            std::fs::set_permissions(&self.sock, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+        std::fs::remove_file(&self.host.sock).ok();
+        let bound = UnixListener::bind(&self.host.sock).and_then(|l| {
+            std::fs::set_permissions(&self.host.sock, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
             Ok(l)
         });
         let l = bound
-            .map_err(|e| crate::stderr!("drover serve: no handover: {}: {e}", self.sock.display()))
+            .map_err(|e| (self.host.log)(&format!("drover serve: no handover: {}: {e}", self.host.sock.display())))
             .ok();
         self.owns.store(l.is_some(), SeqCst);
         l
     }
 
     fn check_in(&self) -> std::io::Result<String> {
-        let mut c = UnixStream::connect(&self.sock)?;
-        c.set_read_timeout(Some(Duration::from_secs(self.secs)))?;
-        writeln!(c, "ready {}", crate::runner::pid())?;
+        let mut c = UnixStream::connect(&self.host.sock)?;
+        c.set_read_timeout(Some(Duration::from_secs(self.host.secs)))?;
+        writeln!(c, "ready {}", self.host.pid)?;
         let mut reply = String::new();
         BufReader::new(c).read_line(&mut reply)?;
         Ok(reply.trim().to_string())
@@ -113,7 +124,7 @@ impl Handover {
 
     /// `handover` starts one bridge on the listeners; its `ready <pid>` within `serve_handover_secs` answers the asker `ok <pid>` and this one drains.
     pub fn control(&self, sock: &UnixListener) {
-        let secs = Duration::from_secs(self.secs);
+        let secs = Duration::from_secs(self.host.secs);
         let mut asked: Option<(UnixStream, Instant)> = None;
         for mut c in sock.incoming().flatten() {
             let mut line = String::new();
@@ -129,13 +140,13 @@ impl Handover {
             }
             match verb {
                 "handover" if asked.is_none() && self.heir.get().is_none() => {
-                    match crate::runner::hand_fds(&argv(), &self.fds(), true) {
+                    match (self.host.successor)(&self.fds(), true) {
                         Ok(()) => asked = Some((c, crate::clock::instant())),
                         Err(e) => drop(writeln!(c, "error: the bridge: {e:#}")),
                     }
                 }
                 "ready" if asked.is_some() || self.heir.get().is_some_and(|h| h == pid) => {
-                    let me = crate::runner::pid();
+                    let me = self.host.pid;
                     drop(if asked.is_some() {
                         writeln!(c, "ok {me}")
                     } else {
@@ -150,54 +161,33 @@ impl Handover {
                 "ready" => drop(writeln!(
                     c,
                     "error: pid {} serves here, with no handover to pid {pid}",
-                    crate::runner::pid()
+                    self.host.pid
                 )),
                 "pid" if asked.is_some() || self.heir.get().is_some() => drop(writeln!(c, "busy")),
-                "pid" => drop(writeln!(c, "pid {}", crate::runner::pid())),
+                "pid" => drop(writeln!(c, "pid {}", self.host.pid)),
                 "handover" => drop(writeln!(c, "error: a handover is under way")),
                 _ => drop(writeln!(c, "error: unknown request {verb:?}")),
             }
         }
     }
 
-    /// Frees heap to the OS; past `serve_mem_mb` of RSS logs `serve-mem-high` once and hands over (docs/serve.md).
-    pub fn watch_mem(&self, ctx: &Ctx, r: &dyn Runner) {
+    /// Until this start owns the control socket; a successor not taken over within the wait exits 1.
+    pub fn wait_owned(&self) {
         while !self.owns.load(SeqCst) && !self.stopping() {
-            if self.inherited && self.born.elapsed() >= Duration::from_secs(self.secs) {
-                crate::stderr!("drover serve: not taken over in {}s; this successor exits", self.secs);
-                crate::runner::exit(1)
+            if self.inherited && self.born.elapsed() >= Duration::from_secs(self.host.secs) {
+                (self.host.log)(&format!(
+                    "drover serve: not taken over in {}s; this successor exits",
+                    self.host.secs
+                ));
+                (self.host.exit)(1)
             }
             crate::clock::sleep(Duration::from_millis(100));
         }
-        let (pid, mut first, mut logged) = (crate::runner::pid().to_string(), None, false);
-        while !self.stopping() {
-            let limits = Config::kept(ctx).map(|c| c.limits).unwrap_or_default();
-            crate::clock::sleep(Duration::from_secs(limits.serve_host_secs.max(1)));
-            drover_sys::release_freed();
-            let rss = crate::runner::ok(r, "ps", &["-o", "rss=", "-p", &pid]);
-            let Some(mb) = rss.ok().and_then(|s| s.trim().parse::<u64>().ok()).map(|kb| kb >> 10) else {
-                continue;
-            };
-            let fresh = *first.get_or_insert(mb >= limits.serve_mem_mb);
-            if mb < limits.serve_mem_mb {
-                continue;
-            }
-            if !std::mem::replace(&mut logged, true) {
-                let d = serde_json::json!({"rss_mb": mb, "limit_mb": limits.serve_mem_mb, "handover": !fresh});
-                append(
-                    &ctx.state,
-                    &Event::new(crate::now(), "drover", None, "serve-mem-high", d),
-                )
-                .ok();
-            }
-            if fresh {
-                continue;
-            }
-            match crate::update::ask_handover(&self.sock, limits.serve_handover_secs) {
-                Ok(_) => return,
-                Err(e) => crate::stderr!("drover serve: no handover past {mb} MB: {e}"),
-            }
-        }
+    }
+
+    /// The control socket.
+    pub fn sock(&self) -> &std::path::Path {
+        &self.host.sock
     }
 
     fn fds(&self) -> Vec<RawFd> {
@@ -226,14 +216,10 @@ impl Handover {
             crate::clock::sleep(Duration::from_millis(10));
         }
         if self.exec.load(SeqCst) {
-            if let Err(e) = crate::runner::hand_fds(&argv(), &self.fds(), false) {
-                crate::stderr!("drover serve: after the handover: {e:#}");
+            if let Err(e) = (self.host.successor)(&self.fds(), false) {
+                (self.host.log)(&format!("drover serve: after the handover: {e:#}"));
             }
         }
-        crate::runner::exit(0)
+        (self.host.exit)(0)
     }
-}
-
-fn argv() -> Vec<std::ffi::OsString> {
-    std::env::args_os().collect()
 }

@@ -6,7 +6,7 @@ dependency, `tokio`, in its own crate (`crates/service`); every other crate stay
 
 ## Shape
 
-- **One process**, `drover service --api <addr> [--board <addr>]`, kept alive by launchd (`KeepAlive` after a failed exit) or systemd
+- **One process**, `drover service --api <addr>`, kept alive by launchd (`KeepAlive` after a failed exit) or systemd
   (`Restart=on-failure`). A second one refuses to start. It logs `service-started`; a stall logs `service-stalled`, which
   every notifier gets, and the process exits so the supervisor starts it again.
 - **Local socket** `service.sock` beside `state.db` (mode 0600). A kick (a lane's turn, stop or ask, a verdict, an
@@ -23,7 +23,7 @@ dependency, `tokio`, in its own crate (`crates/service`); every other crate stay
   - `GET /api/v1/health`: pid, version, busy jobs, heartbeat age.
   - `GET /api/v1/events?after=<seq>`: Server-Sent Events, the log after `seq` (the last 500), then each new event as
     it is logged; this host or a paired device's cookie only.
-- **The board** runs in the same process with `--board` (the `serve` job's address); it is not grown here.
+- **The board** is not served here: the `serve` job runs it as its own binary, `drover-serve` (#1755).
 - **Links** (#1319, #1309 step 2): one thread per host, this one included, holds `drover hosts watch` open there
   (over ssh to a boat; a child process here). The watcher sends a whole report first, a new one within
   `link_poll_millis` of any outbox line, `verdict.md` or shed session change (and every `link_sample_secs`), and a
@@ -55,7 +55,7 @@ A timed-out kick frees its issue's spawn slot (the marker's pid is the service's
 Killed mid-spawn (`kill -9`), the service leaves nothing that blocks: its spawn marker and kick lock name its pid, so
 they are stale at once; the CLI goes on in direct mode. The
 next service starts over the dead one's socket, the next pass sweeps the marker and spawns again
-(`crates/cli/tests/service.rs`).
+(`crates/serve/tests/service.rs`).
 
 ## Install
 

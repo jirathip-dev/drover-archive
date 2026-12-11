@@ -6,12 +6,12 @@
 set -euo pipefail
 export LC_ALL=C
 list=docs/parity.md base=${1:-}
-names() { # the parity test names in a tree: `fn parity_<row>` in crates/cli/tests, any `parity_<row>` in the audit
+names() { # the parity test names in a tree: `fn parity_<row>` in crates/serve/tests, any `parity_<row>` in the audit
   if [ -n "${1:-}" ]; then
-    git grep -hoE 'fn parity_r?[0-9]+' "$1" -- 'crates/cli/tests/*.rs' ':!crates/cli/tests/parity_check.rs' || true
+    git grep -hoE 'fn parity_r?[0-9]+' "$1" -- 'crates/serve/tests/*.rs' ':!crates/serve/tests/parity_check.rs' || true
     git grep -hoE 'parity_r?[0-9]+' "$1" -- scripts/ui-audit.sh assets/ui-audit.js || true
   else
-    grep -rhoE --include='*.rs' --exclude=parity_check.rs 'fn parity_r?[0-9]+' crates/cli/tests || true
+    grep -rhoE --include='*.rs' --exclude=parity_check.rs 'fn parity_r?[0-9]+' crates/serve/tests || true
     grep -hoE 'parity_r?[0-9]+' scripts/ui-audit.sh assets/ui-audit.js 2>/dev/null || true
   fi | sed 's/^fn //' | sort -u
 }

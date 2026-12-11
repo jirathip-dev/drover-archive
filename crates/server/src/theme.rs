@@ -1,10 +1,9 @@
 use crate::assets::{ASSETS, FILES};
-use crate::config::Config;
-use crate::events::Json;
-use crate::Ctx;
+use crate::json::Json;
 use blocks::theme::Scheme;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 pub(crate) const THEME: [&str; 6] = [
     "sprites.svg",
@@ -218,8 +217,8 @@ pub fn resolve(own: &serde_json::Value, farm: &serde_json::Value) -> serde_json:
     t
 }
 
-pub(crate) fn schemes(ctx: &Ctx) -> (BTreeMap<String, Scheme>, Vec<String>) {
-    let own = std::fs::read_dir(ctx.config.with_file_name("schemes"))
+pub(crate) fn schemes(dir: &Path) -> (BTreeMap<String, Scheme>, Vec<String>) {
+    let own = std::fs::read_dir(dir.join("schemes"))
         .into_iter()
         .flatten()
         .flatten()
@@ -249,9 +248,9 @@ pub(crate) fn schemes(ctx: &Ctx) -> (BTreeMap<String, Scheme>, Vec<String>) {
     (all, refused)
 }
 
-pub(crate) fn theme(ctx: &Ctx, name: &str, file: &str) -> (Option<Vec<u8>>, Result<(), String>) {
+pub(crate) fn theme(dir: &Path, name: &str, file: &str) -> (Option<Vec<u8>>, Result<(), String>) {
     let get = |n: &str, f: &str| {
-        let own = ctx.config.with_file_name("themes").join(n).join(f);
+        let own = dir.join("themes").join(n).join(f);
         let built = ASSETS
             .iter()
             .find(|a| a.0 == format!("themes/{n}/{f}"))
@@ -275,19 +274,12 @@ pub(crate) fn theme(ctx: &Ctx, name: &str, file: &str) -> (Option<Vec<u8>>, Resu
     (body, own.map(|_| ()))
 }
 
-pub(crate) fn active(ctx: &Ctx) -> String {
-    Config::kept(ctx)
-        .ok()
-        .and_then(|c| c.serve.theme)
-        .unwrap_or_else(|| "farm".into())
+/// Whether the theme named `name` in config folder `dir` loads, or why not, for the API's theme row.
+pub fn check(dir: &Path, name: &str) -> Result<(), String> {
+    theme(dir, name, "theme.json").1
 }
 
-/// Whether the theme named `name` loads (`None`) or why not, for the API's theme row.
-pub fn check(ctx: &Ctx, name: &str) -> Result<(), String> {
-    theme(ctx, name, "theme.json").1
-}
-
-/// The colour schemes of the schemes folder refused, each with why, for the API's health.
-pub fn refused(ctx: &Ctx) -> Vec<String> {
-    schemes(ctx).1
+/// The colour schemes of config folder `dir`'s schemes folder refused, each with why, for the API's health.
+pub fn refused(dir: &Path) -> Vec<String> {
+    schemes(dir).1
 }

@@ -52,7 +52,7 @@ platform = "linux"
 
 [tests]
 budget_secs = 2
-soak = ["crates/cli/tests/perf.rs", "crates/cli/tests/perf/**", "crates/cli/tests/soak.rs", "crates/cli/tests/screen_hub.rs", "crates/cli/tests/phone_timings.rs", "crates/cli/tests/handover_soak.rs", "crates/cli/tests/live.rs", "crates/cli/tests/local/dogfood.rs"]
+soak = ["crates/serve/tests/perf.rs", "crates/serve/tests/perf/**", "crates/serve/tests/soak.rs", "crates/serve/tests/screen_hub.rs", "crates/serve/tests/phone_timings.rs", "crates/serve/tests/handover_soak.rs", "crates/serve/tests/live.rs", "crates/serve/tests/local/dogfood.rs"]
 
 [rust]
 unsafe_crates = ["drover-sys"]

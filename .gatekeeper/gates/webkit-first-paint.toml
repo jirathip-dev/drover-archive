@@ -5,5 +5,5 @@ leg = "ui-webkit"
 when = "nightly"
 setup = ["rust", "node"]
 needs = ["quiet-host"]
-paths = ["web/**", "assets/**", "crates/server/**", "crates/cli/tests/support/webview.mjs", "scripts/webkit.sh", "crates/cli/tests/perf.rs", "crates/cli/tests/perf/**"]
+paths = ["web/**", "assets/**", "crates/server/**", "crates/serve/tests/support/webview.mjs", "scripts/webkit.sh", "crates/serve/tests/perf.rs", "crates/serve/tests/perf/**"]
 run = "scripts/webkit.sh cargo test --locked --test perf the_first_paint_in_webkit_is_under_300ms -- --nocapture"

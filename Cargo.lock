@@ -497,25 +497,9 @@ dependencies = [
 name = "drover"
 version = "0.1.0"
 dependencies = [
- "aes-gcm",
- "anyhow",
- "base64",
- "blocks",
- "drover-api",
  "drover-chat",
  "drover-core",
- "drover-server",
  "drover-service",
- "drover-sys",
- "flate2",
- "hkdf",
- "p256",
- "ratatui",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "toml",
 ]
 
 [[package]]
@@ -575,20 +559,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "drover-serve"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "anyhow",
+ "base64",
+ "blocks",
+ "drover",
+ "drover-api",
+ "drover-chat",
+ "drover-core",
+ "drover-server",
+ "drover-service",
+ "drover-sys",
+ "flate2",
+ "hkdf",
+ "p256",
+ "ratatui",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "toml",
+]
+
+[[package]]
 name = "drover-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "base64",
  "blocks",
- "drover-core",
- "drover-sys",
  "flate2",
- "serde",
  "serde_json",
+ "sha2",
  "tokio",
- "toml",
- "ts-rs",
 ]
 
 [[package]]

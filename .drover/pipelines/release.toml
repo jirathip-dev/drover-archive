@@ -6,12 +6,12 @@
 on = ["merge"]
 branch = ["main"]
 
-# The macOS build, in a heavy slot on a host tagged mac. It keeps nothing: an unsigned binary is never published.
+# The macOS builds (drover and drover-serve, #1755), in a heavy slot on a host tagged mac. It keeps nothing: an unsigned binary is never published.
 [[step]]
 name = "build-macos"
 needs = ["mac"]
 timeout = "90m"
-run = "cargo build --release --locked -p drover && mkdir -p dist && cp \"${CARGO_TARGET_DIR:-target}/release/drover\" dist/drover-aarch64-apple-darwin"
+run = "cargo build --release --locked -p drover -p drover-serve && mkdir -p dist && for b in drover drover-serve; do cp \"${CARGO_TARGET_DIR:-target}/release/$b\" dist/$b-aarch64-apple-darwin; done"
 
 # Sign and notarize it in place (same checkout, same host); only a binary that passed every check is kept.
 [[step]]
@@ -20,13 +20,13 @@ needs = ["mac"]
 heavy = false
 timeout = "60m"
 secrets = ["MACOS_CERT_P12", "MACOS_CERT_PASSWORD", "ASC_API_KEY_P8", "ASC_API_KEY_ID", "ASC_API_ISSUER_ID"]
-run = "scripts/release-sign.sh dist/drover-aarch64-apple-darwin"
-keep = ["dist/drover-aarch64-apple-darwin"]
+run = "scripts/release-sign.sh dist/drover-aarch64-apple-darwin && scripts/release-sign.sh dist/drover-serve-aarch64-apple-darwin"
+keep = ["dist/drover-aarch64-apple-darwin", "dist/drover-serve-aarch64-apple-darwin"]
 
 # The Linux build, on a host tagged linux. None exists yet: skipped, and the release is macOS-only.
 [[step]]
 name = "build-linux"
 needs = ["linux"]
 optional = true
-run = "cargo build --release --locked -p drover && mkdir -p dist && cp \"${CARGO_TARGET_DIR:-target}/release/drover\" dist/drover-x86_64-unknown-linux-gnu"
-keep = ["dist/drover-x86_64-unknown-linux-gnu"]
+run = "cargo build --release --locked -p drover -p drover-serve && mkdir -p dist && for b in drover drover-serve; do cp \"${CARGO_TARGET_DIR:-target}/release/$b\" dist/$b-x86_64-unknown-linux-gnu; done"
+keep = ["dist/drover-x86_64-unknown-linux-gnu", "dist/drover-serve-x86_64-unknown-linux-gnu"]

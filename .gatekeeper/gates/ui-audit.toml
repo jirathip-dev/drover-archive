@@ -14,13 +14,13 @@ paths = [
     "scripts/ui-audit.sh",
     "scripts/ui-lock.sh",
     "scripts/chrome.sh",
-    "crates/cli/tests/lifeboat.rs",
-    "crates/cli/tests/suite_serve_web.rs",
+    "crates/serve/tests/lifeboat.rs",
+    "crates/serve/tests/suite_serve_web.rs",
 ]
 run = '''
 if [ "${GATEKEEPER_HOST:-}" != ci ]; then echo "CI's ui leg runs it"; exit 0; fi
 set -eu
-cargo build --quiet --locked -p drover --bin drover
+cargo build --quiet --locked -p drover --bin drover -p drover-serve --bin drover-serve
 DROVER_HOME=demo FLEET_CONFIG=demo/fleet.toml FLEET_STATE=demo/events.jsonl "${CARGO_TARGET_DIR:-target}/debug/drover" serve --export site --demo
 LIFEBOAT_SITE="$PWD/site" cargo test --locked --test serve_web lifeboat::the_page_for_the_ui_audit
 status=0

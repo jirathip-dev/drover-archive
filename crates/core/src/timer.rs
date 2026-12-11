@@ -2,7 +2,7 @@ use crate::config::Config;
 use crate::events::{age, emit, working, Event, Json};
 use crate::runner::{ok, Runner};
 use crate::{drive, host, Ctx};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::io::Write;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -194,6 +194,42 @@ pub fn heal(ctx: &Ctx, r: &dyn Runner) -> Vec<String> {
     refused_jobs(ctx, r).into_iter().map(line).collect()
 }
 
+/// The page server's binary, `drover-serve`, beside this build's `drover` (#1755).
+pub fn serve_exe(ctx: &Ctx) -> PathBuf {
+    let exe = std::fs::canonicalize(&ctx.exe).unwrap_or_else(|_| ctx.exe.clone().into());
+    exe.with_file_name("drover-serve")
+}
+
+/// `drover serve --addr`: the linked page server's, else `drover-serve`'s (#1755).
+pub fn serve(ctx: &Ctx, r: &dyn Runner, addr: &str, read_only: bool) -> Result<()> {
+    match crate::SERVE.get() {
+        Some(s) => (s.0)(ctx, r, addr, read_only),
+        None => serve_exec(
+            ctx,
+            &["--addr".as_ref(), addr.as_ref()],
+            read_only.then_some("--read-only"),
+        ),
+    }
+}
+
+/// `drover serve --export`: the linked page server's, else `drover-serve`'s (#1755).
+pub fn export(ctx: &Ctx, r: &dyn Runner, dir: &Path, demo: bool) -> Result<()> {
+    match crate::SERVE.get() {
+        Some(s) => (s.1)(ctx, r, dir, demo),
+        None => serve_exec(ctx, &["--export".as_ref(), dir.as_os_str()], demo.then_some("--demo")),
+    }
+}
+
+fn serve_exec(ctx: &Ctx, args: &[&std::ffi::OsStr], flag: Option<&str>) -> Result<()> {
+    let exe = serve_exe(ctx);
+    let line = std::iter::once(exe.as_os_str())
+        .chain(args.iter().copied())
+        .chain(flag.map(std::ffi::OsStr::new))
+        .map(std::ffi::OsStr::to_os_string);
+    crate::runner::exec(&line.collect::<Vec<_>>())
+        .with_context(|| format!("{}: install it beside drover", exe.display()))
+}
+
 fn exec(r: &dyn Runner, cmd: &str) -> Result<String> {
     let mut w = cmd.split(' ');
     ok(r, w.next().unwrap_or_default(), &w.collect::<Vec<_>>())
@@ -212,6 +248,10 @@ fn expect(ctx: &Ctx, cfg: &Config, label: &str, args: &[&str], path: &str) -> Ve
         _ => cfg.limits.slow_secs,
     };
     let exe = std::fs::canonicalize(&ctx.exe).map_or(ctx.exe.clone(), |p| p.to_string_lossy().into());
+    let (exe, args) = match args.split_first() {
+        Some((&"serve", rest)) => (serve_exe(ctx).to_string_lossy().into_owned(), rest),
+        _ => (exe, args),
+    };
     let cmd: Vec<&str> = std::iter::once(exe.as_str()).chain(args.iter().copied()).collect();
     files(ctx, label, &cmd, path, secs, MAC)
 }

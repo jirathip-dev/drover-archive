@@ -184,20 +184,21 @@ pub(crate) fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-fn token(cookie: &str) -> Option<String> {
-    Some(sha256(
-        cookie.split(';').find_map(|c| c.trim().strip_prefix("hd="))?.as_bytes(),
-    ))
+/// The `Drover-Device` hash of a `Cookie` header's `hd=` token; empty with none.
+pub fn cookie(header: &str) -> String {
+    let hd = header.split(';').find_map(|c| c.trim().strip_prefix("hd="));
+    hd.map(|t| sha256(t.as_bytes())).unwrap_or_default()
 }
 
-/// Drop this browser's open pairing request (its `hd=` cookie), on a Pair re-tap or `[cancel]`; a paired device stays.
-pub fn cancel(ctx: &Ctx, cookie: &str) -> Result<()> {
+/// Drop this browser's open pairing request (`device`: its `Drover-Device` hash), on a Pair re-tap or `[cancel]`; a paired device stays.
+pub fn cancel(ctx: &Ctx, device: &str) -> Result<()> {
     let _g = lock();
-    let (Some(tok), mut all) = (token(cookie), load(ctx)) else {
+    let (tok, mut all) = (device, load(ctx));
+    if tok.is_empty() {
         return Ok(());
-    };
+    }
     let n = all.len();
-    all.retain(|d| d.code.is_none() || !same(&d.hash, &tok));
+    all.retain(|d| d.code.is_none() || !same(&d.hash, tok));
     if all.len() < n {
         store(ctx, &all)?;
     }
@@ -205,21 +206,21 @@ pub fn cancel(ctx: &Ctx, cookie: &str) -> Result<()> {
 }
 
 pub const YEAR: u64 = 365 * 86_400;
-/// The paired (approved) device whose token the `Cookie` header carries (`hd=`), used within a `YEAR`; marks it used at most hourly.
-pub fn find(ctx: &Ctx, cookie: &str) -> Option<Device> {
-    check(ctx, cookie).ok()
+/// The paired (approved) device whose token hashes to `device` (the `Drover-Device` header), used within a `YEAR`; marks it used at most hourly.
+pub fn find(ctx: &Ctx, device: &str) -> Option<Device> {
+    check(ctx, device).ok()
 }
 
 /// `find`, else why not: `no cookie`, `unknown token`, `expired`, or `db error: <kind>` (no devices read).
-pub fn check(ctx: &Ctx, cookie: &str) -> Result<Device, String> {
-    let tok = token(cookie).ok_or("no cookie")?;
+pub fn check(ctx: &Ctx, device: &str) -> Result<Device, String> {
+    let tok = Some(device).filter(|d| !d.is_empty()).ok_or("no cookie")?;
     let _g = lock();
     let mut all =
         crate::db::try_list::<Device>(&ctx.state, "devices").map_err(|e| format!("db error: {}", kind(&e)))?;
     let (i, d) = all
         .iter_mut()
         .enumerate()
-        .find(|(_, d)| d.code.is_none() && same(&d.hash, &tok))
+        .find(|(_, d)| d.code.is_none() && same(&d.hash, tok))
         .ok_or("unknown token")?;
     if d.used + YEAR <= ctx.now {
         return Err("expired".into());

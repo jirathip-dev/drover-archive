@@ -1,0 +1,6 @@
+[].id: string
+[].label: string
+[].persona: string
+[].screen: string
+[].subtitle: string
+[].type: string

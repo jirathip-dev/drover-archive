@@ -63,8 +63,8 @@ means the build or the export failed, and the verdict is a FAIL with this output
   accessible name. In the demo, every action answers with the toast `Demo with fake data: install drover to act on
   your own fleets` in `#toast`. That toast is the visible effect, so it is not a dead control. Opening a sheet or a
   screen works as it does live.
-- Live taps, POSTs and streams: `CHROME=<binary> cargo test -p drover --test page` serves a paired page on a fake
-  fleet and taps it in Chrome (`crates/cli/tests/page.rs`). It answers a card, runs a run card, pauses, stops and
+- Live taps, POSTs and streams: `CHROME=<binary> cargo test -p drover-serve --test page` serves a paired page on a fake
+  fleet and taps it in Chrome (`crates/serve/tests/page.rs`). It answers a card, runs a run card, pauses, stops and
   saves fleets. Exit 0 means the taps reached serve. Without `CHROME`, the test skips and still exits 0, so always
   set `CHROME`.
 

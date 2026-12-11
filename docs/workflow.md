@@ -246,4 +246,4 @@ in `<repo>-history`, and undo. Its README is the reference. Drover keeps only th
   issue with ids in both histories) and `compact-undone`. Those bridge the two histories for `drover why` and
   hotspots, and drive, spawn and merge refuse `OLD_ROOT` for a clone or PR head that is not on the new root.
 - **Guard.** CI's `every_saved_sha_field_is_in_compacts_list` fails a PR that writes a new `*_sha` field in neither
-  list (crates/cli/tests/compact.rs).
+  list (crates/serve/tests/compact.rs).

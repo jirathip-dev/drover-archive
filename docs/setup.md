@@ -7,7 +7,7 @@ Placeholders: `<owner>`, `<repo>`, `<home>` (your home directory), `<machine>`, 
 ## Quick start
 
 ```sh
-cargo install --path crates/cli
+cargo install --path crates/cli && cargo install --path crates/serve
 mkdir -p ~/.config/drover
 cat > ~/.config/drover/fleet.toml <<'EOF'
 [fleet.app]
@@ -196,7 +196,8 @@ Check it worked: `echo hello | notify-telegram <chat>` arrives on your phone.
 
 `drover setup` writes and loads this job for you: label `[serve] launchd_label` (default
 `dev.drover.serve`), address `[serve] addr` (default `127.0.0.1:7777`), `KeepAlive` only after a failed exit (#1081: a serve that finds its port held by its own build exits 0, by an older one asks it to hand over, then exits 0; #1244: the job's own serve stops the holder and listens instead), `ProcessType Interactive` (#893), the tick's PATH,
-logs to `~/.local/state/drover/serve.log`. If a job under another label already runs
+logs to `~/.local/state/drover/serve.log`. #1755: the job runs `drover-serve`, the page's own binary beside
+`drover` (install and self-update ship both); `drover serve` runs it too. If a job under another label already runs
 `drover serve`, setup adopts it (`= adopted <plist>`) and never makes a second one. Re-labelling is
 manual: `launchctl bootout gui/$(id -u)/<old label>`, delete its plist, run `drover setup` again.
 Undo: `launchctl bootout gui/$(id -u)/dev.drover.serve` and delete the plist (Linux:
@@ -215,8 +216,7 @@ macOS, `~/Library/LaunchAgents/dev.drover.serve.plist`:
   <key>Label</key><string>dev.drover.serve</string>
   <key>ProgramArguments</key>
   <array>
-    <string><home>/.local/share/drover/bin/drover</string>
-    <string>serve</string>
+    <string><home>/.local/share/drover/bin/drover-serve</string>
     <string>--addr</string>
     <string>127.0.0.1:7777</string>
   </array>
@@ -243,7 +243,7 @@ Description=drover board
 
 [Service]
 Environment=PATH=%h/.local/share/drover/bin:<shed-dir>:/usr/bin:/bin
-ExecStart=%h/.local/share/drover/bin/drover serve --addr 127.0.0.1:7777
+ExecStart=%h/.local/share/drover/bin/drover-serve --addr 127.0.0.1:7777
 Restart=on-failure
 
 [Install]

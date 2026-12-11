@@ -35,21 +35,10 @@ pub struct Service {
     fleets: std::collections::BTreeMap<String, Notify>,
 }
 
-/// The board `--board` starts on its address (the launcher's, which links the page's server).
-pub type Board = fn(&Ctx, &dyn Runner, &str) -> Result<()>;
-
 /// `drover service`: refuses a second one, then runs until killed.
-pub fn main(ctx: &Ctx, api: &str, board: Option<(&str, Board)>) -> Result<()> {
+pub fn main(ctx: &Ctx, api: &str) -> Result<()> {
     if let Some(pid) = service::up(ctx) {
         bail!("a service already runs (pid {pid})");
-    }
-    if let Some((b, run)) = board.map(|(b, run)| (b.to_string(), run)) {
-        let c = ctx.clone();
-        std::thread::spawn(move || {
-            if let Err(e) = run(&c, &Bounded::of(&c), &b) {
-                drover_core::stderr!("drover service: board on {b}: {e:#}");
-            }
-        });
     }
     let api = std::net::TcpListener::bind(api).with_context(|| format!("api {api}"))?;
     let real: &'static Bounded = Box::leak(Box::new(Bounded::of(ctx)));
@@ -240,7 +229,7 @@ impl Service {
             let (k, v) = l.split_once(':')?;
             k.eq_ignore_ascii_case("cookie").then_some(v.trim())
         });
-        devices::find(&self.ctx, cookie.unwrap_or_default()).is_some()
+        devices::find(&self.ctx, &devices::cookie(cookie.unwrap_or_default())).is_some()
     }
 
     async fn stream(self: Arc<Self>, mut c: TcpStream, mut after: u64) {

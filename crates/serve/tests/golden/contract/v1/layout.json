@@ -1,0 +1,45 @@
+[
+  {
+    "id": "queue",
+    "label": "Queue",
+    "persona": "conductor",
+    "screen": "/screens/queue",
+    "type": "header-strip"
+  },
+  {
+    "id": "events",
+    "label": "Events",
+    "persona": "conductor",
+    "screen": "/screens/events",
+    "type": "header-strip"
+  },
+  {
+    "id": "lanes",
+    "label": "Lanes",
+    "persona": "conductor",
+    "screen": "/screens/lanes",
+    "type": "header-strip"
+  },
+  {
+    "persona": "conductor",
+    "type": "chat-cards"
+  },
+  {
+    "label": "drover",
+    "screen": "/screens/fleets",
+    "subtitle": "drover's fleets",
+    "type": "menu-row"
+  },
+  {
+    "id": "threads",
+    "label": "Threads",
+    "screen": "/screens/threads",
+    "type": "header-strip"
+  },
+  {
+    "label": "Load",
+    "screen": "/screens/hosts",
+    "subtitle": "what limits the fleet: slots, held starts, hosts",
+    "type": "menu-row"
+  }
+]

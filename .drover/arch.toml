@@ -11,7 +11,6 @@ frozen = [
     "docs/lanes.md",
     "docs/hosts.md",
     "docs/config.md",
-    "crates/server/src/core_uses.rs",
 ]
 generated = [
     "assets/types/api.d.ts",
@@ -19,20 +18,20 @@ generated = [
     "web/dist/board.css",
     "web/dist/device.js",
     "docs/workflow.md",
-    "crates/cli/tests/golden/briefs/design.md",
-    "crates/cli/tests/golden/briefs/impl.md",
-    "crates/cli/tests/golden/briefs/impl-fix.md",
-    "crates/cli/tests/golden/briefs/impl-recipes.md",
-    "crates/cli/tests/golden/briefs/impl-repro.md",
-    "crates/cli/tests/golden/briefs/impl-update.md",
-    "crates/cli/tests/golden/briefs/rev.md",
-    "crates/cli/tests/golden/briefs/rev-repro.md",
+    "crates/serve/tests/golden/briefs/design.md",
+    "crates/serve/tests/golden/briefs/impl.md",
+    "crates/serve/tests/golden/briefs/impl-fix.md",
+    "crates/serve/tests/golden/briefs/impl-recipes.md",
+    "crates/serve/tests/golden/briefs/impl-repro.md",
+    "crates/serve/tests/golden/briefs/impl-update.md",
+    "crates/serve/tests/golden/briefs/rev.md",
+    "crates/serve/tests/golden/briefs/rev-repro.md",
     "docs/config/limits.md",
     "fleet.example.toml",
     "docs/flow.md",
-    "crates/cli/tests/golden/private-names/names",
-    "crates/cli/tests/golden/private-names/lines.md",
-    "crates/cli/tests/golden/private-names/expect",
+    "crates/serve/tests/golden/private-names/names",
+    "crates/serve/tests/golden/private-names/lines.md",
+    "crates/serve/tests/golden/private-names/expect",
 ]
 generate = "sh scripts/arch-gen.sh"
 shared = [
@@ -170,16 +169,38 @@ pattern = "classList"
 paths = ["crates/server/src/desk.rs", "crates/api/src/serve/screens/desk.rs", "web/desk/device.ts"]
 reason = "#2813: /desk draws no DOM of its own"
 
-[[ban]]
-pattern = "drover_core"
+[[layer]]
+name = "core"
+paths = ["crates/core/src/**"]
+mods = ["drover_core"]
+may_use = []
+
+[[layer]]
+name = "api"
+paths = ["crates/api/src/**"]
+mods = ["drover_api"]
+may_use = ["core"]
+
+[[layer]]
+name = "server"
 paths = ["crates/server/src/**"]
-except = ["crates/server/src/core_uses.rs"]
-reason = "#1645: the page's server reaches drover through the API; core_uses.rs lists what is left and only shrinks"
+mods = ["drover_server"]
+may_use = []
 
 [[ban]]
-pattern = "drover_api"
-paths = ["crates/server/src/**"]
-reason = "#1645: the page's server calls the door (Engine), never the API crate"
+pattern = "drover-core"
+paths = ["crates/server/Cargo.toml"]
+reason = "#1645: the page's server never links core"
+
+[[ban]]
+pattern = "drover-api"
+paths = ["crates/server/Cargo.toml"]
+reason = "#1645: the page's server never links the API crate"
+
+[[ban]]
+pattern = "drover-server"
+paths = ["crates/cli/Cargo.toml", "crates/service/Cargo.toml", "crates/chat/Cargo.toml"]
+reason = "#1755: the drover binary links no page server; it runs `drover-serve`"
 
 [[ban]]
 pattern = "ctx.now >="
@@ -327,7 +348,7 @@ reason = "#809: processes start only in core's runner (crate::runner, runner::pi
 [[ban]]
 pattern = "thread::sleep"
 paths = ["crates/*/src/**"]
-except = ["crates/core/src/clock.rs"]
+except = ["crates/core/src/clock.rs", "crates/server/src/clock.rs"]
 reason = "#809: time is read and waited on only in core's clock (crate::clock::sleep)"
 
 [[ban]]
@@ -339,13 +360,13 @@ reason = "#809: the environment is read only in core's config (crate::config::en
 [[ban]]
 pattern = "SystemTime::now"
 paths = ["crates/*/src/**"]
-except = ["crates/core/src/clock.rs"]
+except = ["crates/core/src/clock.rs", "crates/server/src/clock.rs"]
 reason = "#809: time is read and waited on only in core's clock (crate::clock)"
 
 [[ban]]
 pattern = "Instant::now"
 paths = ["crates/*/src/**"]
-except = ["crates/core/src/clock.rs"]
+except = ["crates/core/src/clock.rs", "crates/server/src/clock.rs"]
 reason = "#809: time is read and waited on only in core's clock (crate::clock::instant)"
 
 [[ban]]

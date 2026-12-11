@@ -4,5 +4,5 @@ budget_secs = 600
 leg = "ui-webkit"
 when = "nightly"
 setup = ["rust", "node"]
-paths = ["web/**", "assets/**", "crates/server/**", "crates/cli/tests/support/webview.mjs", "scripts/webkit.sh", "crates/cli/tests/parity_webkit.rs"]
+paths = ["web/**", "assets/**", "crates/server/**", "crates/serve/tests/support/webview.mjs", "scripts/webkit.sh", "crates/serve/tests/parity_webkit.rs"]
 run = "if ! scripts/webkit.sh cargo test --locked --test ui_webkit parity_webkit:: -- --ignored --nocapture; then echo \"warning: ignored parity rows still red (soft)\"; fi"

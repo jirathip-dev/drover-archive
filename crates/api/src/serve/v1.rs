@@ -14,6 +14,8 @@ use anyhow::{bail, Context};
 use serde::Serialize;
 use serde_json::{json, Value};
 
+mod edge;
+
 const LANE_OPS: &[&str] = &["menu", "act", "setup", "chat-about", "chat", "close"];
 
 const V1_PAIRED: &[&str] = &[
@@ -102,6 +104,7 @@ impl Server<'_> {
         let paired_op = |op: &str| PAIRED_OPS.contains(&op) || LANE_OPS.contains(&op) || V1_PAIRED.contains(&op);
         match (method, p.strip_prefix("/api/v1/")) {
             ("POST", _) if self.addr.is_none() => reply("405 Method Not Allowed", "READ_ONLY", "GET only"),
+            (_, Some(x)) if edge::ROUTES.contains(&(method, x)) => self.edge(ctx, head, (method, x), body, auth),
             ("GET", Some(x)) if client(x) && paired && self.allowed(ctx, head) => client_read(ctx, x, &f),
             ("GET", Some(x)) if client(x) => reply("401 Unauthorized", "UNPAIRED", "pair this device first"),
             _ if !self.allowed(ctx, head) => reply("403 Forbidden", "FORBIDDEN", "foreign Host or Origin"),
@@ -559,7 +562,9 @@ impl Server<'_> {
             routes,
             sources: self.r.refreshed(),
             serve,
-            schemes: super::PAGE.get().map_or_else(Vec::new, |p| (p.schemes)(ctx)),
+            schemes: super::PAGE
+                .get()
+                .map_or_else(Vec::new, |p| (p.schemes)(&ctx.config.with_file_name(""))),
         }
     }
 

@@ -44,7 +44,7 @@ fn whole(k: &str, rev: u64, screen: &str) -> String {
 
 impl Server<'_> {
     fn who(&self, head: &str) -> (String, bool) {
-        match crate::devices::check(self.ctx, header(head, "cookie").unwrap_or_default()) {
+        match crate::devices::check(self.ctx, header(head, "drover-device").unwrap_or_default()) {
             Ok(d) => (d.hash, true),
             Err(_) => (header(head, "x-peer").unwrap_or_default().to_string(), false),
         }

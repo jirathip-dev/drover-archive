@@ -1,9 +1,7 @@
 use crate::config::Config;
 use crate::events::{emit, status_line, working, Event, Json};
 use crate::runner::{self, Runner};
-use crate::{
-    check, devices, gate, gh, hook, pause, protection, providers, queue, queue_change, set, spawn, Ctx, SERVE,
-};
+use crate::{check, devices, gate, gh, hook, pause, protection, providers, queue, queue_change, set, spawn, Ctx};
 use anyhow::{bail, Context, Result};
 use clap::{CommandFactory, Parser, Subcommand};
 use serde_json::json;
@@ -525,16 +523,11 @@ enum Cmd {
         #[arg(long, value_parser = crate::housekeep::CHORES.map(|c| c.0))]
         only: Option<String>,
     },
-    #[command(
-        about = "One supervised process: the board, kicks driven at once, the GitHub poll, API v1 (docs/service.md)"
-    )]
+    #[command(about = "One supervised process: kicks driven at once, the GitHub poll, API v1 (docs/service.md)")]
     Service {
         #[arg(help = "API v1 listen address")]
         #[arg(long, default_value = crate::timer::API)]
         api: String,
-        #[arg(help = "Also serve the board here (the `serve` job's address)")]
-        #[arg(long)]
-        board: Option<String>,
     },
     #[command(
         about = "Alert once per state on stall, lane-dead, ready-unmerged, ci-missing, ask-waiting, orphan-lane; idempotent, safe from cron"
@@ -1461,8 +1454,8 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
             export: Some(dir),
             demo,
             ..
-        } => (SERVE.get().context("no serve")?.1)(ctx, r, &dir, demo)?,
-        Cmd::Serve { addr, read_only, .. } => (SERVE.get().context("no serve")?.0)(ctx, r, &addr, read_only)?,
+        } => crate::timer::export(ctx, r, &dir, demo)?,
+        Cmd::Serve { addr, read_only, .. } => crate::timer::serve(ctx, r, &addr, read_only)?,
         Cmd::Push { cmd: PushCmd::Test } => {
             let cfg = Config::load(&ctx.config)?;
             let Some(sub) = cfg.webpush_sub() else {
@@ -1557,7 +1550,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 h.sync(ctx, &role, &role, &p, (&usage_for(local), local), out)?;
             }
         }
-        Cmd::Service { api, board } => (crate::SERVICE.get().context("no service")?)(ctx, &api, board.as_deref())?,
+        Cmd::Service { api } => (crate::SERVICE.get().context("no service")?)(ctx, &api)?,
         Cmd::Chat { thread } => anyhow::ensure!(crate::app(ctx, r, &crate::Open::Threads(thread))?, "needs a terminal"),
         cmd => {
             let cfg = match cmd {

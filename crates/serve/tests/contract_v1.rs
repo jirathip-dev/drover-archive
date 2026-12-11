@@ -1,0 +1,308 @@
+use crate::common;
+use common::*;
+use drover_serve::Server;
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::io::{Read, Write};
+use std::path::Path;
+
+const T: u64 = 1_000_000;
+
+const LOG: &[&str] = &[
+    r#"{"seq":1,"ts":999000,"fleet":"sendmeter","type":"thread-new","thread":"t1","title":"gate flakes"}"#,
+    r#"{"seq":2,"ts":999001,"fleet":"sendmeter","type":"thread-new","thread":"t2","title":"facets"}"#,
+    r#"{"seq":3,"ts":999002,"fleet":"sendmeter","type":"queue","op":"add","issues":[12],"thread":"t1","orchestrator":"default"}"#,
+    r#"{"seq":4,"ts":999003,"fleet":"sendmeter","issue":12,"type":"needs-decision","id":"q1","question":"retry the flaky gate?","options":["retry","mark"],"recommend":1,"kind":"owner","agent":"sendmeter-impl-12","lane_ask":true}"#,
+    r#"{"seq":5,"ts":999004,"fleet":"sendmeter","type":"thread-msg","thread":"t1","from":"system","text":"lane ask q1 on #12","lane_ask":"q1"}"#,
+    r#"{"seq":6,"ts":999005,"fleet":"sendmeter","issue":30,"type":"needs-decision","id":"q2","question":"split the PR?","options":["split","keep"],"recommend":null,"kind":"owner","agent":"sendmeter-impl-30"}"#,
+    r#"{"seq":7,"ts":999006,"fleet":"sendmeter","issue":12,"type":"decision","id":"q1","ask_seq":4,"choice":"retry","by":"owner"}"#,
+    r#"{"seq":8,"ts":999007,"fleet":"sendmeter","type":"thread-handoff","thread":"t1","from":"t1","to":"t2","title":"Facets","text":"add facets","target":"facets · t2"}"#,
+    r#"{"seq":9,"ts":999008,"fleet":"sendmeter","type":"run-card","thread":"t1","id":"r1","cmd":"just gen","why":"regenerate","blast":"the branch","dir":"~/p","host":"local","sha":"abc"}"#,
+    r#"{"seq":10,"ts":999009,"fleet":"sendmeter","type":"run-settled","thread":"t1","id":"r1","approved":true,"by":"owner"}"#,
+    r#"{"seq":11,"ts":999010,"fleet":"sendmeter","type":"config-propose","thread":"t1","id":"c1","diff":"+x = 1","base":"b","sha":"s"}"#,
+    r#"{"seq":12,"ts":999011,"fleet":"sendmeter","type":"secret-request","thread":"t1","name":"API_KEY","why":"the deploy"}"#,
+    r#"{"seq":13,"ts":999012,"fleet":"sendmeter","type":"thread-msg","thread":"t1","from":"owner","text":"go ahead"}"#,
+    r#"{"seq":14,"ts":999013,"fleet":"sendmeter","issue":12,"type":"merged","pr":40}"#,
+    r#"{"seq":15,"ts":999014,"fleet":"sendmeter","issue":12,"type":"rollout-open","why":"apply the config"}"#,
+    r#"{"seq":16,"ts":999015,"fleet":"sendmeter","issue":30,"type":"stall","agent":"sendmeter-impl-30","mins":40}"#,
+    r#"{"seq":17,"ts":999016,"fleet":"drover","type":"host-busy","why":"load 9"}"#,
+    r#"{"seq":18,"ts":999017,"fleet":"sendmeter","type":"epic","op":"add","parent":50,"issues":[51,52,53],"title":"Payments","thread":"t1"}"#,
+    r#"{"seq":19,"ts":999018,"fleet":"sendmeter","issue":51,"type":"merged","pr":60}"#,
+    r#"{"seq":20,"ts":999019,"fleet":"sendmeter","issue":52,"type":"merged"}"#,
+    r#"{"seq":21,"ts":999020,"fleet":"sendmeter","issue":53,"type":"closed-other","by":"external"}"#,
+    r#"{"seq":22,"ts":999021,"fleet":"sendmeter","issue":50,"type":"epic-landed","push":true,"title":"Payments","merged":[{"issue":51,"pr":60,"title":"Refunds"},{"issue":52,"pr":null,"title":""}],"dropped":[53]}"#,
+];
+
+fn board(name: &str) -> drover::Ctx {
+    let c = ctx(&tmpdir(name), CONFIG);
+    rewrite_log(&c.state, &(LOG.join("\n") + "\n"));
+    c
+}
+
+fn get(s: &Server, path: &str, auth: &str) -> (String, Value) {
+    let r = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n{auth}\r\n");
+    let res = String::from_utf8_lossy(&s.respond(&r, T)).into_owned();
+    let (head, body) = res.split_once("\r\n\r\n").unwrap();
+    (
+        head[9..12].to_string(),
+        serde_json::from_str(body).unwrap_or(Value::Null),
+    )
+}
+
+fn ty(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+fn walk(at: &str, v: &Value, out: &mut BTreeSet<String>) {
+    match v {
+        Value::Object(o) if at.rsplit('.').next() != Some("block") => {
+            for (k, v) in o {
+                let p = if at.is_empty() { k.clone() } else { format!("{at}.{k}") };
+                match (k.as_str(), v) {
+                    ("k" | "kind", Value::String(s)) => drop(out.insert(format!("{p} = {s:?}"))),
+                    _ => walk(&p, v, out),
+                }
+            }
+        }
+        Value::Array(a) if !a.is_empty() => a.iter().for_each(|v| walk(&format!("{at}[]"), v, out)),
+        v => drop(out.insert(format!("{at}: {}", ty(v)))),
+    }
+}
+
+fn keys(v: &Value) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    walk("", v, &mut out);
+    out
+}
+
+fn compare(want: &BTreeSet<String>, got: &BTreeSet<String>) -> (Vec<String>, Vec<String>) {
+    (
+        want.difference(got).cloned().collect(),
+        got.difference(want).cloned().collect(),
+    )
+}
+
+fn check(name: &str, sample: &Value, fails: &mut Vec<String>) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/contract/v1");
+    let file = dir.join(format!("{name}.keys"));
+    let want: BTreeSet<String> = std::fs::read_to_string(&file)
+        .unwrap_or_default()
+        .lines()
+        .map(String::from)
+        .collect();
+    let got = keys(sample);
+    let (gone, new) = compare(&want, &got);
+    if std::env::var_os("BLESS").is_some() && !new.is_empty() {
+        let all: BTreeSet<_> = want.union(&got).cloned().collect();
+        std::fs::write(&file, all.into_iter().map(|l| l + "\n").collect::<String>()).unwrap();
+        std::fs::write(
+            dir.join(format!("{name}.json")),
+            serde_json::to_string_pretty(sample).unwrap() + "\n",
+        )
+        .unwrap();
+    } else {
+        fails.extend(new.iter().map(|l| format!("{name}: new `{l}` (BLESS=1 adds it)")));
+    }
+    fails.extend(
+        gone.iter()
+            .map(|l| format!("{name}: `{l}` removed or retyped: that takes /api/v2")),
+    );
+}
+
+#[test]
+fn the_rows_routes_keep_contract_v1() {
+    let c = board("contract-v1");
+    let r = Fake::default();
+    let s = Server::new(&c, &r, Some("127.0.0.1:7777".into()));
+    assert_eq!(get(&s, "/api/v1/rows?since=0", "").0, "401");
+    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    let (code, all) = get(&s, "/api/v1/rows?since=0", &ck);
+    assert_eq!(code, "200", "{all}");
+    let (_, open) = get(&s, "/api/v1/rows?open=1", &ck);
+    let (_, t1) = get(&s, "/api/v1/thread/t1/rows?n=50", &ck);
+    let mut fails = vec![];
+    check("rows", &all, &mut fails);
+    check("rows-open", &open, &mut fails);
+    check("thread-rows", &t1, &mut fails);
+    let mut kinds = std::collections::BTreeMap::<String, Vec<Value>>::new();
+    for row in all["rows"].as_array().unwrap() {
+        kinds
+            .entry(row["kind"].as_str().unwrap().into())
+            .or_default()
+            .push(row.clone());
+    }
+    for (kind, rows) in kinds {
+        check(&format!("row-{kind}"), &json!(rows), &mut fails);
+    }
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
+}
+
+#[test]
+fn a_row_goes_to_the_thread_that_queued_its_issue_else_the_repos_desk() {
+    let c = board("contract-home");
+    let r = Fake::default();
+    let s = Server::new(&c, &r, Some("127.0.0.1:7777".into()));
+    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    let (_, all) = get(&s, "/api/v1/rows?since=0", &ck);
+    let rows = all["rows"].as_array().unwrap();
+    let to = |key: &str| rows.iter().find(|r| r["key"] == key).unwrap()["to"].clone();
+    assert_eq!(to("ask-sendmeter-q1"), json!({"k": "thread", "id": "t1"}));
+    assert_eq!(to("ask-sendmeter-q2"), json!({"k": "desk", "repo": "sendmeter"}));
+    assert_eq!(to("merged-14"), json!({"k": "thread", "id": "t1"}));
+    assert_eq!(to("alert-16"), json!({"k": "desk", "repo": "sendmeter"}));
+    assert_eq!(to("alert-17"), json!({"k": "owner"}));
+    assert_eq!(to("epic-sendmeter-50"), json!({"k": "thread", "id": "t1"}));
+    let settled = rows.iter().rfind(|r| r["key"] == "ask-sendmeter-q1").unwrap();
+    assert_eq!(
+        (settled["kind"].clone(), settled["open"].clone()),
+        (json!("decision"), json!(false))
+    );
+    let (_, open) = get(&s, "/api/v1/rows?open=1", &ck);
+    let open: Vec<&str> = open["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        open,
+        [
+            "ask-sendmeter-q2",
+            "config-c1",
+            "secret-t1-API_KEY",
+            "rollout-sendmeter-12"
+        ]
+    );
+}
+
+#[test]
+fn the_contract_test_fails_on_a_removed_or_retyped_key_and_not_on_an_added_one() {
+    let want = keys(&json!({"rows": [{"seq": 1, "to": {"k": "desk", "repo": "a"}}]}));
+    let retyped = keys(&json!({"rows": [{"seq": "1", "to": {"k": "desk", "repo": "a"}}]}));
+    let removed = keys(&json!({"rows": [{"to": {"k": "desk", "repo": "a"}}]}));
+    let added = keys(&json!({"rows": [{"seq": 1, "new": true, "to": {"k": "desk", "repo": "a"}}]}));
+    assert_eq!(compare(&want, &retyped).0, ["rows[].seq: number"]);
+    assert_eq!(compare(&want, &removed).0, ["rows[].seq: number"]);
+    assert_eq!(
+        compare(&want, &added),
+        (vec![], vec!["rows[].new: boolean".to_string()])
+    );
+}
+
+#[test]
+fn the_stream_resumes_after_last_event_id() {
+    let c: &'static drover::Ctx = Box::leak(Box::new(board("contract-stream")));
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let r: &'static Fake = Box::leak(Box::default());
+    std::thread::spawn(move || drover_serve::serve_on(c, r, l, false));
+    let mut s = std::net::TcpStream::connect(addr).unwrap();
+    s.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+    let ck = pair(
+        &Server::new(c, r, Some("127.0.0.1:7777".into())),
+        c,
+        "Mozilla/5.0 (iPhone)",
+        T,
+    );
+    let req = format!("GET /api/v1/rows/stream HTTP/1.1\r\nHost: {addr}\r\n{ck}Last-Event-ID: 15\r\n\r\n");
+    s.write_all(req.as_bytes()).unwrap();
+    let mut got = String::new();
+    let mut buf = [0; 4096];
+    while !got.contains("id: 17\n") {
+        let n = s.read(&mut buf).unwrap();
+        assert!(n > 0, "{got}");
+        got += &String::from_utf8_lossy(&buf[..n]);
+    }
+    let ids: Vec<&str> = got.lines().filter_map(|l| l.strip_prefix("id: ")).collect();
+    assert_eq!(ids[..2], ["16", "17"], "{got}");
+    let data = got.lines().find_map(|l| l.strip_prefix("data: ")).unwrap();
+    let row: Value = serde_json::from_str(data).unwrap();
+    assert_eq!((row["seq"].clone(), row["kind"].clone()), (json!(16), json!("alert")));
+}
+
+#[test]
+fn hook_rules_list_the_orchestrators_rules_with_the_fleets_deny_commands_read_only() {
+    let c = board("contract-hook-rules");
+    let r = Fake::default();
+    let s = Server::new(&c, &r, Some("127.0.0.1:7777".into()));
+    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    let path = "/api/v1/hook-rules";
+    let q = format!("{path}?profile=orchestrator&fleet=sendmeter");
+    assert_eq!(get(&s, &q, "").0, "401");
+    let (code, v) = get(&s, &q, &ck);
+    assert_eq!(code, "200", "{v}");
+    assert_eq!(
+        (v["profile"].clone(), v["fleet"].clone()),
+        (json!("orchestrator"), json!("sendmeter"))
+    );
+    let rules = v["rules"].as_array().unwrap();
+    let by = |id: &str| rules.iter().find(|r| r["id"] == id).cloned();
+    let kill = by("NO_BROAD_KILL").unwrap();
+    assert!(kill["blocks"].as_str().unwrap().contains("`pkill`"), "{kill}");
+    assert!(!kill["reason"].as_str().unwrap().is_empty(), "{kill}");
+    assert!(
+        by("CARD_FORBIDDEN").is_some() && by("ORCHESTRATOR_ONLY").is_none(),
+        "{v}"
+    );
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    let deny = cfg.fleet["sendmeter"].deny(&cfg.limits);
+    let first = deny.first().unwrap().cmd().to_string();
+    assert!(
+        rules
+            .iter()
+            .any(|r| r["blocks"].as_str().unwrap().contains(&format!("`{first}`"))),
+        "{first}: {v}"
+    );
+    let mcp = by("MCP_FORBIDDEN").unwrap();
+    assert!(mcp["blocks"].as_str().unwrap().contains("`*prod*`"), "{mcp}");
+    let gate = by("NO_FULL_GATE").unwrap();
+    let blocks = gate["blocks"].as_str().unwrap();
+    assert!(
+        blocks.contains("gatekeeper") && blocks.contains("`cargo test`"),
+        "{gate}"
+    );
+    assert!(gate["reason"].as_str().unwrap().contains("targeted tests"), "{gate}");
+    let post = format!("POST {path} HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n{ck}Content-Length: 0\r\n\r\n");
+    let res = String::from_utf8_lossy(&s.respond(&post, T)).into_owned();
+    assert!(!res.starts_with("HTTP/1.1 200"), "{res}");
+    let mut fails = vec![];
+    check("hook-rules", &v, &mut fails);
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
+}
+
+#[test]
+fn the_page_servers_routes_keep_contract_v1() {
+    let c = board("contract-edge");
+    let r = Fake::default();
+    let s = Server::new(&c, &r, Some("127.0.0.1:7777".into()));
+    let post = |path: &str, auth: &str| {
+        let r = format!("POST {path} HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n{auth}Content-Length: 0\r\n\r\n");
+        let res = String::from_utf8_lossy(&s.respond(&r, T)).into_owned();
+        serde_json::from_str::<Value>(res.split_once("\r\n\r\n").unwrap().1).unwrap()
+    };
+    let request = post("/api/v1/pair/request", "User-Agent: Mozilla/5.0 (iPhone)\r\n");
+    let device = format!("Cookie: hd={}\r\n", request["token"].as_str().unwrap());
+    let unclaimed = post("/api/v1/pair/claim", &device);
+    assert_eq!(unclaimed["paired"], false, "{unclaimed}");
+    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    let claim = post("/api/v1/pair/claim", &ck);
+    assert_eq!(claim["paired"], true, "{claim}");
+    let (_, hello) = get(&s, "/api/v1/hello", "");
+    let (_, layout) = get(&s, "/api/v1/layout", "");
+    let (_, dev) = get(&s, "/api/v1/device", &ck);
+    assert_eq!(dev["paired"], true, "{dev}");
+    let mut fails = vec![];
+    check("hello", &hello, &mut fails);
+    check("layout", &layout, &mut fails);
+    check("device", &dev, &mut fails);
+    check("pair-request", &request, &mut fails);
+    check("pair-claim", &claim, &mut fails);
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
+}

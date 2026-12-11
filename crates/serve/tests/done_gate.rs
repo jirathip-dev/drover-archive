@@ -1,0 +1,701 @@
+use crate::common;
+use common::*;
+use drover::events::{append, read, Event};
+use drover::runner::{Out, Runner};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+struct Git<'a> {
+    fake: &'a Fake,
+}
+
+impl<'a> Git<'a> {
+    fn new(fake: &'a Fake) -> Self {
+        Git { fake }
+    }
+}
+
+impl Runner for Git<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
+        self.run_in(prog, args, "")
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
+        if prog != "git" {
+            return self.fake.run_in(prog, args, input);
+        }
+        self.fake.calls.borrow_mut().push(format!("git {}", args.join(" ")));
+        piped(Command::new("git").args(args), input)
+    }
+    fn sleep(&self, secs: u64) {
+        self.fake.sleep(secs);
+    }
+}
+
+const SPEC: &str = "Meter the sends. The meter counts every send once, retries included.";
+
+struct Repo {
+    dir: PathBuf,
+    origin: PathBuf,
+    local: PathBuf,
+    wt: PathBuf,
+    head: String,
+}
+
+fn repo(name: &str) -> Repo {
+    let dir = tmpdir(name);
+    let (origin, seed) = (dir.join("origin.git"), dir.join("seed"));
+    g(&dir, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    g(&dir, &["init", "-q", seed.to_str().unwrap()]);
+    std::fs::write(seed.join("a.rs"), "one\ntwo\nthree\n").unwrap();
+    g(&seed, &["add", "."]);
+    g(&seed, &["commit", "-qm", "base"]);
+    g(&seed, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    g(&seed, &["push", "-q", "origin", "staging"]);
+    g(&seed, &["checkout", "-qb", "issue-12"]);
+    std::fs::write(seed.join("a.rs"), "one\nTWO\nthree\n").unwrap();
+    g(&seed, &["commit", "-qam", "meter: count sends"]);
+    g(&seed, &["push", "-q", "origin", "issue-12"]);
+    let head = g(&seed, &["rev-parse", "HEAD"]);
+    let (local, wt) = (dir.join("local"), dir.join("wt"));
+    g(
+        &dir,
+        &["clone", "-q", origin.to_str().unwrap(), local.to_str().unwrap()],
+    );
+    g(
+        &dir,
+        &[
+            "clone",
+            "-q",
+            "-b",
+            "issue-12",
+            origin.to_str().unwrap(),
+            wt.to_str().unwrap(),
+        ],
+    );
+    Repo {
+        dir,
+        origin,
+        local,
+        wt,
+        head,
+    }
+}
+
+fn lane(repo: &Repo) -> (drover::Ctx, FakeShed) {
+    set_env("DROVER_LANE", "sendmeter:12:impl");
+    let c = ctx(
+        &repo.dir,
+        &CONFIG.replace("/tmp/does-not-matter/sendmeter", repo.local.to_str().unwrap()),
+    );
+    let ev = |ts, kind: &str, d: Value| append(&c.state, &Event::new(ts, "sendmeter", Some(12), kind, d)).unwrap();
+    ev(
+        10,
+        "spawn",
+        json!({"role": "impl", "agent": "sendmeter-impl-12", "pane": "sendmeter-impl-12", "worktree": repo.wt, "branch": "issue-12"}),
+    );
+    ev(
+        11,
+        "needs-decision",
+        json!({"id": "q5", "question": "Count retries?", "kind": "owner", "agent": "sendmeter-impl-12"}),
+    );
+    ev(
+        12,
+        "decision",
+        json!({"id": "q5", "choice": "yes, each once", "by": "owner", "via": "web"}),
+    );
+    let sh = FakeShed::new();
+    sh.attach(&c);
+    (c, sh)
+}
+
+fn body(head: &str) -> String {
+    format!("Closes #12\n\n## For humans\n\nx\n\n## Evidence (head {head})")
+}
+
+fn fake(head: &str) -> Fake {
+    fake_body(head, &body(head))
+}
+
+fn fake_body(head: &str, body: &str) -> Fake {
+    let pr = json!({"number": 100, "state": "OPEN", "headRefOid": head, "body": body});
+    Fake::default().reply("gh pr view issue-12", &pr.to_string()).reply(
+        "gh issue view 12",
+        &json!({"title": "Meter sends", "body": SPEC}).to_string(),
+    )
+}
+
+fn kinds(c: &drover::Ctx, kind: &str) -> Vec<Event> {
+    read(&c.state)
+        .unwrap()
+        .to_vec()
+        .into_iter()
+        .filter(|e| e.kind == kind)
+        .collect()
+}
+
+#[test]
+fn why_reads_a_merged_line_back_with_its_issue_and_asks_and_no_note() {
+    let repo = repo("why-cmd");
+    let (c, _sh) = lane(&repo);
+    let seed = repo.dir.join("seed");
+    let head = repo.head.clone();
+    g(&seed, &["checkout", "-q", "staging"]);
+    g(
+        &seed,
+        &["merge", "-q", "--no-ff", "-m", "Merge pull request #100", "issue-12"],
+    );
+    g(&seed, &["push", "-q", "origin", "staging"]);
+    let merge = g(&seed, &["rev-parse", "HEAD"]);
+    let d = json!({"pr": "100", "merge_sha": merge, "verdict_sha": head, "into": "staging"});
+    append(&c.state, &Event::new(50, "sendmeter", Some(12), "merged", d)).unwrap();
+    let old = json!({"sha": head, "round": 1, "owner": "an old note"});
+    append(&c.state, &Event::new(30, "sendmeter", Some(12), "why", old)).unwrap();
+    let look = repo.dir.join("look");
+    g(
+        &repo.dir,
+        &["clone", "-q", repo.origin.to_str().unwrap(), look.to_str().unwrap()],
+    );
+    let at = format!("{}:2", look.join("a.rs").display());
+    let r = fake(&head);
+    let (code, out) = run(&c, &Git::new(&r), &["why", &at]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("TWO") && out.contains("meter: count sends"), "{out}");
+    assert!(
+        out.contains("issue   #12 Meter sends") && out.contains("PR #100 · merged"),
+        "{out}"
+    );
+    assert!(!out.contains("note") && !out.contains("an old note"), "{out}");
+    assert!(
+        out.contains("q5 owner · Count retries?") && out.contains("→ owner (web): yes, each once"),
+        "{out}"
+    );
+    assert!(
+        !r.calls.borrow().iter().any(|c| c.contains("notes")),
+        "{:?}",
+        r.calls.borrow()
+    );
+    let (code, out) = run(&c, &Git::new(&r), &["why", &at, "--json"]);
+    assert_eq!(code, 0, "{out}");
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        (v["issue"]["number"].as_u64(), v["issue"]["merge_sha"].as_str()),
+        (Some(12), Some(merge.as_str()))
+    );
+    assert!(v.get("note").is_none(), "{v}");
+    assert_eq!(v["asks"][0]["answer"]["choice"], json!("yes, each once"));
+}
+
+fn refused(c: &drover::Ctx, r: &dyn Runner, code: &str) -> (String, Event) {
+    let (exit, out) = run(c, r, &["turn", "done"]);
+    assert_eq!(exit, 3, "{out}");
+    assert!(out.contains(&format!("REFUSED {code}: ")), "{out}");
+    assert!(
+        kinds(c, "turn-end").is_empty(),
+        "a refused done logs no turn-end: {out}"
+    );
+    (out, kinds(c, "done-refused").pop().unwrap())
+}
+
+#[test]
+fn a_pr_body_without_the_heads_evidence_is_refused_and_ends_no_turn() {
+    let repo = repo("done-pr-body");
+    let base = g(&repo.wt, &["rev-parse", "HEAD^1"]);
+    let stale = format!("## For humans\n\nx\n\n## Evidence (head {base})\n\ncargo test: exit 0");
+    let cases = [
+        (stale, "names no sha of head"),
+        (
+            "## For humans\n\nx\n\n## Evidence (head SHA_PLACEHOLDER)\n\nWEEK_PLACEHOLDER".into(),
+            "names no sha of head",
+        ),
+        (
+            format!("## What changed\n\nx\n\n## Evidence (head {})", repo.head),
+            "no `## For humans` section",
+        ),
+        (
+            format!(
+                "{}\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)",
+                body(&repo.head)
+            ),
+            "carries `🤖 Generated with [Claude Code]",
+        ),
+    ];
+    let (c, _sh) = lane(&repo);
+    for (b, why) in cases {
+        let r = fake_body(&repo.head, &b);
+        let (out, e) = refused(&c, &Git::new(&r), "PR_BODY");
+        assert!(out.contains(why), "{why}: {out}");
+        assert_eq!(
+            (e.str("code"), e.str("sha")),
+            (Some("PR_BODY"), Some(repo.head.as_str()))
+        );
+        assert!(e.str("why").unwrap().contains(why), "{why}");
+    }
+    let merged = "Merge remote-tracking branch 'origin/staging' into issue-12";
+    g(&repo.wt, &["commit", "-q", "--allow-empty", "-m", merged]);
+    let top = g(&repo.wt, &["rev-parse", "HEAD"]);
+    let (code, out) = run(&c, &Git::new(&fake_body(&top, &body(&repo.head))), &["turn", "done"]);
+    assert_eq!(code, 0, "a staging merge over the named head passes: {out}");
+    assert_eq!(kinds(&c, "turn-end").pop().unwrap().str("sha"), Some(top.as_str()));
+}
+
+#[test]
+fn pr_body_applies_the_done_rule_to_a_file_with_no_fleet_config() {
+    let repo = repo("pr-body-verb");
+    let file = repo.dir.join("body.md");
+    let verb = |b: &str, head: &str| {
+        std::fs::write(&file, b).unwrap();
+        let o = Command::new(crate::common::drover_bin())
+            .args(["pr-body", "--file", file.to_str().unwrap(), "--head", head])
+            .env("HOME", repo.dir.join("home"))
+            .env("FLEET_CONFIG", repo.dir.join("none.toml"))
+            .current_dir(&repo.wt)
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
+        (o.status.code().unwrap(), out)
+    };
+    assert_eq!(verb(&body(&repo.head), &repo.head), (0, String::new()));
+    let base = g(&repo.wt, &["rev-parse", "HEAD^1"]);
+    for (b, why) in [
+        (body(&base), "names no sha of head"),
+        (
+            format!("## Evidence (head {})", repo.head),
+            "no `## For humans` section",
+        ),
+        (
+            format!("{}\n\nGenerated with x", body(&repo.head)),
+            "carries `Generated with x`",
+        ),
+    ] {
+        let (code, out) = verb(&b, &repo.head);
+        assert_eq!(code, 1, "{why}: {out}");
+        assert!(out.contains("PR_BODY: ") && out.contains(why), "{why}: {out}");
+    }
+    let merged = "Merge remote-tracking branch 'origin/staging' into issue-12";
+    g(&repo.wt, &["commit", "-q", "--allow-empty", "-m", merged]);
+    let top = g(&repo.wt, &["rev-parse", "HEAD"]);
+    assert_eq!(verb(&body(&repo.head), &top).0, 0);
+    assert_eq!(verb(&body(&repo.head), "nothex").0, 1);
+}
+
+#[test]
+fn an_unpushed_commit_is_refused_push_first() {
+    let repo = repo("done-unpushed");
+    let (c, _sh) = lane(&repo);
+    g(&repo.wt, &["commit", "-q", "--allow-empty", "-m", "local only"]);
+    let r = fake(&repo.head);
+    let (out, e) = refused(&c, &Git::new(&r), "DONE_CHECK");
+    assert!(out.contains("push first"), "{out}");
+    assert_eq!(e.str("sha"), Some(repo.head.as_str()));
+}
+
+fn lane_commit(repo: &Repo, files: &[(&str, Option<&str>)], msg: &str) -> String {
+    for (path, text) in files {
+        match text {
+            Some(t) => {
+                let p = repo.wt.join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, t).unwrap();
+                g(&repo.wt, &["add", "-A"]);
+            }
+            None => drop(g(&repo.wt, &["rm", "-q", "--cached", path])),
+        }
+    }
+    g(&repo.wt, &["commit", "-qm", msg]);
+    g(&repo.wt, &["push", "-q", "origin", "issue-12"]);
+    g(&repo.wt, &["rev-parse", "HEAD"])
+}
+
+#[test]
+fn a_committed_lane_file_at_any_depth_is_refused_naming_it_and_its_commit_until_it_is_removed() {
+    let repo = repo("done-lane-file");
+    let (c, _sh) = lane(&repo);
+    let secret = "{\"mcpServers\": {\"db\": {\"env\": {\"TOKEN\": \"sk-live-1\"}}}}";
+    let added = lane_commit(
+        &repo,
+        &[("app/.mcp.lane.json", Some(secret)), ("a.rs", Some("one\nTWO\n3\n"))],
+        "meter: count sends again",
+    );
+    let (out, e) = refused(&c, &Git::new(&fake(&added)), "DONE_CHECK");
+    let named = format!("`app/.mcp.lane.json` (commit {added:.7})");
+    assert!(out.contains(&named), "{out}");
+    assert!(
+        out.contains("`git rm --cached app/.mcp.lane.json`, commit, push"),
+        "{out}"
+    );
+    assert!(!out.contains("sk-live-1"), "never the file's content: {out}");
+    assert_eq!(
+        (e.str("code"), e.str("sha")),
+        (Some("DONE_CHECK"), Some(added.as_str()))
+    );
+    assert!(e.str("why").unwrap().contains(&named));
+
+    let edited = lane_commit(&repo, &[("app/.mcp.lane.json", Some("{}"))], "tweak");
+    let (out, _) = refused(&c, &Git::new(&fake(&edited)), "DONE_CHECK");
+    assert!(
+        out.contains(&format!("`app/.mcp.lane.json` (commit {edited:.7})")),
+        "{out}"
+    );
+
+    let fixed = lane_commit(&repo, &[("app/.mcp.lane.json", None)], "drop the lane file");
+    assert!(repo.wt.join("app/.mcp.lane.json").exists(), "the lane's own copy stays");
+    let (code, out) = run(&c, &Git::new(&fake(&fixed)), &["turn", "done"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(kinds(&c, "turn-end").pop().unwrap().str("sha"), Some(fixed.as_str()));
+}
+
+#[test]
+fn deleting_a_lane_file_already_in_integration_is_no_violation() {
+    let repo = repo("done-lane-file-deleted");
+    let other = repo.dir.join("other");
+    g(
+        &repo.dir,
+        &["clone", "-q", repo.origin.to_str().unwrap(), other.to_str().unwrap()],
+    );
+    std::fs::create_dir_all(other.join("old")).unwrap();
+    std::fs::write(other.join("old/.brief.md"), "an old brief\n").unwrap();
+    g(&other, &["add", "-A"]);
+    g(&other, &["commit", "-qm", "an old leak"]);
+    g(&other, &["push", "-q", "origin", "staging"]);
+    g(&repo.wt, &["fetch", "-q", "origin"]);
+    g(&repo.wt, &["merge", "-q", "--no-edit", "origin/staging"]);
+    g(&repo.wt, &["rm", "-q", "old/.brief.md"]);
+    g(&repo.wt, &["commit", "-qm", "drop the old brief"]);
+    g(&repo.wt, &["push", "-q", "origin", "issue-12"]);
+    let head = g(&repo.wt, &["rev-parse", "HEAD"]);
+    let (c, _sh) = lane(&repo);
+    let (code, out) = run(&c, &Git::new(&fake(&head)), &["turn", "done"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(kinds(&c, "done-refused").is_empty());
+}
+
+fn tool(bin: &Path, name: &str, code: i32, say: &str) {
+    let path = bin.join(name);
+    let log = bin.join("ran.log");
+    let script = format!(
+        "#!/bin/sh\necho \"{name} $* $(pwd -P)\" >> {}\necho '{say}'\nexit {code}\n",
+        log.display()
+    );
+    std::fs::write(&path, script).unwrap();
+    let mut p = std::fs::metadata(&path).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut p, 0o755);
+    std::fs::set_permissions(&path, p).unwrap();
+}
+
+fn checked(name: &str, (fmt, arch): (i32, i32)) -> (Repo, drover::Ctx, FakeShed, PathBuf) {
+    let (repo, c, sh, bin) = ui_lane(name, None);
+    std::fs::write(repo.wt.join("Cargo.toml"), "[package]\n").unwrap();
+    std::fs::create_dir_all(repo.wt.join(".drover")).unwrap();
+    std::fs::write(repo.wt.join(".drover/arch.toml"), "").unwrap();
+    tool(&bin, "cargo", fmt, "Diff in a.rs at line 2");
+    tool(&bin, "drover", arch, "a.rs:2: a comment");
+    (repo, c, sh, bin)
+}
+
+#[test]
+fn turn_done_at_a_pushed_head_returns_at_once_and_starts_no_check_in_the_worktree() {
+    let (repo, c, _sh, bin) = checked("done-clean", (1, 1));
+    let f = fake(&repo.head);
+    let r = ui(Git::new(&f), &bin, false);
+    let t0 = drover::clock::wall();
+    let (code, out) = run(&c, &r, &["turn", "done"]);
+    let took = drover::clock::wall().saturating_sub(t0);
+    assert!(took < 5, "took {took} s");
+    assert_eq!(
+        code, 0,
+        "a failing format or arch tool is CI's fast tier now, never a refusal: {out}"
+    );
+    assert!(!bin.join("ran.log").exists(), "no check ran in the worktree");
+    assert!(r.limits.lock().unwrap().is_empty(), "no shell ran");
+    let calls = f.calls.borrow().clone();
+    let wt = repo.wt.to_string_lossy().into_owned();
+    let reads = |c: &&String| {
+        c.starts_with("git ") || c.starts_with(concat!("g", "h pr view")) || c.starts_with(concat!("g", "h issue view"))
+    };
+    let other: Vec<&String> = calls.iter().filter(|c| !reads(c)).collect();
+    assert!(
+        other.iter().all(|c| !c.contains(&wt)),
+        "nothing but git reads in the worktree: {other:?}"
+    );
+    assert!(
+        other.iter().all(|c| c.contains(" kick sendmeter 12 ")),
+        "only drive's kick: {other:?}"
+    );
+    let t = kinds(&c, "turn-end").pop().unwrap();
+    assert_eq!((t.str("state"), t.str("sha")), (Some("done"), Some(repo.head.as_str())));
+    assert!(kinds(&c, "done-refused").is_empty());
+}
+
+struct Ui<'a> {
+    git: Git<'a>,
+    bin: PathBuf,
+    hang: bool,
+    limits: std::sync::Mutex<Vec<std::time::Duration>>,
+}
+
+impl Runner for Ui<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
+        self.git.run_in(prog, args, "")
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
+        self.git.run_in(prog, args, input)
+    }
+    fn run_for(&self, prog: &str, args: &[String], input: &str, limit: std::time::Duration) -> anyhow::Result<Out> {
+        if prog != "sh" {
+            return self.git.run_in(prog, args, input);
+        }
+        self.limits.lock().unwrap().push(limit);
+        if self.hang {
+            return Ok(Out {
+                code: 124,
+                stderr: format!("sh: no answer in {limit:?}"),
+                ..Out::default()
+            });
+        }
+        let path = format!("{}:{}", self.bin.display(), std::env::var("PATH").unwrap());
+        let o = Command::new(prog).args(args).env("PATH", path).output()?;
+        Ok(Out {
+            code: o.status.code().unwrap_or(1),
+            stdout: String::from_utf8_lossy(&o.stdout).into(),
+            stderr: String::from_utf8_lossy(&o.stderr).into(),
+        })
+    }
+}
+
+fn ui_lane(name: &str, check: Option<(i32, Value)>) -> (Repo, drover::Ctx, FakeShed, PathBuf) {
+    let repo = repo(name);
+    let (c, sh) = lane(&repo);
+    let cfg = std::fs::read_to_string(&c.config).unwrap();
+    let cfg = cfg.replace(
+        "integration = \"staging\"",
+        "integration = \"staging\"\nui_paths = [\"web/**\"]",
+    );
+    std::fs::write(&c.config, cfg).unwrap();
+    let bin = repo.dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    if let Some((code, outcome)) = check {
+        std::fs::create_dir_all(repo.wt.join(".blocks")).unwrap();
+        std::fs::write(
+            repo.wt.join(".blocks/guard.json"),
+            r#"{"screens": ["fixtures/screens"]}"#,
+        )
+        .unwrap();
+        just(&repo, code, &outcome);
+    }
+    (repo, c, sh, bin)
+}
+
+fn just(repo: &Repo, code: i32, outcome: &Value) {
+    let out = if outcome.is_null() {
+        String::new()
+    } else {
+        outcome.to_string()
+    };
+    let log = repo.dir.join("just.log");
+    let script = format!(
+        "#!/bin/sh\necho \"$* $INTEGRATION $(pwd -P)\" >> {}\nprintf '%s' '{out}' > \"$GUARD_OUT\"\nexit {code}\n",
+        log.display()
+    );
+    let path = repo.dir.join("bin/just");
+    std::fs::write(&path, script).unwrap();
+    let mut p = std::fs::metadata(&path).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut p, 0o755);
+    std::fs::set_permissions(&path, p).unwrap();
+}
+
+fn ui_fake(head: &str, touched: &str) -> Fake {
+    fake(head).reply("gh api repos/jirathip-dev/sendmeter/pulls/100/files", touched)
+}
+
+fn finding(rule: &str) -> Value {
+    json!({"rule": rule, "severity": "error", "file": "fixtures/screens/queue.one.json", "at": "screen#queue/list#rows",
+        "line": 4, "message": "the title is over 60 characters: 74 characters", "fix": "Shorten the title to 60 characters."})
+}
+
+fn outcome(new: &[Value], known: usize) -> Value {
+    json!({"guard": 1, "pass": new.is_empty(), "new": new, "warned": [], "known": vec![finding("lint/old"); known],
+        "ignored": [], "checked": ["fixtures/screens/queue.one.json"], "skipped": []})
+}
+
+fn ui<'a>(git: Git<'a>, bin: &Path, hang: bool) -> Ui<'a> {
+    Ui {
+        git,
+        bin: bin.to_path_buf(),
+        hang,
+        limits: std::sync::Mutex::new(vec![]),
+    }
+}
+
+#[test]
+fn a_clean_ui_check_ends_the_turn_with_its_result() {
+    let (repo, c, _sh, bin) = ui_lane("ui-clean", Some((0, outcome(&[], 0))));
+    let base_cfg = std::fs::read_to_string(&c.config).unwrap();
+    let expected = format!("guard staging {}", repo.wt.canonicalize().unwrap().display());
+    for (name, known) in [("ui-clean", 0), ("ui-baseline", 3)] {
+        let sub = repo.dir.join(name);
+        let run_c = ctx(&sub, &base_cfg);
+        let sh = FakeShed::new();
+        sh.attach(&run_c);
+        let ev =
+            |ts, kind: &str, d: Value| append(&run_c.state, &Event::new(ts, "sendmeter", Some(12), kind, d)).unwrap();
+        ev(
+            10,
+            "spawn",
+            json!({"role": "impl", "agent": "sendmeter-impl-12", "pane": "sendmeter-impl-12", "worktree": repo.wt, "branch": "issue-12"}),
+        );
+        std::fs::remove_file(repo.dir.join("just.log")).ok();
+        just(&repo, 0, &outcome(&[], known));
+        let f = ui_fake(&repo.head, "web/board.html\n");
+        let r = ui(Git::new(&f), &bin, false);
+        let (code, out) = run(&run_c, &r, &["turn", "done"]);
+        assert_eq!(code, 0, "{out}");
+        let ran = std::fs::read_to_string(repo.dir.join("just.log")).unwrap();
+        assert_eq!(ran.trim(), expected);
+        assert_eq!(*r.limits.lock().unwrap(), [std::time::Duration::from_secs(180)]);
+        let t = kinds(&run_c, "turn-end").pop().unwrap();
+        assert_eq!(t.val("ui_check")["result"], "clean", "{name}");
+        assert_eq!(t.val("ui_check")["known"], known, "{name}");
+        assert_eq!(kinds(&run_c, "ui-check").len(), 1);
+    }
+}
+
+#[test]
+fn a_new_finding_refuses_the_turn_once_then_review_takes_it() {
+    let (repo, c, _sh, bin) = ui_lane("ui-new", Some((1, outcome(&[finding("lint/title-length")], 2))));
+    let f = ui_fake(&repo.head, "fixtures/screens/queue.one.json\n");
+    let (code, out) = run(&c, &ui(Git::new(&f), &bin, false), &["turn", "done"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("REFUSED UI_CHECK: 1 new finding(s)"), "{out}");
+    let line = "lint/title-length fixtures/screens/queue.one.json:4 screen#queue/list#rows: the title is over 60 characters: 74 characters\n  fix: Shorten the title to 60 characters.";
+    assert!(out.contains(line), "{out}");
+    assert!(kinds(&c, "turn-end").is_empty(), "a refused turn logs no turn-end");
+    let run1 = kinds(&c, "ui-check").pop().unwrap();
+    assert_eq!((run1.val("new"), run1.val("refused")), (&json!(1), &json!(true)));
+    assert!(run1.val("secs").is_u64());
+
+    let (code, out) = run(&c, &ui(Git::new(&f), &bin, false), &["turn", "done"]);
+    assert_eq!(code, 0, "the same findings again go to review: {out}");
+    let t = kinds(&c, "turn-end").pop().unwrap();
+    assert_eq!(t.val("ui_check")["result"], "new");
+    let ev = read(&c.state).unwrap().to_vec();
+    let brief = drover::guard::brief(&ev, ("sendmeter", 12)).unwrap();
+    assert!(brief.contains(line), "rev's brief carries them: {brief}");
+}
+
+#[test]
+fn a_different_finding_after_a_refusal_is_refused_again() {
+    let (repo, c, _sh, bin) = ui_lane("ui-other", Some((1, outcome(&[finding("lint/title-length")], 0))));
+    let f = ui_fake(&repo.head, "web/board.html\n");
+    assert_eq!(run(&c, &ui(Git::new(&f), &bin, false), &["turn", "done"]).0, 3);
+    just(&repo, 1, &outcome(&[finding("lint/raw-ui")], 0));
+    let (code, out) = run(&c, &ui(Git::new(&f), &bin, false), &["turn", "done"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("lint/raw-ui"), "{out}");
+    assert!(kinds(&c, "turn-end").is_empty());
+}
+
+#[test]
+fn a_timed_out_or_broken_check_never_blocks_the_turn() {
+    for (name, hang, code, result) in [("ui-timeout", true, 0, "timeout"), ("ui-broken", false, 2, "broken")] {
+        let (repo, c, _sh, bin) = ui_lane(name, Some((code, Value::Null)));
+        let f = ui_fake(&repo.head, "web/board.html\n");
+        let (code, out) = run(&c, &ui(Git::new(&f), &bin, hang), &["turn", "done"]);
+        assert_eq!(code, 0, "{name}: {out}");
+        let t = kinds(&c, "turn-end").pop().unwrap();
+        assert_eq!(t.val("ui_check")["result"], result, "{name}");
+        assert_eq!(kinds(&c, "ui-check").pop().unwrap().val("result"), result);
+    }
+}
+
+#[test]
+fn no_check_runs_off_ui_paths_or_without_the_setup() {
+    for (name, setup, touched) in [
+        ("ui-off-path", true, "a.rs\n"),
+        ("ui-no-setup", false, "web/board.html\n"),
+    ] {
+        let check = setup.then(|| (1, outcome(&[finding("lint/title-length")], 0)));
+        let (repo, c, _sh, bin) = ui_lane(name, check);
+        let f = ui_fake(&repo.head, touched);
+        let r = ui(Git::new(&f), &bin, false);
+        let (code, out) = run(&c, &r, &["turn", "done"]);
+        assert_eq!(code, 0, "{name}: {out}");
+        assert!(r.limits.lock().unwrap().is_empty(), "{name}: the check never ran");
+        assert!(!repo.dir.join("just.log").exists(), "{name}");
+        assert!(kinds(&c, "turn-end").pop().unwrap().data.get("ui_check").is_none());
+    }
+}
+
+#[test]
+fn a_lesson_lane_with_an_open_pr_passes_the_done_gate_and_logs_its_head() {
+    let (repo, c, _sh, bin) = checked("done-lesson-pr", (0, 0));
+    drover::sim::env(vec![("DROVER_LANE".into(), "sendmeter:12:lesson".into())]);
+    let d = json!({"role": "lesson", "agent": "sendmeter-lesson-12", "worktree": repo.wt, "branch": "issue-12"});
+    append(&c.state, &Event::new(14, "sendmeter", Some(12), "spawn", d)).unwrap();
+    let f = fake(&repo.head);
+    let (code, out) = run(&c, &ui(Git::new(&f), &bin, false), &["turn", "done"]);
+    assert!(code == 0 && !bin.join("ran.log").exists(), "{out}");
+    assert_eq!(kinds(&c, "turn-end")[0].str("sha"), Some(&*repo.head));
+}
+
+const AC_SPEC: &str = "## Spec (current)\n\nMeter the sends.\n\n## Acceptance criteria\n\
+- [ ] The meter counts each retry once.\n- [ ] A send over 1 MB is refused.\n\n## Amendments\n\
+- **Amendment (2026-12-01)**: A zero-byte send counts too.\n\n\
+<details><summary>Earlier text, folded by amend 2026-12-01</summary>\n\n## AC\n- [ ] Retries count twice.\n\n</details>\n";
+
+fn ac_fake(head: &str, body: &str, spec: &str) -> Fake {
+    let pr = json!({"number": 100, "state": "OPEN", "headRefOid": head, "body": body});
+    Fake::default().reply("gh pr view issue-12", &pr.to_string()).reply(
+        "gh issue view 12",
+        &json!({"title": "Meter sends", "body": spec}).to_string(),
+    )
+}
+
+#[test]
+fn turn_done_needs_an_ac_check_naming_every_ac_line_with_its_evidence() {
+    let at = repo("done-ac-check");
+    let (c, _sh) = lane(&at);
+    let head = &at.head;
+    let retry = "- \"The meter counts each retry once.\": `crates/meter/src/send.rs:41`";
+    let big = "- \"A send over 1 MB is refused.\": not met: the limit is in #13";
+    let zero = "- \"A zero-byte send counts too.\": meter::tests::zero_byte_counts";
+    let with = |lines: &[&str]| {
+        format!(
+            "{}\n\n## AC check\n\n{}\n\n## Decisions\n\nx",
+            body(head),
+            lines.join("\n")
+        )
+    };
+    for (b, why) in [
+        (body(head), "no `## AC check` section"),
+        (
+            with(&[retry, zero]),
+            "does not quote AC line `A send over 1 MB is refused.`",
+        ),
+        (
+            with(&[retry, "- \"A send over 1 MB is refused.\": done", zero]),
+            "line for `A send over 1 MB is refused.` names no",
+        ),
+        (with(&[retry, big]), "A zero-byte send counts too."),
+    ] {
+        let (out, e) = refused(&c, &Git::new(&ac_fake(head, &b, AC_SPEC)), "PR_BODY");
+        assert!(out.contains(why), "{why}: {out}");
+        assert!(e.str("why").unwrap().contains(why), "{why}");
+    }
+    let (code, out) = run(
+        &c,
+        &Git::new(&ac_fake(head, &with(&[retry, big, zero]), AC_SPEC)),
+        &["turn", "done"],
+    );
+    assert_eq!(code, 0, "every AC line quoted, `not met:` included: {out}");
+    assert_eq!(kinds(&c, "turn-end").pop().unwrap().str("sha"), Some(head.as_str()));
+
+    let plain = repo("done-ac-none");
+    let (c, _sh) = lane(&plain);
+    let (code, out) = run(
+        &c,
+        &Git::new(&ac_fake(&plain.head, &body(&plain.head), SPEC)),
+        &["turn", "done"],
+    );
+    assert_eq!(code, 0, "an issue with no AC section needs no `## AC check`: {out}");
+}

@@ -1,7 +1,7 @@
 # #264: core (state, gates, commands) <- server (the phone page) <- service (#345) <- cli (the `drover` binary);
 # docs/architecture.md.
 [workspace]
-members = ["crates/sys", "crates/core", "crates/api", "crates/server", "crates/service", "crates/chat", "crates/cli", "tools/blocks"]
+members = ["crates/sys", "crates/core", "crates/api", "crates/server", "crates/serve", "crates/service", "crates/chat", "crates/cli", "tools/blocks"]
 resolver = "2"
 
 [workspace.package]
@@ -69,10 +69,12 @@ shed-client = "0.2.1"
 shed-skills = "0.2"
 # #1339: blocks' theme rules (Scheme, gate), #1342: its typed kinds and ops; from crates.io (#2527).
 blocks = "3.1.1"
+drover = { path = "crates/cli" }
 drover-sys = { path = "crates/sys" }
 drover-core = { path = "crates/core" }
 drover-api = { path = "crates/api" }
 drover-server = { path = "crates/server" }
+drover-serve = { path = "crates/serve" }
 drover-service = { path = "crates/service" }
 drover-chat = { path = "crates/chat" }
 

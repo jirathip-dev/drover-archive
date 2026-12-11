@@ -26,6 +26,12 @@ transcript, a setup screen, and the paired ops: answer, drive, override, extend,
 | `GET lane/<agent>` | the lane's transcript page (`?before=N` pages back) plus #749's `blocks`: an ACP lane's transcript from shed's events (`prompt`, `reply`, `tool`, `plan`, `approval`; `?before=<seq>&n=N` pages back), a PTY lane's one `screen` block (its `lines`) |
 | `POST <op>` | a form op (`pause`, `resume`, `mv`, `set`, `cond`, `bqueue`, `answer`, `drive`, `override`, `extend`, `park`, `unpark`, `host`, `reap`, …) with the HTML form's fields and `State.mtime`, as the form or a JSON object (#555: a list joins with `,`, `true` is `1`); answers `{ok, code, message}`. #977: a tap (`answer`, `drive`, `override`, `extend`, `park`, `unpark`, `card` `{id, act, sha}`, `config` `{id, act}`) is a job: 202 `ACCEPTED` with its `job` id at once, run after the jobs before it on its issue (#896), never refused for another job or a running drive; the same button tapped again while its job runs or within 15 min of the first tap returns that job (a card or config by its id alone) (a refused one may be tapped again); each logs `job` events |
 | `GET job/<id>` | #977 (paired): a tap's `Job` (`id`, `op`, `fleet`, `issue`, `ts`): `state` `running`, `waiting` (`HOST_WAIT`: its issue's start waits for host; re-checked every `serve_host_secs`), `done`, `refused` (`code`) or `error`, and `message` (its toast) |
+| `GET hello` | #1645 S2, the page's server's own: `sha`, `version`, `config` (fleet.toml's mtime), `read_only` and `serve`'s facts (`allowed_hosts`, `device_hosts`, `theme`, `approve_hint`, `heartbeat_secs`); answered from memory |
+| `GET layout` | #1645 S2: the places the page shows (the manifest's plus the page's own) |
+| `GET device` | #1645 S2: the request's `Drover-Device` (the sha256 of its `hd` cookie, set by the page's server): `paired`, `label`, `others` (any device paired); 503 `board busy` when the database is |
+| `POST pair/request` | #1645 S2: a pairing request for the asking browser: `token` (the cookie's value; only its hash is kept), `code`, `hint` and `max_age`; 429 past 4 open requests (2 an address) |
+| `POST pair/claim` | #1645 S2: `paired` turns true once the owner approves the code on the host; then `label` and the cookie's `max_age` |
+| `GET push/key`, `POST push/subscribe` | #1645 S2: the push key for a paired device, and the subscribe the page posts to `/push/subscribe`; leaving with #1571's D4 |
 | `GET herd` | #555: the Herd scene's data |
 | `GET load` | #2516: `Load`: `at` (serve's last host read, 0 before it), `answer` (`code` `disk`, `busy`, `slots`, `held` or `none`, its `line` and `tone`: first match wins in that order), `hosts` (per host: `cpu_idle`, `mem_free_gb`, `disk_free_gb` against admission's floors `cpu_floor`, `mem_floor_gb` and `disk_floor_gb`, `heavy_used`/`heavy_max`, `busy` (admission's reason), the slot `holders` and `waiters` (`holder`, `kind` `ci-gate`/`done-check`/`lane-build`, `cmd`, `since`, `place`, `agent`, `late` past `gate_check_max_minutes`), `cpu` by owner (`drover`, `lanes · <fleet>`, `ci`, `other` with its `procs` by name) and `history`, the last hour of shed's `machine.stats` (`at`, `load`, `cpu_busy`, `mem_free_gb`, `disk_free_gb`)), `held` (each held start: `fleet`, `issue`, `code`, `why` as `drover waiting` prints it, `since`) and `can_start`. Read from serve's host sampler and the log; no process is read on the request |
 | `GET roles?fleet=F` | #555: the fleet's [config] sheet (`config`: its roles with the model/effort pickers, the orchestrator) and `chat`, `[chat]`'s new-thread defaults with the harnesses it may name |
@@ -52,9 +58,9 @@ never caches `api/`. A breaking change is `/api/v2/`.
 
 The types are defined once, in `crates/api/src/api.rs` beside the board's (#375): `just types` writes them to
 `assets/types/api.d.ts`, which `web/` imports, and CI fails when that file is stale. The handlers are in
-`crates/api/src/serve/v1.rs`. Each endpoint's JSON is golden-tested in `crates/cli/tests/api_v1.rs`. #555: the contract with
-drover's screens and its other clients is `crates/cli/tests/api_v1_contract.rs`: a fixture per route in
-`crates/cli/tests/golden/api_v1/` (the route, its Rust type, the type's schema generated from its default, and a recorded
+`crates/api/src/serve/v1.rs`. Each endpoint's JSON is golden-tested in `crates/serve/tests/api_v1.rs`. #555: the contract with
+drover's screens and its other clients is `crates/serve/tests/api_v1_contract.rs`: a fixture per route in
+`crates/serve/tests/golden/api_v1/` (the route, its Rust type, the type's schema generated from its default, and a recorded
 response). A response whose shape (keys, each value's JSON type) or a type whose schema
 changes fails CI until the fixtures are updated in the same PR (`BLESS=1 cargo test --test serve_web api_v1_contract::`).
 
@@ -74,7 +80,7 @@ none), carries `runtime` (`shed` or `shed-acp`, from the lane's spawn: a config 
 `host` (its `[hosts]` name, the main host's for a local lane, `local` with no `[hosts]`; `herd`'s stays null without
 one) and `where`, the one label every surface shows: the host while 2 or more hosts are enabled (`air`, or
 empty: no chip). The Lanes screen's rows show it; `status`'s HOST column, a `board` row's
-`on …` line and `waiting`'s age show the same string. Each shape is in `crates/cli/tests/golden/api_v1/where.json`.
+`on …` line and `waiting`'s age show the same string. Each shape is in `crates/serve/tests/golden/api_v1/where.json`.
 
 The rule: a screen that needs data drover doesn't send gets the `/api/v1` field here first, with its fixture in
-`crates/cli/tests/api_v1_contract.rs`, then the consumer reads it. Consumers never derive engine state themselves.
+`crates/serve/tests/api_v1_contract.rs`, then the consumer reads it. Consumers never derive engine state themselves.

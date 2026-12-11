@@ -1,0 +1,13 @@
+{
+  "config": "1797008045378906592",
+  "read_only": false,
+  "serve": {
+    "allowed_hosts": [],
+    "approve_hint": "",
+    "device_hosts": [],
+    "heartbeat_secs": 5,
+    "theme": "farm"
+  },
+  "sha": "a6260de9070a963c8ea56e544b866ce795c53ae3",
+  "version": "0.1.0 (a6260de9070a963c8ea56e544b866ce795c53ae3)"
+}

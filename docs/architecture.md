@@ -137,12 +137,14 @@ code. drover is one personal-only app of 4 parts; best fit of today's modules:
 ## Module map
 
 The main crates (#264, #1645): `crates/core` (every module below but `serve`), `crates/api` (`drover-api`: the views,
-screens and actions of `serve`, over core), `crates/server` (`drover-server`: the page's server, which reaches the API
-only through its `Engine` door and keeps a shrinking list of core modules in `core_uses.rs`) and `crates/cli` (the
-`drover` binary, the only crate linking both halves: its `serve` module is the launcher and the in-process door;
-and the integration tests). `cargo install --path crates/cli`.
-Core never depends on api, server or cli: `drover serve` reaches it through the `SERVE` hook `main.rs` sets. CI checks
-both rules: no api, server or cli crate in core's (nor server in api's, nor api in server's) dependency tree, and `std::process::Command` in core only in `runner`
+screens and actions of `serve`, over core), `crates/server` (`drover-server`: the page's server, which reaches drover
+only through its `Engine` door and links no drover crate: #1645 S2), `crates/serve` (#1755: the `drover-serve` binary,
+the only crate linking both halves: the launcher and the in-process door) and `crates/cli` (the `drover` binary, which
+links no page server and runs `drover-serve` for `drover serve`; and the integration tests).
+`cargo install --path crates/cli && cargo install --path crates/serve`.
+Core never depends on api, server or cli: `drover-serve` reaches it through the `SERVE` hook its `main.rs` sets. CI checks
+the rules: no api, server or cli crate in core's (nor server in api's, nor core or api in server's, nor the page server
+in `drover`'s) dependency tree, and `std::process::Command` in core only in `runner`
 (the `Runner` implementation), `events` (notifiers) and `webpush` (curl).
 The split is a pure move by what compiles today, so core still holds I/O modules (`drive`, `spawn`, `harness`,
 `devices`, `webpush`): their cycles (`gate` → `spawn`/`drive`/`check`, `config` → `harness`/`devices`,
@@ -180,7 +182,7 @@ Every JSON shape the page reads or posts has one definition, in Rust: `crates/ap
 API v1's reads (#269: the needs cards, Lanes, threads), the `send`, `menu`, `act` and `setup` bodies) and the core rows the
 board shows (`Event` for events and asks, `IssueState`, `Waiting`, `HostSeen`, `HostRow`, a row's landed `epic` and the queue's `epics`). `ts-rs`, behind the server's
 `ts` feature (never in the release build; CI checks `cargo tree -e normal`), turns them into `assets/types/api.d.ts`:
-`just types` writes it (`cargo test -p drover-server --features ts export_bindings`). The types follow serde's JSON:
+`just types` writes it (`cargo test -p drover-api --features ts export_bindings`). The types follow serde's JSON:
 u64 is `number`, `Option<T>` is `field?: T | null`, `rename` and `flatten` as serde does them. CI regenerates the file
 and fails on any diff, then `serde_json_fits_the_types` type-checks the demo export's real payloads and each type's
 default with `tsc --noEmit --strict`, and local/ts-types (`.gatekeeper/gates/ts-types.toml`) fails a hand-written copy of a generated type in the board's
@@ -218,6 +220,6 @@ TS: it imports them from `assets/types/api.d.ts`.
   and a file over 30 lines. `drover pr-body --file <body> --head <sha> [--base staging]`
   applies `turn done`'s `PR_BODY` rule to a file and exits 1 with the reason; neither needs a fleet config.
 - **Drive over time (#856):** a fix for a bug that shows only as drive runs pass after pass (a stuck tick, a lane
-  never replaced, a hold that never lifts) adds its scenario to `crates/cli/tests/drive_sim.rs`: a fake clock,
+  never replaced, a hold that never lifts) adds its scenario to `crates/serve/tests/drive_sim.rs`: a fake clock,
   GitHub, shed terminals, hosts and processes, `tick` every 5 minutes and `drive` every minute, asserted on the
   event log. It must fail with the fix turned off.

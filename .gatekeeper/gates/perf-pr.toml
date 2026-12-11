@@ -35,7 +35,7 @@ paths = [
     "crates/core/src/config/**",
     "crates/sys/src/**",
     "Cargo.lock",
-    "crates/cli/tests/perf_gate.rs",
+    "crates/serve/tests/perf_gate.rs",
     ".gatekeeper/gates/perf-pr.toml",
 ]
 run = '''
@@ -50,8 +50,8 @@ out=$target/perf-gate
 git worktree remove --force "$out/base" 2>/dev/null || true
 git worktree add --detach "$out/base" "$base"
 trap 'git worktree remove --force "$out/base"' EXIT
-cp crates/cli/tests/perf_gate.rs "$out/base/crates/cli/tests/perf_gate.rs"
-exe=$(cd "$out/base" && CARGO_TARGET_DIR=$target cargo test --release $(level) --locked -p drover --test perf_gate --no-run --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -n 1) || exe=
+cp crates/serve/tests/perf_gate.rs "$out/base/crates/serve/tests/perf_gate.rs"
+exe=$(cd "$out/base" && CARGO_TARGET_DIR=$target cargo test --release $(level) --locked -p drover-serve --test perf_gate --no-run --message-format=json | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -n 1) || exe=
 if [ -n "$exe" ]; then
     cp "$exe" "$out/base-bench"
     export DROVER_PERF_GATE_BASE="$out/base-bench"
@@ -59,5 +59,5 @@ else
     echo "perf gate: the base $base does not build this bench; head's numbers only" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 fi
 find crates -type f -exec touch {} +
-cargo test --release $(level) --locked -p drover --test perf_gate -- pr_gate --exact --ignored --nocapture --test-threads=1
+cargo test --release $(level) --locked -p drover-serve --test perf_gate -- pr_gate --exact --ignored --nocapture --test-threads=1
 '''

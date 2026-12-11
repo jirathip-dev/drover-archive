@@ -13,7 +13,7 @@ paths = [
     "templates/**",
     "scripts/chrome.sh",
     "scripts/verify-browser.mjs",
-    "crates/cli/tests/verify_browser.rs",
-    "crates/cli/tests/suite_ui_webkit.rs",
+    "crates/serve/tests/verify_browser.rs",
+    "crates/serve/tests/suite_ui_webkit.rs",
 ]
 run = "scripts/chrome.sh {tool:cargo-nextest} nextest run --locked --test ui_webkit -E 'test(/^verify_browser::/)'"

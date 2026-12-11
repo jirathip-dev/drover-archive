@@ -1,11 +1,11 @@
-mod core_uses;
-pub use core_uses::*;
 pub mod assets;
+pub mod clock;
 mod conn;
 mod desk;
 mod device;
 pub mod engine;
 pub mod handover;
+mod json;
 pub mod relay;
 mod router;
 mod shell;
@@ -17,21 +17,20 @@ use handover::Handover;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::mpsc::channel;
 
 const BUSY: &[u8] = b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n";
 const TOO_LARGE: &[u8] = b"HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nContent-Length: 33\r\n\r\n{\"line\":\"request body too large\"}";
 
-/// The page's server: what it is started with; it reaches drover's views and actions only through an `Engine`.
-pub struct Edge<'e> {
-    /// drover's paths and the request's moment.
-    pub ctx: &'e Ctx,
+/// The page's server: what it is started with; it reaches drover only through an `Engine`.
+pub struct Edge {
     /// The page's address; none: read-only.
     pub addr: Option<String>,
-    /// The places the page shows, as the API's manifest lists them (JSON).
-    pub places: String,
     /// `serve --export` (true: the demo): relative links and no pairing.
     pub export: Option<bool>,
+    /// The folder fleet.toml is in: its `themes/` and `schemes/`.
+    pub config_dir: PathBuf,
 }
 
 /// Override the HTTP request read timeout in milliseconds.
@@ -39,7 +38,7 @@ pub fn tune_read_timeout(ms: u64) {
     conn::set_read_timeout_ms(ms);
 }
 
-impl Edge<'_> {
+impl Edge {
     /// Serve `l` (and the scene device on `device`) until a successor takes over (`ho`), passing what it does not own to `engine`.
     pub fn run(
         &self,
@@ -92,20 +91,26 @@ impl Edge<'_> {
         let (method, target) = (w.next().unwrap_or_default(), w.next().unwrap_or_default());
         let path = target.split_once('?').map_or(target, |p| p.0);
         if relay::streamed(method, path) {
-            return engine.follow(&req, s).map(|()| false);
+            return engine.follow(&relay::viewer(&req), s).map(|()| false);
         }
-        let out = self.own(&req, crate::now()).unwrap_or_else(|| engine.ask(&req));
+        let out = self.respond(engine, &req, clock::now());
         let head = req.split("\r\n\r\n").next().unwrap_or_default();
         let keep = wire::keep(head);
         s.write_all(&wire::finish(out, path, wire::gzip(head), keep))
             .map(|()| keep)
     }
 
+    /// The whole answer to one request at `now`: the page server's own, else the API's through `engine`, its cookie passed on as `Drover-Device`.
+    pub fn respond(&self, engine: &dyn Engine, req: &str, now: u64) -> Vec<u8> {
+        self.own(engine, req, now)
+            .unwrap_or_else(|| engine.ask(&relay::viewer(req)))
+    }
+
     /// The page's own files for `serve --export`: the shell, the desk, the service worker, the embedded files and the themes.
-    pub fn files(&self) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
-        let ctx = self.ctx;
+    pub fn files(&self, engine: &dyn Engine, now: u64) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
         let demo = self.export == Some(true);
-        let page = self.page(ctx, &BTreeMap::new(), demo, "/")?;
+        let facts = router::Facts::ask(engine, "GET / HTTP/1.1\r\n\r\n");
+        let page = self.page(&facts, &BTreeMap::new(), demo, "/", now)?;
         let page = if demo {
             page.replace("</body>", &format!("<script>{}</script></body>", assets::AUDIT))
         } else {
@@ -127,11 +132,11 @@ impl Edge<'_> {
                 .chain(desk::WEB)
                 .map(|a| (v.clone() + a.0, a.2.to_vec())),
         );
-        let name = theme::active(ctx);
+        let name = facts.theme();
         let names = theme::BUILT.iter().copied().chain([name.as_str()]);
         for n in names.filter(|n| !n.contains(['/', '\\', '.'])) {
             for f in theme::THEME {
-                if let Some(b) = theme::theme(ctx, n, f).0 {
+                if let Some(b) = theme::theme(&self.config_dir, n, f).0 {
                     files.push((format!("themes/{n}/{f}"), b));
                 }
             }

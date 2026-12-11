@@ -13,7 +13,7 @@ gen:
 
 # #680: the deterministic simulation's long batch: `just sim [n]` runs n (default 500) random seeds from DROVER_SIM_FROM
 # (default 1000), each failing seed printed with its trace; replay one with `DROVER_SIM_SEED=<n> cargo test -p
-# drover --test sim`. CI runs the fixed seed set (crates/cli/tests/sim/seeds.rs) in `cargo test`;
+# drover --test sim`. CI runs the fixed seed set (crates/serve/tests/sim/seeds.rs) in `cargo test`;
 # .github/workflows/sim.yml runs `just sim 2000` and `just sim --hunt 10` nightly.
 # #688: `just sim --hunt [minutes]` (default 10) is the coverage-guided search: its corpus and each minimised failure
 # (a seeds.rs line, `DROVER_SIM_PLAN=…` replays it) go to target/sim-corpus.
@@ -44,7 +44,7 @@ sim *args:
             esac
             shift 2
         done
-        exec cargo test --release --locked -p drover --test sim what_if -- --ignored --exact --nocapture
+        exec cargo test --release --locked -p drover-serve --test sim what_if -- --ignored --exact --nocapture
     fi
     if [ "${1:-}" = --replay ]; then
         export DROVER_SIM_REPLAY; DROVER_SIM_REPLAY=$(abs "$2"); shift 2
@@ -58,20 +58,20 @@ sim *args:
             shift 2
         done
         test $# -eq 0 || { echo "just sim --replay: $1 needs a value" >&2; exit 2; }
-        exec cargo test --release --locked -p drover --test sim replay_db -- --ignored --nocapture
+        exec cargo test --release --locked -p drover-serve --test sim replay_db -- --ignored --nocapture
     fi
     if [ "${1:-}" = --hunt ]; then
         DROVER_SIM_HUNT_MINUTES="${2:-10}" DROVER_SIM_CORPUS="${DROVER_SIM_CORPUS:-{{justfile_directory()}}/target/sim-corpus}" \
-            exec cargo test --release --locked -p drover --test sim hunt -- --ignored --exact --nocapture
+            exec cargo test --release --locked -p drover-serve --test sim hunt -- --ignored --exact --nocapture
     fi
     if [ "${1:-}" != --metrics ]; then
-        DROVER_SIM_N="${1:-500}" exec cargo test --release --locked -p drover --test sim random_seeds -- --ignored
+        DROVER_SIM_N="${1:-500}" exec cargo test --release --locked -p drover-serve --test sim random_seeds -- --ignored
     fi
     n=50 ext=md
     for a in "${@:2}"; do if [ "$a" = --json ]; then ext=json; else n="$a"; fi; done
     out="${DROVER_SIM_OUT:-${CARGO_TARGET_DIR:-target}/sim-metrics}"
     mkdir -p "$out" && out=$(cd "$out" && pwd)
-    DROVER_SIM_N="$n" DROVER_SIM_OUT="$out" cargo test --release --locked -p drover --test sim metrics_batch -- --ignored >&2
+    DROVER_SIM_N="$n" DROVER_SIM_OUT="$out" cargo test --release --locked -p drover-serve --test sim metrics_batch -- --ignored >&2
     cat "$out/metrics.$ext"
 
 # #1750: blocks check on fixtures/screens (.blocks/guard.json); INTEGRATION: only what changed since origin/$INTEGRATION, GUARD_OUT: the JSON outcome there (turn done's UI check).

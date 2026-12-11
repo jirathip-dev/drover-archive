@@ -27,7 +27,7 @@ glibc floor), then publishes one GitHub release:
 |---|---|---|
 | tag | `build-<sha7>` | `build-staging-<sha7>` |
 | kind | release, kept for good | prerelease; the staging run deletes those over 14 days old, tag included |
-| assets | `drover-aarch64-apple-darwin`, `drover-x86_64-unknown-linux-gnu`, `SHA256SUMS` | the same |
+| assets | `drover-aarch64-apple-darwin`, `drover-x86_64-unknown-linux-gnu`, their `drover-serve-*` twins (#1755), `SHA256SUMS` | the same |
 
 The macOS binary is signed with the owner's Developer ID Application certificate (hardened runtime, secure timestamp,
 identifier `drover`) and notarized with an App Store Connect API key by `scripts/release-sign.sh`, which then checks
@@ -85,8 +85,8 @@ herdsman's steps:
 
 | step | host | what |
 |---|---|---|
-| `build-macos` | tagged `mac`, heavy slot, `timeout = "90m"` | `cargo build --release --locked -p drover` in a detached worktree of the bare repo; the binary goes to dist/drover-aarch64-apple-darwin. It keeps nothing: an unsigned binary is never published. |
-| `sign-macos` | tagged `mac` | `scripts/release-sign.sh` on that file (sign, notarize, verify, as in the workflow above), with the five secrets below; keeps dist/drover-aarch64-apple-darwin only when every check passed. |
+| `build-macos` | tagged `mac`, heavy slot, `timeout = "90m"` | `cargo build --release --locked -p drover -p drover-serve` in a detached worktree of the bare repo; the binaries go to dist/drover-aarch64-apple-darwin and dist/drover-serve-aarch64-apple-darwin (#1755). It keeps nothing: an unsigned binary is never published. |
+| `sign-macos` | tagged `mac` | `scripts/release-sign.sh` on each file (sign, notarize, verify, as in the workflow above), with the five secrets below; keeps both only when every check passed. |
 | `build-linux` | tagged `linux` | `optional = true`. No host has that tag today, so the step is skipped and the release goes out macOS-only (`release-partial`, the #1288 rule reversed). No cross toolchain is added. |
 
 The two macOS steps share the run's checkout, so they run on the main host (a Mac). `needs` picks the main host
@@ -269,7 +269,9 @@ fetches `[self_update] branch` (default `main`) of the drover fleet and reads th
    as `drover doctor`'s signature row shows), it downloads its asset to `drover.new` beside its live binary,
    checks it against `SHA256SUMS`, checks that `drover.new --version` names the head's sha and, where a fleet.toml is,
    runs `drover.new doctor --config-only`. Any failure removes `drover.new`, keeps the live binary and alerts
-   `self-update-failed` once per head; a release with no asset for it (a Linux-only release) is such a failure. The
+   `self-update-failed` once per head; a release with no asset for it (a Linux-only release) is such a failure. #1755: it
+   stages `drover-serve.new` beside it from the `drover-serve-*` asset the same way, and a build counts as live only
+   when both binaries report it; the swap renames both. The
    host needs `curl` and `sha256sum` or `shasum`.
 3. **Swap:** once staged, the same pass swaps the binary (`self-updated`), runs `profiles sync` and hands serve
    over: the running serve starts the new binary on its listening sockets, drains and execs it in place. A serve that does not answer on `<state dir>/serve-<port>.sock`

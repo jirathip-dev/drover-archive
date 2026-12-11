@@ -34,7 +34,7 @@ The header has the sync dot (green: the open tab's stream is live, pulsing on a 
 offline; blue in the demo), `[↻]` (read the tab and the cards again) and `[⚙]` (the menu-row screens, the theme, the style
 (terminal, ascii or pixel) and colours, and in the Home Screen app "enable alerts"). Each screen's last copy is kept on the phone (localStorage) and
 painted first, offline too, with `last update hh:mm · Nm ago` on the strip until a fresh read or a live stream
-replaces it. A read over 300 ms shows the style's loading art (the theme's sprite, its ascii frames, else `↻`) on the strip. `crates/cli/tests/page.rs` taps through it in Chrome.
+replaces it. A read over 300 ms shows the style's loading art (the theme's sprite, its ascii frames, else `↻`) on the strip. `crates/serve/tests/page.rs` taps through it in Chrome.
 
 #895: every `[limits] serve_host_secs` serve hands its freed heap back to the OS and reads its own RSS; past
 `[limits] serve_mem_mb` (300) it logs `serve-mem-high` once and hands over to a fresh copy of itself (#894's handover,

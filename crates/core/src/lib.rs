@@ -172,9 +172,9 @@ fn var(k: &str) -> Option<std::ffi::OsString> {
 pub static SERVE: std::sync::OnceLock<(Serve, Export)> = std::sync::OnceLock::new();
 type Serve = fn(&Ctx, &dyn Runner, &str, bool) -> Result<()>;
 type Export = fn(&Ctx, &dyn Runner, &std::path::Path, bool) -> Result<()>;
-/// `drover service` (api addr, board addr), set by the binary from the service crate.
+/// `drover service` (api addr), set by the binary from the service crate.
 pub static SERVICE: std::sync::OnceLock<Service> = std::sync::OnceLock::new();
-type Service = fn(&Ctx, &str, Option<&str>) -> Result<()>;
+type Service = fn(&Ctx, &str) -> Result<()>;
 /// Which tab the full-screen app opens on: Threads (`drover chat`) or Board (`drover board`), with its thread or fleet.
 pub enum Open {
     Threads(Option<String>),

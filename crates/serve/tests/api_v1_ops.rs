@@ -1,0 +1,296 @@
+use crate::common;
+use common::*;
+use drover::events::{read, Event};
+use drover_serve::Server;
+use serde_json::{json, Value};
+
+const ADDR: &str = "127.0.0.1:7777";
+const T: u64 = 1_000_000;
+fn req(s: &Server, method: &str, path: &str, body: &str, extra: &str) -> (String, Value) {
+    let r = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {ADDR}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let res = String::from_utf8_lossy(&s.respond(&r, T)).into_owned();
+    let (head, body) = res.split_once("\r\n\r\n").unwrap();
+    assert!(head.contains("Content-Type: application/json"), "{res}");
+    (
+        head.lines().next().unwrap()[9..].to_string(),
+        serde_json::from_str(body).unwrap(),
+    )
+}
+
+fn post(s: &Server, op: &str, v: &Value, cookie: &str) -> (u16, String, String) {
+    let (status, r) = req(s, "POST", &format!("/api/v1/{op}"), &v.to_string(), cookie);
+    assert_eq!(r["ok"], json!(r["code"] == "OK"), "{r}");
+    let s = |k: &str| r[k].as_str().unwrap().to_string();
+    (status[..3].parse().unwrap(), s("code"), s("message"))
+}
+
+fn mtime(s: &Server) -> String {
+    req(s, "GET", "/api/v1/state", "", "").1["mtime"]
+        .as_str()
+        .unwrap()
+        .into()
+}
+
+fn kinds(c: &drover::Ctx, kind: &str) -> Vec<Event> {
+    read(&c.state)
+        .unwrap()
+        .to_vec()
+        .into_iter()
+        .filter(|e| e.kind == kind)
+        .collect()
+}
+
+#[test]
+fn a_lane_send_is_gone_and_types_nothing() {
+    let (c, r) = v1_board("v1-send");
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let msg = json!({"agent": IMPL, "text": "run the tests again"});
+    assert_eq!(post(&s, "send", &msg.clone(), "").1, "UNPAIRED");
+    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    let (status, code, _) = post(&s, "send", &msg, &ck);
+    assert_eq!((status, code.as_str()), (404, "NOT_FOUND"));
+    assert_eq!(r.1.sent(IMPL), <[std::string::String; 0]>::default());
+    assert!(kinds(&c, "prompt").is_empty());
+}
+
+#[test]
+fn menu_is_refused_shed_reports_no_menu() {
+    let (c, r) = v1_board("v1-menu");
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    let needs = req(&s, "GET", "/api/v1/needs", "", &ck).1;
+    assert_eq!(needs["blocked"][0]["menu"], json!(null), "{needs}");
+    let pick = json!({"agent": REV, "choice": "1", "h": "123"});
+    assert_eq!(post(&s, "menu", &pick.clone(), "").1, "UNPAIRED");
+    assert_eq!(post(&s, "menu", &pick, &ck).1, "BAD_VALUE");
+    assert!(r.1.all("keys").is_empty(), "never a guessed key");
+    assert!(kinds(&c, "answer").is_empty());
+}
+
+#[test]
+fn act_stops_a_lane_dry_runs_a_kill_and_refuses_unknowns() {
+    let (c, r) = v1_board("v1-act");
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    assert_eq!(post(&s, "act", &json!({"agent": IMPL, "op": "stop"}), "").1, "UNPAIRED");
+    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    let (status, code, msg) = post(&s, "act", &json!({"agent": IMPL, "op": "stop"}), &ck);
+    assert_eq!(
+        (status, code.as_str(), msg.as_str()),
+        (200, "OK", "cancelled sendmeter-impl-12's turn")
+    );
+    assert!(r.1.cancelled(IMPL) && r.1.all("keys").is_empty());
+    assert_eq!(kinds(&c, "act").pop().unwrap().str("op"), Some("stop"));
+    assert_eq!(
+        post(&s, "act", &json!({"agent": "nobody", "op": "stop"}), &ck).1,
+        "NO_SUCH_AGENT"
+    );
+    assert_eq!(post(&s, "act", &json!({"agent": IMPL, "op": "rm"}), &ck).1, "BAD_VALUE");
+    assert_eq!(kinds(&c, "act").len(), 1);
+}
+
+struct Bazzite(OnShed, FakeShed);
+
+impl drover::runner::Runner for Bazzite {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
+        self.0.run(prog, args)
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<drover::runner::Out> {
+        if prog == "ssh" && args.join(" ").contains("bazzite -- 'shed' 'connect'") {
+            let stdout = self.1.connect(input);
+            return Ok(drover::runner::Out {
+                stdout,
+                ..Default::default()
+            });
+        }
+        self.0.run_in(prog, args, input)
+    }
+    fn sleep(&self, secs: u64) {
+        self.0.sleep(secs);
+    }
+    fn shed(&self) -> Option<drover::shed::Shed> {
+        self.0.shed()
+    }
+}
+
+#[test]
+fn setup_signs_a_shed_account_in_and_types_into_no_terminal() {
+    let (c, r) = v1_board_on("v1-setup", Fake::default());
+    let r = Bazzite(r, FakeShed::new());
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let start = json!({"name": "claude/work"});
+    let pane = "login-claude-work";
+    assert_eq!(post(&s, "setup", &start.clone(), "").1, "UNPAIRED");
+    assert!(r.1.methods().is_empty(), "nothing started unpaired");
+    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    let (_, code, _) = post(&s, "setup", &json!({"name": "gh"}), &ck);
+    assert_eq!(code, "NO_SUCH_SETUP");
+    assert_eq!(post(&s, "setup", &start, &ck), (200, "OK".into(), pane.into()));
+    assert!(r.0 .1.called("account.login", "work") && r.1.methods().is_empty());
+    assert_eq!(
+        req(&s, "GET", &format!("/api/v1/setup/{pane}"), "", &ck).1["code"],
+        "NOT_FOUND"
+    );
+    let typed = json!({"setup": pane, "text": "sk-SECRET-4242"});
+    assert_eq!(post(&s, "send", &typed, &ck).1, "NOT_FOUND");
+    assert!(r.0 .1.sent(pane).is_empty() && !drover::events::jsonl(&c.state).unwrap().contains("SECRET"));
+    let codes: Vec<String> = (0..9).map(|_| post(&s, "setup", &start, &ck).1).collect();
+    assert_eq!(
+        codes,
+        [&["OK"; 8][..], &["RATE_LIMIT"]].concat(),
+        "10 a minute per device"
+    );
+}
+
+#[test]
+fn herd_and_roles_read_through_api_v1() {
+    let (c, r) = v1_board("v1-reads");
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let (status, herd) = req(&s, "GET", "/api/v1/herd", "", "");
+    assert_eq!(status, "200 OK");
+    assert_eq!(herd["fleets"][0]["name"], "sendmeter");
+    let evil = "Origin: https://evil.example\r\n";
+    assert_eq!(req(&s, "GET", "/api/v1/herd", "", evil).1["code"], "FORBIDDEN");
+    let (status, roles) = req(&s, "GET", "/api/v1/roles?fleet=sendmeter", "", "");
+    assert_eq!(status, "200 OK");
+    let names: Vec<_> = roles["config"]["roles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["name"].clone())
+        .collect();
+    assert_eq!(names, [json!("impl"), json!("orchestrator"), json!("rev")]);
+    assert_eq!(roles["config"]["roles"][0]["model"], "opus");
+    assert_eq!(
+        (
+            &roles["chat"]["harness"],
+            roles["chat"]["harnesses"].as_array().map(Vec::len)
+        ),
+        (&Value::Null, Some(drover::providers::lane_names().len()))
+    );
+    let (status, v) = req(&s, "GET", "/api/v1/roles?fleet=nope", "", "");
+    assert_eq!((status.as_str(), &v["code"]), ("404 Not Found", &json!("NOT_FOUND")));
+}
+
+#[test]
+fn set_takes_json_and_chat_writes_the_new_thread_defaults() {
+    let (c, r) = v1_board("v1-chat");
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let set = json!({"fleet": "sendmeter", "role": "rev", "model": "sonnet", "mtime": mtime(&s)});
+    assert_eq!(post(&s, "set", &set, "").1, "OK");
+    let roles = |s: &Server| req(s, "GET", "/api/v1/roles?fleet=sendmeter", "", "").1;
+    assert_eq!(roles(&s)["config"]["roles"][2]["model"], "sonnet");
+    let chat = |m: &str, v: Value| {
+        let mut b = json!({"mtime": m});
+        b.as_object_mut().unwrap().extend(v.as_object().unwrap().clone());
+        b
+    };
+    let m = mtime(&s);
+    assert_eq!(
+        post(&s, "chat", &chat(&m, json!({"harness": "claude"})), "").1,
+        "UNPAIRED"
+    );
+    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    assert_eq!(
+        post(&s, "chat", &chat("1", json!({"harness": "claude"})), &ck).1,
+        "STALE"
+    );
+    assert_eq!(
+        post(&s, "chat", &chat(&m, json!({"model": "gpt-9"})), &ck).1,
+        "BAD_VALUE"
+    );
+    assert_eq!(
+        post(&s, "chat", &chat(&m, json!({"harness": "emacs"})), &ck).1,
+        "BAD_VALUE"
+    );
+    assert_eq!(post(&s, "chat", &chat(&m, json!({})), &ck).1, "BAD_VALUE");
+    let toml = std::fs::read_to_string(&c.config).unwrap();
+    assert!(!toml.contains("[chat]"), "a refusal writes nothing");
+    let (status, code, msg) = post(
+        &s,
+        "chat",
+        &chat(&m, json!({"harness": "claude", "model": "opus"})),
+        &ck,
+    );
+    assert_eq!(
+        (status, code.as_str(), msg.as_str()),
+        (200, "OK", "chat defaults: harness claude, model opus")
+    );
+    let after = roles(&s)["chat"].clone();
+    assert_eq!((&after["harness"], &after["model"]), (&json!("claude"), &json!("opus")));
+    assert!(
+        std::fs::read_to_string(&c.config).unwrap().starts_with(&toml),
+        "the rest of fleet.toml stays"
+    );
+    let e = kinds(&c, "set").pop().unwrap();
+    assert_eq!(
+        (e.str("role"), e.str("key"), e.str("new")),
+        (Some("chat"), Some("model"), Some("opus"))
+    );
+    let m = mtime(&s);
+    assert_eq!(post(&s, "chat", &chat(&m, json!({"effort": "high"})), &ck).1, "OK");
+    let toml = std::fs::read_to_string(&c.config).unwrap();
+    assert_eq!(toml.matches("[chat]").count(), 1, "{toml}");
+    assert_eq!(roles(&s)["chat"]["effort"], "high");
+}
+
+#[test]
+fn a_backlog_issue_gets_a_thread_or_closes() {
+    let sh = FakeShed::new();
+    let cfg = format!(
+        "{CONFIG}\n[fleet.sendmeter.role.orchestrator]\nharness = \"claude\"\n\n\
+         [fleet.sendmeter.runtime]\nkind = \"shed-acp\"\nsocket = \"{}\"\n",
+        sh.sock.display()
+    );
+    let mut c = ctx(&tmpdir("v1-backlog"), &cfg);
+    c.exe = crate::common::drover_bin().into();
+    assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
+    let d = json!({"role": "impl", "agent": IMPL, "harness": "claude", "pane": IMPL});
+    drover::events::append(&c.state, &Event::new(T - 100, "sendmeter", Some(12), "spawn", d)).unwrap();
+    let agents =
+        json!([{"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo", "claude-agent-acp"]}]);
+    let host = Fake::default()
+        .reply("shed agents --json", &agents.to_string())
+        .reply("shed", "")
+        .reply("gh issue close", "");
+    let cli = sh.cli(&host);
+    let r = drover::shed::With(&cli, sh.shed());
+    let cache = c.state.parent().unwrap().join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    let bl = json!({"ts": T, "issues": {"30": {"number": 30, "title": "Meter export", "state": "OPEN"}}});
+    std::fs::write(cache.join("backlog-sendmeter-0.json"), bl.to_string()).unwrap();
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let about = json!({"fleet": "sendmeter", "issue": 30});
+    assert_eq!(post(&s, "chat-about", &about.clone(), "").1, "UNPAIRED");
+    assert_eq!(post(&s, "close", &about.clone(), "").1, "UNPAIRED");
+    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    let (status, code, msg) = post(&s, "chat-about", &about.clone(), &ck);
+    assert_eq!((status, code.as_str()), (200, "OK"), "{msg}");
+    let t = msg.strip_suffix(" started").unwrap();
+    let said = kinds(&c, "thread-msg").pop().unwrap();
+    assert_eq!(
+        (said.str("thread"), said.str("text")),
+        (Some(t), Some("Let's talk about #30: Meter export"))
+    );
+    assert_eq!(
+        post(&s, "chat-about", &json!({"fleet": "nope", "issue": 30}), &ck).1,
+        "NO_ORCHESTRATOR"
+    );
+    assert_eq!(
+        post(&s, "close", &json!({"fleet": "sendmeter", "issue": 12}), &ck).1,
+        "NOT_BACKLOG"
+    );
+    assert_eq!(post(&s, "close", &json!({"fleet": "sendmeter"}), &ck).1, "BAD_VALUE");
+    assert!(!host.called("gh issue close"));
+    assert_eq!(post(&s, "close", &about, &ck), (200, "OK".into(), "closed #30".into()));
+    assert!(host.called("gh issue close 30 -R jirathip-dev/sendmeter"));
+    let e = kinds(&c, "closed").pop().unwrap();
+    assert_eq!(
+        (e.issue, e.str("why"), e.str("via")),
+        (Some(30), Some("backlog"), Some("web"))
+    );
+    let st = drover::events::fold(&read(&c.state).unwrap());
+    assert_eq!(st[&("sendmeter".to_string(), 30)].state, "closed");
+}

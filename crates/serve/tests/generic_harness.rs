@@ -1,0 +1,77 @@
+use crate::common;
+use common::*;
+use drover::events::{append, Event};
+use drover::providers;
+use drover_serve::Server;
+use serde_json::json;
+
+const ADDR: &str = "127.0.0.1:7777";
+const T: u64 = 1_000_000;
+const LANE: &str = "sendmeter-impl-12";
+
+#[test]
+fn the_generic_harness_has_every_fallback() {
+    let h = providers::get("gemini");
+    assert!(h.env().is_empty() && h.health_check().is_none() && h.process_names().is_empty());
+    assert!(h.login().is_none() && h.hook_dialect().is_none() && h.token_env().is_none());
+}
+
+#[test]
+fn a_generic_lane_answers_by_reply_and_gets_its_own_memory_row() {
+    let d = tmpdir("generic-harness");
+    let c = ctx(&d, CONFIG);
+    let wt = d.join("wt").to_string_lossy().into_owned();
+    std::fs::create_dir_all(&wt).unwrap();
+    let sp = json!({"role": "impl", "agent": LANE, "harness": "gemini", "pane": LANE, "worktree": wt});
+    append(&c.state, &Event::new(T - 60, "sendmeter", Some(12), "spawn", sp)).unwrap();
+    let sh = FakeShed::new();
+    sh.attach(&c);
+    sh.lane(LANE, "blocked", &wt);
+    sh.set(LANE, |t| t["labels"]["harness"] = json!("gemini"));
+    sh.holds(LANE, 1024);
+    let r = Fake::default();
+    let r = sh.on(&r);
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let ck = pair(&s, &c, "", T);
+    let get = |path: &str| {
+        let res = s.respond(&format!("GET {path} HTTP/1.1\r\nHost: {ADDR}\r\n{ck}\r\n"), T);
+        String::from_utf8_lossy(&res).into_owned()
+    };
+    let res = get(&format!("/api/v1/lane/{LANE}"));
+    let chat: serde_json::Value = serde_json::from_str(&res[res.find("\r\n\r\n").unwrap() + 4..]).expect(&res);
+    assert_eq!(
+        (&chat["harness"], &chat["said"]),
+        (&json!("gemini"), &json!(null)),
+        "{chat}"
+    );
+    let needs: serde_json::Value = serde_json::from_str(&api(&s, ADDR, &ck, T, "needs")).unwrap();
+    let card = &needs["blocked"][0];
+    assert!(card["name"] == LANE && card["menu"].is_null(), "{needs}");
+    let body = format!("agent={LANE}&choice=1");
+    let req = format!(
+        "POST /api/v1/menu HTTP/1.1\r\nHost: {ADDR}\r\n{ck}Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let res = String::from_utf8_lossy(&s.respond(&req, T)).into_owned();
+    assert!(
+        res.contains("\"code\":\"BAD_VALUE\",\"message\":\"no menu") && sh.sent(LANE).is_empty(),
+        "{res}"
+    );
+    let host: serde_json::Value = serde_json::from_str(&api(&s, ADDR, "", T, "host")).unwrap();
+    let rows: Vec<&serde_json::Value> = host["hosts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|h| h["rows"].as_array().unwrap())
+        .collect();
+    assert!(rows.iter().all(|r| r["k"] != "claude"), "{host}");
+    let g = rows
+        .iter()
+        .find(|r| r["k"] == "gemini")
+        .unwrap_or_else(|| panic!("{host}"));
+    assert_eq!(
+        (&g["b"], &g["notes"]),
+        (&json!("1.0 GB"), &json!(["(1 lanes: working 0 / done 0)"])),
+        "{g}"
+    );
+}

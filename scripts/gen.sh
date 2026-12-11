@@ -14,8 +14,8 @@ npm --prefix web run build
 cargo build -q --locked -p drover --bin drover
 drover="${CARGO_TARGET_DIR:-target}/debug/drover"
 "$drover" diagram > docs/workflow.md
-BLESS=1 run_test -p drover --test config_cli -E 'test(/^brief_golden::/)'
-BLESS=1 run_test -p drover --test drive -E 'test(/^flow_table::/)'
+BLESS=1 run_test -p drover-serve --test config_cli -E 'test(/^brief_golden::/)'
+BLESS=1 run_test -p drover-serve --test drive -E 'test(/^flow_table::/)'
 "$drover" config show --md > docs/config/limits.md
 find fleet.example.d -type f | LC_ALL=C sort | xargs cat > fleet.example.toml
-./.gatekeeper/run fixture core/hygiene/shared-names --to crates/cli/tests/golden/private-names
+./.gatekeeper/run fixture core/hygiene/shared-names --to crates/serve/tests/golden/private-names

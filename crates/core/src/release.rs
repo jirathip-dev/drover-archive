@@ -114,9 +114,9 @@ pub fn failure(forge: &dyn Forge, sha: &str) -> Option<(String, String)> {
 }
 
 impl Release {
-    pub fn asset(&self, forge: &dyn Forge, tags: &[String]) -> Result<Asset, Unstaged> {
-        let none = || Unstaged::NoAsset(tags.join(","));
-        let name = Self::name(tags).ok_or_else(none)?;
+    pub fn asset(&self, forge: &dyn Forge, bin: &str, tags: &[String]) -> Result<Asset, Unstaged> {
+        let none = || Unstaged::NoAsset(format!("{bin} {}", tags.join(",")));
+        let name = Self::name(bin, tags).ok_or_else(none)?;
         let sha256 = self.sums.get(&name).ok_or_else(none)?.clone();
         let from = forge
             .release_asset(&self.tag, &name)
@@ -124,7 +124,7 @@ impl Release {
         Ok(Asset { from, sha256 })
     }
 
-    fn name(tags: &[String]) -> Option<String> {
+    fn name(bin: &str, tags: &[String]) -> Option<String> {
         let has = |t: &str| tags.iter().any(|x| x == t);
         let triple = match (
             has("os:macos") && has("arch:arm64"),
@@ -134,7 +134,7 @@ impl Release {
             (_, true) => "x86_64-unknown-linux-gnu",
             _ => return None,
         };
-        Some(format!("drover-{triple}"))
+        Some(format!("{bin}-{triple}"))
     }
 }
 
@@ -144,9 +144,9 @@ pub fn sha_of(v: &str) -> Option<String> {
     (s.len() == 40 && s.chars().all(|c| c.is_ascii_hexdigit())).then(|| s.to_string())
 }
 
-const BUILDS: &str = "for x in \"$1\" \"$1.new\"; do \"$x\" --version 2>/dev/null || echo -; done";
+const BUILDS: &str = "d=$(dirname \"$1\"); for s in '' .new; do v=$(\"$1$s\" --version 2>/dev/null) && [ \"$v\" = \"$(\"$d/drover-serve$s\" --version 2>/dev/null)\" ] && echo \"$v\" || echo -; done";
 
-/// The builds at `exe` and `exe.new` on a host, by one call; Err: the host did not answer.
+/// The builds at `exe` and `exe.new` on a host, each only with its `drover-serve` beside it at the same build (#1755), by one call; Err: the host did not answer.
 pub fn builds(on: &dyn Runner, exe: &str) -> Result<Builds> {
     let o = on.run("sh", &argv(&["-c", BUILDS, "sh", exe]))?;
     if o.code != 0 {
@@ -256,7 +256,7 @@ pub fn install_lines(r: &dyn Runner, exe: &str, tags: &[String]) -> (String, Str
     };
     let install = match &found {
         Found::Release(rel) => rel
-            .asset(forge.as_ref(), tags)
+            .asset(forge.as_ref(), "drover", tags)
             .ok()
             .map(|a| format!("{} && {}", stage_line(&a, exe), swap_line(exe))),
         Found::Missing(w) => Some(format!("echo '{}' >&2; false", w.replace('\'', ""))),

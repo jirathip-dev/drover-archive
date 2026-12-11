@@ -1,0 +1,9 @@
+config: string
+read_only: boolean
+serve.allowed_hosts: array
+serve.approve_hint: string
+serve.device_hosts: array
+serve.heartbeat_secs: number
+serve.theme: string
+sha: string
+version: string

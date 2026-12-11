@@ -82,4 +82,4 @@ drover only through the CLI or the MCP door. The page's own Host check and a pai
 - `POST /action` `{screen, block, action, values}` (a paired device): an action no screen takes is 403;
   each other runs the board's own op (a refusal is 409 with its line);
 
-Tests: `crates/cli/tests/screen_blocks.rs` against the fixtures in `crates/cli/tests/golden/screens/`.
+Tests: `crates/serve/tests/screen_blocks.rs` against the fixtures in `crates/serve/tests/golden/screens/`.

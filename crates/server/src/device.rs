@@ -1,12 +1,11 @@
-use crate::config::Config;
 use crate::handover::Handover;
-use crate::router::{header, names};
-use crate::{Ctx, Edge, Engine};
+use crate::router::{header, names, Facts};
+use crate::{Edge, Engine};
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::time::Duration;
 
-impl Edge<'_> {
+impl Edge {
     pub(crate) fn device(&self, engine: &dyn Engine, l: &TcpListener, ho: Option<&Handover>) {
         for mut s in l.incoming().flatten() {
             s.set_read_timeout(Some(Duration::from_secs(5))).ok();
@@ -22,11 +21,7 @@ impl Edge<'_> {
     fn device_reply(&self, engine: &dyn Engine, head: &str) -> Vec<u8> {
         let mut w = head.split_whitespace();
         let (method, target) = (w.next().unwrap_or_default(), w.next().unwrap_or_default());
-        let ctx = Ctx {
-            now: crate::now(),
-            ..self.ctx.clone()
-        };
-        let hosts = Config::kept(&ctx).map(|c| c.serve.device_hosts).unwrap_or_default();
+        let hosts = Facts::ask(engine, "GET / HTTP/1.1\r\n\r\n").hosts("device_hosts");
         if !lan_host(header(head, "host").unwrap_or_default(), &hosts) {
             return answer(
                 "403 Forbidden",

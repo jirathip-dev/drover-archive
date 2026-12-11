@@ -37,7 +37,7 @@ target. Drover delivers to its own threads only.
 
 ## The contract
 
-`crates/cli/tests/golden/contract/v1/` holds a recorded answer (`<name>.json`) and its flattened keys (`<name>.keys`,
+`crates/serve/tests/golden/contract/v1/` holds a recorded answer (`<name>.json`) and its flattened keys (`<name>.keys`,
 one sorted `path: type` line each, `k` and `kind` with their value) per route and row kind. `contract_v1.rs` drives the
 real server and fails on any difference; `BLESS=1` adds new lines only. `drover arch-check` fails a PR that removes or
 changes a line of a `.keys` file (`append_only` in `.drover/arch.toml`): a breaking change is `/api/v2`.

@@ -6,7 +6,7 @@ paths = ["crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "assets
 run = '''
 set -eu
 rm -rf target/demo-site
-cargo build --quiet --locked -p drover --bin drover
+cargo build --quiet --locked -p drover --bin drover -p drover-serve --bin drover-serve
 DROVER_HOME=demo FLEET_CONFIG=demo/fleet.toml FLEET_STATE=demo/events.jsonl "${CARGO_TARGET_DIR:-target}/debug/drover" serve --export target/demo-site --demo
 if grep -rnE '[A-Za-z0-9-]\.ts\.net|telegram:-?[0-9]|/Users/' target/demo-site/; then exit 1; fi
 '''

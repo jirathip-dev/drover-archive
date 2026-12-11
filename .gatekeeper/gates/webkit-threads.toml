@@ -4,5 +4,5 @@ budget_secs = 600
 leg = "ui-webkit"
 when = "nightly"
 setup = ["rust", "node"]
-paths = ["web/**", "assets/**", "crates/server/**", "crates/cli/tests/support/webview.mjs", "scripts/webkit.sh", "crates/cli/tests/threads_tab.rs", "crates/cli/tests/ui/duo.mjs"]
+paths = ["web/**", "assets/**", "crates/server/**", "crates/serve/tests/support/webview.mjs", "scripts/webkit.sh", "crates/serve/tests/threads_tab.rs", "crates/serve/tests/ui/duo.mjs"]
 run = "scripts/webkit.sh cargo test --locked --test asks_threads webkit -- --test-threads=1"

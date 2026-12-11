@@ -52,7 +52,7 @@ expression gives:
 | `workflow_dispatch`, nightly (`schedule` via `workflow_call`) | `ci-run-<run_id>` | nothing |
 
 A no-op run skips every leg, and its aggregate job is named `no-op`, not `ci`. So it never posts a `ci` result over a
-full run's result on the same head. `crates/cli/tests/ci_templates.rs` parses both templates and checks the group's
+full run's result on the same head. `crates/serve/tests/ci_templates.rs` parses both templates and checks the group's
 label rule. To check the YAML by hand:
 
 ```sh

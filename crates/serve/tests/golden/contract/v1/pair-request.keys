@@ -1,0 +1,4 @@
+code: string
+hint: string
+max_age: number
+token: string

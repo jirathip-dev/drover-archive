@@ -178,7 +178,7 @@ hook as its project settings' `PreToolUse` hook and `DROVER_LANE=drover:565:impl
 `git push origin staging`, `pkill -f …` and `gh pr merge 1`. Each tool call ended `failed` with drover's refusal
 (`pushing to staging is blocked`, `REFUSED NO_BROAD_KILL`, `merging is gated`), and `hook-denied` was logged for
 the pkill. A lane's settings come from user settings (`CLAUDE_CONFIG_DIR`) rather than project settings; the
-adapter loads both the same way. The tests in `crates/cli/tests/shed.rs` cover spawn's wiring of that environment.
+adapter loads both the same way. The tests in `crates/serve/tests/shed.rs` cover spawn's wiring of that environment.
 
 ## Setup
 
