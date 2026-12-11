@@ -102,7 +102,11 @@ fn gone_pane_with_safe_work_is_parked_dirty_is_dead() {
     );
     assert_eq!(sections(&s), ["held"], "a paused fleet's issues with no pane are held");
     let tones = |n: u64| row(&s, n).map(|r| (r["state"].clone(), r["tone"].clone()));
-    assert_eq!(tones(12), Some((json!("parked"), json!("m"))), "queue rows");
+    assert_eq!(
+        tones(12),
+        Some((json!("idle"), json!("a"))),
+        "queue rows: an idle lane never parks its issue"
+    );
     assert_eq!(tones(14), Some((json!("dead"), json!("r"))), "queue rows");
     let herd = v1(&s, "herd");
     let state = |n: &str| {
@@ -252,4 +256,43 @@ fn a_held_lane_reads_held_by_its_blocker_and_a_parked_pr_number_drops_off() {
         "queue row: {q}"
     );
     assert!(row(&s, 828).is_none(), "no row for a PR number");
+}
+
+fn block<'a>(v: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
+    if v.get("id").and_then(serde_json::Value::as_str) == Some(id) {
+        return Some(v);
+    }
+    match v {
+        serde_json::Value::Object(m) => m.values().find_map(|x| block(x, id)),
+        serde_json::Value::Array(a) => a.iter().find_map(|x| block(x, id)),
+        _ => None,
+    }
+}
+
+#[test]
+fn issue_2678_a_lane_idle_after_turn_done_shows_its_ci_wait_on_the_issue_sheet_never_parked() {
+    let (c, r) = fixture("idle-ci-sheet", false);
+    let head = "6a258db".to_string() + &"0".repeat(33);
+    let check = json!({"__typename": "CheckRun", "name": "ci", "status": "QUEUED"});
+    let pr = json!({"number": 42, "state": "OPEN", "headRefOid": head, "statusCheckRollup": [check]});
+    let cache = c.state.parent().unwrap().join("cache");
+    std::fs::write(
+        cache.join("pr-sendmeter-12.json"),
+        json!({"ts": 1, "branch": "issue-12", "pr": pr}).to_string(),
+    )
+    .unwrap();
+    let d = json!({"state": "done", "role": "impl", "sha": head});
+    append(&c.state, &Event::new(NOW - 600, "sendmeter", Some(12), "turn-end", d)).unwrap();
+    let s = Server::new(&c, &r, Some("127.0.0.1:7777".into()));
+    let get = "GET /screens/issue?repo=sendmeter&issue=12 HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n\r\n";
+    let res = String::from_utf8_lossy(&s.respond(get, NOW)).into_owned();
+    let sheet: serde_json::Value = serde_json::from_str(res.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert!(!sheet.to_string().contains("parked"), "{sheet}");
+    let now = block(&sheet, "now").expect("status row");
+    let sub = now["subtitle"].as_str().unwrap_or_default();
+    assert!(sub.starts_with("idle · waiting CI at 6a258db"), "{now}");
+    let lane = block(&sheet, &format!("l-{SAFE}")).expect("lane row");
+    assert_eq!(lane["subtitle"], now["subtitle"], "{lane}");
+    let q = row(&Server::new(&c, &r, None), 12).expect("queue row");
+    assert_eq!(q["state"], "idle", "{q}");
 }

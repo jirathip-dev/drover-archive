@@ -99,6 +99,14 @@ impl LaneState {
             LaneState::Owner => "waiting-owner".into(),
         }
     }
+    /// The word an issue shows for it: a parked lane (no pane, work safe) is idle; `parked` is the owner's verb.
+    pub fn issue_word(&self) -> String {
+        if *self == LaneState::Parked {
+            "idle".into()
+        } else {
+            self.word()
+        }
+    }
     /// shed runs it and says `s`.
     pub fn is(&self, s: Status) -> bool {
         *self == LaneState::Live(s)

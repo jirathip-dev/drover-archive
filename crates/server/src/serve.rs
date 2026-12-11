@@ -712,10 +712,7 @@ fn view(ctx: &Ctx, l: &lanes::Lane, waits: &[crate::waiting::Waiting]) -> View {
         .issue
         .zip(l.fleet.as_ref())
         .and_then(|(n, f)| gh::cached_title(ctx, f, n));
-    let (tone, shown) = wait_of(l, waits).map_or_else(
-        || (tone(&l.state.word()), l.state.word()),
-        |w| (w.tone(ctx.now), w.label(ctx.now)),
-    );
+    let (tone, shown) = lane_word(ctx.now, Some(l), waits);
     let pr = l
         .issue
         .zip(l.fleet.as_ref())
@@ -736,9 +733,13 @@ fn view(ctx: &Ctx, l: &lanes::Lane, waits: &[crate::waiting::Waiting]) -> View {
     (title, tone, shown, ago(ctx.now, l.since))
 }
 
-fn wait_of(l: &lanes::Lane, waits: &[crate::waiting::Waiting]) -> Option<crate::waiting::Waiting> {
-    let w = waits.iter().find(|w| w.lane == l.name).cloned();
-    w.filter(|_| matches!(l.state.word().as_str(), "idle" | "done" | "unknown" | "parked"))
+fn lane_word(now: u64, l: Option<&lanes::Lane>, waits: &[crate::waiting::Waiting]) -> (&'static str, String) {
+    let Some(l) = l else {
+        return ("m", "gone".into());
+    };
+    let (word, w) = (l.state.issue_word(), waits.iter().find(|w| w.lane == l.name));
+    let w = w.filter(|_| matches!(l.state.word().as_str(), "idle" | "done" | "unknown" | "parked"));
+    w.map_or_else(|| (tone(&word), word.clone()), |w| (w.tone(now), w.label(now)))
 }
 
 fn herd_host(h: Host, lim: &Limits) -> HerdHost {
@@ -1628,6 +1629,7 @@ impl<'a> Server<'a> {
             false => "",
         };
         let asks = crate::events::open_asks(events);
+        let waits = self.waits(ctx, cfg, events, &ls);
         for (f, fc) in &cfg.fleet {
             let q = queue::view(events, st, f);
             let mine: Vec<&IssueState> = st.values().filter(|s| s.fleet == *f).collect();
@@ -1653,7 +1655,7 @@ impl<'a> Server<'a> {
                 let waiting = asks.iter().any(|e| e.fleet == *f && e.issue == Some(n));
                 let logged = s.map_or("queued", |s| s.state.as_str());
                 let shown = if waiting { "⏸ waiting: decision" } else { logged };
-                let word = s.and_then(gone).map(|l| l.state.word());
+                let word = s.and_then(gone).map(|l| l.state.issue_word());
                 let state = word.as_deref().unwrap_or(shown);
                 let dead = state == "dead";
                 let rank = match state.split('(').next().unwrap_or_default() {
@@ -1672,13 +1674,10 @@ impl<'a> Server<'a> {
                 let qls = spawns
                     .filter_map(|e| e.str("agent").filter(|a| seen.insert(*a)).map(|a| (a, e.ts)))
                     .map(|(a, ts)| {
-                        let st: String = ls
-                            .iter()
-                            .find(|l| l.name == a)
-                            .map_or("gone".into(), |l| l.state.word());
+                        let (tone, st) = lane_word(now, ls.iter().find(|l| l.name == a), &waits);
                         QueueLane {
                             name: a.into(),
-                            tone: if st == "gone" { "m" } else { tone(&st) }.into(),
+                            tone: tone.into(),
                             state: st,
                             ago: ago(now, ts),
                             link: link(a).into(),

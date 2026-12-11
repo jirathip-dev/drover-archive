@@ -165,7 +165,9 @@ pub(super) fn issue_sheet(ctx: &Ctx, ev: &crate::events::Log, c: &QueueCard, r: 
     }
     let mut now = titled("now", r.state.as_str()).value(since(r.t));
     let held = r.blocked_by.map(|b| format!("held until #{b}"));
-    if let Some(w) = crate::pending::waits(ev, f, n, c.paused.is_some()).or(held) {
+    let main = r.lanes.iter().find(|l| l.name == r.lane);
+    let idle = main.filter(|l| l.state.starts_with("idle · ")).map(|l| l.state.clone());
+    if let Some(w) = crate::pending::waits(ev, f, n, c.paused.is_some()).or(held).or(idle) {
         now = now.subtitle(plain(w));
     }
     let mut rows = vec![now];
