@@ -501,27 +501,18 @@ fn services_rows_go_green_amber_and_red() {
 
 #[test]
 fn slow_du_never_blocks_the_board() {
-    struct SlowDu(Fake);
-    impl drover::runner::Runner for SlowDu {
-        fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
-            if prog == "du" {
-                std::thread::sleep(std::time::Duration::from_secs(10));
-            }
-            self.0.run(prog, args)
-        }
-    }
     let c = ctx(&tmpdir("timer-slow-du"), CONFIG);
     let _sh = FakeShed::attached(&c);
-    let r = SlowDu(host(Fake::default()).reply("df -k /", "F\n/dev/disk1 1 1 209715200\n"));
+    let r = host(Fake::default()).reply("df -k /", "F\n/dev/disk1 1 1 209715200\n");
     let s = drover::serve::Server::new(&c, &r, Some("127.0.0.1:7777".into()));
+    let du = c.state.with_file_name("worktrees.du");
     for path in ["/?all=1", "/api/v1/host", "/api/v1/queue"] {
-        let t = std::time::Instant::now();
         let res = s.respond(&format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n\r\n"), c.now);
-        assert_time!(t.elapsed().as_millis() < 500, "{path} took {:?}", t.elapsed());
         assert!(String::from_utf8_lossy(&res).starts_with("HTTP/1.1 200"), "{path}");
+        assert!(!du.exists(), "{path} walked the worktrees on the request path");
     }
     assert_eq!(run(&c, &r, &["housekeep", "--only", "budget"]).0, 0);
-    let du = std::fs::read_to_string(c.state.with_file_name("worktrees.du")).unwrap();
+    let du = std::fs::read_to_string(du).unwrap();
     assert!(du.lines().next().unwrap().ends_with(&format!(" {}", c.now)), "{du}");
 }
 

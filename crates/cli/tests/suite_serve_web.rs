@@ -63,6 +63,8 @@ mod screens_parity;
 mod serve_conn;
 #[path = "serve_health.rs"]
 mod serve_health;
+#[path = "serve_live.rs"]
+mod serve_live;
 #[path = "serve_load.rs"]
 mod serve_load;
 #[path = "serve_web.rs"]

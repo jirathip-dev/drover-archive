@@ -566,7 +566,7 @@ fn a_serve_started_by_a_handover_hands_over_again_past_its_memory_limit() {
     while log.lock().unwrap().matches("phone page on").count() < 5 && t.elapsed() < Duration::from_secs(60) {
         std::thread::sleep(Duration::from_millis(50));
     }
-    std::thread::sleep(Duration::from_millis(1_000));
+    let alone = until(60, || listening(&addr) == [p.id()]);
     let still = p.try_wait().unwrap();
     p.kill().ok();
     p.wait().ok();
@@ -593,6 +593,7 @@ fn a_serve_started_by_a_handover_hands_over_again_past_its_memory_limit() {
     let pages = log.matches("phone page on").count();
     assert!(pages >= 5, "a bridge and an exec'd copy per handover: {log}");
     assert!(still.is_none(), "the supervised pid serves on\n{log}");
+    assert!(alone, "every bridge left the port to the supervised pid\n{log}");
 }
 
 fn listening(addr: &str) -> Vec<u32> {

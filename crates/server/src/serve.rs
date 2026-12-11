@@ -51,13 +51,13 @@ pub(crate) fn heartbeat() -> Duration {
     Duration::from_millis(HEARTBEAT_MS.load(Relaxed))
 }
 
-/// Override the HTTP request read timeout and/or SSE heartbeat interval in milliseconds.
-pub fn tune_timings(read_timeout_ms: Option<u64>, heartbeat_ms: Option<u64>) {
-    if let Some(ms) = read_timeout_ms {
-        conn::set_read_timeout_ms(ms);
-    }
-    if let Some(ms) = heartbeat_ms {
-        HEARTBEAT_MS.store(ms.max(1), Relaxed);
+/// Override the HTTP request read timeout, the SSE heartbeat and/or the live poll interval in milliseconds.
+pub fn tune_timings(read_timeout_ms: Option<u64>, heartbeat_ms: Option<u64>, poll_ms: Option<u64>) {
+    read_timeout_ms.into_iter().for_each(conn::set_read_timeout_ms);
+    for (at, ms) in [(&HEARTBEAT_MS, heartbeat_ms), (&hub::POLL_MS, poll_ms)] {
+        if let Some(ms) = ms {
+            at.store(ms.max(1), Relaxed);
+        }
     }
 }
 
@@ -236,7 +236,7 @@ pub fn serve_with(
         for src in fresh::Source::ALL {
             sc.spawn(move || loop {
                 s.r.refresh(src, src.every(&limits()), crate::now());
-                crate::clock::sleep(Duration::from_secs(1));
+                crate::clock::sleep(hub::poll());
             });
         }
         sc.spawn(move || loop {
@@ -248,7 +248,7 @@ pub fn serve_with(
         w.tick();
         sc.spawn(move || loop {
             w.tick();
-            crate::clock::sleep(Duration::from_secs(1));
+            crate::clock::sleep(hub::poll());
         });
         sc.spawn(move || {
             for t in rx {

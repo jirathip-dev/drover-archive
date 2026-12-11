@@ -134,7 +134,7 @@ fn the_65th_request_waits_until_one_of_64_busy_handlers_is_freed() {
 
 #[test]
 fn a_client_that_sends_half_a_request_is_dropped_after_5s() {
-    drover::serve::tune_timings(Some(200), None);
+    drover::serve::tune_timings(Some(200), None, None);
     let addr = board();
     let mut s = half(addr);
     s.set_read_timeout(Some(Duration::from_millis(50))).unwrap();

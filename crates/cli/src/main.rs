@@ -12,6 +12,7 @@ fn main() {
     drover::serve::tune_timings(
         parse_ms("DROVER_SERVE_READ_TIMEOUT_MS"),
         parse_ms("DROVER_SERVE_HEARTBEAT_MS"),
+        parse_ms("DROVER_SERVE_POLL_MS"),
     );
     let ctx = drover::Ctx::from_env();
     let code = drover::main_with(

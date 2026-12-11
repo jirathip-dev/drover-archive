@@ -11,7 +11,12 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
-const POLL: Duration = Duration::from_secs(1);
+pub(super) static POLL_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1_000);
+
+pub(super) fn poll() -> Duration {
+    Duration::from_millis(POLL_MS.load(Relaxed))
+}
+
 const UNHELD: usize = 64;
 const UNHELD_SECS: u64 = 60;
 const FRAMES: usize = 64;
@@ -270,13 +275,13 @@ impl Hub {
         !held.is_empty()
     }
 
-    /// The publisher: asleep while no stream holds a key, else a pass each second or at once on `kick`; a screen built this second waits for the next, one moved only by a slow signal waits `serve_rebuild_secs`.
+    /// The publisher: asleep while no stream holds a key, else a pass each poll interval (1 s) or at once on `kick`; a screen built this second waits for the next, one moved only by a slow signal waits `serve_rebuild_secs`.
     pub fn publish(&self, s: &Server) {
         loop {
             let held = self.pass(s);
             let k = lock(&self.kicked.0);
             let mut k = if held {
-                let w = self.kicked.1.wait_timeout_while(k, POLL, |k| !*k);
+                let w = self.kicked.1.wait_timeout_while(k, poll(), |k| !*k);
                 w.unwrap_or_else(PoisonError::into_inner).0
             } else {
                 (self.kicked.1.wait_while(k, |k| !*k)).unwrap_or_else(PoisonError::into_inner)

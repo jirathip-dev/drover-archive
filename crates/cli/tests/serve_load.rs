@@ -99,7 +99,7 @@ fn api_v1_reads_and_live_answer_within_200ms_with_the_db_write_locked_and_gh_slo
 
 #[test]
 fn eight_silent_live_streams_are_dropped_after_two_missed_heartbeats_and_a_ninth_connects() {
-    drover::serve::tune_timings(None, Some(100));
+    drover::serve::tune_timings(None, Some(100), None);
     let (c, addr, _) = server("load-silent", CONFIG);
     let (fleet, now) = ("f".repeat(30_000), drover::now());
     for n in 0..400 {

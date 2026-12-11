@@ -1,5 +1,5 @@
-about = "serve's /live stream, host sampler, and local fleet dogfood end to end, nightly (#1575, #2778): these real-time and multi-round CLI tests exceed the 2 s pull request budget"
-fix = "fix the stream or sampler behaviour the failing live.rs test names"
+about = "local fleet dogfood end to end, nightly (#2778): these multi-round CLI tests exceed the 2 s pull request budget; the serve stream and sampler tests run per PR in serve_web (#2211)"
+fix = "fix the dogfood behaviour the failing test names"
 budget_secs = 600
 leg = "release"
 when = "nightly"
