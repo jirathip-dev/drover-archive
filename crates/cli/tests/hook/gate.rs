@@ -43,6 +43,11 @@ fn full_gate_runs_are_refused() {
         "./.gatekeeper/run pin 1.10.1 && ./.gatekeeper/run check",
         "./.gatekeeper/run",
         "./.gatekeeper/run baseline",
+        "./.gatekeeper/run baseline --all",
+        "./.gatekeeper/run baseline all",
+        "./.gatekeeper/run baseline every",
+        "./.gatekeeper/run baseline rust/clippy core/arch",
+        "./.gatekeeper/run baseline rust/clippy && ./.gatekeeper/run check",
     ]);
 }
 
@@ -56,6 +61,8 @@ fn gatekeeper_calls_that_run_no_gate_are_allowed() {
         "./.gatekeeper/run list --json",
         "./.gatekeeper/run --help",
         "bash .gatekeeper/run help",
+        "./.gatekeeper/run baseline rust/clippy",
+        "bash .gatekeeper/run baseline local/allow-count > out.log",
     ] {
         assert_eq!(run(&ws, "", cmd), "", "{cmd} allowed");
     }

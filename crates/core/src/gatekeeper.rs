@@ -124,8 +124,12 @@ pub(crate) fn unwrapped() -> String {
 }
 
 pub(crate) fn runs_no_gate(cmd: &str, words: &[&str]) -> bool {
-    let sub = words.iter().skip_while(|w| !w.ends_with(WRAPPER)).nth(1).copied();
-    cmd == WRAPPER && matches!(sub, Some("pin" | "list" | "help" | "--help" | "-h"))
+    let mut args = words.iter().skip_while(|w| !w.ends_with(WRAPPER)).skip(1).copied();
+    let sub = args.next();
+    let gates: Vec<&str> = args.take_while(|w| !w.contains(['>', '<'])).collect();
+    let one_gate = matches!(gates[..], [g] if !g.starts_with('-') && !matches!(g, "all" | "every"));
+    cmd == WRAPPER
+        && (matches!(sub, Some("pin" | "list" | "help" | "--help" | "-h")) || sub == Some("baseline") && one_gate)
 }
 
 fn list(timed: &dyn Runner, wt: &Path) -> Result<Value, String> {
