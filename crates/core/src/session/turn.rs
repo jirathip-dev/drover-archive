@@ -124,7 +124,7 @@ fn ended(ctx: &Ctx, cfg: &Config, r: &dyn Runner, sp: &Event, (name, lane): (&st
     if let Some(t) = text {
         crate::shed::prompt(r, name, &t)?;
     }
-    if let Some(issue) = sp.issue {
+    if let Some(issue) = sp.issue.filter(|_| seen != "turn") {
         crate::drive::kick_once(ctx, r, (&sp.fleet, issue), "stop", None);
     }
     Ok(())

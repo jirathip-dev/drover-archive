@@ -338,6 +338,44 @@ fn the_follower_tells_a_judged_lane_its_refusals_once_and_stops_one_that_acts_un
 }
 
 #[test]
+fn a_judged_lanes_turn_end_after_drover_turn_kicks_nothing_more() {
+    let lane = "sendmeter-impl-12";
+    let ev = |seq: u64, kind: Value| {
+        let mut e = json!({"seq": seq, "name": lane, "labels": lane_labels()});
+        e.as_object_mut().unwrap().extend(kind.as_object().unwrap().clone());
+        e
+    };
+    let events = vec![
+        ev(1, json!({"event": "reply", "text": "done", "stop_reason": "end_turn"})),
+        ev(2, json!({"event": "turn", "prompt": "again"})),
+        ev(3, json!({"event": "reply", "text": "done", "stop_reason": "end_turn"})),
+    ];
+    let b = FakeShed::start(shed::proto::VERSION, events);
+    let c = ctx(&tmpdir("acp-turned"), &judged_config(&b.sock));
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let wt = c.state.parent().unwrap().join("wt");
+    std::fs::create_dir_all(&wt).unwrap();
+    let sp = json!({"agent": lane, "pane": lane, "role": "impl", "worktree": wt, "guard": "judge", "acp": "fake-acp",
+        "version": "1.0.0", "runtime": "shed-acp"});
+    drover::events::append(&c.state, &Event::new(c.now, "sendmeter", Some(12), "spawn", sp)).unwrap();
+    std::fs::write(drover::hook::turn_mark(&c.state, "sendmeter:12:impl"), "turn").unwrap();
+    let cfg = drover::config::Config::load(&c.config).unwrap();
+    b.lane(lane, "working", &wt.to_string_lossy());
+    let wire = b.shed().wire;
+    let r = OnShed(Fake::default().reply("git -C", ""), b);
+    drover::session::stamp::intake(&c, &cfg, &r, &wire).unwrap();
+    let calls = r.0.calls.borrow();
+    let kicks = calls
+        .iter()
+        .filter(|c| c.contains(" kick sendmeter 12 --why stop"))
+        .count();
+    assert_eq!(
+        kicks, 1,
+        "only the turn with no `drover turn` kicks at its end: {calls:?}"
+    );
+}
+
+#[test]
 fn drover_set_puts_a_role_on_any_agent() {
     let b = FakeShed::new();
     let c = acp_ctx("acp-set-agent", &acp_config(&b.sock, "claude"));
