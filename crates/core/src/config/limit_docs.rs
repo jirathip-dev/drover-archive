@@ -66,7 +66,7 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "disk_walk_minutes",
-        "housekeeping walks the worktrees, the lane build folders and the pipeline cache to size them at most this often; between walks it only sweeps finished lanes' build folders and prunes kept run files",
+        "housekeeping walks the worktrees, the lane build folders and the pipeline cache to size them at most this often, and a pipeline run trims the cache only when its walk is due; between walks it only sweeps finished lanes' build folders and prunes kept run files",
     ),
     (
         "check_slots",

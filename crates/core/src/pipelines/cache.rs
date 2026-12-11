@@ -252,6 +252,14 @@ pub fn trim(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, dry: b
     Ok(freed)
 }
 
+pub(super) fn trim_due(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<u64> {
+    let every = cfg.limits.disk_walk_minutes.saturating_mul(60);
+    if !super::cache_root(ctx).is_dir() || !crate::timer::due(ctx, "cache-walk", every)? {
+        return Ok(0);
+    }
+    trim(ctx, cfg, r, out, false)
+}
+
 fn stamp(ctx: &Ctx) -> PathBuf {
     ctx.state.with_file_name("pipeline-cache.du")
 }

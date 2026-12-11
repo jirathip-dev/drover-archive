@@ -205,6 +205,41 @@ fn the_hook_kicks_its_lanes_issue_once_per_turn_and_is_inert_outside_lanes() {
 }
 
 #[test]
+fn a_review_lanes_turn_end_after_its_verdict_kicks_nothing() {
+    let c = ctx(&tmpdir("kick-verdict"), CONFIG);
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    std::env::remove_var("DROVER_OUTBOX");
+    set_env("DROVER_LANE", "sendmeter:24:rev");
+    let mark = drover::hook::turn_mark(&c.state, "sendmeter:24:rev");
+    std::fs::write(&mark, "prompt").unwrap();
+    let stop_kicks = || {
+        let r = Fake::default();
+        let stop = json!({"hook_event_name": "Stop", "session_id": "s"}).to_string();
+        let argv = ["drover", "hook", "--role", "rev"].map(String::from).to_vec();
+        drover::main_with(argv, &c, &r, &mut vec![], &mut stop.as_bytes());
+        let calls = r.calls.borrow();
+        calls
+            .iter()
+            .filter(|c| c.contains(" kick sendmeter 24 --why stop"))
+            .count()
+    };
+    let before = stop_kicks();
+    let verdict = std::env::temp_dir().join(format!("fleet-test-verdict-{}.md", std::process::id()));
+    std::fs::write(&verdict, "PASS\n").unwrap();
+    let sha = "a".repeat(40);
+    let file = verdict.to_string_lossy().into_owned();
+    run(
+        &c,
+        &Fake::default(),
+        &["verdict", "sendmeter", "24", "PASS", "--sha", &sha, "--file", &file],
+    );
+    std::fs::remove_file(&verdict).ok();
+    let after = stop_kicks();
+    std::env::remove_var("DROVER_LANE");
+    assert_eq!((before, after), (1, 0), "the lane's `drover verdict` kicked it");
+}
+
+#[test]
 fn turn_working_kicks_nothing_and_any_other_turn_end_kicks_its_issue() {
     let c = ctx(&tmpdir("kick-turn"), CONFIG);
     std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();

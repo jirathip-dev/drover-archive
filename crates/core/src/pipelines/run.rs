@@ -53,7 +53,7 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
         return Ok(1);
     }
     let steps = runs::steps(ctx, id)?;
-    super::cache::trim(ctx, cfg, r, out, false).ok();
+    super::cache::trim_due(ctx, cfg, r, out).ok();
     let max = f.check_slots.unwrap_or(cfg.limits.check_slots);
     let made = match low_disk(cfg, r) {
         Some(why) => Ok(Made::Wait(why)),
@@ -81,7 +81,7 @@ pub fn run(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet,
             end?
         }
     };
-    super::cache::trim(ctx, cfg, r, out, false).ok();
+    super::cache::trim_due(ctx, cfg, r, out).ok();
     report(ctx, cfg, (r, out), &run, (&host, me), end)
 }
 

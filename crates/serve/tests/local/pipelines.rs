@@ -647,6 +647,41 @@ fn claimed_lint(w: &World, r: &Host) -> u64 {
 }
 
 #[test]
+fn runs_walk_the_pipeline_cache_at_most_once_per_disk_walk_minutes() {
+    let w = world("pl-walk");
+    let slot = w.c.state.with_file_name("pipelines").join("cache/sendmeter/slot-0/co");
+    std::fs::create_dir_all(&slot).unwrap();
+    let fake = Fake::default();
+    let r = Host::new(&fake);
+    let id = claimed_lint(&w, &r);
+    let walks = |c: &drover::Ctx, id: u64| {
+        let (code, out) = run(c, &r, &["pipeline", "run", "sendmeter", &id.to_string()]);
+        assert_eq!(code, 0, "{out}");
+        out.lines()
+            .filter(|l| l.starts_with("pipeline cache: ") && l.contains(" GB of "))
+            .count()
+    };
+    let again = |c: &drover::Ctx| {
+        assert_eq!(run(c, &r, &["pipeline", "start", "sendmeter", "lint"]).0, 0);
+        let id = all(&w, Some("lint")).iter().map(|x| x.id).max().unwrap();
+        pass_at(c, &r);
+        id
+    };
+    let first = walks(&w.c, id);
+    let soon = drover::Ctx {
+        now: w.c.now + 29 * 60,
+        ..w.c.clone()
+    };
+    let next = walks(&soon, again(&soon));
+    let later = drover::Ctx {
+        now: w.c.now + 30 * 60,
+        ..w.c.clone()
+    };
+    let last = walks(&later, again(&later));
+    assert_eq!((first, next, last), (1, 0, 1), "one walk per 30 min across runs");
+}
+
+#[test]
 fn a_running_run_whose_process_is_gone_is_queued_again_and_a_finished_one_only_by_rerun() {
     let w = world("pl-crash");
     let fake = Fake::default();

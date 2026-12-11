@@ -1145,7 +1145,11 @@ pub fn main_with(args: Vec<String>, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Wri
             | Cmd::Turn { .. }
             | Cmd::Pr { cmd: Some(_), .. }
     );
-    if let (Cmd::Turn { .. }, Some(lane)) = (&cli.cmd, crate::config::env("DROVER_LANE")) {
+    let kicks_own = matches!(
+        cli.cmd,
+        Cmd::Turn { .. } | Cmd::Verdict(crate::gate::cmd::Args { cmd: None, .. })
+    );
+    if let (true, Some(lane)) = (kicks_own, crate::config::env("DROVER_LANE")) {
         std::fs::write(hook::turn_mark(&ctx.state, &lane), "turn").ok();
     }
     let mut sent: Vec<String> = args.into_iter().skip(1).collect();
