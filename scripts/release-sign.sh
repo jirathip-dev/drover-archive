@@ -28,7 +28,7 @@ g2_sha=f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a
 [ "$(shasum -a 256 "$g2" | cut -d' ' -f1)" = "$g2_sha" ] || { echo "$g2: sha256 is not the pinned one" >&2; exit 1; }
 dir=$(mktemp -d)
 kc="$dir/release.keychain-db"
-trap 'security delete-keychain "$kc" 2>/dev/null; rm -rf "$dir"' EXIT
+trap 'security delete-keychain "$kc" 2>/dev/null || true; rm -rf "$dir"' EXIT
 pw=$(openssl rand -hex 16)
 security create-keychain -p "$pw" "$kc"
 security set-keychain-settings -lut 3600 "$kc"

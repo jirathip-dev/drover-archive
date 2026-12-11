@@ -707,3 +707,51 @@ exit 0"#,
     );
     assert!(err.contains("notarization not accepted"), "{err}");
 }
+
+#[test]
+fn release_sign_removes_its_temp_folder_when_it_fails_before_the_keychain_exists() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/release-sign.sh");
+    let dir = std::env::temp_dir().join(format!("drover-release-sign-trap-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    let bin = dir.join("bin");
+    let tmp = dir.join("tmp");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&tmp).unwrap();
+    let stub = |name: &str, body: &str| {
+        let p = bin.join(name);
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    stub("file", "echo 'Mach-O 64-bit executable arm64'");
+    stub("lipo", "echo 'arm64'");
+    stub(
+        "mktemp",
+        &format!("exec /usr/bin/mktemp -d '{}/rs.XXXXXX'", tmp.display()),
+    );
+    stub("openssl", "exit 1");
+    stub("security", r#"[ "$1" = "delete-keychain" ] && exit 1; exit 0"#);
+    let target = dir.join("drover-aarch64-apple-darwin");
+    std::fs::write(&target, "stub\n").unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    let out = Command::new("sh")
+        .arg(&script)
+        .arg(&target)
+        .env("PATH", path)
+        .env("MACOS_CERT_P12", "ZHVtbXk=")
+        .env("MACOS_CERT_PASSWORD", "pw")
+        .env("ASC_API_KEY_P8", "ZHVtbXk=")
+        .env("ASC_API_KEY_ID", "kid")
+        .env("ASC_API_ISSUER_ID", "iss")
+        .output()
+        .unwrap();
+    let left: Vec<_> = std::fs::read_dir(&tmp).unwrap().map(|e| e.unwrap().path()).collect();
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(!out.status.success(), "a failing openssl must exit non-zero");
+    assert!(
+        left.is_empty(),
+        "the EXIT trap must remove its temp folder, left: {left:?}"
+    );
+}
