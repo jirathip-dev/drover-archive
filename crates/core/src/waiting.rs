@@ -249,7 +249,7 @@ fn failed_start(events: &[Event], s: &IssueState) -> bool {
         .any(|e| e.is("turn-end", &s.fleet, s.issue))
 }
 
-fn wait_cleared<'a>(events: &'a [Event], t: &Event) -> Option<&'a Event> {
+pub(crate) fn wait_cleared<'a>(events: &'a [Event], t: &Event) -> Option<&'a Event> {
     let mine = |e: &&Event| e.kind == "wait-cleared" && e.fleet == t.fleet && e.issue == t.issue && e.seq > t.seq;
     events.iter().rfind(mine)
 }

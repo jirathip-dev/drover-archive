@@ -295,8 +295,13 @@ pub fn health(ctx: &Ctx, cfg: &Config, events: &[Event], sessions: &Sessions, s:
             Health::Fine
         };
     }
+    let turn = crate::waiting::turn(events, s).filter(|_| s.build.as_deref() == Some(role));
+    let cleared = turn
+        .filter(|t| t.str("state") == Some("waiting"))
+        .and_then(|t| crate::waiting::wait_cleared(events, t));
     let since = stamp::since(events, lane).unwrap_or(sp.ts).max(sp.ts);
-    let turned = s.build.as_deref() == Some(role) && crate::waiting::turn(events, s).is_some();
+    let since = cleared.map_or(since, |c| since.max(c.ts));
+    let turned = turn.is_some() && cleared.is_none();
     let due =
         || live == Status::Failed || crate::clock::reached(ctx.now, since + cfg.limits.stall_minutes * 60, "stall");
     if live.quiet() && !turned && due() {

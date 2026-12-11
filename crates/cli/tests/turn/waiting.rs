@@ -304,3 +304,42 @@ fn a_wait_past_wait_max_hours_is_one_owner_card_naming_the_target() {
     assert!(cards[0].str("reason").unwrap().contains("#7"));
     assert_eq!(sh.sent(LANE), Vec::<String>::new());
 }
+
+#[test]
+fn a_hibernated_lanes_cleared_wait_lands_before_it_is_logged_then_the_stall_ladder_drives_it() {
+    const STALL: u64 = 30 * 60;
+    let (c, sh) = lane("wait-asleep");
+    let wt = c.worktrees.join("sendmeter/issue-12");
+    sh.lane(LANE, "hibernated", &wt.to_string_lossy());
+    let r = fake(&[]);
+    wait(&c, &r, "#7");
+    ev(&c, 7, "merged", json!({"pr": 70}));
+    sh.lock().stats = crate::common::fake_shed::load(5.0);
+    drive(&at(&c, 60), &r);
+    assert_eq!(
+        told(&sh, "#7"),
+        0,
+        "held while the host has no room: {:?}",
+        sh.methods()
+    );
+    assert!(kinds(&c, "wait-cleared").is_empty(), "logged only once it lands");
+    sh.lock().stats = crate::common::fake_shed::load(80.0);
+    sh.wait_ends(LANE, "timeout");
+    drive(&at(&c, 120), &r);
+    assert!(told(&sh, "#7") > 0, "{:?}", sh.methods());
+    assert!(kinds(&c, "wait-cleared").is_empty(), "typed but never picked up");
+    sh.lock().waits.remove(LANE);
+    drive(&at(&c, 180), &r);
+    assert_eq!(kinds(&c, "wait-cleared").len(), 1, "{:?}", sh.methods());
+    drive(&at(&c, 180 + STALL - 60), &r);
+    assert!(kinds(&c, "stall-nudged").is_empty());
+    let out = drive(&at(&c, 180 + STALL), &r);
+    assert_eq!(kinds(&c, "stall-nudged").len(), 1, "{out}");
+    let (_, w) = run(&at(&c, 180 + STALL + 60), &r, &["waiting", "sendmeter"]);
+    assert!(!w.contains("nothing drives this"), "{w}");
+    let out = drive(&at(&c, 180 + 2 * STALL + 60), &r);
+    let rs = kinds(&c, "respawn");
+    assert_eq!(rs.len(), 1, "{out}");
+    assert_eq!(rs[0].str("why"), Some("stalled after its nudge"));
+    assert!(kinds(&c, "needs-human").is_empty());
+}
