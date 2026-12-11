@@ -27,7 +27,7 @@ variables:
       - .cache/runner-temp
       - web/node_modules
   before_script:
-    - apt-get update -qq && apt-get install -y -qq --no-install-recommends build-essential pkg-config libssl-dev ca-certificates curl git python3
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends build-essential pkg-config libssl-dev ca-certificates curl git lsof python3
     - |
       if ! command -v rustup >/dev/null 2>&1; then
         curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none

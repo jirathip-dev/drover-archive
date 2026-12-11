@@ -276,6 +276,7 @@ fn pr_gate() {
     }
     let repeats: usize = std::env::var("DROVER_PERF_GATE_REPEATS").map_or(5, |v| v.parse().unwrap());
     let noise: f64 = std::env::var("DROVER_PERF_GATE_NOISE_PCT").map_or(10.0, |v| v.parse().unwrap());
+    let scale: f64 = std::env::var("DROVER_PERF_GATE_CPU_SCALE").map_or(1.0, |v| v.parse().unwrap());
     let root = tmpdir("perf-gate");
     seed(&root.join("seed"));
     let base = std::env::var("DROVER_PERF_GATE_BASE").ok().map(PathBuf::from);
@@ -286,13 +287,23 @@ fn pr_gate() {
         .collect();
     let runs = sample_runs(&root, &exes, repeats);
     report(&format!(
-        "#2059 perf gate ({EVENTS} events, {repeats} runs each, noise floor {noise}%): best CPU ms and peak RSS MB"
+        "#2059 perf gate ({EVENTS} events, {repeats} runs each, noise floor {noise}%, CPU budgets x{scale}): best CPU ms and peak RSS MB"
     ));
-    let over = over(&runs, &CASES, noise);
+    let over = over(&runs, &scaled(scale), noise);
     assert!(
         over.is_empty(),
         "over budget or worse than the base beyond noise: {over:?}"
     );
+}
+
+fn scaled(cpu: f64) -> Vec<Case> {
+    CASES
+        .iter()
+        .map(|k| Case {
+            cpu_ms: k.cpu_ms * cpu,
+            ..*k
+        })
+        .collect()
 }
 
 fn unbounded() -> Vec<Case> {
@@ -342,4 +353,19 @@ fn an_idle_pass_at_20_ms_fails_whatever_the_base_and_each_budget_holds_without_a
         runs.insert((k.name, "head"), (vec![k.cpu_ms; 5], vec![k.rss_mb; 5]));
     }
     assert_eq!(over(&runs, &CASES, 10.0).len(), 6);
+}
+
+#[test]
+fn a_slower_runner_scales_the_cpu_budgets_not_the_rss_ones() {
+    let mut runs = Runs::new();
+    for k in &CASES {
+        runs.insert((k.name, "head"), (vec![k.cpu_ms * 2.0; 5], vec![k.rss_mb - 1.0; 5]));
+    }
+    assert_eq!(over(&runs, &scaled(1.0), 10.0).len(), 3);
+    assert_eq!(over(&runs, &scaled(3.0), 10.0), Vec::<String>::new());
+    runs.insert(("idle pass", "head"), (vec![1.0; 5], vec![IDLE_MB; 5]));
+    assert_eq!(
+        over(&runs, &scaled(3.0), 10.0),
+        ["idle pass peak RSS 30 >= budget 30 MB"]
+    );
 }

@@ -1,6 +1,6 @@
-about = "perf gate on PRs touching drive or state code: an idle drive pass, a busy one and the state read on a 300,000-event log, each in its own process; CPU ms and peak RSS under each case's hard budget (#2061: the idle pass under 20 ms CPU) and, as a ratchet (#2059), no worse than the base built on the same runner and run interleaved with it; the numbers go to the job summary"
+about = "perf gate on PRs touching drive or state code: an idle drive pass, a busy one and the state read on a 300,000-event log, each in its own process; CPU ms and peak RSS under each case's hard budget (#2061: the idle pass under 20 ms CPU on the Mini; #2797: CPU budgets x3 on the shared Linux runner) and, as a ratchet (#2059), no worse than the base built on the same runner and run interleaved with it; the numbers go to the job summary"
 fix = "bring the case under its budget and no slower or bigger than the base; a case over either names its runs in the log"
-budget_secs = 240
+budget_secs = 1200
 leg = "perf-pr"
 when = "nightly"
 setup = ["rust"]
@@ -44,7 +44,7 @@ set -- {--base}
 base=${2:-HEAD^1}
 export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_STRIP=false
 level() { for p in drover-core drover-sys drover; do printf ' --config profile.release.package.%s.opt-level=1' "$p"; done; for p in drover-server drover-chat drover-service; do printf ' --config profile.release.package.%s.opt-level=0' "$p"; done; }
-export DROVER_PERF_GATE_REPEATS=5 DROVER_PERF_GATE_NOISE_PCT=10
+export DROVER_PERF_GATE_REPEATS=5 DROVER_PERF_GATE_NOISE_PCT=10 DROVER_PERF_GATE_CPU_SCALE=3
 target=${CARGO_TARGET_DIR:-$PWD/target}
 out=$target/perf-gate
 git worktree remove --force "$out/base" 2>/dev/null || true
