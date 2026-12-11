@@ -1,7 +1,7 @@
 #![cfg(feature = "ts")]
-use drover_server::api::*;
-use drover_server::events::{fold, Event, IssueState};
-use drover_server::{hosts, propose, waiting::Waiting, Ctx};
+use drover_api::api::*;
+use drover_api::events::{fold, Event, IssueState};
+use drover_api::{hosts, propose, waiting::Waiting, Ctx};
 use serde_json::{json, Value};
 use std::path::Path;
 use ts_rs::TS;
@@ -47,14 +47,14 @@ macro_rules! each {
             ThreadRow,
             Rows,
             RowView,
-            drover_server::thread::Row,
-            drover_server::thread::Target,
-            drover_server::thread::RowKind,
-            drover_server::thread::Push,
-            drover_server::epic::Epic,
-            drover_server::epic::Member,
-            drover_server::epic::Landed,
-            drover_server::epic::Kid,
+            drover_api::thread::Row,
+            drover_api::thread::Target,
+            drover_api::thread::RowKind,
+            drover_api::thread::Push,
+            drover_api::epic::Epic,
+            drover_api::epic::Member,
+            drover_api::epic::Landed,
+            drover_api::epic::Kid,
             Link,
             ThreadView,
             QueuedMsg,
@@ -179,20 +179,20 @@ fn export_bindings() {
 #[test]
 fn export_plugin_manifest() {
     let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cooee-plugin.toml");
-    std::fs::write(out, drover_server::manifest::plugin_toml().unwrap()).unwrap();
+    std::fs::write(out, drover_api::manifest::plugin_toml().unwrap()).unwrap();
 }
 
 struct Canned(std::collections::BTreeMap<String, String>);
 
-impl drover_server::runner::Runner for Canned {
-    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover_server::runner::Out> {
+impl drover_api::runner::Runner for Canned {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover_api::runner::Out> {
         let line = format!("{prog} {}", args.join(" "));
         let out = self
             .0
             .iter()
             .filter(|(k, _)| line.starts_with(k.as_str()))
             .max_by_key(|(k, _)| k.len());
-        Ok(drover_server::runner::Out {
+        Ok(drover_api::runner::Out {
             code: i32::from(out.is_none()),
             stdout: out.map_or(String::new(), |o| o.1.clone()),
             stderr: String::new(),
@@ -233,11 +233,11 @@ fn same<T: serde::de::DeserializeOwned + serde::Serialize>(v: &Value) -> Value {
 fn serde_json_fits_the_types() {
     let (ctx, events) = demo();
     let d = ctx.home.parent().unwrap().to_path_buf();
-    let _scratch = drover_server::db::Scratch::start();
+    let _scratch = drover_api::db::Scratch::start();
     let canned = Canned(
         serde_json::from_str(&std::fs::read_to_string(ctx.config.with_file_name("runner.json")).unwrap()).unwrap(),
     );
-    let s = drover_server::serve::Server::new(&ctx, &canned, None);
+    let s = drover_api::serve::Server::new(&ctx, &canned, None);
     let get = |p: &str| {
         let res = String::from_utf8(s.respond(&format!("GET /api/v1/{p} HTTP/1.1\r\n\r\n"), ctx.now)).unwrap();
         assert!(res.starts_with("HTTP/1.1 200"), "{p}: {res}");

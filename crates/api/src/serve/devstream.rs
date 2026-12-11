@@ -1,6 +1,6 @@
 use super::hub::{Key, Queue};
 use super::screens::{line, Res};
-use super::{form, hash, header, hung_up, lock, sent, wire, Ctx, Server, JSON};
+use super::{form, hash, header, hung_up, lock, sent, sse, Ctx, Server, JSON};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -102,7 +102,7 @@ impl Server<'_> {
             now: crate::now(),
             ..self.ctx.clone()
         };
-        let mut z = wire::Stream::new(head);
+        let mut z = sse::Stream::new(head);
         let (mut ping, mut missed) = (crate::clock::instant(), 0);
         loop {
             let end = crate::clock::instant() + super::heartbeat().saturating_mul(2);

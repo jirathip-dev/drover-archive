@@ -10,6 +10,8 @@ build = "../core/build.rs"
 autotests = false
 
 [dependencies]
+anyhow.workspace = true
+drover-api.workspace = true
 drover-core.workspace = true
 drover-server.workspace = true
 drover-service.workspace = true

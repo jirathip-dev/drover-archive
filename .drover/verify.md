@@ -4,7 +4,7 @@ drover's UI is the phone page `drover serve` draws (docs/serve/page.md): the Que
 the cards above them, and their sheets. A lane cannot pair a browser to a live `drover serve`: pairing needs
 `drover serve approve`, which the lane hook refuses. So verify drives the `--demo` static export instead
 (docs/serve/export.md). It is built at the head from the synthetic `demo/` data by the same screen builders
-(`crates/server/src/serve/screens/`) and the same renderer (`web/dist`). Live taps, POSTs and streams are covered
+(`crates/api/src/serve/screens/`) and the same renderer (`web/dist`). Live taps, POSTs and streams are covered
 by the repo's Chrome test (Drive, last step).
 
 ## Launch

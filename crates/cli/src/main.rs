@@ -1,6 +1,6 @@
 fn main() {
     drover::SERVE.set((drover::hooks::serve, drover::serve::export)).ok();
-    drover::SERVICE.set(drover_service::main).ok();
+    drover::SERVICE.set(drover::serve::service).ok();
     drover::APP.set(drover_chat::main).ok();
     drover::drive::PAST_DEADLINE
         .set(|| {

@@ -1,4 +1,4 @@
-over budget: drover-server serve::tails::tests::the_tails_stay_under_their_bound
+over budget: drover-api serve::tails::tests::the_tails_stay_under_their_bound
 over budget: drover::asks_threads chat_index::a_quiet_tick_and_a_post_touch_only_new_events
 over budget: drover::drive respawn_pace::fifteen_gone_lanes_wait_out_a_busy_host_then_come_back_paced_by_respawn_per_pass
 over budget: drover::hosts_shed faults::a_spawn_behind_a_hung_shed_link_fails_within_its_bound_instead_of_waiting_forever

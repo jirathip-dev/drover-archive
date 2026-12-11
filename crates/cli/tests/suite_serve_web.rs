@@ -37,6 +37,8 @@ mod desk_play;
 mod desk_shell;
 #[path = "desk_stream.rs"]
 mod desk_stream;
+#[path = "edge_door.rs"]
+mod edge_door;
 #[path = "events_tab.rs"]
 mod events_tab;
 #[path = "form_only.rs"]

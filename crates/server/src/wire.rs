@@ -10,7 +10,7 @@ const PACKED: [&str; 4] = ["application/json", "text/javascript", "text/css", "i
 static ASSETS: Mutex<BTreeMap<String, Vec<u8>>> = Mutex::new(BTreeMap::new());
 
 fn names(head: &str, header: &str, token: &str) -> bool {
-    super::header(head, header).is_some_and(|v| {
+    crate::router::header(head, header).is_some_and(|v| {
         v.split(',').any(|e| {
             let mut it = e.split(';').map(str::trim);
             it.next().is_some_and(|t| t.eq_ignore_ascii_case(token)) && it.all(|p| p != "q=0")
@@ -36,7 +36,7 @@ pub async fn request(s: &mut TcpStream, buf: &mut Vec<u8>) -> std::io::Result<(V
         let end = buf.windows(4).position(|w| w == b"\r\n\r\n");
         if let Some(i) = end.filter(|_| want.is_none()) {
             let h = String::from_utf8_lossy(buf.get(..i).unwrap_or_default());
-            let n: usize = super::header(&h, "content-length")
+            let n: usize = crate::router::header(&h, "content-length")
                 .and_then(|n| n.parse().ok())
                 .unwrap_or(0);
             let most = if h.starts_with("POST /thread ") || h.starts_with("POST /action ") {
@@ -80,16 +80,16 @@ pub fn finish(res: Vec<u8>, path: &str, gz: bool, keep: bool) -> Vec<u8> {
     if keep {
         head = head.replace("Connection: close\r\n", "Connection: keep-alive\r\n");
     }
-    let ctype = super::header(&head, "content-type").unwrap_or_default();
+    let ctype = crate::router::header(&head, "content-type").unwrap_or_default();
     let worth = gz
         && body.len() > 1024
         && PACKED.iter().any(|p| ctype.starts_with(p))
-        && super::header(&head, "content-encoding").is_none();
+        && crate::router::header(&head, "content-encoding").is_none();
     let packed = worth.then(|| {
-        if !super::header(&head, "cache-control").is_some_and(|c| c.contains("immutable")) {
+        if !crate::router::header(&head, "cache-control").is_some_and(|c| c.contains("immutable")) {
             return pack(body).ok();
         }
-        let mut kept = super::lock(&ASSETS);
+        let mut kept = ASSETS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(z) = kept.get(path) {
             return Some(z.clone());
         }
@@ -109,28 +109,4 @@ pub fn finish(res: Vec<u8>, path: &str, gz: bool, keep: bool) -> Vec<u8> {
         1,
     );
     [head.into_bytes(), z].concat()
-}
-
-/// An event stream's bytes, gzipped and flushed message by message when the client took gzip.
-pub struct Stream(Option<GzEncoder<Vec<u8>>>);
-
-impl Stream {
-    /// A stream for the request `head`.
-    pub fn new(head: &str) -> Self {
-        Self(gzip(head).then(|| GzEncoder::new(vec![], Compression::default())))
-    }
-
-    /// `msg`'s bytes on the wire: its status line and headers as they are, the rest through the stream's gzip.
-    pub fn frame(&mut self, msg: &str) -> std::io::Result<Vec<u8>> {
-        let Some(z) = self.0.as_mut() else {
-            return Ok(msg.as_bytes().to_vec());
-        };
-        let (head, body) = match msg.split_once("\r\n\r\n") {
-            Some((h, b)) if msg.starts_with("HTTP/") => (format!("{h}\r\nContent-Encoding: gzip\r\n\r\n"), b),
-            _ => (String::new(), msg),
-        };
-        z.write_all(body.as_bytes())?;
-        z.flush()?;
-        Ok([head.into_bytes(), std::mem::take(z.get_mut())].concat())
-    }
 }

@@ -6,7 +6,7 @@ paths = ["crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "assets
 run = '''
 set -eu
 sh scripts/web-install.sh
-PATH="$PWD/web/node_modules/.bin:$PATH" {tool:cargo-nextest} nextest run --locked -p drover-server --features ts -E 'test(/serde_json_fits_the_types/)'
+PATH="$PWD/web/node_modules/.bin:$PATH" {tool:cargo-nextest} nextest run --locked -p drover-api --features ts -E 'test(/serde_json_fits_the_types/)'
 names=$(grep -oE '^export type [A-Za-z]+' assets/types/api.d.ts | cut -d' ' -f3 | paste -sd'|' -)
 bad=$(grep -rnE --include='*.ts' "\b(type|interface|class) ($names)\b" assets | grep -v '^assets/types/' || true)
 if [ -n "$bad" ]; then echo "hand-written copy of a generated type (import it from assets/types/api): $bad"; exit 1; fi

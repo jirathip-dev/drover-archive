@@ -3,11 +3,11 @@ mod threads;
 mod ui;
 
 use anyhow::Result;
+pub use drover_api::serve::Local;
 use drover_core::events::working;
 use drover_core::runner::Runner;
 pub use drover_core::Open;
 use drover_core::{orchestrator, Ctx};
-pub use drover_server::serve::Local;
 use ratatui::crossterm::event::{self, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::Rect;
 use ratatui::{backend::Backend, Frame, Terminal};

@@ -7,33 +7,27 @@ use crate::api::{
 use crate::config::{Config, Limits, Role};
 use crate::events::{age, append, working, Event, IssueState, Json, States};
 use crate::gate::{gate, refused, Refusal};
-use crate::handover::Handover;
 use crate::host::{self, Host};
 use crate::runner::{Out, Runner};
 use crate::snapshot::{key_in, out, Snapshot};
 use crate::{devices, gh, lanes, queue, Ctx};
 use anyhow::{bail, Context, Result};
-use blocks::theme::Scheme;
 use serde_json::json;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::io::ErrorKind::{TimedOut, WouldBlock};
 use std::io::Write;
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-mod built;
-use built::{ASSETS, FILES, PNG, SVG, VER};
 mod chat;
-mod conn;
 #[path = "cooee.rs"]
 mod cooee;
 mod design;
-mod device;
 mod fresh;
 mod hub;
 mod jobs;
@@ -41,12 +35,36 @@ mod kit;
 mod rows;
 mod screens;
 pub use screens::local::{Done, Local, Place};
-mod desk;
+pub use screens::page_places;
 mod devstream;
 mod slo;
+mod sse;
 mod tails;
 mod v1;
-mod wire;
+
+const PNG: &str = "image/png";
+const SVG: &str = "image/svg+xml";
+
+/// What the API needs of the page's server: its build (`X-Build`, each stream frame) and its theme check.
+pub struct Page {
+    /// The page's build (the page server's `assets::build`).
+    pub build: u32,
+    /// Whether a theme loads, else why not (the page server's `theme::check`).
+    pub theme: fn(&Ctx, &str) -> std::result::Result<(), String>,
+    /// The colour schemes refused, each with why (the page server's `theme::refused`).
+    pub schemes: fn(&Ctx) -> Vec<String>,
+}
+
+static PAGE: std::sync::OnceLock<Page> = std::sync::OnceLock::new();
+
+/// Hand the API the page's facts, once a process (the launcher does).
+pub fn page(p: Page) {
+    drop(PAGE.set(p));
+}
+
+fn page_build() -> u32 {
+    PAGE.get().map_or(0, |p| p.build)
+}
 
 static HEARTBEAT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(5_000);
 
@@ -54,17 +72,14 @@ pub(crate) fn heartbeat() -> Duration {
     Duration::from_millis(HEARTBEAT_MS.load(Relaxed))
 }
 
-/// Override the HTTP request read timeout, the SSE heartbeat and/or the live poll interval in milliseconds.
-pub fn tune_timings(read_timeout_ms: Option<u64>, heartbeat_ms: Option<u64>, poll_ms: Option<u64>) {
-    read_timeout_ms.into_iter().for_each(conn::set_read_timeout_ms);
+/// Override the SSE heartbeat and/or the live poll interval in milliseconds.
+pub fn tune_timings(heartbeat_ms: Option<u64>, poll_ms: Option<u64>) {
     for (at, ms) in [(&HEARTBEAT_MS, heartbeat_ms), (&hub::POLL_MS, poll_ms)] {
         if let Some(ms) = ms {
             at.store(ms.max(1), Relaxed);
         }
     }
 }
-
-const SW: &str = include_str!("../assets/sw.js");
 
 type Auth = std::result::Result<devices::Device, String>;
 fn busy(a: &Auth) -> bool {
@@ -83,7 +98,6 @@ fn sent(s: &mut TcpStream, mut b: &[u8], end: Instant) -> bool {
 
 type Cache = Arc<Mutex<BTreeMap<String, (u64, Option<String>)>>>;
 const BUSY: &[u8] = b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n";
-const TOO_LARGE: &[u8] = b"HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nContent-Length: 33\r\n\r\n{\"line\":\"request body too large\"}";
 static STARTED: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
 thread_local!(static LISTED: std::cell::RefCell<Option<std::rc::Rc<OnceCell<Option<crate::session::Sessions>>>>> = const { std::cell::RefCell::new(None) });
 
@@ -94,22 +108,15 @@ fn build<T>(f: impl FnOnce() -> T) -> T {
     t
 }
 
-pub fn serve_on(ctx: &Ctx, r: &dyn Runner, l: TcpListener, read_only: bool) -> Result<()> {
-    serve_with(ctx, r, l, read_only, None, None)
-}
-
-pub fn serve_with(
+/// Host the API for the page's server (`edge`, on `addr`; none: read-only): warm it, run its background reads, then `edge` until the process ends.
+pub fn host(
     ctx: &Ctx,
     r: &dyn Runner,
-    l: TcpListener,
-    read_only: bool,
-    ho: Option<&Handover>,
-    device: Option<&TcpListener>,
+    addr: Option<String>,
+    how: &str,
+    edge: impl FnOnce(&Server<'_>) -> Result<()>,
 ) -> Result<()> {
     devices::cooee_token(ctx)?;
-    let addr = (!read_only)
-        .then(|| l.local_addr().map(|a| a.to_string()))
-        .transpose()?;
     let with = (r.shed().is_none())
         .then(|| Config::kept(ctx).ok()?.shed())
         .flatten()
@@ -121,39 +128,17 @@ pub fn serve_with(
         ..Server::new(ctx, r, addr).deferring()
     };
     STARTED.get_or_init(|| ctx.now);
-    started(
-        ctx,
-        if ho.is_some_and(Handover::inherited) {
-            "handover"
-        } else {
-            "cold"
-        },
-    );
+    started(ctx, how);
     for _ in 0..2 {
         s.warm();
         s.refresh(crate::now());
     }
-    let (h, w) = (
-        s.host.clone(),
-        Server {
-            fresh: true,
-            cache: s.cache.clone(),
-            listed: s.listed.clone(),
-            kick: s.kick.clone(),
-            host: s.host.clone(),
-            ..Server::new(ctx, r, s.addr.clone())
-        },
-    );
+    let w = s.ticker(r);
     let s = &s;
     std::thread::scope(|sc| {
         let limits = || ctx.limits();
         sc.spawn(move || loop {
-            let mut hs = host::sample(ctx, r);
-            host::pace(&ctx.state, None, &mut hs, crate::now());
-            host::window(&ctx.state, &mut hs);
-            *lock(&h) = hs;
-            s.read_hosts(crate::now());
-            s.r.sampled(crate::now());
+            s.sample_hosts(r);
             crate::clock::sleep(Duration::from_secs(limits().serve_host_secs.max(1)));
         });
         for src in fresh::Source::ALL {
@@ -180,37 +165,8 @@ pub fn serve_with(
                 }
             }
         });
-        if let Some(d) = device {
-            sc.spawn(move || s.device(d, ho));
-        }
-        let sock = ho.and_then(Handover::ready);
-        if let Some((h, sock)) = ho.zip(sock) {
-            sc.spawn(move || h.control(&sock));
-        }
-        let (jobs, todo) = channel::<conn::Job>();
-        sc.spawn(move || {
-            for j in todo {
-                sc.spawn(move || {
-                    j.answer(|st, req, over| s.one(st, req, over).unwrap_or(false));
-                    s.deliver();
-                });
-            }
-        });
-        conn::accept(
-            l,
-            jobs,
-            BUSY,
-            || lock(&s.timing).busy(crate::now()),
-            |idle| {
-                if let Some(h) = ho.filter(|h| h.stopping()) {
-                    s.hub.close();
-                    h.left();
-                    h.finish(|| idle() && !lock(&s.tapped).busy());
-                }
-            },
-        )
-    })?;
-    Ok(())
+        edge(s)
+    })
 }
 
 /// This start (`cold`, `handover`; `failed`) in `serve-starts` (its last day kept) for `drover check`.
@@ -354,21 +310,6 @@ fn header<'h>(head: &'h str, name: &str) -> Option<&'h str> {
             .filter(|(k, _)| k.trim().eq_ignore_ascii_case(name))
             .map(|(_, v)| v.trim())
     })
-}
-
-fn client(head: &str) -> &str {
-    let peer = header(head, "x-peer").unwrap_or_default();
-    let fwd = header(head, "x-forwarded-for")
-        .and_then(|f| f.rsplit(',').next())
-        .map(str::trim);
-    let fwd = fwd
-        .or_else(|| header(head, "tailscale-user-login"))
-        .filter(|f| !f.is_empty());
-    peer.parse::<std::net::IpAddr>()
-        .is_ok_and(|p| p.is_loopback())
-        .then_some(fwd)
-        .flatten()
-        .unwrap_or(peer)
 }
 
 fn form(s: &str) -> BTreeMap<String, String> {
@@ -517,13 +458,6 @@ fn ctype(name: &str) -> &'static str {
         "svg" => SVG,
         _ => "application/octet-stream",
     }
-}
-
-fn esc(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }
 
 fn mtime(ctx: &Ctx) -> String {
@@ -695,18 +629,6 @@ pub fn act(role: &str, state: &str) -> &'static str {
     }
 }
 
-fn kind(head: &str) -> String {
-    let ua = header(head, "user-agent").unwrap_or_default();
-    let k = |l: &[&'static str], d| l.iter().copied().find(|k| ua.contains(k)).unwrap_or(d);
-    format!(
-        "{} {}",
-        k(&["iPhone", "iPad", "Android", "Mac", "Windows", "Linux"], "device"),
-        k(&["Firefox", "Edg", "Chrome", "Safari"], "")
-    )
-    .trim_end()
-    .into()
-}
-
 impl<'a> Server<'a> {
     pub fn new(ctx: &'a Ctx, r: &'a dyn Runner, addr: Option<String>) -> Self {
         crate::db::tune(&ctx.state, &ctx.limits());
@@ -752,44 +674,55 @@ impl<'a> Server<'a> {
         self.reread(now, true);
     }
 
-    fn one(&self, s: &mut TcpStream, buf: &[u8], over: bool) -> std::io::Result<bool> {
-        if over {
-            return s.write_all(TOO_LARGE).map(|()| false);
-        }
-        let peer = s.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default();
-        let req = String::from_utf8_lossy(buf).replacen("\r\n", &format!("\r\nX-Peer: {peer}\r\n"), 1);
+    /// Answer a stream request (`GET /stream`, a screen's `/stream`, `/api/v1/rows/stream`) on `s` until either side closes.
+    pub fn follow(&self, s: &mut TcpStream, req: &str) -> std::io::Result<()> {
         let target = req.split_whitespace().nth(1).unwrap_or_default();
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
-        if req.starts_with("GET ") && path == "/api/v1/rows/stream" {
-            return self.rows_stream(s, &req).map(|()| false);
+        if path == "/api/v1/rows/stream" {
+            return self.rows_stream(s, req);
         }
-        if req.starts_with("GET ") && path == "/stream" {
-            return self.device_stream(s, &req).map(|()| false);
+        if path == "/stream" {
+            return self.device_stream(s, req);
         }
-        if req.starts_with("GET ") && path.starts_with("/screens/") && path.ends_with("/stream") {
-            return self.stream(s, &req, path, query).map(|()| false);
-        }
+        self.stream(s, req, path, query)
+    }
+
+    /// The whole answer to one request off a socket: at most 16 writes at once (its deliveries wait for `deliver`).
+    pub fn answer(&self, req: &str) -> Vec<u8> {
         let write = !req.starts_with("GET ");
         if write && self.writes.fetch_add(1, Relaxed) >= 16 {
             self.writes.fetch_sub(1, Relaxed);
-            return s.write_all(BUSY).map(|()| false);
+            return BUSY.to_vec();
         }
-        let out = self.reply(&req, crate::now());
+        let out = self.reply(req, crate::now());
         if write {
             self.writes.fetch_sub(1, Relaxed);
             self.hub.kick();
         }
-        let head = req.split("\r\n\r\n").next().unwrap_or_default();
-        let keep = wire::keep(head);
-        s.write_all(&wire::finish(out, path, wire::gzip(head), keep))
-            .map(|()| keep)
+        out
+    }
+
+    /// Count a connection the page's server turned away as busy.
+    pub fn shed(&self) {
+        lock(&self.timing).busy(crate::now());
+    }
+
+    /// Whether no tap is running.
+    pub fn settled(&self) -> bool {
+        !lock(&self.tapped).busy()
+    }
+
+    /// End every stream: a successor took over.
+    pub fn hang_up(&self) {
+        self.hub.close();
     }
 
     pub(crate) fn later(&self, ctx: &Ctx, jobs: impl IntoIterator<Item = (Event, String)>) {
         lock(&self.later).extend(jobs.into_iter().map(|(e, l)| (ctx.clone(), Later::Thread(e, l))));
     }
 
-    fn deliver(&self) {
+    /// Run the deliveries the answers sent so far left waiting.
+    pub fn deliver(&self) {
         let jobs = std::mem::take(&mut *lock(&self.later));
         for (c, job) in jobs {
             match job {
@@ -893,97 +826,50 @@ impl<'a> Server<'a> {
             ..self.ctx.clone()
         };
         let text = |s: &str| s.as_bytes().to_vec();
-        let fail = |e: anyhow::Error| {
-            (
-                "500 Internal Server Error",
-                "text/plain",
-                format!("{e:#}\n").into_bytes(),
-            )
-        };
-        let (mut extra, mut cache) = (String::new(), "no-store");
+        let (mut extra, cache) = (String::new(), "no-store");
         let guarded = method == "GET"
             && (path.starts_with("/thread/")
                 || path.starts_with("/design/")
                 || path.starts_with("/shot/")
                 || path.starts_with("/check/"))
             || method == "POST" && self.addr.is_some();
-        let loopback =
-            header(head, "host").is_some_and(|h| ["127.0.0.1", "localhost", "[::1]"].iter().any(|l| names(l, h)));
         let a = OnceCell::new();
-        let dev = || self.auth(ctx, head, &a).as_ref().ok();
-        let deny = |msg: &str| {
-            let busy = a.get().is_some_and(busy);
-            let status = if busy {
-                "503 Service Unavailable"
-            } else {
-                "401 Unauthorized"
-            };
-            (
-                status,
-                "text/plain",
-                text(if busy { "board busy, retrying\n" } else { msg }),
-            )
-        };
         let (status, ctype, body) = match (method, path) {
             ("GET", p) if p.starts_with("/api/v1/design/") => self.design_store(ctx, head, &p[15..], &mut extra),
             (_, p) if p.starts_with("/api/") => self.api(ctx, head, (method, p), query, body, self.auth(ctx, head, &a)),
             (_, p) if p.starts_with("/cooee/") => self.cooee(ctx, head, (method, p), body),
-            ("GET", p) if p.starts_with("/screens/") => self.screen_get(ctx, head, p, query, self.auth(ctx, head, &a), &mut extra),
-            (_, p) if p.starts_with("/screens/") || p == "/action" => self.screens(ctx, head, (method, p), body, self.auth(ctx, head, &a)),
+            ("GET", p) if p.starts_with("/screens/") => {
+                self.screen_get(ctx, head, p, query, self.auth(ctx, head, &a), &mut extra)
+            }
+            (_, p) if p.starts_with("/screens/") || p == "/action" => {
+                self.screens(ctx, head, (method, p), body, self.auth(ctx, head, &a))
+            }
             ("POST", p) if p.starts_with("/stream/") => self.stream_sync(ctx, head, &p[8..], body),
-            ("POST", _) if self.addr.is_none() => ("405 Method Not Allowed", "text/plain", text("read-only: GET only\n")),
-            _ if guarded && !self.allowed(ctx, head) => ("403 Forbidden", "text/plain", text("forbidden: foreign Host or Origin\n")),
-            ("GET", "/pair/status") if busy(self.auth(ctx, head, &a)) => deny(""),
-            ("GET", p @ ("/" | "/play")) => self.page(ctx, &form(query), dev().is_some(), p)
-                .map_or_else(fail, |b| ("200 OK", HTML, b.into_bytes())),
-            ("GET", "/desk") => ("200 OK", HTML, desk::page("/").into_bytes()),
-            ("GET", "/pair/status") => ("200 OK", JSON, json!({"paired": dev().is_some()}).to_string().into_bytes()),
-            ("GET", p) if p.starts_with("/themes/") => match p[8..].split_once('/').filter(|(n, f)| !n.is_empty() && THEME.contains(f)) {
-                Some((n, f)) => theme(ctx, n, f).0.map_or(("404 Not Found", "text/plain", text("not in this theme\n")), |b| {
-                    ("200 OK", match (f.ends_with("json"), f.ends_with("png")) { (_, true) => PNG, (true, _) => JSON, _ => SVG }, b)
-                }),
-                None => ("404 Not Found", "text/plain", text("not a theme file\n")),
-            },
+            ("POST", _) if self.addr.is_none() => {
+                ("405 Method Not Allowed", "text/plain", text("read-only: GET only\n"))
+            }
+            _ if guarded && !self.allowed(ctx, head) => (
+                "403 Forbidden",
+                "text/plain",
+                text("forbidden: foreign Host or Origin\n"),
+            ),
             ("GET", p) if p.starts_with("/thread/") => {
                 let (t, name) = p[8..].split_once('/').unwrap_or_default();
                 let name = form(&format!("n={name}")).remove("n").unwrap_or_default();
-                let at = working(&ctx.state).ok().and_then(|ev| chat::file(ctx, &ev, t, &name, false));
+                let at = working(&ctx.state)
+                    .ok()
+                    .and_then(|ev| chat::file(ctx, &ev, t, &name, false));
                 disk_file(&ctx.limits(), at, ctype(&name), "no such file in the thread\n")
             }
             ("GET", p) if p.starts_with("/design/") => self.design_round(ctx, &p[8..]),
             ("GET", p) if p.starts_with("/shot/") => self.shot(ctx, &p[6..]),
-            ("GET", p) if p.starts_with("/check/") => disk_file(&ctx.limits(), screens::check_file(ctx, &p[7..]), ctype(p), "no such check file\n"),
-            ("GET", "/sw.js") => ("200 OK", "text/javascript", text(&SW.replace("@V", &format!("{VER:08x}")))),
-            ("GET", p) => {
-                let a = ASSETS.iter().chain(desk::WEB).find(|a| p == format!("/a/{VER:08x}/{}", a.0)).inspect(|_| cache = "public, max-age=31536000, immutable");
-                a.or_else(|| FILES.iter().find(|f| p.strip_prefix('/') == Some(f.0)).inspect(|_| cache = "public, max-age=86400")).map_or(("404 Not Found", "text/plain", text("not found\n")), |f| ("200 OK", f.1, f.2.to_vec()))
-            }
-            ("POST", "/pair/request") => match devices::cancel(ctx, header(head, "cookie").unwrap_or_default())
-                .and_then(|()| devices::request(ctx, &kind(head), client(head)))
-            {
-                Ok(Some((code, t))) => {
-                    extra = format!("Set-Cookie: hd={t}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Strict\r\n");
-                    let hint = Config::kept(ctx).ok().and_then(|c| c.serve.approve_hint).unwrap_or_default();
-                    let host = loopback && client(head).parse::<std::net::IpAddr>().is_ok_and(|p| p.is_loopback());
-                    let line = if host { format!("drover serve approve {code}\n") } else { String::new() };
-                    ("200 OK", "text/plain", format!("{code}\n{}\n{line}", hint.replace("{code}", &code)).into_bytes())
-                }
-                Ok(None) => ("429 Too Many Requests", "text/plain", text("4 pairing requests open (2 per address), or a code clash: approve one, tap Pair again or wait 10 min\n")),
-                Err(e) => fail(e),
-            },
-            ("POST", "/pair/claim") => match dev() {
-                Some(d) => (extra = format!("Set-Cookie: {}; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict\r\n", header(head, "cookie").unwrap_or_default().split(';').map(str::trim).find(|c| c.starts_with("hd=")).unwrap_or_default()), ("200 OK", "text/plain", format!("paired as {}\n", d.label).into_bytes())).1,
-                None => ("403 Forbidden", "text/plain", text("not approved yet: `drover serve approve <code>` on the Mac\n")),
-            },
-            ("POST", "/push/subscribe") if dev().is_none() => deny("pair this device first\n"),
-            ("POST", "/push/subscribe") => {
-                let sub = Config::kept(ctx).ok().and_then(|c| c.webpush_sub().map(String::from));
-                match crate::webpush::subscribe((&ctx.state, &ctx.limits()), &form(body.trim()), &kind(head), now, sub.as_deref()) {
-                    Ok(msg) => ("200 OK", "text/plain", format!("{msg}\n").into_bytes()),
-                    Err(e) => ("400 Bad Request", "text/plain", format!("{}\n", shown(&e)).into_bytes()),
-                }
-            }
-            ("POST", _) => ("404 Not Found", "text/plain", text("not found\n")),
+            ("GET", p) if p.starts_with("/check/") => disk_file(
+                &ctx.limits(),
+                screens::check_file(ctx, &p[7..]),
+                ctype(p),
+                "no such check file\n",
+            ),
+            ("GET" | "POST", _) => ("404 Not Found", "text/plain", text("not found\n")),
             _ => ("405 Method Not Allowed", "text/plain", text("GET or POST only\n")),
         };
         extra += &design::file_csp(head, (method, path), ctype, guarded);
@@ -993,8 +879,9 @@ impl<'a> Server<'a> {
         denied(ctx, (status, &body), a.get(), (method, path));
         let allow = if self.addr.is_some() { "GET, POST" } else { "GET" };
         let mut res = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nAllow: {allow}\r\nX-Build: {VER:08x}\r\n{extra}Cache-Control: {cache}\r\nConnection: close\r\n\r\n",
-            body.len()
+            "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nAllow: {allow}\r\nX-Build: {:08x}\r\n{extra}Cache-Control: {cache}\r\nConnection: close\r\n\r\n",
+            body.len(),
+            page_build()
         )
         .into_bytes();
         res.extend(body);
@@ -1281,111 +1168,6 @@ impl<'a> Server<'a> {
             }
             op => bail!("unknown op `{op}`"),
         })
-    }
-
-    fn page(&self, ctx: &Ctx, q: &BTreeMap<String, String>, paired: bool, at: &str) -> Result<String> {
-        let msg = q.get("msg").map_or(String::new(), |m| {
-            let bad = m.starts_with("REFUSED") || m.starts_with("error");
-            format!("<p class=\"msg {}\">{}</p>", if bad { "r" } else { "g" }, esc(m))
-        });
-        let ro = if self.addr.is_some() { "" } else { " data-ro=1" };
-        let (root, demo) = if self.export.is_some() {
-            ("", self.export == Some(true))
-        } else {
-            ("/", false)
-        };
-        let ro = format!(
-            "{ro}{}{}",
-            if root.is_empty() { " data-root=\"\"" } else { "" },
-            if demo { " data-demo=1" } else { "" }
-        );
-        let msg = if !paired && !self.pairb().is_empty() && devices::load(ctx).iter().any(|d| d.code.is_none()) {
-            msg + "<p class=m>Safari and the home-screen app pair separately</p>"
-        } else {
-            msg
-        };
-        let msg = if demo {
-            "<p class=\"msg a\">Demo with fake data. Install drover to run your own.</p>".to_string()
-        } else {
-            msg
-        };
-        let name = active(ctx);
-        let th = serde_json::to_string(&name)?.replace('<', "\\u003c");
-        let names = BUILT.iter().copied().chain([name.as_str()]).collect::<BTreeSet<_>>();
-        let clean = json!({"light": "clean-light", "dark": "clean-dark"});
-        let def: BTreeMap<_, serde_json::Value> = names.iter().map(|n| (*n, clean.clone())).collect();
-        let all = schemes(ctx).0;
-        let block = |want: &serde_json::Value| {
-            let s = want
-                .as_str()
-                .and_then(|n| all.get(n))
-                .or_else(|| all.get("github-dark"));
-            let b = serde_json::to_value(s).unwrap_or_default();
-            let tokens = b
-                .at("tokens")
-                .as_object()
-                .into_iter()
-                .flatten()
-                .map(|(k, v)| format!("{k}:{};", v.as_str().unwrap_or_default()));
-            format!(
-                ":root{{{}color-scheme:{}}}",
-                tokens.collect::<String>(),
-                b.at("color-scheme").as_str().unwrap_or("dark")
-            )
-        };
-        let first = match def.get(name.as_str()).unwrap_or(&serde_json::Value::Null) {
-            d @ serde_json::Value::Object(_) => {
-                format!(
-                    "{}@media(prefers-color-scheme:dark){{{}}}",
-                    block(&d["light"]),
-                    block(&d["dark"])
-                )
-            }
-            d => block(d),
-        };
-        let sd = json!({"t": def, "s": all}).to_string().replace('<', "\\u003c");
-        let pl = screens::page_places().to_string().replace('<', "\\u003c");
-        let home = if root.is_empty() {
-            String::new()
-        } else {
-            format!(";if(location.pathname!=='{at}')history.replaceState(null,'','{at}'+location.search+location.hash)")
-        };
-        let badge = if demo {
-            "<span class=tag id=demo>demo</span>"
-        } else {
-            ""
-        };
-        let live = self.addr.is_some() && self.export.is_none();
-        let key = (live && paired)
-            .then(|| crate::webpush::vapid(&ctx.state).ok())
-            .flatten()
-            .map(|k| {
-                base64::Engine::encode(
-                    &base64::engine::general_purpose::URL_SAFE_NO_PAD,
-                    crate::webpush::public(&k),
-                )
-            });
-        let ro = format!(
-            "{ro}{}{}",
-            key.map_or(String::new(), |k| format!(" data-key={k}")),
-            if live && !paired { " data-pair=1" } else { "" }
-        );
-        Ok(format!(
-            "<!doctype html><html lang=en><head><meta charset=utf-8>\
-             <meta name=viewport content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover\">\
-             <meta name=theme-color content=\"#1f2a38\"><meta name=apple-mobile-web-app-capable content=yes>\
-             <link rel=manifest href={root}manifest.webmanifest><link rel=icon href={root}icon-192.png?v={VER:08x}><link rel=apple-touch-icon href={root}icon-180.png?v={VER:08x}>\
-             <title>drover</title><style id=sch>{first}</style><link rel=stylesheet href={root}a/{VER:08x}/board.css>\
-             <script>let h=document.documentElement,m=new URLSearchParams(location.search).get('theme');try{{m=m||localStorage.theme}}catch(e){{}}h.dataset.theme=m||{th};\
-             let SD={sd},PL={pl},sb;try{{sb=localStorage.sb}}catch(e){{}}if(sb)document.getElementById('sch').textContent=sb{home}</script></head>\
-             <body data-ts={}{ro}><header><b>drover</b>{badge}<i id=dot class=a></i>\
-             <button id=scb type=button aria-pressed=false aria-label=\"scene mode\"><span>scene</span></button><button id=hlt type=button hidden></button>\
-             <button id=rf type=button aria-label=refresh>↻</button><button id=sysb type=button aria-haspopup=dialog aria-label=settings>⚙</button><button type=button class=pairb>pair</button></header>\
-             <div id=strip><span id=ld hidden><i>↻</i> loading</span><span id=stale hidden></span></div>{msg}<div id=pairp hidden></div><p id=toast hidden></p>\
-             <div id=cards></div><main></main><nav></nav><div id=sheet hidden><div class=sp><p class=sh></p><div class=sb></div></div></div><div id=confirm hidden></div>\
-             <script type=module src={root}a/{VER:08x}/board.js></script></body></html>\n",
-            ctx.now
-        ))
     }
 
     fn needs_tab(&self, ctx: &Ctx, paired: bool) -> NeedsTab {
@@ -2057,7 +1839,7 @@ impl<'a> Server<'a> {
         };
         d.services = rows.into_iter().filter(svc).map(row).collect();
         let name = active(ctx);
-        let err = theme(ctx, &name, "theme.json").1.err();
+        let err = PAGE.get().and_then(|p| (p.theme)(ctx, &name).err());
         d.theme = Row {
             tone: if err.is_some() { "a" } else { "g" }.into(),
             detail: err.unwrap_or_default(),
@@ -2474,27 +2256,6 @@ impl Runner for Canned {
     }
 }
 
-const THEME: [&str; 6] = [
-    "sprites.svg",
-    "theme.json",
-    "scene.svg",
-    "icon-180.png",
-    "icon-192.png",
-    "icon-512.png",
-];
-const BUILT: [&str; 5] = ["farm", "kitchen", "garden", "bush", "terminal"];
-const ACTS: [(&str, &str); 7] = [
-    ("impl", "working"),
-    ("fix", "working"),
-    ("rev", "working"),
-    ("update", "working"),
-    ("idle", "idle"),
-    ("done", "done"),
-    ("blocked", "blocked"),
-];
-
-const STAGES: [&str; 7] = ["queued", "impl", "review", "fix", "ready", "merged", "blocked"];
-
 pub fn stage(state: &str, act: &str) -> &'static str {
     match (state.split('(').next().unwrap_or_default(), act) {
         ("blocked" | "dead" | "needs-human" | "⏸ waiting: decision", _) | (_, "blocked") => "blocked",
@@ -2514,255 +2275,17 @@ fn active(ctx: &Ctx) -> String {
         .unwrap_or_else(|| "farm".into())
 }
 
-type Check<'a> = &'a dyn Fn(&serde_json::Value) -> bool;
+/// Files by their path under an export's folder.
+pub type Files = Vec<(String, Vec<u8>)>;
 
-/// A theme.json against the contract (docs/themes.md); the first problem in words.
-pub fn validate(j: &[u8]) -> Result<serde_json::Value, String> {
-    use serde_json::Value;
-    let v: Value = serde_json::from_slice(j).map_err(|e| format!("not JSON ({e})"))?;
-    let o = v.as_object().ok_or("not a JSON object")?;
-    let acts: Vec<&str> = ACTS.iter().map(|a| a.0).collect();
-    let rows = [&acts[..], &["queued", "needs", "merged", "fail"]].concat();
-    let id = |x: &Value| x.is_string();
-    let moment = |x: &Value| {
-        x.as_object().is_some_and(|m| {
-            m.iter().all(|(k, y)| match (k.as_str(), y.as_str()) {
-                ("sprite", Some(_)) => true,
-                ("anim", Some(a)) => ["hop", "shake", "pulse"].contains(&a),
-                _ => false,
-            })
-        })
-    };
-    let icon = |x: &Value| x.as_str().is_some_and(|f| f.starts_with("icon-") && THEME.contains(&f));
-    let narrow = |x: &Value| {
-        x.as_str().is_some_and(|t| {
-            t.lines().count() <= 3
-                && t.lines().all(|l| {
-                    l.chars().count() <= 8
-                        && l.chars()
-                            .all(|c| matches!(u32::from(c), 0x20..=0x7e | 0xa0..=0x10ff | 0x1160..=0x2e7f))
-                })
-        })
-    };
-    let line = |x: &Value, n| narrow(x) && x.as_str().is_some_and(|t| !t.contains('\n') && t.chars().count() <= n);
-    let (row, load) = (|x: &Value| line(x, 3), |x: &Value| line(x, 5));
-    let maps: [(&str, &[&str], Check, &str); 12] = [
-        ("poses", &["working", "idle", "done", "blocked"], &id, "a sprite id"),
-        ("stages", &STAGES, &id, "a sprite id"),
-        ("glyphs", &[], &id, "a string"),
-        ("words", &[], &id, "a string"),
-        ("actions", &acts, &id, "a sprite id"),
-        ("rail", &["item", "needs"], &id, "a sprite id"),
-        ("row_sprites", &rows, &id, "a sprite id"),
-        (
-            "moments",
-            &["merged", "fail", "needs-you"],
-            &moment,
-            "{\"sprite\": id, \"anim\": hop|shake|pulse}",
-        ),
-        (
-            "icons",
-            &["180", "192", "512", "favicon"],
-            &icon,
-            "icon-180.png, icon-192.png or icon-512.png",
-        ),
-        ("ascii", &acts, &narrow, "at most 3 lines of 8 narrow characters"),
-        ("ascii_rows", &acts, &row, "one line of at most 3 narrow characters"),
-        (
-            "ascii_load",
-            &["calm", "busy", "held"],
-            &load,
-            "one line of at most 5 narrow characters",
-        ),
-    ];
-    for (k, keys, ok, want) in maps {
-        let m = match o.get(k) {
-            None => continue,
-            Some(Value::Bool(false)) if matches!(k, "row_sprites" | "moments") => continue,
-            Some(Value::Object(m)) => m,
-            _ => return Err(format!("`{k}` must be an object")),
-        };
-        if let Some((x, _)) = m
-            .iter()
-            .find(|(x, y)| !keys.is_empty() && !keys.contains(&x.as_str()) || !ok(y))
-        {
-            let of = if keys.is_empty() {
-                String::new()
-            } else {
-                format!(" (keys: {})", keys.join(", "))
-            };
-            return Err(format!("`{k}.{x}` must be {want}{of}"));
-        }
-    }
-    let look = |x: &Value| {
-        x.as_object()
-            .is_some_and(|m| m.iter().all(|(k, y)| k.starts_with("--") && y.is_string()))
-    };
-    let levels = |x: &Value| {
-        x.as_object().is_some_and(|m| {
-            m.iter()
-                .all(|(k, y)| ["calm", "busy", "held"].contains(&k.as_str()) && y.is_string())
-        })
-    };
-    let species = |x: &Value| {
-        x["id"].is_string()
-            && x.as_object().is_some_and(|m| {
-                m.iter()
-                    .all(|(k, y)| (k == "id" || k.starts_with("--")) && y.is_string())
-            })
-    };
-    let scheme = |x: &Value| {
-        x.is_string()
-            || x.as_object().is_some_and(|m| {
-                m.len() == 2
-                    && ["light", "dark"]
-                        .iter()
-                        .all(|k| m.get(*k).is_some_and(Value::is_string))
-            })
-    };
-    let ls = |x: &Value| {
-        ["weather", "heat", "light", "sign", "none"].contains(&x["kind"].as_str().unwrap_or_default())
-            && x.get("levels").is_none_or(levels)
-    };
-    let modes = |x: &Value| {
-        x.as_array().is_some_and(|a| {
-            let m: BTreeSet<&str> = a
-                .iter()
-                .filter_map(Value::as_str)
-                .filter(|m| ["scene", "ascii", "glyph"].contains(m))
-                .collect();
-            !a.is_empty() && m.len() == a.len()
-        })
-    };
-    let rules: [(&str, Check, &str); 7] = [
-        ("scene", &Value::is_object, "an object"),
-        (
-            "scheme",
-            &scheme,
-            "a colour scheme's name, or {\"light\": name, \"dark\": name}",
-        ),
-        (
-            "species",
-            &|x| x.as_array().is_some_and(|a| !a.is_empty() && a.iter().all(species)),
-            "a list of {\"id\": suffix, \"--var\": \"value\"} objects",
-        ),
-        (
-            "looks",
-            &|x| x.as_array().is_some_and(|a| a.iter().all(look)),
-            "a list of {\"--var\": \"value\"} objects",
-        ),
-        (
-            "load_scene",
-            &ls,
-            "{\"kind\": weather|heat|light|sign|none, \"levels\": {calm, busy, held}}",
-        ),
-        ("modes", &modes, "a list of scene, ascii, glyph, each at most once"),
-        (
-            "ascii_loading",
-            &narrow,
-            "at most 3 lines (frames) of 8 narrow characters",
-        ),
-    ];
-    match rules.iter().find(|r| o.get(r.0).is_some_and(|x| !r.1(x))) {
-        Some((k, _, want)) => Err(format!("`{k}` must be {want}")),
-        None => Ok(v),
-    }
-}
-
-pub fn resolve(own: &serde_json::Value, farm: &serde_json::Value) -> serde_json::Value {
-    use serde_json::Value;
-    let mut t = farm.clone();
-    for (k, v) in own.as_object().into_iter().flatten() {
-        let x = match (t.at(k), v) {
-            (Value::Object(f), Value::Object(o)) => Value::Object(f.clone().into_iter().chain(o.clone()).collect()),
-            _ => v.clone(),
-        };
-        t.put(k, x);
-    }
-    let pick = |k: &str, x: &str| own.at(k).at(x).as_str().map(Value::from);
-    let (mut acts, mut rows) = (t.at("actions").clone(), t.at("row_sprites").clone());
-    for (a, pose) in ACTS {
-        let x = pick("actions", a)
-            .or_else(|| pick("poses", pose))
-            .unwrap_or_else(|| farm.at("actions").at(a).clone());
-        acts.put(a, x);
-        if rows != false {
-            rows.put(a, pick("row_sprites", a).unwrap_or_else(|| acts.at(a).clone()));
-        }
-    }
-    let (mut rail, item) = (
-        t.at("rail").clone(),
-        pick("rail", "item").unwrap_or_else(|| acts.at("idle").clone()),
-    );
-    let needs = pick("rail", "needs").unwrap_or_else(|| item.clone());
-    rail.put("item", item).put("needs", needs);
-    t.put("actions", acts).put("row_sprites", rows);
-    t.put("words", own.get("words").cloned().unwrap_or_else(|| json!({})));
-    t.put("scheme", own.get("scheme").cloned().unwrap_or("github-dark".into()));
-    t.put("loading", own.get("loading").cloned().unwrap_or_default());
-    t.put("rail", rail);
-    t
-}
-
-pub(crate) fn schemes(ctx: &Ctx) -> (BTreeMap<String, Scheme>, Vec<String>) {
-    let own = std::fs::read_dir(ctx.config.with_file_name("schemes"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let (p, ok) = (e.path(), |b: u8| b.is_ascii_alphanumeric() || b == b'-');
-            let n = p.file_stem()?.to_str()?.to_string();
-            (p.extension()? == "json" && n.bytes().all(ok)).then(|| (n, std::fs::read(&p).unwrap_or_default()))
-        });
-    let (mut all, mut refused) = (BTreeMap::new(), Vec::new());
-    for (n, j) in built::schemes().chain(own) {
-        let misses = serde_json::from_slice::<Scheme>(&j)
-            .map_err(|e| e.to_string())
-            .and_then(|s| {
-                let m = blocks::theme::gate(&s, blocks::theme::Fills::Tint);
-                m.is_empty().then_some(s).ok_or_else(|| {
-                    let m = m.iter().map(|m| format!("{} {:.2} < {}", m.what, m.got, m.min));
-                    m.collect::<Vec<_>>().join("; ")
-                })
-            });
-        match misses {
-            Ok(s) => {
-                all.insert(n, s);
-            }
-            Err(why) => refused.push(format!("scheme {n} refused: {why}")),
-        }
-    }
-    (all, refused)
-}
-
-fn theme(ctx: &Ctx, name: &str, file: &str) -> (Option<Vec<u8>>, Result<(), String>) {
-    let get = |n: &str, f: &str| {
-        let own = ctx.config.with_file_name("themes").join(n).join(f);
-        let built = ASSETS
-            .iter()
-            .find(|a| a.0 == format!("themes/{n}/{f}"))
-            .map(|a| a.2.to_vec());
-        (!n.contains(['/', '\\', '.']))
-            .then(|| std::fs::read(own).ok())
-            .flatten()
-            .or(built)
-    };
-    let farm = validate(&get("farm", "theme.json").unwrap_or_default()).unwrap_or_default();
-    let own = get(name, "theme.json")
-        .ok_or_else(|| "no theme.json".to_string())
-        .and_then(|j| validate(&j));
-    let n = if own.is_ok() { name } else { "farm" };
-    let body = match file {
-        "theme.json" => Some(resolve(own.as_ref().unwrap_or(&farm), &farm).to_string().into_bytes()),
-        f => get(n, f)
-            .or_else(|| get("farm", f))
-            .or_else(|| FILES.iter().find(|x| x.0 == f).map(|x| x.2.to_vec())),
-    };
-    (body, own.map(|_| ()))
-}
-
-/// `serve --export <dir> [--demo]` (docs/serve.md): the page and its files as static files with relative URLs.
-pub fn export(ctx: &Ctx, r: &dyn Runner, dir: &std::path::Path, demo: bool) -> Result<()> {
+/// `serve --export <dir> [--demo]` (docs/serve.md): the screens as static files, beside the page's own `files` at the export's moment.
+pub fn export(
+    ctx: &Ctx,
+    r: &dyn Runner,
+    dir: &std::path::Path,
+    demo: bool,
+    files: &dyn Fn(&Ctx) -> Result<Files>,
+) -> Result<()> {
     let canned = if demo {
         Canned(serde_json::from_str(&std::fs::read_to_string(
             ctx.config.with_file_name("runner.json"),
@@ -2789,45 +2312,11 @@ pub fn export(ctx: &Ctx, r: &dyn Runner, dir: &std::path::Path, demo: bool) -> R
         ..Server::new(ctx, r, demo.then(|| "demo".into()))
     };
     s.feed(ctx.now);
-    let page = s.page(ctx, &BTreeMap::new(), demo, "/")?;
-    let sw = SW.replace("@V", &format!("{VER:08x}"));
-    let v = format!("a/{VER:08x}/");
-    let page = if demo {
-        page.replace(
-            "</body>",
-            &format!("<script>{}</script></body>", include_str!("../assets/ui-audit.js")),
-        )
-    } else {
-        page
-    };
-    let mut files = vec![
-        ("index.html".to_string(), page.into_bytes()),
-        ("desk/index.html".into(), desk::page("../").into_bytes()),
-        ("sw.js".into(), sw.into_bytes()),
-    ];
-    files.extend(s.screen_files(ctx, demo));
-    for (name, body) in files
-        .iter()
-        .map(|(n, b)| (n.clone(), b.as_slice()))
-        .chain(FILES.iter().map(|f| (f.0.to_string(), f.2)))
-        .chain(ASSETS.iter().chain(desk::WEB).map(|a| (v.clone() + a.0, a.2)))
-    {
+    let mut all = files(ctx)?;
+    all.extend(s.screen_files(ctx, demo));
+    for (name, body) in all {
         std::fs::create_dir_all(dir.join(&name).with_file_name(""))?;
         std::fs::write(dir.join(name), body)?;
-    }
-    let name = active(ctx);
-    for n in BUILT
-        .iter()
-        .copied()
-        .chain([name.as_str()])
-        .filter(|n| !n.contains(['/', '\\', '.']))
-    {
-        std::fs::create_dir_all(dir.join("themes").join(n))?;
-        for f in THEME {
-            theme(ctx, n, f)
-                .0
-                .map_or(Ok(()), |b| std::fs::write(dir.join("themes").join(n).join(f), b))?;
-        }
     }
     Ok(())
 }

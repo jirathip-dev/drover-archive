@@ -1,6 +1,6 @@
-use super::{built, VER};
+use crate::assets::{self as built, VER};
 
-pub(super) const WEB: &[(&str, &str, &[u8])] = &[
+pub(crate) const WEB: &[(&str, &str, &[u8])] = &[
     ("blocks.js", "text/javascript", blocks::web::JS.as_bytes()),
     ("blocks.css", "text/css", blocks::web::CSS.as_bytes()),
     ("import.js", "text/javascript", blocks::web::IMPORT.as_bytes()),
@@ -8,9 +8,9 @@ pub(super) const WEB: &[(&str, &str, &[u8])] = &[
     ("InterVariable.woff2", "font/woff2", blocks::web::INTER),
 ];
 
-const LAYOUT: &str = include_str!("../../assets/desk/layout.json");
+const LAYOUT: &str = include_str!("../assets/desk/layout.json");
 
-pub(super) fn page(root: &str) -> String {
+pub(crate) fn page(root: &str) -> String {
     let look = serde_json::json!({ "clean": built::clean() })
         .to_string()
         .replace('<', "\\u003c");

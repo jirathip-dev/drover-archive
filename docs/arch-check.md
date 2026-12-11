@@ -88,7 +88,7 @@ except = ["assets/types/**"] # generated files
 # or `no doc: <why>` in the PR body.
 [docs]
 paths = ["docs/**/*.md", "README.md"]
-watch = ["crates/core/src/cli.rs", "crates/core/src/config.rs", "crates/server/src/api.rs"]
+watch = ["crates/core/src/cli.rs", "crates/core/src/config.rs", "crates/api/src/api.rs"]
 skip = [".drover/**"] # paths that are each fleet repo's, not this one's
 cli = true
 ```

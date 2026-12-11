@@ -107,7 +107,9 @@ fn unlisted(src: &str) -> Vec<String> {
 
 fn sources() -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut todo: Vec<_> = ["core/src", "server/src", "cli/src"].map(|d| root.join(d)).into();
+    let mut todo: Vec<_> = ["core/src", "api/src", "server/src", "cli/src"]
+        .map(|d| root.join(d))
+        .into();
     let mut all = String::new();
     while let Some(d) = todo.pop() {
         for e in std::fs::read_dir(&d).unwrap() {

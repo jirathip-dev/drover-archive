@@ -76,6 +76,7 @@ fn shipped_files_name_no_install() {
     let mut all = vec![];
     for p in [
         "crates/core/src",
+        "crates/api/src",
         "crates/server/src",
         "crates/cli/src",
         "assets",

@@ -43,7 +43,7 @@ set -eu
 set -- {--base}
 base=${2:-HEAD^1}
 export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_STRIP=false
-level() { for p in drover-core drover-sys drover; do printf ' --config profile.release.package.%s.opt-level=1' "$p"; done; for p in drover-server drover-chat drover-service; do printf ' --config profile.release.package.%s.opt-level=0' "$p"; done; }
+level() { for p in drover-core drover-sys drover; do printf ' --config profile.release.package.%s.opt-level=1' "$p"; done; for p in drover-api drover-server drover-chat drover-service; do printf ' --config profile.release.package.%s.opt-level=0' "$p"; done; }
 export DROVER_PERF_GATE_REPEATS=5 DROVER_PERF_GATE_NOISE_PCT=10 DROVER_PERF_GATE_CPU_SCALE=3
 target=${CARGO_TARGET_DIR:-$PWD/target}
 out=$target/perf-gate

@@ -1,4 +1,4 @@
-use super::wire;
+use crate::wire;
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::Duration;

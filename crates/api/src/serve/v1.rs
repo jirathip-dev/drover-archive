@@ -616,7 +616,7 @@ impl Server<'_> {
             routes,
             sources: self.r.refreshed(),
             serve,
-            schemes: super::schemes(ctx).1,
+            schemes: super::PAGE.get().map_or_else(Vec::new, |p| (p.schemes)(ctx)),
         }
     }
 

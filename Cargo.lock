@@ -501,6 +501,7 @@ dependencies = [
  "anyhow",
  "base64",
  "blocks",
+ "drover-api",
  "drover-chat",
  "drover-core",
  "drover-server",
@@ -518,6 +519,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "drover-api"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "blocks",
+ "drover-core",
+ "drover-sys",
+ "flate2",
+ "serde",
+ "serde_json",
+ "toml",
+ "ts-rs",
+]
+
+[[package]]
 name = "drover-blocks"
 version = "0.1.0"
 dependencies = [
@@ -529,8 +546,8 @@ name = "drover-chat"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "drover-api",
  "drover-core",
- "drover-server",
  "ratatui",
  "serde_json",
 ]
@@ -580,7 +597,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "drover-core",
- "drover-server",
  "serde_json",
  "tokio",
 ]

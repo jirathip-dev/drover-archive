@@ -15,7 +15,7 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 fn every_ssh_drover_starts_is_bounded_by_a_deadline() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut files = vec![];
-    for c in ["core/src", "server/src", "cli/src"] {
+    for c in ["core/src", "api/src", "server/src", "cli/src"] {
         sources(&root.join(c), &mut files);
     }
     files.sort();

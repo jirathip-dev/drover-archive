@@ -1,4 +1,4 @@
-use super::{header, hung_up, sent, wire, working, Ctx, Event, Server};
+use super::{header, hung_up, sent, sse, working, Ctx, Event, Server};
 use crate::api::{RowView, Rows};
 use crate::thread::{self, Row, Target};
 use std::collections::BTreeMap;
@@ -76,7 +76,7 @@ impl Server<'_> {
             .unwrap_or_else(last);
         let mut msg = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\r\n: rows\n\n"
             .to_string();
-        let mut z = wire::Stream::new(head);
+        let mut z = sse::Stream::new(head);
         let mut ping = crate::clock::instant();
         loop {
             let end = crate::clock::instant() + super::heartbeat().saturating_mul(2);

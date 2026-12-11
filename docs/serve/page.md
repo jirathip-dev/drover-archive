@@ -4,7 +4,7 @@
 line). `--read-only` serves GET only.
 
 #927: the page is a renderer of drover's screens (below, "drover's screens"), which are drover-only: one definition
-per screen in `crates/server/src/serve/screens/`, drawn by this page (`web/src`, built to `web/dist/board.js` and
+per screen in `crates/api/src/serve/screens/`, drawn by this page (`web/src`, built to `web/dist/board.js` and
 `board.css`), the board and the TUI; cooee does not draw them. The page shell (`GET /`) carries the manifest's
 `[[places]]` (also rendered to the legacy `cooee-plugin.toml`, which #2234's door slice removes): each `header-strip` place is a tab (Queue, Events, Lanes, in the manifest's order), each `menu-row` place
 opens from `[⚙]` (the Fleets sheet), and the `chat-cards` place is the cards above every tab (open asks, design

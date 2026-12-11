@@ -35,15 +35,18 @@ pub struct Service {
     fleets: std::collections::BTreeMap<String, Notify>,
 }
 
+/// The board `--board` starts on its address (the launcher's, which links the page's server).
+pub type Board = fn(&Ctx, &dyn Runner, &str) -> Result<()>;
+
 /// `drover service`: refuses a second one, then runs until killed.
-pub fn main(ctx: &Ctx, api: &str, board: Option<&str>) -> Result<()> {
+pub fn main(ctx: &Ctx, api: &str, board: Option<(&str, Board)>) -> Result<()> {
     if let Some(pid) = service::up(ctx) {
         bail!("a service already runs (pid {pid})");
     }
-    if let Some(b) = board.map(String::from) {
+    if let Some((b, run)) = board.map(|(b, run)| (b.to_string(), run)) {
         let c = ctx.clone();
         std::thread::spawn(move || {
-            if let Err(e) = drover_server::hooks::board(&c, &Bounded::of(&c), &b, false, false) {
+            if let Err(e) = run(&c, &Bounded::of(&c), &b) {
                 drover_core::stderr!("drover service: board on {b}: {e:#}");
             }
         });

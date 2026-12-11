@@ -8,7 +8,7 @@ graphs = ["cargo"]
 ignore = ["docs/**", "**/*.md"]
 
 [docs]
-watch = ["crates/core/src/cli.rs", "crates/core/src/config.rs", "crates/core/src/config/limit_docs.rs", "crates/server/src/api.rs"]
+watch = ["crates/core/src/cli.rs", "crates/core/src/config.rs", "crates/core/src/config/limit_docs.rs", "crates/api/src/api.rs"]
 skip = [".drover/**", "roles/usage-tail.md", "scripts/test-shards.txt"]
 watch_skip_heads = ["release/*"]
 

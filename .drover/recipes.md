@@ -28,10 +28,10 @@
 
 ### A new screen or block
 
-- Edit: its builder in crates/server/src/serve/screens/<area>.rs (the route in `build_screen`, crates/server/src/serve/screens/mod.rs), its renderer in web/src/blocks.ts, its doc in docs/serve/screens.md; a mockup first under docs/design/<slug>/ when the issue asks for one.
+- Edit: its builder in crates/api/src/serve/screens/<area>.rs (the route in `build_screen`, crates/api/src/serve/screens/mod.rs), its renderer in web/src/blocks.ts, its doc in docs/serve/screens.md; a mockup first under docs/design/<slug>/ when the issue asks for one.
 - Rerun: `just types` (assets/types/api.d.ts), `just gen` (web/dist), `BLESS=1 cargo test -p drover --test screen_fixtures` (fixtures/screens), then `just guard`.
 - Proof: crates/cli/tests/screen_fixtures.rs and the 390 px UI gates (crates/cli/tests/ui/).
-- Don't: build HTML in crates/server, hand-copy a generated type, or retype a key of crates/cli/tests/golden/contract/v1/.
+- Don't: build HTML in crates/api or crates/server, hand-copy a generated type, or retype a key of crates/cli/tests/golden/contract/v1/.
 
 ### A new event kind
 

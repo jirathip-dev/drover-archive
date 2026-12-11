@@ -136,10 +136,13 @@ code. drover is one personal-only app of 4 parts; best fit of today's modules:
 
 ## Module map
 
-Three crates (#264): `crates/core` (every module below but `serve`), `crates/server` (`serve`, over core only) and
-`crates/cli` (the `drover` binary: core plus server, and the integration tests). `cargo install --path crates/cli`.
-Core never depends on server or cli: `drover serve` reaches it through the `SERVE` hook `main.rs` sets. CI checks
-both rules: no server or cli crate in core's dependency tree, and `std::process::Command` in core only in `runner`
+The main crates (#264, #1645): `crates/core` (every module below but `serve`), `crates/api` (`drover-api`: the views,
+screens and actions of `serve`, over core), `crates/server` (`drover-server`: the page's server, which reaches the API
+only through its `Engine` door and keeps a shrinking list of core modules in `core_uses.rs`) and `crates/cli` (the
+`drover` binary, the only crate linking both halves: its `serve` module is the launcher and the in-process door;
+and the integration tests). `cargo install --path crates/cli`.
+Core never depends on api, server or cli: `drover serve` reaches it through the `SERVE` hook `main.rs` sets. CI checks
+both rules: no api, server or cli crate in core's (nor server in api's, nor api in server's) dependency tree, and `std::process::Command` in core only in `runner`
 (the `Runner` implementation), `events` (notifiers) and `webpush` (curl).
 The split is a pure move by what compiles today, so core still holds I/O modules (`drive`, `spawn`, `harness`,
 `devices`, `webpush`): their cycles (`gate` → `spawn`/`drive`/`check`, `config` → `harness`/`devices`,
@@ -173,7 +176,7 @@ lane terminal call, on shed) and `gh` (cached GitHub reads).
 
 ## API types
 
-Every JSON shape the page reads or posts has one definition, in Rust: `crates/server/src/api.rs` (the lane chat,
+Every JSON shape the page reads or posts has one definition, in Rust: `crates/api/src/api.rs` (the lane chat,
 API v1's reads (#269: the needs cards, Lanes, threads), the `send`, `menu`, `act` and `setup` bodies) and the core rows the
 board shows (`Event` for events and asks, `IssueState`, `Waiting`, `HostSeen`, `HostRow`, a row's landed `epic` and the queue's `epics`). `ts-rs`, behind the server's
 `ts` feature (never in the release build; CI checks `cargo tree -e normal`), turns them into `assets/types/api.d.ts`:

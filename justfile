@@ -1,7 +1,7 @@
-# #375: the board's TS types, `assets/types/api.d.ts`, from the Rust payload types (crates/server/src/api.rs and the
+# #375: the board's TS types, `assets/types/api.d.ts`, from the Rust payload types (crates/api/src/api.rs and the
 # core rows); CI fails when the committed file differs.
 types:
-    cargo test -p drover-server --features ts export_bindings
+    cargo test -p drover-api --features ts export_bindings
 
 # Every gate CI runs (the core, rust and ts packs and .gatekeeper/gates/), as CI runs them; `drover turn done` runs only the lint gates the diff touches (#2156).
 check:

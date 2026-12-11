@@ -8,7 +8,7 @@ if [ -n "$nextest" ]; then
 else
   run_test() { cargo nextest run --status-level fail --final-status-level none --locked "$@"; }
 fi
-run_test -p drover-server --features ts -E 'test(/export_/)'
+run_test -p drover-api --features ts -E 'test(/export_/)'
 sh scripts/web-install.sh
 npm --prefix web run build
 cargo build -q --locked -p drover --bin drover

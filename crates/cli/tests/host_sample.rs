@@ -161,7 +161,11 @@ fn a_remote_hosts_idle_is_its_last_link_frame_not_its_sheds_load() {
 fn only_host_rs_reads_cpu_idle_and_nothing_derives_it_from_load() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut hits = vec![];
-    let mut dirs = vec![root.join("crates/core/src"), root.join("crates/server/src")];
+    let mut dirs = vec![
+        root.join("crates/core/src"),
+        root.join("crates/api/src"),
+        root.join("crates/server/src"),
+    ];
     while let Some(d) = dirs.pop() {
         for e in std::fs::read_dir(&d).unwrap().flatten() {
             let p = e.path();
@@ -182,9 +186,9 @@ fn only_host_rs_reads_cpu_idle_and_nothing_derives_it_from_load() {
     assert_eq!(
         hits,
         [
+            "crates/api/src/serve/screens/load.rs: load_per_cpu",
             "crates/core/src/config.rs: load_per_cpu",
-            "crates/core/src/runner.rs: drover_sys::cpu_ticks",
-            "crates/server/src/serve/screens/load.rs: load_per_cpu"
+            "crates/core/src/runner.rs: drover_sys::cpu_ticks"
         ],
         "only the retired `load_per_cpu` key, the Runner's tick source and the Load screen's history of shed's samples; host::cpu_idle is the one reader"
     );

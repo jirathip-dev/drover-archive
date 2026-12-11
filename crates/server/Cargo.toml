@@ -1,6 +1,6 @@
 [package]
 name = "drover-server"
-description = "`drover serve`, the phone page, over drover-core"
+description = "`drover serve`'s page server: the shell, its files and pairing; drover's views through the API's door (#1645)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -12,6 +12,5 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 drover-core.workspace = true
-drover-server.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

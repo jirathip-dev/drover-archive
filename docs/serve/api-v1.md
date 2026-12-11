@@ -50,9 +50,9 @@ Every answer is JSON, a refusal too: `{ok: false, code, message}` with 401 `UNPA
 choice (localStorage): `state.theme` is the board's default, and no route writes it. The service worker
 never caches `api/`. A breaking change is `/api/v2/`.
 
-The types are defined once, in `crates/server/src/api.rs` beside the board's (#375): `just types` writes them to
+The types are defined once, in `crates/api/src/api.rs` beside the board's (#375): `just types` writes them to
 `assets/types/api.d.ts`, which `web/` imports, and CI fails when that file is stale. The handlers are in
-`crates/server/src/serve/v1.rs`. Each endpoint's JSON is golden-tested in `crates/cli/tests/api_v1.rs`. #555: the contract with
+`crates/api/src/serve/v1.rs`. Each endpoint's JSON is golden-tested in `crates/cli/tests/api_v1.rs`. #555: the contract with
 drover's screens and its other clients is `crates/cli/tests/api_v1_contract.rs`: a fixture per route in
 `crates/cli/tests/golden/api_v1/` (the route, its Rust type, the type's schema generated from its default, and a recorded
 response). A response whose shape (keys, each value's JSON type) or a type whose schema

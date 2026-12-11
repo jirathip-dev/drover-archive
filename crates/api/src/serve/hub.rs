@@ -1,6 +1,6 @@
 use super::kit::ops;
 use super::screens::{line, pages, Res};
-use super::{form, hash, header, hung_up, lock, sent, wire, Auth, Ctx, Server, JSON, VER};
+use super::{form, hash, header, hung_up, lock, sent, sse, Auth, Ctx, Server, JSON};
 use crate::api::ScreenKey;
 use crate::events::Json;
 use serde_json::Value;
@@ -332,7 +332,8 @@ impl Hub {
 }
 
 fn frame(seq: u64, tag: &str, ops: &str) -> String {
-    format!("id: {tag}\ndata: {{\"build\":\"{VER:08x}\",\"ops\":{ops},\"seq\":{seq}}}\n\n")
+    let build = super::page_build();
+    format!("id: {tag}\ndata: {{\"build\":\"{build:08x}\",\"ops\":{ops},\"seq\":{seq}}}\n\n")
 }
 
 fn whole(j: &str) -> String {
@@ -387,11 +388,6 @@ impl Server<'_> {
                 .strip_prefix("/screens/lanes/")
                 .map_or(0, |a| self.tails.version(a)),
         ])
-    }
-
-    pub(super) fn scene(&self, ctx: &Ctx) -> Option<Arc<str>> {
-        let k = Key::new("/screens/scene", &Q::new(), false);
-        self.hub.read(self, ctx, &k, 0).map(|(_, _, j)| j)
     }
 
     pub(super) fn screen_get(
@@ -475,7 +471,7 @@ impl Server<'_> {
             .to_string()
             + &frame(seq, &tag, &whole(&json));
         let mut ping = crate::clock::instant();
-        let mut z = wire::Stream::new(head);
+        let mut z = sse::Stream::new(head);
         let mut missed = 0;
         'out: loop {
             let end = crate::clock::instant() + super::heartbeat().saturating_mul(2);

@@ -189,3 +189,25 @@ impl Runner for Fresh<'_> {
         self.r.limits()
     }
 }
+
+impl<'a> super::Server<'a> {
+    pub(super) fn ticker(&self, r: &'a dyn Runner) -> Self {
+        Self {
+            fresh: true,
+            cache: self.cache.clone(),
+            listed: self.listed.clone(),
+            kick: self.kick.clone(),
+            host: self.host.clone(),
+            ..Self::new(self.ctx, r, self.addr.clone())
+        }
+    }
+
+    pub(super) fn sample_hosts(&self, r: &dyn Runner) {
+        let mut hs = crate::host::sample(self.ctx, r);
+        crate::host::pace(&self.ctx.state, None, &mut hs, crate::now());
+        crate::host::window(&self.ctx.state, &mut hs);
+        *lock(&self.host) = hs;
+        self.read_hosts(crate::now());
+        self.r.sampled(crate::now());
+    }
+}

@@ -5,9 +5,9 @@ pub(crate) mod lay;
 mod rows;
 
 use crate::ui::{boxed, put, seg, st, wrap, Lines, Seg, AMBER, BLUE, GREY, RED};
+use drover_api::serve::{Local, Place};
 use drover_core::events::Json;
 use drover_core::{clock, Ctx};
-use drover_server::serve::{Local, Place};
 use feed::{Ask, Note};
 use lay::{lay, s, txt, Act, Does, Editing, Hot, Laid, Tap, Ui};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};

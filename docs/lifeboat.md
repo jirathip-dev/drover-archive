@@ -21,5 +21,5 @@ the bind address or a `[serve].allowed_hosts` name. An unpaired device sees only
 `drover serve approve <code>` line on the Mac, tap [claim], open the page again. The pairing routes (`/pair/request`,
 `/pair/claim`) need no script either, so the lifeboat outlives the old board's removal (#746) as long as they stay.
 
-Its code is `crates/server/src/lifeboat.rs` (routed from `crates/server/src/serve/v1.rs`); the `ui` job audits it at
+Its code is `crates/api/src/lifeboat.rs` (routed from `crates/api/src/serve/v1.rs`); the `ui` job audits it at
 390 px (`lifeboat-page.png` in the `ui-390` artifact): no sideways scroll, every control at least 44 px tall.
