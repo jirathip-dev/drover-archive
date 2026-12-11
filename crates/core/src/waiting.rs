@@ -1117,7 +1117,7 @@ pub fn scan_where(
         {
             (w.who, w.what, w.next_cmd, w.promise) = ("none", t, None, None);
         }
-        w.what += &notes(ctx.now, cfg, mine, (&s, lane_sp), &w);
+        w.what += &(notes(ctx.now, cfg, mine, (&s, lane_sp), &w) + &crate::drive::red::note(ctx.now, log.all, &w));
         let gone = || gh::missing(ctx, live.then_some(r), cfg, (&s.fleet, s.issue), mine, &pr);
         let m = w.what.starts_with("PASS · CI running").then(gone).flatten();
         w.what = m.map_or(w.what, |m| format!("PASS · {m}"));
@@ -1157,8 +1157,7 @@ pub fn scan_where(
         if let Some(t) = at.filter(|t| ctx.now > t + 120) {
             w.what += &format!(" · checked {} ago", age(ctx.now - t));
         }
-        let safe = || wt(sp).is_some_and(|w| w.dirty.is_none());
-        if f.paused && !agents.iter().any(|a| a.name == lane) && safe() {
+        if f.paused && !agents.iter().any(|a| a.name == lane) && wt(sp).is_some_and(|w| w.dirty.is_none()) {
             let pr = pr
                 .at("number")
                 .as_u64()

@@ -157,7 +157,11 @@ pub fn load(ctx: &Ctx, cfg: &Config, seen: &Seen) -> Result<Board> {
         let pr = crate::gh::cached_pr(ctx, &s.fleet, s.issue);
         let at = pr.get("headRefOid").and_then(serde_json::Value::as_str);
         let red = crate::waiting::base_red(ev, s, at.unwrap_or_default()).map(|e| {
-            let why = format!("red at {:.7} too", e.str("base").unwrap_or_default());
+            let why = format!(
+                "red at {:.7} too{}",
+                e.str("base").unwrap_or_default(),
+                crate::drive::red::age_of(ctx.now, ev, &s.fleet)
+            );
             (super::BASE_RED, why, Release::Lands(vec![]))
         });
         let held = second(cfg, (ev, &st), s, first)

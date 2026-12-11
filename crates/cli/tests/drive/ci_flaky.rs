@@ -359,6 +359,7 @@ fn red_only_where_the_integration_head_is_red_too_is_base_red_never_a_fix_round_
             "ci: pushed, CI red: a fix round with each failed check's log tail, no review: BASE_RED red at b100000 too";
         assert!(line.contains(said(&c, &today, row)), "{line}");
         assert!(line.contains("waits on: base red"), "{line}");
+        assert!(line.contains(" · staging red "), "the episode's age: {line}");
     }
     let all = read(&c.state).unwrap();
     for k in ["needs-human", "ci-red-fix", "verdict"] {
@@ -407,4 +408,159 @@ fn a_stuck_card_whose_red_is_red_on_the_integration_head_too_is_cleared_next_pas
     let (out, steps) = drive(&at(&c, 720), &r);
     assert!(steps.is_empty(), "still no fix round: {out}");
     assert_eq!(kinds(&c, "base-red-cleared").len(), 1, "once");
+}
+
+const HOURS: u64 = 3600;
+
+fn staging(f: Fake, base: &str, checks: &[(&str, &str)]) -> Fake {
+    let runs: Vec<serde_json::Value> = checks
+        .iter()
+        .map(|(name, ci)| match *ci {
+            "green" => json!({"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": "SUCCESS"}),
+            _ => json!({"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": "FAILURE"}),
+        })
+        .collect();
+    f.reply(
+        "gh api repos/jirathip-dev/sendmeter/branches/staging",
+        &format!("{base}\n"),
+    )
+    .reply(
+        &format!("gh api repos/jirathip-dev/sendmeter/commits/{base}/check-runs"),
+        &serde_json::Value::Array(runs).to_string(),
+    )
+}
+
+fn cards(c: &drover::Ctx) -> Vec<drover::thread::Row> {
+    let all = read(&c.state).unwrap();
+    let open = drover::thread::open(&all);
+    open.into_iter()
+        .map(|x| x.1)
+        .filter(|r| r.key == "base-red-sendmeter")
+        .collect()
+}
+
+fn titled(c: &drover::Ctx, n: u64, title: &str) {
+    let cache = c.state.parent().unwrap().join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    let p = cache.join(format!("issue-sendmeter-{n}.json"));
+    std::fs::write(p, json!({"title": title}).to_string()).unwrap();
+}
+
+fn waits(c: &drover::Ctx, n: u64, on: &str) {
+    let at = |kind: &str, d: serde_json::Value| {
+        append(&c.state, &Event::new(c.now, "sendmeter", Some(n), kind, d)).unwrap();
+    };
+    at("queue", json!({"op": "add", "issues": [n]}));
+    at("parked", json!({"by": "owner", "why": "test"}));
+    let d = json!({"sha": sha("a1"), "base": sha("b1"), "parts": [on], "red": true});
+    at("base-red", d);
+}
+
+#[test]
+fn staging_red_past_base_red_hours_is_one_alert_and_card_until_a_green_head_clears_it() {
+    let c = setup("base-red-long");
+    let red = staging(fake(NONE), &sha("b1"), &[("test", "red"), ("build", "green")]);
+    let (out, _) = drive(&c, &red);
+    assert!(out.contains("staging red at b100000: test"), "{out}");
+    assert_eq!(kinds(&c, "base-red-start").len(), 1);
+    let (out, _) = drive(&at(&c, 3 * HOURS), &red);
+    assert!(kinds(&c, "base-red-long").is_empty(), "under 4h: {out}");
+    assert!(cards(&c).is_empty());
+    let later = staging(fake(NONE), &sha("b2"), &[("test", "red")]);
+    let (out, _) = drive(&at(&c, 4 * HOURS + 60), &later);
+    let long = kinds(&c, "base-red-long");
+    assert_eq!(long.len(), 1, "{out}");
+    assert!(long[0].is_push(), "an alert: {:?}", long[0]);
+    let reason = long[0].str("reason").unwrap();
+    assert!(
+        reason.starts_with("staging red 4h: test · first red b100000"),
+        "{reason}"
+    );
+    let open = cards(&c);
+    assert_eq!(open.len(), 1, "one card: {open:?}");
+    assert_eq!(
+        open[0].to,
+        drover::thread::Target::Desk {
+            repo: "sendmeter".into()
+        }
+    );
+    assert!(open[0].text.contains("staging red 4h: test"), "{}", open[0].text);
+    drive(&at(&c, 5 * HOURS), &later);
+    assert_eq!(kinds(&c, "base-red-long").len(), 1, "once per episode");
+    assert_eq!(kinds(&c, "base-red-start").len(), 1);
+    let green = staging(fake(NONE), &sha("b3"), &[("test", "green")]);
+    let (out, _) = drive(&at(&c, 6 * HOURS), &green);
+    assert!(out.contains("staging green at b300000 after 6"), "{out}");
+    assert_eq!(kinds(&c, "base-red-recovered").len(), 1);
+    assert!(cards(&c).is_empty(), "a green head clears the card");
+    drive(&at(&c, 7 * HOURS), &green);
+    assert_eq!(kinds(&c, "base-red-recovered").len(), 1, "once");
+}
+
+#[test]
+fn base_red_hours_zero_tracks_nothing() {
+    let c = setup("base-red-off");
+    reconfig(&c, &CONFIG.replace("[limits]", "[limits]\nbase_red_hours = 0"));
+    let red = staging(fake(NONE), &sha("b1"), &[("test", "red")]);
+    drive(&c, &red);
+    drive(&at(&c, 5 * HOURS), &red);
+    assert!(kinds(&c, "base-red-start").is_empty());
+    assert!(kinds(&c, "base-red-long").is_empty());
+}
+
+#[test]
+fn two_fix_prs_each_red_on_the_part_the_other_fixes_are_named_a_mutual_base_red() {
+    let c = setup("base-red-mutual");
+    reconfig(
+        &c,
+        &CONFIG.replace(
+            "merge_label = \"off\"",
+            "merge_label = \"off\"\nrequired_checks = [\"gates\"]",
+        ),
+    );
+    titled(&c, 21, "staging red: rust/deny on a yanked serde");
+    titled(&c, 22, "staging red: coverage run fails");
+    titled(&c, 30, "follow-up after deny");
+    waits(&c, 21, "coverage");
+    waits(&c, 22, "rust/deny");
+    append(
+        &c.state,
+        &Event::new(c.now, "sendmeter", None, "queue", json!({"op": "add", "issues": [30]})),
+    )
+    .unwrap();
+    append(
+        &c.state,
+        &Event::new(
+            c.now,
+            "sendmeter",
+            None,
+            "queue",
+            json!({"op": "block", "issues": [30], "on": [21]}),
+        ),
+    )
+    .unwrap();
+    let red = staging(
+        fake(NONE),
+        &sha("b1"),
+        &[("gates", "red"), ("rust/deny", "red"), ("coverage", "red")],
+    );
+    drive(&c, &red);
+    let (out, _) = drive(&at(&c, 5 * HOURS), &red);
+    let long = kinds(&c, "base-red-long");
+    assert_eq!(long.len(), 1, "{out}");
+    let reason = long[0].str("reason").unwrap();
+    assert!(
+        reason.starts_with("staging red 5h: rust/deny, coverage · first red b100000"),
+        "aggregate check stripped: {reason}"
+    );
+    assert!(
+        reason.contains("mutual base-red: #21 needs #22, #22 needs #21"),
+        "{reason}"
+    );
+    assert!(
+        reason.contains("waiting as base red: #21 (coverage), #22 (rust/deny)"),
+        "{reason}"
+    );
+    assert!(reason.contains("fixing: #21 (rust/deny), #22 (coverage)"), "{reason}");
+    assert!(reason.contains("blocked on fix: #30 (rust/deny)"), "{reason}");
 }

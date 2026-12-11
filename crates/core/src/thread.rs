@@ -246,6 +246,10 @@ fn row<'a>(events: &'a [Event], reg: &Registry, e: &'a Event) -> Option<(&'a Eve
         ("secret-set" | "secret-dismissed", _) => RowKind::SecretCard,
         ("rollout-done" | "rollout-dismissed", _) => RowKind::Rollout,
         ("nudge", _) => RowKind::Alert,
+        ("base-red-long" | "base-red-recovered", _) => {
+            open = e.kind == "base-red-long";
+            RowKind::Alert
+        }
         ("merged" | "epic-landed", _) => RowKind::Merged,
         ("thread-msg", Some("system")) => {
             prompt = Some(s("text"));
@@ -273,6 +277,7 @@ fn row<'a>(events: &'a [Event], reg: &Registry, e: &'a Event) -> Option<(&'a Eve
         RowKind::ConfigCard => format!("config-{}", s("id")),
         RowKind::SecretCard => format!("secret-{}-{}", s("thread"), s("name")),
         RowKind::Rollout => format!("rollout-{}-{}", e.fleet, e.issue.unwrap_or_default()),
+        RowKind::Alert if e.kind.starts_with("base-red-") => format!("base-red-{}", e.fleet),
         RowKind::Merged if e.kind == "epic-landed" => format!("epic-{}-{}", e.fleet, e.issue.unwrap_or_default()),
         k => format!(
             "{}-{}",

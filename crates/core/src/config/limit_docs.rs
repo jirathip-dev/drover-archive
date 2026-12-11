@@ -231,6 +231,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "a lane's `turn waiting --on` whose target has not cleared this long becomes one owner card naming the target",
     ),
     (
+        "base_red_hours",
+        "the integration head red this long (since its first red head with no green head after it) is one `base-red-long` alert and owner card in the fleet's desk thread, naming the red parts, the PRs waiting as base red and a mutual base-red deadlock; 0: off",
+    ),
+    (
         "respawn_per_pass",
         "respawns a drive pass starts, each through admission (a fleet may set its own)",
     ),

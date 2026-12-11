@@ -13,19 +13,18 @@ mod ci_red;
 mod deadline;
 mod fix;
 pub(crate) mod job;
-use deadline::deadline;
 pub use deadline::{Late, PAST_DEADLINE};
 mod kicks;
 mod pass;
 pub use pass::Pass;
 mod pickup;
+pub(crate) mod red;
 mod remote;
 pub(crate) mod retry;
 mod slot;
 mod stale;
 pub use stale::cause;
 mod table;
-use retry::stuck_start;
 pub use retry::{backoff, retrying};
 pub(crate) use retry::{failed_start, failed_to_start, failures, same_run};
 pub mod due;
@@ -142,7 +141,7 @@ pub fn markers(ctx: &Ctx, cfg: &Config, r: &dyn Runner, remove: bool) -> (Vec<St
         if remove && crate::db::release(&ctx.state, &l.key, Some(&l)) {
             append(&ctx.state, &e).ok();
             if let Some(n) = n.filter(|_| spawn.is_some() && !crate::starts::ended(&ev, &l)) {
-                stuck_start(ctx, cfg, &ev, (fleet, n), &l).ok();
+                retry::stuck_start(ctx, cfg, &ev, (fleet, n), &l).ok();
             }
         }
         stale.push(e);
@@ -670,9 +669,8 @@ fn start_pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, flee
 /// `drover drive`: with a fleet, its pass under its own `pass_max_secs` deadline (`--due`: only if something changed or is due); without, every fleet's pass started.
 pub fn job(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: Option<&str>, due: bool) -> Result<()> {
     let Some(f) = fleet else { return start(ctx, cfg, r, out) };
-    let end = deadline(ctx, cfg, f, None);
     let asked = if due { due::Run::IfDue } else { due::Run::Now };
-    end.over(drive(ctx, cfg, r, out, f, asked))
+    deadline::deadline(ctx, cfg, f, None).over(drive(ctx, cfg, r, out, f, asked))
 }
 
 /// Fleet `fleet`'s pass under `drive-<fleet>.lock` (a kick's: its issue alone, under the kick's lock); `Press` waits out a pass that holds it, `IfDue` skips a fleet with nothing changed or due.
@@ -795,7 +793,8 @@ fn one(
         res = res.or(failed(starts(ctx, cfg, r, out, name), out, name, "spawns"));
     }
     if KICK.get().is_none() {
-        res = res.or(failed(undriven::cards(ctx, cfg, r, out, name), out, name, "spawns"));
+        let cards = undriven::cards(ctx, cfg, r, out, name).and_then(|()| red::track(ctx, cfg, r, out, name));
+        res = res.or(failed(cards, out, name, "spawns"));
         let dt = (!quiet).then(|| crate::thread::route::escalate_timeouts(ctx, cfg, out, Some(name)));
         res = res.or(dt.and_then(|x| failed(x, out, name, "desk timeouts")));
     }

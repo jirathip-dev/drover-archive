@@ -813,16 +813,22 @@ impl Role {
     }
 }
 
+/// Retired (#1809) round limits: read only so doctor can say no round limit is left.
+#[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct RetiredRounds {
+    #[serde(skip_serializing)]
+    pub review_rounds: Option<u32>,
+    #[serde(skip_serializing)]
+    pub update_rounds: Option<u32>,
+}
+
 /// `[limits]`: each key's doc line is its `LIMIT_DOCS` entry.
 #[derive(Debug, Clone, Deserialize, serde::Serialize)]
 #[serde(default)]
 pub struct Limits {
-    /// Retired (#1809): read only so doctor can say no round limit is left.
-    #[serde(skip_serializing)]
-    pub review_rounds: Option<u32>,
-    /// Retired (#1809), as `review_rounds`.
-    #[serde(skip_serializing)]
-    pub update_rounds: Option<u32>,
+    #[serde(flatten)]
+    pub retired: RetiredRounds,
     pub stall_minutes: u64,
     pub silent_minutes: u64,
     pub ci_start_minutes: u64,
@@ -886,6 +892,7 @@ pub struct Limits {
     #[serde(flatten)]
     pub hosts: crate::pipelines::trust::Hosts,
     pub wait_max_hours: u64,
+    pub base_red_hours: u64,
     pub respawn_per_pass: usize,
     pub crash_wave_minutes: u64,
     pub runtime_down_failures: u64,
@@ -1016,8 +1023,7 @@ fn default_deny() -> Vec<Deny> {
 impl Default for Limits {
     fn default() -> Self {
         Limits {
-            review_rounds: None,
-            update_rounds: None,
+            retired: RetiredRounds::default(),
             stall_minutes: 30,
             silent_minutes: 10,
             ci_start_minutes: 10,
@@ -1078,6 +1084,7 @@ impl Default for Limits {
             sweep_red_max: 3,
             hosts: crate::pipelines::trust::Hosts::default(),
             wait_max_hours: 24,
+            base_red_hours: 4,
             respawn_per_pass: 2,
             crash_wave_minutes: 5,
             runtime_down_failures: 5,
@@ -1297,8 +1304,8 @@ impl Config {
             .map(|_| ("[limits] load_per_cpu", load.to_string()));
         let rounds = "retired (#1809): no round limit; an issue goes needs-human only when stuck; delete it";
         let rounds = [
-            ("[limits] review_rounds", self.limits.review_rounds),
-            ("[limits] update_rounds", self.limits.update_rounds),
+            ("[limits] review_rounds", self.limits.retired.review_rounds),
+            ("[limits] update_rounds", self.limits.retired.update_rounds),
         ]
         .into_iter()
         .filter(|k| k.1.is_some())

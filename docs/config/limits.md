@@ -68,6 +68,7 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `check_promote_heads` | `10` | a `check_on` host runs each PR head's check in shadow beside the main host until this many heads match it part for part, then its result decides; a red the main host's rerun turns green sends it back to shadow (0: trusted at once) |
 | `start_hold_hours` | `24` | a quiet hold after a failed repaired start is retried this often, else on an issue edit, a new build or the host back |
 | `wait_max_hours` | `24` | a lane's `turn waiting --on` whose target has not cleared this long becomes one owner card naming the target |
+| `base_red_hours` | `4` | the integration head red this long (since its first red head with no green head after it) is one `base-red-long` alert and owner card in the fleet's desk thread, naming the red parts, the PRs waiting as base red and a mutual base-red deadlock; 0: off |
 | `respawn_per_pass` | `2` | respawns a drive pass starts, each through admission (a fleet may set its own) |
 | `crash_wave_minutes` | `5` | 3+ lanes of one host dying by an adapter crash within it are one `lane-wave`: respawned together, one alert |
 | `runtime_down_failures` | `5` | lanes on one host failing to start or ending without a push in the window before drive trips `runtime-down` there |

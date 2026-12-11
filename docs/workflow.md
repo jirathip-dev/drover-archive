@@ -137,6 +137,7 @@ flowchart TD
     other -.- k_runners_wait_minutes(["runners_wait_minutes = 5"])
     other -.- k_start_hold_hours(["start_hold_hours = 24"])
     other -.- k_wait_max_hours(["wait_max_hours = 24"])
+    other -.- k_base_red_hours(["base_red_hours = 4"])
     other -.- k_crash_wave_minutes(["crash_wave_minutes = 5"])
     other -.- k_runtime_down_minutes(["runtime_down_minutes = 30"])
     other -.- k_fetch_fresh_secs(["fetch_fresh_secs = 30"])
