@@ -8,6 +8,7 @@ variables:
   CARGO_HOME: "$CI_PROJECT_DIR/.cache/cargo"
   XDG_CACHE_HOME: "$CI_PROJECT_DIR/.cache/xdg"
   CARGO_TERM_COLOR: always
+  RUNNER_TEMP: "$CI_PROJECT_DIR/.cache/runner-temp"
 
 .nightly-base:
   stage: nightly
@@ -23,6 +24,7 @@ variables:
       - .cache/cargo/registry/cache
       - .cache/cargo/git/db
       - .cache/xdg/gatekeeper
+      - .cache/runner-temp
       - web/node_modules
   before_script:
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends build-essential pkg-config libssl-dev ca-certificates curl git python3
