@@ -58,8 +58,8 @@ impl Server<'_> {
     pub(super) fn rows_stream(&self, s: &mut TcpStream, req: &str) -> std::io::Result<()> {
         let head = req.split("\r\n\r\n").next().unwrap_or_default();
         let dev = crate::devices::check(self.ctx, header(head, "cookie").unwrap_or_default());
-        if !(Self::plugin(self.ctx, head) || dev.is_ok() && self.allowed(self.ctx, head)) {
-            let body = r#"{"ok":false,"code":"UNPAIRED","message":"the plugin token or a paired device"}"#;
+        if !(dev.is_ok() && self.allowed(self.ctx, head)) {
+            let body = r#"{"ok":false,"code":"UNPAIRED","message":"pair this device first"}"#;
             let n = body.len();
             return write!(
                 s,

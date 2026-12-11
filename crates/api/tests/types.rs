@@ -132,12 +132,6 @@ macro_rules! each {
             ChatDefaults,
             Reply,
             Job,
-            ConductorAttach,
-            AttachEnv,
-            Said,
-            Manifest,
-            Place,
-            Threads,
             HookRules,
             HookRule,
             propose::ConfigView,
@@ -174,12 +168,6 @@ fn bindings() -> String {
 fn export_bindings() {
     std::fs::create_dir_all(Path::new(OUT).parent().unwrap()).unwrap();
     std::fs::write(OUT, bindings()).unwrap();
-}
-
-#[test]
-fn export_plugin_manifest() {
-    let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cooee-plugin.toml");
-    std::fs::write(out, drover_api::manifest::plugin_toml().unwrap()).unwrap();
 }
 
 struct Canned(std::collections::BTreeMap<String, String>);

@@ -41,8 +41,6 @@ mod needs_human;
 mod orchestrator;
 #[path = "orchestrator_adopt.rs"]
 mod orchestrator_adopt;
-#[path = "orchestrator_attach.rs"]
-mod orchestrator_attach;
 #[path = "orchestrator_cards.rs"]
 mod orchestrator_cards;
 #[path = "orchestrator_cold_start.rs"]

@@ -211,11 +211,6 @@ fn nudges(c: &drover::Ctx) -> Vec<drover::thread::Row> {
         .collect()
 }
 
-fn attach(c: &drover::Ctx) {
-    let (code, out) = run(c, &Fake::default(), &["attach", "sendmeter", "chat1"]);
-    assert_eq!(code, 0, "{out}");
-}
-
 fn fails(c: &drover::Ctx, n: u64) {
     let rev = json!({"role": "rev", "stage": "rev", "check": true, "agent": "sendmeter-rev-12"});
     append(&c.state, &Event::new(30, "sendmeter", Some(12), "spawn", rev)).unwrap();
@@ -245,7 +240,7 @@ fn fails(c: &drover::Ctx, n: u64) {
 }
 
 #[test]
-fn a_lessons_nudge_is_an_owner_card_with_no_attached_chat_and_a_row_to_one() {
+fn a_lessons_nudge_is_an_owner_card_on_the_repos_desk() {
     let b = FakeShed::new();
     let c = setup("nudge-lessons-card", &b);
     fails(&c, 1);
@@ -261,22 +256,10 @@ fn a_lessons_nudge_is_an_owner_card_with_no_attached_chat_and_a_row_to_one() {
     );
     assert!(n[0].prompt.is_none() && n[0].push.is_some(), "{:?}", n[0]);
     assert!(n[0].text.contains("`drover job sendmeter lesson`"), "{}", n[0].text);
-
-    let c = setup("nudge-lessons-chat", &b);
-    attach(&c);
-    fails(&c, 2);
-    let n = nudges(&c);
-    assert_eq!(n.len(), 1, "{n:?}");
-    assert_eq!(
-        (n[0].to.clone(), n[0].kind),
-        (to("chat1"), drover::thread::RowKind::System)
-    );
-    let prompt = n[0].prompt.clone().unwrap_or_default();
-    assert!(prompt.contains("`drover job sendmeter lesson`"), "{prompt}");
 }
 
 #[test]
-fn a_promotion_nudge_is_an_owner_card_with_no_attached_chat_and_a_row_to_one() {
+fn a_promotion_nudge_is_an_owner_card_on_the_repos_desk() {
     let cmd = "`gh pr create -R jirathip-dev/sendmeter -B main -H staging";
     let cfg = CONFIG.replace("stall_minutes = 30", "stall_minutes = 30\npromote_after_merges = 1");
     let b = FakeShed::new();
@@ -291,14 +274,6 @@ fn a_promotion_nudge_is_an_owner_card_with_no_attached_chat_and_a_row_to_one() {
         }
     );
     assert!(n[0].prompt.is_none() && n[0].text.contains(cmd), "{:?}", n[0]);
-
-    let c = setup_with("nudge-promote-chat", &b, &cfg);
-    attach(&c);
-    merge(&c, &b, "## For humans\nx\n");
-    let n = nudges(&c);
-    assert_eq!(n.len(), 1, "{n:?}");
-    assert_eq!(n[0].to, to("chat1"));
-    assert!(n[0].prompt.as_deref().is_some_and(|p| p.contains(cmd)), "{:?}", n[0]);
 }
 
 fn waiting(c: &drover::Ctx) -> (String, serde_json::Value) {

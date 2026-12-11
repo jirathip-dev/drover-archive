@@ -36,7 +36,7 @@ fn figures(v: &Value) -> Vec<(String, Value)> {
 
 #[test]
 fn parity_60_every_row_figure_carries_the_fields_its_art_needs_and_the_board_reads_no_old_route() {
-    let (c, r) = recorded("cooee-art");
+    let (c, r) = recorded("berth-art");
     r.1.lane("sendmeter-impl-5", "blocked", "/x");
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let get = |p: &str| get(&s, p);

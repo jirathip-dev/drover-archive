@@ -115,7 +115,7 @@ fn moved(c: &Call<'_>) -> Result<String> {
     let at = |k: &str| c.values.at(k).as_u64();
     let op = if c.name == "drop" { "rm" } else { "mv" };
     let d = crate::queue::op(op, &[c.issue()?], c.name == "top", at("before"), at("after"), None);
-    crate::queue_change(c.ctx, c.cfg, &c.fleet(), d, Some("cooee"))
+    crate::queue_change(c.ctx, c.cfg, &c.fleet(), d, Some(c.who.via()))
 }
 
 fn tick(s: &Server<'_>, c: &Call<'_>) -> Result<Answer> {
@@ -138,7 +138,7 @@ fn tick(s: &Server<'_>, c: &Call<'_>) -> Result<Answer> {
     };
     let mut d = crate::queue::op("add", &ns, false, None, None, None);
     d.put("check", Value::Bool(true));
-    let line = crate::queue_change(c.ctx, c.cfg, f, d, Some("cooee"))? + " (needs-check)";
+    let line = crate::queue_change(c.ctx, c.cfg, f, d, Some(c.who.via()))? + " (needs-check)";
     Ok(Answer::closing(line))
 }
 

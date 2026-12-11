@@ -29,9 +29,9 @@ fn a_design_lane_writes_only_its_issues_design_paths() {
     }
     let refused = |out: String| out.contains("REFUSED DESIGN_PATH");
     for f in [
-        "/w/apple/Sources/CooeeAPI/Client.swift",
-        "apple/Sources/CooeeAPI/Client.swift",
-        "/w/apple/design/x/../../Sources/CooeeAPI/Client.swift",
+        "/w/apple/Sources/BerthAPI/Client.swift",
+        "apple/Sources/BerthAPI/Client.swift",
+        "/w/apple/design/x/../../Sources/BerthAPI/Client.swift",
         "/w/apple/design/xy/Screen.swift",
         "/elsewhere/apple/design/x/Screen.swift",
     ] {
@@ -44,7 +44,7 @@ fn a_design_lane_writes_only_its_issues_design_paths() {
     )));
     assert_eq!(edit("sendmeter:31:design", "Write", "/w/docs/design/a/index.html"), "");
     assert_eq!(
-        edit("sendmeter:30:impl", "Write", "/w/apple/Sources/CooeeAPI/Client.swift"),
+        edit("sendmeter:30:impl", "Write", "/w/apple/Sources/BerthAPI/Client.swift"),
         ""
     );
 }

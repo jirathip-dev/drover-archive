@@ -6,7 +6,7 @@ only: scope or feature changes, spend, security or secret trade-offs, anything t
 deletion, a new dependency. A lane runs `drover ask <fleet> <issue> "<question>" --option … --recommend <n>` and waits
 for a `DECISION <id>: <text>` prompt. #2684 / #2701: the ask always reaches a repo desk thread first: the issue's
 filing/queuing thread, else the repo's most recent live drover thread, else its repo desk (created if absent or if the
-old desk is archived; attached cooee chats are never routing targets), else the `all` desk when the fleet has no
+old desk is archived), else the `all` desk when the fleet has no
 orchestrator role of its own. The owner gets no card or push while the desk holds it. The orchestrator runs the Owner
 Gate (UX, workflow or business rules; spend, security or prod data; an undecided architecture or schema contract; r3 or
 a dead end): all no, it answers `drover answer <fleet> <id> <n> --gate "<rationale>"`, logged

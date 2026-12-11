@@ -41,7 +41,7 @@ fn action(s: &Server<'_>, c: &Call<'_>) -> Option<Result<Answer>> {
                 ("id", block.into()),
                 ("act", act.into()),
                 ("sha", c.s("sha")),
-                ("via", "cooee".into()),
+                ("via", c.who.via().into()),
             ];
             s.form_op(ctx, "card", &kv)
                 .map(|t| Answer::said(t).gone(format!("run-{block}")))
@@ -50,19 +50,17 @@ fn action(s: &Server<'_>, c: &Call<'_>) -> Option<Result<Answer>> {
             .form_op(ctx, "config", &[("id", c.s("id")), ("act", c.s("act"))])
             .map(|t| Answer::said(t).gone(card_of(block))),
         "later" => s.hide_card(ctx, c.who.by(), c.values).map(Answer::Whole),
-        "send-to-desk" => {
-            let via = match c.who {
-                super::area::Who::Device(_) => "web",
-                super::area::Who::Plugin => "cooee",
-                super::area::Who::Local => "tui",
-            };
-            s.form_op(
+        "send-to-desk" => s
+            .form_op(
                 ctx,
                 "card-send",
-                &[("card", c.s("card")), ("note", c.s("note")), ("via", via.into())],
+                &[
+                    ("card", c.s("card")),
+                    ("note", c.s("note")),
+                    ("via", c.who.via().into()),
+                ],
             )
-            .map(Answer::said)
-        }
+            .map(Answer::said),
         _ => return None,
     })
 }

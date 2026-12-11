@@ -1,3 +1,5 @@
+Superseded by #2702: the cooee plugin, its token and attached chats are removed; threads are only drover's own.
+
 # cooee-threads: drover keeps its threads; a client chat is an additional path; a judge lane answers asks (#1571)
 
 ## Summary

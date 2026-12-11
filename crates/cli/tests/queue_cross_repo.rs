@@ -56,21 +56,21 @@ fn another_fleets_blocker_holds_the_start_until_its_merged_event() {
 
 #[test]
 fn a_blocker_in_another_repo_is_released_once_it_reads_closed() {
-    let view = "gh issue view 87 -R jirathip-dev/cooee --json state";
+    let view = "gh issue view 87 -R jirathip-dev/berth --json state";
     let fake = Fake::default().once(view, 0, r#"{"state":"OPEN"}"#);
     let (c, r, _sh) = setup("xrepo-gh", fake.reply(view, r#"{"state":"CLOSED"}"#));
     ok(&c, &r, &["queue", "sendmeter", "add", "12"]);
-    let on = ["--on", "drover#633", "--on", "jirathip-dev/cooee#87"];
+    let on = ["--on", "drover#633", "--on", "jirathip-dev/berth#87"];
     ok(&c, &r, &[&["queue", "sendmeter", "block", "12"][..], &on].concat());
     let ls = ok(&c, &r, &["queue", "sendmeter", "ls"]);
-    assert!(ls.contains("blocked by drover#633, cooee#87"), "{ls}");
+    assert!(ls.contains("blocked by drover#633, berth#87"), "{ls}");
     let v: serde_json::Value = serde_json::from_str(&ok(&c, &r, &["queue", "sendmeter", "ls", "--json"])).unwrap();
-    assert_eq!(v[0]["blocked_ext"], json!(["drover#633", "jirathip-dev/cooee#87"]));
+    assert_eq!(v[0]["blocked_ext"], json!(["drover#633", "jirathip-dev/berth#87"]));
     ok(&c, &r, &["queue", "sendmeter", "unblock", "12", "--on", "drover#633"]);
     assert!(drive(&c, &r, 0).is_empty(), "reads OPEN");
     assert_eq!(r.count(view), 1);
     let next = run(&c, &r, &["next", "sendmeter"]);
-    assert_eq!(next, (2, "#12 is blocked by cooee#87\n".into()));
+    assert_eq!(next, (2, "#12 is blocked by berth#87\n".into()));
     assert_eq!(drive(&c, &r, 200), <[std::string::String; 0]>::default());
     assert_eq!(r.count(view), 1, "one read per 5 min");
     assert_eq!(drive(&c, &r, 400), ["start"], "reads CLOSED: starts this pass");
@@ -82,7 +82,7 @@ fn a_blocker_in_another_repo_is_released_once_it_reads_closed() {
         .filter(|e| e.kind == "blocker-closed");
     assert_eq!(
         closed.map(|e| e.val("ref").clone()).collect::<Vec<_>>(),
-        [json!("jirathip-dev/cooee#87")]
+        [json!("jirathip-dev/berth#87")]
     );
 }
 

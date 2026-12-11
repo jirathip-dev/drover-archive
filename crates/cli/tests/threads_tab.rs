@@ -24,7 +24,7 @@ fn get(s: &Server, path: &str, extra: &str) -> Value {
 }
 
 fn golden(name: &str, got: &Value) {
-    let f = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/golden/cooee/{name}.json"));
+    let f = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/golden/screens/{name}.json"));
     if std::env::var_os("DROVER_BLESS").is_some() {
         std::fs::write(&f, serde_json::to_string_pretty(got).unwrap() + "\n").unwrap();
     }
@@ -225,12 +225,6 @@ fn the_threads_screens_are_their_golden_json_and_the_tab_is_standalone_only() {
         page.contains(r#""id":"threads""#),
         "the standalone page has the Threads tab"
     );
-    let manifest: toml::Value = toml::from_str(include_str!("../../../cooee-plugin.toml")).unwrap();
-    let theirs = format!("{} {}", manifest["places"], manifest["permissions"]["actions"]);
-    assert!(
-        !theirs.contains("threads") && !theirs.contains("thread-"),
-        "never the plugin's"
-    );
 }
 
 #[test]
@@ -241,9 +235,6 @@ fn parity_15_the_owner_reads_a_thread_sends_and_answers_from_the_tab() {
     let post = |v: Value, extra: &str| req(&s, "POST", "/action", &v.to_string(), extra);
     let say = json!({"screen": "thread-t2", "block": "say", "action": "thread-say", "values": {"thread": "t2", "text": "Skip the print one."}});
     assert_eq!(post(say.clone(), "").0, 401);
-    std::fs::write(c.config.with_file_name("cooee-token"), "tok").unwrap();
-    let (status, v) = post(say.clone(), "Authorization: Bearer tok\r\n");
-    assert_eq!(status, 403, "the plugin has no Threads: {v}");
 
     let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
     let reads = || {

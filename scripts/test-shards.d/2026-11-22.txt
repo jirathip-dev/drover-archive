@@ -37,9 +37,6 @@
 3 config_api
 3 config_card
 1 config_invalid
-2 cooee_profiles
-1 cooee_screens
-4 cooee_token
 1 demo_export
 3 deps
 4 design_orphan
@@ -120,7 +117,6 @@
 3 offline_tick
 2 orchestrator
 1 orchestrator_adopt
-3 orchestrator_attach
 1 orchestrator_cards
 2 orchestrator_cold_start
 4 orchestrator_default
@@ -180,6 +176,7 @@
 3 scene_device
 1 schemes
 3 scratch
+1 screen_blocks
 3 screen_hub
 2 screen_pages
 3 screens_parity

@@ -66,7 +66,7 @@ and restores the terminal. The lane hook refuses it (`OWNER_ONLY`).
   `DROVER_THREAD=<thread>`.
 - **Its brief** (`.brief.md` there, rewritten at each start) is one line (#1858): the thread, repo and fleet for
   asks, the hard nos and "read the drover skill (`drover help --skill`) before any drover verb". The skill is
-  `roles/orchestrator/role.md`, `thread.md`, `chat.md` and the usage doc of the installed binary, then the
+  `roles/orchestrator/role.md`, `thread.md` and the usage doc of the installed binary, then the
   `[orchestrator]` profile:
 
   ```toml
@@ -142,8 +142,7 @@ and restores the terminal. The lane hook refuses it (`OWNER_ONLY`).
 
 ## The Threads tab (#1072)
 
-**Threads** is the last tab of the standalone page only (`[queue] [events] [lanes] [threads·N]`; the legacy
-`cooee-plugin.toml`, which #2234 removes, has no Threads place), N the threads where a choice waits. It is a JSON screen
+**Threads** is the last tab of the standalone page only (`[queue] [events] [lanes] [threads·N]`), N the threads where a choice waits. It is a JSON screen
 like the others (`docs/design/threads-tab/`): `/screens/threads` (the list), `/screens/threads/<id>` (a thread, opened
 in the same tab, its cards place hidden) and `/screens/threads/new/<repo>`. Its taps post `/action` `thread-new`,
 `thread-say`, `thread-retry`, `thread-archive`, `thread-restore` and `answer`. #1088: a
@@ -200,8 +199,7 @@ open). The apply logs `rollout-done` for #n and its line ends `, rollout #<n> do
 
 ## Nudges (#1781)
 
-Two chores drover raises itself, as a `system` row whose prompt names the command, to the repo's attached chat (the
-newest still attached), else as an owner card (an alert on the repo's cards, pushed) naming it:
+Two chores drover raises itself, as an owner card (an alert on the repo's cards, pushed) naming the command:
 
 - **Lessons:** the fleet's second review FAIL since its last lessons nudge or lesson issue: `drover job <fleet> lesson`.
 - **Promotion:** every `[limits] promote_after_merges` (default 10, `0` off) merges into the integration branch since

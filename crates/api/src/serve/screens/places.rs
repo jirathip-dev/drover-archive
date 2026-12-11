@@ -3,12 +3,34 @@ use crate::serve::kit::fields;
 use crate::serve::{Ctx, Server};
 use serde_json::Value;
 
-/// The manifest's places as JSON: the tabs, menu rows and cards the phone page draws.
+/// The places as JSON: the tabs, menu rows and cards the phone page draws.
 pub fn places() -> Value {
-    serde_json::to_value(crate::manifest::manifest("").screens).unwrap_or_default()
+    let strip = |id: &str, label: &str| {
+        Value::Object(fields([
+            ("type", "header-strip".into()),
+            ("id", id.into()),
+            ("persona", "conductor".into()),
+            ("label", label.into()),
+            ("screen", format!("/screens/{id}").into()),
+        ]))
+    };
+    let cards = fields([("type", "chat-cards".into()), ("persona", "conductor".into())]);
+    let menu = fields([
+        ("type", "menu-row".into()),
+        ("label", "drover".into()),
+        ("subtitle", "drover's fleets".into()),
+        ("screen", "/screens/fleets".into()),
+    ]);
+    Value::Array(vec![
+        strip("queue", "Queue"),
+        strip("events", "Events"),
+        strip("lanes", "Lanes"),
+        Value::Object(cards),
+        Value::Object(menu),
+    ])
 }
 
-/// The standalone page's places: the manifest's, then the Threads tab and the Hosts row (never the plugin's).
+/// The standalone page's places: `places`, then the Threads tab and the Hosts row.
 pub fn page_places() -> Value {
     let threads = fields([
         ("type", "header-strip".into()),

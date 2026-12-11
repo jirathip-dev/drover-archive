@@ -13,7 +13,7 @@ fn ps(jam: bool) -> String {
   402   500       02:00 /usr/bin/security find-generic-password -s PLAINsvc -w
   403     1       00:30 /usr/bin/security find-generic-password -s young -w
   404     1       05:00 /usr/bin/security find-internet-password -s other
-  500     1    02:00:00 /opt/homebrew/bin/node /Users/guy/cooee/poll.js --token=S3CRETvalue
+  500     1    02:00:00 /opt/homebrew/bin/node /Users/guy/berth/poll.js --token=S3CRETvalue
 ",
     );
     if jam {

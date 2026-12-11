@@ -38,11 +38,6 @@ fn find<'a>(v: &'a Value, id: &str) -> &'a Value {
     go(v, id).unwrap_or_else(|| panic!("no {id} in {v}"))
 }
 
-fn plugin(c: &drover::Ctx) -> String {
-    std::fs::write(c.config.with_file_name("cooee-token"), "tok-1378\n").unwrap();
-    "Authorization: Bearer tok-1378\r\n".into()
-}
-
 #[test]
 fn parity_77_the_hosts_sheet_shows_worktree_disk_and_removes_orphans_on_a_confirm() {
     let c = ctx(&tmpdir("parity-77"), CONFIG);
@@ -66,7 +61,7 @@ fn parity_77_the_hosts_sheet_shows_worktree_disk_and_removes_orphans_on_a_confir
     assert_eq!((&swipe["action"], &swipe["values"]), (&json!("orphans"), &json!({})));
     assert_eq!(swipe["confirm"]["title"], "Remove 1 orphan folder?");
 
-    let auth = plugin(&c);
+    let auth = pair(&s, &c, "Mozilla/5.0 (iPhone)", NOW);
     let (status, v) = post(&s, &auth, "hosts", "orphans", &json!({}));
     assert_eq!(
         (status, &v["toast"]),
@@ -82,7 +77,7 @@ fn parity_77_the_hosts_sheet_shows_worktree_disk_and_removes_orphans_on_a_confir
     let v = get(&s, "/screens/hosts");
     assert_eq!(find(&v, "disk-worktrees")["value"], "not measured yet / 25 GB");
     let (status, v) = post(&s, "", "hosts", "orphans", &json!({}));
-    assert_eq!(status, 401, "only a paired device or the plugin: {v}");
+    assert_eq!(status, 401, "only a paired device: {v}");
 }
 
 #[test]

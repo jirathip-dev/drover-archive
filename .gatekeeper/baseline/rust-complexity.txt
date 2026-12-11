@@ -33,14 +33,6 @@ crates/cli/tests/common/large.rs: fn large: over 60 lines
 crates/cli/tests/common/mod.rs: fn answer: over 60 lines
 crates/cli/tests/compact.rs: fn drover_compact_runs_the_compact_binary_for_the_fleet_and_logs_its_records_once: over 60 lines
 crates/cli/tests/compaction.rs: fn compaction_archives_old_done_issues_and_deletes_old_heartbeats: over 60 lines
-crates/cli/tests/cooee_profiles.rs: fn a_cooee_chat_posts_each_owner_card_and_reads_how_it_settled: cognitive complexity over 25
-crates/cli/tests/cooee_profiles.rs: fn a_cooee_chat_posts_each_owner_card_and_reads_how_it_settled: over 60 lines
-crates/cli/tests/cooee_screens.rs: fn issue_1238_dead_needs_check_decided_by_default_and_parked_each_show_their_line_or_button: over 60 lines
-crates/cli/tests/cooee_screens.rs: fn parity_38_the_queue_draws_chains_as_a_folding_tree_more_rows_lock_tags_and_moves: over 60 lines
-crates/cli/tests/cooee_screens.rs: fn parity_45_a_row_opens_its_issue_sheet_with_lit_stage_links_and_its_asking_thread: over 60 lines
-crates/cli/tests/cooee_screens.rs: fn queue_events_fleets_and_cards_are_cooees_fixtures_from_recorded_state: cognitive complexity over 25
-crates/cli/tests/cooee_screens.rs: fn queue_events_fleets_and_cards_are_cooees_fixtures_from_recorded_state: over 60 lines
-crates/cli/tests/cooee_screens.rs: fn the_queue_stream_updates_rows_in_place_and_the_strip_count: over 60 lines
 crates/cli/tests/demo_export.rs: fn demo_export_writes_the_file_set_without_running_anything: over 60 lines
 crates/cli/tests/deps.rs: fn housekeeping_files_one_advisory_issue_with_the_tools_output_and_deps_monthly_where_not_off: over 60 lines
 crates/cli/tests/design_stage.rs: fn parity_69_the_board_card_and_the_thread_ask_are_one_answer_first_tap_wins: over 60 lines
@@ -99,8 +91,6 @@ crates/cli/tests/m3.rs: fn wait_exit_codes: over 60 lines
 crates/cli/tests/m3_fixes.rs: fn clean_reaches_adopted_lanes_of_merged_issues: over 60 lines
 crates/cli/tests/orchestrator.rs: fn a_thread_starts_sleeps_when_idle_and_restarts_with_its_history: cognitive complexity over 25
 crates/cli/tests/orchestrator.rs: fn a_thread_starts_sleeps_when_idle_and_restarts_with_its_history: over 60 lines
-crates/cli/tests/orchestrator_attach.rs: fn an_attached_cooee_thread_is_the_repos_orchestrator_until_detached: cognitive complexity over 25
-crates/cli/tests/orchestrator_attach.rs: fn an_attached_cooee_thread_is_the_repos_orchestrator_until_detached: over 60 lines
 crates/cli/tests/orchestrator_cards.rs: fn a_config_proposal_is_applied_only_by_the_owners_tap_with_a_backup_and_a_doctor_check: over 60 lines
 crates/cli/tests/orchestrator_cards.rs: fn a_run_card_shows_as_its_own_row_with_approve_and_deny_and_then_its_outcome: over 60 lines
 crates/cli/tests/outbox.rs: fn a_remote_lane_only_queues_and_drive_drains_it_once: over 60 lines
@@ -124,6 +114,10 @@ crates/cli/tests/run_card.rs: fn approve_runs_the_exact_command_once_and_posts_i
 crates/cli/tests/scene_device.rs: fn the_device_listener_serves_the_unpaired_scene_and_nothing_else: over 60 lines
 crates/cli/tests/scratch.rs: fn a_finished_lanes_build_folder_goes_at_once_even_with_its_session_open: over 60 lines
 crates/cli/tests/scratch.rs: fn clean_removes_stray_cargo_folders_and_claude_temp_dirs: over 60 lines
+crates/cli/tests/screen_blocks.rs: fn issue_1238_dead_needs_check_decided_by_default_and_parked_each_show_their_line_or_button: over 60 lines
+crates/cli/tests/screen_blocks.rs: fn parity_38_the_queue_draws_chains_as_a_folding_tree_more_rows_lock_tags_and_moves: over 60 lines
+crates/cli/tests/screen_blocks.rs: fn parity_45_a_row_opens_its_issue_sheet_with_lit_stage_links_and_its_asking_thread: over 60 lines
+crates/cli/tests/screen_blocks.rs: fn the_queue_stream_updates_rows_in_place_and_the_strip_count: over 60 lines
 crates/cli/tests/screens_parity.rs: fn parity_81_every_configured_role_gets_a_model_and_an_effort_picker_and_saving_sets_it: over 60 lines
 crates/cli/tests/self_update.rs: fn housekeeping_clean_removes_every_merged_lane_but_live_and_dirty_ones_and_alerts_a_failure_once: over 60 lines
 crates/cli/tests/self_update.rs: fn the_staging_serve_runs_the_staging_head_and_cannot_write_the_live_state: over 60 lines

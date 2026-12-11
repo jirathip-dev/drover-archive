@@ -590,7 +590,7 @@ fn round(events: &[Event], fleet: &str, issue: u64, p: &Plan) -> u32 {
     k.filter(|_| p.family == "rev").unwrap_or(n)
 }
 
-/// Why drover's hook would not guard ACP agent `id` running `harness` on `profile` for `family`; empty when it would. an attached cooee conductor's `guarded` too.
+/// Why drover's hook would not guard ACP agent `id` running `harness` on `profile` for `family`; empty when it would.
 pub fn unguarded(ctx: &Ctx, (profile, family, h): (&str, &str, &str), id: &str) -> String {
     let settings: Value = std::fs::read_to_string(providers::profiles_root(ctx).join(profile).join("settings.json"))
         .ok()

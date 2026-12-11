@@ -437,7 +437,7 @@ fn plan_setup(name: &str) -> (drover::Ctx, Fake, FakeShed) {
 }
 
 fn plan_on(name: &str, on: bool) -> (drover::Ctx, Fake, FakeShed) {
-    let view = "gh issue view 87 -R jirathip-dev/cooee --json state";
+    let view = "gh issue view 87 -R jirathip-dev/berth --json state";
     let (c, r, sh) = lane(name, "t");
     let mut kicks = std::fs::read_to_string(&c.config).unwrap();
     if on {
@@ -459,7 +459,7 @@ fn plan_on(name: &str, on: bool) -> (drover::Ctx, Fake, FakeShed) {
     ok(
         &c,
         &r,
-        &["queue", "sendmeter", "block", "12", "--on", "jirathip-dev/cooee#87"],
+        &["queue", "sendmeter", "block", "12", "--on", "jirathip-dev/berth#87"],
     );
     ok(&c, &r, &["queue", "sendmeter", "block", "13", "--on", "11"]);
     for n in [14, 15] {
@@ -486,7 +486,7 @@ fn kicks_a_due_one(on: bool) {
     let (c, r, _sh) = plan_on(&format!("plan-outside-{on}"), on);
     let w = ok(&c, &r, &["waiting", "sendmeter"]);
     assert!(
-        w.contains(said(&c, "blocked by cooee#87", "BLOCKED_ON cooee#87")),
+        w.contains(said(&c, "blocked by berth#87", "BLOCKED_ON berth#87")),
         "{w}"
     );
     assert!(
@@ -563,7 +563,7 @@ fn an_idle_fleet_soaks_its_ticks_with_no_kick_and_no_pass_over_one_a_tick() {
     ev(&c, c.now, 15, "kick", d);
     let w = ok(&c, &r, &["waiting", "sendmeter"]);
     assert!(
-        w.contains(said(&c, "blocked by cooee#87", "BLOCKED_ON cooee#87")),
+        w.contains(said(&c, "blocked by berth#87", "BLOCKED_ON berth#87")),
         "{w}"
     );
     assert!(

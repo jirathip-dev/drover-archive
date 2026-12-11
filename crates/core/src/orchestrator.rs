@@ -11,7 +11,6 @@ use std::io::Write;
 
 mod brief;
 pub use brief::skill;
-pub mod chat;
 
 /// How many times `of` ran (`WALKS`, the events it looked at).
 pub static SCANS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -55,99 +54,15 @@ pub fn find<'a>(events: &'a [Event], id: &str) -> Result<&'a Event> {
     }
 }
 
-pub(crate) fn link_of<'a>(events: &'a [Event], id: &str) -> Option<&'a Event> {
-    let link = |e: &&Event| matches!(e.kind.as_str(), "orchestrator-attached" | "orchestrator-detached");
-    events.iter().rfind(|e| link(e) && e.str("thread") == Some(id))
-}
-
-/// Cooee thread `id`'s `orchestrator-attached` while the link holds (not detached, not archived since).
-pub fn attached<'a>(events: &'a [Event], id: &str) -> Option<&'a Event> {
-    let since = |a: &Event| of(events, id).any(|e| e.kind == "thread-archive" && e.seq > a.seq);
-    link_of(events, id).filter(|e| e.kind == "orchestrator-attached" && !since(e))
-}
-
-/// Thread `id`'s fleet: an attached cooee thread's, else drover's own thread's (`NO_SUCH_THREAD`).
+/// Thread `id`'s fleet (`NO_SUCH_THREAD`).
 pub fn fleet_of<'a>(events: &'a [Event], id: &str) -> Result<&'a str> {
-    Ok(&attached(events, id).map_or_else(|| find(events, id), Ok)?.fleet)
+    Ok(&find(events, id)?.fleet)
 }
 
 /// Whether thread `id` covers `fleet` (same fleet, or the `all` desk).
 pub fn covers_fleet(events: &[Event], id: &str, fleet: &str) -> Result<bool> {
     let f = fleet_of(events, id)?;
     Ok(f == fleet || f == "all")
-}
-
-fn hold(ctx: &Ctx, cfg: &Config, fleet: &str, id: &str, mut extra: Value) -> Result<Event> {
-    let ok = |c: char| c.is_ascii_alphanumeric() || "-_.:".contains(c);
-    if id.is_empty() || id.len() > 128 || !id.chars().all(ok) {
-        return refused("BAD_VALUE", "thread: a cooee thread id (letters, digits, `-_.:`)");
-    }
-    if find(&working(&ctx.state)?, id).is_ok() {
-        return refused("BAD_VALUE", format!("{id} is drover's own thread"));
-    }
-    extra.put("thread", json!(id));
-    let t = Event::new(ctx.now, fleet, None, "orchestrator-attached", extra);
-    emit(&ctx.state, cfg, t.clone())?;
-    Ok(t)
-}
-
-/// `POST /api/v1/orchestrator-attach` and `drover attach`: chat `id` on `fleet`, a repo, `all` or `none`; its brief, settings and env.
-pub fn attach(ctx: &Ctx, cfg: &Config, fleet: &str, id: &str) -> Result<Value> {
-    let any = matches!(fleet, "all" | "none");
-    let range = if any {
-        None
-    } else {
-        cfg.fleet(fleet)?.port_range.as_deref()
-    };
-    let (_, role) = defaults(cfg, if any { "all" } else { fleet })?;
-    let t = hold(ctx, cfg, fleet, id, json!({}))?;
-    let p = role.profile_or("orchestrator");
-    let acp = providers::get(&role.harness).acp().unwrap_or(&role.harness);
-    let why = crate::spawn::unguarded(ctx, (&p, "orchestrator", &role.harness), acp);
-    let port = crate::spawn::lane_port(range, &format!("{fleet}/orchestrator-{id}"), &[]);
-    let settings = providers::profiles_root(ctx).join(&p).join("settings.json");
-    let env = json!({"DROVER_LANE": format!("{fleet}:-:orchestrator"), "DROVER_THREAD": id,
-        "DROVER_PORT": port.to_string()});
-    let message = format!("{id} is {fleet}'s orchestrator thread");
-    Ok(
-        json!({"ok": true, "code": "OK", "message": message, "brief": brief::thread(cfg, &t, fleet),
-        "settings": settings, "env": env, "guarded": why.is_empty(), "why": why}),
-    )
-}
-
-/// `POST /api/v1/thread/<id>/said`: an attached chat's owner line, logged once per `item` for `answer --typed`.
-pub fn said(ctx: &Ctx, cfg: &Config, id: &str, (item, from, text): (&str, &str, &str)) -> Result<String> {
-    if from != "owner" || item.is_empty() {
-        return refused(
-            "BAD_VALUE",
-            "said: an `id` and `from: owner`; the agent's lines stay in the client",
-        );
-    }
-    text_ok(text)?;
-    let events = working(&ctx.state)?;
-    let Some(t) = attached(&events, id) else {
-        return refused("NO_SUCH_THREAD", format!("{id} is no attached chat"));
-    };
-    if of(&events, id).any(|e| e.kind == "thread-msg" && e.str("item") == Some(item)) {
-        return Ok(format!("{item} is logged already"));
-    }
-    let d = json!({"thread": id, "from": "owner", "text": text, "item": item, "via": "client"});
-    emit(&ctx.state, cfg, Event::new(ctx.now, &t.fleet, None, "thread-msg", d))?;
-    Ok(format!("{item} logged in {id}"))
-}
-
-/// `POST /api/v1/orchestrator-detach`: the link ends (`orchestrator-detached`); `NO_SUCH_THREAD` unless attached.
-pub fn detach(ctx: &Ctx, cfg: &Config, fleet: &str, id: &str) -> Result<String> {
-    if attached(&working(&ctx.state)?, id).is_none_or(|e| e.fleet != fleet) {
-        return refused("NO_SUCH_THREAD", format!("no cooee thread {id} attached to {fleet}"));
-    }
-    let d = json!({"thread": id});
-    emit(
-        &ctx.state,
-        cfg,
-        Event::new(ctx.now, fleet, None, "orchestrator-detached", d),
-    )?;
-    Ok(format!("{id} detached from {fleet}"))
 }
 
 /// Whether `role` is the orchestrator's.
@@ -376,8 +291,7 @@ pub fn archived(events: &[Event], id: &str) -> bool {
 /// `thread archive` (`on`) closes the thread's live conductor (`conductor-sleep`; its folder, uploads and log stay) and folds the thread; `thread restore` unfolds it, and its next message resumes the same session.
 pub fn archive(ctx: &Ctx, cfg: &Config, r: &dyn Runner, id: &str, on: bool) -> Result<()> {
     let events = working(&ctx.state)?;
-    let t = link_of(&events, id).filter(|e| e.kind == "orchestrator-attached");
-    let t = t.map_or_else(|| find(&events, id), Ok)?;
+    let t = find(&events, id)?;
     let last = of(&events, id).rfind(|e| e.kind.starts_with("orchestrator-"));
     if let Some(s) = last.filter(|s| on && s.kind == "orchestrator-start") {
         if crate::session::live_on(r)?
@@ -455,10 +369,7 @@ pub fn handoff(ctx: &Ctx, cfg: &Config, r: &dyn Runner, [from, to, title, text]:
 }
 
 pub(crate) fn desk(ctx: &Ctx, cfg: &Config, events: &[Event], repo: &str) -> Result<String> {
-    if let Some(d) = crate::thread::Registry::read(events)
-        .desk(repo)
-        .filter(|d| attached(events, d).is_none())
-    {
+    if let Some(d) = crate::thread::Registry::read(events).desk(repo) {
         return Ok(d.into());
     }
     let id = make(ctx, cfg, repo, "Desk", Picks::default())?;
@@ -732,9 +643,6 @@ fn owner_line(id: &str, from: &str, text: &str, files: &[Value]) -> String {
 pub fn deliver(ctx: &Ctx, cfg: &Config, r: &dyn Runner, t: &Event, line: &str) -> Result<String> {
     let id = t.str("thread").unwrap_or_default();
     let events = working(&ctx.state)?;
-    if attached(&events, id).is_some() {
-        return Ok(id.into());
-    }
     let (fleet, role) = thread_role(cfg, &events, t)?;
     if let Some(m) = role.model.as_deref() {
         let o = offered(cfg, &crate::models::Seen::read(r), fleet, &role);

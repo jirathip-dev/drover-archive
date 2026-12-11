@@ -20,7 +20,7 @@ fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
 
 fn action(s: &Server<'_>, c: &Call<'_>) -> Option<Result<Answer>> {
     Some(match c.name {
-        "save-fleets" => s.save_fleets(c.ctx, c.cfg, c.values).map(Answer::closing),
+        "save-fleets" => s.save_fleets(c.ctx, c.cfg, c.values, c.who.via()).map(Answer::closing),
         "remove-fleet" => remove(s, c).map(Answer::closing),
         _ => return None,
     })
@@ -33,7 +33,7 @@ fn remove(s: &Server<'_>, c: &Call<'_>) -> Result<String> {
         remove: Some(c.fleet()),
         ..Default::default()
     };
-    crate::propose::edit(c.ctx, c.cfg, &s.r, &change, "owner (cooee)")
+    crate::propose::edit(c.ctx, c.cfg, &s.r, &change, "owner")
 }
 
 fn roles(fc: &Fleet) -> Vec<(&str, &Role)> {
@@ -139,7 +139,7 @@ fn notify(cfg: &Config) -> Value {
 }
 
 impl Server<'_> {
-    fn save_fleets(&self, ctx: &Ctx, cfg: &Config, v: &Value) -> Result<String> {
+    fn save_fleets(&self, ctx: &Ctx, cfg: &Config, v: &Value, via: &str) -> Result<String> {
         let (mut done, mut set) = (vec![], vec![]);
         for (f, fc) in &cfg.fleet {
             let val = |k: &str| v.get(format!("{f}.{k}")).filter(|x| !x.is_null());
@@ -159,7 +159,7 @@ impl Server<'_> {
                     .collect();
                 if !wanted.is_empty() {
                     let line: Vec<String> = wanted.iter().map(|(k, x)| format!("{k} {x}")).collect();
-                    crate::set(ctx, &self.r, &mut vec![], f, role, wanted, Some("cooee"))?;
+                    crate::set(ctx, &self.r, &mut vec![], f, role, wanted, Some(via))?;
                     done.push(format!("{f} {role}: {}", line.join(", ")));
                 }
             }
@@ -179,13 +179,7 @@ impl Server<'_> {
                 set,
                 ..Default::default()
             };
-            done.push(crate::propose::edit(
-                ctx,
-                &Config::kept(ctx)?,
-                &self.r,
-                &c,
-                "owner (cooee)",
-            )?);
+            done.push(crate::propose::edit(ctx, &Config::kept(ctx)?, &self.r, &c, "owner")?);
         }
         Ok(if done.is_empty() {
             "nothing changed".into()

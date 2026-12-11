@@ -461,17 +461,12 @@ fn the_skill_defines_spend_once_and_keeps_vm_costs_quiet() {
 }
 
 #[test]
-fn the_skill_is_this_builds_role_prompt_chat_part_and_usage_doc() {
+fn the_skill_is_this_builds_role_prompt_thread_part_and_usage_doc() {
     let c = setup("orchestrator-skill");
     let (code, skill) = run(&c, &Fake::default(), &["help", "--skill"]);
     assert_eq!(code, 0, "{skill}");
     let roles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../roles");
-    for part in [
-        "orchestrator/role.md",
-        "orchestrator/thread.md",
-        "orchestrator/chat.md",
-        "usage-head.md",
-    ] {
+    for part in ["orchestrator/role.md", "orchestrator/thread.md", "usage-head.md"] {
         let text = std::fs::read_to_string(roles.join(part)).unwrap();
         let text = drover::forge::words::Local::default().words(&text);
         assert!(skill.contains(text.trim_end()), "{part}: {skill}");

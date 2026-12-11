@@ -35,7 +35,6 @@ const POSTS: &[&str] = &[
     "close",
     "qset",
     "lesson",
-    "conductor-detach",
 ];
 
 fn shape(v: &Value) -> Value {
@@ -224,37 +223,6 @@ fn every_route_keeps_its_fixtures_shape() {
             &mut fails,
         );
     }
-    let since = get("/api/v1/events?since=0")["seq"].clone();
-    let attach = json!({"fleet": "sendmeter", "thread": "cooee-7f3a"});
-    let ty = ("ConductorAttach", schema::<ConductorAttach>());
-    check(
-        "post-conductor-attach",
-        "POST /api/v1/conductor-attach",
-        ty,
-        &post("conductor-attach", attach),
-        &mut fails,
-    );
-    let ask = [
-        "ask",
-        "sendmeter",
-        "-",
-        "Which scope?",
-        "--option",
-        "small",
-        "--option",
-        "full",
-        "--recommend",
-        "2",
-    ];
-    assert_eq!(run(&c, &r, &[&ask[..], &["--thread", "cooee-7f3a"]].concat()).0, 0);
-    let got = get(&format!("/api/v1/events?since={since}"));
-    check(
-        "events-conductor-attach",
-        "GET /api/v1/events",
-        ("Events", schema::<Events>()),
-        &got,
-        &mut fails,
-    );
     assert!(
         fails.is_empty(),
         "API v1 shapes changed (`BLESS=1` updates the fixtures):\n{}",

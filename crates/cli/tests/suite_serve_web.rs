@@ -23,12 +23,6 @@ mod board_tui;
 mod card_send_to_desk;
 #[path = "contract_v1.rs"]
 mod contract_v1;
-#[path = "cooee_profiles.rs"]
-mod cooee_profiles;
-#[path = "cooee_screens.rs"]
-mod cooee_screens;
-#[path = "cooee_token.rs"]
-mod cooee_token;
 #[path = "demo_export.rs"]
 mod demo_export;
 #[path = "desk_play.rs"]
@@ -61,6 +55,8 @@ mod parity_check;
 mod remote_sheet;
 #[path = "scene_device.rs"]
 mod scene_device;
+#[path = "screen_blocks.rs"]
+mod screen_blocks;
 #[path = "screen_fixtures.rs"]
 mod screen_fixtures;
 #[path = "screen_pages.rs"]

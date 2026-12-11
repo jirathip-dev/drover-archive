@@ -155,10 +155,7 @@ fn a_field_edit_keeps_comments_backs_up_and_logs_the_owner() {
         assert!(after.contains(kept), "{kept:?} not in\n{after}");
     }
     let e = edits(&c).pop().unwrap();
-    assert_eq!(
-        (e.str("by"), e.val("doctor").is_boolean()),
-        (Some("owner (cooee)"), true)
-    );
+    assert_eq!((e.str("by"), e.val("doctor").is_boolean()), (Some("owner"), true));
     assert_eq!(std::fs::read_to_string(e.str("backup").unwrap()).unwrap(), before);
     assert!(e.str("diff").unwrap().contains("+ model = \"sonnet\""));
     assert_eq!(
@@ -192,7 +189,7 @@ fn a_fleet_is_added_removed_paused_and_resumed_with_each_logged() {
     let e = edits(&c).pop().unwrap();
     assert_eq!(
         (e.fleet.as_str(), e.str("removed"), e.str("by")),
-        ("web", Some("web"), Some("owner (cooee)"))
+        ("web", Some("web"), Some("owner"))
     );
     let gone = json!({"hash": get(&s, &ck)["hash"], "remove": "sendmeter"});
     assert_eq!(post("config-edit", gone).1["code"], json!("LANE_LIVE"));

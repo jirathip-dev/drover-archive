@@ -418,7 +418,7 @@ pub fn reviewed_head(t: &str) -> Option<&str> {
 pub struct Log<'a> {
     pub all: &'a [Event],
     pub asks: Vec<&'a Event>,
-    /// Each queued issue's blockers not merged yet (another repo's too), as `#N, cooee#N`.
+    /// Each queued issue's blockers not merged yet (another repo's too), as `#N, berth#N`.
     pub blocked: Vec<(&'a str, u64, String)>,
     /// Blockers nothing will satisfy, each with the command that frees its issue (`scan` fills it from the config).
     pub stranded: Vec<crate::queue::Stranded>,

@@ -1,8 +1,8 @@
 use super::{act, board, busy, coat, gh, moment, words, Auth, BTreeMap, Event, States, HTML, JSON, PAIRED_OPS};
 use super::{form, lanes, lock, refused, shown, view, working, Config, Ctx, Refusal, Result, Server};
 use crate::api::{
-    ApprovalChoice, Ask, Block, Chat, ChatDefaults, ConductorAttach, Digest, Ev, Events, Fleet, Harness, Health,
-    IssueView, Lane, LaneChat, LaneCounts, LessonFleet, LessonRun, ServeHealth,
+    ApprovalChoice, Ask, Block, Chat, ChatDefaults, Digest, Ev, Events, Fleet, Harness, Health, IssueView, Lane,
+    LaneChat, LaneCounts, LessonFleet, LessonRun, ServeHealth,
 };
 use crate::api::{Handoff, HandoffChoice, HandoffFrom, LastLine, RepoThread, RepoThreads};
 use crate::api::{
@@ -20,10 +20,6 @@ const LANE_OPS: &[&str] = &["menu", "act", "setup", "chat-about", "chat", "close
 const V1_PAIRED: &[&str] = &[
     "qset",
     "lesson",
-    "orchestrator-attach",
-    "orchestrator-detach",
-    "conductor-attach",
-    "conductor-detach",
     "lifeboat",
     "config-check",
     "config-edit",
@@ -67,7 +63,7 @@ fn reply(status: &'static str, code: &str, message: impl Into<String>) -> Res {
 }
 
 fn client(x: &str) -> bool {
-    x == "manifest" || x == "hook-rules" || super::rows::is(x)
+    x == "hook-rules" || super::rows::is(x)
 }
 
 fn hook_rules(ctx: &Ctx, f: &BTreeMap<String, String>) -> Res {
@@ -87,15 +83,11 @@ fn hook_rules(ctx: &Ctx, f: &BTreeMap<String, String>) -> Res {
     out("200 OK", &crate::api::HookRules { profile, fleet, rules })
 }
 
-fn client_read(ctx: &Ctx, head: &str, x: &str, f: &BTreeMap<String, String>) -> Res {
+fn client_read(ctx: &Ctx, x: &str, f: &BTreeMap<String, String>) -> Res {
     if x == "hook-rules" {
         return hook_rules(ctx, f);
     }
-    if x != "manifest" {
-        return out("200 OK", &super::rows::get(ctx, x, f));
-    }
-    let host = super::header(head, "host").unwrap_or("127.0.0.1:7777");
-    out("200 OK", &crate::manifest::manifest(&format!("http://{host}")))
+    out("200 OK", &super::rows::get(ctx, x, f))
 }
 
 impl Server<'_> {
@@ -121,16 +113,8 @@ impl Server<'_> {
         let paired_op = |op: &str| PAIRED_OPS.contains(&op) || LANE_OPS.contains(&op) || V1_PAIRED.contains(&op);
         match (method, p.strip_prefix("/api/v1/")) {
             ("POST", _) if self.addr.is_none() => reply("405 Method Not Allowed", "READ_ONLY", "GET only"),
-            ("GET", Some(x)) if client(x) && (Self::plugin(ctx, head) || paired && self.allowed(ctx, head)) => {
-                client_read(ctx, head, x, &f)
-            }
+            ("GET", Some(x)) if client(x) && paired && self.allowed(ctx, head) => client_read(ctx, x, &f),
             ("GET", Some(x)) if client(x) => reply("401 Unauthorized", "UNPAIRED", "pair this device first"),
-            ("POST", Some(x)) if x.starts_with("thread/") && x.ends_with("/said") => {
-                if !Self::plugin(ctx, head) {
-                    return reply("401 Unauthorized", "UNPAIRED", "the plugin token");
-                }
-                said(ctx, x, body)
-            }
             _ if !self.allowed(ctx, head) => reply("403 Forbidden", "FORBIDDEN", "foreign Host or Origin"),
             (_, Some(x))
                 if busy(auth)
@@ -293,29 +277,13 @@ impl Server<'_> {
                     Ok((c, cfg)) if op == "config-check" => {
                         crate::propose::check(ctx, &cfg, &c).map_or_else(|e| done(Err(e)), |v| out("200 OK", &v))
                     }
-                    r => done(r.and_then(|(c, cfg)| crate::propose::edit(ctx, &cfg, &self.r, &c, "owner (cooee)"))),
+                    r => done(r.and_then(|(c, cfg)| crate::propose::edit(ctx, &cfg, &self.r, &c, "owner"))),
                 }
             }
             ("POST", Some("timings")) => self.timings(ctx.now, body),
             ("POST", Some("chat")) => done(self.chat_defaults(ctx, &fields(body))),
             ("POST", Some("close")) => done(self.close(ctx, &fields(body))),
             ("POST", Some("qset")) => done(qset(ctx, &fields(body))),
-            (
-                "POST",
-                Some(op @ ("orchestrator-attach" | "orchestrator-detach" | "conductor-attach" | "conductor-detach")),
-            ) => {
-                let f = fields(body);
-                let [fleet, t] = ["fleet", "thread"].map(|k| f.get(k).map_or("", String::as_str));
-                let cfg = Config::kept(ctx);
-                if op.ends_with("-detach") {
-                    return done(cfg.and_then(|c| crate::orchestrator::detach(ctx, &c, fleet, t)));
-                }
-                let a = cfg.and_then(|c| crate::orchestrator::attach(ctx, &c, fleet, t));
-                match a.and_then(|v| Ok(serde_json::from_value::<ConductorAttach>(v)?)) {
-                    Ok(a) => out("200 OK", &a),
-                    Err(e) => done(Err(e)),
-                }
-            }
             ("POST", Some("lesson")) => {
                 let by = auth.as_ref().map(|d| d.label.as_str()).unwrap_or_default();
                 done(self.lesson(ctx, &fields(body), by))
@@ -890,18 +858,6 @@ fn fields(body: &str) -> BTreeMap<String, String> {
         |_| form(body.trim()),
         |m| m.into_iter().map(|(k, v)| (k, flat(v))).collect(),
     )
-}
-
-fn said(ctx: &Ctx, x: &str, body: &str) -> Res {
-    let id = x
-        .strip_prefix("thread/")
-        .and_then(|t| t.strip_suffix("/said"))
-        .unwrap_or_default();
-    let s = serde_json::from_str::<crate::api::Said>(body).context("the body is no `Said`");
-    done(s.and_then(|s| {
-        let cfg = Config::kept(ctx)?;
-        crate::orchestrator::said(ctx, &cfg, id, (&s.id, &s.from, &s.text))
-    }))
 }
 
 fn done(r: Result<String>) -> Res {

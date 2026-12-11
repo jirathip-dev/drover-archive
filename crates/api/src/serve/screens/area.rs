@@ -17,17 +17,23 @@ pub(super) enum Built {
 
 pub(in crate::serve) enum Who<'a> {
     Device(&'a str),
-    Plugin,
     Local,
 }
 
 impl Who<'_> {
-    /// The device's label, "cooee" or "owner".
+    /// The device's label, or "owner".
     pub fn by(&self) -> &str {
         match self {
             Who::Device(l) => l,
-            Who::Plugin => "cooee",
             Who::Local => "owner",
+        }
+    }
+
+    /// The surface it came through: "web" (a paired device) or "tui".
+    pub fn via(&self) -> &'static str {
+        match self {
+            Who::Device(_) => "web",
+            Who::Local => "tui",
         }
     }
 }

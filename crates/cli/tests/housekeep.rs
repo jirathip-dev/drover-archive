@@ -305,7 +305,7 @@ mod pipeline_cache {
         let idle = key(&c, "sendmeter", "slot-1", 8 * day);
         let solo = key(&c, "shed", "slot-0", 8 * day);
         let recent = key(&c, "blocks", "slot-0", 6 * day);
-        let held = key(&c, "cooee", "slot-0", 9 * day);
+        let held = key(&c, "berth", "slot-0", 9 * day);
         hold(&held, "4242");
         let r = Fake::default().reply("kill -0 4242", "");
         let out = housekeep(&c, &r);

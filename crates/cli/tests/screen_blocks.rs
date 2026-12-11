@@ -10,7 +10,7 @@ const ADDR: &str = "127.0.0.1:7777";
 const T: u64 = 1_000_000;
 
 fn fixture_json(name: &str) -> Value {
-    let f = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/golden/cooee/{name}.json"));
+    let f = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/golden/screens/{name}.json"));
     serde_json::from_str(&std::fs::read_to_string(f).unwrap()).unwrap()
 }
 
@@ -135,22 +135,26 @@ fn find<'a>(v: &'a Value, id: &str) -> &'a Value {
     go(v, id).unwrap_or_else(|| panic!("no block {id} in {v}"))
 }
 
-#[test]
-fn queue_events_fleets_and_cards_are_cooees_fixtures_from_recorded_state() {
-    let (c, r) = recorded("cooee-get");
+fn recorded_get(paths: &[&str]) -> Vec<Value> {
+    let (c, r) = recorded("screens-get");
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let get = |p: &str| {
         let (status, v) = req(&s, T, "GET", p, "", "");
         assert_eq!(status, 200, "{p}: {v}");
         v
     };
-    let q = get("/screens/queue");
-    like(&q, "queue", true);
+    paths.iter().map(|p| get(p)).collect()
+}
+
+#[test]
+fn the_queue_rows_are_the_fixture_from_recorded_state() {
+    let q = &recorded_get(&["/screens/queue"])[0];
+    like(q, "queue", true);
     let fx = fixture_json("queue");
     for k in ["type", "id", "title", "stream", "actions"] {
         assert_eq!(q[k], fx[k], "{k}");
     }
-    let row = find(&q, "q-sendmeter-12");
+    let row = find(q, "q-sendmeter-12");
     assert_eq!(row["title"], "#12");
     assert_eq!(row["subtitle"], "impl ✓ · review 1 ✗ · fix 1 ▸ working · sendmete…");
     assert_eq!(row["tap"], json!({"sheet": "/screens/issue?repo=sendmeter&issue=12"}));
@@ -160,43 +164,52 @@ fn queue_events_fleets_and_cards_are_cooees_fixtures_from_recorded_state() {
     }
     assert_eq!(row["swipe"][0]["action"], "stop");
     assert_eq!(
-        find(&q, "q-sendmeter-17")["badge"],
+        find(q, "q-sendmeter-17")["badge"],
         json!({"text": "#1", "tone": "mute"})
     );
-    let held = find(&q, "q-sendmeter-20");
+    let held = find(q, "q-sendmeter-20");
     assert_eq!(
         (&held["indent"], &held["subtitle"]),
         (&json!(1), &json!({"text": "held until #17", "tone": "bad"}))
     );
-    assert_eq!(find(&q, "inprogress-sendmeter")["header"], "in progress (2)");
-    assert_eq!(find(&q, "done-today-sendmeter")["value"], "1");
-    assert_eq!(find(&q, "stats")["items"][0]["value"], "1");
-    assert_eq!(find(&q, "stats")["items"][0]["spark"], json!([0, 0, 0, 0, 0, 0, 1]));
+}
+
+#[test]
+fn the_queue_stats_and_filters_are_the_fixture_from_recorded_state() {
+    let got = recorded_get(&[
+        "/screens/queue",
+        "/screens/queue?repo=sendmeter",
+        "/screens/queue?repo=nope",
+    ]);
+    let (q, one, none) = (&got[0], &got[1], &got[2]);
+    assert_eq!(find(q, "inprogress-sendmeter")["header"], "in progress (2)");
+    assert_eq!(find(q, "done-today-sendmeter")["value"], "1");
+    assert_eq!(find(q, "stats")["items"][0]["value"], "1");
+    assert_eq!(find(q, "stats")["items"][0]["spark"], json!([0, 0, 0, 0, 0, 0, 1]));
     let flight = json!({"label": "in flight", "value": "1/8"});
-    assert_eq!(find(&q, "stats")["items"][6], flight);
-    let one = get("/screens/queue?repo=sendmeter");
-    assert_eq!(
-        find(&one, "stats")["items"][6],
-        json!({"label": "in flight", "value": "1/8"})
-    );
-    let labels: Vec<&Value> = find(&q, "repo")["options"]
+    assert_eq!(find(q, "stats")["items"][6], flight);
+    assert_eq!(find(one, "stats")["items"][6], flight);
+    let labels: Vec<&Value> = find(q, "repo")["options"]
         .as_array()
         .unwrap()
         .iter()
         .map(|o| &o["label"])
         .collect();
     assert_eq!(labels, [&json!("all 4"), &json!("sendmeter 4 ●")]);
-    let counts: Vec<String> = (find(&q, "counts")["items"].as_array().unwrap().iter())
+    let counts: Vec<String> = (find(q, "counts")["items"].as_array().unwrap().iter())
         .map(|i| format!("{} {}", i["label"].as_str().unwrap(), i["value"].as_str().unwrap()))
         .collect();
     assert_eq!(counts, ["needs you 1", "in progress 1", "queued 2", "done today 1"]);
     assert_eq!(q["badge"], 2);
-    let none = get("/screens/queue?repo=nope");
-    assert_eq!(find(&none, "repo")["selected"], json!(["all"]));
+    assert_eq!(find(none, "repo")["selected"], json!(["all"]));
+}
 
-    let e = get("/screens/events");
-    like(&e, "events", true);
-    let rows = &ev_rows(&e);
+#[test]
+fn the_events_screen_is_the_fixture_from_recorded_state() {
+    let got = recorded_get(&["/screens/events", "/screens/events?kind=ask"]);
+    let (e, asks) = (&got[0], &got[1]);
+    like(e, "events", true);
+    let rows = &ev_rows(e);
     let titles: Vec<&str> = rows.iter().map(|r| r["title"].as_str().unwrap()).collect();
     assert!(titles[0].contains("q7"), "{titles:?}");
     assert!(
@@ -207,11 +220,16 @@ fn queue_events_fleets_and_cards_are_cooees_fixtures_from_recorded_state() {
         .iter()
         .find(|r| r["tap"]["url"] == "https://github.com/jirathip-dev/sendmeter/pull/41");
     assert!(merged.is_some_and(|m| m["figure"]["state"] == "done"), "{rows:?}");
-    let asks = get("/screens/events?kind=ask");
-    assert_eq!(ev_rows(&asks).len(), 1);
+    assert_eq!(ev_rows(asks).len(), 1);
     assert_eq!(asks["stream"], "/screens/events/stream?kind=ask");
+}
 
-    let f = get("/screens/fleets");
+#[test]
+fn the_fleets_screen_is_the_fixture_and_unknown_or_foreign_gets_are_refused() {
+    let (c, r) = recorded("screens-get");
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let (status, f) = req(&s, T, "GET", "/screens/fleets", "", "");
+    assert_eq!(status, 200, "{f}");
     like(&f, "fleets", false);
     let form = find(&f, "f-sendmeter");
     assert_eq!(
@@ -220,9 +238,15 @@ fn queue_events_fleets_and_cards_are_cooees_fixtures_from_recorded_state() {
     );
     assert_eq!(form["fields"][2]["options"], json!(["opus", "sonnet"]));
     assert_eq!(find(&f, "rm-sendmeter")["action"], "remove-fleet");
+    assert_eq!(req(&s, T, "GET", "/screens/nope", "", "").0, 404);
+    let foreign = req(&s, T, "GET", "/screens/queue", "", "Origin: https://evil.example\r\n");
+    assert_eq!(foreign.0, 403);
+}
 
-    let cards = get("/screens/cards");
-    like(&cards, "cards", false);
+#[test]
+fn the_cards_screen_is_the_fixture_from_recorded_state() {
+    let cards = &recorded_get(&["/screens/cards"])[0];
+    like(cards, "cards", false);
     let ids: Vec<&str> = cards
         .as_array()
         .unwrap()
@@ -230,13 +254,13 @@ fn queue_events_fleets_and_cards_are_cooees_fixtures_from_recorded_state() {
         .map(|c| c["id"].as_str().unwrap())
         .collect();
     assert_eq!(ids, ["run-r1", "ask-q7", "nhc-sendmeter-5"]);
-    let ask = find(&cards, "q7");
+    let ask = find(cards, "q7");
     assert_eq!(
         (&ask["recommended"], &ask["default"]["value"]),
         (&json!("move"), &json!("move"))
     );
-    assert_eq!(find(&cards, "r1")["sha"], "3b7e0c55a1d9");
-    let nh = find(&cards, "nh-sendmeter-5")["options"]
+    assert_eq!(find(cards, "r1")["sha"], "3b7e0c55a1d9");
+    let nh = find(cards, "nh-sendmeter-5")["options"]
         .as_array()
         .unwrap()
         .iter()
@@ -253,14 +277,11 @@ fn queue_events_fleets_and_cards_are_cooees_fixtures_from_recorded_state() {
         (&folds[1]["main"]["block"], &folds[1]["main"]["label"]),
         (&json!("nh-sendmeter-5"), &json!("one more round"))
     );
-    assert_eq!(req(&s, T, "GET", "/screens/nope", "", "").0, 404);
-    let foreign = req(&s, T, "GET", "/screens/queue", "", "Origin: https://evil.example\r\n");
-    assert_eq!(foreign.0, 403);
 }
 
 #[test]
 fn done_today_opens_todays_merged_events_and_a_row_opens_its_issue_card() {
-    let (c, r) = recorded("cooee-done");
+    let (c, r) = recorded("screens-done");
     let ev = |ts: u64, n: u64, d: Value| append(&c.state, &Event::new(ts, "sendmeter", Some(n), "merged", d)).unwrap();
     ev(T - 90_000, 3, json!({"pr": "40", "merge_sha": "c".repeat(40)}));
     ev(T - 200, 11, json!({"pr": "43", "merge_sha": "d".repeat(40)}));
@@ -296,9 +317,9 @@ fn done_today_opens_todays_merged_events_and_a_row_opens_its_issue_card() {
 
 #[test]
 fn all_fleets_show_one_in_flight_tile_summed_and_each_fleet_its_own() {
-    let extra = "[fleet.cooee]\nrepo = \"jirathip-dev/cooee\"\nlocal = \"/tmp/does-not-matter/cooee\"\nintegration = \"staging\"\nmax_in_flight = 4\n";
-    let c = ctx(&tmpdir("cooee-flight"), &format!("{CONFIG}{extra}"));
-    for (f, n) in [("sendmeter", 3), ("cooee", 5), ("cooee", 6)] {
+    let extra = "[fleet.berth]\nrepo = \"jirathip-dev/berth\"\nlocal = \"/tmp/does-not-matter/berth\"\nintegration = \"staging\"\nmax_in_flight = 4\n";
+    let c = ctx(&tmpdir("berth-flight"), &format!("{CONFIG}{extra}"));
+    for (f, n) in [("sendmeter", 3), ("berth", 5), ("berth", 6)] {
         let d = json!({"role": "impl", "agent": format!("{f}-impl-{n}"), "harness": "claude"});
         append(&c.state, &Event::new(T - 100, f, Some(n), "spawn", d)).unwrap();
     }
@@ -317,7 +338,7 @@ fn all_fleets_show_one_in_flight_tile_summed_and_each_fleet_its_own() {
         [json!({"label": "in flight", "value": "3/12"})]
     );
     assert_eq!(
-        flight("/screens/queue?repo=cooee"),
+        flight("/screens/queue?repo=berth"),
         [json!({"label": "in flight", "value": "2/4"})]
     );
     assert_eq!(
@@ -328,7 +349,7 @@ fn all_fleets_show_one_in_flight_tile_summed_and_each_fleet_its_own() {
 
 #[test]
 fn a_queue_row_is_one_short_title_line_without_the_pr_title() {
-    let (c, r) = recorded("cooee-short-row");
+    let (c, r) = recorded("screens-short-row");
     let (issue, pr) = ("Long issue title ".repeat(7), "Long PR title ".repeat(8));
     assert!(issue.len() > 100 && pr.len() > 100);
     let cache = c.state.parent().unwrap().join("cache");
@@ -363,8 +384,8 @@ fn a_queue_row_is_one_short_title_line_without_the_pr_title() {
 }
 
 #[test]
-fn parity_50_the_lanes_screen_and_a_lanes_sheet_are_cooees_blocks() {
-    let (c, r) = recorded("cooee-lanes");
+fn parity_50_the_lanes_screen_and_a_lanes_sheet_are_fixture_blocks() {
+    let (c, r) = recorded("screens-lanes");
     r.1.lane("sendmeter-impl-20", "idle", "/x");
     r.1.lane("sendmeter-impl-5", "blocked", "/x");
     let s = Server::new(&c, &r, Some(ADDR.into()));
@@ -421,57 +442,8 @@ fn parity_50_the_lanes_screen_and_a_lanes_sheet_are_cooees_blocks() {
 }
 
 #[test]
-fn the_manifest_declares_cooees_places_and_permissions_and_each_screen_is_served() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cooee-plugin.toml");
-    let m: toml::Value = toml::from_str(&std::fs::read_to_string(root).unwrap()).unwrap();
-    let m: Value = serde_json::to_value(m).unwrap();
-    let mut places = fixture_json("places")["places"].clone();
-    assert_eq!(m["places"], places);
-    let want = fixture_json("permissions")["permissions"].clone();
-    let p = &m["permissions"];
-    for k in ["push", "actions", "destructive"] {
-        assert_eq!(p[k], want[k], "{k}");
-    }
-    assert_eq!(
-        p["network"],
-        json!(["api.github.com", ADDR]),
-        "GitHub and drover serve's own address"
-    );
-    let kinds: BTreeSet<&str> = places
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| p["type"].as_str().unwrap())
-        .collect();
-    let declared: BTreeSet<&str> = p["places"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|k| k.as_str().unwrap())
-        .collect();
-    assert_eq!(kinds, declared);
-    let actions = p["actions"].as_array().unwrap();
-    assert!(p["destructive"].as_array().unwrap().iter().all(|d| actions.contains(d)));
-    for k in ["name", "version", "build", "run"] {
-        assert!(m[k].is_string(), "{k}");
-    }
-    let (c, r) = recorded("cooee-manifest");
-    let s = Server::new(&c, &r, Some(ADDR.into()));
-    for place in places
-        .as_array_mut()
-        .unwrap()
-        .iter()
-        .filter(|p| p["type"] != "chat-cards")
-    {
-        let screen = place["screen"].as_str().unwrap();
-        assert!(screen.starts_with("/screens/"));
-        assert_eq!(req(&s, T, "GET", screen, "", "").0, 200, "{screen}");
-    }
-}
-
-#[test]
-fn an_action_outside_the_manifest_is_refused_and_a_listed_one_runs() {
-    let (c, r) = recorded("cooee-action");
+fn an_action_no_screen_takes_is_refused_and_a_listed_one_runs() {
+    let (c, r) = recorded("screens-action");
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let post = |v: Value, extra: &str| req(&s, T, "POST", "/action", &v.to_string(), extra);
     let drop17 = json!({"screen": "queue", "block": "q-sendmeter-17", "action": "drop", "values": {"fleet": "sendmeter", "issue": 17}});
@@ -529,13 +501,13 @@ fn an_action_outside_the_manifest_is_refused_and_a_listed_one_runs() {
         .unwrap();
     assert_eq!(
         (settled.str("via"), settled.val("approved")),
-        (Some("cooee"), &json!(false))
+        (Some("web"), &json!(false))
     );
 }
 
 #[test]
 fn parity_63_a_folded_cards_main_button_answers_its_ask() {
-    let (c, r) = recorded("cooee-fold");
+    let (c, r) = recorded("screens-fold");
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
     let cards = req(&s, T, "GET", "/screens/cards", "", "").1;
@@ -609,7 +581,7 @@ fn apply(screen: &mut Value, ops: &[Value]) {
 }
 
 #[test]
-fn cooees_queue_stream_fixture_applies_in_place() {
+fn the_queue_stream_fixture_applies_in_place() {
     let mut q = fixture_json("queue");
     for e in fixture_json("queue-stream").as_array().unwrap() {
         apply(&mut q, e["ops"].as_array().unwrap());
@@ -636,7 +608,7 @@ fn next(r: &mut BufReader<std::net::TcpStream>) -> (u64, Vec<Value>) {
 
 #[test]
 fn the_queue_stream_updates_rows_in_place_and_the_strip_count() {
-    let (c, _) = recorded("cooee-stream");
+    let (c, _) = recorded("screens-stream");
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = l.local_addr().unwrap().to_string();
     let c2 = c.clone();
@@ -713,7 +685,7 @@ fn the_queue_stream_updates_rows_in_place_and_the_strip_count() {
 
 #[test]
 fn the_workflow_screen_is_two_diagram_blocks_with_live_counts_and_limit_nodes() {
-    let (c, r) = recorded("cooee-workflow");
+    let (c, r) = recorded("screens-workflow");
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let (status, v) = req(&s, T, "GET", "/screens/workflow", "", "");
     assert_eq!(status, 200, "{v}");
@@ -759,7 +731,7 @@ fn the_workflow_screen_is_two_diagram_blocks_with_live_counts_and_limit_nodes() 
 
 #[test]
 fn a_dropped_blocker_clears_the_held_subtitle_in_the_next_snapshot() {
-    let (c, r) = recorded("cooee-unblock");
+    let (c, r) = recorded("screens-unblock");
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let before = req(&s, T, "GET", "/screens/queue", "", "").1;
     assert_eq!(
@@ -774,7 +746,7 @@ fn a_dropped_blocker_clears_the_held_subtitle_in_the_next_snapshot() {
 
 #[test]
 fn a_fleet_card_says_amber_when_the_last_pass_was_killed_or_runs_past_its_limit() {
-    let (c, r) = recorded("cooee-killed");
+    let (c, r) = recorded("screens-killed");
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let beat = c.state.with_file_name("tick.beat");
     let card = |now| find(&req(&s, now, "GET", "/screens/queue", "", "").1, "fleet-sendmeter")["subtitle"].clone();
@@ -799,7 +771,7 @@ fn rows_of<'a>(v: &'a Value, list: &str) -> Vec<&'a str> {
 
 #[test]
 fn parity_38_the_queue_draws_chains_as_a_folding_tree_more_rows_lock_tags_and_moves() {
-    let (c, r) = recorded("cooee-parity");
+    let (c, r) = recorded("screens-parity");
     let ok = |args: &[&str]| assert_eq!(run(&c, &Fake::default(), args).0, 0, "{args:?}");
     ok(&["queue", "sendmeter", "add", "30", "31", "32", "33", "34"]);
     let s = Server::new(&c, &r, Some(ADDR.into()));
@@ -881,7 +853,7 @@ fn parity_38_the_queue_draws_chains_as_a_folding_tree_more_rows_lock_tags_and_mo
 
 #[test]
 fn parity_44_a_moving_row_shows_its_stage_strip_and_plant_a_stuck_one_its_state() {
-    let (c, r) = recorded("cooee-strip");
+    let (c, r) = recorded("screens-strip");
     let (status, q) = req(
         &Server::new(&c, &r, Some(ADDR.into())),
         T,
@@ -908,7 +880,7 @@ fn parity_44_a_moving_row_shows_its_stage_strip_and_plant_a_stuck_one_its_state(
 
 #[test]
 fn parity_45_a_row_opens_its_issue_sheet_with_lit_stage_links_and_its_asking_thread() {
-    let (c, r) = recorded("cooee-issue");
+    let (c, r) = recorded("screens-issue");
     let ask =
         json!({"id": "q8", "question": "Split the PR?", "options": ["split", "keep"], "recommend": 2, "thread": "t9"});
     append(
@@ -1005,7 +977,7 @@ fn sheet_of(s: &Server, n: u64) -> Value {
 
 #[test]
 fn issue_1238_a_respawned_review_is_one_round_and_the_sheet_shows_ci_and_each_stages_verdict() {
-    let (c, r) = recorded("cooee-rounds");
+    let (c, r) = recorded("screens-rounds");
     for ts in [T - 2_900, T - 2_800, T - 2_700] {
         rev(&c, ts, 12, "sendmeter-rev-12-r2");
     }
@@ -1061,7 +1033,7 @@ fn issue_1238_a_respawned_review_is_one_round_and_the_sheet_shows_ci_and_each_st
 
 #[test]
 fn issue_1238_a_review_that_exits_without_a_verdict_shows_no_verdict_never_a_tick() {
-    let (c, r) = recorded("cooee-no-verdict");
+    let (c, r) = recorded("screens-no-verdict");
     rev(&c, T - 2_900, 12, "sendmeter-rev-12-r2");
     let fix = json!({"role": "fix", "agent": "sendmeter-impl-12", "harness": "claude"});
     append(&c.state, &Event::new(T - 2_500, "sendmeter", Some(12), "spawn", fix)).unwrap();
@@ -1079,7 +1051,7 @@ fn issue_1238_a_review_that_exits_without_a_verdict_shows_no_verdict_never_a_tic
 
 #[test]
 fn issue_1238_dead_needs_check_decided_by_default_and_parked_each_show_their_line_or_button() {
-    let (c, r) = recorded("cooee-old-lines");
+    let (c, r) = recorded("screens-old-lines");
     let ev =
         |n: u64, kind: &str, d: Value| append(&c.state, &Event::new(T - 100, "sendmeter", Some(n), kind, d)).unwrap();
     ev(
@@ -1148,7 +1120,7 @@ fn issue_1238_dead_needs_check_decided_by_default_and_parked_each_show_their_lin
 
 #[test]
 fn parity_47_the_backlog_sheet_filters_searches_and_queues_the_ticked_issues() {
-    let (c, r) = recorded("cooee-backlog");
+    let (c, r) = recorded("screens-backlog");
     let issue = |t: &str, ac: bool, created: &str| json!({"title": t, "labels": ["ui"], "created": created, "updated": created, "ac": ac, "pr": false});
     let bl = json!({"ts": T, "issues": {"40": issue("Dark mode", true, "1970-01-01T00:00:00Z"), "41": issue("Fix push", false, "1970-01-12T00:00:00Z"), "42": issue("Old thing", false, "1970-01-01T00:00:00Z")}});
     let p = c.state.with_file_name("cache");
@@ -1216,7 +1188,7 @@ fn parity_46_a_queue_rows_sheet_links_its_asking_thread_in_webkit_and_back_retur
     if no_webkit() {
         return;
     }
-    let (c, _) = recorded("cooee-webkit-thread");
+    let (c, _) = recorded("screens-webkit-thread");
     let ev = |n, kind: &str, d: Value| append(&c.state, &Event::new(T - 60, "sendmeter", n, kind, d)).unwrap();
     ev(
         None,
@@ -1288,7 +1260,7 @@ fn later(s: &Server, ck: &str, card: &str, all: bool) -> Value {
 
 #[test]
 fn parity_68_later_hides_a_card_on_every_client_logs_it_and_folds_into_one_n_later_line() {
-    let (c, r) = recorded("cooee-later");
+    let (c, r) = recorded("screens-later");
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
     let cards = req(&s, T, "GET", "/screens/cards", "", "").1;
@@ -1326,7 +1298,7 @@ fn parity_68_later_hides_a_card_on_every_client_logs_it_and_folds_into_one_n_lat
 #[test]
 fn a_hidden_card_returns_on_a_new_reason_state_or_head_sha_and_not_otherwise() {
     for change in ["reason", "state", "head"] {
-        let (c, r) = recorded(&format!("cooee-later-{change}"));
+        let (c, r) = recorded(&format!("screens-later-{change}"));
         stuck(
             &c,
             17,
@@ -1371,7 +1343,7 @@ fn a_hidden_card_returns_on_a_new_reason_state_or_head_sha_and_not_otherwise() {
 
 #[test]
 fn later_all_hides_each_row_and_a_change_returns_only_that_row_inside_the_card() {
-    let (c, r) = recorded("cooee-later-all");
+    let (c, r) = recorded("screens-later-all");
     for n in [17, 20] {
         stuck(
             &c,
@@ -1413,7 +1385,7 @@ fn later_all_hides_each_row_and_a_change_returns_only_that_row_inside_the_card()
 
 #[test]
 fn a_review_queue_wait_alone_never_makes_a_stuck_row() {
-    let (c, r) = recorded("cooee-stuck-queue");
+    let (c, r) = recorded("screens-stuck-queue");
     stuck(
         &c,
         17,
@@ -1430,7 +1402,7 @@ fn a_review_queue_wait_alone_never_makes_a_stuck_row() {
 
 #[test]
 fn the_queue_with_an_epic_draws_with_the_fixtures_block_keys_only() {
-    let (c, r) = recorded("cooee-epic");
+    let (c, r) = recorded("screens-epic");
     let d = json!({"op": "add", "parent": 24, "issues": [9, 17, 30], "title": "Payments API v2"});
     append(&c.state, &Event::new(T - 100, "sendmeter", None, "epic", d)).unwrap();
     let s = Server::new(&c, &r, Some(ADDR.into()));

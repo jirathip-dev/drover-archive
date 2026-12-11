@@ -156,12 +156,12 @@ fn demo_page_is_inert_and_relative() {
 fn the_scene_screen_of_the_demo_fleet_is_its_golden() {
     let (site, _) = export();
     let got = screen(&site, "screens/scene");
-    let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/cooee/scene.json");
+    let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/screens/scene.json");
     if std::env::var_os("BLESS").is_some() {
         std::fs::write(&f, serde_json::to_string_pretty(&got).unwrap() + "\n").unwrap();
     }
     let want: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
-    assert_eq!(got, want, "`BLESS=1` rewrites tests/golden/cooee/scene.json");
+    assert_eq!(got, want, "`BLESS=1` rewrites tests/golden/screens/scene.json");
 }
 
 fn faults(site: &std::path::Path) -> Vec<String> {

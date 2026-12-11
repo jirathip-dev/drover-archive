@@ -1,9 +1,7 @@
 # drover's screens (#814)
 
 drover's screens are drover-only: the phone page (#927), the board and the TUI draw them. cooee does not; it reaches
-drover only through the CLI or the MCP door. Legacy: `cooee-plugin.toml` at the repo root still names the old plugin's
-places and `[permissions]`, and the routes still take `Authorization: Bearer $COOEE_PLUGIN_TOKEN`; #2234's door slice
-removes both. The page's own Host check and a paired device work. Beside `/api/v1` it answers JSON made of blocks
+drover only through the CLI or the MCP door. The page's own Host check and a paired device work. Beside `/api/v1` it answers JSON made of blocks
 (cooee#125's screens-as-data design):
 
 - `GET /screens/queue` (`?repo=<fleet>`), `/screens/events` (`?kind=merge,verdict,lane,ask`, `imp` for the
@@ -28,8 +26,8 @@ removes both. The page's own Host check and a paired device work. Beside `/api/v
   ones, never drops one.
 - #926: `GET /screens/lanes`, the Lanes chip (#2324: its first line says it lists live agents only; an issue past review shows on the Board): #2312: each lane grouped by what its issue is doing, from the waiting rows `drover waiting --flow` reads: working (shed says its pane is busy), gates (its PR's checks run), drive next (drive's next step is due), held (a cap, a serial group, the host, a paused fleet's issue with no pane, a blocker or `turn waiting`), owner (an open ask or needs-human), stuck (nothing drives it, its lane gone, a missed promise) and idle pane (a pane of no in-flight issue, a paused fleet's or an issue's older lane); each in-flight issue's main lane shows once (its log-only lane when the pane is gone), so the counts add up to the in-flight issues plus the idle panes; each row with its figure
   (`coat`, `state`), fleet and issue, role, #2051 chips (`‹agent› ‹model› ‹effort› ‹host›`, as its spawn recorded them: a field the lane did not get, or a lane spawned before that record, has no chip; the host always shows; text in the subtitle until blocks rows carry tags, so the now-line after them is what truncates), now-line and age, and for a paired device the read-only `other in
-  shed` section; a lane row (and a Queue row's live lane) opens `GET /screens/lanes/<agent>` (a paired device or the
-  plugin token only), the lane sheet: #2131 a `head` card (the lane's name, Stop/Kill/Clean or Close pane for an Others agent, and
+  shed` section; a lane row (and a Queue row's live lane) opens `GET /screens/lanes/<agent>` (a paired device
+  only), the lane sheet: #2131 a `head` card (the lane's name, Stop/Kill/Clean or Close pane for an Others agent, and
   up to 3 short lines: role · state · host · age; issue · PR with its check mark · branch · port, the issue and PR
   linked; harness · model · effort for a lane with no `runs_on` record; an empty part or line left out), #2051 a `details` section (agent, harness, model, effort, profile, host and shed account as spawned, a row per recorded field, for a lane its spawn recorded them for), then the transcript; no Send. #1373: the transcript comes from serve's lane tails
   (`serve/tails.rs`), never from shed on the request: one background feeder reads every lane's last 200 lines each 30 s,
@@ -38,7 +36,7 @@ removes both. The page's own Host check and a paired device work. Beside `/api/v
   `t<gen>-<its first line's number>`, kept when a line arrives; `GET /screens/lanes/<agent>/older?before=t<gen>-<n>`
   pages back 200 kept lines (`blocks`, `more`; 410 once the tail was read anew). A watched tail keeps 5,000 lines or
   512 KB, another 200 lines, all of them 16 MB, unwatched lanes shrinking first. Each
-  action runs the board's `act` (the CLI verb, `confirm`ed), logged `act` with `device: cooee`;
+  action runs the board's `act` (the CLI verb, `confirm`ed), logged `act` with the paired device as `device`;
   #1378: Kill and Clean run `act`'s dry run first and answer a sheet whose button's `confirm.message` is its line (what
   goes to `wip/`, or Clean's reasons); that button sends `confirm: "1"`; a refused dry run (UNSAFE_CLEAN) shows its line, no button;
 - #2516: `GET /screens/hosts` is the **Load** sheet: `/api/v1/load` drawn as an answer card (the one limit now; a
@@ -81,10 +79,7 @@ removes both. The page's own Host check and a paired device work. Beside `/api/v
   `replace`, `remove` and `insert` ops by block id, and the Queue chip's `badge` count;
   one publisher thread rebuilds the screens open streams hold (each second, at once after a write but at most once a second a screen, asleep while none
   is held) and hands each stream the diff; no server-wide stream cap, 16 a device;
-- `POST /action` `{screen, block, action, values}`: an action not in the manifest's `[permissions]` actions is 403;
+- `POST /action` `{screen, block, action, values}` (a paired device): an action no screen takes is 403;
   each other runs the board's own op (a refusal is 409 with its line);
-- `GET /api/v1/manifest` (#1774): the plugin's name, version, `api` URL, `actions` and `destructive`, the `[threads]`
-  paths, and its `screens`, one place each: `type` (header-strip, chat-cards or menu-row, `kind` in Rust), `id`,
-  `persona`, `label`, `subtitle` and `screen`; `cooee-plugin.toml` is `just gen`'s rendering of it.
 
-Tests: `crates/cli/tests/cooee_screens.rs` against cooee's fixtures in `crates/cli/tests/golden/cooee/`.
+Tests: `crates/cli/tests/screen_blocks.rs` against the fixtures in `crates/cli/tests/golden/screens/`.

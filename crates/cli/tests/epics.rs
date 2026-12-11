@@ -5,7 +5,6 @@ use drover::serve::Server;
 use serde_json::{json, Value};
 
 const HEAD: &str = "1111111111111111111111111111111111111111";
-const TOKEN: &str = "tok-epics";
 
 fn green() -> Value {
     json!([{"__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS"}])
@@ -40,9 +39,7 @@ fn fake() -> Fake {
 }
 
 fn board(name: &str) -> drover::Ctx {
-    let c = ctx(&tmpdir(name), CONFIG);
-    std::fs::write(c.config.with_file_name("cooee-token"), TOKEN).unwrap();
-    c
+    ctx(&tmpdir(name), CONFIG)
 }
 
 fn ready(c: &drover::Ctx, n: u64) {
@@ -61,7 +58,8 @@ fn merge(c: &drover::Ctx, r: &Fake, n: u64) -> String {
 
 fn get(c: &drover::Ctx, r: &Fake, path: &str) -> Value {
     let s = Server::new(c, r, Some("127.0.0.1:7777".into()));
-    let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:7777\r\nAuthorization: Bearer {TOKEN}\r\n\r\n");
+    let ck = pair(&s, c, "Mozilla/5.0 (iPhone)", c.now);
+    let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n{ck}\r\n");
     let res = String::from_utf8_lossy(&s.respond(&req, c.now)).into_owned();
     serde_json::from_str(res.split_once("\r\n\r\n").unwrap().1).unwrap()
 }

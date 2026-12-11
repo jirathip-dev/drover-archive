@@ -1,9 +1,9 @@
 [
   { "type": "card", "id": "run-c41", "kind": "run", "title": "Delete #48's wip snapshots: merged, they carry build output", "meta": "4m",
     "blocks": [
-      { "type": "run", "id": "c41", "action": "run-card", "command": "git push origin --delete wip/cooee-impl-48-20261108-2115 wip/cooee-impl-48-20261109-0116",
-        "sha": "3b7e0c55a1d9", "dir": "~/Projects/cooee", "touches": "origin: 2 wip/ branches", "until": "2026-11-09T09:52:00Z" } ] },
-  { "type": "card", "id": "design-125", "kind": "ask", "tone": "warn", "title": "cooee #125 · design", "meta": "design · 3m",
+      { "type": "run", "id": "c41", "action": "run-card", "command": "git push origin --delete wip/berth-impl-48-20261108-2115 wip/berth-impl-48-20261109-0116",
+        "sha": "3b7e0c55a1d9", "dir": "~/Projects/berth", "touches": "origin: 2 wip/ branches", "until": "2026-11-09T09:52:00Z" } ] },
+  { "type": "card", "id": "design-125", "kind": "ask", "tone": "warn", "title": "berth #125 · design", "meta": "design · 3m",
     "fold": { "line": "#125 · design · Approve plugin screens as data? (revise 1) · 3m", "main": { "block": "q960", "action": "answer", "value": "approve", "label": "approve" } },
     "blocks": [
       { "type": "text", "markdown": "**Approve plugin screens as data? (revise 1)**" },
@@ -41,8 +41,8 @@
     "blocks": [
       { "type": "card", "id": "run-c40", "kind": "run", "title": "Delete #47's wip snapshot",
         "blocks": [
-          { "type": "run", "id": "c40", "action": "run-card", "command": "git push origin --delete wip/cooee-impl-47-20261108-2010",
-            "sha": "9a1f0c55e2b4", "dir": "~/Projects/cooee", "touches": "origin: 1 wip/ branch", "until": "2026-11-09T09:40:00Z" } ] },
+          { "type": "run", "id": "c40", "action": "run-card", "command": "git push origin --delete wip/berth-impl-47-20261108-2010",
+            "sha": "9a1f0c55e2b4", "dir": "~/Projects/berth", "touches": "origin: 1 wip/ branch", "until": "2026-11-09T09:40:00Z" } ] },
       { "type": "card", "id": "ask-q944", "kind": "ask", "tone": "warn", "title": "drover #719", "meta": "owner · 40m",
         "blocks": [
           { "type": "text", "markdown": "**Split the board's sheet into two?**" },

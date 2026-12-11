@@ -328,7 +328,7 @@ impl Proc for Never {
 #[test]
 fn a_hung_lane_call_is_never_started_again_while_it_lives() {
     let lane = tmpdir("hung-lane")
-        .join("cooee/rev-143-r1")
+        .join("berth/rev-143-r1")
         .to_string_lossy()
         .into_owned();
     let started = AtomicUsize::new(0);

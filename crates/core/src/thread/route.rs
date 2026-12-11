@@ -1,6 +1,6 @@
 use crate::config::Config;
 use crate::events::{emit, fold, of_kind, working, Event, Json};
-use crate::orchestrator::{archived, attached, deliver, desk, find, log, of, role, say};
+use crate::orchestrator::{archived, deliver, desk, find, log, of, role, say};
 use crate::runner::Runner;
 use crate::thread::{Registry, Target};
 use crate::Ctx;
@@ -16,8 +16,7 @@ pub fn home(events: &[Event], fleet: &str, issue: Option<u64>) -> Target {
 }
 
 pub(crate) fn first_hop(cfg: &Config, events: &[Event], (fleet, n): (&str, Option<u64>)) -> Option<String> {
-    let live =
-        |id: &String| attached(events, id).is_none() && find(events, id).is_ok_and(|e| role(cfg, &e.fleet).is_ok());
+    let live = |id: &String| find(events, id).is_ok_and(|e| role(cfg, &e.fleet).is_ok());
     if let Target::Thread { id } = home(events, fleet, n) {
         if live(&id) {
             return Some(id);
@@ -26,13 +25,13 @@ pub(crate) fn first_hop(cfg: &Config, events: &[Event], (fleet, n): (&str, Optio
     route(cfg, events, fleet).map(String::from)
 }
 
-/// The thread a lane's ask on `fleet` goes to: `[fleet.<n>] ask_thread`, else the repo's most recently active live drover thread; never an attached chat.
+/// The thread a lane's ask on `fleet` goes to: `[fleet.<n>] ask_thread`, else the repo's most recently active live drover thread.
 pub fn route<'a>(cfg: &Config, events: &'a [Event], fleet: &str) -> Option<&'a str> {
     if role(cfg, fleet).is_err() {
         return None;
     }
     let repo = |e: &&'a Event| e.fleet == fleet && e.kind == "thread-new";
-    let live = |id: &&str| !archived(events, id) && attached(events, id).is_none();
+    let live = |id: &&str| !archived(events, id);
     let ids: Vec<&str> = events
         .iter()
         .filter(repo)
@@ -93,7 +92,7 @@ pub fn triage_count(events: &[Event], fleet: &str, issue: u64) -> u32 {
 /// Lane ask `a` as a system row in thread `id`, typed into a drover thread's orchestrator (started or resumed).
 pub fn lane_ask(ctx: &Ctx, cfg: &Config, r: &dyn Runner, id: &str, a: &Event) -> Result<String> {
     let events = working(&ctx.state)?;
-    let t = attached(&events, id).map_or_else(|| find(&events, id), Ok)?.clone();
+    let t = find(&events, id)?.clone();
     let text = route_row(ctx, cfg, id, a)?;
     deliver(ctx, cfg, r, &t, &format!("[{id}] system: {text}"))
 }
@@ -423,12 +422,7 @@ pub fn flow(ctx: &Ctx, cfg: &Config, id: &str, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// A card's settle line into thread `id` as `system`: typed into a drover thread's orchestrator, logged for a cooee chat.
+/// A card's settle line into thread `id` as `system`, typed into its orchestrator.
 pub fn tell(ctx: &Ctx, cfg: &Config, r: &dyn Runner, id: &str, line: &str) {
-    let chat = working(&ctx.state).ok().and_then(|e| attached(&e, id).cloned());
-    match chat {
-        Some(t) => log(ctx, cfg, &t, "system", (line, &[])),
-        None => say(ctx, cfg, r, (id, line, &[]), ("system", false)).map(drop),
-    }
-    .ok();
+    say(ctx, cfg, r, (id, line, &[]), ("system", false)).ok();
 }

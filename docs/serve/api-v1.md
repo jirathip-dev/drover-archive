@@ -42,8 +42,8 @@ transcript, a setup screen, and the paired ops: answer, drive, override, extend,
 | `POST qset` | #576 (paired): `fleet`, `issue`, `key` (`design`, `verify`, `repro`), `value` (`on`, `off`): the CLI's `queue <fleet> set <n> <key> <value>` |
 | `POST timings` | #1312 (paired): the page's batch `[[kind, ms, network, parse, render], …]` (500 at most; unknown kinds skipped) into health's `phone`; `BAD_TIMINGS` |
 | `POST lesson` | #576 (paired): `fleet`: the CLI's `lesson <fleet>`, its queue entry logged `by` the device |
-| `POST orchestrator-attach` | #633 (paired): `{fleet, thread}` (`fleet` a repo, `all` or `none`; `drover attach <repo> [<thread>]` logs the same and prints the brief path, the settings path and the env lines), a cooee thread as the repo's orchestrator thread (`orchestrator-attached`): `ask --thread` takes it and its asks and decisions are `events` (#2701: attached chats are never lane-ask routing targets); answers `OrchestratorAttach`: `brief`, `settings` (the synced orchestrator Claude settings), `env` (`DROVER_LANE`, `DROVER_THREAD`, `DROVER_PORT`), `guarded` (#565's ACP guard holds) and `why` not |
-| `POST orchestrator-detach` | #633 (paired): `{fleet, thread}`, the link ends (`orchestrator-detached`; archiving the thread ends it too); `NO_SUCH_THREAD` unless attached |
+
+#2702 removed the cooee plugin's attach routes: no answer carries an attach `code` and `message` or an `env` with the `port` any more.
 
 Every answer is JSON, a refusal too: `{ok: false, code, message}` with 401 `UNPAIRED`, 503 `BUSY` (#501), 403 `FORBIDDEN`, 405
 `READ_ONLY`, 409 and the `REFUSED` code (`STALE`, …), 404 `NOT_FOUND`. The theme is the phone's own

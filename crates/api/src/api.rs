@@ -462,7 +462,7 @@ pub struct RunCard {
 }
 
 
-/// A handoff as one agent→agent item (cooee): `id` its seq (a repo handoff's: its card's), `from` the sending conductor, `to` the thread id once delivered, else `{repo, pending: true}`; `summary` the text's first line; `state` pending, delivered, failed (`error`) or forwarded; `folded` in the sender's thread, the message form in the receiver's; while pending, the card's `choices`.
+/// A handoff as one agent→agent item: `id` its seq (a repo handoff's: its card's), `from` the sending conductor, `to` the thread id once delivered, else `{repo, pending: true}`; `summary` the text's first line; `state` pending, delivered, failed (`error`) or forwarded; `folded` in the sender's thread, the message form in the receiver's; while pending, the card's `choices`.
 pub struct Handoff {
     pub kind: String,
     pub id: u64,
@@ -500,7 +500,7 @@ pub struct Rows {
     pub rows: Vec<RowView>,
 }
 
-/// A row as cooee reads it: the row, what every surface draws (`block`), a handoff row's item and a landed epic's `epic`.
+/// A row as a paired client reads it: the row, what every surface draws (`block`), a handoff row's item and a landed epic's `epic`.
 pub struct RowView {
     #[serde(flatten)]
     pub row: crate::thread::Row,
@@ -1237,85 +1237,6 @@ pub struct Job {
     pub code: String,
     pub message: String,
     pub ts: u64,
-}
-
-/// `POST /api/v1/conductor-attach`'s answer (a refusal is a `Reply`): what a cooee conductor profile needs.
-pub struct ConductorAttach {
-    pub ok: bool,
-    pub code: String,
-    pub message: String,
-    /// `roles/conductor.md`, the repo and the owner's conductor instructions.
-    pub brief: String,
-    /// The synced conductor provider settings (`PreToolUse`: `drover hook`).
-    pub settings: String,
-    pub env: AttachEnv,
-    /// The ACP guard holds; else `why` not.
-    pub guarded: bool,
-    pub why: String,
-}
-
-pub struct AttachEnv {
-    #[serde(rename = "DROVER_LANE")]
-    pub lane: String,
-    #[serde(rename = "DROVER_THREAD")]
-    pub thread: String,
-    #[serde(rename = "DROVER_PORT")]
-    pub port: String,
-}
-
-/// `POST /api/v1/thread/<id>/said`: one owner line of an attached chat, copied for `answer --typed`.
-pub struct Said {
-    /// The client's item id: posting it twice logs it once.
-    pub id: String,
-    pub ts: u64,
-    /// `owner`; the agent's own lines stay in the client.
-    pub from: String,
-    pub text: String,
-}
-
-/// `GET /api/v1/manifest`: what a client needs to attach a plugin, with no path of its own.
-pub struct Manifest {
-    pub name: String,
-    pub version: String,
-    /// The base URL the client calls; every path below is relative to it.
-    pub api: String,
-    /// The places: header strips, the cards place, the menu row, each with its screen path.
-    pub screens: Vec<Place>,
-    /// Every action name `POST /action` takes, and which of them are destructive.
-    pub actions: Vec<String>,
-    pub destructive: Vec<String>,
-    /// Where a client reads profiles, and attaches, follows and writes a chat.
-    pub threads: Threads,
-    /// `GET` it with `?profile=<role>` (and `&fleet=<name>`): the hook's rules for that profile (`HookRules`).
-    pub hook_rules: String,
-}
-
-/// One place a client draws: `type` header-strip, chat-cards or menu-row.
-pub struct Place {
-    #[serde(rename = "type")]
-    pub kind: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub persona: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub label: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub subtitle: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub screen: Option<String>,
-}
-
-/// The manifest's chat paths; `<id>` stands for a thread id.
-pub struct Threads {
-    pub profiles: String,
-    pub started: String,
-    pub attach: String,
-    pub detach: String,
-    pub rows: String,
-    pub stream: String,
-    pub thread: String,
-    pub said: String,
 }
 
 /// `GET /api/v1/hook-rules?profile=<role>&fleet=<name>`: the rules drover's hook enforces on that profile, read-only.

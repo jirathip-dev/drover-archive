@@ -83,8 +83,8 @@ fn waiting_takes_the_three_target_kinds_and_refuses_any_other() {
     let r = fake(&[]);
     for on in [
         "#7",
-        "cooee#7",
-        "jirathip-dev/cooee#7",
+        "berth#7",
+        "jirathip-dev/berth#7",
         "release:jirathip-dev/gatekeeper@v0.9.1",
         "ci",
     ] {
@@ -154,20 +154,20 @@ fn an_issue_merged_in_its_fleet_clears_the_wait_once() {
 #[test]
 fn an_issue_closed_on_github_clears_the_wait_with_one_read_a_pass() {
     let (c, sh) = lane("wait-closed");
-    wait(&c, &fake(&[]), "jirathip-dev/cooee#7");
+    wait(&c, &fake(&[]), "jirathip-dev/berth#7");
     let open = fake(&[(
-        "gh issue view 7 -R jirathip-dev/cooee --json state",
+        "gh issue view 7 -R jirathip-dev/berth --json state",
         r#"{"state":"OPEN"}"#,
     )]);
     drive(&c, &open);
     assert_eq!(open.count("gh issue view 7 "), 1);
-    assert_eq!(told(&sh, "jirathip-dev/cooee#7"), 0);
+    assert_eq!(told(&sh, "jirathip-dev/berth#7"), 0);
     let closed = fake(&[(
-        "gh issue view 7 -R jirathip-dev/cooee --json state",
+        "gh issue view 7 -R jirathip-dev/berth --json state",
         r#"{"state":"CLOSED"}"#,
     )]);
     drive(&at(&c, 60), &closed);
-    assert_eq!(told(&sh, "jirathip-dev/cooee#7"), 1, "{:?}", sh.methods());
+    assert_eq!(told(&sh, "jirathip-dev/berth#7"), 1, "{:?}", sh.methods());
     assert_eq!(kinds(&c, "wait-cleared").len(), 1);
     no_card(&c);
 }

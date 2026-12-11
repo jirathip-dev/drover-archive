@@ -187,7 +187,7 @@ export type ThreadRow = { id: string, title: string, age: string, unread: boolea
 export type Rows = { seq: number, more: boolean, rows: Array<RowView>, };
 
 /**
- * A row as cooee reads it: the row, what every surface draws (`block`), a handoff row's item and a landed epic's `epic`.
+ * A row as a paired client reads it: the row, what every surface draws (`block`), a handoff row's item and a landed epic's `epic`.
  */
 export type RowView = { block: JsonValue, handoff?: Handoff | null, epic?: Landed | null, seq: number, ts: number, key: string, to: Target, kind: RowKind, fleet: string, issue?: number | null, text: string, open: boolean, prompt?: string | null, push?: Push | null, };
 
@@ -264,7 +264,7 @@ export type FileRef = { name: string, size: number, };
 export type Answered = { n?: number | null, choice: string, by?: string | null, ts: number, };
 
 /**
- * A handoff as one agent→agent item (cooee): `id` its seq (a repo handoff's: its card's), `from` the sending conductor, `to` the thread id once delivered, else `{repo, pending: true}`; `summary` the text's first line; `state` pending, delivered, failed (`error`) or forwarded; `folded` in the sender's thread, the message form in the receiver's; while pending, the card's `choices`.
+ * A handoff as one agent→agent item: `id` its seq (a repo handoff's: its card's), `from` the sending conductor, `to` the thread id once delivered, else `{repo, pending: true}`; `summary` the text's first line; `state` pending, delivered, failed (`error`) or forwarded; `folded` in the sender's thread, the message form in the receiver's; while pending, the card's `choices`.
  */
 export type Handoff = { kind: string, id: number, from: HandoffFrom, to: JsonValue, title: string, summary: string, text: string, state: string, error?: string | null, folded: boolean, choices: Array<HandoffChoice>, };
 
@@ -606,73 +606,6 @@ job?: string | null, };
 export type Job = { id: string, op: string, fleet: string, issue?: number | null, state: string, code: string, message: string, ts: number, };
 
 /**
- * `POST /api/v1/conductor-attach`'s answer (a refusal is a `Reply`): what a cooee conductor profile needs.
- */
-export type ConductorAttach = { ok: boolean, code: string, message: string, 
-/**
- * `roles/conductor.md`, the repo and the owner's conductor instructions.
- */
-brief: string, 
-/**
- * The synced conductor provider settings (`PreToolUse`: `drover hook`).
- */
-settings: string, env: AttachEnv, 
-/**
- * The ACP guard holds; else `why` not.
- */
-guarded: boolean, why: string, };
-
-export type AttachEnv = { DROVER_LANE: string, DROVER_THREAD: string, DROVER_PORT: string, };
-
-/**
- * `POST /api/v1/thread/<id>/said`: one owner line of an attached chat, copied for `answer --typed`.
- */
-export type Said = { 
-/**
- * The client's item id: posting it twice logs it once.
- */
-id: string, ts: number, 
-/**
- * `owner`; the agent's own lines stay in the client.
- */
-from: string, text: string, };
-
-/**
- * `GET /api/v1/manifest`: what a client needs to attach a plugin, with no path of its own.
- */
-export type Manifest = { name: string, version: string, 
-/**
- * The base URL the client calls; every path below is relative to it.
- */
-api: string, 
-/**
- * The places: header strips, the cards place, the menu row, each with its screen path.
- */
-screens: Array<Place>, 
-/**
- * Every action name `POST /action` takes, and which of them are destructive.
- */
-actions: Array<string>, destructive: Array<string>, 
-/**
- * Where a client reads profiles, and attaches, follows and writes a chat.
- */
-threads: Threads, 
-/**
- * `GET` it with `?profile=<role>` (and `&fleet=<name>`): the hook's rules for that profile (`HookRules`).
- */
-hook_rules: string, };
-
-/**
- * One place a client draws: `type` header-strip, chat-cards or menu-row.
- */
-export type Place = { type: string, id?: string | null, persona?: string | null, label?: string | null, subtitle?: string | null, screen?: string | null, };
-
-/**
- * The manifest's chat paths; `<id>` stands for a thread id.
- */
-export type Threads = { profiles: string, started: string, attach: string, detach: string, rows: string, stream: string, thread: string, said: string, };
-
-/**
  * `GET /api/v1/hook-rules?profile=<role>&fleet=<name>`: the rules drover's hook enforces on that profile, read-only.
  */
 export type HookRules = { profile: string, fleet: string, rules: Array<HookRule>, };
@@ -683,7 +616,7 @@ export type HookRules = { profile: string, fleet: string, rules: Array<HookRule>
 export type HookRule = { id: string, reason: string, blocks: string, };
 
 /**
- * `GET /api/v1/config`: fleet.toml as cooee's config screens read it.
+ * `GET /api/v1/config`: fleet.toml as the config screens read it.
  */
 export type ConfigView = { 
 /**

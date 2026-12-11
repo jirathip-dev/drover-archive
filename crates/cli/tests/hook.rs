@@ -632,8 +632,8 @@ fn fd_duplications_write_no_file() {
     for cwd in [&own, &st] {
         for cmd in [
             "echo x 2>&1 | tail -1",
-            "drover queue cooee add $n >/dev/null 2>&1",
-            "drover spawn cooee $n impl &>/dev/null",
+            "drover queue berth add $n >/dev/null 2>&1",
+            "drover spawn berth $n impl &>/dev/null",
             "echo x >&2; echo y 1>/dev/stderr 2>/dev/stdout <&0",
         ] {
             assert_eq!(sh(cwd, cmd), "", "{}: {cmd}", cwd.display());

@@ -984,7 +984,7 @@ fn wip_prune_bundles_then_deletes_every_save_of_a_closed_issue() {
 
 #[test]
 fn parity_59_the_lanes_sheets_stop_and_kill_run_the_verbs_and_log_via_the_screen() {
-    let (c, wt, sh) = lane("cooee-stop-kill");
+    let (c, wt, sh) = lane("screen-stop-kill");
     sh.lane(LANE, "working", &wt);
     let r = OnShed(git(&wt, "", "0\n", ""), sh);
     let (s, sh) = (Server::new(&c, &r, Some(ADDR.into())), &r.1);
@@ -1035,9 +1035,10 @@ fn parity_59_the_lanes_sheets_stop_and_kill_run_the_verbs_and_log_via_the_screen
     assert_eq!(sh.last("keys"), json!({"name": LANE, "keys": ["esc"]}));
     assert_eq!(kinds(&c, "stop"), 1);
     let e = last_act();
-    assert_eq!(
-        (e.str("op"), e.str("agent"), e.str("device")),
-        (Some("stop"), Some(LANE), Some("cooee"))
+    assert_eq!((e.str("op"), e.str("agent")), (Some("stop"), Some(LANE)));
+    assert!(
+        e.str("device").is_some_and(|d| d.starts_with("iPhone")),
+        "the paired device: {e:?}"
     );
 
     assert!(button("act-kill").get("confirm").is_none(), "Kill dry-runs first");
@@ -1057,7 +1058,11 @@ fn parity_59_the_lanes_sheets_stop_and_kill_run_the_verbs_and_log_via_the_screen
     assert!(closed(sh), "{:?}", sh.methods());
     assert_eq!(kinds(&c, "lane-killed"), 1);
     let e = last_act();
-    assert_eq!((e.str("op"), e.str("device")), (Some("kill"), Some("cooee")));
+    assert_eq!(e.str("op"), Some("kill"));
+    assert!(
+        e.str("device").is_some_and(|d| d.starts_with("iPhone")),
+        "the paired device: {e:?}"
+    );
 }
 
 fn action(s: &Server, ck: &str, name: &str, values: &serde_json::Value) -> serde_json::Value {
@@ -1076,7 +1081,7 @@ fn action(s: &Server, ck: &str, name: &str, values: &serde_json::Value) -> serde
 
 #[test]
 fn parity_59_kill_and_clean_confirm_with_their_dry_run() {
-    let (c, wt, sh) = lane("cooee-dry");
+    let (c, wt, sh) = lane("screen-dry");
     sh.lane(LANE, "working", &wt);
     let r = OnShed(git(&wt, "?? .brief.md\n M src/a.rs\n?? new.rs\n", "3\n", ""), sh);
     let (s, sh) = (Server::new(&c, &r, Some(ADDR.into())), &r.1);

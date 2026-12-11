@@ -7,7 +7,6 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 const T: u64 = 1_000_000;
-const TOKEN: &str = "tok-contract-v1";
 
 const LOG: &[&str] = &[
     r#"{"seq":1,"ts":999000,"fleet":"sendmeter","type":"thread-new","thread":"t1","title":"gate flakes"}"#,
@@ -37,22 +36,17 @@ const LOG: &[&str] = &[
 fn board(name: &str) -> drover::Ctx {
     let c = ctx(&tmpdir(name), CONFIG);
     rewrite_log(&c.state, &(LOG.join("\n") + "\n"));
-    std::fs::write(c.config.with_file_name("cooee-token"), TOKEN).unwrap();
     c
 }
 
 fn get(s: &Server, path: &str, auth: &str) -> (String, Value) {
-    let r = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:4810\r\n{auth}\r\n");
+    let r = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n{auth}\r\n");
     let res = String::from_utf8_lossy(&s.respond(&r, T)).into_owned();
     let (head, body) = res.split_once("\r\n\r\n").unwrap();
     (
         head[9..12].to_string(),
         serde_json::from_str(body).unwrap_or(Value::Null),
     )
-}
-
-fn bearer() -> String {
-    format!("Authorization: Bearer {TOKEN}\r\n")
 }
 
 fn ty(v: &Value) -> &'static str {
@@ -128,10 +122,11 @@ fn the_rows_routes_keep_contract_v1() {
     let r = Fake::default();
     let s = Server::new(&c, &r, Some("127.0.0.1:7777".into()));
     assert_eq!(get(&s, "/api/v1/rows?since=0", "").0, "401");
-    let (code, all) = get(&s, "/api/v1/rows?since=0", &bearer());
+    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    let (code, all) = get(&s, "/api/v1/rows?since=0", &ck);
     assert_eq!(code, "200", "{all}");
-    let (_, open) = get(&s, "/api/v1/rows?open=1", &bearer());
-    let (_, t1) = get(&s, "/api/v1/thread/t1/rows?n=50", &bearer());
+    let (_, open) = get(&s, "/api/v1/rows?open=1", &ck);
+    let (_, t1) = get(&s, "/api/v1/thread/t1/rows?n=50", &ck);
     let mut fails = vec![];
     check("rows", &all, &mut fails);
     check("rows-open", &open, &mut fails);
@@ -154,7 +149,8 @@ fn a_row_goes_to_the_thread_that_queued_its_issue_else_the_repos_desk() {
     let c = board("contract-home");
     let r = Fake::default();
     let s = Server::new(&c, &r, Some("127.0.0.1:7777".into()));
-    let (_, all) = get(&s, "/api/v1/rows?since=0", &bearer());
+    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    let (_, all) = get(&s, "/api/v1/rows?since=0", &ck);
     let rows = all["rows"].as_array().unwrap();
     let to = |key: &str| rows.iter().find(|r| r["key"] == key).unwrap()["to"].clone();
     assert_eq!(to("ask-sendmeter-q1"), json!({"k": "thread", "id": "t1"}));
@@ -168,7 +164,7 @@ fn a_row_goes_to_the_thread_that_queued_its_issue_else_the_repos_desk() {
         (settled["kind"].clone(), settled["open"].clone()),
         (json!("decision"), json!(false))
     );
-    let (_, open) = get(&s, "/api/v1/rows?open=1", &bearer());
+    let (_, open) = get(&s, "/api/v1/rows?open=1", &ck);
     let open: Vec<&str> = open["rows"]
         .as_array()
         .unwrap()
@@ -209,10 +205,13 @@ fn the_stream_resumes_after_last_event_id() {
     std::thread::spawn(move || drover::serve::serve_on(c, r, l, false));
     let mut s = std::net::TcpStream::connect(addr).unwrap();
     s.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
-    let req = format!(
-        "GET /api/v1/rows/stream HTTP/1.1\r\nHost: 127.0.0.1:4810\r\n{}Last-Event-ID: 15\r\n\r\n",
-        bearer()
+    let ck = pair(
+        &Server::new(c, r, Some("127.0.0.1:7777".into())),
+        c,
+        "Mozilla/5.0 (iPhone)",
+        T,
     );
+    let req = format!("GET /api/v1/rows/stream HTTP/1.1\r\nHost: {addr}\r\n{ck}Last-Event-ID: 15\r\n\r\n");
     s.write_all(req.as_bytes()).unwrap();
     let mut got = String::new();
     let mut buf = [0; 4096];
@@ -229,75 +228,15 @@ fn the_stream_resumes_after_last_event_id() {
 }
 
 #[test]
-fn attach_and_said_keep_contract_v1() {
-    let c = board("contract-said");
-    let r = Fake::default().reply("gh", "");
-    let s = Server::new(&c, &r, Some("127.0.0.1:7777".into()));
-    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
-    let post = |path: &str, auth: &str, body: Value| {
-        let body = body.to_string();
-        let r = format!(
-            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n{auth}Content-Length: {}\r\n\r\n{body}",
-            body.len()
-        );
-        let res = String::from_utf8_lossy(&s.respond(&r, T)).into_owned();
-        serde_json::from_str::<Value>(res.split_once("\r\n\r\n").unwrap().1).unwrap()
-    };
-    let attach = post(
-        "/api/v1/orchestrator-attach",
-        &ck,
-        json!({"fleet": "sendmeter", "thread": "chat-1"}),
-    );
-    assert_eq!(attach["ok"], true, "{attach}");
-    let said = json!({"id": "m1", "ts": T, "from": "owner", "text": "go"});
-    let said = post("/api/v1/thread/chat-1/said", &bearer(), said);
-    assert_eq!(said["ok"], true, "{said}");
-    let mut fails = vec![];
-    check("orchestrator-attach", &attach, &mut fails);
-    check("said", &said, &mut fails);
-    assert!(fails.is_empty(), "{}", fails.join("\n"));
-}
-
-#[test]
-fn the_manifest_keeps_contract_v1_and_names_every_chat_path() {
-    let c = board("contract-manifest");
-    let r = Fake::default();
-    let s = Server::new(&c, &r, Some("127.0.0.1:7777".into()));
-    assert_eq!(get(&s, "/api/v1/manifest", "").0, "401");
-    let (code, m) = get(&s, "/api/v1/manifest", &bearer());
-    assert_eq!(code, "200", "{m}");
-    assert_eq!(m["api"], "http://127.0.0.1:4810");
-    assert_eq!(m["threads"]["profiles"], "/cooee/profiles");
-    assert_eq!(m["threads"]["started"], "/cooee/thread-started");
-    assert_eq!(m["threads"]["said"], "/api/v1/thread/<id>/said");
-    let screens: Vec<&str> = m["screens"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|p| p["screen"].as_str())
-        .collect();
-    assert_eq!(
-        screens,
-        ["/screens/queue", "/screens/events", "/screens/lanes", "/screens/fleets"]
-    );
-    let actions = m["actions"].as_array().unwrap();
-    assert!(m["destructive"].as_array().unwrap().iter().all(|d| actions.contains(d)));
-    let mut fails = vec![];
-    check("manifest", &m, &mut fails);
-    assert!(fails.is_empty(), "{}", fails.join("\n"));
-}
-
-#[test]
 fn hook_rules_list_the_orchestrators_rules_with_the_fleets_deny_commands_read_only() {
     let c = board("contract-hook-rules");
     let r = Fake::default();
     let s = Server::new(&c, &r, Some("127.0.0.1:7777".into()));
-    let (_, m) = get(&s, "/api/v1/manifest", &bearer());
-    let path = m["hook_rules"].as_str().unwrap().to_string();
-    assert_eq!(path, "/api/v1/hook-rules");
+    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", T);
+    let path = "/api/v1/hook-rules";
     let q = format!("{path}?profile=orchestrator&fleet=sendmeter");
     assert_eq!(get(&s, &q, "").0, "401");
-    let (code, v) = get(&s, &q, &bearer());
+    let (code, v) = get(&s, &q, &ck);
     assert_eq!(code, "200", "{v}");
     assert_eq!(
         (v["profile"].clone(), v["fleet"].clone()),
@@ -330,10 +269,7 @@ fn hook_rules_list_the_orchestrators_rules_with_the_fleets_deny_commands_read_on
         "{gate}"
     );
     assert!(gate["reason"].as_str().unwrap().contains("targeted tests"), "{gate}");
-    let post = format!(
-        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n{}Content-Length: 0\r\n\r\n",
-        bearer()
-    );
+    let post = format!("POST {path} HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n{ck}Content-Length: 0\r\n\r\n");
     let res = String::from_utf8_lossy(&s.respond(&post, T)).into_owned();
     assert!(!res.starts_with("HTTP/1.1 200"), "{res}");
     let mut fails = vec![];

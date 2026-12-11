@@ -40,12 +40,12 @@ fn act(s: &Server<'_>, c: &Call<'_>) -> Result<String> {
         op: c.name.into(),
         confirm: "1".into(),
     };
-    s.act(c.ctx, &cooee(), &act)
+    s.act(c.ctx, &device(c.who.by()), &act)
 }
 
-fn cooee() -> devices::Device {
+fn device(label: &str) -> devices::Device {
     devices::Device {
-        label: "cooee".into(),
+        label: label.into(),
         ..Default::default()
     }
 }
@@ -328,7 +328,7 @@ impl Server<'_> {
             confirm: String::new(),
         };
         let label = if op == "kill" { "Kill" } else { "Clean" };
-        let (said, ok) = match self.act(ctx, &cooee(), &act) {
+        let (said, ok) = match self.act(ctx, &device("owner"), &act) {
             Ok(l) => (
                 l.split("dry run:")
                     .next()

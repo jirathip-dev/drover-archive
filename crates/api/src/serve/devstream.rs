@@ -44,9 +44,7 @@ fn whole(k: &str, rev: u64, screen: &str) -> String {
 
 impl Server<'_> {
     fn who(&self, head: &str) -> (String, bool) {
-        let plugin = Self::plugin(self.ctx, head);
         match crate::devices::check(self.ctx, header(head, "cookie").unwrap_or_default()) {
-            _ if plugin => ("cooee".into(), true),
             Ok(d) => (d.hash, true),
             Err(_) => (header(head, "x-peer").unwrap_or_default().to_string(), false),
         }
@@ -54,7 +52,7 @@ impl Server<'_> {
 
     pub(super) fn device_stream(&self, s: &mut TcpStream, req: &str) -> std::io::Result<()> {
         let head = req.split("\r\n\r\n").next().unwrap_or_default();
-        if !Self::plugin(self.ctx, head) && !self.allowed(self.ctx, head) {
+        if !self.allowed(self.ctx, head) {
             let body = r#"{"line":"foreign Host or Origin"}"#;
             let n = body.len();
             return write!(
@@ -165,7 +163,7 @@ impl Server<'_> {
     }
 
     pub(super) fn stream_sync(&self, ctx: &Ctx, head: &str, sid: &str, body: &str) -> Res {
-        if !Self::plugin(ctx, head) && !self.allowed(ctx, head) {
+        if !self.allowed(ctx, head) {
             return line("403 Forbidden", "foreign Host or Origin");
         }
         let who = self.who(head).0;

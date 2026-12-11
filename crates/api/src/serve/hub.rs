@@ -399,11 +399,10 @@ impl Server<'_> {
         auth: &Auth,
         extra: &mut String,
     ) -> Res {
-        let plugin = Self::plugin(ctx, head);
-        if !plugin && !self.allowed(ctx, head) {
+        if !self.allowed(ctx, head) {
             return line("403 Forbidden", "foreign Host or Origin");
         }
-        let paired = plugin || auth.is_ok();
+        let paired = auth.is_ok();
         if path.starts_with("/screens/lanes/") && !paired {
             return line("401 Unauthorized", "pair this device first");
         }
@@ -434,18 +433,16 @@ impl Server<'_> {
             now: crate::now(),
             ..self.ctx.clone()
         };
-        let plugin = Self::plugin(self.ctx, head);
         let dev = crate::devices::check(self.ctx, header(head, "cookie").unwrap_or_default());
-        let paired = plugin || dev.is_ok();
+        let paired = dev.is_ok();
         let who = match dev {
-            _ if plugin => "cooee".into(),
             Ok(d) => d.hash,
             Err(_) => s.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default(),
         };
         let slot = StreamSlot::take(&self.streams, who);
         let q = form(query);
         let mine = Arc::new(Queue::default());
-        let first = (slot.is_some() && (plugin || self.allowed(self.ctx, head)))
+        let first = (slot.is_some() && self.allowed(self.ctx, head))
             .then(|| self.hub.read(self, &ctx(), &Key::new(base, &q, paired), 0))
             .flatten()
             .and_then(|(_, _, j)| {

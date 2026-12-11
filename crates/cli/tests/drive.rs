@@ -2255,8 +2255,8 @@ fn a_working_reviewer_in_the_way_still_waits() {
 }
 
 #[test]
-fn the_replayed_cooee_1_log_recovers_in_one_pass() {
-    let (c, r) = old_reviewer("drive-cooee-1", "done");
+fn the_replayed_berth_1_log_recovers_in_one_pass() {
+    let (c, r) = old_reviewer("drive-berth-1", "done");
     let old = "REFUSED LANE_LIVE: finished (done) lane(s) [\"sendmeter-rev-12-r1\"] in /wt/rev-12-r1; `--supersede` \
         replaces it";
     for ts in [20, 600, 1200] {

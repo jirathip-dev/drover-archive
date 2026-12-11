@@ -90,8 +90,8 @@ Shipped on `staging`. Each line names the PR (or file) that proves it.
 
 **API and apps**
 - `/api/v1`: the read and act API every screen uses, pinned by a contract test (#589, #583, #797); [serve health](docs/serve/health.md) (#898).
-- cooee reaches drover only through the CLI or the MCP door, like any other agent. Legacy: `cooee-plugin.toml`,
-  the `/cooee/*` routes and the cooee token are still served; #2234's door slice removes them.
+- cooee reaches drover only through the CLI or the MCP door, like any other agent; there is no plugin, token or
+  attached chat (#2702).
 - The lifeboat page at `/api/v1/lifeboat` for when cooee is down (#757).
 - drover's screens (`/screens/` JSON) are drover-only: the phone page, the board and the TUI draw them. The phone
   page (`drover serve`) draws Queue, Lanes, Events, the Fleets sheet and the cards (#927), plus a Threads tab of its own (#1072); its links open in a new tab (#1085).
@@ -105,9 +105,7 @@ Shipped on `staging`. Each line names the PR (or file) that proves it.
 - Every #553 parity row names its test in `docs/parity.md`; CI fails a dropped one without the owner's q-number (#1094).
 - A held port hands over to the installed build; a stale or looping serve alerts (#1081).
 
-**Legacy cooee plugin path (#2234's door slice removes it)**
-- Shed's lane states on the board (#983). Still served until #2234: each orchestrator as a cooee chat profile
-  (#1057), and run cards, config proposals and secret requests in a cooee chat (#1066).
+- Shed's lane states on the board (#983).
 
 **Merge, history and rules**
 - Squash merges (#1097); one history and issue convention by default (#1101).

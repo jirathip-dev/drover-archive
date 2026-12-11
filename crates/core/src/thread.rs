@@ -87,10 +87,10 @@ impl Registry {
     pub fn add(&mut self, e: &Event) {
         let id = e.str("thread").unwrap_or_default().to_string();
         match e.kind.as_str() {
-            "thread-new" | "orchestrator-attached" | "thread-restore" => {
+            "thread-new" | "thread-restore" => {
                 self.open.insert(id, e.fleet.clone());
             }
-            "thread-archive" | "orchestrator-detached" => {
+            "thread-archive" => {
                 self.open.remove(&id);
             }
             "thread-facts" => {

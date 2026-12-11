@@ -9,7 +9,6 @@ over budget: drover::hosts_shed roots::a_new_lane_clones_its_fleets_idle_slot_ne
 over budget: drover::hosts_shed shed::a_silent_acp_lane_is_nudged_then_respawned_once_then_escalated
 over budget: drover::pipelines_forge pipeline::default_pipeline_replays_recorded_histories
 over budget: drover::queue_jobs settled_snapshot::settled_reads_cost
-over budget: drover::serve_web cooee_token::serve_makes_the_cooee_token_file_once_and_accepts_it_on_action_and_screens
 over budget: drover::serve_web handover::a_handover_fails_no_request_and_loses_no_live_event
 over budget: drover::serve_web handover::a_serve_over_its_memory_limit_hands_over_with_no_failed_request
 over budget: drover::serve_web handover::a_serve_started_by_a_handover_hands_over_again_past_its_memory_limit

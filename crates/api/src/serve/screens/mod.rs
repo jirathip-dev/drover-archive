@@ -1,6 +1,5 @@
 use super::kit::{titled, toned, typed, wire, Kind};
-use super::{devices, header, mtime, shown, Auth, Config, Ctx, Refusal, Result, Server};
-use crate::manifest::permitted;
+use super::{mtime, shown, Auth, Config, Ctx, Refusal, Result, Server};
 use anyhow::Context;
 use area::{Answer, Area, Built, Call, Req, Who};
 use blocks as k;
@@ -30,6 +29,37 @@ pub(super) use lanes::said;
 pub(super) use parts::{iso, line, state, ticking, Res};
 pub use places::page_places;
 pub(super) use sheets::{check_file, issue_data, tap};
+
+const ACTIONS: [&str; 28] = [
+    "filter",
+    "drive",
+    "pause",
+    "drive-all",
+    "force",
+    "later",
+    "send-to-desk",
+    "top",
+    "limit",
+    "answer",
+    "unpark",
+    "run-card",
+    "needs-human",
+    "save-fleets",
+    "stop",
+    "drop",
+    "remove-fleet",
+    "kill",
+    "clean",
+    "close",
+    "move",
+    "queue",
+    "config-card",
+    "secret-card",
+    "host",
+    "reap",
+    "orphans",
+    "move-down",
+];
 
 const AREAS: &[Area] = &[
     queue::AREA,
@@ -116,36 +146,20 @@ impl Server<'_> {
         Some(wire(&v))
     }
 
-    pub(super) fn plugin(ctx: &Ctx, head: &str) -> bool {
-        let file = std::fs::read_to_string(ctx.config.with_file_name("cooee-token")).unwrap_or_default();
-        let bearer = header(head, "authorization")
-            .and_then(|h| h.strip_prefix("Bearer "))
-            .unwrap_or_default();
-        [
-            crate::config::env("COOEE_PLUGIN_TOKEN").unwrap_or_default(),
-            file.trim().into(),
-        ]
-        .iter()
-        .any(|t| !t.is_empty() && devices::sha256(bearer.as_bytes()) == devices::sha256(t.as_bytes()))
-    }
-
     pub(super) fn screens(&self, ctx: &Ctx, head: &str, (method, p): (&str, &str), body: &str, auth: &Auth) -> Res {
-        let plugin = Self::plugin(ctx, head);
-        if !plugin && !self.allowed(ctx, head) {
+        if !self.allowed(ctx, head) {
             return line("403 Forbidden", "foreign Host or Origin");
         }
         match (method, p) {
             ("POST", "/action") if self.addr.is_none() => line("405 Method Not Allowed", "read-only: GET only"),
-            ("POST", "/action") if !plugin && auth.is_err() => line("401 Unauthorized", "pair this device first"),
             ("POST", "/action") => {
+                let Ok(d) = auth else {
+                    return line("401 Unauthorized", "pair this device first");
+                };
                 let Ok(a) = serde_json::from_str::<Value>(body) else {
                     return line("400 Bad Request", "bad request body");
                 };
-                let who = match auth {
-                    Ok(d) if !plugin => Who::Device(&d.label),
-                    _ => Who::Plugin,
-                };
-                match self.perform(ctx, &who, &a) {
+                match self.perform(ctx, &Who::Device(&d.label), &a) {
                     Ok(v) => out("200 OK", &v),
                     Err(e) => match e.downcast_ref::<Refusal>().map(|r| r.code) {
                         Some("NOT_PERMITTED") => line("403 Forbidden", &shown(&e)),
@@ -170,9 +184,8 @@ impl Server<'_> {
 
     fn perform(&self, ctx: &Ctx, who: &Who, a: &Value) -> Result<Value> {
         let name = a["action"].as_str().unwrap_or_default();
-        let owner = !matches!(who, Who::Plugin);
-        if !permitted(name) && (!owner || !AREAS.iter().any(|x| x.owner.contains(&name))) {
-            let why = format!("`{name}` is not in the manifest's actions");
+        if !ACTIONS.contains(&name) && !AREAS.iter().any(|x| x.owner.contains(&name)) {
+            let why = format!("`{name}` is no screen action");
             return crate::gate::refused("NOT_PERMITTED", why);
         }
         let cfg = Config::kept(ctx)?;

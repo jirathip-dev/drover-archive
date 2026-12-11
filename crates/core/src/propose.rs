@@ -474,7 +474,7 @@ pub fn rollout_rows(events: &[Event], fleet: Option<&str>) -> Vec<crate::waiting
     rollouts(events).iter().filter(mine).map(row).collect()
 }
 
-/// `GET /api/v1/config`: fleet.toml as cooee's config screens read it.
+/// `GET /api/v1/config`: fleet.toml as the config screens read it.
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields = nullable))]
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]

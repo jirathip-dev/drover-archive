@@ -120,7 +120,7 @@ code. drover is one personal-only app of 4 parts; best fit of today's modules:
 | Runner | drive, lanes, review, gates, merge | `drive`, `timer`, `spawn`, `providers/*`, `hook`, `gate`, `check`, `host`, `hosts`, `overlap`, `status`, `runner`, `term` |
 | MCP door | a thin server over `/api/v1` for local and tailnet callers, never on the public internet | none yet: `serve` is the `/api/v1` it wraps |
 
-- **Callers:** the owner, the orchestrators, the lanes, cooee (paired once like the phone, with a paired token) and
+- **Callers:** the owner, the orchestrators, the lanes, cooee (through the CLI or the door, like any agent) and
   the owner's own agents: local ones (stdio or localhost) and cloud ones on a host that joins the owner's tailnet (a
   cloud VM or container running Tailscale), through serve's existing HTTPS. Each agent has its own revocable key and
   is logged by name. The door is never reachable from the public internet (no Funnel). No third-party agents (the

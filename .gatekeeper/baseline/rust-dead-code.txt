@@ -257,8 +257,6 @@ crates/core/src/waiting.rs: pub fn fix_done: no other crate names it
 crates/core/src/waiting.rs: pub fn reviewed_head: no other crate names it
 crates/core/src/waiting.rs: pub fn scan_where: no other crate names it
 crates/server/src/handover.rs: pub fn watch_mem: no other crate names it
-crates/api/src/manifest.rs: pub fn permitted: no other crate names it
-crates/api/src/manifest.rs: pub fn plugin_toml: only tests name it
 crates/cli/src/serve.rs: pub fn respond: only tests name it
 crates/cli/src/serve.rs: pub fn serve_on: only tests name it
 crates/api/src/serve/chat.rs: pub fn files_of: no other crate names it

@@ -1419,7 +1419,7 @@ impl Config {
             bail!("notify: a type = \"webpush\" notifier needs sub = \"mailto:you@example.com\"");
         }
         if let Some(n) = c.fleet.keys().find(|n| matches!(n.as_str(), "all" | "none")) {
-            bail!("fleet.{n}: `all` and `none` are reserved: a chat attaches to a repo, `all` or `none`");
+            bail!("fleet.{n}: `all` and `none` are reserved thread scopes");
         }
         orchestrator_ids(&c)?;
         allow_ok(&raw, &c).and_then(|()| c.backup.as_ref().map_or(Ok(()), backup_ok))?;

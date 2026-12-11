@@ -5,11 +5,11 @@ line). `--read-only` serves GET only.
 
 #927: the page is a renderer of drover's screens (below, "drover's screens"), which are drover-only: one definition
 per screen in `crates/api/src/serve/screens/`, drawn by this page (`web/src`, built to `web/dist/board.js` and
-`board.css`), the board and the TUI; cooee does not draw them. The page shell (`GET /`) carries the manifest's
-`[[places]]` (also rendered to the legacy `cooee-plugin.toml`, which #2234's door slice removes): each `header-strip` place is a tab (Queue, Events, Lanes, in the manifest's order), each `menu-row` place
+`board.css`), the board and the TUI; cooee does not draw them. The page shell (`GET /`) carries the places
+(`screens/places.rs`): each `header-strip` place is a tab (Queue, Events, Lanes, in that order), each `menu-row` place
 opens from `[⚙]` (the Fleets sheet), and the `chat-cards` place is the cards above every tab (open asks, design
 reviews, needs-human issues, run cards and alerts, each folded to its one line and main button until tapped). A new
-screen in the manifest is a new tab with no change to the page. The Threads tab is the standalone page's own
+place there is a new tab with no change to the page. The Threads tab is the standalone page's own
 ([orchestrator.md](../orchestrator.md)); asks and run cards show as cards. `drover doctor` and `GET /api/v1/host` give the
 hosts view. The plain
 lifeboat ([lifeboat.md](../lifeboat.md)) stays the last resort when this page is broken too.

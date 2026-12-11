@@ -262,7 +262,7 @@ pub fn stranded(events: &[Event], st: &States, cfg: &crate::config::Config) -> V
     out
 }
 
-/// `#N, drover#N, cooee#N`: the item's open blockers, another repo's by its name.
+/// `#N, drover#N, berth#N`: the item's open blockers, another repo's by its name.
 pub fn labels(i: &Item) -> String {
     let ext = i.ext.iter().map(|b| b.rsplit('/').next().unwrap_or(b).to_string());
     let all: Vec<String> = i.blockers.iter().map(|n| format!("#{n}")).chain(ext).collect();

@@ -24,8 +24,6 @@ pub(crate) const FACTS: &[&str] = &[
     "usage-limit",
     "signed-out",
     "orchestrator-start",
-    "orchestrator-attached",
-    "orchestrator-detached",
     "thread-new",
     "thread-archive",
     "thread-restore",

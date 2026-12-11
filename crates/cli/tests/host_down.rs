@@ -76,7 +76,7 @@ fn setup(name: &str, extra: &str) -> (drover::Ctx, FakeShed) {
         .next()
         .unwrap()
         .replace("# fleet config (test)", "")
-        .replace("sendmeter", "cooee");
+        .replace("sendmeter", "berth");
     let toml = format!("{base}\n{other}\n[hosts.host_a]\n\n[hosts.air]\nmachine = \"air\"\n{extra}");
     let c = ctx(&tmpdir(name), &toml);
     let st = c.state.parent().unwrap();
@@ -87,11 +87,11 @@ fn setup(name: &str, extra: &str) -> (drover::Ctx, FakeShed) {
     });
     std::fs::write(st.join("hosts.json"), cache.to_string()).unwrap();
     for n in 100..120u64 {
-        let agent = format!("cooee-rev-{n}-r2");
+        let agent = format!("berth-rev-{n}-r2");
         let d = json!({"role": "rev", "agent": agent, "pane": agent, "workspace": "",
-                       "worktree": format!("/Users/me/.herdr/worktrees/cooee/{agent}"),
+                       "worktree": format!("/Users/me/.herdr/worktrees/berth/{agent}"),
                        "branch": format!("issue-{n}"), "host": "air", "machine": "air"});
-        append(&c.state, &Event::new(NOW - 900, "cooee", Some(n), "spawn", d)).unwrap();
+        append(&c.state, &Event::new(NOW - 900, "berth", Some(n), "spawn", d)).unwrap();
     }
     assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
     assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12"]).0, 0);
@@ -149,7 +149,7 @@ fn housekeeping_ends_a_kick_past_its_limit_logs_it_and_the_tick_still_runs_every
     let (code, show) = run(&c, &Fake::default(), &["config", "show"]);
     assert_eq!(code, 0, "{show}");
     assert!(show.contains("kick_max_secs"), "{show}");
-    lease_as(&c, "kick-cooee-7.lock", 4242, NOW - 900, 3600);
+    lease_as(&c, "kick-berth-7.lock", 4242, NOW - 900, 3600);
     let r = Dead::new();
     let r = Dead {
         f: r.f.reply("kill -0 4242", "").reply("ps -o etime= -p 4242", "15:00\n"),
@@ -162,9 +162,9 @@ fn housekeeping_ends_a_kick_past_its_limit_logs_it_and_the_tick_still_runs_every
     assert!(r.f.count("kill -TERM -4242") == 1, "{:#?}", r.f.calls.borrow());
     let ev = read(&c.state).unwrap().to_vec();
     let ended = ev.iter().find(|e| e.kind == "kick-killed").expect("kick-killed logged");
-    assert_eq!((ended.fleet.as_str(), ended.issue), ("cooee", Some(7)));
-    assert!(lease_on(&c, "kick-cooee-7.lock").is_none());
-    for f in ["sendmeter", "cooee"] {
+    assert_eq!((ended.fleet.as_str(), ended.issue), ("berth", Some(7)));
+    assert!(lease_on(&c, "kick-berth-7.lock").is_none());
+    for f in ["sendmeter", "berth"] {
         assert!(drover::drive::last_pass(&c, f).is_some(), "{f} had its pass: {out}");
     }
 }

@@ -2,7 +2,7 @@
   { "type": "card", "id": "cfg-edgar", "kind": "config", "title": "EDGAR plugin settings",
     "blocks": [
       { "type": "config", "id": "edgar", "submit": { "label": "Save", "action": "save-config" }, "fields": [
-        { "type": "text", "name": "user_agent", "label": "User agent", "value": "cooee research" },
+        { "type": "text", "name": "user_agent", "label": "User agent", "value": "berth research" },
         { "type": "picker", "name": "rate", "label": "Rate", "value": "5 / s", "options": ["1 / s", "5 / s", "10 / s"] } ] } ] },
   { "type": "card", "id": "sec-edgar", "kind": "secret",
     "blocks": [ { "type": "secret", "id": "EDGAR_API_KEY", "name": "EDGAR_API_KEY", "action": "set-secret" } ] },

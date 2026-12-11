@@ -271,9 +271,7 @@ fn page(
 
 /// API v1 `thread/<t>?before=<seq>&n=30`: the page of messages before `before`; `?after=<seq>`: every message after it.
 pub fn older(ctx: &Ctx, events: &[Event], id: &str, q: &BTreeMap<String, String>) -> Option<ThreadPage> {
-    let t = conductor::find(events, id)
-        .ok()
-        .or_else(|| conductor::attached(events, id))?;
+    let t = conductor::find(events, id).ok()?;
     let cfg = Config::kept(ctx).ok()?;
     let num = |k: &str| q.get(k).and_then(|v| v.parse().ok());
     let before = num("before").unwrap_or(u64::MAX);

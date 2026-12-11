@@ -144,7 +144,7 @@ fn a_ready_qualified_runners_machine_with_no_check_on_is_flagged() {
     let rows = doctor(&c, &Fake::default().reply("runners machine ls", ls));
     let line = "! runners sendmeter — air is ready and qualified for sendmeter but the fleet has no check_on → set [fleet.sendmeter] check_on = \"macos\"";
     assert_eq!(has(&rows, "! runners sendmeter"), [line], "{rows:#?}");
-    let other = ls.replace("sendmeter qualified", "cooee qualified");
+    let other = ls.replace("sendmeter qualified", "berth qualified");
     let rows = doctor(&c, &Fake::default().reply("runners machine ls", &other));
     assert!(has(&rows, "! runners sendmeter").is_empty(), "{rows:#?}");
     let c = ctx(&d, &fleet(&d, "check_on = \"macos\""));

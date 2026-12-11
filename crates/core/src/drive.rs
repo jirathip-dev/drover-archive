@@ -1798,7 +1798,7 @@ fn ext_closed(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, flee
     Ok(())
 }
 
-/// Each pending spawn's fleet with its count, most first (`cooee 3, berth 2`): who holds the slots.
+/// Each pending spawn's fleet with its count, most first (`berth 3, web 2`): who holds the slots.
 pub fn holders(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> String {
     let mut by = BTreeMap::<String, usize>::new();
     for p in pending(ctx, cfg, r) {

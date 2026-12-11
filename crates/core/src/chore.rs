@@ -6,15 +6,6 @@ use serde_json::json;
 
 const LESSON_FAILS: usize = 2;
 
-fn chat<'a>(events: &'a [Event], fleet: &str) -> Option<&'a str> {
-    let mine = |e: &&Event| e.kind == "orchestrator-attached" && e.fleet == fleet && e.str("via") != Some("profile");
-    let ids = events.iter().filter(mine).filter_map(|e| e.str("thread"));
-    let ids: Vec<&str> = ids.collect();
-    ids.into_iter()
-        .rev()
-        .find(|t| crate::orchestrator::attached(events, t).is_some_and(|a| a.fleet == fleet))
-}
-
 fn since<'a>(events: &'a [Event], fleet: &str, chore: &str) -> impl Iterator<Item = &'a Event> {
     let reset = |e: &Event| {
         e.fleet == fleet
@@ -25,24 +16,11 @@ fn since<'a>(events: &'a [Event], fleet: &str, chore: &str) -> impl Iterator<Ite
     events.get(at..).unwrap_or_default().iter()
 }
 
-/// Chore `chore` of `fleet`: a `system` row whose prompt is `line` and `cmd` to the repo's attached chat, else an owner card naming the command.
+/// Chore `chore` of `fleet`: an owner card naming the command.
 pub fn nudge(ctx: &Ctx, cfg: &Config, fleet: &str, chore: &str, (line, cmd): (&str, &str)) -> Result<()> {
-    let events = working(&ctx.state)?;
     let text = format!("{line}: `{cmd}`");
-    let e = match chat(&events, fleet) {
-        Some(t) => {
-            let d = json!({"thread": t, "from": "system", "text": text, "chore": chore});
-            Event::new(ctx.now, fleet, None, "thread-msg", d)
-        }
-        None => Event::new(
-            ctx.now,
-            fleet,
-            None,
-            "nudge",
-            json!({"chore": chore, "reason": text, "cmd": cmd}),
-        )
-        .push(),
-    };
+    let d = json!({"chore": chore, "reason": text, "cmd": cmd});
+    let e = Event::new(ctx.now, fleet, None, "nudge", d).push();
     emit(&ctx.state, cfg, e.passive())
 }
 

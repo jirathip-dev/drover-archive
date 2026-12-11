@@ -95,11 +95,11 @@ fn cards(c: &drover::Ctx, r: &Fake, now: u64) -> Vec<(u64, String)> {
     let api: Vec<(u64, String)> = i
         .map(|i| (i["issue"].as_u64().unwrap(), i["why"].as_str().unwrap().into()))
         .collect();
-    let cooee = screen(c, r, "/screens/cards", now).to_string();
+    let cards = screen(c, r, "/screens/cards", now).to_string();
     assert_eq!(
-        cooee.contains("\"nhc-sendmeter-12\""),
+        cards.contains("\"nhc-sendmeter-12\""),
         api.iter().any(|a| a.0 == 12),
-        "cooee's cards match /api/v1: {cooee}"
+        "the cards screen matches /api/v1: {cards}"
     );
     api
 }
