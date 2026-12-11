@@ -61,6 +61,8 @@ mod reap;
 mod reclaim;
 #[path = "report.rs"]
 mod report;
+#[path = "retention.rs"]
+mod retention;
 #[path = "scratch.rs"]
 mod scratch;
 #[path = "settled_snapshot.rs"]

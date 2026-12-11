@@ -8,6 +8,8 @@ use std::io::Write;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 
+mod speed;
+
 fn row(rows: &mut Vec<String>, pass: bool, bad: char, text: &str) {
     let cut = text.find(" → ").filter(|_| pass).unwrap_or(text.len());
     rows.push(format!("{} {}", if pass { '✓' } else { bad }, &text[..cut]));
@@ -50,6 +52,7 @@ pub fn doctor(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, json: bool, config
             rows.extend(crate::backup::doctor(ctx, &cfg, r));
             rows.extend(crate::roots::caches(ctx, &cfg).lines().map(|l| format!("✓ {l}")));
             rows.extend(crate::roots::sccache_row(ctx, &cfg, r));
+            rows.extend(speed::rows(ctx, &cfg, r));
         }
         Err(e) => rows.push(format!("✗ config — {e:#} → edit {}", ctx.config.display())),
     }

@@ -155,7 +155,7 @@ fn queue_events_fleets_and_cards_are_cooees_fixtures_from_recorded_state() {
     assert_eq!(row["subtitle"], "impl ✓ · review 1 ✗ · fix 1 ▸ working · sendmete…");
     assert_eq!(row["tap"], json!({"sheet": "/screens/issue?repo=sendmeter&issue=12"}));
     for (id, n) in [("q-722", 722), ("q-456", 456), ("q-690", 690)] {
-        let tap = json!({"sheet": format!("/screens/issue?repo=herdsman&issue={n}")});
+        let tap = json!({"sheet": format!("/screens/issue?repo=drover&issue={n}")});
         assert_eq!(find(&fx, id)["tap"], tap, "{id}");
     }
     assert_eq!(row["swipe"][0]["action"], "stop");

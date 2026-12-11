@@ -6,7 +6,7 @@ use std::path::Path;
 
 const NOW: u64 = 1_000_000;
 
-const DROVER: &str = "[fleet.drover]\nrepo = \"jirathip-dev/herdsman\"\nlocal = \"/x/drover\"\nintegration = \"staging\"\n\n[fleet.drover.role.impl]\nharness = \"claude\"\n";
+const DROVER: &str = "[fleet.drover]\nrepo = \"jirathip-dev/drover\"\nlocal = \"/x/drover\"\nintegration = \"staging\"\n\n[fleet.drover.role.impl]\nharness = \"claude\"\n";
 
 fn config(extra: &str) -> String {
     let base = CONFIG.replace("harness  =  \"claude\"", "harness = \"claude\"");

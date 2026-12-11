@@ -315,6 +315,22 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "the pause between a new state.db's WAL switch retries, in milliseconds",
     ),
     (
+        "wal_max_mb",
+        "state.db-wal's bound: its journal_size_limit, Litestream's truncate threshold, and housekeeping truncates a bigger one (doctor warns past it)",
+    ),
+    (
+        "events_keep_days",
+        "a merged or closed issue quiet this many days has its events archived, but its ask rows and its ending",
+    ),
+    (
+        "runs_keep_days",
+        "finished pipeline runs older than this many days are deleted, but each pipeline's newest",
+    ),
+    (
+        "adhoc_keep_days",
+        "ad-hoc `run-*` pipeline runs (`drover forge run`) older than this many days are deleted",
+    ),
+    (
         "notify_secs",
         "a notifier command or web push send is killed after this long",
     ),

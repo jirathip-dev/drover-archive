@@ -51,14 +51,16 @@ fn read(ctx: &Ctx, fleet: &str, since: u64) -> Result<BTreeMap<String, Line>> {
         let ss: Vec<StepRow> = ss.collect::<rusqlite::Result<_>>()?;
         Ok((rs, ss))
     })?;
+    let adhoc = format!("{}-", super::plan::ADHOC);
+    let group = |p: String| if p.starts_with(&adhoc) { format!("{adhoc}*") } else { p };
     let mut by: BTreeMap<String, Line> = BTreeMap::new();
     for (p, waited, verdict) in runs {
-        let l = by.entry(p).or_default();
+        let l = by.entry(group(p)).or_default();
         l.waited.extend(secs(waited));
         l.verdict.extend(secs(verdict));
     }
     for (p, name, state, waited, took, on) in steps {
-        let part = by.entry(p).or_default().parts.entry(name).or_default();
+        let part = by.entry(group(p)).or_default().parts.entry(name).or_default();
         part.runs = part.runs.saturating_add(1);
         if state == "reused" {
             part.reused = part.reused.saturating_add(1);

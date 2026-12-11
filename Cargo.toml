@@ -9,7 +9,7 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 publish = false
-repository = "https://github.com/jirathip-dev/herdsman"
+repository = "https://github.com/jirathip-dev/drover"
 
 # Lints for every crate root (moved from the old lib.rs, #264); the allows are style noise, docs/architecture.md (Code rules).
 [workspace.lints.clippy]

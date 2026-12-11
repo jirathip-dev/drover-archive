@@ -407,7 +407,7 @@ fn merge_tears_down_clean_lanes_and_keeps_unpushed_ones() {
 
 #[test]
 fn merge_into_fleet_repo_prints_no_source_build_line() {
-    let cfg = CONFIG.replace("jirathip-dev/sendmeter", "jirathip-dev/herdsman");
+    let cfg = CONFIG.replace("jirathip-dev/sendmeter", "jirathip-dev/drover");
     let (_d, c) = setup("dogfood", &cfg, &[("PASS", HEAD)]);
     let r = merge_fake().reply("gh issue comment", "");
     let r = Fake {

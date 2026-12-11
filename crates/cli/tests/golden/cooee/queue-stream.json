@@ -14,7 +14,7 @@
       "state": "working",
       "act": "rev"
      },
-     "subtitle": "impl ✓ · review 1 ▸ herdsman-rev-722 · host_a"
+     "subtitle": "impl ✓ · review 1 ▸ drover-rev-722 · host_a"
     }
    }
   ]
@@ -48,7 +48,7 @@
       "state": "working",
       "act": "fix"
      },
-     "title": "#456 Rename herdsman to drover",
+     "title": "#456 Rename the project to drover",
      "badge": {
       "text": "impl",
       "tone": "working"

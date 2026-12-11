@@ -4,7 +4,7 @@ use drover::events::{read, Event};
 use drover::shed::proto::{Response, BUILD, PROTOCOL, VERSION};
 use drover::shed::{MIN_PROTOCOL, UPDATE};
 
-const FLEET: &str = "[fleet.drover]\nrepo = \"jirathip-dev/herdsman\"\nlocal = \"/x/drover\"\nintegration = \"staging\"\n\n[fleet.drover.role.impl]\nharness = \"claude\"\n";
+const FLEET: &str = "[fleet.drover]\nrepo = \"jirathip-dev/drover\"\nlocal = \"/x/drover\"\nintegration = \"staging\"\n\n[fleet.drover.role.impl]\nharness = \"claude\"\n";
 const SHA: &str = "abcdef1234567890abcdef1234567890abcdef12";
 const SHA2: &str = "1234567890abcdef1234567890abcdef12345678";
 

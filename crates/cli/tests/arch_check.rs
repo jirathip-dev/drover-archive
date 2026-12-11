@@ -652,12 +652,8 @@ fn a_generated_file_that_differs_from_its_regenerated_output_fails() {
 }
 
 #[test]
-fn the_pre_rename_folder_is_never_read() {
+fn the_drover_folder_is_read() {
     let d = tmpdir("arch-old-folder");
-    std::fs::create_dir_all(d.join(".herdsman")).unwrap();
-    std::fs::write(d.join(".herdsman/arch.toml"), "[[ban").unwrap();
-    let (_, out) = arch(&d, &[]);
-    assert!(!out.contains(".herdsman"), "{out}");
     std::fs::create_dir_all(d.join(".drover")).unwrap();
     std::fs::write(d.join(".drover/arch.toml"), "[[layer").unwrap();
     let (code, out) = arch(&d, &[]);

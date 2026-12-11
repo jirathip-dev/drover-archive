@@ -114,8 +114,8 @@ mod tests {
     fn an_ssh_forge_url_gives_its_host_and_a_home_relative_or_absolute_path() {
         let p = |u: &str| ssh_parts(u).map(|(h, p)| format!("{h} {p}"));
         assert_eq!(
-            p("ssh://host_a/~/forge/herdsman.git").as_deref(),
-            Some("host_a forge/herdsman.git")
+            p("ssh://host_a/~/forge/drover.git").as_deref(),
+            Some("host_a forge/drover.git")
         );
         assert_eq!(
             p("ssh://me@host_a/srv/forge/x.git").as_deref(),

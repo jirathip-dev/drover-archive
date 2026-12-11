@@ -15,7 +15,7 @@ fn exec(p: &Path) {
     std::fs::set_permissions(p, m).unwrap();
 }
 
-const FLEET: &str = "herdsman-local";
+const FLEET: &str = "drover-local";
 const ISSUE: &str = "2300";
 
 const TOOLS: [&str; 53] = [
@@ -185,7 +185,7 @@ impl Runner for Dog<'_> {
 fn config(local: &Path, forge: &Path, gitlab: &Path) -> String {
     let limits = &CONFIG[CONFIG.find("[limits]").unwrap()..];
     format!(
-        "# fleet config (dogfood)\n[fleet.{FLEET}]\nrepo = \"guyjrt/herdsman\"\nlocal = \"{local}\"\nmerge_label = \"off\"\n\
+        "# fleet config (dogfood)\n[fleet.{FLEET}]\nrepo = \"guyjrt/drover\"\nlocal = \"{local}\"\nmerge_label = \"off\"\n\
          integration = \"staging\"\ntracker = \"local\"\nforge = \"local\"\nforge_path = \"{forge}\"\n\
          issue_start = 2300\nrequired_checks = [\"gates\"]\n\n\
          [[fleet.{FLEET}.mirror]]\nname = \"gitlab\"\nurl = \"file://{gitlab}\"\n\n\
@@ -211,13 +211,13 @@ fn world() -> World {
     let trip = d.join("trip.log");
     let (seed, local, forge, gitlab) = (
         d.join("seed"),
-        d.join("herdsman"),
-        d.join("forge/herdsman.git"),
+        d.join("drover"),
+        d.join("forge/drover.git"),
         d.join("gitlab.git"),
     );
     std::fs::create_dir_all(seed.join(".gatekeeper")).unwrap();
     g(&seed, &["init", "-q"]);
-    std::fs::write(seed.join("README.md"), "herdsman\n").unwrap();
+    std::fs::write(seed.join("README.md"), "drover\n").unwrap();
     std::fs::write(seed.join(".gitignore"), "target*/\n").unwrap();
     std::fs::write(seed.join("meter.txt"), "one\n").unwrap();
     std::fs::write(seed.join(".gatekeeper/run"), gate(&trip)).unwrap();
@@ -329,9 +329,9 @@ fn round(w: &World, wt: &Path, change: (&str, &str), open: bool) -> String {
 
 fn rounds(w: &World, wt: &Path, (change, msg): (&str, &str), open: bool, done: bool) -> (String, String) {
     let verb = if open {
-        "open herdsman-local 2300 --title 'Meter it'"
+        "open drover-local 2300 --title 'Meter it'"
     } else {
-        "edit herdsman-local 2300"
+        "edit drover-local 2300"
     };
     let end = if done {
         "drover turn done"
@@ -421,7 +421,7 @@ fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh() {
         &r,
         &["issue", "new", FLEET, "--title", "Meter it", "--body-file", &spec],
     );
-    assert_eq!(out, "herdsman-local#2300 drover://herdsman-local/issues/2300\n");
+    assert_eq!(out, "drover-local#2300 drover://drover-local/issues/2300\n");
     says(&w, &r, &["queue", FLEET, "add", ISSUE]);
 
     until(&w, &r, "impl spawn", |w| spawns(w, "impl").len() == 1);
@@ -429,7 +429,7 @@ fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh() {
     let (name, wt) = (imp[0].str("agent").unwrap().to_string(), worktree(&imp[0]));
     let brief = std::fs::read_to_string(wt.join(".brief.md")).unwrap();
     assert!(
-        brief.contains("`drover pr open herdsman-local 2300 --title <title> --body-file <file>`"),
+        brief.contains("`drover pr open drover-local 2300 --title <title> --body-file <file>`"),
         "{brief}"
     );
     assert!(!brief.contains("gh pr") && !brief.contains("gh issue"), "{brief}");
@@ -582,7 +582,7 @@ fn a_local_fleet_takes_one_issue_from_queued_to_merged_with_no_gh() {
     assert_eq!(heads, [first.as_str(), red.as_str(), last.as_str()], "one run per head");
 
     let trees = g(&w.forge, &["worktree", "list", "--porcelain"]);
-    let slots = trees.matches("/pipelines/cache/herdsman-local/slot-").count();
+    let slots = trees.matches("/pipelines/cache/drover-local/slot-").count();
     assert_eq!(trees.matches("worktree ").count() - slots, 1, "{trees}");
     let (spawn_n, merge_n) = (kinds(&w, "spawn").len(), kinds(&w, "merged").len());
     pass(&w, &r);

@@ -577,10 +577,7 @@ fn an_acp_lane_with_no_account_starts_guarded_on_auto_and_keeps_sheds_token() {
         start.contains("settings.local.json"),
         "its profile, so the hook guards it: {start}"
     );
-    assert!(
-        !start.contains("CLAUDE_CONFIG_DIR=") && !start.contains("HERDSMAN_ACCOUNT="),
-        "no account env: {start}"
-    );
+    assert!(!start.contains("CLAUDE_CONFIG_DIR="), "no account env: {start}");
     assert!(
         !start.contains("unset CLAUDE_CODE_OAUTH_TOKEN"),
         "shed scrubs an inherited token and injects the account's: {start}"

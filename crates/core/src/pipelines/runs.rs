@@ -152,6 +152,43 @@ pub fn steps(ctx: &Ctx, id: u64) -> Result<Vec<StepRun>> {
     })
 }
 
+/// Retention: finished runs (and their steps) older than `runs_keep_days` but each pipeline's newest, and ad-hoc `run-*` runs older than `adhoc_keep_days`; 500 at a time, each its own write. How many of each went.
+pub fn prune(ctx: &Ctx, t: &crate::db::Tuning) -> Result<(usize, usize)> {
+    let active = ACTIVE.map(|s| format!("'{s}'")).join(", ");
+    let adhoc = format!("{}-", super::plan::ADHOC);
+    let old = |days: u64| ctx.now.saturating_sub(days.saturating_mul(86_400));
+    let pick = format!(
+        "SELECT id, pipeline FROM pipeline_runs WHERE state NOT IN ({active}) AND ( \
+        (pipeline LIKE ?1 AND COALESCE(finished_at, queued_at) < ?2) \
+        OR (pipeline NOT LIKE ?1 AND COALESCE(finished_at, queued_at) < ?3 \
+        AND id NOT IN (SELECT MAX(id) FROM pipeline_runs GROUP BY fleet, pipeline))) LIMIT 500"
+    );
+    let args = params![format!("{adhoc}%"), old(t.adhoc_keep_days), old(t.runs_keep_days)];
+    let (mut runs, mut adhocs) = (0, 0);
+    loop {
+        let gone = db(ctx, |c| {
+            let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let ids: Vec<(u64, String)> = {
+                let mut q = tx.prepare(&pick)?;
+                let rows = q.query_map(args, |r| Ok((r.get(0)?, r.get(1)?)))?;
+                rows.collect::<rusqlite::Result<_>>()?
+            };
+            for (id, _) in &ids {
+                tx.execute("DELETE FROM pipeline_steps WHERE run_id = ?1", [id])?;
+                tx.execute("DELETE FROM pipeline_runs WHERE id = ?1", [id])?;
+            }
+            tx.commit()?;
+            Ok(ids)
+        })?;
+        let ad = gone.iter().filter(|(_, p)| p.starts_with(&adhoc)).count();
+        adhocs += ad;
+        runs += gone.len() - ad;
+        if gone.len() < 500 {
+            return Ok((runs, adhocs));
+        }
+    }
+}
+
 pub(crate) fn in_state(ctx: &Ctx, fleet: &str, state: &str) -> Result<Vec<Run>> {
     let q = format!("SELECT {RUN} FROM pipeline_runs WHERE fleet = ?1 AND state = ?2 ORDER BY queued_at, id");
     db(ctx, |c| many(c, &q, params![fleet, state]))

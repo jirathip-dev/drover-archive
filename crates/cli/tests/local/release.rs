@@ -9,7 +9,7 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::time::Duration;
 
-const FLEET: &str = "herdsman";
+const FLEET: &str = "drover";
 const ASSET: &str = "drover-aarch64-apple-darwin";
 const SECRETS: [(&str, &str); 5] = [
     ("MACOS_CERT_P12", "cDEyLWNlcnQtYnl0ZXMtZmFrZQ=="),
@@ -136,7 +136,7 @@ fn config(local: &Path, forge: &Path, keys: &str, tail: &str) -> String {
     let addr = board.local_addr().unwrap();
     std::mem::forget(board);
     format!(
-        "[fleet.{FLEET}]\nrepo = \"jirathip-dev/herdsman\"\nlocal = \"{}\"\nmerge_label = \"off\"\nintegration = \"staging\"\n\
+        "[fleet.{FLEET}]\nrepo = \"jirathip-dev/drover\"\nlocal = \"{}\"\nmerge_label = \"off\"\nintegration = \"staging\"\n\
          tracker = \"local\"\nissue_start = 2300\nforge = \"local\"\nforge_path = \"{}\"\nlocal_check = \"true\"\n\
          done_checks = []\n{keys}\n\n[fleet.{FLEET}.role.impl]\nharness = \"claude\"\nprofile = \"fleet-impl\"\n\n\
          [fleet.{FLEET}.role.rev]\nharness = \"claude\"\nprofile = \"fleet-rev\"\n\n[self_update]\nbranch = \"staging\"\n\n\
@@ -152,7 +152,7 @@ fn world(name: &str, keys: &str, tail: &str) -> World {
     let (origin, local, forge, adm) = (
         d.join("origin"),
         d.join("local"),
-        d.join("forge/herdsman.git"),
+        d.join("forge/drover.git"),
         d.join("adm"),
     );
     seed(&d, (&origin, &local), &[("README", "drover\n")], true);
@@ -378,8 +378,8 @@ fn a_merge_into_staging_publishes_its_release_and_both_hosts_self_update_from_it
         &w.d,
         &["clone", "-q", &w.forge.to_string_lossy(), &air_local.to_string_lossy()],
     );
-    let keys = "forge_url = \"ssh://host_a/~/forge/herdsman.git\"";
-    let text = config(&air_local, &air.join("forge/herdsman.git"), keys, "");
+    let keys = "forge_url = \"ssh://host_a/~/forge/drover.git\"";
+    let text = config(&air_local, &air.join("forge/drover.git"), keys, "");
     let mut ac = ctx(&air.join("drover"), &text);
     ac.now = w.c.now;
     let alive = air.join("bin/drover");
@@ -569,7 +569,7 @@ fn release_mode_must_fit_the_forge() {
     assert!(e.contains("release = \"github\" with forge = \"local\""), "{e}");
     let e = load("release = \"mirror\"").unwrap_err();
     assert!(
-        e.contains("release = \"mirror\" needs a [[fleet.herdsman.mirror]]"),
+        e.contains("release = \"mirror\" needs a [[fleet.drover.mirror]]"),
         "{e}"
     );
     let gh = std::fs::read_to_string(d.join("fleet.toml"))
@@ -588,8 +588,8 @@ fn release_mode_must_fit_the_forge() {
     std::fs::write(
         d.join("gh.toml"),
         gh.replace(
-            "[fleet.herdsman.role.impl]",
-            "release = \"local\"\n\n[fleet.herdsman.role.impl]",
+            "[fleet.drover.role.impl]",
+            "release = \"local\"\n\n[fleet.drover.role.impl]",
         ),
     )
     .unwrap();

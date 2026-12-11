@@ -74,9 +74,9 @@ pub fn serve_sock(ctx: &Ctx, port: u16) -> PathBuf {
     ctx.state.with_file_name(format!("serve-{port}.sock"))
 }
 
-/// This repo's own fleet, by either name until the GitHub repo is renamed too.
+/// This repo's own fleet.
 pub fn ours(f: &crate::config::Fleet) -> bool {
-    ["drover", "herdsman"].contains(&f.repo_name())
+    f.repo_name() == "drover"
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -478,9 +478,7 @@ pub fn sock_owner(sock: &Path, secs: u64) -> Option<u32> {
 fn serve_port(exe: &str, args: &[&str]) -> Option<u16> {
     let ours = |a: &str| {
         let name = Path::new(a).file_name().and_then(|n| n.to_str()).unwrap_or(a);
-        name.starts_with("drover")
-            || name.starts_with("herdsman")
-            || Path::new(exe).file_name().and_then(|n| n.to_str()) == Some(name)
+        name.starts_with("drover") || Path::new(exe).file_name().and_then(|n| n.to_str()) == Some(name)
     };
     let at = args.windows(2).position(|p| matches!(p, [d, "serve"] if ours(d)))?;
     let rest = args.get(at + 2..)?;
@@ -619,7 +617,7 @@ mod tests {
         assert_eq!(port("drover serve"), Some(7777));
         assert_eq!(port("/a/drover-aarch64 serve --read-only"), Some(7777));
         assert_eq!(port("/b/drv serve --addr 0.0.0.0:7787"), Some(7787));
-        assert_eq!(port("herdsman serve --addr=127.0.0.1:9"), Some(9));
+        assert_eq!(port("drover serve --addr=127.0.0.1:9"), Some(9));
         assert_eq!(port("drover serve devices"), None);
         assert_eq!(port("drover serve --export /x"), None);
         assert_eq!(port("vim serve --addr 1:2"), None);

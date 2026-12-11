@@ -15,7 +15,7 @@
       { "type": "choice", "id": "q960", "action": "answer", "recommended": "approve",
         "options": [ { "value": "approve", "label": "approve" }, { "value": "revise", "label": "revise" }, { "value": "reject", "label": "reject" } ],
         "other": { "placeholder": "a revise note…", "for": "revise" } } ] },
-  { "type": "card", "id": "ask-q947", "kind": "ask", "tone": "warn", "title": "herdsman #722 · impl", "meta": "routine · 18m",
+  { "type": "card", "id": "ask-q947", "kind": "ask", "tone": "warn", "title": "drover #722 · impl", "meta": "routine · 18m",
     "fold": { "line": "#722 · routine · The fix round's branch is still checked out in it… · 18m", "main": { "block": "q947", "action": "answer", "value": "move", "label": "move" } },
     "blocks": [
       { "type": "text", "markdown": "**The fix round's branch is still checked out in its herdr-era worktree. Move it out?**" },
@@ -43,7 +43,7 @@
         "blocks": [
           { "type": "run", "id": "c40", "action": "run-card", "command": "git push origin --delete wip/cooee-impl-47-20261108-2010",
             "sha": "9a1f0c55e2b4", "dir": "~/Projects/cooee", "touches": "origin: 1 wip/ branch", "until": "2026-11-09T09:40:00Z" } ] },
-      { "type": "card", "id": "ask-q944", "kind": "ask", "tone": "warn", "title": "herdsman #719", "meta": "owner · 40m",
+      { "type": "card", "id": "ask-q944", "kind": "ask", "tone": "warn", "title": "drover #719", "meta": "owner · 40m",
         "blocks": [
           { "type": "text", "markdown": "**Split the board's sheet into two?**" },
           { "type": "choice", "id": "q944", "action": "answer", "options": [ { "value": "split", "label": "split" }, { "value": "keep", "label": "keep" } ],

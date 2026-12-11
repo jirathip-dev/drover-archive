@@ -184,7 +184,7 @@ fn with<T>(state: &Path, create: bool, empty: T, f: impl FnOnce(&mut Connection)
         import(&mut c, state)?;
     }
     let r = f(&mut c);
-    if let Some(i) = ino(&p) {
+    if let Some(i) = ino(&p).filter(|_| c.is_autocommit()) {
         let mut v = pool();
         if v.iter().filter(|x| x.0 == p).count() < 8 {
             v.push((p, i, c));
@@ -193,7 +193,7 @@ fn with<T>(state: &Path, create: bool, empty: T, f: impl FnOnce(&mut Connection)
     r
 }
 
-/// `[limits]`' state.db keys: the busy timeout, the retry pause and the pulse window.
+/// `[limits]`' state.db keys: the busy timeout, the retry pause, the WAL bound and the retention windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(default)]
 pub struct Tuning {
@@ -202,6 +202,10 @@ pub struct Tuning {
     #[serde(rename = "db_retry_millis")]
     pub retry_millis: u64,
     pub pulse_days: u64,
+    pub wal_max_mb: u64,
+    pub events_keep_days: u64,
+    pub runs_keep_days: u64,
+    pub adhoc_keep_days: u64,
 }
 
 impl Default for Tuning {
@@ -210,23 +214,34 @@ impl Default for Tuning {
             busy_secs: 60,
             retry_millis: 10,
             pulse_days: 7,
+            wal_max_mb: 100,
+            events_keep_days: 90,
+            runs_keep_days: 30,
+            adhoc_keep_days: 7,
         }
     }
 }
 
-static TUNED: std::sync::Mutex<std::collections::BTreeMap<PathBuf, (u64, u64)>> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
-
-/// `state`'s database opens under `l`'s `db_busy_secs` and `db_retry_millis` (the defaults until a config tunes it).
-pub fn tune(state: &Path, l: &crate::config::Limits) {
-    let mut t = TUNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    t.insert(state.to_path_buf(), (l.db.busy_secs, l.db.retry_millis));
+impl Tuning {
+    /// `wal_max_mb` in bytes: state.db's `journal_size_limit` and the size past which housekeeping truncates the WAL.
+    pub fn wal_bytes(&self) -> u64 {
+        self.wal_max_mb.saturating_mul(1 << 20)
+    }
 }
 
-fn tuned(state: &Path) -> (u64, u64) {
+static TUNED: std::sync::Mutex<std::collections::BTreeMap<PathBuf, Tuning>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// `state`'s database opens under `l`'s state.db keys (the defaults until a config tunes it).
+pub fn tune(state: &Path, l: &crate::config::Limits) {
+    let mut t = TUNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    t.insert(state.to_path_buf(), l.db);
+}
+
+/// The state.db keys `state` opens under.
+pub fn tuned(state: &Path) -> Tuning {
     let t = TUNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let l = crate::config::Limits::fallback();
-    t.get(state).copied().unwrap_or((l.db.busy_secs, l.db.retry_millis))
+    t.get(state).copied().unwrap_or(crate::config::Limits::fallback().db)
 }
 
 fn open(state: &Path) -> Result<Connection> {
@@ -234,7 +249,8 @@ fn open(state: &Path) -> Result<Connection> {
     let mut o = std::fs::OpenOptions::new();
     drop(std::os::unix::fs::OpenOptionsExt::mode(o.create(true).append(true), 0o600).open(file(state))?);
     let c = Connection::open(file(state)).with_context(|| format!("cannot open {}", file(state).display()))?;
-    let (busy, retry) = tuned(state);
+    let t = tuned(state);
+    let (busy, retry) = (t.busy_secs, t.retry_millis);
     c.busy_timeout(std::time::Duration::from_secs(busy))?;
     let mode = |c: &Connection| c.pragma_query_value(None, "journal_mode", |r| r.get::<_, String>(0));
     for _ in 0..6000 {
@@ -245,6 +261,11 @@ fn open(state: &Path) -> Result<Connection> {
     }
     anyhow::ensure!(mode(&c)? == "wal", "{} is not in WAL mode", file(state).display());
     c.pragma_update(None, "synchronous", "NORMAL")?;
+    c.pragma_update(
+        None,
+        "journal_size_limit",
+        i64::try_from(t.wal_bytes()).unwrap_or(i64::MAX),
+    )?;
     c.execute_batch(SCHEMA)?;
     let mut c = c;
     upgrade(&mut c, state)?;
@@ -760,50 +781,72 @@ pub fn asks(state: &Path, fleet: Option<&str>, all: bool) -> Result<Vec<(Event, 
     })
 }
 
-const HOT_SECS: u64 = 86_400;
+const BATCH: usize = 500;
 
-/// Drops the pulses older than `pulse_secs` (lane states to the archive, the rest deleted), archives the done issues' events a day on, then vacuums.
-pub fn compact(state: &Path, now: u64, pulse_secs: u64) -> Result<(usize, usize)> {
+fn batches(state: &Path, seqs: &[u64]) -> Result<()> {
+    for chunk in seqs.chunks(BATCH) {
+        let list = chunk.iter().map(u64::to_string).collect::<Vec<_>>().join(", ");
+        with(state, true, 0, |c| {
+            Ok(c.execute(&format!("DELETE FROM events WHERE seq IN ({list})"), [])?)
+        })?;
+    }
+    Ok(())
+}
+
+/// Drops the heartbeats older than `pulse_days` (lane states to the archive, the rest deleted) and archives the events of each done issue quiet for `events_keep_days`, but its ask rows and its ending; each batch its own short write, never a `VACUUM`.
+pub fn compact(state: &Path, now: u64, t: &Tuning) -> Result<(usize, usize)> {
     let dir = state.with_file_name("archive");
     std::fs::create_dir_all(&dir)?;
-    let old_pulse = now.saturating_sub(pulse_secs);
+    let old_pulse = now.saturating_sub(t.pulse_days.saturating_mul(86_400));
+    let cut = now.saturating_sub(t.events_keep_days.saturating_mul(86_400));
+    let beats = format!(
+        "type IN ({}, 'kick-in-flight') AND type != 'lane-state' AND ts < ?1",
+        view::sql_list(&view::PULSES)
+    );
+    let beats = with(state, true, vec![], |c| {
+        let mut q = c.prepare(&format!("SELECT seq FROM events WHERE {beats}"))?;
+        let seqs = q.query_map([old_pulse], |r| r.get::<_, u64>(0))?;
+        Ok(seqs.collect::<rusqlite::Result<Vec<_>>>()?)
+    })?;
+    batches(state, &beats)?;
     let done = format!(
         "(fleet, issue) IN (SELECT fleet, issue FROM states WHERE done > 0 \
         EXCEPT SELECT fleet, issue FROM events WHERE issue IS NOT NULL AND ts >= ?1) \
         OR (type = 'lane-state' AND ts < {old_pulse})"
     );
-    let n = with(state, true, (0, 0), |c| {
-        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let q = format!(
-            "DELETE FROM events WHERE type IN ({}, 'kick-in-flight') AND type != 'lane-state' AND ts < ?1",
-            view::sql_list(&view::PULSES)
-        );
-        let gone = tx.execute(&q, [old_pulse])?;
-        let cut = now.saturating_sub(HOT_SECS);
-        let old = rows(&tx, &done, cut)?;
-        let mut months = std::collections::BTreeMap::<String, String>::new();
-        for e in &old {
-            let m = crate::lesson::ymd(e.ts / 86_400)[..7].to_string();
-            *months.entry(m).or_default() += &(serde_json::to_string(e)? + "\n");
-        }
-        for (m, text) in months {
-            zstd_append(&dir.join(format!("events-{m}.jsonl.zst")), &text)?;
-        }
-        tx.execute(&format!("DELETE FROM events WHERE {done}"), [cut])?;
-        tx.execute("DELETE FROM pulses WHERE seq NOT IN (SELECT seq FROM events)", [])?;
-        let moved = gone + old.len() > 0;
-        if moved {
+    let old = with(state, true, vec![], |c| rows(c, &done, cut))?;
+    let old: Vec<Event> = old.into_iter().filter(|e| !events::ends_asks(&e.kind)).collect();
+    let mut months = std::collections::BTreeMap::<String, String>::new();
+    for e in &old {
+        let m = crate::lesson::ymd(e.ts / 86_400)[..7].to_string();
+        *months.entry(m).or_default() += &(serde_json::to_string(e)? + "\n");
+    }
+    for (m, text) in months {
+        zstd_append(&dir.join(format!("events-{m}.jsonl.zst")), &text)?;
+    }
+    batches(state, &old.iter().map(|e| e.seq).collect::<Vec<_>>())?;
+    with(state, true, (), |c| {
+        c.execute("DELETE FROM pulses WHERE seq NOT IN (SELECT seq FROM events)", [])?;
+        if beats.len() + old.len() > 0 {
             let q = "INSERT OR REPLACE INTO snapshot (key, ts, json) VALUES ('archived', ?1, '{}')";
-            tx.execute(q, [now])?;
+            c.execute(q, [now])?;
         }
-        tx.commit()?;
-        if moved {
-            c.execute_batch("VACUUM")?;
-        }
-        c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
-        Ok((gone, old.len()))
+        Ok(())
     })?;
-    Ok(n)
+    Ok((beats.len(), old.len()))
+}
+
+/// `PRAGMA wal_checkpoint(TRUNCATE)`: every WAL frame into state.db and the WAL back to empty; false while a reader held it.
+pub fn checkpoint(state: &Path) -> Result<bool> {
+    with(state, false, true, |c| {
+        Ok(c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get::<_, i64>(0))? == 0)
+    })
+}
+
+/// state.db-wal's size in bytes; 0 when there is none.
+pub fn wal_size(state: &Path) -> u64 {
+    let wal = format!("{}-wal", file(state).display());
+    std::fs::metadata(wal).map_or(0, |m| m.len())
 }
 
 fn zstd_append(file: &Path, text: &str) -> Result<()> {
@@ -853,9 +896,8 @@ pub fn archive_events(ctx: &crate::Ctx, rebuild: bool, out: &mut dyn std::io::Wr
         self::rebuild(&ctx.state)?;
         return Ok(writeln!(out, "rebuilt the issue, lane and ask tables")?);
     }
-    let keep = crate::config::Config::load(&ctx.config)?.limits.db.pulse_days;
-    let (gone, moved) = compact(&ctx.state, ctx.now, keep.saturating_mul(86_400))?;
-    Ok(writeln!(out, "{gone} heartbeats deleted, {moved} events archived")?)
+    let cfg = crate::config::Config::load(&ctx.config)?;
+    Ok(writeln!(out, "{}", crate::housekeep::retention(ctx, &cfg)?)?)
 }
 
 /// `evs`, each numbered next, in one transaction.
@@ -1166,7 +1208,7 @@ pub fn store_now<T: Serialize>(state: &Path, table: &str, all: &[T]) -> Result<(
     with(state, true, (), |c| {
         c.busy_timeout(std::time::Duration::ZERO)?;
         let r = replace(c, table, all);
-        c.busy_timeout(std::time::Duration::from_secs(tuned(state).0))?;
+        c.busy_timeout(std::time::Duration::from_secs(tuned(state).busy_secs))?;
         r
     })
 }

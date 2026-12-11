@@ -17,7 +17,7 @@ fn the_repos_gitignore_lists_every_lane_file() {
     let missing: Vec<String> = own_files().map(line).filter(|l| !lines.contains(&l.as_str())).collect();
     assert!(
         missing.is_empty(),
-        "spawn::OWN_FILES or providers::LOCAL_FILES gained entries herdsman's .gitignore lacks; add them to its \
+        "spawn::OWN_FILES or providers::LOCAL_FILES gained entries drover's .gitignore lacks; add them to its \
          lane scratch block:\n{}",
         missing.join("\n")
     );

@@ -25,17 +25,17 @@ const EXCEPTIONS: [(&str, &str, &str); 11] = [
     ),
     (
         "docs/serve/export.md",
-        "https://jirathip-dev.github.io/herdsman/",
+        "https://jirathip-dev.github.io/drover/",
         "the project's own public demo",
     ),
     (
         "docs/setup.md",
-        "https://github.com/jirathip-dev/herdsman/issues/",
+        "https://github.com/jirathip-dev/drover/issues/",
         "the project's own issue links",
     ),
     (
         "README.md",
-        "https://github.com/jirathip-dev/herdsman/issues/",
+        "https://github.com/jirathip-dev/drover/issues/",
         "the project's own issue links",
     ),
     (

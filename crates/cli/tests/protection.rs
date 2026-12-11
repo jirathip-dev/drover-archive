@@ -187,18 +187,18 @@ fn repo_without_main_is_skipped() {
 #[test]
 fn one_unprotected_among_fleets_exits_non_zero() {
     let cfg = format!(
-        "{CONFIG}\n[fleet.drover]\nrepo = \"jirathip-dev/herdsman\"\nlocal = \"/tmp/x\"\nintegration = \"integ\"\n"
+        "{CONFIG}\n[fleet.drover]\nrepo = \"jirathip-dev/drover\"\nlocal = \"/tmp/x\"\nintegration = \"integ\"\n"
     );
     let d = tmpdir("prot-multi");
     let c = ctx(&d, &cfg);
     let r = Fake::default()
         .reply("gh api repos/jirathip-dev/sendmeter/", PROTECTED)
-        .reply("gh api repos/jirathip-dev/herdsman/branches/main/", PROTECTED)
-        .reply("gh api repos/jirathip-dev/herdsman/branches/staging/", PROTECTED);
+        .reply("gh api repos/jirathip-dev/drover/branches/main/", PROTECTED)
+        .reply("gh api repos/jirathip-dev/drover/branches/staging/", PROTECTED);
     let (code, out) = run(&c, &r, &["protection"]);
     assert_eq!(code, 1, "{out}");
     assert!(
-        out.contains("jirathip-dev/herdsman integ: ✗ unavailable: no HTTP status"),
+        out.contains("jirathip-dev/drover integ: ✗ unavailable: no HTTP status"),
         "{out}"
     );
     assert_eq!(out.matches("✓ protected").count(), 4, "{out}");

@@ -122,13 +122,14 @@ pub fn yml_path(ctx: &Ctx) -> PathBuf {
     ctx.config.with_file_name("backup").join("litestream.yml")
 }
 
-/// The Litestream config for `[backup]`: state.db to `<bucket>/stream/` every `sync_interval`, SSE-C always on.
+/// The Litestream config for `[backup]`: state.db to `<bucket>/stream/` every `sync_interval`, SSE-C always on, the WAL truncated past `wal_max_mb`.
 pub fn yml(ctx: &Ctx, b: &Backup) -> String {
     let q = |s: &str| serde_json::to_string(s).unwrap_or_default();
     let db = crate::db::file(&ctx.state).to_string_lossy().into_owned();
+    let frames = crate::db::tuned(&ctx.state).wal_bytes() / 4120;
     format!(
         "# drover backup install writes this; drover backup stream sets the keys in litestream's environment.\n\
-         dbs:\n  - path: {}\n    replica:\n      type: s3\n      bucket: {}\n      path: stream\n      \
+         dbs:\n  - path: {}\n    truncate-page-n: {frames}\n    replica:\n      type: s3\n      bucket: {}\n      path: stream\n      \
          endpoint: {}\n      region: auto\n      force-path-style: true\n      sync-interval: {}\n      \
          sse-customer-algorithm: AES256\n      sse-customer-key: ${{{SSEC_VAR}}}\n",
         q(&db),

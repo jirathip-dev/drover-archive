@@ -6,7 +6,7 @@ use serde_json::json;
 fn setup(name: &str, fake: Fake) -> (drover::Ctx, Fake, FakeShed) {
     let cfg = CONFIG.replace(
         "[limits]",
-        "[fleet.drover]\nrepo = \"jirathip-dev/herdsman\"\nlocal = \"/tmp/x\"\nintegration = \"staging\"\n\n[limits]",
+        "[fleet.drover]\nrepo = \"jirathip-dev/drover\"\nlocal = \"/tmp/x\"\nintegration = \"staging\"\n\n[limits]",
     );
     let c = ctx(&tmpdir(name), &cfg);
     let r = fake
@@ -149,7 +149,7 @@ fn a_queued_or_laned_blocker_raises_nothing() {
     ok(
         &c,
         &r,
-        &["queue", "sendmeter", "block", "13", "--on", "jirathip-dev/herdsman#700"],
+        &["queue", "sendmeter", "block", "13", "--on", "jirathip-dev/drover#700"],
     );
     let d = json!({"role": "impl", "agent": "drover-impl-700", "branch": "issue-700"});
     append(&c.state, &Event::new(c.now, "drover", Some(700), "spawn", d)).unwrap();

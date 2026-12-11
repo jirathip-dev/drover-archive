@@ -82,42 +82,11 @@ fn version_and_help_touch_nothing() {
 }
 
 #[test]
-fn a_herdsman_tree_is_not_read() {
-    let h = tmpdir("migrate-old-tree");
-    seed_db(&h, "herdsman");
-    let before = snapshot(&h);
-    let (code, out, err) = run(&h, &["status"]);
-    assert_eq!((code, out.trim(), err.as_str()), (0, "no tracked issues", ""));
-    assert_eq!(snapshot(&h), before, "the old tree is neither read nor moved");
-}
-
-#[test]
 fn status_with_neither_home_is_an_empty_board_without_hint() {
     let h = tmpdir("migrate-none");
     let (code, out, err) = run(&h, &["status"]);
     assert_eq!((code, out.trim(), err.as_str()), (0, "no tracked issues", ""));
     assert!(!h.join(".config").exists() && !h.join(".local").exists());
-}
-
-#[test]
-fn the_old_lane_variable_no_longer_arms_the_hook() {
-    let cmd = ["gh", "pr", "merge", "5"].join(" ");
-    let input = serde_json::json!({"hook_event_name": "PreToolUse", "tool_name": "Bash",
-        "cwd": std::env::temp_dir(), "tool_input": {"command": cmd}});
-    let h = tmpdir("migrate-hook-old-var");
-    seed(&h, "drover");
-    let decide = |var: &str| {
-        run_in(
-            &h,
-            &["hook", "--role", "impl"],
-            &[(var, "s:12:impl")],
-            &input.to_string(),
-        )
-    };
-    let (code, new, _) = decide("DROVER_LANE");
-    assert!(code == 0 && new.contains("deny"), "{new}");
-    let (code, old, _) = decide("HERDSMAN_LANE");
-    assert!(code == 0 && !old.contains("deny"), "{old}");
 }
 
 const EMPTY: [(&str, &str); 3] = [("FLEET_CONFIG", ""), ("FLEET_STATE", ""), ("FLEET_WORKTREES", "")];

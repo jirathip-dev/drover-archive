@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub const FLEET: &str = "drover";
-pub const REPO: &str = "jirathip-dev/herdsman";
+pub const REPO: &str = "jirathip-dev/drover";
 pub const BASELINE: &str = "6e618cd22a43225e18a773b2dc5bd9ab24a9088b";
 
 /// What a lane's agent does once its prompt lands.

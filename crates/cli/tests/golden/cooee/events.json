@@ -56,7 +56,7 @@
        "subtitle": "doctor: bound every Keychain/codesign call",
        "value": "09:40",
        "tap": {
-        "url": "https://github.com/jirathip-dev/herdsman/pull/723"
+        "url": "https://github.com/jirathip-dev/drover/pull/723"
        }
       },
       {
@@ -77,11 +77,11 @@
         "state": "working",
         "act": "fix"
        },
-       "title": "spawn herdsman-impl-641 · fix 1",
+       "title": "spawn drover-impl-641 · fix 1",
        "subtitle": "on host_a · Claude Code · opus 5.5",
        "value": "09:35",
        "tap": {
-        "thread": "herdsman-impl-641"
+        "thread": "drover-impl-641"
        }
       },
       {
@@ -135,7 +135,7 @@
         "state": "working",
         "act": "impl"
        },
-       "title": "spawn herdsman-impl-722 · impl",
+       "title": "spawn drover-impl-722 · impl",
        "subtitle": "on host_a · Codex · gpt-5.6-luna",
        "value": "08:12"
       }

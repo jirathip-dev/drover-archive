@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 const SHA: &str = "abcdef1234567890abcdef1234567890abcdef12";
 const OLD: &str = "0000000000000000000000000000000000000000";
-const FLEET: &str = "[fleet.drover]\nrepo = \"jirathip-dev/herdsman\"\nlocal = \"/x/drover\"\nintegration = \"staging\"\n\n[fleet.drover.role.impl]\nharness = \"claude\"\n";
+const FLEET: &str = "[fleet.drover]\nrepo = \"jirathip-dev/drover\"\nlocal = \"/x/drover\"\nintegration = \"staging\"\n\n[fleet.drover.role.impl]\nharness = \"claude\"\n";
 
 fn ver(sha: &str) -> String {
     format!("drover 0.1.0 ({sha})")
@@ -185,7 +185,7 @@ fn no_release_builds_nothing_waits_and_alerts_once_after_the_wait_limit() {
 #[test]
 fn a_release_missing_past_the_wait_alerts_once_with_the_failed_job_and_its_first_error() {
     let (c, live) = setup("upd-norel-why");
-    let repo = "jirathip-dev/herdsman";
+    let repo = "jirathip-dev/drover";
     let runs = format!("gh run list -R {repo} -w release.yml -c {SHA} ");
     let annotations = |id: u64| format!("gh api repos/{repo}/check-runs/{id}/annotations");
     let error = "the macOS signing failed: Developer ID Application: no identity found";
@@ -766,7 +766,7 @@ fn a_failed_run_at_mains_head_is_rerun_once_then_its_green_release_installs() {
         base(&c, &live)
             .reply("git -C /x/drover rev-parse origin/main", &format!("{SHA}\n"))
             .reply(
-                &format!("gh run list -R jirathip-dev/herdsman -c {SHA}"),
+                &format!("gh run list -R jirathip-dev/drover -c {SHA}"),
                 &runs.to_string(),
             )
             .reply("gh run rerun", "")
@@ -774,7 +774,7 @@ fn a_failed_run_at_mains_head_is_rerun_once_then_its_green_release_installs() {
     let r = red("1970-01-12T13:40:00Z");
     let (code, out) = run(&c, &Disk(&r), &["self-update"]);
     assert_eq!(code, 0, "{out}");
-    assert_eq!(r.count("gh run rerun 99 --failed -R jirathip-dev/herdsman"), 1, "{out}");
+    assert_eq!(r.count("gh run rerun 99 --failed -R jirathip-dev/drover"), 1, "{out}");
     let rerun = kinds(&c, "ci-rerun");
     assert_eq!(
         (rerun.len(), rerun[0].str("why"), rerun[0].str("sha")),

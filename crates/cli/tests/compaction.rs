@@ -4,6 +4,13 @@ use drover::events::{append, closed_row, fold, history, read, states, Event, Sta
 use serde_json::{json, Value};
 use std::path::Path;
 
+fn quick() -> drover::db::Tuning {
+    drover::db::Tuning {
+        events_keep_days: 1,
+        ..drover::db::Tuning::default()
+    }
+}
+
 struct Rng(u64);
 impl Rng {
     fn n(&mut self, k: u64) -> u64 {
@@ -93,7 +100,7 @@ fn tables(p: &Path) -> Vec<String> {
 fn the_tables_match_the_events_and_a_rebuild_gives_identical_rows() {
     for seed in 1..=20u64 {
         let d = tmpdir("tables");
-        let mut c = ctx(&d, "");
+        let mut c = ctx(&d, "[limits]\nevents_keep_days = 1\n");
         let p = c.state.clone();
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         let ev = log(seed, 300, 1_000);
@@ -135,7 +142,7 @@ fn the_tables_match_the_events_and_a_rebuild_gives_identical_rows() {
 #[test]
 fn compaction_archives_old_done_issues_and_deletes_old_heartbeats() {
     let d = tmpdir("compact");
-    let mut c = ctx(&d, "");
+    let mut c = ctx(&d, "[limits]\nevents_keep_days = 1\n");
     c.now = 100 * DAY;
     let p = c.state.clone();
     let spawn = |n: u64| json!({"role": "impl", "agent": format!("a-impl-{n}"), "branch": format!("issue-{n}")});
@@ -163,7 +170,8 @@ fn compaction_archives_old_done_issues_and_deletes_old_heartbeats() {
     }
     let (before, st) = (history(&p).unwrap(), states(&p).unwrap());
     let (code, out) = run(&c, &Fake::default(), &["archive-events"]);
-    assert_eq!((code, out.trim()), (0, "1 heartbeats deleted, 7 events archived"));
+    let line = "1 heartbeats deleted, 1 events archived, 0 pipeline runs and 0 ad-hoc runs deleted";
+    assert_eq!((code, out.trim()), (0, line));
     let kinds = |v: &[Event]| v.iter().map(|e| format!("{}{:?}", e.kind, e.issue)).collect::<Vec<_>>();
     let hot = kinds(&read(&p).unwrap());
     assert_eq!(
@@ -173,13 +181,30 @@ fn compaction_archives_old_done_issues_and_deletes_old_heartbeats() {
             "spawnSome(3)",
             "spawnSome(1)",
             "spawnSome(2)",
-            "drivenSome(3)"
+            "needs-decisionSome(1)",
+            "decisionSome(1)",
+            "mergedSome(1)",
+            "mergedSome(2)",
+            "drivenSome(3)",
+            "retentionNone"
         ],
-        "the hot events and the archived lanes' newest events (the lane fold)"
+        "the hot events, and each done issue's ask rows and ending; only its kick went to the archive"
+    );
+    let retention: Vec<Event> = read(&p)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == "retention")
+        .cloned()
+        .collect();
+    assert_eq!(
+        serde_json::to_value(&retention[0]).unwrap()["archived"],
+        json!(1),
+        "{retention:?}"
     );
     let gone = |e: &&Event| e.kind != "drive-pass";
     let rows = |v: &[Event]| {
         v.iter()
+            .filter(|e| e.kind != "retention")
             .map(|e| serde_json::to_value(e).unwrap())
             .collect::<Vec<Value>>()
     };
@@ -189,7 +214,7 @@ fn compaction_archives_old_done_issues_and_deletes_old_heartbeats() {
         rows(&kept),
         "history: the archive and the hot events, once each"
     );
-    assert!(d.join("state/archive/events-1970-02.jsonl.zst").is_file());
+    assert!(d.join("state/archive/events-1970-04.jsonl.zst").is_file());
     same(&states(&p).unwrap(), &st);
     let (_, asks) = run(&c, &Fake::default(), &["asks", "--all", "--json"]);
     let asks: Value = serde_json::from_str(&asks).unwrap();
@@ -200,14 +225,17 @@ fn compaction_archives_old_done_issues_and_deletes_old_heartbeats() {
     let wal = std::fs::metadata(d.join("state/state.db-wal")).map_or(0, |m| m.len());
     assert_eq!(wal, 0, "the WAL truncated");
     let (_, out) = run(&c, &Fake::default(), &["archive-events"]);
-    assert_eq!(out.trim(), "0 heartbeats deleted, 0 events archived");
+    assert_eq!(
+        out.trim(),
+        "0 heartbeats deleted, 0 events archived, 0 pipeline runs and 0 ad-hoc runs deleted"
+    );
     assert_eq!(rows(&history(&p).unwrap()), rows(&kept));
 }
 
 #[test]
 fn a_merged_issue_is_archived_a_day_on_and_the_heartbeats_go_after_pulse_days() {
     let d = tmpdir("compact-day");
-    let mut c = ctx(&d, "[limits]\npulse_days = 2\n");
+    let mut c = ctx(&d, "[limits]\npulse_days = 2\nevents_keep_days = 1\n");
     c.now = 100 * DAY;
     let p = c.state.clone();
     let spawn = |n: u64| json!({"role": "impl", "agent": format!("a-impl-{n}"), "branch": format!("issue-{n}")});
@@ -215,8 +243,10 @@ fn a_merged_issue_is_archived_a_day_on_and_the_heartbeats_go_after_pulse_days() 
     let ev = [
         Event::new(at(900), "a", Some(3), "spawn", spawn(3)),
         Event::new(at(970), "a", Some(1), "spawn", spawn(1)),
+        Event::new(at(975), "a", Some(1), "stall", json!({})),
         Event::new(at(985), "a", Some(1), "merged", json!({})),
         Event::new(at(992), "a", Some(2), "spawn", spawn(2)),
+        Event::new(at(993), "a", Some(2), "stall", json!({})),
         Event::new(at(995), "a", Some(2), "merged", json!({})),
         Event::new(at(950), "a", Some(4), "spawn", spawn(4)),
         Event::new(at(995), "a", Some(4), "merged", json!({})),
@@ -231,7 +261,8 @@ fn a_merged_issue_is_archived_a_day_on_and_the_heartbeats_go_after_pulse_days() 
         append(&p, e).unwrap();
     }
     let (code, out) = run(&c, &Fake::default(), &["archive-events"]);
-    assert_eq!((code, out.trim()), (0, "3 heartbeats deleted, 2 events archived"));
+    let line = "3 heartbeats deleted, 1 events archived, 0 pipeline runs and 0 ad-hoc runs deleted";
+    assert_eq!((code, out.trim()), (0, line));
     let kinds = |v: &[Event]| {
         v.iter()
             .map(|e| format!("{}{:?}@{}", e.kind, e.issue, e.ts))
@@ -239,25 +270,25 @@ fn a_merged_issue_is_archived_a_day_on_and_the_heartbeats_go_after_pulse_days() 
     };
     assert_eq!(
         kinds(&drover::db::archived(&p).unwrap()),
-        [
-            format!("spawnSome(1)@{}", at(970)),
-            format!("mergedSome(1)@{}", at(985))
-        ],
-        "the issue merged 1.5 days ago is archived"
+        [format!("stallSome(1)@{}", at(975))],
+        "the issue merged 1.5 days ago is archived, but its spawn and ending"
     );
     assert_eq!(
         kinds(&history(&p).unwrap()),
         [
             format!("spawnSome(3)@{}", at(900)),
             format!("spawnSome(1)@{}", at(970)),
+            format!("stallSome(1)@{}", at(975)),
             format!("mergedSome(1)@{}", at(985)),
             format!("spawnSome(2)@{}", at(992)),
+            format!("stallSome(2)@{}", at(993)),
             format!("mergedSome(2)@{}", at(995)),
             format!("spawnSome(4)@{}", at(950)),
             format!("mergedSome(4)@{}", at(995)),
             format!("kick-in-flightSome(3)@{}", at(990)),
             format!("conflict-predictedSome(3)@{}", at(990)),
             format!("pass-slowNone@{}", at(990)),
+            format!("retentionNone@{}", 100 * DAY),
         ],
         "the heartbeats under 2 days old and the issues merged half a day ago stay, their old events too"
     );
@@ -277,7 +308,7 @@ fn the_shared_read_follows_appends_and_compaction() {
     append(&p, &Event::new(now - 10, "a", Some(1), "stall", json!({}))).unwrap();
     same();
     assert_eq!(drover::events::shared(&p).unwrap().len(), first.len() + 1);
-    drover::db::compact(&p, now, 7 * DAY).unwrap();
+    drover::db::compact(&p, now, &quick()).unwrap();
     assert!(read(&p).unwrap().len() < first.len(), "the compaction archived some");
     same();
     assert_eq!(
@@ -368,7 +399,7 @@ fn a_compaction_that_moves_nothing_keeps_the_shared_log() {
     write(&p, &log(5, 20_000, 1_000));
     let held = drover::events::shared(&p).unwrap();
     let key = drover::db::version(&p);
-    assert_eq!(drover::db::compact(&p, 1_001, 7 * DAY).unwrap(), (0, 0));
+    assert_eq!(drover::db::compact(&p, 1_001, &quick()).unwrap(), (0, 0));
     let again = drover::events::shared(&p).unwrap();
     assert_eq!(drover::db::version(&p), key, "the version unchanged");
     assert!(std::sync::Arc::ptr_eq(&held, &again), "the held log not rebuilt");

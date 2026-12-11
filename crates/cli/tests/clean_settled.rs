@@ -107,7 +107,7 @@ fn an_off_root_lane_is_settled_once_listed_under_its_orphan_root_and_removed_wit
     let sh = FakeShed::new();
     sh.attach(&c);
     let old = d.join("herdr").join("sendmeter");
-    let alias = d.join("herdsman");
+    let alias = d.join("alias");
     std::fs::create_dir_all(&root).unwrap();
     std::os::unix::fs::symlink(&root, &alias).unwrap();
     let wts = seed(&c, &old, &alias);

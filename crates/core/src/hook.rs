@@ -507,7 +507,7 @@ fn bash(cmd: &str, cwd: &str, p: &Policy, cur_branch: &dyn Fn(&str) -> Option<St
         let drover = (w
             .iter()
             .find(|w| !w.contains('=') && !matches!(word(w), "command" | "time")))
-        .is_some_and(|w| matches!(word(w), "drover" | "herdsman" | "fleet"));
+        .is_some_and(|w| CLIS.contains(&word(w)));
         let writer = !drover
             && (w.iter().any(|w| WRITERS.contains(w))
                 || (w.iter().any(|w| *w == "sed" || *w == "perl") && w.iter().any(|w| w.starts_with("-i"))));
@@ -818,7 +818,7 @@ fn unquote(cmd: &str, args: bool) -> String {
             '\'' | '"' => {
                 let i = words
                     .iter()
-                    .position(|w| matches!(word(w), "drover" | "herdsman" | "fleet" | crate::forge::gh::CLI));
+                    .position(|w| CLIS.contains(&word(w)) || word(w) == crate::forge::gh::CLI);
                 let i = i.filter(|&i| {
                     words
                         .iter()
@@ -1024,18 +1024,19 @@ fn group(r: &[&str]) -> Option<&'static str> {
     })
 }
 
+// TODO(#2706): drop "herdsman" once the legacy ~/.local/share/herdsman tree and its bin symlink are gone.
+const CLIS: [&str; 3] = ["drover", "herdsman", "fleet"];
+
 pub(crate) fn names_drover(input: &Value) -> bool {
     let cmd = tool_input(input)["command"].as_str().unwrap_or_default();
-    ["drover", "herdsman", "fleet"].iter().any(|w| cmd.contains(w))
+    CLIS.iter().any(|w| cmd.contains(w))
 }
 
 /// The capability group of the `drover` verb `cmd` runs, if any (its thread row names it).
 pub fn group_of(cmd: &str) -> Option<&'static str> {
     cmd.split([';', '|', '&', '\n', '(', ')', '`']).find_map(|seg| {
         let t: Vec<&str> = seg.split_whitespace().map(|w| w.trim_matches(['"', '\''])).collect();
-        let i = t
-            .iter()
-            .position(|w| matches!(word(w), "drover" | "herdsman" | "fleet"))?;
+        let i = t.iter().position(|w| CLIS.contains(&word(w)))?;
         group(t.get(i + 1..)?)
     })
 }
@@ -1044,7 +1045,7 @@ fn design_spawn(t: &[&str], p: &Policy) -> Option<String> {
     let orchestrator = p.orchestrator;
     let i = t
         .iter()
-        .position(|w| matches!(w.rsplit('/').next(), Some("drover" | "herdsman" | "fleet")))?;
+        .position(|w| w.rsplit('/').next().is_some_and(|n| CLIS.contains(&n)))?;
     let r = t.get(i + 1..)?;
     if r.first() == Some(&"serve") && ["approve", "unpair", "--revoke"].iter().any(|w| r.contains(w)) {
         return Some("REFUSED OWNER_ONLY: only the owner pairs or unpairs devices, never a lane (#288)".into());
@@ -1318,7 +1319,7 @@ pub fn fleet_cmd(input: &Value) -> Option<&str> {
     let cmd = tool_input(input)["command"].as_str()?.trim();
     let first = cmd.split_whitespace().next().map(word)?;
     (dialects().any(|d| d.shell == tool)
-        && ["drover", "herdsman", crate::forge::gh::CLI].contains(&first)
+        && (CLIS.contains(&first) || first == crate::forge::gh::CLI)
         && !cmd.contains("thread reply"))
     .then_some(cmd)
 }

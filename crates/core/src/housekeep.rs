@@ -39,7 +39,16 @@ pub const CHORES: [(&str, &[&str]); 11] = [
     ),
     ("jobs", &[]),
     ("soak", &[]),
-    ("compact", &["pulse_days"]),
+    (
+        "compact",
+        &[
+            "pulse_days",
+            "wal_max_mb",
+            "events_keep_days",
+            "runs_keep_days",
+            "adhoc_keep_days",
+        ],
+    ),
     ("backup", &[]),
 ];
 
@@ -82,14 +91,39 @@ fn backlog(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Resu
 }
 
 fn compact(ctx: &Ctx, cfg: &Config, out: &mut dyn Write) -> Result<()> {
+    let wal = crate::db::wal_size(&ctx.state);
+    if wal > cfg.limits.db.wal_bytes() {
+        let done = crate::db::checkpoint(&ctx.state)?;
+        let size = crate::db::wal_size(&ctx.state);
+        let how = if done { "truncated" } else { "a reader held it" };
+        writeln!(
+            out,
+            "compact: state.db-wal {} MB → {} MB ({how})",
+            wal >> 20,
+            size >> 20
+        )?;
+    }
     if !crate::timer::due(ctx, "compact", 86_400)? {
         return Ok(());
     }
-    match crate::db::compact(&ctx.state, ctx.now, cfg.limits.db.pulse_days.saturating_mul(86_400)) {
-        Ok((gone, moved)) => writeln!(out, "compact: {gone} heartbeats deleted, {moved} events archived")?,
+    match retention(ctx, cfg) {
+        Ok(line) => writeln!(out, "compact: {line}")?,
         Err(e) => writeln!(out, "compact: {e:#}")?,
     }
     Ok(())
+}
+
+/// One retention run (`[limits]` `pulse_days`, `events_keep_days`, `runs_keep_days`, `adhoc_keep_days`): heartbeats, done issues' old events to the archive, old pipeline runs; logs one `retention` event with the counts.
+pub fn retention(ctx: &Ctx, cfg: &Config) -> Result<String> {
+    let t = &cfg.limits.db;
+    let (heartbeats, archived) = crate::db::compact(&ctx.state, ctx.now, t)?;
+    let (runs, adhoc) = crate::pipelines::runs::prune(ctx, t)?;
+    let d = json!({"heartbeats": heartbeats, "archived": archived, "runs": runs, "adhoc": adhoc});
+    crate::db::append(&ctx.state, &crate::Event::new(ctx.now, "", None, "retention", d))?;
+    crate::db::checkpoint(&ctx.state)?;
+    Ok(format!(
+        "{heartbeats} heartbeats deleted, {archived} events archived, {runs} pipeline runs and {adhoc} ad-hoc runs deleted"
+    ))
 }
 
 /// `drover housekeep [--only CHORE]`: each chore in its own thread under its own `slow_secs` budget; one past it is logged and left behind while the next runs; `housekeep.last` records the run.

@@ -19,6 +19,8 @@ mod config_invalid;
 mod diagram;
 #[path = "doctor.rs"]
 mod doctor;
+#[path = "doctor_speed.rs"]
+mod doctor_speed;
 #[path = "empty_env.rs"]
 mod empty_env;
 #[path = "fleet_rename.rs"]

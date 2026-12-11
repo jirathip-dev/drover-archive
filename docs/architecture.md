@@ -23,11 +23,15 @@ import or a device change is all or nothing) and **leases** (a lock can no longe
 | `issues`, `lanes`, `asks` | #978: the current state, one row per issue, lane (its latest `spawn`, keyed by fleet, issue and agent) and ask (with its ending), updated in the transaction that appends each event; `drover archive-events --rebuild` makes them again from every event |
 | `pulses` | #1940: the newest event of each heartbeat key (kind, fleet, issue, agent, step), of each thread's messages and reads, and every `gone` stamp, by `seq`; written in the same transaction; `archive-events` drops a row whose event it moved |
 
-**Hot database and archive (#978):** `tick` runs `drover archive-events` once a day, after drive: `drive-pass`, `driven`
-and `kick` rows over 48 h are deleted; a merged or closed issue's events over 14 days old are appended to
-`archive/events-YYYY-MM.jsonl.zst` (by their month) and deleted; the file is vacuumed and its WAL truncated. An open
-issue's events and the last 14 days stay. `history` (`drover why`, `drover lesson digest`) reads the archive and
-the database together. A `build-cloned` event keeps its `cp` errors in `cache/build-cloned/<sha256>.txt` and names
+**Hot database and archive (#978, #2705):** the housekeeping `compact` chore runs retention once a day: heartbeat
+rows (`drive-pass`, `driven`, `kick`, …) over `pulse_days` are deleted; a merged or closed issue quiet for
+`events_keep_days` (90) has its events appended to `archive/events-YYYY-MM.jsonl.zst` (by their month) and deleted, but
+its ask rows and its ending; finished pipeline runs over `runs_keep_days` (30) go, but each pipeline's newest, and ad-hoc
+`run-*` runs over `adhoc_keep_days` (7). Each batch is its own short write, never a full `VACUUM`; one `retention`
+event logs the counts. Every connection sets `journal_size_limit` to `wal_max_mb`, and each housekeeping run truncates a
+WAL past it (`wal_checkpoint(TRUNCATE)`); Litestream (`[backup]`) holds a read transaction to own checkpoints, so its
+config's `truncate-page-n` is set to the same bound. An open issue's events stay. `history` (`drover why`, `drover
+lesson digest`) reads the archive and the database together. A `build-cloned` event keeps its `cp` errors in `cache/build-cloned/<sha256>.txt` and names
 that file in `errors_ref`.
 
 **Two views of the log (#1940, `crates/core/src/view.rs`):** no read walks `events`. `events::working` fills its log

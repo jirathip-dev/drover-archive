@@ -589,7 +589,7 @@ fn var(k: &str) -> Option<String> {
 }
 
 fn sim_fleet() -> String {
-    var("DROVER_SIM_FLEET").unwrap_or_else(|| "herdsman".into())
+    var("DROVER_SIM_FLEET").unwrap_or_else(|| "drover".into())
 }
 
 fn scenario_env() -> Option<replay::Scenario> {
