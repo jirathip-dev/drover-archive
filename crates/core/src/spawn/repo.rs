@@ -1,5 +1,5 @@
 use super::{clone_sh, emit, ok, refused, Config, Ctx, Event, Fleet, Plan, Runner};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde_json::json;
 use std::path::Path;
 
@@ -30,6 +30,7 @@ pub(super) fn reopened(
     local: &str,
 ) -> Result<()> {
     clear_locks(ctx, cfg, on, (fleet, issue, role), p, local)?;
+    exclude_harness_files(Path::new(local))?;
     if p.family == "rev" {
         ok(
             on,
@@ -86,4 +87,27 @@ pub(super) fn skills(on: &crate::hosts::On, wt: &Path, acp: &str) -> String {
 
 fn strip(path: &Path, wt: &Path) -> String {
     path.strip_prefix(wt).unwrap_or(path).display().to_string()
+}
+
+pub(super) fn exclude_harness_files(local: &Path) -> Result<()> {
+    let info = local.join(".git/info");
+    if !local.join(".git").is_dir() {
+        return Ok(());
+    }
+    let path = info.join("exclude");
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let missing: Vec<String> = (crate::providers::HARNESS_FILES.iter())
+        .map(|f| format!("/{f}"))
+        .filter(|l| !text.lines().any(|t| t == l))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(&info)?;
+    let sep = if text.is_empty() || text.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    std::fs::write(&path, format!("{text}{sep}{}\n", missing.join("\n"))).context("writing info/exclude")
 }

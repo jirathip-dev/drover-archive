@@ -777,6 +777,14 @@ pub fn changes(st: &str) -> usize {
     st.lines().filter(|l| !own(l) && scratch_log(l).is_none()).count()
 }
 
+/// The paths of `changes`' lines.
+pub fn changed(st: &str) -> Vec<&str> {
+    (st.lines())
+        .filter(|l| changes(l) > 0)
+        .filter_map(|l| l.get(3..))
+        .collect()
+}
+
 /// An untracked `*.log` in a `git status --porcelain` line: lane scratch, never wip.
 pub fn scratch_log(l: &str) -> Option<&str> {
     let log = |p: &&str| Path::new(p).extension().is_some_and(|e| e.eq_ignore_ascii_case("log"));
@@ -1019,6 +1027,7 @@ fn add_worktree(r: &dyn Runner, local: &str, p: &Plan, h: &crate::config::Hygien
     let verify = argv(&["-C", local, "rev-parse", "--verify", "--quiet", &p.branch]);
     let have = r.run("git", &verify)?.code == 0;
     ok(r, "git", &worktree_add(local, p, have))?;
+    repo::exclude_harness_files(Path::new(local))?;
     for a in track(local, &p.branch) {
         ok(r, "git", &a)?;
     }

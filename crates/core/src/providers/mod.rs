@@ -9,6 +9,9 @@ use std::path::PathBuf;
 
 pub use claude::{remove_tmp, root as profiles_root, LOCAL_DIR, LOCAL_FILES};
 
+/// Files a lane harness writes into its worktree at start; spawn lists them in the clone's `info/exclude`.
+pub const HARNESS_FILES: [&str; 1] = ["skills/system/run-workflow/SKILL.md"];
+
 macro_rules! registry { ($($(#[$m:meta])* $n:ident),* $(,)?) => {
     $($(#[$m])* mod $n;)*
     static ALL: &[Entry] = &[$($(#[$m])* Entry { name: stringify!($n), provider: &$n::PROVIDER }),*];

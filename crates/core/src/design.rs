@@ -216,9 +216,11 @@ pub fn handoff(
         .flatten();
     let at = resumed.as_ref().map_or(head, |(p, _)| p.as_str());
     let ours = resumed.as_ref().map(|_| head);
-    if head.is_empty() || handed || !turned.contains(&at) || crate::spawn::dirty_past(r, Path::new(wt), ours).is_some()
-    {
+    if head.is_empty() || handed || !turned.contains(&at) {
         return Ok(None);
+    }
+    if let Some(why) = crate::spawn::dirty_past(r, Path::new(wt), ours) {
+        return log_held(ctx, cfg, r, (&ev, sp), (f, n, wt), (at, why)).map(|()| None);
     }
     let st = match stage_files(ctx, cfg, r, &ev, (f, n, role), wt, (at, head))? {
         Ok(st) => st,
@@ -486,7 +488,36 @@ pub type Rows<'a> = (&'a Row<'a>, &'a Cmd<'a>);
 /// The design-stage row of `s` while drive hands off its pending `turn done`: no agent and no spawn.
 pub fn stage(all: &[Event], s: &IssueState, w: &Row) -> Option<crate::waiting::Waiting> {
     let sha = pending(all, s)?.str("sha").unwrap_or_default();
-    Some(w("drive", &format!("{HANDOFF} of {sha:.7}"), s.last_ts, None))
+    let held = |e: &&Event| e.is("design-held", &s.fleet, s.issue) && e.str("sha") == Some(sha);
+    Some(match all.iter().rfind(held).and_then(|e| e.str("dirt")) {
+        Some(dirt) => w("none", &format!("{HANDOFF} held: dirty {dirt}"), s.last_ts, None),
+        None => w("drive", &format!("{HANDOFF} of {sha:.7}"), s.last_ts, None),
+    })
+}
+
+fn log_held(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    (ev, sp): (&[Event], &Event),
+    (f, n, wt): (&str, u64, &str),
+    (head, why): (&str, String),
+) -> Result<()> {
+    if ev
+        .iter()
+        .any(|e| e.is("design-held", f, n) && e.str("sha") == Some(head))
+    {
+        return Ok(());
+    }
+    let st = crate::spawn::status(r, wt).unwrap_or_default();
+    let paths = crate::spawn::changed(&st);
+    let dirt = if paths.is_empty() { why } else { paths.join(" ") };
+    let d = json!({"sha": head, "agent": sp.str("agent"), "paths": paths, "dirt": dirt});
+    emit(
+        &ctx.state,
+        cfg,
+        Event::new(ctx.now, f, Some(n), "design-held", d).passive(),
+    )
 }
 
 /// Whether `head`, `role`'s `turn done` head, is its branch's head on origin as its worktree last pushed it and carries its stage's files: a finished turn drive hands off.

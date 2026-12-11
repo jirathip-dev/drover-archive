@@ -8,6 +8,8 @@ use std::path::Path;
 use std::sync::Mutex;
 #[path = "design_stage/approved.rs"]
 mod approved;
+#[path = "design_stage/held.rs"]
+mod held;
 #[path = "design_stage/park.rs"]
 mod park;
 #[path = "design_stage/renders.rs"]
