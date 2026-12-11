@@ -54,14 +54,23 @@ pub(super) fn planned(
 
 fn idle(ctx: &Ctx, cfg: &Config, events: &[Event], (fleet, n): (&str, u64)) -> bool {
     let own = |k: &str| ["kick-", "row-", "flow-"].iter().any(|p| k.starts_with(p));
-    let last = events
-        .iter()
-        .rfind(|e| e.fleet == fleet && e.issue == Some(n) && !own(&e.kind));
-    last.is_some_and(|e| {
-        e.kind == "kick"
-            && e.str("result") == Some(&format!("{fleet}: nothing due"))
-            && ctx.now < e.ts + cfg.limits.stall_minutes * 60
-    })
+    let mine = || {
+        events
+            .iter()
+            .rev()
+            .filter(move |e| e.fleet == fleet && e.issue == Some(n) && !own(&e.kind))
+    };
+    let fresh = |e: &Event| ctx.now < e.ts + cfg.limits.stall_minutes * 60;
+    let nothing = mine()
+        .next()
+        .is_some_and(|e| e.kind == "kick" && e.str("result") == Some(&format!("{fleet}: nothing due")) && fresh(e));
+    let capped = mine().find(|e| e.kind != "kick").is_some_and(|e| {
+        e.kind == "driven"
+            && e.str("step") == Some("start")
+            && e.str("code").is_some_and(|c| !crate::starts::room(c))
+            && fresh(e)
+    });
+    nothing || capped
 }
 
 pub(super) fn slot(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Option<Lock> {

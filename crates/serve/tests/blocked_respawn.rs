@@ -592,3 +592,31 @@ fn an_idle_fleet_soaks_its_ticks_with_no_kick_and_no_pass_over_one_a_tick() {
     });
     assert!(capped, "#16 waits at the in-flight cap");
 }
+
+#[test]
+fn an_approved_design_held_at_the_in_flight_cap_gets_no_plan_kick() {
+    let (c, r, _sh) = plan_setup("plan-capped");
+    let cfg = std::fs::read_to_string(&c.config).unwrap();
+    let capped = cfg.replace(
+        "integration = \"staging\"",
+        "integration = \"staging\"\nmax_in_flight = 1",
+    );
+    std::fs::write(&c.config, capped).unwrap();
+    ok(&c, &r, &["queue", "sendmeter", "add", "16"]);
+    let d = json!({"role": "design", "by": "owner", "id": "q1", "design_sha": "abc"});
+    ev(&c, c.now, 16, "design-approved", d);
+    let d =
+        json!({"action": "approve", "after": null, "failed": false, "reason": null, "role": "impl", "since": c.now});
+    ev(&c, c.now, 16, "pending-action", d);
+    passes(&c, &r);
+    let refused = kinds(&c, "driven")
+        .into_iter()
+        .any(|e| e.issue == Some(16) && e.str("code") == Some("IN_FLIGHT_CAP"));
+    assert!(refused, "#16 waits at the in-flight cap");
+    let first = plan_kicks(&r, 16);
+    for i in 1..5 {
+        let (code, out) = passes(&at(&c, i * 60), &r);
+        assert_eq!(code, 0, "{out}");
+    }
+    assert_eq!(plan_kicks(&r, 16), first, "a pass kicked a start the cap refused");
+}
