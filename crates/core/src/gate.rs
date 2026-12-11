@@ -624,6 +624,23 @@ pub fn ci_green(rollup: &Value, required: &[String]) -> Result<(), String> {
     gh::not_green(&gh::required(rollup, required)).map_or(Ok(()), |m| Err(format!("{prefix}{m}")))
 }
 
+pub(crate) fn ci_only(f: &Fleet, v: &Event) -> bool {
+    let gate = (f.flow().get(v.str("stage").unwrap_or_default())).is_some_and(|g| g.kind == "gate");
+    gate || form_only(v.str("body").unwrap_or_default(), &["ci".into()])
+}
+
+pub(crate) fn full_ci_first(f: &Fleet, events: &[Event], s: &IssueState) -> bool {
+    let fail = |e: &&Event| e.is("verdict", &s.fleet, s.issue) && e.str("verdict") == Some("FAIL");
+    events.iter().rfind(fail).is_some_and(|v| ci_only(f, v))
+}
+
+pub(crate) fn starts_review(f: &Fleet, events: &[Event], s: &IssueState, ci: &str, pr: &Value) -> bool {
+    if full_ci_first(f, events, s) {
+        return ci == "green";
+    }
+    gh::starts_review(ci, &pr["statusCheckRollup"])
+}
+
 /// Every blocking finding (a `blocking` line, not `non-blocking`) is tagged `blocking [<category>]` with one of `cats`; at least one blocker.
 #[doc(hidden)]
 pub fn form_only(body: &str, cats: &[String]) -> bool {

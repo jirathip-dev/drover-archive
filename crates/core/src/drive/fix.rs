@@ -81,14 +81,7 @@ pub(super) fn no_change(
     if v.str("verdict") != Some("FAIL") || !at || since.iter().any(|e| e.is("fix-no-change", fleet, n)) {
         return Ok(false);
     }
-    let gate = cfg
-        .fleet(fleet)?
-        .flow()
-        .get(v.str("stage").unwrap_or_default())
-        .is_some_and(|g| g.kind == "gate");
-    let pass = ci == "green"
-        && !premerge
-        && (gate || crate::gate::form_only(v.str("body").unwrap_or_default(), &["ci".into()]));
+    let pass = ci == "green" && !premerge && crate::gate::ci_only(cfg.fleet(fleet)?, v);
     let done = since
         .iter()
         .rfind(|e| e.is("fix-done", fleet, n))

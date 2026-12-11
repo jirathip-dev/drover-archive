@@ -197,7 +197,10 @@ impl<'a> Seen<'a> {
         let (verdict, v) = verdict(ev, s, json.at("headRefOid").as_str());
         let (ask, a) = ask(ev, &self.asks, s);
         let (turn, t) = turn(ev, s);
-        let (fast, fa) = fast(&json);
+        let (fast, fa) = match f.filter(|f| crate::gate::full_ci_first(f, ev, s)) {
+            Some(_) => (Fast::Pending, "fast tier not enough after a CI-only FAIL".into()),
+            None => fast(&json),
+        };
         let cond = Cond {
             lane,
             host,

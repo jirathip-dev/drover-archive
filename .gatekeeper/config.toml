@@ -5,7 +5,7 @@ integration = "staging"
 
 [scope]
 graphs = ["cargo"]
-ignore = ["docs/**", "*.md"]
+ignore = ["docs/**", "**/*.md"]
 
 [docs]
 watch = ["crates/core/src/cli.rs", "crates/core/src/config.rs", "crates/core/src/config/limit_docs.rs", "crates/server/src/api.rs"]

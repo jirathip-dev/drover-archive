@@ -239,7 +239,14 @@ fn tiered(head: &str, (full, fast): (&str, &str)) -> String {
     let rollup = [
         part("ci", full),
         arch,
-        part("rust/test", if fast == "red" { "skipped" } else { "pending" }),
+        part(
+            "rust/test",
+            match (fast, full) {
+                ("red", _) => "skipped",
+                (_, "green") => "green",
+                _ => "pending",
+            },
+        ),
     ];
     json!({"number": 100, "state": "OPEN", "baseRefName": "staging", "headRefOid": head, "statusCheckRollup": rollup, "body": body})
         .to_string()
@@ -263,6 +270,59 @@ fn the_review_starts_when_the_fast_tier_is_green_while_the_full_tier_still_runs(
     let (out, steps) = drive(&c, &r);
     assert_eq!(steps, ["review"], "{out}");
     assert_eq!(state(&c), "review(1)");
+}
+
+fn after_fail(name: &str, ci: (&str, &str), body: &str) -> (drover::Ctx, Fake, FakeShed) {
+    let (head, old) = (sha("abc"), sha("bbb"));
+    let (c, r, sh) = lane_at(name, true, Some(&tiered(&head, ci)), Some(&sha("def")));
+    let r = r.reply(
+        "gh api repos/jirathip-dev/sendmeter/branches/issue-12",
+        &format!("{head}\n"),
+    );
+    ev(&c, 20, "pushed", json!({"sha": old}));
+    let v = |v: &str, body: &str| json!({"verdict": v, "sha": old, "body": body, "stage": "rev", "loop": "rev"});
+    ev(&c, 30, "verdict", v("PASS", "PASS\n"));
+    ev(&c, 40, "verdict", v("FAIL", body));
+    let wt = c.worktrees.join("sendmeter/issue-12");
+    let d = json!({"role": "impl", "agent": LANE, "pane": LANE, "worktree": wt, "branch": "issue-12",
+        "runtime": "shed"});
+    ev(&c, 50, "spawn", d);
+    assert_eq!(state(&c), "fix(1)");
+    turn(&c, &r, &["done"]);
+    (c, r, sh)
+}
+
+const CI_FAIL: &str = "FAIL\n\nCI is red: local/coverage.\n\n- blocking [ci] local/coverage: red at bbb\n";
+const CODE_FAIL: &str = "FAIL\n\n- blocking [ac] src/a.rs:1: the AC is not met\n";
+
+#[test]
+fn after_a_ci_only_fail_the_fix_push_waits_for_the_full_tier_before_review() {
+    let (c, r, _sh) = after_fail("turn-ci-fail-fast", ("pending", "green"), CI_FAIL);
+    let (out, steps) = drive(&c, &r);
+    assert!(
+        steps.is_empty(),
+        "a CI-only FAIL: no review on the fast tier alone: {out}"
+    );
+    assert_eq!(state(&c), "fix(1)");
+    let (w, _) = texts(&c, &r);
+    assert!(w.contains("waiting CI"), "{w}");
+
+    let (c, r, _sh) = after_fail("turn-ci-fail-full", ("green", "green"), CI_FAIL);
+    let (out, steps) = drive(&c, &r);
+    assert_eq!(steps, ["review"], "{out}");
+
+    let (c, r, _sh) = after_fail("turn-ci-fail-red", ("red", "green"), CI_FAIL);
+    let (out, steps) = drive(&c, &r);
+    assert!(!steps.iter().any(|s| s == "review"), "{out}");
+    assert!(kinds(&c, "spawn").iter().all(|e| e.str("role") != Some("rev")), "{out}");
+    assert_eq!(kinds(&c, "ci-red-fix").len(), 1, "{out}");
+}
+
+#[test]
+fn after_a_code_fail_the_fix_push_still_starts_review_on_the_fast_tier() {
+    let (c, r, _sh) = after_fail("turn-code-fail-fast", ("pending", "green"), CODE_FAIL);
+    let (out, steps) = drive(&c, &r);
+    assert_eq!(steps, ["review"], "{out}");
 }
 
 #[test]

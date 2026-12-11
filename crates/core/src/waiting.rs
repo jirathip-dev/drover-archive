@@ -509,7 +509,7 @@ fn ci_hold(events: &[Event], s: &IssueState, pr: &Value, fc: &Fleet, w: Waiting)
         };
     }
     let gated = building && review && !s.reviewed(pushed) && pr["mergeable"] != "CONFLICTING";
-    if !gated || pr["ciMissing"] == true || gh::starts_review(ci, &pr["statusCheckRollup"]) {
+    if !gated || pr["ciMissing"] == true || crate::gate::starts_review(fc, events, s, ci, pr) {
         return w;
     }
     let all = checks.as_array().map(Vec::as_slice).unwrap_or_default();
