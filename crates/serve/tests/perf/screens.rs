@@ -160,6 +160,8 @@ fn screens_on_a_live_shaped_fixture() {
 #[test]
 fn a_queue_build_lists_shed_once_and_neither_it_nor_the_hosts_sheet_starts_a_process() {
     let (c, f, sh) = big_with(10);
+    let cfg = std::fs::read_to_string(&c.config).unwrap();
+    std::fs::write(&c.config, format!("{cfg}\n[hosts.b1]\n")).unwrap();
     let r = NoSpawn(Slow(f, AtomicUsize::new(0), Some(sh)), Mutex::default());
     let s = drover_serve::Server::new(&c, &r, Some(ADDR.into())).deferring();
     s.refresh(NOW);

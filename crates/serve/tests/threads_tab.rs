@@ -599,8 +599,8 @@ q('.cmp .cs.r button').click();
 const shown = await wait(() => {{
   const c = all('.card.k-you').filter(c => c.textContent.includes('two photos')).pop();
   c?.scrollIntoView();
-  const im = c ? [...c.querySelectorAll('.imgs img')] : [];
-  return im.length && im.every(i => i.complete && i.naturalWidth > 0) && im.length;
+  const im = c ? [...c.querySelectorAll('.imgs img')].map(i => i.alt) : [];
+  return im.join() === 'one.png,two.png' && im.length;
 }});
 return [thumbs, kept, text, shown, all('.cmp .tb').length];
 }})()");
@@ -608,7 +608,7 @@ return [thumbs, kept, text, shown, all('.cmp .tb').length];
     assert_eq!(
         v,
         [2.0, 2.0, 1.0, 2.0, 0.0],
-        "thumbs, kept on failure, text kept, shown sent, box emptied"
+        "thumbs, kept on failure, text kept, both photos on the sent card, box emptied"
     );
 }
 

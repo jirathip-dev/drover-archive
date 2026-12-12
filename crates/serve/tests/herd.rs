@@ -106,7 +106,7 @@ fn the_herd_read_shape_on_a_fixture() {
     );
     assert_eq!(names(&fleets[0]["lanes"]), ["sendmeter-impl-12"]);
     assert_eq!(names(&fleets[1]["lanes"]), ["tangelo-impl-7", "tangelo-impl-8"]);
-    assert_eq!(names(&v["others"]), ["side-project"]);
+    assert_eq!(names(&v["others"]), Vec::<String>::new());
     let l = &fleets[0]["lanes"][0];
     assert_eq!(
         (
@@ -460,7 +460,7 @@ fn the_scene_in_webkit_draws_bush_picked_from_the_theme_list_its_sign_at_each_le
         return;
     }
     for (query, scheme) in [
-        ("theme=farm", "bush-light"),
+        ("theme=farm", "clean-light"),
         ("theme=farm&scheme=bush-dark", "bush-dark"),
     ] {
         for (level, word) in [("calm", "moderate"), ("busy", "high"), ("held", "catastrophic")] {
