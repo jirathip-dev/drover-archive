@@ -1438,7 +1438,7 @@ fn row(ts: u64, host: &str, s: &Seen, (lanes, procs): (usize, Option<[u64; 5]>))
 
 /// The fast step: this host's history row, a minute apart (remote hosts' rows come from `survey`); `procs`.
 pub fn sample(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event]) -> Result<()> {
-    let mut hs = host::sample(ctx, r);
+    let mut hs = host::sample_kept(ctx, r);
     host::pace(&ctx.state, None, &mut hs, ctx.now);
     let s = Seen {
         idle: hs.cpu_idle,

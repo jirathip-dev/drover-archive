@@ -193,3 +193,48 @@ fn only_host_rs_reads_cpu_idle_and_nothing_derives_it_from_load() {
         "only the retired `load_per_cpu` key, the Runner's tick source and the Load screen's history of shed's samples; host::cpu_idle is the one reader"
     );
 }
+
+#[test]
+fn drovers_own_cpu_is_the_cpu_time_each_process_used_since_the_last_read_not_its_life_average() {
+    let (mut c, f, sh) = (ctx(&tmpdir("host-own-delta"), CONFIG), Fake::default(), shed(100));
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    let p = |pid: u32, pct: u32, ms: u32, age: u32, cmd: &str| {
+        json!({"pid": pid, "ppid": 1, "depth": 0, "cpu_pct": pct, "cpu_ms": ms, "rss_mb": 10, "elapsed_s": age,
+               "command": cmd, "terminal": null, "own": false})
+    };
+    sh.lock().stats["top_cpu"] = json!([
+        p(30, 40, 2_000, 5, "/opt/drover/bin/drover forge check x abc"),
+        p(31, 5, 2_000_000, 40_000, "/opt/drover/bin/drover serve"),
+    ]);
+    let kept = c.state.with_file_name("own-cpu.json");
+    host::sample(&c, &sh.on(&f));
+    assert!(
+        !kept.exists(),
+        "a plain read (doctor, top, a screen, the demo export) keeps no process read"
+    );
+    let first = host::sample_kept(&c, &sh.on(&f));
+    assert!(kept.exists(), "the fast step's minute row keeps its read for the next");
+    assert_eq!(
+        first.own_procs.into_iter().collect::<Vec<_>>(),
+        [("forge".to_string(), 40.0), ("serve".to_string(), 5.0)],
+        "no earlier read: each process's life average"
+    );
+    c.now += 30;
+    sh.lock().stats["top_cpu"] = json!([
+        p(30, 6, 2_150, 35, "/opt/drover/bin/drover forge check x abc"),
+        p(31, 5, 2_003_000, 40_030, "/opt/drover/bin/drover serve"),
+        p(32, 30, 300, 1, "/opt/drover/bin/drover kick x 1 --why turn --now"),
+        p(33, 9, 900_000, 100_000, "/opt/drover/bin/drover housekeep"),
+    ]);
+    let next = host::sample(&c, &sh.on(&f));
+    assert_eq!(
+        next.own_procs.into_iter().collect::<Vec<_>>(),
+        [
+            ("forge".to_string(), 0.5),
+            ("housekeep".to_string(), 9.0),
+            ("kick".to_string(), 1.0),
+            ("serve".to_string(), 10.0)
+        ],
+        "forge's idle 150 ms and serve's 3 s in 30 s, a kick born since all its 300 ms over the 30 s, an old process the last read missed its life average"
+    );
+}

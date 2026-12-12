@@ -207,12 +207,18 @@ fn name(cmd: &str) -> &str {
     exe.rsplit('/').next().unwrap_or(exe)
 }
 
-/// Each process of `b`'s % of one core between reads `a` and `b`, `gap` s apart: the CPU time it gained since `a` (all of it when it started between them).
+/// Each process of `b`'s % of one core between reads `a` and `b`, `gap` s apart: the CPU time it gained since `a` (all of it when it started between them, its life's average when `a` missed it).
 pub fn shares(a: &[Proc], b: &[Proc], gap: u64) -> Vec<f64> {
+    b.iter().map(|p| share(a, p, gap)).collect()
+}
+
+fn share(a: &[Proc], p: &Proc, gap: u64) -> f64 {
     let per = num(gap.max(1).saturating_mul(10));
-    let was = |p: &Proc| a.iter().find(|q| q.pid == p.pid && p.elapsed_s >= q.elapsed_s);
-    let used = |p: &Proc| p.cpu_ms.saturating_sub(was(p).map_or(0, |q| q.cpu_ms));
-    b.iter().map(|p| num(used(p)) / per).collect()
+    match a.iter().find(|q| q.pid == p.pid && p.elapsed_s >= q.elapsed_s) {
+        Some(q) => num(p.cpu_ms.saturating_sub(q.cpu_ms)) / per,
+        None if p.elapsed_s > gap => num(p.cpu_pct),
+        None => num(p.cpu_ms) / per,
+    }
 }
 
 /// Per lane in `agents` with CPU in use: its % of the host's CPUs over two `terminal.procs` reads `cpu_sample_secs` apart and `n × busiest`, busiest first.
@@ -278,7 +284,27 @@ pub fn stats(r: &dyn Runner) -> Result<crate::shed::proto::MachineStats> {
 
 /// Host `r`'s numbers: shed's `stats`, with `cpu_idle` from `cpu_idle` and drover's control plane counted idle on this host (`pace` turns the swap-out count into a rate).
 pub fn sample(ctx: &crate::Ctx, r: &dyn Runner) -> Host {
-    let mut h = of(stats(r));
+    sampled(ctx, r, false)
+}
+
+/// `sample`, keeping this host's process read beside `ctx`'s state for the next read's own-CPU shares: the fast step's minute row only.
+pub fn sample_kept(ctx: &crate::Ctx, r: &dyn Runner) -> Host {
+    sampled(ctx, r, true)
+}
+
+fn sampled(ctx: &crate::Ctx, r: &dyn Runner, keep: bool) -> Host {
+    let file = r.machine().is_none().then(|| ctx.state.with_file_name("own-cpu.json"));
+    let read =
+        |f: &std::path::PathBuf| serde_json::from_str::<(u64, Vec<Proc>)>(&std::fs::read_to_string(f).ok()?).ok();
+    let before = file.as_ref().and_then(read).filter(|b| b.0 < ctx.now);
+    let stats = stats(r);
+    if let (true, Some(f), Ok(s)) = (keep, &file, &stats) {
+        std::fs::write(f, serde_json::to_string(&(ctx.now, &s.top_cpu)).unwrap_or_default()).ok();
+    }
+    let mut h = of(
+        stats,
+        before.as_ref().map(|(t, a)| (a.as_slice(), ctx.now.saturating_sub(*t))),
+    );
     let idle = cpu_idle(Some(ctx), r);
     h.busy_cpu = idle.zip(h.cpus).map(|(i, c)| (100.0 - i) * c);
     let plane = if r.machine().is_none() { h.plane } else { 0.0 };
@@ -349,18 +375,18 @@ fn framed(ctx: &crate::Ctx, m: &str) -> Option<f64> {
     rows.into_iter().find(|h| h.host == name)?.sample?.cpu_idle
 }
 
-/// The host's numbers from a `machine.stats` answer; `unknown` holds shed's error.
-pub fn of(stats: Result<crate::shed::proto::MachineStats>) -> Host {
+/// The host's numbers from a `machine.stats` answer, drover's own CPU as its `shares` since the `before` read `gap` s earlier (else each process's life average); `unknown` holds shed's error.
+pub fn of(stats: Result<crate::shed::proto::MachineStats>, before: Option<(&[Proc], u64)>) -> Host {
     stats.map_or_else(
         |e| Host {
             unknown: Some(format!("shed machine.stats: {e:#}")),
             ..Host::default()
         },
-        |s| numbers(&s),
+        |s| numbers(&s, before),
     )
 }
 
-fn numbers(s: &crate::shed::proto::MachineStats) -> Host {
+fn numbers(s: &crate::shed::proto::MachineStats, before: Option<(&[Proc], u64)>) -> Host {
     let n = &s.now;
     let cpus = (n.cpus > 0).then(|| num(n.cpus));
     let ours: Vec<i32> = (s.top_cpu.iter().filter(|p| installed_drover(&p.command)))
@@ -380,7 +406,7 @@ fn numbers(s: &crate::shed::proto::MachineStats) -> Host {
             plane += num(p.cpu_pct);
         }
         if Some(p.pid) != me {
-            *own_procs.entry(verb.into()).or_default() += num(p.cpu_pct);
+            *own_procs.entry(verb.into()).or_default() += before.map_or(num(p.cpu_pct), |(a, gap)| share(a, p, gap));
         }
     }
     let own_cpu = cpus.map(|c| own_procs.values().sum::<f64>() / c);
