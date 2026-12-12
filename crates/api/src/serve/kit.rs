@@ -76,6 +76,9 @@ pub(super) fn label(text: impl Into<Shown>, t: Tone) -> Label {
     Label {
         text: text.into(),
         tone: Some(t),
+        glyph: None,
+        mono: None,
+        popover: None,
     }
 }
 

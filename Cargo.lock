@@ -155,9 +155,8 @@ dependencies = [
 
 [[package]]
 name = "blocks"
-version = "3.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5c47266e420923d2b62e3243099002a6220a21ca2e293aa4105ec2dfeb3c087"
+version = "3.2.0"
+source = "git+https://gitlab.com/guyjrt/blocks?rev=77f160d6ed9a3377e3aafdb9529df49992af074f#77f160d6ed9a3377e3aafdb9529df49992af074f"
 dependencies = [
  "serde",
  "serde_json",
@@ -165,9 +164,8 @@ dependencies = [
 
 [[package]]
 name = "blocks-cli"
-version = "3.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a6c479040af84753fb1d6c45b816b32b84d3a640ad739acd69390b284706501"
+version = "3.2.0"
+source = "git+https://gitlab.com/guyjrt/blocks?rev=77f160d6ed9a3377e3aafdb9529df49992af074f#77f160d6ed9a3377e3aafdb9529df49992af074f"
 dependencies = [
  "blocks",
  "serde",

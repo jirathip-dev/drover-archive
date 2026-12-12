@@ -1,3 +1,5 @@
+use crate::json::Json;
+
 pub(crate) const JSON: &str = "application/json; charset=utf-8";
 pub(crate) const HTML: &str = "text/html; charset=utf-8";
 pub(crate) const SW: &str = include_str!("../assets/sw.js");
@@ -8,11 +10,9 @@ macro_rules! scheme {
         ($n, include_str!(concat!("../assets/schemes/", $n, ".json")))
     };
 }
-const SCHEMES: [(&str, &str); 16] = [
+const SCHEMES: [(&str, &str); 14] = [
     scheme!("bush-dark"),
     scheme!("bush-light"),
-    scheme!("clean-dark"),
-    scheme!("clean-light"),
     scheme!("dracula"),
     scheme!("farm"),
     scheme!("farm-light"),
@@ -28,15 +28,20 @@ const SCHEMES: [(&str, &str); 16] = [
 ];
 
 pub(crate) fn schemes() -> impl Iterator<Item = (String, Vec<u8>)> {
-    SCHEMES.iter().map(|(n, j)| ((*n).to_string(), j.as_bytes().to_vec()))
+    let c = clean();
+    let pinned = ["light", "dark"].map(|m| (format!("clean-{m}"), serde_json::to_vec(c.at(m)).unwrap_or_default()));
+    SCHEMES
+        .iter()
+        .map(|(n, j)| ((*n).to_string(), j.as_bytes().to_vec()))
+        .chain(pinned)
 }
 
 pub(crate) fn clean() -> serde_json::Value {
-    let read = |j: &str| serde_json::from_str::<serde_json::Value>(j).unwrap_or_default();
+    let p = serde_json::from_str::<serde_json::Value>(include_str!("../assets/theme/clean.json")).unwrap_or_default();
     serde_json::json!({
-        "light": read(include_str!("../assets/schemes/clean-light.json")),
-        "dark": read(include_str!("../assets/schemes/clean-dark.json")),
-        "style": read(include_str!("../assets/desk/style.json")),
+        "light": p.at("schemes").at("light"),
+        "dark": p.at("schemes").at("dark"),
+        "style": p.at("style"),
     })
 }
 

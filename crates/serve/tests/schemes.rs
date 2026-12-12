@@ -4,9 +4,11 @@ use drover_serve::Server;
 use serde_json::{json, Value};
 
 const ADDR: &str = "127.0.0.1:7777";
-const BUILT: [&str; 14] = [
+const BUILT: [&str; 16] = [
     "bush-dark",
     "bush-light",
+    "clean-dark",
+    "clean-light",
     "dracula",
     "farm",
     "farm-light",
@@ -37,6 +39,10 @@ fn served(theme: Option<&str>, own: &[(&str, &str)]) -> (String, Value) {
         p,
         serde_json::from_str(&api(&s, ADDR, "", 1_000_000, "health")).unwrap(),
     )
+}
+
+fn clean() -> Value {
+    json!({"light": "clean-light", "dark": "clean-dark"})
 }
 
 fn page(theme: Option<&str>, own: &[(&str, &str)]) -> String {
@@ -168,13 +174,14 @@ fn parity_11_a_user_scheme_is_served_and_overrides_a_built_in() {
         "{names:?}: a.b and notes.txt are not schemes"
     );
     let first = json!(&p[p.find("<style id=sch>").unwrap() + 14..p.find("</style>").unwrap()]);
-    let Some(got) = node(s, &format!("[choose('bad', 'farm', true), css(SD.s.farm) === {first}]")) else {
+    let pair = "css(SD.s['clean-light']) + '@media(prefers-color-scheme:dark){' + css(SD.s['clean-dark']) + '}'";
+    let Some(got) = node(s, &format!("[choose('bad', 'farm', true), {pair} === {first}]")) else {
         return;
     };
     assert_eq!(
         got,
         json!(["farm", true]),
-        "the page writes farm's block as serve's first paint does"
+        "the page writes Clean's light and dark blocks as serve's first paint does"
     );
 }
 
@@ -183,20 +190,20 @@ fn each_theme_names_its_default_and_the_first_paint_is_the_board_themes() {
     let p = page(None, &[]);
     assert_eq!(
         sd(&p)["t"],
-        json!({"farm": "farm", "kitchen": "kitchen", "garden": {"light": "garden-light", "dark": "garden-dark"},
-            "bush": {"light": "bush-light", "dark": "bush-dark"}, "terminal": "github-dark"})
+        json!({"farm": clean(), "kitchen": clean(), "garden": clean(), "bush": clean(), "terminal": clean()})
     );
-    assert!(p.contains("<style id=sch>:root{--a:#f29b4b;"), "farm's block first");
+    let clean_first = format!(
+        "<style id=sch>:root{{--a:{};",
+        built("clean-light")["tokens"]["--a"].as_str().unwrap()
+    );
+    assert!(p.contains(&clean_first), "Clean's light block first");
     assert!(
         p.contains("<button id=sysb type=button") && !p.contains("id=look"),
         "#440: one [⚙], theme and colours in its Appearance"
     );
     assert!(p.contains("try{sb=localStorage.sb}catch(e){}if(sb)document.getElementById('sch').textContent=sb"));
     let p = page(Some("terminal"), &[]);
-    assert!(
-        p.contains("<style id=sch>:root{--a:#d29922;--bg:#0d1117;"),
-        "terminal: github-dark"
-    );
+    assert!(p.contains(&clean_first), "terminal: Clean too");
     let d = tmpdir("scheme-space");
     let c = ctx(&d, &format!("{CONFIG}\n[serve]\ntheme = \"space\"\n"));
     std::fs::create_dir_all(c.config.with_file_name("themes/space")).unwrap();
@@ -204,7 +211,7 @@ fn each_theme_names_its_default_and_the_first_paint_is_the_board_themes() {
     let r = Fake::default();
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let p = String::from_utf8(s.respond(&format!("GET /play HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"), 1_000_000)).unwrap();
-    assert_eq!(sd(&p)["t"]["space"], json!("github-dark"));
+    assert_eq!(sd(&p)["t"]["space"], clean());
     let all = json!({"farm": built("farm"), "nord": built("nord"), "github-dark": built("github-dark")});
     let js = "[choose(null, 'farm'), choose('nord', 'farm'), choose('gone', 'nord'), choose(null, 'gone'), choose('toString', null)]";
     let Some(got) = node(&all, js) else { return };
@@ -245,16 +252,16 @@ fn github_dark_is_todays_board() {
 fn a_light_dark_scheme_follows_the_phone_and_a_pick_still_wins() {
     let p = page(Some("garden"), &[]);
     let (s, d) = (&sd(&p)["s"], &sd(&p)["t"]["garden"]);
-    assert_eq!(*d, json!({"light": "garden-light", "dark": "garden-dark"}));
+    assert_eq!(*d, clean());
     let tok = |n: &str| built(n)["tokens"]["--bg"].as_str().unwrap().to_string();
     let first = &p[p.find("<style id=sch>").unwrap()..p.find("</style>").unwrap()];
     let (light, dark) = (
-        first.find(&format!("--bg:{};", tok("garden-light"))),
+        first.find(&format!("--bg:{};", tok("clean-light"))),
         first.find("@media(prefers-color-scheme:dark){:root{"),
     );
     assert!(light.is_some() && dark.is_some() && light < dark, "{first}");
     assert!(
-        first[dark.unwrap()..].contains(&format!("--bg:{};", tok("garden-dark"))),
+        first[dark.unwrap()..].contains(&format!("--bg:{};", tok("clean-dark"))),
         "{first}"
     );
     let Some(got) = node(
@@ -268,13 +275,6 @@ fn a_light_dark_scheme_follows_the_phone_and_a_pick_still_wins() {
     };
     assert_eq!(
         got,
-        json!([
-            "garden-light",
-            "garden-dark",
-            "nord",
-            "kitchen",
-            "kitchen",
-            "github-dark"
-        ])
+        json!(["clean-light", "clean-dark", "nord", "kitchen", "kitchen", "github-dark"])
     );
 }

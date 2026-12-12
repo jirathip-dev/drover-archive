@@ -850,6 +850,7 @@ fn composer_chips(chips: &[Chip]) -> Vec<k::ComposerChip> {
             name: c.name.clone(),
             cur: c.cur.clone(),
             all: c.all.clone(),
+            icon: None,
         })
         .collect()
 }
@@ -953,6 +954,7 @@ fn msg_card(now: u64, id: &str, m: &Msg, paired: bool, h: Option<&Handoff>) -> k
             src: src(f),
             alt: Some(f.name.clone()),
             caption: None,
+            badge: None,
         })
         .collect();
     let rows: Vec<k::Block> = docs

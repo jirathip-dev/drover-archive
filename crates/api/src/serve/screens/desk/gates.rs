@@ -375,6 +375,7 @@ pub(super) fn run_sheet(v: &GateRunView) -> k::Block {
                     src: (*f).clone(),
                     alt: Some(name(f)),
                     caption: Some(name(f)),
+                    badge: None,
                 })
                 .collect();
             blocks.push(k::Images::new(items).id(format!("step-{i}-shots")).block());

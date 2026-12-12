@@ -194,7 +194,13 @@ fn desk_and_the_phone_page_wear_blocks_clean_look_light_and_dark() {
     let c = ctx(&d, CONFIG);
     let r = Fake::default();
     let s = Server::new(&c, &r, Some(ADDR.into()));
-    let style: blocks::theme::Style = serde_json::from_str(include_str!("../../../assets/desk/style.json")).unwrap();
+    let pin: Value = serde_json::from_str(include_str!("../../../.blocks/guard.json")).unwrap();
+    assert_eq!(
+        (&pin["theme"]["brand"], &pin["theme"]["variant"]),
+        (&json!("clean"), &json!("neutral-pill"))
+    );
+    let pinned: Value = serde_json::from_str(include_str!("../../../assets/theme/clean.json")).unwrap();
+    let style: blocks::theme::Style = serde_json::from_value(pinned["style"].clone()).unwrap();
     let name = blocks::theme::SchemeName::new("clean").unwrap();
     blocks::theme::LookCode::new(style, Some(name)).unwrap();
     let desk = text(&s, "/desk");
@@ -208,8 +214,12 @@ fn desk_and_the_phone_page_wear_blocks_clean_look_light_and_dark() {
             "clean {mode} passes the gate"
         );
     }
-    assert_eq!(looks["clean"]["style"]["type"], "inter");
-    assert_eq!(looks["clean"]["style"]["page"], "plain");
+    assert_eq!(looks["clean"]["style"], pinned["style"]);
+    assert_eq!(looks["clean"]["style"]["buttons"], "pill");
+    assert_eq!(looks["clean"]["style"]["surface"], "glass");
+    for mode in ["light", "dark"] {
+        assert_eq!(looks["clean"][mode], pinned["schemes"][mode], "{mode}");
+    }
     let play = text(&s, "/play");
     let sd: Value = serde_json::from_str(between(&play, "let SD=", ",PL=")).unwrap();
     for (theme, def) in sd["t"].as_object().unwrap() {
@@ -220,7 +230,7 @@ fn desk_and_the_phone_page_wear_blocks_clean_look_light_and_dark() {
     let first = between(&play, "<style id=sch>", "</style>");
     let (light, dark) = first.split_once("@media(prefers-color-scheme:dark)").unwrap();
     assert!(
-        light.contains("--bg:#ffffff;") && dark.contains("--bg:#161618;"),
+        light.contains("--bg:#f6f6f6;") && dark.contains("--bg:#161616;"),
         "the phone page paints clean first: {first}"
     );
 }

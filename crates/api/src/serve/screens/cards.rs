@@ -127,6 +127,7 @@ fn ask_card(now: u64, mins: u64, a: &NeedAsk) -> k::Card {
                 .unwrap_or_else(|| format!("/design/{}/{n}/{i}/{}", q.fleet, q.id)),
             alt: Some(p.clone()),
             caption: None,
+            badge: None,
         });
         blocks.push(
             k::Images::new(items.collect::<Vec<_>>())
@@ -243,6 +244,7 @@ fn needs_card(i: &NeedIssue, ev: &crate::events::Log) -> k::Block {
             src: format!("/shot/{f}/{n}/{k}{at}"),
             alt: Some(a.clone()),
             caption: None,
+            badge: None,
         })
         .collect();
     if !items.is_empty() {
