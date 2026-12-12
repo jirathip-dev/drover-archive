@@ -134,6 +134,7 @@ pub fn propose(
         &cur,
         Ok(&text),
         (ro.flatten().copied(), target),
+        None,
     )?;
     Ok(writeln!(out, "{id}")?)
 }
@@ -145,10 +146,14 @@ fn post(
     cur: &str,
     new: std::result::Result<&str, &str>,
     (rollout, target): (Option<&Event>, Target),
+    via: Option<&str>,
 ) -> Result<String> {
     let events = working(&ctx.state)?;
     let id = format!("c{}", events.iter().filter(|e| e.kind == "config-propose").count() + 1);
     let mut d = json!({"id": id, "base": sha256(cur.as_bytes())});
+    if let Some(v) = via {
+        d.put("via", json!(v));
+    }
     if let Some(t) = thread {
         d.put("thread", json!(t));
     }
@@ -442,6 +447,7 @@ pub fn open_rollout(ctx: &Ctx, cfg: &Config, (fleet, n): (&str, u64), body: &str
         &cur,
         new.as_deref().map_err(String::as_str),
         (Some(&open), Target::Fleet),
+        None,
     )?;
     Ok(())
 }
@@ -616,6 +622,8 @@ pub struct ConfigChange {
     pub add: Option<NewFleet>,
     pub remove: Option<String>,
     pub confirm: bool,
+    /// Dotted keys to delete, back to their built-in default.
+    pub unset: Vec<String>,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields = nullable))]
@@ -726,6 +734,10 @@ fn changed(cfg: &Config, cur: &str, c: &ConfigChange) -> Result<String> {
             None => config::set_in(&format!("[_]\n{text}"), "[_]", &s.path, &lit)?[4..].into(),
         };
     }
+    for path in &c.unset {
+        let (t, k) = path.rsplit_once('.').unwrap_or(("_", path));
+        text = unset_in(&text, &format!("[{t}]"), k)?;
+    }
     if let Some(f) = &c.remove {
         cfg.fleet(f)?;
         let mut keep = true;
@@ -788,6 +800,55 @@ pub fn check(ctx: &Ctx, cfg: &Config, c: &ConfigChange) -> Result<ConfigCheck> {
     })
 }
 
+/// The repo whose desk a change goes to: the one fleet all its keys are under, else `all`.
+pub fn repo_of(c: &ConfigChange) -> String {
+    let paths = c
+        .set
+        .iter()
+        .map(|s| s.path.as_str())
+        .chain(c.unset.iter().map(String::as_str));
+    let fleets: std::collections::BTreeSet<&str> = paths
+        .map(|p| {
+            p.strip_prefix("fleet.")
+                .and_then(|r| r.split('.').next())
+                .unwrap_or("all")
+        })
+        .collect();
+    match fleets.into_iter().collect::<Vec<_>>()[..] {
+        [one] => one.into(),
+        _ => "all".into(),
+    }
+}
+
+/// Settings' Save: `c` over the fleet.toml that hashed `c.hash`, filed as a proposal in `repo`'s desk thread.
+pub fn file(ctx: &Ctx, cfg: &Config, c: &ConfigChange, repo: &str, via: &str) -> Result<String> {
+    let cur = std::fs::read_to_string(&ctx.config)?;
+    if sha256(cur.as_bytes()) != c.hash {
+        return refused(
+            "CONFIG_MOVED",
+            "fleet.toml changed since this form was loaded; reload it and redo the edit",
+        );
+    }
+    let text = changed(cfg, &cur, c)?;
+    if let Err(e) = Config::parse(&text) {
+        return refused("BAD_VALUE", format!("{e:#}"));
+    }
+    if diff(&cur, &text).is_empty() {
+        return refused("BAD_VALUE", "the proposal changes nothing");
+    }
+    let thread = crate::thread::route::resolve(ctx, cfg, repo, None)?;
+    let id = post(
+        ctx,
+        cfg,
+        (repo, thread.as_deref()),
+        &cur,
+        Ok(&text),
+        (None, Target::Fleet),
+        Some(via),
+    )?;
+    Ok(thread.map_or_else(|| format!("{id} filed"), |t| format!("{id} filed in {t}")))
+}
+
 /// The owner's manual edit: refused `STALE` if fleet.toml moved since `c.hash`, logged `config-edit` `by`.
 pub fn edit(ctx: &Ctx, cfg: &Config, r: &dyn Runner, c: &ConfigChange, by: &str) -> Result<String> {
     let cur = std::fs::read_to_string(&ctx.config)?;
@@ -826,4 +887,28 @@ pub fn edit(ctx: &Ctx, cfg: &Config, r: &dyn Runner, c: &ConfigChange, by: &str)
         "fleet.toml edited by {by}, backup kept, doctor {}",
         if ok { "✓" } else { "✗ (run drover doctor)" }
     ))
+}
+
+fn unset_in(text: &str, header: &str, key: &str) -> Result<String> {
+    let mut on = false;
+    let mut hit = false;
+    let kept = text.split_inclusive('\n').filter(|l| {
+        let t = l.trim_start();
+        if t.starts_with('[') {
+            on = t
+                .split('#')
+                .next()
+                .unwrap_or_default()
+                .split_whitespace()
+                .collect::<String>()
+                == header;
+            return true;
+        }
+        let gone = on && t.strip_prefix(key).is_some_and(|r| r.trim_start().starts_with('='));
+        hit |= gone;
+        !gone
+    });
+    let out: String = kept.collect();
+    anyhow::ensure!(hit, "no {key} in {header}: nothing to reset");
+    Ok(out)
 }

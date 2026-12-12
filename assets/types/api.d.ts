@@ -741,7 +741,11 @@ export type ConfigField = { path: string, kind: string, value: JsonValue, allowe
 /**
  * `config-check` and `config-edit`'s body: raw TOML, field edits, a fleet added or removed, at `hash`.
  */
-export type ConfigChange = { hash: string, text?: string | null, set: Array<ConfigSet>, add?: NewFleet | null, remove?: string | null, confirm: boolean, };
+export type ConfigChange = { hash: string, text?: string | null, set: Array<ConfigSet>, add?: NewFleet | null, remove?: string | null, confirm: boolean, 
+/**
+ * Dotted keys to delete, back to their built-in default.
+ */
+unset: Array<string>, };
 
 export type ConfigSet = { path: string, value: JsonValue, };
 

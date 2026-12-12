@@ -15,6 +15,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 mod edge;
+pub(super) mod writes;
 
 const LANE_OPS: &[&str] = &["menu", "act", "setup", "chat-about", "chat", "close"];
 
@@ -24,6 +25,7 @@ const V1_PAIRED: &[&str] = &[
     "lifeboat",
     "config-check",
     "config-edit",
+    "config-propose",
     "timings",
     "handoff-move",
     "card-send",
@@ -103,7 +105,6 @@ impl Server<'_> {
     ) -> Res {
         let f = form(query);
         let (paired, lane) = (auth.is_ok(), p.strip_prefix("/api/v1/lane/"));
-        let paired_op = |op: &str| PAIRED_OPS.contains(&op) || LANE_OPS.contains(&op) || V1_PAIRED.contains(&op);
         match (method, p.strip_prefix("/api/v1/")) {
             ("POST", _) if self.addr.is_none() => reply("405 Method Not Allowed", "READ_ONLY", "GET only"),
             (_, Some(x)) if edge::ROUTES.contains(&(method, x)) => self.edge(ctx, head, (method, x), body, auth),
@@ -243,14 +244,14 @@ impl Server<'_> {
                 let status = if code == "ERROR" { "400 Bad Request" } else { status };
                 reply(status, code, refusal.map_or(msg.as_str(), |r| r.1))
             }
-            ("POST", Some(op @ ("config-check" | "config-edit"))) => {
+            ("POST", Some(op @ ("config-check" | "config-edit" | "config-propose"))) => {
                 let c =
                     serde_json::from_str::<crate::propose::ConfigChange>(body).context("the body is no config change");
                 match c.and_then(|c| Ok((c, Config::kept(ctx)?))) {
                     Ok((c, cfg)) if op == "config-check" => {
                         crate::propose::check(ctx, &cfg, &c).map_or_else(|e| done(Err(e)), |v| out("200 OK", &v))
                     }
-                    r => done(r.and_then(|(c, cfg)| crate::propose::edit(ctx, &cfg, &self.r, &c, "owner"))),
+                    r => done(r.and_then(|(c, cfg)| change(ctx, &cfg, &self.r, &c, op))),
                 }
             }
             ("POST", Some("timings")) => self.timings(ctx.now, body),
@@ -913,6 +914,25 @@ fn fields(body: &str) -> BTreeMap<String, String> {
         |_| form(body.trim()),
         |m| m.into_iter().map(|(k, v)| (k, flat(v))).collect(),
     )
+}
+
+fn paired_op(op: &str) -> bool {
+    [PAIRED_OPS, LANE_OPS, V1_PAIRED, &writes::NAMES]
+        .iter()
+        .any(|l| l.contains(&op))
+}
+
+fn change(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn crate::runner::Runner,
+    c: &crate::propose::ConfigChange,
+    op: &str,
+) -> Result<String> {
+    if op == "config-edit" {
+        return crate::propose::edit(ctx, cfg, r, c, "owner");
+    }
+    crate::propose::file(ctx, cfg, c, &crate::propose::repo_of(c), "web")
 }
 
 fn done(r: Result<String>) -> Res {

@@ -113,6 +113,19 @@ drover only through the CLI or the MCP door. The page's own Host check and a pai
 - #2751: an issue's tags: `epic #P` for an epic's child, `wave of #a #b` for a wave (`triage bundle`) and
   `in wave #W` for an issue bundled into one, two separate tags. The Queue rows (board, phone, terminal) and /desk's
   rows show them first in the subtitle; the issue sheet lists each as a link (a wave's: one per source);
+- #2757: /desk writes. `GET /screens/desk/new` (Backlog's `+ New issue`) is the New issue form: fleet, title, a
+  Markdown `editor` with its preview, labels as chips and `Queue it` with `queue add`'s marks; each field is kept per
+  device as a draft (`issue-draft`, in `desk-drafts.json` beside the log) until [File] runs `issue-new`. The issue
+  page (`/screens/issues/<fleet>/<n>`) adds an edit section (title, body, labels, [Save] `issue-edit`, [Discard]),
+  a warn card while its PR is open (a spec change is an amendment: it opens the thread), its queue place with Move to
+  top, Move after… and Remove, the `queue set` marks form, its blockers with [Unblock] and a `Block on` field, and its
+  epic with [Remove] and an Add picker. Each write is `/api/v1`'s of the same name; a refusal is 409 with its line.
+  `GET /screens/desk/settings` (the sidebar's Settings) is fleet.toml as one form per table, grouped by section
+  (`[limits]` with every key and its default, `[chat]`, `[orchestrator.*]`, `[hosts.*]`, `[[notify]]`, `[job.*]`,
+  then each `[fleet.<n>]` with its roles, jobs, mirrors and notify); a `secret:` value shows as that reference only.
+  [Check] (`config-check`) draws the diff and errors and writes nothing; [Reset to default] checks the key removed;
+  [Save as proposal] (`config-propose`) files the checked change as a proposal; `CONFIG_MOVED` draws a card with
+  [Reload];
 - #1091: `GET /screens/hosts`, the page's Hosts sheet (a [⚙] row, not cooee's): one row per host, main first, then
   A→Z, with its kind, on/off and live lane count; a remote host's [Off]/[On] runs `host` (`host-off`/`host-on`) and
   the main host's [Reap N], shown while leftovers exist, runs `reap`, each confirmed; #1378: a fleet disk section shows

@@ -1,0 +1,196 @@
+{
+  "back": "#queue",
+  "blocks": [
+    {
+      "blocks": [
+        {
+          "id": "age-list",
+          "rows": [
+            {
+              "id": "age-row",
+              "subtitle": {
+                "text": "as of: not yet known",
+                "tone": "warn"
+              },
+              "title": "Snapshot",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "snapshot",
+      "id": "age",
+      "type": "section"
+    },
+    {
+      "action": "issue-draft",
+      "fields": [
+        {
+          "label": "Fleet",
+          "name": "fleet",
+          "options": [
+            "acme-api",
+            "acme-ios",
+            "acme-web",
+            "docs"
+          ],
+          "type": "picker",
+          "value": "acme-api"
+        },
+        {
+          "label": "Title",
+          "name": "title",
+          "type": "text",
+          "value": ""
+        }
+      ],
+      "id": "head",
+      "type": "config"
+    },
+    {
+      "blocks": [
+        {
+          "action": "issue-draft",
+          "id": "body-edit",
+          "name": "body",
+          "text": "",
+          "type": "editor"
+        }
+      ],
+      "header": "body · Markdown",
+      "id": "body",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "action": "issue-draft",
+          "id": "labels-pick",
+          "multi": true,
+          "name": "labels",
+          "options": [],
+          "selected": [],
+          "type": "choice"
+        }
+      ],
+      "header": "labels",
+      "id": "labels",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "action": "issue-draft",
+          "fields": [
+            {
+              "as": "check",
+              "doc": "else it is filed and stays out of the queue",
+              "label": "Queue it",
+              "name": "queue",
+              "type": "toggle",
+              "value": true
+            },
+            {
+              "as": "segmented",
+              "label": "Place",
+              "name": "place",
+              "options": [
+                "Top",
+                "End",
+                "After #N"
+              ],
+              "type": "picker",
+              "value": "End"
+            },
+            {
+              "keyboard": "number",
+              "label": "After",
+              "name": "after",
+              "placeholder": "#N",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "as": "check",
+              "doc": "--design: a design lane, impl once you approve it",
+              "label": "Design first",
+              "name": "design",
+              "type": "toggle",
+              "value": false
+            },
+            {
+              "as": "check",
+              "doc": "--architect: an ADR before any design",
+              "label": "Architect first",
+              "name": "architect",
+              "type": "toggle",
+              "value": false
+            },
+            {
+              "as": "check",
+              "doc": "--repro: a bug fix whose first commit is a failing test",
+              "label": "Repro",
+              "name": "repro",
+              "type": "toggle",
+              "value": false
+            },
+            {
+              "as": "segmented",
+              "label": "Playbook",
+              "name": "playbook",
+              "options": [
+                "none",
+                "perf",
+                "refactor"
+              ],
+              "type": "picker",
+              "value": "none"
+            },
+            {
+              "label": "Serial group",
+              "name": "serial",
+              "options": [
+                "none"
+              ],
+              "type": "picker",
+              "value": "none"
+            },
+            {
+              "label": "Needs",
+              "name": "needs",
+              "placeholder": "host tags, e.g. docker,gpu",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "label": "Epic",
+              "name": "epic",
+              "options": [
+                "none"
+              ],
+              "type": "picker",
+              "value": "none"
+            }
+          ],
+          "id": "new",
+          "submit": {
+            "action": "issue-new",
+            "label": "File and queue",
+            "values": {
+              "fleet": "acme-api"
+            }
+          },
+          "type": "config"
+        }
+      ],
+      "footer": "Files the issue as drover issue new, then queues it as drover queue add with these marks.",
+      "header": "queue",
+      "id": "queue",
+      "type": "section"
+    }
+  ],
+  "id": "new-issue",
+  "title": "New issue",
+  "type": "screen"
+}

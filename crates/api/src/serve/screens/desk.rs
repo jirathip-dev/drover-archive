@@ -11,14 +11,40 @@ mod backlog;
 mod commands;
 mod gates;
 mod issues;
+mod settings;
+mod ui;
+mod write;
 pub(in crate::serve) use activity::{opens, page as events_page, step};
 pub(in crate::serve) use gates::{kept_file, read as gates, run as gate_run, run_path as gate_path};
 pub(in crate::serve) use issues::{read as issues, tag_acts};
+pub(in crate::serve) use write::issue_parts;
 
 pub(super) const AREA: Area = Area {
     screen,
     action,
-    owner: &["queue-order", "queue-to", "gate-rerun", "run-rerun", "fold"],
+    owner: &[
+        "queue-order",
+        "queue-to",
+        "gate-rerun",
+        "run-rerun",
+        "fold",
+        "issue-draft",
+        "issue-discard",
+        "issue-new",
+        "issue-edit",
+        "queue-add",
+        "queue-rm",
+        "queue-mv",
+        "queue-set",
+        "queue-block",
+        "queue-unblock",
+        "epic-add",
+        "epic-rm",
+        "config-check",
+        "config-propose",
+        "config-unset",
+        "settings-reload",
+    ],
 };
 
 const TODAY: [(&str, &str, &str); 7] = [
@@ -30,7 +56,12 @@ const TODAY: [(&str, &str, &str); 7] = [
     ("Gates", "#gates", "gates"),
     ("Scene", "#scene", ""),
 ];
-const MENU: [(&str, &str); 3] = [("Fleets", "#fleets"), ("Load", "#hosts"), ("Notifications", "#notify")];
+const MENU: [(&str, &str); 4] = [
+    ("Settings", "#settings"),
+    ("Fleets", "#fleets"),
+    ("Load", "#hosts"),
+    ("Notifications", "#notify"),
+];
 const PICKS: &str = "desk-picks.json";
 
 type Picks = BTreeMap<String, BTreeMap<String, String>>;
@@ -48,6 +79,13 @@ fn keep(ctx: &Ctx, dev: &str, key: &str, v: &str) -> Result<()> {
 }
 
 pub(in crate::serve) fn fill(ctx: &Ctx, dev: Option<&str>, path: &str, mut q: Q) -> Q {
+    if [write::NEW, "/screens/issues/", settings::PATH]
+        .iter()
+        .any(|p| path.starts_with(p))
+    {
+        q.remove("by");
+        q.extend(dev.map(|d| ("by".to_string(), d.to_string())));
+    }
     let (Some(dev), true) = (
         dev,
         path.starts_with(backlog::PATH) || path.starts_with(backlog::PROJECTS) || path.starts_with("/screens/lanes/"),
@@ -79,6 +117,8 @@ fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
     };
     let b = match r.path {
         "/screens/desk/side" => side(s, ctx),
+        write::NEW => write::new_screen(ctx, &cfg, r.q.get("by").map(String::as_str))?,
+        settings::PATH => settings::screen(s, ctx, r.q),
         commands::PATH => commands::draw(ctx, &cfg, r.q),
         "/screens/desk/issues" => issues::draw(&issues(ctx, r.q), &cfg),
         "/screens/desk/activity" => activity::draw(&activity::page(ctx, &activity::screen_q(r.q)), &cfg, r.q),
@@ -129,6 +169,9 @@ pub(super) fn fleet_of(screen: &str) -> Option<String> {
 }
 
 fn action(s: &Server<'_>, c: &Call<'_>) -> Option<Result<Answer>> {
+    if let Some(a) = write::action(s, c).or_else(|| settings::action(s, c)) {
+        return Some(a);
+    }
     let (ctx, fleet) = (c.ctx, c.fleet());
     Some(match c.name {
         "queue-order" => backlog::order(c).map(Answer::said),

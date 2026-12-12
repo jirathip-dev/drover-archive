@@ -25,6 +25,10 @@
     {
       "footer": [
         {
+          "href": "#settings",
+          "label": "Settings"
+        },
+        {
           "href": "#fleets",
           "label": "Fleets"
         },

@@ -63,7 +63,8 @@ fn ended(j: &Job) -> bool {
 
 pub(super) fn ready(ctx: &Ctx, f: &BTreeMap<String, String>) -> Result<()> {
     let g = |k: &str| f.get(k).map_or("", String::as_str);
-    if !["card", "card-send", "config", "handoff-move"].contains(&g("op")) && g("mtime") != mtime(ctx) {
+    let exempt = ["card", "card-send", "config", "handoff-move"].contains(&g("op"));
+    if !exempt && !super::v1::writes::NAMES.contains(&g("op")) && g("mtime") != mtime(ctx) {
         return refused(
             "STALE",
             "fleet.toml changed since the page was rendered; reload and retry",
@@ -154,6 +155,7 @@ impl Server<'_> {
                 let run = g("run").parse().map_err(|_| anyhow::anyhow!("no run"))?;
                 crate::pipelines::cmd::rerun(ctx, g("fleet"), run, "web")
             }
+            op if super::v1::writes::NAMES.contains(&op) => super::v1::writes::run(self, ctx, f, "web"),
             _ => self.write(ctx, f),
         }
     }

@@ -164,6 +164,18 @@
           },
           "id": "view-11",
           "tap": {
+            "url": "#settings"
+          },
+          "title": "Settings",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "view",
+            "tone": "info"
+          },
+          "id": "view-12",
+          "tap": {
             "url": "#fleets"
           },
           "title": "Fleets",
@@ -174,7 +186,7 @@
             "text": "view",
             "tone": "info"
           },
-          "id": "view-12",
+          "id": "view-13",
           "tap": {
             "url": "#hosts"
           },
@@ -186,7 +198,7 @@
             "text": "view",
             "tone": "info"
           },
-          "id": "view-13",
+          "id": "view-14",
           "tap": {
             "url": "#notify"
           },

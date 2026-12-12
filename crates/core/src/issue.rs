@@ -86,13 +86,7 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
             body_file,
             label,
         } => {
-            let body = read(&body_file)?;
-            let title = one_line(&title, "--title")?;
-            let url = crate::hygiene::file(ctx, r, cfg, &fleet, (&title, &body))?;
-            let n = num(&url)?;
-            if !label.is_empty() {
-                cfg.fleet(&fleet)?.tracker(ctx, r).label(n, &label.join(","))?;
-            }
+            let (n, url) = new(ctx, cfg, r, &fleet, (&title, &read(&body_file)?), &label)?;
             writeln!(out, "{fleet}#{n} {}", url.trim())?;
         }
         Verb::Show { fleet, issue, json } => show(ctx, cfg, r, out, (&fleet, issue), json)?,
@@ -109,7 +103,7 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
             r,
             out,
             (&fleet, issue),
-            (title, body_file),
+            (title, body_file.as_deref().map(read).transpose()?),
             (&add_label, &remove_label),
         )?,
         Verb::Close {
@@ -147,17 +141,36 @@ fn reopen(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &
     Ok(writeln!(out, "{fleet}#{issue}: reopened")?)
 }
 
-fn edit(
+/// `drover issue new`: file `title` and `body` with `labels`; the new number and its url.
+pub fn new(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    fleet: &str,
+    (title, body): (&str, &str),
+    labels: &[String],
+) -> Result<(u64, String)> {
+    let title = one_line(title, "--title")?;
+    let url = crate::hygiene::file(ctx, r, cfg, fleet, (&title, body))?;
+    let n = num(&url)?;
+    if !labels.is_empty() {
+        cfg.fleet(fleet)?.tracker(ctx, r).label(n, &labels.join(","))?;
+    }
+    Ok((n, url))
+}
+
+/// `drover issue edit`: a new title or body, labels added and removed.
+pub fn edit(
     ctx: &Ctx,
     cfg: &Config,
     r: &dyn Runner,
     out: &mut dyn Write,
     (fleet, issue): (&str, u64),
-    (title, body_file): (Option<String>, Option<std::path::PathBuf>),
+    (title, body): (Option<String>, Option<String>),
     (add_label, remove_label): (&[String], &[String]),
 ) -> Result<()> {
     let t = cfg.fleet(fleet)?.tracker(ctx, r);
-    if title.is_none() && body_file.is_none() && add_label.is_empty() && remove_label.is_empty() {
+    if title.is_none() && body.is_none() && add_label.is_empty() && remove_label.is_empty() {
         return refused(
             "BAD_VALUE",
             "nothing to change: give --title, --body-file or a label flag",
@@ -169,8 +182,8 @@ fn edit(
         t.retitle(issue, &title)?;
         crate::gh::retitled(ctx, fleet, issue, &title)?;
     }
-    if let Some(p) = body_file {
-        crate::hygiene::amend(ctx, r, cfg, fleet, issue, &read(&p)?)?;
+    if let Some(b) = body {
+        crate::hygiene::amend(ctx, r, cfg, fleet, issue, &b)?;
     }
     if !add_label.is_empty() {
         t.label(issue, &add_label.join(","))?;

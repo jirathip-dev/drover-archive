@@ -1,0 +1,2232 @@
+{
+  "blocks": [
+    {
+      "blocks": [
+        {
+          "id": "age-list",
+          "rows": [
+            {
+              "id": "age-row",
+              "subtitle": {
+                "text": "as of: not yet known",
+                "tone": "warn"
+              },
+              "title": "Snapshot",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "snapshot",
+      "id": "age",
+      "type": "section"
+    },
+    {
+      "id": "how",
+      "markdown": "fleet.toml as one form per section. **Save** files a proposal in the repo's desk thread; fleet.toml changes only on its [apply]. Loaded at `5d13f3741e9b`.",
+      "style": "footnote",
+      "type": "text"
+    },
+    {
+      "blocks": [
+        {
+          "fields": [
+            {
+              "doc": "a working lane with no event this long is stalled",
+              "keyboard": "number",
+              "label": "stall_minutes",
+              "name": "limits.stall_minutes",
+              "type": "text",
+              "value": "240"
+            },
+            {
+              "doc": "an ACP lane's open turn with no session event this long is cancelled and nudged",
+              "keyboard": "number",
+              "label": "silent_minutes",
+              "name": "limits.silent_minutes",
+              "placeholder": "default 10",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a PR head with no checks this long after its push alerts `ci-missing`; a check run held this long alerts `check-held`, or is queued again when a load-scaled kill held it",
+              "keyboard": "number",
+              "label": "ci_start_minutes",
+              "name": "limits.ci_start_minutes",
+              "placeholder": "default 10",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a ready PR's check still pending this long after its run completed is re-run once, then alerts `ci-stuck`",
+              "keyboard": "number",
+              "label": "ci_stuck_minutes",
+              "name": "limits.ci_stuck_minutes",
+              "placeholder": "default 30",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "re-runs of a failed check's jobs a head gets before its red counts, `ci-rerun` why failed (0 = off; a fleet may set its own)",
+              "keyboard": "number",
+              "label": "ci_flaky_retries",
+              "name": "limits.ci_flaky_retries",
+              "placeholder": "default 1",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "spawn refuses HOST_BUSY under this percent of the CPUs idle, averaged over `cpu_window_minutes` with drover's own drive, kick, housekeep and serve counted idle; `[hosts.<n>]` may set its own",
+              "keyboard": "number",
+              "label": "min_cpu_idle",
+              "name": "limits.min_cpu_idle",
+              "placeholder": "default 15.0",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "every CPU idle reading (admission, `hosts refresh`, `top`, doctor, serve, `check`) is the host's CPU ticks over this many minutes, from snapshots kept one a minute beside the state",
+              "keyboard": "number",
+              "label": "cpu_window_minutes",
+              "name": "limits.cpu_window_minutes",
+              "placeholder": "default 5",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "CPU idle under `min_cpu_idle` this long alerts `host-overloaded` once, with the 5 busiest processes",
+              "keyboard": "number",
+              "label": "overload_minutes",
+              "name": "limits.overload_minutes",
+              "placeholder": "default 10",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "pages swapped out per 2 s sample that count as swapping: spawn refuses HOST_BUSY at memory pressure warn only over it (critical always); `[hosts.<n>]` may set its own",
+              "keyboard": "number",
+              "label": "swapout_rate",
+              "name": "limits.swapout_rate",
+              "placeholder": "default 2000.0",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "spawn refuses DISK_LOW under this many GB free on `/`, a queued pipeline or check run waits (named in `drover pr` and `waiting`), and a red part ending under it is an infra try",
+              "keyboard": "number",
+              "label": "min_free_gb",
+              "name": "limits.min_free_gb",
+              "placeholder": "default 10.0",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "over this many GB of worktrees drive frees build folders, then spawn refuses DISK_BUDGET",
+              "keyboard": "number",
+              "label": "worktree_budget_gb",
+              "name": "limits.worktree_budget_gb",
+              "placeholder": "default 25.0",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "over this many GB of lane build folders drive trims their unlocked profiles",
+              "keyboard": "number",
+              "label": "build_budget_gb",
+              "name": "limits.build_budget_gb",
+              "placeholder": "default 20.0",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "over this many GB of local-forge pipeline slots (`<cache>/<fleet>/slot-<n>`, a working copy with its build folder, one per run building at once) housekeeping (and `clean --yes`) trims the least recently used slots; the old per-pipeline keys and build-folder slots always go, each fleet keeps its newest slot and a running run's slot stays; drive's pipeline runs trim it too, before and after each run",
+              "keyboard": "number",
+              "label": "pipeline_cache_gb",
+              "name": "limits.pipeline_cache_gb",
+              "placeholder": "default 20.0",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a pipeline cache slot unused this many days is removed whatever the cache's total, its fleet's newest included; a running run's slot stays",
+              "keyboard": "number",
+              "label": "pipeline_cache_idle_days",
+              "name": "limits.pipeline_cache_idle_days",
+              "placeholder": "default 7",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a pipeline cache slot made longer ago than this many days is removed when idle, logged `slot-dropped`; the next run there starts from a clone or empty",
+              "keyboard": "number",
+              "label": "pipeline_cache_max_age_days",
+              "name": "limits.pipeline_cache_max_age_days",
+              "placeholder": "default 14",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "housekeeping walks the worktrees, the lane build folders and the pipeline cache to size them at most this often, and a pipeline run trims the cache only when its walk is due; between walks it only sweeps finished lanes' build folders and prunes kept run files",
+              "keyboard": "number",
+              "label": "disk_walk_minutes",
+              "name": "limits.disk_walk_minutes",
+              "placeholder": "default 30",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a fleet's warm working copies for its local-forge check and pipeline runs on one host; a run building here beyond them waits in `queued`, never an infra try (a fleet may set its own)",
+              "keyboard": "number",
+              "label": "check_slots",
+              "name": "limits.check_slots",
+              "placeholder": "default 3",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "housekeeping (and `clean --yes`) removes pipeline runs' kept files past each fleet/pipeline's newest this many finished runs; running and queued runs keep theirs, logs always stay",
+              "keyboard": "number",
+              "label": "pipeline_keep_runs",
+              "name": "limits.pipeline_keep_runs",
+              "placeholder": "default 3",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a failed pipeline run's kept files stay this many days whatever `pipeline_keep_runs` is",
+              "keyboard": "number",
+              "label": "pipeline_failed_keep_days",
+              "name": "limits.pipeline_failed_keep_days",
+              "placeholder": "default 7",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "where `drover clean` looks for stray build folders and temp dirs",
+              "label": "stray_roots",
+              "name": "limits.stray_roots",
+              "placeholder": "default /tmp, $TMPDIR",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "spawn refuses MEM_LOW under this many GB of free + inactive memory; `[hosts.<n>]` may set its own",
+              "keyboard": "number",
+              "label": "min_free_mem_gb",
+              "name": "limits.min_free_mem_gb",
+              "placeholder": "default 2.0",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "drive starts no new lane on a login once a usage window shed reports is this percent used, nor while it draws paid extra usage unless the owner allowed it (LOGIN_NEEDED)",
+              "keyboard": "number",
+              "label": "usage_reserve_pct",
+              "name": "limits.usage_reserve_pct",
+              "placeholder": "default 90",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "default reasoning effort for roles that set none",
+              "label": "effort",
+              "name": "limits.effort",
+              "placeholder": "unset",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a routine ask filed before #1813 unanswered this long takes its recommended option",
+              "keyboard": "number",
+              "label": "ask_default_minutes",
+              "name": "limits.ask_default_minutes",
+              "placeholder": "default 30",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "after this many merges into a fleet's integration branch since the last nudge, drover nudges a promotion to main (0 = off)",
+              "keyboard": "number",
+              "label": "promote_after_merges",
+              "name": "limits.promote_after_merges",
+              "placeholder": "default 10",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "an ask no live lane waits on expires after this many hours",
+              "keyboard": "number",
+              "label": "ask_expire_hours",
+              "name": "limits.ask_expire_hours",
+              "placeholder": "default 24",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a new-thread send repeating a request id this soon gets the thread it made",
+              "keyboard": "number",
+              "label": "thread_resend_minutes",
+              "name": "limits.thread_resend_minutes",
+              "placeholder": "default 5",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a lane done or idle this long loses the processes its agent started",
+              "keyboard": "number",
+              "label": "idle_reap_minutes",
+              "name": "limits.idle_reap_minutes",
+              "placeholder": "default 10",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a done lane handed off this long closes its session",
+              "keyboard": "number",
+              "label": "done_close_minutes",
+              "name": "limits.done_close_minutes",
+              "placeholder": "default 5",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a merged or closed issue's idle lane has its pane closed after this long",
+              "keyboard": "number",
+              "label": "idle_merged_minutes",
+              "name": "limits.idle_merged_minutes",
+              "placeholder": "default 15",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a lane's agent keeps its transcripts this many days",
+              "keyboard": "number",
+              "label": "transcript_days",
+              "name": "limits.transcript_days",
+              "placeholder": "default 30",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "housekeeping drops the heartbeats (drive passes, kicks, lane states, push receipts) older than this many days from state.db, lane states to the archive",
+              "keyboard": "number",
+              "label": "pulse_days",
+              "name": "limits.pulse_days",
+              "placeholder": "default 7",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "commands the lane hook refuses (default: containers)",
+              "label": "deny_commands",
+              "name": "limits.deny_commands",
+              "placeholder": "default {\"cmd\":\"docker\",\"why\":\"REFUSED NO_CONTAINERS: lanes never start containers (owner rule). Use the repo's non-container test path, or ask the orchestrator.\"}, {\"cmd\":\"docker-compose\",\"why\":\"REFUSED NO_CONTAINERS: lanes never start containers (owner rule). Use the repo's non-container test path, or ask the orchestrator.\"}, {\"cmd\":\"podman\",\"why\":\"REFUSED NO_CONTAINERS: lanes never start containers (owner rule). Use the repo's non-container test path, or ask the orchestrator.\"}, {\"cmd\":\"nerdctl\",\"why\":\"REFUSED NO_CONTAINERS: lanes never start containers (owner rule). Use the repo's non-container test path, or ask the orchestrator.\"}, {\"cmd\":\"colima\",\"why\":\"REFUSED NO_CONTAINERS: lanes never start containers (owner rule). Use the repo's non-container test path, or ask the orchestrator.\"}, {\"cmd\":\"orb\",\"why\":\"REFUSED NO_CONTAINERS: lanes never start containers (owner rule). Use the repo's non-container test path, or ask the orchestrator.\"}, {\"cmd\":\"orbctl\",\"why\":\"REFUSED NO_CONTAINERS: lanes never start containers (owner rule). Use the repo's non-container test path, or ask the orchestrator.\"}, {\"cmd\":\"limactl\",\"why\":\"REFUSED NO_CONTAINERS: lanes never start containers (owner rule). Use the repo's non-container test path, or ask the orchestrator.\"}, {\"cmd\":\"supabase start\",\"why\":\"REFUSED NO_CONTAINERS: lanes never start containers (owner rule). Use the repo's non-container test path, or ask the orchestrator.\"}, {\"cmd\":\"supabase db start\",\"why\":\"REFUSED NO_CONTAINERS: lanes never start containers (owner rule). Use the repo's non-container test path, or ask the orchestrator.\"}, {\"cmd\":\"DOCKER_HOST=\",\"why\":\"REFUSED NO_CONTAINERS: lanes never start containers (owner rule). Use the repo's non-container test path, or ask the orchestrator.\"}, {\"cmd\":\"open -a Docker\",\"why\":\"REFUSED NO_CONTAINERS: lanes never start containers (owner rule). Use the repo's non-container test path, or ask the orchestrator.\"}, {\"cmd\":\"open -a OrbStack\",\"why\":\"REFUSED NO_CONTAINERS: lanes never start containers (owner rule). Use the repo's non-container test path, or ask the orchestrator.\"}, {\"cmd\":\".gatekeeper/run\",\"why\":\"REFUSED NO_FULL_GATE: lanes never run a full gate or a whole test suite locally: run targeted tests only (`cargo test -p <crate>`, `--test <name>`, a single test filter), push, `drover turn done`; CI runs the full gate and a red CI comes back as a fix round. Its `pin`, `list`, `help` and `baseline <gate>` (one gate) run no gate and pass.\"}, {\"cmd\":\"just check\",\"why\":\"REFUSED NO_FULL_GATE: lanes never run a full gate or a whole test suite locally: run targeted tests only (`cargo test -p <crate>`, `--test <name>`, a single test filter), push, `drover turn done`; CI runs the full gate and a red CI comes back as a fix round.\"}, {\"cmd\":\"just gate\",\"why\":\"REFUSED NO_FULL_GATE: lanes never run a full gate or a whole test suite locally: run targeted tests only (`cargo test -p <crate>`, `--test <name>`, a single test filter), push, `drover turn done`; CI runs the full gate and a red CI comes back as a fix round.\"}, {\"cmd\":\"cargo test\",\"why\":\"REFUSED NO_FULL_GATE: lanes never run a full gate or a whole test suite locally: run targeted tests only (`cargo test -p <crate>`, `--test <name>`, a single test filter), push, `drover turn done`; CI runs the full gate and a red CI comes back as a fix round.\"}, {\"cmd\":\"cargo nextest run\",\"why\":\"REFUSED NO_FULL_GATE: lanes never run a full gate or a whole test suite locally: run targeted tests only (`cargo test -p <crate>`, `--test <name>`, a single test filter), push, `drover turn done`; CI runs the full gate and a red CI comes back as a fix round.\"}, {\"cmd\":\"pnpm -r test\",\"why\":\"REFUSED NO_FULL_GATE: lanes never run a full gate or a whole test suite locally: run targeted tests only (`cargo test -p <crate>`, `--test <name>`, a single test filter), push, `drover turn done`; CI runs the full gate and a red CI comes back as a fix round.\"}, {\"cmd\":\"pnpm --recursive test\",\"why\":\"REFUSED NO_FULL_GATE: lanes never run a full gate or a whole test suite locally: run targeted tests only (`cargo test -p <crate>`, `--test <name>`, a single test filter), push, `drover turn done`; CI runs the full gate and a red CI comes back as a fix round.\"}, {\"cmd\":\"npm test\",\"why\":\"REFUSED NO_FULL_GATE: lanes never run a full gate or a whole test suite locally: run targeted tests only (`cargo test -p <crate>`, `--test <name>`, a single test filter), push, `drover turn done`; CI runs the full gate and a red CI comes back as a fix round.\"}",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "the fast job (`drive`) starts every fleet's pass every this many seconds",
+              "keyboard": "number",
+              "label": "fast_secs",
+              "name": "limits.fast_secs",
+              "placeholder": "default 60",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "the slow tick and the housekeeping job run every this many seconds; each housekeeping chore's budget",
+              "keyboard": "number",
+              "label": "slow_secs",
+              "name": "limits.slow_secs",
+              "placeholder": "default 300",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "the finding tags a `FAIL (form-only)` may carry",
+              "label": "form_categories",
+              "name": "limits.form_categories",
+              "placeholder": "default trailer, stale-baseline, docs-fresh, migration-redate, infra",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "form-only FAILs per issue that don't count as a review round",
+              "keyboard": "number",
+              "label": "form_rounds",
+              "name": "limits.form_rounds",
+              "placeholder": "default 3",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "push alerts `check` sends a pass before a summary",
+              "keyboard": "number",
+              "label": "max_pushes_per_pass",
+              "name": "limits.max_pushes_per_pass",
+              "placeholder": "default 3",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "concurrent detached spawn kicks on the main host (0: in the pass)",
+              "keyboard": "number",
+              "label": "max_parallel_spawns",
+              "name": "limits.max_parallel_spawns",
+              "placeholder": "default 6",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "PRs in flight across every fleet before a first start is refused `IN_FLIGHT_CAP` (0: off)",
+              "keyboard": "number",
+              "label": "max_in_flight_total",
+              "name": "limits.max_in_flight_total",
+              "placeholder": "default 6",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "fleets in the order drive starts their passes and hands out start and `max_in_flight_total` slots; unlisted fleets after",
+              "label": "fleet_priority",
+              "name": "limits.fleet_priority",
+              "placeholder": "default ",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "lanes starting at once on a remote host that sets no `start_max`",
+              "keyboard": "number",
+              "label": "start_max",
+              "name": "limits.start_max",
+              "placeholder": "default 2",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "first starts one fleet runs at once on one host; a fleet at it holds back no other fleet",
+              "keyboard": "number",
+              "label": "fleet_start_max",
+              "name": "limits.fleet_start_max",
+              "placeholder": "default 2",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a start frees its slot once its harness is up (`started`) or its prompt is confirmed (`confirmed`)",
+              "label": "start_release",
+              "name": "limits.start_release",
+              "placeholder": "default started",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a spawn marker older than this is stale",
+              "keyboard": "number",
+              "label": "spawn_pending_max_secs",
+              "name": "limits.spawn_pending_max_secs",
+              "placeholder": "default 300",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "an ACP lane with no event back this long after its first turn is a failed start; a spawn waits this long for shed's `prompted` start phase, none is exit 4 named with the last phase",
+              "keyboard": "number",
+              "label": "acp_start_minutes",
+              "name": "limits.acp_start_minutes",
+              "placeholder": "default 3",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "with GitHub webhooks on, the fast step re-reads PRs only this often",
+              "keyboard": "number",
+              "label": "webhook_poll_minutes",
+              "name": "limits.webhook_poll_minutes",
+              "placeholder": "default 10",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "more Keychain readers up over 60 s alert `keychain-jammed`",
+              "keyboard": "number",
+              "label": "keychain_readers",
+              "name": "limits.keychain_readers",
+              "placeholder": "default 3",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "as": "check",
+              "doc": "kill those stuck Keychain readers too",
+              "label": "reap_keychain_readers",
+              "name": "limits.reap_keychain_readers",
+              "type": "toggle",
+              "value": false
+            },
+            {
+              "doc": "failed starts of an issue's role in the window before drive repairs its worktree and brief (RESPAWN_LOOP)",
+              "keyboard": "number",
+              "label": "respawn_max",
+              "name": "limits.respawn_max",
+              "placeholder": "default 3",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "the window `respawn_max` counts failed starts in",
+              "keyboard": "number",
+              "label": "respawn_window_minutes",
+              "name": "limits.respawn_window_minutes",
+              "placeholder": "default 60",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a check or pipeline run's infrastructure errors (its checkout gone or not its tree, no heavy slot, a first timeout, a gate killed at its budget) before it is held and `checks-down` sent; a held run is queued again on a new drover build, `forge rerun`, after `start_hold_hours`, or after `ci_start_minutes` when a load-scaled kill held it",
+              "keyboard": "number",
+              "label": "check_infra_tries",
+              "name": "limits.check_infra_tries",
+              "placeholder": "default 3",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a check part's passed result is reused on the same tree for this many days; an older one is deleted and the part runs again",
+              "keyboard": "number",
+              "label": "result_max_age_days",
+              "name": "limits.result_max_age_days",
+              "placeholder": "default 14",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "the `cleanup` job asks for a sweep of the integration head's daily gates when the head moved and this long passed since the last sweep was asked (0: off; per-fleet off: `[fleet.<n>] local_nightly = false`)",
+              "keyboard": "number",
+              "label": "sweep_hours",
+              "name": "limits.sweep_hours",
+              "placeholder": "default 24",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "red sweeps one open cleanup issue may stay open through before every other queued issue's first start is held `SWEEP_RED` and one alert sent; the hold ends when it merges or closes (0: never held)",
+              "keyboard": "number",
+              "label": "sweep_red_max",
+              "name": "limits.sweep_red_max",
+              "placeholder": "default 3",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a part sent through runners (`check_on`, a step's `on`) waits this long for a build machine's slot before the main host runs it; the wait is off its budget",
+              "keyboard": "number",
+              "label": "runners_wait_minutes",
+              "name": "limits.runners_wait_minutes",
+              "placeholder": "default 5",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a `check_on` host runs each PR head's check in shadow beside the main host until this many heads match it part for part, then its result decides; a red the main host's rerun turns green sends it back to shadow (0: trusted at once)",
+              "keyboard": "number",
+              "label": "check_promote_heads",
+              "name": "limits.check_promote_heads",
+              "placeholder": "default 10",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a quiet hold after a failed repaired start is retried this often, else on an issue edit, a new build or the host back",
+              "keyboard": "number",
+              "label": "start_hold_hours",
+              "name": "limits.start_hold_hours",
+              "placeholder": "default 24",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a lane's `turn waiting --on` whose target has not cleared this long becomes one owner card naming the target",
+              "keyboard": "number",
+              "label": "wait_max_hours",
+              "name": "limits.wait_max_hours",
+              "placeholder": "default 24",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "the integration head red this long (since its first red head with no green head after it) is one `base-red-long` alert and owner card in the fleet's desk thread, naming the red parts, the PRs waiting as base red and a mutual base-red deadlock; 0: off",
+              "keyboard": "number",
+              "label": "base_red_hours",
+              "name": "limits.base_red_hours",
+              "placeholder": "default 4",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "respawns a drive pass starts, each through admission (a fleet may set its own)",
+              "keyboard": "number",
+              "label": "respawn_per_pass",
+              "name": "limits.respawn_per_pass",
+              "placeholder": "default 2",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "3+ lanes of one host dying by an adapter crash within it are one `lane-wave`: respawned together, one alert",
+              "keyboard": "number",
+              "label": "crash_wave_minutes",
+              "name": "limits.crash_wave_minutes",
+              "placeholder": "default 5",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "lanes on one host failing to start or ending without a push in the window before drive trips `runtime-down` there",
+              "keyboard": "number",
+              "label": "runtime_down_failures",
+              "name": "limits.runtime_down_failures",
+              "placeholder": "default 5",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "the window `runtime_down_failures` counts in",
+              "keyboard": "number",
+              "label": "runtime_down_minutes",
+              "name": "limits.runtime_down_minutes",
+              "placeholder": "default 30",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a fleet's pass ends itself here, `pass-slow` naming its step; a lock held past 2 × it logs `pass-stuck` and is taken over",
+              "keyboard": "number",
+              "label": "pass_max_secs",
+              "name": "limits.pass_max_secs",
+              "placeholder": "default 60",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a fleet with an open issue, no new event, no PR or CI change and nothing due still gets a full pass after 75% to 100% of this, fixed by its name (a fleet with none waits for a change); `0`: every tick passes; at most `slow_secs` is used",
+              "keyboard": "number",
+              "label": "pass_idle_secs",
+              "name": "limits.pass_idle_secs",
+              "placeholder": "default 300",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "at most this many fleets' scheduled drive passes run at once on a host; the rest wait up to `pass_max_secs` for one, then leave for the next tick (`0`: no cap)",
+              "keyboard": "number",
+              "label": "drive_concurrency",
+              "name": "limits.drive_concurrency",
+              "placeholder": "default 3",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a fleet with more drive passes or kicks than this in 10 min alerts `drive-busy`, naming its most kicked issues",
+              "keyboard": "number",
+              "label": "drive_passes_per_10m",
+              "name": "limits.drive_passes_per_10m",
+              "placeholder": "default 120",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "drover's own processes over this percent of one core on average over 10 min alert `self-cost` and file one issue on top of drover's own fleet's queue per episode",
+              "keyboard": "number",
+              "label": "self_cpu_pct",
+              "name": "limits.self_cpu_pct",
+              "placeholder": "default 25.0",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a fleet clone's fetch of refspecs fetched this recently, their refs there, is skipped; a fetch waiting on the clone's lock gets the one before it",
+              "keyboard": "number",
+              "label": "fetch_fresh_secs",
+              "name": "limits.fetch_fresh_secs",
+              "placeholder": "default 30",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a mirror push over ssh gives up connecting after this long (`-oConnectTimeout`)",
+              "keyboard": "number",
+              "label": "ssh_connect_secs",
+              "name": "limits.ssh_connect_secs",
+              "placeholder": "default 10",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a lane's CPU share in `top`, lane-hog and `HOST_BUSY` is the CPU time its processes used between two reads this far apart",
+              "keyboard": "number",
+              "label": "cpu_sample_secs",
+              "name": "limits.cpu_sample_secs",
+              "placeholder": "default 5",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a call to this host's shed server with no answer this long (past a `wait`'s own timeout) fails instead of blocking",
+              "keyboard": "number",
+              "label": "shed_call_secs",
+              "name": "limits.shed_call_secs",
+              "placeholder": "default 30",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a host's watcher with nothing to say writes a beat this often",
+              "keyboard": "number",
+              "label": "link_beat_secs",
+              "name": "limits.link_beat_secs",
+              "placeholder": "default 5",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "no frame from a host's link for this long: it is cut and dialled again",
+              "keyboard": "number",
+              "label": "link_stale_secs",
+              "name": "limits.link_stale_secs",
+              "placeholder": "default 20",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "the longest wait between a link's dials (1 s, doubling)",
+              "keyboard": "number",
+              "label": "link_retry_max_secs",
+              "name": "limits.link_retry_max_secs",
+              "placeholder": "default 30",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "how often a watcher looks at each outbox, verdict.md and shed session for a change",
+              "keyboard": "number",
+              "label": "link_poll_millis",
+              "name": "limits.link_poll_millis",
+              "placeholder": "default 500",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a watcher sends a whole report this often, changed or not",
+              "keyboard": "number",
+              "label": "link_sample_secs",
+              "name": "limits.link_sample_secs",
+              "placeholder": "default 30",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a host with lanes whose link is not live this long alerts `link-down`",
+              "keyboard": "number",
+              "label": "link_down_minutes",
+              "name": "limits.link_down_minutes",
+              "placeholder": "default 5",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a headless browser root with parent pid 1 this old, naming no live lane's folder, is killed by `check` (`orphan-browser-reaped`)",
+              "keyboard": "number",
+              "label": "orphan_browser_minutes",
+              "name": "limits.orphan_browser_minutes",
+              "placeholder": "default 60",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "the SQLite busy timeout on state.db, in seconds",
+              "keyboard": "number",
+              "label": "db_busy_secs",
+              "name": "limits.db_busy_secs",
+              "placeholder": "default 60",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "the pause between a new state.db's WAL switch retries, in milliseconds",
+              "keyboard": "number",
+              "label": "db_retry_millis",
+              "name": "limits.db_retry_millis",
+              "placeholder": "default 10",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "state.db-wal's bound: its journal_size_limit, Litestream's truncate threshold, and housekeeping truncates a bigger one (doctor warns past it)",
+              "keyboard": "number",
+              "label": "wal_max_mb",
+              "name": "limits.wal_max_mb",
+              "placeholder": "default 100",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a merged or closed issue quiet this many days has its events archived, but its ask rows and its ending",
+              "keyboard": "number",
+              "label": "events_keep_days",
+              "name": "limits.events_keep_days",
+              "placeholder": "default 90",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "finished pipeline runs older than this many days are deleted, but each pipeline's newest",
+              "keyboard": "number",
+              "label": "runs_keep_days",
+              "name": "limits.runs_keep_days",
+              "placeholder": "default 30",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "ad-hoc `run-*` pipeline runs (`drover forge run`) older than this many days are deleted",
+              "keyboard": "number",
+              "label": "adhoc_keep_days",
+              "name": "limits.adhoc_keep_days",
+              "placeholder": "default 7",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a notifier command or web push send is killed after this long",
+              "keyboard": "number",
+              "label": "notify_secs",
+              "name": "limits.notify_secs",
+              "placeholder": "default 15",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a done, premerge or gate check (a build or test run) or a `drover hold` command running this long at load per core 1 or under is killed; time waiting for a heavy slot is not counted, and the limit grows with the load per core it runs at",
+              "keyboard": "number",
+              "label": "gate_check_minutes",
+              "name": "limits.gate_check_minutes",
+              "placeholder": "default 30",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "the hard cap on that limit, however high the load (0 = 3 × `gate_check_minutes`); a job's check (`drover integration` among them) is killed past it",
+              "keyboard": "number",
+              "label": "gate_check_max_minutes",
+              "name": "limits.gate_check_max_minutes",
+              "placeholder": "default 0",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a local check's gatekeeper gate is killed at its budget × this (at least `gate_kill_min_secs`), grown with the load per core it runs at like `gate_check_minutes`; time waiting for a heavy slot is not counted (a fleet may set its own)",
+              "keyboard": "number",
+              "label": "gate_kill_factor",
+              "name": "limits.gate_kill_factor",
+              "placeholder": "default 3",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "the least a gate's kill limit is, however small its budget (a fleet may set its own)",
+              "keyboard": "number",
+              "label": "gate_kill_min_secs",
+              "name": "limits.gate_kill_min_secs",
+              "placeholder": "default 30",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "the hard cap on a gate's kill limit, however high the load (0 = the `gate_check_max_minutes` cap; a fleet may set its own)",
+              "keyboard": "number",
+              "label": "gate_kill_max_secs",
+              "name": "limits.gate_kill_max_secs",
+              "placeholder": "default 1800",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "how long a batch merge waits for GitHub to call the next PR mergeable after the one before it landed",
+              "keyboard": "number",
+              "label": "batch_settle_secs",
+              "name": "limits.batch_settle_secs",
+              "placeholder": "default 30",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "how long drive's intake waits for shed's state changes",
+              "keyboard": "number",
+              "label": "shed_read_millis",
+              "name": "limits.shed_read_millis",
+              "placeholder": "default 300",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "shed's judge denies a judged lane's tool call when `drover hook --acp` takes longer",
+              "keyboard": "number",
+              "label": "acp_judge_secs",
+              "name": "limits.acp_judge_secs",
+              "placeholder": "default 30",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "an agent's test run under shed's judge (before its first judged lane) gives up after this long",
+              "keyboard": "number",
+              "label": "acp_probe_seconds",
+              "name": "limits.acp_probe_seconds",
+              "placeholder": "default 120",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a call to the running service's socket times out after this long",
+              "keyboard": "number",
+              "label": "service_call_secs",
+              "name": "limits.service_call_secs",
+              "placeholder": "default 2",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a folder listing slower than this on a host over `min_cpu_idle` marks its disk as not answering",
+              "keyboard": "number",
+              "label": "disk_probe_secs",
+              "name": "limits.disk_probe_secs",
+              "placeholder": "default 2",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "under `min_cpu_idle` a call waits this long for a slow folder listing, then the disk is not answering",
+              "keyboard": "number",
+              "label": "disk_hung_secs",
+              "name": "limits.disk_hung_secs",
+              "placeholder": "default 6",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a disk that let a call run out of time has its folders listed again, not trusted, this long; a listing that answers clears it",
+              "keyboard": "number",
+              "label": "disk_sick_secs",
+              "name": "limits.disk_sick_secs",
+              "placeholder": "default 300",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a folder that answered is trusted this long before it is probed again",
+              "keyboard": "number",
+              "label": "disk_trust_secs",
+              "name": "limits.disk_trust_secs",
+              "placeholder": "default 60",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a lane worktree read slower than this skips the lane for the pass (`root-hung`)",
+              "keyboard": "number",
+              "label": "lane_read_secs",
+              "name": "limits.lane_read_secs",
+              "placeholder": "default 5",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "`turn done`'s UI check (`just guard`) runs this long at most; past it the turn ends and `ui-check` logs a timeout",
+              "keyboard": "number",
+              "label": "guard_secs",
+              "name": "limits.guard_secs",
+              "placeholder": "default 180",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "the pause between polls of a child process or disk probe",
+              "keyboard": "number",
+              "label": "poll_millis",
+              "name": "limits.poll_millis",
+              "placeholder": "default 20",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a command waiting for a taken heavy slot looks at the line again after `poll_millis`, doubling each time up to this",
+              "keyboard": "number",
+              "label": "heavy_poll_millis",
+              "name": "limits.heavy_poll_millis",
+              "placeholder": "default 500",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "`drover hold` at the front of the heavy line samples the host's admission this often, and a running gate check its host's load",
+              "keyboard": "number",
+              "label": "hold_sample_secs",
+              "name": "limits.hold_sample_secs",
+              "placeholder": "default 10",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a running tick writes `tick.beat` this often",
+              "keyboard": "number",
+              "label": "tick_beat_secs",
+              "name": "limits.tick_beat_secs",
+              "placeholder": "default 60",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "an orchestrator whose thread is quiet this long closes on the next `check`",
+              "keyboard": "number",
+              "label": "orchestrator_idle_minutes",
+              "name": "limits.orchestrator_idle_minutes",
+              "placeholder": "default 30",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "an owner message with no orchestrator reply this long gets a `no reply yet` row",
+              "keyboard": "number",
+              "label": "orchestrator_reply_minutes",
+              "name": "limits.orchestrator_reply_minutes",
+              "placeholder": "default 10",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "an orchestrator's answer may not change one this long after it",
+              "keyboard": "number",
+              "label": "orchestrator_change_minutes",
+              "name": "limits.orchestrator_change_minutes",
+              "placeholder": "default 30",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "an owner ask open this long alerts `ask-waiting`",
+              "keyboard": "number",
+              "label": "ask_waiting_minutes",
+              "name": "limits.ask_waiting_minutes",
+              "placeholder": "default 30",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a kick running this long is ended by the next tick and logged `kick-killed` (a merge's: `gate_check_minutes`)",
+              "keyboard": "number",
+              "label": "kick_max_secs",
+              "name": "limits.kick_max_secs",
+              "placeholder": "default 300",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "issue jobs of one fleet running at once",
+              "keyboard": "number",
+              "label": "job_max",
+              "name": "limits.job_max",
+              "placeholder": "default 4",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "drive passes a promise of each kind may stay open before `promise-missed` (default 2)",
+              "label": "promise_passes",
+              "name": "limits.promise_passes",
+              "placeholder": "default {}",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "serve re-reads shed's lanes in the background this often",
+              "keyboard": "number",
+              "label": "serve_shed_secs",
+              "name": "limits.serve_shed_secs",
+              "placeholder": "default 5",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "serve re-samples this host's load in the background this often",
+              "keyboard": "number",
+              "label": "serve_host_secs",
+              "name": "limits.serve_host_secs",
+              "placeholder": "default 10",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a held screen whose only change is a background read, the board snapshot, a cache file or the clock is rebuilt at most this often; a new event rebuilds it at once",
+              "keyboard": "number",
+              "label": "serve_rebuild_secs",
+              "name": "limits.serve_rebuild_secs",
+              "placeholder": "default 5",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "how long serve waits for a held port's serve to answer, hand over, or let go of the port (#1244), and a handover's successor to take over before it exits (#1930)",
+              "keyboard": "number",
+              "label": "serve_handover_secs",
+              "name": "limits.serve_handover_secs",
+              "placeholder": "default 300",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "`check` waits this long for an extra serve on a port to exit after SIGTERM, then sends SIGKILL (#1980)",
+              "keyboard": "number",
+              "label": "serve_stop_secs",
+              "name": "limits.serve_stop_secs",
+              "placeholder": "default 10",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "serve over this much RSS logs `serve-mem-high` once and hands over to a fresh copy of itself",
+              "keyboard": "number",
+              "label": "serve_mem_mb",
+              "name": "limits.serve_mem_mb",
+              "placeholder": "default 300",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "`/api/v1` p95 over this many ms for `slo_api_minutes` alerts `slo-api` once",
+              "keyboard": "number",
+              "label": "slo_api_p95_ms",
+              "name": "limits.slo_api_p95_ms",
+              "placeholder": "default 1000",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "how long `/api/v1` p95 must stay over `slo_api_p95_ms` before `slo-api`",
+              "keyboard": "number",
+              "label": "slo_api_minutes",
+              "name": "limits.slo_api_minutes",
+              "placeholder": "default 10",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "no lane working this long while the queue has spawnable work breaches `slo-idle`",
+              "keyboard": "number",
+              "label": "slo_idle_minutes",
+              "name": "limits.slo_idle_minutes",
+              "placeholder": "default 20",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a tick with no progress (no step or call) for this long breaches `slo-tick`; the next fast job stops it",
+              "keyboard": "number",
+              "label": "slo_tick_minutes",
+              "name": "limits.slo_tick_minutes",
+              "placeholder": "default 10",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "no finished pass of a fleet for this long stops that fleet's pass (never another's) and shows on the board's drive-health line",
+              "keyboard": "number",
+              "label": "slo_pass_minutes",
+              "name": "limits.slo_pass_minutes",
+              "placeholder": "default 5",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "an issue with no push, verdict or lane event and no named wait this long restarts once (a load wait moves host); again: a stuck card (a fleet may set its own)",
+              "keyboard": "number",
+              "label": "stall_restart_hours",
+              "name": "limits.stall_restart_hours",
+              "placeholder": "default 2",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a head with no release build this long alerts `self-update-waiting`",
+              "keyboard": "number",
+              "label": "self_update_wait_minutes",
+              "name": "limits.self_update_wait_minutes",
+              "placeholder": "default 45",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "one host's download and gate of a release build",
+              "keyboard": "number",
+              "label": "self_update_stage_secs",
+              "name": "limits.self_update_stage_secs",
+              "placeholder": "default 300",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a flow row drive owns must have acted within this long (#1649)",
+              "keyboard": "number",
+              "label": "act_minutes",
+              "name": "limits.act_minutes",
+              "placeholder": "default 10",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a routed lane ask, routed needs-human card or flow row stays with the orchestrator thread this long before the owner gets it",
+              "keyboard": "number",
+              "label": "escalate_minutes",
+              "name": "limits.escalate_minutes",
+              "placeholder": "default 30",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a flow row's check lane that ended with no verdict gets this long (#1649)",
+              "keyboard": "number",
+              "label": "start_minutes",
+              "name": "limits.start_minutes",
+              "placeholder": "default 10",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a flow row's quiet check lane gets this long (#1649)",
+              "keyboard": "number",
+              "label": "check_quiet_minutes",
+              "name": "limits.check_quiet_minutes",
+              "placeholder": "default 120",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a flow row's loaded host, or one refusing every start, gets this long (#1649)",
+              "keyboard": "number",
+              "label": "host_wait_minutes",
+              "name": "limits.host_wait_minutes",
+              "placeholder": "default 30",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a flow row's run card waits this long for approval (#1649)",
+              "keyboard": "number",
+              "label": "card_ttl_minutes",
+              "name": "limits.card_ttl_minutes",
+              "placeholder": "default 15",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a git lock in a lane's worktree older than this, with no live git there, is removed before spawn (#1932)",
+              "keyboard": "number",
+              "label": "stale_lock_minutes",
+              "name": "limits.stale_lock_minutes",
+              "placeholder": "default 10",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "one backup upload or download call to the bucket",
+              "keyboard": "number",
+              "label": "backup_call_minutes",
+              "name": "limits.backup_call_minutes",
+              "placeholder": "default 30",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "one bucket listing or delete call",
+              "keyboard": "number",
+              "label": "backup_quick_secs",
+              "name": "limits.backup_quick_secs",
+              "placeholder": "default 20",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "one `age` encrypt or decrypt of a snapshot",
+              "keyboard": "number",
+              "label": "backup_age_minutes",
+              "name": "limits.backup_age_minutes",
+              "placeholder": "default 10",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "one `litestream restore` of the state database",
+              "keyboard": "number",
+              "label": "backup_restore_minutes",
+              "name": "limits.backup_restore_minutes",
+              "placeholder": "default 30",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "the snapshot's `VACUUM INTO` waits this long on a busy state database",
+              "keyboard": "number",
+              "label": "backup_vacuum_secs",
+              "name": "limits.backup_vacuum_secs",
+              "placeholder": "default 30",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "one mirror `ls-remote` or leak check, at most",
+              "keyboard": "number",
+              "label": "mirror_call_secs",
+              "name": "limits.mirror_call_secs",
+              "placeholder": "default 120",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "one `git push` to a mirror, at most (big enough for a first push of the whole history); the mirror step and `drover mirror push` run it, never a drive pass",
+              "keyboard": "number",
+              "label": "mirror_push_secs",
+              "name": "limits.mirror_push_secs",
+              "placeholder": "default 1800",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "#2850: how often `tick` starts `drover mirror watch` to read each watched mirror's CI (`0`: off); one CI call waits `mirror_call_secs`",
+              "keyboard": "number",
+              "label": "mirror_ci_poll_secs",
+              "name": "limits.mirror_ci_poll_secs",
+              "placeholder": "default 300",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "orchestrator extensions on one issue before the next needs-human card goes straight to the owner (0 = off)",
+              "keyboard": "number",
+              "label": "desk_triage_cap",
+              "name": "limits.desk_triage_cap",
+              "placeholder": "default 2",
+              "type": "text",
+              "value": ""
+            }
+          ],
+          "id": "cfg-limits",
+          "submit": {
+            "action": "config-check",
+            "label": "Check",
+            "values": {
+              "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+              "table": "limits"
+            }
+          },
+          "type": "config"
+        },
+        {
+          "id": "cfg-limits-set",
+          "rows": [
+            {
+              "button": {
+                "action": "config-unset",
+                "label": "Reset to default",
+                "values": {
+                  "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+                  "key": "limits.stall_minutes"
+                }
+              },
+              "id": "r-stall_minutes",
+              "subtitle": "default 30",
+              "title": "stall_minutes = 240",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "fold": {
+        "open": false
+      },
+      "header": "[limits] · 1 set",
+      "id": "s-limits",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "cfg--head",
+          "markdown": "**[]**",
+          "type": "text"
+        },
+        {
+          "fields": [
+            {
+              "doc": "the model pickers' list only while shed cannot answer models.ls; retired after the window (#2605)",
+              "label": "models",
+              "name": "models",
+              "type": "text",
+              "value": "opus, sonnet"
+            }
+          ],
+          "id": "cfg-",
+          "submit": {
+            "action": "config-check",
+            "label": "Check",
+            "values": {
+              "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+              "table": ""
+            }
+          },
+          "type": "config"
+        }
+      ],
+      "fold": {
+        "open": false
+      },
+      "header": "[top] · 1 set",
+      "id": "s-top",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "fields": [
+            {
+              "doc": "drover merge target; main is never a target",
+              "label": "integration",
+              "name": "fleet.acme-api.integration",
+              "type": "text",
+              "value": "staging"
+            },
+            {
+              "doc": "",
+              "label": "local",
+              "name": "fleet.acme-api.local",
+              "type": "text",
+              "value": "/srv/acme/acme-api"
+            },
+            {
+              "doc": "",
+              "label": "repo",
+              "name": "fleet.acme-api.repo",
+              "type": "text",
+              "value": "acme-example/acme-api"
+            }
+          ],
+          "id": "cfg-fleet-acme-api",
+          "submit": {
+            "action": "config-check",
+            "label": "Check",
+            "values": {
+              "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+              "table": "fleet.acme-api"
+            }
+          },
+          "type": "config"
+        },
+        {
+          "id": "cfg-fleet-acme-api-pipeline-stage-0-head",
+          "markdown": "**[fleet.acme-api.pipeline.stage.0]**",
+          "type": "text"
+        },
+        {
+          "fields": [
+            {
+              "doc": "each lane a claude-acp session, guarded by the profile's hook",
+              "label": "pipeline.stage.0.kind",
+              "name": "fleet.acme-api.pipeline.stage.0.kind",
+              "type": "text",
+              "value": "build"
+            },
+            {
+              "doc": "≤ 8 characters; also the Queue mark 🔒db and `queue add N --serial db`",
+              "label": "pipeline.stage.0.name",
+              "name": "fleet.acme-api.pipeline.stage.0.name",
+              "type": "text",
+              "value": "impl"
+            },
+            {
+              "doc": "",
+              "label": "pipeline.stage.0.role",
+              "name": "fleet.acme-api.pipeline.stage.0.role",
+              "type": "text",
+              "value": "impl"
+            }
+          ],
+          "id": "cfg-fleet-acme-api-pipeline-stage-0",
+          "submit": {
+            "action": "config-check",
+            "label": "Check",
+            "values": {
+              "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+              "table": "fleet.acme-api.pipeline.stage.0"
+            }
+          },
+          "type": "config"
+        },
+        {
+          "id": "cfg-fleet-acme-api-pipeline-stage-0-next-head",
+          "markdown": "**[fleet.acme-api.pipeline.stage.0.next]**",
+          "type": "text"
+        },
+        {
+          "fields": [
+            {
+              "doc": "",
+              "label": "pipeline.stage.0.next.push",
+              "name": "fleet.acme-api.pipeline.stage.0.next.push",
+              "type": "text",
+              "value": "rev"
+            }
+          ],
+          "id": "cfg-fleet-acme-api-pipeline-stage-0-next",
+          "submit": {
+            "action": "config-check",
+            "label": "Check",
+            "values": {
+              "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+              "table": "fleet.acme-api.pipeline.stage.0.next"
+            }
+          },
+          "type": "config"
+        },
+        {
+          "id": "cfg-fleet-acme-api-pipeline-stage-1-head",
+          "markdown": "**[fleet.acme-api.pipeline.stage.1]**",
+          "type": "text"
+        },
+        {
+          "fields": [
+            {
+              "doc": "each lane a claude-acp session, guarded by the profile's hook",
+              "label": "pipeline.stage.1.kind",
+              "name": "fleet.acme-api.pipeline.stage.1.kind",
+              "type": "text",
+              "value": "check"
+            },
+            {
+              "doc": "≤ 8 characters; also the Queue mark 🔒db and `queue add N --serial db`",
+              "label": "pipeline.stage.1.name",
+              "name": "fleet.acme-api.pipeline.stage.1.name",
+              "type": "text",
+              "value": "rev"
+            },
+            {
+              "doc": "",
+              "label": "pipeline.stage.1.role",
+              "name": "fleet.acme-api.pipeline.stage.1.role",
+              "type": "text",
+              "value": "rev"
+            },
+            {
+              "doc": "",
+              "keyboard": "number",
+              "label": "pipeline.stage.1.rounds",
+              "name": "fleet.acme-api.pipeline.stage.1.rounds",
+              "type": "text",
+              "value": "3"
+            }
+          ],
+          "id": "cfg-fleet-acme-api-pipeline-stage-1",
+          "submit": {
+            "action": "config-check",
+            "label": "Check",
+            "values": {
+              "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+              "table": "fleet.acme-api.pipeline.stage.1"
+            }
+          },
+          "type": "config"
+        },
+        {
+          "id": "cfg-fleet-acme-api-pipeline-stage-1-next-head",
+          "markdown": "**[fleet.acme-api.pipeline.stage.1.next]**",
+          "type": "text"
+        },
+        {
+          "fields": [
+            {
+              "doc": "",
+              "label": "pipeline.stage.1.next.FAIL",
+              "name": "fleet.acme-api.pipeline.stage.1.next.FAIL",
+              "type": "text",
+              "value": "impl"
+            },
+            {
+              "doc": "",
+              "label": "pipeline.stage.1.next.PASS",
+              "name": "fleet.acme-api.pipeline.stage.1.next.PASS",
+              "type": "text",
+              "value": "sec"
+            }
+          ],
+          "id": "cfg-fleet-acme-api-pipeline-stage-1-next",
+          "submit": {
+            "action": "config-check",
+            "label": "Check",
+            "values": {
+              "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+              "table": "fleet.acme-api.pipeline.stage.1.next"
+            }
+          },
+          "type": "config"
+        },
+        {
+          "id": "cfg-fleet-acme-api-pipeline-stage-2-head",
+          "markdown": "**[fleet.acme-api.pipeline.stage.2]**",
+          "type": "text"
+        },
+        {
+          "fields": [
+            {
+              "doc": "each lane a claude-acp session, guarded by the profile's hook",
+              "label": "pipeline.stage.2.kind",
+              "name": "fleet.acme-api.pipeline.stage.2.kind",
+              "type": "text",
+              "value": "check"
+            },
+            {
+              "doc": "≤ 8 characters; also the Queue mark 🔒db and `queue add N --serial db`",
+              "label": "pipeline.stage.2.name",
+              "name": "fleet.acme-api.pipeline.stage.2.name",
+              "type": "text",
+              "value": "sec"
+            },
+            {
+              "doc": "",
+              "label": "pipeline.stage.2.role",
+              "name": "fleet.acme-api.pipeline.stage.2.role",
+              "type": "text",
+              "value": "sec"
+            },
+            {
+              "doc": "",
+              "keyboard": "number",
+              "label": "pipeline.stage.2.rounds",
+              "name": "fleet.acme-api.pipeline.stage.2.rounds",
+              "type": "text",
+              "value": "2"
+            }
+          ],
+          "id": "cfg-fleet-acme-api-pipeline-stage-2",
+          "submit": {
+            "action": "config-check",
+            "label": "Check",
+            "values": {
+              "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+              "table": "fleet.acme-api.pipeline.stage.2"
+            }
+          },
+          "type": "config"
+        },
+        {
+          "id": "cfg-fleet-acme-api-pipeline-stage-2-next-head",
+          "markdown": "**[fleet.acme-api.pipeline.stage.2.next]**",
+          "type": "text"
+        },
+        {
+          "fields": [
+            {
+              "doc": "",
+              "label": "pipeline.stage.2.next.FAIL",
+              "name": "fleet.acme-api.pipeline.stage.2.next.FAIL",
+              "type": "text",
+              "value": "impl"
+            },
+            {
+              "doc": "",
+              "label": "pipeline.stage.2.next.PASS",
+              "name": "fleet.acme-api.pipeline.stage.2.next.PASS",
+              "type": "text",
+              "value": "gates"
+            }
+          ],
+          "id": "cfg-fleet-acme-api-pipeline-stage-2-next",
+          "submit": {
+            "action": "config-check",
+            "label": "Check",
+            "values": {
+              "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+              "table": "fleet.acme-api.pipeline.stage.2.next"
+            }
+          },
+          "type": "config"
+        },
+        {
+          "id": "cfg-fleet-acme-api-pipeline-stage-3-head",
+          "markdown": "**[fleet.acme-api.pipeline.stage.3]**",
+          "type": "text"
+        },
+        {
+          "fields": [
+            {
+              "doc": "each lane a claude-acp session, guarded by the profile's hook",
+              "label": "pipeline.stage.3.kind",
+              "name": "fleet.acme-api.pipeline.stage.3.kind",
+              "type": "text",
+              "value": "gate"
+            },
+            {
+              "doc": "≤ 8 characters; also the Queue mark 🔒db and `queue add N --serial db`",
+              "label": "pipeline.stage.3.name",
+              "name": "fleet.acme-api.pipeline.stage.3.name",
+              "type": "text",
+              "value": "gates"
+            },
+            {
+              "doc": "",
+              "keyboard": "number",
+              "label": "pipeline.stage.3.rounds",
+              "name": "fleet.acme-api.pipeline.stage.3.rounds",
+              "type": "text",
+              "value": "3"
+            }
+          ],
+          "id": "cfg-fleet-acme-api-pipeline-stage-3",
+          "submit": {
+            "action": "config-check",
+            "label": "Check",
+            "values": {
+              "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+              "table": "fleet.acme-api.pipeline.stage.3"
+            }
+          },
+          "type": "config"
+        },
+        {
+          "id": "cfg-fleet-acme-api-pipeline-stage-3-next-head",
+          "markdown": "**[fleet.acme-api.pipeline.stage.3.next]**",
+          "type": "text"
+        },
+        {
+          "fields": [
+            {
+              "doc": "",
+              "label": "pipeline.stage.3.next.ci_red",
+              "name": "fleet.acme-api.pipeline.stage.3.next.ci_red",
+              "type": "text",
+              "value": "impl"
+            },
+            {
+              "doc": "",
+              "label": "pipeline.stage.3.next.conflict",
+              "name": "fleet.acme-api.pipeline.stage.3.next.conflict",
+              "type": "text",
+              "value": "impl:update"
+            },
+            {
+              "doc": "",
+              "label": "pipeline.stage.3.next.ok",
+              "name": "fleet.acme-api.pipeline.stage.3.next.ok",
+              "type": "text",
+              "value": "merge"
+            }
+          ],
+          "id": "cfg-fleet-acme-api-pipeline-stage-3-next",
+          "submit": {
+            "action": "config-check",
+            "label": "Check",
+            "values": {
+              "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+              "table": "fleet.acme-api.pipeline.stage.3.next"
+            }
+          },
+          "type": "config"
+        },
+        {
+          "id": "cfg-fleet-acme-api-role-impl-head",
+          "markdown": "**[fleet.acme-api.role.impl]**",
+          "type": "text"
+        },
+        {
+          "fields": [
+            {
+              "doc": "",
+              "label": "role.impl.harness",
+              "name": "fleet.acme-api.role.impl.harness",
+              "options": [
+                "claude"
+              ],
+              "type": "picker",
+              "value": "claude"
+            }
+          ],
+          "id": "cfg-fleet-acme-api-role-impl",
+          "submit": {
+            "action": "config-check",
+            "label": "Check",
+            "values": {
+              "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+              "table": "fleet.acme-api.role.impl"
+            }
+          },
+          "type": "config"
+        },
+        {
+          "id": "cfg-fleet-acme-api-role-orchestrator-head",
+          "markdown": "**[fleet.acme-api.role.orchestrator]**",
+          "type": "text"
+        },
+        {
+          "fields": [
+            {
+              "doc": "",
+              "label": "role.orchestrator.harness",
+              "name": "fleet.acme-api.role.orchestrator.harness",
+              "options": [
+                "claude"
+              ],
+              "type": "picker",
+              "value": "claude"
+            },
+            {
+              "doc": "",
+              "label": "role.orchestrator.model",
+              "name": "fleet.acme-api.role.orchestrator.model",
+              "options": [
+                "opus",
+                "sonnet"
+              ],
+              "type": "picker",
+              "value": "opus"
+            }
+          ],
+          "id": "cfg-fleet-acme-api-role-orchestrator",
+          "submit": {
+            "action": "config-check",
+            "label": "Check",
+            "values": {
+              "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+              "table": "fleet.acme-api.role.orchestrator"
+            }
+          },
+          "type": "config"
+        },
+        {
+          "id": "cfg-fleet-acme-api-role-rev-head",
+          "markdown": "**[fleet.acme-api.role.rev]**",
+          "type": "text"
+        },
+        {
+          "fields": [
+            {
+              "doc": "",
+              "label": "role.rev.harness",
+              "name": "fleet.acme-api.role.rev.harness",
+              "options": [
+                "claude"
+              ],
+              "type": "picker",
+              "value": "claude"
+            },
+            {
+              "doc": "",
+              "label": "role.rev.model",
+              "name": "fleet.acme-api.role.rev.model",
+              "options": [
+                "opus",
+                "sonnet"
+              ],
+              "type": "picker",
+              "value": "opus"
+            }
+          ],
+          "id": "cfg-fleet-acme-api-role-rev",
+          "submit": {
+            "action": "config-check",
+            "label": "Check",
+            "values": {
+              "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+              "table": "fleet.acme-api.role.rev"
+            }
+          },
+          "type": "config"
+        },
+        {
+          "id": "cfg-fleet-acme-api-role-sec-head",
+          "markdown": "**[fleet.acme-api.role.sec]**",
+          "type": "text"
+        },
+        {
+          "fields": [
+            {
+              "doc": "",
+              "label": "role.sec.harness",
+              "name": "fleet.acme-api.role.sec.harness",
+              "options": [
+                "claude"
+              ],
+              "type": "picker",
+              "value": "claude"
+            },
+            {
+              "doc": "",
+              "label": "role.sec.model",
+              "name": "fleet.acme-api.role.sec.model",
+              "options": [
+                "opus",
+                "sonnet"
+              ],
+              "type": "picker",
+              "value": "opus"
+            }
+          ],
+          "id": "cfg-fleet-acme-api-role-sec",
+          "submit": {
+            "action": "config-check",
+            "label": "Check",
+            "values": {
+              "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+              "table": "fleet.acme-api.role.sec"
+            }
+          },
+          "type": "config"
+        }
+      ],
+      "fold": {
+        "open": false
+      },
+      "header": "[fleet.acme-api] · 32 set",
+      "id": "s-fleet-acme-api",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "fields": [
+            {
+              "doc": "drover merge target; main is never a target",
+              "label": "integration",
+              "name": "fleet.acme-ios.integration",
+              "type": "text",
+              "value": "staging"
+            },
+            {
+              "doc": "",
+              "label": "local",
+              "name": "fleet.acme-ios.local",
+              "type": "text",
+              "value": "/srv/acme/acme-ios"
+            },
+            {
+              "as": "check",
+              "doc": "`drover pause|resume api`: no next, impl/rev spawns refuse PAUSED",
+              "label": "paused",
+              "name": "fleet.acme-ios.paused",
+              "type": "toggle",
+              "value": true
+            },
+            {
+              "doc": "",
+              "label": "repo",
+              "name": "fleet.acme-ios.repo",
+              "type": "text",
+              "value": "acme-example/acme-ios"
+            }
+          ],
+          "id": "cfg-fleet-acme-ios",
+          "submit": {
+            "action": "config-check",
+            "label": "Check",
+            "values": {
+              "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+              "table": "fleet.acme-ios"
+            }
+          },
+          "type": "config"
+        },
+        {
+          "id": "cfg-fleet-acme-ios-role-impl-head",
+          "markdown": "**[fleet.acme-ios.role.impl]**",
+          "type": "text"
+        },
+        {
+          "fields": [
+            {
+              "doc": "",
+              "label": "role.impl.harness",
+              "name": "fleet.acme-ios.role.impl.harness",
+              "options": [
+                "claude"
+              ],
+              "type": "picker",
+              "value": "claude"
+            },
+            {
+              "doc": "",
+              "label": "role.impl.model",
+              "name": "fleet.acme-ios.role.impl.model",
+              "options": [
+                "opus",
+                "sonnet"
+              ],
+              "type": "picker",
+              "value": "opus"
+            }
+          ],
+          "id": "cfg-fleet-acme-ios-role-impl",
+          "submit": {
+            "action": "config-check",
+            "label": "Check",
+            "values": {
+              "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+              "table": "fleet.acme-ios.role.impl"
+            }
+          },
+          "type": "config"
+        }
+      ],
+      "fold": {
+        "open": false
+      },
+      "header": "[fleet.acme-ios] · 6 set",
+      "id": "s-fleet-acme-ios",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "fields": [
+            {
+              "doc": "drover merge target; main is never a target",
+              "label": "integration",
+              "name": "fleet.acme-web.integration",
+              "type": "text",
+              "value": "staging"
+            },
+            {
+              "doc": "",
+              "label": "local",
+              "name": "fleet.acme-web.local",
+              "type": "text",
+              "value": "/srv/acme/acme-web"
+            },
+            {
+              "doc": "",
+              "label": "repo",
+              "name": "fleet.acme-web.repo",
+              "type": "text",
+              "value": "acme-example/acme-web"
+            }
+          ],
+          "id": "cfg-fleet-acme-web",
+          "submit": {
+            "action": "config-check",
+            "label": "Check",
+            "values": {
+              "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+              "table": "fleet.acme-web"
+            }
+          },
+          "type": "config"
+        },
+        {
+          "id": "cfg-fleet-acme-web-role-impl-head",
+          "markdown": "**[fleet.acme-web.role.impl]**",
+          "type": "text"
+        },
+        {
+          "fields": [
+            {
+              "doc": "none|low|medium|high|xhigh: Claude effort",
+              "label": "role.impl.effort",
+              "name": "fleet.acme-web.role.impl.effort",
+              "options": [
+                "none",
+                "low",
+                "medium",
+                "high",
+                "xhigh"
+              ],
+              "type": "picker",
+              "value": "xhigh"
+            },
+            {
+              "doc": "",
+              "label": "role.impl.harness",
+              "name": "fleet.acme-web.role.impl.harness",
+              "options": [
+                "claude"
+              ],
+              "type": "picker",
+              "value": "claude"
+            },
+            {
+              "doc": "",
+              "label": "role.impl.model",
+              "name": "fleet.acme-web.role.impl.model",
+              "options": [
+                "opus",
+                "sonnet"
+              ],
+              "type": "picker",
+              "value": "opus"
+            }
+          ],
+          "id": "cfg-fleet-acme-web-role-impl",
+          "submit": {
+            "action": "config-check",
+            "label": "Check",
+            "values": {
+              "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+              "table": "fleet.acme-web.role.impl"
+            }
+          },
+          "type": "config"
+        },
+        {
+          "id": "cfg-fleet-acme-web-role-rev-head",
+          "markdown": "**[fleet.acme-web.role.rev]**",
+          "type": "text"
+        },
+        {
+          "fields": [
+            {
+              "doc": "",
+              "label": "role.rev.harness",
+              "name": "fleet.acme-web.role.rev.harness",
+              "options": [
+                "claude"
+              ],
+              "type": "picker",
+              "value": "claude"
+            },
+            {
+              "doc": "",
+              "label": "role.rev.profile",
+              "name": "fleet.acme-web.role.rev.profile",
+              "type": "text",
+              "value": "fleet-rev"
+            }
+          ],
+          "id": "cfg-fleet-acme-web-role-rev",
+          "submit": {
+            "action": "config-check",
+            "label": "Check",
+            "values": {
+              "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+              "table": "fleet.acme-web.role.rev"
+            }
+          },
+          "type": "config"
+        }
+      ],
+      "fold": {
+        "open": false
+      },
+      "header": "[fleet.acme-web] · 8 set",
+      "id": "s-fleet-acme-web",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "fields": [
+            {
+              "doc": "drover merge target; main is never a target",
+              "label": "integration",
+              "name": "fleet.docs.integration",
+              "type": "text",
+              "value": "staging"
+            },
+            {
+              "doc": "",
+              "label": "local",
+              "name": "fleet.docs.local",
+              "type": "text",
+              "value": "/srv/acme/docs"
+            },
+            {
+              "doc": "",
+              "label": "repo",
+              "name": "fleet.docs.repo",
+              "type": "text",
+              "value": "acme-example/docs"
+            }
+          ],
+          "id": "cfg-fleet-docs",
+          "submit": {
+            "action": "config-check",
+            "label": "Check",
+            "values": {
+              "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+              "table": "fleet.docs"
+            }
+          },
+          "type": "config"
+        },
+        {
+          "id": "cfg-fleet-docs-role-impl-head",
+          "markdown": "**[fleet.docs.role.impl]**",
+          "type": "text"
+        },
+        {
+          "fields": [
+            {
+              "doc": "none|low|medium|high|xhigh: Claude effort",
+              "label": "role.impl.effort",
+              "name": "fleet.docs.role.impl.effort",
+              "options": [
+                "none",
+                "low",
+                "medium",
+                "high",
+                "xhigh"
+              ],
+              "type": "picker",
+              "value": "high"
+            },
+            {
+              "doc": "",
+              "label": "role.impl.harness",
+              "name": "fleet.docs.role.impl.harness",
+              "options": [
+                "claude"
+              ],
+              "type": "picker",
+              "value": "claude"
+            },
+            {
+              "doc": "",
+              "label": "role.impl.model",
+              "name": "fleet.docs.role.impl.model",
+              "options": [
+                "opus",
+                "sonnet"
+              ],
+              "type": "picker",
+              "value": "sonnet"
+            }
+          ],
+          "id": "cfg-fleet-docs-role-impl",
+          "submit": {
+            "action": "config-check",
+            "label": "Check",
+            "values": {
+              "base": "5d13f3741e9bbcec4d14113d22ac8f423b48690968c965a8eaa86283e5e4fb6f",
+              "table": "fleet.docs.role.impl"
+            }
+          },
+          "type": "config"
+        }
+      ],
+      "fold": {
+        "open": false
+      },
+      "header": "[fleet.docs] · 6 set",
+      "id": "s-fleet-docs",
+      "type": "section"
+    }
+  ],
+  "id": "settings",
+  "title": "Settings",
+  "type": "screen"
+}

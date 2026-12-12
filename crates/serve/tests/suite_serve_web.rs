@@ -37,6 +37,8 @@ mod desk_shell;
 mod desk_stream;
 #[path = "desk_wave2.rs"]
 mod desk_wave2;
+#[path = "desk_writes.rs"]
+mod desk_writes;
 #[path = "edge_door.rs"]
 mod edge_door;
 #[path = "events_tab.rs"]
