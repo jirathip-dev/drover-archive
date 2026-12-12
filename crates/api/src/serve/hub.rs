@@ -414,7 +414,8 @@ impl Server<'_> {
             let gone = || line("410 Gone", "the tail was read again: open the lane once more");
             return page.map_or_else(gone, |v| ("200 OK", JSON, v.to_string().into_bytes()));
         }
-        let Some((_, tag, json)) = self.hub.read(self, ctx, &Key::new(path, &form(query), paired), 0) else {
+        let q = super::screens::fill(ctx, auth.as_ref().ok().map(|d| d.label.as_str()), path, form(query));
+        let Some((_, tag, json)) = self.hub.read(self, ctx, &Key::new(path, &q, paired), 0) else {
             return line("404 Not Found", "no such screen");
         };
         *extra += &format!("ETag: {tag}\r\n");
@@ -435,12 +436,13 @@ impl Server<'_> {
         };
         let dev = crate::devices::check(self.ctx, header(head, "drover-device").unwrap_or_default());
         let paired = dev.is_ok();
+        let label = dev.as_ref().ok().map(|d| d.label.clone());
         let who = match dev {
             Ok(d) => d.hash,
             Err(_) => s.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default(),
         };
         let slot = StreamSlot::take(&self.streams, who);
-        let q = form(query);
+        let q = super::screens::fill(self.ctx, label.as_deref(), base, form(query));
         let mine = Arc::new(Queue::default());
         let first = (slot.is_some() && self.allowed(self.ctx, head))
             .then(|| self.hub.read(self, &ctx(), &Key::new(base, &q, paired), 0))

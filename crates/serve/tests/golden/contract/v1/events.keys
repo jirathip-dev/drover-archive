@@ -1,0 +1,36 @@
+list[].act: string
+list[].coat: string
+list[].fleet: string
+list[].glyph: string
+list[].imp: boolean
+list[].issue: null
+list[].issue: number
+list[].k = "merged"
+list[].k = "needs-you"
+list[].k: null
+list[].opens.fleet: string
+list[].opens.id: null
+list[].opens.id: string
+list[].opens.issue: null
+list[].opens.issue: number
+list[].opens.k = "ask"
+list[].opens.k = "commit"
+list[].opens.k = "issue"
+list[].opens.k = "lane"
+list[].opens.k = "pr"
+list[].opens.k = "run"
+list[].opens.k = "thread"
+list[].plain: string
+list[].pr: null
+list[].pr: number
+list[].run: null
+list[].seq: number
+list[].step: string
+list[].text: string
+list[].tone: string
+list[].ts: number
+list[].type: string
+more: null
+now: number
+refresh: boolean
+seq: number

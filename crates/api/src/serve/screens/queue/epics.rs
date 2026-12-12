@@ -19,7 +19,7 @@ fn head(f: &str, e: &Epic, tap: k::Tap) -> k::Row {
         .tap(tap)
 }
 
-fn hot(r: &QueueRow) -> bool {
+pub(in crate::serve::screens) fn hot(r: &QueueRow) -> bool {
     let s = r.state.split('(').next().unwrap_or_default();
     r.live
         || matches!(

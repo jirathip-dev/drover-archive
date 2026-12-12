@@ -1,0 +1,71 @@
+{
+  "actions": [
+    {
+      "action": "drive",
+      "label": "Drive now",
+      "values": {
+        "fleet": "acme-api"
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "blocks": [
+        {
+          "id": "age-list",
+          "rows": [
+            {
+              "id": "age-row",
+              "subtitle": {
+                "text": "as of: not yet known",
+                "tone": "warn"
+              },
+              "title": "Snapshot",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "snapshot",
+      "id": "age",
+      "type": "section"
+    },
+    {
+      "action": "filter",
+      "id": "fleet",
+      "name": "fleet",
+      "options": [
+        {
+          "label": "acme-api 0",
+          "value": "acme-api"
+        },
+        {
+          "label": "acme-web 5",
+          "value": "acme-web"
+        },
+        {
+          "label": "acme-ios 0",
+          "value": "acme-ios"
+        },
+        {
+          "label": "docs 1",
+          "value": "docs"
+        }
+      ],
+      "selected": [
+        "acme-api"
+      ],
+      "type": "chips"
+    },
+    {
+      "id": "projects-none",
+      "markdown": "No open epic.",
+      "type": "text"
+    }
+  ],
+  "id": "desk-projects-acme-api",
+  "stream": "/screens/desk/projects/stream",
+  "title": "Projects",
+  "type": "screen"
+}

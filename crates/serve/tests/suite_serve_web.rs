@@ -33,6 +33,8 @@ mod desk_play;
 mod desk_shell;
 #[path = "desk_stream.rs"]
 mod desk_stream;
+#[path = "desk_wave2.rs"]
+mod desk_wave2;
 #[path = "edge_door.rs"]
 mod edge_door;
 #[path = "events_tab.rs"]

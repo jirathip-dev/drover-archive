@@ -36,9 +36,9 @@ export type LoadAnswer = { code: string, line: string, tone: string, };
 export type LoadHost = { name: string, on: boolean, cpu_idle?: number | null, cpu_floor: number, mem_free_gb?: number | null, mem_floor_gb: number, disk_free_gb?: number | null, disk_floor_gb: number, heavy_used?: number | null, heavy_max: number, busy?: string | null, holders: Array<LoadSlot>, waiters: Array<LoadSlot>, cpu: Array<LoadCpu>, history: Array<LoadSample>, };
 
 /**
- * A heavy-slot holder or waiter: `ci-gate` or `lane-build`, its lane's agent, its place in line, past its limit.
+ * A heavy-slot holder or waiter: `ci-gate` or `lane-build`, its lane's agent, its place in line, past its limit; `opens` a `ci-gate`'s Gates run.
  */
-export type LoadSlot = { holder: string, kind: string, cmd: string, since: number, place?: number | null, agent?: string | null, late: boolean, };
+export type LoadSlot = { holder: string, kind: string, cmd: string, since: number, place?: number | null, agent?: string | null, late: boolean, opens?: string | null, };
 
 /**
  * A queued issue that could start but is held, with its code and `drover waiting`'s line.
@@ -488,12 +488,17 @@ export type Conductor = { default: boolean, profile: string, harness: string, mo
 /**
  * The events after `since` (up to `until`) in `list`; over 500, none and `refresh` (read `state` again).
  */
-export type Events = { seq: number, refresh: boolean, list: Array<Ev>, };
+export type Events = { seq: number, refresh: boolean, list: Array<Ev>, now: number, more?: string | null, };
 
 /**
  * One logged event; `k` is the theme moment it plays (merged, fail, needs-you). as the Events tab says it (`serve::words`): `glyph`, `tone`, `text`, shown under [important] (`imp`), its row sprite's `act` and `coat` (its agent's), `plain` (a fold's line), and its issue's `pr` (else the branch's checks `run`).
  */
-export type Ev = { seq: number, ts: number, fleet: string, issue?: number | null, type: string, data: { [key in string]: JsonValue }, k?: string | null, glyph: string, tone: string, text: string, imp: boolean, act: string, coat: string, plain: string, pr?: number | null, run?: string | null, };
+export type Ev = { seq: number, ts: number, fleet: string, issue?: number | null, type: string, data: { [key in string]: JsonValue }, k?: string | null, glyph: string, tone: string, text: string, imp: boolean, act: string, coat: string, plain: string, pr?: number | null, run?: string | null, step?: string | null, opens?: Opens | null, };
+
+/**
+ * What an Activity row opens: `k` issue, pr, commit, thread, ask, lane or run, its fleet, issue and `id` (PR, sha, thread, ask, agent or run).
+ */
+export type Opens = { k: string, fleet: string, issue?: number | null, id?: string | null, };
 
 /**
  * API v1's `issue/<fleet>/<n>`: its recorded verdicts, newest first; its latest why note.

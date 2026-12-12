@@ -77,33 +77,50 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
         ForgeCmd::Run { fleet, sha, cmd } => {
             return crate::pipelines::adhoc::run(ctx, cfg, r, out, (&fleet, &sha, &cmd));
         }
-        ForgeCmd::Rerun { fleet, at, all } => {
-            let f = cfg.fleet(&fleet)?;
-            if f.forge_dir().is_none() {
-                return refused(
-                    "BAD_VALUE",
-                    format!("{fleet} has forge = \"github\": re-run its checks on GitHub"),
-                );
-            }
-            let forge = super::local::LocalForge::new(ctx, r, f);
-            let sha = match at.parse::<u64>() {
-                Ok(n) if at.len() < 7 => {
-                    let branch = branch_of(issue_state(ctx, &fleet, n)?.as_ref(), n);
-                    super::Forge::branch_head(&forge, &branch)?
-                }
-                _ => at,
-            };
-            if all {
-                let tree = crate::pipelines::home(f).map(|h| crate::pipelines::tree(r, &h, &sha));
-                let n = crate::pipelines::results::forget(ctx, &fleet, &tree.unwrap_or_default())?;
-                writeln!(out, "{fleet}: forgot {n} result rows of {sha:.7}'s tree")?;
-            }
-            super::Forge::rerun(&forge, &sha, super::Rerun::All)?;
-            crate::gh::stale(ctx, &fleet);
-            writeln!(out, "{fleet} check {} queued again at {sha:.7}", super::checks::NAME)?;
-        }
+        ForgeCmd::Rerun { fleet, at, all } => writeln!(out, "{}", rerun(ctx, cfg, r, (&fleet, &at), all, "cli")?)?,
     }
     Ok(0)
+}
+
+/// `drover forge rerun`: the check at `at` (an issue's branch head, or a sha) queued again, logged `rerun` with `via`.
+pub fn rerun(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    (fleet, at): (&str, &str),
+    all: bool,
+    via: &str,
+) -> Result<String> {
+    let f = cfg.fleet(fleet)?;
+    if f.forge_dir().is_none() {
+        return refused(
+            "BAD_VALUE",
+            format!("{fleet} has forge = \"github\": re-run its checks on GitHub"),
+        );
+    }
+    let forge = super::local::LocalForge::new(ctx, r, f);
+    let sha = match at.parse::<u64>() {
+        Ok(n) if at.len() < 7 => {
+            let branch = branch_of(issue_state(ctx, fleet, n)?.as_ref(), n);
+            super::Forge::branch_head(&forge, &branch)?
+        }
+        _ => at.to_string(),
+    };
+    let mut line = String::new();
+    if all {
+        let tree = crate::pipelines::home(f).map(|h| crate::pipelines::tree(r, &h, &sha));
+        let n = crate::pipelines::results::forget(ctx, fleet, &tree.unwrap_or_default())?;
+        line = format!("{fleet}: forgot {n} result rows of {sha:.7}'s tree\n");
+    }
+    super::Forge::rerun(&forge, &sha, super::Rerun::All)?;
+    crate::gh::stale(ctx, fleet);
+    let d = serde_json::json!({"pipeline": crate::pipelines::spec::CHECK, "sha": sha, "via": via});
+    let e = crate::events::Event::new(ctx.now, fleet, None, "rerun", d).passive();
+    crate::events::append(&ctx.state, &e)?;
+    Ok(format!(
+        "{line}{fleet} check {} queued again at {sha:.7}",
+        super::checks::NAME
+    ))
 }
 
 /// Run `drover pr open|edit`.

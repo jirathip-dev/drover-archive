@@ -103,7 +103,7 @@ pub struct LoadHost {
     pub history: Vec<LoadSample>,
 }
 
-/// A heavy-slot holder or waiter: `ci-gate` or `lane-build`, its lane's agent, its place in line, past its limit.
+/// A heavy-slot holder or waiter: `ci-gate` or `lane-build`, its lane's agent, its place in line, past its limit; `opens` a `ci-gate`'s Gates run.
 pub struct LoadSlot {
     pub holder: String,
     pub kind: String,
@@ -112,6 +112,7 @@ pub struct LoadSlot {
     pub place: Option<usize>,
     pub agent: Option<String>,
     pub late: bool,
+    pub opens: Option<String>,
 }
 
 /// A queued issue that could start but is held, with its code and `drover waiting`'s line.
@@ -978,6 +979,8 @@ pub struct Events {
     pub seq: u64,
     pub refresh: bool,
     pub list: Vec<Ev>,
+    pub now: u64,
+    pub more: Option<String>,
 }
 
 /// One logged event; `k` is the theme moment it plays (merged, fail, needs-you). as the Events tab says it (`serve::words`): `glyph`, `tone`, `text`, shown under [important] (`imp`), its row sprite's `act` and `coat` (its agent's), `plain` (a fold's line), and its issue's `pr` (else the branch's checks `run`).
@@ -999,6 +1002,79 @@ pub struct Ev {
     pub plain: String,
     pub pr: Option<u64>,
     pub run: Option<String>,
+    pub step: Option<String>,
+    pub opens: Option<Opens>,
+}
+
+/// What an Activity row opens: `k` issue, pr, commit, thread, ask, lane or run, its fleet, issue and `id` (PR, sha, thread, ask, agent or run).
+pub struct Opens {
+    pub k: String,
+    pub fleet: String,
+    pub issue: Option<u64>,
+    pub id: Option<String>,
+}
+
+/// API v1's `gates?fleet=`: each fleet's runs at its integration head and at each open PR head, its flaky and nightly-red issues.
+pub struct Gates {
+    pub now: u64,
+    pub fleets: Vec<GateFleet>,
+}
+
+pub struct GateFleet {
+    pub fleet: String,
+    pub head: GateHead,
+    pub prs: Vec<GatePr>,
+    pub flaky: Vec<Linked>,
+    pub nightly: Vec<Linked>,
+}
+
+/// The integration head drover last ran at (`sha` empty: none yet) and the newest run of each pipeline there.
+pub struct GateHead {
+    pub sha: String,
+    pub runs: Vec<GateRun>,
+}
+
+pub struct GatePr {
+    pub issue: u64,
+    pub pr: u64,
+    pub sha: String,
+    pub runs: Vec<GateRun>,
+}
+
+/// A run: queued, running, waiting-approval, held, success, failure, error, cancelled; `card` a waiting `approve` step's run card.
+pub struct GateRun {
+    pub id: u64,
+    pub fleet: String,
+    pub pipeline: String,
+    pub trigger: String,
+    pub sha: String,
+    pub state: String,
+    pub queued: u64,
+    pub started: Option<u64>,
+    pub finished: Option<u64>,
+    pub card: Option<String>,
+}
+
+/// A `flaky: <test>` or `soak: <gate>` job's open issue.
+pub struct Linked {
+    pub name: String,
+    pub issue: Option<u64>,
+}
+
+/// API v1's `gates/<fleet>/<run>`: a run and its steps.
+pub struct GateRunView {
+    pub run: GateRun,
+    pub steps: Vec<GateStep>,
+}
+
+/// A step: its state, exit code, seconds, log tail and kept files (`/kept/<fleet>/<run>/<idx>/<file>`).
+pub struct GateStep {
+    pub name: String,
+    pub state: String,
+    pub exit: Option<i32>,
+    pub secs: Option<u64>,
+    pub tail: String,
+    pub kept: Vec<String>,
 }
 
 /// API v1's `issue/<fleet>/<n>`: its recorded verdicts, newest first; its latest why note.

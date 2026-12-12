@@ -21,7 +21,7 @@ fn strip(stage: &[crate::serve::Stage]) -> String {
     stage.iter().map(chip).collect::<Vec<_>>().join(" ")
 }
 
-pub(super) fn row(
+pub(in crate::serve::screens) fn row(
     ctx: &Ctx,
     ev: &[Event],
     paused: bool,

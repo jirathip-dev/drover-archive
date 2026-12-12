@@ -28,6 +28,8 @@ const V1_PAIRED: &[&str] = &[
     "handoff-move",
     "card-send",
     "send",
+    "forge-rerun",
+    "pipeline-rerun",
 ];
 
 const PATHS: [(&str, &str); 3] = [("menu", "/answer"), ("act", "/act"), ("setup", "/setup")];
@@ -204,13 +206,7 @@ impl Server<'_> {
                 |e| reply("404 Not Found", "NOT_FOUND", format!("{e:#}")),
                 |r| out("200 OK", &r),
             ),
-            ("GET", Some("events")) => {
-                let n = |k: &str| f.get(k).and_then(|n| n.parse().ok());
-                out(
-                    "200 OK",
-                    &events(ctx, n("since").unwrap_or(0), n("until").unwrap_or(u64::MAX), 500),
-                )
-            }
+            ("GET", Some("events")) => out("200 OK", &events_read(ctx, &f)),
             ("GET", Some(x)) if (lane.is_some() || x.starts_with("job/")) && !paired => {
                 reply("401 Unauthorized", "UNPAIRED", "pair this device first")
             }
@@ -735,7 +731,7 @@ fn issue(ctx: &Ctx, fleet: &str, n: u64) -> IssueView {
     }
 }
 
-const DESK: [&str; 5] = ["issue/", "pr/", "commit/", "issues", "designs"];
+const DESK: [&str; 6] = ["issue/", "pr/", "commit/", "issues", "gates", "designs"];
 
 fn at_fleet<'a>(cfg: Option<&'a Config>, at: &'a str) -> Option<(&'a crate::config::Fleet, &'a str)> {
     let (f, rest) = at.split_once('/')?;
@@ -748,6 +744,12 @@ impl Server<'_> {
         let fleet = |at| at_fleet(cfg.as_ref(), at);
         let found = if x == "issues" {
             serde_json::to_value(super::screens::issues(ctx, f)).ok()
+        } else if x == "gates" {
+            serde_json::to_value(super::screens::gates(ctx, f)).ok()
+        } else if let Some((fc, run)) = x.strip_prefix("gates/").and_then(fleet) {
+            (run.parse().ok())
+                .and_then(|id| super::screens::gate_run(ctx, &fc.name, id))
+                .and_then(|v| serde_json::to_value(v).ok())
         } else if x == "designs" {
             serde_json::to_value(self.designs(ctx)).ok()
         } else if let Some((fc, folder)) = x.strip_prefix("designs/").and_then(fleet) {
@@ -947,6 +949,14 @@ pub(super) fn events(ctx: &Ctx, since: u64, until: u64, cap: usize) -> Events {
     feed(ctx, &after.unwrap_or_default(), cap)
 }
 
+fn events_read(ctx: &Ctx, f: &BTreeMap<String, String>) -> Events {
+    if ["before", "n", "step", "fleet"].iter().any(|k| f.contains_key(*k)) {
+        return super::screens::events_page(ctx, f);
+    }
+    let n = |k: &str| f.get(k).and_then(|n| n.parse().ok());
+    events(ctx, n("since").unwrap_or(0), n("until").unwrap_or(u64::MAX), 500)
+}
+
 pub(super) fn feed(ctx: &Ctx, after: &[Event], cap: usize) -> Events {
     let cfg = Config::kept(ctx).ok();
     let (seq, refresh) = (crate::db::last_seq(&ctx.state), after.len() > cap);
@@ -988,12 +998,20 @@ pub(super) fn feed(ctx: &Ctx, after: &[Event], cap: usize) -> Events {
                 act: act.into(),
                 coat: e.str("agent").filter(|a| !a.is_empty()).map_or(String::new(), coat),
                 plain: plain(e),
+                step: super::screens::step(&e.kind).map(String::from),
+                opens: super::screens::opens(e, pr),
                 pr,
                 run,
             }
         })
         .collect();
-    Events { seq, refresh, list }
+    Events {
+        seq,
+        refresh,
+        list,
+        now: ctx.now,
+        more: None,
+    }
 }
 
 fn roots(ctx: &Ctx, mut tab: crate::api::HostTab) -> crate::api::HostTab {

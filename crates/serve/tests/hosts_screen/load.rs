@@ -340,3 +340,65 @@ fn the_load_screen_draws_tiles_with_charts_a_red_late_holder_and_a_no_history_st
         "{later}"
     );
 }
+
+fn side_load(s: &Server, now: u64) -> Value {
+    let side = get(s, "/screens/desk/side", now);
+    let nav = by_id(&side, "side-nav").unwrap().clone();
+    let link = nav["footer"].as_array().unwrap().iter().find(|l| l["label"] == "Load");
+    link.unwrap()["badge"].clone()
+}
+
+fn taps(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::Object(o) => {
+            out.extend(o.get("sheet").and_then(Value::as_str).map(String::from));
+            o.values().for_each(|v| taps(v, out));
+        }
+        Value::Array(a) => a.iter().for_each(|v| taps(v, out)),
+        _ => {}
+    }
+}
+
+#[test]
+fn the_desk_sidebar_load_link_badges_full_slots_red_held_starts_amber_and_calm_none() {
+    let fit = |waiter: bool, held: bool| Case {
+        disk_mb: 200_000,
+        load: 0.1,
+        waiter,
+        held,
+        ..ALL
+    };
+    let cases = [
+        (fit(true, true), json!({"count": 3, "tone": "bad"})),
+        (fit(false, true), json!({"count": 1, "tone": "warn"})),
+        (fit(false, false), Value::Null),
+    ];
+    for (i, (k, want)) in cases.iter().enumerate() {
+        let (c, sh, f, _held) = fleet(&format!("desk-load-{i}"), k);
+        let w = sh.on(&f);
+        let s = sampled(&c, &w);
+        assert_eq!(side_load(&s, c.now), *want, "case {i}");
+    }
+}
+
+#[test]
+fn a_ci_gate_waiter_row_opens_its_run_on_the_gates_screen() {
+    let (c, sh, f, _held) = fleet("desk-load-ci", &ALL);
+    let sha = "a".repeat(40);
+    let q = drover::pipelines::runs::queue(&c, "sendmeter", "check", ("head", &sha, ""), ("", "set")).unwrap();
+    let drover::pipelines::runs::Queued::New(id) = q else {
+        panic!("{q:?}")
+    };
+    let w = sh.on(&f);
+    let s = sampled(&c, &w);
+    let l = get(&s, "/api/v1/load", c.now);
+    let ci = &l["hosts"][0]["waiters"][0];
+    assert_eq!(ci["kind"], "ci-gate", "{l}");
+    let to = format!("/screens/gates/sendmeter/{id}");
+    assert_eq!(ci["opens"], json!(to));
+    let mut all = vec![];
+    taps(&get(&s, "/screens/hosts", c.now), &mut all);
+    assert!(all.contains(&to), "the ci-gate row's tap: {all:?}");
+    let run = get(&s, &to, c.now);
+    assert_eq!(run["id"], json!(format!("run-sendmeter-{id}")), "{run}");
+}

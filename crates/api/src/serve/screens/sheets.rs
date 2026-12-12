@@ -318,6 +318,9 @@ fn kept_files(root: &Path, dir: &Path, out: &mut Vec<String>) {
 }
 
 pub(in crate::serve) fn check_file(ctx: &Ctx, at: &str) -> Option<PathBuf> {
+    if let Some(kept) = at.strip_prefix("kept/") {
+        return super::kept_file(ctx, kept);
+    }
     let mut it = at.splitn(3, '/');
     let (f, sha, rel) = (it.next()?, it.next()?, it.next()?);
     let c = checks::get(ctx, f, sha).ok()??;

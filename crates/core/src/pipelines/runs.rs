@@ -379,6 +379,14 @@ pub fn resolve(ctx: &Ctx, (id, spec, ord): (u64, &str, &str), steps: &[(Step, Pa
 
 /// End run `id` before any step ran (its pipeline is gone or its file invalid): `state`, `why`.
 pub fn end(ctx: &Ctx, id: u64, state: &str, why: &str) -> Result<bool> {
+    let ended = end_row(ctx, id, state, why)?;
+    if ended && state != "skipped" {
+        done(ctx, id, state)?;
+    }
+    Ok(ended)
+}
+
+fn end_row(ctx: &Ctx, id: u64, state: &str, why: &str) -> Result<bool> {
     let q = "UPDATE pipeline_runs SET state = ?2, why = ?3, finished_at = ?4, pid = 0 \
         WHERE id = ?1 AND state IN ('queued', 'running', 'waiting-approval', 'held')";
     let at = crate::now().max(ctx.now);
@@ -500,9 +508,30 @@ pub fn finish(ctx: &Ctx, run: &Run, (host, pid): (&str, u32), state: &str, why: 
     let q = "UPDATE pipeline_runs SET state = ?5, finished_at = ?6, why = ?7 \
         WHERE id = ?1 AND state = 'running' AND host = ?2 AND pid = ?3 AND attempt = ?4";
     let at = crate::now().max(ctx.now);
-    db(ctx, |c| {
+    let ended = db(ctx, |c| {
         Ok(c.execute(q, params![run.id, host, pid, run.attempt, state, at, why])? == 1)
-    })
+    })?;
+    if ended {
+        done(ctx, run.id, state)?;
+    }
+    Ok(ended)
+}
+
+fn done(ctx: &Ctx, id: u64, state: &str) -> Result<()> {
+    let Some(run) = get(ctx, id)? else { return Ok(()) };
+    let log = crate::events::working(&ctx.state)?;
+    let head = |n: u64| {
+        crate::gh::cached_pr(ctx, &run.fleet, n)
+            .get("headRefOid")
+            .and_then(serde_json::Value::as_str)
+            == Some(run.sha.as_str())
+    };
+    let issue = (log.states.values())
+        .find(|s| s.fleet == run.fleet && !s.done() && head(s.issue))
+        .map(|s| s.issue);
+    let d = serde_json::json!({"pipeline": run.pipeline, "run": id, "sha": run.sha, "state": state});
+    let e = crate::events::Event::new(ctx.now, &run.fleet, issue, "run-done", d).passive();
+    crate::events::append(&ctx.state, &e)
 }
 
 /// Set step `idx` of `run` (while it is still this attempt): its state and, once done, its exit code.

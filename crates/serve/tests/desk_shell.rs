@@ -121,6 +121,13 @@ fn every_screen_of_todays_page_is_reachable_from_desks_sidebar_with_the_old_hash
         "/screens/scene".into(),
         "/screens/notify".into(),
     ]);
+    for (old, view) in [
+        ("/screens/queue", "/screens/desk/backlog"),
+        ("/screens/events", "/screens/desk/activity"),
+    ] {
+        assert!(today.remove(old), "#2495, #2496: {view} stands in for {old}");
+        today.insert(view.into());
+    }
     let nodes = main_nodes();
     let on_desk: BTreeSet<String> = nodes.iter().map(|n| n.1.clone()).collect();
     assert_eq!(
@@ -129,8 +136,8 @@ fn every_screen_of_todays_page_is_reachable_from_desks_sidebar_with_the_old_hash
         "placed in /desk"
     );
     for (id, path) in [
-        ("queue", "/screens/queue"),
-        ("events", "/screens/events"),
+        ("queue", "/screens/desk/backlog"),
+        ("events", "/screens/desk/activity"),
         ("lanes", "/screens/lanes"),
         ("threads", "/screens/threads"),
     ] {
@@ -177,7 +184,7 @@ fn the_sidebar_counts_come_from_the_log_with_no_git_worktree_or_tracker_call() {
         l["badge"]["count"].as_u64()
     };
     assert_eq!(badge("Needs you"), Some(2), "{side}");
-    assert_eq!(badge("Queue"), Some(2), "{side}");
+    assert_eq!(badge("Backlog"), Some(2), "{side}");
 }
 
 #[test]

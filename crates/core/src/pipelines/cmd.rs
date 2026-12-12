@@ -104,15 +104,23 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
             Ok(0)
         }
         PipelineCmd::Rerun { fleet, run } => {
-            let r0 = mine(ctx, &fleet, run)?;
-            runs::rerun(ctx, run)?;
-            crate::gh::stale(ctx, &fleet);
-            writeln!(out, "{} queued again", super::label(&r0))?;
+            writeln!(out, "{}", rerun(ctx, &fleet, run, "cli")?)?;
             Ok(0)
         }
         PipelineCmd::Approve { fleet, run, step } => approve(ctx, out, &fleet, run, &step),
         PipelineCmd::Run { fleet, run } => super::run::run(ctx, cfg, r, out, (&fleet, run)),
     }
+}
+
+/// `drover pipeline rerun`: run `id` of `fleet` queued again from its first step, logged `rerun` with `via`.
+pub fn rerun(ctx: &Ctx, fleet: &str, id: u64, via: &str) -> Result<String> {
+    let r0 = mine(ctx, fleet, id)?;
+    runs::rerun(ctx, id)?;
+    crate::gh::stale(ctx, fleet);
+    let d = json!({"pipeline": r0.pipeline, "run": id, "sha": r0.sha, "via": via});
+    let e = crate::events::Event::new(ctx.now, fleet, None, "rerun", d).passive();
+    crate::events::append(&ctx.state, &e)?;
+    Ok(format!("{} queued again", super::label(&r0)))
 }
 
 fn mine(ctx: &Ctx, fleet: &str, id: u64) -> Result<Run> {

@@ -1,0 +1,105 @@
+{
+  "actions": [
+    {
+      "action": "drive",
+      "label": "Drive now",
+      "values": {
+        "fleet": "acme-api"
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "blocks": [
+        {
+          "id": "age-list",
+          "rows": [
+            {
+              "id": "age-row",
+              "subtitle": {
+                "text": "as of: not yet known",
+                "tone": "warn"
+              },
+              "title": "Snapshot",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "snapshot",
+      "id": "age",
+      "type": "section"
+    },
+    {
+      "action": "filter",
+      "id": "fleet",
+      "name": "fleet",
+      "options": [
+        {
+          "label": "acme-api 0",
+          "value": "acme-api"
+        },
+        {
+          "label": "acme-web 5",
+          "value": "acme-web"
+        },
+        {
+          "label": "acme-ios 0",
+          "value": "acme-ios"
+        },
+        {
+          "label": "docs 1",
+          "value": "docs"
+        }
+      ],
+      "selected": [
+        "acme-api"
+      ],
+      "type": "chips"
+    },
+    {
+      "blocks": [
+        {
+          "id": "rank-none",
+          "markdown": "Nothing queued.",
+          "type": "text"
+        },
+        {
+          "id": "rank",
+          "reorder": {
+            "action": "queue-order",
+            "name": "order"
+          },
+          "rows": [],
+          "type": "list"
+        },
+        {
+          "id": "rank-tail",
+          "rows": [
+            {
+              "accessory": "chevron",
+              "id": "not-queued",
+              "subtitle": "0 open issues",
+              "tap": {
+                "open": "/screens/desk/backlog/unqueued?fleet=acme-api"
+              },
+              "title": "Not queued",
+              "type": "row",
+              "value": "0"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "footer": "A drop sends the new order: drover runs one queue mv or refuses STALE.",
+      "header": "queued (0) · #1–#0 · drag to rank",
+      "id": "queued",
+      "type": "section"
+    }
+  ],
+  "id": "desk-backlog-acme-api",
+  "stream": "/screens/desk/backlog/stream",
+  "title": "Backlog",
+  "type": "screen"
+}

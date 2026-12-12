@@ -27,7 +27,7 @@ mod threads;
 
 pub(super) use cards::{asked_here, needs_human_why, pending};
 pub(super) use designs::is_folder as is_design_folder;
-pub(super) use desk::issues;
+pub(super) use desk::{events_page, fill, gate_path, gate_run, gates, issues, kept_file, opens, step};
 pub(super) use lanes::said;
 pub(super) use parts::{iso, line, state, ticking, Res};
 pub use places::page_places;
@@ -65,6 +65,7 @@ const ACTIONS: [&str; 28] = [
 ];
 
 const AREAS: &[Area] = &[
+    desk::AREA,
     queue::AREA,
     lanes::AREA,
     scene::AREA,
@@ -74,7 +75,6 @@ const AREAS: &[Area] = &[
     hosts::AREA,
     threads::AREA,
     sheets::AREA,
-    desk::AREA,
     designs::AREA,
 ];
 

@@ -53,7 +53,15 @@
                 "count": 8
               },
               "href": "#queue",
-              "label": "Queue"
+              "label": "Backlog"
+            },
+            {
+              "href": "#projects",
+              "label": "Projects"
+            },
+            {
+              "href": "#events",
+              "label": "Activity"
             },
             {
               "badge": {
@@ -63,8 +71,8 @@
               "label": "Lanes"
             },
             {
-              "href": "#events",
-              "label": "Events"
+              "href": "#gates",
+              "label": "Gates"
             },
             {
               "href": "#scene",

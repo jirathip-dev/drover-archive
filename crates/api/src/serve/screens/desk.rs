@@ -1,31 +1,103 @@
-use super::area::{Area, Built, Req};
-use super::Kind;
-use crate::serve::{Config, Ctx, Server};
+use super::area::{Answer, Area, Built, Call, Req};
+use super::parts::{list, Q};
+use super::{Kind, Reply};
+use crate::serve::{working, Config, Ctx, Result, Server};
+use anyhow::Context;
 use blocks as k;
+use std::collections::BTreeMap;
 
+mod activity;
+mod backlog;
+mod gates;
 mod issues;
+pub(in crate::serve) use activity::{opens, page as events_page, step};
+pub(in crate::serve) use gates::{kept_file, read as gates, run as gate_run, run_path as gate_path};
 pub(in crate::serve) use issues::{read as issues, tag_acts};
 
 pub(super) const AREA: Area = Area {
     screen,
-    action: |_, _| None,
-    owner: &[],
+    action,
+    owner: &["queue-order", "queue-to", "gate-rerun", "run-rerun", "fold"],
 };
 
-const TODAY: [(&str, &str, &str); 5] = [
+const TODAY: [(&str, &str, &str); 7] = [
     ("Needs you", "#needs", "needs"),
-    ("Queue", "#queue", "queue"),
+    ("Backlog", "#queue", "queue"),
+    ("Projects", "#projects", ""),
+    ("Activity", "#events", ""),
     ("Lanes", "#lanes", "lanes"),
-    ("Events", "#events", ""),
+    ("Gates", "#gates", "gates"),
     ("Scene", "#scene", ""),
 ];
 const MENU: [(&str, &str); 3] = [("Fleets", "#fleets"), ("Load", "#hosts"), ("Notifications", "#notify")];
+const PICKS: &str = "desk-picks.json";
+
+type Picks = BTreeMap<String, BTreeMap<String, String>>;
+
+fn picks(ctx: &Ctx) -> Picks {
+    let text = std::fs::read_to_string(ctx.state.with_file_name(PICKS)).unwrap_or_default();
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+fn keep(ctx: &Ctx, dev: &str, key: &str, v: &str) -> Result<()> {
+    let mut all = picks(ctx);
+    all.entry(dev.into()).or_default().insert(key.into(), v.into());
+    std::fs::write(ctx.state.with_file_name(PICKS), serde_json::to_string(&all)?)?;
+    Ok(())
+}
+
+pub(in crate::serve) fn fill(ctx: &Ctx, dev: Option<&str>, path: &str, mut q: Q) -> Q {
+    let (Some(dev), true) = (
+        dev,
+        path.starts_with(backlog::PATH) || path.starts_with(backlog::PROJECTS),
+    ) else {
+        return q;
+    };
+    let mine = picks(ctx).remove(dev).unwrap_or_default();
+    if let Some(f) = mine.get("fleet") {
+        q.entry("fleet".into()).or_insert_with(|| f.clone());
+    }
+    let open: Vec<String> = (mine.iter())
+        .filter_map(|(k, v)| Some(format!("{}:{v}", k.strip_prefix("open:")?)))
+        .collect();
+    if !open.is_empty() {
+        q.entry("open".into()).or_insert_with(|| open.join(","));
+    }
+    q
+}
 
 fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
+    if !r.path.starts_with("/screens/desk/") && !r.path.starts_with("/screens/gates") {
+        return None;
+    }
     let cfg = Config::kept(ctx).ok()?;
+    let queue = || {
+        let ev = working(&ctx.state).unwrap_or_default();
+        let lanes = s.lane_list(ctx, &cfg, &ev, &ev.states);
+        (s.queue_tab(ctx), lanes, ev)
+    };
     let b = match r.path {
-        "/screens/desk/side" => side(ctx),
+        "/screens/desk/side" => side(s, ctx),
         "/screens/desk/issues" => issues::draw(&issues(ctx, r.q), &cfg),
+        "/screens/desk/activity" => activity::draw(&activity::page(ctx, &activity::screen_q(r.q)), &cfg, r.q),
+        "/screens/gates" => gates::draw(&gates(ctx, &Q::new()), &cfg, r.q),
+        "/screens/desk/backlog" => {
+            let (tab, lanes, ev) = queue();
+            backlog::backlog(ctx, &ev, (&tab, &lanes), r.q)
+        }
+        "/screens/desk/projects" => {
+            let (tab, lanes, ev) = queue();
+            backlog::projects(ctx, &ev, (&tab, &lanes), r.q)
+        }
+        "/screens/desk/backlog/unqueued" => backlog::unqueued(backlog::picked(&s.queue_tab(ctx), r.q)?, r.q),
+        "/screens/desk/backlog/move" => {
+            let n = r.q.get("issue")?.parse().ok()?;
+            backlog::move_sheet(backlog::picked(&s.queue_tab(ctx), r.q)?, n)?
+        }
+        p if p.starts_with("/screens/gates/") => {
+            let (f, id) = super::sheets::at(p, "/screens/gates/")?;
+            gates::run_sheet(&gate_run(ctx, f, id)?)
+        }
         p => {
             let (f, sha) = p.strip_prefix("/screens/desk/commit/")?.split_once('/')?;
             issues::commit_sheet(&crate::serve::diff::commit(ctx, &s.r, cfg.fleet.get(f)?, sha)?)
@@ -34,9 +106,79 @@ fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
     Some(Built::Block(b))
 }
 
-fn count(ctx: &Ctx, what: &str) -> u64 {
+fn mine(screen: &str) -> Option<&'static str> {
+    [
+        ("backlog", backlog::PATH),
+        ("projects", backlog::PROJECTS),
+        ("unqueued", "/screens/desk/backlog/unqueued"),
+        ("gates", "/screens/gates"),
+        ("activity", "/screens/desk/activity"),
+    ]
+    .into_iter()
+    .find(|(id, _)| {
+        let rest = screen.strip_prefix("desk-").and_then(|s| s.strip_prefix(id));
+        rest.is_some_and(|r| r.is_empty() || r.starts_with('-'))
+    })
+    .map(|x| x.1)
+}
+
+pub(super) fn fleet_of(screen: &str) -> Option<String> {
+    Some(screen.strip_prefix("desk-")?.split_once('-')?.1.to_string())
+}
+
+fn action(s: &Server<'_>, c: &Call<'_>) -> Option<Result<Answer>> {
+    let (ctx, fleet) = (c.ctx, c.fleet());
+    Some(match c.name {
+        "queue-order" => backlog::order(c).map(Answer::said),
+        "queue-to" => backlog::to(c).map(Answer::closing),
+        "gate-rerun" => {
+            let at = c.s("at");
+            let kv = [("fleet", fleet), ("at", at.clone()), ("id", at)];
+            s.form_op(ctx, "forge-rerun", &kv).map(Answer::said)
+        }
+        "run-rerun" => {
+            let run = c.s("run");
+            let kv = [("fleet", fleet), ("run", run.clone()), ("id", run)];
+            s.form_op(ctx, "pipeline-rerun", &kv).map(Answer::said)
+        }
+        "fold" | "filter" => {
+            let path = mine(c.screen)?;
+            again(s, c, path)
+        }
+        _ => return None,
+    })
+}
+
+fn again(s: &Server<'_>, c: &Call<'_>, path: &str) -> Result<Answer> {
+    let by = c.who.by();
+    let mut q = Q::new();
+    let was = fleet_of(c.screen);
+    if c.name == "fold" {
+        let open = if c.values["open"] == true { "1" } else { "0" };
+        keep(c.ctx, by, &format!("open:{}", c.block), open)?;
+        q.extend(was.map(|f| ("fleet".to_string(), f)));
+    } else {
+        for k in ["fleet", "step"] {
+            let v = list(&c.values[k]);
+            if !v.is_empty() && v != "all" {
+                q.insert(k.into(), v);
+            }
+        }
+        if let (Some(f), true) = (
+            q.get("fleet"),
+            path.starts_with(backlog::PATH) || path == backlog::PROJECTS,
+        ) {
+            keep(c.ctx, by, "fleet", f)?;
+        }
+    }
+    let q = fill(c.ctx, Some(by), path, q);
+    let built = s.paired_screen(c.ctx, path, &q).context("no such screen")?;
+    Ok(Answer::Whole(Reply::screen(built, None)))
+}
+
+fn count(s: &Server<'_>, ctx: &Ctx, what: &str) -> (u64, Option<k::Tone>) {
     let Ok(log) = crate::events::working(&ctx.state) else {
-        return 0;
+        return (0, None);
     };
     let states = log.states.values();
     let n = match what {
@@ -46,12 +188,29 @@ fn count(ctx: &Ctx, what: &str) -> u64 {
             c.fleet.keys().map(queued).sum()
         }),
         "lanes" => states.filter(|s| crate::queue::in_flight(&s.state)).count(),
+        "gates" => return (gates::red(&gates(ctx, &Q::new())), Some(k::Tone::Bad)),
+        "load" => return load_badge(&s.load(ctx)),
         _ => 0,
     };
-    n.try_into().unwrap_or(u64::MAX)
+    let tone = (what == "needs").then_some(k::Tone::Bad);
+    (n.try_into().unwrap_or(u64::MAX), tone)
 }
 
-fn side(ctx: &Ctx) -> k::Block {
+fn load_badge(l: &crate::api::Load) -> (u64, Option<k::Tone>) {
+    let tone = match l.answer.code.as_str() {
+        "slots" => k::Tone::Bad,
+        "held" => k::Tone::Warn,
+        _ => return (0, None),
+    };
+    let waiters: usize = l.hosts.iter().map(|h| h.waiters.len()).sum();
+    ((waiters + l.held.len()).try_into().unwrap_or(u64::MAX), Some(tone))
+}
+
+fn badge((count, tone): (u64, Option<k::Tone>)) -> Option<k::NavBadge> {
+    (count > 0).then_some(k::NavBadge { count, tone })
+}
+
+fn side(s: &Server<'_>, ctx: &Ctx) -> k::Block {
     let item = |label: &str, href: &str| k::NavItem {
         label: label.into(),
         href: Some(href.into()),
@@ -60,10 +219,7 @@ fn side(ctx: &Ctx) -> k::Block {
     let views = TODAY
         .iter()
         .map(|(label, href, what)| k::NavItem {
-            badge: Some(count(ctx, what)).filter(|n| *n > 0).map(|count| k::NavBadge {
-                count,
-                tone: (*what == "needs").then_some(k::Tone::Bad),
-            }),
+            badge: badge(count(s, ctx, what)),
             ..item(label, href)
         })
         .collect();
@@ -102,6 +258,11 @@ fn side(ctx: &Ctx) -> k::Block {
         .map(|(label, href)| k::NavLink {
             label: (*label).into(),
             href: (*href).into(),
+            badge: if *label == "Load" {
+                badge(count(s, ctx, "load"))
+            } else {
+                None
+            },
             ..k::NavLink::default()
         })
         .collect();

@@ -11,8 +11,8 @@ use k::{Act, Tile, Tone};
 use serde_json::Value;
 
 mod backlog;
-mod card;
-mod epics;
+pub(super) mod card;
+pub(super) mod epics;
 mod issue;
 
 pub(super) const AREA: Area = Area {

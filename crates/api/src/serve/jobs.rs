@@ -3,7 +3,17 @@ use crate::api::Job;
 use crate::events::Event;
 use serde_json::json;
 
-pub(super) const OPS: [&str; 7] = ["drive", "override", "park", "unpark", "answer", "card", "config"];
+pub(super) const OPS: [&str; 9] = [
+    "drive",
+    "override",
+    "park",
+    "unpark",
+    "answer",
+    "card",
+    "config",
+    "forge-rerun",
+    "pipeline-rerun",
+];
 const KEEP: u64 = 900;
 
 pub(super) type Tap = (Ctx, BTreeMap<String, String>, String);
@@ -136,6 +146,13 @@ impl Server<'_> {
                 let seq = id.parse().map_err(|_| anyhow::anyhow!("no handoff id"))?;
                 crate::orchestrator::move_handoff(ctx, &Config::kept(ctx)?, &self.r, seq, g("to"))
                     .map(|to| format!("moved to {to}"))
+            }
+            "forge-rerun" => {
+                crate::forge::cmd::rerun(ctx, &Config::kept(ctx)?, &self.r, (g("fleet"), g("at")), false, "web")
+            }
+            "pipeline-rerun" => {
+                let run = g("run").parse().map_err(|_| anyhow::anyhow!("no run"))?;
+                crate::pipelines::cmd::rerun(ctx, g("fleet"), run, "web")
             }
             _ => self.write(ctx, f),
         }

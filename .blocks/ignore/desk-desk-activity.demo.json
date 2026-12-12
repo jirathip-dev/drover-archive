@@ -1,207 +1,207 @@
 [
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-103",
+    "at": "screen#desk-activity/chips#act-repo",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-48",
+    "at": "screen#desk-activity/list#act-list/row#act-103",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-42",
+    "at": "screen#desk-activity/list#act-list/row#act-102",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-39",
+    "at": "screen#desk-activity/list#act-list/row#act-101",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-34",
+    "at": "screen#desk-activity/list#act-list/row#act-100",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-33",
+    "at": "screen#desk-activity/list#act-list/row#act-97",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-32",
+    "at": "screen#desk-activity/list#act-list/row#act-96",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-31",
+    "at": "screen#desk-activity/list#act-list/row#act-95",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-30",
+    "at": "screen#desk-activity/list#act-list/row#act-94",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-85",
+    "at": "screen#desk-activity/list#act-list/row#act-93",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-47",
+    "at": "screen#desk-activity/list#act-list/row#act-92",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-46",
+    "at": "screen#desk-activity/list#act-list/row#act-91",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-45",
+    "at": "screen#desk-activity/list#act-list/row#act-90",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-44",
+    "at": "screen#desk-activity/list#act-list/row#act-87",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-29",
+    "at": "screen#desk-activity/list#act-list/row#act-85",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-27",
+    "at": "screen#desk-activity/list#act-list/row#act-83",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-23",
+    "at": "screen#desk-activity/list#act-list/row#act-74",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-22",
+    "at": "screen#desk-activity/list#act-list/row#act-72",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-20",
+    "at": "screen#desk-activity/list#act-list/row#act-70",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-18",
+    "at": "screen#desk-activity/list#act-list/row#act-62",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-16",
+    "at": "screen#desk-activity/list#act-list/row#act-60",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-14",
+    "at": "screen#desk-activity/list#act-list/row#act-58",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-13",
+    "at": "screen#desk-activity/list#act-list/row#act-48",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-12",
+    "at": "screen#desk-activity/list#act-list/row#act-47",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-11",
+    "at": "screen#desk-activity/list#act-list/row#act-46",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-10",
+    "at": "screen#desk-activity/list#act-list/row#act-45",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-9",
+    "at": "screen#desk-activity/list#act-list/row#act-44",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-8",
+    "at": "screen#desk-activity/list#act-list/row#act-42",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-7",
+    "at": "screen#desk-activity/list#act-list/row#act-40",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-6",
+    "at": "screen#desk-activity/list#act-list/row#act-39",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-5",
+    "at": "screen#desk-activity/list#act-list/row#act-34",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-yesterday/list#ev-yesterday-list/row#e-4",
+    "at": "screen#desk-activity/list#act-list/row#act-33",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-yesterday/list#ev-yesterday-list/row#e-3",
+    "at": "screen#desk-activity/list#act-list/row#act-32",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-yesterday/list#ev-yesterday-list/row#e-2",
+    "at": "screen#desk-activity/list#act-list/row#act-31",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "screen#events/section#ev-yesterday/list#ev-yesterday-list/row#e-1",
+    "at": "screen#desk-activity/list#act-list/row#act-30",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
-    "rule": "lint/title-long",
-    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-103",
-    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+    "rule": "lint/placeholder",
+    "at": "screen#desk-activity/list#act-list/row#act-29",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
-    "rule": "lint/title-long",
-    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-48",
-    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+    "rule": "lint/placeholder",
+    "at": "screen#desk-activity/list#act-list/row#act-27",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
-    "rule": "lint/title-long",
-    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-39",
-    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+    "rule": "lint/placeholder",
+    "at": "screen#desk-activity/list#act-list/row#act-23",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
-    "rule": "lint/title-long",
-    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-34",
-    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+    "rule": "lint/placeholder",
+    "at": "screen#desk-activity/list#act-list/row#act-22",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
-    "rule": "lint/title-long",
-    "at": "screen#events/section#ev-hour/list#ev-hour-list/row#e-33",
-    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+    "rule": "lint/placeholder",
+    "at": "screen#desk-activity/list#act-list/row#act-20",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
-    "rule": "lint/title-long",
-    "at": "screen#events/section#ev-today/list#ev-today-list/row#e-85",
-    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+    "rule": "lint/placeholder",
+    "at": "screen#desk-activity/list#act-list/row#act-18",
+    "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   }
 ]

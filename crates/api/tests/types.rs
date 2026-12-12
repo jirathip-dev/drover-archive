@@ -109,6 +109,7 @@ macro_rules! each {
             Conductor,
             Events,
             Ev,
+            Opens,
             IssueView,
             IssueSheet,
             IssueNote,

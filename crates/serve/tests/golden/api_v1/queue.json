@@ -203,6 +203,7 @@
             "dead": false,
             "decided": null,
             "down": null,
+            "epic": null,
             "groups": [],
             "grow": "review",
             "host": "local",
@@ -260,6 +261,7 @@
             "title": null,
             "tone": "a",
             "up": null,
+            "wave": null,
             "where": ""
           },
           {
@@ -272,6 +274,7 @@
             "dead": false,
             "decided": null,
             "down": null,
+            "epic": null,
             "groups": [],
             "grow": "impl",
             "host": "local",
@@ -329,6 +332,7 @@
             "title": null,
             "tone": "a",
             "up": null,
+            "wave": null,
             "where": ""
           }
         ],
@@ -336,7 +340,7 @@
       }
     ],
     "live": true,
-    "mtime": "1797005535095556325",
+    "mtime": "1797032554906047475",
     "now": 1000000,
     "rw": true
   },

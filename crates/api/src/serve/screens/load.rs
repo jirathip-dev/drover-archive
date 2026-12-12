@@ -68,6 +68,7 @@ fn slot(ev: &[Event], (_, t): &(String, Ticket), place: Option<usize>, cap: u64,
         place,
         agent: agent_of(ev, &t.lane),
         late: place.is_none() && now.saturating_sub(t.since) > cap,
+        opens: None,
     }
 }
 
@@ -175,6 +176,14 @@ pub(in crate::serve) fn answer(hosts: &[LoadHost], held: &[LoadHeld], can_start:
     say("none", format!("Nothing is limiting: {can_start} {n} can start"), "ok")
 }
 
+fn ci_run(ctx: &Ctx, cfg: &Config, s: &LoadSlot) -> Option<String> {
+    let repo = s.holder.strip_prefix("ci:").filter(|_| s.kind == "ci-gate")?;
+    let f = (cfg.fleet.values()).find(|f| f.repo_name() == repo || f.name == repo)?;
+    let all = crate::pipelines::runs::list(ctx, &f.name, None).ok()?;
+    let run = (all.iter().find(|r| r.state == "running")).or_else(|| all.iter().find(|r| !r.finished()))?;
+    Some(super::gate_path(&f.name, run.id))
+}
+
 fn slots(ev: &[Event], line: &[(String, Ticket)], cap: u64, now: u64) -> (Vec<LoadSlot>, Vec<LoadSlot>) {
     let running = line.iter().filter(|(_, t)| t.running);
     let holders = running.map(|t| slot(ev, t, None, cap, now)).collect();
@@ -266,6 +275,9 @@ impl Server<'_> {
                     host = hs.clone();
                     let cap = crate::gate_clock::cap_minutes(&lim) * 60;
                     (out.holders, out.waiters) = slots(&ev, &read.line, cap, now);
+                    for x in out.holders.iter_mut().chain(out.waiters.iter_mut()) {
+                        x.opens = ci_run(ctx, &cfg, x);
+                    }
                     out.heavy_used = Some(out.holders.len());
                     out.disk_free_gb = stats.as_ref().map(|s| gb(s.now.disk_free_mb)).filter(|d| *d > 0.0);
                     let drover = hs.own_procs.values().sum();
@@ -400,10 +412,12 @@ fn slot_row(id: &str, s: &LoadSlot, host: &str) -> k::Block {
         (label(kind_word(&s.kind), t), plain(cmd))
     };
     let mut row = titled(id, title).subtitle(sub).badge(badge).value(since(s.since));
-    if let Some(a) = &s.agent {
-        row = row
-            .accessory(k::Accessory::Chevron)
-            .tap(sheet(format!("/screens/lanes/{a}")));
+    let to = s
+        .opens
+        .clone()
+        .or_else(|| s.agent.as_ref().map(|a| format!("/screens/lanes/{a}")));
+    if let Some(to) = to {
+        row = row.accessory(k::Accessory::Chevron).tap(sheet(to));
     }
     row.block()
 }

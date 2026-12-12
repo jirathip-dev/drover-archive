@@ -38,6 +38,7 @@
 .hosts[].holders[].holder: string
 .hosts[].holders[].kind: string
 .hosts[].holders[].late: boolean
+.hosts[].holders[].opens: null
 .hosts[].holders[].place: null
 .hosts[].holders[].since: number
 .hosts[].holders[]: object
@@ -52,6 +53,7 @@
 .hosts[].waiters[].holder: string
 .hosts[].waiters[].kind: string
 .hosts[].waiters[].late: boolean
+.hosts[].waiters[].opens: null
 .hosts[].waiters[].place: number
 .hosts[].waiters[].since: number
 .hosts[].waiters[]: object

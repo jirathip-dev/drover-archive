@@ -1,21 +1,25 @@
 {
   "response": {
+    "epic": null,
     "fleet": "sendmeter",
     "issue": 12,
     "pending": null,
     "pr": null,
     "sheet": null,
     "verdicts": [],
+    "wave": null,
     "why": null
   },
   "route": "GET /api/v1/issue/<fleet>/<n>",
   "schema": {
+    "epic": "null",
     "fleet": "string",
     "issue": "number",
     "pending": "null",
     "pr": "null",
     "sheet": "null",
     "verdicts": [],
+    "wave": "null",
     "why": "null"
   },
   "type": "IssueView"

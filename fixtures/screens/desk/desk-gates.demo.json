@@ -1,0 +1,144 @@
+{
+  "blocks": [
+    {
+      "action": "filter",
+      "id": "gate-fleet",
+      "name": "fleet",
+      "options": [
+        {
+          "label": "acme-api",
+          "value": "acme-api"
+        },
+        {
+          "label": "acme-ios",
+          "value": "acme-ios"
+        },
+        {
+          "label": "acme-web",
+          "value": "acme-web"
+        },
+        {
+          "label": "docs",
+          "value": "docs"
+        }
+      ],
+      "selected": [
+        "acme-api"
+      ],
+      "type": "chips"
+    },
+    {
+      "id": "gate-tiles",
+      "items": [
+        {
+          "label": "integration",
+          "tone": "mute",
+          "value": "none yet"
+        },
+        {
+          "label": "PR heads green",
+          "value": "0/2"
+        },
+        {
+          "label": "flaky",
+          "value": "0"
+        },
+        {
+          "label": "nightly red",
+          "value": "0"
+        },
+        {
+          "label": "snapshot",
+          "tone": "warn",
+          "value": "as of: not yet known"
+        }
+      ],
+      "type": "stat"
+    },
+    {
+      "blocks": [
+        {
+          "id": "gate-head-none",
+          "markdown": "No run at the integration head yet: the built-in check runs at the next merge.",
+          "type": "text"
+        },
+        {
+          "id": "gate-head-list",
+          "rows": [],
+          "type": "list"
+        }
+      ],
+      "header": "integration head · no run yet",
+      "id": "gate-head",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "gate-prs-list",
+          "rows": [
+            {
+              "id": "pr-15",
+              "style": "link",
+              "tap": {
+                "sheet": "/screens/prs/acme-api/33"
+              },
+              "title": "#15 · PR #33 · 0f0f0f0",
+              "type": "row"
+            },
+            {
+              "id": "pr-22",
+              "style": "link",
+              "tap": {
+                "sheet": "/screens/prs/acme-api/36"
+              },
+              "title": "#22 · PR #36 · 2b2b2b2",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "PR heads (2)",
+      "id": "gate-prs",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "gate-flaky-none",
+          "markdown": "None open.",
+          "type": "text"
+        },
+        {
+          "id": "gate-flaky-list",
+          "rows": [],
+          "type": "list"
+        }
+      ],
+      "header": "flaky (0)",
+      "id": "gate-flaky",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "gate-nightly-none",
+          "markdown": "None open.",
+          "type": "text"
+        },
+        {
+          "id": "gate-nightly-list",
+          "rows": [],
+          "type": "list"
+        }
+      ],
+      "header": "nightly (0)",
+      "id": "gate-nightly",
+      "type": "section"
+    }
+  ],
+  "id": "desk-gates-acme-api",
+  "title": "Gates",
+  "type": "screen"
+}

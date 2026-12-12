@@ -72,6 +72,28 @@ drover only through the CLI or the MCP door. The page's own Host check and a pai
 - #2494: `GET /screens/desk/issues?view=flight|queued|done`, /desk's saved views drawn from `GET /api/v1/issues` alone:
   a row per issue (its state badge, its tags and waiting line, its age) that opens its issue (a merged one its merge
   commit, its issue in the row's menu), and a `more` row past 50; the /desk sidebar links them with their counts;
+- #2495: `GET /screens/desk/backlog?fleet=<f>&page=<p>`, /desk's Backlog: one fleet at a time (its pick kept per
+  device), 50 queued rows a page with a `Load more` row, each with today's Queue lines and actions plus `Move to #1`
+  and `Move to N…`; a drag sends `queue-order`, which logs exactly one `queue mv` or refuses `STALE` when the order
+  moved since the screen was drawn. `…/backlog/unqueued` pages the fleet's open issues off the queue.
+  `GET /screens/desk/projects` lists open epics in queue order with merged/total and a bar, folded unless live or
+  needing the owner (a fold kept per device), each child in queue order (`not queued` off it) and the merged ones
+  behind a `✓ N merged` fold, closed at first;
+- #2309: `GET /screens/gates` (read: `GET /api/v1/gates`: its `now` and `fleets`), per fleet the integration head's and
+  each open PR head's (`prs`) check and pipeline runs (state, `trigger`, `queued`/`started`/`finished` times, sha, a
+  waiting `approve` step's run `card`) and
+  the flaky and nightly-red issues (each `name` and its issue); a run opens
+  `GET /screens/gates/<fleet>/<run>` (`GET /api/v1/gates/<fleet>/<run>`): each step's `name`, exit code, `secs`, log
+  tail and kept files (served at `/check/kept/<fleet>/<run>/<step>/<file>`, paired only). Its [rerun] is v1's `forge-rerun` (a check run)
+  or `pipeline-rerun`, logged as a passive `rerun` event with `via`;
+- #2522: the /desk sidebar's Load link carries a badge: red while heavy slots are full, amber while only starts are
+  held, none when calm; its count is the slot waiters plus the held starts. A `ci:` holder or waiter row opens its run
+  on the Gates screen;
+- #2496: `GET /screens/desk/activity?fleet=<f>&step=<s>` (and `/stream`), the lane steps newest first, each row naming
+  its repo and opening what it is about (a merge its commit diff, a push its PR, a CI end its run). `GET /api/v1/events`
+  takes `before=<seq>`, `n` (50, at most 200), `step` (`all` or push, turn, ci, round, verdict, ask, message, merge) and
+  `fleet`, answers `more` (the next page's query) and gives each event its `step` and `opens`. A check or pipeline run
+  that ends logs a passive `run-done` (`pipeline`, `run`, `sha`, `state`; never for a skipped run);
 - #2751: an issue's tags: `epic #P` for an epic's child, `wave of #a #b` for a wave (`triage bundle`) and
   `in wave #W` for an issue bundled into one, two separate tags. The Queue rows (board, phone, terminal) and /desk's
   rows show them first in the subtitle; the issue sheet lists each as a link (a wave's: one per source);
