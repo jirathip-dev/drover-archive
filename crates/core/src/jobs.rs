@@ -310,7 +310,7 @@ struct Item {
     report: String,
 }
 
-/// Run fleet `fleet`'s job `name`: its check (a pass by `tick` is nothing to do), at most one open issue and never a title that exists, then file, queue and start it; a title with `{item}` files one issue per item its check prints, never while that title's issue is open.
+/// Run fleet `fleet`'s job `name`: its check (a pass by `tick`, or by hand on a job without `empty`, is nothing to do), at most one open issue and never a title that exists, then file, queue and start it; a title with `{item}` files one issue per item its check prints, never while that title's issue is open.
 pub fn run(
     ctx: &Ctx,
     cfg: &Config,
@@ -351,8 +351,16 @@ pub fn run(
         items = (o.stdout.lines())
             .filter_map(|l| serde_json::from_str::<Item>(l).ok())
             .collect();
-        if o.code == 0 && matches!(how, Trigger::Tick) {
-            return Ok(Ran::Nothing("its check passed".into()));
+        if o.code == 0 && (matches!(how, Trigger::Tick) || job.empty.is_none()) {
+            let why = match how {
+                Trigger::Tick => "its check passed",
+                Trigger::Hand { .. } => report
+                    .lines()
+                    .map(str::trim)
+                    .find(|l| !l.is_empty())
+                    .unwrap_or("its check passed"),
+            };
+            return Ok(Ran::Nothing(why.into()));
         }
         if let Some(v) = &job.vars {
             let tail = text.lines().skip(text.lines().count().saturating_sub(5));
@@ -545,7 +553,9 @@ pub fn by_hand(
 #[derive(clap::Args)]
 pub struct Args {
     pub fleet: String,
-    #[arg(help = "The job to run now (by hand: its check's verdict is ignored, at most one open issue still holds)")]
+    #[arg(
+        help = "The job to run now (by hand: a job with `empty` ignores its check's verdict, one without still respects it; at most one open issue still holds)"
+    )]
     pub name: Option<String>,
 }
 

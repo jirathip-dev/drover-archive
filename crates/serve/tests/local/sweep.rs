@@ -532,6 +532,129 @@ fn sweep_red_max_0_never_holds() {
     assert_eq!(next(&w, &r), (0, format!("{queued}\n")));
 }
 
+struct SweepJob<'a> {
+    c: drover::Ctx,
+    host: &'a Host<'a>,
+}
+
+impl drover::runner::Runner for SweepJob<'_> {
+    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
+        self.host.run(prog, args)
+    }
+    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<drover::runner::Out> {
+        self.host.run_in(prog, args, input)
+    }
+    fn run_for(
+        &self,
+        prog: &str,
+        args: &[String],
+        input: &str,
+        limit: std::time::Duration,
+    ) -> anyhow::Result<drover::runner::Out> {
+        if prog == "sh" && args.get(1).is_some_and(|s| s.contains("integration sendmeter sweep")) {
+            let (code, stdout) = sweep(&self.c, self.host);
+            return Ok(drover::runner::Out {
+                code,
+                stdout,
+                stderr: String::new(),
+            });
+        }
+        self.host.run_for(prog, args, input, limit)
+    }
+    fn detach(&self, exe: &str, args: &[String], log: &Path) -> anyhow::Result<u32> {
+        self.host.detach(exe, args, log)
+    }
+    fn sleep(&self, secs: u64) {
+        self.host.sleep(secs);
+    }
+}
+
+#[test]
+fn a_queued_or_running_first_sweep_files_no_cleanup_issue_until_it_ends_red() {
+    let w = world("sweep-queued");
+    let mut cfg = std::fs::read_to_string(&w.c.config).unwrap();
+    for off in [
+        "lesson",
+        "triage",
+        "deps",
+        "advisory",
+        "flaky",
+        "nightly",
+        "hotspots",
+        "gatekeeper",
+    ] {
+        cfg.push_str(&format!("\n[job.{off}]\nevery = \"off\"\n"));
+    }
+    std::fs::write(&w.c.config, cfg).unwrap();
+    let _sh = FakeShed::attached(&w.c);
+    let fake = Fake::default()
+        .reply("herdr status", "server:\n  status: running\n")
+        .reply("which shed", "/opt/shed/bin/shed\n")
+        .pressure("1\n");
+    let r = Host::new(&fake);
+    let head = land(
+        &w,
+        &[
+            (".gatekeeper/run", Some(GK)),
+            (".drover/tiers.toml", Some(TIERS)),
+            ("red-rust-dead-code", Some(DEAD)),
+        ],
+        "tiers (#10)",
+    );
+    assert_eq!(runs::list(&w.c, "sendmeter", Some("daily")).unwrap(), []);
+
+    let run_job = |c: &drover::Ctx, args: &[&str]| run(c, &SweepJob { c: c.clone(), host: &r }, args);
+
+    let (code, out) = run_job(&w.c, &["job", "sendmeter", "cleanup"]);
+    assert_eq!(code, 0, "{out}");
+    let daily = runs::list(&w.c, "sendmeter", Some("daily")).unwrap();
+    assert_eq!(daily.len(), 1);
+    assert_eq!(daily[0].state, "queued");
+    let id = daily[0].id;
+    assert!(
+        out.contains(&format!("sweep run {id} asked at {head:.7}: 3 daily parts")),
+        "{out}"
+    );
+    assert!(
+        kinds(&w, "job-filed").is_empty(),
+        "a queued first sweep must file no cleanup issue: {out}"
+    );
+
+    let (code, out) = run_job(&w.c, &["job", "sendmeter", "cleanup"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains(&format!("sweep run {id} at {head:.7} is queued")), "{out}");
+    assert!(kinds(&w, "job-filed").is_empty(), "{out}");
+
+    let (code, out) = run_job(&w.c, &["housekeep", "--only", "jobs"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(kinds(&w, "job-filed").is_empty(), "{out}");
+
+    let host = drover::db::host();
+    assert!(runs::adopt(&w.c, id, (&host, 99), &|_| false).unwrap().is_some());
+    let (code, out) = run_job(&w.c, &["job", "sendmeter", "cleanup"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains(&format!("sweep run {id} at {head:.7} is running")),
+        "{out}"
+    );
+    assert!(kinds(&w, "job-filed").is_empty(), "{out}");
+
+    let later = at(&w, 1);
+    let (code, out) = run_job(&later, &["housekeep", "--only", "jobs"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(kinds(&w, "job-filed").is_empty(), "{out}");
+
+    assert!(runs::requeue(&w.c, id, (&host, 99)).unwrap());
+    swept(&w, &r, id, 1);
+
+    let ended = at(&w, 2);
+    let (code, out) = run_job(&ended, &["job", "sendmeter", "cleanup"]);
+    assert!(code == 0 || code == 4, "{code} {out}");
+    assert!(out.contains("filed sendmeter#2300: cleanup: sendmeter"), "{out}");
+    assert_eq!(kinds(&w, "job-filed").len(), 1);
+    assert_eq!(kinds(&w, "sweep-checked").len(), 1);
+}
+
 const SCOPE_AWARE_GK: &str = "#!/bin/sh\n\
     all=0; ci=0; nightly=0; gate=''\n\
     shift\n\

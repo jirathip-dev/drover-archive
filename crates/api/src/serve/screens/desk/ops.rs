@@ -241,9 +241,19 @@ fn jobs(cfg: &Config, f: &str, all: &Value, owner: bool) -> k::Block {
             }
             if owner {
                 let values = crate::serve::kit::fields([("fleet", f.into()), ("job", name.as_str().into())]);
+                let checked = cfg
+                    .fleet
+                    .get(f)
+                    .and_then(|fc| fc.jobs.get(name.as_str()))
+                    .is_some_and(|job| job.check.is_some() && job.empty.is_none());
+                let note = if checked {
+                    "files only when its check fails"
+                } else {
+                    "its check's verdict is ignored"
+                };
                 let ask = k::Confirm {
                     message: Some(format!(
-                        "As drover job {f} {name}: its check's verdict is ignored, at most one open issue still holds."
+                        "As drover job {f} {name}: {note}, at most one open issue still holds."
                     )),
                     ..confirm(format!("Run {name} now?"), "Run now")
                 };
