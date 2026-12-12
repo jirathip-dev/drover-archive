@@ -1,16 +1,9 @@
 {
   "blocks": [
     {
-      "blocks": [
-        {
-          "id": "answer",
-          "title": "Reading the host…",
-          "type": "card"
-        }
-      ],
-      "header": "now",
-      "id": "now",
-      "type": "section"
+      "id": "answer",
+      "title": "Reading the host…",
+      "type": "card"
     },
     {
       "blocks": [

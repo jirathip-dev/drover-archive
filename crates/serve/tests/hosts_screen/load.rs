@@ -256,7 +256,7 @@ fn the_answer_line_names_the_first_limit_by_its_rule() {
         let a = &l["answer"];
         assert_eq!(a["code"], *code, "{a}");
         assert!(a["line"].as_str().unwrap().starts_with(line), "{a}");
-        let card = &screen["blocks"][0]["blocks"][0];
+        let card = &screen["blocks"][0];
         assert_eq!(
             (&card["id"], &card["title"]),
             (&json!("answer"), &a["line"]),
@@ -312,7 +312,7 @@ fn the_load_screen_draws_tiles_with_charts_a_red_late_holder_and_a_no_history_st
     let ids: Vec<&str> = blocks.iter().filter_map(|b| b["id"].as_str()).collect();
     assert_eq!(
         ids[..7],
-        ["now", "tiles", "holders", "waiters", "starts", "cpu", "hosts-sec"],
+        ["answer", "tiles", "holders", "waiters", "starts", "cpu", "hosts-sec"],
         "Load above today's rows"
     );
     assert_eq!(screen["title"], "Load");
@@ -333,7 +333,7 @@ fn the_load_screen_draws_tiles_with_charts_a_red_late_holder_and_a_no_history_st
     assert!(chart["empty"].as_str().unwrap().starts_with("No history"), "{chart}");
 
     let later = get(&s, "/screens/hosts", c.now + 600);
-    let stale = &later["blocks"][0]["blocks"][0];
+    let stale = &later["blocks"][0];
     assert_eq!(
         (&stale["id"], &stale["tone"]),
         (&json!("stale"), &json!("warn")),

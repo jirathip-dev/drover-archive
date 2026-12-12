@@ -16,11 +16,11 @@
         { "type": "toggle", "name": "drover.drive", "label": "Drive", "value": false },
         { "type": "picker", "name": "drover.host", "label": "Host", "value": "host_a", "options": ["host_a", "air"] },
         { "type": "text", "name": "drover.integration", "label": "Branch", "value": "staging", "placeholder": "integration branch" },
-        { "type": "secret", "name": "drover.GH_TOKEN", "label": "GH_TOKEN", "set": true, "placeholder": "paste to replace" } ] } ] },
+        { "type": "secret", "name": "drover.GH_TOKEN", "label": "GH_TOKEN", "set": true, "placeholder": "paste to replace" } ] },
+      { "type": "button", "id": "rm-drover", "label": "Remove drover…", "style": "destructive", "action": "remove-fleet",
+        "values": { "fleet": "drover" },
+        "confirm": { "title": "Remove drover?", "message": "Its queue and lanes stay on disk; drive stops for it.", "ok": "Remove" } } ] },
     { "type": "list", "rows": [
-      { "type": "row", "id": "add-fleet", "title": "Add a fleet…", "style": "link", "tap": { "sheet": "/screens/fleets/new" } } ] },
-    { "type": "button", "id": "rm-drover", "label": "Remove drover…", "style": "destructive", "action": "remove-fleet",
-      "values": { "fleet": "drover" },
-      "confirm": { "title": "Remove drover?", "message": "Its queue and lanes stay on disk; drive stops for it.", "ok": "Remove" } }
+      { "type": "row", "id": "add-fleet", "title": "Add a fleet…", "style": "link", "tap": { "sheet": "/screens/fleets/new" } } ] }
   ]
 }

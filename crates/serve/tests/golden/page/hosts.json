@@ -1,25 +1,18 @@
 {
   "blocks": [
     {
-      "blocks": [
-        {
-          "badge": {
-            "text": "clear",
-            "tone": "ok"
-          },
-          "id": "answer",
-          "meta": {
-            "label": "read {} ago",
-            "since": "1970-01-12T13:46:40Z"
-          },
-          "title": "Nothing is limiting: 0 issues can start",
-          "tone": "ok",
-          "type": "card"
-        }
-      ],
-      "header": "now",
-      "id": "now",
-      "type": "section"
+      "badge": {
+        "text": "clear",
+        "tone": "ok"
+      },
+      "id": "answer",
+      "meta": {
+        "label": "read {} ago",
+        "since": "1970-01-12T13:46:40Z"
+      },
+      "title": "Nothing is limiting: 0 issues can start",
+      "tone": "ok",
+      "type": "card"
     },
     {
       "blocks": [

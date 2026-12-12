@@ -147,9 +147,9 @@ fn parity_84_the_drover_menu_opens_hosts_and_the_notifications_sheet() {
     let f = Fake::default();
     let s = Server::new(&c, &f, Some(ADDR.into()));
     let fleets = get(&s, "/screens/fleets");
-    assert_eq!(find(&fleets, "menu-hosts")["tap"], json!({"sheet": "/screens/hosts"}));
+    assert_eq!(find(&fleets, "menu-hosts")["tap"], json!({"open": "/screens/hosts"}));
     let row = find(&fleets, "menu-notify");
-    assert_eq!(row["tap"], json!({"sheet": "/screens/notify"}));
+    assert_eq!(row["tap"], json!({"open": "/screens/notify"}));
     assert_eq!(row["subtitle"], "3 notifiers");
 
     let v = get(&s, "/screens/notify");

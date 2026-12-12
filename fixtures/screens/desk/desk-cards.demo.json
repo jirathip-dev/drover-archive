@@ -32,9 +32,9 @@
         {
           "fields": [
             {
-              "label": "",
-              "name": "note",
-              "placeholder": "note for desk (optional)…",
+              "label": "Desk note",
+              "name": "ask-q2-note",
+              "placeholder": "optional…",
               "type": "text",
               "value": ""
             }
@@ -110,9 +110,9 @@
         {
           "fields": [
             {
-              "label": "",
-              "name": "note",
-              "placeholder": "note for desk (optional)…",
+              "label": "Desk note",
+              "name": "ask-q3-note",
+              "placeholder": "optional…",
               "type": "text",
               "value": ""
             }
@@ -187,9 +187,9 @@
         {
           "fields": [
             {
-              "label": "",
-              "name": "note",
-              "placeholder": "note for desk (optional)…",
+              "label": "Desk note",
+              "name": "ask-q33-note",
+              "placeholder": "optional…",
               "type": "text",
               "value": ""
             }
@@ -264,9 +264,9 @@
         {
           "fields": [
             {
-              "label": "",
-              "name": "note",
-              "placeholder": "note for desk (optional)…",
+              "label": "Desk note",
+              "name": "nhc-acme-api-22-note",
+              "placeholder": "optional…",
               "type": "text",
               "value": ""
             }

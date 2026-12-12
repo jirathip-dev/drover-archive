@@ -56,7 +56,7 @@ fn action(s: &Server<'_>, c: &Call<'_>) -> Option<Result<Answer>> {
                 "card-send",
                 &[
                     ("card", c.s("card")),
-                    ("note", c.s("note")),
+                    ("note", c.s(&format!("{}-note", c.s("card")))),
                     ("via", c.who.via().into()),
                 ],
             )

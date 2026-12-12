@@ -112,7 +112,7 @@
               "tap": {
                 "open": "/screens/threads/t2"
               },
-              "title": "OpenAPI spec at /v1/openapi.json, versioned per release and served from the edge cache",
+              "title": "OpenAPI spec at /v1/openapi.json, versioned per release and…",
               "type": "row",
               "value": {
                 "label": "{}",

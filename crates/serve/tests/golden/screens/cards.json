@@ -24,7 +24,7 @@
         "other": { "placeholder": "other…" },
         "default": { "value": "move", "until": "2026-11-09T09:53:00Z", "label": "takes the recommendation in {rel}" } },
       { "type": "form", "id": "ask-q947-desk",
-        "fields": [ { "type": "text", "name": "note", "label": "", "value": "", "placeholder": "note for desk (optional)…" } ],
+        "fields": [ { "type": "text", "name": "ask-q947-note", "label": "Desk note", "value": "", "placeholder": "optional…" } ],
         "submit": { "label": "send to desk", "action": "send-to-desk", "values": { "card": "ask-q947" } } } ],
     "buttons": [
       { "type": "button", "id": "ask-q947-desk-link", "label": "sent to desk t1 · 3m", "tap": { "thread": "t1" } },

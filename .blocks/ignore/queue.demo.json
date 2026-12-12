@@ -2,42 +2,42 @@
   {
     "rule": "lint/nesting",
     "at": "screen#queue/card#fleet-acme-api/section#inprogress-acme-api",
-    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+    "reason": "/play's queue screen, which #2732 retires: /desk's backlog view replaces it and draws no card around its sections (#2858)"
   },
   {
     "rule": "lint/nesting",
     "at": "screen#queue/card#fleet-acme-api/section#queued-acme-api",
-    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+    "reason": "/play's queue screen, which #2732 retires: /desk's backlog view replaces it and draws no card around its sections (#2858)"
   },
   {
     "rule": "lint/nesting",
     "at": "screen#queue/card#fleet-acme-web/section#inprogress-acme-web",
-    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+    "reason": "/play's queue screen, which #2732 retires: /desk's backlog view replaces it and draws no card around its sections (#2858)"
   },
   {
     "rule": "lint/nesting",
     "at": "screen#queue/card#fleet-acme-web/section#queued-acme-web",
-    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+    "reason": "/play's queue screen, which #2732 retires: /desk's backlog view replaces it and draws no card around its sections (#2858)"
   },
   {
     "rule": "lint/nesting",
     "at": "screen#queue/card#fleet-acme-ios/section#inprogress-acme-ios",
-    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+    "reason": "/play's queue screen, which #2732 retires: /desk's backlog view replaces it and draws no card around its sections (#2858)"
   },
   {
     "rule": "lint/nesting",
     "at": "screen#queue/card#fleet-acme-ios/section#queued-acme-ios",
-    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+    "reason": "/play's queue screen, which #2732 retires: /desk's backlog view replaces it and draws no card around its sections (#2858)"
   },
   {
     "rule": "lint/nesting",
     "at": "screen#queue/card#fleet-docs/section#inprogress-docs",
-    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+    "reason": "/play's queue screen, which #2732 retires: /desk's backlog view replaces it and draws no card around its sections (#2858)"
   },
   {
     "rule": "lint/nesting",
     "at": "screen#queue/card#fleet-docs/section#queued-docs",
-    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
+    "reason": "/play's queue screen, which #2732 retires: /desk's backlog view replaces it and draws no card around its sections (#2858)"
   },
   {
     "rule": "lint/placeholder",

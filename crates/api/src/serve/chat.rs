@@ -504,6 +504,13 @@ impl super::Server<'_> {
     }
 }
 
+fn short(title: &str) -> String {
+    if title.chars().count() <= 60 {
+        return title.into();
+    }
+    title.chars().take(59).chain(['…']).collect()
+}
+
 fn first(text: &str) -> String {
     let l = text.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim();
     let cut: String = l.chars().take(60).collect();
@@ -721,7 +728,7 @@ fn row_block((at, r): &(u64, ThreadRow), repo: Option<&str>, act: &str) -> k::Bl
     };
     let sub = repo.map_or(format!("{word}{}", r.line), |f| format!("{f} · {}", r.line));
     let swipe = kit::act(act, format!("thread-{act}"), fields([("thread", r.id.as_str().into())]));
-    let mut v = kit::titled(r.id.as_str(), r.title.as_str())
+    let mut v = kit::titled(r.id.as_str(), short(&r.title))
         .figure(figure(&r.state))
         .subtitle(toned(sub, tone))
         .value(ticking(*at, "{}"))

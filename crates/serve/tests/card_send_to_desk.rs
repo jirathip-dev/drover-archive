@@ -81,7 +81,7 @@ fn has_desk_form(card: &Value, id: &str) -> bool {
             && b["id"] == fid
             && b["fields"]
                 .as_array()
-                .is_some_and(|fs| fs.iter().any(|f| f["name"] == "note"))
+                .is_some_and(|fs| fs.iter().any(|f| f["name"] == format!("{id}-note")))
             && b["submit"]["action"] == "send-to-desk"
             && b["submit"]["label"] == "send to desk"
             && b["submit"]["values"]["card"] == id
@@ -209,7 +209,7 @@ fn tapping_send_to_desk_starts_desk_uploads_images_marks_sent_refuses_duplicate_
         "screen": "cards",
         "block": "nhc-sendmeter-5-desk",
         "action": "send-to-desk",
-        "values": {"card": "nhc-sendmeter-5", "note": "check why this failed twice"},
+        "values": {"card": "nhc-sendmeter-5", "nhc-sendmeter-5-note": "check why this failed twice"},
     });
     let (st, res) = req(&s, NOW, "POST", "/action", &tap.to_string(), &ck);
     assert!(st.starts_with("200"), "{st}: {res}");
@@ -291,7 +291,7 @@ fn tapping_send_to_desk_starts_desk_uploads_images_marks_sent_refuses_duplicate_
         "screen": "cards",
         "block": "ask-q7-desk",
         "action": "send-to-desk",
-        "values": {"card": "ask-q7", "note": ""},
+        "values": {"card": "ask-q7", "ask-q7-note": ""},
     });
     let done = local.act(NOW + 190, &tui_tap).unwrap();
     assert!(done.toast.contains("sent ask-q7 to desk t1"), "{:?}", done.toast);

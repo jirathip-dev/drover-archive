@@ -1,4 +1,4 @@
-use super::parts::{iso, section, since, ticking, tile};
+use super::parts::{iso, since, ticking, tile};
 use crate::api::{Load, LoadAnswer, LoadCpu, LoadHeld, LoadHost, LoadSample, LoadSlot};
 use crate::events::{age, Event};
 use crate::heavy::Ticket;
@@ -479,7 +479,7 @@ fn cpu_section(h: &LoadHost) -> k::Block {
         .block()
 }
 
-fn now_section(l: &Load, now: u64) -> k::Block {
+fn now_cards(l: &Load, now: u64) -> Vec<k::Block> {
     let mut blocks = vec![];
     if now.saturating_sub(l.at) > STALE {
         let late = ticking(l.at, "Read {} ago");
@@ -502,7 +502,7 @@ fn now_section(l: &Load, now: u64) -> k::Block {
         .title(a.line.as_str())
         .badge(label(badge, t));
     blocks.push(card.meta(Shown::Time(ticking(l.at, "read {} ago"))).block());
-    section("now", "now", blocks)
+    blocks
 }
 
 fn slot_rows(l: &Load, id: &str, of: fn(&LoadHost) -> &[LoadSlot]) -> Vec<k::Block> {
@@ -519,7 +519,7 @@ fn slot_rows(l: &Load, id: &str, of: fn(&LoadHost) -> &[LoadSlot]) -> Vec<k::Blo
 pub(in crate::serve) fn draw(l: &Load, now: u64) -> Vec<k::Block> {
     if l.at == 0 {
         let card = k::Card::new().id("answer").title("Reading the host…");
-        return vec![section("now", "now", vec![card.block()])];
+        return vec![card.block()];
     }
     let tiles: Vec<k::Block> = l.hosts.iter().flat_map(host_tiles).collect();
     let tiles = k::Section::new(tiles)
@@ -529,8 +529,8 @@ pub(in crate::serve) fn draw(l: &Load, now: u64) -> Vec<k::Block> {
     let holders = slot_rows(l, "hd", |h| h.holders.as_slice());
     let waiters = slot_rows(l, "w", |h| h.waiters.as_slice());
     let (nh, nw) = (holders.len(), waiters.len());
-    let mut out = vec![
-        now_section(l, now),
+    let mut out = now_cards(l, now);
+    out.extend([
         tiles.block(),
         listed(
             "holders",
@@ -553,7 +553,7 @@ pub(in crate::serve) fn draw(l: &Load, now: u64) -> Vec<k::Block> {
             held_rows(&l.held, now),
             "No start is held.",
         ),
-    ];
+    ]);
     out.extend(l.hosts.iter().find(|h| !h.cpu.is_empty()).map(cpu_section));
     out
 }

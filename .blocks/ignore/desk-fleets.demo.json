@@ -1,20 +1,5 @@
 [
   {
-    "rule": "lint/buttons-many",
-    "at": "sheet#fleets",
-    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
-  },
-  {
-    "rule": "lint/overlay-stack",
-    "at": "sheet#fleets/list#menu-list/row#menu-hosts",
-    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
-  },
-  {
-    "rule": "lint/overlay-stack",
-    "at": "sheet#fleets/list#menu-list/row#menu-notify",
-    "reason": "on this /play screen before #2813 made the guard a gate (blocks 3.1.1's rules): the screen's own fix is a follow-up, /desk adds nothing here"
-  },
-  {
     "rule": "lint/placeholder",
     "at": "sheet#fleets/section#fleet-acme-api",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
@@ -46,17 +31,17 @@
   },
   {
     "rule": "lint/placeholder",
-    "at": "sheet#fleets/button#rm-acme-api",
+    "at": "sheet#fleets/section#fleet-acme-api/button#rm-acme-api",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "sheet#fleets/button#rm-acme-ios",
+    "at": "sheet#fleets/section#fleet-acme-ios/button#rm-acme-ios",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "sheet#fleets/button#rm-acme-web",
+    "at": "sheet#fleets/section#fleet-acme-web/button#rm-acme-web",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   }
 ]

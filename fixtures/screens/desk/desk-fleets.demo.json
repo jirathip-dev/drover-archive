@@ -112,6 +112,21 @@
           ],
           "id": "f-acme-api",
           "type": "form"
+        },
+        {
+          "action": "remove-fleet",
+          "confirm": {
+            "message": "Only its config section; its queue, lanes and log stay on disk.",
+            "ok": "Remove",
+            "title": "Remove acme-api?"
+          },
+          "id": "rm-acme-api",
+          "label": "Remove acme-api…",
+          "style": "destructive",
+          "type": "button",
+          "values": {
+            "fleet": "acme-api"
+          }
         }
       ],
       "footer": "Pause stops new lanes; live ones finish.",
@@ -162,6 +177,21 @@
           ],
           "id": "f-acme-ios",
           "type": "form"
+        },
+        {
+          "action": "remove-fleet",
+          "confirm": {
+            "message": "Only its config section; its queue, lanes and log stay on disk.",
+            "ok": "Remove",
+            "title": "Remove acme-ios?"
+          },
+          "id": "rm-acme-ios",
+          "label": "Remove acme-ios…",
+          "style": "destructive",
+          "type": "button",
+          "values": {
+            "fleet": "acme-ios"
+          }
         }
       ],
       "footer": "Pause stops new lanes; live ones finish.",
@@ -235,6 +265,21 @@
           ],
           "id": "f-acme-web",
           "type": "form"
+        },
+        {
+          "action": "remove-fleet",
+          "confirm": {
+            "message": "Only its config section; its queue, lanes and log stay on disk.",
+            "ok": "Remove",
+            "title": "Remove acme-web?"
+          },
+          "id": "rm-acme-web",
+          "label": "Remove acme-web…",
+          "style": "destructive",
+          "type": "button",
+          "values": {
+            "fleet": "acme-web"
+          }
         }
       ],
       "footer": "Pause stops new lanes; live ones finish.",
@@ -285,6 +330,21 @@
           ],
           "id": "f-docs",
           "type": "form"
+        },
+        {
+          "action": "remove-fleet",
+          "confirm": {
+            "message": "Only its config section; its queue, lanes and log stay on disk.",
+            "ok": "Remove",
+            "title": "Remove docs?"
+          },
+          "id": "rm-docs",
+          "label": "Remove docs…",
+          "style": "destructive",
+          "type": "button",
+          "values": {
+            "fleet": "docs"
+          }
         }
       ],
       "footer": "Pause stops new lanes; live ones finish.",
@@ -300,7 +360,7 @@
           "id": "menu-hosts",
           "subtitle": "on/off, reap, disk and orphans",
           "tap": {
-            "sheet": "/screens/hosts"
+            "open": "/screens/hosts"
           },
           "title": "Hosts",
           "type": "row"
@@ -310,7 +370,7 @@
           "id": "menu-notify",
           "subtitle": "0 notifiers",
           "tap": {
-            "sheet": "/screens/notify"
+            "open": "/screens/notify"
           },
           "title": "Notifications",
           "type": "row"
@@ -327,66 +387,6 @@
         }
       ],
       "type": "list"
-    },
-    {
-      "action": "remove-fleet",
-      "confirm": {
-        "message": "Only its config section; its queue, lanes and log stay on disk.",
-        "ok": "Remove",
-        "title": "Remove acme-api?"
-      },
-      "id": "rm-acme-api",
-      "label": "Remove acme-api…",
-      "style": "destructive",
-      "type": "button",
-      "values": {
-        "fleet": "acme-api"
-      }
-    },
-    {
-      "action": "remove-fleet",
-      "confirm": {
-        "message": "Only its config section; its queue, lanes and log stay on disk.",
-        "ok": "Remove",
-        "title": "Remove acme-ios?"
-      },
-      "id": "rm-acme-ios",
-      "label": "Remove acme-ios…",
-      "style": "destructive",
-      "type": "button",
-      "values": {
-        "fleet": "acme-ios"
-      }
-    },
-    {
-      "action": "remove-fleet",
-      "confirm": {
-        "message": "Only its config section; its queue, lanes and log stay on disk.",
-        "ok": "Remove",
-        "title": "Remove acme-web?"
-      },
-      "id": "rm-acme-web",
-      "label": "Remove acme-web…",
-      "style": "destructive",
-      "type": "button",
-      "values": {
-        "fleet": "acme-web"
-      }
-    },
-    {
-      "action": "remove-fleet",
-      "confirm": {
-        "message": "Only its config section; its queue, lanes and log stay on disk.",
-        "ok": "Remove",
-        "title": "Remove docs?"
-      },
-      "id": "rm-docs",
-      "label": "Remove docs…",
-      "style": "destructive",
-      "type": "button",
-      "values": {
-        "fleet": "docs"
-      }
     }
   ],
   "cancel": "Cancel",

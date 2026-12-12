@@ -78,7 +78,7 @@ fn with_later(now: u64, ev: &[Event], mut card: Value, group: bool) -> Value {
         let form = json!({
             "type": "form",
             "id": format!("{id}-desk"),
-            "fields": [{"type": "text", "name": "note", "label": "", "value": "", "placeholder": "note for desk (optional)…"}],
+            "fields": [{"type": "text", "name": format!("{id}-note"), "label": "Desk note", "value": "", "placeholder": "optional…"}],
             "submit": {"label": "send to desk", "action": "send-to-desk", "values": {"card": id}},
         });
         if let Some(b) = card.get_mut("blocks").and_then(Value::as_array_mut) {

@@ -76,22 +76,18 @@ fn sheet(cfg: &Config, seen: &crate::shed::models::Seen) -> Value {
                 "value": effort(cfg, r), "options": efforts}),
             );
         }
+        let confirm = json!({"title": format!("Remove {f}?"), "message": "Only its config section; its queue, lanes and log stay on disk.", "ok": "Remove"});
+        let rm = json!({"type": "button", "id": format!("rm-{f}"), "label": format!("Remove {f}…"), "style": "destructive",
+            "action": "remove-fleet", "values": {"fleet": f}, "confirm": confirm});
         blocks.push(json!({"type": "section", "id": format!("fleet-{f}"), "header": f, "footer": "Pause stops new lanes; live ones finish.",
-            "blocks": [{"type": "form", "id": format!("f-{f}"), "fields": fields}]}));
+            "blocks": [{"type": "form", "id": format!("f-{f}"), "fields": fields}, rm]}));
     }
     let n = cfg.notify.len() + cfg.fleet.values().map(|f| f.notify.len()).sum::<usize>();
     let notify = format!("{n} notifier{}", if n == 1 { "" } else { "s" });
     blocks.push(json!({"type": "list", "id": "menu-list", "rows": [
-        {"type": "row", "id": "menu-hosts", "title": "Hosts", "subtitle": "on/off, reap, disk and orphans", "accessory": "chevron", "tap": {"sheet": "/screens/hosts"}},
-        {"type": "row", "id": "menu-notify", "title": "Notifications", "subtitle": notify, "accessory": "chevron", "tap": {"sheet": "/screens/notify"}},
+        {"type": "row", "id": "menu-hosts", "title": "Hosts", "subtitle": "on/off, reap, disk and orphans", "accessory": "chevron", "tap": {"open": "/screens/hosts"}},
+        {"type": "row", "id": "menu-notify", "title": "Notifications", "subtitle": notify, "accessory": "chevron", "tap": {"open": "/screens/notify"}},
         {"type": "row", "id": "menu-designs", "title": "Designs", "subtitle": "each issue's renders on the design branch", "accessory": "chevron", "tap": {"open": "/screens/designs"}}]}));
-    for f in cfg.fleet.keys() {
-        let confirm = json!({"title": format!("Remove {f}?"), "message": "Only its config section; its queue, lanes and log stay on disk.", "ok": "Remove"});
-        blocks.push(
-            json!({"type": "button", "id": format!("rm-{f}"), "label": format!("Remove {f}…"), "style": "destructive",
-            "action": "remove-fleet", "values": {"fleet": f}, "confirm": confirm}),
-        );
-    }
     json!({"type": "sheet", "id": "fleets", "title": "Fleets", "cancel": "Cancel", "done": {"label": "Save", "action": "save-fleets"}, "blocks": blocks})
 }
 
