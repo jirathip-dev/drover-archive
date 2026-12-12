@@ -20,7 +20,7 @@ fn page(name: &str, seed: impl FnOnce(&drover::Ctx)) -> (&'static drover::Ctx, S
     seed(&c);
     let (c, r): (&'static drover::Ctx, &'static Fake) = (Box::leak(Box::new(c)), Box::leak(Box::default()));
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/", l.local_addr().unwrap());
+    let url = format!("http://{}/play", l.local_addr().unwrap());
     std::thread::spawn(move || drover_serve::serve_on(c, r, l, false));
     (c, url)
 }

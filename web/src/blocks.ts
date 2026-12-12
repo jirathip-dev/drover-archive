@@ -166,6 +166,11 @@ export const R: Record<string, (b: Blk, c: Ctx) => HTMLElement | null> = {
     t.dataset.md = String(b.markdown ?? '');
     return t;
   },
+  tool(b, c) {
+    const t = el('div', 'txt', `<b>${esc(b.name)}</b> <span class=m>${esc(b.summary ?? b.state)}</span>`);
+    t.append(...kids(b.blocks, c));
+    return t;
+  },
   stat(b) {
     const s = el('div', 'stats');
     for (const i of blks(b.items)) {

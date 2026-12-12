@@ -220,7 +220,7 @@ fn the_threads_screens_are_their_golden_json_and_the_tab_is_standalone_only() {
     let (status, _) = req(&s, "GET", "/screens/threads/new/nope", "", "");
     assert_eq!(status, 404);
 
-    let (_, page) = req(&s, "GET", "/", "", "");
+    let (_, page) = req(&s, "GET", "/play", "", "");
     assert!(
         page.contains(r#""id":"threads""#),
         "the standalone page has the Threads tab"
@@ -453,7 +453,7 @@ fn composer_in_webkit_with(name: &str, models: Option<serde_json::Value>, js: &s
     let png = tmpdir(&format!("{name}-png")).join("page.png");
     let o = webview()
         .env("DROVER_COOKIE", ck.trim().trim_start_matches("Cookie: "))
-        .args([&format!("http://{addr}/#threads"), "390", "-", "-"])
+        .args([&format!("http://{addr}/play#threads"), "390", "-", "-"])
         .arg(&png)
         .arg(js)
         .output()
@@ -521,7 +521,14 @@ fn webkit(name: &str, width: &str, js: &str) -> Vec<f64> {
     let js = format!("window.late = (async () => {{ try {{ {WAIT} {js} }} catch (e) {{ return [-1]; }} }})()");
     let o = webview()
         .env("DROVER_WAIT", "1")
-        .args([&format!("http://{addr}/"), width, "-", "-", png.to_str().unwrap(), &js])
+        .args([
+            &format!("http://{addr}/play"),
+            width,
+            "-",
+            "-",
+            png.to_str().unwrap(),
+            &js,
+        ])
         .output()
         .unwrap();
     let out = String::from_utf8_lossy(&o.stdout);
@@ -980,7 +987,7 @@ fn two_panes_in_webkit_at_1440_scroll_on_their_own_and_a_list_update_keeps_the_t
     std::thread::spawn(move || drover_serve::serve_on(&c2, &Fake::default(), l, false));
     let o = std::process::Command::new("node")
         .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/ui/duo.mjs"))
-        .arg(format!("http://{addr}/"))
+        .arg(format!("http://{addr}/play"))
         .args(std::env::var("DROVER_SNAPSHOTS").ok())
         .output()
         .unwrap();

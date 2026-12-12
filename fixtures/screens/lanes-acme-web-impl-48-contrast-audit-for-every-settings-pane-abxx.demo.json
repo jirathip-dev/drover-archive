@@ -116,14 +116,30 @@
     {
       "blocks": [
         {
+          "blocks": [
+            {
+              "id": "t1-1-t",
+              "markdown": "Implement #48: contrast audit",
+              "type": "text"
+            }
+          ],
           "id": "t1-1",
-          "markdown": "**›** Implement #48: contrast audit",
-          "type": "text"
+          "name": "drover",
+          "role": "system",
+          "type": "message"
         },
         {
+          "blocks": [
+            {
+              "id": "t1-2-t",
+              "markdown": "⏺ Read(/srv/acme/worktrees/acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx/src/theme/tokens.ts)\n  ⎿ Read 212 lines\n⏺ The disabled-control grey fails AA on the dark theme; raising it one step.",
+              "type": "text"
+            }
+          ],
           "id": "t1-2",
-          "markdown": "⏺ Read(/srv/acme/worktrees/acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx/src/theme/tokens.ts)\n  ⎿ Read 212 lines\n⏺ The disabled-control grey fails AA on the dark theme; raising it one step.",
-          "type": "text"
+          "name": "agent",
+          "role": "agent",
+          "type": "message"
         }
       ],
       "header": "transcript",

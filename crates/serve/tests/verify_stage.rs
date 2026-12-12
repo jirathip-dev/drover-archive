@@ -654,7 +654,7 @@ fn a_shot_on_a_hung_disk_answers_504_and_the_board_stays_up() {
     let get = |p: &str| {
         String::from_utf8_lossy(&s.respond(&format!("GET {p} HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"), c.now)).into_owned()
     };
-    assert!(get("/").starts_with("HTTP/1.1 200"));
+    assert!(get("/play").starts_with("HTTP/1.1 200"));
     let dir = shots.canonicalize().unwrap().to_string_lossy().into_owned();
     assert!(drover::runner::hung(
         drover::config::Limits::fallback(),
@@ -671,7 +671,7 @@ fn a_shot_on_a_hung_disk_answers_504_and_the_board_stays_up() {
             (get("/shot/sendmeter/12/0"), t.elapsed())
         });
         for _ in 0..5 {
-            assert!(get("/").starts_with("HTTP/1.1 200"), "the board stays up");
+            assert!(get("/play").starts_with("HTTP/1.1 200"), "the board stays up");
         }
         let (png, took) = shot.join().unwrap();
         assert!(png.starts_with("HTTP/1.1 504"), "{png}");
@@ -680,7 +680,7 @@ fn a_shot_on_a_hung_disk_answers_504_and_the_board_stays_up() {
             "{took:?}"
         );
     });
-    assert!(get("/").starts_with("HTTP/1.1 200"));
+    assert!(get("/play").starts_with("HTTP/1.1 200"));
 }
 
 #[test]

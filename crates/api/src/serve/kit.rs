@@ -16,7 +16,10 @@ macro_rules! kinds {
     };
 }
 
-kinds!(Screen, Section, List, Row, Card, Choice, Run, Button, Stat, Text, Images, Diagram, Composer, Scene, Steps, Nav);
+kinds!(
+    Screen, Section, List, Row, Card, Choice, Run, Button, Stat, Text, Images, Diagram, Composer, Scene, Steps, Nav,
+    Message, Tool, Diff
+);
 
 impl Kind for k::Named {
     fn block(self) -> k::Block {

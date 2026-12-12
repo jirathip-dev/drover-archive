@@ -90,7 +90,7 @@ fn status_and_serve_make_no_gh_call() {
     let seen = r.calls.borrow().len();
     let (code, out) = run(&c, &r, &["status"]);
     assert_eq!(code, 0, "{out}");
-    drover_serve::Server::new(&c, &r, None).respond("GET / HTTP/1.1\r\n\r\n", c.now);
+    drover_serve::Server::new(&c, &r, None).respond("GET /play HTTP/1.1\r\n\r\n", c.now);
     let after = &r.calls.borrow()[seen..];
     assert!(!after.iter().any(|l| l.starts_with("gh ")), "{after:?}");
 }

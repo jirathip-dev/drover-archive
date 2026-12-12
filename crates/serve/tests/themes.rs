@@ -159,7 +159,7 @@ fn default_theme_is_farm() {
         host_theme(&c, &r),
         json!({"name": "farm", "tone": "g", "detail": "", "fix": ""})
     );
-    let page = get(&c, &r, "/?all=1");
+    let page = get(&c, &r, "/play?all=1");
     assert!(page.contains("m=m||localStorage.theme}catch(e){}") && page.contains("h.dataset.theme=m||\"farm\";"));
     assert!(page.contains("<button id=sysb type=button aria-haspopup=dialog aria-label=settings>⚙</button>"));
     assert!(!page.contains("id=look"));
@@ -169,9 +169,9 @@ fn default_theme_is_farm() {
 #[test]
 fn the_picker_default_is_serve_theme_and_lists_your_own() {
     let (c, r) = server(Some("kitchen"), &[]);
-    assert!(get(&c, &r, "/?all=1").contains("h.dataset.theme=m||\"kitchen\";"));
+    assert!(get(&c, &r, "/play?all=1").contains("h.dataset.theme=m||\"kitchen\";"));
     let (c, r) = server(Some("space"), &[("space", "theme.json", "{}")]);
-    let page = get(&c, &r, "/?all=1");
+    let page = get(&c, &r, "/play?all=1");
     assert!(page.contains("h.dataset.theme=m||\"space\";"));
     let clean = r#"{"dark":"clean-dark","light":"clean-light"}"#;
     assert!(
@@ -180,7 +180,7 @@ fn the_picker_default_is_serve_theme_and_lists_your_own() {
         "#2517: every theme's default colours are blocks' clean pair"
     );
     let (c, r) = server(Some("</script>"), &[]);
-    assert!(get(&c, &r, "/?all=1").contains("h.dataset.theme=m||\"\\u003c/script>\";"));
+    assert!(get(&c, &r, "/play?all=1").contains("h.dataset.theme=m||\"\\u003c/script>\";"));
 }
 
 #[test]
@@ -367,7 +367,7 @@ fn terminal_has_no_sprites() {
         (&t["modes"], &t["row_sprites"], &t["moments"], &t["load_scene"]["kind"]),
         (&json!(["glyph"]), &json!(false), &json!(false), &json!("none"))
     );
-    let page = get(&c, &r, "/?all=1");
+    let page = get(&c, &r, "/play?all=1");
     assert!(
         !page.contains("rsp") && !page.contains("#hr-") && !page.contains("class=lsc"),
         "{page}"
@@ -565,7 +565,7 @@ fn garden_draws_every_stage_and_species_itself() {
         bytes(&c, &r, "/themes/garden/icon-180.png"),
         include_bytes!("../../../assets/packs/garden/icon-180.png")
     );
-    assert!(get(&c, &r, "/").contains("h.dataset.theme=m||\"garden\";"));
+    assert!(get(&c, &r, "/play").contains("h.dataset.theme=m||\"garden\";"));
 }
 
 #[test]
@@ -719,5 +719,5 @@ fn bush_draws_every_role_its_sign_and_farms_ascii_widths() {
         include_bytes!("../../../assets/packs/bush/icon-180.png")
     );
     assert_eq!(host_theme(&c, &r)["name"], "bush");
-    assert!(get(&c, &r, "/").contains("h.dataset.theme=m||\"bush\";"));
+    assert!(get(&c, &r, "/play").contains("h.dataset.theme=m||\"bush\";"));
 }

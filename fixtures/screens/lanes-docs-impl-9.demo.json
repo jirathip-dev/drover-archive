@@ -66,14 +66,30 @@
     {
       "blocks": [
         {
+          "blocks": [
+            {
+              "id": "t1-1-t",
+              "markdown": "Implement #9: add a changelog page",
+              "type": "text"
+            }
+          ],
           "id": "t1-1",
-          "markdown": "**›** Implement #9: add a changelog page",
-          "type": "text"
+          "name": "drover",
+          "role": "system",
+          "type": "message"
         },
         {
+          "blocks": [
+            {
+              "id": "t1-2-t",
+              "markdown": "⏺ Write(content/changelog.md)\n  ⎿ Wrote 31 lines to content/changelog.md\n⏺ Done: the changelog page builds and is linked from the sidebar.",
+              "type": "text"
+            }
+          ],
           "id": "t1-2",
-          "markdown": "⏺ Write(content/changelog.md)\n  ⎿ Wrote 31 lines to content/changelog.md\n⏺ Done: the changelog page builds and is linked from the sidebar.",
-          "type": "text"
+          "name": "agent",
+          "role": "agent",
+          "type": "message"
         }
       ],
       "header": "transcript",

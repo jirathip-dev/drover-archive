@@ -118,7 +118,7 @@ fn thread_t2(name: &str, script: &str, args: &[&str], more: &[(&str, Value)]) ->
     let (addr, ck) = served(&c, now);
     let mut node = std::process::Command::new("node")
         .arg(format!("{}/tests/ui/{script}", env!("CARGO_MANIFEST_DIR")))
-        .arg(format!("http://{addr}/"))
+        .arg(format!("http://{addr}/play"))
         .arg(ck.trim().trim_start_matches("Cookie: "))
         .args(args)
         .stdin(std::process::Stdio::piped())
@@ -265,7 +265,7 @@ fn an_answered_card_leaves_the_cards_at_once_and_stays_gone_while_its_answer_run
     std::thread::spawn(move || drover_serve::serve_on(&c2, &r, l, false));
     let o = std::process::Command::new("node")
         .arg(format!("{}/tests/ui/answered.mjs", env!("CARGO_MANIFEST_DIR")))
-        .arg(format!("http://{addr}/"))
+        .arg(format!("http://{addr}/play"))
         .arg(ck.trim().trim_start_matches("Cookie: "))
         .output()
         .unwrap();
@@ -463,7 +463,7 @@ fn a_settled_config_run_or_secret_card_leaves_the_cards_and_the_thread_at_once()
     std::thread::spawn(move || drover_serve::serve_on(&c2, &OnShed::new(Fake::default()), l, false));
     let mut node = std::process::Command::new("node")
         .arg(format!("{}/tests/ui/settled.mjs", env!("CARGO_MANIFEST_DIR")))
-        .arg(format!("http://{addr}/"))
+        .arg(format!("http://{addr}/play"))
         .arg(ck.trim().trim_start_matches("Cookie: "))
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -596,7 +596,7 @@ fn a_card_design_image_opens_the_viewer_and_a_drag_while_zoomed_pans_it_to_the_e
     let (addr, ck) = served(&c, now);
     let o = std::process::Command::new("node")
         .arg(format!("{}/tests/ui/viewer.mjs", env!("CARGO_MANIFEST_DIR")))
-        .arg(format!("http://{addr}/"))
+        .arg(format!("http://{addr}/play"))
         .arg(ck.trim().trim_start_matches("Cookie: "))
         .output()
         .unwrap();
@@ -651,7 +651,7 @@ fn a_design_card_tap_opens_the_live_page_sandboxed_the_switches_move_between_pag
     let (addr, ck) = served(&c, now);
     let o = std::process::Command::new("node")
         .arg(format!("{}/tests/ui/design_viewer.mjs", env!("CARGO_MANIFEST_DIR")))
-        .arg(format!("http://{addr}/"))
+        .arg(format!("http://{addr}/play"))
         .arg(ck.trim().trim_start_matches("Cookie: "))
         .output()
         .unwrap();

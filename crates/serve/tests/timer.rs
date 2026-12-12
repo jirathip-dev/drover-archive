@@ -506,7 +506,7 @@ fn slow_du_never_blocks_the_board() {
     let r = host(Fake::default()).reply("df -k /", "F\n/dev/disk1 1 1 209715200\n");
     let s = drover_serve::Server::new(&c, &r, Some("127.0.0.1:7777".into()));
     let du = c.state.with_file_name("worktrees.du");
-    for path in ["/?all=1", "/api/v1/host", "/api/v1/queue"] {
+    for path in ["/play?all=1", "/api/v1/host", "/api/v1/queue"] {
         let res = s.respond(&format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n\r\n"), c.now);
         assert!(String::from_utf8_lossy(&res).starts_with("HTTP/1.1 200"), "{path}");
         assert!(!du.exists(), "{path} walked the worktrees on the request path");

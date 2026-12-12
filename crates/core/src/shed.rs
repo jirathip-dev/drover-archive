@@ -405,6 +405,15 @@ pub fn cancel(r: &dyn Runner, name: &str) -> Result<()> {
     .map(drop)
 }
 
+/// Answer ACP terminal `name`'s permission request `request` (else its oldest) with the option of kind `kind`.
+pub fn approve(r: &dyn Runner, name: &str, kind: &str, request: Option<&str>) -> Result<()> {
+    let input = Input::Approve {
+        option: kind.into(),
+        request: request.map(String::from),
+    };
+    call(r, &crate::session::list::wire(r)?, Method::Send, framed(name, &input)).map(drop)
+}
+
 /// The agents shed knows on `r`'s host (`agents`).
 pub fn agents(r: &dyn Runner) -> Result<Value> {
     call(r, &crate::session::list::wire(r)?, Method::Agents, json!({}))

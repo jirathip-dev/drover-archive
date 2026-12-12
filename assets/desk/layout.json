@@ -21,7 +21,8 @@
         { "type": "screen", "id": "scene", "label": "Scene", "source": "drover", "path": "/screens/scene", "place": "panel" },
         { "type": "screen", "id": "fleets", "label": "Fleets", "source": "drover", "path": "/screens/fleets", "place": "panel" },
         { "type": "screen", "id": "hosts", "label": "Load", "source": "drover", "path": "/screens/hosts", "place": "panel" },
-        { "type": "screen", "id": "notify", "label": "Notifications", "source": "drover", "path": "/screens/notify", "place": "panel" }
+        { "type": "screen", "id": "notify", "label": "Notifications", "source": "drover", "path": "/screens/notify", "place": "panel" },
+        { "type": "screen", "id": "commands", "label": "Go to", "source": "drover", "path": "/screens/desk/commands", "place": "hidden", "config": { "key": "mod+k" } }
       ],
       "detail": [
         { "type": "screen", "id": "detail", "source": "drover", "path": "/screens/cards", "place": { "compact": "push", "wide": "panel" } }

@@ -24,7 +24,7 @@ fn serve_starts_with_no_secret_store() {
     let c2 = c.clone();
     std::thread::spawn(move || drover_serve::serve_on(&c2, &Fake::default(), l, true));
     let mut s = std::net::TcpStream::connect(addr).unwrap();
-    s.write_all(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+    s.write_all(b"GET /play HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
         .unwrap();
     let mut page = String::new();
     s.read_to_string(&mut page).unwrap();

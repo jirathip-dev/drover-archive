@@ -304,7 +304,7 @@ fn the_scene_in_webkit_is_a_full_page_header_toggle_drawn_from_the_scene_screen(
         return [...off, ...on, ...night, ...next, ...back, n(got.includes('/screens/scene')), got.filter(p => !ours.test(p) || /herd/.test(p)).length]; })()";
     let o = webview()
         .env("DROVER_PRE", "localStorage['scene-light'] = 'day'")
-        .args([&format!("http://{addr}/"), "390", "-", "-"])
+        .args([&format!("http://{addr}/play"), "390", "-", "-"])
         .arg(d.join("scene.png"))
         .arg(js)
         .output()
@@ -373,7 +373,7 @@ fn scene_at(query: &str, name: &str, pick: &str, level: &str, reduce: bool, chec
         cmd.env("DROVER_REDUCE", "1");
     }
     let o = cmd
-        .args([&format!("http://{addr}/?{query}"), "390", "-", "-"])
+        .args([&format!("http://{addr}/play?{query}"), "390", "-", "-"])
         .arg(d.join(format!("scene-{name}-{level}.png")))
         .arg(js)
         .output()

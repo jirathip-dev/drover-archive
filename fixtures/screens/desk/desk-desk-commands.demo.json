@@ -1,0 +1,340 @@
+{
+  "blocks": [
+    {
+      "blocks": [
+        {
+          "id": "age-list",
+          "rows": [
+            {
+              "id": "age-row",
+              "subtitle": {
+                "text": "as of: not yet known",
+                "tone": "warn"
+              },
+              "title": "Snapshot",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "snapshot",
+      "id": "age",
+      "type": "section"
+    },
+    {
+      "id": "commands-list",
+      "rows": [
+        {
+          "badge": {
+            "text": "view",
+            "tone": "info"
+          },
+          "id": "view-0",
+          "tap": {
+            "url": "#needs"
+          },
+          "title": "Needs you",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "view",
+            "tone": "info"
+          },
+          "id": "view-1",
+          "tap": {
+            "url": "#queue"
+          },
+          "title": "Backlog",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "view",
+            "tone": "info"
+          },
+          "id": "view-2",
+          "tap": {
+            "url": "#projects"
+          },
+          "title": "Projects",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "view",
+            "tone": "info"
+          },
+          "id": "view-3",
+          "tap": {
+            "url": "#events"
+          },
+          "title": "Activity",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "view",
+            "tone": "info"
+          },
+          "id": "view-4",
+          "tap": {
+            "url": "#lanes"
+          },
+          "title": "Lanes",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "view",
+            "tone": "info"
+          },
+          "id": "view-5",
+          "tap": {
+            "url": "#gates"
+          },
+          "title": "Gates",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "view",
+            "tone": "info"
+          },
+          "id": "view-6",
+          "tap": {
+            "url": "#scene"
+          },
+          "title": "Scene",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "view",
+            "tone": "info"
+          },
+          "id": "view-7",
+          "tap": {
+            "url": "#issues"
+          },
+          "title": "In flight",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "view",
+            "tone": "info"
+          },
+          "id": "view-8",
+          "tap": {
+            "url": "#issues?view=queued"
+          },
+          "title": "Queued",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "view",
+            "tone": "info"
+          },
+          "id": "view-9",
+          "tap": {
+            "url": "#issues?view=done"
+          },
+          "title": "Done",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "view",
+            "tone": "info"
+          },
+          "id": "view-10",
+          "tap": {
+            "url": "#threads"
+          },
+          "title": "Threads",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "view",
+            "tone": "info"
+          },
+          "id": "view-11",
+          "tap": {
+            "url": "#fleets"
+          },
+          "title": "Fleets",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "view",
+            "tone": "info"
+          },
+          "id": "view-12",
+          "tap": {
+            "url": "#hosts"
+          },
+          "title": "Load",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "view",
+            "tone": "info"
+          },
+          "id": "view-13",
+          "tap": {
+            "url": "#notify"
+          },
+          "title": "Notifications",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "action",
+            "tone": "warn"
+          },
+          "id": "act-0",
+          "tap": {
+            "action": "drive-all",
+            "values": {}
+          },
+          "title": "Drive every fleet now",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "action",
+            "tone": "warn"
+          },
+          "id": "act-1",
+          "tap": {
+            "action": "drive",
+            "values": {
+              "fleet": "acme-api"
+            }
+          },
+          "title": "Drive acme-api now",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "action",
+            "tone": "warn"
+          },
+          "id": "act-2",
+          "tap": {
+            "action": "pause",
+            "values": {
+              "fleet": "acme-api",
+              "on": true
+            }
+          },
+          "title": "Pause acme-api",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "action",
+            "tone": "warn"
+          },
+          "id": "act-3",
+          "tap": {
+            "action": "drive",
+            "values": {
+              "fleet": "acme-ios"
+            }
+          },
+          "title": "Drive acme-ios now",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "action",
+            "tone": "warn"
+          },
+          "id": "act-4",
+          "tap": {
+            "action": "pause",
+            "values": {
+              "fleet": "acme-ios",
+              "on": false
+            }
+          },
+          "title": "Resume acme-ios",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "action",
+            "tone": "warn"
+          },
+          "id": "act-5",
+          "tap": {
+            "action": "drive",
+            "values": {
+              "fleet": "acme-web"
+            }
+          },
+          "title": "Drive acme-web now",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "action",
+            "tone": "warn"
+          },
+          "id": "act-6",
+          "tap": {
+            "action": "pause",
+            "values": {
+              "fleet": "acme-web",
+              "on": true
+            }
+          },
+          "title": "Pause acme-web",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "action",
+            "tone": "warn"
+          },
+          "id": "act-7",
+          "tap": {
+            "action": "drive",
+            "values": {
+              "fleet": "docs"
+            }
+          },
+          "title": "Drive docs now",
+          "type": "row"
+        },
+        {
+          "badge": {
+            "text": "action",
+            "tone": "warn"
+          },
+          "id": "act-8",
+          "tap": {
+            "action": "pause",
+            "values": {
+              "fleet": "docs",
+              "on": true
+            }
+          },
+          "title": "Pause docs",
+          "type": "row"
+        }
+      ],
+      "type": "list"
+    }
+  ],
+  "id": "commands",
+  "title": "Go to",
+  "type": "screen"
+}

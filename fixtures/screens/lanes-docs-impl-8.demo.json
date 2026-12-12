@@ -125,14 +125,30 @@
     {
       "blocks": [
         {
+          "blocks": [
+            {
+              "id": "t1-1-t",
+              "markdown": "Implement #8: document the orders pagination cursor",
+              "type": "text"
+            }
+          ],
           "id": "t1-1",
-          "markdown": "**›** Implement #8: document the orders pagination cursor",
-          "type": "text"
+          "name": "drover",
+          "role": "system",
+          "type": "message"
         },
         {
+          "blocks": [
+            {
+              "id": "t1-2-t",
+              "markdown": "⏺ Write(content/api/pagination.md)\n  ⎿ Wrote 64 lines to content/api/pagination.md\n⏺ Bash(git push -u origin issue-8)\n  ⎿ issue-8 -> issue-8\n⏺ Pushed; PR #16 is open against staging.",
+              "type": "text"
+            }
+          ],
           "id": "t1-2",
-          "markdown": "⏺ Write(content/api/pagination.md)\n  ⎿ Wrote 64 lines to content/api/pagination.md\n⏺ Bash(git push -u origin issue-8)\n  ⎿ issue-8 -> issue-8\n⏺ Pushed; PR #16 is open against staging.",
-          "type": "text"
+          "name": "agent",
+          "role": "agent",
+          "type": "message"
         }
       ],
       "header": "transcript",

@@ -4,7 +4,6 @@ use super::tap;
 use super::Reply;
 use crate::api::Block;
 use crate::serve::kit::{button, confirm, fields, plain, sheet, text, titled, typed, wire, Kind};
-use crate::serve::screens::parts::state;
 use crate::serve::{devices, shown, working, Config, Ctx, LaneRow, LanesTab, Result, Server};
 use blocks as k;
 use k::{Confirm, Figure, Tone};
@@ -13,7 +12,7 @@ use serde_json::Value;
 pub(super) const AREA: Area = Area {
     screen,
     action,
-    owner: &[],
+    owner: &["permit"],
 };
 
 fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
@@ -30,6 +29,9 @@ fn action(s: &Server<'_>, c: &Call<'_>) -> Option<Result<Answer>> {
         "kill" | "clean" if c.s("confirm") != "1" => Ok(Answer::Whole(wire(&s.dry_run(c.ctx, c.name, &agent)))),
         "kill" | "clean" => act(s, c).map(Answer::closing),
         "stop" => act(s, c).map(Answer::said),
+        "permit" => s
+            .permit(c.ctx, c.who.by(), (&agent, &c.s("request")), &c.s("choice"))
+            .map(Answer::said),
         _ => return None,
     })
 }
@@ -137,24 +139,24 @@ fn lanes_screen(t: &LanesTab) -> k::Block {
         .block()
 }
 
-pub(in crate::serve) fn said(id: &str, b: &Block) -> Value {
-    let text = |m: String| text(id, m);
+pub(in crate::serve) fn said(agent: &str, id: &str, b: &Block) -> Value {
+    let message = |role: k::Role, name: &str, m: String| {
+        k::Message::new(role, name)
+            .id(id)
+            .blocks(vec![text(format!("{id}-t"), m)])
+            .block()
+    };
     let said = match b {
-        Block::Prompt { text: t } => text(format!("**›** {t}")),
-        Block::Reply { markdown } => text(markdown.clone()),
-        Block::Tool { title_line, status, .. } => {
-            let t = match status.as_str() {
-                "completed" => Tone::Done,
-                "failed" => Tone::Fail,
-                "pending" => Tone::Idle,
-                _ => Tone::Working,
-            };
-            titled(id, title_line.as_str())
-                .figure(state(t))
-                .subtitle(plain(status.as_str()))
-                .block()
-        }
+        Block::Prompt { text: t } => message(k::Role::System, "drover", t.clone()),
+        Block::Reply { markdown } => message(k::Role::Agent, "agent", markdown.clone()),
+        Block::Tool {
+            title_line,
+            status,
+            edits,
+            ..
+        } => tool(id, title_line, status, edits.as_deref().unwrap_or_default()),
         Block::Plan { entries } => text(
+            id,
             entries
                 .iter()
                 .map(|e| {
@@ -164,12 +166,75 @@ pub(in crate::serve) fn said(id: &str, b: &Block) -> Value {
                 .collect::<Vec<_>>()
                 .join("\n"),
         ),
-        Block::Approval { tool, answered, .. } => text(format!(
-            "**asks:** {tool} · {}",
-            answered.as_deref().unwrap_or("waiting")
-        )),
+        Block::Approval {
+            request,
+            tool,
+            options,
+            answered: None,
+        } => permit(agent, id, tool, request.as_deref(), options),
+        Block::Approval {
+            tool,
+            options,
+            answered: Some(a),
+            ..
+        } => {
+            let took = options.iter().find(|o| o.id == *a || o.kind == *a);
+            text(id, format!("**asked:** {tool} · {}", took.map_or(a, |o| &o.name)))
+        }
     };
     wire(&said)
+}
+
+fn tool(id: &str, title: &str, status: &str, edits: &[crate::api::Edit]) -> k::Block {
+    let state = match status {
+        "completed" => k::ToolState::Done,
+        "failed" => k::ToolState::Failed,
+        _ => k::ToolState::Running,
+    };
+    let mut t = k::Tool::new(title, state).id(id);
+    if status == "pending" {
+        t = t.summary("pending");
+    }
+    if !edits.is_empty() {
+        let diffs: Vec<k::Block> = (edits.iter().enumerate())
+            .map(|(i, e)| {
+                k::Diff::between(e.path.as_str(), &e.before, &e.after)
+                    .id(format!("{id}-d{i}"))
+                    .block()
+            })
+            .collect();
+        t = t.blocks(diffs);
+    }
+    t.block()
+}
+
+const PERMIT: [(&str, &str); 2] = [("allow_once", "Allow once"), ("reject_once", "Deny")];
+
+fn permit(
+    agent: &str,
+    id: &str,
+    tool: &str,
+    request: Option<&str>,
+    options: &[crate::api::ApprovalChoice],
+) -> k::Block {
+    let opts: Vec<k::ChoiceOption> = (PERMIT.iter())
+        .filter(|(kind, _)| options.iter().any(|o| o.kind == *kind))
+        .map(|(kind, label)| super::parts::option(kind, label))
+        .collect();
+    let values = fields([("agent", agent.into()), ("request", request.unwrap_or_default().into())]);
+    let pick = k::Choice::new(opts)
+        .id(format!("{id}-pick"))
+        .action("permit")
+        .values(values)
+        .recommended(PERMIT[0].0);
+    k::Card::new()
+        .id(id)
+        .kind(k::CardKind::Ask)
+        .tone(Tone::Needs)
+        .title(tool)
+        .subtitle(plain("the agent asks for permission"))
+        .blocks(vec![pick.block()])
+        .block()
 }
 
 fn details(r: &crate::lanes::RunsOn) -> k::Block {
@@ -210,6 +275,29 @@ impl From<crate::lanes::RunsOn> for crate::api::RunsOn {
 const DRY: [&str; 2] = ["kill", "clean"];
 
 impl Server<'_> {
+    fn permit(&self, ctx: &Ctx, by: &str, (agent, request): (&str, &str), choice: &str) -> Result<String> {
+        let Some((_, word)) = PERMIT.iter().find(|p| p.0 == choice) else {
+            let why = format!("choice is allow_once or reject_once, not `{choice}`");
+            return crate::gate::refused("BAD_VALUE", why);
+        };
+        let spawn = crate::events::last_spawn(&working(&ctx.state)?, agent).map(|e| (e.fleet.clone(), e.issue));
+        let Some((fleet, issue)) = spawn else {
+            return crate::gate::refused("NO_SUCH_AGENT", format!("no lane `{agent}` in the log"));
+        };
+        crate::shed::approve(&self.r, agent, choice, Some(request).filter(|r| !r.is_empty()))?;
+        let d = fields([
+            ("via", "web".into()),
+            ("agent", agent.into()),
+            ("device", by.into()),
+            ("op", choice.into()),
+        ]);
+        crate::events::append(
+            &ctx.state,
+            &crate::events::Event::new(ctx.now, &fleet, issue, "act", d.into()),
+        )?;
+        Ok(format!("{agent}: {word}"))
+    }
+
     fn lane_sheet(&self, ctx: &Ctx, agent: &str) -> Option<k::Block> {
         let (cfg, ev) = (Config::kept(ctx).ok()?, working(&ctx.state).ok()?);
         let list = self.recent_sessions(ctx.now, &cfg)?;

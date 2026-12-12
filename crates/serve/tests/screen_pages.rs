@@ -325,7 +325,7 @@ fn scrolling_the_events_tab_to_its_end_appends_the_next_page_in_place_and_it_pai
     assert!(body.len() < 100_000, "the first page is {} bytes", body.len());
     let o = std::process::Command::new("node")
         .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/ui/pages.mjs"))
-        .arg(format!("http://{addr}/"))
+        .arg(format!("http://{addr}/play"))
         .arg(ck.trim().trim_start_matches("Cookie: "))
         .arg(PAINTS.to_string())
         .output()

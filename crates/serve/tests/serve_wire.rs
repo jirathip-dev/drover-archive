@@ -115,7 +115,7 @@ fn gzip_shrinks_the_events_screen_over_five_times_and_decodes_to_the_plain_body(
 fn without_gzip_a_response_is_the_bytes_the_server_built() {
     let (c, r, addr) = large();
     let s = drover_serve::Server::new(c, r, Some(addr.to_string()));
-    let page = String::from_utf8(get(addr, "/", "").1).unwrap();
+    let page = String::from_utf8(get(addr, "/play", "").1).unwrap();
     let v = page.split("/a/").nth(1).unwrap().split('/').next().unwrap();
     for path in [format!("/a/{v}/board.js"), "/sw.js".into(), "/nowhere".into()] {
         let req = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");

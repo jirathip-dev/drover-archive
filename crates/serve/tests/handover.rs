@@ -14,7 +14,7 @@ const CONFIG: &str = "[serve]\nhooks_addr = \"127.0.0.1:0\"\n";
 fn get(addr: &str) -> Result<String, String> {
     let mut s = TcpStream::connect(addr).map_err(|e| format!("connect: {e}"))?;
     s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-    let req = format!("GET / HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+    let req = format!("GET /play HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
     s.write_all(req.as_bytes()).map_err(|e| format!("write: {e}"))?;
     let mut res = vec![];
     s.read_to_end(&mut res).map_err(|e| format!("read: {e}"))?;

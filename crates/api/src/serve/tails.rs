@@ -92,11 +92,11 @@ impl Tail {
         }
     }
 
-    fn blocks(&self, from: u64, to: u64) -> Vec<Value> {
+    fn blocks(&self, agent: &str, from: u64, to: u64) -> Vec<Value> {
         let lines = self.lines.iter().filter(|l| (from..to).contains(&l.0));
         let id = |n: u64| format!("t{}-{n}", self.gen);
         let ev: Vec<Logged> = lines.filter_map(|l| serde_json::from_str(&l.1).ok()).collect();
-        let said = |(n, b): &(u64, Block)| super::screens::said(&id(*n), b);
+        let said = |(n, b): &(u64, Block)| super::screens::said(agent, &id(*n), b);
         super::v1::acp_numbered(&ev).iter().map(said).collect()
     }
 }
@@ -135,6 +135,7 @@ impl Tails {
         let fit = window(&shown, shown.len(), 32).first().map_or(from, |l| l.0);
         let up = fit.saturating_sub(1).div_ceil(CHUNK) * CHUNK + 1;
         t.blocks(
+            &l.name,
             if fit > from {
                 up.min((last - 1) / CHUNK * CHUNK + 1)
             } else {
@@ -152,7 +153,7 @@ impl Tails {
         let t = m.get(agent).filter(|t| t.gen == gen)?;
         let from = n.saturating_sub(SHOWN).max(1);
         let more = t.lines.front().is_some_and(|f| f.0 < from) || t.more;
-        Some(json!({"blocks": t.blocks(from, n), "more": more}))
+        Some(json!({"blocks": t.blocks(agent, from, n), "more": more}))
     }
 
     fn put(&self, agent: &str, got: Option<Transcript>, asked: usize, now: u64) -> bool {

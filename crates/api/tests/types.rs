@@ -27,6 +27,7 @@ macro_rules! each {
             Notice,
             LaneChat,
             ApprovalChoice,
+            Edit,
             Block,
             NeedsTab,
             NeedAsk,

@@ -33,5 +33,10 @@
     "rule": "lint/placeholder",
     "at": "sheet#lane-acme-web-impl-44/card#head/button#act-stop",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
+  },
+  {
+    "rule": "lint/nesting",
+    "at": "sheet#lane-acme-web-impl-44/section#transcript/card#t1-6",
+    "reason": "#2498: a lane's permission prompt is an ask card where it happened, inside the transcript section (the owner-approved 3-lane mockup)"
   }
 ]

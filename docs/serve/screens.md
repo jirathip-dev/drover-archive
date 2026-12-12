@@ -32,7 +32,10 @@ drover only through the CLI or the MCP door. The page's own Host check and a pai
   linked; harness · model · effort for a lane with no `runs_on` record; an empty part or line left out), #2051 a `details` section (agent, harness, model, effort, profile, host and shed account as spawned, a row per recorded field, for a lane its spawn recorded them for), then the transcript; no Send. #1373: the transcript comes from serve's lane tails
   (`serve/tails.rs`), never from shed on the request: one background feeder reads every lane's last 200 ACP events each 30 s,
   local and remote, and an open sheet's lane up to 5,000 ACP events once, then each second (a remote lane each
-  `serve_remote_secs`) for 10 min. The sheet shows its last 200 ACP events (at most 32 KB) as blocks of 50 ACP events, each id
+  `serve_remote_secs`) for 10 min. #2498: the transcript draws a prompt and a reply as a `message` (drover's, the
+  agent's), each tool call as a `tool` whose edit opens as a `diff` of its before and after, and a waiting permission
+  prompt as an ask card where it happened offering only Allow once and Deny (action `permit`: shed answers that request,
+  logged `act` with the option as `op`); an answered one is a line naming the option taken. The sheet shows its last 200 ACP events (at most 32 KB) as blocks of 50 ACP events, each id
   `t<gen>-<its first event's number>`, kept when an event arrives; `GET /screens/lanes/<agent>/older?before=t<gen>-<n>`
   pages back 200 kept events (`blocks`, `more`; 410 once the tail was read anew). A watched tail keeps 5,000 ACP events or
   512 KB, another 200 ACP events, all of them 16 MB, unwatched lanes shrinking first. Each
@@ -86,6 +89,10 @@ drover only through the CLI or the MCP door. The page's own Host check and a pai
   `GET /screens/gates/<fleet>/<run>` (`GET /api/v1/gates/<fleet>/<run>`): each step's `name`, exit code, `secs`, log
   tail and kept files (served at `/check/kept/<fleet>/<run>/<step>/<file>`, paired only). Its [rerun] is v1's `forge-rerun` (a check run)
   or `pipeline-rerun`, logged as a passive `rerun` event with `via`;
+- #2499: `GET /screens/desk/commands?q=<text>`, /desk's command bar, opened over any view on ⌘K or Ctrl-K (a search
+  button on a phone; the layout node's `config.key`): every view (its tap opens its hash), the named actions (drive every
+  fleet, drive, pause or resume a fleet; a tap runs it) and, with `q`, the issues `GET /api/v1/issues?view=all&q=` finds by
+  number or title (a tap opens the issue); `q` filters the views and actions by name;
 - #2522: the /desk sidebar's Load link carries a badge: red while heavy slots are full, amber while only starts are
   held, none when calm; its count is the slot waiters plus the held starts. A `ci:` holder or waiter row opens its run
   on the Gates screen;

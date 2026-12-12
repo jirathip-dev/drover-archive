@@ -69,7 +69,7 @@ fn drive_now_runs_in_the_background_and_the_board_keeps_answering() {
     let (again, _) = post();
     assert_eq!(job(&again), job(&res), "a second tap is the first's job: {again}");
     let t = Instant::now();
-    assert!(get("/", "").starts_with("HTTP/1.1 200"));
+    assert!(get("/play", "").starts_with("HTTP/1.1 200"));
     assert!(t.elapsed() < Duration::from_secs(1), "GET / waited {:?}", t.elapsed());
     while !seen.contains("sendmeter-impl-12") {
         let n = live.read(&mut b).unwrap();

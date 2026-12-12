@@ -173,6 +173,14 @@ pub struct ApprovalChoice {
     pub kind: String,
 }
 
+/// #2498: what an edit tool call changed in `path`, from its ACP input: `before` the text it replaced, `after` the new text.
+#[derive(Clone)]
+pub struct Edit {
+    pub path: String,
+    pub before: String,
+    pub after: String,
+}
+
 /// API v1's `needs`, the cards above every tab as this device sees them: the snapshot's time `snap` (0: none; the strip under the header shows its age once over 2 min), the open asks, each blocked lane's card, the `needs-human` issues, and `choosing` (`[chat·N]`). `rw`: the board takes forms (the answer boxes); `live`: and is no export; `paired`: the device may answer a lane or an issue; `pair`: the page offers Pair this phone.
 pub struct NeedsTab {
     pub now: u64,
@@ -1419,7 +1427,7 @@ pub struct HookRule {
 
 }
 
-/// One block of a lane's transcript, tagged `k`, built from ACP's own fields only (never an agent's wording): a prompt, a reply's markdown (its text chunks joined), a tool call (its updates folded into one; `title_line`, the title's first line, cut), the plan, an approval (`answered`: the option taken); a PTY lane's screen is one `screen`, its `lines`.
+/// One block of a lane's transcript, tagged `k`, built from ACP's own fields only (never an agent's wording): a prompt, a reply's markdown (its text chunks joined), a tool call (its updates folded into one; `title_line`, the title's first line, cut; an edit's `edits`), the plan, an approval (`request`, shed's id for it; `answered`: the option taken); a PTY lane's screen is one `screen`, its `lines`.
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields = nullable))]
 #[serde(tag = "k", rename_all = "lowercase")]
@@ -1436,11 +1444,15 @@ pub enum Block {
         title_line: String,
         title: String,
         status: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        edits: Option<Vec<Edit>>,
     },
     Plan {
         entries: Vec<Value>,
     },
     Approval {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
         tool: String,
         options: Vec<ApprovalChoice>,
         answered: Option<String>,

@@ -11,7 +11,7 @@ try {
   const { page, until } = await phone(browser, url, cookie, out);
   let deltas = 0, posted = 0;
   const relay = (path, n) => page.route(`**/screens/${path}/stream`, async r => {
-    const screen = await (await r.fetch({ url: url + 'screens/' + path })).json();
+    const screen = await (await r.fetch({ url: new URL('screens/' + path, url).href })).json();
     const seq = n();
     await r.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream' }, body: `retry: 100\nid: ${seq}\ndata: ${JSON.stringify({ seq, ops: [{ op: 'screen', screen }] })}\n\n` });
   });

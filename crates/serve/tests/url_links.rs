@@ -26,7 +26,7 @@ fn an_events_row_with_a_pr_is_a_real_link_in_webkit() {
     let pr = "https://github.com/jirathip-dev/sendmeter/pull/161";
     let js = format!("{row}.then(v => v.map(x => typeof x === 'string' ? x === '{pr}' : x))");
     let o = webview()
-        .args([&format!("http://{addr}/#events"), "390", "-", "-"])
+        .args([&format!("http://{addr}/play#events"), "390", "-", "-"])
         .arg(d.join("events.png"))
         .arg(js)
         .output()

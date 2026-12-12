@@ -213,7 +213,10 @@ fn delivery_201_sent_410_pruned_500_notify_failed() {
     assert_eq!((failed(), webpush::load(&c.state).len()), (0, 1), "201: sent, kept");
     let body = std::fs::read(dir.join("body")).unwrap();
     let json: serde_json::Value = serde_json::from_slice(&decrypt(&body, &ua, &d(AUTH)).expect("decrypts")).unwrap();
-    assert_eq!(json["url"], "/?issue=7#queue");
+    assert_eq!(
+        json["url"], "/desk#issues~issues/sendmeter/7",
+        "a tap opens the issue's detail on /desk"
+    );
     assert!(json["body"].as_str().unwrap().contains("sendmeter #7 merged"));
     let args = std::fs::read_to_string(dir.join("args")).unwrap();
     assert!(
@@ -344,6 +347,10 @@ fn needs_human_push_names_the_issue_the_reason_and_the_finding() {
     let json: serde_json::Value = serde_json::from_slice(&decrypt(&body, &ua, &d(AUTH)).expect("decrypts")).unwrap();
     assert_eq!(json["title"], "#96 needs you: review rounds ran out (4/3)");
     assert_eq!(json["body"], "review rounds ran out (4/3)\nblocking: src/x.rs:9 wrong");
+    assert_eq!(
+        json["url"], "/desk#needs~issues/sendmeter/96",
+        "a tap opens the issue's detail on /desk"
+    );
 }
 
 #[test]
@@ -619,14 +626,14 @@ fn a_orchestrator_reply_and_a_thread_choice_push_with_the_thread_named() {
     assert_eq!(pushes(), 1);
     let j = last();
     assert_eq!(j["body"], "sendmeter · Grill #12: Scope and tests.");
-    assert_eq!(j["url"], "/#threads/t1");
+    assert_eq!(j["url"], "/desk#threads/t1");
     let ask = serde_json::json!({"id": "q1", "question": "Which scope?", "options": ["small", "full"],
         "recommend": 2, "kind": "owner", "thread": "t1"});
     emit(&c.state, &cfg, Event::new(1, "sendmeter", None, "needs-decision", ask)).unwrap();
     assert_eq!(pushes(), 2);
     let j = last();
     assert_eq!(j["body"], "sendmeter · Grill #12 asks: Which scope?");
-    assert_eq!(j["url"], "/#threads/t1");
+    assert_eq!(j["url"], "/desk#threads/t1");
 }
 
 #[test]

@@ -34,6 +34,7 @@ fn main_nodes() -> Vec<(String, String)> {
     let l: Value = serde_json::from_str(LAYOUT).unwrap();
     let main = l["root"]["slots"]["main"].as_array().unwrap();
     main.iter()
+        .filter(|n| n["place"] != "hidden")
         .map(|n| (n["id"].as_str().unwrap().into(), n["path"].as_str().unwrap().into()))
         .collect()
 }
@@ -222,4 +223,99 @@ fn desk_and_the_phone_page_wear_blocks_clean_look_light_and_dark() {
         light.contains("--bg:#ffffff;") && dark.contains("--bg:#161618;"),
         "the phone page paints clean first: {first}"
     );
+}
+
+fn rows(v: &Value) -> Vec<(String, String, Value)> {
+    let list = v["blocks"].as_array().unwrap().iter().find(|b| b["type"] == "list");
+    let rows = list.map_or(vec![], |l| l["rows"].as_array().unwrap().clone());
+    rows.iter()
+        .map(|r| {
+            let kind = r["badge"]["text"].as_str().unwrap_or_default().to_string();
+            (r["title"].as_str().unwrap().to_string(), kind, r["tap"].clone())
+        })
+        .collect()
+}
+
+#[test]
+fn the_command_bar_opens_on_mod_k_and_lists_views_actions_and_the_issues_matching_q() {
+    let d = tmpdir("desk-commands");
+    let c = ctx(&d, CONFIG);
+    run(&c, &Fake::default(), &["queue", "sendmeter", "add", "21"]);
+    let l: Value = serde_json::from_str(LAYOUT).unwrap();
+    let keyed: Vec<&Value> = (l["root"]["slots"]["main"].as_array().unwrap().iter())
+        .filter(|n| n["config"]["key"].is_string())
+        .collect();
+    assert_eq!(keyed.len(), 1, "{l}");
+    assert_eq!(
+        (&keyed[0]["path"], &keyed[0]["config"]["key"], &keyed[0]["place"]),
+        (&json!("/screens/desk/commands"), &json!("mod+k"), &json!("hidden")),
+        "K2 opens it on ⌘K or Ctrl-K, a search button on a phone"
+    );
+    let r = Fake::default();
+    let s = Server::new(&c, &r, Some(ADDR.into()));
+    let screen = |path: &str| -> Value { serde_json::from_str(&text(&s, path)).unwrap() };
+    let all = rows(&screen("/screens/desk/commands"));
+    let nodes = main_nodes();
+    let views: Vec<&(String, String, Value)> = all.iter().filter(|r| r.1 == "view").collect();
+    for (id, _) in &nodes {
+        assert!(
+            views.iter().any(|v| v.2["url"] == json!(format!("#{id}"))),
+            "the command bar opens #{id}: {all:?}"
+        );
+    }
+    for saved in ["In flight", "Queued", "Done"] {
+        assert!(views.iter().any(|v| v.0 == saved), "{saved}: {all:?}");
+    }
+    let acts: Vec<(&str, &Value)> = (all.iter())
+        .filter(|r| r.1 == "action")
+        .map(|r| (r.0.as_str(), &r.2))
+        .collect();
+    assert_eq!(
+        acts,
+        [
+            ("Drive every fleet now", &json!({"action": "drive-all", "values": {}})),
+            (
+                "Drive sendmeter now",
+                &json!({"action": "drive", "values": {"fleet": "sendmeter"}})
+            ),
+            (
+                "Pause sendmeter",
+                &json!({"action": "pause", "values": {"fleet": "sendmeter", "on": true}})
+            ),
+        ]
+    );
+    assert!(
+        !all.iter().any(|r| r.1 == "issue" || r.0.contains("#21")),
+        "no issue without a query: {all:?}"
+    );
+
+    let found = rows(&screen("/screens/desk/commands?q=21"));
+    assert!(
+        found
+            .iter()
+            .any(|r| r.0.starts_with("sendmeter#21") && r.2["url"].is_string()),
+        "#21 by its number, its tap opens the issue: {found:?}"
+    );
+    assert!(!found.iter().any(|r| r.1 == "view" || r.1 == "action"), "{found:?}");
+    let back = rows(&screen("/screens/desk/commands?q=back"));
+    assert_eq!(
+        back.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
+        ["Backlog"],
+        "{back:?}"
+    );
+    let none = screen("/screens/desk/commands?q=zzz");
+    assert!(none.to_string().contains("Nothing matches."), "{none}");
+
+    let ck = pair(&s, &c, "Mozilla/5.0 (iPhone) Safari/604.1", T);
+    let tap = &acts[2].1;
+    let body = json!({"screen": "desk-commands", "block": "act-2", "action": tap["action"], "values": tap["values"]})
+        .to_string();
+    let req = format!(
+        "POST /action HTTP/1.1\r\nHost: {ADDR}\r\n{ck}Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let res = String::from_utf8_lossy(&s.respond(&req, T)).into_owned();
+    assert!(res.starts_with("HTTP/1.1 200"), "the row's tap runs its action: {res}");
+    let again = rows(&screen("/screens/desk/commands?q=sendmeter"));
+    assert!(again.iter().any(|r| r.0 == "Resume sendmeter"), "{again:?}");
 }

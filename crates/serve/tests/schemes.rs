@@ -32,7 +32,7 @@ fn served(theme: Option<&str>, own: &[(&str, &str)]) -> (String, Value) {
     }
     let r = Fake::default();
     let s = Server::new(&c, &r, Some(ADDR.into()));
-    let p = String::from_utf8(s.respond(&format!("GET / HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"), 1_000_000)).unwrap();
+    let p = String::from_utf8(s.respond(&format!("GET /play HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"), 1_000_000)).unwrap();
     (
         p,
         serde_json::from_str(&api(&s, ADDR, "", 1_000_000, "health")).unwrap(),
@@ -203,7 +203,7 @@ fn each_theme_names_its_default_and_the_first_paint_is_the_board_themes() {
     std::fs::write(c.config.with_file_name("themes/space/theme.json"), "{}").unwrap();
     let r = Fake::default();
     let s = Server::new(&c, &r, Some(ADDR.into()));
-    let p = String::from_utf8(s.respond(&format!("GET / HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"), 1_000_000)).unwrap();
+    let p = String::from_utf8(s.respond(&format!("GET /play HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"), 1_000_000)).unwrap();
     assert_eq!(sd(&p)["t"]["space"], json!("github-dark"));
     let all = json!({"farm": built("farm"), "nord": built("nord"), "github-dark": built("github-dark")});
     let js = "[choose(null, 'farm'), choose('nord', 'farm'), choose('gone', 'nord'), choose(null, 'gone'), choose('toString', null)]";

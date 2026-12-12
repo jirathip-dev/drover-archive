@@ -205,7 +205,7 @@ fn quick_start_runs_as_written() {
     let deadline = Instant::now() + Duration::from_secs(10);
     let body = loop {
         if let Ok(mut s) = std::net::TcpStream::connect(&addr) {
-            s.write_all(b"GET / HTTP/1.0\r\n\r\n").unwrap();
+            s.write_all(b"GET /play HTTP/1.0\r\n\r\n").unwrap();
             let mut b = String::new();
             s.read_to_string(&mut b).unwrap();
             break b;

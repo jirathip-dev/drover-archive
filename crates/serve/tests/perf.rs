@@ -174,9 +174,9 @@ fn a_step_makes_one_remote_call_per_host_and_requests_make_none() {
     );
     let before = r.2.load(Relaxed);
     let (c, r, addr) = serve(c, r);
-    get(addr, "/");
+    get(addr, "/play");
     r.1.lock().unwrap().clear();
-    let (page, size) = get(addr, "/");
+    let (page, size) = get(addr, "/play");
     let (herd, _) = get(addr, "/screens/lanes");
     let (lanes, _) = get(addr, "/api/v1/lanes");
     assert!(r.2.load(Relaxed) > before, "serve_on never called the fixture's runner");
@@ -233,7 +233,7 @@ fn the_page_carries_no_tab_and_each_part_is_its_own_read() {
         let res = s.respond(&format!("GET {path} HTTP/1.1\r\nHost: {ADDR}\r\n{extra}\r\n"), NOW);
         String::from_utf8_lossy(&res).into_owned()
     };
-    let page = body("/", "Cookie: tab=lanes\r\n");
+    let page = body("/play", "Cookie: tab=lanes\r\n");
     assert!(
         page.contains("<div id=cards></div><main></main><nav></nav>") && !page.contains("sendmeter-impl-20"),
         "{page}"
@@ -252,7 +252,7 @@ fn parity_3_the_loader_and_the_age_are_one_strip_under_the_header() {
     let (c, r) = fixture();
     assert_eq!(run(&c, &r, &["drive"]).0, 0);
     let s = drover_serve::Server::new(&c, &r, Some(ADDR.into()));
-    let res = s.respond(&format!("GET / HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"), NOW + 600);
+    let res = s.respond(&format!("GET /play HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"), NOW + 600);
     let page = String::from_utf8_lossy(&res);
     let (head, rest) = page.split_once("</header>").unwrap();
     assert!(!head.contains("id=stale") && !head.contains("id=ld"), "{head}");
@@ -289,7 +289,7 @@ fn the_first_paint_in_webkit_is_under_300ms() {
     }
     let (c, r) = fixture();
     assert_eq!(run(&c, &r, &["drive"]).0, 0);
-    let base = format!("http://{}/", serve(c, r).2);
+    let base = format!("http://{}/play", serve(c, r).2);
     let file = tmpdir("perf-fcp").join("page.png");
     let fcp = "Object.defineProperty(window, 'late', {get: () => new Promise(r => { const t = Date.now(), f = () => { const e = performance.getEntriesByName('first-contentful-paint')[0]; if (e || Date.now() - t > 5000) r([e ? e.startTime : -1]); else setTimeout(f, 20); }; f(); })})";
     let paint = |warm: bool| {
@@ -426,7 +426,7 @@ fn a_hundred_board_requests_on_a_30k_event_store_stay_under_the_cpu_budget() {
         "/api/v1/chat",
         "/screens/lanes",
         "/api/v1/events?since=29990",
-        "/",
+        "/play",
         "/api/v1/queue",
     ];
     for p in &paths {
@@ -655,7 +655,7 @@ fn the_state_read_stays_under_300ms_on_a_150k_event_log() {
         "/api/v1/host",
         "/api/v1/issue/sendmeter/1000",
         "/screens/lanes",
-        "/",
+        "/play",
     ] {
         let res = send(addr, &format!("GET {p} HTTP/1.1\r\nHost: {addr}\r\n{cookie}\r\n"));
         assert!(res.starts_with("HTTP/1.1 200"), "{p}: {}", &res[..res.len().min(200)]);
@@ -749,7 +749,7 @@ fn parity_r7_no_board_request_starts_a_process() {
     let (c, r, addr) = serve(c, NoSpawn(r, Mutex::default()));
     let cookie = pair_on(addr, c);
     let paths = [
-        "/",
+        "/play",
         "/api/v1/state",
         "/api/v1/health",
         "/api/v1/host",

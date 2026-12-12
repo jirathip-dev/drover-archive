@@ -36,7 +36,7 @@
   },
   {
     "rule": "lint/placeholder",
-    "at": "sheet#lane-acme-api-impl-17/section#transcript/text#t1-1",
+    "at": "sheet#lane-acme-api-impl-17/section#transcript/message#t1-1/text#t1-1-t",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   }
 ]

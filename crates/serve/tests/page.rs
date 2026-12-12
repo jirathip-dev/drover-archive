@@ -52,7 +52,7 @@ fn parity_1_a_paired_phone_answers_settles_cards_pauses_stops_and_saves_fleets_t
     let o = std::process::Command::new("node")
         .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/ui/page.mjs"))
         .arg(&chrome)
-        .arg(format!("http://{addr}/"))
+        .arg(format!("http://{addr}/play"))
         .arg(ck.trim().trim_start_matches("Cookie: "))
         .output()
         .unwrap();

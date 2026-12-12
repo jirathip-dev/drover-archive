@@ -87,7 +87,7 @@ fn a_blocked_orchestrator_start_holds_no_request() {
     }
     assert!(began(), "the answer never started t1's orchestrator");
 
-    let (ms, res) = call(addr, "GET", "/", "", "");
+    let (ms, res) = call(addr, "GET", "/play", "", "");
     assert!(res.starts_with("HTTP/1.1 200"), "GET / during the start: {res:.300}");
     assert_time!(ms < 1000, "GET / took {ms} ms during the start");
     let say = json!({"screen": "thread-t1", "block": "say", "action": "thread-say", "values": {"thread": "t1", "text": "hi"}});

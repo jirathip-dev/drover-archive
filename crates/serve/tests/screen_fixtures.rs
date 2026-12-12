@@ -39,6 +39,7 @@ fn desk_views() -> Vec<String> {
     out.extend([
         "/screens/desk/issues?view=queued".into(),
         "/screens/desk/issues?view=done".into(),
+        "/screens/desk/commands?q=41".into(),
     ]);
     out.sort();
     out.dedup();
@@ -88,6 +89,9 @@ fn built() -> BTreeMap<String, String> {
                 dirs.push(p);
             } else if p.file_name().is_some_and(|f| f == "index.html") {
                 let rel = p.parent().unwrap().strip_prefix(d.join("site")).unwrap();
+                if ["screens/desk", "screens/gates"].iter().any(|v| rel.starts_with(v)) {
+                    continue;
+                }
                 let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
                 out.insert(format!("/{}", rel.to_string_lossy()), v);
             }

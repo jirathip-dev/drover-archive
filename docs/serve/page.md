@@ -3,9 +3,15 @@
 `drover serve --addr <host:port>` is one phone page (Home Screen app, works offline with a `last update hh:mm`
 line). `--read-only` serves GET only.
 
+#2500: `/desk` is the front door: `GET /` answers `302` to `/desk` with the query kept (`no-store`), and a query with
+`scene` goes to `/play`. `/desk` is blocks' own shell over drover's screens (docs/architecture/desk/); `/play` is the
+page this file describes, unchanged (its Scene, themes and the lifeboat link), until the owner retires it. A push
+tap opens `/desk` on the issue's detail (`#<list>~issues/<fleet>/<n>`) or its thread (`#threads/<id>`). The service
+worker keeps `/play` and `/desk` each under its own path, never `/`, and a restored fetch URL gets `/desk`.
+
 #927: the page is a renderer of drover's screens (below, "drover's screens"), which are drover-only: one definition
 per screen in `crates/api/src/serve/screens/`, drawn by this page (`web/src`, built to `web/dist/board.js` and
-`board.css`), the board and the TUI; cooee does not draw them. The page shell (`GET /`) carries the places
+`board.css`), the board and the TUI; cooee does not draw them. The page shell (`GET /play`) carries the places
 (`screens/places.rs`): each `header-strip` place is a tab (Queue, Events, Lanes, in that order), each `menu-row` place
 opens from `[⚙]` (the Fleets sheet), and the `chat-cards` place is the cards above every tab (open asks, design
 reviews, needs-human issues, run cards and alerts, each folded to its one line and main button until tapped). A new

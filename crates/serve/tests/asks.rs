@@ -225,7 +225,7 @@ fn the_needs_you_card_is_a_cards_screen_block_and_answer_needs_a_paired_device()
         res[res.find("\r\n\r\n").unwrap() + 4..].to_string()
     };
     assert!(
-        get("/").contains("<div id=cards></div><main>"),
+        get("/play").contains("<div id=cards></div><main>"),
         "the cards sit above every tab"
     );
     let cards: serde_json::Value = serde_json::from_str(&get("/screens/cards")).unwrap();

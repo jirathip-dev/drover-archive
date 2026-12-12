@@ -352,7 +352,7 @@ fn serve_is_read_only_html() {
     board_log(&c);
     let r = Fake::default();
     let srv = drover_serve::Server::new(&c, &r, None);
-    let res = String::from_utf8(srv.respond("GET / HTTP/1.1\r\nHost: x\r\n\r\n", 1_000_000)).unwrap();
+    let res = String::from_utf8(srv.respond("GET /play HTTP/1.1\r\nHost: x\r\n\r\n", 1_000_000)).unwrap();
     assert!(
         res.starts_with("HTTP/1.1 200 OK\r\n") && res.contains("Content-Type: text/html"),
         "{res}"
@@ -391,7 +391,7 @@ fn serve_is_read_only_html() {
         s.read_to_string(&mut b).unwrap();
         b
     };
-    let page = get("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+    let page = get("GET /play HTTP/1.1\r\nHost: x\r\n\r\n");
     assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
     let q = get("GET /api/v1/queue HTTP/1.1\r\nHost: \r\n\r\n");
     assert!(

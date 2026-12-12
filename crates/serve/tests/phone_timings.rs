@@ -39,7 +39,7 @@ fn kinds_over_budget(name: &str) -> Vec<String> {
     std::thread::spawn(move || drover_serve::serve_on(&c2, &OnShed(Fake::default(), sh), l, false));
     let o = std::process::Command::new("node")
         .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/ui/timings.mjs"))
-        .arg(format!("http://{addr}/"))
+        .arg(format!("http://{addr}/play"))
         .arg(ck.trim().trim_start_matches("Cookie: "))
         .arg("3")
         .output()

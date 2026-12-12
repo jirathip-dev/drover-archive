@@ -177,7 +177,7 @@ pub(in crate::serve) fn tag_acts(cfg: &Config, fleet: &str, epic: Option<u64>, w
     acts
 }
 
-fn issue_row(cfg: &Config, r: &IssueRow) -> k::Block {
+pub(super) fn issue_row(cfg: &Config, r: &IssueRow) -> k::Block {
     let repo = cfg.fleet.get(&r.fleet).map_or(r.fleet.as_str(), |f| f.repo_name());
     let tags = r
         .epic

@@ -108,7 +108,7 @@ fn paths(asked: &[String]) -> Vec<String> {
 fn the_page_server_answers_its_shell_and_passes_every_other_path_through_its_door() {
     let (addr, door) = start("edge-door", false);
 
-    let page = get(&addr, "/");
+    let page = get(&addr, "/play");
     assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
     assert!(page.contains("<!doctype html>"), "{page}");
     let mut facts = paths(&asked(door));

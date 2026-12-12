@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 mod activity;
 mod backlog;
+mod commands;
 mod gates;
 mod issues;
 pub(in crate::serve) use activity::{opens, page as events_page, step};
@@ -78,6 +79,7 @@ fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
     };
     let b = match r.path {
         "/screens/desk/side" => side(s, ctx),
+        commands::PATH => commands::draw(ctx, &cfg, r.q),
         "/screens/desk/issues" => issues::draw(&issues(ctx, r.q), &cfg),
         "/screens/desk/activity" => activity::draw(&activity::page(ctx, &activity::screen_q(r.q)), &cfg, r.q),
         "/screens/gates" => gates::draw(&gates(ctx, &Q::new()), &cfg, r.q),

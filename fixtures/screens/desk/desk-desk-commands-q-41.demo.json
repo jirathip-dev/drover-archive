@@ -1,0 +1,50 @@
+{
+  "blocks": [
+    {
+      "blocks": [
+        {
+          "id": "age-list",
+          "rows": [
+            {
+              "id": "age-row",
+              "subtitle": {
+                "text": "as of: not yet known",
+                "tone": "warn"
+              },
+              "title": "Snapshot",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "snapshot",
+      "id": "age",
+      "type": "section"
+    },
+    {
+      "id": "commands-list",
+      "rows": [
+        {
+          "badge": {
+            "text": "impl",
+            "tone": "warn"
+          },
+          "id": "i-acme-web-41",
+          "tap": {
+            "url": "https://github.com/acme-example/acme-web/issues/41"
+          },
+          "title": "acme-web#41 Dark-mode toggle persists across rel…",
+          "type": "row",
+          "value": {
+            "since": "2026-10-31T06:01:28Z"
+          }
+        }
+      ],
+      "type": "list"
+    }
+  ],
+  "id": "commands",
+  "title": "Go to",
+  "type": "screen"
+}

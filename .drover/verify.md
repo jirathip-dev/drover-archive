@@ -1,11 +1,13 @@
-# Verify recipe: drover's phone page (#2192)
+# Verify recipe: drover's /desk and its phone page (#2192, #2500)
 
-drover's UI is the phone page `drover serve` draws (docs/serve/page.md): the Queue, Events, Lanes and Threads tabs,
-the cards above them, and their sheets. A lane cannot pair a browser to a live `drover serve`: pairing needs
-`drover serve approve`, which the lane hook refuses. So verify drives the `--demo` static export instead
-(docs/serve/export.md). It is built at the head from the synthetic `demo/` data by the same screen builders
-(`crates/api/src/serve/screens/`) and the same renderer (`web/dist`). Live taps, POSTs and streams are covered
-by the repo's Chrome test (Drive, last step).
+drover's front door is `/desk` (#2500: a live `GET /` redirects there): blocks' own shell over drover's screens, a
+sidebar, the picked list and a row's detail beside it on wide, pushed on a phone (docs/serve/page.md,
+docs/architecture/desk/). Today's phone page stays at `/play`: the Queue, Events, Lanes and Threads tabs, the cards
+above them, and their sheets. A lane cannot pair a browser to a live `drover serve`: pairing needs `drover serve
+approve`, which the lane hook refuses. So verify drives the `--demo` static export instead (docs/serve/export.md). It
+is built at the head from the synthetic `demo/` data by the same screen builders (`crates/api/src/serve/screens/`),
+with /desk at `desk/` and the phone page at the export's root. Live taps, POSTs and streams are covered by the repo's
+Chrome test (Drive, last step).
 
 ## Launch
 
@@ -39,13 +41,34 @@ timeout 30 sh -c "until curl -fsS -o /dev/null http://127.0.0.1:$DROVER_PORT/; d
 ## Doctor
 
 ```sh
-curl -fsS "http://127.0.0.1:$DROVER_PORT/screens/queue/index.html" | grep -q '"type":"row"'
+curl -fsS "http://127.0.0.1:$DROVER_PORT/desk/" | grep -q 'mount(' &&
+  curl -fsS "http://127.0.0.1:$DROVER_PORT/screens/desk/side/index.html" | grep -q '"type":"nav"' &&
+  curl -fsS "http://127.0.0.1:$DROVER_PORT/screens/queue/index.html" | grep -q '"type":"row"'
 ```
 
-Exit 0 means the export serves the Queue screen and it has rows (the demo has 18 issues in 4 fleets). Any other exit
+Exit 0 means the export serves /desk's shell and its sidebar, and the phone page's Queue screen with rows (the demo has 18 issues in 4 fleets). Any other exit
 means the build or the export failed, and the verdict is a FAIL with this output.
 
 ## Drive
+
+### /desk (first)
+
+- Base URL: `http://127.0.0.1:$DROVER_PORT/desk/`. The hash is `#<node>[/<rest>][?<query>][~<detail>]`: a node is a
+  sidebar view (`needs`, `queue` (Backlog), `projects`, `lanes`, `issues`, `threads`, `events` (Activity), `gates`,
+  `scene`, `fleets`, `hosts`, `notify`), `<rest>` extends its path (`#threads/t1`), and `~<detail>` opens a screen
+  in the detail pane on wide, pushed on a phone: `#lanes~lanes/acme-web-impl-44` is the ACP lane view,
+  `#issues~issues/acme-web/41` an issue's detail (a push tap lands on this form).
+- Each screen's JSON is at `/screens/<x>/index.html`: the sidebar `/screens/desk/side`, the views under
+  `/screens/desk/` and today's screens where they were.
+- The sidebar (`nav`) links every view; a row opens its detail. The ACP lane view (`#lanes~lanes/acme-web-impl-44`)
+  draws the prompt and the reply as messages, the Read and Edit calls as tools (open the Edit: its diff), and the
+  waiting permission prompt as an ask card with only `Allow once` and `Deny`.
+- The command bar: ⌘K or Ctrl-K over any view (a search button on a phone) opens `/screens/desk/commands`: every
+  view, the named actions (drive, pause, resume) and, once typed, the matching issues. ↑ ↓ move, Enter runs the row's
+  tap, Esc closes.
+- Shoot at least `#needs`, `#issues`, `#lanes~lanes/acme-web-impl-44` and the command bar open, each at 1440 and 390.
+
+### /play (the phone page)
 
 - Base URL: `http://127.0.0.1:$DROVER_PORT/`. A tab is its hash (`#queue`, `#events`, `#lanes`, `#threads`). A screen
   inside a tab is the tab's hash plus the screen's path below it, for example `#lanes/acme-api-impl-17` or
@@ -73,7 +96,10 @@ means the build or the export failed, and the verdict is a FAIL with this output
 - `CHROME`: Chrome or chrome-headless-shell. On the main host that is
   `$HOME/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-mac-arm64/chrome-headless-shell`.
 - For each screen, run
-  `node .verify-browser.mjs "http://127.0.0.1:$DROVER_PORT/#<tab[/path]>" shots --name <screen> --recipe .drover/verify.md`.
+  `node .verify-browser.mjs "http://127.0.0.1:$DROVER_PORT/desk/#<hash>" shots --name desk-<screen> --recipe .drover/verify.md`
+  for /desk, and
+  `node .verify-browser.mjs "http://127.0.0.1:$DROVER_PORT/#<tab[/path]>" shots --name <screen> --recipe .drover/verify.md`
+  for /play.
   Use `<screen>` with `/` replaced by `-`, for example `--name lanes-acme-api-impl-17`. Add `--approved docs/design/<slug>`
   when the issue had a design. The command writes `shots/<screen>-1440.png`, `-390.png`, `-console.log`,
   `-network.log` and `-a11y.json`.
@@ -93,6 +119,7 @@ the demo a tap that opens one of these answers 404. Each one is noise, and a cri
 - `/screens/events?`
 - `/screens/queue?`
 - `/screens/queue/done?`
+- `/screens/desk/commands?` (a typed query in the command bar; the export has the empty list)
 
 ## Feature map
 

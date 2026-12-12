@@ -66,6 +66,23 @@ fn sheets(v: &Value, out: &mut Vec<String>) {
     }
 }
 
+const DESK: &str = include_str!("../../../../../assets/desk/layout.json");
+
+fn desk_paths() -> Vec<String> {
+    let (mut out, mut todo) = (vec![], vec![serde_json::from_str::<Value>(DESK).unwrap_or_default()]);
+    while let Some(v) = todo.pop() {
+        match v {
+            Value::Object(m) => {
+                out.extend(m.get("path").and_then(Value::as_str).map(String::from));
+                todo.extend(m.into_iter().map(|x| x.1));
+            }
+            Value::Array(a) => todo.extend(a),
+            _ => {}
+        }
+    }
+    out
+}
+
 impl Server<'_> {
     pub(in crate::serve) fn screen_files(&self, ctx: &Ctx, paired: bool) -> Vec<(String, Vec<u8>)> {
         let mut paths: Vec<String> = page_places()
@@ -74,7 +91,10 @@ impl Server<'_> {
             .flatten()
             .filter_map(|p| p["screen"].as_str().map(String::from))
             .chain(["/screens/cards".to_string(), "/screens/scene".to_string()])
+            .chain(desk_paths())
             .collect();
+        paths.sort();
+        paths.dedup();
         let mut out = vec![];
         let mut i = 0;
         while let Some(p) = paths.get(i).cloned() {

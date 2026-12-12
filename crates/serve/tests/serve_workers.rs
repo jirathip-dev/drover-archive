@@ -136,7 +136,7 @@ fn two_hundred_reads_are_all_answered_while_four_writes_run() {
     let b = board("serve-workers-reads", &[1, 2, 3, 4], &[1, 2, 3, 4]);
     let jobs: Vec<String> = (1..=4).map(|n| b.op("park", n)).collect();
     let mut conns: Vec<TcpStream> = (0..200).map(|_| TcpStream::connect(b.addr).unwrap()).collect();
-    let req = format!("GET / HTTP/1.1\r\nHost: {}\r\n\r\n", b.addr);
+    let req = format!("GET /play HTTP/1.1\r\nHost: {}\r\n\r\n", b.addr);
     for s in &mut conns {
         s.write_all(req.as_bytes()).unwrap();
     }

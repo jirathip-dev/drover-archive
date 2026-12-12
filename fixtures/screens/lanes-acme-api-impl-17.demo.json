@@ -66,14 +66,30 @@
     {
       "blocks": [
         {
+          "blocks": [
+            {
+              "id": "t1-1-t",
+              "markdown": "claude · opus · acme-api #17 idempotency keys",
+              "type": "text"
+            }
+          ],
           "id": "t1-1",
-          "markdown": "**›** claude · opus · acme-api #17 idempotency keys",
-          "type": "text"
+          "name": "drover",
+          "role": "system",
+          "type": "message"
         },
         {
+          "blocks": [
+            {
+              "id": "t1-2-t",
+              "markdown": "› plan: store the key with the response for 24 h; replay on a repeat\ntool read_file src/payments/handler.rs (188 lines)\ntool edit src/payments/handler.rs +42 -3\ntool run cargo test payments\n  test payments::replays_a_repeat_key ... ok\n  test payments::rejects_a_changed_body ... ok\nstep 4/6: wire the middleware into the router",
+              "type": "text"
+            }
+          ],
           "id": "t1-2",
-          "markdown": "› plan: store the key with the response for 24 h; replay on a repeat\ntool read_file src/payments/handler.rs (188 lines)\ntool edit src/payments/handler.rs +42 -3\ntool run cargo test payments\n  test payments::replays_a_repeat_key ... ok\n  test payments::rejects_a_changed_body ... ok\nstep 4/6: wire the middleware into the router",
-          "type": "text"
+          "name": "agent",
+          "role": "agent",
+          "type": "message"
         }
       ],
       "header": "transcript",

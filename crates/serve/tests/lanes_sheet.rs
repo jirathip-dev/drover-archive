@@ -225,7 +225,7 @@ fn parity_6_pairing_is_a_phone_request_approved_on_the_mac() {
         (rc, out.as_str()),
         (0, "now: open the page, tap Pair, then run serve approve <code>\n")
     );
-    let page = req(&s, "GET", "/?all=1", "", "", T);
+    let page = req(&s, "GET", "/play?all=1", "", "", T);
     assert!(page.contains(" data-pair=1>") && page.contains("<button type=button class=pairb>pair</button></header>"));
     let res = req(
         &s,
@@ -280,7 +280,7 @@ fn parity_6_pairing_is_a_phone_request_approved_on_the_mac() {
         "{res}"
     );
     assert!(
-        !req(&s, "GET", "/?all=1", "", &mine, T + 61).contains("data-pair"),
+        !req(&s, "GET", "/play?all=1", "", &mine, T + 61).contains("data-pair"),
         "paired: no Pair button"
     );
     let (rc, out) = run(&at(T + 62), &Fake::default(), &["serve", "approve", &code]);
@@ -362,16 +362,16 @@ fn pairing_behind_a_proxy_and_retaps() {
     }
     let left = drover::devices::pending(&c3);
     assert_eq!(left.len(), 1, "{left:?}");
-    let page = req(&s3, "GET", "/?all=1", "", "", T);
+    let page = req(&s3, "GET", "/play?all=1", "", "", T);
     assert!(!page.contains("pair separately"), "no device paired yet");
     drover::devices::approve(&c3, left[0].code.as_deref().unwrap()).unwrap();
     assert!(req(&s3, "POST", "/pair/claim", "", &cookie, T + 1).starts_with("HTTP/1.1 200 OK"));
-    let page = req(&s3, "GET", "/?all=1", "", "", T + 1);
+    let page = req(&s3, "GET", "/play?all=1", "", "", T + 1);
     assert!(
         page.contains("<p class=m>Safari and the home-screen app pair separately</p>"),
         "{page}"
     );
-    assert!(!req(&s3, "GET", "/?all=1", "", &cookie, T + 1).contains("pair separately"));
+    assert!(!req(&s3, "GET", "/play?all=1", "", &cookie, T + 1).contains("pair separately"));
     ask_pair(&s3, "10.0.0.3", T + 2);
     assert_eq!(drover::devices::pending(&c3).len(), 1);
     let res = req(
@@ -804,4 +804,130 @@ fn by_name<'a>(v: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
         .flat_map(|s| s["repos"].as_array().unwrap());
     let mut lanes = all.flat_map(|r| r["lanes"].as_array().unwrap());
     lanes.find(|l| l["name"] == name).unwrap_or_else(|| panic!("{v}"))
+}
+
+fn edit_and_prompt() -> serde_json::Value {
+    let edit =
+        json!({"file_path": "src/run.rs", "old_string": "fn main() {}\n", "new_string": "fn main() { warm(); }\n"});
+    let options = json!([
+        {"id": "allow", "name": "Allow", "kind": "allow_once"},
+        {"id": "always", "name": "Always allow", "kind": "allow_always"},
+        {"id": "reject", "name": "Reject", "kind": "reject_once"}
+    ]);
+    json!([
+        {"seq": 1, "event": "turn", "prompt": "fix the test"},
+        {"seq": 2, "event": "text", "text": "I'll warm the cache first."},
+        {"seq": 3, "event": "tool_call", "id": "c1", "title": "Edit src/run.rs", "status": "pending", "kind": "edit",
+            "locations": ["src/run.rs"], "raw_input": edit},
+        {"seq": 4, "event": "tool_call", "id": "c1", "title": "Edit src/run.rs", "status": "completed"},
+        {"seq": 5, "event": "tool_call", "id": "c2", "title": "cargo test", "status": "pending", "kind": "execute"},
+        {"seq": 6, "event": "approval_request", "id": "p7", "tool": "cargo test", "options": options}
+    ])
+}
+
+#[test]
+fn the_acp_lane_view_draws_messages_an_edit_as_its_diff_and_the_prompt_inline() {
+    let (c, r) = fixture("acp-view");
+    r.1.set("sendmeter-impl-12", |t| t["events"] = edit_and_prompt());
+    let s = Server::new(&c, &r, Some(ADDR.into())).deferring();
+    let cookie = paired(&s, &c);
+    let lane = json_of(&req(&s, "GET", "/api/v1/lane/sendmeter-impl-12", "", &cookie, T));
+    let tool = by_id(&lane, "c1").unwrap();
+    assert_eq!(
+        (&tool["status"], &tool["edits"]),
+        (
+            &json!("completed"),
+            &json!([{"path": "src/run.rs", "before": "fn main() {}\n", "after": "fn main() { warm(); }\n"}])
+        ),
+        "the edit outlives the update that carried no input: {lane}"
+    );
+    assert!(by_id(&lane, "c2").unwrap().get("edits").is_none(), "{lane}");
+    req(&s, "GET", "/screens/lanes", "", &cookie, T);
+    s.refresh(T);
+    req(&s, "GET", "/screens/lanes/sendmeter-impl-12", "", &cookie, T);
+    s.refresh(T + 1);
+    let sheet = json_of(&req(&s, "GET", "/screens/lanes/sendmeter-impl-12", "", &cookie, T + 1));
+    let said = sheet["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["id"] == "transcript")
+        .unwrap()["blocks"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let kinds: Vec<&str> = said.iter().map(|b| b["type"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["message", "message", "tool", "tool", "card"], "{said:?}");
+    assert_eq!(
+        (&said[0]["role"], &said[1]["role"]),
+        (&json!("system"), &json!("agent"))
+    );
+    let edit = &said[2];
+    assert_eq!(
+        (&edit["name"], &edit["state"]),
+        (&json!("Edit src/run.rs"), &json!("done"))
+    );
+    let diff = &edit["blocks"][0];
+    assert_eq!(
+        (&diff["type"], &diff["file"], &diff["added"], &diff["removed"]),
+        (&json!("diff"), &json!("src/run.rs"), &json!(1), &json!(1)),
+        "{edit}"
+    );
+    assert!(diff.to_string().contains("+fn main() { warm(); }"), "{diff}");
+    let card = &said[4];
+    let pick = &card["blocks"][0];
+    let opts: Vec<(&str, &str)> = (pick["options"].as_array().unwrap().iter())
+        .map(|o| (o["value"].as_str().unwrap(), o["label"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        opts,
+        [("allow_once", "Allow once"), ("reject_once", "Deny")],
+        "Allow once and Deny only: {card}"
+    );
+    assert_eq!(
+        (&card["title"], &pick["action"], &pick["values"]),
+        (
+            &json!("cargo test"),
+            &json!("permit"),
+            &json!({"agent": "sendmeter-impl-12", "request": "p7"})
+        )
+    );
+
+    let permit = |choice: &str| {
+        let body = json!({"screen": "lanes-sendmeter-impl-12", "block": pick["id"], "action": "permit",
+            "values": {"agent": "sendmeter-impl-12", "request": "p7", "choice": choice}})
+        .to_string();
+        req(&s, "POST", "/action", &body, &cookie, T + 2)
+    };
+    let res = permit("allow_always");
+    assert!(res.starts_with("HTTP/1.1 409"), "only Allow once and Deny: {res}");
+    assert!(res.contains("BAD_VALUE"), "{res}");
+    let res = permit("reject_once");
+    assert!(res.starts_with("HTTP/1.1 200"), "{res}");
+    assert_eq!(
+        r.1.sent("sendmeter-impl-12").last().map(String::as_str),
+        Some("\x1e{\"approve\":\"reject_once\",\"request\":\"p7\"}\n"),
+        "shed answers the agent's request p7"
+    );
+    let log = read(&c.state).unwrap();
+    let acts: Vec<&Event> = log.iter().filter(|e| e.kind == "act").collect();
+    assert_eq!(
+        (acts.len(), acts[0].str("op"), acts[0].issue),
+        (1, Some("reject_once"), Some(12))
+    );
+
+    r.1.set("sendmeter-impl-12", |t| {
+        let mut ev = edit_and_prompt();
+        ev.as_array_mut()
+            .unwrap()
+            .push(json!({"seq": 7, "event": "approved", "option": "reject"}));
+        t["events"] = ev;
+    });
+    s.refresh(T + 3);
+    let sheet = json_of(&req(&s, "GET", "/screens/lanes/sendmeter-impl-12", "", &cookie, T + 3));
+    let text = sheet.to_string();
+    assert!(
+        text.contains("**asked:** cargo test · Reject") && !text.contains("\"permit\""),
+        "an answered prompt shows what was taken: {sheet}"
+    );
 }

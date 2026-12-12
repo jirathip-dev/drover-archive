@@ -74,9 +74,17 @@
     {
       "blocks": [
         {
+          "blocks": [
+            {
+              "id": "t-0-t",
+              "markdown": "fix the test",
+              "type": "text"
+            }
+          ],
           "id": "t-0",
-          "markdown": "```\nscreen of sendmeter-impl-12\n```",
-          "type": "text"
+          "name": "drover",
+          "role": "system",
+          "type": "message"
         }
       ],
       "header": "transcript",

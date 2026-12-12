@@ -210,15 +210,16 @@ pub fn send((log, l): (&Path, &crate::config::Limits), sub: &str, ev: &Event, on
         return Ok("no device has alerts on".into());
     }
     let k = vapid(log)?;
-    let tab = if matches!(ev.kind.as_str(), "stall" | "lane-dead") {
-        "lanes"
-    } else {
-        "queue"
-    };
-    let mut url = ev.issue.map_or(String::new(), |n| format!("?issue={n}")) + "#" + tab;
     let n = ev
         .issue
         .filter(|_| matches!(ev.kind.as_str(), "needs-human" | "needs-human-owner"));
+    let node = match ev.kind.as_str() {
+        "stall" | "lane-dead" => "lanes",
+        _ if n.is_some() => "needs",
+        _ => "issues",
+    };
+    let detail = ev.issue.map_or(String::new(), |i| format!("~issues/{}/{i}", ev.fleet));
+    let mut url = format!("desk#{node}{detail}");
     let kinds = ["thread-msg", "needs-decision", "ask-owner"];
     let thread = ev.str("thread").filter(|_| kinds.contains(&ev.kind.as_str()));
     let why = ev.str("reason").unwrap_or("?");
@@ -243,7 +244,7 @@ pub fn send((log, l): (&Path, &crate::config::Limits), sub: &str, ev: &Event, on
             Some(q) => format!("{head} asks: {q}"),
             None => format!("{head}: {}", text.unwrap_or_default()),
         };
-        url = format!("#threads/{}", t.str("thread").unwrap_or_default());
+        url = format!("desk#threads/{}", t.str("thread").unwrap_or_default());
     }
     let (wk, said) = match (ev.kind.as_str(), ev.issue) {
         ("merged", Some(n)) => ("merged", format!("#{n} merged")),

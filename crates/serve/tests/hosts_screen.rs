@@ -89,7 +89,7 @@ fn the_hosts_sheet_lists_main_first_then_a_to_z_with_state_and_lanes() {
         "`BLESS=1` rewrites it"
     );
     let page =
-        String::from_utf8_lossy(&s.respond(&format!("GET / HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"), NOW)).into_owned();
+        String::from_utf8_lossy(&s.respond(&format!("GET /play HTTP/1.1\r\nHost: {ADDR}\r\n\r\n"), NOW)).into_owned();
     assert!(page.contains(r#""label":"Load""#), "[⚙] lists Load: {page}");
 }
 

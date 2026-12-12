@@ -44,7 +44,7 @@ fn the_focused_composer_stays_the_same_node_with_its_focus_text_and_caret_while_
     std::thread::spawn(move || drover_serve::serve_on(&c2, &OnShed(Fake::default(), sh), l, false));
     let mut node = std::process::Command::new("node")
         .arg(format!("{}/tests/ui/keyboard.mjs", env!("CARGO_MANIFEST_DIR")))
-        .arg(format!("http://{addr}/"))
+        .arg(format!("http://{addr}/play"))
         .arg(ck.trim().trim_start_matches("Cookie: "))
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())

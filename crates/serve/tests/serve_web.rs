@@ -125,7 +125,7 @@ fn parity_41_queue_buttons_move_like_queue_mv() {
         said(&res).starts_with("error: #99 is not queued"),
         "an error is kept: {res}"
     );
-    assert!(get(&s, "/").contains("</nav>"), "page still renders");
+    assert!(get(&s, "/play").contains("</nav>"), "page still renders");
 }
 
 #[test]
@@ -303,7 +303,7 @@ fn stale_mtime_refuses_without_writing() {
     }
     assert_eq!(std::fs::read_to_string(&web.config).unwrap(), cfg);
     assert_eq!(drover::events::jsonl(&web.state).unwrap(), log);
-    assert!(get(&s, "/?msg=REFUSED%20STALE%3A%20x").contains("<p class=\"msg r\">REFUSED STALE: x</p>"));
+    assert!(get(&s, "/play?msg=REFUSED%20STALE%3A%20x").contains("<p class=\"msg r\">REFUSED STALE: x</p>"));
 }
 
 #[test]
@@ -333,7 +333,7 @@ fn foreign_host_or_origin_is_403_and_read_only_is_405() {
     .starts_with("HTTP/1.1 200 "));
     let ro = Server::new(&web, &r, None);
     assert!(post(&ro, &body, "").starts_with("HTTP/1.1 405 "));
-    let page = get(&ro, "/");
+    let page = get(&ro, "/play");
     assert!(
         !page.contains("<form method=post") && page.contains("data-ro=1"),
         "no buttons"
@@ -366,7 +366,7 @@ fn page_reads_only_cached_pr_data_and_serves_pwa_assets() {
     .unwrap();
     let r = Fake::default();
     let s = Server::new(&c, &r, Some(ADDR.into()));
-    let page = get(&s, "/");
+    let page = get(&s, "/play");
     let q = screen(&s, "/screens/queue");
     let row = find(&q, "q-sendmeter-12").unwrap_or_else(|| panic!("{q}"));
     assert_eq!(row["subtitle"], json!("impl · PR #34 · CI ✓"), "{row}");
@@ -689,7 +689,7 @@ fn page_never_samples_the_host_and_links_immutable_assets() {
     let (sh, f) = (FakeShed::new(), Fake::default());
     let r = sh.on(&f);
     let s = Server::new(&c, &r, Some(ADDR.into()));
-    let page = get(&s, "/");
+    let page = get(&s, "/play");
     assert!(sh.all("machine.stats").is_empty(), "{:?}", sh.methods());
     assert!(
         f.calls.borrow().is_empty()
@@ -761,13 +761,13 @@ fn fetch_only_reads_redirect_navigations_to_the_board() {
         "no /lane"
     );
     assert!(
-        send("/", "Sec-Fetch-Mode: navigate\r\n").starts_with("HTTP/1.1 200 OK"),
+        send("/play", "Sec-Fetch-Mode: navigate\r\n").starts_with("HTTP/1.1 200 OK"),
         "the board itself"
     );
     let sw = send("/sw.js", "");
     assert!(
         sw.contains(
-            "e.request.mode === 'navigate' && fetched) return e.respondWith(caches.match(P + 'play').then(m => m || fetch(P + 'play')))"
+            "e.request.mode === 'navigate' && fetched) return e.respondWith(caches.match(P + 'desk').then(m => m || fetch(P + 'desk')))"
         ),
         "{sw}"
     );
@@ -776,7 +776,7 @@ fn fetch_only_reads_redirect_navigations_to_the_board() {
             && sw.contains("['design/', 'shot/', 'check/'].some(d => u.pathname.startsWith(P + d))")
             && !sw.contains("frags")
     );
-    let v = send("/", "");
+    let v = send("/play", "");
     let v = &v[v.find("/a/").unwrap()..][..11];
     assert!(!send(&format!("{v}/board.js"), "").contains("frags"));
 }

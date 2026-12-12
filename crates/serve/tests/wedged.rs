@@ -132,7 +132,7 @@ fn serve_starts_and_serves_the_board_in_10_s() {
             assert!(res.starts_with("HTTP/1.1 200"), "{path}: {res}");
             res
         };
-        let page = get("/");
+        let page = get("/play");
         get("/api/v1/state");
         get("/api/v1/host");
         page

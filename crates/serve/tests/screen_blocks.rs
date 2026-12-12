@@ -72,7 +72,15 @@ fn vocabulary() -> BTreeMap<String, BTreeSet<String>> {
         }
     }
     let mut out = BTreeMap::new();
-    for f in ["queue", "queue-stream", "events", "cards", "own-cards", "fleets"] {
+    for f in [
+        "queue",
+        "queue-stream",
+        "events",
+        "cards",
+        "own-cards",
+        "fleets",
+        "lane-sheet",
+    ] {
         walk(&fixture_json(f), "", &mut out);
     }
     out
@@ -438,7 +446,7 @@ fn parity_50_the_lanes_screen_and_a_lanes_sheet_are_fixture_blocks() {
         .collect();
     assert_eq!(acts, [&json!("stop"), &json!("kill"), &json!("clean")]);
     assert!(v.get("done").is_none() && !v.to_string().contains("\"say\""), "{v}");
-    assert_eq!(find(&v, "transcript")["blocks"][0]["type"], "text");
+    assert_eq!(find(&v, "transcript")["blocks"][0]["type"], "message");
     assert_eq!(req(&s, T, "GET", "/screens/lanes/nobody", "", &ck).0, 404);
 }
 
@@ -1200,7 +1208,7 @@ fn parity_46_a_queue_rows_sheet_links_its_asking_thread_in_webkit_and_back_retur
     let ask = json!({"id": "q8", "question": "Split the PR?", "options": ["split", "keep"], "thread": "t9"});
     ev(Some(17), "needs-decision", ask);
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}/", l.local_addr().unwrap());
+    let base = format!("http://{}/play", l.local_addr().unwrap());
     let c2 = c.clone();
     std::thread::spawn(move || drover_serve::serve_on(&c2, &working(), l, false));
     let tap = "const row = await wait(() => document.querySelector('[data-id=\"q-sendmeter-17\"]')); if (!row) return [0, 0, 0, 0]; row.click();

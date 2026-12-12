@@ -18,7 +18,7 @@ fn get(addr: &str) -> bool {
         return false;
     };
     s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-    let req = format!("GET / HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+    let req = format!("GET /play HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
     let mut res = vec![];
     s.write_all(req.as_bytes()).is_ok() && s.read_to_end(&mut res).is_ok() && res.starts_with(b"HTTP/1.1 200")
 }

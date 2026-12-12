@@ -4,7 +4,7 @@ use crate::api::{
     ApprovalChoice, Ask, Block, Chat, ChatDefaults, Digest, Ev, Events, Fleet, Harness, Health, IssueView, Lane,
     LaneChat, LaneCounts, LessonFleet, LessonRun, ServeHealth,
 };
-use crate::api::{Handoff, HandoffChoice, HandoffFrom, LastLine, RepoThread, RepoThreads};
+use crate::api::{Edit, Handoff, HandoffChoice, HandoffFrom, LastLine, RepoThread, RepoThreads};
 use crate::api::{
     Lessons, Marks, NeedsTab, PendingStart, QueueTab, Queued, Reply, Repro, Roles, Row, State, Verdict, WhyNote,
 };
@@ -1272,22 +1272,26 @@ pub(super) fn acp_numbered(events: &[crate::shed::proto::Logged]) -> Vec<(u64, B
                 title,
                 status,
                 kind,
+                locations,
+                raw_input,
                 ..
             } => {
                 let was = out
                     .iter_mut()
                     .find(|b| matches!(b, Block::Tool { id: i, .. } if i == id));
-                let old = match &was {
-                    Some(Block::Tool { kind, .. }) => kind.clone(),
-                    _ => None,
+                let (old, done) = match &was {
+                    Some(Block::Tool { kind, edits, .. }) => (kind.clone(), edits.clone()),
+                    _ => (None, None),
                 };
                 let (title, status, kind) = (title.clone(), status.clone(), kind.clone().or(old));
+                let edits = edits_of(kind.as_deref(), locations, raw_input.as_ref()).or(done);
                 let t = Block::Tool {
                     id: id.clone(),
                     kind,
                     title_line: String::new(),
                     title,
                     status,
+                    edits,
                 };
                 match was {
                     Some(b) => *b = t,
@@ -1304,7 +1308,8 @@ pub(super) fn acp_numbered(events: &[crate::shed::proto::Logged]) -> Vec<(u64, B
                     None => out.push(p),
                 }
             }
-            E::ApprovalRequest { tool, options, .. } => out.push(Block::Approval {
+            E::ApprovalRequest { id, tool, options, .. } => out.push(Block::Approval {
+                request: Some(id.clone()).filter(|i| !i.is_empty()),
                 tool: tool.clone(),
                 options: options
                     .iter()
@@ -1334,7 +1339,15 @@ pub(super) fn acp_numbered(events: &[crate::shed::proto::Logged]) -> Vec<(u64, B
             Block::Prompt { text: t } | Block::Reply { markdown: t } | Block::Approval { tool: t, .. } => {
                 *t = lanes::mask(t);
             }
-            Block::Tool { title, title_line, .. } => {
+            Block::Tool {
+                title,
+                title_line,
+                edits,
+                ..
+            } => {
+                for e in edits.iter_mut().flatten() {
+                    (e.before, e.after) = (lanes::mask(&e.before), lanes::mask(&e.after));
+                }
                 *title = lanes::mask(title);
                 let first = title.lines().next().unwrap_or_default();
                 *title_line = first.chars().take(TITLE_LINE).collect();
@@ -1349,6 +1362,24 @@ pub(super) fn acp_numbered(events: &[crate::shed::proto::Logged]) -> Vec<(u64, B
 }
 
 const TITLE_LINE: usize = 120;
+
+fn edits_of(kind: Option<&str>, at: &[std::path::PathBuf], input: Option<&Value>) -> Option<Vec<Edit>> {
+    let input = input.filter(|_| kind == Some("edit"))?;
+    let text = |v: &Value, keys: &[&str]| keys.iter().find_map(|k| v.get(*k)?.as_str()).map(String::from);
+    let path = text(input, &["file_path", "path"]).or_else(|| Some(at.first()?.display().to_string()))?;
+    let one = |v: &Value| {
+        Some(Edit {
+            path: path.clone(),
+            before: text(v, &["old_string", "oldText"]).unwrap_or_default(),
+            after: text(v, &["new_string", "newText", "content"])?,
+        })
+    };
+    let all: Vec<Edit> = match input.get("edits").and_then(Value::as_array) {
+        Some(many) => many.iter().filter_map(one).collect(),
+        None => one(input).into_iter().collect(),
+    };
+    (!all.is_empty()).then_some(all)
+}
 
 pub(crate) fn counts(lanes: &[Lane], only: Option<&str>) -> LaneCounts {
     let mine = |l: &&Lane| only.is_none_or(|f| l.fleet.as_deref() == Some(f));

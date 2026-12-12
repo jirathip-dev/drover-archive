@@ -73,9 +73,14 @@ export type LaneChat = { blocks: Array<Block>, said?: Array<JsonValue> | null, o
 export type ApprovalChoice = { id: string, name: string, kind: string, };
 
 /**
- * One block of a lane's transcript, tagged `k`, built from ACP's own fields only (never an agent's wording): a prompt, a reply's markdown (its text chunks joined), a tool call (its updates folded into one; `title_line`, the title's first line, cut), the plan, an approval (`answered`: the option taken); a PTY lane's screen is one `screen`, its `lines`.
+ * #2498: what an edit tool call changed in `path`, from its ACP input: `before` the text it replaced, `after` the new text.
  */
-export type Block = { "k": "prompt", text: string, } | { "k": "reply", markdown: string, } | { "k": "tool", id: string, kind?: string | null, title_line: string, title: string, status: string, } | { "k": "plan", entries: Array<JsonValue>, } | { "k": "approval", tool: string, options: Array<ApprovalChoice>, answered?: string | null, };
+export type Edit = { path: string, before: string, after: string, };
+
+/**
+ * One block of a lane's transcript, tagged `k`, built from ACP's own fields only (never an agent's wording): a prompt, a reply's markdown (its text chunks joined), a tool call (its updates folded into one; `title_line`, the title's first line, cut; an edit's `edits`), the plan, an approval (`request`, shed's id for it; `answered`: the option taken); a PTY lane's screen is one `screen`, its `lines`.
+ */
+export type Block = { "k": "prompt", text: string, } | { "k": "reply", markdown: string, } | { "k": "tool", id: string, kind?: string | null, title_line: string, title: string, status: string, edits?: Array<Edit> | null, } | { "k": "plan", entries: Array<JsonValue>, } | { "k": "approval", request?: string | null, tool: string, options: Array<ApprovalChoice>, answered?: string | null, };
 
 /**
  * API v1's `needs`, the cards above every tab as this device sees them: the snapshot's time `snap` (0: none; the strip under the header shows its age once over 2 min), the open asks, each blocked lane's card, the `needs-human` issues, and `choosing` (`[chat·N]`). `rw`: the board takes forms (the answer boxes); `live`: and is no export; `paired`: the device may answer a lane or an issue; `pair`: the page offers Pair this phone.
