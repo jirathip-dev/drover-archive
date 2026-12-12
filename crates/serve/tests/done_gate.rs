@@ -710,3 +710,187 @@ fn turn_done_needs_an_ac_check_naming_every_ac_line_with_its_evidence() {
     );
     assert_eq!(code, 0, "an issue with no AC section needs no `## AC check`: {out}");
 }
+
+fn byte_commit(repo: &Repo, files: &[(&str, Option<&[u8]>)], msg: &str) -> String {
+    for (path, bytes) in files {
+        match bytes {
+            Some(b) => {
+                let p = repo.wt.join(path);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, b).unwrap();
+                g(&repo.wt, &["add", "-f", "--", path]);
+            }
+            None => drop(g(&repo.wt, &["rm", "-q", "-r", "--cached", path])),
+        }
+    }
+    g(&repo.wt, &["commit", "-qm", msg]);
+    g(&repo.wt, &["push", "-q", "origin", "issue-12"]);
+    g(&repo.wt, &["rev-parse", "HEAD"])
+}
+
+#[test]
+fn adding_a_blocked_folder_or_extension_is_refused_done_check_until_untracked() {
+    let at = repo("done-artifacts-folder-ext");
+    let (c, _sh) = lane(&at);
+    let head = lane_commit(
+        &at,
+        &[
+            ("out/Intermediates.noindex/Blocks.build/main.d", Some("dep\n")),
+            ("ios/Build/Products/Debug/App", Some("bin")),
+        ],
+        "accidental xcode build dir",
+    );
+    let (out, e) = refused(&c, &Git::new(&fake(&head)), "DONE_CHECK");
+    assert!(out.contains("out/Intermediates.noindex/Blocks.build/main.d"), "{out}");
+    assert!(out.contains("`Intermediates.noindex/`"), "{out}");
+    assert!(
+        out.contains("`ios/Build/Products/Debug/App` (matches `Build/Products/`)"),
+        "{out}"
+    );
+    assert!(
+        out.contains("git rm -r --cached <path>") && out.contains(".gitignore"),
+        "{out}"
+    );
+    assert_eq!((e.str("code"), e.str("sha")), (Some("DONE_CHECK"), Some(head.as_str())));
+
+    let fixed = byte_commit(&at, &[("out", None), ("ios", None)], "untrack build dirs");
+    let (code, out) = run(&c, &Git::new(&fake(&fixed)), &["turn", "done"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(kinds(&c, "turn-end").pop().unwrap().str("sha"), Some(fixed.as_str()));
+
+    let ext_at = repo("done-artifacts-ext");
+    let (c, _sh) = lane(&ext_at);
+    let head = byte_commit(
+        &ext_at,
+        &[
+            ("src/foo.o", Some(b"obj")),
+            ("sub/.DS_Store", Some(b"mac")),
+            ("Test.xcresult/Info.plist", Some(b"plist")),
+            ("fleet.example.d/60-limits.toml", Some(b"ok = 1\n")),
+            ("build.rs", Some(b"fn main() {}\n")),
+        ],
+        "add obj and valid files",
+    );
+    let (out, _) = refused(&c, &Git::new(&fake(&head)), "DONE_CHECK");
+    assert!(out.contains("`src/foo.o` (matches `*.o`)"), "{out}");
+    assert!(out.contains("`sub/.DS_Store` (matches `.DS_Store`)"), "{out}");
+    assert!(
+        out.contains("`Test.xcresult/Info.plist` (matches `*.xcresult`)"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("fleet.example.d"),
+        "a .d directory is not a *.d file: {out}"
+    );
+    assert!(!out.contains("build.rs"), "build.rs is not under build/: {out}");
+}
+
+#[test]
+fn adding_more_than_twenty_offending_files_caps_the_list_with_a_count() {
+    let at = repo("done-artifacts-cap20");
+    let (c, _sh) = lane(&at);
+    let paths: Vec<String> = (1..=25).map(|i| format!("out/file_{i:02}.txt")).collect();
+    let pairs: Vec<(&str, Option<&str>)> = paths.iter().map(|p| (p.as_str(), Some("x"))).collect();
+    let head = lane_commit(&at, &pairs, "dump 25 build files");
+    let (out, _) = refused(&c, &Git::new(&fake(&head)), "DONE_CHECK");
+    assert!(out.contains("(25)"), "{out}");
+    assert!(out.contains("`out/file_01.txt` (matches `out/`)"), "{out}");
+    assert!(out.contains("`out/file_20.txt` (matches `out/`)"), "{out}");
+    assert!(!out.contains("out/file_21.txt"), "at most 20 paths named: {out}");
+    assert!(out.contains("... and 5 more"), "{out}");
+}
+
+#[test]
+fn adding_an_oversize_file_is_refused_and_artifacts_toml_controls_allow_and_max_file_mb() {
+    let at = repo("done-artifacts-size-allow");
+    let (c, _sh) = lane(&at);
+    let big = vec![b'a'; (5 << 20) + 1024];
+    let head = byte_commit(&at, &[("assets/dump.bin", Some(&big))], "add 5+ MB blob");
+    let (out, _) = refused(&c, &Git::new(&fake(&head)), "DONE_CHECK");
+    assert!(out.contains("`assets/dump.bin`"), "{out}");
+    assert!(out.contains("5.1 MB") && out.contains("over 5 MB cap"), "{out}");
+
+    let cfg = "max_file_mb = 6\nallow = [\"web/dist/**\", \"build/*.rs\"]\n";
+    let head = lane_commit(
+        &at,
+        &[
+            (".drover/artifacts.toml", Some(cfg)),
+            ("web/dist/board.js", Some("console.log(1);\n")),
+            ("build/gen.rs", Some("pub const X: u8 = 1;\n")),
+        ],
+        "allow real exceptions and raise cap",
+    );
+    let (code, out) = run(&c, &Git::new(&fake(&head)), &["turn", "done"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(kinds(&c, "turn-end").pop().unwrap().str("sha"), Some(head.as_str()));
+
+    let tight = repo("done-artifacts-tight-cap");
+    let (c, _sh) = lane(&tight);
+    let medium = vec![b'b'; (1 << 20) + 1024];
+    let head = byte_commit(
+        &tight,
+        &[
+            (
+                ".drover/artifacts.toml",
+                Some(b"max_file_mb = 1\nallow = [\"web/dist/**\"]\n"),
+            ),
+            ("assets/medium.bin", Some(&medium)),
+            ("other/dist/app.js", Some(b"x")),
+        ],
+        "trip lowered cap and unallowed dist",
+    );
+    let (out, _) = refused(&c, &Git::new(&fake(&head)), "DONE_CHECK");
+    assert!(out.contains("`assets/medium.bin` (1.1 MB, over 1 MB cap)"), "{out}");
+    assert!(out.contains("`other/dist/app.js` (matches `dist/`)"), "{out}");
+
+    let bad = lane_commit(
+        &tight,
+        &[(".drover/artifacts.toml", Some("unknown_key = 1\n"))],
+        "bad artifacts.toml",
+    );
+    let (out, _) = refused(&c, &Git::new(&fake(&bad)), "DONE_CHECK");
+    assert!(out.contains(".drover/artifacts.toml"), "{out}");
+}
+
+#[test]
+fn editing_a_preexisting_tracked_file_never_trips_the_artifact_check() {
+    let at = repo("done-artifacts-preexisting");
+    let seed = at.dir.join("seed");
+    g(&seed, &["checkout", "-q", "staging"]);
+    std::fs::create_dir_all(seed.join("web/dist")).unwrap();
+    std::fs::write(seed.join("web/dist/board.js"), "v1\n").unwrap();
+    std::fs::write(seed.join("base.bin"), vec![b'z'; (5 << 20) + 1024]).unwrap();
+    g(&seed, &["add", "-A"]);
+    g(&seed, &["commit", "-qm", "track web/dist and big file on base"]);
+    g(&seed, &["push", "-q", "origin", "staging"]);
+
+    g(&at.wt, &["fetch", "-q", "origin"]);
+    g(&at.wt, &["merge", "-q", "--no-edit", "origin/staging"]);
+    let head = byte_commit(
+        &at,
+        &[
+            ("web/dist/board.js", Some(b"v2\n")),
+            ("base.bin", Some(&vec![b'y'; (5 << 20) + 2048])),
+        ],
+        "edit preexisting tracked files",
+    );
+    let (c, _sh) = lane(&at);
+    let (code, out) = run(&c, &Git::new(&fake(&head)), &["turn", "done"]);
+    assert_eq!(code, 0, "editing pre-existing files never trips the check: {out}");
+    assert!(kinds(&c, "done-refused").is_empty());
+}
+
+#[test]
+fn artifact_check_runs_even_when_fleet_sets_done_checks() {
+    let at = repo("done-artifacts-with-done-checks");
+    let (c, _sh) = lane(&at);
+    let cfg = std::fs::read_to_string(&c.config).unwrap();
+    let cfg = cfg.replace(
+        "integration = \"staging\"",
+        "integration = \"staging\"\ndone_checks = [\"true\"]",
+    );
+    std::fs::write(&c.config, cfg).unwrap();
+    let head = lane_commit(&at, &[("target/debug/app", Some("bin"))], "commit target/");
+    let (out, _) = refused(&c, &Git::new(&fake(&head)), "DONE_CHECK");
+    assert!(out.contains("`target/debug/app` (matches `target/`)"), "{out}");
+}

@@ -12,6 +12,7 @@ pub mod agent_time;
 pub mod agents;
 pub mod amend;
 pub mod arch;
+pub mod artifacts;
 pub mod autonomy;
 pub mod backup;
 pub mod baseline;

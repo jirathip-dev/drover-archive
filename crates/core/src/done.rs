@@ -105,6 +105,14 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
             return crate::gate::refused(CODE, why);
         }
     }
+    match crate::artifacts::check(r, Path::new(wt), (&base, &head)) {
+        Ok(None) => {}
+        Ok(Some(why)) => return refuse(CODE, format!("{why}, then `drover turn done` again")),
+        Err(e) => {
+            let why = format!("could not check the PR for build artifacts ({e}): retry `drover turn done`");
+            return crate::gate::refused(CODE, why);
+        }
+    }
     if let Err(why) = crate::pipelines::tier::lint(r, Path::new(wt), &head) {
         return refuse(CODE, format!("{why}, then `drover turn done` again"));
     }

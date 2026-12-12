@@ -156,6 +156,16 @@ fn ok_in(r: &dyn Runner, op: &'static str, dir: &Path, a: &[&str]) -> Result<Str
     ok(r, op, &[&["-C", d.as_ref()][..], a].concat())
 }
 
+fn ok_in_stdin(r: &dyn Runner, op: &'static str, dir: &Path, a: &[&str], input: &str) -> Result<String, GitError> {
+    let d = dir.to_string_lossy();
+    let args = [&["-C", d.as_ref()][..], a].concat();
+    let o = timed(op, || r.run_in(GIT, &argv(&args), input)).map_err(|err| GitError::Start { op, err })?;
+    if o.code != 0 {
+        return Err(failed(op, &args, &o));
+    }
+    Ok(o.stdout)
+}
+
 fn failed_args(op: &'static str, args: &[String], o: &Out) -> GitError {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     failed(op, &a, o)
@@ -318,6 +328,55 @@ pub(crate) fn added_since(
         });
     }
     Ok(all)
+}
+
+pub(crate) struct AddedBlob {
+    pub(crate) path: String,
+    pub(crate) oid: Option<Oid>,
+}
+
+pub(crate) fn added_blobs(r: &dyn Runner, dir: &Path, (base, head): (&str, &str)) -> Result<Vec<AddedBlob>, GitError> {
+    let range = format!("{base}...{head}");
+    let a = [
+        "diff",
+        "--raw",
+        "-z",
+        "--no-renames",
+        "--diff-filter=A",
+        "--no-abbrev",
+        &range,
+    ];
+    let out = ok_in(r, "added-blobs", dir, &a)?;
+    let mut parts = out.split('\0');
+    let mut all = vec![];
+    while let (Some(meta), Some(path)) = (parts.next(), parts.next()) {
+        if meta.is_empty() || path.is_empty() {
+            continue;
+        }
+        let mut cols = meta.trim_start_matches(':').split_whitespace();
+        let (_old_mode, new_mode, _old_oid, new_oid) = (cols.next(), cols.next(), cols.next(), cols.next());
+        let oid = new_mode
+            .filter(|m| *m != "160000")
+            .and_then(|_| new_oid.and_then(Oid::parse));
+        all.push(AddedBlob { path: path.into(), oid });
+    }
+    Ok(all)
+}
+
+pub(crate) fn blob_sizes(r: &dyn Runner, dir: &Path, oids: &[&str]) -> Result<Vec<Option<u64>>, GitError> {
+    if oids.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut input = oids.join("\n");
+    input.push('\n');
+    let out = ok_in_stdin(
+        r,
+        "blob-sizes",
+        dir,
+        &["cat-file", "--batch-check=%(objectsize)"],
+        &input,
+    )?;
+    Ok(out.lines().map(|l| l.trim().parse::<u64>().ok()).collect())
 }
 
 pub(crate) fn added_by_commits(
