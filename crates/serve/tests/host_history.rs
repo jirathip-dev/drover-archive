@@ -250,7 +250,7 @@ fn the_byte_bound_holds_with_long_command_lines() {
 }
 
 #[test]
-fn the_main_hosts_row_keeps_drovers_own_cpu_per_subcommand_in_percent_of_one_core_but_never_the_sampler() {
+fn the_main_hosts_row_keeps_drovers_own_cpu_per_subcommand_but_never_the_sampler_or_a_lane_build() {
     let (c, _sh) = two_hosts("history-own");
     let p = |pid: u32, ppid: u32, pct: u32, cmd: &str| {
         serde_json::json!({"pid": pid, "ppid": ppid, "depth": 0, "cpu_pct": pct, "rss_mb": 1, "elapsed_s": 60,
@@ -262,6 +262,13 @@ fn the_main_hosts_row_keeps_drovers_own_cpu_per_subcommand_in_percent_of_one_cor
         p(102, 101, 30, "/bin/cp -c a b"),
         p(103, 1, 15, "/opt/drover/bin/drover serve"),
         p(104, 1, 15, "/opt/drover/bin/drover serve"),
+        p(
+            106,
+            1,
+            70,
+            "/w/.build/.scratch/drover-impl-9/target/debug/drover search fts"
+        ),
+        p(107, 106, 20, "/bin/cp -c c d"),
         p(std::process::id(), 1, 60, "/opt/drover/bin/drover drive"),
     ]);
     let r = fake().stat("top_cpu", top);

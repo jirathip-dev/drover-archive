@@ -197,6 +197,11 @@ fn num(n: u64) -> f64 {
     f64::from(u32::try_from(n).unwrap_or(u32::MAX))
 }
 
+fn installed_drover(cmd: &str) -> bool {
+    let exe = cmd.split_whitespace().next().unwrap_or_default();
+    name(cmd) == "drover" && !Path::new(exe).components().any(|c| c.as_os_str() == "target")
+}
+
 fn name(cmd: &str) -> &str {
     let exe = cmd.split_whitespace().next().unwrap_or_default();
     exe.rsplit('/').next().unwrap_or(exe)
@@ -358,7 +363,7 @@ pub fn of(stats: Result<crate::shed::proto::MachineStats>) -> Host {
 fn numbers(s: &crate::shed::proto::MachineStats) -> Host {
     let n = &s.now;
     let cpus = (n.cpus > 0).then(|| num(n.cpus));
-    let ours: Vec<i32> = (s.top_cpu.iter().filter(|p| name(&p.command) == "drover"))
+    let ours: Vec<i32> = (s.top_cpu.iter().filter(|p| installed_drover(&p.command)))
         .map(|p| p.pid)
         .collect();
     let (own, other): (Vec<&Proc>, Vec<&Proc>) =
