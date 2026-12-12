@@ -1,21 +1,10 @@
-use super::{clone_sh, emit, ok, refused, Config, Ctx, Event, Fleet, Plan, Runner};
+use super::{emit, ok, Config, Ctx, Event, Fleet, Plan, Runner};
 use anyhow::{Context, Result};
 use serde_json::json;
 use std::path::Path;
 
-pub(super) fn origin(r: &dyn Runner, on: &crate::hosts::On, (fleet, f): (&str, &Fleet), local: &str) -> Result<()> {
-    let forge = f.forge_origin(on.machine.is_some());
-    if f.forge_dir().is_some() && forge.is_none() {
-        let why = format!("{fleet} has forge = \"local\": a lane on another host needs forge_url in fleet.toml");
-        return refused("NO_FORGE_URL", why);
-    }
-    if on.machine.is_some() && !on.exists(&Path::new(local).join(".git")) {
-        let url = forge
-            .clone()
-            .unwrap_or_else(|| format!("https://github.com/{}.git", f.repo));
-        ok(r, "sh", &["-c", &clone_sh(&url, &f.integration, local)])?;
-    }
-    if let Some(url) = &forge {
+pub(super) fn origin(r: &dyn Runner, f: &Fleet, local: &str) -> Result<()> {
+    if let Some(url) = &f.forge_origin() {
         ok(r, "git", &["-C", local, "remote", "set-url", "origin", url])?;
     }
     Ok(())
@@ -24,7 +13,7 @@ pub(super) fn origin(r: &dyn Runner, on: &crate::hosts::On, (fleet, f): (&str, &
 pub(super) fn reopened(
     ctx: &Ctx,
     cfg: &Config,
-    on: &crate::hosts::On,
+    on: &dyn crate::runner::Runner,
     (fleet, issue, role): (&str, u64, &str),
     p: &Plan,
     local: &str,
@@ -37,7 +26,7 @@ pub(super) fn reopened(
             "git",
             &["-C", &p.worktree.to_string_lossy(), "reset", "--hard", &p.base],
         )?;
-        on.remove(&p.worktree.join("verdict.md")).ok();
+        crate::hosts::remove(&p.worktree.join("verdict.md")).ok();
     }
     Ok(())
 }
@@ -45,7 +34,7 @@ pub(super) fn reopened(
 pub(crate) fn clear_locks(
     ctx: &Ctx,
     cfg: &Config,
-    on: &crate::hosts::On,
+    on: &dyn crate::runner::Runner,
     (fleet, issue, role): (&str, u64, &str),
     p: &Plan,
     local: &str,
@@ -61,7 +50,7 @@ pub(crate) fn clear_locks(
     Ok(())
 }
 
-pub(super) fn skills(on: &crate::hosts::On, wt: &Path, acp: &str) -> String {
+pub(super) fn skills(wt: &Path, acp: &str) -> String {
     let folder = shed_skills::Folder::at(wt.join(shed_skills::REPO), shed_skills::Limit::CrossAgent);
     let lines: Vec<String> = match folder.list() {
         Ok(l) => (l.skills.iter())
@@ -78,7 +67,7 @@ pub(super) fn skills(on: &crate::hosts::On, wt: &Path, acp: &str) -> String {
         )
     });
     let own = (!crate::providers::of(acp).reads_agents_md())
-        .then(|| on.read(&wt.join("AGENTS.md")))
+        .then(|| std::fs::read_to_string(wt.join("AGENTS.md")).ok())
         .flatten()
         .filter(|a| !a.trim().is_empty())
         .map(|a| format!("## Repo instructions (AGENTS.md)\n\n{}\n\n", a.trim_end()));

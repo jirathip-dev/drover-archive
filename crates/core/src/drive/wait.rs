@@ -33,7 +33,7 @@ pub fn target(on: &str) -> Result<()> {
 fn tagged(cfg: &Config, r: &dyn Runner, repo: &str, version: &str) -> Result<bool, String> {
     let own = cfg.fleet.values().find(|f| f.repo == repo);
     let url = match own {
-        Some(f) if f.forge == ForgeKind::Local => f.forge_origin(false),
+        Some(f) if f.forge == ForgeKind::Local => f.forge_origin(),
         _ => Some(format!("https://github.com/{repo}.git")),
     };
     let url = url.ok_or_else(|| format!("{repo}: no forge folder to read its tags from"))?;
@@ -121,9 +121,8 @@ pub(super) fn check(
         }
     }
     let text = format!("continue: {on} cleared");
-    let sp = crate::events::last_spawn(events, lane);
-    let typed = super::tell(ctx, r, events, lane, &text) == Some(true);
-    if !(typed && crate::term::landed(&crate::hosts::On::of(r, sp), lane, &text)) {
+    let typed = super::tell(ctx, r, lane, &text) == Some(true);
+    if !(typed && crate::term::landed(r, lane, &text)) {
         writeln!(
             out,
             "{} #{} wait cleared: {on}: prompt not landed yet",

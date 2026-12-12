@@ -247,7 +247,7 @@ fn room(cfg: &Config, all: &[proto::Account], agent: &str, now: u64, events: &[E
 }
 
 fn limits(events: &[Event], now: u64) -> BTreeMap<String, u64> {
-    let since = crate::hosts::held_since(events, None);
+    let since = crate::hosts::held_since(events);
     let hits = events.iter().filter(|e| e.kind == "usage-limit" && e.ts >= since);
     let each = hits.filter_map(|e| Some((e.str("account")?.to_string(), e.val("until").as_u64()?)));
     each.filter(|(_, until)| *until > now).collect()

@@ -1,7 +1,6 @@
 use super::{pulse, Cause, Exit, Life, Session, Sessions, Status};
 use crate::config::Config;
 use crate::events::{append, last_spawn, Event, Json};
-use crate::hosts::On;
 use crate::runner::Runner;
 use crate::shed::proto::EventKind;
 use crate::Ctx;
@@ -142,7 +141,7 @@ pub fn on_event(
     let sp = last_spawn(&events, &e.name);
     let started = |x: &&Event| matches!(x.kind.as_str(), "spawn" | "spawn-started" | "spawn-adopted");
     let lane = || crate::events::of_agent(&events, &e.name).iter().any(started);
-    if sp.is_some_and(|sp| sp.str("machine").is_some()) || issue.is_some() && !lane() {
+    if sp.is_some_and(|sp| !sp.here()) || issue.is_some() && !lane() {
         return Ok(false);
     }
     pulse::hear(ctx, &e.name, &e.kind, e.replay)?;
@@ -231,21 +230,13 @@ fn word(s: Status) -> Option<&'static str> {
 
 type Said<'a> = &'a dyn Fn(&str) -> Option<String>;
 
-fn look(
-    ctx: &Ctx,
-    cfg: &Config,
-    r: &dyn Runner,
-    events: &[Event],
-    (m, said): (Option<&str>, Said),
-    s: &Session,
-) -> Result<bool> {
+fn look(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], said: Said, s: &Session) -> Result<bool> {
     let (Some((fleet, Some(issue))), Some(sp)) = (whose(cfg, &s.labels), last_spawn(events, &s.name)) else {
         return Ok(false);
     };
-    if sp.str("machine") != m {
+    if !sp.here() {
         if !s.running() {
-            let on = On::new(r, m);
-            if let Some(Err(e)) = on.shed().map(|b| crate::term::Shed(b).rm(&on, &s.name)) {
+            if let Some(Err(e)) = r.shed().map(|b| crate::term::Shed(b).rm(r, &s.name)) {
                 crate::stderr!("drover: {} on its old host: {e:#}", s.name);
             }
         }
@@ -276,7 +267,7 @@ fn look(
 
 fn crashed_words<'a>(
     ctx: &Ctx,
-    on: &On,
+    r: &dyn Runner,
     got: impl Iterator<Item = &'a Session>,
 ) -> std::collections::BTreeMap<&'a str, Option<String>> {
     let events = crate::events::working(&ctx.state).unwrap_or_default();
@@ -285,24 +276,22 @@ fn crashed_words<'a>(
             && latest(&events, &s.name).is_none_or(|e| e.str("state") != Some("gone"))
     };
     let names: Vec<&str> = got.filter(new).map(|s| s.name.as_str()).collect();
-    let words = on.shed().map(|b| super::transcript::last_words(on, &b.wire, &names));
+    let words = r.shed().map(|b| super::transcript::last_words(r, &b.wire, &names));
     names.into_iter().zip(words.into_iter().flatten()).collect()
 }
 
-/// A pass's look at every lane session on its spawn's host: a changed status or an exit stamped into the log as `lane-state`; how many. An exited one of the same name on another host is removed.
+/// A pass's look at every lane session on this host: a changed status or an exit stamped into the log as `lane-state`; how many. An exited one whose spawn named another host is removed.
 pub fn observe(ctx: &Ctx, cfg: &Config, r: &dyn Runner, sessions: &Sessions) -> Result<usize> {
     let mut n = 0;
-    for (m, got) in &sessions.0 {
-        let on = On::new(r, m.as_deref());
-        let words = std::cell::OnceCell::new();
-        let said = |name: &str| {
-            let all = words.get_or_init(|| crashed_words(ctx, &on, got.iter().flatten()));
-            all.get(name).cloned().flatten()
-        };
-        for s in got.iter().flatten() {
-            let events = crate::events::working(&ctx.state)?;
-            n += usize::from(look(ctx, cfg, r, &events, (m.as_deref(), &said), s)?);
-        }
+    let Ok(got) = &sessions.0 else { return Ok(n) };
+    let words = std::cell::OnceCell::new();
+    let said = |name: &str| {
+        let all = words.get_or_init(|| crashed_words(ctx, r, got.iter()));
+        all.get(name).cloned().flatten()
+    };
+    for s in got {
+        let events = crate::events::working(&ctx.state)?;
+        n += usize::from(look(ctx, cfg, r, &events, &said, s)?);
     }
     Ok(n)
 }

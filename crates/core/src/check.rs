@@ -4,7 +4,6 @@ use crate::events::{
 };
 use crate::gate::gate;
 use crate::host;
-use crate::hosts::On;
 use crate::hygiene::Check;
 use crate::lanes::Health;
 use crate::runner::{ok, Runner};
@@ -31,10 +30,9 @@ mod sweep;
 mod unset;
 mod wip;
 
-use idle::{busy, idle, Idle};
+use idle::{idle, Idle};
 pub(crate) use outside::closed_on_github;
 pub use remove::remove;
-use sweep::{disabled, sweep_off};
 pub use sweep::{drop_scratch, sweep, Sweep};
 pub use wip::prune;
 pub(crate) use wip::{prune_all, sweep as sweep_branches};
@@ -46,11 +44,11 @@ fn ready<'a>(ctx: &Ctx, r: &dyn Runner, cfg: &'a Config, s: &IssueState) -> Opti
     (pr.at("state") == "OPEN").then_some((f, pr))
 }
 
-fn amendment(ctx: &Ctx, on: &On, cfg: &Config, s: &IssueState, wt: &str) -> Option<(String, String)> {
-    let (f, r) = (cfg.fleet(&s.fleet).ok()?, on.r);
+fn amendment(ctx: &Ctx, r: &dyn Runner, cfg: &Config, s: &IssueState, wt: &str) -> Option<(String, String)> {
+    let f = cfg.fleet(&s.fleet).ok()?;
     let spec = gh::spec(ctx, r, f, &s.fleet, s.issue, true).ok()?;
     let url = spec.at("amended").as_str()?;
-    let brief = on.read(&Path::new(wt).join(".brief.md"))?;
+    let brief = std::fs::read_to_string(Path::new(wt).join(".brief.md")).ok()?;
     let url = Some(url).filter(|u| !brief.contains(*u))?;
     let n = s.issue;
     let fleet = &s.fleet;
@@ -83,11 +81,11 @@ pub fn config(ctx: &Ctx) -> Result<Config> {
 }
 
 fn links(ctx: &Ctx, cfg: &Config, view: &crate::link::view::View, events: &[Event]) -> Result<()> {
-    let linked = crate::service::up(ctx).map_or(vec![], |_| crate::link::hosts(cfg));
-    for name in linked.iter().map(|h| h.0.as_str()) {
+    let linked = crate::service::up(ctx).map_or(vec![], |_| vec![crate::link::name(cfg)]);
+    for name in linked.iter().map(String::as_str) {
         let h = view.link(name).filter(|_| !view.live(name));
         let long = h.is_some_and(|h| ctx.now.saturating_sub(h.since) >= cfg.limits.link_down_minutes * 60);
-        let down = long && !crate::hosts::lanes_on(cfg, events, name).is_empty();
+        let down = long && !crate::hosts::lanes_on(events, name).is_empty();
         let was = |e: &&Event| e.str("host") == Some(name) && matches!(e.kind.as_str(), "link-down" | "link-up");
         let last = events.iter().rev().find(was);
         if down != last.is_some_and(|e| e.kind == "link-down") {
@@ -132,20 +130,10 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
     for e in crate::accounts::alerts(ctx, cfg, r, &events) {
         fire_event(ctx, cfg, out, &events, e)?;
     }
-    let (stall, remote) = (cfg.limits.stall_minutes * 60, crate::hosts::survey(ctx, cfg, r, false));
+    let stall = cfg.limits.stall_minutes * 60;
+    crate::hosts::survey(ctx, cfg, r, false);
     crate::session::stamp::observe(ctx, cfg, r, &sessions)?;
     let events = working(&ctx.state)?;
-    for (name, off) in crate::changes::offline(ctx, cfg, &remote) {
-        let was = |e: &&Event| e.str("host") == Some(name) && matches!(e.kind.as_str(), "host-offline" | "host-online");
-        let last = events.iter().rev().find(was);
-        if off != last.is_some_and(|e| e.kind == "host-offline") {
-            let kind = if off { "host-offline" } else { "host-online" };
-            let lanes = crate::hosts::lanes_on(cfg, &events, name);
-            let why = format!("{name} {}; lanes: {}", &kind[5..], lanes.join(", "));
-            let d = json!({"key": last.map_or(0, |e| e.ts), "host": name, "reason": why});
-            fire(ctx, cfg, out, &events, ("drover", None), kind, d)?;
-        }
-    }
     links(ctx, cfg, &view, &events)?;
     for root in crate::roots::local(ctx, cfg) {
         let s = root.to_string_lossy();
@@ -230,13 +218,11 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
         let (idle, mut hits, mut dead) = (ctx.now.saturating_sub(s.last_ts), vec![], vec![]);
         if let (Some(_), Some((role, lane))) = (&agents, s.active_lane()) {
             let spawned = last_spawn(&events, lane);
-            let r = &On::of(r, spawned);
             let health = crate::lanes::health(ctx, cfg, &events, &sessions, s);
             if health == Health::Unknown && spawned.is_some() {
                 continue;
             }
-            let machine = spawned.and_then(|e| e.str("machine"));
-            let agent = match sessions.seen(lane, machine) {
+            let agent = match sessions.seen(lane) {
                 crate::session::Seen::Here(a) if a.running() => Some(a),
                 _ => None,
             };
@@ -446,7 +432,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
         crate::events::append(&ctx.state, &e)?;
     }
     overload(ctx, cfg, r, out, &events)?;
-    let events = expire(ctx, cfg, out, events, agents.as_deref(), &remote)?;
+    let events = expire(ctx, cfg, out, events, agents.as_deref())?;
     let open = open_asks(&events);
     let st = fold(&events);
     let ended = |a: &&Session| matches!(a.status(), Some(Status::Done | Status::Idle));
@@ -455,7 +441,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
         let Some(e) = last_spawn(&events, name) else {
             continue;
         };
-        let (Some(n), Some(wt), None) = (e.issue, e.str("worktree"), On::of(r, Some(e)).machine) else {
+        let (Some(n), Some(wt), true) = (e.issue, e.str("worktree"), e.here()) else {
             continue;
         };
         let next = if checks(e) { "verdict" } else { "spawn" };
@@ -681,9 +667,8 @@ fn handoff(r: &dyn Runner, events: &[Event], e: &Event, (n, wt): (u64, &str)) ->
 
 fn overload(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, events: &[Event]) -> Result<()> {
     let rows = crate::hosts::history(ctx);
-    let remote = |h: &str| cfg.hosts.get(h).is_some_and(|c| c.machine.is_some());
-    let floor = cfg.limits_on(None).min_cpu_idle;
-    let over = (rows.iter().rev().filter(|w| !remote(&w.host))).take_while(|w| w.cpu_idle.is_some_and(|i| i < floor));
+    let floor = cfg.limits_on().min_cpu_idle;
+    let over = rows.iter().rev().take_while(|w| w.cpu_idle.is_some_and(|i| i < floor));
     let (Some(since), Some((idle, main))) = over.fold((None, None), |(_, l), w| {
         (Some(w.ts), l.or(w.cpu_idle.map(|x| (x, w.host.clone()))))
     }) else {
@@ -721,16 +706,9 @@ fn expire(
     out: &mut dyn Write,
     events: Arc<Log>,
     agents: Option<&[Session]>,
-    remote: &BTreeMap<String, Option<Vec<Session>>>,
 ) -> Result<Arc<Log>> {
     let sweep = !events.iter().any(|e| e.kind == "asks-swept") && events.iter().any(|e| e.kind == "needs-decision");
-    let lists = || agents.into_iter().flatten().chain(remote.values().flatten().flatten());
-    let live = |q: &Event, a: &str| {
-        let down = q
-            .str("host")
-            .is_some_and(|h| remote.get(h).is_some_and(Option::is_none));
-        agents.is_none() || down || lists().any(|x| x.name == a)
-    };
+    let live = |a: &str| agents.is_none_or(|l| l.iter().any(|x| x.name == a));
     let mut n = 0;
     for q in open_asks(&events) {
         let id = q.str("id").unwrap_or_default();
@@ -745,7 +723,7 @@ fn expire(
         let nobody = q.str("thread").is_some() || q.str("agent").is_some();
         let (kind, mut d) = if let Some(e) = events.iter().find(went).filter(|_| sweep && !h.is_null()) {
             ("ask-delivered", json!({"to": e.str("to")}))
-        } else if old && nobody && !q.str("agent").is_some_and(|a| live(q, a)) {
+        } else if old && nobody && !q.str("agent").is_some_and(live) {
             let (t, ask) = (age(ctx.now.saturating_sub(q.ts)), q.str("question").unwrap_or("?"));
             (
                 "ask-expired",
@@ -775,43 +753,34 @@ pub fn teardown(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fl
     let events = working(&ctx.state)?;
     let mut seen = std::collections::BTreeSet::new();
     for e in events.iter().rev().filter(|e| e.is("spawn", fleet, issue)) {
-        let (Some(wt), Some(pane), on) = (e.str("worktree"), e.str("pane"), On::of(r, Some(e))) else {
+        let (Some(wt), Some(pane)) = (e.str("worktree"), e.str("pane")) else {
             continue;
         };
         if crate::events::design(e) || !seen.insert(wt) || crate::roots::skip(ctx, cfg, e).is_some() {
             continue;
         }
-        if !on.exists(Path::new(wt)) {
+        if !Path::new(wt).exists() {
             continue;
         }
-        match dirty(&on, Path::new(wt)) {
+        match dirty(r, Path::new(wt)) {
             Some(why) => writeln!(out, "keep pane {pane} ({wt}): {why}")?,
-            None => drop(term::close(ctx, &on, pane)),
+            None => drop(term::close(ctx, r, pane)),
         }
     }
     if seen.is_empty() {
         return Ok(());
     }
-    clean_all(
-        ctx,
-        cfg,
-        r,
-        out,
-        Some(fleet),
-        (Some(issue), None, false, false, false),
-        true,
-    )
-    .map(drop)
+    clean_all(ctx, cfg, r, out, Some(fleet), (Some(issue), None, false, false), true).map(drop)
 }
 
-/// Remove worktree + pane of lanes whose issue is merged (or closed on GitHub), dry run unless `yes`, and count the dirty ones kept; `--lane` refuses `UNSAFE_CLEAN` with the reason; `all` (an explicit `drover clean`) also sweeps each disabled host that answers its one bounded probe: its worktrees and dead lanes' scratch; `orphans` takes back the off-root lanes it settled; `verbose` lists each held lane.
+/// Remove worktree + pane of lanes whose issue is merged (or closed on GitHub), dry run unless `yes`, and count the dirty ones kept; `--lane` refuses `UNSAFE_CLEAN` with the reason; `orphans` takes back the off-root lanes it settled; `verbose` lists each held lane.
 pub fn clean_all(
     ctx: &Ctx,
     cfg: &Config,
     r: &dyn Runner,
     out: &mut dyn Write,
     fleet: Option<&str>,
-    (issue, lane, all, orphans, verbose): (Option<u64>, Option<&str>, bool, bool, bool),
+    (issue, lane, orphans, verbose): (Option<u64>, Option<&str>, bool, bool),
     yes: bool,
 ) -> Result<usize> {
     let events = working(&ctx.state)?;
@@ -820,7 +789,6 @@ pub fn clean_all(
     let agents = (crate::link::look(ctx, cfg, r, true)?.sessions())
         .checked()
         .context("cannot list the live agents; refusing to clean blind")?;
-    let off = if all { disabled(ctx, cfg, r) } else { vec![] };
     let mut seen = std::collections::BTreeSet::new();
     let (mut freed, mut tallies) = (0, (0, 0));
     let mut closed = BTreeMap::new();
@@ -834,28 +802,18 @@ pub fn clean_all(
         .filter(|e| e.issue.is_some_and(|n| issue.is_none_or(|i| i == n)))
         .filter(|e| lane.is_none_or(|a| e.str("agent") == Some(a)))
         .filter(|e| settled.fresh(e));
-    let spawns = unset::unconfigured((ctx, cfg, &states), out, (&events, lane, yes), spawns)?;
-    let held = |e: &Event| {
-        let away = e.str("host").filter(|_| e.str("machine").is_some());
-        let held = match away.filter(|h| cfg.hosts.get(*h).is_some_and(|c| !c.enabled)) {
-            Some(h) => !off.iter().any(|o| o.0 == h && o.2.is_some()),
-            None => crate::hosts::offline(ctx, Some(cfg), Some(e)).is_some(),
-        };
-        let root = crate::roots::skip(ctx, cfg, e).filter(|w| !(orphans && *w == "off-root"));
-        held.then_some("host unreachable").or(root)
-    };
-    let there = crate::hosts::present(r, spawns.iter().copied().filter(|e| held(e).is_none()));
+    let spawns = unset::unconfigured((ctx, &states), out, (&events, lane, yes), spawns)?;
+    let held = |e: &Event| crate::roots::skip(ctx, cfg, e).filter(|w| !(orphans && *w == "off-root"));
+    let there: BTreeMap<&str, bool> = (spawns.iter().filter(|e| held(e).is_none()))
+        .filter_map(|e| e.str("worktree"))
+        .map(|w| (w, Path::new(w).exists()))
+        .collect();
     for e in spawns {
         let (Some(n), Some(wt)) = (e.issue, e.str("worktree")) else {
             continue;
         };
-        let (on, held) = (On::of(r, Some(e)), held(e));
-        let away = e.str("host").filter(|_| on.machine.is_some());
-        let key = (
-            on.machine,
-            on.machine
-                .map_or_else(|| crate::roots::real(Path::new(wt)), |_| wt.into()),
-        );
+        let held = held(e);
+        let key = crate::roots::real(Path::new(wt));
         if seen.contains(&key)
             || settled.gone((ctx, cfg, &states), e, (held.is_none(), &there), yes && lane.is_none())?
         {
@@ -879,22 +837,22 @@ pub fn clean_all(
         };
         seen.insert(key);
         let pane = e.str("pane").unwrap_or_default();
-        let shown = away.map_or(wt.into(), |h| format!("{h}:{wt}"));
+        let shown = wt.to_string();
         if let Some(why) = held {
             if lane.is_some() {
                 return unsafe_lane(&format!("{why} (not cleaned)"));
             }
-            settled.hold((ctx, cfg, out), (e, away, why), (verbose, yes))?;
+            settled.hold((ctx, cfg, out), (e, None, why), (verbose, yes))?;
             continue;
         }
-        settled.checked(away, false);
-        let gitdir = on.read(&Path::new(wt).join(".git"));
+        settled.checked(None, false);
+        let gitdir = std::fs::read_to_string(Path::new(wt).join(".git")).ok();
         let gitdir = gitdir
             .as_deref()
             .and_then(|g| g.strip_prefix("gitdir: "))
             .map(str::trim);
-        if let Some(gd) = gitdir.filter(|g| g.starts_with('/') && !on.exists(Path::new(g))) {
-            let there = away.unwrap_or("this host");
+        if let Some(gd) = gitdir.filter(|g| g.starts_with('/') && !Path::new(g).exists()) {
+            let there = "this host";
             let why = format!("its gitfile points at {gd}, not on {there}; fix: on {there}, check it holds nothing you need, then `rm -rf '{wt}'`");
             if lane.is_some() {
                 return unsafe_lane(&format!("orphan (wrong host): {why}"));
@@ -905,7 +863,7 @@ pub fn clean_all(
         let agent = e.str("agent").unwrap_or_default();
         let kept = (why == "merged").then(|| pr_head(&events, &e.fleet, n)).flatten();
         let here: Vec<&Session> = (agents.live())
-            .filter(|a| !a.hollow() && a.host.as_deref() == away && a.in_dir(agent, Path::new(wt)))
+            .filter(|a| !a.hollow() && a.in_dir(agent, Path::new(wt)))
             .collect();
         let own = |a: &&Session| a.name == agent && !a.busy();
         let key = format!("merged-idle:{agent}:{}", e.ts);
@@ -928,7 +886,7 @@ pub fn clean_all(
         } else if left == Some(0) && !refused {
             let shut = match spawned(&events, agent, e.str("host")) {
                 Ok(_) => kill_as(ctx, cfg, r, out, (agent, e.str("host")), true, Some("merged-idle")),
-                Err(_) => close_gone(ctx, &on, agent, pane),
+                Err(_) => close_gone(ctx, r, agent, pane),
             };
             match shut {
                 Ok(()) => live = false,
@@ -945,12 +903,10 @@ pub fn clean_all(
             Some(why_live)
         } else {
             if yes {
-                reap(ctx, cfg, &on, Some(e), (&e.fleet, Some(n)), wt)?;
-                if on.machine.is_none() {
-                    freed += purge(r, cfg, &e.fleet, out, Path::new(wt), false)?;
-                }
+                reap(ctx, cfg, r, Some(e), (&e.fleet, Some(n)), wt)?;
+                freed += purge(r, cfg, &e.fleet, out, Path::new(wt), false)?;
             }
-            dirty_past(&on, Path::new(wt), kept).filter(|_| !scratch_only(cfg, e))
+            dirty_past(r, Path::new(wt), kept).filter(|_| !scratch_only(cfg, e))
         };
         let saved = keep.is_some() && yes && !live && lane.is_none();
         let keep = match keep {
@@ -958,7 +914,7 @@ pub fn clean_all(
                 writeln!(out, "would save {shown} to wip/ ({why}), then remove it")?;
                 continue;
             }
-            Some(_) if saved => save(ctx, cfg, &on, out, (&events, kept), e, wt)?,
+            Some(_) if saved => save(ctx, cfg, r, out, (&events, kept), e, wt)?,
             k => k,
         };
         if let Some(reason) = keep {
@@ -969,21 +925,19 @@ pub fn clean_all(
             writeln!(out, "keep {shown}: {reason}")?;
             continue;
         }
-        settled.checked(away, true);
+        settled.checked(None, true);
         if !yes {
             writeln!(out, "would remove {shown} (pane {pane}, {}#{n} {why})", e.fleet)?;
             continue;
         }
-        let Some(unstuck) = remove::tallied((ctx, cfg, out), &on, e, (wt, &shown), &mut tallies)? else {
+        let Some(unstuck) = remove::tallied((ctx, cfg, out), r, e, (wt, &shown), &mut tallies)? else {
             continue;
         };
         if !pane.is_empty() {
-            term::close(ctx, &on, pane).ok();
+            term::close(ctx, r, pane).ok();
         }
         let d = json!({"worktree": wt, "pane": pane, "why": why, "unstuck": unstuck});
-        if on.machine.is_none() {
-            crate::providers::remove_tmp(&stray_roots(cfg), wt);
-        }
+        crate::providers::remove_tmp(&stray_roots(cfg), wt);
         drop_log(ctx, e.str("agent"));
         writeln!(out, "removed {shown} ({}#{n} {why})", e.fleet)?;
         emit(&ctx.state, cfg, Event::new(ctx.now, &e.fleet, Some(n), "clean", d))?;
@@ -1024,7 +978,6 @@ pub fn clean_all(
         writeln!(out, "{did} exited shed terminal {} ({fl}#{n} {why})", t.name)?;
     }
     if lane.is_none() && issue.is_none() {
-        sweep_off(ctx, cfg, r, out, &off, !yes)?;
         crate::clone::sweep(cfg, out, !yes)?;
     }
     if yes {
@@ -1060,7 +1013,7 @@ pub fn kept_row(ctx: &Ctx) -> Option<String> {
 }
 
 pub fn scheduled(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<()> {
-    let res = clean_all(ctx, cfg, r, out, None, (None, None, false, false, false), true);
+    let res = clean_all(ctx, cfg, r, out, None, (None, None, false, false), true);
     let res = res.and_then(|n| Ok(std::fs::write(ctx.state.with_file_name("clean.kept"), n.to_string())?));
     let mark = ctx.state.with_file_name("clean.failed");
     let Err(e) = res else {
@@ -1174,7 +1127,7 @@ pub fn purge(r: &dyn Runner, cfg: &Config, fleet: &str, out: &mut dyn Write, wt:
 fn save(
     ctx: &Ctx,
     cfg: &Config,
-    r: &On,
+    r: &dyn crate::runner::Runner,
     out: &mut dyn Write,
     (events, kept): (&[Event], Option<&str>),
     e: &Event,
@@ -1191,7 +1144,7 @@ fn save(
             Event::new(ctx.now, &e.fleet, e.issue, "stale-lock-cleared", d),
         )?;
     }
-    let chk = crate::hygiene::of(ctx, Some(r.r), cfg, &e.fleet);
+    let chk = crate::hygiene::of(ctx, Some(r), cfg, &e.fleet);
     let (w, sha) = match snapshot(
         r,
         wt,
@@ -1283,7 +1236,7 @@ pub fn budget(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> R
             emit(&ctx.state, cfg, Event::new(ctx.now, "all", None, "budget-freed", d))?;
         }
     }
-    sweep(ctx, cfg, &On::new(r, None), "local", out, Sweep::Tick)?;
+    sweep(ctx, cfg, r, "local", out, Sweep::Tick)?;
     trim_builds(ctx, cfg, cfg.limits.build_budget_gb, &live, out, false)?;
     stamp(ctx, &if total == usage.total { usage } else { measure(ctx, cfg) })
 }
@@ -1343,35 +1296,6 @@ pub fn worktree_why(ctx: &Ctx) -> String {
         rows.collect::<Vec<_>>().join(", ")
     };
     format!("measured {} (build folders aside); largest: {}", of("root"), of("top"))
-}
-
-/// Each enabled remote host's finished lanes swept, then its shared build folders trimmed to `build_budget_gb` past its live lanes: one `builds: <host>:` line each, its error included.
-pub fn trim_hosts(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<()> {
-    let mut tried = std::collections::BTreeSet::new();
-    let hosts = cfg.hosts.iter().filter(|h| h.1.enabled);
-    for (name, m) in hosts.filter_map(|(n, h)| Some((n, h.machine.as_deref()?))) {
-        if !tried.insert(m) {
-            continue;
-        }
-        let on = On::quick(r, Some(m));
-        if cfg.limits.sweep_remote {
-            if let Err(e) = sweep(ctx, cfg, &on, name, out, Sweep::Tick) {
-                writeln!(out, "scratch: {name}: {e:#}")?;
-            }
-        }
-        let budget = cfg.limits.build_budget_gb;
-        let trim = |out: &mut dyn Write| -> Result<u64> {
-            sweep::reported(ctx, cfg, &on)?;
-            let live = busy(ctx, &live_lanes(ctx, cfg, &on)?)?;
-            (build_dirs(ctx, cfg, &on).iter())
-                .map(|b| trim_remote(&on, name, b, budget, &live, &mut *out))
-                .sum()
-        };
-        if let Err(e) = trim(out) {
-            writeln!(out, "builds: {name}: {e:#}")?;
-        }
-    }
-    Ok(())
 }
 
 pub type Live = std::collections::BTreeSet<String>;
@@ -1513,62 +1437,8 @@ pub fn strays(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, yes: bool) -> Result
     Ok(write!(out, "{}", crate::roots::caches(ctx, cfg))?)
 }
 
-const TRIM: &str = r#"o=$1 b=$2; shift 2; r=$o; case $r in "~/"*) r=$HOME/${r#"~/"};; esac
-cd "$r" 2>/dev/null || { echo "total 0 freed 0"; exit 0; }
-t=$(du -sk . | cut -f1); f=0
-for d in */*/; do
-  [ "$t" -le "$b" ] && break
-  case $d in */xcode/) h=${d}Build/Intermediates.noindex/XCBuildData/build.db w=swift;; */swiftpm/) h=$d.lock w=swift;; *) h=$d.cargo-lock w=cargo; [ -f "$h" ] || continue;; esac
-  n=${d%%/*}; k=
-  for l in "$@"; do [ "$l" = "$n" ] && k=1; done
-  if [ -n "$k" ]; then echo "keep $o/$d: a live lane"; continue; fi
-  if [ -f "$h" ] && command -v lsof >/dev/null && lsof "$h" >/dev/null 2>&1; then echo "keep $o/$d: $w is building"; continue; fi
-  s=$(du -sk "$d" | cut -f1)
-  rm -rf "./${d:?}" && t=$((t - s)) && f=$((f + s)) && echo "trimmed $o/$d ($s KB)"
-done
-echo "total $t freed $f""#;
-
-fn build_dirs(ctx: &Ctx, cfg: &Config, on: &On) -> Vec<String> {
-    let Some(h) = (cfg.hosts.values()).find(|h| h.machine.as_deref() == on.machine && on.machine.is_some()) else {
-        return builds(ctx, cfg).iter().map(|b| b.display().to_string()).collect();
-    };
-    let roots = Some(h.roots()).filter(|v| !v.is_empty());
-    let roots = roots.unwrap_or_else(|| vec![crate::roots::DEFAULT.into()]);
-    roots.iter().map(|r| format!("{r}/{}", crate::roots::BUILD)).collect()
-}
-
-/// The shared build folders on `on`'s host trimmed to `budget` GB each, past `live`'s; bytes freed.
-pub fn trim_on(ctx: &Ctx, on: &On, cfg: &Config, budget: f64, live: &Live, out: &mut dyn Write) -> Result<u64> {
-    let Some(m) = on.machine else {
-        return trim_builds(ctx, cfg, budget, live, out, false);
-    };
-    sweep::reported(ctx, cfg, on)?;
-    let live = busy(ctx, live)?;
-    let dirs = build_dirs(ctx, cfg, on);
-    dirs.iter().map(|b| trim_remote(on, m, b, budget, &live, out)).sum()
-}
-
-fn trim_remote(on: &On, host: &str, root: &str, budget: f64, live: &Live, out: &mut dyn Write) -> Result<u64> {
-    let kb = format!("{:.0}", budget * 1_048_576.0);
-    let args = crate::runner::argv(&["-c", TRIM, "sh", root, &kb]);
-    let o = on.run("sh", &[args, live.iter().cloned().collect()].concat())?;
-    anyhow::ensure!(o.code != 124, "trim of {root} timed out");
-    anyhow::ensure!(o.code == 0, "trim of {root} failed ({}): {}", o.code, o.stderr.trim());
-    let (mut total, mut freed) = (0, 0);
-    for l in o.stdout.lines() {
-        let sum = (l.strip_prefix("total ").and_then(|t| t.split_once(" freed ")))
-            .and_then(|(t, f)| Some((t.parse::<u64>().ok()?, f.parse::<u64>().ok()?)));
-        match sum {
-            Some((t, f)) => (total, freed) = (t * 1024, f * 1024),
-            None => writeln!(out, "builds: {host}: {l}")?,
-        }
-    }
-    let (t, f) = (gb(total), gb(freed));
-    writeln!(
-        out,
-        "builds: {host}: {root} at {t:.2} GB of {budget} GB; freed {f:.2} GB"
-    )?;
-    Ok(freed)
+fn build_dirs(ctx: &Ctx, cfg: &Config) -> Vec<String> {
+    builds(ctx, cfg).iter().map(|b| b.display().to_string()).collect()
 }
 
 const NOTE: &str = "(logical sizes; APFS clones may free less)";
@@ -1599,8 +1469,7 @@ pub fn reclaim(ctx: &Ctx, cfg: &Config, r: &dyn Runner, o: &mut dyn Write, i: &m
         }
     }
     total += trim_builds(ctx, cfg, cfg.limits.build_budget_gb, &live, o, !yes)?;
-    total += sweep_off(ctx, cfg, r, o, &disabled(ctx, cfg, r), !yes)?;
-    total += sweep::hosts(ctx, cfg, r, o, if yes { Sweep::Apply } else { Sweep::Preview })?;
+    total += sweep(ctx, cfg, r, "local", o, if yes { Sweep::Apply } else { Sweep::Preview })?;
     let done = if yes { "freed" } else { "reclaimable" };
     writeln!(o, "{}{:.2} GB {done} {NOTE}", crate::roots::caches(ctx, cfg), gb(total))?;
     if yes {
@@ -1672,46 +1541,6 @@ pub fn secrets_files(ctx: &Ctx, out: &mut dyn Write, remove: bool) -> Result<()>
     }
     Ok(())
 }
-
-/// `orphan <host>:<path> <size>` per orphan folder under each enabled remote host's root, gone with `orphans`; `secrets file <host>:<path>` per leftover `*.env`, gone with `yes`.
-pub fn remote_orphans(cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (remove, yes): (bool, bool)) -> Result<usize> {
-    let (ours, mut found): (Vec<&str>, _) = (cfg.fleet.values().map(crate::config::Fleet::repo_name).collect(), 0);
-    for (name, h) in cfg.hosts.iter().filter(|h| h.1.enabled && h.1.machine.is_some()) {
-        let (on, root) = (
-            On::new(r, h.machine.as_deref()),
-            h.root.as_deref().unwrap_or(crate::roots::DEFAULT),
-        );
-        let list = ok(&on, "sh", &["-c", DIRS, "sh", root.trim_start_matches("~/")]);
-        let list = list.or_else(|e| writeln!(out, "cannot list orphans on {name}: {e:#}").map(|()| String::new()))?;
-        for (kb, p) in list.lines().filter_map(|l| l.split_once('\t')) {
-            if kb == "env" {
-                if yes {
-                    ok(&on, "rm", &["-f", p])?;
-                    writeln!(out, "removed secrets file {name}:{p}")?;
-                } else {
-                    writeln!(out, "secrets file {name}:{p}")?;
-                }
-            } else if !ours.iter().any(|o| p.rsplit('/').next() == Some(o)) {
-                found += 1;
-                if remove {
-                    ok(&on, "rm", &["-rf", "--", p])?;
-                    writeln!(out, "removed orphan {name}:{p}")?;
-                } else {
-                    writeln!(
-                        out,
-                        "orphan {name}:{p} {:.1} GB",
-                        gb(kb.parse::<u64>().unwrap_or(0) * 1024)
-                    )?;
-                }
-            }
-        }
-    }
-    Ok(found)
-}
-
-const DIRS: &str = "cd && cd \"$1\" 2>/dev/null || exit 0; \
-for d in */; do [ -d \"$d\" ] && [ ! -L \"${d%/}\" ] && du -sk \"$PWD/${d%/}\"; done; \
-for f in */*.env; do [ -f \"$f\" ] && [ ! -L \"$f\" ] && printf 'env\\t%s\\n' \"$PWD/$f\"; done; true";
 
 fn drop_log(ctx: &Ctx, agent: Option<&str>) {
     crate::session::transcript::forget(ctx, agent.unwrap_or_default());
@@ -1795,7 +1624,7 @@ pub fn stop(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, agent:
         }
         e => e?,
     };
-    crate::shed::cancel(&On::of(r, Some(e)), agent)?;
+    crate::shed::cancel(r, agent)?;
     emit(
         &ctx.state,
         cfg,
@@ -1823,10 +1652,9 @@ fn kill_as(
     let stale = !last_spawn(&events, agent).is_some_and(|l| std::ptr::eq(l, e));
     let role = e.str("role").unwrap_or_default();
     let st = e.issue.and_then(|n| fold(&events).remove(&(e.fleet.clone(), n)));
-    let on = On::of(r, Some(e));
-    let wt = e.str("worktree").filter(|w| on.exists(Path::new(w)));
-    let (dirty, ahead) = wt.map_or(Ok((0, 0)), |w| pending(&on, w))?;
-    let wip = (dirty + ahead > 0 && !scratch_only(cfg, e)).then(|| wip_branch(ctx, &on, agent));
+    let wt = e.str("worktree").filter(|w| Path::new(w).exists());
+    let (dirty, ahead) = wt.map_or(Ok((0, 0)), |w| pending(r, w))?;
+    let wip = (dirty + ahead > 0 && !scratch_only(cfg, e)).then(|| wip_branch(ctx, r, agent));
     let pr = e.issue.zip(cfg.fleet.get(&e.fleet)).and_then(|(n, f)| {
         let b = crate::gate::branch_of(st.as_ref(), n);
         gh::pr(ctx, r, f, (&e.fleet, n), &b, ctx.now).ok()
@@ -1849,15 +1677,15 @@ fn kill_as(
     }
     let wip = match wip {
         Some(w) => {
-            let (w, skip) = save_on(ctx, (cfg, &e.fleet), &on, (agent, wt.unwrap_or_default()), &w, "kill")?;
+            let (w, skip) = save_on(ctx, (cfg, &e.fleet), r, (agent, wt.unwrap_or_default()), &w, "kill")?;
             let _ = skip.is_empty()
                 || writeln!(out, "skipped (build output or over the size caps): {}", skip.join(", ")).is_ok();
             Some(w)
         }
         None => None,
     };
-    close_gone(ctx, &on, agent, e.str("pane").unwrap_or_default())?;
-    host::reap_built(&on, &crate::hosts::build_dirs(e));
+    close_gone(ctx, r, agent, e.str("pane").unwrap_or_default())?;
+    host::reap_built(r, &crate::hosts::build_dirs(e));
     let d = json!({"agent": agent, "role": role, "pane": e.str("pane"), "host": e.str("host"), "wip": wip, "why": why});
     let kind = why.map_or(if stale { "stale-pane-killed" } else { "lane-killed" }, |_| {
         "lane-closed"
@@ -1868,44 +1696,6 @@ fn kill_as(
         "killed {agent}{}",
         wip.map_or(String::new(), |w| format!(": work pushed to {w}"))
     )?)
-}
-
-/// Each pane a supersede left on a host it could not reach (`stale_host`), killed once that host answers; a pane already gone there is only logged.
-pub fn stale(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<()> {
-    let (events, sessions) = (
-        working(&ctx.state)?,
-        crate::link::view::View::load(ctx, cfg)?.sessions(),
-    );
-    let events = lanes(&events);
-    for s in events.iter().filter(|e| e.kind == "supersede") {
-        let (Some(h), Some(agent), pane) = (s.str("stale_host"), s.str("agent"), s.str("stale_pane")) else {
-            continue;
-        };
-        let done = |e: &Event| e.kind == "stale-pane-killed" && e.ts >= s.ts && e.str("agent") == Some(agent);
-        let machine = cfg.hosts.get(h).and_then(|c| c.machine.as_deref());
-        if events.iter().any(|e| done(e) && e.str("pane") == pane) || machine.is_none() {
-            continue;
-        }
-        let Some((_, Ok(there))) = sessions.0.iter().find(|h| h.0.as_deref() == machine) else {
-            continue;
-        };
-        if there
-            .iter()
-            .any(|a| a.running() && a.name == agent && Some(a.name.as_str()) == pane)
-        {
-            if let Err(e) = kill_as(ctx, cfg, r, out, (agent, Some(h)), true, None) {
-                writeln!(out, "stale pane {h}:{agent}: {e:#}")?;
-            }
-        } else {
-            let d = json!({"agent": agent, "host": h, "pane": pane, "gone": true});
-            emit(
-                &ctx.state,
-                cfg,
-                Event::new(ctx.now, &s.fleet, s.issue, "stale-pane-killed", d),
-            )?;
-        }
-    }
-    Ok(())
 }
 
 /// Each lane key (fleet, issue, role) its newest spawns give two or more live agents, oldest first.
@@ -1933,7 +1723,7 @@ pub fn stop_rounds(
     keep: &str,
 ) -> Result<Vec<String>> {
     let events = working(&ctx.state)?;
-    let (mut lists, mut seen, mut stopped) = (BTreeMap::new(), vec![keep], vec![]);
+    let (mut lists, mut seen, mut stopped) = (None, vec![keep], vec![]);
     let olds =
         (lanes(&events).into_iter().rev()).filter(|e| e.is("spawn", fleet, issue) && e.str("role") == Some(role));
     for sp in olds {
@@ -1942,10 +1732,7 @@ pub fn stop_rounds(
             continue;
         }
         seen.push(agent);
-        let on = On::of(r, Some(sp));
-        let live = lists
-            .entry(on.machine)
-            .or_insert_with(|| crate::session::live_on(&on).unwrap_or_default());
+        let live = lists.get_or_insert_with(|| crate::session::live_on(r).unwrap_or_default());
         if live.iter().any(|a| a.name == agent) {
             let lane = (agent, sp.str("host"));
             let gone = kill_as(ctx, cfg, r, &mut std::io::sink(), lane, true, Some("lane-dup"));
@@ -1983,18 +1770,13 @@ pub fn hogs(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Res
         old.lines()
             .find_map(|l| l.strip_prefix(a)?.strip_prefix(' ')?.parse::<u32>().ok())
     };
-    let remote = |h: &str| cfg.hosts.get(h).is_some_and(|c| c.machine.is_some());
     let rows = crate::hosts::history(ctx);
-    let last = rows
-        .iter()
-        .rev()
-        .find(|w| !remote(&w.host))
-        .filter(|w| w.ts + 600 >= ctx.now);
+    let last = rows.last().filter(|w| w.ts + 600 >= ctx.now);
     let busy = last
         .and_then(|w| w.cpu_idle)
-        .is_some_and(|i| i < cfg.limits_on(None).min_cpu_idle);
+        .is_some_and(|i| i < cfg.limits_on().min_cpu_idle);
     let lanes = if busy {
-        host::lane_cpu(r, &crate::hosts::lane_dirs(&events, None).into_values().collect())
+        host::lane_cpu(r, &crate::hosts::lane_dirs(&events).into_values().collect())
     } else {
         vec![]
     };
@@ -2037,10 +1819,10 @@ pub fn hogs(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Res
 pub fn unhog(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, agent: &str) -> Result<()> {
     let events = working(&ctx.state)?;
     let sp = spawned(&events, agent, None)?;
-    let (on, wt) = (On::of(r, Some(sp)), sp.str("worktree").map(Path::new));
+    let wt = sp.str("worktree").map(Path::new);
     let mut gone = vec![];
-    for d in crate::hosts::lane_dirs(std::slice::from_ref(sp), sp.str("machine")).keys() {
-        gone.extend(host::reap(&on, d, Some(d.as_path()) == wt, None).0);
+    for d in crate::hosts::lane_dirs(std::slice::from_ref(sp)).keys() {
+        gone.extend(host::reap(r, d, Some(d.as_path()) == wt, None).0);
     }
     Ok(writeln!(
         out,
@@ -2050,14 +1832,14 @@ pub fn unhog(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, agent: &str) -> Res
     )?)
 }
 
-fn pending(on: &On, wt: &str) -> Result<(usize, usize)> {
+fn pending(on: &dyn crate::runner::Runner, wt: &str) -> Result<(usize, usize)> {
     let git = |a: &[&str]| ok(on, "git", &[&["-C", wt][..], a].concat());
     let dirty = changes(&crate::spawn::status(on, wt)?);
     let ahead = git(&["rev-list", "--count", "HEAD", "--not", "--remotes"])?;
     Ok((dirty, ahead.trim().parse().unwrap_or(0)))
 }
 
-fn close_gone(ctx: &Ctx, on: &On, agent: &str, pane: &str) -> Result<()> {
+fn close_gone(ctx: &Ctx, on: &dyn crate::runner::Runner, agent: &str, pane: &str) -> Result<()> {
     term::close(ctx, on, pane)?;
     for again in [true, false] {
         let left: Vec<String> = (crate::session::live_on(on)?.iter())
@@ -2086,12 +1868,12 @@ fn scratch_only(cfg: &Config, e: &Event) -> bool {
 fn save_on(
     ctx: &Ctx,
     (cfg, fleet): (&Config, &str),
-    on: &On,
+    on: &dyn crate::runner::Runner,
     (agent, wt): (&str, &str),
     w: &str,
     why: &str,
 ) -> Result<(String, Vec<String>)> {
-    let chk = crate::hygiene::of(ctx, Some(on.r), cfg, fleet);
+    let chk = crate::hygiene::of(ctx, Some(on), cfg, fleet);
     match snapshot(on, wt, (w, &format!("wip: {why} snapshot")), (chk.as_ref(), None)) {
         Err(Snap::Failed(e)) => crate::gate::refused(
             "SNAPSHOT_FAILED",
@@ -2117,26 +1899,28 @@ fn save_on(
 }
 
 /// A superseded lane's dirty or unpushed work in `wt`, saved to `wip/` on its host first; that branch, if any. A rev-family lane's scratch stays local.
-pub fn save_lane(ctx: &Ctx, (cfg, fleet): (&Config, &str), on: &On, agent: &str, wt: &str) -> Result<Option<String>> {
+pub fn save_lane(
+    ctx: &Ctx,
+    (cfg, fleet): (&Config, &str),
+    on: &dyn crate::runner::Runner,
+    agent: &str,
+    wt: &str,
+) -> Result<Option<String>> {
     let events = working(&ctx.state)?;
     let owner = events
         .iter()
         .rfind(|e| e.kind == "spawn" && e.str("worktree") == Some(wt));
-    if owner.is_some_and(|e| scratch_only(cfg, e)) || !on.exists(Path::new(wt)) || pending(on, wt)? == (0, 0) {
+    if owner.is_some_and(|e| scratch_only(cfg, e)) || !Path::new(wt).exists() || pending(on, wt)? == (0, 0) {
         return Ok(None);
     }
     let w = wip_branch(ctx, on, agent);
     save_on(ctx, (cfg, fleet), on, (agent, wt), &w, "supersede").map(|(w, _)| Some(w))
 }
 
-pub(crate) fn wip_branch(ctx: &Ctx, on: &On, agent: &str) -> String {
-    let stamp = crate::usage::date(on.r, ctx.now, "+%Y%m%d-%H%M%S");
+pub(crate) fn wip_branch(ctx: &Ctx, on: &dyn crate::runner::Runner, agent: &str) -> String {
+    let stamp = crate::usage::date(on, ctx.now, "+%Y%m%d-%H%M%S");
     let ok = stamp.chars().all(|c| c.is_ascii_digit() || c == '-');
-    let mut w = format!("wip/{agent}-{}", if ok { stamp } else { ctx.now.to_string() });
-    if let Some(m) = on.machine {
-        w += "-";
-        w.extend(m.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }));
-    }
+    let w = format!("wip/{agent}-{}", if ok { stamp } else { ctx.now.to_string() });
     format!("{w}-{}", tag(&w))
 }
 

@@ -3,7 +3,7 @@ use common::*;
 use drover::events::{append, read, Event};
 use drover::runner::{Out, Runner};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -22,14 +22,11 @@ struct World {
     base: Fake,
     now: Shared<u64>,
     pr: Shared<Option<Pr>>,
-    hung_hosts: Shared<BTreeSet<String>>,
     procs: Shared<BTreeMap<u32, (String, u64)>>,
     trace: Shared<Vec<String>>,
     ticks: Shared<Vec<(u64, i32)>>,
     hung: (Mutex<Option<u32>>, Condvar),
 }
-
-thread_local!(static PID: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
 
 fn out(code: i32, stdout: impl Into<String>) -> Out {
     Out {
@@ -59,7 +56,6 @@ impl World {
             base,
             now: Shared::new(T0),
             pr: Shared::default(),
-            hung_hosts: Shared::default(),
             procs: Shared::default(),
             trace: Shared::default(),
             ticks: Shared::default(),
@@ -87,39 +83,8 @@ impl World {
         )
     }
 
-    fn remote(&self, host: &str) -> Option<Out> {
-        if !self.hung_hosts.borrow().contains(host) {
-            return None;
-        }
-        let me = PID.get();
-        if me == 0 {
-            return Some(Out {
-                code: 124,
-                ..Out::default()
-            });
-        }
-        let (lock, cv) = &self.hung;
-        let mut g = lock.lock().unwrap();
-        *g = Some(me);
-        cv.notify_all();
-        while self.procs.borrow().contains_key(&me) {
-            g = cv.wait(g).unwrap();
-        }
-        drop(g);
-        self.hung_hosts.borrow_mut().remove(host);
-        std::panic::resume_unwind(Box::new("killed"));
-    }
-
     fn call(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
         let a: Vec<&str> = args.iter().map(String::as_str).collect();
-        let host = match (prog, &a[..]) {
-            ("ssh", _) => a.iter().position(|x| *x == "--").and_then(|i| a[..i].last().copied()),
-            _ => None,
-        };
-        if let Some(o) = host.and_then(|h| self.remote(h)) {
-            self.base.calls.borrow_mut().push(format!("{prog} {}", args.join(" ")));
-            return Ok(o);
-        }
         let now = self.now();
         let o = match (prog, &a[..]) {
             ("gh", ["api", "graphql", ..]) => {
@@ -254,7 +219,6 @@ impl Sim {
             .insert(pid, (format!("/opt/drover/bin/drover {}", args.join(" ")), c.now));
         *w.hung.0.lock().unwrap() = None;
         let h = std::thread::spawn(move || {
-            PID.set(pid);
             let now = c.now;
             drover::sim::set(Some(drover::sim::Hooks {
                 now: Box::new(move || now),
@@ -310,42 +274,6 @@ impl Sim {
             lane(self);
         }
     }
-}
-
-const AIR: &str = "\n[hosts.host_a]\n\n[hosts.air]\nmachine = \"air\"\n";
-
-fn hosts_seen(s: &Sim) {
-    let cache = json!({
-        "host_a": {"tags": ["os:macos"], "home": "/Users/me", "probed": T0, "seen": T0, "up": true},
-        "air": {"tags": ["os:macos"], "home": "/Users/me", "probed": T0, "seen": T0, "up": true},
-    });
-    std::fs::write(s.c.state.with_file_name("hosts.json"), cache.to_string()).unwrap();
-}
-
-#[test]
-fn a_tick_hung_on_ssh_is_stopped_within_the_slo_and_the_next_tick_runs() {
-    let mut s = Sim::new("sim-stuck-tick", AIR);
-    hosts_seen(&s);
-    s.w.hung_hosts.borrow_mut().insert("air".into());
-    s.minutes(30, |_| {});
-    let heal = s.events("self-heal");
-    assert_eq!(heal.len(), 1, "{}", s.story());
-    assert_eq!(heal[0].str("did"), Some("stopped tick pid 4242 (SIGTERM)"));
-    let tick = s.events("slo-tick");
-    let since = T0 + 300;
-    assert!(
-        heal[0].ts <= since + 10 * 60,
-        "stopped {} s after it started",
-        heal[0].ts - since
-    );
-    assert_eq!(tick.len(), 1, "{}", s.story());
-    assert!(s.events("stuck").is_empty(), "healed: no alert");
-    let ended = s.w.ticks.borrow().clone();
-    assert!(
-        ended.iter().any(|t| t.0 > heal[0].ts && t.1 == 0),
-        "a later tick ran to its end: {ended:?}"
-    );
-    assert!(!s.c.state.with_file_name("tick.step").exists());
 }
 
 #[test]

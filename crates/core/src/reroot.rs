@@ -40,7 +40,7 @@ fn fleets<'a>(cfg: &'a Config, repo: &str) -> Vec<&'a String> {
     cfg.fleet.iter().filter(|(_, f)| f.repo == repo).map(|x| x.0).collect()
 }
 
-fn lanes(r: &dyn Runner, events: &[Event], fleets: &[&String]) -> Vec<String> {
+fn lanes(events: &[Event], fleets: &[&String]) -> Vec<String> {
     let st = fold(events);
     let open = |e: &&Event| {
         e.issue
@@ -52,11 +52,11 @@ fn lanes(r: &dyn Runner, events: &[Event], fleets: &[&String]) -> Vec<String> {
         .filter(|e| e.kind == "spawn" && fleets.contains(&&e.fleet)))
     .filter(open)
     {
-        let (Some(wt), m) = (e.str("worktree"), e.str("machine")) else {
+        let Some(wt) = e.str("worktree").filter(|_| e.here()) else {
             continue;
         };
-        let lane = m.map_or(wt.to_string(), |m| format!("{m}:{wt}"));
-        if !out.contains(&lane) && crate::hosts::On::new(r, m).exists(&Path::new(wt).join(".git")) {
+        let lane = wt.to_string();
+        if !out.contains(&lane) && Path::new(wt).join(".git").exists() {
             out.push(lane);
         }
     }
@@ -87,7 +87,7 @@ pub fn cli(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, o: Opts) -> Result<()
     std::fs::write(&list, saved(&events, &names))?;
     let mut args: Vec<String> = vec!["--repo".into(), f.repo.clone(), "--line".into(), f.integration.clone()];
     args.extend(["--clone".into(), f.local_path().to_string_lossy().into()]);
-    for l in lanes(r, &events, &names) {
+    for l in lanes(&events, &names) {
         args.extend(["--lane".into(), l]);
     }
     for n in &names {

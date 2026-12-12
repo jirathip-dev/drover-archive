@@ -45,13 +45,3 @@ pub fn get(r: &dyn Runner, name: &str) -> Result<Option<Session>> {
         Err(e) => Err(e),
     }
 }
-
-/// `all` as the host at `machine` lists them, tagged with `host`.
-pub fn tagged(all: Vec<Session>, host: &str, machine: &str) -> Vec<Session> {
-    let tag = |s: Session| Session {
-        host: Some(host.into()),
-        machine: Some(machine.into()),
-        ..s
-    };
-    all.into_iter().map(tag).collect()
-}

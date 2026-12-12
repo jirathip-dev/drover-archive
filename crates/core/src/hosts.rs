@@ -3,18 +3,16 @@ use crate::config::{expand, set_in, write_atomic, Config, Fleet, HostCfg};
 use crate::events::{age, emit, fold, last_spawn, working, Event, IssueState, Json};
 use crate::gate::refused;
 use crate::host::{self, Host};
-use crate::runner::{argv, ok, Out, Runner, Until};
+use crate::runner::{ok, Out, Runner, Until};
 use crate::session::{Session, Status};
 use crate::Ctx;
-use anyhow::{bail, ensure, Result};
+use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
-mod probe;
 
 fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -29,337 +27,61 @@ pub fn quote(prog: &str, args: &[String]) -> String {
         .join(" ")
 }
 
-const CM: [&str; 3] = [
-    "-oControlMaster=auto",
-    "-oControlPath=/tmp/drover-ssh-%C",
-    "-oControlPersist=10m",
-];
-
-/// The reason a call to a host found down earlier in this pass was not sent.
-pub const OFFLINE: &str = "host offline this pass";
-/// `On::existing`'s script: the paths on stdin, a line each.
-pub const EXISTS: &str = "while IFS= read -r p; do test -e \"$p\" && echo y || echo n; done";
-
-/// Whether each worktree of `spawns` exists, by `(machine, worktree)`: one probe per host; a host that does not answer has no entry.
-pub fn present<'e>(
-    r: &dyn Runner,
-    spawns: impl IntoIterator<Item = &'e Event>,
-) -> BTreeMap<(Option<&'e str>, &'e str), bool> {
-    let mut by: BTreeMap<Option<&str>, Vec<&str>> = BTreeMap::new();
-    for e in spawns {
-        if let Some(w) = e.str("worktree") {
-            by.entry(e.str("machine")).or_default().push(w);
-        }
+/// Write `text` to `p`, its folder made first.
+pub fn write(p: &Path, text: &str) -> Result<()> {
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d)?;
     }
-    let mut there = BTreeMap::new();
-    for (m, mut ws) in by {
-        ws.sort_unstable();
-        ws.dedup();
-        let Some(found) = On::new(r, m).probe(&ws) else {
-            continue;
-        };
-        there.extend(ws.iter().map(|w| ((m, *w), found.contains(w))));
-    }
-    there
+    Ok(std::fs::write(p, text)?)
 }
 
-/// A lane's host; `machine` None is this one (every call and file exactly as before).
-pub struct On<'a> {
-    pub r: &'a dyn Runner,
-    pub machine: Option<&'a str>,
-    connect: u64,
+/// `write` a file only its owner reads (a lane's secrets).
+pub fn write_private(p: &Path, text: &str) -> Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let mut f = std::fs::File::options()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(p)?;
+    Ok(f.write_all(text.as_bytes())?)
 }
 
-impl<'a> On<'a> {
-    pub fn new(r: &'a dyn Runner, machine: Option<&'a str>) -> Self {
-        On {
-            r,
-            machine,
-            connect: r.limits().ssh_connect_secs,
-        }
-    }
-    /// A maintenance call that must not hold up a pass: a 5 s connect timeout.
-    pub fn quick(r: &'a dyn Runner, machine: Option<&'a str>) -> Self {
-        On {
-            connect: r.limits().ssh_quick_secs,
-            ..Self::new(r, machine)
-        }
-    }
-    /// The host a `spawn` event's lane runs on (none: this one).
-    pub fn of(r: &'a dyn Runner, e: Option<&'a Event>) -> Self {
-        Self::new(r, e.and_then(|e| e.str("machine")))
-    }
-    /// The program and argv actually run for `prog args` on this host.
-    pub fn wrap(&self, prog: &str, args: &[String]) -> (String, Vec<String>) {
-        let Some(m) = self.machine else {
-            return (prog.into(), args.to_vec());
-        };
-        let line = quote(prog, &crate::runner::plain(prog, args));
-        let connect = format!("-oConnectTimeout={}", self.connect);
-        let ssh = argv(&["-oBatchMode=yes", &connect, CM[0], CM[1], CM[2], m, "--", &line]);
-        ("ssh".into(), ssh)
-    }
-    pub(crate) fn sh(&self, script: &str, p: &Path, input: &str) -> Result<Out> {
-        self.run_in("sh", &argv(&["-c", script, "sh", &p.to_string_lossy()]), input)
-    }
-    pub fn exists(&self, p: &Path) -> bool {
-        match self.machine {
-            None => p.exists(),
-            Some(_) => self.sh("test -e \"$1\"", p, "").is_ok_and(|o| o.code == 0),
-        }
-    }
-    /// Which of `paths` exist here: one call (one ssh to a remote host), a `y` or `n` line back per path.
-    pub fn existing<'p>(&self, paths: &[&'p str]) -> std::collections::BTreeSet<&'p str> {
-        self.probe(paths).unwrap_or_default()
-    }
-    /// `existing`, or None when the host did not answer.
-    pub fn probe<'p>(&self, paths: &[&'p str]) -> Option<std::collections::BTreeSet<&'p str>> {
-        if self.machine.is_none() || paths.is_empty() {
-            return Some(paths.iter().copied().filter(|p| Path::new(p).exists()).collect());
-        }
-        let input: String = paths.iter().map(|p| format!("{p}\n")).collect();
-        let o = self.run_in("sh", &argv(&["-c", EXISTS]), &input);
-        let o = o.ok().filter(|o| o.code == 0).map(|o| o.stdout).unwrap_or_default();
-        let seen: Vec<&str> = o.lines().collect();
-        if seen.len() != paths.len() {
-            return None;
-        }
-        Some(
-            paths
-                .iter()
-                .zip(seen)
-                .filter(|(_, y)| *y == "y")
-                .map(|(p, _)| *p)
-                .collect(),
-        )
-    }
-    pub fn read(&self, p: &Path) -> Option<String> {
-        match self.machine {
-            None => std::fs::read_to_string(p).ok(),
-            Some(_) => ok(self, "cat", &[p.to_string_lossy()]).ok(),
-        }
-    }
-    /// Write `text` to `p`, its folder made first.
-    pub fn write(&self, p: &Path, text: &str) -> Result<()> {
-        if self.machine.is_none() {
-            if let Some(d) = p.parent() {
-                std::fs::create_dir_all(d)?;
-            }
-            return Ok(std::fs::write(p, text)?);
-        }
-        let o = self.sh("mkdir -p \"$(dirname \"$1\")\" && cat > \"$1\"", p, text)?;
-        ensure!(o.code == 0, "writing {}: {}", p.display(), o.stderr.trim());
-        Ok(())
-    }
-    /// `write` a file only its owner reads (a lane's secrets).
-    pub fn write_private(&self, p: &Path, text: &str) -> Result<()> {
-        if self.machine.is_none() {
-            use std::io::Write;
-            use std::os::unix::fs::OpenOptionsExt;
-            if let Some(d) = p.parent() {
-                std::fs::create_dir_all(d)?;
-            }
-            let mut f = std::fs::File::options()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(p)?;
-            return Ok(f.write_all(text.as_bytes())?);
-        }
-        let o = self.sh("umask 077 && mkdir -p \"$(dirname \"$1\")\" && cat > \"$1\"", p, text)?;
-        ensure!(o.code == 0, "writing {}: {}", p.display(), o.stderr.trim());
-        Ok(())
-    }
-    /// `p`'s modification time in Unix seconds; None when it is missing or unreadable.
-    pub fn mtime(&self, p: &Path) -> Option<u64> {
-        if self.machine.is_none() {
-            let at = std::fs::metadata(p).ok()?.modified().ok()?;
-            return Some(at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs());
-        }
-        let o = self
-            .sh("stat -c %Y \"$1\" 2>/dev/null || stat -f %m \"$1\"", p, "")
-            .ok()?;
-        o.stdout.trim().parse().ok().filter(|_| o.code == 0)
-    }
-    /// Remove the file `p`; a missing one is fine.
-    pub fn remove(&self, p: &Path) -> Result<()> {
-        match self.machine {
-            None if p.exists() => std::fs::remove_file(p)?,
-            None => {}
-            Some(_) => drop(ok(self, "rm", &["-f".into(), p.to_string_lossy()])?),
-        }
-        Ok(())
-    }
+/// `p`'s modification time in Unix seconds; None when it is missing or unreadable.
+pub fn mtime(p: &Path) -> Option<u64> {
+    let at = std::fs::metadata(p).ok()?.modified().ok()?;
+    Some(at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs())
 }
 
-/// What the shared connection answers when the host's sshd has no session left for it (`MaxSessions`).
-pub const MUX_REFUSED: &str = "Session open refused by peer";
-
-static SESSIONS: (std::sync::Mutex<BTreeMap<String, usize>>, std::sync::Condvar) =
-    (std::sync::Mutex::new(BTreeMap::new()), std::sync::Condvar::new());
-
-struct Slot<'a>(&'a str);
-
-impl<'a> Slot<'a> {
-    fn take(m: &'a str, cap: usize) -> Self {
-        let cap = cap.max(1);
-        let mut held = lock(&SESSIONS.0);
-        while held.get(m).is_some_and(|n| *n >= cap) {
-            held = SESSIONS.1.wait(held).unwrap_or_else(std::sync::PoisonError::into_inner);
-        }
-        *held.entry(m.into()).or_default() += 1;
-        Slot(m)
+/// Remove the file `p`; a missing one is fine.
+pub fn remove(p: &Path) -> Result<()> {
+    if p.exists() {
+        std::fs::remove_file(p)?;
     }
+    Ok(())
 }
 
-impl Drop for Slot<'_> {
-    fn drop(&mut self) {
-        if let Some(n) = lock(&SESSIONS.0).get_mut(self.0) {
-            *n = n.saturating_sub(1);
-        }
-        SESSIONS.1.notify_all();
-    }
-}
-
-impl On<'_> {
-    fn remote(
-        &self,
-        m: &str,
-        (p, a): (String, Vec<String>),
-        input: &str,
-        limit: Option<(Duration, &Until)>,
-    ) -> Result<Out> {
-        let _slot = Slot::take(m, self.r.limits().ssh_sessions);
-        let send = || match limit {
-            Some((l, until)) => self.r.run_until(&p, &a, input, l, until),
-            None => self.r.run_in(&p, &a, input),
-        };
-        let mut o = send()?;
-        for _ in 0..3 {
-            if o.code != 255 || !o.stderr.contains(MUX_REFUSED) {
-                break;
-            }
-            self.r.sleep(self.r.limits().ssh_retry_secs);
-            o = send()?;
-        }
-        Ok(o)
-    }
-}
-
-impl Runner for On<'_> {
-    fn run(&self, prog: &str, args: &[String]) -> Result<Out> {
-        let (p, a) = self.wrap(prog, args);
-        if let Some(m) = self.machine {
-            return self.remote(m, (p, a), "", None);
-        }
-        self.r.run(&p, &a)
-    }
-    fn run_in(&self, prog: &str, args: &[String], input: &str) -> Result<Out> {
-        let (p, a) = self.wrap(prog, args);
-        if let Some(m) = self.machine {
-            return self.remote(m, (p, a), input, None);
-        }
-        self.r.run_in(&p, &a, input)
-    }
-    fn run_for(&self, prog: &str, args: &[String], input: &str, limit: std::time::Duration) -> Result<Out> {
-        self.run_until(prog, args, input, limit, &Until::NEVER)
-    }
-    fn run_until(&self, prog: &str, args: &[String], input: &str, limit: Duration, until: &Until) -> Result<Out> {
-        let (p, a) = self.wrap(prog, args);
-        if let Some(m) = self.machine {
-            return self.remote(m, (p, a), input, Some((limit, until)));
-        }
-        self.r.run_until(&p, &a, input, limit, until)
-    }
-    fn sleep(&self, secs: u64) {
-        self.r.sleep(secs);
-    }
-    fn cpu_ticks(&self) -> Option<(u64, u64)> {
-        self.r.cpu_ticks()
-    }
-    fn shed(&self) -> Option<crate::shed::Shed> {
-        let b = self.r.shed()?;
-        let wire = if self.machine.is_some() {
-            crate::shed::Wire::Connect
-        } else {
-            b.wire
-        };
-        Some(crate::shed::Shed { wire, ..b })
-    }
-    fn machine(&self) -> Option<&str> {
-        self.machine
-    }
-    fn limits(&self) -> &crate::config::Limits {
-        self.r.limits()
-    }
-}
-
-/// A check, clean or drive pass's runner. Each remote host is probed once (`probe::reach`); an unreachable one answers 255 at once for the rest of the pass. Every remote call is killed at the limit its `run_for` names, else after `ssh_call_secs`; a second one killed takes its host offline for the rest of the pass, and `recheck` reaches an offline host once more; one refused through a dead shared connection drops its socket and runs once more without it. a machine no `[hosts]` entry names is never contacted. `mark` (the tick's `tick.step`, with the tick's start) names the step, the child it waits on and `n`, the nanosecond of its last step or call (local calls too): the progress `slo-tick` watches.
+/// A check, clean or drive pass's runner. `mark` (the tick's `tick.step`, with the tick's start) names the step, the child it waits on and `n`, the nanosecond of its last step or call: the progress `slo-tick` watches.
 pub struct Pass<'a> {
     r: &'a dyn Runner,
-    probe: bool,
-    up: std::sync::Mutex<BTreeMap<String, bool>>,
     mark: Option<(PathBuf, u64)>,
     step: std::sync::Mutex<(String, u64)>,
     t0: std::time::Instant,
-    pub until: Option<std::time::Instant>,
-    late: std::sync::Mutex<std::collections::BTreeSet<String>>,
-    slow: std::sync::Mutex<std::collections::BTreeSet<String>>,
-    rechecked: std::sync::Mutex<std::collections::BTreeSet<String>>,
-    unsent: std::sync::atomic::AtomicU64,
     slowest: std::sync::Mutex<(String, u64)>,
-    off: std::collections::BTreeSet<String>,
-    log: Option<(&'a Ctx, &'a Config)>,
 }
 
 impl<'a> Pass<'a> {
     pub fn new(r: &'a dyn Runner, mark: Option<(PathBuf, u64)>) -> Self {
-        let (up, step) = (std::sync::Mutex::default(), std::sync::Mutex::default());
         Pass {
             r,
-            probe: true,
-            up,
             mark,
-            step,
+            step: std::sync::Mutex::default(),
             t0: crate::clock::instant(),
-            until: None,
-            late: std::sync::Mutex::default(),
-            slow: std::sync::Mutex::default(),
-            rechecked: std::sync::Mutex::default(),
-            unsent: std::sync::atomic::AtomicU64::new(0),
             slowest: std::sync::Mutex::default(),
-            off: std::collections::BTreeSet::new(),
-            log: None,
         }
-    }
-    /// Never contact the machines `off`; with `log`, a host's changed key logs `host-key-changed` once and a fresh shared offline mark holds but in the tick and the fast step's `own` poll.
-    #[must_use]
-    pub fn sparing(mut self, off: std::collections::BTreeSet<String>, log: Option<(&'a Ctx, &'a Config)>) -> Self {
-        if let (Some((ctx, cfg)), Ok(up), None) = (log, self.up.get_mut(), &self.mark) {
-            let fresh = down(ctx)
-                .into_iter()
-                .filter(|d| ctx.now < d.1 .1 + cfg.limits.host_down_secs);
-            up.extend(fresh.map(|d| (d.0, false)));
-        }
-        Pass { off, log, ..self }
-    }
-    fn seen(&self, m: &str, up: bool) {
-        let was = lock(&self.up).insert(m.into(), up);
-        if let Some((ctx, _)) = self.log.filter(|_| was != Some(up)) {
-            went(ctx, m, up);
-        }
-    }
-    pub fn over(&self) -> bool {
-        self.until.is_some_and(|t| crate::clock::instant() >= t)
-    }
-    /// The hosts over budget this pass: a call there killed at its limit, or held back past the pass's budget.
-    pub fn late(&self) -> Vec<String> {
-        lock(&self.late).iter().cloned().collect()
-    }
-    /// The remote calls this pass did not send.
-    pub fn unsent(&self) -> u64 {
-        self.unsent.load(std::sync::atomic::Ordering::Relaxed)
     }
     /// The pass's slowest step so far and its seconds.
     pub fn slowest(&self) -> (String, u64) {
@@ -370,13 +92,6 @@ impl<'a> Pass<'a> {
             now
         } else {
             done
-        }
-    }
-    /// The fast step's one remote call per host, no probe; a second call killed at its limit marks its host down.
-    pub fn fast(r: &'a dyn Runner) -> Self {
-        Pass {
-            probe: false,
-            ..Self::new(r, None)
         }
     }
     pub fn step(&self, s: &str) {
@@ -404,128 +119,13 @@ impl<'a> Pass<'a> {
             crate::config::write_atomic(p, &m.to_string()).ok();
         }
     }
-    pub(crate) fn host<'b>(prog: &str, args: &'b [String]) -> Option<&'b str> {
-        let end = args.iter().position(|a| a == "--").filter(|_| prog == "ssh")?;
-        let last = args.get(end.checked_sub(1)?)?;
-        Some(last.as_str()).filter(|m| !m.starts_with('-'))
-    }
     fn call(&self, prog: &str, args: &[String], input: Option<&str>, limit: Option<(Duration, &Until)>) -> Result<Out> {
         self.note(&quote(prog, args));
-        let Some(m) = Self::host(prog, args) else {
-            return match limit {
-                Some((l, until)) => self.r.run_until(prog, args, input.unwrap_or_default(), l, until),
-                None => input.map_or_else(|| self.r.run(prog, args), |i| self.r.run_in(prog, args, i)),
-            };
-        };
-        let unknown = self.log.is_some_and(|(_, cfg)| !configured(cfg, m));
-        if self.off.contains(m) || unknown {
-            let why = if unknown { "not configured" } else { "host disabled" };
-            let stderr = format!("{m}: not sent ({why})");
-            return Ok(Out {
-                code: 255,
-                stderr,
-                ..Out::default()
-            });
+        match limit {
+            Some((l, until)) => self.r.run_until(prog, args, input.unwrap_or_default(), l, until),
+            None => input.map_or_else(|| self.r.run(prog, args), |i| self.r.run_in(prog, args, i)),
         }
-        let core = matches!(lock(&self.step).0.as_str(), "check" | "drive");
-        let over = !core && self.over();
-        if over {
-            lock(&self.late).insert(m.into());
-        }
-        if over || !self.up(m) {
-            let why = if over { "the tick past its budget" } else { OFFLINE };
-            self.note("");
-            self.unsent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let stderr = format!("{m}: not sent ({why})");
-            return Ok(Out {
-                code: 255,
-                stderr,
-                ..Out::default()
-            });
-        }
-        let (limit, until) = limit.unwrap_or((Duration::from_secs(self.r.limits().ssh_call_secs), &Until::NEVER));
-        let input = input.unwrap_or_default();
-        let refused =
-            |o: &Out| o.code == 255 && (o.stderr.contains("connect to host") || o.stderr.contains(KEY_CHANGED));
-        let mut o = self.r.run_until(prog, args, input, limit, until)?;
-        if o.code == 255 && o.stderr.contains(MUX_REFUSED) {
-            self.note("");
-            return Ok(o);
-        }
-        if matches!(o.code, 124 | 255) && !refused(&o) && args.iter().any(|a| a == CM[1]) {
-            let g = ok(self.r, "ssh", &["-G", CM[1], m]).unwrap_or_default();
-            if let Some(sock) = g.lines().find_map(|l| l.strip_prefix("controlpath ")) {
-                std::fs::remove_file(sock).ok();
-            }
-        }
-        if o.code == 255 && !refused(&o) && args.iter().any(|a| a == CM[1]) {
-            let bare = args.iter().filter(|a| !CM.contains(&a.as_str())).cloned();
-            let bare: Vec<String> = std::iter::once("-oControlPath=none".into()).chain(bare).collect();
-            o = self.r.run_until(prog, &bare, input, limit, until)?;
-        }
-        self.key_changed(m, &o);
-        let first_slow = o.code == 124 && lock(&self.slow).insert(m.into());
-        if matches!(o.code, 124 | 255) && !first_slow {
-            self.seen(m, false);
-        } else if lock(&self.up).get(m).is_none() {
-            self.seen(m, true);
-        }
-        if o.code == 124 {
-            lock(&self.late).insert(m.into());
-        }
-        self.note("");
-        Ok(o)
     }
-}
-
-const KEY_CHANGED: &str = "REMOTE HOST IDENTIFICATION HAS CHANGED";
-
-/// The machines of disabled hosts: kick, tick, check, drive, `waiting` and `status` never contact them; `hosts refresh` does.
-pub fn disabled(cfg: &Config) -> std::collections::BTreeSet<String> {
-    let off = cfg.hosts.values().filter(|h| !h.enabled);
-    off.filter_map(|h| h.machine.clone()).collect()
-}
-
-fn down_file(ctx: &Ctx) -> PathBuf {
-    ctx.state.with_file_name("hosts.down")
-}
-
-/// The machines a drover command could not reach (`<state dir>/hosts.down`): since when, and the last failed try.
-pub fn down(ctx: &Ctx) -> BTreeMap<String, (u64, u64)> {
-    let text = std::fs::read_to_string(down_file(ctx)).unwrap_or_default();
-    serde_json::from_str(&text).unwrap_or_default()
-}
-
-/// Share machine `m`'s reachability with every drover command; down, the time it has been down since.
-pub fn went(ctx: &Ctx, m: &str, up: bool) -> u64 {
-    let mut all = down(ctx);
-    let since = all.get(m).map_or(ctx.now, |d| d.0);
-    let changed = if up {
-        all.remove(m).is_some()
-    } else {
-        all.insert(m.into(), (since, ctx.now));
-        true
-    };
-    if changed {
-        let text = serde_json::to_string(&all).unwrap_or_default();
-        crate::config::write_atomic(&down_file(ctx), &text).ok();
-    }
-    since
-}
-
-/// How long machine `m` has been down, marked down now: doctor's `down 12m`.
-pub fn down_for(ctx: &Ctx, m: &str) -> String {
-    crate::events::age(ctx.now.saturating_sub(went(ctx, m, false)))
-}
-
-/// The machines of disabled hosts with no open lane logged there: a survey and a look skip them.
-pub fn idle_off(cfg: &Config, events: &[Event]) -> std::collections::BTreeSet<String> {
-    let idle = |(n, h): &(&String, &HostCfg)| !h.enabled && lanes_on(cfg, events, n).is_empty();
-    cfg.hosts
-        .iter()
-        .filter(idle)
-        .filter_map(|h| h.1.machine.clone())
-        .collect()
 }
 
 impl Runner for Pass<'_> {
@@ -547,9 +147,6 @@ impl Runner for Pass<'_> {
     fn detach(&self, exe: &str, args: &[String], log: &Path) -> Result<u32> {
         self.r.detach(exe, args, log)
     }
-    fn recheck(&self) -> bool {
-        self.reach_held()
-    }
     fn cpu_ticks(&self) -> Option<(u64, u64)> {
         self.r.cpu_ticks()
     }
@@ -561,23 +158,21 @@ impl Runner for Pass<'_> {
     }
 }
 
-/// What the last look at a host saw (`<state dir>/hosts.json`): detected tags and `$HOME` (probed hourly), reachability, CPU idle %, free memory and disk in GB.
+/// What the last look at a host saw (`<state dir>/hosts.json`): detected tags (probed hourly), reachability, CPU idle %, free memory and disk in GB.
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields = nullable, rename = "HostSeen"))]
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Seen {
     pub tags: Vec<String>,
-    pub home: String,
     pub probed: u64,
     pub seen: u64,
     pub up: bool,
     pub idle: Option<f64>,
     pub mem: Option<f64>,
     pub disk: Option<f64>,
-    /// Memory pressure 0 normal, 1 warn, 2 critical; swap-out pages/2s; the top memory users (remote hosts).
+    /// Memory pressure 0 normal, 1 warn, 2 critical; swap-out pages/2s.
     pub pressure: Option<u8>,
     pub swap: Option<f64>,
-    pub top: Vec<String>,
     /// Memory and disk size in GB (a bar shows the used part).
     pub mem_total: Option<f64>,
     pub disk_total: Option<f64>,
@@ -594,64 +189,47 @@ pub fn cached(ctx: &Ctx) -> BTreeMap<String, Seen> {
     serde_json::from_str(&text).unwrap_or_default()
 }
 
-const PROBE: &str = "uname -s; uname -m; echo \"$HOME\"; xcodebuild -version >/dev/null 2>&1 && echo xcode; \
+const PROBE: &str = "uname -s; uname -m; xcodebuild -version >/dev/null 2>&1 && echo xcode; \
 docker info >/dev/null 2>&1 && echo docker; \
 ls -d \"$HOME\"/.cache/ms-playwright/webkit-* \"$HOME\"/Library/Caches/ms-playwright/webkit-* 2>/dev/null | grep -q . && echo webkit; true";
 
-/// The tags a host detects about itself (`os:macos|os:linux`, `arch:arm64|x86_64`, `xcode`, `docker`, `webkit`) and its `$HOME`.
-pub fn probe(r: &dyn Runner) -> Option<(Vec<String>, String)> {
+/// The tags a host detects about itself (`os:macos|os:linux`, `arch:arm64|x86_64`, `xcode`, `docker`, `webkit`).
+pub fn probe(r: &dyn Runner) -> Option<Vec<String>> {
     let out = ok(r, "sh", &["-c", PROBE]).ok()?;
     let mut l = out.lines().map(str::trim);
     let os = l.next()?.replace("Darwin", "macos").to_lowercase();
     let arch = l.next()?.replace("aarch64", "arm64");
-    let (home, mut tags) = (l.next()?.to_string(), vec![format!("os:{os}"), format!("arch:{arch}")]);
+    let mut tags = vec![format!("os:{os}"), format!("arch:{arch}")];
     tags.extend(l.filter(|t| !t.is_empty()).map(String::from));
-    Some((tags, home))
+    Some(tags)
 }
 
-/// Look at every host: its live agents (None: unreachable), load, memory and disk, its tags when an hour old (or `refresh`); saved for the board, `hosts` and placement.
-pub fn survey(ctx: &Ctx, cfg: &Config, r: &dyn Runner, refresh: bool) -> BTreeMap<String, Option<Vec<Session>>> {
-    let (mut all, mut agents, mut rows) = (cached(ctx), BTreeMap::new(), vec![]);
-    if cfg.hosts.is_empty() {
-        return agents;
-    }
+/// Look at the main host: its live agents (None: its shed did not answer), load, memory and disk, its tags when an hour old (or `refresh`); saved for the board, `hosts` and placement.
+pub fn survey(ctx: &Ctx, cfg: &Config, r: &dyn Runner, refresh: bool) {
+    let mut all = cached(ctx);
+    let Some((name, _)) = cfg.main() else {
+        return;
+    };
     let events = working(&ctx.state).unwrap_or_default();
-    let off = if refresh { idle_off(cfg, &events) } else { disabled(cfg) };
-    let seen = crate::link::look(ctx, cfg, r, refresh).map(|v| v.sessions());
-    let seen = seen.unwrap_or_default();
-    for (name, h) in &cfg.hosts {
-        if h.machine.as_ref().is_some_and(|m| off.contains(m)) {
-            continue;
+    let listed = crate::link::look(ctx, cfg, r, refresh)
+        .ok()
+        .and_then(|v| v.sessions().0.ok());
+    let s = all.entry(name.clone()).or_default();
+    s.up = listed.is_some();
+    if s.up {
+        s.seen = ctx.now;
+        let due = refresh || s.probed + 3600 <= ctx.now;
+        if let Some(tags) = due.then(|| probe(r)).flatten() {
+            (s.tags, s.probed) = (tags, ctx.now);
         }
-        let on = On::new(r, h.machine.as_deref());
-        let s = all.entry(name.clone()).or_default();
-        let listed = seen.0.iter().find(|l| l.0 == h.machine).and_then(|l| l.1.clone().ok());
-        let a = listed.map(|all| all.into_iter().filter(|s| s.running() && s.lane()).collect::<Vec<_>>());
-        s.up = a.is_some();
-        if s.up {
-            s.seen = ctx.now;
-            let due = refresh || s.probed + 3600 <= ctx.now;
-            if let Some((tags, home)) = due.then(|| probe(&on)).flatten() {
-                (s.tags, s.home, s.probed) = (tags, home, ctx.now);
-            }
-            let mut hs = host::sample(ctx, &on);
-            host::pace(&ctx.state, on.machine, &mut hs, ctx.now);
-            (s.idle, s.mem, s.mem_total) = (hs.cpu_idle, hs.free_mem_gb, hs.mem_total_gb);
-            ((s.disk, s.disk_total), s.swap) = (host::df(&on).unzip(), hs.swapout);
-            s.pressure = hs.pressure.as_deref().map(level);
-            s.roots = crate::roots::rows(cfg, &events, &on, name, &s.home);
-            if a.is_some() && h.machine.is_some() {
-                s.top.clone_from(&hs.top_mem);
-                rows.push(row(ctx.now, name, s, (lanes_on(cfg, &events, name).len(), None)));
-            }
-        }
-        agents.insert(name.clone(), a);
+        let mut hs = host::sample(ctx, r);
+        host::pace(&ctx.state, &mut hs, ctx.now);
+        (s.idle, s.mem, s.mem_total) = (hs.cpu_idle, hs.free_mem_gb, hs.mem_total_gb);
+        ((s.disk, s.disk_total), s.swap) = (host::df(r).unzip(), hs.swapout);
+        s.pressure = hs.pressure.as_deref().map(level);
+        s.roots = crate::roots::rows(cfg, &events, r, name);
     }
     std::fs::write(file(ctx), serde_json::to_string(&all).unwrap_or_default()).ok();
-    if let Err(e) = record(ctx, &rows, cfg.hosts.len()) {
-        crate::stderr!("host history: {e:#}");
-    }
-    agents
 }
 
 /// Detected tags plus the hand ones from fleet.toml.
@@ -767,10 +345,10 @@ pub fn slot_before(ctx: &Ctx, cfg: &Config, r: &dyn Runner, ev: &[Event], me: La
     let fit =
         |(n, h): &(&String, &HostCfg)| h.enabled && up(n) && need.iter().all(|t| tags(h, seen.get(*n)).contains(t));
     let mut full = None;
-    for (name, h) in cfg.hosts.iter().filter(fit) {
+    for (name, h) in cfg.main().into_iter().filter(fit) {
         let caps = [h.max_working, h.max_simulators.filter(|_| sims)];
         (caps != [None; 2]).then_some(())?;
-        let agents = crate::session::live_on(&On::new(r, h.machine.as_deref())).unwrap_or_default();
+        let agents = crate::session::live_on(r).unwrap_or_default();
         let held = held_slots(
             cfg,
             &crate::events::working(&ctx.state).unwrap_or_default(),
@@ -815,7 +393,7 @@ pub fn working_full(
     let start = [others.len(), others.iter().filter(|e| sim(cfg, ev, e)).count()];
     let caps = [h.max_working, h.max_simulators.filter(|_| sims)];
     (caps != [None; 2]).then_some(())?;
-    let agents = crate::session::live_on(&On::new(r, h.machine.as_deref())).unwrap_or_default();
+    let agents = crate::session::live_on(r).unwrap_or_default();
     let held = held_slots(
         cfg,
         &crate::events::working(&ctx.state).unwrap_or_default(),
@@ -828,13 +406,11 @@ pub fn working_full(
     Some(format!("waiting for a slot: {u}/{c} {s} on {name}"))
 }
 
-/// Each capped host's `name: working N/cap · simulators N/cap` line, from its live `agents` (`host`-tagged remote).
+/// The main host's `name: working N/cap · simulators N/cap` line when capped, from its live `agents`.
 pub fn slots_line(cfg: &Config, events: &[Event], agents: &[Session]) -> String {
     let mut out = String::new();
-    for (name, h) in &cfg.hosts {
-        let on = |a: &&Session| a.host.as_deref().map_or(h.machine.is_none(), |x| x == name);
-        let mine: Vec<Session> = agents.iter().filter(on).cloned().collect();
-        let held = held_slots(cfg, events, &mine, None);
+    if let Some((name, h)) = cfg.main() {
+        let held = held_slots(cfg, events, agents, None);
         let caps = [h.max_working, h.max_simulators];
         let v: Vec<String> = (SLOTS.into_iter().zip(held).zip(caps))
             .filter_map(|((s, n), c)| Some(format!("{s} {n}/{}", c?)))
@@ -846,43 +422,20 @@ pub fn slots_line(cfg: &Config, events: &[Event], agents: &[Session]) -> String 
     out
 }
 
-/// Some `[hosts]` entry runs on machine `m`.
-pub fn configured(cfg: &Config, m: &str) -> bool {
-    cfg.hosts.values().any(|h| h.machine.as_deref() == Some(m))
-}
-
-/// `host offline: <host>` for spawn `sp`'s lane when the last look (`survey`) could not reach its host; `host offline (not configured): <machine>` when no `[hosts]` entry runs on its machine.
-pub fn offline(ctx: &Ctx, cfg: Option<&Config>, sp: Option<&Event>) -> Option<String> {
-    offline_by(|h| cached(ctx).get(h).is_some_and(|s| !s.up), cfg, sp)
-}
-
-pub(crate) fn offline_by(down: impl FnOnce(&str) -> bool, cfg: Option<&Config>, sp: Option<&Event>) -> Option<String> {
-    let sp = sp?;
-    let m = sp.str("machine")?;
-    if cfg.is_some_and(|c| !configured(c, m)) {
-        return Some(format!("host offline (not configured): {m}"));
-    }
-    let h = sp.str("host")?;
-    down(h).then(|| format!("host offline: {h}"))
-}
-
-/// Spawn `sp`'s lane is on a host that is `off` or failed its last probe: a pass never reaches into it.
+/// Spawn `sp`'s lane is on another host or a pulled root: a pass never reaches into it.
 pub fn held(ctx: &Ctx, cfg: &Config, sp: &Event) -> bool {
-    let off = |h: &str| cfg.hosts.get(h).is_some_and(|c| !c.enabled);
-    offline(ctx, Some(cfg), Some(sp)).is_some()
-        || sp.str("machine").is_some() && sp.str("host").is_some_and(off)
-        || crate::roots::skip(ctx, cfg, sp).is_some()
+    !sp.here() || crate::roots::skip(ctx, cfg, sp).is_some()
 }
 
-/// When the host on `machine` (None: the main one) last had new lanes let back on (`host-on`), else 0.
-pub fn held_since(events: &[Event], machine: Option<&str>) -> u64 {
-    let on = |e: &&Event| e.kind == "host-on" && e.str("machine") == machine;
+/// When the main host last had new lanes let back on (`host-on`), else 0.
+pub fn held_since(events: &[Event]) -> u64 {
+    let on = |e: &&Event| e.kind == "host-on" && e.here();
     events.iter().rfind(on).map_or(0, |e| e.ts)
 }
 
-/// The alert holding new lanes off the host on `machine` at `now`: a lane's usage limit before its reset, or sign-out, since its last `host-on`.
-pub fn login_hold<'a>(events: &'a [Event], machine: Option<&str>, now: u64) -> Option<&'a str> {
-    let mine = |e: &Event| e.str("machine") == machine;
+/// The alert holding new lanes off the main host at `now`: a lane's usage limit before its reset, or sign-out, since its last `host-on`.
+pub fn login_hold(events: &[Event], now: u64) -> Option<&str> {
+    let mine = Event::here;
     let from = events
         .iter()
         .rposition(|e| e.kind == "host-on" && mine(e))
@@ -900,8 +453,8 @@ pub fn on_account(sp: &Event) -> bool {
 
 /// The data of the alert that holds new lanes off spawn `sp`'s host because its lane `what` (keyed once per hold).
 pub fn hold_alert(events: &[Event], sp: &Event, what: &str) -> Value {
-    let (host, m, lane) = (sp.str("host").unwrap_or("main"), sp.str("machine"), sp.str("agent"));
-    let key = format!("{host}:{}", held_since(events, m));
+    let (host, lane) = (sp.str("host").unwrap_or("main"), sp.str("agent"));
+    let key = format!("{host}:{}", held_since(events));
     let login = crate::providers::get(sp.str("harness").unwrap_or_default()).login();
     let fix = format!("run `{}` there", login.unwrap_or("its CLI login"));
     let why = format!(
@@ -909,7 +462,7 @@ pub fn hold_alert(events: &[Event], sp: &Event, what: &str) -> Value {
         sp.str("role").unwrap_or_default(),
         lane.unwrap_or_default()
     );
-    json!({"key": key, "agent": lane, "host": host, "machine": m, "reason": why})
+    json!({"key": key, "agent": lane, "host": host, "reason": why})
 }
 
 pub(crate) fn limit_alert(
@@ -960,24 +513,22 @@ pub(crate) fn hold_limit(
 }
 
 /// Admission on one host, in order `LOGIN_NEEDED`, `DISK_LOW`, `MEM_LOW`, `HOST_BUSY`: its sample and the first refusal.
-pub fn gate(ctx: &Ctx, cfg: &Config, on: &On) -> (Host, Option<(&'static str, String)>) {
+pub fn gate(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> (Host, Option<(&'static str, String)>) {
     let holds = crate::events::since(&ctx.state, &["host-on", "usage-limit", "signed-out"], 0);
-    if let Some(why) = login_hold(&holds.unwrap_or_default(), on.machine, ctx.now) {
+    if let Some(why) = login_hold(&holds.unwrap_or_default(), ctx.now) {
         return (Host::default(), Some(("LOGIN_NEEDED", why.to_string())));
     }
-    if let Some(why) = disk_low(ctx, cfg, on) {
+    if let Some(why) = disk_low(ctx, cfg, r) {
         return (Host::default(), Some(("DISK_LOW", why)));
     }
-    load_gate(ctx, cfg, on)
+    load_gate(ctx, cfg, r)
 }
 
-pub(crate) fn load_gate(ctx: &Ctx, cfg: &Config, on: &On) -> (Host, Option<(&'static str, String)>) {
-    let mut hs = host::sample(ctx, on);
-    host::pace(&ctx.state, on.machine, &mut hs, ctx.now);
-    if on.machine.is_none() {
-        host::window(&ctx.state, &mut hs);
-    }
-    let lim = cfg.limits_on(on.machine);
+pub(crate) fn load_gate(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> (Host, Option<(&'static str, String)>) {
+    let mut hs = host::sample(ctx, r);
+    host::pace(&ctx.state, &mut hs, ctx.now);
+    host::window(&ctx.state, &mut hs);
+    let lim = cfg.limits_on();
     let mem = lim.min_free_mem_gb;
     if let Some(gb) = hs.free_mem_gb.filter(|g| *g < mem) {
         let why = format!("only {gb:.1} GB of memory free (floor {mem} GB); a lane needs about 0.5–1.5 GB");
@@ -985,10 +536,10 @@ pub(crate) fn load_gate(ctx: &Ctx, cfg: &Config, on: &On) -> (Host, Option<(&'st
     }
     let load = hs.cpu_idle.is_some_and(|x| x < lim.min_cpu_idle);
     let hog = || {
-        let agents = lane_dirs(&working(&ctx.state).unwrap_or_default(), on.machine)
+        let agents = lane_dirs(&working(&ctx.state).unwrap_or_default())
             .into_values()
             .collect();
-        let (lane, share, top) = host::lane_cpu(on, &agents).into_iter().next()?;
+        let (lane, share, top) = host::lane_cpu(r, &agents).into_iter().next()?;
         Some(format!("; {lane} holds {share:.0}% ({top})"))
     };
     let busy = host::admit(&hs, &lim).err();
@@ -996,16 +547,14 @@ pub(crate) fn load_gate(ctx: &Ctx, cfg: &Config, on: &On) -> (Host, Option<(&'st
     (hs, busy)
 }
 
-/// Each open issue's lanes on `machine`: worktree, build and scratch folder → agent.
-pub fn lane_dirs(events: &[Event], machine: Option<&str>) -> BTreeMap<PathBuf, String> {
+/// Each open issue's lanes on the main host: worktree, build and scratch folder → agent.
+pub fn lane_dirs(events: &[Event]) -> BTreeMap<PathBuf, String> {
     let (st, mut dirs) = (fold(events), BTreeMap::new());
     let open = |e: &&Event| {
         e.issue
             .is_none_or(|n| st.get(&(e.fleet.clone(), n)).is_none_or(|s| !s.done()))
     };
-    let spawns = events
-        .iter()
-        .filter(|e| e.kind == "spawn" && e.str("machine") == machine);
+    let spawns = events.iter().filter(|e| e.kind == "spawn" && e.here());
     for sp in spawns.filter(open) {
         let (Some(agent), Some(wt)) = (sp.str("agent"), sp.str("worktree").map(PathBuf::from)) else {
             continue;
@@ -1032,27 +581,19 @@ pub fn build_dirs(sp: &Event) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The host under `min_free_gb`: its free GB and what `clean --yes` would free there, else `reclaim --apply`; a remote one's finished lanes swept first.
-pub fn disk_low(ctx: &Ctx, cfg: &Config, on: &On) -> Option<String> {
+/// The host under `min_free_gb`: its free GB and what `clean --yes` would free there, else `reclaim --apply`.
+pub fn disk_low(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Option<String> {
     let min = cfg.limits.min_free_gb;
-    let low = || host::free_gb(on).filter(|g| *g < min);
+    let low = || host::free_gb(r).filter(|g| *g < min);
     let mut gb = low()?;
     let events = working(&ctx.state).unwrap_or_default();
-    let live = crate::check::live_lanes(ctx, cfg, on).ok();
-    let trim = |l| crate::check::trim_on(ctx, on, cfg, 0.0, l, &mut std::io::sink()).unwrap_or(0);
+    let live = crate::check::live_lanes(ctx, cfg, r).ok();
+    let trim = |l| crate::check::trim_builds(ctx, cfg, 0.0, l, &mut std::io::sink(), false).unwrap_or(0);
     if live.as_ref().is_some_and(|l| trim(l) > 0) {
         gb = low()?;
     }
-    let name = on
-        .machine
-        .and_then(|m| cfg.hosts.iter().find(|h| h.1.machine.as_deref() == Some(m)));
-    let swept =
-        |(n, _): (&String, _)| crate::check::sweep(ctx, cfg, on, n, &mut std::io::sink(), crate::check::Sweep::Tick);
-    if name.map(swept).is_some_and(|b| b.is_ok_and(|b| b > 0)) {
-        gb = low()?;
-    }
     let st = fold(&events);
-    let lane = |e: &&Event| matches!(e.kind.as_str(), "spawn" | "spawn-started") && e.str("machine") == on.machine;
+    let lane = |e: &&Event| matches!(e.kind.as_str(), "spawn" | "spawn-started") && e.here();
     let done = |e: &&Event| {
         e.issue
             .and_then(|n| st.get(&(e.fleet.clone(), n)))
@@ -1066,8 +607,7 @@ pub fn disk_low(ctx: &Ctx, cfg: &Config, on: &On) -> Option<String> {
         .collect();
     wts.sort_unstable();
     wts.dedup();
-    let there = on.existing(&wts);
-    wts.retain(|w| there.contains(w));
+    wts.retain(|w| Path::new(w).exists());
     let names: Vec<&str> = wts.iter().filter_map(|w| w.rsplit('/').next()).collect();
     Some(format!("{gb:.1} GB free < {min}; {}", cleanable(&names)))
 }
@@ -1080,7 +620,7 @@ fn cleanable(names: &[&str]) -> String {
     }
 }
 
-/// A `DISK_LOW` reason as it reads now: its `drover clean --yes` list cut to the worktrees still there (another host's kept as logged).
+/// A `DISK_LOW` reason as it reads now: its `drover clean --yes` list cut to the worktrees still there.
 pub fn disk_low_now(events: &[Event], why: &str) -> String {
     let Some((head, list)) = why
         .split_once(CLEAN)
@@ -1092,19 +632,17 @@ pub fn disk_low_now(events: &[Event], why: &str) -> String {
     let there = |name: &&str| {
         (lanes.iter())
             .filter(|e| e.str("worktree").and_then(|w| w.rsplit('/').next()) == Some(*name))
-            .any(|e| e.str("machine").is_some() || e.str("worktree").is_some_and(|w| Path::new(w).exists()))
+            .any(|e| e.str("worktree").is_some_and(|w| Path::new(w).exists()))
     };
     let names: Vec<&str> = list.split(", ").filter(there).collect();
     format!("{head}{}", cleanable(&names))
 }
 
-/// Where a lane goes: its host's name and machine, the worktree root and repo checkout there, the remote `$HOME`, and the host's admission refusal (spawn refuses it, or `--force`s a `HOST_BUSY`).
+/// Where a lane goes: the main host's name, the worktree root and repo checkout, and the host's admission refusal (spawn refuses it, or `--force`s a `HOST_BUSY`).
 pub struct Placed {
     pub name: String,
-    pub machine: Option<String>,
     pub root: PathBuf,
     pub local: PathBuf,
-    pub home: Option<String>,
     pub refusal: Option<(&'static str, String)>,
     pub why: Option<String>,
 }
@@ -1117,50 +655,20 @@ pub type Skip<'a> = &'a dyn Fn(&str) -> Option<(&'static str, String)>;
 /// A lane by fleet, issue and role.
 pub type Lane<'a> = (&'a str, u64, &'a str);
 
-fn at(ctx: &Ctx, cfg: &Config, f: &Fleet, r: &dyn Runner, (name, machine): (&str, Option<&str>), pre: Pre) -> Placed {
-    let on = On::new(r, machine);
-    let mut seen = cached(ctx).remove(name).unwrap_or_default();
-    if machine.is_some() && seen.home.is_empty() {
-        seen.home = probe(&on).map(|p| p.1).unwrap_or_default();
-    }
-    let home = machine.and(Some(seen.home.clone()).filter(|h| !h.is_empty()));
-    let ex = |p: &str| under(p, home.as_deref());
-    let def = if home.is_some() {
-        ex(crate::roots::DEFAULT)
-    } else {
-        ctx.worktrees.clone()
-    };
-    let roots = crate::roots::listed(cfg, name, home.as_deref(), &def);
+fn at(ctx: &Ctx, cfg: &Config, f: &Fleet, r: &dyn Runner, name: &str, pre: Pre) -> Placed {
+    let roots = crate::roots::listed(cfg, name, &ctx.worktrees);
     let root = match &roots[..] {
         [one] => one.clone(),
-        _ => crate::roots::pick(cfg, pre.0, &on, name, &roots, pre.1),
+        _ => crate::roots::pick(cfg, pre.0, r, name, &roots, pre.1),
     };
-    let refusal = match crate::session::live_on(&on) {
-        Err(_) => Some(("HOST_OFFLINE", "unreachable".to_string())),
-        Ok(_) => gate(ctx, cfg, &on).1,
-    };
+    let refusal = gate(ctx, cfg, r).1;
     Placed {
         name: name.into(),
-        machine: machine.map(String::from),
         root,
-        local: ex(&f.local),
+        local: expand(&f.local),
         refusal: refusal.map(|(c, w)| (c, format!("{name}: {w}"))),
         why: None,
-        home,
     }
-}
-
-/// `p` with a leading `~/` under the host's `home` (none: this one's).
-pub fn under(p: &str, home: Option<&str>) -> PathBuf {
-    match (p.strip_prefix("~/"), home) {
-        (Some(rest), Some(h)) => Path::new(h).join(rest),
-        _ => expand(p),
-    }
-}
-
-pub(crate) fn real_exe(ctx: &Ctx, home: &str) -> String {
-    let exe = std::fs::canonicalize(&ctx.exe).map_or(ctx.exe.clone(), |p| p.to_string_lossy().into());
-    rehome(vec![exe], Some(home)).remove(0)
 }
 
 /// The main host a new lane runs on (None without `[hosts]`), refused `NO_HOST` while it is off or its tags miss the needs, or with `skip`'s refusal.
@@ -1190,7 +698,7 @@ pub fn place(
     }
     needs.extend(repro.os);
     let seen = cached(ctx);
-    let main = cfg.hosts.iter().find(|h| h.1.machine.is_none());
+    let main = cfg.main();
     let name = main.map_or("local", |h| h.0.as_str());
     let fit = |n: &str, h: &HostCfg| needs.iter().all(|t| tags(h, seen.get(n)).contains(t));
     if main.is_some_and(|(n, h)| !h.enabled || !fit(n, h)) {
@@ -1199,7 +707,7 @@ pub fn place(
     if let Some((code, why)) = skip(name) {
         return refused(code, why);
     }
-    let mut p = at(ctx, cfg, f, r, (name, None), pre);
+    let mut p = at(ctx, cfg, f, r, name, pre);
     p.why = webkit;
     Ok(Some(p))
 }
@@ -1212,19 +720,9 @@ fn no_host(needs: &[String]) -> String {
     }
 }
 
-/// `a` with this host's `$HOME` moved to the lane host's `home` (a remote lane's profile, prompt and env paths).
-pub fn rehome(a: Vec<String>, home: Option<&str>) -> Vec<String> {
-    let mine = crate::config::home().to_string_lossy().into_owned();
-    match home.filter(|_| mine.len() > 1) {
-        Some(h) => a.into_iter().map(|w| w.replace(&mine, h)).collect(),
-        None => a,
-    }
-}
-
-/// The agents of the open lanes on host `name` (a spawn without `host` ran on the machine-less one, or the only one).
-pub fn lanes_on(cfg: &Config, events: &[Event], name: &str) -> Vec<String> {
-    let here = cfg.hosts.get(name).is_none_or(|h| h.machine.is_none());
-    let on = |l: &&str| last_spawn(events, l).is_some_and(|e| e.str("host").map_or(here, |h| h == name));
+/// The agents of the open lanes on host `name` (a spawn without `host` ran on the main one).
+pub fn lanes_on(events: &[Event], name: &str) -> Vec<String> {
+    let on = |l: &&str| last_spawn(events, l).is_some_and(|e| e.str("host").is_none_or(|h| h == name));
     crate::events::with_states(events, |st| {
         let open = st.values().filter(|s| !s.done()).filter_map(|s| s.active_lane());
         open.map(|l| l.1).filter(on).map(String::from).collect()
@@ -1233,10 +731,12 @@ pub fn lanes_on(cfg: &Config, events: &[Event], name: &str) -> Vec<String> {
 
 /// The order that keeps new lanes off host `name` while its lanes finish: the owner's off switch or a sign-in hold.
 pub fn drain(cfg: &Config, events: &[Event], name: &str, now: u64) -> Option<String> {
-    let h = cfg.hosts.get(name);
-    let m = h.and_then(|h| h.machine.as_deref());
-    let off = h.is_some_and(|h| !h.enabled).then(|| format!("turned off: {name}"));
-    let hold = || login_hold(events, m, now).map(String::from);
+    let off = cfg
+        .hosts
+        .get(name)
+        .is_some_and(|h| !h.enabled)
+        .then(|| format!("turned off: {name}"));
+    let hold = || login_hold(events, now).map(String::from);
     off.or_else(hold)
 }
 
@@ -1257,37 +757,25 @@ pub fn shown(l: &crate::config::Limits, enabled: bool, s: &Seen, lanes: usize, n
     }
 }
 
-/// `drover hosts [refresh]`: a fresh look at each host; `refresh` probes the tags again.
+/// `drover hosts [refresh]`: a fresh look at the main host; `refresh` probes the tags again.
 pub fn list(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, refresh: bool) -> Result<()> {
     if cfg.hosts.is_empty() {
         return Ok(writeln!(out, "no [hosts] in fleet.toml: every lane runs on this host")?);
     }
-    if refresh || cfg.hosts.keys().any(|h| !cached(ctx).contains_key(h)) {
+    if refresh || cfg.main().is_some_and(|h| !cached(ctx).contains_key(h.0)) {
         survey(ctx, cfg, r, refresh);
     }
     let (seen, events) = (cached(ctx), working(&ctx.state)?);
-    let view = crate::link::view::View::load(ctx, cfg).ok();
     let n = |x: Option<f64>, p: usize| x.map_or("?".into(), |x| format!("{x:.p$}"));
-    for (name, h) in &cfg.hosts {
+    if let Some((name, h)) = cfg.main() {
         let s = seen.get(name).cloned().unwrap_or_default();
-        let lanes = lanes_on(cfg, &events, name);
-        let there = h.machine.as_deref().filter(|_| view.is_some());
-        let failing = there.and_then(|m| view.as_ref()?.failing(Some(m)));
-        let mut words = shown(&cfg.limits, h.enabled, &s, lanes.len(), ctx.now).1;
-        words.extend(failing.map(|w| format!(" · report: {}", w.lines().next().unwrap_or_default())));
-        let probed = h.machine.as_deref().filter(|_| refresh && !s.up);
-        words.extend(probed.map(|m| format!(" · {}", probe::why_down(ctx, r, m))));
+        let lanes = lanes_on(&events, name);
+        let words = shown(&cfg.limits, h.enabled, &s, lanes.len(), ctx.now).1;
         let t = tags(h, Some(&s)).join(",");
-        let built = there.and_then(|m| crate::release::sha_of(view.as_ref()?.build(Some(m))?));
         let (l, m, d, k, ls) = (n(s.idle, 0), n(s.mem, 1), n(s.disk, 0), lanes.len(), lanes.join(" "));
-        let v = match built.as_deref().unwrap_or_default() {
-            "" => String::new(),
-            x if x == env!("DROVER_SHA") => format!(" · drover {x} ✓"),
-            x => format!(" · drover {x} ≠ {}", env!("DROVER_SHA")),
-        };
         writeln!(
             out,
-            "{name} · {words} · tags {t}{v} · cpu idle {l}% · mem {m} GB · disk {d} GB free · {k} lane(s) {ls} · seen {} ago",
+            "{name} · {words} · tags {t} · cpu idle {l}% · mem {m} GB · disk {d} GB free · {k} lane(s) {ls} · seen {} ago",
             age(ctx.now.saturating_sub(s.seen))
         )?;
     }
@@ -1299,20 +787,16 @@ pub fn toggle(ctx: &Ctx, out: &mut dyn Write, name: &str, on: bool, by: &str) ->
     let text = std::fs::read_to_string(&ctx.config)?;
     let cfg = Config::parse(&text)?;
     let events = working(&ctx.state)?;
-    let machine = match cfg.hosts.get(name) {
-        None if on && name == "main" && login_hold(&events, None, ctx.now).is_some() => None,
+    match cfg.hosts.get(name) {
+        None if on && name == "main" && login_hold(&events, ctx.now).is_some() => {}
         None => bail!("no [hosts.{name}] in fleet.toml"),
-        Some(h) => {
+        Some(_) => {
             let new = set_in(&text, &format!("[hosts.{name}]"), "enabled", &on.to_string())?;
             write_atomic(&ctx.config, &new)?;
-            h.machine.as_deref()
         }
-    };
+    }
     let word = if on { "on" } else { "off" };
-    let (kind, d) = (
-        format!("host-{word}"),
-        json!({"host": name, "machine": machine, "by": by}),
-    );
+    let (kind, d) = (format!("host-{word}"), json!({"host": name, "by": by}));
     emit(&ctx.state, &cfg, Event::new(ctx.now, "drover", None, &kind, d))?;
     Ok(writeln!(out, "{name}: {word} for new lanes")?)
 }
@@ -1326,18 +810,16 @@ pub fn level(p: &str) -> u8 {
     }
 }
 
-/// The Host tab's cards in order: the main host (no `machine`; `hostname -s` without `[hosts]`), then A→Z.
+/// The Host tab's one card: the main host (`hostname -s` without `[hosts]`).
 pub fn cards<'a>(cfg: &'a Config, r: &dyn Runner) -> Vec<(String, Option<&'a HostCfg>)> {
-    if cfg.hosts.is_empty() {
-        let name = ok(r, "hostname", &["-s"]).map(|s| s.trim().to_string()).ok();
-        return vec![(
-            name.filter(|n| !n.is_empty()).unwrap_or_else(|| "this host".into()),
-            None,
-        )];
+    if let Some((n, h)) = cfg.main() {
+        return vec![(n.clone(), Some(h))];
     }
-    let mut v: Vec<_> = cfg.hosts.iter().map(|(n, h)| (n.clone(), Some(h))).collect();
-    v.sort_by_key(|(_, h)| h.is_some_and(|h| h.machine.is_some()));
-    v
+    let name = ok(r, "hostname", &["-s"]).map(|s| s.trim().to_string()).ok();
+    vec![(
+        name.filter(|n| !n.is_empty()).unwrap_or_else(|| "this host".into()),
+        None,
+    )]
 }
 
 /// One row a minute per host in `<state dir>/host-history.jsonl`, written by the fast step; 24 h kept.
@@ -1436,10 +918,10 @@ fn row(ts: u64, host: &str, s: &Seen, (lanes, procs): (usize, Option<[u64; 5]>))
     }
 }
 
-/// The fast step: this host's history row, a minute apart (remote hosts' rows come from `survey`); `procs`.
+/// The fast step: this host's history row, a minute apart; `procs`.
 pub fn sample(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event]) -> Result<()> {
     let mut hs = host::sample_kept(ctx, r);
-    host::pace(&ctx.state, None, &mut hs, ctx.now);
+    host::pace(&ctx.state, &mut hs, ctx.now);
     let s = Seen {
         idle: hs.cpu_idle,
         mem: hs.free_mem_gb,
@@ -1449,18 +931,18 @@ pub fn sample(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event]) -> Resu
         ..Seen::default()
     };
     let cards = cards(cfg, r);
-    let main = cards.iter().find(|c| c.1.is_none_or(|h| h.machine.is_none()));
+    let main = cards.first();
     let watch = std::fs::read_to_string(ctx.state.with_file_name("host-watch.at")).unwrap_or_default();
     let procs = (watch.trim().parse::<u64>().is_ok_and(|t| t + 120 >= ctx.now)).then(|| host::groups(r));
     let rows: Vec<Row> = main
         .map(|(n, _)| Row {
             own_cpu: (!hs.own_procs.is_empty()).then(|| hs.own_procs.values().sum::<f64>().round()),
             own_procs: (hs.own_procs.iter()).map(|(k, v)| (k.clone(), v.round())).collect(),
-            ..row(ctx.now, n, &s, (lanes_on(cfg, events, n).len(), procs))
+            ..row(ctx.now, n, &s, (lanes_on(events, n).len(), procs))
         })
         .into_iter()
         .collect();
-    record(ctx, &rows, cards.len())
+    record(ctx, &rows, 1)
 }
 
 /// Host `h`'s key `k` over the `secs` up to `now` in `n` buckets, each its worst row (the max; for free space the min) and that row's time, so a peak is never averaged away; None where no row fell.

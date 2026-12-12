@@ -1,4 +1,3 @@
-use crate::config::Config;
 use crate::events::{Event, States};
 use crate::Ctx;
 use anyhow::Result;
@@ -7,7 +6,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 
 pub(super) fn unconfigured<'e>(
-    (ctx, cfg, states): (&Ctx, &Config, &States),
+    (ctx, states): (&Ctx, &States),
     out: &mut dyn Write,
     (events, lane, yes): (&[Event], Option<&str>, bool),
     spawns: impl Iterator<Item = &'e Event>,
@@ -15,9 +14,7 @@ pub(super) fn unconfigured<'e>(
     let mut unset: BTreeMap<&str, BTreeMap<&str, &Event>> = BTreeMap::new();
     let mut kept = vec![];
     for e in spawns {
-        let gone = e
-            .str("machine")
-            .filter(|m| lane.is_none() && !crate::hosts::configured(cfg, m));
+        let gone = e.str("machine").filter(|_| lane.is_none());
         match (gone, e.str("worktree")) {
             (Some(m), Some(wt)) => {
                 unset

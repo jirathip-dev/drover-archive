@@ -27,7 +27,7 @@ pub fn dry_run_prints_each_call(c: &drover::Ctx, b: &FakeShed) {
     assert_eq!(calls[0]["params"]["labels"]["issue"], "12");
     assert_eq!(
         calls[1],
-        json!({"call": "send", "machine": null, "params": {"name": "sendmeter-impl-12", "text": "<the brief>"}})
+        json!({"call": "send", "params": {"name": "sendmeter-impl-12", "text": "<the brief>"}})
     );
     assert_eq!(b.methods(), ["agents"], "a dry run only reads");
 }

@@ -1,4 +1,0 @@
-code = "HOST_OFFLINE"
-release = "host"
-limit = "holder"
-say = "the host has no room for it: {why}"

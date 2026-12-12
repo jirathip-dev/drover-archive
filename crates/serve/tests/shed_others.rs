@@ -9,7 +9,7 @@ const T: u64 = 1_000_000;
 const IPHONE: &str = "Mozilla/5.0 (iPhone) Safari/604.1";
 
 fn board(name: &str, host_a: &FakeShed) -> drover::Ctx {
-    let hosts = "[hosts.host_a]\n\n[hosts.air]\nmachine = \"air\"\n";
+    let hosts = "[hosts.host_a]\n";
     let c = ctx(&tmpdir(name), &host_a.config(&format!("{CONFIG}\n{hosts}")));
     let spawn = json!({"role": "impl", "agent": "sendmeter-impl-12", "harness": "claude"});
     append(&c.state, &Event::new(T - 500, "sendmeter", Some(12), "spawn", spawn)).unwrap();
@@ -48,22 +48,12 @@ fn get(s: &Server, path: &str, cookie: &str, now: u64) -> (String, Value) {
 }
 
 #[test]
-fn api_v1_shed_lists_each_hosts_other_sessions_not_the_lanes() {
-    let (host_a, air) = (FakeShed::new(), FakeShed::new());
+fn api_v1_shed_lists_the_hosts_other_sessions_not_the_lanes() {
+    let host_a = FakeShed::new();
     let c = board("shed-others", &host_a);
     chat(&host_a, "cooee-chat-1");
-    air.add("notes", json!({}));
-    air.set("notes", |t| t["reported"] = json!({"state": "working"}));
-    air.set(
-        "notes",
-        |t| t["events"] = json!([{"seq": 1, "event": "reply", "text": "built ok\n", "stop_reason": "end_turn"}]),
-    );
     let f = Fake::default();
-    let over = OverSsh {
-        f: &f,
-        hosts: vec![("air", &air)],
-    };
-    let r = drover::shed::With(&over, host_a.shed());
+    let r = host_a.on(&f);
     let s = Server::new(&c, &r, Some(ADDR.into()));
     let cookie = pair(&s, &c, IPHONE, T);
     let (status, rows) = get(&s, "/api/v1/shed", &cookie, T);
@@ -72,59 +62,17 @@ fn api_v1_shed_lists_each_hosts_other_sessions_not_the_lanes() {
         rows,
         json!([
             {"name": "cooee-chat-1", "host": "host_a", "runtime": "shed-acp", "labels": {"app": "cooee", "thread": "c9"},
-                "state": "idle", "last": "The deploy finished.", "age": "0s"},
-            {"name": "notes", "host": "air", "runtime": "shed-acp", "labels": {}, "state": "working", "last": "built ok",
-                "age": "0s"}
+                "state": "idle", "last": "The deploy finished.", "age": "0s"}
         ])
     );
-    assert!(f.called("ssh") && f.calls.borrow().iter().any(|l| l.contains("air -- 'shed' 'connect'")));
     let lists = |sh: &FakeShed| sh.methods().iter().filter(|m| *m == "ls").count();
-    let (m, a) = (lists(&host_a), lists(&air));
+    let m = lists(&host_a);
     let (_, again) = get(&s, "/api/v1/shed", &cookie, T + 5);
-    assert_eq!(
-        (lists(&host_a), lists(&air)),
-        (m, a),
-        "a refresh within 10 s lists no shed again"
-    );
+    assert_eq!(lists(&host_a), m, "a refresh within 10 s lists no shed again");
     assert_eq!(again[0]["age"], "5s");
-    air.set("notes", |t| t["reported"] = json!({"state": "blocked"}));
     let (_, later) = get(&s, "/api/v1/shed", &cookie, T + 130);
-    assert_eq!(
-        (lists(&host_a), lists(&air)),
-        (m + 1, a + 1),
-        "one list per host per refresh"
-    );
-    assert_eq!(
-        (&later[0]["age"], &later[1]["state"], &later[1]["age"]),
-        (&json!("2m"), &json!("blocked"), &json!("0s"))
-    );
-}
-
-#[test]
-fn a_host_whose_shed_fails_is_one_error_entry_and_stays_up() {
-    let host_a = FakeShed::new();
-    let c = board("shed-fails", &host_a);
-    chat(&host_a, "cooee-chat-2");
-    let f = Fake::default().once_err("ssh", 255, "ssh: connect to host air port 22: Operation timed out");
-    let over = OverSsh { f: &f, hosts: vec![] };
-    let r = drover::shed::With(&over, host_a.shed());
-    let s = Server::new(&c, &r, Some(ADDR.into()));
-    let cookie = pair(&s, &c, IPHONE, T);
-    let (status, rows) = get(&s, "/api/v1/shed", &cookie, T);
-    assert_eq!(status, "HTTP/1.1 200 OK");
-    let rows = rows.as_array().unwrap();
-    assert_eq!(rows.len(), 2, "{rows:?}");
-    assert_eq!(rows[0]["name"], "cooee-chat-2");
-    assert_eq!(
-        rows[1],
-        json!({"host": "air", "error": "shed connect failed (255): ssh: connect to host air port 22: Operation timed out"})
-    );
-    assert!(
-        drover::hosts::cached(&c).get("air").is_none_or(|h| h.up),
-        "air is never marked offline"
-    );
-    let (_, lanes) = get(&s, "/api/v1/lanes", &cookie, T);
-    assert_eq!(lanes["shed"][1]["error"], rows[1]["error"]);
+    assert_eq!(lists(&host_a), m + 1, "one list per refresh");
+    assert_eq!(later[0]["age"], "2m");
 }
 
 #[test]

@@ -10,7 +10,6 @@ use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
 const NOW: u64 = 1_000_000;
-const COST_MS: u64 = 700;
 const PREMERGE_MS: u64 = 600_000;
 const SPAWN_MS: u64 = 180_000;
 const GUARD: Duration = Duration::from_secs(60);
@@ -51,9 +50,8 @@ struct Held {
 }
 
 struct Boats {
-    o: OverSsh<'static>,
+    o: &'static Fake,
     local: &'static FakeShed,
-    remote: Mutex<Vec<String>>,
     detached: Mutex<Vec<Vec<String>>>,
     held: Mutex<Held>,
     moved: Condvar,
@@ -96,10 +94,6 @@ impl Boats {
     fn call(&self, prog: &str, args: &[String]) {
         let line = format!("{prog} {}", args.join(" "));
         self.hold(&line);
-        if let Some(end) = args.iter().position(|a| a == "--").filter(|_| prog == "ssh") {
-            charge(COST_MS, &line);
-            self.remote.lock().unwrap().push(args[end - 1].clone());
-        }
     }
 }
 
@@ -134,13 +128,10 @@ fn pr(n: u64, ci: &str) -> String {
     .to_string()
 }
 
-fn spawned(c: &drover::Ctx, n: u64, role: &str, wt: &str, host: Option<&str>) {
+fn spawned(c: &drover::Ctx, n: u64, role: &str, wt: &str) {
     let agent = format!("sendmeter-{role}-{n}");
-    let mut d = json!({"role": role, "agent": agent, "harness": "claude", "pane": agent, "runtime": "shed",
+    let d = json!({"role": role, "agent": agent, "harness": "claude", "pane": agent, "runtime": "shed",
                        "worktree": wt, "branch": format!("issue-{n}")});
-    if let Some(h) = host {
-        (d["host"], d["machine"]) = (json!(h), json!(h));
-    }
     append(&c.state, &Event::new(NOW - 900, "sendmeter", Some(n), "spawn", d)).unwrap();
 }
 
@@ -156,16 +147,9 @@ fn fixture() -> (drover::Ctx, Boats, PathBuf) {
             "integration = \"staging\"\nmax_in_flight = 0\npremerge = [\"slow-premerge\"]",
         );
     let sh = Box::leak(Box::new(FakeShed::new()));
-    let b1 = Box::leak(Box::new(FakeShed::new()));
-    let c = ctx(
-        &d,
-        &sh.config(&format!(
-            "{base}\n[hosts.host_a]\n\n[hosts.b1]\nmachine = \"b1\"\nstart_max = 0\n"
-        )),
-    );
+    let c = ctx(&d, &sh.config(&format!("{base}\n[hosts.host_a]\n")));
     std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
-    let seen = json!({"host_a": {"home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
-                      "b1": {"home": "/home/me", "probed": NOW, "seen": NOW, "up": true}});
+    let seen = json!({"host_a": {"home": "/Users/me", "probed": NOW, "seen": NOW, "up": true}});
     std::fs::write(c.state.parent().unwrap().join("hosts.json"), seen.to_string()).unwrap();
     assert_eq!(run_only(&c, &Fake::default(), &["queue", "sendmeter", "add", "2"]).0, 0);
     let stack = c.state.with_file_name("premerge-sendmeter");
@@ -181,7 +165,7 @@ fn fixture() -> (drover::Ctx, Boats, PathBuf) {
     for (n, ci) in [(1, "green"), (3, "pending"), (4, "green")] {
         let wt = c.worktrees.join(format!("sendmeter/issue-{n}"));
         std::fs::create_dir_all(&wt).unwrap();
-        spawned(&c, n, "impl", &wt.to_string_lossy(), None);
+        spawned(&c, n, "impl", &wt.to_string_lossy());
         sh.lane(&format!("sendmeter-impl-{n}"), "idle", &wt.to_string_lossy());
         f = f
             .reply(&format!("gh pr view issue-{n}"), &pr(n, ci))
@@ -197,23 +181,13 @@ fn fixture() -> (drover::Ctx, Boats, PathBuf) {
     }
     let rev = c.worktrees.join("sendmeter/rev-3-r1");
     std::fs::create_dir_all(&rev).unwrap();
-    spawned(&c, 3, "rev", &rev.to_string_lossy(), None);
+    spawned(&c, 3, "rev", &rev.to_string_lossy());
     sh.lane("sendmeter-rev-3", "idle", &rev.to_string_lossy());
     f = f.reply(&format!("git -C {} log", rev.display()), &format!("{} 20", head(3)));
-    for n in 11..=14 {
-        let wt = format!("/home/me/.herdr/worktrees/sendmeter/issue-{n}");
-        spawned(&c, n, "impl", &wt, Some("b1"));
-        b1.lane(&format!("sendmeter-impl-{n}"), "working", &wt);
-    }
-    let f = f.reply("git -C", "").reply("ssh", "");
-    let o = OverSsh {
-        f: Box::leak(Box::new(f)),
-        hosts: vec![("b1", &*b1)],
-    };
+    let f = f.reply("git -C", "");
     let r = Boats {
-        o,
+        o: Box::leak(Box::new(f)),
         local: sh,
-        remote: Mutex::default(),
         detached: Mutex::default(),
         held: Mutex::default(),
         moved: Condvar::new(),
@@ -257,7 +231,6 @@ fn with_a_long_premerge_and_spawn_in_flight_every_pass_ends_under_5s_and_a_verdi
             passes.push(SPENT.get() - t);
         };
         look(&c, &r);
-        r.remote.lock().unwrap().clear();
         START.set(0);
         pass();
         start = START.get();
@@ -281,12 +254,11 @@ fn with_a_long_premerge_and_spawn_in_flight_every_pass_ends_under_5s_and_a_verdi
         r.release();
         let max = passes.iter().max().copied().unwrap_or_default();
         eprintln!(
-            "#1321 perf (test clock: a 10 min premerge and a 3 min start in flight, 700 ms per remote call): longest pass {:.1} s over {} passes, verdict recorded {:.1} s after it was written, the first pass's start {:.1} s, remote calls {:?}",
+            "#1321 perf (test clock: a 10 min premerge and a 3 min start in flight): longest pass {:.1} s over {} passes, verdict recorded {:.1} s after it was written, the first pass's start {:.1} s",
             ms_secs(max),
             passes.len(),
             waited.map_or(f64::NAN, ms_secs),
-            ms_secs(start),
-            r.remote.lock().unwrap()
+            ms_secs(start)
         );
         assert_eq!(in_flight, (1, 1), "a merge and a start in flight");
         assert_eq!(still, (1, 1, false), "both still in flight when the verdict landed");

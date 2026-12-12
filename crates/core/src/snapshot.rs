@@ -29,11 +29,6 @@ pub fn key_in(prog: &str, args: &[String], input: &str) -> String {
     format!("{}\n{input}", key(prog, args))
 }
 
-/// A read through another host (ssh).
-pub fn remote(prog: &str) -> bool {
-    prog == "ssh"
-}
-
 /// The `board` row of the database's snapshots.
 pub fn load(ctx: &Ctx) -> Option<Snapshot> {
     crate::db::get(&ctx.state, "board").map(|s| s.1)
@@ -48,12 +43,11 @@ pub fn out(v: Option<String>) -> Out {
     }
 }
 
-/// What a read the snapshot lacks does: `Collect` (the step's: runs and is kept), `Live` (runs), `Local` (a remote one fails, the rest runs).
+/// What a read the snapshot lacks does: `Collect` (the step's: runs and is kept) or `Live` (runs).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Miss {
     Collect,
     Live,
-    Local,
 }
 
 /// Run `lines` (quoted command lines) in one `sh -c` on `r`; each one's stdout, None when it failed.
@@ -115,11 +109,10 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl<'a> Snap<'a> {
-    /// `status` and `hosts`: the saved snapshot, a remote read it lacks failing; none saved: every read live.
+    /// `status` and `hosts`: the saved snapshot; a read it lacks runs live.
     pub fn read(ctx: &Ctx, r: &'a dyn Runner) -> Self {
         let s = load(ctx);
-        let miss = if s.is_some() { Miss::Local } else { Miss::Live };
-        Snap::new(r, miss, s.as_ref().map(|s| s.reads.clone()), s.map(|s| s.ts))
+        Snap::new(r, Miss::Live, s.as_ref().map(|s| s.reads.clone()), s.map(|s| s.ts))
     }
     fn new(r: &'a dyn Runner, miss: Miss, reads: Option<BTreeMap<String, Option<String>>>, ts: Option<u64>) -> Self {
         Snap {
@@ -129,12 +122,9 @@ impl<'a> Snap<'a> {
             ts,
         }
     }
-    fn missed(&self, k: String, prog: &str, call: impl FnOnce() -> anyhow::Result<Out>) -> anyhow::Result<Out> {
+    fn missed(&self, k: String, call: impl FnOnce() -> anyhow::Result<Out>) -> anyhow::Result<Out> {
         if let Some(v) = lock(&self.reads).get(&k) {
             return Ok(out(v.clone()));
-        }
-        if self.miss == Miss::Local && remote(prog) {
-            return Ok(out(None));
         }
         let o = call()?;
         if self.miss == Miss::Collect {
@@ -155,18 +145,15 @@ impl<'a> Snap<'a> {
             None => self.r.run_in(prog, args, input),
         };
         if input.is_empty() {
-            return self.missed(key(prog, args), prog, send);
+            return self.missed(key(prog, args), send);
         }
-        if !remote(prog) {
-            return send();
-        }
-        self.missed(key_in(prog, args, input), prog, send)
+        send()
     }
 }
 
 impl Runner for Snap<'_> {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
-        self.missed(key(prog, args), prog, || self.r.run(prog, args))
+        self.missed(key(prog, args), || self.r.run(prog, args))
     }
     fn sleep(&self, secs: u64) {
         self.r.sleep(secs);

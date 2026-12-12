@@ -1,36 +1,26 @@
 use crate::common;
 use common::*;
 use drover::events::{append, read, Event};
-use drover::runner::{Out, Runner};
 use serde_json::json;
 use std::time::Duration;
 
-const PROBE: &str = "ssh -oBatchMode=yes -oConnectTimeout=5 -oControlPath=none air -- true";
-
 const NOW: u64 = 1_000_000;
 const WT: &str = "/Users/me/.local/share/drover/work/sendmeter/issue-9";
-const SSH: &str = "ssh -oBatchMode=yes -oConnectTimeout=10 -oControlMaster=auto -oControlPath=/tmp/drover-ssh-%C -oControlPersist=10m air -- ";
 
-fn setup(name: &str, extra: &str) -> (drover::Ctx, FakeShed) {
-    let (c, sh) = setup_on(name, extra);
-    sh.attach(&c);
-    (c, sh)
-}
-
-fn setup_on(name: &str, extra: &str) -> (drover::Ctx, FakeShed) {
+fn setup(name: &str) -> (drover::Ctx, FakeShed) {
     let base = CONFIG.replace("harness  =  \"claude\"", "harness = \"claude\"");
-    let toml = format!("{base}\n[hosts.host_a]\n\n[hosts.air]\nmachine = \"air\"\n{extra}");
+    let toml = format!("{base}\n[hosts.host_a]\n");
     let c = ctx(&tmpdir(name), &toml);
     let sh = FakeShed::new();
+    sh.attach(&c);
     let st = c.state.parent().unwrap();
     std::fs::create_dir_all(st).unwrap();
     let cache = json!({
         "host_a": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
-        "air": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
     });
     std::fs::write(st.join("hosts.json"), cache.to_string()).unwrap();
     let d = json!({"role": "impl", "agent": "sendmeter-impl-9", "pane": "sendmeter-impl-9", "workspace": "",
-                   "runtime": "shed", "worktree": WT, "branch": "issue-9", "host": "air", "machine": "air"});
+                   "runtime": "shed", "worktree": WT, "branch": "issue-9"});
     append(&c.state, &Event::new(NOW - 900, "sendmeter", Some(9), "spawn", d)).unwrap();
     append(
         &c.state,
@@ -49,197 +39,11 @@ fn local() -> Fake {
         .reply("which shed", "/opt/shed/bin/shed\n")
 }
 
-struct Hang {
-    f: Fake,
-    mark: std::path::PathBuf,
-    spent: Shared<u64>,
-    seen: Shared<Vec<String>>,
-    beats: Shared<Vec<String>>,
-}
-
-fn air(prog: &str, args: &[String]) -> bool {
-    prog == "ssh" && args[1] != "-O" && args.iter().any(|a| a == "air")
-}
-
-impl Runner for Hang {
-    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
-        assert!(!air(prog, args), "unbounded call to the Air: {prog} {args:?}");
-        self.f.run(prog, args)
-    }
-    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
-        assert!(!air(prog, args), "unbounded call to the Air: {prog} {args:?}");
-        self.f.run_in(prog, args, input)
-    }
-    fn run_for(&self, prog: &str, args: &[String], input: &str, limit: Duration) -> anyhow::Result<Out> {
-        if !air(prog, args) {
-            return self.f.run_in(prog, args, input);
-        }
-        self.f.calls.borrow_mut().push(format!("{prog} {}", args.join(" ")));
-        self.seen
-            .borrow_mut()
-            .push(std::fs::read_to_string(&self.mark).unwrap_or_default());
-        let beat = self.mark.with_file_name("tick.beat");
-        self.beats
-            .borrow_mut()
-            .push(std::fs::read_to_string(beat).unwrap_or_default());
-        self.spent.set(self.spent.get() + limit.as_secs());
-        Ok(Out {
-            code: 124,
-            ..Out::default()
-        })
-    }
-    fn detach(&self, exe: &str, args: &[String], log: &std::path::Path) -> anyhow::Result<u32> {
-        self.f.detach(exe, args, log)
-    }
-}
-
-#[test]
-fn a_host_that_never_answers_costs_one_retried_probe_and_drive_still_starts() {
-    let (c, sh) = setup("stuck-air", "");
-    assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12"]).0, 0);
-    let d = json!({"role": "impl", "agent": "sendmeter-impl-11", "pane": "w8:p1", "workspace": "w8",
-                   "worktree": "/Users/me/.local/share/drover/work/sendmeter/issue-11", "branch": "issue-11",
-                   "host": "air", "machine": "air"});
-    append(&c.state, &Event::new(NOW - 600, "sendmeter", Some(11), "spawn", d)).unwrap();
-    let r = Hang {
-        f: local(),
-        mark: c.state.with_file_name("tick.step"),
-        spent: Shared::new(0),
-        seen: Shared::default(),
-        beats: Shared::default(),
-    };
-    let (code, out) = run(&c, &r, &["tick"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(sh.has("sendmeter-impl-12"), "drive still starts: {out}");
-    let calls = r.f.calls.borrow();
-    let to_air: Vec<_> = calls.iter().filter(|l| l.contains(" air ")).collect();
-    assert_eq!(to_air, [PROBE, PROBE], "one probe retried once, nothing after it");
-    assert!(r.spent.get() <= 60, "{}s on the Air", r.spent.get());
-    let mark = r.seen.borrow()[0].clone();
-    assert!(mark.contains(r#""step":"drive""#) && mark.contains("air"), "{mark}");
-    assert!(!r.mark.exists(), "the tick's step marker goes when it ends");
-    assert_eq!(r.beats.borrow()[0], format!("{NOW} {NOW}"));
-    assert!(
-        !r.mark.with_file_name("tick.beat").exists(),
-        "the heartbeat goes when the tick ends"
-    );
-    drop(calls);
-    let r = Hang {
-        f: local(),
-        mark: c.state.with_file_name("tick.step"),
-        spent: Shared::new(0),
-        seen: Shared::default(),
-        beats: Shared::default(),
-    };
-    let (code, out) = run(&c, &r, &["housekeep"]);
-    assert_eq!(code, 0, "{out}");
-    let cached = drover::hosts::cached(&c);
-    assert!(!cached["air"].up, "the Air shows offline");
-    assert!(out.contains("air: 1 lanes, host offline — not checked"), "{out}");
-    let (_, status) = run(&c, &Fake::default(), &["status"]);
-    assert!(status.contains("host offline: air"), "{status}");
-}
-
-#[test]
-fn housekeepings_clean_never_probes_a_disabled_hosts_worktrees() {
-    let (c, _sh) = setup("stuck-disabled", "enabled = false");
-    let r = local().reply("herdr status", "server:\n  status: running\n");
-    let air = FakeShed::new();
-    let on = OverSsh {
-        f: &r,
-        hosts: vec![("air", &air)],
-    };
-    let (code, out) = run(&c, &on, &["housekeep", "--only", "clean"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(out.contains("air: 1 lanes, host off — not checked"), "{out}");
-    let calls = r.calls.borrow();
-    let removes = calls
-        .iter()
-        .filter(|l| l.contains(" air ") && l.contains("worktree remove"));
-    assert_eq!(removes.count(), 0, "{calls:?}");
-    drop(calls);
-    assert!(!out.contains("scratch: air:"), "no scratch sweep there: {out}");
-    let (c2, _sh2) = setup("stuck-enabled", "");
-    let r = local().reply(&format!("{SSH}'sh' '-c' 'test -e"), "");
-    let on = OverSsh {
-        f: &r,
-        hosts: vec![("air", &air)],
-    };
-    let (_, out) = run(&c2, &on, &["clean"]);
-    assert!(r.called(&format!("{SSH}'sh' '-c' 'test -e")), "{out}");
-    assert!(!out.contains("not cleaned"), "{out}");
-}
-
-#[test]
-fn clean_reports_a_silent_disabled_host_offline_after_one_retried_probe() {
-    let (c, _sh) = setup("stuck-disabled-silent", "enabled = false");
-    let r = Hang {
-        f: local(),
-        mark: c.state.with_file_name("tick.step"),
-        spent: Shared::new(0),
-        seen: Shared::default(),
-        beats: Shared::default(),
-    };
-    let (code, out) = run(&c, &r, &["clean", "--yes"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(out.contains("air: 1 lanes, host off — not checked"), "{out}");
-    assert!(out.contains("scratch: air: host offline (not cleaned)"), "{out}");
-    let calls = r.f.calls.borrow();
-    let to_air: Vec<_> = calls.iter().filter(|l| l.contains(" air ")).collect();
-    assert_eq!(to_air, [PROBE, PROBE], "one probe retried once, nothing after it");
-    assert!(r.spent.get() <= 15, "{}s on the Air", r.spent.get());
-}
-
-#[test]
-fn a_dead_shared_connection_drops_its_socket_and_runs_once_more_without_it() {
-    let (c, _sh) = setup("stuck-socket", "");
-    let air = FakeShed::new();
-    let sock = c.state.with_file_name("drover-ssh-abc");
-    std::fs::write(&sock, "").unwrap();
-    let probe = format!("{SSH}'sh' '-c' 'test -e");
-    let r = local()
-        .reply(
-            "ssh -G -oControlPath=/tmp/drover-ssh-%C air",
-            &format!("user me\ncontrolpath {}\n", sock.display()),
-        )
-        .once_err(
-            &probe,
-            255,
-            "mux_client_request_session: read from master failed: Broken pipe",
-        )
-        .reply(
-            "ssh -oControlPath=none -oBatchMode=yes -oConnectTimeout=10 air -- 'sh' '-c' 'test -e",
-            "",
-        );
-    let (code, out) = run(
-        &c,
-        &OverSsh {
-            f: &r,
-            hosts: vec![("air", &air)],
-        },
-        &["clean"],
-    );
-    assert_eq!(code, 0, "{out}");
-    assert!(!sock.exists(), "the stale socket is removed");
-    let calls = r.calls.borrow();
-    let (dead, again) = (
-        calls.iter().position(|l| l.starts_with(&probe)),
-        calls
-            .iter()
-            .position(|l| l.starts_with("ssh -oControlPath=none -oBatchMode=yes -oConnectTimeout=10 air --")),
-    );
-    assert!(dead.is_some() && dead < again, "{calls:?}");
-    assert!(
-        out.contains(&format!("would save air:{WT}")),
-        "the retry's answer counts: {out}"
-    );
-}
-
 #[test]
 fn a_tick_ten_minutes_old_it_cannot_name_raises_slo_tick_and_stuck_once() {
-    let (c, _sh) = setup("stuck-alert", "");
+    let (c, _sh) = setup("stuck-alert");
     let mark = c.state.with_file_name("tick.step");
-    let child = "ssh -oBatchMode=yes air -- 'sh' '-c' 'test -e \"$1\"'";
+    let child = "git -C /x fetch origin";
     let kinds = |c: &drover::Ctx, k: &str| -> Vec<Event> {
         read(&c.state)
             .unwrap()
@@ -291,7 +95,7 @@ fn a_tick_ten_minutes_old_it_cannot_name_raises_slo_tick_and_stuck_once() {
 
 #[test]
 fn a_drover_tick_over_its_limit_is_stopped_by_the_next_fast_step_and_logged_self_heal() {
-    let (c, _sh) = setup("stuck-kill", "");
+    let (c, _sh) = setup("stuck-kill");
     let mark = c.state.with_file_name("tick.step");
     std::fs::write(
         &mark,
@@ -337,7 +141,7 @@ fn a_drover_tick_over_its_limit_is_stopped_by_the_next_fast_step_and_logged_self
 
 #[test]
 fn a_process_that_is_no_drover_tick_is_never_killed() {
-    let (c, _sh) = setup("stuck-foreign", "");
+    let (c, _sh) = setup("stuck-foreign");
     let mark = c.state.with_file_name("tick.step");
     std::fs::write(
         &mark,
@@ -362,7 +166,7 @@ fn a_process_that_is_no_drover_tick_is_never_killed() {
 
 #[test]
 fn a_tick_that_ignores_sigterm_is_killed_after_10_s() {
-    let (c, _sh) = setup("stuck-sigkill", "");
+    let (c, _sh) = setup("stuck-sigkill");
     let mark = c.state.with_file_name("tick.step");
     std::fs::write(
         &mark,
@@ -390,7 +194,7 @@ fn a_tick_that_ignores_sigterm_is_killed_after_10_s() {
 
 #[test]
 fn a_fleet_with_due_work_and_no_finished_pass_for_three_tick_intervals_raises_one_drive_stalled() {
-    let (c, _sh) = setup("drive-stalled", "");
+    let (c, _sh) = setup("drive-stalled");
     assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12"]).0, 0);
     let stalled = |c: &drover::Ctx| -> Vec<Event> {
         let all = read(&c.state).unwrap().to_vec();
@@ -421,7 +225,7 @@ fn a_fleet_with_due_work_and_no_finished_pass_for_three_tick_intervals_raises_on
 
 #[test]
 fn housekeepings_clean_never_probes_worktrees_on_a_host_gone_from_hosts_and_sums_them_up_once() {
-    let (c, _sh) = setup("stuck-gone", "");
+    let (c, _sh) = setup("stuck-gone");
     for i in 100..150 {
         let wt = format!("/Users/me/.local/share/drover/work/sendmeter/issue-{i}");
         let d = json!({"role": "impl", "agent": format!("sendmeter-impl-{i}"), "pane": format!("sendmeter-impl-{i}"),
@@ -435,13 +239,8 @@ fn housekeepings_clean_never_probes_worktrees_on_a_host_gone_from_hosts_and_sums
         .unwrap();
     }
     let r = local().reply("herdr status", "server:\n  status: running\n");
-    let air = FakeShed::new();
-    let on = OverSsh {
-        f: &r,
-        hosts: vec![("air", &air)],
-    };
     let start = std::time::Instant::now();
-    let (code, out) = run(&c, &on, &["housekeep", "--only", "clean"]);
+    let (code, out) = run(&c, &r, &["housekeep", "--only", "clean"]);
     assert_eq!(code, 0, "{out}");
     assert_time!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
     let calls = r.calls.borrow();
@@ -455,7 +254,7 @@ fn housekeepings_clean_never_probes_worktrees_on_a_host_gone_from_hosts_and_sums
 }
 
 fn stalled_reason(name: &str, prep: &dyn Fn(&drover::Ctx)) -> String {
-    let (c, _sh) = setup(name, "");
+    let (c, _sh) = setup(name);
     assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12"]).0, 0);
     std::fs::write(c.state.with_file_name("drive-sendmeter.last"), (NOW - 2040).to_string()).unwrap();
     prep(&c);
@@ -515,7 +314,7 @@ fn drive_stalled_under_a_held_lock_with_no_step_file_says_no_error_logged() {
 
 #[test]
 fn clean_yes_drops_done_issues_records_on_a_host_gone_from_hosts_and_stops_listing_them() {
-    let (c, _sh) = setup("stuck-gone-drop", "");
+    let (c, _sh) = setup("stuck-gone-drop");
     for i in 100..104 {
         let wt = format!("/Users/me/.local/share/drover/work/sendmeter/issue-{i}");
         let d = json!({"role": "impl", "agent": format!("sendmeter-impl-{i}"), "worktree": wt,

@@ -92,6 +92,10 @@ impl Event {
     pub fn is(&self, kind: &str, fleet: &str, issue: u64) -> bool {
         self.kind == kind && self.fleet == fleet && self.issue == Some(issue)
     }
+    /// False for an old event of a host drover no longer reaches (it names a `machine`).
+    pub fn here(&self) -> bool {
+        self.data.get("machine").is_none_or(Value::is_null)
+    }
 }
 
 /// Panic-free `Value` access: `at` reads like `v[i]` (`Null` when missing), `put` writes like `v[k] = x`.

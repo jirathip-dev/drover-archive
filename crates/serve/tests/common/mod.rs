@@ -23,15 +23,13 @@ macro_rules! assert_time {
 /// The shared fake shed server lane tests run on.
 pub mod fake_shed;
 #[allow(unused_imports, reason = "not every test crate drives the fake shed")]
-pub use fake_shed::{FakeShed, Fault, OnShed, OverSsh};
+pub use fake_shed::{FakeShed, Fault, OnShed};
 /// The heavy-slot lane the heavy tests share.
 pub mod heavy;
 /// The large board fixture the t141 performance tests share.
 pub mod large;
 /// The recorded sendmeter fleet the screen tests share.
 pub mod recorded;
-/// A remote host that passes a remote ACP lane's guard.
-pub mod remote;
 #[allow(unused_imports, reason = "not every test crate reads the recorded fleet")]
 pub use recorded::recorded;
 
@@ -148,20 +146,6 @@ impl Fake {
     }
 }
 
-/// Host `host`'s last link frame says `idle` percent of its CPUs are idle: a remote host's CPU idle until its next frame.
-pub fn framed(c: &drover::Ctx, host: &str, idle: f64) {
-    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
-    let seen = drover::link::view::HostSeen {
-        host: host.into(),
-        sample: Some(drover::link::frame::Sample {
-            cpu_idle: Some(idle),
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
-    drover::db::view_put(&c.state, &seen, None).unwrap();
-}
-
 impl Fake {
     /// The attached shed's host with `mb` MB of memory free.
     pub fn free_mb(self, mb: u64) -> Self {
@@ -257,77 +241,6 @@ pub fn look(c: &Ctx, r: &dyn Runner) {
     drover::link::look(c, &cfg, r, true).unwrap();
 }
 
-struct Remote<'a>(&'a dyn Runner, drover::config::Limits);
-
-impl Runner for Remote<'_> {
-    fn cpu_ticks(&self) -> Option<(u64, u64)> {
-        fake_shed::remote_ticks()
-    }
-    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
-        self.0.run(prog, args)
-    }
-    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
-        self.0.run_in(prog, args, input)
-    }
-    fn run_for(&self, prog: &str, args: &[String], input: &str, limit: std::time::Duration) -> anyhow::Result<Out> {
-        self.0.run_for(prog, args, input, limit)
-    }
-    fn run_until(
-        &self,
-        prog: &str,
-        args: &[String],
-        input: &str,
-        limit: std::time::Duration,
-        until: &drover::runner::Until,
-    ) -> anyhow::Result<Out> {
-        self.0.run_until(prog, args, input, limit, until)
-    }
-    fn sleep(&self, secs: u64) {
-        self.0.sleep(secs);
-    }
-    fn shed(&self) -> Option<drover::shed::Shed> {
-        self.0.shed()
-    }
-    fn machine(&self) -> Option<&str> {
-        self.0.machine()
-    }
-    fn limits(&self) -> &drover::config::Limits {
-        &self.1
-    }
-}
-
-/// `ssh … <m> -- '<drover>' 'hosts' 'report'` answered in this process by the CLI on `r` as host `m`, which has no fleet.toml (its facts read through `r` over ssh).
-pub fn boat(r: &dyn Runner, prog: &str, args: &[String], input: &str) -> Option<anyhow::Result<Out>> {
-    let end = args.iter().position(|a| a == "--")?;
-    if prog != "ssh" || !args.last()?.ends_with("'hosts' 'report'") {
-        return None;
-    }
-    let wide = drover::config::Limits {
-        ssh_sessions: 1 << 10,
-        ..drover::config::Limits::default()
-    };
-    let remote = Remote(r, wide);
-    let on = drover::hosts::On::new(&remote, Some(args.get(end.checked_sub(1)?)?));
-    let bare = Ctx {
-        config: PathBuf::from("/nonexistent/drover/fleet.toml"),
-        state: PathBuf::from("/nonexistent/drover/state/events.jsonl"),
-        worktrees: PathBuf::from("/nonexistent/drover/worktrees"),
-        exe: "/opt/drover/bin/drover".into(),
-        now: 1_000_000,
-        home: PathBuf::from("/nonexistent/drover/home"),
-    };
-    let mut stdout = vec![];
-    let cmd = ["drover", "hosts", "report"].map(String::from).to_vec();
-    fake_shed::REPORTING.with(|h| h.replace(args.get(end.checked_sub(1)?).cloned()));
-    let code = drover::main_with(cmd, &bare, &on, &mut stdout, &mut input.as_bytes());
-    fake_shed::REPORTING.with(|h| h.replace(None));
-    Some(Ok(Out {
-        code,
-        stdout: String::from_utf8_lossy(&stdout).into(),
-        ..Out::default()
-    }))
-}
-
 impl Runner for Fake {
     fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
         self.answer(prog, args)
@@ -354,27 +267,6 @@ impl Runner for Fake {
     fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
         let line = format!("{prog} {}", args.join(" "));
         self.inputs.borrow_mut().push((line.clone(), input.into()));
-        if let Some(o) = boat(self, prog, args, input).filter(|_| !self.scripted(&line)) {
-            self.calls.borrow_mut().push(line);
-            return o;
-        }
-        let batch = drover::hosts::quote("sh", &["-c".into(), drover::hosts::EXISTS.into()]);
-        if prog == "ssh" && args.last() == Some(&batch) {
-            self.calls.borrow_mut().push(format!("{prog} {}", args.join(" ")));
-            let mut stdout = String::new();
-            for p in input.lines() {
-                let test = drover::hosts::quote("sh", &["-c".into(), "test -e \"$1\"".into(), "sh".into(), p.into()]);
-                let o = self.run(prog, &[&args[..args.len() - 1], &[test]].concat())?;
-                if matches!(o.code, 124 | 255) {
-                    return Ok(o);
-                }
-                stdout += if o.code == 0 { "y\n" } else { "n\n" };
-            }
-            return Ok(Out {
-                stdout,
-                ..Out::default()
-            });
-        }
         let o = self.run(prog, args)?;
         if let ("sh", [_, script, _, log, ..]) = (prog, args) {
             if script.starts_with(STEP) {
@@ -387,41 +279,10 @@ impl Runner for Fake {
 }
 
 impl Fake {
-    /// A reply or once scripted for this host report (its prefix names `'report'`): the test answers it, not `boat`.
-    pub fn scripted(&self, line: &str) -> bool {
-        let hit = |p: &String| p.contains("'report'") && line.starts_with(p.as_str());
-        self.onces.borrow().iter().any(|o| hit(&o.0)) || self.replies.iter().any(|o| hit(&o.0))
-    }
     fn answer(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
         self.sample();
         let line = format!("{prog} {}", args.join(" "));
         self.calls.borrow_mut().push(line.clone());
-        let script = args
-            .last()
-            .and_then(|a| a.strip_prefix("'sh' '-c' '")?.strip_suffix('\''));
-        if let Some(script) = script.filter(|s| prog == "ssh" && s.contains("\\036")) {
-            let mut out = String::new();
-            for l in script.replace("'\\''", "'").lines() {
-                let l = l.trim_end_matches(BATCH);
-                let o = match l.strip_prefix("PATH=\"$HOME/.local/bin:$PATH\" 'herdr' '") {
-                    Some(h) => {
-                        let m = &args[args.len() - 3];
-                        let words = h.trim_end_matches('\'').split("' '").map(String::from);
-                        self.run(
-                            "herdr",
-                            &[["--machine".into(), m.clone()].to_vec(), words.collect()].concat(),
-                        )?
-                    }
-                    None => self.run(prog, &[&args[..args.len() - 1], &[l.to_string()]].concat())?,
-                };
-                out += &format!("{}\x1e{}\x1e", o.stdout, o.code);
-            }
-            return Ok(Out {
-                code: 0,
-                stdout: out,
-                stderr: String::new(),
-            });
-        }
         let words: Vec<&str> = args.iter().map(String::as_str).collect();
         if let (true, ["-c", script]) = (prog == "sh", words.as_slice()) {
             if script.contains("\\036") {
@@ -1003,16 +864,15 @@ pub fn herdr_setup(f: Fake) -> Fake {
         .reply("herdr", V1_WS)
 }
 
-/// A shed session as `ls` lists it: `name`, `status` (shed's reported word; none: unreported), `cwd`, `labels`, `host`, `exited`.
+/// A shed session as `ls` lists it: `name`, `status` (shed's reported word; none: unreported), `cwd`, `labels`, `exited`.
 pub fn session(v: &serde_json::Value) -> drover::session::Session {
     let t = serde_json::json!({"name": v["name"], "labels": v.get("labels").cloned().unwrap_or(serde_json::json!({})),
         "cwd": v["cwd"].as_str().unwrap_or("/"), "cmd": [], "keep": true,
         "state": if v["exited"] == true { "exited" } else { "running" }, "exit": v.get("exit").cloned(), "pid": 7,
         "reported": v.get("status").map(|s| serde_json::json!({"state": s, "note": v.get("note")}))});
-    let mut s: drover::session::Session = serde_json::from_value::<drover::shed::proto::TerminalInfo>(t)
+    let s: drover::session::Session = serde_json::from_value::<drover::shed::proto::TerminalInfo>(t)
         .unwrap()
         .into();
-    s.host = v["host"].as_str().map(String::from);
     s
 }
 

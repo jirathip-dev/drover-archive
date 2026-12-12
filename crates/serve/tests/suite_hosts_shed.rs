@@ -25,8 +25,6 @@ mod hook_acp;
 mod hook_own_folder;
 #[path = "hook_wrapped.rs"]
 mod hook_wrapped;
-#[path = "host_deadline.rs"]
-mod host_deadline;
 #[path = "host_down.rs"]
 mod host_down;
 #[path = "host_history.rs"]
@@ -37,8 +35,6 @@ mod host_offline;
 mod host_sample;
 #[path = "host_slots.rs"]
 mod host_slots;
-#[path = "host_spared.rs"]
-mod host_spared;
 #[path = "host_sync.rs"]
 mod host_sync;
 #[path = "host_tab.rs"]
@@ -53,8 +49,6 @@ mod hung_read;
 mod hung_root;
 #[path = "lane_actions.rs"]
 mod lane_actions;
-#[path = "lane_dead_remote.rs"]
-mod lane_dead_remote;
 #[path = "lane_fold.rs"]
 mod lane_fold;
 #[path = "lane_hog.rs"]
@@ -67,8 +61,6 @@ mod lane_sandbox;
 mod link;
 #[path = "overloaded.rs"]
 mod overloaded;
-#[path = "remote_exists.rs"]
-mod remote_exists;
 #[path = "remote_rules.rs"]
 mod remote_rules;
 #[path = "removed_host.rs"]
@@ -99,10 +91,6 @@ mod spawn;
 mod spawn_force;
 #[path = "spawn_guard.rs"]
 mod spawn_guard;
-#[path = "ssh_deadline.rs"]
-mod ssh_deadline;
-#[path = "stalled_host.rs"]
-mod stalled_host;
 #[path = "stalled_lanes.rs"]
 mod stalled_lanes;
 #[path = "term_adapter.rs"]

@@ -30,9 +30,6 @@ pinned in the workspace `Cargo.toml`. Only `crate::shed` names it (an arch ban).
 shed's Unix socket (a server under drover's minimum protocol is `SHED_VERSION`), then the typed call. There is no
 daemon and no async.
 
-On another host (`[hosts.<name>]` with a `machine`, docs/hosts.md) the client's one exchange (`hello` and the call)
-goes through `ssh <machine> shed connect --autostart`, one ssh call per request, over the host's shared ssh connection.
-
 drover speaks in pane words (`term.rs`); shed answers each with JSON shapes and error codes (`pane_not_found`,
 `timeout`):
 
@@ -162,8 +159,7 @@ thread as a `system` line, and never falls back to a shed terminal. The idle sle
 shed no longer runs is asleep on the next `check`. shed's bridge loads no saved session yet (`session/load`), so the
 next message starts a fresh one pointed at `.thread.md`. A `shed` fleet's orchestrator is a shed terminal (#721).
 
-**shed's client (#1667).** drover talks to shed through `shed-client` only: a lane on this host over shed's socket,
-one on another host through `ssh … shed connect`. A start needs no `shed` on PATH while the server answers;
+**shed's client (#1667).** drover talks to shed through `shed-client` only, over shed's socket. A start needs no `shed` on PATH while the server answers;
 `drover doctor` prints, per host, the server's build and whether a `shed` on PATH runs, naming the path it tried.
 A server under drover's protocol, or one that does not know a call, is `SHED_VERSION` naming the call.
 

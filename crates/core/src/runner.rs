@@ -67,12 +67,6 @@ pub trait Runner: Sync {
     fn shed(&self) -> Option<crate::shed::Shed> {
         None
     }
-    fn machine(&self) -> Option<&str> {
-        None
-    }
-    fn recheck(&self) -> bool {
-        false
-    }
     fn cpu_ticks(&self) -> Option<(u64, u64)> {
         None
     }
@@ -267,12 +261,6 @@ impl Runner for Configured<'_> {
     }
     fn shed(&self) -> Option<crate::shed::Shed> {
         self.shed.clone()
-    }
-    fn machine(&self) -> Option<&str> {
-        self.r.machine()
-    }
-    fn recheck(&self) -> bool {
-        self.r.recheck()
     }
     fn stream(&self, prog: &str, args: &[String], input: &str) -> Result<Box<dyn std::io::Read + Send>> {
         self.r.stream(prog, args, input)
@@ -523,20 +511,12 @@ pub fn plain(prog: &str, args: &[String]) -> Vec<String> {
     flag.into_iter().chain(args.iter().cloned()).collect()
 }
 
-/// Every call's time limit by the program's file name, unless `run_for` gives one: a call that hits it is killed and exits 124. - `security`, `codesign`: 10 s; they wait on the login Keychain, which can stop answering (11-08). - `git clone|fetch|pull|push`: 10 min; a large repo over the network. - `cp`, `rm`: 10 min; copying (spawn's build cache) or deleting a worktree's build folder of many GB. - `compact`: 10 min; its dry run mirrors the repo. - `cargo`: 30 min; self-update's release build. - `ssh` through `hosts::On`: the limit of the command it carries. - arch-check's `generate`: `gate_check_minutes` by `run_for`. - anything else: 60 s.
+/// Every call's time limit by the program's file name, unless `run_for` gives one: a call that hits it is killed and exits 124. - `security`, `codesign`: 10 s; they wait on the login Keychain, which can stop answering (11-08). - `git clone|fetch|pull|push`: 10 min; a large repo over the network. - `cp`, `rm`: 10 min; copying (spawn's build cache) or deleting a worktree's build folder of many GB. - `compact`: 10 min; its dry run mirrors the repo. - `cargo`: 30 min; self-update's release build. - arch-check's `generate`: `gate_check_minutes` by `run_for`. - anything else: 60 s.
 pub fn limit(prog: &str, args: &[String]) -> Duration {
     let net = |w: &String| ["clone", "fetch", "pull", "push"].contains(&w.as_str());
     let name = std::path::Path::new(prog)
         .file_name()
         .map_or(prog.into(), |n| n.to_string_lossy());
-    let carried = args.iter().skip_while(|a| *a != "--").nth(1);
-    let carried = carried.and_then(|l| l.strip_prefix('\'')?.strip_suffix('\''));
-    if let Some(words) = carried.filter(|_| name == "ssh") {
-        let words: Vec<String> = words.split("' '").map(String::from).collect();
-        if let Some((p, a)) = words.split_first() {
-            return limit(p, a);
-        }
-    }
     let secs = match &*name {
         "security" | "codesign" => 10,
         "git" if args.iter().any(net) => 600,

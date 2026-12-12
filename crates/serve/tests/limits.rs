@@ -1,96 +1,10 @@
 use crate::common;
 use common::*;
-use serde_json::json;
 use std::path::Path;
 use std::process::Command;
 
 fn root() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-}
-
-struct Meddle<'a>(&'a dyn drover::runner::Runner, std::path::PathBuf);
-
-impl drover::runner::Runner for Meddle<'_> {
-    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
-        drover::config::Config::load(&self.1).unwrap();
-        self.0.run(prog, args)
-    }
-    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<drover::runner::Out> {
-        drover::config::Config::load(&self.1).unwrap();
-        self.0.run_in(prog, args, input)
-    }
-    fn sleep(&self, secs: u64) {
-        self.0.sleep(secs);
-    }
-    fn shed(&self) -> Option<drover::shed::Shed> {
-        self.0.shed()
-    }
-}
-
-fn remote_plan(name: &str, limits: &str) -> String {
-    remote_plan_beside(name, limits, None)
-}
-
-fn remote_plan_beside(name: &str, limits: &str, other: Option<&Path>) -> String {
-    let conf = CONFIG.replace("[limits]\n", &format!("[limits]\n{limits}"));
-    let c = ctx(
-        &tmpdir(name),
-        &format!("{conf}\n[hosts.host_a]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n"),
-    );
-    let st = c.state.parent().unwrap();
-    std::fs::create_dir_all(st).unwrap();
-    let cache = json!({
-        "host_a": {"tags": ["os:macos"], "home": "/Users/me", "probed": 1, "seen": 1_000_000, "up": true},
-        "bazzite": {"tags": ["os:linux"], "home": "/home/me", "probed": 1, "seen": 1_000_000, "up": true,
-                    "load": 0.1, "mem": 12.0, "disk": 200.0},
-    });
-    std::fs::write(st.join("hosts.json"), cache.to_string()).unwrap();
-    let d = json!({"role": "impl", "agent": "sendmeter-impl-12", "harness": "claude", "pane": "sendmeter-impl-12",
-                   "worktree": "/home/me/.herdr/worktrees/sendmeter/issue-12", "branch": "issue-12",
-                   "host": "bazzite", "machine": "bazzite"});
-    let spawn = drover::events::Event::new(1_000_000 - 900, "sendmeter", Some(12), "spawn", d);
-    drover::events::append(&c.state, &spawn).unwrap();
-    let (_sh, bazzite) = (FakeShed::attached(&c), FakeShed::new());
-    bazzite.lane(
-        "sendmeter-impl-12",
-        "idle",
-        "/home/me/.herdr/worktrees/sendmeter/issue-12",
-    );
-    let f = Fake::default();
-    let r = remote::Acp::over(OverSsh {
-        f: &f,
-        hosts: vec![("bazzite", &bazzite)],
-    });
-    let meddled = other.map(|o| Meddle(&r, o.to_path_buf()));
-    let r: &dyn drover::runner::Runner = meddled.as_ref().map_or(&r, |m| m);
-    let (code, out) = run(&c, r, &["kill", "sendmeter-impl-12"]);
-    assert_eq!(code, 0, "{out}");
-    let calls = f.calls.borrow().join("\n");
-    assert!(
-        calls.contains(" bazzite -- "),
-        "a call reaches the lane's host: {calls}"
-    );
-    calls
-}
-
-#[test]
-fn ssh_connect_secs_sets_the_connect_timeout_of_a_remote_lanes_calls() {
-    let plain = remote_plan("limits-plain", "");
-    assert!(plain.contains("ssh -oBatchMode=yes -oConnectTimeout=10 "), "{plain}");
-    let set = remote_plan("limits-set", "ssh_connect_secs = 42\n");
-    assert!(set.contains("ssh -oBatchMode=yes -oConnectTimeout=42 "), "{set}");
-    assert!(!set.contains("-oConnectTimeout=10"), "{set}");
-}
-
-#[test]
-fn a_command_keeps_its_own_limits_while_another_config_loads_in_the_process() {
-    let other = ctx(
-        &tmpdir("limits-other"),
-        &CONFIG.replace("[limits]\n", "[limits]\nssh_connect_secs = 77\n"),
-    );
-    let plan = remote_plan_beside("limits-own", "ssh_connect_secs = 42\n", Some(&other.config));
-    assert!(plan.contains("ssh -oBatchMode=yes -oConnectTimeout=42 "), "{plan}");
-    assert!(!plan.contains("-oConnectTimeout=77"), "{plan}");
 }
 
 #[test]

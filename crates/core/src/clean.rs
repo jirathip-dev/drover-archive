@@ -19,7 +19,6 @@ pub fn host(
     crate::pipelines::cache::trim(ctx, cfg, r, out, !yes)?;
     crate::pipelines::kept::prune(ctx, cfg, out, !yes)?;
     check::strays(ctx, cfg, out, yes).and_then(|()| check::secrets_files(ctx, out, yes))?;
-    check::remote_orphans(cfg, r, out, (orphans && yes, yes))?;
     check::prune_all((ctx, cfg, r), out, fleet, (!yes, verbose))?;
     branches::sweep((ctx, cfg, r), out, fleet, (!yes, verbose))?;
     Ok(())

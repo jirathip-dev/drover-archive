@@ -65,13 +65,13 @@ impl Settled {
         &mut self,
         (ctx, cfg, states): (&Ctx, &Config, &States),
         e: &Event,
-        (probed, there): (bool, &BTreeMap<(Option<&str>, &str), bool>),
+        (probed, there): (bool, &BTreeMap<&str, bool>),
         mark: bool,
     ) -> Result<bool> {
         let (Some(n), Some(wt)) = (e.issue, e.str("worktree")) else {
             return Ok(true);
         };
-        let there = there.get(&(e.str("machine"), wt)).copied();
+        let there = there.get(wt).copied();
         if !probed || there == Some(true) {
             return Ok(false);
         }
@@ -102,11 +102,6 @@ impl Settled {
         }
         if why != "off-root" {
             let host = host.unwrap_or("this host");
-            let why = match why {
-                "host unreachable" if cfg.hosts.get(host).is_some_and(|h| !h.enabled) => "host off",
-                "host unreachable" => "host offline",
-                w => w,
-            };
             self.hosts.entry((host.into(), why)).or_default().0 += 1;
             return Ok(());
         }

@@ -760,13 +760,13 @@ lane: string,
 who: string, what: string, since: number, next_cmd?: string | null, };
 
 /**
- * What the last look at a host saw (`<state dir>/hosts.json`): detected tags and `$HOME` (probed hourly), reachability, CPU idle %, free memory and disk in GB.
+ * What the last look at a host saw (`<state dir>/hosts.json`): detected tags (probed hourly), reachability, CPU idle %, free memory and disk in GB.
  */
-export type HostSeen = { tags: Array<string>, home: string, probed: number, seen: number, up: boolean, idle?: number | null, mem?: number | null, disk?: number | null, 
+export type HostSeen = { tags: Array<string>, probed: number, seen: number, up: boolean, idle?: number | null, mem?: number | null, disk?: number | null, 
 /**
- * Memory pressure 0 normal, 1 warn, 2 critical; swap-out pages/2s; the top memory users (remote hosts).
+ * Memory pressure 0 normal, 1 warn, 2 critical; swap-out pages/2s.
  */
-pressure?: number | null, swap?: number | null, top: Array<string>, 
+pressure?: number | null, swap?: number | null, 
 /**
  * Memory and disk size in GB (a bar shows the used part).
  */

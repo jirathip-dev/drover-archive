@@ -15,48 +15,32 @@ use std::path::Path;
 /// Why a host's link is down while every report arrives: nothing holds a link open yet (#1309 step 2).
 pub const NO_SERVICE: &str = "no service";
 
-/// Each host drover reads, this one first (its `[hosts]` name, else `local`), then each with a `machine`.
-pub fn hosts(cfg: &Config) -> Vec<(String, Option<String>)> {
-    let here = cfg.hosts.iter().find(|h| h.1.machine.is_none());
-    let here = (here.map_or("local", |h| h.0.as_str()).to_string(), None);
-    let there = cfg
-        .hosts
-        .iter()
-        .filter_map(|(n, h)| Some((n.clone(), Some(h.machine.clone()?))));
-    std::iter::once(here).chain(there).collect()
+/// This host's `[hosts]` name, else `local`.
+pub fn name(cfg: &Config) -> String {
+    cfg.main().map_or("local", |h| h.0.as_str()).to_string()
 }
 
-fn watch(ctx: &Ctx, cfg: &Config, events: &[Event], (name, m): (&str, Option<&str>)) -> Watch {
+fn watch(ctx: &Ctx, cfg: &Config, events: &[Event], name: &str) -> Watch {
     let live = fold(events).into_values().filter(|s| !s.done());
     let spawns = live.flat_map(|s| {
         let lanes = s.lanes.into_values().filter_map(|a| last_spawn(events, &a));
         lanes.filter(move |sp| sp.str("worktree").is_some_and(|w| s.worktrees.contains(w)))
     });
     let hung = crate::roots::hung_now(events);
-    let roots = if m.is_none() {
-        crate::roots::local(ctx, cfg)
-    } else {
-        vec![]
-    };
+    let roots = crate::roots::local(ctx, cfg);
     let mut worktrees: Vec<String> = spawns
-        .filter(|sp| sp.str("machine") == m && crate::roots::hung_under(&hung, Some(sp)).is_none())
+        .filter(|sp| sp.here() && crate::roots::hung_under(&hung, Some(sp)).is_none())
         .filter_map(|sp| sp.str("worktree").map(String::from))
         .filter(|w| !crate::roots::alias(&roots, Path::new(w)))
         .collect();
     worktrees.sort_unstable();
     worktrees.dedup();
-    let home = crate::hosts::cached(ctx)
-        .get(name)
-        .map(|s| s.home.clone())
-        .filter(|_| m.is_some());
     let set = cfg
         .hosts
         .get(name)
         .map(crate::config::HostCfg::roots)
         .unwrap_or_default();
-    let roots = set
-        .iter()
-        .map(|p| crate::hosts::under(p, home.as_deref()).display().to_string());
+    let roots = set.iter().map(|p| crate::config::expand(p).display().to_string());
     let l = &cfg.limits;
     Watch {
         roots: roots.collect(),
@@ -67,79 +51,46 @@ fn watch(ctx: &Ctx, cfg: &Config, events: &[Event], (name, m): (&str, Option<&st
     }
 }
 
-fn exe(ctx: &Ctx, name: &str) -> String {
-    let home = crate::hosts::cached(ctx)
-        .get(name)
-        .map(|s| s.home.clone())
-        .filter(|h| !h.is_empty());
-    home.map_or("drover".into(), |h| crate::hosts::real_exe(ctx, &h))
-}
-
-fn report(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (name, m): (&str, Option<&str>), ev: &[Event]) -> Result<Frame> {
-    let w = watch(ctx, cfg, ev, (name, m));
-    let Some(m) = m else { return watch::frame(r, &w) };
-    let args = crate::runner::argv(&["hosts", "report"]);
-    let (on, w) = (crate::hosts::On::new(r, Some(m)), serde_json::to_string(&w)?);
-    let once = || on.run_in(&exe(ctx, name), &args, &w);
-    let o = once()?;
-    let o = if o.code == 124 { once()? } else { o };
-    let why = || o.stderr.lines().next().map_or(format!("exit {}", o.code), String::from);
-    anyhow::ensure!(o.code == 0, "{}", why());
-    let line = o.stdout.lines().find(|l| l.starts_with('{')).context("no frame")?;
-    Ok(serde_json::from_str(line)?)
-}
-
-/// The poll: one report from each host at once (every host with `all`, else those `View::stale` names), each applied in turn, lane states stamped; the view after it.
+/// The poll: one report from this host (with `all`, else when `View::stale`), applied, lane states stamped; the view after it.
 pub fn look(ctx: &Ctx, cfg: &Config, r: &dyn Runner, all: bool) -> Result<view::View> {
     let v = view::View::load(ctx, cfg)?;
-    let due: Vec<&str> = v.stale();
-    poll(ctx, cfg, r, &|name, _| all && !v.live(name) || due.contains(&name))
+    let due = all && !v.live(&name(cfg)) || v.stale();
+    poll(ctx, cfg, r, due)
 }
 
-/// The host at `m` polled now unless its link is live: after a lane starts there, so the view holds its session.
-pub fn look_at(ctx: &Ctx, cfg: &Config, r: &dyn Runner, m: Option<&str>) -> Result<view::View> {
+/// This host polled now unless its link is live: after a lane starts, so the view holds its session.
+pub fn look_at(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<view::View> {
     let v = view::View::load(ctx, cfg)?;
-    poll(ctx, cfg, r, &|name, x| x == m && !v.live(name))
+    poll(ctx, cfg, r, !v.live(&name(cfg)))
 }
 
-fn poll(ctx: &Ctx, cfg: &Config, r: &dyn Runner, pick: &dyn Fn(&str, Option<&str>) -> bool) -> Result<view::View> {
+fn poll(ctx: &Ctx, cfg: &Config, r: &dyn Runner, due: bool) -> Result<view::View> {
     let events = working(&ctx.state)?;
-    let off = crate::hosts::idle_off(cfg, &events);
-    let known = hosts(cfg);
-    crate::db::view_prune(&ctx.state, &known.iter().map(|h| h.0.clone()).collect::<Vec<_>>())?;
-    let all = (known.into_iter())
-        .filter(|h| h.1.as_ref().is_none_or(|m| !off.contains(m)))
-        .filter(|h| pick(&h.0, h.1.as_deref()));
-    let all: Vec<_> = all.collect();
-    if all.is_empty() {
+    let name = name(cfg);
+    crate::db::view_prune(&ctx.state, std::slice::from_ref(&name))?;
+    if !due {
         return view::View::load(ctx, cfg);
     }
-    let one = |(name, m): (String, Option<String>)| {
-        let f = report(ctx, cfg, r, (&name, m.as_deref()), &events);
-        (name, m, f)
-    };
-    for (name, m, f) in all.into_iter().map(one) {
-        if let Ok(Frame {
-            body: frame::Body::Report(rep @ frame::Report { shed: None, .. }),
-            ..
-        }) = &f
-        {
-            let on = crate::hosts::On::new(r, m.as_deref());
-            if let Some(b) = crate::runner::Runner::shed(&on) {
-                let terms = rep.lanes.iter().filter_map(|s| s.session.clone()).collect();
-                let words = rep.words.clone();
-                crate::session::look::seed(&on, &b.wire, crate::session::look::Look { terms, words });
-            }
+    let f = watch::frame(r, &watch(ctx, cfg, &events, &name));
+    if let Ok(Frame {
+        body: frame::Body::Report(rep @ frame::Report { shed: None, .. }),
+        ..
+    }) = &f
+    {
+        if let Some(b) = r.shed() {
+            let terms = rep.lanes.iter().filter_map(|s| s.session.clone()).collect();
+            let words = rep.words.clone();
+            crate::session::look::seed(&b.wire, crate::session::look::Look { terms, words });
         }
-        intake::apply(ctx, cfg, (&name, m.as_deref()), (f, false))?;
     }
+    intake::apply(ctx, cfg, &name, (f, false))?;
     let v = view::View::load(ctx, cfg)?;
     crate::session::stamp::observe(ctx, cfg, r, &v.sessions())?;
     Ok(v)
 }
 
-/// The service's link to host `name` at `m`: `drover hosts watch` there kept open, each frame applied as it comes, dialled again after 1 s, doubling to `link_retry_max_secs`; it never returns.
-pub fn run(ctx: &Ctx, r: &dyn Runner, (name, m): (&str, Option<&str>), clock: fn() -> u64) {
+/// The service's link to this host, `name`: `drover hosts watch` kept open, each frame applied as it comes, dialled again after 1 s, doubling to `link_retry_max_secs`; it never returns.
+pub fn run(ctx: &Ctx, r: &dyn Runner, name: &str, clock: fn() -> u64) {
     let mut wait = 1;
     loop {
         let c = Ctx {
@@ -149,35 +100,22 @@ pub fn run(ctx: &Ctx, r: &dyn Runner, (name, m): (&str, Option<&str>), clock: fn
         let mut most = wait;
         if let Ok(cfg) = Config::load(&c.config) {
             most = cfg.limits.link_retry_max_secs;
-            let off = working(&c.state).map(|ev| crate::hosts::idle_off(&cfg, &ev));
-            if off.is_ok_and(|off| m.is_none_or(|m| !off.contains(m))) {
-                let (heard, why) = dial(&c, &cfg, r, (name, m), clock);
-                wait = if heard { 1 } else { wait };
-                let c = Ctx { now: clock(), ..c };
-                intake::apply(&c, &cfg, (name, m), (Err(why), true)).ok();
-            }
+            let (heard, why) = dial(&c, &cfg, r, name, clock);
+            wait = if heard { 1 } else { wait };
+            let c = Ctx { now: clock(), ..c };
+            intake::apply(&c, &cfg, name, (Err(why), true)).ok();
         }
         crate::clock::sleep(std::time::Duration::from_secs(wait));
         wait = (wait * 2).min(most.max(1));
     }
 }
 
-fn dial(
-    ctx: &Ctx,
-    cfg: &Config,
-    r: &dyn Runner,
-    (name, m): (&str, Option<&str>),
-    clock: fn() -> u64,
-) -> (bool, anyhow::Error) {
+fn dial(ctx: &Ctx, cfg: &Config, r: &dyn Runner, name: &str, clock: fn() -> u64) -> (bool, anyhow::Error) {
     let mut heard = false;
     let why = (|| -> Result<std::convert::Infallible> {
-        let mut w = watch(ctx, cfg, &working(&ctx.state)?, (name, m));
+        let mut w = watch(ctx, cfg, &working(&ctx.state)?, name);
         let args = crate::runner::argv(&["hosts", "watch"]);
-        let (prog, args) = match m {
-            Some(_) => crate::hosts::On::new(r, m).wrap(&exe(ctx, name), &args),
-            None => (ctx.exe.clone(), args),
-        };
-        let (mut tx, rx) = r.pipe(&prog, &args)?;
+        let (mut tx, rx) = r.pipe(&ctx.exe, &args)?;
         let (got, lines) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let rx = std::io::BufRead::lines(std::io::BufReader::new(rx));
@@ -202,12 +140,11 @@ fn dial(
                 now: clock(),
                 ..ctx.clone()
             };
-            intake::apply(&c, cfg, (name, m), (Ok(f), true))?;
+            intake::apply(&c, cfg, name, (Ok(f), true))?;
             if report {
-                let mut seen = view::View::load(&c, cfg)?.sessions();
-                seen.0.retain(|h| h.0.as_deref() == m);
+                let seen = view::View::load(&c, cfg)?.sessions();
                 crate::session::stamp::observe(&c, cfg, r, &seen)?;
-                let now = watch(&c, cfg, &working(&c.state)?, (name, m));
+                let now = watch(&c, cfg, &working(&c.state)?, name);
                 if now != w {
                     send(&serde_json::to_string(&now)?)?;
                     w = now;
@@ -219,23 +156,23 @@ fn dial(
     (heard, why)
 }
 
-/// Every host's sessions from `fresh`'s view (none: the database did not answer).
+/// This host's sessions from `fresh`'s view (none: the database did not answer).
 pub fn sessions(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> crate::session::Sessions {
     fresh(ctx, cfg, r).map(|v| v.sessions()).unwrap_or_default()
 }
 
-/// The view, every host with no fresh word polled first (a `drover` command's start; never serve's).
+/// The view, this host polled first when it has no fresh word (a `drover` command's start; never serve's).
 pub fn fresh(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<view::View> {
     look(ctx, cfg, r, false)
 }
 
-/// File `path` of spawn `sp`'s host: its verdict.md from the view when it has it, else read there.
-pub fn read(ctx: &Ctx, cfg: &Config, r: &dyn Runner, sp: Option<&Event>, path: &str) -> Option<String> {
+/// File `path` of spawn `sp`'s lane: its verdict.md from the view when it has it, else read here.
+pub fn read(ctx: &Ctx, cfg: &Config, sp: Option<&Event>, path: &str) -> Option<String> {
     let wt = sp.and_then(|e| e.str("worktree"));
     let named = wt.is_some_and(|wt| std::path::Path::new(wt).join("verdict.md") == std::path::Path::new(path));
     let seen = (sp.filter(|_| named)).and_then(|sp| {
         let v = view::View::load(ctx, cfg).ok()?;
         Some(v.worktree(sp)?.verdict.as_ref()?.text.clone())
     });
-    seen.or_else(|| crate::hosts::On::of(r, sp).read(std::path::Path::new(path)))
+    seen.or_else(|| std::fs::read_to_string(path).ok())
 }

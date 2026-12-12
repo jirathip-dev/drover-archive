@@ -46,7 +46,7 @@ pub fn doctor(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, json: bool, config
         Ok(cfg) if config_only => config_rows(ctx, &cfg, r, &mut rows),
         Ok(cfg) => {
             checks(ctx, &cfg, r, &mut rows);
-            rows.extend(sample.iter().flat_map(|s| limit_rows(ctx, &cfg, r, s)));
+            rows.extend(sample.iter().flat_map(|s| limit_rows(&cfg, r, s)));
             rows.extend(just_rows(ctx, &cfg, r));
             rows.extend(crate::status::doctor(ctx, &cfg));
             rows.extend(crate::backup::doctor(ctx, &cfg, r));
@@ -132,31 +132,12 @@ fn hygiene(
     }
 }
 
-fn limit_rows(ctx: &Ctx, cfg: &Config, r: &dyn Runner, main: &crate::host::Host) -> Vec<String> {
-    let seen = crate::hosts::cached(ctx);
+fn limit_rows(cfg: &Config, r: &dyn Runner, main: &crate::host::Host) -> Vec<String> {
     let n = |x: Option<f64>, p: usize| x.map_or("?".into(), |x| format!("{x:.p$}"));
     let mut rows = vec![];
-    for (name, h) in crate::hosts::cards(cfg, r) {
-        let machine = h.and_then(|h| h.machine.as_deref());
-        let (l, s) = (cfg.limits_on(machine), seen.get(&name).cloned().unwrap_or_default());
-        if machine.is_some() && !s.up {
-            continue;
-        }
-        let at = |p: u8| {
-            ["normal", "warn", "critical"]
-                .get(usize::from(p))
-                .map(|w| (*w).to_string())
-        };
-        let h = match machine {
-            None => main.clone(),
-            Some(_) => crate::host::Host {
-                cpu_idle: s.idle,
-                free_mem_gb: s.mem,
-                swapout: s.swap,
-                pressure: s.pressure.and_then(at),
-                ..crate::host::Host::default()
-            },
-        };
+    for (name, _) in crate::hosts::cards(cfg, r) {
+        let l = cfg.limits_on();
+        let h = main.clone();
         let low = h.free_mem_gb.is_some_and(|g| g < l.min_free_mem_gb);
         let text = format!(
             "limits {name} — cpu idle {}% (min {}%) · mem {} GB free (min {}) · swap-out {} pages/2s (max {}) → raise [hosts.{name}] or [limits] only if it has room",
@@ -468,16 +449,10 @@ fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
 
 fn just_rows(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Vec<String> {
     let mut rows = vec![];
-    for (name, h) in cfg.hosts.iter().filter(|h| h.1.enabled) {
-        let on = crate::hosts::On::new(r, h.machine.as_deref());
-        let (path, fix) = match on.machine {
-            Some(_) => (String::new(), format!("install just on {name}")),
-            None => (
-                format!("export PATH='{}'; ", crate::timer::job_path(ctx, cfg, r)),
-                "install just into a folder on the timer's PATH (apt-get install just, brew install just)".into(),
-            ),
-        };
-        let code = on
+    if let Some((name, _)) = cfg.main().filter(|h| h.1.enabled) {
+        let path = format!("export PATH='{}'; ", crate::timer::job_path(ctx, cfg, r));
+        let fix = "install just into a folder on the timer's PATH (apt-get install just, brew install just)";
+        let code = r
             .run("sh", &argv(&["-c", &format!("{path}command -v just")]))
             .map_or(255, |o| o.code);
         if code != 0 && code != 255 {
@@ -644,8 +619,8 @@ fn shed_rows(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
             format!("shed agent {id} — {cmd} not on the timer's PATH → install {cmd} in a folder on it ({path})");
         row(rows, found, '✗', &line);
     }
-    if let (Some(s), Some((host, _))) = (cfg.shed(), crate::link::hosts(cfg).first()) {
-        rows.extend(crate::shed::doctor_rows(r, &s.wire, host));
+    if let Some(s) = cfg.shed() {
+        rows.extend(crate::shed::doctor_rows(r, &s.wire, &crate::link::name(cfg)));
     }
     if let Ok(n) = crate::top::normal(ctx, cfg, r) {
         rows.push(n.first().map_or_else(

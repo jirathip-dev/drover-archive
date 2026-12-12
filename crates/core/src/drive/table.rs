@@ -76,7 +76,7 @@ impl Effects for Fx<'_> {
     }
 
     fn tell(&mut self, s: &IssueState, lane: &str, text: &str) -> Result<Option<&'static str>> {
-        let code = match super::tell(self.ctx, self.r, self.events, lane, text) {
+        let code = match super::tell(self.ctx, self.r, lane, text) {
             Some(true) => None,
             Some(false) => Some("NOT_SENT"),
             None => Some("ASLEEP"),

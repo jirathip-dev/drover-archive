@@ -102,9 +102,7 @@ pub fn preview(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str, events: &[E
                 keep_going(*o)
             )
         };
-        let sp = crate::events::last_spawn(events, lane);
-        let on = crate::hosts::On::of(r, sp);
-        if crate::term::tell(ctx, &on, lane, &text).is_ok() {
+        if crate::term::tell(ctx, r, lane, &text).is_ok() {
             ev(s.issue, "heads-up", json!({"key": key, "reason": text}))?;
         }
     }

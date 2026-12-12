@@ -210,11 +210,7 @@ impl Server<'_> {
         for l in &all {
             let t = m.entry(l.name.clone()).or_default();
             let w = t.watched(now);
-            let every = match (w, l.machine.is_some()) {
-                (false, _) => COLD_SECS,
-                (true, false) => 1,
-                (true, true) => cfg.limits.serve_remote_secs,
-            };
+            let every = if w { 1 } else { COLD_SECS };
             if t.read_at == 0 || l.session.is_some() && t.read_at + every <= now {
                 due.push((l, if w && !t.deep { DEEP } else { 200 }));
             }
@@ -222,7 +218,7 @@ impl Server<'_> {
         drop(m);
         for (l, n) in due {
             let got = match &l.session {
-                Some(s) => of(&l.on(&self.r), s, None, Some(n)).ok(),
+                Some(s) => of(&self.r, s, None, Some(n)).ok(),
                 None => archived(&ctx, &l.name),
             };
             if self.tails.put(&l.name, got, n, now) {

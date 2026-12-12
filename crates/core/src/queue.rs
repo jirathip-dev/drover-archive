@@ -1,5 +1,5 @@
 use crate::config::{Fleet, Serial};
-use crate::events::{age, fold, last_spawn, Event, IssueState, Json, States};
+use crate::events::{age, fold, Event, IssueState, Json, States};
 use crate::overlap::Conflicts;
 use anyhow::{anyhow, ensure, Result};
 use serde_json::{json, Value};
@@ -903,8 +903,6 @@ pub fn board(
         let hit = |e: &&Event| e.is("premerge-failed", fleet, n) || pass(e);
         let note = events.iter().rev().find(hit).and_then(|e| e.str("note"));
         let warn = note.map_or(String::new(), |t| format!("\n         ✗ {t}")) + &warn;
-        let away = s.and_then(|s| crate::hosts::offline(ctx, cfg, last_spawn(events, s.active_lane()?.1)));
-        let warn = away.map_or(String::new(), |h| format!("\n         {h}")) + &warn;
         let place = s.and_then(|s| at.get(s.active_lane()?.1)).filter(|p| !p.is_empty());
         let warn = place.map_or(String::new(), |p| format!("\n         on {p}")) + &warn;
         let wait =

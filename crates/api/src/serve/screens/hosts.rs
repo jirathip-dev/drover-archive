@@ -27,8 +27,8 @@ fn plural(n: usize, w: &str) -> String {
     format!("{n} {w}{}", if n == 1 { "" } else { "s" })
 }
 
-fn host_row(name: &str, kind: &str, on: bool, lanes: usize, left: usize) -> Value {
-    let mut sub = kind.to_string();
+fn host_row(name: &str, on: bool, lanes: usize, left: usize) -> Value {
+    let mut sub = "main host".to_string();
     if left > 0 {
         sub += &format!(" · {}", plural(left, "leftover"));
     }
@@ -39,14 +39,6 @@ fn host_row(name: &str, kind: &str, on: bool, lanes: usize, left: usize) -> Valu
     if !on {
         swipe.push(json!({"label": "On", "action": "host", "values": {"host": name, "to": "on"},
             "confirm": {"title": format!("Turn {name} on?"), "message": format!("New lanes may go to {name} again."), "ok": "Turn on"}}));
-    } else if kind != "main host" {
-        let live = if lanes == 1 {
-            "1 live lane finishes".into()
-        } else {
-            format!("{lanes} live lanes finish")
-        };
-        swipe.push(json!({"label": "Off", "tone": "bad", "action": "host", "values": {"host": name, "to": "off"},
-            "confirm": {"title": format!("Turn {name} off?"), "message": format!("No new lanes go to {name}; its {live} there."), "ok": "Turn off"}}));
     }
     if left > 0 {
         swipe.push(json!({"label": format!("Reap {left}"), "tone": "bad", "action": "reap", "values": {},
@@ -114,7 +106,7 @@ fn logins(ctx: &Ctx, cfg: &Config, r: &dyn crate::runner::Runner, ev: &[crate::e
 }
 
 fn spend(ctx: &Ctx, cfg: &Config, r: &dyn crate::runner::Runner) -> Value {
-    let s = crate::spend::read(ctx, cfg, r, (7, false));
+    let s = crate::spend::read(ctx, cfg, r, 7);
     let row = |kind: &str, x: &crate::spend::Row| {
         let mut row = json!({"type": "row", "id": format!("spend-{kind}-{}-{}", x.day, x.name), "title": x.name,
             "subtitle": {"text": x.day}, "value": x.cost});
@@ -152,22 +144,9 @@ impl Server<'_> {
         let rows: Vec<Value> = crate::hosts::cards(&cfg, &self.r)
             .into_iter()
             .map(|(name, h)| {
-                let main = h.is_none_or(|h| h.machine.is_none());
-                let kind = match h {
-                    _ if main => "main host",
-                    _ => "remote host",
-                };
-                let lanes = crate::hosts::lanes_on(&cfg, &ev, &name).len();
-                let mut row = host_row(
-                    &name,
-                    kind,
-                    h.is_none_or(|h| h.enabled),
-                    lanes,
-                    if main { left } else { 0 },
-                );
-                if main {
-                    row.put("figure", json!({"load": level}));
-                }
+                let lanes = crate::hosts::lanes_on(&ev, &name).len();
+                let mut row = host_row(&name, h.is_none_or(|h| h.enabled), lanes, left);
+                row.put("figure", json!({"load": level}));
                 row
             })
             .collect();

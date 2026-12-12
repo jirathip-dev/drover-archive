@@ -17,12 +17,6 @@ fn spawn(c: &drover::Ctx, issue: u64, role: &str, agent: &str) {
     ev(c, issue, "spawn", d);
 }
 
-fn air_spawn(c: &drover::Ctx, issue: u64, role: &str, agent: &str) {
-    let d = json!({"role": role, "agent": agent, "worktree": format!("/Users/me/worktrees/sendmeter/{agent}"),
-                   "pane": agent, "runtime": "shed", "host": "air", "machine": "air"});
-    ev(c, issue, "spawn", d);
-}
-
 fn merged(c: &drover::Ctx, issue: u64) {
     ev(
         c,
@@ -286,165 +280,19 @@ fn clean_removes_stray_cargo_folders_and_claude_temp_dirs() {
     );
 }
 
-struct Air<'a> {
-    over: OverSsh<'a>,
-    free_kb: u64,
-    home: PathBuf,
-    hang: Option<&'static str>,
-}
-
-const AIR_ROOT: &str = "~/.cache/hs-651-air";
-
-impl drover::runner::Runner for Air<'_> {
-    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
-        let line = args.iter().position(|a| a == "--").map(|i| args[i + 1..].join(" "));
-        let Some(line) = line.filter(|_| prog == "ssh" && args.iter().any(|a| a == "air")) else {
-            return self.over.run(prog, args);
-        };
-        self.over.f.calls.borrow_mut().push(format!("ssh air -- {line}"));
-        if line.starts_with("'df'") {
-            let df = format!(
-                "Filesystem 1024-blocks Used Available\n/dev/disk3 488000000 1 {}\n",
-                self.free_kb
-            );
-            return Ok(drover::runner::Out {
-                stdout: df,
-                ..Default::default()
-            });
-        }
-        if !line.contains(AIR_ROOT) {
-            return self.over.run(prog, args);
-        }
-        if self.hang.is_some_and(|h| line.contains(h)) {
-            return Ok(drover::runner::Out {
-                code: 124,
-                ..Default::default()
-            });
-        }
-        let o = std::process::Command::new("sh")
-            .args(["-c", &line])
-            .env("HOME", &self.home)
-            .output()?;
-        Ok(drover::runner::Out {
-            code: o.status.code().unwrap_or(1),
-            stdout: String::from_utf8_lossy(&o.stdout).into(),
-            stderr: String::from_utf8_lossy(&o.stderr).into(),
-        })
-    }
-    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<drover::runner::Out> {
-        if let Some(o) = boat(self, prog, args, input) {
-            return o;
-        }
-        let batch = drover::hosts::quote("sh", &["-c".into(), drover::hosts::EXISTS.into()]);
-        if args.last() == Some(&batch) || args.iter().any(|a| a.contains("'shed' 'connect'")) {
-            self.over.run_in(prog, args, input)
-        } else {
-            self.run(prog, args)
-        }
-    }
-    fn sleep(&self, _: u64) {}
-}
-
-fn air_setup(name: &str) -> (drover::Ctx, PathBuf, PathBuf) {
-    let d = tmpdir(name);
-    let cfg = CONFIG.replace("build_root = \"\"", "build_budget_gb = 1000");
-    let c = ctx(
-        &d,
-        &format!("{cfg}\n[hosts.air]\nmachine = \"air\"\nroot = \"{AIR_ROOT}\"\n"),
-    );
-    let home = d.join("air-home");
-    let s = home.join(AIR_ROOT.trim_start_matches("~/")).join(".build/.scratch");
-    (c, home, s)
-}
-
-fn housekeep(c: &drover::Ctx, home: &Path, air: &[(&str, &str)], free_kb: u64) -> (Vec<String>, String) {
-    housekeep_hanging(c, home, air, free_kb, None)
-}
-
-fn housekeep_hanging(
-    c: &drover::Ctx,
-    home: &Path,
-    air: &[(&str, &str)],
-    free_kb: u64,
-    hang: Option<&'static str>,
-) -> (Vec<String>, String) {
-    let sh = FakeShed::new();
-    sh.attach(c);
-    let air_sh = FakeShed::new();
-    for (n, st) in air {
-        air_sh.lane(n, st, "/x");
-    }
-    let f = Fake::default()
-        .reply(
-            "herdr status",
-            "client:\n  version: 0.9.5\n\nserver:\n  status: running\n  version: 0.9.5\n",
-        )
-        .reply("which shed", "/opt/shed/bin/shed\n")
-        .reply("git -C", "");
-    let r = Air {
-        over: OverSsh {
-            f: &f,
-            hosts: vec![("air", &air_sh)],
-        },
-        free_kb,
-        home: home.into(),
-        hang,
-    };
-    let (code, out) = run(c, &r, &["housekeep"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(
-        air_sh.methods().contains(&"ls".to_string()),
-        "air's lanes listed on its shed"
-    );
-    let calls = f.calls.borrow().clone();
-    (calls, out)
-}
-
-#[test]
-fn a_remote_hosts_ended_and_orphan_scratch_goes_at_housekeeping() {
-    let (c, home, s) = air_setup("scratch-remote");
-    air_spawn(&c, 12, "impl", "sendmeter-impl-12");
-    merged(&c, 12);
-    air_spawn(&c, 13, "impl", "sendmeter-impl-13");
-    let [ended, working, orphan] =
-        ["sendmeter-impl-12", "sendmeter-impl-13", "sendmeter-rev-9-r1"].map(|a| blob(&s, &format!("{a}/debug")));
-    let b = s.parent().unwrap();
-    let [built, building, unknown] =
-        ["sendmeter-impl-12", "sendmeter-impl-13", "sendmeter-rev-9-r1"].map(|a| blob(b, &format!("{a}/debug")));
-    let air = [("sendmeter-impl-12", "done"), ("sendmeter-impl-13", "working")];
-    let (calls, out) = housekeep(&c, &home, &air, 200 * 1_048_576);
-    assert!(!ended.exists() && !orphan.exists(), "{out}");
-    assert!(working.exists(), "a working lane's scratch stays: {out}");
-    assert!(!built.parent().unwrap().exists(), "{out}");
-    assert!(building.exists() && unknown.exists(), "{out}");
-    let freed = events(&c, "build-freed");
-    assert!(
-        freed
-            .iter()
-            .any(|e| e.str("agent") == Some("sendmeter-impl-12") && e.str("host") == Some("air")),
-        "{out}"
-    );
-    assert!(
-        calls
-            .iter()
-            .any(|l| l.starts_with("ssh air -- 'sh' '-c'") && l.contains(".scratch")),
-        "swept through air's runner"
-    );
-    for a in ["sendmeter-impl-12", "sendmeter-rev-9-r1"] {
-        assert!(
-            out.contains(&format!("scratch: air: removed {AIR_ROOT}/.build/.scratch/{a} ")),
-            "{out}"
-        );
-    }
-    assert!(out.contains("(lane ended)"), "{out}");
+fn tick(c: &drover::Ctx, sh: &FakeShed, f: &Fake) -> String {
+    let mut out = vec![];
+    let cfg = Config::load(&c.config).unwrap();
+    drover::check::sweep(c, &cfg, &sh.on(f), "local", &mut out, drover::check::Sweep::Tick).unwrap();
+    String::from_utf8(out).unwrap()
 }
 
 #[test]
 fn a_host_short_of_disk_drops_non_working_scratch_largest_first() {
-    let (c, home, s) = air_setup("scratch-low");
-    air_spawn(&c, 13, "impl", "sendmeter-impl-13");
-    air_spawn(&c, 13, "rev", "sendmeter-rev-13-r1");
-    air_spawn(&c, 14, "impl", "sendmeter-impl-14");
+    let (c, s) = setup("scratch-low", 1 << 40);
+    spawn(&c, 13, "impl", "sendmeter-impl-13");
+    spawn(&c, 13, "rev", "sendmeter-rev-13-r1");
+    spawn(&c, 14, "impl", "sendmeter-impl-14");
     let sized = |a: &str, kb: usize| {
         let p = s.join(a);
         std::fs::create_dir_all(&p).unwrap();
@@ -456,16 +304,19 @@ fn a_host_short_of_disk_drops_non_working_scratch_largest_first() {
         sized("sendmeter-rev-13-r1", 512),
         sized("sendmeter-impl-14", 256),
     );
-    let air = [
-        ("sendmeter-impl-13", "idle"),
-        ("sendmeter-rev-13-r1", "done"),
-        ("sendmeter-impl-14", "working"),
-    ];
-    let (_, out) = housekeep(&c, &home, &air, 1_048_576);
+    let sh = FakeShed::new();
+    sh.lane("sendmeter-impl-13", "idle", "/x");
+    sh.lane("sendmeter-rev-13-r1", "done", "/x");
+    sh.lane("sendmeter-impl-14", "working", "/x");
+    let f = Fake::default().reply(
+        "df -k /",
+        "Filesystem 1K-blocks Used Available\n/dev/disk1 104857600 0 1048576\n",
+    );
+    let out = tick(&c, &sh, &f);
     assert!(!small.exists() && !big.exists(), "{out}");
     assert!(busy.exists(), "a working lane's scratch is never touched: {out}");
     let at = |a: &str| {
-        out.find(&format!("scratch: air: removed {AIR_ROOT}/.build/.scratch/{a} "))
+        out.find(&format!("scratch: local: removed {}/{a} ", s.display()))
             .expect(&out)
     };
     assert!(
@@ -475,184 +326,18 @@ fn a_host_short_of_disk_drops_non_working_scratch_largest_first() {
     assert!(out.contains("(disk low)"), "{out}");
 }
 
-fn air_off(name: &str) -> (drover::Ctx, PathBuf, [PathBuf; 3]) {
-    let (c, home, s) = air_setup(name);
-    let text = std::fs::read_to_string(&c.config).unwrap();
-    std::fs::write(&c.config, format!("{text}enabled = false\n")).unwrap();
-    for (n, a) in [
-        (12, "sendmeter-impl-12"),
-        (13, "sendmeter-impl-13"),
-        (14, "sendmeter-impl-14"),
-    ] {
-        air_spawn(&c, n, "impl", a);
-    }
-    merged(&c, 12);
-    let dirs = ["sendmeter-impl-12", "sendmeter-impl-13", "sendmeter-impl-14"].map(|a| blob(&s, &format!("{a}/debug")));
-    (c, home, dirs)
-}
-
-fn air_off_runner<'a>(home: &Path, f: &'a Fake, air: &'a FakeShed) -> Air<'a> {
-    Air {
-        over: OverSsh {
-            f,
-            hosts: vec![("air", air)],
-        },
-        free_kb: 200 * 1_048_576,
-        home: home.into(),
-        hang: None,
-    }
-}
-
-fn air_off_hosts(c: &drover::Ctx) -> (Fake, FakeShed, FakeShed) {
-    let wt = AIR_WT;
-    let ssh = "ssh -oBatchMode=yes -oConnectTimeout=10 -oControlMaster=auto -oControlPath=/tmp/drover-ssh-%C -oControlPersist=10m air -- ";
-    let f = Fake::default()
-        .reply("gh api graphql -f", r#"{"data": {"repository": {}}}"#)
-        .reply(&format!("{ssh}'sh' '-c' 'test -e"), "")
-        .reply(&format!("{ssh}'git' '--no-replace-objects' '-C' '{wt}' 'status'"), "")
-        .reply(
-            &format!("{ssh}'git' '--no-replace-objects' '-C' '{wt}' 'rev-list'"),
-            "0\n",
-        )
-        .reply(ssh, "");
-    let here = FakeShed::attached(c);
-    here.lane("sendmeter-impl-13", "working", "/x");
-    let air = FakeShed::new();
-    air.lane("sendmeter-impl-14", "idle", "/y");
-    (f, here, air)
-}
-
-const AIR_WT: &str = "/Users/me/worktrees/sendmeter/sendmeter-impl-12";
-
-#[test]
-fn clean_sweeps_a_disabled_but_reachable_host() {
-    let (c, home, [dead, ..]) = air_off("scratch-off-clean");
-    let wt = AIR_WT;
-    let (f, _here, air) = air_off_hosts(&c);
-    let (code, dry) = run(&c, &air_off_runner(&home, &f, &air), &["clean"]);
-    assert_eq!(code, 0, "{dry}");
-    assert!(!dry.contains("not cleaned"), "{dry}");
-    assert!(
-        dry.contains(&format!(
-            "would remove air:{wt} (pane sendmeter-impl-12, sendmeter#12 merged)"
-        )),
-        "{dry}"
-    );
-    assert!(
-        dry.contains(&format!(
-            "would remove scratch air:{AIR_ROOT}/.build/.scratch/sendmeter-impl-12"
-        )),
-        "{dry}"
-    );
-    assert!(dead.exists(), "a dry run removes nothing");
-    let (f, _here, air) = air_off_hosts(&c);
-    let r = air_off_runner(&home, &f, &air);
-    let (code, out) = run(&c, &r, &["clean", "--yes"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(
-        out.contains(&format!("removed air:{wt} (sendmeter#12 merged)")),
-        "{out}"
-    );
-    let calls = f.calls.borrow();
-    assert!(
-        calls
-            .iter()
-            .any(|l| l.contains(" air ") && l.contains("worktree") && l.contains("remove") && l.contains(wt)),
-        "{calls:?}"
-    );
-    drop(calls);
-    assert!(!dead.exists(), "{out}");
-    assert!(
-        out.contains(&format!(
-            "scratch: air: removed {AIR_ROOT}/.build/.scratch/sendmeter-impl-12 "
-        )),
-        "{out}"
-    );
-}
-
-#[test]
-fn a_disabled_hosts_scratch_stays_only_for_its_own_live_agents() {
-    let (c, home, [dead, moved, live]) = air_off("scratch-off-reclaim");
-    let (f, _here, air) = air_off_hosts(&c);
-    let r = air_off_runner(&home, &f, &air);
-    let (code, out) = run(&c, &r, &["reclaim", "--apply"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(!dead.exists() && !moved.exists(), "{out}");
-    assert!(live.exists(), "the Air's own live agent keeps its scratch: {out}");
-    assert!(
-        out.contains(&format!(
-            "scratch: air: removed {AIR_ROOT}/.build/.scratch/sendmeter-impl-13 "
-        )),
-        "{out}"
-    );
-}
-
-#[test]
-fn reclaim_sweeps_an_enabled_hosts_finished_scratch_and_spares_live_lanes() {
-    let (c, home, s) = air_setup("scratch-on-reclaim");
-    air_spawn(&c, 12, "rev", "sendmeter-rev-12-r1");
-    ev(&c, 12, "verdict", json!({"verdict": "FAIL", "sha": "a"}));
-    air_spawn(&c, 14, "impl", "sendmeter-impl-14");
-    let [done, live] = ["sendmeter-rev-12-r1", "sendmeter-impl-14"].map(|a| blob(&s, &format!("{a}/debug")));
-    let path = format!("{AIR_ROOT}/.build/.scratch/sendmeter-rev-12-r1");
-    let (f, _here, air) = air_off_hosts(&c);
-    let (code, dry) = run(&c, &air_off_runner(&home, &f, &air), &["reclaim"]);
-    assert_eq!(code, 0, "{dry}");
-    assert!(
-        dry.contains(&format!("would remove scratch air:{path} (lane finished)")),
-        "{dry}"
-    );
-    assert!(done.exists(), "a preview removes nothing");
-    let (f, _here, air) = air_off_hosts(&c);
-    let (code, out) = run(&c, &air_off_runner(&home, &f, &air), &["reclaim", "--apply"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(!done.exists(), "{out}");
-    assert!(live.exists(), "a live lane's scratch is never touched: {out}");
-    assert!(out.contains(&format!("scratch: air: removed {path} ")), "{out}");
-}
-
-#[test]
-fn a_verdict_frees_its_remote_reviewers_scratch() {
-    let (c, home, s) = air_setup("scratch-verdict-remote");
-    let d = json!({"role": "rev", "agent": "sendmeter-rev-12-r1", "pane": "sendmeter-rev-12-r1", "runtime": "shed",
-                   "worktree": "/Users/me/worktrees/sendmeter/sendmeter-rev-12-r1", "root": AIR_ROOT,
-                   "host": "air", "machine": "air"});
-    ev(&c, 12, "spawn", d);
-    let [rev, other] = ["sendmeter-rev-12-r1", "sendmeter-impl-13"].map(|a| blob(&s, &format!("{a}/debug")));
-    let head = "1111111111111111111111111111111111111111";
-    let file = c.state.with_file_name("verdict.md");
-    std::fs::write(&file, "FAIL\n").unwrap();
-    let f = Fake::default().reply("gh api repos/jirathip-dev/sendmeter/branches/issue-12", head);
-    let air = FakeShed::new();
-    let r = air_off_runner(&home, &f, &air);
-    let args = [
-        "verdict",
-        "sendmeter",
-        "12",
-        "FAIL",
-        "--sha",
-        head,
-        "--file",
-        file.to_str().unwrap(),
-    ];
-    let (code, out) = run(&c, &r, &args);
-    assert_eq!(code, 0, "{out}");
-    assert!(!rev.exists(), "{out}");
-    assert!(other.exists(), "only the reviewer's own scratch goes: {out}");
-    assert!(out.contains("(verdict recorded)"), "{out}");
-}
-
 #[test]
 fn a_lane_no_longer_running_in_shed_is_swept_without_a_verdict() {
-    let (c, home, s) = air_setup("scratch-crashed");
-    air_spawn(&c, 12, "rev", "sendmeter-rev-12-r1");
-    air_spawn(&c, 13, "impl", "sendmeter-impl-13");
+    let (c, s) = setup("scratch-crashed", 1 << 40);
+    spawn(&c, 12, "rev", "sendmeter-rev-12-r1");
+    spawn(&c, 13, "impl", "sendmeter-impl-13");
     let [crashed, idle] = ["sendmeter-rev-12-r1", "sendmeter-impl-13"].map(|a| blob(&s, &format!("{a}/debug")));
     let b = s.parent().unwrap();
     let [crashed_build, idle_build] =
         ["sendmeter-rev-12-r1", "sendmeter-impl-13"].map(|a| blob(b, &format!("{a}/debug")));
-    let air = [("sendmeter-impl-13", "idle")];
-    let (_, out) = housekeep(&c, &home, &air, 200 * 1_048_576);
+    let sh = FakeShed::new();
+    sh.lane("sendmeter-impl-13", "idle", "/x");
+    let out = tick(&c, &sh, &Fake::default());
     assert!(!crashed.exists(), "{out}");
     assert!(!crashed_build.parent().unwrap().exists(), "{out}");
     assert!(
@@ -660,113 +345,31 @@ fn a_lane_no_longer_running_in_shed_is_swept_without_a_verdict() {
         "a live lane is never touched: {out}"
     );
     assert!(
-        out.contains(&format!(
-            "scratch: air: removed {AIR_ROOT}/.build/.scratch/sendmeter-rev-12-r1 "
-        )),
-        "{out}"
-    );
-}
-
-fn locked(b: &Path, agent: &str, kb: usize) -> PathBuf {
-    let p = b.join(agent).join("debug");
-    std::fs::create_dir_all(&p).unwrap();
-    std::fs::write(p.join(".cargo-lock"), "").unwrap();
-    std::fs::write(p.join("blob"), vec![1u8; kb * 1024]).unwrap();
-    p
-}
-
-#[test]
-fn housekeeping_trims_a_remote_build_folder_over_budget_but_never_a_live_lanes() {
-    let (c, home, s) = air_setup("build-remote-trim");
-    let text = std::fs::read_to_string(&c.config).unwrap();
-    std::fs::write(
-        &c.config,
-        text.replace("build_budget_gb = 1000", "build_budget_gb = 0.0005"),
-    )
-    .unwrap();
-    let b = s.parent().unwrap();
-    air_spawn(&c, 13, "impl", "sendmeter-impl-13");
-    let old = locked(b, "sendmeter-impl-1099", 512);
-    let live = locked(b, "sendmeter-impl-13", 1024);
-    let (_, out) = housekeep(&c, &home, &[("sendmeter-impl-13", "idle")], 200 * 1_048_576);
-    assert!(!old.exists(), "an old lane's build goes over budget: {out}");
-    assert!(live.exists(), "a live lane's build is never trimmed: {out}");
-    assert!(
-        out.contains(&format!(
-            "builds: air: trimmed {AIR_ROOT}/.build/sendmeter-impl-1099/debug"
-        )),
-        "{out}"
-    );
-    assert!(
-        out.contains(&format!(
-            "builds: air: keep {AIR_ROOT}/.build/sendmeter-impl-13/debug/: a live lane"
-        )),
+        out.contains(&format!("scratch: local: removed {}/sendmeter-rev-12-r1 ", s.display())),
         "{out}"
     );
 }
 
 #[test]
-fn a_remote_lane_done_past_the_stall_is_no_live_lane_to_the_build_trim() {
-    let (c, home, s) = air_setup("build-remote-done");
-    let text = std::fs::read_to_string(&c.config).unwrap();
-    std::fs::write(
-        &c.config,
-        text.replace("build_budget_gb = 1000", "build_budget_gb = 0.0005"),
-    )
-    .unwrap();
+fn the_sweep_runs_before_the_build_trim() {
+    let (c, s) = setup("build-trim-order", 6000);
     let b = s.parent().unwrap();
-    air_spawn(&c, 13, "impl", "sendmeter-impl-13");
-    ev(
-        &c,
-        13,
-        "lane-state",
-        json!({"agent": "sendmeter-impl-13", "state": "done", "since": 10}),
-    );
-    let done = locked(b, "sendmeter-impl-13", 1024);
-    let (_, out) = housekeep(&c, &home, &[("sendmeter-impl-13", "done")], 200 * 1_048_576);
-    assert!(!done.exists(), "a done lane's build is trimmed: {out}");
-    assert!(!out.contains("a live lane"), "{out}");
-}
-
-#[test]
-fn a_lane_ending_on_a_remote_host_loses_its_build_folder_in_that_pass() {
-    let (c, home, s) = air_setup("build-remote-ended");
-    let b = s.parent().unwrap();
-    air_spawn(&c, 12, "impl", "sendmeter-impl-12");
-    ev(&c, 12, "closed", json!({}));
-    air_spawn(&c, 13, "impl", "sendmeter-impl-13");
-    let ended = locked(b, "sendmeter-impl-12", 64);
-    let live = locked(b, "sendmeter-impl-13", 64);
-    let air = [("sendmeter-impl-12", "idle"), ("sendmeter-impl-13", "idle")];
-    let (_, out) = housekeep(&c, &home, &air, 200 * 1_048_576);
-    assert!(!ended.parent().unwrap().exists(), "{out}");
-    assert!(live.exists(), "{out}");
-    assert!(
-        out.contains(&format!("builds: air: removed {AIR_ROOT}/.build/sendmeter-impl-12 ")),
-        "{out}"
-    );
-    assert!(
-        out.contains(&format!("builds: air: {AIR_ROOT}/.build at ")),
-        "an under-budget host still logs: {out}"
-    );
-}
-
-#[test]
-fn a_remote_trim_that_times_out_says_so_and_the_ended_lane_still_goes() {
-    let (c, home, s) = air_setup("build-remote-hang");
-    let b = s.parent().unwrap();
-    air_spawn(&c, 12, "impl", "sendmeter-impl-12");
+    spawn(&c, 12, "impl", "sendmeter-impl-12");
     merged(&c, 12);
-    let ended = locked(b, "sendmeter-impl-12", 64);
-    let (_, out) = housekeep_hanging(&c, &home, &[], 200 * 1_048_576, Some("is building"));
-    assert!(
-        out.contains(&format!("builds: air: trim of {AIR_ROOT}/.build timed out")),
-        "{out}"
-    );
-    assert!(
-        !ended.parent().unwrap().exists(),
-        "the sweep runs before the trim: {out}"
-    );
+    let ended = blob(b, "sendmeter-impl-12/debug");
+    let stray = blob(b, "stray/debug");
+    std::fs::write(stray.join(".cargo-lock"), "").unwrap();
+    std::fs::write(stray.join("more"), vec![0u8; 8192]).unwrap();
+    age(&stray, 1_000);
+    let sh = FakeShed::new();
+    sh.attach(&c);
+    let out = budget(&c, &sh);
+    assert!(!ended.exists() && !stray.exists(), "{out}");
+    let removed = out
+        .find(&format!("builds: local: removed {}/sendmeter-impl-12 ", b.display()))
+        .expect(&out);
+    let trimmed = out.find("builds: trimmed").expect(&out);
+    assert!(removed < trimmed, "the sweep runs before the trim: {out}");
 }
 
 #[test]

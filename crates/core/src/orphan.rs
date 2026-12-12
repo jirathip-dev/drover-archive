@@ -45,7 +45,7 @@ pub fn orphans(ctx: &Ctx, cfg: &Config, r: &dyn Runner, min_secs: u64) -> Result
         return Ok(found);
     }
     let live = crate::check::live_lanes(ctx, cfg, r)?;
-    let spare: Vec<PathBuf> = (crate::hosts::lane_dirs(&working(&ctx.state)?, None).into_iter())
+    let spare: Vec<PathBuf> = (crate::hosts::lane_dirs(&working(&ctx.state)?).into_iter())
         .filter(|(_, agent)| live.contains(agent))
         .map(|(d, _)| d)
         .collect();

@@ -362,11 +362,10 @@ impl Server<'_> {
     pub(super) fn blocks(&self, ctx: &Ctx, q: &BTreeMap<String, String>, chat: Chat) -> LaneChat {
         let num = |k: &str| q.get(k).and_then(|v| v.parse().ok());
         let acp = || {
-            let (agent, ev) = (q.get("agent")?, working(&ctx.state).ok()?);
-            let on = crate::hosts::On::of(&self.r, crate::events::last_spawn(&ev, agent));
+            let agent = q.get("agent")?;
             let n = num("n").or_else(|| num("lines")).unwrap_or(200).min(200);
             let seq = q.get("before").and_then(|v| v.parse::<u64>().ok()).filter(|&s| s > 0);
-            crate::session::transcript::page(&on, ctx, agent, seq, n)
+            crate::session::transcript::page(&self.r, ctx, agent, seq, n)
         };
         let Some(ev) = self.export.is_none().then(acp).flatten() else {
             return LaneChat { chat, blocks: vec![] };
@@ -471,7 +470,7 @@ impl Server<'_> {
         };
         let seen = crate::hosts::cached(ctx);
         let host = |(name, h): (String, Option<&crate::config::HostCfg>)| {
-            let n = crate::hosts::lanes_on(&cfg, &events, &name).len();
+            let n = crate::hosts::lanes_on(&events, &name).len();
             let on = |s| crate::hosts::shown(&cfg.limits, h.is_none_or(|h| h.enabled), s, n, ctx.now);
             let (t, detail) = seen.get(&name).map_or(("g", "this host".into()), on);
             Row {
@@ -1044,7 +1043,7 @@ impl Server<'_> {
             Ok((c, ev)) if x == "shed" => out("200 OK", &self.shed_rows(ctx, &c, &ev)),
             Ok((c, _)) => {
                 let days = f.get("days").and_then(|d| d.parse().ok()).unwrap_or(7);
-                out("200 OK", &spend(&crate::spend::read(ctx, &c, &self.r, (days, false))))
+                out("200 OK", &spend(&crate::spend::read(ctx, &c, &self.r, days)))
             }
             Err(e) => reply("500 Internal Server Error", "ERROR", format!("{e:#}")),
         }

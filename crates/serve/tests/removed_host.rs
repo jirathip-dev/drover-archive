@@ -73,22 +73,6 @@ fn a_verify_lane_on_the_main_host_is_driven_past_an_earlier_lane_on_a_removed_ho
 }
 
 #[test]
-fn a_lane_only_on_a_removed_host_is_an_owner_card_naming_the_host_and_the_lane() {
-    let d = tmpdir("removed-host-card");
-    let c = ctx(&d, CONFIG);
-    on_gone_host(&c, 1, "impl", "sendmeter-impl-12", false);
-    let sh = FakeShed::new();
-    sh.attach(&c);
-    let (code, out) = run(&c, &drive_fake(), &["waiting", "sendmeter", "--json"]);
-    assert_eq!(code, 0, "{out}");
-    let rows: serde_json::Value = serde_json::from_str(&out).unwrap();
-    let row = rows.as_array().unwrap().iter().find(|w| w["issue"] == 12).unwrap();
-    assert_eq!(row["who"], "owner", "{out}");
-    let what = row["what"].as_str().unwrap();
-    assert!(what.contains(GONE) && what.contains("sendmeter-impl-12"), "{what}");
-}
-
-#[test]
 fn a_removed_hosts_view_rows_are_dropped_on_the_next_look() {
     let d = tmpdir("removed-host-prune");
     let c = ctx(&d, CONFIG);

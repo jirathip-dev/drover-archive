@@ -95,16 +95,15 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `ci-red-fix` | | | red | none | none | done | | ci-fail | drive | `act_minutes` |  |  | fix, needs-human | pushed, CI red: a fix round with each failed check's log tail, no review |
 | `no-change` | | | | FAIL | none | done | | no-change | drive | `act_minutes` |  |  | review, ready | done with no change: review the same head |
 | `lane-blocked` | | | | none, FAIL | none | blocked | | raise-card | drive | `act_minutes` |  | orch | needs-human | the lane is blocked: a card |
-| `host-offline` | | offline | | none, FAIL | none | | | wait | drive | `host_offline_minutes` · host heard | move |  |  | the lane's host is offline |
-| `done-no-pr` | | up, loaded, draining | none | none | none | done | | nudge | lane | `stall_minutes` |  |  |  | turn done with no PR: open one |
-| `need-input` | | up, loaded, draining | | none, FAIL | none | need-input | | nudge | lane | `stall_minutes` |  |  |  | the lane needs input with no ask: file one |
-| `round-start` | none | up, loaded, draining | | none, FAIL | none | none, working | | spawn-build | drive | `act_minutes` |  |  |  | start this round's lane |
-| `working` | running | up, draining | | none, FAIL | none | none, working | | wait | lane | `silent_minutes` · heard | nudge, respawn |  |  | the lane is working |
+| `done-no-pr` | | up, loaded | none | none | none | done | | nudge | lane | `stall_minutes` |  |  |  | turn done with no PR: open one |
+| `need-input` | | up, loaded | | none, FAIL | none | need-input | | nudge | lane | `stall_minutes` |  |  |  | the lane needs input with no ask: file one |
+| `round-start` | none | up, loaded | | none, FAIL | none | none, working | | spawn-build | drive | `act_minutes` |  |  |  | start this round's lane |
+| `working` | running | up | | none, FAIL | none | none, working | | wait | lane | `silent_minutes` · heard | nudge, respawn |  |  | the lane is working |
 | `working-loaded` | running | loaded | | none, FAIL | none | none, working | | wait | lane | `host_wait_minutes` · heard | move |  |  | the lane is working on a loaded host |
-| `limited` | limited | up, loaded, draining | | none, FAIL | none | none, working | | continue-at-reset | drive | `stall_minutes` · reset | respawn |  |  | rate-limited: continue at the reset |
-| `lane-ended-working` | done, asleep | up, loaded, draining | | none, FAIL | none | working | | wait | lane | `stall_minutes` · heard | respawn |  |  | the lane ended its turn still reporting working: respawn it once it is quiet for stall_minutes |
-| `lane-ended` | done, asleep | up, loaded, draining | | none, FAIL | none | none | | wait | lane | `stall_minutes` · heard | nudge, respawn |  |  | the lane ended its turn with no report |
-| `lane-lost` | exited, gone | up, loaded, draining | | none, FAIL | none | none, working | | respawn | drive | `act_minutes` |  |  |  | the lane is gone: respawn it |
+| `limited` | limited | up, loaded | | none, FAIL | none | none, working | | continue-at-reset | drive | `stall_minutes` · reset | respawn |  |  | rate-limited: continue at the reset |
+| `lane-ended-working` | done, asleep | up, loaded | | none, FAIL | none | working | | wait | lane | `stall_minutes` · heard | respawn |  |  | the lane ended its turn still reporting working: respawn it once it is quiet for stall_minutes |
+| `lane-ended` | done, asleep | up, loaded | | none, FAIL | none | none | | wait | lane | `stall_minutes` · heard | nudge, respawn |  |  | the lane ended its turn with no report |
+| `lane-lost` | exited, gone | up, loaded | | none, FAIL | none | none, working | | respawn | drive | `act_minutes` |  |  |  | the lane is gone: respawn it |
 
 ### `design-review` (file `design-review`) · reads ask
 
@@ -120,14 +119,13 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `ask-open` | | | open | | wait | owner | `ask_waiting_minutes` | remind | owner |  | waiting on the owner's answer |
 | `decided` | | | answered | | deliver | drive | `act_minutes` |  |  |  | apply the answer |
-| `host-offline` | | offline | none | | wait | drive | `host_offline_minutes` · host heard | move |  |  | the lane's host is offline |
-| `no-lane` | none | up, loaded, draining | none | | wait | owner | `ask_waiting_minutes` |  | owner |  | no design lane: spawn its role |
-| `working` | running | up, draining | none | | wait | lane | `silent_minutes` · heard | nudge, respawn |  |  | the lane is working |
+| `no-lane` | none | up, loaded | none | | wait | owner | `ask_waiting_minutes` |  | owner |  | no design lane: spawn its role |
+| `working` | running | up | none | | wait | lane | `silent_minutes` · heard | nudge, respawn |  |  | the lane is working |
 | `working-loaded` | running | loaded | none | | wait | lane | `host_wait_minutes` · heard | move |  |  | the lane is working on a loaded host |
-| `limited` | limited | up, loaded, draining | none | | continue-at-reset | drive | `stall_minutes` · reset | respawn |  |  | rate-limited: continue at the reset |
-| `ended` | done, asleep | up, loaded, draining | none | done | hand-off | drive | `act_minutes` | nudge, respawn |  | design-review | the design lane ended: hand off for review |
-| `ended-no-push` | done, asleep | up, loaded, draining | none | none, working, blocked, need-input, waiting | respawn | drive | `act_minutes` |  |  |  | the design lane ended with no turn done: respawn it |
-| `lost` | exited, gone | up, loaded, draining | none | | respawn | drive | `act_minutes` |  |  |  | the design lane is gone: respawn it |
+| `limited` | limited | up, loaded | none | | continue-at-reset | drive | `stall_minutes` · reset | respawn |  |  | rate-limited: continue at the reset |
+| `ended` | done, asleep | up, loaded | none | done | hand-off | drive | `act_minutes` | nudge, respawn |  | design-review | the design lane ended: hand off for review |
+| `ended-no-push` | done, asleep | up, loaded | none | none, working, blocked, need-input, waiting | respawn | drive | `act_minutes` |  |  |  | the design lane ended with no turn done: respawn it |
+| `lost` | exited, gone | up, loaded | none | | respawn | drive | `act_minutes` |  |  |  | the design lane is gone: respawn it |
 
 ### `merged`, `closed` (file `ended`) · reads lane
 
@@ -186,12 +184,11 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `decided` | | | | | answered | deliver | drive | `act_minutes` |  |  |  | apply the answer |
 | `recorded-here` | | | | PASS, FAIL | none | reconcile | drive | `act_minutes` |  | orch |  | a recorded verdict at review: reconcile |
 | `refused` | | | | refused | none | record | drive | `stall_minutes` |  |  |  | the verdict was refused: the check fixes it |
-| `host-offline` | | offline | | none | none | wait | drive | `host_offline_minutes` · host heard | move |  |  | the check's host is offline |
-| `start` | none | up, loaded, draining | | none | none | spawn-check | drive | `act_minutes` |  |  |  | start the check lane |
-| `reviewing` | running | up, loaded, draining | | none | none | wait | lane | `check_quiet_minutes` · heard | respawn-check |  |  | the check is working |
-| `limited` | limited | up, loaded, draining | | none | none | continue-at-reset | drive | `stall_minutes` · reset | respawn-check |  |  | rate-limited: continue at the reset |
-| `no-verdict` | done, asleep | up, loaded, draining | | none | none | wait | lane | `stall_minutes` · heard | nudge, respawn-check |  |  | the check ended with no verdict |
-| `lost` | exited, gone | up, loaded, draining | | none | none | wait | drive | `stall_minutes` · heard | respawn-check |  |  | the check is gone: respawn it once it is quiet for stall_minutes |
+| `start` | none | up, loaded | | none | none | spawn-check | drive | `act_minutes` |  |  |  | start the check lane |
+| `reviewing` | running | up, loaded | | none | none | wait | lane | `check_quiet_minutes` · heard | respawn-check |  |  | the check is working |
+| `limited` | limited | up, loaded | | none | none | continue-at-reset | drive | `stall_minutes` · reset | respawn-check |  |  | rate-limited: continue at the reset |
+| `no-verdict` | done, asleep | up, loaded | | none | none | wait | lane | `stall_minutes` · heard | nudge, respawn-check |  |  | the check ended with no verdict |
+| `lost` | exited, gone | up, loaded | | none | none | wait | drive | `stall_minutes` · heard | respawn-check |  |  | the check is gone: respawn it once it is quiet for stall_minutes |
 
 ## Flow `pass`
 

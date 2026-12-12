@@ -50,7 +50,7 @@ pub fn tmp(p: &Plan) -> PathBuf {
 }
 
 /// The lane's srt settings: writes to its worktree, build and temp; reads of system, toolchains and its repo; no other home folder; network to `HOSTS` only.
-pub fn settings(ctx: &Ctx, f: &Fleet, p: &Plan, local: bool) -> Value {
+pub fn settings(ctx: &Ctx, f: &Fleet, p: &Plan) -> Value {
     let h = home();
     let at = |r: &[&str]| r.iter().map(|d| h.join(d)).collect::<Vec<_>>();
     let needs = providers::get(&p.harness).sandbox(ctx, &p.profile);
@@ -64,10 +64,8 @@ pub fn settings(ctx: &Ctx, f: &Fleet, p: &Plan, local: bool) -> Value {
     let mut read: Vec<PathBuf> = [repo, ctx.config.clone()].into();
     read.extend(Path::new(&ctx.exe).parent().map(Path::to_path_buf));
     read.extend(at(&READ).into_iter().chain(needs.read).chain(write.clone()));
-    if local {
-        write = resolved(write, false);
-        read = resolved(read, true);
-    }
+    write = resolved(write, false);
+    read = resolved(read, true);
     let deny: Vec<PathBuf> = std::iter::once(h.clone())
         .chain(at(&DENY))
         .chain([crate::secret::dir(ctx)])

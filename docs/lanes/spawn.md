@@ -3,7 +3,7 @@
 `drover spawn` refuses before creating anything:
 
 - `HOST_BUSY`: memory pressure critical, CPU idle under `min_cpu_idle` (#2314: the host's CPU ticks over
-  `cpu_window_minutes`, drover's own drive, kick, housekeep and serve counted idle; a remote host's from its last link frame;
+  `cpu_window_minutes`, drover's own drive, kick, housekeep and serve counted idle;
   #1780: macOS's load average counts waiting threads, so it is no gate), or pressure warn with a sustained
   swap-out rate (the median of the last 5 samples) over `swapout_rate` (#2072: warn alone admits);
   one spike admits. The reason names the limit that refused. `--force` overrides and logs an `override` event with `by` (`owner` or `orchestrator-<id>`);
@@ -21,8 +21,7 @@
   `.next/`, `dist/`, `.cache/` and the fleet's `build_dirs`, only git-ignored ones) and their sizes, then asks; `--apply`
   skips the question. Idle means no live lane, no process with its cwd there, HEAD not moved and no changed or
   untracked file modified in 7 days. Sources, branches and worktree registrations stay. Sizes are logical: an
-  APFS-cloned folder shares blocks, so freeing it may save less. #1215: it also sweeps each enabled remote host's
-  finished lanes' build and scratch folders, a lane no longer running in shed included (never a live lane's); a verdict frees its reviewer's scratch folder.
+  APFS-cloned folder shares blocks, so freeing it may save less. A verdict frees its reviewer's scratch folder.
 - `LANE_LIVE`: a live agent is in the worktree, or the log has an unfinished lane whose terminal is still up. A logged lane whose terminal is gone from the host it started on is a failed start (#2228): the spawn replaces it, logs `supersede` and counts it in the start count, with no card.
 - `WORKTREE_DIRTY`: unpushed or uncommitted work from no known lane.
 - `SERIAL_BUSY`, `CAP`, `MCP_FORBIDDEN`, `MERGED`: see `drover help --agent`.
@@ -38,13 +37,11 @@ machine clones nothing. A filesystem without reflinks skips with the error in `b
 copy. A `CARGO_TARGET_DIR` in a fleet's `env` or `shared_cache` does not load: a build folder two checkouts share
 gives one the other's build (#2337). Over `[limits] build_budget_gb` (default 20), drive's pass removes the
 build folders' profiles (`<agent>/debug`, ...), oldest first, whose `.cargo-lock` no cargo holds, never one
-building nor a live lane's: on the main host
-(and in `reclaim`) directly, on each `[hosts]` machine over ssh in every tick (there `lsof` tells a building one and its shed the live ones), one `builds: <host>:` line each with its total and what it freed, or its error. A host short
+building nor a live lane's (and in `reclaim`). A host short
 of disk (`DISK_LOW`) first loses every such profile, then its disk is read again. #536: each lane also gets a private scratch
 dir, `DROVER_SCRATCH_TARGET=<root>/.build/.scratch/<agent>`, for second builds and checkouts (base, staging, head);
 the hook refuses a `CARGO_TARGET_DIR` or `--target-dir` outside `<root>/.build` (`REFUSED SCRATCH_TARGET`). Scratch dirs
-count toward `build_budget_gb` (oldest go first); drive deletes a lane's once it ended. #651: on every enabled host
-(remote ones in the tick, before their trim, even past its budget; `[limits] sweep_remote = false` keeps it to this one) a scratch dir stays only
+count toward `build_budget_gb` (oldest go first); drive deletes a lane's once it ended. #651: a scratch dir stays only
 while its agent is working, or its agent still runs in shed and it is an open issue's latest lane of its role or no spawn names it yet;
 a lane no longer running in shed counts as finished, verdict or not (#1215), so its build folder goes too.
 Under `min_free_gb` every non-working lane's goes, largest first; each removal is logged with host, size and reason. `drover clean` lists the Cargo folders lanes left in `[limits] stray_roots`

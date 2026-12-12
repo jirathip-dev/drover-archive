@@ -70,14 +70,12 @@
 4 hook
 4 hook_own_folder
 4 hook_wrapped
-3 host_deadline
 3 host_down
 4 host_history
 4 host_offline
 2 hosts
 2 host_sample
 2 host_slots
-4 host_spared
 3 hosts_screen
 3 host_sync
 4 host_tab
@@ -94,7 +92,6 @@
 4 land
 2 lane_actions
 3 lane_asks
-4 lane_dead_remote
 2 lane_fold
 4 lane_hog
 3 lane_host_move
@@ -135,7 +132,6 @@
 3 parked
 3 pass_budget
 1 pass_profile
-3 pass_run_for
 1 pending_actions
 4 perf
 1 phone_timings
@@ -153,7 +149,6 @@
 1 readme
 3 reap
 3 reclaim
-2 remote_exists
 1 remote_rules
 2 remote_sheet
 2 remote_verdict
@@ -203,9 +198,7 @@
 1 spawn
 2 spawn_force
 4 spawn_guard
-4 ssh_deadline
 2 stale_rev
-4 stalled_host
 3 stalled_lanes
 2 state_db
 3 state_write
@@ -217,7 +210,6 @@
 2 thread_handoff
 2 thread_refs
 2 threads_tab
-2 tick_dead_host
 4 tick_stuck
 1 timer
 4 timer_install

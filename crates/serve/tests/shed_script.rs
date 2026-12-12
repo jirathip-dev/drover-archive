@@ -64,8 +64,9 @@ fn pass(no_script: bool) -> (Vec<String>, Host) {
 fn a_drive_pass_reads_the_host_with_scripts_only_and_decides_as_separate_calls_did() {
     let (old, before) = pass(true);
     let (new, after) = pass(false);
+    assert!(!after.0[0].is_empty(), "the full pass reads the host: {after:?}");
     for h in &after.0 {
-        assert!(!h.is_empty() && h.iter().all(|m| m == "script"), "scripts only: {h:?}");
+        assert!(h.iter().all(|m| m == "script"), "scripts only: {h:?}");
     }
     let all = before.0.concat();
     assert_eq!(all[0], "script", "{all:?}");

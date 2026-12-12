@@ -7,7 +7,7 @@ use serde_json::json;
 use std::io::Write;
 
 /// The housekeeping chores in order and the `[limits]` keys that time them; each runs under its own `slow_secs` budget.
-pub const CHORES: [(&str, &[&str]); 10] = [
+pub const CHORES: [(&str, &[&str]); 9] = [
     (
         "check",
         &[
@@ -25,7 +25,6 @@ pub const CHORES: [(&str, &[&str]); 10] = [
     ("budget", &["disk_walk_minutes"]),
     ("hogs", &[]),
     ("backlog", &[]),
-    ("trim", &[]),
     (
         "cache",
         &[
@@ -61,15 +60,11 @@ fn chore(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, name: &st
     match name {
         "check" => crate::check::check(ctx, cfg, r, out),
         "clean" => crate::check::scheduled(ctx, cfg, r, out),
-        "budget" if !walk()? => {
-            let on = crate::hosts::On::new(r, None);
-            crate::check::sweep(ctx, cfg, &on, "local", out, crate::check::Sweep::Tick).map(drop)
-        }
+        "budget" if !walk()? => crate::check::sweep(ctx, cfg, r, "local", out, crate::check::Sweep::Tick).map(drop),
         "budget" => crate::check::budget(ctx, cfg, r, out),
         "cache" if !walk()? => crate::pipelines::kept::prune(ctx, cfg, out, false).map(drop),
         "hogs" => crate::check::hogs(ctx, cfg, r, out),
         "backlog" => backlog(ctx, cfg, r, out),
-        "trim" => crate::check::trim_hosts(ctx, cfg, r, out),
         "cache" => crate::pipelines::cache::trim(ctx, cfg, r, out, false)
             .and_then(|_| crate::pipelines::kept::prune(ctx, cfg, out, false))
             .map(drop),
@@ -134,9 +129,7 @@ pub fn run(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, only: Option<&str>) -
             let (tx, rx) = std::sync::mpsc::channel();
             let cfg = &cfg;
             s.spawn(move || {
-                let off = crate::hosts::disabled(cfg);
-                let mut pass = crate::hosts::Pass::new(r, None).sparing(off, Some((ctx, cfg)));
-                pass.until = crate::clock::instant().checked_add(std::time::Duration::from_secs(budget));
+                let pass = crate::hosts::Pass::new(r, None);
                 pass.step(name);
                 let mut buf = vec![];
                 let res = chore(ctx, cfg, &pass, &mut buf, name);

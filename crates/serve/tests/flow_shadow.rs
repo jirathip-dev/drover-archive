@@ -168,22 +168,6 @@ fn the_acceptance_walk_of_usage_md_runs_against_decide() {
         ("issue/ready/merge", Some(Action::Merge))
     );
 
-    let offline = Cond {
-        host: Host::Offline,
-        ..BASE
-    };
-    let silent = at(NOW, NOW - l.host_offline_minutes * 60);
-    let s = step("review(2)", offline, &fresh, silent);
-    assert_eq!(
-        (s.row.as_str(), s.now.due(), s.expired),
-        ("issue/review/host-offline", Some(Action::Move), true)
-    );
-    let row = "issue/review/host-offline";
-    assert_eq!(
-        step("review(2)", offline, &tried(row, 1), silent).now.due(),
-        Some(Action::Move)
-    );
-
     let loaded = Cond {
         host: Host::Loaded,
         ..BASE
@@ -202,15 +186,6 @@ fn the_acceptance_walk_of_usage_md_runs_against_decide() {
     assert_eq!(
         (s.row.as_str(), s.now.due(), s.expired),
         ("issue/build/working", None, false)
-    );
-
-    let s = step("impl", offline, &fresh, silent);
-    assert_eq!((s.row.as_str(), s.expired), ("issue/build/host-offline", true));
-    assert_eq!(
-        step("impl", offline, &tried("issue/build/host-offline", 1), silent)
-            .now
-            .due(),
-        Some(Action::Move)
     );
 
     let row = "issue/build/lane-ended";
@@ -325,11 +300,10 @@ fn every_code_file_is_a_known_code_once() {
     );
 }
 
-const SOFT: [&str; 18] = [
+const SOFT: [&str; 17] = [
     "CAP",
     "HOST_BUSY",
     "HOST_FULL",
-    "HOST_OFFLINE",
     "IN_FLIGHT_CAP",
     "LANE_PROGRESSING",
     "LOGIN_NEEDED",
@@ -378,7 +352,6 @@ fn drives_lists_are_outcomes_toml() {
             "DISK_BUDGET",
             "DISK_LOW",
             "HOST_BUSY",
-            "HOST_OFFLINE",
             "LOGIN_NEEDED",
             "MEM_LOW",
             "RUNTIME_DOWN",

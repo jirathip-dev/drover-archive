@@ -5,47 +5,6 @@
       "sendmeter-impl-12": [
         "shed-acp",
         "host_a",
-        "host_a"
-      ],
-      "sendmeter-rev-9": [
-        "shed-acp",
-        "air",
-        "air"
-      ]
-    },
-    {
-      "sendmeter-impl-12": [
-        "shed-acp",
-        "host_a",
-        ""
-      ],
-      "sendmeter-rev-9": [
-        "shed-acp",
-        "air",
-        ""
-      ]
-    },
-    {
-      "sendmeter-impl-12": [
-        "shed-acp",
-        "host_a",
-        "host_a"
-      ],
-      "sendmeter-rev-9": [
-        "shed-acp",
-        "air",
-        "air"
-      ]
-    },
-    {
-      "sendmeter-impl-12": [
-        "shed-acp",
-        "host_a",
-        ""
-      ],
-      "sendmeter-rev-9": [
-        "shed-acp",
-        "air",
         ""
       ]
     }

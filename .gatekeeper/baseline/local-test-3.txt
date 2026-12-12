@@ -2,8 +2,6 @@ over budget: drover-serve::config_cli config_card::a_proposal_reaches_a_thread_o
 over budget: drover-serve::drive drive_sim::a_silent_reviewer_is_superseded_and_the_review_completes
 over budget: drover-serve::hosts_shed faults::a_prompt_to_a_lane_behind_a_hung_shed_link_fails_within_its_bound
 over budget: drover-serve::hosts_shed faults::a_spawn_over_a_slow_shed_link_still_starts_its_lane
-over budget: drover-serve::hosts_shed host_deadline::a_hung_shed_connect_on_one_remote_host_costs_one_deadline_and_another_remote_host_still_spawns
-over budget: drover-serve::hosts_shed host_deadline::an_ssh_that_never_returns_costs_one_retried_deadline_and_drive_still_starts
 over budget: drover-serve::hosts_shed lane_fold::quiet_merged_lanes_and_old_ask_endings_come_from_the_saved_folds
 over budget: drover-serve::hosts_shed link::a_sleep_a_reboot_and_a_half_open_link_each_come_level_on_redial
 over budget: drover-serve::hosts_shed link::a_turn_on_a_boat_starts_its_job_within_5s_p95_over_100

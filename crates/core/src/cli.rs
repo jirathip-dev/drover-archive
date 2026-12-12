@@ -1224,9 +1224,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 let (_live, events) = crate::view::read_rows(&ctx.state, &rows)?;
                 let cfg = Config::load(&ctx.config).ok();
                 let serial = queue::fleets_use(ctx, &events, cfg.as_ref(), fleet.as_deref());
-                let off = cfg.as_ref().map(crate::hosts::disabled).unwrap_or_default();
-                let spared = crate::hosts::Pass::fast(r).sparing(off, cfg.as_ref().map(|c| (ctx, c)));
-                let look = crate::snapshot::Snap::read(ctx, &spared);
+                let look = crate::snapshot::Snap::read(ctx, r);
                 let (at, slots) = cfg.as_ref().map(|c| places(ctx, c, &look, &events)).unwrap_or_default();
                 let skip = |s: &crate::events::IssueState| {
                     let skip = queue::skipped(&events, &all, cfg.as_ref(), &s.fleet, (s.issue, ctx), &slots);
@@ -1464,21 +1462,6 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 Cmd::Check => check::config(ctx)?,
                 _ => Config::load(&ctx.config)?,
             };
-            let pass = if matches!(cmd, Cmd::Drive { .. }) {
-                crate::hosts::Pass::fast(r)
-            } else {
-                crate::hosts::Pass::new(r, None)
-            };
-            let spare = matches!(cmd, Cmd::Check | Cmd::Drive { .. } | Cmd::Kick { .. } | Cmd::Waiting(_));
-            let off = crate::hosts::disabled(&cfg).into_iter().filter(|_| spare).collect();
-            let pass = pass.sparing(off, Some((ctx, &cfg)));
-            let pass = if matches!(cmd, Cmd::Drive { fleet: None, .. }) {
-                pass.own()
-            } else {
-                pass
-            };
-            let paced = spare || matches!(cmd, Cmd::Clean { .. } | Cmd::Reclaim { .. });
-            let r: &dyn Runner = if paced { &pass } else { r };
             let kick = |f: &str, n, why| {
                 let _ = crate::drive::kick(ctx, r, f, n, why);
             };
@@ -1765,7 +1748,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     orphans,
                     verbose,
                 } => {
-                    let what = (None, lane.as_deref(), !crate::drive::in_act(), orphans, verbose);
+                    let what = (None, lane.as_deref(), orphans, verbose);
                     check::clean_all(ctx, &cfg, r, out, fleet.as_deref(), what, yes)?;
                     if lane.is_none() {
                         crate::clean::host((ctx, &cfg, r), out, fleet.as_deref(), (orphans, yes, verbose))?;

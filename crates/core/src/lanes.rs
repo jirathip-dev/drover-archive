@@ -28,9 +28,8 @@ pub struct Lane {
     pub since: u64,
     /// A log-only lane whose worktree is clean and pushed: its short head sha.
     pub parked: Option<String>,
-    /// The `[hosts]` host it runs on, when fleet.toml has hosts, and its ssh machine (none: this one).
+    /// The `[hosts]` host it runs on, when fleet.toml has hosts.
     pub host: Option<String>,
-    pub machine: Option<String>,
     /// Why `check` keeps this done lane's session open (its newest `lane-kept-dirty`, none once closed).
     pub kept: Option<String>,
     /// Its worktree, from the spawn.
@@ -149,8 +148,6 @@ pub fn join(
         let l = Lane {
             name: a.name.clone(),
             state: LaneState::Live(a.status().unwrap_or(Status::Unreported)),
-            host: a.host.clone(),
-            machine: a.machine.clone(),
             session: Some(a.clone()),
             ..Lane::default()
         };
@@ -242,7 +239,7 @@ pub fn board(ctx: &Ctx, cfg: &Config, (events, st): (&[Event], &States), all: &[
 fn ended(events: &[Event], sessions: &Sessions, sp: &Event) -> Option<Exit> {
     let agent = sp.str("agent")?;
     let logged = stamp::exit(events, agent);
-    match sessions.seen(agent, sp.str("machine")) {
+    match sessions.seen(agent) {
         Seen::Here(s) => match s.life {
             Life::Exited { code, last } => Some(Exit {
                 code,
@@ -276,7 +273,7 @@ pub fn health(ctx: &Ctx, cfg: &Config, events: &[Event], sessions: &Sessions, s:
     if closed(events, sp) {
         return Health::Closed;
     }
-    let live = match sessions.seen(lane, sp.str("machine")) {
+    let live = match sessions.seen(lane) {
         Seen::Unreachable => return Health::Unknown,
         Seen::Absent if !crate::clock::reached(ctx.now, sp.ts + crate::stall::START_SECS, "start") => {
             return Health::Unknown
@@ -362,11 +359,9 @@ pub fn orphans<'a>(ctx: &Ctx, cfg: &Config, events: &[Event], sessions: &'a Sess
 }
 
 fn place(cfg: &Config, all: &mut [Lane]) {
-    let hosts = cfg.hosts.values().filter(|h| h.enabled).count() > 1;
-    let main = cfg.hosts.iter().find(|h| h.1.machine.is_none()).map(|h| h.0.clone());
+    let main = cfg.main().map(|h| h.0.clone());
     for l in all {
         l.host = l.host.take().or_else(|| main.clone());
-        l.place = if hosts { l.at() } else { String::new() };
     }
 }
 
@@ -378,11 +373,7 @@ impl Lane {
     /// Its worktree's uncommitted files and unpushed commits, read on `r` when shown (never in a drive pass).
     pub fn unsaved(&self, r: &dyn Runner) -> Option<(u64, u64)> {
         let wt = self.worktree.as_deref()?;
-        crate::spawn::unsaved(&self.on(r), Path::new(wt))
-    }
-    /// `r` on the lane's host.
-    pub fn on<'a>(&'a self, r: &'a dyn Runner) -> crate::hosts::On<'a> {
-        crate::hosts::On::new(r, self.machine.as_deref())
+        crate::spawn::unsaved(r, Path::new(wt))
     }
     /// Its running session's name; None once it is gone.
     pub fn pane(&self) -> Option<&str> {
@@ -407,7 +398,6 @@ fn from_spawn(e: &Event, l: Lane) -> Lane {
         port: e.data.get("port").and_then(Value::as_u64).map(|p| format!(":{p}")),
         since: e.ts,
         host: s("host").or(l.host),
-        machine: s("machine").or(l.machine),
         worktree: s("worktree"),
         root: s("root"),
         runtime: "shed-acp".into(),
@@ -678,18 +668,17 @@ pub fn others(cfg: &Config, r: &dyn Runner, events: &[Event]) -> Vec<Value> {
     let ours: BTreeSet<&str> = ours.filter_map(|e| e.str("agent")).collect();
     let mut out = vec![];
     for (host, h) in crate::hosts::cards(cfg, r) {
-        let on = crate::hosts::On::new(r, h.and_then(|h| h.machine.as_deref()));
-        if on.shed().is_none() || h.is_some_and(|h| !h.enabled) {
+        if r.shed().is_none() || h.is_some_and(|h| !h.enabled) {
             continue;
         }
-        match crate::session::on(&on) {
+        match crate::session::on(r) {
             Ok(all) => out.extend(all.into_iter().filter(|t| !ours.contains(t.name.as_str()) && !t.lane()).map(|t| {
                 let state = match t.status() {
                     Some(Status::Unreported) => "running",
                     Some(s) => s.word(),
                     None => "exited",
                 };
-                let last = crate::session::transcript::read(&on, &t.name, None, Some(50)).ok().flatten();
+                let last = crate::session::transcript::read(r, &t.name, None, Some(50)).ok().flatten();
                 json!({"name": t.name, "host": host, "runtime": "shed-acp",
                     "labels": t.labels, "state": state, "last": last.as_ref().map(crate::session::transcript::last_line).unwrap_or_default()})
             })),

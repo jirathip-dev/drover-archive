@@ -36,16 +36,7 @@ pub(crate) mod wait;
 
 /// A fleet pass's steps in order (`drive-<fleet>.lock.step` names the running one, `pass-slow` the one its deadline hit) and the `[limits]` keys that time them.
 pub const STEPS: [(&str, &[&str]); 4] = [
-    (
-        "look, repair",
-        &[
-            "pass_max_secs",
-            "pass_idle_secs",
-            "ssh_quick_secs",
-            "ssh_call_secs",
-            "shed_call_secs",
-        ],
-    ),
+    ("look, repair", &["pass_max_secs", "pass_idle_secs", "shed_call_secs"]),
     ("closed issues", &[]),
     (
         "PR reads, gates, steps",
@@ -350,8 +341,7 @@ fn admitted(
     let p: &dyn Runner = &remote::Memo::here(r);
     let role = c.get(3).copied().unwrap_or_default();
     markers(ctx, cfg, r, true);
-    let low =
-        |e: &Event| crate::host::free_gb(&crate::hosts::On::of(p, Some(e))).is_some_and(|g| g < cfg.limits.min_free_gb);
+    let low = |_: &Event| crate::host::free_gb(p).is_some_and(|g| g < cfg.limits.min_free_gb);
     let bound = |p: &Event| {
         ev.iter()
             .rev()
@@ -454,7 +444,7 @@ fn room(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Option<(&'static str, String
     }
     ROOM.with_borrow_mut(|s| {
         if !s.0 {
-            *s = (true, crate::hosts::gate(ctx, cfg, &crate::hosts::On::new(r, None)).1);
+            *s = (true, crate::hosts::gate(ctx, cfg, r).1);
         }
         s.1.clone()
     })
@@ -617,7 +607,7 @@ pub fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
             writeln!(out, "redeliver: {e:#}")?;
         }
     }
-    if let Err(e) = crate::secret::secrets_left(ctx, r, &events) {
+    if let Err(e) = crate::secret::secrets_left(ctx, &events) {
         writeln!(out, "secrets files: {e:#}")?;
     }
     if let Err(e) = crate::roots::watch(ctx, cfg, r, out) {
@@ -635,7 +625,6 @@ pub fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
         }
         crate::breaker::probe(ctx, cfg, r, out).unwrap_or_else(|e| drop(writeln!(out, "runtime canary: {e:#}")));
     }
-    crate::check::stale(ctx, cfg, r, out).unwrap_or_else(|e| crate::stderr!("drover: stale panes: {e:#}"));
     crate::check::dedup(ctx, cfg, r, out).unwrap_or_else(|e| crate::stderr!("drover: lane-dup: {e:#}"));
     crate::thread::route::escalate_timeouts(ctx, cfg, out, None).unwrap_or_else(|e| drop(writeln!(out, "desk: {e:#}")));
     crate::slo::pass(ctx, cfg, r, out, &fleets).unwrap_or_else(|e| drop(writeln!(out, "slo: {e:#}")));
@@ -759,8 +748,6 @@ fn one(
     mark: &dyn Fn(&str),
 ) -> Result<()> {
     let mut laps = remote::Laps::new();
-    let tally = remote::Tally(r, std::sync::Mutex::default());
-    let r: &dyn Runner = &tally;
     ACTS.with_borrow_mut(BTreeMap::clear);
     undriven::clear();
     ROOM.set((false, None));
@@ -809,7 +796,7 @@ fn one(
             crate::usage::date(r, end, "+%H:%M"),
         );
         let (ran, idle) = run.map_or((None, None), |x| (Some(x.why.word()), x.idle));
-        let d = json!({"by": by, "started": ctx.now, "ended": end, "at": at, "actions": acts, "kick": KICK.get(), "remote": tally.json(), "ran": ran, "idle": idle});
+        let d = json!({"by": by, "started": ctx.now, "ended": end, "at": at, "actions": acts, "kick": KICK.get(), "ran": ran, "idle": idle});
         append(&ctx.state, &Event::new(ctx.now, name, None, "drive-pass", laps.with(d))).ok();
     }
     due::finish(ctx, cfg, r, (name, run), (&acts, missed))?;
@@ -828,7 +815,7 @@ fn lanes(
     }
     let got = match crate::link::view::View::load(ctx, cfg)?.sessions().checked() {
         Ok(s) => Ok(s),
-        Err(_) => crate::link::look_at(ctx, cfg, r, None).and_then(|v| v.sessions().checked()),
+        Err(_) => crate::link::look_at(ctx, cfg, r).and_then(|v| v.sessions().checked()),
     };
     let why = match got {
         Ok(s) => return Ok(Some(s)),
@@ -983,9 +970,8 @@ fn save(
     if [f.integration.as_str(), "main", "master"].contains(&branch) {
         return Ok(());
     }
-    let on = crate::hosts::On::of(r, sp);
     let to = format!("HEAD:refs/heads/{branch}");
-    let o = on.run("git", &crate::runner::argv(&["-C", wt, "push", "origin", &to]))?;
+    let o = r.run("git", &crate::runner::argv(&["-C", wt, "push", "origin", &to]))?;
     let fleet = sp.map_or("", |e| e.fleet.as_str());
     if o.code != 0 {
         return Ok(writeln!(
@@ -1007,7 +993,7 @@ fn silent(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, agents: 
     let found = stall::silent(ctx, cfg, &ev, agents, fleet);
     for (n, lane, a) in found.into_iter().filter(|x| KICK.get().is_none_or(|k| k == x.0)) {
         match a {
-            stall::Silent::Nudge(why) => stall::nudge(ctx, r, out, &ev, (fleet, n), &lane, &why)?,
+            stall::Silent::Nudge(why) => stall::nudge(ctx, r, out, (fleet, n), &lane, &why)?,
             stall::Silent::Respawn(role, why) => {
                 let num = n.to_string();
                 let args = ["spawn", fleet, &num, &role, "--supersede"];
@@ -1149,10 +1135,6 @@ fn pass(
         let sp = crate::events::last_spawn(&ev, lane);
         let live = agents.iter().any(|a| a.name == lane);
         let pane = sp.and_then(|e| e.str("pane")).filter(|_| live);
-        let away = crate::hosts::offline(ctx, Some(cfg), sp).is_some();
-        if away {
-            continue;
-        }
         let text = format!(
             "{} merged; rebase on {} and continue",
             crate::queue::hashes(&on),
@@ -1161,7 +1143,7 @@ fn pass(
         let n = s.issue.to_string();
         let c = ["spawn", fleet, &n, role, "--supersede"];
         let woke = match pane {
-            Some(_) => crate::term::tell(ctx, &crate::hosts::On::of(r, sp), lane, &text).is_ok(),
+            Some(_) => crate::term::tell(ctx, r, lane, &text).is_ok(),
             None => act(ctx, cfg, r, out, &ev, (fleet, None, "respawn"), &c)?.is_none(),
         };
         let d = json!({"agent": lane, "on": on, "respawn": !live});
@@ -1243,7 +1225,7 @@ fn pass(
         } else if job::planned(ctx, cfg, r, out, (s, w), &events)? {
         } else if w.who == "drive" && w.what == waiting::LESSON_PROMPT {
             let p = crate::jobs::prompt(cfg, &events, (fleet, s.issue));
-            let Some(sent) = tell(ctx, r, &events, &w.lane, &p) else {
+            let Some(sent) = tell(ctx, r, &w.lane, &p) else {
                 continue;
             };
             writeln!(
@@ -1257,7 +1239,7 @@ fn pass(
                 &Event::new(ctx.now, fleet, Some(s.issue), "lesson-prompted", d),
             )?;
         } else if let Some((state, text)) = turn_prompt(&w.what).filter(|_| w.who == "drive") {
-            let Some(sent) = tell(ctx, r, &events, &w.lane, text).or((state != "working").then_some(false)) else {
+            let Some(sent) = tell(ctx, r, &w.lane, text).or((state != "working").then_some(false)) else {
                 continue;
             };
             writeln!(
@@ -1331,8 +1313,7 @@ fn pass(
             if verdict_fail && no_proof(ctx, cfg, r, out, (&events, &agents), at, &args)?.is_some() {
                 continue;
             }
-            let repro =
-                (step == "verdict" && arg(3) == "PASS").then(|| repro_seen(r, &events, (fleet, s.issue), &args));
+            let repro = (step == "verdict" && arg(3) == "PASS").then(|| repro_seen(&events, (fleet, s.issue), &args));
             if repro.as_ref().is_some_and(|x| x.1) {
                 repro_stuck(ctx, cfg, out, &events, (fleet, s.issue, &w.lane))?;
                 continue;
@@ -1463,8 +1444,7 @@ fn no_proof(
     args: &[&str],
 ) -> Result<Option<Code>> {
     let sp = ev.iter().rfind(|e| e.is("spawn", fleet, n) && crate::events::checks(e));
-    let on = crate::hosts::On::of(r, sp);
-    let body = crate::link::read(ctx, cfg, r, sp, args.get(7).unwrap_or(&"")).unwrap_or_default();
+    let body = crate::link::read(ctx, cfg, sp, args.get(7).unwrap_or(&"")).unwrap_or_default();
     let form = cfg.fleet(fleet)?.form_categories.clone().unwrap_or_default();
     let Some((code, why)) = crate::gate::unfit(&body, &form) else {
         return Ok(None);
@@ -1487,7 +1467,7 @@ fn no_proof(
             _ => "Drop those findings",
         };
         let text = format!("drover verdict refused your verdict.md: REFUSED {code}: {why}. {fix}.");
-        let tell = |_| crate::term::prompt(&on, lane, &text).is_ok() && crate::term::landed(&on, lane, &text);
+        let tell = |_| crate::term::prompt(r, lane, &text).is_ok() && crate::term::landed(r, lane, &text);
         let prompted = open.filter(|_| !told).is_some_and(tell);
         let d = json!({"sha": args.get(5), "hash": hash, "agent": lane, "prompted": prompted});
         emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "proof-refused", d))?;
@@ -1520,11 +1500,9 @@ fn last_why(fleet: &str) -> Option<String> {
     ACTS.with_borrow(|m| m.get(fleet)?.last()?["why"].as_str().map(String::from))
 }
 
-fn repro_seen(r: &dyn Runner, ev: &[Event], (fleet, n): (&str, u64), args: &[&str]) -> (String, bool) {
+fn repro_seen(ev: &[Event], (fleet, n): (&str, u64), args: &[&str]) -> (String, bool) {
     let sp = ev.iter().rfind(|e| e.is("spawn", fleet, n) && crate::events::checks(e));
-    let body = crate::hosts::On::of(r, sp)
-        .read(Path::new(args.get(7).unwrap_or(&"")))
-        .unwrap_or_default();
+    let body = std::fs::read_to_string(args.get(7).unwrap_or(&"")).unwrap_or_default();
     let hash = crate::devices::sha256(body.as_bytes())[..16].to_string();
     let seen = ev.iter().any(|e| {
         e.is("repro-refused", fleet, n)
@@ -1568,7 +1546,6 @@ fn repro_refused(
     (args, hash, code): (&[&str], &str, &str),
 ) -> Result<()> {
     let sp = ev.iter().rfind(|e| e.is("spawn", fleet, n) && crate::events::checks(e));
-    let on = crate::hosts::On::of(r, sp);
     let why = ACTS.with_borrow(|m| m.get(fleet).and_then(|a| a.last()?["why"].as_str().map(String::from)));
     let why = why.unwrap_or_default();
     let told = ev
@@ -1580,7 +1557,7 @@ fn repro_refused(
     let block = if code == "NO_REPRO" { "Repro" } else { "Perf" };
     let file = args.get(7).unwrap_or(&"verdict.md");
     let text = format!("drover verdict refused your verdict.md: REFUSED {code}: {why}. Fix the {block} block: run `drover verdict check --file {file} {fleet} {n}` until it exits 0, then `drover verdict` again.");
-    let tell = |_| crate::term::prompt(&on, lane, &text).is_ok() && crate::term::landed(&on, lane, &text);
+    let tell = |_| crate::term::prompt(r, lane, &text).is_ok() && crate::term::landed(r, lane, &text);
     let prompted = pane.is_some_and(tell);
     let d = json!({"sha": args.get(5), "hash": hash, "agent": lane, "why": why, "prompted": prompted, "code": code});
     emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "repro-refused", d))?;
@@ -1591,11 +1568,9 @@ fn repro_refused(
     Ok(())
 }
 
-pub(crate) fn tell(ctx: &Ctx, r: &dyn Runner, events: &[Event], lane: &str, text: &str) -> Option<bool> {
-    let sp = crate::events::last_spawn(events, lane);
-    let on = crate::hosts::On::of(r, sp);
-    crate::term::awake(ctx, &on, lane).ok()?;
-    Some(crate::term::prompt(&on, lane, text).is_ok())
+pub(crate) fn tell(ctx: &Ctx, r: &dyn Runner, lane: &str, text: &str) -> Option<bool> {
+    crate::term::awake(ctx, r, lane).ok()?;
+    Some(crate::term::prompt(r, lane, text).is_ok())
 }
 
 const REV_FIXES: [&str; 2] = ["NO_REPRO", "NO_BASELINE"];
@@ -1945,13 +1920,8 @@ fn act(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev: &[Event
             None => (format!("error: {e:#}"), Some("ERROR")),
         },
     };
-    let offline = matches!(code, Some("EXIT" | "ERROR")) && result.contains(crate::hosts::OFFLINE);
-    let code = if offline { Some("HOST_OFFLINE") } else { code };
     if let Some(n) = issue.filter(|_| code.is_some() && c.first() == Some(&"spawn") && SLOT.get()) {
         crate::db::release(&ctx.state, &format!("spawn-{fleet}-{n}.pending"), None);
-    }
-    if spawn.is_some() && code == Some("HOST_OFFLINE") && r.recheck() {
-        return act(ctx, cfg, r, out, ev, at, c);
     }
     if let Some(n) = spawn.filter(|_| matches!(code, Some("EXIT" | "ERROR"))) {
         let why = result

@@ -207,12 +207,7 @@ fn path_word(r: &dyn Runner) -> String {
         .ok()
         .filter(|p| !p.trim().is_empty())
     else {
-        let path = if r.machine().is_none() {
-            crate::config::env("PATH")
-        } else {
-            crate::runner::ok(r, "printenv", &["PATH"]).ok()
-        };
-        let path = path.map_or_else(|| "?".into(), |p| p.trim().to_string());
+        let path = crate::config::env("PATH").map_or_else(|| "?".into(), |p| p.trim().to_string());
         return format!("no shed on PATH (looked in {path}); none is needed while serve answers");
     };
     let at = at.trim();
@@ -471,7 +466,7 @@ pub fn script(r: &dyn Runner, w: &Wire, program: &str, timeout: Duration) -> Res
 }
 
 fn connect(r: &dyn Runner, q: &str) -> Result<String> {
-    let limit = Duration::from_secs(r.limits().ssh_call_secs);
+    let limit = Duration::from_secs(r.limits().shed_call_secs);
     let send = |a: &[&str]| r.run_for("shed", &argv(a), q, limit);
     let lost = |o: &Out| matches!(o.code, 124 | 255);
     let mut o = send(&["connect"])?;
@@ -718,9 +713,6 @@ impl Runner for With<'_> {
     }
     fn shed(&self) -> Option<Shed> {
         Some(self.1.clone())
-    }
-    fn machine(&self) -> Option<&str> {
-        self.0.machine()
     }
     fn limits(&self) -> &crate::config::Limits {
         self.0.limits()

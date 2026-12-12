@@ -61,45 +61,6 @@
           "title": "host_a · last hour",
           "type": "chart",
           "x": []
-        },
-        {
-          "id": "s-cloud1",
-          "items": [
-            {
-              "label": "host",
-              "value": "cloud1"
-            },
-            {
-              "label": "load",
-              "value": "—"
-            },
-            {
-              "label": "CPU idle",
-              "value": "—"
-            },
-            {
-              "label": "memory free",
-              "value": "—"
-            },
-            {
-              "label": "heavy slots",
-              "value": "? / 3"
-            },
-            {
-              "label": "disk free",
-              "value": "—"
-            }
-          ],
-          "type": "stat"
-        },
-        {
-          "chart": "line",
-          "empty": "No history: shed kept no samples for cloud1 this hour",
-          "id": "hist-cloud1",
-          "series": [],
-          "title": "cloud1 · last hour",
-          "type": "chart",
-          "x": []
         }
       ],
       "footer": "Amber and red at admission's thresholds. Each line is the last hour of shed's machine.stats.",
@@ -197,42 +158,13 @@
               "title": "host_a",
               "type": "row",
               "value": "0 lanes"
-            },
-            {
-              "badge": {
-                "text": "on",
-                "tone": "ok"
-              },
-              "id": "h-cloud1",
-              "subtitle": {
-                "text": "remote host"
-              },
-              "swipe": [
-                {
-                  "action": "host",
-                  "confirm": {
-                    "message": "No new lanes go to cloud1; its 1 live lane finishes there.",
-                    "ok": "Turn off",
-                    "title": "Turn cloud1 off?"
-                  },
-                  "label": "Off",
-                  "tone": "bad",
-                  "values": {
-                    "host": "cloud1",
-                    "to": "off"
-                  }
-                }
-              ],
-              "title": "cloud1",
-              "type": "row",
-              "value": "1 lane"
             }
           ],
           "type": "list"
         }
       ],
       "footer": "Tap a host for its buttons.",
-      "header": "hosts (2)",
+      "header": "hosts (1)",
       "id": "hosts-sec",
       "type": "section"
     },

@@ -9,7 +9,7 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::io::Write;
 
-/// What each host's shed keeps of its lanes' spend over `days` days, read from shed's daily rollups (`account.usage`): drover adds no cost of its own.
+/// What the main host's shed keeps of its lanes' spend over `days` days, read from shed's daily rollups (`account.usage`): drover adds no cost of its own.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Spend {
     pub from: String,
@@ -73,8 +73,8 @@ fn lanes(events: &[Event], agent: &str, day: &str) -> Vec<String> {
     l
 }
 
-/// Spend per account and per agent per day over the last `days` days, from the shed rollups of every host (`remote`, over ssh) or of the main host only (serve's request path); a host whose shed has none says why and the rest still shows.
-pub fn read(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (days, remote): (u64, bool)) -> Spend {
+/// Spend per account and per agent per day over the last `days` days, from the main host's shed rollups; when its shed has none it says why.
+pub fn read(ctx: &Ctx, cfg: &Config, r: &dyn Runner, days: u64) -> Spend {
     let today = ctx.now / 86_400;
     let p = UsageParams {
         from: crate::lesson::ymd(today.saturating_sub(days.saturating_sub(1))),
@@ -83,15 +83,11 @@ pub fn read(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (days, remote): (u64, bool)
     };
     let mut hosts = vec![];
     let mut all: Vec<UsageDay> = vec![];
-    for (host, m) in crate::link::hosts(cfg).into_iter().filter(|h| remote || h.1.is_none()) {
-        let on = crate::hosts::On::new(r, m.as_deref());
-        let shed = if m.is_none() {
-            r.shed().or_else(|| cfg.shed())
-        } else {
-            on.shed()
+    for host in [crate::link::name(cfg)] {
+        let Some(shed) = r.shed().or_else(|| cfg.shed()) else {
+            continue;
         };
-        let Some(shed) = shed else { continue };
-        let got = crate::shed::call(&on, &shed.wire, Method::AccountUsage, json!(p))
+        let got = crate::shed::call(r, &shed.wire, Method::AccountUsage, json!(p))
             .and_then(|v| Ok(serde_json::from_value::<Vec<UsageDay>>(v)?));
         match got {
             Ok(rows) => {
@@ -138,9 +134,9 @@ pub fn read(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (days, remote): (u64, bool)
     }
 }
 
-/// `drover spend [--json]`: shed's rollups over `days` days from every host, as JSON or as `print`'s lines.
+/// `drover spend [--json]`: the main host's shed rollups over `days` days, as JSON or as `print`'s lines.
 pub fn show(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (days, as_json): (u64, bool), out: &mut dyn Write) -> Result<()> {
-    let s = read(ctx, cfg, r, (days, true));
+    let s = read(ctx, cfg, r, days);
     if as_json {
         writeln!(out, "{}", serde_json::to_string_pretty(&s)?)?;
         return Ok(());

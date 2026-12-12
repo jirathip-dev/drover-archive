@@ -26,7 +26,6 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `check_slots` | `3` | a fleet's warm working copies for its local-forge check and pipeline runs on one host; a run building here beyond them waits in `queued`, never an infra try (a fleet may set its own) |
 | `pipeline_keep_runs` | `3` | housekeeping (and `clean --yes`) removes pipeline runs' kept files past each fleet/pipeline's newest this many finished runs; running and queued runs keep theirs, logs always stay |
 | `pipeline_failed_keep_days` | `7` | a failed pipeline run's kept files stay this many days whatever `pipeline_keep_runs` is |
-| `sweep_remote` | `true` | the scratch sweep runs on every enabled remote host too |
 | `stray_roots` | `["/tmp", "$TMPDIR"]` | where `drover clean` looks for stray build folders and temp dirs |
 | `min_free_mem_gb` | `2.0` | spawn refuses MEM_LOW under this many GB of free + inactive memory; `[hosts.<n>]` may set its own |
 | `usage_reserve_pct` | `90` | drive starts no new lane on a login once a usage window shed reports is this percent used, nor while it draws paid extra usage unless the owner allowed it (LOGIN_NEEDED) |
@@ -78,13 +77,9 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `drive_passes_per_10m` | `120` | a fleet with more drive passes or kicks than this in 10 min alerts `drive-busy`, naming its most kicked issues |
 | `self_cpu_pct` | `25.0` | drover's own processes over this percent of one core on average over 10 min alert `self-cost` and file one issue on top of drover's own fleet's queue per episode |
 | `fetch_fresh_secs` | `30` | a fleet clone's fetch of refspecs fetched this recently, their refs there, is skipped; a fetch waiting on the clone's lock gets the one before it |
-| `ssh_connect_secs` | `10` | every host ssh's `-oConnectTimeout`; the whole `ssh <host> true` probe's retry and `hosts refresh`'s probe |
-| `ssh_quick_secs` | `5` | a maintenance ssh's connect timeout and the `ssh <host> true` probe's; the whole first probe |
-| `ssh_call_secs` | `20` | a remote call in a pass is killed after this long |
+| `ssh_connect_secs` | `10` | a mirror push over ssh gives up connecting after this long (`-oConnectTimeout`) |
 | `cpu_sample_secs` | `5` | a lane's CPU share in `top`, lane-hog and `HOST_BUSY` is the CPU time its processes used between two reads this far apart |
 | `shed_call_secs` | `30` | a call to this host's shed server with no answer this long (past a `wait`'s own timeout) fails instead of blocking |
-| `ssh_sessions` | `8` | remote calls open at once to one host over its shared connection; more wait their turn (under sshd's `MaxSessions`) |
-| `ssh_retry_secs` | `1` | a call the shared connection refused (`Session open refused by peer`) runs again on it after this long, up to 3 times |
 | `link_beat_secs` | `5` | a host's watcher with nothing to say writes a beat this often |
 | `link_stale_secs` | `20` | no frame from a host's link for this long: it is cut and dialled again |
 | `link_retry_max_secs` | `30` | the longest wait between a link's dials (1 s, doubling) |
@@ -123,13 +118,10 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `orchestrator_reply_minutes` | `10` | an owner message with no orchestrator reply this long gets a `no reply yet` row |
 | `orchestrator_change_minutes` | `30` | an orchestrator's answer may not change one this long after it |
 | `ask_waiting_minutes` | `30` | an owner ask open this long alerts `ask-waiting` |
-| `host_offline_minutes` | `15` | a remote host unreachable this long has its open lanes restarted on the main host |
-| `host_down_secs` | `60` | a host a pass could not reach gets no ssh from any drover command this long |
 | `kick_max_secs` | `300` | a kick running this long is ended by the next tick and logged `kick-killed` (a merge's: `gate_check_minutes`) |
 | `job_max` | `4` | issue jobs of one fleet running at once |
 | `promise_passes` | `{}` | drive passes a promise of each kind may stay open before `promise-missed` (default 2) |
 | `serve_shed_secs` | `5` | serve re-reads shed's lanes in the background this often |
-| `serve_remote_secs` | `10` | serve re-reads the remote hosts (ssh) in the background this often |
 | `serve_host_secs` | `10` | serve re-samples this host's load in the background this often |
 | `serve_rebuild_secs` | `5` | a held screen whose only change is a background read, the board snapshot, a cache file or the clock is rebuilt at most this often; a new event rebuilds it at once |
 | `serve_handover_secs` | `300` | how long serve waits for a held port's serve to answer, hand over, or let go of the port (#1244), and a handover's successor to take over before it exits (#1930) |

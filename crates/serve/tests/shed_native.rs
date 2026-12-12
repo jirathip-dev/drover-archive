@@ -167,12 +167,9 @@ fn a_shed_session_goes_running_idle_exited_on_every_surface() {
 }
 
 #[test]
-fn a_session_no_spawn_names_is_an_orphan_and_an_unreachable_host_is_never_dead() {
-    let cfg = format!("{CONFIG}\n[hosts.host_a]\n\n[hosts.box]\nmachine = \"box\"\n");
+fn a_session_no_spawn_names_is_an_orphan() {
+    let cfg = format!("{CONFIG}\n[hosts.host_a]\n");
     let (c, sh) = setup("shed-orphan", &cfg);
-    let sp =
-        json!({"role": "impl", "agent": "sendmeter-impl-14", "harness": "claude", "host": "box", "machine": "box"});
-    append(&c.state, &Event::new(NOW - 60, "sendmeter", Some(14), "spawn", sp)).unwrap();
     sh.lane(LANE, "working", "/x");
     sh.lane("sendmeter-impl-99", "working", "/y");
     let got = check(&at(&c, NOW));
@@ -181,10 +178,5 @@ fn a_session_no_spawn_names_is_an_orphan_and_an_unreachable_host_is_never_dead()
     assert_eq!(
         got[0].str("reason"),
         Some("session sendmeter-impl-99 has no spawn event")
-    );
-    assert_eq!(
-        kinds(&check(&at(&c, NOW + 2 * STALL))),
-        Vec::<&str>::new(),
-        "box's lane: no judgement"
     );
 }

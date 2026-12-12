@@ -250,93 +250,6 @@ fn an_unmatched_pane_is_only_alerted() {
     assert!(kinds(&c, "spawn").iter().all(|e| e.issue == Some(12)));
 }
 
-const HOSTS: &str = "\n[hosts.host_a]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n";
-
-#[test]
-fn a_remote_orphan_is_adopted_on_its_host() {
-    let (c, sh) = shed_ctx("orphan-remote", HOSTS);
-    ev(&c, 10, "queued", json!({}));
-    let wt = "/home/me/.herdr/worktrees/sendmeter/issue-12";
-    let baz = FakeShed::new();
-    baz.lane("sendmeter-impl-12", "working", wt);
-    let f = fake();
-    let r = OverSsh {
-        f: &f,
-        hosts: vec![("bazzite", &baz)],
-    };
-    let out = fast(&c, &r);
-    assert!(
-        out.contains("adopted sendmeter-impl-12"),
-        "{out} {:?}",
-        f.calls.borrow()
-    );
-    let sp = &kinds(&c, "spawn")[0];
-    assert_eq!(
-        (sp.str("host"), sp.str("machine"), sp.str("worktree")),
-        (Some("bazzite"), Some("bazzite"), Some(wt))
-    );
-    assert!(baz.methods().iter().any(|m| m == "script"), "{:?}", baz.methods());
-    assert!(!sh.called("get", "sendmeter-impl-12"), "never adopted on this host");
-}
-
-struct Racing<'a>(&'a OverSsh<'a>, &'a drover::Ctx, &'a str);
-
-impl Racing<'_> {
-    fn race(&self, line: &str) {
-        let listing = line.contains("bazzite") && line.contains("'hosts' 'report'");
-        if listing && kinds(self.1, "spawn-started").is_empty() {
-            let d = json!({"agent": "sendmeter-impl-12", "role": "impl", "worktree": self.2,
-                "pane": "sendmeter-impl-12", "host": "bazzite", "machine": "bazzite"});
-            ev(self.1, self.1.now, "spawn-started", d);
-        }
-    }
-}
-
-impl drover::runner::Runner for Racing<'_> {
-    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
-        self.0.run(prog, args)
-    }
-    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<drover::runner::Out> {
-        let line = format!("{prog} {}", args.join(" "));
-        self.race(&line);
-        self.0.run_in(prog, args, input)
-    }
-    fn sleep(&self, secs: u64) {
-        self.0.sleep(secs);
-    }
-}
-
-#[test]
-fn a_lane_spawned_during_the_remote_listing_is_not_adopted() {
-    let (c, _sh) = shed_ctx("orphan-race", HOSTS);
-    ev(&c, 10, "queued", json!({}));
-    append(&c.state, &Event::new(10, "sendmeter", Some(13), "queued", json!({}))).unwrap();
-    let (wt, wt13) = (
-        "/home/me/.herdr/worktrees/sendmeter/issue-12",
-        "/home/me/.herdr/worktrees/sendmeter/issue-13",
-    );
-    let baz = FakeShed::new();
-    baz.lane("sendmeter-impl-12", "working", wt);
-    baz.lane("sendmeter-impl-13", "working", wt13);
-    let f = fake();
-    let over = OverSsh {
-        f: &f,
-        hosts: vec![("bazzite", &baz)],
-    };
-    let (code, out) = run(&c, &Racing(&over, &c, wt), &["drive"]);
-    assert_eq!(code, 0, "{out}");
-    assert_eq!(kinds(&c, "spawn-started").len(), 1, "logged during the listing");
-    assert!(!baz.called("get", "sendmeter-impl-12"), "{:?}", baz.methods());
-    let spawns = kinds(&c, "spawn");
-    assert_eq!(
-        spawns.iter().map(|e| (e.issue, e.str("why"))).collect::<Vec<_>>(),
-        [(Some(13), Some("orphan"))],
-        "{out}"
-    );
-    let adopted = kinds(&c, "spawn-adopted");
-    assert_eq!(adopted.iter().map(|e| e.issue).collect::<Vec<_>>(), [Some(13)]);
-}
-
 #[test]
 fn an_orphan_rev_lane_of_the_wrong_round_is_closed() {
     let (c, sh) = shed_ctx("orphan-812-round", "");
@@ -367,25 +280,19 @@ fn fix_lane(sh: &FakeShed, wt: &str) {
 }
 
 #[test]
-fn a_remote_fix_round_orphan_is_adopted_as_impl() {
-    let (c, _sh) = shed_ctx("orphan-1626-fix", HOSTS);
+fn a_fix_round_orphan_is_adopted_as_impl() {
+    let (c, sh) = shed_ctx("orphan-1626-fix", "");
     ev(&c, 10, "queued", json!({}));
-    let wt = "/home/me/.herdr/worktrees/sendmeter/issue-12";
-    let baz = FakeShed::new();
-    fix_lane(&baz, wt);
-    let f = fake();
-    let r = OverSsh {
-        f: &f,
-        hosts: vec![("bazzite", &baz)],
-    };
+    let wt = c.worktrees.join("sendmeter/issue-12");
+    std::fs::create_dir_all(&wt).unwrap();
+    let wt = wt.to_string_lossy().to_string();
+    fix_lane(&sh, &wt);
+    let r = fake().reply("git -C", "");
     let out = fast(&c, &r);
     assert!(!out.contains("not configured"), "{out}");
     assert!(out.contains("adopted sendmeter-impl-12 as sendmeter-impl-12"), "{out}");
     let sp = &kinds(&c, "spawn")[0];
-    assert_eq!(
-        (sp.str("role"), sp.str("host"), sp.str("worktree")),
-        (Some("impl"), Some("bazzite"), Some(wt))
-    );
+    assert_eq!((sp.str("role"), sp.str("worktree")), (Some("impl"), Some(wt.as_str())));
     assert_eq!(kinds(&c, "spawn-adopted").len(), 1);
 }
 

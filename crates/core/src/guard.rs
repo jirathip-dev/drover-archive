@@ -1,6 +1,5 @@
 use crate::config::Config;
 use crate::events::{emit, fold, last_spawn, working, Event, Json};
-use crate::hosts::On;
 use crate::runner::{argv, Runner};
 use crate::Ctx;
 use anyhow::Result;
@@ -40,8 +39,8 @@ pub fn turn(
     let Some(sp) = last_spawn(&events, &agent) else {
         return Ok(None);
     };
-    let (on, wt) = (On::of(r, Some(sp)), sp.str("worktree").unwrap_or_default());
-    let Some(setup) = on.read(&Path::new(wt).join(CONFIG)) else {
+    let wt = sp.str("worktree").unwrap_or_default();
+    let Ok(setup) = std::fs::read_to_string(Path::new(wt).join(CONFIG)) else {
         return Ok(None);
     };
     let branch = crate::gate::branch_of(Some(&s), n);
@@ -98,7 +97,7 @@ pub fn run(
     head: &str,
 ) -> Result<std::result::Result<Value, (usize, String)>> {
     let f = cfg.fleet(fleet)?;
-    let (on, wt) = (On::of(r, Some(sp)), sp.str("worktree").unwrap_or_default());
+    let (on, wt) = (r, sp.str("worktree").unwrap_or_default());
     let agent = sp.str("agent").unwrap_or_default();
     let start = crate::clock::instant();
     let args = argv(&["-c", RUN, "sh", wt, &f.integration]);

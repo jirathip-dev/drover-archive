@@ -21,7 +21,6 @@ pub enum Found {
 pub enum Source {
     Url(String),
     File(String),
-    Remote(String),
 }
 
 /// One host's download: where it comes from and its expected sha256.
@@ -181,7 +180,6 @@ fn fetch(from: &Source) -> String {
     match from {
         Source::Url(u) => format!("curl -fsSL --retry 2 -o \"$p\" {}", quoted(u)),
         Source::File(f) => format!("cp {} \"$p\"", quoted(f)),
-        Source::Remote(c) => format!("{c} > \"$p\""),
     }
 }
 

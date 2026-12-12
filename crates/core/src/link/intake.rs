@@ -6,14 +6,14 @@ use crate::Ctx;
 use anyhow::Result;
 use serde_json::json;
 
-/// The lane a live spawn on the host at `m` made worktree `wt` for, and its `<fleet>:<issue>:<role>`.
-pub fn lane_of(events: &[Event], m: Option<&str>, wt: &str) -> Option<(Event, String)> {
+/// The lane a live spawn on this host made worktree `wt` for, and its `<fleet>:<issue>:<role>`.
+pub fn lane_of(events: &[Event], wt: &str) -> Option<(Event, String)> {
     let live = fold(events).into_values().filter(|s| !s.done());
     let spawns = live
         .flat_map(|s| s.lanes.into_values())
         .filter_map(|a| last_spawn(events, &a));
     let sp = spawns
-        .filter(|sp| sp.str("machine") == m && sp.str("worktree") == Some(wt))
+        .filter(|sp| sp.here() && sp.str("worktree") == Some(wt))
         .max_by_key(|sp| sp.seq)?;
     let lane = format!("{}:{}:{}", sp.fleet, sp.issue?, sp.str("role")?);
     Some((sp.clone(), lane))
@@ -26,12 +26,7 @@ fn seen(events: &[Event], lane: &str, mtime: u64) -> bool {
 }
 
 /// Host `host`'s frame applied, or why none came: the view's rows and each new verdict seen; `live` when it came over a kept-open link.
-pub fn apply(
-    ctx: &Ctx,
-    cfg: &Config,
-    (host, m): (&str, Option<&str>),
-    (got, live): (Result<Frame>, bool),
-) -> Result<()> {
+pub fn apply(ctx: &Ctx, cfg: &Config, host: &str, (got, live): (Result<Frame>, bool)) -> Result<()> {
     let old = (crate::db::view(&ctx.state)?.0.into_iter())
         .find(|h| h.host == host)
         .unwrap_or_default();
@@ -100,7 +95,7 @@ pub fn apply(
     };
     crate::db::view_put(&ctx.state, &h, Some(&rows))?;
     for w in rep.lanes.iter().filter_map(|s| s.worktree.as_ref()) {
-        let Some((sp, lane)) = lane_of(&events, m, &w.path) else {
+        let Some((sp, lane)) = lane_of(&events, &w.path) else {
             continue;
         };
         if let Some(v) = w.verdict.as_ref().filter(|v| !seen(&events, &lane, v.mtime)) {

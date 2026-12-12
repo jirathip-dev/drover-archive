@@ -552,9 +552,8 @@ pub fn hold(ctx: &crate::Ctx, r: &dyn crate::runner::Runner, wait: u64, cmd: &[S
     let kind_max = host.and_then(|h| h.heavy_kind_max.get("ci").copied());
     let me = Ticket::new(format!("ci:{repo}"), "ci".into(), line, kind_max);
     let max = host.and_then(|h| h.heavy_max).unwrap_or(3);
-    let on = crate::hosts::On::new(r, None);
     let busy = || {
-        crate::hosts::load_gate(ctx, &cfg, &on)
+        crate::hosts::load_gate(ctx, &cfg, r)
             .1
             .map(|(code, why)| format!("{code}: {why}"))
     };

@@ -1,7 +1,7 @@
 use super::{secret_like, Fleet, ForgeKind, TrackerKind};
 use anyhow::{bail, Result};
 
-pub(super) fn check(name: &str, f: &mut Fleet, remote: bool) -> Result<()> {
+pub(super) fn check(name: &str, f: &mut Fleet) -> Result<()> {
     let local = f.tracker == TrackerKind::Local || f.forge == ForgeKind::Local;
     match (local, f.issue_start) {
         (true, None | Some(0)) => bail!(
@@ -14,12 +14,6 @@ pub(super) fn check(name: &str, f: &mut Fleet, remote: bool) -> Result<()> {
     }
     if f.forge == ForgeKind::Local && f.forge_path.as_deref().is_none_or(|p| p.trim().is_empty()) {
         bail!("fleet.{name}: forge = \"local\" needs forge_path, its bare repo on the main host (~/forge/<repo>.git)");
-    }
-    if f.forge == ForgeKind::Local && remote && f.forge_url.is_none() {
-        bail!(
-            "fleet.{name}: forge = \"local\" with lanes on other hosts needs forge_url \
-             (ssh://<main-host>/~/forge/<repo>.git), how they reach forge_path"
-        );
     }
     local_checks(name, f)?;
     mirrors_ok(name, f)

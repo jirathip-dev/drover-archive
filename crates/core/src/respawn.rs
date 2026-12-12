@@ -2,7 +2,6 @@ use crate::config::Config;
 use crate::events::{age, append, emit, working, Event, Json};
 use crate::flow::episode::Count;
 use crate::gate::refused;
-use crate::hosts::On;
 use crate::runner::ok;
 use crate::Ctx;
 use anyhow::Result;
@@ -12,14 +11,14 @@ const HOST_WIDE: [&str; 2] = ["No space left on device", crate::runner::DISK_HUN
 
 pub(crate) fn host_wide(error: &str) -> bool {
     let codes = crate::flow::table::list("host-wide");
-    (codes.iter().chain(&HOST_WIDE)).any(|w| error.contains(w)) || error.contains(crate::hosts::OFFLINE)
+    (codes.iter().chain(&HOST_WIDE)).any(|w| error.contains(w))
 }
 
 /// `RESPAWN_LOOP`: `respawn_max` failed starts of `role` in the window (host-wide ones not counted) repair the lane first: stale git locks cleared, a `wip/` snapshot, its worktree removed for a fresh one, the cached issue dropped so the brief is rendered again; a start that fails after it holds the issue quietly, and only the owner's or an orchestrator's spawn releases a hold. True if it repaired.
 pub fn guard(
     ctx: &Ctx,
     cfg: &Config,
-    on: &On,
+    on: &dyn crate::runner::Runner,
     (events, local, p, o): (&[Event], &str, &crate::spawn::Plan, &crate::spawn::Opts),
     key: (&str, u64, &str),
 ) -> Result<bool> {
@@ -32,7 +31,7 @@ pub fn guard(
         (Count::Clear, _) => Ok(false),
         (Count::Held(_) | Count::Hold(_), Some(by)) => release(ctx, key, by),
         (Count::Held(e), None) => refused("RESPAWN_LOOP", line(&cfg.limits, ctx.now, &e)),
-        (Count::Hold(why), None) => hold((ctx, cfg, on.r), key, (n, &why), &w.host),
+        (Count::Hold(why), None) => hold((ctx, cfg, on), key, (n, &why), &w.host),
         (Count::Repair(why), _) => repair(ctx, cfg, on, (local, p), key, (n, &why), &w.host),
     }
 }
@@ -49,7 +48,7 @@ fn release(ctx: &Ctx, (fleet, issue, role): (&str, u64, &str), by: &str) -> Resu
 fn repair(
     ctx: &Ctx,
     cfg: &Config,
-    on: &On,
+    on: &dyn crate::runner::Runner,
     (local, p): (&str, &crate::spawn::Plan),
     key: (&str, u64, &str),
     (n, why): (usize, &str),
@@ -67,7 +66,7 @@ fn repair(
     crate::spawn::clear_locks(ctx, cfg, on, key, p, local)?;
     if let Some(locks) = crate::stale_lock::left(on, ctx.now, &p.worktree, std::path::Path::new(local)) {
         return hold(
-            (ctx, cfg, on.r),
+            (ctx, cfg, on),
             key,
             (n, &format!("repair's wip snapshot blocked: {locks}")),
             host,
@@ -78,7 +77,7 @@ fn repair(
         Err(e) if host_wide(&format!("{e:#}")) => return Err(e),
         Err(e) => {
             return hold(
-                (ctx, cfg, on.r),
+                (ctx, cfg, on),
                 key,
                 (n, &format!("repair's wip snapshot failed: {e:#}")),
                 host,
@@ -86,12 +85,12 @@ fn repair(
         }
     };
     step("wip", json!({"wip": wip, "why": why}))?;
-    if on.exists(&p.worktree) {
+    if p.worktree.exists() {
         match ok(on, "git", &["-C", local, "worktree", "remove", "--force", &wt]) {
             Err(e) if host_wide(&format!("{e:#}")) => return Err(e),
             Err(e) => {
                 return hold(
-                    (ctx, cfg, on.r),
+                    (ctx, cfg, on),
                     key,
                     (n, &format!("repair's worktree rebuild failed: {e:#}")),
                     host,

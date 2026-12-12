@@ -35,7 +35,7 @@ So do `drover ask`, `verdict` and `answer`, `drover turn` (but `turn working`, w
 moves. A kick returns at once: it joins its fleet's kick queue, and only a fleet with no kick running starts
 one `kick --now` (output in `<state>/kick.log`; #1749: at most one per fleet). That process drives each queued
 issue's due steps alone (and starts the fleet's queued pipeline runs, a `turn done`'s check among them, #2459), logs `kick` for each, then waits 10 s for more before it ends: a kick in that time, or one
-whose issue is busy, joins its run. A pass's own spawn and job kicks still run one process each. A lane on another host kicks the main host. The tick and fast timers stay the
+whose issue is busy, joins its run. A pass's own spawn and job kicks still run one process each. The tick and fast timers stay the
 safety net for CI, outside merges and stalls.
 
 ### Denied commands (#216)

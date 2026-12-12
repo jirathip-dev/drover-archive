@@ -5,17 +5,12 @@ use serde_json::json;
 
 const LANE: &str = "sendmeter-impl-12";
 
-fn moved(name: &str, spawn_on_air: bool) -> (drover::Ctx, FakeShed, FakeShed) {
-    let (host_a, air) = (FakeShed::new(), FakeShed::new());
-    let hosts = "[hosts.host_a]\n\n[hosts.air]\nmachine = \"air\"\n";
-    let c = ctx(&tmpdir(name), &host_a.config(&format!("{CONFIG}\n{hosts}")));
-    let mut d = json!({"role": "impl", "agent": LANE, "harness": "claude", "pane": LANE, "runtime": "shed"});
-    if spawn_on_air {
-        d["host"] = json!("air");
-        d["machine"] = json!("air");
-    }
+fn spawned(name: &str) -> (drover::Ctx, FakeShed) {
+    let host_a = FakeShed::new();
+    let c = ctx(&tmpdir(name), &host_a.config(&format!("{CONFIG}\n[hosts.host_a]\n")));
+    let d = json!({"role": "impl", "agent": LANE, "harness": "claude", "pane": LANE, "runtime": "shed"});
     append(&c.state, &Event::new(c.now - 500, "sendmeter", Some(12), "spawn", d)).unwrap();
-    (c, host_a, air)
+    (c, host_a)
 }
 
 fn crashed(sh: &FakeShed) {
@@ -26,13 +21,9 @@ fn crashed(sh: &FakeShed) {
     });
 }
 
-fn sweep(c: &drover::Ctx, host_a: &FakeShed, air: &FakeShed, times: u64) {
+fn sweep(c: &drover::Ctx, host_a: &FakeShed, times: u64) {
     let f = Fake::default();
-    let over = OverSsh {
-        f: &f,
-        hosts: vec![("air", air)],
-    };
-    let r = drover::shed::With(&over, host_a.shed());
+    let r = drover::shed::With(&f, host_a.shed());
     for i in 0..times {
         let c = drover::Ctx {
             now: c.now + i * 60,
@@ -49,50 +40,10 @@ fn states(c: &drover::Ctx) -> Vec<Event> {
 }
 
 #[test]
-fn an_exited_terminal_on_the_old_host_is_ignored_and_removed() {
-    let (c, host_a, air) = moved("host-move-exited", true);
-    crashed(&host_a);
-    air.lane(LANE, "hibernated", "/w/issue-12");
-    sweep(&c, &host_a, &air, 2);
-    let rows = states(&c);
-    assert!(rows.iter().all(|e| e.str("state") != Some("gone")), "{rows:?}");
-    assert!(rows.len() <= 1, "{rows:?}");
-    assert!(!host_a.has(LANE), "the old host's exited terminal is removed");
-    assert!(air.has(LANE), "the spawn host's running one stays");
-}
-
-#[test]
-fn a_running_terminal_on_the_old_host_is_never_removed() {
-    let (c, host_a, air) = moved("host-move-running", true);
-    host_a.lane(LANE, "working", "/w/issue-12");
-    air.lane(LANE, "hibernated", "/w/issue-12");
-    sweep(&c, &host_a, &air, 2);
-    assert!(host_a.has(LANE) && air.has(LANE));
-    assert!(!host_a.methods().contains(&"rm".to_string()), "{:?}", host_a.methods());
-    let rows = states(&c);
-    assert_eq!(
-        rows.iter().map(|e| e.str("state")).collect::<Vec<_>>(),
-        [Some("hibernated")],
-        "{rows:?}"
-    );
-}
-
-#[test]
-fn the_old_hosts_exit_events_stamp_nothing() {
-    let (c, host_a, _) = moved("host-move-stream", true);
-    host_a.lock().events.push(json!({"seq": 1, "name": LANE,
-        "labels": {"fleet": "sendmeter", "issue": "12", "role": "impl", "harness": "claude"},
-        "event": "exited", "code": 1}));
-    let cfg = drover::config::Config::load(&c.config).unwrap();
-    drover::session::stamp::intake(&c, &cfg, &drover::runner::Real, &cfg.shed().unwrap().wire).unwrap();
-    assert!(states(&c).is_empty(), "{:?}", states(&c));
-}
-
-#[test]
 fn the_spawn_hosts_exit_still_records_gone_with_its_cause() {
-    let (c, host_a, air) = moved("host-move-same", false);
+    let (c, host_a) = spawned("host-move-same");
     crashed(&host_a);
-    sweep(&c, &host_a, &air, 2);
+    sweep(&c, &host_a, 2);
     let rows = states(&c);
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(

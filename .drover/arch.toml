@@ -496,8 +496,22 @@ reason = "#1309: the view is written by link::intake and read through link::view
 
 [[ban]]
 pattern = "hosts::On"
-paths = ["crates/core/src/waiting.rs", "crates/core/src/session/list.rs"]
-reason = "#1309: a lane fact is read from link::view::View; only link lists another host's sessions"
+paths = ["crates/*/src/**"]
+reason = "#1691: lanes run on the main host only: a lane's files are this host's, its commands run on the runner"
+
+[[ban]]
+pattern = "ssh"
+paths = ["crates/*/src/**"]
+except = [
+    "crates/core/src/hook.rs",
+    "crates/core/src/sandbox.rs",
+    "crates/core/src/hygiene.rs",
+    "crates/core/src/forge/mirror.rs",
+    "crates/core/src/ci/host.rs",
+    "crates/core/src/config.rs",
+    "crates/core/src/config/limit_docs.rs",
+]
+reason = "#1691: drover reaches no other host; a build machine is reached by `runners run`"
 
 [[ban]]
 pattern = "do sleep"

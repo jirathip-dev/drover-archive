@@ -1,6 +1,6 @@
 use crate::events::{append, Event};
 use crate::runner::{ok, Runner};
-use crate::{config::Config, gate::refused, hosts::On, term, Ctx};
+use crate::{config::Config, gate::refused, term, Ctx};
 use anyhow::{Context, Result};
 use serde_json::json;
 
@@ -102,7 +102,7 @@ pub fn open<'e>(events: &'e [Event], pane: &str) -> Option<&'e Event> {
 /// Close setup `e`'s terminal (its scrollback goes with it) and log `setup-closed`.
 pub fn close(ctx: &Ctx, r: &dyn Runner, e: &Event, why: &str) -> Result<()> {
     let pane = e.str("pane").unwrap_or_default();
-    term::close(ctx, &On::of(r, Some(e)), pane)?;
+    term::close(ctx, r, pane)?;
     let d = json!({"pane": pane, "why": why});
     append(&ctx.state, &Event::new(ctx.now, "", None, "setup-closed", d))
 }

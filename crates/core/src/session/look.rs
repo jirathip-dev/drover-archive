@@ -58,8 +58,8 @@ thread_local! {
     static PASS: RefCell<Option<Looks>> = const { RefCell::new(None) };
 }
 
-fn key(r: &dyn Runner, w: &Wire) -> String {
-    format!("{:?} {w:?}", r.machine())
+fn key(w: &Wire) -> String {
+    format!("{w:?}")
 }
 
 /// A pass held open: dropping it ends the pass.
@@ -81,12 +81,12 @@ pub fn open() -> Held {
 
 /// Host `r`'s look in a pass, read once; None outside a pass.
 pub fn cached(r: &dyn Runner, w: &Wire) -> Option<Result<Rc<Look>>> {
-    let k = key(r, w);
+    let k = key(w);
     let held = PASS.with_borrow(|p| p.as_ref().map(|p| p.get(&k).cloned()))?;
     if let Some(l) = held {
         return Some(Ok(l));
     }
-    Some(fetch(r, w).map(|l| seed(r, w, l)))
+    Some(fetch(r, w).map(|l| seed(w, l)))
 }
 
 /// Host `r`'s look: the pass's, else read now.
@@ -95,9 +95,9 @@ pub fn now(r: &dyn Runner, w: &Wire) -> Result<Rc<Look>> {
 }
 
 /// Keep `look` as host `r`'s for the rest of the pass (a frame its report sent); it is returned shared.
-pub fn seed(r: &dyn Runner, w: &Wire, look: Look) -> Rc<Look> {
+pub fn seed(w: &Wire, look: Look) -> Rc<Look> {
     let l = Rc::new(look);
-    let k = key(r, w);
+    let k = key(w);
     PASS.with_borrow_mut(|p| p.as_mut().map(|p| p.insert(k, Rc::clone(&l))));
     l
 }

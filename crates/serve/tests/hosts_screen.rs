@@ -10,8 +10,7 @@ const ADDR: &str = "127.0.0.1:7777";
 const NOW: u64 = 1_000_000;
 
 fn fleet(name: &str) -> (drover::Ctx, String) {
-    let hosts = "[hosts.host_a]\n\n[hosts.cloud1]\nmachine = \"cloud1\"\n";
-    let c = ctx(&tmpdir(name), &format!("{CONFIG}\n{hosts}"));
+    let c = ctx(&tmpdir(name), &format!("{CONFIG}\n[hosts.host_a]\n"));
     let wt = c.worktrees.join("sendmeter/issue-12");
     std::fs::create_dir_all(&wt).unwrap();
     let wt = wt.to_string_lossy().into_owned();
@@ -22,11 +21,6 @@ fn fleet(name: &str) -> (drover::Ctx, String) {
         json!({"role": "impl", "agent": "impl-12", "worktree": wt, "pane": "impl-12", "runtime": "shed"}),
     );
     ev(12, "merged", json!({"pr": "1", "merge_sha": "m", "into": "staging"}));
-    ev(
-        14,
-        "spawn",
-        json!({"role": "impl", "agent": "impl-14", "worktree": "/w/issue-14", "pane": "impl-14", "host": "cloud1", "machine": "cloud1"}),
-    );
     (c, wt)
 }
 
@@ -101,19 +95,18 @@ fn parity_75() {
     let w = sh.on(&r);
     let s = Server::new(&c, &w, Some(ADDR.into()));
     s.refresh(NOW);
-    let off = json!({"host": "cloud1", "to": "off"});
-    assert_eq!(post(&s, "", "host", &off).0, 401, "only a paired device acts");
+    let on = json!({"host": "host_a", "to": "on"});
+    assert_eq!(post(&s, "", "host", &on).0, 401, "only a paired device acts");
     let ck = pair(&s, &c, "Mozilla/5.0 (iPhone)", NOW);
+    let (code, out) = run(&c, &r, &["hosts", "off", "host_a"]);
+    assert_eq!(code, 0, "{out}");
+    s.refresh(NOW);
     assert_eq!(
-        swipe(&get(&s, "/screens/hosts").1, "cloud1"),
-        [("host".into(), off.clone())]
+        swipe(&get(&s, "/screens/hosts").1, "host_a")[0],
+        ("host".into(), on.clone())
     );
-    let (status, v) = post(&s, &ck, "host", &off);
-    assert_eq!((status, &v["toast"]), (200, &json!("cloud1 off")), "{v}");
-    let on = json!({"host": "cloud1", "to": "on"});
-    assert_eq!(swipe(&v["ops"][0]["screen"], "cloud1"), [("host".into(), on.clone())]);
     let (status, v) = post(&s, &ck, "host", &on);
-    assert_eq!((status, &v["toast"]), (200, &json!("cloud1 on")), "{v}");
+    assert_eq!((status, &v["toast"]), (200, &json!("host_a on")), "{v}");
     let kinds: Vec<String> = read(&c.state)
         .unwrap()
         .iter()

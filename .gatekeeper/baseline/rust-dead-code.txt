@@ -12,7 +12,6 @@ crates/core/src/check.rs: pub fn kept_row: no other crate names it
 crates/core/src/check.rs: pub fn live_lanes: no other crate names it
 crates/core/src/check.rs: pub fn measure: no other crate names it
 crates/core/src/check.rs: pub fn recount: no other crate names it
-crates/core/src/check.rs: pub fn remote_orphans: no other crate names it
 crates/core/src/check.rs: pub fn save_lane: no other crate names it
 crates/core/src/check.rs: pub fn save_wip: no other crate names it
 crates/core/src/check.rs: pub fn scheduled: no other crate names it
@@ -20,7 +19,6 @@ crates/core/src/check.rs: pub fn secrets_files: no other crate names it
 crates/core/src/check.rs: pub fn stop_rounds: no other crate names it
 crates/core/src/check.rs: pub fn strays: no other crate names it
 crates/core/src/check.rs: pub fn trim_builds: no other crate names it
-crates/core/src/check.rs: pub fn trim_on: no other crate names it
 crates/core/src/check.rs: pub fn unhog: no other crate names it
 crates/core/src/check.rs: pub fn worktree_gb: no other crate names it
 crates/core/src/check.rs: pub fn worktree_why: no other crate names it
@@ -105,22 +103,15 @@ crates/core/src/hosts.rs: pub const OFFLINE: no other crate names it
 crates/core/src/hosts.rs: pub const WEBKIT: no other crate names it
 crates/core/src/hosts.rs: pub fn disk_low: no other crate names it
 crates/core/src/hosts.rs: pub fn disk_low_now: no other crate names it
-crates/core/src/hosts.rs: pub fn down_for: no other crate names it
-crates/core/src/hosts.rs: pub fn evacuate: no other crate names it
 crates/core/src/hosts.rs: pub fn held_since: no other crate names it
 crates/core/src/hosts.rs: pub fn held_slots: no other crate names it
 crates/core/src/hosts.rs: pub fn hold_alert: no other crate names it
-crates/core/src/hosts.rs: pub fn idle_off: no other crate names it
 crates/core/src/hosts.rs: pub fn lane_dirs: no other crate names it
-crates/core/src/hosts.rs: pub fn link_line: no other crate names it
 crates/core/src/hosts.rs: pub fn login_hold: no other crate names it
 crates/core/src/hosts.rs: pub fn on_account: no other crate names it
-crates/core/src/hosts.rs: pub fn rehome: no other crate names it
-crates/core/src/hosts.rs: pub fn shed_row: no other crate names it
 crates/core/src/hosts.rs: pub fn slots_line: no other crate names it
 crates/core/src/hosts.rs: pub fn working_full: no other crate names it
 crates/core/src/hosts.rs: pub fn write_private: no other crate names it
-crates/core/src/hosts/probe.rs: pub fn why_down: no other crate names it
 crates/core/src/hygiene.rs: pub const NAMES_ENV: no other crate names it
 crates/core/src/hygiene.rs: pub const NAMES_SECRET: no other crate names it
 crates/core/src/hygiene.rs: pub fn gh_text: no other crate names it
@@ -142,7 +133,6 @@ crates/core/src/orchestrator.rs: pub fn id_of: no other crate names it
 crates/core/src/orchestrator.rs: pub fn is_id: no other crate names it
 crates/core/src/orchestrator.rs: pub fn is_role: no other crate names it
 crates/core/src/orchestrator.rs: pub fn name_of: no other crate names it
-crates/core/src/orchestrator.rs: pub fn new_with: no other crate names it
 crates/core/src/orchestrator.rs: pub fn silence: no other crate names it
 crates/core/src/orchestrator/chat.rs: pub fn seat: no other crate names it
 crates/core/src/outbox.rs: pub const ACKED: no other crate names it
@@ -196,7 +186,6 @@ crates/core/src/session/mod.rs: pub fn signed_out: no other crate names it
 crates/core/src/session/mod.rs: pub fn word_of: no other crate names it
 crates/core/src/session/pulse.rs: pub fn hear: no other crate names it
 crates/core/src/session/transcript.rs: pub fn last_line: no other crate names it
-crates/core/src/shed.rs: pub fn account_rows: no other crate names it
 crates/core/src/shed.rs: pub fn default_socket: no other crate names it
 crates/core/src/shed.rs: pub fn version_alert: no other crate names it
 crates/core/src/slo.rs: pub fn cwd_gone: no other crate names it
@@ -209,7 +198,6 @@ crates/core/src/spawn.rs: pub fn dirty_past: no other crate names it
 crates/core/src/spawn.rs: pub fn judge_env: no other crate names it
 crates/core/src/spawn.rs: pub fn lane_cmd: no other crate names it
 crates/core/src/spawn.rs: pub fn profiles_check: no other crate names it
-crates/core/src/spawn.rs: pub fn rules_file: no other crate names it
 crates/core/src/spawn.rs: pub fn scratch_log: no other crate names it
 crates/core/src/spawn.rs: pub fn secrets_file: no other crate names it
 crates/core/src/spawn.rs: pub fn sources_secrets: no other crate names it

@@ -1,6 +1,5 @@
 use crate::config::{Config, Limits};
 use crate::events::{emit, working, Event};
-use crate::hosts::On;
 use crate::release::{Builds, Found, Unstaged};
 use crate::runner::{ok, Runner};
 use crate::Ctx;
@@ -108,7 +107,7 @@ impl Target<'_> {
 
 struct Member<'a> {
     name: String,
-    on: On<'a>,
+    on: &'a dyn Runner,
     exe: String,
     conf: String,
     tags: Vec<String>,
@@ -146,21 +145,16 @@ enum Step {
     Swap,
 }
 
-fn builds(on: &On, exe: &str, tags: &[String]) -> Result<Builds> {
+fn builds(on: &dyn crate::runner::Runner, exe: &str, tags: &[String]) -> Result<Builds> {
     let mut b = crate::release::builds(on, exe)?;
     b.unsigned = b.live.is_some() && tags.iter().any(|t| t == "os:macos") && !crate::release::signed(on, exe);
     Ok(b)
 }
 
 fn member<'a>(ctx: &Ctx, cfg: &'a Config, r: &'a dyn Runner, t: &Target) -> Member<'a> {
-    let here = On::new(r, None);
     let exe = t.live.to_string_lossy().to_string();
     let arch = std::env::consts::ARCH.replace("aarch64", "arm64");
-    let main = cfg
-        .hosts
-        .iter()
-        .find(|h| h.1.machine.is_none())
-        .map_or("local", |h| h.0.as_str());
+    let main = cfg.main().map_or("local", |h| h.0.as_str());
     let seen = crate::hosts::cached(ctx);
     let probed = cfg.hosts.get(main).zip(seen.get(main).filter(|s| !s.tags.is_empty()));
     let tags = probed.map_or_else(
@@ -169,8 +163,8 @@ fn member<'a>(ctx: &Ctx, cfg: &'a Config, r: &'a dyn Runner, t: &Target) -> Memb
     );
     Member {
         name: main.into(),
-        builds: builds(&here, &exe, &tags).unwrap_or_default(),
-        on: here,
+        builds: builds(r, &exe, &tags).unwrap_or_default(),
+        on: r,
         exe,
         conf: ctx.config.display().to_string(),
         tags,
@@ -242,12 +236,12 @@ fn install(
         if !m.staged(head) {
             let forge = f.forge(ctx, r);
             let serve = serve_beside(&m.exe);
-            let gate = m.on.exists(Path::new(&m.conf));
+            let gate = Path::new(&m.conf).exists();
             let staged = rel
                 .asset(forge.as_ref(), "drover", &m.tags)
-                .and_then(|a| crate::release::stage(&m.on, &m.exe, rel, &a, gate, limit))
+                .and_then(|a| crate::release::stage(m.on, &m.exe, rel, &a, gate, limit))
                 .and_then(|()| rel.asset(forge.as_ref(), "drover-serve", &m.tags))
-                .and_then(|a| crate::release::stage(&m.on, &serve, rel, &a, false, limit));
+                .and_then(|a| crate::release::stage(m.on, &serve, rel, &a, false, limit));
             match staged {
                 Ok(()) => m.builds.staged = Some(head.into()),
                 Err(u) => {

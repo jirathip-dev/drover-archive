@@ -67,18 +67,8 @@ timeout = "stall_minutes"
 say = "the verdict was refused: the check fixes it"
 
 [[row]]
-id = "host-offline"
-when = { lane = "*", host = ["offline"], pr = "*", verdict = ["none"], ask = ["none"] }
-do = "wait"
-then = ["move"]
-owner = "drive"
-timeout = "host_offline_minutes"
-since = "host-heard"
-say = "the check's host is offline"
-
-[[row]]
 id = "start"
-when = { lane = ["none"], host = ["up", "loaded", "draining"], pr = "*", verdict = ["none"], ask = ["none"] }
+when = { lane = ["none"], host = ["up", "loaded"], pr = "*", verdict = ["none"], ask = ["none"] }
 do = "spawn-check"
 owner = "drive"
 timeout = "act_minutes"
@@ -86,7 +76,7 @@ say = "start the check lane"
 
 [[row]]
 id = "reviewing"
-when = { lane = ["running"], host = ["up", "loaded", "draining"], pr = "*", verdict = ["none"], ask = ["none"] }
+when = { lane = ["running"], host = ["up", "loaded"], pr = "*", verdict = ["none"], ask = ["none"] }
 do = "wait"
 then = ["respawn-check"]
 owner = "lane"
@@ -96,7 +86,7 @@ say = "the check is working"
 
 [[row]]
 id = "limited"
-when = { lane = ["limited"], host = ["up", "loaded", "draining"], pr = "*", verdict = ["none"], ask = ["none"] }
+when = { lane = ["limited"], host = ["up", "loaded"], pr = "*", verdict = ["none"], ask = ["none"] }
 do = "continue-at-reset"
 then = ["respawn-check"]
 owner = "drive"
@@ -106,7 +96,7 @@ say = "rate-limited: continue at the reset"
 
 [[row]]
 id = "no-verdict"
-when = { lane = ["done", "asleep"], host = ["up", "loaded", "draining"], pr = "*", verdict = ["none"], ask = ["none"] }
+when = { lane = ["done", "asleep"], host = ["up", "loaded"], pr = "*", verdict = ["none"], ask = ["none"] }
 do = "wait"
 then = ["nudge", "respawn-check"]
 owner = "lane"
@@ -116,7 +106,7 @@ say = "the check ended with no verdict"
 
 [[row]]
 id = "lost"
-when = { lane = ["exited", "gone"], host = ["up", "loaded", "draining"], pr = "*", verdict = ["none"], ask = ["none"] }
+when = { lane = ["exited", "gone"], host = ["up", "loaded"], pr = "*", verdict = ["none"], ask = ["none"] }
 do = "wait"
 then = ["respawn-check"]
 owner = "drive"

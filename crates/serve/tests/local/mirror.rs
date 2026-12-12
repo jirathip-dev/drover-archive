@@ -821,6 +821,41 @@ fn a_key_reaches_git_only_through_its_environment_and_a_0600_file_gone_after() {
 }
 
 #[test]
+fn a_mirror_push_keeps_its_own_connect_timeout_while_another_config_loads_in_the_process() {
+    let tail = |a: &Path, _: &Path| mirror("a", &format!("git@fake.invalid:{}", a.display()), "");
+    let w = world("mirror-own-limits", "", tail);
+    let cfg = std::fs::read_to_string(&w.c.config).unwrap();
+    let own = cfg.replacen("[limits]\n", "[limits]\nssh_connect_secs = 42\n", 1);
+    assert_ne!(own, cfg);
+    std::fs::write(&w.c.config, own).unwrap();
+    let other = ctx(
+        &tmpdir("mirror-own-other"),
+        &CONFIG.replace("[limits]\n", "[limits]\nssh_connect_secs = 77\n"),
+    );
+    let seen: &'static std::sync::Mutex<Vec<String>> = Box::leak(Box::default());
+    let hook: Hook = Box::new(move |env: &[(String, String)], _: &[String]| {
+        drover::config::Config::load(&other.config).unwrap();
+        let ssh = env.iter().find(|(k, _)| k == "GIT_SSH_COMMAND");
+        seen.lock().unwrap().extend(ssh.map(|(_, v)| v.clone()));
+        Some(Out::default())
+    });
+    let fake = Fake::default();
+    let r = Git {
+        fake: &fake,
+        hook: Some(hook),
+    };
+    run(&w.c, &r, &["mirror", "push", "sendmeter"]);
+    let seen = seen.lock().unwrap().clone();
+    assert!(
+        !seen.is_empty()
+            && seen
+                .iter()
+                .all(|s| s.contains("-o ConnectTimeout=42") && !s.contains("=77")),
+        "{seen:?}"
+    );
+}
+
+#[test]
 fn a_keyless_ssh_mirror_never_prompts_and_a_password_one_fails_fast_while_the_others_push() {
     let fakes = std::cell::RefCell::new(PathBuf::new());
     let tail = |a: &Path, b: &Path| {

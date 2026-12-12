@@ -9,35 +9,6 @@ const ISSUES: u64 = 308;
 const THREADS: usize = 190;
 const OPEN: usize = 20;
 
-struct Offline(Fake, AtomicUsize, AtomicUsize);
-impl Offline {
-    fn down(&self, prog: &str, args: &[String]) -> Option<Out> {
-        let to = prog == "ssh" && args.iter().any(|a| a == "bazzite");
-        to.then(|| {
-            self.1.fetch_add(1, Relaxed);
-            if drover::runner::in_request() {
-                self.2.fetch_add(1, Relaxed);
-            }
-            std::thread::sleep(Duration::from_millis(1_000));
-            Out {
-                code: 255,
-                stderr: "ssh: connect to host bazzite port 22: Operation timed out".into(),
-                ..Out::default()
-            }
-        })
-    }
-}
-impl Runner for Offline {
-    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
-        self.down(prog, args).map_or_else(|| self.0.run(prog, args), Ok)
-    }
-    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
-        self.down(prog, args)
-            .map_or_else(|| self.0.run_in(prog, args, input), Ok)
-    }
-    fn sleep(&self, _: u64) {}
-}
-
 fn fleet(i: usize) -> String {
     if i == 0 {
         "sendmeter".into()
@@ -46,7 +17,7 @@ fn fleet(i: usize) -> String {
     }
 }
 
-fn live_fleet() -> (drover::Ctx, Offline, &'static FakeShed) {
+fn live_fleet() -> (drover::Ctx, Fake, &'static FakeShed) {
     let mut cfg = CONFIG.to_string();
     for f in (1..FLEET13).map(fleet) {
         cfg += &format!(
@@ -54,14 +25,13 @@ fn live_fleet() -> (drover::Ctx, Offline, &'static FakeShed) {
              [fleet.{f}.role.impl]\nharness = \"claude\"\n[fleet.{f}.role.rev]\nharness = \"claude\"\n"
         );
     }
-    cfg += "\n[hosts.host_a]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n";
+    cfg += "\n[hosts.host_a]\n";
     let c = ctx(&tmpdir("perf-fleet"), &cfg);
     let sh = shed();
     sh.attach(&c);
     let st = c.state.parent().unwrap();
     std::fs::create_dir_all(st).unwrap();
-    let seen = json!({"host_a": {"home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
-                      "bazzite": {"home": "/home/me", "probed": NOW - 7_200, "seen": NOW - 7_200, "up": false}});
+    let seen = json!({"host_a": {"probed": NOW, "seen": NOW, "up": true}});
     std::fs::write(st.join("hosts.json"), seen.to_string()).unwrap();
     let ev = |ts, f: &str, n: Option<u64>, kind, d| serde_json::to_string(&Event::new(ts, f, n, kind, d)).unwrap();
     let mut log = vec![];
@@ -78,11 +48,9 @@ fn live_fleet() -> (drover::Ctx, Offline, &'static FakeShed) {
         for n in 1..=ISSUES {
             let (agent, t) = (format!("{f}-impl-{n}"), NOW - 80_000 + n * 60);
             let wt = format!("/wt/{agent}");
-            let mut d = json!({"role": "impl", "agent": agent, "pane": agent, "runtime": "shed", "worktree": wt});
+            let d = json!({"role": "impl", "agent": agent, "pane": agent, "runtime": "shed", "worktree": wt});
             let running = n > ISSUES - 3;
-            if running && i % 3 == 0 {
-                (d["host"], d["machine"]) = (json!("bazzite"), json!("bazzite"));
-            } else if running {
+            if running {
                 sh.lane(&agent, "idle", &wt);
             }
             log.push(ev(t, &f, Some(n), "spawn", d));
@@ -136,7 +104,7 @@ fn live_fleet() -> (drover::Ctx, Offline, &'static FakeShed) {
     }
     std::fs::write(&c.state, log.join("\n") + "\n").unwrap();
     let f = Fake::default().reply("git -C", &format!("{} {}\n", "a".repeat(40), NOW - 600));
-    (c, Offline(f, AtomicUsize::new(0), AtomicUsize::new(0)), sh)
+    (c, f, sh)
 }
 
 fn timed(addr: std::net::SocketAddr, path: &str, cookie: &str) -> (u128, String) {
@@ -182,12 +150,11 @@ const ROUTES: [&str; 33] = [
 ];
 
 #[test]
-fn every_route_on_the_live_fleets_size_with_a_remote_host_offline() {
+fn every_route_on_the_live_fleets_size_stays_fast() {
     let (c, r, sh) = live_fleet();
-    let r: &'static Offline = Box::leak(Box::new(r));
+    let r: &'static Fake = Box::leak(Box::new(r));
     let (c, _, addr) = serve(c, sh.on(r));
     let cookie = pair_on(addr, c);
-    let ssh = || r.2.load(Relaxed);
     for p in [
         "/screens/lanes/stream",
         "/screens/queue/stream",
@@ -204,8 +171,7 @@ fn every_route_on_the_live_fleets_size_with_a_remote_host_offline() {
         timed(addr, p, &cookie);
     }
     let mut worst = vec![];
-    let mut line = format!("#1622 perf ({FLEET13} fleets, {} issues, {THREADS} threads, {OPEN} open, bazzite offline, 6 streams held): median of 3, an event appended before each", u64::try_from(FLEET13).unwrap() * ISSUES);
-    let before = ssh();
+    let mut line = format!("#1622 perf ({FLEET13} fleets, {} issues, {THREADS} threads, {OPEN} open, 6 streams held): median of 3, an event appended before each", u64::try_from(FLEET13).unwrap() * ISSUES);
     for p in ROUTES {
         let mut t = vec![];
         let mut size = 0;
@@ -224,10 +190,7 @@ fn every_route_on_the_live_fleets_size_with_a_remote_host_offline() {
         line += &format!("\n  {p} {} ms ({} KB)", t[1], size / 1024);
         worst.push((p, t[1], size));
     }
-    report(&format!(
-        "{line}\n  ssh to the offline host from a request: {}",
-        ssh() - before
-    ));
+    report(&line);
     let chat = worst.iter().find(|w| w.0 == "/api/v1/chat").unwrap();
     assert!(
         chat.2 < 100 * 1024,
@@ -237,7 +200,6 @@ fn every_route_on_the_live_fleets_size_with_a_remote_host_offline() {
     if cfg!(debug_assertions) {
         return eprintln!("debug build: budgets apply in release (cargo test --release --test perf)");
     }
-    assert_eq!(ssh() - before, 0, "a request called ssh to the offline host");
     let slow: Vec<_> = worst.iter().filter(|w| w.1 >= 300).collect();
     assert_time!(slow.is_empty(), "routes at or over 300 ms: {slow:?}");
 }

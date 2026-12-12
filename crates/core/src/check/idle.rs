@@ -22,8 +22,3 @@ pub(super) fn idle(ctx: &Ctx, live: &Live) -> Result<Idle> {
     };
     Ok(live.iter().filter_map(|a| Some((a.clone(), why(a)?))).collect())
 }
-
-pub(super) fn busy(ctx: &Ctx, live: &Live) -> Result<Live> {
-    let idle = idle(ctx, live)?;
-    Ok(live.iter().filter(|a| !idle.contains_key(*a)).cloned().collect())
-}

@@ -149,7 +149,7 @@ fn forge_of<'a>(w: &World, r: &'a dyn Runner) -> LocalForge<'a> {
 }
 
 #[test]
-fn config_needs_forge_path_and_forge_url_with_remote_hosts() {
+fn config_needs_forge_path() {
     let d = tmpdir("forge-config");
     let base = CONFIG.replacen(
         "repo = \"jirathip-dev/sendmeter\"",
@@ -174,20 +174,6 @@ fn config_needs_forge_path_and_forge_url_with_remote_hosts() {
     assert_eq!(
         f.forge_dir().unwrap(),
         drover::config::home().join("forge/sendmeter.git")
-    );
-    let remote = format!("{with_path}\n[hosts.air]\nmachine = \"air\"\n");
-    let e = load(&remote).unwrap_err();
-    assert!(e.contains("needs forge_url"), "{e}");
-    let url = remote.replacen(
-        "issue_start = 2300",
-        "issue_start = 2300\nforge_url = \"ssh://host_a/~/forge/sendmeter.git\"",
-        1,
-    );
-    let cfg = load(&url).unwrap();
-    let f = cfg.fleet("sendmeter").unwrap();
-    assert_eq!(
-        f.forge_origin(true).as_deref(),
-        Some("ssh://host_a/~/forge/sendmeter.git")
     );
     let no_start = with_path.replacen("issue_start = 2300\n", "", 1);
     assert!(load(&no_start).unwrap_err().contains("needs issue_start"));
@@ -632,12 +618,7 @@ fn forge_origin_is_forge_path_on_the_main_host() {
     let w = world("forge-origin", "staging");
     let cfg = Config::load(&w.c.config).unwrap();
     let f = cfg.fleet("sendmeter").unwrap();
-    assert_eq!(f.forge_origin(false), Some(w.forge.to_string_lossy().into_owned()));
-    assert_eq!(
-        f.forge_origin(true),
-        None,
-        "no forge_url: another host's lane is refused (NO_FORGE_URL)"
-    );
+    assert_eq!(f.forge_origin(), Some(w.forge.to_string_lossy().into_owned()));
 }
 
 #[test]

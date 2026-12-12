@@ -1158,9 +1158,8 @@ fn start(
     let h = providers::get(&role.harness);
     let dir = dir(ctx, cfg, id);
     let brief = dir.join(".brief.md");
-    let on = crate::hosts::On::new(r, None);
     let thread = dir.join(".thread.md");
-    on.write(&thread, &render(&items(events, id), name(cfg, id_of(t))))?;
+    crate::hosts::write(&thread, &render(&items(events, id), name(cfg, id_of(t))))?;
     let kick = format!(
         "Read {} and act on it. The thread so far is in {}, the last message new.",
         brief.display(),
@@ -1212,7 +1211,7 @@ fn start(
     if guard != crate::acp::Guard::Hooked {
         p.env.insert("DROVER_GUARD".into(), guard.word().into());
     }
-    let acp = match crate::spawn::acp_cmd(ctx, &p, (&aid, guard, &catalog), None) {
+    let acp = match crate::spawn::acp_cmd(ctx, &p, (&aid, guard, &catalog)) {
         Ok((cmd, _)) => cmd,
         Err(e) => {
             if e.downcast_ref::<crate::gate::Refusal>().is_some() {
@@ -1229,8 +1228,8 @@ fn start(
     };
     h.ready(ctx, r, &p)?;
     let text = brief::thread(ctx, cfg, r, t);
-    on.write(&brief, &text)?;
-    let _secrets = crate::spawn::deliver(ctx, &on, &p)?;
+    crate::hosts::write(&brief, &text)?;
+    let _secrets = crate::spawn::deliver(ctx, &p)?;
     let labels = [
         ("fleet", fleet),
         ("issue", "-"),

@@ -22,18 +22,8 @@ timeout = "act_minutes"
 say = "apply the answer"
 
 [[row]]
-id = "host-offline"
-when = { lane = "*", host = ["offline"], ask = ["none"], turn = "*" }
-do = "wait"
-then = ["move"]
-owner = "drive"
-timeout = "host_offline_minutes"
-since = "host-heard"
-say = "the lane's host is offline"
-
-[[row]]
 id = "no-lane"
-when = { lane = ["none"], host = ["up", "loaded", "draining"], ask = ["none"], turn = "*" }
+when = { lane = ["none"], host = ["up", "loaded"], ask = ["none"], turn = "*" }
 do = "wait"
 owner = "owner"
 timeout = "ask_waiting_minutes"
@@ -42,7 +32,7 @@ say = "no design lane: spawn its role"
 
 [[row]]
 id = "working"
-when = { lane = ["running"], host = ["up", "draining"], ask = ["none"], turn = "*" }
+when = { lane = ["running"], host = ["up"], ask = ["none"], turn = "*" }
 do = "wait"
 then = ["nudge", "respawn"]
 owner = "lane"
@@ -62,7 +52,7 @@ say = "the lane is working on a loaded host"
 
 [[row]]
 id = "limited"
-when = { lane = ["limited"], host = ["up", "loaded", "draining"], ask = ["none"], turn = "*" }
+when = { lane = ["limited"], host = ["up", "loaded"], ask = ["none"], turn = "*" }
 do = "continue-at-reset"
 then = ["respawn"]
 owner = "drive"
@@ -72,7 +62,7 @@ say = "rate-limited: continue at the reset"
 
 [[row]]
 id = "ended"
-when = { lane = ["done", "asleep"], host = ["up", "loaded", "draining"], ask = ["none"], turn = ["done"] }
+when = { lane = ["done", "asleep"], host = ["up", "loaded"], ask = ["none"], turn = ["done"] }
 do = "hand-off"
 then = ["nudge", "respawn"]
 owner = "drive"
@@ -82,7 +72,7 @@ say = "the design lane ended: hand off for review"
 
 [[row]]
 id = "ended-no-push"
-when = { lane = ["done", "asleep"], host = ["up", "loaded", "draining"], ask = ["none"], turn = ["none", "working", "blocked", "need-input", "waiting"] }
+when = { lane = ["done", "asleep"], host = ["up", "loaded"], ask = ["none"], turn = ["none", "working", "blocked", "need-input", "waiting"] }
 do = "respawn"
 owner = "drive"
 timeout = "act_minutes"
@@ -90,7 +80,7 @@ say = "the design lane ended with no turn done: respawn it"
 
 [[row]]
 id = "lost"
-when = { lane = ["exited", "gone"], host = ["up", "loaded", "draining"], ask = ["none"], turn = "*" }
+when = { lane = ["exited", "gone"], host = ["up", "loaded"], ask = ["none"], turn = "*" }
 do = "respawn"
 owner = "drive"
 timeout = "act_minutes"

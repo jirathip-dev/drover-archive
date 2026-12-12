@@ -371,7 +371,7 @@ pub fn lint(
     let f = cfg.fleet(fleet)?;
     let evs = working(&ctx.state)?;
     let at = reviewer(&evs, (fleet, issue), file);
-    let body = crate::link::read(ctx, cfg, r, at, file).with_context(|| format!("cannot read verdict file {file}"))?;
+    let body = crate::link::read(ctx, cfg, at, file).with_context(|| format!("cannot read verdict file {file}"))?;
     anyhow::ensure!(!body.trim().is_empty(), "verdict file {file} is empty");
     let first = body
         .lines()
@@ -431,7 +431,7 @@ fn verdict(
     if at.is_some_and(|sp| recorded(&evs, sp, file, sha)) {
         return Ok(writeln!(out, "skipped: {file} @ {sha} is recorded already")?);
     }
-    let body = crate::link::read(ctx, cfg, r, at, file).with_context(|| format!("cannot read verdict file {file}"))?;
+    let body = crate::link::read(ctx, cfg, at, file).with_context(|| format!("cannot read verdict file {file}"))?;
     anyhow::ensure!(!body.trim().is_empty(), "verdict file {file} is empty");
     if let Some((code, bad)) = verdict_refusal(&body, f.form_categories.as_deref().unwrap_or_default(), pass) {
         return refused(code, bad);
@@ -525,9 +525,8 @@ fn verdict(
     }
     let rev = (events.iter()).rfind(|e| e.is("spawn", fleet, issue) && crate::events::checks(e));
     rev.map(|e| check::drop_scratch(r, e, out)).transpose()?;
-    let on = rev.map(|e| crate::hosts::On::of(r, Some(e)));
-    let exists = |w: &&str| on.as_ref().is_some_and(|on| on.exists(Path::new(w)));
-    let (Some((e, wt)), Some(r)) = (rev.and_then(|e| Some((e, e.str("worktree").filter(exists)?))), &on) else {
+    let exists = |w: &&str| Path::new(w).exists();
+    let Some((e, wt)) = rev.and_then(|e| Some((e, e.str("worktree").filter(exists)?))) else {
         return Ok(());
     };
     let (agent, pane) = (e.str("agent"), e.str("pane").unwrap_or_default());

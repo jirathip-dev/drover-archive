@@ -1,6 +1,5 @@
 use crate::config::{Config, Fleet};
 use crate::events::{emit, fold, working, Event, States};
-use crate::hosts::On;
 use crate::runner::{ok, Runner};
 use crate::Ctx;
 use anyhow::Result;
@@ -125,7 +124,7 @@ fn save(
         }
     }
     let agent = format!("{fleet}-{b}");
-    let w = crate::check::wip_branch(ctx, &On::of(r, None), &agent);
+    let w = crate::check::wip_branch(ctx, r, &agent);
     let dir = cfg.fleet(fleet)?.local_path().to_string_lossy().into_owned();
     if let Err(e) = ok(
         r,

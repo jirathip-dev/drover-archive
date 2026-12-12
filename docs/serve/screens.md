@@ -31,8 +31,7 @@ drover only through the CLI or the MCP door. The page's own Host check and a pai
   up to 3 short lines: role · state · host · age; issue · PR with its check mark · branch · port, the issue and PR
   linked; harness · model · effort for a lane with no `runs_on` record; an empty part or line left out), #2051 a `details` section (agent, harness, model, effort, profile, host and shed account as spawned, a row per recorded field, for a lane its spawn recorded them for), then the transcript; no Send. #1373: the transcript comes from serve's lane tails
   (`serve/tails.rs`), never from shed on the request: one background feeder reads every lane's last 200 ACP events each 30 s,
-  local and remote, and an open sheet's lane up to 5,000 ACP events once, then each second (a remote lane each
-  `serve_remote_secs`) for 10 min. #2498: the transcript draws a prompt and a reply as a `message` (drover's, the
+  and an open sheet's lane up to 5,000 ACP events once, then each second for 10 min. #2498: the transcript draws a prompt and a reply as a `message` (drover's, the
   agent's), each tool call as a `tool` whose edit opens as a `diff` of its before and after, and a waiting permission
   prompt as an ask card where it happened offering only Allow once and Deny (action `permit`: shed answers that request,
   logged `act` with the option as `op`); an answered one is a line naming the option taken. The sheet shows its last 200 ACP events (at most 32 KB) as blocks of 50 ACP events, each id

@@ -1,6 +1,5 @@
 use crate::config::Config;
 use crate::events::{append, emit, fold, last_spawn, Event, IssueState};
-use crate::hosts::On;
 use crate::lanes::Health;
 use crate::runner::Runner;
 use crate::session::{Session, Sessions};
@@ -31,7 +30,7 @@ pub fn refused(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, ev:
             continue;
         };
         if let Some(p) = sp.str("pane") {
-            term::close(ctx, &On::of(r, Some(sp)), p).ok();
+            term::close(ctx, r, p).ok();
             let d = json!({"agent": lane, "pane": p, "reason": "hook-refused"});
             append(&ctx.state, &Event::new(ctx.now, fleet, Some(s.issue), "lane-closed", d))?;
         }
@@ -302,17 +301,15 @@ pub fn nudge(
     ctx: &Ctx,
     r: &dyn Runner,
     out: &mut dyn Write,
-    ev: &[Event],
     (fleet, n): (&str, u64),
     lane: &str,
     why: &str,
 ) -> Result<()> {
-    let on = On::of(r, last_spawn(ev, lane));
-    if let Err(e) = term::awake(ctx, &on, lane) {
+    if let Err(e) = term::awake(ctx, r, lane) {
         return Ok(writeln!(out, "{fleet} #{n} nudge of {lane} waits: {e:#}")?);
     }
-    let cancelled = crate::shed::cancel(&on, lane).is_ok();
-    let sent = term::prompt(&on, lane, NUDGE).is_ok();
+    let cancelled = crate::shed::cancel(r, lane).is_ok();
+    let sent = term::prompt(r, lane, NUDGE).is_ok();
     writeln!(out, "{fleet} #{n} nudged {lane}: {why}")?;
     let d = json!({"agent": lane, "why": why, "cancelled": cancelled, "sent": sent});
     append(&ctx.state, &Event::new(ctx.now, fleet, Some(n), "nudged", d))

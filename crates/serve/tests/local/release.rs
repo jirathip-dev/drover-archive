@@ -371,33 +371,6 @@ fn a_merge_into_staging_publishes_its_release_and_both_hosts_self_update_from_it
         "{:?}",
         hr.calls()
     );
-
-    let air = w.d.join("air");
-    let air_local = air.join("local");
-    g(
-        &w.d,
-        &["clone", "-q", &w.forge.to_string_lossy(), &air_local.to_string_lossy()],
-    );
-    let keys = "forge_url = \"ssh://host_a/~/forge/drover.git\"";
-    let text = config(&air_local, &air.join("forge/drover.git"), keys, "");
-    let mut ac = ctx(&air.join("drover"), &text);
-    ac.now = w.c.now;
-    let alive = air.join("bin/drover");
-    version_bin(&alive, "drover 0.1.0 (0000000000000000000000000000000000000000)");
-    ac.exe = alive.to_string_lossy().into_owned();
-    std::fs::create_dir_all(&ac.home).unwrap();
-    let alive = std::fs::canonicalize(&alive).unwrap();
-    let af = host_fake(&alive);
-    let ar = Rel::new(&af, &w.d);
-    let (code, out) = run(&ac, &ar, &["self-update"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(out.starts_with(&format!("✓ installed {} at ", &sha[..7])), "{out}");
-    assert_eq!(says(&alive), format!("drover 0.1.0 ({sha})"));
-    let ssh = std::fs::read_to_string(w.d.join("ssh.log")).unwrap();
-    let at = format!("forge/releases/{FLEET}/{tag}");
-    assert!(ssh.contains(&format!("host_a -- 'cat' '{at}/SHA256SUMS'")), "{ssh}");
-    assert!(ssh.contains(&format!("host_a -- 'cat' '{at}/{ASSET}'")), "{ssh}");
-    assert!(!air.join("forge").exists(), "nothing of the forge on the Air");
 }
 
 #[test]

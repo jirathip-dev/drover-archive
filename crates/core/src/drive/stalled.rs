@@ -28,7 +28,7 @@ pub(super) fn act(
     let on = crate::breaker::blame(events, &w.lane);
     match a {
         Act::Nudge(text) => {
-            let Some(sent) = super::tell(ctx, r, events, &w.lane, text) else {
+            let Some(sent) = super::tell(ctx, r, &w.lane, text) else {
                 return Ok(writeln!(
                     out,
                     "{fleet} #{n} stall nudge of {} waits: pane asleep",
@@ -72,7 +72,7 @@ fn requeue(
     let (fleet, issue) = (w.fleet.as_str(), w.issue);
     let sp = crate::events::last_spawn(events, &w.lane);
     if let Some(p) = sp.and_then(|e| e.str("pane")) {
-        crate::term::close(ctx, &crate::hosts::On::of(r, sp), p).ok();
+        crate::term::close(ctx, r, p).ok();
         let d = json!({"agent": w.lane, "pane": p, "reason": "failed start"});
         append(&ctx.state, &Event::new(ctx.now, fleet, Some(issue), "lane-closed", d))?;
     }

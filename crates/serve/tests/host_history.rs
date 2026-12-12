@@ -1,16 +1,15 @@
 use crate::common;
 use common::*;
 use drover::config::Config;
-use drover::hosts::{history, record, spark, survey, Row, BOUND};
+use drover::hosts::{history, record, spark, Row, BOUND};
 use drover_serve::Server;
 use serde_json::json;
 
 const NOW: u64 = 1_000_000;
 const ADDR: &str = "127.0.0.1:7777";
-const SSH: &str = "ssh -oBatchMode=yes -oConnectTimeout=10 -oControlMaster=auto -oControlPath=/tmp/drover-ssh-%C -oControlPersist=10m bazzite -- ";
 
-fn two_hosts(name: &str) -> (drover::Ctx, FakeShed) {
-    let cfg = format!("{CONFIG}\n[hosts.host_a]\ntags = [\"fast\"]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n");
+fn one_host(name: &str) -> (drover::Ctx, FakeShed) {
+    let cfg = format!("{CONFIG}\n[hosts.host_a]\ntags = [\"fast\"]\n");
     let c = ctx(&tmpdir(name), &cfg);
     std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
     let sh = FakeShed::new();
@@ -19,16 +18,10 @@ fn two_hosts(name: &str) -> (drover::Ctx, FakeShed) {
 }
 
 fn fake() -> Fake {
-    Fake::default()
-        .idle(40)
-        .reply(
-            "df -k /",
-            "Filesystem 1024-blocks Used Available\n/dev/disk3 488245288 400000000 44040192\n",
-        )
-        .reply(
-            &format!("{SSH}'df' '-k' '/'"),
-            "Filesystem 1024-blocks Used Available\n/dev/sda 1048576 0 524288\n",
-        )
+    Fake::default().idle(40).reply(
+        "df -k /",
+        "Filesystem 1024-blocks Used Available\n/dev/disk3 488245288 400000000 44040192\n",
+    )
 }
 
 fn row(ts: u64, host: &str, idle: f64) -> Row {
@@ -49,34 +42,22 @@ fn row(ts: u64, host: &str, idle: f64) -> Row {
 
 #[test]
 fn rows_are_appended_per_host_per_step() {
-    let (c, sh) = two_hosts("history-append");
-    let (r, cfg) = (fake(), Config::load(&c.config).unwrap());
-    let bazzite = FakeShed::new();
-    bazzite.lock().stats = common::fake_shed::load(80.0);
-    common::fake_shed::remote_idle("bazzite", 80.0);
-    let over = OverSsh {
-        f: &r,
-        hosts: vec![("bazzite", &bazzite)],
-    };
-    let (code, out) = run(&c, &over, &["drive"]);
+    let (c, _sh) = one_host("history-append");
+    let r = fake();
+    let (code, out) = run(&c, &r, &["drive"]);
     assert_eq!(code, 0, "{out}");
-    survey(&c, &cfg, &sh.on(&over), false);
     let rows = history(&c);
     let hosts: Vec<(&str, Option<f64>)> = rows.iter().map(|r| (r.host.as_str(), r.cpu_idle)).collect();
-    assert_eq!(hosts, [("host_a", Some(40.0)), ("bazzite", Some(80.0))], "{rows:?}");
+    assert_eq!(hosts, [("host_a", Some(40.0))], "{rows:?}");
     let disk: Vec<Option<f64>> = rows.iter().map(|r| r.disk_free_gb).collect();
-    assert_eq!(disk, [Some(42.0), Some(0.5)]);
+    assert_eq!(disk, [Some(42.0)]);
     assert!(rows.iter().all(|r| r.ts == NOW), "{rows:?}");
 }
 
 #[test]
 fn rows_older_than_24h_are_dropped() {
-    let (mut c, _sh) = two_hosts("history-drop");
-    for (ts, h) in [
-        (NOW - 100_000, "host_a"),
-        (NOW - 100_000, "bazzite"),
-        (NOW - 3_600, "host_a"),
-    ] {
+    let (mut c, _sh) = one_host("history-drop");
+    for (ts, h) in [(NOW - 100_000, "host_a"), (NOW - 3_600, "host_a")] {
         c.now = ts;
         record(&c, &[row(ts, h, 1.0)], 2).unwrap();
     }
@@ -88,17 +69,17 @@ fn rows_older_than_24h_are_dropped() {
 
 #[test]
 fn the_file_stays_under_the_size_bound() {
-    let (mut c, _sh) = two_hosts("history-bound");
+    let (mut c, _sh) = one_host("history-bound");
     for i in 0..1_500 {
         c.now = NOW + i * 60;
-        record(&c, &[row(c.now, "host_a", 1.23), row(c.now, "bazzite", 0.45)], 2).unwrap();
+        record(&c, &[row(c.now, "host_a", 1.23)], 2).unwrap();
     }
     let p = c.state.with_file_name("host-history.jsonl");
     let size = usize::try_from(std::fs::metadata(&p).unwrap().len()).unwrap();
-    assert!(size <= 2 * BOUND, "{size} B over {} B", 2 * BOUND);
+    assert!(size <= BOUND, "{size} B over {BOUND} B");
     let rows = history(&c);
     assert!(
-        rows.len() >= 2 * 1_300 && rows.iter().all(|r| r.ts + 90_000 > c.now),
+        rows.len() >= 1_300 && rows.iter().all(|r| r.ts + 90_000 > c.now),
         "{} rows",
         rows.len()
     );
@@ -108,7 +89,7 @@ fn the_file_stays_under_the_size_bound() {
 #[test]
 fn one_host_keeps_24h_and_rewrites_rarely() {
     use std::os::unix::fs::MetadataExt;
-    let (mut c, _sh) = two_hosts("history-one");
+    let (mut c, _sh) = one_host("history-one");
     let p = c.state.with_file_name("host-history.jsonl");
     let (host, mut ino, mut rewrites) = ("a-rather-long-hostname-host_a-01", 0, 0);
     for i in 0..1_500 {
@@ -152,19 +133,16 @@ fn downsampling_keeps_the_worst_per_bucket() {
 
 #[test]
 fn the_host_api_has_a_card_per_host_with_its_24h_series() {
-    let (c, sh) = two_hosts("history-cards");
-    let st = c.state.parent().unwrap();
-    let seen = json!({"bazzite": {"tags": ["os:linux"], "seen": NOW - 1980, "up": false, "idle": 90.0, "disk": 300.0, "disk_total": 476.0}});
-    std::fs::write(st.join("hosts.json"), seen.to_string()).unwrap();
-    record(&c, &[row(NOW - 30, "host_a", 12.0), row(NOW - 30, "bazzite", 90.0)], 2).unwrap();
+    let (c, sh) = one_host("history-cards");
+    record(&c, &[row(NOW - 30, "host_a", 12.0)], 2).unwrap();
     let r = fake();
     let w = sh.on(&r);
     let s = Server::new(&c, &w, Some(ADDR.into()));
     let host: serde_json::Value = serde_json::from_str(&api(&s, ADDR, "", NOW, "host")).unwrap();
     let hosts = host["hosts"].as_array().unwrap();
     let names: Vec<&str> = hosts.iter().map(|h| h["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["host_a", "bazzite"], "main first");
-    assert_eq!((&hosts[0]["main"], &hosts[1]["main"]), (&json!(true), &json!(false)));
+    assert_eq!(names, ["host_a"]);
+    assert_eq!(&hosts[0]["main"], &json!(true));
     let key = |h: &serde_json::Value, k: &str| {
         h["rows"]
             .as_array()
@@ -187,12 +165,6 @@ fn the_host_api_has_a_card_per_host_with_its_24h_series() {
         (&json!("free 42 GB"), &json!("g"), &json!(["of 466"])),
         "used-space bar words: {disk}"
     );
-    assert_eq!(
-        (&hosts[1]["words"], &hosts[1]["tone"]),
-        (&json!("offline · last seen 33m"), &json!("m")),
-        "{}",
-        hosts[1]
-    );
 }
 
 fn watched_fake(len: usize) -> Fake {
@@ -205,7 +177,7 @@ fn watched_fake(len: usize) -> Fake {
 
 #[test]
 fn no_process_table_walk_while_nobody_watches() {
-    let (c, _sh) = two_hosts("history-idle");
+    let (c, _sh) = one_host("history-idle");
     let r = watched_fake(10);
     let (code, out) = run(&c, &r, &["drive"]);
     assert_eq!(code, 0, "{out}");
@@ -219,7 +191,7 @@ fn no_process_table_walk_while_nobody_watches() {
 
 #[test]
 fn sampling_resumes_once_the_host_watch_stamp_is_fresh() {
-    let (c, _sh) = two_hosts("history-watch");
+    let (c, _sh) = one_host("history-watch");
     std::fs::write(c.state.with_file_name("host-watch.at"), (c.now - 60).to_string()).unwrap();
     let r = watched_fake(10);
     let (code, out) = run(&c, &r, &["drive"]);
@@ -230,7 +202,7 @@ fn sampling_resumes_once_the_host_watch_stamp_is_fresh() {
 
 #[test]
 fn the_byte_bound_holds_with_long_command_lines() {
-    let (mut c, _sh) = two_hosts("history-long");
+    let (mut c, _sh) = one_host("history-long");
     let (r, cfg) = (watched_fake(4 * 1024), Config::load(&c.config).unwrap());
     for i in 0..1_700 {
         c.now = NOW + i * 60;
@@ -251,7 +223,7 @@ fn the_byte_bound_holds_with_long_command_lines() {
 
 #[test]
 fn the_main_hosts_row_keeps_drovers_own_cpu_per_subcommand_but_never_the_sampler_or_a_lane_build() {
-    let (c, _sh) = two_hosts("history-own");
+    let (c, _sh) = one_host("history-own");
     let p = |pid: u32, ppid: u32, pct: u32, cmd: &str| {
         serde_json::json!({"pid": pid, "ppid": ppid, "depth": 0, "cpu_pct": pct, "rss_mb": 1, "elapsed_s": 60,
             "command": cmd, "own": false})

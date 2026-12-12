@@ -1,6 +1,5 @@
 use crate::config::Config;
 use crate::events::Event;
-use crate::hosts::On;
 use crate::runner::ok;
 use crate::spawn::{own_files, SHOT_DIRS};
 use crate::Ctx;
@@ -10,7 +9,7 @@ use std::path::Path;
 
 pub(super) fn tallied(
     (ctx, cfg, out): (&Ctx, &Config, &mut dyn Write),
-    on: &On,
+    on: &dyn crate::runner::Runner,
     e: &Event,
     (wt, shown): (&str, &str),
     tallies: &mut (usize, usize),
@@ -33,21 +32,16 @@ pub(super) fn tallied(
 }
 
 /// Remove worktree `wt`, forced: its caller found nothing unsaved there, or saved it to `wip/`; what is left is lane scratch; a folder git no longer lists goes as a folder (`unlisted`), one left locked `initializing` with no live session inside is unlocked first (`unlocked`).
-pub fn remove(r: &On, cfg: &Config, fleet: &str, wt: &str) -> Result<Option<&'static str>> {
+pub fn remove(r: &dyn crate::runner::Runner, cfg: &Config, fleet: &str, wt: &str) -> Result<Option<&'static str>> {
     for f in own_files() {
-        r.remove(&Path::new(wt).join(f)).context(format!("removing {f}"))?;
+        crate::hosts::remove(&Path::new(wt).join(f)).context(format!("removing {f}"))?;
     }
     for d in SHOT_DIRS.iter().map(|d| Path::new(wt).join(d)) {
-        match r.machine {
-            None if d.is_dir() => std::fs::remove_dir_all(&d).context(format!("removing {}", d.display()))?,
-            None => {}
-            Some(_) => drop(ok(r, "rm", &["-rf", &d.to_string_lossy()])?),
+        if d.is_dir() {
+            std::fs::remove_dir_all(&d).context(format!("removing {}", d.display()))?;
         }
     }
-    let local = match r.machine {
-        None => cfg.fleet(fleet)?.local_path().to_string_lossy().into_owned(),
-        Some(_) => wt.into(),
-    };
+    let local = cfg.fleet(fleet)?.local_path().to_string_lossy().into_owned();
     let rm = ["-C", &local, "worktree", "remove", "--force", wt];
     let Err(err) = ok(r, "git", &rm) else {
         return Ok(None);
@@ -55,13 +49,8 @@ pub fn remove(r: &On, cfg: &Config, fleet: &str, wt: &str) -> Result<Option<&'st
     let why = format!("{err:#}");
     let prune = ["-C", &local, "worktree", "prune"];
     if why.contains("is not a working tree") {
-        if r.machine.is_none() {
-            std::fs::remove_dir_all(wt).context(format!("removing {wt}"))?;
-            ok(r, "git", &prune)?;
-        } else {
-            ok(r, "git", &prune).ok();
-            ok(r, "rm", &["-rf", wt])?;
-        }
+        std::fs::remove_dir_all(wt).context(format!("removing {wt}"))?;
+        ok(r, "git", &prune)?;
         return Ok(Some("unlisted"));
     }
     if why.contains("lock reason: initializing") {

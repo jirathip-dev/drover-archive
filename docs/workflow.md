@@ -74,11 +74,10 @@ flowchart TD
     h2["budget"] --> h3
     h3["hogs"] --> h4
     h4["backlog"] --> h5
-    h5["trim"] --> h6
-    h6["cache"] --> h7
-    h7["jobs"] --> h8
-    h8["compact"] --> h9
-    h9["backup"]
+    h5["cache"] --> h6
+    h6["jobs"] --> h7
+    h7["compact"] --> h8
+    h8["backup"]
     d0["look, repair"] --> d1
     d1["closed issues"] --> d2
     d2["PR reads, gates, steps"] --> d3
@@ -101,20 +100,18 @@ flowchart TD
     h0 -.- k_done_close_minutes(["done_close_minutes = 5"])
     h0 -.- k_idle_merged_minutes(["idle_merged_minutes = 15"])
     h2 -.- k_disk_walk_minutes(["disk_walk_minutes = 30"])
-    h6 -.- k_pipeline_cache_gb(["pipeline_cache_gb = 20.0"])
-    h6 -.- k_pipeline_cache_idle_days(["pipeline_cache_idle_days = 7"])
-    h6 -.- k_pipeline_keep_runs(["pipeline_keep_runs = 3"])
-    h6 -.- k_pipeline_failed_keep_days(["pipeline_failed_keep_days = 7"])
-    h6 -.- k_disk_walk_minutes(["disk_walk_minutes = 30"])
-    h8 -.- k_pulse_days(["pulse_days = 7"])
-    h8 -.- k_wal_max_mb(["wal_max_mb = 100"])
-    h8 -.- k_events_keep_days(["events_keep_days = 90"])
-    h8 -.- k_runs_keep_days(["runs_keep_days = 30"])
-    h8 -.- k_adhoc_keep_days(["adhoc_keep_days = 7"])
+    h5 -.- k_pipeline_cache_gb(["pipeline_cache_gb = 20.0"])
+    h5 -.- k_pipeline_cache_idle_days(["pipeline_cache_idle_days = 7"])
+    h5 -.- k_pipeline_keep_runs(["pipeline_keep_runs = 3"])
+    h5 -.- k_pipeline_failed_keep_days(["pipeline_failed_keep_days = 7"])
+    h5 -.- k_disk_walk_minutes(["disk_walk_minutes = 30"])
+    h7 -.- k_pulse_days(["pulse_days = 7"])
+    h7 -.- k_wal_max_mb(["wal_max_mb = 100"])
+    h7 -.- k_events_keep_days(["events_keep_days = 90"])
+    h7 -.- k_runs_keep_days(["runs_keep_days = 30"])
+    h7 -.- k_adhoc_keep_days(["adhoc_keep_days = 7"])
     d0 -.- k_pass_max_secs(["pass_max_secs = 60"])
     d0 -.- k_pass_idle_secs(["pass_idle_secs = 300"])
-    d0 -.- k_ssh_quick_secs(["ssh_quick_secs = 5"])
-    d0 -.- k_ssh_call_secs(["ssh_call_secs = 20"])
     d0 -.- k_shed_call_secs(["shed_call_secs = 30"])
     d2 -.- k_webhook_poll_minutes(["webhook_poll_minutes = 10"])
     d2 -.- k_silent_minutes(["silent_minutes = 10"])
@@ -147,7 +144,6 @@ flowchart TD
     other -.- k_fetch_fresh_secs(["fetch_fresh_secs = 30"])
     other -.- k_ssh_connect_secs(["ssh_connect_secs = 10"])
     other -.- k_cpu_sample_secs(["cpu_sample_secs = 5"])
-    other -.- k_ssh_retry_secs(["ssh_retry_secs = 1"])
     other -.- k_link_beat_secs(["link_beat_secs = 5"])
     other -.- k_link_stale_secs(["link_stale_secs = 20"])
     other -.- k_link_retry_max_secs(["link_retry_max_secs = 30"])
@@ -177,11 +173,8 @@ flowchart TD
     other -.- k_orchestrator_idle_minutes(["orchestrator_idle_minutes = 30"])
     other -.- k_orchestrator_reply_minutes(["orchestrator_reply_minutes = 10"])
     other -.- k_orchestrator_change_minutes(["orchestrator_change_minutes = 30"])
-    other -.- k_host_offline_minutes(["host_offline_minutes = 15"])
-    other -.- k_host_down_secs(["host_down_secs = 60"])
     other -.- k_kick_max_secs(["kick_max_secs = 300"])
     other -.- k_serve_shed_secs(["serve_shed_secs = 5"])
-    other -.- k_serve_remote_secs(["serve_remote_secs = 10"])
     other -.- k_serve_host_secs(["serve_host_secs = 10"])
     other -.- k_serve_rebuild_secs(["serve_rebuild_secs = 5"])
     other -.- k_serve_handover_secs(["serve_handover_secs = 300"])

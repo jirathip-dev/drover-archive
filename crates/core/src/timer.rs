@@ -418,25 +418,6 @@ fn alert(ctx: &Ctx, cfg: &Config, events: &[Event], kind: &str, item: &str, reas
     emit(&ctx.state, cfg, Event::new(ctx.now, "drover", None, kind, d))
 }
 
-fn skipped(ctx: &Ctx, cfg: &Config, pass: &crate::hosts::Pass) -> Result<()> {
-    let at = ctx.state.with_file_name("tick.skipped");
-    let hosts = pass.late();
-    if hosts.is_empty() {
-        std::fs::remove_file(&at).ok();
-        return Ok(());
-    }
-    let was = std::fs::read_to_string(&at).ok();
-    let runs = was.and_then(|s| s.trim().parse::<u64>().ok()).unwrap_or(0) + 1;
-    std::fs::write(&at, runs.to_string())?;
-    if runs != 2 {
-        return Ok(());
-    }
-    let (step, secs) = pass.slowest();
-    let d =
-        serde_json::json!({"hosts": hosts, "passes": runs, "not_sent": pass.unsent(), "step": step, "step_secs": secs});
-    emit(&ctx.state, cfg, Event::new(ctx.now, "drover", None, "hosts-skipped", d))
-}
-
 pub fn tick(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write) -> Result<i32> {
     trim_log(ctx);
     let mark = ctx.state.with_file_name("tick.step");
@@ -458,11 +439,7 @@ pub fn tick(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write) -> Result<i32> {
             write();
         }
     });
-    let budget = loaded.as_ref().map_or(u64::MAX, |c| c.limits.slow_secs);
-    let spared = loaded.as_ref().ok().map(|c| (crate::hosts::disabled(c), (ctx, c)));
-    let (off, log) = spared.map_or_else(Default::default, |(o, l)| (o, Some(l)));
-    let mut pass = crate::hosts::Pass::new(r, Some((mark.clone(), ctx.now))).sparing(off, log);
-    pass.until = crate::clock::instant().checked_add(std::time::Duration::from_secs(budget));
+    let pass = crate::hosts::Pass::new(r, Some((mark.clone(), ctx.now)));
     let res = loaded.as_ref().map_err(|e| anyhow::anyhow!("{e:#}")).and_then(|cfg| {
         pass.step("drive");
         let res = drive::start(ctx, cfg, &pass, out);
@@ -472,12 +449,6 @@ pub fn tick(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write) -> Result<i32> {
         crate::ci::tick(ctx, cfg, &pass, out);
         res
     });
-    for m in pass.late() {
-        writeln!(out, "tick: {m}: over budget; skipped for the rest of this pass")?;
-    }
-    if let Ok(cfg) = &loaded {
-        skipped(ctx, cfg, &pass)?;
-    }
     std::fs::remove_file(&mark).ok();
     drop(stop);
     beating.join().ok();
@@ -739,10 +710,10 @@ pub fn services(ctx: &Ctx, cfg: &Config, r: &dyn Runner, board: Option<String>) 
     let d = format!("last kick {}{}", ago(ctx.now, k.map(|e| e.ts)), why.unwrap_or_default());
     rows.push(row("kick", "m", d, ""));
     if let (Some(_), Ok(v)) = (service, crate::link::view::View::load(ctx, cfg)) {
-        let hosts = crate::link::hosts(cfg);
+        let hosts = [crate::link::name(cfg)];
         let why = |h: &str| v.link(h).and_then(|l| l.why.clone()).unwrap_or_default();
-        let down: Vec<_> = (hosts.iter().filter(|h| !v.live(&h.0)))
-            .map(|h| format!("{} ({})", h.0, why(&h.0)))
+        let down: Vec<_> = (hosts.iter().filter(|h| !v.live(h)))
+            .map(|h| format!("{h} ({})", why(h)))
             .collect();
         let live = format!("{} of {} live", hosts.len() - down.len(), hosts.len());
         let (t, d) = if down.is_empty() {

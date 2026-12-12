@@ -14,7 +14,6 @@ mod shed_accounts;
 use acp_listing::acp_fake;
 use common::*;
 use drover::events::Event;
-use drover::hosts::On;
 use drover::runner::Runner;
 use drover::shed::proto::Response;
 use drover::shed::{self, Wire};
@@ -112,26 +111,6 @@ fn a_shed_protocol_under_drovers_minimum_is_refused_naming_both_and_a_newer_one_
     );
     b.state.lock().unwrap().hello.as_mut().unwrap().protocol = min + 1;
     shed::call(&Fake::default(), &b.shed().wire, shed::proto::Method::Ls, json!({})).unwrap();
-}
-
-#[test]
-fn another_host_is_reached_through_shed_connect_over_ssh() {
-    let b = FakeShed::new();
-    let hello = json!(Response::ok(json!(1), json!(shed::proto::Hello::ours())));
-    let wait = json!(Response::ok(json!(2), json!({"outcome": "matched"})));
-    let f = Fake::default().reply("ssh", &format!("{hello}\n{wait}\n"));
-    let base = shed::With(&f, b.shed());
-    let on = On::new(&base, Some("box"));
-    let o = term::exec(&on, &term::wait_working_argv("sendmeter-impl-12", "20000")).unwrap();
-    assert_eq!(o.code, 0, "{o:?}");
-    let calls = f.calls.borrow();
-    assert!(
-        calls
-            .iter()
-            .any(|c| c.starts_with("ssh ") && c.ends_with("box -- 'shed' 'connect'")),
-        "{calls:?}"
-    );
-    assert!(b.methods().is_empty(), "nothing went to this host's server");
 }
 
 fn shed_config(b: &FakeShed, extra: &str) -> String {
@@ -311,12 +290,6 @@ fn a_shed_acp_fleet_starts_its_lane_as_an_acp_session_with_the_brief_as_its_firs
     );
     assert!(!drover::events::jsonl(&c.state).unwrap().contains(TOKEN_C));
 
-    let (none, s) = (Fake::default(), b.shed());
-    let none = shed::With(&none, s);
-    assert!(
-        drover::session::live_on(&On::new(&none, Some("bazzite"))).is_err(),
-        "neither answers: unreachable"
-    );
     let cfg = drover::config::Config::load(&c.config).unwrap();
     let d = json!({"id": "q1", "agent": "sendmeter-impl-12"});
     let ask = Event::new(c.now, "sendmeter", Some(12), "needs-decision", d);
@@ -811,9 +784,8 @@ fn no_runtime_is_no_shed_and_herdr_fails_to_load() {
 #[test]
 fn another_product_at_the_same_version_is_refused() {
     let hello = json!(Response::ok(json!(1), json!({"version": shed::proto::VERSION})));
-    let f = Fake::default().reply("ssh", &format!("{hello}\n"));
-    let on = On::new(&f, Some("box"));
-    let e = shed::call(&on, &Wire::Connect, shed::proto::Method::Ls, json!({})).unwrap_err();
+    let f = Fake::default().reply("shed connect", &format!("{hello}\n"));
+    let e = shed::call(&f, &Wire::Connect, shed::proto::Method::Ls, json!({})).unwrap_err();
     assert!(
         format!("{e:#}").starts_with("SHED_VERSION") && format!("{e:#}").contains("unnamed"),
         "{e:#}"
@@ -1289,8 +1261,10 @@ fn wheres(c: &drover::Ctx, r: impl Fn() -> Fake) -> BTreeMap<String, (String, St
 fn every_lane_says_where_it_runs() {
     let b = FakeShed::new();
     b.add("sendmeter-impl-12", lane_labels());
-    let hosts = |air: bool| format!("\n[hosts.host_a]\n\n[hosts.air]\nmachine = \"air\"\nenabled = {air}\n");
-    let c = ctx(&tmpdir("where-lanes"), &(acp_config(&b.sock, "claude") + &hosts(true)));
+    let c = ctx(
+        &tmpdir("where-lanes"),
+        &(acp_config(&b.sock, "claude") + "\n[hosts.host_a]\n"),
+    );
     let ev =
         |n, d: Value| drover::events::append(&c.state, &Event::new(999_000, "sendmeter", Some(n), "spawn", d)).unwrap();
     ev(
@@ -1298,33 +1272,13 @@ fn every_lane_says_where_it_runs() {
         json!({"role": "impl", "agent": "sendmeter-impl-12", "harness": "claude", "runtime": "shed-acp",
         "pane": "sendmeter-impl-12", "worktree": "/w/issue-12", "host": "host_a"}),
     );
-    ev(
-        9,
-        json!({"role": "rev", "agent": "sendmeter-rev-9", "harness": "claude", "pane": "w9:p1",
-        "worktree": "/w/issue-9", "host": "air", "machine": "air"}),
-    );
-    let ssh = "ssh -oBatchMode=yes -oConnectTimeout=10 -oControlMaster=auto -oControlPath=/tmp/drover-ssh-%C \
-               -oControlPersist=10m air -- 'shed' 'connect'";
-    let ls = |terms: Value| {
-        let hello = json!({"jsonrpc": "2.0", "id": 1, "result": {"product": "shed", "version": shed::proto::VERSION, "protocol": shed::proto::PROTOCOL}});
-        format!("{hello}\n{}\n", json!({"jsonrpc": "2.0", "id": 2, "result": terms}))
-    };
-    let rev9 = json!([{"name": "sendmeter-rev-9", "labels": {"fleet": "sendmeter", "harness": "claude"},
-        "cwd": "/w/issue-9", "cmd": ["sh"], "keep": true, "state": "running", "exit": null, "pid": 8,
-        "reported": {"state": "working"}}]);
-    let both = || Fake::default().reply(ssh, &ls(rev9.clone()));
-    let shed_only = || Fake::default().reply(ssh, &ls(json!([])));
     let t = |rt: &str, h: &str, w: &str| (rt.to_string(), h.to_string(), w.to_string());
-    let (rev, imp) = ("sendmeter-rev-9", "sendmeter-impl-12");
+    let imp = "sendmeter-impl-12";
     let mut shapes = vec![];
-
-    let got = wheres(&c, both);
-    assert_eq!(
-        (&got[rev], &got[imp]),
-        (&t("shed-acp", "air", "air"), &t("shed-acp", "host_a", "host_a"))
-    );
+    let got = wheres(&c, Fake::default);
+    assert_eq!(got[imp], t("shed-acp", "host_a", ""));
     shapes.push(json!(got));
-    let q = board_get(&c, both(), "/api/v1/queue");
+    let q = board_get(&c, Fake::default(), "/api/v1/queue");
     let rows: Vec<_> = q["fleets"][0]["rows"]
         .as_array()
         .unwrap_or_else(|| panic!("{q}"))
@@ -1340,29 +1294,7 @@ fn every_lane_says_where_it_runs() {
             )
         })
         .collect();
-    assert!(rows.contains(&(9, t("shed-acp", "air", "air"))), "{rows:?}");
-    assert!(rows.contains(&(12, t("shed-acp", "host_a", "host_a"))), "{rows:?}");
-
-    std::fs::write(&c.config, acp_config(&b.sock, "claude") + &hosts(false)).unwrap();
-    let got = wheres(&c, both);
-    assert_eq!((&got[rev].2, &got[imp].2), (&String::new(), &String::new()));
-    shapes.push(json!(got));
-
-    std::fs::write(&c.config, acp_config(&b.sock, "claude") + &hosts(true)).unwrap();
-    let got = wheres(&c, shed_only);
-    assert_eq!(got[imp], t("shed-acp", "host_a", "host_a"));
-    shapes.push(json!(got));
-
-    std::fs::write(&c.config, acp_config(&b.sock, "claude") + &hosts(false)).unwrap();
-    let got = wheres(&c, shed_only);
-    assert_eq!(got[imp], t("shed-acp", "host_a", ""));
-    shapes.push(json!(got));
-
-    std::fs::write(&c.config, acp_config(&b.sock, "claude") + &hosts(true)).unwrap();
-    for cmd in ["status", "board", "waiting"] {
-        let (code, out) = run(&c, &both(), &[cmd, "sendmeter"]);
-        assert!(code == 0 && out.contains("host_a") && out.contains("air"), "{out}");
-    }
+    assert!(rows.contains(&(12, t("shed-acp", "host_a", ""))), "{rows:?}");
 
     let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/api_v1/where.json");
     let fresh = serde_json::to_string_pretty(
@@ -2162,25 +2094,13 @@ fn stop_ends_a_hung_acp_orchestrator_by_its_thread() {
 
 #[test]
 fn a_host_with_the_shed_job_starts_it_and_never_autostarts_a_server_outside_it() {
-    let ssh = "ssh -oBatchMode=yes -oConnectTimeout=10 -oControlMaster=auto -oControlPath=/tmp/drover-ssh-%C \
-               -oControlPersist=10m box -- ";
     let hello = json!(Response::ok(json!(1), json!(shed::proto::Hello::ours())));
     let ls = json!(Response::ok(json!(2), json!([])));
     let up = format!("{hello}\n{ls}\n");
-    let (connect, auto) = (
-        format!("{ssh}'shed' 'connect'"),
-        format!("{ssh}'shed' 'connect' '--autostart'"),
-    );
-    let unit = format!("{ssh}'systemctl' '--user' 'show'");
-    let start = format!("{ssh}'systemctl' '--user' 'start' 'shed.service'");
-    let ls_on = |f: &Fake| {
-        shed::call(
-            &On::new(f, Some("box")),
-            &Wire::Connect,
-            shed::proto::Method::Ls,
-            json!({}),
-        )
-    };
+    let (connect, auto) = ("shed connect".to_string(), "shed connect --autostart".to_string());
+    let unit = "systemctl --user show".to_string();
+    let start = "systemctl --user start shed.service".to_string();
+    let ls_on = |f: &Fake| shed::call(f, &Wire::Connect, shed::proto::Method::Ls, json!({}));
 
     let f = Fake::default()
         .once(&connect, 1, "")
@@ -2201,7 +2121,7 @@ fn a_host_with_the_shed_job_starts_it_and_never_autostarts_a_server_outside_it()
         .reply(&unit, "LoadState=loaded\nActiveState=failed\n")
         .reply(&start, "")
         .once_err(&connect, 1, "no shed server");
-    let line = shed::line(&On::new(&f, Some("box")), &Wire::Connect);
+    let line = shed::line(&f, &Wire::Connect);
     assert!(line.starts_with("✗ shed — "), "{line}");
     assert!(!f.called(&auto), "{:?}", f.calls.borrow());
 }

@@ -39,7 +39,6 @@ crates/serve/tests/drive_loops.rs: thread::sleep( #3
 crates/serve/tests/events_log.rs: Instant::now( #1
 crates/serve/tests/events_log.rs: Instant::now( #2
 crates/serve/tests/events_log.rs: thread::sleep( #1
-crates/serve/tests/faults.rs: Instant::now( #1
 crates/serve/tests/gone_cwd.rs: thread::sleep( #1
 crates/serve/tests/handover.rs: Instant::now( #1
 crates/serve/tests/handover.rs: Instant::now( #10
@@ -85,8 +84,6 @@ crates/serve/tests/heavy.rs: thread::sleep( #1
 crates/serve/tests/heavy.rs: thread::sleep( #2
 crates/serve/tests/heavy.rs: thread::sleep( #3
 crates/serve/tests/hook.rs: SystemTime::now( #1
-crates/serve/tests/host_deadline.rs: Instant::now( #1
-crates/serve/tests/host_deadline.rs: thread::sleep( #1
 crates/serve/tests/host_offline.rs: Instant::now( #1
 crates/serve/tests/hung_read.rs: Instant::now( #1
 crates/serve/tests/hung_read.rs: Instant::now( #2
@@ -161,8 +158,6 @@ crates/serve/tests/service.rs: thread::sleep( #2
 crates/serve/tests/service.rs: thread::sleep( #3
 crates/serve/tests/service.rs: thread::sleep( #4
 crates/serve/tests/settled_snapshot.rs: Instant::now( #1
-crates/serve/tests/shed_batch.rs: Instant::now( #1
-crates/serve/tests/shed_batch.rs: thread::sleep( #1
 crates/serve/tests/sim/main.rs: Instant::now( #1
 crates/serve/tests/sim/main.rs: Instant::now( #2
 crates/serve/tests/sim/main.rs: Instant::now( #3

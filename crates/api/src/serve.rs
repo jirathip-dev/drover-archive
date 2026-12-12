@@ -9,7 +9,7 @@ use crate::events::{age, append, working, Event, IssueState, Json, States};
 use crate::gate::{gate, refused, Refusal};
 use crate::host::{self, Host};
 use crate::runner::{Out, Runner};
-use crate::snapshot::{key_in, out, Snapshot};
+use crate::snapshot::Snapshot;
 use crate::{devices, gh, lanes, queue, Ctx};
 use anyhow::{bail, Context, Result};
 use serde_json::json;
@@ -189,7 +189,6 @@ impl Runner for Memo<'_> {
         let (key, cache) = (crate::snapshot::key(prog, args), || lock(self.1));
         match self.4.reads.get(&key) {
             Some(v) => return Ok(crate::snapshot::out(v.clone())),
-            None if self.4.ts > 0 && crate::snapshot::remote(prog) => return Ok(crate::snapshot::out(None)),
             None if self.0.defer && crate::runner::in_request() => return self.0.run(prog, args),
             None => {}
         }
@@ -212,9 +211,6 @@ impl Runner for Memo<'_> {
     fn run_for(&self, prog: &str, args: &[String], input: &str, limit: std::time::Duration) -> Result<Out> {
         if input.is_empty() {
             return self.run(prog, args);
-        }
-        if self.4.ts > 0 && crate::snapshot::remote(prog) {
-            return Ok(out(self.4.reads.get(&key_in(prog, args, input)).cloned().flatten()));
         }
         self.0.run_for(prog, args, input, limit)
     }
@@ -953,7 +949,7 @@ impl<'a> Server<'a> {
                 &self.r,
                 &mut out,
                 Some(&fleet),
-                (None, Some(agent), false, false, false),
+                (None, Some(agent), false, false),
                 yes,
             )?),
             op => return refused("BAD_VALUE", format!("op is stop, kill or clean, not `{op}`")),
@@ -971,8 +967,8 @@ impl<'a> Server<'a> {
         let ls = self.lanes(ctx.now, &cfg, &events, &events.states)?;
         let l = ls.into_iter().find(|l| &l.name == agent && l.session.is_some());
         let Some(l) = l else {
-            let sp = crate::events::last_spawn(&events, agent)?;
-            crate::session::transcript::page(&crate::hosts::On::of(&self.r, Some(sp)), ctx, agent, None, 1)?;
+            crate::events::last_spawn(&events, agent)?;
+            crate::session::transcript::page(&self.r, ctx, agent, None, 1)?;
             return serde_json::to_string(&Chat::default()).ok();
         };
         let note = |e: &&Event| {
@@ -1206,19 +1202,7 @@ impl<'a> Server<'a> {
 
     fn sessions(&self, now: u64) -> Option<crate::session::Sessions> {
         let list = || {
-            let cfg = Config::kept(self.ctx).unwrap_or_default();
-            let mut all = crate::link::view::View::load(
-                &Ctx {
-                    now,
-                    ..self.ctx.clone()
-                },
-                &cfg,
-            )
-            .ok()?
-            .sessions();
-            if let Some(here) = all.0.iter_mut().find(|h| h.0.is_none()) {
-                here.1 = crate::session::on(&self.cached(now, 10)).map_err(|e| format!("{e:#}"));
-            }
+            let all = crate::session::Sessions(crate::session::on(&self.cached(now, 10)).map_err(|e| format!("{e:#}")));
             *lock(&self.listed) = Some((now, all.clone()));
             Some(all).filter(crate::session::Sessions::listed)
         };
@@ -1858,48 +1842,37 @@ impl<'a> Server<'a> {
         let (seen, hist, now) = (crate::hosts::cached(ctx), crate::hosts::history(ctx), ctx.now);
         let mut out = vec![];
         for (name, h) in crate::hosts::cards(cfg, r) {
-            let (main, on) = (h.is_none_or(|h| h.machine.is_none()), h.is_none_or(|h| h.enabled));
-            let lim = &cfg.limits_on(h.and_then(|h| h.machine.as_deref()));
+            let on = h.is_none_or(|h| h.enabled);
+            let lim = &cfg.limits_on();
             let mut mem = vec![];
             let mut s = seen.get(&name).cloned().unwrap_or_default();
-            let word = |p: Option<u8>| p.and_then(|p| ["normal", "warn", "critical"].get(usize::from(p)).copied());
-            let mut gate = Host {
-                pressure: word(s.pressure).map(String::from),
-                swapout: s.swap,
-                cpu_idle: s.idle,
-                free_mem_gb: s.mem,
-                ..Host::default()
-            };
-            if main {
-                gate = hs.clone();
-                (s.up, s.seen, s.idle, s.mem, s.swap) = (true, now, hs.cpu_idle, hs.free_mem_gb, hs.swapout);
-                ((s.disk, s.disk_total), s.mem_total) = (host::df(r).unzip(), hs.mem_total_gb);
-                let all = crate::session::live_on(r).unwrap_or_default();
-                s.top.clone_from(&hs.top_mem);
-                let mut by: BTreeMap<String, Vec<&crate::session::Session>> = BTreeMap::new();
-                for (a, label) in all.iter().filter_map(|a| {
-                    Some((
-                        a,
-                        a.labels.get("harness").map(String::as_str).filter(|l| !l.is_empty())?,
-                    ))
-                }) {
-                    let h = crate::providers::lanes().find(|h| h.process_names().contains(&label));
-                    by.entry(h.map_or(label, |h| h.name).into()).or_default().push(a);
-                }
-                for (h, ours) in by {
-                    let n = |st: &str| {
-                        ours.iter()
-                            .filter(|a| a.status().map(crate::session::Status::word) == Some(st))
-                            .count()
-                    };
-                    let mb: u64 = host::held(r, &ours).iter().sum();
-                    let gb = format!("{}.{} GB", mb / 1024, mb % 1024 * 10 / 1024);
-                    let (w, d) = (n("working"), n("done"));
-                    mem.push((h, gb, format!("({} lanes: working {w} / done {d})", ours.len())));
-                }
-                s.pressure = hs.pressure.as_deref().map(crate::hosts::level);
+            let gate = hs.clone();
+            (s.up, s.seen, s.idle, s.mem, s.swap) = (true, now, hs.cpu_idle, hs.free_mem_gb, hs.swapout);
+            ((s.disk, s.disk_total), s.mem_total) = (host::df(r).unzip(), hs.mem_total_gb);
+            let all = crate::session::live_on(r).unwrap_or_default();
+            let mut by: BTreeMap<String, Vec<&crate::session::Session>> = BTreeMap::new();
+            for (a, label) in all.iter().filter_map(|a| {
+                Some((
+                    a,
+                    a.labels.get("harness").map(String::as_str).filter(|l| !l.is_empty())?,
+                ))
+            }) {
+                let h = crate::providers::lanes().find(|h| h.process_names().contains(&label));
+                by.entry(h.map_or(label, |h| h.name).into()).or_default().push(a);
             }
-            let lanes = crate::hosts::lanes_on(cfg, events, &name);
+            for (h, ours) in by {
+                let n = |st: &str| {
+                    ours.iter()
+                        .filter(|a| a.status().map(crate::session::Status::word) == Some(st))
+                        .count()
+                };
+                let mb: u64 = host::held(r, &ours).iter().sum();
+                let gb = format!("{}.{} GB", mb / 1024, mb % 1024 * 10 / 1024);
+                let (w, d) = (n("working"), n("done"));
+                mem.push((h, gb, format!("({} lanes: working {w} / done {d})", ours.len())));
+            }
+            s.pressure = hs.pressure.as_deref().map(crate::hosts::level);
+            let lanes = crate::hosts::lanes_on(events, &name);
             let (mut t, mut words) = crate::hosts::shown(&cfg.limits, on, &s, lanes.len(), now);
             let held = t == "g" && host::admit(&gate, lim).is_err();
             if t == "g" {
@@ -1975,6 +1948,7 @@ impl<'a> Server<'a> {
             let sw = (0, "", "", of(lim.swapout_rate), avg.into_iter().collect());
             let (st, sv) = val(s.swap, gate.swap_median.or(s.swap), lim.swapout_rate, None, sw);
             let size = |n: Option<f64>, p: usize| n.map(|n| format!("of {n:.p$}"));
+            let word = |p: Option<u8>| p.and_then(|p| ["normal", "warn", "critical"].get(usize::from(p)).copied());
             let pw = word(s.pressure).unwrap_or("?");
             let used = |f: Option<f64>, n: Option<f64>| f.zip(n).map(|(f, n)| (n - f, n));
             let pr = (pw != "normal").then(|| format!("· {pw}"));
@@ -2018,15 +1992,8 @@ impl<'a> Server<'a> {
                     .map(|(h, gb, ls)| plain(&h, grey("g"), Some(gb), String::new(), vec![ls])),
             );
             rows.push(row("disk", "disk", grey(dt), dv, Some(lim.min_free_gb)));
-            if !s.top.is_empty() {
-                let at = (!main).then(|| format!("· {} ago", age(now.saturating_sub(s.seen))));
-                rows.push(plain(
-                    "top memory",
-                    grey("g"),
-                    None,
-                    s.top.join(" · "),
-                    at.into_iter().collect(),
-                ));
+            if !hs.top_mem.is_empty() {
+                rows.push(plain("top memory", grey("g"), None, hs.top_mem.join(" · "), vec![]));
             }
             let ls = if lanes.is_empty() {
                 "none".into()
@@ -2063,14 +2030,12 @@ impl<'a> Server<'a> {
             }
             out.push(HostCard {
                 n: crate::hosts::series(&hist, &name, "lanes", now, false),
-                main,
+                main: true,
                 dot: dot.into(),
                 tone: t.into(),
                 words,
                 rows,
-                to: h
-                    .filter(|_| !(main && on))
-                    .map(|_| if on { "off" } else { "on" }.into()),
+                to: h.filter(|_| !on).map(|_| "on".into()),
                 lanes: lanes.len(),
                 name,
             });
@@ -2095,7 +2060,7 @@ const WORDS: &str = "HOST_BUSY|a|held|the host is busy: {why} · starts again wh
 DISK_LOW|a|held|{why} GB floor · `drover clean --yes`
 LOGIN_NEEDED|a|held|{why}
 CAP|a|waiting|{why} · starts when a lane finishes
-NO_HOST HOST_OFFLINE|a|waiting|{why}
+NO_HOST|a|waiting|{why}
 SERIAL_BUSY|a|waiting|{slots} full ({busy} must merge first)
 STUCK|r|needs you|#{n}: {why} · your call on its card
 WORKTREE_DIRTY|r|needs you|#{n}: {why} · `drover kill` it, or spawn `--supersede`

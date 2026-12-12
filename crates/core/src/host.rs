@@ -267,7 +267,7 @@ fn level(s: &str) -> Option<String> {
 /// This host's own `Sample` for its frame, with no process started: its CPU idle (`cpu_idle`) and its memory pressure.
 pub fn own(r: &dyn Runner) -> Option<crate::link::frame::Sample> {
     Some(crate::link::frame::Sample {
-        cpu_idle: Some(ticked(None, r)?),
+        cpu_idle: Some(cpu_idle(None, r)?),
         pressure: drover_sys::pressure_level().and_then(|l| level(&l.to_string())),
         at: crate::clock::now(),
     })
@@ -293,7 +293,7 @@ pub fn sample_kept(ctx: &crate::Ctx, r: &dyn Runner) -> Host {
 }
 
 fn sampled(ctx: &crate::Ctx, r: &dyn Runner, keep: bool) -> Host {
-    let file = r.machine().is_none().then(|| ctx.state.with_file_name("own-cpu.json"));
+    let file = Some(ctx.state.with_file_name("own-cpu.json"));
     let read =
         |f: &std::path::PathBuf| serde_json::from_str::<(u64, Vec<Proc>)>(&std::fs::read_to_string(f).ok()?).ok();
     let before = file.as_ref().and_then(read).filter(|b| b.0 < ctx.now);
@@ -307,20 +307,12 @@ fn sampled(ctx: &crate::Ctx, r: &dyn Runner, keep: bool) -> Host {
     );
     let idle = cpu_idle(Some(ctx), r);
     h.busy_cpu = idle.zip(h.cpus).map(|(i, c)| (100.0 - i) * c);
-    let plane = if r.machine().is_none() { h.plane } else { 0.0 };
-    h.cpu_idle = idle.map(|i| (i + plane / h.cpus.unwrap_or(1.0)).clamp(0.0, 100.0));
+    h.cpu_idle = idle.map(|i| (i + h.plane / h.cpus.unwrap_or(1.0)).clamp(0.0, 100.0));
     h
 }
 
-/// The one CPU idle reader: percent of host `r`'s CPUs idle by its tick counts over the last `cpu_window_minutes`, never its load. This host diffs `cpu_ticks` against the newest snapshot at least that old (else the oldest) (kept beside `ctx`'s state, else in this process); a remote host's is its last link frame's.
+/// The one CPU idle reader: percent of host `r`'s CPUs idle by its tick counts over the last `cpu_window_minutes`, never its load. This host diffs `cpu_ticks` against the newest snapshot at least that old (else the oldest) (kept beside `ctx`'s state, else in this process).
 pub fn cpu_idle(ctx: Option<&crate::Ctx>, r: &dyn Runner) -> Option<f64> {
-    match r.machine() {
-        Some(m) => framed(ctx?, m),
-        None => ticked(ctx, r),
-    }
-}
-
-fn ticked(ctx: Option<&crate::Ctx>, r: &dyn Runner) -> Option<f64> {
     let (i, t) = r.cpu_ticks()?;
     let now = ctx.map_or_else(crate::clock::now, |c| c.now);
     let window = r.limits().cpu_window_minutes * 60;
@@ -364,16 +356,6 @@ fn ticked(ctx: Option<&crate::Ctx>, r: &dyn Runner) -> Option<f64> {
 }
 
 static TICKS: std::sync::Mutex<Vec<(u64, u64, u64)>> = std::sync::Mutex::new(Vec::new());
-
-fn framed(ctx: &crate::Ctx, m: &str) -> Option<f64> {
-    let cfg = crate::config::Config::load(&ctx.config).ok()?;
-    let name = crate::link::hosts(&cfg)
-        .into_iter()
-        .find(|h| h.1.as_deref() == Some(m))?
-        .0;
-    let rows = crate::db::view(&ctx.state).ok()?.0;
-    rows.into_iter().find(|h| h.host == name)?.sample?.cpu_idle
-}
 
 /// The host's numbers from a `machine.stats` answer, drover's own CPU as its `shares` since the `before` read `gap` s earlier (else each process's life average); `unknown` holds shed's error.
 pub fn of(stats: Result<crate::shed::proto::MachineStats>, before: Option<(&[Proc], u64)>) -> Host {
@@ -439,9 +421,8 @@ fn numbers(s: &crate::shed::proto::MachineStats, before: Option<(&[Proc], u64)>)
 }
 
 /// `h.swapout` in pages per 2 s from the swap-out count's change since this host's last kept count beside `state`; none on the first.
-pub fn pace(state: &Path, machine: Option<&str>, h: &mut Host, now: u64) {
-    let name = machine.map_or("swapcount".into(), |m| format!("swapcount-{}", m.replace('/', "_")));
-    let file = state.with_file_name(name);
+pub fn pace(state: &Path, h: &mut Host, now: u64) {
+    let file = state.with_file_name("swapcount");
     let old = std::fs::read_to_string(&file).unwrap_or_default();
     let prev = old
         .split_once(' ')

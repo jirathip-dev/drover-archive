@@ -677,11 +677,10 @@ fn back(
     (count, lines): (usize, &str),
 ) -> Result<()> {
     let agent = sp.str("agent").unwrap_or_default();
-    let on = crate::hosts::On::of(r, Some(sp));
     let msg = format!(
         "`blocks check` found {count} new finding(s) on your design screens; fix them, put the result in the README, push and end your turn:\n{lines}"
     );
-    let sent = crate::term::awake(ctx, &on, agent).and_then(|()| crate::term::prompt(&on, agent, &msg));
+    let sent = crate::term::awake(ctx, r, agent).and_then(|()| crate::term::prompt(r, agent, &msg));
     let how = sent.map_or_else(|e| format!("not sent: {e:#}"), |_| format!("sent to {agent}"));
     Ok(writeln!(
         out,
@@ -801,13 +800,8 @@ pub fn tools(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (f, n, agent): (&str, u64,
     if rc.tools.is_empty() {
         return Ok(());
     }
-    let mut have = crate::hosts::probe(r).map(|p| p.0).unwrap_or_default();
-    have.extend(
-        cfg.hosts
-            .values()
-            .filter(|h| h.machine.is_none())
-            .flat_map(|h| h.tags.clone()),
-    );
+    let mut have = crate::hosts::probe(r).unwrap_or_default();
+    have.extend(cfg.main().into_iter().flat_map(|h| h.1.tags.clone()));
     let lacks: Vec<&str> = rc
         .tools
         .iter()

@@ -1,6 +1,6 @@
 # Workspace roots (#630)
 
-Everything drover makes on a host lives under its workspace root: worktrees at `<root>/<repo>/<lane>`, the
+Everything drover makes on the main host lives under its workspace root: worktrees at `<root>/<repo>/<lane>`, the
 each lane's Cargo build at `<root>/.build/<agent>` (cloned copy-on-write from its fleet's newest idle CI slot, docs/lanes/spawn.md; no idle slot or no reflinks,
 e.g. ext4: it starts empty) and its
 scratch under `<root>/.build/.scratch`.
@@ -16,5 +16,4 @@ says what was lost. Mounted again, the root takes new lanes; nothing moves back 
 lane sheet and each host card (with `/api/v1`'s host data) show the roots, their state (`active`, `ejecting`,
 `gone`) and free space.
 
-A fleet's `local` that starts with `~/` points to that path under each host's own home. An absolute `local` is used
-as written on every host.
+A fleet's `local` that starts with `~/` points to that path under the main host's home.

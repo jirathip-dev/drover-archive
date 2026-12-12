@@ -5,8 +5,7 @@ use anyhow::Result;
 use serde_json::json;
 
 pub(crate) fn failed_start(e: &Event) -> bool {
-    e.str("error")
-        .is_some_and(|x| !crate::slo::cwd_gone(Some(x)) && !x.contains(crate::hosts::OFFLINE))
+    e.str("error").is_some_and(|x| !crate::slo::cwd_gone(Some(x)))
 }
 
 pub(super) fn stuck_start(

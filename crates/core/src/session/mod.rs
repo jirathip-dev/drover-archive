@@ -24,8 +24,6 @@ pub struct Session {
     pub rss_mb: Option<u64>,
     pub life: Life,
     pub note: Option<String>,
-    pub host: Option<String>,
-    pub machine: Option<String>,
     pub account: Option<String>,
 }
 
@@ -125,8 +123,6 @@ impl From<TerminalInfo> for Session {
             cpu_pct: t.resources.as_ref().map(|u| u.cpu_pct),
             rss_mb: t.resources.map(|u| u.rss_mb),
             life,
-            host: None,
-            machine: None,
             account: t.account,
         }
     }
@@ -249,7 +245,7 @@ impl Exit {
     }
 }
 
-/// Where a session stands on the host its spawn named.
+/// Where a session stands on this host.
 #[derive(Debug)]
 pub enum Seen<'a> {
     Here(&'a Session),
@@ -257,25 +253,24 @@ pub enum Seen<'a> {
     Unreachable,
 }
 
-/// One host's `ls`: its machine (`None`: this one) and its sessions, or why its shed did not answer.
-pub type Listed = (Option<String>, Result<Vec<Session>, String>);
+/// This host's sessions, or why its shed did not answer: not "no sessions".
+#[derive(Clone, Debug)]
+pub struct Sessions(pub Result<Vec<Session>, String>);
 
-/// Every host's sessions; a host whose shed did not answer is not "no sessions".
-#[derive(Clone, Debug, Default)]
-pub struct Sessions(pub Vec<Listed>);
+impl Default for Sessions {
+    fn default() -> Self {
+        Sessions(Err("no word".into()))
+    }
+}
 
 impl Sessions {
-    /// The answer of the host at `machine` (`None`: this one).
-    pub fn one(machine: Option<String>, got: Result<Vec<Session>, String>) -> Sessions {
-        Sessions(vec![(machine, got)])
-    }
-    /// The sessions given, as one answering host's.
+    /// The sessions given, as this host's answer.
     pub fn of(all: impl IntoIterator<Item = Session>) -> Sessions {
-        Sessions::one(None, Ok(all.into_iter().collect()))
+        Sessions(Ok(all.into_iter().collect()))
     }
-    /// Every session a host answered with, exited ones too.
+    /// Every session this host answered with, exited ones too.
     pub fn every(&self) -> impl Iterator<Item = &Session> {
-        self.0.iter().filter_map(|h| h.1.as_ref().ok()).flatten()
+        self.0.iter().flatten()
     }
     /// The running sessions drover labelled (lanes and conductors).
     pub fn live(&self) -> impl Iterator<Item = &Session> {
@@ -287,12 +282,12 @@ impl Sessions {
     }
     /// The answer of this host, failing when its shed did not answer.
     pub fn checked(self) -> anyhow::Result<Sessions> {
-        match self.0.iter().find(|h| h.0.is_none()).map(|h| &h.1) {
-            Some(Err(e)) => anyhow::bail!("{e}"),
-            _ => Ok(self),
+        match &self.0 {
+            Err(e) => anyhow::bail!("{e}"),
+            Ok(_) => Ok(self),
         }
     }
-    /// Session `name`, running or exited, on any host that answered.
+    /// Session `name`, running or exited.
     pub fn get(&self, name: &str) -> Option<&Session> {
         self.every().find(|s| s.name == name)
     }
@@ -309,20 +304,15 @@ impl Sessions {
     pub fn in_dir<'a>(&'a self, name: &'a str, dir: &'a Path) -> impl Iterator<Item = &'a Session> {
         self.live().filter(move |s| s.in_dir(name, dir))
     }
-    /// The hosts whose shed failed: (machine or `local`, why).
-    pub fn failed(&self) -> impl Iterator<Item = (&str, &str)> {
-        (self.0.iter()).filter_map(|(m, got)| Some((m.as_deref().unwrap_or("local"), got.as_ref().err()?.as_str())))
-    }
     /// Whether this host's shed answered.
     pub fn listed(&self) -> bool {
-        self.0.iter().any(|h| h.0.is_none() && h.1.is_ok())
+        self.0.is_ok()
     }
-    /// Session `name` on the host at `machine` (`None`: this one).
-    pub fn seen(&self, name: &str, machine: Option<&str>) -> Seen<'_> {
-        let at = self.0.iter().find(|h| h.0.as_deref() == machine);
-        match at.map(|h| &h.1) {
-            Some(Ok(all)) => all.iter().find(|s| s.name == name).map_or(Seen::Absent, Seen::Here),
-            _ => Seen::Unreachable,
+    /// Session `name` on this host.
+    pub fn seen(&self, name: &str) -> Seen<'_> {
+        match &self.0 {
+            Ok(all) => all.iter().find(|s| s.name == name).map_or(Seen::Absent, Seen::Here),
+            Err(_) => Seen::Unreachable,
         }
     }
 }

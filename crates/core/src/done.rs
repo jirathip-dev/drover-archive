@@ -1,7 +1,6 @@
 use crate::config::Config;
 use crate::events::{append, emit, fold, last_spawn, working, Event, Json};
 use crate::forge::git::GitError;
-use crate::hosts::On;
 use crate::runner::{argv, Runner};
 use crate::Ctx;
 use anyhow::{Context, Result};
@@ -76,11 +75,11 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
     if head.is_empty() || pr.at("state") != "OPEN" || s.reviewed(&head) {
         return Ok(None);
     }
-    let (on, wt) = (On::of(r, Some(sp)), sp.str("worktree").unwrap_or_default());
+    let wt = sp.str("worktree").unwrap_or_default();
     let git = |a: &[&str]| {
         let mut last = String::new();
         for _ in 0..3 {
-            match on.run("git", &argv(&[&["-C", wt][..], a].concat())) {
+            match r.run("git", &argv(&[&["-C", wt][..], a].concat())) {
                 Ok(o) if o.code == 0 && !o.stdout.trim().is_empty() => return Ok(o.stdout.trim().to_string()),
                 Ok(o) => last = format!("exit {}{}", o.code, if o.code == 0 { ", no output" } else { "" }),
                 Err(e) => last = format!("{e:#}"),
@@ -98,7 +97,7 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
         return refuse(CODE, why);
     }
     let base = format!("origin/{}", f.integration);
-    match lane_files(&on, Path::new(wt), (&base, &head)) {
+    match lane_files(r, Path::new(wt), (&base, &head)) {
         Ok(None) => {}
         Ok(Some(why)) => return refuse(CODE, format!("{why}, then `drover turn done` again")),
         Err(e) => {
@@ -106,7 +105,7 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
             return crate::gate::refused(CODE, why);
         }
     }
-    if let Err(why) = crate::pipelines::tier::lint(&on, Path::new(wt), &head) {
+    if let Err(why) = crate::pipelines::tier::lint(r, Path::new(wt), &head) {
         return refuse(CODE, format!("{why}, then `drover turn done` again"));
     }
     let failed = std::cell::RefCell::new(None);
@@ -295,7 +294,7 @@ pub(crate) fn ungated(
     let text = format!(
         "drover: {why}. No review starts until `drover turn done` passes at the pushed head: the PR body names it and has `## For humans`, the format and arch checks pass. Fix what it names, push, then `drover turn done` again."
     );
-    let sent = crate::drive::tell(ctx, r, ev, lane, &text).unwrap_or(false);
+    let sent = crate::drive::tell(ctx, r, lane, &text).unwrap_or(false);
     writeln!(out, "{fleet} #{n} no passing turn done at {head:.7}: told")?;
     let d = json!({"agent": lane, "sha": head, "sent": sent});
     append(

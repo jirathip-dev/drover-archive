@@ -7,7 +7,6 @@ use crate::spawn::{acp_mcp, unguarded, Plan, UTILITY_EXEC};
 use crate::term;
 use crate::Ctx;
 use anyhow::Result;
-use std::path::PathBuf;
 
 /// Plan `p`'s ACP start for role `role` of `fleet` on agent `id` under runtime policy `policy`: its guard (a judged lane's `DROVER_GUARD`), the words and the agent's record, after the checks (`BAD_VALUE`, `REVIEW_SAME_PROVIDER`, and unless `dry_run` `LOGIN_NEEDED` and the test run).
 pub fn of(
@@ -16,14 +15,14 @@ pub fn of(
     r: &dyn Runner,
     p: &mut Plan,
     (fleet, role, id, policy): (&str, &str, &str, &str),
-    (remote, dry_run): (Option<&str>, bool),
+    dry_run: bool,
 ) -> Result<(term::Acp, crate::agents::Agent, Guard)> {
     let guard = super::guard(policy, id);
     if guard != Guard::Hooked {
         p.env.insert("DROVER_GUARD".into(), guard.word().into());
     }
     let catalog = crate::agents::Catalog::read(r)?;
-    let (mut acp, agent) = acp_cmd(ctx, p, (id, guard, &catalog), remote)?;
+    let (mut acp, agent) = acp_cmd(ctx, p, (id, guard, &catalog))?;
     let (own, h) = (guard == Guard::Judge, providers::get(&p.harness));
     p.model = p
         .model
@@ -63,13 +62,10 @@ pub fn acp_cmd(
     ctx: &Ctx,
     p: &Plan,
     (id, guard, catalog): (&str, Guard, &crate::agents::Catalog),
-    remote: Option<&str>,
 ) -> Result<(term::Acp, crate::agents::Agent)> {
     let dir = providers::profiles_root(ctx).join(&p.profile);
-    let home = |a: Vec<String>| crate::hosts::rehome(a, remote);
     let why = match guard {
         Guard::Hooked => unguarded(ctx, (&p.profile, p.family, &p.harness), id),
-        _ if remote.is_some() => format!("agent {id} is judged, and a judged lane runs on the main host only"),
         _ => crate::acp::ready(ctx).map_or_else(|w| format!("agent {id}: {w}"), |()| String::new()),
     };
     if !why.is_empty() {
@@ -77,10 +73,9 @@ pub fn acp_cmd(
     }
     let agent = crate::agents::installed(catalog, id)?;
     let cmd = agent.installed.clone().map(|i| i.cmd).unwrap_or_default();
-    let mut words = home(p.lane_cmd());
+    let mut words = p.lane_cmd();
     let at = words.iter().position(|w| w.starts_with("&&")).unwrap_or(words.len());
     let q = |v: &str| format!("'{}'", v.replace('\'', r"'\''"));
-    let dir = PathBuf::from(home(vec![dir.display().to_string()]).remove(0));
     let env = providers::get(&p.harness).acp_env(p.model.as_deref(), p.effort.as_deref());
     let own: Vec<String> = env.iter().map(|(k, v)| format!("{k}={}", q(v))).collect();
     words.splice(at..at, own);
@@ -90,7 +85,6 @@ pub fn acp_cmd(
     let run = p.qos().map_or("exec \"$@\"", |_| UTILITY_EXEC);
     let line = words.join(" ") + &profile + " && unset SHED BERTH && " + run;
     let meta = providers::get(&p.harness).acp_meta();
-    let meta = meta.map(|m| serde_json::from_str(&home(vec![m.to_string()]).remove(0)).unwrap_or(m));
     let own = guard == Guard::Judge;
     let judge = (guard != Guard::Hooked).then(|| term::Judged {
         cmd: crate::acp::command(ctx, &agent.keys),

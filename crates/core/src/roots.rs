@@ -1,6 +1,5 @@
-use crate::config::{Config, HostCfg};
+use crate::config::{expand, Config, HostCfg};
 use crate::events::{emit, fold, working, Event};
-use crate::hosts::{under, On};
 use crate::runner::{ok, Runner};
 use crate::Ctx;
 use anyhow::Result;
@@ -14,27 +13,24 @@ pub const BUILD: &str = ".build";
 pub(crate) const CACHE: &str = ".cache";
 const KINDS: [&str; 3] = ["root-eject", "root-gone", "root-back"];
 
-/// Host `name`'s roots in order, expanded under its `home`; none set: `def`.
-pub fn listed(cfg: &Config, name: &str, home: Option<&str>, def: &Path) -> Vec<PathBuf> {
+/// Host `name`'s roots in order, expanded; none set: `def`.
+pub fn listed(cfg: &Config, name: &str, def: &Path) -> Vec<PathBuf> {
     let set = cfg.hosts.get(name).map(HostCfg::roots).unwrap_or_default();
-    let v: Vec<PathBuf> = set.iter().map(|p| under(p, home)).collect();
+    let v: Vec<PathBuf> = set.iter().map(|p| expand(p)).collect();
     Some(v)
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| vec![def.to_path_buf()])
 }
 
 /// `active`, `ejecting` (`hosts eject` ran, still mounted: it takes no new lane) or `gone` (not mounted or writable).
-pub fn state(events: &[Event], on: &On, name: &str, root: &Path) -> &'static str {
-    let r = root.to_string_lossy();
+pub fn state(events: &[Event], r: &dyn Runner, name: &str, root: &Path) -> &'static str {
+    let p = root.to_string_lossy();
     let mark =
-        |e: &&Event| KINDS.contains(&e.kind.as_str()) && e.str("host") == Some(name) && e.str("root") == Some(&r);
-    let mounted = match on.machine {
-        None if !crate::runner::answers(on.r.limits(), root) => return "unreachable",
-        None => root.is_dir() && std::fs::metadata(root).is_ok_and(|m| !m.permissions().readonly()),
-        Some(_) => on
-            .sh("test -d \"$1\" && test -w \"$1\"", root, "")
-            .is_ok_and(|o| o.code == 0),
-    };
+        |e: &&Event| KINDS.contains(&e.kind.as_str()) && e.str("host") == Some(name) && e.str("root") == Some(&p);
+    if !crate::runner::answers(r.limits(), root) {
+        return "unreachable";
+    }
+    let mounted = root.is_dir() && std::fs::metadata(root).is_ok_and(|m| !m.permissions().readonly());
     match events.iter().rev().find(mark) {
         _ if !mounted => "gone",
         Some(e) if e.kind == "root-eject" => "ejecting",
@@ -43,16 +39,22 @@ pub fn state(events: &[Event], on: &On, name: &str, root: &Path) -> &'static str
 }
 
 /// Free GB at `root` (`df -k`), when readable.
-pub fn free(on: &On, root: &Path) -> Option<f64> {
-    let s = ok(on, "df", &["-k", &root.to_string_lossy()]).ok()?;
+pub fn free(r: &dyn Runner, root: &Path) -> Option<f64> {
+    let s = ok(r, "df", &["-k", &root.to_string_lossy()]).ok()?;
     Some(s.lines().nth(1)?.split_whitespace().nth(3)?.parse::<f64>().ok()? / 1_048_576.0)
 }
 
 /// The root a new lane on host `name` takes: `prefer` (its issue's last) while it is active with room, else the first that is; none: the last.
-pub fn pick(cfg: &Config, events: &[Event], on: &On, name: &str, roots: &[PathBuf], prefer: Option<&str>) -> PathBuf {
-    let fits = |p: &&PathBuf| {
-        state(events, on, name, p) == "active" && free(on, p).is_none_or(|g| g >= cfg.limits.min_free_gb)
-    };
+pub fn pick(
+    cfg: &Config,
+    events: &[Event],
+    r: &dyn Runner,
+    name: &str,
+    roots: &[PathBuf],
+    prefer: Option<&str>,
+) -> PathBuf {
+    let fits =
+        |p: &&PathBuf| state(events, r, name, p) == "active" && free(r, p).is_none_or(|g| g >= cfg.limits.min_free_gb);
     let pref = roots
         .iter()
         .filter(|p| Some(&*p.to_string_lossy()) == prefer)
@@ -73,26 +75,21 @@ pub struct Root {
 }
 
 /// Each of host `name`'s set roots, looked at.
-pub fn rows(cfg: &Config, events: &[Event], on: &On, name: &str, home: &str) -> Vec<Root> {
-    let home = on.machine.is_some().then_some(home);
+pub fn rows(cfg: &Config, events: &[Event], r: &dyn Runner, name: &str) -> Vec<Root> {
     let set = cfg.hosts.get(name).is_some_and(|h| !h.roots().is_empty());
-    let roots = listed(cfg, name, home, Path::new("")).into_iter().filter(|_| set);
+    let roots = listed(cfg, name, Path::new("")).into_iter().filter(|_| set);
     let row = |p: PathBuf| Root {
-        state: state(events, on, name, &p).into(),
-        free_gb: free(on, &p),
+        state: state(events, r, name, &p).into(),
+        free_gb: free(r, &p),
         path: p.display().to_string(),
     };
     roots.map(row).collect()
 }
 
-/// This host's roots (the one `[hosts]` entry without a `machine`), whether they answer or not.
+/// This host's roots, whether they answer or not.
 pub fn local(ctx: &Ctx, cfg: &Config) -> Vec<PathBuf> {
-    let name = this_host(cfg).map_or("", |h| h.0.as_str());
-    listed(cfg, name, None, &ctx.worktrees)
-}
-
-fn this_host(cfg: &Config) -> Option<(&String, &HostCfg)> {
-    cfg.hosts.iter().find(|h| h.1.machine.is_none())
+    let name = cfg.main().map_or("", |h| h.0.as_str());
+    listed(cfg, name, &ctx.worktrees)
 }
 
 pub(crate) fn lane_caches(
@@ -103,10 +100,7 @@ pub(crate) fn lane_caches(
 ) -> Vec<(String, String)> {
     let root = placed.map_or(ctx.worktrees.as_path(), |pl| pl.root.as_path());
     let own = |k: &String| f.env.contains_key(k) || f.shared_cache.contains_key(k);
-    let here = placed.is_none_or(|pl| pl.machine.is_none());
-    (cache_env(cfg, root).into_iter())
-        .filter(|v| here && !own(&v.0))
-        .collect()
+    (cache_env(cfg, root).into_iter()).filter(|v| !own(&v.0)).collect()
 }
 
 pub(crate) fn part_caches(ctx: &Ctx, cfg: &Config, f: &crate::config::Fleet) -> Vec<(String, String)> {
@@ -124,7 +118,7 @@ pub(crate) fn part_caches(ctx: &Ctx, cfg: &Config, f: &crate::config::Fleet) -> 
 }
 
 pub(crate) fn sccache_row(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Option<String> {
-    let size = this_host(cfg).and_then(|h| h.1.cache_size.clone())?;
+    let size = cfg.main().and_then(|h| h.1.cache_size.clone())?;
     let root = local(ctx, cfg).into_iter().next()?;
     let want = root.join(CACHE).join("sccache");
     let (dir, cap) = (
@@ -149,7 +143,7 @@ pub(crate) fn sccache_row(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Option<Str
 
 pub(crate) fn cache_env(cfg: &Config, root: &Path) -> Vec<(String, String)> {
     let at = |n: &str| root.join(CACHE).join(n).display().to_string();
-    let size = this_host(cfg).and_then(|h| h.1.cache_size.clone());
+    let size = cfg.main().and_then(|h| h.1.cache_size.clone());
     let vars = size.map(|s| {
         [
             ("RUSTC_WRAPPER", "sccache".into()),
@@ -186,8 +180,8 @@ pub fn answering(ctx: &Ctx, cfg: &Config) -> Vec<PathBuf> {
 
 /// Why a pass skips `sp`'s worktree: `off-root`, `root unreachable` or `root-hung` (its `.git` read timed out).
 pub fn skip(ctx: &Ctx, cfg: &Config, sp: &Event) -> Option<&'static str> {
-    let wt = sp.str("worktree").filter(|_| sp.str("machine").is_none())?;
-    let (roots, set) = (local(ctx, cfg), this_host(cfg).map(|h| h.1));
+    let wt = sp.str("worktree").filter(|_| sp.here())?;
+    let (roots, set) = (local(ctx, cfg), cfg.main().map(|h| h.1));
     let root = roots.iter().find(|r| inside(sp, r));
     if root.is_none() && set.is_some_and(|h| !h.roots().is_empty()) {
         return Some("off-root");
@@ -243,7 +237,7 @@ pub fn hung_now(events: &[Event]) -> Vec<&str> {
 
 /// The hung root (of `hung_now`) spawn `sp`'s lane on this host is under.
 pub fn hung_under<'a>(hung: &[&'a str], sp: Option<&Event>) -> Option<&'a str> {
-    let sp = sp.filter(|e| e.str("machine").is_none())?;
+    let sp = sp.filter(|e| e.here())?;
     hung.iter().copied().find(|r| inside(sp, Path::new(r)))
 }
 
@@ -277,19 +271,11 @@ pub fn eject(
     name: &str,
     root: Option<&str>,
 ) -> Result<i32> {
-    let Some(h) = cfg.hosts.get(name) else {
+    if cfg.main().is_none_or(|h| h.0 != name) {
         return crate::gate::refused("BAD_VALUE", format!("no [hosts.{name}]"));
-    };
-    let home = crate::hosts::cached(ctx)
-        .remove(name)
-        .map(|s| s.home)
-        .filter(|_| h.machine.is_some());
-    let on = On::new(r, h.machine.as_deref());
-    let def = home
-        .as_deref()
-        .map_or(ctx.worktrees.clone(), |h| under(DEFAULT, Some(h)));
-    let all = listed(cfg, name, home.as_deref(), &def);
-    let root = root.map_or(all.first().cloned().unwrap_or_default(), |p| under(p, home.as_deref()));
+    }
+    let all = listed(cfg, name, &ctx.worktrees);
+    let root = root.map_or(all.first().cloned().unwrap_or_default(), expand);
     if !all.contains(&root) || all.len() < 2 {
         return crate::gate::refused(
             "BAD_VALUE",
@@ -299,7 +285,7 @@ pub fn eject(
     let d = json!({"host": name, "root": root});
     emit(&ctx.state, cfg, Event::new(ctx.now, "drover", None, "root-eject", d))?;
     restart(ctx, cfg, r, out, (name, &root), false)?;
-    let open: Vec<String> = (crate::session::live_on(&on)?.iter())
+    let open: Vec<String> = (crate::session::live_on(r)?.iter())
         .filter(|a| a.cwd.starts_with(&root))
         .map(|a| a.name.clone())
         .collect();
@@ -311,22 +297,17 @@ pub fn eject(
     Ok(1)
 }
 
-/// Drive's look at each host's roots: one that vanished under a lane is noted once (`! root <path> gone`); each pass, a lane still there restarts on the next root; one mounted again is logged back (new lanes use it).
+/// Drive's look at the main host's roots: one that vanished under a lane is noted once (`! root <path> gone`); each pass, a lane still there restarts on the next root; one mounted again is logged back (new lanes use it).
 pub fn watch(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<()> {
     let events = working(&ctx.state)?;
-    let cache = crate::hosts::cached(ctx);
-    for (name, h) in cfg.hosts.iter().filter(|h| h.1.enabled && !h.1.roots().is_empty()) {
-        let home = cache.get(name).map(|s| s.home.as_str()).filter(|_| h.machine.is_some());
-        let on = On::quick(r, h.machine.as_deref());
-        if crate::session::live_on(&on).is_err() {
-            continue;
-        }
-        for root in listed(cfg, name, home, &ctx.worktrees) {
+    let on = cfg.main().filter(|h| h.1.enabled && !h.1.roots().is_empty());
+    if let Some((name, _)) = on.filter(|_| crate::session::live_on(r).is_ok()) {
+        for root in listed(cfg, name, &ctx.worktrees) {
             let s = root.to_string_lossy();
             let used = |e: &Event| e.kind == "spawn" && e.str("host") == Some(name) && e.str("root") == Some(&s);
             let mark = |e: &&Event| KINDS.contains(&e.kind.as_str()) && e.str("root") == Some(&s);
             let last = events.iter().rev().find(mark);
-            let gone = state(&events, &on, name, &root) == "gone";
+            let gone = state(&events, r, name, &root) == "gone";
             let kind = match last.map(|e| e.kind.as_str()) {
                 Some("root-gone") if !gone => Some("root-back"),
                 Some("root-gone") => None,
@@ -370,40 +351,35 @@ fn restart(
                 .rfind(|e| e.is("spawn", &s.fleet, s.issue) && e.str("agent") == Some(agent))
                 .cloned()
         };
-        let Some(first) = latest(&events).filter(|e| here(&e)) else {
+        if latest(&events).as_ref().is_none_or(|e| !here(&e)) {
             continue;
-        };
+        }
         let mut seen = std::collections::BTreeSet::new();
         let mine: Vec<&Event> = (events.iter().rev())
             .filter(|e| e.is("spawn", &s.fleet, s.issue) && here(e))
             .filter(|e| seen.insert(e.str("worktree")))
             .collect();
-        let on = On::of(r, Some(&first));
-        let home = crate::hosts::cached(ctx)
-            .remove(name)
-            .map(|h| h.home)
-            .filter(|_| on.machine.is_some());
-        let local = under(&f.local, home.as_deref()).display().to_string();
-        let hung = on.machine.is_none() && !crate::runner::answers(r.limits(), root);
+        let local = expand(&f.local).display().to_string();
+        let hung = !crate::runner::answers(r.limits(), root);
         let mut lost = vec![];
         for e in &mine {
             let (wt, agent) = (
                 e.str("worktree").unwrap_or_default(),
                 e.str("agent").unwrap_or_default(),
             );
-            let git = |a: &[&str]| ok(&on, "git", &[&["-C", wt][..], a].concat());
+            let git = |a: &[&str]| ok(r, "git", &[&["-C", wt][..], a].concat());
             if hung {
-                crate::term::close(ctx, &on, e.str("pane").unwrap_or_default()).ok();
+                crate::term::close(ctx, r, e.str("pane").unwrap_or_default()).ok();
                 forget(Path::new(&local), Path::new(wt), e.str("branch").unwrap_or_default())?;
                 writeln!(out, "not saved {wt}: root hung, unsaved work stays on the disk")?;
                 lost.push(format!("{agent}: not saved, root hung"));
                 log(s, "wip-skipped", json!({"agent": agent, "worktree": wt, "root": root}))?;
                 continue;
             }
-            if gone || !on.exists(Path::new(wt)) {
+            if gone || !Path::new(wt).exists() {
                 let b = e.str("branch").unwrap_or_default();
                 let n = ok(
-                    &on,
+                    r,
                     "git",
                     &["-C", &local, "rev-list", "--count", b, "--not", "--remotes"],
                 );
@@ -411,11 +387,11 @@ fn restart(
                 lost.push(format!("{agent}: uncommitted work, {} commit(s) not pushed", n.trim()));
                 continue;
             }
-            crate::term::close(ctx, &on, e.str("pane").unwrap_or_default()).ok();
+            crate::term::close(ctx, r, e.str("pane").unwrap_or_default()).ok();
             let ahead = git(&["rev-list", "--count", "HEAD", "--not", "--remotes"])?;
-            if crate::spawn::changes(&crate::spawn::status(&on, wt)?) > 0 || ahead.trim() != "0" {
-                let w = crate::check::wip_branch(ctx, &on, agent);
-                let w = match crate::check::save_wip(&on, wt, &w, "wip: eject snapshot") {
+            if crate::spawn::changes(&crate::spawn::status(r, wt)?) > 0 || ahead.trim() != "0" {
+                let w = crate::check::wip_branch(ctx, r, agent);
+                let w = match crate::check::save_wip(r, wt, &w, "wip: eject snapshot") {
                     Ok(w) => w,
                     Err(err) => {
                         writeln!(out, "kept {wt}: {err:#}")?;
@@ -425,10 +401,10 @@ fn restart(
                 writeln!(out, "saved {wt} to {w}")?;
                 log(s, "wip-saved", json!({"agent": agent, "branch": w}))?;
             }
-            ok(&on, "git", &["-C", &local, "worktree", "remove", "--force", wt])?;
+            ok(r, "git", &["-C", &local, "worktree", "remove", "--force", wt])?;
         }
         if !hung {
-            ok(&on, "git", &["-C", &local, "worktree", "prune"]).ok();
+            ok(r, "git", &["-C", &local, "worktree", "prune"]).ok();
         }
         let o = crate::spawn::Opts {
             supersede: true,

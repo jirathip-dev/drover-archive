@@ -200,7 +200,7 @@ pub fn top(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<Top> {
     Ok(Top {
         cpu_idle: h.cpu_idle,
         idle_unknown: h.unknown.filter(|_| h.cpu_idle.is_none()),
-        limit: cfg.limits_on(None).min_cpu_idle,
+        limit: cfg.limits_on().min_cpu_idle,
         heavy_used: line.iter().filter(|(_, t)| t.running).count(),
         heavy_max: main.and_then(|h| h.heavy_max).unwrap_or(3),
         respawns_held: held.filter(|a| a["code"] == "RESPAWN_PACED").count(),

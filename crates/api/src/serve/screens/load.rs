@@ -192,21 +192,6 @@ fn slots(ev: &[Event], line: &[(String, Ticket)], cap: u64, now: u64) -> (Vec<Lo
     (holders, waiters)
 }
 
-fn remote(s: &crate::hosts::Seen) -> crate::host::Host {
-    let level = |p: u8| {
-        ["normal", "warn", "critical"]
-            .get(usize::from(p))
-            .map(|w| (*w).to_string())
-    };
-    crate::host::Host {
-        cpu_idle: s.idle,
-        free_mem_gb: s.mem,
-        swapout: s.swap,
-        pressure: s.pressure.and_then(level),
-        ..crate::host::Host::default()
-    }
-}
-
 fn held_starts(ev: &[Event], cfg: &Config, ctx: &Ctx) -> Vec<LoadHeld> {
     let st = crate::events::fold(ev);
     let queued = |s: &crate::events::IssueState| s.lane.is_none() && s.state == "queued";
@@ -249,16 +234,15 @@ impl Server<'_> {
         };
         let read = lock(&self.hosts_read);
         let now = ctx.now;
-        let (seen, hs) = (crate::hosts::cached(ctx), self.sample());
+        let hs = self.sample();
         let fleets: BTreeMap<String, String> = (ev.iter().filter(|e| e.kind == "spawn"))
             .filter_map(|e| Some((e.str("agent")?.to_string(), e.fleet.clone())))
             .collect();
         let hosts = (crate::hosts::cards(&cfg, &self.r).into_iter())
             .map(|(name, h)| {
-                let machine = h.and_then(|h| h.machine.as_deref());
-                let lim = cfg.limits_on(machine);
+                let lim = cfg.limits_on();
                 let stats = read.stats.get(&name).cloned().flatten();
-                let mut host = crate::host::Host::default();
+                let host = hs.clone();
                 let mut out = LoadHost {
                     on: h.is_none_or(|h| h.enabled),
                     heavy_max: h.and_then(|h| h.heavy_max).unwrap_or(3),
@@ -271,23 +255,17 @@ impl Server<'_> {
                         .unwrap_or_default(),
                     ..LoadHost::default()
                 };
-                if machine.is_none() {
-                    host = hs.clone();
-                    let cap = crate::gate_clock::cap_minutes(&lim) * 60;
-                    (out.holders, out.waiters) = slots(&ev, &read.line, cap, now);
-                    for x in out.holders.iter_mut().chain(out.waiters.iter_mut()) {
-                        x.opens = ci_run(ctx, &cfg, x);
-                    }
-                    out.heavy_used = Some(out.holders.len());
-                    out.disk_free_gb = stats.as_ref().map(|s| gb(s.now.disk_free_mb)).filter(|d| *d > 0.0);
-                    let drover = hs.own_procs.values().sum();
-                    out.cpu = stats
-                        .as_ref()
-                        .map_or_else(Vec::new, |s| owners(s, &read.parents, &fleets, drover));
-                } else if let Some(s) = seen.get(&name) {
-                    host = remote(s);
-                    out.disk_free_gb = s.disk;
+                let cap = crate::gate_clock::cap_minutes(&lim) * 60;
+                (out.holders, out.waiters) = slots(&ev, &read.line, cap, now);
+                for x in out.holders.iter_mut().chain(out.waiters.iter_mut()) {
+                    x.opens = ci_run(ctx, &cfg, x);
                 }
+                out.heavy_used = Some(out.holders.len());
+                out.disk_free_gb = stats.as_ref().map(|s| gb(s.now.disk_free_mb)).filter(|d| *d > 0.0);
+                let drover = hs.own_procs.values().sum();
+                out.cpu = stats
+                    .as_ref()
+                    .map_or_else(Vec::new, |s| owners(s, &read.parents, &fleets, drover));
                 out.cpu_idle = host.cpu_idle;
                 out.mem_free_gb = host.free_mem_gb;
                 out.busy = crate::host::admit(&host, &lim).err().filter(|_| out.on);

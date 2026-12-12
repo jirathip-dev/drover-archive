@@ -90,8 +90,8 @@ impl Provider for Claude {
         Ok(())
     }
 
-    fn prepare(&self, _ctx: &Ctx, on: &crate::hosts::On, p: &Plan) -> Result<()> {
-        on.write(
+    fn prepare(&self, _ctx: &Ctx, _on: &dyn crate::runner::Runner, p: &Plan) -> Result<()> {
+        crate::hosts::write(
             &p.mcp_file,
             &serde_json::to_string_pretty(&serde_json::json!({"mcpServers": p.mcp}))?,
         )

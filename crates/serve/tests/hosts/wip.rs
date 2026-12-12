@@ -55,7 +55,7 @@ fn on_integration(
     (integration, src): (File, File),
     args: &[&str],
 ) -> (i32, String, String, FakeShed) {
-    let c = setup(name, VERIFY, true, 0);
+    let c = setup(name, VERIFY);
     let cfg = std::fs::read_to_string(&c.config).unwrap();
     let public = cfg.replacen(
         "integration = \"staging\"",
@@ -134,7 +134,7 @@ fn a_supersede_snapshot_holds_the_source_file() {
 fn a_host_name_in_a_product_file_is_still_refused_public_leak() {
     let (code, out, files, sh) = superseded(
         "hosts-wip-leak",
-        Some(("src/a.rs", "fn a() {}\nconst H: &str = \"ssh bazzite\";\n")),
+        Some(("src/a.rs", "fn a() {}\nconst H: &str = \"ssh host_a\";\n")),
     );
     assert_eq!(code, 3, "{out}");
     assert!(

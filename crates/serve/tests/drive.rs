@@ -15,10 +15,6 @@ mod lane_live;
 mod no_baseline;
 #[path = "drive/no_change.rs"]
 mod no_change;
-#[path = "drive/remote_unlisted.rs"]
-mod remote_unlisted;
-#[path = "drive/rev_unlisted.rs"]
-mod rev_unlisted;
 #[path = "drive/stale_view.rs"]
 mod stale_view;
 #[path = "drive/undriven.rs"]

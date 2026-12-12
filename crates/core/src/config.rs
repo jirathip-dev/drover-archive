@@ -378,8 +378,6 @@ pub struct Fleet {
     pub forge: ForgeKind,
     /// A `local` forge's bare repo on the main host (`~/forge/<repo>.git`).
     pub forge_path: Option<String>,
-    /// The same bare repo as other hosts' lanes reach it (`ssh://<main-host>/~/forge/<repo>.git`).
-    pub forge_url: Option<String>,
     /// Who builds its releases (`github`, `local`, `mirror`; unset: its forge's); `Fleet::release_mode`.
     pub release: Option<ReleaseKind>,
     pub local_check: Option<String>,
@@ -842,7 +840,6 @@ pub struct Limits {
     pub check_slots: u32,
     pub pipeline_keep_runs: u32,
     pub pipeline_failed_keep_days: u64,
-    pub sweep_remote: bool,
     pub stray_roots: Vec<String>,
     pub min_free_mem_gb: f64,
     pub usage_reserve_pct: u32,
@@ -894,12 +891,8 @@ pub struct Limits {
     pub self_cpu_pct: f64,
     pub fetch_fresh_secs: u64,
     pub ssh_connect_secs: u64,
-    pub ssh_quick_secs: u64,
-    pub ssh_call_secs: u64,
     pub shed_call_secs: u64,
     pub cpu_sample_secs: u64,
-    pub ssh_sessions: usize,
-    pub ssh_retry_secs: u64,
     pub link_beat_secs: u64,
     pub link_stale_secs: u64,
     pub link_retry_max_secs: u64,
@@ -933,13 +926,10 @@ pub struct Limits {
     pub orchestrator_reply_minutes: u64,
     pub orchestrator_change_minutes: u64,
     pub ask_waiting_minutes: u64,
-    pub host_offline_minutes: u64,
-    pub host_down_secs: u64,
     pub kick_max_secs: u64,
     pub job_max: usize,
     pub promise_passes: std::collections::BTreeMap<crate::promise::Kind, u64>,
     pub serve_shed_secs: u64,
-    pub serve_remote_secs: u64,
     pub serve_host_secs: u64,
     pub serve_rebuild_secs: u64,
     pub serve_handover_secs: u64,
@@ -1034,7 +1024,6 @@ impl Default for Limits {
             check_slots: 3,
             pipeline_keep_runs: 3,
             pipeline_failed_keep_days: 7,
-            sweep_remote: true,
             stray_roots: vec!["/tmp".into(), "$TMPDIR".into()],
             min_free_mem_gb: 2.0,
             usage_reserve_pct: 90,
@@ -1085,12 +1074,8 @@ impl Default for Limits {
             self_cpu_pct: 25.0,
             fetch_fresh_secs: 30,
             ssh_connect_secs: 10,
-            ssh_quick_secs: 5,
-            ssh_call_secs: 20,
             shed_call_secs: 30,
             cpu_sample_secs: 5,
-            ssh_sessions: 8,
-            ssh_retry_secs: 1,
             link_beat_secs: 5,
             link_stale_secs: 20,
             link_retry_max_secs: 30,
@@ -1122,13 +1107,10 @@ impl Default for Limits {
             orchestrator_reply_minutes: 10,
             orchestrator_change_minutes: ORCHESTRATOR_CHANGE_MINUTES,
             ask_waiting_minutes: 30,
-            host_offline_minutes: 15,
-            host_down_secs: 60,
             kick_max_secs: 300,
             job_max: 4,
             promise_passes: std::collections::BTreeMap::new(),
             serve_shed_secs: 5,
-            serve_remote_secs: 10,
             serve_host_secs: 10,
             serve_rebuild_secs: 5,
             serve_handover_secs: 300,
@@ -1302,10 +1284,15 @@ impl Config {
         load.into_iter().chain(rounds).chain(jobs).collect()
     }
 
-    /// `[limits]` with host `machine`'s (`None`: the main host) `min_cpu_idle`, `min_free_mem_gb` and `swapout_rate` over them.
-    pub fn limits_on(&self, machine: Option<&str>) -> Limits {
+    /// The main host: its `[hosts]` name and keys (the first entry without `machine`).
+    pub fn main(&self) -> Option<(&String, &HostCfg)> {
+        self.hosts.iter().find(|h| h.1.machine.is_none())
+    }
+
+    /// `[limits]` with the main host's `min_cpu_idle`, `min_free_mem_gb` and `swapout_rate` over them.
+    pub fn limits_on(&self) -> Limits {
         let mut l = self.limits.clone();
-        if let Some(h) = self.hosts.values().find(|h| h.machine.as_deref() == machine) {
+        if let Some((_, h)) = self.main() {
             l.min_cpu_idle = h.min_cpu_idle.unwrap_or(l.min_cpu_idle);
             l.min_free_mem_gb = h.min_free_mem_gb.unwrap_or(l.min_free_mem_gb);
             l.swapout_rate = h.swapout_rate.unwrap_or(l.swapout_rate);
@@ -1457,7 +1444,7 @@ impl Config {
         }
         for (name, f) in &mut c.fleet {
             f.name.clone_from(name);
-            forge::check(name, f, c.hosts.values().any(|h| h.enabled && h.machine.is_some()))?;
+            forge::check(name, f)?;
             if let Some(r) = f.role.get("impl").filter(|_| !f.role.contains_key("orchestrator")) {
                 f.role.insert("orchestrator".into(), crate::orchestrator::of_impl(r));
             }
@@ -1639,11 +1626,8 @@ impl Fleet {
     pub fn forge_dir(&self) -> Option<PathBuf> {
         (self.forge == ForgeKind::Local).then(|| expand(self.forge_path.as_deref().unwrap_or_default()))
     }
-    /// The `origin` a lane's clone fetches and pushes on a `local` forge: `forge_path` on the main host, `forge_url` elsewhere.
-    pub fn forge_origin(&self, remote: bool) -> Option<String> {
-        if remote {
-            return self.forge_url.clone().filter(|_| self.forge == ForgeKind::Local);
-        }
+    /// The `origin` a lane's clone fetches and pushes on a `local` forge: `forge_path`.
+    pub fn forge_origin(&self) -> Option<String> {
         self.forge_dir().map(|d| d.to_string_lossy().into_owned())
     }
     /// `max_in_flight`, unset 8; `None` when `0` turns it off.

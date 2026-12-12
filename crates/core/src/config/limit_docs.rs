@@ -81,10 +81,6 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "a failed pipeline run's kept files stay this many days whatever `pipeline_keep_runs` is",
     ),
     (
-        "sweep_remote",
-        "the scratch sweep runs on every enabled remote host too",
-    ),
-    (
         "stray_roots",
         "where `drover clean` looks for stray build folders and temp dirs",
     ),
@@ -272,13 +268,8 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     ),
     (
         "ssh_connect_secs",
-        "every host ssh's `-oConnectTimeout`; the whole `ssh <host> true` probe's retry and `hosts refresh`'s probe",
+        "a mirror push over ssh gives up connecting after this long (`-oConnectTimeout`)",
     ),
-    (
-        "ssh_quick_secs",
-        "a maintenance ssh's connect timeout and the `ssh <host> true` probe's; the whole first probe",
-    ),
-    ("ssh_call_secs", "a remote call in a pass is killed after this long"),
     (
         "cpu_sample_secs",
         "a lane's CPU share in `top`, lane-hog and `HOST_BUSY` is the CPU time its processes used between two reads this far apart",
@@ -286,14 +277,6 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     (
         "shed_call_secs",
         "a call to this host's shed server with no answer this long (past a `wait`'s own timeout) fails instead of blocking",
-    ),
-    (
-        "ssh_sessions",
-        "remote calls open at once to one host over its shared connection; more wait their turn (under sshd's `MaxSessions`)",
-    ),
-    (
-        "ssh_retry_secs",
-        "a call the shared connection refused (`Session open refused by peer`) runs again on it after this long, up to 3 times",
     ),
     ("link_beat_secs", "a host's watcher with nothing to say writes a beat this often"),
     ("link_stale_secs", "no frame from a host's link for this long: it is cut and dialled again"),
@@ -424,14 +407,6 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "an owner ask open this long alerts `ask-waiting`",
     ),
     (
-        "host_offline_minutes",
-        "a remote host unreachable this long has its open lanes restarted on the main host",
-    ),
-    (
-        "host_down_secs",
-        "a host a pass could not reach gets no ssh from any drover command this long",
-    ),
-    (
         "kick_max_secs",
         "a kick running this long is ended by the next tick and logged `kick-killed` (a merge's: `gate_check_minutes`)",
     ),
@@ -443,10 +418,6 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     (
         "serve_shed_secs",
         "serve re-reads shed's lanes in the background this often",
-    ),
-    (
-        "serve_remote_secs",
-        "serve re-reads the remote hosts (ssh) in the background this often",
     ),
     (
         "serve_host_secs",

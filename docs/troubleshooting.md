@@ -95,25 +95,7 @@ without this step.
 **Confirm.** `ssh <host> 'grep -n "^\[fleet.<fleet>\]" ~/.config/drover/fleet.toml'` prints the table, and the lane's
 next tool call is not refused.
 
-## 5. Shed on remote hosts
-
-**Symptom.** A remote host shows offline and takes no lanes, though ssh works there.
-
-**Cause.** A host is up only when its shed answers (`shed connect` over ssh); a host with no shed, or its shed
-server down, counts as offline.
-
-**How to tell.**
-
-```sh
-drover hosts                       # the host: offline
-ssh <host> shed ls                 # fails
-```
-
-**Fix.** Start shed's job there.
-
-**Confirm.** `drover hosts` shows the host reachable, and a lane placed there starts.
-
-## 6. Wedged Keychain daemon (securityd)
+## 5. Wedged Keychain daemon (securityd)
 
 Seen on 2026-11-08 on a headless Mac. Commands marked *(unverified)* come from that outage and were not re-run for
 this page; the rest were run once on macOS 27.2 with FileVault and SIP on.
@@ -169,7 +151,7 @@ Wrap every diagnostic `security` or `log` call in `perl -e 'alarm N; exec @ARGV'
 after N seconds (exit 142) instead of hanging the shell. Perl ships with macOS; `timeout` is missing on older macOS
 releases (macOS 27.2 has `/usr/bin/timeout`), so the perl form works everywhere.
 
-## 7. Keep a headless Mac's login usable
+## 6. Keep a headless Mac's login usable
 
 A macOS host's Claude login lives in the login Keychain (the `Claude Code-credentials` item; see
 [accounts](accounts.md)), so a headless Mac must keep that keychain unlocked and the Mac awake:
@@ -197,7 +179,7 @@ every lane and overrides the host's own login, so all lanes run on that one toke
 grep -n CLAUDE_CODE_OAUTH_TOKEN ~/.zshrc ~/.zprofile ~/.bashrc ~/.profile 2>/dev/null | cut -d= -f1
 ```
 
-## 8. Notes from the outage
+## 7. Notes from the outage
 
 - Paste one line at a time. In some terminals a multi-line paste arrives as literal `\n`, and a `read -rs` takes the
   next pasted line as the password. *(unverified)*
@@ -207,7 +189,7 @@ grep -n CLAUDE_CODE_OAUTH_TOKEN ~/.zshrc ~/.zprofile ~/.bashrc ~/.profile 2>/dev
 - While securityd is wedged, Screen Sharing can accept the connection and then fail in the client, so ssh is the way
   in. *(unverified)*
 
-## 9. A fleet clone missing objects (#1363)
+## 8. A fleet clone missing objects (#1363)
 
 **Symptom.** Every merge fails with `fatal: bad object refs/remotes/origin/…`, `did not send all necessary objects`
 or `pack has N unresolved deltas`.

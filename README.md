@@ -79,7 +79,6 @@ Shipped on `staging`. Each line names the PR (or file) that proves it.
 **Hosts and CI runners**
 - Lanes on many machines, placed by tags and load (#211, #564); workspace roots (#645).
 - Cloud hosts with idle stop and a spend budget (#280); shed-acp hosts (#705).
-- A host offline 15 min gets its lanes restarted on the main host (#847).
 - A never-started needs-human lane gets [start lane] (#858).
 - Owner-approved CI runner VMs for orchestrators (#596).
 

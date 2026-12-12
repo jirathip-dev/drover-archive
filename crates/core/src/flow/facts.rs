@@ -26,7 +26,7 @@ macro_rules! values {
 
 values!(Fact { Lane = "lane", Host = "host", Pr = "pr", Verdict = "verdict", Ask = "ask", Turn = "turn", Fast = "fast" });
 values!(Lane { None = "none", Running = "running", Limited = "limited", Asleep = "asleep", Done = "done", Exited = "exited", Gone = "gone" });
-values!(Host { Up = "up", Loaded = "loaded", Draining = "draining", Offline = "offline" });
+values!(Host { Up = "up", Loaded = "loaded" });
 values!(Pr { None = "none", Merged = "merged", Closed = "closed", Conflicting = "conflicting", Red = "red", Pending = "pending", Green = "green", Open = "open" });
 values!(Verdict { None = "none", Written = "written", Pass = "PASS", Fail = "FAIL", Refused = "refused" });
 values!(Ask { None = "none", Open = "open", Answered = "answered" });
@@ -184,7 +184,6 @@ impl<'a> Seen<'a> {
     /// Issue `s`'s condition in its episode `ep`, and each value's evidence.
     pub fn cond(&self, s: &IssueState, ep: &super::Episode) -> (Cond, Vec<String>) {
         let (ev, now, sp) = (&self.events[..], self.ctx.now, ep.spawn.as_ref());
-        let m = sp.and_then(|e| e.str("machine"));
         let mut json = crate::gh::cached_pr(self.ctx, &s.fleet, s.issue);
         let f = self.cfg.fleet.get(&s.fleet);
         if let Some(f) = f.filter(|f| f.fast_first().is_none()) {
@@ -194,7 +193,7 @@ impl<'a> Seen<'a> {
         let strict = f.is_some_and(|f| crate::gh::update_ready(self.ctx, None, f, &s.fleet));
         let (lane, l) = lane(&self.view, sp, now);
         let (host, h) = match sp {
-            Some(_) => host(self.view.at(m), self.view.at(None), &self.cfg.limits, now),
+            Some(_) => host(self.view.at(), &self.cfg.limits, now),
             None => (Host::Up, "no lane".into()),
         };
         let (pr, p) = pr(&json, req, strict);
@@ -221,8 +220,10 @@ impl<'a> Seen<'a> {
     pub fn clock(&self, ep: &super::Episode) -> super::Clock {
         let (ev, sp) = (&self.events[..], ep.spawn.as_ref());
         let agent = sp.and_then(|e| e.str("agent"));
-        let read = |m: Option<&str>| self.view.failing(m).is_none().then(|| self.view.at(m)).flatten();
-        let frame = sp.and_then(|e| read(e.str("machine")).map(|h| h.heard.unwrap_or(h.since)));
+        let read = || self.view.failing().is_none().then(|| self.view.at()).flatten();
+        let frame = sp
+            .filter(|e| e.here())
+            .and_then(|_| read().map(|h| h.heard.unwrap_or(h.since)));
         let picked =
             |a: &str| (crate::events::of_kind(ev, &["limit-picked"]).into_iter()).rfind(|e| e.str("agent") == Some(a));
         super::Clock {
@@ -243,7 +244,7 @@ pub fn lane(view: &View, sp: Option<&Event>, now: u64) -> (Lane, String) {
     };
     let name = sp.str("agent").unwrap_or_default();
     let all = view.last_word();
-    let s = match all.seen(name, sp.str("machine")) {
+    let s = match all.seen(name) {
         Listed::Here(s) => s,
         Listed::Absent => return (Lane::Gone, format!("{name} not in its host's last frame")),
         Listed::Unreachable => return (Lane::Running, format!("{name}: no readable listing from its host")),
@@ -272,30 +273,15 @@ fn over(s: &Sample, l: &Limits) -> Option<String> {
     load.or_else(|| pressed.map(|p| format!("memory pressure {p}")))
 }
 
-/// No frame from the host of row `at` for `host_offline_minutes` (a host never heard counts from its row's start).
-pub fn silent(at: Option<&HostSeen>, l: &Limits, now: u64) -> bool {
-    at.is_some_and(|h| now.saturating_sub(h.heard.unwrap_or(h.since)) >= l.host_offline_minutes * 60)
-}
-
-/// A lane's host from its row `at` and the main host's `main`: only its own sample makes it loaded, a late frame keeps its last value while either end is loaded, and no frame for `host_offline_minutes` is offline at any load.
-pub fn host(at: Option<&HostSeen>, main: Option<&HostSeen>, l: &Limits, now: u64) -> (Host, String) {
+/// The main host from its row `at`: loaded while its own sample is over a limit.
+pub fn host(at: Option<&HostSeen>, l: &Limits, now: u64) -> (Host, String) {
     let Some(h) = at else {
-        return (Host::Offline, "no word from it yet".into());
+        return (Host::Up, "no word from it yet".into());
     };
-    let loaded = |r: Option<&HostSeen>| over(r?.sample.as_ref()?, l);
     let ago = crate::events::age(now.saturating_sub(h.heard.unwrap_or(h.since)));
-    let late = now.saturating_sub(h.heard.unwrap_or(h.since)) > 2 * l.fast_secs;
-    let (own, busy) = (loaded(Some(h)), loaded(main));
-    if silent(at, l, now) {
-        return (Host::Offline, format!("no frame for {ago}"));
-    }
-    if h.link != "live" && late && own.is_none() && busy.is_none() {
-        return (Host::Offline, format!("link {}, last frame {ago} ago", h.link));
-    }
-    match (own, &h.drain) {
-        (Some(w), _) => (Host::Loaded, format!("{w}, last frame {ago} ago")),
-        (None, Some(d)) => (Host::Draining, d.clone()),
-        (None, None) => (Host::Up, format!("last frame {ago} ago")),
+    match h.sample.as_ref().and_then(|s| over(s, l)) {
+        Some(w) => (Host::Loaded, format!("{w}, last frame {ago} ago")),
+        None => (Host::Up, format!("last frame {ago} ago")),
     }
 }
 

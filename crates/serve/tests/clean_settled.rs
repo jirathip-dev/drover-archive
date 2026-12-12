@@ -152,9 +152,9 @@ fn an_off_root_lane_is_settled_once_listed_under_its_orphan_root_and_removed_wit
 }
 
 #[test]
-fn a_host_off_and_down_is_one_summary_line_and_no_ssh_call() {
+fn a_removed_hosts_lanes_are_one_summary_line_and_no_ssh_call() {
     let d = tmpdir("clean-host-off");
-    let toml = format!("{CONFIG}\n[hosts.host_a]\n\n[hosts.boat3]\nmachine = \"boat3\"\nenabled = false\n");
+    let toml = format!("{CONFIG}\n[hosts.host_a]\n");
     let c = ctx(&d, &toml);
     let sh = FakeShed::new();
     sh.attach(&c);
@@ -178,14 +178,14 @@ fn a_host_off_and_down_is_one_summary_line_and_no_ssh_call() {
     let r = Fake::default().reply("git ", "");
     let (code, out) = run(&c, &r, &["clean"]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("boat3: 42 lanes, host off — not checked"), "{out}");
+    assert!(out.contains("boat3: 42 worktrees, host not configured"), "{out}");
     assert_eq!(out.matches("boat3").count(), 1, "{out}");
     let calls = r.calls.borrow();
     let ssh: Vec<_> = calls.iter().filter(|l| l.contains("boat3")).collect();
     assert!(ssh.is_empty(), "{ssh:?}");
     drop(calls);
     let (_, out) = run(&c, &r, &["clean", "--verbose"]);
-    assert_eq!(out.matches("host unreachable (not cleaned)").count(), 42, "{out}");
+    assert_eq!(out.matches("boat3").count(), 1, "verbose too: {out}");
 }
 
 #[test]

@@ -1,5 +1,4 @@
-use crate::events::{append, fold, last_spawn, read, Event};
-use crate::hosts::On;
+use crate::events::{append, fold, read, Event};
 use crate::runner::Runner;
 use crate::session::{Session, Status};
 use crate::{gate, term, Ctx};
@@ -36,8 +35,7 @@ pub fn wait(ctx: &Ctx, r: &dyn Runner, (fleet, n): (&str, u64), by: &str) -> Res
     let events = read(&ctx.state)?;
     let lane = fold(&events).remove(&(fleet.to_string(), n));
     let lane = lane.as_ref().and_then(|s| s.active_lane()).map(|(_, l)| l.to_string());
-    let on = On::of(r, lane.as_deref().and_then(|l| last_spawn(&events, l)));
-    let a = lane.as_deref().and_then(|l| crate::session::get(&on, l).ok().flatten());
+    let a = lane.as_deref().and_then(|l| crate::session::get(r, l).ok().flatten());
     let Some(a) = a.filter(|a| a.status() == Some(Status::Limited)) else {
         return gate::refused("NOT_RATE_LIMITED", format!("{fleet} #{n} has no rate-limited lane"));
     };
@@ -134,7 +132,7 @@ pub fn due(
         {
             continue;
         }
-        let sent = term::prompt(&On::of(r, last_spawn(ev, lane)), lane, CONTINUE).is_ok();
+        let sent = term::prompt(r, lane, CONTINUE).is_ok();
         writeln!(out, "{fleet} {lane}: its reset time came; sent `{CONTINUE}`")?;
         let d = json!({"agent": lane, "sent": sent});
         append(

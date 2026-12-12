@@ -681,88 +681,6 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
     }
 }
 
-pub struct OverSsh<'a> {
-    pub f: &'a Fake,
-    pub hosts: Vec<(&'a str, &'a FakeShed)>,
-}
-
-impl OverSsh<'_> {
-    fn batch(&self, prog: &str, args: &[String]) -> Option<anyhow::Result<Out>> {
-        let script = args.last()?.strip_prefix("'sh' '-c' '")?.strip_suffix('\'')?;
-        let host = self.hosts.iter().find(|(h, _)| args.iter().any(|a| a == h))?;
-        let script = script.replace("'\\''", "'");
-        if prog != "ssh" || !script.contains("'shed' 'connect'") {
-            return None;
-        }
-        self.f.calls.borrow_mut().push(format!("{prog} {}", args.join(" ")));
-        let mut out = String::new();
-        for l in script.lines() {
-            let l = l.trim_end_matches(super::BATCH);
-            let words = l.strip_prefix("('printf' '%s\\n' '").and_then(|w| {
-                (w.strip_suffix("' | 'shed' 'connect' '--autostart')"))
-                    .or_else(|| w.strip_suffix("' | 'shed' 'connect')"))
-            });
-            let o = match words {
-                Some(w) => {
-                    let input: String = w.split("' '").map(|x| format!("{x}\n")).collect();
-                    self.f.inputs.borrow_mut().push((l.into(), input.clone()));
-                    Out {
-                        stdout: host.1.connect(&input),
-                        ..Out::default()
-                    }
-                }
-                None => match self.f.run(prog, &[&args[..args.len() - 1], &[l.to_string()]].concat()) {
-                    Ok(o) => o,
-                    Err(e) => return Some(Err(e)),
-                },
-            };
-            out += &format!("{}\x1e{}\x1e", o.stdout, o.code);
-        }
-        Some(Ok(Out {
-            stdout: out,
-            ..Out::default()
-        }))
-    }
-}
-
-impl Runner for OverSsh<'_> {
-    fn cpu_ticks(&self) -> Option<(u64, u64)> {
-        self.f.cpu_ticks()
-    }
-    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
-        self.batch(prog, args).unwrap_or_else(|| self.f.run(prog, args))
-    }
-    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<Out> {
-        let line = format!("{prog} {}", args.join(" "));
-        if let Some(o) = super::boat(self, prog, args, input).filter(|_| !self.f.scripted(&line)) {
-            self.f.calls.borrow_mut().push(format!("{prog} {}", args.join(" ")));
-            return o;
-        }
-        if let Some(o) = self.batch(prog, args).filter(|_| input.is_empty()) {
-            return o;
-        }
-        let line = format!("{prog} {}", args.join(" "));
-        let host = self
-            .hosts
-            .iter()
-            .find(|(h, _)| line.contains(&format!("{h} -- 'shed' 'connect'")));
-        match host {
-            Some((_, s)) => {
-                self.f.inputs.borrow_mut().push((line.clone(), input.into()));
-                self.f.calls.borrow_mut().push(line);
-                Ok(Out {
-                    stdout: s.connect(input),
-                    ..Out::default()
-                })
-            }
-            None => self.f.run_in(prog, args, input),
-        }
-    }
-    fn sleep(&self, secs: u64) {
-        self.f.sleep(secs);
-    }
-}
-
 pub struct Cli<'a> {
     pub f: &'a Fake,
     pub state: Arc<Mutex<State>>,
@@ -856,27 +774,6 @@ pub fn ticks(st: &Arc<Mutex<State>>) -> Option<(u64, u64)> {
     st.ticks.0 += idle;
     st.ticks.1 += 1000;
     Some(st.ticks)
-}
-
-thread_local!(pub static REPORTING: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) });
-thread_local!(static REMOTE_IDLE: std::cell::RefCell<BTreeMap<String, f64>> = const { std::cell::RefCell::new(BTreeMap::new()) });
-
-/// Remote host `machine` reports `idle` percent of its CPUs idle in its link frames from now on.
-pub fn remote_idle(machine: &str, idle: f64) {
-    REMOTE_IDLE.with(|r| r.borrow_mut().insert(machine.into(), idle));
-}
-
-/// Remote host `machine` on shed `sh`: its `machine.stats` and its link frames with `idle` percent of its CPUs idle.
-pub fn remote(sh: &FakeShed, machine: &str, idle: f64) {
-    sh.lock().stats = load(idle);
-    remote_idle(machine, idle);
-}
-
-/// The CPU ticks of the remote host whose `hosts report` runs now: its `remote_idle` over 1000 ticks.
-pub fn remote_ticks() -> Option<(u64, u64)> {
-    let m = REPORTING.with(|h| h.borrow().clone())?;
-    let idle = REMOTE_IDLE.with(|r| r.borrow().get(&m).copied())?;
-    Some((format!("{:.0}", idle * 10.0).parse().unwrap(), 1000))
 }
 
 thread_local!(static ATTACHED: std::cell::RefCell<Option<Arc<Mutex<State>>>> = const { std::cell::RefCell::new(None) });

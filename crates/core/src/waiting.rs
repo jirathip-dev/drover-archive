@@ -207,31 +207,10 @@ fn no_verdict(events: &[Event], s: &IssueState, path: &str, gone: bool, w: &mut 
     w.next_cmd = Some(format!("drover spawn {f} {n} {c} --supersede"));
 }
 
-type Seen = std::cell::OnceCell<std::collections::BTreeMap<String, crate::hosts::Seen>>;
-
-fn away((ctx, seen): (&Ctx, &Seen), cfg: &Config, sp: Option<&Event>) -> Option<(&'static str, String)> {
-    let down = |h: &str| {
-        seen.get_or_init(|| crate::hosts::cached(ctx))
-            .get(h)
-            .is_some_and(|s| !s.up)
-    };
-    let sp = sp?;
-    let h = crate::hosts::offline_by(down, Some(cfg), Some(sp))?;
-    let removed = sp.str("machine").is_some_and(|m| !crate::hosts::configured(cfg, m));
-    Some(match sp.str("agent").filter(|_| removed) {
-        Some(a) => (
-            "owner",
-            format!("{h}: lane {a} is on a host no longer in [hosts]; needs you"),
-        ),
-        None => ("none", h),
-    })
-}
-
 fn rev_exited(ctx: &Ctx, cfg: &Config, events: &[Event], lane: &str, agents: &[Session]) -> bool {
     let sp = last_spawn(events, lane);
     !agents.iter().any(|a| a.name == lane)
         && sp.is_none_or(|e| crate::clock::reached(ctx.now, e.ts + cfg.limits.stall_minutes * 60, "rev exited"))
-        && crate::hosts::offline(ctx, Some(cfg), sp).is_none()
 }
 
 fn failed_start(events: &[Event], s: &IssueState) -> bool {
@@ -878,10 +857,9 @@ pub fn scan_where(
     let (mut out, mut log) = (vec![], Log::new(events));
     log.stranded = crate::events::with_states(events, |st| crate::queue::stranded(events, st, cfg));
     let view = crate::link::view::View::load(ctx, cfg).ok();
-    let listed = view.as_ref().map(crate::link::view::View::sessions).unwrap_or_default();
     let busy = |l: &str| agents.iter().any(|a| a.name == l && a.busy());
     let hung = crate::roots::hung_now(events);
-    let (probed, plan) = (std::cell::OnceCell::new(), std::cell::OnceCell::new());
+    let plan = std::cell::OnceCell::new();
     let plan = || plan.get_or_init(|| crate::starts::plan(ctx, cfg, events, &crate::starts::leased(ctx, events), None));
     let mine = |st: &crate::events::States| {
         st.values()
@@ -1008,18 +986,13 @@ pub fn scan_where(
                 f.integration
             )));
         }
-        if let Some(h) = spawn.filter(|e| e.str("machine").is_some()).and_then(|e| e.str("host")) {
-            w.what = w.what.replace("review done", &format!("review done on {h}"));
-        }
         if let Some(p) = path.as_deref().filter(|_| s.check_lane() == Some(&lane)) {
             no_verdict(mine, &s, p, rev_exited(ctx, cfg, mine, &lane, agents), &mut w);
         }
         let built = s.build.as_ref().and_then(|b| s.lanes.get(b)).unwrap_or(&lane).clone();
         let sp = last_spawn(mine, &built);
         let unconfirmed = sp.and_then(|e| e.data.get("confirmed")) == Some(&Value::Bool(false));
-        let unread = |m: &&str| matches!(listed.seen(&built, Some(m)), crate::session::Seen::Unreachable);
-        let unknown = sp.and_then(|e| e.str("machine")).filter(unread);
-        let gone = !agents.iter().any(|a| a.name == built) && unknown.is_none();
+        let gone = !agents.iter().any(|a| a.name == built);
         let settled = || {
             sp.is_some_and(|e| crate::clock::reached(ctx.now, e.ts + 120, "ended lane"))
                 && !crate::drive::pending(ctx, cfg, r)
@@ -1085,14 +1058,6 @@ pub fn scan_where(
             } else {
                 format!("{why}{NO_PUSH}respawning {role}")
             };
-        }
-        if let Some(m) = unknown.filter(|_| idle) {
-            (w.who, w.next_cmd, w.promise) = ("none", None, None);
-            w.what = format!("lane unknown: {m}'s shed listing unreadable");
-        }
-        let lane_sp = s.active_lane().and_then(|(_, a)| last_spawn(mine, a));
-        if let Some((who, what)) = away((ctx, &probed), cfg, lane_sp) {
-            (w.who, w.what, w.next_cmd, w.promise) = (who, what, None, None);
         }
         let stuck = ["idle without pushing", "rev idle without", "reviewer exited"]
             .iter()

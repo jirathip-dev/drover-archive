@@ -953,17 +953,16 @@ pub fn deliver(ctx: &Ctx, cfg: &Config, r: &dyn Runner, ask: &Event, msg: &str, 
     let sp = answer_lane(&events, ask);
     let was = ask.str("agent").and_then(|a| events::last_spawn(&events, a));
     let agent = sp.or(was).and_then(|e| e.str("agent")).unwrap_or_default();
-    let on = &crate::hosts::On::of(r, sp.or(was));
     let wt = sp.map_or(was.and_then(|e| e.str("worktree")), |_| None);
-    let all = wt.and_then(|_| crate::session::live_on(on).ok()).unwrap_or_default();
+    let all = wt.and_then(|_| crate::session::live_on(r).ok()).unwrap_or_default();
     let dir = std::path::Path::new(wt.unwrap_or_default());
     let live = all.iter().find(|a| a.in_dir("", dir) && a.name == agent);
     let pane = sp.and_then(|e| e.str("pane")).or_else(|| Some(live?.name.as_str()));
-    let typed = || term::tell(ctx, on, agent, msg);
+    let typed = || term::tell(ctx, r, agent, msg);
     let why = match pane.map(|_| typed()) {
         None => "no open lane for this ask".into(),
         Some(Err(e)) => format!("{e:#}"),
-        Some(Ok(())) if first && !term::landed(on, agent, msg) => "the agent did not pick it up".into(),
+        Some(Ok(())) if first && !term::landed(r, agent, msg) => "the agent did not pick it up".into(),
         Some(_) => String::new(),
     };
     let kind = match (why.is_empty(), live) {

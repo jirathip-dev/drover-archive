@@ -27,16 +27,6 @@ pub fn known(ctx: &Ctx) -> Option<Known> {
     (k.at > 0 && ctx.now.saturating_sub(k.at) <= ctx.limits().link_stale_secs).then_some(k)
 }
 
-/// Each machine host's offline state: shed's link to it while the stream is live and holds one, else whether `remote`'s survey heard nothing.
-pub fn offline<'a, T>(ctx: &Ctx, cfg: &'a Config, remote: &'a BTreeMap<String, Option<T>>) -> Vec<(&'a str, bool)> {
-    let links = known(ctx).map(|k| k.links).unwrap_or_default();
-    let machine = |name: &String| cfg.hosts.get(name).and_then(|h| h.machine.as_ref());
-    let down = |m: &String| links.get(m).map(|l| l.state == crate::shed::proto::LinkState::Down);
-    (remote.iter())
-        .filter_map(|(name, a)| Some((name.as_str(), down(machine(name)?).unwrap_or(a.is_none()))))
-        .collect()
-}
-
 fn save(ctx: &Ctx, k: &Known) -> Result<()> {
     let tmp = file(ctx).with_extension("tmp");
     if let Some(d) = tmp.parent() {

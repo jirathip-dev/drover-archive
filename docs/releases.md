@@ -237,8 +237,7 @@ see the mirror mode below.
 ### How hosts read it
 
 `self-update` asks the fleet's forge for the release (`SHA256SUMS`) and for each asset's source. On the main host
-(its bare repo is there) it reads the folder and copies the file; on another host (the Air) it reads both over the
-same ssh its `forge_url` takes (`ssh <main-host> cat ~/forge/releases/<fleet>/<tag>/<asset>`), never a new service.
+(its bare repo is there) it reads the folder and copies the file.
 The checksum and `--version` checks are the same as for a GitHub release.
 
 ## Mirror mode (`release = "mirror"`)

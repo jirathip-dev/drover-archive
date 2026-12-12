@@ -6,20 +6,18 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::Duration;
 
-/// Where a read goes: shed, another host (ssh), the rest (git, gh, date).
+/// Where a read goes: shed, the rest (git, gh, date).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Source {
     Shed,
-    Remote,
     Other,
 }
 
 impl Source {
-    pub const ALL: [Source; 3] = [Source::Shed, Source::Remote, Source::Other];
+    pub const ALL: [Source; 2] = [Source::Shed, Source::Other];
 
     fn of(prog: &str) -> Source {
         match prog {
-            "ssh" => Source::Remote,
             "shed" => Source::Shed,
             _ => Source::Other,
         }
@@ -29,7 +27,6 @@ impl Source {
     pub fn every(self, l: &Limits) -> u64 {
         match self {
             Source::Shed => l.serve_shed_secs,
-            Source::Remote => l.serve_remote_secs,
             Source::Other => 30,
         }
     }
@@ -37,7 +34,6 @@ impl Source {
     fn name(self) -> Option<&'static str> {
         match self {
             Source::Shed => Some("shed"),
-            Source::Remote => Some("remote"),
             Source::Other => None,
         }
     }
@@ -204,7 +200,7 @@ impl<'a> super::Server<'a> {
 
     pub(super) fn sample_hosts(&self, r: &dyn Runner) {
         let mut hs = crate::host::sample(self.ctx, r);
-        crate::host::pace(&self.ctx.state, None, &mut hs, crate::now());
+        crate::host::pace(&self.ctx.state, &mut hs, crate::now());
         crate::host::window(&self.ctx.state, &mut hs);
         *lock(&self.host) = hs;
         self.read_hosts(crate::now());

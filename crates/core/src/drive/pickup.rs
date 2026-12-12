@@ -39,11 +39,11 @@ pub(super) fn fetch(
     let path = format!("{}/verdict.md", sp.str("worktree").unwrap_or_default());
     let view = crate::link::view::View::load(ctx, cfg)?;
     let text = match view.worktree(sp) {
-        Some(_) => match crate::link::read(ctx, cfg, r, Some(sp), &path) {
+        Some(_) => match crate::link::read(ctx, cfg, Some(sp), &path) {
             Some(t) => t,
             None => return Ok(Picked::No),
         },
-        None => match view.down(sp.str("machine")) {
+        None => match view.down() {
             Some(why) => {
                 failed(ctx, out, (&s.fleet, s.issue, &w.lane), &why)?;
                 return Ok(Picked::Held);

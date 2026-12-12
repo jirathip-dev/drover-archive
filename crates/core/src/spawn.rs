@@ -242,7 +242,7 @@ impl Plan {
 }
 
 /// The lane's secrets read from 0600 files on the main host (`<config>/secrets/<NAME>`) and
-pub fn deliver<'a>(ctx: &'a Ctx, on: &'a crate::hosts::On<'a>, p: &Plan) -> Result<crate::secret::Delivered<'a>> {
+pub fn deliver<'a>(ctx: &'a Ctx, p: &Plan) -> Result<crate::secret::Delivered<'a>> {
     let mut text = String::new();
     for (var, _, name) in p.secrets() {
         let f = crate::secret::path(ctx, &name);
@@ -257,11 +257,10 @@ pub fn deliver<'a>(ctx: &'a Ctx, on: &'a crate::hosts::On<'a>, p: &Plan) -> Resu
     }
     let file = (!text.is_empty()).then(|| p.secrets_file());
     if let Some(f) = &file {
-        on.write_private(f, &text)?;
+        crate::hosts::write_private(f, &text)?;
     }
     Ok(crate::secret::Delivered {
         ctx,
-        on,
         lane: p.lane.clone(),
         file,
     })
@@ -677,12 +676,9 @@ fn track(local: &str, branch: &str) -> [Vec<String>; 2] {
     ]
 }
 
-fn plan_json(p: &Plan, on: &crate::hosts::On, (local, reopen): (&str, bool), rt: Runtime) -> Value {
+fn plan_json(p: &Plan, (local, reopen): (&str, bool), rt: Runtime) -> Value {
     let (bt, labels, acp) = rt;
-    let sent = |prog: &str, a: Vec<String>| {
-        let (prog, a) = on.wrap(prog, &a);
-        [vec![prog], a].concat()
-    };
+    let sent = |prog: &str, a: Vec<String>| [vec![prog.to_string()], a].concat();
     let mut cmds = vec![sent(
         "git",
         argv(&[
@@ -699,11 +695,11 @@ fn plan_json(p: &Plan, on: &crate::hosts::On, (local, reopen): (&str, bool), rt:
     }
     let run = bt.acp_params(&p.agent, labels, &p.worktree.to_string_lossy(), acp);
     let calls = json!([
-        {"call": "run", "machine": on.machine, "params": run},
-        {"call": "send", "machine": on.machine, "params": {"name": p.agent, "text": "<the brief>"}},
+        {"call": "run", "params": run},
+        {"call": "send", "params": {"name": p.agent, "text": "<the brief>"}},
     ]);
     json!({
-        "agent": p.agent, "role": p.role, "harness": p.harness, "profile": p.profile, "machine": on.machine,
+        "agent": p.agent, "role": p.role, "harness": p.harness, "profile": p.profile,
         "model": p.model, "effort": p.effort, "branch": p.branch, "base": p.base,
         "worktree": p.worktree, "brief": p.brief, "kick": p.kick, "title": p.title, "port": p.port, "commands": cmds, "shed": calls,
     })
@@ -960,17 +956,17 @@ struct RepoDocs(Option<String>, Option<String>, String);
 
 fn integration_view(
     ctx: &Ctx,
-    (r, on): (&dyn Runner, &crate::hosts::On),
+    r: &dyn Runner,
     f: &crate::config::Fleet,
     p: &Plan,
     (fleet, issue, update, acp): (&str, u64, bool, &str),
     local: &str,
 ) -> Result<(RepoDocs, Option<String>)> {
-    let skills = repo::skills(on, &p.worktree, acp);
-    let own = || on.read(&p.worktree.join(".drover/rules.md"));
+    let skills = repo::skills(&p.worktree, acp);
+    let own = || std::fs::read_to_string(p.worktree.join(".drover/rules.md")).ok();
     let int = &f.integration;
     if p.family != "rev" {
-        let recipes = (p.family == "impl").then(|| on.read(&p.worktree.join(".drover/recipes.md")));
+        let recipes = (p.family == "impl").then(|| std::fs::read_to_string(p.worktree.join(".drover/recipes.md")).ok());
         return Ok((
             RepoDocs(own(), recipes.flatten(), skills),
             update.then(|| format!(include_str!("../roles/brief-update.md"), int)),
@@ -986,7 +982,7 @@ fn integration_view(
         .ok()
     };
     if let Some(v) = (p.role == "verify").then(|| at_int("verify.md")).flatten() {
-        on.write(&p.worktree.join(".verify.md"), &v)?;
+        crate::hosts::write(&p.worktree.join(".verify.md"), &v)?;
     }
     if crate::lesson::is_lesson(ctx, None, (fleet, issue)) {
         return Ok((RepoDocs(own(), None, skills), None));
@@ -1071,49 +1067,30 @@ fn start(
     if let Some(why) = crate::breaker::says(&ev, placed.as_ref().map_or("local", |pl| pl.name.as_str())) {
         return refused("RUNTIME_DOWN", why);
     }
-    let on = crate::hosts::On::new(r, placed.as_ref().and_then(|pl| pl.machine.as_deref()));
-    let (base, r): (&dyn Runner, &dyn Runner) = (r, &on);
     if let Some(pl) = &placed {
         p.at(pl, f);
     }
     p.env.extend(crate::roots::lane_caches(ctx, cfg, f, placed.as_ref()));
-    let hm = placed.as_ref().and_then(|pl| pl.home.as_deref());
-    let home = |a: Vec<String>| crate::hosts::rehome(a, hm);
     let wt = p.worktree.to_string_lossy().into_owned();
     let local = placed.as_ref().map_or_else(|| f.local_path(), |pl| pl.local.clone());
     let local = local.to_string_lossy().into_owned();
-    let reopen = on.exists(&p.worktree);
+    let reopen = p.worktree.exists();
     let bt = {
         let b = cfg.shed_for(fleet).context(crate::config::NO_RUNTIME)?;
-        let wire = on.shed().map_or(b.wire.clone(), |w| w.wire);
+        let wire = r.shed().map_or(b.wire.clone(), |w| w.wire);
         let acp = b
             .acp
             .clone()
             .map(|a| f.role(role).ok().and_then(|r| r.agent.clone()).unwrap_or(a));
         term::Shed(crate::shed::Shed { wire, acp, ..b })
     };
-    if on.machine.is_none() {
-        crate::shed::ready(&on, &bt.0.wire, o.dry_run)?;
-    }
+    crate::shed::ready(r, &bt.0.wire, o.dry_run)?;
     let acp_id = bt.0.acp.clone().context(crate::config::NO_RUNTIME)?;
-    let offline = placed
-        .as_ref()
-        .and_then(|pl| pl.refusal.clone())
-        .filter(|x| x.0 == "HOST_OFFLINE");
-    if let Some((code, why)) = offline.clone().filter(|_| !o.dry_run) {
-        return refused(code, why);
-    }
-    if on.machine.is_some() && offline.is_none() && !o.dry_run {
-        let exe = home(vec![ctx.exe.clone()]).remove(0);
-        let sync = ["profiles", "sync", "--profile", &p.profile, "--role", p.family];
-        ok(r, &exe, &[&sync[..], &Local::of(f).flags()].concat())?;
-    }
-    p.account = on.machine.is_none().then(|| cfg.account(fleet, role));
-    let remote = hm.filter(|_| on.machine.is_some());
+    p.account = Some(cfg.account(fleet, role));
     let at = (fleet, role, acp_id.as_str(), bt.0.policy.as_str());
-    let (acp, agent, guard) = crate::acp::start::of(ctx, cfg, r, &mut p, at, (remote, o.dry_run))?;
+    let (acp, agent, guard) = crate::acp::start::of(ctx, cfg, r, &mut p, at, o.dry_run)?;
     let labels = labels(&p, f, round(&working(&ctx.state)?, fleet, issue, &p));
-    let mut pj = plan_json(&p, &on, (&local, reopen), (&bt, &labels, &acp));
+    let mut pj = plan_json(&p, (&local, reopen), (&bt, &labels, &acp));
     if o.dry_run {
         pj.put("dry_run", json!(true));
         print_plan(out, &pj, o.json, placed.as_ref())?;
@@ -1130,7 +1107,7 @@ fn start(
     let mut dup = vec![];
     let ended = errored(ctx, (cfg, r), &events, &live)?;
     let unfinished = unfinished(&events, (fleet, issue, role), f.family(role) == "rev");
-    let supersede = o.supersede || ended || gone((&events, &agents, &live), unfinished.as_ref(), (role, on.machine));
+    let supersede = o.supersede || ended || gone((&events, &agents, &live), unfinished.as_ref(), role);
     let stale = live.iter().all(|a| !a.busy()) && orphan(&agents, &events, &p).is_some();
     if stale {
         let last = events
@@ -1181,7 +1158,7 @@ fn start(
     let prior = events
         .iter()
         .rfind(|e| e.kind == "spawn" && e.str("worktree") == Some(&wt));
-    if on.exists(&p.worktree) && prior.is_none() {
+    if p.worktree.exists() && prior.is_none() {
         if let Some(why) = dirty(r, &p.worktree) {
             dup.push(("WORKTREE_DIRTY", format!("{wt} is no fleet lane and has {why}")));
         }
@@ -1216,15 +1193,15 @@ fn start(
     }
 
     lane_admit(ctx, (cfg, r), &events, (fleet, issue, role), o.force)?;
-    let reopen = !crate::respawn::guard(ctx, cfg, &on, (&events, &local, &p, o), (fleet, issue, role))? && reopen;
+    let reopen = !crate::respawn::guard(ctx, cfg, r, (&events, &local, &p, o), (fleet, issue, role))? && reopen;
     update_guard(ctx, cfg, r, &events, (fleet, issue), o.update)?;
 
     let refusal = match &placed {
         Some(pl) => pl.refusal.clone(),
-        None => crate::hosts::gate(ctx, cfg, &on).1,
+        None => crate::hosts::gate(ctx, cfg, r).1,
     };
     let budget = cfg.limits.worktree_budget_gb;
-    if let Some(gb) = crate::check::worktree_gb(ctx).filter(|g| on.machine.is_none() && *g > budget) {
+    if let Some(gb) = crate::check::worktree_gb(ctx).filter(|g| *g > budget) {
         let why = crate::check::worktree_why(ctx);
         return refused("DISK_BUDGET", format!("worktrees {gb:.1} GB > {budget} GB; {why}"));
     }
@@ -1261,16 +1238,14 @@ fn start(
     let (mut wip, saved) = (None, (cfg, fleet));
     if supersede && !dup.is_empty() {
         let was = last_spawn(&events, &p.agent);
-        let old = crate::hosts::On::of(base, was);
         let owt = was.and_then(|e| e.str("worktree")).unwrap_or(&wt);
-        let listed = crate::session::live_on(&old);
-        let stale = was.filter(|_| listed.is_err() && old.machine.is_some());
+        let listed = crate::session::live_on(r);
         let hung =
             was.is_some_and(|e| matches!(crate::roots::skip(ctx, cfg, e), Some("root unreachable" | "root-hung")));
         let cause = crate::session::stamp::exit(&events, &p.agent).filter(|x| x.cause.resumable());
-        let here = cause.is_some() && owt == wt && old.machine == on.machine;
-        if stale.is_none() && !here && !hung {
-            wip = crate::check::save_lane(ctx, saved, &old, &p.agent, owt)?;
+        let here = cause.is_some() && owt == wt;
+        if !here && !hung {
+            wip = crate::check::save_lane(ctx, saved, r, &p.agent, owt)?;
         }
         let mut killed = names.clone();
         for a in listed
@@ -1279,29 +1254,25 @@ fn start(
             .iter()
             .filter(|a| a.in_dir(&p.agent, Path::new(owt)))
         {
-            term::let_go(term::close(ctx, &old, &a.name), &event)?;
+            term::let_go(term::close(ctx, r, &a.name), &event)?;
             if !killed.contains(&a.name.as_str()) {
                 killed.push(&a.name);
             }
         }
-        if stale.is_none() && !hung {
-            crate::check::reap(ctx, cfg, &old, was, (fleet, Some(issue)), owt)?;
+        if !hung {
+            crate::check::reap(ctx, cfg, r, was, (fleet, Some(issue)), owt)?;
         }
         let found: Vec<&str> = dup.iter().map(|d| d.1.as_str()).collect();
-        let mut d = json!({"role": role, "agent": p.agent, "killed": killed, "reason": lane.reason, "found": found.join("; "), "wip": wip, "why": o.why, "by": o.by});
-        if let Some(e) = stale {
-            d.put("stale_host", json!(e.str("host")))
-                .put("stale_pane", json!(e.str("pane")));
-        }
+        let d = json!({"role": role, "agent": p.agent, "killed": killed, "reason": lane.reason, "found": found.join("; "), "wip": wip, "why": o.why, "by": o.by});
         event("supersede", d)?;
     }
-    crate::check::stop_rounds(ctx, cfg, base, (fleet, issue, role), &p.agent)?;
+    crate::check::stop_rounds(ctx, cfg, r, (fleet, issue, role), &p.agent)?;
 
     let mut sha = None;
     let (note, history);
     let brief_text = {
-        let iss = crate::gh::spec(ctx, base, f, fleet, issue, true)?;
-        repo::origin(r, &on, (fleet, f), &local)?;
+        let iss = crate::gh::spec(ctx, r, f, fleet, issue, true)?;
+        repo::origin(r, f, &local)?;
         let from = p.base.trim_start_matches("origin/");
         crate::clone::fetch(ctx, r, Path::new(&local), &["origin", &refspec(from)])?;
         let body = iss.at("body").as_str().unwrap_or("");
@@ -1312,7 +1283,7 @@ fn start(
         crate::design::tools(ctx, cfg, r, (fleet, issue, &p.agent), &recipe)?;
         let spec = refspec(&p.branch);
         let pushed = || crate::clone::fetch(ctx, r, Path::new(&local), &["origin", &spec]).is_ok();
-        if crate::pr_adopt::on_origin(ctx, f, base, &p) && pushed() {
+        if crate::pr_adopt::on_origin(ctx, f, r, &p) && pushed() {
             p.base = format!("origin/{}", p.branch);
         }
         let make = || -> Result<()> {
@@ -1335,8 +1306,8 @@ fn start(
                     return refused("LANE_LIVE", why);
                 }
                 let git = |a: &[&str]| ok(r, "git", &[&["-C", &local, "worktree"][..], a].concat());
-                if on.exists(Path::new(&held)) {
-                    wip = wip.or(crate::check::save_lane(ctx, saved, &on, &p.agent, &held)?);
+                if Path::new(&held).exists() {
+                    wip = wip.or(crate::check::save_lane(ctx, saved, r, &p.agent, &held)?);
                     if git(&["remove", &held]).is_err() {
                         git(&["remove", "--force", &held])?;
                     }
@@ -1350,7 +1321,7 @@ fn start(
             c => c?,
         }
         if reopen {
-            reopened(ctx, cfg, &on, (fleet, issue, role), &p, &local)?;
+            reopened(ctx, cfg, r, (fleet, issue, role), &p, &local)?;
         }
         history = crate::baseline::lane(ctx, cfg, r, (fleet, issue, f), (&p.agent, &p.worktree), wip.as_deref())?;
         if p.family == "rev" || crate::events::STAGES.contains(&p.family) {
@@ -1378,7 +1349,7 @@ fn start(
         let fix = last
             .filter(|e| p.family == "impl" && e.str("verdict") == Some("FAIL"))
             .and_then(|e| e.str("body"));
-        let (rules, int_note) = integration_view(ctx, (r, &on), f, &p, (fleet, issue, o.update, &agent.id), &local)?;
+        let (rules, int_note) = integration_view(ctx, r, f, &p, (fleet, issue, o.update, &agent.id), &local)?;
         let decided = events
             .iter()
             .filter(|e| e.is("decision", fleet, issue))
@@ -1402,33 +1373,32 @@ fn start(
             (
                 fix,
                 &rules,
-                on.read(&p.worktree.join(".drover/docs.md")).as_deref(),
+                std::fs::read_to_string(p.worktree.join(".drover/docs.md"))
+                    .ok()
+                    .as_deref(),
                 crate::queue::repro(&events, fleet, issue),
                 crate::queue::playbook(&events, fleet, issue),
             ),
             &recipe,
         )
     };
-    on.write(&p.brief, &brief_text).context("writing the brief")?;
+    crate::hosts::write(&p.brief, &brief_text).context("writing the brief")?;
     if p.role == "verify" {
         let vb = include_str!("../../../scripts/verify-browser.mjs");
-        on.write(&p.worktree.join(".verify-browser.mjs"), vb)?;
+        crate::hosts::write(&p.worktree.join(".verify-browser.mjs"), vb)?;
     }
-    if on.machine.is_none() {
-        copy_included(&f.local_path(), &p.worktree)?;
-    }
-    bt.0.acp.is_none().then(|| h.prepare(ctx, &on, &p)).transpose()?;
-    let _secrets = deliver(ctx, &on, &p)?;
+    copy_included(&f.local_path(), &p.worktree)?;
+    bt.0.acp.is_none().then(|| h.prepare(ctx, r, &p)).transpose()?;
+    let _secrets = deliver(ctx, &p)?;
     if p.sandbox.is_some() {
-        let rules = serde_json::to_string_pretty(&crate::sandbox::settings(ctx, f, &p, on.machine.is_none()))?;
-        on.write(&crate::sandbox::file(&p), &home(vec![rules]).remove(0))?;
-        on.write(&crate::sandbox::tmp(&p).join(".keep"), "")?;
+        let rules = serde_json::to_string_pretty(&crate::sandbox::settings(ctx, f, &p))?;
+        crate::hosts::write(&crate::sandbox::file(&p), &rules)?;
+        crate::hosts::write(&crate::sandbox::tmp(&p).join(".keep"), "")?;
     }
-    let (pane, host) = (p.agent.clone(), placed.as_ref().map(|pl| (&pl.name, &pl.machine)));
-    let d = json!({"agent": p.agent, "role": role, "host": host.map(|h| h.0), "machine": host.and_then(|h| h.1.as_ref()),
-        "worktree": p.worktree, "pane": pane});
+    let (pane, host) = (p.agent.clone(), placed.as_ref().map(|pl| &pl.name));
+    let d = json!({"agent": p.agent, "role": role, "host": host, "worktree": p.worktree, "pane": pane});
     event("spawn-started", d)?;
-    pj = plan_json(&p, &on, (&local, reopen), (&bt, &labels, &acp));
+    pj = plan_json(&p, (&local, reopen), (&bt, &labels, &acp));
     pj.put("history", json!(history.line(&p.branch)));
     let at_ms = crate::clock::now_ms();
     crate::slo::start_healed(ctx, (fleet, issue), || bt.start(ctx, r, &pane, &labels, &wt, &acp))?;
@@ -1437,8 +1407,8 @@ fn start(
     dirs.extend(f.clone_node_modules.then(|| "node_modules".into()));
     dirs.sort();
     dirs.dedup();
-    dirs.retain(|_| !reopen && on.machine.is_none());
-    let target = p.env.get("CARGO_TARGET_DIR").filter(|_| on.machine.is_none());
+    dirs.retain(|_| !reopen);
+    let target = p.env.get("CARGO_TARGET_DIR");
     if let Some(d) = (p.family == "rev").then(|| reuse(&p, &dirs, target, &agents)).flatten() {
         event("build-reused", d)?;
     }
@@ -1460,9 +1430,7 @@ fn start(
             d.put("by", json!(o.by));
             d.put("update", json!(o.update)).put("handover", json!(note));
             if let Some(pl) = &placed {
-                d.put("host", json!(pl.name))
-                    .put("machine", json!(pl.machine))
-                    .put("root", json!(pl.root));
+                d.put("host", json!(pl.name)).put("root", json!(pl.root));
                 if let Some(w) = &pl.why {
                     d.put("why", json!(w));
                 }
@@ -1481,7 +1449,7 @@ fn start(
                 i.done(json!({"agent": p.agent, "pane": pane}))?;
             }
             event("spawn", d)?;
-            crate::link::look_at(ctx, cfg, r, placed.as_ref().and_then(|pl| pl.machine.as_deref())).ok();
+            crate::link::look_at(ctx, cfg, r).ok();
             kicked?;
             pj.put("pane", json!(pane)).put("confirmed", json!(confirmed));
             pj.put("phase", json!(phase));
@@ -1520,15 +1488,9 @@ fn unfinished(events: &[Event], (fleet, issue, role): (&str, u64, &str), rev: bo
         .filter(|s| s.unfinished(role, rev))
 }
 
-fn gone(
-    (events, agents, live): (&[Event], &[Session], &[&Session]),
-    s: Option<&IssueState>,
-    (role, machine): (&str, Option<&str>),
-) -> bool {
+fn gone((events, agents, live): (&[Event], &[Session], &[&Session]), s: Option<&IssueState>, role: &str) -> bool {
     let lane = s.and_then(|s| s.lanes.get(role)).filter(|_| live.is_empty());
-    lane.is_some_and(|l| {
-        !agents.iter().any(|a| &a.name == l) && last_spawn(events, l).is_some_and(|e| e.str("machine") == machine)
-    })
+    lane.is_some_and(|l| !agents.iter().any(|a| &a.name == l) && last_spawn(events, l).is_some_and(Event::here))
 }
 
 fn orphan(agents: &[Session], events: &[Event], p: &Plan) -> Option<String> {
@@ -1666,8 +1628,8 @@ fn handover(
     let ran = spawns.iter().rposition(|e| e.str("harness") == Some(&p.harness));
     let since = ran.and_then(|i| spawns.get(i + 1)).map(|e| e.ts);
     let wt = p.worktree.to_string_lossy();
-    let (was, prev) = (prev, prev.str("agent").unwrap_or_default());
-    let said = crate::session::transcript::page(&crate::hosts::On::of(r, Some(was)), ctx, prev, None, usize::MAX);
+    let prev = prev.str("agent").unwrap_or_default();
+    let said = crate::session::transcript::page(r, ctx, prev, None, usize::MAX);
     let [prompts, replies, cmds] = said.as_ref().map(crate::session::transcript::said).unwrap_or_default();
     let git = |a: &[&str]| ok(r, "git", &[&["-C", &*wt][..], a].concat()).unwrap_or_default();
     let files = match since {
@@ -1788,7 +1750,7 @@ pub fn orphans(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> 
     let events = working(&ctx.state)?;
     let (st, mut any) = (fold(&events), false);
     for a in crate::lanes::orphans(ctx, cfg, &events, &sessions) {
-        let (pane, m, name) = (a.name.as_str(), a.machine.as_deref(), Some(a.name.as_str()));
+        let (pane, name) = (a.name.as_str(), Some(a.name.as_str()));
         let at = |e: &&Event| e.str("agent") == name;
         let Some((fleet, Some(n), role)) = crate::lanes::whose(cfg, a) else {
             continue;
@@ -1803,10 +1765,9 @@ pub fn orphans(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> 
             .rfind(at);
         let role = role.or(s.build.clone()).unwrap_or(f.flow().start().into());
         let wt = wt.or(started.and_then(|e| e.str("worktree")).map(String::from));
-        let on = crate::hosts::On::new(r, m);
         let rev = wt.as_deref().filter(|_| f.family(&role) == "rev");
-        let verdict = rev.and_then(|w| on.read(&Path::new(w).join("verdict.md")));
-        let git = |w: &str| ok(&on, "git", &["-C", w, "rev-parse", "HEAD"]).ok();
+        let verdict = rev.and_then(|w| std::fs::read_to_string(Path::new(w).join("verdict.md")).ok());
+        let git = |w: &str| ok(r, "git", &["-C", w, "rev-parse", "HEAD"]).ok();
         let named = verdict.map(|v| {
             crate::waiting::reviewed_head(&v)
                 .map(String::from)
@@ -1849,31 +1810,31 @@ pub fn orphans(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> 
         }
         let res = if let Some(why) = stale {
             (|| {
-                if let Some(w) = wt.as_deref().filter(|w| dirty(&on, Path::new(w)).is_some()) {
-                    let b = crate::check::wip_branch(ctx, &on, &format!("{fleet}-{role}-{n}"));
-                    crate::check::save_wip(&on, w, &b, "wip: stale orphan lane, saved by drover")?;
+                if let Some(w) = wt.as_deref().filter(|w| dirty(r, Path::new(w)).is_some()) {
+                    let b = crate::check::wip_branch(ctx, r, &format!("{fleet}-{role}-{n}"));
+                    crate::check::save_wip(r, w, &b, "wip: stale orphan lane, saved by drover")?;
                 }
-                term::close(ctx, &on, pane)?;
+                term::close(ctx, r, pane)?;
                 writeln!(out, "closed stale orphan {agent} ({why})")?;
-                let d = json!({"agent": agent, "pane": pane, "host": a.host, "why": "stale-orphan", "reason": why});
+                let d = json!({"agent": agent, "pane": pane, "why": "stale-orphan", "reason": why});
                 emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "lane-closed", d))
             })()
         } else if empty.is_some() {
             (|| {
-                term::close(ctx, &on, pane)?;
+                term::close(ctx, r, pane)?;
                 let why = format!("orphan terminal {agent}: start timed out, prompt never landed");
                 writeln!(out, "closed {why}; starting again")?;
-                let d = json!({"agent": agent, "pane": pane, "host": a.host, "why": "failed-start", "reason": why});
+                let d = json!({"agent": agent, "pane": pane, "why": "failed-start", "reason": why});
                 emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "lane-closed", d))?;
                 crate::drive::failed_to_start(ctx, (fleet, n, &role), "spawn", &why)
             })()
         } else {
             let since = started.map_or(0, |e| e.ts);
-            let mut d = json!({"why": "orphan", "since": since, "worktree": wt, "host": a.host, "machine": m});
+            let mut d = json!({"why": "orphan", "since": since, "worktree": wt});
             d.as_object_mut()
                 .into_iter()
                 .for_each(|o| o.retain(|_, v| !v.is_null()));
-            adopt(ctx, cfg, &on, out, (fleet, n, &role), pane, &d).and_then(|()| {
+            adopt(ctx, cfg, r, out, (fleet, n, &role), pane, &d).and_then(|()| {
                 let d = json!({"agent": agent, "pane": pane, "why": "orphan"});
                 emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(n), "spawn-adopted", d))
             })

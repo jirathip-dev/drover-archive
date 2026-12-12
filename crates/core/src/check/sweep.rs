@@ -2,7 +2,6 @@ use super::{build_dirs, building, du, gb};
 use crate::config::Config;
 use crate::events::{emit, fold, lanes, last_spawn, working, Event};
 use crate::host;
-use crate::hosts::On;
 use crate::runner::Runner;
 use crate::session::Session;
 use crate::Ctx;
@@ -10,66 +9,6 @@ use anyhow::Result;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::io::Write;
-
-pub(super) type Off<'c> = Vec<(&'c str, &'c str, Option<Vec<Session>>)>;
-
-pub(super) fn disabled<'c>(ctx: &Ctx, cfg: &'c Config, r: &dyn Runner) -> Off<'c> {
-    let down = crate::hosts::cached(ctx);
-    let hosts = cfg.hosts.iter().filter(|h| !h.1.enabled);
-    let hosts = hosts.filter_map(|(n, h)| Some((n.as_str(), h.machine.as_deref()?)));
-    hosts
-        .filter(|(n, _)| down.get(*n).is_none_or(|s| s.up))
-        .map(|(n, m)| (n, m, crate::session::live_on(&On::new(r, Some(m))).ok()))
-        .collect()
-}
-
-pub(super) fn sweep_off(
-    ctx: &Ctx,
-    cfg: &Config,
-    r: &dyn Runner,
-    out: &mut dyn Write,
-    off: &Off,
-    dry: bool,
-) -> Result<u64> {
-    let mut freed = 0;
-    for (name, m, agents) in off {
-        let Some(agents) = agents else {
-            writeln!(out, "scratch: {name}: host offline (not cleaned)")?;
-            continue;
-        };
-        let on = On::new(r, Some(m));
-        for b in build_dirs(ctx, cfg, &on) {
-            let b = format!("{b}/{}", crate::spawn::SCRATCH);
-            let res = scratch(&on, &b, &[]).and_then(|v| {
-                let held = |n: &String| agents.iter().any(|a| a.name == *n);
-                let gone: Vec<String> = v.into_iter().map(|n| n.0).filter(|n| !held(n)).collect();
-                if dry || gone.is_empty() {
-                    Ok(gone.into_iter().map(|n| (n, 0)).collect())
-                } else {
-                    scratch(&on, &b, &gone)
-                }
-            });
-            let gone = match res {
-                Ok(g) => g,
-                Err(e) => {
-                    writeln!(out, "scratch: {name}: {e:#}")?;
-                    continue;
-                }
-            };
-            for (n, bytes) in gone {
-                let p = format!("{b}/{n}");
-                let line = if dry {
-                    format!("would remove scratch {name}:{p}")
-                } else {
-                    format!("scratch: {name}: removed {p} {:.2} GB (no live lane there)", gb(bytes))
-                };
-                freed += bytes;
-                writeln!(out, "{line}")?;
-            }
-        }
-    }
-    Ok(freed)
-}
 
 /// How a host's lane folders are swept: the tick's (a host short of disk drops idle lanes' scratch too), or `reclaim`'s (finished lanes only), previewed or applied.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -80,10 +19,9 @@ pub enum Sweep {
 }
 
 /// Host `host`'s finished lanes' build and scratch folders removed (`Preview`: listed); bytes freed.
-pub fn sweep(ctx: &Ctx, cfg: &Config, on: &On, host: &str, out: &mut dyn Write, how: Sweep) -> Result<u64> {
-    reported(ctx, cfg, on)?;
+pub fn sweep(ctx: &Ctx, cfg: &Config, on: &dyn Runner, host: &str, out: &mut dyn Write, how: Sweep) -> Result<u64> {
     let mut freed = 0;
-    for b in build_dirs(ctx, cfg, on) {
+    for b in build_dirs(ctx, cfg) {
         freed += sweep_in(
             ctx,
             cfg,
@@ -95,29 +33,6 @@ pub fn sweep(ctx: &Ctx, cfg: &Config, on: &On, host: &str, out: &mut dyn Write, 
         freed += sweep_in(ctx, cfg, on, (host, &b), out, how)?;
     }
     Ok(freed)
-}
-
-pub(super) fn hosts(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, how: Sweep) -> Result<u64> {
-    let mut total = sweep(ctx, cfg, &On::new(r, None), "local", out, how)?;
-    let mut tried = std::collections::BTreeSet::new();
-    let hosts = cfg.hosts.iter().filter(|h| h.1.enabled);
-    for (name, m) in hosts.filter_map(|(n, h)| Some((n, h.machine.as_deref()?))) {
-        if tried.insert(m) {
-            match sweep(ctx, cfg, &On::new(r, Some(m)), name, out, how) {
-                Ok(b) => total += b,
-                Err(e) => writeln!(out, "scratch: {name}: {e:#}")?,
-            }
-        }
-    }
-    Ok(total)
-}
-
-pub(super) fn reported(ctx: &Ctx, cfg: &Config, on: &On) -> Result<()> {
-    let view = on.machine.and_then(|_| crate::link::view::View::load(ctx, cfg).ok());
-    match view.and_then(|v| v.failing(on.machine)) {
-        Some(why) => anyhow::bail!("its report fails ({why}): no folder removed"),
-        None => Ok(()),
-    }
 }
 
 fn finished(events: &[Event], states: &crate::events::States, sp: &Event) -> Option<&'static str> {
@@ -141,8 +56,15 @@ fn finished(events: &[Event], states: &crate::events::States, sp: &Event) -> Opt
         .then_some("lane finished")
 }
 
-fn sweep_in(ctx: &Ctx, cfg: &Config, on: &On, (host, b): (&str, &str), out: &mut dyn Write, how: Sweep) -> Result<u64> {
-    let names = scratch(on, b, &[])?;
+fn sweep_in(
+    ctx: &Ctx,
+    cfg: &Config,
+    on: &dyn Runner,
+    (host, b): (&str, &str),
+    out: &mut dyn Write,
+    how: Sweep,
+) -> Result<u64> {
+    let names = scratch(b, &[]);
     if names.is_empty() {
         return Ok(0);
     }
@@ -154,7 +76,7 @@ fn sweep_in(ctx: &Ctx, cfg: &Config, on: &On, (host, b): (&str, &str), out: &mut
     let spawn = |n: &str| last_spawn(&events, lane(n));
     let spawned = |n: &str| (lanes.iter()).any(|e| e.kind.starts_with("spawn") && e.str("agent") == Some(lane(n)));
     let low = how == Sweep::Tick && host::free_gb(on).is_some_and(|g| g < cfg.limits.min_free_gb);
-    let (mut why, total) = (BTreeMap::new(), names.len());
+    let mut why = BTreeMap::new();
     for (n, _) in names {
         if agent(&n).is_some_and(Session::busy) {
             continue;
@@ -176,11 +98,7 @@ fn sweep_in(ctx: &Ctx, cfg: &Config, on: &On, (host, b): (&str, &str), out: &mut
         }
         return Ok(0);
     }
-    let removed = if gone.is_empty() {
-        vec![]
-    } else {
-        scratch(on, b, &gone)?
-    };
+    let removed = if gone.is_empty() { vec![] } else { scratch(b, &gone) };
     for (n, bytes) in &removed {
         let w = why.get(n).copied().unwrap_or_default();
         writeln!(out, "{what}: {host}: removed {b}/{n} {:.2} GB ({})", gb(*bytes), w)?;
@@ -193,14 +111,6 @@ fn sweep_in(ctx: &Ctx, cfg: &Config, on: &On, (host, b): (&str, &str), out: &mut
             )?;
         }
     }
-    if on.machine.is_some() && scr {
-        writeln!(
-            out,
-            "scratch: {host}: {} kept, {} removed",
-            total - removed.len(),
-            removed.len()
-        )?;
-    }
     Ok(removed.iter().map(|r| r.1).sum())
 }
 
@@ -212,13 +122,9 @@ pub fn drop_scratch(r: &dyn Runner, sp: &Event, out: &mut dyn Write) -> Result<(
     let Some(b) = d.parent().map(|b| b.display().to_string()) else {
         return Ok(());
     };
-    let on = On::of(r, Some(sp));
-    host::reap_built(&on, &crate::hosts::build_dirs(sp));
-    match scratch(&on, &b, &[agent.into()]) {
-        Ok(gone) => gone.iter().try_for_each(|(n, bytes)| {
-            writeln!(out, "scratch: removed {b}/{n} {:.2} GB (verdict recorded)", gb(*bytes))
-        })?,
-        Err(e) => writeln!(out, "scratch: {b}/{agent}: {e:#}")?,
+    host::reap_built(r, &crate::hosts::build_dirs(sp));
+    for (n, bytes) in scratch(&b, &[agent.into()]) {
+        writeln!(out, "scratch: removed {b}/{n} {:.2} GB (verdict recorded)", gb(bytes))?;
     }
     Ok(())
 }
@@ -229,18 +135,7 @@ fn lane(dir: &str) -> &str {
         .unwrap_or(dir)
 }
 
-fn scratch(on: &On, b: &str, rm: &[String]) -> Result<Vec<(String, u64)>> {
-    if on.machine.is_some() {
-        let args = crate::runner::argv(&["-c", SCRATCH, "sh", b]);
-        let args = [args, rm.to_vec()].concat();
-        let o = on.run("sh", &args)?;
-        anyhow::ensure!(o.code == 0, "sweep failed ({}): {}", o.code, o.stderr.trim());
-        let row = |l: &str| match l.split_once(' ') {
-            Some((kb, n)) if !rm.is_empty() => Some((n.into(), kb.parse::<u64>().ok()? * 1024)),
-            _ => (rm.is_empty() && !l.is_empty()).then(|| (l.into(), 0)),
-        };
-        return Ok(o.stdout.lines().filter_map(row).collect());
-    }
+fn scratch(b: &str, rm: &[String]) -> Vec<(String, u64)> {
     let root = crate::config::expand(b);
     let ls = std::fs::read_dir(&root).into_iter().flatten().flatten();
     let all = ls
@@ -249,7 +144,7 @@ fn scratch(on: &On, b: &str, rm: &[String]) -> Result<Vec<(String, u64)>> {
         .filter(|n| !n.starts_with('.') || lane(n) != n)
         .map(|n| (n, 0));
     if rm.is_empty() {
-        return Ok(all.collect());
+        return all.collect();
     }
     let mut v: Vec<_> = rm.iter().map(|n| (du(&root.join(n)), n)).collect();
     v.sort_by(|a, b| b.cmp(a));
@@ -257,15 +152,5 @@ fn scratch(on: &On, b: &str, rm: &[String]) -> Result<Vec<(String, u64)>> {
         let d = root.join(n);
         (!building(&d, 3) && std::fs::remove_dir_all(&d).is_ok()).then(|| (n.clone(), s))
     };
-    Ok(v.into_iter().filter_map(gone).collect())
+    v.into_iter().filter_map(gone).collect()
 }
-
-const SCRATCH: &str = r#"b=$1; shift; case $b in "~/"*) b=$HOME/${b#"~/"};; esac
-cd "$b" 2>/dev/null || exit 0
-[ $# -eq 0 ] && { for d in */ .?*.clone/; do [ -d "$d" ] && echo "${d%/}"; done; exit 0; }
-du -sk -- "$@" 2>/dev/null | sort -rn | while read -r s d; do
-  l=$(find "$d" -maxdepth 5 \( -name .cargo-lock -o -name .lock -o -name build.db \) 2>/dev/null)
-  [ -n "$l" ] && command -v lsof >/dev/null && [ -n "$(lsof $l 2>/dev/null)" ] && continue
-  rm -rf "./${d:?}" && echo "$s $d"
-done
-exit 0"#;

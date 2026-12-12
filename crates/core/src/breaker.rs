@@ -1,6 +1,5 @@
 use crate::config::Config;
 use crate::events::{append, emit, last_spawn, working, Event};
-use crate::hosts::On;
 use crate::runner::Runner;
 use crate::session::Exit;
 use crate::Ctx;
@@ -186,8 +185,7 @@ pub fn probe(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
     };
     for e in ev.iter().filter(open) {
         let h = e.str("host").unwrap_or_default();
-        let on = On::new(r, cfg.hosts.get(h).and_then(|c| c.machine.as_deref()));
-        let ok = crate::runner::Runner::shed(&on).is_some_and(|b| crate::term::Shed(b).canary(&on));
+        let ok = crate::runner::Runner::shed(r).is_some_and(|b| crate::term::Shed(b).canary(r));
         if !ok {
             writeln!(out, "runtime down on {h}: canary failed")?;
             continue;

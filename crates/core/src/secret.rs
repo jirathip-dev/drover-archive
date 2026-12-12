@@ -82,7 +82,7 @@ pub fn settle(
         if v.is_empty() || v.len() > 8192 {
             return refused("BAD_VALUE", "a secret is 1 to 8,192 bytes");
         }
-        crate::hosts::On::new(r, None).write_private(&path(ctx, name), v)?;
+        crate::hosts::write_private(&path(ctx, name), v)?;
         "secret-set"
     } else {
         "secret-dismissed"
@@ -134,14 +134,13 @@ pub fn rm(ctx: &Ctx, cfg: &Config, fleet: &str, name: &str) -> Result<()> {
 /// The secrets file `deliver` wrote; removed on drop (the lane's shell has read it by then), else `secrets-left`.
 pub struct Delivered<'a> {
     pub(crate) ctx: &'a Ctx,
-    pub(crate) on: &'a crate::hosts::On<'a>,
     pub(crate) lane: String,
     pub(crate) file: Option<PathBuf>,
 }
 
 impl Drop for Delivered<'_> {
     fn drop(&mut self) {
-        let Some(f) = self.file.as_ref().filter(|f| self.on.remove(f).is_err()) else {
+        let Some(f) = self.file.as_ref().filter(|f| crate::hosts::remove(f).is_err()) else {
             return;
         };
         let mut lane = self.lane.split(':');
@@ -149,26 +148,26 @@ impl Drop for Delivered<'_> {
             lane.next().unwrap_or_default(),
             lane.next().and_then(|n| n.parse().ok()),
         );
-        let d = json!({"path": f, "machine": self.on.machine});
+        let d = json!({"path": f});
         let e = Event::new(self.ctx.now, fleet, issue, "secrets-left", d).passive();
         crate::events::append(&self.ctx.state, &e).ok();
     }
 }
 
-/// Removes each secrets file a spawn could not (`secrets-left`, the latest per host and path); `secrets-removed` once gone.
-pub fn secrets_left(ctx: &Ctx, r: &dyn Runner, events: &[Event]) -> Result<()> {
+/// Removes each secrets file a spawn on this host could not (`secrets-left`, the latest per path); `secrets-removed` once gone.
+pub fn secrets_left(ctx: &Ctx, events: &[Event]) -> Result<()> {
     let mut seen = std::collections::BTreeSet::new();
     let tries = crate::events::of_kind(events, &["secrets-left", "secrets-removed"]);
     let last = tries
         .into_iter()
         .rev()
-        .filter(|e| seen.insert((e.str("machine"), e.str("path"))));
-    for e in last.filter(|e| e.kind == "secrets-left") {
-        let (Some(p), machine) = (e.str("path"), e.str("machine")) else {
+        .filter(|e| seen.insert((e.here(), e.str("path"))));
+    for e in last.filter(|e| e.kind == "secrets-left" && e.here()) {
+        let Some(p) = e.str("path") else {
             continue;
         };
-        if crate::hosts::On::quick(r, machine).remove(Path::new(p)).is_ok() {
-            let d = json!({"path": p, "machine": machine});
+        if crate::hosts::remove(Path::new(p)).is_ok() {
+            let d = json!({"path": p});
             let done = Event::new(ctx.now, &e.fleet, e.issue, "secrets-removed", d).passive();
             crate::events::append(&ctx.state, &done)?;
         }

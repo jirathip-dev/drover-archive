@@ -110,34 +110,24 @@ fn a_review_spawn_in_a_narrow_clone_starts_from_the_pushed_issue_branch() {
 }
 
 #[test]
-fn a_remote_lane_superseded_onto_the_main_host_respawns_from_its_pushed_head_in_a_narrow_clone() {
-    let r = repo(
-        "narrow-move",
-        "\n[hosts.host_a]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n",
-    );
+fn a_lane_superseded_without_its_worktree_respawns_from_its_pushed_head_in_a_narrow_clone() {
+    let r = repo("narrow-move", "\n[hosts.host_a]\n");
     let st = r.c.state.parent().unwrap();
     std::fs::create_dir_all(st).unwrap();
     let cache = json!({
-        "host_a": {"tags": ["os:macos"], "home": "/Users/me", "probed": NOW, "seen": NOW, "up": true},
-        "bazzite": {"tags": ["os:linux"], "home": "/home/me", "probed": NOW, "seen": NOW, "up": true},
+        "host_a": {"tags": ["os:macos"], "probed": NOW, "seen": NOW, "up": true},
     });
     std::fs::write(st.join("hosts.json"), cache.to_string()).unwrap();
     assert_eq!(run(&r.c, &Fake::default(), &["profiles", "sync"]).0, 0);
     let sh = FakeShed::new();
     sh.attach(&r.c);
     let d = json!({"role": "impl", "agent": "sendmeter-impl-12", "harness": "claude", "pane": "sendmeter-impl-12",
-                   "workspace": "", "worktree": "/home/me/.herdr/worktrees/sendmeter/issue-12", "branch": "issue-12",
-                   "host": "bazzite", "machine": "bazzite"});
+                   "workspace": "", "worktree": "/gone/worktrees/sendmeter/issue-12", "branch": "issue-12"});
     append(&r.c.state, &Event::new(NOW - 900, "sendmeter", Some(12), "spawn", d)).unwrap();
     let pushed = format!("{}\n", r.head);
     let f = fake().reply("gh api repos/jirathip-dev/sendmeter/branches/issue-12", &pushed);
-    let bazzite = FakeShed::new();
-    let o = OverSsh {
-        f: &f,
-        hosts: vec![("bazzite", &bazzite)],
-    };
     let args = ["spawn", "sendmeter", "12", "impl", "--supersede"];
-    let (code, out) = run(&r.c, &Git(&o, &f, dirs(&r)), &args);
+    let (code, out) = run(&r.c, &Git(&f, &f, dirs(&r)), &args);
     assert_eq!(code, 0, "{out} {:#?}", f.calls.borrow());
     let wt = r.c.worktrees.join("sendmeter/issue-12");
     assert_eq!(git(&wt, &["rev-parse", "HEAD"]), r.head, "{:#?}", f.calls.borrow());

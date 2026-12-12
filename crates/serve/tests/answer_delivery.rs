@@ -89,26 +89,6 @@ fn an_ask_without_an_agent_is_answered_into_the_issues_current_lane() {
 }
 
 #[test]
-fn a_remote_lane_is_answered_on_its_machines_shed() {
-    let c = ctx(&tmpdir("deliver-remote"), CONFIG);
-    let (here, air) = (FakeShed::new(), FakeShed::new());
-    here.attach(&c);
-    air.lane(LANE, "idle", "/x");
-    spawn(&c, &json!({"host": "air", "machine": "air"}));
-    lane_ask(&c);
-    let f = Fake::default();
-    let r = OverSsh {
-        f: &f,
-        hosts: vec![("air", &air)],
-    };
-    assert_eq!(run(&c, &r, &["answer", "sendmeter", "q1", "1"]).0, 0);
-    assert!(typed(&air, LANE, "DECISION q1: yes"), "{:?}", air.methods());
-    assert!(!here.called("send", LANE), "nothing typed on this host's shed");
-    assert!(f.called("ssh "), "{:?}", f.calls.borrow());
-    assert_eq!(kinds(&c, "answer-delivered").len(), 1);
-}
-
-#[test]
 fn drive_retries_an_undelivered_answer_until_it_lands_or_the_lane_is_gone() {
     let c = ctx(&tmpdir("deliver-retry"), CONFIG);
     let sh = FakeShed::new();
