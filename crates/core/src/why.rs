@@ -1,5 +1,5 @@
 use crate::config::{Config, Fleet};
-use crate::events::{fold, Event, Json};
+use crate::events::{Event, Json};
 use crate::gate::refused;
 use crate::runner::{ok, Runner};
 use crate::{gh, Ctx};
@@ -79,7 +79,15 @@ pub fn show(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, at: &s
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let events = crate::events::history(&ctx.state)?;
+    let kinds = [
+        "compacted",
+        "compact-undone",
+        "merged",
+        "needs-decision",
+        "decision",
+        "thread-new",
+    ];
+    let events = crate::events::history_of(&ctx.state, &kinds)?;
     let b = blamed(ctx, r, &dir.to_string_lossy(), (&name, line), &events)?;
     let git = |a: &[&str]| ok(r, "git", &[&["-C", &b.dir][..], a].concat());
     let sha = b.blame.split_whitespace().next().unwrap_or_default().to_string();
@@ -118,7 +126,7 @@ pub fn show(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, at: &s
         .filter(|e| e.kind == "needs-decision" && e.fleet == *fleet))
     .filter_map(ask)
     .collect();
-    let st = issue.and_then(|n| fold(&events).remove(&(fleet.clone(), n)));
+    let st = issue.and_then(|n| crate::events::states(&ctx.state).ok()?.remove(&(fleet.clone(), n)));
     let issue = issue.map(|n| {
         let title = gh::spec(ctx, r, f, fleet, n, false).ok().map(|v| v.at("title").clone());
         let m = |k: &str| merged.map_or(Value::Null, |e| e.val(k).clone());

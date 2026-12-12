@@ -584,7 +584,7 @@ fn projected(evs: &[Event]) -> Result<Connection> {
 }
 
 fn rebuild_in(c: &Connection, state: &Path) -> Result<()> {
-    let mut all = [archived(state)?, rows(c, "seq > ?1", 0)?].concat();
+    let mut all = [archived(state, None)?, rows(c, "seq > ?1", 0)?].concat();
     all.sort_by_key(|e| e.seq);
     all.dedup_by_key(|e| e.seq);
     c.execute_batch("DELETE FROM states; DELETE FROM lanes; DELETE FROM asks;")?;
@@ -876,15 +876,28 @@ fn zstd_append(file: &Path, text: &str) -> Result<()> {
     Ok(std::fs::remove_file(part)?)
 }
 
-/// Every event `compact` moved to `archive/`, by seq.
-pub fn archived(state: &Path) -> Result<Vec<Event>> {
+/// The events `compact` moved to `archive/` (of `kinds` only, else all), by seq.
+pub fn archived(state: &Path, kinds: Option<&[&str]>) -> Result<Vec<Event>> {
     let dir = std::fs::read_dir(state.with_file_name("archive"));
     let mut files: Vec<PathBuf> = dir.into_iter().flatten().filter_map(|e| Some(e.ok()?.path())).collect();
     files.retain(|p| p.extension().is_some_and(|x| x == "zst"));
     files.sort();
     let mut all = vec![];
     for f in files {
-        let text = crate::runner::ok(&crate::runner::Real, "zstd", &["-dcq", &f.to_string_lossy()])?;
+        let mut text = crate::runner::ok(&crate::runner::Real, "zstd", &["-dcq", &f.to_string_lossy()])?;
+        if let Some(k) = kinds {
+            let tags: Vec<String> = k.iter().map(|k| format!("\"type\":\"{k}\"")).collect();
+            text = (text.lines())
+                .map(|l| {
+                    if tags.iter().any(|t| l.contains(t.as_str())) {
+                        l
+                    } else {
+                        ""
+                    }
+                })
+                .flat_map(|l| [l, "\n"])
+                .collect();
+        }
         all.extend(events::parse(&text, &f));
     }
     all.sort_by_key(|e| e.seq);

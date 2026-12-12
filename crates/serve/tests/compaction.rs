@@ -1,6 +1,6 @@
 use crate::common;
 use common::{ctx, run, tmpdir, Fake};
-use drover::events::{append, closed_row, fold, history, read, states, Event, States};
+use drover::events::{append, closed_row, fold, history, history_of, read, states, Event, States};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -214,6 +214,15 @@ fn compaction_archives_old_done_issues_and_deletes_old_heartbeats() {
         rows(&kept),
         "history: the archive and the hot events, once each"
     );
+    let picked: Vec<Event> = (kept.iter())
+        .filter(|e| ["kick", "merged"].contains(&e.kind.as_str()))
+        .cloned()
+        .collect();
+    assert_eq!(
+        rows(&history_of(&p, &["kick", "merged"]).unwrap()),
+        rows(&picked),
+        "history of two kinds: the archived kick and the hot merges, each with its seq"
+    );
     assert!(d.join("state/archive/events-1970-04.jsonl.zst").is_file());
     same(&states(&p).unwrap(), &st);
     let (_, asks) = run(&c, &Fake::default(), &["asks", "--all", "--json"]);
@@ -269,7 +278,7 @@ fn a_merged_issue_is_archived_a_day_on_and_the_heartbeats_go_after_pulse_days() 
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        kinds(&drover::db::archived(&p).unwrap()),
+        kinds(&drover::db::archived(&p, None).unwrap()),
         [format!("stallSome(1)@{}", at(975))],
         "the issue merged 1.5 days ago is archived, but its spawn and ending"
     );

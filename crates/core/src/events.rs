@@ -205,7 +205,22 @@ pub(crate) fn archives(path: &Path) -> Result<Vec<Event>> {
 
 /// Every event, the archived ones too (and the archive files'), by seq.
 pub fn history(path: &Path) -> Result<Vec<Event>> {
-    let mut all = [crate::db::archived(path)?, crate::db::events(path, "seq > ?1", 0)?].concat();
+    let mut all = [
+        crate::db::archived(path, None)?,
+        crate::db::events(path, "seq > ?1", 0)?,
+    ]
+    .concat();
+    all.sort_by_key(|e| e.seq);
+    all.dedup_by_key(|e| e.seq);
+    Ok(all)
+}
+
+/// `history`'s events of `kinds` only: the table read by its type index, the archive files filtered.
+pub fn history_of(path: &Path, kinds: &[&str]) -> Result<Vec<Event>> {
+    let mut all = crate::db::archived(path, Some(kinds))?;
+    all.retain(|e| kinds.contains(&e.kind.as_str()));
+    let filter = format!("seq > ?1 AND type IN ({})", crate::view::sql_list(kinds));
+    all.extend(crate::db::events(path, &filter, 0)?);
     all.sort_by_key(|e| e.seq);
     all.dedup_by_key(|e| e.seq);
     Ok(all)

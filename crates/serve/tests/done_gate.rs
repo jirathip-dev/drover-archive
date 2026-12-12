@@ -134,6 +134,8 @@ fn kinds(c: &drover::Ctx, kind: &str) -> Vec<Event> {
         .collect()
 }
 
+const WHY_NOISE: u64 = 2_000;
+
 #[test]
 fn why_reads_a_merged_line_back_with_its_issue_and_asks_and_no_note() {
     let repo = repo("why-cmd");
@@ -157,8 +159,17 @@ fn why_reads_a_merged_line_back_with_its_issue_and_asks_and_no_note() {
         &["clone", "-q", repo.origin.to_str().unwrap(), look.to_str().unwrap()],
     );
     let at = format!("{}:2", look.join("a.rs").display());
+    for ts in 0..WHY_NOISE {
+        append(&c.state, &Event::new(60 + ts, "sendmeter", Some(12), "kick", json!({}))).unwrap();
+    }
     let r = fake(&head);
+    let r0 = drover::db::ROWS.load(std::sync::atomic::Ordering::Relaxed);
     let (code, out) = run(&c, &Git::new(&r), &["why", &at]);
+    let read = u64::try_from(drover::db::ROWS.load(std::sync::atomic::Ordering::Relaxed) - r0).unwrap();
+    assert!(
+        read < WHY_NOISE,
+        "why reads the kinds it shows, not the {WHY_NOISE}-event log: {read} rows read"
+    );
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("TWO") && out.contains("meter: count sends"), "{out}");
     assert!(
