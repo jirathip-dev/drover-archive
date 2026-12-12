@@ -29,7 +29,7 @@ and restores the terminal. The lane hook refuses it (`OWNER_ONLY`).
 
 - **Role `orchestrator`, any harness:** `[fleet.<n>.role.orchestrator]` takes the usual role keys (`harness`, `model`,
   `effort`, `mcp`). An `all` thread uses the first fleet that defines one. Without
-  one (#401), a fleet's orchestrator is its `impl` role on profile `lane-orchestrator` (which `profiles sync` writes), without its `account` or `mcp` and, when impl runs an ACP agent no lane harness runs, on the default harness (#2768); only a fleet with neither refuses `NO_ORCHESTRATOR`.
+  one (#401), a fleet's orchestrator is its `impl` role on profile `lane-orchestrator` (which `profiles sync` writes), keeping its `agent`, `model`, `effort` and `account` without its `mcp` (#2768, #2909); only a fleet with neither refuses `NO_ORCHESTRATOR`.
   `drover spawn … orchestrator` refuses `BAD_VALUE`.
 - **[config] → Orchestrator** shows the role in effect (`default: impl` or `set`) with tappable harness, model (the
   models the fleet's roles use) and effort choices. A tap from a paired device writes `[fleet.<n>.role.orchestrator]` in

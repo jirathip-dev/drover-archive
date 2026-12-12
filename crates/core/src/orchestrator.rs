@@ -239,9 +239,10 @@ fn make(ctx: &Ctx, cfg: &Config, repo: &str, title: &str, p: Picks) -> Result<St
             format!("harness {h:?}: one of {:?}", providers::lane_names()),
         );
     }
-    let h = harness
-        .map(String::from)
-        .or_else(|| defaults(cfg, repo).ok().map(|r| r.1.harness));
+    let h = new_role(cfg, repo, p)
+        .ok()
+        .map(|r| r.1.harness)
+        .or_else(|| harness.map(String::from));
     let events = working(&ctx.state)?;
     let id = format!("t{}", events.iter().filter(|e| e.kind == "thread-new").count() + 1);
     let mut d = json!({"thread": id, "title": title, "harness": h});
@@ -870,18 +871,16 @@ pub fn role<'a>(cfg: &'a Config, repo: &str) -> Result<(&'a str, &'a Role)> {
     }
 }
 
-/// A fleet's default orchestrator: its impl role on `lane-orchestrator`, never its MCP, account or an ACP agent no lane harness runs.
+/// A fleet's default orchestrator: its impl role on `lane-orchestrator`, without its MCP.
 pub fn of_impl(r: &Role) -> Role {
     let mut o = Role {
         profile: Some("lane-orchestrator".into()),
-        account: None,
         mcp: Some(vec![]),
         default: true,
         ..r.clone()
     };
     if r.agent.as_deref().is_some_and(|a| providers::of_agent(a).is_none()) {
-        let first = providers::lane_names().first().copied().unwrap_or_default();
-        (o.harness, o.agent, o.model, o.effort) = (first.into(), None, None, None);
+        o.harness.clear();
     }
     o
 }
@@ -966,8 +965,8 @@ fn on_agent(cfg: &Config, fleet: &str, mut r: Role, a: Option<&str>) -> Role {
         r.agent = Some(a.into());
         r.model = None;
     }
-    if let Some(h) = crate::models::agent(cfg, fleet, &r).and_then(|a| providers::of_agent(&a)) {
-        r.harness = h.into();
+    if let Some(a) = crate::models::agent(cfg, fleet, &r) {
+        r.harness = providers::of_agent(&a).unwrap_or_default().into();
     }
     r
 }
@@ -1241,7 +1240,7 @@ fn start(
     .map(|(k, v)| (k, v.to_string()));
     let b = term::Shed(crate::shed::Shed {
         wire,
-        acp: Some(aid),
+        acp: Some(aid.clone()),
         ..shed
     });
     let at_ms = crate::clock::now_ms();
@@ -1251,6 +1250,7 @@ fn start(
     let text = format!("{}\n\n{kick}\n\n{}", text.trim_end(), line.text);
     let kicked = b.kick_acp(r, &agent, (&text, &files), at_ms)?;
     let mut d = json!({"thread": id, "agent": agent, "pane": agent, "runtime": "shed-acp", "harness": p.harness,
+        "acp": aid, "vendor": vendor,
         "model": p.model, "effort": p.effort, "resumed": false,
         "confirmed": kicked.prompted(), "phase": kicked.word(), "first_token_ms": kicked.first_token, "account": p.account.as_ref().map(crate::config::Account::word)});
     if let Some(was) = replaced {
@@ -1562,12 +1562,18 @@ pub fn account_moved(
     emit(&ctx.state, cfg, Event::new(ctx.now, fleet, None, "thread-msg", d))
 }
 
+fn provider(s: &Event) -> Option<&str> {
+    ["vendor", "acp", "harness"]
+        .into_iter()
+        .find_map(|k| s.str(k).filter(|v| !v.is_empty()))
+}
+
 fn account(s: &Event) -> Option<(String, crate::config::Account)> {
     let a = match s.str("account")? {
         "auto" => crate::config::Account::Auto,
         n => crate::config::Account::Named(n.into()),
     };
-    Some((s.str("harness")?.into(), a))
+    Some((provider(s)?.into(), a))
 }
 
 fn signed_out(
@@ -1586,7 +1592,7 @@ fn signed_out(
         cfg,
         Event::new(ctx.now, &t.fleet, None, "orchestrator-sleep", d),
     )?;
-    let h = s.str("harness").unwrap_or_default();
+    let h = provider(s).unwrap_or_default();
     let d = match to {
         Ok(to) => {
             let text = format!(

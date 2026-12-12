@@ -488,9 +488,9 @@ fn the_skill_is_this_builds_role_prompt_thread_part_and_usage_doc() {
 }
 
 #[test]
-fn a_fleet_with_no_orchestrator_role_starts_it_on_the_default_harness_without_the_lane_mcp() {
+fn a_fleet_with_no_orchestrator_role_preserves_its_impl_acp_agent_model_and_account_without_the_lane_mcp() {
     let b = FakeShed::new();
-    let d = tmpdir("orchestrator-not-lane-agent");
+    let d = tmpdir("orchestrator-preserves-impl-agent");
     let repo = d.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     let mcp = json!({"mcpServers": {"supabase-dev": {"command": "true"}}});
@@ -498,8 +498,8 @@ fn a_fleet_with_no_orchestrator_role_starts_it_on_the_default_harness_without_th
     let lane = CONFIG
         .replace("/tmp/does-not-matter/sendmeter", &repo.display().to_string())
         .replace(
-            "harness  =  \"claude\"    # toggled in tests",
-            "agent = \"antigravity-acp\"\nmcp = [\"supabase-dev\"]",
+            "harness  =  \"claude\"    # toggled in tests\nprofile = \"fleet-impl\"\nmodel = \"opus\"",
+            "agent = \"antigravity-acp\"\nprofile = \"fleet-impl\"\nmodel = \"gemini-4-neon\"\neffort = \"high\"\naccount = \"work-syn\"\nmcp = [\"supabase-dev\"]",
         );
     let cfg = format!(
         "{lane}\n[fleet.sendmeter.runtime]\nkind = \"shed-acp\"\nsocket = \"{}\"\n",
@@ -507,23 +507,115 @@ fn a_fleet_with_no_orchestrator_role_starts_it_on_the_default_harness_without_th
     );
     let mut c = ctx(&d, &cfg);
     c.exe = crate::common::drover_bin().into();
+    let parsed = drover::config::Config::load(&c.config).unwrap();
+    let (_, role) = drover::orchestrator::role(&parsed, "sendmeter").unwrap();
+    assert_eq!(role.agent.as_deref(), Some("antigravity-acp"));
+    assert_eq!(role.harness, "");
+    assert_eq!(role.model.as_deref(), Some("gemini-4-neon"));
+    assert_eq!(role.effort.as_deref(), Some("high"));
+    assert_eq!(role.account.as_deref(), Some("work-syn"));
+    assert_eq!(role.profile.as_deref(), Some("lane-orchestrator"));
+    assert_eq!(role.mcp.as_deref(), Some(&[][..]));
+    assert!(role.default);
+    b.lock().accounts = vec![json!({"provider": "antigravity-acp", "name": "work-syn", "state": "ready"})];
+    let agents = json!([
+        {"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo"]},
+        {"id": "antigravity-acp", "version": "1.2.0", "cmd": ["env"]}
+    ]);
+    let f = Fake::default().reply("shed agents --json", &agents.to_string());
     let (code, out) = run(&c, &Fake::default(), &["profiles", "sync"]);
     assert_eq!(code, 0, "{out}");
     assert_eq!(
         run(&c, &Fake::default(), &["thread", "new", "sendmeter", "Grill #12"]).1,
         "t1\n"
     );
-    let (code, out) = run(&c, &b.cli(&acp(&["env"])), &["thread", "say", "t1", "hello"]);
+    assert_eq!(kinds(&c, "thread-new")[0].str("harness"), Some(""));
+    let (code, out) = run(&c, &b.cli(&f), &["thread", "say", "t1", "hello"]);
     assert_eq!(code, 0, "{out}");
     let started = b.started();
-    assert_eq!(started["acp"], "claude-acp", "{started}");
-    assert_eq!(started["labels"]["harness"], "claude", "{started}");
+    assert_eq!(started["acp"], "antigravity-acp", "{started}");
+    assert_eq!(started["account"], "work-syn", "{started}");
+    assert_eq!(started["labels"]["harness"], "", "{started}");
     let start = &kinds(&c, "orchestrator-start")[0];
-    assert_eq!(start.str("harness"), Some("claude"));
+    assert_eq!(start.str("harness"), Some(""));
+    assert_eq!(start.str("acp"), Some("antigravity-acp"));
+    assert_eq!(start.str("vendor"), Some("antigravity-acp"));
+    assert_eq!(start.str("model"), Some("gemini-4-neon"));
+    assert_eq!(start.str("account"), Some("work-syn"));
     let dir = std::path::PathBuf::from(started["cwd"].as_str().unwrap());
     assert!(
         !dir.join(".mcp.lane.json").exists(),
         "the orchestrator got the lane's MCP"
+    );
+}
+
+#[test]
+fn an_antigravity_orchestrator_checks_its_vendor_account_and_ignores_signed_out_claude() {
+    let b = FakeShed::new();
+    let d = tmpdir("orchestrator-vendor-account");
+    let role = "[fleet.sendmeter.role.orchestrator]\nharness = \"claude\"\n\n[fleet.sendmeter.role.design]\nagent = \"antigravity-acp\"\naccount = \"work\"\n";
+    let cfg = format!(
+        "{CONFIG}\n{role}\n[fleet.sendmeter.runtime]\nkind = \"shed-acp\"\nsocket = \"{}\"\n",
+        b.sock.display()
+    );
+    let mut c = ctx(&d, &cfg);
+    c.exe = crate::common::drover_bin().into();
+    assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
+    b.lock().accounts = vec![
+        json!({"provider": "claude", "name": "work", "state": "signed-out"}),
+        json!({"provider": "antigravity-acp", "name": "work", "state": "ready"}),
+        json!({"provider": "antigravity-acp", "name": "work-2", "state": "ready"}),
+    ];
+    let agents = json!([
+        {"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo"]},
+        {"id": "antigravity-acp", "version": "1.2.0", "cmd": ["env"]}
+    ]);
+    let f = Fake::default().reply("shed agents --json", &agents.to_string());
+    let cli = b.cli(&f);
+    let (code, out) = run(
+        &c,
+        &cli,
+        &[
+            "thread",
+            "new",
+            "sendmeter",
+            "Antigravity",
+            "--agent",
+            "antigravity-acp",
+        ],
+    );
+    assert_eq!((code, out.as_str()), (0, "t1\n"));
+    let (code, out) = run(&c, &cli, &["thread", "say", "t1", "hello"]);
+    assert_eq!(code, 0, "{out}");
+    b.set("orchestrator-t1", |t| t["account"] = json!("work"));
+    let start = &kinds(&c, "orchestrator-start")[0];
+    assert_eq!(start.str("harness"), Some(""));
+    assert_eq!(start.str("acp"), Some("antigravity-acp"));
+    assert_eq!(start.str("vendor"), Some("antigravity-acp"));
+    assert_eq!(start.str("account"), Some("work"));
+    let (code, out) = run(&at(&c, NOW + 60), &cli, &["check"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        !b.called("kill", "orchestrator-t1"),
+        "signed-out claude/work killed healthy antigravity-acp/work: {:?}",
+        b.methods()
+    );
+    assert!(kinds(&c, "orchestrator-sleep").is_empty());
+    assert!(system_rows(&c).is_empty(), "{:?}", system_rows(&c));
+    b.lock().accounts = vec![
+        json!({"provider": "claude", "name": "work", "state": "signed-out"}),
+        json!({"provider": "antigravity-acp", "name": "work", "state": "signed-out"}),
+        json!({"provider": "antigravity-acp", "name": "work-2", "state": "ready"}),
+    ];
+    let (code, out) = run(&at(&c, NOW + 120), &cli, &["check"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(b.called("kill", "orchestrator-t1"), "{:?}", b.methods());
+    assert_eq!(kinds(&c, "orchestrator-sleep")[0].str("why"), Some("signed out"));
+    let rows = system_rows(&c);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        rows[0],
+        "antigravity-acp account work is signed out; the next message resumes the orchestrator on work-2"
     );
 }
 
