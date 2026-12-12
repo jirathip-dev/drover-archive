@@ -39,7 +39,9 @@ pub(super) fn quiet(ctx: &Ctx, ev: &[Event], (fleet, n): (&str, u64), step: &str
         return None;
     }
     let refused = (mine.iter().rev()).find(|e| e.kind == "driven" && e.str("step") == Some(step))?;
-    let code = crate::flow::table::code(refused.str("code")?)?.code.as_str();
+    let raw = refused.str("code")?;
+    let soft = || crate::flow::table::list("soft").into_iter().find(|c| *c == raw);
+    let code = crate::flow::table::code(raw).map(|c| c.code.as_str()).or_else(soft)?;
     let why = refused.str("result").unwrap_or_default();
     (!crate::starts::room(code)).then(|| (code, why.split_once(": ").map_or(why, |p| p.1).to_string()))
 }

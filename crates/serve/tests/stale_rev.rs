@@ -25,6 +25,10 @@ fn at(c: &drover::Ctx, now: u64) -> drover::Ctx {
 }
 
 fn stuck(name: &str, pin: Option<&str>) -> (drover::Ctx, FakeShed) {
+    pushed_past(name, pin, true)
+}
+
+fn pushed_past(name: &str, pin: Option<&str>, respawned: bool) -> (drover::Ctx, FakeShed) {
     let c = ctx(&tmpdir(name), CONFIG);
     let sh = FakeShed::attached(&c);
     let impl_ = json!({"role": "impl", "agent": "sendmeter-impl-12", "branch": "issue-12"});
@@ -47,6 +51,10 @@ fn stuck(name: &str, pin: Option<&str>) -> (drover::Ctx, FakeShed) {
         d["sha"] = json!(pin);
     }
     ev(&c, 60, "spawn", d);
+    if !respawned {
+        ev(&c, 80, "pushed", json!({"sha": HEAD}));
+        return (c, sh);
+    }
     ev(&c, 70, "spawn", impl_);
     ev(&c, 80, "pushed", json!({"sha": HEAD}));
     ev(
@@ -171,4 +179,57 @@ fn a_reviewer_pinned_to_a_head_the_pr_moved_past_is_superseded_at_the_current_he
     let s = rev(&c);
     assert_eq!(s.len(), 1, "{out}");
     assert_eq!(s[0].str("reason"), Some("stale head bbbbbbb: quiet 31m"), "{s:?}");
+}
+
+#[test]
+fn a_pinned_reviewer_whose_supersede_kick_met_lane_progressing_is_not_kicked_every_pass() {
+    let old = "b".repeat(40);
+    let (c, sh) = pushed_past("stale-rev-kick-loop", Some(&old), false);
+    let cfg = std::fs::read_to_string(&c.config).unwrap();
+    std::fs::write(
+        &c.config,
+        cfg.replace("max_parallel_spawns = 0", "max_parallel_spawns = 2"),
+    )
+    .unwrap();
+    let wt = c.worktrees.join("sendmeter/rev-12-r2");
+    let r = || {
+        let mut r = Fake::default().reply(&format!("git -C {} rev-parse HEAD", wt.display()), HEAD);
+        r.replies.extend(fake(&sh).replies);
+        r
+    };
+    let kick = "sh -c nohup '/opt/drover/bin/drover' kick sendmeter 12 --why drive --now";
+    let t0 = 1_000_000;
+    assert_eq!(run(&at(&c, t0), &r(), &["pr", "sendmeter", "12"]).0, 0);
+    let p = r();
+    let out = drive(&at(&c, t0), &p);
+    assert_eq!(p.count(kick), 1, "a pass kicks the supersede: {out}");
+    for _ in 0..2 {
+        let (code, out) = run(
+            &at(&c, t0),
+            &r(),
+            &["kick", "sendmeter", "12", "--why", "drive", "--now"],
+        );
+        assert_eq!(code, 0, "{out}");
+    }
+    let last = kinds(&c, "kick").pop().unwrap();
+    assert_eq!(
+        last.str("result"),
+        Some("sendmeter: nothing due"),
+        "the repeat went unlogged"
+    );
+    let replaced = kinds(&c, "rev-stale-replaced").len();
+    for i in 1..4 {
+        let p = r();
+        let out = drive(&at(&c, t0 + i), &p);
+        assert_eq!(p.count(kick), 0, "a pass kicked a supersede its kick refused: {out}");
+    }
+    assert_eq!(
+        kinds(&c, "rev-stale-replaced").len(),
+        replaced,
+        "no replaced line per pass"
+    );
+    assert_eq!(starts(&sh), 0);
+    let p = r();
+    drive(&at(&c, t0 + 31 * 60), &p);
+    assert_eq!(p.count(kick), 1, "past stall_minutes the supersede is kicked again");
 }
