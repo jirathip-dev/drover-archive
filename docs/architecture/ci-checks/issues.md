@@ -1,5 +1,7 @@
 # ci-checks: the eight issues, as they are to be filed (#2444)
 
+#2485 adds four more, for the gate tiers: `tiers.md`, "Implementation issues, in order".
+
 The orchestrator files them on approval, in this order, each naming this folder as its ADR. Shared lines for every
 body:
 

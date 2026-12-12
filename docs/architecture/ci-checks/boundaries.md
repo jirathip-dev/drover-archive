@@ -1,5 +1,7 @@
 # ci-checks: boundaries and the statecharts (#2444)
 
+#2485's modules (`pipelines/tier.rs`, `sweep.rs`) and the sweep's statechart are in `tiers.md`.
+
 ## Who may call whom
 
 ```text

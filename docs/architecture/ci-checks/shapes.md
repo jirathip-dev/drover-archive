@@ -40,7 +40,7 @@ pub struct Key<'a> {
 pub struct Part {
     pub name: String,
     pub run: String,
-    pub tier: Tier,                        // Fast | Full
+    pub tier: Tier,                        // Fast | Full; #2485: Fast | Pr | Daily, `tiers.md`
     pub on: Option<Platform>,              // None: the Mini
     pub budget: u64,                       // seconds on the run clock; never 0
     pub reuse: bool,

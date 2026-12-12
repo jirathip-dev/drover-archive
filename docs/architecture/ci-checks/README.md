@@ -1,6 +1,15 @@
-# ci-checks: one check model from `turn done` to the installed release (#2444)
+# ci-checks: one check model from `turn done` to the installed release (#2444), and its gate tiers (#2485)
 
 ## Summary
+
+Decision: `.drover/tiers.toml`, read at the PR's base, gives each gate a tier. Correctness stays on every PR; 10 quality gates move to a daily sweep of the integration head that files one `cleanup:` issue on top of the queue. A cleanup still open after 3 red sweeps holds new starts.
+Slices: 1 the sweep and its `cleanup` job; 2 the ratchet; 3 the PR check drops the daily gates, one part per gate; 4 nightly gates and coverage join the sweep. #2490 (tests on PRs) goes first.
+Decided (owner, q5627): at 3 red sweeps, hold new starts. Built: #2656, #2648, #2649, #2671.
+
+## The base design (#2444)
+
+Approved with #2444. The summary above is the #2485 addition, `tiers.md`: approved by the owner (q5627) and built
+as slices 1 #2656, 2 #2648, 3 #2649 and 4 #2671.
 
 Decision: one result per tree and part (a gate or a step), kept only when it passed. `turn done`, CI, review, merge and release ask one place: what passed on that tree is reused, the rest runs once through runners (the Air, the VM pool), with the Mini as fallback. Red needs proof that the command ran in that tree; anything else is retried, then one alert per place, never a fix round. A newer head replaces its branch's older runs.
 Slices: 1 an infrastructure error is never red; 2 parts through runners (#2443); 3 the newest head wins; 4 result rows; 5 `turn done` asks and the review waits for the fast parts; 6 merge reads the rows; 7 numbers, then cut the slowest (#2249, #2337); 8 a reviewer's own runs.
@@ -15,6 +24,7 @@ Decided (owner, 2026-12-06): staging release builds of drover stop; only main bu
 | `shapes.md` | the result row and its key, `Part`, `Plan`, `Want`, `Outcome` and its proof, the run's states, config keys, limits, events |
 | `boundaries.md` | which module may call which; two statecharts: a change from `turn done` to installed, and one run |
 | `issues.md` | the eight implementation issues, in order, as they are to be filed |
+| `tiers.md` | #2485: the tier of every gate, where the tier lives, the daily sweep and its cleanup issue, the ratchet, the numbers, four more issues |
 
 ## The design on one screen
 

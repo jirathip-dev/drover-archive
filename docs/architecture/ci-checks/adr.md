@@ -1,6 +1,14 @@
-# ci-checks: ADR (#2444)
+# ci-checks: ADR (#2444, amended by #2485)
 
 ## Summary
+
+Decision: `.drover/tiers.toml`, read at the PR's base, gives each gate a tier. Correctness stays on every PR; 10 quality gates move to a daily sweep of the integration head that files one `cleanup:` issue on top of the queue. A cleanup still open after 3 red sweeps holds new starts.
+Slices: 1 the sweep and its `cleanup` job; 2 the ratchet; 3 the PR check drops the daily gates, one part per gate; 4 nightly gates and coverage join the sweep. #2490 (tests on PRs) goes first.
+Decided (owner, q5627): at 3 red sweeps, hold new starts. Built: #2656, #2648, #2649, #2671.
+
+## The base decision (#2444)
+
+The summary above is the #2485 amendment (`## Amendment: gate tiers` below, in full in `tiers.md`).
 
 Decision: one result per tree and part (a gate or a step), kept only when it passed. `turn done`, CI, review, merge and release ask one place: what passed on that tree is reused, the rest runs once through runners (the Air, the VM pool), with the Mini as fallback. Red needs proof that the command ran in that tree; anything else is retried, then one alert per place, never a fix round. A newer head replaces its branch's older runs.
 Slices: 1 an infrastructure error is never red; 2 parts through runners (#2443); 3 the newest head wins; 4 result rows; 5 `turn done` asks and the review waits for the fast parts; 6 merge reads the rows; 7 numbers, then cut the slowest (#2249, #2337); 8 a reviewer's own runs.
@@ -221,6 +229,46 @@ Pipelines after slice 2. #2363's nightly channel is where a staging build return
 
 Owner, 2026-12-06: yes. `branch = ["main"]` in `release.toml`, in slice 3's PR. `README.md` has the reasons.
 
+## Amendment: gate tiers (#2485)
+
+Owner, 2026-12-06: correctness gates stay on every PR, quality gates move to one sweep a day. `tiers.md` has the
+tier of every gate, the shapes, the statechart, the numbers and the four issues. In short:
+
+**The question.** Decision 2 gave a part two tiers, fast and full, and both run on every PR. Which parts may leave
+the PR, who says so, and what keeps what they guard from rotting?
+
+**Options.**
+
+1. *Drop the quality gates.* Rejected: the baselines and ceilings would only ever be raised.
+2. *The tier in gatekeeper's gate metadata.* Rejected: its `when = "nightly"` means a soak gate on GitHub's schedule,
+   a pack gate has no file to set it in, and a repo with no gatekeeper has no answer.
+3. *The tier in fleet.toml.* Rejected: gate names belong to the tree, and a lane cannot edit it.
+4. *A file in the repo, read at the PR's base, and a sweep through the same door.* Chosen.
+
+**Decision.**
+
+- A part's tier is `fast`, `pr` (was `full`) or `daily`. `.drover/tiers.toml` names the `fast` and the `daily`
+  gates; any other gate is `pr`. No file: today's behaviour.
+- A PR's check reads the file at its base and has no daily part. A hard rule (a `.drover/rules.md` enforcer,
+  `core/arch`, `core/hygiene`, `core/rules`, `core/ratchet`, `core/pr-body`) is refused under `daily`.
+- The `cleanup` job asks `pipelines::want` for the plan `daily` at the integration head when the head moved and a
+  day passed. Every part runs. A red part, proven by its `Ran`, files one `cleanup: <fleet> <date>` issue on top of
+  the queue with each finding and the PRs merged since the last clean sweep. Infra files nothing.
+- The cleanup issue's own PR keeps the daily gates in its check. A clean sweep closes the open issue.
+- The ratchet: `core/ratchet` on every PR, the cleanup on top of the queue, and a cleanup issue open through
+  `sweep_red_max` (3) red sweeps holds the fleet's new starts (`SWEEP_RED`).
+- Merge needs what it needs today. Review: a quality finding is a follow-up line, never blocking.
+- The follow-up digest and `hotspots` stay apart; the `nightly` job's gates join the sweep's run in slice 4.
+
+**Consequences.**
+
+- A quality finding lives on the integration branch for up to a day, and most days have a cleanup PR.
+- A PR check goes from 58 parts to 42 and from a median 496 s in parts to 238 s; 32 of the last 83 red runs were
+  red on quality gates only. Most of the seconds come from one part per gate, not from the split (`tiers.md`,
+  Measured).
+- "Correctness on every PR" needs #2490 as well: no test runs on a drover PR today.
+- drover's `done_checks` line goes; a repo with no `.drover/tiers.toml` sees no change.
+
 ## `.drover/arch.toml`
 
 No central list is added: the flow rows and code files of slices 1 and 5 go in `crates/core/flow/`, which is
@@ -245,4 +293,24 @@ pattern = "check_results"
 paths = ["crates/*/src/**"]
 except = ["crates/core/src/pipelines/results.rs", "crates/core/src/db.rs"]
 reason = "#2444: only a Ran with exit 0 writes a result row, in pipelines::results"
+```
+
+#2485's slices add these, each in the PR that makes its file. `.drover/tiers.toml` is a list, but a short one
+that changes when a gate changes tier, not once per PR: it gets no folder. The job, the hold's code and its refusal
+doc are each one file in a folder that is collected already (`roles/jobs/`, `crates/core/flow/`,
+`roles/usage/30-refusals/`), and the sweep keeps its state in two events, so no slice adds a line to a hot file's
+list.
+
+```toml
+[[ban]]
+pattern = "tiers.toml"
+paths = ["crates/*/src/**"]
+except = ["crates/core/src/pipelines/tier.rs"]
+reason = "#2485: pipelines::tier is the one reader of a repo's tiers and the one place a hard rule is refused under daily"
+
+[[ban]]
+pattern = "sweep-checked"
+paths = ["crates/*/src/**"]
+except = ["crates/core/src/sweep.rs"]
+reason = "#2485: only sweep.rs records or reads a sweep's verdict; status, spawn admission and the job ask sweep::state"
 ```
