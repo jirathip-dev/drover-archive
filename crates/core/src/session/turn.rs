@@ -138,5 +138,5 @@ fn unguarded(
     let keys = crate::acp::call::Keys::of(sp.data.get("keys"));
     let at = (acp, sp.str("version").unwrap_or_default(), &keys);
     crate::acp::probe::stamp(ctx, cfg, at, Err(&why))?;
-    crate::check::kill(ctx, cfg, r, &mut std::io::sink(), (name, None), true)
+    crate::check::kill(ctx, cfg, r, &mut std::io::sink(), name, true)
 }

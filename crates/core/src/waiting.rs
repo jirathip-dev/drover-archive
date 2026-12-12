@@ -1110,7 +1110,7 @@ pub fn scan_where(
         {
             (w.who, w.what, w.next_cmd, w.promise) = ("none", t, None, None);
         }
-        w.what += &(notes(ctx.now, cfg, mine, (&s, lane_sp), &w) + &crate::drive::red::note(ctx.now, log.all, &w));
+        w.what += &(notes(ctx.now, cfg, mine, &s, &w) + &crate::drive::red::note(ctx.now, log.all, &w));
         let gone = || gh::missing(ctx, live.then_some(r), cfg, (&s.fleet, s.issue), mine, &pr);
         let m = crate::drive::wait::ci_starting(&w.what).then(gone).flatten();
         w.what = m.map_or(w.what, |m| format!("PASS · {m}"));
@@ -1235,16 +1235,14 @@ fn unlabelled(pr: &Value, f: &Fleet, branch: &str, (passed, ready): (bool, bool)
     Some(format!("PASS, PR lacks label `{label}`, so the full CI has not run"))
 }
 
-fn notes(now: u64, cfg: &Config, ev: &[Event], (s, sp): (&IssueState, Option<&Event>), w: &Waiting) -> String {
+fn notes(now: u64, cfg: &Config, ev: &[Event], s: &IssueState, w: &Waiting) -> String {
     let quiet = w.who == "none" && w.next_cmd.is_none();
     let quiet = quiet && (w.what.starts_with("idle without pushing") || w.what.starts_with(IDLE));
-    let ladder = if quiet {
+    if quiet {
         crate::stall::step(cfg.limits.stall_minutes * 60, ev, s, &w.lane, now)
     } else {
         String::new()
-    };
-    let stale = sp.is_some_and(|e| crate::hook::rules_stale(cfg, &s.fleet, e));
-    format!("{ladder}{}", if stale { " · rules stale" } else { "" })
+    }
 }
 
 /// The issues `check` guards: impl, fix, review or ready, and each fleet's next startable queued one.

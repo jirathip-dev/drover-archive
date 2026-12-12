@@ -101,10 +101,6 @@ mod spawn_force;
 mod spawn_guard;
 #[path = "ssh_deadline.rs"]
 mod ssh_deadline;
-#[path = "ssh_sessions.rs"]
-mod ssh_sessions;
-#[path = "stall_move.rs"]
-mod stall_move;
 #[path = "stalled_host.rs"]
 mod stalled_host;
 #[path = "stalled_lanes.rs"]

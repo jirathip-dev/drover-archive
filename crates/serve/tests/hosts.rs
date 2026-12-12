@@ -1,14 +1,10 @@
 use crate::common;
 #[path = "hosts/doctor.rs"]
 mod doctor;
-#[path = "hosts/local_forge.rs"]
-mod local_forge;
 #[path = "hosts/report.rs"]
 mod report;
 #[path = "hosts/upstream.rs"]
 mod upstream;
-#[path = "hosts/warm.rs"]
-mod warm;
 #[path = "hosts/wip.rs"]
 mod wip;
 use common::*;
@@ -23,7 +19,6 @@ const SSH: &str = "ssh -oBatchMode=yes -oConnectTimeout=10 -oControlMaster=auto 
 const GIT: &str = "'git' '--no-replace-objects'";
 const WT: &str = "/home/me/.local/share/drover/work/sendmeter/issue-12";
 const ADDR: &str = "127.0.0.1:7777";
-const TOKEN: &str = concat!("sk", "-ant-oat01-AAAA-secret");
 
 fn config(extra: &str) -> String {
     let base = CONFIG.replace("harness  =  \"claude\"", "harness = \"claude\"");
@@ -65,10 +60,6 @@ fn two<'a>(f: &'a Fake, bazzite: &'a FakeShed) -> OverSsh<'a> {
     }
 }
 
-fn acp<'a>(f: &'a Fake, bazzite: &'a FakeShed) -> remote::Acp<'a, OverSsh<'a>> {
-    remote::Acp::over(two(f, bazzite))
-}
-
 fn shed_call_at(r: &Fake, method: &str) -> Option<usize> {
     let calls = r.calls.borrow();
     let at = calls.iter().enumerate().filter(|(_, c)| c.contains("'shed' 'connect'"));
@@ -99,11 +90,8 @@ fn remote_spawn(c: &drover::Ctx, ts: u64) {
     ev(c, ts, 12, "spawn", d);
 }
 
-fn placed(c: &drover::Ctx, r: &Fake, issue: u64, role: &str, force: Option<&str>) -> Result<String, String> {
-    placed_in(c, r, ("sendmeter", issue, role), force)
-}
-
-fn placed_in(c: &drover::Ctx, r: &Fake, lane: (&str, u64, &str), force: Option<&str>) -> Result<String, String> {
+fn placed(c: &drover::Ctx, r: &Fake, issue: u64, role: &str) -> Result<String, String> {
+    let lane = ("sendmeter", issue, role);
     let cfg = Config::load(&c.config).unwrap();
     let events = read(&c.state).unwrap();
     let (main, bazzite) = (FakeShed::new(), FakeShed::new());
@@ -112,7 +100,7 @@ fn placed_in(c: &drover::Ctx, r: &Fake, lane: (&str, u64, &str), force: Option<&
     main.lock().stats["cpus"] = json!(4);
     let tree = TREE.with(|t| t.borrow().clone());
     main.lock().procs.insert("sendmeter-impl-9".into(), tree);
-    match place(c, &cfg, &main.on(&two(r, &bazzite)), &events, lane, (force, &|_| None)) {
+    match place(c, &cfg, &main.on(&two(r, &bazzite)), &events, lane, &|_| None) {
         Ok(p) => {
             let p = p.unwrap();
             p.refusal
@@ -161,67 +149,37 @@ fn tags_are_detected_cached_and_refreshed_hourly() {
 fn needs_pick_the_host_whose_tags_cover_them_else_no_host() {
     let c = setup("hosts-needs", "", true, 0);
     let r = fake(97, 40);
-    assert_eq!(
-        placed(&c, &r, 12, "impl", None).as_deref(),
-        Ok("host_a"),
-        "least busy, no needs"
-    );
+    assert_eq!(placed(&c, &r, 12, "impl").as_deref(), Ok("host_a"), "no needs");
     run(&c, &r, &["queue", "sendmeter", "add", "12", "--needs", "docker"]);
-    assert_eq!(
-        placed(&c, &r, 12, "impl", None).as_deref(),
-        Ok("bazzite"),
-        "only bazzite has docker"
-    );
+    let e = placed(&c, &r, 12, "impl").unwrap_err();
+    assert_eq!(e, "REFUSED NO_HOST: no host with docker", "the main host lacks docker");
     let (_, ls) = run(&c, &r, &["queue", "sendmeter", "ls"]);
     assert!(ls.contains("#12    queued  needs docker"), "{ls}");
+    assert_eq!(run(&c, &r, &["queue", "sendmeter", "set", "12", "needs", "xcode"]).0, 0);
+    assert_eq!(placed(&c, &r, 12, "impl").as_deref(), Ok("host_a"), "a detected tag");
     assert_eq!(run(&c, &r, &["queue", "sendmeter", "set", "12", "needs", "gpu"]).0, 0);
-    let e = placed(&c, &r, 12, "impl", None).unwrap_err();
+    let e = placed(&c, &r, 12, "impl").unwrap_err();
     assert_eq!(e, "REFUSED NO_HOST: no host with gpu");
-    let c2 = setup("hosts-needs-hand", "tags = [\"gpu\"]", true, 0);
+    let c2 = setup("hosts-needs-hand", "", true, 0);
+    let hand = config("").replace("tags = [\"fast\"]", "tags = [\"fast\", \"gpu\"]");
+    std::fs::write(&c2.config, hand).unwrap();
     run(&c2, &r, &["queue", "sendmeter", "add", "12", "--needs", "gpu"]);
-    assert_eq!(placed(&c2, &r, 12, "impl", None).as_deref(), Ok("bazzite"));
+    assert_eq!(placed(&c2, &r, 12, "impl").as_deref(), Ok("host_a"), "a hand tag");
     let text = config("").replace(
         "integration = \"staging\"",
         "integration = \"staging\"\nneeds = [\"xcode\"]",
     );
     std::fs::write(&c.config, text).unwrap();
     run(&c, &r, &["queue", "sendmeter", "set", "12", "needs", "docker"]);
-    let e = placed(&c, &r, 12, "impl", None).unwrap_err();
+    let e = placed(&c, &r, 12, "impl").unwrap_err();
     assert_eq!(e, "REFUSED NO_HOST: no host with docker, xcode");
-}
-
-#[test]
-fn the_least_busy_host_wins() {
-    let c = setup("hosts-busy", "", true, 0);
-    assert_eq!(placed(&c, &fake(40, 94), 12, "impl", None).as_deref(), Ok("bazzite"));
-    assert_eq!(placed(&c, &fake(94, 40), 12, "impl", None).as_deref(), Ok("host_a"));
-    assert_eq!(
-        placed(&c, &fake(94, 40), 12, "impl", Some("bazzite")).as_deref(),
-        Ok("bazzite")
-    );
 }
 
 #[test]
 fn admission_runs_per_host() {
     let c = setup("hosts-admit", "", true, 0);
-    assert_eq!(placed(&c, &fake(10, 40), 12, "impl", None).as_deref(), Ok("bazzite"));
-    let df = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda 9 8 1048576 90% /\n";
-    let low = || fake(70, 97).reply(&format!("{SSH}'df' '-k' '/'"), df);
-    assert_eq!(placed(&c, &low(), 12, "impl", None).as_deref(), Ok("host_a"));
-    let e = placed(&c, &low(), 12, "impl", Some("bazzite")).unwrap_err();
-    let nothing =
-        "nothing for `drover clean --yes` there; `drover reclaim --apply` frees idle and finished lanes' build folders";
-    assert_eq!(e, format!("DISK_LOW: bazzite: 1.0 GB free < 10; {nothing}"));
-    assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
-    let (_sh, bazzite, f) = (FakeShed::attached(&c), FakeShed::new(), low());
-    let (code, out) = run(
-        &c,
-        &acp(&f, &bazzite),
-        &["spawn", "sendmeter", "12", "impl", "--host", "bazzite"],
-    );
-    assert_eq!(code, 3, "{out}");
-    assert!(out.contains("DISK_LOW"), "{out}");
-    let e = placed(&c, &fake(10, 0), 12, "impl", None).unwrap_err();
+    assert_eq!(placed(&c, &fake(70, 0), 12, "impl").as_deref(), Ok("host_a"));
+    let e = placed(&c, &fake(10, 0), 12, "impl").unwrap_err();
     assert!(e.starts_with("HOST_BUSY: host_a: cpu idle 10% < 15%"), "{e}");
 }
 
@@ -237,114 +195,10 @@ fn host_busy_names_the_lane_holding_the_cpu() {
     };
     let yes = (0..24).map(|i| proc(600 + i, 500, 500, "/usr/bin/yes"));
     TREE.with(|t| *t.borrow_mut() = std::iter::once(proc(500, 1, 0, "/bin/zsh")).chain(yes).collect());
-    let e = placed(&c, &fake(10, 0), 12, "impl", Some("host_a")).unwrap_err();
+    let e = placed(&c, &fake(10, 0), 12, "impl").unwrap_err();
     assert!(e.starts_with("HOST_BUSY: host_a: cpu idle 10% < 15%"), "{e}");
     assert!(e.ends_with("; sendmeter-impl-9 holds 60% (24 × yes)"), "{e}");
-    assert_eq!(
-        placed(&c, &fake(70, 0), 12, "impl", Some("host_a")).as_deref(),
-        Ok("host_a")
-    );
-}
-
-fn with_account(c: &drover::Ctx) -> &'static str {
-    let toml = std::fs::read_to_string(&c.config).unwrap().replacen(
-        "harness = \"claude\"",
-        "harness = \"claude\"\naccount = \"a\"",
-        1,
-    );
-    std::fs::write(&c.config, toml).unwrap();
-    assert_eq!(run(c, &Fake::default(), &["profiles", "sync"]).0, 0);
-    TOKEN
-}
-
-fn remote_fake() -> Fake {
-    fake(97, 97)
-        .reply("gh issue view 12", r#"{"title":"Fix the meter","body":"AC: it works"}"#)
-        .reply(&format!("{SSH}'sh' '-c' 'git clone --single-branch"), "")
-        .reply(&format!("{SSH}{GIT} '-C'"), "")
-        .reply(&format!("{SSH}'sh' '-c' 'mkdir"), "")
-        .reply(&format!("{SSH}'sh' '-c' 'umask 077"), "")
-        .reply(&format!("{SSH}'rm' '-f'"), "")
-}
-
-#[test]
-fn a_remote_lane_runs_every_command_on_its_host() {
-    let c = setup("hosts-spawn", "", true, 0);
-    let token = with_account(&c);
-    run(
-        &c,
-        &Fake::default(),
-        &["queue", "sendmeter", "add", "12", "--needs", "docker"],
-    );
-    let (sh, bazzite, r) = (FakeShed::attached(&c), FakeShed::new(), remote_fake());
-    let o = acp(&r, &bazzite);
-    let (code, out) = run(&c, &o, &["spawn", "sendmeter", "12", "impl"]);
-    assert_eq!(code, 0, "{out} {:?}", r.calls.borrow());
-    let calls = r.calls.borrow();
-    assert!(bazzite.has(IMPL) && !sh.has(IMPL), "{:?}", sh.methods());
-    for m in ["send", "read"] {
-        assert!(bazzite.called(m, IMPL), "{m}: {:?}", bazzite.methods());
-        assert!(!sh.called(m, IMPL), "{m} here: {:?}", sh.methods());
-    }
-    assert!(
-        !calls.iter().any(|c| c.starts_with("git ")),
-        "git runs on bazzite: {calls:?}"
-    );
-    assert!(
-        calls.iter().any(|c| c.starts_with(&format!(
-            "{SSH}'sh' '-c' 'git clone --single-branch --branch '\\''staging'\\'' \
-             https://github.com/jirathip-dev/sendmeter.git '\\''/tmp/does-not-matter/sendmeter'\\''"
-        ))) && !calls.iter().any(|c| c.contains("'gh' 'repo' 'clone'")),
-        "#307: first use clones with plain git (the host's insteadOf/SSH applies), never gh: {calls:?}"
-    );
-    assert_eq!(
-        bazzite.lock().terms[IMPL]["cwd"],
-        json!(WT),
-        "worktree under bazzite's home"
-    );
-    assert!(calls
-        .iter()
-        .any(|c| c.starts_with(&format!("{SSH}'sh' '-c' 'mkdir")) && c.ends_with(&format!("'{WT}/.brief.md'"))));
-    assert!(
-        !calls.iter().any(|c| c.contains("OAUTH_TOKEN=") || c.contains(token)),
-        "token in argv: {calls:?}"
-    );
-    assert!(
-        !r.inputs
-            .borrow()
-            .iter()
-            .any(|i| i.1.contains(token) || i.1.contains("OAUTH_TOKEN=")),
-        "{:?}",
-        r.inputs.borrow()
-    );
-    let sent = bazzite.sent(IMPL);
-    assert!(
-        !sent.iter().any(|t| t.contains("OAUTH_TOKEN=") || t.contains(token)),
-        "token typed: {sent:?}"
-    );
-    let start = bazzite.started().to_string();
-    assert!(
-        !start.contains("DROVER_ACCOUNT") && !start.contains("CLAUDE_CONFIG_DIR"),
-        "{start}"
-    );
-    assert!(sent.iter().any(|t| t.contains("AC: it works")), "{sent:?}");
-    drop(calls);
-    let e = read(&c.state)
-        .unwrap()
-        .to_vec()
-        .into_iter()
-        .rfind(|e| e.kind == "spawn")
-        .unwrap();
-    assert_eq!(
-        (e.str("host"), e.str("machine"), e.str("worktree"), e.str("account")),
-        (Some("bazzite"), Some("bazzite"), Some(WT), None)
-    );
-    assert_eq!(
-        placed(&c, &fake(97, 10), 12, "rev", None).unwrap_err(),
-        "HOST_BUSY: bazzite: cpu idle 10% < 15%"
-    );
-    let (_, status) = run(&c, &two(&r, &bazzite), &["status"]);
-    assert!(status.contains("HOST") && status.contains(" bazzite "), "{status}");
+    assert_eq!(placed(&c, &fake(70, 0), 12, "impl").as_deref(), Ok("host_a"));
 }
 
 #[test]
@@ -407,9 +261,6 @@ fn clean_lists_and_removes_a_second_hosts_lane_and_orphan() {
         .reply(&format!("{SSH}'rm' '-f'"), "")
         .reply(&format!("{SSH}'rm' '-rf' '{wt}/"), "");
     let (_sh, bazzite) = (FakeShed::attached(&c), FakeShed::new());
-    let e = placed(&c, &r, 13, "impl", Some("bazzite")).unwrap_err();
-    let want = "DISK_LOW: bazzite: 1.0 GB free < 10; `drover clean --yes` frees 1 lane worktree(s) there: rev-12-r1";
-    assert_eq!(e, want);
     let o = two(&r, &bazzite);
     let (code, dry) = run(&c, &o, &["clean"]);
     assert_eq!(code, 0, "{dry}");
@@ -498,13 +349,13 @@ fn an_off_host_is_never_chosen_but_drains_its_lanes() {
     let c = setup("hosts-off", "enabled = false", true, 0);
     let r = fake(40, 97);
     assert_eq!(
-        placed(&c, &r, 12, "impl", None).as_deref(),
+        placed(&c, &r, 12, "impl").as_deref(),
         Ok("host_a"),
         "bazzite is idler but off"
     );
     run(&c, &r, &["queue", "sendmeter", "add", "14", "--needs", "docker"]);
     assert_eq!(
-        placed(&c, &r, 14, "impl", None).unwrap_err(),
+        placed(&c, &r, 14, "impl").unwrap_err(),
         "REFUSED NO_HOST: no host with docker"
     );
     remote_spawn(&c, NOW - 60);
@@ -518,67 +369,8 @@ fn an_off_host_is_never_chosen_but_drains_its_lanes() {
         .replace("tags = [\"fast\"]", "tags = [\"fast\"]\nenabled = false");
     std::fs::write(&c.config, text).unwrap();
     assert_eq!(
-        placed(&c, &r, 15, "impl", None).unwrap_err(),
+        placed(&c, &r, 15, "impl").unwrap_err(),
         "REFUSED NO_HOST: no enabled host"
-    );
-}
-
-#[test]
-fn after_hosts_off_the_issue_leaves_its_last_host() {
-    let c = setup("hosts-off-sticky", "", true, 0);
-    let r = fake(40, 97);
-    remote_spawn(&c, NOW - 60);
-    assert_eq!(
-        placed(&c, &r, 12, "impl", None).as_deref(),
-        Ok("bazzite"),
-        "sticky while on"
-    );
-    assert_eq!(run(&c, &r, &["hosts", "off", "bazzite"]).0, 0);
-    assert_eq!(placed(&c, &r, 12, "impl", None).as_deref(), Ok("host_a"));
-    assert_eq!(placed(&c, &r, 12, "rev", None).as_deref(), Ok("host_a"));
-}
-
-#[test]
-fn a_sticky_host_refusing_disk_low_yields_unless_its_worktree_has_unpushed_work() {
-    let c = setup("hosts-sticky-disk", "", true, 0);
-    remote_spawn(&c, NOW - 60);
-    let df = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda 9 8 1048576 90% /\n";
-    let low = || fake(40, 97).reply(&format!("{SSH}'df' '-k' '/'"), df);
-    assert_eq!(placed(&c, &low(), 12, "impl", None).as_deref(), Ok("host_a"));
-    let kept = low()
-        .reply(&format!("{SSH}'sh' '-c' 'test -e"), "")
-        .reply(&format!("{SSH}{GIT} '-C' '{WT}' 'status'"), "")
-        .reply(&format!("{SSH}{GIT} '-C' '{WT}' 'rev-list'"), "2\n");
-    let e = placed(&c, &kept, 12, "impl", None).unwrap_err();
-    assert!(e.starts_with("DISK_LOW: bazzite: 1.0 GB free < 10;"), "{e}");
-    assert!(
-        e.ends_with("; stays on bazzite: its worktree there has unpushed work"),
-        "{e}"
-    );
-    let e = placed(&c, &low(), 12, "impl", Some("bazzite")).unwrap_err();
-    assert!(e.starts_with("DISK_LOW: bazzite"), "{e}");
-}
-
-#[test]
-fn a_signed_out_sticky_host_yields_unless_its_worktree_has_unpushed_work() {
-    let c = setup("hosts-sticky-login", "", true, 0);
-    remote_spawn(&c, NOW - 60);
-    ev(
-        &c,
-        NOW - 30,
-        12,
-        "signed-out",
-        json!({"host": "bazzite", "machine": "bazzite", "reason": "signed out"}),
-    );
-    assert_eq!(placed(&c, &fake(40, 97), 12, "rev", None).as_deref(), Ok("host_a"));
-    let kept = fake(40, 97)
-        .reply(&format!("{SSH}'sh' '-c' 'test -e"), "")
-        .reply(&format!("{SSH}{GIT} '-C' '{WT}' 'status'"), "")
-        .reply(&format!("{SSH}{GIT} '-C' '{WT}' 'rev-list'"), "2\n");
-    let e = placed(&c, &kept, 12, "impl", None).unwrap_err();
-    assert_eq!(
-        e,
-        "LOGIN_NEEDED: bazzite: signed out; stays on bazzite: its worktree there has unpushed work"
     );
 }
 
@@ -611,11 +403,6 @@ fn cli_and_board_toggles_both_log() {
         (&json!("bazzite"), &json!("off · not used for lanes"), &json!("on"))
     );
     assert_eq!(page["hosts"][0]["to"], json!(null), "the main host has no toggle");
-    let (code, out) = run(&c, &r, &["hosts", "off", "host_a"]);
-    assert!(code == 3 && out.contains("REFUSED MAIN_HOST"), "{out}");
-    assert!(!std::fs::read_to_string(&c.config)
-        .unwrap()
-        .contains("[hosts.host_a]\ntags = [\"fast\"]\nenabled"));
     let mt = page["mtime"].as_str().unwrap();
     let body = format!("op=host&fleet=&host=bazzite&to=on&mtime={mt}");
     let post = |cookie: &str| {
@@ -640,6 +427,23 @@ fn cli_and_board_toggles_both_log() {
         (&on["hosts"][1]["to"], &on["hosts"][1]["lanes"]),
         (&json!("off"), &json!(0))
     );
+    assert_eq!(
+        run(&c, &r, &["hosts", "off", "host_a"]),
+        (0, "host_a: off for new lanes\n".into()),
+        "the main host turns off too"
+    );
+    assert!(std::fs::read_to_string(&c.config)
+        .unwrap()
+        .contains("[hosts.host_a]\ntags = [\"fast\"]\nenabled = false"));
+    assert_eq!(
+        placed(&c, &f, 12, "impl").unwrap_err(),
+        "REFUSED NO_HOST: no enabled host"
+    );
+    assert_eq!(
+        run(&c, &r, &["hosts", "on", "host_a"]),
+        (0, "host_a: on for new lanes\n".into())
+    );
+    assert_eq!(placed(&c, &f, 12, "impl").as_deref(), Ok("host_a"));
 }
 
 #[test]
@@ -658,268 +462,6 @@ fn the_lanes_screen_and_the_herd_name_the_host() {
     assert!(row.contains("\"subtitle\":\"impl · ‹bazzite›"), "{row}");
     let herd = api(&s, ADDR, "", NOW, "herd");
     assert!(herd.contains("\"host\":\"bazzite\""), "{herd}");
-}
-
-fn health_of(c: &drover::Ctx, f: &Fake, tags: &[String]) -> Vec<String> {
-    let cfg = Config::load(&c.config).unwrap();
-    let (here, there) = (FakeShed::new(), FakeShed::new());
-    let over = two(f, &there);
-    let r = here.on(&over);
-    drover::hosts::health(c, &cfg, &drover::hosts::On::new(&r, Some("bazzite")), tags, "/home/me")
-}
-
-fn health_with(c: &drover::Ctx, bad: &str) -> Vec<String> {
-    health_of(c, &healthy(fake(97, 97)).once(bad, 1, ""), &["docker".into()])
-}
-
-#[test]
-fn each_health_check_says_what_failed_and_how_to_fix_it() {
-    let c = setup("hosts-health", "", true, 0);
-    assert!(health_with(&c, "nothing").is_empty(), "all ✓");
-    let cases = [
-        (format!("{SSH}{GIT} 'ls-remote'"), "✗ git sendmeter — can't reach jirathip-dev/sendmeter: no stderr → add the host's SSH key to GitHub and set `git config --global url.git@github.com:.insteadOf https://github.com/`"),
-        (format!("{SSH}'sh' '-lc' 'gh auth status'"), "✗ gh — logged out → ssh bazzite gh auth login"),
-        (format!("{SSH}'/opt/drover/bin/drover'"), "! drover — missing there, drover 0.1.0"),
-    ];
-    for (bad, want) in cases {
-        let rows = health_with(&c, &bad);
-        assert!(rows[0].starts_with(want), "{bad}: {rows:?}");
-    }
-    let r = healthy(fake(97, 97)).once(&format!("{SSH}'sh' '-lc' 'claude auth status'"), 1, "");
-    let rows = health_of(&c, &r, &[]);
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert!(rows[0].starts_with("✗ claude — logged out → claude auth login"));
-    let cfg = Config::load(&c.config).unwrap();
-    let (here, f) = (FakeShed::new(), healthy(fake(97, 97)));
-    let r = here.on(&f);
-    let rows = drover::hosts::health(&c, &cfg, &drover::hosts::On::new(&r, Some("bazzite")), &[], "/h");
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    let fix = format!("→ ssh bazzite '{}'", drover::hosts::SHED_RESTART);
-    assert!(
-        rows[0].starts_with("✗ shed — does not answer: ") && rows[0].ends_with(&fix),
-        "a shed that does not answer keeps lanes off with its restart: {rows:?}"
-    );
-    let (_sh, bazzite) = (FakeShed::attached(&c), FakeShed::new());
-    let r = healthy(fake(97, 97))
-        .reply(&format!("{SSH}'sh' '-c' 'uname"), "Linux\nx86_64\n/home/me\ndocker\n")
-        .once(&format!("{SSH}{GIT} 'ls-remote'"), 128, "");
-    let (code, out) = run(&c, &two(&r, &bazzite), &["doctor"]);
-    assert_eq!(code, 1, "{out}");
-    assert!(
-        out.contains("\n✗ host bazzite git sendmeter — can't reach jirathip-dev/sendmeter"),
-        "{out}"
-    );
-    let (_, out) = run(&c, &two(&healthy(r), &bazzite), &["doctor"]);
-    assert!(
-        out.contains("\n✓ host bazzite — git, gh, claude, drover 0.1.0 ("),
-        "{out}"
-    );
-}
-
-#[test]
-fn doctor_names_the_failed_host_check_and_says_unreachable_only_for_ssh() {
-    let c = setup("hosts-doctor-why", "", true, 0);
-    let _sh = FakeShed::attached(&c);
-    let r = healthy(fake(97, 97))
-        .reply(&format!("{SSH}'sh' '-c' 'uname"), "Linux\nx86_64\n/home/me\ndocker\n")
-        .once_err(&format!("{SSH}'shed' 'connect'"), 1, "shed: no server on bazzite")
-        .once_err(&format!("{SSH}'shed' 'connect'"), 1, "shed: no server on bazzite");
-    let (_, out) = run(&c, &r, &["doctor"]);
-    assert!(
-        out.contains("\n✗ host bazzite shed — does not answer: ") && out.contains("no server on bazzite"),
-        "{out}"
-    );
-    assert!(!out.contains("unreachable"), "{out}");
-    let mut r = fake(97, 97);
-    r.replies.retain(|p| !p.0.starts_with(SSH));
-    let (_, out) = run(&c, &r, &["doctor"]);
-    assert!(out.contains("\n✗ host bazzite — unreachable (ssh: "), "{out}");
-}
-
-#[test]
-fn an_unhealthy_host_takes_no_lanes_and_shows_red() {
-    let c = setup("hosts-sick", "", true, 0);
-    let mut all = cached(&c);
-    all.get_mut("bazzite").unwrap().health = vec!["✗ gh — logged out → ssh bazzite gh auth login".into()];
-    std::fs::write(
-        c.state.with_file_name("hosts.json"),
-        serde_json::to_string(&all).unwrap(),
-    )
-    .unwrap();
-    let r = fake(40, 97);
-    assert_eq!(
-        placed(&c, &r, 12, "impl", None).as_deref(),
-        Ok("host_a"),
-        "idle but unhealthy bazzite is skipped"
-    );
-    run(&c, &r, &["queue", "sendmeter", "add", "12", "--needs", "docker"]);
-    let e = placed(&c, &r, 12, "impl", None).unwrap_err();
-    assert_eq!(
-        e,
-        "NO_HOST: bazzite: unhealthy: ✗ gh — logged out → ssh bazzite gh auth login"
-    );
-    let cfg = Config::load(&c.config).unwrap();
-    let s = &cached(&c)["bazzite"];
-    let (tone, words) = drover::hosts::shown(&cfg.limits, cfg.hosts["bazzite"].enabled, s, 0, NOW);
-    assert_eq!(
-        (tone, words.as_str()),
-        ("r", "unhealthy · gh — logged out → ssh bazzite gh auth login")
-    );
-}
-
-#[test]
-fn a_host_that_cannot_reach_a_repo_is_skipped_for_that_fleet_only() {
-    let c = setup("hosts-reach", "", true, 0);
-    let r = healthy(fake(97, 97)).once_err(
-        &format!("{SSH}{GIT} 'ls-remote'"),
-        128,
-        "remote: Repository not found.\nfatal: repository not found\n",
-    );
-    let rows = health_of(&c, &r, &[]);
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert!(
-        rows[0].starts_with("✗ git sendmeter — can't reach jirathip-dev/sendmeter: remote: Repository not found. →"),
-        "{rows:?}"
-    );
-    let write = |health: Vec<String>| {
-        let mut all = cached(&c);
-        all.get_mut("bazzite").unwrap().health = health;
-        std::fs::write(
-            c.state.with_file_name("hosts.json"),
-            serde_json::to_string(&all).unwrap(),
-        )
-        .unwrap();
-    };
-    let r = fake(40, 97);
-    write(vec![rows[0]
-        .replace("sendmeter", "shed")
-        .replace("jirathip-dev/shed", "jirathip-dev/other")]);
-    assert_eq!(
-        placed(&c, &r, 12, "impl", None).as_deref(),
-        Ok("bazzite"),
-        "another fleet's repo: still placed"
-    );
-    write(rows.clone());
-    assert_eq!(
-        placed(&c, &r, 12, "impl", None).as_deref(),
-        Ok("host_a"),
-        "the next host takes the lane"
-    );
-    run(&c, &r, &["queue", "sendmeter", "add", "12", "--needs", "docker"]);
-    let e = placed(&c, &r, 12, "impl", None).unwrap_err();
-    assert!(
-        e.starts_with("NO_HOST: bazzite: unhealthy: ✗ git sendmeter — can't reach jirathip-dev/sendmeter: remote: Repository not found."),
-        "{e}"
-    );
-}
-
-#[test]
-fn a_remote_dry_run_prints_the_argv_the_spawn_sends() {
-    let c = setup("hosts-dry", "", true, 0);
-    let token = with_account(&c);
-    let text = std::fs::read_to_string(&c.config).unwrap().replace(
-        "local = \"/tmp/does-not-matter/sendmeter\"",
-        "local = \"~/src/sendmeter\"\nenv = { TOOLS = \"~/bin\" }",
-    );
-    std::fs::write(&c.config, text).unwrap();
-    let (_sh, bazzite, f) = (FakeShed::attached(&c), FakeShed::new(), remote_fake());
-    let r = acp(&f, &bazzite);
-    let cfg = Config::load(&c.config).unwrap();
-    drover::gh::spec(&c, &f, cfg.fleet("sendmeter").unwrap(), "sendmeter", 12, true).unwrap();
-    let args = ["spawn", "sendmeter", "12", "impl", "--host", "bazzite", "--json"];
-    let (code, dry) = run(&c, &r, &[&args[..], &["--dry-run"]].concat());
-    assert_eq!(code, 0, "{dry}");
-    let pj: serde_json::Value = serde_json::from_str(&dry).unwrap();
-    let mine = drover::config::home().display().to_string();
-    let cmds: Vec<String> = pj["commands"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|c| {
-            let w: Vec<&str> = c.as_array().unwrap().iter().map(|w| w.as_str().unwrap()).collect();
-            w.join(" ").replace("<pane>", "w9:p1")
-        })
-        .collect();
-    let all = format!("{}\n{}", cmds.join("\n"), pj["shed"]);
-    assert!(!all.contains("OAUTH_TOKEN=") && !all.contains(token), "{all}");
-    assert!(pj.get("account").is_none() && pj["machine"] == "bazzite", "{pj}");
-    assert!(!all.contains(&format!("{mine}/")), "main host's home: {all}");
-    assert!(
-        all.contains("'git' '--no-replace-objects' '-C' '/home/me/src/sendmeter' 'worktree' 'add' '-b' 'issue-12'"),
-        "{all}"
-    );
-    let (planned, brief) = (&pj["shed"][0], json!({"name": IMPL, "text": "<the brief>"}));
-    assert_eq!(
-        (&planned["call"], &planned["machine"]),
-        (&json!("run"), &json!("bazzite"))
-    );
-    let line = planned["params"]["cmd"][2].as_str().unwrap();
-    assert!(line.contains("TOOLS='/home/me/bin'"), "{planned}");
-    assert!(
-        cmds[0].starts_with(&format!("{SSH}{GIT} '-C' '/home/me/src/sendmeter' 'fetch'")),
-        "{all}"
-    );
-    assert!(cmds[1..].iter().all(|c| c.starts_with(SSH)), "{all}");
-    assert!(
-        !cmds.iter().any(|c| c.contains("'shed' 'run'")),
-        "no shed command line: {all}"
-    );
-    assert_eq!(pj["shed"][1]["params"], brief, "{all}");
-    let verify = format!("{SSH}{GIT} '-C' '/home/me/src/sendmeter' 'rev-parse' '--verify'");
-    let new = drover::runner::Out {
-        code: 1,
-        ..Default::default()
-    };
-    f.onces.borrow_mut().push((verify, new));
-    let n = f.calls.borrow().len();
-    let (code, out) = run(&c, &r, &args);
-    assert_eq!(code, 0, "{out}");
-    let sent = f.calls.borrow()[n..].to_vec();
-    for c in &cmds {
-        assert!(sent.contains(c), "planned but not sent: {c}\nsent: {sent:#?}");
-    }
-    assert_eq!(bazzite.started()["cmd"], planned["params"]["cmd"], "sent as planned");
-    assert!(bazzite.sent(IMPL).iter().any(|t| t.contains("AC: it works")));
-}
-
-#[test]
-fn design_runs_on_the_main_host_only_and_a_role_pin_holds() {
-    let c = setup("hosts-design", "", true, 0);
-    remote_spawn(&c, NOW - 900);
-    let r = fake(70, 97);
-    assert_eq!(placed(&c, &r, 12, "impl", None).as_deref(), Ok("bazzite"), "history");
-    assert_eq!(placed(&c, &r, 12, "design", None).as_deref(), Ok("host_a"));
-    assert_eq!(placed(&c, &r, 13, "design", Some("host_a")).as_deref(), Ok("host_a"));
-    let main_only = "REFUSED DESIGN_MAIN_ONLY: host bazzite: design lanes run on the main host only";
-    assert_eq!(placed(&c, &r, 13, "design", Some("bazzite")).unwrap_err(), main_only);
-    let text = std::fs::read_to_string(&c.config).unwrap().replace(
-        "profile = \"fleet-rev\"",
-        "profile = \"fleet-rev\"\nhost = \"bazzite\"\n\n[fleet.sendmeter.role.design]\nharness = \"claude\"\nhost = \"bazzite\"",
-    );
-    std::fs::write(&c.config, &text).unwrap();
-    assert_eq!(
-        placed(&c, &fake(97, 40), 13, "rev", None).as_deref(),
-        Ok("bazzite"),
-        "pinned"
-    );
-    assert_eq!(
-        placed(&c, &r, 13, "design", None).unwrap_err(),
-        main_only,
-        "a pin can't move design"
-    );
-    let (_sh, bazzite) = (FakeShed::attached(&c), FakeShed::new());
-    let (code, out) = run(
-        &c,
-        &two(&r, &bazzite),
-        &["spawn", "sendmeter", "13", "design", "--host", "bazzite", "--dry-run"],
-    );
-    assert_eq!((code, out.trim()), (3, main_only));
-    let main = std::fs::read_to_string(&c.config)
-        .unwrap()
-        .replace("host = \"bazzite\"", "host = \"main\"");
-    std::fs::write(&c.config, main).unwrap();
-    assert_eq!(placed(&c, &fake(40, 97), 13, "rev", None).as_deref(), Ok("host_a"));
-    assert_eq!(placed(&c, &r, 13, "design", None).as_deref(), Ok("host_a"));
 }
 
 #[test]
@@ -971,120 +513,6 @@ fn a_remote_review_is_read_over_ssh_and_recorded() {
     assert!(all.iter().any(|e| e.kind == "lane-closed"), "{out}");
 }
 
-#[test]
-fn a_remote_lane_knows_the_main_host_and_answers_reach_it() {
-    let c = setup("hosts-answer", "", true, 0);
-    with_account(&c);
-    let (sh, bazzite, r) = (FakeShed::attached(&c), FakeShed::new(), remote_fake());
-    let (code, out) = run(
-        &c,
-        &acp(&r, &bazzite),
-        &["spawn", "sendmeter", "12", "impl", "--host", "bazzite"],
-    );
-    assert_eq!(code, 0, "{out}");
-    let lane = remote::start_line(&r, "bazzite").unwrap();
-    assert!(
-        lane.contains(" DROVER_OUTBOX='1'") && !lane.contains("DROVER_MAIN"),
-        "{lane}"
-    );
-    let d = json!({"id": "q1", "question": "Which?", "options": ["a", "b"], "agent": "sendmeter-impl-12"});
-    ev(&c, NOW, 12, "needs-decision", d);
-    let (seen, f) = (bazzite.lock().seen.len(), Fake::default());
-    let (code, out) = run(&c, &acp(&f, &bazzite), &["answer", "sendmeter", "q1", "1"]);
-    assert_eq!(
-        (code, out.as_str()),
-        (0, "sendmeter q1: a -> sendmeter-impl-12\n"),
-        "{:?}",
-        f.calls.borrow()
-    );
-    let after: Vec<_> = bazzite.lock().seen[seen..]
-        .iter()
-        .filter(|(m, p)| ["send", "keys", "wait"].contains(&m.as_str()) && p["name"] == IMPL)
-        .map(|(m, p)| (m.clone(), p["text"].clone(), p["until"].clone()))
-        .collect();
-    let (none, until) = (serde_json::Value::Null, json!(["working", "blocked"]));
-    let want = [
-        ("send".into(), json!("DECISION q1: a"), none.clone()),
-        ("wait".into(), none, until),
-    ];
-    assert_eq!(after, want, "{after:?}");
-    assert!(!sh.called("send", IMPL) && !sh.called("keys", IMPL));
-    let calls = f.calls.borrow();
-    let other: Vec<_> = calls.iter().filter(|c| !c.contains("'shed' 'connect'")).collect();
-    assert_eq!(other.len(), 1, "{calls:?}");
-    assert!(f.called("sh -c nohup '/opt/drover/bin/drover' kick sendmeter 12 --why answer --now"));
-}
-
-#[test]
-fn a_lanes_outbox_env_never_reaches_the_remote_lane_test() {
-    let wt = tmpdir("hosts-lane-env");
-    std::fs::write(wt.join(".git"), "gitdir: elsewhere\n").unwrap();
-    let ob = wt.join(".drover/outbox.jsonl");
-    std::fs::create_dir_all(ob.parent().unwrap()).unwrap();
-    std::fs::write(&ob, "").unwrap();
-    let o = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "hosts::a_remote_lane_knows_the_main_host_and_answers_reach_it",
-        ])
-        .current_dir(&wt)
-        .env("DROVER_OUTBOX", &ob)
-        .env("DROVER_LANE", "drover:1131:impl")
-        .env("DROVER_HOST", "remote-lane-host")
-        .output()
-        .unwrap();
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
-    assert_eq!(std::fs::read_to_string(&ob).unwrap(), "");
-    assert!(!wt.join(".drover/outbox.jsonl.draining").exists());
-}
-
-#[test]
-fn asks_stranded_on_a_remote_host_are_imported_once() {
-    let c = setup("hosts-import", "", true, 0);
-    remote_spawn(&c, NOW - 900);
-    let d = json!({"id": "q1", "question": "Old?", "options": [], "agent": "x"});
-    ev(&c, NOW - 800, 9, "needs-decision", d);
-    let ask = |ts: u64, id: &str| {
-        json!({"ts": ts, "fleet": "sendmeter", "issue": 12, "type": "needs-decision",
-               "id": id, "question": "Which way?", "options": ["a"], "agent": null})
-    };
-    let answered = json!({"ts": NOW - 650, "fleet": "sendmeter", "issue": 12, "type": "decision", "id": "q58"});
-    let remote = [
-        ask(NOW - 30 * 3600, "q57"),
-        ask(NOW - 700, "q58"),
-        answered,
-        ask(NOW - 600, "q59"),
-    ];
-    let remote: String = remote.iter().map(|e| format!("{e}\n")).collect();
-    let log = "/home/me/.local/state/drover/events.jsonl";
-    let (_sh, bazzite) = (FakeShed::attached(&c), FakeShed::new());
-    let f = fake(70, 70).reply(&format!("{SSH}'cat' '{log}'"), &remote);
-    let r = two(&f, &bazzite);
-    for _ in 0..2 {
-        assert_eq!(run(&c, &r, &["check"]).0, 0);
-    }
-    let all = read(&c.state).unwrap();
-    let asks: Vec<_> = all
-        .iter()
-        .filter(|e| e.kind == "needs-decision" && e.issue == Some(12))
-        .collect();
-    assert_eq!(asks.len(), 1, "only the unanswered recent ask, imported once");
-    let a = asks[0];
-    assert_eq!(
-        (a.str("id"), a.str("from"), a.str("agent"), a.ts),
-        (Some("q2"), Some("bazzite:q59"), Some("sendmeter-impl-12"), NOW - 600)
-    );
-    let marks: Vec<_> = all.iter().filter(|e| e.kind == "asks-imported").collect();
-    assert_eq!(marks.len(), 1);
-    assert_eq!(*marks[0].val("upto_ts"), json!(NOW - 600));
-    assert!(
-        !all.iter().any(|e| e.kind == "ask-waiting"),
-        "an imported ask never pushes"
-    );
-    let (_, out) = run(&c, &r, &["asks", "sendmeter"]);
-    assert!(out.contains("q2 #12") && out.contains("Which way?"), "{out}");
-}
-
 fn live_fake() -> Fake {
     Fake::default()
         .reply("which shed", "/opt/shed/bin/shed\n")
@@ -1099,127 +527,6 @@ fn live_on() -> FakeShed {
     let bazzite = FakeShed::new();
     bazzite.lane(IMPL, "idle", WT);
     bazzite
-}
-
-#[test]
-fn a_remote_supersede_stays_on_its_host() {
-    let c = setup("hosts-supersede", "", true, 0);
-    assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
-    remote_spawn(&c, NOW - 900);
-    let (sh, bazzite) = (FakeShed::attached(&c), live_on());
-    let f = live_fake()
-        .reply(&format!("{SSH}'sh' '-c' 'test -e"), "")
-        .reply(&format!("{SSH}{GIT} '-C'"), "")
-        .reply(&format!("{SSH}'sh' '-c' 'mkdir"), "")
-        .reply(&format!("{SSH}'sh' '-c' 'umask 077"), "")
-        .reply(&format!("{SSH}'rm' '-f'"), "");
-    let (code, out) = run(
-        &c,
-        &acp(&f, &bazzite),
-        &["spawn", "sendmeter", "12", "impl", "--supersede"],
-    );
-    assert_eq!(code, 0, "{out} {:?}", f.calls.borrow());
-    assert!(bazzite.called("kill", IMPL), "{:?}", bazzite.methods());
-    assert!(
-        bazzite.called("send", IMPL),
-        "the new lane runs there: {:?}",
-        bazzite.methods()
-    );
-    assert!(
-        sh.methods().iter().all(|m| m == "ls"),
-        "nothing but listing here: {:?}",
-        sh.methods()
-    );
-    let e = read(&c.state)
-        .unwrap()
-        .to_vec()
-        .into_iter()
-        .rfind(|e| e.kind == "spawn")
-        .unwrap();
-    assert_eq!((e.str("host"), e.str("pane")), (Some("bazzite"), Some(IMPL)));
-}
-
-#[test]
-fn a_supersede_onto_another_host_closes_the_old_lane_on_its_own() {
-    let c = setup("hosts-supersede-move", "", true, 0);
-    assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
-    remote_spawn(&c, NOW - 900);
-    let (sh, bazzite, f) = (FakeShed::attached(&c), live_on(), live_fake().reply("git ", ""));
-    let args = ["spawn", "sendmeter", "12", "impl", "--supersede", "--host", "host_a"];
-    let (code, out) = run(&c, &acp(&f, &bazzite), &args);
-    assert_eq!(code, 0, "{out} {:?}", f.calls.borrow());
-    assert!(sh.has(IMPL), "the new lane runs here: {:?}", sh.methods());
-    assert!(bazzite.called("kill", IMPL), "{:?}", bazzite.methods());
-    assert!(!bazzite.has(IMPL), "the old lane is gone from bazzite");
-    assert!(!sh.called("kill", IMPL), "never on the main host's shed");
-}
-
-#[test]
-fn a_lane_moved_off_its_last_host_starts_from_the_pushed_branch_and_its_wip() {
-    let c = setup("hosts-move-wip", "enabled = false", true, 0);
-    assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
-    remote_spawn(&c, NOW - 900);
-    ev(
-        &c,
-        NOW - 600,
-        12,
-        "lane-killed",
-        json!({"role": "impl", "agent": "sendmeter-impl-12"}),
-    );
-    let r = fake(40, 97)
-        .once("git -C /tmp/does-not-matter/sendmeter rev-parse --verify", 1, "")
-        .reply("gh issue view 12", r#"{"title":"Fix the meter","body":"AC: it works"}"#)
-        .reply(&format!("{SSH}'sh' '-c' 'test -e"), "")
-        .reply(&format!("{SSH}{GIT} '-C' '{WT}' 'rev-list'"), "1\n")
-        .reply(&format!("{SSH}'git'"), "")
-        .reply("git ", "");
-    let (sh, bazzite) = (FakeShed::attached(&c), FakeShed::new());
-    let (code, out) = run(&c, &acp(&r, &bazzite), &["spawn", "sendmeter", "12", "impl"]);
-    let calls = r.calls.borrow().clone();
-    assert_eq!(code, 0, "{out} {calls:?}");
-    let create = calls
-        .iter()
-        .find(|l| l.starts_with("git -C") && l.contains(" worktree add "))
-        .unwrap();
-    assert!(create.ends_with(" origin/issue-12"), "{create}");
-    assert!(sh.has(IMPL), "{:?}", sh.methods());
-    assert!(
-        calls
-            .iter()
-            .any(|l| l.starts_with(&format!("{SSH}{GIT} '-C' '{WT}' 'push'"))),
-        "{calls:?}"
-    );
-    let e = read(&c.state)
-        .unwrap()
-        .to_vec()
-        .into_iter()
-        .rfind(|e| e.kind == "spawn")
-        .unwrap();
-    assert_eq!(e.str("host"), Some("host_a"));
-    let brief = std::fs::read_to_string(std::path::Path::new(e.str("worktree").unwrap()).join(".brief.md")).unwrap();
-    assert!(brief.contains("work is on `origin/wip/sendmeter-impl-12-"), "{brief}");
-}
-
-#[test]
-fn disk_low_on_a_remote_host_trims_its_shared_build_folder_first() {
-    let c = setup("hosts-trim", "", true, 0);
-    let df = |kb: u64| format!("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda 9 8 {kb} 90% /\n");
-    let trim = format!("{SSH}'sh' '-c' 'o=$1 b=$2;");
-    let low = |freed: &str| {
-        fake(70, 97)
-            .once(&format!("{SSH}'df' '-k' '/'"), 0, &df(1_048_576))
-            .reply(&format!("{SSH}'df' '-k' '/'"), &df(30 * 1_048_576))
-            .reply(&trim, &format!("{TRIMMED}\n{freed}\n"))
-    };
-    let r = low("total 0 freed 20971520");
-    assert_eq!(placed(&c, &r, 12, "impl", Some("bazzite")).as_deref(), Ok("bazzite"));
-    let call = r.calls.borrow().iter().find(|l| l.starts_with(&trim)).cloned().unwrap();
-    assert!(
-        call.ends_with("'sh' '~/.local/share/drover/work/.build' '0'"),
-        "every idle profile goes: {call}"
-    );
-    let e = placed(&c, &low("total 0 freed 0"), 12, "impl", Some("bazzite")).unwrap_err();
-    assert!(e.starts_with("DISK_LOW: bazzite: 1.0 GB free < 10;"), "{e}");
 }
 
 const QUICK_HOST: &str = "ssh -oBatchMode=yes -oConnectTimeout=5 -oControlMaster=auto -oControlPath=/tmp/drover-ssh-%C -oControlPersist=10m bazzite -- ";
@@ -1318,66 +625,6 @@ fn the_tick_drives_and_leaves_trimming_remote_hosts_to_housekeeping() {
     assert!(trimmed(&r), "{out} {:?}", r.calls.borrow());
 }
 
-#[test]
-fn a_symlinked_drover_reads_back_its_real_install_root() {
-    let mut c = setup("hosts-symlink", "", true, 0);
-    let dir = c.state.parent().unwrap().parent().unwrap().canonicalize().unwrap();
-    let root = dir.join("share/drover");
-    std::fs::create_dir_all(root.join("bin")).unwrap();
-    std::fs::create_dir_all(dir.join("local/bin")).unwrap();
-    std::fs::write(root.join("bin/drover"), "").unwrap();
-    std::os::unix::fs::symlink(root.join("bin/drover"), dir.join("local/bin/drover")).unwrap();
-    c.exe = dir.join("local/bin/drover").display().to_string();
-    let (real, link) = (root.join("bin/drover").display().to_string(), c.exe.clone());
-    let cfg = Config::load(&c.config).unwrap();
-    let r = healthy(fake(97, 97))
-        .reply(
-            &format!("{SSH}'{link}' '--version'"),
-            &format!("drover {}\n", drover::VERSION),
-        )
-        .reply(&format!("{SSH}'{real}' '--version'"), "drover 0.1.0 (0ld)\n");
-    let (here, there) = (FakeShed::new(), FakeShed::new());
-    let over = two(&r, &there);
-    let base = here.on(&over);
-    let (on, home) = (drover::hosts::On::new(&base, Some("bazzite")), drover::config::home());
-    let home = home.to_str().unwrap();
-    let rows = drover::hosts::health(&c, &cfg, &on, &[], home);
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert!(rows[0].starts_with("! drover — drover 0.1.0 (0ld) there"), "{rows:?}");
-    assert!(r
-        .calls
-        .borrow()
-        .iter()
-        .any(|c| c.contains(&real) && c.ends_with("'--version'")));
-}
-
-#[test]
-fn health_is_clean_only_when_drover_on_ssh_path_is_this_version() {
-    let c = setup("hosts-path-version", "", true, 0);
-    let cfg = Config::load(&c.config).unwrap();
-    let real = std::fs::canonicalize(&c.exe).map_or(c.exe.clone(), |p| p.display().to_string());
-    let mine = format!("drover {}\n", drover::VERSION);
-    let rows = |path: &str| {
-        let r = healthy(fake(97, 97))
-            .reply(&format!("{SSH}'{real}' '--version'"), &mine)
-            .reply(&format!("{SSH}'drover' '--version'"), path);
-        let (here, there) = (FakeShed::new(), FakeShed::new());
-        let over = two(&r, &there);
-        let base = here.on(&over);
-        let on = drover::hosts::On::new(&base, Some("bazzite"));
-        let home = drover::config::home();
-        let rows = drover::hosts::health(&c, &cfg, &on, &[], home.to_str().unwrap());
-        rows.into_iter().filter(|r| r.contains("drover —")).collect::<Vec<_>>()
-    };
-    assert_eq!(rows(&mine), Vec::<String>::new());
-    let stale = rows("drover 0.1.0 (d91e726)\n");
-    assert_eq!(stale.len(), 1, "{stale:?}");
-    assert!(
-        stale[0].starts_with("✗ drover") && stale[0].contains("drover 0.1.0 (d91e726)"),
-        "{stale:?}"
-    );
-}
-
 fn dirty_remote(f: Fake, push: Option<i32>) -> (Fake, String) {
     let g = format!("{SSH}{GIT} '-C' '{WT}' ");
     let f = match push {
@@ -1415,48 +662,6 @@ fn kill_saves_a_remote_lanes_work_on_its_own_host() {
     assert!(r.index(&push).unwrap() < shed_call_at(&r, "kill").unwrap(), "{calls:?}");
     assert!(!bazzite.has(IMPL) && !sh.called("kill", IMPL), "closed on bazzite");
     assert!(!r.called("git "), "never local git: {calls:?}");
-}
-
-#[test]
-fn a_supersede_saves_a_remote_lanes_dirty_work_first() {
-    for fail in [false, true] {
-        let c = setup(&format!("hosts-supersede-wip-{fail}"), "", true, 0);
-        assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
-        remote_spawn(&c, NOW - 900);
-        let live = live_fake()
-            .reply(&format!("{SSH}'sh' '-c' 'mkdir"), "")
-            .reply(&format!("{SSH}'sh' '-c' 'umask 077"), "")
-            .reply(&format!("{SSH}'rm' '-f'"), "");
-        let (r, g) = dirty_remote(live, fail.then_some(1));
-        let (sh, bazzite) = (FakeShed::attached(&c), live_on());
-        let (code, out) = run(
-            &c,
-            &acp(&r, &bazzite),
-            &["spawn", "sendmeter", "12", "impl", "--supersede"],
-        );
-        let calls = r.calls.borrow().clone();
-        let push = format!("{g}'push' 'origin' 'HEAD:refs/heads/wip/sendmeter-impl-12-20261107-120000-");
-        assert!(r.called(&push), "{calls:?}");
-        if fail {
-            assert!(code == 3 && out.contains("REFUSED SNAPSHOT_FAILED"), "{out}");
-            assert!(
-                !bazzite.called("kill", IMPL) && bazzite.has(IMPL),
-                "{:?}",
-                bazzite.methods()
-            );
-            assert!(!read(&c.state).unwrap().iter().any(|e| e.kind == "supersede"));
-            continue;
-        }
-        assert_eq!(code, 0, "{out} {calls:?}");
-        assert!(r.index(&push).unwrap() < shed_call_at(&r, "kill").unwrap(), "{calls:?}");
-        assert!(bazzite.called("send", IMPL) && !sh.has(IMPL), "restarted on bazzite");
-        let brief = r
-            .inputs
-            .borrow()
-            .iter()
-            .any(|(_, t)| t.contains("wip/sendmeter-impl-12-20261107-120000-"));
-        assert!(brief, "the new lane's brief names the wip branch");
-    }
 }
 
 #[test]
@@ -1643,71 +848,4 @@ fn a_lane_of_the_same_name_on_another_host_keeps_no_worktree_live() {
         "{out}"
     );
     assert!(!out.contains("live agent"), "{out}");
-}
-
-#[test]
-fn a_last_host_without_the_needs_tag_yields_unless_its_worktree_has_unpushed_work() {
-    let c = setup("hosts-sticky-needs", "", true, 0);
-    remote_spawn(&c, NOW - 60);
-    let r = fake(40, 97);
-    assert_eq!(
-        placed(&c, &r, 12, "impl", None).as_deref(),
-        Ok("bazzite"),
-        "fits, so sticky"
-    );
-    run(&c, &r, &["queue", "sendmeter", "add", "12", "--needs", "xcode"]);
-    assert_eq!(
-        placed(&c, &r, 12, "impl", None).as_deref(),
-        Ok("host_a"),
-        "no xcode on bazzite"
-    );
-    let kept = fake(40, 97)
-        .reply(&format!("{SSH}'sh' '-c' 'test -e"), "")
-        .reply(&format!("{SSH}{GIT} '-C' '{WT}' 'status'"), "")
-        .reply(&format!("{SSH}{GIT} '-C' '{WT}' 'rev-list'"), "2\n");
-    let cfg = Config::load(&c.config).unwrap();
-    let events = read(&c.state).unwrap();
-    let (main, bazzite) = (FakeShed::new(), FakeShed::new());
-    let ssh = two(&kept, &bazzite);
-    let on = main.on(&ssh);
-    let p = place(&c, &cfg, &on, &events, ("sendmeter", 12, "impl"), (None, &|_| None))
-        .unwrap()
-        .unwrap();
-    assert_eq!((p.name.as_str(), p.refusal), ("bazzite", None));
-    assert_eq!(
-        p.why.as_deref(),
-        Some("stays on bazzite: its worktree there has unpushed work")
-    );
-}
-
-#[test]
-fn disk_low_on_a_remote_host_sweeps_its_finished_lanes_scratch_before_refusing() {
-    let c = setup("hosts-sweep-low", "", true, 0);
-    let rev = "sendmeter-rev-9-r1";
-    let d = json!({"role": "rev", "agent": rev, "pane": rev, "workspace": "", "host": "bazzite", "machine": "bazzite",
-                   "worktree": "/home/me/.local/share/drover/work/sendmeter/rev-9-r1"});
-    ev(&c, 10, 9, "spawn", d);
-    ev(&c, 20, 9, "verdict", json!({"verdict": "FAIL", "sha": "a"}));
-    let df = |kb: u64| format!("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda 9 8 {kb} 90% /\n");
-    let sweep = format!("{SSH}'sh' '-c' 'b=$1;");
-    let low = |listed: &str| {
-        fake(70, 97)
-            .once(&format!("{SSH}'df' '-k' '/'"), 0, &df(1_048_576))
-            .reply(&format!("{SSH}'df' '-k' '/'"), &df(30 * 1_048_576))
-            .once(&sweep, 0, listed)
-            .reply(&sweep, &format!("20971520 {rev}\n"))
-    };
-    let r = low(&format!("{rev}\n"));
-    assert_eq!(placed(&c, &r, 12, "impl", Some("bazzite")).as_deref(), Ok("bazzite"));
-    let calls = r.calls.borrow();
-    assert!(
-        calls
-            .iter()
-            .any(|l| l.starts_with(&sweep) && l.ends_with(&format!(".build/.scratch' '{rev}'"))),
-        "{calls:?}"
-    );
-    drop(calls);
-    let e = placed(&c, &low(""), 12, "impl", Some("bazzite")).unwrap_err();
-    assert!(e.starts_with("DISK_LOW: bazzite: 1.0 GB free < 10;"), "{e}");
-    assert!(e.contains("`drover reclaim --apply`"), "{e}");
 }

@@ -3,19 +3,13 @@ use common::*;
 use drover::events::{append, read, Event};
 use drover::runner::{Out, Runner};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 const T0: u64 = 1_000_000;
 const HEAD: &str = "c856000000000000000000000000000000000000";
 const TICK_PID: u32 = 4242;
-
-#[derive(Clone, Copy, PartialEq)]
-enum Reach {
-    Down,
-    Hang,
-}
 
 struct Pr {
     head: &'static str,
@@ -28,7 +22,7 @@ struct World {
     base: Fake,
     now: Shared<u64>,
     pr: Shared<Option<Pr>>,
-    hosts: Shared<BTreeMap<String, Reach>>,
+    hung_hosts: Shared<BTreeSet<String>>,
     procs: Shared<BTreeMap<u32, (String, u64)>>,
     trace: Shared<Vec<String>>,
     ticks: Shared<Vec<(u64, i32)>>,
@@ -65,7 +59,7 @@ impl World {
             base,
             now: Shared::new(T0),
             pr: Shared::default(),
-            hosts: Shared::default(),
+            hung_hosts: Shared::default(),
             procs: Shared::default(),
             trace: Shared::default(),
             ticks: Shared::default(),
@@ -94,33 +88,26 @@ impl World {
     }
 
     fn remote(&self, host: &str) -> Option<Out> {
-        let reach = self.hosts.borrow().get(host).copied()?;
-        match reach {
-            Reach::Down => Some(Out {
-                code: 255,
-                stderr: format!("ssh: connect to host {host} port 22: Operation timed out"),
-                ..Out::default()
-            }),
-            Reach::Hang => {
-                let me = PID.get();
-                if me == 0 {
-                    return Some(Out {
-                        code: 124,
-                        ..Out::default()
-                    });
-                }
-                let (lock, cv) = &self.hung;
-                let mut g = lock.lock().unwrap();
-                *g = Some(me);
-                cv.notify_all();
-                while self.procs.borrow().contains_key(&me) {
-                    g = cv.wait(g).unwrap();
-                }
-                drop(g);
-                self.hosts.borrow_mut().remove(host);
-                std::panic::resume_unwind(Box::new("killed"));
-            }
+        if !self.hung_hosts.borrow().contains(host) {
+            return None;
         }
+        let me = PID.get();
+        if me == 0 {
+            return Some(Out {
+                code: 124,
+                ..Out::default()
+            });
+        }
+        let (lock, cv) = &self.hung;
+        let mut g = lock.lock().unwrap();
+        *g = Some(me);
+        cv.notify_all();
+        while self.procs.borrow().contains_key(&me) {
+            g = cv.wait(g).unwrap();
+        }
+        drop(g);
+        self.hung_hosts.borrow_mut().remove(host);
+        std::panic::resume_unwind(Box::new("killed"));
     }
 
     fn call(&self, prog: &str, args: &[String]) -> anyhow::Result<Out> {
@@ -339,7 +326,7 @@ fn hosts_seen(s: &Sim) {
 fn a_tick_hung_on_ssh_is_stopped_within_the_slo_and_the_next_tick_runs() {
     let mut s = Sim::new("sim-stuck-tick", AIR);
     hosts_seen(&s);
-    s.w.hosts.borrow_mut().insert("air".into(), Reach::Hang);
+    s.w.hung_hosts.borrow_mut().insert("air".into());
     s.minutes(30, |_| {});
     let heal = s.events("self-heal");
     assert_eq!(heal.len(), 1, "{}", s.story());
@@ -487,27 +474,4 @@ fn a_silent_reviewer_is_superseded_and_the_review_completes() {
 fn rev_superseded(s: &Sim) -> Vec<Event> {
     let rev = |e: &Event| e.str("agent").is_some_and(|a| a.starts_with("sendmeter-rev-12"));
     s.events("supersede").into_iter().filter(rev).collect()
-}
-
-#[test]
-fn an_offline_hosts_lanes_restart_on_the_main_host_after_15_minutes() {
-    let mut s = Sim::new("sim-offline", AIR);
-    hosts_seen(&s);
-    let d = json!({"role": "impl", "agent": "sendmeter-impl-12", "harness": "claude", "pane": "sendmeter-impl-12",
-        "workspace": "", "worktree": "/Users/me/.herdr/worktrees/sendmeter/issue-12", "branch": "issue-12",
-        "host": "air", "machine": "air"});
-    s.log("spawn", d);
-    s.w.hosts.borrow_mut().insert("air".into(), Reach::Down);
-    s.minutes(30, |_| {});
-    let moved = s.events("lane-moved");
-    assert_eq!(moved.len(), 1, "{}", s.story());
-    assert_eq!(moved[0].str("host"), Some("air"));
-    let down = T0;
-    assert!(
-        (down + 15 * 60..=down + 20 * 60).contains(&moved[0].ts),
-        "moved {} s after the host went down",
-        moved[0].ts - down
-    );
-    let sp = s.events("spawn");
-    assert_eq!(sp.last().unwrap().str("host"), Some("host_a"));
 }

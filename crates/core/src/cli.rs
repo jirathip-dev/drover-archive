@@ -411,10 +411,6 @@ enum Cmd {
         about = "#1785: the `integration` job's check, in a checkout of the integration head: the premerge gate once per head; green closes the job's open issue, red exits 1; #1762: `flaky`/`nightly`, gatekeeper's flaky list and red nightly gates as JSON lines"
     )]
     Integration(crate::integration::Args),
-    #[command(
-        about = "#1648: CI hosts only: the nightly soak on `[fleet.<n>.soak]` hosts; an issue per missed target"
-    )]
-    Soak(crate::soak::Args),
     #[command(about = "Each `[hosts]` host: on/off, reachable, tags, load, memory, disk and lanes (docs/hosts.md)")]
     #[command(alias = "host")]
     Hosts {
@@ -607,8 +603,6 @@ enum Cmd {
         #[arg(help = "Actually kill")]
         #[arg(long)]
         yes: bool,
-        #[arg(long, hide = true)]
-        host: Option<String>,
     },
     #[command(about = "Manage per-role provider profiles")]
     Profiles {
@@ -1131,22 +1125,13 @@ pub fn usage_for(local: crate::forge::words::Local) -> String {
 
 /// Entry point used by main and tests. Returns the process exit code.
 pub fn main_with(args: Vec<String>, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mut dyn Read) -> i32 {
-    let cli = match Cli::try_parse_from(&args) {
+    let cli = match Cli::try_parse_from(args) {
         Ok(c) => c,
         Err(e) => {
             e.print().ok();
             return if e.use_stderr() { 2 } else { 0 };
         }
     };
-    let lane_write = matches!(
-        cli.cmd,
-        Cmd::Ask { .. }
-            | Cmd::Answer { .. }
-            | Cmd::Verdict(crate::gate::cmd::Args { cmd: None, .. })
-            | Cmd::Done { .. }
-            | Cmd::Turn { .. }
-            | Cmd::Pr { cmd: Some(_), .. }
-    );
     let kicks_own = matches!(
         cli.cmd,
         Cmd::Turn { .. } | Cmd::Verdict(crate::gate::cmd::Args { cmd: None, .. })
@@ -1154,33 +1139,11 @@ pub fn main_with(args: Vec<String>, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Wri
     if let (true, Some(lane)) = (kicks_own, crate::config::env("DROVER_LANE")) {
         std::fs::write(hook::turn_mark(&ctx.state, &lane), "turn").ok();
     }
-    let mut sent: Vec<String> = args.into_iter().skip(1).collect();
-    let mut file = false;
-    for s in &mut sent {
-        if file {
-            *s = std::path::absolute(&*s).map_or(s.clone(), |p| p.display().to_string());
-        }
-        file = *s == "--file";
-    }
-    if matches!(cli.cmd, Cmd::Pr { cmd: Some(_), .. }) && crate::outbox::lane().is_some() {
-        if let Err(e) = crate::forge::cmd::inline_body(&mut sent) {
-            crate::stderr!("drover: {e:#}");
-            return 1;
-        }
-    }
     let under = Config::load(&ctx.config)
         .ok()
         .map(|c| runner::Configured::of(ctx, r, &c));
     let r: &dyn Runner = under.as_ref().map_or(r, |u| u);
-    let res = match lane_write.then(|| forward(&sent)).flatten() {
-        Some(o) => o.map(|o| {
-            write!(out, "{}", o.stdout).ok();
-            write_stderr(format_args!("{}", o.stderr));
-            o.code
-        }),
-        None => dispatch(cli.cmd, ctx, r, out, stdin),
-    };
-    match res {
+    match dispatch(cli.cmd, ctx, r, out, stdin) {
         Ok(code) => code,
         Err(e) => {
             if let Some(rf) = e.downcast_ref::<gate::Refusal>() {
@@ -1192,46 +1155,6 @@ pub fn main_with(args: Vec<String>, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Wri
             }
         }
     }
-}
-
-pub(crate) fn forward(args: &[String]) -> Option<Result<runner::Out>> {
-    let lane = crate::outbox::lane()?;
-    Some(crate::outbox::queue(&lane, args).map(|p| runner::Out {
-        code: 0,
-        stdout: crate::outbox::QUEUED.into(),
-        stderr: format!("drover: queued in {}\n", p.display()),
-    }))
-}
-
-pub(crate) fn foreign(args: &[String], lane: &str, events: &[Event], fleets: &[&str]) -> Option<String> {
-    let cli = Cli::try_parse_from(std::iter::once("drover").chain(args.iter().map(String::as_str)));
-    let is = |e: &&Event, f: &str, id: &str| e.kind == "needs-decision" && e.fleet == f && e.str("id") == Some(id);
-    let asked = |f: &str, id: &str| events.iter().rfind(|e| is(e, f, id))?.issue;
-    let (f, n) = match cli.map(|c| c.cmd) {
-        Err(e) => return Some(format!("unparsable: {}", e.kind())),
-        Ok(Cmd::LaneEvent { .. } | Cmd::Turn { .. }) => return None,
-        Ok(Cmd::Ask {
-            fleet: Some(fleet),
-            issue: Some(issue),
-            ..
-        }) => (fleet, issue),
-        Ok(Cmd::Done { fleet, issue, .. } | Cmd::Kick { fleet, issue, .. }) => (fleet, issue.to_string()),
-        Ok(Cmd::Verdict(a)) => a.of(),
-        Ok(Cmd::Pr { cmd: Some(c), .. }) => {
-            let (f, n) = c.of();
-            (f.to_string(), n.to_string())
-        }
-        Ok(Cmd::Answer { fleet, id, .. }) => (fleet.clone(), asked(&fleet, &id).map_or("-".into(), |n| n.to_string())),
-        _ => {
-            return Some(format!(
-                "`{}` is no lane's own verb",
-                args.first().map_or("", String::as_str)
-            ))
-        }
-    };
-    let unknown = (!fleets.contains(&f.as_str())).then(|| format!("fleet {f} is not configured"));
-    unknown
-        .or_else(|| (!lane.starts_with(&format!("{f}:{n}:"))).then(|| format!("names {f}#{n}, not the lane's {lane}")))
 }
 
 pub(crate) fn run(args: &[&str], ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write) -> Result<i32> {
@@ -1858,7 +1781,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 }
                 Cmd::Reclaim { apply } => check::reclaim(ctx, &cfg, r, out, stdin, apply)?,
                 Cmd::Stop { agent } => check::stop(ctx, &cfg, r, out, &agent)?,
-                Cmd::Kill { agent, yes, host } => check::kill(ctx, &cfg, r, out, (&agent, host.as_deref()), yes)?,
+                Cmd::Kill { agent, yes } => check::kill(ctx, &cfg, r, out, &agent, yes)?,
                 Cmd::Verdict(a) => return gate::cmd::cli(ctx, &cfg, r, out, a),
                 Cmd::Merge { fleet, issue } => gate::merge(ctx, &cfg, r, out, &fleet, issue)?,
                 Cmd::Extend {
@@ -1941,7 +1864,6 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 Cmd::Epic(a) => writeln!(out, "{}", crate::epic::cli(ctx, &cfg, r, a)?)?,
                 Cmd::Job(a) => return crate::jobs::cli(ctx, &cfg, r, out, &a),
                 Cmd::Integration(a) => return crate::integration::cli(ctx, &cfg, r, out, &a),
-                Cmd::Soak(a) => return crate::soak::run(ctx, &cfg, r, out, &a.fleet),
                 Cmd::Park { fleet, issue, why, by } => {
                     gate::needs_human(ctx, &cfg, r, out, (&fleet, issue), "park", (false, &by, why.as_deref()))?;
                 }
@@ -2143,9 +2065,6 @@ fn heavy(ctx: &Ctx, r: &dyn Runner, a: crate::heavy::Args) -> Result<i32> {
 }
 
 fn lane_event(ctx: &Ctx, kind: &str, mut d: serde_json::Value) {
-    if forward(&runner::argv(&["lane-event", kind, &d.to_string()])).is_some() {
-        return;
-    }
     let lane = crate::config::env("DROVER_LANE").unwrap_or_default();
     let mut it = lane.split(':');
     let (fleet, issue) = (it.next().unwrap_or_default(), it.next().and_then(|n| n.parse().ok()));

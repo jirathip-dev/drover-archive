@@ -45,7 +45,6 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `slow_secs` | `300` | the slow tick and the housekeeping job run every this many seconds; each housekeeping chore's budget |
 | `form_categories` | `["trailer", "stale-baseline", "docs-fresh", "migration-redate", "infra"]` | the finding tags a `FAIL (form-only)` may carry |
 | `form_rounds` | `3` | form-only FAILs per issue that don't count as a review round |
-| `import_max_age_hours` | `24` | a remote host's asks older than this are never imported |
 | `max_pushes_per_pass` | `3` | push alerts `check` sends a pass before a summary |
 | `max_parallel_spawns` | `6` | concurrent detached spawn kicks on the main host (0: in the pass) |
 | `max_in_flight_total` | `6` | PRs in flight across every fleet before a first start is refused `IN_FLIGHT_CAP` (0: off) |
@@ -124,7 +123,6 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `orchestrator_reply_minutes` | `10` | an owner message with no orchestrator reply this long gets a `no reply yet` row |
 | `orchestrator_change_minutes` | `30` | an orchestrator's answer may not change one this long after it |
 | `ask_waiting_minutes` | `30` | an owner ask open this long alerts `ask-waiting` |
-| `outbox_stale_minutes` | `5` | a remote lane's outbox line undelivered this long alerts `outbox-stale` |
 | `host_offline_minutes` | `15` | a remote host unreachable this long has its open lanes restarted on the main host |
 | `host_down_secs` | `60` | a host a pass could not reach gets no ssh from any drover command this long |
 | `kick_max_secs` | `300` | a kick running this long is ended by the next tick and logged `kick-killed` (a merge's: `gate_check_minutes`) |

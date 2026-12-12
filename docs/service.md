@@ -26,22 +26,14 @@ dependency, `tokio`, in its own crate (`crates/service`); every other crate stay
 - **The board** is not served here: the `serve` job runs it as its own binary, `drover-serve` (#1755).
 - **Links** (#1319, #1309 step 2): one thread per host, this one included, holds `drover hosts watch` open there
   (over ssh to a boat; a child process here). The watcher sends a whole report first, a new one within
-  `link_poll_millis` of any outbox line, `verdict.md` or shed session change (and every `link_sample_secs`), and a
-  beat every `link_beat_secs`. Each frame goes through the same intake as the fast step's poll: the view, the
-  `lane-state` stamps, and each outbox line run once as its lane (a `turn done` kicks its issue at once), then
-  acked on the watcher's stdin (`<worktree>\t<sent>`) so later reports leave it out. A host whose link is live is
+  `link_poll_millis` of any `verdict.md` or shed session change (and every `link_sample_secs`), and a
+  beat every `link_beat_secs`. Each frame goes through the same intake as the fast step's poll: the view and the
+  `lane-state` stamps. A host whose link is live is
   not polled. No frame for `link_stale_secs`, a frame out of order or a closed pipe cuts the link; it is dialled
   again after 1 s, doubling to `link_retry_max_secs`, and its first report brings the view level. `drover check`
   alerts `link-down` for a host with lanes not live for `link_down_minutes` while the service runs, `link-up` once
   it is live again; the `links` services row says how many are live. With the service stopped every host is
   polled, as before.
-
-## Remote lanes
-
-A lane on another host appends its commands to its worktree's outbox (#389, `DROVER_OUTBOX`); the host's link
-delivers each line within `link_poll_millis` and acks it (Links, above). It holds no key, token or route to the main
-host (#1322 removed the HTTP path, owner decision q2026). The main host keeps controlling other hosts over ssh
-(spawn, read, kill).
 
 ## Robustness
 

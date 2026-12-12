@@ -142,10 +142,6 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "form-only FAILs per issue that don't count as a review round",
     ),
     (
-        "import_max_age_hours",
-        "a remote host's asks older than this are never imported",
-    ),
-    (
         "max_pushes_per_pass",
         "push alerts `check` sends a pass before a summary",
     ),
@@ -426,10 +422,6 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
     (
         "ask_waiting_minutes",
         "an owner ask open this long alerts `ask-waiting`",
-    ),
-    (
-        "outbox_stale_minutes",
-        "a remote lane's outbox line undelivered this long alerts `outbox-stale`",
     ),
     (
         "host_offline_minutes",

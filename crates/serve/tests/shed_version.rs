@@ -1,7 +1,7 @@
 use crate::common;
 use common::*;
 use drover::events::{read, Event};
-use drover::shed::proto::{Response, BUILD, PROTOCOL, VERSION};
+use drover::shed::proto::{BUILD, PROTOCOL, VERSION};
 use drover::shed::{MIN_PROTOCOL, UPDATE};
 
 const FLEET: &str = "[fleet.drover]\nrepo = \"jirathip-dev/drover\"\nlocal = \"/x/drover\"\nintegration = \"staging\"\n\n[fleet.drover.role.impl]\nharness = \"claude\"\n";
@@ -77,40 +77,6 @@ fn doctor_shows_the_local_shed_against_drovers_and_fails_on_another_protocol() {
         "✗ shed — SHED_VERSION: shed serve is 0.0.0 (unknown) protocol 0, drover needs shed protocol {MIN_PROTOCOL} or newer → {UPDATE}"
     );
     assert!(out.lines().any(|l| l.starts_with(&want)), "{out}");
-}
-
-#[test]
-fn doctor_gives_each_enabled_remote_host_a_shed_line_or_unreachable() {
-    let b = FakeShed::new();
-    let hosts = "[hosts.far]\nmachine = \"far\"\n\n[hosts.gone]\nmachine = \"gone\"\n\n\
-                 [hosts.off]\nmachine = \"off\"\nenabled = false\n";
-    let c = ctx(&tmpdir("shedv-hosts"), &b.config(&format!("{FLEET}\n{hosts}")));
-    let ssh = "ssh -oBatchMode=yes -oConnectTimeout=10 -oControlMaster=auto -oControlPath=/tmp/drover-ssh-%C \
-               -oControlPersist=10m far -- ";
-    let mut old = drover::shed::proto::Hello::ours();
-    (old.version, old.build, old.protocol) = ("0.0.0".into(), String::new(), 0);
-    let hello = serde_json::json!(Response::ok(serde_json::json!(1), serde_json::json!(old)));
-    let ls = serde_json::json!(Response::ok(serde_json::json!(2), serde_json::json!([])));
-    let f = Fake::default()
-        .reply(&format!("{ssh}'sh' '-c' 'uname"), "Linux\nx86_64\n/home/me\n")
-        .reply("herdr --machine far agent list", NO_AGENTS)
-        .reply(
-            &format!("{ssh}'shed' 'connect' '--autostart'"),
-            &format!("{hello}\n{ls}\n"),
-        );
-    let (_, out) = run(&c, &f, &["doctor"]);
-    let lines: Vec<_> = out.lines().filter(|l| l.contains(" shed —")).collect();
-    let far = format!(
-        "✗ host far shed — SHED_VERSION: shed serve is 0.0.0 (unknown) protocol 0, drover needs shed protocol {MIN_PROTOCOL} or newer → "
-    );
-    assert_eq!(lines.len(), 2, "{out}");
-    assert!(lines[0].starts_with("✓ shed — server "), "{out}");
-    assert!(lines[1].starts_with(&far), "{out}");
-    let gone: Vec<_> = out.lines().filter(|l| l.contains("host gone")).collect();
-    assert!(
-        gone.len() == 1 && gone[0].starts_with("✗ host gone — unreachable (ssh: "),
-        "{out}"
-    );
 }
 
 #[test]

@@ -231,11 +231,6 @@ impl Plan {
         PathBuf::from(format!("{}.env", self.worktree.display()))
     }
 
-    /// A remote lane's hook rules, beside its worktree on its host.
-    pub fn rules_file(&self) -> PathBuf {
-        PathBuf::from(format!("{}.rules.json", self.worktree.display()))
-    }
-
     fn at(&mut self, pl: &crate::hosts::Placed, f: &Fleet) {
         self.env.extend(shared_target(&pl.root, f, &self.agent));
         self.env.insert("DROVER_HOST".into(), pl.name.clone());
@@ -727,8 +722,6 @@ pub const OWN_FILES: &[&str] = &[
     "body.md",
     ".verify-browser.mjs",
     ".verify.md",
-    crate::outbox::FILE,
-    crate::outbox::ACKED,
 ];
 
 const OWN_REPO: [&str; 4] = [
@@ -956,8 +949,6 @@ pub struct Opts {
     /// Why a live lane still progressing inside `stall_minutes` is superseded (logged on the `supersede` event)
     #[arg(long, requires = "supersede")]
     pub why: Option<String>,
-    #[arg(long, hide = true)]
-    pub host: Option<String>,
     /// Fix round that merges the integration branch into a conflicting or behind PR
     #[arg(long)]
     pub update: bool,
@@ -1075,8 +1066,7 @@ fn start(
     }
     let mut p = crate::pr_adopt::planned(ctx, cfg, r, (fleet, issue, role), o.dry_run)?;
     let ev = crate::reroot::on_root(r, working(&ctx.state)?, (fleet, f))?;
-    let host = o.host.clone().or_else(|| crate::starts::admitted(ctx, fleet, issue));
-    let placed = crate::hosts::place(ctx, cfg, r, &ev, (fleet, issue, role), (host.as_deref(), &|_| None))
+    let placed = crate::hosts::place(ctx, cfg, r, &ev, (fleet, issue, role), &|_| None)
         .inspect_err(|e| no_webkit(ctx, cfg, &ev, (fleet, issue), e))?;
     if let Some(why) = crate::breaker::says(&ev, placed.as_ref().map_or("local", |pl| pl.name.as_str())) {
         return refused("RUNTIME_DOWN", why);
@@ -1085,11 +1075,6 @@ fn start(
     let (base, r): (&dyn Runner, &dyn Runner) = (r, &on);
     if let Some(pl) = &placed {
         p.at(pl, f);
-        if pl.machine.is_some() {
-            p.env.insert("DROVER_OUTBOX".into(), "1".into());
-            p.env
-                .insert("DROVER_RULES".into(), p.rules_file().display().to_string());
-        }
     }
     p.env.extend(crate::roots::lane_caches(ctx, cfg, f, placed.as_ref()));
     let hm = placed.as_ref().and_then(|pl| pl.home.as_deref());
@@ -1311,14 +1296,6 @@ fn start(
         event("supersede", d)?;
     }
     crate::check::stop_rounds(ctx, cfg, base, (fleet, issue, role), &p.agent)?;
-    let moved = (placed.as_ref())
-        .and_then(|pl| last_spawn(&events, &p.agent).filter(|e| e.str("machine") != pl.machine.as_deref()));
-    if let Some((e, owt)) = moved
-        .and_then(|e| Some((e, e.str("worktree")?)))
-        .filter(|_| wip.is_none())
-    {
-        wip = crate::check::save_lane(ctx, saved, &crate::hosts::On::of(base, Some(e)), &p.agent, owt)?;
-    }
 
     let mut sha = None;
     let (note, history);
@@ -1335,7 +1312,7 @@ fn start(
         crate::design::tools(ctx, cfg, r, (fleet, issue, &p.agent), &recipe)?;
         let spec = refspec(&p.branch);
         let pushed = || crate::clone::fetch(ctx, r, Path::new(&local), &["origin", &spec]).is_ok();
-        if (moved.is_some() && p.family != "rev" || crate::pr_adopt::on_origin(ctx, f, base, &p)) && pushed() {
+        if crate::pr_adopt::on_origin(ctx, f, base, &p) && pushed() {
             p.base = format!("origin/{}", p.branch);
         }
         let make = || -> Result<()> {
@@ -1447,15 +1424,6 @@ fn start(
         on.write(&crate::sandbox::file(&p), &home(vec![rules]).remove(0))?;
         on.write(&crate::sandbox::tmp(&p).join(".keep"), "")?;
     }
-    let rules = placed.as_ref().filter(|pl| pl.machine.is_some());
-    let hygiene = crate::hygiene::of(ctx, Some(r), cfg, fleet);
-    let rules = rules.map(|pl| crate::hook::Rules {
-        hygiene,
-        ..crate::hook::Rules::resolve(cfg, fleet, role, &pl.name)
-    });
-    if let Some(rl) = &rules {
-        on.write(&p.rules_file(), &serde_json::to_string(rl)?)?;
-    }
     let (pane, host) = (p.agent.clone(), placed.as_ref().map(|pl| (&pl.name, &pl.machine)));
     let d = json!({"agent": p.agent, "role": role, "host": host.map(|h| h.0), "machine": host.and_then(|h| h.1.as_ref()),
         "worktree": p.worktree, "pane": pane});
@@ -1501,9 +1469,6 @@ fn start(
             }
             if let Some(h) = sha.filter(|h| !h.is_empty()) {
                 d.put("sha", json!(h));
-            }
-            if let Some(rl) = &rules {
-                d.put("rules", json!(rl));
             }
             if let Some((agent, old)) = prior.and_then(|e| Some((e.str("agent")?, e.str("pane")?))) {
                 if o.supersede && confirmed && old != pane && !agents.iter().any(|a| a.name == old) {
@@ -1919,7 +1884,7 @@ pub fn orphans(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> 
         }
     }
     if any {
-        crate::link::look(ctx, cfg, r, out, true)?;
+        crate::link::look(ctx, cfg, r, true)?;
     }
     Ok(any)
 }

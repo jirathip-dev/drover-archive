@@ -90,25 +90,19 @@ fn report(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (name, m): (&str, Option<&str
 }
 
 /// The poll: one report from each host at once (every host with `all`, else those `View::stale` names), each applied in turn, lane states stamped; the view after it.
-pub fn look(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, all: bool) -> Result<view::View> {
+pub fn look(ctx: &Ctx, cfg: &Config, r: &dyn Runner, all: bool) -> Result<view::View> {
     let v = view::View::load(ctx, cfg)?;
     let due: Vec<&str> = v.stale();
-    poll(ctx, cfg, r, out, &|name, _| all && !v.live(name) || due.contains(&name))
+    poll(ctx, cfg, r, &|name, _| all && !v.live(name) || due.contains(&name))
 }
 
 /// The host at `m` polled now unless its link is live: after a lane starts there, so the view holds its session.
 pub fn look_at(ctx: &Ctx, cfg: &Config, r: &dyn Runner, m: Option<&str>) -> Result<view::View> {
     let v = view::View::load(ctx, cfg)?;
-    poll(ctx, cfg, r, &mut std::io::sink(), &|name, x| x == m && !v.live(name))
+    poll(ctx, cfg, r, &|name, x| x == m && !v.live(name))
 }
 
-fn poll(
-    ctx: &Ctx,
-    cfg: &Config,
-    r: &dyn Runner,
-    out: &mut dyn Write,
-    pick: &dyn Fn(&str, Option<&str>) -> bool,
-) -> Result<view::View> {
+fn poll(ctx: &Ctx, cfg: &Config, r: &dyn Runner, pick: &dyn Fn(&str, Option<&str>) -> bool) -> Result<view::View> {
     let events = working(&ctx.state)?;
     let off = crate::hosts::idle_off(cfg, &events);
     let known = hosts(cfg);
@@ -124,10 +118,7 @@ fn poll(
         let f = report(ctx, cfg, r, (&name, m.as_deref()), &events);
         (name, m, f)
     };
-    let (here, there): (Vec<_>, Vec<_>) = all.into_iter().partition(|h| h.1.is_none());
-    let mut got: Vec<_> = here.into_iter().map(one).collect();
-    got.extend(crate::hosts::each(there, one));
-    for (name, m, f) in got {
+    for (name, m, f) in all.into_iter().map(one) {
         if let Ok(Frame {
             body: frame::Body::Report(rep @ frame::Report { shed: None, .. }),
             ..
@@ -140,7 +131,7 @@ fn poll(
                 crate::session::look::seed(&on, &b.wire, crate::session::look::Look { terms, words });
             }
         }
-        intake::apply(ctx, cfg, r, out, (&name, m.as_deref()), (f, false))?;
+        intake::apply(ctx, cfg, (&name, m.as_deref()), (f, false))?;
     }
     let v = view::View::load(ctx, cfg)?;
     crate::session::stamp::observe(ctx, cfg, r, &v.sessions())?;
@@ -163,7 +154,7 @@ pub fn run(ctx: &Ctx, r: &dyn Runner, (name, m): (&str, Option<&str>), clock: fn
                 let (heard, why) = dial(&c, &cfg, r, (name, m), clock);
                 wait = if heard { 1 } else { wait };
                 let c = Ctx { now: clock(), ..c };
-                intake::apply(&c, &cfg, r, &mut std::io::sink(), (name, m), (Err(why), true)).ok();
+                intake::apply(&c, &cfg, (name, m), (Err(why), true)).ok();
             }
         }
         crate::clock::sleep(std::time::Duration::from_secs(wait));
@@ -211,9 +202,7 @@ fn dial(
                 now: clock(),
                 ..ctx.clone()
             };
-            for ack in intake::apply(&c, cfg, r, &mut std::io::sink(), (name, m), (Ok(f), true))? {
-                send(&ack)?;
-            }
+            intake::apply(&c, cfg, (name, m), (Ok(f), true))?;
             if report {
                 let mut seen = view::View::load(&c, cfg)?.sessions();
                 seen.0.retain(|h| h.0.as_deref() == m);
@@ -237,7 +226,7 @@ pub fn sessions(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> crate::session::Sess
 
 /// The view, every host with no fresh word polled first (a `drover` command's start; never serve's).
 pub fn fresh(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<view::View> {
-    look(ctx, cfg, r, &mut std::io::sink(), false)
+    look(ctx, cfg, r, false)
 }
 
 /// File `path` of spawn `sp`'s host: its verdict.md from the view when it has it, else read there.

@@ -1,4 +1,4 @@
-use super::frame::{Line, Seen, Worktree};
+use super::frame::{Seen, Worktree};
 use crate::config::Config;
 use crate::events::Event;
 use crate::session::{Session, Sessions};
@@ -147,14 +147,5 @@ impl View {
     pub fn build(&self, m: Option<&str>) -> Option<&str> {
         let h = self.hosts.iter().find(|h| h.1.as_deref() == m)?.2.as_ref()?;
         h.build.as_deref()
-    }
-    /// Every outbox line a host with fresh word reported, with its machine.
-    pub fn lines(&self) -> impl Iterator<Item = (Option<&str>, &Line)> {
-        let up = self.lanes.iter().filter(|l| self.up(l.0.as_deref()));
-        up.flat_map(|l| {
-            l.1.worktree
-                .iter()
-                .flat_map(|w| w.lines.iter().map(|x| (l.0.as_deref(), x)))
-        })
     }
 }

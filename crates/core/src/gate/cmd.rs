@@ -38,19 +38,6 @@ pub enum Sub {
     },
 }
 
-impl Args {
-    /// The fleet and issue it names.
-    pub fn of(self) -> (String, String) {
-        match self.cmd {
-            Some(Sub::Check { fleet, issue, .. }) => (fleet, issue.to_string()),
-            None => (
-                self.fleet.unwrap_or_default(),
-                self.issue.unwrap_or_default().to_string(),
-            ),
-        }
-    }
-}
-
 /// `drover verdict` or `drover verdict check`.
 pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args) -> Result<i32> {
     match a {

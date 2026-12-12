@@ -254,7 +254,7 @@ pub fn look(c: &Ctx, r: &dyn Runner) {
         .filter(|_| r.shed().is_none())
         .map(|b| drover::shed::With(r, b));
     let r: &dyn Runner = with.as_ref().map_or(r, |w| w);
-    drover::link::look(c, &cfg, r, &mut std::io::sink(), true).unwrap();
+    drover::link::look(c, &cfg, r, true).unwrap();
 }
 
 struct Remote<'a>(&'a dyn Runner, drover::config::Limits);

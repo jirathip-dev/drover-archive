@@ -7,7 +7,7 @@ use serde_json::json;
 use std::io::Write;
 
 /// The housekeeping chores in order and the `[limits]` keys that time them; each runs under its own `slow_secs` budget.
-pub const CHORES: [(&str, &[&str]); 11] = [
+pub const CHORES: [(&str, &[&str]); 10] = [
     (
         "check",
         &[
@@ -15,7 +15,6 @@ pub const CHORES: [(&str, &[&str]); 11] = [
             "ask_default_minutes",
             "ask_waiting_minutes",
             "ask_expire_hours",
-            "outbox_stale_minutes",
             "acp_start_minutes",
             "idle_reap_minutes",
             "done_close_minutes",
@@ -38,7 +37,6 @@ pub const CHORES: [(&str, &[&str]); 11] = [
         ],
     ),
     ("jobs", &[]),
-    ("soak", &[]),
     (
         "compact",
         &[
@@ -76,7 +74,6 @@ fn chore(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, name: &st
             .and_then(|_| crate::pipelines::kept::prune(ctx, cfg, out, false))
             .map(drop),
         "jobs" => crate::jobs::tick(ctx, cfg, r, out),
-        "soak" => crate::soak::nightly(ctx, cfg, r),
         "backup" => crate::backup::chore(ctx, cfg, r, out),
         _ => compact(ctx, cfg, out),
     }

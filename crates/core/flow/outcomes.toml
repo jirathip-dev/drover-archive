@@ -44,4 +44,4 @@ host-wait = ["DISK_BUDGET", "DISK_LOW", "HOST_BUSY", "LOGIN_NEEDED", "MEM_LOW"]
 # repeat: a refusal that repeats every pass by design and never becomes a stuck card
 repeat = ["EXIT", "ERROR", "STUCK"]
 # owner: a respawn refused for a reason only the owner can fix: a card at once
-owner = ["ACCOUNT_ENV", "ACP_UNGUARDED", "DESIGN_MAIN_ONLY", "MCP_FORBIDDEN", "SECRET_IN_WIP"]
+owner = ["ACCOUNT_ENV", "ACP_UNGUARDED", "MCP_FORBIDDEN", "SECRET_IN_WIP"]

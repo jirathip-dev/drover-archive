@@ -1,10 +1,8 @@
-use super::frame::{Body, Frame, Line, Report, Seen, Verdict, Watch, Worktree, V};
+use super::frame::{Body, Frame, Report, Seen, Verdict, Watch, Worktree, V};
 use crate::runner::{ok, Runner};
-use serde_json::Value;
 use std::path::Path;
 
 const VERDICT_MAX: usize = 64 * 1024;
-use crate::outbox::{ACKED, FILE};
 
 fn head(r: &dyn Runner, wt: &str) -> Option<(String, u64)> {
     let g = ok(r, "git", &["-C", wt, "log", "-1", "--format=%H %ct"]).ok()?;
@@ -29,40 +27,7 @@ fn verdict(wt: &str) -> Option<Verdict> {
     })
 }
 
-fn acked(wt: &str) -> u64 {
-    let p = Path::new(wt).join(ACKED);
-    std::fs::read_to_string(p)
-        .ok()
-        .and_then(|t| t.trim().parse().ok())
-        .unwrap_or(0)
-}
-
-fn ack(line: &str) {
-    let Some((wt, sent)) = line.split_once('\t') else {
-        return;
-    };
-    let Some(sent) = sent.trim().parse::<u64>().ok().filter(|s| *s > acked(wt)) else {
-        return;
-    };
-    std::fs::write(Path::new(wt).join(ACKED), sent.to_string()).ok();
-}
-
-fn lines(wt: &str) -> Vec<Line> {
-    let text = std::fs::read_to_string(Path::new(wt).join(FILE)).unwrap_or_default();
-    let done = acked(wt);
-    let line = |l: &str| {
-        let v: Value = serde_json::from_str(l).ok()?;
-        Some(Line {
-            worktree: wt.into(),
-            sent: v.get("ts")?.as_u64()?,
-            lane: v.get("lane")?.as_str()?.into(),
-            args: serde_json::from_value(v.get("args")?.clone()).ok()?,
-        })
-    };
-    text.lines().filter_map(line).filter(|l| l.sent > done).collect()
-}
-
-/// This host's whole truth for `watch`: its shed's sessions, each named worktree's facts and outbox lines.
+/// This host's whole truth for `watch`: its shed's sessions and each named worktree's facts.
 pub fn report(r: &dyn Runner, watch: &Watch) -> Report {
     let looked = crate::session::list::wire(r).and_then(|w| crate::session::look::now(r, &w));
     let (mut sessions, words, shed) = match looked {
@@ -87,7 +52,6 @@ pub fn report(r: &dyn Runner, watch: &Watch) -> Report {
             head,
             dirty: crate::spawn::dirty(r, Path::new(wt)),
             verdict: verdict(wt),
-            lines: lines(wt),
         };
         let at = sessions.iter().position(|s| s.cwd.starts_with(wt));
         lanes.push(Seen {
@@ -139,16 +103,13 @@ fn stamp(r: &dyn Runner, watch: &Watch) -> String {
         all.iter().map(one).collect::<Vec<_>>()
     });
     let stat = |wt: &String| {
-        let files = [FILE, "verdict.md", ACKED].map(|f| {
-            let m = std::fs::metadata(Path::new(wt).join(f)).ok();
-            m.map(|m| (m.len(), m.modified().ok()))
-        });
-        format!("{wt} {files:?}")
+        let m = std::fs::metadata(Path::new(wt).join("verdict.md")).ok();
+        format!("{wt} {:?}", m.map(|m| (m.len(), m.modified().ok())))
     };
     format!("{seen:?} {:?}", watch.worktrees.iter().map(stat).collect::<Vec<_>>())
 }
 
-/// `drover hosts watch`: the `Watch` on `stdin`'s first line answered with a `Report`, then one a change and a `Beat` when idle, until a frame cannot be written or `stdin` closes. Each later line of `stdin` is a new `Watch`, or an ack: `<worktree>\t<sent>`.
+/// `drover hosts watch`: the `Watch` on `stdin`'s first line answered with a `Report`, then one a change and a `Beat` when idle, until a frame cannot be written or `stdin` closes. Each later line of `stdin` is a new `Watch`.
 pub fn watch(
     r: &dyn Runner,
     stdin: &mut (dyn std::io::Read + Send),
@@ -188,7 +149,7 @@ pub fn watch(
                 loop {
                     match rx.try_recv() {
                         Ok(l) if l.starts_with('{') => (w, fresh) = (serde_json::from_str(&l)?, true),
-                        Ok(l) => ack(&l),
+                        Ok(_) => {}
                         Err(std::sync::mpsc::TryRecvError::Empty) => break,
                         Err(std::sync::mpsc::TryRecvError::Disconnected) => return Ok(()),
                     }

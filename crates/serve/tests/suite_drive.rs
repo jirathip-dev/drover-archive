@@ -37,8 +37,6 @@ mod offline_tick;
 mod pass_profile;
 #[path = "pass_run_for.rs"]
 mod pass_run_for;
-#[path = "paused_delivery.rs"]
-mod paused_delivery;
 #[path = "pending_actions.rs"]
 mod pending_actions;
 #[path = "respawn_loop.rs"]

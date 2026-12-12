@@ -1166,10 +1166,6 @@ impl Runner for Boats {
     }
 }
 
-fn boats() -> (drover::Ctx, Boats) {
-    boats_queued(true)
-}
-
 fn boats_queued(queued: bool) -> (drover::Ctx, Boats) {
     let lanes: Vec<(String, u64)> = (1..=30).map(|n| ("sendmeter".into(), n)).collect();
     boats_in(queued, "", &lanes)
@@ -1258,40 +1254,6 @@ fn boats_in(queued: bool, fleets: &str, lanes: &[(String, u64)]) -> (drover::Ctx
 }
 
 #[test]
-fn a_pass_over_30_lanes_on_4_boats_at_700ms_a_call_is_under_20s_and_drive_slow_names_each_host() {
-    let (c, r) = boats();
-    let t = Instant::now();
-    let (code, out) = run(&c, &r, &["drive"]);
-    let secs = t.elapsed().as_secs_f64();
-    assert_eq!(code, 0, "{out}");
-    let calls = r.calls.lock().unwrap().len();
-    report(&format!(
-        "#1308 perf (30 lanes on 4 boats, 10 starts, +700 ms per remote call): drive {secs:.1} s, {calls} remote calls"
-    ));
-    assert_eq!(out.matches(" start: ").count(), 10, "{out}");
-    let ev = drover::events::read(&c.state).unwrap().to_vec();
-    let p = ev.iter().rfind(|e| e.kind == "drive-pass").unwrap();
-    for b in ["b1", "b2", "b3", "b4"] {
-        assert!(p.val("remote")[b]["calls"].as_u64() > Some(0), "{:?}", p.data);
-    }
-    assert!(p.val("steps")["spawns"].as_f64().is_some(), "{:?}", p.data);
-    assert_time!(secs < 20.0, "a drive pass took {secs:.1} s (target < 20)");
-    r.slow.store(false, Relaxed);
-    let toml = std::fs::read_to_string(&c.config).unwrap();
-    std::fs::write(&c.config, toml.replace("[limits]\n", "[limits]\npass_max_secs = 1\n")).unwrap();
-    assert_eq!(run(&c, &r, &["check"]).0, 0);
-    let ev = drover::events::read(&c.state).unwrap().to_vec();
-    let why = ev
-        .iter()
-        .find(|e| e.kind == "drive-slow")
-        .and_then(|e| e.str("reason"))
-        .unwrap_or_default();
-    assert!(why.contains("slowest step: ") && why.contains("; remote: b"), "{why}");
-    report(&format!("#1308 drive-slow: {why}"));
-    assert_eq!(why.matches(" calls ").count(), 4, "{why}");
-}
-
-#[test]
 fn a_step_over_30_lanes_on_4_boats_makes_one_report_call_per_host_and_reads_none_after() {
     let (c, r) = boats_queued(false);
     let t = Instant::now();
@@ -1321,43 +1283,6 @@ fn a_step_over_30_lanes_on_4_boats_makes_one_report_call_per_host_and_reads_none
     let by = r.per_host();
     assert_eq!(by, one, "the next step: one report a host, no probe: {by:?}");
     assert_time!(secs < 5.0, "drive took {secs:.1} s (target < 5)");
-}
-
-#[test]
-fn a_boat_lanes_turn_end_is_acted_on_in_the_next_step_inside_5s() {
-    let (c, r) = boats_queued(false);
-    let wt = tmpdir("boat-wt");
-    std::fs::create_dir_all(wt.join(".drover")).unwrap();
-    let d = json!({"role": "impl", "agent": "sendmeter-impl-41", "harness": "claude", "pane": "sendmeter-impl-41",
-                   "runtime": "shed", "worktree": wt, "branch": "issue-41", "host": "b2", "machine": "b2"});
-    append(&c.state, &Event::new(NOW - 900, "sendmeter", Some(41), "spawn", d)).unwrap();
-    let line = json!({"args": ["turn", "blocked", "--why", "needs a key"], "lane": "sendmeter:41:impl", "ts": NOW * 1000 - 2_000});
-    std::fs::write(wt.join(".drover/outbox.jsonl"), format!("{line}\n")).unwrap();
-    let t = Instant::now();
-    let (code, out) = run(&c, &r, &["drive"]);
-    let secs = t.elapsed().as_secs_f64();
-    assert_eq!(code, 0, "{out}");
-    let ev = drover::events::read(&c.state).unwrap().to_vec();
-    let turn = ev.iter().find(|e| e.is("turn-end", "sendmeter", 41));
-    assert_eq!(turn.and_then(|e| e.str("state")), Some("blocked"), "{out}");
-    let ran = ev.iter().find(|e| e.is("outbox", "sendmeter", 41)).unwrap();
-    assert_eq!(
-        (ran.val("code"), ran.val("lag_ms")),
-        (&json!(0), &json!(2_000)),
-        "{:?}",
-        ran.data
-    );
-    report(&format!(
-        "#1309 event-to-action: a boat lane's turn end is applied by the next step, which took {secs:.1} s (target < 5)"
-    ));
-    assert_time!(secs < 5.0, "the step took {secs:.1} s (target < 5)");
-    assert_eq!(run(&c, &r, &["drive"]).0, 0);
-    let again = drover::events::read(&c.state).unwrap();
-    assert_eq!(
-        again.iter().filter(|e| e.is("turn-end", "sendmeter", 41)).count(),
-        1,
-        "a line runs once"
-    );
 }
 
 #[test]

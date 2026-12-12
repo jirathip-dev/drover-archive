@@ -499,8 +499,6 @@ pub struct Fleet {
     /// The jobs after their layers are merged and checked (`Config::parse`).
     #[serde(skip)]
     pub jobs: BTreeMap<String, crate::jobs::Job>,
-    /// `[fleet.<n>.soak]`: `tick` runs `drover soak` nightly against these targets; unset: never.
-    pub soak: Option<crate::soak::Soak>,
     /// `[fleet.<n>.heavy]`: kind → command patterns (`*` any text) its lanes run in a host's heavy slots.
     #[serde(default)]
     pub heavy: BTreeMap<String, Vec<String>>,
@@ -785,8 +783,6 @@ pub struct Role {
     /// Host tags this role's lanes need besides the fleet's.
     #[serde(default)]
     pub needs: Vec<String>,
-    /// The host its lanes always run on (`main`: the one without `machine`); `design` defaults to `main`.
-    pub host: Option<String>,
     /// The shed account its ACP runs use: a name or `auto`; unset is the fleet's.
     pub account: Option<String>,
     /// The default orchestrator `Config::parse` adds for a fleet without one: its impl role on `lane-orchestrator` (`orchestrator::of_impl`).
@@ -859,7 +855,6 @@ pub struct Limits {
     pub slow_secs: u64,
     pub form_categories: Vec<String>,
     pub form_rounds: u32,
-    pub import_max_age_hours: u64,
     pub max_pushes_per_pass: usize,
     pub max_parallel_spawns: usize,
     pub max_in_flight_total: usize,
@@ -933,7 +928,6 @@ pub struct Limits {
     pub orchestrator_reply_minutes: u64,
     pub orchestrator_change_minutes: u64,
     pub ask_waiting_minutes: u64,
-    pub outbox_stale_minutes: u64,
     pub host_offline_minutes: u64,
     pub host_down_secs: u64,
     pub kick_max_secs: u64,
@@ -1052,7 +1046,6 @@ impl Default for Limits {
             slow_secs: 300,
             form_categories: default_forms(),
             form_rounds: 3,
-            import_max_age_hours: 24,
             max_pushes_per_pass: 3,
             max_parallel_spawns: 6,
             max_in_flight_total: 6,
@@ -1123,7 +1116,6 @@ impl Default for Limits {
             orchestrator_reply_minutes: 10,
             orchestrator_change_minutes: ORCHESTRATOR_CHANGE_MINUTES,
             ask_waiting_minutes: 30,
-            outbox_stale_minutes: 5,
             host_offline_minutes: 15,
             host_down_secs: 60,
             kick_max_secs: 300,

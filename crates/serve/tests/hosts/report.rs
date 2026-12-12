@@ -47,8 +47,6 @@ fn a_failing_report_names_its_reason_and_keeps_the_hosts_folders() {
         line.starts_with("bazzite · offline") && line.contains(" · report: no frame"),
         "{hosts}"
     );
-    let (_, doctor) = run(&c, &o, &["doctor"]);
-    assert!(doctor.contains("\n✗ host bazzite report — no frame"), "{doctor}");
     let mut out = Vec::new();
     drover::check::trim_hosts(&c, &cfg, &sh.on(&o), &mut out).unwrap();
     let out = String::from_utf8(out).unwrap();

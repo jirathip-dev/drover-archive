@@ -946,7 +946,7 @@ impl<'a> Server<'a> {
         };
         match op {
             "stop" => crate::check::stop(ctx, &cfg, &self.r, &mut out, agent)?,
-            "kill" => crate::check::kill(ctx, &cfg, &self.r, &mut out, (agent, None), yes)?,
+            "kill" => crate::check::kill(ctx, &cfg, &self.r, &mut out, agent, yes)?,
             "clean" => drop(crate::check::clean_all(
                 ctx,
                 &cfg,
@@ -2232,7 +2232,7 @@ pub fn export(
         ..ctx.clone()
     };
     if demo {
-        crate::link::look(ctx, &Config::load(&ctx.config)?, r, &mut std::io::sink(), true)?;
+        crate::link::look(ctx, &Config::load(&ctx.config)?, r, true)?;
     }
     let s = Server {
         export: Some(demo),

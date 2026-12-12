@@ -22,7 +22,7 @@ pub(super) fn look<'a>(
     fleet: &str,
 ) -> crate::snapshot::Snap<'a> {
     let kick = super::KICK.get().is_some();
-    crate::link::look(ctx, cfg, r, out, kick).map_or_else(|e| drop(writeln!(out, "look: {e:#}")), drop);
+    crate::link::look(ctx, cfg, r, kick).map_or_else(|e| drop(writeln!(out, "look: {e:#}")), drop);
     super::repair(ctx, cfg, r, out, fleet).unwrap_or_else(|e| drop(writeln!(out, "repair: {e:#}")));
     crate::snapshot::take(ctx, cfg, r)
 }

@@ -973,48 +973,48 @@ fn starting_on(c: &drover::Ctx) -> std::collections::BTreeMap<String, Vec<String
     by
 }
 
-const BOATS: &str = "\n[hosts.host_a]\n\n[hosts.boat1]\nmachine = \"boat1\"\n\n[hosts.boat2]\nmachine = \"boat2\"\n";
-
 #[test]
-fn each_host_fills_its_own_start_slots_in_one_pass_and_each_fleet_gets_its_share() {
-    let c = hosted("kicks-1186-hosts", &[("alpha", 1), ("beta", 1), ("gamma", 1)], 3, BOATS);
+fn the_host_fills_its_start_slots_in_one_pass_and_each_fleet_gets_its_share() {
+    let hosts = "\n[hosts.host_a]\nstart_max = 7\n";
+    let c = hosted("kicks-1186-hosts", &[("alpha", 1), ("beta", 1), ("gamma", 1)], 7, hosts);
     let sh = FakeShed::new();
     sh.attach(&c);
-    let r = fake_with(80, Fake::default().reply("ssh ", ""));
+    let r = fake_with(80, Fake::default());
     let (code, out) = run(&c, &r, &["drive"]);
     assert_eq!(code, 0, "{out}");
     let on = starting_on(&c);
-    let n = |h: &str| on.get(h).map_or(0, Vec::len);
-    assert_eq!((n("host_a"), n("boat1"), n("boat2")), (2, 2, 2), "{on:?}\n{out}");
+    assert_eq!(on.get("host_a").map_or(0, Vec::len), 6, "{on:?}\n{out}");
     let of = |f: &str| on.values().flatten().filter(|x| *x == f).count();
     assert_eq!(
         (of("alpha"), of("beta"), of("gamma")),
         (2, 2, 2),
         "the slots are split between fleets: {on:?}"
     );
-    assert!(out.contains("2/2 starting"), "{out}");
+    assert!(
+        out.contains("6/7 starting"),
+        "one slot stays free for a fix round: {out}"
+    );
 }
 
 #[test]
 fn a_shared_host_splits_its_start_slots_by_fleet_weight() {
-    let hosts = "\n[hosts.host_a]\nstart_max = 0\n\n[hosts.boat1]\nmachine = \"boat1\"\nstart_max = 8\n";
+    let hosts = "\n[hosts.host_a]\nstart_max = 9\n";
     let c = hosted(
         "kicks-1186-weight",
         &[("alpha", 2), ("beta", 1), ("gamma", 1)],
-        6,
+        9,
         hosts,
     );
     first_starts(&c, 4);
     let sh = FakeShed::new();
     sh.attach(&c);
-    let r = fake_with(80, Fake::default().reply("ssh ", ""));
+    let r = fake_with(80, Fake::default());
     let (code, out) = run(&c, &r, &["drive"]);
     assert_eq!(code, 0, "{out}");
     let on = starting_on(&c);
-    let n = |f: &str| on.get("boat1").map_or(0, |v| v.iter().filter(|x| *x == f).count());
+    let n = |f: &str| on.get("host_a").map_or(0, |v| v.iter().filter(|x| *x == f).count());
     assert_eq!((n("alpha"), n("beta"), n("gamma")), (4, 2, 2), "{on:?}\n{out}");
-    assert!(!on.contains_key("host_a"), "{on:?}");
-    assert!(out.contains("SPAWN_PENDING: boat1 "), "{out}");
+    assert!(out.contains("SPAWN_PENDING: host_a "), "{out}");
 }
 
 #[test]
@@ -1129,24 +1129,24 @@ fn a_start_whose_spawn_ended_frees_its_slot_while_its_holder_lives() {
 
 #[test]
 fn one_fleets_stale_markers_never_hold_another_fleets_start() {
-    let hosts = "\n[hosts.host_a]\nstart_max = 0\n\n[hosts.boat1]\nmachine = \"boat1\"\nstart_max = 2\n";
+    let hosts = "\n[hosts.host_a]\nstart_max = 3\n";
     let c = hosted("kicks-1234-fleets", &[("alpha", 1), ("beta", 1)], 4, hosts);
     let sh = FakeShed::new();
     sh.attach(&c);
     let stale = |n: u64, at: u64, pid: u32| {
-        let e = serde_json::json!({"ts": 1, "fleet": "alpha", "issue": n, "type": "spawn", "role": "impl", "host": "boat1"});
+        let e = serde_json::json!({"ts": 1, "fleet": "alpha", "issue": n, "type": "spawn", "role": "impl", "host": "host_a"});
         let key = format!("spawn-alpha-{n}.pending");
         let l = drover::db::take(&c.state, &key, at, 300, &e.to_string(), &|_| true).unwrap();
         assert!(drover::db::renew(&c.state, &l, &drover::db::Lease { pid, ..l.clone() }));
     };
     stale(8, c.now - 730, 4242);
     stale(9, c.now - 10, 4343);
-    let r = fake_with(80, Fake::default().reply("ssh ", ""));
+    let r = fake_with(80, Fake::default());
     let (code, out) = run(&c, &r, &["drive"]);
     assert_eq!(code, 0, "{out}");
     let on = starting_on(&c);
     assert!(
-        on.get("boat1").is_some_and(|f| f.iter().any(|f| f == "beta")),
+        on.get("host_a").is_some_and(|f| f.iter().any(|f| f == "beta")),
         "{on:?}\n{out}"
     );
     let gone = ["spawn-alpha-8.pending", "spawn-alpha-9.pending"];
@@ -1385,106 +1385,4 @@ fn a_ci_only_fail_after_a_pass_starts_its_fix_round_on_the_next_pass() {
 fn a_ci_only_fail_prompts_its_fix_round_to_a_live_idle_impl_lane() {
     let (c, sh, r) = ci_red_after_pass("kicks-ci-fail-live", true);
     fix_round_starts(&c, &sh, &r, true);
-}
-
-struct Admitting {
-    c: drover::Ctx,
-    f: Fake,
-    beta: Shared<Option<Result<(i32, String), std::sync::mpsc::RecvTimeoutError>>>,
-}
-
-impl Admitting {
-    fn hook(&self) {
-        let alpha = std::thread::current().name() != Some("beta");
-        if !alpha || self.beta.borrow().is_some() || drover::db::leases(&self.c.state, "admit").is_empty() {
-            return;
-        }
-        let (tx, rx) = std::sync::mpsc::channel();
-        let c = self.c.clone();
-        std::thread::Builder::new()
-            .name("beta".into())
-            .spawn(move || tx.send(run_only(&c, &boats(), &["drive", "beta"])).ok())
-            .unwrap();
-        *self.beta.borrow_mut() = Some(rx.recv_timeout(std::time::Duration::from_secs(10)));
-    }
-}
-
-impl drover::runner::Runner for Admitting {
-    fn run(&self, prog: &str, args: &[String]) -> anyhow::Result<drover::runner::Out> {
-        self.hook();
-        self.f.run(prog, args)
-    }
-    fn run_in(&self, prog: &str, args: &[String], input: &str) -> anyhow::Result<drover::runner::Out> {
-        self.hook();
-        self.f.run_in(prog, args, input)
-    }
-    fn sleep(&self, _: u64) {}
-}
-
-fn boats() -> Fake {
-    fake_with(80, Fake::default().reply("ssh ", ""))
-        .reply("kill -0 4242", "")
-        .reply("ps -o etime= -p 4242", "  00:10\n")
-}
-
-#[test]
-fn two_fleets_admit_their_spawns_on_different_hosts_at_once() {
-    let (fleet, limits) = CONFIG.split_once("[limits]").unwrap();
-    let pinned = |(n, h): (&str, &str)| {
-        fleet.replace("sendmeter", n).replace(
-            "profile = \"fleet-impl\"",
-            &format!("profile = \"fleet-impl\"\nhost = \"{h}\""),
-        )
-    };
-    let all: String = [("alpha", "boat1"), ("beta", "boat2")]
-        .into_iter()
-        .map(pinned)
-        .collect();
-    let limits = limits.replace("max_parallel_spawns = 0", "max_parallel_spawns = 6");
-    let hosts = "\n[hosts.host_a]\nstart_max = 0\n\n[hosts.boat1]\nmachine = \"boat1\"\nstart_max = 1\n\n[hosts.boat2]\nmachine = \"boat2\"\nstart_max = 1\n";
-    let c = ctx(&tmpdir("kicks-1583-hosts"), &format!("{all}[limits]{limits}{hosts}"));
-    for f in ["alpha", "beta"] {
-        assert_eq!(run(&c, &Fake::default(), &["queue", f, "add", "1"]).0, 0);
-    }
-    let sh = FakeShed::new();
-    sh.attach(&c);
-    let e =
-        serde_json::json!({"ts": 1, "fleet": "alpha", "issue": 9, "type": "spawn", "role": "impl", "host": "host_a"});
-    let l = drover::db::take(
-        &c.state,
-        "spawn-alpha-9.pending",
-        c.now - 10,
-        300,
-        &e.to_string(),
-        &|_| true,
-    )
-    .unwrap();
-    assert!(drover::db::renew(
-        &c.state,
-        &l,
-        &drover::db::Lease { pid: 4242, ..l.clone() }
-    ));
-    let r = Admitting {
-        c: c.clone(),
-        f: boats(),
-        beta: Shared::default(),
-    };
-    let (code, out) = run_only(&c, &r, &["drive", "alpha"]);
-    assert_eq!(code, 0, "{out}");
-    let beta = r.beta.borrow().clone();
-    let (code, beta) = beta
-        .expect("alpha's admission ran")
-        .expect("beta's pass waited for alpha's admission on another host");
-    assert_eq!(code, 0, "{beta}");
-    let on = starting_on(&c);
-    assert_eq!(
-        on.get("boat1"),
-        Some(&vec!["alpha".to_string()]),
-        "{on:?}\n{out}\n{beta}"
-    );
-    assert_eq!(
-        on.get("boat2"),
-        Some(&vec!["beta".to_string()]),
-        "{on:?}\n{out}\n{beta}"
-    );
 }

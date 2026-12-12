@@ -110,7 +110,7 @@ fn a_review_spawn_in_a_narrow_clone_starts_from_the_pushed_issue_branch() {
 }
 
 #[test]
-fn a_lane_moved_off_a_host_respawns_from_its_pushed_head_in_a_narrow_clone() {
+fn a_remote_lane_superseded_onto_the_main_host_respawns_from_its_pushed_head_in_a_narrow_clone() {
     let r = repo(
         "narrow-move",
         "\n[hosts.host_a]\n\n[hosts.bazzite]\nmachine = \"bazzite\"\n",
@@ -129,12 +129,14 @@ fn a_lane_moved_off_a_host_respawns_from_its_pushed_head_in_a_narrow_clone() {
                    "workspace": "", "worktree": "/home/me/.herdr/worktrees/sendmeter/issue-12", "branch": "issue-12",
                    "host": "bazzite", "machine": "bazzite"});
     append(&r.c.state, &Event::new(NOW - 900, "sendmeter", Some(12), "spawn", d)).unwrap();
-    let (f, bazzite) = (fake(), FakeShed::new());
+    let pushed = format!("{}\n", r.head);
+    let f = fake().reply("gh api repos/jirathip-dev/sendmeter/branches/issue-12", &pushed);
+    let bazzite = FakeShed::new();
     let o = OverSsh {
         f: &f,
         hosts: vec![("bazzite", &bazzite)],
     };
-    let args = ["spawn", "sendmeter", "12", "impl", "--host", "host_a", "--supersede"];
+    let args = ["spawn", "sendmeter", "12", "impl", "--supersede"];
     let (code, out) = run(&r.c, &Git(&o, &f, dirs(&r)), &args);
     assert_eq!(code, 0, "{out} {:#?}", f.calls.borrow());
     let wt = r.c.worktrees.join("sendmeter/issue-12");

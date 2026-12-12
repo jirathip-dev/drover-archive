@@ -308,7 +308,7 @@ fn every_code_file_is_a_known_code_once() {
     once.dedup();
     assert_eq!(once.len(), all.len(), "a code in two files");
     let finals = codes().unwrap().iter().filter(|c| c.kind == Kind::Final).count();
-    assert_eq!(finals, 7);
+    assert_eq!(finals, 6);
     let classes = [
         "SERIAL_BUSY",
         "HOST_BUSY",

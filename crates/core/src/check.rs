@@ -446,14 +446,6 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
         crate::events::append(&ctx.state, &e)?;
     }
     overload(ctx, cfg, r, out, &events)?;
-    for (e, lane, ts) in outbox_stale(&view, &events, (ctx.now, cfg.limits.outbox_stale_minutes * 60)) {
-        let why = format!(
-            "{lane}'s outbox holds a line from {} ago that drive has not delivered",
-            age(ctx.now.saturating_sub(ts / 1000))
-        );
-        let d = json!({"key": format!("{lane}:{ts}"), "agent": e.str("agent"), "reason": why});
-        fire(ctx, cfg, out, &events, (&e.fleet, e.issue), "outbox-stale", d)?;
-    }
     let events = expire(ctx, cfg, out, events, agents.as_deref(), &remote)?;
     let open = open_asks(&events);
     let st = fold(&events);
@@ -778,24 +770,6 @@ fn expire(
     Ok(if n > 0 { working(&ctx.state)? } else { events })
 }
 
-fn outbox_stale(
-    view: &crate::link::view::View,
-    events: &[Event],
-    (now, after): (u64, u64),
-) -> Vec<(Event, String, u64)> {
-    let mut out: Vec<(Event, String, u64)> = vec![];
-    for (m, l) in view.lines() {
-        let old = now.saturating_mul(1000).saturating_sub(l.sent) > after * 1000;
-        let Some((sp, lane)) = crate::link::intake::lane_of(events, m, &l.worktree).filter(|_| old) else {
-            continue;
-        };
-        if !crate::link::intake::ran(events, &lane, l.sent) && !out.iter().any(|o| o.1 == lane) {
-            out.push((sp, lane, l.sent));
-        }
-    }
-    out
-}
-
 /// After `drover merge`: close the issue's clean lane panes, then `drover clean --yes` them.
 pub fn teardown(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str, issue: u64) -> Result<()> {
     let events = working(&ctx.state)?;
@@ -843,7 +817,7 @@ pub fn clean_all(
     let events = working(&ctx.state)?;
     let (parked, mut settled) = settle::load(ctx, &events, (fleet, issue), orphans)?;
     let states = fold(&events);
-    let agents = (crate::link::look(ctx, cfg, r, &mut std::io::sink(), true)?.sessions())
+    let agents = (crate::link::look(ctx, cfg, r, true)?.sessions())
         .checked()
         .context("cannot list the live agents; refusing to clean blind")?;
     let off = if all { disabled(ctx, cfg, r) } else { vec![] };
@@ -1830,16 +1804,9 @@ pub fn stop(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, agent:
     Ok(writeln!(out, "cancelled {agent}'s turn")?)
 }
 
-/// `drover kill`: the dry-run line (what is lost); with `yes`, unpushed or dirty work goes to `wip/<agent>-<stamp>` first (refused `SECRET_IN_WIP`, naming `file:line`, on a real secret), then the pane closes. The worktree is kept. `host` kills the agent's newest lane there; one an other host's lane superseded logs `stale-pane-killed`.
-pub fn kill(
-    ctx: &Ctx,
-    cfg: &Config,
-    r: &dyn Runner,
-    out: &mut dyn Write,
-    lane: (&str, Option<&str>),
-    yes: bool,
-) -> Result<()> {
-    kill_as(ctx, cfg, r, out, lane, yes, None)
+/// `drover kill`: the dry-run line (what is lost); with `yes`, unpushed or dirty work goes to `wip/<agent>-<stamp>` first (refused `SECRET_IN_WIP`, naming `file:line`, on a real secret), then the pane closes. The worktree is kept.
+pub fn kill(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, agent: &str, yes: bool) -> Result<()> {
+    kill_as(ctx, cfg, r, out, (agent, None), yes, None)
 }
 
 fn kill_as(
@@ -1903,7 +1870,7 @@ fn kill_as(
     )?)
 }
 
-/// Each pane a supersede left on a host it could not reach (`stale_host`), killed as `kill --host` does once that host answers; a pane already gone there is only logged.
+/// Each pane a supersede left on a host it could not reach (`stale_host`), killed once that host answers; a pane already gone there is only logged.
 pub fn stale(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<()> {
     let (events, sessions) = (
         working(&ctx.state)?,
@@ -1926,7 +1893,7 @@ pub fn stale(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
             .iter()
             .any(|a| a.running() && a.name == agent && Some(a.name.as_str()) == pane)
         {
-            if let Err(e) = kill(ctx, cfg, r, out, (agent, Some(h)), true) {
+            if let Err(e) = kill_as(ctx, cfg, r, out, (agent, Some(h)), true, None) {
                 writeln!(out, "stale pane {h}:{agent}: {e:#}")?;
             }
         } else {

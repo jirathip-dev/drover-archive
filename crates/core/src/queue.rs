@@ -892,18 +892,11 @@ pub fn board(
         let warn = note.map_or(String::new(), |t| format!("\n         ✗ {t}")) + &warn;
         let away = s.and_then(|s| crate::hosts::offline(ctx, cfg, last_spawn(events, s.active_lane()?.1)));
         let warn = away.map_or(String::new(), |h| format!("\n         {h}")) + &warn;
-        let sp = s.and_then(|s| last_spawn(events, s.active_lane()?.1));
-        let stale = sp.zip(cfg).is_some_and(|(e, c)| crate::hook::rules_stale(c, fleet, e));
         let place = s.and_then(|s| at.get(s.active_lane()?.1)).filter(|p| !p.is_empty());
         let warn = place.map_or(String::new(), |p| format!("\n         on {p}")) + &warn;
         let wait =
             f.and_then(|f| (groups(&q, events, f, fleet, n).into_iter()).find(|g| held(events, fleet, n, &g.name)));
         let warn = wait.map_or(String::new(), |g| format!("\n         serial: {}", g.name)) + &warn;
-        let warn = if stale {
-            "\n         rules stale: respawn to apply".into()
-        } else {
-            String::new()
-        } + &warn;
         let last = last.unwrap_or_else(|| if ev.is_empty() { "-".into() } else { ev.into() });
         format!(
             "{pos:>2} #{n:<5} {:<11} {lane:<20} {eff:<5} {a:<4} {last}{warn}",

@@ -41,8 +41,8 @@ changes are needed.
 1. **[reap] on the main host only.** `reap` kills processes still running in closed lanes' worktrees, but only lanes
    spawned on the main host; it takes no host. A per-host [reap] on a remote row would need a new op that reaps over
    SSH. **Recommend: main only, as drawn.** The AC says to call the existing op.
-2. **No [off] on main.** `host` refuses `to=off` for the main host (`MAIN_HOST: edit fleet.toml by hand`).
-   **Recommend: no button**, rather than a button that always refuses. If main is ever held by a sign-in, `on`
+2. **No [off] on main.** `drover hosts off` turns the main host off for new lanes.
+   **Recommend: no button**. If main is ever held by a sign-in, `on`
    still works through the same op; it would show as `[on]` then.
 
 ## Renders

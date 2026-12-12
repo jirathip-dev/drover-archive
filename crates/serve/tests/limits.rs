@@ -45,22 +45,36 @@ fn remote_plan_beside(name: &str, limits: &str, other: Option<&Path>) -> String 
                     "load": 0.1, "mem": 12.0, "disk": 200.0},
     });
     std::fs::write(st.join("hosts.json"), cache.to_string()).unwrap();
+    let d = json!({"role": "impl", "agent": "sendmeter-impl-12", "harness": "claude", "pane": "sendmeter-impl-12",
+                   "worktree": "/home/me/.herdr/worktrees/sendmeter/issue-12", "branch": "issue-12",
+                   "host": "bazzite", "machine": "bazzite"});
+    let spawn = drover::events::Event::new(1_000_000 - 900, "sendmeter", Some(12), "spawn", d);
+    drover::events::append(&c.state, &spawn).unwrap();
     let (_sh, bazzite) = (FakeShed::attached(&c), FakeShed::new());
-    let f = Fake::default().reply("gh issue view 12", r#"{"title":"Fix the meter","body":"AC: it works"}"#);
+    bazzite.lane(
+        "sendmeter-impl-12",
+        "idle",
+        "/home/me/.herdr/worktrees/sendmeter/issue-12",
+    );
+    let f = Fake::default();
     let r = remote::Acp::over(OverSsh {
         f: &f,
         hosts: vec![("bazzite", &bazzite)],
     });
-    let args = ["spawn", "sendmeter", "12", "impl", "--host", "bazzite", "--dry-run"];
     let meddled = other.map(|o| Meddle(&r, o.to_path_buf()));
     let r: &dyn drover::runner::Runner = meddled.as_ref().map_or(&r, |m| m);
-    let (code, out) = run(&c, r, &args);
+    let (code, out) = run(&c, r, &["kill", "sendmeter-impl-12"]);
     assert_eq!(code, 0, "{out}");
-    out
+    let calls = f.calls.borrow().join("\n");
+    assert!(
+        calls.contains(" bazzite -- "),
+        "a call reaches the lane's host: {calls}"
+    );
+    calls
 }
 
 #[test]
-fn ssh_connect_secs_sets_the_connect_timeout_a_spawn_plan_prints() {
+fn ssh_connect_secs_sets_the_connect_timeout_of_a_remote_lanes_calls() {
     let plain = remote_plan("limits-plain", "");
     assert!(plain.contains("ssh -oBatchMode=yes -oConnectTimeout=10 "), "{plain}");
     let set = remote_plan("limits-set", "ssh_connect_secs = 42\n");

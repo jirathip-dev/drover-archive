@@ -41,8 +41,6 @@ mod nightly_workflows;
 mod orphan_issue;
 #[path = "orphans.rs"]
 mod orphans;
-#[path = "outbox.rs"]
-mod outbox;
 #[path = "pr_adopt.rs"]
 mod pr_adopt;
 #[path = "queue_blockers.rs"]

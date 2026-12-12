@@ -1656,7 +1656,7 @@ pub fn park(
             .values()
             .filter(|l| a.iter().any(|s| s.running() && s.name == **l))
         {
-            if let Err(e) = check::kill(ctx, cfg, r, out, (agent, None), true) {
+            if let Err(e) = check::kill(ctx, cfg, r, out, agent, true) {
                 writeln!(out, "{agent}: pane kept: {e:#}")?;
             }
         }

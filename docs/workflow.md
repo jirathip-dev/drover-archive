@@ -76,9 +76,8 @@ flowchart TD
     h5["trim"] --> h6
     h6["cache"] --> h7
     h7["jobs"] --> h8
-    h8["soak"] --> h9
-    h9["compact"] --> h10
-    h10["backup"]
+    h8["compact"] --> h9
+    h9["backup"]
     d0["look, repair"] --> d1
     d1["closed issues"] --> d2
     d2["PR reads, gates, steps"] --> d3
@@ -94,7 +93,6 @@ flowchart TD
     h0 -.- k_ask_default_minutes(["ask_default_minutes = 30"])
     h0 -.- k_ask_waiting_minutes(["ask_waiting_minutes = 30"])
     h0 -.- k_ask_expire_hours(["ask_expire_hours = 24"])
-    h0 -.- k_outbox_stale_minutes(["outbox_stale_minutes = 5"])
     h0 -.- k_acp_start_minutes(["acp_start_minutes = 3"])
     h0 -.- k_idle_reap_minutes(["idle_reap_minutes = 10"])
     h0 -.- k_done_close_minutes(["done_close_minutes = 5"])
@@ -105,17 +103,16 @@ flowchart TD
     h6 -.- k_pipeline_keep_runs(["pipeline_keep_runs = 3"])
     h6 -.- k_pipeline_failed_keep_days(["pipeline_failed_keep_days = 7"])
     h6 -.- k_disk_walk_minutes(["disk_walk_minutes = 30"])
-    h9 -.- k_pulse_days(["pulse_days = 7"])
-    h9 -.- k_wal_max_mb(["wal_max_mb = 100"])
-    h9 -.- k_events_keep_days(["events_keep_days = 90"])
-    h9 -.- k_runs_keep_days(["runs_keep_days = 30"])
-    h9 -.- k_adhoc_keep_days(["adhoc_keep_days = 7"])
+    h8 -.- k_pulse_days(["pulse_days = 7"])
+    h8 -.- k_wal_max_mb(["wal_max_mb = 100"])
+    h8 -.- k_events_keep_days(["events_keep_days = 90"])
+    h8 -.- k_runs_keep_days(["runs_keep_days = 30"])
+    h8 -.- k_adhoc_keep_days(["adhoc_keep_days = 7"])
     d0 -.- k_pass_max_secs(["pass_max_secs = 60"])
     d0 -.- k_pass_idle_secs(["pass_idle_secs = 300"])
     d0 -.- k_ssh_quick_secs(["ssh_quick_secs = 5"])
     d0 -.- k_ssh_call_secs(["ssh_call_secs = 20"])
     d0 -.- k_shed_call_secs(["shed_call_secs = 30"])
-    d0 -.- k_import_max_age_hours(["import_max_age_hours = 24"])
     d2 -.- k_webhook_poll_minutes(["webhook_poll_minutes = 10"])
     d2 -.- k_silent_minutes(["silent_minutes = 10"])
     d2 -.- k_ci_start_minutes(["ci_start_minutes = 10"])

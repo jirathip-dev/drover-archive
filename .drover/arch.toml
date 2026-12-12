@@ -484,8 +484,7 @@ reason = "#1275: only core::release knows where a build is published"
 [[ban]]
 pattern = "outbox.jsonl"
 paths = ["crates/*/src/**"]
-except = ["crates/core/src/outbox.rs", "crates/core/src/link/**"]
-reason = "#1309: a lane's outbox is written by core::outbox and read by core::link only"
+reason = "#1691: every lane runs on the main host and writes its log; no verb is queued in a file"
 
 [[ban]]
 pattern = "lane_view"

@@ -27,13 +27,11 @@ its `drover waiting` next command (a spawn) once with `--force`, past the load l
 #1216: an in-flight issue with no push, verdict or lane event (`spawn`, `turn-end`, `pushed`) for
 `[limits] stall_restart_hours` (2; `stall_restart_hours` in `[fleet.<n>]` overrides it) is restarted once:
 `stall-restart` (`by: drover`), then `spawn <role> --supersede` (its wip saved to `wip/`, its lane cleaned, the same
-role respawned). A load wait (`HOST_BUSY`, `MEM_LOW`, `DISK_LOW`) that long logs `stall-move` instead: the next
-spawn skips that host, whatever its worktree holds, and goes to another enabled host under its limits that fits the
-tags, its wip saved first. A named wait never counts: held until #N, CI running or red, a spawn slot, an open ask,
+role respawned). A load wait (`HOST_BUSY`, `MEM_LOW`, `DISK_LOW`) that long is reported, not restarted: every
+pass retries its start. A named wait never counts: held until #N, CI running or red, a spawn slot, an open ask,
 or a `turn working` younger than the window; nor does an issue drive is on (its pass holds the issue, or its
-last step since was refused or failed for another reason than load: that refusal or the same-failure card names it). A second stall on the same step, a failed restart, or a move with no
-free host is a stuck card. Only changes to tracked files and commits not on origin pin a lane to its host;
-untracked files never do (drover's scratch, `body.md` among `OWN_FILES`, is never saved; the rest travel in `wip/`).
+last step since was refused or failed for another reason than load: that refusal or the same-failure card names it). A second stall on the same step or a failed restart
+is a stuck card.
 
 `drover check` alerts once per state on `stall`, `lane-dead` (a parked lane, clean and pushed with no
 pane, gets one `lane-dead` and never a `stall`), `ready-unmerged`, `ci-missing` (a PASSed PR head with no

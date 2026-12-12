@@ -184,15 +184,3 @@ fn a_second_kick_for_a_running_issue_exits_at_once_and_is_logged() {
     assert_eq!(busy.len(), 1, "{ev:?}");
     assert_eq!((busy[0].issue, busy[0].str("why")), (Some(12), Some("push")));
 }
-
-#[test]
-fn doctor_shows_a_dead_host_as_one_line_with_how_long_it_is_down() {
-    let (c, _sh) = setup("down-doctor", "");
-    let r = Dead::new();
-    assert_eq!(run(&c, &r, &["status"]).0, 0);
-    let c = drover::Ctx { now: c.now + 600, ..c };
-    let (_, out) = run(&c, &Dead::new(), &["doctor"]);
-    let air: Vec<_> = out.lines().filter(|l| l.contains("host air")).collect();
-    assert_eq!(air.len(), 1, "{out}");
-    assert!(air[0].contains("down 10m"), "{out}");
-}

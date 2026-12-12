@@ -3,7 +3,6 @@ use crate::events::Json;
 use crate::forge::words::Local;
 use crate::heavy::Heavy;
 use crate::providers::dialects;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -46,8 +45,8 @@ pub struct Design {
     pub allow: Vec<String>,
 }
 
-/// A lane's hook rules as the main host resolves them from its fleet.toml. A remote lane's are frozen at spawn in its rules file (`DROVER_RULES`); its host's own fleet.toml is never read. No notifier, token or env value.
-#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
+/// A lane's hook rules as the main host resolves them from its fleet.toml. No notifier, token or env value.
+#[derive(Debug, Default, PartialEq)]
 pub struct Rules {
     /// main, master, staging and every fleet's integration branch.
     pub branches: Vec<String>,
@@ -58,16 +57,12 @@ pub struct Rules {
     /// An impl-family lane (not lesson or triage): its unreported turn end goes on once.
     pub builds: bool,
     /// Its fleet's heavy kinds under its host's slot limits (none: no heavy patterns).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heavy: Option<crate::heavy::Heavy>,
     /// A public fleet's text check, resolved where a runner can read the repo's visibility.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hygiene: Option<crate::hygiene::Check>,
     /// `forge = "local"`: no `gh pr|api|run|…` (`LOCAL_FORGE`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub local_forge: bool,
     /// `tracker = "local"`: no `gh issue|label` (`LOCAL_FORGE`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub local_tracker: bool,
 }
 
@@ -101,14 +96,8 @@ impl Rules {
     }
 }
 
-/// Lane `fleet:issue:role`'s rules: its frozen rules file (`DROVER_RULES`), else fleet.toml's with the fleet's text check.
+/// Lane `fleet:issue:role`'s rules: fleet.toml's with the fleet's text check.
 pub fn lane_rules(ctx: &crate::Ctx, lane: &str) -> Result<Rules, String> {
-    if let Some(p) = crate::config::env_os("DROVER_RULES") {
-        let p = PathBuf::from(p);
-        let bad = |e: &dyn std::fmt::Display| format!("rules file {} is unreadable ({e})", p.display());
-        let text = std::fs::read_to_string(&p).map_err(|e| bad(&e))?;
-        return serde_json::from_str(&text).map_err(|e| bad(&e));
-    }
     let cfg = Config::load(&ctx.config).map_err(|e| {
         crate::stderr!("drover hook: {e:#}");
         "fleet.toml failed to load".to_string()
@@ -137,7 +126,7 @@ pub fn policy(
     let mut it = lane.split(':');
     let (fleet, n) = (it.next().unwrap_or_default(), it.next().and_then(|n| n.parse().ok()));
     let dir = |p: &PathBuf| p.parent().unwrap_or(p).to_string_lossy().into_owned();
-    let mut paths = vec![
+    let paths = vec![
         dir(&ctx.config),
         dir(&ctx.state),
         crate::config::home()
@@ -145,7 +134,6 @@ pub fn policy(
             .to_string_lossy()
             .into(),
     ];
-    paths.extend(crate::config::env("DROVER_RULES"));
     let orchestrator = lane.split(':').nth(2).is_some_and(crate::orchestrator::is_role);
     let thread = crate::config::env("DROVER_THREAD").unwrap_or_default();
     let cfg = Config::load(&ctx.config)
@@ -175,21 +163,6 @@ pub fn policy(
         },
     };
     Ok((policy, rules.heavy))
-}
-
-/// Lane spawn `sp` froze rules (a remote lane's) that fleet.toml now resolves otherwise: a respawn takes them.
-pub fn rules_stale(cfg: &Config, fleet: &str, sp: &crate::events::Event) -> bool {
-    let (role, host) = (sp.str("role").unwrap_or_default(), sp.str("host").unwrap_or_default());
-    let hygiene = sp
-        .data
-        .get("rules")
-        .and_then(|r| serde_json::from_value(r.get("hygiene")?.clone()).ok());
-    let now = Rules {
-        hygiene,
-        ..Rules::resolve(cfg, fleet, role, host)
-    };
-    let now = serde_json::to_value(now).ok();
-    sp.data.get("rules").is_some_and(|r| now.as_ref() != Some(r))
 }
 
 const GIT_WRITES: &[&str] = &[

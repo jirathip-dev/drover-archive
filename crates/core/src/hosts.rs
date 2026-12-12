@@ -1,17 +1,14 @@
 pub use crate::clean::folders::orphans as orphan_dirs;
-use crate::config::{expand, set_in, write_atomic, Config, Fleet, ForgeKind, HostCfg};
-use crate::events::{age, append, emit, fold, last_spawn, open_asks, working, Event, IssueState, Json};
-use crate::flow::facts;
+use crate::config::{expand, set_in, write_atomic, Config, Fleet, HostCfg};
+use crate::events::{age, emit, fold, last_spawn, working, Event, IssueState, Json};
 use crate::gate::refused;
 use crate::host::{self, Host};
-use crate::providers;
 use crate::runner::{argv, ok, Out, Runner, Until};
 use crate::session::{Session, Status};
 use crate::Ctx;
 use anyhow::{bail, ensure, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::cmp::Ordering::Equal;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -37,21 +34,6 @@ const CM: [&str; 3] = [
     "-oControlPath=/tmp/drover-ssh-%C",
     "-oControlPersist=10m",
 ];
-
-/// `f` over `items`, one thread each (a host's remote calls never wait on another host's), results in order.
-pub fn each<T: Send, U: Send>(items: impl IntoIterator<Item = T>, f: impl Fn(T) -> U + Sync) -> Vec<U> {
-    let items: Vec<T> = items.into_iter().collect();
-    if items.len() < 2 {
-        return items.into_iter().map(f).collect();
-    }
-    let f = &f;
-    std::thread::scope(|s| {
-        let hs: Vec<_> = items.into_iter().map(|x| s.spawn(move || f(x))).collect();
-        hs.into_iter()
-            .map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
-            .collect()
-    })
-}
 
 /// The reason a call to a host found down earlier in this pass was not sent.
 pub const OFFLINE: &str = "host offline this pass";
@@ -592,8 +574,6 @@ pub struct Seen {
     pub idle: Option<f64>,
     pub mem: Option<f64>,
     pub disk: Option<f64>,
-    /// A remote host's failed checks from `health` (`✗` keeps lanes off it, `!` warns), with the probe.
-    pub health: Vec<String>,
     /// Memory pressure 0 normal, 1 warn, 2 critical; swap-out pages/2s; the top memory users (remote hosts).
     pub pressure: Option<u8>,
     pub swap: Option<f64>,
@@ -637,7 +617,7 @@ pub fn survey(ctx: &Ctx, cfg: &Config, r: &dyn Runner, refresh: bool) -> BTreeMa
     }
     let events = working(&ctx.state).unwrap_or_default();
     let off = if refresh { idle_off(cfg, &events) } else { disabled(cfg) };
-    let seen = crate::link::look(ctx, cfg, r, &mut std::io::sink(), refresh).map(|v| v.sessions());
+    let seen = crate::link::look(ctx, cfg, r, refresh).map(|v| v.sessions());
     let seen = seen.unwrap_or_default();
     for (name, h) in &cfg.hosts {
         if h.machine.as_ref().is_some_and(|m| off.contains(m)) {
@@ -654,9 +634,6 @@ pub fn survey(ctx: &Ctx, cfg: &Config, r: &dyn Runner, refresh: bool) -> BTreeMa
             if let Some((tags, home)) = due.then(|| probe(&on)).flatten() {
                 (s.tags, s.home, s.probed) = (tags, home, ctx.now);
             }
-            if due && h.machine.is_some() && h.enabled {
-                s.health = health(ctx, cfg, &on, &tags(h, Some(&*s)), &s.home);
-            }
             let mut hs = host::sample(ctx, &on);
             host::pace(&ctx.state, on.machine, &mut hs, ctx.now);
             (s.idle, s.mem, s.mem_total) = (hs.cpu_idle, hs.free_mem_gb, hs.mem_total_gb);
@@ -666,7 +643,6 @@ pub fn survey(ctx: &Ctx, cfg: &Config, r: &dyn Runner, refresh: bool) -> BTreeMa
             if a.is_some() && h.machine.is_some() {
                 s.top.clone_from(&hs.top_mem);
                 rows.push(row(ctx.now, name, s, (lanes_on(cfg, &events, name).len(), None)));
-                import(ctx, cfg, &on, name, &s.home);
             }
         }
         agents.insert(name.clone(), a);
@@ -676,48 +652,6 @@ pub fn survey(ctx: &Ctx, cfg: &Config, r: &dyn Runner, refresh: bool) -> BTreeMa
         crate::stderr!("host history: {e:#}");
     }
     agents
-}
-
-fn import(ctx: &Ctx, cfg: &Config, on: &On, name: &str, home: &str) {
-    let exe = rehome(vec![ctx.exe.clone()], Some(home)).remove(0);
-    let text = ok(on, &exe, &["events", "--jsonl"]).ok();
-    let Some(text) = text.or_else(|| on.read(&Path::new(home).join(".local/state/drover/events.jsonl"))) else {
-        return;
-    };
-    let events = working(&ctx.state).unwrap_or_default();
-    let (states, max_age) = (fold(&events), cfg.limits.import_max_age_hours * 3600);
-    let mark = |e: &&Event| e.kind == "asks-imported" && e.str("host") == Some(name);
-    let upto = events.iter().rev().find(mark).and_then(|e| e.val("upto_ts").as_u64());
-    let remote: Vec<Event> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
-    let new = |e: &&Event| e.kind == "needs-decision" && Some(e.ts) > upto;
-    let open = open_asks(&remote);
-    for e in remote.iter().filter(new) {
-        let skip = e.ts + max_age < ctx.now || !open.iter().any(|o| std::ptr::eq(*o, e));
-        let done = e.issue.and_then(|i| states.get(&(e.fleet.clone(), i)));
-        let from = format!("{name}:{}", e.str("id").unwrap_or_default());
-        if skip || done.is_some_and(IssueState::done) || events.iter().any(|m| m.str("from") == Some(&from)) {
-            continue;
-        }
-        let lane = (events.iter().rev()).find(|s| s.kind == "spawn" && s.fleet == e.fleet && s.issue == e.issue);
-        let mut d = Value::Object(e.data.clone());
-        d.put("from", json!(from));
-        if d.at("agent").is_null() {
-            let a = lane
-                .filter(|s| s.str("host") == Some(name))
-                .and_then(|s| s.str("agent"));
-            d.put("agent", json!(a));
-        }
-        crate::db::ask(
-            &ctx.state,
-            vec![Event::new(e.ts, &e.fleet, e.issue, "needs-decision", d)],
-            None,
-        )
-        .ok();
-    }
-    if let Some(t) = remote.iter().filter(new).map(|e| e.ts).max() {
-        let d = json!({"host": name, "upto_ts": t});
-        append(&ctx.state, &Event::new(ctx.now, "drover", None, "asks-imported", d)).ok();
-    }
 }
 
 /// Detected tags plus the hand ones from fleet.toml.
@@ -1173,7 +1107,6 @@ pub struct Placed {
     pub home: Option<String>,
     pub refusal: Option<(&'static str, String)>,
     pub why: Option<String>,
-    rank: (bool, bool, f64, f64),
 }
 
 type Pre<'a> = (&'a [Event], Option<&'a str>);
@@ -1202,28 +1135,15 @@ fn at(ctx: &Ctx, cfg: &Config, f: &Fleet, r: &dyn Runner, (name, machine): (&str
         [one] => one.clone(),
         _ => crate::roots::pick(cfg, pre.0, &on, name, &roots, pre.1),
     };
-    let sick = (seen.health.iter()).find(|w| blocks(f, machine.is_some(), w));
-    let mut full = false;
-    let (hs, refusal) = match crate::session::live_on(&on) {
-        Err(_) => (Host::default(), Some(("HOST_OFFLINE", "unreachable".to_string()))),
-        Ok(_) if sick.is_some() => (Host::default(), sick.map(|w| ("NO_HOST", format!("unhealthy: {w}")))),
-        Ok(agents) => {
-            let cap = cfg.hosts.get(name).and_then(|h| h.max_working);
-            full = cap.is_some_and(|c| held_slots(cfg, pre.0, &agents, None)[0] >= c);
-            gate(ctx, cfg, &on)
-        }
+    let refusal = match crate::session::live_on(&on) {
+        Err(_) => Some(("HOST_OFFLINE", "unreachable".to_string())),
+        Ok(_) => gate(ctx, cfg, &on).1,
     };
     Placed {
         name: name.into(),
         machine: machine.map(String::from),
         root,
         local: ex(&f.local),
-        rank: (
-            refusal.is_some(),
-            full,
-            -hs.cpu_idle.unwrap_or(100.0),
-            -hs.free_mem_gb.unwrap_or(0.0),
-        ),
         refusal: refusal.map(|(c, w)| (c, format!("{name}: {w}"))),
         why: None,
         home,
@@ -1238,172 +1158,22 @@ pub fn under(p: &str, home: Option<&str>) -> PathBuf {
     }
 }
 
-fn reach(f: &Fleet, remote: bool) -> String {
-    match f.forge {
-        ForgeKind::Github => f.repo.clone(),
-        ForgeKind::Local => f
-            .forge_origin(remote)
-            .unwrap_or_else(|| "its forge (no forge_url)".into()),
-    }
-}
-
-fn gh_row(w: &str) -> bool {
-    w.starts_with(&format!("✗ {} — ", crate::forge::gh::CLI))
-}
-
-fn blocks(f: &Fleet, remote: bool, w: &str) -> bool {
-    let reach = format!("can't reach {}:", reach(f, remote));
-    let github = f.forge == ForgeKind::Github;
-    w.starts_with('✗') && (!w.starts_with("✗ git ") || w.contains(&reach)) && (github || !gh_row(w))
-}
-
-fn fleets_on<'a>(cfg: &'a Config, tags: &'a [String]) -> impl Iterator<Item = (&'a String, &'a Fleet)> {
-    cfg.fleet.iter().filter(|f| f.1.needs.iter().all(|t| tags.contains(t)))
-}
-
-pub(crate) fn github_on(cfg: &Config, tags: &[String]) -> bool {
-    fleets_on(cfg, tags).any(|f| f.1.forge == ForgeKind::Github)
-}
-
-pub fn health(ctx: &Ctx, cfg: &Config, on: &On, tags: &[String], home: &str) -> Vec<String> {
-    let mut bad = vec![];
-    let mut fail = |pass: bool, row: String| bad.extend((!pass).then_some(row));
-    let remote = on.machine.is_some();
-    for (name, f) in fleets_on(cfg, tags) {
-        let (url, fix) = match f.forge {
-            ForgeKind::Github => (
-                Some(format!("https://github.com/{}.git", f.repo)),
-                "add the host's SSH key to GitHub and set `git config --global url.git@github.com:.insteadOf https://github.com/`".to_string(),
-            ),
-            ForgeKind::Local if remote => (
-                f.forge_origin(true),
-                "let the host ssh to the main host's forge (forge_url), or set forge_url in fleet.toml".into(),
-            ),
-            ForgeKind::Local => (f.forge_origin(false), format!("drover forge init {name}")),
-        };
-        let o = url.and_then(|u| on.run("git", &argv(&["ls-remote", &u, "HEAD"])).ok());
-        let first = o.as_ref().and_then(|o| o.stderr.lines().next()).unwrap_or("no stderr");
-        let line = format!("✗ git {name} — can't reach {}: {first} → {fix}", reach(f, remote));
-        fail(o.is_some_and(|o| o.code == 0), line);
-    }
-    let gh = format!("ssh {} gh auth login", on.machine.unwrap_or_default());
-    let github = github_on(cfg, tags).then_some((crate::forge::gh::CLI, "gh auth status", gh.as_str()));
-    let mut logins: Vec<_> = github.into_iter().collect();
-    logins.extend(providers::lanes().filter_map(|h| h.health_check()));
-    for (tool, c, fix) in logins {
-        fail(
-            ok(on, "sh", &["-lc", c]).is_ok(),
-            format!("✗ {tool} — logged out → {fix}"),
-        );
-    }
-    let exe = real_exe(ctx, home);
-    let root = ok(on, &exe, &["--version"]).map_or("missing".into(), |v| v.trim().to_string());
-    let (theirs, split) = with_path(on, &exe, root);
-    let mine = format!("drover {}", crate::VERSION);
-    let (glyph, fix) = if split { ('✗', "relinks") } else { ('!', "updates") };
-    let line =
-        format!("{glyph} drover — {theirs} there, {mine} here → the next `self-update` {fix} it (docs/releases.md)");
-    fail(theirs == mine, line);
-    bad.extend(shed_row(on));
-    bad
-}
-
-/// Thaw a frozen shed service (its user manager, then the unit), then restart it.
-pub const SHED_RESTART: &str =
-    "{ sudo -n systemctl thaw \"user@$(id -u).service\"; systemctl --user thaw shed.service; } 2>/dev/null; \
-systemctl --user restart shed.service";
-
-/// A host's shed row unless it answers `✓`; one there that does not answer is `✗ shed` with the restart.
-pub fn shed_row(on: &On) -> Option<String> {
-    let line = on.shed().map_or_else(
-        || crate::session::live_on(on).err().map(|e| format!("! shed: {e:#}")),
-        |b| Some(crate::shed::line(on, &b.wire)),
-    );
-    let m = on.machine.unwrap_or_default();
-    let dead = |l: String| match l.strip_prefix("! shed: ") {
-        Some(e) if on.shed().is_some() => format!("✗ shed — does not answer: {e} → ssh {m} '{SHED_RESTART}'"),
-        _ => l,
-    };
-    line.filter(|l| !l.starts_with('✓')).map(dead)
-}
-
-const SSHD_LOOK: &str = "{ sudo -n sshd -T 2>/dev/null || cat /etc/ssh/sshd_config.d/*.conf /etc/ssh/sshd_config 2>/dev/null; } | \
-awk 'tolower($1) ~ /^(clientaliveinterval|clientalivecountmax|maxsessions)$/ && !s[tolower($1)]++ { print tolower($1), $2 }'; \
-ps -eo pid=,ppid=,args= | awk '$3 ~ /^sshd/ && /@notty/ { n[$1] = 1 } { p[$2] = 1 } \
-END { c = 0; for (i in n) if (!(i in p)) c++; print \"stale\", c }'";
-
-const STALE_SESSIONS: u64 = 20;
-
-/// Doctor's sshd row for host `name`: `✓` with keepalive on, `MaxSessions` at least twice `ssh_sessions` and few stale sessions, else `!`.
-pub fn sshd_row(on: &On, name: &str) -> String {
-    let o = ok(on, "sh", &["-c", SSHD_LOOK]).unwrap_or_default();
-    let seen: BTreeMap<&str, u64> = o
-        .lines()
-        .filter_map(|l| l.split_once(' '))
-        .filter_map(|(k, v)| Some((k, v.trim().parse().ok()?)))
-        .collect();
-    let Some(&stale) = seen.get("stale") else {
-        let m = on.machine.unwrap_or_default();
-        return format!("! host {name} sshd — unreadable → ssh {m} sudo sshd -T");
-    };
-    let get = |k: &str, d: u64| seen.get(k).copied().unwrap_or(d);
-    let (alive, count, max) = (
-        get("clientaliveinterval", 0),
-        get("clientalivecountmax", 3),
-        get("maxsessions", 10),
-    );
-    let want = u64::try_from(on.r.limits().ssh_sessions * 2).unwrap_or(u64::MAX);
-    let pass = alive > 0 && count > 0 && max >= want && stale <= STALE_SESSIONS;
-    let line = format!(
-        "host {name} sshd — ClientAliveInterval {alive}, ClientAliveCountMax {count}, MaxSessions {max} (want {want}+), \
-{stale} stale notty sessions (at most {STALE_SESSIONS})"
-    );
-    if pass {
-        format!("✓ {line}")
-    } else {
-        format!(
-            "! {line} → on {name} write /etc/ssh/sshd_config.d/10-drover.conf (ClientAliveInterval 60, \
-ClientAliveCountMax 3, MaxSessions {}), then restart sshd there",
-            want.saturating_mul(2)
-        )
-    }
-}
-
 pub(crate) fn real_exe(ctx: &Ctx, home: &str) -> String {
     let exe = std::fs::canonicalize(&ctx.exe).map_or(ctx.exe.clone(), |p| p.to_string_lossy().into());
     rehome(vec![exe], Some(home)).remove(0)
 }
 
-fn with_path(on: &On, exe: &str, root: String) -> (String, bool) {
-    match ok(on, "drover", &["--version"]).map(|v| v.trim().to_string()) {
-        Ok(p) if p != root => (format!("{root} at {exe}, on ssh's PATH {p}"), true),
-        _ => (root, false),
-    }
-}
-
-/// `~/.local/bin/drover` and a `/usr/local/bin/drover` there links to `exe`, the install root's binary.
-pub fn link_line(exe: &str) -> String {
-    let (l, u) = ("\"$HOME/.local/bin/drover\"", "/usr/local/bin/drover");
-    format!(
-        "mkdir -p \"$HOME/.local/bin\" && {{ [ {l} -ef '{exe}' ] || ln -sf '{exe}' {l}; }} && \
-{{ [ ! -e {u} ] || [ {u} -ef '{exe}' ] || sudo -n ln -sf '{exe}' {u}; }}"
-    )
-}
-
-/// The host a new lane runs on (None without `[hosts]`): `--host`, else the host of the issue's last lane while it is enabled, up, admitting and its tags cover the needs, or its worktree there has tracked changes or unpushed commits, else the least-busy enabled host whose tags cover the needs; avoiding one a `stall-move` since its last spawn left while another enabled fitting host exists.
+/// The main host a new lane runs on (None without `[hosts]`), refused `NO_HOST` while it is off or its tags miss the needs, or with `skip`'s refusal.
 pub fn place(
     ctx: &Ctx,
     cfg: &Config,
     r: &dyn Runner,
     events: &[Event],
     (fleet, issue, role): (&str, u64, &str),
-    (force, skip): (Option<&str>, Skip),
+    skip: Skip,
 ) -> Result<Option<Placed>> {
     if cfg.hosts.is_empty() {
-        return match force {
-            Some(h) => refused("BAD_VALUE", format!("--host {h}: fleet.toml has no [hosts]")),
-            None => Ok(None),
-        };
+        return Ok(None);
     }
     let f = cfg.fleet(fleet)?;
     let last = crate::events::lanes(events)
@@ -1411,31 +1181,6 @@ pub fn place(
         .rev()
         .find(|e| e.is("spawn", fleet, issue));
     let pre = (events, last.and_then(|e| e.str("root")));
-    let design = crate::events::STAGES.contains(&f.family(role));
-    let pin = f.role.get(f.role_key(role)).and_then(|r| r.host.as_deref());
-    if let Some(h) = force.or(pin).or(design.then_some("main")) {
-        let main = cfg
-            .hosts
-            .iter()
-            .find(|h| h.1.machine.is_none())
-            .map_or("local", |h| h.0.as_str());
-        let h = if h == "main" { main } else { h };
-        let machine = match cfg.hosts.get(h) {
-            Some(c) => c.machine.as_deref(),
-            None if h == main => None,
-            None => return refused("BAD_VALUE", format!("--host {h}: no [hosts.{h}]")),
-        };
-        if design && machine.is_some() {
-            return refused(
-                "DESIGN_MAIN_ONLY",
-                format!("host {h}: {role} lanes run on the main host only"),
-            );
-        }
-        if let Some((code, why)) = skip(h) {
-            return refused(code, why);
-        }
-        return Ok(Some(at(ctx, cfg, f, r, (h, machine), pre)));
-    }
     let mut needs = needs(f, role, events, (fleet, issue));
     let repro = repro_needs(ctx, r, f, events, (fleet, issue, role)).unwrap_or(ReproNeeds { os: None, webkit: None });
     let webkit = repro.webkit.map(|t| format!("needs {WEBKIT}: its repro test {t}"));
@@ -1445,93 +1190,26 @@ pub fn place(
     }
     needs.extend(repro.os);
     let seen = cached(ctx);
+    let main = cfg.hosts.iter().find(|h| h.1.machine.is_none());
+    let name = main.map_or("local", |h| h.0.as_str());
     let fit = |n: &str, h: &HostCfg| needs.iter().all(|t| tags(h, seen.get(n)).contains(t));
-    let enabled_fit: Vec<_> = (cfg.hosts.iter()).filter(|(n, h)| h.enabled && fit(n, h)).collect();
-    let avoid = left(events, fleet, issue).filter(|&l| {
-        cfg.hosts.get(l).is_none_or(|h| h.machine.is_some()) && enabled_fit.iter().any(|(n, _)| n.as_str() != l)
-    });
-    if let Some(e) = last.filter(|e| avoid != Some(e.str("host").unwrap_or("local"))) {
-        let was = (e.str("host").unwrap_or("local"), e.str("machine"));
-        let mut p = at(ctx, cfg, f, r, was, pre);
-        let code = p.refusal.as_ref().map(|x| x.0);
-        let busy = matches!(
-            code,
-            Some("DISK_LOW" | "HOST_BUSY" | "LOGIN_NEEDED" | "MEM_LOW" | "NO_HOST")
-        );
-        let fits = cfg.hosts.get(was.0).map_or(needs.is_empty(), |h| fit(was.0, h));
-        let wt = last_spawn(events, &format!("{fleet}-{role}-{issue}")).filter(|l| l.str("machine") == was.1);
-        let wt = wt.and_then(|l| l.str("worktree")).map(Path::new);
-        let unpushed = (busy || !fits) && wt.is_some_and(|w| unsaved(&On::new(r, was.1), w));
-        if unpushed {
-            let note = format!("stays on {}: its worktree there has unpushed work", was.0);
-            match p.refusal.as_mut() {
-                Some(x) => x.1 += &format!("; {note}"),
-                None => p.why = Some(note),
-            }
-        }
-        if cfg.hosts.get(was.0).is_none_or(|h| h.enabled) && (unpushed || fits && !busy && code != Some("HOST_OFFLINE"))
-        {
-            return match skip(was.0) {
-                Some((code, why)) => refused(code, why),
-                None => Ok(Some(p)),
-            };
-        }
+    if main.is_some_and(|(n, h)| !h.enabled || !fit(n, h)) {
+        return refused("NO_HOST", no_host(&needs));
     }
-    let fits: Vec<_> = enabled_fit
-        .iter()
-        .copied()
-        .filter(|(n, _)| avoid != Some(n.as_str()))
-        .collect();
-    let (mut full, mut open) = (vec![], vec![]);
-    for h in fits {
-        match skip(h.0) {
-            Some(why) => full.push(why),
-            None => open.push(h),
-        }
+    if let Some((code, why)) = skip(name) {
+        return refused(code, why);
     }
-    if open.is_empty() && !full.is_empty() {
-        let starting = full.iter().any(|w| w.0 == "SPAWN_PENDING");
-        let code = if starting { "SPAWN_PENDING" } else { "HOST_FULL" };
-        let whys: Vec<String> = full.into_iter().map(|w| w.1).collect();
-        return refused(code, whys.join(", "));
-    }
-    let mut on: Vec<Placed> = each(open, |(n, h)| at(ctx, cfg, f, r, (n, h.machine.as_deref()), pre));
-    if on.is_empty() {
-        let avoided = avoid.filter(|&h| enabled_fit.iter().any(|(n, _)| n.as_str() == h));
-        return refused("NO_HOST", no_host(&needs, avoided));
-    }
-    on.sort_by(|a, b| a.rank.partial_cmp(&b.rank).unwrap_or(Equal));
-    let mut p = on.remove(0);
+    let mut p = at(ctx, cfg, f, r, (name, None), pre);
     p.why = webkit;
     Ok(Some(p))
 }
 
-fn no_host(needs: &[String], avoided: Option<&str>) -> String {
-    if let Some(h) = avoided {
-        return format!("stall-moved from {h}, no other host fits");
-    }
+fn no_host(needs: &[String]) -> String {
     if needs.is_empty() {
         "no enabled host".into()
     } else {
         format!("no host with {}", needs.join(", "))
     }
-}
-
-/// Does worktree `wt` on its host hold changes to tracked files or unpushed commits (unreadable: no)? Untracked files never pin a lane.
-pub fn unsaved(on: &On, wt: &Path) -> bool {
-    let w = wt.to_string_lossy();
-    let git = |a: &[&str]| ok(on, "git", &[&["-C", &*w][..], a].concat());
-    let tracked = |st: String| st.lines().any(|l| !l.starts_with("??"));
-    let ahead = |n: String| n.trim().parse::<u64>().is_ok_and(|n| n > 0);
-    on.exists(wt)
-        && (git(&["status", "--porcelain"]).is_ok_and(tracked)
-            || git(&["rev-list", "--count", "HEAD", "--not", "--remotes"]).is_ok_and(ahead))
-}
-
-fn left<'a>(events: &'a [Event], fleet: &str, issue: u64) -> Option<&'a str> {
-    let mine = crate::events::of_issue(events, fleet, issue);
-    let since = mine.into_iter().rev().take_while(|e| e.kind != "spawn");
-    since.into_iter().find(|e| e.kind == "stall-move")?.str("from")
 }
 
 /// `a` with this host's `$HOME` moved to the lane host's `home` (a remote lane's profile, prompt and env paths).
@@ -1562,65 +1240,6 @@ pub fn drain(cfg: &Config, events: &[Event], name: &str, now: u64) -> Option<Str
     off.or_else(hold)
 }
 
-/// A remote host unreachable 15 min straight: its open lanes restart on the main host from their pushed branch.
-pub fn evacuate(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Result<()> {
-    if cfg.hosts.values().all(|h| h.machine.is_none()) {
-        return Ok(());
-    }
-    let view = crate::link::view::View::load(ctx, cfg)?;
-    for (name, _) in cfg.hosts.iter().filter(|h| h.1.machine.is_some()) {
-        let events = working(&ctx.state)?;
-        let offline = facts::host(view.link(name), view.at(None), &cfg.limits, ctx.now).0 == facts::Host::Offline;
-        if !offline || !facts::silent(view.link(name), &cfg.limits, ctx.now) {
-            continue;
-        }
-        let mut moved = vec![];
-        for s in fold(&events).values().filter(|s| !s.done()) {
-            let (Some((role, agent)), Ok(f)) = (s.active_lane(), cfg.fleet(&s.fleet)) else {
-                continue;
-            };
-            if last_spawn(&events, agent).is_none_or(|e| e.str("host") != Some(name)) {
-                continue;
-            }
-            let o = crate::spawn::Opts {
-                supersede: true,
-                why: Some(format!("host {name} unreachable: restart on the main host")),
-                host: Some("main".into()),
-                ..Default::default()
-            };
-            if let Err(e) = crate::spawn::spawn(ctx, cfg, r, out, (&s.fleet, s.issue, role), &o) {
-                writeln!(out, "{agent}: restart off {name} failed: {e:#}")?;
-                continue;
-            }
-            let now = working(&ctx.state)?;
-            let Some(to) = last_spawn(&now, agent).filter(|e| e.str("host") != Some(name)) else {
-                continue;
-            };
-            let local = under(&f.local, None).display().to_string();
-            let branch = format!("origin/{}", to.str("branch").unwrap_or_default());
-            let sha = ok(r, "git", &["-C", &local, "rev-parse", "--verify", "--quiet", &branch]).ok();
-            let d =
-                json!({"agent": agent, "host": name, "to": to.str("host"), "sha": sha.map(|s| s.trim().to_string())});
-            emit(
-                &ctx.state,
-                cfg,
-                Event::new(ctx.now, &s.fleet, Some(s.issue), "lane-moved", d),
-            )?;
-            moved.push(agent.to_string());
-        }
-        if !moved.is_empty() {
-            let why = format!(
-                "{name} offline 15 min: {} restarted on the main host from the pushed branch; unpushed work stayed on {name}",
-                moved.join(", ")
-            );
-            writeln!(out, "{why}")?;
-            let d = json!({"host": name, "lanes": moved, "reason": why});
-            emit(&ctx.state, cfg, Event::new(ctx.now, "drover", None, "lanes-moved", d))?;
-        }
-    }
-    Ok(())
-}
-
 /// A host as the board and `hosts` say it: (tone, words). Offline and off are grey: neither pages.
 pub fn shown(l: &crate::config::Limits, enabled: bool, s: &Seen, lanes: usize, now: u64) -> (&'static str, String) {
     if !s.up {
@@ -1628,14 +1247,12 @@ pub fn shown(l: &crate::config::Limits, enabled: bool, s: &Seen, lanes: usize, n
         let last = last.unwrap_or_else(|| "never".into());
         return ("m", format!("offline · last seen {last}"));
     }
-    let sick = |c: char| s.health.iter().find_map(|w| w.strip_prefix(c)).map(str::trim);
     match (enabled, lanes) {
         (false, 0) => ("m", "off · not used for lanes".into()),
         (false, n) => ("m", format!("off · draining {n} lane{}", if n == 1 { "" } else { "s" })),
-        _ => match (sick('✗'), host::disk_low(l, s.disk).as_deref().or(sick('!'))) {
-            (Some(w), _) => ("r", format!("unhealthy · {w}")),
-            (_, Some(w)) => ("a", format!("up · {w}")),
-            _ => ("g", "up".into()),
+        _ => match host::disk_low(l, s.disk) {
+            Some(w) => ("a", format!("up · {w}")),
+            None => ("g", "up".into()),
         },
     }
 }
@@ -1685,7 +1302,6 @@ pub fn toggle(ctx: &Ctx, out: &mut dyn Write, name: &str, on: bool, by: &str) ->
     let machine = match cfg.hosts.get(name) {
         None if on && name == "main" && login_hold(&events, None, ctx.now).is_some() => None,
         None => bail!("no [hosts.{name}] in fleet.toml"),
-        Some(h) if !on && h.machine.is_none() => return refused("MAIN_HOST", "main host: edit fleet.toml by hand"),
         Some(h) => {
             let new = set_in(&text, &format!("[hosts.{name}]"), "enabled", &on.to_string())?;
             write_atomic(&ctx.config, &new)?;
@@ -1902,12 +1518,8 @@ mod tests {
     use super::no_host;
 
     #[test]
-    fn no_host_names_stall_move_instead_of_missing_tag() {
-        assert_eq!(
-            no_host(&["dev".into()], Some("mini")),
-            "stall-moved from mini, no other host fits"
-        );
-        assert_eq!(no_host(&["dev".into()], None), "no host with dev");
-        assert_eq!(no_host(&[], None), "no enabled host");
+    fn no_host_names_the_missing_tag() {
+        assert_eq!(no_host(&["dev".into()]), "no host with dev");
+        assert_eq!(no_host(&[]), "no enabled host");
     }
 }

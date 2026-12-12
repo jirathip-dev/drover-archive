@@ -43,7 +43,6 @@ pub const STEPS: [(&str, &[&str]); 4] = [
             "ssh_quick_secs",
             "ssh_call_secs",
             "shed_call_secs",
-            "import_max_age_hours",
         ],
     ),
     ("closed issues", &[]),
@@ -274,7 +273,7 @@ pub fn kick(ctx: &Ctx, r: &dyn Runner, fleet: &str, issue: u64, why: &str) -> Op
 
 /// `kick`, carrying its trigger's `id` (a verdict's sha, a decision): the same trigger is driven once. A trigger's kick joins its fleet's queue, and only a fleet with no runner starts one (`kick --now`), which drains it.
 pub fn kick_once(ctx: &Ctx, r: &dyn Runner, (fleet, issue): (&str, u64), why: &str, id: Option<&str>) -> Option<u32> {
-    if IN_ACT.get() || crate::outbox::lane().is_some() {
+    if IN_ACT.get() {
         return None;
     }
     let lease = if kicks::launched(why) {
@@ -392,7 +391,7 @@ fn admitted(
         return crate::gate::refused("SPAWN_PENDING", held + &by());
     }
     crate::spawn::lane_admit(ctx, (cfg, r), ev, (fleet, n, role), false)?;
-    let placed = crate::hosts::place(ctx, cfg, p, ev, (fleet, n, role), (None, &|h| skip(&all, h)))?;
+    let placed = crate::hosts::place(ctx, cfg, p, ev, (fleet, n, role), &|h| skip(&all, h))?;
     if let Some((code, why)) = room(ctx, cfg, r) {
         return crate::gate::refused(code, why);
     }
@@ -623,10 +622,7 @@ pub fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
     if let Err(e) = crate::roots::watch(ctx, cfg, r, out) {
         writeln!(out, "roots: {e:#}")?;
     }
-    if let Err(e) = crate::hosts::evacuate(ctx, cfg, r, out) {
-        writeln!(out, "offline hosts: {e:#}")?;
-    }
-    crate::link::look(ctx, cfg, r, out, true).map_or_else(|e| drop(writeln!(out, "look: {e:#}")), drop);
+    crate::link::look(ctx, cfg, r, true).map_or_else(|e| drop(writeln!(out, "look: {e:#}")), drop);
     if let Err(e) = crate::accounts::moves(ctx, cfg, r, out) {
         writeln!(out, "signed-out accounts: {e:#}")?;
     }

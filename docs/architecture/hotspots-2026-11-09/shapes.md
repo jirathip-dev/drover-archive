@@ -42,7 +42,7 @@ glob = "*.toml"
 ```
 
 The hook (`crates/core/src/hook.rs:96`): `CAP_FILE` becomes `CAP_PATHS: &[&str] = &["ci/cap.toml", "ci/cap.d/"]`;
-the refusal text names both; the exemption at `crates/core/src/cli.rs:2150` is unchanged.
+the refusal text names both; the exemption at `crates/core/src/cli.rs` is unchanged.
 
 ## Passive events (slice 4)
 

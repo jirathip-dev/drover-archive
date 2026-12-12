@@ -58,7 +58,6 @@ pub struct Worktree {
     pub head: Option<(String, u64)>,
     pub dirty: Option<String>,
     pub verdict: Option<Verdict>,
-    pub lines: Vec<Line>,
 }
 
 /// A reviewer's verdict.md: when it was written (seconds, and milliseconds), and its text.
@@ -79,16 +78,6 @@ impl Verdict {
             (since, _) => self.mtime > since.unwrap_or(sp.ts),
         }
     }
-}
-
-/// One outbox line and the worktree it came from.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Line {
-    pub worktree: String,
-    pub sent: u64,
-    pub lane: String,
-    pub args: Vec<String>,
 }
 
 /// The main host's side of the call, as the reporting host's stdin: it has no fleet.toml.

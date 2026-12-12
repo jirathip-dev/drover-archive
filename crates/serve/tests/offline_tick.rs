@@ -137,28 +137,24 @@ fn crashed_on_air(c: &drover::Ctx) -> String {
 }
 
 #[test]
-fn a_tick_past_its_budget_still_pushes_a_remote_lanes_commits_every_pass() {
-    let (c, _sh) = setup("budget-remote-push", "", "slow_secs = 0\n");
+fn a_tick_past_its_budget_still_pushes_a_remote_lanes_commits_and_restarts_it_on_the_main_host() {
+    let (c, sh) = setup("budget-remote-push", "", "slow_secs = 0\n");
     let push = crashed_on_air(&c);
-    for pass in 1..=2 {
-        let (f, air) = (main_host(), FakeShed::new());
-        let r = OverSsh {
-            f: &f,
-            hosts: vec![("air", &air)],
-        };
-        let (code, out) = run(&c, &r, &["tick"]);
-        assert_eq!(code, 0, "pass {pass}: {out}");
-        let calls = f.calls.borrow();
-        assert!(
-            calls.iter().any(|l| l.contains(" air -- ") && l.ends_with(&push)),
-            "pass {pass}: the crashed lane's commits are pushed on the Air: {calls:#?}\n{out}"
-        );
-        assert!(
-            !out.contains("not sent (the tick past its budget)"),
-            "pass {pass}: {out}"
-        );
-        assert!(!out.contains("removed "), "pass {pass}: the tick cleans nothing: {out}");
-    }
+    let (f, air) = (main_host(), FakeShed::new());
+    let r = OverSsh {
+        f: &f,
+        hosts: vec![("air", &air)],
+    };
+    let (code, out) = run(&c, &r, &["tick"]);
+    assert_eq!(code, 0, "{out}");
+    let calls = f.calls.borrow();
+    assert!(
+        calls.iter().any(|l| l.contains(" air -- ") && l.ends_with(&push)),
+        "the crashed lane's commits are pushed on the Air: {calls:#?}\n{out}"
+    );
+    assert!(!out.contains("not sent (the tick past its budget)"), "{out}");
+    assert!(!out.contains("removed "), "the tick cleans nothing: {out}");
+    assert!(sh.has("sendmeter-impl-20"), "restarted on the main host: {out}");
 }
 
 #[test]
@@ -180,6 +176,6 @@ fn waiting_after_a_tick_past_its_budget_shows_the_remote_lanes_next_step_not_hos
     let (code, w) = run(&c, &r, &["waiting", "sendmeter"]);
     assert_eq!(code, 0, "{w}");
     let row = w.lines().find(|l| l.starts_with("sendmeter #20 ")).unwrap_or_default();
-    assert!(row.contains("drover spawn sendmeter 20 impl"), "{w}");
+    assert!(row.contains("· host_a)"), "restarted on the main host: {w}");
     assert!(!row.contains("host offline") && !row.contains("SPAWN_PENDING"), "{w}");
 }

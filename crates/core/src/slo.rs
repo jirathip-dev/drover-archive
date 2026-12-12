@@ -41,7 +41,6 @@ enum Heal {
     Stop(String, String),
     Recount(String, u64),
     Restart(Stall),
-    Move(Stall),
 }
 
 struct Stall {
@@ -288,13 +287,6 @@ fn heal(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, h: &Heal) 
                 Err(e) => format!("restart of #{n} {}: {e:#}", s.role),
             }
         }
-        Heal::Move(s) => {
-            if let Err(e) = log(ctx, s, "stall-move") {
-                return format!("move not logged: {e:#}");
-            }
-            crate::drive::kick(ctx, r, &s.fleet, s.issue, "stall-move");
-            format!("moved #{} off {}; retried its spawn", s.issue, s.from)
-        }
     }
 }
 
@@ -362,17 +354,11 @@ fn stalls(ctx: &Ctx, cfg: &Config, events: &[Event], fleet: &str) -> Vec<Breach>
         let step = format!("{role}@{}", s.rounds);
         let from = spawn.and_then(|e| e.str("host")).unwrap_or("local");
         let done = |k: &str| mine.iter().any(|e| e.kind == k && e.str("step") == Some(&step));
-        let (reason, kind) = if load {
+        let reason = if load {
             let code = codes.last().copied().unwrap_or_default();
-            (
-                format!("#{n} {role} waited {hours}h+ on {from}'s load ({code})"),
-                "stall-move",
-            )
+            format!("#{n} {role} waited {hours}h+ on {from}'s load ({code})")
         } else {
-            (
-                format!("#{n} {role} stalled {hours}h+: no push, verdict or lane event"),
-                "stall-restart",
-            )
+            format!("#{n} {role} stalled {hours}h+: no push, verdict or lane event")
         };
         let stall = Stall {
             fleet: fleet.into(),
@@ -382,7 +368,7 @@ fn stalls(ctx: &Ctx, cfg: &Config, events: &[Event], fleet: &str) -> Vec<Breach>
             from: from.into(),
             reason: reason.clone(),
         };
-        let heal = (!done(kind)).then_some(if load { Heal::Move(stall) } else { Heal::Restart(stall) });
+        let heal = (!load && !done("stall-restart")).then_some(Heal::Restart(stall));
         out.push(Breach {
             key: format!("stall:{fleet}#{n}:{step}"),
             fleet: fleet.into(),

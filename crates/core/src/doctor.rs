@@ -418,7 +418,7 @@ fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
         r,
         &crate::events::working(&ctx.state).unwrap_or_default(),
     ));
-    rows.extend(login_token(r, None).into_iter().chain(crate::check::kept_row(ctx)));
+    rows.extend(login_token(r).into_iter().chain(crate::check::kept_row(ctx)));
     let paired = crate::devices::load(ctx).len();
     let line = format!("phone — {paired} paired → open the page, then drover serve approve <code>");
     row(rows, paired > 0, '!', &line);
@@ -464,38 +464,6 @@ fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
     if cfg.shed().is_some() {
         shed_rows(ctx, cfg, r, rows);
     }
-    for (name, h) in cfg.hosts.iter().filter(|h| h.1.enabled) {
-        let Some(m) = h.machine.as_deref() else { continue };
-        let on = crate::hosts::On::new(r, Some(m));
-        let Some((tags, home)) = crate::hosts::probe(&on) else {
-            let ssh = |e: anyhow::Error| format!("unreachable (ssh: {e:#}), down {}", crate::hosts::down_for(ctx, m));
-            let why = ok::<&str>(&on, "true", &[]).map_or_else(ssh, |_| "probe: unreadable answer".into());
-            rows.push(format!("✗ host {name} — {why} → ssh {m} true"));
-            continue;
-        };
-        crate::hosts::went(ctx, m, true);
-        let tags = [tags, h.tags.clone()].concat();
-        let bad = host_rows(ctx, cfg, &on, &tags, &home);
-        let h = crate::providers::lanes().filter_map(|h| h.health_check());
-        let logins: String = h.map(|c| format!("{}, ", c.0)).collect();
-        let gh = if crate::hosts::github_on(cfg, &tags) {
-            "gh, "
-        } else {
-            ""
-        };
-        let ok = format!("✓ host {name} — git, {gh}{logins}drover {}, shed", crate::VERSION);
-        let at = |w: &String| w.replacen(' ', &format!(" host {name} "), 1);
-        let shed = on.shed().filter(|_| !bad.iter().any(|w| w.contains(" shed")));
-        rows.extend(bad.iter().map(at).chain(bad.is_empty().then_some(ok)));
-        rows.extend(shed.iter().map(|b| at(&crate::shed::line(&on, &b.wire))));
-        rows.extend(shed.iter().flat_map(|b| crate::shed::doctor_rows(&on, &b.wire, name)));
-        rows.extend(login_token(&on, Some(name)));
-        rows.push(crate::hosts::sshd_row(&on, name));
-        let conf = crate::hosts::rehome(vec![ctx.config.display().to_string()], Some(&home)).remove(0);
-        if on.exists(Path::new(&conf)) {
-            rows.push(format!("! stale fleet.toml on {name}: no longer read → rm {conf}"));
-        }
-    }
 }
 
 fn just_rows(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Vec<String> {
@@ -519,16 +487,9 @@ fn just_rows(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Vec<String> {
     rows
 }
 
-fn host_rows(ctx: &Ctx, cfg: &Config, on: &crate::hosts::On, tags: &[String], home: &str) -> Vec<String> {
-    let mut bad = crate::hosts::health(ctx, cfg, on, tags, home);
-    let v = crate::link::view::View::load(ctx, cfg).ok();
-    bad.extend(v.and_then(|v| v.failing(on.machine)).map(|w| format!("✗ report — {w}")));
-    bad
-}
-
 const STARTUP: [&str; 4] = [".zshenv", ".zprofile", ".zshrc", ".zlogin"];
 
-fn login_token(r: &dyn Runner, host: Option<&str>) -> Option<String> {
+fn login_token(r: &dyn Runner) -> Option<String> {
     let var = crate::providers::lanes().find_map(|h| h.token_env())?;
     let probe = format!(
         "t=$(env -i HOME=\"$HOME\" zsh -ilc 'echo \"token:${{{var}:+set}}\"' </dev/null 2>/dev/null); \
@@ -549,9 +510,8 @@ fn login_token(r: &dyn Runner, host: Option<&str>) -> Option<String> {
     } else {
         files.join(", ")
     };
-    let on = host.map_or(String::new(), |h| format!(" on host {h}"));
     Some(format!(
-        "! a login shell{on} exports {var} (it overrides the host's own login in every lane) → remove it from {files}"
+        "! a login shell exports {var} (it overrides the host's own login in every lane) → remove it from {files}"
     ))
 }
 

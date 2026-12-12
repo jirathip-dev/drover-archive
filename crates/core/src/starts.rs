@@ -113,11 +113,6 @@ fn marker(ctx: &Ctx, fleet: &str, n: u64) -> Option<(crate::db::Lease, Event)> {
     Some((l, e))
 }
 
-/// The host drive's admission placed this kick's own spawn of `fleet` #`n` on.
-pub fn admitted(ctx: &Ctx, fleet: &str, n: u64) -> Option<String> {
-    marker(ctx, fleet, n)?.1.str("host").map(String::from)
-}
-
 /// This kick's own spawn has its harness up: where the host's `start_release` is `started`, its start slot frees.
 pub fn started(ctx: &Ctx, fleet: &str, n: u64) {
     let Some((l, mut e)) = marker(ctx, fleet, n) else {

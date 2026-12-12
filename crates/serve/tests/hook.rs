@@ -1453,7 +1453,7 @@ fn the_stop_hook_asks_for_the_turn_only_in_impl_lanes() {
     for lane in [None, Some("sendmeter:-:orchestrator")] {
         assert_eq!(stop(lane, "orchestrator"), "", "{lane:?} ends its turn freely");
     }
-    let lane = [("DROVER_LANE", Some("sendmeter:24:impl")), ("DROVER_OUTBOX", Some("1"))];
+    let lane = [("DROVER_LANE", Some("sendmeter:24:impl"))];
     let out = hook_env(&lane, "impl", &json!({"hook_event_name": "Stop"}));
     let v: Value = serde_json::from_str(out.trim()).unwrap();
     assert_eq!(

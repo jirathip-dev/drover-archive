@@ -3,8 +3,8 @@
 `drover hosts off <name>` sets `enabled = false` in fleet.toml and logs `host-off` with `by`. `hosts on` undoes it,
 logging `host-on`.
 
-An off host gets no new issues, and its running lanes drain there: their reviews and fix rounds still go to it. `GET /api/v1/host` shows such a host grey, as `off · draining 2 lanes` while lanes remain,
-then `off · not used for lanes`. The main host (no `machine`) runs drover, the page and the log: `hosts off` refuses it `MAIN_HOST`; set `enabled = false` in fleet.toml by hand if you mean it.
+An off host gets no new lanes (`NO_HOST: no enabled host`), and its running lanes finish there. `GET /api/v1/host` shows such a host grey, as `off · draining 2 lanes` while lanes remain,
+then `off · not used for lanes`.
 
 #1357: `kick`, `drive`, `check`, `waiting`, `status` and the tick never contact an off host (no ssh at all), lanes
 there or not; only a hosts refresh reads it, its lanes' verdicts included. A host one ssh connect fails is offline

@@ -754,10 +754,6 @@ who: string, what: string, since: number, next_cmd?: string | null, };
  */
 export type HostSeen = { tags: Array<string>, home: string, probed: number, seen: number, up: boolean, idle?: number | null, mem?: number | null, disk?: number | null, 
 /**
- * A remote host's failed checks from `health` (`✗` keeps lanes off it, `!` warns), with the probe.
- */
-health: Array<string>, 
-/**
  * Memory pressure 0 normal, 1 warn, 2 critical; swap-out pages/2s; the top memory users (remote hosts).
  */
 pressure?: number | null, swap?: number | null, top: Array<string>, 

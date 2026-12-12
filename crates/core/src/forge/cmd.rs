@@ -53,46 +53,20 @@ pub enum PrCmd {
         issue: u64,
         #[arg(long)]
         title: String,
-        #[arg(long, value_name = "FILE", required_unless_present = "body")]
-        body_file: Option<PathBuf>,
-        #[arg(long, hide = true, conflicts_with = "body_file")]
-        body: Option<String>,
+        #[arg(long, value_name = "FILE")]
+        body_file: PathBuf,
     },
     #[command(about = "Replace the body of the issue's PR (the PR_BODY fix)", alias = "edit-body")]
     Edit {
         fleet: String,
         issue: u64,
-        #[arg(long, value_name = "FILE", required_unless_present = "body")]
-        body_file: Option<PathBuf>,
-        #[arg(long, hide = true, conflicts_with = "body_file")]
-        body: Option<String>,
+        #[arg(long, value_name = "FILE")]
+        body_file: PathBuf,
     },
 }
 
-impl PrCmd {
-    /// The fleet and issue it names (a lane's outbox line must name its own).
-    pub fn of(&self) -> (&str, u64) {
-        match self {
-            Self::Open { fleet, issue, .. } | Self::Edit { fleet, issue, .. } => (fleet, *issue),
-        }
-    }
-}
-
-pub(crate) fn inline_body(args: &mut Vec<String>) -> Result<()> {
-    if let Some(i) = args.iter().position(|a| a == "--body-file") {
-        let p = args.get(i + 1).context("--body-file needs a file")?;
-        let text = std::fs::read_to_string(p).with_context(|| format!("cannot read {p}"))?;
-        args.splice(i..i + 2, ["--body".to_string(), text]);
-    }
-    Ok(())
-}
-
-fn body(file: Option<PathBuf>, text: Option<String>) -> Result<String> {
-    match (file, text) {
-        (Some(p), _) => std::fs::read_to_string(&p).with_context(|| format!("cannot read {}", p.display())),
-        (None, Some(t)) => Ok(t),
-        (None, None) => refused("BAD_VALUE", "give --body-file"),
-    }
+fn body(p: &std::path::Path) -> Result<String> {
+    std::fs::read_to_string(p).with_context(|| format!("cannot read {}", p.display()))
 }
 
 /// Run `drover forge`.
@@ -140,10 +114,9 @@ pub fn pr(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, c: PrCmd
             issue,
             title,
             body_file,
-            body: text,
         } => {
             let f = cfg.fleet(&fleet)?;
-            let body = body(body_file, text)?;
+            let body = body(&body_file)?;
             let title = title.trim();
             if title.is_empty() || title.contains('\n') {
                 return refused("BAD_VALUE", "--title is one non-empty line");
@@ -173,10 +146,9 @@ pub fn pr(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, c: PrCmd
             fleet,
             issue,
             body_file,
-            body: text,
         } => {
             let f = cfg.fleet(&fleet)?;
-            let body = body(body_file, text)?;
+            let body = body(&body_file)?;
             let branch = branch_of(issue_state(ctx, &fleet, issue)?.as_ref(), issue);
             if f.forge_dir().is_none() {
                 crate::hygiene::fields(ctx, r, cfg, &fleet, "pr edit", &[("--body", body.as_str())])?;

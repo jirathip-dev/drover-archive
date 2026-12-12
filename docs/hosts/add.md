@@ -13,7 +13,7 @@
    - shed (its server job running);
    - git;
    - `gh` (`gh auth login`) for a GitHub-forge fleet: lanes there open their PRs with it (a `forge = "local"`
-     fleet's lanes need none, [health](health.md));
+     fleet's lanes need none);
    - git access to each fleet repo: the host clones each repo itself the first time a lane goes there, with plain
      `git clone https://github.com/<repo>.git <local>`, so its git config (`insteadOf`, credential helper) applies;
    - the agent harness (Claude Code logged in);
