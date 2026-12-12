@@ -2,6 +2,8 @@
 mod board_drive;
 #[path = "drive/ci_flaky.rs"]
 mod ci_flaky;
+#[path = "drive/ci_parts.rs"]
+mod ci_parts;
 use crate::common;
 #[path = "drive/done_lanes.rs"]
 mod done_lanes;

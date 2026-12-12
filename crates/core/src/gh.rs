@@ -948,6 +948,16 @@ pub fn findings(ctx: &Ctx, r: &dyn Runner, f: &Fleet, pr: &Value, head: &str, tw
     }
     let mut logs: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
     let mut body = format!("FAIL\n\nCI is red at {head}: {what}.\n\n");
+    let own = &f.required_checks;
+    let parts: Vec<String> = (reds_of(&pr["statusCheckRollup"]).into_iter())
+        .filter(|n| !own.is_empty() && !own.contains(n))
+        .map(|n| format!("`{n}`"))
+        .collect();
+    let at = |name: &str| {
+        let whole = own.iter().any(|n| n == name) && !parts.is_empty();
+        let parts = whole.then(|| format!(", {PARTS}{}", parts.join(", ")));
+        format!("red at {head:.7}{}", parts.unwrap_or_default())
+    };
     for c in &reds {
         if let Some(path) = &c.log {
             let full = std::fs::read_to_string(path).unwrap_or_default();
@@ -955,8 +965,9 @@ pub fn findings(ctx: &Ctx, r: &dyn Runner, f: &Fleet, pr: &Value, head: &str, tw
                 .map(|t| crate::flaky::with_failures(&full, t))
                 .filter(|t| !t.trim().is_empty());
             body += &format!(
-                "- blocking [ci] {}: red at {head:.7}\n  Proof: run\n  ```\n  tail -n {} {path}\n  ```\n```\n{}\n```\n",
+                "- blocking [ci] {}: {}\n  Proof: run\n  ```\n  tail -n {} {path}\n  ```\n```\n{}\n```\n",
                 c.name,
+                at(&c.name),
                 crate::forge::checks::TAIL_LINES,
                 tail.as_deref().unwrap_or("(no log)")
             );
@@ -970,8 +981,9 @@ pub fn findings(ctx: &Ctx, r: &dyn Runner, f: &Fleet, pr: &Value, head: &str, tw
                 .unwrap_or_default()
         });
         body += &format!(
-            "- blocking [ci] {}: red at {head:.7}\n  Proof: run\n  ```\n  gh run view {run} --log-failed\n  ```\n```\n{}\n```\n",
+            "- blocking [ci] {}: {}\n  Proof: run\n  ```\n  gh run view {run} --log-failed\n  ```\n```\n{}\n```\n",
             c.name,
+            at(&c.name),
             log_tail(log, &c.name)
         );
     }
@@ -999,15 +1011,20 @@ fn log_tail(log: &str, check: &str) -> String {
 const TAIL_LINES: usize = 40;
 const TAIL_CHARS: usize = 4000;
 
+pub(crate) const PARTS: &str = "parts: ";
+
+fn reds_of(rollup: &Value) -> Vec<String> {
+    reds(&required(rollup, &[])).into_iter().map(|c| c.name).collect()
+}
+
 pub(crate) fn base_red(ctx: &Ctx, r: &dyn Runner, f: &Fleet, pr: &Value) -> Option<(String, Vec<String>)> {
-    let names = |rollup: &Value| -> Vec<String> { reds(&required(rollup, &[])).into_iter().map(|c| c.name).collect() };
-    let mine = names(&pr["statusCheckRollup"]);
+    let mine = reds_of(&pr["statusCheckRollup"]);
     let forge = f.forge(ctx, r);
     let base = forge
         .branch_head(&f.integration)
         .ok()
         .filter(|b| !b.is_empty() && !mine.is_empty())?;
-    let theirs = names(&forge.checks(&base).ok()?);
+    let theirs = reds_of(&forge.checks(&base).ok()?);
     if !mine.iter().all(|n| theirs.contains(n)) {
         return None;
     }

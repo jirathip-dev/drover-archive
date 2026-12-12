@@ -165,25 +165,39 @@ fn spot(l: &str) -> Option<(String, String)> {
     Some((t, at.to_string()))
 }
 
-pub(crate) const STUCK_CI: &str = "CI red at the same check";
+pub(crate) const STUCK_CI: &str = "CI red at the same ";
 
-fn blocker_spots(ls: &[&str]) -> Vec<(String, String, Option<String>)> {
+type Spot = (String, String, Option<String>);
+
+fn blocker_spots(ls: &[&str]) -> Vec<Spot> {
     let Some((t, at)) = ls.first().and_then(|l| spot(l)) else {
         return vec![];
     };
-    if t == "ci" {
-        let tests = crate::flaky::failed_tests(&ls.join("\n"));
-        if !tests.is_empty() {
-            return tests
-                .into_iter()
-                .map(|test| (t.clone(), at.clone(), Some(test)))
-                .collect();
-        }
+    if t != "ci" {
+        return vec![(t, at, None)];
     }
-    vec![(t, at, None)]
+    let parts: Vec<String> = (ls.first().and_then(|l| l.split_once(crate::gh::PARTS)).into_iter())
+        .flat_map(|p| p.1.split(','))
+        .map(|p| p.trim_matches(['`', ' ']).to_string())
+        .filter(|p| !p.is_empty())
+        .collect();
+    let (t, ats) = if parts.is_empty() {
+        (t, vec![at])
+    } else {
+        ("part".to_string(), parts)
+    };
+    let tests = crate::flaky::failed_tests(&ls.join("\n"));
+    let tests: Vec<Option<String>> = if tests.is_empty() {
+        vec![None]
+    } else {
+        tests.into_iter().map(Some).collect()
+    };
+    ats.iter()
+        .flat_map(|at| tests.iter().map(|test| (t.clone(), at.clone(), test.clone())))
+        .collect()
 }
 
-/// Why check `stage` is stuck (#1809): its last 3 verdicts, at 3 heads, are FAILs blocking on the same `[category] file` (2 fix rounds), red CI on the same check (and same failing test name when named).
+/// Why check `stage` is stuck (#1809, #2855): its last 3 verdicts, at 3 heads, are FAILs blocking on the same `[category] file` or red CI on the same check (2 fix rounds), or the last 2 red at the same part of a check (same failing test name when named).
 pub fn stuck(events: &[Event], (fleet, n): (&str, u64), stage: &str) -> Option<String> {
     let mut last: Vec<&Event> = vec![];
     for e in events
@@ -193,22 +207,36 @@ pub fn stuck(events: &[Event], (fleet, n): (&str, u64), stage: &str) -> Option<S
         last.retain(|x| x.str("sha") != e.str("sha"));
         last.push(e);
     }
-    let spots = |e: &&Event| -> std::collections::BTreeSet<(String, String, Option<String>)> {
+    let spots = |e: &&Event| -> std::collections::BTreeSet<Spot> {
         let fail = e.str("verdict") == Some("FAIL");
         let blockers = findings(e.str("body").unwrap_or_default())
             .into_iter()
             .filter(|f| fail && f.0);
         blockers.flat_map(|f| blocker_spots(&f.1)).collect()
     };
-    let mut sets = last.get(last.len().checked_sub(3)?..)?.iter().map(spots);
-    let first = sets.next()?;
-    let same = sets.fold(first, |a, b| a.intersection(&b).cloned().collect());
-    let (t, at, _) = same.into_iter().next()?;
-    Some(if t == "ci" {
-        format!("{STUCK_CI} `{at}` for 2 fix rounds")
-    } else {
-        format!("the same blocking finding `[{t}] {at}` in 3 FAILs in a row (2 fix rounds)")
+    let sets: Vec<_> = last.get(last.len().checked_sub(3)?..)?.iter().map(spots).collect();
+    let same = |w: &[std::collections::BTreeSet<Spot>]| {
+        let mut w = w.iter().cloned();
+        let first = w.next().unwrap_or_default();
+        w.fold(first, |a, b| a.intersection(&b).cloned().collect())
+    };
+    let whole = same(&sets).into_iter().find(|s| s.0 != "part");
+    let part = || same(sets.get(1..)?).into_iter().find(|s| s.0 == "part");
+    let (t, at, _) = whole.or_else(part)?;
+    Some(match t.as_str() {
+        "ci" => format!("{STUCK_CI}check `{at}` for 2 fix rounds"),
+        "part" => format!("{STUCK_CI}part `{at}` for 2 fix rounds"),
+        _ => format!("the same blocking finding `[{t}] {at}` in 3 FAILs in a row (2 fix rounds)"),
     })
+}
+
+pub(crate) fn card(events: &[Event], s: &IssueState) -> String {
+    let nh = events.iter().rfind(|e| e.is("needs-human", &s.fleet, s.issue));
+    let stuck = nh
+        .filter(|e| e.str("code") == Some("STUCK"))
+        .and_then(|e| e.str("reason"));
+    let why = stuck.map(|r| format!(" · {r}")).unwrap_or_default();
+    format!("[{}]{why}", s.card())
 }
 
 /// Each blocker of a FAIL carries a well-formed Proof block; whether it holds is the next round's call. The `NO_PROOF` text naming each one that doesn't.

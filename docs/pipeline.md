@@ -49,7 +49,8 @@ next = { ok = "merge", ci_red = "impl", conflict = "impl:update" }
   ages its lines out and promotes at most 2 bug lines a day to queued issues.
 - **Stuck is the only stop**, always to `park` (needs-human, one card with code `STUCK` naming it): the same blocking
   finding (category and file) in a check's last 3 FAILs at 3 heads (2 fix rounds); red CI at the same check for 2 fix
-  rounds; or an update round due while the PR still conflicts after 2 update rounds in a row. Findings that change
+  rounds, or for a check made of parts (a local fleet's `gates`) the same part red at the heads of 2 fix rounds in
+  a row, the card naming the part (a different red part is a plain fix round, #2855); or an update round due while the PR still conflicts after 2 update rounds in a row. Findings that change
   each round never park. It is not an outcome you map; `extend` gives one more round.
 - **Red CI** after a PASS is the gate's FAIL at the same head, a `- blocking [ci] <check>` finding.
 - **Already fixed (#2203):** an impl lane whose issue is already fixed on integration, or a duplicate of a merged

@@ -1,4 +1,4 @@
-crates/serve/tests/drive.rs 2534
+crates/serve/tests/drive.rs 2511
 crates/serve/tests/hosts.rs 1713
 crates/serve/tests/shed.rs 2285
 crates/core/src/check.rs 2357
@@ -13,7 +13,7 @@ crates/core/src/drive.rs:pass 343
 crates/core/src/pipeline.rs:validate 159
 crates/core/src/spawn.rs:start 474
 crates/core/src/waiting.rs:scan_where 324
-crates/core/src/waiting.rs:waits 288
+crates/core/src/waiting.rs:waits 283
 crates/api/src/serve.rs 2533
 crates/api/src/serve.rs:cards 224
 crates/api/src/serve.rs:queue_tab 237

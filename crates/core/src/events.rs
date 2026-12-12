@@ -1220,7 +1220,7 @@ pub const STATES: &[(&str, &[(&str, &str)])] = &[
             ("fix(n)", "CI red at the pushed head: ci-red-fix, the next fix round, no review"),
             (
                 "needs-human",
-                "turn blocked, 3 done refusals at a head, stalled past stall_minutes, or STUCK: CI red at the same check for 2 fix rounds",
+                "turn blocked, 3 done refusals at a head, stalled past stall_minutes, or STUCK: CI red at the same check (or part) for 2 fix rounds",
             ),
         ],
     ),
@@ -1236,7 +1236,7 @@ pub const STATES: &[(&str, &[(&str, &str)])] = &[
             ("blocked", "merge refused, or PR closed outside drover"),
             (
                 "needs-human",
-                "STUCK: CI red at the same check for 2 fix rounds, or still conflicting after 2 update rounds",
+                "STUCK: CI red at the same check (or part) for 2 fix rounds, or still conflicting after 2 update rounds",
             ),
         ],
     ),

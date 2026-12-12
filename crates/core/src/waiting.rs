@@ -680,13 +680,8 @@ fn waits(
         Some("STALE_VERDICT") if retry && done => "ready",
         Some(_) if retry && done && more && how.is_empty() => "refused",
         Some("STALE_VERDICT") if s.state == "blocked" => "stale",
-        _ if s.state == "blocked" && pr["state"] == "OPEN" => {
-            if how.is_empty() {
-                "stale"
-            } else {
-                "ready"
-            }
-        }
+        _ if s.state == "blocked" && pr["state"] == "OPEN" && how.is_empty() => "stale",
+        _ if s.state == "blocked" && pr["state"] == "OPEN" => "ready",
         _ => s.state.split('(').next().unwrap_or_default(),
     };
     let at_head = |h: &str| h.eq_ignore_ascii_case(base) || h.eq_ignore_ascii_case(pushed);
@@ -835,7 +830,7 @@ fn waits(
             crate::design::stage(log.all, s, &w).unwrap_or_else(|| design_stage(log.all, s, p.start(), (&w, &cmd)))
         }
         "needs-human" => {
-            let what = format!("needs-human: your card's [{}]", s.card());
+            let what = format!("needs-human: your card's {}", crate::gate::card(events, s));
             w("owner", &what, s.last_ts, cmd("extend", ""))
         }
         st => w("none", &format!("nothing to do ({st})"), s.last_ts, None),
