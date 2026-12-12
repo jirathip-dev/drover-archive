@@ -107,17 +107,58 @@ const themed = url ? "" : "typeof themed === 'object' && await themed;";
 if (close) {
   await body(`${themed} return 1`);
   if (tab !== "-") await run(`tab('${tab}'); mode('${mode}'); 1`);
-  await sleep(0.5);
+  if (url) {
+    at = "ready";
+    await page
+      .waitForFunction(
+        () => {
+          const $ = (s) => document.querySelector(s);
+          const dot = $("#dot");
+          const live = !dot || dot.classList.contains("g") || dot.classList.contains("demo");
+          const cardsReady =
+            typeof PL === "undefined" ||
+            !PL.some((p) => p.type === "chat-cards") ||
+            localStorage.getItem("scr:/screens/cards") !== null;
+          return (
+            Boolean($("main .scr")) &&
+            $("#ld")?.hidden !== false &&
+            $("#stale")?.hidden !== false &&
+            live &&
+            !dot?.classList.contains("p") &&
+            (!$(".hdefs") || Boolean($(".hdefs symbol"))) &&
+            cardsReady
+          );
+        },
+        null,
+        { timeout: 10_000 },
+      )
+      .catch((e) => done(2, `ready timeout: ${e.message}`));
+    await page.evaluate(() =>
+      Promise.resolve(document.fonts?.ready).then(
+        () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+      ),
+    );
+  } else {
+    await sleep(0.5);
+  }
   const b = rgba(await shot());
+  at = "open";
   await run(`${extra}; 1`).catch((e) => done(2, `js error: ${e.message}`));
+  await page
+    .waitForFunction(
+      () => ((document.querySelector("#sheet .sh") ?? document.querySelector(".sh"))?.getBoundingClientRect().height ?? 0) > 0,
+      null,
+      { timeout: 10_000 },
+    )
+    .catch((e) => done(2, `open timeout: ${e.message}`));
   await sleep(0.7);
   // Above the open sheet: it only slides down from there.
   const top = await run("(document.querySelector('#sheet .sh') ?? document.querySelector('.sh')).getBoundingClientRect().top").catch(() => 0);
   const lo = judge(b, rgba(await shot()), top).k;
   await run(`${close}; 1`);
   at = "close";
-const got = [];
-  for (const t0 = Date.now(); Date.now() - t0 < 400; ) got.push(await shot());
+  const got = [];
+  for (const t0 = Date.now(); got.length < 3 || Date.now() - t0 < 400; ) got.push(await shot());
   const r = got.map((f) => judge(b, rgba(f), top, lo));
   const worst = r.reduce((m, x, i) => (x.off > r[m].off ? i : m), 0);
   if (png) writeFileSync(png, got[worst]);
