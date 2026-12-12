@@ -229,6 +229,20 @@ pub fn text(ctx: &Ctx, r: &dyn Runner, cfg: &Config, name: &str, at: &str, text:
     }
 }
 
+pub(crate) fn pr_text(ctx: &Ctx, r: &dyn Runner, cfg: &Config, name: &str, at: &str, text: &str) -> Result<()> {
+    let Some(f) = cfg.fleet.get(name) else { return Ok(()) };
+    if !f.mirror.iter().any(|m| m.public) && !public(ctx, Some(r), cfg, name) {
+        return Ok(());
+    }
+    match named(&f.private_names, &text.to_lowercase()) {
+        Some(p) => {
+            let msg = why(&f.repo, at, &p);
+            crate::gate::refused(CODE, msg.split_once(": ").map_or(msg.as_str(), |m| m.1))
+        }
+        None => Ok(()),
+    }
+}
+
 pub(crate) fn issue_text(ctx: &Ctx, r: &dyn Runner, cfg: &Config, name: &str, at: &str, t: &str) -> Result<()> {
     if local(cfg, name) {
         return Ok(());

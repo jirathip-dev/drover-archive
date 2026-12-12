@@ -349,6 +349,58 @@ fn a_diverged_mirror_branch_is_left_alone_and_alerted_once() {
 }
 
 #[test]
+fn a_pr_body_naming_a_private_name_is_refused_at_open_and_edit_before_ci_sees_it() {
+    let w = world("pr-leak", "\nprivate_names = [\"acmecorp\"]", |a, _| {
+        mirror("a", &url(a), "")
+    });
+    let fake = Fake::default();
+    let r = Git::new(&fake);
+    let spec = body_file(&w.c, "spec.md", "Meter it.\n");
+    let (code, out) = run(
+        &w.c,
+        &r,
+        &["issue", "new", "sendmeter", "--title", "Meter it", "--body-file", &spec],
+    );
+    assert_eq!(code, 0, "{out}");
+    let n = out
+        .split('#')
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string();
+    push(&w, &format!("issue-{n}"), ("meter.txt", "one\n"), "meter it");
+    let leak = body_file(
+        &w.c,
+        "leak.md",
+        "Meters the Acmecorp sends.\n\n## For humans\n- metered\n",
+    );
+    let clean = body_file(&w.c, "clean.md", "Meters every send.\n\n## For humans\n- metered\n");
+    let open = |b: &str| {
+        run(
+            &w.c,
+            &r,
+            &["pr", "open", "sendmeter", &n, "--title", "Meter it", "--body-file", b],
+        )
+    };
+    let (code, out) = open(&leak);
+    assert_eq!(code, 3, "{out}");
+    assert!(
+        out.contains("REFUSED PUBLIC_LEAK") && out.contains("private-name #1"),
+        "{out}"
+    );
+    assert!(!out.to_lowercase().contains("acmecorp"), "never the value: {out}");
+    let (code, out) = open(&clean);
+    assert_eq!(code, 0, "nothing was opened by the refused one: {out}");
+    let (code, out) = run(&w.c, &r, &["pr", "edit", "sendmeter", &n, "--body-file", &leak]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("REFUSED PUBLIC_LEAK"), "{out}");
+    let (_, out) = run(&w.c, &r, &["pr", "sendmeter", &n, "--json"]);
+    assert!(!out.to_lowercase().contains("acmecorp"), "the body kept: {out}");
+}
+
+#[test]
 fn a_public_mirror_gets_nothing_holding_a_private_name_and_a_private_one_does() {
     let tail = |a: &Path, b: &Path| mirror("a", &url(a), "") + &mirror("b", &url(b), "public = false\n");
     let w = world("mirror-leak", "\nprivate_names = [\"acmecorp\"]", tail);
