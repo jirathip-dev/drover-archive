@@ -577,6 +577,51 @@ export type DiffHunk = { at: string, old?: number | null, new?: number | null, l
 export type CommitView = { fleet: string, sha: string, subject: string, files?: Array<FileDiff> | null, };
 
 /**
+ * API v1's `code/<fleet>/tree?ref=&path=`: the tree at `ref` (its commit `sha` and time `t`, `files` its file count), each folder on `path` open, its `rows` in the order drawn.
+ */
+export type CodeTree = { fleet: string, ref: string, sha: string, t: number, path: string, files: number, rows: Array<CodeEntry>, };
+
+/**
+ * A tree row: `kind` `dir` or `file`, a file's `size` in bytes and `too_big` over 1 MB, `depth` its folders above, `open` an open folder.
+ */
+export type CodeEntry = { path: string, name: string, kind: string, size: number, too_big: boolean, depth: number, open: boolean, };
+
+/**
+ * API v1's `code/<fleet>/file?ref=&path=`: a file at `ref`: its `size`, `text` (none when `binary` or `too_big`, over 1 MB) and `last`, the last commit that changed it.
+ */
+export type CodeFile = { fleet: string, ref: string, sha: string, path: string, size: number, binary: boolean, too_big: boolean, text?: string | null, last?: CodeCommit | null, };
+
+/**
+ * A commit: `sha`, `subject`, `author`, commit time `t`, and the `issue` and `pr` its subject names (`(#issue) (#pr)`).
+ */
+export type CodeCommit = { sha: string, subject: string, author: string, t: number, issue?: number | null, pr?: number | null, };
+
+/**
+ * API v1's `code/<fleet>/log?ref=&path=&skip=`: 50 commits of `ref` (that changed `path`, when given) newest first; `more` the next page's `skip`.
+ */
+export type CodeLog = { fleet: string, ref: string, sha: string, path: string, commits: Array<CodeCommit>, more?: number | null, };
+
+/**
+ * API v1's `code/<fleet>/commit/<sha>`: a commit, its whole `message` and the `files` it changed against its first parent.
+ */
+export type CodeShow = { fleet: string, commit: CodeCommit, message: string, files: Array<CodeChange>, };
+
+/**
+ * A changed file: lines added and deleted, none for a binary file.
+ */
+export type CodeChange = { path: string, adds?: number | null, dels?: number | null, };
+
+/**
+ * API v1's `code/<fleet>/branches`: origin's branches (each `ahead`/`behind` the `integration` branch, and the `issue` and its `state` for an `issue-<n>` branch) and tags, with their head `sha` and time `t`.
+ */
+export type CodeBranches = { fleet: string, integration: string, branches: Array<CodeBranch>, tags: Array<CodeBranch>, };
+
+/**
+ * A branch or tag of `code/<fleet>/branches`.
+ */
+export type CodeBranch = { name: string, sha: string, t: number, ahead?: number | null, behind?: number | null, issue?: number | null, state?: string | null, };
+
+/**
  * API v1's `issues?view=&fleet=&q=&after=`: the saved view's rows, a page at a time (`more` the next page's query), and each view's count.
  */
 export type Issues = { now: number, view: string, counts: { [key in string]: number }, rows: Array<IssueRow>, more?: string | null, };

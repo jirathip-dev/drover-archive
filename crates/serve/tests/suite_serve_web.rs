@@ -25,6 +25,8 @@ mod card_send_to_desk;
 mod contract_v1;
 #[path = "demo_export.rs"]
 mod demo_export;
+#[path = "desk_code.rs"]
+mod desk_code;
 #[path = "desk_issues.rs"]
 mod desk_issues;
 #[path = "desk_play.rs"]

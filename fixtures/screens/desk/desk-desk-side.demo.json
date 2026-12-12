@@ -109,6 +109,27 @@
         {
           "links": [
             {
+              "href": "#code/acme-api",
+              "label": "acme-api"
+            },
+            {
+              "href": "#code/acme-ios",
+              "label": "acme-ios"
+            },
+            {
+              "href": "#code/acme-web",
+              "label": "acme-web"
+            },
+            {
+              "href": "#code/docs",
+              "label": "docs"
+            }
+          ],
+          "title": "Code"
+        },
+        {
+          "links": [
+            {
               "href": "#threads",
               "label": "Threads"
             }

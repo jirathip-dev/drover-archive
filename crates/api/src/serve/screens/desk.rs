@@ -251,6 +251,12 @@ fn side(s: &Server<'_>, ctx: &Ctx) -> k::Block {
             links: saved.collect(),
         },
         k::NavGroup {
+            title: Some("Code".into()),
+            links: Config::kept(ctx)
+                .map(|c| super::code::side_links(&c))
+                .unwrap_or_default(),
+        },
+        k::NavGroup {
             title: Some("Channels".into()),
             links: vec![item("Threads", "#threads")],
         },

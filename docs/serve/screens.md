@@ -71,6 +71,16 @@ drover only through the CLI or the MCP door. The page's own Host check and a pai
   lock files, `*.snap` and `*.d.ts` come `trimmed` (`lockfile`, `generated`) and a file over blocks' too-big cap
   `too-big`, each one row with no hunks. A commit row opens `GET /screens/desk/commit/<fleet>/<sha>`: the commit's
   subject and its diff against its first parent (a merge's: what it brought), read and kept the same way;
+- #2368: /desk's **Code** (a sidebar group, one link per fleet repo, `#code/<fleet>`), read-only and drawn from v1's
+  `code/` routes alone: `GET /screens/desk/code/<fleet>?ref=<ref>&path=<path>` the tree at `ref` (default the
+  integration branch; the ref box's `code-ref` redraws at the ref typed) with its head, age and file count, each
+  folder on `path` open in place and every row a deep link with its ref and path; `&view=file` the file with numbered
+  lines (a binary file or one over 1 MB: its size and a note, never its bytes), and `&line=N` (the *why line* box's
+  `code-line`) a **Why line N** sheet with what `drover why <path>:<N>` prints, its commit, issue and PR linked;
+  `…/log?ref=&path=&skip=` the commits newest first, 50 a page with an *older commits* row, each opening
+  `…/commit/<sha>`: its author, age, issue, PR, message and changed files, each opening that file at that commit;
+  `…/branches` each branch's head, age, ahead/behind the integration branch and its issue's state, then the tags,
+  each opening its tree. Nothing in it writes: the only actions redraw;
 - #2494: `GET /screens/desk/issues?view=flight|queued|done`, /desk's saved views drawn from `GET /api/v1/issues` alone:
   a row per issue (its state badge, its tags and waiting line, its age) that opens its issue (a merged one its merge
   commit, its issue in the row's menu), and a `more` row past 50; the /desk sidebar links them with their counts;

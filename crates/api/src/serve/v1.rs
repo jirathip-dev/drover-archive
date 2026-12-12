@@ -730,7 +730,7 @@ fn issue(ctx: &Ctx, fleet: &str, n: u64) -> IssueView {
     }
 }
 
-const DESK: [&str; 6] = ["issue/", "pr/", "commit/", "issues", "gates", "designs"];
+const DESK: [&str; 7] = ["issue/", "pr/", "commit/", "issues", "gates", "designs", "code/"];
 
 fn at_fleet<'a>(cfg: Option<&'a Config>, at: &'a str) -> Option<(&'a crate::config::Fleet, &'a str)> {
     let (f, rest) = at.split_once('/')?;
@@ -741,6 +741,9 @@ impl Server<'_> {
     fn desk_api(&self, ctx: &Ctx, x: &str, f: &BTreeMap<String, String>) -> Res {
         let cfg = Config::kept(ctx).ok();
         let fleet = |at| at_fleet(cfg.as_ref(), at);
+        if let Some((fc, at)) = x.strip_prefix("code/").and_then(fleet) {
+            return self.code_api(ctx, cfg.as_ref(), fc, at, f);
+        }
         let found = if x == "issues" {
             serde_json::to_value(super::screens::issues(ctx, f)).ok()
         } else if x == "gates" {
@@ -788,6 +791,45 @@ impl Server<'_> {
         };
         out("200 OK", &view)
     }
+
+    fn code_api(
+        &self,
+        ctx: &Ctx,
+        cfg: Option<&Config>,
+        fc: &crate::config::Fleet,
+        at: &str,
+        f: &BTreeMap<String, String>,
+    ) -> Res {
+        use super::screens::CodeMiss as Miss;
+        let q = |k: &str| f.get(k).map_or("", String::as_str);
+        let rf = Some(q("ref")).filter(|r| !r.is_empty()).unwrap_or(&fc.integration);
+        let wire = |v: std::result::Result<Value, Miss>| match v {
+            Ok(v) => out("200 OK", &v),
+            Err(Miss::Bad(code, why)) => reply("400 Bad Request", code, why),
+            Err(Miss::Gone(why)) => reply("404 Not Found", "NOT_FOUND", why),
+        };
+        match (at, cfg) {
+            ("tree", _) => wire(self.code_tree(fc, rf, q("path")).map(val)),
+            ("file", _) => wire(self.code_file(fc, rf, q("path")).map(val)),
+            ("log", _) => wire(
+                self.code_log(fc, rf, q("path"), q("skip").parse().unwrap_or_default())
+                    .map(val),
+            ),
+            ("branches", _) => {
+                let ev = working(&ctx.state).unwrap_or_default();
+                wire(self.code_branches(fc, &ev.states).map(val))
+            }
+            ("why", Some(cfg)) => wire(self.code_why(ctx, cfg, fc, (rf, q("path"), q("line")))),
+            (x, _) => match x.strip_prefix("commit/") {
+                Some(sha) => wire(self.code_show(fc, sha).map(val)),
+                None => reply("404 Not Found", "NOT_FOUND", format!("no code/{}/{x}", fc.name)),
+            },
+        }
+    }
+}
+
+fn val(v: impl Serialize) -> Value {
+    serde_json::to_value(v).unwrap_or_default()
 }
 
 fn start(p: crate::pending::Pending) -> PendingStart {
