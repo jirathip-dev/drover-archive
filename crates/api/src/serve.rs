@@ -10,7 +10,7 @@ use crate::gate::{gate, refused, Refusal};
 use crate::host::{self, Host};
 use crate::runner::{Out, Runner};
 use crate::snapshot::Snapshot;
-use crate::{devices, gh, lanes, queue, Ctx};
+use crate::{devices, gh, hosts, lanes, queue, Ctx};
 use anyhow::{bail, Context, Result};
 use serde_json::json;
 use std::cell::OnceCell;
@@ -1833,7 +1833,7 @@ impl<'a> Server<'a> {
     }
 
     fn cards(&self, ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], hs: &Host) -> Vec<HostCard> {
-        let (seen, hist, now) = (crate::hosts::cached(ctx), crate::hosts::history(ctx), ctx.now);
+        let (seen, hist, now) = (crate::hosts::cached(ctx), hosts::history(ctx, cfg, r, events), ctx.now);
         let mut out = vec![];
         for (name, h) in crate::hosts::cards(cfg, r) {
             let on = h.is_none_or(|h| h.enabled);

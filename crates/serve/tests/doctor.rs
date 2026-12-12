@@ -84,7 +84,10 @@ fn good() -> Fake {
         .reply("lsof ", "drover 1 u LISTEN\n")
         .reply("tailscale serve status", "|-- / proxy http://127.0.0.1:7777\n")
         .reply("launchctl print gui/", "state = running\n")
-        .reply("systemctl --user is-active", "active\n")
+        .reply(
+            "systemctl --user show",
+            "ActiveState=active\nMainPID=0\nResult=success\n\nActiveState=active\n",
+        )
         .reply("codesign -v -R", "")
 }
 
@@ -266,7 +269,7 @@ fn each_check_fails_with_its_fix_and_exit_one() {
         (
             |_, _, r| r.once("launchctl print", 0, "").once("launchctl print", 113, ""),
             "launchd",
-            "→ launchctl bootstrap gui/$(id -u)",
+            "dev.drover.serve loaded → launchctl bootstrap gui/",
         ),
         (
             |c, _, r| {
@@ -334,7 +337,7 @@ fn each_check_fails_with_its_fix_and_exit_one() {
                         .once("launchctl print", 0, "")
                         .once("launchctl print", 1, "")
                 } else {
-                    r.once("systemctl --user is-active", 3, "")
+                    r.once("systemctl --user show", 0, "ActiveState=inactive\n")
                 }
             },
             "timer",
@@ -643,9 +646,9 @@ fn a_serve_on_the_port_the_job_does_not_own_is_red() {
             .once("lsof -nP -t -iTCP:7777", 0, "44987\n")
             .once("launchctl print gui/", 0, &format!("state = running\n\tpid = {pid}\n"))
             .once(
-                "systemctl --user show -p MainPID -p LoadState dev.drover.serve.service",
+                "systemctl --user show -p ActiveState -p MainPID -p Result dev.drover.serve.service",
                 0,
-                &format!("MainPID={pid}\nLoadState=loaded\n"),
+                &format!("ActiveState=active\nMainPID={pid}\nResult=success\n"),
             )
     };
     let (code, out) = run(&c, &job("123"), &["doctor"]);

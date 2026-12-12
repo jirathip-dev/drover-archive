@@ -133,6 +133,8 @@ Run it every 5 minutes: `drover timer install`. The tick job: `drover tick` ever
 `drover drive` (every fleet's loop, [lanes/drive.md](lanes/drive.md)) and nothing else; housekeeping
 has its own job ([below](#housekeeping-and-self-update-1805-557)). No cron needed.
 
+- The job files are written, loaded and checked by `farrier-service` (#1676): a second `timer install` changes
+  nothing, and a job launchd refuses (`spawn failed`, `OS_REASON_CODESIGNING`) is bootstrapped again.
 - macOS: `~/Library/LaunchAgents/dev.drover.tick.plist` (`--label` picks another label),
   `StartInterval 300`, `RunAtLoad`, loaded with `launchctl bootstrap gui/$(id -u) <plist>`.
 - Linux: `~/.config/systemd/user/dev.drover.tick.{service,timer}`, loaded with

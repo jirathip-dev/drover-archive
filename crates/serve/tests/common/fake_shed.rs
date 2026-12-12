@@ -19,6 +19,8 @@ pub struct State {
     pub terms: BTreeMap<String, Value>,
     /// The kept events `events` streams (those after its `since`); a test adds more as its lanes exit.
     pub events: Vec<Value>,
+    /// An `events` stream stays open after its kept events while this is set; clear it and notify `moved` to close it.
+    pub events_open: bool,
     /// A `wait`'s outcome per terminal (default `matched`).
     pub waits: BTreeMap<String, String>,
     /// What it answers `hello` with.
@@ -498,6 +500,7 @@ fn conn(c: UnixStream, st: &Mutex<State>, moved: &Condvar) {
             let new: Vec<Value> = st.lock().unwrap().events.clone();
             let new = new.into_iter().filter(|e| e["seq"].as_u64() > Some(since));
             new.for_each(|e| drop(writeln!(w, "{e}")));
+            drop(moved.wait_while(st.lock().unwrap(), |s| s.events_open).unwrap());
             return;
         }
     }

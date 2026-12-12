@@ -390,9 +390,8 @@ fn checks(ctx: &Ctx, cfg: &Config, r: &dyn Runner, rows: &mut Vec<String>) {
         true => {
             let uid = std::fs::metadata(&ctx.home).map_or(0, |meta| meta.uid());
             let target = format!("gui/{uid}/{label}");
-            let fix = format!("launchctl bootstrap gui/$(id -u) {}", plist.display());
-            let line = format!("launchd — {target} loaded → {fix}");
-            row(rows, ok(r, "launchctl", &["print", &target]).is_ok(), '✗', &line);
+            let line = format!("launchd — {target} loaded → {}", crate::timer::load_cmd(ctx, label));
+            row(rows, crate::timer::job_pid(ctx, r, label).is_ok(), '✗', &line);
         }
     }
     rows.extend(crate::update::paused_line(

@@ -16,12 +16,10 @@
   runs one canary there (a throwaway shed session echoing a computed word);
   once it passes drive logs `runtime-up`, the held issues' earlier respawns stop counting, and spawns resume paced by
   `max_parallel_spawns`.
-- History (#234): `<state dir>/host-history.jsonl` keeps 24 h of `{ts, host, load_cpu, pressure, swap_out, mem_free_gb,
-  disk_free_gb, lanes}`: the main host a row a minute (`drive`). Rows past 24 h are dropped when it is rewritten (at most hourly), and it stays under
-  about 180 KB a host. Each card row carries its 24 h series for a sparkline. Downsampling keeps the worst row of each bucket (the max; free space the
-  min), so a peak is never hidden.
-- Watched sampling (#352): only while `<state dir>/host-watch.at` was stamped in the last 2 min (its writer, `/live?tab=host`,
-  went with #1658, so nothing stamps it now) does the main host's row also carry `procs`: the MB `ps` sees
-  in five fixed groups (lanes, CI/Colima, browsers, drover, other), never per PID. With nobody watching the fast
-  step never walks the process table. The file is also capped at 1,600 rows a host on rewrite.
+- History (#234, #1669): the main host's card reads 24 h of shed's `machine.stats` history, a sample a minute,
+  at most one read a minute (kept between reads in `<state dir>/host-stats.json`); drover writes no history file of
+  its own. Its lanes line counts the lanes drover's log had open at each sample. Each card row carries its 24 h
+  series for a sparkline. Downsampling keeps the worst row of each bucket (the max; free space the min), so a peak
+  is never hidden. Drover's own CPU, for the `self-cost` watchdog, is kept 10 minutes in
+  `<state dir>/own-cpu.jsonl` by the fast step's sample.
 - Each lane row shows its host name.

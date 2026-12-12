@@ -1,5 +1,6 @@
-use crate::config::Limits;
+use crate::config::{Config, Limits};
 use crate::runner::{in_request, Out, Runner};
+use crate::Ctx;
 use anyhow::Result;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -202,6 +203,13 @@ impl<'a> super::Server<'a> {
         let mut hs = crate::host::sample(self.ctx, r);
         crate::host::pace(&self.ctx.state, &mut hs, crate::now());
         crate::host::window(&self.ctx.state, &mut hs);
+        let ctx = Ctx {
+            now: crate::now(),
+            ..self.ctx.clone()
+        };
+        if let (Ok(cfg), Ok(events)) = (Config::kept(&ctx), crate::events::working(&ctx.state)) {
+            crate::hosts::history(&ctx, &cfg, r, &events);
+        }
         *lock(&self.host) = hs;
         self.read_hosts(crate::now());
         self.r.sampled(crate::now());

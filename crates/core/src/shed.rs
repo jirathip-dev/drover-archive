@@ -530,23 +530,26 @@ launchctl kickstart \"gui/$(id -u)/dev.shed.serve\"";
 
 /// The kept events after `since` (shed keeps the last 1,000), read until the stream is quiet for `quiet`.
 pub fn events(w: &Wire, (since, bound): (u64, Duration), quiet: Duration) -> Result<Vec<proto::Event>> {
-    let mut out = vec![];
-    follow(w, (since, bound), Some(quiet), |e| out.extend(e))?;
-    Ok(out)
+    let stream = follow(w, (Some(since), bound), quiet)?;
+    let got = stream.map_while(|got| match got {
+        Streamed::Item(e) => Some(Some(e)),
+        Streamed::Quiet => None,
+        _ => Some(None),
+    });
+    Ok(got.flatten().collect())
 }
 
-/// `events` kept open: `f(None)` once the server took it, then `f(Some(event))` for each kept event after `since` and each new one, until the stream ends (or is quiet for `quiet`).
+/// `events` on this host's server kept open: the kept events after `since` (none: only new ones), then each new one, a `Quiet` after each `beat` with none.
 pub fn follow(
     w: &Wire,
-    (since, bound): (u64, Duration),
-    quiet: Option<Duration>,
-    mut f: impl FnMut(Option<proto::Event>),
-) -> Result<()> {
+    (since, bound): (Option<u64>, Duration),
+    beat: Duration,
+) -> Result<shed_client::Stream<proto::Event>> {
     let Wire::Socket(p) = w else {
         anyhow::bail!("shed events: this host's server only");
     };
     let params = EventsParams {
-        since: Some(since),
+        since,
         ..Default::default()
     };
     let conn = shed_client::Shed::at(p)
@@ -554,21 +557,10 @@ pub fn follow(
         .connect()
         .map_err(refused(Method::Events))?;
     checked(conn.server(), Method::Events)?;
-    let mut stream = conn
+    let stream = conn
         .stream::<_, proto::Event>(Method::Events, &params)
         .map_err(failed)?;
-    if let Some(q) = quiet {
-        stream = stream.tick(q);
-    }
-    f(None);
-    for got in stream {
-        match got {
-            Streamed::Item(e) => f(Some(e)),
-            Streamed::Quiet if quiet.is_some() => break,
-            _ => {}
-        }
-    }
-    Ok(())
+    Ok(stream.tick(beat))
 }
 
 /// What shed reported of a terminal's start: its last start phase and when its `first_token` came (ms since the epoch).

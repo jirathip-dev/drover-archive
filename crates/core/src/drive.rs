@@ -590,8 +590,8 @@ pub fn start(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
         )?;
     }
     let events = working(&ctx.state)?;
-    if let Err(e) = crate::hosts::sample(ctx, cfg, r, &events) {
-        writeln!(out, "host history: {e:#}")?;
+    if let Err(e) = crate::check::cost::sample(ctx, r) {
+        writeln!(out, "own cpu: {e:#}")?;
     }
     if let Some(b) = r.shed() {
         let res = crate::session::stamp::intake(ctx, cfg, r, &b.wire);

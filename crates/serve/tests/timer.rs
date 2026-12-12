@@ -2,43 +2,48 @@ use crate::common;
 use common::*;
 use drover::events::{append, read, Event};
 use serde_json::json;
-use std::path::Path;
 
 const MAC: bool = cfg!(target_os = "macos");
 
 fn host(r: Fake) -> Fake {
-    r.reply("which claude", "/opt/claude/bin/claude\n")
+    let r = r
+        .reply("which claude", "/opt/claude/bin/claude\n")
         .reply("which gh", "/opt/homebrew/bin/gh\n")
         .reply("which shed", "/opt/homebrew/bin/shed\n")
-        .pressure("1\n")
+        .pressure("1\n");
+    if MAC {
+        r
+    } else {
+        r.reply("systemctl --user daemon-reload", "")
+    }
 }
 
-#[test]
-fn job_files_match_their_goldens() {
-    let d = tmpdir("timer-golden");
-    let c = ctx(&d, CONFIG);
-    let path = "/opt/claude/bin:/usr/bin:/bin:/usr/sbin:/sbin";
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/timer");
-    for mac in [true, false] {
-        for (label, args, every) in [
-            ("dev.drover.tick", &["/x/drover", "tick"][..], 300),
-            (
-                "dev.drover.serve",
-                &["/x/drover", "serve", "--addr", "127.0.0.1:7777"][..],
-                0,
-            ),
-        ] {
-            for (p, text) in drover::timer::files(&c, label, args, path, every, mac) {
-                let name = p.file_name().unwrap().to_string_lossy().into_owned();
-                let text = text.replace(&d.display().to_string(), "<dir>");
-                if std::env::var_os("BLESS").is_some() {
-                    std::fs::create_dir_all(&dir).unwrap();
-                    std::fs::write(dir.join(&name), &text).unwrap();
-                }
-                assert_eq!(text, std::fs::read_to_string(dir.join(&name)).unwrap(), "{name}");
-            }
-        }
+fn down(r: Fake) -> Fake {
+    if MAC {
+        r.once(PROBE, 1, "")
+    } else {
+        r.once(PROBE, 0, "ActiveState=inactive\n")
     }
+}
+
+fn idle(r: Fake) -> Fake {
+    if MAC {
+        r
+    } else {
+        r.reply(PROBE, "ActiveState=inactive\n")
+    }
+}
+
+const UP: &str = if MAC {
+    ""
+} else {
+    "ActiveState=active\nMainPID=0\nResult=success\n\nActiveState=active\n"
+};
+
+fn write_job(c: &drover::Ctx, label: &str, text: &str) {
+    let p = job(c, label);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, text).unwrap();
 }
 
 fn job(c: &drover::Ctx, label: &str) -> std::path::PathBuf {
@@ -53,7 +58,7 @@ fn job(c: &drover::Ctx, label: &str) -> std::path::PathBuf {
 fn install_no_load_writes_without_loading_and_remove_deletes() {
     let c = ctx(&tmpdir("timer-install"), CONFIG);
     let _sh = FakeShed::attached(&c);
-    let r = host(Fake::default());
+    let r = idle(host(Fake::default()));
     let clean = job(&c, "dev.drover.clean");
     std::fs::create_dir_all(clean.parent().unwrap()).unwrap();
     std::fs::write(&clean, "old daily clean").unwrap();
@@ -95,7 +100,7 @@ fn install_no_load_writes_without_loading_and_remove_deletes() {
 fn install_loads_and_prints_the_command() {
     let c = ctx(&tmpdir("timer-load"), CONFIG);
     let _sh = FakeShed::attached(&c);
-    let r = host(Fake::default());
+    let r = idle(host(Fake::default()));
     let (code, out) = run(&c, &r, &["timer", "install"]);
     let cmd = if MAC {
         "launchctl bootstrap gui/"
@@ -116,9 +121,10 @@ fn install_loads_and_prints_the_command() {
         }
     };
     let jobs = ["service", "housekeep", "update"];
-    let r = jobs
-        .iter()
-        .fold(host(Fake::default()).reply(cmd, ""), |r, j| r.reply(&unit(j), ""));
+    let r = idle(
+        jobs.iter()
+            .fold(host(Fake::default()).reply(cmd, ""), |r, j| r.reply(&unit(j), "")),
+    );
     let (code, out) = run(&c, &r, &["timer", "install"]);
     assert_eq!((code, out.starts_with(&format!("✓ {cmd}"))), (0, true), "{out}");
     for (i, j) in jobs.iter().enumerate() {
@@ -201,21 +207,7 @@ fn setup_twice_is_all_already_and_tailscale_absent_is_skipped() {
     let cfg = format!("{CONFIG}\n[serve]\ntailscale_https_port = 7443\n");
     let c = ctx(&tmpdir("timer-setup"), &cfg);
     let _sh = FakeShed::attached(&c);
-    let probe = if MAC {
-        "launchctl print"
-    } else {
-        "systemctl --user is-active"
-    };
-    let load = if MAC {
-        "launchctl bootstrap"
-    } else {
-        "systemctl --user enable"
-    };
-    let r = host(Fake::default())
-        .once(probe, 1, "")
-        .once(probe, 1, "")
-        .reply(probe, "")
-        .reply(load, "");
+    let r = down(down(host(Fake::default()))).reply(PROBE, UP).reply(LOAD, "");
     let (_, out) = run(&c, &r, &["setup"]);
     let s = steps(&out);
     assert!(s[0].starts_with("✓ ") && s[0].contains("dev.drover.tick"), "{out}");
@@ -267,8 +259,7 @@ fn setup_makes_the_default_merge_label_once_then_says_already() {
     let list = "gh label list --repo jirathip-dev/sendmeter --search merge-ready --json name --limit 100";
     let create = "gh label create merge-ready --repo jirathip-dev/sendmeter --force";
     let r = host(Fake::default())
-        .reply("launchctl print", "")
-        .reply("systemctl --user is-active", "")
+        .reply(PROBE, UP)
         .once(list, 0, r#"[{"name":"merge-ready-old"}]"#)
         .reply(list, r#"[{"name":"Merge-Ready"}]"#)
         .reply(create, "");
@@ -300,8 +291,7 @@ fn setup_writes_a_fleets_missing_hygiene_once() {
         c.exe
     );
     let r = host(Fake::default())
-        .reply("launchctl print", "")
-        .reply("systemctl --user is-active", "")
+        .reply(PROBE, UP)
         .reply(&ls, "src/cli.rs\nsrc/main.rs\ncrates/x/src/config.rs\nREADME.md\n")
         .reply(&base, "");
     let (_, out) = run(&c, &r, &["setup", "--no-load"]);
@@ -333,10 +323,7 @@ fn setup_leaves_docs_to_a_gatekeeper_config_that_has_them() {
     let cfg = CONFIG.replace("/tmp/does-not-matter/sendmeter", local.to_str().unwrap());
     let c = ctx(&d, &cfg);
     let _sh = FakeShed::attached(&c);
-    let r = host(Fake::default())
-        .reply("launchctl print", "")
-        .reply("systemctl --user is-active", "")
-        .reply("sh -c cd ", "");
+    let r = host(Fake::default()).reply(PROBE, UP).reply("sh -c cd ", "");
     run(&c, &r, &["setup", "--no-load"]);
     assert_eq!(
         std::fs::read_to_string(local.join(".drover/arch.toml")).unwrap(),
@@ -355,11 +342,7 @@ fn setup_adopts_a_serve_job_under_another_label() {
         "<plist><array><string>/x/drover</string><string>serve</string></array></plist>",
     )
     .unwrap();
-    let (_, out) = run(
-        &c,
-        &host(Fake::default()).reply("launchctl print", ""),
-        &["setup", "--no-load"],
-    );
+    let (_, out) = run(&c, &host(Fake::default()).reply(PROBE, UP), &["setup", "--no-load"]);
     if MAC {
         assert_eq!(
             steps(&out)[3],
@@ -396,7 +379,10 @@ fn services_rows_go_green_amber_and_red() {
         .unwrap();
     };
     fleet_disk(3);
-    assert_eq!(run(&c, &host(Fake::default()), &["timer", "install", "--no-load"]).0, 0);
+    assert_eq!(
+        run(&c, &idle(host(Fake::default())), &["timer", "install", "--no-load"]).0,
+        0
+    );
     let df = |gb: u64| {
         format!(
             "Filesystem 1K-blocks Used Available\n/dev/disk1 1 1 {}\n",
@@ -406,8 +392,7 @@ fn services_rows_go_green_amber_and_red() {
     let green = host(Fake::default())
         .reply("lsof ", "drover 1 u LISTEN\n")
         .reply("df -k /", &df(200))
-        .reply("launchctl print", "")
-        .reply("systemctl --user is-active", "");
+        .reply(PROBE, UP);
     let all = rows(&c, &green);
     let names: Vec<_> = all.iter().map(|r| r.0.as_str()).collect();
     assert_eq!(
@@ -448,8 +433,7 @@ fn services_rows_go_green_amber_and_red() {
     let amber = host(Fake::default())
         .reply("lsof ", "x")
         .reply("df -k /", &df(12))
-        .reply("launchctl print", "")
-        .reply("systemctl --user is-active", "");
+        .reply(PROBE, UP);
     let all = rows(&c, &amber);
     fleet_disk(21);
     assert_eq!((all[1].1, all[6].1), ("a", "a"), "{all:?}");
@@ -469,7 +453,7 @@ fn services_rows_go_green_amber_and_red() {
     stamp("drive-sendmeter.last", 1000);
     fleet_disk(26);
     stamp("drive-fast.at", 181);
-    let red = Fake::default().reply("df -k /", &df(5));
+    let red = idle(Fake::default().reply("df -k /", &df(5)));
     let all = rows(&c, &red);
     let tones: Vec<_> = all.iter().map(|r| r.1).collect();
     assert_eq!(tones, ["r", "r", "r", "r", "m", "a", "r", "r"], "{all:?}");
@@ -519,7 +503,7 @@ fn slow_du_never_blocks_the_board() {
 const PROBE: &str = if MAC {
     "launchctl print"
 } else {
-    "systemctl --user is-active"
+    "systemctl --user show"
 };
 const LOAD: &str = if MAC {
     "launchctl bootstrap"
@@ -532,7 +516,7 @@ fn drift_is_missing_outdated_or_loaded() {
     let c = ctx(&tmpdir("timer-drift"), CONFIG);
     let _sh = FakeShed::attached(&c);
     let cfg = drover::config::Config::load(&c.config).unwrap();
-    let up = host(Fake::default()).reply(PROBE, "");
+    let up = host(Fake::default()).reply(PROBE, UP);
     let drift = |r: &Fake| drover::timer::drift(&c, &cfg, r);
     let both = |a, b| {
         vec![
@@ -544,7 +528,11 @@ fn drift_is_missing_outdated_or_loaded() {
     assert_eq!(drift(&up), both("missing", "missing"));
     assert_eq!(run(&c, &up, &["timer", "install", "--no-load"]).0, 0);
     assert_eq!(drift(&up), both("loaded", "loaded"));
-    assert_eq!(drift(&host(Fake::default())), both("missing", "missing"), "not loaded");
+    assert_eq!(
+        drift(&idle(host(Fake::default()))),
+        both("missing", "missing"),
+        "not loaded"
+    );
     let edit = |label: &str, from: &str, to: &str| {
         let p = if MAC || !from.starts_with("OnUnit") {
             job(&c, label)
@@ -571,10 +559,6 @@ fn drift_is_missing_outdated_or_loaded() {
     };
     edit("dev.drover.tick", from, to);
     assert_eq!(drift(&up)[0].1, "outdated (args or interval differ)");
-    if MAC {
-        edit("dev.drover.service", "<key>AbandonProcessGroup</key><true/>\n", "");
-        assert_eq!(drift(&up)[1].1, "outdated (no AbandonProcessGroup)");
-    }
 }
 
 #[test]
@@ -582,7 +566,7 @@ fn tick_repairs_only_the_missing_job() {
     let c = ctx(&tmpdir("timer-repair"), CONFIG);
     let _sh = FakeShed::attached(&c);
     let r = host(Fake::default())
-        .reply(PROBE, "")
+        .reply(PROBE, UP)
         .reply(LOAD, "")
         .reply("git -C", "");
     assert_eq!(run(&c, &r, &["timer", "install", "--no-load"]).0, 0);
@@ -607,7 +591,7 @@ fn tick_repairs_only_the_missing_job() {
     );
 
     std::fs::remove_file(job(&c, "dev.drover.service")).unwrap();
-    let r = host(Fake::default()).reply(PROBE, "").reply("git -C", "");
+    let r = host(Fake::default()).reply(PROBE, UP).reply("git -C", "");
     for _ in 0..2 {
         assert_eq!(run(&c, &r, &["tick"]).0, 0);
     }
@@ -632,7 +616,7 @@ fn install_run_by_the_local_bin_symlink_names_the_install_roots_binary() {
     std::fs::write(&root, "BIN").unwrap();
     std::os::unix::fs::symlink(&root, &link).unwrap();
     c.exe = link.to_string_lossy().into();
-    let (code, out) = run(&c, &host(Fake::default()), &["timer", "install", "--no-load"]);
+    let (code, out) = run(&c, &idle(host(Fake::default())), &["timer", "install", "--no-load"]);
     assert_eq!(code, 0, "{out}");
     let text = std::fs::read_to_string(job(&c, "dev.drover.housekeep")).unwrap();
     let root = std::fs::canonicalize(&root).unwrap();
@@ -647,17 +631,22 @@ fn doctor_marks_a_job_launchd_refuses_red() {
     let _sh = FakeShed::attached(&c);
     std::fs::create_dir_all(&c.home).unwrap();
     let uid = std::fs::metadata(&c.home).unwrap().uid();
-    let probe = if MAC {
-        format!("launchctl print gui/{uid}/dev.drover.update")
+    let (probe, refused) = if MAC {
+        (
+            format!("launchctl print gui/{uid}/dev.drover.update"),
+            "job state = spawn failed\nlast exit reason = OS_REASON_CODESIGNING\n",
+        )
     } else {
-        "systemctl --user is-active dev.drover.update.timer".into()
+        (
+            "systemctl --user show -p ActiveState -p MainPID -p Result dev.drover.update.service".into(),
+            "ActiveState=failed\nMainPID=0\nResult=exit-code\n\nActiveState=active\n",
+        )
     };
-    let refused = "job state = spawn failed\nlast exit reason = OS_REASON_CODESIGNING\n";
-    let r = host(Fake::default()).reply(&probe, refused);
+    let r = idle(host(Fake::default()).reply(&probe, refused));
     let (_, out) = run(&c, &r, &["doctor"]);
     let line = "✗ timer — dev.drover.update spawn failed → drover timer install";
     assert!(out.lines().any(|l| l.starts_with(line)), "{out}");
-    let (_, out) = run(&c, &host(Fake::default()), &["doctor"]);
+    let (_, out) = run(&c, &idle(host(Fake::default())), &["doctor"]);
     assert!(!out.contains("dev.drover.update spawn failed"), "{out}");
 }
 
@@ -666,27 +655,24 @@ fn check_bootstraps_an_unloaded_serve_job_once() {
     use std::os::unix::fs::MetadataExt;
     let c = ctx(&tmpdir("timer-revive"), CONFIG);
     let _sh = FakeShed::attached(&c);
-    let unit = drover::timer::files(&c, "dev.drover.serve", &[], "", 0, MAC)
-        .remove(0)
-        .0;
-    std::fs::create_dir_all(unit.parent().unwrap()).unwrap();
-    std::fs::write(&unit, "").unwrap();
+    write_job(&c, "dev.drover.serve", "");
     let uid = std::fs::metadata(&c.home).unwrap().uid();
     let (probe, up, loaded) = if MAC {
         let t = format!("launchctl print gui/{uid}/dev.drover.serve");
         (t.clone(), format!("launchctl bootstrap gui/{uid} "), (t, "pid = 42\n"))
     } else {
-        (
-            "systemctl --user show -p MainPID -p LoadState dev.drover.serve.service".to_string(),
-            "systemctl --user enable --now dev.drover.serve.service".to_string(),
-            (
-                "systemctl --user show -p MainPID -p LoadState dev.drover.serve.service".to_string(),
-                "LoadState=loaded\nMainPID=42\n",
-            ),
-        )
+        let t = "systemctl --user show -p ActiveState -p MainPID -p Result dev.drover.serve.service".to_string();
+        let up = "systemctl --user enable --now dev.drover.serve.service".to_string();
+        (t.clone(), up, (t, "ActiveState=active\nMainPID=42\nResult=success\n"))
     };
-    let r = host(Fake::default())
-        .once_err(&probe, 113, "Could not find service")
+    let gone = |r: Fake| {
+        if MAC {
+            r.once_err(&probe, 113, "Could not find service")
+        } else {
+            r.once(&probe, 0, "ActiveState=inactive\n")
+        }
+    };
+    let r = gone(gone(host(Fake::default())))
         .reply(&up, "")
         .reply(&loaded.0, loaded.1);
     let (code, out) = run(&c, &r, &["check"]);
@@ -706,11 +692,8 @@ fn check_bootstraps_an_unloaded_serve_job_once() {
 fn install_loads_the_service_in_place_of_the_fast_job() {
     let c = ctx(&tmpdir("timer-service"), CONFIG);
     let _sh = FakeShed::attached(&c);
-    for (p, t) in drover::timer::files(&c, "dev.drover.fast", &["/x/drover", "drive"], "", 60, MAC) {
-        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(p, t).unwrap();
-    }
-    let r = host(Fake::default()).reply(LOAD, "");
+    write_job(&c, "dev.drover.fast", "drive");
+    let r = idle(host(Fake::default()).reply(LOAD, ""));
     let (code, out) = run(&c, &r, &["timer", "install"]);
     assert_eq!(code, 0, "{out}");
     let unit = std::fs::read_to_string(job(&c, "dev.drover.service")).unwrap();
@@ -733,7 +716,7 @@ fn install_loads_the_service_in_place_of_the_fast_job() {
 fn doctor_shows_the_service_missing_then_running() {
     let c = ctx(&tmpdir("svc-doc"), CONFIG);
     let _sh = FakeShed::attached(&c);
-    let r = host(Fake::default()).reply(LOAD, "");
+    let r = idle(host(Fake::default()).reply(LOAD, ""));
     let line = |out: &str| {
         out.lines()
             .find(|l| l.contains(" service — "))
@@ -755,9 +738,7 @@ fn doctor_shows_the_service_missing_then_running() {
     let (_, out) = run(&c, &r, &["doctor"]);
     assert_eq!(line(&out), "✓ service — running (pid 4242)", "{out}");
     assert!(!out.contains("fast job"), "{out}");
-    for (p, t) in drover::timer::files(&c, "dev.drover.fast", &["/x/drover", "drive"], "", 60, MAC) {
-        std::fs::write(p, t).unwrap();
-    }
+    write_job(&c, "dev.drover.fast", "drive");
     let (_, out) = run(&c, &r, &["doctor"]);
     let fast = "✗ fast job — replaced by the service → drover timer install";
     assert!(out.lines().any(|l| l.starts_with(fast)), "{out}");
@@ -765,32 +746,22 @@ fn doctor_shows_the_service_missing_then_running() {
 
 fn serve_job_running(c: &drover::Ctx, pid: u32) -> Fake {
     use std::os::unix::fs::MetadataExt;
-    for (p, t) in drover::timer::files(
-        c,
-        "dev.drover.serve",
-        &["/x/drover", "serve", "--addr", "127.0.0.1:7777"],
-        "",
-        0,
-        MAC,
-    ) {
-        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(p, t).unwrap();
-    }
+    write_job(c, "dev.drover.serve", "/x/drover serve --addr 127.0.0.1:7777");
     let uid = std::fs::metadata(&c.home).unwrap().uid();
     let (serve, running) = if MAC {
         (
-            format!("launchctl print gui/{uid}/dev.drover.serve\n"),
+            format!("launchctl print gui/{uid}/dev.drover.serve"),
             format!("pid = {pid}\n"),
         )
     } else {
         (
-            "systemctl --user show -p MainPID -p LoadState dev.drover.serve.service".into(),
-            format!("LoadState=loaded\nMainPID={pid}\n"),
+            "systemctl --user show -p ActiveState -p MainPID -p Result dev.drover.serve.service".into(),
+            format!("ActiveState=active\nMainPID={pid}\nResult=success\n"),
         )
     };
     host(Fake::default())
-        .reply(&serve.replace('\n', ""), &running)
-        .reply(PROBE, "")
+        .reply(&serve, &running)
+        .reply(PROBE, UP)
         .reply(LOAD, "")
 }
 

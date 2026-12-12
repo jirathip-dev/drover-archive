@@ -7,6 +7,7 @@ use crate::runner::{argv, ok, Out, Runner};
 use crate::Ctx;
 use anyhow::{bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
+use farrier_service::Installed;
 use serde_json::json;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -16,7 +17,6 @@ pub(crate) const LABEL: &str = "dev.drover.backup";
 pub(crate) const LITESTREAM: (u32, u32, u32) = (0, 5, 19);
 pub(crate) const QUIET_SECS: u64 = 600;
 pub(crate) const SNAPSHOT_SECS: u64 = 26 * 3600;
-const MAC: bool = cfg!(target_os = "macos");
 const HOUR: u64 = 3600;
 const SSEC_VAR: &str = "DROVER_BACKUP_SSE_C_KEY";
 const AGE_PQ: (u32, u32, u32) = (1, 3, 0);
@@ -177,7 +177,7 @@ pub fn litestream(
     })
 }
 
-fn job_files(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Vec<(PathBuf, String)> {
+fn job(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<farrier_service::Job> {
     let exe = std::fs::canonicalize(&ctx.exe).map_or(ctx.exe.clone(), |p| p.to_string_lossy().into());
     let mut path = crate::timer::job_path(ctx, cfg, r);
     let found = ok(r, "which", &["litestream"]).ok();
@@ -187,10 +187,8 @@ fn job_files(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Vec<(PathBuf, String)> 
     if let Some(d) = dir.filter(|d| !d.is_empty() && !path.split(':').any(|p| p == d)) {
         path = format!("{d}:{path}");
     }
-    let files = crate::timer::files(ctx, LABEL, &[&exe, "backup", "stream"], &path, 0, MAC);
-    let (serve, mine) = (ctx.state.with_file_name("serve.log"), log(ctx));
-    let (serve, mine) = (serve.to_string_lossy(), mine.to_string_lossy());
-    files.into_iter().map(|(p, t)| (p, t.replace(&*serve, &mine))).collect()
+    let job = crate::timer::job(ctx, LABEL, &[&exe, "backup", "stream"], &path, 0)?;
+    Ok(job.log(farrier_service::Log::File(log(ctx))))
 }
 
 /// `<state dir>/backup.log`: the stream job's and litestream's output.
@@ -225,36 +223,31 @@ fn install(ctx: &Ctx, cfg: &Config, b: &Backup, r: &dyn Runner, out: &mut dyn Wr
         Ok(false) => lines.push(format!("= already {yml}")),
         Err(e) => lines.push(format!("✗ {yml}: {e:#} → check {yml}")),
     }
-    let files = job_files(ctx, cfg, r);
-    let same = files
-        .iter()
-        .all(|(p, t)| std::fs::read_to_string(p).is_ok_and(|x| x == *t));
-    let loaded = crate::timer::job_pid(ctx, r, LABEL).is_ok();
-    if same && (loaded || !load) && written.is_empty() {
-        lines.push(format!("= already {LABEL}"));
-    } else {
-        for (p, t) in &files {
-            if let Err(e) = std::fs::create_dir_all(p.parent().unwrap_or(p)).and_then(|()| std::fs::write(p, t)) {
-                lines.push(format!("✗ {LABEL}: {e} → check {}", p.display()));
+    let restart = !written.is_empty();
+    let done = job(ctx, cfg, r).and_then(|j| {
+        Ok(crate::timer::on(ctx, r, j, |s| {
+            let done = if load { s.install()? } else { s.write()? };
+            if load && restart && done == Installed::Unchanged {
+                s.restart()?;
+                return Ok(Installed::Loaded);
+            }
+            Ok::<_, farrier_service::Error>(done)
+        })?)
+    });
+    match done {
+        Ok(Installed::Unchanged) => lines.push(format!("= already {LABEL}")),
+        Ok(done) => {
+            if done == Installed::Written {
+                written.push(LABEL.to_string());
+            }
+            if load {
+                lines.push(format!("✓ loaded {LABEL}"));
+                reloaded.push(LABEL);
+            } else {
+                lines.push(format!("✓ wrote {LABEL}; load it: drover backup install"));
             }
         }
-        if !same {
-            written.push(LABEL.to_string());
-        }
-        if load {
-            if !MAC {
-                r.run("systemctl", &argv(&["--user", "daemon-reload"])).ok();
-            }
-            match crate::timer::rebootstrap(ctx, r, LABEL, false) {
-                Ok(_) => {
-                    lines.push(format!("✓ loaded {LABEL}"));
-                    reloaded.push(LABEL);
-                }
-                Err(e) => lines.push(format!("✗ {LABEL}: {e:#} → drover backup install")),
-            }
-        } else {
-            lines.push(format!("✓ wrote {LABEL}; load it: drover backup install"));
-        }
+        Err(e) => lines.push(format!("✗ {LABEL}: {e:#} → drover backup install")),
     }
     let by = crate::config::env("DROVER_LANE").filter(|l| !l.is_empty());
     let mut d = json!({"by": by.as_deref().unwrap_or("owner"), "written": written, "reloaded": reloaded});

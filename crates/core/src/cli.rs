@@ -994,8 +994,6 @@ enum HostsCmd {
     Refresh,
     #[command(hide = true, about = "#1309: this host's lanes as one frame for the main host")]
     Report,
-    #[command(hide = true, about = "#1319: `report` kept open, a frame a change")]
-    Watch,
     #[command(about = "Let new lanes start on the main host again; logs `host-on`")]
     On { name: String },
     #[command(about = "No new lanes on the main host (its running lanes finish); logs `host-off`")]
@@ -1191,8 +1189,8 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
         Cmd::Help { agent: true, .. } => write!(out, "{}", usage_for(crate::forge::words::Local::lane(ctx)))?,
         Cmd::Help { .. } => write!(out, "{}", Cli::command().render_long_help())?,
         Cmd::Hosts {
-            cmd: Some(c @ (HostsCmd::Report | HostsCmd::Watch)),
-        } => crate::link::watch::answer(r, matches!(c, HostsCmd::Watch), stdin, out)?,
+            cmd: Some(HostsCmd::Report),
+        } => crate::link::watch::serve(r, stdin, out)?,
         Cmd::Hook { acp: true, judge, .. } => run_acp(ctx, r, out, stdin, &judge)?,
         Cmd::Hook { role, .. } => run_hook(ctx, r, out, stdin, role.as_deref() == Some("rev"))?,
         Cmd::Statusline => crate::usage::statusline(&crate::config::env("DROVER_LANE").unwrap_or_default(), out),
@@ -1604,7 +1602,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 },
                 Cmd::Card { cmd } => writeln!(out, "{}", crate::card::run_cmd(ctx, &cfg, r, cmd)?)?,
                 Cmd::Hosts { cmd } => match cmd {
-                    None | Some(HostsCmd::Report | HostsCmd::Watch) => crate::hosts::list(ctx, &cfg, r, out, false)?,
+                    None | Some(HostsCmd::Report) => crate::hosts::list(ctx, &cfg, r, out, false)?,
                     Some(HostsCmd::Refresh) => crate::hosts::list(ctx, &cfg, r, out, true)?,
                     Some(HostsCmd::On { name }) => crate::hosts::toggle(ctx, out, &name, true, "cli")?,
                     Some(HostsCmd::Off { name }) => crate::hosts::toggle(ctx, out, &name, false, "cli")?,

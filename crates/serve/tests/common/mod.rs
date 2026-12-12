@@ -56,6 +56,7 @@ build_root = ""           # #630: retired (builds go under the worktree root); a
 stray_roots = []          # #536: never clean the real /tmp or $TMPDIR
 max_in_flight_total = 0   # #1801: tests/in_flight_total.rs turns it on
 shed_read_millis = 20     # a fake shed's event stream is quiet at once
+job_retry_millis = 0      # a fake launchctl's refused load is tried again at once
 "#;
 
 /// `RefCell`'s API over an `RwLock`: runners are `Sync` (serve's watcher has its own thread).

@@ -773,3 +773,8 @@ reason = "#2572: lane briefs never carry the owner policy or a repo's orchestrat
 pattern = "policy::"
 paths = ["crates/core/src/owner_gate.rs", "crates/core/src/card.rs", "crates/core/src/hook.rs", "crates/core/src/hook/**", "crates/core/src/gate.rs"]
 reason = "#2572: no enforcing module reads policy text, so no file lifts a hard no"
+
+[[ban]]
+pattern = "launchctl bootstrap"
+paths = ["crates/*/src/**"]
+reason = "#1567, #1676: a job is loaded by farrier-service, and its fix line is Service::commands"

@@ -58,7 +58,10 @@ fn rollout(c: &drover::Ctx) -> Fake {
         .reply(&format!("{}.new doctor --config-only", c.exe), "")
         .reply(&format!("{} profiles sync", c.exe), "")
         .reply("launchctl print gui/", "pid = 42\n")
-        .reply("systemctl --user show -p MainPID", "LoadState=loaded\nMainPID=42\n")
+        .reply(
+            "systemctl --user show -p ActiveState",
+            "ActiveState=active\nMainPID=42\nResult=success\n",
+        )
         .reply("launchctl", "")
         .reply("systemctl", "")
         .reply("codesign -v -R", "")

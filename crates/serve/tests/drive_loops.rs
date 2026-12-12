@@ -455,10 +455,10 @@ fn drovers_own_cpu_share_over_self_cpu_pct_on_average_alerts_self_cost_and_clear
     let t = 1_000_000;
     let c = ctx(&tmpdir("self-cost-cpu"), CONFIG);
     std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
-    let hist = c.state.with_file_name("host-history.jsonl");
+    let hist = c.state.with_file_name("own-cpu.jsonl");
     let rows = |rows: &[(u64, f64)]| {
         let text: String = (rows.iter())
-            .map(|(ts, own)| format!("{{\"ts\":{ts},\"host\":\"host_a\",\"lanes\":0,\"own_cpu\":{own}}}\n"))
+            .map(|(ts, own)| format!("{{\"ts\":{ts},\"cpu\":{own}}}\n"))
             .collect();
         std::fs::write(&hist, text).unwrap();
     };
@@ -496,10 +496,10 @@ fn own_rows(c: &drover::Ctx, rows: &[(u64, f64, f64)]) {
     let text: String = (rows.iter())
         .map(|(ts, drive, serve)| {
             let own = drive + serve;
-            format!("{{\"ts\":{ts},\"host\":\"host_a\",\"lanes\":0,\"own_cpu\":{own},\"own_procs\":{{\"drive\":{drive},\"serve\":{serve}}}}}\n")
+            format!("{{\"ts\":{ts},\"cpu\":{own},\"procs\":{{\"drive\":{drive},\"serve\":{serve}}}}}\n")
         })
         .collect();
-    std::fs::write(c.state.with_file_name("host-history.jsonl"), text).unwrap();
+    std::fs::write(c.state.with_file_name("own-cpu.jsonl"), text).unwrap();
 }
 
 fn watchdog_issue(n: u64) -> Fake {

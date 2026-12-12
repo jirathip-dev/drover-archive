@@ -19,7 +19,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 
-mod cost;
+pub mod cost;
 mod fire;
 mod idle;
 mod outside;
@@ -666,7 +666,7 @@ fn handoff(r: &dyn Runner, events: &[Event], e: &Event, (n, wt): (u64, &str)) ->
 }
 
 fn overload(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, events: &[Event]) -> Result<()> {
-    let rows = crate::hosts::history(ctx);
+    let rows = crate::hosts::history(ctx, cfg, r, events);
     let floor = cfg.limits_on().min_cpu_idle;
     let over = rows.iter().rev().take_while(|w| w.cpu_idle.is_some_and(|i| i < floor));
     let (Some(since), Some((idle, main))) = over.fold((None, None), |(_, l), w| {
@@ -1770,7 +1770,7 @@ pub fn hogs(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Res
         old.lines()
             .find_map(|l| l.strip_prefix(a)?.strip_prefix(' ')?.parse::<u32>().ok())
     };
-    let rows = crate::hosts::history(ctx);
+    let rows = crate::hosts::history(ctx, cfg, r, &events);
     let last = rows.last().filter(|w| w.ts + 600 >= ctx.now);
     let busy = last
         .and_then(|w| w.cpu_idle)

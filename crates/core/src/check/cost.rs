@@ -3,9 +3,11 @@ use crate::events::Event;
 use crate::runner::Runner;
 use crate::Ctx;
 use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::io::Write;
+use std::path::PathBuf;
 
 const KIND: &str = "self-cost";
 const BUSY: &str = "drive-busy";
@@ -63,17 +65,50 @@ fn cost<'a>(fleet: &'a str, events: &[Event]) -> Cost<'a> {
     }
 }
 
-fn cpu(ctx: &Ctx, from: u64) -> (Option<f64>, BTreeMap<String, f64>) {
-    let rows = crate::hosts::history(ctx);
-    let rows: Vec<_> = (rows.iter().filter(|r| r.ts >= from && r.ts <= ctx.now))
-        .filter(|r| r.own_cpu.is_some())
+#[derive(Serialize, Deserialize)]
+struct Own {
+    ts: u64,
+    cpu: f64,
+    #[serde(default)]
+    procs: BTreeMap<String, f64>,
+}
+
+fn own_file(ctx: &Ctx) -> PathBuf {
+    ctx.state.with_file_name("own-cpu.jsonl")
+}
+
+fn kept(ctx: &Ctx) -> Vec<Own> {
+    let text = std::fs::read_to_string(own_file(ctx)).unwrap_or_default();
+    text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+}
+
+/// The fast step: this host's minute sample, drover's own CPU in it kept `WINDOW` in `<state dir>/own-cpu.jsonl` for the watchdog.
+pub fn sample(ctx: &Ctx, r: &dyn Runner) -> Result<()> {
+    let hs = crate::host::sample_kept(ctx, r);
+    if hs.own_procs.is_empty() {
+        return Ok(());
+    }
+    let mut rows: Vec<Own> = kept(ctx).into_iter().filter(|o| o.ts + WINDOW >= ctx.now).collect();
+    rows.push(Own {
+        ts: ctx.now,
+        cpu: hs.own_procs.values().sum::<f64>().round(),
+        procs: (hs.own_procs.iter()).map(|(k, v)| (k.clone(), v.round())).collect(),
+    });
+    let text: String = (rows.iter().filter_map(|o| serde_json::to_string(o).ok()))
+        .map(|l| l + "\n")
         .collect();
+    crate::config::write_atomic(&own_file(ctx), &text)
+}
+
+fn cpu(ctx: &Ctx, from: u64) -> (Option<f64>, BTreeMap<String, f64>) {
+    let rows = kept(ctx);
+    let rows: Vec<_> = rows.iter().filter(|r| r.ts >= from && r.ts <= ctx.now).collect();
     let n = f64::from(u32::try_from(rows.len()).unwrap_or(u32::MAX));
     let mut each = BTreeMap::<String, f64>::new();
-    for (k, v) in rows.iter().flat_map(|r| &r.own_procs) {
+    for (k, v) in rows.iter().flat_map(|r| &r.procs) {
         *each.entry(k.clone()).or_default() += v / n;
     }
-    let avg = (n > 0.0).then(|| rows.iter().filter_map(|r| r.own_cpu).sum::<f64>() / n);
+    let avg = (n > 0.0).then(|| rows.iter().map(|r| r.cpu).sum::<f64>() / n);
     (avg, each)
 }
 

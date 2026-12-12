@@ -170,6 +170,7 @@ flowchart TD
     other -.- k_heavy_poll_millis(["heavy_poll_millis = 500"])
     other -.- k_hold_sample_secs(["hold_sample_secs = 10"])
     other -.- k_tick_beat_secs(["tick_beat_secs = 60"])
+    other -.- k_job_retry_millis(["job_retry_millis = 1000"])
     other -.- k_orchestrator_idle_minutes(["orchestrator_idle_minutes = 30"])
     other -.- k_orchestrator_reply_minutes(["orchestrator_reply_minutes = 10"])
     other -.- k_orchestrator_change_minutes(["orchestrator_change_minutes = 30"])

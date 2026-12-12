@@ -79,7 +79,10 @@ fn base(c: &drover::Ctx, live: &Path) -> Fake {
         .reply("git -C /x/drover fetch", "")
         .reply("launchctl print gui/", "pid = 42\n")
         .reply("codesign -v -R ", "")
-        .reply("systemctl --user show -p MainPID", "LoadState=loaded\nMainPID=42\n")
+        .reply(
+            "systemctl --user show -p ActiveState",
+            "ActiveState=active\nMainPID=42\nResult=success\n",
+        )
         .reply("launchctl", "")
         .reply("systemctl", "")
 }
@@ -432,7 +435,7 @@ fn serve_ctl(c: &drover::Ctx) -> (String, String) {
         )
     } else {
         (
-            "systemctl --user is-active dev.drover.serve.service".into(),
+            "systemctl --user show -p ActiveState -p MainPID -p Result dev.drover.serve.service".into(),
             "systemctl --user enable --now dev.drover.serve.service".into(),
         )
     }
@@ -446,27 +449,25 @@ fn a_serve_bootstrap_hitting_error_5_after_bootout_is_retried_until_serve_is_up(
     let (probe, up) = serve_ctl(&c);
     let r = release(base(&c, &live), "main", SHA, &live)
         .once(&probe, 0, REFUSED)
-        .once(&probe, 0, "state = running\n")
-        .once_err(&probe, 113, "Could not find service")
         .once_err(&up, 5, "Bootstrap failed: 5: Input/output error");
     let (code, out) = run(&c, &Disk(&r), &["self-update"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.trim_end().ends_with("serve restarted"), "{out}");
     let calls = r.calls.borrow().clone();
     let ups: Vec<usize> = (0..calls.len()).filter(|i| calls[*i].starts_with(&up)).collect();
-    assert_eq!(ups.len(), 2, "{calls:?}");
-    let probes: Vec<usize> = (0..calls.len()).filter(|i| calls[*i].starts_with(&probe)).collect();
-    assert!(
-        probes.len() >= 3 && probes[2] < ups[0],
-        "bootstrap only once the job is gone: {calls:?}"
+    assert_eq!(
+        ups.len(),
+        2,
+        "the refused job is loaded again on the second try: {calls:?}"
     );
+    let off = if cfg!(target_os = "macos") {
+        "launchctl bootout"
+    } else {
+        "systemctl --user disable --now dev.drover.serve"
+    };
     assert!(
-        calls[probes[1]..probes[2]].iter().any(|c| c.starts_with("sleep ")),
-        "it waits while the job is still there: {calls:?}"
-    );
-    assert!(
-        calls[ups[0]..ups[1]].iter().any(|c| c.starts_with("sleep ")),
-        "backs off before the retry: {calls:?}"
+        calls[..ups[0]].iter().any(|c| c.starts_with(off)),
+        "the refused job is unloaded first: {calls:?}"
     );
     assert!(kinds(&c, "serve-down").is_empty());
 }
@@ -477,7 +478,11 @@ fn a_serve_restart_that_keeps_failing_alerts_serve_down_once_with_the_error() {
     let (probe, up) = serve_ctl(&c);
     let mut r = release(base(&c, &live), "main", SHA, &live).once(&probe, 0, REFUSED);
     for _ in 0..12 {
-        r = r.once_err(&up, 5, "Bootstrap failed: 5: Input/output error");
+        r = (r.once_err(&probe, 113, "Could not find service")).once_err(
+            &up,
+            5,
+            "Bootstrap failed: 5: Input/output error",
+        );
     }
     let (code, out) = run(&c, &Disk(&r), &["self-update"]);
     assert_eq!(code, 1, "{out}");
@@ -672,7 +677,11 @@ fn a_job_launchd_refuses_is_rebootstrapped_after_the_swap() {
                 ),
             ]
         } else {
-            ["is-active", "disable --now", "enable --now"].map(|a| format!("systemctl --user {a} {label}.{unit}"))
+            [
+                format!("systemctl --user show -p ActiveState -p MainPID -p Result {label}.service"),
+                format!("systemctl --user disable --now {label}.{unit}"),
+                format!("systemctl --user enable --now {label}.{unit}"),
+            ]
         }
     };
     let [clean_probe, clean_down, clean_up] = ctl("dev.drover.housekeep", "timer");

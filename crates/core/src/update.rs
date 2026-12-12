@@ -443,7 +443,7 @@ fn restart_serve(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Result<String> {
     if first.is_ok() && crate::timer::serving(ctx, r, label, &addr) {
         return Ok("serve restarted".into());
     }
-    let again = crate::timer::rebootstrap(ctx, r, label, false);
+    let again = crate::timer::reload(ctx, r, label);
     if again.is_ok() && crate::timer::serving(ctx, r, label, &addr) {
         return Ok("serve restarted, bootstrapped again".into());
     }

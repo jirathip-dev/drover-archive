@@ -30,17 +30,22 @@ fn tick_and_its_fleet_passes_run_no_chore_and_housekeep_runs_each() {
     let c = ctx(&tmpdir("housekeep-apart"), CONFIG);
     let _sh = FakeShed::attached(&c);
     assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12"]).0, 0);
-    let old = drover::timer::files(&c, drover::timer::CLEAN, &[], "", 1, cfg!(target_os = "macos")).remove(0);
-    std::fs::create_dir_all(old.0.parent().unwrap()).unwrap();
-    std::fs::write(&old.0, "old daily clean").unwrap();
-    let (code, out) = run(&c, &host(Fake::default()), &["tick"]);
+    let old = c.home.join(if cfg!(target_os = "macos") {
+        "Library/LaunchAgents/dev.drover.clean.plist"
+    } else {
+        ".config/systemd/user/dev.drover.clean.service"
+    });
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(&old, "old daily clean").unwrap();
+    let r = host(Fake::default()).reply("systemctl --user show", "");
+    let (code, out) = run(&c, &r, &["tick"]);
     assert_eq!(code, 0, "{out}");
     assert!(
         out.contains("sendmeter #12 start: REFUSED HOST_BUSY"),
         "the pass ran: {out}"
     );
     assert_eq!(marks(&c), Vec::<&str>::new(), "{out}");
-    assert!(!old.0.exists(), "the tick's repair removed the old clean job: {out}");
+    assert!(!old.exists(), "the tick's repair removed the old clean job: {out}");
     let (code, out) = run(&c, &host(Fake::default()), &["drive", "sendmeter"]);
     assert_eq!((code, marks(&c)), (0, vec![]), "{out}");
 

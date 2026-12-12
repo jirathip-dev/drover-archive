@@ -836,20 +836,8 @@ roots: Array<HostRoot>, };
 export type HostRoot = { path: string, state: string, free_gb?: number | null, };
 
 /**
- * One row a minute per host in `<state dir>/host-history.jsonl`, written by the fast step; 24 h kept.
+ * One minute of a host from `machine.stats` history, its lanes counted from drover's log.
  */
-export type HostRow = { ts: number, host: string, cpu_idle?: number | null, pressure?: number | null, swap_out?: number | null, mem_free_gb?: number | null, disk_free_gb?: number | null, lanes: number, 
-/**
- * Percent of one core drover's own processes used, on the main host only.
- */
-own_cpu?: number | null, 
-/**
- * `own_cpu` by subcommand (`drive`, `serve`, …), each in percent of one core.
- */
-own_procs: { [key in string]: number }, 
-/**
- * MB per `host::groups` group, only while `/live?tab=host` was seen in the last 2 min (else no `ps` walk).
- */
-procs?: [number, number, number, number, number] | null, };
+export type HostRow = { ts: number, host: string, cpu_idle?: number | null, pressure?: number | null, swap_out?: number | null, mem_free_gb?: number | null, disk_free_gb?: number | null, lanes: number, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;

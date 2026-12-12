@@ -278,11 +278,11 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "shed_call_secs",
         "a call to this host's shed server with no answer this long (past a `wait`'s own timeout) fails instead of blocking",
     ),
-    ("link_beat_secs", "a host's watcher with nothing to say writes a beat this often"),
-    ("link_stale_secs", "no frame from a host's link for this long: it is cut and dialled again"),
-    ("link_retry_max_secs", "the longest wait between a link's dials (1 s, doubling)"),
-    ("link_poll_millis", "how often a watcher looks at each outbox, verdict.md and shed session for a change"),
-    ("link_sample_secs", "a watcher sends a whole report this often, changed or not"),
+    ("link_beat_secs", "the service's link, with no report due, marks itself heard this often while shed's events stream holds"),
+    ("link_stale_secs", "no word from a host's link for this long: it reads not live, and each command polls the host itself"),
+    ("link_retry_max_secs", "the longest wait before the service follows shed's events again after its stream dropped (1 s, doubling)"),
+    ("link_poll_millis", "the least time between two reports of this host the service takes on lanes' state changes in shed's events"),
+    ("link_sample_secs", "the service takes a whole report of this host this often, with no state change in shed's events"),
     ("link_down_minutes", "a host with lanes whose link is not live this long alerts `link-down`"),
     (
         "orphan_browser_minutes",
@@ -390,6 +390,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "`drover hold` at the front of the heavy line samples the host's admission this often, and a running gate check its host's load",
     ),
     ("tick_beat_secs", "a running tick writes `tick.beat` this often"),
+    (
+        "job_retry_millis",
+        "a timer job launchd or systemd would not load is tried again after this, then twice it, 3 tries in all",
+    ),
     (
         "orchestrator_idle_minutes",
         "an orchestrator whose thread is quiet this long closes on the next `check`",

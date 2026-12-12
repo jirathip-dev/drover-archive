@@ -146,20 +146,6 @@ pub fn held(r: &dyn Runner, agents: &[&Session]) -> Vec<u64> {
     agents.iter().map(mb).collect()
 }
 
-/// The MB `ps` sees per group, never per PID: lanes (a harness's process), CI/Colima, browsers, drover, other.
-pub fn groups(r: &dyn Runner) -> [u64; 5] {
-    const G: [&str; 3] = ["colima qemu lima virtualiz", "chrom safari firefox", "herd drover"];
-    let (ps, mut kb) = (stdout(r, "ps", &["-axo", "rss=,command="]).unwrap_or_default(), [0; 5]);
-    for (k, cmd) in ps.to_lowercase().lines().filter_map(|l| l.trim().split_once(' ')) {
-        let lane = crate::providers::lanes().any(|h| h.process_names().iter().any(|w| cmd.contains(w)));
-        let i = G.iter().position(|g| g.split(' ').any(|w| cmd.contains(w)));
-        if let Some(s) = kb.get_mut(if lane { 0 } else { i.map_or(4, |i| i + 1) }) {
-            *s += k.parse::<u64>().unwrap_or(0);
-        }
-    }
-    kb.map(|k| k / 1024)
-}
-
 #[derive(Debug, Default, Clone)]
 pub struct Host {
     /// normal | warn | critical
