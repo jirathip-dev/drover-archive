@@ -67,7 +67,8 @@ flowchart TD
     j1["dev.drover.service: drover service --api 127.0.0.1:7779"] --> d0
     j2["dev.drover.housekeep: drover housekeep"] --> h0
     t0["drive"] --> t1
-    t1["mirrors"]
+    t1["mirrors"] --> t2
+    t2["mirror-ci"]
     h0["check"] --> h1
     h1["clean"] --> h2
     h2["budget"] --> h3
@@ -89,6 +90,8 @@ flowchart TD
     j2 -.- k_fast_secs(["fast_secs = 60"])
     t1 -.- k_mirror_push_secs(["mirror_push_secs = 1800"])
     t1 -.- k_mirror_call_secs(["mirror_call_secs = 120"])
+    t2 -.- k_mirror_ci_poll_secs(["mirror_ci_poll_secs = 300"])
+    t2 -.- k_mirror_call_secs(["mirror_call_secs = 120"])
     h0 -.- k_stall_minutes(["stall_minutes = 30"])
     h0 -.- k_ask_default_minutes(["ask_default_minutes = 30"])
     h0 -.- k_ask_waiting_minutes(["ask_waiting_minutes = 30"])

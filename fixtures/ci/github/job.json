@@ -1,0 +1,1 @@
+{"id": 0, "run_id": 0, "run_attempt": 1, "name": "build-image", "head_sha": "", "status": "completed", "conclusion": "success", "html_url": "https://github.com/owner/app/actions/runs/0/job/0", "steps": [{"name": "Set up job", "status": "completed", "conclusion": "success", "number": 1}, {"name": "docker build", "status": "completed", "conclusion": "success", "number": 2}]}

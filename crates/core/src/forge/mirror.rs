@@ -36,6 +36,16 @@ enum MirrorCmd {
         about = "The mirror step tick and each merge start: push each mirror that is behind, under its own mirror-<fleet>.lock; never in a drive pass"
     )]
     Step { fleet: String },
+    #[command(
+        about = "#2850: the mirror-CI step tick starts: read each watched mirror's staging and main runs under mirror-ci-<fleet>.lock; rerun a red job once, then file its fix on top; never in a drive pass"
+    )]
+    Watch { fleet: String },
+    #[command(about = "#2850: each watched job on the fleet's mirrors' CI: green, rerun, down or red with its issue")]
+    Ci {
+        fleet: String,
+        #[arg(long, help = "Machine-readable output")]
+        json: bool,
+    },
 }
 
 fn lock(fleet: &str) -> String {
@@ -742,6 +752,8 @@ pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: Args
     match a.cmd {
         MirrorCmd::Status { fleet, json } => status(ctx, cfg, r, out, (&fleet, json)),
         MirrorCmd::Step { fleet } => step(ctx, cfg, r, out, &fleet).map(|()| 0),
+        MirrorCmd::Watch { fleet } => crate::ci::watch(ctx, cfg, r, out, &fleet).map(|()| 0),
+        MirrorCmd::Ci { fleet, json } => crate::ci::show(ctx, cfg, out, (&fleet, json)),
         MirrorCmd::Push { fleet, mirror } => {
             if cfg.fleet(&fleet)?.mirror.is_empty() {
                 writeln!(out, "{fleet} has no mirrors ([[fleet.{fleet}.mirror]])")?;

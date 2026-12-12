@@ -1,0 +1,89 @@
+use super::call::{list, str_at, u64_at, Call};
+use super::{Adapter, Job, JobEnd, Run, RunEnd, Trigger};
+use anyhow::Result;
+use serde_json::Value;
+
+/// GitHub Actions: a branch's workflow runs, a run's jobs and steps, a job's log, and a re-run of a run's failed jobs.
+pub struct Github;
+
+fn run_end(status: &str, conclusion: &str) -> RunEnd {
+    match (status, conclusion) {
+        ("completed", "success") => RunEnd::Green,
+        ("completed", "failure" | "timed_out" | "startup_failure") => RunEnd::Red,
+        ("completed", _) => RunEnd::Cancelled,
+        _ => RunEnd::Running,
+    }
+}
+
+fn started(j: &Value) -> bool {
+    list(j, "/steps")
+        .iter()
+        .any(|s| !["queued", "pending", "waiting"].contains(&str_at(s, "/status").as_str()))
+}
+
+fn job_end(j: &Value) -> (JobEnd, Option<String>) {
+    match (str_at(j, "/status").as_str(), str_at(j, "/conclusion").as_str()) {
+        ("completed", "success") => (JobEnd::Green, None),
+        ("completed", "timed_out") if !started(j) => (JobEnd::Red, Some("timed out before a step ran".into())),
+        ("completed", "failure" | "timed_out") => (JobEnd::Red, None),
+        ("completed", "cancelled") => (JobEnd::Red, Some("cancelled".into())),
+        ("completed", _) => (JobEnd::Skipped, None),
+        _ => (JobEnd::Running, None),
+    }
+}
+
+impl Adapter for Github {
+    fn runs(&self, c: &Call, branch: &str, t: Trigger, limit: u32) -> Result<Vec<Run>> {
+        let repo = &c.project.path;
+        let all = c.get(&format!("repos/{repo}/actions/runs?branch={branch}&per_page={limit}"))?;
+        Ok(list(&all, "/workflow_runs")
+            .iter()
+            .filter(|r| (str_at(r, "/event") == "schedule") == (t == Trigger::Schedule))
+            .map(|r| Run {
+                id: u64_at(r, "/id"),
+                pipeline: str_at(r, "/name"),
+                branch: branch.to_string(),
+                sha: str_at(r, "/head_sha"),
+                trigger: t,
+                end: run_end(&str_at(r, "/status"), &str_at(r, "/conclusion")),
+                url: str_at(r, "/html_url"),
+            })
+            .collect())
+    }
+
+    fn jobs(&self, c: &Call, run: &Run) -> Result<Vec<Job>> {
+        let repo = &c.project.path;
+        let all = c.get(&format!("repos/{repo}/actions/runs/{}/jobs?per_page=100", run.id))?;
+        Ok(list(&all, "/jobs")
+            .iter()
+            .map(|j| {
+                let id = str_at(j, "/id");
+                let (end, infra) = job_end(j);
+                let failed = list(j, "/steps")
+                    .iter()
+                    .find(|s| str_at(s, "/conclusion") == "failure")
+                    .map(|s| str_at(s, "/name"));
+                Job {
+                    run: run.id,
+                    name: format!("{} / {}", run.pipeline, str_at(j, "/name")),
+                    attempt: u32::try_from(u64_at(j, "/run_attempt").max(1)).unwrap_or(u32::MAX),
+                    end,
+                    url: str_at(j, "/html_url"),
+                    rerun_id: run.id.to_string(),
+                    log: format!("repos/{repo}/actions/jobs/{id}/logs"),
+                    step: failed,
+                    infra,
+                    id,
+                }
+            })
+            .collect())
+    }
+
+    fn rerun(&self, c: &Call, job: &Job) -> Result<()> {
+        let path = format!(
+            "repos/{}/actions/runs/{}/rerun-failed-jobs",
+            c.project.path, job.rerun_id
+        );
+        c.send("POST", &path, None)
+    }
+}

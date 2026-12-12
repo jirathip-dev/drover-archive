@@ -1,0 +1,1 @@
+{"id": 0, "status": "success", "stage": "build", "name": "build-image", "ref": "staging", "allow_failure": false, "failure_reason": null, "created_at": "2026-12-12T10:00:00.000Z", "web_url": "https://gitlab.com/group/app/-/jobs/0", "pipeline": {"id": 0, "status": "success"}}

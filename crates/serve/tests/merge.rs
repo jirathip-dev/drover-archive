@@ -1014,6 +1014,27 @@ fn a_github_fleets_pr_that_commits_a_lane_file_is_refused_before_gh_merges_it() 
 }
 
 #[test]
+fn a_release_watch_issue_stays_open_after_its_merge_until_its_job_is_green() {
+    let (_d, c) = setup("watch-merge", CONFIG, &[("PASS", HEAD)]);
+    let red = json!({"watch": "release", "mirror": "ci", "branch": "staging", "run": 101, "attempt": 2, "job": "build-image"});
+    append(
+        &c.state,
+        &Event::new(15, "sendmeter", Some(12), "watch-red", red).passive(),
+    )
+    .unwrap();
+    let r = merge_fake().reply("gh issue comment", "");
+    let (exit, out) = run(&c, &r, &["merge", "sendmeter", "12"]);
+    assert_eq!(exit, 0, "{out}");
+    assert!(r.called("gh issue comment 12"), "the evidence comment is written");
+    assert!(
+        !r.called("gh issue close 12"),
+        "its tracker issue waits for a green run"
+    );
+    let st = &fold(&read(&c.state).unwrap())[&("sendmeter".to_string(), 12)];
+    assert_eq!(st.state, "merged");
+}
+
+#[test]
 fn a_pr_that_changes_the_repo_orchestrator_file_merges_only_on_the_owners_approve() {
     let d = tmpdir("merge-owner-file");
     let (origin, seed, local) = (d.join("origin.git"), d.join("seed"), d.join("local"));

@@ -724,6 +724,33 @@ paths = ["crates/core/src/done.rs"]
 reason = "#2457: turn done runs no gate; the head's check runs its fast tier"
 
 [[ban]]
+pattern = "\"glab\""
+paths = ["crates/*/src/**"]
+except = ["crates/core/src/ci/call.rs"]
+reason = "#2850: a mirror's CI is called through ci::call only"
+
+[[ban]]
+pattern = "\"az\""
+paths = ["crates/*/src/**"]
+except = ["crates/core/src/ci/call.rs"]
+reason = "#2850: a mirror's CI is called through ci::call only"
+
+[[ban]]
+pattern = "crate::events"
+paths = ["crates/core/src/ci/gitlab.rs", "crates/core/src/ci/azure.rs", "crates/core/src/ci/github.rs", "crates/core/src/ci/call.rs", "crates/core/src/ci/cause.rs"]
+reason = "#2850: an adapter reads and reruns; only ci::effects logs"
+
+[[ban]]
+pattern = "Runner"
+paths = ["crates/core/src/ci/episode.rs", "crates/core/src/ci/release.rs", "crates/core/src/ci/nightly.rs"]
+reason = "#2850: the episode rules and a watch's settings are pure"
+
+[[ban]]
+pattern = "crate::ci::"
+paths = ["crates/core/src/drive.rs", "crates/core/src/drive/**"]
+reason = "#2850: no CI call in a drive pass; the watch is its own step"
+
+[[ban]]
 pattern = "policy::"
 paths = ["crates/core/src/spawn.rs", "crates/core/src/spawn/**"]
 reason = "#2572: lane briefs never carry the owner policy or a repo's orchestrator file"

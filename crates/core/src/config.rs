@@ -967,6 +967,7 @@ pub struct Limits {
     pub backup_vacuum_secs: u64,
     pub mirror_call_secs: u64,
     pub mirror_push_secs: u64,
+    pub mirror_ci_poll_secs: u64,
     pub desk_triage_cap: u32,
 }
 
@@ -1155,6 +1156,7 @@ impl Default for Limits {
             backup_vacuum_secs: 30,
             mirror_call_secs: 120,
             mirror_push_secs: 1800,
+            mirror_ci_poll_secs: 300,
             desk_triage_cap: 2,
         }
     }

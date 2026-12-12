@@ -1,0 +1,454 @@
+pub mod azure;
+pub mod call;
+pub mod cause;
+pub mod effects;
+pub mod episode;
+pub mod github;
+pub mod gitlab;
+pub mod host;
+pub mod nightly;
+pub mod release;
+
+pub use call::Call;
+pub use cause::Cause;
+
+use crate::config::{Config, Fleet, Mirror};
+use crate::events::{emit, of_kind, working, Event, Json};
+use crate::runner::{argv, Runner};
+use crate::Ctx;
+use anyhow::Result;
+use episode::{Episode, Key, Phase, Seen};
+use release::Watch;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
+
+/// What started a run: a push (any start but a schedule) or a schedule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trigger {
+    Push,
+    Schedule,
+}
+
+/// How a run stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunEnd {
+    Running,
+    Green,
+    Red,
+    Cancelled,
+}
+
+/// One pipeline run of a branch on a mirror's CI.
+#[derive(Debug, Clone)]
+pub struct Run {
+    pub id: u64,
+    pub pipeline: String,
+    pub branch: String,
+    pub sha: String,
+    pub trigger: Trigger,
+    pub end: RunEnd,
+    pub url: String,
+}
+
+/// How a job stands in its run's newest attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobEnd {
+    Running,
+    Green,
+    Skipped,
+    Red,
+}
+
+/// One job of a run: `rerun_id` is what the host retries, `log` where its log is read, `infra` the host's own infrastructure word.
+#[derive(Debug, Clone)]
+pub struct Job {
+    pub id: String,
+    pub run: u64,
+    pub name: String,
+    pub attempt: u32,
+    pub end: JobEnd,
+    pub url: String,
+    pub rerun_id: String,
+    pub log: String,
+    pub step: Option<String>,
+    pub infra: Option<String>,
+}
+
+/// A CI host's reads and its one write, a rerun.
+pub trait Adapter: Sync {
+    fn runs(&self, c: &Call, branch: &str, t: Trigger, limit: u32) -> Result<Vec<Run>>;
+    fn jobs(&self, c: &Call, run: &Run) -> Result<Vec<Job>>;
+    fn cause(&self, c: &Call, job: &Job) -> Result<Cause> {
+        if let Some(w) = &job.infra {
+            return Ok(Cause::Infra(w.clone()));
+        }
+        Ok(cause::classify(&c.text(&job.log)?, job.step.clone()))
+    }
+    fn rerun(&self, c: &Call, job: &Job) -> Result<()>;
+}
+
+/// A mirror whose CI drover reads.
+pub struct Ci<'a> {
+    pub mirror: &'a Mirror,
+    pub call: Call<'a>,
+    pub adapter: &'static dyn Adapter,
+}
+
+const RUNS: u32 = 20;
+
+fn https(url: &str) -> bool {
+    url.trim().to_ascii_lowercase().starts_with("https://")
+}
+
+/// Mirror `m`'s CI when its URL names a host drover reads; its https `key` signs the calls in.
+pub fn of<'a>(ctx: &Ctx, r: &'a dyn Runner, m: &'a Mirror) -> Option<Ci<'a>> {
+    let project = host::project(&m.url)?;
+    let token = m
+        .secret()
+        .filter(|_| https(&m.url))
+        .and_then(|n| crate::secret::file(&crate::secret::path(ctx, n)).ok().flatten())
+        .map(|t| t.trim().to_string());
+    let adapter: &'static dyn Adapter = match project.host {
+        host::Host::Gitlab => &gitlab::Gitlab,
+        host::Host::Azure => &azure::Azure,
+        host::Host::Github => &github::Github,
+    };
+    Some(Ci {
+        mirror: m,
+        call: Call::new(r, project, token),
+        adapter,
+    })
+}
+
+/// Whether any of the fleet's mirrors is on a CI host drover reads.
+pub fn watched(f: &Fleet) -> bool {
+    f.mirror.iter().any(|m| host::project(&m.url).is_some())
+}
+
+/// The watches every watched mirror runs.
+pub fn watches() -> [&'static Watch; 2] {
+    [&release::RELEASE, &nightly::NIGHTLY]
+}
+
+fn lock(fleet: &str) -> String {
+    format!("mirror-ci-{fleet}.lock")
+}
+
+/// `tick`'s mirror-CI step: `drover mirror watch <fleet>` started detached for each watched fleet (not paused) whose last poll is `mirror_ci_poll_secs` old.
+pub fn tick(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) {
+    let every = cfg.limits.mirror_ci_poll_secs;
+    if every == 0 {
+        return;
+    }
+    for (name, _) in cfg.fleet.iter().filter(|(_, f)| !f.paused && watched(f)) {
+        if crate::drive::held(ctx, &lock(name)).is_some() {
+            continue;
+        }
+        if !crate::timer::due(ctx, &format!("mirror-ci-{name}"), every).unwrap_or(false) {
+            continue;
+        }
+        let log = ctx.state.with_file_name(format!("mirror-ci-{name}.log"));
+        if let Err(e) = r.detach(&ctx.exe, &argv(&["mirror", "watch", name]), &log) {
+            writeln!(out, "{name} mirror ci: watch not started: {e:#}").ok();
+        }
+    }
+}
+
+/// `drover mirror watch <fleet>`: one poll of each watched mirror's CI under `mirror-ci-<fleet>.lock`; a second poll meanwhile does nothing.
+pub fn watch(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<()> {
+    let f = cfg.fleet(fleet)?;
+    let n = u64::try_from(f.mirror.len()).unwrap_or(u64::MAX).saturating_add(1);
+    let secs = cfg
+        .limits
+        .mirror_call_secs
+        .saturating_mul(u64::from(RUNS))
+        .saturating_mul(n);
+    let Some(held) = crate::drive::take(ctx, r, &lock(fleet), secs, fleet) else {
+        writeln!(
+            out,
+            "{fleet} mirror ci: another watch holds {}; nothing done",
+            lock(fleet)
+        )?;
+        return Ok(());
+    };
+    for m in &f.mirror {
+        let Some(ci) = of(ctx, r, m) else { continue };
+        let read = watches()
+            .into_iter()
+            .filter(|w| (w.applies)(f))
+            .try_for_each(|w| poll(ctx, cfg, r, out, (f, &ci, w)));
+        let err = read.err().map(|e| crate::lanes::mask(&format!("{e:#}")));
+        reach(ctx, cfg, out, (fleet, m), err.as_deref())?;
+    }
+    drop(held);
+    Ok(())
+}
+
+fn poll(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (f, ci, w): (&Fleet, &Ci, &Watch)) -> Result<()> {
+    for branch in (w.branches)(f) {
+        let mut runs = ci.adapter.runs(&ci.call, &branch, w.trigger, RUNS)?;
+        runs.sort_by_key(|x| std::cmp::Reverse(x.id));
+        let pipelines: BTreeSet<&str> = runs.iter().map(|x| x.pipeline.as_str()).collect();
+        for p in pipelines {
+            let mine: Vec<&Run> = runs.iter().filter(|x| x.pipeline == p).collect();
+            let Some(ended) = mine.iter().find(|x| matches!(x.end, RunEnd::Green | RunEnd::Red)) else {
+                continue;
+            };
+            let newer = mine.iter().any(|x| x.id > ended.id && x.end == RunEnd::Running);
+            one(ctx, cfg, r, out, (f, ci, w), (ended, newer))?;
+        }
+    }
+    Ok(())
+}
+
+fn owns(pipeline: &str, job: &str) -> bool {
+    pipeline.is_empty() || job.starts_with(&format!("{pipeline} / "))
+}
+
+fn one(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (f, ci, w): (&Fleet, &Ci, &Watch),
+    (run, newer_running): (&Run, bool),
+) -> Result<()> {
+    let jobs = ci.adapter.jobs(&ci.call, run)?;
+    let key = Key {
+        fleet: &f.name,
+        watch: w.name,
+        mirror: &ci.mirror.name,
+    };
+    let log = working(&ctx.state)?;
+    let episodes = Episode::read(&log, key);
+    seen(ctx, cfg, &log, key, run, &jobs)?;
+    let mut reruns = BTreeSet::new();
+    let absent = episodes.iter().filter(|(name, ep)| {
+        run.end == RunEnd::Green
+            && ep.phase != Phase::Green
+            && owns(&run.pipeline, name)
+            && !jobs.iter().any(|j| &j.name == *name)
+    });
+    let sights = jobs
+        .iter()
+        .map(|j| (j.name.as_str(), Some(j)))
+        .chain(absent.map(|(name, _)| (name.as_str(), None)));
+    for (name, job) in sights {
+        let ep = episodes.get(name).cloned().unwrap_or_default();
+        let standing = if w.one_issue {
+            standing(&*working(&ctx.state)?, key, name)
+        } else {
+            None
+        };
+        let sight = Seen {
+            run,
+            job,
+            newer_running,
+        };
+        let cause = match job.filter(|_| episode::fresh(&ep, &sight)) {
+            Some(j) => Some(ci.adapter.cause(&ci.call, j)?),
+            None => None,
+        };
+        for e in episode::step(&ep, &sight, cause.as_ref(), ctx.now, (&cfg.limits, w.rerun_first)) {
+            let e = match (e, standing) {
+                (episode::Effect::File(c), Some(n)) => episode::Effect::Add(n, c),
+                (e, _) => e,
+            };
+            let here = effects::Here {
+                fleet: f,
+                ci,
+                watch: w,
+                run,
+                name,
+                job,
+                ep: &ep,
+            };
+            effects::apply(ctx, cfg, r, out, &here, e, &mut reruns)?;
+        }
+    }
+    Ok(())
+}
+
+/// The open issue another job's red episode under `key` holds: a one-issue watch adds to it.
+pub fn standing(log: &crate::events::Log, key: Key, job: &str) -> Option<u64> {
+    Episode::read(log, key)
+        .into_iter()
+        .filter(|(name, _)| name != job)
+        .find_map(|(_, ep)| match ep.phase {
+            Phase::Red { issue, .. } => Some(issue),
+            _ => None,
+        })
+}
+
+fn seen(ctx: &Ctx, cfg: &Config, log: &[Event], key: Key, run: &Run, jobs: &[Job]) -> Result<()> {
+    if jobs.iter().any(|j| j.end == JobEnd::Running) {
+        return Ok(());
+    }
+    let words = episode::words(jobs);
+    let id = json!(run.id);
+    let logged = |e: &&Event| e.kind == "watch-run" && key.owns(e) && e.val("run") == &id && e.val("jobs") == &words;
+    if log.iter().rev().any(|e| logged(&e)) {
+        return Ok(());
+    }
+    let d = json!({"watch": key.watch, "mirror": key.mirror, "branch": run.branch, "run": run.id, "sha": run.sha,
+        "url": run.url, "jobs": words});
+    emit(
+        &ctx.state,
+        cfg,
+        Event::new(ctx.now, key.fleet, None, "watch-run", d).passive(),
+    )
+}
+
+fn reach(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, (fleet, m): (&str, &Mirror), err: Option<&str>) -> Result<()> {
+    let path = ctx.state.with_file_name(format!("mirror-ci-{fleet}.json"));
+    let mut all = crate::usage::load::<Value>(&path).unwrap_or_else(|| json!({}));
+    let fails = all.at(&m.name).as_u64().unwrap_or_default();
+    let tries = cfg.limits.check_infra_tries;
+    let now = if err.is_some() { fails.saturating_add(1) } else { 0 };
+    if let Some(e) = err {
+        writeln!(out, "{fleet} mirror {} ci: not read: {e}", m.name)?;
+        if now == tries {
+            let reason = format!("mirror {}: its CI was not read {tries} polls in a row: {e}", m.name);
+            let d = json!({"mirror": m.name, "tries": tries, "why": e, "reason": reason});
+            emit(
+                &ctx.state,
+                cfg,
+                Event::new(ctx.now, fleet, None, "watch-down", d).push(),
+            )?;
+        }
+    } else if fails >= tries {
+        let d = json!({"mirror": m.name, "reason": format!("mirror {}: its CI is read again", m.name)});
+        emit(
+            &ctx.state,
+            cfg,
+            Event::new(ctx.now, fleet, None, "watch-up", d).passive(),
+        )?;
+    }
+    all.put(&m.name, json!(now));
+    crate::gh::store(&path, &all)
+}
+
+/// Whether `fleet` #`n` is a watch's issue still waiting for a green run: its merge leaves it open.
+pub fn awaits_green(events: &[Event], fleet: &str, n: u64) -> bool {
+    let mut last: BTreeMap<&str, &str> = BTreeMap::new();
+    for e in of_kind(events, &["watch-red", "watch-green"]) {
+        if e.fleet == fleet && e.issue == Some(n) {
+            last.insert(e.str("job").unwrap_or_default(), e.kind.as_str());
+        }
+    }
+    last.values().any(|k| *k == "watch-red")
+}
+
+fn row(fleet: &str, (m, w): (&Mirror, &str), job: &str, ep: &Episode) -> Value {
+    let (state, detail) = match &ep.phase {
+        Phase::Green => (
+            "green",
+            ep.green
+                .iter()
+                .map(|(b, s)| format!("{b} {s:.7}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        ),
+        Phase::Rerun { infra, .. } => ("rerun", format!("infra reruns {infra}")),
+        Phase::Down => ("down", String::new()),
+        Phase::Strike => ("strike", "one red run, the next red files".into()),
+        Phase::Red { issue, .. } => (
+            "red",
+            format!("#{issue} on {}", ep.reds.iter().cloned().collect::<Vec<_>>().join(", ")),
+        ),
+    };
+    json!({"fleet": fleet, "mirror": m.name, "watch": w, "job": job, "state": state, "detail": detail})
+}
+
+/// `drover mirror ci <fleet>`: each watched job's episode per mirror and watch, from the log; no CI call.
+pub fn show(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, (fleet, as_json): (&str, bool)) -> Result<i32> {
+    let f = cfg.fleet(fleet)?;
+    let log = working(&ctx.state)?;
+    let mut rows = vec![];
+    for m in f.mirror.iter().filter(|m| host::project(&m.url).is_some()) {
+        for w in watches() {
+            let key = Key {
+                fleet,
+                watch: w.name,
+                mirror: &m.name,
+            };
+            for (job, ep) in Episode::read(&log, key) {
+                rows.push(row(fleet, (m, w.name), &job, &ep));
+            }
+        }
+    }
+    if as_json {
+        writeln!(out, "{}", serde_json::to_string_pretty(&rows)?)?;
+        return Ok(0);
+    }
+    if rows.is_empty() {
+        writeln!(out, "{fleet}: no watched job seen yet")?;
+    }
+    for x in &rows {
+        let s = |k: &str| x.at(k).as_str().unwrap_or_default().to_string();
+        writeln!(
+            out,
+            "{} {} {} {} {} {}",
+            s("fleet"),
+            s("mirror"),
+            s("watch"),
+            s("job"),
+            s("state"),
+            s("detail")
+        )?;
+    }
+    Ok(0)
+}
+
+/// `drover integration <fleet> nightly` for a `local_nightly = false` fleet: each watched mirror's last scheduled run, green or red, with its link; the nightly watch owns the standing issue, so it exits 0.
+pub fn report(ctx: &Ctx, out: &mut dyn Write, fleet: &str, f: &Fleet) -> Result<i32> {
+    let log = working(&ctx.state)?;
+    for m in f.mirror.iter().filter(|m| host::project(&m.url).is_some()) {
+        let w = &nightly::NIGHTLY;
+        let key = Key {
+            fleet,
+            watch: w.name,
+            mirror: &m.name,
+        };
+        let Some(e) = of_kind(&log, &["watch-run"]).into_iter().rfind(|e| key.owns(e)) else {
+            writeln!(out, "{fleet} mirror {}: no scheduled run seen yet", m.name)?;
+            continue;
+        };
+        let jobs = e.val("jobs").as_object().into_iter().flatten();
+        let red: Vec<&str> = jobs
+            .filter(|(_, s)| matches!(s.as_str(), Some("red" | "infra")))
+            .map(|(j, _)| j.as_str())
+            .collect();
+        let state = if red.is_empty() {
+            "green".to_string()
+        } else {
+            format!("red ({})", red.join(", "))
+        };
+        writeln!(
+            out,
+            "{fleet} mirror {} nightly on {} at {:.7}: {state}: {}",
+            m.name,
+            e.str("branch").unwrap_or_default(),
+            e.str("sha").unwrap_or_default(),
+            e.str("url").unwrap_or_default()
+        )?;
+        for (job, ep) in Episode::read(&log, key) {
+            if let Phase::Red { issue, .. } = ep.phase {
+                writeln!(out, "  {job}: #{issue} open until the next green night")?;
+            }
+        }
+    }
+    Ok(0)
+}
+
+/// Whether `fleet` has seen a green scheduled run under the nightly watch: no `sweep-red` hold before that baseline.
+pub fn green_night(log: &[Event], fleet: &str) -> bool {
+    of_kind(log, &["watch-run"]).into_iter().any(|e| {
+        e.fleet == fleet
+            && e.str("watch") == Some(nightly::NIGHTLY.name)
+            && e.val("jobs")
+                .as_object()
+                .is_some_and(|j| !j.is_empty() && j.values().all(|s| matches!(s.as_str(), Some("green" | "skipped"))))
+    })
+}

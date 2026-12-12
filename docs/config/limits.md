@@ -157,4 +157,5 @@ This file is `drover config show --md`'s output: `just gen` writes it.
 | `backup_vacuum_secs` | `30` | the snapshot's `VACUUM INTO` waits this long on a busy state database |
 | `mirror_call_secs` | `120` | one mirror `ls-remote` or leak check, at most |
 | `mirror_push_secs` | `1800` | one `git push` to a mirror, at most (big enough for a first push of the whole history); the mirror step and `drover mirror push` run it, never a drive pass |
+| `mirror_ci_poll_secs` | `300` | #2850: how often `tick` starts `drover mirror watch` to read each watched mirror's CI (`0`: off); one CI call waits `mirror_call_secs` |
 | `desk_triage_cap` | `2` | orchestrator extensions on one issue before the next needs-human card goes straight to the owner (0 = off) |

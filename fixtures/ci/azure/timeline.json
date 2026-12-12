@@ -1,0 +1,6 @@
+{"records": [
+ {"id": "s1", "parentId": null, "type": "Stage", "name": "Build", "identifier": "build", "state": "completed", "result": "succeeded", "attempt": 1},
+ {"id": "p1", "parentId": "s1", "type": "Phase", "name": "Job", "identifier": "build.Job", "state": "completed", "result": "succeeded", "attempt": 1},
+ {"id": "j1", "parentId": "p1", "type": "Job", "name": "build-image", "state": "completed", "result": "succeeded", "attempt": 1, "issues": [], "log": {"url": "https://dev.azure.com/org/proj/_apis/build/builds/0/logs/5"}},
+ {"id": "t1", "parentId": "j1", "type": "Task", "name": "docker build", "state": "completed", "result": "succeeded", "issues": [], "log": {"url": "https://dev.azure.com/org/proj/_apis/build/builds/0/logs/7"}}
+]}

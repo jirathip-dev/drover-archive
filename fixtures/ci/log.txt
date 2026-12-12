@@ -1,0 +1,4 @@
+Step 6/12 : COPY crates crates
+Step 7/12 : RUN cargo build --release --locked
+error: package `newcrate` is not a member of the workspace
+The command '/bin/sh -c cargo build --release --locked' returned a non-zero code: 101

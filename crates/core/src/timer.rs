@@ -23,7 +23,11 @@ pub const JOBS: [(&str, &[&str]); 3] = [
     (HOUSEKEEP, &["housekeep"]),
 ];
 /// The tick's steps in order (`tick.step` names the running one) and the `[limits]` keys that time them.
-pub const TICK_STEPS: [(&str, &[&str]); 2] = [("drive", &[]), ("mirrors", &["mirror_push_secs", "mirror_call_secs"])];
+pub const TICK_STEPS: [(&str, &[&str]); 3] = [
+    ("drive", &[]),
+    ("mirrors", &["mirror_push_secs", "mirror_call_secs"]),
+    ("mirror-ci", &["mirror_ci_poll_secs", "mirror_call_secs"]),
+];
 /// Drover's own install every 5 min; `setup` and `timer` write it.
 pub const UPDATE: &str = "dev.drover.update";
 /// The old daily clean job, folded into housekeeping: `timer install` removes it.
@@ -464,6 +468,8 @@ pub fn tick(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write) -> Result<i32> {
         let res = drive::start(ctx, cfg, &pass, out);
         pass.step("mirrors");
         crate::forge::mirror::tick(ctx, cfg, &pass, out);
+        pass.step("mirror-ci");
+        crate::ci::tick(ctx, cfg, &pass, out);
         res
     });
     for m in pass.late() {

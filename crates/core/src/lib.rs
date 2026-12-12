@@ -23,6 +23,7 @@ pub mod card;
 pub mod changes;
 pub mod check;
 pub mod chore;
+pub mod ci;
 pub mod clean;
 mod cli;
 pub mod clock;

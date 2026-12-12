@@ -436,19 +436,30 @@ fn file(
         op.put("by", json!(by));
     }
     append(&ctx.state, &Event::new(ctx.now, fleet, Some(n), "job-filed", d))?;
-    writeln!(out, "{}", crate::queue_change(ctx, cfg, fleet, op, by.map(|_| "web"))?)?;
-    let o = crate::spawn::Opts::default();
-    let confirmed = match (job.queue == Place::Top && !mark)
-        .then(|| crate::spawn::spawn(ctx, cfg, r, out, (fleet, n, &job.role), &o))
-    {
-        Some(Err(e)) if e.downcast_ref::<crate::gate::Refusal>().is_some() => {
-            writeln!(out, "{fleet}#{n} stays queued; drive starts it as {}: {e}", job.role)?;
-            true
-        }
-        Some(res) => res?,
-        None => true,
-    };
+    let spawn = job.queue == Place::Top && !mark;
+    let confirmed = start(ctx, cfg, r, out, (fleet, n, &job.role), (op, by, spawn))?;
     Ok(Ran::Filed { issue: n, confirmed })
+}
+
+pub(crate) fn start(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    out: &mut dyn Write,
+    (fleet, n, role): (&str, u64, &str),
+    (op, by, spawn): (serde_json::Value, Option<&str>, bool),
+) -> Result<bool> {
+    writeln!(out, "{}", crate::queue_change(ctx, cfg, fleet, op, by.map(|_| "web"))?)?;
+    if !spawn {
+        return Ok(true);
+    }
+    match crate::spawn::spawn(ctx, cfg, r, out, (fleet, n, role), &crate::spawn::Opts::default()) {
+        Err(e) if e.downcast_ref::<crate::gate::Refusal>().is_some() => {
+            writeln!(out, "{fleet}#{n} stays queued; drive starts it as {role}: {e}")?;
+            Ok(true)
+        }
+        res => res,
+    }
 }
 
 /// `tick`'s one step for every job: each due job of each fleet not paused runs; a failure logs `job-failed`.

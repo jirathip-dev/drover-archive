@@ -1011,6 +1011,8 @@ pub fn with_states<T>(events: &[Event], f: impl FnOnce(&States) -> T) -> T {
     }
 }
 
+const BACK: &[&str] = &["reverted", "land-fix", "fast-reverted", "watch-refix"];
+
 pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
     for e in events {
         let Some(n) = e.issue else { continue };
@@ -1027,7 +1029,7 @@ pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
             (k, Some(w)) if k.starts_with("spawn") => drop(s.worktrees.insert(w.into())),
             _ => {}
         }
-        let back = matches!(e.kind.as_str(), "reverted" | "land-fix" | "fast-reverted");
+        let back = BACK.contains(&e.kind.as_str());
         let open = matches!(e.kind.as_str(), "spawn" | "reopened");
         if e.is_passive() || s.state == "merged" && !back || s.state == "closed" && !open {
             continue;
@@ -1121,7 +1123,7 @@ pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
                     s.lanes.remove(&b);
                 }
             }
-            "reverted" | "land-fix" => s.state = format!("fix({})", s.rounds),
+            "reverted" | "land-fix" | "watch-refix" => s.state = format!("fix({})", s.rounds),
             "base-red-cleared" if s.state == "needs-human" => s.state = format!("fix({})", s.rounds),
             "round-extended" if s.state == "needs-human" && s.card() == "start lane" => s.state = "queued".into(),
             "round-extended" => {

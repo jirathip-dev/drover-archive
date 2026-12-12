@@ -215,6 +215,24 @@ fn ended(
     Ok(1)
 }
 
+/// #2785: the cloud nightly's standing issue `fleet` #`n` red `nights` in a row holds new starts like a cleanup issue, once `sweep_red_max` is reached; one `sweep-red` per issue.
+pub fn feed(
+    ctx: &Ctx,
+    cfg: &Config,
+    events: &[Event],
+    (fleet, n): (&str, u64),
+    (jobs, nights): (&[&str], usize),
+) -> Result<()> {
+    let max = usize::try_from(cfg.limits.sweep_red_max).unwrap_or(usize::MAX);
+    if max == 0 || nights < max || events.iter().any(|e| e.is(RED, fleet, n)) {
+        return Ok(());
+    }
+    let mut e = Event::new(ctx.now, fleet, Some(n), RED, json!({"gates": jobs, "sweeps": nights}));
+    let reason = format!("{}: every other queued issue's first start is held", hold_line(&e));
+    e.data.insert("reason".into(), json!(reason));
+    emit(&ctx.state, cfg, e.push())
+}
+
 /// Fleet `fleet`'s last read sweep: `sweep <sha> clean|red: <gates> <age> ago`, and its open cleanup issue.
 pub fn line(now: u64, events: &[Event], st: &States, fleet: &str) -> Option<String> {
     let e = checks(events, fleet).next_back()?;

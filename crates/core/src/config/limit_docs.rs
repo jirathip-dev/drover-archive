@@ -527,6 +527,10 @@ pub const LIMIT_DOCS: &[(&str, &str)] = &[
         "one `git push` to a mirror, at most (big enough for a first push of the whole history); the mirror step and `drover mirror push` run it, never a drive pass",
     ),
     (
+        "mirror_ci_poll_secs",
+        "#2850: how often `tick` starts `drover mirror watch` to read each watched mirror's CI (`0`: off); one CI call waits `mirror_call_secs`",
+    ),
+    (
         "desk_triage_cap",
         "orchestrator extensions on one issue before the next needs-human card goes straight to the owner (0 = off)",
     ),

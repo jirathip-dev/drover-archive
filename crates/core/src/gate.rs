@@ -1621,7 +1621,9 @@ fn close_with(
         )?;
         return Ok(Err(why));
     }
-    t.close(n, Some(reason), None).ok();
+    if !crate::ci::awaits_green(&working(&ctx.state)?, fleet, n) {
+        t.close(n, Some(reason), None).ok();
+    }
     Ok(Ok(()))
 }
 

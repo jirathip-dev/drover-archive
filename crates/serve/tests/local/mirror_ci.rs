@@ -1,0 +1,706 @@
+use crate::common::*;
+use drover::events::{append, read, Event};
+use serde_json::{json, Value};
+
+const AZ: &str = "az rest --resource 499b84ac-1321-427f-aa17-267ca6975798 --url https://dev.azure.com/org/proj/_apis";
+const ISSUE: u64 = 2861;
+const CREATED: &str = "https://github.com/jirathip-dev/sendmeter/issues/2861\n";
+
+#[derive(Clone, Copy, PartialEq)]
+enum St {
+    Green,
+    Red,
+    Infra,
+    Running,
+}
+
+#[derive(Clone, Copy)]
+enum Host {
+    Gitlab,
+    Github,
+    Azure,
+}
+
+fn fixture(path: &str) -> Value {
+    let p = format!("{}/../../fixtures/ci/{path}", env!("CARGO_MANIFEST_DIR"));
+    serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
+}
+
+fn log_text() -> String {
+    std::fs::read_to_string(format!("{}/../../fixtures/ci/log.txt", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
+fn gl(st: St) -> &'static str {
+    match st {
+        St::Green => "success",
+        St::Red | St::Infra => "failed",
+        St::Running => "running",
+    }
+}
+
+fn sha(run: u64) -> String {
+    format!("4f1c2a{run:034}")
+}
+
+fn set(v: &mut Value, k: &str, x: Value) {
+    v.as_object_mut().unwrap().insert(k.into(), x);
+}
+
+impl Host {
+    fn url(self) -> &'static str {
+        match self {
+            Host::Gitlab => "git@gitlab.com:group/app.git",
+            Host::Github => "https://github.com/owner/app",
+            Host::Azure => "git@ssh.dev.azure.com:v3/org/proj/app",
+        }
+    }
+
+    fn job(self) -> &'static str {
+        match self {
+            Host::Gitlab => "build-image",
+            Host::Github | Host::Azure => "release / build-image",
+        }
+    }
+
+    fn runs_line(self, branch: &str) -> String {
+        match self {
+            Host::Gitlab => format!("glab api projects/group%2Fapp/pipelines?ref={branch}&"),
+            Host::Github => format!("gh api repos/owner/app/actions/runs?branch={branch}&"),
+            Host::Azure => format!("{AZ}/build/builds?branchName=refs/heads/{branch}&"),
+        }
+    }
+
+    fn jobs_line(self, run: u64) -> String {
+        match self {
+            Host::Gitlab => format!("glab api projects/group%2Fapp/pipelines/{run}/jobs"),
+            Host::Github => format!("gh api repos/owner/app/actions/runs/{run}/jobs"),
+            Host::Azure => format!("{AZ}/build/builds/{run}/timeline"),
+        }
+    }
+
+    fn log_line(self) -> &'static str {
+        match self {
+            Host::Gitlab => "glab api projects/group%2Fapp/jobs/",
+            Host::Github => "gh api repos/owner/app/actions/jobs/",
+            Host::Azure => "az rest --resource 499b84ac-1321-427f-aa17-267ca6975798 --url https://dev.azure.com/org/proj/_apis/build/builds/0/logs/7",
+        }
+    }
+
+    fn rerun_line(self) -> &'static str {
+        match self {
+            Host::Gitlab => "glab api --method POST projects/group%2Fapp/jobs/",
+            Host::Github => "gh api --method POST repos/owner/app/actions/runs/",
+            Host::Azure => "az rest --method PATCH --resource 499b84ac-1321-427f-aa17-267ca6975798 --url https://dev.azure.com/org/proj/_apis/build/builds/",
+        }
+    }
+
+    fn empty(self) -> &'static str {
+        match self {
+            Host::Gitlab => "[]",
+            Host::Github => r#"{"total_count":0,"workflow_runs":[]}"#,
+            Host::Azure => r#"{"count":0,"value":[]}"#,
+        }
+    }
+
+    fn runs(self, list: &[(u64, St)]) -> String {
+        let one = |&(id, st): &(u64, St)| match self {
+            Host::Gitlab => {
+                let mut p = fixture("gitlab/pipeline.json");
+                let status = gl(st);
+                set(&mut p, "id", json!(id));
+                set(&mut p, "sha", json!(sha(id)));
+                set(&mut p, "status", json!(status));
+                set(
+                    &mut p,
+                    "web_url",
+                    json!(format!("https://gitlab.com/group/app/-/pipelines/{id}")),
+                );
+                p
+            }
+            Host::Github => {
+                let mut p = fixture("github/run.json");
+                let (status, concl) = match st {
+                    St::Green => ("completed", json!("success")),
+                    St::Red | St::Infra => ("completed", json!("failure")),
+                    St::Running => ("in_progress", Value::Null),
+                };
+                set(&mut p, "id", json!(id));
+                set(&mut p, "head_sha", json!(sha(id)));
+                set(&mut p, "status", json!(status));
+                set(&mut p, "conclusion", concl);
+                set(
+                    &mut p,
+                    "html_url",
+                    json!(format!("https://github.com/owner/app/actions/runs/{id}")),
+                );
+                p
+            }
+            Host::Azure => {
+                let mut p = fixture("azure/build.json");
+                let (status, result) = match st {
+                    St::Green => ("completed", json!("succeeded")),
+                    St::Red | St::Infra => ("completed", json!("failed")),
+                    St::Running => ("inProgress", Value::Null),
+                };
+                set(&mut p, "id", json!(id));
+                set(&mut p, "sourceVersion", json!(sha(id)));
+                set(&mut p, "status", json!(status));
+                set(&mut p, "result", result);
+                p
+            }
+        };
+        let all: Vec<Value> = list.iter().map(one).collect();
+        match self {
+            Host::Gitlab => json!(all),
+            Host::Github => json!({"total_count": all.len(), "workflow_runs": all}),
+            Host::Azure => json!({"count": all.len(), "value": all}),
+        }
+        .to_string()
+    }
+
+    fn jobs(self, run: u64, attempt: u64, st: St) -> String {
+        match self {
+            Host::Gitlab => {
+                let mut all = vec![];
+                for k in 1..=attempt {
+                    let mut j = fixture("gitlab/job.json");
+                    let now = k == attempt;
+                    let status = if now { gl(st) } else { "failed" };
+                    let reason = match st {
+                        St::Infra => json!("runner_system_failure"),
+                        _ if status == "failed" => json!("script_failure"),
+                        _ => Value::Null,
+                    };
+                    set(&mut j, "id", json!(run * 10 + k));
+                    set(&mut j, "status", json!(status));
+                    set(&mut j, "failure_reason", reason);
+                    all.push(j);
+                }
+                let mut t = fixture("gitlab/job.json");
+                set(&mut t, "id", json!(run * 10 + 9));
+                set(&mut t, "name", json!("test"));
+                all.push(t);
+                json!(all).to_string()
+            }
+            Host::Github => {
+                let mut j = fixture("github/job.json");
+                set(&mut j, "id", json!(run * 10 + attempt));
+                set(&mut j, "run_attempt", json!(attempt));
+                match st {
+                    St::Green => {}
+                    St::Red => {
+                        set(&mut j, "conclusion", json!("failure"));
+                        j["steps"][1]["conclusion"] = json!("failure");
+                    }
+                    St::Infra => {
+                        set(&mut j, "conclusion", json!("timed_out"));
+                        for s in j["steps"].as_array_mut().unwrap() {
+                            s["status"] = json!("queued");
+                            s["conclusion"] = Value::Null;
+                        }
+                    }
+                    St::Running => {
+                        set(&mut j, "status", json!("in_progress"));
+                        set(&mut j, "conclusion", Value::Null);
+                    }
+                }
+                json!({"total_count": 1, "jobs": [j]}).to_string()
+            }
+            Host::Azure => {
+                let mut t = fixture("azure/timeline.json");
+                let recs = t["records"].as_array_mut().unwrap();
+                recs[2]["attempt"] = json!(attempt);
+                match st {
+                    St::Green => {}
+                    St::Red => {
+                        recs[2]["result"] = json!("failed");
+                        recs[3]["result"] = json!("failed");
+                    }
+                    St::Infra => {
+                        recs[2]["result"] = json!("failed");
+                        recs[2]["issues"] =
+                            json!([{"type": "error", "message": "The agent lost communication with the server."}]);
+                    }
+                    St::Running => recs[2]["state"] = json!("inProgress"),
+                }
+                t.to_string()
+            }
+        }
+    }
+
+    fn step(self) -> &'static str {
+        match self {
+            Host::Gitlab => "stage build",
+            Host::Github | Host::Azure => "docker build",
+        }
+    }
+}
+
+struct Poll {
+    runs: Vec<(u64, St)>,
+    jobs: Vec<(u64, u64, St)>,
+}
+
+fn poll(runs: &[(u64, St)], jobs: &[(u64, u64, St)]) -> Poll {
+    Poll {
+        runs: runs.to_vec(),
+        jobs: jobs.to_vec(),
+    }
+}
+
+fn config(h: Host) -> String {
+    CONFIG.replacen("[fleet.sendmeter]\n", "[fleet.sendmeter]\npaused = true\npublic = false\n", 1)
+        + &format!(
+            "\n[[fleet.sendmeter.mirror]]\nname = \"ci\"\nurl = \"{}\"\npublic = false\n\n[fleet.sendmeter.role.orchestrator]\nharness = \"claude\"\n",
+            h.url()
+        )
+}
+
+fn fake(h: Host, p: &Poll) -> Fake {
+    fake_of(h, p, &h.runs(&p.runs))
+}
+
+fn fake_of(h: Host, p: &Poll, runs: &str) -> Fake {
+    let mut f = Fake::default()
+        .reply(&h.runs_line("staging"), runs)
+        .reply(&h.runs_line("main"), h.empty());
+    for &(run, attempt, st) in &p.jobs {
+        f = f.reply(&h.jobs_line(run), &h.jobs(run, attempt, st));
+    }
+    f.reply(h.log_line(), &log_text())
+        .reply(h.rerun_line(), "{}")
+        .reply("gh issue create", CREATED)
+        .reply("gh issue view", r#"{"body":"intro\n\n## Later failures\n"}"#)
+        .reply("gh issue edit", "")
+        .reply("gh issue close", "")
+}
+
+fn watch(c: &drover::Ctx, h: Host, p: &Poll) -> Fake {
+    let f = fake(h, p);
+    let (code, out) = run(c, &f, &["mirror", "watch", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("not read"), "{out}");
+    f
+}
+
+fn kinds(c: &drover::Ctx, kind: &str) -> Vec<Event> {
+    read(&c.state)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == kind)
+        .cloned()
+        .collect()
+}
+
+fn filed(f: &Fake) -> Vec<String> {
+    f.calls
+        .borrow()
+        .iter()
+        .filter(|l| l.starts_with("gh issue create"))
+        .cloned()
+        .collect()
+}
+
+const HOSTS: [Host; 3] = [Host::Gitlab, Host::Github, Host::Azure];
+
+fn world(name: &str, h: Host) -> drover::Ctx {
+    let host = match h {
+        Host::Gitlab => "gitlab",
+        Host::Github => "github",
+        Host::Azure => "azure",
+    };
+    ctx(&tmpdir(&format!("mirror-ci-{name}-{host}")), &config(h))
+}
+
+fn file_one(c: &drover::Ctx, h: Host) -> Fake {
+    watch(c, h, &poll(&[(100, St::Green)], &[(100, 1, St::Green)]));
+    let f = watch(c, h, &poll(&[(101, St::Red)], &[(101, 1, St::Red)]));
+    assert_eq!(
+        f.count(h.rerun_line()),
+        1,
+        "a first red reruns once: {:?}",
+        f.calls.borrow()
+    );
+    assert!(filed(&f).is_empty(), "a first red files nothing");
+    watch(c, h, &poll(&[(101, St::Red)], &[(101, 2, St::Red)]))
+}
+
+#[test]
+fn a_green_run_reruns_nothing_and_files_nothing() {
+    for h in HOSTS {
+        let c = world("green", h);
+        let f = watch(&c, h, &poll(&[(100, St::Green)], &[(100, 1, St::Green)]));
+        assert!(
+            !f.called(h.rerun_line()) && filed(&f).is_empty(),
+            "{:?}",
+            f.calls.borrow()
+        );
+        let seen = kinds(&c, "watch-run");
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].val("jobs")[h.job()], json!("green"));
+        watch(&c, h, &poll(&[(100, St::Green)], &[(100, 1, St::Green)]));
+        assert_eq!(kinds(&c, "watch-run").len(), 1, "a run seen again is not logged again");
+    }
+}
+
+#[test]
+fn a_red_job_reruns_once_then_files_its_fix_on_top_with_the_failure() {
+    for h in HOSTS {
+        let c = world("red", h);
+        let f = file_one(&c, h);
+        let made = filed(&f);
+        assert_eq!(made.len(), 1, "{:?}", f.calls.borrow());
+        let title = format!("--title release: sendmeter {} red at 4f1c2a0 --body ", h.job());
+        assert!(made[0].contains(&title), "{}", made[0]);
+        for part in [
+            format!("- Step: `{}`", h.step()),
+            "- First error: `error: package 'newcrate' is not a member of the workspace`".into(),
+            "Step 7/12 : RUN cargo build --release --locked".into(),
+            "(attempt 2)".into(),
+            format!("- PRs since the last green run ({}):", &sha(100)[..7]),
+            "A cheap PR-time check that would have caught this failure is added".into(),
+            "## Prevention".into(),
+        ] {
+            assert!(made[0].contains(&part), "{part} in {}", made[0]);
+        }
+        let events = read(&c.state).unwrap();
+        assert_eq!(
+            drover::queue::replay(&events, "sendmeter").first().map(|i| i.issue),
+            Some(ISSUE)
+        );
+        let red = kinds(&c, "watch-red");
+        assert_eq!(
+            (red.len(), red[0].issue, red[0].val("first")),
+            (1, Some(ISSUE), &json!(true))
+        );
+        let desk: Vec<String> = kinds(&c, "thread-msg")
+            .iter()
+            .filter_map(|e| e.str("text").map(String::from))
+            .filter(|t| t.contains(&format!("filed #{ISSUE} on top of the queue")))
+            .collect();
+        assert_eq!(desk.len(), 1, "one desk line: {:?}", kinds(&c, "thread-msg"));
+        assert!(
+            kinds(&c, "watch-red-long").is_empty() && kinds(&c, "needs-human").is_empty(),
+            "no owner card"
+        );
+    }
+}
+
+#[test]
+fn a_red_that_passes_on_its_rerun_files_nothing() {
+    for h in HOSTS {
+        let c = world("flake", h);
+        watch(&c, h, &poll(&[(101, St::Red)], &[(101, 1, St::Red)]));
+        let f = watch(
+            &c,
+            h,
+            &poll(&[(101, St::Running), (100, St::Green)], &[(100, 1, St::Green)]),
+        );
+        assert!(
+            kinds(&c, "watch-flake").is_empty(),
+            "an older green while the rerun runs is no flake"
+        );
+        assert!(!f.called(h.rerun_line()));
+        let f = watch(&c, h, &poll(&[(101, St::Green)], &[(101, 2, St::Green)]));
+        assert_eq!(filed(&f), Vec::<String>::new());
+        assert_eq!(kinds(&c, "watch-flake").len(), 1);
+        let f = watch(&c, h, &poll(&[(102, St::Red)], &[(102, 1, St::Red)]));
+        assert_eq!(
+            f.count(h.rerun_line()),
+            1,
+            "the next red reruns again, never files at once"
+        );
+        assert_eq!(filed(&f), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn an_infra_red_is_rerun_until_its_tries_are_used_and_never_filed() {
+    for h in HOSTS {
+        let c = world("infra", h);
+        for attempt in 1..=4 {
+            let f = watch(&c, h, &poll(&[(101, St::Infra)], &[(101, attempt, St::Infra)]));
+            assert!(filed(&f).is_empty(), "an infra red is never filed");
+            assert!(!f.called(h.log_line()), "the host's own infra word needs no log read");
+        }
+        let reruns = kinds(&c, "watch-rerun");
+        assert_eq!(reruns.len(), 3, "check_infra_tries reruns");
+        assert!(reruns.iter().all(|e| e.str("cause") == Some("infra")));
+        let down = kinds(&c, "watch-down");
+        assert_eq!(down.len(), 1);
+        assert!(down[0].is_push());
+        let f = watch(&c, h, &poll(&[(101, St::Infra)], &[(101, 4, St::Infra)]));
+        assert!(
+            !f.called(h.rerun_line()) && kinds(&c, "watch-down").len() == 1,
+            "down once"
+        );
+    }
+}
+
+#[test]
+fn a_further_red_of_the_same_job_adds_to_its_open_issue() {
+    for h in HOSTS {
+        let c = world("dedupe", h);
+        file_one(&c, h);
+        let f = watch(&c, h, &poll(&[(102, St::Red)], &[(102, 1, St::Red)]));
+        assert!(
+            filed(&f).is_empty() && !f.called(h.rerun_line()),
+            "{:?}",
+            f.calls.borrow()
+        );
+        let edit = f
+            .calls
+            .borrow()
+            .iter()
+            .find(|l| l.starts_with("gh issue edit 2861"))
+            .cloned();
+        let edit = edit.expect("the later failure is added to the body");
+        assert!(
+            edit.contains(&format!("## Later failures\n- 1970-01-12 staging {}", &sha(102)[..7])),
+            "{edit}"
+        );
+        let red = kinds(&c, "watch-red");
+        assert_eq!(red.len(), 2);
+        assert_eq!((red[1].issue, red[1].val("first")), (Some(ISSUE), &json!(false)));
+        let f = watch(&c, h, &poll(&[(102, St::Red)], &[(102, 1, St::Red)]));
+        assert!(
+            filed(&f).is_empty() && !f.called("gh issue edit"),
+            "the same red seen again adds nothing"
+        );
+    }
+}
+
+#[test]
+fn the_issue_closes_on_the_next_green_run_not_on_its_fix_merging() {
+    for h in HOSTS {
+        let c = world("green-close", h);
+        file_one(&c, h);
+        let merged = json!({"pr": "77", "merge_sha": sha(150), "into": "staging"});
+        append(&c.state, &Event::new(c.now, "sendmeter", Some(ISSUE), "merged", merged)).unwrap();
+        assert!(drover::ci::awaits_green(&read(&c.state).unwrap(), "sendmeter", ISSUE));
+        let f = watch(
+            &c,
+            h,
+            &poll(&[(103, St::Running), (101, St::Red)], &[(101, 2, St::Red)]),
+        );
+        assert!(
+            !f.called("gh issue close"),
+            "a merged fix with no green run leaves it open"
+        );
+        let f = watch(&c, h, &poll(&[(103, St::Green)], &[(103, 1, St::Green)]));
+        assert_eq!(f.count("gh issue close 2861"), 1, "{:?}", f.calls.borrow());
+        assert_eq!(kinds(&c, "watch-green").len(), 1);
+        assert!(!drover::ci::awaits_green(&read(&c.state).unwrap(), "sendmeter", ISSUE));
+        let f = watch(&c, h, &poll(&[(104, St::Red)], &[(104, 1, St::Red)]));
+        assert_eq!(f.count(h.rerun_line()), 1, "after green a new red starts over");
+    }
+}
+
+#[test]
+fn a_release_red_past_base_red_hours_is_one_owner_alert() {
+    let h = Host::Gitlab;
+    let c = world("long", h);
+    file_one(&c, h);
+    let later = drover::Ctx {
+        now: c.now + 4 * 3600,
+        ..c.clone()
+    };
+    watch(&later, h, &poll(&[(101, St::Red)], &[(101, 2, St::Red)]));
+    watch(&later, h, &poll(&[(101, St::Red)], &[(101, 2, St::Red)]));
+    let long = kinds(&c, "watch-red-long");
+    assert_eq!(long.len(), 1);
+    assert!(long[0].is_push() && long[0].issue == Some(ISSUE));
+}
+
+#[test]
+fn a_mirror_on_no_known_ci_host_is_not_watched() {
+    let cfg = config(Host::Gitlab).replace("git@gitlab.com:group/app.git", "git@git.example.org:group/app.git");
+    let c = ctx(&tmpdir("mirror-ci-unknown"), &cfg);
+    let f = Fake::default();
+    let (code, out) = run(&c, &f, &["mirror", "watch", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        f.calls.borrow().iter().all(|l| !l.starts_with("glab")),
+        "{:?}",
+        f.calls.borrow()
+    );
+}
+
+#[test]
+fn a_red_at_a_sha_that_holds_the_merged_fix_sends_the_issue_back_to_a_fix_round() {
+    let h = Host::Gitlab;
+    let c = world("refix", h);
+    file_one(&c, h);
+    let merged = json!({"pr": "77", "merge_sha": sha(150), "into": "staging"});
+    append(&c.state, &Event::new(c.now, "sendmeter", Some(ISSUE), "merged", merged)).unwrap();
+    let p = poll(&[(102, St::Red)], &[(102, 1, St::Red)]);
+    let holds = |f: Fake| f.once("git -C", 0, "").reply("git -C", "");
+    let f = holds(fake(h, &p));
+    let (code, out) = run(&c, &f, &["mirror", "watch", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(filed(&f).is_empty() && !f.called("gh issue close"));
+    let st = drover::events::fold(&read(&c.state).unwrap())[&("sendmeter".to_string(), ISSUE)].clone();
+    assert!(st.state.starts_with("fix("), "{}", st.state);
+    assert_eq!(kinds(&c, "watch-refix").len(), 1);
+    assert!(kinds(&c, "needs-human").is_empty(), "one refix is no card");
+    let again = json!({"pr": "78", "merge_sha": sha(160), "into": "staging"});
+    append(&c.state, &Event::new(c.now, "sendmeter", Some(ISSUE), "merged", again)).unwrap();
+    let f = holds(fake(h, &poll(&[(103, St::Red)], &[(103, 1, St::Red)])));
+    run(&c, &f, &["mirror", "watch", "sendmeter"]);
+    let nh = kinds(&c, "needs-human");
+    assert_eq!(nh.len(), 1, "a second refix is STUCK");
+    assert_eq!(nh[0].str("code"), Some("STUCK"));
+}
+
+fn nightly_world(name: &str, h: Host) -> drover::Ctx {
+    let cfg = config(h).replacen("[fleet.sendmeter]\n", "[fleet.sendmeter]\nlocal_nightly = false\n", 1);
+    let host = match h {
+        Host::Gitlab => "gitlab",
+        Host::Github => "github",
+        Host::Azure => "azure",
+    };
+    ctx(&tmpdir(&format!("mirror-ci-night-{name}-{host}")), &cfg)
+}
+
+fn scheduled(h: Host, list: &[(u64, St)]) -> String {
+    h.runs(list)
+        .replace(r#""source":"push""#, r#""source":"schedule""#)
+        .replace(r#""event":"push""#, r#""event":"schedule""#)
+        .replace(r#""reason":"individualCI""#, r#""reason":"schedule""#)
+}
+
+fn night(c: &drover::Ctx, h: Host, (id, st): (u64, St)) -> Fake {
+    let f = fake_of(h, &poll(&[(id, st)], &[(id, 1, st)]), &scheduled(h, &[(id, st)]));
+    let (code, out) = run(c, &f, &["mirror", "watch", "sendmeter"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("not read"), "{out}");
+    f
+}
+
+fn nightly_report(c: &drover::Ctx) -> String {
+    let (code, out) = run(c, &Fake::default(), &["integration", "sendmeter", "nightly"]);
+    assert_eq!(code, 0, "{out}");
+    out
+}
+
+fn desk(c: &drover::Ctx, part: &str) -> usize {
+    kinds(c, "thread-msg")
+        .iter()
+        .filter_map(|e| e.str("text").map(String::from))
+        .filter(|t| t.contains(part))
+        .count()
+}
+
+#[test]
+fn a_first_red_night_is_one_desk_line_and_files_nothing() {
+    for h in HOSTS {
+        let c = nightly_world("strike", h);
+        night(&c, h, (100, St::Green));
+        assert!(nightly_report(&c).contains(": green: "));
+        let f = night(&c, h, (101, St::Red));
+        assert!(
+            !f.called(h.rerun_line()),
+            "a red night is not rerun: {:?}",
+            f.calls.borrow()
+        );
+        assert_eq!(filed(&f), Vec::<String>::new());
+        let red = kinds(&c, "watch-red");
+        assert_eq!((red.len(), red[0].issue), (1, None));
+        assert_eq!(desk(&c, "the first red run"), 1, "{:?}", kinds(&c, "thread-msg"));
+        assert!(kinds(&c, "sweep-red").is_empty());
+        let report = nightly_report(&c);
+        let url = kinds(&c, "watch-run").last().unwrap().str("url").unwrap().to_string();
+        assert!(report.contains(&format!("red ({}): {url}", h.job())), "{report}");
+        night(&c, h, (101, St::Red));
+        assert_eq!(
+            kinds(&c, "watch-red").len(),
+            1,
+            "the same night seen again is no second strike"
+        );
+    }
+}
+
+#[test]
+fn the_second_red_night_files_one_nightly_issue_and_a_third_adds_to_it() {
+    for h in HOSTS {
+        let c = nightly_world("file", h);
+        night(&c, h, (100, St::Green));
+        night(&c, h, (101, St::Red));
+        let f = night(&c, h, (102, St::Red));
+        let made = filed(&f);
+        assert_eq!(made.len(), 1, "{:?}", f.calls.borrow());
+        assert!(
+            made[0].contains("--title nightly: sendmeter red at 4f1c2a0 --body "),
+            "{}",
+            made[0]
+        );
+        let since = format!("- PRs since the last green run ({}):", &sha(100)[..7]);
+        assert!(made[0].contains(&since), "{}", made[0]);
+        let events = read(&c.state).unwrap();
+        assert_eq!(
+            drover::queue::replay(&events, "sendmeter").first().map(|i| i.issue),
+            Some(ISSUE)
+        );
+        let f = night(&c, h, (103, St::Red));
+        assert_eq!(
+            filed(&f),
+            Vec::<String>::new(),
+            "a further red night adds, never files again"
+        );
+        assert!(f.called("gh issue edit"), "{:?}", f.calls.borrow());
+        let red = kinds(&c, "watch-red");
+        assert_eq!(red.iter().filter(|e| e.issue == Some(ISSUE)).count(), 2);
+    }
+}
+
+#[test]
+fn a_green_night_closes_the_nightly_issue() {
+    for h in HOSTS {
+        let c = nightly_world("close", h);
+        night(&c, h, (100, St::Green));
+        night(&c, h, (101, St::Red));
+        night(&c, h, (102, St::Red));
+        let f = night(&c, h, (103, St::Green));
+        assert!(f.called("gh issue close"), "{:?}", f.calls.borrow());
+        let green = kinds(&c, "watch-green");
+        assert_eq!((green.len(), green[0].issue), (1, Some(ISSUE)));
+        let report = nightly_report(&c);
+        assert!(report.contains(&format!("at {}: green", &sha(103)[..7])), "{report}");
+        assert!(!report.contains(&format!("#{ISSUE}")), "{report}");
+    }
+}
+
+#[test]
+fn red_nights_hold_new_starts_only_after_a_first_green_night() {
+    for h in HOSTS {
+        let c = nightly_world("nobase", h);
+        for id in 101..=104 {
+            night(&c, h, (id, St::Red));
+        }
+        assert_eq!(kinds(&c, "watch-red").len(), 4);
+        assert!(kinds(&c, "sweep-red").is_empty(), "no hold before a green baseline");
+        let c = nightly_world("base", h);
+        night(&c, h, (100, St::Green));
+        night(&c, h, (101, St::Red));
+        night(&c, h, (102, St::Red));
+        assert!(
+            kinds(&c, "sweep-red").is_empty(),
+            "two red nights are under sweep_red_max"
+        );
+        night(&c, h, (103, St::Red));
+        let hold = kinds(&c, "sweep-red");
+        assert_eq!((hold.len(), hold[0].issue), (1, Some(ISSUE)));
+        night(&c, h, (104, St::Red));
+        assert_eq!(kinds(&c, "sweep-red").len(), 1, "one hold per issue");
+    }
+}
+
+#[test]
+fn a_fleet_that_runs_its_nightly_on_host_has_no_nightly_watch() {
+    let h = Host::Gitlab;
+    let c = world("onhost", h);
+    for id in 101..=102 {
+        night(&c, h, (id, St::Red));
+    }
+    assert!(kinds(&c, "watch-red").is_empty() && kinds(&c, "watch-run").is_empty());
+}
