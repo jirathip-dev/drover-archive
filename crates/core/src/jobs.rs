@@ -483,12 +483,62 @@ pub fn tick(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Res
     Ok(())
 }
 
-fn span(secs: u64) -> String {
+/// A job's `every` as `drover job` shows it: `1d`, `12h`.
+pub fn span(secs: u64) -> String {
     if secs.is_multiple_of(DAY) {
         format!("{}d", secs / DAY)
     } else {
         format!("{}h", secs / HOUR)
     }
+}
+
+/// A job as `drover job <fleet>` lists it: `every` in seconds (0: off), its last and next run, its open issue.
+#[derive(serde::Serialize)]
+pub struct Listed {
+    pub name: String,
+    pub every: u64,
+    pub last: Option<u64>,
+    pub next: u64,
+    pub open: Option<u64>,
+}
+
+/// Fleet `fleet`'s jobs, as `drover job <fleet>` lists them.
+pub fn listed(ctx: &Ctx, cfg: &Config, fleet: &str) -> Result<Vec<Listed>> {
+    let (f, events) = (cfg.fleet(fleet)?, working(&ctx.state)?);
+    Ok((f.jobs.iter())
+        .map(|(name, job)| {
+            let last = last(ctx, name, fleet);
+            Listed {
+                name: name.clone(),
+                every: job.every,
+                last,
+                next: last.map_or(ctx.now, |t| t + job.every),
+                open: open(&events, fleet, name, None),
+            }
+        })
+        .collect())
+}
+
+/// Run fleet `fleet`'s job `name` by hand from the board (`by` its device): the line `drover job <fleet> <name>` prints first, logged `job-run` with `via`.
+pub fn by_hand(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn Runner,
+    (fleet, name): (&str, &str),
+    (by, via): (&str, &str),
+) -> Result<String> {
+    let mut out = vec![];
+    let said = match run(ctx, cfg, r, &mut out, (fleet, name), Trigger::Hand { by: Some(by) })? {
+        Ran::Nothing(why) => format!("{fleet} {name}: {why}"),
+        Ran::Filed { confirmed, .. } => format!(
+            "{}{}",
+            String::from_utf8_lossy(&out).lines().next().unwrap_or_default(),
+            if confirmed { "" } else { " (lane prompt not confirmed)" }
+        ),
+    };
+    let d = json!({"job": name, "by": by, "via": via, "said": said});
+    append(&ctx.state, &Event::new(ctx.now, fleet, None, "job-run", d).passive())?;
+    Ok(said)
 }
 
 /// `drover job <fleet> [name]`.
@@ -501,21 +551,18 @@ pub struct Args {
 
 /// Run `drover job`: the fleet's jobs, or one run by hand; exit 4 when the lane's prompt was not confirmed.
 pub fn cli(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, a: &Args) -> Result<i32> {
-    let (fleet, f) = (a.fleet.as_str(), cfg.fleet(&a.fleet)?);
+    let fleet = a.fleet.as_str();
     let Some(name) = &a.name else {
-        let events = working(&ctx.state)?;
-        for (name, job) in &f.jobs {
+        for j in listed(ctx, cfg, fleet)? {
             let at = |t: Option<u64>| t.map_or_else(|| "never".into(), |t| ymd(t / DAY));
-            let last = last(ctx, name, fleet);
-            let next = at(Some(last.map_or(ctx.now, |t| t + job.every)));
-            let mut s = match job.every {
+            let mut s = match j.every {
                 0 => "off".into(),
-                e => format!("every {}   last {}   next {next}", span(e), at(last)),
+                e => format!("every {}   last {}   next {}", span(e), at(j.last), at(Some(j.next))),
             };
-            if let Some(n) = open(&events, fleet, name, None) {
+            if let Some(n) = j.open {
                 s += &format!("   open #{n}");
             }
-            writeln!(out, "{name:<10} {s}")?;
+            writeln!(out, "{:<10} {s}", j.name)?;
         }
         return Ok(0);
     };

@@ -145,6 +145,32 @@ fn category(line: &str) -> String {
     (rest.strip_prefix('[').and_then(|x| x.split_once(']'))).map_or(String::new(), |(c, _)| c.trim().to_lowercase())
 }
 
+/// The open lines of fleet `fleet`'s `follow-ups: <fleet>` digest, each with its category, finding and source issue and PR; `None` with no digest.
+pub fn open_lines(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result<Option<Value>> {
+    let Some(d) = find(ctx, cfg, r, fleet, false)? else {
+        return Ok(None);
+    };
+    let num = |s: &str| s.trim_start_matches('#').parse::<u64>().ok();
+    let lines: Vec<Value> = (d.lines.iter())
+        .filter(|l| l.starts_with(OPEN))
+        .map(|l| {
+            let rest = l.get(OPEN.len()..).unwrap_or_default();
+            let rest = rest.split_once("] ").map_or(rest, |x| x.1);
+            let (what, from) = rest.rsplit_once(" (from ").unwrap_or((rest, ""));
+            let w: Vec<&str> = from
+                .trim_end_matches(')')
+                .split([' ', ','])
+                .filter(|w| !w.is_empty())
+                .collect();
+            json!({"category": category(l), "what": what, "issue": w.first().and_then(|x| num(x)),
+                "pr": w.get(2).and_then(|x| num(x)), "sha": w.get(4), "date": w.get(5), "line": l})
+        })
+        .collect();
+    Ok(Some(
+        json!({"fleet": fleet, "issue": d.n, "dropped": d.dropped, "lines": lines}),
+    ))
+}
+
 pub(crate) fn tick(
     ctx: &Ctx,
     cfg: &Config,

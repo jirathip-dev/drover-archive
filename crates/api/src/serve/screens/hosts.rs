@@ -176,6 +176,7 @@ impl Server<'_> {
         if hosts {
             self.read_hosts(now);
         }
+        self.read_kept(now);
         self.feed(now);
     }
 

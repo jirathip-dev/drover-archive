@@ -666,11 +666,11 @@ fn row(r: &dyn Runner, home: &Home, (name, ours): (&str, &str), theirs: Option<&
     json!({"ref": name.trim_start_matches("refs/heads/"), "ours": ours, "theirs": theirs, "state": st.word()})
 }
 
-fn status(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, as_json): (&str, bool)) -> Result<i32> {
+/// `drover mirror status --json`'s value: each mirror's branches against ours, its last push and last error; empty with no mirror.
+pub fn standings(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result<Vec<Value>> {
     let f = cfg.fleet(fleet)?;
     if f.mirror.is_empty() {
-        writeln!(out, "{fleet} has no mirrors ([[fleet.{fleet}.mirror]])")?;
-        return Ok(0);
+        return Ok(vec![]);
     }
     let Some(home) = Home::of(ctx, r, f)? else {
         bail!("{fleet}: no home repo yet");
@@ -703,6 +703,15 @@ fn status(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, 
             "unreachable": reach, "pushed_at": r.at("pushed_at"), "error": r.at("error"), "error_at": r.at("error_at")}),
         );
     }
+    Ok(all)
+}
+
+fn status(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, (fleet, as_json): (&str, bool)) -> Result<i32> {
+    if cfg.fleet(fleet)?.mirror.is_empty() {
+        writeln!(out, "{fleet} has no mirrors ([[fleet.{fleet}.mirror]])")?;
+        return Ok(0);
+    }
+    let all = standings(ctx, cfg, r, fleet)?;
     if as_json {
         writeln!(out, "{}", serde_json::to_string_pretty(&all)?)?;
         return Ok(0);

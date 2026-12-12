@@ -79,6 +79,10 @@
               "label": "Gates"
             },
             {
+              "href": "#ops",
+              "label": "Ops"
+            },
+            {
               "href": "#scene",
               "label": "Scene"
             }

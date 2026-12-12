@@ -98,6 +98,19 @@ drover only through the CLI or the MCP door. The page's own Host check and a pai
   `GET /screens/gates/<fleet>/<run>` (`GET /api/v1/gates/<fleet>/<run>`): each step's `name`, exit code, `secs`, log
   tail and kept files (served at `/check/kept/<fleet>/<run>/<step>/<file>`, paired only). Its [rerun] is v1's `forge-rerun` (a check run)
   or `pipeline-rerun`, logged as a passive `rerun` event with `via`;
+- #2373: `GET /screens/ops?fleet=<f>`, /desk's Ops tab (its sidebar link after Gates): the search box, the fleet
+  chips, then one fleet's pipelines at the integration head (`GET /api/v1/ops/<fleet>/pipelines`, as `drover pipeline
+  ls --json`; an invalid file is a red row), its runs newest first (`ops/<fleet>/runs`, as `pipeline runs --json`), its
+  mirrors as a table (`ops/<fleet>/mirrors`, as `mirror status --json`), its jobs (`ops/<fleet>/jobs`, as `drover job
+  <fleet>`; a paired device's row has **Run now**: v1's `job-run`) and the open lines of its `follow-ups: <fleet>`
+  digest by category (`ops/<fleet>/followups`), each opening its issue with the issue and PR in its menu. A pipeline
+  row opens `GET /screens/ops/<fleet>/runs?pipeline=<p>`, a run `GET /screens/ops/<fleet>/run/<id>`
+  (`ops/<fleet>/runs/<id>`, as `pipeline show --json`): each step's state, exit code or the run it reused, its run
+  card (a tap opens the fleet's desk thread), its log tail and kept files. Pipelines, mirrors and follow-ups are read by serve's background tick (each asked in the last 10 min, every
+  30 s), never on a request: before the first read each says `not read yet`. The tab has no approve, rerun, start, push
+  or digest-edit control. The box's `search` action draws `GET /screens/desk/search?q=&kind=&fleet=&days=`
+  (`GET /api/v1/search`, #2361's `drover search --json`): each hit's kind, source, date and masked snippet, opening its
+  thread, lane, ask or issue;
 - #2499: `GET /screens/desk/commands?q=<text>`, /desk's command bar, opened over any view on ⌘K or Ctrl-K (a search
   button on a phone; the layout node's `config.key`): every view (its tap opens its hash), the named actions (drive every
   fleet, drive, pause or resume a fleet; a tap runs it) and, with `q`, the issues `GET /api/v1/issues?view=all&q=` finds by

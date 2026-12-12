@@ -682,7 +682,7 @@
               "value": ""
             },
             {
-              "doc": "a host's watcher with nothing to say writes a beat this often",
+              "doc": "the service's link, with no report due, marks itself heard this often while shed's events stream holds",
               "keyboard": "number",
               "label": "link_beat_secs",
               "name": "limits.link_beat_secs",
@@ -691,7 +691,7 @@
               "value": ""
             },
             {
-              "doc": "no frame from a host's link for this long: it is cut and dialled again",
+              "doc": "no word from a host's link for this long: it reads not live, and each command polls the host itself",
               "keyboard": "number",
               "label": "link_stale_secs",
               "name": "limits.link_stale_secs",
@@ -700,7 +700,7 @@
               "value": ""
             },
             {
-              "doc": "the longest wait between a link's dials (1 s, doubling)",
+              "doc": "the longest wait before the service follows shed's events again after its stream dropped (1 s, doubling)",
               "keyboard": "number",
               "label": "link_retry_max_secs",
               "name": "limits.link_retry_max_secs",
@@ -709,7 +709,7 @@
               "value": ""
             },
             {
-              "doc": "how often a watcher looks at each outbox, verdict.md and shed session for a change",
+              "doc": "the least time between two reports of this host the service takes on lanes' state changes in shed's events",
               "keyboard": "number",
               "label": "link_poll_millis",
               "name": "limits.link_poll_millis",
@@ -718,7 +718,7 @@
               "value": ""
             },
             {
-              "doc": "a watcher sends a whole report this often, changed or not",
+              "doc": "the service takes a whole report of this host this often, with no state change in shed's events",
               "keyboard": "number",
               "label": "link_sample_secs",
               "name": "limits.link_sample_secs",
@@ -984,6 +984,15 @@
               "label": "tick_beat_secs",
               "name": "limits.tick_beat_secs",
               "placeholder": "default 60",
+              "type": "text",
+              "value": ""
+            },
+            {
+              "doc": "a timer job launchd or systemd would not load is tried again after this, then twice it, 3 tries in all",
+              "keyboard": "number",
+              "label": "job_retry_millis",
+              "name": "limits.job_retry_millis",
+              "placeholder": "default 1000",
               "type": "text",
               "value": ""
             },

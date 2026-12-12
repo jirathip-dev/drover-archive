@@ -1,0 +1,178 @@
+{
+  "blocks": [
+    {
+      "blocks": [
+        {
+          "id": "age-list",
+          "rows": [
+            {
+              "id": "age-row",
+              "subtitle": {
+                "text": "as of: not yet known",
+                "tone": "warn"
+              },
+              "title": "Snapshot",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "snapshot",
+      "id": "age",
+      "type": "section"
+    },
+    {
+      "action": "search",
+      "fields": [
+        {
+          "label": "Search",
+          "name": "q",
+          "placeholder": "Threads, lane turns, asks, decisions, issues",
+          "type": "search",
+          "value": ""
+        }
+      ],
+      "id": "search",
+      "type": "form"
+    },
+    {
+      "action": "filter",
+      "id": "fleet",
+      "name": "fleet",
+      "options": [
+        {
+          "label": "acme-api",
+          "value": "acme-api"
+        },
+        {
+          "label": "acme-ios",
+          "value": "acme-ios"
+        },
+        {
+          "label": "acme-web",
+          "value": "acme-web"
+        },
+        {
+          "label": "docs",
+          "value": "docs"
+        }
+      ],
+      "selected": [
+        "acme-api"
+      ],
+      "type": "chips"
+    },
+    {
+      "blocks": [
+        {
+          "id": "pipelines-none",
+          "markdown": "No pipeline on our hosts.",
+          "type": "text"
+        }
+      ],
+      "header": "pipelines · integration head not read yet",
+      "id": "pipelines",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "runs-none",
+          "markdown": "No run yet.",
+          "type": "text"
+        }
+      ],
+      "header": "runs · newest first",
+      "id": "runs",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "jobs-list",
+          "rows": [
+            {
+              "id": "job-advisory",
+              "subtitle": "every 1d · last never · next 2026-10-31",
+              "title": "advisory",
+              "type": "row"
+            },
+            {
+              "id": "job-cleanup",
+              "subtitle": "every 1h · last never · next 2026-10-31",
+              "title": "cleanup",
+              "type": "row"
+            },
+            {
+              "id": "job-deps",
+              "subtitle": "every 30d · last never · next 2026-10-31",
+              "title": "deps",
+              "type": "row"
+            },
+            {
+              "id": "job-flaky",
+              "subtitle": "every 1h · last never · next 2026-10-31",
+              "title": "flaky",
+              "type": "row"
+            },
+            {
+              "id": "job-gatekeeper",
+              "subtitle": "every 1d · last never · next 2026-10-31",
+              "title": "gatekeeper",
+              "type": "row"
+            },
+            {
+              "id": "job-hotspots",
+              "subtitle": "every 1d · last never · next 2026-10-31",
+              "title": "hotspots",
+              "type": "row"
+            },
+            {
+              "id": "job-integration",
+              "subtitle": "off",
+              "title": "integration",
+              "type": "row"
+            },
+            {
+              "id": "job-lesson",
+              "subtitle": "every 7d · last never · next 2026-10-31",
+              "title": "lesson",
+              "type": "row"
+            },
+            {
+              "id": "job-nightly",
+              "subtitle": "every 1d · last never · next 2026-10-31",
+              "title": "nightly",
+              "type": "row"
+            },
+            {
+              "id": "job-prune",
+              "subtitle": "off",
+              "title": "prune",
+              "type": "row"
+            },
+            {
+              "id": "job-triage",
+              "subtitle": "every 1d · last never · next 2026-10-31",
+              "title": "triage",
+              "type": "row"
+            }
+          ],
+          "type": "list"
+        }
+      ],
+      "header": "jobs",
+      "id": "jobs",
+      "type": "section"
+    },
+    {
+      "id": "fu-foot",
+      "markdown": "The digest did not read: not read yet: the board reads it in the background",
+      "type": "text"
+    }
+  ],
+  "id": "desk-ops-acme-api",
+  "title": "Ops",
+  "type": "screen"
+}

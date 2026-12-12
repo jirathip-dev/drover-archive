@@ -55,6 +55,16 @@ pub struct Fresh<'a> {
     pub changes: AtomicU64,
     reads: Mutex<BTreeMap<Key, Read>>,
     host: Mutex<u64>,
+    /// Values the background computes for a request to show (the Ops tab's pipelines, mirrors and follow-ups, by `<part>/<fleet>`).
+    pub kept: Mutex<BTreeMap<String, Kept>>,
+}
+
+/// A value the background computed: when a request last asked for it and when it was read.
+#[derive(Default)]
+pub struct Kept {
+    pub asked: u64,
+    pub at: u64,
+    pub read: Option<serde_json::Value>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -69,6 +79,7 @@ impl<'a> Fresh<'a> {
             changes: AtomicU64::new(0),
             reads: Mutex::default(),
             host: Mutex::default(),
+            kept: Mutex::default(),
         }
     }
 

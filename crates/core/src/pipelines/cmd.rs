@@ -184,11 +184,11 @@ fn ls_line(p: &Value) -> String {
     )
 }
 
-fn ls(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str, json: bool) -> Result<i32> {
+/// `drover pipeline ls --json`'s value: each pipeline at the integration head, the check hosts and invalid files; `None` when the fleet runs no pipeline on our hosts.
+pub fn listed(ctx: &Ctx, cfg: &Config, r: &dyn Runner, fleet: &str) -> Result<Option<Value>> {
     let f = cfg.fleet(fleet)?;
     let Some(home) = super::home(f) else {
-        writeln!(out, "{fleet}: runs no pipeline on our hosts yet (forge = \"github\")")?;
-        return Ok(0);
+        return Ok(None);
     };
     let loaded = spec::load(r, f, &home);
     let mut rows = vec![];
@@ -215,42 +215,54 @@ fn ls(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str,
         .iter()
         .map(|i| json!({"file": i.file, "line": i.line, "error": i.error}))
         .collect();
+    Ok(Some(
+        json!({"fleet": fleet, "at": loaded.at, "pipelines": rows, "check_hosts": hosts, "invalid": bad}),
+    ))
+}
+
+fn ls(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str, json: bool) -> Result<i32> {
+    let Some(v) = listed(ctx, cfg, r, fleet)? else {
+        writeln!(out, "{fleet}: runs no pipeline on our hosts yet (forge = \"github\")")?;
+        return Ok(0);
+    };
     if json {
-        let v = json!({"fleet": fleet, "at": loaded.at, "pipelines": rows, "check_hosts": hosts, "invalid": bad});
         writeln!(out, "{}", serde_json::to_string_pretty(&v)?)?;
         return Ok(0);
     }
-    for p in &rows {
+    for p in v.at("pipelines").as_array().into_iter().flatten() {
         writeln!(out, "{}", ls_line(p))?;
     }
-    for h in &hosts {
-        writeln!(out, "{h}")?;
+    for h in v.at("check_hosts").as_array().into_iter().flatten() {
+        writeln!(out, "{}", h.as_str().unwrap_or_default())?;
     }
-    for i in &loaded.invalid {
-        writeln!(out, "invalid {}:{}: {}", i.file, i.line, i.error)?;
+    for i in v.at("invalid").as_array().into_iter().flatten() {
+        let s = |k: &str| i.at(k).as_str().unwrap_or_default().to_string();
+        writeln!(out, "invalid {}:{}: {}", s("file"), i.at("line"), s("error"))?;
     }
     Ok(0)
+}
+
+/// `drover pipeline show --json`'s value: run `id` of `fleet` and its steps, each with its log tail and kept files.
+pub fn shown(ctx: &Ctx, fleet: &str, id: u64) -> Result<Value> {
+    let run = mine(ctx, fleet, id)?;
+    let st: Vec<Value> = runs::steps(ctx, id)?
+        .iter()
+        .map(|s| {
+            let kept: Vec<String> = runs::kept(s).iter().map(|p| p.display().to_string()).collect();
+            json!({"step": s.name, "state": s.state, "exit_code": s.exit_code, "log": s.log_path,
+                "tier": s.spec.tier, "reused_from": s.reused_from,
+                "tail": runs::tail(s, SHOW_LINES), "kept": kept, "card": s.card, "secrets": s.spec.secrets,
+                "run": s.spec.run})
+        })
+        .collect();
+    Ok(json!({"run": run, "steps": st}))
 }
 
 fn show(ctx: &Ctx, out: &mut dyn Write, fleet: &str, id: u64, json: bool) -> Result<i32> {
     let run = mine(ctx, fleet, id)?;
     let steps = runs::steps(ctx, id)?;
     if json {
-        let st: Vec<Value> = steps
-            .iter()
-            .map(|s| {
-                let kept: Vec<String> = runs::kept(s).iter().map(|p| p.display().to_string()).collect();
-                json!({"step": s.name, "state": s.state, "exit_code": s.exit_code, "log": s.log_path,
-                    "tier": s.spec.tier, "reused_from": s.reused_from,
-                    "tail": runs::tail(s, SHOW_LINES), "kept": kept, "card": s.card, "secrets": s.spec.secrets,
-                    "run": s.spec.run})
-            })
-            .collect();
-        writeln!(
-            out,
-            "{}",
-            serde_json::to_string_pretty(&json!({"run": run, "steps": st}))?
-        )?;
+        writeln!(out, "{}", serde_json::to_string_pretty(&shown(ctx, fleet, id)?)?)?;
         return Ok(0);
     }
     writeln!(out, "{}{}", line(&run), super::tiers(ctx, &run)?)?;
