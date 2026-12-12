@@ -25,8 +25,8 @@ reaches them.
 
 ## How drover talks to shed
 
-drover depends on `shed-client`, shed's one client (its wire types are `shed_client::proto`), a git dependency
-pinned in the workspace `Cargo.toml`. Only `crate::shed` names it (an arch ban). A call is the client's handshake on
+drover depends on `shed-client`, shed's one client (its wire types are `shed_client::proto`), the published
+crate from crates.io, its version in the workspace `Cargo.toml`. Only `crate::shed` names it (an arch ban). A call is the client's handshake on
 shed's Unix socket (a server under drover's minimum protocol is `SHED_VERSION`), then the typed call. There is no
 daemon and no async.
 
