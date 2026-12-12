@@ -255,6 +255,9 @@ fn expect(ctx: &Ctx, cfg: &Config, label: &str, args: &[&str], path: &str) -> Re
 /// Each own job against this build: `loaded`, `missing` (no file, or not loaded) or `outdated (args or interval differ)`; the PATH is the installed one, never compared.
 pub fn drift(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Vec<(&'static str, &'static str)> {
     let state = |(label, args): (&'static str, &[&str])| {
+        if !has_job(ctx, label) {
+            return (label, "missing");
+        }
         let path = installed_path(ctx, label).unwrap_or_default();
         let st = expect(ctx, cfg, label, args, &path).and_then(|j| Ok(on(ctx, r, j, Service::status)?));
         let state = match st {

@@ -60,7 +60,7 @@ fn serves(addr: &str) -> Vec<u32> {
         .args(["-A", "-ww", "-o", "pid=,args="])
         .output()
         .unwrap();
-    let tail = format!(" serve --addr {addr}");
+    let tail = format!("serve --addr {addr}");
     String::from_utf8_lossy(&o.stdout)
         .lines()
         .filter(|l| l.trim_end().ends_with(&tail) && !l.contains(" sh -c "))
