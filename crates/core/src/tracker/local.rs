@@ -170,6 +170,7 @@ impl LocalTracker {
             for m in comments {
                 add_comment(&tx, (&self.fleet, i.number), m)?;
             }
+            crate::search::issue(&tx, (&self.fleet, i.number))?;
             tx.commit()?;
             Ok(true)
         })
@@ -203,6 +204,7 @@ impl LocalTracker {
                     i.closed
                 ],
             )?;
+            crate::search::issue(&tx, (&self.fleet, n))?;
             tx.commit()?;
             Ok(())
         })
@@ -271,7 +273,7 @@ fn insert(c: &Connection, fleet: &str, i: &Issue) -> Result<()> {
             i.closed
         ],
     )?;
-    Ok(())
+    crate::search::issue(c, (fleet, i.number))
 }
 
 fn add_comment(c: &Connection, (fleet, n): (&str, u64), m: &Comment) -> Result<()> {

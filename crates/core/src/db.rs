@@ -318,7 +318,21 @@ fn upgrade(c: &mut Connection, state: &Path) -> Result<()> {
         ],
         RESULTS,
     )?;
-    add_columns(c, 10, &[("pipeline_runs", "cold", "INTEGER NOT NULL DEFAULT 0")], "")
+    add_columns(c, 10, &[("pipeline_runs", "cold", "INTEGER NOT NULL DEFAULT 0")], "")?;
+    if version(c)? < 11 {
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if version(&tx)? < 11 {
+            tx.execute_batch(crate::search::SCHEMA)?;
+            crate::search::backfill(&tx)?;
+            tx.pragma_update(None, "user_version", 11)?;
+            tx.commit()?;
+        }
+    }
+    if version(c)? < 12 {
+        crate::search::backfill_lanes(c, state)?;
+        c.pragma_update(None, "user_version", 12)?;
+    }
+    Ok(())
 }
 
 fn lanes_to_5(c: &mut Connection, state: &Path) -> Result<()> {
@@ -418,7 +432,9 @@ fn insert(c: &Connection, ev: &Event, seq: Option<u64>, archived: bool) -> Resul
 }
 
 fn log(c: &Connection, ev: &Event) -> Result<()> {
-    project(c, &insert(c, ev, None, false)?)
+    let ev = insert(c, ev, None, false)?;
+    crate::search::event(c, &ev)?;
+    project(c, &ev)
 }
 
 fn project(c: &Connection, ev: &Event) -> Result<()> {
@@ -970,6 +986,10 @@ pub fn rename_fleet(
                 params![old, new],
             )?;
         }
+        tx.execute(
+            "UPDATE OR REPLACE search_docs SET fleet = ?2 WHERE fleet = ?1",
+            params![old, new],
+        )?;
         pulses_in(&tx)?;
         tx.execute("DELETE FROM snapshot WHERE key IN ('states', 'board', 'fold')", [])?;
         tx.execute(

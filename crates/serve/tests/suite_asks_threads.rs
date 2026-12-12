@@ -59,6 +59,8 @@ mod owner_extend;
 mod parked;
 #[path = "run_card.rs"]
 mod run_card;
+#[path = "search.rs"]
+mod search;
 #[path = "set_notify.rs"]
 mod set_notify;
 #[path = "thread_handoff.rs"]

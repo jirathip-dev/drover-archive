@@ -57,6 +57,9 @@ brief names where you sit and the fleet your asks go on; this skill names the ow
 
 ## Owner Gate
 
+#2361: before you ask the owner anything, run `drover search <words>` (lane logs, threads, asks, decisions and
+issues): a past answer is a `--basis`, not a new question.
+
 #2684: a lane's ask that names an owner word reaches your thread before the owner. Unless the spec or a past
 decision settles it (`--basis`), ask yourself:
 

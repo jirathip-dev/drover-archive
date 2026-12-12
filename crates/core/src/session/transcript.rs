@@ -64,7 +64,7 @@ pub fn archive(r: &dyn Runner, ctx: &Ctx, name: &str) -> Result<()> {
     std::fs::create_dir_all(path.parent().context("no transcripts dir")?)?;
     let body: String = ev.iter().map(|e| json!(e).to_string() + "\n").collect();
     crate::devices::write0600(&path, body.as_bytes())?;
-    Ok(())
+    crate::search::lane(ctx, name, &ev)
 }
 
 /// The copy `archive` kept of lane `agent`'s log.

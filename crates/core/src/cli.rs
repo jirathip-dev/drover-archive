@@ -296,6 +296,8 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    #[command(about = "#2361: ranked full-text search of lane logs, threads, asks, decisions and issues; read-only")]
+    Search(crate::search::Args),
     #[command(
         about = "The issue PR's head sha, base, mergeable and check rollup: one `gh pr view` per 60 s (a local forge: its row); `pr open|edit`: a lane's PR",
         args_conflicts_with_subcommands = true,
@@ -1599,9 +1601,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     gate_yes: Some(n),
                     recommend,
                     ..
-                } => {
-                    crate::owner_gate::escalate(ctx, &cfg, out, (&f, &id), (n, recommend))?;
-                }
+                } => crate::owner_gate::escalate(ctx, &cfg, out, (&f, &id), (n, recommend))?,
                 Cmd::Ask {
                     fleet: Some(fleet),
                     issue: Some(issue),
@@ -1730,9 +1730,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     why,
                     now,
                     id,
-                } => {
-                    crate::drive::kicked(ctx, &cfg, r, out, (&fleet, issue, &why, now, id.as_deref()))?;
-                }
+                } => crate::drive::kicked(ctx, &cfg, r, out, (&fleet, issue, &why, now, id.as_deref()))?,
                 Cmd::Waiting(crate::waiting::Args { fleet, json, flow }) => {
                     let _live = crate::view::live();
                     let (events, agents) = (working(&ctx.state)?, crate::link::sessions(ctx, &cfg, r).running());
@@ -1929,6 +1927,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     }
                 }
                 Cmd::Why { at, json } => crate::why::show(ctx, &cfg, r, out, &at, json)?,
+                Cmd::Search(a) => return crate::search::cli(ctx, out, &a),
                 Cmd::Lesson(LessonCmd::Digest { fleet, days, min_fails }) => {
                     let (text, fails) = crate::lesson::digest(ctx, &cfg, r, &fleet, days)?;
                     write!(out, "{text}")?;
