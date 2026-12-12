@@ -30,6 +30,8 @@ pub struct Item {
     pub repro: bool,
     /// `perf` or `refactor` (`--perf`, `--refactor`): the playbook its briefs and rev's PASS follow.
     pub playbook: Option<String>,
+    /// A small fix that merges on its fast tier, the full tier after the merge (`--fast`, `queue set <n> fast on|off`).
+    pub fast: bool,
 }
 
 /// A queue change, as logged: `op` is add | mv | rm | block | unblock | set (`needs`).
@@ -81,6 +83,7 @@ pub fn apply(q: &mut Vec<Item>, d: &Value) -> Result<()> {
                     verify: onoff(&d["verify"]),
                     repro: d["repro"] == true,
                     playbook: d["playbook"].as_str().map(String::from),
+                    fast: d["fast"] == true,
                 })
                 .collect();
             for m in &mut moved {
@@ -91,6 +94,7 @@ pub fn apply(q: &mut Vec<Item>, d: &Value) -> Result<()> {
                     m.design |= old.design;
                     m.architect |= old.architect;
                     m.repro |= old.repro;
+                    m.fast |= old.fast;
                     m.playbook = m.playbook.take().or_else(|| old.playbook.clone());
                     m.verify = m.verify.or(old.verify);
                     m.serial.extend(old.serial.iter().cloned());
@@ -161,6 +165,8 @@ pub fn apply(q: &mut Vec<Item>, d: &Value) -> Result<()> {
                 it.verify = onoff(d.at("verify"));
             } else if d.get("repro").is_some() {
                 it.repro = strs(d.at("repro")) == ["on"];
+            } else if d.get("fast").is_some() {
+                it.fast = strs(d.at("fast")) == ["on"];
             } else if d.get("playbook").is_some() {
                 it.playbook = strs(d.at("playbook")).into_iter().find(|p| p != "off");
             } else {
@@ -774,12 +780,16 @@ pub fn notes(
     let parked = park_why(events, st, fleet, n).map(|w| format!("parked: {w}"));
     let held = crate::respawn::held(events, fleet, n).map(|h| crate::respawn::line(l, now, h));
     let overlap = crate::overlap::held(events, st, fleet, n).map(crate::overlap::line);
-    parked.into_iter().chain(held).chain(overlap).collect()
+    let fast = replay(events, fleet)
+        .iter()
+        .any(|i| i.issue == n && i.fast)
+        .then(|| "fast".to_string());
+    parked.into_iter().chain(held).chain(overlap).chain(fast).collect()
 }
 
 pub fn ls_json(events: &crate::events::Log, bundles: &[Event], fleet: &str) -> Value {
     let st = &events.states;
-    let row = |(k, i): (usize, &Item)| json!({"pos": k + 1, "issue": i.issue, "state": state(st, fleet, i.issue), "blocked_by": i.blockers, "blocked_ext": i.ext, "serial": !i.serial.is_empty(), "needs": i.needs, "design": i.design, "architect": i.architect, "verify": i.verify, "repro": i.repro, "playbook": i.playbook, "why": park_why(events, st, fleet, i.issue), "tags": crate::bundle::tags(events, bundles, st, (fleet, i.issue))});
+    let row = |(k, i): (usize, &Item)| json!({"pos": k + 1, "issue": i.issue, "state": state(st, fleet, i.issue), "blocked_by": i.blockers, "blocked_ext": i.ext, "serial": !i.serial.is_empty(), "needs": i.needs, "design": i.design, "architect": i.architect, "verify": i.verify, "repro": i.repro, "fast": i.fast, "playbook": i.playbook, "why": park_why(events, st, fleet, i.issue), "tags": crate::bundle::tags(events, bundles, st, (fleet, i.issue))});
     Value::Array(view(events, st, fleet).iter().enumerate().map(row).collect())
 }
 
@@ -806,6 +816,9 @@ pub fn ls_text(rows: &Value, out: &mut dyn std::io::Write) -> anyhow::Result<()>
         }
         if r["repro"] == true {
             on += "  repro";
+        }
+        if r["fast"] == true {
+            on += "  fast";
         }
         if let Some(p) = r["playbook"].as_str() {
             on += &format!("  {p}");

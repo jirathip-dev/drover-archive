@@ -1,0 +1,1 @@
+# fast_max_unverified = 2   # #2486: fast merges whose full tier has not passed yet before fast PRs wait like normal ones (docs/config/fast.md)

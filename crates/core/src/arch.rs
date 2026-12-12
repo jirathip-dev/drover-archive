@@ -307,6 +307,15 @@ fn expired<'a>(f: &'a str, src: &'a str, today: &'a str) -> impl Iterator<Item =
     })
 }
 
+/// The frozen and the generated globs of `text`, an arch.toml (none when it is empty).
+pub fn frozen_and_generated(text: &str) -> Result<(Vec<String>, Vec<String>)> {
+    if text.trim().is_empty() {
+        return Ok((vec![], vec![]));
+    }
+    let a: Arch = toml::from_str(text).context("parsing .drover/arch.toml")?;
+    Ok((a.frozen, a.generated))
+}
+
 /// The globs `text`, an arch.toml, lists as frozen, generated or shared: decided, so never a hotspot.
 pub fn decided(text: &str) -> Result<Vec<String>> {
     let a: Arch = toml::from_str(text).context("parsing .drover/arch.toml")?;

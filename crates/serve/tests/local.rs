@@ -7,6 +7,8 @@ mod checks_flaky;
 use crate::common;
 #[path = "local/fast.rs"]
 mod fast;
+#[path = "local/fast_merge.rs"]
+mod fast_merge;
 #[path = "local/forge.rs"]
 mod forge;
 #[path = "local/forge_run.rs"]

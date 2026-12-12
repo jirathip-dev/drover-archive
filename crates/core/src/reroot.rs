@@ -175,6 +175,10 @@ pub const KEPT: &[(&str, &str)] = &[
         "a land's red integration tip, read only while that land runs",
     ),
     (
+        "revert_sha",
+        "a fast merge's revert commit, recorded for the owner and never read back",
+    ),
+    (
         "design_sha",
         "a commit on the never-merged design branch, which compact never rewrites",
     ),

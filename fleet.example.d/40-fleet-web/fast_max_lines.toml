@@ -1,0 +1,1 @@
+# fast_max_lines = 50   # #2486: a `--fast` PR's most changed lines (lockfiles and generated files aside) before it takes the normal path (docs/config/fast.md)

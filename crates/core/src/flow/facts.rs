@@ -185,8 +185,11 @@ impl<'a> Seen<'a> {
     pub fn cond(&self, s: &IssueState, ep: &super::Episode) -> (Cond, Vec<String>) {
         let (ev, now, sp) = (&self.events[..], self.ctx.now, ep.spawn.as_ref());
         let m = sp.and_then(|e| e.str("machine"));
-        let json = crate::gh::cached_pr(self.ctx, &s.fleet, s.issue);
+        let mut json = crate::gh::cached_pr(self.ctx, &s.fleet, s.issue);
         let f = self.cfg.fleet.get(&s.fleet);
+        if let Some(f) = f.filter(|f| f.fast_first().is_none()) {
+            crate::fast::mark(self.ctx, None, f, (&s.fleet, s.issue), ev, &mut json);
+        }
         let req = f.map_or(&[][..], |f| f.checks(&json));
         let strict = f.is_some_and(|f| crate::gh::update_ready(self.ctx, None, f, &s.fleet));
         let (lane, l) = lane(&self.view, sp, now);

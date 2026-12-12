@@ -15,9 +15,11 @@ pub fn paused<'a>(events: &'a [Event], fleet: &str) -> Option<&'a Event> {
         .filter(|e| e.kind == "land-paused")
 }
 
-/// Mark `pr` `landing: fast-first` when its fleet lands fast-first, landings are not paused and its diff at the head (read with `r`, else the cached one) touches no `full_first_paths`.
+/// Mark `pr` `landing: fast-first` when its fleet lands fast-first, landings are not paused and its diff at the head (read with `r`, else the cached one) touches no `full_first_paths`; on any other fleet `fast::mark` reads its `--fast` mark.
 pub fn mark(ctx: &Ctx, r: Option<&dyn Runner>, f: &Fleet, (fleet, n): (&str, u64), ev: &[Event], pr: &mut Value) {
-    let Some(l) = f.fast_first() else { return };
+    let Some(l) = f.fast_first() else {
+        return crate::fast::mark(ctx, r, f, (fleet, n), ev, pr);
+    };
     let head = pr["headRefOid"].as_str().unwrap_or_default().to_string();
     if head.is_empty() || pr["state"] != "OPEN" || paused(ev, fleet).is_some() {
         return;
@@ -34,8 +36,11 @@ pub fn mark(ctx: &Ctx, r: Option<&dyn Runner>, f: &Fleet, (fleet, n): (&str, u64
     }
 }
 
-/// The board's word on #`n`'s landing: `landed (fast) · full suite running` until integration is green after it, `reverted: <job> red` once reverted.
+/// The board's word on #`n`'s landing: a `--fast` merge's (`fast::note`), else `landed (fast) · full suite running` until integration is green after it, `reverted: <job> red` once reverted.
 pub fn note(events: &[Event], fleet: &str, n: u64) -> Option<String> {
+    if let Some(fast) = crate::fast::note(events, fleet, n) {
+        return Some(fast);
+    }
     let at = |e: &&Event| matches!(e.kind.as_str(), "landed" | "reverted");
     let e = crate::events::of_issue(events, fleet, n).into_iter().rfind(at)?;
     if e.kind == "reverted" {
@@ -82,10 +87,12 @@ fn red(checks: &Value) -> (String, String, bool) {
     (gh::check_name(first).into(), run.unwrap_or_default().into(), infra)
 }
 
-/// One watch over a fast-first fleet's integration branch (each drive step): an open revert lands once its fast checks are green; then the tip's full suite: green logs `land-green` (and resumes), red pauses and goes after its culprit once.
+/// Any other fleet's `--fast` merges: `fast::watch`. One watch over a fast-first fleet's integration branch (each drive step): an open revert lands once its fast checks are green; then the tip's full suite: green logs `land-green` (and resumes), red pauses and goes after its culprit once.
 pub fn watch(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<()> {
     let f = cfg.fleet(fleet)?;
-    let Some(l) = f.fast_first() else { return Ok(()) };
+    let Some(l) = f.fast_first() else {
+        return crate::fast::watch(ctx, cfg, r, out, fleet);
+    };
     let ev = working(&ctx.state)?;
     let mine = |k: &'static str| move |e: &&Event| e.fleet == fleet && e.kind == k;
     let log = |n: Option<u64>, k: &str, d: Value| emit(&ctx.state, cfg, Event::new(ctx.now, fleet, n, k, d));

@@ -894,6 +894,11 @@ enum QueueCmd {
         #[arg(long)]
         repro: bool,
         #[arg(
+            help = "A small fix: it merges on PASS and its fast tier, the full tier runs after and a red one reverts it"
+        )]
+        #[arg(long)]
+        fast: bool,
+        #[arg(
             help = "A speed-up: impl's first commit records a baseline, rev's PASS gives before/after (`NO_BASELINE`)"
         )]
         #[arg(long, conflicts_with = "refactor")]
@@ -925,11 +930,11 @@ enum QueueCmd {
     #[command(about = "Drop an issue from the queue")]
     Rm { issue: u64 },
     #[command(
-        about = "Replace a queued issue's `needs` host tags, serial groups, design, architect, verify or repro mark, playbook or adopted PR (`queue set 12 needs docker,gpu`; `design on|off`; `playbook refactor|perf|off`; `from-pr <pr|off>`)"
+        about = "Replace a queued issue's `needs` host tags, serial groups, design, architect, verify, repro or fast mark, playbook or adopted PR (`queue set 12 needs docker,gpu`; `design on|off`; `playbook refactor|perf|off`; `from-pr <pr|off>`)"
     )]
     Set {
         issue: u64,
-        #[arg(value_parser = ["needs", "serial", "design", "architect", "verify", "repro", "playbook", "from-pr"])]
+        #[arg(value_parser = ["needs", "serial", "design", "architect", "verify", "repro", "fast", "playbook", "from-pr"])]
         key: String,
         #[arg(value_delimiter = ',')]
         tags: Vec<String>,
@@ -1936,6 +1941,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                             architect,
                             verify,
                             repro,
+                            fast,
                             perf,
                             refactor,
                             epic,
@@ -1960,23 +1966,14 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                             if let Some(g) = g {
                                 d.put("serial", if g.is_empty() { json!(true) } else { json!(g) });
                             }
-                            if !needs.is_empty() {
-                                d.put("needs", json!(needs));
-                            }
-                            if design {
-                                d.put("design", json!(true));
-                            }
-                            if architect {
-                                d.put("architect", json!(true));
-                            }
-                            if let Some(v) = verify {
-                                d.put("verify", json!(v));
-                            }
-                            if repro {
-                                d.put("repro", json!(true));
-                            }
-                            if perf || refactor {
-                                d.put("playbook", json!(if perf { "perf" } else { "refactor" }));
+                            let needs = (!needs.is_empty()).then(|| ("needs", json!(needs)));
+                            let playbook = (perf || refactor).then(|| json!(if perf { "perf" } else { "refactor" }));
+                            let marks = [("design", design), ("architect", architect), ("repro", repro)];
+                            let marks = marks.into_iter().chain([("fast", fast)]).filter(|m| m.1);
+                            let set = marks.map(|m| (m.0, json!(true))).chain(needs);
+                            let set = set.chain(verify.map(|v| ("verify", json!(v))));
+                            for (k, v) in set.chain(playbook.map(|p| ("playbook", p))) {
+                                d.put(k, v);
                             }
                             d
                         }
@@ -1990,7 +1987,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                             );
                             let on = ["on", "off"].iter().any(|o| tags == [*o]);
                             anyhow::ensure!(
-                                !["design", "architect", "verify", "repro"].contains(&&*key) || on,
+                                !["design", "architect", "verify", "repro", "fast"].contains(&&*key) || on,
                                 "{key} is `on` or `off`"
                             );
                             anyhow::ensure!(

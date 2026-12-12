@@ -1027,7 +1027,7 @@ pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
             (k, Some(w)) if k.starts_with("spawn") => drop(s.worktrees.insert(w.into())),
             _ => {}
         }
-        let back = matches!(e.kind.as_str(), "reverted" | "land-fix");
+        let back = matches!(e.kind.as_str(), "reverted" | "land-fix" | "fast-reverted");
         let open = matches!(e.kind.as_str(), "spawn" | "reopened");
         if e.is_passive() || s.state == "merged" && !back || s.state == "closed" && !open {
             continue;
@@ -1111,7 +1111,9 @@ pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
             "closed" | "blocked" | "needs-human" | "parked" => s.state.clone_from(&e.kind),
             "closed-other" | "closed-dup" => s.state = "closed".into(),
             "design-review" => s.state = "design-review".into(),
-            "design-approved" | "design-revise" | "reopened" => (s.state, s.lane) = ("queued".into(), None),
+            "design-approved" | "design-revise" | "reopened" | "fast-reverted" => {
+                (s.state, s.lane) = ("queued".into(), None);
+            }
             "design-rejected" => (s.state, s.lane) = ("needs-human".into(), None),
             "repaired" | "unparked" => {
                 s.state = e.str("state").map_or(s.state.clone(), String::from);

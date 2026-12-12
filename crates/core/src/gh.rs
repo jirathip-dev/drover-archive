@@ -501,6 +501,15 @@ pub fn required(rollup: &Value, required: &[String]) -> Value {
     if required.is_empty() {
         return names.into_iter().filter_map(latest).map(read).collect();
     }
+    if required == crate::fast::tier() {
+        let fast = |c: &Value| c["tier"] == "fast" || check_state(c) == "failed";
+        let got: Vec<Value> = names.into_iter().filter_map(latest).map(read).filter(fast).collect();
+        return if got.is_empty() {
+            json!([{"name": crate::fast::TIER, "status": "MISSING"}])
+        } else {
+            Value::Array(got)
+        };
+    }
     required
         .iter()
         .map(|n| latest(n).map_or_else(|| json!({"name": n, "status": "MISSING"}), read))

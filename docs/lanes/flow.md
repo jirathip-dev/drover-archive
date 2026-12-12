@@ -2,6 +2,7 @@
 
 ```sh
 drover queue app add 12 13          # ordered queue (mv / rm / block --on N [--on M] / unblock / ls)
+drover queue app add 14 --fast      # a small fix: merges on PASS and its fast tier, the full tier after (docs/config/fast.md)
 drover spawn app 12 impl            # worktree + pane + brief + verified kick
 drover spawn app 12 rev             # after the implementer pushed
 drover verdict check --file <rev worktree>/verdict.md app 12   # lint the draft: the refusal `verdict` would give (fleet, issue, verdict from line 1, no sha), exit 1; logs nothing

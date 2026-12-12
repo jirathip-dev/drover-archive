@@ -1124,7 +1124,7 @@ fn recover(
             r,
             out,
             (fleet, issue),
-            &json!({}),
+            &json!({"landing": a.data.get("landing")}),
             (num, head, None, fast, None),
         )?;
         return Ok(true);
@@ -1292,7 +1292,7 @@ pub(crate) fn eligible(
         }
     };
     crate::land::mark(ctx, Some(r), f, (fleet, issue), events, &mut pr);
-    let fast = pr.at("landing") == "fast-first";
+    let fast = pr.at("landing") == "fast-first" || pr.at("landing") == crate::fast::LANDING;
     let h = pr.at("headRefOid").as_str().unwrap_or_default();
     let st = st.map(|mut s| {
         if !h.is_empty() && !s.reviewed(h) {
@@ -1354,7 +1354,7 @@ pub(crate) fn land_one(
         &["--match-head-commit", head, "--subject", &subject, "--body", &body],
     ]
     .concat();
-    let inputs = json!({"pr": num, "head": head, "fast": m.fast});
+    let inputs = json!({"pr": num, "head": head, "fast": m.fast, "landing": m.pr.at("landing")});
     let probe = |_: &Event| Ok(landed(ctx, r, f, num)?.then(|| json!({"pr": num, "head": head})));
     crate::hygiene::fields(
         ctx,
@@ -1427,6 +1427,9 @@ fn merged(
     }
     if let Some(b) = batch {
         d.put("batch", json!(b));
+    }
+    if pr["landing"] == crate::fast::LANDING {
+        d.put("fast", json!(true));
     }
     emit(&ctx.state, cfg, Event::new(ctx.now, fleet, Some(issue), "merged", d))?;
     crate::flaky::unquarantine_issue(ctx, out, fleet, issue)?;

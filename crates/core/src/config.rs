@@ -483,6 +483,10 @@ pub struct Fleet {
     pub land: Option<Land>,
     /// The most PRs one merge stacks and gates together (`docs/config/batch.md`); unset or 1 = one at a time.
     pub batch_max: Option<usize>,
+    /// A `--fast` PR's most changed lines, added plus removed, lockfiles and generated files aside (`docs/config/fast.md`); unset = 50.
+    pub fast_max_lines: Option<usize>,
+    /// The most fast merges whose full tier has not passed yet before fast PRs wait like normal ones; unset = 2.
+    pub fast_max_unverified: Option<usize>,
     /// How `merge` lands a PR: `squash` (default) or `merge`.
     #[serde(default)]
     pub merge: MergeMode,
@@ -1694,8 +1698,11 @@ impl Fleet {
     pub fn fast_first(&self) -> Option<&Land> {
         self.land.as_ref().filter(|l| l.mode == "fast-first")
     }
-    /// The checks `pr` lands on: the `fast` ones once `land::mark` marked it fast-first, else `required_checks`.
+    /// The checks `pr` lands on: its fast tier once `fast::mark` marked it, the `fast` ones once `land::mark` marked it fast-first, else `required_checks`.
     pub fn checks(&self, pr: &serde_json::Value) -> &[String] {
+        if pr["landing"] == crate::fast::LANDING {
+            return crate::fast::tier();
+        }
         match self.fast_first() {
             Some(l) if pr["landing"] == "fast-first" => &l.fast,
             _ => &self.required_checks,

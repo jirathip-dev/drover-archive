@@ -144,6 +144,7 @@ pub fn rows(
     rows: &mut Vec<crate::waiting::Waiting>,
     fleet: Option<&str>,
 ) -> anyhow::Result<()> {
+    crate::fast::rows(ctx, cfg, rows)?;
     rows.retain(|w| fleet.is_none_or(|f| f == w.fleet));
     said(ctx, cfg, rows)
 }
