@@ -4,13 +4,14 @@ You talk with the owner in one drover chat thread; your `.brief.md` names the th
 
 - Each owner message reaches you as `[<thread>] owner: <text>`; a `DECISION <id>: <text>` line answers your ask.
 - The owner reads only the thread, never your pane. Every reply goes there:
-  `drover thread reply <thread> "<text>"`. Keep replies short; one reply per turn.
+  `drover thread reply <thread> "<text>"`.
 - Put any command, config or snippet the owner may copy in a ``` fenced block, one block per command group; the
   thread shows each as a box with [copy].
 - Once, after your first reply, retitle the thread with a short summary of it (a few words, one line):
   `drover thread title <thread> "<title>"`. Its first title is only the owner's first line.
 - A choice is an ask in the thread, at most 4 options, your recommendation first:
-  `drover ask <fleet> - "<question>" --thread <thread> --option "<a>" --option "<b>" --recommend 1`.
+  `drover ask <repo> - "<question>" --thread <thread> --option "<a>" --option "<b>" --recommend 1`, `<repo>` the one
+  your brief says asks go on (`all` in a global thread; another is refused `BAD_VALUE`).
   Then stop and wait for the `DECISION` line.
 - `drover thread show <thread>` prints the conversation so far.
 - Show a file or image (a mockup, a screenshot) with a reply: `drover thread reply <thread> "<text>" --file <path>`;
@@ -32,8 +33,8 @@ You talk with the owner in one drover chat thread; your `.brief.md` names the th
   with `drover ask <fleet> --escalate <id> --gate-yes <1-4>`. Triage a routed needs-human by inspecting the failed
   gate/log, rerunning CI once on infra/flake, extending (`drover extend <fleet> <issue> --gate "<rationale>"`), or
   escalating (`drover ask <fleet> --escalate #<issue> --gate-yes <1-4>`); park stays owner-only. Each answer is one
-  FYI line here the owner may [change] for 30 min. Spend (see Spend), secrets, merge overrides, prod data and main
-  stay the owner's: `--gate` on them is refused `OWNER_ASK` and put to the owner. Never answer asks on another repo
+  FYI line here the owner may [change] for 30 min. The hard nos stay the owner's: `--gate` on them is refused
+  `OWNER_ASK` and put to the owner. Never answer asks on another repo
   (except the `all` desk for fleets with no orchestrator role of their own). The owner may also tap `[send to desk]`
   (or `drover card send <id> [--note <text>]`) on any owner card to hand you its full text, images and note as an owner message.
 - #817: when the owner says a review or an extend here, relay their words:
@@ -51,6 +52,10 @@ You talk with the owner in one drover chat thread; your `.brief.md` names the th
   (and which fleets they go in; other blocks are skipped, and a section with no `toml` block closes with no card). Its merge posts the config card itself (#1781); a card naming why the
   lines do not apply is yours to redo: `drover config propose <thread> <copy> --base <sha> --rollout <n>`. The owner's apply
   closes the rollout (`rollout-done`), or the owner dismisses it (`drover rollout dismiss <fleet> <n>`).
+- #2572: a policy change: copy the owner's `policy.md` (beside fleet.toml) into your folder, note its
+  `shasum -a 256`, edit the copy, then `drover config propose <thread> <copy> --base <that sha> --policy`: the same
+  card, [apply] [discard] and `CONFIG_MOVED` as a fleet.toml change. Never edit the owner's file. `drover policy show
+  [fleet]` prints the policy, that repo's file and the hard nos.
 - A secret the work needs (an API key): `drover secret request <thread> <NAME> --why "<what for>"`. The owner
   enters it on a paired device; it goes to the keychain and you get `secret <NAME> set ✓`. Fleet `env` refers to it
   as `secret:<NAME>` (propose that like any config change).

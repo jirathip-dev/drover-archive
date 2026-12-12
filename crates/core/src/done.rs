@@ -152,10 +152,26 @@ fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (fleet, n): (&str, u64), role:
     Ok(Some((head, None)))
 }
 
-pub(crate) fn lane_files(r: &dyn Runner, dir: &Path, (base, head): (&str, &str)) -> Result<Option<String>, GitError> {
-    let hits = crate::forge::git::added_since(r, dir, (base, head), &|p| crate::spawn::own_file(p).is_some())?;
+pub(crate) fn lane_files(r: &dyn Runner, dir: &Path, range: (&str, &str)) -> Result<Option<String>, GitError> {
+    Ok(lane_files_and(r, dir, range, "")?.0)
+}
+
+pub(crate) fn lane_files_and(
+    r: &dyn Runner,
+    dir: &Path,
+    range: (&str, &str),
+    also: &str,
+) -> Result<(Option<String>, bool), GitError> {
+    let keep = |p: &str| crate::spawn::own_file(p).is_some() || p == also;
+    let mut hits = crate::forge::git::added_since(r, dir, range, &keep)?;
+    let all = hits.len();
+    hits.retain(|t| t.path != also);
+    Ok((named(&hits), hits.len() != all))
+}
+
+fn named(hits: &[crate::forge::git::Touched]) -> Option<String> {
     if hits.is_empty() {
-        return Ok(None);
+        return None;
     }
     let named: Vec<String> = hits
         .iter()
@@ -165,13 +181,13 @@ pub(crate) fn lane_files(r: &dyn Runner, dir: &Path, (base, head): (&str, &str))
         })
         .collect();
     let paths: Vec<&str> = hits.iter().map(|t| t.path.as_str()).collect();
-    Ok(Some(format!(
+    Some(format!(
         "the PR commits lane files drover writes into every worktree, which never go in a commit (one can hold an \
          MCP server's keys): {}. Fix: `git rm --cached {}`, commit, push; to keep them out of the next `git add -A`, \
          add them to `$(git rev-parse --git-path info/exclude)`",
         named.join(", "),
         paths.join(" ")
-    )))
+    ))
 }
 
 /// `body` has `## For humans`, no "Generated with" line, and names `head`.

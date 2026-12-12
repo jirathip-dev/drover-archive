@@ -1,0 +1,1 @@
+- OWNER_APPROVE: merge (#2572): the PR changes `.drover/orchestrator.md`, the repo's orchestrator file; drover files one owner ask per head (approve / reject) and merges only after the owner's `approve` (an orchestrator's answer does not count); a `reject` blocks the head: drop the change and push

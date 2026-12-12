@@ -30,6 +30,7 @@ fn brief(name: &str, issue: &str, role: &str, fail: bool, update: bool) -> Strin
     );
     let sh = FakeShed::new();
     sh.attach(&c);
+    std::fs::write(c.config.with_file_name("policy.md"), "OWNER-POLICY-LINE\n").unwrap();
     if fail {
         let body = "FAIL\n\n1. **blocking**: src/x.rs:3 off by {one}.";
         let data = json!({"verdict": "FAIL", "sha": "a".repeat(40), "body": body});
@@ -190,4 +191,62 @@ fn a_repo_with_skills_lists_each_by_name_and_names_the_bad_ones_skipped() {
         !none.contains("## Your skills") && !none.contains("## Repo instructions"),
         "{none}"
     );
+}
+
+fn orchestrator_brief(repo: &str) -> String {
+    let d = tmpdir(&format!("brief-orchestrator-{repo}"));
+    let b = FakeShed::new();
+    let cfg = format!(
+        "{CONFIG}\n[fleet.sendmeter.role.orchestrator]\nharness = \"claude\"\n\n[fleet.sendmeter.runtime]\nkind = \"shed-acp\"\nsocket = \"{}\"\n",
+        b.sock.display()
+    );
+    let mut c = ctx(&d, &cfg);
+    c.exe = crate::common::drover_bin().into();
+    assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
+    std::fs::write(c.config.with_file_name("policy.md"), "## Replies\n\n- Short.\n").unwrap();
+    assert_eq!(run(&c, &Fake::default(), &["thread", "new", repo, "Golden"]).1, "t1\n");
+    let agents = json!([{"id": "claude-acp", "version": "0.101.0", "distribution": "npx", "cmd": ["echo"]}]);
+    let host = Fake::default()
+        .reply("shed agents --json", &agents.to_string())
+        .reply(
+            "git -C /tmp/does-not-matter/sendmeter show origin/staging:.drover/orchestrator.md",
+            "## This repo\n\n- Screens are drover-only.\n",
+        )
+        .reply(
+            "git -C /tmp/does-not-matter/sendmeter rev-parse --short=7 origin/staging",
+            "abc1234\n",
+        );
+    assert_eq!(run(&c, &b.cli(&host), &["thread", "say", "t1", "hi"]).0, 0);
+    let at = c.state.with_file_name("orchestrator").join("t1/.brief.md");
+    std::fs::read_to_string(at)
+        .unwrap()
+        .replace(d.to_str().unwrap(), "<TMP>")
+}
+
+#[test]
+fn orchestrator_briefs_match_staging() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/briefs");
+    for (name, repo) in [("orchestrator", "sendmeter"), ("orchestrator-all", "all")] {
+        let got = orchestrator_brief(repo);
+        let file = dir.join(format!("{name}.md"));
+        if std::env::var_os("BLESS").is_some() {
+            std::fs::write(&file, &got).unwrap();
+        }
+        assert_eq!(
+            got,
+            std::fs::read_to_string(&file).unwrap(),
+            "{name} brief differs from staging's"
+        );
+    }
+}
+
+#[test]
+fn lane_briefs_carry_no_owner_policy() {
+    for (name, role) in [("np-impl", "impl"), ("np-rev", "rev")] {
+        let b = brief(name, "12", role, false, false);
+        assert!(
+            !b.contains("OWNER-POLICY-LINE") && !b.contains("## Owner policy"),
+            "{b}"
+        );
+    }
 }

@@ -115,23 +115,18 @@ fn a_thread_starts_sleeps_when_idle_and_restarts_with_its_history() {
         std::fs::read_to_string(&thread).unwrap(),
         "owner: what should #12 cover?\n"
     );
-    assert_eq!(brief.lines().count(), 1, "{brief}");
     for want in [
         "drover thread t1 (Grill #12) on jirathip-dev/sendmeter",
-        "fleet for asks: sendmeter",
+        "asks go on: sendmeter",
         "never print or send a secret",
         "Read the drover skill (`drover help --skill`) before any drover verb.",
+        "Grill before filing.",
     ] {
         assert!(brief.contains(want), "{want}: {brief}");
     }
     let (_, skill) = run(&c, &Fake::default(), &["help", "--skill"]);
     let usage = run(&c, &Fake::default(), &["help", "--agent"]).1;
-    for gone in [
-        "# ROLE: ORCHESTRATOR",
-        "Grill before filing.",
-        "The owner reads on a phone.",
-        "fenced block",
-    ] {
+    for gone in ["# ROLE: ORCHESTRATOR", "The owner reads on a phone.", "fenced block"] {
         assert!(!brief.contains(gone), "{gone}: {brief}");
     }
     assert!(!brief.contains(usage.lines().nth(2).unwrap()), "{brief}");
@@ -139,7 +134,6 @@ fn a_thread_starts_sleeps_when_idle_and_restarts_with_its_history() {
         "# ROLE: ORCHESTRATOR",
         "in a ``` fenced block, one block per command group",
         "The owner reads on a phone.",
-        "orchestrator.md`: the owner's own instructions.",
         usage.trim_end(),
     ] {
         assert!(skill.contains(want), "{want}: {skill}");
@@ -443,20 +437,27 @@ fn the_skill_and_usage_doc_place_every_lane_on_the_main_host() {
 }
 
 #[test]
-fn the_skill_defines_spend_once_and_keeps_vm_costs_quiet() {
+fn the_skill_defines_spend_once_and_the_default_policy_keeps_vm_costs_quiet() {
     let c = setup("orchestrator-skill-spend");
     let (code, skill) = run(&c, &Fake::default(), &["help", "--skill"]);
     assert_eq!(code, 0, "{skill}");
-    let flat = skill.replace("\n  ", " ");
     let def = "**Spend** means a new paid service or account, a new paid plan, or raising a budget cap (runners' monthly cap included). Running CI VMs inside runners' existing cap is routine, not spend";
-    assert_eq!(flat.matches(def).count(), 1, "{skill}");
+    assert_eq!(skill.replace("\n  ", " ").matches(def).count(), 1, "{skill}");
+    let bare = ctx(
+        &tmpdir("orchestrator-default-policy"),
+        &format!("{CONFIG}\n[fleet.sendmeter.role.orchestrator]\nharness = \"claude\"\n"),
+    );
+    let (code, policy) = run(&bare, &Fake::default(), &["policy", "show"]);
+    assert_eq!(code, 0, "{policy}");
+    assert!(policy.contains("## Owner policy (drover's default"), "{policy}");
+    let flat = policy.replace("\n  ", " ");
     for want in [
         "never report VM costs or hourly rates to the owner",
         "never post a run card just to delete an idle VM",
         "runners' pool is at 80% of its cap or more",
         "`--blast` names cost only when the command starts something paid outside runners",
     ] {
-        assert!(flat.contains(want), "{want}: {skill}");
+        assert!(flat.contains(want), "{want}: {policy}");
     }
 }
 

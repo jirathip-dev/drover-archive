@@ -1228,7 +1228,7 @@ fn start(
         }
     };
     h.ready(ctx, r, &p)?;
-    let text = brief::thread(cfg, t, fleet);
+    let text = brief::thread(ctx, cfg, r, t);
     on.write(&brief, &text)?;
     let _secrets = crate::spawn::deliver(ctx, &on, &p)?;
     let labels = [

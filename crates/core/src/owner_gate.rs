@@ -20,26 +20,6 @@ pub const BY: &str = " (gate)";
 
 pub(crate) const LAST_ROUND: u32 = 3;
 
-const OWNERS: [(&str, &str); 5] = [
-    ("spend", "spend spends spending spent cost costs costly billing"),
-    (
-        "secrets",
-        "secret secrets token tokens credential credentials password passwords",
-    ),
-    ("merge overrides", "override overrides overridden"),
-    ("prod data", "prod prods production"),
-    ("main", "main"),
-];
-
-/// The owner-only topic `text` names (spend, secrets, merge overrides, prod data, main), which `--gate` never decides.
-pub fn owners(text: &str) -> Option<&'static str> {
-    let text = text.to_lowercase();
-    let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).collect();
-    let named = |list: &str| list.split_whitespace().any(|o| words.contains(&o));
-    let spend = text.contains('$').then_some("spend");
-    spend.or_else(|| OWNERS.iter().find(|(_, list)| named(list)).map(|o| o.0))
-}
-
 pub(crate) fn thread_of(by: &str) -> Option<&str> {
     by.strip_prefix("orchestrator-").map(|t| t.trim_end_matches(BY))
 }

@@ -11,16 +11,89 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 
-/// `drover config propose <thread> <file> --base <sha256> [--rollout N]`: `file` is the whole new fleet.toml made from the one hashing `base`; validated, its diff is the card; `rollout` names the open rollout its apply closes.
+/// What a proposal replaces: fleet.toml, or the owner's policy.md beside it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Fleet,
+    Policy,
+}
+
+impl Target {
+    fn of(p: &Event) -> Target {
+        if p.str("file") == Some("policy") {
+            Target::Policy
+        } else {
+            Target::Fleet
+        }
+    }
+    fn path(self, ctx: &Ctx) -> std::path::PathBuf {
+        match self {
+            Target::Fleet => ctx.config.clone(),
+            Target::Policy => crate::policy::path(ctx),
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Target::Fleet => "fleet.toml",
+            Target::Policy => "policy.md",
+        }
+    }
+    fn live(self, ctx: &Ctx) -> Result<String> {
+        match self {
+            Target::Fleet => Ok(std::fs::read_to_string(&ctx.config)?),
+            Target::Policy => Ok(std::fs::read_to_string(self.path(ctx)).unwrap_or_default()),
+        }
+    }
+}
+
+/// `drover config propose`'s arguments.
+#[derive(clap::Args)]
+pub struct Args {
+    thread: String,
+    file: std::path::PathBuf,
+    #[arg(
+        long,
+        help = "The sha256 of the fleet.toml (policy.md with --policy) <file> was copied from; refused CONFIG_MOVED once the live one differs"
+    )]
+    base: String,
+    #[arg(long, help = "The merged issue whose open rollout its apply closes")]
+    rollout: Option<u64>,
+    #[arg(long, help = "#2572: <file> is the whole new owner policy.md beside fleet.toml")]
+    policy: bool,
+}
+
+impl Args {
+    /// Run `config propose`; prints the proposal's id.
+    pub fn run(self, ctx: &Ctx, cfg: &Config, out: &mut dyn Write) -> Result<()> {
+        let target = if self.policy { Target::Policy } else { Target::Fleet };
+        propose(
+            ctx,
+            cfg,
+            out,
+            (&self.thread, &self.file, &self.base),
+            self.rollout,
+            target,
+        )
+    }
+}
+
+/// `drover config propose <thread> <file> --base <sha256> [--rollout N] [--policy]`: `file` is the whole new fleet.toml (or policy.md) made from the one hashing `base`; validated, its diff is the card; `rollout` names the open rollout its apply closes.
 pub fn propose(
     ctx: &Ctx,
     cfg: &Config,
     out: &mut dyn Write,
     (thread, file, base): (&str, &Path, &str),
     rollout: Option<u64>,
+    target: Target,
 ) -> Result<()> {
     let events = working(&ctx.state)?;
     let fleet = orchestrator::fleet_of(&events, thread)?;
+    if target == Target::Policy && rollout.is_some() {
+        return refused(
+            "BAD_VALUE",
+            "--rollout closes a fleet.toml rollout; a --policy proposal has none",
+        );
+    }
     let open = rollouts(&events);
     let ro = rollout.map(|n| {
         open.iter()
@@ -33,18 +106,35 @@ pub fn propose(
         );
     }
     let text = std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))?;
-    Config::parse(&text).context("the proposed fleet.toml is invalid")?;
-    let cur = std::fs::read_to_string(&ctx.config)?;
+    match target {
+        Target::Fleet => drop(Config::parse(&text).context("the proposed fleet.toml is invalid")?),
+        Target::Policy => {
+            if let Some(why) = crate::policy::invalid(&text) {
+                return refused("BAD_VALUE", why);
+            }
+        }
+    }
+    let cur = target.live(ctx)?;
     if sha256(cur.as_bytes()) != base {
+        let name = target.name();
         return refused(
             "CONFIG_MOVED",
-            "fleet.toml changed since the copy hashing --base was taken; copy it again, redo the edit and propose that",
+            format!(
+                "{name} changed since the copy hashing --base was taken; copy it again, redo the edit and propose that"
+            ),
         );
     }
     if diff(&cur, &text).is_empty() {
         return refused("BAD_VALUE", "the proposal changes nothing");
     }
-    let id = post(ctx, cfg, (fleet, Some(thread)), &cur, Ok(&text), ro.flatten().copied())?;
+    let id = post(
+        ctx,
+        cfg,
+        (fleet, Some(thread)),
+        &cur,
+        Ok(&text),
+        (ro.flatten().copied(), target),
+    )?;
     Ok(writeln!(out, "{id}")?)
 }
 
@@ -54,13 +144,16 @@ fn post(
     (fleet, thread): (&str, Option<&str>),
     cur: &str,
     new: std::result::Result<&str, &str>,
-    rollout: Option<&Event>,
+    (rollout, target): (Option<&Event>, Target),
 ) -> Result<String> {
     let events = working(&ctx.state)?;
     let id = format!("c{}", events.iter().filter(|e| e.kind == "config-propose").count() + 1);
     let mut d = json!({"id": id, "base": sha256(cur.as_bytes())});
     if let Some(t) = thread {
         d.put("thread", json!(t));
+    }
+    if target == Target::Policy {
+        d.put("file", json!("policy"));
     }
     match new {
         Ok(text) => {
@@ -140,9 +233,9 @@ pub fn settled<'a>(events: &'a [Event], id: &str) -> Option<&'a Event> {
     settled.into_iter().find(|e| e.str("id") == Some(id))
 }
 
-/// Proposal `p` was made over a fleet.toml that has changed since, to other than `p` itself: it can no longer apply.
+/// Proposal `p` was made over a fleet.toml (or policy.md) that has changed since, to other than `p` itself: it can no longer apply.
 pub fn stale(ctx: &Ctx, p: &Event) -> bool {
-    let cur = sha256(&std::fs::read(&ctx.config).unwrap_or_default());
+    let cur = sha256(&std::fs::read(Target::of(p).path(ctx)).unwrap_or_default());
     p.str("base") != Some(&cur) && p.str("sha") != Some(&cur)
 }
 
@@ -184,8 +277,10 @@ pub fn settle(ctx: &Ctx, cfg: &Config, r: &dyn Runner, id: &str, apply: bool) ->
         p.str("thread").unwrap_or_default(),
         json!({"thread": p.str("thread"), "id": id}),
     );
+    let target = Target::of(p);
+    let name = target.name();
     let line = if apply {
-        let cur = std::fs::read_to_string(&ctx.config)?;
+        let cur = target.live(ctx)?;
         if let Some(why) = p.str("reason") {
             return refused("BAD_VALUE", format!("{id} has no diff to apply ({why}); discard it"));
         }
@@ -194,29 +289,40 @@ pub fn settle(ctx: &Ctx, cfg: &Config, r: &dyn Runner, id: &str, apply: bool) ->
             return refused(
                 "CONFIG_MOVED",
                 format!(
-                    "fleet.toml changed since {id} was proposed:\n{}redo the proposal over the live fleet.toml",
+                    "{name} changed since {id} was proposed:\n{}redo the proposal over the live {name}",
                     diff(&base.unwrap_or_else(|_| cur.clone()), &cur)
                 ),
             );
         }
         let text = stored(ctx, id, p.str("sha"))?;
-        let (new, backup, ok) = install(ctx, r, &cur, &text)?;
-        d.put("backup", json!(backup)).put("doctor", json!(ok));
-        let mut kicked = String::new();
-        for (f, _) in new
-            .fleet
-            .iter()
-            .filter(|(f, c)| !c.paused && !cfg.fleet.contains_key(*f))
-        {
-            if let Some(n) = crate::queue::startable(&events, f).first().and_then(|n| n.parse().ok()) {
-                crate::drive::kick(ctx, r, f, n, "config-apply");
-                kicked += &format!(", {f} #{n} kicked");
+        if target == Target::Policy {
+            let at = target.path(ctx);
+            let backup = format!("{}.bak-{}", at.display(), ctx.now);
+            std::fs::write(&backup, &cur)?;
+            std::fs::write(&at, &text)?;
+            d.put("backup", json!(backup));
+            format!("policy {id} applied by owner, backup kept")
+        } else {
+            let (new, backup, ok) = install(ctx, r, &cur, &text)?;
+            d.put("backup", json!(backup)).put("doctor", json!(ok));
+            let mut kicked = String::new();
+            for (f, _) in new
+                .fleet
+                .iter()
+                .filter(|(f, c)| !c.paused && !cfg.fleet.contains_key(*f))
+            {
+                if let Some(n) = crate::queue::startable(&events, f).first().and_then(|n| n.parse().ok()) {
+                    crate::drive::kick(ctx, r, f, n, "config-apply");
+                    kicked += &format!(", {f} #{n} kicked");
+                }
             }
+            format!(
+                "config {id} applied by owner, backup kept, doctor {}{kicked}",
+                if ok { "✓" } else { "✗ (run drover doctor)" }
+            )
         }
-        format!(
-            "config {id} applied by owner, backup kept, doctor {}{kicked}",
-            if ok { "✓" } else { "✗ (run drover doctor)" }
-        )
+    } else if target == Target::Policy {
+        format!("policy {id} discarded by owner")
     } else {
         format!("config {id} discarded by owner")
     };
@@ -335,7 +441,7 @@ pub fn open_rollout(ctx: &Ctx, cfg: &Config, (fleet, n): (&str, u64), body: &str
         (fleet, to),
         &cur,
         new.as_deref().map_err(String::as_str),
-        Some(&open),
+        (Some(&open), Target::Fleet),
     )?;
     Ok(())
 }

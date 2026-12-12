@@ -67,15 +67,23 @@ and restores the terminal. The lane hook refuses it (`OWNER_ONLY`).
 - **No worktree:** it runs in `<state dir>/orchestrator/<thread>/` (or `<[orchestrator] dir>/<thread>/`) in its own shed terminal (an ACP session on a `shed-acp` fleet), as agent
   `orchestrator-<thread>`, with `DROVER_LANE=<fleet>:-:orchestrator` (so the lane hook guards it) and
   `DROVER_THREAD=<thread>`.
-- **Its brief** (`.brief.md` there, rewritten at each start) is one line (#1858): the thread, repo and fleet for
-  asks, the hard nos and "read the drover skill (`drover help --skill`) before any drover verb". The skill is
-  `roles/orchestrator/role.md`, `thread.md` and the usage doc of the installed binary, then the
-  `[orchestrator]` profile:
+- **Its brief** (`.brief.md` there, rewritten at each start; #2572): one line naming the thread, its repo and
+  where its asks go (`all` for a global thread), then the owner policy (`policy.md` beside fleet.toml, else the
+  legacy `[orchestrator] instructions` file for one release, else drover's default `roles/orchestrator/policy.md`),
+  then, on a repo thread, that repo's `.drover/orchestrator.md` at its integration head (it wins over the owner
+  policy for that repo only), then the hard nos from drover's one table, which no file lifts. Each file is carried up
+  to 16 KB. A global thread's brief carries the owner policy only; `drover policy show [fleet]` prints any repo's
+  layers. Lane briefs carry neither file. A PR that changes `.drover/orchestrator.md` merges only on the owner's
+  approve (`OWNER_APPROVE`). The orchestrator proposes a policy edit with
+  `drover config propose <thread> <copy> --base <sha> --policy` (the same card as a fleet.toml change;
+  a policy proposal takes no `--rollout`). The skill is
+  `roles/orchestrator/role.md`, `thread.md`, the hard nos and the usage doc of the installed binary, then
+  `## This setup` (each fleet and the runners platforms, rendered from fleet.toml) and the `[orchestrator]` profile:
 
   ```toml
   [orchestrator]
   dir = "~/orchestrator"                            # optional: the threads' folders' root (default <state dir>/orchestrator)
-  instructions = "~/notes/orchestrator/AGENTS.md"   # the Orchestrator file: named, read by path
+  instructions = "~/notes/orchestrator/AGENTS.md"   # legacy (#2572): the owner policy while policy.md is missing
   memory = "~/notes/orchestrator/memory"            # each *.md inlined
   skills = "~/notes/orchestrator/skills"            # listed, read on demand
   allow = ["design", "clean", "hosts"]           # #538: capability groups (default: all but pause and set)
@@ -106,7 +114,8 @@ and restores the terminal. The lane hook refuses it (`OWNER_ONLY`).
 
 - `thread say` logs `thread-msg` (from `owner`), then types `[<thread>] owner: <text>` into the orchestrator (waking it
   first). The orchestrator answers with `drover thread reply <thread> "<text>"`.
-- **Choices:** the orchestrator runs `drover ask <fleet> - "<question>" --thread <thread> --option … --recommend N`.
+- **Choices:** the orchestrator runs `drover ask <fleet> - "<question>" --thread <thread> --option … --recommend N`,
+  `<fleet>` the thread's own repo (`all` for a global thread; #2572: another is refused `BAD_VALUE`).
   The thread shows the ask with its options, the recommended one first. `drover answer <fleet> <id> <n>` (the
   tap later) logs the decision, adds `DECISION <id>: <text>` to the thread and types it into the orchestrator.
   `--thread` with an unknown thread refuses `NO_SUCH_THREAD`.

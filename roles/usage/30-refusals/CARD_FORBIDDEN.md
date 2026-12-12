@@ -1,0 +1,1 @@
+- CARD_FORBIDDEN: card post / approve, a pipeline step, the hook: a hard no no run card may run, approved or not: printing or sending a secret, deleting production data, force-pushing or rewriting history, turning off branch protection or drover's gates

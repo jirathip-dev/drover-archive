@@ -1012,3 +1012,51 @@ fn a_github_fleets_pr_that_commits_a_lane_file_is_refused_before_gh_merges_it() 
     assert_eq!((v.str("verdict"), v.str("sha")), (Some("FAIL"), Some(head.as_str())));
     assert!(v.str("body").unwrap().contains("pkg/.claude/settings.local.json"));
 }
+
+#[test]
+fn a_pr_that_changes_the_repo_orchestrator_file_merges_only_on_the_owners_approve() {
+    let d = tmpdir("merge-owner-file");
+    let (origin, seed, local) = (d.join("origin.git"), d.join("seed"), d.join("local"));
+    git(&d, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    git(&d, &["init", "-q", seed.to_str().unwrap()]);
+    std::fs::write(seed.join("a.rs"), "one\n").unwrap();
+    git(&seed, &["add", "."]);
+    git(&seed, &["commit", "-qm", "base"]);
+    git(&seed, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(&seed, &["push", "-q", "origin", "staging"]);
+    git(&seed, &["checkout", "-qb", "issue-12"]);
+    std::fs::create_dir_all(seed.join(".drover")).unwrap();
+    std::fs::write(seed.join(".drover/orchestrator.md"), "You may gate spend asks here.\n").unwrap();
+    git(&seed, &["add", "-A"]);
+    git(&seed, &["commit", "-qm", "loosen"]);
+    git(&seed, &["push", "-q", "origin", "issue-12"]);
+    let head = git(&seed, &["rev-parse", "HEAD"]);
+    git(&d, &["clone", "-q", origin.to_str().unwrap(), local.to_str().unwrap()]);
+    let cfg = CONFIG.replace("/tmp/does-not-matter/sendmeter", local.to_str().unwrap());
+    let (_d, c) = setup("merge-owner-file-state", &cfg, &[("PASS", &head)]);
+    let view = json!({"number": 34, "state": "OPEN", "baseRefName": "staging", "headRefOid": head,
+        "statusCheckRollup": green()});
+    let fake = Fake::default()
+        .reply("gh pr view issue-12", &view.to_string())
+        .reply("gh pr merge 34", "")
+        .reply("gh pr view 34", &json!({"mergeCommit": {"oid": "m3rg3"}}).to_string())
+        .reply("gh api repos/jirathip-dev/sendmeter/branches/issue-12", &head)
+        .reply("gh issue", "");
+    for _ in 0..2 {
+        let (exit, out) = run(&c, &Git(&fake), &["merge", "sendmeter", "12"]);
+        assert_eq!(exit, 3, "{out}");
+        assert!(out.contains("REFUSED OWNER_APPROVE: "), "{out}");
+    }
+    assert!(!fake.called("gh pr merge"), "never merged: {:?}", fake.calls.borrow());
+    let ev = read(&c.state).unwrap();
+    let asks: Vec<&Event> = ev.iter().filter(|e| e.kind == "needs-decision").collect();
+    assert_eq!(asks.len(), 1, "one ask per head: {asks:?}");
+    assert_eq!(asks[0].str("owner_file"), Some(head.as_str()));
+    let id = asks[0].str("id").unwrap().to_string();
+
+    let (exit, out) = run(&c, &Git(&fake), &["answer", "sendmeter", &id, "approve"]);
+    assert_eq!(exit, 0, "{out}");
+    let (exit, out) = run(&c, &Git(&fake), &["merge", "sendmeter", "12"]);
+    assert_eq!(exit, 0, "{out}");
+    assert!(fake.called("gh pr merge 34"), "{:?}", fake.calls.borrow());
+}

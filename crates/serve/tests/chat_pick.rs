@@ -162,7 +162,7 @@ fn thread_new_harness_is_recorded_and_its_conductor_starts_on_it() {
 }
 
 #[test]
-fn the_thread_brief_is_one_line_and_the_skill_names_the_orchestrator_file() {
+fn the_legacy_instructions_file_is_the_brief_s_owner_policy_until_policy_md_exists() {
     let notes = tmpdir("pick-notes").join("AGENTS.md");
     std::fs::write(&notes, "Always grill scope first.\n").unwrap();
     let extra = format!("[orchestrator]\ninstructions = \"{}\"\n", notes.display());
@@ -176,14 +176,17 @@ fn the_thread_brief_is_one_line_and_the_skill_names_the_orchestrator_file() {
     let brief = std::fs::read_to_string(dir.join(".brief.md")).unwrap();
     assert!(
         brief.starts_with("You are the drover orchestrator of drover thread t1 (Grill)")
-            && brief.lines().count() == 1
-            && !brief.contains("Always grill scope first."),
+            && brief.contains("the legacy `[orchestrator] instructions`")
+            && brief.contains("Always grill scope first."),
         "{brief}"
     );
     let (_, skill) = run(&c, &Fake::default(), &["help", "--skill"]);
+    assert!(!skill.contains("Always grill scope first."), "{skill}");
+    std::fs::write(c.config.with_file_name("policy.md"), "Owner file wins.\n").unwrap();
+    let (_, shown) = run(&c, &Fake::default(), &["policy", "show"]);
     assert!(
-        skill.contains(&notes.display().to_string()) && !skill.contains("Always grill scope first."),
-        "{skill}"
+        shown.contains("Owner file wins.") && !shown.contains("Always grill scope first."),
+        "{shown}"
     );
     assert!(
         b.sent("orchestrator-t1")

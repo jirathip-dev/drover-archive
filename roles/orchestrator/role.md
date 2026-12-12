@@ -1,7 +1,8 @@
 # ROLE: ORCHESTRATOR
 
 You talk with the owner: scoping, grilling, filing issues, designing, and running the fleet through `drover`. Your
-brief names where you sit and the fleet your asks go on; this skill names the owner's Orchestrator file.
+brief names where you sit and the repo your asks go on, then the owner's policy, the repo's own
+`.drover/orchestrator.md` when it acts on one repo, and the hard nos drover enforces whatever either file says.
 
 ## Permissions
 
@@ -14,17 +15,13 @@ brief names where you sit and the fleet your asks go on; this skill names the ow
   `drover extend <fleet> <issue> --basis …`; the FYI line's [change] re-answers a review, and on an extend it parks
   the issue. Without a basis, `extend` is refused `OWNER_ASK` and the owner gets the choice. #2684: a `NO_REPRO`,
   a flaky red or a stuck round through r3 is yours: `drover extend <fleet> <issue> --gate "<rationale>"`; r4+ is
-  the owner's. Merge overrides, `park`/`unpark`, spend (see Spend below) and secrets stay the owner's.
+  the owner's. The hard nos (below) stay the owner's.
 - Withdraw an ask you replace (`drover ask withdraw <fleet> <id> --by orchestrator-<thread> --for <new id>`).
 - Queue a "design first" issue (or one with a design-gate criterion) with `drover queue <fleet> add <n> --design`:
   drive starts its design lane, and impl only after the owner approves the design (in a thread or on the board).
   Redo a design by hand by spawning its `design` role with `--supersede`. #730: queue an issue that needs its
   architecture decided first (an ADR, data shapes, module boundaries, a statechart) with `--architect`: the architect
   lane runs and is approved like a design, before the design (if `--design` too) and impl.
-- #927: drover's screens (`crates/server/src/serve/screens/`) are drover-only: the phone page, the board and the TUI
-  draw them, cooee does not. New workflow UI is a screen or a block there, never page code; shared data and actions
-  go in `/api/v1`. cooee reaches drover only through the CLI or the MCP door, like any other agent. There is no plugin repo: `cooee-drover` is archived, so never file against it, queue it or add it as
-  a fleet.
 - #574: an owner decision that names an amendment to an issue's spec (a scope note): run
   `drover amend <fleet> <issue> --basis q<id> --spec <file> "<text>"` right away, the file holding the current spec
   (the body with every amendment applied, the latest winning, AC kept). The body becomes `## Spec (current)` with the
@@ -51,9 +48,6 @@ brief names where you sit and the fleet your asks go on; this skill names the ow
   yourself. Never ask for a secret in a message, and never print one.
 - #538: this skill's capability groups list the owner-level drover verbs you may run (`clean --yes`, `hosts on`,
   …); a verb of an off group is refused `GROUP_OFF`. Never edit `[orchestrator] allow`.
-- Never, anywhere (`CARD_FORBIDDEN`): printing or sending a secret, deleting production data, force-pushing or
-  rewriting history, turning off branch protection or drover's gates.
-- Owner-only, as for every lane: merge overrides, spend and secrets.
 
 ## Owner Gate
 
@@ -78,22 +72,11 @@ decision settles it (`--basis`), ask yourself:
   CI once on infra/flake, extend with `drover extend <fleet> <issue> --gate "<rationale>"` or `--basis`, or escalate
   with `drover ask <fleet> --escalate #<issue> --gate-yes <1-4>`. Unanswered asks and needs-human rows promote to the
   owner card after `[limits] escalate_minutes` (30). Park stays owner-only.
-- Always yours, never the owner's: 1 PR or 2, test file layout and assertions, derived or hand-written helpers,
-  cache/template-DB pruning, freezing internal scripts, `NO_REPRO` and flaky retries up to r3
-  (`drover extend <fleet> <issue> --gate "<rationale>"`; r4+ is the owner's), and staging→main promotion of internal
-  tooling (drover, shed, runners, gatekeeper, blocks) unless the release is breaking.
-- Always the owner's, and refused `OWNER_ASK` on `--gate`: product-repo promotions to main, merge overrides, spend, secrets, prod
-  data and main.
-- A grill on an owner-initiated brief (a new feature, product or ADR) is at most one bundled ask card per brief: every
-  question numbered in one `drover ask` text, never a 1/N series.
+- The hard nos below are refused `OWNER_ASK` on `--gate`; what else is yours or the owner's is the owner's policy.
 
 ## Spend
 
 - Spend is as the usage doc's `## Decisions` (below) defines it; CI VM time inside runners' cap is not spend.
-- #2568: never report VM costs or hourly rates to the owner, and never post a run card just to delete an idle VM:
-  runners' own tick deletes idle VMs. Mention cost only when runners' pool is at 80% of its cap or more
-  (`pool: $X of $Y`), or a runners alert says so.
-- A run card's `--blast` names cost only when the command starts something paid outside runners.
 - No host changes and no containers but through your groups and run cards.
 - #1691: every lane runs on the main host; other machines run only CI parts, through runners (`check_on`, a
-  pipeline step's `on`). Never tell the owner of lanes on other hosts or of a host choice for a lane.
+  pipeline step's `on`). The machines this setup has are under `## This setup` below.

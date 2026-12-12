@@ -26,6 +26,8 @@ generated = [
     "crates/serve/tests/golden/briefs/impl-update.md",
     "crates/serve/tests/golden/briefs/rev.md",
     "crates/serve/tests/golden/briefs/rev-repro.md",
+    "crates/serve/tests/golden/briefs/orchestrator.md",
+    "crates/serve/tests/golden/briefs/orchestrator-all.md",
     "docs/config/limits.md",
     "fleet.example.toml",
     "docs/flow.md",
@@ -720,3 +722,13 @@ reason = "#2457: turn done keeps its instant rules and asks pipelines::want for 
 pattern = "crate::gatekeeper"
 paths = ["crates/core/src/done.rs"]
 reason = "#2457: turn done runs no gate; the head's check runs its fast tier"
+
+[[ban]]
+pattern = "policy::"
+paths = ["crates/core/src/spawn.rs", "crates/core/src/spawn/**"]
+reason = "#2572: lane briefs never carry the owner policy or a repo's orchestrator file"
+
+[[ban]]
+pattern = "policy::"
+paths = ["crates/core/src/owner_gate.rs", "crates/core/src/card.rs", "crates/core/src/hook.rs", "crates/core/src/hook/**", "crates/core/src/gate.rs"]
+reason = "#2572: no enforcing module reads policy text, so no file lifts a hard no"

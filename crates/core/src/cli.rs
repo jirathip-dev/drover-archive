@@ -152,6 +152,11 @@ enum Cmd {
         #[arg(long, default_value = "owner")]
         by: String,
     },
+    #[command(about = "#2572: the orchestrator's policy, read-only (`policy show [fleet]`)")]
+    Policy {
+        #[command(subcommand)]
+        cmd: crate::policy::Cmd,
+    },
     #[command(about = "#1479: a merged issue's open rollout (`rollout dismiss`, owner only)")]
     Rollout {
         #[command(subcommand)]
@@ -756,19 +761,9 @@ enum ConfigCmd {
         md: bool,
     },
     #[command(
-        about = "Propose <file> as the whole new fleet.toml in a thread: validated, its diff a card with [apply] [discard]"
+        about = "Propose <file> as the whole new fleet.toml (or, with --policy, policy.md) in a thread: validated, its diff a card with [apply] [discard]"
     )]
-    Propose {
-        thread: String,
-        file: PathBuf,
-        #[arg(
-            long,
-            help = "The sha256 of the fleet.toml <file> was copied from; refused CONFIG_MOVED once the live one differs"
-        )]
-        base: String,
-        #[arg(long, help = "The merged issue whose open rollout its apply closes")]
-        rollout: Option<u64>,
-    },
+    Propose(crate::propose::Args),
     #[command(about = "Owner only: apply a proposal (backup kept, doctor run)")]
     Apply { id: String },
     #[command(about = "Owner only: discard a proposal")]
@@ -1603,15 +1598,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                 Cmd::Config { cmd } => {
                     let (id, apply) = match cmd {
                         ConfigCmd::Show { .. } => return crate::config::show(&cfg, out).map(|()| 0),
-                        ConfigCmd::Propose {
-                            thread,
-                            file,
-                            base,
-                            rollout,
-                        } => {
-                            return crate::propose::propose(ctx, &cfg, out, (&thread, &file, &base), rollout)
-                                .map(|()| 0)
-                        }
+                        ConfigCmd::Propose(a) => return a.run(ctx, &cfg, out).map(|()| 0),
                         ConfigCmd::Apply { id } => (id, true),
                         ConfigCmd::Discard { id } => (id, false),
                     };
@@ -1868,6 +1855,7 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
                     gate::needs_human(ctx, &cfg, r, out, (&fleet, issue), "park", (false, &by, why.as_deref()))?;
                 }
                 Cmd::Rollout { cmd } => writeln!(out, "{}", cmd.run(ctx, &cfg)?)?,
+                Cmd::Policy { cmd } => write!(out, "{}", cmd.run(ctx, &cfg, r)?)?,
                 Cmd::Limit(p) => crate::limit::pick(ctx, r, out, &p)?,
                 Cmd::Unpark { fleet, issue, by } => gate::unpark(ctx, &cfg, out, (&fleet, issue), &by)?,
                 Cmd::Brief { fleet, issue } => {

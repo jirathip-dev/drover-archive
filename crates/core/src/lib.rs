@@ -46,6 +46,7 @@ pub mod gate_clock;
 pub mod gatekeeper;
 pub mod gh;
 pub mod guard;
+pub mod hard_no;
 pub mod health;
 pub mod heavy;
 pub mod hook;
@@ -71,6 +72,7 @@ pub mod owner_gate;
 pub mod pending;
 pub mod pipeline;
 pub mod pipelines;
+pub mod policy;
 pub mod pr_adopt;
 pub mod promise;
 pub mod propose;
@@ -398,7 +400,9 @@ pub fn ask(
     (q, opts): (&str, &[String]),
     (rec, thread): (Option<usize>, Option<&str>),
 ) -> Result<()> {
-    cfg.fleet(fleet)?;
+    if thread.is_none() || fleet != "all" {
+        cfg.fleet(fleet)?;
+    }
     if q.trim().is_empty() || opts.len() > 4 || rec.is_some_and(|n| n == 0 || n > opts.len()) {
         return gate::refused(
             "BAD_VALUE",
@@ -420,7 +424,11 @@ pub fn ask(
     }
     let events = working(&ctx.state)?;
     if let Some(t) = thread {
-        orchestrator::fleet_of(&events, t)?;
+        let home = orchestrator::fleet_of(&events, t)?;
+        if home != fleet {
+            let on = if home == "all" { "all repos" } else { home };
+            return gate::refused("BAD_VALUE", format!("{t} is on {on}; its asks go on {home}"));
+        }
     }
     let at = |e: &Event| {
         format!(
@@ -550,7 +558,7 @@ fn gated(
     let events = working(&ctx.state)?;
     let rationale = rationale.split_whitespace().collect::<Vec<_>>().join(" ");
     let held = callers::asked(&events, t).map(|a| format!("{a} wrote last in {t}"));
-    let owners = owner_gate::owners(asked).map(|o| format!("{o} stays the owner's, whatever the Owner Gate says"));
+    let owners = hard_no::named(asked).map(|o| format!("{o} stays the owner's, whatever the Owner Gate says"));
     let why = if let Some(w) = held.or(owners) {
         w
     } else if crate::design::is_ask(ask) {

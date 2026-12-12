@@ -51,6 +51,8 @@ mod orchestrator_default;
 mod orchestrator_lanes;
 #[path = "orchestrator_names.rs"]
 mod orchestrator_names;
+#[path = "orchestrator_policy.rs"]
+mod orchestrator_policy;
 #[path = "orchestrator_reviews.rs"]
 mod orchestrator_reviews;
 #[path = "owner_extend.rs"]

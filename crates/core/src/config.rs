@@ -134,10 +134,11 @@ pub struct Chat {
     pub effort: Option<String>,
 }
 
-/// The owner's Orchestrator file (`instructions`), skills folder and memory notes folder (`~/` expands); `dir`, the root of the per-thread working folders (default `<state dir>/conductor`); `allow`, its capability groups.
+/// The legacy owner policy file (`instructions`), skills folder and memory notes folder (`~/` expands); `dir`, the root of the per-thread working folders (default `<state dir>/conductor`); `allow`, its capability groups.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct OrchestratorCfg {
     pub dir: Option<String>,
+    /// #2572: the owner policy only while policy.md is missing beside fleet.toml; then a retired key, remove-by: 2027-01-15.
     pub instructions: Option<String>,
     pub skills: Option<String>,
     pub memory: Option<String>,
