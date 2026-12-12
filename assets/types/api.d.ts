@@ -144,7 +144,11 @@ unpark?: string | null, runtime: string, host: string, where: string,
 /**
  * #2051: what it runs on, as its spawn recorded it; none for a lane spawned before.
  */
-runs_on?: RunsOn | null, };
+runs_on?: RunsOn | null, 
+/**
+ * #2089 / #2090: what shed reports of its ACP session's use; none before its first report.
+ */
+usage?: LaneUsage | null, };
 
 /**
  * Lane `name`'s workspace root, and its worktree's uncommitted files and unpushed commits.
@@ -160,6 +164,11 @@ export type LaneNow = { title: string, w?: string | null, n?: string | null, t?:
  * A lane's agent (shed's agent id), harness, model, effort, profile, host and shed account at spawn; a field it did not get is absent.
  */
 export type RunsOn = { agent?: string | null, harness?: string | null, model?: string | null, effort?: string | null, profile?: string | null, host?: string | null, account?: string | null, };
+
+/**
+ * A lane's figures: the last turn's and the session's output tok/s, cache hit %, context used and size, turns, run time, tokens in and out, and think, tool and wait time; a figure shed does not report is absent.
+ */
+export type LaneUsage = { output_rate?: number | null, session_rate?: number | null, cache_pct?: number | null, context_used?: number | null, context_size?: number | null, turns?: number | null, run_secs?: number | null, tokens_in?: number | null, tokens_out?: number | null, think_secs?: number | null, tool_secs?: number | null, wait_secs?: number | null, };
 
 /**
  * API v1's `shed` entry: a session no lane or conductor names, or (`error` alone) its host's shed failing.

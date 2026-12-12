@@ -338,6 +338,24 @@ pub struct LaneRow {
     pub place: String,
     /// #2051: what it runs on, as its spawn recorded it; none for a lane spawned before.
     pub runs_on: Option<RunsOn>,
+    /// #2089 / #2090: what shed reports of its ACP session's use; none before its first report.
+    pub usage: Option<LaneUsage>,
+}
+
+/// A lane's figures: the last turn's and the session's output tok/s, cache hit %, context used and size, turns, run time, tokens in and out, and think, tool and wait time; a figure shed does not report is absent.
+pub struct LaneUsage {
+    pub output_rate: Option<u64>,
+    pub session_rate: Option<u64>,
+    pub cache_pct: Option<u64>,
+    pub context_used: Option<u64>,
+    pub context_size: Option<u64>,
+    pub turns: Option<u64>,
+    pub run_secs: Option<u64>,
+    pub tokens_in: Option<u64>,
+    pub tokens_out: Option<u64>,
+    pub think_secs: Option<u64>,
+    pub tool_secs: Option<u64>,
+    pub wait_secs: Option<u64>,
 }
 
 /// A lane's agent (shed's agent id), harness, model, effort, profile, host and shed account at spawn; a field it did not get is absent.

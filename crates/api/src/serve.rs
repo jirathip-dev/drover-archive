@@ -1621,19 +1621,12 @@ impl<'a> Server<'a> {
     ) -> LaneRow {
         let (title, tone, shown, a) = view(ctx, l, waits);
         let issue = l.issue.map(|n| format!("#{n}")).unwrap_or_default();
-        let round = s.map(|s| {
-            format!(
-                "round {}",
-                s.state
-                    .split_once('(')
-                    .map_or(s.rounds.to_string(), |r| r.1.replace(')', ""))
-            )
-        });
+        let round = s.map(|s| (s.state.split_once('(')).map_or(s.rounds.to_string(), |r| r.1.replace(')', "")));
         let o = |v: &Option<String>| v.clone().unwrap_or_default();
         let facts = [
             l.role.clone(),
             o(&l.host),
-            o(&round),
+            round.map_or(String::new(), |r| format!("round {r}")),
             l.harness.clone(),
             o(&l.model),
             o(&l.effort),
@@ -1684,6 +1677,7 @@ impl<'a> Server<'a> {
             blocked: l.state.blocked().then(|| Self::blocked(l, paired)),
             unpark: l.fleet.clone().filter(|_| s.is_some_and(|s| s.state == "parked")),
             runs_on: l.runs_on.clone().map(Into::into),
+            usage: screens::lane_usage(ctx.now, l),
         }
     }
 

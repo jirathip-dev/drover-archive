@@ -1,42 +1,42 @@
 [
   {
     "rule": "lint/destructive-unconfirmed",
-    "at": "sheet#lane-acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx/card#head/button#act-clean",
+    "at": "screen#lane-acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx/card#head/button#act-clean",
     "reason": "Kill and Clean ask for no confirm on purpose: the tap runs a dry run whose sheet holds the confirm (#2131)"
   },
   {
     "rule": "lint/destructive-unconfirmed",
-    "at": "sheet#lane-acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx/card#head/button#act-kill",
+    "at": "screen#lane-acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx/card#head/button#act-kill",
     "reason": "Kill and Clean ask for no confirm on purpose: the tap runs a dry run whose sheet holds the confirm (#2131)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "sheet#lane-acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx",
+    "at": "screen#lane-acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "sheet#lane-acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx/card#head",
+    "at": "screen#lane-acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx/card#head",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "sheet#lane-acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx/card#head/text#head-lines",
+    "at": "screen#lane-acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx/card#head/text#head-lines",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "sheet#lane-acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx/card#head/list#head-links/row#to-0",
+    "at": "screen#lane-acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx/card#head/list#head-links/row#to-0",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "sheet#lane-acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx/card#head/button#act-stop",
+    "at": "screen#lane-acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx/card#head/button#act-stop",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   },
   {
     "rule": "lint/placeholder",
-    "at": "sheet#lane-acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx/section#transcript/message#t1-2/text#t1-2-t",
+    "at": "screen#lane-acme-web-impl-48-contrast-audit-for-every-settings-pane-abxx/section#transcript/message#t1-2/text#t1-2-t",
     "reason": "`acme` is the demo seed's repo name (acme-api, acme-web), not stand-in copy (#2813)"
   }
 ]

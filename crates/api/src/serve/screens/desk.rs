@@ -50,7 +50,7 @@ fn keep(ctx: &Ctx, dev: &str, key: &str, v: &str) -> Result<()> {
 pub(in crate::serve) fn fill(ctx: &Ctx, dev: Option<&str>, path: &str, mut q: Q) -> Q {
     let (Some(dev), true) = (
         dev,
-        path.starts_with(backlog::PATH) || path.starts_with(backlog::PROJECTS),
+        path.starts_with(backlog::PATH) || path.starts_with(backlog::PROJECTS) || path.starts_with("/screens/lanes/"),
     ) else {
         return q;
     };
@@ -151,7 +151,7 @@ fn action(s: &Server<'_>, c: &Call<'_>) -> Option<Result<Answer>> {
     })
 }
 
-fn again(s: &Server<'_>, c: &Call<'_>, path: &str) -> Result<Answer> {
+pub(super) fn again(s: &Server<'_>, c: &Call<'_>, path: &str) -> Result<Answer> {
     let by = c.who.by();
     let mut q = Q::new();
     let was = fleet_of(c.screen);

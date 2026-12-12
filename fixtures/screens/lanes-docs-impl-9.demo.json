@@ -1,4 +1,5 @@
 {
+  "back": "Lanes",
   "blocks": [
     {
       "blocks": [
@@ -66,6 +67,63 @@
     {
       "blocks": [
         {
+          "id": "figures",
+          "items": [
+            {
+              "label": "tok/s · last turn",
+              "value": "—"
+            },
+            {
+              "label": "tok/s · session",
+              "value": "—"
+            },
+            {
+              "label": "cache hit",
+              "value": "—"
+            },
+            {
+              "label": "context",
+              "value": "—"
+            },
+            {
+              "label": "turns",
+              "value": "—"
+            },
+            {
+              "label": "run time",
+              "value": "78m"
+            },
+            {
+              "label": "tokens in",
+              "value": "—"
+            },
+            {
+              "label": "tokens out",
+              "value": "—"
+            },
+            {
+              "label": "think",
+              "value": "—"
+            },
+            {
+              "label": "tool",
+              "value": "—"
+            },
+            {
+              "label": "wait",
+              "value": "—"
+            }
+          ],
+          "type": "stat"
+        }
+      ],
+      "header": "details",
+      "id": "details",
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
           "blocks": [
             {
               "id": "t1-1-t",
@@ -95,10 +153,35 @@
       "header": "transcript",
       "id": "transcript",
       "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "verdict-none",
+          "markdown": "no verdict yet",
+          "type": "text"
+        }
+      ],
+      "header": "verdict · latest for #9",
+      "id": "verdict",
+      "side": true,
+      "type": "section"
+    },
+    {
+      "blocks": [
+        {
+          "id": "brief-none",
+          "markdown": "no stored brief: this lane was spawned before drover kept one",
+          "type": "text"
+        }
+      ],
+      "header": "brief",
+      "id": "brief",
+      "side": true,
+      "type": "section"
     }
   ],
-  "cancel": "Close",
   "id": "lane-docs-impl-9",
   "title": "docs-impl-9",
-  "type": "sheet"
+  "type": "screen"
 }

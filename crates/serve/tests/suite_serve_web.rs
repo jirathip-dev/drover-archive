@@ -47,6 +47,8 @@ mod form_only;
 mod handover;
 #[path = "hosts_screen.rs"]
 mod hosts_screen;
+#[path = "lane_details.rs"]
+mod lane_details;
 #[path = "lanes_sheet.rs"]
 mod lanes_sheet;
 #[path = "lifeboat.rs"]

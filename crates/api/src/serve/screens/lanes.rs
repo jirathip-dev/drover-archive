@@ -9,6 +9,9 @@ use blocks as k;
 use k::{Confirm, Figure, Tone};
 use serde_json::Value;
 
+mod detail;
+pub(in crate::serve) use detail::lane_usage;
+
 pub(super) const AREA: Area = Area {
     screen,
     action,
@@ -18,7 +21,7 @@ pub(super) const AREA: Area = Area {
 fn screen(s: &Server<'_>, ctx: &Ctx, r: &Req<'_>) -> Option<Built> {
     Some(Built::Block(match r.path {
         "/screens/lanes" => lanes_screen(&s.lanes_tab(ctx, r.paired)),
-        p if r.paired && p.starts_with("/screens/lanes/") => s.lane_sheet(ctx, &p[15..])?,
+        p if r.paired && p.starts_with("/screens/lanes/") => s.lane_sheet(ctx, &p[15..], r.q)?,
         _ => return None,
     }))
 }
@@ -29,6 +32,7 @@ fn action(s: &Server<'_>, c: &Call<'_>) -> Option<Result<Answer>> {
         "kill" | "clean" if c.s("confirm") != "1" => Ok(Answer::Whole(wire(&s.dry_run(c.ctx, c.name, &agent)))),
         "kill" | "clean" => act(s, c).map(Answer::closing),
         "stop" => act(s, c).map(Answer::said),
+        "fold" => super::desk::again(s, c, &format!("/screens/lanes/{}", c.screen.strip_prefix("lane-")?)),
         "permit" => s
             .permit(c.ctx, c.who.by(), (&agent, &c.s("request")), &c.s("choice"))
             .map(Answer::said),
@@ -104,6 +108,10 @@ fn lane_row(fleet: &str, l: &LaneRow) -> k::Block {
         .subtitle(plain(sub.join(" · ")))
         .value(l.ago.as_str())
         .tap(sheet(format!("/screens/lanes/{}", l.name)));
+    let row = match &l.usage {
+        Some(u) => row.badge(detail::badge(u)),
+        None => row,
+    };
     row.figure(fig).block()
 }
 
@@ -237,27 +245,6 @@ fn permit(
         .block()
 }
 
-fn details(r: &crate::lanes::RunsOn) -> k::Block {
-    let all = [
-        ("agent", &r.agent),
-        ("harness", &r.harness),
-        ("model", &r.model),
-        ("effort", &r.effort),
-        ("profile", &r.profile),
-        ("host", &r.host),
-        ("shed account", &r.account),
-    ];
-    let rows = (all.into_iter())
-        .filter_map(|(t, v)| Some((t, v.as_deref().filter(|v| !v.is_empty())?)))
-        .map(|(t, v)| titled(format!("d-{}", t.replace(' ', "-")), t).value(v).block())
-        .collect();
-    k::Section::new(vec![rows_list("details-list", rows)])
-        .id("details")
-        .header("details")
-        .footer("as spawned: a later fleet.toml change reaches only new lanes")
-        .block()
-}
-
 impl From<crate::lanes::RunsOn> for crate::api::RunsOn {
     fn from(r: crate::lanes::RunsOn) -> Self {
         crate::api::RunsOn {
@@ -298,7 +285,7 @@ impl Server<'_> {
         Ok(format!("{agent}: {word}"))
     }
 
-    fn lane_sheet(&self, ctx: &Ctx, agent: &str) -> Option<k::Block> {
+    fn lane_sheet(&self, ctx: &Ctx, agent: &str, q: &super::parts::Q) -> Option<k::Block> {
         let (cfg, ev) = (Config::kept(ctx).ok()?, working(&ctx.state).ok()?);
         let list = self.recent_sessions(ctx.now, &cfg)?;
         let all = crate::snapshot::lanes(ctx, &cfg, (&ev, &ev.states), &list);
@@ -323,6 +310,7 @@ impl Server<'_> {
         };
         let age = (l.since > 0).then(|| crate::events::age(ctx.now.saturating_sub(l.since)));
         let issue = at.map(|(n, f)| linked(format!("{f} #{n}"), fc.map(|c| crate::links::issue(c, n))));
+        let pr_n = pr.as_ref().and_then(|p| p.pr);
         let pr = pr.and_then(|p| {
             let n = p.pr?;
             Some(linked(
@@ -374,13 +362,22 @@ impl Server<'_> {
             )
             .buttons(buttons);
         let said = self.tails.sheet(&l).into_iter().map(typed).collect();
-        let mut blocks = vec![head.block()];
-        blocks.extend(l.runs_on.as_ref().map(details));
+        let open = |id: &str| (q.get("open")).is_some_and(|o| o.split(',').any(|x| x == format!("{id}:1")));
+        let mut blocks = vec![head.block(), detail::details(&detail::shown_usage(ctx.now, &l))];
+        blocks.extend(l.runs_on.as_ref().map(|r| detail::spawned(r, open("config"))));
         blocks.push(section("transcript", "transcript", said));
+        if let Some(sp) = spawn.filter(|e| e.issue.is_some()) {
+            let pr_tap = at.zip(fc).zip(pr_n).map(|((_, c), n)| tap(&crate::links::pr(c, n)));
+            blocks.push(detail::verdict(&ev, sp, ctx.now, pr_tap));
+        }
+        let issue_tap = at.zip(fc).map(|((n, _), c)| tap(&crate::links::issue(c, n)));
+        blocks.extend(detail::brief(ctx, agent, spawn, issue_tap, open("brief-rest")));
         Some(
-            k::Modal::new(agent, blocks)
+            k::Screen::new()
                 .id(format!("lane-{agent}"))
-                .cancel("Close")
+                .title(agent)
+                .back("Lanes")
+                .blocks(blocks)
                 .block(),
         )
     }

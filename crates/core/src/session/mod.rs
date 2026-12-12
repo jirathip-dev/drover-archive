@@ -25,6 +25,9 @@ pub struct Session {
     pub life: Life,
     pub note: Option<String>,
     pub account: Option<String>,
+    /// The agent's last usage report and shed's turn stats, for an ACP session that sent them.
+    pub usage: Option<crate::shed::proto::AcpUsage>,
+    pub stats: Option<crate::shed::proto::AcpStats>,
 }
 
 /// Running with its reported status, or exited with its code and the last status it reported.
@@ -124,6 +127,8 @@ impl From<TerminalInfo> for Session {
             rss_mb: t.resources.map(|u| u.rss_mb),
             life,
             account: t.account,
+            usage: t.session.as_ref().and_then(|a| a.usage.clone()),
+            stats: t.session.and_then(|a| a.stats),
         }
     }
 }

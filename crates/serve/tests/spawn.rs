@@ -648,6 +648,17 @@ fn real_claude_spawn_writes_brief_and_logs_event() {
         .rfind(|e| e.kind == "spawn")
         .unwrap();
     assert_eq!(ev.val("port"), lane_port(None, "sendmeter/issue-12", &[]));
+    let kept = std::fs::read_to_string(drover::spawn::brief_copy(&c, "sendmeter-impl-12")).unwrap();
+    assert_eq!(
+        kept, brief,
+        "drover keeps its own copy of the brief, outside the worktree"
+    );
+    assert!(!drover::spawn::brief_copy(&c, "sendmeter-impl-12").starts_with(&wt));
+    assert_eq!(
+        drover::spawn::briefed_spec(&c, "sendmeter-impl-12"),
+        Some(drover::devices::sha256(b"AC: it works")),
+        "the spec body it was briefed from, for the lane view's changed mark"
+    );
     assert_eq!(
         (ev.val("confirmed"), ev.val("phase")),
         (&json!(true), &json!("first_token"))

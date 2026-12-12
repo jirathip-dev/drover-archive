@@ -30,7 +30,7 @@ pub(super) use cards::{asked_here, needs_human_why, pending};
 pub(super) use code::Miss as CodeMiss;
 pub(super) use designs::is_folder as is_design_folder;
 pub(super) use desk::{events_page, fill, gate_path, gate_run, gates, issues, kept_file, opens, step};
-pub(super) use lanes::said;
+pub(super) use lanes::{lane_usage, said};
 pub(super) use parts::{iso, line, state, ticking, Res};
 pub use places::page_places;
 pub(super) use sheets::{check_file, issue_data, tap};
@@ -120,7 +120,7 @@ impl Server<'_> {
         let snap = Some(self.snapshot().1.ts).filter(|t| *t > 0);
         let age = snap.map(|t| ctx.now.saturating_sub(t));
         if let Some(b) = match &mut v {
-            k::Block::Screen(s) => s.blocks.as_mut(),
+            k::Block::Screen(s) if !s.id.as_deref().is_some_and(|i| i.starts_with("lane-")) => s.blocks.as_mut(),
             _ => None,
         } {
             let line = snap.map_or(Shown::from("as of: not yet known"), |t| {

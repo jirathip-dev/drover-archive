@@ -67,6 +67,9 @@
               "value": "70s"
             },
             {
+              "badge": {
+                "text": "— tok/s · 88% cache"
+              },
               "figure": {
                 "act": "rev",
                 "coat": "gry",
@@ -84,6 +87,9 @@
               "value": "43m"
             },
             {
+              "badge": {
+                "text": "42 tok/s · 91% cache"
+              },
               "figure": {
                 "act": "impl",
                 "coat": "gry",

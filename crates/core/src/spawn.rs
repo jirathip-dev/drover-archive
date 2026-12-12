@@ -879,6 +879,33 @@ pub fn status(r: &dyn Runner, wt: &str) -> Result<String> {
     ok(r, "git", &args.collect::<Vec<_>>())
 }
 
+/// Drover's own copy of lane `agent`'s brief, written at its spawn: a cleaned or remote lane still shows it.
+pub fn brief_copy(ctx: &Ctx, agent: &str) -> PathBuf {
+    ctx.state.with_file_name("briefs").join(format!("{agent}.md"))
+}
+
+/// The sha256 of issue `fleet` #`issue`'s spec body that lane `agent` was briefed from, kept beside its brief.
+pub fn briefed_spec(ctx: &Ctx, agent: &str) -> Option<String> {
+    std::fs::read_to_string(brief_copy(ctx, agent).with_extension("spec"))
+        .ok()
+        .filter(|s| !s.is_empty())
+}
+
+fn keep_brief(ctx: &Ctx, (fleet, issue): (&str, u64), p: &Plan, text: &str) -> Result<()> {
+    crate::hosts::write(&p.brief, text).context("writing the brief")?;
+    let copy = brief_copy(ctx, &p.agent);
+    std::fs::create_dir_all(copy.parent().unwrap_or(&copy))?;
+    crate::config::write_atomic(&copy, text).context("keeping the brief")?;
+    let sha = spec_sha(ctx, fleet, issue).unwrap_or_default();
+    crate::config::write_atomic(&copy.with_extension("spec"), &sha).context("keeping the brief")
+}
+
+/// The sha256 of issue `fleet` #`issue`'s cached spec body.
+pub fn spec_sha(ctx: &Ctx, fleet: &str, issue: u64) -> Option<String> {
+    let spec = crate::gh::cached_spec(ctx, fleet, issue)?;
+    Some(crate::devices::sha256(spec.at("body").as_str()?.as_bytes()))
+}
+
 /// Worktree `wt`'s unsaved work, readable: its uncommitted files (`OWN_FILES` aside) and unpushed commits.
 pub fn unsaved(r: &dyn Runner, wt: &Path) -> Option<(u64, u64)> {
     let wt = wt.to_string_lossy();
@@ -1382,7 +1409,7 @@ fn start(
             &recipe,
         )
     };
-    crate::hosts::write(&p.brief, &brief_text).context("writing the brief")?;
+    keep_brief(ctx, (fleet, issue), &p, &brief_text)?;
     if p.role == "verify" {
         let vb = include_str!("../../../scripts/verify-browser.mjs");
         crate::hosts::write(&p.worktree.join(".verify-browser.mjs"), vb)?;
