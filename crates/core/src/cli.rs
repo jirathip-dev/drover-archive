@@ -1133,7 +1133,7 @@ pub fn main_with(args: Vec<String>, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Wri
     };
     let kicks_own = matches!(
         cli.cmd,
-        Cmd::Turn { .. } | Cmd::Verdict(crate::gate::cmd::Args { cmd: None, .. })
+        Cmd::Turn { .. } | Cmd::Verdict(crate::gate::cmd::Args { cmd: None, .. }) | Cmd::Done { .. }
     );
     if let (true, Some(lane)) = (kicks_own, crate::config::env("DROVER_LANE")) {
         std::fs::write(hook::turn_mark(&ctx.state, &lane), "turn").ok();

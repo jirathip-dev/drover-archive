@@ -240,6 +240,47 @@ fn a_review_lanes_turn_end_after_its_verdict_kicks_nothing() {
 }
 
 #[test]
+fn done_no_change_marks_the_turn_and_a_blocked_stop_kicks_nothing() {
+    let c = ctx(&tmpdir("kick-done"), CONFIG);
+    std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
+    std::env::remove_var("DROVER_OUTBOX");
+    set_env("DROVER_LANE", "sendmeter:24:impl");
+    let mark = drover::hook::turn_mark(&c.state, "sendmeter:24:impl");
+    std::fs::write(&mark, "prompt").unwrap();
+    let stop = || {
+        let r = Fake::default();
+        let body = json!({"hook_event_name": "Stop", "session_id": "s"}).to_string();
+        let argv = ["drover", "hook", "--role", "impl"].map(String::from).to_vec();
+        let mut out = vec![];
+        assert_eq!(drover::main_with(argv, &c, &r, &mut out, &mut body.as_bytes()), 0);
+        let kicks = r
+            .calls
+            .borrow()
+            .iter()
+            .filter(|x| x.contains(" kick sendmeter 24 --why stop"))
+            .count();
+        (kicks, String::from_utf8_lossy(&out).into_owned())
+    };
+    let (k1, out1) = stop();
+    let (k2, out2) = stop();
+    std::fs::write(&mark, "prompt").unwrap();
+    let (code, done_out) = run(
+        &c,
+        &Fake::default(),
+        &["done", "--no-change", "already fixed", "sendmeter", "24"],
+    );
+    assert_eq!(code, 0, "{done_out}");
+    let (k3, out3) = stop();
+    std::env::remove_var("DROVER_LANE");
+    assert_eq!(k1, 0, "a Stop blocked with TURN_ASK kicks nothing");
+    assert!(out1.contains("end your turn with `drover turn"), "{out1}");
+    assert_eq!(k2, 1, "the silent Stop after asking kicks once");
+    assert!(out2.is_empty(), "{out2}");
+    assert_eq!(k3, 0, "`drover done --no-change` marks the turn");
+    assert!(out3.is_empty(), "{out3}");
+}
+
+#[test]
 fn turn_working_kicks_nothing_and_any_other_turn_end_kicks_its_issue() {
     let c = ctx(&tmpdir("kick-turn"), CONFIG);
     std::fs::create_dir_all(c.state.parent().unwrap()).unwrap();
