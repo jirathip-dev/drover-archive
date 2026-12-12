@@ -86,13 +86,21 @@ harness = "claude"
 profile = "lane-impl"
 model = "opus"
 effort = "high"                              # none | low | medium | high | xhigh
-mcp = ["<dev-server>"]                       # servers from the repo's .mcp.json; default none
+mcp = ["<dev-server>"]                       # narrows the repo's .agents/tools.toml; without one, servers from .mcp.json; default none
 
 [fleet.app.role.rev]
 harness = "claude"
 profile = "lane-rev"
 model = "sonnet"
 ```
+
+A repo may list its MCP servers (defined in `.mcp.json`) and the CLIs its lanes need in `.agents/tools.toml`
+(`[[server]]` and `[[cli]]` entries, each with an optional `roles` list; docs/architecture/repo-tools/). drover reads
+it from the fleet clone; a role's `mcp` then only narrows it (unset: the role's whole list, `[]`: no server), a name
+it does not give that role is `BAD_VALUE`, and `mcp_deny` still refuses `MCP_FORBIDDEN`. Before each start shed's
+`tools.check` says whether the role's agent can load it all on this host; anything missing refuses the spawn
+`TOOLS_MISSING`. `drover set --agent` warns first and `drover doctor` prints one `tools` row per role with a list.
+drover never installs a CLI.
 
 Then write the per-role folders and the lane hook:
 

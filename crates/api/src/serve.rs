@@ -2280,7 +2280,7 @@ fn config_sheet(
         efforts: strs(crate::providers::get(&r.harness).efforts()),
         model_default: r.harness.clone(),
         effort_default: l.effort.clone().unwrap_or_else(|| "none".into()),
-        mcp: r.mcp.clone(),
+        mcp: r.mcp.clone().unwrap_or_default(),
     };
     let conductor = fc.role.get("conductor").map(|r| Conductor {
         default: r.default,

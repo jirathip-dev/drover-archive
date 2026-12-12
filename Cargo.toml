@@ -63,12 +63,14 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time"
 toml = "1"
 # #375: TS bindings for the board (assets/types/), behind the `ts` feature only: never in the release build.
 ts-rs = { version = "12", features = ["serde-json-impl"] }
-# #298, #455, #1666, #1667, #2381: shed's one client from crates.io (its wire types as `shed_client::proto`).
-shed-client = "0.2.2"
+# #298, #455, #1666, #1667, #2381: shed's one client (its wire types as `shed_client::proto`); #2853 (q6257): its v0.2.4 tag from the public mirror until crates.io has it.
+shed-client = { git = "https://gitlab.com/guyjrt/shed", tag = "v0.2.4" }
 # #1676: launchd and systemd jobs (the tick, the service, housekeeping, serve, backup), owner-approved in #1567's ADR.
 farrier-service = "0.1"
 # #2571: a repo's .agents/skills/ listed in lane briefs, read the way shed reads it.
 shed-skills = "0.2"
+# #2853: a repo's .agents/tools.toml and .mcp.json, parsed the way shed and cooee parse them (ADR #2852); same pin as shed-client (q6257).
+shed-tools = { git = "https://gitlab.com/guyjrt/shed", tag = "v0.2.4" }
 # #1339: blocks' theme rules (Scheme, gate), #1342: its typed kinds and ops; #2873: blocks' staging head, from its public mirror.
 blocks = { git = "https://gitlab.com/guyjrt/blocks", rev = "77f160d6ed9a3377e3aafdb9529df49992af074f" }
 drover = { path = "crates/cli" }

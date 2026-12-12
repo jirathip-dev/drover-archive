@@ -765,9 +765,8 @@ pub struct Role {
     pub model: Option<String>,
     /// Reasoning effort, mapped per harness (`harness::effort_ok`); `[limits].effort` when unset.
     pub effort: Option<String>,
-    /// MCP servers (by `.mcp.json` name) the lane gets; none by default.
-    #[serde(default)]
-    pub mcp: Vec<String>,
+    /// The MCP servers (by name) the lane gets: narrows the repo's `.agents/tools.toml` list; unset is that whole list, or none without the file.
+    pub mcp: Option<Vec<String>>,
     /// A file appended to the role's kind prompt (`roles/impl.md` for a build, `roles/rev.md` for a check).
     pub prompt: Option<String>,
     /// Host tags this role's lanes need besides the fleet's.

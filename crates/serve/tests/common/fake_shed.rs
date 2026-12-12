@@ -83,6 +83,8 @@ pub struct State {
     pub uploads: BTreeMap<String, Vec<u8>>,
     /// `$SHED_UPLOAD_MAX`: a file past it is `LIMIT` and deleted (none: no cap).
     pub upload_max: Option<u64>,
+    /// What `tools.check` answers as `missing` for every agent and list.
+    pub tools_missing: Vec<Value>,
     /// The last start phase a prompt to an ACP terminal gets (none: all four, `spawned` to `first_token`).
     pub phase_last: Option<String>,
 }
@@ -648,6 +650,7 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
             v => Ok(v.clone()),
         },
         "account.login" => Ok(login(p, terms)),
+        "tools.check" => Ok(json!({"servers": [], "missing": st.tools_missing})),
         _ if !terms.contains_key(&name) => Err(gone()),
         "get" => Ok(terms[&name].clone()),
         "upload" => upload(p, &mut st.uploads, st.upload_max),

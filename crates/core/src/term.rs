@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 #[derive(Clone, Debug, Default)]
 pub struct Acp {
     pub cmd: Vec<String>,
-    pub mcp: Vec<Value>,
+    pub tools: Option<crate::shed::proto::Tools>,
     pub meta: Option<Value>,
     pub awake: bool,
     pub account: Option<crate::config::Account>,
@@ -78,7 +78,7 @@ impl Shed {
             env: j.env.into_iter().collect(),
             model: j.model,
             effort: j.effort,
-            mcp_servers: acp.mcp.clone(),
+            tools: acp.tools.clone(),
             meta: acp.meta.as_ref().and_then(|m| m.as_object().cloned()),
             no_hibernate: acp.awake,
             account: acp.account.as_ref().map(|a| a.word().to_string()),

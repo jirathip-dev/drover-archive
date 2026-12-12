@@ -76,8 +76,8 @@ pub(crate) fn profiles(cfg: &Config) -> Vec<(&str, &Fleet, &str, &Role, String)>
 /// Write every harness's files for every role's profile, so `drover set` alone can switch a role's harness; a generated profile no role names any more (a retired role's) is removed.
 pub fn profiles_sync(ctx: &Ctx, cfg: &Config, usage: &dyn Fn(Local) -> String, out: &mut dyn Write) -> Result<()> {
     let all = profiles(cfg);
-    for (_, f, role, r, profile) in &all {
-        access::mcp_servers(cfg, f, r)?;
+    for (fleet, f, role, r, profile) in &all {
+        crate::tools::for_role(cfg, fleet, role, r)?;
         let local = Local::profile(cfg, profile);
         let usage = usage(local);
         for h in providers::lanes() {
@@ -147,9 +147,8 @@ pub struct Plan {
     pub lane: String,
     pub env: std::collections::BTreeMap<String, String>,
     pub port: u16,
-    /// The only MCP servers the lane gets, and the lane-local file a harness reads them from.
-    pub mcp: serde_json::Map<String, Value>,
-    pub mcp_file: PathBuf,
+    /// The only MCP servers and the CLIs the lane gets (`tools::for_role`), passed to shed as they are.
+    pub tools: crate::shed::proto::Tools,
     /// Display title head (`<fleet> · <role> #<issue>`) and the full lane title built from it.
     pub head: String,
     pub title: String,
@@ -236,7 +235,6 @@ impl Plan {
         self.env.insert("DROVER_HOST".into(), pl.name.clone());
         self.worktree = pl.root.join(f.repo_name()).join(&self.branch);
         self.brief = self.worktree.join(".brief.md");
-        self.mcp_file = self.worktree.join(".mcp.lane.json");
         self.kick = format!("Read {} and execute it fully.", self.brief.display());
     }
 }
@@ -369,7 +367,6 @@ pub fn plan(ctx: &Ctx, cfg: &Config, fleet: &str, issue: u64, role: &str) -> Res
     };
     let kick = format!("Read {} and execute it fully.", brief.display());
     let lane = format!("{fleet}:{issue}:{role}");
-    let mcp_file = worktree.join(".mcp.lane.json");
     let events = working(&ctx.state)?;
     let st = fold(&events);
     let open = st.values().filter(|s| !s.done()).flat_map(|s| s.lanes.values());
@@ -401,8 +398,7 @@ pub fn plan(ctx: &Ctx, cfg: &Config, fleet: &str, issue: u64, role: &str) -> Res
         lane,
         env,
         port,
-        mcp: access::mcp_servers(cfg, f, r)?,
-        mcp_file,
+        tools: crate::tools::for_role(cfg, fleet, role, r)?,
         head,
         title,
         sandbox: f.sandbox,
@@ -607,20 +603,6 @@ pub fn unguarded(ctx: &Ctx, (profile, family, h): (&str, &str, &str), id: &str) 
     } else {
         String::new()
     }
-}
-
-pub(crate) fn acp_mcp(p: &Plan) -> Vec<Value> {
-    let pairs = |v: &Value| -> Vec<Value> {
-        let kv = v.as_object().into_iter().flatten();
-        kv.map(|(k, v)| json!({"name": k, "value": v})).collect()
-    };
-    p.mcp
-        .iter()
-        .map(|(name, s)| match s["type"].as_str() {
-            Some(t @ ("http" | "sse")) => json!({"type": t, "name": name, "url": s["url"], "headers": pairs(&s["headers"])}),
-            _ => json!({"name": name, "command": s["command"], "args": s.get("args").unwrap_or(&json!([])), "env": pairs(&s["env"])}),
-        })
-        .collect()
 }
 
 fn no_webkit(ctx: &Ctx, cfg: &Config, ev: &[Event], (fleet, issue): (&str, u64), e: &anyhow::Error) {
@@ -1415,7 +1397,6 @@ fn start(
         crate::hosts::write(&p.worktree.join(".verify-browser.mjs"), vb)?;
     }
     copy_included(&f.local_path(), &p.worktree)?;
-    bt.0.acp.is_none().then(|| h.prepare(ctx, r, &p)).transpose()?;
     let _secrets = deliver(ctx, &p)?;
     if p.sandbox.is_some() {
         let rules = serde_json::to_string_pretty(&crate::sandbox::settings(ctx, f, &p))?;

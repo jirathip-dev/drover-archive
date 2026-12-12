@@ -875,7 +875,7 @@ pub fn of_impl(r: &Role) -> Role {
     let mut o = Role {
         profile: Some("lane-orchestrator".into()),
         account: None,
-        mcp: vec![],
+        mcp: Some(vec![]),
         default: true,
         ..r.clone()
     };
@@ -1184,8 +1184,7 @@ fn start(
         lane: format!("{fleet}:-:orchestrator"),
         env: f.env.clone(),
         port: crate::spawn::lane_port(f.port_range.as_deref(), &format!("{fleet}/{agent}"), &[]),
-        mcp: crate::access::mcp_servers(cfg, f, &role)?,
-        mcp_file: dir.join(".mcp.lane.json"),
+        tools: crate::tools::for_role(cfg, fleet, "orchestrator", &role)?,
         title: crate::spawn::lane_title(&head, t.str("title").unwrap_or_default()),
         head,
         sandbox: None,

@@ -22,7 +22,7 @@ harness = "claude"
 profile = "lane-impl"
 model = "opus"
 effort = "xhigh"                 # none|low|medium|high|xhigh: Claude effort
-mcp = ["supabase-dev"]        # only these servers from the repo's .mcp.json; default none
+mcp = ["supabase-dev"]        # narrows the repo's .agents/tools.toml (unset: its whole list); without it, these from .mcp.json; default none
 
 [fleet.api.role.rev]
 harness = "claude"

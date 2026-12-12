@@ -1,8 +1,3 @@
-use crate::config::{Config, Fleet, Role};
-use crate::{events::Json, gate::refused};
-use anyhow::{anyhow, Context, Result};
-use serde_json::{Map, Value};
-
 /// `(month 1-12, day)` of a day number since 1970-01-01 (Hinnant's `civil_from_days`).
 pub fn civil_month_day(days: u64) -> (u64, u64) {
     let doe = (days + 719_468) % 146_097;
@@ -17,39 +12,4 @@ pub fn civil_year(days: u64) -> u64 {
     let (z, (m, _)) = (days + 719_468, civil_month_day(days));
     let doe = z % 146_097;
     z / 146_097 * 400 + (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365 + u64::from(m <= 2)
-}
-
-fn glob(g: &[u8], s: &[u8]) -> bool {
-    match g {
-        [] => s.is_empty(),
-        [b'*', rest @ ..] => (0..=s.len()).any(|i| s.get(i..).is_some_and(|t| glob(rest, t))),
-        [c, rest @ ..] => s.split_first().is_some_and(|(h, t)| h == c && glob(rest, t)),
-    }
-}
-
-/// The role's MCP servers, copied by name from the repo's `.mcp.json` (`MCP_FORBIDDEN` if one matches `mcp_deny`).
-pub fn mcp_servers(cfg: &Config, f: &Fleet, role: &Role) -> Result<Map<String, Value>> {
-    for n in &role.mcp {
-        if let Some(d) = cfg
-            .mcp_deny
-            .iter()
-            .find(|d| glob(d.to_lowercase().as_bytes(), n.to_lowercase().as_bytes()))
-        {
-            return refused(
-                "MCP_FORBIDDEN",
-                format!("MCP server `{n}` matches mcp_deny `{d}`; lanes never get it"),
-            );
-        }
-    }
-    if role.mcp.is_empty() {
-        return Ok(Map::new());
-    }
-    let src = f.local_path().join(".mcp.json");
-    let text = std::fs::read_to_string(&src).with_context(|| format!("cannot read {}", src.display()))?;
-    let all: Value = serde_json::from_str(&text).with_context(|| format!("{}: not JSON", src.display()))?;
-    let get = |n: &String| all.at("mcpServers").get(n).cloned().map(|v| (n.clone(), v));
-    role.mcp
-        .iter()
-        .map(|n| get(n).ok_or_else(|| anyhow!("MCP server `{n}` is not in {}", src.display())))
-        .collect()
 }

@@ -48,6 +48,7 @@ pub fn doctor(ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, json: bool, config
             checks(ctx, &cfg, r, &mut rows);
             rows.extend(sample.iter().flat_map(|s| limit_rows(&cfg, r, s)));
             rows.extend(just_rows(ctx, &cfg, r));
+            rows.extend(crate::tools::doctor(&cfg, r));
             rows.extend(crate::status::doctor(ctx, &cfg));
             rows.extend(crate::backup::doctor(ctx, &cfg, r));
             rows.extend(crate::roots::caches(ctx, &cfg).lines().map(|l| format!("✓ {l}")));

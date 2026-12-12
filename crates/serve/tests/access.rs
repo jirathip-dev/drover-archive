@@ -101,7 +101,7 @@ fn mcp_allowlist_is_the_only_mcp_and_prod_is_refused() {
         (&serde_json::json!("run"), &serde_json::json!("claude-acp")),
         "{start}"
     );
-    let names: Vec<&Value> = start["params"]["mcp_servers"]
+    let names: Vec<&Value> = start["params"]["tools"]["servers"]
         .as_array()
         .unwrap()
         .iter()
@@ -115,7 +115,7 @@ fn mcp_allowlist_is_the_only_mcp_and_prod_is_refused() {
 
     assert_eq!(run(&c, &Fake::default(), &["profiles", "sync"]).0, 0);
     spawn(&c, &sh, 12);
-    let lane = &sh.started()["mcp_servers"];
+    let lane = &sh.started()["tools"]["servers"];
     let names: Vec<&Value> = lane.as_array().unwrap().iter().map(|s| &s["name"]).collect();
     assert_eq!(names, ["supabase-dev"], "{lane}");
     assert_eq!(lane[0]["args"][0], "dev");
@@ -129,7 +129,7 @@ fn mcp_allowlist_is_the_only_mcp_and_prod_is_refused() {
     let sh2 = FakeShed::attached(&c2);
     assert_eq!(run(&c2, &Fake::default(), &["profiles", "sync"]).0, 0);
     spawn(&c2, &sh2, 12);
-    assert!(sh2.started().get("mcp_servers").is_none(), "none: {}", sh2.started());
+    assert!(sh2.started().get("tools").is_none(), "none: {}", sh2.started());
 
     for bad in ["supabase-prod", "Supabase-PROD-ro"] {
         let c = ctx(&d, &config(&d, &format!("mcp = [\"supabase-dev\", \"{bad}\"]")));

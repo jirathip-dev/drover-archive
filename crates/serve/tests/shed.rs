@@ -7,6 +7,8 @@ mod judged;
 mod lane_states;
 #[path = "models_shed/mod.rs"]
 mod models_shed;
+#[path = "repo_tools/mod.rs"]
+mod repo_tools;
 #[path = "run_calls/mod.rs"]
 mod run_calls;
 #[path = "shed_accounts/mod.rs"]
@@ -260,7 +262,7 @@ fn a_shed_acp_fleet_starts_its_lane_as_an_acp_session_with_the_brief_as_its_firs
     assert_eq!((&start["policy"], &start["account"]), (&json!("allow"), &json!("work")));
     assert_eq!(start["meta"], serde_json::from_str::<Value>(&META).unwrap());
     assert!(
-        start.get("mcp_servers").is_none(),
+        start.get("tools").is_none() && start.get("mcp_servers").is_none(),
         "a role with no mcp sends none: {start}"
     );
     assert!(!wt.join(".mcp.lane.json").exists(), "no MCP file");
@@ -303,43 +305,6 @@ fn a_shed_acp_fleet_starts_its_lane_as_an_acp_session_with_the_brief_as_its_firs
     );
     assert_eq!(b.last("state")["state"], "working", "the prompt starts a turn");
     assert!(!b.methods().iter().any(|m| m == "keys"), "{:?}", b.methods());
-}
-
-#[test]
-fn an_acp_lane_gets_only_its_roles_mcp_servers_in_acps_shape() {
-    let b = FakeShed::new();
-    let d = tmpdir("acp-mcp");
-    let repo = d.join("repo");
-    std::fs::create_dir_all(&repo).unwrap();
-    let all = json!({"mcpServers": {
-        "docs": {"command": "npx", "args": ["docs"], "env": {"K": "v"}},
-        "web": {"type": "http", "url": "http://x", "headers": {"H": "h"}},
-        "other": {"command": "other"}}});
-    std::fs::write(repo.join(".mcp.json"), all.to_string()).unwrap();
-    let cfg = acp_config(&b.sock, "claude")
-        .replace(
-            "harness = \"claude\"",
-            "harness = \"claude\"\nmcp = [\"docs\", \"web\"]",
-        )
-        .replace("/tmp/does-not-matter/sendmeter", repo.to_str().unwrap());
-    let c = acp_ctx("acp-mcp", &cfg);
-    let f = acp_fake(&["echo", "claude-agent-acp"]);
-    let (code, out) = run(&c, &b.cli(&f), &["spawn", "sendmeter", "12", "impl"]);
-    assert_eq!(code, 0, "{out}");
-    let wt = c.worktrees.join("sendmeter/issue-12");
-    assert!(
-        !wt.join(".mcp.lane.json").exists(),
-        "no MCP file: the servers ride the run call"
-    );
-    let start = b.started();
-    assert_eq!(start["meta"], serde_json::from_str::<Value>(&META).unwrap());
-    assert_eq!(
-        start["mcp_servers"],
-        json!([
-            {"name": "docs", "command": "npx", "args": ["docs"], "env": [{"name": "K", "value": "v"}]},
-            {"type": "http", "name": "web", "url": "http://x", "headers": [{"name": "H", "value": "h"}]}
-        ])
-    );
 }
 
 #[test]

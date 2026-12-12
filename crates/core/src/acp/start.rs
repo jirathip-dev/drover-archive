@@ -3,7 +3,7 @@ use crate::config::Config;
 use crate::gate::refused;
 use crate::providers;
 use crate::runner::{argv, Runner};
-use crate::spawn::{acp_mcp, unguarded, Plan, UTILITY_EXEC};
+use crate::spawn::{unguarded, Plan, UTILITY_EXEC};
 use crate::term;
 use crate::Ctx;
 use anyhow::Result;
@@ -43,6 +43,7 @@ pub fn of(
     if f.family(role) == "rev" {
         same_vendor(ctx, cfg, fleet, &agent, &catalog)?;
     }
+    crate::tools::check(r, (fleet, role, id), &p.tools)?;
     if dry_run {
         return Ok((acp, agent, guard));
     }
@@ -95,7 +96,7 @@ pub fn acp_cmd(
     });
     let acp = term::Acp {
         cmd: [argv(&["sh", "-c", &line, "sh"]), cmd].concat(),
-        mcp: acp_mcp(p),
+        tools: (!crate::tools::is_empty(&p.tools)).then(|| p.tools.clone()),
         meta,
         awake: p.sources_secrets(),
         account: p.account.clone(),

@@ -111,6 +111,7 @@ pub mod sweep;
 pub mod term;
 pub mod thread;
 pub mod timer;
+pub mod tools;
 pub mod top;
 pub mod tracker;
 pub mod triage;
@@ -321,6 +322,18 @@ pub fn set(
             }
         }
         models::Seen::read(r).for_role(&cfg, fleet, role, &to).check(m)?;
+    }
+    if let Some((_, agent)) = wanted.iter().find(|(k, _)| *k == "agent") {
+        let lacks = crate::tools::for_role(&cfg, fleet, role, &cur).and_then(|t| crate::tools::missing(r, agent, &t));
+        match lacks {
+            Ok(m) if m.is_empty() => {}
+            Ok(m) => writeln!(
+                out,
+                "warning: {agent} cannot load {fleet}'s {role} tools: {}\n{role} spawns refuse TOOLS_MISSING until it is fixed",
+                crate::tools::say(&m)
+            )?,
+            Err(e) => writeln!(out, "warning: cannot check {agent} against {fleet}'s {role} tools: {e:#}")?,
+        }
     }
     let mut new = text.clone();
     let mut changes = vec![];

@@ -164,7 +164,9 @@ next message starts a fresh one pointed at `.thread.md`. A `shed` fleet's orches
 A server under drover's protocol, or one that does not know a call, is `SHED_VERSION` naming the call.
 
 **Session options and MCP (#941).** An ACP lane starts with one `run` call that carries its provider's session
-options as `meta` and the role's `mcp` servers as `mcp_servers` (ACP's list, empty when the role names none; no file). claude's options load
+options as `meta` and the role's tools as `tools` (#2853: the servers and CLIs of `.agents/tools.toml` narrowed by the
+role's `mcp`, else the role's `mcp`; none when empty; no file). shed converts them to the agent's form and proxies what
+it cannot take; spawn asks shed's `tools.check` first and refuses `TOOLS_MISSING`. claude's options load
 only the project's and local settings, take only that MCP list, and exclude `~/.claude/CLAUDE.md` by path (Claude Code
 reads it as a project file from any folder under `$HOME`), so the lane keeps the host's login and leaves the owner's
 global `CLAUDE.md`, plugins, skills and MCP servers out.

@@ -25,4 +25,5 @@ unknown-registry = "deny"
 unknown-git = "deny"
 allow-git = [
     "https://gitlab.com/guyjrt/blocks",
+    "https://gitlab.com/guyjrt/shed",
 ]
