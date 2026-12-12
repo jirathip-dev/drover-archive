@@ -226,7 +226,7 @@ pub fn check(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write) -> Re
         fire(ctx, cfg, out, &events, (&sp.fleet, sp.issue), "lane-failed-start", d)?;
     }
     let mut held = std::collections::BTreeSet::new();
-    for s in fold(&events).values().filter(|s| !s.done()) {
+    for s in &crate::drive::blocked::alertable(&events) {
         let (idle, mut hits, mut dead) = (ctx.now.saturating_sub(s.last_ts), vec![], vec![]);
         if let (Some(_), Some((role, lane))) = (&agents, s.active_lane()) {
             let spawned = last_spawn(&events, lane);

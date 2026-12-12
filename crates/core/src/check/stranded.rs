@@ -41,7 +41,9 @@ pub(super) fn alert(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, events: &[Even
 
 fn killed(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, events: &[Event]) -> Result<()> {
     let stall = cfg.limits.stall_minutes * 60;
-    for s in (crate::events::fold(events).values()).filter(|s| crate::queue::in_flight(&s.state)) {
+    for s in (crate::events::fold(events).values())
+        .filter(|s| crate::queue::in_flight(&s.state) && !crate::drive::blocked::holding(events, s))
+    {
         let mine = crate::events::of_issue(events, &s.fleet, s.issue);
         let from = mine.iter().rposition(|e| e.kind == "spawn").unwrap_or_default();
         let after = mine.get(from..).unwrap_or_default();

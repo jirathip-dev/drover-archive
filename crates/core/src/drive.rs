@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 
+pub(crate) mod blocked;
 mod ci_red;
 mod deadline;
 pub(crate) mod design;
@@ -1117,9 +1118,8 @@ fn pass(
     fleet: &str,
     sessions: &crate::session::Sessions,
 ) -> Result<()> {
-    let f = cfg.fleet(fleet)?;
-    let agents = sessions.running();
-    let ev = working(&ctx.state)?;
+    let (f, agents) = (cfg.fleet(fleet)?, sessions.running());
+    let ev = blocked::pass(ctx, cfg, r, out, fleet, &agents)?;
     let st = fold(&ev);
     for s in st.values().filter(|s| s.fleet == fleet && !s.done()) {
         let on = crate::events::held_on(&ev, s);

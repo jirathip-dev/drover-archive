@@ -1,3 +1,5 @@
+#[path = "drive/blocked_hold.rs"]
+mod blocked_hold;
 #[path = "drive/board_drive.rs"]
 mod board_drive;
 #[path = "drive/ci_flaky.rs"]
@@ -134,13 +136,8 @@ fn drive(c: &drover::Ctx, r: &Fake) -> (String, Vec<String>) {
     let (code, out) = run(c, r, &["drive", "sendmeter"]);
     assert_eq!(code, 0, "{out} {:?}", r.calls.borrow());
     let new = read(&c.state).unwrap().to_vec().split_off(before);
-    (
-        out,
-        new.iter()
-            .filter(|e| e.kind == "driven")
-            .map(|e| e.str("step").unwrap().to_string())
-            .collect(),
-    )
+    let steps = new.iter().filter(|e| e.kind == "driven");
+    (out, steps.map(|e| e.str("step").unwrap().to_string()).collect())
 }
 
 fn idle(c: &drover::Ctx, r: &Fake) {

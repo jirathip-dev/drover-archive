@@ -892,7 +892,7 @@ pub fn scan_where(
     let states: Vec<IssueState> = crate::events::with_states(events, mine);
     for s in states {
         let Some(lane) = main_lane(&s).cloned().or_else(|| {
-            (matches!(s.state.as_str(), "needs-human" | "design") || crate::design::impl_held(events, &s).is_some())
+            (matches!(s.state.as_str(), "needs-human" | "design") || crate::drive::blocked::laneless(&log, &s))
                 .then(String::new)
         }) else {
             continue;
