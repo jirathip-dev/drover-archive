@@ -136,8 +136,22 @@ fn ask(
     Ok(0)
 }
 
+fn scope_skipped(s: &StepRun) -> bool {
+    let Ok(log) = std::fs::read_to_string(&s.log_path) else {
+        return false;
+    };
+    gatekeeper::scope_skip(&s.name, &log).is_some()
+}
+
 fn found(s: &StepRun) -> Vec<Finding> {
     let log = std::fs::read_to_string(&s.log_path).unwrap_or_default();
+    if let Some(why) = gatekeeper::scope_skip(&s.name, &log) {
+        return vec![Finding {
+            gate: s.name.clone(),
+            at: String::new(),
+            what: format!("skipped for scope: {why}"),
+        }];
+    }
     let mut all = gatekeeper::findings(&s.name, &log);
     if all.is_empty() {
         let own: Vec<&str> = log
@@ -166,7 +180,7 @@ fn ended(
 ) -> Result<i32> {
     let mut steps = runs::steps(ctx, run.id)?;
     steps.retain(|s| s.name != plan::NIGHTLY);
-    let red: Vec<(&StepRun, Vec<Finding>)> = (steps.iter().filter(|s| s.state == "failure"))
+    let red: Vec<(&StepRun, Vec<Finding>)> = (steps.iter().filter(|s| s.state == "failure" || scope_skipped(s)))
         .map(|s| (s, found(s)))
         .collect();
     let clean = checks(events, fleet).rfind(|e| green(e)).and_then(|e| e.str("sha"));

@@ -408,11 +408,11 @@ type Reds = (Option<(u32, String)>, Vec<(String, String)>);
 fn failed(steps: &[StepRun]) -> Reds {
     let failed = |s: &&StepRun| s.state == "failure" && !s.spec.optional;
     let red = steps.iter().find(failed).map(|s| (s.idx, s.name.clone()));
-    let whys = steps
-        .iter()
-        .filter(failed)
-        .map(|s| (s.name.clone(), format!("exit {}", s.exit_code.unwrap_or_default())))
-        .collect();
+    let why = |s: &StepRun| match s.exit_code {
+        Some(0) => scope_skip(s).map_or_else(|| "exit 0".into(), |w| format!("skipped for scope: {w}")),
+        c => format!("exit {}", c.unwrap_or_default()),
+    };
+    let whys = steps.iter().filter(failed).map(|s| (s.name.clone(), why(s))).collect();
     (red, whys)
 }
 
@@ -493,12 +493,11 @@ fn step(
                 let what = format!("sent back by runners, run on the Mini ({why})");
                 super::alerts::down(ctx, cfg, t.word(), run, &what)?;
             }
-            let green = ran.code() == 0;
-            if green {
+            let (state, why) = step_verdict(run, s, &ran);
+            if state == "success" {
                 record(ctx, (run, s), (base, tree), &ran)?;
             }
-            let state = if green { "success" } else { "failure" };
-            (state, ran.why().to_string(), Some(ran.code()))
+            (state, why, Some(ran.code()))
         }
         Ok(Outcome::Infra(i)) => return infra(ctx, cfg, (run, s), (name, co), &i).map(Some),
     };
@@ -523,6 +522,23 @@ fn step(
         return Ok(Some(End::Stopped(s.idx, state, why)));
     }
     Ok(None)
+}
+
+fn scope_skip(s: &StepRun) -> Option<String> {
+    let log = std::fs::read_to_string(&s.log_path).ok()?;
+    crate::gatekeeper::scope_skip(&s.name, &log).map(str::to_string)
+}
+
+fn step_verdict(run: &Run, s: &StepRun, ran: &Ran) -> (&'static str, String) {
+    if ran.code() != 0 {
+        return ("failure", ran.why().to_string());
+    }
+    if run.pipeline == super::plan::DAILY {
+        if let Some(w) = scope_skip(s) {
+            return ("failure", format!("skipped for scope: {w}"));
+        }
+    }
+    ("success", ran.why().to_string())
 }
 
 type Part<'a> = dyn Fn(&StepRun, bool, &Config) -> Result<Outcome, String> + 'a;

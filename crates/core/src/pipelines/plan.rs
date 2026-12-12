@@ -114,7 +114,7 @@ pub fn daily(f: &Fleet, tiers: &super::tier::Tiers, (gatekeeper, coverage): (boo
     let gates = tiers
         .daily()
         .iter()
-        .map(|g| (g.as_str(), crate::gatekeeper::id_line(g)));
+        .map(|g| (g.as_str(), crate::gatekeeper::ci_id_line(g)));
     let has_cov = tiers.is_daily(crate::gatekeeper::COVERAGE);
     let ci = [
         (NIGHTLY, crate::gatekeeper::nightly_line()),
@@ -247,5 +247,23 @@ mod tests {
         let plan = daily(&f, &Tiers::for_test(&["rust/complexity"]), (true, true));
         let names: Vec<&str> = plan.parts.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["rust/complexity"]);
+    }
+
+    #[test]
+    fn daily_plan_pins_unscoped_ci_gatekeeper_flags() {
+        let f = fleet_cfg("");
+        let plan = daily(&f, &Tiers::for_test(&["rust/dead-code", "local/assets"]), (true, true));
+        for p in &plan.parts {
+            assert!(p.run.contains("--ci"), "{}: missing --ci in `{}`", p.name, p.run);
+            assert!(
+                !p.run.contains("--base"),
+                "{}: unexpected --base in `{}`",
+                p.name,
+                p.run
+            );
+            if p.name != NIGHTLY {
+                assert!(p.run.contains("--all"), "{}: missing --all in `{}`", p.name, p.run);
+            }
+        }
     }
 }
