@@ -38,7 +38,7 @@ fn commit(seed: &Path, file: &str, push: &str) -> String {
     git(seed, &["rev-parse", "HEAD"])
 }
 
-fn pass() -> (usize, u128) {
+fn pass(merge: bool) -> (usize, usize, u128) {
     let d = tmpdir("perf-fetches");
     let (origin, seed, local) = (d.join("origin.git"), d.join("seed"), d.join("local"));
     git(&d, &["init", "-q", "--bare", "-b", "staging", origin.to_str().unwrap()]);
@@ -54,7 +54,11 @@ fn pass() -> (usize, u128) {
         &CONFIG.replace("/tmp/does-not-matter/sendmeter", local.to_str().unwrap()),
     );
     let _sh = FakeShed::attached(&c);
-    let ok = json!([{"__typename": "CheckRun", "name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}]);
+    let checks = if merge {
+        json!([{"__typename": "CheckRun", "name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}])
+    } else {
+        json!([{"__typename": "CheckRun", "name": "ci", "status": "IN_PROGRESS", "conclusion": null}])
+    };
     let mut f = Fake::default()
         .reply("gh pr merge", "")
         .reply("gh pr view 1", &json!({"mergeCommit": {"oid": "m3rg3"}}).to_string())
@@ -71,7 +75,7 @@ fn pass() -> (usize, u128) {
         append(&c.state, &Event::new(20, "sendmeter", Some(n), "verdict", v)).unwrap();
         let pr = json!({"ts": 0, "branch": branch, "pr": {"number": 10 + n, "state": "OPEN"}});
         std::fs::write(cache.join(format!("pr-sendmeter-{n}.json")), pr.to_string()).unwrap();
-        let view = json!({"number": 10 + n, "state": "OPEN", "baseRefName": "staging", "headRefOid": sha, "statusCheckRollup": ok});
+        let view = json!({"number": 10 + n, "state": "OPEN", "baseRefName": "staging", "headRefOid": sha, "statusCheckRollup": checks});
         f = f.reply(&format!("gh pr view {branch} "), &view.to_string());
     }
     let r = Git(f);
@@ -79,13 +83,29 @@ fn pass() -> (usize, u128) {
     let (code, out) = run(&c, &r, &["drive", "sendmeter"]);
     let ms = ms(t);
     assert_eq!(code, 0, "{out}");
+    let merges = drover::events::read(&c.state)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == "merged")
+        .count();
     let fetches = r.0.calls.borrow().iter().filter(|l| l.contains(" fetch ")).count();
-    (fetches, ms)
+    (fetches, merges, ms)
 }
 
+/// One pass fetches its clone once, plus one `fetch --prune` of `wip/*` per merge (#2358, excluded from the pass fetch by #646).
 #[test]
-fn a_pass_over_5_open_prs_fetches_its_clone_once() {
-    let (fetches, ms) = pass();
-    eprintln!("perf fetches: one pass over 5 open PRs: {fetches} fetch(es), {ms} ms");
-    assert!(fetches <= 1, "{fetches} fetches of one clone in one pass");
+pub fn a_pass_over_5_open_prs_fetches_its_clone_once() {
+    let (fetches, merges, ms) = pass(false);
+    eprintln!("perf fetches: one pass over 5 open PRs (no merge): {fetches} fetch(es), {ms} ms");
+    assert_eq!(merges, 0, "{merges} merges in a no-merge pass");
+    assert_eq!(fetches, 1, "{fetches} fetches of one clone in a pass with no merge");
+
+    let (fetches, merges, ms) = pass(true);
+    eprintln!("perf fetches: one pass over 5 open PRs ({merges} merges): {fetches} fetch(es), {ms} ms");
+    assert_eq!(merges, 5, "expected 5 merges in the merging pass, got {merges}");
+    assert!(
+        fetches <= 1 + merges,
+        "{fetches} fetches of one clone in one pass with {merges} merges (budget {})",
+        1 + merges
+    );
 }
