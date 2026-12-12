@@ -4,11 +4,6 @@ use serde_json::json;
 
 const ROW: &str = "issue/needs-human/no-card";
 
-fn config(flow: &str) -> String {
-    let line = format!("integration = \"staging\"\nflow = \"{flow}\"");
-    CONFIG.replace("integration = \"staging\"   # never main", &line)
-}
-
 fn ev(c: &drover::Ctx, ts: u64, kind: &str, d: serde_json::Value) {
     append(&c.state, &Event::new(ts, "sendmeter", Some(12), kind, d)).unwrap();
 }
@@ -42,8 +37,8 @@ fn drive(c: &drover::Ctx, r: &Fake) -> String {
     out
 }
 
-pub(crate) fn threaded(name: &str, flow: &str) -> (drover::Ctx, FakeShed) {
-    let c = ctx(&tmpdir(name), &config(flow));
+pub(crate) fn threaded(name: &str) -> (drover::Ctx, FakeShed) {
+    let c = ctx(&tmpdir(name), CONFIG);
     let sh = FakeShed::attached(&c);
     let t = run(&c, &Fake::default(), &["thread", "new", "sendmeter", "meter"]);
     assert!(t.0 == 0 && t.1.contains("t1"), "{}", t.1);
@@ -65,7 +60,7 @@ pub(crate) fn threaded(name: &str, flow: &str) -> (drover::Ctx, FakeShed) {
 }
 
 fn ladder(name: &str, code: &str, reason: &str, opts: &serde_json::Value) {
-    let (mut c, _sh) = threaded(name, "on");
+    let (mut c, _sh) = threaded(name);
     ev(&c, 11, "needs-human", json!({"code": code, "reason": reason}));
     let r = fake();
     let out = drive(&c, &r);
@@ -139,7 +134,7 @@ fn a_respawn_loop_card_goes_to_the_thread_first_then_one_owner_card() {
 
 #[test]
 fn with_no_thread_a_respawn_loop_is_todays_one_owner_card_and_the_row_raises_no_second() {
-    let c = ctx(&tmpdir("cards-on-nothread"), &config("on"));
+    let c = ctx(&tmpdir("cards-on-nothread"), CONFIG);
     let _sh = FakeShed::attached(&c);
     assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12"]).0, 0);
     let d = json!({"role": "impl", "agent": "sendmeter-impl-12", "pane": "sendmeter-impl-12", "branch": "issue-12"});
@@ -181,7 +176,7 @@ fn lane_ask(c: &drover::Ctx) -> Event {
 
 #[test]
 fn a_lane_ask_under_on_goes_to_the_thread_first_then_to_the_owner_once() {
-    let (mut c, _sh) = threaded("cards-on-lane-ask", "on");
+    let (mut c, _sh) = threaded("cards-on-lane-ask");
     let ask = lane_ask(&c);
     let id = ask.str("id").unwrap().to_string();
     assert_eq!(ask.val("ladder"), &json!(true), "{ask:?}");
@@ -220,15 +215,8 @@ fn a_lane_ask_under_on_goes_to_the_thread_first_then_to_the_owner_once() {
 }
 
 #[test]
-fn a_lane_ask_under_shadow_goes_to_the_owner_as_today() {
-    let (c, _sh) = threaded("cards-shadow-lane-ask", "shadow");
-    let ask = lane_ask(&c);
-    assert_eq!(ask.val("ladder"), &serde_json::Value::Null, "{ask:?}");
-}
-
-#[test]
 fn a_blocked_turn_under_on_is_todays_lane_blocked_card_heard_by_the_thread_first() {
-    let (mut c, _sh) = threaded("cards-on-turn-blocked", "on");
+    let (mut c, _sh) = threaded("cards-on-turn-blocked");
     std::fs::create_dir_all(c.worktrees.join("sendmeter/issue-12")).unwrap();
     drover::sim::env(vec![("DROVER_LANE".into(), "sendmeter:12:impl".into())]);
     let t = run(&c, &fake(), &["turn", "blocked", "--why", "waits on #11"]);

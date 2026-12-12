@@ -48,6 +48,7 @@ pub struct Item {
 pub trait Effects {
     fn run(&mut self, s: &IssueState, step: &str, args: &[&str]) -> Result<Option<&'static str>>;
     fn tell(&mut self, s: &IssueState, lane: &str, text: &str) -> Result<Option<&'static str>>;
+    fn nudge(&mut self, s: &IssueState, lane: &str, text: &str) -> Result<Option<&'static str>>;
     fn ci_fail(&mut self, s: &IssueState) -> Result<Option<&'static str>>;
     fn unstick(&mut self, s: &IssueState) -> Result<Option<&'static str>>;
     fn outside(&mut self, s: &IssueState) -> Result<Option<&'static str>>;
@@ -107,9 +108,23 @@ fn refused(events: &[Event], s: &IssueState) -> String {
 }
 
 fn nudge(step: &Step) -> String {
-    format!(
-        "drover: {}. Carry on, then end your turn with `drover turn done|blocked|waiting|need-input|working`.",
-        step.say
+    let (flow, row) = step.row.rsplit_once('/').unwrap_or_default();
+    let told = match (flow, row) {
+        ("issue/review", _) => Some(crate::stall::VERDICT_NUDGE),
+        (_, "lane-ended" | "working" | "working-loaded") => Some(crate::stall::PUSH_NUDGE),
+        (_, "lane-ended-working") => Some(crate::drive::TOLD_GO_ON),
+        (_, "done-no-pr") => Some(crate::drive::TOLD_DONE),
+        (_, "need-input") => Some(crate::drive::TOLD_ASK),
+        _ => None,
+    };
+    told.map_or_else(
+        || {
+            format!(
+                "drover: {}. Carry on, then end your turn with `drover turn done|blocked|waiting|need-input|working`.",
+                step.say
+            )
+        },
+        String::from,
     )
 }
 
@@ -153,7 +168,11 @@ fn effect(f: &str, events: &[Event], it: &Item, a: Action, fx: &mut dyn Effects)
     let s = &it.s;
     Ok(match a {
         Action::Start | Action::Repair => fx.start(s)?,
-        Action::Nudge | Action::ContinueAtReset => match lane(s, s.state.starts_with("review")) {
+        Action::Nudge => match lane(s, s.state.starts_with("review")) {
+            Some(l) => fx.nudge(s, l, &nudge(&it.step))?,
+            None => Some("NO_LANE"),
+        },
+        Action::ContinueAtReset => match lane(s, s.state.starts_with("review")) {
             Some(l) => fx.tell(s, l, &nudge(&it.step))?,
             None => Some("NO_LANE"),
         },

@@ -99,7 +99,7 @@ fn a_finished_design_lane_is_adopted_once_and_never_hides_the_fix_round() {
     assert!(kinds(&c, "needs-human").is_empty(), "{:?}", kinds(&c, "needs-human"));
     assert_eq!(state(&c, 12), "fix(1)");
     let w = waiting(&c, &r, 12);
-    let fix = "review FAIL, waiting for drive (next pass ≤ 5 min) to start fix round · held: HOST_BUSY";
+    let fix = "start this round's lane";
     assert!(w["what"].as_str().is_some_and(|x| x.contains(fix)), "{w}");
     assert_eq!(
         w["next_cmd"].as_str(),
@@ -118,7 +118,7 @@ fn a_respawn_is_named_after_the_build_lane() {
     let w = waiting(&c, &r, 12);
     assert_eq!(
         (w["lane"].as_str(), w["what"].as_str()),
-        (Some("sendmeter-impl-12"), Some("lane gone, no push: respawning impl")),
+        (Some("sendmeter-impl-12"), Some("start this round's lane")),
         "{w}"
     );
     ev(
@@ -185,10 +185,8 @@ fn the_install_repair_unparks_a_lane_ends_a_design_adoption_caused() {
         (Some(12), Some("fix(1)"), Some("LANE_ENDS"))
     );
     assert_eq!((state(&c, 12), state(&c, 13)), ("fix(1)".into(), "needs-human".into()));
-    assert_eq!(
-        waiting(&c, &r, 12)["what"],
-        "review FAIL, waiting for drive (next pass ≤ 5 min) to start fix round · held: HOST_BUSY memory pressure critical"
-    );
+    let row = "start this round's lane: HOST_BUSY memory pressure critical; retry later or pass --force";
+    assert_eq!(waiting(&c, &r, 12)["what"], row);
     run(&c, &r, &["drive"]);
     assert_eq!(kinds(&c, "repaired").len(), 1);
 }

@@ -348,8 +348,6 @@ enum Cmd {
         live: bool,
         fleet: Option<String>,
     },
-    #[command(about = "#1649: the flow table's shadow run beside today's drive")]
-    Flow(crate::flow::shadow::Args),
     #[command(
         about = "Poll `drover pr` with backoff (30 s → 5 min); exit 0 reached, 1 failed check/closed PR, 124 timeout"
     )]
@@ -1177,7 +1175,6 @@ fn dispatch(cmd: Cmd, ctx: &Ctx, r: &dyn Runner, out: &mut dyn Write, stdin: &mu
             cmd: ConfigCmd::Show { md: true },
         } => crate::config::show_md(out)?,
         Cmd::Diagram { live, fleet } => crate::diagram::run(ctx, live, fleet.as_deref(), out)?,
-        Cmd::Flow(a) => crate::flow::shadow::cli(ctx, a, out)?,
         Cmd::ArchCheck {
             config,
             write_baseline,

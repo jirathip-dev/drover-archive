@@ -575,13 +575,10 @@ pub fn hold(ctx: &crate::Ctx, r: &dyn crate::runner::Runner, wait: u64, cmd: &[S
     run_with(&dir, me, (max, wait), &busy, late, exec, r.limits())
 }
 
-const HEAVY_SLOT: &str = " · heavy slot: ";
+pub(crate) const HEAVY_SLOT: &str = " · heavy slot: ";
 
 pub(crate) fn waits_on(what: &str, line: String) -> String {
-    let at = what
-        .starts_with(crate::waiting::WAITING_CI)
-        .then(|| what.find(HEAVY_SLOT));
-    let Some(h) = at.flatten().and_then(|at| what.get(at + " · ".len()..)) else {
+    let Some(h) = what.find(HEAVY_SLOT).and_then(|at| what.get(at + " · ".len()..)) else {
         return line;
     };
     format!("waits on: {}", h.split(" · ").next().unwrap_or(h))

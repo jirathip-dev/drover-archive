@@ -78,6 +78,7 @@ pub struct Step {
     pub expired: bool,
     pub level: Level,
     pub say: String,
+    pub backoff: bool,
 }
 
 impl Action {
@@ -354,7 +355,7 @@ pub fn decide(t: &Table, s: &IssueState, cond: &Cond, ep: &Episode, k: &Clock, l
     let framed = |d: u64| row.since != Since::Heard || k.frame.is_some_and(|f| f >= d);
     let expired = at.is_some_and(|d| k.now >= d && framed(d));
     let spent = ep.tries.get(&row.id).copied().unwrap_or(0);
-    let next = row_on_try(row, spent.saturating_add(1)).filter(|a| a.starts());
+    let next = row_on_try(row, spent.saturating_add(1)).filter(|a| *a != Action::Wait);
     let spent = match row_on_try(row, spent) {
         Some(Action::Wait) if expired && next.is_some() => spent.saturating_add(1),
         _ => spent,
@@ -386,22 +387,31 @@ pub fn decide(t: &Table, s: &IssueState, cond: &Cond, ep: &Episode, k: &Clock, l
         exit,
         level,
         say: row.say.clone(),
+        backoff: false,
     };
     if let Some(a) = due.filter(|a| a.starts()) {
         starts(&mut step, ep, (k.now, l), a);
+    }
+    let ladder = row.then.iter().any(|a| a.starts());
+    if due == Some(Action::Nudge) && ladder && ep.respawns.0 >= 1 {
+        step.now = Now::Due(Action::RaiseCard);
     }
     Some(step)
 }
 
 fn starts(step: &mut Step, ep: &Episode, (now, l): (u64, &Limits), a: Action) {
-    let (respawns, last) = if a == Action::Respawn { ep.respawns } else { (0, 0) };
-    if respawns >= 2 {
+    let (respawns, last) = if matches!(a, Action::Respawn | Action::Start | Action::SpawnBuild) {
+        ep.respawns
+    } else {
+        (0, 0)
+    };
+    if respawns >= 2 || a == Action::RespawnCheck && ep.rechecks >= 2 {
         step.now = Now::Due(Action::RaiseCard);
         return;
     }
     let again = last.saturating_add(crate::waiting::RESPAWN_SECS);
     if last > 0 && now < again {
-        (step.now, step.deadline, step.exit) = (Now::Wait, Deadline::At(again), Exit::Retry(a));
+        (step.now, step.deadline, step.exit, step.backoff) = (Now::Wait, Deadline::At(again), Exit::Retry(a), true);
         return;
     }
     let check = matches!(a, Action::SpawnCheck | Action::RespawnCheck);
@@ -426,7 +436,8 @@ fn starts(step: &mut Step, ep: &Episode, (now, l): (u64, &Limits), a: Action) {
         }
         Count::Clear => {
             if let Some(next) = count.next_at(l).filter(|t| *t > now) {
-                (step.now, step.deadline, step.exit) = (Now::Wait, Deadline::At(next), Exit::Retry(a));
+                (step.now, step.deadline, step.exit, step.backoff) =
+                    (Now::Wait, Deadline::At(next), Exit::Retry(a), true);
             }
         }
     }

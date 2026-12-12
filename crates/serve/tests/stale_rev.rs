@@ -7,6 +7,7 @@ const HEAD: &str = "c000000000000000000000000000000000000000";
 const REV: &str = "sendmeter-rev-12-r2";
 
 fn ev(c: &drover::Ctx, ts: u64, kind: &str, d: serde_json::Value) {
+    let ts = 1_000_000 - 100 + ts;
     append(&c.state, &Event::new(ts, "sendmeter", Some(12), kind, d)).unwrap();
 }
 
@@ -48,13 +49,19 @@ fn stuck(name: &str, pin: Option<&str>) -> (drover::Ctx, FakeShed) {
     ev(&c, 60, "spawn", d);
     ev(&c, 70, "spawn", impl_);
     ev(&c, 80, "pushed", json!({"sha": HEAD}));
+    ev(
+        &c,
+        85,
+        "turn-end",
+        json!({"state": "done", "role": "impl", "sha": HEAD}),
+    );
     (c, sh)
 }
 
 fn fake(sh: &FakeShed) -> Fake {
     sh.lane(REV, "working", "/w/rev-12-r2");
     let pr = json!({"number": 100, "state": "OPEN", "baseRefName": "staging", "headRefOid": HEAD,
-        "mergeable": "MERGEABLE", "statusCheckRollup": []});
+        "mergeable": "MERGEABLE", "statusCheckRollup": [{"__typename": "CheckRun", "name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}]});
     Fake::default()
         .reply("gh pr view issue-12", &pr.to_string())
         .pressure("1\n")

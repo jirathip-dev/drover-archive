@@ -336,7 +336,10 @@ fn notify(state: &Path, cfg: &Config, ev: &Event) -> Result<()> {
             ""
         }
         "needs-human"
-            if ev.str("routed").is_some() || (ev.str("row").is_none() && crate::flow::threaded(state, cfg, ev)) =>
+            if ev.str("routed").is_some()
+                || (ev.str("row").is_none()
+                    && ev.str("desk") != Some("owner")
+                    && crate::flow::threaded(state, cfg, ev)) =>
         {
             ""
         }

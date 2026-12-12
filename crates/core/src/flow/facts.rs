@@ -28,7 +28,7 @@ values!(Fact { Lane = "lane", Host = "host", Pr = "pr", Verdict = "verdict", Ask
 values!(Lane { None = "none", Running = "running", Limited = "limited", Asleep = "asleep", Done = "done", Exited = "exited", Gone = "gone" });
 values!(Host { Up = "up", Loaded = "loaded" });
 values!(Pr { None = "none", Merged = "merged", Closed = "closed", Conflicting = "conflicting", Red = "red", Pending = "pending", Green = "green", Open = "open" });
-values!(Verdict { None = "none", Written = "written", Pass = "PASS", Fail = "FAIL", Refused = "refused" });
+values!(Verdict { None = "none", Written = "written", Pass = "PASS", Fail = "FAIL", Refused = "refused", Verify = "verify" });
 values!(Ask { None = "none", Open = "open", Answered = "answered" });
 values!(Turn { None = "none", Working = "working", Done = "done", Blocked = "blocked", NeedInput = "need-input", Waiting = "waiting" });
 values!(Fast { None = "none", Pending = "pending", Green = "green" });
@@ -146,13 +146,20 @@ impl<'a> Seen<'a> {
             .or(flow.as_ref().map(|f| f.start()))
             .unwrap_or("impl")
             .to_string();
+        let pr = crate::gh::cached_pr(self.ctx, &s.fleet, s.issue);
+        let fleet = self.cfg.fleet.get(&s.fleet).filter(|_| s.state == "ready");
+        let due = fleet
+            .zip(pr.at("headRefOid").as_str())
+            .and_then(|(f, h)| due_check(f, s, h));
         let check = flow.as_ref().and_then(|f| {
-            f.role(&s.stage)
+            due.and_then(|c| f.role(c))
+                .or_else(|| f.role(&s.stage))
                 .filter(|r| f.is_check(r))
                 .or_else(|| f.checks().find_map(|c| c.role.as_deref()))
         });
         ep.roles = (build, check.unwrap_or("rev").to_string());
         ep.respawns = crate::waiting::respawns(&self.events, &s.fleet, s.issue);
+        ep.rechecks = rechecks(&self.events, s);
         for role in [&ep.roles.0, &ep.roles.1] {
             let count = super::episode::Starts::of(&self.events, (&s.fleet, s.issue, role));
             ep.starts.insert(role.clone(), count);
@@ -197,9 +204,26 @@ impl<'a> Seen<'a> {
             None => (Host::Up, "no lane".into()),
         };
         let (pr, p) = pr(&json, req, strict);
-        let (verdict, v) = verdict(ev, s, json.at("headRefOid").as_str());
+        let head = json.at("headRefOid").as_str();
+        let (mut verdict, mut v) = verdict(ev, s, head);
+        let due = f.zip(head).and_then(|(f, h)| due_check(f, s, h));
+        if let Some(c) = due.filter(|_| verdict == Verdict::Pass && s.state == "ready") {
+            (verdict, v) = (Verdict::Verify, format!("{v}; {c} due"));
+        }
+        if let Some(code) = refused(ev, s).filter(|_| verdict == Verdict::Pass && pr != Pr::Conflicting) {
+            (verdict, v) = (Verdict::None, format!("{v}; merge refused {code}: review again"));
+        }
         let (ask, a) = ask(ev, &self.asks, s);
-        let (turn, t) = turn(ev, s);
+        let (mut turn, mut t) = turn(ev, s);
+        if turn != Turn::Blocked && outran(ev, s, now, &self.cfg.limits) {
+            (turn, t) = (Turn::Blocked, format!("{t}, outran its prompt"));
+        }
+        let agent = sp.and_then(|e| e.str("agent")).unwrap_or_default();
+        let finished =
+            matches!(self.view.last_word().seen(agent), Listed::Here(x) if x.life == Life::Running(Status::Done));
+        if turn == Turn::Working && finished {
+            (turn, t) = (Turn::None, format!("{t}, but its session finished"));
+        }
         let (fast, fa) = match f.filter(|f| crate::gate::full_ci_first(f, ev, s)) {
             Some(_) => (Fast::Pending, "fast tier not enough after a CI-only FAIL".into()),
             None => fast(&json),
@@ -230,11 +254,24 @@ impl<'a> Seen<'a> {
             now: self.ctx.now,
             heard: agent
                 .and_then(|a| crate::session::stamp::since(ev, a))
-                .or(sp.map(|e| e.ts)),
+                .or(sp.map(|e| e.ts))
+                .max(frame.filter(|_| {
+                    agent
+                        .and_then(|a| crate::session::stamp::status(ev, a))
+                        .is_some_and(Status::busy)
+                }))
+                .max(sp.and_then(|sp| reported(ev, sp))),
             frame,
             reset: agent.and_then(picked).and_then(|e| e.val("at").as_u64()),
         }
     }
+}
+
+fn reported(ev: &[Event], sp: &Event) -> Option<u64> {
+    let mine = |e: &&Event| e.kind == "turn-end" && e.fleet == sp.fleet && e.issue == sp.issue && e.ts >= sp.ts;
+    (ev.iter().rev())
+        .find(|e| mine(e) && e.str("role") == sp.str("role"))
+        .map(|e| e.ts)
 }
 
 /// This round's lane at `now`, as its host's last frame listed the session of `sp`.
@@ -324,6 +361,48 @@ pub fn fast(pr: &serde_json::Value) -> (Fast, String) {
     (v, format!("fast tier {}", v.name()))
 }
 
+/// Issue `s` as the table reads it: a design stage whose stages are all approved, no impl started since, is queued for its impl (`design::impl_held`).
+pub fn as_read(events: &[Event], s: &IssueState) -> IssueState {
+    let mut s = s.clone();
+    if s.state == "design" && crate::design::impl_held(events, &s).is_some() {
+        s.state = "queued".into();
+    }
+    s
+}
+
+/// The code of the merge refusal that blocked issue `s`, when a retry cannot clear it: its PASS needs a new review.
+pub fn refused<'a>(events: &'a [Event], s: &IssueState) -> Option<&'a str> {
+    let retry = ["CI_NOT_GREEN", "NOT_MERGEABLE", "HOST_BUSY", "STALE_VERDICT"];
+    let blocked = crate::events::of_issue(events, &s.fleet, s.issue)
+        .into_iter()
+        .rfind(|e| e.kind == "blocked");
+    let code = blocked.filter(|_| s.state == "blocked")?.str("code")?;
+    (!retry.contains(&code)).then_some(code)
+}
+
+fn held(events: &[Event], s: &IssueState) -> bool {
+    let merged = |b: &u64| {
+        crate::events::of_issue(events, &s.fleet, *b)
+            .iter()
+            .any(|e| e.kind == "merged")
+    };
+    crate::events::held_on(events, s).iter().any(|b| !merged(b))
+}
+
+/// The check lanes drive replaced in this round (since the last verdict): a third try is a card, not another review.
+pub fn rechecks(events: &[Event], s: &IssueState) -> usize {
+    let mine = crate::events::of_issue(events, &s.fleet, s.issue);
+    let again = |e: &&&Event| {
+        e.kind == "driven"
+            && e.str("step") == Some("review")
+            && e.str("cmd").is_some_and(|c| c.ends_with("--supersede"))
+    };
+    (mine.iter().rev())
+        .take_while(|e| e.kind != "verdict")
+        .filter(again)
+        .count()
+}
+
 /// The check stage's word on `head`, from the log: `verdict-seen`, then `verdict` or `verdict-refused`.
 pub fn verdict(events: &[Event], s: &IssueState, head: Option<&str>) -> (Verdict, String) {
     let Some(head) = head else {
@@ -333,18 +412,26 @@ pub fn verdict(events: &[Event], s: &IssueState, head: Option<&str>) -> (Verdict
         let role = e.str("lane")?.rsplit(':').next()?;
         crate::events::last_spawn(events, s.lanes.get(role)?)?.str("sha")
     };
+    let mine = crate::events::of_issue(events, &s.fleet, s.issue);
+    let mut heads = vec![head];
+    while let Some(from) = (mine.iter())
+        .find(|e| e.kind == "auto-updated" && e.str("to") == heads.last().copied())
+        .and_then(|e| e.str("from"))
+        .filter(|f| !heads.contains(f))
+    {
+        heads.push(from);
+    }
     let at = |e: &Event| {
         e.str("sha")
             .or_else(|| e.str("head"))
             .or_else(|| pinned(e).filter(|_| e.kind == "verdict-seen"))
-            .is_some_and(|h| h.eq_ignore_ascii_case(head))
+            .is_some_and(|h| heads.iter().any(|x| h.eq_ignore_ascii_case(x)))
     };
     let built = s.lane.is_some() && s.lane.as_ref() != s.check_lane();
     let stage = |e: &Event| built || e.str("stage").is_none_or(|x| x == s.stage);
-    let mine = crate::events::of_issue(events, &s.fleet, s.issue);
     let word = |e: &Event| match e.kind.as_str() {
         "verdict" if stage(e) && e.str("verdict") == Some("PASS") => Some(Verdict::Pass),
-        "verdict" if stage(e) => Some(Verdict::Fail),
+        "verdict" if stage(e) || e.str("verdict") == Some("FAIL") => Some(Verdict::Fail),
         "verdict-refused" => Some(Verdict::Refused),
         "verdict-seen" if matches!(e.str("first"), Some("PASS" | "FAIL")) => Some(Verdict::Written),
         _ => None,
@@ -370,7 +457,7 @@ pub fn verdict(events: &[Event], s: &IssueState, head: Option<&str>) -> (Verdict
 pub fn ask(events: &[Event], open: &[Event], s: &IssueState) -> (Ask, String) {
     let by_lane = |e: &Event| e.str("agent").is_some_and(|a| s.lanes.values().any(|l| l == a));
     let mine = |e: &&Event| e.fleet == s.fleet && (e.issue == Some(s.issue) || by_lane(e));
-    if let Some(e) = open.iter().find(mine) {
+    if let Some(e) = open.iter().filter(|e| crate::waiting::holds(e, s)).find(mine) {
         return (Ask::Open, format!("ask {} open", e.str("id").unwrap_or("?")));
     }
     match crate::undelivered(events, &s.fleet)
@@ -413,8 +500,29 @@ pub fn turn(events: &[Event], s: &IssueState) -> (Turn, String) {
         Some("done") => Turn::Done,
         Some("blocked") => Turn::Blocked,
         Some("need-input") => Turn::NeedInput,
-        Some("waiting") => Turn::Waiting,
+        Some("waiting") if crate::waiting::open_wait(events, s).is_some() => Turn::Waiting,
+        _ if held(events, s) => Turn::Waiting,
         _ => Turn::None,
     };
     (v, format!("turn {}", v.name()))
+}
+
+/// The check stage due after issue `s`'s last PASS while head `pushed` lacks a PASS from every check stage.
+pub fn due_check<'a>(fc: &'a crate::config::Fleet, s: &IssueState, pushed: &str) -> Option<&'a str> {
+    let p = fc.flow();
+    let passed = s.verdicts.last().filter(|v| v.1 == "PASS")?;
+    let next = p.next(&passed.2, "PASS")?.0;
+    let check = p.get(next).is_some_and(|c| c.kind == "check");
+    (check && crate::gate::verified(fc, Some(s), pushed).is_err()).then_some(next)
+}
+
+fn outran(events: &[Event], s: &IssueState, now: u64, l: &crate::config::Limits) -> bool {
+    let lane = s.build.as_ref().and_then(|b| s.lanes.get(b));
+    let (Some(t), Some(lane)) = (crate::waiting::turn(events, s), lane) else {
+        return false;
+    };
+    let limits = (l.stall_minutes * 60, l.wait_max_hours * 3600);
+    crate::waiting::turned(events, t, lane, now, limits)
+        .1
+        .starts_with(crate::waiting::TURN_BLOCKED)
 }

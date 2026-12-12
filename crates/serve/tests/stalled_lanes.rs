@@ -118,7 +118,11 @@ fn a_verify_lane_that_ends_without_a_verdict_is_respawned_once_then_needs_a_huma
         .sent("sendmeter-verify-12-r1")
         .iter()
         .any(|t| t.starts_with("# Brief")));
-    let c1 = at(&c, c.now + STALL + 1);
+    let mut c1 = at(&c, c.now + STALL + 1);
+    let out = drive(&c1, &r);
+    assert!(kinds(&c, "respawn").is_empty(), "nudged once first: {out}");
+    assert!(out.contains("told sendmeter-verify-12-r1: sent"), "{out}");
+    c1 = at(&c, c1.now + STALL + 1);
     let out = drive(&c1, &r);
     let rs = kinds(&c, "respawn");
     assert_eq!(rs.len(), 1, "{out}");
@@ -173,7 +177,7 @@ fn parity_r15_a_lane_shed_never_heard_from_after_the_start_window_is_retried_onc
     let out = drive(&at(&c, t0 + start + 1), &r);
     let rs = kinds(&c, "respawn");
     assert_eq!(rs.len(), 1, "{out}");
-    let why = said(&c, "failed start", "the lane is gone: respawn it");
+    let why = "the lane is gone: respawn it";
     assert_eq!((rs[0].str("role"), rs[0].str("why")), (Some("impl"), Some(why)));
     assert!(
         sh.sent("sendmeter-impl-12").iter().any(|t| t.starts_with("# Brief")),

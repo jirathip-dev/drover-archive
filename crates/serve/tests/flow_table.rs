@@ -31,7 +31,7 @@ fn base(state: &str) -> &str {
 fn every_state_and_condition_has_one_row_with_an_owner_and_a_timeout() {
     let t = table().unwrap();
     let conds: Vec<Cond> = Cond::every().collect();
-    assert_eq!(conds.len(), 30_240);
+    assert_eq!(conds.len(), 36_288);
     let mut held = vec![];
     for flow in &t.flows {
         let states: Vec<&String> = flow.files.iter().flat_map(|f| &f.states).collect();

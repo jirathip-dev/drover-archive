@@ -42,6 +42,15 @@ timeout = "act_minutes"
 say = "apply the answer"
 
 [[row]]
+id = "verify"
+when = { pr = ["none", "open", "pending", "red", "green", "conflicting"], verdict = ["verify"], ask = ["none"] }
+do = "spawn-check"
+owner = "drive"
+timeout = "act_minutes"
+to = ["review"]
+say = "PASS: start the verify stage at the head"
+
+[[row]]
 id = "next-check"
 when = { pr = ["none", "open", "pending", "red", "green", "conflicting"], verdict = ["none"], ask = ["none"] }
 do = "spawn-check"

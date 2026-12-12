@@ -60,7 +60,6 @@ integration = "staging"
 # env = { PORT = "$DROVER_PORT" }   # each lane's own port (a hash of fleet/branch), for dev servers
 # fast_max_lines = 50   # #2486: a `--fast` PR's most changed lines (lockfiles and generated files aside) before it takes the normal path (docs/config/fast.md)
 # fast_max_unverified = 2   # #2486: fast merges whose full tier has not passed yet before fast PRs wait like normal ones (docs/config/fast.md)
-# flow = "shadow"   # #1649: today's drive acts and the flow table runs beside it, logging only (`drover flow report`); "on" drive acts on the table's rows (#2085); "legacy" today's drive alone
 # hygiene = { merge = "merge", docs_trust = [] }   # #1101: this fleet's keys over [hygiene]'s (docs/config/hygiene.md); "off" opts a key out
 # issue_start = 2300   # with tracker = "local": new issues are numbered from here, above the repo's highest GitHub issue or PR, so #N never collides (required there)
 # max_impl = 2   # optional caps (CAP); unset = no cap, the host check protects the Mac

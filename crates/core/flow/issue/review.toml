@@ -51,7 +51,7 @@ say = "apply the answer"
 
 [[row]]
 id = "recorded-here"
-when = { lane = "*", host = "*", pr = "*", verdict = ["PASS", "FAIL"], ask = ["none"] }
+when = { lane = "*", host = "*", pr = "*", verdict = ["PASS", "FAIL", "verify"], ask = ["none"] }
 do = "reconcile"
 owner = "drive"
 timeout = "act_minutes"

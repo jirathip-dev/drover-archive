@@ -89,13 +89,14 @@ fn pass(c: &drover::Ctx, r: &Fake) -> String {
 }
 
 #[test]
-fn a_reviewer_that_ended_its_turn_without_verdict_md_is_reviewed_again_within_three_passes() {
+fn a_reviewer_that_ended_its_turn_without_verdict_md_is_reviewed_again_in_the_same_round() {
     let (c, sh, rev) = setup("rev-no-verdict-heal");
     sh.lane(REV, "idle", &rev.display().to_string());
     let round = state(&c);
-    let mut log = String::new();
-    for p in 1..=3 {
+    let (mut log, mut last) = (String::new(), 0);
+    for p in 1..=20 {
         log += &pass(&at(&c, p), &fake());
+        last = p;
         if rev_spawns(&c).len() > 1 {
             break;
         }
@@ -118,7 +119,7 @@ fn a_reviewer_that_ended_its_turn_without_verdict_md_is_reviewed_again_within_th
         format!("PASS\n\nReviewed head: {}\n", sha()),
     )
     .unwrap();
-    let out = pass(&at(&c, 4), &fake());
+    let out = pass(&at(&c, last + 1), &fake());
     let v = kinds(&c, "verdict");
     assert_eq!(v.len(), 1, "the restarted lane's verdict is picked up: {out}");
     assert_eq!(v[0].str("verdict"), Some("PASS"));
@@ -140,10 +141,10 @@ fn a_working_reviewer_without_verdict_md_is_no_failed_pickup() {
 }
 
 #[test]
-fn a_second_reviewer_ending_without_verdict_md_is_one_owner_card_not_a_third_review() {
+fn a_reviewer_ending_without_verdict_md_past_the_cap_is_one_owner_card_not_another_review() {
     let (c, sh, _) = setup("rev-no-verdict-card");
     let mut log = String::new();
-    for p in 1..=3 {
+    for p in 1..=20 {
         log += &pass(&at(&c, p), &fake());
         if rev_spawns(&c).len() > 1 {
             break;
@@ -154,10 +155,10 @@ fn a_second_reviewer_ending_without_verdict_md_is_one_owner_card_not_a_third_rev
     let agent = spawns[1].str("agent").unwrap().to_string();
     let wt = spawns[1].str("worktree").unwrap().to_string();
     sh.exit(&agent);
-    for p in 4..=8 {
+    for p in 4..=24 {
         log += &pass(&at(&c, p), &fake());
     }
-    assert_eq!(rev_spawns(&c).len(), 2, "no third review: {log}");
+    assert_eq!(rev_spawns(&c).len(), 4, "no review past the cap: {log}");
     let cards = kinds(&c, "needs-human");
     assert_eq!(cards.len(), 1, "one owner card: {log}");
     let reason = cards[0].str("reason").unwrap_or_default();

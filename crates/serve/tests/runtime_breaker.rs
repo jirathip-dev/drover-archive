@@ -75,7 +75,8 @@ fn six_lanes_failing_to_start_on_one_host_trip_the_breaker_once_and_park_no_issu
         (down[0].str("host"), down[0].val("failures").as_u64()),
         (Some("local"), Some(5))
     );
-    assert_eq!(down[0].str("sample"), Some("no output after its spawn"));
+    let sample = "the lane is gone: respawn it";
+    assert_eq!(down[0].str("sample"), Some(sample));
     let respawned = kinds(&c, "respawn").len();
     assert_eq!(respawned, 4, "the lanes before the trip are retried, none after: {out}");
     assert!(kinds(&c, "needs-human").is_empty(), "{out}");

@@ -91,11 +91,7 @@ fn a_blocked_issue_given_an_extra_round_is_never_respawned_and_waits_for_its_blo
     lane_ends(&c, t);
     ev(&c, t, 12, "round-extended", json!({"by": "owner", "spawn": true}));
     let w = ok(&c, &r, &["waiting", "sendmeter"]);
-    let line = said(
-        &c,
-        "blocked by #11, #13",
-        "the lane is gone: respawn it: BLOCKED_ON #11, #13",
-    );
+    let line = "blocked by #11, #13";
     assert!(w.contains(line), "{w}");
     assert!(!w.contains("review FAIL"), "{w}");
     let (out, steps) = drive(&c, &r);
@@ -154,11 +150,7 @@ fn an_extra_round_for_a_lane_that_never_pushed_is_no_review_fail() {
     assert_eq!(state(&c), "impl");
     let w = ok(&c, &r, &["waiting", "sendmeter"]);
     assert!(!w.contains("review FAIL") && !w.contains("fix round"), "{w}");
-    let line = said(
-        &c,
-        "lane gone, no push: respawning impl",
-        "the lane is gone: respawn it",
-    );
+    let line = "the lane is gone: respawn it";
     assert!(w.contains(line), "{w}");
 }
 
@@ -433,19 +425,9 @@ fn plan_kicks(r: &Fake, n: u64) -> usize {
 }
 
 fn plan_setup(name: &str) -> (drover::Ctx, Fake, FakeShed) {
-    plan_on(name, false)
-}
-
-fn plan_on(name: &str, on: bool) -> (drover::Ctx, Fake, FakeShed) {
     let view = "gh issue view 87 -R jirathip-dev/berth --json state";
     let (c, r, sh) = lane(name, "t");
-    let mut kicks = std::fs::read_to_string(&c.config).unwrap();
-    if on {
-        kicks = kicks.replace(
-            "integration = \"staging\"   # never main",
-            "integration = \"staging\"\nflow = \"on\"",
-        );
-    }
+    let kicks = std::fs::read_to_string(&c.config).unwrap();
     std::fs::write(
         &c.config,
         kicks.replace("max_parallel_spawns = 0", "max_parallel_spawns = 6"),
@@ -477,22 +459,10 @@ fn plan_on(name: &str, on: bool) -> (drover::Ctx, Fake, FakeShed) {
 
 #[test]
 fn drive_kicks_no_issue_that_waits_outside_its_pass_and_still_kicks_a_due_one() {
-    for on in [false, true] {
-        kicks_a_due_one(on);
-    }
-}
-
-fn kicks_a_due_one(on: bool) {
-    let (c, r, _sh) = plan_on(&format!("plan-outside-{on}"), on);
+    let (c, r, _sh) = plan_setup("plan-outside");
     let w = ok(&c, &r, &["waiting", "sendmeter"]);
-    assert!(
-        w.contains(said(&c, "blocked by berth#87", "BLOCKED_ON berth#87")),
-        "{w}"
-    );
-    assert!(
-        w.contains(said(&c, "held until #11 merges", "BLOCKED_ON held until #11 merge")),
-        "{w}"
-    );
+    assert!(w.contains("blocked by berth#87"), "{w}");
+    assert!(w.contains("held until #11 merges"), "{w}");
     for i in 0..4 {
         let (code, out) = passes(&at(&c, i * 60), &r);
         assert_eq!(code, 0, "{out}");
@@ -511,13 +481,7 @@ fn kicks_a_due_one(on: bool) {
 
 #[test]
 fn an_issue_whose_kick_found_nothing_due_is_not_kicked_again_until_a_new_event() {
-    for on in [false, true] {
-        kicked_again_on_a_new_event(on);
-    }
-}
-
-fn kicked_again_on_a_new_event(on: bool) {
-    let (c, r, _sh) = plan_on(&format!("plan-idle-{on}"), on);
+    let (c, r, _sh) = plan_setup("plan-idle");
     let d = json!({"why": "plan", "result": "sendmeter: nothing due"});
     ev(&c, c.now, 15, "kick", d);
     for i in 0..4 {
@@ -562,14 +526,8 @@ fn an_idle_fleet_soaks_its_ticks_with_no_kick_and_no_pass_over_one_a_tick() {
     let d = json!({"why": "plan", "result": "sendmeter: nothing due"});
     ev(&c, c.now, 15, "kick", d);
     let w = ok(&c, &r, &["waiting", "sendmeter"]);
-    assert!(
-        w.contains(said(&c, "blocked by berth#87", "BLOCKED_ON berth#87")),
-        "{w}"
-    );
-    assert!(
-        w.contains(said(&c, "held until #11 merges", "BLOCKED_ON held until #11 merge")),
-        "{w}"
-    );
+    assert!(w.contains("blocked by berth#87"), "{w}");
+    assert!(w.contains("held until #11 merges"), "{w}");
     assert!(w.contains("#17 none: waiting on sendmeter-lesson-17 (working)"), "{w}");
     let before = kinds(&c, "drive-pass").len();
     for i in 0..SOAK_TICKS {

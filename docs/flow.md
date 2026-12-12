@@ -76,7 +76,8 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `pr-closed` | closed | | raise-card | drive | `act_minutes` |  | orch | needs-human | PR closed outside drover: a card |
 | `merge` | green | PASS | merge | drive | `gate_check_minutes` |  |  | merged, fix | PASS and CI green: merge |
 | `conflict` | conflicting | PASS | update | drive | `act_minutes` |  |  | fix, needs-human | the PR conflicts with or is behind integration: update it |
-| `back` | none, open, pending, red, green, conflicting | none, written, PASS, FAIL, refused | reconcile | drive | `act_minutes` |  |  | ready, review, fix | an old blocked state: reconcile |
+| `stale` | open, pending, red, green, conflicting | none | respawn-check | drive | `act_minutes` |  |  | review | no verdict for the PR head: review again |
+| `back` | none, open, pending, red, green, conflicting | none, written, PASS, FAIL, refused, verify | reconcile | drive | `act_minutes` |  |  | ready, review, fix | an old blocked state: reconcile |
 
 ### `impl`, `fix` (file `build`) · reads lane, host, pr, verdict, ask, turn, fast · in flight
 
@@ -86,7 +87,7 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `pr-closed` | | | closed | | | | | raise-card | drive | `act_minutes` |  | orch | needs-human | PR closed outside drover: a card |
 | `ask-open` | | | | | open | | | raise-card | drive | `act_minutes` |  | orch |  | an ask is open: the orchestrator thread first, then the owner |
 | `decided` | | | | | answered | | | deliver | drive | `act_minutes` |  |  |  | apply the answer |
-| `reviewed-here` | | | | written, PASS, refused | none | | | reconcile | drive | `act_minutes` |  | orch |  | a verdict at a build state: reconcile |
+| `reviewed-here` | | | | written, PASS, refused, verify | none | | | reconcile | drive | `act_minutes` |  | orch |  | a verdict at a build state: reconcile |
 | `waiting-on` | | | | | | waiting | | await-target | lane | `wait_max_hours` |  | owner |  | the lane waits on a target that clears by itself: released when it clears |
 | `pushed` | | | green, conflicting | none | none | done | | spawn-check | drive | `act_minutes` |  |  | review | pushed, CI green: review starts |
 | `fast-green` | | | pending | none | none | done | green | spawn-check | drive | `act_minutes` |  |  | review | pushed, the fast tier green: review starts while the full tier runs |
@@ -98,10 +99,11 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `done-no-pr` | | up, loaded | none | none | none | done | | nudge | lane | `stall_minutes` |  |  |  | turn done with no PR: open one |
 | `need-input` | | up, loaded | | none, FAIL | none | need-input | | nudge | lane | `stall_minutes` |  |  |  | the lane needs input with no ask: file one |
 | `round-start` | none | up, loaded | | none, FAIL | none | none, working | | spawn-build | drive | `act_minutes` |  |  |  | start this round's lane |
+| `working-reported` | running | up | | none, FAIL | none | working | | wait | lane | `stall_minutes` · heard | nudge |  |  | the lane reported working: a continue prompt once it is quiet for stall_minutes, never a respawn |
 | `working` | running | up | | none, FAIL | none | none, working | | wait | lane | `silent_minutes` · heard | nudge, respawn |  |  | the lane is working |
 | `working-loaded` | running | loaded | | none, FAIL | none | none, working | | wait | lane | `host_wait_minutes` · heard | move |  |  | the lane is working on a loaded host |
 | `limited` | limited | up, loaded | | none, FAIL | none | none, working | | continue-at-reset | drive | `stall_minutes` · reset | respawn |  |  | rate-limited: continue at the reset |
-| `lane-ended-working` | done, asleep | up, loaded | | none, FAIL | none | working | | wait | lane | `stall_minutes` · heard | respawn |  |  | the lane ended its turn still reporting working: respawn it once it is quiet for stall_minutes |
+| `lane-ended-working` | done, asleep | up, loaded | | none, FAIL | none | working | | wait | lane | `stall_minutes` · heard | nudge |  |  | the lane ended its turn still reporting working: a continue prompt once it is quiet for stall_minutes |
 | `lane-ended` | done, asleep | up, loaded | | none, FAIL | none | none | | wait | lane | `stall_minutes` · heard | nudge, respawn |  |  | the lane ended its turn with no report |
 | `lane-lost` | exited, gone | up, loaded | | none, FAIL | none | none, working | | respawn | drive | `act_minutes` |  |  |  | the lane is gone: respawn it |
 
@@ -123,9 +125,9 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `working` | running | up | none | | wait | lane | `silent_minutes` · heard | nudge, respawn |  |  | the lane is working |
 | `working-loaded` | running | loaded | none | | wait | lane | `host_wait_minutes` · heard | move |  |  | the lane is working on a loaded host |
 | `limited` | limited | up, loaded | none | | continue-at-reset | drive | `stall_minutes` · reset | respawn |  |  | rate-limited: continue at the reset |
-| `ended` | done, asleep | up, loaded | none | done | hand-off | drive | `act_minutes` | nudge, respawn |  | design-review | the design lane ended: hand off for review |
+| `ended` | done, asleep, exited, gone | up, loaded | none | done | hand-off | drive | `escalate_minutes` |  |  | design-review | the design lane ended: hand off for review, retried each pass |
 | `ended-no-push` | done, asleep | up, loaded | none | none, working, blocked, need-input, waiting | respawn | drive | `act_minutes` |  |  |  | the design lane ended with no turn done: respawn it |
-| `lost` | exited, gone | up, loaded | none | | respawn | drive | `act_minutes` |  |  |  | the design lane is gone: respawn it |
+| `lost` | exited, gone | up, loaded | none | none, working, blocked, need-input, waiting | respawn | drive | `act_minutes` |  |  |  | the design lane is gone: respawn it |
 
 ### `merged`, `closed` (file `ended`) · reads lane
 
@@ -164,6 +166,7 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `pr-closed` | closed | | | raise-card | drive | `act_minutes` |  | orch | needs-human | PR closed outside drover: a card |
 | `ask-open` | | | open | wait | owner | `ask_waiting_minutes` | remind | owner |  | waiting on the owner's answer |
 | `decided` | | | answered | apply-decision | drive | `act_minutes` |  |  |  | apply the answer |
+| `verify` | none, open, pending, red, green, conflicting | verify | none | spawn-check | drive | `act_minutes` |  |  | review | PASS: start the verify stage at the head |
 | `next-check` | none, open, pending, red, green, conflicting | none | none | spawn-check | drive | `act_minutes` |  |  | review | start the next check |
 | `stray-verdict` | | written, FAIL, refused | none | reconcile | drive | `act_minutes` |  | orch |  | a stray verdict at ready: reconcile |
 | `merge` | green | PASS | none | merge | drive | `gate_check_minutes` |  |  | merged, fix | PASS and CI green: merge |
@@ -182,7 +185,7 @@ Generated from `crates/core/flow/` (#1649) by `just gen`; CI fails when this fil
 | `record` | | | none, open, pending, red, green, conflicting | written | | record | drive | `act_minutes` |  |  | ready, fix, needs-human | record the written verdict |
 | `ask-open` | | | | | open | raise-card | drive | `act_minutes` |  | orch |  | an ask is open: the orchestrator thread first, then the owner |
 | `decided` | | | | | answered | deliver | drive | `act_minutes` |  |  |  | apply the answer |
-| `recorded-here` | | | | PASS, FAIL | none | reconcile | drive | `act_minutes` |  | orch |  | a recorded verdict at review: reconcile |
+| `recorded-here` | | | | PASS, FAIL, verify | none | reconcile | drive | `act_minutes` |  | orch |  | a recorded verdict at review: reconcile |
 | `refused` | | | | refused | none | record | drive | `stall_minutes` |  |  |  | the verdict was refused: the check fixes it |
 | `start` | none | up, loaded | | none | none | spawn-check | drive | `act_minutes` |  |  |  | start the check lane |
 | `reviewing` | running | up, loaded | | none | none | wait | lane | `check_quiet_minutes` · heard | respawn-check |  |  | the check is working |

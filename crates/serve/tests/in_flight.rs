@@ -108,10 +108,8 @@ fn at_the_cap_drive_starts_no_new_issue_and_every_view_says_so() {
     assert!(board.contains(" #3     queued      in-flight cap 2/2 "), "{board}");
     let waiting = run(&c, &r, &["waiting", "sendmeter"]).1;
     assert!(waiting.contains("sendmeter: in flight 2/2\n"), "{waiting}");
-    assert!(
-        waiting.contains("sendmeter #3 drive: next in the queue, held back: waits: in-flight cap 2/2"),
-        "{waiting}"
-    );
+    let held = "sendmeter #3 drive: start the first lane: IN_FLIGHT_CAP sendmeter max_in_flight full";
+    assert!(waiting.contains(held), "{waiting}");
 }
 
 #[test]

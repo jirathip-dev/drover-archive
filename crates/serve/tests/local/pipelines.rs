@@ -1391,7 +1391,7 @@ fn a_ready_issue_whose_head_moved_with_no_turn_end_gets_its_check_queued_by_driv
     let (code, out) = run(&w.c, &r, &["waiting", "sendmeter"]);
     assert_eq!(code, 0, "{out}");
     let line = out.lines().find(|l| l.contains("2300")).unwrap_or_default();
-    assert!(line.contains(&format!("PASS · no check yet at {head:.7}")), "{out}");
+    assert!(line.contains("start the next check"), "{out}");
     assert!(!line.contains("CI running"), "{out}");
     let out = pass(&w, &r);
     assert!(

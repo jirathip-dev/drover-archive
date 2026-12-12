@@ -162,7 +162,8 @@ fn a_blocker_added_while_a_fix_lane_works_leaves_that_lane_running() {
         (0, 0, 0),
         "{out}"
     );
-    assert!(row(&c, &live, "waiting").contains("(working)"));
+    let w = row(&c, &live, "waiting");
+    assert!(w.contains("the lane waits on a target that clears by itself"), "{w}");
 }
 
 #[test]

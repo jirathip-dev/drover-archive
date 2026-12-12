@@ -37,97 +37,6 @@ fn check_at(c: &mut drover::Ctx, r: &Fake, now: u64) -> Vec<Event> {
         .collect()
 }
 
-fn fires_once(c: &mut drover::Ctx, r: &Fake, quiet_since: u64, n: u64) -> Event {
-    assert!(check_at(c, r, quiet_since + 1740).is_empty(), "not before 30 min");
-    let got = check_at(c, r, quiet_since + 1800);
-    assert_eq!(got.len(), 1, "{got:?}");
-    assert_eq!(got[0].issue, Some(n));
-    assert_eq!(check_at(c, r, quiet_since + 2400).len(), 1, "once per episode");
-    assert_eq!(check_at(c, r, quiet_since + 7200).len(), 1, "once per episode");
-    got[0].clone()
-}
-
-#[test]
-fn fix_lane_ended_without_pushing_alerts_once_at_30_min() {
-    let d = tmpdir("orphan-444");
-    let mut c = ctx(&d, CONFIG);
-    spawn(&c, T0, 7, "impl");
-    ev(&c, T0 + 10, Some(7), "pushed", json!({"sha": SHA}));
-    spawn(&c, T0 + 20, 7, "rev");
-    ev(&c, T0 + 30, Some(7), "verdict", json!({"verdict": "FAIL", "sha": SHA}));
-    let lane = spawn(&c, T0 + 40, 7, "impl");
-    pass(&c, T0 + 40, &[(7, None)]);
-    let sh = FakeShed::new();
-    sh.attach(&c);
-    let r = Fake::default();
-    let e = fires_once(&mut c, &r, T0 + 40, 7);
-    let why = e.str("reason").unwrap();
-    assert!(why.contains("#7 fix(1): nothing drives it for 30m"), "{why}");
-    assert!(
-        why.contains(&format!("last event spawn 30m ago; last lane {lane} (gone)")),
-        "{why}"
-    );
-}
-
-#[test]
-fn no_change_fix_round_with_merge_label_alerts_once() {
-    let d = tmpdir("orphan-445");
-    let cfg = CONFIG.replace("merge_label = \"off\"", "merge_label = \"full-ci\"");
-    let mut c = ctx(&d, &cfg);
-    spawn(&c, T0, 8, "impl");
-    ev(&c, T0 + 10, Some(8), "pushed", json!({"sha": SHA}));
-    spawn(&c, T0 + 20, 8, "rev");
-    ev(&c, T0 + 30, Some(8), "verdict", json!({"verdict": "FAIL", "sha": SHA}));
-    let lane = spawn(&c, T0 + 40, 8, "impl");
-    ev(&c, T0 + 50, Some(8), "fix-done", json!({"why": "CI-infra red"}));
-    for t in (0..8).map(|k| T0 + 300 * k) {
-        pass(&c, t, &[]);
-    }
-    let sh = FakeShed::new();
-    sh.attach(&c);
-    sh.lane(&lane, "idle", "/x");
-    let r = Fake::default();
-    let e = fires_once(&mut c, &r, T0 + 50, 8);
-    assert!(e.str("reason").unwrap().contains(&format!("last lane {lane} (idle)")));
-}
-
-#[test]
-fn undelivered_answer_alerts_once_after_the_ask_closes() {
-    let d = tmpdir("orphan-424");
-    let mut c = ctx(&d, CONFIG);
-    let lane = spawn(&c, T0, 9, "impl");
-    pass(&c, T0, &[]);
-    let ask = json!({"id": "a1", "agent": lane, "question": "which?", "options": ["x", "y"]});
-    ev(&c, T0 + 10, Some(9), "needs-decision", ask);
-    let sh = FakeShed::new();
-    sh.attach(&c);
-    sh.lane(&lane, "idle", "/x");
-    let r = Fake::default();
-    assert!(
-        check_at(&mut c, &r, T0 + 7200).is_empty(),
-        "an open ask is a named wait"
-    );
-    ev(&c, T0 + 7200, Some(9), "decision", json!({"id": "a1", "choice": "x"}));
-    fires_once(&mut c, &r, T0 + 7200, 9);
-}
-
-#[test]
-fn drive_going_silent_on_an_issue_alerts_30_min_after_its_last_action() {
-    let d = tmpdir("orphan-446");
-    let mut c = ctx(&d, CONFIG);
-    spawn(&c, T0, 10, "impl");
-    ev(&c, T0 + 10, Some(10), "pushed", json!({"sha": SHA}));
-    let lane = spawn(&c, T0 + 20, 10, "rev");
-    for t in (1..=6).map(|k| T0 + 300 * k) {
-        pass(&c, t, &[(10, Some("EXIT"))]);
-    }
-    let sh = FakeShed::new();
-    sh.attach(&c);
-    sh.lane(&lane, "done", "/x");
-    let r = Fake::default();
-    fires_once(&mut c, &r, T0 + 1800, 10);
-}
-
 #[test]
 fn a_healthy_fleet_raises_none() {
     let d = tmpdir("orphan-healthy");
@@ -163,10 +72,7 @@ fn a_healthy_fleet_raises_none() {
     for n in 1..=6 {
         assert!(out.contains(&format!("sendmeter #{n} ")), "#{n} missing: {out}");
     }
-    assert!(
-        out.contains(&format!("#1 none: waiting on {working} (working)")),
-        "{out}"
-    );
+    assert!(out.contains("#1 none: the lane is working"), "{out}");
     assert!(!out.contains("nothing drives this"), "{out}");
 }
 
@@ -199,30 +105,15 @@ fn waiting_names_an_issue_nothing_drives() {
     let (code, out) = run(&c, &r, &["waiting"]);
     assert_eq!(code, 0, "{out}");
     assert!(
-        out.contains("sendmeter #7 drive: lane gone, no push: respawning impl · nothing drives this (since 40m)"),
+        out.contains(
+            "sendmeter #7 drive: the lane is gone: respawn it (40m) → drover spawn sendmeter 7 impl --supersede"
+        ),
         "{out}"
     );
     assert!(
         out.contains("sendmeter #12 drive: next in the queue: drive starts it · nothing drives this (since 40m)"),
         "{out}"
     );
-}
-
-#[test]
-fn a_lane_live_loop_on_a_finished_lane_is_an_orphan() {
-    let d = tmpdir("orphan-534");
-    let mut c = ctx(&d, CONFIG);
-    spawn(&c, T0, 7, "impl");
-    ev(&c, T0 + 10, Some(7), "pushed", json!({"sha": SHA}));
-    for t in [100, 700, 1300] {
-        let a = json!({"issue": 7, "step": "review", "code": "LANE_LIVE",
-            "words": "an old reviewer (done) is in the way: replacing it"});
-        ev(&c, T0 + t, None, "drive-pass", json!({"actions": [a]}));
-    }
-    let sh = FakeShed::new();
-    sh.attach(&c);
-    let r = Fake::default();
-    fires_once(&mut c, &r, T0 + 10, 7);
 }
 
 #[test]

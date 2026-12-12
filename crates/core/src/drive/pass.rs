@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::events::IssueState;
+use crate::events::{IssueState, Json};
 use crate::flow::shadow::{self, Plan};
 use crate::waiting::Waiting;
 use crate::Ctx;
@@ -38,7 +38,7 @@ pub(super) fn stash(ctx: &Ctx, cfg: &Config, fleet: &str, waits: &mut Vec<(Issue
             .map(|(s, _)| s.issue)
             .collect(),
     );
-    PLAN.set(Some(shadow::plan(ctx, cfg, fleet, kick, waits)));
+    PLAN.set(Some(shadow::plan(ctx, cfg, fleet, kick)));
 }
 
 pub(super) fn table(
@@ -54,13 +54,16 @@ pub(super) fn table(
 ) -> Result<()> {
     super::design::hold(waits, unread);
     super::table::clear();
-    let Some(f) = cfg.fleet(fleet).ok().filter(|f| f.engine == crate::config::Engine::On) else {
+    let Ok(f) = cfg.fleet(fleet) else {
         return Ok(());
     };
     let mut items = PLAN.with_borrow(|p| match p {
         Some(Ok(p)) => p.disagree(f, waits),
         _ => vec![],
     });
+    if items.is_empty() {
+        return Ok(());
+    }
     let events = crate::events::working(&ctx.state)?;
     let t = crate::flow::table()?;
     let rows = || t.flows.iter().flat_map(|f| &f.files).flat_map(|f| &f.rows);
@@ -68,8 +71,12 @@ pub(super) fn table(
     let card = |it: &crate::flow::act::Item| {
         it.step.now.due() == Some(raise) || rows().any(|r| r.id == it.step.row && r.act == raise)
     };
-    items.retain(|it| crate::jobs::role(&events, fleet, it.s.issue).is_none() && !card(it));
+    let backoff = |it: &crate::flow::act::Item| it.step.backoff();
+    items.retain(|it| crate::jobs::role(&events, fleet, it.s.issue).is_none() && !card(it) && !backoff(it));
     waits.retain(|(s, _)| !items.iter().any(|it| it.s.issue == s.issue));
+    for it in &items {
+        side(ctx, cfg, r, out, &events, &it.s)?;
+    }
     super::table::take(&items);
     super::table::act_all(ctx, cfg, (r, seen), out, (fleet, agents), items)
 }
@@ -92,8 +99,7 @@ pub(super) fn shadow(
         return Ok((acts, missed));
     };
     let pass = Pass::of(ctx, fleet, super::KICK.get());
-    let live = cfg.fleet(fleet).is_ok_and(|f| f.engine == crate::config::Engine::On);
-    if let Err(e) = plan.and_then(|p| shadow::run(&pass, cfg, p, &acts, live.then_some(r))) {
+    if let Err(e) = plan.and_then(|p| shadow::run(&pass, cfg, p, &acts, r)) {
         writeln!(out, "{fleet} shadow: {e:#}")?;
     }
     Ok((acts, missed))
@@ -124,4 +130,24 @@ impl<'a> Pass<'a> {
     pub fn kick(&self) -> Option<u64> {
         self.kick
     }
+}
+
+pub(super) fn side(
+    ctx: &Ctx,
+    cfg: &Config,
+    r: &dyn crate::runner::Runner,
+    out: &mut dyn Write,
+    events: &[crate::events::Event],
+    s: &IssueState,
+) -> Result<serde_json::Value> {
+    let (fleet, f) = (s.fleet.as_str(), cfg.fleet(&s.fleet)?);
+    let mut pr = crate::gh::cached_pr(ctx, fleet, s.issue);
+    crate::land::mark(ctx, Some(r), f, (fleet, s.issue), events, &mut pr);
+    if pr.at("state") == "OPEN" && !crate::queue::serials(events, f, fleet).is_empty() {
+        super::serial(ctx, cfg, r, out, (fleet, s), &pr)?;
+    }
+    if let Err(e) = crate::gate::sync_label(ctx, cfg, r, out, s, &pr) {
+        writeln!(out, "{fleet} #{} label: {e:#}", s.issue)?;
+    }
+    Ok(pr)
 }

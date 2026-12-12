@@ -42,7 +42,7 @@ say = "apply the answer"
 
 [[row]]
 id = "reviewed-here"
-when = { lane = "*", host = "*", pr = "*", verdict = ["written", "PASS", "refused"], ask = ["none"], turn = "*", fast = "*" }
+when = { lane = "*", host = "*", pr = "*", verdict = ["written", "PASS", "refused", "verify"], ask = ["none"], turn = "*", fast = "*" }
 do = "reconcile"
 owner = "drive"
 timeout = "act_minutes"
@@ -148,6 +148,16 @@ timeout = "act_minutes"
 say = "start this round's lane"
 
 [[row]]
+id = "working-reported"
+when = { lane = ["running"], host = ["up"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["working"], fast = "*" }
+do = "wait"
+then = ["nudge"]
+owner = "lane"
+timeout = "stall_minutes"
+since = "heard"
+say = "the lane reported working: a continue prompt once it is quiet for stall_minutes, never a respawn"
+
+[[row]]
 id = "working"
 when = { lane = ["running"], host = ["up"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["none", "working"], fast = "*" }
 do = "wait"
@@ -181,11 +191,11 @@ say = "rate-limited: continue at the reset"
 id = "lane-ended-working"
 when = { lane = ["done", "asleep"], host = ["up", "loaded"], pr = "*", verdict = ["none", "FAIL"], ask = ["none"], turn = ["working"], fast = "*" }
 do = "wait"
-then = ["respawn"]
+then = ["nudge"]
 owner = "lane"
 timeout = "stall_minutes"
 since = "heard"
-say = "the lane ended its turn still reporting working: respawn it once it is quiet for stall_minutes"
+say = "the lane ended its turn still reporting working: a continue prompt once it is quiet for stall_minutes"
 
 [[row]]
 id = "lane-ended"

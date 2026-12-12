@@ -2,9 +2,6 @@ use crate::common::*;
 use drover::events::{append, fold, read, Event};
 use serde_json::json;
 
-const LEGACY: &str = "integration = \"staging\"\nflow = \"legacy\"";
-const ON: &str = "integration = \"staging\"\nflow = \"on\"";
-
 fn sha(p: &str) -> String {
     format!("{p}{}", "0".repeat(40 - p.len()))
 }
@@ -13,22 +10,14 @@ fn ev(c: &drover::Ctx, ts: u64, kind: &str, d: serde_json::Value) {
     append(&c.state, &Event::new(ts, "sendmeter", Some(12), kind, d)).unwrap();
 }
 
-fn config(legacy: bool) -> String {
-    if legacy {
-        CONFIG.replace("integration = \"staging\"   # never main", LEGACY)
-    } else {
-        CONFIG.replace("integration = \"staging\"   # never main", ON)
-    }
-}
-
 fn pr(head: &str) -> String {
     let check = json!({"__typename": "CheckRun", "name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"});
     json!({"number": 100, "state": "OPEN", "baseRefName": "staging", "headRefOid": head, "statusCheckRollup": [check]})
         .to_string()
 }
 
-fn killed_rev(name: &str, legacy: bool) -> (drover::Ctx, Fake, FakeShed) {
-    let mut c = ctx(&tmpdir(name), &config(legacy));
+fn killed_rev(name: &str) -> (drover::Ctx, Fake, FakeShed) {
+    let mut c = ctx(&tmpdir(name), CONFIG);
     let sh = FakeShed::attached(&c);
     assert_eq!(run(&c, &Fake::default(), &["queue", "sendmeter", "add", "12"]).0, 0);
     let head = sha("abc");
@@ -92,7 +81,7 @@ fn restarted(c: &drover::Ctx) -> bool {
 
 #[test]
 fn flow_on_a_round_whose_lanes_were_killed_and_restart_refused_starts_on_a_later_pass() {
-    let (c, r, _sh) = killed_rev("flow-on-2064", false);
+    let (c, r, _sh) = killed_rev("flow-on-2064");
     assert_eq!(
         state(&c),
         "fix(1)",
@@ -107,49 +96,29 @@ fn flow_on_a_round_whose_lanes_were_killed_and_restart_refused_starts_on_a_later
     let rows = read(&c.state).unwrap().to_vec();
     let entered = rows.iter().rfind(|e| e.kind == "row-entered").expect("a row-entered");
     assert_eq!(entered.str("row"), Some("issue/build/round-start"));
-    assert!(
-        entered.data.get("shadow").is_none(),
-        "the engine's own event: {entered:?}"
-    );
-    assert!(!rows.iter().any(|e| e.kind == "flow-disagree"), "on compares nothing");
 }
 
 #[test]
-fn flow_legacy_puts_one_fleet_back_on_todays_drive() {
-    let (c, r, _sh) = killed_rev("flow-legacy-2064", true);
-    let (code, out) = run(&c, &r, &["drive", "sendmeter"]);
+fn waiting_reads_the_rows_line() {
+    let (c, r, _sh) = killed_rev("flow-waiting");
+    let (code, out) = run(&c, &r, &["waiting", "sendmeter"]);
     assert_eq!(code, 0, "{out}");
-    assert!(
-        !restarted(&c),
-        "today's drive has no line for it and starts nothing: {out}"
-    );
-    let rows = read(&c.state).unwrap().to_vec();
-    assert!(!rows.iter().any(|e| e.kind.starts_with("row-")), "legacy runs no table");
+    let row = out
+        .lines()
+        .find(|l| l.starts_with("sendmeter #12 "))
+        .unwrap_or_default();
+    let say = drover::flow::table()
+        .unwrap()
+        .flow("issue")
+        .and_then(|f| f.files.iter().find(|x| x.name == "build"))
+        .and_then(|f| f.rows.iter().find(|r| r.id == "issue/build/round-start"))
+        .map(|r| r.say.clone())
+        .unwrap();
+    assert!(row.contains(&say), "{out}");
 }
 
-#[test]
-fn waiting_reads_the_rows_line_under_on_and_todays_under_legacy() {
-    for legacy in [false, true] {
-        let (c, r, _sh) = killed_rev(&format!("flow-waiting-{legacy}"), legacy);
-        let (code, out) = run(&c, &r, &["waiting", "sendmeter"]);
-        assert_eq!(code, 0, "{out}");
-        let row = out
-            .lines()
-            .find(|l| l.starts_with("sendmeter #12 "))
-            .unwrap_or_default();
-        let say = drover::flow::table()
-            .unwrap()
-            .flow("issue")
-            .and_then(|f| f.files.iter().find(|x| x.name == "build"))
-            .and_then(|f| f.rows.iter().find(|r| r.id == "issue/build/round-start"))
-            .map(|r| r.say.clone())
-            .unwrap();
-        assert_eq!(row.contains(&say), !legacy, "{legacy}: {out}");
-    }
-}
-
-fn approved(name: &str, legacy: bool) -> (drover::Ctx, Fake) {
-    let cfg = config(legacy).replace(
+fn approved(name: &str) -> (drover::Ctx, Fake) {
+    let cfg = CONFIG.replace(
         "integration = \"staging\"",
         "integration = \"staging\"\nmax_in_flight = 1",
     );
@@ -191,7 +160,7 @@ fn approved(name: &str, legacy: bool) -> (drover::Ctx, Fake) {
 
 #[test]
 fn an_approved_design_held_on_its_impl_start_shows_the_hold_never_the_answered_ask() {
-    let (c, r) = approved("flow-on-2083", false);
+    let (c, r) = approved("flow-on-2083");
     assert_eq!(state(&c), "queued");
     let (code, out) = run(&c, &r, &["waiting", "sendmeter"]);
     assert_eq!(code, 0, "{out}");
@@ -207,7 +176,7 @@ fn an_approved_design_held_on_its_impl_start_shows_the_hold_never_the_answered_a
 
 #[test]
 fn a_card_goes_to_the_orchestrator_thread_first_then_to_the_owner_once() {
-    let (mut c, _sh) = super::cards_on::threaded("flow-on-card", "on");
+    let (mut c, _sh) = super::cards_on::threaded("flow-on-card");
     ev(
         &c,
         11,

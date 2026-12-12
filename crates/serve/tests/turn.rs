@@ -143,7 +143,8 @@ fn the_verb_logs_turn_end_with_the_lanes_role_and_is_no_issue_activity() {
 fn no_state_reads_idle_without_pushing_as_before() {
     let (c, r, _sh) = lane("turn-none", true, None);
     let (w, st) = texts(&c, &r);
-    assert!(w.contains("idle without pushing (check the pane)"), "{w}");
+    let line = "the lane ended its turn with no report";
+    assert!(w.contains(line), "{w}");
     assert!(st.contains("idle without pushing (check the pane)"), "{st}");
 }
 
@@ -152,7 +153,8 @@ fn done_at_a_pushed_head_with_ci_green_spawns_review_at_once() {
     let head = sha("abc");
     let (c, r, sh) = lane_at("turn-done-pushed", true, Some(&pr(&head, "green")), Some(&sha("def")));
     let (w, _) = texts(&c, &r);
-    assert!(w.contains("idle without pushing"), "{w}");
+    let line = "the lane ended its turn with no report";
+    assert!(w.contains(line), "{w}");
     turn(&c, &r, &["done"]);
     assert_eq!(kinds(&c, "turn-end")[0].str("sha"), Some(head.as_str()));
     let (out, steps) = drive(&c, &r);
@@ -347,10 +349,8 @@ fn done_with_nothing_pushed_is_nudged_once_then_blocked() {
     let (c, r, sh) = lane("turn-done-empty", true, None);
     turn(&c, &r, &["done"]);
     let (w, st) = texts(&c, &r);
-    assert!(
-        w.contains("#12 drive: reported done, nothing new pushed: nudging it once"),
-        "{w}"
-    );
+    let line = "#12 none: turn done with no PR: open one";
+    assert!(w.contains(line), "{w}");
     assert!(
         st.contains("reported done, nothing new pushed") && !st.contains("idle without"),
         "{st}"
@@ -362,7 +362,8 @@ fn done_with_nothing_pushed_is_nudged_once_then_blocked() {
     );
     assert_eq!(typed(&sh, NUDGE), 1, "{:?}", sh.methods());
     let (w, _) = texts(&at(&c, 60), &r);
-    assert!(w.contains("reported done, nothing pushed: nudged 60s ago"), "{w}");
+    let line = "turn done with no PR: open one (60s)";
+    assert!(w.contains(line), "{w}");
     drive(&at(&c, 60), &r);
     assert_eq!(typed(&sh, NUDGE), 1);
     turn(&at(&c, 120), &r, &["done"]);
@@ -400,7 +401,8 @@ fn blocked_is_an_owner_card_with_its_reason() {
     let (c, r, sh) = lane("turn-blocked", true, None);
     turn(&c, &r, &["blocked", "--why", "the API key is missing"]);
     let (w, st) = texts(&c, &r);
-    assert!(w.contains("reported blocked: the API key is missing"), "{w}");
+    let line = "the lane is blocked: a card";
+    assert!(w.contains(line), "{w}");
     assert!(st.contains("reported blocked: the API key is missing"), "{st}");
     let (out, _) = drive(&c, &r);
     assert!(
@@ -417,11 +419,11 @@ fn blocked_is_an_owner_card_with_its_reason() {
 fn working_gets_one_continue_prompt_after_the_idle_threshold_never_a_respawn() {
     let (c, r, sh) = lane("turn-working", true, None);
     turn(&c, &r, &["working", "--why", "two tests left"]);
+    drive(&c, &r);
     let (w, st) = texts(&at(&c, 300), &r);
-    assert!(
-        w.contains("reported working (two tests left): a continue prompt after 30m (5m)"),
-        "{w}"
-    );
+    let line =
+        "the lane ended its turn still reporting working: a continue prompt once it is quiet for stall_minutes (5m)";
+    assert!(w.contains(line), "{w}");
     assert!(
         st.contains("reported working (two tests left)") && !st.contains("idle without"),
         "{st}"
@@ -433,7 +435,8 @@ fn working_gets_one_continue_prompt_after_the_idle_threshold_never_a_respawn() {
     assert!(out.contains("sendmeter #12 turn working: prompted"), "{out}");
     assert_eq!(typed(&sh, GO_ON), 1, "{:?}", sh.methods());
     let (w, _) = texts(&at(&c, 1900), &r);
-    assert!(w.contains("prompted to continue 99s ago"), "{w}");
+    let line = "the lane ended its turn still reporting working";
+    assert!(w.contains(line), "{w}");
     drive(&at(&c, 7200), &r);
     assert_eq!(typed(&sh, GO_ON), 1);
     assert!(!respawned(&sh) && kinds(&c, "respawn").is_empty());
@@ -444,15 +447,14 @@ fn need_input_without_an_ask_says_so() {
     let (c, r, _sh) = lane("turn-input", true, None);
     turn(&c, &r, &["need-input", "--why", "which port"]);
     let (w, st) = texts(&c, &r);
-    assert!(w.contains("reported need-input (which port) with no open ask"), "{w}");
+    let line = "the lane needs input with no ask: file one";
+    assert!(w.contains(line), "{w}");
     assert!(st.contains("reported need-input (which port)"), "{st}");
     let (code, out) = run(&c, &r, &["ask", "sendmeter", "12", "which port for prod?"]);
     assert_eq!(code, 0, "{out}");
     let (w, _) = texts(&c, &r);
-    assert!(
-        w.contains("owner: need-input · waiting on which port for prod? (q1)"),
-        "{w}"
-    );
+    let line = "owner: an ask is open: the orchestrator thread first, then the owner";
+    assert!(w.contains(line), "{w}");
 }
 
 const ASK: &str = "drover: you reported `need-input`, but filed no `drover ask`";
@@ -465,7 +467,8 @@ fn need_input_without_an_ask_is_nudged_once_then_a_parkable_owner_card() {
     assert!(out.contains("sendmeter #12 turn need-input: prompted"), "{out}");
     assert_eq!(typed(&sh, ASK), 1, "{:?}", sh.methods());
     let (w, _) = texts(&at(&c, 60), &r);
-    assert!(w.contains("with no open ask: nudged 60s ago"), "{w}");
+    let line = "the lane needs input with no ask: file one (60s)";
+    assert!(w.contains(line), "{w}");
     drive(&at(&c, 60), &r);
     assert_eq!((typed(&sh, ASK), state(&c)), (1, "impl".into()));
     let (out, _) = drive(&at(&c, 601), &r);
@@ -602,7 +605,8 @@ fn a_working_lane_that_hibernated_and_died_is_respawned_after_a_false_failed_sta
     ev(&c, t, "stall", json!({"key": key, "reason": "no event for 5h in impl"}));
     let c = at(&c, 5 * 3600);
     let (w, _) = texts(&c, &r);
-    assert!(w.contains("lane gone, no push: respawning impl"), "{w}");
+    let line = "the lane is gone: respawn it";
+    assert!(w.contains(line), "{w}");
     let (out, steps) = drive(&c, &r);
     assert_eq!(steps, ["respawn"], "{out}");
 }
@@ -616,7 +620,8 @@ fn done_from_an_asleep_lane_on_a_busy_host_is_still_a_card_after_the_nudge_windo
     drive(&c, &r);
     assert_eq!(typed(&sh, NUDGE), 0, "an asleep lane is not woken on a busy host");
     let (w, _) = texts(&at(&c, 60), &r);
-    assert!(w.contains("reported done, nothing pushed: nudged 60s ago"), "{w}");
+    let line = "turn done with no PR: open one (60s)";
+    assert!(w.contains(line), "{w}");
     let (out, _) = drive(&at(&c, 601), &r);
     assert!(
         out.contains("needs-human: lane blocked: done again with nothing pushed"),
@@ -810,7 +815,8 @@ fn need_input_with_an_ask_from_an_earlier_round_waits_on_it_and_gets_the_decisio
     ev(&c, 20, "spawn", d);
     turn(&c, &r, &["need-input", "--why", "the gate files ask"]);
     let (w, _) = texts(&c, &r);
-    assert!(w.contains("need-input · waiting on migrate the 14 gate files"), "{w}");
+    let line = "an ask is open: the orchestrator thread first, then the owner";
+    assert!(w.contains(line), "{w}");
     drive(&c, &r);
     drive(&at(&c, 601), &r);
     drive(&at(&c, 7200), &r);

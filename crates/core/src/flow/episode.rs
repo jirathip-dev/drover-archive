@@ -51,6 +51,7 @@ pub struct Episode {
     pub roles: (String, String),
     pub starts: BTreeMap<String, Starts>,
     pub respawns: (usize, u64),
+    pub rechecks: usize,
 }
 
 impl Episode {

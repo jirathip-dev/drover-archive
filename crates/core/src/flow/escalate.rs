@@ -66,7 +66,7 @@ pub fn escalate(
         return Ok(ep.level.clone());
     }
     let home = crate::thread::route::first_hop(cfg, &events, (&s.fleet, Some(s.issue)));
-    if home.is_none() && raw_nh.is_some() {
+    if (home.is_none() || raw_nh.is_some_and(|e| e.str("desk") == Some("owner"))) && raw_nh.is_some() {
         log(
             pass,
             s,
@@ -325,6 +325,7 @@ mod tests {
                 expired: false,
                 level,
                 say: String::new(),
+                backoff: false,
             };
             let pass = Pass::test(&self.ctx, "f");
             escalate(&pass, &self.cfg, &Stub, (&self.s, &self.ep()), &step, code).unwrap()
@@ -425,6 +426,7 @@ mod tests {
             expired: false,
             level: owner(),
             say: String::new(),
+            backoff: false,
         };
         let pass = Pass::test(&fx.ctx, "f");
         escalate(&pass, &fx.cfg, &Real, (&s, &Episode::default()), &step, None).unwrap();

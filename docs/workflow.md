@@ -43,13 +43,13 @@ stateDiagram-v2
     fix --> ready : no-change
     ready --> merged : merged-outside, merge
     ready --> needs_human : pr-closed, ci-red, conflict
-    ready --> review : next-check
+    ready --> review : verify, next-check
     ready --> fix : merge, ci-red, conflict
     blocked --> merged : merged-outside, merge
     blocked --> needs_human : pr-closed, conflict
     blocked --> fix : merge, conflict, back
+    blocked --> review : stale, back
     blocked --> ready : back
-    blocked --> review : back
     needs_human --> queued : decided
     needs_human --> impl : decided
     needs_human --> fix : decided

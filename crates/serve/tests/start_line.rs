@@ -149,7 +149,7 @@ fn a_waiting_fix_round_gets_the_freed_slot_before_a_waiting_first_start() {
     assert!(board.contains("line 2 SPAWN_PENDING"), "{board}");
     let (code, out) = run(&c, &held, &["waiting", "sendmeter"]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("line 1 on every host"), "{out}");
+    assert!(out.contains("start this round's lane: SPAWN_PENDING"), "{out}");
     let freed = fake(80);
     let out = kick(&c, &freed, 1);
     assert!(

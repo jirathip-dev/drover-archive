@@ -19,7 +19,8 @@ fn a_no_baseline_pass_tells_the_reviewer_once_then_is_one_owner_card() {
     let (out, _) = drive(&c, &r);
     assert_eq!((told(), kinds(&c, "verdict").len()), (1, 0), "{out}");
     let (_, out) = run(&c, &r, &["waiting", "sendmeter"]);
-    assert!(out.contains("verdict refused NO_BASELINE"), "{out}");
+    let row = "the verdict was refused: the check fixes it: NO_BASELINE";
+    assert!(out.contains(row), "{out}");
     assert!(!out.contains("nothing drives this"), "{out}");
     c.now += 31 * 60;
     let (out, _) = drive(&c, &r);
@@ -64,6 +65,7 @@ fn a_no_repro_pass_tells_a_live_reviewer_once_and_waiting_names_the_refusal() {
     );
     assert!(started("sendmeter-rev").is_empty(), "{out}");
     let (_, out) = run(&c, &r, &["waiting", "sendmeter"]);
-    assert!(out.contains("verdict refused NO_REPRO: `Repro: run` needs"), "{out}");
+    let row = "the verdict was refused: the check fixes it: NO_REPRO `Repro: run` needs";
+    assert!(out.contains(row), "{out}");
     assert!(!out.contains("recording within 1 min"), "{out}");
 }

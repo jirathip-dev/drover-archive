@@ -548,7 +548,7 @@ fn with_every_account_exhausted_the_hold_line_names_the_account_and_its_reset() 
     let (_, w) = run(&later(&c, 180), &cli13, &["waiting", "sendmeter"]);
     let line = w.lines().find(|l| l.contains("#13")).unwrap_or_default();
     assert!(
-        line.contains("LOGIN_NEEDED (claude account guyjrt hit its usage limit until"),
+        line.contains("LOGIN_NEEDED claude account guyjrt hit its usage limit until"),
         "{line}\n{w}\n{out}"
     );
     assert!(!line.contains("on main"), "{line}");

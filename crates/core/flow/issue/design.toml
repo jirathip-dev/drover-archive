@@ -62,13 +62,12 @@ say = "rate-limited: continue at the reset"
 
 [[row]]
 id = "ended"
-when = { lane = ["done", "asleep"], host = ["up", "loaded"], ask = ["none"], turn = ["done"] }
+when = { lane = ["done", "asleep", "exited", "gone"], host = ["up", "loaded"], ask = ["none"], turn = ["done"] }
 do = "hand-off"
-then = ["nudge", "respawn"]
 owner = "drive"
-timeout = "act_minutes"
+timeout = "escalate_minutes"
 to = ["design-review"]
-say = "the design lane ended: hand off for review"
+say = "the design lane ended: hand off for review, retried each pass"
 
 [[row]]
 id = "ended-no-push"
@@ -80,7 +79,7 @@ say = "the design lane ended with no turn done: respawn it"
 
 [[row]]
 id = "lost"
-when = { lane = ["exited", "gone"], host = ["up", "loaded"], ask = ["none"], turn = "*" }
+when = { lane = ["exited", "gone"], host = ["up", "loaded"], ask = ["none"], turn = ["none", "working", "blocked", "need-input", "waiting"] }
 do = "respawn"
 owner = "drive"
 timeout = "act_minutes"

@@ -526,9 +526,6 @@ pub struct Fleet {
     pub sandbox: Option<Sandbox>,
     /// lanes see history since this commit only (`drover baseline`); unset = all of it.
     pub baseline: Option<Baseline>,
-    /// `flow`: `shadow` (default) runs today's drive with the table beside it, logging only; `on` drive acts on the flow table's rows; `legacy` today's drive alone (#1649, #2085).
-    #[serde(default, rename = "flow")]
-    pub engine: Engine,
     /// `[[fleet.<n>.mirror]]`: where drover pushes the fleet's code after a merge (fast-forward only, never forced).
     #[serde(default)]
     pub mirror: Vec<Mirror>,
@@ -572,16 +569,6 @@ pub enum ForgeKind {
     #[default]
     Github,
     Local,
-}
-
-/// `[fleet.<n>] flow`: which drive acts on the fleet's issues.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Engine {
-    #[default]
-    Shadow,
-    On,
-    Legacy,
 }
 
 fn jobs(name: &str, all: &BTreeMap<String, toml::Table>, f: &Fleet) -> Result<BTreeMap<String, crate::jobs::Job>> {
@@ -1779,7 +1766,7 @@ fn allow_ok(raw: &toml::Table, c: &Config) -> Result<()> {
     Ok(())
 }
 
-const RETIRED: [(&str, &str); 15] = [
+const RETIRED: [(&str, &str); 16] = [
     ("accounts", ACCOUNTS),
     ("chat.account", ACCOUNTS),
     ("chat.accounts", ACCOUNTS),
@@ -1797,6 +1784,10 @@ const RETIRED: [(&str, &str); 15] = [
     (
         "setup",
         "#2352: shed has no plain terminals; sign in with `shed account login <provider> <account>`",
+    ),
+    (
+        "fleet.*.flow",
+        "#2710: drive acts on the flow table's rows, the only drive",
     ),
 ];
 const MIRROR_RELEASE: &str = "#2477: a v tag's release is made by the mirror's own CI from the forge's releases/<tag>/";

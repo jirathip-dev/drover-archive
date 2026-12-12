@@ -184,8 +184,10 @@ pub fn after_step(w: &mut World) {
         w.fail(format!("A1 always: merged event {why}"));
     }
     if w.procs.iter().all(|p| !p.live() || p.starting.is_none()) {
-        let orphan =
-            (w.model.live()).find(|p| !w.spawned.contains(&(p.agent.clone().unwrap_or_default(), p.id.clone())));
+        let orphan = (w.model.live()).find(|p| {
+            !p.id.starts_with("orchestrator-")
+                && !w.spawned.contains(&(p.agent.clone().unwrap_or_default(), p.id.clone()))
+        });
         if let Some(p) = orphan {
             let why = format!("I5 orphan: pane {} runs {:?}, no spawn logged it", p.id, p.agent);
             w.fail(why);

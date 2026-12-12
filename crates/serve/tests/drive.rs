@@ -1506,7 +1506,7 @@ fn a_refused_review_start_shows_waiting_for_a_reviewer_slot() {
     let (out, steps) = drive(&c, &r);
     assert_eq!(steps, ["review"], "{out}");
     let (_, out) = run(&c, &r, &["waiting", "sendmeter"]);
-    assert!(out.contains("waiting for a reviewer slot: Mac busy ("), "{out}");
+    assert!(out.contains("pushed, CI green: review starts: HOST_BUSY"), "{out}");
 }
 
 #[test]
@@ -1665,15 +1665,14 @@ fn blocked_with_an_open_pr_takes_the_next_step_and_without_one_logs_no_action() 
     ev(&c, 40, "blocked", json!({"code": "NO_PR", "reason": "no open PR"}));
     let r = fake(NONE).reply("git -C", "");
     let (out, _) = drive(&c, &r);
-    assert!(
-        out.contains("sendmeter #12 no-action: nothing to do (blocked)"),
-        "{out}"
-    );
+    assert!(!out.contains("#12 no-action: nothing to do (blocked)"), "{out}");
     idle(&c, &r);
     assert_eq!(
         read(&c.state).unwrap().iter().filter(|e| e.kind == "no-action").count(),
-        1
+        0
     );
+    let (_, w) = run(&c, &r, &["waiting", "sendmeter"]);
+    assert!(w.contains("an old blocked state: reconcile"), "{w}");
 }
 
 struct Spy<'a>(Fake, &'a drover::Ctx, std::sync::Mutex<Vec<bool>>);
@@ -1941,8 +1940,7 @@ fn the_363_sequence_replayed_respawns_impl_once_per_30_min() {
     assert_eq!(state(&c), "fix(1)");
     let (code, out) = run(&c, &r, &["waiting", "sendmeter"]);
     assert_eq!(code, 0, "{out}");
-    let today = "#12 drive: lane gone, no push: respawning impl";
-    let line = said(&c, today, "#12 drive: the lane is gone");
+    let line = "#12 drive: the lane is gone";
     assert!(
         out.contains(line) && out.contains("→ drover spawn sendmeter 12 impl --supersede"),
         "{out}"

@@ -351,6 +351,10 @@ fn a_silent_reviewer_is_superseded_and_the_review_completes() {
     s.log("spawn", d);
     s.sh.lane("sendmeter-impl-12", "idle", "/w/sendmeter-impl-12");
     s.log("pushed", json!({"sha": HEAD}));
+    s.log(
+        "turn-end",
+        json!({"state": "done", "role": "impl", "agent": "sendmeter-impl-12", "head": HEAD}),
+    );
     *s.w.pr.borrow_mut() = Some(Pr {
         head: HEAD,
         draft: false,

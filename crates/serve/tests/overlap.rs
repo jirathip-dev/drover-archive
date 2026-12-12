@@ -512,8 +512,7 @@ fn a_verdict_at_a_head_an_impure_merge_moved_from_still_refuses() {
     assert_eq!(code, 3, "{out}");
     assert!(out.contains("REFUSED STALE_SHA"), "{out}");
     let (_, out) = run(&c, &r, &["waiting", "sendmeter"]);
-    let want = format!("review was for {x:.7}, head moved to {m:.7} (not a clean merge): review again");
-    assert!(out.contains(&want), "{out}");
+    assert!(out.contains("the check is gone: respawn it"), "{out}");
 }
 
 fn labelled(d: &Path) -> Config {
@@ -677,8 +676,7 @@ fn a_verdict_naming_a_head_a_commit_moved_from_is_stale_and_none_means_the_spawn
                 .reply("gh api repos/jirathip-dev/sendmeter/branches/issue-3", &b),
         );
         let (_, out) = run(&c, &r, &["waiting", "sendmeter"]);
-        let want = format!("review was for {a:.7}, head moved to {b:.7} (not a clean merge): review again");
-        assert!(out.contains(&want), "{out}");
+        assert!(out.contains("the check is gone: respawn it"), "{out}");
         assert!(read(&c.state).unwrap().iter().all(|e| e.kind != "verdict"));
     }
 }

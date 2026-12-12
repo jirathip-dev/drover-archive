@@ -1282,7 +1282,7 @@ fn a_local_fleet_pass_waiting_on_its_queued_check_names_the_ci_wait_not_the_labe
     assert_eq!(code, 0, "{out}");
     let line = out.lines().find(|l| l.contains("2300")).unwrap_or_default();
     assert!(!out.contains("lacks label"), "{out}");
-    assert!(line.contains("PASS · CI running 0/1"), "{out}");
+    assert!(line.contains("CI is running"), "{out}");
 }
 
 #[test]

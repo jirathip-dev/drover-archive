@@ -146,6 +146,22 @@ fn a_pr_touching_ui_paths_goes_from_rev_pass_to_a_verify_lane() {
 }
 
 #[test]
+fn a_rev_pass_with_verify_due_is_the_ready_tables_verify_row() {
+    let (c, head, _sh) = passed("verify-flow-row", &config(), false);
+    let r = fake(&head, "src/a.rs\nweb/src/queue.ts\n").reply(RECIPE, "");
+    look(&c, &r);
+    let (code, out) = run(&c, &r, &["waiting", "sendmeter", "--flow"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("  flow: ready · ")
+            && out.contains(" · verdict verify · ")
+            && out.contains(" · issue/ready/verify ("),
+        "{out}"
+    );
+    assert!(out.contains("verify due"), "{out}");
+}
+
+#[test]
 fn a_pr_outside_ui_paths_skips_verify_and_goes_to_the_gates() {
     let (c, head, sh) = passed("verify-skip", &config(), false);
     let r = fake(&head, "src/a.rs\n").reply(RECIPE, "");

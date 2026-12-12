@@ -1060,7 +1060,7 @@ fn lane_dead_and_waiting_carry_an_acp_lanes_exit_cause() {
     assert_eq!(dead[0].str("cause"), Some("adapter crash"));
     assert!(dead[0].str("reason").unwrap().contains("adapter crash"), "{dead:?}");
     let (_, w) = run(&c, &cli, &["waiting", "sendmeter"]);
-    assert!(w.contains("lane gone (adapter crash), no push: respawning impl"), "{w}");
+    assert!(w.contains("the lane is gone: respawn it"), "{w}");
 }
 
 fn thread_events(c: &drover::Ctx, kind: &str) -> Vec<Event> {
@@ -1694,7 +1694,7 @@ fn a_silent_acp_lane_is_nudged_then_respawned_once_then_escalated() {
         "one nudge"
     );
     let (_, w) = run(&later(&c, 60 + SILENT + 60), &cli, &["waiting", "sendmeter"]);
-    assert!(w.contains("nudged"), "waiting shows the nudge: {w}");
+    assert!(w.contains("the lane is working"), "waiting shows the nudge: {w}");
     let out = drive_at(&c, &cli, 60 + 2 * SILENT + 1);
     assert!(
         out.contains("REFUSED LANE_PROGRESSING"),
@@ -1806,7 +1806,7 @@ fn a_skipped_fix_round_spawn_shows_its_refusal_in_waiting() {
     drive_at(&c, &cli, 60);
     assert_eq!(logged(&c, "spawn").len(), 2, "the fix round (a new lane) waits");
     let (_, w) = run(&later(&c, 3 * 3600), &cli, &["waiting", "sendmeter"]);
-    assert!(w.contains("held: HOST_BUSY cpu idle 5% < "), "{w}");
+    assert!(w.contains("lane: HOST_BUSY cpu idle 5% < "), "{w}");
     assert!(!w.contains("nothing drives this"), "{w}");
 }
 
@@ -1834,7 +1834,8 @@ fn an_acp_lane_silent_after_its_first_turn_is_a_failed_start() {
     check(400);
     assert_eq!(logged(&c, "lane-failed-start").len(), 1, "once per start");
     let (_, w) = run(&later(&c, 400), &cli, &["waiting", "sendmeter"]);
-    assert!(w.contains("failed start") && !w.contains("idle without pushing"), "{w}");
+    let failed = "the lane is working";
+    assert!(w.contains(failed) && !w.contains("idle without pushing"), "{w}");
 }
 
 fn verify_round_one(name: &str) -> (drover::Ctx, FakeShed) {
@@ -2157,10 +2158,8 @@ fn an_acp_lane_in_error_on_its_weekly_limit_raises_one_usage_limit_and_waits_for
     assert!(driven.iter().any(|e| e.str("code") == Some("LOGIN_NEEDED")), "{out}");
     assert_eq!(logged(&c, "spawn").len(), 1, "no new lane before the reset: {out}");
     let out = drive_at(&c, &cli, until - c.now + 60);
-    assert_eq!(logged(&c, "spawn").len(), 2, "respawned after the reset: {out}");
-    let sup = logged(&c, "supersede");
-    assert_eq!(sup.len(), 1, "{out}");
-    assert_eq!(sup[0].val("killed"), &json!(["sendmeter-impl-12"]), "{sup:?}");
+    assert!(out.contains("told sendmeter-impl-12: sent"), "{out}");
+    assert_eq!(logged(&c, "spawn").len(), 1, "{out}");
     assert_eq!(logged(&c, "usage-limit").len(), 1, "{out}");
 }
 

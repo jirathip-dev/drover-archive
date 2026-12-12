@@ -37,10 +37,8 @@ pub fn line(seen: Option<&facts::Seen>, s: Option<&crate::events::IssueState>) -
 
 pub(crate) const BASE_RED: &str = "BASE_RED";
 
-fn on(cfg: &crate::config::Config, fleet: &str) -> bool {
-    cfg.fleet
-        .get(fleet)
-        .is_some_and(|f| f.engine == crate::config::Engine::On)
+fn known(cfg: &crate::config::Config, fleet: &str) -> bool {
+    cfg.fleet.contains_key(fleet)
 }
 
 impl Step {
@@ -55,6 +53,11 @@ impl Step {
             Some(h) => format!("{}: {} {}{by}", self.say, h.code, h.why),
             None => format!("{}{by}", self.say),
         }
+    }
+
+    /// A start waiting out its retry backoff: today's spawn path runs it, refused by the same backoff.
+    pub fn backoff(&self) -> bool {
+        self.backoff && self.now == Now::Wait
     }
 
     /// `Waiting.who` for the step's owner.
@@ -72,34 +75,104 @@ impl Step {
     }
 }
 
-/// Under `flow = "on"` each waiting row but a job lane's (drive runs those as today) takes its line from the issue's step (#2085): the row's text, its owner; a command only when drive's own next step is the one the row runs, or the owner holds both.
+/// Each waiting row but a job lane's (drive runs those as today) takes its line from the issue's step (#2085): the row's text, its owner; a command only when drive's own next step is the one the row runs, or the owner holds both.
 pub fn said(ctx: &crate::Ctx, cfg: &crate::config::Config, rows: &mut [crate::waiting::Waiting]) -> anyhow::Result<()> {
-    if !rows.iter().any(|w| on(cfg, &w.fleet)) {
+    if !rows.iter().any(|w| known(cfg, &w.fleet)) {
         return Ok(());
     }
     let seen = facts::Seen::load(ctx, cfg)?;
-    for w in rows.iter_mut().filter(|w| on(cfg, &w.fleet)) {
-        if crate::jobs::role(seen.events(), &w.fleet, w.issue).is_some() {
+    let st = crate::events::fold(seen.events());
+    for w in rows.iter_mut().filter(|w| known(cfg, &w.fleet)) {
+        if crate::jobs::role(seen.events(), &w.fleet, w.issue).is_some() || shadow::blocked_by(w) {
             continue;
         }
         let Some(step) = seen.board().step(&w.fleet, w.issue) else {
             continue;
         };
-        if step.who() != w.who || step.now.due().is_none() && w.who != "owner" {
+        if step.who() != w.who || step.now.due().is_none() && w.who != "owner" && !step.backoff() {
             w.next_cmd = None;
         }
+        if w.next_cmd.is_none() && step.who() == "drive" {
+            w.next_cmd = Some(crate::promise::Say::Pass(String::new()).line());
+        }
+        let today = std::mem::take(&mut w.what);
         (w.who, w.what) = (step.who(), step.said());
+        if let Some(h) = step.now.hold().filter(|h| h.why.is_empty()) {
+            let mine = |e: &&crate::events::Event| e.is("driven", &w.fleet, w.issue) && e.str("code") == Some(&h.code);
+            if let Some(r) = seen.events().iter().rev().find(mine).and_then(|e| e.str("result")) {
+                w.what = format!("{} ({})", w.what, r.split_once(": ").map_or(r, |p| p.1));
+            }
+        }
+        let due = step.now.due().filter(|_| step.now.hold().is_none());
+        if let Some(r) = due.and_then(|a| refused(seen.events(), w, a)) {
+            w.what = format!("{}: {r}", w.what);
+        }
+        let s = st.get(&(w.fleet.clone(), w.issue));
+        if let Some(code) = s.and_then(|s| facts::refused(seen.events(), s)) {
+            w.what = format!("{}: {code}", w.what);
+        }
+        let lane = s
+            .and_then(|s| s.lane.as_deref())
+            .and_then(|l| crate::events::last_spawn(seen.events(), l));
+        let down = lane.and_then(|sp| crate::breaker::says(seen.events(), crate::breaker::host(sp)));
+        if let Some(d) = down.filter(|_| due.is_some_and(table::Action::starts) || step.backoff()) {
+            w.what = format!("{}: {d}", w.what);
+        }
+        let target = s
+            .and_then(|s| crate::waiting::open_wait(seen.events(), s))
+            .and_then(|t| t.str("on"));
+        let held = today.starts_with(crate::waiting::HELD_UNTIL);
+        let handoff = due == Some(table::Action::HandOff) && today.starts_with(crate::design::HANDOFF);
+        let on = target.map(String::from).or(held.then(|| today.clone()));
+        if let Some(on) = on.filter(|_| due == Some(table::Action::AwaitTarget)) {
+            w.what = format!("{}: {on}", w.what);
+        } else if handoff {
+            w.what = format!("{}: {today}", w.what);
+        } else if let Some(at) = (today.find(crate::heavy::HEAVY_SLOT))
+            .or_else(|| today.find(&format!(" · {}", crate::pipelines::run::DISK_WAIT)))
+            .filter(|_| step.who() == "ci")
+        {
+            w.what = format!("{}{}", w.what, &today[at..]);
+        }
+        if let Some(t) = crate::fast::tail(&today) {
+            w.what += t;
+        }
     }
     Ok(())
+}
+
+fn refused(events: &[crate::events::Event], w: &crate::waiting::Waiting, a: table::Action) -> Option<String> {
+    use table::Action;
+    let steps: &[&str] = match a {
+        Action::Merge => &["merge"],
+        Action::Record | Action::Reconcile => &["verdict"],
+        Action::SpawnCheck | Action::RespawnCheck | Action::NoChange => &["review"],
+        Action::Start => &["start"],
+        Action::SpawnBuild | Action::Respawn | Action::Move | Action::Repair => &["respawn", "fix"],
+        Action::Update => &["conflict"],
+        _ => return None,
+    };
+    let mine = |e: &&crate::events::Event| e.is("driven", &w.fleet, w.issue) || e.is("spawn", &w.fleet, w.issue);
+    let slot = ["SPAWN_PENDING", "SPAWN_BACKOFF", "EXIT", "ERROR"];
+    let e = (events.iter().filter(mine)).rfind(|e| !e.str("code").is_some_and(|c| slot.contains(&c)))?;
+    let code = e
+        .str("code")
+        .filter(|_| e.str("step").is_some_and(|x| steps.contains(&x)))?;
+    let why = e.str("result").unwrap_or_default();
+    Some(
+        format!("{code} {}", why.split_once(": ").map_or(why, |p| p.1))
+            .trim_end()
+            .into(),
+    )
 }
 
 thread_local! {
     static BOARD: std::cell::RefCell<Option<(u64, Board)>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Under `flow = "on"` `check` raises an issue alert only from its row (#2085): `stall` and `ready-unmerged` once the row's deadline passed, `orphan-issue` for an issue no row holds; other engines as before.
+/// `check` raises an issue alert only from its row (#2085): `stall` and `ready-unmerged` once the row's deadline passed, `orphan-issue` for an issue no row holds.
 pub fn alert(ctx: &crate::Ctx, cfg: &crate::config::Config, s: &crate::events::IssueState) -> bool {
-    if !on(cfg, &s.fleet) {
+    if !known(cfg, &s.fleet) {
         return true;
     }
     BOARD.with_borrow_mut(|b| {
@@ -113,7 +186,7 @@ pub fn alert(ctx: &crate::Ctx, cfg: &crate::config::Config, s: &crate::events::I
 }
 
 pub(crate) fn thread_first(cfg: &crate::config::Config, fleet: &str) -> bool {
-    on(cfg, fleet)
+    known(cfg, fleet)
 }
 
 pub(crate) fn threaded(state: &std::path::Path, cfg: &crate::config::Config, ev: &crate::events::Event) -> bool {
@@ -126,7 +199,7 @@ pub(crate) fn ruled(ctx: &crate::Ctx, cfg: &crate::config::Config, s: &crate::ev
     !matches!(kind, "stall" | "ready-unmerged" | "orphan") || alert(ctx, cfg, s)
 }
 
-/// `waiting::guarded`'s issues `check` may call orphaned: under `flow = "on"` only those past their row's deadline.
+/// `waiting::guarded`'s issues `check` may call orphaned: only those past their row's deadline.
 pub fn guarded(
     ctx: &crate::Ctx,
     cfg: &crate::config::Config,
@@ -137,7 +210,7 @@ pub fn guarded(
     all
 }
 
-/// `drover waiting`'s rows of `fleet` (all fleets: none), each under `flow = "on"` with its step's line.
+/// `drover waiting`'s rows of `fleet` (all fleets: none), each with its step's line.
 pub fn rows(
     ctx: &crate::Ctx,
     cfg: &crate::config::Config,

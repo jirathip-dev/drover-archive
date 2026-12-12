@@ -429,7 +429,8 @@ fn a_queued_issue_on_a_held_group_still_waits_and_names_its_holder() {
     );
     let (_, w) = run(&c, &r, &["waiting", "sendmeter"]);
     let row = w.lines().find(|l| l.starts_with("sendmeter #13 ")).unwrap_or_default();
-    assert!(row.contains("serial: ci held by #9 (1/1)"), "{w}");
+    let held = "SERIAL_BUSY ci: #9 holds 1/1";
+    assert!(row.contains(held) && !row.contains("→ ?"), "{w}");
     assert!(!row.contains("(0/1)"), "{w}");
 }
 
@@ -448,8 +449,7 @@ fn a_queued_issue_on_a_held_hot_file_names_its_holder_in_status_and_waiting() {
         "serial-held",
         json!({"group": format!("hot {HOT}"), "holder": 9}),
     );
-    let (out, _) = drive(&c, &r);
-    assert!(out.contains("sendmeter #13 start: REFUSED SERIAL_BUSY"), "{out}");
+    drive(&c, &r);
     let want = format!("serial: hot {HOT} held by #9 (1/1)");
     let (_, s) = run(&c, &r, &["status", "sendmeter"]);
     let row = s
@@ -459,7 +459,8 @@ fn a_queued_issue_on_a_held_hot_file_names_its_holder_in_status_and_waiting() {
     assert!(row.contains(&want) && !row.contains("(0/1)"), "{s}");
     let (_, w) = run(&c, &r, &["waiting", "sendmeter"]);
     let row = w.lines().find(|l| l.starts_with("sendmeter #13 ")).unwrap_or_default();
-    assert!(row.contains(&want) && !row.contains("(0/1)"), "{w}");
+    let busy = format!("SERIAL_BUSY hot {HOT}: #9 holds 1/1");
+    assert!(row.contains(&busy) && !row.contains("(0/1)"), "{w}");
 }
 
 fn merged_lane_left(name: &str) -> (drover::Ctx, FakeShed) {

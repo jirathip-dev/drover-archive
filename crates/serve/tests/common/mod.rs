@@ -220,16 +220,6 @@ pub fn made_at(f: Fake, wt: &Path, (commit, tree): (&str, &str)) -> Fake {
 /// Batch suffix: each remote read in the step's one ssh script ends with it.
 pub const BATCH: &str = " </dev/null 2>/dev/null; printf '\\036%s\\036' \"$?\"";
 
-/// The waiting line `sendmeter` shows under its engine: the flow row's `row` under `flow = "on"`, else today's `today`.
-pub fn said<'a>(c: &Ctx, today: &'a str, row: &'a str) -> &'a str {
-    let cfg = drover::config::Config::load(&c.config).unwrap();
-    if cfg.fleet["sendmeter"].engine == drover::config::Engine::On {
-        row
-    } else {
-        today
-    }
-}
-
 /// The step's poll: every host's report on `r` into the view, as `drive` takes it before it plans.
 pub fn look(c: &Ctx, r: &dyn Runner) {
     let cfg = drover::config::Config::load(&c.config).unwrap();
