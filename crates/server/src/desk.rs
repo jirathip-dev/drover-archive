@@ -1,4 +1,4 @@
-use crate::assets::{self as built, VER};
+use crate::assets as built;
 
 pub(crate) const WEB: &[(&str, &str, &[u8])] = &[
     ("blocks.js", "text/javascript", blocks::web::JS.as_bytes()),
@@ -11,6 +11,7 @@ pub(crate) const WEB: &[(&str, &str, &[u8])] = &[
 const LAYOUT: &str = include_str!("../assets/desk/layout.json");
 
 pub(crate) fn page(root: &str) -> String {
+    let ver = built::build();
     let look = serde_json::json!({ "clean": built::clean() })
         .to_string()
         .replace('<', "\\u003c");
@@ -29,8 +30,8 @@ pub(crate) fn page(root: &str) -> String {
         format!("(s,p)=>\"{root}\"+p.slice(1)+(/^\\/screens\\/[^?]*$/.test(p)?\"/index.html\":\"\")")
     };
     format!(
-        "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><meta name=apple-mobile-web-app-capable content=yes><link rel=manifest href={root}manifest.webmanifest><link rel=icon href={root}icon-192.png?v={VER:08x}><title>drover</title><link rel=stylesheet href={root}a/{VER:08x}/blocks.css></head>\n\
-         <body><main id=desk></main><script type=module>import{{mount}}from\"{root}a/{VER:08x}/blocks.js\";import{{start}}from\"{root}a/{VER:08x}/device.js\";\n\
+        "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><meta name=apple-mobile-web-app-capable content=yes><link rel=manifest href={root}manifest.webmanifest><link rel=icon href={root}icon-192.png?v={ver:08x}><title>drover</title><link rel=stylesheet href={root}a/{ver:08x}/blocks.css></head>\n\
+         <body><main id=desk></main><script type=module>import{{mount}}from\"{root}a/{ver:08x}/blocks.js\";import{{start}}from\"{root}a/{ver:08x}/device.js\";\n\
          mount({{root:document.getElementById(\"desk\"),layout:{layout},url:{url},schemes:{look},look:\"clean\"}});start(p=>\"{root}\"+p)</script></body></html>\n"
     )
 }

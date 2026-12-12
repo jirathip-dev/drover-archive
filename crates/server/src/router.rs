@@ -1,4 +1,4 @@
-use crate::assets::{ASSETS, FILES, HTML, JSON, PNG, SVG, SW, VER};
+use crate::assets::{build, ASSETS, FILES, HTML, JSON, PNG, SVG, SW};
 use crate::json::Json;
 use crate::theme::{theme, THEME};
 use crate::{desk, Edge, Engine};
@@ -106,10 +106,11 @@ impl<'e> Facts<'e> {
 type File = (&'static str, &'static str, &'static [u8]);
 
 fn asset(path: &str) -> Option<(&'static File, &'static str)> {
+    let ver = build();
     let hashed = ASSETS
         .iter()
         .chain(desk::WEB)
-        .find(|a| path == format!("/a/{VER:08x}/{}", a.0));
+        .find(|a| path == format!("/a/{ver:08x}/{}", a.0));
     hashed.map(|a| (a, "public, max-age=31536000, immutable")).or_else(|| {
         FILES
             .iter()
@@ -147,8 +148,9 @@ impl Edge {
             extra += "X-Paired: 1\r\n";
         }
         let allow = if self.addr.is_some() { "GET, POST" } else { "GET" };
+        let ver = build();
         let mut res = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nAllow: {allow}\r\nX-Build: {VER:08x}\r\n{extra}Cache-Control: {cache}\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nAllow: {allow}\r\nX-Build: {ver:08x}\r\n{extra}Cache-Control: {cache}\r\nConnection: close\r\n\r\n",
             body.len()
         )
         .into_bytes();
@@ -208,7 +210,7 @@ impl Edge {
             ("GET", "/sw.js") => res((
                 "200 OK",
                 "text/javascript",
-                text(&SW.replace("@V", &format!("{VER:08x}"))),
+                text(&SW.replace("@V", &format!("{:08x}", build()))),
             )),
             ("GET", p) => match asset(p) {
                 Some((f, cache)) => return ("200 OK".into(), f.1, f.2.to_vec(), extra, cache),

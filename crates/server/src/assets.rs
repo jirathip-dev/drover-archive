@@ -100,39 +100,41 @@ pub(crate) const FILES: &[(&str, &str, &[u8])] = &[
     ("apple-touch-icon-precomposed.png", "image/png", I180),
     ("favicon.ico", "image/png", I192),
 ];
-#[expect(
-    long_running_const_eval,
-    clippy::indexing_slicing,
-    reason = "assets outgrow rustc's const-eval step budget"
-)]
-pub(crate) const VER: u32 = {
-    let (mut h, mut k, mut i) = (0x811c_9dc5u32, 0, 0);
-    while k < ASSETS.len() + FILES.len() {
-        let b = if k < ASSETS.len() {
-            ASSETS[k].2
-        } else {
-            FILES[k - ASSETS.len()].2
-        };
-        while i < b.len() {
-            let w = if i + 4 <= b.len() {
-                u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
-            } else {
-                u32::from_le_bytes([b[i], 0, 0, 0])
-            };
-            h = (h ^ w).wrapping_mul(0x0100_0193);
-            i += if i + 4 <= b.len() { 4 } else { 1 };
-        }
-        (k, i) = (k + 1, 0);
-    }
-    while k < ASSETS.len() + FILES.len() + crate::desk::WEB.len() {
-        let n = crate::desk::WEB[k - ASSETS.len() - FILES.len()].2.len().to_le_bytes();
-        h = (h ^ u32::from_le_bytes([n[0], n[1], n[2], n[3]])).wrapping_mul(0x0100_0193);
-        k += 1;
-    }
-    h
-};
+fn parts() -> impl Iterator<Item = &'static [u8]> {
+    ASSETS.iter().chain(FILES).chain(crate::desk::WEB).map(|f| f.2)
+}
+
+fn hash<'a>(parts: impl Iterator<Item = &'a [u8]>) -> u32 {
+    let mut h = std::hash::DefaultHasher::new();
+    parts.for_each(|b| std::hash::Hash::hash(b, &mut h));
+    let [a, b, c, d, ..] = std::hash::Hasher::finish(&h).to_le_bytes();
+    u32::from_le_bytes([a, b, c, d])
+}
 
 /// The page's build: a hash of every embedded file, sent as `X-Build`.
 pub fn build() -> u32 {
-    VER
+    static VER: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *VER.get_or_init(|| hash(parts()))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_build_changes_when_any_embedded_file_changes() {
+        let all: Vec<Vec<u8>> = super::parts().map(<[u8]>::to_vec).collect();
+        let n = super::ASSETS.len() + super::FILES.len() + crate::desk::WEB.len();
+        assert_eq!(all.len(), n);
+        assert_eq!(super::build(), super::hash(all.iter().map(Vec::as_slice)));
+        for i in 0..n {
+            let mut changed = all.clone();
+            if let Some(f) = changed.get_mut(i) {
+                f.push(b'\n');
+            }
+            assert_ne!(
+                super::build(),
+                super::hash(changed.iter().map(Vec::as_slice)),
+                "file {i}"
+            );
+        }
+    }
 }
