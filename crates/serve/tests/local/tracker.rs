@@ -393,8 +393,25 @@ fn a_local_trackers_digest_promote_and_triage_close_name_its_issues_never_github
     put(&c, 2300, body, &[]);
     local(&c).retitle(2300, &i.title).unwrap();
     put(&c, 2302, "Fix the thing", &[]);
-    let r = Fake::default();
-    let (code, out) = run(&c, &r, &["triage", "promote", "sendmeter", "--line", "src/a.rs:1"]);
+    let r = Fake::default().reply(
+        "git -C /tmp/does-not-matter/sendmeter rev-parse origin/staging",
+        "0123456789abcdef\n",
+    );
+    let proof = c.state.with_file_name("proof.md");
+    std::fs::write(&proof, "rg -n 'len - 1' src/a.rs\nsrc/a.rs:1: let last = v[len - 1];\n").unwrap();
+    let (code, out) = run(
+        &c,
+        &r,
+        &[
+            "triage",
+            "promote",
+            "sendmeter",
+            "--line",
+            "src/a.rs:1",
+            "--proof",
+            proof.to_str().unwrap(),
+        ],
+    );
     assert_eq!(code, 0, "{out}");
     let filed = local(&c).get(2303).unwrap().unwrap();
     assert!(

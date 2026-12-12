@@ -330,8 +330,9 @@ fn parts(
         skip(ctx, run, steps, 0, &format!("red: {gate}"))?;
         return Ok(End::Stopped(idx, "failure", reds(&whys)));
     }
+    let filtered = steps.iter().any(|s| s.state == "queued" && !s.spec.filter.is_empty());
     let changed = Some(run.base.as_str())
-        .filter(|b| !b.is_empty() && super::reuses(&run.trigger))
+        .filter(|b| filtered && !b.is_empty() && super::reuses(&run.trigger))
         .and_then(|b| super::filter::changed(r, home, b, &run.sha));
     for s in steps.iter().filter(|s| s.state == "queued") {
         let tree = super::filter::tree(run, &s.spec, blobs.as_deref());

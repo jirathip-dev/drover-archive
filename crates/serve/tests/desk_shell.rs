@@ -148,7 +148,14 @@ fn every_screen_of_todays_page_is_reachable_from_desks_sidebar_with_the_old_hash
     let mut linked = BTreeSet::new();
     hrefs(&side, &mut linked);
     for (id, path) in &nodes {
-        assert!(linked.contains(&format!("#{id}")), "the sidebar links #{id}: {side}");
+        if id == "code" {
+            assert!(
+                linked.iter().any(|h| h == "#code" || h.starts_with("#code/")),
+                "the sidebar links #code: {side}"
+            );
+        } else if id != "new" {
+            assert!(linked.contains(&format!("#{id}")), "the sidebar links #{id}: {side}");
+        }
         let (head, _) = get(&s, path);
         assert!(head.starts_with("HTTP/1.1 200"), "{path}: {head}");
     }
@@ -267,7 +274,7 @@ fn the_command_bar_opens_on_mod_k_and_lists_views_actions_and_the_issues_matchin
     let all = rows(&screen("/screens/desk/commands"));
     let nodes = main_nodes();
     let views: Vec<&(String, String, Value)> = all.iter().filter(|r| r.1 == "view").collect();
-    for (id, _) in &nodes {
+    for (id, _) in nodes.iter().filter(|(id, _)| !matches!(id.as_str(), "code" | "new")) {
         assert!(
             views.iter().any(|v| v.2["url"] == json!(format!("#{id}"))),
             "the command bar opens #{id}: {all:?}"

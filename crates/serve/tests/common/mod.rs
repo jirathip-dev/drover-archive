@@ -400,7 +400,7 @@ fn reap_at_exit(d: &Path) {
     use std::io::Write;
     static REAPER: std::sync::OnceLock<std::sync::Mutex<std::process::Child>> = std::sync::OnceLock::new();
     let reaper = REAPER.get_or_init(|| {
-        let script = r#"while IFS= read -r d; do [ -e "$d" ] && set -- "$@" "$d"; done; [ $# -eq 0 ] || { chmod -R u+rwx -- "$@" 2>/dev/null; rm -rf -- "$@"; }"#;
+        let script = r#"while IFS= read -r d; do set -- "$@" "$d"; done; for d in "$@"; do [ -e "$d" ] || continue; chmod -R u+rwx -- "$d" 2>/dev/null; rm -rf -- "$d"; done"#;
         let child = std::process::Command::new("sh")
             .args(["-c", script, "reaper"])
             .stdin(std::process::Stdio::piped())
@@ -1009,29 +1009,56 @@ pub fn serve_bin() -> PathBuf {
 pub fn drover_bin() -> &'static str {
     static BUILT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     BUILT.get_or_init(|| {
-        let dir = Path::new(env!("CARGO_BIN_EXE_drover-serve")).parent().unwrap();
-        let profile = match dir.file_name().unwrap().to_str().unwrap() {
-            "debug" => "dev",
-            p => p,
-        };
-        let o = std::process::Command::new(env!("CARGO"))
-            .args([
-                "build",
-                "--frozen",
-                "-p",
-                "drover",
-                "--bin",
-                "drover",
-                "--profile",
-                profile,
-            ])
-            .arg("--target-dir")
-            .arg(dir.parent().unwrap())
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .output()
+        let serve = Path::new(env!("CARGO_BIN_EXE_drover-serve"));
+        let dir = serve.parent().unwrap();
+        let bin = dir.join("drover");
+        let lock_file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(dir.join(".drover-bin.lock"))
             .unwrap();
-        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-        dir.join("drover").to_str().unwrap().to_string()
+        lock_file.lock().unwrap();
+        let meta = |p: &Path| {
+            let m = p.metadata().ok()?;
+            let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+            Some(format!("{}:{}:{}", m.len(), t.as_secs(), t.subsec_nanos()))
+        };
+        let main = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cli/src/main.rs");
+        let stamp = meta(serve).zip(meta(&main)).map(|(a, b)| format!("{a}/{b}"));
+        let stamp_path = dir.join(".drover-bin.stamp");
+        let fresh = bin.exists()
+            && stamp
+                .as_deref()
+                .is_some_and(|s| std::fs::read_to_string(&stamp_path).ok().as_deref() == Some(s));
+        if !fresh {
+            let profile = match dir.file_name().unwrap().to_str().unwrap() {
+                "debug" => "dev",
+                p => p,
+            };
+            let o = std::process::Command::new(env!("CARGO"))
+                .args([
+                    "build",
+                    "--frozen",
+                    "-p",
+                    "drover",
+                    "--bin",
+                    "drover",
+                    "--profile",
+                    profile,
+                ])
+                .arg("--target-dir")
+                .arg(dir.parent().unwrap())
+                .current_dir(env!("CARGO_MANIFEST_DIR"))
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            if let Some(s) = stamp {
+                std::fs::write(&stamp_path, s).ok();
+            }
+        }
+        bin.to_str().unwrap().to_string()
     })
 }
 

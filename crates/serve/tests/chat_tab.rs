@@ -449,8 +449,8 @@ const nav = async url => {{
     );
     assert_eq!(
         got[1],
-        serde_json::json!(["body of /play", "cache /play", "net /play"]),
-        "the page, at /play"
+        serde_json::json!(["body of /desk", "cache /desk", "net /desk"]),
+        "the page, at /desk"
     );
 }
 

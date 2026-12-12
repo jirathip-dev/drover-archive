@@ -70,7 +70,10 @@ fn lanes_newest_first_and_a_gone_lane_has_no_link() {
         "newest first"
     );
     assert_eq!(line(&got[0]), "impl-3-u1 \"working\" \"54m\" \"live\"");
-    assert_eq!(line(&got[1]), "rev-3-r3 \"done\" \"55m\" \"live\"");
+    assert_eq!(
+        line(&got[1]),
+        "rev-3-r3 \"idle · waiting on impl-3-u1 (working) (54m)\" \"55m\" \"live\""
+    );
     assert_eq!(
         line(&got[3]),
         "rev-3-r2 \"gone\" \"57m\" \"\"",

@@ -263,10 +263,14 @@ fn shared_cache_is_exported_into_the_lane() {
 
 #[test]
 fn each_lane_gets_its_own_cargo_target_under_its_root() {
-    let other = "[fleet.other]\nrepo = \"jirathip-dev/other\"\nlocal = \"/tmp/x/other\"\nintegration = \"staging\"\n\n\
-                 [fleet.other.role.impl]\nharness = \"claude\"\nprofile = \"fleet-impl\"\n\n";
-    let cfg = other.to_string() + CONFIG + "\n[hosts.host_a]\nroot = \"/c\"\n";
-    let c = ctx(&tmpdir("spawn-shared-target"), &cfg);
+    let dir = tmpdir("spawn-shared-target");
+    let other = format!(
+        "[fleet.other]\nrepo = \"jirathip-dev/other\"\nlocal = \"{}\"\nintegration = \"staging\"\n\n\
+         [fleet.other.role.impl]\nharness = \"claude\"\nprofile = \"fleet-impl\"\n\n",
+        dir.join("other").display()
+    );
+    let cfg = other + CONFIG + "\n[hosts.host_a]\nroot = \"/c\"\n";
+    let c = ctx(&dir, &cfg);
     let _sh = on_shed(&c);
     let target = |fleet: &str, n: &str| {
         let (code, out) = run(&c, &shed_fake(), &["spawn", fleet, n, "impl", "--dry-run", "--json"]);
