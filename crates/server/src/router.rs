@@ -1,4 +1,4 @@
-use crate::assets::{build, ASSETS, FILES, HTML, JSON, PNG, SVG, SW};
+use crate::assets::{build, ASSETS, FILES, HTML, JSON, PLAY_MANIFEST, PNG, SVG, SW};
 use crate::json::Json;
 use crate::theme::{theme, THEME};
 use crate::{desk, Edge, Engine};
@@ -114,6 +114,7 @@ fn asset(path: &str) -> Option<(&'static File, &'static str)> {
     hashed.map(|a| (a, "public, max-age=31536000, immutable")).or_else(|| {
         FILES
             .iter()
+            .chain(std::iter::once(&PLAY_MANIFEST))
             .find(|f| path.strip_prefix('/') == Some(f.0))
             .map(|f| (f, "public, max-age=86400"))
     })

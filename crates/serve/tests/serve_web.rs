@@ -380,6 +380,7 @@ fn page_reads_only_cached_pr_data_and_serves_pwa_assets() {
     assert!(!r.called("gh"), "no gh call per page load: {:?}", r.calls.borrow());
     for (path, ctype) in [
         ("/manifest.webmanifest", "application/manifest+json"),
+        ("/play/manifest.webmanifest", "application/manifest+json"),
         ("/sw.js", "text/javascript"),
         ("/icon-180.png", "image/png"),
         ("/icon-192.png", "image/png"),
@@ -426,7 +427,7 @@ fn page_reads_only_cached_pr_data_and_serves_pwa_assets() {
     );
     assert!(get(&s, "/manifest.webmanifest").contains("\"display\": \"standalone\""));
     assert!(
-        page.contains("rel=manifest href=/manifest.webmanifest")
+        page.contains("rel=manifest href=/play/manifest.webmanifest")
             && std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/desk/device.ts"))
                 .unwrap()
                 .contains("serviceWorker.register(url('sw.js'))")

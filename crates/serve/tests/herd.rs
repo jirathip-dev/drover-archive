@@ -300,7 +300,7 @@ fn the_scene_in_webkit_is_a_full_page_header_toggle_drawn_from_the_scene_screen(
         b.click(); \
         const back = [n(b.getAttribute('aria-pressed') === 'false'), n(sc.hidden), n(localStorage.scene == null), n(getComputedStyle(q('main')).display !== 'none'), n(lb.hidden)]; \
         const got = performance.getEntriesByType('resource').map(e => new URL(e.name).pathname); \
-        const ours = /^\\/(screens\\/|themes\\/|a\\/|pair\\/|api\\/v1\\/timings$|sw\\.js$|manifest\\.webmanifest$|icon-|favicon|apple-touch)/; \
+        const ours = /^\\/(screens\\/|themes\\/|a\\/|pair\\/|api\\/v1\\/timings$|sw\\.js$|(play\\/)?manifest\\.webmanifest$|icon-|favicon|apple-touch)/; \
         return [...off, ...on, ...night, ...next, ...back, n(got.includes('/screens/scene')), got.filter(p => !ours.test(p) || /herd/.test(p)).length]; })()";
     let o = webview()
         .env("DROVER_PRE", "localStorage['scene-light'] = 'day'")

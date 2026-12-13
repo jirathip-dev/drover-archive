@@ -100,8 +100,18 @@ pub(crate) const FILES: &[(&str, &str, &[u8])] = &[
     ("apple-touch-icon-precomposed.png", "image/png", I180),
     ("favicon.ico", "image/png", I192),
 ];
+pub(crate) const PLAY_MANIFEST: (&str, &str, &[u8]) = (
+    "play/manifest.webmanifest",
+    "application/manifest+json",
+    include_bytes!("../assets/play-manifest.webmanifest"),
+);
 fn parts() -> impl Iterator<Item = &'static [u8]> {
-    ASSETS.iter().chain(FILES).chain(crate::desk::WEB).map(|f| f.2)
+    ASSETS
+        .iter()
+        .chain(FILES)
+        .chain(crate::desk::WEB)
+        .chain(std::iter::once(&PLAY_MANIFEST))
+        .map(|f| f.2)
 }
 
 fn hash<'a>(parts: impl Iterator<Item = &'a [u8]>) -> u32 {
@@ -122,7 +132,7 @@ mod tests {
     #[test]
     fn the_build_changes_when_any_embedded_file_changes() {
         let all: Vec<Vec<u8>> = super::parts().map(<[u8]>::to_vec).collect();
-        let n = super::ASSETS.len() + super::FILES.len() + crate::desk::WEB.len();
+        let n = super::ASSETS.len() + super::FILES.len() + crate::desk::WEB.len() + 1;
         assert_eq!(all.len(), n);
         assert_eq!(super::build(), super::hash(all.iter().map(Vec::as_slice)));
         for i in 0..n {

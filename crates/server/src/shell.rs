@@ -97,11 +97,16 @@ impl Edge {
             key.map_or(String::new(), |k| format!(" data-key={k}")),
             if live && !paired { " data-pair=1" } else { "" }
         );
+        let manifest = if root.is_empty() {
+            "manifest.webmanifest"
+        } else {
+            "/play/manifest.webmanifest"
+        };
         Ok(format!(
             "<!doctype html><html lang=en><head><meta charset=utf-8>\
              <meta name=viewport content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover\">\
              <meta name=theme-color content=\"#1f2a38\"><meta name=apple-mobile-web-app-capable content=yes>\
-             <link rel=manifest href={root}manifest.webmanifest><link rel=icon href={root}icon-192.png?v={ver:08x}><link rel=apple-touch-icon href={root}icon-180.png?v={ver:08x}>\
+             <link rel=manifest href={manifest}><link rel=icon href={root}icon-192.png?v={ver:08x}><link rel=apple-touch-icon href={root}icon-180.png?v={ver:08x}>\
              <title>drover</title><style id=sch>{first}</style><link rel=stylesheet href={root}a/{ver:08x}/board.css>\
              <script>let h=document.documentElement,m=new URLSearchParams(location.search).get('theme');try{{m=m||localStorage.theme}}catch(e){{}}h.dataset.theme=m||{th};\
              let SD={sd},PL={pl},sb;try{{sb=localStorage.sb}}catch(e){{}}if(sb)document.getElementById('sch').textContent=sb{home}</script></head>\
