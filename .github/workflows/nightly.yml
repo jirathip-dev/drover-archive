@@ -1,0 +1,105 @@
+name: nightly
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner label for nightly jobs (default ubuntu-latest)
+        required: false
+        default: ubuntu-latest
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  nightly:
+    name: nightly-${{ matrix.leg }}
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: coverage
+            fetch_depth: 1
+            artifacts: |
+              target/coverage.json
+              target/gatekeeper/
+          - leg: perf
+            fetch_depth: 0
+            artifacts: |
+              target/gatekeeper/
+          - leg: soak
+            fetch_depth: 1
+            artifacts: |
+              target/gatekeeper/
+          - leg: browser
+            fetch_depth: 1
+            artifacts: |
+              ui-390/
+              target/gatekeeper/
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ matrix.fetch_depth }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cache/gatekeeper
+            web/node_modules
+          key: nightly-${{ runner.os }}-${{ matrix.leg }}-${{ hashFiles('Cargo.lock', 'web/package-lock.json', '.gatekeeper/config.toml') }}
+          restore-keys: |
+            nightly-${{ runner.os }}-${{ matrix.leg }}-
+      - name: setup rust
+        run: |
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install
+          rustc --version && cargo --version && node --version
+      - name: run coverage leg
+        if: matrix.leg == 'coverage'
+        run: |
+          rustup component add llvm-tools-preview
+          ./.gatekeeper/run check --ci --nightly --leg coverage
+      - name: run perf leg
+        if: matrix.leg == 'perf'
+        run: |
+          ./.gatekeeper/run check --ci --nightly --leg perf-pr
+          ./.gatekeeper/run check --ci --nightly --gate local/perf
+      - name: run soak leg
+        if: matrix.leg == 'soak'
+        run: |
+          ./.gatekeeper/run check --ci --nightly --leg release-hub
+          ./.gatekeeper/run check --ci --nightly --gate local/handover-soak
+          ./.gatekeeper/run check --ci --nightly --gate local/live-soak
+      - name: run browser leg
+        if: matrix.leg == 'browser'
+        run: |
+          ./.gatekeeper/run check --ci --nightly --leg ui
+          ./.gatekeeper/run check --ci --nightly --leg ui-webkit
+      - name: upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-${{ matrix.leg }}
+          path: ${{ matrix.artifacts }}
+          retention-days: 14
+          if-no-files-found: ignore

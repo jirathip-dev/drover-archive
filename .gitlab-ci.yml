@@ -1,4 +1,4 @@
-# Nightly heavy gates on GitLab SaaS shared Linux runners (staging schedule or manual web trigger).
+# Nightly heavy gates on GitLab SaaS Linux runners (drover API/trigger dispatch or manual web trigger).
 # PR gates run fast directly on Mini; coverage, release perf/soak, and the full browser matrix run here nightly.
 
 stages:
@@ -9,13 +9,30 @@ variables:
   XDG_CACHE_HOME: "$CI_PROJECT_DIR/.cache/xdg"
   CARGO_TERM_COLOR: always
   RUNNER_TEMP: "$CI_PROJECT_DIR/.cache/runner-temp"
+  NIGHTLY_RUNNER:
+    value: "saas-linux-small-amd64"
+    description: "Runner tag for nightly jobs (default: saas-linux-small-amd64)."
+
+workflow:
+  rules:
+    - if: '($CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger") && $NIGHTLY == "1" && ($NIGHTLY_RUNNER == null || $NIGHTLY_RUNNER == "")'
+      variables:
+        NIGHTLY_RUNNER: "saas-linux-small-amd64"
+    - if: '($CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger") && $NIGHTLY == "1"'
+    - if: '$CI_PIPELINE_SOURCE == "web" && ($NIGHTLY_RUNNER == null || $NIGHTLY_RUNNER == "")'
+      variables:
+        NIGHTLY_RUNNER: "saas-linux-small-amd64"
+    - if: '$CI_PIPELINE_SOURCE == "web"'
 
 .nightly-base:
   stage: nightly
   image: node:24-bookworm
+  tags:
+    - $NIGHTLY_RUNNER
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "staging"'
-    - if: '$CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "staging"'
+    - if: '$CI_PIPELINE_SOURCE == "api" && $NIGHTLY == "1"'
+    - if: '$CI_PIPELINE_SOURCE == "trigger" && $NIGHTLY == "1"'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
   cache:
     key: "nightly-$CI_JOB_NAME-$CI_COMMIT_REF_SLUG"
     paths:
