@@ -20,9 +20,10 @@ pub(super) fn look<'a>(
     r: &'a dyn crate::runner::Runner,
     out: &mut dyn Write,
     fleet: &str,
+    asked: super::due::Run,
 ) -> crate::snapshot::Snap<'a> {
-    let kick = super::KICK.get().is_some();
-    crate::link::look(ctx, cfg, r, kick).map_or_else(|e| drop(writeln!(out, "look: {e:#}")), drop);
+    let refresh = super::KICK.get().is_some() || asked != super::due::Run::IfDue;
+    crate::link::look(ctx, cfg, r, refresh).map_or_else(|e| drop(writeln!(out, "look: {e:#}")), drop);
     super::repair(ctx, cfg, r, out, fleet).unwrap_or_else(|e| drop(writeln!(out, "repair: {e:#}")));
     crate::snapshot::take(ctx, cfg, r)
 }

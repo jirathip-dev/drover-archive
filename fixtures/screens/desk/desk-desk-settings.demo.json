@@ -1327,6 +1327,15 @@
               "placeholder": "default 2",
               "type": "text",
               "value": ""
+            },
+            {
+              "doc": "a `drover release` subcommand with `--wait` polls this many seconds for the bump PR to land, promote and tag before timing out",
+              "keyboard": "number",
+              "label": "release_wait_secs",
+              "name": "limits.release_wait_secs",
+              "placeholder": "default 1800",
+              "type": "text",
+              "value": ""
             }
           ],
           "id": "cfg-limits",

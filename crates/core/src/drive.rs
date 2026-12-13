@@ -705,7 +705,7 @@ pub fn drive(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     mark("look, repair");
     let quiet = KICK.get().is_none() && due::quiet(ctx, cfg, fleet);
     UNHEARD.set(quiet);
-    let seen = (!quiet).then(|| pass::look(ctx, cfg, r, out, fleet));
+    let seen = (!quiet).then(|| pass::look(ctx, cfg, r, out, fleet, asked));
     let grew = crate::db::last_seq(&ctx.state);
     let waits = crate::clock::waits();
     let snap: &dyn Runner = seen.as_ref().map_or(r, |s| s);

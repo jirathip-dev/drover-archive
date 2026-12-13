@@ -87,7 +87,7 @@
         "act": "idle",
         "coat": "",
         "data": {
-          "device": "iPhone 05cf"
+          "device": "iPhone 4888"
         },
         "fleet": "drover",
         "glyph": "·",
@@ -163,17 +163,19 @@
         "coat": "--c:#8a5a33;--d:#6f4527;--m:#2e2019;--b:transparent",
         "data": {
           "account": "auto",
+          "acp": "claude-acp",
           "agent": "orchestrator-t1",
           "confirmed": true,
           "effort": null,
-          "first_token_ms": 1797032555469,
+          "first_token_ms": 1797148071599,
           "harness": "claude",
           "model": "opus",
           "pane": "orchestrator-t1",
           "phase": "first_token",
           "resumed": false,
           "runtime": "shed-acp",
-          "thread": "t1"
+          "thread": "t1",
+          "vendor": "claude"
         },
         "fleet": "sendmeter",
         "glyph": "·",
@@ -199,7 +201,7 @@
           "machine": null,
           "name": "claude/work",
           "pane": "login-claude-work",
-          "via": "web iPhone 05cf"
+          "via": "web iPhone 4888"
         },
         "fleet": "",
         "glyph": "·",
