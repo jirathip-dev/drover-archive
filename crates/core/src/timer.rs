@@ -223,7 +223,7 @@ fn serve_exec(ctx: &Ctx, args: &[&std::ffi::OsStr], flag: Option<&str>) -> Resul
         .chain(args.iter().copied())
         .chain(flag.map(std::ffi::OsStr::new))
         .map(std::ffi::OsStr::to_os_string);
-    crate::runner::exec(&line.collect::<Vec<_>>())
+    crate::runner::exec(&line.collect::<Vec<_>>(), &[("DROVER_EXE", &ctx.exe)])
         .with_context(|| format!("{}: install it beside drover", exe.display()))
 }
 

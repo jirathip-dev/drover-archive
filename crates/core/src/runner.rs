@@ -130,11 +130,15 @@ pub fn hand_fds(argv: &[std::ffi::OsString], fds: &[i32], bridge: bool) -> Resul
     Ok(())
 }
 
-/// Replace this process with `argv`; it returns only the error of an exec that failed.
-pub fn exec(argv: &[std::ffi::OsString]) -> Result<()> {
+/// Replace this process with `argv` and extra `env` pairs; it returns only the error of an exec that failed.
+pub fn exec(argv: &[std::ffi::OsString], env: &[(&str, &str)]) -> Result<()> {
     use std::os::unix::process::CommandExt;
     let mut c = Command::new(argv.first().map_or("".as_ref(), |a| a.as_os_str()));
-    Err(c.args(argv.get(1..).unwrap_or_default()).exec()).context("exec")
+    Err(c
+        .args(argv.get(1..).unwrap_or_default())
+        .envs(env.iter().copied())
+        .exec())
+    .context("exec")
 }
 
 /// The listeners a predecessor handed over (`hand_fds`), close-on-exec again; none for a fresh start.

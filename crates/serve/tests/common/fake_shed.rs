@@ -527,6 +527,7 @@ fn conn(c: UnixStream, st: &Mutex<State>, moved: &Condvar) {
         }
         drop(moved.wait_while(s, held).unwrap());
         writeln!(w, "{}", answer(st, &q)).unwrap();
+        moved.notify_all();
         if q.method == "changes" {
             let all = st.lock().unwrap().changes.clone();
             for c in &all {

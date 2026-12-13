@@ -167,10 +167,25 @@ impl Ctx {
             config: env("FLEET_CONFIG", root.join(".config/drover/fleet.toml")),
             state: env("FLEET_STATE", root.join(".local/state/drover/events.jsonl")),
             worktrees: env("FLEET_WORKTREES", home().join(roots::DEFAULT.trim_start_matches("~/"))),
-            exe: std::env::current_exe().map_or("drover".into(), |p| p.to_string_lossy().into()),
+            exe: resolve_exe(),
             now: now(),
             home: root,
         }
+    }
+}
+
+fn resolve_exe() -> String {
+    if let Some(exe) = var("DROVER_EXE") {
+        return exe.to_string_lossy().into_owned();
+    }
+    let Ok(cur) = std::env::current_exe() else {
+        return "drover".into();
+    };
+    let canon = std::fs::canonicalize(&cur).unwrap_or_else(|_| cur.clone());
+    if canon.file_name().and_then(std::ffi::OsStr::to_str) == Some("drover-serve") {
+        canon.with_file_name("drover").to_string_lossy().into_owned()
+    } else {
+        cur.to_string_lossy().into_owned()
     }
 }
 
