@@ -235,7 +235,8 @@ impl Server<'_> {
         let read = lock(&self.hosts_read);
         let now = ctx.now;
         let hs = self.sample();
-        let fleets: BTreeMap<String, String> = (ev.iter().filter(|e| e.kind == "spawn"))
+        let fleets: BTreeMap<String, String> = crate::events::of_kind(&ev, &["spawn"])
+            .into_iter()
             .filter_map(|e| Some((e.str("agent")?.to_string(), e.fleet.clone())))
             .collect();
         let hosts = (crate::hosts::cards(&cfg, &self.r).into_iter())

@@ -284,20 +284,28 @@ fn onoff(v: &Value) -> Option<bool> {
 
 /// The queued issue's `needs` (its queue item's, merged ones included).
 pub fn needs_of(events: &[Event], fleet: &str, issue: u64) -> Vec<String> {
-    let q = replay(events, fleet).into_iter().find(|i| i.issue == issue);
-    q.map(|i| i.needs).unwrap_or_default()
+    let q = replay_arc(events, fleet);
+    q.iter()
+        .find(|i| i.issue == issue)
+        .map(|i| i.needs.clone())
+        .unwrap_or_default()
 }
 
 /// The pre-impl stage issue `n` is queued for that the owner has not approved yet: `architect` first, then `design` (an approval names its stage's `role`; none: `design`); only the first answer on the stage's latest ask counts.
 pub fn wants_design(events: &[Event], fleet: &str, n: u64) -> Option<&'static str> {
-    let q = replay(events, fleet).into_iter().find(|i| i.issue == n)?;
+    let q_arc = replay_arc(events, fleet);
+    let q = q_arc.iter().find(|i| i.issue == n)?;
+    if !q.architect && !q.design {
+        return None;
+    }
+    let mine = crate::events::issue_events(events, fleet, n);
     let approved = |r| {
-        let of = |e: &&Event| e.fleet == fleet && e.issue == Some(n) && e.str("role").unwrap_or("design") == r;
+        let of = |e: &&&Event| e.str("role").unwrap_or("design") == r;
         let decided = |e: &&Event| ["design-approved", "design-revise", "design-rejected"].contains(&e.kind.as_str());
-        let Some(ask) = events.iter().filter(of).rfind(|e| crate::design::is_ask(e)) else {
-            return events.iter().filter(of).any(|e| e.kind == "design-approved");
+        let Some(ask) = mine.iter().filter(of).rfind(|e| crate::design::is_ask(e)) else {
+            return mine.iter().filter(of).any(|e| e.kind == "design-approved");
         };
-        let first = events
+        let first = mine
             .iter()
             .filter(of)
             .find(|e| decided(e) && e.str("id") == ask.str("id"));
@@ -311,16 +319,19 @@ pub fn wants_design(events: &[Event], fleet: &str, n: u64) -> Option<&'static st
 
 /// Issue `n` is queued `--repro`.
 pub fn repro(events: &[Event], fleet: &str, n: u64) -> bool {
-    replay(events, fleet).iter().any(|i| i.issue == n && i.repro)
+    replay_arc(events, fleet).iter().any(|i| i.issue == n && i.repro)
 }
 
 /// Issue `n`'s playbook, `perf` or `refactor`.
 pub fn playbook(events: &[Event], fleet: &str, n: u64) -> Option<String> {
-    replay(events, fleet).into_iter().find(|i| i.issue == n)?.playbook
+    replay_arc(events, fleet)
+        .iter()
+        .find(|i| i.issue == n)?
+        .playbook
+        .clone()
 }
 
-/// Replay the fleet's `queue` events; invalid ones (never logged by fleet) are skipped.
-pub fn replay(events: &[Event], fleet: &str) -> Vec<Item> {
+pub(crate) fn replay_arc(events: &[Event], fleet: &str) -> std::sync::Arc<Vec<Item>> {
     let all = crate::events::of_kind(events, &["queue"]);
     let mine: Vec<&Event> = all.into_iter().filter(|e| e.fleet == fleet).collect();
     let memo = crate::events::queues(events);
@@ -331,14 +342,25 @@ pub fn replay(events: &[Event], fleet: &str) -> Vec<Item> {
         .as_ref()
         .and_then(|m| m.get(fleet))
         .filter(|(n, _)| *n <= mine.len());
-    let (done, mut q) = kept.cloned().unwrap_or_default();
+    if let Some((done, q)) = kept {
+        if *done == mine.len() {
+            return q.clone();
+        }
+    }
+    let (done, mut q) = kept.map(|(n, q)| (*n, (**q).clone())).unwrap_or_default();
     for e in mine.get(done..).unwrap_or_default() {
         apply(&mut q, &Value::Object(e.data.clone())).ok();
     }
+    let q = std::sync::Arc::new(q);
     if let Some(m) = memo.as_mut() {
         m.insert(fleet.into(), (mine.len(), q.clone()));
     }
     q
+}
+
+/// Replay the fleet's `queue` events; invalid ones (never logged by fleet) are skipped.
+pub fn replay(events: &[Event], fleet: &str) -> Vec<Item> {
+    (*replay_arc(events, fleet)).clone()
 }
 
 fn state<'a>(st: &'a States, fleet: &str, n: u64) -> &'a str {
@@ -409,17 +431,20 @@ pub fn in_flight(state: &str) -> bool {
 
 /// `n` waits for a slot in group `g`: its last `serial-held` / `serial-slot` there is a hold.
 pub fn held(events: &[Event], fleet: &str, n: u64, g: &str) -> bool {
-    let mine = |e: &&Event| e.fleet == fleet && e.issue == Some(n) && e.str("group") == Some(g);
-    let e = events.iter().rev().filter(mine).find(|e| e.kind.starts_with("serial-"));
+    let mine = |e: &&Event| e.str("group") == Some(g) && e.kind.starts_with("serial-");
+    let e = crate::events::issue_events(events, fleet, n).into_iter().rfind(mine);
     e.is_some_and(|e| e.kind == "serial-held")
 }
 
 /// The issues holding a slot in group `g`: in flight, in it and not held; over `max` only if grandfathered.
 pub fn holders<'a>(events: &[Event], st: &'a States, f: &Fleet, fleet: &str, g: &str) -> Vec<&'a IssueState> {
-    let q = replay(events, fleet);
+    let q = replay_arc(events, fleet);
     let isin = |s: &IssueState| groups(&q, events, f, fleet, s.issue).iter().any(|x| x.name == g);
     let holds = |s: &&IssueState| occupies(events, st, s) && !held(events, fleet, s.issue, g) && isin(s);
-    st.values().filter(|s| s.fleet == fleet).filter(holds).collect()
+    st.range((fleet.to_string(), 0)..=(fleet.to_string(), u64::MAX))
+        .map(|(_, s)| s)
+        .filter(holds)
+        .collect()
 }
 
 pub(crate) fn serial_full<'a>(
@@ -428,7 +453,10 @@ pub(crate) fn serial_full<'a>(
     f: &Fleet,
     (fleet, n): (&str, u64),
 ) -> Option<(Serial, Vec<&'a IssueState>)> {
-    let gs = groups(&replay(events, fleet), events, f, fleet, n);
+    if f.serial.is_empty() && !crate::events::has_any_kind(events, &["hot-files"]) {
+        return None;
+    }
+    let gs = groups(&replay_arc(events, fleet), events, f, fleet, n);
     gs.into_iter().find_map(|g| {
         let h = holders(events, st, f, fleet, &g.name);
         (!h.iter().any(|s| s.issue == n) && h.len() >= g.max).then_some((g, h))
@@ -498,18 +526,32 @@ pub fn starting(ctx: &crate::Ctx, events: &[Event], fleet: &str) -> Vec<u64> {
 }
 
 pub(crate) fn flying(ctx: &crate::Ctx, events: &[Event], st: &States, fleet: &str) -> Vec<u64> {
+    let blocked: std::collections::HashSet<u64> = view(events, st, fleet)
+        .into_iter()
+        .filter(|i| !i.blockers.is_empty() || !i.ext.is_empty())
+        .map(|i| i.issue)
+        .collect();
+    let is_stuck = |s: &IssueState| {
+        blocked.contains(&s.issue)
+            || !crate::events::held_on(events, s).is_empty()
+            || crate::respawn::held(events, &s.fleet, s.issue).is_some()
+    };
     let parked = |s: &IssueState| matches!(s.state.as_str(), "queued" | "blocked" | "needs-human");
     let flies = |s: &&IssueState| {
-        if s.fleet != fleet || !(in_flight(&s.state) || parked(s)) {
+        if !(in_flight(&s.state) || parked(s)) {
             return false;
         }
         match crate::gh::cached_pr(ctx, fleet, s.issue).at("state").as_str() {
             Some("MERGED" | "CLOSED") => false,
             Some("OPEN") => true,
-            _ => occupies(events, st, s) || crate::pending::unreviewed(events, fleet, s.issue),
+            _ => (in_flight(&s.state) && !is_stuck(s)) || crate::pending::unreviewed(events, fleet, s.issue),
         }
     };
-    st.values().filter(flies).map(|s| s.issue).collect()
+    st.range((fleet.to_string(), 0)..=(fleet.to_string(), u64::MAX))
+        .map(|(_, s)| s)
+        .filter(flies)
+        .map(|s| s.issue)
+        .collect()
 }
 
 /// Every unpaused fleet's PRs in flight as (fleet, issue) and `max_in_flight_total`, unless `0` turns it off.
@@ -570,15 +612,21 @@ pub fn flight_full(
 
 /// The queue as shown: merged issues drop out; a blocker counts until it is merged.
 pub fn view(events: &[Event], st: &States, fleet: &str) -> Vec<Item> {
-    let open = replay(events, fleet)
-        .into_iter()
-        .filter(|i| !matches!(state(st, fleet, i.issue), "merged" | "closed"));
+    let q = replay_arc(events, fleet);
+    let open = q
+        .iter()
+        .filter(|i| !matches!(state(st, fleet, i.issue), "merged" | "closed"))
+        .cloned();
     let closed: std::collections::HashSet<&str> = crate::events::of_kind(events, &["blocker-closed"])
         .into_iter()
         .filter_map(|e| e.str("ref"))
         .collect();
     open.map(|mut i| {
-        i.blockers.retain(|&b| !released(st, &closed, &format!("{fleet}#{b}")));
+        if closed.is_empty() {
+            i.blockers.retain(|&b| state(st, fleet, b) != "merged");
+        } else {
+            i.blockers.retain(|&b| !released(st, &closed, &format!("{fleet}#{b}")));
+        }
         i.ext.retain(|b| !released(st, &closed, b));
         i.blocked_by = i.blockers.first().copied();
         i
@@ -610,17 +658,19 @@ pub fn hashes(ns: &[u64]) -> String {
 
 /// Every unblocked queued issue with no lane and no quiet hold, in queue order: drive tries each, `next` is the first.
 pub fn startable(events: &[Event], fleet: &str) -> Vec<String> {
-    let st = fold(events);
-    let held = |n: u64| {
-        crate::respawn::held(events, fleet, n).is_some()
-            || crate::overlap::held(events, &st, fleet, n).is_some()
-            || crate::sweep::holds(events, &st, fleet, n).is_some()
-    };
-    let free = |i: &Item| {
-        state(&st, fleet, i.issue) == "queued" && i.blockers.is_empty() && i.ext.is_empty() && !held(i.issue)
-    };
-    let q = view(events, &st, fleet);
-    q.into_iter().filter(free).map(|i| i.issue.to_string()).collect()
+    crate::events::with_states(events, |st| {
+        let sweep = crate::sweep::held(events, st, fleet);
+        let held = |n: u64| {
+            crate::respawn::held(events, fleet, n).is_some()
+                || crate::overlap::held(events, st, fleet, n).is_some()
+                || (sweep.is_some() && crate::sweep::holds(events, st, fleet, n).is_some())
+        };
+        let free = |i: &Item| {
+            state(st, fleet, i.issue) == "queued" && i.blockers.is_empty() && i.ext.is_empty() && !held(i.issue)
+        };
+        let q = view(events, st, fleet);
+        q.into_iter().filter(free).map(|i| i.issue.to_string()).collect()
+    })
 }
 
 pub(crate) fn sweep_held(events: &[Event], fleet: &str) -> Vec<u64> {

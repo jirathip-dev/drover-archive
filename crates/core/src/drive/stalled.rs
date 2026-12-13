@@ -76,13 +76,14 @@ fn requeue(
         let d = json!({"agent": w.lane, "pane": p, "reason": "failed start"});
         append(&ctx.state, &Event::new(ctx.now, fleet, Some(issue), "lane-closed", d))?;
     }
-    let was = crate::events::fold(events).remove(&(fleet.to_string(), issue));
-    let state = was.map_or("queued".into(), |s| {
-        if s.state == "impl" {
-            "queued".into()
-        } else {
-            s.state
-        }
+    let state = crate::events::with_states(events, |st| {
+        st.get(&(fleet.to_string(), issue)).map_or("queued".into(), |s| {
+            if s.state == "impl" {
+                "queued".into()
+            } else {
+                s.state.clone()
+            }
+        })
     });
     writeln!(out, "{fleet} #{issue} back in the queue at its place: {why}")?;
     let role = sp.and_then(|e| e.str("role"));

@@ -145,13 +145,6 @@ pub(super) fn text(id: impl Into<String>, markdown: impl Into<String>) -> k::Blo
     k::Text::new().id(id).markdown(markdown).block()
 }
 
-fn own(v: &Value) -> Map<String, Value> {
-    let mut m = v.as_object().cloned().unwrap_or_default();
-    m.remove("blocks");
-    m.remove("rows");
-    m
-}
-
 fn kids(v: &Value) -> &[Value] {
     v.as_array()
         .or_else(|| v.get("blocks").or_else(|| v.get("rows")).and_then(Value::as_array))
@@ -166,15 +159,33 @@ fn replace(id: &str, b: &Value) -> k::Op {
 }
 
 fn walk(a: &Value, b: &Value, out: &mut Vec<k::Op>) -> bool {
-    let (id, mark) = (b["id"].as_str(), out.len());
-    let (oa, ob) = (own(a), own(b));
-    if oa != ob {
+    if a == b {
+        return true;
+    }
+    let (id, mark) = (b.get("id").and_then(Value::as_str), out.len());
+    let (oa, ob) = (a.as_object(), b.as_object());
+    let skip = |k: &str| matches!(k, "blocks" | "rows");
+    let removed = oa
+        .into_iter()
+        .flatten()
+        .any(|(k, _)| !skip(k) && !ob.is_some_and(|m| m.contains_key(k)));
+    let changed = removed
+        || ob
+            .into_iter()
+            .flatten()
+            .any(|(k, v)| !skip(k) && oa.and_then(|m| m.get(k)) != Some(v));
+    if changed {
         let Some(id) = id else { return false };
-        if oa.keys().any(|k| !ob.contains_key(k)) {
+        if removed {
             out.push(replace(id, b));
             return true;
         }
-        let fields: Map<String, Value> = ob.into_iter().filter(|(k, v)| oa.get(k) != Some(v)).collect();
+        let fields: Map<String, Value> = ob
+            .into_iter()
+            .flatten()
+            .filter(|(k, v)| !skip(k) && oa.and_then(|m| m.get(*k)) != Some(*v))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         out.push(k::Op::Merge { id: id.into(), fields });
     }
     if children(id, kids(a), kids(b), out) {
@@ -186,30 +197,40 @@ fn walk(a: &Value, b: &Value, out: &mut Vec<k::Op>) -> bool {
 
 fn children(into: Option<&str>, ka: &[Value], kb: &[Value], out: &mut Vec<k::Op>) -> bool {
     fn ids(k: &[Value]) -> Option<Vec<&str>> {
-        k.iter().map(|c| c["id"].as_str()).collect()
-    }
-    fn both<'a>(x: &[&'a str], y: &[&str]) -> Vec<&'a str> {
-        x.iter().filter(|i| y.contains(i)).copied().collect()
+        k.iter().map(|c| c.get("id").and_then(Value::as_str)).collect()
     }
     let (Some(into), Some(ia), Some(ib)) = (into, ids(ka), ids(kb)) else {
-        return ka.len() == kb.len() && ka.iter().zip(kb).all(|(x, y)| x["id"] == y["id"] && walk(x, y, out));
+        return ka.len() == kb.len()
+            && ka
+                .iter()
+                .zip(kb)
+                .all(|(x, y)| x.get("id") == y.get("id") && walk(x, y, out));
     };
-    if both(&ia, &ib) != both(&ib, &ia) {
+    let pos_a: std::collections::HashMap<&str, usize> = ia.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+    let set_b: std::collections::HashSet<&str> = ib.iter().copied().collect();
+    let common_a = ia.iter().copied().filter(|id| set_b.contains(id));
+    let common_b = ib.iter().copied().filter(|id| pos_a.contains_key(id));
+    if !common_a.eq(common_b) {
         return false;
     }
     out.extend(
         ia.iter()
-            .filter(|i| !ib.contains(i))
+            .filter(|i| !set_b.contains(*i))
             .map(|i| k::Op::Remove { id: (*i).into() }),
     );
     for (k, (i, c)) in ib.iter().zip(kb).enumerate() {
-        if let Some(p) = ia.iter().position(|x| x == i).and_then(|p| ka.get(p)) {
+        if let Some(p) = pos_a.get(i).and_then(|&p| ka.get(p)) {
             walk(p, c, out);
             continue;
         }
         out.push(k::Op::Insert {
             into: into.into(),
-            before: ib.iter().skip(k + 1).find(|x| ia.contains(x)).map(|x| (*x).into()),
+            before: ib
+                .get(k + 1..)
+                .unwrap_or_default()
+                .iter()
+                .find(|x| pos_a.contains_key(*x))
+                .map(|x| (*x).into()),
             after: None,
             block: k::Child::Block(typed(c.clone())),
         });

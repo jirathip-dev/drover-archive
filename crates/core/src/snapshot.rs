@@ -180,13 +180,14 @@ impl Runner for Snap<'_> {
 
 /// The board's lanes: every host's shed sessions joined with the log.
 pub fn lanes(ctx: &Ctx, cfg: &Config, (events, st): (&[Event], &States), sessions: &Sessions) -> Vec<Lane> {
-    lanes::join(
-        cfg,
-        crate::link::view::View::load(ctx, cfg).ok().as_ref(),
-        events,
-        st,
-        sessions,
-    )
+    let live: std::collections::HashSet<&str> = sessions.live().map(|a| a.name.as_str()).collect();
+    let need_view = st
+        .values()
+        .any(|s| cfg.fleet.contains_key(&s.fleet) && s.active_lane().is_some_and(|(_, a)| !live.contains(a)));
+    let view = need_view
+        .then(|| crate::link::view::View::load(ctx, cfg).ok())
+        .flatten();
+    lanes::join(cfg, view.as_ref(), events, st, sessions)
 }
 
 /// What waits are worked out from: the log's length and last row, and each lane's state.
@@ -220,21 +221,26 @@ pub fn waits(ctx: &Ctx, cfg: &Config, r: &dyn Runner, events: &[Event], all: &[L
     w.into_iter().map(|x| x.1).collect()
 }
 
-/// The step's snapshot: the reads the board makes (lanes, waits, now-lines, Host rows) from the view and this host, saved, and returned for the step's own scan (a read it lacks runs live).
-pub fn take<'a>(ctx: &Ctx, cfg: &Config, r: &'a dyn Runner) -> Snap<'a> {
+/// The step's host and service reads, collected into a replayable `Snap` without writing the board snapshot yet.
+pub fn collect<'a>(ctx: &Ctx, cfg: &Config, r: &'a dyn Runner) -> Snap<'a> {
     let s = Snap::new(r, Miss::Collect, None, Some(ctx.now));
     crate::timer::services(ctx, cfg, &s, Some(String::new()));
     crate::hosts::cards(cfg, &s);
+    Snap { miss: Miss::Live, ..s }
+}
+
+/// Write the board snapshot from `snap`'s reads and the current working log.
+pub fn save(ctx: &Ctx, cfg: &Config, snap: &Snap<'_>) {
     let (mut key, mut ws) = (String::new(), vec![]);
     let sessions = crate::link::view::View::load(ctx, cfg)
         .map(|v| v.sessions())
         .unwrap_or_default();
     if sessions.listed() {
         let events = crate::events::working(&ctx.state).unwrap_or_default();
-        let all = lanes(ctx, cfg, (&events, &crate::events::fold(&events)), &sessions);
-        (key, ws) = (wait_key(&events, &all), waits(ctx, cfg, &s, &events, &all));
+        let all = lanes(ctx, cfg, (&events, &events.states), &sessions);
+        (key, ws) = (wait_key(&events, &all), waits(ctx, cfg, snap, &events, &all));
     }
-    let reads = lock(&s.reads).clone();
+    let reads = lock(&snap.reads).clone();
     let snap = Snapshot {
         ts: ctx.now,
         reads,
@@ -242,5 +248,11 @@ pub fn take<'a>(ctx: &Ctx, cfg: &Config, r: &'a dyn Runner) -> Snap<'a> {
         key,
     };
     crate::db::put(&ctx.state, "board", ctx.now, &snap).ok();
-    Snap { miss: Miss::Live, ..s }
+}
+
+/// The step's snapshot: the reads the board makes (lanes, waits, now-lines, Host rows) from the view and this host, saved, and returned for the step's own scan (a read it lacks runs live).
+pub fn take<'a>(ctx: &Ctx, cfg: &Config, r: &'a dyn Runner) -> Snap<'a> {
+    let s = collect(ctx, cfg, r);
+    save(ctx, cfg, &s);
+    s
 }

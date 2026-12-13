@@ -493,6 +493,18 @@ fn kept_fields(t: &Value) -> Value {
     Value::Object(k)
 }
 
+fn strip_events(t: &Value) -> Value {
+    let Some(m) = t.as_object() else {
+        return t.clone();
+    };
+    Value::Object(
+        m.iter()
+            .filter(|(k, _)| *k != "events")
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+    )
+}
+
 fn conn(c: UnixStream, st: &Mutex<State>, moved: &Condvar) {
     let mut w = c.try_clone().unwrap();
     let fault = {
@@ -587,10 +599,18 @@ fn login(p: &Value, terms: &mut BTreeMap<String, Value>) -> Value {
 
 fn history(p: &Value, t: &Value) -> Value {
     let before = p["before"].as_u64().unwrap_or(u64::MAX);
-    let kept = t["events"].as_array().cloned().unwrap_or_default();
-    let all: Vec<&Value> = kept.iter().filter(|e| e["seq"].as_u64() < Some(before)).collect();
+    let since = p["since"]
+        .as_object()
+        .and_then(|c| c.get("seq"))
+        .and_then(Value::as_u64);
+    let kept = t["events"].as_array().map_or(&[][..], Vec::as_slice);
+    let last = kept.last().and_then(|e| e["seq"].as_u64()).unwrap_or(0);
+    let all: Vec<&Value> = kept
+        .iter()
+        .filter(|e| e["seq"].as_u64() < Some(before) && since.is_none_or(|s| e["seq"].as_u64() > Some(s)))
+        .collect();
     let n = p["n"].as_u64().map_or(all.len(), |n| usize::try_from(n).unwrap());
-    json!({"text": "", "events": all[all.len().saturating_sub(n)..], "cursor": {"seq": 0, "screen": 0}})
+    json!({"text": "", "events": all[all.len().saturating_sub(n)..], "cursor": {"seq": last, "screen": 0}})
 }
 
 fn machine(m: &str, name: &str, st: &mut State) -> Option<Result<Value, RpcError>> {
@@ -675,7 +695,7 @@ fn handle(m: &str, p: &Value, st: &mut State) -> Result<Value, RpcError> {
             .models
             .clone()
             .ok_or_else(|| RpcError::new(ErrorCode::MethodNotFound, m)),
-        "ls" => Ok(json!(terms.values().collect::<Vec<_>>())),
+        "ls" => Ok(json!(terms.values().map(strip_events).collect::<Vec<_>>())),
         "events" | "changes" => Ok(json!({})),
         "account.ls" => Ok(json!(st.accounts)),
         "account.usage" if st.usage.is_null() => Err(RpcError::new(ErrorCode::MethodNotFound, m)),

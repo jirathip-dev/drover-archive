@@ -37,16 +37,16 @@ pub fn tier() -> &'static [String] {
 
 /// Mark open `pr` `landing: fast` when #`n` is queued `--fast` and fits; else say why under `fast_off`.
 pub fn mark(ctx: &Ctx, r: Option<&dyn Runner>, f: &Fleet, (fleet, n): (&str, u64), ev: &[Event], pr: &mut Value) {
+    let head = pr.at("headRefOid").as_str().unwrap_or_default().to_string();
+    if head.is_empty() || pr.at("state") != "OPEN" {
+        return;
+    }
     let Some(item) = crate::queue::replay(ev, fleet)
         .into_iter()
         .find(|i| i.issue == n && i.fast)
     else {
         return;
     };
-    let head = pr.at("headRefOid").as_str().unwrap_or_default().to_string();
-    if head.is_empty() || pr.at("state") != "OPEN" {
-        return;
-    }
     match why_not(ctx, r, f, (fleet, ev), (&item, &head)) {
         None => pr.put("landing", json!(LANDING)),
         Some(why) => pr.put("fast_off", json!(why)),

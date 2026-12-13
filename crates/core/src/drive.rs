@@ -706,13 +706,12 @@ pub fn drive(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet
     let quiet = KICK.get().is_none() && due::quiet(ctx, cfg, fleet);
     UNHEARD.set(quiet);
     let seen = (!quiet).then(|| pass::look(ctx, cfg, r, out, fleet, asked));
-    let grew = crate::db::last_seq(&ctx.state);
     let waits = crate::clock::waits();
     let snap: &dyn Runner = seen.as_ref().map_or(r, |s| s);
-    let res = one(ctx, cfg, (r, snap), out, (fleet, manual, run.as_ref(), quiet), &mark);
+    let res = gh::memo(|| one(ctx, cfg, (r, snap), out, (fleet, manual, run.as_ref(), quiet), &mark));
     drop(waits);
-    if seen.is_some() && crate::db::last_seq(&ctx.state) != grew {
-        crate::snapshot::take(ctx, cfg, r);
+    if let Some(s) = seen.as_ref() {
+        gh::memo(|| crate::snapshot::save(ctx, cfg, s));
     }
     gh::FORCE.set(was.0);
     gh::CATCHUP.set(was.1);
@@ -843,7 +842,7 @@ fn repair(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &
     let events = working(&ctx.state)?;
     let log = crate::waiting::Log::new(&events);
     let mut agents: Option<Vec<Session>> = None;
-    for s in fold(&events).into_values().filter(|s| s.fleet == fleet) {
+    for s in events.states.values().filter(|s| s.fleet == fleet) {
         let on = log.blockers(&s.fleet, s.issue);
         if on.is_empty() || !gh::cached_pr(ctx, &s.fleet, s.issue).at("number").is_null() {
             continue;
@@ -879,10 +878,7 @@ fn repair(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &
     }
     let events = working(&ctx.state)?;
     let reset = ["pushed", "verdict", "needs-human", "round-extended"];
-    for s in fold(&events)
-        .into_values()
-        .filter(|s| s.state == "needs-human" && s.fleet == fleet)
-    {
+    for s in (events.states.values()).filter(|s| s.state == "needs-human" && s.fleet == fleet) {
         let mine: Vec<(usize, &Event)> = (events.iter().enumerate())
             .filter(|(_, e)| e.fleet == s.fleet && e.issue == Some(s.issue))
             .collect();
@@ -1007,8 +1003,9 @@ fn silent(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, agents: 
         }
     }
     crate::limit::due(ctx, r, out, &ev, agents, fleet)?;
-    let reviews = fold(&ev)
-        .into_values()
+    let reviews = ev
+        .states
+        .values()
         .filter(|s| s.fleet == fleet && s.state.starts_with("review"));
     for s in reviews.filter(|s| KICK.get().is_none_or(|k| k == s.issue)) {
         let Some((role, old)) = s.active_lane() else { continue };
@@ -1103,7 +1100,7 @@ fn pass(
 ) -> Result<()> {
     let (f, agents) = (cfg.fleet(fleet)?, sessions.running());
     let ev = blocked::pass(ctx, cfg, r, out, fleet, &agents)?;
-    let st = fold(&ev);
+    let st = &ev.states;
     for s in st.values().filter(|s| s.fleet == fleet && !s.done()) {
         let on = crate::events::held_on(&ev, s);
         let open = |b: &u64| st.get(&(fleet.into(), *b)).is_none_or(|b| b.state != "merged");
@@ -1256,7 +1253,7 @@ fn pass(
                 Event::new(ctx.now, fleet, Some(s.issue), "needs-human", d),
             )?;
         } else if let Some(t) = waiting::open_wait(&events, s).filter(|_| w.what.starts_with(waiting::WAITING_ON)) {
-            wait::check(ctx, cfg, r, out, (&events, &st, &mut targets), (s, &w.lane, t), &pr)?;
+            wait::check(ctx, cfg, r, out, (&events, st, &mut targets), (s, &w.lane, t), &pr)?;
         } else if let Some(line) = crate::jobs::empty(cfg, &events, fleet, s.issue)
             .filter(|_| w.who == "drive" && w.what == waiting::LESSON_CLOSE)
         {
@@ -1718,25 +1715,29 @@ fn handoff(
 
 fn external(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, fleet: &str) -> Result<()> {
     let events = working(&ctx.state)?;
-    for s in fold(&events)
-        .into_values()
+    for s in (events.states.values())
         .filter(|s| s.fleet == fleet && !s.done() && s.state != "parked" && KICK.get().is_none_or(|k| k == s.issue))
     {
         let pr = gh::cached_pr(ctx, fleet, s.issue);
-        let num = pr.at("number").to_string();
-        let seen = |e: &Event| e.is("blocked", fleet, s.issue) && e.str("pr") == Some(&num);
-        let back = |e: &Event| e.issue == Some(s.issue) && e.fleet == fleet && e.str("landed_pr") == Some(&num);
-        let ours = crate::gate::unlogged_merge(&events, fleet, s.issue);
-        let (kind, mut d) = match pr.at("state").as_str() {
-            Some("MERGED") if ours.is_some_and(|a| ctx.now < a.ts + crate::gate::MERGE_SECS) => continue,
-            Some("MERGED") if !events.iter().any(back) => {
-                let mut m = json!({"into": pr.at("baseRefName"), "merge_sha": pr.at("mergeCommit").at("oid"), "merged_at": pr.at("mergedAt")});
-                if let Some(h) = ours.and_then(|a| a.str("head")) {
-                    m.put("verdict_sha", json!(h));
+        let Some(state @ ("MERGED" | "CLOSED")) = pr.at("state").as_str() else {
+            continue;
+        };
+        let (num, mine) = (pr.at("number").to_string(), || {
+            crate::events::of_issue(&events, fleet, s.issue).into_iter()
+        });
+        let (kind, mut d) = match state {
+            "MERGED" => {
+                let ours = crate::gate::unlogged_merge(&events, fleet, s.issue);
+                if ours.is_some_and(|a| ctx.now < a.ts + crate::gate::MERGE_SECS)
+                    || mine().any(|e| e.str("landed_pr") == Some(&num))
+                {
+                    continue;
                 }
+                let mut m = json!({"into": pr.at("baseRefName"), "merge_sha": pr.at("mergeCommit").at("oid"), "merged_at": pr.at("mergedAt")});
+                ours.and_then(|a| a.str("head")).map(|h| m.put("verdict_sha", json!(h)));
                 ("merged", m)
             }
-            Some("CLOSED") if !events.iter().any(seen) => (
+            "CLOSED" if !mine().any(|e| e.kind == "blocked" && e.str("pr") == Some(&num)) => (
                 "blocked",
                 json!({"code": "PR_CLOSED", "reason": "PR closed outside drover"}),
             ),
@@ -1751,7 +1752,7 @@ fn external(ctx: &Ctx, cfg: &Config, out: &mut dyn Write, fleet: &str) -> Result
 
 fn ext_closed(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleet: &str) -> Result<()> {
     let events = working(&ctx.state)?;
-    let refs: std::collections::BTreeSet<String> = queue::view(&events, &fold(&events), fleet)
+    let refs: std::collections::BTreeSet<String> = queue::view(&events, &events.states, fleet)
         .into_iter()
         .flat_map(|i| i.blockers.into_iter().map(move |b| format!("{fleet}#{b}")).chain(i.ext))
         .collect();

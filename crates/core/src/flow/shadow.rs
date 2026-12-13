@@ -3,7 +3,7 @@ use super::table::Action;
 use super::{decide, facts::Seen, table, Clock, Cond, Hold, Now, Step};
 use crate::config::{Config, Fleet};
 use crate::drive::Pass;
-use crate::events::{append, fold, Event, IssueState};
+use crate::events::{append, Event, IssueState};
 use crate::waiting::Waiting;
 use crate::Ctx;
 use anyhow::Result;
@@ -83,13 +83,15 @@ impl Plan {
 
 impl Plan {
     fn fresh(mut self, events: &[Event]) -> Plan {
-        let states = fold(events);
-        let keep: Vec<bool> = (self.steps.iter())
-            .map(|(s, ..)| {
-                (states.get(&(s.fleet.clone(), s.issue)))
-                    .is_some_and(|x| super::facts::as_read(events, x).state == s.state)
-            })
-            .collect();
+        let keep: Vec<bool> = crate::events::with_states(events, |states| {
+            self.steps
+                .iter()
+                .map(|(s, ..)| {
+                    (states.get(&(s.fleet.clone(), s.issue)))
+                        .is_some_and(|x| super::facts::as_read(events, x).state == s.state)
+                })
+                .collect()
+        });
         let (mut a, mut b) = (keep.iter(), keep.iter());
         self.steps.retain(|_| a.next().copied().unwrap_or(true));
         self.clocks.retain(|_| b.next().copied().unwrap_or(true));
@@ -109,25 +111,30 @@ pub fn plan(ctx: &Ctx, cfg: &Config, fleet: &str, only: Option<u64>) -> Result<P
         clocks: vec![],
     };
     let events = crate::events::working(&ctx.state)?;
-    let open: Vec<_> = (fold(&events).into_values())
+    let open: Vec<_> = events
+        .states
+        .values()
         .filter(|s| s.fleet == fleet && !s.done() && only.is_none_or(|n| n == s.issue))
         .filter(|s| !crate::drive::blocked::holding(&events, s))
+        .cloned()
         .collect();
     if open.is_empty() {
         return Ok(p);
     }
-    let seen = Seen::load(ctx, cfg)?;
-    let board = super::board::load(ctx, cfg, &seen)?;
-    for s in open {
-        let s = super::facts::as_read(&events, &s);
-        let ep = seen.episode(&s);
-        let (c, clock) = (seen.cond(&s, &ep).0, seen.clock(&ep));
-        if let Some(step) = board.step(fleet, s.issue).cloned() {
-            p.steps.push((s, c, ep, step));
-            p.clocks.push(clock);
+    crate::gh::memo(|| {
+        let seen = Seen::load(ctx, cfg)?;
+        let board = super::board::load(ctx, cfg, &seen)?;
+        for s in open {
+            let s = super::facts::as_read(&events, &s);
+            let ep = seen.episode(&s);
+            let (c, clock) = (seen.cond(&s, &ep).0, seen.clock(&ep));
+            if let Some(step) = board.step(fleet, s.issue).cloned() {
+                p.steps.push((s, c, ep, step));
+                p.clocks.push(clock);
+            }
         }
-    }
-    Ok(p)
+        Ok(p)
+    })
 }
 
 /// After the pass body, under its lease: each planned step's `row-*` events (`acts`: the pass's actions, a try is any act of the issue); the ladder raises the thread's ask and the owner's card.

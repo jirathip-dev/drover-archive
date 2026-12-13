@@ -824,7 +824,7 @@ pub fn tools(ctx: &Ctx, cfg: &Config, r: &dyn Runner, (f, n, agent): (&str, u64,
 
 /// `s` with its architect and design stages approved and no impl started since: `design approved · impl waits on <CODE>: <detail>`, drive's last refused start since the approval.
 pub fn impl_held(all: &[Event], s: &IssueState) -> Option<String> {
-    if !matches!(s.state.as_str(), "queued" | "design") {
+    if !matches!(s.state.as_str(), "queued" | "design") || !events::has_any_kind(all, &["design-approved"]) {
         return None;
     }
     let mine = events::of_issue(all, &s.fleet, s.issue);

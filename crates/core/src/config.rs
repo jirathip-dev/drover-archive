@@ -1357,26 +1357,36 @@ impl Config {
         }
     }
 
-    /// Serve's reads: the config, else the last good one; Err only with none kept. Parsed once until fleet.toml changes.
-    pub fn kept(ctx: &crate::Ctx) -> Result<Config> {
+    fn kept_state(ctx: &crate::Ctx) -> (Option<Config>, Option<String>) {
         type Stamp = (Option<std::time::SystemTime>, u64, u64);
-        static KEPT: std::sync::Mutex<BTreeMap<PathBuf, (Stamp, Config)>> = std::sync::Mutex::new(BTreeMap::new());
+        type Entry = (Stamp, Option<Config>, Option<String>);
+        static KEPT: std::sync::Mutex<BTreeMap<PathBuf, Entry>> = std::sync::Mutex::new(BTreeMap::new());
         let kept = || KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let stamp = std::fs::metadata(&ctx.config)
             .ok()
             .map(|m| (m.modified().ok(), m.len(), std::os::unix::fs::MetadataExt::ino(&m)));
-        let hit = kept()
-            .get(&ctx.config)
-            .filter(|k| Some(k.0) == stamp)
-            .map(|k| k.1.clone());
-        if let Some(c) = hit {
-            return Ok(c);
+        if let Some(k) = kept().get(&ctx.config).filter(|k| Some(k.0) == stamp) {
+            return (k.1.clone(), k.2.clone());
         }
-        let c = Self::loaded(ctx).map_err(|(e, good)| good.map(|g| *g).ok_or(e));
-        if let (Ok(c), Some(stamp)) = (&c, stamp) {
-            kept().insert(ctx.config.clone(), (stamp, c.clone()));
+        let got = match Self::loaded(ctx) {
+            Ok(c) => (Some(c), None),
+            Err((e, good)) => (good.map(|g| *g), Some(format!("{e:#}"))),
+        };
+        if let Some(stamp) = stamp {
+            kept().insert(ctx.config.clone(), (stamp, got.0.clone(), got.1.clone()));
         }
-        c.or_else(|g| g)
+        got
+    }
+
+    /// Serve's reads: the config, else the last good one; Err only with none kept. Parsed once until fleet.toml changes.
+    pub fn kept(ctx: &crate::Ctx) -> Result<Config> {
+        let (cfg, err) = Self::kept_state(ctx);
+        cfg.ok_or_else(|| anyhow::anyhow!(err.unwrap_or_else(|| "config missing".into())))
+    }
+
+    /// Serve's cached config parse error, updated only when fleet.toml changes.
+    pub fn kept_err(ctx: &crate::Ctx) -> Option<String> {
+        Self::kept_state(ctx).1
     }
 
     pub fn parse(text: &str) -> Result<Config> {

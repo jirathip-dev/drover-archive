@@ -175,11 +175,16 @@ pub fn join(
         };
         out.extend(logged(view, events, sessions, s, agent));
     }
-    for l in &mut out {
-        let mark = |e: &&Event| matches!(e.kind.as_str(), "spawn" | "lane-closed" | "lane-kept-dirty");
-        let last = crate::events::of_agent(events, &l.name).into_iter().rfind(mark);
-        let why = last.filter(|e| e.kind == "lane-kept-dirty").and_then(|e| e.str("why"));
-        l.kept = why.filter(|_| l.state.is(Status::Done)).map(String::from);
+    if crate::events::has_any_kind(events, &["lane-kept-dirty"]) {
+        for l in out.iter_mut().filter(|l| l.state.is(Status::Done)) {
+            let last = crate::events::rfind_agent(events, &l.name, |e| {
+                matches!(e.kind.as_str(), "spawn" | "lane-closed" | "lane-kept-dirty")
+            });
+            l.kept = last
+                .filter(|e| e.kind == "lane-kept-dirty")
+                .and_then(|e| e.str("why"))
+                .map(String::from);
+        }
     }
     place(cfg, &mut out);
     out
@@ -218,20 +223,21 @@ fn open(s: &IssueState) -> bool {
 
 /// `all`, then each open issue's main lane it lacks (a ready issue's closed impl pane), from the log: the Board's and Desk's lanes.
 pub fn board(ctx: &Ctx, cfg: &Config, (events, st): (&[Event], &States), all: &[Lane]) -> Vec<Lane> {
+    let have: std::collections::HashSet<&str> = all.iter().map(|l| l.name.as_str()).collect();
+    let missing: Vec<(&IssueState, &String)> = st
+        .values()
+        .filter(|s| cfg.fleet.contains_key(&s.fleet) && open(s))
+        .filter_map(|s| Some((s, crate::waiting::main_lane(s).filter(|a| !have.contains(a.as_str()))?)))
+        .collect();
+    if missing.is_empty() {
+        return all.to_vec();
+    }
     let view = crate::link::view::View::load(ctx, cfg).ok();
     let sessions = Sessions::of(all.iter().filter_map(|l| l.session.clone()));
-    let lacks = |a: &&String| !all.iter().any(|l| l.name == **a);
-    let mine = st.values().filter(|s| cfg.fleet.contains_key(&s.fleet) && open(s));
-    let more = mine.filter_map(|s| {
-        logged(
-            view.as_ref(),
-            events,
-            &sessions,
-            s,
-            crate::waiting::main_lane(s).filter(lacks)?,
-        )
-    });
-    let mut more: Vec<Lane> = more.collect();
+    let mut more: Vec<Lane> = missing
+        .into_iter()
+        .filter_map(|(s, a)| logged(view.as_ref(), events, &sessions, s, a))
+        .collect();
     place(cfg, &mut more);
     all.iter().cloned().chain(more).collect()
 }
@@ -257,9 +263,25 @@ fn ended(events: &[Event], sessions: &Sessions, sp: &Event) -> Option<Exit> {
 
 /// Drover closed or killed the lane spawn `sp` started.
 pub fn closed(events: &[Event], sp: &Event) -> bool {
+    if !crate::events::has_any_kind(events, &["lane-closed", "lane-killed"]) {
+        return false;
+    }
     let shut = |e: &Event| e.kind == "lane-closed" && crate::events::ends(e, sp) && e.ts >= sp.ts;
     let killed = |e: &Event| e.kind == "lane-killed" && e.str("agent") == sp.str("agent") && e.ts >= sp.ts;
     (crate::events::of_kind(events, &["lane-closed", "lane-killed"]).into_iter()).any(|e| shut(e) || killed(e))
+}
+
+/// True when `group` or a row on `all` could read waiting rows: some lane is not busy or `board` adds an open main lane.
+pub fn needs_waits(cfg: &Config, st: &States, all: &[Lane]) -> bool {
+    if all.iter().any(|l| !l.state.busy()) {
+        return true;
+    }
+    let have: std::collections::HashSet<&str> = all.iter().map(|l| l.name.as_str()).collect();
+    st.values().any(|s| {
+        cfg.fleet.contains_key(&s.fleet)
+            && open(s)
+            && crate::waiting::main_lane(s).is_some_and(|a| !have.contains(a.as_str()))
+    })
 }
 
 /// The issue's active lane's health: one rule set for stall, never-started, dead and closed.
@@ -467,11 +489,19 @@ fn doing(
     all: &[Lane],
     waits: &mut [crate::waiting::Waiting],
 ) -> BTreeMap<String, Doing> {
-    let log = crate::waiting::Log::new(events);
-    let agents: Vec<Session> = all.iter().filter_map(|l| l.session.clone()).collect();
-    let on = |l: &Lane, w: &mut [crate::waiting::Waiting]| doing_of(ctx, cfg, (&log, st), l, w, &agents);
+    let log = std::cell::OnceCell::new();
+    let agents = std::cell::OnceCell::new();
     all.iter()
-        .filter_map(|l| Some((l.name.clone(), on(l, waits)?)))
+        .filter_map(|l| {
+            let d = if l.state.busy() {
+                Doing::Working
+            } else {
+                let log = log.get_or_init(|| crate::waiting::Log::new(events));
+                let agents = agents.get_or_init(|| all.iter().filter_map(|l| l.session.clone()).collect::<Vec<_>>());
+                doing_of(ctx, cfg, (log, st), l, waits, agents)?
+            };
+            Some((l.name.clone(), d))
+        })
         .collect()
 }
 

@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 use std::time::Duration;
 
 use crate::db::Endings;
@@ -558,9 +558,12 @@ pub type States = BTreeMap<(String, u64), IssueState>;
 pub fn last_spawn<'a>(events: &'a [Event], agent: &str) -> Option<&'a Event> {
     let spawn = |e: &&Event| e.kind == "spawn" && e.str("agent") == Some(agent);
     match cached(events) {
-        Some(l) => (l.agents.get(agent).into_iter().flatten().rev())
-            .filter_map(|i| events.get(*i))
-            .find(spawn),
+        Some(l) => {
+            let idx = l.indices.read().unwrap_or_else(PoisonError::into_inner);
+            (idx.agents.get(agent).into_iter().flatten().rev())
+                .filter_map(|i| events.get(*i))
+                .find(spawn)
+        }
         None => events.iter().rfind(spawn),
     }
 }
@@ -615,9 +618,11 @@ pub fn lanes(events: &[Event]) -> Vec<&Event> {
 
 /// The issue `s`'s lane is held on (`held`, no `released` or `spawn` since). the issues it waits on (`on`: one number in older logs, else a list); empty when not held.
 pub fn held_on(events: &[Event], s: &IssueState) -> Vec<u64> {
+    if !has_any_kind(events, &["held"]) {
+        return vec![];
+    }
     let kinds = ["held", "released", "spawn"];
-    let pick = |e: &&Event| kinds.contains(&&*e.kind) && !design(e);
-    let e = issue_events(events, &s.fleet, s.issue).into_iter().rfind(pick);
+    let e = rfind_issue(events, (&s.fleet, s.issue), |e| kinds.contains(&&*e.kind) && !design(e));
     e.filter(|e| e.kind == "held")
         .map_or(vec![], |e| crate::queue::nums(e.val("on")))
 }
@@ -768,6 +773,13 @@ fn index<T>(events: &[Event], f: impl FnOnce(&Endings, &dyn Fn(usize) -> u64) ->
     f(&x, &|i| u64::try_from(i + 1).unwrap_or(u64::MAX))
 }
 
+#[derive(Default)]
+struct Indices {
+    issues: HashMap<String, HashMap<u64, Vec<usize>>>,
+    kinds: HashMap<String, Vec<usize>>,
+    agents: HashMap<String, Vec<usize>>,
+}
+
 /// The live log (`read`), its ask index and fold, cached per log by its last seq: a new event is read and folded alone (a rotation or another database file since: all again).
 #[derive(Default, Clone)]
 pub struct Log {
@@ -777,9 +789,7 @@ pub struct Log {
     lane_at: std::collections::BTreeSet<usize>,
     pub threads: Threads,
     pub states: States,
-    issues: HashMap<(String, u64), Vec<usize>>,
-    kinds: HashMap<String, Vec<usize>>,
-    agents: HashMap<String, Vec<usize>>,
+    indices: Arc<RwLock<Indices>>,
     copies: Arc<Mutex<HashMap<(String, u64), Events>>>,
     queues: Queues,
     seq: u64,
@@ -798,7 +808,7 @@ pub type Events = drover_sys::Append<Event>;
 
 type Gated = (Arc<Mutex<()>>, Arc<Log>);
 
-type Queues = Arc<Mutex<HashMap<String, (usize, Vec<crate::queue::Item>)>>>;
+type Queues = Arc<Mutex<HashMap<String, (usize, Arc<Vec<crate::queue::Item>>)>>>;
 
 pub(crate) fn queues(events: &[Event]) -> Option<Queues> {
     cached(events).map(|l| l.queues.clone())
@@ -891,23 +901,33 @@ fn catch_up(
         new.sort_by_key(|e| e.seq);
         new.dedup_by_key(|e| e.seq);
     }
+    if new.is_empty() && states.is_empty() && asks.is_empty() && l.seq == last {
+        return Ok(());
+    }
     let m = Arc::make_mut(l);
     m.seq = new.last().map_or(last, |e| e.seq.max(last));
     m.states.extend(states);
     m.asks.extend(asks);
     m.events.reserve(new.len());
+    let mut idx = m.indices.write().unwrap_or_else(PoisonError::into_inner);
     for e in new {
+        let pos = m.events.len();
         if let Some(n) = e.issue {
-            m.issues.entry((e.fleet.clone(), n)).or_default().push(m.events.len());
+            idx.issues
+                .entry(e.fleet.clone())
+                .or_default()
+                .entry(n)
+                .or_default()
+                .push(pos);
         }
         if let Some(k) = lane_id(&e) {
-            let old = m.lanes.insert(k, m.events.len());
+            let old = m.lanes.insert(k, pos);
             old.map(|i| m.lane_at.remove(&i));
-            m.lane_at.insert(m.events.len());
+            m.lane_at.insert(pos);
         }
-        m.kinds.entry(e.kind.clone()).or_default().push(m.events.len());
+        idx.kinds.entry(e.kind.clone()).or_default().push(pos);
         if let Some(a) = e.str("agent") {
-            m.agents.entry(a.into()).or_default().push(m.events.len());
+            idx.agents.entry(a.into()).or_default().push(pos);
         }
         m.events.push(e);
         m.threads.add(&m.events);
@@ -981,12 +1001,23 @@ pub(crate) fn closes(a: &Event, e: &Event, own: impl FnOnce() -> bool) -> Option
 
 /// The first finding of `fleet` #`issue`'s last verdict (the line after `PASS`/`FAIL`).
 pub fn finding<'a>(events: &'a [Event], fleet: &str, issue: u64) -> Option<&'a str> {
-    let v = events.iter().rev().find(|e| e.is("verdict", fleet, issue))?;
+    let v = last_of(events, "verdict", (fleet, issue))?;
     v.str("body")?.lines().skip(1).map(str::trim).find(|l| !l.is_empty())
 }
 
 /// `needs-decision` events not yet closed, oldest first (the `asks` table's, for a cached log).
 pub fn open_asks(events: &[Event]) -> Vec<&Event> {
+    if let Some(l) = cached(events) {
+        let idx = l.indices.read().unwrap_or_else(PoisonError::into_inner);
+        return idx
+            .kinds
+            .get("needs-decision")
+            .into_iter()
+            .flatten()
+            .filter_map(|i| events.get(*i))
+            .filter(|e| l.asks.get(&e.seq).is_some_and(Option::is_none))
+            .collect();
+    }
     index(events, |x, key| {
         let open =
             |(i, e): &(usize, &Event)| e.kind == "needs-decision" && x.get(&key(*i)).is_some_and(Option::is_none);
@@ -1003,7 +1034,8 @@ pub fn of_issue<'a>(events: &'a [Event], fleet: &str, n: u64) -> Vec<&'a Event> 
             .filter(|e| e.fleet == fleet && e.issue == Some(n))
             .collect();
     };
-    let at = l.issues.get(&(fleet.to_string(), n));
+    let idx = l.indices.read().unwrap_or_else(PoisonError::into_inner);
+    let at = idx.issues.get(fleet).and_then(|m| m.get(&n));
     at.map_or_else(Vec::new, |v| v.iter().filter_map(|i| events.get(*i)).collect())
 }
 
@@ -1016,14 +1048,118 @@ pub(crate) fn issue_events<'a>(events: &'a [Event], fleet: &str, n: u64) -> Vec<
     }
 }
 
-pub(crate) fn last_of<'a>(events: &'a [Event], kind: &str, (fleet, n): (&str, u64)) -> Option<&'a Event> {
-    issue_events(events, fleet, n).into_iter().rfind(|e| e.kind == kind)
+/// True when `events` has at least one event of any of `kinds`: O(1) on a cached log.
+pub fn has_any_kind(events: &[Event], kinds: &[&str]) -> bool {
+    let Some(l) = cached(events) else {
+        return events.iter().any(|e| kinds.contains(&e.kind.as_str()));
+    };
+    let idx = l.indices.read().unwrap_or_else(PoisonError::into_inner);
+    kinds.iter().any(|k| {
+        idx.kinds
+            .get(*k)
+            .is_some_and(|v| v.first().is_some_and(|i| *i < events.len()))
+    })
 }
 
-pub(crate) fn last_at<'a>(events: &'a [Event], kind: &str, (fleet, n): (&str, u64), ts: u64) -> Option<&'a Event> {
-    issue_events(events, fleet, n)
-        .into_iter()
-        .rfind(|e| e.kind == kind && e.ts == ts)
+pub(crate) fn of_issue_if<'a>(events: &'a [Event], kinds: &[&str], fleet: &str, n: u64) -> Vec<&'a Event> {
+    if has_any_kind(events, kinds) {
+        of_issue(events, fleet, n)
+    } else {
+        vec![]
+    }
+}
+
+pub(crate) fn unreviewed(events: &[Event], fleet: &str, n: u64) -> bool {
+    let head = rfind_issue_kind(events, "pushed", (fleet, n), |_| true).and_then(|e| e.str("sha"));
+    head.is_some_and(|h| rfind_issue_kind(events, "verdict", (fleet, n), |e| e.str("sha") == Some(h)).is_none())
+}
+
+pub(crate) fn rfind_before<'a>(events: &'a [Event], at: (&str, u64), want: &str, stop: &str) -> Option<&'a Event> {
+    rfind_issue(events, at, |e| e.kind == want || e.kind == stop).filter(|e| e.kind == want)
+}
+
+pub(crate) fn has_kind_key(events: &[Event], kind: &str, key: &str) -> bool {
+    of_kind(events, &[kind]).into_iter().any(|e| e.str("key") == Some(key))
+}
+
+pub(crate) fn wait_cleared<'a>(events: &'a [Event], t: &Event) -> Option<&'a Event> {
+    let mine = |e: &&Event| e.fleet == t.fleet && e.issue == t.issue && e.seq > t.seq;
+    if let Some(l) = cached(events) {
+        let idx = l.indices.read().unwrap_or_else(PoisonError::into_inner);
+        return idx
+            .kinds
+            .get("wait-cleared")?
+            .iter()
+            .rev()
+            .filter_map(|i| events.get(*i))
+            .find(mine);
+    }
+    events.iter().rfind(|e| e.kind == "wait-cleared" && mine(e))
+}
+
+pub(crate) fn rfind_issue<'a>(
+    events: &'a [Event],
+    (fleet, n): (&str, u64),
+    mut pred: impl FnMut(&Event) -> bool,
+) -> Option<&'a Event> {
+    let Some(l) = cached(events) else {
+        return events
+            .iter()
+            .rfind(|e| e.fleet == fleet && e.issue == Some(n) && pred(e));
+    };
+    let idx = l.indices.read().unwrap_or_else(PoisonError::into_inner);
+    let v = idx.issues.get(fleet)?.get(&n)?;
+    v.iter().rev().filter_map(|i| events.get(*i)).find(|e| pred(e))
+}
+
+pub(crate) fn rfind_issue_kind<'a>(
+    events: &'a [Event],
+    kind: &str,
+    (fleet, n): (&str, u64),
+    mut pred: impl FnMut(&Event) -> bool,
+) -> Option<&'a Event> {
+    let Some(l) = cached(events) else {
+        return events
+            .iter()
+            .rfind(|e| e.kind == kind && e.fleet == fleet && e.issue == Some(n) && pred(e));
+    };
+    let idx = l.indices.read().unwrap_or_else(PoisonError::into_inner);
+    let by_kind = idx.kinds.get(kind)?;
+    let by_issue = idx.issues.get(fleet)?.get(&n)?;
+    if by_kind.len() <= by_issue.len() {
+        by_kind
+            .iter()
+            .rev()
+            .filter_map(|i| events.get(*i))
+            .find(|e| e.fleet == fleet && e.issue == Some(n) && pred(e))
+    } else {
+        by_issue
+            .iter()
+            .rev()
+            .filter_map(|i| events.get(*i))
+            .find(|e| e.kind == kind && pred(e))
+    }
+}
+
+pub(crate) fn rfind_agent<'a>(
+    events: &'a [Event],
+    agent: &str,
+    mut pred: impl FnMut(&Event) -> bool,
+) -> Option<&'a Event> {
+    let Some(l) = cached(events) else {
+        return events.iter().rfind(|e| e.str("agent") == Some(agent) && pred(e));
+    };
+    let idx = l.indices.read().unwrap_or_else(PoisonError::into_inner);
+    let v = idx.agents.get(agent)?;
+    v.iter().rev().filter_map(|i| events.get(*i)).find(|e| pred(e))
+}
+
+pub(crate) fn last_of<'a>(events: &'a [Event], kind: &str, at: (&str, u64)) -> Option<&'a Event> {
+    rfind_issue_kind(events, kind, at, |_| true)
+}
+
+pub(crate) fn last_at<'a>(events: &'a [Event], kind: &str, at: (&str, u64), ts: u64) -> Option<&'a Event> {
+    rfind_issue_kind(events, kind, at, |e| e.ts == ts)
 }
 
 /// The events of any of `kinds`, in order: the index's when `events` is a cached log, else one pass.
@@ -1031,13 +1167,44 @@ pub fn of_kind<'a>(events: &'a [Event], kinds: &[&str]) -> Vec<&'a Event> {
     let Some(l) = cached(events) else {
         return events.iter().filter(|e| kinds.contains(&e.kind.as_str())).collect();
     };
+    let idx = l.indices.read().unwrap_or_else(PoisonError::into_inner);
+    if let [only] = kinds {
+        return idx
+            .kinds
+            .get(*only)
+            .map_or_else(Vec::new, |v| v.iter().filter_map(|i| events.get(*i)).collect());
+    }
     let mut at: Vec<usize> = kinds
         .iter()
-        .filter_map(|k| l.kinds.get(*k))
+        .filter_map(|k| idx.kinds.get(*k))
         .flatten()
         .copied()
         .collect();
     at.sort_unstable();
+    at.into_iter().filter_map(|i| events.get(i)).collect()
+}
+
+pub(crate) fn issue_with_kinds<'a>(events: &'a [Event], fleet: &str, n: u64, kinds: &[&str]) -> Vec<&'a Event> {
+    let Some(l) = cached(events) else {
+        return events
+            .iter()
+            .filter(|e| (e.fleet == fleet && e.issue == Some(n)) || kinds.contains(&e.kind.as_str()))
+            .collect();
+    };
+    let idx = l.indices.read().unwrap_or_else(PoisonError::into_inner);
+    let issue = idx.issues.get(fleet).and_then(|m| m.get(&n));
+    let extra: Vec<&Vec<usize>> = kinds.iter().filter_map(|k| idx.kinds.get(*k)).collect();
+    if extra.is_empty() {
+        return issue.map_or_else(Vec::new, |v| v.iter().filter_map(|i| events.get(*i)).collect());
+    }
+    let mut at: Vec<usize> = issue
+        .into_iter()
+        .flatten()
+        .chain(extra.into_iter().flatten())
+        .copied()
+        .collect();
+    at.sort_unstable();
+    at.dedup();
     at.into_iter().filter_map(|i| events.get(i)).collect()
 }
 
@@ -1048,7 +1215,15 @@ pub fn issue_log(events: &[Event], fleet: &str, n: u64) -> Events {
         (events.iter().filter(|e| e.fleet == fleet && e.issue == Some(n))).for_each(|e| out.push(e.clone()));
         return out;
     };
-    let at = l.issues.get(&(fleet.to_string(), n)).map_or(&[][..], Vec::as_slice);
+    let idx = l.indices.read().unwrap_or_else(PoisonError::into_inner);
+    let all = idx
+        .issues
+        .get(fleet)
+        .and_then(|m| m.get(&n))
+        .map_or(&[][..], Vec::as_slice);
+    let at = all
+        .get(..all.partition_point(|&i| i < events.len()))
+        .unwrap_or_default();
     let mut copies = l.copies.lock().unwrap_or_else(PoisonError::into_inner);
     let c = copies.entry((fleet.to_string(), n)).or_default();
     at.iter()
@@ -1063,7 +1238,8 @@ pub fn of_agent<'a>(events: &'a [Event], agent: &str) -> Vec<&'a Event> {
     let Some(l) = cached(events) else {
         return events.iter().filter(|e| e.str("agent") == Some(agent)).collect();
     };
-    let at = l.agents.get(agent);
+    let idx = l.indices.read().unwrap_or_else(PoisonError::into_inner);
+    let at = idx.agents.get(agent);
     at.map_or_else(Vec::new, |v| v.iter().filter_map(|i| events.get(*i)).collect())
 }
 
@@ -1085,155 +1261,183 @@ pub fn with_states<T>(events: &[Event], f: impl FnOnce(&States) -> T) -> T {
 
 const BACK: &[&str] = &["reverted", "land-fix", "fast-reverted", "watch-refix"];
 
+fn updates_worktree(kind: &str) -> bool {
+    matches!(kind, "clean" | "clean-settled") || kind.starts_with("spawn")
+}
+
+fn fold_touches(e: &Event) -> bool {
+    e.issue.is_some() && (!e.is_passive() || updates_worktree(&e.kind))
+}
+
+pub(crate) fn fold_events(events: &[Event]) -> Vec<&Event> {
+    let Some(l) = cached(events) else {
+        return events.iter().filter(|e| fold_touches(e)).collect();
+    };
+    let idx = l.indices.read().unwrap_or_else(PoisonError::into_inner);
+    let mut at: Vec<usize> = idx
+        .kinds
+        .iter()
+        .filter(|(k, _)| !passive::LEGACY.contains(&k.as_str()) || updates_worktree(k))
+        .flat_map(|(_, v)| v.iter().copied())
+        .filter(|&i| events.get(i).is_some_and(fold_touches))
+        .collect();
+    at.sort_unstable();
+    at.into_iter().filter_map(|i| events.get(i)).collect()
+}
+
 pub(crate) fn fold_into(mut m: States, events: &[Event]) -> States {
     for e in events {
-        let Some(n) = e.issue else { continue };
-        let s = m.entry((e.fleet.clone(), n)).or_insert_with(|| IssueState {
-            fleet: e.fleet.clone(),
-            issue: n,
-            state: "queued".into(),
-            ..Default::default()
-        });
-        match (e.kind.as_str(), e.str("worktree")) {
-            ("clean" | "clean-settled", Some(w)) => drop(s.worktrees.remove(w)),
-            ("spawn", w) => s.worktrees.extend(w.or(e.str("agent")).map(String::from)),
-            (k, Some(w)) if k.starts_with("spawn") => drop(s.worktrees.insert(w.into())),
-            _ => {}
-        }
-        let back = BACK.contains(&e.kind.as_str());
-        let open = matches!(e.kind.as_str(), "spawn" | "reopened");
-        if e.is_passive() || s.state == "merged" && !back || s.state == "closed" && !open {
-            continue;
-        }
-        if design(e) {
-            if let (Some(r), Some(a)) = (e.str("role"), e.str("agent")) {
-                s.lanes.insert(r.into(), a.into());
-            }
-            if !(DESIGN.contains(&s.state.as_str()) || s.state == "needs-human")
-                || e.str("branch")
-                    .is_none_or(|b| b.starts_with(&format!("{}-", e.str("role").unwrap_or_default())))
-            {
-                continue;
-            }
-            (s.state, s.lane) = ("design".into(), e.str("agent").map(String::from));
-        }
-        s.last_ts = e.ts;
-        s.last_event.clone_from(&e.kind);
-        match e.kind.as_str() {
-            "spawn" if design(e) => {}
-            "spawn" => {
-                s.lane = e.str("agent").map(String::from);
-                s.effort = e.str("effort").map(String::from);
-                if let (Some(r), Some(a)) = (e.str("role"), e.str("agent")) {
-                    s.lanes.insert(r.into(), a.into());
-                }
-                let role = e.str("role").unwrap_or_default();
-                let rev = checks(e);
-                s.stage = e.str("stage").unwrap_or(role).into();
-                *if rev { &mut s.check } else { &mut s.build } = Some(role.into());
-                if !rev {
-                    s.branch = e.str("branch").map(String::from).or(s.branch.take());
-                    s.updating = e.data.get("update") == Some(&Value::Bool(true));
-                }
-                let u = if s.updating {
-                    format!("+u{}", s.updates + 1)
-                } else {
-                    String::new()
-                };
-                let n = s.stage_rounds.get(&s.stage).copied().unwrap_or_default();
-                s.state = match (rev, s.rounds) {
-                    (true, _) => format!("review({}){u}", n + u32::from(!s.updating)),
-                    (false, 0) => "impl".into(),
-                    (false, n) => format!("fix({n}{}){u}", s.form_mark()),
-                };
-            }
-            "cut-started" | "cut-resumed" => fold_cut(s, e),
-            "pr-adopted" => s.branch = e.str("branch").map(String::from),
-            "verdict" => {
-                let sha = e.str("sha").unwrap_or_default();
-                let form = e.data.get("form_only") == Some(&Value::Bool(true));
-                let v = e.str("verdict").unwrap_or_default().to_string() + if form { FORM } else { "" };
-                let new = u32::from(!s.reviewed(sha));
-                let lp = e.str("loop").or(e.str("stage")).unwrap_or("rev").to_string();
-                let mine = |x: &(String, String, String)| x.0.eq_ignore_ascii_case(sha) && x.2 == lp;
-                let new_here = u32::from(!s.verdicts.iter().any(mine));
-                if !(form || s.updating && v == "PASS") {
-                    *s.stage_rounds.entry(lp.clone()).or_default() += new_here;
-                }
-                s.form += new_here * u32::from(form);
-                *if s.updating && v == "PASS" {
-                    &mut s.updates
-                } else {
-                    &mut s.rounds
-                } += new;
-                s.updating = false;
-                s.verdicts.push((sha.into(), v.clone(), lp));
-                s.state = if v == "PASS" {
-                    "ready".into()
-                } else {
-                    format!("fix({}{})", s.rounds, s.form_mark())
-                };
-            }
-            "verify-skipped" | "verify-no-recipe" => {
-                let (sha, stage) = (e.str("sha").unwrap_or_default(), e.str("stage").unwrap_or("verify"));
-                s.verdicts.push((sha.into(), "PASS".into(), stage.into()));
-            }
-            "merged" | "epic-landed" => {
-                s.state = "merged".into();
-                s.pr = e.val("pr").as_u64().or_else(|| e.str("pr")?.parse().ok());
-            }
-            "closed" | "blocked" | "needs-human" | "parked" => s.state.clone_from(&e.kind),
-            "closed-other" | "closed-dup" => s.state = "closed".into(),
-            "design-review" => s.state = "design-review".into(),
-            "design-approved" | "design-revise" | "reopened" | "fast-reverted" => {
-                (s.state, s.lane) = ("queued".into(), None);
-            }
-            "design-rejected" => (s.state, s.lane) = ("needs-human".into(), None),
-            "repaired" | "unparked" => {
-                s.state = e.str("state").map_or(s.state.clone(), String::from);
-                if let Some(b) = s.build.take_if(|_| s.state == "queued") {
-                    s.lanes.remove(&b);
-                }
-            }
-            "reverted" | "land-fix" | "watch-refix" => s.state = format!("fix({})", s.rounds),
-            "base-red-cleared" if s.state == "needs-human" => s.state = format!("fix({})", s.rounds),
-            "round-extended" if s.state == "needs-human" && s.card() == "start lane" => s.state = "queued".into(),
-            "round-extended" => {
-                let on = |k: &str| e.data.get(k) == Some(&Value::Bool(true));
-                if s.state == "needs-human" && on("update") && on("spawn") {
-                    s.state = "ready".into();
-                } else if s.state == "needs-human" && on("queued") {
-                    s.state = "queued".into();
-                } else if s.state == "needs-human" {
-                    s.state = if s.verdicts.is_empty() {
-                        "impl".into()
-                    } else {
-                        format!("fix({})", s.rounds)
-                    };
-                }
-            }
-            crate::pending::REQUEUED if s.state != "parked" => s.state = "queued".into(),
-            "clean" if e.str("why") != Some("merged") => s.state = "closed".into(),
-            "lane-killed" if e.str("role").and_then(|r| s.lanes.get(r)).map(String::as_str) == e.str("agent") => {
-                let role = e.str("role").unwrap_or_default();
-                let chk = s.check.as_deref() == Some(role);
-                s.lanes.remove(role);
-                s.lane = None;
-                if s.build.as_deref() == Some(role) && s.state == "impl" || chk && s.state.starts_with("review") {
-                    s.state = if s.rounds > 0 {
-                        format!("fix({})", s.rounds)
-                    } else if chk {
-                        "impl".into()
-                    } else {
-                        "queued".into()
-                    };
-                }
-            }
-            _ => {}
-        }
+        fold_step(&mut m, e);
     }
     debug_assert!(m.values().all(|s| state(&s.state).is_some()), "a state not in STATES");
     m
+}
+
+pub(crate) fn fold_step(m: &mut States, e: &Event) {
+    let Some(n) = e.issue else { return };
+    let s = m.entry((e.fleet.clone(), n)).or_insert_with(|| IssueState {
+        fleet: e.fleet.clone(),
+        issue: n,
+        state: "queued".into(),
+        ..Default::default()
+    });
+    match (e.kind.as_str(), e.str("worktree")) {
+        ("clean" | "clean-settled", Some(w)) => drop(s.worktrees.remove(w)),
+        ("spawn", w) => s.worktrees.extend(w.or(e.str("agent")).map(String::from)),
+        (k, Some(w)) if k.starts_with("spawn") => drop(s.worktrees.insert(w.into())),
+        _ => {}
+    }
+    let back = BACK.contains(&e.kind.as_str());
+    let open = matches!(e.kind.as_str(), "spawn" | "reopened");
+    if e.is_passive() || s.state == "merged" && !back || s.state == "closed" && !open {
+        return;
+    }
+    if design(e) {
+        if let (Some(r), Some(a)) = (e.str("role"), e.str("agent")) {
+            s.lanes.insert(r.into(), a.into());
+        }
+        if !(DESIGN.contains(&s.state.as_str()) || s.state == "needs-human")
+            || e.str("branch")
+                .is_none_or(|b| b.starts_with(&format!("{}-", e.str("role").unwrap_or_default())))
+        {
+            return;
+        }
+        (s.state, s.lane) = ("design".into(), e.str("agent").map(String::from));
+    }
+    s.last_ts = e.ts;
+    s.last_event.clone_from(&e.kind);
+    match e.kind.as_str() {
+        "spawn" if design(e) => {}
+        "spawn" => {
+            s.lane = e.str("agent").map(String::from);
+            s.effort = e.str("effort").map(String::from);
+            if let (Some(r), Some(a)) = (e.str("role"), e.str("agent")) {
+                s.lanes.insert(r.into(), a.into());
+            }
+            let role = e.str("role").unwrap_or_default();
+            let rev = checks(e);
+            s.stage = e.str("stage").unwrap_or(role).into();
+            *if rev { &mut s.check } else { &mut s.build } = Some(role.into());
+            if !rev {
+                s.branch = e.str("branch").map(String::from).or(s.branch.take());
+                s.updating = e.data.get("update") == Some(&Value::Bool(true));
+            }
+            let u = if s.updating {
+                format!("+u{}", s.updates + 1)
+            } else {
+                String::new()
+            };
+            let n = s.stage_rounds.get(&s.stage).copied().unwrap_or_default();
+            s.state = match (rev, s.rounds) {
+                (true, _) => format!("review({}){u}", n + u32::from(!s.updating)),
+                (false, 0) => "impl".into(),
+                (false, n) => format!("fix({n}{}){u}", s.form_mark()),
+            };
+        }
+        "cut-started" | "cut-resumed" => fold_cut(s, e),
+        "pr-adopted" => s.branch = e.str("branch").map(String::from),
+        "verdict" => {
+            let sha = e.str("sha").unwrap_or_default();
+            let form = e.data.get("form_only") == Some(&Value::Bool(true));
+            let v = e.str("verdict").unwrap_or_default().to_string() + if form { FORM } else { "" };
+            let new = u32::from(!s.reviewed(sha));
+            let lp = e.str("loop").or(e.str("stage")).unwrap_or("rev").to_string();
+            let mine = |x: &(String, String, String)| x.0.eq_ignore_ascii_case(sha) && x.2 == lp;
+            let new_here = u32::from(!s.verdicts.iter().any(mine));
+            if !(form || s.updating && v == "PASS") {
+                *s.stage_rounds.entry(lp.clone()).or_default() += new_here;
+            }
+            s.form += new_here * u32::from(form);
+            *if s.updating && v == "PASS" {
+                &mut s.updates
+            } else {
+                &mut s.rounds
+            } += new;
+            s.updating = false;
+            s.verdicts.push((sha.into(), v.clone(), lp));
+            s.state = if v == "PASS" {
+                "ready".into()
+            } else {
+                format!("fix({}{})", s.rounds, s.form_mark())
+            };
+        }
+        "verify-skipped" | "verify-no-recipe" => {
+            let (sha, stage) = (e.str("sha").unwrap_or_default(), e.str("stage").unwrap_or("verify"));
+            s.verdicts.push((sha.into(), "PASS".into(), stage.into()));
+        }
+        "merged" | "epic-landed" => {
+            s.state = "merged".into();
+            s.pr = e.val("pr").as_u64().or_else(|| e.str("pr")?.parse().ok());
+        }
+        "closed" | "blocked" | "needs-human" | "parked" => s.state.clone_from(&e.kind),
+        "closed-other" | "closed-dup" => s.state = "closed".into(),
+        "design-review" => s.state = "design-review".into(),
+        "design-approved" | "design-revise" | "reopened" | "fast-reverted" => {
+            (s.state, s.lane) = ("queued".into(), None);
+        }
+        "design-rejected" => (s.state, s.lane) = ("needs-human".into(), None),
+        "repaired" | "unparked" => {
+            s.state = e.str("state").map_or(s.state.clone(), String::from);
+            if let Some(b) = s.build.take_if(|_| s.state == "queued") {
+                s.lanes.remove(&b);
+            }
+        }
+        "reverted" | "land-fix" | "watch-refix" => s.state = format!("fix({})", s.rounds),
+        "base-red-cleared" if s.state == "needs-human" => s.state = format!("fix({})", s.rounds),
+        "round-extended" if s.state == "needs-human" && s.card() == "start lane" => s.state = "queued".into(),
+        "round-extended" => {
+            let on = |k: &str| e.data.get(k) == Some(&Value::Bool(true));
+            if s.state == "needs-human" && on("update") && on("spawn") {
+                s.state = "ready".into();
+            } else if s.state == "needs-human" && on("queued") {
+                s.state = "queued".into();
+            } else if s.state == "needs-human" {
+                s.state = if s.verdicts.is_empty() {
+                    "impl".into()
+                } else {
+                    format!("fix({})", s.rounds)
+                };
+            }
+        }
+        crate::pending::REQUEUED if s.state != "parked" => s.state = "queued".into(),
+        "clean" if e.str("why") != Some("merged") => s.state = "closed".into(),
+        "lane-killed" if e.str("role").and_then(|r| s.lanes.get(r)).map(String::as_str) == e.str("agent") => {
+            let role = e.str("role").unwrap_or_default();
+            let chk = s.check.as_deref() == Some(role);
+            s.lanes.remove(role);
+            s.lane = None;
+            if s.build.as_deref() == Some(role) && s.state == "impl" || chk && s.state.starts_with("review") {
+                s.state = if s.rounds > 0 {
+                    format!("fix({})", s.rounds)
+                } else if chk {
+                    "impl".into()
+                } else {
+                    "queued".into()
+                };
+            }
+        }
+        _ => {}
+    }
 }
 
 fn fold_cut(s: &mut IssueState, e: &Event) {
@@ -1467,4 +1671,83 @@ pub fn status_line(s: &IssueState, events: &[Event], ctx: &crate::Ctx) -> String
         crate::epic::shown(events, s),
         ago(ctx.now, s.last_ts)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn fold_events_matches_full_fold_on_raw_and_cached_logs() {
+        let evs = vec![
+            Event::new(1, "f", None, "queue", json!({"op": "add", "issues": [1, 2]})),
+            Event::new(
+                2,
+                "f",
+                Some(1),
+                "spawn",
+                json!({"role": "impl", "agent": "f-impl-1", "worktree": "/wt/1"}),
+            ),
+            Event::new(3, "f", Some(1), "spawn-started", json!({"worktree": "/wt/1b"})),
+            Event::new(4, "f", Some(1), "driven", json!({"step": "review"})),
+            Event::new(5, "f", Some(1), "custom-passive", json!({})).passive(),
+            Event::new(6, "f", Some(1), "future-non-passive", json!({})),
+            Event::new(7, "f", Some(1), "merged", json!({"pr": 10})),
+            Event::new(8, "f", Some(1), "clean-settled", json!({"worktree": "/wt/1"})),
+            Event::new(
+                9,
+                "f",
+                Some(2),
+                "spawn",
+                json!({"role": "impl", "agent": "f-impl-2", "worktree": "/wt/2"}),
+            ),
+            Event::new(
+                10,
+                "f",
+                Some(2),
+                "lane-killed",
+                json!({"role": "impl", "agent": "f-impl-2"}),
+            ),
+            Event::new(11, "f", Some(3), "driven", json!({})),
+        ];
+        let full = fold(&evs);
+        let check = |got: &States, label: &str| {
+            for id in [1u64, 2] {
+                let a = &full[&("f".into(), id)];
+                let b = &got[&("f".into(), id)];
+                assert_eq!(
+                    (&a.state, &a.worktrees, a.active_lane(), &a.last_event, a.last_ts),
+                    (&b.state, &b.worktrees, b.active_lane(), &b.last_event, b.last_ts),
+                    "{label} issue {id}"
+                );
+            }
+            assert_eq!(
+                full.values().filter(|i| !i.done() && i.active_lane().is_some()).count(),
+                got.values().filter(|i| !i.done() && i.active_lane().is_some()).count(),
+                "{label} active lane count"
+            );
+        };
+
+        let mut from_raw = States::new();
+        for e in fold_events(&evs) {
+            fold_step(&mut from_raw, e);
+        }
+        check(&from_raw, "raw");
+
+        let dir = std::env::temp_dir().join(format!("drover-fold-events-{}", crate::runner::pid()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("events.jsonl");
+        for e in &evs {
+            append(&path, e).unwrap();
+        }
+        let log = shared(&path).unwrap();
+        let mut from_cached = States::new();
+        for e in fold_events(&log) {
+            fold_step(&mut from_cached, e);
+        }
+        std::fs::remove_dir_all(&dir).ok();
+        check(&from_cached, "cached");
+    }
 }

@@ -19,7 +19,9 @@ const JOB: &str = "cleanup";
 const TAIL: usize = 20;
 
 fn checks<'a>(events: &'a [Event], fleet: &'a str) -> impl DoubleEndedIterator<Item = &'a Event> {
-    events.iter().filter(move |e| e.kind == KIND && e.fleet == fleet)
+    crate::events::of_kind(events, &[KIND])
+        .into_iter()
+        .filter(move |e| e.fleet == fleet)
 }
 
 fn dispatches<'a>(events: &'a [Event], fleet: &'a str, mirror: &'a str) -> impl DoubleEndedIterator<Item = &'a Event> {
@@ -334,9 +336,12 @@ pub fn line(now: u64, events: &[Event], st: &States, fleet: &str) -> Option<Stri
         let names: Vec<&str> = gates.filter_map(|g| g.get("gate")?.as_str()).collect();
         format!("red: {}", names.join(", "))
     };
-    let filed = |x: &&Event| x.kind == "job-filed" && x.fleet == fleet && x.str("job") == Some(JOB);
-    let open = (events.iter().filter(filed).filter_map(|x| x.issue))
-        .rfind(|n| st.get(&(fleet.to_string(), *n)).is_none_or(|s| !s.done()));
+    let filed = |x: &&Event| x.fleet == fleet && x.str("job") == Some(JOB);
+    let open = (crate::events::of_kind(events, &["job-filed"])
+        .into_iter()
+        .filter(filed)
+        .filter_map(|x| x.issue))
+    .rfind(|n| st.get(&(fleet.to_string(), *n)).is_none_or(|s| !s.done()));
     let issue = open.map_or_else(String::new, |n| format!(" · cleanup #{n}"));
     Some(format!("sweep {:.7} {result} {age} ago{issue}", e.str("sha")?))
 }
@@ -367,15 +372,18 @@ pub fn standing(events: &[Event], fleet: &str) -> std::result::Result<(), String
 
 /// Fleet `fleet`'s standing `SWEEP_RED` hold: its last `sweep-red`, while the cleanup issue it names is open.
 pub fn held<'a>(events: &'a [Event], st: &States, fleet: &str) -> Option<&'a Event> {
-    let e = events.iter().rfind(|e| e.kind == RED && e.fleet == fleet)?;
+    let e = crate::events::of_kind(events, &[RED])
+        .into_iter()
+        .rfind(|e| e.fleet == fleet)?;
     let n = e.issue?;
     st.get(&(fleet.to_string(), n)).is_none_or(|s| !s.done()).then_some(e)
 }
 
 /// The hold over `fleet` #`n`'s first impl start: none for the cleanup issue itself or an issue an impl lane started before.
 pub fn holds<'a>(events: &'a [Event], st: &States, fleet: &str, n: u64) -> Option<&'a Event> {
-    let started = |e: &Event| e.is("spawn", fleet, n) && e.str("role") == Some("impl");
-    held(events, st, fleet).filter(|h| h.issue != Some(n) && !events.iter().any(started))
+    let started = |e: &Event| e.kind == "spawn" && e.str("role") == Some("impl");
+    held(events, st, fleet)
+        .filter(|h| h.issue != Some(n) && !crate::events::issue_events(events, fleet, n).into_iter().any(started))
 }
 
 pub(crate) fn hold_line(h: &Event) -> String {

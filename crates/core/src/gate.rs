@@ -808,8 +808,10 @@ pub(crate) fn ci_only(f: &Fleet, v: &Event) -> bool {
 }
 
 pub(crate) fn full_ci_first(f: &Fleet, events: &[Event], s: &IssueState) -> bool {
-    let fail = |e: &&Event| e.is("verdict", &s.fleet, s.issue) && e.str("verdict") == Some("FAIL");
-    events.iter().rfind(fail).is_some_and(|v| ci_only(f, v))
+    crate::events::rfind_issue_kind(events, "verdict", (&s.fleet, s.issue), |e| {
+        e.str("verdict") == Some("FAIL")
+    })
+    .is_some_and(|v| ci_only(f, v))
 }
 
 pub(crate) fn starts_review(f: &Fleet, events: &[Event], s: &IssueState, ci: &str, pr: &Value) -> bool {

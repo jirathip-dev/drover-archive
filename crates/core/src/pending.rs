@@ -56,7 +56,7 @@ impl Pending {
 
 /// `fleet` #`n`'s pending action, if any: no spawn of the issue after it, nor after its tap's `after` seq (the kick a decision fires may spawn before the record is logged).
 pub fn of(events: &[Event], fleet: &str, n: u64) -> Option<Pending> {
-    let all = crate::events::of_issue(events, fleet, n);
+    let all = crate::events::of_issue_if(events, &["pending-action"], fleet, n);
     let mine = || all.iter().copied().enumerate();
     let (i, e) = mine().rfind(|(_, e)| e.kind == "pending-action")?;
     let num = |k| e.data.get(k).and_then(serde_json::Value::as_u64);
@@ -73,7 +73,7 @@ pub fn of(events: &[Event], fleet: &str, n: u64) -> Option<Pending> {
 }
 
 fn since<'a>(events: &'a [Event], fleet: &str, n: u64) -> Option<Vec<&'a Event>> {
-    let mut all = crate::events::of_issue(events, fleet, n);
+    let mut all = crate::events::of_issue_if(events, &[REQUEUED, "round-extended"], fleet, n);
     let queued =
         |e: &&Event| e.kind == REQUEUED || e.kind == "round-extended" && e.data.get("queued") == Some(&json!(true));
     let at = all.iter().rposition(queued)?;
@@ -88,9 +88,7 @@ pub fn requeued(events: &[Event], fleet: &str, n: u64) -> bool {
 }
 
 pub(crate) fn unreviewed(events: &[Event], fleet: &str, n: u64) -> bool {
-    let all = crate::events::of_issue(events, fleet, n);
-    let head = all.iter().rfind(|e| e.kind == "pushed").and_then(|e| e.str("sha"));
-    head.is_some_and(|h| !all.iter().any(|e| e.kind == "verdict" && e.str("sha") == Some(h)))
+    crate::events::unreviewed(events, fleet, n)
 }
 
 /// Its Queue row: `extended · waiting: <gate>`, the fleet's pause or drive's last refused start; `extended · starting` before any.

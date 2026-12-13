@@ -13,8 +13,11 @@ const LONG: &str = "base-red-long";
 const OVER: &str = "base-red-recovered";
 
 fn episode<'a>(events: &'a [Event], fleet: &str) -> Option<&'a Event> {
-    let mark = |e: &&Event| e.fleet == fleet && e.issue.is_none() && (e.kind == START || e.kind == OVER);
-    events.iter().rfind(mark).filter(|e| e.kind == START)
+    let mark = |e: &&Event| e.fleet == fleet && e.issue.is_none();
+    crate::events::of_kind(events, &[START, OVER])
+        .into_iter()
+        .rfind(mark)
+        .filter(|e| e.kind == START)
 }
 
 pub(crate) fn note(now: u64, events: &[Event], w: &Waiting) -> String {
@@ -122,20 +125,23 @@ fn long(
     parts: &[String],
 ) -> Result<()> {
     let secs = ctx.now.saturating_sub(start.ts);
-    let told = |e: &Event| e.kind == LONG && e.fleet == fleet && e.ts >= start.ts;
-    if secs < cfg.limits.base_red_hours.saturating_mul(3600) || events.iter().any(told) {
+    let told = |e: &&Event| e.fleet == fleet && e.ts >= start.ts;
+    if secs < cfg.limits.base_red_hours.saturating_mul(3600) || crate::events::of_kind(events, &[LONG]).iter().any(told)
+    {
         return Ok(());
     }
-    let st = crate::events::fold(events);
-    let q = crate::queue::view(events, &st, fleet);
-    let mut open: BTreeSet<u64> = (st.values())
-        .filter(|s| s.fleet == fleet && !s.done())
-        .map(|s| s.issue)
-        .collect();
-    open.extend(q.iter().map(|i| i.issue));
+    let (q, open) = crate::events::with_states(events, |st| {
+        let q = crate::queue::view(events, st, fleet);
+        let mut open: BTreeSet<u64> = (st.values())
+            .filter(|s| s.fleet == fleet && !s.done())
+            .map(|s| s.issue)
+            .collect();
+        open.extend(q.iter().map(|i| i.issue));
+        (q, open)
+    });
     let waits: BTreeMap<u64, Vec<String>> = (open.iter())
         .filter_map(|&n| {
-            let e = events.iter().rfind(|e| e.is("base-red", fleet, n))?;
+            let e = crate::events::last_of(events, "base-red", (fleet, n))?;
             (e.val("red") == &json!(true)).then(|| (n, strs(e.val("parts"))))
         })
         .collect();

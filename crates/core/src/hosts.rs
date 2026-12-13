@@ -868,23 +868,20 @@ fn read_file(ctx: &Ctx) -> PathBuf {
 }
 
 fn rows(host: &str, history: &[crate::shed::proto::Sample], events: &[Event]) -> Vec<Row> {
+    if history.is_empty() {
+        return vec![];
+    }
+    let relevant = crate::events::fold_events(events);
     let (mut st, mut from, mut swap) = (crate::events::States::new(), 0, None::<(u64, u64)>);
     let num = |n: u64| f64::from(u32::try_from(n).unwrap_or(u32::MAX));
     let tenth = |mb: u64| Some((num(mb) / 102.4).round() / 10.0);
     history
         .iter()
         .map(|s| {
-            let upto = events
-                .get(from..)
-                .unwrap_or_default()
-                .iter()
-                .take_while(|e| e.ts <= s.at)
-                .count();
-            st = crate::events::fold_into(
-                std::mem::take(&mut st),
-                events.get(from..from + upto).unwrap_or_default(),
-            );
-            from += upto;
+            while let Some(e) = relevant.get(from).filter(|e| e.ts <= s.at) {
+                crate::events::fold_step(&mut st, e);
+                from += 1;
+            }
             let pages =
                 |(t, n): (u64, u64)| num(s.swap_out_pages.saturating_sub(n)) * 2.0 / num(s.at.saturating_sub(t).max(1));
             let row = Row {

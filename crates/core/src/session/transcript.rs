@@ -1,5 +1,5 @@
 use crate::runner::Runner;
-use crate::shed::proto::{EventKind, Logged, Method, ReadParams, ReadResult};
+use crate::shed::proto::{Cursor, EventKind, Logged, Method, ReadParams, ReadResult};
 use crate::Ctx;
 use anyhow::{Context, Result};
 use serde_json::json;
@@ -31,6 +31,35 @@ pub fn of(r: &dyn Runner, s: &super::Session, before: Option<u64>, n: Option<usi
         json!(events(&s.name, before, n)),
     )?)?;
     Ok(got.events)
+}
+
+/// Read ACP events and cursors for `reqs` (`(name, since, n)`) on one shed connection.
+pub fn read_many(r: &dyn Runner, reqs: &[(&str, Option<Cursor>, Option<usize>)]) -> Vec<Option<(Transcript, Cursor)>> {
+    let Some(w) = r.shed().map(|s| s.wire).filter(|_| !reqs.is_empty()) else {
+        return vec![None; reqs.len()];
+    };
+    let qs: Vec<_> = reqs
+        .iter()
+        .map(|(name, since, n)| {
+            let p = ReadParams {
+                since: *since,
+                ..events(name, None, *n)
+            };
+            (Method::Read, json!(p))
+        })
+        .collect();
+    let Ok(got) = crate::shed::calls(r, &w, &qs) else {
+        return vec![None; reqs.len()];
+    };
+    let mut out: Vec<Option<(Transcript, Cursor)>> = got
+        .into_iter()
+        .map(|g| {
+            let r: ReadResult = serde_json::from_value(g.ok()?).ok()?;
+            Some((r.events, r.cursor))
+        })
+        .collect();
+    out.resize(reqs.len(), None);
+    out
 }
 
 fn events(name: &str, before: Option<u64>, n: Option<usize>) -> ReadParams {

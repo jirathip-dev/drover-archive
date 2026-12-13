@@ -134,45 +134,49 @@ pub fn room(code: &str) -> bool {
     crate::flow::table::listed("room", code)
 }
 
-fn entered(ev: &[Event], fleet: &str, n: u64) -> u64 {
-    let add = |e: &&Event| {
-        e.kind == "queue"
-            && e.fleet == fleet
-            && e.str("op") == Some("add")
-            && e.data.get("issues").is_some_and(|v| queue::nums(v).contains(&n))
-    };
-    let ts = crate::events::of_kind(ev, &["queue"])
-        .into_iter()
-        .rfind(add)
-        .map(|e| e.ts);
-    ts.filter(|&t| t > 0).unwrap_or(u64::MAX)
+fn entered_all(ev: &[Event]) -> std::collections::HashMap<&str, std::collections::HashMap<u64, u64>> {
+    let mut by: std::collections::HashMap<&str, std::collections::HashMap<u64, u64>> = std::collections::HashMap::new();
+    for e in crate::events::of_kind(ev, &["queue"]) {
+        if e.ts > 0 && e.str("op") == Some("add") {
+            if let Some(v) = e.data.get("issues") {
+                let m = by.entry(e.fleet.as_str()).or_default();
+                for n in queue::nums(v) {
+                    m.insert(n, e.ts);
+                }
+            }
+        }
+    }
+    by
 }
 
-fn tried<'a>(ev: &'a [Event], st: &States, (fleet, n): (&str, u64), start: bool) -> Option<&'a Event> {
-    let since = st.get(&(fleet.to_string(), n)).map_or(0, |s| s.last_ts);
-    let mine = crate::events::of_issue(ev, fleet, n);
-    let from = mine.iter().rposition(|e| e.kind == "spawn").map_or(0, |i| i + 1);
-    let step = |e: &&&Event| e.kind == "driven" && (e.str("step") == Some("start")) == start;
-    let last = mine.get(from..).unwrap_or_default().iter().rfind(step).copied();
-    last.filter(|e| e.ts >= since)
+fn tried<'a>(ev: &'a [Event], since: u64, (fleet, n): (&str, u64), start: bool) -> Option<&'a Event> {
+    let last = crate::events::rfind_issue(ev, (fleet, n), |e| {
+        e.kind == "spawn" || (e.kind == "driven" && (e.str("step") == Some("start")) == start)
+    });
+    last.filter(|e| e.kind == "driven" && e.ts >= since)
 }
 
-fn held(ctx: &Ctx, ev: &[Event], st: &States, (fleet, f): (&str, &crate::config::Fleet), n: u64) -> Option<Refusal> {
+fn held(
+    ctx: &Ctx,
+    ev: &[Event],
+    st: &States,
+    (fleet, f, lanes): (&str, &crate::config::Fleet, usize),
+    n: u64,
+) -> Option<Refusal> {
     if let Some((_, _, why)) = crate::drive::backoff(ctx, ev, fleet, n) {
         return Some(Refusal::new("SPAWN_BACKOFF", why));
     }
     if let Some((g, h)) = queue::serial_full(ev, st, f, (fleet, n)) {
         return Some(Refusal::new("SERIAL_BUSY", queue::holds(&g, &h)));
     }
-    let building = |s: &&IssueState| s.fleet == fleet && (s.state == "impl" || s.state.starts_with("fix"));
-    let lanes = st.values().filter(building).count();
     if let Some(cap) = f.max_impl.filter(|&c| lanes >= c) {
         return Some(Refusal::new(
             "CAP",
             format!("{lanes} impl lane(s) open in {fleet}, max_impl = {cap}"),
         ));
     }
-    let last = tried(ev, st, (fleet, n), true).filter(|e| ctx.now < e.ts + 3600);
+    let since = st.get(&(fleet.to_string(), n)).map_or(0, |s| s.last_ts);
+    let last = tried(ev, since, (fleet, n), true).filter(|e| ctx.now < e.ts + 3600);
     let code = last
         .and_then(|e| e.str("code"))
         .filter(|c| *c != "IN_FLIGHT_CAP" && !room(c))?;
@@ -183,14 +187,15 @@ fn held(ctx: &Ctx, ev: &[Event], st: &States, (fleet, f): (&str, &crate::config:
 }
 
 fn rounds(ctx: &Ctx, cfg: &Config, ev: &[Event], st: &States, (fleet, weight): (&str, usize)) -> Vec<Candidate> {
-    let wants = |s: &&IssueState| {
-        s.fleet == fleet && (s.state == "impl" || ["fix", "review", "verify"].iter().any(|p| s.state.starts_with(p)))
-    };
+    let wants =
+        |s: &&IssueState| s.state == "impl" || ["fix", "review", "verify"].iter().any(|p| s.state.starts_with(p));
     let window = 3600 + cfg.limits.stall_minutes * 60;
     let room = |e: &Event| e.str("code").is_some_and(room) && ctx.now < e.ts + window;
-    let waiting = |s: &IssueState| tried(ev, st, (fleet, s.issue), false).filter(|e| room(e));
+    let waiting = |s: &IssueState| tried(ev, s.last_ts, (fleet, s.issue), false).filter(|e| room(e));
     let backoff = |n: u64| crate::drive::backoff(ctx, ev, fleet, n).map(|b| Refusal::new("SPAWN_BACKOFF", b.2));
-    (st.values().filter(wants))
+    st.range((fleet.to_string(), 0)..=(fleet.to_string(), u64::MAX))
+        .map(|(_, s)| s)
+        .filter(wants)
         .filter_map(|s| {
             Some(Candidate {
                 fleet: fleet.into(),
@@ -241,57 +246,68 @@ fn slots(cfg: &Config, live: &[Event]) -> Vec<Host> {
 
 /// The scheduler's view now: every unpaused fleet's first starts and rounds waiting for room, the in-flight caps and each host's start slots, from the folded log, the queue and the `live` start leases; `me` (fleet, issue, first start), when named, is in it.
 pub fn snapshot(ctx: &Ctx, cfg: &Config, ev: &[Event], live: &[Event], me: Option<(&str, u64, bool)>) -> Snapshot {
-    let st = crate::events::fold(ev);
-    let is_me = |f: &str, n: u64| me.is_some_and(|m| f == m.0 && n == m.1);
-    let leased = |f: &str, n: u64| live.iter().any(|p| p.fleet == f && p.issue == Some(n));
-    let mut s = Snapshot {
-        priority: cfg.limits.fleet_priority.clone(),
-        fleet_start_max: if cfg.limits.max_parallel_spawns == 0 {
-            usize::MAX
-        } else {
-            cfg.limits.fleet_start_max
-        },
-        hosts: slots(cfg, live),
-        starting: (live.iter())
-            .filter(|p| p.data.get("started") != Some(&json!(true)))
-            .map(|p| p.fleet.clone())
-            .collect(),
-        ..Snapshot::default()
-    };
-    let mut used = 0;
-    for (g, f) in cfg.fleet.iter().filter(|f| !f.1.paused) {
-        let flying = queue::flying(ctx, ev, &st, g);
-        let starts = (live.iter().filter_map(|p| p.issue.filter(|_| p.fleet == *g)))
-            .filter(|n| !flying.contains(n) && !is_me(g, *n));
-        let busy = flying.iter().filter(|n| !is_me(g, **n)).count() + starts.count();
-        used += busy;
-        if let Some(cap) = f.in_flight_cap() {
-            s.flight_free.insert(g.clone(), cap.saturating_sub(busy));
-        }
-        let weight = f.weight.unwrap_or(1).max(1);
-        s.candidates.extend(firsts(ctx, (ev, &st, live), (g, f)));
-        let rounds = rounds(ctx, cfg, ev, &st, (g, weight)).into_iter();
-        s.candidates.extend(rounds.filter(|c| !leased(g, c.n)));
-    }
-    s.total_free = Some(cfg.limits.max_in_flight_total)
-        .filter(|&n| n > 0)
-        .map(|cap| cap.saturating_sub(used));
-    if let Some(me) = me {
-        place_me(ctx, cfg, &mut s, me);
-    }
-    s
+    crate::gh::memo(|| {
+        crate::events::with_states(ev, |st| {
+            let is_me = |f: &str, n: u64| me.is_some_and(|m| f == m.0 && n == m.1);
+            let leased = |f: &str, n: u64| live.iter().any(|p| p.fleet == f && p.issue == Some(n));
+            let entered = entered_all(ev);
+            let mut s = Snapshot {
+                priority: cfg.limits.fleet_priority.clone(),
+                fleet_start_max: if cfg.limits.max_parallel_spawns == 0 {
+                    usize::MAX
+                } else {
+                    cfg.limits.fleet_start_max
+                },
+                hosts: slots(cfg, live),
+                starting: (live.iter())
+                    .filter(|p| p.data.get("started") != Some(&json!(true)))
+                    .map(|p| p.fleet.clone())
+                    .collect(),
+                ..Snapshot::default()
+            };
+            let mut used = 0;
+            for (g, f) in cfg.fleet.iter().filter(|f| !f.1.paused) {
+                let flying = queue::flying(ctx, ev, st, g);
+                let starts = (live.iter().filter_map(|p| p.issue.filter(|_| p.fleet == *g)))
+                    .filter(|n| !flying.contains(n) && !is_me(g, *n));
+                let busy = flying.iter().filter(|n| !is_me(g, **n)).count() + starts.count();
+                used += busy;
+                if let Some(cap) = f.in_flight_cap() {
+                    s.flight_free.insert(g.clone(), cap.saturating_sub(busy));
+                }
+                let weight = f.weight.unwrap_or(1).max(1);
+                s.candidates
+                    .extend(firsts(ctx, (ev, st, live), (g, f), entered.get(g.as_str())));
+                let rounds = rounds(ctx, cfg, ev, st, (g, weight)).into_iter();
+                s.candidates.extend(rounds.filter(|c| !leased(g, c.n)));
+            }
+            s.total_free = Some(cfg.limits.max_in_flight_total)
+                .filter(|&n| n > 0)
+                .map(|cap| cap.saturating_sub(used));
+            if let Some(me) = me {
+                place_me(ctx, cfg, &mut s, me);
+            }
+            s
+        })
+    })
 }
 
 fn firsts(
     ctx: &Ctx,
     (ev, st, live): (&[Event], &States, &[Event]),
     (g, f): (&str, &crate::config::Fleet),
+    entered: Option<&std::collections::HashMap<u64, u64>>,
 ) -> Vec<Candidate> {
     let weight = f.weight.unwrap_or(1).max(1);
     let going = (live.iter())
         .filter(|p| p.fleet == g && p.data.get("first") == Some(&json!(true)))
         .count();
     let leased = |m: u64| live.iter().any(|p| p.fleet == g && p.issue == Some(m));
+    let lanes = st
+        .range((g.to_string(), 0)..=(g.to_string(), u64::MAX))
+        .map(|(_, s)| s)
+        .filter(|s| s.state == "impl" || s.state.starts_with("fix"))
+        .count();
     let queued = queue::startable(ev, g)
         .into_iter()
         .filter_map(|m| m.parse::<u64>().ok())
@@ -303,8 +319,8 @@ fn firsts(
             first: true,
             turn: going + i,
             weight,
-            since: entered(ev, g, m),
-            held: held(ctx, ev, st, (g, f), m),
+            since: entered.and_then(|e| e.get(&m)).copied().unwrap_or(u64::MAX),
+            held: held(ctx, ev, st, (g, f, lanes), m),
         })
         .collect()
 }

@@ -91,25 +91,21 @@ impl Waiting {
 
 /// An extra round is recorded for a lane that has not started yet (`extend --no-spawn` asks for none), older logs: the round's own event, last; requeued round waits in the queue instead.
 pub fn unspawned(events: &[Event], s: &IssueState) -> bool {
-    let last = events
-        .iter()
-        .rev()
-        .find(|e| e.fleet == s.fleet && e.issue == Some(s.issue));
+    let mine = crate::events::issue_events(events, &s.fleet, s.issue);
     let old = |e: &Event| e.data.get("spawn") == Some(&Value::Bool(true)) && e.data.get("queued").is_none();
-    last.is_some_and(|e| e.kind == "round-extended" && old(e))
+    mine.last().is_some_and(|e| e.kind == "round-extended" && old(e))
 }
 
 fn lost(events: &[Event], s: &IssueState, pushed: &str) -> bool {
-    let build = |e: &&Event| e.is("spawn", &s.fleet, s.issue) && !crate::events::design(e);
-    let mut since = events.iter().rev().take_while(|e| !build(e));
-    let dead = |e: &Event| e.is("lane-dead", &s.fleet, s.issue) || e.is("supersede", &s.fleet, s.issue);
-    (pushed.is_empty() || s.reviewed(pushed)) && since.any(dead)
+    let e = crate::events::rfind_issue(events, (&s.fleet, s.issue), |e| {
+        matches!(e.kind.as_str(), "lane-dead" | "supersede") || e.kind == "spawn" && !crate::events::design(e)
+    });
+    (pushed.is_empty() || s.reviewed(pushed)) && e.is_some_and(|e| e.kind != "spawn")
 }
 
 /// The `fix-done` (`done --no-change`) logged since the issue's last verdict: its head is reviewed again.
 pub fn fix_done<'a>(events: &'a [Event], f: &str, n: u64) -> Option<&'a Event> {
-    let mut since = events.iter().rev().take_while(|e| !e.is("verdict", f, n));
-    since.find(|e| e.is("fix-done", f, n))
+    crate::events::rfind_before(events, (f, n), "fix-done", "verdict")
 }
 
 /// A gone impl/fix lane's wait (`lane gone, no push: respawning impl`); drive respawns no more often than this.
@@ -159,8 +155,7 @@ pub const NO_VERDICT_AGAIN: &str = "reviewer ended without a verdict again: ";
 const PICKUP_TRIES: usize = 3;
 
 fn this_review<'a>(events: &'a [Event], (f, n): (&'a str, u64)) -> impl Iterator<Item = &'a Event> {
-    (events.iter().rev())
-        .filter(move |e| e.fleet == f && e.issue == Some(n))
+    (crate::events::issue_events(events, f, n).into_iter().rev())
         .take_while(|e| !(e.kind == "spawn" && crate::events::checks(e)))
 }
 
@@ -229,8 +224,7 @@ fn failed_start(events: &[Event], s: &IssueState) -> bool {
 }
 
 pub(crate) fn wait_cleared<'a>(events: &'a [Event], t: &Event) -> Option<&'a Event> {
-    let mine = |e: &&Event| e.kind == "wait-cleared" && e.fleet == t.fleet && e.issue == t.issue && e.seq > t.seq;
-    events.iter().rfind(mine)
+    crate::events::wait_cleared(events, t)
 }
 
 pub(crate) fn open_wait<'a>(events: &'a [Event], s: &IssueState) -> Option<&'a Event> {
@@ -241,11 +235,7 @@ pub(crate) fn open_wait<'a>(events: &'a [Event], s: &IssueState) -> Option<&'a E
 /// The build lane's latest `drover turn` since its spawn and any extra round the owner gave.
 pub fn turn<'a>(events: &'a [Event], s: &IssueState) -> Option<&'a Event> {
     let sp = last_spawn(events, s.build.as_ref().and_then(|b| s.lanes.get(b))?)?;
-    let mine = crate::events::issue_events(events, &s.fleet, s.issue);
-    let extended = mine.iter().rfind(|e| e.kind == "round-extended");
-    let at = extended.map_or(sp.ts, |e| e.ts.max(sp.ts));
-    let role = |e: &&Event| e.kind == "turn-end" && e.str("role") == s.build.as_deref() && e.ts >= at;
-    crate::flow::facts::unanswered(&mine, mine.iter().copied().rfind(role)?)
+    crate::flow::facts::turn_of(events, s, sp.ts)
 }
 
 fn pr_of(ctx: &Ctx, r: &dyn Runner, f: &Fleet, s: &IssueState, branch: &str, live: bool) -> Value {
@@ -370,7 +360,7 @@ pub(crate) fn respawns(events: &[Event], fleet: &str, n: u64) -> (usize, u64) {
         "repaired",
         "runtime-cleared",
     ];
-    let mine = events.iter().rev().filter(|e| e.fleet == fleet && e.issue == Some(n));
+    let mine = crate::events::issue_events(events, fleet, n).into_iter().rev();
     let at: Vec<&Event> = mine
         .take_while(|e| !reset.contains(&e.kind.as_str()))
         .filter(|e| e.kind == "respawn")
@@ -449,8 +439,7 @@ pub fn waiting_on(
     rev: Option<(&str, &str)>,
 ) -> Waiting {
     let mut w = ci_hold(events, s, pr, fc, waits(log, events, s, head, pr, fc, rev));
-    let mut since = events.iter().rev().take_while(|e| !e.is("pushed", &s.fleet, s.issue));
-    let moved = since.find(|e| e.is("root-moved", &s.fleet, s.issue));
+    let moved = crate::events::rfind_before(events, (&s.fleet, s.issue), "root-moved", "pushed");
     if let Some(l) = moved.and_then(|e| e.str("lost")).filter(|l| !l.is_empty()) {
         w.what += &format!(" · moved off a pulled root, lost {l}");
     }
@@ -458,7 +447,7 @@ pub fn waiting_on(
 }
 
 pub(crate) fn base_red<'a>(events: &'a [Event], s: &IssueState, pushed: &str) -> Option<&'a Event> {
-    let e = events.iter().rfind(|e| e.is("base-red", &s.fleet, s.issue))?;
+    let e = crate::events::last_of(events, "base-red", (&s.fleet, s.issue))?;
     (e.str("sha") == Some(pushed) && e.data.get("red") != Some(&Value::Bool(false))).then_some(e)
 }
 
@@ -755,7 +744,7 @@ fn waits(
                     || unspawned(events, s)
                     || lost(events, s, pushed)) =>
         {
-            let v = events.iter().rev().find(|e| e.is("verdict", f, n));
+            let v = crate::events::last_of(events, "verdict", (f, n));
             let by = v.and_then(|e| e.str("stage")).unwrap_or("rev");
             let o = if p.get(by).is_some_and(|g| g.kind == "gate") {
                 "ci_red"
@@ -776,7 +765,7 @@ fn waits(
                 _ => "pushed fix ",
             };
             let mut what = drive(&format!("{how}{}", &pushed[..7.min(pushed.len())]), "spawn review");
-            let tried = events.iter().rfind(|e| e.is("driven", f, n));
+            let tried = crate::events::last_of(events, "driven", (f, n));
             let refused =
                 |e: &&Event| e.str("step") == Some("review") && !matches!(e.str("code"), None | Some("EXIT" | "ERROR"));
             if let Some(e) = tried.filter(refused) {
@@ -884,8 +873,7 @@ pub fn scan_where(
         if live && !matches!(s.state.as_str(), "merged" | "closed") && gh::cached_pr(ctx, &s.fleet, s.issue).is_null() {
             gh::run(ctx, r, f, (&s.fleet, s.issue), &branch, ctx.now);
         }
-        let mine: &[Event] = &crate::events::issue_log(events, &s.fleet, s.issue);
-        let sp = last_spawn(mine, &lane);
+        let sp = last_spawn(events, &lane);
         if let Some(root) = crate::roots::hung_under(&hung, sp).filter(|_| !s.done()) {
             let w = Waiting {
                 fleet: s.fleet.clone(),
@@ -901,8 +889,8 @@ pub fn scan_where(
             continue;
         }
         if busy(&lane)
-            && !sp.is_some_and(|sp| crate::lanes::closed(mine, sp))
-            && !said_done(view.as_ref(), &s, (mine, agents), || {
+            && !sp.is_some_and(|sp| crate::lanes::closed(events, sp))
+            && !said_done(view.as_ref(), &s, (events, agents), || {
                 pr_of(ctx, r, f, &s, &branch, live)
             })
         {
@@ -924,9 +912,9 @@ pub fn scan_where(
             out.extend(s.lanes.values().filter(|l| !busy(l)).map(|l| (s.clone(), w.on(l))));
             continue;
         }
-        let mut pr = pr_of(ctx, r, f, &s, &branch, live);
+        let (mut pr, sp) = (pr_of(ctx, r, f, &s, &branch, live), sp.filter(|_| !s.done()));
         gh::mark_view(ctx, cfg, f, (&s.fleet, s.issue), events, &mut pr);
-        let sp = last_spawn(mine, &lane).filter(|_| !s.done());
+        let mine: &[Event] = &crate::events::issue_log(events, &s.fleet, s.issue);
         let spawn = s.check_lane().and_then(|l| last_spawn(mine, l));
         let pushed = pr.at("headRefOid").as_str().unwrap_or_default();
         let seen = (mine.iter()).any(|e| e.is("pushed", &s.fleet, s.issue) && e.str("sha") == Some(pushed));

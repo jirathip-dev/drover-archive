@@ -25,7 +25,7 @@ pub(super) fn look<'a>(
     let refresh = super::KICK.get().is_some() || asked != super::due::Run::IfDue;
     crate::link::look(ctx, cfg, r, refresh).map_or_else(|e| drop(writeln!(out, "look: {e:#}")), drop);
     super::repair(ctx, cfg, r, out, fleet).unwrap_or_else(|e| drop(writeln!(out, "repair: {e:#}")));
-    crate::snapshot::take(ctx, cfg, r)
+    crate::snapshot::collect(ctx, cfg, r)
 }
 
 pub(super) fn stash(ctx: &Ctx, cfg: &Config, fleet: &str, waits: &mut Vec<(IssueState, Waiting)>) {

@@ -117,6 +117,8 @@ pub struct Seen<'a> {
     view: View,
     events: std::sync::Arc<crate::events::Log>,
     asks: Vec<Event>,
+    undelivered: std::collections::HashMap<String, std::collections::HashMap<u64, String>>,
+    strict: std::collections::HashMap<String, bool>,
     board: std::cell::OnceCell<super::Board>,
 }
 
@@ -125,19 +127,34 @@ impl<'a> Seen<'a> {
     pub fn load(ctx: &'a Ctx, cfg: &'a Config) -> anyhow::Result<Seen<'a>> {
         let (view, events) = (View::load(ctx, cfg)?, crate::events::working(&ctx.state)?);
         let asks = crate::events::open_asks(&events).into_iter().cloned().collect();
+        let mut undelivered: std::collections::HashMap<String, std::collections::HashMap<u64, String>> =
+            std::collections::HashMap::new();
+        let mut strict = std::collections::HashMap::with_capacity(cfg.fleet.len());
+        for (name, f) in &cfg.fleet {
+            strict.insert(name.clone(), crate::gh::update_ready(ctx, None, f, name));
+            let by = undelivered.entry(name.clone()).or_default();
+            for e in crate::undelivered(&events, name) {
+                if let Some(n) = e.issue {
+                    by.entry(n).or_insert_with(|| e.str("id").unwrap_or("?").to_string());
+                }
+            }
+        }
         Ok(Seen {
             ctx,
             cfg,
             view,
             events,
             asks,
+            undelivered,
+            strict,
             board: std::cell::OnceCell::new(),
         })
     }
 
     /// Issue `s`'s episode, read from this sample's log.
     pub fn episode(&self, s: &IssueState) -> super::Episode {
-        let mut ep = super::Episode::of(&self.events, s);
+        let mine = crate::events::of_issue(&self.events, &s.fleet, s.issue);
+        let mut ep = super::Episode::of_mine(&self.events, &mine, s);
         let flow = self.cfg.fleet.get(&s.fleet).map(crate::config::Fleet::flow);
         let staged = matches!(s.state.as_str(), "queued" | "design")
             .then(|| crate::queue::wants_design(&self.events, &s.fleet, s.issue))
@@ -161,7 +178,7 @@ impl<'a> Seen<'a> {
         ep.respawns = crate::waiting::respawns(&self.events, &s.fleet, s.issue);
         ep.rechecks = rechecks(&self.events, s);
         for role in [&ep.roles.0, &ep.roles.1] {
-            let count = super::episode::Starts::of(&self.events, (&s.fleet, s.issue, role));
+            let count = super::episode::Starts::of_mine(&self.events, &mine, (&s.fleet, s.issue, role));
             ep.starts.insert(role.clone(), count);
         }
         ep
@@ -188,6 +205,18 @@ impl<'a> Seen<'a> {
         &self.events
     }
 
+    fn ask_of(&self, s: &IssueState) -> (Ask, String) {
+        let by_lane = |e: &Event| e.str("agent").is_some_and(|a| s.lanes.values().any(|l| l == a));
+        let mine = |e: &&Event| e.fleet == s.fleet && (e.issue == Some(s.issue) || by_lane(e));
+        if let Some(e) = self.asks.iter().filter(|e| crate::waiting::holds(e, s)).find(mine) {
+            return (Ask::Open, format!("ask {} open", e.str("id").unwrap_or("?")));
+        }
+        match self.undelivered.get(&s.fleet).and_then(|m| m.get(&s.issue)) {
+            Some(id) => (Ask::Answered, format!("answer {id} not delivered")),
+            None => (Ask::None, "no ask".into()),
+        }
+    }
+
     /// Issue `s`'s condition in its episode `ep`, and each value's evidence.
     pub fn cond(&self, s: &IssueState, ep: &super::Episode) -> (Cond, Vec<String>) {
         let (ev, now, sp) = (&self.events[..], self.ctx.now, ep.spawn.as_ref());
@@ -197,7 +226,7 @@ impl<'a> Seen<'a> {
             crate::fast::mark(self.ctx, None, f, (&s.fleet, s.issue), ev, &mut json);
         }
         let req = f.map_or(&[][..], |f| f.checks(&json));
-        let strict = f.is_some_and(|f| crate::gh::update_ready(self.ctx, None, f, &s.fleet));
+        let strict = self.strict.get(&s.fleet).copied().unwrap_or(false);
         let (lane, l) = lane(&self.view, sp, now);
         let (host, h) = match sp {
             Some(_) => host(self.view.at(), &self.cfg.limits, now),
@@ -213,7 +242,7 @@ impl<'a> Seen<'a> {
         if let Some(code) = refused(ev, s).filter(|_| verdict == Verdict::Pass && pr != Pr::Conflicting) {
             (verdict, v) = (Verdict::None, format!("{v}; merge refused {code}: review again"));
         }
-        let (ask, a) = ask(ev, &self.asks, s);
+        let (ask, a) = self.ask_of(s);
         let (mut turn, mut t) = turn(ev, s);
         if turn != Turn::Blocked && outran(ev, s, now, &self.cfg.limits) {
             (turn, t) = (Turn::Blocked, format!("{t}, outran its prompt"));
@@ -268,8 +297,12 @@ impl<'a> Seen<'a> {
 }
 
 fn reported(ev: &[Event], sp: &Event) -> Option<u64> {
+    let list = match sp.issue {
+        Some(n) => crate::events::of_issue(ev, &sp.fleet, n),
+        None => crate::events::of_kind(ev, &["turn-end"]),
+    };
     let mine = |e: &&Event| e.kind == "turn-end" && e.fleet == sp.fleet && e.issue == sp.issue && e.ts >= sp.ts;
-    (ev.iter().rev())
+    (list.into_iter().rev())
         .find(|e| mine(e) && e.str("role") == sp.str("role"))
         .map(|e| e.ts)
 }
@@ -372,25 +405,24 @@ pub fn as_read(events: &[Event], s: &IssueState) -> IssueState {
 
 /// The code of the merge refusal that blocked issue `s`, when a retry cannot clear it: its PASS needs a new review.
 pub fn refused<'a>(events: &'a [Event], s: &IssueState) -> Option<&'a str> {
+    if s.state != "blocked" {
+        return None;
+    }
     let retry = ["CI_NOT_GREEN", "NOT_MERGEABLE", "HOST_BUSY", "STALE_VERDICT"];
-    let blocked = crate::events::of_issue(events, &s.fleet, s.issue)
-        .into_iter()
-        .rfind(|e| e.kind == "blocked");
-    let code = blocked.filter(|_| s.state == "blocked")?.str("code")?;
+    let code = crate::events::last_of(events, "blocked", (&s.fleet, s.issue))?.str("code")?;
     (!retry.contains(&code)).then_some(code)
 }
 
 fn held(events: &[Event], s: &IssueState) -> bool {
-    let merged = |b: &u64| {
-        crate::events::of_issue(events, &s.fleet, *b)
-            .iter()
-            .any(|e| e.kind == "merged")
-    };
+    let merged = |b: &u64| crate::events::last_of(events, "merged", (&s.fleet, *b)).is_some();
     crate::events::held_on(events, s).iter().any(|b| !merged(b))
 }
 
 /// The check lanes drive replaced in this round (since the last verdict): a third try is a card, not another review.
 pub fn rechecks(events: &[Event], s: &IssueState) -> usize {
+    if !crate::events::has_any_kind(events, &["driven"]) {
+        return 0;
+    }
     let mine = crate::events::of_issue(events, &s.fleet, s.issue);
     let again = |e: &&&Event| {
         e.kind == "driven"
@@ -408,18 +440,24 @@ pub fn verdict(events: &[Event], s: &IssueState, head: Option<&str>) -> (Verdict
     let Some(head) = head else {
         return (Verdict::None, "no PR head".into());
     };
+    let short: String = head.chars().take(7).collect();
+    if !crate::events::has_any_kind(events, &["verdict", "verdict-refused", "verdict-seen"]) {
+        return (Verdict::None, format!("nothing at {short}"));
+    }
     let pinned = |e: &Event| {
         let role = e.str("lane")?.rsplit(':').next()?;
         crate::events::last_spawn(events, s.lanes.get(role)?)?.str("sha")
     };
     let mine = crate::events::of_issue(events, &s.fleet, s.issue);
     let mut heads = vec![head];
-    while let Some(from) = (mine.iter())
-        .find(|e| e.kind == "auto-updated" && e.str("to") == heads.last().copied())
-        .and_then(|e| e.str("from"))
-        .filter(|f| !heads.contains(f))
-    {
-        heads.push(from);
+    if crate::events::has_any_kind(events, &["auto-updated"]) {
+        while let Some(from) = (mine.iter())
+            .find(|e| e.kind == "auto-updated" && e.str("to") == heads.last().copied())
+            .and_then(|e| e.str("from"))
+            .filter(|f| !heads.contains(f))
+        {
+            heads.push(from);
+        }
     }
     let at = |e: &Event| {
         e.str("sha")
@@ -442,7 +480,6 @@ pub fn verdict(events: &[Event], s: &IssueState, head: Option<&str>) -> (Verdict
         .collect();
     let recorded = words.iter().find(|w| matches!(w.0, Verdict::Pass | Verdict::Fail));
     let last = recorded.or(words.first()).copied();
-    let short: String = head.chars().take(7).collect();
     last.map_or((Verdict::None, format!("nothing at {short}")), |(v, e)| {
         (
             v,
@@ -475,19 +512,25 @@ pub fn ask(events: &[Event], open: &[Event], s: &IssueState) -> (Ask, String) {
 fn staged<'a>(events: &'a [Event], s: &IssueState) -> Option<&'a Event> {
     let (role, lane) = s.lanes.iter().find(|(_, l)| Some(*l) == s.lane.as_ref())?;
     let sp = crate::events::last_spawn(events, lane)?;
-    let mine = crate::events::of_issue(events, &s.fleet, s.issue);
-    mine.into_iter()
-        .rfind(|e| e.kind == "turn-end" && e.str("role") == Some(role) && e.ts >= sp.ts)
+    crate::events::rfind_issue_kind(events, "turn-end", (&s.fleet, s.issue), |e| {
+        e.str("role") == Some(role) && e.ts >= sp.ts
+    })
 }
 
-pub(crate) fn unanswered<'a>(mine: &[&Event], t: &'a Event) -> Option<&'a Event> {
-    let answered = mine.iter().any(|e| e.kind == "decision" && e.seq > t.seq);
-    (t.str("state") != Some("need-input") || !answered).then_some(t)
+pub(crate) fn turn_of<'a>(events: &'a [Event], s: &IssueState, sp_ts: u64) -> Option<&'a Event> {
+    let extended = crate::events::last_of(events, "round-extended", (&s.fleet, s.issue));
+    let at = extended.map_or(sp_ts, |e| e.ts.max(sp_ts));
+    let t = crate::events::rfind_issue_kind(events, "turn-end", (&s.fleet, s.issue), |e| {
+        e.str("role") == s.build.as_deref() && e.ts >= at
+    })?;
+    let answered = t.str("state") == Some("need-input")
+        && crate::events::rfind_issue_kind(events, "decision", (&s.fleet, s.issue), |e| e.seq > t.seq).is_some();
+    (!answered).then_some(t)
 }
 
 /// What the build lane last said with `drover turn` since the last verdict; a later `drover done --no-change` is its turn done.
 pub fn turn(events: &[Event], s: &IssueState) -> (Turn, String) {
-    let round = (crate::events::of_issue(events, &s.fleet, s.issue).into_iter()).rfind(|e| e.kind == "verdict");
+    let round = crate::events::last_of(events, "verdict", (&s.fleet, s.issue));
     let t = if s.state == "design" {
         staged(events, s)
     } else {

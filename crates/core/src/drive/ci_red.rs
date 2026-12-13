@@ -12,7 +12,7 @@ use std::io::Write;
 
 pub(super) fn due(events: &[Event], (s, w): (&IssueState, &Waiting), cancel: bool) -> bool {
     let card = || {
-        let nh = events.iter().rfind(|e| e.is("needs-human", &s.fleet, s.issue));
+        let nh = crate::events::last_of(events, "needs-human", (&s.fleet, s.issue));
         nh.is_some_and(|e| e.str("code") == Some("STUCK") && e.str("reason").is_some_and(|r| r.contains(STUCK_CI)))
     };
     w.who == "drive" && w.next_cmd.is_none() && w.what.starts_with(waiting::CI_RED)

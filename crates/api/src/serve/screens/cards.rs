@@ -334,10 +334,10 @@ fn health_sheet(now: u64, ev: &[Event]) -> k::Block {
 }
 
 fn run_cards(now: u64, ev: &[Event]) -> Vec<k::Block> {
-    let open = ev
-        .iter()
-        .filter(|e| e.kind == "run-card" && now <= e.ts + crate::card::TTL);
-    let open = open.filter(|e| e.str("id").is_some_and(|id| crate::card::settled(ev, id).is_none()));
+    let open = crate::events::of_kind(ev, &["run-card"])
+        .into_iter()
+        .filter(|e| now <= e.ts + crate::card::TTL)
+        .filter(|e| e.str("id").is_some_and(|id| crate::card::settled(ev, id).is_none()));
     open.map(|e| {
         let s = |k: &str| e.str(k).unwrap_or_default();
         let sha = s("sha");
@@ -366,7 +366,9 @@ pub(in crate::serve) fn pending(events: &[Event], s: &crate::events::IssueState)
         "round-extended" if crate::waiting::unspawned(events, s) => Some(true),
         _ if s.last_event == "extend-failed" => Some(false),
         _ if s.state == "needs-human" => {
-            let nh = events.iter().rfind(|e| e.is("needs-human", &s.fleet, s.issue));
+            let nh = crate::events::of_issue(events, &s.fleet, s.issue)
+                .into_iter()
+                .rfind(|e| e.kind == "needs-human");
             nh.is_none_or(|e| crate::thread::route::nh_at_owner(events, e))
                 .then_some(false)
         }
@@ -375,15 +377,17 @@ pub(in crate::serve) fn pending(events: &[Event], s: &crate::events::IssueState)
 }
 
 pub(in crate::serve) fn needs_human_why(events: &[Event], f: &str, n: u64) -> String {
-    let why = events
+    let mine = crate::events::of_issue(events, f, n);
+    let why = mine
         .iter()
+        .copied()
         .rev()
-        .find(|e| ["needs-human", "extend-failed"].iter().any(|k| e.is(k, f, n)));
+        .find(|e| matches!(e.kind.as_str(), "needs-human" | "extend-failed"));
     let promoted = why.and_then(|nh| {
-        events
-            .iter()
+        mine.iter()
+            .copied()
             .rev()
-            .find(|e| e.seq > nh.seq && e.is("needs-human-owner", f, n))
+            .find(|e| e.seq > nh.seq && e.kind == "needs-human-owner")
             .and_then(|e| e.str("why"))
     });
     let base = why.and_then(|e| e.str("reason")).unwrap_or("gate");

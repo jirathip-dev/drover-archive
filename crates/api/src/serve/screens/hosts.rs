@@ -186,8 +186,8 @@ impl Server<'_> {
             now,
             ..self.ctx.clone()
         };
-        let left = crate::session::live_on(&self.r).map_or(0, |a| {
-            crate::check::leftovers(ctx, &cfg, &self.r, &a, false).map_or(0, |l| l.len())
+        let left = self.recent_sessions(now, &cfg).map_or(0, |a| {
+            crate::check::leftovers(ctx, &cfg, &self.r, &a.running(), false).map_or(0, |l| l.len())
         });
         *lock(&self.hosts_read) = self.read_load(ctx, &cfg, left);
     }

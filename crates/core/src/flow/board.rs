@@ -92,6 +92,7 @@ pub fn plan(mut entries: Vec<Entry>, snap: &Snapshot, (now, l): (u64, &Limits)) 
 fn second(
     cfg: &Config,
     (ev, st): (&[crate::events::Event], &crate::events::States),
+    views: &std::collections::HashMap<&str, std::collections::HashMap<u64, crate::queue::Item>>,
     s: &IssueState,
     first: bool,
 ) -> Option<(&'static str, String, Release)> {
@@ -112,9 +113,7 @@ fn second(
             Release::Lands(on),
         ));
     }
-    let item = crate::queue::view(ev, st, &s.fleet)
-        .into_iter()
-        .find(|i| i.issue == s.issue);
+    let item = views.get(s.fleet.as_str()).and_then(|q| q.get(&s.issue));
     if let Some(i) = item.filter(|i| !i.blockers.is_empty() || !i.ext.is_empty()) {
         let on: Vec<String> = i
             .blockers
@@ -122,7 +121,7 @@ fn second(
             .map(|n| format!("#{n}"))
             .chain(i.ext.iter().cloned())
             .collect();
-        return Some(("BLOCKED_ON", crate::queue::labels(&i), Release::Lands(on)));
+        return Some(("BLOCKED_ON", crate::queue::labels(i), Release::Lands(on)));
     }
     if !first {
         return None;
@@ -132,55 +131,90 @@ fn second(
     Some(("SERIAL_BUSY", crate::queue::holds(&g, &h), Release::Lands(on)))
 }
 
+type TodayMap<'a> = std::collections::HashMap<(&'a str, u64), &'a Candidate>;
+type FleetViews<'a> = std::collections::HashMap<&'a str, std::collections::HashMap<u64, crate::queue::Item>>;
+
+fn entry<'a>(
+    ctx: &Ctx,
+    cfg: &Config,
+    seen: &Seen,
+    (t, ev, st, l): (
+        &super::Table,
+        &[crate::events::Event],
+        &'a crate::events::States,
+        &Limits,
+    ),
+    (today_map, views, firsts): (
+        &TodayMap<'_>,
+        &mut FleetViews<'a>,
+        &mut std::collections::HashMap<&'a str, usize>,
+    ),
+    orig: &'a IssueState,
+) -> Option<Entry> {
+    let fleet = orig.fleet.as_str();
+    let s = &super::facts::as_read(ev, orig);
+    let ep = seen.episode(s);
+    let (c, clock) = (seen.cond(s, &ep).0, seen.clock(&ep));
+    let step = decide(t, s, &c, &ep, &clock, l)?;
+    let first = step.row == "issue/queued/start";
+    let today = today_map.get(&(fleet, s.issue)).copied();
+    let count = firsts.get(fleet).copied().unwrap_or(0);
+    if first {
+        *firsts.entry(fleet).or_default() += 1;
+    }
+    let weight = cfg.fleet.get(fleet).and_then(|f| f.weight).unwrap_or(1).max(1);
+    let since = ep.entered.as_ref().filter(|e| e.0 == step.row).map_or(ctx.now, |e| e.1);
+    let pr = crate::gh::cached_pr(ctx, fleet, s.issue);
+    let at = pr.get("headRefOid").and_then(serde_json::Value::as_str);
+    let red = crate::waiting::base_red(ev, s, at.unwrap_or_default()).map(|e| {
+        let why = format!(
+            "red at {:.7} too{}",
+            e.str("base").unwrap_or_default(),
+            crate::drive::red::age_of(ctx.now, ev, fleet)
+        );
+        (super::BASE_RED, why, Release::Lands(vec![]))
+    });
+    views.entry(fleet).or_insert_with(|| {
+        crate::queue::view(ev, st, fleet)
+            .into_iter()
+            .map(|i| (i.issue, i))
+            .collect()
+    });
+    let held = second(cfg, (ev, st), views, s, first)
+        .or(red)
+        .and_then(|(code, why, release)| {
+            let a = step.now.due()?;
+            Hold::of(code, why, ctx.now, l, a).map(|h| Hold { release, ..h })
+        });
+    Some(Entry {
+        fleet: s.fleet.clone(),
+        n: s.issue,
+        first,
+        turn: today.map_or(count, |x| x.turn),
+        weight: today.map_or(weight, |x| x.weight),
+        since: today.map_or(since, |x| x.since),
+        held,
+        step,
+    })
+}
+
 /// The board of every open issue in `seen`, beside today's admission from the same log and start leases.
 pub fn load(ctx: &Ctx, cfg: &Config, seen: &Seen) -> Result<Board> {
-    let (t, ev, l) = (super::table()?, seen.events(), seen.limits());
-    let live = crate::starts::leased(ctx, ev);
-    let snap = crate::starts::snapshot(ctx, cfg, ev, &live, None);
-    let st = crate::events::fold(ev);
-    let open = st.values().filter(|s| !s.done());
-    let mut entries = vec![];
-    for s in open {
-        let s = &super::facts::as_read(ev, s);
-        let ep = seen.episode(s);
-        let (c, clock) = (seen.cond(s, &ep).0, seen.clock(&ep));
-        let Some(step) = decide(t, s, &c, &ep, &clock, l) else {
-            continue;
-        };
-        let first = step.row == "issue/queued/start";
-        let today = snap.candidates.iter().find(|x| x.fleet == s.fleet && x.n == s.issue);
-        let firsts = entries
-            .iter()
-            .filter(|e: &&Entry| e.fleet == s.fleet && e.first)
-            .count();
-        let weight = cfg.fleet.get(&s.fleet).and_then(|f| f.weight).unwrap_or(1).max(1);
-        let since = ep.entered.as_ref().filter(|e| e.0 == step.row).map_or(ctx.now, |e| e.1);
-        let pr = crate::gh::cached_pr(ctx, &s.fleet, s.issue);
-        let at = pr.get("headRefOid").and_then(serde_json::Value::as_str);
-        let red = crate::waiting::base_red(ev, s, at.unwrap_or_default()).map(|e| {
-            let why = format!(
-                "red at {:.7} too{}",
-                e.str("base").unwrap_or_default(),
-                crate::drive::red::age_of(ctx.now, ev, &s.fleet)
-            );
-            (super::BASE_RED, why, Release::Lands(vec![]))
+    crate::gh::memo(|| {
+        let (t, ev, l) = (super::table()?, seen.events(), seen.limits());
+        let live = crate::starts::leased(ctx, ev);
+        let snap = crate::starts::snapshot(ctx, cfg, ev, &live, None);
+        let today_map: std::collections::HashMap<(&str, u64), &Candidate> =
+            snap.candidates.iter().map(|x| ((x.fleet.as_str(), x.n), x)).collect();
+        let entries = crate::events::with_states(ev, |st| {
+            let mut views =
+                std::collections::HashMap::<&str, std::collections::HashMap<u64, crate::queue::Item>>::new();
+            let mut firsts = std::collections::HashMap::<&str, usize>::new();
+            st.values()
+                .filter(|s| !s.done())
+                .filter_map(|s| entry(ctx, cfg, seen, (t, ev, st, l), (&today_map, &mut views, &mut firsts), s))
+                .collect()
         });
-        let held = second(cfg, (ev, &st), s, first)
-            .or(red)
-            .and_then(|(code, why, release)| {
-                let a = step.now.due()?;
-                Hold::of(code, why, ctx.now, l, a).map(|h| Hold { release, ..h })
-            });
-        entries.push(Entry {
-            fleet: s.fleet.clone(),
-            n: s.issue,
-            first,
-            turn: today.map_or(firsts, |x| x.turn),
-            weight: today.map_or(weight, |x| x.weight),
-            since: today.map_or(since, |x| x.since),
-            held,
-            step,
-        });
-    }
-    Ok(plan(entries, &snap, (ctx.now, l)))
+        Ok(plan(entries, &snap, (ctx.now, l)))
+    })
 }

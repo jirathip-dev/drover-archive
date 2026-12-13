@@ -85,6 +85,7 @@ struct Entry {
     built: bool,
     rev: u64,
     json: Option<Arc<str>>,
+    val: Option<Arc<Value>>,
     tag: Arc<str>,
     seen: Signals,
     building: bool,
@@ -187,16 +188,16 @@ impl Hub {
             }
             if !e.building {
                 e.building = true;
-                break e.json.clone();
+                break e.json.clone().zip(e.val.clone());
             }
             m = wait(&self.built, m);
         };
         Self::trim(&mut m, ctx.now);
         drop(m);
-        self.build(s, ctx, k, now, old.as_deref())
+        self.build(s, ctx, k, now, old.as_ref().map(|(j, v)| (j.as_ref(), v.as_ref())))
     }
 
-    fn build(&self, s: &Server, ctx: &Ctx, k: &Key, now: Signals, old: Option<&str>) -> Option<Snap> {
+    fn build(&self, s: &Server, ctx: &Ctx, k: &Key, now: Signals, old: Option<(&str, &Value)>) -> Option<Snap> {
         let new = {
             let s0 = || lock(&self.slots.0);
             let _slot = self
@@ -206,13 +207,15 @@ impl Hub {
                 .or_else(|_| self.slots.1.try_lock())
                 .unwrap_or_else(|_| s0());
             crate::runner::request(|| super::build(|| s.build_screen(ctx, &k.path, &k.q, k.paired)))
-        };
+        }
+        .map(Arc::new);
         let text: Option<Arc<str>> = new.as_ref().map(|v| v.to_string().into());
         let tag = text.as_deref().map(|t| self.tag(t)).unwrap_or_default();
-        let delta = old.zip(new.as_ref()).filter(|(o, _)| Some(*o) != text.as_deref());
-        let delta = delta.and_then(|(o, new)| {
-            let o: Value = serde_json::from_str(o).ok()?;
-            let mut d = ops(&o, new);
+        let delta = old
+            .zip(new.as_deref())
+            .filter(|((o, _), _)| Some(*o) != text.as_deref());
+        let delta = delta.and_then(|((_, o), new)| {
+            let mut d = ops(o, new);
             let badge = new.at("badge").as_u64().filter(|n| Some(*n) != o.at("badge").as_u64());
             d.extend(badge.map(|count| super::kit::wire(&blocks::Op::Badge { count })));
             Some(d).filter(|d| !d.is_empty())
@@ -234,6 +237,7 @@ impl Hub {
             e.holders.retain(|h| h.upgrade().map(|q| q.push(f.clone())).is_some());
         }
         e.json.clone_from(&text);
+        e.val = new;
         e.tag = tag;
         let out = text.map(|j| (e.rev, e.tag.clone(), j));
         drop(m);

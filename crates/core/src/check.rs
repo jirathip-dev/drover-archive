@@ -14,7 +14,7 @@ use crate::{gh, term};
 use anyhow::{Context, Result};
 use fire::{fire, fire_event, PUSHES};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
@@ -1057,12 +1057,11 @@ pub fn leftovers(
     agents: &[Session],
     yes: bool,
 ) -> Result<Vec<(String, String, String)>> {
-    let (events, ps, mut seen, mut found) = (
-        crate::events::working(&ctx.state)?,
-        host::cwds(r),
-        std::collections::BTreeSet::new(),
-        vec![],
-    );
+    let ps = host::cwds(r);
+    if ps.is_empty() {
+        return Ok(vec![]);
+    }
+    let (events, mut seen, mut found) = (working(&ctx.state)?, BTreeSet::new(), vec![]);
     let st = &events.states;
     for e in lanes(&events).into_iter().rev().filter(|e| e.kind == "spawn") {
         let (Some(wt), Some(n), agent, None) = (e.str("worktree"), e.issue, e.str("agent"), e.str("machine")) else {
@@ -1089,11 +1088,10 @@ pub fn leftovers(
 
 fn spawning(r: &dyn Runner, events: &[Event], wt: &str) -> bool {
     let closed = |id: Option<&str>| {
-        (events.iter()).any(|e| matches!(e.kind.as_str(), "done" | "failed") && e.str("action_id") == id)
+        (crate::events::of_kind(events, &["done", "failed"]).into_iter()).any(|e| e.str("action_id") == id)
     };
-    (events.iter()).any(|e| {
-        e.kind == "intent"
-            && matches!(e.str("step"), Some("spawn" | "supersede"))
+    (crate::events::of_kind(events, &["intent"]).into_iter()).any(|e| {
+        matches!(e.str("step"), Some("spawn" | "supersede"))
             && e.str("worktree") == Some(wt)
             && !closed(e.str("action_id"))
             && !crate::action::dead(r, e)

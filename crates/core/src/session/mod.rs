@@ -32,14 +32,14 @@ pub struct Session {
 }
 
 /// Running with its reported status, or exited with its code and the last status it reported.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Life {
     Running(Status),
     Exited { code: Option<i32>, last: Status },
 }
 
 /// shed's reported state, every word it has; built only by `Status::of`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Status {
     Unreported,
     Working,

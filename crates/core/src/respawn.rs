@@ -207,7 +207,7 @@ type Episode<'a> = (&'a str, u64, Vec<(u64, u64)>);
 fn host_alert(ctx: &Ctx, cfg: &Config, ev: &[Event]) -> Result<()> {
     let mut on: std::collections::HashMap<(&str, u64), &str> = std::collections::HashMap::new();
     let mut hits: Vec<(&str, u64, u64)> = vec![];
-    for e in ev {
+    for e in crate::events::of_kind(ev, &["spawn", "failed", "spawn-error"]) {
         let Some(n) = e.issue else { continue };
         match e.kind.as_str() {
             "spawn" => drop(on.insert((&e.fleet, n), crate::breaker::host(e))),
@@ -234,7 +234,7 @@ fn host_alert(ctx: &Ctx, cfg: &Config, ev: &[Event]) -> Result<()> {
             .windows(HOST_LANES)
             .any(|w| matches!(w, [a, .., b] if b.0 <= a.0 + window));
         let key = format!("{h}:{at}");
-        if !three || ev.iter().any(|e| e.kind == "starts-down" && e.str("key") == Some(&key)) {
+        if !three || crate::events::has_kind_key(ev, "starts-down", &key) {
             continue;
         }
         let issues: Vec<u64> = starts.iter().map(|s| s.1).collect();

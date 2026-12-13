@@ -674,6 +674,22 @@ fn stop(r: &dyn Runner, events: &[Event], id: &str) {
     }
 }
 
+pub fn has_queued(events: &[Event]) -> bool {
+    if !crate::events::has_any_kind(events, &["thread-queue"]) {
+        return false;
+    }
+    let mut open = std::collections::HashSet::new();
+    for e in crate::events::of_kind(events, &["thread-queue", "thread-unqueue"]) {
+        let key = (e.str("thread").unwrap_or_default(), qid(e));
+        if e.kind == "thread-queue" {
+            open.insert(key);
+        } else {
+            open.remove(&key);
+        }
+    }
+    !open.is_empty()
+}
+
 pub fn flush(ctx: &Ctx, agents: &[Session]) -> Vec<(Event, Line)> {
     let (Ok(cfg), Ok(events)) = (Config::kept(ctx), crate::events::working(&ctx.state)) else {
         return vec![];

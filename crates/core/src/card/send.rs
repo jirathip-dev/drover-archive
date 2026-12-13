@@ -17,16 +17,13 @@ struct CardPayload {
 
 /// The latest `card-sent-to-desk` state for `card`: `(thread, ts, answered_by_orchestrator)`.
 pub fn sent_state<'a>(events: &'a [Event], card: &str) -> Option<(&'a str, u64, bool)> {
-    let sent = events
-        .iter()
-        .rfind(|e| e.kind == "card-sent-to-desk" && e.str("card") == Some(card))?;
+    let sent = crate::events::of_kind(events, &["card-sent-to-desk"])
+        .into_iter()
+        .rfind(|e| e.str("card") == Some(card))?;
     let t = sent.str("thread")?;
-    let answered = events.iter().any(|m| {
-        m.seq > sent.seq
-            && m.kind == "thread-msg"
-            && m.str("thread") == Some(t)
-            && m.str("from") == Some("orchestrator")
-    });
+    let answered = crate::events::of_kind(events, &["thread-msg"])
+        .into_iter()
+        .any(|m| m.seq > sent.seq && m.str("thread") == Some(t) && m.str("from") == Some("orchestrator"));
     Some((t, sent.ts, answered))
 }
 
@@ -300,9 +297,9 @@ fn stuck_payload(events: &[Event], fleet: &str) -> Option<CardPayload> {
 }
 
 fn slo_payload(events: &[Event], seq: u64) -> Option<CardPayload> {
-    let e = events
-        .iter()
-        .rfind(|e| e.kind.starts_with("slo-api"))
+    let e = crate::events::of_kind(events, &["slo-api", "slo-api-ok"])
+        .into_iter()
+        .last()
         .filter(|e| e.kind == "slo-api" && e.seq == seq)?;
     let fleet = if e.fleet == "drover" || e.fleet.is_empty() {
         "all".into()

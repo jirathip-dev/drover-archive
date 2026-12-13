@@ -41,6 +41,9 @@ pub(crate) fn failed_to_start(ctx: &Ctx, (fleet, n, role): (&str, u64, &str), st
 }
 
 pub(crate) fn failures<'a>(ev: &'a [Event], fleet: &str, n: u64) -> Vec<&'a Event> {
+    if !crate::events::has_any_kind(ev, &["spawn-error"]) {
+        return vec![];
+    }
     let mine = crate::events::issue_events(ev, fleet, n).into_iter().rev();
     let mut v: Vec<&Event> = mine
         .take_while(|e| e.kind != "spawn")

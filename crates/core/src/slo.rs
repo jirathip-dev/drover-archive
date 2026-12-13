@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::events::{append, emit, fold, Event, Json};
+use crate::events::{append, emit, with_states, Event, Json};
 use crate::runner::{ok, Runner};
 use crate::Ctx;
 use anyhow::Result;
@@ -107,8 +107,11 @@ pub fn pass(ctx: &Ctx, cfg: &Config, r: &dyn Runner, out: &mut dyn Write, fleets
 pub fn open_stuck(events: &[Event]) -> BTreeMap<&str, Vec<&Event>> {
     let mut m: BTreeMap<&str, Vec<&Event>> = BTreeMap::new();
     let started = |e: &Event| {
-        e.issue
-            .is_some_and(|n| events.iter().any(|x| x.seq > e.seq && x.is("spawn", &e.fleet, n)))
+        e.issue.is_some_and(|n| {
+            crate::events::of_issue(events, &e.fleet, n)
+                .into_iter()
+                .any(|x| x.seq > e.seq && x.kind == "spawn")
+        })
     };
     for e in episodes(events)
         .into_iter()
@@ -159,7 +162,7 @@ fn broken(key: &str) -> bool {
 
 fn episodes(events: &[Event]) -> BTreeMap<String, Vec<&Event>> {
     let mut m: BTreeMap<String, Vec<&Event>> = BTreeMap::new();
-    for e in events.iter().filter(|e| KINDS.contains(&e.kind.as_str())) {
+    for e in crate::events::of_kind(events, &KINDS) {
         let ep = m.entry(e.str("key").unwrap_or_default().into()).or_default();
         if e.kind == "slo-ok" {
             ep.clear();
@@ -297,89 +300,90 @@ fn log(ctx: &Ctx, s: &Stall, kind: &str) -> Result<()> {
 
 fn stalls(ctx: &Ctx, cfg: &Config, events: &[Event], fleet: &str) -> Vec<Breach> {
     let hours = (cfg.fleet(fleet).ok().and_then(|f| f.stall_restart_hours)).unwrap_or(cfg.limits.stall_restart_hours);
-    let st = fold(events);
-    let q = crate::queue::view(events, &st, fleet);
-    let asks = crate::events::open_asks(events);
-    let mut out = vec![];
-    for s in st
-        .values()
-        .filter(|s| s.fleet == fleet && s.state != "ready" && crate::queue::in_flight(&s.state))
-    {
-        let n = s.issue;
-        let mine = crate::events::of_issue(events, fleet, n);
-        let Some(at) = mine.iter().rposition(|e| PROGRESS.contains(&e.kind.as_str())) else {
-            continue;
-        };
-        let (Some(last), since) = (mine.get(at), mine.get(at + 1..).unwrap_or_default()) else {
-            continue;
-        };
-        let code = |e: &&&Event| e.kind == "driven" && e.str("code").is_some();
-        let codes: Vec<&str> = since.iter().filter(code).filter_map(|e| e.str("code")).collect();
-        let held = !crate::events::held_on(events, s).is_empty()
-            || q.iter()
-                .any(|i| i.issue == n && (i.blocked_by.is_some() || !i.ext.is_empty()));
-        let pr = crate::gh::cached_pr(ctx, fleet, n);
-        let ci = !pr.is_null() && crate::gh::ci(&crate::gh::required(pr.at("statusCheckRollup"), &[])) != "green";
-        let asked = asks.iter().any(|e| e.fleet == fleet && e.issue == Some(n));
-        let promise = mine
-            .iter()
-            .rfind(|e| matches!(e.kind.as_str(), "promise" | "promise-void"));
-        let slot = promise.and_then(|e| e.str("kind").filter(|_| e.kind == "promise"));
-        let slot = slot.is_some_and(|k| matches!(k, "spawn-pending" | "waiting-on"));
-        let lock = format!("drive-{fleet}-{n}.lock");
-        let driving = crate::db::leases(&ctx.state, &lock)
-            .iter()
-            .any(|l| l.expires_at > ctx.now);
-        let load = codes.last().is_some_and(|c| LOAD.contains(c));
-        if held || ci || asked || slot || driving || !load && !codes.is_empty() {
-            continue;
+    with_states(events, |st| {
+        let q = crate::queue::view(events, st, fleet);
+        let asks = crate::events::open_asks(events);
+        let mut out = vec![];
+        for s in st
+            .values()
+            .filter(|s| s.fleet == fleet && s.state != "ready" && crate::queue::in_flight(&s.state))
+        {
+            let n = s.issue;
+            let mine = crate::events::of_issue(events, fleet, n);
+            let Some(at) = mine.iter().rposition(|e| PROGRESS.contains(&e.kind.as_str())) else {
+                continue;
+            };
+            let (Some(last), since) = (mine.get(at), mine.get(at + 1..).unwrap_or_default()) else {
+                continue;
+            };
+            let code = |e: &&&Event| e.kind == "driven" && e.str("code").is_some();
+            let codes: Vec<&str> = since.iter().filter(code).filter_map(|e| e.str("code")).collect();
+            let held = !crate::events::held_on(events, s).is_empty()
+                || q.iter()
+                    .any(|i| i.issue == n && (i.blocked_by.is_some() || !i.ext.is_empty()));
+            let pr = crate::gh::cached_pr(ctx, fleet, n);
+            let ci = !pr.is_null() && crate::gh::ci(&crate::gh::required(pr.at("statusCheckRollup"), &[])) != "green";
+            let asked = asks.iter().any(|e| e.fleet == fleet && e.issue == Some(n));
+            let promise = mine
+                .iter()
+                .rfind(|e| matches!(e.kind.as_str(), "promise" | "promise-void"));
+            let slot = promise.and_then(|e| e.str("kind").filter(|_| e.kind == "promise"));
+            let slot = slot.is_some_and(|k| matches!(k, "spawn-pending" | "waiting-on"));
+            let lock = format!("drive-{fleet}-{n}.lock");
+            let driving = crate::db::leases(&ctx.state, &lock)
+                .iter()
+                .any(|l| l.expires_at > ctx.now);
+            let load = codes.last().is_some_and(|c| LOAD.contains(c));
+            if held || ci || asked || slot || driving || !load && !codes.is_empty() {
+                continue;
+            }
+            let first = since
+                .iter()
+                .filter(code)
+                .find(|e| e.str("code").is_some_and(|c| LOAD.contains(&c)));
+            let start = first.filter(|_| load).map_or(last.ts, |e| e.ts);
+            if ctx.now < start + hours * 3600 {
+                continue;
+            }
+            let spawn = mine.iter().rfind(|e| e.kind == "spawn");
+            let fail = mine
+                .iter()
+                .rfind(|e| matches!(e.kind.as_str(), "spawn" | "verdict"))
+                .is_some_and(|e| e.str("verdict") == Some("FAIL"));
+            let role = match (fail, spawn.and_then(|e| e.str("role"))) {
+                (false, Some(r)) => r,
+                _ => s.build.as_deref().unwrap_or("impl"),
+            };
+            let step = format!("{role}@{}", s.rounds);
+            let from = spawn.and_then(|e| e.str("host")).unwrap_or("local");
+            let done = |k: &str| mine.iter().any(|e| e.kind == k && e.str("step") == Some(&step));
+            let reason = if load {
+                let code = codes.last().copied().unwrap_or_default();
+                format!("#{n} {role} waited {hours}h+ on {from}'s load ({code})")
+            } else {
+                format!("#{n} {role} stalled {hours}h+: no push, verdict or lane event")
+            };
+            let stall = Stall {
+                fleet: fleet.into(),
+                issue: n,
+                role: role.into(),
+                step: step.clone(),
+                from: from.into(),
+                reason: reason.clone(),
+            };
+            let heal = (!load && !done("stall-restart")).then_some(Heal::Restart(stall));
+            out.push(Breach {
+                key: format!("stall:{fleet}#{n}:{step}"),
+                fleet: fleet.into(),
+                issue: Some(n),
+                slo: None,
+                reason,
+                heal,
+                since: start,
+            });
         }
-        let first = since
-            .iter()
-            .filter(code)
-            .find(|e| e.str("code").is_some_and(|c| LOAD.contains(&c)));
-        let start = first.filter(|_| load).map_or(last.ts, |e| e.ts);
-        if ctx.now < start + hours * 3600 {
-            continue;
-        }
-        let spawn = mine.iter().rfind(|e| e.kind == "spawn");
-        let fail = mine
-            .iter()
-            .rfind(|e| matches!(e.kind.as_str(), "spawn" | "verdict"))
-            .is_some_and(|e| e.str("verdict") == Some("FAIL"));
-        let role = match (fail, spawn.and_then(|e| e.str("role"))) {
-            (false, Some(r)) => r,
-            _ => s.build.as_deref().unwrap_or("impl"),
-        };
-        let step = format!("{role}@{}", s.rounds);
-        let from = spawn.and_then(|e| e.str("host")).unwrap_or("local");
-        let done = |k: &str| mine.iter().any(|e| e.kind == k && e.str("step") == Some(&step));
-        let reason = if load {
-            let code = codes.last().copied().unwrap_or_default();
-            format!("#{n} {role} waited {hours}h+ on {from}'s load ({code})")
-        } else {
-            format!("#{n} {role} stalled {hours}h+: no push, verdict or lane event")
-        };
-        let stall = Stall {
-            fleet: fleet.into(),
-            issue: n,
-            role: role.into(),
-            step: step.clone(),
-            from: from.into(),
-            reason: reason.clone(),
-        };
-        let heal = (!load && !done("stall-restart")).then_some(Heal::Restart(stall));
-        out.push(Breach {
-            key: format!("stall:{fleet}#{n}:{step}"),
-            fleet: fleet.into(),
-            issue: Some(n),
-            slo: None,
-            reason,
-            heal,
-            since: start,
-        });
-    }
-    out
+        out
+    })
 }
 
 fn tick(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Option<Breach> {
@@ -419,17 +423,18 @@ fn tick(ctx: &Ctx, cfg: &Config, r: &dyn Runner) -> Option<Breach> {
 
 fn idle(ctx: &Ctx, cfg: &Config, events: &[Event], agents: &[crate::session::Session], fleet: &str) -> Option<Breach> {
     let at = ctx.state.with_file_name(format!("slo-idle-{fleet}.at"));
-    let st = fold(events);
-    let lanes: Vec<&str> = st
-        .values()
-        .filter(|s| s.fleet == fleet)
-        .filter_map(|s| s.lane.as_deref())
-        .collect();
-    let working = |a: &crate::session::Session| a.busy() && lanes.iter().any(|l| a.name == *l);
+    let busy = with_states(events, |st| {
+        let lanes: Vec<&str> = st
+            .values()
+            .filter(|s| s.fleet == fleet)
+            .filter_map(|s| s.lane.as_deref())
+            .collect();
+        agents.iter().any(|a| a.busy() && lanes.iter().any(|l| a.name == *l))
+    });
     let next = crate::queue::startable(events, fleet)
         .first()
         .and_then(|n| n.parse::<u64>().ok());
-    let Some(n) = next.filter(|_| !agents.iter().any(working)) else {
+    let Some(n) = next.filter(|_| !busy) else {
         std::fs::remove_file(&at).ok();
         return None;
     };
@@ -492,7 +497,10 @@ fn errors(ctx: &Ctx, events: &[Event], fleet: &str) -> Vec<Breach> {
             && e.data.get("kick").is_none_or(Value::is_null)
     };
     let newer = crate::drive::last_pass(ctx, fleet);
-    let last = events.iter().rfind(slow).filter(|e| newer.is_none_or(|t| t <= e.ts));
+    let last = crate::events::of_kind(events, &["drive-pass"])
+        .into_iter()
+        .rfind(slow)
+        .filter(|e| newer.is_none_or(|t| t <= e.ts));
     let acts = last
         .and_then(|e| e.data.get("actions")?.as_array())
         .into_iter()
@@ -509,35 +517,36 @@ fn errors(ctx: &Ctx, events: &[Event], fleet: &str) -> Vec<Breach> {
             since: last.map_or(ctx.now, |e| e.ts),
         });
     let mut out: Vec<Breach> = failed.take(1).collect();
-    let st = fold(events);
-    let open = st
-        .values()
-        .filter(|s| s.fleet == fleet && !matches!(s.state.as_str(), "merged" | "closed"));
-    for s in open {
-        let f = crate::drive::failures(events, fleet, s.issue);
-        let Some((k, error)) = crate::drive::same_run(&f).filter(|(k, _)| *k >= 2) else {
-            continue;
-        };
-        let (Some(first), Some(last)) = (f.len().checked_sub(k).and_then(|i| f.get(i)), f.last()) else {
-            continue;
-        };
-        let head = crate::gh::cached_pr(ctx, fleet, s.issue).at("headRefOid").clone();
-        if head.as_str() != last.str("head") {
-            continue;
+    with_states(events, |st| {
+        let open = st
+            .values()
+            .filter(|s| s.fleet == fleet && !matches!(s.state.as_str(), "merged" | "closed"));
+        for s in open {
+            let f = crate::drive::failures(events, fleet, s.issue);
+            let Some((k, error)) = crate::drive::same_run(&f).filter(|(k, _)| *k >= 2) else {
+                continue;
+            };
+            let (Some(first), Some(last)) = (f.len().checked_sub(k).and_then(|i| f.get(i)), f.last()) else {
+                continue;
+            };
+            let head = crate::gh::cached_pr(ctx, fleet, s.issue).at("headRefOid").clone();
+            if head.as_str() != last.str("head") {
+                continue;
+            }
+            out.push(Breach {
+                key: format!("error:{fleet}#{}", s.issue),
+                fleet: fleet.into(),
+                issue: Some(s.issue),
+                slo: None,
+                reason: format!(
+                    "{} fails the same way {k} times: {error}",
+                    last.str("step").unwrap_or("spawn")
+                ),
+                heal: None,
+                since: first.ts,
+            });
         }
-        out.push(Breach {
-            key: format!("error:{fleet}#{}", s.issue),
-            fleet: fleet.into(),
-            issue: Some(s.issue),
-            slo: None,
-            reason: format!(
-                "{} fails the same way {k} times: {error}",
-                last.str("step").unwrap_or("spawn")
-            ),
-            heal: None,
-            since: first.ts,
-        });
-    }
+    });
     out
 }
 

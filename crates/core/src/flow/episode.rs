@@ -58,6 +58,10 @@ impl Episode {
     /// Issue `s`'s episode: it begins at a new PR head, a move to another working state (a spawn) or the owner's decision.
     pub fn of(events: &[Event], s: &IssueState) -> Episode {
         let mine = crate::events::of_issue(events, &s.fleet, s.issue);
+        Self::of_mine(events, &mine, s)
+    }
+
+    pub(crate) fn of_mine(events: &[Event], mine: &[&Event], s: &IssueState) -> Episode {
         let head = mine.iter().rev().find_map(|e| head_of(e)).map(String::from);
         let orchestrator = |e: &Event| e.str("by").is_some_and(|b| b.starts_with("orchestrator-"));
         let begins = |(i, e): (usize, &&Event)| match e.kind.as_str() {
@@ -80,10 +84,13 @@ impl Episode {
                 .cloned(),
             ..Episode::default()
         };
+        if !crate::events::has_any_kind(events, &["row-tried", "row-entered", "row-escalated", "row-retry"]) {
+            return ep;
+        }
         for e in mine.iter().skip(at) {
-            let row = e.str("row").unwrap_or_default().to_string();
             match e.kind.as_str() {
                 "row-tried" => {
+                    let row = e.str("row").unwrap_or_default().to_string();
                     let n = ep.tries.entry(row.clone()).or_default();
                     match e.str("outcome") {
                         Some("failed") => *n += 1,
@@ -96,8 +103,9 @@ impl Episode {
                     }
                     ep.last.insert(row, e.ts);
                 }
-                "row-entered" => ep.entered = Some((row, e.ts)),
+                "row-entered" => ep.entered = Some((e.str("row").unwrap_or_default().to_string(), e.ts)),
                 "row-escalated" => {
+                    let row = e.str("row").unwrap_or_default().to_string();
                     let ask = e.str("ask").unwrap_or_default().to_string();
                     ep.level = match e.str("level") {
                         Some("owner") => Level::Owner { card: ask },
@@ -106,6 +114,7 @@ impl Episode {
                     ep.escalated = Some((row, e.ts));
                 }
                 "row-retry" if orchestrator(e) => {
+                    let row = e.str("row").unwrap_or_default().to_string();
                     ep.tries.remove(&row);
                     ep.level = Level::Auto;
                     ep.escalated = None;
@@ -136,59 +145,75 @@ pub enum Count {
     Held(Event),
 }
 
+fn role_matches(e: &Event, role: &str, tag: &mut Option<String>) -> bool {
+    e.str("role") == Some(role)
+        || e.str("role").is_none()
+            && e.str("action_id").is_some_and(|a| {
+                let t = tag.get_or_insert_with(|| format!("@{role}@"));
+                a.contains(t.as_str())
+            })
+}
+
 impl Starts {
     /// `role`'s start count of `fleet` #`issue`: a host's fault never counts, nor a supersede of the live lane it replaced.
     pub fn of(events: &[Event], (fleet, issue, role): (&str, u64, &str)) -> Starts {
+        let iter = crate::events::issue_with_kinds(events, fleet, issue, &["runtime-down", "runtime-up"]).into_iter();
+        Self::fold(iter, (fleet, issue, role))
+    }
+
+    pub(crate) fn of_mine(events: &[Event], mine: &[&Event], key: (&str, u64, &str)) -> Starts {
+        if crate::events::has_any_kind(events, &["runtime-down", "runtime-up"]) {
+            return Self::of(events, key);
+        }
+        Self::fold(mine.iter().copied(), key)
+    }
+
+    fn fold<'a>(iter: impl Iterator<Item = &'a Event>, (fleet, issue, role): (&str, u64, &str)) -> Starts {
         let (mut v, mut agent, mut host, mut logged) = (vec![], None, "local", false);
-        let mut mark: Option<(&Event, usize)> = None;
-        let mut down: Vec<&str> = vec![];
+        let (mut mark, mut down, mut tag): (Option<(&Event, usize)>, Vec<&str>, Option<String>) = (None, vec![], None);
         let fail = |v: &mut Vec<(u64, Option<String>)>, why: &str| {
             if let Some(s) = v.last_mut().filter(|s| s.1.is_none()) {
                 s.1 = Some(why.to_string());
             }
         };
-        for e in events {
+        for e in iter {
             match e.kind.as_str() {
                 "runtime-down" => down.extend(e.str("host")),
                 "runtime-up" => down.retain(|h| e.str("host") != Some(h)),
-                _ => {}
-            }
-            if e.fleet != fleet || e.issue != Some(issue) {
-                continue;
-            }
-            let act = e.str("action_id").is_some_and(|a| a.contains(&format!("@{role}@")));
-            let mine = e.str("role") == Some(role) || e.str("role").is_none() && act;
-            let quiet = down.contains(&host);
-            match e.kind.as_str() {
-                "spawn" if mine => {
+                _ if e.fleet != fleet || e.issue != Some(issue) => {}
+                "spawn" if role_matches(e, role, &mut tag) => {
                     (agent, host, logged) = (e.str("agent"), crate::breaker::host(e), false);
                     let unlanded = e.data.get("confirmed") == Some(&json!(false)) && !down.contains(&host);
                     v.push((e.ts, unlanded.then(|| "prompt never landed".to_string())));
                 }
                 "pushed" | "verdict" => (v, mark) = (vec![], None),
-                "turn-end" if mine => (v, mark) = (vec![], None),
+                "turn-end" if role_matches(e, role, &mut tag) => (v, mark) = (vec![], None),
                 "runtime-cleared" => (v, mark) = (vec![], mark.map(|m| (m.0, 0))),
                 "lane-dead"
-                    if !quiet
+                    if !down.contains(&host)
                         && e.val("wave").is_null()
                         && agent.is_some_and(|a| e.str("key").is_some_and(|k| k.ends_with(&format!(":{a}")))) =>
                 {
                     fail(&mut v, "lane died");
                 }
                 "supersede"
-                    if mine
+                    if role_matches(e, role, &mut tag)
                         && agent.is_some_and(|a| e.val("killed").as_array().is_some_and(|k| k.contains(&json!(a)))) => {
                 }
-                "supersede" | "lane-killed" if mine => fail(&mut v, "killed"),
-                "repaired" if mine && e.val("failed_start") == &json!(true) => fail(&mut v, "never started"),
+                "supersede" | "lane-killed" if role_matches(e, role, &mut tag) => fail(&mut v, "killed"),
+                "repaired" if role_matches(e, role, &mut tag) && e.val("failed_start") == &json!(true) => {
+                    fail(&mut v, "never started");
+                }
                 "spawn-error" if std::mem::take(&mut logged) => {}
-                "failed" | "spawn-error" if mine && crate::drive::failed_start(e) => {
+                "failed" | "spawn-error" if role_matches(e, role, &mut tag) && crate::drive::failed_start(e) => {
                     logged = e.kind == "failed";
-                    if !quiet && !e.str("error").is_some_and(crate::respawn::host_wide) {
+                    if !down.contains(&host) && !e.str("error").is_some_and(crate::respawn::host_wide) {
                         v.push((e.ts, e.str("error").map(String::from)));
                     }
                 }
-                "start-repaired" | "start-held" | "start-released" if mine => mark = Some((e, v.len())),
+                "start-repaired" | "start-held" | "start-released" if role_matches(e, role, &mut tag) => {
+                    mark = Some((e, v.len()));
+                }
                 _ => {}
             }
         }

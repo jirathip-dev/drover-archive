@@ -957,3 +957,29 @@ fn the_acp_lane_view_draws_messages_an_edit_as_its_diff_and_the_prompt_inline() 
         "an answered prompt shows what was taken: {sheet}"
     );
 }
+
+#[test]
+fn an_unwatched_live_lane_that_exits_and_archives_loads_its_archived_transcript() {
+    let (c, r) = fixture("arch-after-live");
+    let s = Server::new(&c, &r, Some(ADDR.into())).deferring();
+    let cookie = paired(&s, &c);
+    s.refresh(T);
+
+    r.1.set("sendmeter-impl-12", |t| {
+        t["events"] = json!([
+            {"seq": 1, "event": "turn", "prompt": "fix the test"},
+            {"seq": 2, "event": "tool_call", "id": "c1", "title": "Bash(cargo test)", "status": "completed"},
+            {"seq": 3, "event": "turn", "prompt": "archived final answer"}
+        ]);
+    });
+    drover::session::transcript::archive(&r, &c, "sendmeter-impl-12").unwrap();
+    r.1.remove("sendmeter-impl-12");
+
+    req(&s, "GET", "/screens/lanes/sendmeter-impl-12", "", &cookie, T + 10);
+    s.refresh(T + 11);
+    let sheet = json_of(&req(&s, "GET", "/screens/lanes/sendmeter-impl-12", "", &cookie, T + 11));
+    assert!(
+        sheet.to_string().contains("archived final answer"),
+        "opening an archived lane sheet must load its archived transcript: {sheet}"
+    );
+}

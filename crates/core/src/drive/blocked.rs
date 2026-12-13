@@ -1,6 +1,6 @@
 use super::act;
 use crate::config::Config;
-use crate::events::{emit, fold, issue_events, working, Event, IssueState, Json};
+use crate::events::{emit, has_any_kind, rfind_issue, with_states, working, Event, IssueState, Json};
 use crate::runner::Runner;
 use crate::session::Session;
 use crate::waiting::Log;
@@ -10,16 +10,22 @@ use serde_json::json;
 use std::io::Write;
 
 pub(crate) fn holding(events: &[Event], s: &IssueState) -> bool {
-    let mine = issue_events(events, &s.fleet, s.issue);
-    let last = mine
-        .into_iter()
-        .rfind(|e| matches!(e.kind.as_str(), "held-blocked" | "block-released"));
+    if !has_any_kind(events, &["held-blocked"]) {
+        return false;
+    }
+    let last = rfind_issue(events, (&s.fleet, s.issue), |e| {
+        matches!(e.kind.as_str(), "held-blocked" | "block-released")
+    });
     last.is_some_and(|e| e.kind == "held-blocked")
 }
 
 pub(crate) fn alertable(events: &[Event]) -> Vec<IssueState> {
-    let open = fold(events).into_values().filter(|s| !s.done());
-    open.filter(|s| !holding(events, s)).collect()
+    with_states(events, |st| {
+        st.values()
+            .filter(|s| !s.done() && !holding(events, s))
+            .cloned()
+            .collect()
+    })
 }
 
 pub(crate) fn laneless(log: &Log, s: &IssueState) -> bool {
@@ -37,7 +43,7 @@ pub(super) fn pass(
 ) -> Result<std::sync::Arc<crate::events::Log>> {
     let ev = &working(&ctx.state)?;
     let log = Log::new(ev);
-    for s in fold(ev).values().filter(|s| s.fleet == fleet && !s.done()) {
+    for s in ev.states.values().filter(|s| s.fleet == fleet && !s.done()) {
         let on = log.blockers(fleet, s.issue);
         let pr = gh::cached_pr(ctx, fleet, s.issue);
         let open = pr.at("state") == "OPEN";

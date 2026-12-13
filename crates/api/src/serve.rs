@@ -243,6 +243,7 @@ struct Watch {
     log: Option<(u64, Option<std::time::SystemTime>)>,
     agents: (u64, u64),
     driving: bool,
+    queued: bool,
 }
 
 /// The theme moment an event plays on the page (an `Ev`'s `k`): merged, fail or needs-you.
@@ -488,7 +489,7 @@ fn join(parts: &[&str]) -> String {
         .join(" · ")
 }
 
-fn need_ask(now: u64, mins: u64, ev: &[Event], a: &Event) -> NeedAsk {
+pub(in crate::serve) fn need_ask(now: u64, mins: u64, ev: &[Event], a: &Event) -> NeedAsk {
     let s = |k| a.str(k).unwrap_or_default();
     let rec = a.val("recommend").as_u64().filter(|_| s("kind") == "routine");
     let left = age((a.ts + 60 * mins).saturating_sub(now));
@@ -706,36 +707,6 @@ impl<'a> Server<'a> {
         for (c, e, l) in jobs {
             chat::deliver(&c, &self.r, &(e, l));
             self.kick.store(true, Relaxed);
-        }
-    }
-
-    fn tick(&self) {
-        let mut w = lock(&self.watch);
-        let now = crate::now();
-        let log = Some((crate::db::last_seq(&self.ctx.state), None));
-        let kicked = self.kick.swap(false, Relaxed);
-        if kicked {
-            self.purge();
-        }
-        let driving = crate::drive::running(self.ctx, "");
-        let mut changed = kicked || log != w.log || driving != w.driving;
-        (w.log, w.driving) = (log, driving);
-        let at = self.snapshot().0;
-        if at.is_some() {
-            changed |= hash(&at) != w.agents.1;
-            w.agents = (now, hash(&at));
-        } else if now >= w.agents.0 + 2 {
-            let out = format!("{:?}", crate::session::on(&self.r).ok());
-            changed |= hash(&out) != w.agents.1;
-            w.agents = (now, hash(&out));
-        }
-        let at = &Ctx {
-            now,
-            ..self.ctx.clone()
-        };
-        let agents = (changed && self.addr.is_some()).then(|| self.sessions(now)).flatten();
-        for job in agents.map(|a| chat::flush(at, &a.running())).unwrap_or_default() {
-            chat::deliver(at, &self.r, &job);
         }
     }
 
@@ -1131,11 +1102,16 @@ impl<'a> Server<'a> {
                 .map(|l| Self::blocked(l, paired))
                 .collect(),
             issues: Self::needs_human(ctx, cfg, ev, st),
-            config: Config::loaded(ctx).err().map(|e| format!("{:#}", e.0)),
+            config: Config::kept_err(ctx),
         }
     }
 
-    fn needs_human(ctx: &Ctx, cfg: Option<&Config>, events: &[Event], st: &States) -> Vec<NeedIssue> {
+    pub(in crate::serve) fn needs_human(
+        ctx: &Ctx,
+        cfg: Option<&Config>,
+        events: &[Event],
+        st: &States,
+    ) -> Vec<NeedIssue> {
         let card = |s: &IssueState, pending: bool| {
             let (f, n) = (&s.fleet, s.issue);
             let (pr, fc) = (gh::cached_pr(ctx, f, n), cfg.and_then(|c| c.fleet.get(f)));
@@ -1161,9 +1137,9 @@ impl<'a> Server<'a> {
                     .into_iter()
                     .map(|x| x.0)
                     .collect(),
-                shots_at: events
-                    .iter()
-                    .rfind(|e| e.is("verdict", f, n))
+                shots_at: crate::events::of_issue(events, f, n)
+                    .into_iter()
+                    .rfind(|e| e.kind == "verdict")
                     .and_then(|e| e.str("sha"))
                     .map(String::from),
             }
@@ -1202,6 +1178,17 @@ impl<'a> Server<'a> {
 
     fn sessions(&self, now: u64) -> Option<crate::session::Sessions> {
         let list = || {
+            let ttl = if self.r.defer {
+                Config::kept(self.ctx).map_or(Limits::default().serve_shed_secs, |c| c.limits.serve_shed_secs)
+            } else {
+                1
+            };
+            if let Some((_, all)) = lock(&self.listed)
+                .as_ref()
+                .filter(|(t, a)| now >= *t && now - t < ttl && a.listed())
+            {
+                return Some(all.clone());
+            }
             let all = crate::session::Sessions(crate::session::on(&self.cached(now, 10)).map_err(|e| format!("{e:#}")));
             *lock(&self.listed) = Some((now, all.clone()));
             Some(all).filter(crate::session::Sessions::listed)
@@ -1593,7 +1580,11 @@ impl<'a> Server<'a> {
             return t;
         };
         let state = |l: &lanes::Lane| l.issue.zip(l.fleet.as_ref()).and_then(|(n, f)| st.get(&(f.clone(), n)));
-        let mut waits = self.waits(ctx, &cfg, &events, &all);
+        let mut waits = if lanes::needs_waits(&cfg, st, &all) {
+            self.waits(ctx, &cfg, &events, &all)
+        } else {
+            vec![]
+        };
         let groups = lanes::group(ctx, &cfg, (&events, st), &all, &mut waits);
         let row = |l: &lanes::Lane| Self::lane_row(ctx, &cfg, l, state(l), paired, &waits);
         let repo = |(name, ls): (String, Vec<lanes::Lane>)| LaneRepo {

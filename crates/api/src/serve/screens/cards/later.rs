@@ -49,7 +49,8 @@ fn fingerprint(ctx: &Ctx, ev: &crate::events::Log, reason: &str, at: Option<(&st
 
 fn laters(ev: &[Event]) -> BTreeMap<(String, String), String> {
     let s = |e: &Event, k: &str| e.str(k).unwrap_or_default().to_string();
-    (ev.iter().filter(|e| e.kind == "card-later"))
+    crate::events::of_kind(ev, &["card-later"])
+        .into_iter()
         .map(|e| ((s(e, "card"), s(e, "row")), s(e, "fp")))
         .collect()
 }
@@ -131,7 +132,19 @@ impl Server<'_> {
     }
 
     fn owner_cards(&self, ctx: &Ctx, ev: &crate::events::Log, paired: bool) -> Vec<Owned> {
-        let tab = self.needs_tab(ctx, true);
+        let cfg = crate::config::Config::kept(ctx).ok();
+        let mins = cfg
+            .as_ref()
+            .map_or(crate::config::Limits::default().ask_default_minutes, |c| {
+                c.limits.ask_default_minutes
+            });
+        let tab_asks: Vec<_> = crate::events::open_asks(ev)
+            .into_iter()
+            .filter(|a| crate::serve::screens::asked_here(ev, a))
+            .map(|a| crate::serve::need_ask(ctx.now, mins, ev, a))
+            .collect();
+        let tab_issues = Self::needs_human(ctx, cfg.as_ref(), ev, &ev.states);
+        let tab_config = crate::config::Config::kept_err(ctx);
         let mut cards: Vec<Value> = run_cards(ctx.now, ev).iter().map(wire).collect();
         cards.retain(|c| {
             !self.flying(&[
@@ -141,7 +154,7 @@ impl Server<'_> {
         });
         let config_flying = |id: &str| self.flying(&[("op", "config"), ("id", id)]);
         cards.extend(crate::serve::chat::owner_cards(ctx, ev, paired, config_flying));
-        cards.extend(tab.config.as_ref().map(|e| {
+        cards.extend(tab_config.as_ref().map(|e| {
             json!({"type": "card", "id": "config-invalid", "kind": "alert", "tone": "bad",
                 "title": "fleet.toml is invalid", "blocks": [{"type": "text", "id": "config-why", "markdown": e}]})
         }));
@@ -177,7 +190,7 @@ impl Server<'_> {
                 rows,
             }
         }));
-        let asks = (tab.asks.iter())
+        let asks = (tab_asks.iter())
             .filter(|a| !self.flying(&[("op", "answer"), ("fleet", &a.ask.fleet), ("id", &a.ask.id)]))
             .map(|a| {
                 let at = a.ask.issue.map(|n| (a.ask.fleet.as_str(), n));
@@ -187,7 +200,7 @@ impl Server<'_> {
                 Owned::of(ctx, ev, card, at)
             });
         out.extend(asks.collect::<Vec<_>>());
-        let needs = (tab.issues.iter())
+        let needs = (tab_issues.iter())
             .filter(|i| {
                 let n = i.issue.to_string();
                 !["extend", "override", "park"]

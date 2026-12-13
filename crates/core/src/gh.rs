@@ -33,6 +33,14 @@ fn fresh(c: &Value, now: u64) -> bool {
 }
 
 pub(crate) fn store(p: &Path, v: &Value) -> Result<()> {
+    MEMO.with_borrow_mut(|m| {
+        if let Some(m) = m.as_mut() {
+            m.files.remove(p);
+            if let (Some(set), Some(name)) = (p.parent().and_then(|d| m.dirs.get_mut(d)), p.file_name()) {
+                set.insert(name.to_os_string());
+            }
+        }
+    });
     std::fs::create_dir_all(p.parent().unwrap_or(p))?;
     crate::config::write_atomic(p, &v.to_string())
 }
@@ -42,12 +50,19 @@ pub fn cached_at(ctx: &Ctx, fleet: &str, issue: u64) -> Option<u64> {
     cached(ctx, "pr", fleet, issue)?.at("ts").as_u64()
 }
 
-type Memo = std::collections::HashMap<PathBuf, Option<Rc<Value>>>;
+#[derive(Default)]
+struct Memo {
+    files: std::collections::HashMap<PathBuf, Option<Rc<Value>>>,
+    dirs: std::collections::HashMap<PathBuf, std::collections::HashSet<std::ffi::OsString>>,
+}
 thread_local!(static MEMO: std::cell::RefCell<Option<Memo>> = const { std::cell::RefCell::new(None) });
 
 /// `f` with each cache file it reads parsed once (a board build).
 pub fn memo<T>(f: impl FnOnce() -> T) -> T {
-    let was = MEMO.replace(Some(Memo::new()));
+    if MEMO.with_borrow(Option::is_some) {
+        return f();
+    }
+    let was = MEMO.replace(Some(Memo::default()));
     let t = f();
     MEMO.set(was);
     t
@@ -56,11 +71,27 @@ pub fn memo<T>(f: impl FnOnce() -> T) -> T {
 /// Cache file `kind-fleet-issue.json`, parsed; never calls GitHub.
 pub fn cached(ctx: &Ctx, kind: &str, fleet: &str, issue: u64) -> Option<Rc<Value>> {
     let p = cache_path(ctx, kind, fleet, issue);
-    if let Some(v) = MEMO.with_borrow(|m| m.as_ref()?.get(&p).cloned()) {
+    let known = MEMO.with_borrow_mut(|m| {
+        let m = m.as_mut()?;
+        if let Some(v) = m.files.get(&p) {
+            return Some(v.clone());
+        }
+        let (dir, name) = (p.parent()?, p.file_name()?);
+        let set = m.dirs.entry(dir.to_path_buf()).or_insert_with(|| {
+            std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.file_name())
+                .collect()
+        });
+        (!set.contains(name)).then_some(None)
+    });
+    if let Some(v) = known {
         return v;
     }
     let v = load::<Value>(&p).map(Rc::new);
-    MEMO.with_borrow_mut(|m| m.as_mut().map(|m| m.insert(p, v.clone())));
+    MEMO.with_borrow_mut(|m| m.as_mut().map(|m| m.files.insert(p, v.clone())));
     v
 }
 
@@ -406,14 +437,22 @@ pub fn forget_pr(ctx: &Ctx, fleet: &str, issue: u64) {
 
 /// A ready PR is caught up with integration only when the fleet says `update_ready = "always"` or integration's rule is `strict`: its ruleset's, else its classic protection's (read once an hour). `r` None: the cached read only.
 pub fn update_ready(ctx: &Ctx, r: Option<&dyn Runner>, f: &Fleet, fleet: &str) -> bool {
+    if f.update_ready.as_deref() == Some("always") {
+        return true;
+    }
     let p = cache_path(ctx, "strict", fleet, 0);
-    let c = load::<Value>(&p).filter(|c| r.is_none() || ctx.now < c["ts"].as_u64().unwrap_or(0) + 3600);
+    let c = match r {
+        None => cached(ctx, "strict", fleet, 0),
+        Some(_) => load::<Value>(&p)
+            .filter(|c| ctx.now < c["ts"].as_u64().unwrap_or(0) + 3600)
+            .map(Rc::new),
+    };
     let strict = || {
         let s = r.is_some_and(|r| f.forge(ctx, r).strict(&f.integration));
         r.and_then(|_| store(&p, &json!({"ts": ctx.now, "strict": s})).ok());
         s
     };
-    f.update_ready.as_deref() == Some("always") || c.map_or_else(strict, |c| c.at("strict") == true)
+    c.map_or_else(strict, |c| c.at("strict") == true)
 }
 
 /// The PR view carries label `name`.

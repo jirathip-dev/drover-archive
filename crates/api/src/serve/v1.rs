@@ -632,8 +632,10 @@ fn minutes(ctx: &Ctx) -> u64 {
 }
 
 pub(super) fn slo_open(events: &[Event]) -> Option<&Event> {
-    let last = events.iter().rfind(|e| e.kind.starts_with("slo-api"));
-    last.filter(|e| e.kind == "slo-api")
+    crate::events::of_kind(events, &["slo-api", "slo-api-ok"])
+        .into_iter()
+        .last()
+        .filter(|e| e.kind == "slo-api")
 }
 
 fn marked(ctx: &Ctx, mut d: QueueTab) -> QueueTab {
